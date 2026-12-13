@@ -85,6 +85,16 @@ namespace Strata
 		uint32_t StepsPerSide = 6;
 	};
 
+	// How point and spot lights' shadow edges are filtered (RendererQualitySettings::LocalShadowSoftness): Fixed, Strata 0.6.0's
+	// 16 taps within each light's ShadowFilterRadius; LightSize, percentage-closer soft shadows from the light's SourceRadius
+	// (Include/LocalShadows.slang: sharp at a contact, wider the farther the receiver lies behind its blocker, as the sun's), for
+	// lights with a SourceRadius. The values never change meaning (the section stores their names).
+	enum class LocalShadowFilter : uint8_t
+	{
+		Fixed = 0,
+		LightSize = 1
+	};
+
 	// Screen-space reflections (PostProcessComponent::ScreenSpaceReflections asks for them; the row scales or turns off what
 	// a scene asks): Off; Checkerboard, Strata 0.6.0's trace (half resolution, a pixel of each 2x2 block per frame, the TAA's
 	// history as its color: only with TAA); Spatial and SpatialHigh, every pixel at full resolution with a spatial resolve and
@@ -139,6 +149,11 @@ namespace Strata
 		uint32_t LocalShadowMaxTile = 1024; // A power of two from 128 to the atlas size
 		uint32_t MaxShadowedLocalLights = 16;
 		uint32_t LocalShadowViewsPerFrame = 12;
+		// Point and spot shadows' edges (LocalShadowFilter): LightSize at High and Ultra reads the atlas's depth ranges (built
+		// for the lights' redrawn tiles, 5.3 MiB at a 4096 atlas) and 20 texels for the blockers' depth, then takes
+		// ShadowFilterQuality's taps where a penumbra is wider than a texel; Fixed (Low, Medium: 0.6.0's) takes 16 within
+		// ShadowFilterRadius.
+		LocalShadowFilter LocalShadowSoftness = LocalShadowFilter::Fixed;
 		// Levels of detail with errors (MeshLOD::Error, which generated levels have): the most simplified level whose error,
 		// projected onto the screen, spans at most this many pixels of the viewport height is drawn. 0 draws full detail.
 		float LODErrorPixels = 1.0f;
@@ -147,8 +162,9 @@ namespace Strata
 		// cascades leave out casters below a texel (SceneRendererStats::SubTexelCasters).
 		float MinProjectedPixels = 0.5f;
 		// Taps of the sun's shadow edges where their penumbra is wider than a shadow texel (a Vogel disk turned by a fixed
-		// blue-noise tile, Include/Shadows.slang), and half the taps of rect lights' wide soft edges (Include/AreaShadows.slang,
-		// RenderData::c_AreaShadowTapsPerFilterTap): 8, 16, 24 or 32. More taps, less grain.
+		// blue-noise tile, Include/Shadows.slang) and of soft point and spot lights' (Include/LocalShadows.slang), and half the
+		// taps of rect lights' wide soft edges (Include/AreaShadows.slang, RenderData::c_AreaShadowTapsPerFilterTap): 8, 16, 24
+		// or 32. More taps, less grain.
 		uint32_t ShadowFilterQuality = 16;
 		// Steps of the sun's screen-space contact shadows (0 off; else 4 to 32), which ground objects below the cascades' detail.
 		// 0 in every preset (they shimmer in motion); Custom turns them on.
@@ -192,7 +208,7 @@ namespace Strata
 	namespace RendererQuality
 	{
 		constexpr std::string_view c_SectionId = "Renderer.Quality";
-		constexpr uint32_t c_SectionVersion = 7; // Each landing of a row adds one (Docs/DeveloperGuide.md, "Quality settings")
+		constexpr uint32_t c_SectionVersion = 8; // Each landing of a row adds one (Docs/DeveloperGuide.md, "Quality settings")
 		constexpr uint32_t c_HighResolutionRows = 1440;
 		constexpr uint32_t c_MaxShadowMapSize = 8192; // The most texels each way of a cascade (SceneRenderer applies it)
 
@@ -218,6 +234,8 @@ namespace Strata
 		std::optional<SceneEffectChoice> SceneEffectChoiceFromString(std::string_view name);
 		const char* GlobalIlluminationLevelToString(GlobalIlluminationLevel level); // "Off", "Low", "High"
 		std::optional<GlobalIlluminationLevel> GlobalIlluminationLevelFromString(std::string_view name);
+		const char* LocalShadowFilterToString(LocalShadowFilter filter); // "Fixed", "LightSize"
+		std::optional<LocalShadowFilter> LocalShadowFilterFromString(std::string_view name);
 		const char* AmbientOcclusionLevelToString(AmbientOcclusionLevel level); // "Low" ... "Ultra"
 		std::optional<AmbientOcclusionLevel> AmbientOcclusionLevelFromString(std::string_view name);
 		// Slices and steps per side of a level: { 1, 4 }, { 2, 6 }, { 3, 8 }, { 4, 12 }.

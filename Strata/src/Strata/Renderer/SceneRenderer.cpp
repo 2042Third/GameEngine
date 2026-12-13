@@ -424,7 +424,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_SRV(55),
 			nvrhi::BindingLayoutItem::Texture_SRV(56),          // The rect lights' LTC table (Renderer::GetAreaLightTable)
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(57), // The lights' faces (RenderData::LightShape, parallel to SRV 2)
-			nvrhi::BindingLayoutItem::Texture_SRV(58),          // The local shadow atlas's depth ranges (Include/AreaShadows.slang)
+			nvrhi::BindingLayoutItem::Texture_SRV(58),          // The local shadow atlas's depth ranges (Include/LocalShadows.slang)
 			nvrhi::BindingLayoutItem::Texture_SRV(59),          // The rect lights' screen-space shadow masks (Scene/Forward.frag)
 			nvrhi::BindingLayoutItem::Texture_SRV(60),          // The rect lights' back faces (Include/AreaShadows.slang)
 			// The GI's near probes (Include/GIField.slang): their harmonics, ambient cubes, validity and depth moments.
@@ -3469,6 +3469,13 @@ namespace Strata
 			}
 			m_AreaShadowMasks.clear();
 			m_Stats.AreaShadowMasks = 0;
+			degraded = true;
+		}
+		// Soft point and spot shadows read the depth ranges too: without them the lights keep the fixed filter (BuildLocalShadowData),
+		// and the ranges made later are built for every view holding content.
+		if (!areaViews && HoldsSoftLocalShadowViews() && !EnsureLocalShadowRanges())
+		{
+			m_Errors.Report("failed to create the local shadows' depth ranges; point and spot lights' shadows keep the fixed filter");
 			degraded = true;
 		}
 		// The CPU's lights name their shadow slots (the GPU-driven path's light culling reads them from a table).

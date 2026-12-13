@@ -888,3 +888,253 @@ TEST_SUITE("GPU.SceneRenderer.LocalShadows")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }
+
+namespace
+{
+
+	constexpr glm::vec3 c_SoftLightPosition(0.0f, 4.0f, 0.0f);
+
+	// A floor (its top at y = 0) and a plate 4 cm thick at `plateHeight` covering x < 0 (z from -6 to 0.5), whose edge runs
+	// along Z straight below the light at (0, 4, 0): its shadow's edge lies at x = 0 on the floor, where a light of radius R
+	// lights it from none to full over R (4 - h) / h each side of the edge (h the plate's height).
+	struct SoftShadowScene
+	{
+		Scene SceneData;
+		Entity Light;
+		Entity Plate;
+
+		SoftShadowScene(SceneTestAssets& assets, bool spot, float plateHeight, float sourceRadius)
+		{
+			AddNeutralPostProcess(SceneData);
+			const AssetHandle matte = MatteMaterial(assets);
+			AddBox(SceneData, matte, glm::vec3(-20.0f, -1.0f, -20.0f), glm::vec3(20.0f, 0.0f, 20.0f), "Floor");
+			Plate = AddBox(SceneData, matte, glm::vec3(-6.0f, plateHeight, -6.0f), glm::vec3(0.0f, plateHeight + 0.04f, 0.5f), "Plate");
+			if (spot)
+			{
+				Light = AddShadowedSpotLight(SceneData, c_SoftLightPosition, glm::vec3(0.0f, -1.0f, 0.0f), 80.0f, 10.0f, 60.0f);
+				Light.GetComponent<SpotLightComponent>().SourceRadius = sourceRadius;
+				Light.MarkModified<SpotLightComponent>();
+			}
+			else
+			{
+				Light = AddShadowedPointLight(SceneData, c_SoftLightPosition, 80.0f, 10.0f);
+				Light.GetComponent<PointLightComponent>().SourceRadius = sourceRadius;
+				Light.MarkModified<PointLightComponent>();
+			}
+		}
+	};
+
+	// Below the plate's height, looking at the floor below the plate's edge.
+	SceneCamera SoftShadowCamera()
+	{
+		return LookAt(glm::vec3(0.0f, 1.0f, 5.0f), glm::vec3(0.0f));
+	}
+
+	SceneRendererSpecification SoftSpecification(GPUDrivenMode mode, LocalShadowFilter filter)
+	{
+		SceneRendererSpecification specification = AtOnceSpecification(mode);
+		specification.Quality = RendererQuality::GetPreset(RendererQualityPreset::High);
+		specification.Quality.LocalShadowSoftness = filter;
+		return specification;
+	}
+
+	bool SameImage(const ReadbackImage& a, const ReadbackImage& b)
+	{
+		return a.Width == b.Width && a.Height == b.Height && a.Pixels == b.Pixels;
+	}
+
+}
+
+TEST_SUITE("GPU.SceneRenderer.LocalShadows")
+{
+	TEST_CASE("Point and spot shadows soften with the light's size and the receiver's distance from the caster; Fixed keeps the fixed filter")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		const SceneCamera camera = SoftShadowCamera();
+		const auto at = [&](const LightFraction& fraction, float x) { return fraction.At(ProjectToPixel(camera, glm::vec3(x, 0.0f, 0.0f), c_Size)); };
+		for (const GPUDrivenMode mode : { GPUDrivenMode::Off, GPUDrivenMode::Auto })
+		{
+			for (const bool spot : { false, true })
+			{
+				CAPTURE(static_cast<int>(mode));
+				CAPTURE(spot);
+				// A plate halfway to the light, lit by a sphere of 30 cm: the penumbra spans 30 cm each side of the edge, lit as the
+				// share of the light's disk beyond a line across it (a fifth at half the radius on the shadow's side).
+				{
+					SoftShadowScene soft(assets, spot, 2.0f, 0.3f);
+					SceneRenderer renderer(SoftSpecification(mode, LocalShadowFilter::LightSize));
+					renderer.SetViewportSize(c_Size, c_Size);
+					const LightFraction fraction = RenderLightFraction(renderer, soft.SceneData, camera, soft.Light);
+					CHECK(at(fraction, -0.5f) < 0.05f);
+					CHECK(at(fraction, -0.15f) > 0.05f);
+					CHECK(at(fraction, -0.15f) < 0.4f);
+					CHECK(at(fraction, 0.0f) > 0.3f);
+					CHECK(at(fraction, 0.0f) < 0.7f);
+					CHECK(at(fraction, 0.15f) > 0.6f);
+					CHECK(at(fraction, 0.15f) < 0.95f);
+					CHECK(at(fraction, 0.5f) > 0.95f);
+					// Nothing turns with the frame: a still view renders the same image again.
+					const ReadbackImage first = RenderHDR(renderer, soft.SceneData, camera);
+					const ReadbackImage second = RenderHDR(renderer, soft.SceneData, camera);
+					CHECK(SameImage(first, second));
+					if (!spot)
+					{
+						// Where the edge crosses the seam of the light's -Y and -Z views (z = -4 on the floor), the penumbra goes on
+						// without a step.
+						const SceneCamera seamCamera = LookAt(glm::vec3(0.0f, 1.2f, -1.5f), glm::vec3(0.0f, 0.0f, -4.0f));
+						const LightFraction seam = RenderLightFraction(renderer, soft.SceneData, seamCamera, soft.Light);
+						for (const float x : { -0.15f, 0.0f, 0.15f })
+						{
+							CAPTURE(x);
+							const float before = seam.At(ProjectToPixel(seamCamera, glm::vec3(x, 0.0f, -3.9f), c_Size));
+							const float after = seam.At(ProjectToPixel(seamCamera, glm::vec3(x, 0.0f, -4.1f), c_Size));
+							CHECK(before > 0.05f);
+							CHECK(before < 0.95f);
+							CHECK(std::abs(before - after) < 0.15f);
+						}
+					}
+				}
+				// Contact hardening: the plate 30 cm above the floor shades it with a penumbra of 2.4 cm each side, under a pixel.
+				{
+					SoftShadowScene contact(assets, spot, 0.3f, 0.3f);
+					SceneRenderer renderer(SoftSpecification(mode, LocalShadowFilter::LightSize));
+					renderer.SetViewportSize(c_Size, c_Size);
+					const LightFraction fraction = RenderLightFraction(renderer, contact.SceneData, camera, contact.Light);
+					CHECK(at(fraction, -0.15f) < 0.05f);
+					CHECK(at(fraction, 0.15f) > 0.95f);
+				}
+				// A crate standing on the floor beside the light, seen by the light's side view at a grazing angle: its shadow lies
+				// behind it, sharp where it meets its foot (a penumbra of a centimeter where the shadow ends). Then inside a pendant
+				// lamp's shade and cage, as Room 1's: casters 9 cm from the bulb, whose depth the ranges' coarse cells give every
+				// receiver around, so a mean of the cells' depths blurred the crate's shadow over the reach (0.65 lit in its umbra).
+				// A bar on the crate's line hides it from the light's view, a shadow map holding one depth: the checks keep off it.
+				if (!spot)
+				{
+					for (const bool caged : { false, true })
+					{
+						CAPTURE(caged);
+						Scene crateScene;
+						AddNeutralPostProcess(crateScene);
+						const AssetHandle matte = MatteMaterial(assets);
+						AddBox(crateScene, matte, glm::vec3(-20.0f, -1.0f, -20.0f), glm::vec3(20.0f, 0.0f, 20.0f), "Floor");
+						AddBox(crateScene, matte, glm::vec3(2.5f, 0.0f, -0.4f), glm::vec3(3.1f, 0.5f, 0.4f), "Crate");
+						if (caged)
+						{
+							AddBox(crateScene, matte, glm::vec3(-0.25f, 2.85f, -0.25f), glm::vec3(0.25f, 2.88f, 0.25f), "Shade");
+							for (const glm::vec2& bar : { glm::vec2(0.09f, 0.0f), glm::vec2(-0.09f, 0.0f), glm::vec2(0.0f, 0.09f), glm::vec2(0.0f, -0.09f) })
+								AddBox(crateScene, matte, glm::vec3(bar.x - 0.005f, 2.55f, bar.y - 0.005f), glm::vec3(bar.x + 0.005f, 2.85f, bar.y + 0.005f), "Bar");
+						}
+						Entity lamp = AddShadowedPointLight(crateScene, glm::vec3(0.0f, 2.7f, 0.0f), 80.0f, 10.0f);
+						lamp.GetComponent<PointLightComponent>().SourceRadius = 0.05f;
+						lamp.MarkModified<PointLightComponent>();
+						SceneRenderer renderer(SoftSpecification(mode, LocalShadowFilter::LightSize));
+						renderer.SetViewportSize(c_Size, c_Size);
+						const SceneCamera crateCamera = LookAt(glm::vec3(3.4f, 2.5f, 3.0f), glm::vec3(3.4f, 0.0f, 0.0f));
+						const LightFraction fraction = RenderLightFraction(renderer, crateScene, crateCamera, lamp);
+						const auto crateAt = [&](const glm::vec3& point) { return fraction.At(ProjectToPixel(crateCamera, point, c_Size)); };
+						if (!caged)
+						{
+							CHECK(crateAt(glm::vec3(3.3f, 0.0f, 0.0f)) < 0.05f);
+							CHECK(crateAt(glm::vec3(3.6f, 0.0f, 0.0f)) < 0.05f);
+							CHECK(crateAt(glm::vec3(4.1f, 0.0f, 0.0f)) > 0.95f);
+							CHECK(crateAt(glm::vec3(3.4f, 0.0f, 0.9f)) > 0.95f);
+						}
+						else
+						{
+							// The bars take a share of the sphere wherever their shadows fall, so lit points keep less of the light.
+							CHECK(crateAt(glm::vec3(3.3f, 0.0f, 0.3f)) < 0.05f);
+							CHECK(crateAt(glm::vec3(3.3f, 0.0f, -0.3f)) < 0.05f);
+							CHECK(crateAt(glm::vec3(3.4f, 0.0f, 0.9f)) > 0.7f);
+						}
+					}
+				}
+				// LightSize for a light without size takes the fixed filter's code: the same image as Fixed (the radius also widens
+				// highlights, so the images compared are of one scene).
+				{
+					SoftShadowScene point(assets, spot, 2.0f, 0.0f);
+					SceneRenderer fixedRenderer(SoftSpecification(mode, LocalShadowFilter::Fixed));
+					fixedRenderer.SetViewportSize(c_Size, c_Size);
+					const ReadbackImage fixedImage = RenderHDR(fixedRenderer, point.SceneData, camera);
+					SceneRenderer pointRenderer(SoftSpecification(mode, LocalShadowFilter::LightSize));
+					pointRenderer.SetViewportSize(c_Size, c_Size);
+					const ReadbackImage pointImage = RenderHDR(pointRenderer, point.SceneData, camera);
+					CHECK(fixedRenderer.GetStats().LocalShadowLights == 1);
+					CHECK(SameImage(fixedImage, pointImage));
+				}
+				// Fixed keeps the fixed filter for a light of a size: a hard edge.
+				{
+					SoftShadowScene sized(assets, spot, 2.0f, 0.3f);
+					SceneRenderer fixedRenderer(SoftSpecification(mode, LocalShadowFilter::Fixed));
+					fixedRenderer.SetViewportSize(c_Size, c_Size);
+					const LightFraction fraction = RenderLightFraction(fixedRenderer, sized.SceneData, camera, sized.Light);
+					CHECK(at(fraction, -0.15f) < 0.05f);
+					CHECK(at(fraction, 0.15f) > 0.95f);
+				}
+				gpu.GetDevice().WaitForIdle();
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Turning the soft filter on and off while views are redrawn over frames never lights a shadow or darkens the light")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		const SceneCamera camera = SoftShadowCamera();
+		for (const GPUDrivenMode mode : { GPUDrivenMode::Off, GPUDrivenMode::Auto })
+		{
+			CAPTURE(static_cast<int>(mode));
+			SoftShadowScene soft(assets, false, 2.0f, 0.3f);
+			SceneRendererSpecification specification = SoftSpecification(mode, LocalShadowFilter::Fixed);
+			specification.SpreadLightingUpdates = true;
+			specification.Quality.LocalShadowViewsPerFrame = 1;
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Size, c_Size);
+			const auto settle = [&]()
+			{
+				for (uint32_t frame = 0; frame < 32; frame++)
+				{
+					RenderHDR(renderer, soft.SceneData, camera);
+					const SceneRendererStats& stats = renderer.GetStats();
+					if (stats.LocalShadowViewsDrawn == 0 && stats.LocalShadowViewsPending == 0 && stats.LocalShadowFadingIn == 0)
+						return;
+				}
+				FAIL("the light's views never settled");
+			};
+			settle();
+			const size_t umbra = static_cast<size_t>(ProjectToPixel(camera, glm::vec3(-0.6f, 0.0f, 0.0f), c_Size).y) * c_Size
+				+ ProjectToPixel(camera, glm::vec3(-0.6f, 0.0f, 0.0f), c_Size).x;
+			const size_t lit = static_cast<size_t>(ProjectToPixel(camera, glm::vec3(0.6f, 0.0f, 0.0f), c_Size).y) * c_Size
+				+ ProjectToPixel(camera, glm::vec3(0.6f, 0.0f, 0.0f), c_Size).x;
+			const ReadbackImage settled = RenderHDR(renderer, soft.SceneData, camera);
+			const float umbraValue = ReadRed(settled, umbra);
+			const float litValue = ReadRed(settled, lit);
+			CAPTURE(umbraValue);
+			CAPTURE(litValue);
+			REQUIRE(litValue > umbraValue * 4.0f);
+			for (const LocalShadowFilter filter : { LocalShadowFilter::LightSize, LocalShadowFilter::Fixed })
+			{
+				CAPTURE(static_cast<int>(filter));
+				RendererQualitySettings quality = renderer.GetSpecification().Quality;
+				quality.LocalShadowSoftness = filter;
+				renderer.SetQuality(quality);
+				bool spread = false;
+				for (uint32_t frame = 0; frame < 12; frame++)
+				{
+					CAPTURE(frame);
+					const ReadbackImage image = RenderHDR(renderer, soft.SceneData, camera);
+					spread = spread || renderer.GetStats().LocalShadowViewsPending > 0;
+					CHECK(ReadRed(image, umbra) < umbraValue + (litValue - umbraValue) * 0.05f);
+					CHECK(ReadRed(image, lit) > litValue - (litValue - umbraValue) * 0.05f);
+				}
+				CHECK(spread);
+				settle();
+			}
+			gpu.GetDevice().WaitForIdle();
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+}

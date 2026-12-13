@@ -21,7 +21,9 @@
 // screen-space masks (Effects/AreaScreenShadows.frag, then Effects/ScreenShadowsBlur.frag's two passes, in GPU.ScreenShadows
 // after the sun's): per shadowed rect light in view, at most RenderData::c_MaxAreaShadowMasks, the filter at every prepass
 // pixel within the light's reach on screen, blurred where its lattice's taps filtered into the light's layer of an R8 array.
-// Transparent surfaces filter per pixel. Nothing exists or runs before a rect light first holds tiles.
+// Transparent surfaces filter per pixel. Nothing exists or runs before a rect light first holds tiles. The depth ranges also
+// serve point and spot lights' soft shadows (RendererQualitySettings::LocalShadowSoftness LightSize, Include/LocalShadows.slang):
+// they are made by the first frame in which such a light's views are drawn for it, and built for those views as well.
 
 namespace Strata
 {
@@ -33,9 +35,6 @@ namespace Strata
 		// evaluation covers that much more than the light's reach on screen each way, the horizontal pass that much more vertically,
 		// so the vertical pass's taps read what the light's pixels need.
 		constexpr int32_t c_AreaShadowMaskMargin = 16;
-		// The tiles of the rect lights' views a frame builds ranges for at most: every view of every rect light holding a shadow.
-		constexpr uint32_t c_MaxLocalShadowRangeTiles = RenderData::c_MaxAreaShadowMasks * RenderData::c_LocalShadowFaces;
-
 		// The pixels (x, y, width, height) a sphere covers on screen, conservatively: the bounding box of its box's corners
 		// projected, the whole viewport where a corner lies behind the camera's near side.
 		glm::ivec4 GetSphereScissor(const SceneCamera& camera, const glm::mat4& relativeViewProjection, const glm::vec3& relativeCenter, float radius,
@@ -342,16 +341,29 @@ namespace Strata
 			m_LocalShadowRangeDownsamplePipeline = CreateComputePipeline("Scene/LocalShadowRangesDownsample.comp", m_LocalShadowRangeLayout);
 			ST_CORE_VERIFY(m_LocalShadowRangePipeline && m_LocalShadowRangeDownsamplePipeline, "SceneRenderer: failed to create the local shadow ranges' pipelines");
 		}
-		if (!m_LocalShadowRangeTileBuffer)
+		// The tiles a frame builds ranges for: those of the rect lights' and the soft point and spot lights' views it draws or clears
+		// (and, for new ranges, those holding content), each a distinct tile of the atlas: at most as many as it holds at the least
+		// tile size (4,096 at 8192 texels, 64 KiB).
+		const uint32_t tilesEachWay = std::max(atlasSize / std::max(m_LocalShadowAllocator.GetMinTileSize(), 1u), 1u);
+		const uint32_t tileCapacity = tilesEachWay * tilesEachWay;
+		if (!m_LocalShadowRangeTileBuffer || m_LocalShadowRangeTileCapacity != tileCapacity)
 		{
+			if (m_LocalShadowRangeTileBuffer)
+			{
+				std::vector<nvrhi::ResourceHandle> previous;
+				previous.emplace_back(m_LocalShadowRangeTileBuffer.Get());
+				Renderer::ReleaseDeferred(std::move(previous));
+			}
+			m_LocalShadowRangeTileCapacity = 0;
 			m_LocalShadowRangeTileBuffer = m_Device->createBuffer(nvrhi::BufferDesc()
-				.setByteSize(c_MaxLocalShadowRangeTiles * sizeof(glm::uvec4))
+				.setByteSize(static_cast<uint64_t>(tileCapacity) * sizeof(glm::uvec4))
 				.setStructStride(sizeof(glm::uvec4))
 				.setInitialState(nvrhi::ResourceStates::ShaderResource)
 				.setKeepInitialState(true)
 				.setDebugName(m_Specification.DebugName + ".LocalShadowRangeTiles"));
 			if (!m_LocalShadowRangeTileBuffer)
 				return false;
+			m_LocalShadowRangeTileCapacity = tileCapacity;
 		}
 		nvrhi::TextureDesc desc;
 		desc.width = width;
@@ -391,13 +403,13 @@ namespace Strata
 	{
 		if (!m_LocalShadowRanges)
 			return;
-		// The rect lights' tiles drawn this frame, and those cleared for views no receiver needs (which a turn of the light may
-		// make needed again before they are drawn: their ranges then say unshadowed).
+		// The rect lights' and soft point and spot lights' tiles drawn this frame, and those cleared for views no receiver needs (which
+		// a turn of the light may make needed again before they are drawn: their ranges then say unshadowed).
 		m_LocalShadowRangeTiles.clear();
 		uint32_t largest = 0;
 		const auto add = [&](const ShadowAtlasTile& tile)
 		{
-			if (!tile.IsValid() || m_LocalShadowRangeTiles.size() >= c_MaxLocalShadowRangeTiles)
+			if (!tile.IsValid() || m_LocalShadowRangeTiles.size() >= m_LocalShadowRangeTileCapacity)
 				return;
 			m_LocalShadowRangeTiles.emplace_back(tile.X, tile.Y, tile.Size, 0u);
 			largest = std::max(largest, tile.Size);
@@ -405,8 +417,9 @@ namespace Strata
 		for (const LocalShadowDrawView& drawView : m_LocalShadowViews)
 		{
 			const LocalShadowLight& light = m_LocalShadowLights[drawView.Light];
-			if (light.Type == RenderData::c_LightRect)
-				add(light.Views[drawView.Face].Key.Tile);
+			const LocalShadowViewKey& key = light.Views[drawView.Face].Key;
+			if (light.Type == RenderData::c_LightRect || key.SoftReach > 0.0f)
+				add(key.Tile);
 		}
 		for (const ShadowAtlasTile& tile : m_LocalShadowClears)
 			add(tile);
@@ -415,12 +428,10 @@ namespace Strata
 			// New ranges: also those of the views that hold what they were drawn with before (the atlas still has it).
 			for (const LocalShadowLight& light : m_LocalShadowLights)
 			{
-				if (light.Type != RenderData::c_LightRect)
-					continue;
 				for (uint32_t face = 0; face < light.ViewCount; face++)
 				{
 					const LocalShadowView& view = light.Views[face];
-					if (view.HasContent && !view.Drawing)
+					if (view.HasContent && !view.Drawing && (light.Type == RenderData::c_LightRect || view.DrawnKey.SoftReach > 0.0f))
 						add(view.DrawnKey.Tile);
 				}
 			}
@@ -520,6 +531,22 @@ namespace Strata
 	{
 		return std::any_of(m_LocalShadowLights.begin(), m_LocalShadowLights.end(),
 			[](const LocalShadowLight& light) { return light.Type == RenderData::c_LightRect && light.TileSize > 0; });
+	}
+
+	bool SceneRenderer::HoldsSoftLocalShadowViews() const
+	{
+		return std::any_of(m_LocalShadowLights.begin(), m_LocalShadowLights.end(), [](const LocalShadowLight& light)
+		{
+			if (light.TileSize == 0)
+				return false;
+			for (uint32_t face = 0; face < light.ViewCount; face++)
+			{
+				const LocalShadowView& view = light.Views[face];
+				if (view.Key.SoftReach > 0.0f || (view.HasContent && view.DrawnKey.SoftReach > 0.0f))
+					return true;
+			}
+			return false;
+		});
 	}
 
 	void SceneRenderer::RedrawAreaShadowViews()

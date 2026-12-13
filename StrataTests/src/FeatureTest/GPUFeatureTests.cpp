@@ -57,6 +57,7 @@ TEST_SUITE("GPU.FeatureTest")
 		CHECK(quality.LocalShadowMaxTile == 512);
 		CHECK(quality.MaxShadowedLocalLights == 8);
 		CHECK(quality.LocalShadowViewsPerFrame == 20);
+		CHECK(quality.LocalShadowSoftness == LocalShadowFilter::LightSize); // The Lamp's and the spot light's shadows soften by their size
 		CHECK(quality.LODErrorPixels == 1.5f);
 		CHECK(quality.MinProjectedPixels == 0.75f);
 		CHECK(quality.AmbientOcclusionQuality == AmbientOcclusionLevel::Low);

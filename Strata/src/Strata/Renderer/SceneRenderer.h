@@ -1449,6 +1449,9 @@ namespace Strata
 			float Near = 0.0f;
 			float TanHalfAngle = 0.0f;             // Of the view's field of view, widened by the tile's guard band
 			ShadowAtlasTile Tile;
+			// A point or spot light's soft filter (RenderData::c_LocalShadowSoftReach; 0: the fixed filter): its guard band holds the
+			// penumbrae's reach and its depth ranges are built when it is drawn
+			float SoftReach = 0.0f;
 			bool operator==(const LocalShadowViewKey&) const = default;
 		};
 		// A shadow view's tile: what it should show this frame, what it holds, and whether a caster's change reached what it holds.
@@ -1488,6 +1491,7 @@ namespace Strata
 			std::array<ShadowAtlasTile, RenderData::c_LocalShadowFaces> Tiles = {};
 			std::array<LocalShadowView, RenderData::c_LocalShadowFaces> Views = {};
 			glm::vec3 ShadowSettings = glm::vec3(0.0f); // LightShadowSettings: depth bias, normal bias, filter radius
+			float SourceRadius = 0.0f;        // A point or spot light's, where its shadows soften with it (0 otherwise)
 			float Fade = 0.0f;                // Its strength in the last frame drawn (where lighting updates are spread)
 			bool Complete = false;            // This frame: every view holds content (or is drawn)
 			float Strength = 0.0f;            // This frame's (RenderData::LocalShadowData::Parameters.w)
@@ -2114,6 +2118,8 @@ namespace Strata
 		// Whether a rect light holds tiles (its views are drawn, or hold content): its views need the ranges and back faces from
 		// the frame they are first drawn in, before its shadow fades in.
 		bool HoldsAreaShadowViews() const;
+		// Whether a point or spot light's views are (or are to be) drawn for the soft filter, which reads the depth ranges.
+		bool HoldsSoftLocalShadowViews() const;
 		// Draws the views of rect lights holding content again (new back faces).
 		void RedrawAreaShadowViews();
 		// The layers of the area shadow masks the frame's shadowed rect lights take (LocalShadowLight::MaskLayer), the light
@@ -2579,8 +2585,9 @@ namespace Strata
 		nvrhi::ComputePipelineHandle m_LocalShadowRangePipeline;
 		nvrhi::ComputePipelineHandle m_LocalShadowRangeDownsamplePipeline;
 		nvrhi::BufferHandle m_LocalShadowRangeTileBuffer;
+		uint32_t m_LocalShadowRangeTileCapacity = 0; // Its entries: as many tiles as the atlas holds at the least tile size
 		std::vector<glm::uvec4> m_LocalShadowRangeTiles;
-		bool m_LocalShadowRangesFresh = false; // Made since the last build: the rect lights' views holding content need theirs too
+		bool m_LocalShadowRangesFresh = false; // Made since the last build: the views holding content need theirs too
 		// The rect lights' back faces (EnsureLocalShadowBackAtlas; scene SRV 60, the dummy atlas while there is none) and the
 		// framebuffer their views are drawn into.
 		nvrhi::TextureHandle m_LocalShadowBackAtlas;

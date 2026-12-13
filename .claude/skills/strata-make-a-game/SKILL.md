@@ -335,7 +335,8 @@ you can go on with `{"wait": false}` and watch `editor.status`'s `saving` (the s
   point light) every time something in its range moves, so keep it to the few that matter (the quality shadows the 4,
   16, 64 or 256 in view that matter most: Low to Ultra). Give
   lanterns and fires a `SourceRadius` of the bulb's or flame's real radius (a lantern 0.03-0.06 m, a fire pit 0.2-0.3 m):
-  their highlights on metal and wet ground take that size instead of a pin dot (highlights only; free).
+  their highlights on metal and wet ground take that size instead of a pin dot, and at High and Ultra their shadows soften
+  with it, sharp at their casters' feet (a shadowed lamp's penumbrae cost a little GPU time where they fall).
 - Fog and depth: a `HeightFog` entity (`Density`, `HeightFalloff`, color from the sky) fades the distance and fills
   valleys; the sky's Inspector section has "Add Height Fog".
 - Reflection probes: a `ReflectionProbe` box (`Extents`) around a room or an area gives shiny surfaces there the

@@ -6023,6 +6023,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | `LocalShadowMaxTile` | 512 | 1024 | 1024 | 2048 |
 | `MaxShadowedLocalLights` | 4 | 16 | 64 | 256 |
 | `LocalShadowViewsPerFrame` (point and spot views drawn again per frame) | 12 | 12 | 24 | 48 |
+| `LocalShadowSoftness` (point and spot shadows' edges; "Local light shadows") | Fixed | Fixed | LightSize | LightSize |
 | `LODErrorPixels` / `MinProjectedPixels` | 2 / 1 | 1 / 0.5 | 1 / 0.5 | 0.5 / 0.25 |
 | `ShadowFilterQuality` (taps of the sun's wide penumbrae) | 8 | 16 | 24 | 32 |
 | `ContactShadows` (steps of the sun's contact shadows; 0 off) | 0 | 0 | 0 | 0 |
@@ -6045,8 +6046,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   High, the default of the `Renderer.Quality` section, is Medium below 1440 output rows but for rows that cost at every
   size (`ShadowResolution`, 4096 against 2048, and `ShadowCascades`, five against four: the stable cascades' detail;
   `ShadowFilterQuality`, `AmbientOcclusionQuality`, `EnvironmentResolution`, `Reflections`, and `MotionBlurQuality`,
-  `ReflectionProbeResolution`, `GlobalIllumination`, `MaxShadowedLocalLights` and `LocalShadowViewsPerFrame` for scenes
-  that use them; `Renderer.Quality` checks it).
+  `ReflectionProbeResolution`, `GlobalIllumination`, `MaxShadowedLocalLights`, `LocalShadowViewsPerFrame` and
+  `LocalShadowSoftness` for scenes that use them; `Renderer.Quality` checks it).
   Custom is the section's fields (High's values by default). `RendererQuality::Clamp` keeps every knob in its range.
 - **Auto by rows:** `RendererQuality::ResolveShadowMapSize` resolves Auto and AutoFine for the renderer's viewport rows
   (its output: the Scene and Game views' panel pixels, the window's back buffer, a capture's image), limited to
@@ -6549,7 +6550,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   counts come back with its other counts (`SceneRendererGPUStats::Lights`, `CulledLights`; `Tests::GetLightCounts`).
   The directional light's shadows are cascades; point and spot lights' are views in an atlas ("Local light shadows").
   A record (`RenderData::LightRecord`, 128 bytes; every reader sizes by `sizeof`, and `Include/Lights.slang` mirrors it)
-  holds `Source`, whose x is the light's `SourceRadius` (highlights only, "Lighting"): both paths copy it into
+  holds `Source`, whose x is the light's `SourceRadius` (highlights, "Lighting", and soft shadows under `LocalShadowSoftness`
+  LightSize, "Local light shadows"): both paths copy it into
   `LightData::SpotAngles.w` (the CPU path in `CollectLights`, the GPU-driven one in `LightCompact.comp`), which stays 64
   bytes. A rect light (`RectLightComponent`, type `c_LightRect`, "Area lights") is a record like the others: its face's
   center and Range, its luminance times its color, its normal as the direction, its bounds the sphere of radius Range plus
@@ -6917,8 +6919,46 @@ lights, Post Process and the sky), and never a resolution below the output's.
   The depth bias moves the lookup toward the light and the normal bias off the surface, both in texels at the surface's
   depth. A light behind a surface without a clear coat (N.L <= 0, where `EvaluateLightWeighted` adds nothing, glass too)
   is skipped before its shadow's taps.
+- **Soft shadows** (`RendererQualitySettings::LocalShadowSoftness`: Fixed at Low and Medium, 0.6.0's filter above;
+  LightSize at High and Ultra): point and spot lights whose `SourceRadius` is above 0 soften their shadows with it as the
+  sun's soften with its disk: sharp where a shadow touches its caster, wider the farther it falls (percentage-closer soft
+  shadows, `SampleSoftLocalShadow` in `Include/LocalShadows.slang`). In the view that sees the receiver, the atlas's depth
+  ranges (`u_LocalShadowRanges`, "Area lights": built for these lights' drawn and cleared tiles as for rect lights', made by
+  the first frame that draws a soft view) classify it lit or in umbra without a comparison (searched over the reach, then
+  again at finer levels around the nearest blocker that reaches it, at most three times), else bound the region the nearest
+  blocker can shadow, over which the 4 texels under the lookup and 16 more (`c_SoftLocalShadowSearchTaps`, a Vogel disk
+  turned by the blue-noise tile) give the blockers' mean depth, taken along the view's axis (in NDC a caster near the
+  light outweighs any number of others): cells know only a region's nearest depth, so a lamp's cage or shade near the
+  light made every receiver around take its depth and blurred a crate's shadow at its foot over the reach (Room 1's floor
+  lost its shadows). A searched texel counts only when it is nearer than both the receiver's plane and the farthest point
+  any path from the sphere to the receiver reaches over it (the receiver's NDC depth plus `DepthB` times the offset's
+  spread, NDC depth being affine in `1 / z`, the offset counted from 2.5 texels out, `c_SoftLocalShadowPathMargin`, as a
+  texel stands for the surface across it; `GetSoftLocalShadowBlockerReference`): a crate's far side or a wall rising
+  beside a floor point lies beside every path and does not widen the penumbra (no blocking texel: the cells' mean, else
+  the floor). The penumbra's radius is `R (z_r - z_b) / (z_r z_b)` at unit depth (`R` the radius, `z` depths along the
+  view's axis), in texels, at least `ShadowFilterRadius` and at most the reach, `RenderData::c_LocalShadowSoftReach` (an
+  eighth) of the tile. The filter's taps compare with the receiver's plane alone (affine in the image, kept from half the
+  receiver's depth to its own, as rect lights'; `GetSoftLocalShadowReference`), so a surface the light grazes does not
+  shadow itself across a wide kernel, and a caster nearer the receiver than the paths (a shade's inside past its rim)
+  still shades it: comparing taps with the paths as well lit the umbrae above pendant lamps' shades. The filter is the
+  sun's: a tent of four bilinear comparisons, and from one to two texels of radius a
+  Vogel disk of `ShadowFilterQuality` taps turned per pixel by the fixed blue-noise tile (shift (29, 7)): nothing turns with
+  the frame, so the edges hold with TAA off and in single images. **Never blinking:** a soft light's views are drawn with
+  a guard band holding the reach (`LocalShadowViewKey::SoftReach`, so turning the filter on or off, or a radius from or to
+  0, redraws them as a key change does), and `LocalShadowData::Penumbra` names the radius only once every view the shader
+  may sample (`DrawnKey` until a view is redrawn) holds content drawn for it and the ranges exist; until then, and when
+  the ranges cannot be made (`m_Errors`, the frame counted degraded), the light keeps the fixed filter, which every guard
+  band holds. Lights of radius 0 and Fixed take the fixed filter's code bit for bit; the sun's filter is untouched.
+  `GPU.SceneRenderer.LocalShadows` checks the penumbra against the sphere's (a plate halfway to the light: 0.2 and 0.8
+  lit at half the radius each side of the edge), contact hardening, a crate's shadow on the floor in a side view (bare,
+  and inside a lamp's shade and cage), the seam between cube faces, Fixed and radius 0 giving the same image, a still
+  view's images alike, and the switch both ways under a budget of one view a frame (no frame lights the umbra or darkens
+  the light by more than 5%).
 - Cost: the views drawn (none in a still scene), their casters' culling (a sphere query per drawn light on the CPU, or the
-  GPU's tests per view), and 16 comparison taps per pixel for each shadowed light in front of it. The main thread's
+  GPU's tests per view), and 16 comparison taps per pixel for each shadowed light in front of it (soft lights: the ranges'
+  cells, about 9 to 25 loads per search, and nothing more where they find the receiver lit or in umbra; in penumbrae 20
+  loads and 4 taps, plus `ShadowFilterQuality` where the radius passes a texel; the ranges' build for their redrawn tiles
+  in `GPU.Shadows`, and a guard band of an eighth of the tile each side, so a quarter fewer texels per degree). The main thread's
   share (`FindLocalShadowCasters`, `LocalShadowFindMs`) grows with the lights and with the proxies that changed in the
   frame: `PerfGPU.Renderer.LocalShadows256LightsUltraMoving1kFind` measures it under Ultra's 256 lights with 1,000
   casters moving every frame (wave 8's target: 0.5 ms), beside the 256 lights' whole frame with every view drawn and
@@ -6983,20 +7023,23 @@ lights, Post Process and the sky), and never a resolution below the output's.
   `FrameConstants::ReflectionParams.w` (after `RenderFrame` assigns the vector whole, so a frame never shades with the
   previous frame's disk) and passed by the sun's `LightSurface` call to `EvaluateLightWeighted` and `EvaluateClearcoat`.
   0.53 degrees adds 8.81e-6 (a mirror's lobe 1.77 times as wide, roughness 0.06 30% wider, 0.18 0.4%), Overcast's 10
-  degrees 0.0046 (a soft glow instead of a pin dot). A source's size changes its highlights only, never diffuse light,
-  shadows or culling. `GPU.SceneRenderer.Lighting`'s "A sized sun..." measures a white mirror sphere orthographically (projected
-  area maps to reflected solid angle as `d omega = 4 dA / R^2`): the half-peak cone is 4.97 degrees at 10 (5 expected) and
-  0.265 at 0.53 (0.143 for a point), and the light at 5 and 10 degrees agrees within 1%.
+  degrees 0.0046 (a soft glow instead of a pin dot). A source's size changes its highlights and its shadows' penumbrae
+  (the sun's always, "Sun shadows"; point and spot lights' under `LocalShadowSoftness` LightSize, "Local light
+  shadows"), never diffuse light or culling. `GPU.SceneRenderer.Lighting`'s "A sized sun..." measures a white mirror
+  sphere orthographically (projected area maps to reflected solid angle as `d omega = 4 dA / R^2`): the half-peak cone
+  is 4.97 degrees at 10 (5 expected) and 0.265 at 0.53 (0.143 for a point), and the light at 5 and 10 degrees agrees
+  within 1%.
   Point and spot lights: `SourceRadius` (meters, 0 to `PointLightComponent::c_MaxSourceRadius` 2, default 0: a point) rides
   in the record's `Source.x` and `LightData::SpotAngles.w` on both light paths ("Render scene"), and the light loop computes
   `GetSourceLobeAlpha2(radius, distanceSquared)` once per light after its attenuation test: a sphere spans `sin(theta) =
   radius / distance`, so `alpha_s^2 = sin^2 / ((1 - sin^2) 1.287^2)`, with `sin^2` at most 0.5 (a surface touching the bulb)
   and the same `c_MinRoughness^4` subtracted. A radius of 0 returns 0 before any arithmetic (one compare per light).
-  Nothing else reads the radius: range, culling, the local shadow views' keys and the diffuse term are unchanged, so a
-  changed radius re-records the light (an upload) and redraws no shadow view. Authoring rule: the bulb's or flame's real
+  Besides the soft shadows nothing reads the radius: range, culling and the diffuse term are unchanged, so a changed
+  radius re-records the light (an upload) and redraws no shadow view, but where it turns the soft filter on or off (from
+  or to 0 under LightSize: the views' guard band changes). Authoring rule: the bulb's or flame's real
   radius (a lantern 0.03 to 0.06 m, a fire pit's flames 0.2 to 0.3 m), never more: a larger value widens and dims the
   highlight. "A point light's source radius..." checks a mirror plane's half-peak area against the bulb's mirror image,
-  the light kept on a distant bulb, a matte surface and the shadow atlas unchanged.
+  the light kept on a distant bulb, a matte surface and the shadow atlas unchanged (at Medium's fixed filter).
 - **The horizon fade** (`GetHorizonFade`): a normal map can turn the reflected vector into the surface, where image light
   would show the surface's own underside. Image light (probes, sky, screen-space reflections, through the specular
   occlusion) is multiplied by `clamp(1 + R . Ng / 0.25, 0, 1)^2` with Ng the geometric normal (facing the viewer), reaching
@@ -7146,10 +7189,12 @@ lights, Post Process and the sky), and never a resolution below the output's.
 - **Shadows** (`Include/AreaShadows.slang`, `SampleAreaLightShadow`; the views: "Local light shadows"): percentage-closer
   soft shadows from the light's six views at its face's center, filtered with the light's own size. In the cube face that sees
   the receiver (the normal and depth biases as point lights'), the atlas's **depth ranges** (`u_LocalShadowRanges`, scene SRV
-  57: R32_UINT cells of 4 << level texels, nearest and farthest packed as the sun's, levels up to an eighth of the largest tile,
+  58: R32_UINT cells of 4 << level texels, nearest and farthest packed as the sun's, levels up to an eighth of the largest tile,
   6 at Medium and High's 1024, 7 at Ultra's 2048; built by `Scene/LocalShadowRanges.comp` and its `Downsample` form over the
-  frame's drawn and cleared rect light tiles, in `GPU.Shadows` right after either path drew the views; made with the atlas by
-  the first frame that shadows a rect light, released with it, 5.6 MB at a 4096 atlas, `LocalShadowAtlasBytes` counts them)
+  frame's drawn and cleared rect light tiles and soft point and spot lights' ("Local light shadows"), in `GPU.Shadows`
+  right after either path drew the views; made with the atlas by the first frame that shadows a rect light or draws a soft
+  view, released with it, 5.6 MB at a 4096 atlas, `LocalShadowAtlasBytes` counts them; the tiles' list holds as many as
+  the atlas does at its least tile size)
   classify it: every cell lit (its nearest no nearer than the receiver's plane over it, a texel more for the footprints that
   straddle two) or too far for its own blockers' penumbra (the kernel for the cell's nearest depth) to reach the receiver:
   lit; every cell's farthest beyond the plane: umbra; both without a comparison. The search starts over the reach (the kernel
@@ -8910,9 +8955,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 ### Reflections
 
 - **Highlights** are the lights' reflections: a light's size (the sun's Angular Diameter, a point or spot light's
-  `SourceRadius`) widens only its highlight's lobe, never its diffuse light, shadows, range or culling ("Lighting",
-  Highlights of sized sources). How strongly a dielectric reflects head-on (its F0) comes from its IOR, 1.5 staying exactly
-  0.04 ("Lighting", F0 from the IOR).
+  `SourceRadius`) widens only its highlight's lobe, never its diffuse light, range or culling ("Lighting", Highlights of
+  sized sources; its shadows soften with it: "Sun shadows", "Local light shadows"). How strongly a dielectric reflects
+  head-on (its F0) comes from its IOR, 1.5 staying exactly 0.04 ("Lighting", F0 from the IOR).
 - **Reflection probes** (`ReflectionProbeComponent`, `SceneRendererReflectionProbes.cpp`): a `Capture` (an equirectangular
   HDR texture asset, luminance in nits, as the sky's map is) of the scene seen from the entity's position lights the
   surfaces inside its influence box (`Extents`, half sizes along the entity's axes, times its scale): their specular

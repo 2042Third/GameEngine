@@ -637,12 +637,18 @@ namespace Strata
 			const LightShadowSettings& settings = lights.GetShadowSettings(light.Record);
 			light.ShadowSettings = glm::vec3(settings.Bias, settings.NormalBias, settings.FilterRadius);
 			const bool area = light.Type == RenderData::c_LightRect;
+			// Point and spot lights of a size soften their shadows with it where the quality asks (LocalShadowSoftness LightSize).
+			const float sourceRadius = std::isfinite(record.Source.x) ? std::max(record.Source.x, 0.0f) : 0.0f;
+			const bool soft = !area && sourceRadius > 0.0f && m_Specification.Quality.LocalShadowSoftness == LocalShadowFilter::LightSize;
+			light.SourceRadius = soft ? sourceRadius : 0.0f;
 			const float range = GetShadowSphere(record).w;
 			// The guard band: what a lookup reaches (and one texel more) on every side of what the view must cover. The normal bias
 			// moves a lookup by up to its texels times c_NormalBiasReach toward a neighbouring face, the filter's taps reach their
-			// radius beyond that (a rect light's: its penumbra's reach, c_AreaShadowReach of the tile).
+			// radius beyond that (a rect light's: its penumbra's reach, c_AreaShadowReach of the tile; a soft point or spot light's
+			// c_LocalShadowSoftReach of it, at least its filter radius).
 			const float tileSize = static_cast<float>(light.TileSize);
-			const float filterReach = area ? tileSize * RenderData::c_AreaShadowReach : settings.FilterRadius;
+			const float filterReach = area ? tileSize * RenderData::c_AreaShadowReach
+				: soft ? std::max(tileSize * RenderData::c_LocalShadowSoftReach, settings.FilterRadius) : settings.FilterRadius;
 			const float guard = std::ceil(filterReach + settings.NormalBias * c_NormalBiasReach) + 1.0f;
 			const float widen = tileSize / std::max(tileSize - 2.0f * guard, 1.0f);
 			// The near plane follows the light's own range (a rect light's from its face).
@@ -660,6 +666,7 @@ namespace Strata
 				key.Near = std::min(std::max(nearRange * c_LocalShadowNearScale, c_MinLocalShadowNear), std::min(c_MaxLocalShadowNear, nearRange * 0.5f));
 				key.TanHalfAngle = tanHalfAngle * widen;
 				key.Tile = light.Tiles[view];
+				key.SoftReach = soft ? RenderData::c_LocalShadowSoftReach : 0.0f;
 
 				// A one-sided rect light lights nothing behind its plane: a face whose four corner rays (the guard band's) all lie
 				// behind it shows nothing a receiver it lights could select. Its tile is cleared instead of drawn (unshadowed if a
@@ -1408,6 +1415,18 @@ namespace Strata
 			data.Parameters = glm::vec4(light.ShadowSettings.x, light.ShadowSettings.y, filter, light.Strength);
 			const glm::vec3 position(glm::dvec3(light.Views[0].Key.Position) - origin);
 			data.Light = glm::vec4(position, HasSixViews(light.Type) ? 1.0f : 0.0f);
+			// The soft filter once every view holds what it was drawn for (its guard band, and depth ranges built with it): until
+			// then, as while a light changes between the filters, the fixed one, which every guard band holds, so the shadow never
+			// blinks.
+			bool softDrawn = light.SourceRadius > 0.0f && m_LocalShadowRanges;
+			for (uint32_t face = 0; face < light.ViewCount && softDrawn; face++)
+			{
+				const LocalShadowView& view = light.Views[face];
+				const LocalShadowViewKey& key = view.Drawing || !view.HasContent ? view.Key : view.DrawnKey;
+				softDrawn = (view.Drawing || view.HasContent) && key.SoftReach > 0.0f;
+			}
+			if (softDrawn)
+				data.Penumbra = glm::vec4(light.SourceRadius, RenderData::c_LocalShadowSoftReach, static_cast<float>(m_Specification.Quality.ShadowFilterQuality), 0.0f);
 		}
 	}
 

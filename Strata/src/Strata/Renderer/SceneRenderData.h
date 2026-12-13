@@ -348,8 +348,17 @@ namespace Strata
 			// 1: full shadow; between while it fades)
 			glm::vec4 Parameters;
 			glm::vec4 Light; // xyz: the light's camera-relative position, w: 1 for a point light (six views), 0 for a spot light
+			// The soft filter (RendererQualitySettings::LocalShadowSoftness LightSize, Include/LocalShadows.slang): x the light's
+			// SourceRadius (meters; 0: the fixed filter of Parameters.z's radius), y the most its penumbra's radius may be, as a
+			// share of a view's tile (c_LocalShadowSoftReach), z its wide filter's taps; w unused. Zero until every view of the
+			// light holds content drawn for it (with its guard band and depth ranges).
+			glm::vec4 Penumbra;
 		};
-		static_assert(sizeof(LocalShadowData) == c_LocalShadowFaces * 64 + c_LocalShadowFaces * 16 + 2 * 16);
+		static_assert(sizeof(LocalShadowData) == c_LocalShadowFaces * 64 + c_LocalShadowFaces * 16 + 3 * 16);
+		// Point and spot lights' soft shadows (Include/LocalShadows.slang) reach this share of a view's tile beyond what the view
+		// covers on every side, which the view's guard band holds (as c_AreaShadowReach does for rect lights), so a penumbra crosses
+		// a cube face's seam without a step; wider penumbrae are clamped to it.
+		constexpr float c_LocalShadowSoftReach = 0.125f;
 
 		// Rect lights' shadows (Include/AreaShadows.slang): six views at the face's center as a point light's, filtered with the
 		// light's own size. The filter reaches this share of a view's tile beyond what the view covers on every side, which the

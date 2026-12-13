@@ -634,7 +634,7 @@
 					"Min": 0.0,
 					"Name": "SourceRadius",
 					"Speed": 0.004999999888241291,
-					"Tooltip": "Radius in meters of the light's bulb or flame: smooth and wet surfaces show its highlight at that size, the same light spread wider (a lantern about 0.05, a fire about 0.25). Its diffuse light and shadows do not change. 0: a point",
+					"Tooltip": "Radius in meters of the light's bulb or flame: smooth and wet surfaces show its highlight at that size, the same light spread wider (a lantern about 0.05, a fire about 0.25), and where the Graphics Quality softens point and spot shadows by size (High, Ultra) its shadows soften with it, sharp where they touch their caster. Its diffuse light does not change. 0: a point",
 					"Type": "Float"
 				},
 				{
@@ -682,7 +682,7 @@
 					"Min": 0.0,
 					"Name": "ShadowFilterRadius",
 					"Speed": 0.009999999776482582,
-					"Tooltip": "Radius of the shadow's soft edge, in texels of the light's shadow tiles (0 to 8)",
+					"Tooltip": "Radius of the shadow's soft edge, in texels of the light's shadow tiles (0 to 8); where the Graphics Quality softens shadows by the light's Source Radius, the least softness",
 					"Type": "Float"
 				}
 			]
@@ -740,7 +740,7 @@
 					"Min": 0.0,
 					"Name": "SourceRadius",
 					"Speed": 0.004999999888241291,
-					"Tooltip": "Radius in meters of the light's bulb or flame: smooth and wet surfaces show its highlight at that size, the same light spread wider (a lantern about 0.05, a fire about 0.25). Its diffuse light and shadows do not change. 0: a point",
+					"Tooltip": "Radius in meters of the light's bulb or flame: smooth and wet surfaces show its highlight at that size, the same light spread wider (a lantern about 0.05, a fire about 0.25), and where the Graphics Quality softens point and spot shadows by size (High, Ultra) its shadows soften with it, sharp where they touch their caster. Its diffuse light does not change. 0: a point",
 					"Type": "Float"
 				},
 				{
@@ -812,7 +812,7 @@
 					"Min": 0.0,
 					"Name": "ShadowFilterRadius",
 					"Speed": 0.009999999776482582,
-					"Tooltip": "Radius of the shadow's soft edge, in texels of the light's shadow tiles (0 to 8)",
+					"Tooltip": "Radius of the shadow's soft edge, in texels of the light's shadow tiles (0 to 8); where the Graphics Quality softens shadows by the light's Source Radius, the least softness",
 					"Type": "Float"
 				}
 			]

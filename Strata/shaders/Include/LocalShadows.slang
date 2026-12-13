@@ -16,6 +16,9 @@ struct LocalShadowData
 	float4 Tiles[6];
 	float4 Parameters;        // x: depth bias, y: normal bias (texels), z: filter radius (texels), w: strength (0: unshadowed)
 	float4 Light;             // xyz: the light's camera-relative position, w: 1 for a point light, 0 for a spot light
+	// The soft filter (SampleSoftLocalShadow): x the light's source radius (0: the fixed filter), y the penumbra's reach as a
+	// share of the tile, z the wide filter's taps
+	float4 Penumbra;
 };
 
 // Per shadow slot (LightData::SpotAngles.z of a shadowed light is its slot plus one).
@@ -23,6 +26,7 @@ StructuredBuffer<LocalShadowData> u_LocalShadows : register(t13);
 
 #ifdef ST_LOCAL_SHADOW_SAMPLING
 #include "Include/Shadows.slang"
+#include "Include/BlueNoise.slang"
 
 // The views' depth atlas (reversed-Z: larger is nearer to the light), sampled through the cascades' comparison sampler.
 Texture2D<float4> u_LocalShadowAtlas : register(t8);
@@ -40,6 +44,156 @@ float2x2 LocalShadowSampleRotation(float2 pixel)
 	return transpose(float2x2(c, s, -s, c));
 }
 
+// Levels of cells of 4 << level atlas texels each way: the nearest depth (toward the light, the largest) rounded up in the
+// high 16 bits and the farthest rounded down in the low 16 bits, for the tiles of rect lights' views and of point and spot
+// lights' views drawn for the soft filter (Scene/LocalShadowRanges.comp).
+Texture2D<uint4> u_LocalShadowRanges : register(t58);
+
+static const float c_LocalShadowRangeMinTileShare = 8.0; // RenderData::c_LocalShadowRangeMinTileShare
+static const float c_LocalShadowTentTexels = 1.5;        // The tent's support beyond the receiver's texel
+static const int c_SoftLocalShadowSearchTaps = 16;       // Texels read for the blockers' mean depth (SampleSoftLocalShadow)
+static const float c_SoftLocalShadowPathMargin = c_LocalShadowTentTexels + 1.0; // Texels before paths limit blockers
+
+// What the receiver's view says of the soft filter (SampleSoftLocalShadow): where the receiver lies in its tile, its plane,
+// the view's depth terms and the light's size in texels per unit of the blockers' spread.
+struct SoftLocalShadowView
+{
+	float2 Texel;           // The receiver's lookup in atlas texels
+	float2 TileMin;         // Its tile's first texel and the texel past its last
+	float2 TileMax;
+	float TileTexels;
+	float Reference;        // The receiver plane's NDC depth at the lookup, `Gradient` per texel, clamped to `Low` .. `High`
+	float2 Gradient;
+	float Low;
+	float High;
+	float ReceiverDepth;    // Its depth along the view's axis
+	float DepthA;           // A depth along the axis for an NDC depth d: DepthB / (d + DepthA)
+	float DepthB;
+	float TexelsPerSpread;  // The penumbra's radius (atlas texels) per unit of the blockers' spread (z_r - z_b) / (z_r z_b)
+	float Reach;            // The most the radius may be (the views' guard band holds it)
+	float Floor;            // The least (the light's ShadowFilterRadius)
+};
+
+// The receiver plane's NDC depth `offset` atlas texels from the lookup, what the filter's taps compare with.
+float GetSoftLocalShadowReference(SoftLocalShadowView view, float2 offset)
+{
+	return clamp(view.Reference + dot(view.Gradient, offset), view.Low, view.High);
+}
+
+// What a texel `offset` atlas texels from the lookup must hold to count among the blockers whose mean depth sizes the
+// penumbra: a depth nearer than the receiver's plane there and than the farthest point of any path from the light's sphere
+// to the receiver that crosses the texel. Such a path, from a point of the sphere at most R off its center, crosses it no
+// farther than where its spread (z_r - z) / (z_r z) is the offset over TexelsPerSpread, and NDC depth is affine in 1 / z:
+// the path's NDC depth there is the receiver's plus DepthB times that spread. So a crate's far side, beside every path from
+// a small bulb to a floor point behind it, does not count, nor a wall rising beside a floor point. A texel stands for the
+// surface across it: the offset counts from the tent's support and a texel beyond (c_SoftLocalShadowPathMargin). The
+// filter's taps compare with the plane alone: a tap stands for a point of the sphere only through the blockers' mean
+// depth, and a caster nearer the receiver than that path (a lamp shade's inside, seen past its rim) still shades it.
+float GetSoftLocalShadowBlockerReference(SoftLocalShadowView view, float2 offset)
+{
+	float pathOffset = max(length(offset) - c_SoftLocalShadowPathMargin, 0.0);
+	return max(GetSoftLocalShadowReference(view, offset), view.Low + view.DepthB * pathOffset / view.TexelsPerSpread);
+}
+
+// The penumbra's radius (atlas texels) for blockers at the depth `blockerDepth` along the view's axis: a sphere of radius R
+// seen past a blocker at z_b lights a receiver at z_r from none to full over a disk of radius R (z_r - z_b) / z_b on it,
+// R (z_r - z_b) / (z_r z_b) at unit depth; within the floor and the reach.
+float GetSoftLocalShadowRadiusAt(SoftLocalShadowView view, float blockerDepth)
+{
+	float spread = max(view.ReceiverDepth - blockerDepth, 0.0) / max(view.ReceiverDepth * blockerDepth, 1e-12);
+	return max(min(view.TexelsPerSpread * spread, view.Reach), view.Floor);
+}
+
+// The depth along the view's axis of an NDC depth.
+float GetSoftLocalShadowDepth(SoftLocalShadowView view, float depth)
+{
+	return view.DepthB / max(depth + view.DepthA, 1e-12);
+}
+
+// The penumbra's radius for blockers at the NDC depth `depth`.
+float GetSoftLocalShadowRadius(SoftLocalShadowView view, float depth)
+{
+	return GetSoftLocalShadowRadiusAt(view, GetSoftLocalShadowDepth(view, depth));
+}
+
+// How far from the lookup the filter reads for blockers at `depth`: the radius, the tent's support and a texel for the
+// bilinear footprints.
+float GetSoftLocalShadowExtent(SoftLocalShadowView view, float depth)
+{
+	return GetSoftLocalShadowRadius(view, depth) + c_LocalShadowTentTexels + 1.0;
+}
+
+// What a classification of the cells around a receiver found (as AreaShadowCells, Include/AreaShadows.slang).
+struct SoftLocalShadowCells
+{
+	float Nearest;       // The nearest depth of the cells whose blockers reach the receiver (0 without one)
+	float BlockerDepth;  // The overlap-weighted mean nearest depth of those nearer than the receiver's plane over them
+	float BlockerWeight;
+	bool Lit;            // No cell holds a blocker nearer than the plane whose penumbra reaches the receiver
+	bool Umbra;          // Every cell's farthest depth is nearer than the greatest reference a comparison in it takes
+};
+
+// The cells of `level` within `region` atlas texels of the receiver's lookup, inside its tile.
+SoftLocalShadowCells ReadSoftLocalShadowCells(SoftLocalShadowView view, float region, int level)
+{
+	SoftLocalShadowCells cells;
+	cells.Nearest = 0.0;
+	cells.BlockerDepth = 0.0;
+	cells.BlockerWeight = 0.0;
+	cells.Lit = true;
+	bool allUmbra = true;
+	float cellSize = float(4 << level);
+	int2 firstTileCell = int2(view.TileMin / cellSize);
+	int2 lastTileCell = int2((view.TileMax - 1.0) / cellSize);
+	int2 firstCell = clamp(int2(floor((view.Texel - region) / cellSize)), firstTileCell, lastTileCell);
+	int2 lastCell = clamp(int2(floor((view.Texel + region) / cellSize)), firstTileCell, lastTileCell);
+	float texelSpread = abs(view.Gradient.x) + abs(view.Gradient.y);
+	float cellSpread = texelSpread * cellSize * 0.5;
+	for (int cellY = firstCell.y; cellY <= lastCell.y; cellY++)
+	{
+		for (int cellX = firstCell.x; cellX <= lastCell.x; cellX++)
+		{
+			float2 cellMin = float2(cellX, cellY) * cellSize;
+			uint packed = u_LocalShadowRanges.Load(int3(cellX, cellY, level)).r;
+			float2 range = float2(float(packed >> 16u), float(packed & 0xFFFFu)) / 65535.0;
+			float centerReference = view.Reference + dot(view.Gradient, cellMin + 0.5 * cellSize - view.Texel);
+			allUmbra = allUmbra && range.y > clamp(centerReference + cellSpread + texelSpread, view.Low, view.High);
+			if (range.x <= clamp(centerReference - cellSpread - texelSpread, view.Low, view.High))
+				continue; // Lit over the whole cell
+			// The cell's nearest blocker gives its widest penumbra: the cell matters only where that reaches the receiver.
+			float extent = GetSoftLocalShadowExtent(view, range.x);
+			if (any((cellMin > view.Texel + extent)) || any((cellMin + cellSize < view.Texel - extent)))
+				continue;
+			cells.Lit = false;
+			cells.Nearest = max(cells.Nearest, range.x);
+			// A cell blocks where its nearest depth is nearer than the receiver's plane anywhere over it; its weight is its overlap
+			// with its blockers' reach around the receiver, which changes continuously as the receiver moves.
+			float cellReference = clamp(centerReference, view.Low, view.High) + cellSpread;
+			if (range.x > cellReference)
+			{
+				float2 overlap = clamp(min(cellMin + cellSize, view.Texel + extent) - max(cellMin, view.Texel - extent), 0.0, cellSize) / cellSize;
+				float weight = overlap.x * overlap.y;
+				cells.BlockerDepth += weight * range.x;
+				cells.BlockerWeight += weight;
+			}
+		}
+	}
+	if (cells.BlockerWeight > 0.0)
+		cells.BlockerDepth /= cells.BlockerWeight;
+	cells.Umbra = allUmbra;
+	return cells;
+}
+
+// The level of cells that holds a region of `region` texels each way within 5 x 5 of them, no coarser than an eighth of the
+// tile (cells never hold two tiles).
+int GetSoftLocalShadowLevel(float region, float tileTexels)
+{
+	int level = 0;
+	while (float(4 << level) * 2.0 < region && float(8 << level) * c_LocalShadowRangeMinTileShare <= tileTexels)
+		level++;
+	return level;
+}
+
 // The view of a shadowed light that sees a camera-relative position: a spot light's only view, or the cube face of a point
 // light's major axis toward it (+X, -X, +Y, -Y, +Z, -Z, as SceneRenderer lays the faces out).
 uint SelectLocalShadowView(uint slot, float3 relativePosition)
@@ -55,10 +209,143 @@ uint SelectLocalShadowView(uint slot, float3 relativePosition)
 	return direction.z >= 0.0 ? 4u : 5u;
 }
 
+// The soft filter (LocalShadowData::Penumbra.x > 0; RendererQualitySettings::LocalShadowSoftness LightSize; DeveloperGuide
+// "Local light shadows"): percentage-closer soft shadows from the light's sphere, as the sun's from its disk
+// (Include/Shadows.slang). In the view that sees the receiver: the depth ranges of its tile classify it as lit (no cell holds
+// a blocker nearer than the receiver's plane whose penumbra reaches it) or in umbra without a comparison; otherwise the mean
+// depth, along the view's axis, of the texels that block a path to the receiver (GetSoftLocalShadowBlockerReference) among the
+// 4 under the lookup and 16 over the region the nearest blocker can shadow gives the penumbra's radius, R (z_r - z_b) / (z_r
+// z_b) per unit depth, between the light's ShadowFilterRadius and the reach (Penumbra.y of the tile, which the views' guard
+// band holds, so penumbrae cross the cube's seams without a step). The sun's four-tap tent filters every edge; from one to two
+// texels of radius a Vogel disk of Penumbra.z taps (the sun's ShadowFilterQuality) turned per pixel by the fixed blue-noise
+// tile takes over: nothing turns with the frame. Taps compare with the receiver's plane (affine in the image), kept from half
+// the receiver's depth to its own, so a receiver the light grazes does not shadow itself across a wide kernel.
+float SampleSoftLocalShadow(uint slot, float4x4 viewProjection, float4 tile, float3 offsetPosition, float3 normal, float4 clip, float3 ndc,
+	float2 tileUV, int2 pixel)
+{
+	float4 parameters = u_LocalShadows[slot].Parameters;
+	float4 penumbra = u_LocalShadows[slot].Penumbra;
+	float3 lightPosition = u_LocalShadows[slot].Light.xyz;
+	float atlasSize = float(TextureSize(u_LocalShadowAtlas, 0).x);
+	SoftLocalShadowView view;
+	view.TileTexels = tile.z * atlasSize;
+	view.TileMin = tile.xy * atlasSize;
+	view.TileMax = view.TileMin + view.TileTexels;
+	view.Texel = view.TileMin + tileUV * view.TileTexels;
+	view.ReceiverDepth = clip.w;
+	// The view's depth along its axis for an NDC depth d is DepthB / (d + DepthA); a world direction of unit depth through NDC
+	// (x, y) is forward + rowX x + rowY y.
+	float3 forward = viewProjection[3].xyz;
+	view.DepthA = -dot(viewProjection[2].xyz, forward);
+	view.DepthB = dot(viewProjection[2], float4(lightPosition, 1.0));
+	float3 rowX = viewProjection[0].xyz / max(dot(viewProjection[0].xyz, viewProjection[0].xyz), 1e-12);
+	float3 rowY = viewProjection[1].xyz / max(dot(viewProjection[1].xyz, viewProjection[1].xyz), 1e-12);
+	float2 ndcPerTexel = float2(2.0, -2.0) / view.TileTexels;
+	// The receiver's plane (through the offset position, with its normal): its NDC depth is
+	// DepthB * dot(normal, ray) / dot(normal, offset - light) - DepthA, affine in the image.
+	float planeOffset = dot(normal, offsetPosition - lightPosition);
+	view.Reference = ndc.z;
+	view.Gradient = float2(0.0);
+	if (abs(planeOffset) > 1e-6 * view.ReceiverDepth)
+		view.Gradient = view.DepthB * float2(dot(normal, rowX), dot(normal, rowY)) * ndcPerTexel / planeOffset;
+	view.Low = ndc.z;
+	view.High = view.DepthB / (0.5 * view.ReceiverDepth) - view.DepthA;
+	view.TexelsPerSpread = penumbra.x / max(tile.w, 1e-12);
+	view.Reach = max(penumbra.y * view.TileTexels, 1.0);
+	view.Floor = clamp(parameters.z, 0.0, view.Reach);
+
+	// The search: blockers anywhere from the view's near plane to the receiver, within the reach; then, as long as it lets a finer
+	// level hold the region, again over the region the nearest blocker that reaches the receiver can shadow (at a contact the
+	// cells there, so the blockers' depth is the contact's).
+	float region = GetSoftLocalShadowExtent(view, 1.0);
+	int level = GetSoftLocalShadowLevel(region, view.TileTexels);
+	SoftLocalShadowCells cells = ReadSoftLocalShadowCells(view, region, level);
+	for (int pass = 0; pass < 3 && !cells.Lit && !cells.Umbra; pass++)
+	{
+		float finer = GetSoftLocalShadowExtent(view, cells.Nearest);
+		int finerLevel = GetSoftLocalShadowLevel(finer, view.TileTexels);
+		if (finerLevel >= level)
+			break;
+		region = finer;
+		level = finerLevel;
+		cells = ReadSoftLocalShadowCells(view, region, level);
+	}
+	if (cells.Lit)
+		return 1.0;
+	if (cells.Umbra)
+		return 0.0;
+
+	// The blockers' mean depth from the atlas's texels over the region the nearest blocker that reaches the receiver can shadow:
+	// the cells hold only the nearest depth of a large region, so a thin caster near the light (a lamp's cage, its wire) would
+	// make every receiver around take its depth and blur a crate's shadow at its foot over the reach. Texels weigh blockers by
+	// what they cover, and their mean is taken along the view's axis, not in NDC (where a caster near the light outweighs any
+	// number of others: NDC depth is affine in 1 / z). Without a blocking texel among them (a thin caster the taps missed),
+	// the cells' mean; without that, the floor.
+	float2 lowest = view.TileMin + 0.5;
+	float2 highest = view.TileMax - 0.5;
+	float searchRadius = GetSoftLocalShadowRadius(view, cells.Nearest);
+	const float2x2 golden = transpose(float2x2(cos(c_GoldenAngle), sin(c_GoldenAngle), -sin(c_GoldenAngle), cos(c_GoldenAngle)));
+	float searchTurn = TWO_PI * BlueNoise(pixel, int2(7, 29));
+	float2 searchDirection = float2(cos(searchTurn), sin(searchTurn));
+	float blockerSum = 0.0;
+	float blockerCount = 0.0;
+	// The four texels under the lookup first: a caster whose penumbra is narrower than a texel (a crate seen by a small bulb)
+	// blocks only there, its texels farther off lying beside every path to the receiver.
+	for (int tap = 0; tap < 4 + c_SoftLocalShadowSearchTaps; tap++)
+	{
+		float2 offset = float2((tap & 1) == 0 ? -0.5 : 0.5, (tap & 2) == 0 ? -0.5 : 0.5);
+		if (tap >= 4)
+		{
+			float share = (float(tap - 4) + 0.5) / float(c_SoftLocalShadowSearchTaps);
+			offset = searchRadius * sqrt(share) * searchDirection;
+			searchDirection = mul(golden, searchDirection);
+		}
+		float2 texel = clamp(view.Texel + offset, lowest, highest);
+		float depth = u_LocalShadowAtlas.Load(int3(int2(texel), 0)).r;
+		if (depth > GetSoftLocalShadowBlockerReference(view, floor(texel) + 0.5 - view.Texel))
+		{
+			blockerSum += GetSoftLocalShadowDepth(view, depth);
+			blockerCount += 1.0;
+		}
+	}
+	float radius = view.Floor;
+	if (blockerCount > 0.0)
+		radius = GetSoftLocalShadowRadiusAt(view, blockerSum / blockerCount);
+	else if (cells.BlockerWeight > 0.0)
+		radius = GetSoftLocalShadowRadius(view, cells.BlockerDepth);
+	// The comparison sampler tests reference < stored: true where a caster is nearer to the light (reversed-Z). Explicit levels:
+	// lights are shaded in non-uniform control flow, where implicit derivatives are undefined.
+	float tent = 0.0;
+	for (int tap = 0; tap < 4; tap++)
+	{
+		float2 offset = float2((tap & 1) == 0 ? -0.5 : 0.5, (tap & 2) == 0 ? -0.5 : 0.5);
+		float2 texel = clamp(view.Texel + offset, lowest, highest);
+		tent += 0.25 * u_LocalShadowAtlas.SampleCmpLevelZero(u_ShadowCompareSampler, texel / atlasSize, GetSoftLocalShadowReference(view, texel - view.Texel));
+	}
+	float shadowed = tent;
+	float diskWeight = clamp(radius - 1.0, 0.0, 1.0);
+	if (diskWeight > 0.0)
+	{
+		int taps = max(int(penumbra.z), 1);
+		// Shifted apart from the search's (7, 29), the sun's disk (0, 0) and the rect lights' lattices (17, 43), (43, 17).
+		float turn = TWO_PI * BlueNoise(pixel, int2(29, 7));
+		float2 direction = float2(cos(turn), sin(turn));
+		float disk = 0.0;
+		for (int tap = 0; tap < taps; tap++)
+		{
+			float2 texel = clamp(view.Texel + radius * sqrt((float(tap) + 0.5) / float(taps)) * direction, lowest, highest);
+			disk += u_LocalShadowAtlas.SampleCmpLevelZero(u_ShadowCompareSampler, texel / atlasSize, GetSoftLocalShadowReference(view, texel - view.Texel));
+			direction = mul(golden, direction);
+		}
+		shadowed = lerp(tent, disk / float(taps), diskWeight);
+	}
+	return 1.0 - shadowed;
+}
+
 // Fraction of a shadowed point or spot light's light reaching a surface (1 = fully lit, also outside its views), at a
 // camera-relative position with its geometric normal (facing the viewer): percentage-closer filtering over 16 rotated taps
 // within the filter radius, kept inside the view's tile (its guard band holds what the taps reach beyond the view's own
-// region). The depth bias moves the lookup toward the light and the normal bias off the surface, both in texels of the tile
+// region), or the soft filter where the light has one (SampleSoftLocalShadow). The depth bias moves the lookup toward the light and the normal bias off the surface, both in texels of the tile
 // at the surface's depth; the light's strength (its fade) mixes the result toward lit.
 float SampleLocalShadow(uint slot, float3 relativePosition, float3 normal, float2 pixel)
 {
@@ -79,6 +366,11 @@ float SampleLocalShadow(uint slot, float3 relativePosition, float3 normal, float
 	float2 tileUV = NDCToUV(ndc.xy);
 	if (any((tileUV < float2(0.0))) || any((tileUV > float2(1.0))))
 		return 1.0;
+	if (u_LocalShadows[slot].Penumbra.x > 0.0)
+	{
+		float soft = SampleSoftLocalShadow(slot, viewProjection, tile, offsetPosition, normal, clip, ndc, tileUV, int2(pixel));
+		return lerp(1.0, soft, clamp(parameters.w, 0.0, 1.0));
+	}
 	float2 atlasTexel = 1.0 / float2(TextureSize(u_LocalShadowAtlas, 0));
 	float2 uv = tile.xy + tileUV * tile.z;
 	float2 lowest = tile.xy + 0.5 * atlasTexel;
