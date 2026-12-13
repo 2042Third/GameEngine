@@ -175,8 +175,10 @@ namespace Strata
 	public:
 		// `moved`: the entities a move writes (top-level ones; their descendants come along), `primary` the active one.
 		// `startWorlds`, when given (one per moved entity), are their world transforms where the move started: entities a move
-		// already took elsewhere are measured where they are and their points taken back to the start.
-		static SnapSources Measure(const Scene& scene, std::span<const Entity> moved, UUID primary, std::span<const glm::mat4> startWorlds = {});
+		// already took elsewhere are measured where they are and their points taken back to the start. `maxVertices`: the mesh
+		// vertices read at most (beyond them, box corners only).
+		static SnapSources Measure(const Scene& scene, std::span<const Entity> moved, UUID primary, std::span<const glm::mat4> startWorlds = {},
+			size_t maxVertices = TransformSnap::c_MaxSourceVertices);
 
 		// Whether an entity is moved (it or an ancestor is one of the moved entities).
 		bool IsMoved(Entity entity) const { return m_Moved.contains(entity.GetHandle()); }

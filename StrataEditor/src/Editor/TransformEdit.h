@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Editor/SceneQuery.h"
 #include "Editor/TransformSnap.h"
 
 #include <Strata/Core/UUID.h>
@@ -14,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Strata
@@ -170,13 +172,20 @@ namespace Strata
 		// axes it moved along (the others keep their start), instead of moving it by multiples of a step.
 		void SetGridStep(float step) { m_GridStep = step; }
 		// Element snapping of moves: while a target is set, Update puts the snap base on it (TransformDrag::ResolveSnap) instead
-		// of following the gizmo, kept to the axes the gizmo moved along in `frame` (the world's or the primary entity's
-		// rotation: one axis, a plane, or a free move when it moved along all three). nullopt: the gizmo's move again.
+		// of following the gizmo, kept to the axes of `frame` (the world's or the primary entity's rotation) that the dragged
+		// handle moves along: `axes` holds their bits (1 << 0 for X, 1 << 1 for Y, 1 << 2 for Z), one for an arrow, two for a
+		// plane handle, all three (or none) for the center, a free move. The handle decides, never the offset: an arrow brought
+		// back to its start (no offset) still keeps to its axis. nullopt: the gizmo's move again.
 		void SetSnapTarget(const std::optional<SnapHit>& hit, SnapBase base = SnapBase::Closest, bool align = false,
-			const glm::quat& frame = glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+			const glm::quat& frame = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), uint32_t axes = c_AllSnapAxes);
+		static constexpr uint32_t c_AllSnapAxes = 0b111;
 		// The element target of the request near its point, never on what the drag moves (TransformSnap::FindTarget). The
-		// first call reads the moved selection's snap points (SnapSources::Measure), once per drag.
+		// first call reads the moved selection's snap points (SnapSources::Measure), once per drag. A request like the last
+		// one (the same point, radius, targets, camera, filter and cursor) in the same state of the scene (SceneQueryState:
+		// transforms, hierarchy, visibility, meshes and loads) answers from the last search: a move held still searches
+		// nothing (GetSnapSearchCount counts the searches).
 		std::optional<SnapHit> FindSnapTarget(Scene& scene, const SnapRequest& request);
+		uint64_t GetSnapSearchCount() const { return m_SnapSearches; }
 		// The move that lands the base on the target from a free offset, kept to the constraint (SnapSources::Resolve around
 		// the drag's center and move base).
 		SnapMove ResolveSnap(const Scene& scene, const SnapHit& hit, const glm::vec3& freeOffset, const SnapConstraint& constraint, SnapBase base,
@@ -192,6 +201,9 @@ namespace Strata
 		// Whether Apply could write now (the scene, the primary entity and the selection are the drag's): false with the reason
 		// where Apply would fail whatever the delta.
 		bool CanApply(const EditorContext& context, std::string* outError = nullptr) const;
+		// Whether Apply of `delta` would succeed, writing nothing: false with the reason where it would fail (an entity under a
+		// parent of zero scale cannot move).
+		bool CanApplyDelta(const EditorContext& context, const TransformDelta& delta, std::string* outError = nullptr) const;
 		// Where rotations turn and scaling scales around: the pivot at the start.
 		glm::vec3 GetCenter() const { return glm::vec3(m_GizmoStart[3]); }
 		// What a move is measured and snapped from (Blender's snap base): the center, except around the 3D cursor, which only
@@ -216,6 +228,9 @@ namespace Strata
 
 		TransformDrag() = default;
 		const SnapSources& GetSnapSources(const Scene& scene);
+		// Every dragged entity's local transform after `delta` (entities deleted meanwhile left out), or false with the reason.
+		bool ComputeResults(const Scene& scene, const TransformDelta& delta, std::vector<std::pair<Entity, TransformComponent>>& outResults,
+			std::string* outError) const;
 	private:
 		std::weak_ptr<Scene> m_Scene;
 		GizmoOperation m_Operation = GizmoOperation::Translate;
@@ -233,7 +248,19 @@ namespace Strata
 		SnapBase m_SnapBase = SnapBase::Closest;
 		bool m_SnapAlign = false;
 		glm::quat m_SnapFrame = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+		uint32_t m_SnapAxes = c_AllSnapAxes;
 		glm::vec3 m_SnapSource = glm::vec3(0.0f);
+		// The last search (FindSnapTarget), what it was asked and in which state of the scene.
+		struct SnapSearch
+		{
+			SnapRequest Request;
+			glm::mat4 View = glm::mat4(1.0f);
+			glm::mat4 Projection = glm::mat4(1.0f);
+			SceneQueryState State;
+			std::optional<SnapHit> Hit;
+		};
+		std::optional<SnapSearch> m_LastSnapSearch;
+		uint64_t m_SnapSearches = 0;
 		std::string m_MergeKey;
 		std::string m_Name;
 	};

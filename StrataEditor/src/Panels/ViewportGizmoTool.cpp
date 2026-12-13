@@ -192,6 +192,10 @@ namespace Strata
 				&world[0][0], nullptr, stepSnapping ? snap : nullptr);
 			overHandle = !overBefore && ImGuizmo::IsOverNow();
 			dragging = ImGuizmo::IsUsing();
+			// The handle being dragged (asked within the gizmo's ID; the release frame no longer has one): a snapped move keeps
+			// to its axes.
+			if (const std::optional<uint32_t> axes = GetMoveAxes(static_cast<int>(ImGuizmo::GetActiveHandleType())))
+				m_DragAxes = *axes;
 		}
 
 		// The frame the mouse is released still carries the last movement (and snap step): apply it, then end the drag.
@@ -221,7 +225,7 @@ namespace Strata
 				if (!Math::DecomposeTransform(m_Drag->GetGizmoStart(), translation, frame, scale))
 					frame = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 			}
-			m_Drag->SetSnapTarget(m_SnapHit, settings.SnapWith, settings.AlignToSurface, frame);
+			m_Drag->SetSnapTarget(m_SnapHit, settings.SnapWith, settings.AlignToSurface, frame, m_DragAxes);
 		}
 		std::string error;
 		if (changed && m_Drag && !m_Drag->Update(context, world, &error))
@@ -271,6 +275,25 @@ namespace Strata
 		m_SnapHit.reset();
 	}
 
+	std::optional<uint32_t> ViewportGizmoTool::GetMoveAxes(int handleType)
+	{
+		constexpr uint32_t x = 1u << 0;
+		constexpr uint32_t y = 1u << 1;
+		constexpr uint32_t z = 1u << 2;
+		switch (static_cast<ImGuizmo::MOVETYPE>(handleType))
+		{
+			case ImGuizmo::MT_MOVE_X:      return x;
+			case ImGuizmo::MT_MOVE_Y:      return y;
+			case ImGuizmo::MT_MOVE_Z:      return z;
+			case ImGuizmo::MT_MOVE_YZ:     return y | z;
+			case ImGuizmo::MT_MOVE_ZX:     return z | x;
+			case ImGuizmo::MT_MOVE_XY:     return x | y;
+			case ImGuizmo::MT_MOVE_SCREEN: return x | y | z;
+			default:                       break;
+		}
+		return std::nullopt;
+	}
+
 	void ViewportGizmoTool::End(EditorContext& context)
 	{
 		// Also cancels ImGuizmo's own drag, which would otherwise stay active while no Manipulate call sees the mouse released
@@ -279,6 +302,7 @@ namespace Strata
 		if (ImGuizmo::IsUsing())
 			ImGuizmo::Enable(false);
 		m_SnapHit.reset();
+		m_DragAxes = TransformDrag::c_AllSnapAxes;
 		if (!m_Drag)
 			return;
 		m_Drag->End(context);

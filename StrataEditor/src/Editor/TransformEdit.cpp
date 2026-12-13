@@ -5,6 +5,7 @@
 
 #include <Strata/Core/Log.h>
 #include <Strata/Math/Math.h>
+#include <Strata/Renderer/SceneRenderer.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
 
@@ -328,22 +329,20 @@ namespace Strata
 				const glm::vec3 offset = translation - startTranslation;
 				if (m_SnapTarget)
 				{
-					// The axes the gizmo moved along (a handle moves along one or two of its frame's axes, its center along all
-					// three): the snapped move keeps to them.
+					// The axes of the handle being dragged (an arrow's one, a plane handle's two; the center's three are a free
+					// move): the snapped move keeps to them, wherever the mouse took the gizmo.
 					SnapConstraint constraint;
-					const glm::vec3 local = glm::conjugate(m_SnapFrame) * offset;
-					const float length = glm::length(offset);
 					const glm::mat3 axes = glm::mat3_cast(m_SnapFrame);
+					uint32_t count = 0;
 					for (int axis = 0; axis < 3; axis++)
 					{
-						if (std::abs(local[axis]) > length * 1e-4f && constraint.Count < 2)
-							constraint.Axes[constraint.Count] = axes[axis];
-						if (std::abs(local[axis]) > length * 1e-4f)
-							constraint.Count++;
+						if ((m_SnapAxes & (1u << axis)) == 0)
+							continue;
+						if (count < 2)
+							constraint.Axes[count] = axes[axis];
+						count++;
 					}
-					// Along all three: free.
-					if (constraint.Count > 2)
-						constraint.Count = 0;
+					constraint.Count = count <= 2 ? count : 0;
 					const Ref<Scene> scene = m_Scene.lock();
 					if (scene)
 					{
@@ -373,12 +372,13 @@ namespace Strata
 		return Apply(context, delta, outError);
 	}
 
-	void TransformDrag::SetSnapTarget(const std::optional<SnapHit>& hit, SnapBase base, bool align, const glm::quat& frame)
+	void TransformDrag::SetSnapTarget(const std::optional<SnapHit>& hit, SnapBase base, bool align, const glm::quat& frame, uint32_t axes)
 	{
 		m_SnapTarget = hit;
 		m_SnapBase = base;
 		m_SnapAlign = align;
 		m_SnapFrame = glm::normalize(frame);
+		m_SnapAxes = axes & c_AllSnapAxes;
 	}
 
 	const SnapSources& TransformDrag::GetSnapSources(const Scene& scene)
@@ -406,7 +406,26 @@ namespace Strata
 	std::optional<SnapHit> TransformDrag::FindSnapTarget(Scene& scene, const SnapRequest& request)
 	{
 		const SnapSources& sources = GetSnapSources(scene);
-		return TransformSnap::FindTarget(scene, request, [&sources](Entity entity) { return sources.IsMoved(entity); });
+		const glm::mat4 view = request.View.Camera ? request.View.Camera->View : glm::mat4(1.0f);
+		const glm::mat4 projection = request.View.Camera ? request.View.Camera->Projection : glm::mat4(1.0f);
+		// The same question about the same scene: the same answer, without walking the meshes again (G looks every frame).
+		const SceneQueryState state = SceneQuery::GetState(scene);
+		if (m_LastSnapSearch)
+		{
+			const SnapSearch& last = *m_LastSnapSearch;
+			const SnapRequest& asked = last.Request;
+			if (asked.Point == request.Point && asked.RadiusPixels == request.RadiusPixels && asked.Targets == request.Targets
+				&& asked.Visibility == request.Visibility && asked.Cursor == request.Cursor && asked.Occlusion == request.Occlusion
+				&& asked.View.ViewportSize == request.View.ViewportSize && (asked.View.Camera != nullptr) == (request.View.Camera != nullptr)
+				&& last.View == view && last.Projection == projection && last.State == state)
+			{
+				return last.Hit;
+			}
+		}
+		m_SnapSearches++;
+		std::optional<SnapHit> hit = TransformSnap::FindTarget(scene, request, [&sources](Entity entity) { return sources.IsMoved(entity); });
+		m_LastSnapSearch = SnapSearch { request, view, projection, state, hit };
+		return hit;
 	}
 
 	SnapMove TransformDrag::ResolveSnap(const Scene& scene, const SnapHit& hit, const glm::vec3& freeOffset, const SnapConstraint& constraint, SnapBase base,
@@ -438,7 +457,16 @@ namespace Strata
 		return true;
 	}
 
-	bool TransformDrag::Apply(EditorContext& context, const TransformDelta& delta, std::string* outError)
+	bool TransformDrag::CanApplyDelta(const EditorContext& context, const TransformDelta& delta, std::string* outError) const
+	{
+		if (!CanApply(context, outError))
+			return false;
+		std::vector<std::pair<Entity, TransformComponent>> results;
+		return ComputeResults(*context.GetActiveScene(), delta, results, outError);
+	}
+
+	bool TransformDrag::ComputeResults(const Scene& scene, const TransformDelta& delta, std::vector<std::pair<Entity, TransformComponent>>& results,
+		std::string* outError) const
 	{
 		auto fail = [outError](std::string message)
 		{
@@ -447,9 +475,6 @@ namespace Strata
 			return false;
 		};
 
-		if (!CanApply(context, outError))
-			return false;
-		const Ref<Scene>& scene = context.GetActiveScene();
 		if (!IsFinite(delta.Translation) || !IsFinite(delta.Scale) || !IsFinite(delta.Rotation) || !IsFinite(delta.ScaleFrame))
 		{
 			return fail("The transform change is not finite");
@@ -469,14 +494,14 @@ namespace Strata
 		const glm::mat3 positionScale = frame * scaleMatrix * glm::transpose(frame);
 
 		// Computed for every entity before anything is written, so a failure changes nothing.
-		std::vector<std::pair<Entity, TransformComponent>> results;
+		results.clear();
 		for (const DraggedEntity& dragged : m_Entities)
 		{
-			Entity entity = scene->GetEntityByUUID(dragged.ID);
+			Entity entity = scene.GetEntityByUUID(dragged.ID);
 			if (!entity)
 				continue; // Deleted during the drag (e.g. by a running script)
 			Entity parent = entity.GetParent();
-			const glm::mat4 parentWorld = parent ? scene->GetWorldTransform(parent) : glm::mat4(1.0f);
+			const glm::mat4 parentWorld = parent ? scene.GetWorldTransform(parent) : glm::mat4(1.0f);
 
 			// What does not change stays exactly as it was: an identity delta writes the start values.
 			TransformComponent local = dragged.StartLocal;
@@ -544,6 +569,17 @@ namespace Strata
 				return fail(fmt::format("'{}': the transform is not finite", entity.GetName()));
 			results.emplace_back(entity, local);
 		}
+		return true;
+	}
+
+	bool TransformDrag::Apply(EditorContext& context, const TransformDelta& delta, std::string* outError)
+	{
+		if (!CanApply(context, outError))
+			return false;
+		const Ref<Scene>& scene = context.GetActiveScene();
+		std::vector<std::pair<Entity, TransformComponent>> results;
+		if (!ComputeResults(*scene, delta, results, outError))
+			return false;
 
 		std::vector<UUID> ids;
 		for (const auto& [entity, local] : results)

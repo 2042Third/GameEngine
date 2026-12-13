@@ -33,6 +33,10 @@ namespace Strata
 		// ImGuizmo's size of the gizmo (in clip space across the image's longer side, as ImGuizmo measures it) that draws its
 		// axes c_GizmoPixels long at the UI scale, in an image of `imageSize` UI units.
 		static float GetGizmoClipSize(const glm::vec2& imageSize, float uiScale);
+		// The axes a translation handle of ImGuizmo moves along (`handleType` an ImGuizmo::MOVETYPE), as the bits
+		// TransformDrag::SetSnapTarget takes: one for an arrow, two for a plane handle, all three for the center; nullopt for a
+		// type that is no translation handle (none, a ring, a scale handle).
+		static std::optional<uint32_t> GetMoveAxes(int handleType);
 
 		// Esc or a right click during a drag cancels it: the dragged entities go back where the drag started, with no undo step.
 		ViewportToolInput HandleInput(const ViewportToolContext& context) override;
@@ -58,6 +62,8 @@ namespace Strata
 		std::optional<SnapTarget> m_SnapTextHit;
 		// The element the drag snaps onto (element snapping: ViewportToolSettings::SnapTo), found when the gizmo moves.
 		std::optional<SnapHit> m_SnapHit;
+		// The axes of the translation handle being dragged (GetMoveAxes), kept from its first frame to the release.
+		uint32_t m_DragAxes = TransformDrag::c_AllSnapAxes;
 		uint32_t m_Slot = 1; // The slot of the last Draw: End and Cancel speak to its ImGuizmo ID
 	};
 

@@ -18,6 +18,19 @@ namespace Strata::UI
 	namespace
 	{
 
+		// What of the selection lands on the element, in a line each (the Snap With choices).
+		const char* GetSnapBaseTooltip(SnapBase base)
+		{
+			switch (base)
+			{
+				case SnapBase::Closest: return "The selection's corner or vertex nearest the element; on a surface the selection rests on it";
+				case SnapBase::Center:  return "The point the move is measured from: the gizmo's (the pivot)";
+				case SnapBase::Median:  return "The middle of the moved entities' origins";
+				case SnapBase::Active:  return "The active entity's origin (the one selected last)";
+			}
+			return "";
+		}
+
 		// Fields of the snap steps popup, in text heights.
 		constexpr float c_SnapFieldWidthInFontSizes = 8.0f;
 
@@ -127,24 +140,57 @@ namespace Strata::UI
 				}
 				return names;
 			};
-			for (const SnapTarget target : c_SnapTargetOrder)
+			// The step: Increment, Grid, or None (moves follow the mouse between elements), which needs an element to snap to.
+			ImGui::AlignTextToFramePadding();
+			ImGui::TextUnformatted("Step");
+			const std::optional<SnapTarget> currentStep = settings.SnapTo.GetStep();
+			for (const SnapTarget target : { SnapTarget::Increment, SnapTarget::Grid })
 			{
-				const bool step = target == SnapTarget::Increment || target == SnapTarget::Grid;
-				bool on = settings.SnapTo.Has(target);
-				const bool pressed = step ? ImGui::RadioButton(GetSnapTargetLabel(target), on) : ImGui::Checkbox(GetSnapTargetLabel(target), &on);
-				ItemProbe::Record(fmt::format("Toolbar.SnapTo.{}", SnapTargetToString(target)));
-				if (pressed)
+				ImGui::SameLine();
+				if (ImGui::RadioButton(GetSnapTargetLabel(target), currentStep == target) && currentStep != target)
 				{
 					SnapTargets targets = settings.SnapTo;
-					// A step's radio button pressed again turns the step off (moves then snap to elements only).
-					targets.Set(target, step ? !settings.SnapTo.Has(target) : on);
+					targets.Set(target, true);
+					change["snapTo"] = targetsParameter(targets);
+				}
+				ItemProbe::Record(fmt::format("Toolbar.SnapTo.{}", SnapTargetToString(target)));
+				ImGui::SetItemTooltip("%s", target == SnapTarget::Increment ? "Moves go by whole steps of the move step below"
+					: "Moved positions land on the grid of the move step (absolute)");
+			}
+			ImGui::SameLine();
+			const bool canDropStep = settings.SnapTo.HasElements();
+			ImGui::BeginDisabled(!canDropStep);
+			if (ImGui::RadioButton("None", !currentStep) && currentStep)
+			{
+				SnapTargets targets = settings.SnapTo;
+				targets.Set(*currentStep, false);
+				change["snapTo"] = targetsParameter(targets);
+			}
+			ImGui::EndDisabled();
+			ItemProbe::Record("Toolbar.SnapTo.None", canDropStep);
+			ImGui::SetItemTooltip("%s", canDropStep ? "Moves follow the mouse freely until an element is near"
+				: "Tick an element below first: without a step or an element there is nothing to snap to");
+			ImGui::Separator();
+			for (const SnapTarget target : c_SnapTargetOrder)
+			{
+				if (target == SnapTarget::Increment || target == SnapTarget::Grid)
+					continue;
+				bool on = settings.SnapTo.Has(target);
+				if (ImGui::Checkbox(GetSnapTargetLabel(target), &on))
+				{
+					SnapTargets targets = settings.SnapTo;
+					targets.Set(target, on);
 					if (!targets.IsEmpty())
 						change["snapTo"] = targetsParameter(targets);
 				}
-				if (target == SnapTarget::Increment)
-					ImGui::SameLine();
-				if (target == SnapTarget::Grid)
-					ImGui::Separator();
+				ItemProbe::Record(fmt::format("Toolbar.SnapTo.{}", SnapTargetToString(target)));
+			}
+			// Ticked elements do nothing while snapping is off (as in Blender): say so where they are ticked.
+			if (!settings.Snap && settings.SnapTo.HasElements())
+			{
+				ImGui::TextDisabled("Snapping is off: turn on the magnet, or hold %s while moving",
+					KeymapInput::GetShortcutText(KeymapActions::c_SnapInvert) ? KeymapInput::GetShortcutText(KeymapActions::c_SnapInvert) : "the snap key");
+				ItemProbe::Record("Toolbar.SnapOff");
 			}
 			if (settings.SnapTo.HasElements())
 			{
@@ -155,6 +201,7 @@ namespace Strata::UI
 					if (ImGui::RadioButton(SnapBaseToString(base), settings.SnapWith == base))
 						change["snapBase"] = SnapBaseToString(base);
 					ItemProbe::Record(fmt::format("Toolbar.SnapBase.{}", SnapBaseToString(base)));
+					ImGui::SetItemTooltip("%s", GetSnapBaseTooltip(base));
 					if (base != c_SnapBaseOrder[std::size(c_SnapBaseOrder) - 1])
 						ImGui::SameLine();
 				}

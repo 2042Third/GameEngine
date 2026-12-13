@@ -34,21 +34,30 @@ namespace Strata
 
 		std::optional<SnapRequest> MakeRequest(const ViewportToolContext& context, const ViewportToolSettings& settings)
 		{
-			if (!settings.SnapTo.HasElements() || !ImGui::IsMousePosValid())
+			if (!ImGui::IsMousePosValid())
 				return std::nullopt;
-			EditorContext& editor = context.GetEditor();
 			const ImVec2 mouse = ImGui::GetIO().MousePos;
+			return MakeRequest(context.GetEditor(), settings, context.Slot, { &context.View.Camera, context.ImageRect.Size },
+				glm::vec2(mouse.x, mouse.y) - context.ImageRect.Min, ImGui::GetFontSize());
+		}
+
+		std::optional<SnapRequest> MakeRequest(const EditorContext& editor, const ViewportToolSettings& settings, uint32_t slot, const SceneQueryView& view,
+			const glm::vec2& point, float fontSize)
+		{
+			if (!settings.SnapTo.HasElements())
+				return std::nullopt;
 			SnapRequest request;
-			request.View = { &context.View.Camera, context.ImageRect.Size };
-			request.Point = glm::vec2(mouse.x, mouse.y) - context.ImageRect.Min;
-			request.RadiusPixels = ImGui::GetFontSize() * TransformSnap::c_RadiusInFontSizes;
+			request.View = view;
+			request.Point = point;
+			// Within about a text height of the mouse at every UI scale, as Blender's.
+			request.RadiusPixels = fontSize * TransformSnap::c_RadiusInFontSizes;
 			request.Targets = settings.SnapTo;
 			// Not onto what the view leaves out; a locked surface still catches a move, as it catches a Resize face.
-			request.Visibility = editor.GetViewport().GetVisibility().GetViewFilter(context.Slot);
+			request.Visibility = editor.GetViewport().GetVisibility().GetViewFilter(slot);
 			const SceneCursor& cursor = editor.GetSceneCursor();
 			if (cursor.Visible)
 				request.Cursor = cursor.Position;
-			if (editor.GetViewport().GetView(context.Slot).GetSettings().SelectThrough)
+			if (editor.GetViewport().GetView(slot).GetSettings().SelectThrough)
 				request.Occlusion = SceneFeatureOcclusion::Through;
 			return request;
 		}
@@ -71,14 +80,20 @@ namespace Strata
 			if (source)
 			{
 				if (const std::optional<glm::vec2> from = ToScreen(context, *source))
+				{
 					drawList->AddLine(ImVec2(from->x, from->y), ImVec2(target->x, target->y), ImGui::GetColorU32(colors.TextSecondary), std::max(1.0f, thickness * 0.5f));
+					UI::ItemProbe::RecordRect("Viewport.SnapMarker.Source", ImVec2(from->x, from->y), ImVec2(from->x, from->y));
+				}
 			}
 			if (hit.Target == SnapTarget::Edge || hit.Target == SnapTarget::EdgeCenter)
 			{
 				const std::optional<glm::vec2> start = ToScreen(context, hit.EdgeStart);
 				const std::optional<glm::vec2> end = ToScreen(context, hit.EdgeEnd);
 				if (start && end)
+				{
 					drawList->AddLine(ImVec2(start->x, start->y), ImVec2(end->x, end->y), accent, thickness);
+					UI::ItemProbe::RecordRect("Viewport.SnapMarker.Edge", ImVec2(start->x, start->y), ImVec2(end->x, end->y));
+				}
 			}
 			else if (hit.Target == SnapTarget::Surface)
 			{

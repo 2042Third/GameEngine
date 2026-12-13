@@ -265,7 +265,8 @@ namespace Strata
 
 	}
 
-	SnapSources SnapSources::Measure(const Scene& scene, std::span<const Entity> moved, UUID primary, std::span<const glm::mat4> startWorlds)
+	SnapSources SnapSources::Measure(const Scene& scene, std::span<const Entity> moved, UUID primary, std::span<const glm::mat4> startWorlds,
+		size_t maxVertices)
 	{
 		ST_PROFILE_FUNCTION();
 		SnapSources sources;
@@ -336,7 +337,7 @@ namespace Strata
 				if (!renderer || !renderer->Mesh.IsValid() || !assets)
 					continue;
 				const Ref<Mesh> mesh = assets->GetAsset<Mesh>(renderer->Mesh);
-				if (!mesh || vertices + mesh->GetPositions().size() > TransformSnap::c_MaxSourceVertices)
+				if (!mesh || vertices + mesh->GetPositions().size() > maxVertices)
 					continue;
 				vertices += mesh->GetPositions().size();
 				for (const glm::vec3& position : mesh->GetPositions())
@@ -367,13 +368,19 @@ namespace Strata
 			const glm::vec3 around = individualOrigins && source.Owner < m_Origins.size() ? m_Origins[source.Owner] : center;
 			return around + rotation * (source.Point - around);
 		};
-		auto turnedPoint = [&](const glm::vec3& point) { return center + rotation * (point - center); };
+		// A base point once turned: around the center; with individual origins every entity turns around its own origin, which
+		// stays where it is, so the origins and their mean (Median, Active, and Center, the move base) are not turned at all.
+		auto turnedPoint = [&](const glm::vec3& point) { return individualOrigins ? point : center + rotation * (point - center); };
 
 		glm::vec3 offset(0.0f);
 		if (base == SnapBase::Closest && surface && !m_Points.empty())
 		{
-			// Resting on the surface: the box's center over the target, its lowest point along the normal on the surface.
-			const glm::vec3 boxCenter = turnedPoint(m_BoxCenter);
+			// Resting on the surface: the box's center over the target, its lowest point along the normal on the surface. The box
+			// is the turned points' (where the parts are once turned).
+			AABB turnedBox;
+			for (const SourcePoint& source : m_Points)
+				turnedBox.Expand(turned(source));
+			const glm::vec3 boxCenter = turnedBox.GetCenter();
 			float lift = std::numeric_limits<float>::lowest();
 			for (const SourcePoint& source : m_Points)
 				lift = std::max(lift, glm::dot(boxCenter - turned(source), normal));

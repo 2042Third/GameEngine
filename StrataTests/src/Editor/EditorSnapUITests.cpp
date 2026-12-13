@@ -203,6 +203,11 @@ TEST_SUITE("Editor.UI.Shaping.Snap")
 		// The marker's ring is on the target.
 		const glm::vec2 ring = (glm::vec2(marker->Min.x, marker->Min.y) + glm::vec2(marker->Max.x, marker->Max.y)) * 0.5f;
 		CHECK(glm::distance(ring, rig.ToScreen(target)) < 1.0f);
+		// Its line starts where the corner that lands there was when the move began.
+		const std::optional<UI::ItemProbe::Item> source = UI::ItemProbe::Find("Viewport.SnapMarker.Source");
+		REQUIRE(source);
+		const glm::vec3 moved = glm::vec3(rig.GetScene().GetWorldTransform(rig.GetMoved())[3]) - rig.GetCenter();
+		CHECK(glm::distance(glm::vec2(source->Min.x, source->Min.y), rig.ToScreen(target - moved)) < 1.0f);
 		const std::optional<UI::ItemProbe::Item> header = UI::ItemProbe::Find("Viewport.ModalHeader");
 		REQUIRE(header);
 		CHECK(header->Text.find("| vertex") != std::string::npos);
@@ -304,8 +309,24 @@ TEST_SUITE("Editor.UI.Shaping.Snap")
 		CHECK(tools.SnapTo == SnapTargets { SnapTarget::Increment });
 		REQUIRE(editor.Click("Toolbar.SnapTo.Increment"));
 		CHECK(tools.SnapTo == SnapTargets { SnapTarget::Increment });
-		// Without element targets, the base and alignment are not offered.
+		// Without element targets, the base and alignment are not offered, nor a step of None (nothing would snap).
 		editor.Frames(2);
 		CHECK_FALSE(UI::ItemProbe::Find("Toolbar.SnapBase.Closest"));
+		REQUIRE(UI::ItemProbe::Find("Toolbar.SnapTo.None"));
+		CHECK_FALSE(UI::ItemProbe::Find("Toolbar.SnapTo.None")->Enabled);
+		// With an element ticked, None drops the step: moves follow the mouse until an element is near.
+		REQUIRE(editor.Click("Toolbar.SnapTo.Vertex"));
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("Toolbar.SnapTo.None")->Enabled);
+		REQUIRE(editor.Click("Toolbar.SnapTo.None"));
+		CHECK(tools.SnapTo == SnapTargets { SnapTarget::Vertex });
+		REQUIRE(editor.Click("Toolbar.SnapTo.Grid"));
+		CHECK(tools.SnapTo == SnapTargets { SnapTarget::Grid, SnapTarget::Vertex });
+		// Ticked elements do nothing while the magnet is off: the menu says so.
+		CHECK(tools.Snap);
+		CHECK_FALSE(UI::ItemProbe::Find("Toolbar.SnapOff"));
+		tools.Snap = false;
+		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("Toolbar.SnapOff"));
 	}
 }

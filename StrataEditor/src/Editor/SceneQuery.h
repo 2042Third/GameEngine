@@ -78,8 +78,27 @@ namespace Strata
 	// pose, not the pose drawn. Views are camera-relative, so worlds far from the origin keep their precision. Main thread;
 	// syncs the scene's render scene. Their scratch is reused, so CastNearest and FindNearestFeature, which run per frame,
 	// allocate nothing once warm.
+	// What a query's answer depends on besides its own parameters: the render scene's instances, visibility bits and mesh
+	// slots, the loaded assets, and the scene's transforms (activity too) and hierarchy. Equal states give equal answers, so
+	// callers that ask the same question again can keep the last answer (SceneQuery::GetState).
+	struct SceneQueryState
+	{
+		const void* Scene = nullptr;
+		uint64_t Instances = 0;
+		uint64_t Visibility = 0;
+		uint64_t Slots = 0;
+		uint64_t Assets = 0;
+		uint64_t Transforms = 0;
+		uint64_t Hierarchy = 0;
+
+		bool operator==(const SceneQueryState&) const = default;
+	};
+
 	namespace SceneQuery
 	{
+
+		// The scene's state as the queries see it (syncs its render scene, as they do).
+		SceneQueryState GetState(Scene& scene);
 
 		// The nearest surface the ray meets within maxDistance of its origin (SceneRaycast::Cast, which also leaves out what
 		// is being placed). nullopt when it meets none.
