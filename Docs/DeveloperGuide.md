@@ -4080,7 +4080,9 @@ the simulation, the renderer, the editor and scripts build on.
   (`PrefabInstanceComponent::PrefabVersion`, `SyncedHash`): code that gives an instance its prefab's values calls
   `PrefabInstances::MarkSynced` (`Replace` does), so a prefab changed while a scene was closed updates the scene's
   unmodified instances when it opens (`PrefabSync::CatchUp`), and modified ones are outdated (`prefab.status`;
-  `prefab.apply` refuses them unless `force`). Several actions that form one step go into an `EditorActionGroup`.
+  `prefab.apply` refuses them unless `force`). An instance the change reaches none of the values of (its overrides shield
+  it, or a component gained a field that the prefab's or model's document now stores at the instance's value) takes the
+  new version without an undo step, so opening a scene after such a change leaves it unmodified. Several actions that form one step go into an `EditorActionGroup`.
   Instance roots keep their override list (`PrefabInstanceComponent::Overrides`, `Scene/PrefabOverrides`): edits that go
   through `CommitEdit` keep it; code that records a scene step otherwise and changes instances calls
   `EditorContext::UpdatePrefabOverrides` for its transaction (or sets the list itself, as `prefab.apply` does), and code
