@@ -6,8 +6,9 @@
 // order (the lowest SortOrder first: SceneRenderer::CollectDecals, both draw paths), and Scene/DecalClusters.comp lists those
 // that reach each light cluster in u_ClusterDecals: a count, then up to ST_DECALS_PER_CLUSTER indices, the topmost first, so a
 // full cluster keeps the decals that lie on top. A pixel walks its cluster's list from the bottom up and lays each decal over
-// what lies below it ("over" composition, per channel: base color, normal, roughness with metallic and occlusion, emission);
-// the surface's own values show through what the decals leave uncovered.
+// what lies below it ("over" composition, per channel: base color, normal, roughness with metallic, emission); the surface's
+// own values show through what the decals leave uncovered. Occlusion is the surface's geometry, which paint does not fill: the
+// decals' occlusion maps darken the surface's own occlusion by their coverage and never take it away.
 
 #include "Include/Scene.slang"
 #include "Include/Clusters.slang"
@@ -39,7 +40,9 @@ struct DecalLayers
 {
 	float4 Color;    // The base color
 	float4 Normal;   // The shading normal (world space)
-	float4 Surface;  // x: roughness, y: metallic, z: occlusion (after its material's strength, as the surface's), w: coverage
+	// x: roughness, y: metallic, w: their coverage; z: the factor the surface's occlusion is multiplied by (1: none; the
+	// decals' occlusion after their materials' strength, each by its coverage)
+	float4 Surface;
 	float4 Emission; // The emission (luminance)
 };
 
@@ -48,7 +51,7 @@ DecalLayers GetNoDecals()
 	DecalLayers layers;
 	layers.Color = float4(0.0);
 	layers.Normal = float4(0.0);
-	layers.Surface = float4(0.0);
+	layers.Surface = float4(0.0, 0.0, 1.0, 0.0);
 	layers.Emission = float4(0.0);
 	return layers;
 }
@@ -69,8 +72,11 @@ float ApplyDecalValue(float surface, float value, float coverage)
 	return surface * (1.0 - coverage) + value;
 }
 
+// Outside every decal's normal (coverage 0) the surface's own, to the bit.
 float3 ApplyDecalNormal(float3 surface, float4 layer)
 {
+	if (layer.w <= 0.0)
+		return surface;
 	float3 normal = surface * (1.0 - layer.w) + layer.xyz;
 	float normalLength = length(normal);
 	return normalLength > 1e-5 ? normal / normalLength : surface;
@@ -138,9 +144,10 @@ DecalLayers GatherDecals(float3 relativePosition, float3 vertexNormal, bool fron
 		if ((affects & ST_DECAL_AFFECTS_SURFACE) != 0u)
 		{
 			MaterialMapValues maps = SampleMaterialMaps(material, uv, true);
-			float3 surface = float3(clamp(material.Roughness * maps.Roughness, 0.0, 1.0), clamp(material.Metallic * maps.Metallic, 0.0, 1.0),
-				lerp(1.0, maps.Occlusion, material.OcclusionStrength));
-			layers.Surface = LayDecalOver(layers.Surface, float4(surface, 1.0), coverage);
+			float occlusion = layers.Surface.z * lerp(1.0, lerp(1.0, maps.Occlusion, material.OcclusionStrength), coverage);
+			layers.Surface = LayDecalOver(layers.Surface, float4(clamp(material.Roughness * maps.Roughness, 0.0, 1.0),
+				clamp(material.Metallic * maps.Metallic, 0.0, 1.0), 0.0, 1.0), coverage);
+			layers.Surface.z = occlusion;
 		}
 		if ((affects & ST_DECAL_AFFECTS_EMISSION) != 0u)
 		{

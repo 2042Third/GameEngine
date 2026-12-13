@@ -21,8 +21,6 @@ namespace Strata
 	namespace
 	{
 
-		constexpr uint32_t c_DecalClusterGroupSize = 64; // Scene/DecalClusters.comp
-
 		bool IsFinite(const glm::vec3& value)
 		{
 			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
@@ -36,13 +34,18 @@ namespace Strata
 		ST_PROFILE_STAGE("Render.Extract");
 		m_FrameDecals.clear();
 		m_FrameDecalBounds.clear();
-		const std::span<const RenderData::DecalData> data = renderScene.GetDecals().GetData();
+		const RenderDecals& decals = renderScene.GetDecals();
+		const std::span<const RenderData::DecalData> data = decals.GetData();
 		// Uploaded camera-relative (the shaders' positions are), the subtraction in double so decals near a camera far from the
 		// origin keep their place on the surfaces they lie on; the clusters' bounds are in view space.
 		const glm::dvec3 cameraPosition(camera.Position);
 		const glm::mat3 viewRotation(camera.View);
 		for (const uint32_t record : m_DecalCandidates)
 		{
+			// Records keep their places between syncs (a destroyed decal's is a hole until the next), and both run after this frame's
+			// sync: a record taken by CollectDecals is still there, unless something destroyed its decal in between.
+			if (record >= data.size() || decals.GetEntity(record) == entt::null)
+				continue;
 			RenderData::DecalData decal = data[record];
 			// Its material as the shaders read it: loaded, with its base color map (drawn with the default material, or before its
 			// base color's coverage is known, it would cover its whole box).
@@ -59,6 +62,9 @@ namespace Strata
 			const RenderData::MaterialData* material = m_SceneGPU->GetMaterialData(decal.Material.x);
 			if (material && material->NormalMap == TextureTable::c_FlatNormal)
 				decal.Material.y &= ~RenderData::c_DecalAffectsNormal;
+			// A decal that changes nothing (left with no switch) does not switch the frame to the decal forms.
+			if (!RenderDecals::ChangesSurfaces(decal))
+				continue;
 			decal.AxisX.w = relative.x;
 			decal.AxisY.w = relative.y;
 			decal.AxisZ.w = relative.z;
@@ -73,13 +79,14 @@ namespace Strata
 
 	void SceneRenderer::BuildDecalClusters(nvrhi::ICommandList* commandList)
 	{
+		// A workgroup per cluster (Scene/DecalClusters.comp): x the screen tile, y the depth slice (at most 64 x 64 x 64 clusters,
+		// within the dispatch limits).
 		const glm::uvec3 grid = m_Specification.LightClusterGrid;
-		const uint32_t clusterCount = grid.x * grid.y * grid.z;
 		nvrhi::ComputeState state;
 		state.pipeline = m_DecalClusterPipeline;
 		state.bindings = { m_DecalClusterBindingSet };
 		commandList->setComputeState(state);
-		commandList->dispatch((clusterCount + c_DecalClusterGroupSize - 1) / c_DecalClusterGroupSize, 1, 1);
+		commandList->dispatch(grid.x * grid.y, grid.z, 1);
 	}
 
 }

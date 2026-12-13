@@ -1920,3 +1920,57 @@ TEST_SUITE("PerfGPU.VFX")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }
+
+TEST_SUITE("Perf.VFX")
+{
+	TEST_CASE("10,000 decals come and go in one render scene sync each")
+	{
+		// A world cell or a scene of 10,000 decals streaming in and out: their records are sorted and merged in once per sync, not
+		// shifted per decal (RenderDecals). Times only the syncs; the entities are made and destroyed outside them.
+		constexpr uint32_t c_Decals = 10'000;
+		const AssetHandle stain;
+		const AssetHandle sign;
+		Scene scene("DecalSync");
+		RenderScene& renderScene = RenderScene::Get(scene);
+		renderScene.Sync(nullptr);
+		std::mt19937 random(7);
+		std::uniform_int_distribution<int32_t> order(-DecalComponent::c_SortOrderRange, DecalComponent::c_SortOrderRange);
+		std::vector<Entity> decals;
+		std::vector<double> addTimes;
+		std::vector<double> removeTimes;
+		const auto timeSync = [&]()
+		{
+			const auto start = std::chrono::steady_clock::now();
+			renderScene.Sync(nullptr);
+			return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+		};
+		const auto measure = [&]()
+		{
+			addTimes.clear();
+			removeTimes.clear();
+			for (uint32_t sample = 0; sample < 7; sample++)
+			{
+				decals.clear();
+				for (uint32_t index = 0; index < c_Decals; index++)
+				{
+					Entity entity = scene.CreateEntity("Decal");
+					entity.GetComponent<TransformComponent>().Translation = glm::vec3(static_cast<float>(index % 100), 0.0f, static_cast<float>(index / 100));
+					DecalComponent& decal = entity.AddComponent<DecalComponent>();
+					decal.Material = index % 2 == 0 ? stain : sign;
+					decal.SortOrder = order(random);
+					decals.push_back(entity);
+				}
+				addTimes.push_back(timeSync());
+				REQUIRE(renderScene.GetDecals().GetCount() == c_Decals);
+				scene.DestroyEntities(decals);
+				removeTimes.push_back(timeSync());
+				REQUIRE(renderScene.GetDecals().GetCount() == 0);
+			}
+			const Perf::Measurement add = Perf::Summarize(addTimes);
+			const Perf::Measurement remove = Perf::Summarize(removeTimes);
+			MESSAGE("10,000 decals added: median ", add.MedianMs, " ms; removed: median ", remove.MedianMs, " ms");
+			return Perf::MetricValues { { "Perf.VFX.DecalsAdd10k", add.MedianMs }, { "Perf.VFX.DecalsRemove10k", remove.MedianMs } };
+		};
+		Perf::CheckBudgetsConfirmed({ "Perf.VFX.DecalsAdd10k", "Perf.VFX.DecalsRemove10k" }, measure);
+	}
+}

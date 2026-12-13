@@ -8,6 +8,7 @@
 #include "Strata/Renderer/Material.h"
 #include "Strata/Renderer/MaterialData.h"
 #include "Strata/Renderer/Mesh.h"
+#include "Strata/Renderer/RenderDecals.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
 #include "Strata/Renderer/Renderer.h"
@@ -1390,12 +1391,23 @@ namespace Strata
 		const uint32_t materialSlots = renderScene.GetMaterialSlotCapacity();
 		for (uint32_t record = 0; record < decals.GetCount(); record++)
 		{
+			// A record whose decal was destroyed since the last sync (RenderDecals keeps its place until then).
+			const entt::entity entity = decals.GetEntity(record);
+			if (entity == entt::null)
+				continue;
+			// What the view leaves out by its visibility bits (hidden for editing, outside a local view), as its proxies: decals are
+			// surface content, not the world's light.
+			if (m_ProxyFilter.IsActive() && m_ProxyFilter.Excludes(renderScene.GetVisibilityBits(entity)))
+				continue;
 			const glm::vec3 center(bounds[record]);
 			const float radius = bounds[record].w;
 			if (!frustum.IsSphereVisible(center, radius))
 				continue;
 			const RenderData::DecalData& decal = data[record];
-			// Beyond the distance where it has faded out (FadeDistance's end; 0: never).
+			// Every switch off, or transparent: nothing to draw or request.
+			if (!RenderDecals::ChangesSurfaces(decal))
+				continue;
+			// Beyond the distance where it has faded out (FadeEnd; 0: never).
 			const float distance = static_cast<float>(glm::length(glm::dvec3(center) - cameraPosition));
 			if (decal.Fades.w > 0.0f && distance - radius >= decal.Fades.w)
 				continue;
@@ -1405,9 +1417,10 @@ namespace Strata
 			const float fraction = GetScreenFraction(camera, center, radius);
 			MarkMaterial(slot, fraction > highFraction ? (c_UseView | c_UseHigh) : c_UseView);
 			// Its textures stream as a box projection's do: the finest a texture coordinate shows where the box comes nearest,
-			// along the box's shorter side (one coordinate per box width or height, before the tiling).
+			// along the box's longer side, where a texel spreads over the most pixels (the sparsest side decides, as for meshes:
+			// TextureStreamingPolicy::GetUVPixels).
 			const float worldPixels = TextureStreamingPolicy::GetWorldPixels(viewScale, AABB(center - glm::vec3(radius), center + glm::vec3(radius)));
-			const float unitsPerMeter = std::max(glm::length(glm::vec3(decal.AxisX)), glm::length(glm::vec3(decal.AxisZ)));
+			const float unitsPerMeter = RenderDecals::GetTextureUnitsPerMeter(decal);
 			const float uvPixels = unitsPerMeter > 0.0f ? worldPixels / unitsPerMeter : worldPixels;
 			m_MaterialPixelSizes[slot] = std::max(m_MaterialPixelSizes[slot], fraction * viewportHeight);
 			if (std::isfinite(uvPixels))

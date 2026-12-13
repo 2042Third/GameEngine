@@ -20,7 +20,7 @@ namespace Strata
 	struct RendererGPUStages
 	{
 		FrameStageID Uploads = c_InvalidFrameStage;     // The upload queue's graphics batches (GPUUploadQueue::SubmitBatch)
-		FrameStageID Setup = c_InvalidFrameStage;       // Scene data uploads, environment maps, light and decal clusters
+		FrameStageID Setup = c_InvalidFrameStage;       // Scene data uploads, environment maps, light clusters
 		FrameStageID Aerial = c_InvalidFrameStage;      // The atmosphere's aerial perspective volume (IBL/AtmosphereAerial.comp)
 		FrameStageID Cull = c_InvalidFrameStage;        // Culling dispatches and depth pyramids
 		FrameStageID Shadows = c_InvalidFrameStage;
@@ -38,6 +38,9 @@ namespace Strata
 		FrameStageID DepthOfField = c_InvalidFrameStage; // Depth of field's passes (timed before the motion blur's)
 		FrameStageID Post = c_InvalidFrameStage;        // Exposure, bloom, lens flares, tone mapping, FXAA or the morphological anti-aliasing
 		FrameStageID Overlays = c_InvalidFrameStage;    // Debug views, grid, tints, outline, lines, text, the copy into a target
+		// The decals' cluster lists (Scene/DecalClusters.comp), in frames with decals in view, from the dispatch to the next stage's
+		// start (registered last, so the stages before keep their ids)
+		FrameStageID Decals = c_InvalidFrameStage;
 
 		static const RendererGPUStages& Get();
 	};

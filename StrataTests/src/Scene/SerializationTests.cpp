@@ -100,7 +100,8 @@ namespace
 		decal.AffectsSurface = false;
 		decal.AffectsEmission = false;
 		decal.SortOrder = -7;
-		decal.FadeDistance = glm::vec2(15.0f, 25.0f);
+		decal.FadeStart = 15.0f;
+		decal.FadeEnd = 25.0f;
 		PostProcessComponent& postProcess = lights.AddComponent<PostProcessComponent>();
 		postProcess.Tonemapper = TonemapOperator::AgX;
 		postProcess.Exposure = 1.5f;
@@ -281,7 +282,8 @@ TEST_SUITE("Scene.Serialization")
 		CHECK_FALSE(decal.AffectsSurface);
 		CHECK_FALSE(decal.AffectsEmission);
 		CHECK(decal.SortOrder == -7);
-		CHECK(decal.FadeDistance == glm::vec2(15.0f, 25.0f));
+		CHECK(decal.FadeStart == 15.0f);
+		CHECK(decal.FadeEnd == 25.0f);
 
 		Entity ui = loaded.FindEntityByName("UI");
 		CHECK(ui.GetComponent<TextComponent>().Text == "Score: 0\nLine two \xE2\x9C\x93");

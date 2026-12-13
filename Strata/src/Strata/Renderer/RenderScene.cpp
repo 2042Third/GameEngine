@@ -1820,6 +1820,8 @@ namespace Strata
 			return fail(decalError);
 		for (uint32_t record = 0; record < m_Decals.GetCount(); record++)
 		{
+			if (m_Decals.GetEntity(record) == entt::null)
+				continue; // Removed since the last sync: its slot is given back then
 			const uint32_t slot = m_Decals.GetData()[record].Material.x;
 			if (slot >= m_Materials.size() || m_Materials[slot].Handle != m_Decals.GetMaterial(record) || m_Materials[slot].References == 0)
 				return fail(fmt::format("decal record {} names material slot {}, which does not hold its material", record, slot));

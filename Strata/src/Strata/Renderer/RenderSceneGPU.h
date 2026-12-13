@@ -141,8 +141,10 @@ namespace Strata
 		uint32_t GetMeshTableEntry(uint32_t slot) const { return slot < m_MeshTable.size() ? m_MeshTable[slot] : 0u; }
 		uint32_t GetMaterialFlags(uint32_t slot) const { return slot < m_MaterialFlags.size() ? m_MaterialFlags[slot] : 0u; }
 		const RenderData::MaterialData* GetMaterialData(uint32_t slot) const { return slot < m_MaterialData.size() ? &m_MaterialData[slot] : nullptr; }
-		// Whether the slot's data is its own material's with its base color map loaded (or without one): what a decal draws with
-		// (SceneRenderer::CollectDecals), which would otherwise cover its whole box while they load.
+		// Whether the slot's data is its own material's with its base color map loaded (or without one, or with one that never
+		// loads: missing or failed, drawn with the stand-in as meshes are): what a decal draws with (SceneRenderer::FinishDecals),
+		// which would otherwise cover its whole box while they load. A map that fails after the slot was built leaves it
+		// incomplete until something builds it again (failures publish no content change).
 		bool IsMaterialComplete(uint32_t slot) const { return slot < m_MaterialComplete.size() && m_MaterialComplete[slot] != 0; }
 		uint32_t GetMeshRecords(uint32_t slot) const { return slot < m_MeshRecords.size() ? m_MeshRecords[slot] : 0u; }
 		uint32_t GetMeshSlotCount() const { return static_cast<uint32_t>(m_MeshTable.size()); }

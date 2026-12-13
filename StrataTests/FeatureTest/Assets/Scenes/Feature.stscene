@@ -7007,10 +7007,8 @@
 						"AffectsNormal": true,
 						"AffectsSurface": true,
 						"EdgeFade": 0.25,
-						"FadeDistance": [
-							40,
-							60
-						],
+						"FadeEnd": 60,
+						"FadeStart": 40,
 						"Material": "F7A0000000000003",
 						"NormalFade": 45,
 						"Opacity": 0.9,
@@ -7053,10 +7051,8 @@
 						"AffectsNormal": false,
 						"AffectsSurface": false,
 						"EdgeFade": 0.1,
-						"FadeDistance": [
-							0,
-							0
-						],
+						"FadeEnd": 0,
+						"FadeStart": 0,
 						"Material": "F7A0000000000003",
 						"NormalFade": 60,
 						"Opacity": 1,

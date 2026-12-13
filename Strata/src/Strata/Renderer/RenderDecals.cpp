@@ -51,7 +51,7 @@ namespace Strata
 		if (!IsFiniteMatrix(world) || !std::isfinite(size.x) || !std::isfinite(size.y) || !std::isfinite(size.z))
 			return false;
 		// The box's coordinates (a unit cube around the origin) to the world: the entity's matrix times its Size.
-		const glm::vec3 boxSize = glm::max(size, glm::vec3(DecalComponent::c_MinSize));
+		const glm::vec3 boxSize = decal.GetBoxSize();
 		const glm::mat3 box = glm::mat3(world) * glm::mat3(glm::scale(glm::mat4(1.0f), boxSize));
 		const float determinant = glm::determinant(box);
 		if (!std::isfinite(determinant) || std::abs(determinant) < 1e-12f)
@@ -77,8 +77,8 @@ namespace Strata
 		const float opacity = std::clamp(finiteOr(decal.Opacity, 1.0f), 0.0f, 1.0f);
 		const float normalFade = std::clamp(finiteOr(decal.NormalFade, 60.0f), 0.0f, DecalComponent::c_MaxNormalFade);
 		const float edgeFade = std::clamp(finiteOr(decal.EdgeFade, 0.0f), 0.0f, 1.0f);
-		const float fadeEnd = std::max(finiteOr(decal.FadeDistance.y, 0.0f), 0.0f);
-		const float fadeStart = fadeEnd > 0.0f ? std::clamp(finiteOr(decal.FadeDistance.x, 0.0f), 0.0f, fadeEnd) : 0.0f;
+		const float fadeEnd = std::max(finiteOr(decal.FadeEnd, 0.0f), 0.0f);
+		const float fadeStart = fadeEnd > 0.0f ? std::clamp(finiteOr(decal.FadeStart, 0.0f), 0.0f, fadeEnd) : 0.0f;
 		const uint32_t flags = (decal.AffectsColor ? RenderData::c_DecalAffectsColor : 0u) | (decal.AffectsNormal ? RenderData::c_DecalAffectsNormal : 0u)
 			| (decal.AffectsSurface ? RenderData::c_DecalAffectsSurface : 0u) | (decal.AffectsEmission ? RenderData::c_DecalAffectsEmission : 0u);
 
@@ -92,11 +92,52 @@ namespace Strata
 		return true;
 	}
 
+	float RenderDecals::GetTextureUnitsPerMeter(const RenderData::DecalData& data)
+	{
+		// The rows' lengths are the box's coordinates per meter along X and Z (1 / the side's length): the smaller is the longer side.
+		return std::min(glm::length(glm::vec3(data.AxisX)), glm::length(glm::vec3(data.AxisZ)));
+	}
+
+	bool RenderDecals::ChangesSurfaces(const RenderData::DecalData& data)
+	{
+		constexpr uint32_t c_Affects = RenderData::c_DecalAffectsColor | RenderData::c_DecalAffectsNormal | RenderData::c_DecalAffectsSurface
+			| RenderData::c_DecalAffectsEmission;
+		return (data.Material.y & c_Affects) != 0u && data.Fades.x > 0.0f;
+	}
+
+	float RenderDecals::GetCoverage(const RenderData::DecalData& data, const glm::vec3& position, const glm::vec3& normal, float distance)
+	{
+		const glm::vec3 offset = position - glm::vec3(data.AxisX.w, data.AxisY.w, data.AxisZ.w);
+		const glm::vec3 box(glm::dot(glm::vec3(data.AxisX), offset), glm::dot(glm::vec3(data.AxisY), offset), glm::dot(glm::vec3(data.AxisZ), offset));
+		if (!(std::abs(box.x) <= 0.5f && std::abs(box.y) <= 0.5f && std::abs(box.z) <= 0.5f))
+			return 0.0f;
+		const float axisLength = glm::length(glm::vec3(data.AxisY));
+		const float normalLength = glm::length(normal);
+		if (!(axisLength > 0.0f) || !(normalLength > 0.0f))
+			return 0.0f;
+		const auto saturate = [](float value) { return std::clamp(value, 0.0f, 1.0f); };
+		const float facing = glm::dot(normal / normalLength, glm::vec3(data.AxisY) / axisLength);
+		float fade = data.Fades.x * saturate(facing / std::max(data.Fades.y, 1e-4f));
+		if (data.Fades.z > 0.0f)
+			fade *= saturate((0.5f - std::abs(box.y)) * data.Fades.z);
+		if (data.Fades.w > 0.0f)
+		{
+			const float fadeStart = std::bit_cast<float>(data.Material.z);
+			fade *= saturate((data.Fades.w - distance) / std::max(data.Fades.w - fadeStart, 1e-4f));
+		}
+		return fade;
+	}
+
+	bool RenderDecals::LiesUnder(int32_t sortOrderA, UUID idA, int32_t sortOrderB, UUID idB)
+	{
+		if (sortOrderA != sortOrderB)
+			return sortOrderA < sortOrderB;
+		return static_cast<uint64_t>(idA) < static_cast<uint64_t>(idB);
+	}
+
 	bool RenderDecals::SortsBefore(const Entry& a, const Entry& b)
 	{
-		if (a.SortOrder != b.SortOrder)
-			return a.SortOrder < b.SortOrder;
-		return static_cast<uint64_t>(a.ID) < static_cast<uint64_t>(b.ID);
+		return LiesUnder(a.SortOrder, a.ID, b.SortOrder, b.ID);
 	}
 
 	void RenderDecals::Connect(entt::registry& registry)
@@ -120,10 +161,10 @@ namespace Strata
 
 	void RenderDecals::OnDecalDestroyed(entt::registry&, entt::entity entity)
 	{
-		// At once: the entity (and its index) may be reused before the next sync.
-		const uint32_t record = Find(entity);
-		if (record != c_InvalidIndex)
-			Remove(record);
+		// At once: the entity (and its index) may be reused before the next sync. The record becomes a hole until then.
+		const Location location = Locate(entity);
+		if (location.IsValid())
+			Remove(location);
 		const size_t index = static_cast<size_t>(entt::to_entity(entity));
 		if (index < m_QueuedFlags.size() && m_QueuedFlags[index])
 		{
@@ -145,13 +186,24 @@ namespace Strata
 
 	uint32_t RenderDecals::Find(entt::entity entity) const
 	{
+		const Location location = Locate(entity);
+		return location.IsValid() && !location.Pending ? location.Index : c_InvalidIndex;
+	}
+
+	RenderDecals::Location RenderDecals::Locate(entt::entity entity) const
+	{
 		if (entity == entt::null)
-			return c_InvalidIndex;
+			return {};
 		const size_t index = static_cast<size_t>(entt::to_entity(entity));
-		if (index >= m_ByEntityIndex.size())
-			return c_InvalidIndex;
-		const uint32_t record = m_ByEntityIndex[index];
-		return record != c_InvalidIndex && m_Entries[record].Entity == entity ? record : c_InvalidIndex;
+		if (index >= m_ByEntityIndex.size() || m_ByEntityIndex[index] == c_InvalidIndex)
+			return {};
+		const uint32_t value = m_ByEntityIndex[index];
+		if ((value & c_PendingBit) != 0)
+		{
+			const uint32_t pending = value & ~c_PendingBit;
+			return pending < m_PendingEntries.size() && m_PendingEntries[pending].Entity == entity ? Location { pending, true } : Location {};
+		}
+		return value < m_Entries.size() && m_Entries[value].Entity == entity ? Location { value, false } : Location {};
 	}
 
 	bool RenderDecals::ComputeRecord(const Scene& scene, entt::entity entity, Entry& outEntry, RenderData::DecalData& outData, glm::vec4& outBounds) const
@@ -175,88 +227,139 @@ namespace Strata
 		return true;
 	}
 
-	uint32_t RenderDecals::FindPlace(const Entry& entry) const
+	void RenderDecals::Remove(const Location& location)
 	{
-		const auto place = std::upper_bound(m_Entries.begin(), m_Entries.end(), entry, [](const Entry& a, const Entry& b) { return SortsBefore(a, b); });
-		return static_cast<uint32_t>(place - m_Entries.begin());
-	}
-
-	void RenderDecals::Reindex(uint32_t first)
-	{
-		for (uint32_t record = first; record < m_Entries.size(); record++)
-		{
-			const size_t index = static_cast<size_t>(entt::to_entity(m_Entries[record].Entity));
-			if (index >= m_ByEntityIndex.size())
-				m_ByEntityIndex.resize(index + 1, c_InvalidIndex);
-			m_ByEntityIndex[index] = record;
-		}
-	}
-
-	void RenderDecals::Remove(uint32_t index)
-	{
-		const Entry& entry = m_Entries[index];
+		Entry& entry = location.Pending ? m_PendingEntries[location.Index] : m_Entries[location.Index];
 		m_ByEntityIndex[static_cast<size_t>(entt::to_entity(entry.Entity))] = c_InvalidIndex;
 		if (entry.MaterialSlot != c_InvalidIndex)
 			m_ReleasedSlots.push_back(entry.MaterialSlot);
-		m_Entries.erase(m_Entries.begin() + index);
-		m_Data.erase(m_Data.begin() + index);
-		m_Bounds.erase(m_Bounds.begin() + index);
-		Reindex(index);
+		entry.Entity = entt::null;
+		entry.MaterialSlot = c_InvalidIndex;
+		if (!location.Pending)
+			m_Holes++;
 		m_Version++;
 	}
 
-	void RenderDecals::Insert(uint32_t index, const Entry& entry, const RenderData::DecalData& data, const glm::vec4& bounds)
+	void RenderDecals::AddPending(const Entry& entry, const RenderData::DecalData& data, const glm::vec4& bounds)
 	{
-		m_Entries.insert(m_Entries.begin() + index, entry);
-		m_Data.insert(m_Data.begin() + index, data);
-		m_Bounds.insert(m_Bounds.begin() + index, bounds);
-		Reindex(index);
+		const uint32_t pending = static_cast<uint32_t>(m_PendingEntries.size());
+		m_PendingEntries.push_back(entry);
+		m_PendingData.push_back(data);
+		m_PendingBounds.push_back(bounds);
+		const size_t index = static_cast<size_t>(entt::to_entity(entry.Entity));
+		if (index >= m_ByEntityIndex.size())
+			m_ByEntityIndex.resize(index + 1, c_InvalidIndex);
+		m_ByEntityIndex[index] = c_PendingBit | pending;
+		m_Version++;
+	}
+
+	void RenderDecals::Settle()
+	{
+		if (m_Holes == 0 && m_PendingEntries.empty())
+			return;
+		m_PendingOrder.clear();
+		for (uint32_t pending = 0; pending < m_PendingEntries.size(); pending++)
+		{
+			if (m_PendingEntries[pending].Entity != entt::null)
+				m_PendingOrder.push_back(pending);
+		}
+		std::sort(m_PendingOrder.begin(), m_PendingOrder.end(), [this](uint32_t a, uint32_t b) { return SortsBefore(m_PendingEntries[a], m_PendingEntries[b]); });
+
+		const size_t count = m_Entries.size() - m_Holes + m_PendingOrder.size();
+		m_MergedEntries.clear();
+		m_MergedData.clear();
+		m_MergedBounds.clear();
+		m_MergedEntries.reserve(count);
+		m_MergedData.reserve(count);
+		m_MergedBounds.reserve(count);
+		size_t record = 0;
+		size_t next = 0;
+		while (true)
+		{
+			while (record < m_Entries.size() && m_Entries[record].Entity == entt::null)
+				record++;
+			const bool hasRecord = record < m_Entries.size();
+			const bool hasPending = next < m_PendingOrder.size();
+			if (!hasRecord && !hasPending)
+				break;
+			if (hasPending && (!hasRecord || SortsBefore(m_PendingEntries[m_PendingOrder[next]], m_Entries[record])))
+			{
+				const uint32_t pending = m_PendingOrder[next++];
+				m_MergedEntries.push_back(m_PendingEntries[pending]);
+				m_MergedData.push_back(m_PendingData[pending]);
+				m_MergedBounds.push_back(m_PendingBounds[pending]);
+			}
+			else
+			{
+				m_MergedEntries.push_back(m_Entries[record]);
+				m_MergedData.push_back(m_Data[record]);
+				m_MergedBounds.push_back(m_Bounds[record]);
+				record++;
+			}
+		}
+		std::swap(m_Entries, m_MergedEntries);
+		std::swap(m_Data, m_MergedData);
+		std::swap(m_Bounds, m_MergedBounds);
+		m_PendingEntries.clear();
+		m_PendingData.clear();
+		m_PendingBounds.clear();
+		m_Holes = 0;
+		for (uint32_t index = 0; index < m_Entries.size(); index++)
+		{
+			const size_t entity = static_cast<size_t>(entt::to_entity(m_Entries[index].Entity));
+			if (entity >= m_ByEntityIndex.size())
+				m_ByEntityIndex.resize(entity + 1, c_InvalidIndex);
+			m_ByEntityIndex[entity] = index;
+		}
 		m_Version++;
 	}
 
 	bool RenderDecals::UpdateRecord(const Scene& scene, entt::entity entity, MaterialSlots& slots)
 	{
-		const uint32_t existing = Find(entity);
+		const Location existing = Locate(entity);
 		Entry entry;
 		RenderData::DecalData data;
 		glm::vec4 bounds(0.0f);
 		if (!ComputeRecord(scene, entity, entry, data, bounds))
 		{
-			if (existing == c_InvalidIndex)
+			if (!existing.IsValid())
 				return false;
 			Remove(existing);
 			return true;
 		}
+		Entry* previous = existing.IsValid() ? (existing.Pending ? &m_PendingEntries[existing.Index] : &m_Entries[existing.Index]) : nullptr;
 		// The material's slot: the record's own while its material stays.
-		if (existing != c_InvalidIndex && m_Entries[existing].Material == entry.Material)
-			entry.MaterialSlot = m_Entries[existing].MaterialSlot;
+		if (previous && previous->Material == entry.Material)
+			entry.MaterialSlot = previous->MaterialSlot;
 		else
 			entry.MaterialSlot = slots.Acquire(entry.Material);
 		data.Material.x = entry.MaterialSlot;
 
-		if (existing != c_InvalidIndex)
+		if (previous)
 		{
-			const Entry& previous = m_Entries[existing];
-			if (previous.SortOrder == entry.SortOrder && previous.ID == entry.ID)
+			// Its place in the order holds (pending records have none yet): changed in place, if at all.
+			if (existing.Pending || (previous->SortOrder == entry.SortOrder && previous->ID == entry.ID))
 			{
-				// Its place in the order holds: changed in place, if at all.
-				if (previous.MaterialSlot != entry.MaterialSlot)
-					m_ReleasedSlots.push_back(previous.MaterialSlot);
-				const bool changed = previous.Material != entry.Material || !SameData(m_Data[existing], data) || !SameBounds(m_Bounds[existing], bounds);
-				m_Entries[existing] = entry;
-				m_Data[existing] = data;
-				m_Bounds[existing] = bounds;
+				RenderData::DecalData& previousData = existing.Pending ? m_PendingData[existing.Index] : m_Data[existing.Index];
+				glm::vec4& previousBounds = existing.Pending ? m_PendingBounds[existing.Index] : m_Bounds[existing.Index];
+				if (previous->MaterialSlot != entry.MaterialSlot)
+					m_ReleasedSlots.push_back(previous->MaterialSlot);
+				const bool changed = previous->Material != entry.Material || !SameData(previousData, data) || !SameBounds(previousBounds, bounds);
+				*previous = entry;
+				previousData = data;
+				previousBounds = bounds;
 				if (changed)
 					m_Version++;
 				return changed;
 			}
-			// Another place in the order: out, and in where it belongs now. The slot stays acquired until the end of the sync.
-			const uint32_t previousSlot = previous.MaterialSlot;
+			// Another place in the order: a hole where it was, and pending until the sync merges it in. The slot stays acquired until
+			// the end of the sync.
+			const uint32_t previousSlot = previous->MaterialSlot;
 			Remove(existing);
 			if (previousSlot == entry.MaterialSlot)
 				m_ReleasedSlots.pop_back(); // Kept by the new record
 		}
-		Insert(FindPlace(entry), entry, data, bounds);
+		AddPending(entry, data, bounds);
 		return true;
 	}
 
@@ -269,11 +372,14 @@ namespace Strata
 			updated += UpdateRecord(scene, entity, slots) ? 1u : 0u;
 		}
 		m_Queued.clear();
-		if (!m_Entries.empty())
+		const entt::registry& registry = scene.GetRegistry();
+		const auto* decalStorage = registry.storage<DecalComponent>();
+		// A scene without decals reads none of the changes below (the transform changes are the whole scene's).
+		if (decalStorage && !decalStorage->empty())
 		{
 			const auto updateDecal = [&](entt::entity entity)
 			{
-				if (Find(entity) != c_InvalidIndex)
+				if (Locate(entity).IsValid())
 					updated += UpdateRecord(scene, entity, slots) ? 1u : 0u;
 			};
 			if (allTransforms)
@@ -282,9 +388,18 @@ namespace Strata
 				std::vector<entt::entity> entities;
 				entities.reserve(m_Entries.size());
 				for (const Entry& entry : m_Entries)
-					entities.push_back(entry.Entity);
+				{
+					if (entry.Entity != entt::null)
+						entities.push_back(entry.Entity);
+				}
 				for (const entt::entity entity : entities)
 					updateDecal(entity);
+				// Those without a record (inactive until now, or never able to draw before).
+				for (const entt::entity entity : registry.view<DecalComponent>())
+				{
+					if (!Locate(entity).IsValid())
+						updated += UpdateRecord(scene, entity, slots) ? 1u : 0u;
+				}
 			}
 			else
 			{
@@ -296,28 +411,16 @@ namespace Strata
 					for (const entt::entity entity : scene.GetInterpolatedEntities())
 						updateDecal(entity);
 				}
+				// A decal that became active again is queued by no signal: activity changes come with the transform changes, which
+				// read only entities with records above. Those without one are read here when their activity or transform changed.
+				for (const entt::entity entity : transformChanges)
+				{
+					if (!Locate(entity).IsValid() && registry.valid(entity) && registry.all_of<DecalComponent>(entity))
+						updated += UpdateRecord(scene, entity, slots) ? 1u : 0u;
+				}
 			}
 		}
-		// A decal that became active again is queued by no signal: activity changes come with the transform changes, which
-		// read only entities with records. Those without one are read here when their activity or transform changed.
-		if (!allTransforms)
-		{
-			const entt::registry& registry = scene.GetRegistry();
-			for (const entt::entity entity : transformChanges)
-			{
-				if (Find(entity) == c_InvalidIndex && registry.valid(entity) && registry.all_of<DecalComponent>(entity))
-					updated += UpdateRecord(scene, entity, slots) ? 1u : 0u;
-			}
-		}
-		else
-		{
-			const entt::registry& registry = scene.GetRegistry();
-			for (const entt::entity entity : registry.view<DecalComponent>())
-			{
-				if (Find(entity) == c_InvalidIndex)
-					updated += UpdateRecord(scene, entity, slots) ? 1u : 0u;
-			}
-		}
+		Settle();
 		for (const uint32_t slot : m_ReleasedSlots)
 			slots.Release(slot);
 		m_ReleasedSlots.clear();
@@ -333,9 +436,12 @@ namespace Strata
 				*outError = message;
 			return false;
 		};
+		const Entry* previousEntry = nullptr;
 		for (uint32_t record = 0; record < m_Entries.size(); record++)
 		{
 			const Entry& entry = m_Entries[record];
+			if (entry.Entity == entt::null)
+				continue; // A hole until the next sync
 			Entry expected;
 			RenderData::DecalData data;
 			glm::vec4 bounds(0.0f);
@@ -345,8 +451,9 @@ namespace Strata
 			if (expected.ID != entry.ID || expected.SortOrder != entry.SortOrder || expected.Material != entry.Material || !SameData(data, m_Data[record])
 				|| !SameBounds(bounds, m_Bounds[record]))
 				return fail("decal record " + std::to_string(record) + " differs from its entity's decal and transform");
-			if (record > 0 && !SortsBefore(m_Entries[record - 1], entry))
+			if (previousEntry && !SortsBefore(*previousEntry, entry))
 				return fail("decal record " + std::to_string(record) + " is out of order");
+			previousEntry = &entry;
 			if (Find(entry.Entity) != record)
 				return fail("decal record " + std::to_string(record) + " is not found by its entity");
 		}

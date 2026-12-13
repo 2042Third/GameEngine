@@ -472,10 +472,14 @@ namespace Strata
 					return loaded && loaded->GetTableIndex() != TextureTable::c_InvalidIndex ? loaded->GetTableIndex() : loadingIndex;
 				});
 				flags = MaterialGPU::GetFlags(material->GetProperties());
+				// Complete for decals: its base color map's coverage is known, or never will be (a texture the project does not have,
+				// or one that failed to load), when it draws with the stand-in as meshes do, so a broken decal shows rather than
+				// vanishing without a word.
 				const AssetHandle baseColorMap = material->GetProperties().BaseColorMap;
 				const Ref<Texture> baseColor = baseColorMap.IsValid() ? assets->PeekLoadedAsset<Texture>(baseColorMap) : nullptr;
-				m_MaterialComplete[slot] = !m_MaterialUsesDefault[slot]
-					&& (!baseColorMap.IsValid() || (baseColor && baseColor->GetTableIndex() != TextureTable::c_InvalidIndex)) ? 1 : 0;
+				const bool baseColorKnown = !baseColorMap.IsValid() || (baseColor && baseColor->GetTableIndex() != TextureTable::c_InvalidIndex)
+					|| !assets->GetMetadata(baseColorMap) || assets->GetAssetState(baseColorMap) == AssetState::Failed;
+				m_MaterialComplete[slot] = !m_MaterialUsesDefault[slot] && baseColorKnown ? 1 : 0;
 
 				// Its textures, each once, whether loaded or not: their loads and evictions build the slot again.
 				const std::array<AssetHandle, MaterialGPU::c_TextureMapCount> maps = MaterialGPU::GetTextureMaps(material->GetProperties());

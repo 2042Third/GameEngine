@@ -944,7 +944,7 @@ namespace Strata
 			"stage: GPU.Uploads, GPU.Setup, GPU.Aerial (the atmosphere's aerial perspective), GPU.Cull, GPU.Shadows, GPU.Prepass, GPU.ScreenShadows (the sun's shadow mask), "
 			"GPU.AO, GPU.RadianceCascades (global illumination: voxels), GPU.Reflections (reflection probes' conversions, screen-space reflections), "
 			"GPU.Opaque (with the sky), GPU.Transparent, GPU.TAA (motion vectors' history and temporal anti-aliasing), GPU.MotionBlur, GPU.DepthOfField, GPU.Post, "
-			"GPU.Overlays, GPU.UI (the game UI), GPU.ImGui) and boundBy: gpu when the GPU's median busy time takes at least 90% of the median frame interval and exceeds "
+			"GPU.Overlays, GPU.Decals (the decals' cluster lists, in frames with decals in view), GPU.UI (the game UI), GPU.ImGui) and boundBy: gpu when the GPU's median busy time takes at least 90% of the median frame interval and exceeds "
 			"the CPU's frame time, cpu when the CPU's does, capped when neither does (vsync or a frame-rate cap sets the pace), unknown without GPU "
 			"times. renderStats is the viewport's latest frame (null while it renders none): quality (the Graphics Quality it drew with, as "
 			"project.settings shows Renderer.Quality), shadowMapSize (the sun's cascades' texels), cascades (each sun cascade's slice near and far in "

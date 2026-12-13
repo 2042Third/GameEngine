@@ -226,11 +226,16 @@ namespace Strata
 		bool AffectsSurface = true;                 // Replaces roughness, metallic and occlusion
 		bool AffectsEmission = true;                // Replaces the emission
 		int32_t SortOrder = 0;                      // Higher lies over lower where decals overlap (then the entity's ID)
-		glm::vec2 FadeDistance = { 0.0f, 0.0f };     // Meters from the camera where it starts and ends fading out (end 0: never)
+		float FadeStart = 0.0f;                     // Meters from the camera where it starts fading out (within [0, FadeEnd])
+		float FadeEnd = 0.0f;                       // Meters from the camera where it has faded out (0: it never fades with distance)
 
 		static constexpr float c_MinSize = 0.001f;   // Meters: a box of no size projects nothing
 		static constexpr float c_MaxNormalFade = 89.0f;
 		static constexpr int32_t c_SortOrderRange = 1000;
+
+		// The box it projects through, in meters along the entity's axes: Size, each side at least c_MinSize (what the renderer
+		// draws and the editor's tools measure).
+		glm::vec3 GetBoxSize() const { return glm::max(Size, glm::vec3(c_MinSize)); }
 	};
 
 	// The tone curve of PostProcessComponent. The values are script and file API: they never change; new curves are appended.

@@ -573,6 +573,7 @@ namespace Strata
 			&& EnsureBufferCapacity(m_DecalBuffer, 1, sizeof(RenderData::DecalData), "Decals", recreated)
 			&& EnsureBufferCapacity(m_DecalBoundsBuffer, 1, sizeof(RenderData::DecalBounds), "DecalBounds", recreated)
 			&& EnsureBufferCapacity(m_DecalClusterBuffer, 1, sizeof(uint32_t), "DecalClusters", recreated, BufferKind::StructuredUAV)
+			&& EnsureBufferCapacity(m_ShadowDecalClusterBuffer, 1, sizeof(uint32_t), "ShadowDecalClusters", recreated)
 			&& EnsureBufferCapacity(m_ShadowDrawListBuffer, 1024, sizeof(uint32_t), "ShadowDrawList", recreated);
 		ST_CORE_VERIFY(buffersCreated, "SceneRenderer: failed to create the scene buffers");
 
@@ -1160,10 +1161,12 @@ namespace Strata
 		nvrhi::ITexture* sceneColor = GetBoundSceneColor();
 		const std::array<nvrhi::ITexture*, 12> giTextures = GetBoundGITextures();
 
-		// The shadow pass reads the same resources except for its own draw list (and never the shadow maps it draws into).
+		// The shadow pass reads the same resources except for its own draw list (and never the shadow maps it draws into, nor the
+		// decals' cluster lists: binding those would make the shadow draws wait for the lists' build, which may run beside them).
 		nvrhi::ITexture* screenShadows = GetBoundScreenShadows();
 		auto create = [&](nvrhi::IBuffer* drawList, nvrhi::ITexture* boundShadowMap, nvrhi::ITexture* boundRanges, nvrhi::ITexture* boundAtlas,
-			nvrhi::ITexture* boundMask, nvrhi::ITexture* boundLocalRanges, nvrhi::ITexture* boundAreaMasks, nvrhi::ITexture* boundBackAtlas)
+			nvrhi::ITexture* boundMask, nvrhi::ITexture* boundLocalRanges, nvrhi::ITexture* boundAreaMasks, nvrhi::ITexture* boundBackAtlas,
+			nvrhi::IBuffer* decalClusters)
 		{
 			nvrhi::BindingSetDesc desc;
 			desc.bindings = {
@@ -1203,7 +1206,7 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(60, boundBackAtlas),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(66, m_BoxWorldBuffer),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(67, m_DecalBuffer),
-				nvrhi::BindingSetItem::StructuredBuffer_SRV(68, m_DecalClusterBuffer),
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(68, decalClusters),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(1, m_SceneGPU->GetMaterialBuffer()),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(2, m_LightBuffer),
 				nvrhi::BindingSetItem::Texture_SRV(3, hasEnvironment ? m_Environment->Irradiance.Get() : blackCube),
@@ -1226,16 +1229,17 @@ namespace Strata
 				desc.bindings.push_back(nvrhi::BindingSetItem::Sampler(0, m_MaterialSamplers[index]).setArrayElement(index));
 			return m_Device->createBindingSet(desc, m_SceneBindingLayout);
 		};
-		m_SceneBindingSet = create(m_DrawListBuffer, shadowMap, shadowRanges, localShadowAtlas, screenShadows, localShadowRanges, areaShadowMasks, localShadowBackAtlas);
+		m_SceneBindingSet = create(m_DrawListBuffer, shadowMap, shadowRanges, localShadowAtlas, screenShadows, localShadowRanges, areaShadowMasks, localShadowBackAtlas,
+			m_DecalClusterBuffer);
 		m_ShadowBindingSet = create(m_ShadowDrawListBuffer, m_DummyShadowMap, m_DummyShadowRanges, m_DummyLocalShadowAtlas, Renderer::GetWhiteTexture(),
-			m_DummyLocalShadowRanges, m_DummyAreaShadowMasks, m_DummyLocalShadowAtlas);
+			m_DummyLocalShadowRanges, m_DummyAreaShadowMasks, m_DummyLocalShadowAtlas, m_ShadowDecalClusterBuffer);
 		// The GPU-driven path's passes read the draw list its culling writes.
 		const bool gpuSets = m_GPUDrawListBuffer != nullptr;
 		m_GPUSceneBindingSet = gpuSets ? create(m_GPUDrawListBuffer, shadowMap, shadowRanges, localShadowAtlas, screenShadows, localShadowRanges, areaShadowMasks,
-			localShadowBackAtlas)
+			localShadowBackAtlas, m_DecalClusterBuffer)
 			: nullptr;
 		m_GPUShadowBindingSet = gpuSets ? create(m_GPUDrawListBuffer, m_DummyShadowMap, m_DummyShadowRanges, m_DummyLocalShadowAtlas, Renderer::GetWhiteTexture(),
-			m_DummyLocalShadowRanges, m_DummyAreaShadowMasks, m_DummyLocalShadowAtlas) : nullptr;
+			m_DummyLocalShadowRanges, m_DummyAreaShadowMasks, m_DummyLocalShadowAtlas, m_ShadowDecalClusterBuffer) : nullptr;
 
 		nvrhi::BindingSetDesc clusterSet;
 		clusterSet.bindings = {
@@ -3751,6 +3755,9 @@ namespace Strata
 		}
 		if (m_DecalsFrame)
 		{
+			// Its own stage, which the next stage's start ends: the build overlaps the shadows that follow (their sets do not bind
+			// its lists), so this times the dispatch, not the whole build.
+			gpuTimer.Next(gpuStages.Decals);
 			commandList->beginMarker("DecalClusters");
 			BuildDecalClusters(commandList);
 			commandList->endMarker();

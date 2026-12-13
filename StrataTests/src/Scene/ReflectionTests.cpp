@@ -441,12 +441,25 @@ TEST_SUITE("Reflection")
 		CHECK_FALSE(decalInfo->FindProperty("NormalFade")->IsInRange(PropertyValue(90.0f)));
 		CHECK_FALSE(decalInfo->FindProperty("EdgeFade")->IsInRange(PropertyValue(-0.1f)));
 		CHECK_FALSE(decalInfo->FindProperty("SortOrder")->IsInRange(PropertyValue(DecalComponent::c_SortOrderRange + 1)));
-		CHECK_FALSE(decalInfo->FindProperty("FadeDistance")->IsInRange(PropertyValue(glm::vec2(-1.0f, 10.0f))));
+		CHECK_FALSE(decalInfo->FindProperty("FadeStart")->IsInRange(PropertyValue(-1.0f)));
+		CHECK_FALSE(decalInfo->FindProperty("FadeEnd")->IsInRange(PropertyValue(-1.0f)));
 		for (const char* affects : { "AffectsColor", "AffectsNormal", "AffectsSurface", "AffectsEmission" })
 			CHECK(decalInfo->FindProperty(affects)->Type == PropertyType::Bool);
 		DecalComponent decal;
 		CHECK(decalSize->SetValue(&decal, PropertyValue(glm::vec3(-1.0f, 2.0f, 3.0f)))); // Editors clamp
 		CHECK(decal.Size == glm::vec3(DecalComponent::c_MinSize, 2.0f, 3.0f));
+		CHECK(decalInfo->FindProperty("AffectsSurface")->DisplayName == "Affects Roughness & Metal");
+		// Without a material every other property waits for one; Fade Start also for a Fade End.
+		for (const PropertyInfo& property : decalInfo->Properties)
+		{
+			CAPTURE(property.Name);
+			CHECK(property.GetInactiveReason(&decal).empty() == (property.Name == "Material"));
+		}
+		decal.Material = AssetHandle(UUID(42));
+		CHECK(decalInfo->FindProperty("FadeStart")->GetInactiveReason(&decal) == "Fade End is 0: the decal never fades with distance");
+		CHECK(decalInfo->FindProperty("FadeEnd")->GetInactiveReason(&decal).empty());
+		decal.FadeEnd = 30.0f;
+		CHECK(decalInfo->FindProperty("FadeStart")->GetInactiveReason(&decal).empty());
 		CHECK(ComponentRegistry::Find<MeshRendererComponent>()->FindProperty("ReceiveDecals")->Type == PropertyType::Bool);
 
 		const PropertyInfo* rotation = ComponentRegistry::Find<TransformComponent>()->FindProperty("Rotation");

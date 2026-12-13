@@ -577,7 +577,8 @@ void st_Main()
 		// The decals' roughness before the widening, which then follows their normals too.
 		float roughness = WidenRoughness(ApplyDecalValue(clamp(material.Roughness * maps.Roughness, 0.0, 1.0), decals.Surface.x, decals.Surface.w),
 			ddx(shadingNormal), ddy(shadingNormal), u_Frame.MaterialParams.z);
-		float occlusion = ApplyDecalValue(lerp(1.0, maps.Occlusion, material.OcclusionStrength), decals.Surface.z, decals.Surface.w);
+		// The surface's occlusion stays (the cracks under paint are still there), darkened by the decals' own.
+		float occlusion = lerp(1.0, maps.Occlusion, material.OcclusionStrength) * decals.Surface.z;
 #else
 		// Specular anti-aliasing (MaterialParams.z): the lobe widened by the shading normal's change across the pixel. Derivatives
 		// only of the primitive's interpolants and textures, in a branch on its material (the same for a whole quad), before any

@@ -116,9 +116,9 @@ TEST_SUITE("GPU.FeatureTest")
 		// in the scene, lit or not, drawn or not.
 		CHECK(GetLightCounts(renderer).AreaLights >= 1);
 		CHECK(stats.AreaLightShading);
-		// The Feature Decal and the Feature Decal Switches (which replaces nothing) lie on the ground in view, both draw paths
-		// alike: the opaque pass draws with the decal forms.
-		CHECK(stats.Decals == 2);
+		// The Feature Decal lies on the ground in view: the opaque pass draws with the decal forms (this run's path; the decal
+		// suite covers both). The Feature Decal Switches, every switch off, changes nothing and is not drawn.
+		CHECK(stats.Decals == 1);
 		CHECK(stats.DecalShading);
 		CHECK(GetDrawnCounts(renderer).Instances >= 8);
 		CHECK(stats.Texts == 2); // The HUD (with the project's font) and the world-space sign

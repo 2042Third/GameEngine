@@ -2661,6 +2661,7 @@ namespace Strata
 		nvrhi::BufferHandle m_DecalBuffer;
 		nvrhi::BufferHandle m_DecalBoundsBuffer;
 		nvrhi::BufferHandle m_DecalClusterBuffer;
+		nvrhi::BufferHandle m_ShadowDecalClusterBuffer; // What the shadow sets bind at t68: their shaders read no decals
 		std::vector<uint32_t> m_DecalCandidates; // Records in view, in drawing order (CollectDecals)
 		std::vector<RenderData::DecalData> m_FrameDecals;
 		std::vector<RenderData::DecalBounds> m_FrameDecalBounds;

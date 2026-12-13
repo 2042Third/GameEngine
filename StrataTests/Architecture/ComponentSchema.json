@@ -1399,7 +1399,7 @@
 		},
 		{
 			"Category": "Rendering",
-			"Description": "Projects a material onto the opaque, lit surfaces inside a box along the entity's -Y axis (a decal: a stain, a sign, a crack, a puddle): its base color's alpha says how much it covers; the texture runs along X and Z",
+			"Description": "Projects a material onto the opaque, lit surfaces inside a box along the entity's -Y axis (a decal: a stain, a sign, a crack, a wet patch): it lies on surfaces that face its +Y (the green axis), turned the other way it shows nothing; its base color's alpha says how much it covers; the texture runs along X and Z",
 			"DisplayName": "Decal",
 			"Extra": false,
 			"Flags": 0,
@@ -1415,7 +1415,7 @@
 					"Name": "Material",
 					"Section": "Projection",
 					"Speed": 0.0,
-					"Tooltip": "The material projected: its base color and alpha (the coverage), normal map, roughness, metallic, occlusion and emission. Nothing shows while it loads",
+					"Tooltip": "The material projected: its base color and alpha (the coverage), normal map, roughness, metallic, occlusion and emission. Without one the decal shows nothing; nothing shows while it loads",
 					"Type": "Asset"
 				},
 				{
@@ -1428,7 +1428,7 @@
 					"Name": "Size",
 					"Section": "Projection",
 					"Speed": 0.009999999776482582,
-					"Tooltip": "Meters along the entity's X (width), Y (how deep it projects, centered on the entity) and Z (height), times its scale",
+					"Tooltip": "Meters, times the entity's scale: X the image's width, Z its height (on a floor, its length), Y how far the box reaches into and out of the surface, centered on the entity",
 					"Type": "Vec3"
 				},
 				{
@@ -1498,7 +1498,7 @@
 				},
 				{
 					"AssetFilter": 0,
-					"DisplayName": "Affects Surface",
+					"DisplayName": "Affects Roughness & Metal",
 					"EnumValues": [],
 					"Flags": 0,
 					"Max": 0.0,
@@ -1506,7 +1506,7 @@
 					"Name": "AffectsSurface",
 					"Section": "Affects",
 					"Speed": 0.0,
-					"Tooltip": "Replaces the surfaces' roughness, metallic and occlusion with the material's (a wet puddle: roughness alone)",
+					"Tooltip": "Replaces the surfaces' roughness and metallic with the material's, and darkens their occlusion by its occlusion map (a wet patch: roughness alone)",
 					"Type": "Bool"
 				},
 				{
@@ -1537,16 +1537,29 @@
 				},
 				{
 					"AssetFilter": 0,
-					"DisplayName": "Fade Distance",
+					"DisplayName": "Fade Start",
 					"EnumValues": [],
 					"Flags": 0,
 					"Max": 1000000.0,
 					"Min": 0.0,
-					"Name": "FadeDistance",
+					"Name": "FadeStart",
 					"Section": "Order and distance",
 					"Speed": 0.5,
-					"Tooltip": "Meters from the camera where the decal starts (x) and ends (y) fading out; y 0: it never fades with distance",
-					"Type": "Vec2"
+					"Tooltip": "Meters from the camera where the decal starts fading out (up to Fade End)",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Fade End",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000000.0,
+					"Min": 0.0,
+					"Name": "FadeEnd",
+					"Section": "Order and distance",
+					"Speed": 0.5,
+					"Tooltip": "Meters from the camera where the decal has faded out; 0: it never fades with distance",
+					"Type": "Float"
 				}
 			]
 		},
