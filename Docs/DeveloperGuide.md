@@ -3767,8 +3767,30 @@ the simulation, the renderer, the editor and scripts build on.
   step (the newest: the ring keeps no more), so no speed or step length makes a step's work unbounded. It steps only at
   the scene's fixed step (`Scene::GetFixedStepCount`), never per frame, so the same steps and calls record the same
   bytes whatever the frame rate; random numbers are `ParticleGPU::ParticleRandom` of the instance seed, spawn index and
-  stream, never a stateful generator. Effects more than `ParticleWorld::c_RebaseDistance` from their origin are rebased
-  (`OriginShift`).
+  stream, never a stateful generator. An instance's origin follows its effect every step it moves (`GPUInstance::Origin`,
+  the move in `OriginShift`, which world-space particles subtract), so particles stay small numbers near the camera
+  however far the effect goes. A step's `ParticleStepContext` brings the scene's gravity and its `ICollisionShapes`:
+  instances whose enabled emitters collide with colliders gather the shapes in their bounds once per step
+  (`c_MaxCollisionPrimitives`, nearest first, relative to the origin; paused ones gather nothing).
+- **GPU simulation.** `ParticleSceneGPU` (one per device and `ParticleWorld::GetID`, shared by every view through
+  `Acquire`) simulates the steps recorded after the one it reached when a view calls `Simulate`; views after the first in
+  a frame find nothing to do. `ParticleSimulation::PlanFrame` turns the records into work items, run per step in this
+  order: `Clear` (ranges given back), `Update` (age, death, forces, drag, noise, velocity over life, collision; spawns of
+  the step before become born), sub-emitter event passes deepest source first (per pass `EventsCount`, a multi-level
+  `Scan`, `Events` spawning children, `EventsAdvance`), then `Spawn`. Every thread writes its own slot: spawn slots are
+  numbered on the CPU, children by the scan's exclusive sums ordered by child, parent slot and entry, and random numbers
+  come from `ParticleRandom` streams, so one frame of four steps writes the bits four frames of one step do, run after
+  run (`GPU.VFX.Simulation`). Events run before the step's spawns, which may reuse the slots of particles that died in
+  it; birth events fire for the particles spawned in the step before (`c_ParticleBorn`). A step spawning more than an
+  emitter holds writes only the newest (`firstWritten` of a spawn item), so slots never race. Steps that left the ring
+  are caught up by one update of their summed length (at most 5000 steps), without spawns. Size and color are stored as
+  base values that the over-life modules multiply at read time (`GetParticleSize`, `GetParticleColor` in
+  `Include/ParticleMath.slang`); the angle is evaluated in closed form from the starting angle, so slow spins never stall
+  in half floats, and bits 20 to 31 of `GPUParticle::Emitter` keep the emitter's cycle position at spawn. The kernels
+  have a CPU twin, `ParticleMath` (`VFX/ParticleMath.h`), the same expressions line for line, held to the GPU within
+  1e-5 by a reference that replays the frame's plan: a change to one changes the other in the same commit
+  (`VFX.Math`, `GPU.VFX.Simulation`). Curl noise is our own simplex noise with analytic gradients
+  (`Include/CurlNoise.slang`). The kernels compile with precise floating point (`PRECISE_MATH`).
 - **Activity.** An inactive entity holds its effect (`ParticleWorld::SetHeld`: time and particles still in every play
   state, the GPU told so); Pause, Play and Stop apply underneath, and a held instance stays paused when Pause was asked.
   When the entity is activated again an effect with PlayOnStart that finished meanwhile plays from the start, so

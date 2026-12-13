@@ -68,12 +68,22 @@ namespace Strata
 		Paused       // Its time and particles hold still
 	};
 
-	// The records of one fixed step, which the GPU simulation replays in order (V1's ParticleSceneGPU): it simulates steps
-	// it has not yet simulated from these, so any grouping of steps into frames gives the same particles.
+	// What a step takes from the scene besides the instances' poses (the Effects system fills it).
+	struct ParticleStepContext
+	{
+		glm::vec3 Gravity = glm::vec3(0.0f, -9.81f, 0.0f); // The scene's (SceneSettings::Gravity)
+		// The colliders near instances whose emitters collide with them (the Collision module's Colliders), gathered at the
+		// step so that every grouping of steps collides alike; null: none.
+		ICollisionShapes* CollisionShapes = nullptr;
+	};
+
+	// The records of one fixed step, which the GPU simulation replays in order (ParticleSimulation): it simulates steps it
+	// has not yet simulated from these, so any grouping of steps into frames gives the same particles.
 	struct ParticleStepRecord
 	{
 		uint64_t Step = 0;     // The scene's fixed step count after it
 		float Seconds = 0.0f;  // The scene's fixed step
+		glm::vec3 Gravity = glm::vec3(0.0f, -9.81f, 0.0f);
 		std::vector<ParticleGPU::GPUSpawnRecord> Spawns;
 		// The bound instances with something to simulate, as of the step's end (Index: its slot): playing, paused or held
 		// with particles alive, or clearing. A finished or stopped instance with nothing alive is left out (the GPU has
@@ -81,6 +91,9 @@ namespace Strata
 		std::vector<ParticleGPU::GPUInstance> Instances;
 		std::vector<glm::vec4> Parameters;                // c_MaxParameters per entry of Instances (GPUInstance::ParameterBase)
 		std::vector<glm::uvec2> ClearedRanges;            // Pool ranges (first slot, count) that hold no particle from this step on
+		// Per entry of Instances, its colliders (first, count) in Primitives (at most c_MaxCollisionPrimitives, nearest first).
+		std::vector<glm::uvec2> PrimitiveRanges;
+		std::vector<ParticleGPU::GPUCollisionPrimitive> Primitives;
 	};
 
 	// What a resolver answers for an effect's handle: the loaded asset, or none yet (loading), or Failed: it will not load (its
@@ -121,8 +134,6 @@ namespace Strata
 	class ParticleWorld
 	{
 	public:
-		// Instances further from their origin than this are rebased (GPUInstance::OriginShift).
-		static constexpr float c_RebaseDistance = 1024.0f;
 		// The fastest an instance's time runs (its SimulationSpeed times SetSpeed's), as the component's range allows.
 		static constexpr float c_MaxSpeed = 100.0f;
 		// Burst fires one step considers per burst at most, newest first (only the newest can still be alive).
@@ -141,6 +152,8 @@ namespace Strata
 		static ParticleWorld& Ensure(Scene& scene);
 
 		const ParticleWorldSettings& GetSettings() const { return m_Settings; }
+		// Unique in the process (never reused): the GPU state of the world's particles is kept by it (ParticleSimulation).
+		uint64_t GetID() const { return m_ID; }
 		// Resizes the ring of step records (at least 1), keeping the newest records.
 		void SetRecordedSteps(uint32_t steps);
 
@@ -204,9 +217,13 @@ namespace Strata
 		// Steps
 		//////////////////////////////////////////////////////////////////////////
 
-		// One fixed step of `seconds`: binds loaded assets, advances times, counts spawns and records the step. `step` is the
-		// scene's fixed step count after it. An idle world (IsIdle) records nothing and returns at once.
-		void Step(uint64_t step, float seconds, const ParticleAssetResolver& resolve);
+		// One fixed step of `seconds`: binds loaded assets, advances times, counts spawns, gathers colliders and records the
+		// step. `step` is the scene's fixed step count after it. An idle world (IsIdle) records nothing and returns at once.
+		//
+		// An instance's origin (GPUInstance::Origin) follows its effect: at the end of every step it moved, the origin is its
+		// position and OriginShift the move, so particles are kept relative to the effect wherever it goes (local space
+		// particles in its frame, world space ones subtract the shift).
+		void Step(uint64_t step, float seconds, const ParticleAssetResolver& resolve, const ParticleStepContext& context = {});
 		// No instance and no pool range left to clear: a step has nothing to do, so it records no step (FindStep finds none;
 		// the GPU has nothing to simulate) and a scene without effects pays nothing per fixed step.
 		bool IsIdle() const { return m_InstanceCount == 0 && m_PendingCleared.empty(); }
@@ -215,6 +232,9 @@ namespace Strata
 		// their memory). A step after GetEvictedThrough() without a record was idle: nothing to simulate. One at or before it
 		// may have had a record that left the ring: the GPU catches its instances up (ParticleSceneGPU).
 		const ParticleStepRecord* FindStep(uint64_t step) const;
+		// The oldest record of a step after `step`, or null (the records after a step, oldest first: FindStepAfter of each
+		// one's Step in turn).
+		const ParticleStepRecord* FindStepAfter(uint64_t step) const;
 		// The newest recorded step (0: none yet).
 		uint64_t GetLatestStep() const;
 		// The newest step whose record left the ring (0: none).
@@ -302,19 +322,24 @@ namespace Strata
 		// Follows the instance's asset: binds it once in, rebinds it when replaced or when it needs more room; false when
 		// the instance is done (a one-shot whose asset failed or was refused).
 		bool FollowAsset(Instance& instance, const ParticleAssetResolution& resolution, ParticleStepRecord& record);
-		void StepInstance(Instance& instance, const BoundAsset& bound, uint32_t slot, float seconds, ParticleStepRecord& record);
+		void StepInstance(Instance& instance, const BoundAsset& bound, uint32_t slot, float seconds, const ParticleStepContext& context,
+			ParticleStepRecord& record);
+		void GatherPrimitives(const Instance& instance, const BoundAsset& bound, ICollisionShapes& shapes, ParticleStepRecord& record);
 		// Spawns of an emitter over its local time [begin, end) (rate and bursts) as records, with offsets as fractions of the
 		// step, which spans local times [stepBegin, stepBegin + stepLength).
 		void SpawnWindow(Instance& instance, const BoundAsset& bound, uint32_t emitter, double begin, double end, double stepBegin, double stepLength,
 			ParticleStepRecord& record);
+		// cycleTime: the emitter's time of the first spawn (GPUSpawnRecord::CycleTime); stepLength: the step's length in the
+		// emitter's time.
 		void AddRecord(Instance& instance, uint32_t emitter, uint32_t count, float firstOffset, float offsetStep, bool burst, double lastSpawnTime,
-			ParticleStepRecord& record);
+			double cycleTime, double stepLength, ParticleStepRecord& record);
 		double ComputeAliveUntil(const Instance& instance, const BoundAsset& bound) const;
 		bool IsPlaying(const Instance& instance, const BoundAsset* bound) const;
 		bool IsAlive(const Instance& instance, const BoundAsset* bound) const;
 		const ParticleAssetResolution& Resolve(AssetHandle handle, const ParticleAssetResolver& resolve);
 
 	private:
+		uint64_t m_ID = 0;
 		ParticleWorldSettings m_Settings;
 		std::vector<Instance> m_Instances;   // By slot; ID 0 is a free slot
 		std::vector<uint32_t> m_FreeSlots;
@@ -346,6 +371,7 @@ namespace Strata
 		};
 		std::vector<BurstFire> m_BurstFires; // SpawnWindow's newest fires of a burst, newest first
 		std::vector<glm::uvec2> m_PendingCleared; // Ranges freed between steps
+		std::vector<CollisionShape> m_Shapes;     // GatherPrimitives' scratch
 		uint64_t m_PlayAtCount = 0;
 		uint64_t m_Refused = 0;
 	};

@@ -213,6 +213,10 @@ namespace Strata
 		}
 		UpdateInstances(timestep);
 		AssetManagerBase* assets = m_Scene.GetAssetManager();
+		ParticleStepContext context;
+		context.Gravity = m_Scene.GetSettings().Gravity;
+		// Physics' colliders as of this step (the system runs after physics), for emitters that collide with them.
+		context.CollisionShapes = m_Scene.GetService<ICollisionShapes>();
 		m_World->Step(m_Scene.GetFixedStepCount() + 1, timestep, [assets](AssetHandle handle) -> ParticleAssetResolution
 		{
 			if (!assets)
@@ -223,7 +227,7 @@ namespace Strata
 			const bool failed = !assets->IsHandleValid(handle) || assets->GetAssetType(handle) != AssetType::ParticleSystem
 				|| assets->GetAssetState(handle) == AssetState::Failed;
 			return ParticleAssetResolution(nullptr, failed);
-		});
+		}, context);
 		ApplyStopActions();
 	}
 

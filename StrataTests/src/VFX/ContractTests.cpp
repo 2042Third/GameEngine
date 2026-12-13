@@ -806,8 +806,11 @@ TEST_SUITE("VFX.World")
 		CHECK(world.GetSpawnCount(instance, 0) == 6);
 		REQUIRE(world.FindStep(step)->Spawns.size() == 1);
 		const ParticleGPU::GPUSpawnRecord& spawn = world.FindStep(step)->Spawns[0];
-		CHECK(spawn.Start.Position.x == doctest::Approx(3.0f));
-		CHECK(spawn.End.Position.x == doctest::Approx(4.0f));
+		// The path is relative to the instance's origin, which follows the effect (at x = 4 after the step).
+		REQUIRE(world.FindStep(step)->Instances.size() == 1);
+		CHECK(world.FindStep(step)->Instances[0].Origin.x == doctest::Approx(4.0f));
+		CHECK(spawn.Start.Position.x == doctest::Approx(-1.0f));
+		CHECK(spawn.End.Position.x == doctest::Approx(0.0f));
 		CHECK(spawn.FirstOffset == doctest::Approx(0.5f));
 		pose.Position.x += 50.0f;
 		world.SetPose(instance, pose, true);
