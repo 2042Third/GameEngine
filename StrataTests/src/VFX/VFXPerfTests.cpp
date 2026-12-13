@@ -1,8 +1,11 @@
 // The CPU bookkeeping of a scene's effects, the cost every effect of a scene adds to a fixed step before the GPU simulates
 // it (Perf.VFX, Release and Dist): 4,096 entities with ParticleSystem components through the scene's update, standing
 // still and moving every step (the Effects system's work: poses, holds, stop actions), and the world alone with 4,096
-// instances moved every step (ParticleWorld::Step). The GPU's half (PerfGPU.VFX): the simulation of 100,000 sparks per
-// step (ParticleSceneGPU's kernels: gravity, a collision plane and colliders, color and size over life), timed on the GPU.
+// instances moved every step (ParticleWorld::Step), and the steps of 64 colliding effects gathering a running physics
+// scene's colliders. The GPU's half (PerfGPU.VFX): the simulation of 100,000 sparks per step (ParticleSceneGPU's kernels:
+// gravity, a collision plane and colliders, color and size over life), and with every costly module (high quality noise,
+// rotation over life, death sub-emitters) at two steps a frame, timed on the GPU; and the CPU's planning and recording of
+// 4,096 effects' frames.
 
 #include "Asset/AssetTestUtils.h"
 #include "Perf/PerfUtils.h"
@@ -15,6 +18,7 @@
 #include "Strata/Scene/Scene.h"
 #include "Strata/Scene/SceneServices.h"
 #include "Strata/Core/FrameProfiler.h"
+#include "Strata/Physics/PhysicsComponents.h"
 #include "Strata/Renderer/GPUProfiler.h"
 #include "Strata/VFX/ParticleSceneGPU.h"
 #include "Strata/VFX/EffectsSystem.h"
@@ -23,8 +27,11 @@
 
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <string>
 #include <vector>
 
 using namespace Strata;
@@ -57,6 +64,22 @@ namespace
 		return { { "Bounds", { { "Center", { 0, 1, 0 } }, { "Extents", { 4, 2, 4 } } } },
 			{ "Emitters", nlohmann::json::array({ { { "Name", "Sparks" }, { "Capacity", c_SparksPerInstance },
 				{ "Simulation", { { "Duration", 1 }, { "Looping", true } } }, { "Modules", modules }, { "Renderer", nlohmann::json::object() } } }) } };
+	}
+
+	// The sparks with every costly module besides: high quality noise of three octaves, rotation over life along a curve
+	// and a quarter of the deaths throwing an ember (a second emitter of as many slots).
+	nlohmann::json MakeFullSparksContent()
+	{
+		nlohmann::json content = MakeSparksContent();
+		nlohmann::json& modules = content["Emitters"][0]["Modules"];
+		modules.push_back({ { "Type", "Noise" }, { "Strength", 3 }, { "Frequency", 1.5 }, { "Octaves", 3 }, { "Quality", "High" } });
+		modules.push_back({ { "Type", "RotationOverLife" }, { "AngularVelocity", { { "Curve", { { 0, 360 }, { 0.5, 90 }, { 1, -180 } } } } } });
+		modules.push_back({ { "Type", "SubEmitters" },
+			{ "Entries", { { { "Trigger", "Death" }, { "Emitter", "Embers" }, { "Count", 1 }, { "Probability", 0.25 } } } } });
+		content["Emitters"].push_back({ { "Name", "Embers" }, { "Capacity", c_SparksPerInstance }, { "Simulation", { { "Duration", 1 }, { "Looping", true } } },
+			{ "Modules", { { { "Type", "Initial" }, { "Lifetime", 0.5 }, { "Size", 0.01 } }, { { "Type", "Forces" }, { "Gravity", 1 } } } },
+			{ "Renderer", nlohmann::json::object() } });
+		return content;
 	}
 
 	// A few colliders near every spark effect (a crate, a ball and a post each), as a scene's physics would give them.
@@ -223,13 +246,106 @@ TEST_SUITE("Perf.VFX")
 	}
 }
 
-TEST_SUITE("PerfGPU.VFX")
+TEST_SUITE("Perf.VFX")
 {
-	TEST_CASE("The simulation of 100,000 sparks per step")
+	TEST_CASE("The steps of 64 colliding effects in a running physics scene")
+	{
+		// 320 static colliders (boxes, spheres and capsules on a grid), 32 kinematic boxes moved every step, a ground, and an
+		// effect every 8 m whose bounds reach 4 to 9 static colliders besides the ground.
+		Scene scene;
+		Entity ground = scene.CreateEntity("Ground");
+		ground.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, -0.5f, 0.0f);
+		ground.MarkModified<TransformComponent>();
+		ground.AddComponent<BoxColliderComponent>().HalfExtents = glm::vec3(100.0f, 0.5f, 100.0f);
+		for (uint32_t index = 0; index < 320; index++)
+		{
+			const glm::vec3 place(static_cast<float>(index % 20) * 3.2f, 0.5f, static_cast<float>(index / 20) * 4.0f);
+			Entity entity = scene.CreateEntity("Static");
+			entity.GetComponent<TransformComponent>().Translation = place;
+			entity.MarkModified<TransformComponent>();
+			if (index % 3 == 0)
+				entity.AddComponent<BoxColliderComponent>().HalfExtents = glm::vec3(0.4f);
+			else if (index % 3 == 1)
+				entity.AddComponent<SphereColliderComponent>().Radius = 0.4f;
+			else
+				entity.AddComponent<CapsuleColliderComponent>().HalfHeight = 0.3f;
+		}
+		std::vector<Entity> moving;
+		for (uint32_t index = 0; index < 32; index++)
+		{
+			Entity entity = scene.CreateEntity("Moving");
+			entity.GetComponent<TransformComponent>().Translation = glm::vec3(static_cast<float>(index % 8) * 8.0f, 1.5f, static_cast<float>(index / 8) * 16.0f);
+			entity.MarkModified<TransformComponent>();
+			entity.AddComponent<RigidBodyComponent>().Type = RigidBodyType::Kinematic;
+			entity.AddComponent<BoxColliderComponent>().HalfExtents = glm::vec3(0.5f);
+			moving.push_back(entity);
+		}
+		scene.OnRuntimeStart(SceneRuntimeMode::Simulate);
+		ICollisionShapes* shapes = scene.GetService<ICollisionShapes>();
+		REQUIRE(shapes != nullptr);
+
+		nlohmann::json content = MakeSimpleContent(20.0f, 1.0f);
+		content["Emitters"][0]["Modules"].push_back({ { "Type", "Collision" }, { "Colliders", true } });
+		content["Bounds"] = { { "Center", { 0, 1, 0 } }, { "Extents", { 4, 2, 4 } } };
+		const Ref<ParticleSystemAsset> asset = CreateEffect(content);
+		const ParticleAssetResolver resolve = ResolveOnly(c_Handle, asset);
+		ParticleWorld world;
+		for (uint32_t index = 0; index < 64; index++)
+		{
+			ParticleInstanceSettings settings;
+			settings.Effect = c_Handle;
+			settings.Entity = UUID(0x30000 + index);
+			ParticlePose pose;
+			pose.Position = glm::vec3(static_cast<float>(index % 8) * 8.0f, 0.0f, static_cast<float>(index / 8) * 4.0f);
+			REQUIRE(world.Create(settings, pose, true) != 0);
+		}
+		ParticleStepContext context;
+		context.CollisionShapes = shapes;
+		uint64_t step = 0;
+		std::vector<double> samples;
+		// The scene's step moves the kinematic boxes (not timed); the effects' step gathers what is near them (timed).
+		const auto frame = [&](bool timed)
+		{
+			const float offset = std::sin(static_cast<float>(++step) * 0.1f);
+			for (uint32_t index = 0; index < moving.size(); index++)
+			{
+				moving[index].GetComponent<TransformComponent>().Translation.y = 1.5f + offset;
+				moving[index].MarkModified<TransformComponent>();
+			}
+			scene.OnUpdateRuntime(c_Step);
+			const auto begin = std::chrono::steady_clock::now();
+			world.Step(step, c_Step, resolve, context);
+			const auto end = std::chrono::steady_clock::now();
+			if (timed)
+				samples.push_back(std::chrono::duration<double, std::milli>(end - begin).count());
+		};
+		for (int warmup = 0; warmup < 10; warmup++)
+			frame(false);
+		Perf::CheckBudgetConfirmed("Perf.VFX.Colliders", [&]
+		{
+			samples.clear();
+			for (int iteration = 0; iteration < 240; iteration++)
+				frame(true);
+			const ParticleStepRecord* record = world.FindStep(step);
+			REQUIRE(record);
+			CHECK(record->Instances.size() == 64);
+			CHECK(record->Primitives.size() >= 64 * 5);
+			return Perf::Summarize(samples).MedianMs;
+		});
+		scene.OnRuntimeStop();
+	}
+}
+
+namespace
+{
+
+	// Steps 4 spark effects `stepsPerFrame` steps a frame and measures the kernels' GPU time per frame under `key`, once a
+	// second filled every pool (checked by reading the particles back).
+	void MeasureSparks(const nlohmann::json& content, uint32_t stepsPerFrame, const char* key)
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
-		const Ref<ParticleSystemAsset> asset = CreateEffect(MakeSparksContent());
+		const Ref<ParticleSystemAsset> asset = CreateEffect(content);
 		const ParticleAssetResolver resolve = ResolveOnly(c_SparksHandle, asset);
 		ParticleWorld world;
 		for (uint32_t index = 0; index < c_SparkInstances; index++)
@@ -247,11 +363,12 @@ TEST_SUITE("PerfGPU.VFX")
 		ParticleSceneGPU simulation(gpu.GetNvrhiDevice(), world.GetID());
 		const FrameStageID stage = FrameProfiler::Get().RegisterStage("PerfGPU.VFX.Simulation", true, FrameStageKind::GPU);
 
-		// A step a frame, as at 60 Hz: the scene's bookkeeping (not timed on the GPU) and the kernels' work.
+		// The scene's bookkeeping (not timed on the GPU) and the kernels' work.
 		uint64_t step = 0;
-		const auto simulateStep = [&]
+		const auto simulateFrame = [&]
 		{
-			world.Step(++step, c_Step, resolve, context);
+			for (uint32_t index = 0; index < stepsPerFrame; index++)
+				world.Step(++step, c_Step, resolve, context);
 			nvrhi::CommandListHandle commandList = gpu.GetNvrhiDevice()->createCommandList();
 			commandList->open();
 			{
@@ -262,17 +379,110 @@ TEST_SUITE("PerfGPU.VFX")
 			gpu.GetNvrhiDevice()->executeCommandList(commandList);
 		};
 		// A second fills every pool: the sparks of the measured frames are all alive.
-		for (int frame = 0; frame < 70; frame++)
-			simulateStep();
-		REQUIRE(world.GetAllocatedParticles() == c_SparkInstances * c_SparksPerInstance);
+		while (step < 70)
+			simulateFrame();
+		REQUIRE(world.GetAllocatedParticles() >= c_SparkInstances * c_SparksPerInstance);
+		gpu.GetNvrhiDevice()->waitForIdle();
+		// The sparks' emitters are their effects' first (FirstChild); their ranges read back.
+		uint32_t alive = 0;
+		const ParticleGPU::ParticleSceneBuffers buffers = simulation.GetBuffers();
+		REQUIRE(buffers.Particles);
+		const std::vector<uint8_t> bytes = ReadBufferRange(gpu, buffers.Particles, 0, uint64_t(world.GetPoolSize()) * sizeof(ParticleGPU::GPUParticle));
+		REQUIRE(bytes.size() == size_t(world.GetPoolSize()) * sizeof(ParticleGPU::GPUParticle));
+		const std::vector<ParticleGPU::GPUEmitter>& emitters = world.GetEmitters();
+		for (uint32_t index = 0; index < emitters.size(); index++)
+		{
+			if (emitters[index].FirstChild != index || emitters[index].Capacity == 0)
+				continue;
+			for (uint32_t slot = emitters[index].FirstSlot; slot < emitters[index].FirstSlot + emitters[index].Capacity; slot++)
+			{
+				ParticleGPU::GPUParticle particle;
+				std::memcpy(&particle, bytes.data() + size_t(slot) * sizeof(particle), sizeof(particle));
+				alive += particle.Lifetime > 0.0f && particle.Age < particle.Lifetime ? 1u : 0u;
+			}
+		}
+		MESSAGE(key, ": ", alive, " sparks alive after the warm-up");
+		CHECK(alive >= c_SparkInstances * c_SparksPerInstance * 95 / 100);
+		CHECK(gpu.GetNewErrorCount() == 0);
 		if (!Perf::MeasuresGPU())
 			return;
-		Perf::CheckBudgetConfirmed("PerfGPU.VFX.Sparks100k.Simulation", [&]
+		Perf::CheckBudgetConfirmed(key, [&]
 		{
-			const Perf::FrameMeasurement frames = Perf::MeasureFrames(gpu, 10, 120, simulateStep);
-			MESSAGE("Sparks100k simulation: ", frames.CPU.MedianMs, " ms CPU median (step and recording)");
+			const Perf::FrameMeasurement frames = Perf::MeasureFrames(gpu, 10, 120, simulateFrame);
+			MESSAGE(key, ": ", frames.CPU.MedianMs, " ms CPU median (steps and recording)");
 			return Perf::MeasureGPU(frames);
 		});
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+}
+
+TEST_SUITE("PerfGPU.VFX")
+{
+	TEST_CASE("The simulation of 100,000 sparks per step")
+	{
+		MeasureSparks(MakeSparksContent(), 1, "PerfGPU.VFX.Sparks100k.Simulation");
+	}
+
+	TEST_CASE("The simulation of 100,000 sparks with every costly module, two steps a frame")
+	{
+		MeasureSparks(MakeFullSparksContent(), 2, "PerfGPU.VFX.Sparks100k.SimulationFull");
+	}
+
+	TEST_CASE("The planning and recording of 4,096 effects' frames")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const Ref<ParticleSystemAsset> asset = CreateEffect(MakeSimpleContent(20.0f, 1.0f));
+		const ParticleAssetResolver resolve = ResolveOnly(c_Handle, asset);
+		ParticleWorld world;
+		std::vector<EffectInstanceID> instances;
+		for (uint32_t index = 0; index < c_Instances; index++)
+		{
+			ParticleInstanceSettings settings;
+			settings.Effect = c_Handle;
+			settings.Entity = UUID(0x10000 + index);
+			ParticlePose pose;
+			pose.Position = GridPosition(index);
+			instances.push_back(world.Create(settings, pose, true));
+			REQUIRE(instances.back() != 0);
+		}
+		ParticleSceneGPU simulation(gpu.GetNvrhiDevice(), world.GetID());
+		uint64_t step = 0;
+		// A step a frame, every effect moving: the CPU's planning, uploads and recording (ParticleSceneGPU::Simulate).
+		std::vector<double> samples;
+		const auto frame = [&](bool timed)
+		{
+			const float phase = static_cast<float>(++step) * 0.05f;
+			for (uint32_t index = 0; index < c_Instances; index++)
+			{
+				ParticlePose pose;
+				pose.Position = GridPosition(index) + glm::vec3(std::sin(phase), 0.0f, 0.0f);
+				world.SetPose(instances[index], pose);
+			}
+			world.Step(step, c_Step, resolve);
+			nvrhi::CommandListHandle commandList = gpu.GetNvrhiDevice()->createCommandList();
+			commandList->open();
+			const auto begin = std::chrono::steady_clock::now();
+			REQUIRE(simulation.Simulate(commandList, world));
+			const auto end = std::chrono::steady_clock::now();
+			commandList->close();
+			gpu.GetNvrhiDevice()->executeCommandList(commandList);
+			gpu.GetNvrhiDevice()->waitForIdle();
+			gpu.GetNvrhiDevice()->runGarbageCollection();
+			if (timed)
+				samples.push_back(std::chrono::duration<double, std::milli>(end - begin).count());
+		};
+		for (int warmup = 0; warmup < 10; warmup++)
+			frame(false);
+		Perf::CheckBudgetConfirmed("PerfGPU.VFX.Instances4k.Simulation", [&]
+		{
+			samples.clear();
+			for (int iteration = 0; iteration < 120; iteration++)
+				frame(true);
+			return Perf::Summarize(samples).MedianMs;
+		});
+		CHECK(simulation.GetSimulatedStep() == step);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }
