@@ -9477,7 +9477,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   unless `ViewportSettings::AllColliders`), and so can the range spheres and cones of lights (`AllLightRanges`,
   `LightRangeEntities`; the editor shows the selection's only, the others as icons) and the whole joint gizmos
   (`AllJoints`, `JointEntities`; the editor: the selection's subtrees and the joints of selected bodies, the others as
-  their anchor marker). Entity tints (`EntityTints`, `Overlay/StatusTint.frag`) come first: listed
+  their anchor marker), and the long camera frustums, up to `MaxCameraFrustumLength` (`AllCameraFrustums`,
+  `CameraFrustumEntities`; the editor: the selection's, the others end `CameraDisplaySize` from their camera, as
+  Blender's display size). Entity tints (`EntityTints`, `Overlay/StatusTint.frag`) come first: listed
   entities' pixels in the entity-ID buffer are blended with their color and no other pixel changes (debug views such as
   the editor's streaming, LOD and mip views). The motion view (`ShowMotionVectors`, `Overlay/MotionView.frag`, the
   editor's `motion` debug view) comes before them: each pixel's motion as a color (hue the direction, strength the speed,

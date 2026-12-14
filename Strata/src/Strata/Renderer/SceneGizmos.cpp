@@ -501,7 +501,8 @@ namespace Strata
 				if (!world.ActiveInHierarchy || !Decompose(world.Matrix, transform))
 					continue;
 				CameraComponent shown = camera;
-				const float maxLength = std::max(settings.MaxCameraFrustumLength, 1e-3f);
+				const bool full = settings.AllCameraFrustums || IsListed(settings.CameraFrustumEntities, scene, entity);
+				const float maxLength = std::max(full ? settings.MaxCameraFrustumLength : settings.CameraDisplaySize, 1e-3f);
 				float length = 0.0f;
 				float halfHeight = 0.0f;
 				if (shown.Projection == ProjectionType::Perspective)

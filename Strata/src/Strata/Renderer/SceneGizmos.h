@@ -50,6 +50,12 @@ namespace Strata
 		std::span<const Entity> JointEntities;
 		float CameraAspectRatio = 16.0f / 9.0f; // Shape of the camera frustums
 		float MaxCameraFrustumLength = 10.0f;  // Camera frustums end at their far plane or this far, whichever is nearer
+		// Long frustums (MaxCameraFrustumLength) for every camera, or (false) only for CameraFrustumEntities, e.g. the
+		// selection, sorted by entity handle: the other cameras' frustums end CameraDisplaySize from them, as Blender draws a
+		// camera at its display size, so that cameras far from the work never cross the view.
+		bool AllCameraFrustums = true;
+		std::span<const Entity> CameraFrustumEntities;
+		float CameraDisplaySize = 1.0f;
 		glm::vec4 CameraColor = { 0.85f, 0.85f, 0.85f, 1.0f };
 		glm::vec4 ColliderColor = { 0.3f, 1.0f, 0.45f, 1.0f };
 		// Joints: a hue apart from the selection's orange and the axes' red, green and blue. Joints sit on or inside their

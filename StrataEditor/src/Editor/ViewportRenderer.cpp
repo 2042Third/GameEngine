@@ -119,6 +119,9 @@ namespace Strata
 		// Light ranges only for the selection: the spheres of many lights would cover the scene.
 		gizmos.AllLightRanges = false;
 		gizmos.LightRangeEntities = outlined;
+		// Camera frustums long only for the selection: the others are drawn short, as Blender's cameras, never crossing the view.
+		gizmos.AllCameraFrustums = false;
+		gizmos.CameraFrustumEntities = outlined;
 		// Every joint's anchor (muted), and the whole gizmo of the selection's joints and of the joints of selected bodies.
 		gizmos.Joints = settings.ShowJoints;
 		gizmos.AllJoints = false;

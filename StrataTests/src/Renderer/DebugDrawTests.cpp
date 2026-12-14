@@ -248,6 +248,24 @@ TEST_SUITE("Renderer.DebugDraw")
 		for (const DebugLineVertex& vertex : shapes.subspan(0, 2 * 12))
 			farthest = std::max(farthest, -vertex.Position.z);
 		CHECK(farthest == doctest::Approx(settings.MaxCameraFrustumLength));
+
+		// Only the listed cameras' frustums are long: the others end at the display size, as Blender's cameras.
+		const auto frustumLength = [&](std::span<const Entity> listed)
+		{
+			debugDraw.Clear();
+			settings.AllCameraFrustums = false;
+			settings.CameraFrustumEntities = listed;
+			DrawSceneGizmos(debugDraw, scene, settings);
+			const std::span<const DebugLineVertex> lines = debugDraw.GetLines(DebugDrawDepth::OnTop);
+			REQUIRE(lines.size() >= 2 * 12);
+			float length = 0.0f;
+			for (const DebugLineVertex& vertex : lines.subspan(0, 2 * 12))
+				length = std::max(length, -vertex.Position.z);
+			return length;
+		};
+		CHECK(frustumLength({}) == doctest::Approx(settings.CameraDisplaySize));
+		const Entity listed[] = { camera };
+		CHECK(frustumLength(listed) == doctest::Approx(settings.MaxCameraFrustumLength));
 	}
 #endif
 
