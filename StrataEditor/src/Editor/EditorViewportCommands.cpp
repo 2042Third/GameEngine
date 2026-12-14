@@ -409,6 +409,8 @@ namespace Strata
 			uint32_t PendingAssets = 0;
 			uint32_t PendingTextGlyphs = 0;
 			bool PreviewLighting = false;
+			// The editor camera's picture of a prefab in prefab edit mode, which the preview sun and sky light by design.
+			bool PrefabEdit = false;
 			uint32_t ScreenSpaceTexts = 0;
 			uint32_t HiddenScreenSpaceTexts = 0;
 			SceneOverlayStats UI;     // The game UI's canvases (the overlay passes)
@@ -818,6 +820,7 @@ namespace Strata
 			progress.PendingAssets = stats.PendingAssets;
 			progress.PendingTextGlyphs = stats.PendingTextGlyphs;
 			progress.PreviewLighting = stats.PreviewLighting;
+			progress.PrefabEdit = context.IsEditingPrefab() && !view->FromScene;
 			progress.ScreenSpaceTexts = stats.ScreenSpaceTexts;
 			progress.HiddenScreenSpaceTexts = stats.HiddenScreenSpaceTexts;
 			progress.UI = stats.Overlays;
@@ -997,6 +1000,7 @@ namespace Strata
 				{ "preExposureSettled", progress.Stats.PreExposureSettled },
 				{ "globalIlluminationSettled", progress.Stats.GlobalIlluminationSettled },
 				{ "previewLighting", progress.PreviewLighting },
+				{ "prefabEdit", progress.PrefabEdit },
 				{ "screenSpaceTexts", progress.ScreenSpaceTexts },
 				{ "hiddenScreenSpaceTexts", progress.HiddenScreenSpaceTexts },
 				{ "ui", { { "canvases", progress.UI.Canvases }, { "hiddenCanvases", progress.UI.HiddenCanvases },
@@ -1038,7 +1042,8 @@ namespace Strata
 		note(result["renderStats"].value("deferredInstanceBytes", uint64_t(0)) > 0, "/renderStats/deferredInstanceBytes");
 		note(!stats.PreExposureSettled, "/preExposureSettled");
 		note(!stats.GlobalIlluminationSettled, "/globalIlluminationSettled");
-		note(result["previewLighting"].get<bool>(), "/previewLighting");
+		// A prefab in prefab edit mode is shown under the preview sun and sky on purpose: that is its finished picture.
+		note(result["previewLighting"].get<bool>() && !result.value("prefabEdit", false), "/previewLighting");
 		note(stats.TemporalAntiAliasing && stats.TemporalFrames < c_TemporalSettleFrames, "/temporalFrames");
 		note(stats.ScreenSpaceReflectionsPending, "/screenSpaceReflectionsPending");
 		const nlohmann::json& debugView = result["debugView"];
@@ -1320,7 +1325,8 @@ namespace Strata
 			"capture's own (the editor camera with those changes; camera.get stays as it was): position + target looks from one at the other, either "
 			"alone moves the editor camera's view keeping its direction; the result's camera is then \"custom\", and view has the position, forward "
 			"direction and fov used. With the editor camera outside play mode, a scene without any light "
-			"of its own is lit by preview lighting (previewLighting: true in the result; the game will be unlit) and the game's screen-space text and UI canvases are "
+			"of its own is lit by preview lighting (previewLighting: true in the result; the game will be unlit; a prefab in prefab edit mode, prefabEdit: true, "
+			"gets the preview sun and sky it lacks by design, so it counts as complete) and the game's screen-space text and UI canvases are "
 			"hidden (hiddenScreenSpaceTexts and ui.hiddenCanvases count them): see viewport.setSettings, or use camera \"scene\" to see what the game shows. "
 			"ui reports the game UI drawn: {canvases, hiddenCanvases, excludedCanvases (hidden for editing, viewport.hide), elements, drawCalls, pendingGlyphs}. Text and UI whose glyphs are still being "
 			"prepared delay the picture by a few frames, so they are complete, and so do meshes, materials and textures of the view that are still loading "

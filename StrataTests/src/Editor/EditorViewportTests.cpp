@@ -367,6 +367,13 @@ TEST_SUITE("Editor.Viewport")
 		nlohmann::json views = settled;
 		views["debugView"] = { { "shadows", { { "complete", true } } }, { "lightingPending", false } };
 		CHECK(ListIncompleteCapture(views, settledStats) == nlohmann::json::array());
+		// A prefab in prefab edit mode is lit by the preview sun and sky by design: that picture is complete.
+		nlohmann::json prefab = settled;
+		prefab["previewLighting"] = true;
+		prefab["prefabEdit"] = true;
+		CHECK(ListIncompleteCapture(prefab, settledStats) == nlohmann::json::array());
+		prefab["prefabEdit"] = false;
+		CHECK(ListIncompleteCapture(prefab, settledStats) == nlohmann::json::array({ "/previewLighting" }));
 		// Several at once, each named.
 		nlohmann::json several = settled;
 		several["pendingAssets"] = 1;

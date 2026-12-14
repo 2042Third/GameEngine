@@ -5477,7 +5477,7 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   <base64>}, "width", "height", "camera", "view": {"position", "forward", "fov"}, "waitedFrames", "temporalFrames", "overlays",
   "pendingAssets", "texturesBelowWanted", "stalePoses", "pendingTextGlyphs", "localShadowViewsPending",
   "reflectionProbesPending", "preExposureSettled",
-  "previewLighting",
+  "previewLighting", "prefabEdit",
   "screenSpaceTexts", "hiddenScreenSpaceTexts", "ui": {"canvases",
   "hiddenCanvases", "elements", "drawCalls", "pendingGlyphs"}, "debugView":
   {"view", "tintedEntities", "pendingEntities", "failedEntities", "placeholderBoxes", "entitiesPerLOD",
@@ -5486,7 +5486,8 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   out, so `incomplete` lists, as JSON pointers into the result, the fields that say what the picture lacks:
   `ListIncompleteCapture`'s `/pendingAssets`, `/texturesBelowWanted`, `/stalePoses`, `/pendingTextGlyphs`,
   `/ui/pendingGlyphs`, `/localShadowViewsPending`, `/reflectionProbesPending`, `/renderStats/deferredInstanceBytes`,
-  `/preExposureSettled`, `/globalIlluminationSettled`, `/previewLighting` (lit by the editor's preview, not the scene),
+  `/preExposureSettled`, `/globalIlluminationSettled`, `/previewLighting` (lit by the editor's preview, not the scene;
+  not for `prefabEdit`, the editor camera's picture of a prefab in prefab edit mode, which the preview lights by design),
   `/temporalFrames` (under TAA, fewer than 8), `/screenSpaceReflectionsPending`, `/debugView/shadows/complete`,
   `/debugView/lightingPending` and `/notice` (another camera than the one asked for), and `complete` is true when it is
   empty; the mip view counts entities

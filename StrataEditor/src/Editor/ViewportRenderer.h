@@ -137,7 +137,8 @@ namespace Strata
 	// result's "incomplete"; empty: "complete"): every wait of a capture is bounded in frames, and the command still succeeds
 	// when a bound runs out, so a client that needs a settled picture checks this list. `result` holds the capture's fields
 	// (pendingAssets, texturesBelowWanted, stalePoses, pendingTextGlyphs, ui.pendingGlyphs, localShadowViewsPending,
-	// reflectionProbesPending, renderStats, previewLighting, debugView, notice when there is one), `stats` the frame's. The
+	// reflectionProbesPending, renderStats, previewLighting, prefabEdit, debugView, notice when there is one), `stats` the frame's.
+	// Preview lighting does not count for a prefab in prefab edit mode (prefabEdit), which it lights by design. The
 	// temporal history counts only under TAA, the shadows view's counts and a lighting view's statistics only with those views,
 	// and a notice (the view fell back to another camera) always.
 	nlohmann::json ListIncompleteCapture(const nlohmann::json& result, const SceneRendererStats& stats);

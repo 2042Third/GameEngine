@@ -252,9 +252,10 @@ editor started with `--no-gpu` (use `--headless`):
   coarser than needed, 0 once the view is complete).
 - **Editor views are not the game's view.** With the editor camera outside play mode, a scene without any light (no
   directional, point, spot or sky light) is lit by *preview lighting* (a sun and a procedural sky that the game will not
-  have: the result says `"previewLighting": true`), and the game's screen-space UI (its HUD text and UI canvases) is
-  hidden (`hiddenScreenSpaceTexts` and `ui.hiddenCanvases` count it; `gameUI` shows it, and a click then selects a UI
-  element). To see what a player sees, capture with `{"camera": "scene"}` (or while playing).
+  have: the result says `"previewLighting": true`; in prefab edit mode the prefab gets the preview sun and sky it lacks
+  by design, `"prefabEdit": true`, and the capture still counts as complete), and the game's screen-space UI (its HUD
+  text and UI canvases) is hidden (`hiddenScreenSpaceTexts` and `ui.hiddenCanvases` count it; `gameUI` shows it, and a
+  click then selects a UI element). To see what a player sees, capture with `{"camera": "scene"}` (or while playing).
   `viewport.getSettings` / `viewport.setSettings {previewLighting?, gameUI?, grid?, selectionOutline?, sceneGizmos?,
   allColliders?, joints?, stats?, gizmo?, space?, pivot?, snapTo?, debugView?, editPose?, quality?, ...}` change these view settings (no undo step;
   saved with the project's editor state). `quality` is the Scene view's Graphics Quality: "project" (the default) or a
