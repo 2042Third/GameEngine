@@ -1777,7 +1777,10 @@ upscaling, and nothing may need temporal accumulation to look right (TAA stays o
 - **`manual-and-samples`:** a people's manual reachable from the Help menu and playable templates (the 3D samples came
   with wave 5; what they left open is in Status).
 - **`scene-contexts`:** per-scene asset managers and script engines instead of process-wide active ones.
-- **`vfx`:** particles, trails and decals on the GPU-driven path.
+- **`vfx`:** particles and decals came with wave 10 (the Showcase's fire pit and lanterns burn from flipbooks made by
+  `Tools/GenerateVFXTextures.py`); left: textured presets installed with the editor (`Presets/VFX/`, so that Shift+A's
+  Fire and Smoke place flipbooks, not puffs), six-way lit smoke, motion-vector flipbooks, trails and ribbons, the Rain
+  and Magic presets.
 - **`mesh-streaming`:** Mesh v2 with quantized vertices, per-LOD streaming on the geometry pool, and a collision
   sub-asset, so physics stops depending on the renderer's Mesh.
 - **HLOD:** merged, simplified cells with baked atlases for distant parts of a world.

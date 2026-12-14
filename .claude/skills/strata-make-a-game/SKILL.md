@@ -336,6 +336,12 @@ you can go on with `{"wait": false}` and watch `editor.status`'s `saving` (the s
   16, 64 or 256 in view that matter most: Low to Ultra). Give
   lanterns and fires a `SourceRadius` of the bulb's or flame's real radius (a lantern 0.03-0.06 m, a fire pit 0.2-0.3 m):
   their highlights on metal and wet ground take that size instead of a pin dot (highlights only; free).
+- Flames, smoke, sparks and dust are particle effects (`vfx.addPreset`; skill `strata-editor-automation`, "Particle
+  effects"), never emissive cones or entity cubes. Give a fire its light as well (a point light at the flames, with the
+  `SourceRadius` above). For close-ups, use flipbooks: the Showcase sample's fire pit (`Assets/Effects/Campfire`, its
+  flipbooks in `Assets/Generated/VFX/`) is a worked fire, its values in Docs/Manual/Effects.md ("Textures and
+  flipbooks"); textured flames take 3,000-5,000 nits at a dusk exposure (brighter burns them white), smoke has a real
+  albedo (0.3-0.6) and is lit, and a flame inside a lantern needs blended glass (transmissive glass hides particles).
 - Fog and depth: a `HeightFog` entity (`Density`, `HeightFalloff`, color from the sky) fades the distance and fills
   valleys; the sky's Inspector section has "Add Height Fog".
 - Reflection probes: a `ReflectionProbe` box (`Extents`) around a room or an area gives shiny surfaces there the

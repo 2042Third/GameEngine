@@ -4060,6 +4060,25 @@ the simulation, the renderer, the editor and scripts build on.
   simulated, drawn and given colliders. Names: the component is a "Particle System" (it plays an effect; the Inspector's
   Effect row has an Edit button that opens the effect editor), the asset a "Particle Effect" in asset pickers and the
   Streaming panel's "Effect" group; documents are `.stparticles`.
+- **Flipbook content.** The engine's flipbooks are written by `Tools/GenerateVFXTextures.py` (standard library, seeded,
+  only + - * /, floor and sqrt, so every platform writes the same bytes) into the Showcase sample
+  (`Assets/Generated/VFX/`): a flame tongue's light and a smoke puff's density over their lives as one-channel images
+  (imported as Data: BC4, sampled as coverage of white, `ST_PARTICLE_GRAYSCALE`) and the puff's normals (OpenGL's +Y up),
+  8 x 8 frames of 128 texels, frame 0 at birth for the Flipbook module's OverLife mode, each frame with an empty margin of
+  `MARGIN` texels. `StrataTools.VFXTextures` keeps the committed images equal to the generator's pixels and checks each
+  frame's margin and the lives' course (the flame grows then wanes, the puff swells, its normals bulge toward +X right and
+  +Y up). A change to the textures runs the generator, re-imports them in the sample and retakes its look-dev shots.
+- **The acceptance scene.** The Showcase's fire pit and lanterns (`Effects/Campfire`, `Effects/LanternFlame`, made by
+  `Tools/GenerateShowcaseProps.py effects` from its tables, never edited by hand) play on the embers and the wicks, which
+  only the dusk station turns on, so the flames come and go with them in edit mode (the stations' steps) and in play (the
+  director). Glass drawn as glass (`Transmission` above 0) writes depth, so particles behind it are hidden: the lanterns'
+  glass is a blended `Materials/LanternGlass` (the scan's own glass had no alpha and drew opaque), and the wicks' glowing
+  capsules, the flames' stand-ins before particles, are hidden. Their look is judged at dusk at 3840 x 2160 with TAA on
+  and off (LookDev shots `showcase.shot6`,
+  `showcase.shot6.firepit` and `showcase.shot6.lantern`, which seek the preview to 3 s so that every capture shows the
+  same particles); `PerfGPU.VFX.ShowcaseFirePit` times the campfire with its flipbooks at 3840 x 2160 (the target: under
+  0.5 ms of `GPU.EffectsSimulate`, `GPU.Effects` and `GPU.EffectsDraw` together) and `StrataEditor.Showcase` checks that
+  the three effects play at dusk in the game.
 - **Tests:** `StrataTests/src/VFX/` (suites `VFX.*`, shard `VFX`; corruption sweeps in `VFX.Asset.Sweep`); the fixtures
   in `VFX/ParticleFixtures.h` (an effect using every module and value kind, a pool filled on the CPU in the GPU layouts
   for renderer tests) are shared by the VFX tests.
