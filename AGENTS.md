@@ -292,6 +292,14 @@ Game logic is C++ script classes in a module built against `StrataScriptCore` on
 ([Audio](Docs/DeveloperGuide.md#audio)). Game code plays sound through `AudioSystem` (scripts: the SDK's `AudioSource`
 and `Audio`), never `AudioEngine` directly; tests mix on the null device.
 
+## VFX
+
+Particle effects and the "Effects" scene system live in `Strata/src/Strata/VFX/` ([VFX](Docs/DeveloperGuide.md#vfx)):
+particles never write the scene and previews record nothing; effects step only at the fixed step with `ParticleRandom`
+(never a stateful generator) and draw interpolated; other modules and scripts reach them through `IParticleControl`;
+emission is in nits; effect documents save through `DocumentSaver`; effects are judged playing, with TAA on and off, and
+never need accumulation; the Showcase's effects and flipbooks come only from their generators.
+
 ## Animation
 
 Skeletons, clips, clip setups, controllers (graphs, and version 1 tables) and the "Animation" scene system live in
@@ -356,7 +364,9 @@ reaches the application only through `EditorHost`. Every command family, panel a
 - Asset deletes go to the trash and refuse while something uses the asset; steps that change files check them first
   and fail with the reason when they no longer fit (never overwriting), and asset steps never mark the scene unsaved.
 - A scene being opened is read-only (`EditorContext::CheckSceneEditable`); code that writes a prefab, syncs its
-  instances or records scene undo steps keeps them exact ([Prefab instances](Docs/DeveloperGuide.md#prefab-instances)).
+  instances or records scene undo steps keeps them exact ([Prefab instances](Docs/DeveloperGuide.md#prefab-instances)). A
+  prefab is edited alone through `prefab.edit` while the scene waits parked
+  ([Prefab edit mode](Docs/DeveloperGuide.md#prefab-edit-mode)).
 - Projects never choose what runs: the external editor is the user's setting (or `STRATA_EXTERNAL_EDITOR`), started
   without a shell, and `script.open` opens only code, CMake and text files of the project or engine.
 - Commands never block a frame: one that waits returns `EditorCommandResult::Defer(poll)`, whose poll owns its data and
