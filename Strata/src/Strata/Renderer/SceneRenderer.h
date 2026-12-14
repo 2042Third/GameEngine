@@ -2151,9 +2151,11 @@ namespace Strata
 		// one fades in only into a free place. `fadeStep` is the local shadows' (spread: else the share is set at once).
 		void AssignSoftShadowMasks(const RenderLights& lights, const SceneCamera& camera, bool spread, float fadeStep);
 		// The masks' array with at least `layers` layers (grown, never shrunk, until the render targets are released), the
-		// targets the evaluations and blurs write and the rect lights' pipelines; false when they cannot be made.
-		bool EnsureShadowMasks(uint32_t layers);
-		// The soft lights' evaluation pipeline and binding set; false when they cannot be made.
+		// rect lights' full-resolution targets their evaluation and blurs write (with `areaTargets`) and the pipelines; false
+		// when they cannot be made.
+		bool EnsureShadowMasks(uint32_t layers, bool areaTargets);
+		// The soft lights' evaluation and upsample pipelines, their half-resolution targets and the binding sets; false when they
+		// cannot be made.
 		bool EnsureSoftShadowMaskPipeline();
 		void RenderAreaShadowMasks(nvrhi::ICommandList* commandList);
 		void RenderSoftShadowMasks(nvrhi::ICommandList* commandList);
@@ -2665,10 +2667,19 @@ namespace Strata
 		nvrhi::ITexture* m_AreaShadowBoundBackAtlas = nullptr;
 		nvrhi::IBuffer* m_AreaShadowBoundBuffer = nullptr;
 		// The soft lights' evaluation (Effects/LocalScreenShadows.frag): its layout, pipeline and binding set, and what the set
-		// names (the atlas, the ranges, the local shadows' buffer).
+		// names (the atlas, the ranges, the local shadows' buffer); its two half-resolution RG8 targets (the evaluation and the
+		// vertical blur write the first, the horizontal blur the second) and the blur's sets reading each; the upsample into a
+		// layer (Effects/LocalScreenShadowsUpsample.frag: the evaluation's bindings and the first target), its layout, pipeline
+		// and set, made with the evaluation's.
 		nvrhi::BindingLayoutHandle m_SoftShadowMaskLayout;
 		nvrhi::GraphicsPipelineHandle m_SoftShadowMaskPipeline;
 		nvrhi::BindingSetHandle m_SoftShadowMaskSet;
+		std::array<nvrhi::TextureHandle, 2> m_SoftShadowHalf;
+		std::array<nvrhi::FramebufferHandle, 2> m_SoftShadowHalfFramebuffers;
+		std::array<nvrhi::BindingSetHandle, 2> m_SoftShadowHalfBlurSets;
+		nvrhi::BindingLayoutHandle m_SoftShadowUpsampleLayout;
+		nvrhi::GraphicsPipelineHandle m_SoftShadowUpsamplePipeline;
+		nvrhi::BindingSetHandle m_SoftShadowUpsampleSet;
 		nvrhi::ITexture* m_SoftShadowBoundAtlas = nullptr;
 		nvrhi::ITexture* m_SoftShadowBoundRanges = nullptr;
 		nvrhi::IBuffer* m_SoftShadowBoundBuffer = nullptr;

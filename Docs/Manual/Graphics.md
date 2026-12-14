@@ -41,8 +41,7 @@ what each one costs:
   Radius soften by the bulb's or flame's size, sharp where they touch what casts them and softer the farther they fall,
   as the sun's do; Fixed blurs every edge alike by the light's Shadow Filter Radius. LightSize costs GPU time wherever
   such a lamp's light reaches (a shade or cage near the bulb spreads its penumbrae over the whole room): two caged pendant
-  lamps lighting the whole view add about 1.6 ms at 1920 x 1080 and 7 ms at 3840 x 2160 on a current high-end GPU, the
-  Showcase's fire pit and lanterns at dusk about 0.15 and 0.45 ms.
+  lamps lighting the whole view add about 0.45 ms at 1920 x 1080 and 1.7 ms at 3840 x 2160 on a current high-end GPU.
 - **Shadow filter taps** smooth the sun's and soft point and spot lights' soft shadow edges where they are wider than a
   shadow texel (rect lights' soft shadows take twice as many), and
   **contact shadows** ground small objects the shadow maps are too coarse for (Custom only: no preset turns them on,

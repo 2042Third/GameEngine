@@ -150,9 +150,9 @@ namespace Strata
 		uint32_t MaxShadowedLocalLights = 16;
 		uint32_t LocalShadowViewsPerFrame = 12;
 		// Point and spot shadows' edges (LocalShadowFilter): LightSize at Ultra reads the atlas's depth ranges (built
-		// for the lights' redrawn tiles, 5.3 MiB at a 4096 atlas) and 20 texels for the blockers' depth, then takes
-		// ShadowFilterQuality's taps where a penumbra is wider than a texel; Fixed (Low to High: 0.6.0's) takes 16 within
-		// ShadowFilterRadius.
+		// for the lights' redrawn tiles, 5.3 MiB at a 4096 atlas) and 5 gathers of 2 x 2 texels for the blockers' depth, then
+		// takes ShadowFilterQuality's taps (half of them in the half-resolution masks of opaque surfaces) where a penumbra is
+		// wider than a texel; Fixed (Low to High: 0.6.0's) takes 16 within ShadowFilterRadius.
 		LocalShadowFilter LocalShadowSoftness = LocalShadowFilter::Fixed;
 		// Levels of detail with errors (MeshLOD::Error, which generated levels have): the most simplified level whose error,
 		// projected onto the screen, spans at most this many pixels of the viewport height is drawn. 0 draws full detail.

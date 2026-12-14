@@ -132,7 +132,7 @@ float FilterFixedLocalShadow(uint slot, LocalShadowLookup lookup, float2 pixel)
 #include "Include/BlueNoise.slang"
 
 static const float c_LocalShadowTentTexels = 1.5;        // The tent's support beyond the receiver's texel
-static const int c_SoftLocalShadowSearchTaps = 16;       // Texels read for the blockers' mean depth (FilterSoftLocalShadow)
+static const int c_SoftLocalShadowSearchGathers = 4;     // Gathers of 2 x 2 texels for the blockers' mean depth beside the lookup's (FilterSoftLocalShadow)
 static const float c_SoftLocalShadowPathMargin = c_LocalShadowTentTexels + 1.0; // Texels before paths limit blockers
 
 // What the receiver's view says of the soft filter (FilterSoftLocalShadow): where the receiver lies in its tile, its plane,
@@ -298,7 +298,7 @@ struct SoftLocalShadowSample
 // the receiver's depth to its own, so a receiver the light grazes does not shadow itself across a wide kernel. Opaque surfaces
 // take it from the light's screen-space mask (Effects/LocalScreenShadows.frag), blurred where the disk filtered, which takes
 // the disk's grain as the sun's and rect lights' masks do; transparent surfaces filter per pixel.
-SoftLocalShadowSample FilterSoftLocalShadow(uint slot, LocalShadowLookup lookup, float3 normal, int2 pixel)
+SoftLocalShadowSample FilterSoftLocalShadow(uint slot, LocalShadowLookup lookup, float3 normal, int2 pixel, int diskTaps)
 {
 	float4x4 viewProjection = lookup.ViewProjection;
 	float4 tile = lookup.Tile;
@@ -379,23 +379,34 @@ SoftLocalShadowSample FilterSoftLocalShadow(uint slot, LocalShadowLookup lookup,
 	float2 searchDirection = float2(cos(searchTurn), sin(searchTurn));
 	float blockerSum = 0.0;
 	float blockerCount = 0.0;
-	// The four texels under the lookup first: a caster whose penumbra is narrower than a texel (a crate seen by a small bulb)
-	// blocks only there, its texels farther off lying beside every path to the receiver.
-	for (int tap = 0; tap < 4 + c_SoftLocalShadowSearchTaps; tap++)
+	// Gathers of 2 x 2 texels, each kept whole inside the tile: the four under the lookup first (a caster whose penumbra is
+	// narrower than a texel, a crate seen by a small bulb, blocks only there, its texels farther off lying beside every path to
+	// the receiver), then c_SoftLocalShadowSearchGathers on a Vogel disk over the search's radius. A gather's components are
+	// its texels (x0, y1), (x1, y1), (x1, y0), (x0, y0) for the first texel (x0, y0) of its footprint.
+	float2 gatherLowest = view.TileMin + 1.0;
+	float2 gatherHighest = view.TileMax - 1.0;
+	for (int gather = 0; gather <= c_SoftLocalShadowSearchGathers; gather++)
 	{
-		float2 offset = float2((tap & 1) == 0 ? -0.5 : 0.5, (tap & 2) == 0 ? -0.5 : 0.5);
-		if (tap >= 4)
+		float2 offset = float2(0.0);
+		if (gather > 0)
 		{
-			float share = (float(tap - 4) + 0.5) / float(c_SoftLocalShadowSearchTaps);
+			float share = (float(gather - 1) + 0.5) / float(c_SoftLocalShadowSearchGathers);
 			offset = searchRadius * sqrt(share) * searchDirection;
 			searchDirection = mul(golden, searchDirection);
 		}
-		float2 texel = clamp(view.Texel + offset, lowest, highest);
-		float depth = u_LocalShadowAtlas.Load(int3(int2(texel), 0)).r;
-		if (depth > GetSoftLocalShadowBlockerReference(view, floor(texel) + 0.5 - view.Texel))
+		float2 position = clamp(view.Texel + offset, gatherLowest, gatherHighest);
+		float4 depths = u_LocalShadowAtlas.GatherRed(u_LinearClampSampler, position / atlasSize);
+		float2 first = floor(position - 0.5) + 0.5 - view.Texel; // The first texel's center from the lookup
+		float4 references = float4(GetSoftLocalShadowBlockerReference(view, first + float2(0.0, 1.0)),
+			GetSoftLocalShadowBlockerReference(view, first + float2(1.0, 1.0)), GetSoftLocalShadowBlockerReference(view, first + float2(1.0, 0.0)),
+			GetSoftLocalShadowBlockerReference(view, first));
+		for (int component = 0; component < 4; component++)
 		{
-			blockerSum += GetSoftLocalShadowDepth(view, depth);
-			blockerCount += 1.0;
+			if (depths[component] > references[component])
+			{
+				blockerSum += GetSoftLocalShadowDepth(view, depths[component]);
+				blockerCount += 1.0;
+			}
 		}
 	}
 	float radius = view.Floor;
@@ -416,7 +427,7 @@ SoftLocalShadowSample FilterSoftLocalShadow(uint slot, LocalShadowLookup lookup,
 	float diskWeight = clamp(radius - 1.0, 0.0, 1.0);
 	if (diskWeight > 0.0)
 	{
-		int taps = max(int(penumbra.z), 1);
+		int taps = max(diskTaps, 1);
 		// Shifted apart from the search's (7, 29), the sun's disk (0, 0) and the rect lights' lattices (17, 43), (43, 17).
 		float turn = TWO_PI * BlueNoise(pixel, int2(29, 7));
 		float2 direction = float2(cos(turn), sin(turn));
@@ -448,7 +459,7 @@ float SampleLocalShadow(uint slot, float3 relativePosition, float3 normal, float
 	float strength = clamp(u_LocalShadows[slot].Parameters.w, 0.0, 1.0);
 #ifdef ST_LOCAL_SHADOW_SOFT_FILTER
 	if (u_LocalShadows[slot].Penumbra.x > 0.0)
-		return lerp(1.0, FilterSoftLocalShadow(slot, lookup, normal, int2(pixel)).Visibility, strength);
+		return lerp(1.0, FilterSoftLocalShadow(slot, lookup, normal, int2(pixel), int(u_LocalShadows[slot].Penumbra.z)).Visibility, strength);
 #endif
 	return lerp(1.0, FilterFixedLocalShadow(slot, lookup, pixel), strength);
 }

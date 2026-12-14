@@ -3456,7 +3456,7 @@ namespace Strata
 		// the rect lights without their shadows (reported), and their views are drawn again once the ranges and back faces exist.
 		AssignAreaShadowMasks(renderScene.GetLights(), camera);
 		const bool areaViews = !m_AreaShadowMasks.empty() || HoldsAreaShadowViews();
-		if (areaViews && (!EnsureLocalShadowRanges() || !EnsureLocalShadowBackAtlas() || (!m_AreaShadowMasks.empty() && !EnsureShadowMasks(static_cast<uint32_t>(m_AreaShadowMasks.size())))))
+		if (areaViews && (!EnsureLocalShadowRanges() || !EnsureLocalShadowBackAtlas() || (!m_AreaShadowMasks.empty() && !EnsureShadowMasks(static_cast<uint32_t>(m_AreaShadowMasks.size()), true))))
 		{
 			m_Errors.Report("failed to create the rect lights' shadow masks, depth ranges or back faces; rendering rect lights without shadows");
 			for (LocalShadowLight& light : m_LocalShadowLights)
@@ -3482,7 +3482,7 @@ namespace Strata
 		// they keep the fixed filter (reported).
 		const bool spreadLocalShadows = m_Specification.SpreadLightingUpdates && m_Specification.CacheLocalShadows;
 		AssignSoftShadowMasks(renderScene.GetLights(), camera, spreadLocalShadows, localShadowFadeStep);
-		if (!m_SoftShadowMasks.empty() && !EnsureShadowMasks(static_cast<uint32_t>(m_AreaShadowMasks.size() + m_SoftShadowMasks.size())))
+		if (!m_SoftShadowMasks.empty() && !EnsureShadowMasks(static_cast<uint32_t>(m_AreaShadowMasks.size() + m_SoftShadowMasks.size()), !m_AreaShadowMasks.empty()))
 		{
 			m_Errors.Report("failed to create the soft shadow masks; point and spot lights' opaque surfaces keep the fixed filter");
 			for (LocalShadowLight& light : m_LocalShadowLights)

@@ -365,6 +365,10 @@ namespace Strata
 		// many such lights in view, the most important; the others keep the fixed filter there, and a light that gains or
 		// loses a mask changes between the filters over a fade (SceneRenderer::AssignSoftShadowMasks).
 		constexpr uint32_t c_MaxSoftLocalShadowMasks = 8;
+		// The soft lights' masks are evaluated and blurred at half resolution, each pixel standing for the full-resolution pixel
+		// at this many times its coordinates (Effects/LocalScreenShadows.frag's c_Stride), then brought to full resolution by
+		// Effects/LocalScreenShadowsUpsample.frag.
+		constexpr uint32_t c_SoftShadowMaskStride = 2;
 		// Effects/LocalScreenShadows.frag: the soft point or spot light whose mask a pass draws.
 		struct LocalShadowMaskParameters
 		{
@@ -731,7 +735,9 @@ namespace Strata
 			int32_t DirectionX;
 			int32_t DirectionY;
 			float PlaneTolerance; // How far from a pixel's plane a tap may lie, as a fraction of its view distance
-			uint32_t Reserved;
+			// Full-resolution pixels per pixel of the blurred mask (0 and 1: the same resolution; c_SoftShadowMaskStride for the
+			// soft point and spot lights' half-resolution masks)
+			uint32_t Stride;
 		};
 		static_assert(sizeof(ScreenShadowBlurParameters) == 16);
 

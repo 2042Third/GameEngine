@@ -1108,6 +1108,57 @@ TEST_SUITE("GPU.SceneRenderer.LocalShadows")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A soft light's half-resolution mask keeps a lit step's edge lit against the umbra behind it")
+	{
+		// The masks are evaluated at half resolution and brought to full resolution by the samples that lie on each pixel's
+		// surface (Effects/LocalScreenShadowsUpsample.frag). A lit step's top lies in front of the floor in a plate's umbra, 30 cm
+		// below it: along a row of the image, the light goes from the step's full light to the floor's none from one pixel to the
+		// next, with no pixel between taking a mix of both (a plain bilinear upsample darkens the step's edge, or lights the floor
+		// beside it).
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		const SceneCamera camera = LookAt(glm::vec3(1.5f, 0.6f, 4.0f), glm::vec3(-1.5f, 0.0f, 0.0f));
+		for (const GPUDrivenMode mode : { GPUDrivenMode::Off, GPUDrivenMode::Auto })
+		{
+			CAPTURE(static_cast<int>(mode));
+			Scene scene;
+			AddNeutralPostProcess(scene);
+			const AssetHandle matte = MatteMaterial(assets);
+			AddBox(scene, matte, glm::vec3(-20.0f, -1.0f, -20.0f), glm::vec3(20.0f, 0.0f, 20.0f), "Floor");
+			AddBox(scene, matte, glm::vec3(-6.0f, 2.0f, -6.0f), glm::vec3(0.0f, 2.04f, 6.0f), "Plate");
+			AddBox(scene, matte, glm::vec3(0.5f, 0.0f, 1.5f), glm::vec3(1.5f, 0.3f, 2.5f), "Step");
+			Entity lamp = AddShadowedPointLight(scene, c_SoftLightPosition, 80.0f, 10.0f);
+			SetSourceRadius(lamp, 0.3f);
+			SceneRenderer renderer(SoftSpecification(mode, LocalShadowFilter::LightSize));
+			renderer.SetViewportSize(c_Size, c_Size);
+			const LightFraction fraction = RenderLightFraction(renderer, scene, camera, lamp);
+			RenderHDR(renderer, scene, camera); // RenderLightFraction's last frame was without the light
+			CHECK(renderer.GetStats().LocalShadowSoftMasks == 1);
+			// From the middle of the step's top leftwards along its row: lit pixels, then the floor (behind the step's left edge,
+			// at about x = -0.5 under the plate: 0.2 m past the penumbra) dark at once.
+			const glm::uvec2 middle = ProjectToPixel(camera, glm::vec3(1.0f, 0.3f, 2.0f), c_Size);
+			constexpr uint32_t c_Reach = 48;
+			REQUIRE(middle.x >= c_Reach);
+			uint32_t column = middle.x;
+			while (column > middle.x - c_Reach && fraction.At(glm::uvec2(column, middle.y)) > 0.5f)
+				column--;
+			CAPTURE(middle);
+			CAPTURE(column);
+			REQUIRE(column < middle.x);
+			REQUIRE(column > middle.x - c_Reach + 4);
+			CHECK(fraction.At(glm::uvec2(column + 1, middle.y)) > 0.9f);
+			for (uint32_t floor = column; floor > column - 4; floor--)
+			{
+				CAPTURE(floor);
+				CHECK(fraction.At(glm::uvec2(floor, middle.y)) >= 0.0f);
+				CHECK(fraction.At(glm::uvec2(floor, middle.y)) < 0.1f);
+			}
+			gpu.GetDevice().WaitForIdle();
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A soft penumbra crosses the seam between a point light's cube faces without a step")
 	{
 		// A strip 2 m under the light (at y = 4), from 2.22 to 2.6 m out along -Z (48 to 52 degrees from straight down, past the
