@@ -30,7 +30,9 @@ brighter than a lamp-lit room. Exposure scales that light to the display, as a c
   stops). It only darkens: a scene brighter than the card is lit by more than the sun (an overcast sky, dusk, lamps),
   and showing it brighter would make an overcast day lighter than a sunny one. 0 meters every scene to middle gray. It
   needs a directional light, and a night lit by the moon (the directional light) is not darkened by it: set Exposure for
-  that, as for a scene that should look bright, such as snow in the sun (+0.5 to +1).
+  that, as for a scene that should look bright, such as snow in the sun (+0.5 to +1). At dusk or night the metering
+  opens up for the dark ground until fires and lamps burn white: lower Exposure to about -2.5 there (the Showcase's dusk
+  does) for an orange fire ([Effects](Effects.md)).
 - **Auto Exposure Min EV**, **Max EV** bound the metered average (in log2 nits; EV100 is 3 more). Real sunlight needs
   Max EV 16.
 

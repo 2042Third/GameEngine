@@ -16,23 +16,32 @@ API for agents.
   (`Fire 2`), so a placed preset always looks as the preset does.
 - The presets are textured: their flames, smoke and dust play flipbooks (see "Textures and flipbooks" below). The first
   placement copies the flipbooks your project does not have yet into `Effects/Flipbooks` (a flame, a smoke puff and its
-  normals) and imports them, which takes a moment; the effect appears once they are in. **Ctrl+Z** takes the whole
-  placement back: the entity, the effect and the flipbooks it copied.
+  normals) and imports them, which takes a moment; the effect appears once they are in. If you deleted them since, the
+  next placement brings them back. **Ctrl+Z** takes the whole placement back: the entity, the effect, the flipbooks it
+  copied and the folders it made for them.
+- **Fire comes with its light** when placed from Shift+A (an effect dragged from the Content Browser comes alone): a
+  child entity, *Fire Light*, a warm Point Light 1.2 m above the flames (600 candela, Source Radius 0.25 m, shadows
+  with a Shadow Filter Radius of 3), so the fire lights the ground and what stands around it. Particles light nothing themselves; the light is steady (it does not flicker with the flames). Delete it for a
+  fire that should not light its surroundings, or change it like any light.
 - The Content Browser's **New > Particle Effect** makes an effect (Empty or a preset, with its flipbooks) in the open
   folder without placing it; drag it into the Scene view to place it.
 - The presets come with Strata, in the `Presets/VFX` folder beside the editor. Change your project's copy, not those
   files: an update of Strata replaces them.
 
-| Preset | What it is | Start from it for |
-| --- | --- | --- |
-| Fire | A campfire about a meter tall: flame tongues (2,500 nits, a flipbook drawn upright), embers rising from them and lit wood smoke above | Campfires, braziers, burning wrecks (scale the entity) |
-| Smoke | A rising column of many faint, lit puffs (albedo 0.55) that widen as they climb | Chimneys, smoldering ruins, signal fires |
-| Sparks | A burst of stretched sparks (50,000 nits) that fall, bounce and die, with a few puffs of smoke | Impacts, welding, a hammer on an anvil |
-| Dust | A low cloud of lit, sandy puffs that spread and settle | Footfalls, landings, a vehicle on a dirt road |
+| Preset | What it is | Start from it for | GPU time at 3840 x 2160, 6 m away |
+| --- | --- | --- | --- |
+| Fire | A campfire about a meter tall: flame tongues (700 nits, added to what is behind them, a flipbook drawn upright), embers rising from them, lit wood smoke above, and its light | Campfires and braziers; for a bonfire, scale the entity and set the Particle System's **Size Scale** and **Spawn Scale** to the same factor (scaling the entity alone gives a ring of small flames) | 0.35 ms |
+| Smoke | A rising column of faint, lit puffs (albedo 0.55) that widen as they climb and drift with a light wind | Chimneys, smoldering ruins, signal fires | 0.49 ms (the costly one: every pixel of the column is shaded by several lit layers) |
+| Sparks | A burst of thin stretched sparks (12,000 nits) that fall, bounce and die, with a few soft puffs of smoke | Impacts, welding, a hammer on an anvil | 0.15 ms |
+| Dust | A low, wide cloud of many faint, sandy puffs that spread and settle | Footfalls, landings, a vehicle on a dirt road | 0.26 ms |
 
-Every preset is judged in a new project at noon and at dusk, close up and from 6 meters, with TAA on and off. A fire
-reads faint in full sun, as real flames do; at night or dusk it lights nothing but itself, so place a Point Light above
-the flames (see "The Showcase's fire" below).
+Every preset is judged in a new project at noon and at dusk (the sun 2 degrees up, 240 lux), close up and from
+6 meters, with TAA on and off, paused and playing. In full sun a fire reads faint and yellow, as real flames do; at
+dusk its light pools on the ground around it. A new project's camera exposes automatically, and at dusk it opens up for
+the dark until the scene reads almost as day and the flames burn yellow-white: for an orange fire at dusk or night,
+lower the Post Process **Exposure** to about -2.5 (the Showcase's dusk uses -2.5). The Effects Density row of the
+quality settings thins every effect on Low. The GPU times (measured on an RTX 5090) include about 0.13-0.17 ms that
+the first effect in view pays for sorting and setup, whatever it draws; more effects share it.
 
 ## Seeing effects while you edit
 
@@ -121,14 +130,16 @@ playing and paused, with temporal anti-aliasing on and off, and are a good start
 
 Real flames are of the order of 10,000 nits, but at an exposure for a dusk sky a textured flame that bright burns to a
 white blob with no tongues in it. Around 1,500 nits the tongues keep an orange body around a yellow-white core, as film
-shows a fire at dusk; the Fire preset burns at 2,500 nits with a yellower gradient, so that it keeps some body at noon
-in a new project's daylight and still shows tongues at dusk. In daylight a fire reads faint and orange, as real flames
-do in sunlight. Smoke is lit by the scene: it glows where the fire's light and the low
+shows a fire at dusk. The Fire preset's flames are added to what is behind them (Blend 1) at 700 nits, with a yellower
+gradient: a flame never darkens what is behind it (in sun, a partly blended flame darker than the sunlit ground reads
+as brown straw), and the overlapping tongues add up to the Showcase's brightness at dusk. In daylight a fire reads faint
+and yellow, as real flames do in sunlight. Smoke is lit by the scene: it glows where the fire's light and the low
 sun reach it and is grey elsewhere, so give it a real albedo (0.3 to 0.6) rather than making it bright, and build its
 density from many faint puffs rather than a few dense ones (those read as cotton balls).
 
 The fire pit's light stands above the flames' middle (1.2 m) with its shadow filter at its widest (Shadow Filter Radius
-8): a light low in the flames throws the stones' shadow as a hard black star around the pit. The embers glow through
+8): a light low in the flames throws the stones' shadow as a hard black star around the pit. On open ground so wide a
+filter darkens the ground beyond the square right below the light, so the Fire preset's light filters 3 texels. The embers glow through
 cracks in a dark crust (an emissive map), not as one glowing color.
 
 A flame inside glass needs glass that lets it through: a blended glass (Alpha Mode Blend, Base Color black with an alpha

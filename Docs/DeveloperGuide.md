@@ -740,7 +740,9 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
     casters, an alpha-masked leaf card whose texture the tool draws, the physical sky; every look property at its
     component's default, so each build shows what new content gets), and `VFXPresets`, a new `basic3d` project with the
     four effect presets placed 12 m apart by `vfx.addPreset` (`Tools/LookDev/VFXPresetsScene.json`; the `vfxpresets.*`
-    shots: each preset at noon and at a dusk of the Showcase's sun and exposure, 1 m and 6 m away, seeked to 3 s). A
+    shots: each preset at noon and at a dusk of the Showcase's sun and exposure, 1 m and 6 m away, seeked to 3 s; the
+    `vfxpresets.duskauto.*` shots at the same dusk with a new project's own exposure, and the `*.playing` ones playing
+    after the seek, so that TAA sees motion). A
     headless editor per project
     (`StrataCLI launch`, a private `STRATA_SESSION_DIR` of the work directory) captures every shot of
     `Tools/LookDev/Shots.json` (the scenes' cameras, the editor's opening views, the audits' close-ups) at each size
@@ -1833,7 +1835,8 @@ registration (and the tests'), and any a module registers. They hold for every p
   they change or remove the sources); an importer whose files name others (a glTF's buffers and images) lists them in
   `FindExternalFiles` (with `ReadsExternalFiles`), so the copy brings them along; `ExternalImportRequest::KeepMetaFiles`
   brings a file's `.meta` along too (its handle and import settings, unless the project has the handle: the editor's
-  effect presets' flipbooks), and messages that can quote file bytes
+  effect presets' flipbooks; the copy's name keeps its `.meta` free too, so a `.meta` left behind by a deleted file is
+  passed over; `ExternalImport::GetCreatedFolders` names the folders the copy made), and messages that can quote file bytes
   are made valid UTF-8 (`StringUtils::MakeValidUTF8`).
   **Registering and applying touch no file on the main thread.** A scan prepares every file on jobs
   (`EditorAssetManager::BeginScan`: `.meta` files read once and written by the job when missing or given a new handle,
@@ -4156,20 +4159,27 @@ editor, previewed in the Scene view while the scene is edited.
   (`EditorContext::GetPresetsDirectory`, `EditorContextSpecification::PresetsDirectory` for tests). They draw the
   flipbooks of `Presets/VFX/Flipbooks` (`Tools/GenerateVFXTextures.py --set presets`, `StrataTools.VFXPresetTextures`),
   whose `.meta` files hold the handles the documents reference; the documents are stored in the canonical form
-  (`Editor.VFX` compares them with `BuildDocument`). A copy (`PresetCopy` in `EditorVFXCommands.cpp`) reserves the
+  (`Editor.VFX` compares them with `BuildDocument`). The commands read a preset's document and its flipbooks' `.meta`
+  files once, the first time one asks for it (`PresetState` in `EditorVFXCommands.cpp`), and then memory; an edit of
+  `Presets/` beside a running editor shows after a restart. A copy (`PresetCopy`) reserves the
   effect's path, imports the flipbooks the project lacks into `Effects/Flipbooks` through
   `EditorAssetManager::ImportExternal` with `KeepMetaFiles` (their handles and import settings come along), waits for an
   import of the same flipbooks another copy started instead of importing them twice, then writes the effect through the
-  saver; the flipbooks and the effect are one undo step (an `EditorActionGroup` of `AssetCreateAction`s), and
+  saver; the folders its import made, the flipbooks and the effect are one undo step (an `EditorActionGroup` of
+  `AssetFolderCreateAction`s that keep a folder something else went into, and `AssetCreateAction`s), and
   `vfx.addPreset` joins the entity's step to it (`UndoStack::CombineLatest`), so Shift+A is one step. A preset whose files
-  are missing fails with the path it lacks and leaves nothing. `vfx.addPreset` and the menu reuse
-  `Effects/<Preset>.stparticles` only while it still holds the preset as made (`ParticleSystemEdit::MatchesPreset`), else
+  are missing fails with the path it lacks and leaves nothing; a flipbook that fails to import fails the copy, and every
+  flipbook that came in is the failure's own undo step. Fire's entity gets a child Point Light
+  (`ParticleSystemEdit::FindPresetLight`) in the same step, as particles light nothing. `vfx.addPreset` and the menu reuse
+  `Effects/<Preset>.stparticles` only while it still holds the preset as made (`ParticleSystemEdit::MatchesPresetContent`;
+  flipbooks of it removed since are copied back first, in the placement's step), else
   the first of `<Preset> 2`, `<Preset> 3`... that does, or a fresh copy at the first free name, so a placed preset always
   looks as the preset does; a path another call is still writing (`EditorAssetManager::FindReservedAsset`) is waited for
   and shared. The Content Browser's New > Particle Effect makes a fresh effect (Empty or a preset) in the open folder,
   selected and renamed in place once written. A preset is changed in a project and its document copied back into
   `Presets/VFX` (`Presets/VFX/README.md`); its look is judged with the look-dev harness's `vfxpresets.*` shots (a new
-  project at noon and at dusk, 1 m and 6 m away, TAA on and off).
+  project at noon and at dusk, 1 m and 6 m away, TAA on and off, paused and playing) and its cost with
+  `PerfGPU.VFX.Preset.*` (each preset at 3840x2160 from 6 m).
 - **Placing.** `asset.place` takes effects: an effect's origin goes on the surface (`EditorPlacement::PlacesAtOrigin`,
   `PlacementRequest::AtOrigin`), its ghost is the effect's bounds (`GetEffectBounds`, pending while it loads), and the
   entity gets a `ParticleSystem` component named after the asset.
