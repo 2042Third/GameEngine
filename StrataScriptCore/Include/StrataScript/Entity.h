@@ -22,6 +22,7 @@ namespace Strata
 	class Component;
 	class Joint;
 	class ParticleSystem;
+	class NavAgent;
 	class RigidBody;
 	class TransformComponent;
 
@@ -82,6 +83,8 @@ namespace Strata
 		CharacterController GetCharacterController() const;
 		// The entity as a physics joint (see Joint.h).
 		Joint GetJoint() const;
+		// The entity's navigation agent (see Navigation.h).
+		NavAgent GetNavAgent() const;
 		// Playback of the entity's AudioSource component (see Audio.h).
 		AudioSource GetAudioSource() const;
 		// Control of the entity's Animator component (see Animator.h).

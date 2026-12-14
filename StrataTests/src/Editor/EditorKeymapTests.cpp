@@ -345,7 +345,7 @@ TEST_SUITE("Editor.Keymap")
 		// Every action's chords in the Strata preset, as Parse reads them: a changed or swapped chord changes a line here.
 		const std::map<std::string, std::string> strata = {
 			{ "editor.play", "Ctrl+P" }, { "edit.undo", "Ctrl+Z" }, { "edit.redo", "Ctrl+Y, Ctrl+Shift+Z" }, { "file.saveScene", "Ctrl+S" },
-			{ "file.saveSceneAs", "Ctrl+Shift+S" }, { "file.openScene", "Ctrl+O" }, { "scripts.build", "Ctrl+B" },
+			{ "file.saveSceneAs", "Ctrl+Shift+S" }, { "file.openScene", "Ctrl+O" }, { "navigation.bake", "" }, { "scripts.build", "Ctrl+B" },
 			{ "editor.searchActions", "Ctrl+Shift+P, F3" },
 			{ "selection.delete", "Delete" }, { "selection.duplicate", "Ctrl+D" }, { "selection.copy", "Ctrl+C" }, { "selection.cut", "Ctrl+X" },
 			{ "selection.paste", "Ctrl+V" }, { "selection.selectAll", "Ctrl+A" }, { "selection.dropToGround", "End" }, { "selection.rename", "F2" },
@@ -405,13 +405,13 @@ TEST_SUITE("Editor.Keymap")
 		// The actions a preset leaves without chords, on purpose: what the preset does instead is in the comments above. Any
 		// other action is bound in both presets.
 		const std::map<std::string, std::vector<std::string>> unbound = {
-			{ EditorKeymap::c_StrataPreset, { "selection.clearParent", "selection.parentToActive", "selection.selectLinked", "transform.trackball",
-				"viewport.boxSelectKey", "viewport.clearRotation", "viewport.clearScale", "viewport.clearTranslation", "viewport.connectMenu",
-				"viewport.duplicateMove", "viewport.measureTool", "viewport.modalMove", "viewport.modalRotate", "viewport.modalScale",
-				"viewport.pivotMenu", "viewport.repeatLast", "viewport.selectMenu", "viewport.selectSimilar", "viewport.selectThrough",
-				"viewport.togglePrefabEdit", "viewport.toggleSnap", "viewport.toolMenu" } },
-			{ EditorKeymap::c_BlenderPreset, { "viewport.connectMenu", "viewport.gizmoMove", "viewport.gizmoNone", "viewport.gizmoRotate",
-				"viewport.gizmoScale", "viewport.measureTool", "viewport.selectExtend" } } };
+			{ EditorKeymap::c_StrataPreset, { "navigation.bake", "selection.clearParent", "selection.parentToActive", "selection.selectLinked",
+				"transform.trackball", "viewport.boxSelectKey", "viewport.clearRotation", "viewport.clearScale", "viewport.clearTranslation",
+				"viewport.connectMenu", "viewport.duplicateMove", "viewport.measureTool", "viewport.modalMove", "viewport.modalRotate",
+				"viewport.modalScale", "viewport.pivotMenu", "viewport.repeatLast", "viewport.selectMenu", "viewport.selectSimilar",
+				"viewport.selectThrough", "viewport.togglePrefabEdit", "viewport.toggleSnap", "viewport.toolMenu" } },
+			{ EditorKeymap::c_BlenderPreset, { "navigation.bake", "viewport.connectMenu", "viewport.gizmoMove", "viewport.gizmoNone",
+				"viewport.gizmoRotate", "viewport.gizmoScale", "viewport.measureTool", "viewport.selectExtend" } } };
 		for (const auto& [preset, expected] : unbound)
 		{
 			INFO(preset);

@@ -53,6 +53,13 @@
 			"MayInclude": [ "Core", "Asset", "Reflection", "Scene" ]
 		},
 		{
+			"Name": "Navigation",
+			"Option": "STRATA_WITH_NAVIGATION",
+			"Notes": "Navigation meshes baked with Recast, path queries and crowd steering with Detour, and the Navigation scene system. Physics feeds it through the Scene layer's StaticGeometryRegistry (it never sees a physics type); scripts and other modules reach it through the scene services INavigationQueries and INavAgentControl; only Engine includes it.",
+			"Paths": [ "Strata/Navigation/**" ],
+			"MayInclude": [ "Core", "Asset", "Reflection", "Scene" ]
+		},
+		{
 			"Name": "Audio",
 			"Option": "STRATA_WITH_AUDIO",
 			"Notes": "App is a proven downward dependency: the Audio module implements its EngineModule (Core/EngineModule.h), the interface App defines for the services a program runs; App includes no Audio header.",
@@ -127,7 +134,7 @@
 			"Name": "Engine",
 			"Notes": "The composition root (Engine/BuiltinModules) and the entry point that calls it (Engine/EntryPoint.h, ApplicationLaunch.h). Both are part of every program, shipped games included, so they name only the modules a game contains: tools hand the asset pipeline in (ModuleRegistrationOptions::AssetPipeline), and programs list their engine modules (ApplicationSpecification::Modules), so the importers, the network and ImGui stay out of games.",
 			"Paths": [ "Strata/Engine/**" ],
-			"MayInclude": [ "Core", "Input", "App", "Asset", "Reflection", "Scene", "Renderer", "Physics", "Audio", "Animation", "Scripting", "World", "GameUI", "VFX" ]
+			"MayInclude": [ "Core", "Input", "App", "Asset", "Reflection", "Scene", "Renderer", "Physics", "Navigation", "Audio", "Animation", "Scripting", "World", "GameUI", "VFX" ]
 		}
 	],
 	"ExternalOwners": [

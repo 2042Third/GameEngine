@@ -20,6 +20,7 @@ namespace Strata
 		constexpr const char* c_BuildScripts = "scripts.build";
 		// The action search (UI/ActionSearch): any action, panel or Preferences page by name, as Blender's F3
 		constexpr const char* c_SearchActions = "editor.searchActions";
+		constexpr const char* c_BakeNavigation = "navigation.bake";
 
 		// The selection (the Scene view and the Hierarchy: EditorActions::HandleSelectionShortcuts)
 		constexpr const char* c_Delete = "selection.delete";

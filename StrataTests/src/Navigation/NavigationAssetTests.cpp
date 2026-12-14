@@ -1,0 +1,204 @@
+#include <doctest/doctest.h>
+
+#include "Navigation/NavigationTestUtils.h"
+#include "Strata/Asset/AssetManager.h"
+#include "Strata/Core/Hash.h"
+#include "Strata/Navigation/NavMeshAsset.h"
+#include "Strata/Navigation/NavMeshQuery.h"
+#include "TestHelpers.h"
+
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <vector>
+
+using namespace Strata;
+using namespace Strata::Tests;
+
+namespace
+{
+
+	// A baked navigation mesh of two tiles: a floor across the boundary between tiles (0, 0) and (1, 0), and a pillar.
+	Ref<NavMeshAsset> MakeNavMesh()
+	{
+		const NavMeshBakeResult result = BakeNavMeshNow({ MakeNavFloor({ 2.0f, 2.0f }, { 60.0f, 30.0f }), MakeNavBox({ 10.0f, 1.0f, 10.0f }, { 1.0f, 1.0f, 1.0f }) });
+		REQUIRE(result.NavMesh);
+		REQUIRE(result.NavMesh->Tiles.size() == 2);
+		return result.NavMesh;
+	}
+
+	// Serializes a navigation mesh whose first tile `change` altered (with a valid checksum, so that only validation can catch it).
+	std::vector<uint8_t> SerializeChanged(const NavMeshAsset& source, const std::function<void(NavTileData&)>& change)
+	{
+		NavMeshAsset copy;
+		copy.Settings = source.Settings;
+		copy.Origin = source.Origin;
+		Ref<NavTileData> tile = CreateRef<NavTileData>(*source.Tiles[0]);
+		change(*tile);
+		copy.Tiles = { tile, source.Tiles[1] };
+		return copy.Serialize();
+	}
+
+	// Rewrites the trailing checksum after a change to the bytes.
+	void FixChecksum(std::vector<uint8_t>& bytes)
+	{
+		const uint32_t checksum = Hash::CRC32C(std::span<const uint8_t>(bytes.data(), bytes.size() - sizeof(uint32_t)));
+		std::memcpy(bytes.data() + bytes.size() - sizeof(uint32_t), &checksum, sizeof(uint32_t));
+	}
+
+	std::string Reject(std::span<const uint8_t> bytes)
+	{
+		std::string error;
+		const Ref<NavMeshAsset> loaded = NavMeshAsset::Deserialize(bytes, &error);
+		CHECK_FALSE(loaded);
+		return error;
+	}
+
+}
+
+TEST_SUITE("Navigation.Asset")
+{
+	TEST_CASE("A navigation mesh survives its stored form, its Detour tiles made again")
+	{
+		const Ref<NavMeshAsset> navMesh = MakeNavMesh();
+		const std::vector<uint8_t> bytes = navMesh->Serialize();
+		std::string error;
+		const Ref<NavMeshAsset> loaded = NavMeshAsset::Deserialize(bytes, &error);
+		INFO(error);
+		REQUIRE(loaded);
+		CHECK(loaded->GetType() == AssetType::NavMesh);
+		CHECK(loaded->Settings == navMesh->Settings);
+		CHECK(loaded->Origin == navMesh->Origin);
+		REQUIRE(loaded->Tiles.size() == navMesh->Tiles.size());
+		for (size_t index = 0; index < navMesh->Tiles.size(); index++)
+		{
+			const NavTileData& a = *navMesh->Tiles[index];
+			const NavTileData& b = *loaded->Tiles[index];
+			CHECK(a.X == b.X);
+			CHECK(a.Z == b.Z);
+			CHECK(a.InputHash == b.InputHash);
+			CHECK(a.Vertices == b.Vertices);
+			CHECK(a.Polygons == b.Polygons);
+			CHECK(a.PolygonFlags == b.PolygonFlags);
+			CHECK(a.PolygonAreas == b.PolygonAreas);
+			CHECK(a.DetailMeshes == b.DetailMeshes);
+			CHECK(a.DetailVertices == b.DetailVertices);
+			CHECK(a.DetailTriangles == b.DetailTriangles);
+			CHECK(a.DetourData == b.DetourData);
+		}
+		CHECK(loaded->Serialize() == bytes);
+		CHECK(loaded->GetPolygonCount() == navMesh->GetPolygonCount());
+		CHECK(loaded->GetMemoryUsage().Cpu > bytes.size());
+
+		// The registered loader reads it.
+		const AssetLoadFunction* loader = AssetLoaderRegistry::Find(AssetType::NavMesh);
+		REQUIRE(loader);
+		AssetMetadata metadata;
+		metadata.Type = AssetType::NavMesh;
+		AssetLoadData data { std::span<const uint8_t>(bytes) };
+		CHECK((*loader)(metadata, data, &error));
+	}
+
+	TEST_CASE("An empty navigation mesh round-trips")
+	{
+		NavMeshAsset empty;
+		empty.Settings.AgentRadius = 0.5f;
+		const std::vector<uint8_t> bytes = empty.Serialize();
+		const Ref<NavMeshAsset> loaded = NavMeshAsset::Deserialize(bytes, nullptr);
+		REQUIRE(loaded);
+		CHECK(loaded->Tiles.empty());
+		CHECK(loaded->Settings.AgentRadius == 0.5f);
+	}
+
+	TEST_CASE("Damaged and crafted navigation meshes are rejected with the reason")
+	{
+		const Ref<NavMeshAsset> navMesh = MakeNavMesh();
+		std::vector<uint8_t> bytes = navMesh->Serialize();
+
+		std::vector<uint8_t> flipped = bytes;
+		flipped[flipped.size() / 2] ^= 0x40;
+		CHECK(Reject(flipped).find("checksum") != std::string::npos);
+
+		std::vector<uint8_t> magic = bytes;
+		magic[0] = 'X';
+		FixChecksum(magic);
+		CHECK(Reject(magic).find("magic") != std::string::npos);
+
+		std::vector<uint8_t> newer = bytes;
+		const uint32_t version = NavMeshAsset::c_FormatVersion + 1;
+		std::memcpy(newer.data() + 4, &version, sizeof(version));
+		FixChecksum(newer);
+		CHECK(Reject(newer).find("version") != std::string::npos);
+
+		std::vector<uint8_t> trailing = bytes;
+		trailing.insert(trailing.end() - 4, uint8_t(0));
+		FixChecksum(trailing);
+		CHECK(Reject(trailing).find("after the last tile") != std::string::npos);
+
+		CHECK(Reject(std::span<const uint8_t>(bytes.data(), 6)).find("too short") != std::string::npos);
+
+		// Indices out of range, counts beyond limits and settings out of range, each with a valid checksum.
+		CHECK(Reject(SerializeChanged(*navMesh, [](NavTileData& tile) { tile.Polygons[0] = static_cast<uint16_t>(tile.GetVertexCount()); })).find("names vertex") !=
+			std::string::npos);
+		CHECK(Reject(SerializeChanged(*navMesh, [](NavTileData& tile) { tile.Polygons[c_NavMaxVertsPerPolygon] = 0x7FFF; })).find("neighbour") != std::string::npos);
+		CHECK(Reject(SerializeChanged(*navMesh, [](NavTileData& tile) { tile.Polygons[c_NavMaxVertsPerPolygon] = 0x8005; })).find("portal") != std::string::npos);
+		CHECK(Reject(SerializeChanged(*navMesh, [](NavTileData& tile) { tile.Polygons[1] = c_NavNullIndex; })).find("corners") != std::string::npos);
+		CHECK(Reject(SerializeChanged(*navMesh, [](NavTileData& tile) { tile.PolygonAreas[0] = 64; })).find("area") != std::string::npos);
+		CHECK(Reject(SerializeChanged(*navMesh, [](NavTileData& tile) { tile.DetailMeshes[0] = 0xFFFFFF; })).find("detail mesh") != std::string::npos);
+		CHECK(Reject(SerializeChanged(*navMesh, [](NavTileData& tile) { tile.DetailTriangles[0] = 255; })).find("detail triangle") != std::string::npos);
+		CHECK(Reject(SerializeChanged(*navMesh, [](NavTileData& tile) { tile.DetailVertices[1] = std::numeric_limits<float>::quiet_NaN(); })).find("non-finite") !=
+			std::string::npos);
+		CHECK(Reject(SerializeChanged(*navMesh, [](NavTileData& tile) { tile.BoundsMax.x = tile.BoundsMin.x - 1.0f; })).find("bounds") != std::string::npos);
+		CHECK(Reject(SerializeChanged(*navMesh, [](NavTileData& tile) { tile.X = NavMeshAsset::c_MaxTileCoordinate + 1; })).find("range") != std::string::npos);
+		CHECK(Reject(SerializeChanged(*navMesh, [&navMesh](NavTileData& tile) { tile.X = navMesh->Tiles[1]->X; })).find("twice") != std::string::npos);
+		NavMeshAsset outOfRange;
+		outOfRange.Settings.AgentRadius = 50.0f;
+		CHECK(Reject(outOfRange.Serialize()).find("settings") != std::string::npos);
+
+		// A vertex count beyond Detour's limit, written into the header of the first tile: after the file's header (magic,
+		// versions, 11 settings, the origin, the tile count) and the tile's coordinates, bounds and hash.
+		constexpr size_t vertexCountOffset = 3 * 4 + 11 * 4 + 2 * 4 + 4 + 2 * 4 + 6 * 4 + 8;
+		std::vector<uint8_t> huge = bytes;
+		const uint32_t vertexCount = 0x10000;
+		std::memcpy(huge.data() + vertexCountOffset, &vertexCount, sizeof(vertexCount));
+		FixChecksum(huge);
+		CHECK(Reject(huge).find("limits") != std::string::npos);
+
+		// A load given up stops between tiles.
+		std::string error;
+		CHECK_FALSE(NavMeshAsset::Deserialize(bytes, &error, []() { return true; }));
+		CHECK(error.find("cancelled") != std::string::npos);
+	}
+}
+
+TEST_SUITE("Navigation.Asset.Sweep")
+{
+	TEST_CASE("Truncated and flipped navigation meshes are rejected without a crash, and what is accepted can be queried")
+	{
+		const Ref<NavMeshAsset> navMesh = MakeNavMesh();
+		const std::vector<uint8_t> bytes = navMesh->Serialize();
+		const std::vector<size_t> offsets = SelectSweepOffsets(bytes.size(), { { 0, 128 } }, 1024, 256);
+		for (const size_t offset : offsets)
+		{
+			CAPTURE(offset);
+			CHECK_FALSE(NavMeshAsset::Deserialize(std::span<const uint8_t>(bytes.data(), offset), nullptr));
+			// A flipped byte with the checksum made valid again: validation alone must catch what matters, and never crash.
+			std::vector<uint8_t> flipped = bytes;
+			flipped[offset] ^= 0xA5;
+			if (offset + sizeof(uint32_t) < flipped.size())
+				FixChecksum(flipped);
+			// What the loader accepts goes to Detour: making the query and querying it must not crash either.
+			const Ref<NavMeshAsset> accepted = NavMeshAsset::Deserialize(flipped, nullptr);
+			if (!accepted)
+				continue;
+			const Ref<NavMeshQuery> query = NavMeshQuery::Create(*accepted, nullptr);
+			if (!query)
+				continue;
+			std::vector<glm::vec3> points;
+			query->FindPath({ 4.0f, 0.0f, 4.0f }, { 55.0f, 0.0f, 25.0f }, points, ~0u);
+			query->FindClosestPoint({ 30.0f, 1.0f, 15.0f }, 5.0f);
+			query->Raycast({ 4.0f, 0.0f, 4.0f }, { 55.0f, 0.0f, 25.0f });
+			query->GetRandomPoint({ 30.0f, 0.0f, 15.0f }, 20.0f, static_cast<uint32_t>(offset));
+		}
+	}
+}

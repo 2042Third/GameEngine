@@ -74,15 +74,16 @@ endif()
 # little else (below), and the feature test (src/FeatureTest: the feature scene holds every component). Test cases elsewhere
 # that need a module are guarded with #if ST_WITH_<MODULE>.
 set(STRATA_TESTS_OF_PHYSICS "src/Physics/" "src/Perf/PhysicsPerfTests.cpp" "src/Perf/WorldPerfTests.cpp" "src/Scripting/ScriptPhysicsTests.cpp"
-	"src/Scripting/ScriptCollisionTests.cpp" "src/Scripting/ScriptJointTests.cpp")
+	"src/Scripting/ScriptCollisionTests.cpp" "src/Scripting/ScriptJointTests.cpp" "src/Navigation/NavigationAgentTests.cpp")
 set(STRATA_TESTS_OF_AUDIO "src/Audio/" "src/Core/ApplicationAudioTests.cpp" "src/Scripting/ScriptAudioTests.cpp")
 set(STRATA_TESTS_OF_ANIMATION "src/Animation/" "src/Asset/GltfSkinImportTests.cpp" "src/Perf/AnimationPerfTests.cpp"
 	"src/Renderer/GPUAnimationTests.cpp" "src/Renderer/RenderSceneSkinTests.cpp" "src/Scripting/ScriptAnimationTests.cpp")
 set(STRATA_TESTS_OF_VFX "src/VFX/" "src/Scripting/ScriptEffectsTests.cpp")
+set(STRATA_TESTS_OF_NAVIGATION "src/Navigation/" "src/Perf/NavigationPerfTests.cpp" "src/Scripting/ScriptNavigationTests.cpp")
 # The window backend's (STRATA_WITH_GLFW): tests of real windows. A backend, not a module: the feature test needs no window.
 set(STRATA_TESTS_OF_GLFW "src/Core/GPUWindowTests.cpp" "src/Core/ApplicationIconTests.cpp" "src/Platform/DockIconTests.cpp")
 set(STRATA_TESTS_HAVE_EVERY_MODULE ON)
-foreach(module IN ITEMS PHYSICS AUDIO ANIMATION VFX)
+foreach(module IN ITEMS PHYSICS AUDIO ANIMATION VFX NAVIGATION)
 	if(NOT STRATA_WITH_${module})
 		set(STRATA_TESTS_HAVE_EVERY_MODULE OFF)
 		list(APPEND STRATA_TESTS_LEFT_OUT ${STRATA_TESTS_OF_${module}})

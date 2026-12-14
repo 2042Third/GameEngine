@@ -78,6 +78,7 @@ linker. Vendor and system libraries attach to the layers that use them (`strata_
 | Asset | `PRIVATE` zstd_decompress |
 | Renderer | `PUBLIC` nvrhi; `PRIVATE` nvrhi_vk, Vulkan headers, stb, MikkTSpace, meshoptimizer (no glfw: the device presents through the window's `VulkanPresentation`); the shaders (`strata_add_shaders(Strata_Renderer ...)`) and the default font |
 | Physics | `PRIVATE` box3d |
+| Navigation | `PRIVATE` recastnavigation (Recast, Detour and DetourCrowd, built from the submodule's sources with `DT_POLYREF64`) |
 | Audio | `PRIVATE` miniaudio |
 | Scripting | `PRIVATE` StrataScriptCore (`ScriptABI.h` only) |
 | Network | `PRIVATE` ws2_32 (Windows) |
@@ -979,6 +980,7 @@ are, in update order:
 | --- | --- | --- | --- | --- |
 | UI | `GameUISystem` | Play | Before Scripting (soft) | The game UI's input: hit tests, pointer capture, focus, navigation and widget events (see [Game UI](#game-ui)). |
 | Scripting | `ScriptSystem` | Play | | Script instances of the active `ScriptEngine` (null engine: no scripts). |
+| Navigation | `NavigationSystem` | Play | After Scripting, Before Physics (soft) | The scene's navigation mesh (`INavigationQueries`) and its agents, steered in `OnFixedUpdate` before physics walks them (see [Navigation](#navigation)). |
 | Animation | `AnimationSystem` | Play | After Scripting, Before Physics (soft) | Animators in `OnUpdate`: poses, root motion, attachments, events; graphs whose tasks wait for physics in `OnLateUpdate` (see [Animation](#animation)). |
 | World | `WorldStreamingSystem` | Play, Simulate | After Scripting, Before Physics and Audio (soft) | Streams the cells of the scene's world in `OnUpdate` (see [World partition](#world-partition)). |
 | Physics | `PhysicsSystem` | Play, Simulate | After Scripting (soft) | box3d world; steps in `OnFixedUpdate`, then dispatches contacts. |
@@ -2813,6 +2815,36 @@ controllers games have and upgrades on request (`animation.upgradeController`).
   watches is copied at the end of its update into storage prepared for its graph (nothing is spent for the others), and
   a recording is a ring of such snapshots that outlives play mode; `animation.debug`, `animation.record` and
   `animation.setParameter` give agents the same (DeveloperGuide.md, "Animation debugging").
+
+## Navigation
+
+Navigation lives in its own module (`Strata/src/Strata/Navigation/`, optional; a layer above Scene that only Engine
+includes) on Recast and Detour (recastnavigation, a zlib submodule built from its sources). Three parts follow the
+asset pipeline's split between the editor and the game:
+
+```
+ editor                                    game (and editor play)
+ StaticGeometryRegistry --> NavMeshBake --> NavMesh asset (.stnavmesh) --> NavMeshQuery (Detour) --> INavigationQueries
+ (Physics' static colliders)  (tiles in jobs)    (validated on load)          (per asset object)      NavAgentCrowd (dtCrowd)
+                                                                                                    --> INavAgentControl
+```
+
+- **Geometry without Physics.** The bake reads world-space shapes from the Scene layer's `StaticGeometryRegistry`;
+  Physics registers the gatherer of its static colliders, so the module never includes Physics and a game without
+  physics bakes nothing.
+- **Baking is the editor's.** `navigation.bake` waits for the colliders' meshes, builds a world-aligned grid of tiles on
+  the job system (a tile whose input did not change is kept), and writes the asset through the `DocumentSaver`. Games only
+  load the asset; nothing rebakes while a game runs.
+- **Queries and agents are the scene's.** The "Navigation" scene system makes Detour's mesh from the surface's asset
+  once it has loaded (every frame it asks; nothing blocks) and again when the asset is replaced, and offers two scene
+  services: `INavigationQueries` (paths, closest points, walks along the surface, random points, readiness) and
+  `INavAgentControl` (destinations, stop, resume, warp, states, paths). Agents step in its `OnFixedUpdate`, after the
+  scripts and before physics: the crowd first takes each agent's position from its entity, then writes velocities back
+  (Character Controller agents are moved by physics in the same step, Transform agents by the scene's world transform),
+  in UUID order so that runs repeat. The editor's `EditorNavMesh` queries the edited scene's mesh with the same
+  `NavMeshQuery` and draws the overlay; scripts reach both services through host functions (`Navigation`, `NavAgent`).
+
+Details and limits: DeveloperGuide.md, "Navigation"; people's guide: [Manual/Navigation.md](Manual/Navigation.md).
 
 ## World partition
 

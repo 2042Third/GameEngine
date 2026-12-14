@@ -57,6 +57,7 @@ namespace Strata
 			{ "DebugView", ViewportDebugViewToString(DebugView) },
 			{ "PilotGameCamera", PilotGameCamera },
 			{ "CellBounds", CellBounds },
+			{ "Navigation", Navigation },
 			{ "SelectThrough", SelectThrough },
 			{ "Quality", ViewportQualityToString(Quality) }
 		};
@@ -80,7 +81,7 @@ namespace Strata
 			{ "ShowStats", &result.ShowStats }, { "ShowRulers", &result.ShowRulers },
 			{ "PreviewLighting", &result.PreviewLighting },
 			{ "ShowGameUI", &result.ShowGameUI }, { "CanvasMode", &result.CanvasMode }, { "PilotGameCamera", &result.PilotGameCamera },
-			{ "CellBounds", &result.CellBounds }, { "SelectThrough", &result.SelectThrough } })
+			{ "CellBounds", &result.CellBounds }, { "Navigation", &result.Navigation }, { "SelectThrough", &result.SelectThrough } })
 		{
 			if (const auto it = json.find(key); it != json.end())
 			{

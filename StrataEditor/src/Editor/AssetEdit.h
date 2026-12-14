@@ -4,6 +4,7 @@
 #include "Editor/UndoStack.h"
 
 #include <Strata/Animation/AnimationController.h>
+#include <Strata/Asset/Asset.h>
 #include <Strata/Asset/AssetTypes.h>
 #include <Strata/Asset/TextureImporter.h>
 #include <Strata/Reflection/Property.h>
@@ -85,6 +86,11 @@ namespace Strata
 		// of the asset is on its way, which then decides), the loaded asset follows the file again and a notification says
 		// that the change was taken back, why and what to do.
 		bool SaveDocument(EditorContext& context, AssetHandle handle, std::span<const uint8_t> document, std::string* outError = nullptr,
+			uint64_t* outSave = nullptr);
+		// SaveDocument for a document the engine made together with its object (a navigation bake serialized on its job): the
+		// object is published as it is, without the loader reading the document again on the main thread. The caller
+		// guarantees that the two agree. Fails, changing nothing, as SaveDocument does, and for an object of another type.
+		bool SaveObject(EditorContext& context, AssetHandle handle, Ref<Asset> object, std::string document, std::string* outError = nullptr,
 			uint64_t* outSave = nullptr);
 		// Writes the document (validated by the type's loader) to the asset's file in the frame and publishes it as the
 		// loaded asset when the asset is loaded or loading (an unloaded one reads the file when it is next requested). Only

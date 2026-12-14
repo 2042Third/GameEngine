@@ -3804,6 +3804,286 @@ namespace Strata
 		}
 
 		////////////////////////////////////////////////////////////////////////////////
+		// Navigation
+		////////////////////////////////////////////////////////////////////////////////
+
+		constexpr const char* c_WithoutNavigation = "the scene plays without navigation (the engine has no navigation module)";
+
+		static_assert(static_cast<int32_t>(NavPathStatus::Complete) == StrataScriptNavPathStatus_Complete
+			&& static_cast<int32_t>(NavPathStatus::Partial) == StrataScriptNavPathStatus_Partial
+			&& static_cast<int32_t>(NavPathStatus::NoPath) == StrataScriptNavPathStatus_NoPath
+			&& static_cast<int32_t>(NavPathStatus::NotReady) == StrataScriptNavPathStatus_NotReady
+			&& static_cast<int32_t>(NavPathStatus::Invalid) == StrataScriptNavPathStatus_Invalid, "NavFindPath returns NavPathStatus as the ABI numbers it");
+
+		// The corners of the path a navigation host function answers with (at most INavigationQueries::c_MaxPathPoints), kept
+		// from call to call so that scripts asking every frame allocate nothing. Scripts run on the main thread.
+		thread_local std::vector<glm::vec3> t_NavPathScratch;
+
+		// The scene's navigation queries, reporting when the scene plays without navigation.
+		INavigationQueries* RequireNavigation(ScriptSystem& system, const char* function)
+		{
+			INavigationQueries* navigation = system.GetScene().GetService<INavigationQueries>();
+			if (!navigation)
+				system.ReportProblem(function, c_WithoutNavigation);
+			return navigation;
+		}
+
+		int32_t HostNavFindPath(StrataScriptContext* context, const float from[3], const float to[3], uint32_t areaMask, float* outPoints, uint32_t capacity,
+			uint32_t* outCount)
+		{
+			return HostCall("NavFindPath", int32_t(StrataScriptNavPathStatus_Invalid), [&]() -> int32_t
+			{
+				if (outCount)
+					*outCount = 0;
+				ScriptSystem* system = ResolveContext(context, "NavFindPath");
+				const std::optional<glm::vec3> start = system ? ReadVector3(*system, from, "start", "NavFindPath") : std::nullopt;
+				const std::optional<glm::vec3> goal = start ? ReadVector3(*system, to, "goal", "NavFindPath") : std::nullopt;
+				if (!goal)
+					return StrataScriptNavPathStatus_Invalid;
+				if (!outPoints && capacity > 0)
+				{
+					system->ReportProblem("NavFindPath", "the points pointer is null but the capacity is not 0");
+					return StrataScriptNavPathStatus_Invalid;
+				}
+				INavigationQueries* navigation = RequireNavigation(*system, "NavFindPath");
+				if (!navigation)
+					return StrataScriptNavPathStatus_Invalid;
+				// Kept from call to call: scripts that ask every frame allocate nothing.
+				std::vector<glm::vec3>& points = t_NavPathScratch;
+				const NavPathStatus status = navigation->FindPath(*start, *goal, points, areaMask);
+				const uint32_t count = static_cast<uint32_t>(points.size());
+				for (uint32_t index = 0; index < std::min(count, capacity); index++)
+					WriteVector3(points[index], outPoints + size_t(index) * 3);
+				if (outCount)
+					*outCount = count;
+				return static_cast<int32_t>(status);
+			});
+		}
+
+		bool HostNavFindClosestPoint(StrataScriptContext* context, const float position[3], float maxDistance, float outPoint[3])
+		{
+			return HostCall("NavFindClosestPoint", false, [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "NavFindClosestPoint");
+				const std::optional<glm::vec3> point = system ? ReadVector3(*system, position, "position", "NavFindClosestPoint") : std::nullopt;
+				if (!point)
+					return false;
+				if (!std::isfinite(maxDistance) || maxDistance <= 0.0f)
+				{
+					system->ReportProblem("NavFindClosestPoint", fmt::format("the distance must be finite and above 0 (it is {})", maxDistance));
+					return false;
+				}
+				if (!outPoint)
+				{
+					system->ReportProblem("NavFindClosestPoint", "the output pointer is null");
+					return false;
+				}
+				INavigationQueries* navigation = RequireNavigation(*system, "NavFindClosestPoint");
+				const std::optional<glm::vec3> closest = navigation ? navigation->FindClosestPoint(*point, maxDistance) : std::nullopt;
+				if (!closest)
+					return false;
+				WriteVector3(*closest, outPoint);
+				return true;
+			});
+		}
+
+		bool HostNavRaycast(StrataScriptContext* context, const float from[3], const float to[3], float outPoint[3], float outNormal[3])
+		{
+			return HostCall("NavRaycast", false, [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "NavRaycast");
+				const std::optional<glm::vec3> start = system ? ReadVector3(*system, from, "start", "NavRaycast") : std::nullopt;
+				const std::optional<glm::vec3> end = start ? ReadVector3(*system, to, "end", "NavRaycast") : std::nullopt;
+				INavigationQueries* navigation = end ? RequireNavigation(*system, "NavRaycast") : nullptr;
+				const std::optional<NavRaycastHit> hit = navigation ? navigation->Raycast(*start, *end) : std::nullopt;
+				if (!hit)
+					return false;
+				if (outPoint)
+					WriteVector3(hit->Position, outPoint);
+				if (outNormal)
+					WriteVector3(hit->Normal, outNormal);
+				return true;
+			});
+		}
+
+		bool HostNavGetRandomPoint(StrataScriptContext* context, const float center[3], float radius, uint32_t seed, float outPoint[3])
+		{
+			return HostCall("NavGetRandomPoint", false, [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "NavGetRandomPoint");
+				const std::optional<glm::vec3> point = system ? ReadVector3(*system, center, "center", "NavGetRandomPoint") : std::nullopt;
+				if (!point)
+					return false;
+				if (!std::isfinite(radius) || radius < 0.0f)
+				{
+					system->ReportProblem("NavGetRandomPoint", fmt::format("the radius must be finite and not negative (it is {})", radius));
+					return false;
+				}
+				if (!outPoint)
+				{
+					system->ReportProblem("NavGetRandomPoint", "the output pointer is null");
+					return false;
+				}
+				INavigationQueries* navigation = RequireNavigation(*system, "NavGetRandomPoint");
+				const std::optional<glm::vec3> random = navigation ? navigation->GetRandomPoint(*point, radius, seed) : std::nullopt;
+				if (!random)
+					return false;
+				WriteVector3(*random, outPoint);
+				return true;
+			});
+		}
+
+		bool HostNavIsReadyAround(StrataScriptContext* context, const float position[3], float radius)
+		{
+			return HostCall("NavIsReadyAround", false, [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "NavIsReadyAround");
+				const std::optional<glm::vec3> point = system ? ReadVector3(*system, position, "position", "NavIsReadyAround") : std::nullopt;
+				if (!point)
+					return false;
+				if (!std::isfinite(radius) || radius < 0.0f)
+				{
+					system->ReportProblem("NavIsReadyAround", fmt::format("the radius must be finite and not negative (it is {})", radius));
+					return false;
+				}
+				INavigationQueries* navigation = RequireNavigation(*system, "NavIsReadyAround");
+				return navigation && navigation->IsReadyAround(*point, radius);
+			});
+		}
+
+		static_assert(static_cast<uint32_t>(NavAgentStatus::Idle) == StrataScriptNavAgentStatus_Idle
+			&& static_cast<uint32_t>(NavAgentStatus::Pending) == StrataScriptNavAgentStatus_Pending
+			&& static_cast<uint32_t>(NavAgentStatus::Moving) == StrataScriptNavAgentStatus_Moving
+			&& static_cast<uint32_t>(NavAgentStatus::Arrived) == StrataScriptNavAgentStatus_Arrived
+			&& static_cast<uint32_t>(NavAgentStatus::NoPath) == StrataScriptNavAgentStatus_NoPath
+			&& static_cast<uint32_t>(NavAgentStatus::Stopped) == StrataScriptNavAgentStatus_Stopped, "NavAgentGetState numbers NavAgentStatus as the ABI does");
+
+		// The scene's agents and the entity an agent function acts on, reporting why it cannot: the scene plays without
+		// navigation, the entity does not exist or is no agent.
+		struct AgentTarget
+		{
+			INavAgentControl* Agents = nullptr;
+			Entity Agent;
+		};
+
+		std::optional<AgentTarget> RequireAgent(ScriptSystem& system, StrataScriptEntityID id, const char* function)
+		{
+			AgentTarget target;
+			target.Agent = RequireEntity(system, id, function);
+			if (!target.Agent)
+				return std::nullopt;
+			target.Agents = system.GetScene().GetService<INavAgentControl>();
+			if (!target.Agents)
+			{
+				system.ReportProblem(function, c_WithoutNavigation);
+				return std::nullopt;
+			}
+			if (!target.Agents->HasAgent(target.Agent))
+			{
+				system.ReportProblem(function, fmt::format("'{}' is no navigation agent (an active entity with an enabled NavAgent component)",
+					target.Agent.GetName()));
+				return std::nullopt;
+			}
+			return target;
+		}
+
+		bool HostNavAgentSetDestination(StrataScriptContext* context, StrataScriptEntityID entity, const float destination[3])
+		{
+			return HostCall("NavAgentSetDestination", false, [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "NavAgentSetDestination");
+				const std::optional<AgentTarget> target = system ? RequireAgent(*system, entity, "NavAgentSetDestination") : std::nullopt;
+				const std::optional<glm::vec3> point = target ? ReadVector3(*system, destination, "destination", "NavAgentSetDestination") : std::nullopt;
+				return point && target->Agents->SetDestination(target->Agent, *point);
+			});
+		}
+
+		bool HostNavAgentStop(StrataScriptContext* context, StrataScriptEntityID entity)
+		{
+			return HostCall("NavAgentStop", false, [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "NavAgentStop");
+				const std::optional<AgentTarget> target = system ? RequireAgent(*system, entity, "NavAgentStop") : std::nullopt;
+				return target && target->Agents->Stop(target->Agent);
+			});
+		}
+
+		bool HostNavAgentResume(StrataScriptContext* context, StrataScriptEntityID entity)
+		{
+			return HostCall("NavAgentResume", false, [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "NavAgentResume");
+				const std::optional<AgentTarget> target = system ? RequireAgent(*system, entity, "NavAgentResume") : std::nullopt;
+				return target && target->Agents->Resume(target->Agent);
+			});
+		}
+
+		bool HostNavAgentWarp(StrataScriptContext* context, StrataScriptEntityID entity, const float position[3])
+		{
+			return HostCall("NavAgentWarp", false, [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "NavAgentWarp");
+				const std::optional<AgentTarget> target = system ? RequireAgent(*system, entity, "NavAgentWarp") : std::nullopt;
+				const std::optional<glm::vec3> point = target ? ReadVector3(*system, position, "position", "NavAgentWarp") : std::nullopt;
+				// No mesh near the point is an answer, not misuse.
+				return point && target->Agents->Warp(target->Agent, *point);
+			});
+		}
+
+		bool HostNavAgentGetState(StrataScriptContext* context, StrataScriptEntityID entity, StrataScriptNavAgentState* outState)
+		{
+			return HostCall("NavAgentGetState", false, [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "NavAgentGetState");
+				if (!system)
+					return false;
+				if (!outState)
+				{
+					system->ReportProblem("NavAgentGetState", "the output pointer is null");
+					return false;
+				}
+				const std::optional<AgentTarget> target = RequireAgent(*system, entity, "NavAgentGetState");
+				const std::optional<NavAgentState> state = target ? target->Agents->GetState(target->Agent) : std::nullopt;
+				if (!state)
+					return false;
+				*outState = {};
+				outState->Status = static_cast<uint32_t>(state->Status);
+				WriteVector3(state->Velocity, outState->Velocity);
+				WriteVector3(state->DesiredVelocity, outState->DesiredVelocity);
+				outState->RemainingDistance = state->RemainingDistance;
+				outState->Flags = state->HasDestination ? static_cast<uint32_t>(StrataScriptNavAgentFlag_HasDestination) : 0u;
+				return true;
+			});
+		}
+
+		bool HostNavAgentGetPath(StrataScriptContext* context, StrataScriptEntityID entity, float* outPoints, uint32_t capacity, uint32_t* outCount)
+		{
+			return HostCall("NavAgentGetPath", false, [&]()
+			{
+				if (outCount)
+					*outCount = 0;
+				ScriptSystem* system = ResolveContext(context, "NavAgentGetPath");
+				if (!system)
+					return false;
+				if (!outPoints && capacity > 0)
+				{
+					system->ReportProblem("NavAgentGetPath", "the points pointer is null but the capacity is not 0");
+					return false;
+				}
+				const std::optional<AgentTarget> target = RequireAgent(*system, entity, "NavAgentGetPath");
+				std::vector<glm::vec3>& corners = t_NavPathScratch;
+				if (!target || !target->Agents->GetPath(target->Agent, corners))
+					return false;
+				const uint32_t count = static_cast<uint32_t>(corners.size());
+				for (uint32_t index = 0; index < std::min(count, capacity); index++)
+					WriteVector3(corners[index], outPoints + size_t(index) * 3);
+				if (outCount)
+					*outCount = count;
+				return true;
+			});
+		}
+
+		////////////////////////////////////////////////////////////////////////////////
 		// The table
 		////////////////////////////////////////////////////////////////////////////////
 
@@ -3998,7 +4278,18 @@ namespace Strata
 	X(ParticleSetSimulationSpeed) \
 	X(EffectPlayAt) \
 	X(EffectStop) \
-	X(EffectIsAlive)
+	X(EffectIsAlive) \
+	X(NavFindPath) \
+	X(NavFindClosestPoint) \
+	X(NavRaycast) \
+	X(NavGetRandomPoint) \
+	X(NavIsReadyAround) \
+	X(NavAgentSetDestination) \
+	X(NavAgentStop) \
+	X(NavAgentResume) \
+	X(NavAgentWarp) \
+	X(NavAgentGetState) \
+	X(NavAgentGetPath)
 
 		struct HostFunctionEntry
 		{

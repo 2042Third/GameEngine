@@ -4,6 +4,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorNavMesh.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/EditorWorld.h"
 #include "Editor/ProbeBake.h"
@@ -32,6 +33,7 @@
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
 #include <Strata/Core/StringUtils.h>
+#include <Strata/Navigation/NavigationComponents.h>
 #include <Strata/Reflection/ComponentRegistry.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/RendererComponents.h>
@@ -44,6 +46,8 @@
 #include <Strata/Scene/PrefabOverrides.h>
 #include <Strata/Scene/ProjectCollisionLayers.h>
 #include <Strata/Scene/ProjectSceneTiming.h>
+#include <Strata/Scene/Scene.h>
+#include <Strata/Scene/SceneServices.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scripting/ScriptSystem.h>
 #include <Strata/Scripting/ScriptingComponents.h>
@@ -55,6 +59,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cfloat>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -849,6 +854,10 @@ namespace Strata
 				DrawAnimatorState(context, entities.front());
 			if (info.TypeId == entt::type_id<ReflectionProbeComponent>().hash())
 				DrawReflectionProbeBake(panelContext, entities);
+			if (info.TypeId == entt::type_id<NavMeshSurfaceComponent>().hash() && entities.size() == 1)
+				DrawNavMeshSurfaceBake(panelContext, entities.front());
+			if (info.TypeId == entt::type_id<NavAgentComponent>().hash() && entities.size() == 1)
+				DrawNavAgentStatus(entities.front());
 			if (info.TypeId == entt::type_id<DirectionalLightComponent>().hash())
 				DrawSunShadowQuality(panelContext, entities);
 			if (info.TypeId == entt::type_id<PostProcessComponent>().hash())
@@ -1861,6 +1870,146 @@ namespace Strata
 			ImGui::TextDisabled("%s", progress.c_str());
 			UI::ItemProbe::Record("Inspector.ReflectionProbe.Progress");
 		}
+	}
+
+	void InspectorPanel::DrawNavMeshSurfaceBake(EditorPanelContext& panelContext, Entity entity)
+	{
+		EditorContext& context = panelContext.Context;
+		EditorNavMesh& navMesh = context.GetNavMesh();
+		// Baking reads and writes the edited scene: not while playing, nor while a bake runs (navigation.bake refuses both).
+		const bool playing = context.IsPlaying();
+		const bool baking = navMesh.IsBaking();
+		ImGui::BeginDisabled(playing || baking);
+		const char* tooltip = playing ? "Stop playing to bake: the bake reads the edited scene"
+			: baking ? "Baking: wait until the bake finishes"
+			: "Bake the walkable surface of the scene's static colliders for this surface's agent into its navigation mesh (in the "
+			  "background; the first bake makes the asset next to the scene, one undo step)";
+		if (UI::ToolbarButton("Inspector.NavMeshSurface.Bake", Icons::Footprints, "Bake", tooltip))
+			RunEditorCommandDeferred(panelContext.Runner, context, panelContext.Commands, "navigation.bake", { { "entity", UUIDToJson(entity.GetUUID()) },
+				{ "scope", "stale" } });
+		ImGui::EndDisabled();
+
+		// The status: what the asset holds (a request a frame, as everything used), the last bake's time and warnings.
+		const NavMeshSurfaceComponent& surface = entity.GetComponent<NavMeshSurfaceComponent>();
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		std::string status;
+		bool stale = false;
+		if (navMesh.GetBakingSurface() == entity.GetUUID())
+			status = "Baking...";
+		else if (!surface.NavMesh.IsValid())
+			status = "Not baked yet";
+		else if (AssetManagerBase* manager = entity.GetScene()->GetAssetManager())
+		{
+			const Ref<NavMeshAsset> asset = manager->GetAsset<NavMeshAsset>(surface.NavMesh);
+			if (!asset)
+				status = manager->GetAssetState(surface.NavMesh) == AssetState::Failed ? "The navigation mesh could not be loaded" : "Loading...";
+			else
+			{
+				const size_t tiles = asset->Tiles.size();
+				const uint32_t polygons = asset->GetPolygonCount();
+				status = fmt::format("{} {}, {} {}", tiles, tiles == 1 ? "tile" : "tiles", polygons, polygons == 1 ? "polygon" : "polygons");
+				if (const NavMeshBakeReport* report = navMesh.FindLastBake(entity.GetUUID()))
+				{
+					const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - report->When).count();
+					status += seconds < 60 ? fmt::format(", baked {} s ago", seconds) : fmt::format(", baked {} min ago", seconds / 60);
+				}
+				stale = !(asset->Settings == surface.GetBuildSettings());
+			}
+		}
+		ImGui::SameLine();
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextDisabled("%s", status.c_str());
+		UI::ItemProbe::Record("Inspector.NavMeshSurface.Status", true, 0, status);
+		if (stale)
+		{
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextColored(colors.Warning, "The settings changed since the bake: bake again");
+			ImGui::PopTextWrapPos();
+			UI::ItemProbe::Record("Inspector.NavMeshSurface.Stale");
+		}
+		// A scene has one surface: another one's bake is not what agents walk on.
+		const Entity used = FindNavMeshSurface(*entity.GetScene());
+		if (used && used != entity)
+		{
+			const std::string unused = fmt::format("Not used: the scene uses '{}' (a scene has one surface: the active one of the lowest ID)", used.GetName());
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextColored(colors.Warning, "%s", unused.c_str());
+			ImGui::PopTextWrapPos();
+			UI::ItemProbe::Record("Inspector.NavMeshSurface.Unused", true, 0, unused);
+		}
+		if (const NavMeshBakeReport* report = navMesh.FindLastBake(entity.GetUUID()))
+		{
+			ImGui::PushTextWrapPos(0.0f);
+			for (const std::string& warning : report->Warnings)
+				ImGui::TextColored(colors.Warning, "%s", warning.c_str());
+			ImGui::PopTextWrapPos();
+		}
+	}
+
+	void InspectorPanel::DrawNavAgentStatus(Entity entity)
+	{
+		// Agents walk only while the game plays (the Navigation system's service is there then).
+		Scene& scene = *entity.GetScene();
+		INavAgentControl* agents = scene.GetService<INavAgentControl>();
+		if (!agents)
+			return;
+		const std::optional<NavAgentState> state = agents->GetState(entity);
+		std::string status;
+		// A problem says what to do about it.
+		bool problem = false;
+		if (!state)
+			status = "Not steered: the agent is disabled or its entity is inactive";
+		else
+		{
+			switch (state->Status)
+			{
+				case NavAgentStatus::Idle:
+					status = "Idle: no destination (give it a Target, or a script calls SetDestination)";
+					break;
+				case NavAgentStatus::Pending:
+				{
+					problem = true;
+					const Entity surface = FindNavMeshSurface(scene);
+					INavigationQueries* queries = scene.GetService<INavigationQueries>();
+					const glm::vec3 position(scene.GetWorldTransform(entity)[3]);
+					if (!surface)
+						status = "Waiting: the scene has no NavMesh Surface (Create > Navigation > Surface, then Bake)";
+					else if (!surface.GetComponent<NavMeshSurfaceComponent>().NavMesh.IsValid())
+						status = fmt::format("Waiting: the navigation mesh is not baked (select '{}' and click Bake)", surface.GetName());
+					else if (state->OffMesh)
+						status = "Waiting: it is not on the navigation mesh (move it onto the walkable surface the NavMesh overlay shows)";
+					else if (queries && !queries->IsReadyAround(position, 0.0f))
+						status = "Waiting: the navigation mesh is loading";
+					else
+					{
+						problem = false;
+						status = "Planning its path";
+					}
+					break;
+				}
+				case NavAgentStatus::Moving:
+					status = fmt::format("Moving: {:.1f} m to go", state->RemainingDistance);
+					break;
+				case NavAgentStatus::Arrived:
+					status = "Arrived";
+					break;
+				case NavAgentStatus::NoPath:
+					problem = true;
+					status = "No path: the destination cannot be reached from here, or the way was blocked (it went as near as it could)";
+					break;
+				case NavAgentStatus::Stopped:
+					status = "Stopped: a script stopped it (Resume walks on)";
+					break;
+			}
+		}
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		ImGui::PushTextWrapPos(0.0f);
+		if (problem)
+			ImGui::TextColored(colors.Warning, "%s", status.c_str());
+		else
+			ImGui::TextDisabled("%s", status.c_str());
+		ImGui::PopTextWrapPos();
+		UI::ItemProbe::Record("Inspector.NavAgent.Status", true, 0, status);
 	}
 
 	void InspectorPanel::DrawSky(EditorPanelContext& panelContext)

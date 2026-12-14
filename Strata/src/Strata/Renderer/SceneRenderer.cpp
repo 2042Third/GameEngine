@@ -4419,6 +4419,19 @@ namespace Strata
 		commandList->draw(nvrhi::DrawArguments().setVertexCount(vertexCount).setStartVertexLocation(firstVertex));
 	}
 
+	void SceneRenderer::DrawDebugTriangles(nvrhi::ICommandList* commandList, DebugDrawDepth depth, uint32_t firstVertex, uint32_t vertexCount)
+	{
+		nvrhi::GraphicsState state;
+		state.pipeline = depth == DebugDrawDepth::Tested && m_TemporalFrame ? m_JitteredDebugTrianglePipeline.Get()
+			: m_DebugTrianglePipelines[static_cast<size_t>(depth)].Get();
+		state.framebuffer = m_OverlayFramebuffer;
+		state.viewport.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(m_ViewportSize.x), static_cast<float>(m_ViewportSize.y)));
+		state.bindings = { m_DebugLineBindingSet };
+		state.vertexBuffers = { nvrhi::VertexBufferBinding { m_DebugLineBuffer, 0, 0 } };
+		commandList->setGraphicsState(state);
+		commandList->draw(nvrhi::DrawArguments().setVertexCount(vertexCount).setStartVertexLocation(firstVertex));
+	}
+
 	bool SceneRenderer::DrawSelectionMask(nvrhi::ICommandList* commandList)
 	{
 		if (!m_SelectionMaskTexture)
@@ -4579,8 +4592,20 @@ namespace Strata
 			m_DebugLinePipelines[static_cast<size_t>(DebugDrawDepth::Tested)] = m_Device->createGraphicsPipeline(desc, info);
 			SetJitteredDepthBias(desc.renderState.rasterState);
 			m_JitteredDebugLinePipeline = m_Device->createGraphicsPipeline(desc, info);
+
+			// Debug triangles: the lines' shaders, filled, from both sides, blended like them.
+			desc.primType = nvrhi::PrimitiveType::TriangleList;
+			desc.renderState.rasterState = nvrhi::RasterState();
+			desc.renderState.rasterState.setCullNone();
+			desc.renderState.depthStencilState.setDepthTestEnable(false);
+			m_DebugTrianglePipelines[static_cast<size_t>(DebugDrawDepth::OnTop)] = m_Device->createGraphicsPipeline(desc, info);
+			desc.renderState.depthStencilState.setDepthTestEnable(true);
+			m_DebugTrianglePipelines[static_cast<size_t>(DebugDrawDepth::Tested)] = m_Device->createGraphicsPipeline(desc, info);
+			SetJitteredDepthBias(desc.renderState.rasterState);
+			m_JitteredDebugTrianglePipeline = m_Device->createGraphicsPipeline(desc, info);
 			ST_CORE_VERIFY(m_GridPipeline && m_OutlinePipeline && m_OutlineMaskPipeline && m_StatusTintPipeline && m_DebugLinePipelines[0] && m_DebugLinePipelines[1]
-				&& m_JitteredDebugLinePipeline, "SceneRenderer: failed to create the overlay pipelines");
+				&& m_JitteredDebugLinePipeline && m_DebugTrianglePipelines[0] && m_DebugTrianglePipelines[1] && m_JitteredDebugTrianglePipeline,
+				"SceneRenderer: failed to create the overlay pipelines");
 		}
 		const nvrhi::Viewport viewport(static_cast<float>(m_ViewportSize.x), static_cast<float>(m_ViewportSize.y));
 
@@ -4634,19 +4659,26 @@ namespace Strata
 			commandList->draw(nvrhi::DrawArguments().setVertexCount(3));
 		}
 
-		// Both depth modes share one upload: tested lines first.
+		// Both depth modes of lines and triangles share one upload: tested lines, lines on top, tested triangles, triangles on top.
 		uint32_t testedVertices = 0;
 		uint32_t onTopVertices = 0;
+		uint32_t testedTriangleVertices = 0;
+		uint32_t onTopTriangleVertices = 0;
 		if (options.DebugShapes && !options.DebugShapes->IsEmpty())
 		{
 			const std::span<const DebugLineVertex> tested = options.DebugShapes->GetLines(DebugDrawDepth::Tested);
 			const std::span<const DebugLineVertex> onTop = options.DebugShapes->GetLines(DebugDrawDepth::OnTop);
+			const std::span<const DebugLineVertex> testedTriangles = options.DebugShapes->GetTriangles(DebugDrawDepth::Tested);
+			const std::span<const DebugLineVertex> onTopTriangles = options.DebugShapes->GetTriangles(DebugDrawDepth::OnTop);
 			bool recreated = false;
-			if (!EnsureBufferCapacity(m_DebugLineBuffer, tested.size() + onTop.size(), sizeof(DebugLineVertex), "DebugLines", recreated, BufferKind::Vertex))
+			if (!EnsureBufferCapacity(m_DebugLineBuffer, tested.size() + onTop.size() + testedTriangles.size() + onTopTriangles.size(), sizeof(DebugLineVertex),
+				"DebugLines", recreated, BufferKind::Vertex))
 				return false;
 			// Camera-relative, as the scene's shaders draw (the subtraction in double for lines far from the origin).
 			m_DebugLineScratch.assign(tested.begin(), tested.end());
 			m_DebugLineScratch.insert(m_DebugLineScratch.end(), onTop.begin(), onTop.end());
+			m_DebugLineScratch.insert(m_DebugLineScratch.end(), testedTriangles.begin(), testedTriangles.end());
+			m_DebugLineScratch.insert(m_DebugLineScratch.end(), onTopTriangles.begin(), onTopTriangles.end());
 			const glm::dvec3 cameraPosition(camera.Position);
 			for (DebugLineVertex& vertex : m_DebugLineScratch)
 				vertex.Position = glm::vec3(glm::dvec3(vertex.Position) - cameraPosition);
@@ -4654,8 +4686,14 @@ namespace Strata
 				commandList->writeBuffer(m_DebugLineBuffer, m_DebugLineScratch.data(), m_DebugLineScratch.size() * sizeof(DebugLineVertex), 0);
 			testedVertices = static_cast<uint32_t>(tested.size());
 			onTopVertices = static_cast<uint32_t>(onTop.size());
+			testedTriangleVertices = static_cast<uint32_t>(testedTriangles.size());
+			onTopTriangleVertices = static_cast<uint32_t>(onTopTriangles.size());
 			m_Stats.DebugLines = (testedVertices + onTopVertices) / 2;
+			m_Stats.DebugTriangles = (testedTriangleVertices + onTopTriangleVertices) / 3;
 		}
+		// Triangles beneath the lines of their mode, so that a surface's outline stays crisp over its fill.
+		if (testedTriangleVertices > 0)
+			DrawDebugTriangles(commandList, DebugDrawDepth::Tested, testedVertices + onTopVertices, testedTriangleVertices);
 		if (testedVertices > 0)
 			DrawDebugLines(commandList, DebugDrawDepth::Tested, 0, testedVertices);
 		if (drawText)
@@ -4750,6 +4788,8 @@ namespace Strata
 			m_Stats.OutlinedEntities = parameters.SelectedCount;
 		}
 
+		if (onTopTriangleVertices > 0)
+			DrawDebugTriangles(commandList, DebugDrawDepth::OnTop, testedVertices + onTopVertices + testedTriangleVertices, onTopTriangleVertices);
 		if (onTopVertices > 0)
 			DrawDebugLines(commandList, DebugDrawDepth::OnTop, testedVertices, onTopVertices);
 		if (drawText)

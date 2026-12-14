@@ -18,6 +18,7 @@
 #include "StrataScript/Input.h"
 #include "StrataScript/Joint.h"
 #include "StrataScript/Log.h"
+#include "StrataScript/Navigation.h"
 #include "StrataScript/Physics.h"
 #include "StrataScript/SaveData.h"
 #include "StrataScript/Scene.h"

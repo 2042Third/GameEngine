@@ -28,7 +28,9 @@ namespace Strata
 
 	// Immediate-mode debug shapes in world space: editor gizmos and gameplay debugging fill one during a frame, pass it to
 	// SceneRenderer::Render (SceneRenderOptions::DebugShapes) and clear it for the next frame. Shapes are drawn as
-	// one-pixel lines over the finished image, with exact display (sRGB-encoded) colors. Not thread-safe.
+	// one-pixel lines over the finished image, with exact display (sRGB-encoded) colors; triangles (Triangle) are filled
+	// beneath the lines of their depth mode, blended by their colors' alpha (surfaces such as a navigation mesh). Not
+	// thread-safe.
 	class DebugDraw
 	{
 	public:
@@ -59,12 +61,19 @@ namespace Strata
 		// Frustum of a view-projection (Strata clip space: reversed-Z, the near plane at depth 1). The projection must have
 		// a finite far plane; returns false (drawing nothing) for degenerate or infinite ones.
 		bool Frustum(const glm::mat4& viewProjection, const glm::vec4& color, DebugDrawDepth depth = DebugDrawDepth::Tested);
+		// A filled triangle, seen from both sides; its color's alpha blends it over the image. Non-finite corners draw nothing.
+		void Triangle(const glm::vec3& a, const glm::vec3& b, const glm::vec3& c, const glm::vec4& color, DebugDrawDepth depth = DebugDrawDepth::Tested);
+		// The same in a color packed once with PackColor (many triangles of one color).
+		void Triangle(const glm::vec3& a, const glm::vec3& b, const glm::vec3& c, uint32_t packedColor, DebugDrawDepth depth = DebugDrawDepth::Tested);
 
 		void Clear();
 		bool IsEmpty() const;
 		// Line list (vertex pairs) of one depth mode.
 		std::span<const DebugLineVertex> GetLines(DebugDrawDepth depth) const { return m_Lines[static_cast<size_t>(depth)]; }
 		size_t GetLineCount() const;
+		// Triangle list (vertex triples) of one depth mode.
+		std::span<const DebugLineVertex> GetTriangles(DebugDrawDepth depth) const { return m_Triangles[static_cast<size_t>(depth)]; }
+		size_t GetTriangleCount() const;
 
 		// RGBA8 with red in the lowest byte; components are clamped to [0, 1] and non-finite ones become 0.
 		static uint32_t PackColor(const glm::vec4& color);
@@ -75,6 +84,7 @@ namespace Strata
 			uint32_t segments);
 	private:
 		std::array<std::vector<DebugLineVertex>, 2> m_Lines;
+		std::array<std::vector<DebugLineVertex>, 2> m_Triangles;
 	};
 
 }

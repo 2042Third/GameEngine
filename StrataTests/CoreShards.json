@@ -18,7 +18,7 @@
 		{ "Name": "Scene", "Suites": [ "Scene*", "Project*", "Animation*" ], "Exclude": [ "Scene.Timing*", "Animation.Graph*" ] },
 		{ "Name": "AnimationGraph", "Suites": [ "Animation.Graph*" ] },
 		{ "Name": "SceneTiming", "Suites": [ "Scene.Timing*" ] },
-		{ "Name": "Systems", "Suites": [ "Physics*", "Audio*", "Scripting*", "World*" ], "Exclude": [ "Scripting.LoaderFaults", "Physics.Settling" ] },
+		{ "Name": "Systems", "Suites": [ "Physics*", "Audio*", "Scripting*", "World*", "Navigation*" ], "Exclude": [ "Scripting.LoaderFaults", "Physics.Settling" ] },
 		{ "Name": "Settling", "Suites": [ "Physics.Settling" ] },
 		{ "Name": "LoaderFaults", "Suites": [ "Scripting.LoaderFaults" ] },
 		{ "Name": "Renderer", "Suites": [ "Renderer*", "ImGui*", "Runtime*", "GameUI*" ] },

@@ -85,6 +85,13 @@ namespace Strata
 		glm::vec4 CellLoading = { 0.91f, 0.76f, 0.30f, 1.0f };
 		glm::vec4 CellLoaded = { 0.84f, 0.55f, 0.27f, 1.0f };
 		glm::vec4 CellUnloading = { 0.60f, 0.58f, 0.55f, 1.0f };
+		// The Navigation overlay (EditorNavMesh): the walkable surface filled, the edges between its polygons, and its borders
+		// (Azurite, as the theme's information color).
+		glm::vec4 NavMeshFill = { 0.30f, 0.56f, 0.88f, 0.5f };
+		glm::vec4 NavMeshEdge = { 0.30f, 0.56f, 0.88f, 0.25f };
+		glm::vec4 NavMeshBorder = { 0.30f, 0.56f, 0.88f, 1.0f };
+		// While the game plays: the way each NavAgent still has to go (its path's corners).
+		glm::vec4 NavAgentPath = { 0.93f, 0.76f, 0.25f, 1.0f };
 		// The shadows view's ramp (SceneRenderOptions::ShadowViewColors): at most one screen pixel per shadow texel, two, and four
 		// or more (Malachite, Sulfur and Cinnabar).
 		std::array<glm::vec4, 3> ShadowRatio = { {

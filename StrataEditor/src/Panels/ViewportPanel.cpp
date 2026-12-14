@@ -43,6 +43,7 @@
 #include <Strata/Core/Log.h>
 #include <Strata/Core/StringUtils.h>
 #include <Strata/Input/Input.h>
+#include <Strata/Navigation/NavigationComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/Renderer.h>
@@ -793,6 +794,15 @@ namespace Strata
 		{
 			UI::ToggleChip("Viewport.CellBounds", Icons::Grid2X2, "Cells", &settings.CellBounds,
 				"The squares of the world's cells around the camera: loading (Sulfur), loaded (Ochre) and unloading (gray)");
+			ImGui::SameLine();
+		}
+		// While the scene has a navigation surface: its baked walkable surface around the camera.
+		if (const Ref<Scene>& shown = context.GetActiveScene(); shown && !shown->GetRegistry().view<NavMeshSurfaceComponent>().empty())
+		{
+			// "NavMesh", the component's word: "Navigation" is the camera's in the preferences (Blender's word for moving the view).
+			UI::ToggleChip("Viewport.Navigation", Icons::Route, "NavMesh", &settings.Navigation,
+				"The walkable surface of the scene's navigation mesh around the camera (its NavMesh Surface's last bake): where agents can go. "
+				"Shown anyway while a NavMesh Surface or a NavAgent is selected");
 			ImGui::SameLine();
 		}
 		DrawStatsChip(settings);

@@ -208,6 +208,7 @@ namespace Strata
 	void RegisterPlacementCommands(EditorCommandRegistry& registry); // scene.raycast, asset.place (Commands/PlacementCommands.cpp)
 	void RegisterResizeCommands(EditorCommandRegistry& registry); // entity.resize (Commands/ResizeCommands.cpp)
 	void RegisterArrayCommands(EditorCommandRegistry& registry); // entity.array (Commands/ArrayCommands.cpp)
+	void RegisterNavigationCommands(EditorCommandRegistry& registry); // navigation.* (Commands/NavigationCommands.cpp)
 	// viewport.setCursor, viewport.getCursor and entity.moveTo (Commands/CursorCommands.cpp)
 	void RegisterCursorCommands(EditorCommandRegistry& registry);
 	// viewport.addRuler, viewport.getRulers and viewport.clearRulers (Commands/RulerCommands.cpp)

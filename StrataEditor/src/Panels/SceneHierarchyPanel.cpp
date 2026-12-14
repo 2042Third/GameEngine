@@ -12,6 +12,7 @@
 #include "Editor/GameUIPresets.h"
 #include "Editor/PrefabSync.h"
 #include "Editor/SceneCursor.h"
+#include "Editor/UndoStack.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorShell.h"
 #include "UI/EditorFonts.h"
@@ -29,12 +30,15 @@
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
 #include <Strata/GameUI/GameUIComponents.h>
+#include <Strata/Navigation/NavigationComponents.h>
+#include <Strata/Physics/PhysicsComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/PrefabInstances.h>
 #include <Strata/Scene/Scene.h>
 #include <Strata/Scene/SceneHierarchy.h>
+#include <Strata/Scene/StaticGeometry.h>
 #include <Strata/World/WorldAsset.h>
 
 #include <glm/gtc/quaternion.hpp>
@@ -269,6 +273,97 @@ namespace Strata
 			}, CommandOrigin { CommandSource::UI });
 		}
 
+		// How far a new navigation surface's bounds reach beyond the static geometry: room for agents at its edges.
+		constexpr float c_NavSurfaceMargin = 1.0f;
+
+		// A NavMesh Surface whose bounds (Use Bounds on) hold the scene's static geometry, centered on it, with the agent of the
+		// scene's widest and tallest character controllers (so that the first bake warns about none of them), then selected;
+		// where a preset would go, with the bounds off, in a scene without static colliders. A scene has one surface: when it
+		// has one already, that one is selected instead.
+		void CreateNavMeshSurface(EditorContext& context, const EditorCommandRegistry& commands, const std::optional<EditorPlacement::Surface>& at)
+		{
+			Scene& scene = *context.GetActiveScene();
+			if (const Entity existing = FindNavMeshSurface(scene))
+			{
+				context.Select(existing.GetUUID());
+				return;
+			}
+			std::vector<StaticGeometryShape> shapes;
+			std::vector<AssetHandle> pending;
+			StaticGeometryRegistry::Gather(scene, AABB(), shapes, pending);
+			AABB bounds;
+			for (const StaticGeometryShape& shape : shapes)
+				bounds.Expand(shape.Bounds);
+			nlohmann::json surface = nlohmann::json::object();
+			glm::vec3 position = FindCreateSurface(context, at).Point;
+			// Meshes of colliders still loading have no bounds yet: a box without them would leave them out of every bake.
+			if (bounds.IsValid() && pending.empty())
+			{
+				const glm::vec3 size = bounds.GetSize() + glm::vec3(2.0f * c_NavSurfaceMargin);
+				position = bounds.GetCenter();
+				surface = { { "UseBounds", true }, { "BoundsSize", { size.x, size.y, size.z } } };
+			}
+			float radius = 0.0f;
+			float height = 0.0f;
+			float climb = 0.0f;
+			float slope = 0.0f;
+			for (const auto [handle, controller] : scene.GetRegistry().view<CharacterControllerComponent>().each())
+			{
+				if (!scene.IsActiveInHierarchy(Entity(handle, &scene)))
+					continue;
+				radius = std::max(radius, controller.Radius);
+				height = std::max(height, controller.Height);
+				climb = std::max(climb, controller.StepHeight);
+				slope = std::max(slope, controller.MaxSlopeDegrees);
+			}
+			if (radius > 0.0f)
+			{
+				surface["AgentRadius"] = std::max(radius, 0.05f);
+				surface["AgentHeight"] = height;
+				surface["MaxClimb"] = climb;
+				surface["MaxSlope"] = std::clamp(slope, 0.0f, 89.0f);
+			}
+			const nlohmann::json parameters = { { "name", "Navigation Surface" }, { "components", { { "NavMeshSurface", surface },
+				{ "Transform", { { "Translation", { position.x, position.y, position.z } } } } } } };
+			const nlohmann::json created = RunEditorCommand(context, commands, "entity.create", parameters);
+			if (created.is_object())
+			{
+				if (const std::optional<UUID> id = UUIDFromJson(created["id"]))
+					context.Select(*id);
+			}
+		}
+
+		// A character that walks the baked surface, standing where the menu was opened (the placement surface's point): a
+		// Character Controller with a NavAgent of its size (Movement Auto walks the controller), and a capsule child to see it
+		// by, in one undo step.
+		void CreateNavAgent(EditorContext& context, const EditorCommandRegistry& commands, const std::optional<EditorPlacement::Surface>& at)
+		{
+			const glm::vec3 position = FindCreateSurface(context, at).Point;
+			const CharacterControllerComponent controller;
+			const nlohmann::json parameters = { { "name", "Agent" }, { "components", {
+				{ "Transform", { { "Translation", { position.x, position.y, position.z } } } },
+				{ "CharacterController", nlohmann::json::object() },
+				{ "NavAgent", { { "Radius", controller.Radius }, { "Height", controller.Height } } } } } };
+			UndoStack& undo = context.GetUndoStack();
+			const bool grouped = undo.BeginGroup("Create Agent");
+			const nlohmann::json created = RunEditorCommand(context, commands, "entity.create", parameters);
+			const std::optional<UUID> id = created.is_object() ? UUIDFromJson(created["id"]) : std::nullopt;
+			if (id)
+			{
+				// The built-in capsule (2 m tall, 0.5 m radius, centered) scaled to the controller, whose base is the entity's origin.
+				const float radiusScale = controller.Radius / 0.5f;
+				const float heightScale = controller.Height / 2.0f;
+				const nlohmann::json body = { { "name", "Body" }, { "parent", UUIDToJson(*id) }, { "components", {
+					{ "Transform", { { "Translation", { 0.0f, controller.Height * 0.5f, 0.0f } }, { "Scale", { radiusScale, heightScale, radiusScale } } } },
+					{ "MeshRenderer", MeshRenderer(BuiltinAssets::CapsuleMesh) } } } };
+				RunEditorCommand(context, commands, "entity.create", body);
+			}
+			if (grouped)
+				undo.EndGroup();
+			if (id)
+				context.Select(*id);
+		}
+
 		// The game UI's presets (ui.create): under the parent, or under a new canvas when the parent is outside every canvas.
 		const char* GetUIPresetIcon(UIPresetType type)
 		{
@@ -459,6 +554,46 @@ namespace Strata
 					action();
 			}
 			ImGui::EndMenu();
+		}
+
+		// Navigation: where agents walk, sized to the scene's static geometry.
+		if (!parent.IsValid())
+		{
+			static const std::string navigationLabel = fmt::format("{}  Navigation", Icons::Footprints); // Built once: drawn every frame it is open
+			const bool navigationOpen = ImGui::BeginMenu(navigationLabel.c_str());
+			UI::ItemProbe::Record("Create.Navigation");
+			if (navigationOpen)
+			{
+				static const std::string surfaceLabel = fmt::format("{}  Surface", Icons::Map);
+				const bool chosen = ImGui::MenuItem(surfaceLabel.c_str());
+				UI::ItemProbe::Record("Create.Navigation.Surface");
+				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+					ImGui::SetTooltip("A NavMesh Surface around the scene's static colliders, for agents the size of its characters: bake it "
+						"(its Bake button) to make the walkable surface agents find paths on. A scene has one: when it has one, it is selected");
+				if (chosen)
+				{
+					auto action = [&context, &commands, at]() { CreateNavMeshSurface(context, commands, at); };
+					if (schedule)
+						schedule(std::move(action));
+					else
+						action();
+				}
+				static const std::string agentLabel = fmt::format("{}  Agent", Icons::PersonStanding);
+				const bool agentChosen = ImGui::MenuItem(agentLabel.c_str());
+				UI::ItemProbe::Record("Create.Navigation.Agent");
+				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+					ImGui::SetTooltip("A capsule character where you point (a Character Controller with a NavAgent): it walks the baked surface "
+						"to where its scripts send it, or after its Target");
+				if (agentChosen)
+				{
+					auto action = [&context, &commands, at]() { CreateNavAgent(context, commands, at); };
+					if (schedule)
+						schedule(std::move(action));
+					else
+						action();
+				}
+				ImGui::EndMenu();
+			}
 		}
 
 		// The game UI's elements, made ready to use (a button with its label, a slider with its parts).

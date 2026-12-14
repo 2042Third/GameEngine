@@ -27,6 +27,7 @@ target_compile_definitions(Strata_Core PUBLIC
 	"ST_WITH_AUDIO=$<BOOL:${STRATA_WITH_AUDIO}>"
 	"ST_WITH_ANIMATION=$<BOOL:${STRATA_WITH_ANIMATION}>"
 	"ST_WITH_VFX=$<BOOL:${STRATA_WITH_VFX}>"
+	"ST_WITH_NAVIGATION=$<BOOL:${STRATA_WITH_NAVIGATION}>"
 	"ST_WITH_GLFW=$<BOOL:${STRATA_WITH_GLFW}>")
 
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/Strata/Core/Version.h.in" "${CMAKE_CURRENT_BINARY_DIR}/Generated/Strata/Core/Version.h" @ONLY)
@@ -70,6 +71,7 @@ strata_layer_link(Asset PRIVATE zstd_decompress)
 strata_layer_link(Renderer PUBLIC nvrhi)
 strata_layer_link(Renderer PRIVATE nvrhi_vk Vulkan::Headers stb MikkTSpace meshoptimizer)
 strata_layer_link(Physics PRIVATE box3d)
+strata_layer_link(Navigation PRIVATE recastnavigation)
 strata_layer_link(Audio PRIVATE miniaudio)
 # Only the C ABI header (StrataScript/ScriptABI.h); the engine never includes the script SDK.
 strata_layer_link(Scripting PRIVATE StrataScriptCore)

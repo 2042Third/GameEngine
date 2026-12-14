@@ -364,6 +364,51 @@ extern "C"
 		&& offsetof(StrataScriptJointBreak, Joint) == 8 && offsetof(StrataScriptJointBreak, BodyA) == 16 && offsetof(StrataScriptJointBreak, BodyB) == 24
 		&& offsetof(StrataScriptJointBreak, Force) == 32 && offsetof(StrataScriptJointBreak, Torque) == 44, "StrataScriptJointBreak's layout is part of the ABI");
 
+	/* How a path search on the navigation mesh ended (NavFindPath's result). */
+	typedef enum StrataScriptNavPathStatus
+	{
+		StrataScriptNavPathStatus_Complete = 0, /* The path reaches the goal */
+		StrataScriptNavPathStatus_Partial = 1,  /* The goal cannot be reached: the path ends at the reachable point nearest to it */
+		StrataScriptNavPathStatus_NoPath = 2,   /* The start or the goal is not on the navigation mesh (within 2 m across, 4 m up or down) */
+		StrataScriptNavPathStatus_NotReady = 3, /* No navigation mesh yet: none baked, or it is still loading */
+		StrataScriptNavPathStatus_Invalid = 4   /* Bad arguments (reported), or the scene plays without navigation */
+	} StrataScriptNavPathStatus;
+
+	/* Where a navigation agent is on its way (StrataScriptNavAgentState::Status). */
+	typedef enum StrataScriptNavAgentStatus
+	{
+		StrataScriptNavAgentStatus_Idle = 0,    /* No destination */
+		StrataScriptNavAgentStatus_Pending = 1, /* Planning, or waiting for the navigation mesh (not loaded yet, or the agent is off it) */
+		StrataScriptNavAgentStatus_Moving = 2,
+		StrataScriptNavAgentStatus_Arrived = 3, /* Within its StoppingDistance of the destination; it holds there */
+		StrataScriptNavAgentStatus_NoPath = 4,  /* The destination cannot be reached (it walked as near as it could), or it got stuck */
+		StrataScriptNavAgentStatus_Stopped = 5  /* NavAgentStop: it brakes and holds, keeping the destination until NavAgentResume */
+	} StrataScriptNavAgentStatus;
+
+	/* Bits of StrataScriptNavAgentState::Flags. */
+	typedef enum StrataScriptNavAgentFlags
+	{
+		StrataScriptNavAgentFlag_HasDestination = 1 /* It was given a destination (or follows its Target); other bits are 0 */
+	} StrataScriptNavAgentFlags;
+
+	/* A navigation agent as of the last fixed step (NavAgentGetState). Its layout is frozen for the ABI version, as
+	 * StrataScriptJointState's. Velocity is the velocity the crowd steers it with (m/s, world space; for Character Controller
+	 * agents what the controller is asked to walk, which a wall can hold the body back from), DesiredVelocity where its path
+	 * leads at its speed before avoidance and acceleration, RemainingDistance the meters along its path to the destination (0 without one
+	 * or once arrived). */
+	typedef struct StrataScriptNavAgentState
+	{
+		uint32_t Status; /* StrataScriptNavAgentStatus */
+		float Velocity[3];
+		float DesiredVelocity[3];
+		float RemainingDistance;
+		uint32_t Flags;  /* StrataScriptNavAgentFlags */
+	} StrataScriptNavAgentState;
+
+	ST_SCRIPT_DETAIL_STATIC_ASSERT(sizeof(StrataScriptNavAgentState) == 36 && offsetof(StrataScriptNavAgentState, Velocity) == 4
+		&& offsetof(StrataScriptNavAgentState, DesiredVelocity) == 16 && offsetof(StrataScriptNavAgentState, RemainingDistance) == 28
+		&& offsetof(StrataScriptNavAgentState, Flags) == 32, "StrataScriptNavAgentState's layout is part of the ABI");
+
 	/*
 	 * Engine services for scripts. Unless noted otherwise, functions taking a context only work while the engine is
 	 * calling into the module for that context, on the engine's main thread; otherwise they fail (returning false, 0
@@ -900,6 +945,47 @@ extern "C"
 		uint64_t (*EffectPlayAt)(StrataScriptContext* context, StrataScriptAssetHandle effect, const float position[3], const float rotation[4], float scale);
 		bool (*EffectStop)(StrataScriptContext* context, uint64_t effect, bool clear);
 		bool (*EffectIsAlive)(StrataScriptContext* context, uint64_t effect);
+
+		/*
+		 * Navigation queries (added after EffectIsAlive, ABI version 1: check ST_SCRIPT_HAS_MEMBER before use) on the scene's
+		 * navigation mesh: its NavMesh Surface's baked asset. Points are three floats in the world. They fail and are reported
+		 * for null or non-finite points and while the scene plays without navigation (the engine has no navigation module);
+		 * while the mesh is missing or loading they answer without a report as if nothing were walkable (NavFindPath answers
+		 * NotReady, NavRaycast a hit at `from`, the others false; NavIsReadyAround says when the mesh is there).
+		 * NavFindPath writes the corners of the shortest path from `from` to `to` along the mesh (both ends included, snapped to
+		 * the mesh; at most 256: a longer path is cut there and is Partial), three floats each, into outPoints (at most `capacity` corners; null with capacity 0 to ask
+		 * the count) and their full count into outCount, and returns a StrataScriptNavPathStatus. areaMask: bit i lets the path
+		 * cross area i (all: 0xFFFFFFFF). NavFindClosestPoint writes the point of the mesh nearest `position` if it is within
+		 * maxDistance of it (straight-line distance; any distance is cheap); false when there is none. NavRaycast walks the mesh in a straight line from `from` (snapped to it)
+		 * toward `to`: true when it met the mesh's edge (or `from` is off the mesh: a hit there), writing where and the edge's
+		 * horizontal normal (null pointers skip them); false when it got there. NavGetRandomPoint writes a random point of the mesh reachable from `center` and
+		 * within `radius` of it across (the same seed gives the same point). NavIsReadyAround: whether the mesh is loaded with
+		 * the tiles within `radius` of `position`.
+		 */
+		int32_t (*NavFindPath)(StrataScriptContext* context, const float from[3], const float to[3], uint32_t areaMask, float* outPoints, uint32_t capacity,
+			uint32_t* outCount);
+		bool (*NavFindClosestPoint)(StrataScriptContext* context, const float position[3], float maxDistance, float outPoint[3]);
+		bool (*NavRaycast)(StrataScriptContext* context, const float from[3], const float to[3], float outPoint[3], float outNormal[3]);
+		bool (*NavGetRandomPoint)(StrataScriptContext* context, const float center[3], float radius, uint32_t seed, float outPoint[3]);
+		bool (*NavIsReadyAround)(StrataScriptContext* context, const float position[3], float radius);
+
+		/*
+		 * Navigation agents (added after NavIsReadyAround, ABI version 1: check ST_SCRIPT_HAS_MEMBER before use): active entities
+		 * with an enabled "NavAgent" component, which the engine steers along the navigation mesh in its fixed steps. They fail and
+		 * are reported for an entity that is no agent, for null or non-finite points and while the scene plays without
+		 * navigation. NavAgentSetDestination sends the agent to a world point (snapped to the mesh when it is planned, within the
+		 * next fixed step); its Target, when it has one, takes over again once the target moves. NavAgentStop brakes and holds it,
+		 * keeping the destination; NavAgentResume walks on. NavAgentWarp moves it and its entity at once to the point of the mesh
+		 * nearest `position` (false, without a report, when no mesh is near). NavAgentGetState fills a state struct.
+		 * NavAgentGetPath writes the corners of the path ahead (from the agent to the destination, or as far as it is planned),
+		 * three floats each, as NavFindPath does, and their full count into outCount.
+		 */
+		bool (*NavAgentSetDestination)(StrataScriptContext* context, StrataScriptEntityID entity, const float destination[3]);
+		bool (*NavAgentStop)(StrataScriptContext* context, StrataScriptEntityID entity);
+		bool (*NavAgentResume)(StrataScriptContext* context, StrataScriptEntityID entity);
+		bool (*NavAgentWarp)(StrataScriptContext* context, StrataScriptEntityID entity, const float position[3]);
+		bool (*NavAgentGetState)(StrataScriptContext* context, StrataScriptEntityID entity, StrataScriptNavAgentState* outState);
+		bool (*NavAgentGetPath)(StrataScriptContext* context, StrataScriptEntityID entity, float* outPoints, uint32_t capacity, uint32_t* outCount);
 
 		/* New functions are appended here (see the compatibility rules above). */
 	} StrataScriptHostAPI;

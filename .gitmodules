@@ -70,3 +70,7 @@
 	path = Strata/vendor/box3d
 	url = https://github.com/erincatto/box3d.git
 	shallow = true
+[submodule "Strata/vendor/recastnavigation"]
+	path = Strata/vendor/recastnavigation
+	url = https://github.com/recastnavigation/recastnavigation.git
+	shallow = true

@@ -83,6 +83,30 @@ TEST_SUITE("Renderer.DebugDraw")
 		CHECK(debugDraw.GetLineCount() == 0);
 	}
 
+	TEST_CASE("Triangles go into the list of their depth mode, apart from the lines, and non-finite ones are dropped")
+	{
+		DebugDraw debugDraw;
+		debugDraw.Triangle(glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f), glm::vec4(0.0f, 0.0f, 1.0f, 0.5f));
+		debugDraw.Triangle(glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f), DebugDraw::PackColor(glm::vec4(1.0f)), DebugDrawDepth::OnTop);
+		CHECK_FALSE(debugDraw.IsEmpty());
+		CHECK(debugDraw.GetLineCount() == 0);
+		CHECK(debugDraw.GetTriangleCount() == 2);
+		REQUIRE(debugDraw.GetTriangles(DebugDrawDepth::Tested).size() == 3);
+		REQUIRE(debugDraw.GetTriangles(DebugDrawDepth::OnTop).size() == 3);
+		CHECK(debugDraw.GetTriangles(DebugDrawDepth::Tested)[1].Position == glm::vec3(1.0f, 0.0f, 0.0f));
+		CHECK(debugDraw.GetTriangles(DebugDrawDepth::Tested)[2].Color == 0x80FF0000u);
+		CHECK(debugDraw.GetTriangles(DebugDrawDepth::OnTop)[0].Color == 0xFFFFFFFFu);
+
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		debugDraw.Triangle(glm::vec3(nan), glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(1.0f));
+		debugDraw.Triangle(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec3(std::numeric_limits<float>::infinity()), 0xFFFFFFFFu);
+		CHECK(debugDraw.GetTriangleCount() == 2);
+
+		debugDraw.Clear();
+		CHECK(debugDraw.IsEmpty());
+		CHECK(debugDraw.GetTriangleCount() == 0);
+	}
+
 	TEST_CASE("Boxes, spheres, circles and cones have the expected outlines")
 	{
 		DebugDraw debugDraw;

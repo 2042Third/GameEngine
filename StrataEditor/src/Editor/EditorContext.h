@@ -76,6 +76,7 @@ namespace Strata
 	struct WorldSavePlan;
 	class EditorWorld;
 	class VFXPreview;
+	class EditorNavMesh;
 
 	enum class SceneState : uint8_t
 	{
@@ -520,6 +521,8 @@ namespace Strata
 		const Ref<WorldCookCache>& GetWorldCookCache();
 		// The world the edited scene is the persistent scene of, streamed around the editor camera; null when it is none.
 		EditorWorld* GetWorld() const { return m_World.get(); }
+		// The navigation mesh of the scene shown, the Navigation overlay and the last bakes (navigation.* commands).
+		EditorNavMesh& GetNavMesh() { return *m_NavMesh; }
 		// Whether the save whose first request has this ID (BeginSaveScene) is the world's latest save, still writing (its World
 		// document follows its cells).
 		bool IsWorldSaveWriting(uint64_t save) const { return save != 0 && m_WorldSave.Request == save && !m_WorldSave.Ended; }
@@ -1111,6 +1114,7 @@ namespace Strata
 		uint64_t m_WorldCookCacheGeneration = 0; // The project the cache belongs to (GetProjectGeneration)
 		// Declared after the undo stack and the edited scene, which it observes and streams into: it goes first.
 		Scope<EditorWorld> m_World;
+		Scope<EditorNavMesh> m_NavMesh;
 		// The latest save of the world: its first request, whether it ended (with its World document) and what it wrote.
 		struct WorldSaveState
 		{

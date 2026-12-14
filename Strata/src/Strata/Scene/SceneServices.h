@@ -31,7 +31,8 @@
 // editor's pose preview provides ISkinningPoses for edited scenes, where no system runs); the GameUI module's system offers
 // IUIEvents and IUIControl; the VFX module's system offers IParticleControl, and PhysicsSystem ICollisionShapes (only
 // while the scene runs: edited scenes have none, and their effects collide with nothing); PhysicsSystem also offers
-// IJointControl. All services are main thread only, like the scene. IAudioOutput, defined here too, is an engine service
+// IJointControl; the Navigation module's system offers INavigationQueries and INavAgentControl. All services are main
+// thread only, like the scene. IAudioOutput, defined here too, is an engine service
 // (Core/EngineServices.h): it belongs to the process, not to a scene.
 namespace Strata
 {
@@ -811,6 +812,100 @@ namespace Strata
 		virtual bool ReleaseGrab(PhysicsGrabID grab) = 0;
 		// Whether a grab still holds its body.
 		virtual bool IsGrabbing(PhysicsGrabID grab) = 0;
+	};
+
+	//////////////////////////////////////////////////////////////////////////
+	// Navigation
+	//////////////////////////////////////////////////////////////////////////
+
+	// How a path search ended.
+	enum class NavPathStatus : uint8_t
+	{
+		Complete = 0, // The path reaches the goal
+		Partial,      // The goal cannot be reached: the path ends at the reachable point nearest to it
+		NoPath,       // The start or the goal is not on the navigation mesh (within the search box around it)
+		NotReady,     // No navigation mesh yet (none baked, or still loading)
+		Invalid       // Non-finite points
+	};
+
+	// Where a walk along the navigation mesh stopped short of its end.
+	struct NavRaycastHit
+	{
+		glm::vec3 Position = glm::vec3(0.0f); // On the navigation mesh, where it met the edge
+		glm::vec3 Normal = glm::vec3(0.0f);   // Horizontal normal of the edge it met (zero when the start is off the mesh)
+		float Fraction = 0.0f;                // How far along from the start toward the end (0-1)
+	};
+
+	// Queries on the scene's navigation mesh (the NavMeshSurface's baked NavMesh asset), as running scenes see it. Points
+	// snap to the mesh within a search box of 2 m across and 4 m up and down. Bit i of `areaMask` accepts area i (every
+	// surface of a bake is area 0). Main thread only, like the scene.
+	class INavigationQueries
+	{
+	public:
+		virtual ~INavigationQueries() = default;
+
+		// The corners of the shortest path along the navigation mesh (the funnel's straight path, both ends included), at most
+		// c_MaxPathPoints (a longer path is cut there and is Partial). The search visits at most 2,048 polygons.
+		virtual NavPathStatus FindPath(const glm::vec3& from, const glm::vec3& to, std::vector<glm::vec3>& outPoints, uint32_t areaMask = ~0u) = 0;
+		// The point of the navigation mesh nearest to `position`, if one is within maxDistance of it (straight-line distance).
+		// Any distance is cheap: the search never reaches beyond the mesh's bounds.
+		virtual std::optional<glm::vec3> FindClosestPoint(const glm::vec3& position, float maxDistance) = 0;
+		// Walks the navigation mesh in a straight line from `from` (snapped to it) toward `to`: where it met the mesh's edge,
+		// or nothing when it got there. A start off the mesh is a hit at the start.
+		virtual std::optional<NavRaycastHit> Raycast(const glm::vec3& from, const glm::vec3& to) = 0;
+		// A random point of the navigation mesh reachable from `center` and within `radius` of it horizontally (the center
+		// itself when the mesh around it is too small to draw one); the same seed gives the same point.
+		virtual std::optional<glm::vec3> GetRandomPoint(const glm::vec3& center, float radius, uint32_t seed) = 0;
+		// Whether the navigation mesh around the point is there to be queried: loaded, with a tile overlapping the circle.
+		virtual bool IsReadyAround(const glm::vec3& position, float radius) = 0;
+
+		static constexpr uint32_t c_MaxPathPoints = 256;
+	};
+
+	// Where a NavAgent is on its way.
+	enum class NavAgentStatus : uint8_t
+	{
+		Idle = 0, // No destination
+		Pending,  // Planning, or waiting for the navigation mesh (not loaded yet, or the agent is off it)
+		Moving,
+		Arrived,  // Within its StoppingDistance of the destination; it holds there
+		NoPath,   // The destination cannot be reached (it walked as near as it could), or it got stuck
+		Stopped   // Stop: it brakes and holds, keeping the destination until Resume
+	};
+
+	struct NavAgentState
+	{
+		NavAgentStatus Status = NavAgentStatus::Idle;
+		// m/s: the velocity the crowd steers it with (for Character Controller agents, what the controller is asked to walk; a
+		// wall can hold the body back from it).
+		glm::vec3 Velocity = glm::vec3(0.0f);
+		glm::vec3 DesiredVelocity = glm::vec3(0.0f); // m/s: where its path leads at its speed, before avoidance and acceleration
+		float RemainingDistance = 0.0f;              // m along the path to the destination (0 without one)
+		glm::vec3 Destination = glm::vec3(0.0f);     // The destination on the mesh (the given one until it is planned)
+		bool HasDestination = false;
+		bool OffMesh = false;                        // It stands too far from the mesh to be placed on it: it waits (Pending) until it is near
+	};
+
+	// The scene's navigation agents (entities with an active, enabled NavAgentComponent) while it plays: the "Navigation"
+	// system steers them in its fixed steps. Main thread only; false for an entity that is no agent.
+	class INavAgentControl
+	{
+	public:
+		virtual ~INavAgentControl() = default;
+
+		virtual bool HasAgent(Entity entity) = 0;
+		// Walks to a world position (snapped to the mesh), planned within the next fixed step. A Target the agent follows
+		// takes over again when it moves.
+		virtual bool SetDestination(Entity entity, const glm::vec3& destination) = 0;
+		// Brakes and holds, keeping the destination; Resume walks on.
+		virtual bool Stop(Entity entity) = 0;
+		virtual bool Resume(Entity entity) = 0;
+		// Moves the agent and its entity to the point of the mesh nearest a world position at once (a teleport), planning anew
+		// from there. False when no mesh is near the position.
+		virtual bool Warp(Entity entity, const glm::vec3& position) = 0;
+		virtual std::optional<NavAgentState> GetState(Entity entity) = 0;
+		// The corners of the path ahead, from the agent's position to the destination or as far as it is planned.
+		virtual bool GetPath(Entity entity, std::vector<glm::vec3>& outCorners) = 0;
 	};
 
 }

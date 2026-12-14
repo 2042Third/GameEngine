@@ -199,9 +199,10 @@ TEST_SUITE("Engine.Modules")
 		INFO("Output: ", result.Output);
 		REQUIRE(result.Started);
 		CHECK_FALSE(result.TimedOut);
-		// The loaders and systems of the modules the build has: 15 and seven in a full build.
-		const int loaders = 9 + (ST_WITH_AUDIO ? 1 : 0) + (ST_WITH_ANIMATION ? 4 : 0) + (ST_WITH_VFX ? 1 : 0);
+		// The loaders and systems of the modules the build has: 16 and eight in a full build.
+		const int loaders = 9 + (ST_WITH_AUDIO ? 1 : 0) + (ST_WITH_ANIMATION ? 4 : 0) + (ST_WITH_VFX ? 1 : 0) + (ST_WITH_NAVIGATION ? 1 : 0);
 		std::string systems = " UI Scripting";
+		systems += ST_WITH_NAVIGATION ? " Navigation" : "";
 		systems += ST_WITH_ANIMATION ? " Animation" : "";
 		systems += " World";
 		systems += ST_WITH_PHYSICS ? " Physics" : "";
@@ -217,6 +218,9 @@ TEST_SUITE("Engine.Modules")
 		std::vector<std::string> expected = { "Input", "Scene", "Renderer" };
 #if ST_WITH_PHYSICS
 		expected.push_back("Physics");
+#endif
+#if ST_WITH_NAVIGATION
+		expected.push_back("Navigation");
 #endif
 #if ST_WITH_AUDIO
 		expected.push_back("Audio");
@@ -244,9 +248,9 @@ TEST_SUITE("Engine.Modules")
 		REQUIRE(result.Started);
 		CHECK_FALSE(result.TimedOut);
 		CHECK(result.ExitCode == 0);
-		CHECK(result.Output.find("modules: Input Scene Renderer Audio Animation Scripting World GameUI VFX\n") != std::string::npos);
+		CHECK(result.Output.find("modules: Input Scene Renderer Navigation Audio Animation Scripting World GameUI VFX\n") != std::string::npos);
 		// The others' soft constraints order them as in a full engine.
-		CHECK(result.Output.find("systems: UI Scripting Animation World Audio Effects\n") != std::string::npos);
+		CHECK(result.Output.find("systems: UI Scripting Navigation Animation World Audio Effects\n") != std::string::npos);
 		// The feature scene's physics components stay unknown components and save back unchanged.
 		const size_t unknown = result.Output.find("unknown components: ");
 		REQUIRE(unknown != std::string::npos);
@@ -285,8 +289,8 @@ TEST_SUITE("Engine.Modules")
 		CHECK(result.Output.find("the Scene module cannot be excluded (every engine has it); it is registered") != std::string::npos);
 		CHECK(result.Output.find("the Renderer module cannot be excluded (every engine has it); it is registered") != std::string::npos);
 		CHECK(result.Output.find("'Teleportation' is no engine module of this build and cannot be excluded") != std::string::npos);
-		CHECK(result.Output.find("modules: Input Scene Renderer Physics Animation Scripting World GameUI VFX\n") != std::string::npos);
-		CHECK(result.Output.find("systems: UI Scripting Animation World Physics Effects\n") != std::string::npos);
+		CHECK(result.Output.find("modules: Input Scene Renderer Physics Navigation Animation Scripting World GameUI VFX\n") != std::string::npos);
+		CHECK(result.Output.find("systems: UI Scripting Navigation Animation World Physics Effects\n") != std::string::npos);
 	}
 #endif
 
@@ -300,8 +304,8 @@ TEST_SUITE("Engine.Modules")
 		REQUIRE(result.Started);
 		CHECK_FALSE(result.TimedOut);
 		CHECK(result.ExitCode == 0);
-		CHECK(result.Output.find("modules: Input Scene Renderer Physics Audio Animation World GameUI VFX\n") != std::string::npos);
-		CHECK(result.Output.find("systems: Animation World Physics Audio UI Effects\n") != std::string::npos);
+		CHECK(result.Output.find("modules: Input Scene Renderer Physics Navigation Audio Animation World GameUI VFX\n") != std::string::npos);
+		CHECK(result.Output.find("systems: Navigation Animation World Physics Audio UI Effects\n") != std::string::npos);
 	}
 #endif
 
@@ -315,8 +319,8 @@ TEST_SUITE("Engine.Modules")
 		REQUIRE(result.Started);
 		CHECK_FALSE(result.TimedOut);
 		CHECK(result.ExitCode == 0);
-		CHECK(result.Output.find("modules: Input Scene Renderer Physics Audio Animation Scripting World VFX\n") != std::string::npos);
-		CHECK(result.Output.find("systems: Scripting Animation World Physics Audio Effects\n") != std::string::npos);
+		CHECK(result.Output.find("modules: Input Scene Renderer Physics Navigation Audio Animation Scripting World VFX\n") != std::string::npos);
+		CHECK(result.Output.find("systems: Scripting Navigation Animation World Physics Audio Effects\n") != std::string::npos);
 		const size_t unknown = result.Output.find("unknown components: ");
 		REQUIRE(unknown != std::string::npos);
 		const std::string names = result.Output.substr(unknown, result.Output.find('\n', unknown) - unknown);

@@ -265,6 +265,8 @@ namespace Strata
 			return "Clip";
 		if (type == AssetType::ParticleSystem)
 			return "Effect";
+		if (type == AssetType::NavMesh)
+			return "Navigation";
 		return AssetTypeToString(type);
 	}
 

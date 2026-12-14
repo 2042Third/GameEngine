@@ -104,7 +104,7 @@ TEST_SUITE("Editor.AssetOperations")
 			types[type["type"].get<std::string>()] = type;
 		// Every named type once, and nothing else.
 		CHECK(types.size() == listing["types"].size());
-		CHECK(types.size() == static_cast<size_t>(AssetType::ParticleSystem));
+		CHECK(types.size() == static_cast<size_t>(AssetType::NavMesh));
 		for (const auto& [name, type] : types)
 		{
 			CAPTURE(name);

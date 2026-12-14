@@ -108,7 +108,8 @@ TEST_SUITE("Scripting.Module")
 			"SaveRoundTrip", "SaveLoader", "PhysicsLayersAPI", "KeyboardWalker", "MotionChecks", "UIControlAPI", "UIMisuse", "UIUnavailable", "UIEventRecorder",
 			"UIFrameProbe", "WorldAPI", "WorldWithoutWorld", "ActionReader", "ActionAPIChecks", "BindingCapturer", "GraphicsProbe",
 			"InterpolationProbe", "AnimatorGraphAPI", "SaveDataChecks", "SaveAcrossRuns", "JointDriver", "JointBreakRecorder", "GrabDriver", "GrabLimits", "JointMisuse",
-			"EffectDriver", "EffectMisuse", "EffectUnavailable", "EffectValues", "EffectTeardown", "EffectShow", "EffectAdder"
+			"EffectDriver", "EffectMisuse", "EffectUnavailable", "EffectValues", "EffectTeardown", "EffectShow", "EffectAdder",
+			"NavigationQueries", "NavigationNotReady", "NavigationAgentDriver", "NavigationAgentMisuse"
 		};
 		std::set<std::string> classes;
 		for (const ScriptClassInfo& info : engine.GetClasses())
