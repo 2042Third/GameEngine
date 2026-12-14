@@ -522,10 +522,10 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		view.Tap(ImGuiKey_R);
 		CHECK(blender.GetHeader().starts_with("Rotate"));
 		view.Tap(ImGuiKey_R);
-		CHECK(blender.GetHeader().starts_with("Trackball: 0"));
+		CHECK(blender.GetHeader().starts_with("Trackball (the mouse turns it): 0"));
 		// Across and down: turns about the view's vertical and its horizontal, both.
 		blender.MoveBy(glm::vec2(40.0f, 30.0f));
-		CHECK(blender.GetHeader() == "Trackball: 20\xc2\xb0, 15\xc2\xb0");
+		CHECK(blender.GetHeader() == "Trackball (the mouse turns it): 20\xc2\xb0, 15\xc2\xb0");
 		const glm::quat turned = blender.GetTransform().Rotation * glm::inverse(start);
 		const glm::quat expected = glm::angleAxis(glm::radians(15.0f), right) * glm::angleAxis(glm::radians(20.0f), up);
 		CHECK(Math::IsNearlyEqual(turned, expected, 1e-3f));

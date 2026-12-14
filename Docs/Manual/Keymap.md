@@ -54,8 +54,9 @@ selection follows the pointer from where it is, and a strip at the top of the vi
   turns a quarter about the vertical; S 0.5 Enter halves the size, S X -1 mirrors it along X. A typed scale never
   reaches 0 (0 scales to a ten-thousandth).
 - **R** again during a rotation turns it into the **trackball**: moving the pointer across turns the selection about the
-  view's vertical, up and down about its horizontal, both at once ("Trackball: 20°, 15°"); **R** once more goes back to a
-  turn about one axis, and an axis key constrains it again. Snapping rounds each turn to the rotation step.
+  view's vertical, up and down about its horizontal, both at once ("Trackball (the mouse turns it): 20°, 15°"; typed
+  numbers do not apply to it). **R** once more goes back to a turn about one axis from where the pointer is, and an axis
+  key constrains it again the same way. Snapping rounds each turn to the rotation step.
 - **Ctrl** inverts snapping while held; **Shift** makes the pointer ten times slower from where it is.
 - **Enter** or a left click keeps the change (one undo step); **Esc** or a right click puts everything back.
 - While moving, the pointer wraps around the view's edges, so a long move never runs out of screen (where the system
@@ -169,7 +170,7 @@ purpose: its other keys do that work.
 | Constrain to the XY Plane | Scene view, while transforming | Shift+Z |
 | Erase a Typed Character | Scene view, while transforming | Backspace |
 | Precise Movement (Hold) | Scene view, while transforming | Shift |
-| Trackball (R During a Rotation) | Scene view, while transforming | unbound |
+| Trackball (During a Rotation) | Scene view, while transforming | unbound |
 | Front View | Scene view | Numpad 1 |
 | Back View | Scene view | Ctrl+Numpad 1 |
 | Right View | Scene view | Numpad 3 |
@@ -295,7 +296,7 @@ purpose: its other keys do that work.
 | Constrain to the XY Plane | Scene view, while transforming | Shift+Z |
 | Erase a Typed Character | Scene view, while transforming | Backspace |
 | Precise Movement (Hold) | Scene view, while transforming | Shift |
-| Trackball (R During a Rotation) | Scene view, while transforming | R |
+| Trackball (During a Rotation) | Scene view, while transforming | R |
 | Front View | Scene view | Numpad 1 |
 | Back View | Scene view | Ctrl+Numpad 1 |
 | Right View | Scene view | Numpad 3 |

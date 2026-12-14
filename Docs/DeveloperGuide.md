@@ -4814,8 +4814,9 @@ the simulation, the renderer, the editor and scripts build on.
   a constraint axis that points away from the camera, in the direction the screen shows), or, after R again during it
   (`transform.trackball`, R in the Blender preset, unbound in Strata's), Blender's trackball: `ToggleTrackball` turns it
   on and off from where the mouse is, the mouse's movement since then turns about the view's vertical (across) and
-  horizontal (up and down) axes, `c_TrackballDegreesPerPixel` each, snapped per turn; axis keys leave it and typing is
-  refused there ("Trackball: 20°, 15°"); scaling, the ratio of the
+  horizontal (up and down) axes, `c_TrackballDegreesPerPixel` each, snapped per turn; axis keys leave it as R does
+  (the angle swept meanwhile is dropped) and typing is refused there ("Trackball (the mouse turns it): 20°, 15°");
+  scaling, the ratio of the
   mouse's distances from the pivot (negative past it), along the constraint's axes: a world axis scales along the world
   (`TransformDelta::ScaleAlongFrame`: each own axis by how much it lies along the scaled one, so S X on a wall turned a
   quarter stretches it along world X), a local one or none along each entity's own axes. An update whose change is the one

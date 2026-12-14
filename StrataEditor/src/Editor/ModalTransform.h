@@ -86,7 +86,8 @@ namespace Strata
 		void ConstrainPlane(uint32_t key);
 		// R pressed again during a rotation (Blender's R R): the trackball, which turns about the view's horizontal and vertical
 		// axes as the mouse moves across and up and down (c_TrackballDegreesPerPixel each), from where the rotation is, or the
-		// rotation about one axis again. A constraint key leaves the trackball for that axis. Nothing for a move or a scale.
+		// rotation about one axis again. A constraint key leaves the trackball for that axis, from the mouse where it is (the
+		// turn the mouse made meanwhile is dropped either way). Nothing for a move or a scale.
 		void ToggleTrackball();
 		bool IsTrackball() const { return m_Trackball; }
 		// A typed character: a digit or a decimal point adds to the amount, a minus negates it. False for other characters (and

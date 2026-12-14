@@ -138,7 +138,14 @@ namespace Strata
 		if (key > 2)
 			return;
 		m_Version++;
-		m_Trackball = false;
+		if (m_Trackball)
+		{
+			// Out of the trackball as R leaves it: the turn about the axis starts from the mouse where it is, not from the angle
+			// the mouse swept around the pivot meanwhile.
+			m_Trackball = false;
+			m_ScreenAngle = 0.0f;
+			m_AngleMouse = m_Mouse;
+		}
 		if (m_Constraint == constraint && m_Key == key)
 		{
 			// World, then the entity's own axes, then free again.
@@ -602,7 +609,7 @@ namespace Strata
 		}
 
 		if (m_Trackball)
-			return fmt::format("Trackball: {}{}, {}{}", FormatAmount(m_TrackballAngles.x), unit, FormatAmount(m_TrackballAngles.y), unit);
+			return fmt::format("Trackball (the mouse turns it): {}{}, {}{}", FormatAmount(m_TrackballAngles.x), unit, FormatAmount(m_TrackballAngles.y), unit);
 		std::string value;
 		if (IsTyping())
 			value = (m_Negative ? "-" : "") + (m_Typed.empty() ? std::string(m_Operation == GizmoOperation::Scale ? "1" : "0") : m_Typed);
