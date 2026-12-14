@@ -81,6 +81,7 @@ stays under 40,000 characters (the test `Docs.AgentGuide` fails beyond). How the
   - [Changes go through commands](#changes-go-through-commands)
   - [Asset files are never lost](#asset-files-are-never-lost)
   - [Prefab instances](#prefab-instances)
+  - [Prefab edit mode](#prefab-edit-mode)
   - [Command conventions](#command-conventions)
   - [No silent data loss](#no-silent-data-loss)
   - [Autosave and recovery](#autosave-and-recovery)
@@ -4123,6 +4124,27 @@ the simulation, the renderer, the editor and scripts build on.
   `DragPrefabInstanceRoot5kMedian`, `Drag100PrefabInstancesMedian`). An edit of an instance's root alone that names no
   entity (moving a placed model) does not even walk the instance for its prefab ids. A property the prefab's document does not store
   (one added to its component since) counts as overridden only when the instance's value is not the type's default.
+
+### Prefab edit mode
+
+- **A prefab is edited alone in the edited scene's place, and the scene is parked, never copied or reloaded**
+  (`EditorContext::BeginEditPrefab`/`EndEditPrefab`, `Editor/PrefabEditMode.cpp`; commands `prefab.edit` and
+  `prefab.endEdit`, Edit kind like `scene.open`, so replays repeat them). Parking moves the scene object, its undo
+  history (`UndoStack::TakeHistory`/`RestoreHistory`: a new generation, observers hear nothing), its recovery journal
+  (`SceneRecovery::ParkScene`/`ResumeScene`), its world (`EditorWorld` stops observing the stack), animation preview,
+  cameras, cursor, selection and inspected asset into `EditorContext::ParkedScene`; Back puts them back as they were. Code
+  that keeps state per edited scene parks it there too.
+- The prefab loads like a scene (`EditorSceneLoadStatus::Prefab`; read on an I/O job with `SceneDocumentReader` into a
+  `SceneBuilder`, which keeps the entity IDs its instances name, then prepared over frames): the edited scene is read-only
+  meanwhile and `scene.loadStatus` reports it. `scene.save` writes the prefab (`SceneDocumentKind::Prefab`, without
+  `PrefabInstanceComponent`) through the `DocumentSaver`; `OnSceneSaved` runs only for scenes.
+- Back runs `PrefabSync::OnSceneOpened` on the parked scene: its instances catch up, overrides kept, as one undo step on
+  top of its history. Unsaved prefab changes block Back unless saved or forced (forced: recovery data, which reopens the
+  mode; `EditorContext::BeginRecovery` routes prefab entries to it).
+- Anything that replaces the edited scene (`ResetScene`, `ReleaseProject`) first restores the parked scene, so its own
+  unsaved changes are guarded: `EditorContext::HasUnsavedChanges` counts both, `CheckUnsavedChanges` names both, and the
+  UI's `RequestDiscardChanges` leaves the mode first (asking about the prefab), then asks about the scene
+  (`EditorShell::EditPrefab`/`LeavePrefabEdit`). Play, Save As and the prefab inside itself are refused while editing.
 
 ### Command conventions
 

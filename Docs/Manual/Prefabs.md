@@ -69,6 +69,26 @@ changes).
 Editing the `.stprefab` file another way (another editor, a version control update) reaches the instances the same way:
 the editor notices the file changed.
 
+## Edit a prefab alone
+
+**Edit** in the Inspector's prefab bar, **Edit Prefab** in the Asset tab, the Hierarchy's context menu or the Content
+Browser's, or a double click on a prefab's tile opens the prefab alone: its entities are the scene shown (a prefab
+without a light of its own is lit by the preview sun and sky), and the scene you were editing waits behind it as you
+left it, with its unsaved changes, its selection, its views and its undo history. With the Blender keymap, Tab over the
+Scene view does the same for the selection's prefab, and Tab again goes back.
+
+The Hierarchy shows where you are as a breadcrumb: **Main › Lamp**, with **Save** and **Back**. Everything you do edits
+the prefab, with an undo history of its own; Save (or Ctrl+S) writes the prefab file. **Back** (or the scene's name in the
+breadcrumb) returns to the scene: when the prefab has unsaved changes you are asked first (Save, Don't Save or Cancel).
+Back in the scene, its instances take what changed, except what each overrides, as one undo step on top of the scene's
+history (undo takes it back).
+
+While a prefab is edited, Play and Save Scene As are off (go back to play), and the prefab cannot hold an instance of
+itself. Opening another scene, a new scene or another project first brings the scene back, then asks about its changes;
+changes discarded on the way (Don't Save, or an agent's `force`) are kept as recovery data like a scene's, and recovering
+a prefab's opens it alone again. Imported models cannot be edited alone: their content is their file's (change it and
+reimport, or make a prefab of an instance).
+
 ## Revert and unpack
 
 **Revert All** gives the instance its prefab's values again: entities keep their IDs, entities the prefab lacks go and
@@ -79,7 +99,8 @@ menu) ends the link: the entities stay, as ordinary entities.
 
 The same through commands: `prefab.create`, `prefab.instantiate` (also many at once: `{prefab, instances: [...]}`),
 `prefab.status` (the overrides, whether the instance is modified or outdated), `prefab.apply` and `prefab.revert` (the
-whole instance, or one override with `component` and `property`) and `prefab.unpack`. `scene.raycast` says what a ray
+whole instance, or one override with `component` and `property`) and `prefab.unpack`; `prefab.edit` and `prefab.endEdit`
+edit a prefab alone (`editor.status` reports the mode as `prefabEdit`). `scene.raycast` says what a ray
 or a pixel of the Scene view hits, and `asset.place` places a prefab, model or mesh where a ray, a pixel or a point lands,
 as a drop does (both in the MCP `scene` toolset). The
 [editor automation skill](../../.claude/skills/strata-editor-automation/SKILL.md) has the details.
