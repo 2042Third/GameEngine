@@ -225,6 +225,7 @@
 	"Perf.VFX.Instances4k.Moving": { "Unit": "ms", "Provisional": true, "Target": 1.0 },
 	"Perf.VFX.Instances4k.World": { "Unit": "ms", "Provisional": true, "Target": 0.3 },
 	"Perf.VFX.Colliders": { "Unit": "ms", "Provisional": true, "Target": 0.35 },
+	"PerfGPU.VFX.Sparks100k": { "Unit": "ms", "Provisional": true, "Target": 0.5 },
 	"PerfGPU.VFX.Sparks100k.Simulation": { "Unit": "ms", "Provisional": true, "Target": 0.25 },
 	"PerfGPU.VFX.Sparks100k.SimulationFull": { "Unit": "ms", "Provisional": true, "Target": 0.19 },
 	"PerfGPU.VFX.Instances4k.Simulation": { "Unit": "ms", "Provisional": true, "Target": 0.95 },

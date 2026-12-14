@@ -1,5 +1,6 @@
-// The particle renderer's costs (PerfGPU.VFX, Release and Dist, with a GPU): lit smoke filling a 3840x2160 view, the
-// overdraw case, and the CPU side of a view over 4,096 idle effects. The fixture simulation fills the pool
+// The particle renderer's costs (PerfGPU.VFX, Release and Dist, with a GPU): 100,000 sparks simulated, sorted, lit and drawn
+// at 1920x1080 (the whole pipeline), lit smoke filling a 3840x2160 view, the overdraw case, and the CPU side of a view over
+// 4,096 idle effects. Smoke4K and the view's culling use the fixture simulation, which fills the pool
 // (VFX/ParticleRenderFixtures.h): GPU.EffectsSimulate holds its uploads of the scene's tables (about 100 KiB a frame here,
 // where the GPU simulation stands in a game), GPU.Effects the compaction, sort and lighting, GPU.EffectsDraw the draw. Smoke4K
 // is the three, as it was measured before the simulation had a stage of its own.
@@ -14,11 +15,17 @@
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/RendererQuality.h"
 #include "Strata/Renderer/SceneEffect.h"
+#include "Strata/Scene/Components.h"
+#include "Strata/Scene/Entity.h"
+#include "Strata/Scene/Scene.h"
+#include "Strata/VFX/EffectsSystem.h"
+#include "Strata/VFX/VFXComponents.h"
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
 #include <random>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -34,6 +41,27 @@ namespace
 	constexpr int c_MeasuredFrames = 60;
 	// Puffs of a quarter of the view's height: about 3.5% of the image each, so about 20 layers over every pixel.
 	constexpr uint32_t c_Puffs = 640;
+
+	constexpr uint32_t c_SparkEffects = 4;
+	constexpr uint32_t c_SparksPerEffect = 25'600; // 100k sparks in all, each living a second at 25,600 a second
+
+	// Sparks as the preset throws them (PerfGPU.VFX.Sparks100k.Simulation's), drawn: stretched along their motion, additive,
+	// cooling along a blackbody curve and shrinking over their life (the modules over life the draw reads per vertex).
+	nlohmann::json MakeDrawnSparksContent()
+	{
+		const nlohmann::json modules = nlohmann::json::array({ { { "Type", "Spawn" }, { "Rate", c_SparksPerEffect } },
+			{ { "Type", "Shape" }, { "Shape", "Cone" }, { "Radius", 0.1 }, { "Angle", 35 } },
+			{ { "Type", "Initial" }, { "Lifetime", { { "Range", { 0.98, 1.0 } } } }, { "Speed", { { "Range", { 3, 7 } } } }, { "Size", 0.02 } },
+			{ { "Type", "Forces" }, { "Gravity", 1 }, { "Drag", 0.3 } },
+			{ { "Type", "Collision" }, { "Planes", { { { "Normal", { 0, 1, 0 } }, { "Height", 0 }, { "Space", "World" } } } }, { "Bounce", 0.4 },
+				{ "Friction", 0.2 } },
+			{ { "Type", "ColorOverLife" }, { "Color", { { "Temperature", { { "Curve", { { 0, 2400 }, { 1, 1100 } } } } } } } },
+			{ { "Type", "SizeOverLife" }, { "Size", { { "Curve", { { 0, 1 }, { 1, 0.2 } } } } } } });
+		const nlohmann::json renderer = { { "Mode", "Stretched" }, { "StretchSeconds", 0.02 }, { "Blend", 1.0 }, { "Emission", 4000.0 } };
+		return { { "Bounds", { { "Center", { 0, 1, 0 } }, { "Extents", { 4, 2, 4 } } } },
+			{ "Emitters", nlohmann::json::array({ { { "Name", "Sparks" }, { "Capacity", c_SparksPerEffect },
+				{ "Simulation", { { "Duration", 1 }, { "Looping", true } } }, { "Modules", modules }, { "Renderer", renderer } } }) } };
+	}
 
 	// The median over the measured frames of a GPU stage's time, in milliseconds (0 when it ran in none).
 	double MedianGPUStageMs(const char* name)
@@ -57,6 +85,77 @@ namespace
 
 TEST_SUITE("PerfGPU.VFX")
 {
+	TEST_CASE("100,000 sparks simulated, sorted, lit and drawn at 1920x1080")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!Perf::MeasuresGPU())
+		{
+			MESSAGE("PerfGPU.VFX.Sparks100k: not measured, the device writes no timestamps");
+			return;
+		}
+		Perf::ScopedApplicationJobSystem jobs;
+		SceneTestAssets assets;
+		const AssetHandle sparks = assets.Add(CreateEffect(MakeDrawnSparksContent()), "Sparks");
+		// Four fountains of sparks in a running scene: its Effects system steps them and the renderer's pass simulates them on
+		// the GPU, as in a game.
+		Scene scene;
+		scene.GetSettings().FixedTimestep = 1.0f / 60.0f;
+		for (uint32_t index = 0; index < c_SparkEffects; index++)
+		{
+			Entity effect = scene.CreateEntity("Sparks");
+			effect.GetComponent<TransformComponent>().Translation = glm::vec3(-6.0f + 4.0f * static_cast<float>(index), 0.0f, 0.0f);
+			effect.MarkModified<TransformComponent>();
+			ParticleSystemComponent& component = effect.AddComponent<ParticleSystemComponent>();
+			component.Effect = sparks;
+			component.Seed = 100 + index;
+		}
+		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().AmbientColor = glm::vec3(0.4f, 0.45f, 0.5f);
+		scene.CreateEntity("Post Process").AddComponent<PostProcessComponent>();
+		scene.OnRuntimeStart(SceneRuntimeMode::Simulate);
+		REQUIRE(scene.GetSystem<EffectsSystem>());
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 3.0f, 14.0f), glm::vec3(0.0f, 1.2f, 0.0f), 16.0f / 9.0f);
+
+		// A frame: the scene's step, then the view. The first second fills every pool.
+		const auto measure = [&](RendererQualityPreset preset, const char* name)
+		{
+			SceneRendererSpecification specification = Perf::MeasuredRendererSpecification();
+			specification.Quality = RendererQuality::GetPreset(preset);
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(1920, 1080);
+			const auto frame = [&]
+			{
+				scene.OnUpdateRuntime(1.0f / 60.0f);
+				REQUIRE(renderer.Render(scene, camera));
+			};
+			for (int warmup = 0; warmup < 70; warmup++)
+				frame();
+			const Perf::FrameMeasurement measurement = Perf::MeasureFrames(gpu, c_WarmupFrames, c_MeasuredFrames, frame);
+			const SceneEffectStats& effects = renderer.GetStats().Effects;
+			CHECK(effects.DrawnInstances == c_SparkEffects);
+			const double simulate = MedianGPUStageMs("GPU.EffectsSimulate");
+			const double prepare = MedianGPUStageMs("GPU.Effects");
+			const double draw = MedianGPUStageMs("GPU.EffectsDraw");
+			MESSAGE("PerfGPU.VFX.Sparks100k (", name, "): ", effects.AliveParticles, " alive, ", effects.DrawnParticles,
+				" drawn; GPU.EffectsSimulate ", simulate, " ms, GPU.Effects ", prepare, " ms, GPU.EffectsDraw ", draw, " ms median, GPU ",
+				measurement.GPU ? measurement.GPU->MedianMs : 0.0, " ms busy");
+			return std::pair<uint32_t, double>(effects.AliveParticles, simulate + prepare + draw);
+		};
+		Perf::CheckBudgetsConfirmed({ "PerfGPU.VFX.Sparks100k" }, [&]
+		{
+			const auto [alive, milliseconds] = measure(RendererQualityPreset::Medium, "Medium");
+			// The counts come back frames late; the pools are full (a few sparks die short of their second).
+			CHECK(alive >= c_SparkEffects * c_SparksPerEffect * 9 / 10);
+			return Perf::MetricValues { { "PerfGPU.VFX.Sparks100k", milliseconds } };
+		});
+		// Low spawns half (its effects density): reported beside Medium, not budgeted.
+		const auto [lowAlive, lowMilliseconds] = measure(RendererQualityPreset::Low, "Low");
+		CHECK(lowAlive < c_SparkEffects * c_SparksPerEffect * 6 / 10);
+		CHECK(lowMilliseconds > 0.0);
+		scene.OnRuntimeStop();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Lit smoke filling a 4K view: twenty layers of soft puffs under the sun and the sky")
 	{
 		GPUContext gpu;

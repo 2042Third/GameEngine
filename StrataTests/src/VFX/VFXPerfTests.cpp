@@ -341,6 +341,9 @@ namespace
 
 	// Steps 4 spark effects `stepsPerFrame` steps a frame and measures the kernels' GPU time per frame under `key`, once a
 	// second filled every pool (checked by reading the particles back).
+	// The kernels are timed through a stage of the test's own: the engine's GPU.EffectsSimulate belongs to a renderer's frame
+	// (ParticleRenderer's frame timer), and this case measures the simulation alone, without one. The whole pipeline through
+	// the engine's stages is PerfGPU.VFX.Sparks100k (VFXRenderPerfTests.cpp).
 	void MeasureSparks(const nlohmann::json& content, uint32_t stepsPerFrame, const char* key)
 	{
 		GPUContext gpu;
