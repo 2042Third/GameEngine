@@ -1,18 +1,22 @@
 #include <doctest/doctest.h>
 
 #include "Animation/SkinnedGltf.h"
+#include "Editor/CommandJournal.h"
 #include "Editor/CommandTestUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymap.h"
 #include "Editor/EditorKeymapSettings.h"
+#include "Editor/EditorNotifications.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
+#include "Editor/PrefabSync.h"
 #include "Editor/SaveTestUtils.h"
 #include "Editor/SceneRecovery.h"
 #include "Editor/UndoStack.h"
 #include "EditorLayer.h"
 #include "Panels/ContentBrowserPanel.h"
+#include "Panels/SceneHierarchyPanel.h"
 #include "UI/EditorPanelRegistry.h"
 #include "TestHelpers.h"
 #include "UI/ItemProbe.h"
@@ -21,6 +25,7 @@
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Timestep.h>
+#include <Strata/Events/ApplicationEvent.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Scene/Components.h>
@@ -28,6 +33,7 @@
 #include <Strata/Scene/Scene.h>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <glm/glm.hpp>
 
@@ -908,6 +914,7 @@ TEST_SUITE("Editor.UI.Hierarchy.PrefabEdit")
 		// Again, with Save in the breadcrumb: the scene's instance takes the change once it is back.
 		editor.Run("selection.set", { { "entities", { UUIDToJson(editor.Lamp) } } });
 		editor.Frames(2);
+		const std::vector<std::string> before = editor.Run("edit.history")["history"].get<std::vector<std::string>>();
 		REQUIRE(editor.Click("Inspector.Prefab.Edit"));
 		REQUIRE(editor.WaitForMode(true));
 		const std::string again = editor.Context().GetEditScene()->FindEntityByName("Lamp").GetUUID().ToString();
@@ -920,11 +927,148 @@ TEST_SUITE("Editor.UI.Hierarchy.PrefabEdit")
 		REQUIRE(editor.Click("Hierarchy.Prefab.Scene"));
 		REQUIRE(editor.WaitForMode(false));
 		CHECK(editor.Context().GetEditScene()->GetEntityByUUID(editor.Lamp).GetComponent<PointLightComponent>().Intensity == 5.0f);
+		// The change reached the scene once: one step on top of its history, and nothing more once the sync has settled.
+		const uint64_t propagations = editor.Context().GetPrefabSync().GetPropagationCount();
+		editor.Frames(static_cast<int>(PrefabSync::c_SettleFrames) + 2);
+		CHECK(editor.Context().GetPrefabSync().GetPropagationCount() == propagations);
+		const std::vector<std::string> after = editor.Run("edit.history")["history"].get<std::vector<std::string>>();
+		REQUIRE(after.size() == before.size() + 1);
+		CHECK(after.back() == "Update Instances of Lamp");
 	}
 
-	TEST_CASE("Tab over the Scene view enters and leaves the selection's prefab in the Blender preset; Strata's leaves Tab alone")
+	TEST_CASE("The mode shows outside the Hierarchy: the Scene view's chip, the status bar, the title and the Inspector")
+	{
+		EditEditor editor("PrefabEditUIShows");
+		editor.Host->Window = true;
+		editor.Run("entity.create", { { "name", "Unsaved" } });
+		editor.Run("prefab.edit", { { "prefab", UUIDToJson(editor.Prefab) } });
+		editor.Frames(3);
+		const std::optional<UI::ItemProbe::Item> chip = UI::ItemProbe::Find("Viewport.PrefabEdit");
+		REQUIRE(chip);
+		CHECK(chip->Text == "Prefab: Lamp");
+		REQUIRE(UI::ItemProbe::Find("Status.PlayState"));
+		CHECK(UI::ItemProbe::Find("Status.PlayState")->Text.find("Editing prefab") != std::string::npos);
+		CHECK(editor.Host->WindowTitle.find("Main > Lamp (prefab) *") != std::string::npos);
+		// Nothing selected: the prefab is named a prefab, without scene settings.
+		REQUIRE(UI::ItemProbe::Find("Inspector.SceneSettings.Prefab"));
+		// The root: what of it reaches the instances.
+		editor.Run("selection.set", { { "entities", { editor.Context().GetEditScene()->FindEntityByName("Lamp").GetUUID().ToString() } } });
+		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("Inspector.PrefabRootNote"));
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.SceneSettings.Prefab"));
+
+		// The chip goes back; the prefab has no changes to ask about.
+		REQUIRE(editor.Click("Viewport.PrefabEdit"));
+		REQUIRE(editor.WaitForMode(false));
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.PrefabEdit"));
+		CHECK(editor.Host->WindowTitle.find("(prefab)") == std::string::npos);
+		CHECK(editor.Host->WindowTitle.find("Main *") != std::string::npos);
+	}
+
+	TEST_CASE("The breadcrumb's buttons never cover the names: they go under a name too long to leave room")
+	{
+		EditEditor editor("PrefabEditUICrumb");
+		const UUID entity = *UUIDFromJson(editor.Run("entity.create", { { "name", "A Lamp Post With A Name Much Too Long For The Panel" } })["id"]);
+		const AssetHandle prefab = *UUIDFromJson(editor.Run("prefab.create", { { "entities", { UUIDToJson(entity) } },
+			{ "path", "Prefabs/Long.stprefab" } })["asset"]);
+		for (const AssetHandle edited : { editor.Prefab, prefab })
+		{
+			editor.Run("prefab.edit", { { "prefab", UUIDToJson(edited) }, { "force", true } });
+			editor.Frames(3);
+			const std::optional<UI::ItemProbe::Item> name = UI::ItemProbe::Find("Hierarchy.Prefab.Name");
+			REQUIRE(name);
+			ImGuiWindow* window = editor.FindPanelWindow(EditorPanels::c_Hierarchy);
+			REQUIRE(window);
+			for (const char* button : { "Hierarchy.Prefab.Save", "Hierarchy.Prefab.Back" })
+			{
+				CAPTURE(button);
+				const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(button);
+				REQUIRE(item);
+				const bool apart = item->Min.x >= name->Max.x || item->Min.y >= name->Max.y;
+				CHECK(apart);
+				CHECK(item->Max.x <= window->Pos.x + window->Size.x);
+			}
+		}
+	}
+
+	TEST_CASE("Closing the window in prefab edit mode asks about the scene parked behind the prefab")
+	{
+		EditEditor editor("PrefabEditUIClose");
+		editor.Run("entity.create", { { "name", "Unsaved" } });
+		editor.Run("prefab.edit", { { "prefab", UUIDToJson(editor.Prefab) } });
+		editor.Frames(2);
+		REQUIRE_FALSE(editor.Context().IsSceneModified());
+		WindowCloseEvent close;
+		editor.Layer->OnEvent(close);
+		CHECK(close.Handled);
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UnsavedChanges.Cancel").has_value(); }));
+		CHECK(editor.Host->Running);
+		editor.Frames(2);
+		REQUIRE(editor.Click("UnsavedChanges.Cancel"));
+		editor.Frames(2);
+		CHECK(editor.Host->Running);
+		CHECK(editor.Context().GetEditScene()->FindEntityByName("Unsaved"));
+	}
+
+	TEST_CASE("Replacing the scene in prefab edit mode asks about the prefab, then about the scene; Save in the first goes on to the second")
+	{
+		for (const bool save : { true, false })
+		{
+			CAPTURE(save);
+			EditEditor editor(save ? "PrefabEditUIChainSave" : "PrefabEditUIChainDiscard");
+			editor.Run("entity.create", { { "name", "Unsaved" } });
+			editor.Run("prefab.edit", { { "prefab", UUIDToJson(editor.Prefab) } });
+			const std::string lamp = editor.Context().GetEditScene()->FindEntityByName("Lamp").GetUUID().ToString();
+			editor.Run("component.set", { { "entity", lamp }, { "component", "PointLight" }, { "values", { { "Intensity", 8.0 } } } });
+			editor.Frames(2);
+			bool replaced = false;
+			editor.Layer->RequestDiscardChanges([&replaced]() { replaced = true; });
+
+			// First the prefab.
+			REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UnsavedChanges.Save").has_value(); }));
+			editor.Frames(2);
+			CHECK(editor.Context().IsEditingPrefab());
+			REQUIRE(editor.Click(save ? "UnsavedChanges.Save" : "UnsavedChanges.DontSave"));
+			// Then the scene, back from the prefab.
+			REQUIRE(editor.FramesUntil([&editor]()
+			{
+				return !editor.Context().IsEditingPrefab() && UI::ItemProbe::Find("UnsavedChanges.Cancel").has_value();
+			}));
+			editor.Frames(2);
+			CHECK_FALSE(replaced);
+			CHECK(editor.Context().GetEditScene()->FindEntityByName("Unsaved"));
+			const float expected = save ? 8.0f : 2.0f;
+			CHECK(editor.Context().GetEditScene()->GetEntityByUUID(editor.Lamp).GetComponent<PointLightComponent>().Intensity == expected);
+			if (save)
+			{
+				REQUIRE(editor.Click("UnsavedChanges.Cancel"));
+				editor.Frames(2);
+				CHECK_FALSE(replaced);
+				CHECK(editor.Context().IsSceneModified());
+			}
+			else
+			{
+				const uint64_t version = editor.Context().GetUndoStack().GetVersion();
+				REQUIRE(editor.Click("UnsavedChanges.DontSave"));
+				editor.Frames(2);
+				CHECK(editor.Context().GetUndoStack().GetVersion() == version);
+				CHECK_FALSE(UI::ItemProbe::Find("UnsavedChanges.Changed"));
+				REQUIRE(editor.FramesUntil([&replaced]() { return replaced; }));
+				// The prefab's discarded changes are kept as recovery data.
+				bool offered = false;
+				const nlohmann::json status = editor.Run("scene.recoveryStatus");
+				for (const nlohmann::json& entry : status["entries"])
+					offered |= entry["scenePath"] == "Prefabs/Lamp.stprefab";
+				CHECK(offered);
+			}
+		}
+	}
+
+	TEST_CASE("Tab over the Scene view enters and leaves the selection's prefab in the Blender preset, and never moves the focus; Strata's leaves Tab alone")
 	{
 		EditEditor editor("PrefabEditUITab");
+		const UUID plain = *UUIDFromJson(editor.Run("entity.create", { { "name", "Bench" } })["id"]);
 		editor.Run("selection.set", { { "entities", { UUIDToJson(editor.Lamp) } } });
 		editor.Layer->GetPanels().Focus(EditorPanels::c_Viewport);
 		editor.Frames(2);
@@ -939,12 +1083,32 @@ TEST_SUITE("Editor.UI.Hierarchy.PrefabEdit")
 			editor.Harness.SetKey(ImGuiKey_Tab, false);
 			editor.Frames(2);
 		};
+		// Strata's keys: the press starts no prefab.edit (the command would be journaled at once).
+		auto editsStarted = [&editor]()
+		{
+			size_t count = 0;
+			for (const CommandJournalEntry& entry : editor.Context().GetJournal().GetEntries())
+				count += entry.Command == "prefab.edit" ? 1 : 0;
+			return count;
+		};
 		pressTab();
-		editor.Frames(10);
-		CHECK_FALSE(editor.Context().IsEditingPrefab());
+		CHECK(editsStarted() == 0);
+		CHECK_FALSE(editor.Context().IsSceneLoading());
 
 		editor.Run("preferences.set", { { "section", EditorKeymapSettings::c_SettingsSection },
 			{ "value", { { EditorKeymapSettings::c_PresetField, EditorKeymap::c_BlenderPreset } } } });
+		// A plain entity selected: nothing to edit, said so; the key moved no focus (no text field took it) and the next Tab works.
+		editor.Run("selection.set", { { "entities", { UUIDToJson(plain) } } });
+		editor.Frames(2);
+		pressTab();
+		CHECK(editsStarted() == 0);
+		CHECK(ImGui::GetActiveID() == 0);
+		CHECK_FALSE(ImGui::GetIO().WantTextInput);
+		bool told = false;
+		for (const EditorNotification& notification : editor.Context().GetNotifications().GetActive())
+			told |= notification.Title == "No prefab to edit";
+		CHECK(told);
+		editor.Run("selection.set", { { "entities", { UUIDToJson(editor.Lamp) } } });
 		editor.Frames(2);
 		pressTab();
 		REQUIRE(editor.WaitForMode(true));
@@ -955,7 +1119,7 @@ TEST_SUITE("Editor.UI.Hierarchy.PrefabEdit")
 		CHECK(editor.Context().GetSelection() == std::vector<UUID> { editor.Lamp });
 	}
 
-	TEST_CASE("A prefab's tile opens it in prefab edit mode on a double click, and its menu offers Edit Prefab")
+	TEST_CASE("A prefab's tile opens it in prefab edit mode on a double click")
 	{
 		EditEditor editor("PrefabEditUITile");
 		editor.Layer->GetPanels().Focus(EditorPanels::c_ContentBrowser);
@@ -974,6 +1138,80 @@ TEST_SUITE("Editor.UI.Hierarchy.PrefabEdit")
 			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
 			editor.Frames(1);
 		}
+		REQUIRE(editor.WaitForMode(true));
+		CHECK(editor.Context().GetEditedPrefab() == editor.Prefab);
+	}
+
+	TEST_CASE("The ways in: the tile's menu, the Asset tab and the Hierarchy's row menu; in the mode Add to Scene and Create Prefab are off")
+	{
+		EditEditor editor("PrefabEditUIWays");
+		ContentBrowserPanel* browser = editor.Layer->GetPanels().Get<ContentBrowserPanel>(EditorPanels::c_ContentBrowser);
+		REQUIRE(browser);
+		auto openTileMenu = [&editor, browser]()
+		{
+			editor.Layer->GetPanels().Focus(EditorPanels::c_ContentBrowser);
+			browser->SetCurrentDirectory("Prefabs");
+			editor.Frames(3);
+			const std::optional<ContentBrowserPanel::ItemRect> rect = browser->FindItemRect(editor.Prefab);
+			REQUIRE(rect.has_value());
+			editor.Harness.MoveMouse(ImVec2((rect->Min.x + rect->Max.x) * 0.5f, (rect->Min.y + rect->Max.y) * 0.5f));
+			editor.Frames(1);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+			editor.Frames(1);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+			editor.Frames(2);
+			REQUIRE(UI::ItemProbe::Find("ContentBrowser.Menu.EditPrefab"));
+		};
+
+		// The tile's menu.
+		openTileMenu();
+		CHECK(UI::ItemProbe::Find("ContentBrowser.Menu.AddToScene")->Enabled);
+		REQUIRE(editor.Click("ContentBrowser.Menu.EditPrefab"));
+		REQUIRE(editor.WaitForMode(true));
+		openTileMenu();
+		CHECK_FALSE(UI::ItemProbe::Find("ContentBrowser.Menu.EditPrefab")->Enabled);
+		CHECK_FALSE(UI::ItemProbe::Find("ContentBrowser.Menu.AddToScene")->Enabled);
+		ImGui::ClosePopupsExceptModals();
+		// The Hierarchy's Create Prefab: off, the entities would become an instance inside the prefab.
+		const UUID root = editor.Context().GetEditScene()->FindEntityByName("Lamp").GetUUID();
+		editor.Context().Select(root);
+		editor.Frames(3);
+		SceneHierarchyPanel* hierarchy = editor.Layer->GetPanels().Get<SceneHierarchyPanel>(EditorPanels::c_Hierarchy);
+		REQUIRE(hierarchy);
+		auto openRowMenu = [&editor, hierarchy](UUID id)
+		{
+			const std::optional<SceneHierarchyPanel::RowRect> row = hierarchy->FindRowRect(id);
+			REQUIRE(row.has_value());
+			editor.Harness.MoveMouse(ImVec2((row->Min.x + row->Max.x) * 0.5f, (row->Min.y + row->Max.y) * 0.5f));
+			editor.Frames(1);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+			editor.Frames(1);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+			editor.Frames(2);
+		};
+		openRowMenu(root);
+		REQUIRE(UI::ItemProbe::Find("Hierarchy.Prefab.Create"));
+		CHECK_FALSE(UI::ItemProbe::Find("Hierarchy.Prefab.Create")->Enabled);
+		ImGui::ClosePopupsExceptModals();
+		editor.Frames(1);
+
+		// The Asset tab: Edit Prefab is off for the prefab edited, and so is Add to Scene.
+		editor.Context().SetInspectedAsset(editor.Prefab);
+		editor.Frames(3);
+		REQUIRE(UI::ItemProbe::Find("AssetInspector.EditPrefab"));
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.EditPrefab")->Enabled);
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.AddToScene")->Enabled);
+		editor.Run("prefab.endEdit");
+		editor.Frames(3);
+		REQUIRE(editor.Click("AssetInspector.EditPrefab"));
+		REQUIRE(editor.WaitForMode(true));
+		editor.Run("prefab.endEdit");
+		editor.Frames(2);
+
+		// The Hierarchy's row menu on an instance.
+		openRowMenu(editor.Lamp);
+		REQUIRE(UI::ItemProbe::Find("Hierarchy.Prefab.Edit"));
+		REQUIRE(editor.Click("Hierarchy.Prefab.Edit"));
 		REQUIRE(editor.WaitForMode(true));
 		CHECK(editor.Context().GetEditedPrefab() == editor.Prefab);
 	}

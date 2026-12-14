@@ -550,7 +550,8 @@ namespace Strata
 		const char* backLabel = "Back";
 		const float buttonsWidth = UI::GetToolbarButtonWidth(Icons::Save, saveLabel) + UI::GetToolbarButtonWidth(Icons::ArrowLeft, backLabel)
 			+ style.ItemInnerSpacing.x;
-		const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+		const float left = ImGui::GetCursorPosX();
+		const float right = left + ImGui::GetContentRegionAvail().x;
 
 		ImGui::AlignTextToFramePadding();
 		ImGui::TextColored(colors.Info, "%s", Icons::Package);
@@ -572,7 +573,13 @@ namespace Strata
 				"changes they do not override (one undo step there).");
 		}
 
-		ImGui::SameLine(std::max(ImGui::GetCursorPosX(), right - buttonsWidth));
+		// Beside the names when they leave room, else on a row of their own under them (a narrow Hierarchy, long names, a large
+		// UI scale): never over the names.
+		const float namesEnd = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetScrollX();
+		if (namesEnd + style.ItemSpacing.x <= right - buttonsWidth)
+			ImGui::SameLine(right - buttonsWidth);
+		else
+			ImGui::SetCursorPosX(std::max(left, right - buttonsWidth));
 		UI::ButtonStyle save;
 		save.Enabled = modified;
 		save.Primary = modified;
@@ -1253,7 +1260,12 @@ namespace Strata
 		};
 		const bool playing = context.IsPlaying();
 		const EditorAssetManager* assets = context.GetAssetManager();
-		if (item("Create Prefab", "Create", assets && !playing))
+		// Prefab edit mode: the entities would become an instance inside the prefab edited, which cannot hold one yet.
+		const bool editingPrefab = context.IsEditingPrefab();
+		const bool created = item("Create Prefab", "Create", assets && !playing && !editingPrefab);
+		if (editingPrefab && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+			ImGui::SetTooltip("Prefabs do not nest yet: go back to the scene (Back) to make a prefab of entities there");
+		if (created)
 		{
 			// The selected entities (those below another selected one go with it), or the row's, as a prefab in Prefabs/ that
 			// they become an instance of; the window asks first when that drops another prefab's links.
@@ -1283,7 +1295,7 @@ namespace Strata
 		const nlohmann::json instance = { { "entity", UUIDToJson(rowId) } };
 		const bool isPrefab = AssetManager::GetAssetType(PrefabInstances::GetPrefab(root)) == AssetType::Prefab;
 		// Prefab edit mode: the prefab alone, this scene parked behind it (Back in the breadcrumb returns).
-		if (shell && item("Edit Prefab", "Edit", isPrefab && !playing))
+		if (shell && item("Edit Prefab", "Edit", isPrefab && !playing && !context.IsSceneLoading()))
 		{
 			const AssetHandle prefab = PrefabInstances::GetPrefab(root);
 			run([shell, prefab]() { shell->EditPrefab(prefab); });

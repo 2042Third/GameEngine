@@ -358,7 +358,8 @@ namespace Strata
 			return;
 		}
 		// A prefab opens alone in prefab edit mode (the edited scene waits behind it), as Unity's double click opens one.
-		if (item.Type == AssetType::Prefab && item.Kind == AssetBrowserItemKind::Asset && panelContext.Shell && !context.IsPlaying())
+		if (item.Type == AssetType::Prefab && item.Kind == AssetBrowserItemKind::Asset && panelContext.Shell && !context.IsPlaying()
+			&& context.GetEditedPrefab() != item.Handle)
 		{
 			panelContext.Shell->EditPrefab(item.Handle);
 			return;
@@ -1223,13 +1224,24 @@ namespace Strata
 		if (item.Type == AssetType::Scene && ImGui::MenuItem("Open"))
 			Open(panelContext, item);
 		// Resting on what lies under the view's pivot, like the Create menu's entities.
-		if (item.Type == AssetType::Prefab && item.Kind == AssetBrowserItemKind::Asset && panelContext.Shell
-			&& ImGui::MenuItem("Edit Prefab", nullptr, false, !context.IsPlaying() && context.GetEditedPrefab() != item.Handle))
-			panelContext.Shell->EditPrefab(item.Handle);
-		// The prefab edited cannot hold an instance of itself.
-		if ((item.Type == AssetType::Prefab || item.Type == AssetType::Model)
-			&& ImGui::MenuItem("Add to Scene", nullptr, false, context.GetEditedPrefab() != item.Handle))
-			EditorActions::InstantiatePrefab(context, commands, item.Handle);
+		if (item.Type == AssetType::Prefab && item.Kind == AssetBrowserItemKind::Asset && panelContext.Shell)
+		{
+			const bool editable = !context.IsPlaying() && !context.IsSceneLoading() && context.GetEditedPrefab() != item.Handle;
+			const bool edit = ImGui::MenuItem("Edit Prefab", nullptr, false, editable);
+			UI::ItemProbe::Record("ContentBrowser.Menu.EditPrefab", editable);
+			if (edit)
+				panelContext.Shell->EditPrefab(item.Handle);
+		}
+		// The prefab edited cannot hold instances (prefabs do not nest yet).
+		if (item.Type == AssetType::Prefab || item.Type == AssetType::Model)
+		{
+			const bool added = ImGui::MenuItem("Add to Scene", nullptr, false, !context.IsEditingPrefab());
+			UI::ItemProbe::Record("ContentBrowser.Menu.AddToScene", !context.IsEditingPrefab());
+			if (context.IsEditingPrefab() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+				ImGui::SetTooltip("Prefabs do not nest yet: the prefab edited cannot hold an instance. Go back to the scene (Back in the Hierarchy) to add it there");
+			if (added)
+				EditorActions::InstantiatePrefab(context, commands, item.Handle);
+		}
 		if (ImGui::MenuItem("Show in Asset Tab"))
 		{
 			m_InspectedFromHere = item.Handle;

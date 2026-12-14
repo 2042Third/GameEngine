@@ -350,9 +350,9 @@ namespace Strata
 		{
 			next();
 			UI::ButtonStyle style;
-			style.Enabled = metadata.Handle != context.GetEditedPrefab() && !context.IsPlaying();
+			style.Enabled = metadata.Handle != context.GetEditedPrefab() && !context.IsPlaying() && !context.IsSceneLoading();
 			const char* tooltip = style.Enabled ? "Edit the prefab alone (prefab edit mode): the scene waits behind it, Back returns to it"
-				: "The prefab is being edited (or the editor is playing)";
+				: "The prefab is being edited, or a scene or prefab is being opened, or the editor is playing";
 			if (UI::ToolbarButton("AssetInspector.EditPrefab", Icons::Package, "Edit Prefab", tooltip, style))
 				panelContext.Shell->EditPrefab(metadata.Handle);
 		}
@@ -360,9 +360,10 @@ namespace Strata
 		{
 			next();
 			UI::ButtonStyle style;
-			style.Enabled = metadata.Handle != context.GetEditedPrefab();
+			style.Enabled = !context.IsEditingPrefab();
 			if (UI::ToolbarButton("AssetInspector.AddToScene", Icons::Plus, "Add to Scene", style.Enabled ? "Instantiate it at the top level of the scene, "
-				"where the view looks" : "The prefab edited cannot hold an instance of itself", style))
+				"where the view looks" : "Prefabs do not nest yet: the prefab edited cannot hold an instance. Go back to the scene (Back in the Hierarchy) "
+				"to add it there", style))
 				EditorActions::InstantiatePrefab(context, commands, metadata.Handle);
 		}
 		if (metadata.Type == AssetType::AnimationClipSetup)

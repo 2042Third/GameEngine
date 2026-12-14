@@ -1107,7 +1107,7 @@ namespace Strata
 		// Started for a tool that has gone away (--idle-timeout): nobody is left to quit it.
 		if (m_Automation.HasIdledOut() && m_Host->IsRunning())
 		{
-			const char* discarding = !m_Context.IsSceneModified() ? ""
+			const char* discarding = !m_Context.HasUnsavedChanges() ? ""
 				: m_Context.GetRecovery().IsActive() ? " and discarding unsaved scene changes (kept as recovery data of the project)"
 				: " and discarding unsaved scene changes";
 			ST_WARN("No automation client for {} s (--idle-timeout): closing the editor{}", m_Options.IdleTimeout.count(), discarding);
@@ -1134,8 +1134,12 @@ namespace Strata
 		{
 			if (m_Context.HasProject())
 				title += " - " + m_Context.GetProject()->GetConfig().Name;
-			title += " - " + m_Context.GetEditScene()->GetName();
-			if (m_Context.IsSceneModified())
+			// Prefab edit mode names the scene waiting behind the prefab too.
+			if (m_Context.IsEditingPrefab())
+				title += fmt::format(" - {} > {} (prefab)", m_Context.GetParkedScene()->GetName(), m_Context.GetEditScene()->GetName());
+			else
+				title += " - " + m_Context.GetEditScene()->GetName();
+			if (m_Context.HasUnsavedChanges())
 				title += " *";
 			if (m_Context.IsPlaying())
 				title += fmt::format(" [{}]", SceneStateToString(m_Context.GetSceneState()));
@@ -1244,7 +1248,8 @@ namespace Strata
 		EventDispatcher dispatcher(event);
 		dispatcher.Dispatch<WindowCloseEvent>([this](WindowCloseEvent&)
 		{
-			if (!m_Context.IsSceneModified() && !m_Context.HasSavesInFlight() && !m_Context.HasUnwrittenProjectSettings()
+			// In prefab edit mode the scene parked behind the prefab counts too: RequestQuit goes back to it first, asking.
+			if (!m_Context.HasUnsavedChanges() && !m_Context.HasSavesInFlight() && !m_Context.HasUnwrittenProjectSettings()
 				&& !m_Context.HasUnwrittenPreferences())
 			{
 				return false;
@@ -1423,7 +1428,21 @@ namespace Strata
 		if (KeymapInput::IsPressed(c_SaveScene, c_Global))
 			SaveScene();
 		if (KeymapInput::IsPressed(c_SaveSceneAs, c_Global))
-			SaveSceneAs();
+		{
+			// As the menu item, off in prefab edit mode: a prefab is saved in place.
+			if (m_Context.IsEditingPrefab())
+			{
+				EditorNotification notification;
+				notification.Level = NotificationLevel::Info;
+				notification.Title = "Save As is off while a prefab is edited";
+				notification.Message = "A prefab is saved in place (Save). Go back to the scene first (Back in the Hierarchy) to save the scene as a new file.";
+				m_Context.GetNotifications().Post(std::move(notification));
+			}
+			else
+			{
+				SaveSceneAs();
+			}
+		}
 		if (KeymapInput::IsPressed(c_OpenScene, c_Global))
 			ShowOpenSceneDialog();
 		// Like the menu item and the toolbar button, the shortcut does nothing while a build runs.
@@ -1499,7 +1518,8 @@ namespace Strata
 			return;
 		// The answer is for the settings and for the scene as it was when asked: changes of the scene made while the question
 		// waited (an agent's, a script's) are asked about first rather than discarded unseen.
-		if (m_Context.IsSceneModified() && m_Context.GetUndoStack().GetVersion() != m_ReleaseQuestionVersion)
+		// A prefab opened in prefab edit mode meanwhile (an agent's) is left first, asking about it, then the scene.
+		if (m_Context.IsEditingPrefab() || (m_Context.HasUnsavedChanges() && m_Context.GetUndoStack().GetVersion() != m_ReleaseQuestionVersion))
 			RequestDiscardChanges(std::move(action));
 		else
 			action();
@@ -1761,7 +1781,8 @@ namespace Strata
 
 	void EditorLayer::EditPrefab(AssetHandle prefab)
 	{
-		if (m_Context.IsPlaying() || m_Context.GetEditedPrefab() == prefab)
+		// While a scene or a prefab is being opened the person waits for it (the entries are drawn disabled; Tab in a view gets here).
+		if (m_Context.IsPlaying() || m_Context.GetEditedPrefab() == prefab || m_Context.IsSceneLoading())
 			return;
 		auto edit = [this, prefab](bool force)
 		{
@@ -2004,7 +2025,9 @@ namespace Strata
 				if (ImGui::MenuItem("Open Scene...", KeymapInput::GetShortcutText(KeymapActions::c_OpenScene), false, canOpenScene))
 					ShowOpenSceneDialog();
 				UI::ItemProbe::Record("Menu.File.OpenScene", canOpenScene);
-				if (ImGui::MenuItem("Save Scene", KeymapInput::GetShortcutText(KeymapActions::c_SaveScene), false, !m_Context.IsPlaying()))
+				// In prefab edit mode it saves the prefab.
+				if (ImGui::MenuItem(m_Context.IsEditingPrefab() ? "Save Prefab" : "Save Scene", KeymapInput::GetShortcutText(KeymapActions::c_SaveScene),
+					false, !m_Context.IsPlaying()))
 					SaveScene();
 				UI::ItemProbe::Record("Menu.File.SaveScene", !m_Context.IsPlaying());
 				if (ImGui::MenuItem("Save Scene As...", KeymapInput::GetShortcutText(KeymapActions::c_SaveSceneAs), false,
@@ -2393,8 +2416,18 @@ namespace Strata
 			m_StatusBarCompact = false;
 		m_StatusBarFullWidth = 0.0f;
 
-		UI::Pill("Status.PlayState", stateIcon, StatusPillText(stateIcon, stateText), stateColor,
-			"The scene's state: changes made while it runs are discarded when it stops");
+		// Prefab edit mode: what is edited is a prefab, alone.
+		if (state == SceneState::Edit && m_Context.IsEditingPrefab())
+		{
+			UI::Pill("Status.PlayState", Icons::Package, StatusPillText(Icons::Package, "Editing prefab"), stateColor,
+				fmt::format("Prefab edit mode: the prefab '{}' alone, the scene '{}' waiting behind it. Back in the Hierarchy returns to the scene.",
+					m_Context.GetEditScene()->GetName(), m_Context.GetParkedScene()->GetName()).c_str());
+		}
+		else
+		{
+			UI::Pill("Status.PlayState", stateIcon, StatusPillText(stateIcon, stateText), stateColor,
+				"The scene's state: changes made while it runs are discarded when it stops");
+		}
 
 		ImGui::SameLine();
 		DrawFramePill();
@@ -2961,7 +2994,7 @@ namespace Strata
 			std::function<void()> action = std::exchange(m_PendingQuitAction, nullptr);
 			if (!action)
 				return;
-			if (m_Context.IsSceneModified() && m_Context.GetUndoStack().GetVersion() != m_QuitQuestionVersion)
+			if (m_Context.IsEditingPrefab() || (m_Context.HasUnsavedChanges() && m_Context.GetUndoStack().GetVersion() != m_QuitQuestionVersion))
 				RequestQuit(std::move(action));
 			else
 				action();
@@ -3093,7 +3126,8 @@ namespace Strata
 			ImGui::Text("Save changes to '%s'?", m_Context.GetEditScene()->GetName().c_str());
 		if (m_SceneChangedSinceQuestion)
 		{
-			ImGui::TextColored(UI::GetThemeColors().Warning, "The scene changed while you were asked (an agent or a script edited it).");
+			ImGui::TextColored(UI::GetThemeColors().Warning, "%s", m_Context.IsEditingPrefab() ? "The prefab changed while you were asked (an agent or a script edited it)."
+				: "The scene changed while you were asked (an agent or a script edited it).");
 			UI::ItemProbe::Record("UnsavedChanges.Changed");
 			ImGui::TextUnformatted("Don't Save discards those changes too.");
 		}
@@ -3122,9 +3156,10 @@ namespace Strata
 			else
 			{
 				ImGui::CloseCurrentPopup();
-				if (m_PendingDiscardAction)
-					m_PendingDiscardAction();
-				m_PendingDiscardAction = nullptr;
+				// Taken out before it runs: an action may ask again at once (leaving prefab edit mode asks about the scene behind
+				// the prefab when Back answers within the call), which sets the pending action anew.
+				if (std::function<void()> action = std::exchange(m_PendingDiscardAction, nullptr))
+					action();
 			}
 		}
 		ImGui::SameLine();

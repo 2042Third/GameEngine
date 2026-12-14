@@ -7,6 +7,7 @@
 #include "Editor/EditorKeymap.h"
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorNavigation.h"
+#include "Editor/EditorNotifications.h"
 #include "Editor/EditorPlacement.h"
 #include "Editor/EditorPreferences.h"
 #include "Editor/EditorViewport.h"
@@ -71,6 +72,20 @@ namespace Strata
 
 	namespace
 	{
+
+		// Whether an action of the views is bound to Tab (with any modifiers: Shift+Tab navigates backwards).
+		bool ViewBindsTab(const EditorKeymap& keymap)
+		{
+			for (const std::string_view action : { KeymapActions::c_TogglePrefabEdit, KeymapActions::c_ToggleSnap })
+			{
+				for (const KeyChord& chord : keymap.GetChords(action))
+				{
+					if (chord.Kind == KeyChordKind::Key && chord.Key == Key::Tab)
+						return true;
+				}
+			}
+			return false;
+		}
 
 		// Widths of the camera popup's fields, in text heights.
 		constexpr float c_CameraFieldWidthInFontSizes = 11.0f;
@@ -696,6 +711,18 @@ namespace Strata
 		ViewportSettings& settings = viewport.GetSettings();
 		EditorCamera& camera = viewport.GetCamera();
 
+		// Prefab edit mode says so where the person looks, first in the strip: on while the prefab is edited, a click goes back.
+		if (context.IsEditingPrefab() && panelContext.Shell)
+		{
+			bool editing = true;
+			const std::string label = fmt::format("Prefab: {}", context.GetEditScene()->GetName());
+			const std::string tooltip = fmt::format("Prefab edit mode: the prefab '{}' alone, the scene '{}' waiting behind it. Click to go back to "
+				"the scene ({}), asked about unsaved changes first", context.GetEditScene()->GetName(), context.GetParkedScene()->GetName(),
+				KeymapInput::WithShortcut("Back", KeymapActions::c_TogglePrefabEdit));
+			if (UI::ToggleChip("Viewport.PrefabEdit", Icons::Package, label.c_str(), &editing, tooltip.c_str()))
+				panelContext.Shell->LeavePrefabEdit();
+			ImGui::SameLine();
+		}
 		DrawLayoutChip(panelContext);
 		ImGui::SameLine();
 		if (UI::Chip("Viewport.Camera", Icons::Video, "Camera", "Field of view, clip planes, fly speed and framing"))
@@ -760,10 +787,18 @@ namespace Strata
 		// View settings of the Scene view's editor camera: the Game view always looks the way the game will ship.
 		ImGui::SameLine();
 		const Ref<Scene>& scene = context.GetActiveScene();
-		const bool previewNeeded = scene && SceneRenderer::NeedsPreviewLighting(*scene);
+		// Prefab edit mode shows a prefab under the preview sun and sky whatever lights it has (ViewportRenderer).
+		const bool prefab = context.IsEditingPrefab();
+		SceneRenderOptions previewOptions;
+		previewOptions.PreviewEnvironment = true;
+		previewOptions.PreviewWhatIsMissing = prefab;
+		const bool previewNeeded = scene && SceneRenderer::UsesPreviewLighting(*scene, previewOptions);
 		const char* previewTooltip = !settings.PreviewLighting
-			? "Light scenes without any light of their own (directional, point, spot, rect or sky light) with a preview sun and sky, so their shapes "
-			  "read (editor view only: the game stays unlit)"
+			? (prefab ? "Show the prefab under a preview sun and sky, its own lights adding to them (editor view only)"
+					  : "Light scenes without any light of their own (directional, point, spot, rect or sky light) with a preview sun and sky, so their "
+						"shapes read (editor view only: the game stays unlit)")
+			: prefab ? "The prefab shows under a preview sun and sky, its own lights adding to them, as it would stand in a scene's daylight. Turn "
+					   "it off to see it lit by its own lights alone."
 			: (previewNeeded ? "This scene has no light of its own: a preview sun and sky light it here so its shapes read. The game will be unlit "
 							   "until it gets lights (the scene camera shows it as the game will)."
 							 : "This scene has lights of its own, so it shows as the game will. Preview lighting lights scenes without any light.");
@@ -1273,6 +1308,12 @@ namespace Strata
 		if (!flying && !IsToolActive() && (m_Hovered || !blenderKeys))
 			HandleSelectionShortcuts(panelContext);
 
+		// Tab bound to a view's action (Blender's keys: Edit Prefab / Back, Shift+Tab snapping) is the view's while it takes the
+		// keys: owned here, ImGui's keyboard navigation does not also move the focus to a widget of another panel at the next
+		// press (the key's owner of this frame is the one that frame reads). The keymap's own reads see the key whatever its owner.
+		if (target && !io.WantTextInput && ViewBindsTab(context.GetKeymap()))
+			ImGui::SetKeyOwner(ImGuiKey_Tab, ImGui::GetID("ViewportTab"));
+
 		// Only for the view that takes the keys (under the mouse, else the active one while the panel has the focus), never
 		// while typing or flying (the fly keys move the camera). Nor during a gizmo drag, whose operation must not change under
 		// it.
@@ -1308,9 +1349,24 @@ namespace Strata
 			&& !context.IsSceneLoading())
 		{
 			if (context.IsEditingPrefab())
+			{
 				panelContext.Shell->LeavePrefabEdit();
+			}
 			else if (const AssetHandle prefab = EditorActions::FindSelectedPrefab(context); prefab.IsValid())
+			{
 				panelContext.Shell->EditPrefab(prefab);
+			}
+			else
+			{
+				// The key did something the person can see: say why nothing opened.
+				EditorNotification notification;
+				notification.Title = "No prefab to edit";
+				const char* key = KeymapInput::GetShortcutText(c_TogglePrefabEdit);
+				notification.Message = fmt::format("{} edits the prefab of the selected instance: select an entity placed from a prefab first (an "
+					"imported model changes through its import)", key ? key : "Edit Prefab");
+				notification.Group = "viewport.togglePrefabEdit";
+				context.GetNotifications().Post(std::move(notification));
+			}
 		}
 
 		// The numpad's views, only while the mouse is over this view or over no window at all: a key pressed over another

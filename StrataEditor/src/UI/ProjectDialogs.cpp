@@ -239,7 +239,9 @@ namespace Strata
 		EditorContext& editor = context.Context;
 		// The dialogs create or open a project, which releases the open one: its unwritten settings (the project file's last
 		// write failed) are asked about too, for the failure the person saw.
-		const bool answered = (!editor.IsSceneModified() || editor.GetUndoStack().GetVersion() == m_AnsweredVersion)
+		// A prefab opened in prefab edit mode since (an agent's) is never answered for: the person is asked about it and the scene
+		// parked behind it (RequestReleaseProject leaves the mode first).
+		const bool answered = !editor.IsEditingPrefab() && (!editor.HasUnsavedChanges() || editor.GetUndoStack().GetVersion() == m_AnsweredVersion)
 			&& (!editor.HasUnwrittenProjectSettings() || GetProjectFileWrites(editor) == m_AnsweredWrites);
 		// A save in flight (an agent's scene.save while the dialog is open) is never lost: the project waits for it, as the
 		// commands that replace the scene do, so that they run at once once it is written.
