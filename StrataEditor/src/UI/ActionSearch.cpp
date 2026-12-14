@@ -121,6 +121,7 @@ namespace Strata
 			case KeymapScope::Graph:
 			case KeymapScope::Performance:
 			case KeymapScope::Inspector:
+			case KeymapScope::Curve:
 				return fmt::format("{}: use its key there", EditorKeymapSettings::GetScopeTitle(scope));
 		}
 		return std::string();
