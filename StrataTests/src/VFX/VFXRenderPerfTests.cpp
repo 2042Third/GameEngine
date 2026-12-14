@@ -1,6 +1,7 @@
 // The particle renderer's costs (PerfGPU.VFX, Release and Dist, with a GPU): 100,000 sparks simulated, sorted, lit and drawn
 // at 1920x1080 (the whole pipeline), lit smoke filling a 3840x2160 view, the overdraw case, the Showcase's fire pit at
-// 3840x2160 (the acceptance scene's effects with their flipbooks) and the CPU side of a view over 4,096 idle effects.
+// 3840x2160 (the acceptance scene's effects with their flipbooks), the editor's four textured presets at 3840x2160 (what
+// every placed preset costs) and the CPU side of a view over 4,096 idle effects.
 // Smoke4K and the view's culling use the fixture simulation, which fills the pool (VFX/ParticleRenderFixtures.h):
 // GPU.EffectsSimulate holds its uploads of the scene's tables (about 100 KiB a frame here, where the GPU simulation stands
 // in a game), GPU.Effects the compaction, sort and lighting, GPU.EffectsDraw the draw. Smoke4K is the three, as it was
@@ -10,6 +11,9 @@
 #include "Perf/RendererPerfUtils.h"
 #include "Perf/SceneGenerators.h"
 #include "VFX/ParticleRenderFixtures.h"
+#if ST_TESTS_HAVE_EDITOR
+	#include "Editor/ParticleSystemEdit.h"
+#endif
 
 #include "Strata/Core/FileSystem.h"
 #include "Strata/Core/FrameProfiler.h"
@@ -28,12 +32,14 @@
 #include "Strata/VFX/VFXComponents.h"
 
 #include <doctest/doctest.h>
+#include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <filesystem>
 #include <optional>
 #include <random>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -319,6 +325,98 @@ TEST_SUITE("PerfGPU.VFX")
 		scene.OnRuntimeStop();
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
+
+#if ST_TESTS_HAVE_EDITOR
+	// The editor's presets (StrataEditorCore's light for Fire): builds without the editor leave this case out.
+	TEST_CASE("The editor's effect presets at 3840x2160: each one 6 m away, filling the view as the look-dev's far shots do")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!Perf::MeasuresGPU())
+		{
+			MESSAGE("PerfGPU.VFX.Preset: not measured, the device writes no timestamps");
+			return;
+		}
+		Perf::ScopedApplicationJobSystem jobs;
+		SceneTestAssets assets;
+		// The presets as the editor copies them (Presets/VFX), their flipbooks' handles turned into this test's.
+		const std::filesystem::path presets = FileSystem::FromUTF8(STRATA_SOURCE_DIR) / "Presets" / "VFX";
+		std::vector<std::pair<std::string, AssetHandle>> textures;
+		for (const char* name : { "Flame_mask.png", "Smoke_mask.png", "Smoke_nor_gl.png" })
+			textures.push_back(AddTextureFile(assets, presets / "Flipbooks" / name));
+		MaterialProperties groundMaterial;
+		groundMaterial.BaseColor = glm::vec4(0.3f, 0.28f, 0.25f, 1.0f);
+		groundMaterial.Roughness = 1.0f;
+		const AssetHandle ground = assets.Add(MeshFactory::CreatePlane(40.0f), "Ground");
+		const AssetHandle groundMaterialHandle = assets.AddMaterial(groundMaterial);
+
+		struct Preset
+		{
+			const char* Name;
+			float TargetHeight; // Where the look-dev's far shot looks
+		};
+		for (const Preset preset : { Preset { "Fire", 0.7f }, Preset { "Smoke", 1.6f }, Preset { "Sparks", 0.7f }, Preset { "Dust", 0.4f } })
+		{
+			INFO(preset.Name);
+			const std::optional<std::string> text = FileSystem::ReadText(presets / (std::string(preset.Name) + ".stparticles"));
+			REQUIRE(text);
+			std::optional<nlohmann::json> document = JsonUtils::Parse(*text);
+			REQUIRE(document);
+			nlohmann::json content = (*document)["ParticleSystem"];
+			// Drawn with their flipbooks, as a project draws them (Sparks' puffs are untextured).
+			CHECK((ReplaceTextureHandles(content, textures) > 0) == (std::string_view(preset.Name) != "Sparks"));
+			const AssetHandle effect = assets.Add(CreateEffect(content), preset.Name);
+
+			// The preset at noon on a ground, as placed in a new project (Fire with its light, as vfx.addPreset adds it).
+			Scene scene;
+			scene.GetSettings().FixedTimestep = 1.0f / 60.0f;
+			scene.CreateEntity(preset.Name).AddComponent<ParticleSystemComponent>().Effect = effect;
+			AddMesh(scene, ground, groundMaterialHandle, glm::vec3(0.0f), "Ground");
+			if (const ParticleSystemEdit::PresetLight* light = ParticleSystemEdit::FindPresetLight(preset.Name))
+			{
+				Entity fireLight = scene.CreateEntity(std::string(light->Name));
+				fireLight.GetComponent<TransformComponent>().Translation = light->Translation;
+				fireLight.AddComponent<PointLightComponent>(light->Light);
+			}
+			AddSun(scene, SunDirection(40.0f, 16.0f), 120000.0f, true);
+			scene.CreateEntity("Sky").AddComponent<SkyLightComponent>();
+			scene.CreateEntity("Post Process").AddComponent<PostProcessComponent>();
+			scene.OnRuntimeStart(SceneRuntimeMode::Simulate);
+			REQUIRE(scene.GetSystem<EffectsSystem>());
+			const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.6f, 6.0f), glm::vec3(0.0f, preset.TargetHeight, 0.0f),
+				static_cast<float>(c_Width4K) / static_cast<float>(c_Height4K), 50.0f);
+			SceneRendererSpecification specification = Perf::MeasuredRendererSpecification();
+			specification.Quality = RendererQuality::GetPreset(RendererQualityPreset::Medium);
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Width4K, c_Height4K);
+			const auto frame = [&]
+			{
+				scene.OnUpdateRuntime(1.0f / 60.0f);
+				REQUIRE(renderer.Render(scene, camera));
+			};
+			// Seven seconds: the longest life of a preset's particles, so each runs as it does once it has played a while.
+			for (int warmup = 0; warmup < 420; warmup++)
+				frame();
+
+			const std::string key = fmt::format("PerfGPU.VFX.Preset.{}", preset.Name);
+			Perf::CheckBudgetsConfirmed({ key }, [&]
+			{
+				const Perf::FrameMeasurement measurement = Perf::MeasureFrames(gpu, c_WarmupFrames, c_MeasuredFrames, frame);
+				const SceneEffectStats& effects = renderer.GetStats().Effects;
+				CHECK(effects.DrawnInstances == 1);
+				CHECK(effects.DrawnParticles > 0);
+				const double simulate = MedianGPUStageMs("GPU.EffectsSimulate");
+				const double prepare = MedianGPUStageMs("GPU.Effects");
+				const double draw = MedianGPUStageMs("GPU.EffectsDraw");
+				MESSAGE(key, ": ", effects.AliveParticles, " alive, ", effects.DrawnParticles, " drawn (readback); GPU.EffectsSimulate ", simulate,
+					" ms, GPU.Effects ", prepare, " ms, GPU.EffectsDraw ", draw, " ms median, GPU ", measurement.GPU ? measurement.GPU->MedianMs : 0.0, " ms busy");
+				return Perf::MetricValues { { key, simulate + prepare + draw } };
+			});
+			scene.OnRuntimeStop();
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+#endif
 
 	TEST_CASE("A view's culling of 4,096 idle effects: the CPU side of a frame's particles")
 	{
