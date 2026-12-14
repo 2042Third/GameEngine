@@ -11,6 +11,7 @@
 #include "Editor/GameUIPresets.h"
 #include "Editor/PrefabSync.h"
 #include "Editor/SceneCursor.h"
+#include "Editor/UndoStack.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorShell.h"
 #include "UI/EditorFonts.h"
@@ -275,18 +276,35 @@ namespace Strata
 			}
 		}
 
-		// A NavAgent standing where the menu was opened (the placement surface's point).
+		// A character that walks the baked surface, standing where the menu was opened (the placement surface's point): a
+		// Character Controller with a NavAgent of its size (Movement Auto walks the controller), and a capsule child to see it
+		// by, in one undo step.
 		void CreateNavAgent(EditorContext& context, const EditorCommandRegistry& commands, const std::optional<EditorPlacement::Surface>& at)
 		{
 			const glm::vec3 position = FindCreateSurface(context, at).Point;
-			const nlohmann::json parameters = { { "name", "NavAgent" }, { "components", { { "NavAgent", nlohmann::json::object() },
-				{ "Transform", { { "Translation", { position.x, position.y, position.z } } } } } } };
+			const CharacterControllerComponent controller;
+			const nlohmann::json parameters = { { "name", "Agent" }, { "components", {
+				{ "Transform", { { "Translation", { position.x, position.y, position.z } } } },
+				{ "CharacterController", nlohmann::json::object() },
+				{ "NavAgent", { { "Radius", controller.Radius }, { "Height", controller.Height } } } } } };
+			UndoStack& undo = context.GetUndoStack();
+			const bool grouped = undo.BeginGroup("Create Agent");
 			const nlohmann::json created = RunEditorCommand(context, commands, "entity.create", parameters);
-			if (created.is_object())
+			const std::optional<UUID> id = created.is_object() ? UUIDFromJson(created["id"]) : std::nullopt;
+			if (id)
 			{
-				if (const std::optional<UUID> id = UUIDFromJson(created["id"]))
-					context.Select(*id);
+				// The built-in capsule (2 m tall, 0.5 m radius, centered) scaled to the controller, whose base is the entity's origin.
+				const float radiusScale = controller.Radius / 0.5f;
+				const float heightScale = controller.Height / 2.0f;
+				const nlohmann::json body = { { "name", "Body" }, { "parent", UUIDToJson(*id) }, { "components", {
+					{ "Transform", { { "Translation", { 0.0f, controller.Height * 0.5f, 0.0f } }, { "Scale", { radiusScale, heightScale, radiusScale } } } },
+					{ "MeshRenderer", MeshRenderer(BuiltinAssets::CapsuleMesh) } } } };
+				RunEditorCommand(context, commands, "entity.create", body);
 			}
+			if (grouped)
+				undo.EndGroup();
+			if (id)
+				context.Select(*id);
 		}
 
 		// The game UI's presets (ui.create): under the parent, or under a new canvas when the parent is outside every canvas.
@@ -478,7 +496,8 @@ namespace Strata
 				const bool agentChosen = ImGui::MenuItem(agentLabel.c_str());
 				UI::ItemProbe::Record("Create.Navigation.Agent");
 				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-					ImGui::SetTooltip("A NavAgent where you point: it walks the baked surface to where its scripts send it, or after its Target");
+					ImGui::SetTooltip("A capsule character where you point (a Character Controller with a NavAgent): it walks the baked surface "
+						"to where its scripts send it, or after its Target");
 				if (agentChosen)
 				{
 					auto action = [&context, &commands, at]() { CreateNavAgent(context, commands, at); };

@@ -46,6 +46,8 @@
 #include <Strata/Scene/PrefabOverrides.h>
 #include <Strata/Scene/ProjectCollisionLayers.h>
 #include <Strata/Scene/ProjectSceneTiming.h>
+#include <Strata/Scene/Scene.h>
+#include <Strata/Scene/SceneServices.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scripting/ScriptSystem.h>
 #include <Strata/Scripting/ScriptingComponents.h>
@@ -827,6 +829,8 @@ namespace Strata
 				DrawReflectionProbeBake(panelContext, entities);
 			if (info.TypeId == entt::type_id<NavMeshSurfaceComponent>().hash() && entities.size() == 1)
 				DrawNavMeshSurfaceBake(panelContext, entities.front());
+			if (info.TypeId == entt::type_id<NavAgentComponent>().hash() && entities.size() == 1)
+				DrawNavAgentStatus(entities.front());
 			if (info.TypeId == entt::type_id<DirectionalLightComponent>().hash())
 				DrawSunShadowQuality(panelContext, entities);
 			if (info.TypeId == entt::type_id<PostProcessComponent>().hash())
@@ -1902,6 +1906,72 @@ namespace Strata
 				ImGui::TextColored(colors.Warning, "%s", warning.c_str());
 			ImGui::PopTextWrapPos();
 		}
+	}
+
+	void InspectorPanel::DrawNavAgentStatus(Entity entity)
+	{
+		// Agents walk only while the game plays (the Navigation system's service is there then).
+		Scene& scene = *entity.GetScene();
+		INavAgentControl* agents = scene.GetService<INavAgentControl>();
+		if (!agents)
+			return;
+		const std::optional<NavAgentState> state = agents->GetState(entity);
+		std::string status;
+		// A problem says what to do about it.
+		bool problem = false;
+		if (!state)
+			status = "Not steered: the agent is disabled or its entity is inactive";
+		else
+		{
+			switch (state->Status)
+			{
+				case NavAgentStatus::Idle:
+					status = "Idle: no destination (give it a Target, or a script calls SetDestination)";
+					break;
+				case NavAgentStatus::Pending:
+				{
+					problem = true;
+					const Entity surface = FindNavMeshSurface(scene);
+					INavigationQueries* queries = scene.GetService<INavigationQueries>();
+					const glm::vec3 position(scene.GetWorldTransform(entity)[3]);
+					if (!surface)
+						status = "Waiting: the scene has no NavMesh Surface (Create > Navigation > Surface, then Bake)";
+					else if (!surface.GetComponent<NavMeshSurfaceComponent>().NavMesh.IsValid())
+						status = fmt::format("Waiting: the navigation mesh is not baked (select '{}' and click Bake)", surface.GetName());
+					else if (state->OffMesh)
+						status = "Waiting: it is not on the navigation mesh (move it onto the walkable surface the NavMesh overlay shows)";
+					else if (queries && !queries->IsReadyAround(position, 0.0f))
+						status = "Waiting: the navigation mesh is loading";
+					else
+					{
+						problem = false;
+						status = "Planning its path";
+					}
+					break;
+				}
+				case NavAgentStatus::Moving:
+					status = fmt::format("Moving: {:.1f} m to go", state->RemainingDistance);
+					break;
+				case NavAgentStatus::Arrived:
+					status = "Arrived";
+					break;
+				case NavAgentStatus::NoPath:
+					problem = true;
+					status = "No path: the destination cannot be reached from here, or the way was blocked (it went as near as it could)";
+					break;
+				case NavAgentStatus::Stopped:
+					status = "Stopped: a script stopped it (Resume walks on)";
+					break;
+			}
+		}
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		ImGui::PushTextWrapPos(0.0f);
+		if (problem)
+			ImGui::TextColored(colors.Warning, "%s", status.c_str());
+		else
+			ImGui::TextDisabled("%s", status.c_str());
+		ImGui::PopTextWrapPos();
+		UI::ItemProbe::Record("Inspector.NavAgent.Status", true, 0, status);
 	}
 
 	void InspectorPanel::DrawSky(EditorPanelContext& panelContext)

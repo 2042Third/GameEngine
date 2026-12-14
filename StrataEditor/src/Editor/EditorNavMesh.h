@@ -59,11 +59,13 @@ namespace Strata
 		// object (a bake makes them again), when the tile first comes within reach.
 		void DrawOverlay(Scene& scene, const glm::vec3& camera, const ViewportDebugColors& colors, DebugDraw& debugDraw);
 		// Whether a view draws the overlay: its Navigation setting asks for it, or it draws scene gizmos while the selection's
-		// primary entity is a NavMesh Surface (as a selected collider's shape is drawn).
+		// primary entity is a NavMesh Surface or a NavAgent (as a selected collider's shape is drawn).
 		static bool IsOverlayShown(bool navigationSetting, bool sceneGizmos, Entity primarySelection);
-		// The tiles and triangles the last DrawOverlay drew.
+		// The tiles and triangles the last DrawOverlay drew, and the NavAgents' paths (while the scene plays: the way each
+		// still has to go, as lines in NavAgentPath's color).
 		uint32_t GetDrawnTileCount() const { return m_DrawnTiles; }
 		uint32_t GetDrawnTriangleCount() const { return m_DrawnTriangles; }
+		uint32_t GetDrawnPathCount() const { return m_DrawnPaths; }
 
 		// The last bake's report, by the surface's entity (navigation.bake sets it).
 		const NavMeshBakeReport* FindLastBake(UUID surface) const;
@@ -83,12 +85,19 @@ namespace Strata
 			std::optional<NavTileDebugGeometry> Geometry; // Made when first drawn
 		};
 
+		// How far above the walkable surface the agents' paths are drawn.
+		static constexpr float c_PathLift = 0.05f;
+
+		void DrawAgentPaths(Scene& scene, const glm::vec2& eye, const ViewportDebugColors& colors, DebugDraw& debugDraw);
+
 		NavMeshQueryCache m_Query;
 		std::weak_ptr<const NavMeshAsset> m_OverlayAsset;
 		std::vector<OverlayTile> m_OverlayTiles;
 		std::vector<std::pair<float, uint32_t>> m_InReach; // (distance, tile), reused from frame to frame
 		uint32_t m_DrawnTiles = 0;
 		uint32_t m_DrawnTriangles = 0;
+		uint32_t m_DrawnPaths = 0;
+		std::vector<glm::vec3> m_PathScratch; // Reused from frame to frame
 		std::vector<NavMeshBakeReport> m_LastBakes;
 		UUID m_Baking = UUID::Null();
 	};

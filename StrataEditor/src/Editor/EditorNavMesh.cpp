@@ -4,6 +4,7 @@
 #include <Strata/Core/Profiling.h>
 #include <Strata/Navigation/NavigationComponents.h>
 #include <Strata/Scene/Scene.h>
+#include <Strata/Scene/SceneServices.h>
 
 #include <algorithm>
 
@@ -19,7 +20,7 @@ namespace Strata
 	{
 		if (navigationSetting)
 			return true;
-		return sceneGizmos && primarySelection && primarySelection.HasComponent<NavMeshSurfaceComponent>();
+		return sceneGizmos && primarySelection && (primarySelection.HasComponent<NavMeshSurfaceComponent>() || primarySelection.HasComponent<NavAgentComponent>());
 	}
 
 	void EditorNavMesh::DrawOverlay(Scene& scene, const glm::vec3& camera, const ViewportDebugColors& colors, DebugDraw& debugDraw)
@@ -27,6 +28,7 @@ namespace Strata
 		ST_PROFILE_FUNCTION();
 		m_DrawnTiles = 0;
 		m_DrawnTriangles = 0;
+		m_DrawnPaths = 0;
 		const Entity surface = FindNavMeshSurface(scene);
 		AssetManagerBase* manager = scene.GetAssetManager();
 		const AssetHandle handle = surface ? surface.GetComponent<NavMeshSurfaceComponent>().NavMesh : AssetHandle::Null();
@@ -81,6 +83,31 @@ namespace Strata
 			m_DrawnTiles++;
 			m_DrawnTriangles += static_cast<uint32_t>(geometry.Triangles.size() / 3);
 		}
+		DrawAgentPaths(scene, eye, colors, debugDraw);
+	}
+
+	void EditorNavMesh::DrawAgentPaths(Scene& scene, const glm::vec2& eye, const ViewportDebugColors& colors, DebugDraw& debugDraw)
+	{
+		m_DrawnPaths = 0;
+		// Agents walk only while the scene plays (the Navigation system's service is there then).
+		INavAgentControl* agents = scene.GetService<INavAgentControl>();
+		if (!agents)
+			return;
+		const uint32_t color = DebugDraw::PackColor(colors.NavAgentPath);
+		// Above the fill, which lies on the walkable surface.
+		const glm::vec3 lift(0.0f, c_PathLift, 0.0f);
+		for (const auto handle : scene.GetRegistry().view<NavAgentComponent>())
+		{
+			const Entity agent(handle, &scene);
+			if (!agents->GetPath(agent, m_PathScratch) || m_PathScratch.size() < 2)
+				continue;
+			const glm::vec3& start = m_PathScratch.front();
+			if (glm::length(glm::vec2(start.x, start.z) - eye) > c_OverlayDistance)
+				continue;
+			for (size_t corner = 0; corner + 1 < m_PathScratch.size(); corner++)
+				debugDraw.Line(m_PathScratch[corner] + lift, m_PathScratch[corner + 1] + lift, color);
+			m_DrawnPaths++;
+		}
 	}
 
 	const NavMeshBakeReport* EditorNavMesh::FindLastBake(UUID surface) const
@@ -106,6 +133,7 @@ namespace Strata
 		m_InReach.clear();
 		m_DrawnTiles = 0;
 		m_DrawnTriangles = 0;
+		m_DrawnPaths = 0;
 		m_LastBakes.clear();
 		m_Baking = UUID::Null();
 	}

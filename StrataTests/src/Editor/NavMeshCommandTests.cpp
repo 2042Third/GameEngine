@@ -17,6 +17,7 @@
 #include <Strata/Renderer/DebugDraw.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
+#include <Strata/Scene/SceneServices.h>
 
 #include <chrono>
 #include <filesystem>
@@ -252,7 +253,7 @@ TEST_SUITE("Editor.Navigation")
 		CHECK(navMesh.GetDrawnTileCount() == 0);
 		CHECK(debugDraw.IsEmpty());
 
-		// Off, it is still shown for a selected surface while scene gizmos are on.
+		// Off, it is still shown for a selected surface or agent while scene gizmos are on.
 		const Entity surface = FindNavMeshSurface(project.GetScene());
 		const Entity plain = project.GetScene().CreateEntity("Plain");
 		CHECK(EditorNavMesh::IsOverlayShown(true, false, Entity()));
@@ -260,6 +261,9 @@ TEST_SUITE("Editor.Navigation")
 		CHECK_FALSE(EditorNavMesh::IsOverlayShown(false, true, plain));
 		CHECK(EditorNavMesh::IsOverlayShown(false, true, surface));
 		CHECK_FALSE(EditorNavMesh::IsOverlayShown(false, false, surface));
+		Entity agent = project.GetScene().CreateEntity("Agent");
+		agent.AddComponent<NavAgentComponent>();
+		CHECK(EditorNavMesh::IsOverlayShown(false, true, agent));
 
 		// The viewport's setting turns it on.
 		CHECK(project.Run("viewport.setSettings", { { "navigation", true } })["navigation"] == true);
@@ -409,5 +413,40 @@ TEST_SUITE("Editor.Navigation")
 		for (const nlohmann::json& warning : tall["warnings"])
 			tooTall = tooTall || warning.get<std::string>().find("Raise Cell Height to at least 0.016 m") != std::string::npos;
 		CHECK(tooTall);
+	}
+
+	TEST_CASE("While the scene plays, the overlay draws each walking agent's way")
+	{
+		NavigationProject project(Tests::CreateTemporaryDirectory("NavigationAgentPaths") / "Ruin");
+		project.AddRuin();
+		project.AddSurface();
+		project.Run("entity.create", { { "name", "Walker" }, { "components", {
+			{ "Transform", { { "Translation", { -5.0, 0.0, 5.0 } } } },
+			{ "NavAgent", { { "Movement", "Transform" } } } } } });
+		project.Run("scene.saveAs", { { "path", "Ruin.stscene" } });
+		project.Run("navigation.bake");
+		EditorNavMesh& navMesh = project.Context.GetNavMesh();
+		const ViewportDebugColors colors;
+		DebugDraw debugDraw;
+		navMesh.DrawOverlay(project.GetScene(), glm::vec3(0.0f, 10.0f, 0.0f), colors, debugDraw);
+		CHECK(navMesh.GetDrawnPathCount() == 0);
+
+		project.Run("play.start", { { "paused", true } });
+		Scene& playing = *project.Context.GetActiveScene();
+		INavAgentControl* agents = playing.GetService<INavAgentControl>();
+		REQUIRE(agents);
+		const Entity walker = playing.FindEntityByName("Walker");
+		REQUIRE(walker);
+		REQUIRE(agents->SetDestination(walker, { 5.0f, 0.0f, 5.0f }));
+		project.Run("play.step", { { "steps", 2 } });
+		debugDraw.Clear();
+		navMesh.DrawOverlay(playing, glm::vec3(0.0f, 10.0f, 0.0f), colors, debugDraw);
+		CHECK(navMesh.GetDrawnPathCount() == 1);
+		const uint32_t pathColor = DebugDraw::PackColor(colors.NavAgentPath);
+		size_t pathVertices = 0;
+		for (const DebugLineVertex& vertex : debugDraw.GetLines(DebugDrawDepth::Tested))
+			pathVertices += vertex.Color == pathColor ? 1 : 0;
+		CHECK(pathVertices >= 4); // Through the doorway: at least two legs of two vertices
+		project.Run("play.stop");
 	}
 }

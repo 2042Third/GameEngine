@@ -744,6 +744,8 @@ namespace Strata
 		toolSettings.DebugColors.NavMeshFill = ToVec4(UI::WithAlpha(themeColors.Info, c_NavMeshFillAlpha));
 		toolSettings.DebugColors.NavMeshEdge = ToVec4(UI::WithAlpha(themeColors.Info, c_NavMeshEdgeAlpha));
 		toolSettings.DebugColors.NavMeshBorder = ToVec4(themeColors.Info);
+		// The agents' paths in Sulfur, which stands out of the Azurite surface they run on.
+		toolSettings.DebugColors.NavAgentPath = ToVec4(themeColors.Warning);
 		// The luminance bands ramp evenly from the chrome's dark through Azurite, Malachite and Sulfur to the text's light; the
 		// albedo marks are Azurite (too dark) and Cinnabar (too bright), over the disabled text's gray where nothing is drawn.
 		const ImVec4* rampColors[] = { &themeColors.Chrome, &themeColors.Info, &themeColors.Success, &themeColors.Warning, &themeColors.Text };

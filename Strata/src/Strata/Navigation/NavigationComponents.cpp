@@ -143,7 +143,7 @@ namespace Strata
 		});
 
 		ComponentRegistry::Register<NavAgentComponent>("NavAgent")
-			.DisplayName("NavAgent")
+			.DisplayName("Nav Agent")
 			.Category("Navigation")
 			.Description("A character that walks the scene's navigation mesh (its NavMesh Surface's bake) to a destination scripts give "
 				"(NavAgent::SetDestination) or after a Target entity, around walls and the other agents")

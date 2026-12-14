@@ -11,6 +11,7 @@
 
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Navigation/NavigationComponents.h>
+#include <Strata/Physics/PhysicsComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
@@ -142,7 +143,7 @@ TEST_SUITE("Editor.UI.Navigation")
 		CHECK(editor.Context().GetActiveScene()->GetRegistry().view<NavMeshSurfaceComponent>().size() == surfaces);
 		CHECK(editor.Context().GetPrimarySelection().GetUUID() == surface.GetUUID());
 
-		// Create > Navigation > Agent adds a NavAgent, selected, in one undo step.
+		// Create > Navigation > Agent adds a capsule character with a NavAgent, selected, in one undo step.
 		const size_t entities = editor.Context().GetActiveScene()->GetEntityCount();
 		REQUIRE(editor.Click("Hierarchy.Create"));
 		REQUIRE(editor.Click("Create.Navigation"));
@@ -151,10 +152,28 @@ TEST_SUITE("Editor.UI.Navigation")
 		const Entity agent = editor.Context().GetPrimarySelection();
 		REQUIRE(agent);
 		CHECK(agent.HasComponent<NavAgentComponent>());
-		CHECK(agent.GetName() == "NavAgent");
-		CHECK(editor.Context().GetActiveScene()->GetEntityCount() == entities + 1);
+		CHECK(agent.HasComponent<CharacterControllerComponent>());
+		CHECK(agent.GetName() == "Agent");
+		const Entity body = editor.Context().GetActiveScene()->FindEntityByName("Body");
+		REQUIRE(body);
+		CHECK(body.GetParent() == agent);
+		CHECK(body.HasComponent<MeshRendererComponent>());
+		CHECK(editor.Context().GetActiveScene()->GetEntityCount() == entities + 2);
 		editor.Run("edit.undo");
 		editor.Frames(1);
 		CHECK(editor.Context().GetActiveScene()->GetEntityCount() == entities);
+		editor.Run("edit.redo");
+		editor.Frames(1);
+		const Entity redone = editor.Context().GetActiveScene()->FindEntityByName("Agent");
+		REQUIRE(redone);
+
+		// Playing, the agent's Inspector says what it does, and why it waits when it does: here it has nowhere to go.
+		editor.Context().Select(redone.GetUUID());
+		editor.Run("play.start");
+		editor.Frames(3);
+		CHECK(ProbeText("Inspector.NavAgent.Status").find("Idle: no destination") == 0);
+		editor.Run("play.stop");
+		editor.Frames(1);
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.NavAgent.Status").has_value());
 	}
 }
