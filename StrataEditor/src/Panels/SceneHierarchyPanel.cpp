@@ -275,6 +275,20 @@ namespace Strata
 			}
 		}
 
+		// A NavAgent standing where the menu was opened (the placement surface's point).
+		void CreateNavAgent(EditorContext& context, const EditorCommandRegistry& commands, const std::optional<EditorPlacement::Surface>& at)
+		{
+			const glm::vec3 position = FindCreateSurface(context, at).Point;
+			const nlohmann::json parameters = { { "name", "NavAgent" }, { "components", { { "NavAgent", nlohmann::json::object() },
+				{ "Transform", { { "Translation", { position.x, position.y, position.z } } } } } } };
+			const nlohmann::json created = RunEditorCommand(context, commands, "entity.create", parameters);
+			if (created.is_object())
+			{
+				if (const std::optional<UUID> id = UUIDFromJson(created["id"]))
+					context.Select(*id);
+			}
+		}
+
 		// The game UI's presets (ui.create): under the parent, or under a new canvas when the parent is outside every canvas.
 		const char* GetUIPresetIcon(UIPresetType type)
 		{
@@ -455,6 +469,19 @@ namespace Strata
 				if (chosen)
 				{
 					auto action = [&context, &commands, at]() { CreateNavMeshSurface(context, commands, at); };
+					if (schedule)
+						schedule(std::move(action));
+					else
+						action();
+				}
+				static const std::string agentLabel = fmt::format("{}  Agent", Icons::PersonStanding);
+				const bool agentChosen = ImGui::MenuItem(agentLabel.c_str());
+				UI::ItemProbe::Record("Create.Navigation.Agent");
+				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+					ImGui::SetTooltip("A NavAgent where you point: it walks the baked surface to where its scripts send it, or after its Target");
+				if (agentChosen)
+				{
+					auto action = [&context, &commands, at]() { CreateNavAgent(context, commands, at); };
 					if (schedule)
 						schedule(std::move(action));
 					else

@@ -127,6 +127,7 @@
 	"Perf.Physics.LargestCapacities.ReservedMemory": { "Measured": 166.7, "Budget": 250.0, "Unit": "MB" },
 	"Perf.Physics.Create10kBodies": { "Measured": 15.76, "Budget": 23.64, "Unit": "ms", "Target": 7.995 },
 	"Perf.Physics.Characters1000Step": { "Measured": 0.8108, "Budget": 1.2, "Unit": "ms", "Target": 0.70 },
+	"Perf.Navigation.Crowd256": { "Measured": 0.4410, "Budget": 0.66, "Unit": "ms" },
 	"PerfGPU.Editor.ImportSettings4kMaxFrame": { "Measured": 3.866, "Budget": 5.799, "Unit": "ms" },
 	"PerfGPU.Editor.ImportSettings4kMaxFrame10kCubes": { "Measured": 2.06, "Budget": 3.09, "Unit": "ms" },
 	"PerfGPU.Editor.ContentBrowser10kThumbnailsP95": { "Measured": 0.0397, "Budget": 0.057, "Unit": "ms" },

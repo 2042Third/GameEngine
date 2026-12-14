@@ -47,7 +47,8 @@ namespace
 
 TEST_SUITE("Editor.UI.Navigation")
 {
-	TEST_CASE("Create > Navigation > Surface fits the static geometry; the Inspector bakes it and shows its status; the view's chip shows it")
+	TEST_CASE("Create > Navigation > Surface fits the static geometry; the Inspector bakes it and shows its status; the view's chip shows it; "
+		"Create > Navigation > Agent adds an agent")
 	{
 		ImGuiHarness::Specification display;
 		display.DisplaySize = ImVec2(1600.0f, 1200.0f);
@@ -140,5 +141,20 @@ TEST_SUITE("Editor.UI.Navigation")
 		editor.Frames(2);
 		CHECK(editor.Context().GetActiveScene()->GetRegistry().view<NavMeshSurfaceComponent>().size() == surfaces);
 		CHECK(editor.Context().GetPrimarySelection().GetUUID() == surface.GetUUID());
+
+		// Create > Navigation > Agent adds a NavAgent, selected, in one undo step.
+		const size_t entities = editor.Context().GetActiveScene()->GetEntityCount();
+		REQUIRE(editor.Click("Hierarchy.Create"));
+		REQUIRE(editor.Click("Create.Navigation"));
+		REQUIRE(editor.Click("Create.Navigation.Agent"));
+		editor.Frames(2);
+		const Entity agent = editor.Context().GetPrimarySelection();
+		REQUIRE(agent);
+		CHECK(agent.HasComponent<NavAgentComponent>());
+		CHECK(agent.GetName() == "NavAgent");
+		CHECK(editor.Context().GetActiveScene()->GetEntityCount() == entities + 1);
+		editor.Run("edit.undo");
+		editor.Frames(1);
+		CHECK(editor.Context().GetActiveScene()->GetEntityCount() == entities);
 	}
 }

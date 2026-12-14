@@ -56,6 +56,8 @@ namespace Strata
 		const NavMeshBuildSettings& GetSettings() const { return m_Settings; }
 		uint32_t GetTileCount() const { return m_TileCount; }
 		dtNavMesh* GetDetourNavMesh() const { return m_NavMesh; }
+		// The query object the queries above use (the crowd's agents move their corridors with it). Main thread.
+		dtNavMeshQuery* GetDetourQuery() const { return m_Query; }
 	private:
 		dtNavMesh* m_NavMesh = nullptr;
 		dtNavMeshQuery* m_Query = nullptr;
@@ -81,6 +83,8 @@ namespace Strata
 		AssetHandle GetHandle() const { return m_Handle; }
 		// The asset object the mesh was made of (null without a mesh).
 		Ref<const NavMeshAsset> GetAsset() const { return m_Built.lock(); }
+		// Counts the meshes made: what was made for an older mesh (a crowd, polygon references) is made anew.
+		uint64_t GetGeneration() const { return m_Generation; }
 		void Reset();
 	private:
 		Ref<NavMeshQuery> m_Query;
@@ -93,6 +97,7 @@ namespace Strata
 		std::weak_ptr<const NavMeshAsset> m_Built;  // The asset object m_Query was made of: a replaced one is made again
 		std::weak_ptr<const NavMeshAsset> m_Failed; // An asset object Detour refused, reported once
 		bool m_WarnedSurfaces = false;
+		uint64_t m_Generation = 0;
 	};
 
 }

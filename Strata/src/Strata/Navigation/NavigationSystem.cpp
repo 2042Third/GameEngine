@@ -10,11 +10,61 @@ namespace Strata
 		: m_Scene(scene)
 	{
 		m_Scene.RegisterService<INavigationQueries>(*this);
+		m_Scene.RegisterService<INavAgentControl>(*this);
 	}
 
 	NavigationSystem::~NavigationSystem()
 	{
+		m_Scene.UnregisterService<INavAgentControl>(*this);
 		m_Scene.UnregisterService<INavigationQueries>(*this);
+	}
+
+	void NavigationSystem::OnRuntimeStop()
+	{
+		m_Crowd.Clear();
+	}
+
+	void NavigationSystem::OnFixedUpdate(float timestep)
+	{
+		if (!m_Crowd.HasWork(m_Scene))
+			return;
+		const NavMeshQuery* query = GetQuery();
+		m_Crowd.Step(m_Scene, query, m_Query.GetGeneration(), timestep);
+	}
+
+	bool NavigationSystem::HasAgent(Entity entity)
+	{
+		return m_Crowd.HasAgent(m_Scene, entity);
+	}
+
+	bool NavigationSystem::SetDestination(Entity entity, const glm::vec3& destination)
+	{
+		return m_Crowd.SetDestination(m_Scene, entity, destination);
+	}
+
+	bool NavigationSystem::Stop(Entity entity)
+	{
+		return m_Crowd.Stop(m_Scene, entity);
+	}
+
+	bool NavigationSystem::Resume(Entity entity)
+	{
+		return m_Crowd.Resume(m_Scene, entity);
+	}
+
+	bool NavigationSystem::Warp(Entity entity, const glm::vec3& position)
+	{
+		return m_Crowd.Warp(m_Scene, GetQuery(), entity, position);
+	}
+
+	std::optional<NavAgentState> NavigationSystem::GetState(Entity entity)
+	{
+		return m_Crowd.GetState(m_Scene, entity);
+	}
+
+	bool NavigationSystem::GetPath(Entity entity, std::vector<glm::vec3>& outCorners)
+	{
+		return m_Crowd.GetPath(m_Scene, entity, outCorners);
 	}
 
 	void NavigationSystem::OnRuntimeStart()

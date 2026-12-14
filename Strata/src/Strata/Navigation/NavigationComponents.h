@@ -38,6 +38,43 @@ namespace Strata
 		AABB GetBakeBounds(const glm::vec3& position) const;
 	};
 
+	// How a NavAgent moves its entity.
+	enum class NavAgentMovement : uint8_t
+	{
+		Auto = 0,            // CharacterController when the entity has one, else Transform
+		CharacterController, // Walks its Character Controller with the steered velocity: physics moves it (steps, slopes, gravity)
+		Transform,           // Moves the entity's position along the navigation mesh itself
+		Manual               // Moves nothing: scripts read the desired velocity (root motion, vehicles)
+	};
+
+	// How carefully a NavAgent steers around the agents near it (Detour's obstacle avoidance profiles, as the Detour demo's).
+	enum class NavAvoidance : uint8_t
+	{
+		None = 0, // Walks into others (separation still keeps them apart)
+		Low,
+		Medium,
+		High
+	};
+
+	// The Navigation module's agent: steers its entity along the surface's navigation mesh to a destination (scripts:
+	// NavAgent::SetDestination) or after a Target entity, around the other agents.
+	struct NavAgentComponent
+	{
+		bool Enabled = true;                               // A disabled agent is out of the crowd and moves nothing
+		NavAgentMovement Movement = NavAgentMovement::Auto;
+		float Radius = 0.3f;                               // m: how much room it keeps from other agents
+		float Height = 1.8f;                               // m
+		float MaxSpeed = 3.5f;                             // m/s
+		float Acceleration = 8.0f;                         // m/s^2
+		float StoppingDistance = 0.2f;                     // m: it has arrived this close to its destination
+		bool AutoRotate = true;                            // Turns its entity about the world's up axis toward where it walks
+		float TurnSpeed = 540.0f;                          // Degrees per second
+		UUID Target = UUID::Null();                        // An entity it follows (none: it walks to the destination scripts give)
+		float RepathDistance = 0.5f;                       // m the target moves before the agent plans anew
+		NavAvoidance Avoidance = NavAvoidance::Medium;
+		float SeparationWeight = 2.0f;                     // How hard it keeps apart from agents close to it; 0: not at all
+	};
+
 	// The scene's surface: the active entity of the lowest UUID with a NavMeshSurface (an invalid entity when there is none).
 	// `outSurfaces`, when given, receives how many active surfaces the scene has.
 	Entity FindNavMeshSurface(Scene& scene, uint32_t* outSurfaces = nullptr);

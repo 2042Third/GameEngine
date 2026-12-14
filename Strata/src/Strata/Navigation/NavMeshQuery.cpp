@@ -403,6 +403,7 @@ namespace Strata
 		}
 		m_Query = std::move(query);
 		m_Built = asset;
+		m_Generation++;
 		return m_Query.get();
 	}
 

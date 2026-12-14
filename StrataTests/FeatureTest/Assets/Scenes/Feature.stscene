@@ -7343,6 +7343,88 @@
 					}
 				},
 				"ID": "F7E00000000D4E03"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Navigation Agent"
+					},
+					"NavAgent": {
+						"Acceleration": 6,
+						"AutoRotate": false,
+						"Avoidance": "High",
+						"Enabled": true,
+						"Height": 1.7,
+						"MaxSpeed": 2,
+						"Movement": "Transform",
+						"Radius": 0.4,
+						"RepathDistance": 1,
+						"SeparationWeight": 1,
+						"StoppingDistance": 0.5,
+						"Target": "F7E00000000D4E03",
+						"TurnSpeed": 360
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							-4,
+							0,
+							4
+						]
+					}
+				},
+				"ID": "F7E00000000D4E04"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Navigation Agent Disabled"
+					},
+					"NavAgent": {
+						"Acceleration": 8,
+						"AutoRotate": true,
+						"Avoidance": "None",
+						"Enabled": false,
+						"Height": 1.8,
+						"MaxSpeed": 3.5,
+						"Movement": "Auto",
+						"Radius": 0.3,
+						"RepathDistance": 0.5,
+						"SeparationWeight": 2,
+						"StoppingDistance": 0.2,
+						"Target": "0000000000000000",
+						"TurnSpeed": 540
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							-4,
+							0,
+							6
+						]
+					}
+				},
+				"ID": "F7E00000000D4E05"
 			}
 		],
 		"Name": "Feature",

@@ -31,7 +31,7 @@
 // editor's pose preview provides ISkinningPoses for edited scenes, where no system runs); the GameUI module's system
 // offers IUIEvents and IUIControl; the VFX module's system offers IParticleControl, and PhysicsSystem ICollisionShapes
 // (the editor's effect preview provides ICollisionShapes for edited scenes); PhysicsSystem also offers IJointControl; the
-// Navigation module's system offers INavigationQueries.
+// Navigation module's system offers INavigationQueries and INavAgentControl.
 // All services are main thread only, like the scene. IAudioOutput, defined here too, is an engine service
 // (Core/EngineServices.h): it belongs to the process, not to a scene.
 namespace Strata
@@ -858,6 +858,49 @@ namespace Strata
 		virtual bool IsReadyAround(const glm::vec3& position, float radius) = 0;
 
 		static constexpr uint32_t c_MaxPathPoints = 256;
+	};
+
+	// Where a NavAgent is on its way.
+	enum class NavAgentStatus : uint8_t
+	{
+		Idle = 0, // No destination
+		Pending,  // Planning, or waiting for the navigation mesh (not loaded yet, or the agent is off it)
+		Moving,
+		Arrived,  // Within its StoppingDistance of the destination; it holds there
+		NoPath,   // The destination cannot be reached (it walked as near as it could), or it got stuck
+		Stopped   // Stop: it brakes and holds, keeping the destination until Resume
+	};
+
+	struct NavAgentState
+	{
+		NavAgentStatus Status = NavAgentStatus::Idle;
+		glm::vec3 Velocity = glm::vec3(0.0f);        // m/s: how it moves, as steered (its body's own for Character Controller agents)
+		glm::vec3 DesiredVelocity = glm::vec3(0.0f); // m/s: where its path leads at its speed, before avoidance and acceleration
+		float RemainingDistance = 0.0f;              // m along the path to the destination (0 without one)
+		glm::vec3 Destination = glm::vec3(0.0f);     // The destination on the mesh (the given one until it is planned)
+		bool HasDestination = false;
+	};
+
+	// The scene's navigation agents (entities with an active, enabled NavAgentComponent) while it plays: the "Navigation"
+	// system steers them in its fixed steps. Main thread only; false for an entity that is no agent.
+	class INavAgentControl
+	{
+	public:
+		virtual ~INavAgentControl() = default;
+
+		virtual bool HasAgent(Entity entity) = 0;
+		// Walks to a world position (snapped to the mesh), planned within the next fixed step. A Target the agent follows
+		// takes over again when it moves.
+		virtual bool SetDestination(Entity entity, const glm::vec3& destination) = 0;
+		// Brakes and holds, keeping the destination; Resume walks on.
+		virtual bool Stop(Entity entity) = 0;
+		virtual bool Resume(Entity entity) = 0;
+		// Moves the agent and its entity to the point of the mesh nearest a world position at once (a teleport), planning anew
+		// from there. False when no mesh is near the position.
+		virtual bool Warp(Entity entity, const glm::vec3& position) = 0;
+		virtual std::optional<NavAgentState> GetState(Entity entity) = 0;
+		// The corners of the path ahead, from the agent's position to the destination or as far as it is planned.
+		virtual bool GetPath(Entity entity, std::vector<glm::vec3>& outCorners) = 0;
 	};
 
 }
