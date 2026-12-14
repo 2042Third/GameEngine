@@ -26,6 +26,8 @@ Guides for people making games in the editor:
 - [Manual/Animation.md](Manual/Animation.md): a character's animation graph in the editor: parameters, clip setups and
   their events and sync tracks on the Clip Timeline, state machines, blends, layers and bone masks, foot and two-bone
   IK, the live preview, and driving the graph from scripts, following the Third-Person robot.
+- [Manual/Navigation.md](Manual/Navigation.md): characters that find their way: baking the walkable surface (its
+  settings, the overlay, the bake's warnings) and paths in scripts.
 - [Manual/Materials.md](Manual/Materials.md): a texture library's maps in a material (slots by suffix, channels, the
   grayscale-shared warning, Specular), and how a material lays its textures on a surface: UV Projection (the mesh's
   coordinates, or boxes in meters in the entity's own axes or the world's), UV tiling and offset, which suits what, the
