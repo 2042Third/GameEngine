@@ -338,10 +338,13 @@ you can go on with `{"wait": false}` and watch `editor.status`'s `saving` (the s
   their highlights on metal and wet ground take that size instead of a pin dot (highlights only; free).
 - Flames, smoke, sparks and dust are particle effects (`vfx.addPreset`; skill `strata-editor-automation`, "Particle
   effects"), never emissive cones or entity cubes. Give a fire its light as well (a point light at the flames, with the
-  `SourceRadius` above). For close-ups, use flipbooks: the Showcase sample's fire pit (`Assets/Effects/Campfire`, its
-  flipbooks in `Assets/Generated/VFX/`) is a worked fire, its values in Docs/Manual/Effects.md ("Textures and
-  flipbooks"); textured flames take 3,000-5,000 nits at a dusk exposure (brighter burns them white), smoke has a real
-  albedo (0.3-0.6) and is lit, and a flame inside a lantern needs blended glass (transmissive glass hides particles).
+  `SourceRadius` above, standing above the flames' middle with `ShadowFilterRadius` 8, or the stones around a pit throw a
+  black star). For close-ups, use flipbooks: the Showcase sample's fire pit (`Assets/Effects/Campfire`, its flipbooks in
+  `Assets/Generated/VFX/`; `asset.import {directories: [...]}` of both folders brings them with their `.meta` files) is a
+  worked fire, its values in Docs/Manual/Effects.md ("Textures and flipbooks"); textured flames take about 1,500 nits at
+  a dusk exposure (brighter burns them white), rise slowly and fade before they detach, smoke is many faint lit puffs with
+  a real albedo (0.3-0.6), and a flame inside a lantern needs blended glass with a black base color (transmissive glass
+  hides particles, white glass glows like frosted glass). Judge effects playing (`vfx.preview play`), not only paused.
 - Fog and depth: a `HeightFog` entity (`Density`, `HeightFalloff`, color from the sky) fades the distance and fills
   valleys; the sky's Inspector section has "Add Height Fog".
 - Reflection probes: a `ReflectionProbe` box (`Extents`) around a room or an area gives shiny surfaces there the

@@ -62,46 +62,64 @@ A *flipbook* is one image holding a grid of frames: a flame tongue or a smoke pu
 to its death, left to right and top to bottom. Each particle plays it over its own life, so a hundred particles show a
 hundred moments of it, and the fire never looks like a pattern.
 
-1. Import the image and set its **import settings** (Content Browser, select it, Import tab): **Flipbook Columns** and
-   **Flipbook Rows** to its grid (each frame then gets mip levels of its own, so a distant particle never shows its
-   neighbor's frame), **Wrap** Clamp, and **Usage**:
-   - **Data** for a one-channel (grayscale) image: it is the particle's coverage, white times the emitter's color. Flames
-     and smoke need nothing more, and it takes half the memory of color.
+**The fastest way to a textured fire** is the Showcase sample's. Make a copy of the sample from the launcher (Samples),
+then, in your own project, choose the Content Browser's **Import > Folder...** twice, for two folders of the copy:
+`Assets/Generated/VFX` (the flipbooks) and `Assets/Effects` (the `Campfire` and `LanternFlame` effects). A folder comes
+in whole with its `.meta` files, so the images keep their import settings and the effects find their textures. Drag
+`Campfire` into the Scene view, and it burns as it does in the Showcase. Change its copy as you like; the values are
+explained below.
+
+To make a flipbook effect of your own:
+
+1. Import the image, select it in the Content Browser, and in the **Asset** tab's **Import Settings** set **Flipbook
+   Columns** and **Flipbook Rows** to its grid (each frame then gets mip levels of its own, so a distant particle never
+   shows its neighbor's frame) and **Wrap** to Clamp, then press **Apply**. **Usage** is picked from the file's name (a
+   name ending in `_mask` imports as Data, one ending in `_nor` or `_normal` as NormalMap); check it:
+   - **Data** for a one-channel (grayscale) image: it is the particle's coverage, white times the emitter's color.
+     Flames and smoke need nothing more, and it takes half the memory of color.
    - **Color** for an image with color and alpha.
-   - **Normal Map** for a lit emitter's normals (OpenGL's convention, +Y up), so lit smoke shades as a volume with its
+   - **NormalMap** for a lit emitter's normals (OpenGL's convention, +Y up), so lit smoke shades as a volume with its
      own folds instead of a flat card.
 2. On the emitter, add the **Flipbook** module with the same Columns and Rows (Mode Over Life, Blend on) and give the
    **Renderer** the texture (and the normal map).
 3. Draw flames **Vertical** (upright, turning only about the vertical toward the camera, so they stand up even seen from
-   above) with **Pivot** Y about -0.4, so the tongue's foot sits where the particle is born; draw smoke as Billboards with
-   a random rotation.
+   above) with **Pivot** Y about -0.4, so the tongue's foot sits where the particle is born; draw smoke as Billboards
+   with a random rotation.
 
 Leave a few texels empty around every frame: a frame's edge must fade to nothing, or each particle shows a square
 outline. The engine's flipbooks are written by `Tools/GenerateVFXTextures.py` (a flame tongue, a smoke puff and its
-normals, 8 x 8 frames of 128 texels); copy them from the Showcase sample (`Assets/Generated/VFX/`) into your project.
+normals, 8 x 8 frames of 128 texels).
 
 ### The Showcase's fire, as an example
 
 The Showcase sample's fire pit and lanterns burn at dusk with effects made this way (`Assets/Effects/Campfire` and
-`LanternFlame`). Their values were set by looking at them at dusk at 3840 x 2160, with temporal anti-aliasing on and
-off, and are a good start for fires of your own:
+`LanternFlame`). The scene is saved at the golden hour, when they are off: to see them, press Play and then **6** (the
+dusk shot), or open the photo mode (**P**) and set the time after 18:30; in the editor, turn on the `FirePit.Embers`
+entity (or open `Effects/Campfire` in the Asset tab). Their values were set by looking at them at dusk at 3840 x 2160,
+playing and paused, with temporal anti-aliasing on and off, and are a good start for fires of your own:
 
 | Emitter | Light | Values |
 | --- | --- | --- |
-| Flames (Campfire) | Unlit, Blend 0.6, **Emission 3,500 nits** at their base | 34 a second from a cone of 0.2 m, 0.55-0.9 s, 0.34-0.5 m wide and growing to 1.6 times as tall; a blackbody gradient from 2,100 K to 1,200 K that dims as it cools (a flame's tips are far dimmer than its base); the flame flipbook, Vertical |
-| Embers | Unlit, Blend 1, **30,000 nits** | Born where a quarter of the flames die, 1.2-2.4 s, 1.2 cm, Stretched, 1,400-1,900 K |
-| Smoke | Lit, **Albedo 0.42** (wood smoke), alpha 0.3 | 7 a second from 0.75 m up, 4-6 s, 0.45-0.7 m growing to 3.2 times, stopped by colliders, the smoke flipbook with its normals, fading near the camera |
-| Lantern flame | Unlit, Blend 0.6, **2,500 nits** | 16 a second on the burner, 0.35-0.5 s, 2.4-2.8 cm wide and about twice as tall, inside clear glass |
+| Flames (Campfire) | Unlit, Blend 0.6, **Emission 1,500 nits** at their base | 60 a second from a cone of 0.3 m, 0.45-0.75 s, 0.26-0.4 m wide and growing to 1.9 times as tall; they rise slowly (0.1-0.3 m/s, a light upward pull, strong drag) and fade before their flipbook lifts their feet, so the tongues stay on the fire and grow instead of flying off; a blackbody gradient from 2,100 K to 1,200 K that dims as it cools (a flame's tips are far dimmer than its base); the flame flipbook, Vertical |
+| Embers | Unlit, Blend 1, **30,000 nits** | Born where some of the flames die, 0.8-1.6 s, 1.2 cm, Stretched, 1,400-1,900 K |
+| Smoke | Lit, **Albedo 0.42** (a darker wood smoke), alpha 0.09 | 20 a second from 1.6 m up (0.4 m above the fire's light: lit smoke much closer to a point light glows as a bright ball), 4-6 s, 0.6-0.85 m growing to 2.6 times; many thin puffs overlap into a column that widens and thins; the smoke flipbook with its normals, fading near the camera |
+| Lantern flame | Unlit, Blend 0.6, **1,500 nits** | 16 a second on the burner, 0.35-0.5 s, 2.4-2.8 cm wide and 1.4 times as tall, inside clear glass |
 
 Real flames are of the order of 10,000 nits, but at an exposure for a dusk sky a textured flame that bright burns to a
-white blob with no tongues in it. Between 3,000 and 5,000 nits the tongues keep their orange body around a white core,
-as film shows a fire at dusk; the untextured Fire preset's soft puffs take more (16,000). At noon the same fire reads as
-a pale flicker, as real flames do in sunlight. Smoke is lit by the scene: it glows where the fire's light and the low
-sun reach it and is dark grey elsewhere, so give it a real albedo (0.3 to 0.6) rather than making it bright.
+white blob with no tongues in it. Around 1,500 nits the tongues keep an orange body around a yellow-white core, as film
+shows a fire at dusk; the untextured Fire preset's soft puffs take more (16,000). In daylight the same fire reads faint
+and dull orange, as real flames do in sunlight. Smoke is lit by the scene: it glows where the fire's light and the low
+sun reach it and is grey elsewhere, so give it a real albedo (0.3 to 0.6) rather than making it bright, and build its
+density from many faint puffs rather than a few dense ones (those read as cotton balls).
 
-A flame inside glass needs glass that lets it through: a blended glass (Alpha Mode Blend, a base color alpha of a few
-hundredths) shows the flame, while a transmissive glass (Transmission above 0) is drawn with depth and hides the
-particles behind it.
+The fire pit's light stands above the flames' middle (1.2 m) with its shadow filter at its widest (Shadow Filter Radius
+8): a light low in the flames throws the stones' shadow as a hard black star around the pit. The embers glow through
+cracks in a dark crust (an emissive map), not as one glowing color.
+
+A flame inside glass needs glass that lets it through: a blended glass (Alpha Mode Blend, Base Color black with an alpha
+of a few hundredths) shows the flame and keeps the glass's reflections, while a transmissive glass (Transmission above
+0) is drawn with depth and hides the particles behind it. A white base color makes the glass scatter its own lantern's
+light and read as a frosted globe.
 
 ## Effects in scripts
 
