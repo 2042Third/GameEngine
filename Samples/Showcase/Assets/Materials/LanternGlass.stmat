@@ -9,10 +9,10 @@
 		],
 		"AttenuationDistance": 0,
 		"BaseColor": [
-			1,
-			1,
-			1,
-			0.02
+			0,
+			0,
+			0,
+			0.04
 		],
 		"BaseColorMap": "0000000000000000",
 		"Clearcoat": 0,
