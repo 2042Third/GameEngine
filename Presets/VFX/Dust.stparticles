@@ -23,8 +23,8 @@
 							{
 								"Count": {
 									"Range": [
-										10,
-										16
+										18,
+										26
 									]
 								},
 								"Cycles": 1,
@@ -34,7 +34,7 @@
 							}
 						],
 						"Enabled": true,
-						"Rate": 10,
+						"Rate": 28,
 						"RateOverDistance": 0,
 						"Type": "Spawn"
 					},
@@ -58,9 +58,9 @@
 							0
 						],
 						"Scale": [
-							1.2,
+							2,
 							0.05,
-							1.2
+							2
 						],
 						"Shape": "Box",
 						"Spherize": 1,
@@ -77,13 +77,13 @@
 							1,
 							1,
 							1,
-							0.22
+							0.075
 						],
 						"Enabled": true,
 						"Lifetime": {
 							"Range": [
-								2.5,
-								4
+								3,
+								4.5
 							]
 						},
 						"Mass": 1,
@@ -97,7 +97,7 @@
 						"Size": {
 							"Range": [
 								0.5,
-								0.8
+								0.9
 							]
 						},
 						"SizeY": 0.1,
@@ -172,14 +172,14 @@
 								[
 									0,
 									0.6,
-									2.4,
-									2.4
+									2,
+									2
 								],
 								[
 									1,
-									3,
-									2.4,
-									2.4
+									2.6,
+									2,
+									2
 								]
 							]
 						},
@@ -221,7 +221,7 @@
 					"MaxScreenSize": 0.5,
 					"MinScreenSize": 0,
 					"Mode": "Billboard",
-					"NormalMap": "BAA7431A8109E5D4",
+					"NormalMap": "0000000000000000",
 					"Pivot": [
 						0,
 						0

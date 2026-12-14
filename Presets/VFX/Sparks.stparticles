@@ -84,7 +84,7 @@
 						"Mass": 1,
 						"Rotation": 0,
 						"SeparateAxes": false,
-						"Size": 0.01,
+						"Size": 0.006,
 						"SizeY": 0.1,
 						"Speed": {
 							"Range": [
@@ -200,7 +200,7 @@
 						1
 					],
 					"Curvature": 0.5,
-					"Emission": 50000,
+					"Emission": 12000,
 					"Lighting": "Unlit",
 					"MaxScreenSize": 0.5,
 					"MinScreenSize": 0,
@@ -213,7 +213,7 @@
 					"Shape": "Dot",
 					"SoftDistance": 0.02,
 					"SortBias": 0,
-					"StretchSeconds": 0.02,
+					"StretchSeconds": 0.025,
 					"Texture": "0000000000000000"
 				},
 				"Simulation": {
@@ -422,7 +422,7 @@
 					"MaxScreenSize": 0.5,
 					"MinScreenSize": 0,
 					"Mode": "Billboard",
-					"NormalMap": "BAA7431A8109E5D4",
+					"NormalMap": "0000000000000000",
 					"Pivot": [
 						0,
 						0
@@ -431,7 +431,7 @@
 					"SoftDistance": 0.2,
 					"SortBias": 0,
 					"StretchSeconds": 0,
-					"Texture": "D8AAD265A7032405"
+					"Texture": "0000000000000000"
 				},
 				"Simulation": {
 					"Duration": 1,

@@ -119,7 +119,7 @@
 									1
 								],
 								[
-									0.08,
+									0.18,
 									1,
 									1,
 									-0.100000024
@@ -279,13 +279,13 @@
 						0.5
 					],
 					"AmbientScale": 1,
-					"Blend": 0.6,
+					"Blend": 1,
 					"CameraFade": [
 						0.3,
 						1
 					],
 					"Curvature": 0.5,
-					"Emission": 2500,
+					"Emission": 700,
 					"Lighting": "Unlit",
 					"MaxScreenSize": 0.5,
 					"MinScreenSize": 0,
@@ -340,7 +340,7 @@
 						"Mass": 1,
 						"Rotation": 0,
 						"SeparateAxes": false,
-						"Size": 0.012,
+						"Size": 0.009,
 						"SizeY": 0.1,
 						"Speed": {
 							"Range": [
@@ -420,7 +420,7 @@
 						1
 					],
 					"Curvature": 0.5,
-					"Emission": 30000,
+					"Emission": 15000,
 					"Lighting": "Unlit",
 					"MaxScreenSize": 0.5,
 					"MinScreenSize": 0,

@@ -189,7 +189,7 @@ namespace
 
 TEST_SUITE("Editor.VFX")
 {
-	TEST_CASE("Every preset bakes without warnings, differs from the others and, but Empty, draws flipbooks the presets hold")
+	TEST_CASE("Every preset bakes without warnings, differs from the others and, but Empty and Sparks, draws flipbooks the presets hold")
 	{
 		// The editor's presets as built (Presets/ beside the executable), which are the repository's.
 		const std::filesystem::path presets = EditorContext::GetDefaultPresetsDirectory();
@@ -215,8 +215,9 @@ TEST_SUITE("Editor.VFX")
 				CHECK(flipbooks->empty());
 				continue;
 			}
-			// Textured, and stored in the canonical form vfx.get shows (so the file reads as what the editor writes).
-			CHECK_FALSE(flipbooks->empty());
+			// Textured (Sparks' few puffs draw the untextured shape), and stored in the canonical form vfx.get shows (so the file
+			// reads as what the editor writes).
+			CHECK(flipbooks->empty() == (preset == "Sparks"));
 			const std::filesystem::path file = ParticleSystemEdit::GetPresetFile(presets, preset);
 			CHECK(FileSystem::ReadText(file) == document);
 			CHECK(FileSystem::ReadText(ParticleSystemEdit::GetPresetFile(source, preset)) == document);

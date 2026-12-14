@@ -428,8 +428,9 @@ TEST_SUITE("GPU.VFX.EndToEnd")
 			CAPTURE(preset);
 			std::optional<nlohmann::json> content = ParticleSystemEdit::MakePresetContent(presets, preset);
 			REQUIRE(content);
-			// Every preset draws a flipbook (Sparks its puff of smoke), never the untextured shape for want of one.
-			CHECK(ReplaceTextureHandles(*content, flipbooks) > 0);
+			// Every preset but Sparks (whose few puffs of smoke draw the soft untextured shape) draws flipbooks, never the
+			// untextured shape for want of one.
+			CHECK((ReplaceTextureHandles(*content, flipbooks) > 0) == (std::string(preset) != "Sparks"));
 			// Under a sky, so that the lit presets (smoke, dust) show; placed at the origin as Shift+A places them on the ground.
 			RunningEffect effect(*content, glm::vec3(0.0f), [](RunningEffect& running)
 			{

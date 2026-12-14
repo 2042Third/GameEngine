@@ -14,7 +14,11 @@ import settings (the 8 x 8 frame grid, Clamp, Data or NormalMap), and imports th
 - `Flipbooks/Flame_mask.png`, `Smoke_mask.png` and `Smoke_nor_gl.png` are written by `Tools/GenerateVFXTextures.py`
   (`textures --set presets --output Presets/VFX/Flipbooks`) and checked against it by the `StrataTools.VFXPresetTextures`
   test. They are Strata's own and keep the handles of the Showcase sample's copies, so that a project holding both shares
-  them.
+  them. They duplicate the Showcase's `Assets/Generated/VFX` files on purpose (about 1.6 MB in a package): samples stay
+  self-contained, and the editor copies presets from here alone.
+- Fire draws the flame and smoke flipbooks, Smoke and Dust the smoke puff (Dust without its normals: flatter, softer
+  relief), and Sparks none (its few puffs of smoke are the soft untextured shape). The light a placed Fire gets is the
+  editor's (`ParticleSystemEdit::FindPresetLight`), not part of the document.
 - The documents are stored as the editor writes them (`Editor.VFX` checks it). To change a preset, change its copy in a
   project in the Asset tab (or with `vfx.set`), then copy the project's `.stparticles` here; its texture handles must stay
   those of `Flipbooks/`. The values and why they were chosen are in the Manual's Effects page.

@@ -21,7 +21,7 @@
 					{
 						"Bursts": [],
 						"Enabled": true,
-						"Rate": 36,
+						"Rate": 26,
 						"RateOverDistance": 0,
 						"Type": "Spawn"
 					},
@@ -64,13 +64,13 @@
 							1,
 							1,
 							1,
-							0.08
+							0.11
 						],
 						"Enabled": true,
 						"Lifetime": {
 							"Range": [
-								5,
-								7
+								4.5,
+								6
 							]
 						},
 						"Mass": 1,
@@ -90,8 +90,8 @@
 						"SizeY": 0.1,
 						"Speed": {
 							"Range": [
-								0.4,
-								0.7
+								0.45,
+								0.75
 							]
 						},
 						"Type": "Initial"
@@ -101,7 +101,7 @@
 						"DragBySize": false,
 						"Enabled": true,
 						"Force": [
-							0,
+							0.1,
 							0,
 							0
 						],
@@ -116,7 +116,7 @@
 						"PositionAmount": 0,
 						"Quality": "High",
 						"ScrollSpeed": 0.2,
-						"Strength": 0.3,
+						"Strength": 0.22,
 						"Type": "Noise"
 					},
 					{
@@ -178,14 +178,14 @@
 								[
 									0,
 									0.7,
-									2.5,
-									2.5
+									2.1,
+									2.1
 								],
 								[
 									1,
-									3.2,
-									2.5,
-									2.5
+									2.8,
+									2.1,
+									2.1
 								]
 							]
 						},
@@ -224,7 +224,7 @@
 					"Curvature": 0.5,
 					"Emission": 0,
 					"Lighting": "Lit",
-					"MaxScreenSize": 0.5,
+					"MaxScreenSize": 0.3,
 					"MinScreenSize": 0,
 					"Mode": "Billboard",
 					"NormalMap": "BAA7431A8109E5D4",
