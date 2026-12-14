@@ -71,6 +71,7 @@
 #include <ImGuizmo.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -2261,6 +2262,31 @@ namespace Strata
 		stop.Enabled = playing;
 		if (UI::ToolbarButton("Toolbar.Stop", Icons::Square, nullptr, KeymapInput::WithShortcut("Stop and return to the edited scene", KeymapActions::c_Play), stop))
 			StopPlay();
+		DrawPlayClock();
+	}
+
+	void EditorLayer::DrawPlayClock()
+	{
+		// The game's own time base while it runs or is paused, the one play.step and simulated input count in: game time,
+		// fixed steps run and the fixed rate ("12.35 s · step 741 · 60 Hz"). Formatted in place: it changes every frame.
+		const Ref<Scene>& scene = m_Context.GetActiveScene();
+		if (!m_Context.IsPlaying() || !scene)
+			return;
+		const float timestep = scene->GetFixedTimestep();
+		const long rate = std::lround(1.0 / static_cast<double>(timestep));
+		std::array<char, 96> text {};
+		// The editor's count, as play.step's: it goes on across the scenes a game switches to.
+		const auto written = fmt::format_to_n(text.data(), text.size() - 1, "{:.2f} s \xC2\xB7 step {} \xC2\xB7 {} Hz", scene->GetTime(),
+			m_Context.GetFixedStepCount(), rate);
+		*written.out = '\0';
+		ImGui::SameLine();
+		ImGui::AlignTextToFramePadding();
+		ImGui::PushStyleColor(ImGuiCol_Text, UI::GetThemeColors().TextSecondary);
+		ImGui::TextUnformatted(text.data());
+		ImGui::PopStyleColor();
+		UI::ItemProbe::Record("Toolbar.PlayClock", true, 0, text.data());
+		if (ImGui::IsItemHovered() && UI::IsTooltipDue())
+			ImGui::SetTooltip("Game time since Play, the fixed steps the game ran (play.step counts in them) and their rate per second");
 	}
 
 	void EditorLayer::DrawBuildControls()

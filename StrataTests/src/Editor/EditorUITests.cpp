@@ -35,12 +35,14 @@
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
 #include <Strata/Scripting/ScriptEngine.h>
 
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <ImGuizmo.h>
 #include <nlohmann/json.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <chrono>
@@ -687,6 +689,43 @@ TEST_SUITE("Editor.UI")
 		CHECK(status["editor"]["uiScale"] == 1.0);
 		// The fake host has no window.
 		CHECK(status["editor"]["window"].is_null());
+	}
+
+	TEST_CASE("The play toolbar shows game time, the fixed step and its rate while playing or paused, and nothing while editing")
+	{
+		HarnessEditor editor;
+		editor.Frames(1);
+		const std::filesystem::path directory = CreateTemporaryDirectory("PlayClock") / "Clock";
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(directory) }, { "name", "Clock" }, { "template", "basic3d" } });
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("Toolbar.Play").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("Toolbar.PlayClock").has_value());
+
+		editor.Run("play.start");
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("Toolbar.PlayClock").has_value());
+		editor.Run("play.pause", { { "paused", true } });
+		editor.Frames(2);
+		const Ref<Scene> scene = editor.Context().GetActiveScene();
+		REQUIRE(scene);
+		const uint64_t before = editor.Context().GetFixedStepCount();
+		bool stepped = false;
+		editor.Layer->GetCommandRunner().Run(editor.Context(), editor.Layer->GetCommands(), "play.step", { { "frames", 3 } },
+			[&stepped](const EditorCommandResult& result) { stepped = result.Success; });
+		REQUIRE(editor.FramesUntil([&stepped]() { return stepped; }));
+		editor.Frames(2);
+		REQUIRE(editor.Context().GetFixedStepCount() == before + 3);
+		const long rate = std::lround(1.0 / static_cast<double>(scene->GetFixedTimestep()));
+		const std::optional<UI::ItemProbe::Item> clock = UI::ItemProbe::Find("Toolbar.PlayClock");
+		REQUIRE(clock);
+		CHECK(clock->Text == fmt::format("{:.2f} s \xC2\xB7 step {} \xC2\xB7 {} Hz", scene->GetTime(), before + 3, rate));
+		// Paused, it holds still.
+		editor.Frames(3);
+		CHECK(UI::ItemProbe::Find("Toolbar.PlayClock")->Text == clock->Text);
+
+		editor.Run("play.stop");
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("Toolbar.PlayClock").has_value());
 	}
 
 	TEST_CASE("Scripted and frame-limited editors ignore the frame rate preferences")

@@ -51,7 +51,9 @@ a few seconds each time the game takes it.
 ## Pausing and stepping
 
 **Pause** freezes the game; **Step** runs one fixed update and pauses again, to look at a moment frame by frame. The
-status bar shows the play state, and the views' toolbars take its color while the game runs.
+status bar shows the play state, and the views' toolbars take its color while the game runs. While the game runs or is
+paused, the text right of the play buttons gives its clock: the game time since Play, the fixed steps it ran and their
+rate ("12.35 s · step 741 · 60 Hz"); each Step adds one to the step.
 
 ## Testing with an agent
 

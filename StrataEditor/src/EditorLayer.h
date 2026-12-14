@@ -228,6 +228,7 @@ namespace Strata
 		void DrawSampleMenu();
 		void DrawToolbar();
 		void DrawPlayControls();
+		void DrawPlayClock();
 		void DrawBuildControls();
 		void DrawStatusBar();
 		// The keys of FindKeymapHintArea at the status bar's right, as many entries as fit after the pills.
