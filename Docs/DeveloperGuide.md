@@ -6023,7 +6023,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | `LocalShadowMaxTile` | 512 | 1024 | 1024 | 2048 |
 | `MaxShadowedLocalLights` | 4 | 16 | 64 | 256 |
 | `LocalShadowViewsPerFrame` (point and spot views drawn again per frame) | 12 | 12 | 24 | 48 |
-| `LocalShadowSoftness` (point and spot shadows' edges; "Local light shadows") | Fixed | Fixed | LightSize | LightSize |
+| `LocalShadowSoftness` (point and spot shadows' edges; "Local light shadows") | Fixed | Fixed | Fixed | LightSize |
 | `LODErrorPixels` / `MinProjectedPixels` | 2 / 1 | 1 / 0.5 | 1 / 0.5 | 0.5 / 0.25 |
 | `ShadowFilterQuality` (taps of the sun's wide penumbrae) | 8 | 16 | 24 | 32 |
 | `ContactShadows` (steps of the sun's contact shadows; 0 off) | 0 | 0 | 0 | 0 |
@@ -6046,8 +6046,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   High, the default of the `Renderer.Quality` section, is Medium below 1440 output rows but for rows that cost at every
   size (`ShadowResolution`, 4096 against 2048, and `ShadowCascades`, five against four: the stable cascades' detail;
   `ShadowFilterQuality`, `AmbientOcclusionQuality`, `EnvironmentResolution`, `Reflections`, and `MotionBlurQuality`,
-  `ReflectionProbeResolution`, `GlobalIllumination`, `MaxShadowedLocalLights`, `LocalShadowViewsPerFrame` and
-  `LocalShadowSoftness` for scenes that use them; `Renderer.Quality` checks it).
+  `ReflectionProbeResolution`, `GlobalIllumination`, `MaxShadowedLocalLights` and `LocalShadowViewsPerFrame` for scenes
+  that use them; `Renderer.Quality` checks it).
   Custom is the section's fields (High's values by default). `RendererQuality::Clamp` keeps every knob in its range.
 - **Auto by rows:** `RendererQuality::ResolveShadowMapSize` resolves Auto and AutoFine for the renderer's viewport rows
   (its output: the Scene and Game views' panel pixels, the window's back buffer, a capture's image), limited to
@@ -6919,8 +6919,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   The depth bias moves the lookup toward the light and the normal bias off the surface, both in texels at the surface's
   depth. A light behind a surface without a clear coat (N.L <= 0, where `EvaluateLightWeighted` adds nothing, glass too)
   is skipped before its shadow's taps.
-- **Soft shadows** (`RendererQualitySettings::LocalShadowSoftness`: Fixed at Low and Medium, 0.6.0's filter above;
-  LightSize at High and Ultra): point and spot lights whose `SourceRadius` is above 0 soften their shadows with it as the
+- **Soft shadows** (`RendererQualitySettings::LocalShadowSoftness`: Fixed at Low, Medium and High, 0.6.0's filter above;
+  LightSize at Ultra, its cost below): point and spot lights whose `SourceRadius` is above 0 soften their shadows with it as the
   sun's soften with its disk: sharp where a shadow touches its caster, wider the farther it falls (percentage-closer soft
   shadows, `FilterSoftLocalShadow` in `Include/LocalShadows.slang`, compiled only where `ST_LOCAL_SHADOW_SOFT_FILTER` is
   defined: the masks' pass and the transparent forms of `Scene/Forward.frag`). In the view that sees the receiver, the

@@ -495,8 +495,8 @@ TEST_SUITE("PerfGPU.Renderer")
 	{
 		// A 16 x 8 m room, 3 m high, of matte walls with a crate under each of eight pendant lamps (bulbs of 5 cm radius at 2.4 m,
 		// a shade 15 cm above and four bars 9 cm around them, as Room 1's), every lamp casting shadows, seen whole from a corner
-		// at 1920 x 1080 and High, its views cached once drawn. PendantLamps8Fixed: the fixed filter (Medium's, and High's before
-		// 0.10.0). PendantLamps8Soft: High's LightSize filter, so the frame pays the eight lamps' soft masks
+		// at 1920 x 1080 and High, its views cached once drawn. PendantLamps8Fixed: the fixed filter (Low to High's).
+		// PendantLamps8Soft: Ultra's LightSize filter, so the frame pays the eight lamps' soft masks
 		// (GPU.ScreenShadows), whose evaluation reaches across the shade's wide penumbra.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());

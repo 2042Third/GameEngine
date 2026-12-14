@@ -44,9 +44,9 @@ namespace Strata
 		// they settle as fast.
 		constexpr PresetRow<uint32_t> c_MaxShadowedLocalLightsRow = { 4, 16, 64, 256 };
 		constexpr PresetRow<uint32_t> c_LocalShadowViewsPerFrameRow = { 12, 12, 24, 48 };
-		// High and Ultra soften point and spot shadows by their lights' size (the sun's contact hardening); Medium keeps 0.6.0's
-		// fixed filter.
-		constexpr PresetRow<LocalShadowFilter> c_LocalShadowSoftnessRow = { LocalShadowFilter::Fixed, LocalShadowFilter::Fixed, LocalShadowFilter::LightSize, LocalShadowFilter::LightSize };
+		// Ultra softens point and spot shadows by their lights' size (the sun's contact hardening); Low to High keep 0.6.0's fixed
+		// filter: a sized lamp's soft masks cost about 0.8 ms at 1920 x 1080 and 3.5 ms at 3840 x 2160 where its light reaches.
+		constexpr PresetRow<LocalShadowFilter> c_LocalShadowSoftnessRow = { LocalShadowFilter::Fixed, LocalShadowFilter::Fixed, LocalShadowFilter::Fixed, LocalShadowFilter::LightSize };
 		constexpr PresetRow<float> c_LODErrorPixelsRow = { 2.0f, 1.0f, 1.0f, 0.5f };
 		constexpr PresetRow<float> c_MinProjectedPixelsRow = { 1.0f, 0.5f, 0.5f, 0.25f };
 		constexpr PresetRow<uint32_t> c_ShadowFilterQualityRow = { 8, 16, 24, 32 };
