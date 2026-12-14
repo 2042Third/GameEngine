@@ -1328,6 +1328,7 @@ namespace Strata
 		const uint32_t levels = static_cast<uint32_t>(gi.Levels.size());
 		const uint32_t cascades = static_cast<uint32_t>(gi.Cascades.size());
 		nvrhi::ITexture* black = Renderer::GetBlack3DTexture();
+		nvrhi::ITexture* zeroUint = Renderer::GetZero3DUintTexture();
 		nvrhi::ITexture* environment = GetEnvironmentCube() ? GetEnvironmentCube() : Renderer::GetBlackCubeTexture();
 
 		// The binding sets, made again when the environment cube changes (the textures live as long as the resources).
@@ -1360,8 +1361,11 @@ namespace Strata
 					if (radiance)
 						add3D(49 + level, present ? gi.Levels[level].Radiance.Get() : nullptr);
 					// The marches' cell variants (Include/GIMarch.slang's ST_GI_CELL_MARCH) read the levels' cells.
+					// A level the layout lacks binds the unsigned placeholder: the cells are declared Texture3D<uint4>, and a view's numeric
+					// type must match the shader's.
 					if (radiance && gi.Layout.Cells)
-						add3D(67 + level, present ? gi.Levels[level].Cells.Get() : nullptr);
+						desc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(67 + level, present ? gi.Levels[level].Cells.Get() : zeroUint,
+							nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D));
 				}
 				return desc;
 			};

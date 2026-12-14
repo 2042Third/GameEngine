@@ -7038,14 +7038,31 @@ probe-field levels and local lights follow.
   `FieldReduce`, `ST_GI_CELL_MARCH`, which bind the levels' cells at SRV 67-70; a variant, not a branch, as every
   register the march's loop holds costs every cascade's rays: the same code behind a uniform branch made the march 2.4 ms
   slower at 3840 x 2160): `MarchRayFrom` stops a ray at the first solid cell it enters (`FindSolidCell`: a 3D DDA through
-  the cells of the level sampled last, over each step a sample with occupancy, or the one before, opened). The trilinear
+  the cells of the level sampled last, over each step a sample with occupancy, or the one before, opened; it keeps the voxel
+  it loaded last from step to step), from its first sample to its interval's end: a last pass at `end` searches the
+  stretch after the last sample, which neither the ray nor the parent's ray continuing it from `end` crossed (without it the
+  sealed room at Low read 0.0022 of the open room's light at its floor's junctions against the bound's 0.0018). The trilinear
   occupancy sampled every `c_GIStepVoxels` voxels let rays through walls thinner than its tent at grazing angles and
   through coarse voxels a thin wall half fills: the paired rooms' room B read up to 0.0047 of room A's light against its
-  bound of 0.0017, the sealed room at Low 0.0040. A ray that starts in a solid cell sees nothing (a probe or a bent ray's
-  start inside a wall), one that enters a solid cell in its lead-in is closed without light, and one that enters a solid
-  cell in its interval is absorbed there, taking the light read half a cell before the cell (a run's first sample) by the
-  transmittance it reached the cell with. The trilinear absorption stays: cells alone (a march absorbing nothing between
-  them) let the paired rooms' walls read 12 nits.
+  bound of 0.0017, the sealed room at Low 0.0040. A ray that starts in solid cells leaves them first (a probe in a wall's
+  surface cells, a bent ray's start: as the trilinear march leaves its own sample to the probe's validity). A solid cell
+  ends the ray, in its lead-in too (`TakeSolidCell`), taking the light read half a cell of the searched level before the
+  cell, no earlier than the ray's first sample, as a run's first sample, by the transmittance it reached the cell with:
+  a lead-in is a stretch no other ray covers with light (the guard of a bent ray, of an orphan's and of the top cascade's),
+  and rays closed there without light took 5-17% off rooms lit from inside (the glowing closed box's floor 0.88 of its
+  emission, bound 0.9). The light at a cell is read from the finest level that holds the point (minimum level 0), whatever
+  level the march samples: the cells say where the surface is, and a coarser voxel there holds both sides of a thin wall in
+  one radiance (read from the march's level, room B of the paired rooms took up to 1.5 times its bound through level 1's
+  voxels on the shared wall). The trilinear absorption stays: cells alone (a march absorbing nothing between them) let
+  the paired rooms' walls read 12 nits. `FieldReduce`'s straight ray, whose light the merge replaces where the probe has
+  parents, marches without the cells (`MarchRay`'s `cells`): its depth moments gain nothing from a cell-sharp hit (no GI
+  case moved), and the cells cost it 0.44 ms at 3840 x 2160. With the cell march the sealed room reads 0 inside at High and
+  Ultra on the grid, at most 0.00028 of the open room's light (the nineteen points' mean, Low at a half spacing's offset with
+  every bounce) and 0.0036 at its brightest point; the paired rooms' room B at most 0.00019 of room A's at High and Ultra.
+  Its cost, against the march without the cells (`GPU.RadianceCascades` at 3840 x 2160, medians of three interleaved
+  rounds): the sun room 4.89 to 6.17 ms and the yard 4.83 to 6.15 ms at High, 7.80 to 10.66 and 7.66 to 10.06 ms at Ultra;
+  memory 47.0 MiB at High, 10.5 MiB at Low (above). The parents' counts are pipelines (`ST_GI_MERGE_ALL_PARENTS`, the
+  merge above), not branches of one: with the cells, one pipeline holding both counts cost 11.7 ms in the sun room.
 - **Finalize** writes each level's textures (`<renderer>.GI.Material<l>` RGBA8: linear albedo and occupancy 1, 0.15 for
   alpha-masked voxels; `Emission<l>` R32_UINT: RGB9E5 nits; `Normal<l>` RGBA8_SNORM: the summed normal, w 1; w -1 where
   the sum is shorter than `c_GITwoSidedSum` times the triangles that added (they face against each other: the scratch
@@ -8001,8 +8018,8 @@ probe-field levels and local lights follow.
   (0.15 against the reference's 33-158 nits per albedo from the west corner to the window); beside the window at 1.5 m the
   wall reads up to 1.8 times the reference near its edges, falling to 1.0 a metre away, which shows as darker bands either
   side of a glow.
-  The marches still absorb by the trilinear occupancy, not the sub-voxel cells (W10-GI-3, measured and not kept, all at
-  High and Low in the GI suites): absorbing each segment of a march at its first solid cell (a DDA through the cells, the
+  Before the cell march (above) the marches absorbed by the trilinear occupancy alone; the cell variants measured then
+  (W10-GI-3, not kept, all at High and Low in the GI suites): absorbing each segment of a march at its first solid cell (a DDA through the cells, the
   voxel's occupancy times the gain there) opened Low's sun-room window that the occupancy's blur nearly closes at a half
   spacing's offset (the open room 69-71 nits for 12), but let light into the sealed room (up to 0.005 of the open room's
   at High, 0.03 at Low, against 0.0017) and read 10-25% dark in closed rooms (the glowing closed box's floor 0.88 for
@@ -8015,8 +8032,9 @@ probe-field levels and local lights follow.
   voxels the ray's last open point sees through the cells, none two-sided) changed neither. Gating the occupancy's
   absorption by the cells (a sample absorbs only where a solid cell lies within a step and a voxel ahead) kept the
   Cornell box and the car's ground but still let light into the sealed rooms and darkened the emissive cases. Those
-  measures predate the cell-scale fill, which now makes a closed mesh's cells solid between its faces (no open cells for
-  a ray to start in); the next step is the merge's (a parent's weight for rays that skim), not the march alone.
+  measures predate the cell-scale fill, which makes a closed mesh's cells solid between its faces (no open cells for a ray
+  to start in); with it, the cell march above keeps the closed rooms' light (the glowing closed box, the emissive wall and
+  the Cornell box pass) and the sealed rooms dark.
 
 ### Light units and exposure
 

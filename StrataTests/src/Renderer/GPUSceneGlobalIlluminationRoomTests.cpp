@@ -1031,33 +1031,38 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		// sealed room's case takes it: one bounce leaves A's floor nearly dark (its reference is 0-60 nits), so a floor mean alone
 		// made the bound a thousandth of a nit. Every point of B is checked, its floor's and ceiling's junctions with the walls
 		// too (correction 4).
+		// At High, then at Ultra (High's field and the near probes, whose marches have their own compiled variants).
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SunRoomOptions room = DefaultRoom();
 		room.PairedRoom = true;
 		const glm::vec3 toB(6.2f, 0.0f, 0.0f);
-		RoomRender wallsA(room, c_RoomSize, RoomSpecification());
-		RoomRender floorA(room, c_FloorSize, RoomSpecification());
-		const float meanA = 0.5f * (MeanLuminance(wallsA.Measure(RoomCamera(), GetWallPoints())) + MeanLuminance(floorA.Measure(FloorCamera(), GetFloorPoints())));
-		std::vector<RoomPoint> wallPointsB = GetWallPoints(toB);
-		const std::vector<RoomPoint> ceilingJunctionsB = GetCeilingJunctions(toB);
-		wallPointsB.insert(wallPointsB.end(), ceilingJunctionsB.begin(), ceilingJunctionsB.end());
-		std::vector<RoomPoint> floorPointsB = GetFloorPoints(toB, true);
-		RoomRender wallsB(room, c_RoomSize, RoomSpecification());
-		RoomRender floorB(room, c_FloorSize, RoomSpecification());
-		const std::vector<glm::vec3> valuesB = wallsB.Measure(RoomCamera(toB), wallPointsB);
-		const std::vector<glm::vec3> floorValuesB = floorB.Measure(FloorCamera(toB), floorPointsB);
-		MESSAGE("room A " << meanA << ", room B walls " << MeanLuminance(valuesB) << ", floor " << MeanLuminance(floorValuesB));
-		CHECK(meanA > 0.0f);
-		for (size_t index = 0; index < wallPointsB.size(); index++)
+		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra })
 		{
-			INFO("room B " << wallPointsB[index].Name);
-			CHECK(Luminance(valuesB[index]) <= c_SealedBound * meanA);
-		}
-		for (size_t index = 0; index < floorPointsB.size(); index++)
-		{
-			INFO("room B " << floorPointsB[index].Name << " " << floorPointsB[index].Point.x << ", " << floorPointsB[index].Point.z);
-			CHECK(Luminance(floorValuesB[index]) <= c_SealedBound * meanA);
+			CAPTURE(level == GlobalIlluminationLevel::High ? "High" : "Ultra");
+			RoomRender wallsA(room, c_RoomSize, RoomSpecification(level));
+			RoomRender floorA(room, c_FloorSize, RoomSpecification(level));
+			const float meanA = 0.5f * (MeanLuminance(wallsA.Measure(RoomCamera(), GetWallPoints())) + MeanLuminance(floorA.Measure(FloorCamera(), GetFloorPoints())));
+			std::vector<RoomPoint> wallPointsB = GetWallPoints(toB);
+			const std::vector<RoomPoint> ceilingJunctionsB = GetCeilingJunctions(toB);
+			wallPointsB.insert(wallPointsB.end(), ceilingJunctionsB.begin(), ceilingJunctionsB.end());
+			std::vector<RoomPoint> floorPointsB = GetFloorPoints(toB, true);
+			RoomRender wallsB(room, c_RoomSize, RoomSpecification(level));
+			RoomRender floorB(room, c_FloorSize, RoomSpecification(level));
+			const std::vector<glm::vec3> valuesB = wallsB.Measure(RoomCamera(toB), wallPointsB);
+			const std::vector<glm::vec3> floorValuesB = floorB.Measure(FloorCamera(toB), floorPointsB);
+			MESSAGE("room A " << meanA << ", room B walls " << MeanLuminance(valuesB) << ", floor " << MeanLuminance(floorValuesB));
+			CHECK(meanA > 0.0f);
+			for (size_t index = 0; index < wallPointsB.size(); index++)
+			{
+				INFO("room B " << wallPointsB[index].Name);
+				CHECK(Luminance(valuesB[index]) <= c_SealedBound * meanA);
+			}
+			for (size_t index = 0; index < floorPointsB.size(); index++)
+			{
+				INFO("room B " << floorPointsB[index].Name << " " << floorPointsB[index].Point.x << ", " << floorPointsB[index].Point.z);
+				CHECK(Luminance(floorValuesB[index]) <= c_SealedBound * meanA);
+			}
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
@@ -1965,15 +1970,18 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		REQUIRE(gpu.IsValid());
 		for (const float bounceGain : { 0.0f, 1.0f })
 		{
-			for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Low })
+			for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Low, GlobalIlluminationLevel::Ultra })
 			{
 				const float spacing = FirstSpacing(level);
 				const uint32_t frames = bounceGain > 0.0f ? c_BounceFrames : 3;
 				for (float share : { 0.0f, 0.25f, 0.5f })
 				{
+					// Ultra (High's field and the near probes, whose marches have their own compiled variants) with one bounce, on the grid.
+					if (level == GlobalIlluminationLevel::Ultra && (bounceGain > 0.0f || share > 0.0f))
+						continue;
 					const glm::vec3 offset(share * spacing, 0.0f, share * spacing);
-					const std::string name = fmt::format("{}, offset {} m, bounce gain {}", level == GlobalIlluminationLevel::High ? "High" : "Low", offset.x,
-						bounceGain);
+					const std::string name = fmt::format("{}, offset {} m, bounce gain {}", level == GlobalIlluminationLevel::High ? "High"
+						: level == GlobalIlluminationLevel::Low ? "Low" : "Ultra", offset.x, bounceGain);
 					CAPTURE(name);
 					SunRoomOptions open = DefaultRoom();
 					open.Offset = offset;

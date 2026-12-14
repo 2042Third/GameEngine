@@ -424,9 +424,11 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 			uint2 texel = uint2(direction % a, direction / a);
 			float3 d = RotateFrameDirection(GetTileDirection(texel, a));
 			// The straight ray from the probe: its hits are the probe's visibility (the depth moments), and without parents its light.
+			// With parents it is the moments alone and marches without the cells (Include/GIMarch.slang): the moments' filtered depth
+			// gains nothing from a cell-sharp hit (no GI case moved), and the cells cost this ray 0.44 ms at 3840 x 2160 at High.
 			bool left;
 			float3 hit;
-			float4 ray = MarchRay(origin, d, u_Pass.Interval.y, missDistance, false, u_Pass.MinimumLevel, left, hit);
+			float4 ray = MarchRay(origin, d, u_Pass.Interval.y, missDistance, false, u_Pass.MinimumLevel, left, hit, !hasParents);
 			if (direction < ST_GI_FIELD_DIRECTIONS)
 			{
 				s_Directions[direction] = d;

@@ -12,9 +12,10 @@
 // The levels' sub-voxel cells (GlobalIlluminationLayout::Cells; the ...Cells variants of the march's passes, which the renderer
 // picks where the voxels keep them): a march that reads them never crosses a solid cell (Docs/DeveloperGuide.md, "Global
 // illumination", the cell march).
-// The most cells a segment of a march step (ST_GI_STEP_VOXELS voxels: 3 cells) enters: at most 3 along each axis, and the one
-// it starts in, with room to spare.
-#define ST_GI_CELL_SEARCH_CELLS 12u
+// The most cells a segment of a march step (ST_GI_STEP_VOXELS voxels, ST_GI_STEP_VOXELS * ST_GI_CELLS cells long: 3) enters:
+// along each axis at most its length rounded up plus one boundary (a segment that starts just before one), and the cell it starts
+// in. Derived from the two constants, so a change of either keeps the search to the end of its segment.
+#define ST_GI_CELL_SEARCH_CELLS (3u * (uint(ceil(ST_GI_STEP_VOXELS * float(ST_GI_CELLS))) + 1u) + 1u)
 
 Texture3D<uint4> u_GICells0 : register(t67);
 Texture3D<uint4> u_GICells1 : register(t68);
@@ -61,7 +62,7 @@ bool IsInSolidCell(uint level, float3 position)
 // an open one (`opened`, carried from segment to segment) do not count: a ray that starts inside a solid (a probe in a wall's
 // surface cells, a bent ray's start) leaves it, as the trilinear march leaves its own sample to the probe's validity. The
 // segments asked about are a march step (ST_GI_STEP_VOXELS voxels) or less: at most ST_GI_CELL_SEARCH_CELLS steps.
-float FindSolidCell(float3 origin, float3 direction, float t0, float t1, uint level, inout bool opened)
+float FindSolidCell(float3 origin, float3 direction, float t0, float t1, uint level, inout bool opened, inout int3 loaded, inout uint2 cells)
 {
 	GIVoxelLevel data = u_GI.Levels[level];
 	float cellSize = data.Origin.w / float(ST_GI_CELLS);
@@ -72,8 +73,6 @@ float FindSolidCell(float3 origin, float3 direction, float t0, float t1, uint le
 	for (uint axis = 0u; axis < 3u; axis++)
 		perCell[axis] = abs(direction[axis]) > 1e-8 ? cellSize / direction[axis] : 0.0;
 	int3 cell = int3(floor(entry));
-	int3 loaded = int3(-2147483647, 0, 0);
-	uint2 cells = uint2(0u, 0u);
 	float t = t0;
 	[loop]
 	for (uint index = 0u; index < ST_GI_CELL_SEARCH_CELLS; index++)
@@ -108,11 +107,36 @@ float FindSolidCell(float3 origin, float3 direction, float t0, float t1, uint le
 		if (t > t1)
 			break;
 		// The cell the ray enters: on the crossed axis the one beyond the boundary, on the others where the ray is.
-		float3 point = entry + (t - t0) * direction / cellSize;
-		cell = int3(floor(point));
+		float3 at = entry + (t - t0) * direction / cellSize;
+		cell = int3(floor(at));
 		cell[across] = direction[across] > 0.0 ? first[across] + width[across] : first[across] - 1;
 	}
 	return -1.0;
+}
+#endif
+
+#ifdef ST_GI_CELL_MARCH
+// A ray that entered a solid cell at `solidT` (found in `level`'s cells): it ends there, in its lead-in too, and takes the light
+// read half a cell of that level before the cell, no earlier than where the ray began (`firstT`), as a run's first sample (a ray
+// already in a run keeps that run's light), by the transmittance it reached the cell with. The light is read from the finest
+// level holding that point (minimum level 0): the cells say where the surface is, and a coarser level's voxel there holds a thin
+// wall's two sides in one radiance (the paired rooms' sealed room B read up to 1.5 times its bound through level 1's voxels on
+// the shared wall).
+[ForceInline]
+void TakeSolidCell(float3 origin, float3 direction, float solidT, uint level, float firstT, bool inRun, inout float3 light, inout float runWeight,
+	inout float3 runRadiance, inout float transmittance, inout float3 hit, float hitTransmittance)
+{
+	if (!inRun)
+	{
+		light += runWeight * runRadiance;
+		runWeight = 0.0;
+		float before = max(solidT - 0.5 * u_GI.Levels[level].Origin.w / float(ST_GI_CELLS), firstT);
+		runRadiance = SampleSurfaceRadiance(origin + direction * before, 0u, direction);
+	}
+	runWeight += transmittance;
+	if (solidT > 0.0)
+		hit += hitTransmittance * float3(solidT, solidT * solidT, 1.0);
+	transmittance = 0.0;
 }
 #endif
 
@@ -127,13 +151,16 @@ float FindSolidCell(float3 origin, float3 direction, float t0, float t1, uint le
 // absorbed past its origin: x the sum of each sample's absorbed share times its distance, y times its square, z the shares' sum
 // (FieldReduce.comp's depth moments). The origin's own sample is the probe's validity, not a hit: a probe half in a wall's
 // surface sees the room on its open side. What the cutoff leaves is in none.
-// With the cells (ST_GI_CELL_MARCH) a ray also stops at the first solid cell it enters, wherever the samples fall: the trilinear
-// occupancy, sampled every ST_GI_STEP_VOXELS voxels, let rays through walls thinner than its tent at grazing angles and through
-// coarse voxels a thin wall half fills (the paired and sealed rooms' leaks). A ray that starts in a solid leaves it first
-// (FindSolidCell), one that enters a solid cell in its lead-in is closed without light, and one that enters a solid cell in its
-// interval takes the light read half a cell before the cell, as a run's first sample, by the transmittance it reached the cell
-// with, and is absorbed there.
-float4 MarchRayFrom(float3 origin, float3 direction, float start, float end, bool top, uint minimumLevel, float leadIn, out bool left, out float3 hit)
+// With the cells (ST_GI_CELL_MARCH) a ray also stops at the first solid cell it enters, wherever the samples fall, from its first
+// sample to `end` (the stretch after the last sample too: a wall there was crossed by neither this ray nor the parent's ray that
+// continues it from `end`): the trilinear occupancy, sampled every ST_GI_STEP_VOXELS voxels, let rays through walls thinner than
+// its tent at grazing angles and through coarse voxels a thin wall half fills (the paired and sealed rooms' leaks). A ray that
+// starts in a solid leaves it first (FindSolidCell: a probe in a wall's surface cells). A solid cell ends the ray with the light
+// before it (TakeSolidCell), in the lead-in too: a lead-in is a stretch no other ray covers with light (a bent ray's guard, the
+// orphans' and the top cascade's), and rays closed there without it darkened what they saw (a glowing closed box's floor read
+// 0.88 of its emission, bound 0.9).
+float4 MarchRayFrom(float3 origin, float3 direction, float start, float end, bool top, uint minimumLevel, float leadIn, out bool left,
+	out float3 hit, bool cells = true)
 {
 	float transmittance = 1.0;
 	hit = float3(0.0, 0.0, 0.0);
@@ -144,59 +171,58 @@ float4 MarchRayFrom(float3 origin, float3 direction, float start, float end, boo
 	float3 runRadiance = float3(0.0, 0.0, 0.0);
 	float runWeight = 0.0;
 	float t = max(0.0, start - leadIn);
+	// The cell march's last pass (below; never without the cells).
+	bool tail = false;
 #ifdef ST_GI_CELL_MARCH
+	float firstT = t;
 	float previousT = t;
 	float previousOccupancy = 0.0;
 	uint previousLevel = minimumLevel;
 	bool opened = false;
+	// The voxel FindSolidCell loaded last and its cells, kept from segment to segment of a level (a segment starts where the one
+	// before ended, mostly in the same voxel).
+	uint loadedLevel = ST_GI_MAX_VOXEL_LEVELS;
+	int3 loadedVoxel = int3(0, 0, 0);
+	uint2 loadedCells = uint2(0u, 0u);
 #endif
 	[loop]
-	for (uint step = 0u; step < ST_GI_MAX_MARCH_STEPS && (top || t < end); step++)
+	for (uint step = 0u; step < ST_GI_MAX_MARCH_STEPS && (top || t < end || tail); step++)
 	{
 		uint finest;
 		float3 position = origin + direction * t;
 		float occupancy = SampleOccupancy(position, minimumLevel, finest);
 		if (finest == ST_GI_MAX_VOXEL_LEVELS)
 		{
-			left = true;
+			left = !tail;
 			break;
 		}
 #ifdef ST_GI_CELL_MARCH
 		// The cells: a solid cell the ray entered since the last sample ends it there (searched where the samples hold any
 		// occupancy, or while the ray is still in the solid it started in).
 		float solidT = -1.0;
-		if (step == 0u)
+		uint solidLevel = previousLevel;
+		if (cells && step == 0u)
 			opened = occupancy <= 0.0 || !IsInSolidCell(finest, position);
-		else if (occupancy > 0.0 || previousOccupancy > 0.0 || !opened)
-			solidT = FindSolidCell(origin, direction, previousT, t, previousLevel, opened);
+		else if (cells && (occupancy > 0.0 || previousOccupancy > 0.0 || !opened))
+		{
+			if (loadedLevel != previousLevel)
+			{
+				loadedLevel = previousLevel;
+				loadedVoxel = int3(-2147483647, 0, 0);
+			}
+			solidT = FindSolidCell(origin, direction, previousT, t, previousLevel, opened, loadedVoxel, loadedCells);
+		}
 		previousT = t;
 		previousOccupancy = occupancy;
 		previousLevel = finest;
 		[branch]
 		if (solidT >= 0.0)
 		{
-			if (solidT < start)
-			{
-				// Closed in the lead-in, without light: taking the light half a cell before the cell there (as in the interval) let
-				// the paired rooms' room B read 0.99 of its bound's 0.65 by its east wall's foot.
-				light = float3(0.0, 0.0, 0.0);
-				runWeight = 0.0;
-				transmittance = 0.0;
-				break;
-			}
-			if (!inRun)
-			{
-				light += runWeight * runRadiance;
-				runWeight = 0.0;
-				float before = max(solidT - 0.5 * u_GI.Levels[finest].Origin.w / float(ST_GI_CELLS), 0.0);
-				runRadiance = SampleSurfaceRadiance(origin + direction * before, minimumLevel, direction);
-			}
-			runWeight += transmittance;
-			if (solidT > 0.0)
-				hit += hitTransmittance * float3(solidT, solidT * solidT, 1.0);
-			transmittance = 0.0;
+			TakeSolidCell(origin, direction, solidT, solidLevel, firstT, inRun, light, runWeight, runRadiance, transmittance, hit, hitTransmittance);
 			break;
 		}
+		if (tail)
+			break;
 #endif
 		if (occupancy > 0.0 && (t >= start || occupancy >= ST_GI_LEAD_IN_OCCUPANCY))
 		{
@@ -226,6 +252,15 @@ float4 MarchRayFrom(float3 origin, float3 direction, float start, float end, boo
 			inRun = false;
 		}
 		t += ST_GI_STEP_VOXELS * u_GI.Levels[finest].Origin.w;
+#ifdef ST_GI_CELL_MARCH
+		// The tail, from the last sample to `end` (less than a step): one pass more, at `end`, that searches the cells as a step
+		// does and takes no sample of its own (the stretch from `end` on is the parent's ray's).
+		if (cells && !top && t >= end)
+		{
+			tail = true;
+			t = end;
+		}
+#endif
 	}
 	light += runWeight * runRadiance;
 	if (transmittance < ST_GI_TRANSMITTANCE_CUTOFF)
@@ -234,10 +269,11 @@ float4 MarchRayFrom(float3 origin, float3 direction, float start, float end, boo
 }
 
 // MarchRayFrom without a lead-in: a cascade's own rays (the merge's bent rays continue each other from the probe on, so nothing
-// before an interval's start is left to absorb).
-float4 MarchRay(float3 origin, float3 direction, float start, float end, bool top, uint minimumLevel, out bool left, out float3 hit)
+// before an interval's start is left to absorb). `cells` false marches through the trilinear occupancy alone where the passes
+// compiled with the cells keep it (a ray whose light the merge replaces: FieldReduce.comp's straight ray, its depth moments only).
+float4 MarchRay(float3 origin, float3 direction, float start, float end, bool top, uint minimumLevel, out bool left, out float3 hit, bool cells = true)
 {
-	return MarchRayFrom(origin, direction, start, end, top, minimumLevel, 0.0, left, hit);
+	return MarchRayFrom(origin, direction, start, end, top, minimumLevel, 0.0, left, hit, cells);
 }
 
 // The share of a probe's rays that it marches on itself (GIMerge.slang's MarchOrphanRay) instead of the merge's bent rays: 0 where
