@@ -631,14 +631,19 @@ namespace Strata
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		const ImGuiStyle& style = ImGui::GetStyle();
 		const Ref<Scene> parked = context.GetParkedScene();
-		const std::string& prefab = context.GetEditScene()->GetName();
+		const std::string prefab = context.GetEditScene()->GetName();
 		const bool modified = context.IsSceneModified();
+		// After the rows are drawn (m_Deferred): going back replaces the edited scene at once when nothing is unsaved, and the
+		// rows of this frame are the prefab scene's, which is then released in the background.
 		auto back = [this, &context, &runner, &commands]()
 		{
-			if (m_Shell)
-				m_Shell->LeavePrefabEdit();
-			else
-				RunEditorCommandDeferred(runner, context, commands, "prefab.endEdit");
+			m_Deferred.push_back([this, &context, &runner, &commands]()
+			{
+				if (m_Shell)
+					m_Shell->LeavePrefabEdit();
+				else
+					RunEditorCommandDeferred(runner, context, commands, "prefab.endEdit");
+			});
 		};
 
 		// The buttons at the right, as wide as their labels in the current font.

@@ -4437,6 +4437,8 @@ editor, previewed in the Scene view while the scene is edited.
   (`EditorShell::EditPrefab`/`LeavePrefabEdit`); window close, the title, New Project and Open Sample count both too.
   Play, Save As and the prefab inside itself are refused while editing. Tab bound to a view's action is owned by the view
   under the pointer (`ImGui::SetKeyOwner`), so ImGui's keyboard navigation never moves the focus into another panel.
+- Back with nothing unsaved replaces the edited scene at once, inside the click: a panel that holds the scene or rows built
+  from it for the rest of its draw runs Back after drawing (the Hierarchy's breadcrumb queues it in its deferred actions).
 
 ### Command conventions
 
