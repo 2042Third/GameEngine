@@ -3611,7 +3611,7 @@ namespace Strata
 		// the masks are not drawn, and opaque surfaces keep the fixed filter (their data names no layer).
 		if (!m_SoftShadowMasks.empty() && !EnsureSoftShadowMaskPipeline())
 		{
-			m_Errors.Report("failed to create the soft shadow masks' binding set; point and spot lights' opaque surfaces keep the fixed filter");
+			m_Errors.Report("failed to create the soft shadow masks' targets or binding sets; point and spot lights' opaque surfaces keep the fixed filter");
 			for (RenderData::LocalShadowData& data : m_LocalShadowData)
 				data.Penumbra.w = 0.0f;
 			for (LocalShadowLight& light : m_LocalShadowLights)

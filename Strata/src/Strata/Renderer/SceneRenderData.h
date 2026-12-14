@@ -366,8 +366,8 @@ namespace Strata
 		// loses a mask changes between the filters over a fade (SceneRenderer::AssignSoftShadowMasks).
 		constexpr uint32_t c_MaxSoftLocalShadowMasks = 8;
 		// The soft lights' masks are evaluated and blurred at half resolution, each pixel standing for the full-resolution pixel
-		// at this many times its coordinates (Effects/LocalScreenShadows.frag's c_Stride), then brought to full resolution by
-		// Effects/LocalScreenShadowsUpsample.frag.
+		// at this many times its coordinates (Effects/LocalScreenShadows.frag's c_Stride, which changes with it), then brought to
+		// full resolution by Effects/LocalScreenShadowsUpsample.frag.
 		constexpr uint32_t c_SoftShadowMaskStride = 2;
 		// Effects/LocalScreenShadows.frag: the soft point or spot light whose mask a pass draws.
 		struct LocalShadowMaskParameters

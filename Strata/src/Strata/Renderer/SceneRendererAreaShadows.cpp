@@ -252,7 +252,6 @@ namespace Strata
 			m_AreaShadowScratch = std::move(scratch);
 			m_AreaShadowScratchFramebuffers = std::move(scratchFramebuffers);
 			m_AreaShadowMaskSet = nullptr; // Name the new targets
-			m_SoftShadowMaskSet = nullptr;
 			m_AreaShadowBlurSets = {};
 		}
 		if (!m_AreaShadowMaskPipeline)

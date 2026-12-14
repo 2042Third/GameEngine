@@ -382,7 +382,9 @@ SoftLocalShadowSample FilterSoftLocalShadow(uint slot, LocalShadowLookup lookup,
 	// Gathers of 2 x 2 texels, each kept whole inside the tile: the four under the lookup first (a caster whose penumbra is
 	// narrower than a texel, a crate seen by a small bulb, blocks only there, its texels farther off lying beside every path to
 	// the receiver), then c_SoftLocalShadowSearchGathers on a Vogel disk over the search's radius. A gather's components are
-	// its texels (x0, y1), (x1, y1), (x1, y0), (x0, y0) for the first texel (x0, y0) of its footprint.
+	// its texels (x0, y1), (x1, y1), (x1, y0), (x0, y0) for the first texel (x0, y0) of its footprint. Each gathers at the corner
+	// its four texels share, where the hardware's footprint (chosen from the coordinate in fixed point) cannot differ from the one
+	// the references are computed for, as it can at a point near a texel's center.
 	float2 gatherLowest = view.TileMin + 1.0;
 	float2 gatherHighest = view.TileMax - 1.0;
 	for (int gather = 0; gather <= c_SoftLocalShadowSearchGathers; gather++)
@@ -394,9 +396,9 @@ SoftLocalShadowSample FilterSoftLocalShadow(uint slot, LocalShadowLookup lookup,
 			offset = searchRadius * sqrt(share) * searchDirection;
 			searchDirection = mul(golden, searchDirection);
 		}
-		float2 position = clamp(view.Texel + offset, gatherLowest, gatherHighest);
-		float4 depths = u_LocalShadowAtlas.GatherRed(u_LinearClampSampler, position / atlasSize);
-		float2 first = floor(position - 0.5) + 0.5 - view.Texel; // The first texel's center from the lookup
+		float2 corner = floor(clamp(view.Texel + offset, gatherLowest, gatherHighest) - 0.5) + 1.0;
+		float4 depths = u_LocalShadowAtlas.GatherRed(u_LinearClampSampler, corner / atlasSize);
+		float2 first = corner - 0.5 - view.Texel; // The first texel's center from the lookup
 		float4 references = float4(GetSoftLocalShadowBlockerReference(view, first + float2(0.0, 1.0)),
 			GetSoftLocalShadowBlockerReference(view, first + float2(1.0, 1.0)), GetSoftLocalShadowBlockerReference(view, first + float2(1.0, 0.0)),
 			GetSoftLocalShadowBlockerReference(view, first));
