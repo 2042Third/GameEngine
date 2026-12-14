@@ -6,6 +6,7 @@
 #include "Editor/PrefabSync.h"
 #include "Editor/SceneRecovery.h"
 #include "Editor/UndoStack.h"
+#include "Editor/VFXPreview.h"
 
 #include <Strata/Animation/AnimationPreview.h>
 #include <Strata/Asset/AssetResidency.h>
@@ -63,6 +64,8 @@ namespace Strata
 		std::vector<UUID> Selection;
 		AssetHandle InspectedAsset = UUID::Null();
 		Scope<AnimationPreview> Preview;
+		// The particle preview of the scene (its pinned effects, Play All, speed): it refers to the scene, as Preview does.
+		Scope<VFXPreview> Effects;
 		// Not an observer of the undo stack while it is parked.
 		Scope<EditorWorld> World;
 		Scope<SceneRecovery::ParkedJournal> Journal;

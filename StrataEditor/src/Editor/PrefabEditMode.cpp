@@ -261,6 +261,7 @@ namespace Strata
 		AdoptProjectLayers(*m_EditScene, prefab);
 		m_SceneHandle = prefab;
 		CreateAnimationPreview();
+		m_VFXPreview = CreateScope<VFXPreview>(*m_EditScene);
 		m_Viewport.RestoreSceneCursor(prefab);
 		const auto [file, path] = GetSceneFile(prefab);
 		m_Recovery->BeginScene(*m_EditScene, prefab, file, path);
@@ -294,6 +295,7 @@ namespace Strata
 		m_Viewport.StoreSceneCamera(m_SceneHandle);
 		m_PendingFrame.reset();
 		parked->Preview = std::move(m_AnimationPreview);
+		parked->Effects = std::move(m_VFXPreview);
 		if (m_World)
 		{
 			m_UndoStack.RemoveObserver(m_World.get());
@@ -319,6 +321,7 @@ namespace Strata
 		m_Viewport.GetVisibility().Prune(*m_EditScene, m_SceneHandle);
 		m_PendingFrame.reset();
 		m_AnimationPreview.reset(); // Of the scene that goes, which it refers to
+		m_VFXPreview.reset();        // Likewise
 		ClearSelection();
 		m_UndoStack.Clear();
 		Scene::ReleaseInBackground(std::exchange(m_EditScene, CreateRef<Scene>()));
@@ -335,6 +338,9 @@ namespace Strata
 		m_AnimationPreview = std::move(parked->Preview);
 		if (!m_AnimationPreview)
 			CreateAnimationPreview();
+		m_VFXPreview = std::move(parked->Effects);
+		if (!m_VFXPreview)
+			m_VFXPreview = CreateScope<VFXPreview>(*m_EditScene);
 		m_World = std::move(parked->World);
 		if (m_World)
 			m_UndoStack.AddObserver(m_World.get());

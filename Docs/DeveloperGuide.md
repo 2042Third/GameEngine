@@ -4408,8 +4408,8 @@ editor, previewed in the Scene view while the scene is edited.
   (`EditorContext::BeginEditPrefab`/`EndEditPrefab`, `Editor/PrefabEditMode.cpp`; commands `prefab.edit` and
   `prefab.endEdit`, Edit kind like `scene.open`, so replays repeat them). Parking moves the scene object, its undo
   history (`UndoStack::TakeHistory`/`RestoreHistory`: a new generation, observers hear nothing), its recovery journal
-  (`SceneRecovery::ParkScene`/`ResumeScene`), its world (`EditorWorld` stops observing the stack), animation preview,
-  cameras, cursor, selection, inspected asset, an untitled scene's hidden and locked entities
+  (`SceneRecovery::ParkScene`/`ResumeScene`), its world (`EditorWorld` stops observing the stack), animation and particle
+  previews (the prefab gets its own: `FindVFXPreview` previews the edited document's effects), cameras, cursor, selection, inspected asset, an untitled scene's hidden and locked entities
   (`EditorVisibility::TakeUntitledSets`), the prefab sync's baselines (`PrefabSync::Park`) and pins of the resident assets
   its saved form uses (`GetDependencyClosure`, `AssetPin`: no trim lets them go) into `EditorContext::ParkedScene`; Back
   puts them back as they were and applies the project's collision layers and timing to it. Code that keeps state per edited

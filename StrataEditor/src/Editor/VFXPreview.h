@@ -118,6 +118,8 @@ namespace Strata
 		EffectInstanceID FindInstance(UUID entity) const;
 		// The entities whose effects play, in UUID order.
 		const std::vector<UUID>& GetPreviewedEntities() const { return m_Previewed; }
+		// The scene whose effects it previews: the edited one (prefab edit mode parks it with the scene it set aside).
+		const Scene& GetScene() const { return m_Scene; }
 		uint32_t GetPreviewedCount() const { return static_cast<uint32_t>(m_Instances.size()); }
 		// The preview's steps so far (its own count: the edited scene's fixed step count does not run while it is edited).
 		uint64_t GetStepCount() const { return m_StepCount; }

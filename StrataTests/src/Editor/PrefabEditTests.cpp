@@ -14,6 +14,7 @@
 #include "Editor/SaveTestUtils.h"
 #include "Editor/SceneRecovery.h"
 #include "Editor/UndoStack.h"
+#include "Editor/VFXPreview.h"
 #include "EditorLayer.h"
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/SceneHierarchyPanel.h"
@@ -795,6 +796,30 @@ TEST_SUITE("Editor.PrefabEdit")
 		REQUIRE(harness.Context.WaitForSceneLoad());
 		CHECK(harness.Context.IsEditingPrefab());
 		CHECK(harness.Context.GetEditScene()->GetName() == "Lamp");
+	}
+
+	TEST_CASE("The particle preview previews the edited document: the prefab's own in the mode, the scene's again after Back")
+	{
+		EditHarness harness("PrefabEditVFXPreview");
+		const LampScene setup(harness);
+		const VFXPreview* scenePreview = harness.Context.FindVFXPreview();
+		REQUIRE(scenePreview);
+		CHECK(&scenePreview->GetScene() == harness.Context.GetEditScene().get());
+
+		harness.Run("prefab.edit", { { "prefab", setup.Prefab } });
+		REQUIRE(harness.Context.IsEditingPrefab());
+		const VFXPreview* prefabPreview = harness.Context.FindVFXPreview();
+		REQUIRE(prefabPreview);
+		CHECK(prefabPreview != scenePreview);
+		CHECK(&prefabPreview->GetScene() == harness.Context.GetEditScene().get());
+		harness.Frames(2);
+
+		// Back puts the scene's own preview back with the scene.
+		harness.Run("prefab.endEdit", { { "force", true } });
+		REQUIRE_FALSE(harness.Context.IsEditingPrefab());
+		CHECK(harness.Context.FindVFXPreview() == scenePreview);
+		CHECK(&harness.Context.FindVFXPreview()->GetScene() == harness.Context.GetEditScene().get());
+		harness.Frames(2);
 	}
 
 	TEST_CASE("A world parked behind a prefab hears none of the prefab's edits, and follows its own again after Back")
