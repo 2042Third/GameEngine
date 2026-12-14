@@ -22,6 +22,8 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -248,26 +250,66 @@ TEST_SUITE("Renderer.DebugDraw")
 		for (const DebugLineVertex& vertex : shapes.subspan(0, 2 * 12))
 			farthest = std::max(farthest, -vertex.Position.z);
 		CHECK(farthest == doctest::Approx(settings.MaxCameraFrustumLength));
+	}
+#endif
 
-		// Only the listed cameras' frustums are long: the others end at the display size, as Blender's cameras.
-		const auto frustumLength = [&](std::span<const Entity> listed)
+	TEST_CASE("Only the listed cameras' frustums are long: the others, perspective or orthographic, end at the display size")
+	{
+		// Three cameras looking down -Z, far enough apart along X that their frustums' lines tell them apart.
+		Scene scene;
+		const auto addCamera = [&scene](const char* name, float x, ProjectionType projection)
 		{
+			Entity entity = scene.CreateEntity(name);
+			entity.GetComponent<TransformComponent>().Translation = glm::vec3(x, 0.0f, 0.0f);
+			entity.AddComponent<CameraComponent>().Projection = projection;
+			return entity;
+		};
+		const Entity left = addCamera("Left", -100.0f, ProjectionType::Perspective);
+		const Entity middle = addCamera("Middle", 0.0f, ProjectionType::Perspective);
+		const Entity ortho = addCamera("Ortho", 100.0f, ProjectionType::Orthographic);
+		scene.UpdateWorldTransforms();
+
+		DebugDraw debugDraw;
+		SceneGizmoSettings settings;
+		settings.Lights = false;
+		settings.Colliders = false;
+		settings.Depth = DebugDrawDepth::OnTop;
+		// How far each camera's frustum reaches, its lines found by their distance along X.
+		const auto lengths = [&](std::vector<Entity> listed)
+		{
+			std::sort(listed.begin(), listed.end(), [](const Entity& a, const Entity& b) { return a.GetHandle() < b.GetHandle(); });
 			debugDraw.Clear();
 			settings.AllCameraFrustums = false;
 			settings.CameraFrustumEntities = listed;
 			DrawSceneGizmos(debugDraw, scene, settings);
-			const std::span<const DebugLineVertex> lines = debugDraw.GetLines(DebugDrawDepth::OnTop);
-			REQUIRE(lines.size() >= 2 * 12);
-			float length = 0.0f;
-			for (const DebugLineVertex& vertex : lines.subspan(0, 2 * 12))
-				length = std::max(length, -vertex.Position.z);
-			return length;
+			std::array<float, 3> reach {};
+			for (const DebugLineVertex& vertex : debugDraw.GetLines(DebugDrawDepth::OnTop))
+			{
+				const size_t camera = vertex.Position.x < -50.0f ? 0 : (vertex.Position.x > 50.0f ? 2 : 1);
+				reach[camera] = std::max(reach[camera], -vertex.Position.z);
+			}
+			return reach;
 		};
-		CHECK(frustumLength({}) == doctest::Approx(settings.CameraDisplaySize));
-		const Entity listed[] = { camera };
-		CHECK(frustumLength(listed) == doctest::Approx(settings.MaxCameraFrustumLength));
+		std::array<float, 3> reach = lengths({});
+		for (float length : reach)
+			CHECK(length == doctest::Approx(settings.CameraDisplaySize));
+		reach = lengths({ middle });
+		CHECK(reach[0] == doctest::Approx(settings.CameraDisplaySize));
+		CHECK(reach[1] == doctest::Approx(settings.MaxCameraFrustumLength));
+		CHECK(reach[2] == doctest::Approx(settings.CameraDisplaySize));
+		reach = lengths({ ortho, left });
+		CHECK(reach[0] == doctest::Approx(settings.MaxCameraFrustumLength));
+		CHECK(reach[1] == doctest::Approx(settings.CameraDisplaySize));
+		CHECK(reach[2] == doctest::Approx(settings.MaxCameraFrustumLength));
+		// Every frustum long, as before the setting.
+		settings.AllCameraFrustums = true;
+		debugDraw.Clear();
+		DrawSceneGizmos(debugDraw, scene, settings);
+		float farthest = 0.0f;
+		for (const DebugLineVertex& vertex : debugDraw.GetLines(DebugDrawDepth::OnTop))
+			farthest = std::max(farthest, -vertex.Position.z);
+		CHECK(farthest == doctest::Approx(settings.MaxCameraFrustumLength));
 	}
-#endif
 
 #if ST_WITH_PHYSICS
 	TEST_CASE("Character controllers show an upright capsule standing on their origin")
