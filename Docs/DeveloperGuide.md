@@ -6985,7 +6985,11 @@ lights, Post Process and the sky), and never a resolution below the output's.
   the light's disk beyond the edge, 0.054, 0.196, 0.5, 0.804 and 0.946 at -5/6, -1/2, 0, 1/2 and 5/6 of the radius from
   it, within 0.08), contact hardening, a crate's shadow on the floor in a side view (bare, and inside a lamp's shade and
   cage, with the shade's umbra on the ceiling above), a lit step's edge in front of a floor in umbra (the half-resolution
-  mask's upsample mixes neither into the other), a penumbra straddling the seam between cube faces (it fails
+  mask's upsample mixes neither into the other), a plate's shadow's edges on the floor seen in front of it and under it
+  and a bar a pixel tall in umbra, each across both parities of the samples, the grain of a wide and a medium penumbra and
+  a strafe across one seen from above (no more shimmer than the sun's soft shadow; a tap without the blur fails both), odd
+  viewport sizes and a resize back, rect lights' and soft lights' masks in one array as either comes and goes, a
+  transparent sheet in a penumbra (as the floor under it), a penumbra straddling the seam between cube faces (it fails
   without the soft guard band), a ceiling a bare bulb grazes keeping its light, nine soft lamps at once (eight masks, every
   lamp's umbra and lit side), the failure of the ranges (reported once, the fixed filter's image to the pixel), Fixed and
   radius 0 giving the same image, a still view's images alike, and the switch to LightSize and back and a radius to 0 and
