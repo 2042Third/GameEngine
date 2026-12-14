@@ -37,10 +37,10 @@ namespace Strata
 		// ApplyNeverBlack: a twentieth of the light of the probes toward the viewer). Off is the join without it: what the
 		// tests compare the floor with.
 		bool NeverBlack = true;
-		// Whether the voxels keep their sub-voxel cells (GlobalIlluminationLayout::Cells; Docs/DeveloperGuide.md, "Global
-		// illumination", sub-voxel cells) and the marches stop at them (the cell march: rays no longer pass thin walls or coarse
-		// voxels a wall half fills). On by default; off is the march through the trilinear occupancy alone, which the tests
-		// compare with.
+		// Whether the voxels keep the sub-voxel cells every GI level's layout has (GlobalIlluminationLayout::Cells;
+		// Docs/DeveloperGuide.md, "Global illumination", sub-voxel cells) and the marches stop at them (the cell march: rays no
+		// longer pass thin walls or coarse voxels a wall half fills). On by default; off drops them, and the march goes through the
+		// trilinear occupancy alone, which the tests compare with.
 		bool SubVoxelCells = true;
 	};
 
@@ -147,8 +147,9 @@ namespace Strata
 		float OrphanWeight = 0.0f;
 		NearProbeLayout NearProbes;
 		// Whether the voxels keep their sub-voxel cells (c_GICellsPerAxis^3 a voxel: a texture per level, the scratch's cell words,
-		// the movers' backup of them; Docs/DeveloperGuide.md, "Global illumination", sub-voxel cells). No quality level sets it:
-		// the renderer takes GlobalIlluminationSettings::SubVoxelCells. Without them a level binds a texel in their place.
+		// the movers' backup of them; Docs/DeveloperGuide.md, "Global illumination", sub-voxel cells). Every quality level keeps them
+		// (part of the level's cost); GlobalIlluminationSettings::SubVoxelCells off drops them (what the tests compare with). Without
+		// them a level binds a texel in their place.
 		bool Cells = false;
 
 		GlobalIlluminationMemory GetMemory() const;

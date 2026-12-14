@@ -3310,7 +3310,7 @@ namespace Strata
 			std::optional<GlobalIlluminationLayout> giLayout = GlobalIllumination::ComputeLayout(giLevel != GlobalIlluminationLevel::Off ? giLevel
 				: GlobalIlluminationLevel::High);
 			if (giLayout)
-				giLayout->Cells = m_Specification.GlobalIllumination.SubVoxelCells;
+				giLayout->Cells = giLayout->Cells && m_Specification.GlobalIllumination.SubVoxelCells;
 			m_GIFrame = giLayout && EnsureGlobalIlluminationResources(*giLayout);
 			giFailed = !m_GIFrame;
 		}

@@ -3045,17 +3045,20 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationJoin")
 		const AssetHandle material = assets.AddMaterial(dielectric);
 		// The sphere's light at its center (x) and rim (y): without GI, with one bounce and with every bounce, then both again
 		// with the sphere (and the camera) moved off the probes' grid; then at Ultra, whose near probes hold the sphere (every
-		// bounce, on the grid and off it).
+		// bounce, on the grid and off it); then with one bounce on and off the grid without the sub-voxel cells (the march through
+		// the trilinear occupancy alone, GlobalIlluminationSettings::SubVoxelCells off), within the same tolerances.
 		struct Furnace
 		{
 			bool Asked = false;
 			float BounceGain = 0.0f;
 			glm::vec3 Position { 0.0f };
 			GlobalIlluminationLevel Level = GlobalIlluminationLevel::High;
+			bool Cells = true;
 			glm::vec2 Light { 0.0f };
 		};
-		Furnace furnaces[7] = { { false, 0.0f }, { true, 0.0f }, { true, 1.0f }, { true, 0.0f, offGrid }, { true, 1.0f, offGrid },
-			{ true, 1.0f, glm::vec3(0.0f), GlobalIlluminationLevel::Ultra }, { true, 1.0f, offGrid, GlobalIlluminationLevel::Ultra } };
+		Furnace furnaces[9] = { { false, 0.0f }, { true, 0.0f }, { true, 1.0f }, { true, 0.0f, offGrid }, { true, 1.0f, offGrid },
+			{ true, 1.0f, glm::vec3(0.0f), GlobalIlluminationLevel::Ultra }, { true, 1.0f, offGrid, GlobalIlluminationLevel::Ultra },
+			{ true, 0.0f, glm::vec3(0.0f), GlobalIlluminationLevel::High, false }, { true, 0.0f, offGrid, GlobalIlluminationLevel::High, false } };
 		for (Furnace& furnace : furnaces)
 		{
 			Scene scene;
@@ -3064,6 +3067,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationJoin")
 			AddMesh(scene, BuiltinAssets::SphereMesh, material, furnace.Position, "Sphere");
 			SceneRendererSpecification specification = RoomSpecification(furnace.Level, furnace.BounceGain);
 			specification.TextureStreaming = false;
+			specification.GlobalIllumination.SubVoxelCells = furnace.Cells;
 			SceneRenderer renderer(specification);
 			renderer.SetViewportSize(c_Size, c_Size);
 			const SceneCamera camera = OrthographicLookAt(furnace.Position + glm::vec3(0.0f, 0.0f, 3.0f), furnace.Position, c_View);
@@ -3097,12 +3101,16 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationJoin")
 		const glm::vec2 offGridBounced = furnaces[4].Light / furnaces[0].Light;
 		const glm::vec2 ultra = furnaces[5].Light / furnaces[0].Light;
 		const glm::vec2 offGridUltra = furnaces[6].Light / furnaces[0].Light;
+		const glm::vec2 withoutCells = furnaces[7].Light / furnaces[0].Light;
+		const glm::vec2 offGridWithoutCells = furnaces[8].Light / furnaces[0].Light;
 		MESSAGE("Furnace with GI: center " << once.x << ", rim " << once.y << " of today's with one bounce; center " << bounced.x << ", rim " << bounced.y
 			<< " with every bounce");
 		MESSAGE("Furnace with GI, the sphere off the probes' grid: center " << offGridOnce.x << ", rim " << offGridOnce.y << " with one bounce; center "
 			<< offGridBounced.x << ", rim " << offGridBounced.y << " with every bounce");
 		MESSAGE("Furnace with GI at Ultra, every bounce: center " << ultra.x << ", rim " << ultra.y << "; off the probes' grid: center " << offGridUltra.x
 			<< ", rim " << offGridUltra.y);
+		MESSAGE("Furnace with GI without the cells, one bounce: center " << withoutCells.x << ", rim " << withoutCells.y << "; off the probes' grid: center "
+			<< offGridWithoutCells.x << ", rim " << offGridWithoutCells.y);
 		CHECK(std::abs(once.x - 1.0f) <= c_Tolerance);
 		CHECK(std::abs(once.y - 1.0f) <= c_RimTolerance);
 		CHECK(std::abs(bounced.x - 1.0f) <= c_Tolerance);
@@ -3115,6 +3123,10 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationJoin")
 		CHECK(std::abs(ultra.y - 1.0f) <= c_RimTolerance);
 		CHECK(std::abs(offGridUltra.x - 1.0f) <= c_OffGridTolerance);
 		CHECK(std::abs(offGridUltra.y - 1.0f) <= c_UltraOffGridRimTolerance);
+		CHECK(std::abs(withoutCells.x - 1.0f) <= c_Tolerance);
+		CHECK(std::abs(withoutCells.y - 1.0f) <= c_RimTolerance);
+		CHECK(std::abs(offGridWithoutCells.x - 1.0f) <= c_OffGridTolerance);
+		CHECK(std::abs(offGridWithoutCells.y - 1.0f) <= c_RimTolerance);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

@@ -7007,9 +7007,10 @@ probe-field levels and local lights follow.
   items), and `VoxelFill` marks every voxel whose sum is not 0 and that no triangle marked as interior (occupancy 1, no
   albedo, no normal): probes inside walls die, sealed rooms stay dark. A closed mesh with a glass or cut-out part is
   voxelized open.
-- **Sub-voxel cells** (W10-GI-3; `GlobalIlluminationSettings::SubVoxelCells`, on by default, sets
-  `GlobalIlluminationLayout::Cells`; turned off, each level binds an uncounted one-texel placeholder,
-  `ReadGlobalIlluminationVoxels` refuses them and the marches read the trilinear occupancy alone): each voxel holds 4 x 4 x 4
+- **Sub-voxel cells** (W10-GI-3; every quality level's layout keeps them, `GlobalIlluminationLayout::Cells`, part of the
+  level's cost; `GlobalIlluminationSettings::SubVoxelCells` off drops them, for the tests' comparisons: each level then binds
+  an uncounted one-texel placeholder, the zero uint texel a level without cells binds, `ReadGlobalIlluminationVoxels` refuses
+  them and the marches read the trilinear occupancy alone): each voxel holds 4 x 4 x 4
   cells (`c_GICellsPerAxis`, 2.5 cm at High's level 0), one bit each (`<renderer>.GI.Cells<l>`, RGBA16_UINT holding two
   words, `PackCellTexel`: RG32_UINT needs the extended storage formats; cell x + 4 y + 16 z, the low word first). A
   triangle marks the cells it reaches by the voxels' own rule at the cells' scale
@@ -7251,7 +7252,10 @@ probe-field levels and local lights follow.
   with the guard (up to 0.06 without it), but Low's 0.2 m voxels hold its walls faintly (up to 0.004 at a point against the bound's
   0.0017), the paired rooms' shared wall lets up to 0.0047 of room A's light into room B at High (marched from level 0 in
   every cascade, none: level 1's 0.2 m voxels straddle it), and the 0.2 m-wall room from 8 m reads 9% off; the voxels'
-  sub-voxel cells close that path (the cell march, above); a run of occupied samples reads the light at its first sample
+  sub-voxel cells close that path (the cell march, above: the sealed room and the paired rooms within their bound at High,
+  Low and Ultra), but the 0.2 m-wall room's inside still reads 2.48 times the tracer's light (median, from 8 m: each voxel
+  keeps one radiance, and the trilinear runs at level 1 read the wall's sunlit outside; two radiances for two-sided voxels,
+  research P3 B, are not built) and its open side 9% off; a run of occupied samples reads the light at its first sample
   and again at every sample up to `c_GIRefreshOccupancy` full, the layer in front of the surface it entered, never
   deeper, so a thin wall's far face sends nothing through its near one; the miss rule: an unabsorbed ray continues into
   the parents' merged rays, only the top cascade, leaving the clipmap, reads the sky; the orphan rule (High and Ultra:
