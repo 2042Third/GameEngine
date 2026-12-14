@@ -2,6 +2,7 @@
 
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorViewport.h"
 #include "Editor/ViewportToolSettings.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorPanelRegistry.h"
@@ -83,13 +84,20 @@ namespace Strata
 			{ "Viewport.ToolMenu.Move", "Move", GizmoOperation::Translate, KeymapActions::c_GizmoMove },
 			{ "Viewport.ToolMenu.Rotate", "Rotate", GizmoOperation::Rotate, KeymapActions::c_GizmoRotate },
 			{ "Viewport.ToolMenu.Scale", "Scale", GizmoOperation::Scale, KeymapActions::c_GizmoScale },
-			{ "Viewport.ToolMenu.Resize", "Resize", GizmoOperation::Resize, KeymapActions::c_ResizeTool } };
+			{ "Viewport.ToolMenu.Resize", "Resize", GizmoOperation::Resize, KeymapActions::c_ResizeTool },
+			{ "Viewport.ToolMenu.Measure", "Measure", GizmoOperation::Measure, KeymapActions::c_MeasureTool } };
 		for (const Item& item : items)
 		{
 			if (ImGui::MenuItem(item.Label, KeymapInput::GetShortcutText(item.Action), settings.Gizmo == item.Operation))
 				RunEditorCommand(editor, context.Panel.Commands, "viewport.setSettings", { { "gizmo", GizmoOperationToString(item.Operation) } });
 			UI::ItemProbe::Record(item.Probe);
 		}
+		// The Measure tool's rulers stay until cleared, whichever tool is on.
+		ImGui::Separator();
+		const bool rulers = !editor.GetViewport().GetRulers().empty();
+		if (ImGui::MenuItem("Clear Rulers", nullptr, false, rulers))
+			RunEditorCommand(editor, context.Panel.Commands, "viewport.clearRulers", nlohmann::json::object());
+		UI::ItemProbe::Record("Viewport.ToolMenu.ClearRulers", rulers);
 		ImGui::EndPopup();
 		return false;
 	}

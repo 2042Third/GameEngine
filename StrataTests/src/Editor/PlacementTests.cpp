@@ -843,7 +843,7 @@ TEST_SUITE("Editor.UI.Placement")
 		editor.Run("camera.set", { { "position", { 2.0, 4.0, 7.0 } }, { "target", { 2.0, 1.5, -3.0 } } });
 		editor.Frames(3);
 		REQUIRE(editor.Click("Hierarchy.Create"));
-		for (const char* mesh : { "Create.Cube", "Create.Sphere", "Create.Plane", "Create.Cylinder", "Create.Capsule", "Create.Cone", "Create.Torus" })
+		for (const char* mesh : { "Create.Cube", "Create.Sphere", "Create.Plane", "Create.Cylinder", "Create.Capsule", "Create.Cone", "Create.Torus", "Create.Wedge" })
 			CHECK_MESSAGE(UI::ItemProbe::Find(mesh).has_value(), mesh);
 		REQUIRE(editor.Click("Create.Cube"));
 		const Entity cube = editor.Context().GetPrimarySelection();

@@ -6,6 +6,7 @@
 #include "Editor/EditorVisibility.h"
 #include "Editor/SceneRaycast.h"
 #include "Editor/ViewportToolSettings.h"
+#include "Panels/ViewportSnap.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
 #include "UI/KeymapInput.h"
@@ -298,7 +299,8 @@ namespace Strata
 		m_Typed.clear();
 		m_Moved = false;
 		m_Modal = false;
-		m_Snapped = SnapTarget::None;
+		m_Snapped.reset();
+		m_SnapHit.reset();
 		const ImVec2 mouse = ImGui::GetIO().MousePos;
 		// Where the mouse took the face's axis (the handle sits outside the face): the face moves as far as that point does.
 		m_GrabDistance = GetAxisDistance(toolContext.GetRay(glm::vec2(mouse.x, mouse.y)), handle.Center, handle.Outward)
@@ -353,9 +355,38 @@ namespace Strata
 				filter))
 				snap.SurfacePoint = hit->Point;
 		}
-		if (!snap.SurfacePoint && settings.Snap != KeymapInput::IsDown(KeymapActions::c_SnapInvert) && settings.TranslateSnap > 0.0f)
+		const bool snapping = settings.Snap != KeymapInput::IsDown(KeymapActions::c_SnapInvert);
+		m_Snapped = snap.SurfacePoint ? std::optional<SnapTarget>(SnapTarget::Surface) : std::nullopt;
+		m_SnapHit.reset();
+		// The face goes where an element near the mouse lies along its axis (a vertex, an edge, the cursor...), as moves snap.
+		if (!snap.SurfacePoint && snapping)
+		{
+			if (const std::optional<SnapRequest> request = ViewportSnap::MakeRequest(toolContext, settings))
+			{
+				const std::vector<Entity>& ignored = m_Ignored;
+				const SceneQueryExclude resized = [&ignored](Entity entity)
+				{
+					// What is resized and its descendants (the children kept in place are listed themselves).
+					for (Entity walk = entity; walk; walk = walk.GetParent())
+					{
+						if (std::find(ignored.begin(), ignored.end(), walk) != ignored.end())
+							return true;
+					}
+					return false;
+				};
+				m_SnapHit = TransformSnap::FindTarget(*context.GetActiveScene(), *request, resized);
+				if (m_SnapHit)
+				{
+					snap.SurfacePoint = m_SnapHit->Point;
+					m_Snapped = m_SnapHit->Target;
+				}
+			}
+		}
+		if (!snap.SurfacePoint && snapping && settings.SnapTo.GetStep() && settings.TranslateSnap > 0.0f)
+		{
 			snap.GridStep = settings.TranslateSnap;
-		m_Snapped = snap.SurfacePoint ? SnapTarget::Surface : (snap.GridStep ? SnapTarget::Grid : SnapTarget::None);
+			m_Snapped = SnapTarget::Grid;
+		}
 		return m_Drag->GetLayout().GetDraggedSize(m_DragHandle.Axis, m_DragHandle.Side, m_LastDistance, snap);
 	}
 
@@ -415,6 +446,8 @@ namespace Strata
 		m_Drag.reset();
 		m_Typed.clear();
 		m_Ignored.clear();
+		m_SnapHit.reset();
+		m_Snapped.reset();
 		m_Modal = false;
 		m_Hovered = -1;
 	}
@@ -429,6 +462,8 @@ namespace Strata
 		m_Drag.reset();
 		m_Typed.clear();
 		m_Ignored.clear();
+		m_SnapHit.reset();
+		m_Snapped.reset();
 		m_Modal = false;
 		m_Hovered = -1;
 	}
@@ -445,12 +480,8 @@ namespace Strata
 		const std::string readout = fmt::format("{:.2f} m ({:+.2f})", size, change);
 		if (!m_Typed.empty())
 			return fmt::format("[{}] {}", m_Typed, readout);
-		switch (m_Snapped)
-		{
-			case SnapTarget::Grid:    return readout + " | grid";
-			case SnapTarget::Surface: return readout + " | surface";
-			case SnapTarget::None:    break;
-		}
+		if (m_Snapped)
+			return fmt::format("{} | {}", readout, GetSnapTargetReadout(*m_Snapped));
 		return readout;
 	}
 
@@ -529,6 +560,8 @@ namespace Strata
 			}
 		}
 
+		if (m_Drag && m_SnapHit)
+			ViewportSnap::DrawMarker(toolContext, *m_SnapHit);
 		if (m_Drag)
 			DrawReadout(toolContext);
 		else if (toolContext.ShowsHints)
@@ -556,6 +589,7 @@ namespace Strata
 				case GizmoOperation::Translate: name = "Move"; break;
 				case GizmoOperation::Rotate:    name = "Rotate"; break;
 				case GizmoOperation::Scale:     name = "Scale"; break;
+				case GizmoOperation::Measure:   name = "Measure"; break;
 				case GizmoOperation::Resize:    break;
 			}
 			m_Hint += fmt::format(" ({}: back to {})", chord, name);

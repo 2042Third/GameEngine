@@ -9,6 +9,8 @@
 #include "Editor/EditorVisibility.h"
 #include "Editor/HierarchyView.h"
 #include "Editor/PropertyEdit.h"
+#include "Editor/TransformEdit.h"
+#include "Editor/UndoStack.h"
 #include "Editor/ViewportSelection.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
@@ -226,6 +228,79 @@ namespace Strata
 			if (entities.empty())
 				return false;
 			return SelectReturned(context, RunEditorCommand(context, commands, "entity.duplicate", { { "entities", std::move(entities) } }));
+		}
+
+		void RecordRepeat(EditorContext& context, const TransformDelta& delta, TransformPivot pivot)
+		{
+			const UndoStack& undo = context.GetUndoStack();
+			context.GetViewport().SetRepeat({ delta, pivot, undo.GetLatestSerial(), undo.GetRecordCount() });
+		}
+
+		bool RepeatLast(EditorContext& context, const EditorCommandRegistry& commands)
+		{
+			EditorViewport& viewport = context.GetViewport();
+			UndoStack& undo = context.GetUndoStack();
+			auto tell = [&context](std::string message)
+			{
+				EditorNotification notification;
+				notification.Level = NotificationLevel::Info;
+				notification.Title = "Nothing repeated";
+				notification.Message = std::move(message);
+				context.GetNotifications().Post(std::move(notification));
+			};
+			// Only right after the duplicate and move it repeats (or its last repeat): any edit, undo or redo since ends it.
+			if (!viewport.CanRepeat(undo))
+			{
+				viewport.ClearRepeat();
+				tell("Repeat Last repeats a Shift+D duplicate and move right after it: duplicate and move something first");
+				return false;
+			}
+			const EditorViewport::RepeatRecord repeat = *viewport.GetRepeat();
+			// The copies go under the originals' parents: where the originals cannot move, neither can they. Checked before
+			// anything is copied, so a refusal leaves no step behind (not even one to redo).
+			std::optional<TransformDrag> check = TransformDrag::Begin(context, GizmoOperation::Translate, repeat.Pivot);
+			std::string error;
+			if (!check || !check->CanApplyDelta(context, repeat.Delta, &error))
+			{
+				if (check)
+					check->End(context);
+				viewport.ClearRepeat();
+				tell(fmt::format("The copies could not move: {}", error.empty() ? std::string("nothing is selected") : error));
+				return false;
+			}
+			check->End(context);
+
+			const uint64_t steps = undo.GetStepCount();
+			if (!DuplicateSelection(context, commands) || undo.GetStepCount() != steps + 1)
+			{
+				// Nothing was copied, or the copy recorded no step of its own (a game started meanwhile): nothing to repeat onto.
+				viewport.ClearRepeat();
+				return false;
+			}
+			const uint64_t duplicateSerial = undo.GetLatestSerial();
+			std::optional<TransformDrag> drag = TransformDrag::Begin(context, GizmoOperation::Translate, repeat.Pivot);
+			if (!drag || !drag->Apply(context, repeat.Delta, &error))
+			{
+				// Checked above; a script that changed the scene meanwhile is all that is left: the copies go again.
+				ST_WARN("Repeat Last: the copies could not move: {}", error.empty() ? std::string("nothing to move") : error);
+				if (drag)
+					drag->Cancel(context);
+				context.Undo();
+				viewport.ClearRepeat();
+				return false;
+			}
+			drag->End(context);
+			const std::optional<size_t> duplicate = undo.FindSerial(duplicateSerial);
+			if (duplicate && undo.GetPosition() == *duplicate + 2
+				&& undo.CombineLatest(duplicateSerial, fmt::format("{} and Move", undo.GetAction(*duplicate).GetName())))
+			{
+				RecordRepeat(context, repeat.Delta, repeat.Pivot);
+			}
+			else
+			{
+				viewport.ClearRepeat();
+			}
+			return true;
 		}
 
 		bool CopySelection(EditorContext& context, const EditorCommandRegistry& commands)

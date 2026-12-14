@@ -813,7 +813,7 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		CHECK(box.Offset.y + box.HalfExtents.y == doctest::Approx(0.0f));
 		CHECK(create({ "Create.Sphere" }).GetComponent<SphereColliderComponent>().Radius == 0.5f);
 		CHECK(create({ "Create.Capsule" }).HasComponent<CapsuleColliderComponent>());
-		for (const char* convex : { "Create.Cylinder", "Create.Cone", "Create.Torus" })
+		for (const char* convex : { "Create.Cylinder", "Create.Cone", "Create.Torus", "Create.Wedge" })
 		{
 			const Entity entity = create({ convex });
 			REQUIRE_MESSAGE(entity.HasComponent<MeshColliderComponent>(), convex);

@@ -40,7 +40,8 @@ namespace
 			{ "Cylinder", MeshFactory::CreateCylinder() },
 			{ "Capsule", MeshFactory::CreateCapsule() },
 			{ "Cone", MeshFactory::CreateCone() },
-			{ "Torus", MeshFactory::CreateTorus(), false }
+			{ "Torus", MeshFactory::CreateTorus(), false },
+			{ "Wedge", MeshFactory::CreateWedge() }
 		};
 	}
 
@@ -159,6 +160,12 @@ TEST_SUITE("Renderer.Mesh")
 			CHECK(badNormals == 0);
 			CHECK(badTangents == 0);
 
+			// A point inside a convex mesh (the mean of its vertices; the bounds' center lies on the Wedge's slope), which its
+			// faces face away from.
+			glm::vec3 interior(0.0f);
+			for (const glm::vec3& position : positions)
+				interior += position;
+			interior /= static_cast<float>(positions.size());
 			uint32_t inwardTriangles = 0;
 			uint32_t windingMismatches = 0;
 			for (const Submesh& submesh : mesh.GetSubmeshes())
@@ -177,7 +184,7 @@ TEST_SUITE("Renderer.Mesh")
 					windingMismatches += glm::dot(faceNormal, vertexNormal) > 0.0f ? 0 : 1;
 					const glm::vec3 center = (positions[a] + positions[b] + positions[c]) / 3.0f;
 					if (named.Convex)
-						inwardTriangles += glm::dot(faceNormal, center - mesh.GetBounds().GetCenter()) > 0.0f ? 0 : 1;
+						inwardTriangles += glm::dot(faceNormal, center - interior) > 0.0f ? 0 : 1;
 				}
 			}
 			CHECK(windingMismatches == 0);

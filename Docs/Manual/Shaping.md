@@ -42,7 +42,8 @@ a size, or move the mouse, and press **Enter** or click to place the face; **Esc
 
 - **Snapping:** with the toolbar's **Snap** on, the face lands on the grid's positions in the world (the move step, 0.5
   m by default), so walls built this way meet exactly. Hold **Ctrl** to invert it for the drag. A box turned away from
-  the world's axes has no grid positions along its faces: its size then grows in whole steps.
+  the world's axes has no grid positions along its faces: its size then grows in whole steps. With vertices, edges or
+  the 3D cursor ticked in the snap menu, a face stops where the one near the mouse lies along its axis ("| vertex").
 - **Onto a surface:** hold **Shift** while dragging and the face lands on the surface under the mouse (the floor, the
   next wall), ignoring the box being resized.
 - **Typing a size:** while dragging, or after clicking a handle, type a number to give the size in meters: **2** makes
@@ -73,6 +74,9 @@ between selected entities show as "--". **Anchor** says, per axis, which face st
 (both faces move; the default, shown as "Mid X"), the minimum face ("-X": the size grows toward +) or the maximum face
 ("+X"). Click an anchor to cycle through them in that order.
 
+A group (an entity that draws nothing itself, such as a model's root or an empty holding parts) shows the size of its
+parts along its own axes, greyed: resize its parts, or scale the group.
+
 ## The 3D cursor
 
 The 3D cursor is a point you put in the world to say where things go, drawn as a red and white ring with a crosshair
@@ -83,13 +87,28 @@ over a dark outline.
   with the right button down still flies the camera, faster with Shift, and places nothing.
 - **Shift+S** opens its menu (and shows the cursor, at the world origin until you place it); while you fly it is the
   fast backward flight instead: **Cursor to Selected** (the middle of the selected entities' origins), **Cursor to
-  Active** (the active entity's origin and rotation), **Cursor to World Origin**, **Selection to Cursor** (each selected
-  entity's origin goes to the cursor) and **Selection to Cursor (Keep Offset)** (the selection moves together, its
-  middle onto the cursor). Moving the selection is one undo step; the cursor itself is part of the view, never an undo
-  step: each scene keeps its own, also when the project opens again.
+  Active** (the active entity's origin and rotation), **Cursor to World Origin**, **Cursor to Grid** (the nearest point of
+  the grid moves snap to: the toolbar's move step), **Selection to Cursor** (each selected entity's origin goes to the
+  cursor), **Selection to Cursor (Keep Offset)** (the selection moves together, its middle onto the cursor), **Selection
+  to Grid** (each selected entity's origin to its nearest grid point) and **Selection to Active** (the other selected
+  entities to the active one's origin). Moving the selection is one undo step; the cursor itself is part of the view,
+  never an undo step: each scene keeps its own, also when the project opens again.
 - While it shows, what **Shift+A** and the Create menus add sits on it, and the toolbar's pivot can be the **3D
   Cursor**: turning and scaling then happen around it, so a beam scaled with the cursor on one end keeps that end in
   place.
+
+## Measuring
+
+The **Measure** tool (the ruler on the toolbar, or Measure in the tool menu; no key, as in Blender) measures jump gaps,
+door heights and corridor widths; the hint at the bottom of the view names the key back to Move (W in Strata's keys, as
+the status bar's line of keys does). Drag from a point to a point: the ends land on the surface
+under the mouse, or on the ground, and with **Ctrl** held on the nearest vertex, edge or edge center (a marker shows
+it). Escape or a right click drops the drag. The ruler stays, showing its length ("4.00 m") and under it the rise (up
+and down: Strata's Y is up), the run across the ground (with its X and Z) and the slope ("rise 1.00  run 2.24 (x 1.00,
+z -2.00)  slope 24.1°"), whichever tool you use next; with the Measure tool on, the x on its label removes it, and
+**Clear Rulers** in the tool menu or the View menu removes them all. A Scene view's **Rulers** overlay (its view menu,
+"This view shows") hides them in that view while another tool is on. Rulers are part of the view, never an undo step:
+each scene keeps its own, also when the project opens again, and the Game view and the game's captures never show them.
 
 ## With commands
 
@@ -103,3 +122,6 @@ Agents and command scripts shape entities through the same operations:
 - `viewport.setCursor {position, rotation}` or `{at: "selection" | "active" | "origin"}` places the 3D cursor,
   `viewport.getCursor` tells where it is, and `entity.moveTo {entities, position, keepOffsets}` moves entities to a
   point; it fails without moving anything when an entity cannot move (a parent scaled to zero).
+- `viewport.addRuler {start, end}` adds a ruler and returns its length, its runs and its slope; `viewport.getRulers`
+  lists the scene's rulers and `viewport.clearRulers {index}` removes one, or all without `index`;
+  `viewport.setSettings {rulers: false}` hides them in a view.

@@ -4252,7 +4252,12 @@ the simulation, the renderer, the editor and scripts build on.
   `Scene::PlaceEntities`), so edits of many entities in long sibling lists stay linear. Commands that act on several
   entities take `entities` (besides `entity` where one was taken before) and record one step: `entity.setParent {entities,
   parent, index}` (index: the final position of the first; reorders siblings and top-level entities too),
-  `entity.duplicate {entities}`, `entity.copy {entities}` and `entity.paste {data, parent, index}` (fresh IDs, references
+  `entity.duplicate {entities}`, `entity.array {entities, count, offset | gap, axis, space, rotation, around}`
+  (`Commands/ArrayCommands.cpp`; copy n moved n steps and turned n times about the first origin or the 3D cursor, a gap
+  measured from `BoxResize::Layout` bounds along the entities' axes; each original's copies right after it, prefab links
+  kept; every transform computed before anything is made; a step that goes nowhere, a zero offset without a turn, is
+  refused; the Entity menu's Array dialog, `UI/ArrayDialog`, runs it and selects the originals with the copies),
+  `entity.copy {entities}` and `entity.paste {data, parent, index}` (fresh IDs, references
   among the pasted entities remapped, no prefab links added), `entity.setActive {entities}`, `component.add {entities}`
   (where the component is missing), `component.remove {entities}` (every listed entity must have the component, or
   nothing is removed) and `component.set {entities}`. Copies, pastes and prefab instances get names unique among their
@@ -4813,7 +4818,14 @@ the simulation, the renderer, the editor and scripts build on.
   Blender's history has it (`UndoStack::CombineLatest`, which gives the joined step the latest step's serial, so that a
   save point taken between the two never marks the joined state saved, and records nothing new; the group reports the
   members' entity states joined, so recovery and a world's dirty cells follow it as one entity step), when
-  the move recorded the one step since the duplicate and the history ends with the two; Alt+G, Alt+R and Alt+S clear the
+  the move recorded the one step since the duplicate and the history ends with the two. Shift+R (`viewport.repeatLast`,
+  Blender's Repeat Last; unbound in Strata's preset; also Edit > Repeat Last) repeats the last joined step on the
+  selection (the copies it left selected) through `EditorActions::RepeatLast`: the record is the editor's
+  (`EditorViewport::RepeatRecord`, so any Scene view continues it), checked first with `TransformDrag::CanApplyDelta`
+  (a refusal leaves no step and no redo tail), then `entity.duplicate` and a `TransformDrag` applying the same
+  `TransformDelta` about the same pivot, joined as one step again, as long as the history still ends with the step it
+  recorded and the undo stack's record count is the same (`CanRepeat`; any edit, undo or redo since ends the repeat; a
+  repeat that does nothing posts a "Nothing repeated" notification); Alt+G, Alt+R and Alt+S clear the
   selection's position, rotation and scale with one `component.set` each.
 - **Shortcuts:** `EditorLayer` handles the global ones (Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S, Ctrl+O,
   Ctrl+P, Ctrl+B; `Route::Global`). Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
@@ -5092,7 +5104,8 @@ the simulation, the renderer, the editor and scripts build on.
 
 - **Create menus** (the Hierarchy's and the Entity menu, `SceneHierarchyPanel::DrawCreateMenu`): the built-in meshes come
   with static colliders sized from their bounds (Cube and Plane a `BoxCollider`, the plane's a thin box whose top is the
-  plane; Sphere and Capsule their own colliders; Cylinder, Cone and Torus a convex `MeshCollider` of the mesh), no
+  plane; Sphere and Capsule their own colliders; Cylinder, Cone, Torus and Wedge a convex `MeshCollider` of the mesh; the
+  Wedge, `MeshFactory::CreateWedge`, is a ramp: the unit cube cut along its diagonal, rising toward -Z), no
   `RigidBody`; the "Mesh only" submenu (probes `Create.MeshOnly.<Mesh>`) makes them without.
 - **Placing content** (`Editor/SceneRaycast`, `Editor/EditorPlacement`): new top-level entities from the create menus
   appear under the view's pivot, resting on the surface there (`EditorPlacement::FindPivotSurface`, `RestOn` with the
@@ -5208,12 +5221,44 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   size (a sign: a change), `transform.erase` erases, `viewport.confirmOperation` or a drag's release ends it. The
   read-out is `GetReadout` ("| grid" or "| surface" after it while the face snaps); without a drag the image's bottom
   left shows `c_Hint`, or why nothing can be resized.
+- **Snapping to elements** (`Editor/TransformSnap`, Blender's Snap To): `ViewportToolSettings::SnapTo` is a set
+  (`SnapTargets`) of at most one step (`Increment` or `Grid`, which exclude each other) and the elements `Vertex`, `Edge`,
+  `EdgeCenter`, `Surface` and `Cursor` (the 3D cursor while it shows); the set is never empty. `SnapWith` (`SnapBase`:
+  `Closest`, `Center`, `Median`, `Active`) says which point of the selection lands on the target, `AlignToSurface` turns
+  the primary entity's up axis along a surface's normal. `viewport.setSettings {snapTo: "Grid" | ["Increment", "Vertex",
+  ...], snapBase, alignToSurface}` sets them (`getSettings` gives `snapTo` as a list); `EditorViewport.json` keeps the
+  flat `SnapTo` (the step, or `Increment`) that 0.9.0 reads, and `SnapTargets` (a list, which wins when present),
+  `SnapBase` and `AlignToSurface` beside it. `TransformSnap::FindTarget` looks within `c_RadiusInFontSizes` of the mouse:
+  the nearest vertex, edge center or the cursor on the screen first, then the nearest edge point (`SceneQuery::
+  FindNearestFeature`, as seen, or through everything while the view's `SelectThrough` is on), then the surface under the
+  mouse (`SceneQuery::CastNearest`); the view's filter (hidden entities, local view) applies, locked entities stay
+  targets, and the moved entities and their descendants never are. `SnapSources::Measure` reads the moved entities once
+  per drag, at the drag's start transforms (box corners from `BoxResize::GetLocalBounds`, the vertices of loaded meshes
+  up to `c_MaxSourceVertices`, origins of what has no bounds); `Resolve` turns a hit into a move: `Closest` lands the
+  source point nearest where the mouse's free move took it (on a surface it rests the box on it, as a drop does),
+  `Center` the drag's move base, `Median` and `Active` those origins, then keeps to the drag's constraint. An element
+  near the mouse wins over the step; with none near, the step applies (no step: the mouse's move). The gizmo
+  (`TransformDrag::SetSnapTarget`; the constraint is the axes of the handle ImGuizmo drags,
+  `ViewportGizmoTool::GetMoveAxes` of `ImGuizmo::GetActiveHandleType`, latched while the handle is held: an arrow its
+  axis, a plane handle its two, the center handle none, never inferred from the offset, which can be zero), the modal transform
+  (`ModalSnapElements`, G and Shift+D; the header ends "| vertex") and Resize faces (the hit as the face's surface point;
+  the grid only when a step is set; "| vertex" after the read-out) use it, and each draws `ViewportSnap::DrawMarker`
+  (a ring on the target, the edge or normal, a line from the source; probe `Viewport.SnapMarker` with the read-out).
+  Rotation and scale keep their increments. `TransformDrag::FindSnapTarget` answers a request equal to the last one in
+  the same `SceneQueryState` (`SceneQuery::GetState`: the render scene's instance, visibility and slot versions, the
+  assets' content version, the scene's transforms and hierarchy versions) from the last search, so a move held still
+  searches nothing (`GetSnapSearchCount`). `ViewportSnap::MakeRequest` has a form without ImGui (a point, a view, a font
+  size) that tests build their requests with. The snap menu's Step row is Increment, Grid or None (None only with an
+  element ticked); while the magnet is off with an element ticked it says so (probe `Toolbar.SnapOff`). Suites
+  `Editor.Shaping.Snap` and `Editor.UI.Shaping.Snap`.
 - **Dimensions** (`UI/TransformDimensions`): two rows the Inspector draws under the Transform's properties, in a
   property table of their own (`InspectorPanel::GetDimensions`): the sizes of `Layout::Measure` with `Individually`
   (mixed where they differ by more than 1e-5 relative), and per axis an anchor chip (the face that stays, cycling
   center, min, max; its text "-X", "X", "+X" and Lucide's alignment icons along the axis). An edit runs `entity.resize
   {individually: true}` when it finishes, as the UI's command; the cache is keyed like the tool's, with the same pending
-  retry and play throttle.
+  retry and play throttle. One selected entity that draws nothing itself but whose descendants do (a group, a model's
+  root; `IsGroup`) shows their bounds' size along its own axes, read only, the problem (the label's tooltip) "A group:
+  resize its parts, or scale it": a resize would stretch parts of every kind.
 - **The 3D cursor** (`Editor/SceneCursor`; `EditorContext::GetSceneCursor` is `EditorViewport::GetCursor`, the edited
   scene's): a position, a rotation and whether it is shown, with `ToJson`/`FromJson`. Each scene keeps its own:
   `EditorViewport::StoreSceneCamera` keeps a shown one (a hidden one is the default and is dropped),
@@ -5221,16 +5266,36 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   deleted scenes, `ResetState` all, and `EditorViewport.json` saves them as `"Cursors"` (`{"<scene>": cursor}`; a file
   without them loads, a bad one fails the load). It can be the pivot (`TransformPivot::Cursor`), and the Create menus
   (Shift+A, the view's menu, the Hierarchy's) rest what they add on it while it shows (its up axis the surface's
-  normal). `viewport.setCursor {position, rotation}` or `{at: selection | active | origin}` (Session) and
-  `viewport.getCursor` (Query, session results) are its commands; `entity.moveTo {entities, position, keepOffsets}`
-  (Edit) moves entities' origins to a point, one undo step: it adds the offset, taken into the parent's space, to the
-  local translation (rotations and scales stay exact) and fails without a change when an entity's parent is singular.
+  normal). `viewport.setCursor {position, rotation}` or `{at: selection | active | origin | grid}` (Session; `grid`
+  rounds its position to the move step, `TranslateSnap`) and `viewport.getCursor` (Query, session results) are its
+  commands; `entity.moveTo {entities, position, keepOffsets}` or `{entities, grid}` (Edit) moves entities' origins to a
+  point or each to its nearest point of a grid of that step, one undo step: it adds the offset, taken into the parent's
+  space, to the local translation (rotations and scales stay exact) and fails without a change when an entity's parent
+  is singular. Shift+S's Cursor to Grid, Selection to Grid (the move step) and Selection to Active (the other selected
+  entities to the primary one's origin) are these commands.
   `Panels/ViewportCursorTool` places it on `viewport.placeCursor` (Shift and a right click whose release finds the
   view's camera as the press left it: the press's position, the surface hit, else the ground plane y = 0, else the
   cursor's depth in the view, else `c_FallbackDistance`; a right drag, or a flight with the keys, still flies), opens
   its menu on `viewport.cursorMenu` (Shift+S, showing a hidden cursor through `viewport.setCursor`: probes
   `Viewport.CursorMenu.*`) and draws it as a ring of `AxisX` and `Text` arcs with a crosshair over a `Chrome` outline,
   sized from the font.
+- **Rulers** (`Editor/ViewportRuler`): the Measure tool (`GizmoOperation::Measure`, `Panels/ViewportMeasureTool`,
+  registered after the resize tool; the toolbar's ruler, the tool menu, `viewport.measureTool` bound in neither preset)
+  leaves a ruler per left drag through `viewport.addRuler`. `FindPoint` puts an end on the surface under the mouse
+  (`SceneRaycast`, the view's visibility filter), else the ground within `EditorPlacement::c_GridFallbackDistance`, and
+  with Ctrl (`viewport.snapInvert`) on a vertex, edge or edge center (`TransformSnap::FindTarget`, the marker
+  `ViewportSnap::DrawMarker`). Escape or a right press drops a drag; a drag under `c_MinLength` adds nothing. Every Scene
+  view whose Rulers overlay is on (`ViewportSettings::ShowRulers`, `viewport.setSettings {rulers}`, "This view shows";
+  every view while the tool is on) draws the edited scene's rulers whatever the tool (line and end ticks in `Text` over
+  a `Chrome` outline, a label in `Overlay` with `GetLengthText` and `GetDetailText`: the rise along Y, the run across X
+  and Z, the slope; probes `Viewport.Ruler.<index>`, `Viewport.Ruler.Drag`), with a remove button
+  (`Viewport.Ruler.<index>.Remove`, `viewport.clearRulers {index}`) while the tool is on; the tool menu's and the View
+  menu's Clear Rulers clear them. The tool's hint (`Viewport.MeasureHint`) ends with the chord back to Move, a short form
+  where it does not fit, and the status bar shows `KeymapHintArea::Measure` while the tool is on over a Scene view. The Game view runs no Scene view tools and captures read render targets, so neither shows
+  them. `EditorViewport` keeps them per scene as the cursor (`StoreSceneCamera`, `RestoreSceneCursor`, at most
+  `ViewportRuler::c_MaxPerScene`, the oldest dropped) and saves `"Rulers"` in `EditorViewport.json`; the tool itself is
+  saved as `"MeasureTool": true` beside `"Gizmo": "None"`, which older editors read. `viewport.addRuler` and
+  `viewport.clearRulers` are Session commands, `viewport.getRulers` a Query (session results).
 
 ### Viewport panel
 
@@ -5251,10 +5316,11 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   opens the choices) and the snap toggle; the toolbar, Shift+Tab and the tool and pivot menus change them through
   `viewport.setSettings` with the UI origin (`DrawTransformToolbar` returns the parameters),
   `ViewportToolSettings::Snap`; holding Ctrl inverts snapping; the snap popup holds the steps and Blender's Snap To,
-  `SnapTo`: `Increment` moves by multiples of the step, `Grid` puts the moved position on multiples of it along the axes it
-  moves along, `TransformEdit::SnapOffsetToGrid`, which `TransformDrag::SetGridStep` and `ModalTransformSteps::Grid`
-  apply, rotation and scale always snapping in increments; while a snapped drag runs, the gizmo writes its step under its
-  amount, "Snap: Grid 0.5 m", probe `Viewport.GizmoSnap`, and the modal transform's header strip after its own). A toolbar strip above the image holds the chips, so none ever covers the image (the game's HUD, its
+  `SnapTo` (a `SnapTargets` set, "Snapping to elements" under Shaping): `Increment` moves by multiples of the step, `Grid`
+  puts the moved position on multiples of it along the axes it moves along, `TransformEdit::SnapOffsetToGrid`, which
+  `TransformDrag::SetGridStep` and `ModalTransformSteps::Grid` apply, rotation and scale always snapping in increments;
+  while a snapped drag runs, the gizmo writes its step under its amount, "Snap: Grid 0.5 m" ("Snap: vertex" while an
+  element holds it), probe `Viewport.GizmoSnap`, and the modal transform's header strip after its own). A toolbar strip above the image holds the chips, so none ever covers the image (the game's HUD, its
   canvases): the camera settings, the overlay toggles (grid, outline, gizmos, stats), the editor-view settings (preview
   lighting, game UI) and the debug view (named after the view, "Lit" without one, and lit while one colors the image; a
   click offers every view of `ViewportDebugView`) from its left, the agent chip at its right (a strip narrower than the chips
@@ -5515,8 +5581,8 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   rendered), when play stops or starts, or when the step already ran, and refuses the parameters of rendered captures.
   Armed after `play.start {paused: true}` and before `input.sequence` or `play.step`, every run of the same steps shows
   the same game state, whatever the mode (only the jitter phase differs). `viewport.getSettings` and
-  `viewport.setSettings {grid, selectionOutline, sceneGizmos, allColliders, joints, stats, previewLighting, gameUI, gizmo, space,
-  pivot, snap, snapTo, translateSnap, rotateSnap, scaleSnap, debugView, quality}` read and change the view settings (validated as a
+  `viewport.setSettings {grid, selectionOutline, sceneGizmos, allColliders, joints, stats, rulers, previewLighting, gameUI, gizmo, space,
+  pivot, snap, snapTo, snapBase, alignToSurface, translateSnap, rotateSnap, scaleSnap, debugView, quality}` read and change the view settings (validated as a
   whole: an invalid value changes nothing; the debug view and the quality are saved with them); `allColliders` draws the
   collider shapes of every entity instead of only the selection's, `joints` (on by default) the physics joints; `quality` ("project", the default, or "low" to
   "ultra") is what the Scene view draws with (`ViewportSettings::Quality`; the Game view and the scene's camera draw at

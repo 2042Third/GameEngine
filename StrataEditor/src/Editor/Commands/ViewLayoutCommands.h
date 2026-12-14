@@ -26,7 +26,8 @@ namespace Strata
 	uint32_t ReadViewParameter(const EditorContext& context, CommandArguments& arguments);
 
 	// Gives string values of the schema's enum parameters (nested objects too) the schema's spelling when they match one
-	// without regard to case, so "High" or "LOD" read as "high" and "lod". Other values are left for validation to reject.
+	// without regard to case, so "High" or "LOD" read as "high" and "lod"; also in lists ("items") and in each form of a
+	// parameter that takes several ("oneOf", "anyOf"). Other values are left for validation to reject.
 	void MatchEnumCase(const nlohmann::json& schema, nlohmann::json& value);
 
 }

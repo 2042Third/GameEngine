@@ -3,6 +3,7 @@
 #include "Editor/PlacementPreview.h"
 #include "Editor/StreamingView.h"
 #include "Editor/TransformEdit.h"
+#include "Editor/TransformSnap.h"
 
 #include <Strata/Animation/AnimationEditPose.h>
 #include <Strata/Renderer/SceneRenderer.h>
@@ -43,17 +44,6 @@ namespace Strata
 	const char* GetEditPoseLabel(AnimationEditPose pose); // "First frame of the animation", "Rest pose"
 	std::optional<AnimationEditPose> AnimationEditPoseFromString(std::string_view text);
 
-	// What moves snap to (Blender's Snap To): Increment moves by multiples of the step, Grid puts the moved position on
-	// multiples of it (absolute grid snapping). Rotation and scale always snap in increments.
-	enum class SnapTarget : uint8_t
-	{
-		Increment = 0,
-		Grid
-	};
-	// "Increment", "Grid".
-	const char* SnapTargetToString(SnapTarget target);
-	std::optional<SnapTarget> SnapTargetFromString(std::string_view text);
-
 	struct GameViewSettings
 	{
 		static constexpr uint32_t c_MinSize = 16;
@@ -81,9 +71,16 @@ namespace Strata
 		GizmoSpace Space = GizmoSpace::World;
 		// What the gizmo and the modal transform turn and scale the selection around; the gizmo is drawn there.
 		TransformPivot Pivot = TransformPivot::Median;
-		// Gizmo drags snap to the steps below while this is on; holding Ctrl inverts it for a drag.
+		// Drags snap while this is on; holding Ctrl inverts it for a drag.
 		bool Snap = false;
-		SnapTarget SnapTo = SnapTarget::Increment;
+		// What moves snap to (Blender's Snap To): a step (Increment or Grid) and elements near the mouse (vertices, edges, edge
+		// centers, surfaces, the 3D cursor), which win while one is near. Saved as "SnapTargets", with the step in the flat
+		// "SnapTo" older editors read (Increment when the set holds neither step).
+		SnapTargets SnapTo = { SnapTarget::Increment };
+		// What of the selection lands on an element (Blender's Snap Base).
+		SnapBase SnapWith = SnapBase::Closest;
+		// A move snapped onto a surface turns the selection's up axis (+Y) along its normal (Blender's Align Rotation to Target).
+		bool AlignToSurface = false;
 		// Snapping steps: world units, degrees and scale factor.
 		float TranslateSnap = 0.5f;
 		float RotateSnap = 15.0f;
@@ -106,20 +103,21 @@ namespace Strata
 		// interface scale, so that they read at 150% as at 100%. Not saved: the editor sets it every frame.
 		float GizmoScale = 1.0f;
 
-		// The snapping step of an operation as a drag shows it next to its amount: "0.5 m", "Grid 0.5 m", "15°", "0.1".
+		// The snapping step of an operation as a drag shows it next to its amount: "0.5 m", "Grid 0.5 m", "15°", "0.1"; a move
+		// without a step names its element targets ("Vertex, Surface").
 		std::string GetSnapStepText(GizmoOperation operation) const;
 		// The snapping step of an operation: TranslateSnap, RotateSnap or ScaleSnap (0 for None).
 		float GetSnapStep(GizmoOperation operation) const;
 
-		// Adds its saved keys to a "Settings" object: Gizmo, Space, Pivot, Snap, SnapTo, TranslateSnap, RotateSnap, ScaleSnap, GameView
-		// ({Mode, Width, Height}) and EditPose.
+		// Adds its saved keys to a "Settings" object: Gizmo, Space, Pivot, Snap, SnapTo, SnapTargets, SnapBase, AlignToSurface,
+		// TranslateSnap, RotateSnap, ScaleSnap, GameView ({Mode, Width, Height}) and EditPose.
 		void WriteJson(nlohmann::json& settings) const;
 		// Reads its keys of a "Settings" object, whose other keys are not its own and are left alone; absent keys keep their
 		// value. Fails (changing nothing) on an invalid value, naming its key.
 		bool ReadJson(const nlohmann::json& settings, std::string* outError = nullptr);
 
-		// The viewport.setSettings parameters of these settings (gizmo, space, pivot, snap, snapTo, translateSnap, rotateSnap, scaleSnap,
-		// gameView, editPose): their JSON Schemas, added to a schema's "properties".
+		// The viewport.setSettings parameters of these settings (gizmo, space, pivot, snap, snapTo, snapBase, alignToSurface,
+		// translateSnap, rotateSnap, scaleSnap, gameView, editPose): their JSON Schemas, added to a schema's "properties".
 		static void AddCommandSchema(nlohmann::json& properties);
 		// Their values as viewport.getSettings returns them, added to `result`.
 		void DescribeForCommand(nlohmann::json& result) const;

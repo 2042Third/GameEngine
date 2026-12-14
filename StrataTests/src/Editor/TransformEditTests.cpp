@@ -767,7 +767,7 @@ TEST_SUITE("Editor.TransformEdit")
 		settings.RotateSnap = 15.0f;
 		settings.ScaleSnap = 0.1f;
 		CHECK(settings.GetSnapStepText(GizmoOperation::Translate) == "0.25 m");
-		settings.SnapTo = SnapTarget::Grid;
+		settings.SnapTo = { SnapTarget::Grid };
 		CHECK(settings.GetSnapStepText(GizmoOperation::Translate) == "Grid 0.25 m");
 		CHECK(settings.GetSnapStepText(GizmoOperation::Rotate) == "15\xc2\xb0");
 		CHECK(settings.GetSnapStepText(GizmoOperation::Scale) == "0.1");

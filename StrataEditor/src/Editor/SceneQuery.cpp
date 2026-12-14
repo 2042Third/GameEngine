@@ -592,6 +592,21 @@ namespace Strata
 			return best;
 		}
 
+		SceneQueryState GetState(Scene& scene)
+		{
+			AssetManagerBase* assets = nullptr;
+			const RenderScene& renderScene = SyncRenderScene(scene, assets);
+			SceneQueryState state;
+			state.Scene = &scene;
+			state.Instances = renderScene.GetInstanceVersion();
+			state.Visibility = renderScene.GetVisibilityVersion();
+			state.Slots = renderScene.GetSlotsVersion();
+			state.Assets = assets ? assets->GetContentVersion() : 0;
+			state.Transforms = scene.GetTransformsVersion();
+			state.Hierarchy = scene.GetHierarchyVersion();
+			return state;
+		}
+
 		std::optional<SceneRayHit> CastNearest(Scene& scene, const Ray& ray, float maxDistance, const SceneQueryFilter& filter)
 		{
 			AssetManagerBase* assets = nullptr;

@@ -5,6 +5,7 @@
 
 #include <Strata/Core/Log.h>
 #include <Strata/Math/Math.h>
+#include <Strata/Renderer/SceneRenderer.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
 
@@ -55,7 +56,8 @@ namespace Strata
 				case GizmoOperation::Rotate:    return plural ? "Rotate Entities" : "Rotate Entity";
 				case GizmoOperation::Scale:     return plural ? "Scale Entities" : "Scale Entity";
 				case GizmoOperation::None:
-				case GizmoOperation::Resize:    break;
+				case GizmoOperation::Resize:
+				case GizmoOperation::Measure:   break;
 			}
 			return "Transform Entity";
 		}
@@ -71,13 +73,15 @@ namespace Strata
 			case GizmoOperation::Rotate:    return "Rotate";
 			case GizmoOperation::Scale:     return "Scale";
 			case GizmoOperation::Resize:    return "Resize";
+			case GizmoOperation::Measure:   return "Measure";
 		}
 		return "None";
 	}
 
 	std::optional<GizmoOperation> GizmoOperationFromString(std::string_view name)
 	{
-		for (GizmoOperation operation : { GizmoOperation::None, GizmoOperation::Translate, GizmoOperation::Rotate, GizmoOperation::Scale, GizmoOperation::Resize })
+		for (GizmoOperation operation : { GizmoOperation::None, GizmoOperation::Translate, GizmoOperation::Rotate, GizmoOperation::Scale, GizmoOperation::Resize,
+				 GizmoOperation::Measure })
 		{
 			if (name == GizmoOperationToString(operation))
 				return operation;
@@ -247,8 +251,8 @@ namespace Strata
 	std::optional<TransformDrag> TransformDrag::Begin(EditorContext& context, GizmoOperation operation, TransformPivot pivot,
 		const std::optional<glm::vec3>& point)
 	{
-		// Resize is a tool of its own (BoxResizeDrag), no transform drag.
-		if (operation == GizmoOperation::None || operation == GizmoOperation::Resize)
+		// Resize and Measure are tools of their own (BoxResizeDrag, rulers), no transform drag.
+		if (operation == GizmoOperation::None || operation == GizmoOperation::Resize || operation == GizmoOperation::Measure)
 			return std::nullopt;
 		const Ref<Scene>& scene = context.GetActiveScene();
 		Entity primary = context.GetPrimarySelection();
@@ -301,7 +305,7 @@ namespace Strata
 	bool TransformDrag::Update(EditorContext& context, const glm::mat4& primaryWorld, std::string* outError)
 	{
 		// Back at the start, everything returns exactly to where it was (so a drag back to its start records no step).
-		if (primaryWorld == m_GizmoStart)
+		if (primaryWorld == m_GizmoStart && !m_SnapTarget)
 			return Apply(context, TransformDelta(), outError);
 
 		glm::vec3 startTranslation;
@@ -321,8 +325,37 @@ namespace Strata
 		switch (m_Operation)
 		{
 			case GizmoOperation::Translate:
-				delta.Translation = TransformEdit::SnapOffsetToGrid(m_MoveBase, translation - startTranslation, m_GridStep);
+			{
+				const glm::vec3 offset = translation - startTranslation;
+				if (m_SnapTarget)
+				{
+					// The axes of the handle being dragged (an arrow's one, a plane handle's two; the center's three are a free
+					// move): the snapped move keeps to them, wherever the mouse took the gizmo.
+					SnapConstraint constraint;
+					const glm::mat3 axes = glm::mat3_cast(m_SnapFrame);
+					uint32_t count = 0;
+					for (int axis = 0; axis < 3; axis++)
+					{
+						if ((m_SnapAxes & (1u << axis)) == 0)
+							continue;
+						if (count < 2)
+							constraint.Axes[count] = axes[axis];
+						count++;
+					}
+					constraint.Count = count <= 2 ? count : 0;
+					const Ref<Scene> scene = m_Scene.lock();
+					if (scene)
+					{
+						const SnapMove move = ResolveSnap(*scene, *m_SnapTarget, offset, constraint, m_SnapBase, m_SnapAlign);
+						delta.Translation = move.Translation;
+						delta.Rotation = move.Rotation;
+						m_SnapSource = move.Source;
+						break;
+					}
+				}
+				delta.Translation = TransformEdit::SnapOffsetToGrid(m_MoveBase, offset, m_GridStep);
 				break;
+			}
 			case GizmoOperation::Rotate:    delta.Rotation = rotation * glm::inverse(startRotation); break;
 			case GizmoOperation::Scale:
 				// The gizmo scales along the primary entity's axes: positions move away from the pivot along them too.
@@ -330,9 +363,75 @@ namespace Strata
 				delta.ScaleFrame = startRotation;
 				break;
 			case GizmoOperation::None:
-			case GizmoOperation::Resize:    break;
+			case GizmoOperation::Resize:
+			case GizmoOperation::Measure:   break;
 		}
+		// A frame that changes nothing writes nothing (a snapped gizmo held on its target, ImGuizmo reporting the mouse again).
+		if (m_Applied && delta.IsSameChange(m_LastDelta))
+			return CanApply(context, outError);
 		return Apply(context, delta, outError);
+	}
+
+	void TransformDrag::SetSnapTarget(const std::optional<SnapHit>& hit, SnapBase base, bool align, const glm::quat& frame, uint32_t axes)
+	{
+		m_SnapTarget = hit;
+		m_SnapBase = base;
+		m_SnapAlign = align;
+		m_SnapFrame = glm::normalize(frame);
+		m_SnapAxes = axes & c_AllSnapAxes;
+	}
+
+	const SnapSources& TransformDrag::GetSnapSources(const Scene& scene)
+	{
+		if (!m_SnapSources)
+		{
+			std::vector<Entity> moved;
+			std::vector<glm::mat4> starts;
+			moved.reserve(m_Entities.size());
+			starts.reserve(m_Entities.size());
+			for (const DraggedEntity& dragged : m_Entities)
+			{
+				if (Entity entity = scene.GetEntityByUUID(dragged.ID))
+				{
+					moved.push_back(entity);
+					starts.push_back(dragged.StartWorld);
+				}
+			}
+			// The first snap may come after the drag moved them: their points are taken back to where it started.
+			m_SnapSources = SnapSources::Measure(scene, moved, m_Primary, starts);
+		}
+		return *m_SnapSources;
+	}
+
+	std::optional<SnapHit> TransformDrag::FindSnapTarget(Scene& scene, const SnapRequest& request)
+	{
+		const SnapSources& sources = GetSnapSources(scene);
+		const glm::mat4 view = request.View.Camera ? request.View.Camera->View : glm::mat4(1.0f);
+		const glm::mat4 projection = request.View.Camera ? request.View.Camera->Projection : glm::mat4(1.0f);
+		// The same question about the same scene: the same answer, without walking the meshes again (G looks every frame).
+		const SceneQueryState state = SceneQuery::GetState(scene);
+		if (m_LastSnapSearch)
+		{
+			const SnapSearch& last = *m_LastSnapSearch;
+			const SnapRequest& asked = last.Request;
+			if (asked.Point == request.Point && asked.RadiusPixels == request.RadiusPixels && asked.Targets == request.Targets
+				&& asked.Visibility == request.Visibility && asked.Cursor == request.Cursor && asked.Occlusion == request.Occlusion
+				&& asked.View.ViewportSize == request.View.ViewportSize && (asked.View.Camera != nullptr) == (request.View.Camera != nullptr)
+				&& last.View == view && last.Projection == projection && last.State == state)
+			{
+				return last.Hit;
+			}
+		}
+		m_SnapSearches++;
+		std::optional<SnapHit> hit = TransformSnap::FindTarget(scene, request, [&sources](Entity entity) { return sources.IsMoved(entity); });
+		m_LastSnapSearch = SnapSearch { request, view, projection, state, hit };
+		return hit;
+	}
+
+	SnapMove TransformDrag::ResolveSnap(const Scene& scene, const SnapHit& hit, const glm::vec3& freeOffset, const SnapConstraint& constraint, SnapBase base,
+		bool align)
+	{
+		return GetSnapSources(scene).Resolve(hit, freeOffset, constraint, base, align, GetCenter(), m_MoveBase, m_Pivot == TransformPivot::IndividualOrigins);
 	}
 
 	bool TransformDrag::CanApply(const EditorContext& context, std::string* outError) const
@@ -358,7 +457,16 @@ namespace Strata
 		return true;
 	}
 
-	bool TransformDrag::Apply(EditorContext& context, const TransformDelta& delta, std::string* outError)
+	bool TransformDrag::CanApplyDelta(const EditorContext& context, const TransformDelta& delta, std::string* outError) const
+	{
+		if (!CanApply(context, outError))
+			return false;
+		std::vector<std::pair<Entity, TransformComponent>> results;
+		return ComputeResults(*context.GetActiveScene(), delta, results, outError);
+	}
+
+	bool TransformDrag::ComputeResults(const Scene& scene, const TransformDelta& delta, std::vector<std::pair<Entity, TransformComponent>>& results,
+		std::string* outError) const
 	{
 		auto fail = [outError](std::string message)
 		{
@@ -367,9 +475,6 @@ namespace Strata
 			return false;
 		};
 
-		if (!CanApply(context, outError))
-			return false;
-		const Ref<Scene>& scene = context.GetActiveScene();
 		if (!IsFinite(delta.Translation) || !IsFinite(delta.Scale) || !IsFinite(delta.Rotation) || !IsFinite(delta.ScaleFrame))
 		{
 			return fail("The transform change is not finite");
@@ -389,14 +494,14 @@ namespace Strata
 		const glm::mat3 positionScale = frame * scaleMatrix * glm::transpose(frame);
 
 		// Computed for every entity before anything is written, so a failure changes nothing.
-		std::vector<std::pair<Entity, TransformComponent>> results;
+		results.clear();
 		for (const DraggedEntity& dragged : m_Entities)
 		{
-			Entity entity = scene->GetEntityByUUID(dragged.ID);
+			Entity entity = scene.GetEntityByUUID(dragged.ID);
 			if (!entity)
 				continue; // Deleted during the drag (e.g. by a running script)
 			Entity parent = entity.GetParent();
-			const glm::mat4 parentWorld = parent ? scene->GetWorldTransform(parent) : glm::mat4(1.0f);
+			const glm::mat4 parentWorld = parent ? scene.GetWorldTransform(parent) : glm::mat4(1.0f);
 
 			// What does not change stays exactly as it was: an identity delta writes the start values.
 			TransformComponent local = dragged.StartLocal;
@@ -464,6 +569,17 @@ namespace Strata
 				return fail(fmt::format("'{}': the transform is not finite", entity.GetName()));
 			results.emplace_back(entity, local);
 		}
+		return true;
+	}
+
+	bool TransformDrag::Apply(EditorContext& context, const TransformDelta& delta, std::string* outError)
+	{
+		if (!CanApply(context, outError))
+			return false;
+		const Ref<Scene>& scene = context.GetActiveScene();
+		std::vector<std::pair<Entity, TransformComponent>> results;
+		if (!ComputeResults(*scene, delta, results, outError))
+			return false;
 
 		std::vector<UUID> ids;
 		for (const auto& [entity, local] : results)
@@ -477,6 +593,7 @@ namespace Strata
 		}
 		context.CommitEdit(transaction);
 		m_LastDelta = delta;
+		m_Applied = true;
 		return true;
 	}
 

@@ -220,7 +220,7 @@ namespace Strata
 			ImGui::SeparatorText("This view shows");
 			for (const auto& [label, value, probe] : { std::tuple<const char*, bool*, const char*> { "Grid", &settings.ShowGrid, ".Grid" },
 				{ "Selection outline", &settings.ShowSelectionOutline, ".Outline" }, { "Gizmos", &settings.ShowSceneGizmos, ".Gizmos" },
-				{ "Joints", &settings.ShowJoints, ".Joints" }, { "Stats", &settings.ShowStats, ".Stats" } })
+				{ "Joints", &settings.ShowJoints, ".Joints" }, { "Stats", &settings.ShowStats, ".Stats" }, { "Rulers", &settings.ShowRulers, ".Rulers" } })
 			{
 				// The joints are scene gizmos: without Gizmos they show nowhere, which the item says rather than toggling nothing.
 				const bool joints = value == &settings.ShowJoints;

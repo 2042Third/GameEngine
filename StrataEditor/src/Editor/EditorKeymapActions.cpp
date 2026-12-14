@@ -150,6 +150,9 @@ namespace Strata
 			BindPreset(keymap, c_ModalScale, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::S) });
 			Add(keymap, c_DuplicateMove, "Duplicate and Move", KeymapScope::Viewport, {});
 			BindPreset(keymap, c_DuplicateMove, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::D, c_Shift) });
+			// Blender's Repeat Last: the last duplicate and move again (Shift+D, G X 2, Enter, then Shift+R lays out a row).
+			Add(keymap, c_RepeatLast, "Repeat Last (Duplicate and Move)", KeymapScope::Viewport, {});
+			BindPreset(keymap, c_RepeatLast, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::R, c_Shift) });
 			Add(keymap, c_ClearTranslation, "Clear Position", KeymapScope::Viewport, {});
 			BindPreset(keymap, c_ClearTranslation, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::G, c_Alt) });
 			Add(keymap, c_ClearRotation, "Clear Rotation", KeymapScope::Viewport, {});
@@ -158,6 +161,9 @@ namespace Strata
 			BindPreset(keymap, c_ClearScale, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::S, c_Alt) });
 			// The Resize tool (Panels/ViewportResizeTool): T turns it on and off; Shift during its drag lands the face on a surface.
 			Add(keymap, c_ResizeTool, "Resize from One Side", KeymapScope::Viewport, { KeyChord::FromKey(Key::T) });
+			// The Measure tool (Panels/ViewportMeasureTool): no key in either preset, as Blender has none; the toolbar and the tool
+			// menu pick it.
+			Add(keymap, c_MeasureTool, "Measure", KeymapScope::Viewport, {});
 			Add(keymap, c_SnapSurface, "Snap to Surfaces (Hold)", KeymapScope::Viewport, { KeyChord::FromModifiers(c_Shift) });
 			// The 3D cursor (Panels/ViewportCursorTool), as in Blender: Shift and a right click put it on a surface (a right drag still
 			// flies), Shift+S opens its menu.

@@ -1003,7 +1003,7 @@ TEST_SUITE("Editor.UI.Gizmo.Snap")
 		REQUIRE(editor.Click("Toolbar.SnapSteps"));
 		const size_t settingsRuns = CountRuns(editor, "viewport.setSettings");
 		REQUIRE(editor.Click("Toolbar.SnapTo.Grid"));
-		CHECK(tools.SnapTo == SnapTarget::Grid);
+		CHECK(tools.SnapTo == SnapTargets { SnapTarget::Grid });
 		CHECK(CountRuns(editor, "viewport.setSettings") == settingsRuns + 1);
 		editor.Harness.SetKey(ImGuiKey_Escape, true);
 		editor.Frames(1);
@@ -1031,7 +1031,7 @@ TEST_SUITE("Editor.UI.Gizmo.Snap")
 		// In increments the same moves keep the start's offset from the grid.
 		REQUIRE(editor.Click("Toolbar.SnapSteps"));
 		REQUIRE(editor.Click("Toolbar.SnapTo.Increment"));
-		CHECK(tools.SnapTo == SnapTarget::Increment);
+		CHECK(tools.SnapTo == SnapTargets { SnapTarget::Increment });
 		editor.Harness.SetKey(ImGuiKey_Escape, true);
 		editor.Frames(1);
 		editor.Harness.SetKey(ImGuiKey_Escape, false);
@@ -1110,6 +1110,11 @@ TEST_SUITE("Editor.Keymap.Hints")
 		CHECK(contains(locked, "Alt+Left drag/Middle drag/Right drag Pan"));
 		CHECK(std::none_of(locked.begin(), locked.end(), [](const std::string& entry) { return entry.ends_with("Orbit"); }));
 		CHECK(KeymapHints::Build(keymap, KeymapHintArea::ResizeDrag).front() == "Escape Cancel");
+		// The Measure tool's: its snap, and the gizmo keys back to moving.
+		const std::vector<std::string> measure = KeymapHints::Build(keymap, KeymapHintArea::Measure);
+		CHECK(measure.front().ends_with("Snap the ends"));
+		CHECK(contains(measure, "W/E/R Gizmo"));
+		CHECK_FALSE(contains(measure, "Left click Select"));
 		// Box select, hiding and local view, in the Scene view's line; a box being dragged has its own.
 		CHECK(contains(scene, "Left drag Box"));
 		CHECK(contains(scene, "H/Alt+H Hide/Reveal"));

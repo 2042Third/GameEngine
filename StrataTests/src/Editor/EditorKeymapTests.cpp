@@ -363,8 +363,9 @@ TEST_SUITE("Editor.Keymap")
 			{ "viewport.zoomDrag", "Any+Alt+RightDrag" }, { "viewport.dolly", "Any+Wheel" }, { "viewport.select", "LeftClick" },
 			{ "viewport.selectExtend", "Shift+LeftClick" }, { "viewport.selectToggle", "Ctrl+LeftClick" }, { "viewport.snapInvert", "Ctrl" },
 			{ "viewport.toggleSnap", "" }, { "viewport.toolMenu", "" }, { "viewport.pivotMenu", "" }, { "viewport.modalMove", "" }, { "viewport.modalRotate", "" },
-			{ "viewport.modalScale", "" }, { "viewport.duplicateMove", "" }, { "viewport.clearTranslation", "" }, { "viewport.clearRotation", "" },
-			{ "viewport.clearScale", "" }, { "viewport.resizeTool", "T" }, { "viewport.snapSurface", "Shift" },
+			{ "viewport.modalScale", "" }, { "viewport.duplicateMove", "" }, { "viewport.repeatLast", "" }, { "viewport.clearTranslation", "" },
+			{ "viewport.clearRotation", "" }, { "viewport.clearScale", "" }, { "viewport.resizeTool", "T" }, { "viewport.measureTool", "" },
+			{ "viewport.snapSurface", "Shift" },
 			{ "viewport.placeCursor", "Shift+RightClick" }, { "viewport.cursorMenu", "Shift+S" }, { "viewport.contextMenu", "RightClick" },
 			{ "viewport.addMenu", "Shift+A" }, { "viewport.localView", "KPDivide" }, { "viewport.boxSelect", "LeftDrag" },
 			{ "viewport.boxSelectExtend", "Shift+LeftDrag" }, { "viewport.boxSelectSubtract", "Ctrl+LeftDrag" }, { "viewport.boxSelectKey", "" },
@@ -381,7 +382,7 @@ TEST_SUITE("Editor.Keymap")
 			{ "inspector.resetValue", "Backspace" } };
 		// Blender's where they differ: Play on F5 (its Ctrl+P parents), Redo shown as Ctrl+Shift+Z, Shift+click toggles, X deletes,
 		// A selects all, the middle button navigates (Alt+left emulates it), G/R/S transform at once instead of picking gizmos
-		// (Shift+Space's tool menu picks them), Shift+D duplicates and grabs, Alt+G/R/S clear, Shift+Tab toggles snapping, Alt+A
+		// (Shift+Space's tool menu picks them), Shift+D duplicates and grabs, Shift+R repeats that, Alt+G/R/S clear, Shift+Tab toggles snapping, Alt+A
 		// deselects, Ctrl+P and Alt+P parent and clear the parent, Shift+L selects the linked, B starts a box, Alt+Z selects through,
 		// Alt+click lists what is under the mouse and Shift+G selects the similar.
 		const std::map<std::string, std::string> blender = {
@@ -391,7 +392,7 @@ TEST_SUITE("Editor.Keymap")
 			{ "viewport.gizmoScale", "" }, { "viewport.orbit", "Any+MiddleDrag, Any+Alt+LeftDrag" }, { "viewport.pan", "Shift+MiddleDrag" },
 			{ "viewport.zoomDrag", "Ctrl+MiddleDrag" }, { "viewport.toggleSnap", "Shift+Tab" }, { "viewport.toolMenu", "Shift+Space" }, { "viewport.pivotMenu", "Period" },
 			{ "viewport.modalMove", "G" }, { "viewport.modalRotate", "R" }, { "viewport.modalScale", "S" }, { "viewport.duplicateMove", "Shift+D" },
-			{ "viewport.clearTranslation", "Alt+G" }, { "viewport.clearRotation", "Alt+R" }, { "viewport.clearScale", "Alt+S" },
+			{ "viewport.repeatLast", "Shift+R" }, { "viewport.clearTranslation", "Alt+G" }, { "viewport.clearRotation", "Alt+R" }, { "viewport.clearScale", "Alt+S" },
 			{ "selection.deselectAll", "Alt+A" }, { "selection.parentToActive", "Ctrl+P" }, { "selection.clearParent", "Alt+P" },
 			{ "selection.selectLinked", "Shift+L" }, { "viewport.boxSelectKey", "B" }, { "viewport.selectThrough", "Alt+Z" },
 			{ "viewport.selectMenu", "Alt+LeftClick" }, { "viewport.selectSimilar", "Shift+G" } };
@@ -399,11 +400,11 @@ TEST_SUITE("Editor.Keymap")
 		// other action is bound in both presets.
 		const std::map<std::string, std::vector<std::string>> unbound = {
 			{ EditorKeymap::c_StrataPreset, { "selection.clearParent", "selection.parentToActive", "selection.selectLinked", "viewport.boxSelectKey",
-				"viewport.clearRotation", "viewport.clearScale", "viewport.clearTranslation", "viewport.connectMenu", "viewport.duplicateMove", "viewport.modalMove",
-				"viewport.modalRotate", "viewport.modalScale", "viewport.pivotMenu", "viewport.selectMenu", "viewport.selectSimilar",
-				"viewport.selectThrough", "viewport.toggleSnap", "viewport.toolMenu" } },
+				"viewport.clearRotation", "viewport.clearScale", "viewport.clearTranslation", "viewport.connectMenu", "viewport.duplicateMove", "viewport.measureTool",
+				"viewport.modalMove", "viewport.modalRotate", "viewport.modalScale", "viewport.pivotMenu", "viewport.repeatLast", "viewport.selectMenu",
+				"viewport.selectSimilar", "viewport.selectThrough", "viewport.toggleSnap", "viewport.toolMenu" } },
 			{ EditorKeymap::c_BlenderPreset, { "viewport.connectMenu", "viewport.gizmoMove", "viewport.gizmoNone", "viewport.gizmoRotate",
-				"viewport.gizmoScale", "viewport.selectExtend" } } };
+				"viewport.gizmoScale", "viewport.measureTool", "viewport.selectExtend" } } };
 		for (const auto& [preset, expected] : unbound)
 		{
 			INFO(preset);

@@ -3,6 +3,7 @@
 #include "Editor/EditorPlacement.h"
 #include "Panels/ViewportCursorTool.h"
 #include "Panels/ViewportGizmoTool.h"
+#include "Panels/ViewportMeasureTool.h"
 #include "Panels/ViewportModalTool.h"
 #include "Panels/ViewportToolKeys.h"
 #include "Panels/ViewportResizeTool.h"
@@ -42,6 +43,9 @@ namespace Strata
 		// stays in sight.
 		tools.push_back(CreateScope<ViewportCursorTool>());
 		tools.push_back(CreateScope<ViewportResizeTool>());
+		// The rulers after the resize handles (the two tools are never on together) and before the menus: a ruler drag owns the
+		// mouse until it ends.
+		tools.push_back(CreateScope<ViewportMeasureTool>());
 		tools.push_back(CreateScope<ViewportContextMenuTool>());
 		tools.push_back(CreateScope<ViewportAddMenuTool>());
 		tools.push_back(CreateScope<ViewportConnectMenuTool>());

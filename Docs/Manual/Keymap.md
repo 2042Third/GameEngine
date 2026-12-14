@@ -49,6 +49,13 @@ selection follows the pointer from where it is, and a strip at the top of the vi
   lets programs place the pointer: not on Wayland, where the move goes on past the view's edge instead).
 - **Shift+D** duplicates the selection and moves the copies; Esc leaves them where they were made. The duplicate and
   its move are one undo step: Ctrl+Z takes the copies away.
+- **Shift+R** (or **Edit > Repeat Last**, with any keymap) repeats the last duplicate and move: Shift+D, G X 2, Enter,
+  then Shift+R four times lays out five posts 2 m apart, each one undo step, from whichever Scene view you are in. Any
+  other edit in between ends it; a Shift+R that has nothing to repeat says so in a notification. For many copies at
+  once, or copies that touch, use **Entity > Array...**: the number of copies, a gap between them (0: touching, along
+  X, Y (up) or Z of their own axes or the world's) or an offset, and a turn per copy about their origin or the 3D
+  cursor. **Make Array** applies it at once and selects the originals with their copies; Ctrl+Z takes it back. Strata's
+  Y is up: a Blender user's Z is Strata's Y.
 - **Alt+G**, **Alt+R** and **Alt+S** clear the position, rotation and scale.
 
 ## Pivot and snapping
@@ -60,9 +67,22 @@ and scales where it is) or the **3D Cursor** (Shift and a right click place it).
 selection moves the entities away from the pivot, as Blender does, except with Individual Origins.
 
 The toolbar's magnet turns snapping on (**Shift+Tab** over the Scene view with the Blender preset). Its arrow opens the
-steps and **Snap moves to**: **Increment** moves by whole steps, **Grid** puts the moved position on the grid's lines
-(an entity at x = 0.37 moved along X lands on 0.5, then 1.0). Rotation and scale always snap in steps. While a snapped
+steps and **Snap moves to**. Its **Step** row: **Increment** moves by whole steps, **Grid** puts the moved position on
+the grid's lines (an entity at x = 0.37 moved along X lands on 0.5, then 1.0), and **None** (once an element below is
+ticked) lets moves follow the mouse between elements. Rotation and scale always snap in steps. While a snapped
 drag runs, the step shows next to the amount.
+
+Under the steps, tick what a move snaps onto when the mouse comes near it, as Blender's Snap To does: **Vertex** (the
+corners of meshes and boxes), **Edge**, **Edge Center**, **Surface** (the surface under the mouse) and the **3D Cursor**.
+While one is near, a ring marks it and the move lands there (the header or the gizmo's label says what: "| vertex");
+away from all of them the step applies again (the step None for free moves between them). Ticked elements do nothing
+while the magnet is off (hold Ctrl to snap for one move): the menu says so. **Snap with** chooses
+which point of the selection lands on the target: **Closest** (the corner nearest it, or on a surface the selection
+resting on it), **Center** (the gizmo's point), **Median** or **Active** (the origins). **Align to surface** turns the
+selection's up axis along the surface's normal. A constrained move (G X, a gizmo arrow) snaps along its axis only, and
+a gizmo plane handle along its two axes. What
+you move, hidden entities and those outside local view are never targets. The Resize tool's faces snap onto the same
+targets.
 
 ## The keys
 
@@ -120,10 +140,12 @@ purpose: its other keys do that work.
 | Rotate (Modal) | Scene view | unbound |
 | Scale (Modal) | Scene view | unbound |
 | Duplicate and Move | Scene view | unbound |
+| Repeat Last (Duplicate and Move) | Scene view | unbound |
 | Clear Position | Scene view | unbound |
 | Clear Rotation | Scene view | unbound |
 | Clear Scale | Scene view | unbound |
 | Resize from One Side | Scene view | T |
+| Measure | Scene view | unbound |
 | Snap to Surfaces (Hold) | Scene view | Shift |
 | Place the 3D Cursor | Scene view | Shift+Right click |
 | 3D Cursor Menu | Scene view | Shift+S |
@@ -244,10 +266,12 @@ purpose: its other keys do that work.
 | Rotate (Modal) | Scene view | R |
 | Scale (Modal) | Scene view | S |
 | Duplicate and Move | Scene view | Shift+D |
+| Repeat Last (Duplicate and Move) | Scene view | Shift+R |
 | Clear Position | Scene view | Alt+G |
 | Clear Rotation | Scene view | Alt+R |
 | Clear Scale | Scene view | Alt+S |
 | Resize from One Side | Scene view | T |
+| Measure | Scene view | unbound |
 | Snap to Surfaces (Hold) | Scene view | Shift |
 | Place the 3D Cursor | Scene view | Shift+Right click |
 | 3D Cursor Menu | Scene view | Shift+S |
