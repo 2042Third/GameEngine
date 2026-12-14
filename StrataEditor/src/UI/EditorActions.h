@@ -124,6 +124,8 @@ namespace Strata
 		void SelectLinked(EditorContext& context, const EditorCommandRegistry& commands);
 		// Whether a selected entity belongs to a prefab instance (the row menu's Linked item).
 		bool SelectionHasPrefab(const EditorContext& context);
+		// The prefab (not a model) whose instance the primary selection belongs to, for Edit Prefab; null when there is none.
+		AssetHandle FindSelectedPrefab(const EditorContext& context);
 		// viewport.localView of view `slot` (numpad /): the selection alone, framed; in local view already, or with nothing
 		// selected, everything again.
 		void ToggleLocalView(EditorContext& context, const EditorCommandRegistry& commands, uint32_t slot);

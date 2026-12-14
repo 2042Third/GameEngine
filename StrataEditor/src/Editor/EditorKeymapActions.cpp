@@ -137,6 +137,11 @@ namespace Strata
 			BindPreset(keymap, c_ToggleSnap, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::Tab, c_Shift) });
 			Add(keymap, c_ToolMenu, "Tool Menu", KeymapScope::Viewport, {});
 			BindPreset(keymap, c_ToolMenu, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::Space, c_Shift) });
+			// Blender's Tab enters and leaves the edit mode of the active object, over the 3D view: here prefab edit mode of the
+			// selection's prefab. Over the view only, since ImGui's Tab moves between the fields of other panels. Strata's
+			// preset leaves it to the menus and the Hierarchy's breadcrumb (Unity opens prefabs by double click).
+			Add(keymap, c_TogglePrefabEdit, "Edit Prefab / Back", KeymapScope::Viewport, {});
+			BindPreset(keymap, c_TogglePrefabEdit, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::Tab) });
 			// Blender's pivot menu (the period key); Strata's toolbar has the pivot's dropdown.
 			Add(keymap, c_PivotMenu, "Pivot Menu", KeymapScope::Viewport, {});
 			BindPreset(keymap, c_PivotMenu, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::Period) });

@@ -206,6 +206,8 @@ namespace Strata
 		void ShowRecoveryDialog() override;
 		void ShowAsset(AssetHandle asset) override;
 		void RequestCreatePrefab(std::vector<UUID> entities, std::string path, std::function<void(AssetHandle)> created) override;
+		void EditPrefab(AssetHandle prefab) override;
+		void LeavePrefabEdit(std::function<void()> then = {}) override;
 		const CreatePrefabDialog& GetCreatePrefabDialog() const { return m_CreatePrefabDialog; }
 		EditorEnvironment GetEnvironment() const override;
 		EditorAutomationState GetAutomationState() const override;
@@ -251,6 +253,9 @@ namespace Strata
 		void DrawUnwrittenSettingsQuestion();
 		// The question of RequestQuit about the unwritten preferences, inside its modal.
 		void DrawUnwrittenPreferencesQuestion();
+		// RequestDiscardChanges for the edited document alone (in prefab edit mode, the prefab): asks about its unsaved changes,
+		// then runs the action. RequestDiscardChanges first leaves prefab edit mode through it, then asks about the scene.
+		void AskDiscardEditedChanges(std::function<void()> action);
 		// Runs the action that waited for the answer about unwritten settings, or first asks about the scene's changes made
 		// while it waited.
 		void RunPendingReleaseAction();

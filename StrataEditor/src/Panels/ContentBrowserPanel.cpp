@@ -357,6 +357,12 @@ namespace Strata
 				RunEditorCommandDeferred(panelContext.Runner, context, panelContext.Commands, "scene.open", { { "scene", UUIDToJson(item.Handle) } });
 			return;
 		}
+		// A prefab opens alone in prefab edit mode (the edited scene waits behind it), as Unity's double click opens one.
+		if (item.Type == AssetType::Prefab && item.Kind == AssetBrowserItemKind::Asset && panelContext.Shell && !context.IsPlaying())
+		{
+			panelContext.Shell->EditPrefab(item.Handle);
+			return;
+		}
 		// Anything else in the Asset tab (inspecting it again brings the tab forward); a clip setup's events also in the Clip
 		// Timeline, which shows the clip setup inspected last.
 		m_InspectedFromHere = item.Handle;
@@ -1217,7 +1223,12 @@ namespace Strata
 		if (item.Type == AssetType::Scene && ImGui::MenuItem("Open"))
 			Open(panelContext, item);
 		// Resting on what lies under the view's pivot, like the Create menu's entities.
-		if ((item.Type == AssetType::Prefab || item.Type == AssetType::Model) && ImGui::MenuItem("Add to Scene"))
+		if (item.Type == AssetType::Prefab && item.Kind == AssetBrowserItemKind::Asset && panelContext.Shell
+			&& ImGui::MenuItem("Edit Prefab", nullptr, false, !context.IsPlaying() && context.GetEditedPrefab() != item.Handle))
+			panelContext.Shell->EditPrefab(item.Handle);
+		// The prefab edited cannot hold an instance of itself.
+		if ((item.Type == AssetType::Prefab || item.Type == AssetType::Model)
+			&& ImGui::MenuItem("Add to Scene", nullptr, false, context.GetEditedPrefab() != item.Handle))
 			EditorActions::InstantiatePrefab(context, commands, item.Handle);
 		if (ImGui::MenuItem("Show in Asset Tab"))
 		{

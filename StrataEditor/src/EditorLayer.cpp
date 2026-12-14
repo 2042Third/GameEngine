@@ -1433,6 +1433,17 @@ namespace Strata
 
 	void EditorLayer::RequestDiscardChanges(std::function<void()> action)
 	{
+		// In prefab edit mode the prefab is asked about first, as Back asks; back in the scene, the scene's changes are.
+		if (m_Context.IsEditingPrefab())
+		{
+			LeavePrefabEdit([this, action = std::move(action)]() { RequestDiscardChanges(action); });
+			return;
+		}
+		AskDiscardEditedChanges(std::move(action));
+	}
+
+	void EditorLayer::AskDiscardEditedChanges(std::function<void()> action)
+	{
 		// A save in flight is never lost: the action waits for it in the saving dialog, then asks about what is still unsaved.
 		if (m_Context.HasSavesInFlight())
 		{
@@ -1748,6 +1759,45 @@ namespace Strata
 			contentBrowser->RevealAsset(m_Context, asset);
 	}
 
+	void EditorLayer::EditPrefab(AssetHandle prefab)
+	{
+		if (m_Context.IsPlaying() || m_Context.GetEditedPrefab() == prefab)
+			return;
+		auto edit = [this, prefab](bool force)
+		{
+			RunEditorCommandDeferred(m_CommandRunner, m_Context, m_Commands, "prefab.edit", { { "prefab", UUIDToJson(prefab) }, { "force", force } });
+		};
+		// Another prefab edited gives way once its changes are saved or discarded; the parked scene stays as it is.
+		if (m_Context.IsEditingPrefab())
+			AskDiscardEditedChanges([edit]() { edit(true); });
+		else
+			edit(false);
+	}
+
+	void EditorLayer::LeavePrefabEdit(std::function<void()> then)
+	{
+		if (!m_Context.IsEditingPrefab())
+			return;
+		const AssetHandle prefab = m_Context.GetEditedPrefab();
+		AskDiscardEditedChanges([this, prefab, then = std::move(then)]()
+		{
+			// The person answered for the prefab they were asked about: another one opened meanwhile is not left unasked.
+			if (m_Context.GetEditedPrefab() != prefab)
+				return;
+			m_CommandRunner.Run(m_Context, m_Commands, "prefab.endEdit", { { "force", true } }, [then](const EditorCommandResult& result)
+			{
+				if (!result.Success)
+				{
+					if (result.ErrorKind != EditorCommandError::Cancelled)
+						ST_ERROR("Back from prefab edit mode failed: {}", result.Error);
+					return;
+				}
+				if (then)
+					then();
+			}, CommandOrigin { CommandSource::UI });
+		});
+	}
+
 	void EditorLayer::RequestCreatePrefab(std::vector<UUID> entities, std::string path, std::function<void(AssetHandle)> created)
 	{
 		m_CreatePrefabDialog.Request(m_Context, m_Commands, std::move(entities), std::move(path), std::move(created));
@@ -1957,13 +2007,14 @@ namespace Strata
 				if (ImGui::MenuItem("Save Scene", KeymapInput::GetShortcutText(KeymapActions::c_SaveScene), false, !m_Context.IsPlaying()))
 					SaveScene();
 				UI::ItemProbe::Record("Menu.File.SaveScene", !m_Context.IsPlaying());
-				if (ImGui::MenuItem("Save Scene As...", KeymapInput::GetShortcutText(KeymapActions::c_SaveSceneAs), false, m_Context.HasProject() && !m_Context.IsPlaying()))
+				if (ImGui::MenuItem("Save Scene As...", KeymapInput::GetShortcutText(KeymapActions::c_SaveSceneAs), false,
+					m_Context.HasProject() && !m_Context.IsPlaying() && !m_Context.IsEditingPrefab()))
 					SaveSceneAs();
 				const bool recoverable = RecoveryDialog::HasOffer(m_Context);
 				if (ImGui::MenuItem("Recover Unsaved Changes...", nullptr, false, recoverable))
 					m_RecoveryDialog.Open();
 				UI::ItemProbe::Record("Menu.File.Recover", recoverable);
-				if (ImGui::MenuItem("Set as Start Scene", nullptr, false, m_Context.HasProject() && m_Context.GetSceneHandle().IsValid()))
+				if (ImGui::MenuItem("Set as Start Scene", nullptr, false, m_Context.HasProject() && m_Context.GetSceneHandle().IsValid() && !m_Context.IsEditingPrefab()))
 					RunEditorCommand(m_Context, m_Commands, "project.setStartScene", { { "scene", UUIDToJson(m_Context.GetSceneHandle()) } });
 				ImGui::Separator();
 				const bool canExport = m_Context.HasProject();
@@ -2208,7 +2259,9 @@ namespace Strata
 
 		// Play is the primary action while editing; while a mode runs, its button shows it in the mode's color.
 		UI::ButtonStyle play;
-		play.Enabled = !playing && !sceneLoading && m_Context.GetPlayBuildID() == 0;
+		// Prefab edit mode shows a prefab alone, not a scene to play.
+		const bool editingPrefab = m_Context.IsEditingPrefab();
+		play.Enabled = !playing && !sceneLoading && !editingPrefab && m_Context.GetPlayBuildID() == 0;
 		play.Primary = !playing;
 		play.Active = state == SceneState::Play;
 		play.ActiveColor = colors.PlayState.Play;
@@ -2218,6 +2271,8 @@ namespace Strata
 			playTooltip = "Playing";
 		else if (sceneLoading)
 			playTooltip = "A scene is being opened: play once it is open";
+		else if (editingPrefab)
+			playTooltip = "A prefab is being edited: go back to the scene to play (Back in the Hierarchy)";
 		else if (m_Context.GetPlayBuildID() != 0)
 			playTooltip = "Building the scripts to play (the status bar's pill cancels)";
 		if (UI::ToolbarButton("Toolbar.Play", Icons::Play, nullptr, playTooltip, play))
@@ -2225,7 +2280,7 @@ namespace Strata
 		ImGui::SameLine();
 
 		UI::ButtonStyle simulate;
-		simulate.Enabled = !playing && !sceneLoading;
+		simulate.Enabled = !playing && !sceneLoading && !editingPrefab;
 		simulate.Active = state == SceneState::Simulate;
 		simulate.ActiveColor = colors.PlayState.Simulate;
 		if (UI::ToolbarButton("Toolbar.Simulate", Icons::Atom, nullptr, "Simulate: run the scene's physics only", simulate))
@@ -3001,7 +3056,7 @@ namespace Strata
 				UI::EndModal();
 				// Written: what replaces the scene now asks about the changes made since, if there are any.
 				if (std::function<void()> action = std::exchange(m_ActionAfterSaves, nullptr))
-					RequestDiscardChanges(std::move(action));
+					AskDiscardEditedChanges(std::move(action));
 				return;
 			}
 			ImGui::TextUnformatted("Waiting for the saves to finish before going on:");
@@ -3032,7 +3087,10 @@ namespace Strata
 		}
 		if (!UI::BeginModal(c_UnsavedChangesModal, "Unsaved Changes"))
 			return;
-		ImGui::Text("Save changes to '%s'?", m_Context.GetEditScene()->GetName().c_str());
+		if (m_Context.IsEditingPrefab())
+			ImGui::Text("Save changes to the prefab '%s'?", m_Context.GetEditScene()->GetName().c_str());
+		else
+			ImGui::Text("Save changes to '%s'?", m_Context.GetEditScene()->GetName().c_str());
 		if (m_SceneChangedSinceQuestion)
 		{
 			ImGui::TextColored(UI::GetThemeColors().Warning, "The scene changed while you were asked (an agent or a script edited it).");
@@ -3047,7 +3105,7 @@ namespace Strata
 			SaveScene([this, action = std::exchange(m_PendingDiscardAction, nullptr)](bool saved)
 			{
 				if (saved && action)
-					RequestDiscardChanges(action);
+					AskDiscardEditedChanges(action);
 			});
 		}
 		ImGui::SameLine();

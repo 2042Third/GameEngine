@@ -346,10 +346,23 @@ namespace Strata
 				}, CommandOrigin { CommandSource::UI });
 			}
 		}
+		if (metadata.Type == AssetType::Prefab && panelContext.Shell)
+		{
+			next();
+			UI::ButtonStyle style;
+			style.Enabled = metadata.Handle != context.GetEditedPrefab() && !context.IsPlaying();
+			const char* tooltip = style.Enabled ? "Edit the prefab alone (prefab edit mode): the scene waits behind it, Back returns to it"
+				: "The prefab is being edited (or the editor is playing)";
+			if (UI::ToolbarButton("AssetInspector.EditPrefab", Icons::Package, "Edit Prefab", tooltip, style))
+				panelContext.Shell->EditPrefab(metadata.Handle);
+		}
 		if (metadata.Type == AssetType::Prefab || metadata.Type == AssetType::Model)
 		{
 			next();
-			if (UI::ToolbarButton("AssetInspector.AddToScene", Icons::Plus, "Add to Scene", "Instantiate it at the top level of the scene, where the view looks"))
+			UI::ButtonStyle style;
+			style.Enabled = metadata.Handle != context.GetEditedPrefab();
+			if (UI::ToolbarButton("AssetInspector.AddToScene", Icons::Plus, "Add to Scene", style.Enabled ? "Instantiate it at the top level of the scene, "
+				"where the view looks" : "The prefab edited cannot hold an instance of itself", style))
 				EditorActions::InstantiatePrefab(context, commands, metadata.Handle);
 		}
 		if (metadata.Type == AssetType::AnimationClipSetup)

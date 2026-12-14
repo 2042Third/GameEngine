@@ -4,9 +4,17 @@
 #include "Editor/CommandTestUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymap.h"
+#include "Editor/EditorKeymapSettings.h"
+#include "Editor/HarnessEditor.h"
+#include "Editor/ImGuiHarness.h"
 #include "Editor/SceneRecovery.h"
 #include "Editor/UndoStack.h"
+#include "EditorLayer.h"
+#include "Panels/ContentBrowserPanel.h"
+#include "UI/EditorPanelRegistry.h"
 #include "TestHelpers.h"
+#include "UI/ItemProbe.h"
 
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/FileSystem.h>
@@ -18,13 +26,15 @@
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
 
+#include <imgui.h>
+
 #include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
 
 // Prefab edit mode (prefab.edit, prefab.endEdit; EditorContext::BeginEditPrefab): a prefab edited alone while the scene waits
-// behind it, parked with its history, selection and unsaved changes.
+// behind it, parked with its history, selection and unsaved changes, and the breadcrumb, menus and keys that lead in and out.
 
 using namespace Strata;
 
@@ -454,5 +464,143 @@ TEST_SUITE("Editor.PrefabEdit")
 		CHECK(harness.Context.GetParkedScene()->GetName() == "Main");
 		harness.Run("prefab.endEdit", { { "save", true } });
 		CHECK(harness.ReadPrefab("Prefabs/Lamp.stprefab")["Prefab"]["Entities"].size() == 3);
+	}
+}
+
+namespace
+{
+
+	// The editor's UI on a new basic3d project with the lamp scene.
+	struct EditEditor : Tests::HarnessEditor
+	{
+		EditEditor(const std::string& name)
+		{
+			Run("project.create", { { "directory", FileSystem::ToUTF8(Tests::CreateTemporaryDirectory(name) / "Game") }, { "name", "Game" },
+				{ "template", "basic3d" } });
+			Lamp = *UUIDFromJson(Run("entity.create", { { "name", "Lamp" }, { "components", { { "PointLight", { { "Intensity", 2.0 } } } } } })["id"]);
+			Prefab = *UUIDFromJson(Run("prefab.create", { { "entities", { UUIDToJson(Lamp) } }, { "path", "Prefabs/Lamp.stprefab" } })["asset"]);
+			Run("scene.save");
+			Frames(3);
+		}
+
+		bool WaitForMode(bool editing)
+		{
+			return FramesUntil([this, editing]() { return Context().IsEditingPrefab() == editing && !Context().IsSceneLoading(); });
+		}
+
+		UUID Lamp;
+		AssetHandle Prefab;
+	};
+
+}
+
+TEST_SUITE("Editor.UI.Hierarchy.PrefabEdit")
+{
+	TEST_CASE("The Inspector's Edit opens the prefab; the breadcrumb names both, saves, and Back asks about unsaved changes")
+	{
+		EditEditor editor("PrefabEditUIBack");
+		editor.Run("selection.set", { { "entities", { UUIDToJson(editor.Lamp) } } });
+		editor.Frames(3);
+		REQUIRE(editor.Click("Inspector.Prefab.Edit"));
+		REQUIRE(editor.WaitForMode(true));
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("Hierarchy.Prefab.Name").has_value());
+		CHECK(UI::ItemProbe::Find("Hierarchy.Prefab.Name")->Text == "Lamp");
+		REQUIRE(UI::ItemProbe::Find("Hierarchy.Prefab.Scene").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("Hierarchy.Prefab.Save")->Enabled);
+		CHECK_FALSE(UI::ItemProbe::Find("Toolbar.Play")->Enabled);
+
+		const std::string lamp = editor.Context().GetEditScene()->FindEntityByName("Lamp").GetUUID().ToString();
+		editor.Run("component.set", { { "entity", lamp }, { "component", "PointLight" }, { "values", { { "Intensity", 9.0 } } } });
+		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("Hierarchy.Prefab.Name")->Text == "Lamp*");
+		CHECK(UI::ItemProbe::Find("Hierarchy.Prefab.Save")->Enabled);
+
+		// Back with unsaved changes asks; Cancel stays, Don't Save goes back and leaves the file as it was.
+		REQUIRE(editor.Click("Hierarchy.Prefab.Back"));
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("UnsavedChanges.Cancel").has_value());
+		REQUIRE(editor.Click("UnsavedChanges.Cancel"));
+		editor.Frames(2);
+		CHECK(editor.Context().IsEditingPrefab());
+		REQUIRE(editor.Click("Hierarchy.Prefab.Back"));
+		editor.Frames(2);
+		REQUIRE(editor.Click("UnsavedChanges.DontSave"));
+		REQUIRE(editor.WaitForMode(false));
+		CHECK(editor.Context().GetEditScene()->GetEntityByUUID(editor.Lamp).GetComponent<PointLightComponent>().Intensity == 2.0f);
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("Hierarchy.Prefab.Name").has_value());
+
+		// Again, with Save in the breadcrumb: the scene's instance takes the change once it is back.
+		editor.Run("selection.set", { { "entities", { UUIDToJson(editor.Lamp) } } });
+		editor.Frames(2);
+		REQUIRE(editor.Click("Inspector.Prefab.Edit"));
+		REQUIRE(editor.WaitForMode(true));
+		const std::string again = editor.Context().GetEditScene()->FindEntityByName("Lamp").GetUUID().ToString();
+		editor.Run("component.set", { { "entity", again }, { "component", "PointLight" }, { "values", { { "Intensity", 5.0 } } } });
+		editor.Frames(2);
+		REQUIRE(editor.Click("Hierarchy.Prefab.Save"));
+		REQUIRE(editor.FramesUntil([&]() { return !editor.Context().IsSceneModified() && !editor.Context().HasSavesInFlight(); }));
+		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("Hierarchy.Prefab.Name")->Text == "Lamp");
+		REQUIRE(editor.Click("Hierarchy.Prefab.Scene"));
+		REQUIRE(editor.WaitForMode(false));
+		CHECK(editor.Context().GetEditScene()->GetEntityByUUID(editor.Lamp).GetComponent<PointLightComponent>().Intensity == 5.0f);
+	}
+
+	TEST_CASE("Tab over the Scene view enters and leaves the selection's prefab in the Blender preset; Strata's leaves Tab alone")
+	{
+		EditEditor editor("PrefabEditUITab");
+		editor.Run("selection.set", { { "entities", { UUIDToJson(editor.Lamp) } } });
+		editor.Layer->GetPanels().Focus(EditorPanels::c_Viewport);
+		editor.Frames(2);
+		ImGuiWindow* view = editor.FindPanelWindow(EditorPanels::c_Viewport);
+		REQUIRE(view);
+		editor.Harness.MoveMouse(ImVec2(view->Pos.x + view->Size.x * 0.5f, view->Pos.y + view->Size.y * 0.5f));
+		editor.Frames(2);
+		auto pressTab = [&editor]()
+		{
+			editor.Harness.SetKey(ImGuiKey_Tab, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(ImGuiKey_Tab, false);
+			editor.Frames(2);
+		};
+		pressTab();
+		editor.Frames(10);
+		CHECK_FALSE(editor.Context().IsEditingPrefab());
+
+		editor.Run("preferences.set", { { "section", EditorKeymapSettings::c_SettingsSection },
+			{ "value", { { EditorKeymapSettings::c_PresetField, EditorKeymap::c_BlenderPreset } } } });
+		editor.Frames(2);
+		pressTab();
+		REQUIRE(editor.WaitForMode(true));
+		CHECK(editor.Context().GetEditedPrefab() == editor.Prefab);
+		editor.Frames(2);
+		pressTab();
+		REQUIRE(editor.WaitForMode(false));
+		CHECK(editor.Context().GetSelection() == std::vector<UUID> { editor.Lamp });
+	}
+
+	TEST_CASE("A prefab's tile opens it in prefab edit mode on a double click, and its menu offers Edit Prefab")
+	{
+		EditEditor editor("PrefabEditUITile");
+		editor.Layer->GetPanels().Focus(EditorPanels::c_ContentBrowser);
+		ContentBrowserPanel* browser = editor.Layer->GetPanels().Get<ContentBrowserPanel>(EditorPanels::c_ContentBrowser);
+		REQUIRE(browser);
+		browser->SetCurrentDirectory("Prefabs");
+		editor.Frames(3);
+		const std::optional<ContentBrowserPanel::ItemRect> rect = browser->FindItemRect(editor.Prefab);
+		REQUIRE(rect.has_value());
+		editor.Harness.MoveMouse(ImVec2((rect->Min.x + rect->Max.x) * 0.5f, (rect->Min.y + rect->Max.y) * 0.5f));
+		editor.Frames(1);
+		for (int click = 0; click < 2; click++)
+		{
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+			editor.Frames(1);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+			editor.Frames(1);
+		}
+		REQUIRE(editor.WaitForMode(true));
+		CHECK(editor.Context().GetEditedPrefab() == editor.Prefab);
 	}
 }

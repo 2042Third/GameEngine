@@ -683,8 +683,16 @@ namespace Strata
 		if (UI::Chip("Inspector.Prefab.Select", Icons::MousePointer2, "Select", "Select the instance's root"))
 			RunEditorCommand(context, commands, "prefab.select", { { "entity", entity } });
 		ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
-		if (UI::Chip("Inspector.Prefab.Open", Icons::FolderOpen, "Open", "Show the prefab in the Asset tab and the Content Browser") && panelContext.Shell)
+		// A prefab opens in prefab edit mode; a model's content is its import's, so it shows in the Asset tab.
+		if (!view.Model)
+		{
+			if (UI::Chip("Inspector.Prefab.Edit", Icons::Package, "Edit", "Edit the prefab alone (prefab edit mode): this scene waits behind it") && panelContext.Shell)
+				panelContext.Shell->EditPrefab(view.Prefab);
+		}
+		else if (UI::Chip("Inspector.Prefab.Open", Icons::FolderOpen, "Open", "Show the model in the Asset tab and the Content Browser") && panelContext.Shell)
+		{
 			panelContext.Shell->ShowAsset(view.Prefab);
+		}
 		ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
 		const size_t count = view.Overrides.size();
 		const std::string overrides = fmt::format("Overrides ({})", count);

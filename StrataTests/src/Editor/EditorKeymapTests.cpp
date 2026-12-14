@@ -362,7 +362,7 @@ TEST_SUITE("Editor.Keymap")
 			{ "viewport.orbit", "Any+Alt+LeftDrag" }, { "viewport.pan", "Any+MiddleDrag" }, { "viewport.fly", "Any+RightDrag" },
 			{ "viewport.zoomDrag", "Any+Alt+RightDrag" }, { "viewport.dolly", "Any+Wheel" }, { "viewport.select", "LeftClick" },
 			{ "viewport.selectExtend", "Shift+LeftClick" }, { "viewport.selectToggle", "Ctrl+LeftClick" }, { "viewport.snapInvert", "Ctrl" },
-			{ "viewport.toggleSnap", "" }, { "viewport.toolMenu", "" }, { "viewport.pivotMenu", "" }, { "viewport.modalMove", "" }, { "viewport.modalRotate", "" },
+			{ "viewport.toggleSnap", "" }, { "viewport.toolMenu", "" }, { "viewport.pivotMenu", "" }, { "viewport.togglePrefabEdit", "" }, { "viewport.modalMove", "" }, { "viewport.modalRotate", "" },
 			{ "viewport.modalScale", "" }, { "viewport.duplicateMove", "" }, { "viewport.clearTranslation", "" }, { "viewport.clearRotation", "" },
 			{ "viewport.clearScale", "" }, { "viewport.resizeTool", "T" }, { "viewport.snapSurface", "Shift" },
 			{ "viewport.placeCursor", "Shift+RightClick" }, { "viewport.cursorMenu", "Shift+S" }, { "viewport.contextMenu", "RightClick" },
@@ -381,7 +381,8 @@ TEST_SUITE("Editor.Keymap")
 			{ "inspector.resetValue", "Backspace" } };
 		// Blender's where they differ: Play on F5 (its Ctrl+P parents), Redo shown as Ctrl+Shift+Z, Shift+click toggles, X deletes,
 		// A selects all, the middle button navigates (Alt+left emulates it), G/R/S transform at once instead of picking gizmos
-		// (Shift+Space's tool menu picks them), Shift+D duplicates and grabs, Alt+G/R/S clear, Shift+Tab toggles snapping, Alt+A
+		// (Shift+Space's tool menu picks them), Shift+D duplicates and grabs, Alt+G/R/S clear, Shift+Tab toggles snapping, Tab enters and
+		// leaves prefab edit mode, Alt+A
 		// deselects, Ctrl+P and Alt+P parent and clear the parent, Shift+L selects the linked, B starts a box, Alt+Z selects through,
 		// Alt+click lists what is under the mouse and Shift+G selects the similar.
 		const std::map<std::string, std::string> blender = {
@@ -389,7 +390,7 @@ TEST_SUITE("Editor.Keymap")
 			{ "viewport.selectToggle", "Shift+LeftClick" }, { "selection.delete", "Delete, X" },
 			{ "selection.selectAll", "A" }, { "viewport.gizmoNone", "" }, { "viewport.gizmoMove", "" }, { "viewport.gizmoRotate", "" },
 			{ "viewport.gizmoScale", "" }, { "viewport.orbit", "Any+MiddleDrag, Any+Alt+LeftDrag" }, { "viewport.pan", "Shift+MiddleDrag" },
-			{ "viewport.zoomDrag", "Ctrl+MiddleDrag" }, { "viewport.toggleSnap", "Shift+Tab" }, { "viewport.toolMenu", "Shift+Space" }, { "viewport.pivotMenu", "Period" },
+			{ "viewport.zoomDrag", "Ctrl+MiddleDrag" }, { "viewport.toggleSnap", "Shift+Tab" }, { "viewport.togglePrefabEdit", "Tab" }, { "viewport.toolMenu", "Shift+Space" }, { "viewport.pivotMenu", "Period" },
 			{ "viewport.modalMove", "G" }, { "viewport.modalRotate", "R" }, { "viewport.modalScale", "S" }, { "viewport.duplicateMove", "Shift+D" },
 			{ "viewport.clearTranslation", "Alt+G" }, { "viewport.clearRotation", "Alt+R" }, { "viewport.clearScale", "Alt+S" },
 			{ "selection.deselectAll", "Alt+A" }, { "selection.parentToActive", "Ctrl+P" }, { "selection.clearParent", "Alt+P" },
@@ -401,7 +402,7 @@ TEST_SUITE("Editor.Keymap")
 			{ EditorKeymap::c_StrataPreset, { "selection.clearParent", "selection.parentToActive", "selection.selectLinked", "viewport.boxSelectKey",
 				"viewport.clearRotation", "viewport.clearScale", "viewport.clearTranslation", "viewport.connectMenu", "viewport.duplicateMove", "viewport.modalMove",
 				"viewport.modalRotate", "viewport.modalScale", "viewport.pivotMenu", "viewport.selectMenu", "viewport.selectSimilar",
-				"viewport.selectThrough", "viewport.toggleSnap", "viewport.toolMenu" } },
+				"viewport.selectThrough", "viewport.togglePrefabEdit", "viewport.toggleSnap", "viewport.toolMenu" } },
 			{ EditorKeymap::c_BlenderPreset, { "viewport.connectMenu", "viewport.gizmoMove", "viewport.gizmoNone", "viewport.gizmoRotate",
 				"viewport.gizmoScale", "viewport.selectExtend" } } };
 		for (const auto& [preset, expected] : unbound)

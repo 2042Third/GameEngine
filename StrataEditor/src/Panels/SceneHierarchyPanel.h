@@ -111,6 +111,8 @@ namespace Strata
 		// While the edited scene is a world (edit mode): its name, the cells loaded and unsaved, the edit layer new top-level
 		// entities go into (world.edit) and a button to the cell map.
 		void DrawWorldStrip(EditorContext& context, const EditorCommandRegistry& commands);
+		// In prefab edit mode: the breadcrumb "<scene> > <prefab>" with Save and Back (the scene's name also leads back).
+		void DrawPrefabBreadcrumb(EditorContext& context, EditorCommandRunner& runner, const EditorCommandRegistry& commands);
 		// Gives the view the world's cells for its "l:" and "cell:" terms, and has it look again when the world changes.
 		void UpdateCellResolver(EditorContext& context);
 		void DrawHeader(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner);

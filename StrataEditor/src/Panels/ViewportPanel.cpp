@@ -1304,6 +1304,14 @@ namespace Strata
 			settings.SelectThrough = !settings.SelectThrough;
 		if (KeymapInput::IsPressed(c_SelectSimilar))
 			m_OpenSimilarMenu = true;
+		if (KeymapInput::IsPressed(c_TogglePrefabEdit) && panelContext.Shell && context.AcceptsEditShortcuts() && !context.IsPlaying()
+			&& !context.IsSceneLoading())
+		{
+			if (context.IsEditingPrefab())
+				panelContext.Shell->LeavePrefabEdit();
+			else if (const AssetHandle prefab = EditorActions::FindSelectedPrefab(context); prefab.IsValid())
+				panelContext.Shell->EditPrefab(prefab);
+		}
 
 		// The numpad's views, only while the mouse is over this view or over no window at all: a key pressed over another
 		// panel is that panel's, even while the Scene view kept the keyboard focus. A view key while looking through the
