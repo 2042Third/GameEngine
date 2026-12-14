@@ -1,6 +1,6 @@
 // The particle renderer's costs (PerfGPU.VFX, Release and Dist, with a GPU): 100,000 sparks simulated, sorted, lit and drawn
-// at 1920x1080 (the whole pipeline), lit smoke filling a 3840x2160 view, the overdraw case, and the CPU side of a view over
-// 4,096 idle effects. Smoke4K and the view's culling use the fixture simulation, which fills the pool
+// at 1920x1080 (the whole pipeline), lit smoke filling a 3840x2160 view, the overdraw case, the Showcase's fire pit at
+// 3840x2160 (the acceptance scene's effects with their flipbooks) and the CPU side of a view over 4,096 idle effects. Smoke4K and the view's culling use the fixture simulation, which fills the pool
 // (VFX/ParticleRenderFixtures.h): GPU.EffectsSimulate holds its uploads of the scene's tables (about 100 KiB a frame here,
 // where the GPU simulation stands in a game), GPU.Effects the compaction, sort and lighting, GPU.EffectsDraw the draw. Smoke4K
 // is the three, as it was measured before the simulation had a stage of its own.
@@ -10,7 +10,11 @@
 #include "Perf/SceneGenerators.h"
 #include "VFX/ParticleRenderFixtures.h"
 
+#include "Strata/Asset/TextureImporter.h"
+#include "Strata/Core/FileSystem.h"
 #include "Strata/Core/FrameProfiler.h"
+#include "Strata/Core/JsonUtils.h"
+#include "Strata/Reflection/PropertyJson.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/RendererQuality.h"
@@ -24,7 +28,9 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <random>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -61,6 +67,33 @@ namespace
 		return { { "Bounds", { { "Center", { 0, 1, 0 } }, { "Extents", { 4, 2, 4 } } } },
 			{ "Emitters", nlohmann::json::array({ { { "Name", "Sparks" }, { "Capacity", c_SparksPerEffect },
 				{ "Simulation", { { "Duration", 1 }, { "Looping", true } } }, { "Modules", modules }, { "Renderer", renderer } } }) } };
+	}
+
+	// The Showcase sample's directory in the source tree, read only (its effect and flipbooks, never opened as a project).
+	std::filesystem::path GetShowcaseAssets()
+	{
+		return FileSystem::FromUTF8(STRATA_SOURCE_DIR) / "Samples" / "Showcase" / "Assets";
+	}
+
+	// A texture of the sample imported as the editor imports it (its .meta's settings) and added to `assets`; returns the
+	// handle its .meta gives it in the sample and the one it has here.
+	std::pair<std::string, AssetHandle> AddSampleTexture(SceneTestAssets& assets, const std::filesystem::path& file)
+	{
+		const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(file);
+		REQUIRE_MESSAGE(bytes, FileSystem::ToUTF8(file));
+		std::filesystem::path metaPath = file;
+		metaPath += ".meta";
+		const std::optional<std::string> metaText = FileSystem::ReadText(metaPath);
+		REQUIRE_MESSAGE(metaText, FileSystem::ToUTF8(metaPath));
+		const std::optional<nlohmann::json> meta = JsonUtils::Parse(*metaText);
+		REQUIRE(meta);
+		REQUIRE(meta->contains("Handle"));
+		REQUIRE(meta->contains("ImportSettings"));
+		const TextureImportSettings settings = TextureImportSettings::FromJson((*meta)["ImportSettings"]);
+		std::string error;
+		const Ref<Texture> texture = TextureImporter::Decode(*bytes, settings, FileSystem::ToUTF8(file.filename()), &error);
+		REQUIRE_MESSAGE(texture, error);
+		return { (*meta)["Handle"].get<std::string>(), assets.Add(texture, FileSystem::ToUTF8(file.stem())) };
 	}
 
 	// The median over the measured frames of a GPU stage's time, in milliseconds (0 when it ran in none).
@@ -206,6 +239,94 @@ TEST_SUITE("PerfGPU.VFX")
 				measurement.GPU ? measurement.GPU->MedianMs : 0.0, " ms busy");
 			return Perf::MetricValues { { "PerfGPU.VFX.Smoke4K", compute + draw } };
 		});
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The Showcase's fire pit at 3840x2160: flames, embers and lit smoke from their flipbooks")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!Perf::MeasuresGPU())
+		{
+			MESSAGE("PerfGPU.VFX.ShowcaseFirePit: not measured, the device writes no timestamps");
+			return;
+		}
+		Perf::ScopedApplicationJobSystem jobs;
+		SceneTestAssets assets;
+		// The sample's effect as GenerateShowcaseProps.py made it, its texture handles turned into this test's.
+		const std::filesystem::path sample = GetShowcaseAssets();
+		const std::optional<std::string> text = FileSystem::ReadText(sample / "Effects" / "Campfire.stparticles");
+		REQUIRE(text);
+		std::optional<nlohmann::json> document = JsonUtils::Parse(*text);
+		REQUIRE(document);
+		REQUIRE(document->contains("ParticleSystem"));
+		nlohmann::json content = (*document)["ParticleSystem"];
+		std::vector<std::pair<std::string, AssetHandle>> textures;
+		for (const char* name : { "Flame_mask.png", "Smoke_mask.png", "Smoke_nor_gl.png" })
+			textures.push_back(AddSampleTexture(assets, sample / "Generated" / "VFX" / name));
+		uint32_t replaced = 0;
+		for (nlohmann::json& emitter : content["Emitters"])
+		{
+			for (const char* field : { "Texture", "NormalMap" })
+			{
+				nlohmann::json& renderer = emitter["Renderer"];
+				if (!renderer.contains(field))
+					continue;
+				for (const auto& [sampleHandle, handle] : textures)
+				{
+					if (renderer[field].get<std::string>() == sampleHandle)
+					{
+						renderer[field] = UUIDToJson(handle);
+						replaced++;
+					}
+				}
+			}
+		}
+		CHECK(replaced == 3); // The flames' and the smoke's flipbooks and the smoke's normals
+		const AssetHandle campfire = assets.Add(CreateEffect(content), "Campfire");
+
+		// The fire on a ground at dusk: a low sun, a dim sky, the scene's step and the view as in a game.
+		Scene scene;
+		scene.GetSettings().FixedTimestep = 1.0f / 60.0f;
+		Entity fire = scene.CreateEntity("Campfire");
+		fire.AddComponent<ParticleSystemComponent>().Effect = campfire;
+		AddSun(scene, SunDirection(2.0f, 16.0f), 240.0f, true);
+		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().AmbientColor = glm::vec3(0.02f, 0.025f, 0.035f);
+		scene.CreateEntity("Post Process").AddComponent<PostProcessComponent>();
+		scene.OnRuntimeStart(SceneRuntimeMode::Simulate);
+		REQUIRE(scene.GetSystem<EffectsSystem>());
+		// The LookDev shot showcase.shot6.firepit's view of it: 4.9 m away, the flames and the smoke above them in frame.
+		const SceneCamera camera = LookAt(glm::vec3(3.5f, 1.55f, 3.0f), glm::vec3(-0.2f, 0.7f, -0.2f),
+			static_cast<float>(c_Width4K) / static_cast<float>(c_Height4K));
+		SceneRendererSpecification specification = Perf::MeasuredRendererSpecification();
+		specification.Quality = RendererQuality::GetPreset(RendererQualityPreset::Medium);
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(c_Width4K, c_Height4K);
+		const auto frame = [&]
+		{
+			scene.OnUpdateRuntime(1.0f / 60.0f);
+			REQUIRE(renderer.Render(scene, camera));
+		};
+		// Six seconds: the smoke's longest life, so every emitter runs as it does once the fire has burned a while (the textures
+		// are uploaded by then).
+		for (int warmup = 0; warmup < 360; warmup++)
+			frame();
+
+		Perf::CheckBudgetsConfirmed({ "PerfGPU.VFX.ShowcaseFirePit" }, [&]
+		{
+			const Perf::FrameMeasurement measurement = Perf::MeasureFrames(gpu, c_WarmupFrames, c_MeasuredFrames, frame);
+			const SceneEffectStats& effects = renderer.GetStats().Effects;
+			CHECK(effects.DrawnInstances == 1);
+			CHECK(effects.DrawnParticles > 0);
+			const double simulate = MedianGPUStageMs("GPU.EffectsSimulate");
+			const double prepare = MedianGPUStageMs("GPU.Effects");
+			const double draw = MedianGPUStageMs("GPU.EffectsDraw");
+			MESSAGE("PerfGPU.VFX.ShowcaseFirePit: ", effects.AliveParticles, " alive, ", effects.DrawnParticles, " drawn; GPU.EffectsSimulate ",
+				simulate, " ms, GPU.Effects ", prepare, " ms, GPU.EffectsDraw ", draw, " ms median, GPU ",
+				measurement.GPU ? measurement.GPU->MedianMs : 0.0, " ms busy");
+			return Perf::MetricValues { { "PerfGPU.VFX.ShowcaseFirePit", simulate + prepare + draw } };
+		});
+		scene.OnRuntimeStop();
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
