@@ -738,7 +738,10 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
     row of spheres over roughness and metalness in `Scenes/Furnace.stscene`, a dark floor of roughness 0.02, 0.1 and 0.3
     under screen-space reflections in `Scenes/Mirror.stscene` (`lookdev.mirror`), poles, a fence and a 5 cm plate as thin
     casters, an alpha-masked leaf card whose texture the tool draws, the physical sky; every look property at its
-    component's default, so each build shows what new content gets). A headless editor per project
+    component's default, so each build shows what new content gets), and `VFXPresets`, a new `basic3d` project with the
+    four effect presets placed 12 m apart by `vfx.addPreset` (`Tools/LookDev/VFXPresetsScene.json`; the `vfxpresets.*`
+    shots: each preset at noon and at a dusk of the Showcase's sun and exposure, 1 m and 6 m away, seeked to 3 s). A
+    headless editor per project
     (`StrataCLI launch`, a private `STRATA_SESSION_DIR` of the work directory) captures every shot of
     `Tools/LookDev/Shots.json` (the scenes' cameras, the editor's opening views, the audits' close-ups) at each size
     (`--sizes`, default 3840x2160 and 1920x1080), anti-aliasing mode (`--aa`: TAA, FXAA and none, set on the scenes'
