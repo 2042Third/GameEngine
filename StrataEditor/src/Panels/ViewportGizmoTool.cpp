@@ -243,15 +243,19 @@ namespace Strata
 		{
 			// The label is built again only when what it shows changed, not every frame of the drag.
 			const float stepSize = settings.GetSnapStep(settings.Gizmo);
-			const std::optional<SnapTarget> hit = m_SnapHit ? std::optional<SnapTarget>(m_SnapHit->Target) : std::nullopt;
+			// Compared as a flag and a target, not as two optionals: GCC 14's -O3 takes a local optional<SnapTarget> compared with
+			// another for one read uninitialized (-Wmaybe-uninitialized).
+			const bool hitChanged = m_SnapHit.has_value() != m_SnapTextHit.has_value() || (m_SnapHit && m_SnapHit->Target != *m_SnapTextHit);
 			if (m_SnapText.empty() || settings.Gizmo != m_SnapTextOperation || stepSize != m_SnapTextStep || settings.SnapTo != m_SnapTextTargets
-				|| hit != m_SnapTextHit)
+				|| hitChanged)
 			{
-				m_SnapText = hit ? fmt::format("Snap: {}", GetSnapTargetReadout(*hit)) : "Snap: " + settings.GetSnapStepText(settings.Gizmo);
+				m_SnapText = m_SnapHit ? fmt::format("Snap: {}", GetSnapTargetReadout(m_SnapHit->Target)) : "Snap: " + settings.GetSnapStepText(settings.Gizmo);
 				m_SnapTextOperation = settings.Gizmo;
 				m_SnapTextStep = stepSize;
 				m_SnapTextTargets = settings.SnapTo;
-				m_SnapTextHit = hit;
+				m_SnapTextHit.reset();
+				if (m_SnapHit)
+					m_SnapTextHit = m_SnapHit->Target;
 			}
 			DrawSnapStep(toolContext, glm::vec3(m_GizmoMatrix[3]), m_SnapText);
 		}

@@ -523,15 +523,18 @@ namespace Strata
 		const glm::vec3 offset = m_Offset;
 		const float amount = m_Amount;
 		const glm::vec2 planeAmounts = m_PlaneAmounts;
-		const std::optional<SnapTarget> snappedTo = m_SnapHit ? std::optional<SnapTarget>(m_SnapHit->Target) : std::nullopt;
+		// What snapped before this frame, as a flag and a target: GCC 14's -O3 takes an optional<SnapTarget> compared below for
+		// one read uninitialized (-Wmaybe-uninitialized).
+		const bool wasSnapped = m_SnapHit.has_value();
+		const SnapTarget snappedTo = wasSnapped ? m_SnapHit->Target : SnapTarget::Increment;
 		m_SnapHit.reset();
 		m_SnapRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 		if (const std::optional<double> typed = GetTypedValue())
 			MeasureTyped(*typed);
 		else if (!(snap && elements && m_Operation == GizmoOperation::Translate && SnapToElement(context, *elements)))
 			MeasureMouse(snap);
-		const std::optional<SnapTarget> snapped = m_SnapHit ? std::optional<SnapTarget>(m_SnapHit->Target) : std::nullopt;
-		if (m_Offset != offset || m_Amount != amount || m_PlaneAmounts != planeAmounts || snapped != snappedTo)
+		const bool snapChanged = m_SnapHit.has_value() != wasSnapped || (wasSnapped && m_SnapHit->Target != snappedTo);
+		if (m_Offset != offset || m_Amount != amount || m_PlaneAmounts != planeAmounts || snapChanged)
 			m_Version++;
 
 		// A frame that changes nothing (the mouse still, nothing typed) writes nothing: no scene edit, no transform change the
