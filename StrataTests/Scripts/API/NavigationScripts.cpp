@@ -1,5 +1,5 @@
-// Scripts of the Scripting.Navigation tests (StrataTests/src/Scripting/ScriptNavigationTests.cpp): the navigation queries
-// on a baked level, before any navigation mesh, misuse, and an engine that predates them.
+// Scripts of the Scripting.Navigation tests (StrataTests/src/Scripting/ScriptNavigationTests.cpp): the navigation queries and
+// agents on a baked level, before any navigation mesh, misuse, and an engine that predates them.
 
 #include "TestScripts.h"
 
@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <vector>
 
 using namespace Strata;
 using namespace ScriptTests;
@@ -163,6 +164,131 @@ public:
 };
 
 ST_SCRIPT_CLASS(NavigationNotReady)
+{
+	ST_SCRIPT_FIELD(Checks);
+	ST_SCRIPT_FIELD(Failure);
+	ST_SCRIPT_FIELD(Done);
+}
+
+// On "Walker", a Transform NavAgent at (8, 0, 8) on the walled level: sent behind the wall, stopped and resumed on the way,
+// arrived, warped; in fixed steps, waiting up to c_MaxSteps steps for each stage.
+class NavigationAgentDriver : public CheckingScript
+{
+public:
+	static constexpr int32_t c_MaxSteps = 1200;
+
+	int32_t Stage = 0;
+	int32_t Steps = 0;
+	bool Done = false;
+
+	void OnFixedUpdate(float) override
+	{
+		if (Done)
+			return;
+		const NavAgent agent = GetEntity().GetNavAgent();
+		Steps++;
+		if (Stage == 0)
+		{
+			Expect(agent.GetEntity() == GetEntity() && agent.GetStatus() == NavAgentStatus::Idle && !agent.HasDestination(), "an idle agent");
+			Expect(agent.GetPath().empty() && agent.GetRemainingDistance() == 0.0f, "without a path");
+			Expect(agent.SetDestination(glm::vec3(8.0f, 0.0f, 24.0f)), "SetDestination");
+			Expect(agent.GetStatus() == NavAgentStatus::Pending && agent.HasDestination(), "planned within the step");
+			Advance();
+		}
+		else if (Stage == 1 && Waited(agent.GetStatus() == NavAgentStatus::Moving, "it walks"))
+		{
+			const std::vector<glm::vec3> path = agent.GetPath();
+			Expect(path.size() >= 3 && Near(path.back(), glm::vec3(8.0f, 0.0f, 24.0f), 0.2f), "GetPath: round the wall to the destination");
+			Expect(agent.GetRemainingDistance() > 16.0f, "GetRemainingDistance");
+			Expect(glm::length(agent.GetVelocity()) > 0.0f && glm::length(agent.GetDesiredVelocity()) > 0.0f, "GetVelocity, GetDesiredVelocity");
+			Expect(agent.Stop() && agent.GetStatus() == NavAgentStatus::Stopped && agent.HasDestination(), "Stop keeps the destination");
+			Advance();
+		}
+		else if (Stage == 2 && Steps == 30)
+		{
+			Expect(agent.GetStatus() == NavAgentStatus::Stopped, "a stopped agent holds");
+			Expect(agent.Resume(), "Resume");
+			Advance();
+		}
+		else if (Stage == 3 && Waited(agent.HasArrived(), "it arrives behind the wall"))
+		{
+			Expect(Near(GetTransform().GetWorldPosition(), glm::vec3(8.0f, 0.0f, 24.0f), 0.3f), "where it was sent");
+			Expect(agent.Warp(glm::vec3(10.0f, 1.0f, 24.0f)) && Near(GetTransform().GetWorldPosition().x, 10.0f, 0.01f), "Warp");
+			Expect(!agent.Warp(glm::vec3(100.0f, 0.0f, 100.0f)), "no warp far from the mesh");
+			Done = true;
+		}
+	}
+private:
+	void Advance()
+	{
+		Stage++;
+		Steps = 0;
+	}
+
+	// Whether `condition` holds; after c_MaxSteps steps without it, the check fails and the script ends.
+	bool Waited(bool condition, const char* description)
+	{
+		if (condition)
+			return true;
+		if (Steps >= c_MaxSteps)
+		{
+			Expect(false, description);
+			Done = true;
+		}
+		return false;
+	}
+};
+
+ST_SCRIPT_CLASS(NavigationAgentDriver)
+{
+	ST_SCRIPT_FIELD(Checks);
+	ST_SCRIPT_FIELD(Failure);
+	ST_SCRIPT_FIELD(Stage);
+	ST_SCRIPT_FIELD(Steps);
+	ST_SCRIPT_FIELD(Done);
+}
+
+// On "Tester", which is no agent, beside "Walker": misuse of the agent functions, and an engine that predates them.
+class NavigationAgentMisuse : public CheckingScript
+{
+public:
+	bool Done = false;
+
+	void OnUpdate(float) override
+	{
+		if (Done)
+			return;
+		Done = true;
+
+		const StrataScriptHostAPI* host = Detail::GetHost();
+		StrataScriptContext* context = Detail::GetContext();
+		const NavAgent none = GetEntity().GetNavAgent();
+		Expect(!none.SetDestination(glm::vec3(8.0f)) && !none.Stop() && !none.Resume() && !none.Warp(glm::vec3(8.0f, 0.0f, 8.0f)), "no agent on the entity");
+		Expect(none.GetStatus() == NavAgentStatus::Idle && none.GetPath().empty(), "reads nothing");
+		Expect(!NavAgent(Entity()).Stop() && !NavAgent(Entity(0x1234u)).Resume(), "null and missing entities");
+
+		const NavAgent walker = Scene::FindEntityByName("Walker").GetNavAgent();
+		Expect(!walker.SetDestination(glm::vec3(c_NaN)) && !walker.Warp(glm::vec3(c_NaN)), "points that are not finite");
+		Expect(!host->NavAgentSetDestination(context, walker.GetEntity().GetID(), nullptr), "a null destination");
+		Expect(!host->NavAgentGetState(context, walker.GetEntity().GetID(), nullptr), "no state to write");
+		Expect(!host->NavAgentGetPath(context, walker.GetEntity().GetID(), nullptr, 3, nullptr), "room for points but no pointer");
+		uint32_t count = 7;
+		Expect(host->NavAgentGetPath(context, walker.GetEntity().GetID(), nullptr, 0, &count) && count == 0, "an idle agent's path is empty");
+
+		StrataScriptHostAPI older = *host;
+		older.StructSize = static_cast<uint32_t>(offsetof(StrataScriptHostAPI, NavAgentSetDestination));
+		bool answered = false;
+		{
+			ScopedHost scoped(&older);
+			answered = walker.SetDestination(glm::vec3(8.0f, 0.0f, 24.0f)) || walker.Stop() || walker.Resume() || walker.Warp(glm::vec3(8.0f, 0.0f, 8.0f))
+				|| walker.GetStatus() != NavAgentStatus::Idle || !walker.GetPath().empty();
+		}
+		Expect(!answered, "an older engine answers nothing");
+		Expect(walker.GetStatus() == NavAgentStatus::Idle && !walker.HasDestination(), "and changed nothing");
+	}
+};
+
+ST_SCRIPT_CLASS(NavigationAgentMisuse)
 {
 	ST_SCRIPT_FIELD(Checks);
 	ST_SCRIPT_FIELD(Failure);

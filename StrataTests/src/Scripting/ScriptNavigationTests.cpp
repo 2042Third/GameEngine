@@ -4,6 +4,7 @@
 #include "Scripting/ScriptTestUtils.h"
 #include "Strata/Core/Log.h"
 #include "Strata/Navigation/NavigationComponents.h"
+#include "Strata/Scene/Components.h"
 #include "Strata/Scene/Entity.h"
 #include "Strata/Scene/Scene.h"
 #include "Strata/Scripting/ScriptSystem.h"
@@ -58,6 +59,41 @@ TEST_SUITE("Scripting.Navigation")
 		CHECK(GetField<bool>(system, tester, "NavigationNotReady", "Done"));
 		CheckScriptChecks(system, tester, "NavigationNotReady", 4);
 		CHECK(CountLogMessages(logStart, "NavigationNotReady") == 0);
+		CHECK_FALSE(engine->IsFaulted());
+		scene.OnRuntimeStop();
+	}
+
+	TEST_CASE("Scripts send a navigation agent behind the wall, stop, resume and warp it; misuse is reported and older engines answer nothing")
+	{
+		ScopedScriptEngine engine(GetTestScriptModule(STRATA_TEST_SCRIPTS_API));
+		ScopedNavMeshPack assets(*BakeNavWalledLevel());
+		REQUIRE(assets.Manager->LoadAssetSync(c_TestNavMeshHandle));
+		Scene scene("Navigation");
+		CreateNavSurface(scene, c_TestNavMeshHandle);
+		Entity walker = scene.CreateEntity("Walker");
+		walker.GetTransform().Translation = { 8.0f, 0.0f, 8.0f };
+		walker.MarkModified<TransformComponent>();
+		walker.AddComponent<NavAgentComponent>().Movement = NavAgentMovement::Transform;
+		AddScriptEntry(walker, "NavigationAgentDriver");
+		Entity tester = scene.CreateEntity("Tester");
+		AddScriptEntry(tester, "NavigationAgentMisuse");
+		const uint64_t logStart = Log::GetBuffer().GetLatestSequence();
+		scene.OnRuntimeStart();
+		const ScriptSystem& system = GetScriptSystem(scene);
+		const float step = scene.GetSettings().FixedTimestep;
+		for (int frame = 0; frame < 4000 && !GetField<bool>(system, walker, "NavigationAgentDriver", "Done"); frame++)
+			RunFrames(scene, 1, step);
+
+		CHECK(GetField<bool>(system, walker, "NavigationAgentDriver", "Done"));
+		CheckScriptChecks(system, walker, "NavigationAgentDriver", 13);
+		CHECK(GetField<bool>(system, tester, "NavigationAgentMisuse", "Done"));
+		CheckScriptChecks(system, tester, "NavigationAgentMisuse", 10);
+		CHECK(CountLogMessages(logStart, "'Tester' is no navigation agent (an active entity with an enabled NavAgent component)") > 0);
+		CHECK(CountLogMessages(logStart, "NavAgentSetDestination (called by script 'NavigationAgentMisuse' on entity 'Tester'): the destination must be finite") == 1);
+		CHECK(CountLogMessages(logStart, "the destination pointer is null") == 1);
+		CHECK(CountLogMessages(logStart, "NavAgentGetState (called by script 'NavigationAgentMisuse' on entity 'Tester'): the output pointer is null") == 1);
+		CHECK(CountLogMessages(logStart, "NavAgentGetPath (called by script 'NavigationAgentMisuse' on entity 'Tester'): the points pointer is null") == 1);
+		CHECK(CountLogMessages(logStart, "NavigationAgentDriver") == 0);
 		CHECK_FALSE(engine->IsFaulted());
 		scene.OnRuntimeStop();
 	}

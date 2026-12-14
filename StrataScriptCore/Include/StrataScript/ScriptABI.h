@@ -374,6 +374,40 @@ extern "C"
 		StrataScriptNavPathStatus_Invalid = 4   /* Bad arguments (reported), or the scene plays without navigation */
 	} StrataScriptNavPathStatus;
 
+	/* Where a navigation agent is on its way (StrataScriptNavAgentState::Status). */
+	typedef enum StrataScriptNavAgentStatus
+	{
+		StrataScriptNavAgentStatus_Idle = 0,    /* No destination */
+		StrataScriptNavAgentStatus_Pending = 1, /* Planning, or waiting for the navigation mesh (not loaded yet, or the agent is off it) */
+		StrataScriptNavAgentStatus_Moving = 2,
+		StrataScriptNavAgentStatus_Arrived = 3, /* Within its StoppingDistance of the destination; it holds there */
+		StrataScriptNavAgentStatus_NoPath = 4,  /* The destination cannot be reached (it walked as near as it could), or it got stuck */
+		StrataScriptNavAgentStatus_Stopped = 5  /* NavAgentStop: it brakes and holds, keeping the destination until NavAgentResume */
+	} StrataScriptNavAgentStatus;
+
+	/* Bits of StrataScriptNavAgentState::Flags. */
+	typedef enum StrataScriptNavAgentFlags
+	{
+		StrataScriptNavAgentFlag_HasDestination = 1 /* It was given a destination (or follows its Target); other bits are 0 */
+	} StrataScriptNavAgentFlags;
+
+	/* A navigation agent as of the last fixed step (NavAgentGetState). Its layout is frozen for the ABI version, as
+	 * StrataScriptJointState's. Velocity is how it moves as steered (m/s, world space), DesiredVelocity where its path leads at
+	 * its speed before avoidance and acceleration, RemainingDistance the meters along its path to the destination (0 without one
+	 * or once arrived). */
+	typedef struct StrataScriptNavAgentState
+	{
+		uint32_t Status; /* StrataScriptNavAgentStatus */
+		float Velocity[3];
+		float DesiredVelocity[3];
+		float RemainingDistance;
+		uint32_t Flags;  /* StrataScriptNavAgentFlags */
+	} StrataScriptNavAgentState;
+
+	ST_SCRIPT_DETAIL_STATIC_ASSERT(sizeof(StrataScriptNavAgentState) == 36 && offsetof(StrataScriptNavAgentState, Velocity) == 4
+		&& offsetof(StrataScriptNavAgentState, DesiredVelocity) == 16 && offsetof(StrataScriptNavAgentState, RemainingDistance) == 28
+		&& offsetof(StrataScriptNavAgentState, Flags) == 32, "StrataScriptNavAgentState's layout is part of the ABI");
+
 	/*
 	 * Engine services for scripts. Unless noted otherwise, functions taking a context only work while the engine is
 	 * calling into the module for that context, on the engine's main thread; otherwise they fail (returning false, 0
@@ -896,6 +930,24 @@ extern "C"
 		bool (*NavRaycast)(StrataScriptContext* context, const float from[3], const float to[3], float outPoint[3], float outNormal[3]);
 		bool (*NavGetRandomPoint)(StrataScriptContext* context, const float center[3], float radius, uint32_t seed, float outPoint[3]);
 		bool (*NavIsReadyAround)(StrataScriptContext* context, const float position[3], float radius);
+
+		/*
+		 * Navigation agents (added after NavIsReadyAround, ABI version 1: check ST_SCRIPT_HAS_MEMBER before use): active entities
+		 * with an enabled "NavAgent" component, which the engine steers along the navigation mesh in its fixed steps. They fail and
+		 * are reported for an entity that is no agent, for null or non-finite points and while the scene plays without
+		 * navigation. NavAgentSetDestination sends the agent to a world point (snapped to the mesh when it is planned, within the
+		 * next fixed step); its Target, when it has one, takes over again once the target moves. NavAgentStop brakes and holds it,
+		 * keeping the destination; NavAgentResume walks on. NavAgentWarp moves it and its entity at once to the point of the mesh
+		 * nearest `position` (false, without a report, when no mesh is near). NavAgentGetState fills a state struct.
+		 * NavAgentGetPath writes the corners of the path ahead (from the agent to the destination, or as far as it is planned),
+		 * three floats each, as NavFindPath does, and their full count into outCount.
+		 */
+		bool (*NavAgentSetDestination)(StrataScriptContext* context, StrataScriptEntityID entity, const float destination[3]);
+		bool (*NavAgentStop)(StrataScriptContext* context, StrataScriptEntityID entity);
+		bool (*NavAgentResume)(StrataScriptContext* context, StrataScriptEntityID entity);
+		bool (*NavAgentWarp)(StrataScriptContext* context, StrataScriptEntityID entity, const float position[3]);
+		bool (*NavAgentGetState)(StrataScriptContext* context, StrataScriptEntityID entity, StrataScriptNavAgentState* outState);
+		bool (*NavAgentGetPath)(StrataScriptContext* context, StrataScriptEntityID entity, float* outPoints, uint32_t capacity, uint32_t* outCount);
 
 		/* New functions are appended here (see the compatibility rules above). */
 	} StrataScriptHostAPI;

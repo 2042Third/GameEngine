@@ -7425,6 +7425,41 @@
 					}
 				},
 				"ID": "F7E00000000D4E05"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Script Nav Agent"
+					},
+					"NavAgent": {},
+					"Script": {
+						"Scripts": [
+							{
+								"Class": "NavAgentFeatures",
+								"Fields": {}
+							}
+						]
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							-7,
+							0,
+							3
+						]
+					}
+				},
+				"ID": "F7E00000000D4E06"
 			}
 		],
 		"Name": "Feature",

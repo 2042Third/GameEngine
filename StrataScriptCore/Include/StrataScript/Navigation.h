@@ -1,5 +1,6 @@
 #pragma once
 
+#include "StrataScript/Entity.h"
 #include "StrataScript/Host.h"
 #include "StrataScript/Value.h"
 
@@ -132,5 +133,115 @@ namespace Strata
 			return host->NavIsReadyAround(Detail::GetContext(), abiPosition, radius);
 		}
 	};
+
+	// Where a navigation agent is on its way (NavAgent::GetStatus).
+	enum class NavAgentStatus : uint32_t
+	{
+		Idle = StrataScriptNavAgentStatus_Idle,       // No destination
+		Pending = StrataScriptNavAgentStatus_Pending, // Planning, or waiting for the navigation mesh
+		Moving = StrataScriptNavAgentStatus_Moving,
+		Arrived = StrataScriptNavAgentStatus_Arrived, // Within its StoppingDistance of the destination
+		NoPath = StrataScriptNavAgentStatus_NoPath,   // It cannot get there (it walked as near as it could), or it got stuck
+		Stopped = StrataScriptNavAgentStatus_Stopped  // Stop: it holds, keeping the destination until Resume
+	};
+
+	// The navigation agent of an entity while the scene plays: an active entity with an enabled "NavAgent" component, which
+	// the engine steers along the scene's navigation mesh in its fixed steps, around walls and the other agents (moving its
+	// Character Controller, its position, or nothing: the component's Movement). Give it a destination and read how it goes;
+	// its speed, size and Target are properties of the component (Entity::GetProperty/SetProperty). Calls fail on other
+	// entities (the engine logs why).
+	class NavAgent
+	{
+	public:
+		explicit NavAgent(Entity entity)
+			: m_Entity(entity)
+		{
+		}
+
+		Entity GetEntity() const { return m_Entity; }
+
+		// Walks to a world point (on the mesh, or near it), planned within the next fixed step. Call it again when the goal
+		// moves (a chased player: every few frames is fine). An agent with a Target follows it again once the target moves.
+		bool SetDestination(const glm::vec3& destination) const
+		{
+			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(NavAgentSetDestination);
+			if (!host || m_Entity.GetID() == 0)
+				return false;
+			float value[3];
+			Detail::ToABIVector3(destination, value);
+			return host->NavAgentSetDestination(Detail::GetContext(), m_Entity.GetID(), value);
+		}
+
+		// Brakes and holds, keeping the destination.
+		bool Stop() const
+		{
+			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(NavAgentStop);
+			return host && m_Entity.GetID() != 0 && host->NavAgentStop(Detail::GetContext(), m_Entity.GetID());
+		}
+
+		bool Resume() const
+		{
+			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(NavAgentResume);
+			return host && m_Entity.GetID() != 0 && host->NavAgentResume(Detail::GetContext(), m_Entity.GetID());
+		}
+
+		// Moves the agent and its entity at once to the point of the mesh nearest `position` (a respawn); false when no mesh is
+		// near it.
+		bool Warp(const glm::vec3& position) const
+		{
+			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(NavAgentWarp);
+			if (!host || m_Entity.GetID() == 0)
+				return false;
+			float value[3];
+			Detail::ToABIVector3(position, value);
+			return host->NavAgentWarp(Detail::GetContext(), m_Entity.GetID(), value);
+		}
+
+		// Idle for an entity that is no agent.
+		NavAgentStatus GetStatus() const { return static_cast<NavAgentStatus>(ReadState().Status); }
+		bool HasArrived() const { return GetStatus() == NavAgentStatus::Arrived; }
+		// Whether it was given a destination (or follows its Target).
+		bool HasDestination() const { return (ReadState().Flags & StrataScriptNavAgentFlag_HasDestination) != 0; }
+		// Meters along its path to the destination (0 without one, or once arrived).
+		float GetRemainingDistance() const { return ReadState().RemainingDistance; }
+		// How it moves, as steered (m/s, world space).
+		glm::vec3 GetVelocity() const { return Detail::FromABIVector3(ReadState().Velocity); }
+		// Where its path leads at its speed, before avoidance and acceleration: what Manual agents move by themselves.
+		glm::vec3 GetDesiredVelocity() const { return Detail::FromABIVector3(ReadState().DesiredVelocity); }
+
+		// The corners of the path ahead, from the agent to the destination (or as far as it is planned).
+		std::vector<glm::vec3> GetPath() const
+		{
+			std::vector<glm::vec3> path;
+			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(NavAgentGetPath);
+			if (!host || m_Entity.GetID() == 0)
+				return path;
+			float points[Navigation::c_MaxPathPoints * 3];
+			uint32_t count = 0;
+			if (!host->NavAgentGetPath(Detail::GetContext(), m_Entity.GetID(), points, Navigation::c_MaxPathPoints, &count))
+				return path;
+			const uint32_t written = count < Navigation::c_MaxPathPoints ? count : Navigation::c_MaxPathPoints;
+			path.reserve(written);
+			for (uint32_t index = 0; index < written; index++)
+				path.push_back(Detail::FromABIVector3(points + index * 3));
+			return path;
+		}
+	private:
+		StrataScriptNavAgentState ReadState() const
+		{
+			StrataScriptNavAgentState state = {};
+			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(NavAgentGetState);
+			if (host && m_Entity.GetID() != 0 && !host->NavAgentGetState(Detail::GetContext(), m_Entity.GetID(), &state))
+				state = {};
+			return state;
+		}
+
+		Entity m_Entity;
+	};
+
+	inline NavAgent Entity::GetNavAgent() const
+	{
+		return NavAgent(*this);
+	}
 
 }

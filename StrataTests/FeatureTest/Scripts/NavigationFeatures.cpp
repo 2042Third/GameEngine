@@ -1,5 +1,6 @@
-// The navigation queries of scripts (Navigation) on the feature scene's baked navigation mesh (its "Navigation Surface"):
-// readiness, closest points, random points, paths with and without areas, and walks along the mesh to its edge.
+// The navigation queries (Navigation) and agents (NavAgent) of scripts on the feature scene's baked navigation mesh (its
+// "Navigation Surface"): readiness, closest points, random points, paths with and without areas, walks along the mesh to its
+// edge, and an agent sent, stopped, resumed and warped.
 
 #include "FeatureScript.h"
 
@@ -76,4 +77,82 @@ ST_SCRIPT_CLASS(NavigationFeatures)
 	ST_SCRIPT_FIELD(Failure);
 	ST_SCRIPT_FIELD(Completed);
 	ST_SCRIPT_FIELD(WaitFrames);
+}
+
+// On "Script Nav Agent", a Transform NavAgent beside "Script Navigation": sent to a point of the mesh 2.5 m away once the mesh
+// is there, stopped and resumed on the way, arrived, then warped back to where it started. Each stage waits up to
+// c_MaxWaitSteps fixed steps.
+class NavAgentFeatures : public FeatureScript
+{
+public:
+	static constexpr int32_t c_MaxWaitSteps = 120;
+
+	int32_t Stage = 0;
+	int32_t WaitSteps = 0;
+	glm::vec3 Start = glm::vec3(0.0f);
+
+	void OnCreate() override
+	{
+		Journal(*this, "NavAgentFeatures", "OnCreate");
+	}
+
+	void OnFixedUpdate(float) override
+	{
+		if (Completed)
+			return;
+		const NavAgent agent = GetEntity().GetNavAgent();
+		WaitSteps++;
+		if (Stage == 0 && Waited(Navigation::IsReadyAround(GetTransform().GetWorldPosition(), 3.0f), "the navigation mesh loads"))
+		{
+			Expect(agent.GetEntity() == GetEntity() && agent.GetStatus() == NavAgentStatus::Idle && !agent.HasDestination(), "an idle agent");
+			const std::optional<glm::vec3> start = Navigation::FindClosestPoint(GetTransform().GetWorldPosition());
+			Expect(start.has_value(), "the agent stands on the mesh");
+			Start = start.value_or(GetTransform().GetWorldPosition());
+			const std::optional<NavRaycastHit> wall = Navigation::Raycast(Start, Start + glm::vec3(2.5f, 0.0f, 0.0f));
+			const glm::vec3 goal = wall ? wall->Position - glm::vec3(0.5f, 0.0f, 0.0f) : Start + glm::vec3(2.5f, 0.0f, 0.0f);
+			Expect(agent.SetDestination(goal) && agent.HasDestination(), "SetDestination");
+			Advance();
+		}
+		else if (Stage == 1 && Waited(agent.GetStatus() == NavAgentStatus::Moving, "the agent walks"))
+		{
+			Expect(!agent.GetPath().empty() && agent.GetRemainingDistance() > 0.0f, "GetPath, GetRemainingDistance");
+			Expect(glm::length(agent.GetVelocity()) > 0.0f && glm::length(agent.GetDesiredVelocity()) > 0.0f, "GetVelocity, GetDesiredVelocity");
+			Expect(agent.Stop() && agent.GetStatus() == NavAgentStatus::Stopped, "Stop");
+			Expect(agent.Resume(), "Resume");
+			Advance();
+		}
+		else if (Stage == 2 && Waited(agent.HasArrived(), "the agent arrives"))
+		{
+			Expect(agent.Warp(Start) && glm::distance(GetTransform().GetWorldPosition(), Start) < 0.3f, "Warp");
+			Completed = true;
+		}
+	}
+private:
+	void Advance()
+	{
+		Stage++;
+		WaitSteps = 0;
+	}
+
+	bool Waited(bool condition, const char* description)
+	{
+		if (condition)
+			return true;
+		if (WaitSteps >= c_MaxWaitSteps)
+		{
+			Expect(false, description);
+			Completed = true;
+		}
+		return false;
+	}
+};
+
+ST_SCRIPT_CLASS(NavAgentFeatures)
+{
+	ST_SCRIPT_FIELD(Checks);
+	ST_SCRIPT_FIELD(Failure);
+	ST_SCRIPT_FIELD(Completed);
+	ST_SCRIPT_FIELD(Stage);
+	ST_SCRIPT_FIELD(WaitSteps);
+	ST_SCRIPT_FIELD(Start);
 }
