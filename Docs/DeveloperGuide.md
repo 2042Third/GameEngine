@@ -4208,7 +4208,9 @@ the simulation, the renderer, the editor and scripts build on.
   Save and Cancel (changes of the scene made while it waits are asked about before the action runs); before quitting
   with `EditorShell::RequestQuit`, which then asks the same about unwritten preferences (Retry runs `preferences.save`). The UI keeps asking (the unsaved-changes
   dialog, `EditorShell::RequestDiscardChanges`) and passes `force` once the person has answered, for the changes they were
-  asked about only: the question's Don't Save asks again when the scene changed while it waited, a dialog that runs the
+  asked about only: the question's Don't Save asks again when the scene changed while it waited, the question closes
+  unanswered (giving up its action, with a notice) when another document replaced the one it asks about (an agent left
+  prefab edit mode or opened a scene), a dialog that runs the
   command later asks again when the scene changed since (`UndoStack::GetVersion`), a modal dialog asks over itself
   (`EditorShell::DrawDiscardQuestion` between its `BeginModal` and `EndModal`), and a recorded `force` is never repeated
   for the person (the Activity panel's Re-run asks, through `RequestReleaseProject` for a command that releases the

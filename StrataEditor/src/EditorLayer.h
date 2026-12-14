@@ -364,6 +364,9 @@ namespace Strata
 		// only, so the question stays when the scene changed meanwhile (an agent or a script edited it).
 		uint64_t m_DiscardQuestionVersion = 0;
 		bool m_SceneChangedSinceQuestion = false;
+		// The document the question asks about: when another replaced it meanwhile (an agent left prefab edit mode or opened a
+		// scene), the question closes unanswered, since its Save and Don't Save would apply to a document it never asked about.
+		std::weak_ptr<Scene> m_DiscardQuestionScene;
 		bool m_OpenUnsavedChangesModal = false;
 		// An action that releases the project (RequestReleaseProject) waiting for the answer about the project's unwritten
 		// settings, and whether the question's Retry (project.save) is writing.

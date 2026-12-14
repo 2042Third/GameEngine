@@ -1474,6 +1474,7 @@ namespace Strata
 		{
 			m_PendingDiscardAction = std::move(action);
 			m_DiscardQuestionVersion = m_Context.GetUndoStack().GetVersion();
+			m_DiscardQuestionScene = m_Context.GetEditScene();
 			m_SceneChangedSinceQuestion = false;
 			m_OpenUnsavedChangesModal = true;
 			return;
@@ -3120,6 +3121,22 @@ namespace Strata
 		}
 		if (!UI::BeginModal(c_UnsavedChangesModal, "Unsaved Changes"))
 			return;
+		if (m_DiscardQuestionScene.lock() != m_Context.GetEditScene())
+		{
+			// What it asked about is no longer edited (an agent went back from prefab edit mode, or opened another scene): what
+			// was to happen next is given up, as Cancel does, and a notice says why the question went away.
+			ImGui::CloseCurrentPopup();
+			m_PendingDiscardAction = nullptr;
+			m_DiscardQuestionScene.reset();
+			EditorNotification notification;
+			notification.Title = "The question about unsaved changes was closed";
+			notification.Message = fmt::format("'{}' is edited now (an agent or a script replaced what it asked about): nothing was saved or "
+				"discarded; do it again if it is still wanted", m_Context.GetEditScene()->GetName());
+			notification.Group = "editor.unsavedChangesQuestion";
+			m_Context.GetNotifications().Post(std::move(notification));
+			UI::EndModal();
+			return;
+		}
 		if (m_Context.IsEditingPrefab())
 			ImGui::Text("Save changes to the prefab '%s'?", m_Context.GetEditScene()->GetName().c_str());
 		else

@@ -1065,6 +1065,36 @@ TEST_SUITE("Editor.UI.Hierarchy.PrefabEdit")
 		}
 	}
 
+	TEST_CASE("A question about the prefab closes unanswered when an agent goes back meanwhile, and its answer reaches no other document")
+	{
+		EditEditor editor("PrefabEditUIStaleQuestion");
+		editor.Run("entity.create", { { "name", "Unsaved" } });
+		editor.Run("prefab.edit", { { "prefab", UUIDToJson(editor.Prefab) } });
+		const std::string lamp = editor.Context().GetEditScene()->FindEntityByName("Lamp").GetUUID().ToString();
+		editor.Run("component.set", { { "entity", lamp }, { "component", "PointLight" }, { "values", { { "Intensity", 8.0 } } } });
+		editor.Frames(2);
+		bool replaced = false;
+		editor.Layer->RequestDiscardChanges([&replaced]() { replaced = true; });
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UnsavedChanges.Save").has_value(); }));
+
+		// An agent saves the prefab and goes back while the person reads the question about the prefab.
+		editor.Run("prefab.endEdit", { { "save", true } });
+		REQUIRE_FALSE(editor.Context().IsEditingPrefab());
+		REQUIRE(editor.Context().IsSceneModified());
+		editor.Frames(3);
+		CHECK_FALSE(UI::ItemProbe::Find("UnsavedChanges.Save").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("UnsavedChanges.DontSave").has_value());
+		bool told = false;
+		for (const EditorNotification& notification : editor.Context().GetNotifications().GetActive())
+			told |= notification.Group == "editor.unsavedChangesQuestion";
+		CHECK(told);
+		// Nothing happened to the scene now edited: its changes stay, and what was asked for did not run.
+		editor.Frames(5);
+		CHECK_FALSE(replaced);
+		CHECK(editor.Context().IsSceneModified());
+		CHECK(editor.Context().GetEditScene()->FindEntityByName("Unsaved"));
+	}
+
 	TEST_CASE("Tab over the Scene view enters and leaves the selection's prefab in the Blender preset, and never moves the focus; Strata's leaves Tab alone")
 	{
 		EditEditor editor("PrefabEditUITab");
