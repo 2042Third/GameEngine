@@ -54,9 +54,6 @@ namespace Strata
 		// size it has, so sizes do not toggle while the camera moves.
 		constexpr float c_TileGrowRatio = 1.25f;
 		constexpr float c_TileShrinkRatio = 0.4f;
-		// A light holding a shadow ranks as if it mattered this much more, and in the order sizes are fitted in a light passes one
-		// it matters this much more than: lights near the cut or near each other do not trade places every frame.
-		constexpr float c_LocalShadowKeepRatio = 1.25f;
 		// The projected size of a light's range, r / (d - r), saturates at 1 / this where the camera nears the range.
 		constexpr float c_NearCoverageDistance = 0.1f;
 		// Tiles are fitted into this share of the atlas (in eighths): the rest is room for lights whose tiles change size, which
@@ -1387,6 +1384,7 @@ namespace Strata
 	void SceneRenderer::BuildLocalShadowData(const SceneCamera& camera)
 	{
 		m_LocalShadowData.resize(m_LocalShadowLights.size());
+		m_Stats.LocalShadowSoftLights = 0;
 		if (m_LocalShadowLights.empty())
 			return;
 		const glm::dvec3 origin(camera.Position);
@@ -1415,19 +1413,32 @@ namespace Strata
 			data.Parameters = glm::vec4(light.ShadowSettings.x, light.ShadowSettings.y, filter, light.Strength);
 			const glm::vec3 position(glm::dvec3(light.Views[0].Key.Position) - origin);
 			data.Light = glm::vec4(position, HasSixViews(light.Type) ? 1.0f : 0.0f);
-			// The soft filter once every view holds what it was drawn for (its guard band, and depth ranges built with it): until
-			// then, as while a light changes between the filters, the fixed one, which every guard band holds, so the shadow never
-			// blinks.
-			bool softDrawn = light.SourceRadius > 0.0f && m_LocalShadowRanges;
-			for (uint32_t face = 0; face < light.ViewCount && softDrawn; face++)
+			// The soft filter once every view holds what it was drawn for (IsSoftLocalShadowDrawn); opaque surfaces read it from
+			// the light's mask where it has one (AssignSoftShadowMasks), else take the fixed filter.
+			if (IsSoftLocalShadowDrawn(light))
 			{
-				const LocalShadowView& view = light.Views[face];
-				const LocalShadowViewKey& key = view.Drawing || !view.HasContent ? view.Key : view.DrawnKey;
-				softDrawn = (view.Drawing || view.HasContent) && key.SoftReach > 0.0f;
+				data.Penumbra = glm::vec4(light.SourceRadius, RenderData::c_LocalShadowSoftReach, static_cast<float>(m_Specification.Quality.ShadowFilterQuality),
+					static_cast<float>(light.SoftMaskLayer));
+				m_Stats.LocalShadowSoftLights++;
 			}
-			if (softDrawn)
-				data.Penumbra = glm::vec4(light.SourceRadius, RenderData::c_LocalShadowSoftReach, static_cast<float>(m_Specification.Quality.ShadowFilterQuality), 0.0f);
 		}
+	}
+
+	bool SceneRenderer::IsSoftLocalShadowDrawn(const LocalShadowLight& light) const
+	{
+		// Until every view the shader may sample (what it holds until it is redrawn) holds content drawn for the soft filter (its
+		// guard band, and depth ranges built with it), and as while a light changes between the filters, the fixed one, which
+		// every guard band holds, so the shadow never blinks.
+		if (!(light.SourceRadius > 0.0f) || !m_LocalShadowRanges || light.TileSize == 0)
+			return false;
+		for (uint32_t face = 0; face < light.ViewCount; face++)
+		{
+			const LocalShadowView& view = light.Views[face];
+			const LocalShadowViewKey& key = view.Drawing || !view.HasContent ? view.Key : view.DrawnKey;
+			if (!(view.Drawing || view.HasContent) || !(key.SoftReach > 0.0f))
+				return false;
+		}
+		return true;
 	}
 
 	bool SceneRenderer::EnsureLocalShadowAtlas()

@@ -187,6 +187,9 @@ namespace Strata
 		// falls back to half the size each way, down to 2048, and below that local lights cast no shadows. Tests set it to check
 		// those paths.
 		uint32_t MaxLocalShadowAtlasSize = 0;
+		// The local shadow atlas's depth ranges count as a resource the device refused (tests: rect lights then render unshadowed
+		// and soft point and spot lights keep the fixed filter, reported).
+		bool RefuseLocalShadowRanges = false;
 		// The depth prepass writes the entity-ID buffer (a 32-bit render target of the viewport's size): picking (GetEntityAt,
 		// ReadEntityIDAsync), the selection outline and entity tints read it. Renderers that do none of these (games) turn it
 		// off; outlines and tints asked of them are then left out, with an error.
@@ -839,6 +842,11 @@ namespace Strata
 		// The shadowed rect lights the frame drew area shadow masks for (at most RenderData::c_MaxAreaShadowMasks; opaque
 		// surfaces take their shadows from them, SceneRenderer::GetAreaShadowMasks).
 		uint32_t AreaShadowMasks = 0;
+		// The point and spot lights whose shadows the soft filter draws (RendererQualitySettings::LocalShadowSoftness LightSize,
+		// a SourceRadius, every view drawn for it: LocalShadowData::Penumbra), and those of them whose opaque surfaces take it
+		// from a screen-space mask (at most RenderData::c_MaxSoftLocalShadowMasks; the others keep the fixed filter there).
+		uint32_t LocalShadowSoftLights = 0;
+		uint32_t LocalShadowSoftMasks = 0;
 		// Automatic exposure, from the newest readback of the renderer's metering (frames late, as the pre-exposure's): the
 		// adapted log2 average luminance, the exposure key's stops and the log2 luminance of the sun's gray card the key compares
 		// with (unset without a directional light). Unset with manual exposure and until a readback arrived.
@@ -1108,6 +1116,10 @@ namespace Strata
 		// are slow a shadow still changes by at most 1 / c_LocalShadowFadeFrames a frame.
 		static constexpr float c_LocalShadowFadeSeconds = 0.2f;
 		static constexpr uint32_t c_LocalShadowFadeFrames = 8;
+		// A light holding a shadow (or a soft shadow's mask) ranks as if it mattered this much more, and in the order sizes are
+		// fitted in a light passes one it matters this much more than: lights near the cut or near each other do not trade places
+		// every frame.
+		static constexpr float c_LocalShadowKeepRatio = 1.25f;
 		// The share of a shadow's fade a frame `seconds` after the renderer's previous one takes.
 		static float GetLocalShadowFadeStep(float seconds);
 		// Where lighting updates are spread, the share of the shadow views drawn per frame (1 / this of
@@ -1497,6 +1509,10 @@ namespace Strata
 			float Strength = 0.0f;            // This frame's (RenderData::LocalShadowData::Parameters.w)
 			// A rect light's layer of the area shadow masks plus one this frame (0: none; RenderData::c_MaxAreaShadowMasks)
 			uint32_t MaskLayer = 0;
+			// A soft point or spot light's mask (AssignSoftShadowMasks): the soft filter's share in it (0: the fixed filter, 1:
+			// the soft one; it changes by the fade's step), and its layer of the masks plus one this frame (0: none)
+			float SoftShare = 0.0f;
+			uint32_t SoftMaskLayer = 0;
 		};
 		// A light as the change tracking asks it, beside m_LocalShadowLights in their order (a change passes most lights
 		// without reading more than this): the box its range and its drawn views' ranges lie in, its views a change can still
@@ -2120,14 +2136,30 @@ namespace Strata
 		bool HoldsAreaShadowViews() const;
 		// Whether a point or spot light's views are (or are to be) drawn for the soft filter, which reads the depth ranges.
 		bool HoldsSoftLocalShadowViews() const;
+		// Whether a light's shadow takes the soft filter this frame: it has a radius the quality softens by, the ranges exist and
+		// every view it samples holds content drawn for the filter (its guard band, its ranges).
+		bool IsSoftLocalShadowDrawn(const LocalShadowLight& light) const;
 		// Draws the views of rect lights holding content again (new back faces).
 		void RedrawAreaShadowViews();
 		// The layers of the area shadow masks the frame's shadowed rect lights take (LocalShadowLight::MaskLayer), the light
 		// buffer's SpotAngles.w of each, and the masks' targets (EnsureAreaShadowMasks: false, reported, when they cannot be
 		// made); RenderAreaShadowMasks draws them after the prepass, in GPU.ScreenShadows.
 		void AssignAreaShadowMasks(const RenderLights& lights, const SceneCamera& camera);
-		bool EnsureAreaShadowMasks();
+		// The masks of soft point and spot lights (LocalShadowLight::SoftMaskLayer, after the rect lights' layers): at most
+		// RenderData::c_MaxSoftLocalShadowMasks of the lights drawn with the soft filter, by importance; one holding a mask keeps
+		// it while it ranks among them (a quarter's margin), else its soft share fades out and it keeps the fixed filter; a new
+		// one fades in only into a free place. `fadeStep` is the local shadows' (spread: else the share is set at once).
+		void AssignSoftShadowMasks(const RenderLights& lights, const SceneCamera& camera, bool spread, float fadeStep);
+		// The masks' array with at least `layers` layers (grown, never shrunk, until the render targets are released), the
+		// targets the evaluations and blurs write and the rect lights' pipelines; false when they cannot be made.
+		bool EnsureShadowMasks(uint32_t layers);
+		// The soft lights' evaluation pipeline and binding set; false when they cannot be made.
+		bool EnsureSoftShadowMaskPipeline();
 		void RenderAreaShadowMasks(nvrhi::ICommandList* commandList);
+		void RenderSoftShadowMasks(nvrhi::ICommandList* commandList);
+		// The two blur passes of a mask whose evaluation is in the first scratch target, over `scissor` (grown by the blur's
+		// reach), into `layer` of the masks.
+		void BlurShadowMask(nvrhi::ICommandList* commandList, const glm::ivec4& scissor, uint32_t layer);
 		void ReleaseAreaShadowMasks(std::vector<nvrhi::ResourceHandle>& released);
 		// After the frame's command list was executed: its views hold what their keys describe.
 		void CommitLocalShadows();
@@ -2602,6 +2634,15 @@ namespace Strata
 			glm::ivec4 Scissor = glm::ivec4(0);
 		};
 		std::vector<AreaShadowMask> m_AreaShadowMasks;
+		// The soft point and spot lights' masks of the frame (AssignSoftShadowMasks), in layers after the rect lights', and the
+		// candidates' slots it ranks (kept between frames: no allocation per frame).
+		struct SoftShadowMask
+		{
+			RenderData::LocalShadowMaskParameters Parameters;
+			glm::ivec4 Scissor = glm::ivec4(0);
+		};
+		std::vector<SoftShadowMask> m_SoftShadowMasks;
+		std::vector<uint32_t> m_SoftShadowCandidates;
 		// The masks (R8, a layer per masked light; scene SRV 59, the 1 x 1 dummy without them), a framebuffer per layer, two RG8
 		// targets the evaluation and the horizontal blur write (the blur's taps read the first, the vertical pass the second into
 		// a layer), the evaluation's layout, binding set and pipeline (the set names the atlas, the ranges and the local shadows'
@@ -2609,7 +2650,7 @@ namespace Strata
 		nvrhi::TextureHandle m_AreaShadowMaskArray;
 		nvrhi::TextureHandle m_DummyAreaShadowMasks;
 		nvrhi::ITexture* m_BoundAreaShadowMasks = nullptr;
-		std::array<nvrhi::FramebufferHandle, RenderData::c_MaxAreaShadowMasks> m_AreaShadowMaskFramebuffers;
+		std::vector<nvrhi::FramebufferHandle> m_AreaShadowMaskFramebuffers;
 		std::array<nvrhi::TextureHandle, 2> m_AreaShadowScratch;
 		std::array<nvrhi::FramebufferHandle, 2> m_AreaShadowScratchFramebuffers;
 		nvrhi::BindingLayoutHandle m_AreaShadowMaskLayout;
@@ -2623,6 +2664,14 @@ namespace Strata
 		nvrhi::ITexture* m_AreaShadowBoundRanges = nullptr;
 		nvrhi::ITexture* m_AreaShadowBoundBackAtlas = nullptr;
 		nvrhi::IBuffer* m_AreaShadowBoundBuffer = nullptr;
+		// The soft lights' evaluation (Effects/LocalScreenShadows.frag): its layout, pipeline and binding set, and what the set
+		// names (the atlas, the ranges, the local shadows' buffer).
+		nvrhi::BindingLayoutHandle m_SoftShadowMaskLayout;
+		nvrhi::GraphicsPipelineHandle m_SoftShadowMaskPipeline;
+		nvrhi::BindingSetHandle m_SoftShadowMaskSet;
+		nvrhi::ITexture* m_SoftShadowBoundAtlas = nullptr;
+		nvrhi::ITexture* m_SoftShadowBoundRanges = nullptr;
+		nvrhi::IBuffer* m_SoftShadowBoundBuffer = nullptr;
 		std::array<CascadeBox, RenderData::c_MaxCascades> m_Cascades = {};
 		glm::mat4 m_LightView = glm::mat4(1.0f);
 		uint32_t m_CascadeCount = 0;

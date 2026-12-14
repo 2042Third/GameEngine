@@ -106,6 +106,9 @@ TEST_SUITE("GPU.FeatureTest")
 		CHECK(assets->GetStats().PartialLoads >= 1);
 		CHECK(assets->GetStats().Detail.LevelsRaised >= 1);
 		CHECK(stats.PendingAssets == 0);
+		// The Lamp's shadow softens by its size once its views are drawn for the soft filter, through its mask on opaque surfaces.
+		CHECK(stats.LocalShadowSoftLights >= 1);
+		CHECK(stats.LocalShadowSoftMasks >= 1);
 		CHECK(stats.EnvironmentLighting); // The sky light's HDR environment map
 		CHECK(stats.HeightFog);           // The Fog entity's
 		CHECK(stats.ReflectionProbes == 1); // The Probe entity's, its capture converted

@@ -123,6 +123,7 @@ strata_add_shaders(Strata_Renderer
 		Effects/ContactShadows.frag
 		Effects/ScreenShadowsBlur.frag
 		Effects/AreaScreenShadows.frag
+		Effects/LocalScreenShadows.frag
 		Effects/LightingViewStats.comp
 		GI/VoxelTriangles.comp
 		GI/VoxelTiles.comp

@@ -108,14 +108,89 @@ namespace Strata
 		m_Stats.AreaShadowMasks = static_cast<uint32_t>(m_AreaShadowMasks.size());
 	}
 
-	bool SceneRenderer::EnsureAreaShadowMasks()
+	void SceneRenderer::AssignSoftShadowMasks(const RenderLights& lights, const SceneCamera& camera, bool spread, float fadeStep)
 	{
-		if (!m_AreaShadowMaskArray)
+		m_SoftShadowMasks.clear();
+		m_SoftShadowCandidates.clear();
+		m_Stats.LocalShadowSoftMasks = 0;
+		const std::span<const RenderData::LightRecord> records = lights.GetRecords();
+		// The lights drawn with the soft filter this frame; the others take the fixed filter everywhere, at once (a light that
+		// stops being drawn with it changed its settings or lost its shadow).
+		uint32_t held = 0;
+		for (uint32_t slot = 0; slot < m_LocalShadowLights.size(); slot++)
 		{
+			LocalShadowLight& light = m_LocalShadowLights[slot];
+			light.SoftMaskLayer = 0;
+			if (light.Type == RenderData::c_LightRect || !(light.Strength > 0.0f) || light.Record >= records.size() || !IsSoftLocalShadowDrawn(light))
+			{
+				light.SoftShare = 0.0f;
+				continue;
+			}
+			m_SoftShadowCandidates.push_back(slot);
+			held += light.SoftShare > 0.0f ? 1u : 0u;
+		}
+		if (m_SoftShadowCandidates.empty())
+			return;
+		// By importance, a light holding a mask as if it mattered a quarter more (as the shadows' ranking keeps its lights), so
+		// two lights near the cut do not trade their masks every frame; ties by slot.
+		const auto rankOf = [&](uint32_t slot)
+		{
+			const LocalShadowLight& light = m_LocalShadowLights[slot];
+			return light.Importance * (light.SoftShare > 0.0f ? c_LocalShadowKeepRatio : 1.0f);
+		};
+		std::sort(m_SoftShadowCandidates.begin(), m_SoftShadowCandidates.end(), [&](uint32_t a, uint32_t b)
+		{
+			const float rankA = rankOf(a);
+			const float rankB = rankOf(b);
+			return rankA != rankB ? rankA > rankB : a < b;
+		});
+		const glm::dvec3 origin(camera.Position);
+		const glm::mat4 relativeViewProjection = camera.Projection * GetRelativeView(camera);
+		const uint32_t firstLayer = static_cast<uint32_t>(m_AreaShadowMasks.size());
+		for (uint32_t rank = 0; rank < m_SoftShadowCandidates.size(); rank++)
+		{
+			const uint32_t slot = m_SoftShadowCandidates[rank];
+			LocalShadowLight& light = m_LocalShadowLights[slot];
+			const bool wanted = rank < RenderData::c_MaxSoftLocalShadowMasks;
+			// Where shares fade, a light without a mask takes a place only while one is free: the lights fading out still hold
+			// theirs. Without fades the lights ranked first take the places at once.
+			bool target = wanted && (light.SoftShare > 0.0f || !spread);
+			if (wanted && spread && !(light.SoftShare > 0.0f) && held < RenderData::c_MaxSoftLocalShadowMasks)
+			{
+				target = true;
+				held++;
+			}
+			const float previous = light.SoftShare;
+			if (!spread)
+				light.SoftShare = target ? 1.0f : 0.0f;
+			else
+				light.SoftShare = target ? std::min(previous + fadeStep, 1.0f) : std::max(previous - fadeStep, 0.0f);
+			if (!(light.SoftShare > 0.0f))
+				continue;
+			m_Stats.LocalShadowFadingIn += target && light.SoftShare < 1.0f ? 1u : 0u;
+			const RenderData::LightRecord& record = records[light.Record];
+			SoftShadowMask mask;
+			const glm::vec3 center(glm::dvec3(glm::vec3(record.PositionRange)) - origin);
+			mask.Parameters.Light = glm::vec4(center, record.PositionRange.w);
+			mask.Parameters.Filter = glm::vec4(static_cast<float>(slot), light.SoftShare, 0.0f, 0.0f);
+			mask.Scissor = GetSphereScissor(camera, relativeViewProjection, center, record.PositionRange.w, m_ViewportSize);
+			m_SoftShadowMasks.push_back(mask);
+			light.SoftMaskLayer = firstLayer + static_cast<uint32_t>(m_SoftShadowMasks.size());
+		}
+		m_Stats.LocalShadowSoftMasks = static_cast<uint32_t>(m_SoftShadowMasks.size());
+	}
+
+	bool SceneRenderer::EnsureShadowMasks(uint32_t layers)
+	{
+		if (!m_AreaShadowMaskArray || m_AreaShadowMaskArray->getDesc().arraySize < layers)
+		{
+			// Grown in steps of four layers, so lights coming into view one by one do not make the array again each time. The
+			// previous array stays until the new one exists.
+			const uint32_t arraySize = (std::max(layers, 1u) + 3u) / 4u * 4u;
 			nvrhi::TextureDesc desc;
 			desc.width = m_ViewportSize.x;
 			desc.height = m_ViewportSize.y;
-			desc.arraySize = RenderData::c_MaxAreaShadowMasks;
+			desc.arraySize = arraySize;
 			desc.dimension = nvrhi::TextureDimension::Texture2DArray;
 			desc.format = nvrhi::Format::R8_UNORM;
 			desc.isRenderTarget = true;
@@ -125,13 +200,24 @@ namespace Strata
 			nvrhi::TextureHandle masks = m_Device->createTexture(desc);
 			if (!masks)
 				return false;
-			std::array<nvrhi::FramebufferHandle, RenderData::c_MaxAreaShadowMasks> layers;
-			for (uint32_t layer = 0; layer < layers.size(); layer++)
+			std::vector<nvrhi::FramebufferHandle> framebuffers(arraySize);
+			for (uint32_t layer = 0; layer < arraySize; layer++)
 			{
-				layers[layer] = m_Device->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(nvrhi::FramebufferAttachment().setTexture(masks).setArraySlice(layer)));
-				if (!layers[layer])
+				framebuffers[layer] = m_Device->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(nvrhi::FramebufferAttachment().setTexture(masks).setArraySlice(layer)));
+				if (!framebuffers[layer])
 					return false;
 			}
+			std::vector<nvrhi::ResourceHandle> released;
+			if (m_AreaShadowMaskArray)
+				released.emplace_back(m_AreaShadowMaskArray.Get());
+			for (nvrhi::FramebufferHandle& framebuffer : m_AreaShadowMaskFramebuffers)
+				released.emplace_back(framebuffer.Get());
+			Renderer::ReleaseDeferred(std::move(released));
+			m_AreaShadowMaskArray = std::move(masks);
+			m_AreaShadowMaskFramebuffers = std::move(framebuffers);
+		}
+		if (!m_AreaShadowScratch[0])
+		{
 			std::array<nvrhi::TextureHandle, 2> scratch;
 			std::array<nvrhi::FramebufferHandle, 2> scratchFramebuffers;
 			for (size_t index = 0; index < scratch.size(); index++)
@@ -142,11 +228,10 @@ namespace Strata
 				if (!scratch[index] || !scratchFramebuffers[index])
 					return false;
 			}
-			m_AreaShadowMaskArray = std::move(masks);
-			m_AreaShadowMaskFramebuffers = std::move(layers);
 			m_AreaShadowScratch = std::move(scratch);
 			m_AreaShadowScratchFramebuffers = std::move(scratchFramebuffers);
 			m_AreaShadowMaskSet = nullptr; // Name the new targets
+			m_SoftShadowMaskSet = nullptr;
 			m_AreaShadowBlurSets = {};
 		}
 		if (!m_AreaShadowMaskPipeline)
@@ -218,6 +303,72 @@ namespace Strata
 		return true;
 	}
 
+	bool SceneRenderer::EnsureSoftShadowMaskPipeline()
+	{
+		if (!m_SoftShadowMaskPipeline)
+		{
+			// The rect lights' evaluation's bindings without their back faces, with the soft lights' parameters.
+			nvrhi::BindingLayoutDesc layout;
+			layout.visibility = nvrhi::ShaderType::Pixel;
+			layout.bindings = {
+				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+				nvrhi::BindingLayoutItem::Texture_SRV(8),           // The local shadows' atlas
+				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(13), // The shadowed lights' views
+				nvrhi::BindingLayoutItem::Texture_SRV(22),          // The prepass's depth
+				nvrhi::BindingLayoutItem::Texture_SRV(23),          // Its normals
+				nvrhi::BindingLayoutItem::Texture_SRV(33),          // The blue-noise tile
+				nvrhi::BindingLayoutItem::Texture_SRV(58),          // The atlas's depth ranges
+				nvrhi::BindingLayoutItem::Sampler(9),               // The comparisons of the atlas
+				// Slot 1: register b0 belongs to the frame constants.
+				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::LocalShadowMaskParameters))
+			};
+			m_SoftShadowMaskLayout = m_Device->createBindingLayout(layout);
+			nvrhi::IShader* evaluate = Renderer::GetShaderLibrary().Get("Effects/LocalScreenShadows.frag");
+			ST_CORE_VERIFY(evaluate && m_SoftShadowMaskLayout, "SceneRenderer: the soft shadow mask shader is missing");
+			nvrhi::GraphicsPipelineDesc desc;
+			desc.primType = nvrhi::PrimitiveType::TriangleList;
+			desc.VS = m_FullscreenVertexShader;
+			desc.PS = evaluate;
+			desc.bindingLayouts = { m_SoftShadowMaskLayout };
+			desc.renderState.rasterState.setCullNone();
+			desc.renderState.depthStencilState.setDepthTestEnable(false).setDepthWriteEnable(false);
+			m_SoftShadowMaskPipeline = m_Device->createGraphicsPipeline(desc, m_AreaShadowScratchFramebuffers[0]->getFramebufferInfo());
+			ST_CORE_VERIFY(m_SoftShadowMaskPipeline, "SceneRenderer: failed to create the soft shadow mask pipeline");
+		}
+		// The evaluation names the atlas, its ranges and the local shadows' buffer, which the frame's buffers may have replaced.
+		if (!m_SoftShadowMaskSet || m_SoftShadowBoundAtlas != m_LocalShadowAtlas.Get() || m_SoftShadowBoundRanges != m_LocalShadowRanges.Get()
+			|| m_SoftShadowBoundBuffer != m_LocalShadowBuffer.Get())
+		{
+			if (m_SoftShadowMaskSet)
+				Renderer::ReleaseDeferred({ nvrhi::ResourceHandle(m_SoftShadowMaskSet.Get()) });
+			m_SoftShadowMaskSet = nullptr;
+			m_SoftShadowBoundAtlas = nullptr;
+			m_SoftShadowBoundRanges = nullptr;
+			m_SoftShadowBoundBuffer = nullptr;
+			if (!m_LocalShadowAtlas || !m_LocalShadowRanges || !m_LocalShadowBuffer)
+				return false;
+			nvrhi::BindingSetDesc desc;
+			desc.bindings = {
+				nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
+				nvrhi::BindingSetItem::Texture_SRV(8, m_LocalShadowAtlas),
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(13, m_LocalShadowBuffer),
+				nvrhi::BindingSetItem::Texture_SRV(22, m_DepthTexture),
+				nvrhi::BindingSetItem::Texture_SRV(23, m_NormalTexture),
+				nvrhi::BindingSetItem::Texture_SRV(33, Renderer::GetBlueNoiseTexture()),
+				nvrhi::BindingSetItem::Texture_SRV(58, m_LocalShadowRanges),
+				nvrhi::BindingSetItem::Sampler(9, m_ShadowCompareSampler),
+				nvrhi::BindingSetItem::PushConstants(1, sizeof(RenderData::LocalShadowMaskParameters))
+			};
+			m_SoftShadowMaskSet = m_Device->createBindingSet(desc, m_SoftShadowMaskLayout);
+			if (!m_SoftShadowMaskSet)
+				return false;
+			m_SoftShadowBoundAtlas = m_LocalShadowAtlas.Get();
+			m_SoftShadowBoundRanges = m_LocalShadowRanges.Get();
+			m_SoftShadowBoundBuffer = m_LocalShadowBuffer.Get();
+		}
+		return true;
+	}
+
 	void SceneRenderer::ReleaseAreaShadowMasks(std::vector<nvrhi::ResourceHandle>& released)
 	{
 		const auto release = [&released](auto& handle)
@@ -229,6 +380,7 @@ namespace Strata
 		release(m_AreaShadowMaskArray);
 		for (nvrhi::FramebufferHandle& framebuffer : m_AreaShadowMaskFramebuffers)
 			release(framebuffer);
+		m_AreaShadowMaskFramebuffers.clear();
 		for (size_t index = 0; index < m_AreaShadowScratch.size(); index++)
 		{
 			release(m_AreaShadowScratch[index]);
@@ -236,11 +388,61 @@ namespace Strata
 			release(m_AreaShadowBlurSets[index]);
 		}
 		release(m_AreaShadowMaskSet);
+		release(m_SoftShadowMaskSet);
 		m_AreaShadowBoundAtlas = nullptr;
 		m_AreaShadowBoundRanges = nullptr;
 		m_AreaShadowBoundBuffer = nullptr;
+		m_SoftShadowBoundAtlas = nullptr;
+		m_SoftShadowBoundRanges = nullptr;
+		m_SoftShadowBoundBuffer = nullptr;
 		// The scene's binding sets name the masks: made again by the next frame's comparison.
 		m_BoundAreaShadowMasks = nullptr;
+	}
+
+	void SceneRenderer::BlurShadowMask(nvrhi::ICommandList* commandList, const glm::ivec4& scissor, uint32_t layer)
+	{
+		const nvrhi::Viewport viewport(static_cast<float>(m_ViewportSize.x), static_cast<float>(m_ViewportSize.y));
+		// The horizontal blur into the second target over the light's pixels and the vertical blur's reach, the vertical one into
+		// the light's layer.
+		for (size_t pass = 0; pass < m_AreaShadowBlurSets.size(); pass++)
+		{
+			RenderData::ScreenShadowBlurParameters blur = {};
+			blur.DirectionX = pass == 0 ? 1 : 0;
+			blur.DirectionY = pass == 0 ? 0 : 1;
+			blur.PlaneTolerance = c_ScreenShadowPlaneTolerance;
+			nvrhi::GraphicsState blurState;
+			blurState.pipeline = pass == 0 ? m_AreaShadowBlurPipeline : m_AreaShadowBlurLayerPipeline;
+			blurState.framebuffer = pass == 0 ? m_AreaShadowScratchFramebuffers[1] : m_AreaShadowMaskFramebuffers[layer];
+			blurState.viewport.addViewport(viewport);
+			blurState.viewport.addScissorRect(GetGrownScissor(scissor, 0, pass == 0 ? c_AreaShadowMaskMargin : 0, m_ViewportSize));
+			blurState.bindings = { m_AreaShadowBlurSets[pass] };
+			commandList->setGraphicsState(blurState);
+			commandList->setPushConstants(&blur, sizeof(blur));
+			commandList->draw(nvrhi::DrawArguments().setVertexCount(3));
+		}
+	}
+
+	void SceneRenderer::RenderSoftShadowMasks(nvrhi::ICommandList* commandList)
+	{
+		// The frame's setup made the binding set for the buffers it draws with (or drew no soft mask).
+		ST_CORE_ASSERT(m_SoftShadowMaskSet && m_SoftShadowBoundBuffer == m_LocalShadowBuffer.Get(), "SceneRenderer: the soft shadow masks have no binding set");
+		const nvrhi::Viewport viewport(static_cast<float>(m_ViewportSize.x), static_cast<float>(m_ViewportSize.y));
+		const uint32_t firstLayer = static_cast<uint32_t>(m_AreaShadowMasks.size());
+		for (uint32_t index = 0; index < m_SoftShadowMasks.size(); index++)
+		{
+			// The evaluation into the first target over the light's pixels and the blur's reach, then the blur into its layer.
+			const SoftShadowMask& mask = m_SoftShadowMasks[index];
+			nvrhi::GraphicsState state;
+			state.pipeline = m_SoftShadowMaskPipeline;
+			state.framebuffer = m_AreaShadowScratchFramebuffers[0];
+			state.viewport.addViewport(viewport);
+			state.viewport.addScissorRect(GetGrownScissor(mask.Scissor, c_AreaShadowMaskMargin, c_AreaShadowMaskMargin, m_ViewportSize));
+			state.bindings = { m_SoftShadowMaskSet };
+			commandList->setGraphicsState(state);
+			commandList->setPushConstants(&mask.Parameters, sizeof(mask.Parameters));
+			commandList->draw(nvrhi::DrawArguments().setVertexCount(3));
+			BlurShadowMask(commandList, mask.Scissor, firstLayer + index);
+		}
 	}
 
 	void SceneRenderer::RenderAreaShadowMasks(nvrhi::ICommandList* commandList)
@@ -281,8 +483,7 @@ namespace Strata
 		for (uint32_t layer = 0; layer < m_AreaShadowMasks.size(); layer++)
 		{
 			const AreaShadowMask& mask = m_AreaShadowMasks[layer];
-			// The evaluation into the first target over the light's pixels and the blur's reach, the horizontal blur into the
-			// second over the light's pixels and the vertical blur's reach, the vertical one into the light's layer.
+			// The evaluation into the first target over the light's pixels and the blur's reach, then the blur into its layer.
 			nvrhi::GraphicsState state;
 			state.pipeline = m_AreaShadowMaskPipeline;
 			state.framebuffer = m_AreaShadowScratchFramebuffers[0];
@@ -292,22 +493,7 @@ namespace Strata
 			commandList->setGraphicsState(state);
 			commandList->setPushConstants(&mask.Parameters, sizeof(mask.Parameters));
 			commandList->draw(nvrhi::DrawArguments().setVertexCount(3));
-			for (size_t pass = 0; pass < m_AreaShadowBlurSets.size(); pass++)
-			{
-				RenderData::ScreenShadowBlurParameters blur = {};
-				blur.DirectionX = pass == 0 ? 1 : 0;
-				blur.DirectionY = pass == 0 ? 0 : 1;
-				blur.PlaneTolerance = c_ScreenShadowPlaneTolerance;
-				nvrhi::GraphicsState blurState;
-				blurState.pipeline = pass == 0 ? m_AreaShadowBlurPipeline : m_AreaShadowBlurLayerPipeline;
-				blurState.framebuffer = pass == 0 ? m_AreaShadowScratchFramebuffers[1] : m_AreaShadowMaskFramebuffers[layer];
-				blurState.viewport.addViewport(viewport);
-				blurState.viewport.addScissorRect(GetGrownScissor(mask.Scissor, 0, pass == 0 ? c_AreaShadowMaskMargin : 0, m_ViewportSize));
-				blurState.bindings = { m_AreaShadowBlurSets[pass] };
-				commandList->setGraphicsState(blurState);
-				commandList->setPushConstants(&blur, sizeof(blur));
-				commandList->draw(nvrhi::DrawArguments().setVertexCount(3));
-			}
+			BlurShadowMask(commandList, mask.Scissor, layer);
 		}
 	}
 
@@ -318,6 +504,8 @@ namespace Strata
 		const uint32_t maxTile = std::max(std::min(m_Specification.Quality.LocalShadowMaxTile, atlasSize), 128u);
 		const uint32_t levels = static_cast<uint32_t>(std::bit_width(maxTile / (RenderData::c_ShadowRangeCellTexels * RenderData::c_LocalShadowRangeMinTileShare)));
 		const uint32_t width = std::max(atlasSize / RenderData::c_ShadowRangeCellTexels, 1u);
+		if (m_Specification.RefuseLocalShadowRanges)
+			return false;
 		if (m_LocalShadowRanges && m_LocalShadowRangeLevels == levels && m_LocalShadowRanges->getDesc().width == width && !m_LocalShadowRangeSets.empty())
 			return true;
 		if (!m_LocalShadowAtlas)
@@ -425,6 +613,9 @@ namespace Strata
 			add(tile);
 		if (m_LocalShadowRangesFresh)
 		{
+			// New ranges start cleared, so a cell no tile's build reached reads as lit over the whole cell (nearest and farthest
+			// at the far plane) instead of whatever the memory held.
+			commandList->clearTextureUInt(m_LocalShadowRanges, nvrhi::AllSubresources, 0u);
 			// New ranges: also those of the views that hold what they were drawn with before (the atlas still has it).
 			for (const LocalShadowLight& light : m_LocalShadowLights)
 			{
