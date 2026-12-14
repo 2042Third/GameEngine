@@ -385,6 +385,11 @@ TEST_SUITE("Renderer.Quality")
 		// The field round-trips through the section's value.
 		CHECK(RendererQuality::ToSectionValue(customSettings)["ReflectionProbeResolution"] == "256");
 		CHECK(RendererQuality::FromSectionValue(&custom).ReflectionProbeResolution == 256);
+		// A Custom value written before the field existed reads High's value, as every field it lacks does: its point and spot
+		// shadows soften by the lights' sizes.
+		nlohmann::json customWithoutTheField = custom;
+		customWithoutTheField.erase("LocalShadowSoftness");
+		CHECK(RendererQuality::FromSectionValue(&customWithoutTheField).LocalShadowSoftness == LocalShadowFilter::LightSize);
 
 		const RendererQualitySettings none = RendererQuality::FromSectionValue(nullptr);
 		CHECK(none.Preset == RendererQualityPreset::High);
