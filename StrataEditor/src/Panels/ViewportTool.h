@@ -35,6 +35,9 @@ namespace Strata
 		// The view takes the keys this frame: the one under the mouse, else the active view while the panel has the keyboard
 		// focus (one view at a time, so a key never acts in two views).
 		bool TakesKeys = false;
+		// An action run from the action search (F3) is for this view this frame: the tools read their keys as if the mouse
+		// were over it (KeymapInput::Trigger answers the action's reader whatever the keyboard does).
+		bool ActionTarget = false;
 		// A tool's hint line shows in this view: the one taking the keys, else the active view, so a layout shows it once
 		// and a single view always.
 		bool ShowsHints = false;

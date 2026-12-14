@@ -153,6 +153,9 @@ namespace Strata::UI
 	// close button sets it to false.
 	void OpenModal(const char* name);
 	bool BeginModal(const char* name, std::string_view title, bool* open = nullptr);
+	// A modal dialog the person can resize from its edges: it opens at `size` (clamped to the viewport's work area), never
+	// shrinks below `minimumSize`, and its contents fill what it has (ImGui::GetContentRegionAvail) instead of sizing it.
+	bool BeginResizableModal(const char* name, std::string_view title, bool* open, const ImVec2& size, const ImVec2& minimumSize);
 	void EndModal();
 	// A dialog button of a uniform width (from the font, DialogButtonWidth), the primary one filled with the accent. Returns
 	// true when clicked (never while disabled).

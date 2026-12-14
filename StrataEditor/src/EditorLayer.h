@@ -8,6 +8,7 @@
 #include "Editor/KeymapHints.h"
 #include "EditorHost.h"
 #include "UI/AboutDialog.h"
+#include "UI/ActionSearch.h"
 #include "UI/AnimationGraphEditor.h"
 #include "UI/ArrayDialog.h"
 #include "UI/CreatePrefabDialog.h"
@@ -175,6 +176,10 @@ namespace Strata
 		NewScriptDialog& GetNewScriptDialog() { return m_NewScriptDialog; }
 		PreferencesDialog& GetPreferencesDialog() { return m_PreferencesDialog; }
 		KeymapWindow& GetKeymapWindow() { return m_KeymapWindow; }
+		ActionSearch& GetActionSearch() { return m_ActionSearch; }
+		// The play toolbar's clock for `steps` fixed steps of `timestep` seconds into `buffer` (at most `capacity` characters, not
+		// terminated): "12.35 s · step 741 · 60 Hz", "2:03.50 · step 7410 · 60 Hz" from a minute on. Returns its length.
+		static size_t FormatPlayClock(char* buffer, size_t capacity, uint64_t steps, float timestep);
 		// Where the status bar's line of keys is for: the operation a Scene view's tool runs (its keys wherever the mouse
 		// is), else the panel under the mouse (KeymapHintArea::None over anything else).
 		KeymapHintArea FindKeymapHintArea();
@@ -228,6 +233,11 @@ namespace Strata
 		void DrawSampleMenu();
 		void DrawToolbar();
 		void DrawPlayControls();
+		void DrawPlayClock();
+		// Opens the action search (F3, Edit > Search Actions...) with the panels that read scoped actions as they are shown now.
+		void OpenActionSearch();
+		// The action search ran an action that no panel took (nothing to work on there): a toast says so.
+		void ReportUntakenAction(std::string_view action);
 		void DrawBuildControls();
 		void DrawStatusBar();
 		// The keys of FindKeymapHintArea at the status bar's right, as many entries as fit after the pills.
@@ -334,6 +344,7 @@ namespace Strata
 		NewScriptDialog m_NewScriptDialog;
 		PreferencesDialog m_PreferencesDialog;
 		KeymapWindow m_KeymapWindow;
+		ActionSearch m_ActionSearch;
 		KeymapHints m_KeyHints;
 		// The widths of the key line up to the end of each entry, measured again only when the line or the font changed.
 		std::vector<float> m_KeyHintWidths;

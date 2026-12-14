@@ -11,6 +11,7 @@
 #include <Strata/Scene/SceneSerializer.h>
 
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <nlohmann/json.hpp>
 
 #include <cmath>
@@ -864,5 +865,82 @@ TEST_SUITE("Editor.ModalTransform")
 		CHECK(grab->GetHeader() == "Move Y = Strata -Z: 1.3 m");
 		CHECK(Near(WorldPosition(scene, entity), glm::vec3(0.0f, 0.0f, -1.0f)));
 		grab->Confirm(context);
+	}
+
+	TEST_CASE("R R turns into the trackball: across about the view's vertical, up and down about its horizontal, and back")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity entity = CreateEntity(scene, "Ball", glm::vec3(0.0f));
+		context.Select(entity.GetUUID());
+		// Looking along -Z: the view's horizontal axis is world X, its vertical world Y.
+		const ModalTransformView view = Perspective(glm::vec3(0.0f, 0.0f, 10.0f));
+		const float step = ModalTransform::c_TrackballDegreesPerPixel;
+
+		std::optional<ModalTransform> rotate = ModalTransform::Begin(context, GizmoOperation::Rotate, view, c_Center);
+		REQUIRE(rotate);
+		rotate->ToggleTrackball();
+		REQUIRE(rotate->IsTrackball());
+		CHECK(rotate->GetHeader() == "Trackball (the mouse turns it): 0" + c_Degrees + ", 0" + c_Degrees);
+		// Across: about the view's vertical; what faces the camera turns toward the mouse.
+		Update(context, *rotate, c_Center + glm::vec2(20.0f, 0.0f));
+		const float across = 20.0f * step;
+		CHECK(rotate->GetHeader() == "Trackball (the mouse turns it): 10" + c_Degrees + ", 0" + c_Degrees);
+		CHECK(Near(WorldAxis(scene, entity, 2), glm::vec3(std::sin(glm::radians(across)), 0.0f, std::cos(glm::radians(across)))));
+		// Down as well: about the view's horizontal too, from where the trackball started.
+		Update(context, *rotate, c_Center + glm::vec2(20.0f, 40.0f));
+		const float down = 40.0f * step;
+		const glm::quat expected = glm::angleAxis(glm::radians(down), glm::vec3(1.0f, 0.0f, 0.0f)) * glm::angleAxis(glm::radians(across), glm::vec3(0.0f, 1.0f, 0.0f));
+		CHECK(Math::IsNearlyEqual(entity.GetComponent<TransformComponent>().Rotation, expected));
+		CHECK(WorldAxis(scene, entity, 2).y < -0.1f);
+		// Its turns follow the mouse only.
+		CHECK_FALSE(rotate->Type('5'));
+		// Snapping rounds each turn to the rotation step (15 degrees): 16 and 29 degrees turn 15 and 30.
+		Update(context, *rotate, c_Center + glm::vec2(32.0f, 58.0f), true);
+		const glm::quat snapped = glm::angleAxis(glm::radians(30.0f), glm::vec3(1.0f, 0.0f, 0.0f)) * glm::angleAxis(glm::radians(15.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		CHECK(Math::IsNearlyEqual(entity.GetComponent<TransformComponent>().Rotation, snapped));
+		CHECK(rotate->GetHeader() == "Trackball (the mouse turns it): 15" + c_Degrees + ", 30" + c_Degrees);
+		rotate->Confirm(context);
+		CHECK(context.GetUndoStack().GetHistory().size() == 1);
+
+		// R again leaves it, as an axis key does; R R from there starts it again where the mouse is.
+		rotate = ModalTransform::Begin(context, GizmoOperation::Rotate, view, c_Center);
+		REQUIRE(rotate);
+		rotate->ToggleTrackball();
+		rotate->ToggleTrackball();
+		CHECK_FALSE(rotate->IsTrackball());
+		CHECK(rotate->GetHeader().starts_with("Rotate"));
+		rotate->ToggleTrackball();
+		rotate->ConstrainAxis(1);
+		CHECK_FALSE(rotate->IsTrackball());
+		CHECK(rotate->GetConstraint() == ModalConstraint::Axis);
+		rotate->ToggleTrackball();
+		Update(context, *rotate, c_Center + glm::vec2(0.0f, -30.0f));
+		CHECK(rotate->Cancel(context));
+		CHECK(Math::IsNearlyEqual(entity.GetComponent<TransformComponent>().Rotation, snapped));
+
+		// An axis key after the mouse went around the pivot in the trackball turns from there, as R does: the angle the mouse
+		// swept meanwhile is not applied to the axis.
+		rotate = ModalTransform::Begin(context, GizmoOperation::Rotate, view, c_Center + glm::vec2(40.0f, 0.0f));
+		REQUIRE(rotate);
+		rotate->ToggleTrackball();
+		for (int turn = 1; turn <= 4; turn++)
+		{
+			const float angle = glm::radians(30.0f * static_cast<float>(turn));
+			Update(context, *rotate, c_Center + 40.0f * glm::vec2(std::cos(angle), std::sin(angle)));
+		}
+		const glm::vec2 last = c_Center + 40.0f * glm::vec2(std::cos(glm::radians(120.0f)), std::sin(glm::radians(120.0f)));
+		rotate->ConstrainAxis(1);
+		Update(context, *rotate, last);
+		CHECK(Math::IsNearlyEqual(entity.GetComponent<TransformComponent>().Rotation, snapped));
+		CHECK(rotate->Cancel(context));
+		CHECK(Math::IsNearlyEqual(entity.GetComponent<TransformComponent>().Rotation, snapped));
+
+		// A move or a scale has no trackball.
+		std::optional<ModalTransform> grab = ModalTransform::Begin(context, GizmoOperation::Translate, view, c_Center);
+		REQUIRE(grab);
+		grab->ToggleTrackball();
+		CHECK_FALSE(grab->IsTrackball());
+		CHECK(grab->Cancel(context));
 	}
 }

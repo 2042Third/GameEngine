@@ -314,8 +314,10 @@ namespace Strata
 			UI::ItemProbe::Record("Preferences.Keymap.Conflicts", true, 0, std::to_string(m_Conflicts.size()));
 		}
 		ImGui::Spacing();
-		// The rest of the page, and at least a dozen rows: the list is what the page is for.
-		const float height = std::max(ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ItemSpacing.y, ImGui::GetFontSize() * c_PageTableHeightInFontSizes);
+		// The rest of the page under the table's search field, so that the page itself never scrolls, and at least a dozen
+		// rows: the list is what the page is for.
+		const float height = std::max(ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ItemSpacing.y - ImGui::GetFrameHeightWithSpacing(),
+			ImGui::GetFontSize() * c_PageTableHeightInFontSizes);
 		ImGui::PushItemWidth(width);
 		m_Table.Draw(keymap, "Preferences.Keymap", height);
 		ImGui::PopItemWidth();

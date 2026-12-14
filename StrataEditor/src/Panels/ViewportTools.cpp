@@ -5,6 +5,7 @@
 #include "Panels/ViewportGizmoTool.h"
 #include "Panels/ViewportMeasureTool.h"
 #include "Panels/ViewportModalTool.h"
+#include "Panels/ViewportNavigationGizmo.h"
 #include "Panels/ViewportToolKeys.h"
 #include "Panels/ViewportResizeTool.h"
 #include "Panels/ViewportVFXTool.h"
@@ -50,8 +51,11 @@ namespace Strata
 		tools.push_back(CreateScope<ViewportContextMenuTool>());
 		tools.push_back(CreateScope<ViewportAddMenuTool>());
 		tools.push_back(CreateScope<ViewportConnectMenuTool>());
-		// The particle preview's bar last, over the other tools; it claims presses on itself, so the view never picks through it.
+		// The particle preview's bar, over the other tools; it claims presses on itself, so the view never picks through it.
 		tools.push_back(CreateScope<ViewportVFXTool>());
+		// Last: the navigation gizmo draws over the transform gizmo, and the mouse in its corner is its own (the transform
+		// gizmo draws in the same frame with the claim known, so its handles there are inert), unless a drag of another runs.
+		tools.push_back(CreateScope<ViewportNavigationGizmo>());
 		return tools;
 	}
 

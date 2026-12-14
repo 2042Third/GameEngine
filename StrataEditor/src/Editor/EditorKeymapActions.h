@@ -18,6 +18,8 @@ namespace Strata
 		constexpr const char* c_SaveSceneAs = "file.saveSceneAs";
 		constexpr const char* c_OpenScene = "file.openScene";
 		constexpr const char* c_BuildScripts = "scripts.build";
+		// The action search (UI/ActionSearch): any action, panel or Preferences page by name, as Blender's F3
+		constexpr const char* c_SearchActions = "editor.searchActions";
 
 		// The selection (the Scene view and the Hierarchy: EditorActions::HandleSelectionShortcuts)
 		constexpr const char* c_Delete = "selection.delete";
@@ -106,6 +108,7 @@ namespace Strata
 		constexpr const char* c_TransformPlaneZ = "transform.planeZ";
 		constexpr const char* c_TransformErase = "transform.erase";
 		constexpr const char* c_TransformPrecise = "transform.precise";
+		constexpr const char* c_TransformTrackball = "transform.trackball";
 
 		// The Game view
 		constexpr const char* c_ReleaseGameInput = "gameView.releaseInput";

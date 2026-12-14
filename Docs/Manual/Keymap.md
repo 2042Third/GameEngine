@@ -14,6 +14,20 @@ Keyboard Shortcuts** lists every action with its keys and a search field. While 
 shows the keys of the panel under the pointer (in the quad view, of the view under it: a view that cannot turn pans
 where the others orbit), and those of a move, turn, scale or resize while one runs.
 
+## Search for an action (F3)
+
+Forgot a key? Press **F3** (with the Strata preset also **Ctrl+Shift+P**), or choose **Edit > Search Actions...**, and
+type part of a name: "hide" lists Hide, Hide Unselected and Reveal Hidden with their keys, "quad" Toggle Quad View,
+"console" the Console panel, "keymap" this page of the Preferences. Blender's words find Strata's actions too: "unhide"
+finds Reveal Hidden, "view selected" Frame Selection, "cube" the Scene view's Add menu. **Up** and **Down** move through
+the list, **Enter** or a click runs what is highlighted, **Esc** or a click outside closes it. Actions of the Scene view
+run in the view the pointer was over last (its Add menu opens under the pointer), the selection's on the selection,
+wherever the pointer is now; what ran last comes first the next time. An action with nothing to work on (Move with nothing selected) says so in a message at the
+bottom right. Actions that only work elsewhere (a panel's own keys, a key held during a move, a drag of the mouse) are
+listed grayed out with where they work, so the list also teaches the keys. The search finds key actions, panels and
+Preferences pages; what only the menus have (File > Export Game..., the Entity menu's shapes) stays in the menus, as the
+list says when nothing matches.
+
 Keys belong to the area under the pointer: the Scene view's keys work while the pointer is over it (with the Strata
 preset, the selection's keys, such as Delete, also while the view has the keyboard after a click in it), the Hierarchy's
 while it has the keyboard (the tables' "Where"). A key takes exactly the modifiers shown (Shift+W is not W), except the
@@ -43,6 +57,10 @@ selection follows the pointer from where it is, and a strip at the top of the vi
   **Backspace** to take one back. G X 2 Enter moves two metres along X; G Z 2 Enter lifts it two metres; R Z 90 Enter
   turns a quarter about the vertical; S 0.5 Enter halves the size, S X -1 mirrors it along X. A typed scale never
   reaches 0 (0 scales to a ten-thousandth).
+- **R** again during a rotation turns it into the **trackball**: moving the pointer across turns the selection about the
+  view's vertical, up and down about its horizontal, both at once ("Trackball (the mouse turns it): 20°, 15°"; typed
+  numbers do not apply to it). **R** once more goes back to a turn about one axis from where the pointer is, and an axis
+  key constrains it again the same way. Snapping rounds each turn to the rotation step.
 - **Ctrl** inverts snapping while held; **Shift** makes the pointer ten times slower from where it is.
 - **Enter** or a left click keeps the change (one undo step); **Esc** or a right click puts everything back.
 - While moving, the pointer wraps around the view's edges, so a long move never runs out of screen (where the system
@@ -102,6 +120,7 @@ purpose: its other keys do that work.
 | Save Scene As | Everywhere | Ctrl+Shift+S |
 | Open Scene | Everywhere | Ctrl+O |
 | Build Scripts | Everywhere | Ctrl+B |
+| Search Actions | Everywhere | Ctrl+Shift+P, F3 |
 | Delete | Scene view and Hierarchy | Delete |
 | Duplicate | Scene view and Hierarchy | Ctrl+D |
 | Copy | Scene view and Hierarchy | Ctrl+C |
@@ -177,6 +196,7 @@ purpose: its other keys do that work.
 | Constrain to the XY Plane | Scene view, while transforming | Shift+Z |
 | Erase a Typed Character | Scene view, while transforming | Backspace |
 | Precise Movement (Hold) | Scene view, while transforming | Shift |
+| Trackball (During a Rotation) | Scene view, while transforming | unbound |
 | Front View | Scene view | Numpad 1 |
 | Back View | Scene view | Ctrl+Numpad 1 |
 | Right View | Scene view | Numpad 3 |
@@ -235,6 +255,7 @@ purpose: its other keys do that work.
 | Save Scene As | Everywhere | Ctrl+Shift+S |
 | Open Scene | Everywhere | Ctrl+O |
 | Build Scripts | Everywhere | Ctrl+B |
+| Search Actions | Everywhere | F3 |
 | Delete | Scene view and Hierarchy | Delete, X |
 | Duplicate | Scene view and Hierarchy | Ctrl+D |
 | Copy | Scene view and Hierarchy | Ctrl+C |
@@ -310,6 +331,7 @@ purpose: its other keys do that work.
 | Constrain to the XY Plane | Scene view, while transforming | Shift+Z |
 | Erase a Typed Character | Scene view, while transforming | Backspace |
 | Precise Movement (Hold) | Scene view, while transforming | Shift |
+| Trackball (During a Rotation) | Scene view, while transforming | R |
 | Front View | Scene view | Numpad 1 |
 | Back View | Scene view | Ctrl+Numpad 1 |
 | Right View | Scene view | Numpad 3 |

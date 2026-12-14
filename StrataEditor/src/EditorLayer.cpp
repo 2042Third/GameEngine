@@ -73,6 +73,7 @@
 #include <ImGuizmo.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -1154,6 +1155,9 @@ namespace Strata
 		m_UIDrawn = true;
 		// Every chord the UI reads this frame comes from this editor's keymap.
 		KeymapInput::SetKeymap(&m_Context.GetKeymap());
+		// An action the search ran last frame is this frame's, for the panel that reads it; one no panel took did nothing.
+		if (const std::string dropped = KeymapInput::BeginFrame(); !dropped.empty())
+			ReportUntakenAction(dropped);
 		TrackInput();
 		// Before any shortcut reads the keyboard: a binding capture the Project Settings window runs keeps it.
 		BindingCapture::BeginFrame();
@@ -1202,6 +1206,7 @@ namespace Strata
 		m_NewScriptDialog.Draw(panelContext);
 		m_PreferencesDialog.Draw(panelContext, m_SettingsPages);
 		m_KeymapWindow.Draw(panelContext);
+		m_ActionSearch.Draw(panelContext);
 		m_RecoveryDialog.Draw(panelContext);
 		m_CreatePrefabDialog.Draw(m_Context, m_Commands);
 		m_ArrayDialog.Draw(m_Context, m_Commands);
@@ -1435,6 +1440,26 @@ namespace Strata
 		// Like the menu item and the toolbar button, the shortcut does nothing while a build runs.
 		if (KeymapInput::IsPressed(c_BuildScripts, c_Global) && !m_Context.GetScriptBuilder().IsRunning())
 			BuildScripts();
+		if (KeymapInput::IsPressed(c_SearchActions, c_Global))
+			OpenActionSearch();
+	}
+
+	void EditorLayer::OpenActionSearch()
+	{
+		ActionSearch::Places places;
+		places.SceneView = m_Panels.GetShownWindowRect(EditorPanels::c_Viewport).has_value();
+		places.Hierarchy = m_Panels.GetShownWindowRect(EditorPanels::c_Hierarchy).has_value();
+		m_ActionSearch.Open(m_Context.GetKeymap(), m_Panels, m_Context.GetSettingsRegistry(), places);
+	}
+
+	void EditorLayer::ReportUntakenAction(std::string_view action)
+	{
+		const KeymapAction* found = m_Context.GetKeymap().FindAction(action);
+		EditorNotification notification;
+		notification.Title = fmt::format("{} did nothing here", found ? found->DisplayName : std::string(action));
+		notification.Message = "It had nothing to work on: select something first, or use it where it works (the search lists where).";
+		notification.Group = "ActionSearch";
+		m_Context.GetNotifications().Post(std::move(notification));
 	}
 
 	void EditorLayer::RequestDiscardChanges(std::function<void()> action)
@@ -2050,6 +2075,11 @@ namespace Strata
 			if (ImGui::MenuItem("Select All", KeymapInput::GetShortcutText(KeymapActions::c_SelectAll)))
 				EditorActions::SelectAll(m_Context);
 			EditorActions::DrawSelectionMenuItems(m_Context, m_Commands, editable);
+			// Blender's Menu Search (F3), where Blender lists it: every key action, panel and Preferences page by name.
+			ImGui::Separator();
+			if (ImGui::MenuItem("Search Actions...", KeymapInput::GetShortcutText(KeymapActions::c_SearchActions)))
+				OpenActionSearch();
+			UI::ItemProbe::Record("Menu.Edit.SearchActions");
 			ImGui::EndMenu();
 		}
 
@@ -2279,6 +2309,42 @@ namespace Strata
 		stop.Enabled = playing;
 		if (UI::ToolbarButton("Toolbar.Stop", Icons::Square, nullptr, KeymapInput::WithShortcut("Stop and return to the edited scene", KeymapActions::c_Play), stop))
 			StopPlay();
+		DrawPlayClock();
+	}
+
+	void EditorLayer::DrawPlayClock()
+	{
+		// The game's own time base while it runs or is paused, the one play.step and simulated input count in: game time,
+		// fixed steps run and the fixed rate ("12.35 s · step 741 · 60 Hz"). Formatted in place: it changes every frame.
+		const Ref<Scene>& scene = m_Context.GetActiveScene();
+		if (!m_Context.IsPlaying() || !scene)
+			return;
+		std::array<char, 96> text {};
+		const size_t length = FormatPlayClock(text.data(), text.size() - 1, m_Context.GetFixedStepCount(), scene->GetFixedTimestep());
+		text[length] = '\0';
+		ImGui::SameLine();
+		ImGui::AlignTextToFramePadding();
+		ImGui::PushStyleColor(ImGuiCol_Text, UI::GetThemeColors().TextSecondary);
+		ImGui::TextUnformatted(text.data());
+		ImGui::PopStyleColor();
+		UI::ItemProbe::Record("Toolbar.PlayClock", true, 0, text.data());
+		if (ImGui::IsItemHovered() && UI::IsTooltipDue())
+			ImGui::SetTooltip("Game time since Play, the fixed updates the game has run, and how many it runs per second");
+	}
+
+	size_t EditorLayer::FormatPlayClock(char* buffer, size_t capacity, uint64_t steps, float timestep)
+	{
+		// The steps' own time (the editor's count goes on across the scenes a game switches to, as play.step's does; a scene's
+		// clock starts again with each), as minutes and seconds from a minute on. The rate is per second, rounded.
+		// In whole hundredths first, so that 59.999 s reads 1:00.00 and never 0:60.00.
+		const uint64_t hundredths = static_cast<uint64_t>(std::llround(static_cast<double>(steps) * static_cast<double>(timestep) * 100.0));
+		const long rate = timestep > 0.0f ? std::lround(1.0 / static_cast<double>(timestep)) : 0;
+		const uint64_t minutes = hundredths / 6000;
+		const double seconds = static_cast<double>(hundredths % 6000) / 100.0;
+		const fmt::format_to_n_result<char*> written = minutes == 0
+			? fmt::format_to_n(buffer, capacity, "{:.2f} s \xC2\xB7 step {} \xC2\xB7 {} Hz", seconds, steps, rate)
+			: fmt::format_to_n(buffer, capacity, "{}:{:05.2f} \xC2\xB7 step {} \xC2\xB7 {} Hz", minutes, seconds, steps, rate);
+		return static_cast<size_t>(written.out - buffer);
 	}
 
 	void EditorLayer::DrawBuildControls()

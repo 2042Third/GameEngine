@@ -190,17 +190,18 @@ TEST_SUITE("Editor.Navigation")
 		REQUIRE(section);
 		CHECK(section->Scope == SettingsScope::User);
 		CHECK(section->GetDefault() == nlohmann::json { { "ZoomToMousePosition", false }, { "OrbitAroundSelection", false }, { "AutoPerspective", true },
-			{ "HoverHighlight", false } });
+			{ "HoverHighlight", false }, { "NavigationGizmo", true }, { "EmulateNumpad", false } });
 
 		const std::filesystem::path file = Tests::CreateTemporaryDirectory("NavigationPreferences") / "Strata" / "Preferences.json";
-		// Every option away from its default (the hover tint on).
-		const EditorNavigation::Options chosen { true, true, false, true };
+		// Every option away from its default (the hover tint and the numpad's emulation on, the navigation gizmo off).
+		const EditorNavigation::Options chosen { true, true, false, true, false, true };
 		{
 			EditorPreferences preferences(registry, file);
 			CHECK(EditorNavigation::GetOptions(preferences) == EditorNavigation::Options());
 			REQUIRE(preferences.Set(EditorNavigation::c_SettingsSection,
 				{ { "ZoomToMousePosition", true }, { "OrbitAroundSelection", true }, { "AutoPerspective", false },
-					{ EditorNavigation::c_HoverHighlightField, true } }));
+					{ EditorNavigation::c_HoverHighlightField, true }, { EditorNavigation::c_NavigationGizmoField, false },
+					{ EditorNavigation::c_EmulateNumpadField, true } }));
 			CHECK(EditorNavigation::GetOptions(preferences) == chosen);
 			// An invalid value changes nothing.
 			std::string error;

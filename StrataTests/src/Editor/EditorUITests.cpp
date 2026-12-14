@@ -35,14 +35,17 @@
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
 #include <Strata/Scripting/ScriptEngine.h>
 
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <ImGuizmo.h>
 #include <nlohmann/json.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -687,6 +690,63 @@ TEST_SUITE("Editor.UI")
 		CHECK(status["editor"]["uiScale"] == 1.0);
 		// The fake host has no window.
 		CHECK(status["editor"]["window"].is_null());
+	}
+
+	TEST_CASE("The play toolbar shows game time, the fixed step and its rate while playing or paused, and nothing while editing")
+	{
+		HarnessEditor editor;
+		editor.Frames(1);
+		const std::filesystem::path directory = CreateTemporaryDirectory("PlayClock") / "Clock";
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(directory) }, { "name", "Clock" }, { "template", "basic3d" } });
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("Toolbar.Play").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("Toolbar.PlayClock").has_value());
+
+		editor.Run("play.start");
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("Toolbar.PlayClock").has_value());
+		editor.Run("play.pause", { { "paused", true } });
+		editor.Frames(2);
+		const Ref<Scene> scene = editor.Context().GetActiveScene();
+		REQUIRE(scene);
+		const uint64_t before = editor.Context().GetFixedStepCount();
+		bool stepped = false;
+		editor.Layer->GetCommandRunner().Run(editor.Context(), editor.Layer->GetCommands(), "play.step", { { "frames", 3 } },
+			[&stepped](const EditorCommandResult& result) { stepped = result.Success; });
+		REQUIRE(editor.FramesUntil([&stepped]() { return stepped; }));
+		editor.Frames(2);
+		REQUIRE(editor.Context().GetFixedStepCount() == before + 3);
+		// The time of the steps run since Play (not the scene's own clock, which starts again in each scene a game loads).
+		REQUIRE(scene->GetFixedTimestep() == doctest::Approx(1.0f / 60.0f));
+		const uint64_t steps = before + 3;
+		const double seconds = static_cast<double>(steps) * static_cast<double>(scene->GetFixedTimestep());
+		const std::optional<UI::ItemProbe::Item> clock = UI::ItemProbe::Find("Toolbar.PlayClock");
+		REQUIRE(clock);
+		CHECK(clock->Text == fmt::format("{:.2f} s \xC2\xB7 step {} \xC2\xB7 60 Hz", seconds, steps));
+		// Paused, it holds still.
+		editor.Frames(3);
+		CHECK(UI::ItemProbe::Find("Toolbar.PlayClock")->Text == clock->Text);
+
+		editor.Run("play.stop");
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("Toolbar.PlayClock").has_value());
+	}
+
+	TEST_CASE("The play clock reads seconds, then minutes from a minute on, and the fixed rate per second")
+	{
+		std::array<char, 96> text {};
+		const auto format = [&text](uint64_t steps, float timestep)
+		{
+			return std::string(text.data(), EditorLayer::FormatPlayClock(text.data(), text.size(), steps, timestep));
+		};
+		CHECK(format(0, 1.0f / 60.0f) == "0.00 s \xC2\xB7 step 0 \xC2\xB7 60 Hz");
+		CHECK(format(741, 1.0f / 60.0f) == "12.35 s \xC2\xB7 step 741 \xC2\xB7 60 Hz");
+		CHECK(format(3, 0.02f) == "0.06 s \xC2\xB7 step 3 \xC2\xB7 50 Hz");
+		CHECK(format(3600, 1.0f / 60.0f) == "1:00.00 \xC2\xB7 step 3600 \xC2\xB7 60 Hz");
+		CHECK(format(7410, 1.0f / 60.0f) == "2:03.50 \xC2\xB7 step 7410 \xC2\xB7 60 Hz");
+		CHECK(format(1, 1.0f / 144.0f) == "0.01 s \xC2\xB7 step 1 \xC2\xB7 144 Hz");
+		// Never past the buffer.
+		CHECK(EditorLayer::FormatPlayClock(text.data(), 5, 741, 1.0f / 60.0f) == 5);
 	}
 
 	TEST_CASE("Scripted and frame-limited editors ignore the frame rate preferences")

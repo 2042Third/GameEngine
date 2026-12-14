@@ -1708,7 +1708,10 @@ registration (and the tests'), and any a module registers. They hold for every p
 - **The window.** File > Preferences... (also from the launcher, where docked panels are not drawn) opens
   `UI/PreferencesDialog`, a modal dialog drawn by `EditorLayer` (`EditorShell::ShowPreferencesDialog`, `editor.showDialog
   {dialog: "preferences", section?}`) with the same list and pages as the Project Settings panel
-  ([Settings pages](#settings-pages)); its edits run `preferences.set` and apply at once.
+  ([Settings pages](#settings-pages)); its edits run `preferences.set` and apply at once. It is resizable
+  (`UI::BeginResizableModal`: the pages fill what the dialog has) and opens at 64 x 46 text heights within 80% x 85% of
+  the window, at least 46 x 26: the Keymap page shows a dozen rows or more with whole names at 1920 x 1080, at 100% and
+  150% (Editor.UI.Keymap.Blender).
 - **The external editor.** `ExternalEditorLauncher` reads and writes its command through the store (the section's value
   `{ "Command": ... }`); `STRATA_EXTERNAL_EDITOR` still wins. The section checks the template's form only; whether its
   program is there depends on the machine and the PATH the editor started with, so `script.setExternalEditor` (and the
@@ -1731,9 +1734,30 @@ registration (and the tests'), and any a module registers. They hold for every p
   options with Blender's defaults: `ZoomToMousePosition` (false; the wheel dollies toward the point under the cursor,
   `EditorCamera::DollyToward`), `OrbitAroundSelection` (false; an orbit drag turns around the center of the selection's
   bounds as they were when it started, `OrbitAround`) and `AutoPerspective` (true; the axis keys and the view menu turn a
-  perspective view orthographic). `ViewportPanel` reads `EditorNavigation::GetOptions` whenever the preferences' version
-  changes and passes them as `EditorCameraInput::ZoomPoint` and `OrbitPivot`. Commands do not follow them (`camera.set`
-  does the same for everyone), nor do the layouts' axis views, which are orthographic as Blender's quad view is.
+  perspective view orthographic), `NavigationGizmo` (true) and `EmulateNumpad` (false). `ViewportPanel` reads
+  `EditorNavigation::GetOptions` whenever the preferences' version changes and passes them as `EditorCameraInput::ZoomPoint`
+  and `OrbitPivot`. Commands do not follow them (`camera.set` does the same for everyone), nor do the layouts' axis views,
+  which are orthographic as Blender's quad view is. Emulate Numpad is `KeymapInput::EmulateNumpadScope` around the view's
+  keys in `ViewportPanel::HandleShortcuts`: inside it a chord of a numpad digit also takes the top row's digit (Direct
+  route), so the chords and the keymap stay the numpad's; nothing else of the view reads digits (a running modal
+  transform types them, and it claims the keys).
+- **Navigation gizmo.** `Panels/ViewportNavigationGizmo` is the last `ViewportTool` of `CreateViewportTools`, so it draws
+  over the transform gizmo. It claims the mouse only in the frame of a press (any button) on a part of it and while its
+  own drag runs, never on a hover nor while a button pressed elsewhere is held: the claim is known when
+  `ImGuizmo::Manipulate` runs in the same frame's `DrawTools`, and ImGuizmo starts drags only in a press's frame, so the
+  handles under it are inert for its presses, while a hover leaves the transform gizmo enabled (not grayed) and a box
+  select crosses it.
+  `NavigationGizmoLayout` (font-relative sizes, the image's top right, nothing for a tiny image, the Pan button alone for a
+  locked view) places the ball and the buttons; `GetDiscs` projects the world's axes through the view's rotation, the
+  farthest first, and `Find` hits the nearest disc. A disc calls `EditorCamera::SetAxisView`
+  (`GetNavigationDiscClickView`: the disc's view, its opposite when that view shows already; with Auto Perspective), the
+  ball's drag `EditorCamera::Update` with `Orbit` and, with Orbit Around Selection, the selection's center at the press
+  as `OrbitPivot` (`SceneBounds::GetSelectionCenter`, as the orbit drag) (zoom and pan buttons likewise), the
+  projection button `ToggleProjection`, the camera button `PilotGameCamera`; all of them but the camera button leave
+  the game's camera. Tooltips open left of the gizmo (`SetNextWindowPos`) with the matching action's chord
+  (`KeymapInput::WithShortcut`). Its probe keys are made once per slot: it draws in every view every frame. Probes:
+  `Viewport.NavGizmo.<slot>`, `.<view>` per disc (its depth), `.<button>` (on or off), `.Tooltip` (its text)
+  (Editor.UI.Views.Navigation).
 
 ## Asset pipeline
 
@@ -4987,7 +5011,12 @@ editor, previewed in the Scene view while the scene is edited.
   0.0001; Backspace: `transform.erase`);
   Ctrl inverts snapping to the tool settings' steps, Shift makes the mouse ten times slower from where it is
   (`transform.precise`). Rotation follows the mouse's signed angle around the projected pivot (whole turns add up; about
-  a constraint axis that points away from the camera, in the direction the screen shows); scaling, the ratio of the
+  a constraint axis that points away from the camera, in the direction the screen shows), or, after R again during it
+  (`transform.trackball`, R in the Blender preset, unbound in Strata's), Blender's trackball: `ToggleTrackball` turns it
+  on and off from where the mouse is, the mouse's movement since then turns about the view's vertical (across) and
+  horizontal (up and down) axes, `c_TrackballDegreesPerPixel` each, snapped per turn; axis keys leave it as R does
+  (the angle swept meanwhile is dropped) and typing is refused there ("Trackball (the mouse turns it): 20°, 15°");
+  scaling, the ratio of the
   mouse's distances from the pivot (negative past it), along the constraint's axes: a world axis scales along the world
   (`TransformDelta::ScaleAlongFrame`: each own axis by how much it lies along the scaled one, so S X on a wall turned a
   quarter stretches it along world X), a local one or none along each entity's own axes. An update whose change is the one
@@ -5043,6 +5072,30 @@ editor, previewed in the Scene view while the scene is edited.
   holding a game key on Ctrl can still leave); timelines play on Space and step on the arrows; the Content Browser goes
   up on Backspace and deletes and renames on Delete and F2; the animation graph's canvases delete, copy and paste on
   Delete, Ctrl+C and Ctrl+V; the Performance panel pauses on Space.
+- **Action search:** Blender's F3 (`editor.searchActions`, Global: F3 in both presets, Strata's Ctrl+Shift+P first; also
+  Edit > Search Actions...; `UI/ActionSearch`, drawn by `EditorLayer`) is a modal search field at the top of the window
+  over every keymap action, every docked panel of `EditorPanelRegistry` and every user section of the settings registry,
+  made when it opens (no registry of its own; `Matches`: every word of the text in the name, area, id, chords or the
+  action's other words, case ignored: `GetOtherWords` holds Blender's names and menu words, "unhide" for Reveal Hidden,
+  "cube" for the Add menu). With no match the list says what it covers and that the menus have the rest
+  (`c_NothingFound`); rows keep their chords a spacing in from the edge and end a cut reason with an ellipsis
+  (`LayoutRow`). The entries that
+  can run come first, those run last (`c_MaxRecent`) first among them, then names that start with the text; Up and Down
+  (the field's history callback) move the highlight, Enter or a click runs it, Esc or a click outside closes. Panels
+  open through `EditorShell::ShowPanel`, pages through `ShowPreferencesDialog`. An action runs through
+  `KeymapInput::Trigger`: `KeymapInput::BeginFrame` (the start of `EditorLayer::OnImGuiRender`) makes it the next frame's,
+  and `IsPressed` answers true for it once, to the first reader, whatever its route, device and the modifiers; while it
+  waits (`GetTriggered`) the Scene view makes the view last hovered its key target and reads the view's and the
+  selection's keys whatever the pointer is over, and its tools read keys as if hovered (`ViewportToolContext::ActionTarget`).
+  So only scopes some reader takes without the pointer run: Global, Selection (with the Scene view or the Hierarchy
+  shown) and Viewport (with the Scene view); the others, actions bound only to the mouse or held modifiers, and the
+  scope of a fly or a running operation are listed disabled with the reason (`GetScopeReason`), as the search teaches
+  the keys too (Editor.UI.Keymap.Search). A trigger no reader took in its frame (the action had nothing to work on, as
+  Move without a selection) comes back from the next `BeginFrame`, and `EditorLayer::ReportUntakenAction` posts a toast
+  saying it did nothing; a trigger never outlives its keymap (`SetKeymap` with another drops it). Every entry listed as
+  available is taken by some reader with a selection in both presets, with the Scene view shown and with only the
+  Hierarchy (the sweep in Editor.UI.Keymap.Search): an action read under a hover or focus gate either reads
+  `GetTriggered` too or gets a reason in `GetScopeReason`.
 - **Status bar hints:** as Blender's status bar does, the right of the status bar lists the keys of where the mouse is
   (`Editor/KeymapHints`, drawn by `EditorLayer::DrawKeyHints`, probe `Status.KeyHints`): `EditorLayer::FindKeymapHintArea`
   picks the operation a tool of any of the Scene view's views runs (the modal transform's keys, a gizmo drag's or a
@@ -6002,7 +6055,9 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
 - `play.step {steps, wait}` runs fixed steps of a paused game, one per frame, and answers once its last step ran (a
   deferred command: `{state, paused, stepsRun, frameIndex, time, fixedSteps}`), so clients read the state right after it
   without waiting frames. It counts in the game's own time base, `Scene::GetFixedStepCount` (fixed steps since the scene
-  started, stepped or due on the clock; `EditorContext::GetFixedStepCount` adds the scenes a game switch replaced). A
+  started, stepped or due on the clock; `EditorContext::GetFixedStepCount` adds the scenes a game switch replaced; the
+  play toolbar shows it with its time, steps times the fixed step, and the rate: `EditorLayer::FormatPlayClock`, probe
+  `Toolbar.PlayClock`). A
   second `play.step` while one waits adds its steps after them and answers when its own last step ran. Resuming drops the
   steps that did not run (`Scene::SetPaused(false)`, also `OnRuntimeStop`): it hands the game to real time, and a count
   asked for while paused must not leak into a later pause; a waiting `play.step` then fails with `stepsRun`
@@ -9805,7 +9860,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   unless `ViewportSettings::AllColliders`), and so can the range spheres and cones of lights (`AllLightRanges`,
   `LightRangeEntities`; the editor shows the selection's only, the others as icons) and the whole joint gizmos
   (`AllJoints`, `JointEntities`; the editor: the selection's subtrees and the joints of selected bodies, the others as
-  their anchor marker). Entity tints (`EntityTints`, `Overlay/StatusTint.frag`) come first: listed
+  their anchor marker), and the long camera frustums, up to `MaxCameraFrustumLength` (`AllCameraFrustums`,
+  `CameraFrustumEntities`; the editor: the selection's, the others end `CameraDisplaySize` from their camera, as
+  Blender's display size). Entity tints (`EntityTints`, `Overlay/StatusTint.frag`) come first: listed
   entities' pixels in the entity-ID buffer are blended with their color and no other pixel changes (debug views such as
   the editor's streaming, LOD and mip views). The motion view (`ShowMotionVectors`, `Overlay/MotionView.frag`, the
   editor's `motion` debug view) comes before them: each pixel's motion as a color (hue the direction, strength the speed,

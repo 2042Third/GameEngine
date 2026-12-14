@@ -82,6 +82,9 @@ namespace Strata
 	class ModalTransform
 	{
 	public:
+		// How far the trackball turns per unit of mouse movement (screen points), as Blender's does by default.
+		static constexpr float c_TrackballDegreesPerPixel = 0.5f;
+
 		// Starts on the context's selection: nullopt without a primary selection or for GizmoOperation::None and Resize. Nothing moves
 		// until Update. `axisKeys` says which axes the keys of ConstrainAxis and ConstrainPlane name.
 		static std::optional<ModalTransform> Begin(EditorContext& context, GizmoOperation operation, const ModalTransformView& view,
@@ -94,9 +97,15 @@ namespace Strata
 		void ConstrainAxis(uint32_t key);
 		// Shift+X, Shift+Y or Shift+Z: the plane without the key's axis, cycled as ConstrainAxis cycles.
 		void ConstrainPlane(uint32_t key);
+		// R pressed again during a rotation (Blender's R R): the trackball, which turns about the view's horizontal and vertical
+		// axes as the mouse moves across and up and down (c_TrackballDegreesPerPixel each), from where the rotation is, or the
+		// rotation about one axis again. A constraint key leaves the trackball for that axis, from the mouse where it is (the
+		// turn the mouse made meanwhile is dropped either way). Nothing for a move or a scale.
+		void ToggleTrackball();
+		bool IsTrackball() const { return m_Trackball; }
 		// A typed character: a digit or a decimal point adds to the amount, a minus negates it. False for other characters (and
 		// a second decimal point), which change nothing. Before a digit, a typed scale is 1 (so a lone minus mirrors); a typed
-		// scale of 0 scales by 0.0001 instead, as Blender's does.
+		// scale of 0 scales by 0.0001 instead, as Blender's does. False in the trackball, whose turns follow the mouse only.
 		bool Type(char character);
 		// Takes back the last typed character (then the minus); false when nothing was typed.
 		bool Backspace();
@@ -196,6 +205,10 @@ namespace Strata
 		glm::vec3 m_Offset = glm::vec3(0.0f);
 		float m_Amount = 0.0f;
 		glm::vec2 m_PlaneAmounts = glm::vec2(0.0f);
+		// The trackball's turns about the view's vertical and horizontal axes, in degrees, and the mouse where it started.
+		glm::vec2 m_TrackballAngles = glm::vec2(0.0f);
+		glm::vec2 m_TrackballStart = glm::vec2(0.0f);
+		bool m_Trackball = false;
 		TransformDelta m_Delta;
 		uint64_t m_Version = 0;
 

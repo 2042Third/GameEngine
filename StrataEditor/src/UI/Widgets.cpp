@@ -625,46 +625,66 @@ namespace Strata::UI
 		ImGui::OpenPopup(name);
 	}
 
+	namespace
+	{
+
+		bool BeginModalWindow(const char* name, std::string_view title, bool* open, ImGuiWindowFlags flags)
+		{
+			const ImGuiStyle& style = ImGui::GetStyle();
+			const ImGuiViewport* viewport = ImGui::GetMainViewport();
+			// Centered for the size it appears with; contents that grow later (more entries, an error) would push it past the
+			// viewport's edge, so an open dialog that sticks out is moved back in.
+			const ImGuiWindow* window = ImGui::IsPopupOpen(name) ? ImGui::FindWindowByName(name) : nullptr;
+			if (window && window->WasActive)
+			{
+				const ImVec2 limit(std::max(viewport->WorkPos.x, viewport->WorkPos.x + viewport->WorkSize.x - window->Size.x),
+					std::max(viewport->WorkPos.y, viewport->WorkPos.y + viewport->WorkSize.y - window->Size.y));
+				const ImVec2 inside(std::clamp(window->Pos.x, viewport->WorkPos.x, limit.x), std::clamp(window->Pos.y, viewport->WorkPos.y, limit.y));
+				if (inside.x != window->Pos.x || inside.y != window->Pos.y)
+					ImGui::SetNextWindowPos(inside);
+			}
+			else
+			{
+				ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+			}
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(style.WindowPadding.x * 2.0f, style.WindowPadding.y * 2.0f));
+			const bool visible = ImGui::BeginPopupModal(name, nullptr, flags | ImGuiWindowFlags_NoTitleBar);
+			ImGui::PopStyleVar();
+			if (!visible)
+				return false;
+
+			const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+			Heading(title, TextSize::Title);
+			if (open)
+			{
+				// The close button at the right end of the title line.
+				ImGui::SameLine();
+				ImGui::SetCursorPosX(std::max(right - ImGui::GetFrameHeight(), ImGui::GetCursorPosX()));
+				if (IconButton("Modal.Close", Icons::X, "Close"))
+				{
+					*open = false;
+					ImGui::CloseCurrentPopup();
+				}
+			}
+			ImGui::Spacing();
+			return true;
+		}
+
+	}
+
 	bool BeginModal(const char* name, std::string_view title, bool* open)
 	{
-		const ImGuiStyle& style = ImGui::GetStyle();
-		const ImGuiViewport* viewport = ImGui::GetMainViewport();
-		// Centered for the size it appears with; contents that grow later (more entries, an error) would push it past the
-		// viewport's edge, so an open dialog that sticks out is moved back in.
-		const ImGuiWindow* window = ImGui::IsPopupOpen(name) ? ImGui::FindWindowByName(name) : nullptr;
-		if (window && window->WasActive)
-		{
-			const ImVec2 limit(std::max(viewport->WorkPos.x, viewport->WorkPos.x + viewport->WorkSize.x - window->Size.x),
-				std::max(viewport->WorkPos.y, viewport->WorkPos.y + viewport->WorkSize.y - window->Size.y));
-			const ImVec2 inside(std::clamp(window->Pos.x, viewport->WorkPos.x, limit.x), std::clamp(window->Pos.y, viewport->WorkPos.y, limit.y));
-			if (inside.x != window->Pos.x || inside.y != window->Pos.y)
-				ImGui::SetNextWindowPos(inside);
-		}
-		else
-		{
-			ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-		}
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(style.WindowPadding.x * 2.0f, style.WindowPadding.y * 2.0f));
-		const bool visible = ImGui::BeginPopupModal(name, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar);
-		ImGui::PopStyleVar();
-		if (!visible)
-			return false;
+		return BeginModalWindow(name, title, open, ImGuiWindowFlags_AlwaysAutoResize);
+	}
 
-		const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
-		Heading(title, TextSize::Title);
-		if (open)
-		{
-			// The close button at the right end of the title line.
-			ImGui::SameLine();
-			ImGui::SetCursorPosX(std::max(right - ImGui::GetFrameHeight(), ImGui::GetCursorPosX()));
-			if (IconButton("Modal.Close", Icons::X, "Close"))
-			{
-				*open = false;
-				ImGui::CloseCurrentPopup();
-			}
-		}
-		ImGui::Spacing();
-		return true;
+	bool BeginResizableModal(const char* name, std::string_view title, bool* open, const ImVec2& size, const ImVec2& minimumSize)
+	{
+		const ImGuiViewport* viewport = ImGui::GetMainViewport();
+		const ImVec2 work = viewport->WorkSize;
+		const ImVec2 minimum(std::min(minimumSize.x, work.x), std::min(minimumSize.y, work.y));
+		ImGui::SetNextWindowSize(ImVec2(std::clamp(size.x, minimum.x, work.x), std::clamp(size.y, minimum.y, work.y)), ImGuiCond_Appearing);
+		ImGui::SetNextWindowSizeConstraints(minimum, ImVec2(std::max(work.x, minimum.x), std::max(work.y, minimum.y)));
+		return BeginModalWindow(name, title, open, ImGuiWindowFlags_None);
 	}
 
 	void EndModal()

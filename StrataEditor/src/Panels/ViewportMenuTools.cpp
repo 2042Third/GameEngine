@@ -32,6 +32,20 @@ namespace Strata
 		constexpr const char* c_AddMenuPopup = "ViewportAddMenu";
 		constexpr const char* c_ConnectMenuPopup = "ViewportConnectMenu";
 
+		// Opens a menu of the view at the pointer, or at the image's center when the pointer is off it (run from the action
+		// search with the pointer elsewhere). Without the position, ImGui would open it where the keyboard's navigation was
+		// last (the search's field), as it does for a popup opened after a key.
+		void OpenMenuAtPointer(const ViewportToolContext& context, const char* popup)
+		{
+			const ImVec2 mouse = ImGui::GetIO().MousePos;
+			const glm::vec2 min = context.ImageRect.Min;
+			const glm::vec2 max = context.ImageRect.Min + context.ImageRect.Size;
+			const bool inside = ImGui::IsMousePosValid() && mouse.x >= min.x && mouse.y >= min.y && mouse.x < max.x && mouse.y < max.y;
+			const glm::vec2 center = context.ImageRect.Min + context.ImageRect.Size * 0.5f;
+			ImGui::OpenPopup(popup);
+			ImGui::SetNextWindowPos(inside ? mouse : ImVec2(center.x, center.y), ImGuiCond_Appearing);
+		}
+
 		// The surface under the mouse, as a drop there would land (EditorPlacement::Place: a surface of the scene, else the
 		// grid, else in front of the camera).
 		EditorPlacement::Surface FindSurfaceUnderMouse(const ViewportToolContext& context)
@@ -119,7 +133,7 @@ namespace Strata
 	{
 		// As the Create menu's key: over a view that is not flying, while no field of another panel types or drags.
 		const ImGuiIO& io = ImGui::GetIO();
-		if (context.KeysClaimed || !context.Hovered || KeymapInput::IsDragging(KeymapActions::c_Fly) || io.WantTextInput || ImGui::IsAnyItemActive())
+		if (context.KeysClaimed || !(context.Hovered || context.ActionTarget) || KeymapInput::IsDragging(KeymapActions::c_Fly) || io.WantTextInput || ImGui::IsAnyItemActive())
 			return {};
 		if (!KeymapInput::IsPressed(KeymapActions::c_ConnectMenu, KeymapInput::Route::Direct, false))
 			return {};
@@ -132,7 +146,7 @@ namespace Strata
 		ImGui::PushID(static_cast<int>(context.Slot));
 		if (m_Open)
 		{
-			ImGui::OpenPopup(c_ConnectMenuPopup);
+			OpenMenuAtPointer(context, c_ConnectMenuPopup);
 			m_Open = false;
 		}
 		if (ImGui::BeginPopup(c_ConnectMenuPopup))
@@ -163,7 +177,7 @@ namespace Strata
 		// Shift+A while flying moves left faster: only over a view that is not flying. Nor while a field of another panel types
 		// or drags (a capital A typed into a name with the mouse resting over the view), whose keys are its own.
 		const ImGuiIO& io = ImGui::GetIO();
-		if (context.KeysClaimed || !context.Hovered || KeymapInput::IsDragging(KeymapActions::c_Fly) || io.WantTextInput || ImGui::IsAnyItemActive())
+		if (context.KeysClaimed || !(context.Hovered || context.ActionTarget) || KeymapInput::IsDragging(KeymapActions::c_Fly) || io.WantTextInput || ImGui::IsAnyItemActive())
 			return {};
 		if (!KeymapInput::IsPressed(KeymapActions::c_AddMenu, KeymapInput::Route::Direct, false, KeymapInput::Device::Keyboard))
 			return {};
@@ -178,7 +192,7 @@ namespace Strata
 		ImGui::PushID(static_cast<int>(context.Slot));
 		if (m_Open)
 		{
-			ImGui::OpenPopup(c_AddMenuPopup);
+			OpenMenuAtPointer(context, c_AddMenuPopup);
 			m_Open = false;
 		}
 		if (ImGui::BeginPopup(c_AddMenuPopup))

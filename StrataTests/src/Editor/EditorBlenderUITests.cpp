@@ -16,6 +16,7 @@
 #include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
 #include "UI/KeymapWindow.h"
+#include "UI/PreferencesDialog.h"
 #include "UI/Theme.h"
 
 #include <Strata/Core/SettingsRegistry.h>
@@ -243,6 +244,105 @@ TEST_SUITE("Editor.UI.Keymap.Blender")
 		}
 	}
 
+	TEST_CASE("The Preferences dialog opens large enough for a dozen keymap rows with whole names at 100% and 150%, and resizes")
+	{
+		for (const ImGuiHarness::Specification& specification : { ImGuiHarness::Specification { ImVec2(1920.0f, 1080.0f), 1.0f },
+			ImGuiHarness::Specification { ImVec2(2400.0f, 1350.0f), 1.5f }, ImGuiHarness::Specification { ImVec2(1280.0f, 720.0f), 1.5f } })
+		{
+			INFO("UI scale ", specification.ContentScale, " at ", specification.DisplaySize.x, " x ", specification.DisplaySize.y);
+			// A small window at 150% has no room for a dozen rows: there the dialog only has to fit, its Close button inside.
+			const bool roomy = specification.DisplaySize.y >= 1080.0f;
+			ViewportKeys view(specification);
+			HarnessEditor& editor = view.GetEditor();
+			editor.Run("editor.showDialog", { { "dialog", "preferences" }, { "section", EditorKeymapSettings::c_SettingsSection } });
+			REQUIRE(editor.FramesUntil([&editor]() { return editor.Layer->GetPreferencesDialog().IsOpen(); }));
+			editor.Frames(2);
+			const nlohmann::json listed = editor.Run("editor.shortcuts", nlohmann::json::object());
+			editor.Frames(1);
+			const size_t rows = CheckTable(nullptr, listed, "Preferences.Keymap");
+			if (roomy)
+				CHECK(rows >= 12);
+			const ImGuiWindow* window = ImGui::FindWindowByName(PreferencesDialog::c_Popup);
+			REQUIRE(window);
+			const ImGuiViewport* viewport = ImGui::GetMainViewport();
+			const auto checkInside = [&]()
+			{
+				CHECK(window->Pos.x >= viewport->WorkPos.x - 0.5f);
+				CHECK(window->Pos.y >= viewport->WorkPos.y - 0.5f);
+				CHECK(window->Pos.x + window->Size.x <= viewport->WorkPos.x + viewport->WorkSize.x + 0.5f);
+				CHECK(window->Pos.y + window->Size.y <= viewport->WorkPos.y + viewport->WorkSize.y + 0.5f);
+				const std::optional<UI::ItemProbe::Item> close = UI::ItemProbe::Find("Preferences.Close");
+				REQUIRE(close);
+				CHECK(close->Min.x >= window->Pos.x);
+				CHECK(close->Min.y >= window->Pos.y);
+				CHECK(close->Max.x <= window->Pos.x + window->Size.x);
+				CHECK(close->Max.y <= window->Pos.y + window->Size.y);
+			};
+			checkInside();
+			// Only the table scrolls: the page around it fits the dialog, so there is one scrollbar, not two.
+			if (roomy)
+			{
+				for (const ImGuiWindow* child : ImGui::GetCurrentContext()->Windows)
+				{
+					// The page's own child, not the table's inside it (whose name continues after the page's).
+					const std::string_view name(child->Name);
+					const size_t page = name.find("/##Page_");
+					if (child->RootWindow == window && child->Active && page != std::string_view::npos && name.find('/', page + 1) == std::string_view::npos)
+						CHECK(child->ScrollMax.y < 1.0f);
+				}
+			}
+
+			// Its bottom right corner resizes it: a drag up and left shows fewer rows, a drag past its smallest size stops there.
+			const ImVec2 size = window->Size;
+			const ImVec2 corner(window->Pos.x + window->Size.x - 2.0f, window->Pos.y + window->Size.y - 2.0f);
+			const auto dragCorner = [&](const ImVec2& from, const ImVec2& by)
+			{
+				editor.Harness.MoveMouse(from);
+				editor.Frames(2);
+				editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+				editor.Frames(1);
+				for (int step = 1; step <= 4; step++)
+				{
+					editor.Harness.MoveMouse(ImVec2(from.x + by.x * 0.25f * static_cast<float>(step), from.y + by.y * 0.25f * static_cast<float>(step)));
+					editor.Frames(1);
+				}
+				editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+				editor.Frames(2);
+			};
+			if (roomy)
+			{
+				dragCorner(corner, ImVec2(-160.0f, -160.0f));
+				CHECK(window->Size.x < size.x - 100.0f);
+				CHECK(window->Size.y < size.y - 100.0f);
+				CHECK(CheckTable(nullptr, listed, "Preferences.Keymap") < rows);
+			}
+			const ImVec2 resized = window->Size;
+			const ImGuiStyle& style = ImGui::GetStyle();
+			// The body text's height, as the dialog measures it in its frame.
+			const float fontSize = style.FontSizeBase * style.FontScaleMain * style.FontScaleDpi;
+			dragCorner(ImVec2(window->Pos.x + window->Size.x - 2.0f, window->Pos.y + window->Size.y - 2.0f), ImVec2(-window->Size.x, -window->Size.y));
+			// The smallest size is the content's 46 x 26 text heights plus the frame, or the whole work area when that is smaller.
+			CHECK(window->Size.x >= std::min(46.0f * fontSize, viewport->WorkSize.x) - 0.5f);
+			CHECK(window->Size.y >= std::min(26.0f * fontSize, viewport->WorkSize.y) - 0.5f);
+			checkInside();
+
+			// Closed and opened again, it keeps the size the person gave it.
+			const ImVec2 smallest = window->Size;
+			if (roomy)
+				CHECK(smallest.x < resized.x);
+			REQUIRE(editor.Click("Preferences.Close"));
+			editor.Frames(2);
+			REQUIRE_FALSE(editor.Layer->GetPreferencesDialog().IsOpen());
+			editor.Run("editor.showDialog", { { "dialog", "preferences" }, { "section", EditorKeymapSettings::c_SettingsSection } });
+			REQUIRE(editor.FramesUntil([&editor]() { return editor.Layer->GetPreferencesDialog().IsOpen(); }));
+			editor.Frames(2);
+			const ImGuiWindow* reopened = ImGui::FindWindowByName(PreferencesDialog::c_Popup);
+			REQUIRE(reopened);
+			CHECK(reopened->Size.x == doctest::Approx(smallest.x));
+			CHECK(reopened->Size.y == doctest::Approx(smallest.y));
+		}
+	}
+
 	TEST_CASE("Help > Keyboard Shortcuts and the Keymap preferences page list what editor.shortcuts lists, and switch the preset at once")
 	{
 		ViewportKeys view;
@@ -288,7 +388,8 @@ TEST_SUITE("Editor.UI.Keymap.Blender")
 		editor.Frames(2);
 		CHECK(UI::ItemProbe::Find("Preferences.Keymap.Conflicts")->Text == "0");
 		CHECK(UI::ItemProbe::Find("Preferences.Keymap.Preset")->Text == EditorKeymap::c_BlenderPreset);
-		CHECK(CheckTable(nullptr, listed, "Preferences.Keymap") >= 3);
+		// The dialog opens large enough for a dozen rows at least, every name whole.
+		CHECK(CheckTable(nullptr, listed, "Preferences.Keymap") >= 12);
 
 		// Blender's axes are on by default with its preset; the page turns them off through preferences.set.
 		const EditorPreferences& preferences = editor.Context().GetPreferences();
@@ -317,7 +418,7 @@ TEST_SUITE("Editor.UI.Keymap.Blender")
 			== nlohmann::json({ { EditorKeymapSettings::c_PresetField, EditorKeymap::c_StrataPreset }, { EditorKeymapSettings::c_BlenderAxisKeysField, false } }));
 		listed = editor.Run("editor.shortcuts", nlohmann::json::object());
 		editor.Frames(1);
-		CHECK(CheckTable(nullptr, listed, "Preferences.Keymap") >= 3);
+		CHECK(CheckTable(nullptr, listed, "Preferences.Keymap") >= 12);
 
 		// editor.showDialog opens the shortcuts too.
 		editor.Run("editor.showDialog", { { "dialog", "shortcuts" } });
@@ -467,6 +568,44 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		REQUIRE(blender.GetContext().GetKeymap().GetPreset() == EditorKeymap::c_StrataPreset);
 		view.Tap(ImGuiKey_G);
 		CHECK(blender.GetHeader().empty());
+	}
+
+	TEST_CASE("R R turns the selection with the trackball about both of the view's axes, R again turns about one; Esc puts it back")
+	{
+		BlenderView blender;
+		ViewportKeys& view = blender.GetView();
+		const glm::quat start = blender.GetTransform().Rotation;
+		const glm::vec3 right = view.GetCamera().GetRight();
+		const glm::vec3 up = view.GetCamera().GetUp();
+
+		view.Tap(ImGuiKey_R);
+		CHECK(blender.GetHeader().starts_with("Rotate"));
+		view.Tap(ImGuiKey_R);
+		CHECK(blender.GetHeader().starts_with("Trackball (the mouse turns it): 0"));
+		// Across and down: turns about the view's vertical and its horizontal, both.
+		blender.MoveBy(glm::vec2(40.0f, 30.0f));
+		CHECK(blender.GetHeader() == "Trackball (the mouse turns it): 20\xc2\xb0, 15\xc2\xb0");
+		const glm::quat turned = blender.GetTransform().Rotation * glm::inverse(start);
+		const glm::quat expected = glm::angleAxis(glm::radians(15.0f), right) * glm::angleAxis(glm::radians(20.0f), up);
+		CHECK(Math::IsNearlyEqual(turned, expected, 1e-3f));
+		// R again: a rotation about the view's axis, as before; Esc puts everything back.
+		view.Tap(ImGuiKey_R);
+		CHECK(blender.GetHeader().starts_with("Rotate"));
+		view.Tap(ImGuiKey_R);
+		CHECK(blender.GetHeader().starts_with("Trackball"));
+		view.Tap(ImGuiKey_Escape);
+		CHECK(blender.GetHeader().empty());
+		CHECK(Math::IsNearlyEqual(blender.GetTransform().Rotation, start));
+
+		// Confirmed, it is one undo step.
+		const size_t steps = blender.GetUndoCount();
+		view.Hover();
+		view.Tap(ImGuiKey_R);
+		view.Tap(ImGuiKey_R);
+		blender.MoveBy(glm::vec2(-30.0f, 0.0f));
+		view.Tap(ImGuiKey_Enter);
+		CHECK(blender.GetUndoCount() == steps + 1);
+		CHECK_FALSE(Math::IsNearlyEqual(blender.GetTransform().Rotation, start));
 	}
 
 	TEST_CASE("In the quad view at 150%, the header of the longest Blender-axis move stays clear of every view's name label and inside its view")

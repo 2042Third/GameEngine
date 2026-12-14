@@ -1,10 +1,14 @@
 #pragma once
 
 #include <Strata/Asset/AssetTypes.h>
+#include <Strata/Core/UUID.h>
 #include <Strata/Math/AABB.h>
 #include <Strata/Renderer/ProxyVisibility.h>
 #include <Strata/Scene/Entity.h>
 
+#include <glm/glm.hpp>
+
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -41,6 +45,9 @@ namespace Strata
 		AABB GetOwnBounds(const Scene& scene, Entity entity);
 		// Bounds of several entities, each with its descendants, by the same rule.
 		AABB GetEntitiesBounds(Scene& scene, std::span<const Entity> entities);
+		// The center of the bounds of the entities with these ids (a selection), by the same rule: what Orbit Around Selection
+		// turns around. Nothing when none of them is in the scene or they have no bounds.
+		std::optional<glm::vec3> GetSelectionCenter(Scene& scene, std::span<const UUID> ids);
 		// Bounds of the renderable content of every entity that is active in the hierarchy, or of the placeholder boxes
 		// of all of them when nothing renders; invalid for a scene without active entities. outPendingMeshes receives the
 		// meshes that were still loading (their placeholder boxes stood in for them) and the skeletons of skinned meshes whose

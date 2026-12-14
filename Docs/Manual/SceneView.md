@@ -26,8 +26,33 @@ below is Blender's in both presets.
 - **Orbit Around Selection**: an orbit drag turns around the middle of what is selected instead of the point the view
   looks at.
 - **Auto Perspective**: the axis views below make a perspective view orthographic, and orbiting away turns it back.
+- **Navigation Gizmo**: the ball in each view's top right corner (below).
+- **Emulate Numpad**: the digits above the letters work as the numpad's below while the mouse is over the Scene view (1
+  Front, 3 Right, 7 Top, 5 the projection, Ctrl for the other side), for keyboards without a numpad.
 
-The first two are off and Auto Perspective is on, as in Blender.
+Zoom to Mouse Position, Orbit Around Selection and Emulate Numpad are off; Auto Perspective and the navigation gizmo are
+on, as in Blender.
+
+## The navigation gizmo
+
+Each view shows Blender's navigation gizmo in its top right corner: a ball with the world's axes on it, X red, Y green
+and Z blue, the positive ones filled and lettered, the negative ones hollow. It turns with the view, so it always shows
+which way the axes point.
+
+- **Click an axis** to look along it toward the middle: the green Y gives the Top view, the blue Z the Front view, the
+  red X the Right view, the hollow ones the opposite sides (as the numpad's keys, with Auto Perspective). Clicking the
+  axis of the view already shown turns to the opposite side: Y in the Top view gives the Bottom view.
+- **Drag the ball** to orbit, as Alt + left drag does (around the selection with Orbit Around Selection).
+- The buttons below it: **drag the magnifier** up and down to zoom, **drag the hand** to pan, **click the grid** to
+  switch perspective and orthographic, **click the camera** to look through the game's camera and back.
+
+Its tooltips open to its left and name the keys that do the same ("Top view (Numpad 7)"). A press on the gizmo is the
+gizmo's: a selected entity's move, turn or scale handles under it do not take it, while the pointer only passing over it
+changes nothing, and a box select dragged across it goes on. In a view whose rotation is locked (the quad view's Top, Front and Right), the gizmo is only the hand, which
+pans. A view too small to hold it beside its picture leaves it out.
+
+Cameras show their view as a short pyramid, a metre long, as Blender draws a camera at its display size, so cameras
+far from your work never cross the view; a selected camera shows its frustum up to 10 m, or to its far plane if nearer.
 
 ## Axis views and the numpad
 

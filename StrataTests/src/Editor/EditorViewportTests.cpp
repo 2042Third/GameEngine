@@ -1594,6 +1594,8 @@ TEST_SUITE("Editor.Viewport")
 		CHECK(gizmos.ColliderEntities.data() == outlined.data());
 		CHECK(gizmos.LightRangeEntities.data() == outlined.data());
 		CHECK_FALSE(gizmos.AllLightRanges);
+		CHECK(gizmos.CameraFrustumEntities.data() == outlined.data());
+		CHECK_FALSE(gizmos.AllCameraFrustums);
 		CHECK(gizmos.AllColliders == settings.AllColliders);
 
 		settings.ShowJoints = false;

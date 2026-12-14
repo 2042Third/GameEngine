@@ -22,7 +22,7 @@ namespace Strata
 	{
 		// The view's keys: only while the mouse is over it (Blender's keys go to the area under the mouse), never while a field
 		// takes text, a tool before this one took the keys or the camera flies (its keys move the camera).
-		if (!context.Hovered || context.KeysClaimed || ImGui::GetIO().WantTextInput || KeymapInput::IsDragging(KeymapActions::c_Fly))
+		if (!(context.Hovered || context.ActionTarget) || context.KeysClaimed || ImGui::GetIO().WantTextInput || KeymapInput::IsDragging(KeymapActions::c_Fly))
 			return {};
 		EditorContext& editor = context.GetEditor();
 		const ViewportToolSettings& settings = editor.GetViewport().GetToolSettings();

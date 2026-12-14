@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "Editor/EditorCamera.h"
+#include "Editor/EditorNavigation.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/TransformEdit.h"
 #include "Editor/ViewportToolSettings.h"
@@ -343,6 +344,16 @@ namespace
 			REQUIRE(view);
 			return ComputeGeometry(view->Camera.View, view->Camera.Projection, view->Camera.Orthographic, image.Min, image.Size, m_Center,
 				ViewportGizmoTool::GetGizmoClipSize(image.Size, ImGui::GetStyle().FontScaleDpi));
+		}
+
+		// Turns the navigation gizmo off: it draws in the axes' colors at the image's top right, where FindGizmoVertices would count
+		// it as the transform gizmo's.
+		void HideNavigationGizmo()
+		{
+			m_Editor.Run("preferences.set", { { "section", EditorNavigation::c_SettingsSection },
+				{ "value", { { EditorNavigation::c_NavigationGizmoField, false } } } });
+			m_Editor.Frames(2);
+			REQUIRE_FALSE(UI::ItemProbe::Find("Viewport.NavGizmo.1").has_value());
 		}
 
 		// The vertices the Scene view drew last in a color (its RGB, any alpha) within `reach` pixels of the gizmo's center.
@@ -846,6 +857,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 		const auto measure = [](const ImGuiHarness::Specification& specification, Shape shape)
 		{
 			EditorRig rig(specification);
+			rig.HideNavigationGizmo();
 			rig.SetView(0.0f, 0.0f);
 			rig.SetOperation(GizmoOperation::Rotate);
 			const glm::vec2 image = rig.GetPanel().GetImageArea().Size;
@@ -887,6 +899,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 	TEST_CASE("The ring under the mouse is drawn opaque in the accent and thicker than the others")
 	{
 		EditorRig rig;
+		rig.HideNavigationGizmo();
 		// From the side at eye level the X ring faces the camera (a circle) and the Y ring is seen edge-on (a level line).
 		rig.SetView(90.0f, 0.0f);
 		rig.SetOperation(GizmoOperation::Rotate);

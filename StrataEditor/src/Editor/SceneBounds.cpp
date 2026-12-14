@@ -265,6 +265,23 @@ namespace Strata
 			return bounds;
 		}
 
+		std::optional<glm::vec3> GetSelectionCenter(Scene& scene, std::span<const UUID> ids)
+		{
+			std::vector<Entity> entities;
+			entities.reserve(ids.size());
+			for (UUID id : ids)
+			{
+				if (Entity entity = scene.GetEntityByUUID(id))
+					entities.push_back(entity);
+			}
+			if (entities.empty())
+				return std::nullopt;
+			const AABB bounds = GetEntitiesBounds(scene, entities);
+			if (!bounds.IsValid())
+				return std::nullopt;
+			return (bounds.Min + bounds.Max) * 0.5f;
+		}
+
 		AABB GetSceneBounds(Scene& scene, std::vector<AssetHandle>* outPendingMeshes)
 		{
 			return GetSceneBounds(scene, outPendingMeshes, ProxyVisibilityFilter {});

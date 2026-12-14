@@ -230,8 +230,6 @@ namespace Strata
 		void HandleShortcuts(EditorPanelContext& context, SubView* target);
 		// Frames the selected entities of the edited (or running) scene in `view`, when there are any.
 		void FrameSelection(EditorContext& context, SceneView& view);
-		// The center of the selection's bounds in the active scene; nothing without a selection with bounds.
-		static std::optional<glm::vec3> FindSelectionCenter(EditorContext& context);
 		// Delete, Ctrl+D, Ctrl+C/X/V, Ctrl+A and F2 on the selection (also in the 2D canvas mode).
 		void HandleSelectionShortcuts(EditorPanelContext& context);
 		void UpdateCamera(EditorContext& context, SubView& sub, bool hovered);
@@ -292,6 +290,8 @@ namespace Strata
 	private:
 		bool m_Focused = false;
 		bool m_Hovered = false;    // The mouse is over a view's image (and no other window)
+		// The view the mouse was over last: an action run from the action search (F3) runs there.
+		uint32_t m_LastHoveredSlot = 1;
 		ImVec2 m_AreaMin { 0.0f, 0.0f };  // The image area under the toolbar, which the sub-views share
 		ImVec2 m_AreaSize { 0.0f, 0.0f };
 		std::array<SubView, EditorViewport::c_MaxViews> m_SubViews { SubView { 1 }, SubView { 2 }, SubView { 3 }, SubView { 4 } };

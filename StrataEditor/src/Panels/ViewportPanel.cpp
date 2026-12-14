@@ -439,10 +439,22 @@ namespace Strata
 		for (SubView* sub : shown)
 		{
 			if (sub->Hovered)
+			{
+				m_LastHoveredSlot = sub->Slot;
 				return sub;
+			}
 		}
-		if (!m_Focused)
+		// An action the search runs (F3) goes to the view the mouse was over last, wherever the mouse and the focus are now.
+		if (!KeymapInput::GetTriggered().empty())
+		{
+			const auto last = std::find_if(shown.begin(), shown.end(), [this](const SubView* sub) { return sub->Slot == m_LastHoveredSlot; });
+			if (last != shown.end())
+				return *last;
+		}
+		else if (!m_Focused)
+		{
 			return nullptr;
+		}
 		const uint32_t active = context.GetViewport().GetActiveViewSlot();
 		const auto found = std::find_if(shown.begin(), shown.end(), [active](const SubView* sub) { return sub->Slot == active; });
 		return found != shown.end() ? *found : nullptr;
@@ -1270,7 +1282,9 @@ namespace Strata
 		// Blender's keys, also only with the mouse over a view, as G, R and S (Blender's keys belong to the area under the
 		// mouse): X or A pressed over the Inspector after a click in the view deletes or selects nothing.
 		const bool blenderKeys = context.GetKeymap().GetPreset() == EditorKeymap::c_BlenderPreset;
-		if (!flying && !IsToolActive() && (m_Hovered || !blenderKeys))
+		// An action the search runs (F3) is read wherever the mouse is.
+		const bool searched = !KeymapInput::GetTriggered().empty();
+		if (!flying && !IsToolActive() && (m_Hovered || !blenderKeys || searched))
 			HandleSelectionShortcuts(panelContext);
 
 		// Only for the view that takes the keys (under the mouse, else the active one while the panel has the focus), never
@@ -1280,6 +1294,9 @@ namespace Strata
 			return;
 
 		using namespace KeymapActions;
+		// Emulate Numpad (Editor.Navigation): the view's numpad keys also take the top row's digits, which nothing else of the
+		// view reads (a move's typed amounts are the modal tool's, which claims the keys).
+		const KeymapInput::EmulateNumpadScope emulateNumpad(m_Navigation.EmulateNumpad);
 		EditorViewport& viewport = context.GetViewport();
 		SceneView& view = viewport.GetView(target->Slot);
 		ViewportSettings& settings = view.GetSettings();
@@ -1309,7 +1326,7 @@ namespace Strata
 		// panel is that panel's, even while the Scene view kept the keyboard focus. A view key while looking through the
 		// game's camera turns the editor camera that way and shows it, as Blender leaves its camera view.
 		const bool overOtherWindow = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows);
-		if (overOtherWindow)
+		if (overOtherWindow && !searched)
 			return;
 		// A view whose rotation is locked (the quad view's axis views) only zooms and pans: the keys that turn a view turn the
 		// first shown view that is not locked, as in Blender's quad view.
@@ -1361,25 +1378,6 @@ namespace Strata
 		}
 		if (!selection.empty())
 			view.Focus(context, selection);
-	}
-
-	std::optional<glm::vec3> ViewportPanel::FindSelectionCenter(EditorContext& context)
-	{
-		Scene* scene = context.GetActiveScene().get();
-		if (!scene)
-			return std::nullopt;
-		std::vector<Entity> selection;
-		for (UUID id : context.GetSelection())
-		{
-			if (Entity entity = scene->GetEntityByUUID(id))
-				selection.push_back(entity);
-		}
-		if (selection.empty())
-			return std::nullopt;
-		const AABB bounds = SceneBounds::GetEntitiesBounds(*scene, selection);
-		if (!bounds.IsValid())
-			return std::nullopt;
-		return (bounds.Min + bounds.Max) * 0.5f;
 	}
 
 	void ViewportPanel::UpdateClickPick(EditorContext& context, SubView& sub, const std::optional<ViewportView>& view, bool imagePress)
@@ -1710,7 +1708,10 @@ namespace Strata
 			// Orbit Around Selection: the drag turns around the selection's center as it was when the drag started.
 			sub.OrbitPivot.reset();
 			if (sub.Drag == CameraDrag::Orbit && m_Navigation.OrbitAroundSelection)
-				sub.OrbitPivot = FindSelectionCenter(context);
+			{
+				if (Scene* scene = context.GetActiveScene().get())
+					sub.OrbitPivot = SceneBounds::GetSelectionCenter(*scene, context.GetSelection());
+			}
 		}
 		const bool held = (sub.Drag == CameraDrag::Fly && KeymapInput::IsDragging(c_Fly))
 			|| (sub.Drag == CameraDrag::Pan && KeymapInput::IsDragging(c_Pan))
@@ -1812,6 +1813,7 @@ namespace Strata
 			.View = view,
 			.Hovered = sub.Hovered,
 			.TakesKeys = sub.TakesKeys,
+			.ActionTarget = sub.TakesKeys && !KeymapInput::GetTriggered().empty(),
 			.ShowsHints = sub.ShowsHints,
 			.GizmoEnabled = owner && sub.Drag == CameraDrag::None && !sub.ToolClaims.Mouse && !otherOperation && !IsOtherSubViewBusy(sub),
 			.MouseClaimed = sub.ToolClaims.Mouse || otherOperation,

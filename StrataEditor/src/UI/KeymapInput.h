@@ -5,6 +5,7 @@
 #include <imgui.h>
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace Strata::KeymapInput
@@ -34,6 +35,34 @@ namespace Strata::KeymapInput
 	// without one (widgets drawn alone) the built-in keymap (EditorKeymap::CreateDefault).
 	void SetKeymap(const EditorKeymap* keymap);
 	const EditorKeymap& GetKeymap();
+
+	// Runs an action as if its chord had been pressed, for what offers actions by name (the action search, F3): from the next
+	// frame on (BeginFrame), IsPressed answers true for it once, to the first reader that asks, whatever the route, the device
+	// and the modifiers held, and GetTriggered names it until then, so that the panel of its scope reads it without the mouse
+	// or the keyboard focus (the Scene view in the view last hovered). An action no reader asks for in that frame is dropped.
+	// A later Trigger before BeginFrame replaces an earlier one. A trigger waiting or not taken when the keymap changes
+	// (SetKeymap: another editor, or none) is dropped.
+	void Trigger(std::string_view action);
+	// Once a frame before anything reads chords (EditorLayer): the action triggered since the last call becomes this frame's.
+	// Returns the one the frame before did not take (empty when every trigger was taken), which is dropped: its caller says
+	// that it did nothing.
+	[[nodiscard]] std::string BeginFrame();
+	// The action triggered for this frame that no reader took yet; empty when there is none.
+	std::string_view GetTriggered();
+
+	// While one lives, a chord of a numpad digit also takes the top row's digit (Blender's Emulate Numpad): the Scene view
+	// reads its view keys inside one when the person's Editor.Navigation preference asks for it. Scopes nest.
+	class EmulateNumpadScope
+	{
+	public:
+		explicit EmulateNumpadScope(bool emulate);
+		~EmulateNumpadScope();
+
+		EmulateNumpadScope(const EmulateNumpadScope&) = delete;
+		EmulateNumpadScope& operator=(const EmulateNumpadScope&) = delete;
+	private:
+		bool m_Previous = false;
+	};
 
 	// The action took an input this frame (EditorKeymap::Takes: its chord accepts the modifiers held, and no chord of an
 	// action read with it takes them more specifically). Keys: the key went down, routed as asked; `repeat` also takes the
