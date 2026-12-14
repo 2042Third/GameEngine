@@ -54,6 +54,45 @@ namespace Strata
 			return static_cast<float>(value >> 8) * (1.0f / 16777216.0f);
 		}
 
+		// The point of the polygons a search box touches nearest a position, in straight-line distance (Detour's
+		// queryPolygons hands it each batch of polygons it finds).
+		class NearestPointQuery final : public dtPolyQuery
+		{
+		public:
+			NearestPointQuery(const dtNavMeshQuery& query, const glm::vec3& position)
+				: m_Query(query), m_Position(position)
+			{
+			}
+
+			void process(const dtMeshTile*, dtPoly**, dtPolyRef* references, int count) override
+			{
+				for (int index = 0; index < count; index++)
+				{
+					glm::vec3 closest(0.0f);
+					if (dtStatusFailed(m_Query.closestPointOnPoly(references[index], &m_Position.x, &closest.x, nullptr)))
+						continue;
+					const glm::vec3 offset = closest - m_Position;
+					const float distance = glm::dot(offset, offset);
+					if (!m_Found || distance < m_Distance)
+					{
+						m_Found = true;
+						m_Distance = distance;
+						m_Point = closest;
+					}
+				}
+			}
+
+			bool IsFound() const { return m_Found; }
+			float GetDistance() const { return std::sqrt(m_Distance); }
+			const glm::vec3& GetPoint() const { return m_Point; }
+		private:
+			const dtNavMeshQuery& m_Query;
+			glm::vec3 m_Position;
+			glm::vec3 m_Point = glm::vec3(0.0f);
+			float m_Distance = 0.0f;
+			bool m_Found = false;
+		};
+
 	}
 
 	NavMeshQuery::NavMeshQuery() = default;
@@ -64,17 +103,17 @@ namespace Strata
 		dtFreeNavMesh(m_NavMesh);
 	}
 
-	Scope<NavMeshQuery> NavMeshQuery::Create(const NavMeshAsset& navMesh, std::string* outError)
+	Ref<NavMeshQuery> NavMeshQuery::Create(const NavMeshAsset& navMesh, std::string* outError)
 	{
 		ST_PROFILE_FUNCTION();
-		const auto fail = [outError](std::string message) -> Scope<NavMeshQuery>
+		const auto fail = [outError](std::string message) -> Ref<NavMeshQuery>
 		{
 			if (outError)
 				*outError = std::move(message);
 			return nullptr;
 		};
 
-		Scope<NavMeshQuery> result = CreateScope<NavMeshQuery>();
+		Ref<NavMeshQuery> result = CreateRef<NavMeshQuery>();
 		result->m_Settings = navMesh.Settings.Sanitized();
 		result->m_Origin = navMesh.Origin;
 		result->m_TileWorldSize = result->m_Settings.GetTileWorldSize();
@@ -113,6 +152,8 @@ namespace Strata
 				return fail("Detour refused tile (" + std::to_string(tile->X) + ", " + std::to_string(tile->Z) + ")");
 			}
 			result->m_TileCount++;
+			result->m_BoundsMin = glm::min(result->m_BoundsMin, tile->BoundsMin);
+			result->m_BoundsMax = glm::max(result->m_BoundsMax, tile->BoundsMax);
 		}
 		if (dtStatusFailed(result->m_Query->init(result->m_NavMesh, static_cast<int>(c_MaxSearchNodes))))
 			return fail("out of memory for the navigation queries");
@@ -149,26 +190,57 @@ namespace Strata
 
 		std::array<glm::vec3, INavigationQueries::c_MaxPathPoints> corners {};
 		int cornerCount = 0;
-		if (dtStatusFailed(m_Query->findStraightPath(&start.x, &end.x, polygons.data(), polygonCount, &corners[0].x, nullptr, nullptr, &cornerCount,
-			static_cast<int>(corners.size()))))
+		const dtStatus straight = m_Query->findStraightPath(&start.x, &end.x, polygons.data(), polygonCount, &corners[0].x, nullptr, nullptr, &cornerCount,
+			static_cast<int>(corners.size()));
+		if (dtStatusFailed(straight))
 			return NavPathStatus::NoPath;
 		outPoints.assign(corners.begin(), corners.begin() + cornerCount);
-		return partial ? NavPathStatus::Partial : NavPathStatus::Complete;
+		// More corners than fit: the path holds the first ones, so it ends short of the goal.
+		const bool cut = dtStatusDetail(straight, DT_BUFFER_TOO_SMALL);
+		return partial || cut ? NavPathStatus::Partial : NavPathStatus::Complete;
 	}
 
 	std::optional<glm::vec3> NavMeshQuery::FindClosestPoint(const glm::vec3& position, float maxDistance) const
 	{
-		if (!IsFinite(position) || !std::isfinite(maxDistance) || maxDistance < 0.0f)
+		ST_PROFILE_FUNCTION();
+		if (!IsFinite(position) || !std::isfinite(maxDistance) || maxDistance < 0.0f || m_TileCount == 0)
 			return std::nullopt;
+		// Detour visits every cell of its tile grid that a search box covers, whether a tile is there or not: the box is
+		// clipped to the mesh's bounds, so that a distance larger than the mesh (a script's "anywhere") costs what the mesh does.
+		const glm::vec3 reach(std::min(maxDistance, c_MaxSearchReach));
+		const glm::vec3 min = glm::max(position - reach, m_BoundsMin);
+		const glm::vec3 max = glm::min(position + reach, m_BoundsMax);
+		if (glm::any(glm::greaterThan(min, max)))
+			return std::nullopt;
+
 		const dtQueryFilter filter = MakeFilter(~0u);
-		const glm::vec3 halfExtents(maxDistance);
-		dtPolyRef reference = 0;
-		glm::vec3 point(0.0f);
-		if (dtStatusFailed(m_Query->findNearestPoly(&position.x, &halfExtents.x, &filter, &reference, &point.x)) || !reference)
+		NearestPointQuery nearest(*m_Query, position);
+		const auto search = [&](const glm::vec3& boxMin, const glm::vec3& boxMax)
+		{
+			const glm::vec3 center = (boxMin + boxMax) * 0.5f;
+			const glm::vec3 halfExtents = (boxMax - boxMin) * 0.5f;
+			m_Query->queryPolygons(&center.x, &halfExtents.x, &filter, &nearest);
+		};
+		if ((max.x - min.x) / m_TileWorldSize <= c_MaxSearchCells && (max.z - min.z) / m_TileWorldSize <= c_MaxSearchCells)
+			search(min, max);
+		else
+		{
+			// A box over many cells of the grid (tiles far apart): each tile of the mesh within it is searched instead.
+			const dtNavMesh* navMesh = m_NavMesh;
+			for (int index = 0; index < navMesh->getMaxTiles(); index++)
+			{
+				const dtMeshTile* tile = navMesh->getTile(index);
+				if (!tile || !tile->header)
+					continue;
+				const glm::vec3 tileMin = glm::max(min, glm::vec3(tile->header->bmin[0], tile->header->bmin[1], tile->header->bmin[2]));
+				const glm::vec3 tileMax = glm::min(max, glm::vec3(tile->header->bmax[0], tile->header->bmax[1], tile->header->bmax[2]));
+				if (!glm::any(glm::greaterThan(tileMin, tileMax)))
+					search(tileMin, tileMax);
+			}
+		}
+		if (!nearest.IsFound() || nearest.GetDistance() > maxDistance)
 			return std::nullopt;
-		if (glm::distance(point, position) > maxDistance)
-			return std::nullopt;
-		return point;
+		return nearest.GetPoint();
 	}
 
 	std::optional<NavRaycastHit> NavMeshQuery::Raycast(const glm::vec3& from, const glm::vec3& to) const
@@ -279,8 +351,8 @@ namespace Strata
 		const Entity surface = FindNavMeshSurface(scene, &surfaces);
 		if (surfaces > 1 && !m_WarnedSurfaces)
 		{
-			ST_CORE_WARN("Navigation: the scene '{}' has {} active NavMesh Surfaces; only the one of entity {} is used", scene.GetName(), surfaces,
-				surface.GetUUID().ToString());
+			ST_CORE_WARN("Navigation: the scene '{}' has {} active NavMesh Surfaces; only '{}' (entity {}, the lowest ID) is used", scene.GetName(),
+				surfaces, surface.GetName(), surface.GetUUID().ToString());
 			m_WarnedSurfaces = true;
 		}
 
@@ -290,14 +362,27 @@ namespace Strata
 			m_Handle = handle;
 			m_Query.reset();
 			m_Built.reset();
+			m_Resolved = false;
 		}
 		AssetManagerBase* manager = scene.GetAssetManager();
 		if (!m_Handle.IsValid() || !manager)
 		{
 			m_Query.reset();
 			m_Built.reset();
+			m_Resolved = false;
 			return nullptr;
 		}
+
+		// The asset is requested (residency) once per fixed step, and looked at again whenever an asset object changed (a load
+		// finished, a bake replaced it): scripts that query every frame do not resolve it per query.
+		const uint64_t contentVersion = manager->GetContentVersion();
+		const uint64_t step = scene.GetFixedStepCount();
+		if (m_Resolved && m_Manager == manager && m_ContentVersion == contentVersion && m_Step == step)
+			return m_Query.get();
+		m_Resolved = true;
+		m_Manager = manager;
+		m_ContentVersion = contentVersion;
+		m_Step = step;
 
 		// Keeps the mesh made while its asset loads again (evicted and requested anew), and makes it again once replaced.
 		const Ref<NavMeshAsset> asset = manager->GetAsset<NavMeshAsset>(m_Handle);
@@ -307,7 +392,7 @@ namespace Strata
 			return nullptr;
 
 		std::string error;
-		Scope<NavMeshQuery> query = NavMeshQuery::Create(*asset, &error);
+		Ref<NavMeshQuery> query = NavMeshQuery::Create(*asset, &error);
 		if (!query)
 		{
 			ST_CORE_ERROR("Navigation: the navigation mesh {} of scene '{}' cannot be used: {}", m_Handle.ToString(), scene.GetName(), error);
@@ -323,6 +408,8 @@ namespace Strata
 
 	void NavMeshQueryCache::Reset()
 	{
+		m_Resolved = false;
+		m_Manager = nullptr;
 		m_Query.reset();
 		m_Handle = AssetHandle::Null();
 		m_Built.reset();

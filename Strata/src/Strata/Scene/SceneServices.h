@@ -843,9 +843,10 @@ namespace Strata
 		virtual ~INavigationQueries() = default;
 
 		// The corners of the shortest path along the navigation mesh (the funnel's straight path, both ends included), at most
-		// c_MaxPathPoints. The search visits at most 2,048 polygons.
+		// c_MaxPathPoints (a longer path is cut there and is Partial). The search visits at most 2,048 polygons.
 		virtual NavPathStatus FindPath(const glm::vec3& from, const glm::vec3& to, std::vector<glm::vec3>& outPoints, uint32_t areaMask = ~0u) = 0;
-		// The point of the navigation mesh nearest to `position`, if one is within maxDistance of it.
+		// The point of the navigation mesh nearest to `position`, if one is within maxDistance of it (straight-line distance).
+		// Any distance is cheap: the search never reaches beyond the mesh's bounds.
 		virtual std::optional<glm::vec3> FindClosestPoint(const glm::vec3& position, float maxDistance) = 0;
 		// Walks the navigation mesh in a straight line from `from` (snapped to it) toward `to`: where it met the mesh's edge,
 		// or nothing when it got there. A start off the mesh is a hit at the start.

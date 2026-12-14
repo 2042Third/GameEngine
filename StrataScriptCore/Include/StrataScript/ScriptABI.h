@@ -881,10 +881,10 @@ extern "C"
 		 * while the mesh is missing or loading they answer without a report as if nothing were walkable (NavFindPath answers
 		 * NotReady, NavRaycast a hit at `from`, the others false; NavIsReadyAround says when the mesh is there).
 		 * NavFindPath writes the corners of the shortest path from `from` to `to` along the mesh (both ends included, snapped to
-		 * the mesh; at most 256), three floats each, into outPoints (at most `capacity` corners; null with capacity 0 to ask
+		 * the mesh; at most 256: a longer path is cut there and is Partial), three floats each, into outPoints (at most `capacity` corners; null with capacity 0 to ask
 		 * the count) and their full count into outCount, and returns a StrataScriptNavPathStatus. areaMask: bit i lets the path
-		 * cross area i (all: 0xFFFFFFFF). NavFindClosestPoint writes the point of the mesh nearest `position` within maxDistance
-		 * along each axis; false when there is none. NavRaycast walks the mesh in a straight line from `from` (snapped to it)
+		 * cross area i (all: 0xFFFFFFFF). NavFindClosestPoint writes the point of the mesh nearest `position` if it is within
+		 * maxDistance of it (straight-line distance; any distance is cheap); false when there is none. NavRaycast walks the mesh in a straight line from `from` (snapped to it)
 		 * toward `to`: true when it met the mesh's edge (or `from` is off the mesh: a hit there), writing where and the edge's
 		 * horizontal normal (null pointers skip them); false when it got there. NavGetRandomPoint writes a random point of the mesh reachable from `center` and
 		 * within `radius` of it across (the same seed gives the same point). NavIsReadyAround: whether the mesh is loaded with

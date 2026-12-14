@@ -30,7 +30,7 @@ TEST_SUITE("Scripting.Navigation")
 
 		const ScriptSystem& system = GetScriptSystem(scene);
 		CHECK(GetField<bool>(system, tester, "NavigationQueries", "Done"));
-		CheckScriptChecks(system, tester, "NavigationQueries", 29);
+		CheckScriptChecks(system, tester, "NavigationQueries", 31);
 		CHECK(CountLogMessages(logStart, "NavFindPath (called by script 'NavigationQueries' on entity 'Tester'): the start must be finite") == 1);
 		CHECK(CountLogMessages(logStart, "the goal pointer is null") == 1);
 		CHECK(CountLogMessages(logStart, "the points pointer is null but the capacity is not 0") == 1);

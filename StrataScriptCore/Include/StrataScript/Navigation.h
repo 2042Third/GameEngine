@@ -43,7 +43,7 @@ namespace Strata
 	// navigation.bake command). Points are in world space; a point is on the mesh when it is within 2 m of it across and 4 m
 	// up or down. Until the mesh has loaded, nothing is walkable: paths answer NotReady, walks stop where they start and the
 	// other queries answer nothing. Ask IsReadyAround before relying on them (a game streaming its level in waits for it). The queries are cheap enough to make every few frames per
-	// character; a path holds at most 256 corners.
+	// character; a path holds at most 256 corners (a longer one is cut there and is Partial).
 	class Navigation
 	{
 	public:
@@ -71,7 +71,8 @@ namespace Strata
 			return path;
 		}
 
-		// The point of the mesh nearest to `position`, within maxDistance of it along each axis.
+		// The point of the mesh nearest to `position`, if it is within maxDistance of it (straight-line distance; any distance
+		// is cheap: the search never reaches beyond the mesh).
 		static std::optional<glm::vec3> FindClosestPoint(const glm::vec3& position, float maxDistance = 2.0f)
 		{
 			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(NavFindClosestPoint);

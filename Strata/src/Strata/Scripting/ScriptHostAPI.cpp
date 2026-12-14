@@ -3672,6 +3672,10 @@ namespace Strata
 			&& static_cast<int32_t>(NavPathStatus::NotReady) == StrataScriptNavPathStatus_NotReady
 			&& static_cast<int32_t>(NavPathStatus::Invalid) == StrataScriptNavPathStatus_Invalid, "NavFindPath returns NavPathStatus as the ABI numbers it");
 
+		// The corners of the path a navigation host function answers with (at most INavigationQueries::c_MaxPathPoints), kept
+		// from call to call so that scripts asking every frame allocate nothing. Scripts run on the main thread.
+		thread_local std::vector<glm::vec3> t_NavPathScratch;
+
 		// The scene's navigation queries, reporting when the scene plays without navigation.
 		INavigationQueries* RequireNavigation(ScriptSystem& system, const char* function)
 		{
@@ -3701,7 +3705,8 @@ namespace Strata
 				INavigationQueries* navigation = RequireNavigation(*system, "NavFindPath");
 				if (!navigation)
 					return StrataScriptNavPathStatus_Invalid;
-				std::vector<glm::vec3> points;
+				// Kept from call to call: scripts that ask every frame allocate nothing.
+				std::vector<glm::vec3>& points = t_NavPathScratch;
 				const NavPathStatus status = navigation->FindPath(*start, *goal, points, areaMask);
 				const uint32_t count = static_cast<uint32_t>(points.size());
 				for (uint32_t index = 0; index < std::min(count, capacity); index++)

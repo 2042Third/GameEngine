@@ -4,11 +4,13 @@
 #include "Strata/Asset/AssetManager.h"
 #include "Strata/Core/Hash.h"
 #include "Strata/Navigation/NavMeshAsset.h"
+#include "Strata/Navigation/NavMeshQuery.h"
 #include "TestHelpers.h"
 
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <vector>
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -171,7 +173,7 @@ TEST_SUITE("Navigation.Asset")
 
 TEST_SUITE("Navigation.Asset.Sweep")
 {
-	TEST_CASE("Truncated and flipped navigation meshes are rejected without a crash")
+	TEST_CASE("Truncated and flipped navigation meshes are rejected without a crash, and what is accepted can be queried")
 	{
 		const Ref<NavMeshAsset> navMesh = MakeNavMesh();
 		const std::vector<uint8_t> bytes = navMesh->Serialize();
@@ -185,7 +187,18 @@ TEST_SUITE("Navigation.Asset.Sweep")
 			flipped[offset] ^= 0xA5;
 			if (offset + sizeof(uint32_t) < flipped.size())
 				FixChecksum(flipped);
-			NavMeshAsset::Deserialize(flipped, nullptr);
+			// What the loader accepts goes to Detour: making the query and querying it must not crash either.
+			const Ref<NavMeshAsset> accepted = NavMeshAsset::Deserialize(flipped, nullptr);
+			if (!accepted)
+				continue;
+			const Ref<NavMeshQuery> query = NavMeshQuery::Create(*accepted, nullptr);
+			if (!query)
+				continue;
+			std::vector<glm::vec3> points;
+			query->FindPath({ 4.0f, 0.0f, 4.0f }, { 55.0f, 0.0f, 25.0f }, points, ~0u);
+			query->FindClosestPoint({ 30.0f, 1.0f, 15.0f }, 5.0f);
+			query->Raycast({ 4.0f, 0.0f, 4.0f }, { 55.0f, 0.0f, 25.0f });
+			query->GetRandomPoint({ 30.0f, 0.0f, 15.0f }, 20.0f, static_cast<uint32_t>(offset));
 		}
 	}
 }

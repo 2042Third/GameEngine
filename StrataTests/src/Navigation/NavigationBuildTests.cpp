@@ -15,7 +15,7 @@ using namespace Strata::Tests;
 namespace
 {
 
-	// Tile (0, 0) of the default settings covers [0, 31.95] in X and Z: scenes within [2, 30] bake one tile.
+	// Tile (0, 0) of the default settings covers [0, 30] in X and Z: scenes within [2, 30] bake one tile.
 	const NavTileData* FindTile(const NavMeshAsset& navMesh, int32_t x, int32_t z)
 	{
 		for (const Ref<const NavTileData>& tile : navMesh.Tiles)
@@ -156,7 +156,7 @@ TEST_SUITE("Navigation.Build")
 		CHECK(result.Error.empty());
 	}
 
-	TEST_CASE("A bake gives the same bytes every time, on any number of workers")
+	TEST_CASE("A bake gives the same bytes every time, and a tile built on one thread alone equals the bake's")
 	{
 		std::vector<StaticGeometryShape> shapes = { MakeNavFloor({ -40.0f, -40.0f }, { 40.0f, 40.0f }) };
 		for (int index = 0; index < 12; index++)
@@ -165,7 +165,7 @@ TEST_SUITE("Navigation.Build")
 		const NavMeshBakeResult second = BakeNavMeshNow(shapes);
 		REQUIRE(first.NavMesh);
 		REQUIRE(second.NavMesh);
-		CHECK(first.NavMesh->Tiles.size() == 16); // 80 m over tiles -2 to 1 of 31.95 m
+		CHECK(first.NavMesh->Tiles.size() == 16); // 80 m over tiles -2 to 1 of 30 m
 		CHECK(first.NavMesh->Serialize() == second.NavMesh->Serialize());
 
 		// A single tile built on this thread alone from every triangle equals the bake's.

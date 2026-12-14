@@ -80,6 +80,10 @@ public:
 		Expect(closest && Near(closest->x, 8.0f, 0.01f) && Near(closest->z, 8.0f, 0.01f) && std::abs(closest->y) < 0.3f, "the closest point below");
 		Expect(!Navigation::FindClosestPoint(glm::vec3(36.0f, 0.0f, 8.0f)), "nothing within 2 m of a point between the floor and the island");
 		Expect(Navigation::FindClosestPoint(glm::vec3(36.0f, 0.0f, 8.0f), 7.0f).has_value(), "but within 7 m");
+		// "Anywhere" is answered at once: the search never reaches beyond the mesh, however far it may go.
+		const std::optional<glm::vec3> anywhere = Navigation::FindClosestPoint(glm::vec3(1.0e5f, 0.0f, 8.0f), 1.0e9f);
+		Expect(anywhere && anywhere->x > 45.0f, "a point a hundred kilometers away finds the island's edge");
+		Expect(Navigation::FindClosestPoint(glm::vec3(8.0f, 0.0f, 8.0f), std::numeric_limits<float>::max()).has_value(), "the largest distance");
 
 		const std::optional<NavRaycastHit> wall = Navigation::Raycast(start, glm::vec3(8.0f, 0.0f, 24.0f));
 		Expect(wall && wall->Position.z > 15.0f && wall->Position.z < 16.0f && Near(wall->Normal, glm::vec3(0.0f, 0.0f, -1.0f), 0.05f), "a walk meets the wall");
