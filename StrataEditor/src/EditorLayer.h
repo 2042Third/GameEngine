@@ -176,6 +176,9 @@ namespace Strata
 		PreferencesDialog& GetPreferencesDialog() { return m_PreferencesDialog; }
 		KeymapWindow& GetKeymapWindow() { return m_KeymapWindow; }
 		ActionSearch& GetActionSearch() { return m_ActionSearch; }
+		// The play toolbar's clock for `steps` fixed steps of `timestep` seconds into `buffer` (at most `capacity` characters, not
+		// terminated): "12.35 s · step 741 · 60 Hz", "2:03.50 · step 7410 · 60 Hz" from a minute on. Returns its length.
+		static size_t FormatPlayClock(char* buffer, size_t capacity, uint64_t steps, float timestep);
 		// Where the status bar's line of keys is for: the operation a Scene view's tool runs (its keys wherever the mouse
 		// is), else the panel under the mouse (KeymapHintArea::None over anything else).
 		KeymapHintArea FindKeymapHintArea();

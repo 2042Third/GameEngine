@@ -2293,13 +2293,9 @@ namespace Strata
 		const Ref<Scene>& scene = m_Context.GetActiveScene();
 		if (!m_Context.IsPlaying() || !scene)
 			return;
-		const float timestep = scene->GetFixedTimestep();
-		const long rate = std::lround(1.0 / static_cast<double>(timestep));
 		std::array<char, 96> text {};
-		// The editor's count, as play.step's: it goes on across the scenes a game switches to.
-		const auto written = fmt::format_to_n(text.data(), text.size() - 1, "{:.2f} s \xC2\xB7 step {} \xC2\xB7 {} Hz", scene->GetTime(),
-			m_Context.GetFixedStepCount(), rate);
-		*written.out = '\0';
+		const size_t length = FormatPlayClock(text.data(), text.size() - 1, m_Context.GetFixedStepCount(), scene->GetFixedTimestep());
+		text[length] = '\0';
 		ImGui::SameLine();
 		ImGui::AlignTextToFramePadding();
 		ImGui::PushStyleColor(ImGuiCol_Text, UI::GetThemeColors().TextSecondary);
@@ -2307,7 +2303,22 @@ namespace Strata
 		ImGui::PopStyleColor();
 		UI::ItemProbe::Record("Toolbar.PlayClock", true, 0, text.data());
 		if (ImGui::IsItemHovered() && UI::IsTooltipDue())
-			ImGui::SetTooltip("Game time since Play, the fixed steps the game ran (play.step counts in them) and their rate per second");
+			ImGui::SetTooltip("Game time since Play, the fixed updates the game has run, and how many it runs per second");
+	}
+
+	size_t EditorLayer::FormatPlayClock(char* buffer, size_t capacity, uint64_t steps, float timestep)
+	{
+		// The steps' own time (the editor's count goes on across the scenes a game switches to, as play.step's does; a scene's
+		// clock starts again with each), as minutes and seconds from a minute on. The rate is per second, rounded.
+		// In whole hundredths first, so that 59.999 s reads 1:00.00 and never 0:60.00.
+		const uint64_t hundredths = static_cast<uint64_t>(std::llround(static_cast<double>(steps) * static_cast<double>(timestep) * 100.0));
+		const long rate = timestep > 0.0f ? std::lround(1.0 / static_cast<double>(timestep)) : 0;
+		const uint64_t minutes = hundredths / 6000;
+		const double seconds = static_cast<double>(hundredths % 6000) / 100.0;
+		const fmt::format_to_n_result<char*> written = minutes == 0
+			? fmt::format_to_n(buffer, capacity, "{:.2f} s \xC2\xB7 step {} \xC2\xB7 {} Hz", seconds, steps, rate)
+			: fmt::format_to_n(buffer, capacity, "{}:{:05.2f} \xC2\xB7 step {} \xC2\xB7 {} Hz", minutes, seconds, steps, rate);
+		return static_cast<size_t>(written.out - buffer);
 	}
 
 	void EditorLayer::DrawBuildControls()

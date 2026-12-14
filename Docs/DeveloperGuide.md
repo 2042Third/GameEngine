@@ -5795,7 +5795,8 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   deferred command: `{state, paused, stepsRun, frameIndex, time, fixedSteps}`), so clients read the state right after it
   without waiting frames. It counts in the game's own time base, `Scene::GetFixedStepCount` (fixed steps since the scene
   started, stepped or due on the clock; `EditorContext::GetFixedStepCount` adds the scenes a game switch replaced; the
-  play toolbar shows it with the scene's time and rate, `EditorLayer::DrawPlayClock`, probe `Toolbar.PlayClock`). A
+  play toolbar shows it with its time, steps times the fixed step, and the rate: `EditorLayer::FormatPlayClock`, probe
+  `Toolbar.PlayClock`). A
   second `play.step` while one waits adds its steps after them and answers when its own last step ran. Resuming drops the
   steps that did not run (`Scene::SetPaused(false)`, also `OnRuntimeStop`): it hands the game to real time, and a count
   asked for while paused must not leak into a later pause; a waiting `play.step` then fails with `stepsRun`

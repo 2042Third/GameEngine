@@ -216,6 +216,8 @@ TEST_SUITE("Editor.GameFlow")
 		CHECK(switched->GetStepFrames() == 0);
 		CHECK(previous->GetFrameIndex() + switched->GetFrameIndex() == 3);
 		CHECK(context.IsPaused());
+		// The count goes on across the switch, and so does the play clock's time, which is this count's (FormatPlayClock).
+		CHECK(context.GetFixedStepCount() == 3);
 		project.Run("play.stop");
 	}
 	TEST_CASE("play.step answers once its steps ran, and steps a resume dropped never run at a later pause")
