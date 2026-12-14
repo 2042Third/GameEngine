@@ -769,7 +769,11 @@ namespace Strata
 		// 1.6 m up and down, stays centered: a drop would hand a room's ceiling 1.5 m above the eye to its 0.4 m voxels.
 		constexpr float c_GIFinestLevelDrop = 0.8f;
 		constexpr uint32_t c_GIRegionBrick = 4;         // Changed boxes snap outward to bricks of this many voxels
-		constexpr uint32_t c_GIMaxRegionVoxels = 64;    // A region is at most this many voxels a side (slabs and windows are cut so)
+		constexpr uint32_t c_GIMaxRegionVoxels = 32;    // A region is at most this many voxels a side (slabs and windows are cut so)
+		// The voxels a batch's scratch holds at most (two regions of c_GIMaxRegionVoxels a side): a quarter of the 64^3 the regions
+		// once were, 21 MB less scratch at High with the cells (toward gate line 8: the GI's memory at High within 200 MiB), at no
+		// cost the 4K GI cases measure (the voxelizer runs on cuts and changes, never in a still frame).
+		constexpr uint32_t c_GIBatchVoxels = 65536;
 		// Windows are addressed from an anchor (a multiple of c_GIAnchorVoxels voxels), kept while the camera stays within
 		// c_GIAnchorMeters of it: what voxelizes relative to the same anchor gives the same voxels whatever the camera.
 		constexpr int64_t c_GIAnchorVoxels = 1024;

@@ -209,8 +209,9 @@ namespace Strata
 				cascade.ParentTransmittance = k == 0;
 				layout.Cascades.push_back(cascade);
 			}
-			layout.BatchVoxels = std::min(RenderData::c_GIMaxRegionVoxels * RenderData::c_GIMaxRegionVoxels * RenderData::c_GIMaxRegionVoxels,
-				dimensions.x * dimensions.y * dimensions.z);
+			static_assert(RenderData::c_GIMaxRegionVoxels * RenderData::c_GIMaxRegionVoxels * RenderData::c_GIMaxRegionVoxels <= RenderData::c_GIBatchVoxels,
+				"A batch's scratch holds at least one whole region");
+			layout.BatchVoxels = std::min(RenderData::c_GIBatchVoxels, dimensions.x * dimensions.y * dimensions.z);
 			layout.MoverBricks = high ? 512 : 256;
 			layout.FieldExtent = glm::vec3(firstGrid) * firstSpacing;
 			layout.FieldSnap = layout.Cascades.back().Spacing;
