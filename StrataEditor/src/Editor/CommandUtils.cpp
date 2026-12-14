@@ -308,6 +308,27 @@ namespace Strata
 					{ "modified", context.IsParkedSceneModified() } } } };
 		}
 
+		std::optional<EditorCommandResult> RefuseNestedInstance(const EditorContext& context, std::string_view placed)
+		{
+			if (!context.IsEditingPrefab())
+				return std::nullopt;
+			return EditorCommandResult::Fail(fmt::format("Prefabs do not nest yet: the prefab '{}' (prefab edit mode) cannot hold {}, which saving it would "
+				"turn into a copy that no longer follows its prefab. Place it in the scene instead (prefab.endEdit first), or unpack an instance there "
+				"(prefab.unpack), copy it (entity.copy) and paste the copy here (entity.paste)", context.GetEditScene()->GetName(), placed));
+		}
+
+		std::string DescribeOpenSceneDelete(const EditorContext& context, AssetHandle handle)
+		{
+			if (context.IsEditingPrefab() && handle == context.GetEditedPrefab())
+				return "the prefab open in prefab edit mode, which cannot be deleted; go back to the scene first (prefab.endEdit)";
+			if (context.IsEditingPrefab() && handle == context.GetParkedSceneHandle())
+			{
+				return fmt::format("the scene '{}', open behind the prefab edited in prefab edit mode, which cannot be deleted; go back (prefab.endEdit) "
+					"and open another scene first", context.GetParkedScene()->GetName());
+			}
+			return "the open scene, which cannot be deleted; open another scene first";
+		}
+
 		std::optional<EditorCommandResult> CheckUnsavedChanges(const EditorContext& context, bool force, std::string_view action, DiscardScope scope)
 		{
 			if (force)

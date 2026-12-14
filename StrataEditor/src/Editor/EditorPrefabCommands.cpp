@@ -367,6 +367,8 @@ namespace Strata
 					return EditorCommandResult::Fail(fmt::format("'{}' is the prefab open in prefab edit mode: it cannot hold an instance of itself",
 						parameters["prefab"].get<std::string>()));
 				}
+				if (std::optional<EditorCommandResult> refused = RefuseNestedInstance(context, fmt::format("an instance of '{}'", DescribeAssetName(context, handle))))
+					return std::move(*refused);
 				if (arguments.Has("instances") && (arguments.Has("parent") || components))
 					return EditorCommandResult::InvalidParameters("Pass either 'instances' or 'parent' and 'components', not both");
 
@@ -710,10 +712,11 @@ namespace Strata
 		// Edit kind, like scene.open: the edits after it apply to the prefab, so replays repeat it.
 		registry.Register(MayDefer({ "prefab.edit",
 			"Opens a prefab alone in prefab edit mode (as Blender's Tab enters editing): the prefab's entities, with the IDs its instances name, "
-			"become the edited scene, lit by the preview sun and sky when they have no light, and the edited scene is parked as it is, with its undo "
-			"history, selection, views and unsaved changes, until prefab.endEdit returns to it. Every edit command, edit.undo and scene.save "
-			"(which writes the prefab) work on the prefab meanwhile; play.start, scene.saveAs and instantiating the prefab into itself are "
-			"refused. Name the prefab (prefab) or an entity of one of its instances (entity). Models are refused (their content is their "
+			"become the edited scene, shown in the Scene view under the preview sun and sky (its own lights add to them), and the edited scene is "
+			"parked as it is, with its undo history, selection, views and unsaved changes, until prefab.endEdit returns to it. Every edit command, "
+			"edit.undo and scene.save (which writes the prefab) work on the prefab meanwhile; play.start, scene.saveAs, scene.setSettings and "
+			"placing instances of prefabs or models into it (prefabs do not nest yet) are refused, and so is saving it empty or holding an "
+			"instance. The root's transform and name are each instance's own: changing them reaches no instance. Name the prefab (prefab) or an entity of one of its instances (entity). Models are refused (their content is their "
 			"import's). While another prefab is edited, it gives way (refused while it has unsaved changes, unless force is true: they are kept as "
 			"recovery data); the parked scene stays parked. Waits for saves in flight, then answers once the prefab is open: {prefab, path, name, "
 			"entities, outerScene {scene, name, modified}, discardedChanges, seconds, frames}. editor.status's prefabEdit and scene.loadStatus "
@@ -736,6 +739,16 @@ namespace Strata
 					const Entity root = GetInstanceRoot(arguments, *context.GetActiveScene());
 					if (arguments.IsValid())
 						prefab = PrefabInstances::GetPrefab(root);
+				}
+				if (arguments.IsValid())
+				{
+					// A caller's mistake (a material, a scene): not a prefab or model at all. Models are refused below, with what to do.
+					const AssetType type = AssetManager::GetAssetType(prefab);
+					if (type != AssetType::Prefab && type != AssetType::Model)
+					{
+						arguments.SetError(fmt::format("'{}' is a {} asset, not a prefab", DescribeAssetName(context, prefab),
+							type == AssetType::None ? "missing" : AssetTypeToString(type)));
+					}
 				}
 				if (!arguments.IsValid())
 					return arguments.Fail();

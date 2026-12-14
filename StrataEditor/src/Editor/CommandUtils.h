@@ -170,6 +170,14 @@ namespace Strata
 		// Prefab edit mode as editor.status's prefabEdit and prefab.edit report it: {prefab, path, name, modified, outerScene {scene,
 		// name, modified}}; null outside the mode.
 		nlohmann::json DescribePrefabEdit(const EditorContext& context);
+		// Prefab edit mode: what would put an instance of a prefab or model into the prefab edited is refused, saying what to do
+		// instead, since a prefab stores no links (prefabs do not nest yet) and saving it would keep a copy that no longer follows
+		// its prefab. `placed` names what was asked for ("an instance of 'Prefabs/Crate.stprefab'"). Null outside the mode.
+		std::optional<EditorCommandResult> RefuseNestedInstance(const EditorContext& context, std::string_view placed);
+		// What a scene the editor holds open (EditorContext::IsOpenScene) is, for the refusals of deleting it: "the open scene, which
+		// cannot be deleted; open another scene first", or in prefab edit mode the prefab edited or the scene parked behind it,
+		// with what to do instead.
+		std::string DescribeOpenSceneDelete(const EditorContext& context, AssetHandle handle);
 		// The "force" parameter of the commands that replace the edited scene (see CheckUnsavedChanges).
 		nlohmann::json ForceSchema();
 		// What a command that replaces the edited scene lets go of (CheckUnsavedChanges).

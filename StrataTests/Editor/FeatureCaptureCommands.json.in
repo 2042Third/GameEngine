@@ -42,5 +42,11 @@
 	{ "command": "viewport.capture", "parameters": { "camera": "scene", "width": 320, "height": 180, "debugView": "culled",
 		"path": "@STRATA_FEATURE_CAPTURE_DIR@/Culled.png" }, "expect": { "/complete": { "equals": true }, "/debugView/view": { "equals": "culled" } } },
 	{ "command": "viewport.capture", "parameters": { "camera": "scene", "width": 320, "height": 180, "debugView": "wireframe",
-		"path": "@STRATA_FEATURE_CAPTURE_DIR@/Wireframe.png" }, "expect": { "/complete": { "equals": true }, "/debugView/view": { "equals": "wireframe" } } }
+		"path": "@STRATA_FEATURE_CAPTURE_DIR@/Wireframe.png" }, "expect": { "/complete": { "equals": true }, "/debugView/view": { "equals": "wireframe" } } },
+	{ "command": "prefab.edit", "parameters": { "prefab": "Prefabs/Crate.stprefab" }, "expect": { "/path": { "equals": "Prefabs/Crate.stprefab" } } },
+	{ "command": "viewport.capture", "parameters": { "camera": "scene", "width": 320, "height": 180, "path": "@STRATA_FEATURE_CAPTURE_DIR@/PrefabEdit.png" },
+		"expect": { "/complete": { "equals": true } } },
+	{ "command": "prefab.endEdit", "expect": { "/saved": { "equals": false }, "/discardedChanges": { "equals": false } } },
+	{ "command": "viewport.capture", "parameters": { "camera": "scene", "width": 320, "height": 180, "path": "@STRATA_FEATURE_CAPTURE_DIR@/PrefabEditBack.png" },
+		"expect": { "/complete": { "equals": true } } }
 ]

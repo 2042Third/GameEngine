@@ -1,11 +1,14 @@
 #pragma once
 
 #include "Editor/EditorContext.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/EditorWorld.h"
+#include "Editor/PrefabSync.h"
 #include "Editor/SceneRecovery.h"
 #include "Editor/UndoStack.h"
 
 #include <Strata/Animation/AnimationPreview.h>
+#include <Strata/Asset/AssetResidency.h>
 #include <Strata/Asset/AssetTypes.h>
 #include <Strata/Core/Base.h>
 #include <Strata/Core/JobSystem.h>
@@ -67,6 +70,13 @@ namespace Strata
 		// viewport (keyed by asset) cannot hold.
 		std::array<EditorCamera, EditorViewport::c_MaxViews> Cameras;
 		SceneCursor Cursor;
+		// An untitled scene's hidden and locked entities (a scene asset's stay under its handle).
+		EditorVisibility::UntitledSets Visibility;
+		// What the prefab sync knows of it (its baselines): Back propagates only what changed meanwhile.
+		Scope<PrefabSync::ParkedState> Sync;
+		// What its saved form uses and was resident when it was parked stays resident while it waits (a budget's eviction or a
+		// trim would otherwise let it go, and Back would show it loading again).
+		std::vector<AssetPin> Pins;
 	};
 
 }

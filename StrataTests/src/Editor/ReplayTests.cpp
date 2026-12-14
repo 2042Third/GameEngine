@@ -20,6 +20,7 @@
 #include <Strata/Project/Project.h>
 #include <Strata/Reflection/ComponentRegistry.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/SceneSerializer.h>
@@ -398,6 +399,50 @@ TEST_SUITE("Editor.Replay")
 		CHECK_FALSE(replay.Context.IsSceneModified()); // The session saved at its end, and so did the replay
 		for (const char* document : { "Scenes/Main.stscene", "Materials/Red.stmat", "Materials/Metal.stmat", "Materials/Green.stmat", "Prefabs/Crate.stprefab" })
 			comparison.CheckFile(document);
+	}
+
+	TEST_CASE("A session that edits a prefab in prefab edit mode replays the edit into the prefab, then its instances")
+	{
+		const std::filesystem::path root = Tests::CreateTemporaryDirectory("ReplayPrefabEdit");
+		const std::filesystem::path original = root / "Original";
+		const std::filesystem::path copy = root / "Copy";
+		const std::filesystem::path session = root / "Session.json";
+
+		nlohmann::json built;
+		{
+			ReplayEditor editor;
+			CreateProjectAndCopy(editor, original, copy);
+			const uint64_t since = editor.Context.GetJournal().GetLatestId();
+			const std::string lamp = editor.Run("entity.create", { { "name", "Lamp" }, { "components", { { "PointLight", { { "Intensity", 2.0 } } } } } })["id"]
+				.get<std::string>();
+			editor.Run("prefab.create", { { "entities", { lamp } }, { "path", "Prefabs/Lamp.stprefab" } });
+			editor.Run("prefab.instantiate", { { "prefab", "Prefabs/Lamp.stprefab" } });
+			editor.Run("scene.save");
+			// prefab.edit is an edit: the steps after it name the prefab's entities, which a replay finds the same way.
+			editor.Run("prefab.edit", { { "prefab", "Prefabs/Lamp.stprefab" } });
+			const std::string inPrefab = editor.Run("entity.find", { { "name", "Lamp" } })["entities"][0].get<std::string>();
+			editor.Run("component.set", { { "entity", inPrefab }, { "component", "PointLight" }, { "values", { { "Intensity", 7.0 } } } });
+			editor.Run("prefab.endEdit", { { "save", true } });
+			editor.Run("scene.save");
+			editor.Run("editor.activity.export", { { "path", FileSystem::ToUTF8(session) }, { "since", since } });
+			built = editor.SceneDocument();
+		}
+
+		ReplayEditor replay;
+		Replay(replay, copy, session);
+		CHECK_FALSE(replay.Context.IsEditingPrefab());
+		ProjectComparison comparison { original, copy };
+		comparison.Check(built, replay.SceneDocument());
+		comparison.CheckFile("Prefabs/Lamp.stprefab");
+		comparison.CheckFile("Scenes/Main.stscene");
+		// Both instances took the prefab's change.
+		size_t lamps = 0;
+		for (const auto [entity, light] : replay.Context.GetEditScene()->GetRegistry().view<PointLightComponent>().each())
+		{
+			CHECK(light.Intensity == 7.0f);
+			lamps++;
+		}
+		CHECK(lamps == 2);
 	}
 
 	TEST_CASE("Comparisons name assets by path, so a reference to another asset of the same kind differs")

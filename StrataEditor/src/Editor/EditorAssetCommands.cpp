@@ -1125,7 +1125,7 @@ namespace Strata
 
 		registry.Register(MayDefer({ "asset.findReferences",
 			"What uses an asset: the scenes, prefabs, models and materials whose recorded references name it (or one of its sub-assets), and the open "
-			"scene as it is in memory, with the entities that use it, and the project when it names it (type \"Project\", project: true, asset "
+			"scene as it is in memory (in prefab edit mode the prefab and the scene parked behind it), with the entities that use it, and the project when it names it (type \"Project\", project: true, asset "
 			"null, path: the project file, settings: what names it, \"startScene\", \"loadingScene\", \"gameIcon\" or a settings section's id). Waits for "
 			"asset edits being saved in the background (their references are recorded once written), so editor.batch refuses it. Returns {asset, "
 			"path, referencedBy: [{asset, path, type, name?, openScene?, entities?: [{id, name, component, property}], project?, settings?}]}.",
@@ -1169,8 +1169,12 @@ namespace Strata
 					arguments.SetError(fmt::format("Parameter 'asset': {}", error));
 				if (!arguments.IsValid())
 					return arguments.Fail();
-				if (handle == context.GetSceneHandle())
-					return EditorCommandResult::Fail("The open scene cannot be deleted; open another scene first");
+				if (context.IsOpenScene(handle))
+				{
+					std::string reason = DescribeOpenSceneDelete(context, handle);
+					reason[0] = 'T';
+					return EditorCommandResult::Fail(std::move(reason));
+				}
 
 				const std::string path = assets->GetMetadata(handle)->Path;
 				const std::vector<AssetHandle> targets = AssetReferences::WithSubAssets(context, { handle });
@@ -1262,8 +1266,11 @@ namespace Strata
 					return arguments.Fail();
 
 				const std::vector<AssetHandle> contained = assets->GetAssetsBelowFolder(path);
-				if (std::find(contained.begin(), contained.end(), context.GetSceneHandle()) != contained.end())
-					return EditorCommandResult::Fail(fmt::format("'{}' holds the open scene, which cannot be deleted; open another scene first", path));
+				for (const AssetHandle open : { context.GetSceneHandle(), context.GetParkedSceneHandle() })
+				{
+					if (open.IsValid() && std::find(contained.begin(), contained.end(), open) != contained.end())
+						return EditorCommandResult::Fail(fmt::format("'{}' holds {}", path, DescribeOpenSceneDelete(context, open)));
+				}
 				const std::vector<AssetHandle> targets = AssetReferences::WithSubAssets(context, contained);
 				const std::vector<AssetReferencer> referencers = AssetReferences::Find(context, targets, { targets.begin(), targets.end() });
 				if (!referencers.empty() && !force)
@@ -1475,6 +1482,13 @@ namespace Strata
 				const bool force = arguments.GetBool("force", false);
 				if (!arguments.IsValid())
 					return arguments.Fail();
+				// Prefab edit mode: the linked entities would stay in the prefab edited, which stores no links (prefabs do not nest yet).
+				if (link && context.IsEditingPrefab())
+				{
+					return EditorCommandResult::Fail(fmt::format("Prefabs do not nest yet: the entities belong to the prefab '{}' (prefab edit mode), which cannot "
+						"hold an instance of the new prefab. Pass link: false to only write the new prefab file, or make it from entities in the scene "
+						"(prefab.endEdit first)", context.GetEditScene()->GetName()));
+				}
 				// Linking changes the scene, recorded outside CommitEdit: refused while a scene is being opened (without the link
 				// the entities are only read).
 				if (link && !context.CheckSceneEditable(&error))

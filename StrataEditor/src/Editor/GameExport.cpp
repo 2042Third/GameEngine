@@ -180,13 +180,18 @@ namespace Strata
 		const uint64_t awaitedSave = context.IsSceneModified() ? context.FindSaveOfCurrentState() : 0;
 		if (context.IsSceneModified() && awaitedSave == 0)
 			return fail("The open scene has unsaved changes; save it first (the export uses the saved files)");
+		if (context.IsParkedSceneModified())
+		{
+			return fail(fmt::format("The scene '{}', parked behind the prefab edited in prefab edit mode, has unsaved changes; go back (prefab.endEdit) "
+				"and save it first (the export uses the saved files)", context.GetParkedScene()->GetName()));
+		}
 		const Project& project = *context.GetProject();
 		if (std::optional<std::string> problem = CheckExportDirectory(options.Directory, project.GetProjectDirectory()))
 			return fail(std::move(*problem));
 
 		AssetHandle startScene = project.GetConfig().StartScene;
 		if (!startScene.IsValid())
-			startScene = context.GetSceneHandle();
+			startScene = context.IsEditingPrefab() ? context.GetParkedSceneHandle() : context.GetSceneHandle();
 		if (!startScene.IsValid() || assets->GetAssetType(startScene) != AssetType::Scene)
 			return fail("The project has no start scene: save the scene and set it with project.setStartScene");
 

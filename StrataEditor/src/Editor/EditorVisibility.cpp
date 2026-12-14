@@ -320,6 +320,29 @@ namespace Strata
 		return std::binary_search(m_LockedEntities.begin(), m_LockedEntities.end(), static_cast<entt::entity>(entity));
 	}
 
+	EditorVisibility::UntitledSets EditorVisibility::TakeUntitledSets()
+	{
+		UntitledSets sets;
+		if (auto it = m_Scenes.find(UUID::Null()); it != m_Scenes.end())
+		{
+			sets.Hidden = std::move(it->second.Hidden);
+			sets.Locked = std::move(it->second.Locked);
+			m_Scenes.erase(it);
+			Changed();
+		}
+		return sets;
+	}
+
+	void EditorVisibility::RestoreUntitledSets(UntitledSets sets)
+	{
+		if (sets.Hidden.empty() && sets.Locked.empty())
+			return;
+		SceneSets& restored = m_Scenes[UUID::Null()];
+		restored.Hidden = std::move(sets.Hidden);
+		restored.Locked = std::move(sets.Locked);
+		Changed();
+	}
+
 	void EditorVisibility::Sync(const Ref<Scene>& active, const Ref<Scene>& editScene, AssetHandle sceneHandle, std::span<const UUID> selection,
 		uint32_t activeSlot)
 	{

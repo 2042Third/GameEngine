@@ -32,7 +32,6 @@
 #include <Strata/Core/StringUtils.h>
 #include <Strata/Input/Input.h>
 #include <Strata/Input/InputActions.h>
-#include <Strata/Reflection/ComponentRegistry.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/Renderer.h>
@@ -1079,6 +1078,8 @@ namespace Strata
 				*outError = "The scene has not been saved yet; save it under a path first";
 			return 0;
 		}
+		if (!CheckNoPrefabLoad(outError))
+			return 0;
 		// A world saves the documents it changed: the persistent scene, the dirty cells, its index.
 		if (m_World)
 			return SubmitWorldSave(outError);
@@ -1106,6 +1107,8 @@ namespace Strata
 					"it, go back to the scene (prefab.endEdit) and use prefab.create on an instance", m_EditScene->GetName());
 			return 0;
 		}
+		if (!CheckNoPrefabLoad(outError))
+			return 0;
 		const std::filesystem::path path = FileSystem::FromUTF8(relativePath);
 		const AssetImporter* importer = AssetImporterRegistry::FindByExtension(StringUtils::ToLower(FileSystem::ToUTF8(path.extension())));
 		if (!importer || importer->GetType() != AssetType::Scene)
@@ -1137,6 +1140,8 @@ namespace Strata
 
 	uint64_t EditorContext::SubmitSceneSave(AssetHandle handle, const std::string& newPath, std::optional<SceneSaveRestore> restore, std::string* outError)
 	{
+		if (m_ParkedScene && !CheckPrefabWritable(outError))
+			return 0;
 		// The snapshot holds the history's state from here on: a drag that goes on makes a step of its own.
 		m_UndoStack.BreakMerge();
 		DocumentSaveRequest request;
@@ -1148,11 +1153,9 @@ namespace Strata
 		item.NewPath = newPath;
 		if (m_ParkedScene)
 		{
-			// Prefab edit mode writes the prefab's document: its entities as they are, without prefab links (a prefab stores none),
-			// and its loaded copy takes the written version, so that new instances are made of it.
+			// Prefab edit mode writes the prefab's document: its entities as they are, and its loaded copy takes the written
+			// version, so that new instances are made of it.
 			item.Write.Kind = SceneDocumentKind::Prefab;
-			if (const ComponentInfo* link = ComponentRegistry::Find<PrefabInstanceComponent>())
-				item.Write.LeaveOut.push_back(link);
 			item.Reload = true;
 		}
 		request.Items.push_back(std::move(item));

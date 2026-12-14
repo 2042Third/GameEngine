@@ -8,15 +8,27 @@
 #include <Strata/Core/Log.h>
 #include <Strata/Core/Profiling.h>
 #include <Strata/Scene/EntitySink.h>
+#include <Strata/Scene/PrefabInstances.h>
 #include <Strata/Scene/SceneDocumentReader.h>
 #include <Strata/Scene/SceneWorkBudget.h>
 
 #include <chrono>
+#include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace Strata
 {
+
+	namespace
+	{
+
+		// The instances a refused prefab save names (the rest are counted).
+		constexpr size_t c_MaxNamedNestedInstances = 3;
+
+	}
 
 	Ref<Scene> EditorContext::GetParkedScene() const
 	{
@@ -31,6 +43,59 @@ namespace Strata
 	bool EditorContext::IsParkedSceneModified() const
 	{
 		return m_ParkedScene && m_ParkedScene->Modified;
+	}
+
+	bool EditorContext::IsOpenScene(AssetHandle handle) const
+	{
+		return handle.IsValid() && (handle == m_SceneHandle || handle == GetParkedSceneHandle());
+	}
+
+	bool EditorContext::CheckNoPrefabLoad(std::string* outError) const
+	{
+		if (!m_PrefabLoad)
+			return true;
+		if (outError)
+		{
+			*outError = fmt::format("The prefab '{}' is being opened in prefab edit mode (scene.loadStatus): save the scene it sets aside before "
+				"prefab.edit or once you are back (prefab.endEdit), and the prefab once it is open", m_PrefabLoad->Name);
+		}
+		return false;
+	}
+
+	bool EditorContext::CheckPrefabWritable(std::string* outError) const
+	{
+		const std::string& name = m_EditScene->GetName();
+		// Instantiating a prefab without entities fails, and its instances would lose theirs.
+		if (m_EditScene->GetEntityCount() == 0)
+		{
+			if (outError)
+			{
+				*outError = fmt::format("The prefab '{}' has no entities, and a prefab needs at least one: undo the deletions (edit.undo), or go back "
+					"(prefab.endEdit) and delete the prefab file (asset.delete)", name);
+			}
+			return false;
+		}
+		const std::unordered_map<AssetHandle, std::vector<UUID>> instances = PrefabInstances::FindInstanceRootsByPrefab(*m_EditScene);
+		if (instances.empty())
+			return true;
+		std::string names;
+		size_t count = 0;
+		for (const auto& [placed, roots] : instances)
+		{
+			for (const UUID root : roots)
+			{
+				if (count++ < c_MaxNamedNestedInstances)
+					names += fmt::format("{}'{}'", names.empty() ? "" : ", ", m_EditScene->GetEntityByUUID(root).GetName());
+			}
+		}
+		if (count > c_MaxNamedNestedInstances)
+			names += fmt::format(" and {} more", count - c_MaxNamedNestedInstances);
+		if (outError)
+		{
+			*outError = fmt::format("The prefab '{}' holds instances of other prefabs or models ({}), which a prefab cannot store: prefabs do not nest yet. "
+				"Unpack them first (prefab.unpack, or Unpack in the Hierarchy's menu), then save", name, names);
+		}
+		return false;
 	}
 
 	bool EditorContext::BeginEditPrefab(AssetHandle prefab, std::string* outError)
@@ -184,9 +249,14 @@ namespace Strata
 		Stop();
 		// A prefab edited already gives way; the scene parked behind it stays parked.
 		if (m_ParkedScene)
+		{
 			DropPrefabScene(DiscardNotice::Recoverable);
+			m_PrefabSync.Reset();
+		}
 		else
-			ParkEditedScene();
+		{
+			ParkEditedScene(prefab);
+		}
 		m_EditScene = std::move(scene);
 		AdoptProjectLayers(*m_EditScene, prefab);
 		m_SceneHandle = prefab;
@@ -194,17 +264,29 @@ namespace Strata
 		m_Viewport.RestoreSceneCursor(prefab);
 		const auto [file, path] = GetSceneFile(prefab);
 		m_Recovery->BeginScene(*m_EditScene, prefab, file, path);
-		m_PrefabSync.Reset();
 		RestoreOrFrameViews(prefab);
 		ST_INFO("Editing the prefab '{}' (prefab edit mode)", path);
 	}
 
-	void EditorContext::ParkEditedScene()
+	void EditorContext::ParkEditedScene(AssetHandle prefab)
 	{
 		// Changes of the parked scene name where it is now, also when it moved in this frame.
 		FollowSceneMoves();
 		Scope<ParkedScene> parked = CreateScope<ParkedScene>();
 		parked->Modified = IsSceneModified();
+		if (m_SceneHandle.IsValid())
+		{
+			for (const AssetHandle member : m_AssetManager->GetDependencyClosure(m_SceneHandle, AssetClosureScope::Load))
+			{
+				if (member != m_SceneHandle && m_AssetManager->PeekLoadedAsset(member))
+					parked->Pins.push_back(m_AssetManager->Pin(member, AssetPriority::Normal));
+			}
+		}
+		else
+		{
+			parked->Visibility = m_Viewport.GetVisibility().TakeUntitledSets();
+		}
+		parked->Sync = m_PrefabSync.Park(*this, prefab);
 		parked->Journal = m_Recovery->ParkScene(*m_EditScene, parked->Modified);
 		for (uint32_t slot = 1; slot <= EditorViewport::c_MaxViews; slot++)
 			parked->Cameras[slot - 1] = m_Viewport.GetView(slot).GetCamera();
@@ -242,7 +324,7 @@ namespace Strata
 		Scene::ReleaseInBackground(std::exchange(m_EditScene, CreateRef<Scene>()));
 	}
 
-	void EditorContext::RestoreParkedScene(DiscardNotice notice)
+	Scope<PrefabSync::ParkedState> EditorContext::RestoreParkedScene(DiscardNotice notice)
 	{
 		DropPrefabScene(notice);
 		Scope<ParkedScene> parked = std::move(m_ParkedScene);
@@ -263,10 +345,16 @@ namespace Strata
 		SetSelection(std::move(parked->Selection));
 		if (parked->InspectedAsset.IsValid() && AssetManager::IsHandleValid(parked->InspectedAsset))
 			SetInspectedAsset(parked->InspectedAsset);
+		if (!m_SceneHandle.IsValid())
+			m_Viewport.GetVisibility().RestoreUntitledSets(std::move(parked->Visibility));
+		// The project's collision layers and fixed step may have changed while it was parked (they reached the prefab's scene).
+		m_EditScene->ApplyProjectLayers();
+		m_EditScene->ApplyProjectTiming();
 		m_PrefabSync.Reset();
 		// The scene's place may have changed while it was parked (asset.move): the journal follows it.
 		m_SceneMetadataVersion = UINT64_MAX;
 		FollowSceneMoves();
+		return std::move(parked->Sync);
 	}
 
 	bool EditorContext::EndEditPrefab(bool* outDiscarded, std::string* outError)
@@ -286,10 +374,11 @@ namespace Strata
 			return false;
 		if (outDiscarded)
 			*outDiscarded = IsSceneModified();
-		RestoreParkedScene(DiscardNotice::Recoverable);
+		const AssetHandle prefab = m_SceneHandle;
+		Scope<PrefabSync::ParkedState> sync = RestoreParkedScene(DiscardNotice::Recoverable);
 		// Instances of the prefab (and of any other) that changed while the scene was parked take the change, except what they
-		// override, as when a scene opens: one undo step per prefab on top of the scene's history.
-		m_PrefabSync.OnSceneOpened(*this);
+		// override: one undo step per prefab on top of the scene's history, reading only the prefabs that changed.
+		m_PrefabSync.Resume(*this, std::move(sync), prefab);
 		return true;
 	}
 
