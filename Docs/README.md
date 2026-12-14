@@ -18,9 +18,9 @@ design and links to the code that implements it.
 
 Guides for people making games in the editor:
 
-- [Manual/Scripting.md](Manual/Scripting.md): creating, building, debugging and hot-reloading scripts, the Problems
-  panel, crash reports with file and line, opening scripts in an IDE (CMake presets for IntelliSense) and attaching a
-  debugger.
+- [Manual/Scripting.md](Manual/Scripting.md): starting from the First Person kit, creating, building, debugging and
+  hot-reloading scripts, the Problems panel, crash reports with file and line, opening scripts in an IDE (CMake presets
+  for IntelliSense) and attaching a debugger.
 - [Manual/Worlds.md](Manual/Worlds.md): worlds of streamed cells: layers, editing by cell, the cell map, saving,
   cooking, playing and exporting, streaming sources and the script API, and their limits.
 - [Manual/Animation.md](Manual/Animation.md): a character's animation graph in the editor: parameters, clip setups and
@@ -29,7 +29,8 @@ Guides for people making games in the editor:
 - [Manual/Materials.md](Manual/Materials.md): a texture library's maps in a material (slots by suffix, channels, the
   grayscale-shared warning, Specular), and how a material lays its textures on a surface: UV Projection (the mesh's
   coordinates, or boxes in meters in the entity's own axes or the world's), UV tiling and offset, which suits what, the
-  Create menu's blockout grid and the default of new materials for blocks.
+  Create menu's blockout grid and the default of new materials for blocks, and decals: materials laid over other surfaces
+  (stains, signs, cracks).
 - [Manual/Shaping.md](Manual/Shaping.md): resizing boxes from one side with the Resize tool (T), snapping faces to the
   grid or a surface, typed sizes, the Inspector's Dimensions and anchors, children, and the 3D cursor (Shift+right
   click, Shift+S).
@@ -55,6 +56,9 @@ Guides for people making games in the editor:
   frames TAA keeps and when it trails, the Sharp and Original presets and every tunable of Custom, and TAA's limits.
 - [Manual/Graphics.md](Manual/Graphics.md): graphics quality: the presets and what each costs, where quality is chosen
   (the project, the Scene view, pictures, a run), players' options in a game's menu, and why there is no render scale.
+- [Manual/Effects.md](Manual/Effects.md): fire, smoke, sparks and dust: placing presets with Shift+A, the Scene view's
+  preview (Play All, the preview bar), editing an effect in the Asset tab, how particles look (Shape: Dot or Puff) and
+  effects in scripts.
 - [Manual/Settings.md](Manual/Settings.md): the Project Settings panel (the start and loading scenes, the game's title,
   version and icon, what exports keep, collision layers, input actions and the settings the engine and the game define)
   and the Preferences window (the external editor, the size of the interface), undo, saving and moving from 0.5.0.
@@ -125,9 +129,14 @@ Each sample is a project with its `README.md` (what it shows, controls, how it w
   settings kept in a save file, a pause menu, a loading scene and an attract mode.
 - [Samples/OpenWorld](../Samples/OpenWorld/): a 768 m island streamed in cells, 20,000 props drawn on the GPU, foxes,
   camps and a day that turns into night; a tour, flying, walking and teleports.
-- [Samples/PhysicsPlayground](../Samples/PhysicsPlayground/): six physics stations and 615 bodies to fly through:
-  stacks, dominoes, a ball pit, a goal, ghosts on their own collision layer and a ramp; shots, grabbing and a tool
-  panel.
+- [Samples/PhysicsPlayground](../Samples/PhysicsPlayground/): seven physics stations and about 630 bodies (17 of them
+  on joints) to fly through: stacks, dominoes, a ball pit, a goal, ghosts on their own collision layer, a ramp and
+  joints (a self-closing door, a door a pressure plate lifts, a lever that opens a sliding gate, a chain lamp); shots,
+  grabbing and a tool panel.
+- [Samples/FirstPerson](../Samples/FirstPerson/): the First Person Kit, a start for first-person games: a player who
+  walks, runs, jumps, looks with the mouse or a gamepad, carries and throws crates (`Physics::Grab`), a lever that unlocks
+  a hinged door, a room lit by a Room Probe, and main, pause and settings menus (graphics preset, volume, sensitivities,
+  rebinding) as prefabs.
 - [Samples/Tetris](../Samples/Tetris/): a complete game an AI agent made through editor commands only (`Tetris.stproj`,
   `Assets/` with `.meta` files, C++ scripts in `Scripts/`). Open a copy of it from the launcher (Open Sample, or
   `project.openSample`) and press Play, which builds its scripts first; `StrataEditor --project Samples/Tetris` opens

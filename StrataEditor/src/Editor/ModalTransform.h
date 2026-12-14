@@ -34,6 +34,19 @@ namespace Strata
 		float Rotate = 15.0f;
 		float Scale = 0.1f;
 		bool Grid = false;
+		// Snapped moves round to a step (the Snap To set holds Increment or Grid); off, they follow the mouse unless an element
+		// is snapped to.
+		bool Moves = true;
+	};
+
+	// Element snapping of a snapped modal move (ViewportToolSettings' element targets): where to look this update
+	// (TransformDrag::FindSnapTarget; the request's point is the mouse in the view's image) and what lands there. A target
+	// found wins over the step; the move keeps to the constraint (G X snaps along X only).
+	struct ModalSnapElements
+	{
+		SnapRequest Request;
+		SnapBase Base = SnapBase::Closest;
+		bool AlignToSurface = false;
 	};
 
 	// What a modal transform is constrained to: nothing (Move follows the mouse in the view's plane, Rotate turns around the
@@ -89,9 +102,11 @@ namespace Strata
 		bool Backspace();
 
 		// Applies the amount for the mouse at `mouse` (or the typed one), rounded to the steps while `snap`; `precise` makes
-		// the mouse's movement since the last Update count a tenth. Writes nothing when the change is the one applied last.
+		// the mouse's movement since the last Update count a tenth. While `snap`, a move with `elements` lands on the element
+		// near the mouse instead when there is one (GetSnapHit). Writes nothing when the change is the one applied last.
 		// Fails (changing nothing) where TransformDrag::Apply does, also when nothing changed (TransformDrag::CanApply).
-		bool Update(EditorContext& context, const glm::vec2& mouse, bool snap, bool precise, std::string* outError = nullptr);
+		bool Update(EditorContext& context, const glm::vec2& mouse, bool snap, bool precise, std::string* outError = nullptr,
+			const ModalSnapElements* elements = nullptr);
 		// Keeps what was applied: one undo step.
 		void Confirm(EditorContext& context);
 		// Puts everything back exactly as it was (TransformDrag::Cancel).
@@ -120,6 +135,10 @@ namespace Strata
 		// Changes whenever what GetHeader shows may have changed (the constraint, the typed text, the amount): a header is
 		// built again only then.
 		uint64_t GetVersion() const { return m_Version; }
+		// The element the last update snapped onto (nullopt: none), and the point of the selection that landed on it, where it
+		// was when the move started.
+		const std::optional<SnapHit>& GetSnapHit() const { return m_SnapHit; }
+		const glm::vec3& GetSnapSource() const { return m_SnapSource; }
 		// The change it applied last.
 		const TransformDelta& GetDelta() const { return m_Delta; }
 		const TransformDrag& GetDrag() const { return m_Drag; }
@@ -147,6 +166,8 @@ namespace Strata
 		// The amount for the mouse (or the typed one): an offset, an angle in degrees or a factor, as the header shows them.
 		void MeasureMouse(bool snap);
 		void MeasureTyped(double value);
+		// Lands the move on the element near the mouse (false when none is near: the move is measured as usual).
+		bool SnapToElement(EditorContext& context, const ModalSnapElements& elements);
 		TransformDelta MakeDelta() const;
 	private:
 		TransformDrag m_Drag;
@@ -177,6 +198,10 @@ namespace Strata
 		glm::vec2 m_PlaneAmounts = glm::vec2(0.0f);
 		TransformDelta m_Delta;
 		uint64_t m_Version = 0;
+
+		std::optional<SnapHit> m_SnapHit;
+		glm::vec3 m_SnapSource = glm::vec3(0.0f);
+		glm::quat m_SnapRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f); // Align to Surface
 	};
 
 }

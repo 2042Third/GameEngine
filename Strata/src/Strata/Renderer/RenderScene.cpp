@@ -127,6 +127,7 @@ namespace Strata
 		for (const entt::entity entity : registry.view<MeshRendererComponent>())
 			QueuePending(entity);
 		m_Lights.QueueAll(registry);
+		m_Decals.QueueAll(registry);
 	}
 
 	void RenderScene::ConnectListeners(entt::registry& registry)
@@ -142,6 +143,7 @@ namespace Strata
 		registry.on_destroy<LightSurfaceComponent>().connect<&RenderScene::OnLightSurfaceChanged>(*this);
 		registry.on_destroy<IDComponent>().connect<&RenderScene::OnEntityDestroyed>(*this);
 		m_Lights.Connect(registry);
+		m_Decals.Connect(registry);
 	}
 
 	void RenderScene::CopyIntoScene(const Scene& source, Scene& destination)
@@ -479,6 +481,21 @@ namespace Strata
 			m_DrawnVersion = m_Scene->GetDrawnTransformsVersion();
 		}
 		m_Lights.Sync(*m_Scene, m_ChangeScratch, !transformsLogged, drawnChanged);
+		{
+			// The decals hold their materials' slots as proxies do (a local class reaches the members this function reaches).
+			struct DecalMaterialSlots final : RenderDecals::MaterialSlots
+			{
+				RenderScene& Owner;
+				explicit DecalMaterialSlots(RenderScene& owner)
+					: Owner(owner)
+				{
+				}
+				uint32_t Acquire(AssetHandle material) override { return Owner.AcquireMaterial(material); }
+				void Release(uint32_t slot) override { Owner.ReleaseMaterial(slot); }
+			};
+			DecalMaterialSlots slots(*this);
+			m_Decals.Sync(*m_Scene, m_ChangeScratch, !transformsLogged, drawnChanged, slots);
+		}
 		UpdateMeshLayouts(assets);
 		UpdateSkinnedPoses();
 		m_Index.Refresh();
@@ -616,6 +633,12 @@ namespace Strata
 		if ((m_Flags[proxy] & RenderProxyFlags::LightSurface) != lightSurface)
 		{
 			m_Flags[proxy] = (m_Flags[proxy] & ~RenderProxyFlags::LightSurface) | lightSurface;
+			changed = true;
+		}
+		const uint32_t noDecals = renderer.ReceiveDecals ? 0u : RenderProxyFlags::NoDecals;
+		if ((m_Flags[proxy] & RenderProxyFlags::NoDecals) != noDecals)
+		{
+			m_Flags[proxy] = (m_Flags[proxy] & ~RenderProxyFlags::NoDecals) | noDecals;
 			changed = true;
 		}
 		const SkinComponent* skin = registry.try_get<SkinComponent>(entity);
@@ -765,7 +788,7 @@ namespace Strata
 		const MeshEntry* mesh = meshSlot != c_InvalidIndex ? &m_Meshes[meshSlot] : nullptr;
 
 		uint32_t flags = m_Flags[proxy] & (RenderProxyFlags::Active | RenderProxyFlags::CastShadows | RenderProxyFlags::Skin | RenderProxyFlags::Skinned
-			| RenderProxyFlags::LightSurface);
+			| RenderProxyFlags::LightSurface | RenderProxyFlags::NoDecals);
 		if (determinant < 0.0f)
 			flags |= RenderProxyFlags::Mirrored;
 		if (mesh && (mesh->LayoutKnown || mesh->RecordedBounds))
@@ -1234,6 +1257,8 @@ namespace Strata
 		}
 		if ((m_Flags[proxy] & RenderProxyFlags::LightSurface) != 0)
 			data.Flags |= RenderData::c_InstanceLightSurface;
+		if ((m_Flags[proxy] & RenderProxyFlags::NoDecals) != 0)
+			data.Flags |= RenderData::c_InstanceNoDecals;
 		for (uint32_t index = 0; index < count; index++)
 		{
 			data.MaterialIndex = overrideSlot != c_InvalidIndex ? overrideSlot : mesh.SubmeshMaterialSlots[index];
@@ -1634,8 +1659,9 @@ namespace Strata
 			if (proxy == c_InvalidIndex)
 				return fail(fmt::format("entity {} has no proxy", static_cast<uint32_t>(entity)));
 			if (m_MeshHandles[proxy] != renderer.Mesh || m_MaterialOverrides[proxy] != renderer.Material
-				|| ((m_Flags[proxy] & RenderProxyFlags::CastShadows) != 0) != renderer.CastShadows)
-				return fail(fmt::format("the proxy of entity {} has another mesh, material or shadow setting than its MeshRendererComponent", static_cast<uint32_t>(entity)));
+				|| ((m_Flags[proxy] & RenderProxyFlags::CastShadows) != 0) != renderer.CastShadows
+				|| ((m_Flags[proxy] & RenderProxyFlags::NoDecals) != 0) == renderer.ReceiveDecals)
+				return fail(fmt::format("the proxy of entity {} has another mesh, material, shadow or decal setting than its MeshRendererComponent", static_cast<uint32_t>(entity)));
 			if (m_ProxyVisibility[proxy] != GetVisibilityBits(entity))
 				return fail(fmt::format("the proxy of entity {} has visibility bits {:#x}, the entity {:#x}", static_cast<uint32_t>(entity), m_ProxyVisibility[proxy],
 					GetVisibilityBits(entity)));
@@ -1714,7 +1740,7 @@ namespace Strata
 				const RenderData::InstanceData& instance = m_Instances[m_FirstInstances[proxy] + index];
 				const uint32_t material = overrideSlot != c_InvalidIndex ? overrideSlot : m_Meshes[meshSlot].SubmeshMaterialSlots[index];
 				const uint32_t flags = (determinant < 0.0f ? RenderData::c_InstanceMirrored : 0u) | (isPosed ? RenderData::c_InstanceSkinned : 0u)
-					| (lightSurface ? RenderData::c_InstanceLightSurface : 0u);
+					| (lightSurface ? RenderData::c_InstanceLightSurface : 0u) | (renderer.ReceiveDecals ? 0u : RenderData::c_InstanceNoDecals);
 				if (!SameBytes(instance.World, RenderData::AffineTransform::FromMatrix(matrix)) || instance.MaterialIndex != material
 					|| instance.EntityID != static_cast<uint32_t>(entity) + 1 || instance.Flags != flags || instance.SkinPalette != (isPosed ? m_Skins[skinIndex].PaletteFirst : 0u))
 					return fail(fmt::format("instance {} of entity {} is stale", index, static_cast<uint32_t>(entity)));
@@ -1789,6 +1815,17 @@ namespace Strata
 		std::string lightError;
 		if (!m_Lights.Validate(*m_Scene, &lightError))
 			return fail(lightError);
+		std::string decalError;
+		if (!m_Decals.Validate(*m_Scene, &decalError))
+			return fail(decalError);
+		for (uint32_t record = 0; record < m_Decals.GetCount(); record++)
+		{
+			if (m_Decals.GetEntity(record) == entt::null)
+				continue; // Removed since the last sync: its slot is given back then
+			const uint32_t slot = m_Decals.GetData()[record].Material.x;
+			if (slot >= m_Materials.size() || m_Materials[slot].Handle != m_Decals.GetMaterial(record) || m_Materials[slot].References == 0)
+				return fail(fmt::format("decal record {} names material slot {}, which does not hold its material", record, slot));
+		}
 		return true;
 	}
 

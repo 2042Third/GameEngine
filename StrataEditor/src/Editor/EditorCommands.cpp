@@ -62,13 +62,16 @@ namespace Strata
 		RegisterWorldCommands(*this);
 		RegisterLightingCommands(*this);
 		RegisterAudioCommands(*this);
+		RegisterVFXCommands(*this);
 		RegisterUICommands(*this);
 		RegisterUIInputCommands(*this);
 		RegisterBatchCommands(*this);
 		RegisterPlacementCommands(*this);
 		RegisterResizeCommands(*this);
+		RegisterArrayCommands(*this);
 		RegisterCursorCommands(*this);
 		RegisterPhysicsCommands(*this);
+		RegisterRulerCommands(*this);
 
 		Register({ "editor.commands",
 			"Every editor command with its description, the JSON Schema of its parameters and its kind: \"Edit\" (changes the scene, its assets or "

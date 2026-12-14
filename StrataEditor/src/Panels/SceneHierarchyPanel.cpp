@@ -1,6 +1,7 @@
 #include "Panels/SceneHierarchyPanel.h"
 
 #include "Editor/CommandUtils.h"
+#include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
@@ -36,6 +37,7 @@
 #include <Strata/Scene/SceneHierarchy.h>
 #include <Strata/World/WorldAsset.h>
 
+#include <glm/gtc/quaternion.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <imgui_stdlib.h>
@@ -99,7 +101,9 @@ namespace Strata
 				{ Icons::Pill, "Capsule", "Capsule", { { "MeshRenderer", MeshRenderer(BuiltinAssets::CapsuleMesh) },
 					{ "CapsuleCollider", { { "Radius", 0.5 }, { "HalfHeight", 0.5 } } } } },
 				{ Icons::Cone, "Cone", "Cone", { { "MeshRenderer", MeshRenderer(BuiltinAssets::ConeMesh) }, { "MeshCollider", ConvexMeshCollider() } } },
-				{ Icons::Torus, "Torus", "Torus", { { "MeshRenderer", MeshRenderer(BuiltinAssets::TorusMesh) }, { "MeshCollider", ConvexMeshCollider() } } } };
+				{ Icons::Torus, "Torus", "Torus", { { "MeshRenderer", MeshRenderer(BuiltinAssets::TorusMesh) }, { "MeshCollider", ConvexMeshCollider() } } },
+				// A ramp for blockouts: its convex hull is its own shape, so a character walks up the slope.
+				{ Icons::TriangleRight, "Wedge", "Wedge", { { "MeshRenderer", MeshRenderer(BuiltinAssets::WedgeMesh) }, { "MeshCollider", ConvexMeshCollider() } } } };
 		}
 
 		// The same meshes without colliders (the Create menu's "Mesh only" submenu).
@@ -124,24 +128,29 @@ namespace Strata
 				{ Icons::LampCeiling, "Rect Light", "Rect Light", { { "RectLight", nlohmann::json::object() } } },
 				{ Icons::CloudSun, "Sky Light", "Sky Light", { { "SkyLight", nlohmann::json::object() } } },
 				{ Icons::Aperture, "Post Process", "Post Process", { { "PostProcess", nlohmann::json::object() } } },
+				{ Icons::Sticker, "Decal", "Decal", { { "Decal", nlohmann::json::object() } } },
 				{ Icons::Type, "3D Text", "Text", { { "Text", nlohmann::json::object() } } },
 				{ Icons::Volume2, "Audio Source", "Audio Source", { { "AudioSource", nlohmann::json::object() } } } });
 			return presets;
 		}
 
-		// Where a new top-level entity of a preset goes: resting on `at` (its mesh's bounds touching the surface), else on the 3D
-		// cursor while it shows (as Blender adds at its cursor, aligned to the world: the cursor's rotation, which Shift+right
-		// click never sets, is no surface's), else on the surface under the view's pivot.
-		glm::vec3 PlacePreset(EditorContext& context, const EntityPreset& preset, const std::optional<EditorPlacement::Surface>& at)
+		// The surface a new top-level entity goes on: `at` (under the mouse), else the 3D cursor while it shows (as Blender adds
+		// at its cursor, aligned to the world: the cursor's rotation, which Shift+right click never sets, is no surface's), else
+		// the surface under the view's pivot.
+		EditorPlacement::Surface FindCreateSurface(EditorContext& context, const std::optional<EditorPlacement::Surface>& at)
 		{
 			const SceneCursor& cursor = context.GetSceneCursor();
-			EditorPlacement::Surface surface;
 			if (at)
-				surface = *at;
-			else if (cursor.Visible)
-				surface = { cursor.Position, glm::vec3(0.0f, 1.0f, 0.0f), true };
-			else
-				surface = EditorPlacement::FindPivotSurface(*context.GetActiveScene(), context.GetViewport().GetCamera());
+				return *at;
+			if (cursor.Visible)
+				return { cursor.Position, glm::vec3(0.0f, 1.0f, 0.0f), true };
+			return EditorPlacement::FindPivotSurface(*context.GetActiveScene(), context.GetViewport().GetCamera());
+		}
+
+		// Where a new top-level entity of a preset goes on its surface (FindCreateSurface): resting on it, its mesh's bounds
+		// touching it.
+		glm::vec3 PlacePreset(const EntityPreset& preset, const EditorPlacement::Surface& surface)
+		{
 			AABB bounds;
 			const nlohmann::json* renderer = JsonUtils::Find(preset.Components, "MeshRenderer");
 			const nlohmann::json* mesh = renderer ? JsonUtils::Find(*renderer, "Mesh") : nullptr;
@@ -160,9 +169,19 @@ namespace Strata
 			{
 				parameters["parent"] = UUIDToJson(parent);
 			}
+			else if (JsonUtils::Find(preset.Components, "Decal"))
+			{
+				// A decal lies on the surface: its box centered there, its +Y along the surface's normal, so it projects onto it
+				// (turned the other way it would show nothing).
+				const EditorPlacement::Surface surface = FindCreateSurface(context, at);
+				const glm::vec3 normal = glm::length(surface.Normal) > 1e-6f ? glm::normalize(surface.Normal) : glm::vec3(0.0f, 1.0f, 0.0f);
+				const glm::quat rotation(glm::vec3(0.0f, 1.0f, 0.0f), normal); // The shortest turn from +Y (glm handles a normal along -Y)
+				parameters["components"]["Transform"] = { { "Translation", { surface.Point.x, surface.Point.y, surface.Point.z } },
+					{ "Rotation", { rotation.x, rotation.y, rotation.z, rotation.w } } };
+			}
 			else
 			{
-				const glm::vec3 translation = PlacePreset(context, preset, at);
+				const glm::vec3 translation = PlacePreset(preset, FindCreateSurface(context, at));
 				parameters["components"]["Transform"] = { { "Translation", { translation.x, translation.y, translation.z } } };
 			}
 			const nlohmann::json created = RunEditorCommand(context, commands, "entity.create", parameters);
@@ -182,14 +201,7 @@ namespace Strata
 		void CreateRoomProbe(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner,
 			const std::optional<EditorPlacement::Surface>& at)
 		{
-			const SceneCursor& cursor = context.GetSceneCursor();
-			EditorPlacement::Surface surface;
-			if (at)
-				surface = *at;
-			else if (cursor.Visible)
-				surface = { cursor.Position, glm::vec3(0.0f, 1.0f, 0.0f), true };
-			else
-				surface = EditorPlacement::FindPivotSurface(*context.GetActiveScene(), context.GetViewport().GetCamera());
+			const EditorPlacement::Surface surface = FindCreateSurface(context, at);
 			const glm::vec3 position = surface.Point + surface.Normal * c_RoomProbeOffset;
 			// Made and fitted at once, then selected (as every Create item), so its box and its bake's progress show while it bakes.
 			const nlohmann::json created = RunEditorCommand(context, commands, "lighting.addRoomProbe",
@@ -201,6 +213,60 @@ namespace Strata
 				return;
 			context.Select(*id);
 			RunEditorCommandDeferred(runner, context, commands, "lighting.bakeProbes", { { "entities", { created["entity"] } }, { "untilSettled", true } });
+		}
+
+		// The particle effect presets of the Effects submenu (vfx.addPreset), with their icons.
+		struct EffectPreset
+		{
+			const char* Icon;
+			const char* Name; // ParticleSystemEdit's preset
+			const char* Description;
+		};
+		constexpr EffectPreset c_EffectPresets[] = {
+			{ Icons::Flame, "Fire", "A campfire: flames, embers and smoke" },
+			{ Icons::CloudFog, "Smoke", "A rising column of smoke" },
+			{ Icons::Sparkles, "Sparks", "Sparks in bursts that bounce on the surface they start from" },
+			{ Icons::Wind, "Dust", "Dust stirred up near the ground" },
+			{ Icons::Sparkle, "Empty", "One plain emitter to start from" } };
+
+		// A menu row's tooltip: its description, wrapped at a width relative to the font, and how the presets share effects.
+		void DrawEffectPresetTooltip(const char* description)
+		{
+			if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) || !ImGui::BeginTooltip())
+				return;
+			ImGui::PushTextWrapPos(ImGui::GetFontSize() * 24.0f);
+			ImGui::TextUnformatted(description);
+			ImGui::TextColored(UI::GetThemeColors().TextSecondary, "%s",
+				"Effects you place from one preset share an effect until you change it; after that a new copy is made.");
+			ImGui::PopTextWrapPos();
+			ImGui::EndTooltip();
+		}
+
+		// An entity playing a preset's effect (vfx.addPreset, which reuses the project's asset of the preset while it is unchanged
+		// and else makes a fresh one, taking frames), selected once it is there: under the parent at its origin, or at the top level with
+		// its origin on the surface a preset would rest on (an effect plays around its origin).
+		void CreateEffect(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, std::string_view preset, UUID parent,
+			const std::optional<EditorPlacement::Surface>& at)
+		{
+			nlohmann::json parameters = { { "preset", preset } };
+			if (parent.IsValid())
+				parameters["parent"] = UUIDToJson(parent);
+			else
+			{
+				const glm::vec3 translation = PlacePreset(EntityPreset { Icons::Sparkle, "Effect", "Effect", nlohmann::json::object() }, FindCreateSurface(context, at));
+				parameters["translation"] = { translation.x, translation.y, translation.z };
+			}
+			runner.Run(context, commands, "vfx.addPreset", parameters, [&context](const EditorCommandResult& result)
+			{
+				if (!result.Success)
+				{
+					if (result.ErrorKind != EditorCommandError::Cancelled)
+						ST_ERROR("vfx.addPreset: {}", result.Error);
+					return;
+				}
+				if (const std::optional<UUID> id = UUIDFromJson(result.Value["id"]))
+					context.Select(*id);
+			}, CommandOrigin { CommandSource::UI });
 		}
 
 		// The game UI's presets (ui.create): under the parent, or under a new canvas when the parent is outside every canvas.
@@ -363,6 +429,35 @@ namespace Strata
 				continue;
 			for (const EntityPreset& plain : GetMeshOnlyPresets())
 				drawItem(plain, "Create.MeshOnly");
+			ImGui::EndMenu();
+		}
+
+		// Particle effects from the presets: Fire, Smoke, Sparks, Dust and an empty one to start from.
+		static const std::string s_EffectsLabel = fmt::format("{}  Effects", Icons::Flame); // Built once: the menu is drawn every frame it is open
+		const bool effectsOpen = ImGui::BeginMenu(s_EffectsLabel.c_str(), context.HasProject());
+		UI::ItemProbe::Record("Create.Effects", context.HasProject());
+		// The header says only why it is off: over an open menu a tooltip would cover the rows it describes (each row has its own).
+		if (!context.HasProject() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+			ImGui::SetTooltip("%s", "Open a project to add particle effects: they are assets of the project");
+		if (effectsOpen)
+		{
+			for (const EffectPreset& preset : c_EffectPresets)
+			{
+				const std::string label = fmt::format("{}  {}", preset.Icon, preset.Name);
+				const bool chosen = ImGui::MenuItem(label.c_str());
+				UI::ItemProbe::Record(fmt::format("Create.Effects.{}", preset.Name));
+				DrawEffectPresetTooltip(preset.Description);
+				if (!chosen)
+					continue;
+				auto action = [&context, &commands, &runner, name = std::string(preset.Name), parent, at]()
+				{
+					CreateEffect(context, commands, runner, name, parent, at);
+				};
+				if (schedule)
+					schedule(std::move(action));
+				else
+					action();
+			}
 			ImGui::EndMenu();
 		}
 

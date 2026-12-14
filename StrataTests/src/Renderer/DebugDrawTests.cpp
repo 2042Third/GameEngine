@@ -462,6 +462,83 @@ TEST_SUITE("Renderer.DebugDraw")
 		CHECK(debugDraw.GetLineCount() == 4 + 2);
 	}
 
+	TEST_CASE("Decals show the box they project in and an arrow the way they project; the unselected ones an icon in a view")
+	{
+		Scene scene;
+		Entity stain = scene.CreateEntity("Stain");
+		TransformComponent& transform = stain.GetComponent<TransformComponent>();
+		transform.Translation = glm::vec3(0.0f, 0.0f, -6.0f);
+		transform.Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f)); // Projects along -Z, onto a wall facing +Z
+		transform.Scale = glm::vec3(2.0f, 1.0f, 1.0f);
+		DecalComponent& decal = stain.AddComponent<DecalComponent>();
+		decal.Size = glm::vec3(1.0f, 0.5f, -3.0f); // Drawn as the renderer draws it: Z at its least size
+		Entity off = scene.CreateEntity("Off");
+		off.AddComponent<DecalComponent>();
+		off.SetActive(false);
+		scene.UpdateWorldTransforms();
+
+		DebugDraw debugDraw;
+		SceneGizmoSettings settings;
+		settings.Cameras = false;
+		settings.Lights = false;
+		DrawSceneGizmos(debugDraw, scene, settings);
+		// The box (12) and the arrow (a shaft and a head of 4): the inactive decal draws nothing.
+		const std::span<const DebugLineVertex> lines = debugDraw.GetLines(DebugDrawDepth::Tested);
+		REQUIRE(debugDraw.GetLineCount() == 12 + 5);
+		CHECK(lines[0].Color == DebugDraw::PackColor(settings.DecalColor));
+		// Its X scaled to 2 m, its depth (Y, turned to +Z) 0.5 m, its Z (turned to -Y) the least size.
+		const glm::vec3 halfExtents(1.0f, 0.25f, DecalComponent::c_MinSize * 0.5f);
+		for (const DebugLineVertex& vertex : lines.subspan(0, 2 * 12))
+		{
+			CHECK(std::abs(vertex.Position.x) == doctest::Approx(halfExtents.x));
+			CHECK(std::abs(vertex.Position.y) == doctest::Approx(halfExtents.z));
+			CHECK(std::abs(vertex.Position.z + 6.0f) == doctest::Approx(halfExtents.y));
+		}
+		// The arrow runs from the box's top face (+Y, turned to +Z) through its depth to the bottom face, toward the wall.
+		CHECK(glm::length(lines[24].Position - glm::vec3(0.0f, 0.0f, -5.75f)) < 1e-5f);
+		CHECK(glm::length(lines[25].Position - glm::vec3(0.0f, 0.0f, -6.25f)) < 1e-5f);
+
+		// Not listed and no view: nothing. Listed: the box and arrow.
+		const Entity listed[] = { stain };
+		settings.AllDecals = false;
+		debugDraw.Clear();
+		DrawSceneGizmos(debugDraw, scene, settings);
+		CHECK(debugDraw.GetLineCount() == 0);
+		settings.DecalEntities = listed;
+		debugDraw.Clear();
+		DrawSceneGizmos(debugDraw, scene, settings);
+		CHECK(debugDraw.GetLineCount() == 12 + 5);
+
+		// In a view, the unlisted decal is a diamond with a stroke the way it projects; listed, its box near and an icon far.
+		SceneGizmoView view;
+		view.ViewProjection = Math::PerspectiveReverseZ(glm::radians(60.0f), 16.0f / 9.0f, 0.1f, 5000.0f) * glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -2.0f));
+		view.Position = glm::vec3(0.0f, 0.0f, 2.0f);
+		view.ViewportHeight = 720.0f;
+		settings.View = view;
+		settings.DecalEntities = {};
+		debugDraw.Clear();
+		DrawSceneGizmos(debugDraw, scene, settings);
+		REQUIRE(debugDraw.GetLineCount() == 4 + 1);
+		const std::span<const DebugLineVertex> icon = debugDraw.GetLines(DebugDrawDepth::Tested);
+		CHECK(icon[8].Position == glm::vec3(0.0f, 0.0f, -6.0f));
+		CHECK(icon[9].Position.z < -6.0f);
+		settings.DecalEntities = listed;
+		debugDraw.Clear();
+		DrawSceneGizmos(debugDraw, scene, settings);
+		CHECK(debugDraw.GetLineCount() == 12 + 5);
+		view.ViewProjection = Math::PerspectiveReverseZ(glm::radians(60.0f), 16.0f / 9.0f, 0.1f, 5000.0f) * glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -300.0f));
+		view.Position = glm::vec3(0.0f, 0.0f, 300.0f);
+		settings.View = view;
+		debugDraw.Clear();
+		DrawSceneGizmos(debugDraw, scene, settings);
+		CHECK(debugDraw.GetLineCount() == 4 + 1);
+		// Decals off: nothing.
+		settings.Decals = false;
+		debugDraw.Clear();
+		DrawSceneGizmos(debugDraw, scene, settings);
+		CHECK(debugDraw.GetLineCount() == 0);
+	}
+
 #if ST_WITH_PHYSICS
 	TEST_CASE("Gizmos for a view leave out what is out of view or too far, draw small lights and cameras as icons, and colliders of the selection")
 	{

@@ -78,6 +78,24 @@ namespace Strata
 	{
 		if (!schema.is_object())
 			return;
+		// A parameter of several forms (one name or a list of them): each form matches what it can.
+		for (const char* key : { "oneOf", "anyOf" })
+		{
+			if (const auto forms = schema.find(key); forms != schema.end() && forms->is_array())
+			{
+				for (const nlohmann::json& form : *forms)
+					MatchEnumCase(form, value);
+			}
+		}
+		if (value.is_array())
+		{
+			if (const auto items = schema.find("items"); items != schema.end())
+			{
+				for (nlohmann::json& item : value)
+					MatchEnumCase(*items, item);
+			}
+			return;
+		}
 		if (value.is_string())
 		{
 			const auto values = schema.find("enum");

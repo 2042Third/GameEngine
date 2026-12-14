@@ -93,6 +93,7 @@ strata_add_shaders(Strata_Renderer
 		Scene/ShadowMesh.vert
 		Scene/ShadowMask.frag
 		Scene/LightClusters.comp
+		Scene/DecalClusters.comp
 		Scene/LightCull.comp
 		Scene/LightCompact.comp
 		Scene/Cull.comp
@@ -177,6 +178,16 @@ strata_add_shaders(Strata_Renderer
 		Overlay/Text.frag
 		GameUI/UIQuad.vert
 		GameUI/UIQuad.frag
+		VFX/Clear.comp
+		VFX/Update.comp
+		VFX/Spawn.comp
+		VFX/Events.comp
+		VFX/Scan.comp
+		VFX/Compact.comp
+		VFX/Sort.comp
+		VFX/ParticleLight.comp
+		VFX/Particle.vert
+		VFX/Particle.frag
 	VARIANTS
 		"Scene/Forward.frag|Scene/ForwardTransparent.frag|ST_FORWARD_TRANSPARENT"
 		"Scene/Forward.frag|Scene/ForwardGlass.frag|ST_FORWARD_TRANSPARENT,ST_FORWARD_GLASS"
@@ -213,6 +224,12 @@ strata_add_shaders(Strata_Renderer
 		"Scene/Forward.frag|Scene/ForwardGlassNoEntityIDsAreaLightsFieldNear.frag|ST_FORWARD_TRANSPARENT,ST_FORWARD_GLASS,ST_NO_ENTITY_IDS,ST_AREA_LIGHTS,ST_FORWARD_FIELD,ST_FORWARD_FIELD_NEAR"
 		"Scene/Forward.frag|Scene/ForwardGlassVelocityAreaLightsFieldNear.frag|ST_FORWARD_TRANSPARENT,ST_FORWARD_GLASS,ST_VELOCITY,ST_AREA_LIGHTS,ST_FORWARD_FIELD,ST_FORWARD_FIELD_NEAR"
 		"Scene/Forward.frag|Scene/ForwardGlassNoEntityIDsVelocityAreaLightsFieldNear.frag|ST_FORWARD_TRANSPARENT,ST_FORWARD_GLASS,ST_NO_ENTITY_IDS,ST_VELOCITY,ST_AREA_LIGHTS,ST_FORWARD_FIELD,ST_FORWARD_FIELD_NEAR"
+		"Scene/Forward.frag|Scene/ForwardDecals.frag|ST_DECALS"
+		"Scene/Forward.frag|Scene/ForwardAreaLightsDecals.frag|ST_AREA_LIGHTS,ST_DECALS"
+		"Scene/Forward.frag|Scene/ForwardFieldDecals.frag|ST_FORWARD_FIELD,ST_DECALS"
+		"Scene/Forward.frag|Scene/ForwardAreaLightsFieldDecals.frag|ST_AREA_LIGHTS,ST_FORWARD_FIELD,ST_DECALS"
+		"Scene/Forward.frag|Scene/ForwardFieldNearDecals.frag|ST_FORWARD_FIELD,ST_FORWARD_FIELD_NEAR,ST_DECALS"
+		"Scene/Forward.frag|Scene/ForwardAreaLightsFieldNearDecals.frag|ST_AREA_LIGHTS,ST_FORWARD_FIELD,ST_FORWARD_FIELD_NEAR,ST_DECALS"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassNoEntityIDs.frag|ST_NO_ENTITY_IDS"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassVelocity.frag|ST_VELOCITY"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassNoEntityIDsVelocity.frag|ST_NO_ENTITY_IDS,ST_VELOCITY"
@@ -246,6 +263,16 @@ strata_add_shaders(Strata_Renderer
 		"GI/ProbeWeights.comp|GI/ProbeWeightsNear.comp|ST_GI_NEAR_PASS"
 		"GI/CascadeMarch.comp|GI/CascadeMarchNear.comp|ST_GI_NEAR_PASS"
 		"GI/FieldReduce.comp|GI/FieldReduceNear.comp|ST_GI_NEAR_PASS"
+		"VFX/Events.comp|VFX/EventsCount.comp|ST_EVENTS_COUNT"
+		"VFX/Events.comp|VFX/EventsAdvance.comp|ST_EVENTS_ADVANCE"
+		"VFX/Scan.comp|VFX/ScanAdd.comp|ST_SCAN_ADD"
+		"VFX/Compact.comp|VFX/CompactCount.comp|ST_COMPACT_COUNT"
+		"VFX/Compact.comp|VFX/CompactScan.comp|ST_COMPACT_SCAN"
+		"VFX/Sort.comp|VFX/SortSetup.comp|ST_SORT_SETUP"
+		"VFX/Sort.comp|VFX/SortCount.comp|ST_SORT_COUNT"
+		"VFX/Sort.comp|VFX/SortReduce.comp|ST_SORT_REDUCE"
+		"VFX/Sort.comp|VFX/SortScan.comp|ST_SORT_SCAN"
+		"VFX/Sort.comp|VFX/SortScanAdd.comp|ST_SORT_SCAN_ADD"
 	# The depth prepass's EQUAL test needs the forward pass's positions bit-identical (Scene/Mesh.vert).
 	INVARIANT_POSITION
 		Scene/Mesh.vert
@@ -267,7 +294,13 @@ strata_add_shaders(Strata_Renderer
 		GI/CascadeMarch.comp
 		GI/CascadeMarchNear.comp
 		GI/FieldReduce.comp
-		GI/FieldReduceNear.comp)
+		GI/FieldReduceNear.comp
+		# Particles are simulated on the GPU once for every view and grouping of steps into frames, and tests hold them to
+		# their CPU twin (VFX/ParticleMath.cpp): no fused operation may make one compile differ from another or the twin.
+		VFX/Update.comp
+		VFX/Spawn.comp
+		VFX/Events.comp
+		VFX/EventsCount.comp)
 
 # The default font of text rendering (Roboto Medium, Apache License 2.0; see ThirdPartyNotices.md).
 strata_embed_file(Strata_Renderer "${CMAKE_CURRENT_SOURCE_DIR}/vendor/imgui/misc/fonts/Roboto-Medium.ttf" GetDefaultFont)

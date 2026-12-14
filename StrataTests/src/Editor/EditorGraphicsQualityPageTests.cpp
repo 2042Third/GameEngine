@@ -164,9 +164,9 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 		}
 		// Shadows and detail (9, with the point and spot shadows' views per frame and softness), the sun's filter taps and contact shadows,
 		// the ambient occlusion's samples, the sky's reflection map, the screen-space reflections, the motion blur's samples, the
-		// reflection probes' resolution, global illumination; the players' anti-aliasing, motion blur, depth of field, film grain
-		// and chromatic aberration.
-		CHECK(RendererQuality::GetRowTraits().size() == 22);
+		// reflection probes' resolution, global illumination, the effects' density; the players' anti-aliasing, motion blur, depth
+		// of field, film grain and chromatic aberration.
+		CHECK(RendererQuality::GetRowTraits().size() == 23);
 		CHECK(choices == 5);
 		// The project's preset, High (the default), is chosen: its header and cells on the accent's highlight.
 		for (const char* preset : { "Low", "Medium", "High", "Ultra", "Custom" })

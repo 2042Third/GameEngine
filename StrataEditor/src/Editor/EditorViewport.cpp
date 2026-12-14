@@ -2,6 +2,7 @@
 
 #include "Editor/EditorContext.h"
 #include "Editor/SceneBounds.h"
+#include "Editor/UndoStack.h"
 
 #include <Strata/Core/Assert.h>
 #include <Strata/Core/FileSystem.h>
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <tuple>
 #include <utility>
@@ -26,6 +28,8 @@ namespace Strata
 		constexpr int64_t c_StateVersion = 1;
 		// In "Settings": the Resize tool is on, and "Gizmo" names the operation T returns to.
 		constexpr const char* c_ResizeToolKey = "ResizeTool";
+		// In "Settings": the Measure tool is on ("Gizmo" then says "None", which older editors read).
+		constexpr const char* c_MeasureToolKey = "MeasureTool";
 		// Editors before 0.10 stood characters in their rest pose by default and saved "rest" whether or not the person chose
 		// it; this key marks files whose EditPose was written since the first frame became the default, and in files without
 		// it "rest" reads as that default.
@@ -46,6 +50,7 @@ namespace Strata
 			{ "AllColliders", AllColliders },
 			{ "ShowJoints", ShowJoints },
 			{ "ShowStats", ShowStats },
+			{ "ShowRulers", ShowRulers },
 			{ "PreviewLighting", PreviewLighting },
 			{ "ShowGameUI", ShowGameUI },
 			{ "CanvasMode", CanvasMode },
@@ -72,7 +77,7 @@ namespace Strata
 		ViewportSettings result = *this;
 		for (const auto& [key, flag] : { std::pair<const char*, bool*> { "ShowGrid", &result.ShowGrid }, { "ShowSelectionOutline", &result.ShowSelectionOutline },
 			{ "ShowSceneGizmos", &result.ShowSceneGizmos }, { "AllColliders", &result.AllColliders }, { "ShowJoints", &result.ShowJoints },
-			{ "ShowStats", &result.ShowStats },
+			{ "ShowStats", &result.ShowStats }, { "ShowRulers", &result.ShowRulers },
 			{ "PreviewLighting", &result.PreviewLighting },
 			{ "ShowGameUI", &result.ShowGameUI }, { "CanvasMode", &result.CanvasMode }, { "PilotGameCamera", &result.PilotGameCamera },
 			{ "CellBounds", &result.CellBounds }, { "SelectThrough", &result.SelectThrough } })
@@ -466,12 +471,47 @@ namespace Strata
 			m_SceneCursors.insert_or_assign(scene, m_Cursor);
 		else
 			m_SceneCursors.erase(scene);
+		if (!m_Rulers.empty())
+			m_SceneRulers.insert_or_assign(scene, m_Rulers);
+		else
+			m_SceneRulers.erase(scene);
 	}
 
 	void EditorViewport::RestoreSceneCursor(AssetHandle scene)
 	{
 		const auto it = m_SceneCursors.find(scene);
 		m_Cursor = it != m_SceneCursors.end() ? it->second : SceneCursor();
+		const auto rulers = m_SceneRulers.find(scene);
+		m_Rulers = rulers != m_SceneRulers.end() ? rulers->second : std::vector<ViewportRuler>();
+		m_RulersVersion++;
+	}
+
+	void EditorViewport::AddRuler(const ViewportRuler& ruler)
+	{
+		if (m_Rulers.size() >= ViewportRuler::c_MaxPerScene)
+			m_Rulers.erase(m_Rulers.begin(), m_Rulers.begin() + static_cast<std::ptrdiff_t>(m_Rulers.size() - ViewportRuler::c_MaxPerScene + 1));
+		m_Rulers.push_back(ruler);
+		m_RulersVersion++;
+	}
+
+	bool EditorViewport::RemoveRuler(size_t index)
+	{
+		if (index >= m_Rulers.size())
+			return false;
+		m_Rulers.erase(m_Rulers.begin() + static_cast<std::ptrdiff_t>(index));
+		m_RulersVersion++;
+		return true;
+	}
+
+	void EditorViewport::ClearRulers()
+	{
+		m_Rulers.clear();
+		m_RulersVersion++;
+	}
+
+	bool EditorViewport::CanRepeat(const UndoStack& undo) const
+	{
+		return m_Repeat && undo.GetLatestSerial() == m_Repeat->Serial && undo.GetRecordCount() == m_Repeat->RecordCount;
 	}
 
 	bool EditorViewport::RestoreSceneCamera(AssetHandle scene, std::vector<uint32_t>* outFrame)
@@ -493,6 +533,7 @@ namespace Strata
 		for (SceneView& view : m_Views)
 			view.PruneSceneCameras(keep);
 		std::erase_if(m_SceneCursors, [&keep](const auto& entry) { return !keep(entry.first); });
+		std::erase_if(m_SceneRulers, [&keep](const auto& entry) { return !keep(entry.first); });
 	}
 
 	bool EditorViewport::IsPickPending() const
@@ -543,6 +584,9 @@ namespace Strata
 		nlohmann::json cursors = nlohmann::json::object();
 		for (const auto& [scene, cursor] : m_SceneCursors)
 			cursors[scene.ToString()] = cursor.ToJson();
+		nlohmann::json rulers = nlohmann::json::object();
+		for (const auto& [scene, sceneRulers] : m_SceneRulers)
+			rulers[scene.ToString()] = RulersToJson(sceneRulers);
 		return {
 			{ "Strata", { { "Format", c_StateFormat }, { "Version", c_StateVersion } } },
 			{ "Camera", first.GetCamera().ToJson() },
@@ -555,6 +599,7 @@ namespace Strata
 			{ "Split", { m_Split.x, m_Split.y } },
 			{ "Maximized", m_MaximizedFrom ? nlohmann::json(SceneLayoutToString(*m_MaximizedFrom)) : nlohmann::json() },
 			{ "Cursors", std::move(cursors) },
+			{ "Rulers", std::move(rulers) },
 			{ "Visibility", m_Visibility.ToJson() }
 		};
 	}
@@ -570,6 +615,11 @@ namespace Strata
 		{
 			settings["Gizmo"] = GizmoOperationToString(m_ToolSettings.ResizeReturn);
 			settings[c_ResizeToolKey] = true;
+		}
+		else if (m_ToolSettings.Gizmo == GizmoOperation::Measure)
+		{
+			settings["Gizmo"] = GizmoOperationToString(GizmoOperation::None);
+			settings[c_MeasureToolKey] = true;
 		}
 		return settings;
 	}
@@ -619,6 +669,13 @@ namespace Strata
 					toolSettings.Gizmo = GizmoOperation::Resize;
 				}
 			}
+			if (const nlohmann::json* measure = JsonUtils::Find(*settingsJson, c_MeasureToolKey))
+			{
+				if (!measure->is_boolean())
+					return fail(fmt::format("settings: '{}' must be true or false", c_MeasureToolKey));
+				if (measure->get<bool>())
+					toolSettings.Gizmo = GizmoOperation::Measure;
+			}
 		}
 		const nlohmann::json* camerasJson = JsonUtils::Find(json, "Cameras");
 		std::map<AssetHandle, EditorCamera> sceneCameras;
@@ -653,6 +710,24 @@ namespace Strata
 				if (!cursor)
 					return fail(fmt::format("cursor of scene {}: {}", key, error));
 				sceneCursors.insert_or_assign(*scene, *cursor);
+			}
+		}
+		// The scenes' rulers (a file from before them has none).
+		std::map<AssetHandle, std::vector<ViewportRuler>> sceneRulers;
+		if (const nlohmann::json* rulersJson = JsonUtils::Find(json, "Rulers"))
+		{
+			if (!rulersJson->is_object())
+				return fail("'Rulers' must be an object of scene handles");
+			for (const auto& [key, value] : rulersJson->items())
+			{
+				const std::optional<UUID> scene = UUID::FromString(key);
+				if (!scene || !scene->IsValid())
+					return fail(fmt::format("rulers: '{}' is not a scene handle", key));
+				std::optional<std::vector<ViewportRuler>> rulers = RulersFromJson(value, &error);
+				if (!rulers)
+					return fail(fmt::format("rulers of scene {}: {}", key, error));
+				if (!rulers->empty())
+					sceneRulers.insert_or_assign(*scene, std::move(*rulers));
 			}
 		}
 		// The other views, each from its defaults (a file from before the views has none).
@@ -742,6 +817,7 @@ namespace Strata
 		m_Split = split;
 		m_ActiveView = static_cast<uint32_t>(activeView);
 		m_SceneCursors = std::move(sceneCursors);
+		m_SceneRulers = std::move(sceneRulers);
 		m_Visibility.FromJson(visibilityJson ? *visibilityJson : nlohmann::json::object());
 		KeepActiveViewShown();
 		m_LayoutVersion++;
@@ -797,6 +873,9 @@ namespace Strata
 		m_LayoutVersion++;
 		m_Cursor = SceneCursor();
 		m_SceneCursors.clear();
+		m_Rulers.clear();
+		m_SceneRulers.clear();
+		m_RulersVersion++;
 		// The colors belong to the editor's theme, not to a project.
 		const ViewportToolSettings theme = m_ToolSettings;
 		m_ToolSettings = ViewportToolSettings();

@@ -30,7 +30,7 @@ namespace Strata
 		float SizeScale = 1.0f;            // Multiplies every particle's size
 		glm::vec4 Tint = glm::vec4(1.0f);  // Multiplies every particle's color (linear)
 		float Brightness = 1.0f;           // Multiplies every particle's emission
-		float CullDistance = 0.0f;         // Meters beyond which it neither simulates nor draws; 0: the asset's (read by the renderer's pass, V2)
+		float CullDistance = 0.0f;         // Meters from the camera beyond which renderers draw none of it (it still simulates); 0: the asset's
 		ParticleStopAction StopAction = ParticleStopAction::None;
 	};
 

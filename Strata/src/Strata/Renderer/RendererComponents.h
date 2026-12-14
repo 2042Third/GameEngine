@@ -208,6 +208,38 @@ namespace Strata
 		static constexpr float c_MinExtent = 0.01f; // Meters: a box of no size would reflect nothing
 	};
 
+	// A material projected onto the opaque, lit surfaces inside a box (a decal): the entity's box of Size meters, centered on
+	// its origin along its axes (times its scale), projects along its -Y axis, so a decal above a floor lies on the floor; the
+	// material's texture runs along its X axis (u) and its Z axis (v, the image's top toward -Z). Its base color's alpha, times
+	// Opacity, says how much of each surface it covers; it replaces the surface's base color, normal, roughness, metallic,
+	// occlusion and emission where it covers it, each as its Affects switch says. Surfaces turned away from the projection fade
+	// out past NormalFade, and the box's top and bottom over EdgeFade. Decals with a higher SortOrder lie over lower ones.
+	// Skipped while its material or that material's base color map loads. Meshes with ReceiveDecals off, transparent and
+	// unlit surfaces take none (DeveloperGuide "Decals").
+	struct DecalComponent
+	{
+		AssetHandle Material = UUID::Null();       // A regular material: base color and alpha, normal, roughness and metallic, occlusion, emission
+		glm::vec3 Size = { 1.0f, 1.0f, 1.0f };      // Meters along the entity's X (width), Y (the projection's depth) and Z (height)
+		float Opacity = 1.0f;                       // Multiplies the coverage (the base color's alpha)
+		float NormalFade = 60.0f;                   // Degrees between a surface's normal and the projection where it starts to fade (gone at 90)
+		float EdgeFade = 0.1f;                      // Share of the box's half depth over which it fades toward its top and bottom faces
+		bool AffectsColor = true;                   // Replaces the base color
+		bool AffectsNormal = true;                  // Replaces the normal with its normal map's (none: the surface's stays)
+		bool AffectsSurface = true;                 // Replaces roughness, metallic and occlusion
+		bool AffectsEmission = true;                // Replaces the emission
+		int32_t SortOrder = 0;                      // Higher lies over lower where decals overlap (then the entity's ID)
+		float FadeStart = 0.0f;                     // Meters from the camera where it starts fading out (within [0, FadeEnd])
+		float FadeEnd = 0.0f;                       // Meters from the camera where it has faded out (0: it never fades with distance)
+
+		static constexpr float c_MinSize = 0.001f;   // Meters: a box of no size projects nothing
+		static constexpr float c_MaxNormalFade = 89.0f;
+		static constexpr int32_t c_SortOrderRange = 1000;
+
+		// The box it projects through, in meters along the entity's axes: Size, each side at least c_MinSize (what the renderer
+		// draws and the editor's tools measure).
+		glm::vec3 GetBoxSize() const { return glm::max(Size, glm::vec3(c_MinSize)); }
+	};
+
 	// The tone curve of PostProcessComponent. The values are script and file API: they never change; new curves are appended.
 	enum class TonemapOperator : uint8_t
 	{

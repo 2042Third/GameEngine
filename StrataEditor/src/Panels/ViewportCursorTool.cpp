@@ -3,9 +3,11 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorPlacement.h"
+#include "Editor/EditorViewport.h"
 #include "Editor/EditorVisibility.h"
 #include "Editor/SceneCursor.h"
 #include "Editor/SceneRaycast.h"
+#include "Editor/ViewportToolSettings.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
@@ -206,6 +208,10 @@ namespace Strata
 		if (ImGui::MenuItem("Cursor to World Origin"))
 			RunEditorCommand(context, commands, "viewport.setCursor", { { "at", "origin" } });
 		UI::ItemProbe::Record("Viewport.CursorMenu.ToOrigin");
+		// Blender's Snap menu: the grid is the one moves snap to (the move step).
+		if (ImGui::MenuItem("Cursor to Grid"))
+			RunEditorCommand(context, commands, "viewport.setCursor", { { "at", "grid" } });
+		UI::ItemProbe::Record("Viewport.CursorMenu.ToGrid");
 		ImGui::Separator();
 		const SceneCursor& cursor = context.GetSceneCursor();
 		const bool movable = selection && editable;
@@ -218,6 +224,27 @@ namespace Strata
 				{ "keepOffsets", true } });
 		}
 		UI::ItemProbe::Record("Viewport.CursorMenu.SelectionToCursorKeepOffset", movable);
+		if (ImGui::MenuItem("Selection to Grid", nullptr, false, movable))
+		{
+			RunEditorCommand(context, commands, "entity.moveTo", { { "entities", SelectionToJson(context) },
+				{ "grid", context.GetViewport().GetToolSettings().TranslateSnap } });
+		}
+		UI::ItemProbe::Record("Viewport.CursorMenu.SelectionToGrid", movable);
+		// The other selected entities to the active one's origin.
+		const Entity active = context.GetPrimarySelection();
+		const bool toActive = movable && active && context.GetSelection().size() > 1;
+		if (ImGui::MenuItem("Selection to Active", nullptr, false, toActive))
+		{
+			nlohmann::json others = nlohmann::json::array();
+			for (const UUID id : context.GetSelection())
+			{
+				if (id != active.GetUUID())
+					others.push_back(UUIDToJson(id));
+			}
+			RunEditorCommand(context, commands, "entity.moveTo", { { "entities", std::move(others) },
+				{ "position", ToJson(glm::vec3(context.GetActiveScene()->GetWorldTransform(active)[3])) } });
+		}
+		UI::ItemProbe::Record("Viewport.CursorMenu.SelectionToActive", toActive);
 		ImGui::EndPopup();
 		ImGui::PopID();
 	}

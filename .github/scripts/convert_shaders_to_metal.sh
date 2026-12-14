@@ -8,7 +8,8 @@
 # A failure prints "<source file>:1: error: <name>: <converter|metal>: <first lines>", and one c_KnownFailures lists
 # "known failure: <name>: <converter|metal>: <first lines>": not an error line, because CI's annotations take the first
 # few error lines of the job's logs, and the listed entries would take them all from the job's real failures. Exit 1 on
-# a failure not in c_KnownFailures, or when a listed entry now converts and compiles (the list only shrinks);
+# a failure not in c_KnownFailures, or when a listed entry now converts and compiles (an entry leaves once it converts;
+# entries join only with new shaders or new forms of a listed source that read the bindless table);
 # --report-only prints and never fails.
 set -u
 
@@ -19,8 +20,10 @@ set -u
 # be in device storage argument buffers." The forward pass's field variants (*Field.frag: the same source with
 # ST_FORWARD_FIELD, for frames that run global illumination), its rect light forms (*AreaLights.frag and
 # *AreaLightsField.frag: ST_AREA_LIGHTS, for frames whose scene has a rect light), the field variants of Ultra's GI
-# (*FieldNear.frag: ST_FORWARD_FIELD_NEAR, the near probes) and the prepass's light surface forms (*LightSurfaces.frag:
-# ST_PREPASS_LIGHT_SURFACES) read the same table and fail with the same reason.
+# (*FieldNear.frag: ST_FORWARD_FIELD_NEAR, the near probes), the prepass's light surface forms (*LightSurfaces.frag:
+# ST_PREPASS_LIGHT_SURFACES) and the opaque forms' decal twins (*Decals.frag: ST_DECALS, for frames with decals in view) read
+# the same table and fail with the same reason, as does the particles' fragment entry (VFX/Particle.frag: their textures
+# and normal maps).
 c_KnownFailures=(
 	GameUI/UIQuad.frag
 	Scene/DepthPrepass.frag
@@ -33,10 +36,16 @@ c_KnownFailures=(
 	Scene/DepthPrepassVelocity.frag
 	Scene/Forward.frag
 	Scene/ForwardAreaLights.frag
+	Scene/ForwardAreaLightsDecals.frag
 	Scene/ForwardAreaLightsField.frag
+	Scene/ForwardAreaLightsFieldDecals.frag
 	Scene/ForwardAreaLightsFieldNear.frag
+	Scene/ForwardAreaLightsFieldNearDecals.frag
+	Scene/ForwardDecals.frag
 	Scene/ForwardField.frag
+	Scene/ForwardFieldDecals.frag
 	Scene/ForwardFieldNear.frag
+	Scene/ForwardFieldNearDecals.frag
 	Scene/ForwardGlass.frag
 	Scene/ForwardGlassAreaLights.frag
 	Scene/ForwardGlassAreaLightsField.frag
@@ -69,6 +78,7 @@ c_KnownFailures=(
 	Scene/ForwardTransparentFieldNear.frag
 	Scene/SelectionMask.frag
 	Scene/ShadowMask.frag
+	VFX/Particle.frag
 )
 
 IsKnownFailure()

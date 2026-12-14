@@ -118,6 +118,10 @@ namespace Strata
 		// for), and on Body A's row a Swap button (one component.set). Left to the generic row for several joints or mixed values.
 		bool DrawJointBody(EditorContext& context, const PropertyDrawContext& row);
 
+		// A Particle System's Effect: the asset picker and an Edit button that opens the effect in the Asset tab (its effect
+		// editor), as the Scene view's preview bar does. The button is off while the selection names no effect or several.
+		bool DrawParticleEffect(EditorContext& context, const PropertyDrawContext& row);
+
 	}
 
 }

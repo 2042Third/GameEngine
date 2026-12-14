@@ -26,13 +26,19 @@
 		{
 			"Directory": "PhysicsPlayground",
 			"Name": "Physics Playground",
-			"Description": "Six physics stations and about 600 bodies to fly through and play with: stacks, dominoes, a ball pit, a goal and ghosts that pass through balls. Shoot, grab, pour and reset.",
+			"Description": "Seven physics stations and about 600 bodies to fly through and play with: stacks, dominoes, a ball pit, a goal, ghosts that pass through balls, and joints (a self-closing door, a pressure-plate door, a lever and gate, a chain lamp). Shoot, grab, pour and reset.",
 			"Picture": "Picture.png"
 		},
 		{
 			"Directory": "Tetris",
 			"Name": "Tetris",
 			"Description": "The falling-block classic, made by an AI agent through the editor alone: C++ game scripts, a game UI HUD and sounds.",
+			"Picture": "Picture.png"
+		},
+		{
+			"Directory": "FirstPerson",
+			"Name": "First Person Kit",
+			"Description": "A start for first-person games: walk, run, jump, look, pick up and throw crates, a lever that unlocks a hinged door, a room lit by a Room Probe, and main, pause and settings menus as prefabs, with rebinding.",
 			"Picture": "Picture.png"
 		}
 	]

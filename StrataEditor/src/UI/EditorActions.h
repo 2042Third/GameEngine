@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Editor/EditorPlacement.h"
+#include "Editor/TransformEdit.h"
 
 #include <Strata/Asset/AssetRegistration.h>
 #include <Strata/Core/UUID.h>
@@ -62,6 +63,13 @@ namespace Strata
 		// entity.duplicate of the selected entities (those below another selected one are copied with it); the copies become
 		// the selection. False, the selection unchanged, when nothing was selected or the duplicate failed.
 		bool DuplicateSelection(EditorContext& context, const EditorCommandRegistry& commands);
+		// Repeat Last (Blender's Shift+R, Edit > Repeat Last): duplicates the selection again and moves the copies as the last
+		// confirmed Shift+D moved (EditorViewport::GetRepeat), one undo step, while the history still ends with that step. When
+		// there is nothing to repeat, or the copies could not move there (a parent of zero scale), it changes nothing and says
+		// why in a notification. Returns whether it made copies.
+		bool RepeatLast(EditorContext& context, const EditorCommandRegistry& commands);
+		// Remembers the latest undo step as a duplicate and move by `delta` around `pivot`, which RepeatLast repeats.
+		void RecordRepeat(EditorContext& context, const TransformDelta& delta, TransformPivot pivot);
 		// entity.copy of the selected entities into the clipboard. False when nothing is selected or the copy failed.
 		bool CopySelection(EditorContext& context, const EditorCommandRegistry& commands);
 		// Copies the selected entities, then deletes them (one undo step: copying changes nothing).

@@ -97,8 +97,11 @@ TEST_SUITE("VFX.Contract")
 		CHECK(offsetof(GPUInitial, Color) == 128);
 		CHECK(offsetof(GPUCollision, Planes) == 48);
 		// Every structured buffer element is a multiple of 16 bytes.
-		for (size_t size : { sizeof(GPUParticle), sizeof(GPUEmitter), sizeof(GPUEmitterParams), sizeof(GPUInstance), sizeof(GPUSpawnRecord), sizeof(GPUStep) })
+		for (size_t size : { sizeof(GPUParticle), sizeof(GPUEmitter), sizeof(GPUEmitterParams), sizeof(GPUInstance), sizeof(GPUInstanceStep), sizeof(GPUSpawnRecord),
+				 sizeof(GPUStep), sizeof(GPUCollisionPrimitive) })
 			CHECK(size % 16 == 0);
+		CHECK(offsetof(GPUInstanceStep, FirstPrimitive) == 12);
+		CHECK(offsetof(GPUInstanceStep, PrimitiveCount) == 16);
 	}
 
 	TEST_CASE("Particle random numbers are stateless, in [0, 1) and differ by seed, spawn and stream")
@@ -806,8 +809,11 @@ TEST_SUITE("VFX.World")
 		CHECK(world.GetSpawnCount(instance, 0) == 6);
 		REQUIRE(world.FindStep(step)->Spawns.size() == 1);
 		const ParticleGPU::GPUSpawnRecord& spawn = world.FindStep(step)->Spawns[0];
-		CHECK(spawn.Start.Position.x == doctest::Approx(3.0f));
-		CHECK(spawn.End.Position.x == doctest::Approx(4.0f));
+		// The path is relative to the instance's origin, which follows the effect (at x = 4 after the step).
+		REQUIRE(world.FindStep(step)->Instances.size() == 1);
+		CHECK(world.FindStep(step)->Instances[0].Origin.x == doctest::Approx(4.0f));
+		CHECK(spawn.Start.Position.x == doctest::Approx(-1.0f));
+		CHECK(spawn.End.Position.x == doctest::Approx(0.0f));
 		CHECK(spawn.FirstOffset == doctest::Approx(0.5f));
 		pose.Position.x += 50.0f;
 		world.SetPose(instance, pose, true);
@@ -1107,6 +1113,12 @@ TEST_SUITE("VFX.System")
 			puff.MarkModified<ParticleSystemComponent>();
 			scene.OnUpdateRuntime(scene.GetFixedTimestep());
 			CHECK(world.GetInstanceSettings(instance)->Brightness == 3.0f);
+			// So does the cull distance renderers cull it by (0: the effect's own).
+			CHECK(world.GetInstanceSettings(instance)->CullDistance == 0.0f);
+			puff.GetComponent<ParticleSystemComponent>().CullDistance = 42.0f;
+			puff.MarkModified<ParticleSystemComponent>();
+			scene.OnUpdateRuntime(scene.GetFixedTimestep());
+			CHECK(world.GetInstanceSettings(instance)->CullDistance == 42.0f);
 
 			// Once finished, the played effect's entity is destroyed; the one that never played stays.
 			const UUID puffID = puff.GetUUID();

@@ -18,6 +18,7 @@
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Prefab.h>
 #include <Strata/Scene/Scene.h>
+#include <Strata/VFX/VFXComponents.h>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -276,7 +277,21 @@ namespace Strata
 
 			const auto now = std::chrono::steady_clock::now();
 			Ref<EntityTemplate> entityTemplate;
-			if (job.Type != AssetType::Mesh)
+			const bool effect = job.Type == AssetType::ParticleSystem;
+			AssetBounds::Result measured;
+			if (effect)
+			{
+				// Its bounds are its asset's: it waits for the asset as a prefab does (requested every frame it waits).
+				assets->RequestLoad(job.Asset);
+				measured.Bounds = EditorPlacement::GetEffectBounds(*assets, job.Asset);
+				if (!measured.Bounds.IsValid())
+				{
+					if (now - job.Start >= std::chrono::duration<double>(c_PlaceWaitSeconds))
+						return EditorCommandResult::Fail(fmt::format("'{}' did not load within {} s", job.Reference, c_PlaceWaitSeconds));
+					return std::nullopt;
+				}
+			}
+			else if (job.Type != AssetType::Mesh)
 			{
 				// Requested every frame it waits, so that it stays the most recently requested and is not evicted.
 				assets->RequestLoad(job.Asset);
@@ -290,7 +305,8 @@ namespace Strata
 				if (!job.TemplateResident)
 					job.TemplateResident = now;
 			}
-			const AssetBounds::Result measured = context.GetAssetBounds().Measure(*assets, job.Asset);
+			if (!effect)
+				measured = context.GetAssetBounds().Measure(*assets, job.Asset);
 			if (measured.Pending && now - job.TemplateResident.value_or(job.Start) < std::chrono::duration<double>(c_PlaceBoundsSeconds))
 				return std::nullopt;
 
@@ -324,13 +340,24 @@ namespace Strata
 			else
 			{
 				const std::string name = GetMeshName(*assets, job.Asset);
-				const Entity entity = parent ? target.CreateChildEntity(parent, name) : target.CreateEntity(name);
+				Entity entity = parent ? target.CreateChildEntity(parent, name) : target.CreateEntity(name);
 				if (!entity)
 					return RollBackEdit(transaction, fmt::format("The scene is full: it holds at most {} entities", Scene::c_MaxEntities), EditorCommandError::Failed);
 				transaction.TrackCreated(entity.GetUUID());
-				std::string error;
-				if (!ApplyComponents(entity, { { "MeshRenderer", { { "Mesh", UUIDToJson(job.Asset) } } } }, &error))
-					return RollBackEdit(transaction, error, EditorCommandError::Failed);
+				if (effect)
+				{
+					// Added directly, made with its effect, so that what observes its construction (the preview, the Effects
+					// system) sees it.
+					ParticleSystemComponent component;
+					component.Effect = job.Asset;
+					entity.AddComponent<ParticleSystemComponent>(component);
+				}
+				else
+				{
+					std::string error;
+					if (!ApplyComponents(entity, { { "MeshRenderer", { { "Mesh", UUIDToJson(job.Asset) } } } }, &error))
+						return RollBackEdit(transaction, error, EditorCommandError::Failed);
+				}
 				roots.push_back(entity);
 			}
 
@@ -510,19 +537,19 @@ namespace Strata
 		fallbackDistance["minimum"] = EditorPlacement::c_MinFallbackDistance;
 		fallbackDistance["maximum"] = EditorPlacement::c_GridFallbackDistance;
 		registry.Register(MayDefer({ "asset.place",
-			"Places a prefab, model or mesh where a ray, a Scene view pixel or a point lands, resting on the surface there, as a drop into the Scene "
-			"view does. One undo step. Exactly one of: ray {origin, direction}; viewport {x, y, width?, height?} (a pixel of the Scene view's image "
+			"Places a prefab, model, mesh or particle effect where a ray, a Scene view pixel or a point lands, resting on the surface there (an "
+			"effect's origin goes on the point: its bounds hold where its particles go), as a drop into the Scene view does. One undo step. Exactly one of: ray {origin, direction}; viewport {x, y, width?, height?} (a pixel of the Scene view's image "
 			"through its camera, as scene.raycast); point [x, y, z] with normal (default [0, 1, 0]), e.g. a scene.raycast hit. A ray or pixel that "
 			"hits nothing lands on the grid plane y = 0 within 500 m, else on the ray at fallbackDistance (default 10 m; for a pixel the editor "
 			"camera's distance to its target), unless requireSurface: then it fails. snap (meters) puts the point on that grid along the surface "
 			"and finds the height there; rotation ([x, y, z] degrees) and scale (uniform) apply over the asset's own. A mesh becomes an entity with "
-			"a Mesh Renderer, named after it. While the prefab or model loads it waits (at most 30 s), then up to 5 s for what its size needs "
+			"a Mesh Renderer, an effect one with a Particle System, named after it. While the prefab or model loads it waits (at most 30 s), then up to 5 s for what its size needs "
 			"(after that it places by the size known so far: bounds.pending true). Returns {id (the root), entities (every root), placedOn: "
 			"surface | grid | inFront | point, hitEntity (null unless surface), point, normal, translation, bounds {min, max, size, center, "
 			"pending}, snapped, view}; while playing it changes the running copy only. What is hidden for editing is never a surface, and with "
 			"viewport or view (with a ray: the view whose ghost it is) neither is what that view's local view does not show.",
 			ObjectSchema({
-				{ "asset", AssetSchema("The prefab, model or mesh to place") },
+				{ "asset", AssetSchema("The prefab, model, mesh or particle effect to place") },
 				{ "ray", RaySchema("Place where this ray lands (one of ray, viewport, point)") },
 				{ "viewport", ViewportPointSchema("Place where this pixel of the Scene view lands, through its camera (one of ray, viewport, point)") },
 				{ "view", ViewParameterSchema() },
@@ -549,10 +576,10 @@ namespace Strata
 				const std::string reference = parameters["asset"].get<std::string>();
 				const std::optional<FoundAsset> found = FindAsset(reference);
 				const AssetType type = found ? found->Type : AssetType::None;
-				if (type != AssetType::Prefab && type != AssetType::Model && type != AssetType::Mesh)
+				if (type != AssetType::Prefab && type != AssetType::Model && type != AssetType::Mesh && type != AssetType::ParticleSystem)
 				{
-					return EditorCommandResult::InvalidParameters(fmt::format("'{}' is a {}: asset.place places prefabs, models and meshes (component.set gives a "
-						"mesh renderer a material)", reference, AssetTypeToString(type)));
+					return EditorCommandResult::InvalidParameters(fmt::format("'{}' is a {}: asset.place places prefabs, models, meshes and particle effects "
+						"(component.set gives a mesh renderer a material)", reference, AssetTypeToString(type)));
 				}
 
 				// Exactly one place to put it, and the options that go with it.
@@ -631,6 +658,7 @@ namespace Strata
 				request.RequireSurface = requireSurface;
 				request.Rotation = rotation;
 				request.Scale = scale;
+				request.AtOrigin = EditorPlacement::PlacesAtOrigin(type);
 				// Through a view, what it does not show (its local view) is not a surface either.
 				const bool throughView = hasViewport || arguments.Has("view");
 				if (throughView)

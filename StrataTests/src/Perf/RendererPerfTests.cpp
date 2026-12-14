@@ -1928,3 +1928,123 @@ TEST_SUITE("PerfGPU.Renderer")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }
+
+TEST_SUITE("PerfGPU.VFX")
+{
+	TEST_CASE("Render cost of 100,000 cubes under 1,000 decals")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		Perf::ScopedApplicationJobSystem jobs;
+		SceneTestAssets assets;
+		// Render100kCubes' scene under 1,000 decals spread over the grid, each 6 m wide and projecting down onto the cubes' tops
+		// with a textured material whose color, normal and surface it lays: the CPU's decal list, the clusters' build and the
+		// forward pass's decal loop, against Render100kCubes (provisional: the reference machine sets the budgets).
+		constexpr size_t c_Count = 100'000;
+		constexpr int c_DecalsPerSide = 32;
+		constexpr uint32_t c_Decals = 1'000;
+		Scene scene("DecalCubes");
+		Perf::AddCameraAndLight(scene);
+		Perf::CreateCubeGrid(scene, c_Count);
+		MaterialProperties decalProperties;
+		std::vector<uint8_t> checker;
+		for (uint32_t texel = 0; texel < 64 * 64; texel++)
+		{
+			const bool dark = ((texel % 64) / 8 + texel / 512) % 2 == 0;
+			AppendPixel(checker, dark ? 60 : 200, dark ? 50 : 160, 40, 255);
+		}
+		decalProperties.BaseColorMap = assets.AddTexture(64, 64, checker, TextureFormat::RGBA8SRGB, TextureFilter::Linear);
+		decalProperties.NormalMap = assets.AddBumpyNormalMap(64);
+		decalProperties.Roughness = 0.3f;
+		const AssetHandle decalMaterial = assets.AddMaterial(decalProperties);
+		const float side = static_cast<float>(std::ceil(std::sqrt(static_cast<double>(c_Count)))) * Perf::c_GridSpacing;
+		const float cell = side / static_cast<float>(c_DecalsPerSide);
+		for (uint32_t index = 0; index < c_Decals; index++)
+		{
+			const int x = static_cast<int>(index) % c_DecalsPerSide;
+			const int z = static_cast<int>(index) / c_DecalsPerSide;
+			Entity entity = scene.CreateEntity("Decal");
+			entity.GetComponent<TransformComponent>().Translation = glm::vec3((static_cast<float>(x) + 0.5f) * cell - side * 0.5f, 1.0f,
+				(static_cast<float>(z) + 0.5f) * cell - side * 0.5f);
+			DecalComponent& decal = entity.AddComponent<DecalComponent>();
+			decal.Material = decalMaterial;
+			decal.Size = glm::vec3(6.0f, 2.0f, 6.0f);
+		}
+		SceneRenderer renderer(Perf::MeasuredRendererSpecification());
+		renderer.SetViewportSize(c_Width, c_Height);
+		const SceneCamera camera = GridView(c_Count);
+		for (int frame = 0; frame < 32 && renderer.GetStats().Decals < c_Decals; frame++)
+			REQUIRE(renderer.Render(scene, camera));
+		REQUIRE(renderer.GetStats().Decals == c_Decals);
+		const bool measuresGPU = Perf::MeasuresGPU();
+		std::vector<std::string> keys = { "PerfGPU.VFX.Decals1k" };
+		if (measuresGPU)
+			keys.push_back("PerfGPU.VFX.Decals1kGPU");
+		Perf::CheckBudgetsConfirmed(keys, [&]
+		{
+			const Perf::FrameMeasurement measurement = MeasureRender(gpu, renderer, scene, camera, "100k cubes under 1,000 decals");
+			CHECK(GetDrawnCounts(renderer).Instances == c_Count);
+			CHECK(renderer.GetStats().Decals == c_Decals);
+			CHECK(renderer.GetStats().DecalShading);
+			Perf::MetricValues values { { "PerfGPU.VFX.Decals1k", measurement.CPU.MedianMs } };
+			if (measuresGPU)
+				values.emplace("PerfGPU.VFX.Decals1kGPU", Perf::MeasureGPU(measurement));
+			return values;
+		});
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+}
+
+TEST_SUITE("Perf.VFX")
+{
+	TEST_CASE("10,000 decals come and go in one render scene sync each")
+	{
+		// A world cell or a scene of 10,000 decals streaming in and out: their records are sorted and merged in once per sync, not
+		// shifted per decal (RenderDecals). Times only the syncs; the entities are made and destroyed outside them.
+		constexpr uint32_t c_Decals = 10'000;
+		const AssetHandle stain;
+		const AssetHandle sign;
+		Scene scene("DecalSync");
+		RenderScene& renderScene = RenderScene::Get(scene);
+		renderScene.Sync(nullptr);
+		std::mt19937 random(7);
+		std::uniform_int_distribution<int32_t> order(-DecalComponent::c_SortOrderRange, DecalComponent::c_SortOrderRange);
+		std::vector<Entity> decals;
+		std::vector<double> addTimes;
+		std::vector<double> removeTimes;
+		const auto timeSync = [&]()
+		{
+			const auto start = std::chrono::steady_clock::now();
+			renderScene.Sync(nullptr);
+			return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+		};
+		const auto measure = [&]()
+		{
+			addTimes.clear();
+			removeTimes.clear();
+			for (uint32_t sample = 0; sample < 7; sample++)
+			{
+				decals.clear();
+				for (uint32_t index = 0; index < c_Decals; index++)
+				{
+					Entity entity = scene.CreateEntity("Decal");
+					entity.GetComponent<TransformComponent>().Translation = glm::vec3(static_cast<float>(index % 100), 0.0f, static_cast<float>(index / 100));
+					DecalComponent& decal = entity.AddComponent<DecalComponent>();
+					decal.Material = index % 2 == 0 ? stain : sign;
+					decal.SortOrder = order(random);
+					decals.push_back(entity);
+				}
+				addTimes.push_back(timeSync());
+				REQUIRE(renderScene.GetDecals().GetCount() == c_Decals);
+				scene.DestroyEntities(decals);
+				removeTimes.push_back(timeSync());
+				REQUIRE(renderScene.GetDecals().GetCount() == 0);
+			}
+			const Perf::Measurement add = Perf::Summarize(addTimes);
+			const Perf::Measurement remove = Perf::Summarize(removeTimes);
+			MESSAGE("10,000 decals added: median ", add.MedianMs, " ms; removed: median ", remove.MedianMs, " ms");
+			return Perf::MetricValues { { "Perf.VFX.DecalsAdd10k", add.MedianMs }, { "Perf.VFX.DecalsRemove10k", remove.MedianMs } };
+		};
+		Perf::CheckBudgetsConfirmed({ "Perf.VFX.DecalsAdd10k", "Perf.VFX.DecalsRemove10k" }, measure);
+	}
+}

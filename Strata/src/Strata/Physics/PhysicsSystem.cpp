@@ -56,7 +56,7 @@ namespace Strata
 	}
 
 	PhysicsSystem::PhysicsSystem(Scene& scene)
-		: m_Scene(scene), m_Settings(GetDefaultSettings())
+		: m_Scene(scene), m_Settings(GetDefaultSettings()), m_CollisionShapes(scene, *this)
 	{
 		m_Scene.RegisterService<ICollisionEventSource>(*this);
 		m_Scene.RegisterService<IBodyMotionQuery>(*this);
@@ -65,6 +65,7 @@ namespace Strata
 		m_Scene.RegisterService<ICharacterControl>(*this);
 		m_Scene.RegisterService<IPhysicsCapacity>(*this);
 		m_Scene.RegisterService<IPhysicsDiagnostics>(*this);
+		m_Scene.RegisterService<ICollisionShapes>(m_CollisionShapes);
 		m_Scene.RegisterService<IJointControl>(*this);
 		m_Scene.GetRegistry().ctx().insert_or_assign(PhysicsJointGizmoSource { this });
 	}
@@ -72,6 +73,7 @@ namespace Strata
 	PhysicsSystem::~PhysicsSystem()
 	{
 		OnRuntimeStop();
+		m_Scene.UnregisterService<ICollisionShapes>(m_CollisionShapes);
 		entt::registry& registry = m_Scene.GetRegistry();
 		if (const PhysicsJointGizmoSource* source = registry.ctx().find<PhysicsJointGizmoSource>(); source && source->System == this)
 			registry.ctx().erase<PhysicsJointGizmoSource>();

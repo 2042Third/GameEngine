@@ -582,8 +582,42 @@ namespace Strata
 		return true;
 	}
 
+	std::optional<uint32_t> ParticleTableBuilder::AddIntegratedCurveRow(const FloatCurve& curve, float scale, std::string* outError)
+	{
+		const std::optional<uint32_t> row = AddCurveRow(curve, scale, outError);
+		if (!row)
+			return std::nullopt;
+		if (*row + 1 >= ParticleGPU::c_NoRow)
+		{
+			Fail(outError, "the effect has too many curves");
+			return std::nullopt;
+		}
+		// The sums in the order the simulation once added them up (sample by sample in float), so the values stay as they were.
+		const size_t first = size_t(*row) * ParticleGPU::c_CurveSamples;
+		m_Curves.resize(first + 2 * ParticleGPU::c_CurveSamples);
+		float sum = 0.0f;
+		m_Curves[first + ParticleGPU::c_CurveSamples] = 0.0f;
+		for (uint32_t sample = 1; sample < ParticleGPU::c_CurveSamples; sample++)
+		{
+			sum += (m_Curves[first + sample - 1] + m_Curves[first + sample]) * 0.5f;
+			m_Curves[first + ParticleGPU::c_CurveSamples + sample] = sum;
+		}
+		return row;
+	}
+
 	bool ParticleTableBuilder::BakeValue(const ParticleValue& value, float scale, ParticleGPU::GPUValue& outValue, std::string* outError)
 	{
+		return BakeValueRows(value, scale, false, outValue, outError);
+	}
+
+	bool ParticleTableBuilder::BakeIntegratedValue(const ParticleValue& value, float scale, ParticleGPU::GPUValue& outValue, std::string* outError)
+	{
+		return BakeValueRows(value, scale, true, outValue, outError);
+	}
+
+	bool ParticleTableBuilder::BakeValueRows(const ParticleValue& value, float scale, bool integrated, ParticleGPU::GPUValue& outValue, std::string* outError)
+	{
+		const auto addRow = [&](const FloatCurve& curve) { return integrated ? AddIntegratedCurveRow(curve, scale, outError) : AddCurveRow(curve, scale, outError); };
 		uint32_t parameter = ParticleGPU::c_NoParameter;
 		if (!ResolveParameter(value.Parameter, false, parameter, outError))
 			return false;
@@ -601,7 +635,7 @@ namespace Strata
 				return true;
 			case ParticleValueMode::Curve:
 			{
-				const std::optional<uint32_t> row = AddCurveRow(value.Curve, scale, outError);
+				const std::optional<uint32_t> row = addRow(value.Curve);
 				if (!row)
 					return false;
 				outValue.Tables = *row | (ParticleGPU::c_NoRow << 16);
@@ -609,8 +643,8 @@ namespace Strata
 			}
 			case ParticleValueMode::CurveRange:
 			{
-				const std::optional<uint32_t> first = AddCurveRow(value.Curve, scale, outError);
-				const std::optional<uint32_t> second = first ? AddCurveRow(value.CurveMax, scale, outError) : std::nullopt;
+				const std::optional<uint32_t> first = addRow(value.Curve);
+				const std::optional<uint32_t> second = first ? addRow(value.CurveMax) : std::nullopt;
 				if (!second)
 					return false;
 				outValue.Tables = *first | (*second << 16);

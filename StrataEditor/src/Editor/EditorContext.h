@@ -75,6 +75,7 @@ namespace Strata
 	struct WorldSavedDocument;
 	struct WorldSavePlan;
 	class EditorWorld;
+	class VFXPreview;
 
 	enum class SceneState : uint8_t
 	{
@@ -311,6 +312,9 @@ namespace Strata
 		// scene starts without requests); Update advances it.
 		AnimationPreview& GetAnimationPreview();
 		AnimationPreview* FindAnimationPreview() const { return m_AnimationPreview.get(); }
+		// The particle effect preview of the edited scene (VFXPreview): the selected effects play in the Scene views while it
+		// is edited. Made with every edited scene; Update advances it while the scene is edited.
+		VFXPreview* FindVFXPreview() const { return m_VFXPreview.get(); }
 		// What assets draw around their origin (asset.info's bounds), cached per content stamp.
 		AssetBounds& GetAssetBounds() { return m_AssetBounds; }
 		// The animation graph debugger: the animator the graph editor debugs while the game runs, and the recordings of
@@ -840,6 +844,7 @@ namespace Strata
 
 		Ref<Scene> m_EditScene;
 		Scope<AnimationPreview> m_AnimationPreview; // Of m_EditScene: declared after it, so it goes first
+		Scope<VFXPreview> m_VFXPreview;             // Likewise
 		AssetBounds m_AssetBounds;
 		AnimationDebugger m_AnimationDebugger;
 		uint64_t m_PlaySession = 0;

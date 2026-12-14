@@ -47,6 +47,8 @@ namespace Strata
 		// the joints of selected bodies (SceneGizmoSettings::Joints).
 		bool ShowJoints = true;
 		bool ShowStats = false;      // Frame time, draw calls and loading assets over the image
+		// The edited scene's rulers (the Measure tool's, ViewportRuler); off, they show only while the Measure tool is on.
+		bool ShowRulers = true;
 		// Editor views (the editor camera while the game is not playing, see ViewportView::EditorView) light scenes that
 		// have no light of their own with a preview sun and sky (SceneRenderOptions::PreviewEnvironment).
 		bool PreviewLighting = true;

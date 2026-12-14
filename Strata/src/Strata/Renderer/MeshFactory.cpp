@@ -103,6 +103,49 @@ namespace Strata
 		return builder.Build("Cube", material);
 	}
 
+	Ref<Mesh> MeshFactory::CreateWedge(float size, AssetHandle material)
+	{
+		MeshBuilder builder;
+		const float h = size * 0.5f;
+		// The faces with whole quads, as the cube lays them out (Right x Up = Normal; V = 1 at the bottom): the bottom, the back
+		// and the slope, whose up runs from its low front edge to its high back edge.
+		struct Face
+		{
+			glm::vec3 Normal;
+			glm::vec3 Corners[4]; // Bottom left, bottom right, top right, top left, seen from the front
+		};
+		const glm::vec3 slopeNormal = glm::normalize(glm::vec3(0.0f, 1.0f, 1.0f));
+		const Face faces[] = {
+			{ { 0, -1, 0 }, { { -h, -h, -h }, { h, -h, -h }, { h, -h, h }, { -h, -h, h } } },
+			{ { 0, 0, -1 }, { { h, -h, -h }, { -h, -h, -h }, { -h, h, -h }, { h, h, -h } } },
+			{ slopeNormal, { { -h, -h, h }, { h, -h, h }, { h, h, -h }, { -h, h, -h } } }
+		};
+		for (const Face& face : faces)
+		{
+			const uint32_t a = builder.AddVertex(face.Corners[0], face.Normal, { 0.0f, 1.0f });
+			const uint32_t b = builder.AddVertex(face.Corners[1], face.Normal, { 1.0f, 1.0f });
+			const uint32_t c = builder.AddVertex(face.Corners[2], face.Normal, { 1.0f, 0.0f });
+			const uint32_t d = builder.AddVertex(face.Corners[3], face.Normal, { 0.0f, 0.0f });
+			builder.AddQuad(a, b, c, d);
+		}
+		// The two sides, right triangles whose right angle is at the bottom of the back face; their UVs are the cube's side faces'.
+		{
+			const glm::vec3 normal(1.0f, 0.0f, 0.0f);
+			const uint32_t a = builder.AddVertex({ h, -h, h }, normal, { 0.0f, 1.0f });
+			const uint32_t b = builder.AddVertex({ h, -h, -h }, normal, { 1.0f, 1.0f });
+			const uint32_t c = builder.AddVertex({ h, h, -h }, normal, { 1.0f, 0.0f });
+			builder.AddTriangle(a, b, c);
+		}
+		{
+			const glm::vec3 normal(-1.0f, 0.0f, 0.0f);
+			const uint32_t a = builder.AddVertex({ -h, -h, -h }, normal, { 0.0f, 1.0f });
+			const uint32_t b = builder.AddVertex({ -h, -h, h }, normal, { 1.0f, 1.0f });
+			const uint32_t c = builder.AddVertex({ -h, h, -h }, normal, { 0.0f, 0.0f });
+			builder.AddTriangle(a, b, c);
+		}
+		return builder.Build("Wedge", material);
+	}
+
 	Ref<Mesh> MeshFactory::CreateSphere(float radius, uint32_t segments, uint32_t rings, AssetHandle material)
 	{
 		segments = std::max(segments, 3u);

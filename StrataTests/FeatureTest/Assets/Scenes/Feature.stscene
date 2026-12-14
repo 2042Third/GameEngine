@@ -6998,6 +6998,309 @@
 					}
 				},
 				"ID": "F7E00000000A1086"
+			},
+			{
+				"Components": {
+					"BoxCollider": {
+						"HalfExtents": [
+							0.05,
+							1,
+							0.05
+						],
+						"Offset": [
+							0,
+							0,
+							0
+						]
+					},
+					"Name": {
+						"Name": "Script Joint Post"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							31,
+							3,
+							-16
+						]
+					}
+				},
+				"ID": "F7E00000000A3001"
+			},
+			{
+				"Components": {
+					"BoxCollider": {
+						"HalfExtents": [
+							0.5,
+							1,
+							0.05
+						],
+						"Offset": [
+							0,
+							0,
+							0
+						]
+					},
+					"Name": {
+						"Name": "Script Joint Door"
+					},
+					"RigidBody": {
+						"AngularDamping": 0.05,
+						"ContinuousCollision": false,
+						"Friction": 0.5,
+						"GravityScale": 1,
+						"IsTrigger": false,
+						"Layer": 0,
+						"LinearDamping": 0.05,
+						"LockRotationX": false,
+						"LockRotationY": false,
+						"LockRotationZ": false,
+						"Mass": 10,
+						"Restitution": 0,
+						"Type": "Dynamic"
+					},
+					"Script": {
+						"Scripts": [
+							{
+								"Class": "JointFeatures",
+								"Fields": {}
+							}
+						]
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							31.6,
+							3,
+							-16
+						]
+					}
+				},
+				"ID": "F7E00000000A3002"
+			},
+			{
+				"Components": {
+					"HingeJoint": {
+						"BodyA": "F7E00000000A3001",
+						"CollideConnected": false,
+						"Breakable": false,
+						"BreakForce": 10000.0,
+						"BreakTorque": 10000.0,
+						"Enabled": true,
+						"UseLimits": false,
+						"LowerAngle": -90.0,
+						"UpperAngle": 90.0,
+						"UseSpring": false,
+						"SpringStiffness": 1.0,
+						"SpringDamping": 1.0,
+						"TargetAngle": 0.0,
+						"UseMotor": false,
+						"MotorSpeed": 0.0,
+						"MaxMotorTorque": 100.0,
+						"Friction": 0.0
+					},
+					"Name": {
+						"Name": "Script Door Hinge"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							-0.55,
+							0,
+							0
+						]
+					}
+				},
+				"ID": "F7E00000000A3003",
+				"Parent": "F7E00000000A3002"
+			},
+			{
+				"Components": {
+					"Decal": {
+						"AffectsColor": true,
+						"AffectsEmission": true,
+						"AffectsNormal": true,
+						"AffectsSurface": true,
+						"EdgeFade": 0.25,
+						"FadeEnd": 60,
+						"FadeStart": 40,
+						"Material": "F7A0000000000003",
+						"NormalFade": 45,
+						"Opacity": 0.9,
+						"Size": [
+							2,
+							1,
+							1.5
+						],
+						"SortOrder": 2
+					},
+					"Name": {
+						"Name": "Feature Decal"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							1.5,
+							0,
+							6
+						]
+					}
+				},
+				"ID": "F7E00000000DEC01"
+			},
+			{
+				"Components": {
+					"Decal": {
+						"AffectsColor": false,
+						"AffectsEmission": false,
+						"AffectsNormal": false,
+						"AffectsSurface": false,
+						"EdgeFade": 0.1,
+						"FadeEnd": 0,
+						"FadeStart": 0,
+						"Material": "F7A0000000000003",
+						"NormalFade": 60,
+						"Opacity": 1,
+						"Size": [
+							1,
+							1,
+							1
+						],
+						"SortOrder": 0
+					},
+					"Name": {
+						"Name": "Feature Decal Switches"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							1.5,
+							0,
+							6
+						]
+					}
+				},
+				"ID": "F7E00000000DEC02"
+			},
+			{
+				"Components": {
+					"MeshRenderer": {
+						"CastShadows": true,
+						"Material": "F7A0000000000003",
+						"Mesh": "0000000000000001",
+						"ReceiveDecals": false
+					},
+					"Name": {
+						"Name": "Decal Shy Cube"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							0.3,
+							0.3,
+							0.3
+						],
+						"Translation": [
+							2.2,
+							0.15,
+							5.5
+						]
+					}
+				},
+				"ID": "F7E00000000DEC03"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Script Effect"
+					},
+					"ParticleSystem": {
+						"Effect": "F7A00000000EF001",
+						"PlayOnStart": false
+					},
+					"Script": {
+						"Scripts": [
+							{
+								"Class": "EffectFeatures",
+								"Fields": {}
+							}
+						]
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							0,
+							0.5,
+							-2
+						]
+					}
+				},
+				"ID": "F7E00000000E5001"
 			}
 		],
 		"Name": "Feature",

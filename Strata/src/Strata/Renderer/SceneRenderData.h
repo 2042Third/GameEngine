@@ -38,6 +38,8 @@ namespace Strata
 		// The face of an area light (LightSurfaceComponent): the prepass marks it for screen-space reflections
 		// (c_SurfaceLightMarker) and reflection probe captures draw its emission as 0
 		constexpr uint32_t c_InstanceLightSurface = 4u;
+		// Its MeshRendererComponent's ReceiveDecals is off: the forward pass's decal forms skip their loop (Include/Decals.slang)
+		constexpr uint32_t c_InstanceNoDecals = 8u;
 
 		constexpr uint32_t c_LightPoint = 0u;
 		constexpr uint32_t c_LightSpot = 1u;
@@ -73,7 +75,7 @@ namespace Strata
 			glm::vec4 DirectionalLightColor;     // rgb: color * intensity
 			glm::vec4 AmbientColor;
 			glm::vec4 EnvironmentParams;         // x: intensity, y: rotation (radians), z: specular mip count, w: enabled
-			glm::uvec4 LightCounts;              // x: punctual lights in the light buffer
+			glm::uvec4 LightCounts;              // x: punctual lights in the light buffer, z: decals in the decal buffer (DecalData)
 			glm::uvec4 ClusterGrid;              // xyz: light clusters along screen x, screen y and depth, w: lights per cluster
 			glm::vec4 ClusterDepth;              // Depth slice = log(view depth) * x + y; z, w: near and far view depth
 			glm::vec4 TimeParams;                // x: scene time in seconds
@@ -330,6 +332,34 @@ namespace Strata
 		// LightRecord::Source.y of a rect light that shines from both faces.
 		constexpr float c_LightRecordTwoSided = 1.0f;
 
+		// A decal of a scene's render decals (RenderDecals; DecalComponent) as the forward pass's decal forms read it (scene set SRV 67,
+		// Include/Decals.slang), in world space, so a frame's list does not depend on the camera: the box's coordinates of a world
+		// position p are (dot(AxisX.xyz, d), dot(AxisY.xyz, d), dot(AxisZ.xyz, d)) with d = p - Center, each within [-0.5, 0.5] inside
+		// it (the rows of the inverse of the entity's world matrix times its Size). Shaders take the center relative to the camera
+		// as the vertices are (float, minus FrameConstants::CameraPosition), so a decal keeps its place on the surfaces it lies on
+		// far from the origin.
+		struct DecalData
+		{
+			glm::vec4 AxisX = glm::vec4(0.0f);  // xyz: the box's u per world meter (the first row), w: the center's world x
+			glm::vec4 AxisY = glm::vec4(0.0f);  // xyz: the projection's depth per meter (its normal: the top face's), w: world y
+			glm::vec4 AxisZ = glm::vec4(0.0f);  // xyz: the box's v per meter, w: world z
+			// x: Opacity, y: the cosine where the normal fade starts (NormalFade), z: 1 / (EdgeFade / 2) (0: no edge fade), w: the
+			// distance where the fade with distance ends (0: none)
+			glm::vec4 Fades = glm::vec4(0.0f);
+			// x: the material slot (u_Materials), y: c_Decal* flags, z: the distance where the fade with distance starts (as
+			// float bits), w: 0
+			glm::uvec4 Material = glm::uvec4(0u);
+		};
+		static_assert(sizeof(DecalData) == 80);
+		// DecalData::Material.y: what the decal replaces (DecalComponent's Affects switches).
+		constexpr uint32_t c_DecalAffectsColor = 1u;
+		constexpr uint32_t c_DecalAffectsNormal = 2u;
+		constexpr uint32_t c_DecalAffectsSurface = 4u;
+		constexpr uint32_t c_DecalAffectsEmission = 8u;
+		// The decals a light cluster lists at most (Scene/DecalClusters.comp; ST_DECALS_PER_CLUSTER): the topmost ones where more
+		// reach it.
+		constexpr uint32_t c_MaxDecalsPerCluster = 32;
+
 		// Shadows of point and spot lights (SceneRenderer's local shadows): a spot light has one view of the lights' atlas, a point
 		// light six (a cube's faces: +X, -X, +Y, -Y, +Z, -Z). RendererQualitySettings::MaxShadowedLocalLights is at most this many;
 		// the atlas is the real ceiling (at 128-texel tiles with an eighth kept free, about 37, 149 and 597 point lights in a
@@ -488,6 +518,14 @@ namespace Strata
 			glm::vec4 CenterRadius; // xyz: view-space center, w: radius
 		};
 		static_assert(sizeof(LightBounds) == 16);
+
+		// The view-space box that holds a decal's box (Scene/DecalClusters.comp), parallel to the frame's DecalData.
+		struct DecalBounds
+		{
+			glm::vec4 Center;  // xyz: view-space center
+			glm::vec4 Extents; // xyz: half extents along the view's axes
+		};
+		static_assert(sizeof(DecalBounds) == 32);
 
 		// Push constants shared by the image-based lighting compute shaders.
 		struct IBLParameters
@@ -658,8 +696,12 @@ namespace Strata
 			float PreviousDepthOffset;   // dot(camera position - the previous camera's, PreviousForward)
 			float ResampleWeight;        // The current frame's least weight halfway between the history's texels; 0 = off
 			glm::vec4 PreviousForward;   // xyz: the previous camera's forward; w: the depth scale of the rejection's margin
+			// 1 when effects wrote the reactive mask this frame (SceneEffectFrame's TranslucentFramebuffer): the current frame
+			// weighs at least the mask's value. 0: the mask is not read.
+			uint32_t ReactiveMask;
+			uint32_t Padding[3];
 		};
-		static_assert(sizeof(TemporalParameters) == 64 && offsetof(TemporalParameters, PreviousForward) == 48);
+		static_assert(sizeof(TemporalParameters) == 80 && offsetof(TemporalParameters, PreviousForward) == 48 && offsetof(TemporalParameters, ReactiveMask) == 64);
 		// The history's alpha holds the pixel's signed view distance within this (the largest half float), the sky's.
 		constexpr float c_TemporalSkyDistance = 65504.0f;
 

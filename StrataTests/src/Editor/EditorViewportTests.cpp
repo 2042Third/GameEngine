@@ -715,6 +715,63 @@ TEST_SUITE("Editor.Viewport")
 		CHECK(restored.ReadJson({ { "ShowGrid", 3 }, { "Quality", "extreme" } }, &error));
 	}
 
+	TEST_CASE("The snap targets, base and alignment round trip; files from 0.9.0 load their step and older editors read it")
+	{
+		ViewportToolSettings settings;
+		settings.SnapTo = { SnapTarget::Vertex, SnapTarget::EdgeCenter, SnapTarget::Cursor };
+		settings.SnapWith = SnapBase::Median;
+		settings.AlignToSurface = true;
+		nlohmann::json json = nlohmann::json::object();
+		settings.WriteJson(json);
+		CHECK(json["SnapTargets"] == nlohmann::json::array({ "Vertex", "EdgeCenter", "Cursor" }));
+		// Without a step older editors read the default one.
+		CHECK(json["SnapTo"] == "Increment");
+		CHECK(json["SnapBase"] == "Median");
+		CHECK(json["AlignToSurface"] == true);
+		ViewportToolSettings restored;
+		std::string error;
+		REQUIRE_MESSAGE(restored.ReadJson(json, &error), error);
+		CHECK(restored.SnapTo == settings.SnapTo);
+		CHECK_FALSE(restored.SnapTo.GetStep());
+		CHECK(restored.SnapWith == SnapBase::Median);
+		CHECK(restored.AlignToSurface);
+
+		// A step with elements saves the step for older editors.
+		settings.SnapTo = { SnapTarget::Grid, SnapTarget::Surface };
+		settings.WriteJson(json);
+		CHECK(json["SnapTo"] == "Grid");
+		CHECK(json["SnapTargets"] == nlohmann::json::array({ "Grid", "Surface" }));
+
+		// 0.9.0 wrote the step alone.
+		ViewportToolSettings old;
+		REQUIRE_MESSAGE(old.ReadJson({ { "Snap", true }, { "SnapTo", "Grid" } }, &error), error);
+		CHECK(old.SnapTo == SnapTargets { SnapTarget::Grid });
+		CHECK(old.SnapWith == SnapBase::Closest);
+		CHECK_FALSE(old.AlignToSurface);
+
+		for (const nlohmann::json& invalid : { nlohmann::json { { "SnapTo", "Vertex" } }, nlohmann::json { { "SnapTargets", "Vertex" } },
+			nlohmann::json { { "SnapTargets", nlohmann::json::array() } }, nlohmann::json { { "SnapTargets", { "Grid", "Increment" } } },
+			nlohmann::json { { "SnapTargets", { "Vertex", 3 } } }, nlohmann::json { { "SnapBase", "Nearest" } }, nlohmann::json { { "AlignToSurface", 1 } } })
+		{
+			CAPTURE(invalid.dump());
+			ViewportToolSettings unchanged = restored;
+			CHECK_FALSE(unchanged.ReadJson(invalid, &error));
+			CHECK(unchanged.SnapTo == restored.SnapTo);
+		}
+
+		// The set keeps one step: turning one on turns the other off.
+		SnapTargets targets = { SnapTarget::Increment, SnapTarget::Vertex };
+		targets.Set(SnapTarget::Grid, true);
+		CHECK(targets == SnapTargets { SnapTarget::Grid, SnapTarget::Vertex });
+		CHECK(targets.GetFeatureKinds() == SceneFeatureMask::Vertex);
+		CHECK(targets.HasElements());
+		CHECK_FALSE(SnapTargets { SnapTarget::Grid }.HasElements());
+		CHECK(ViewportToolSettings().GetSnapStepText(GizmoOperation::Translate) == "0.5 m");
+		ViewportToolSettings elementsOnly;
+		elementsOnly.SnapTo = { SnapTarget::Vertex, SnapTarget::Surface };
+		CHECK(elementsOnly.GetSnapStepText(GizmoOperation::Translate) == "Vertex, Surface");
+	}
+
 	TEST_CASE("A viewport state file from before the tool settings loads whole and saves the same flat settings")
 	{
 		// EditorViewport.json as editors wrote it when every key was ViewportSettings'.
@@ -739,8 +796,12 @@ TEST_SUITE("Editor.Viewport")
 		saved["Pivot"] = "Median";
 		saved["ShowJoints"] = true;
 		saved["SnapTo"] = "Increment";
+		saved["SnapTargets"] = { "Increment" };
+		saved["SnapBase"] = "Closest";
+		saved["AlignToSurface"] = false;
 		saved["EditPoseKept"] = true;
 		saved["SelectThrough"] = false;
+		saved["ShowRulers"] = true;
 		CHECK(viewport.GetToolSettings().Pivot == TransformPivot::Median);
 		CHECK(viewport.ToJson()["Settings"] == saved);
 		CHECK(viewport.GetSettingsJson() == saved);
@@ -827,10 +888,11 @@ TEST_SUITE("Editor.Viewport")
 		// Every value and its parameter name, as the commands returned them when every setting was ViewportSettings' (and the view
 		// they belong to, a parameter too).
 		const nlohmann::json defaults = {
-			{ "allColliders", false }, { "canvasMode", false }, { "cellBounds", false }, { "debugView", "none" }, { "editPose", "clipStart" },
+			{ "alignToSurface", false }, { "allColliders", false }, { "canvasMode", false }, { "cellBounds", false }, { "debugView", "none" }, { "editPose", "clipStart" },
 			{ "gameUI", false }, { "gameView", { { "height", 720 }, { "mode", "free" }, { "width", 1280 } } }, { "gizmo", "Translate" },
 			{ "grid", true }, { "joints", true }, { "pilotGameCamera", false }, { "pivot", "Median" }, { "previewLighting", true }, { "quality", "project" }, { "rotateSnap", 15.0 },
-			{ "scaleSnap", 0.1f }, { "sceneGizmos", true }, { "selectThrough", false }, { "selectionOutline", true }, { "snap", false }, { "snapTo", "Increment" }, { "space", "World" },
+			{ "rulers", true }, { "scaleSnap", 0.1f }, { "sceneGizmos", true }, { "selectThrough", false }, { "selectionOutline", true }, { "snap", false }, { "snapBase", "Closest" },
+			{ "snapTo", { "Increment" } }, { "space", "World" },
 			{ "stats", false }, { "translateSnap", 0.5 }, { "view", 1 } };
 		CHECK(harness.Run("viewport.getSettings") == defaults);
 		const EditorCommand* setSettings = harness.Commands.Find("viewport.setSettings");
@@ -847,7 +909,7 @@ TEST_SUITE("Editor.Viewport")
 
 		// The tools' errors name their parameters, and an invalid value of either part changes nothing.
 		for (const auto& [invalid, message] : { std::pair<nlohmann::json, const char*> { { { "gizmo", "Bad" } },
-			"Parameter 'gizmo' must be \"None\", \"Translate\", \"Rotate\", \"Scale\" or \"Resize\"" },
+			"Parameter 'gizmo' must be \"None\", \"Translate\", \"Rotate\", \"Scale\", \"Resize\" or \"Measure\"" },
 			{ { { "gameView", 3 } }, "Parameter 'gameView' must be an object {mode, width, height}" },
 			{ { { "gameView", { { "depth", 1 } } } }, "Parameter 'gameView' has no 'depth' (mode, width, height)" },
 			{ { { "gameView", { { "width", 2 } } } }, "Parameter 'gameView.width' must be an integer from 16 to 8192" },
@@ -1054,13 +1116,13 @@ TEST_SUITE("Editor.Viewport")
 			nlohmann::json settings = harness.Run("viewport.getSettings");
 			for (const char* key : { "grid", "selectionOutline", "sceneGizmos", "allColliders", "joints", "stats", "previewLighting", "gameUI", "canvasMode", "gizmo",
 				"space", "pivot", "snap", "snapTo", "translateSnap", "rotateSnap", "scaleSnap", "debugView", "gameView", "pilotGameCamera", "editPose", "cellBounds",
-				"quality", "selectThrough",
+				"quality", "selectThrough", "snapBase", "alignToSurface", "rulers",
 				"view" })
 			{
 				CAPTURE(key);
 				CHECK(settings.contains(key));
 			}
-			CHECK(settings.size() == 25);
+			CHECK(settings.size() == 28);
 			CHECK(settings["quality"] == "project");
 			CHECK(settings["canvasMode"] == false);
 			CHECK(settings["editPose"] == "clipStart");
@@ -1076,9 +1138,23 @@ TEST_SUITE("Editor.Viewport")
 			settings = harness.Run("viewport.setSettings", { { "grid", false }, { "gameUI", true }, { "previewLighting", false }, { "gizmo", "Rotate" },
 				{ "space", "Local" }, { "snap", true }, { "rotateSnap", 45 }, { "allColliders", true }, { "debugView", "streaming" }, { "canvasMode", true },
 				{ "cellBounds", true }, { "pivot", "IndividualOrigins" }, { "snapTo", "Grid" } });
-			CHECK(settings["snapTo"] == "Grid");
-			CHECK(harness.Context.GetViewport().GetToolSettings().SnapTo == SnapTarget::Grid);
-			CHECK(harness.Error("viewport.setSettings", { { "snapTo", "Vertex" } }) == "Parameter 'snapTo' must be \"Increment\" or \"Grid\"");
+			CHECK(settings["snapTo"] == nlohmann::json::array({ "Grid" }));
+			CHECK(harness.Context.GetViewport().GetToolSettings().SnapTo == SnapTargets { SnapTarget::Grid });
+			CHECK(harness.Error("viewport.setSettings", { { "snapTo", "Corner" } }).starts_with("Parameter 'snapTo' must be a list of"));
+			CHECK(harness.Error("viewport.setSettings", { { "snapTo", { "Grid", "Increment" } } }).find("both \"Increment\" and \"Grid\"") != std::string::npos);
+			CHECK(harness.Error("viewport.setSettings", { { "snapTo", nlohmann::json::array() } }).find("at least one") != std::string::npos);
+			CHECK(harness.Error("viewport.setSettings", { { "snapTo", { "Vertex", "vertex" } } }).find("twice") != std::string::npos);
+			CHECK(harness.Error("viewport.setSettings", { { "snapBase", "Nearest" } }).starts_with("Parameter 'snapBase' must be"));
+			// Names match without regard to case, one or a list; the set keeps the menu's order.
+			settings = harness.Run("viewport.setSettings", { { "snapTo", { "surface", "VERTEX", "grid" } }, { "snapBase", "active" }, { "alignToSurface", true } });
+			CHECK(settings["snapTo"] == nlohmann::json::array({ "Grid", "Vertex", "Surface" }));
+			CHECK(settings["snapBase"] == "Active");
+			CHECK(settings["alignToSurface"] == true);
+			const ViewportToolSettings& tools = harness.Context.GetViewport().GetToolSettings();
+			CHECK(tools.SnapTo == SnapTargets { SnapTarget::Grid, SnapTarget::Vertex, SnapTarget::Surface });
+			CHECK(tools.SnapWith == SnapBase::Active);
+			CHECK(tools.AlignToSurface);
+			settings = harness.Run("viewport.setSettings", { { "snapTo", "Grid" }, { "snapBase", "Closest" }, { "alignToSurface", false } });
 			CHECK(settings["pivot"] == "IndividualOrigins");
 			CHECK(harness.Context.GetViewport().GetToolSettings().Pivot == TransformPivot::IndividualOrigins);
 			// The 3D cursor is a pivot; a name that is none is refused.

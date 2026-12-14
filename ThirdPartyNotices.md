@@ -58,6 +58,8 @@ version, license, Strata's files, what was derived) and its license's full text 
 | [Esoterica](https://github.com/BobbyAnguelov/Esoterica) | c99a946 | MIT | `StrataEditor/src/Editor/AnimationGraphEdit.h`, `AnimationGraphEdit.cpp`, `AnimationGraphNavigation.h`, `AnimationGraphNavigation.cpp`, `AnimationGraphValidation.h`, `AnimationGraphValidation.cpp`, `StrataEditor/src/UI/AnimationGraphCanvas.h`, `AnimationGraphCanvas.cpp`, `AnimationStateMachineCanvas.h`, `AnimationStateMachineCanvas.cpp`, `AnimationGraphEditor.h`, `AnimationGraphEditor.cpp`, `AnimationGraphViews.h`, `AnimationGraphViews.cpp`, `AnimationBoneMaskView.h`, `AnimationBoneMaskView.cpp` | The animation graph editor, ported into Strata's style: the link rules of flow graphs (no self links, equal types, no cycles, an input's link replaced, pose outputs feeding one input) and the transition rules of state machine graphs (`Code/EngineTools/NodeGraph/NodeGraph_FlowGraph.cpp`, `NodeGraph_StateMachineGraph.cpp`); the node view's grid, panning, zoom around the mouse, bezier links, pin and link hit tests, selection, box selection, node and link drags, context menus, comment boxes that move the nodes inside them and copy and paste, and the state machine view's states, entry state, transition arrows, transition drags and double clicks into child graphs (`NodeGraph_View.cpp`); the graph editor's navigation bar, navigation to nodes, control parameter preview values and renames that rename their uses, property grid and compilation log (`Code/EngineTools/Animation/ResourceEditors/ResourceEditor_AnimationGraph.cpp`); the bone mask editor's weight tree, feathering toggles and weight colors (`ResourceEditor_Skeleton.cpp`) |
 | [Esoterica](https://github.com/BobbyAnguelov/Esoterica) | c99a946 | MIT | `Strata/src/Strata/Animation/Graph/AnimationGraphDebug.h`, `AnimationGraphDebug.cpp`, `StrataEditor/src/Editor/AnimationDebugger.h`, `AnimationDebugger.cpp`, `StrataEditor/src/UI/AnimationGraphDebuggerView.h`, `AnimationGraphDebuggerView.cpp` | The animation graph debugger, ported into Strata's style: the graph recording's ring of updates with their parameters and node states (`Code/Engine/Animation/Graph/Animation_RuntimeGraph_Recording.*`); what a debug view shows of an update: active nodes, pose tasks and sampled events (`Code/Engine/Animation/Debug/DebugView_Animation.cpp`); the graph editor's debug target, debugger window and recorder (`Code/EngineTools/Animation/ResourceEditors/ResourceEditor_AnimationGraph.cpp`) and debug information found by the document's ids (`Code/EngineTools/Animation/ToolsGraph/Animation_ToolsGraph_UserContext.h`) |
 | [Esoterica](https://github.com/BobbyAnguelov/Esoterica) | c99a946 | MIT | `Strata/src/Strata/Math/FloatCurve.h`, `FloatCurve.cpp` | The particle effects' curves: piecewise cubic Hermite segments with free or locked tangents, their evaluation, editing and sorting (`Code/Base/Math/FloatCurve.*`) and the Hermite spline (`Code/Base/Math/Curves.h`, `CubicHermite::GetPoint`) |
+| [Esoterica](https://github.com/BobbyAnguelov/Esoterica) | c99a946 | MIT | `StrataEditor/src/UI/CurveEditor.h`, `CurveEditor.cpp` | The effect editor's curve editor, ported onto Strata's theme, font-relative sizes and keymap: the canvas with its grid and legend, framing the curve, panning and zooming around the mouse (time or values alone with a modifier), point handles dragged within the view, in and out tangent handles locked to their half of the point (slopes from the handle's direction), free and locked tangents, the point and canvas context menus (`Code/Base/Imgui/ImguiCurveEditor.h`, `ImguiCurveEditor.cpp`) |
+| [FidelityFX Parallel Sort](https://github.com/GPUOpen-Effects/FidelityFX-ParallelSort) | 0c539948 | MIT | `Strata/shaders/VFX/Sort.comp.slang`, `Strata/src/Strata/VFX/ParticleSort.h`, `ParticleSort.cpp` | The particles' depth sort: the stable 4-bit radix sort's kernels (count, reduce, scan, scan-add, scatter), their table sizes and the indirect setup, ported from `ffx-parallelsort/FFX_ParallelSort.h` and `sample/src/Common/shaders/ParallelSortCS.hlsl` with group-shared scans in place of wave intrinsics |
 
 radiance-cascades-lab:
 
@@ -151,6 +153,30 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+FidelityFX Parallel Sort:
+
+```
+Copyright (c) 2020-2021 Advanced Micro Devices, Inc. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
 ## Sample assets
 
 The sample projects under `Samples/` (and the games exported from them) use the asset packs below. Each sample's
@@ -163,6 +189,8 @@ are in the public domain; CC-BY packs ask for the attribution given here, which 
 | Physics Playground | Kenney Impact Sounds, Interface Sounds, UI Pack, Kenney Fonts | https://kenney.nl/assets/impact-sounds, https://kenney.nl/assets/interface-sounds, https://kenney.nl/assets/ui-pack, https://kenney.nl/assets/kenney-fonts | Kenney | CC0 1.0 | |
 | Open World | Kenney Nature Kit, Kenney Fonts | https://kenney.nl/assets/nature-kit, https://kenney.nl/assets/kenney-fonts | Kenney | CC0 1.0 | |
 | Open World | Khronos glTF Sample Assets: Fox | https://github.com/KhronosGroup/glTF-Sample-Assets/tree/edc7c9e67c639d230715049ee31f9a96a6babbbe/Models/Fox | PixelMannen; tomkranis; @AsoboStudio and @scurest | CC0 1.0 (model); CC BY 4.0 (rigging, animation, glTF conversion) | Fox: model by PixelMannen (CC0 1.0); rigging and animation by tomkranis (CC BY 4.0), © 2014, tomkranis; glTF conversion by @AsoboStudio and @scurest (CC BY 4.0), © 2017, @AsoboStudio and @scurest |
+| First Person Kit | Poly Haven Concrete Wall 008, Concrete Floor 02, Wooden Planks, Wooden Crate 02, Barrel 03, Hanging Industrial Lamp | https://polyhaven.com/a/concrete_wall_008, https://polyhaven.com/a/concrete_floor_02, https://polyhaven.com/a/wooden_planks, https://polyhaven.com/a/wooden_crate_02, https://polyhaven.com/a/barrel_03, https://polyhaven.com/a/hanging_industrial_lamp | Dario Barresi and Charlotte Baglioni; Rob Tuytel; James Ray Cock and Jurita Burger; Serhii Khromov; Kuutti Siitonen | CC0 1.0 | |
+| First Person Kit | Kenney Impact Sounds, UI Pack | https://kenney.nl/assets/impact-sounds, https://kenney.nl/assets/ui-pack | Kenney | CC0 1.0 | |
 | Third-Person Adventure | three.js example models: RobotExpressive | https://github.com/mrdoob/three.js/blob/f67dcda032208b367f5965bbd835c16f839909c8/examples/models/gltf/RobotExpressive/RobotExpressive.glb | Tomás Laulhé (Quaternius); modifications by Don McCurdy | CC0 1.0 | |
 | Third-Person Adventure | Kenney Platformer Kit, Impact Sounds, Interface Sounds, UI Pack, Kenney Fonts | https://kenney.nl/assets/platformer-kit, https://kenney.nl/assets/impact-sounds, https://kenney.nl/assets/interface-sounds, https://kenney.nl/assets/ui-pack, https://kenney.nl/assets/kenney-fonts | Kenney | CC0 1.0 | |
 | Third-Person Adventure | Poly Haven: Kloofendal 48d Partly Cloudy (Pure Sky) | https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky | Greg Zaal; sky edits by Jarod Guest | CC0 1.0 | |

@@ -207,8 +207,11 @@ namespace Strata
 	void RegisterBatchCommands(EditorCommandRegistry& registry); // editor.batch (Commands/BatchCommands.cpp)
 	void RegisterPlacementCommands(EditorCommandRegistry& registry); // scene.raycast, asset.place (Commands/PlacementCommands.cpp)
 	void RegisterResizeCommands(EditorCommandRegistry& registry); // entity.resize (Commands/ResizeCommands.cpp)
+	void RegisterArrayCommands(EditorCommandRegistry& registry); // entity.array (Commands/ArrayCommands.cpp)
 	// viewport.setCursor, viewport.getCursor and entity.moveTo (Commands/CursorCommands.cpp)
 	void RegisterCursorCommands(EditorCommandRegistry& registry);
+	// viewport.addRuler, viewport.getRulers and viewport.clearRulers (Commands/RulerCommands.cpp)
+	void RegisterRulerCommands(EditorCommandRegistry& registry);
 	void RegisterViewportCommands(EditorCommandRegistry& registry);
 	void RegisterScriptCommands(EditorCommandRegistry& registry);
 	void RegisterInputCommands(EditorCommandRegistry& registry);
@@ -223,6 +226,7 @@ namespace Strata
 	void RegisterPhysicsCommands(EditorCommandRegistry& registry);
 	void RegisterLightingCommands(EditorCommandRegistry& registry); // lighting.* (EditorLightingCommands.cpp)
 	void RegisterAudioCommands(EditorCommandRegistry& registry); // audio.* (Commands/AudioCommands.cpp)
+	void RegisterVFXCommands(EditorCommandRegistry& registry); // vfx.* (EditorVFXCommands.cpp)
 	void RegisterUICommands(EditorCommandRegistry& registry);      // ui.create, ui.layout, ui.hitTest (EditorUICommands.cpp)
 	void RegisterUIInputCommands(EditorCommandRegistry& registry); // input.click, input.type (EditorInputCommands.cpp)
 

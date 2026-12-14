@@ -621,6 +621,57 @@ TEST_SUITE("Editor.Visibility")
 		CHECK_FALSE(ViewportSelection::FindNextAlongRay({}, hits[0].HitEntity.GetUUID()));
 	}
 
+	TEST_CASE("A click on a decal picks the topmost decal covering the spot, the surface where none does")
+	{
+		VisibilityEditor editor("DecalPickProject");
+		const std::string wall = editor.AddCube("Wall", glm::vec3(0.0f));
+		// Decals 0.4 m wide over the wall's front face (z = 0.5), turned to project along -Z onto it (+Y out of the wall): the
+		// lower one over x -0.3 to 0.1, the upper one over -0.1 to 0.3, one turned the other way over -0.5 to -0.1.
+		const std::string material = editor.Run("material.create", { { "path", "Materials/Stain.stmat" } })["asset"].get<std::string>();
+		const auto addDecal = [&](const char* name, float x, int32_t sortOrder, float turn = 90.0f)
+		{
+			const nlohmann::json components = { { "Transform", { { "Translation", { x, 0.0f, 0.5f } }, { "Rotation", { turn, 0.0f, 0.0f } } } },
+				{ "Decal", { { "Material", material }, { "SortOrder", sortOrder }, { "Size", { 0.4, 1.0, 0.4 } } } } };
+			return editor.Run("entity.create", { { "name", name }, { "components", components } })["id"].get<std::string>();
+		};
+		const std::string lower = addDecal("Lower", -0.1f, 0);
+		const std::string upper = addDecal("Upper", 0.1f, 1);
+		addDecal("Turned Away", -0.3f, 2, -90.0f);
+		Scene& scene = *editor.Context.GetActiveScene();
+		scene.UpdateWorldTransforms();
+		const auto pickAt = [&](float x)
+		{
+			const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, Ray(glm::vec3(x, 0.0f, 5.0f), glm::vec3(0.0f, 0.0f, -1.0f)));
+			REQUIRE(hit);
+			REQUIRE(hit->HitEntity == editor.Find(wall));
+			const Entity picked = ViewportSelection::FindDecalAt(scene, *hit, editor.Visibility(), 1);
+			return picked ? UUIDToJson(picked.GetUUID()).get<std::string>() : std::string();
+		};
+
+		// Where both lie, the upper one (by SortOrder); where only the lower one does, it; outside both, the wall's surface.
+		CHECK(pickAt(0.0f) == upper);
+		CHECK(pickAt(-0.2f) == lower); // The decal turned away from the wall covers nothing there
+		CHECK(pickAt(0.4f) == std::string());
+		// Hidden or locked in the view: passed over.
+		editor.Run("viewport.hide", { { "entities", { upper } } });
+		CHECK(pickAt(0.0f) == lower);
+		editor.Run("viewport.reveal");
+		editor.Run("viewport.lock", { { "entities", { upper } } });
+		CHECK(pickAt(0.0f) == lower);
+		editor.Run("viewport.lock", { { "entities", { upper } }, { "locked", false } });
+		// A decal that changes nothing (every switch off) or has no material: not seen, not picked.
+		editor.Run("component.set", { { "entity", upper }, { "component", "Decal" }, { "values", { { "AffectsColor", false }, { "AffectsNormal", false },
+			{ "AffectsSurface", false }, { "AffectsEmission", false } } } });
+		CHECK(pickAt(0.0f) == lower);
+		editor.Run("component.set", { { "entity", lower }, { "component", "Decal" }, { "values", { { "Material", UUIDToJson(UUID::Null()) } } } });
+		CHECK(pickAt(0.0f) == std::string());
+		editor.Run("component.set", { { "entity", lower }, { "component", "Decal" }, { "values", { { "Material", material } } } });
+		CHECK(pickAt(0.0f) == lower);
+		// A surface that receives no decals shows none: the click takes it.
+		editor.Run("component.set", { { "entity", wall }, { "component", "MeshRenderer" }, { "values", { { "ReceiveDecals", false } } } });
+		CHECK(pickAt(0.0f) == std::string());
+	}
+
 	TEST_CASE("The hiding and selection keys are Blender's in both presets, and Alt+click lists while Alt+left drag orbits")
 	{
 		const EditorKeymap keymap = EditorKeymap::CreateDefault();

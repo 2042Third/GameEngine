@@ -76,7 +76,7 @@ namespace Strata
 		// it draws none (Gizmos off): a box takes only icons the view shows.
 		float GetIconDistance(bool gizmosShown);
 
-		// The lights and cameras (drawn as icons, no surface to hit) whose origin the view shows inside the rectangle, within
+		// The lights, cameras and decals (drawn as icons, no surface of their own to hit) whose origin the view shows inside the rectangle, within
 		// `iconDistance` of the camera (GetIconDistance; 0: none), and that the view does not leave out and are not locked:
 		// what a box selects of them, through or not.
 		std::vector<UUID> FindIconEntities(Scene& scene, const SceneQueryView& view, const SceneScreenRect& rect, const EditorVisibility& visibility,
@@ -119,6 +119,14 @@ namespace Strata
 		// Click cycling: the entity after `current` along the ray's hits (nearest first, wrapping), when `current` is one of
 		// them; invalid otherwise.
 		Entity FindNextAlongRay(std::span<const SceneRayHit> hits, UUID current);
+
+		// A decal covers less of a surface than this (RenderDecals::GetCoverage) where a click lands: the click takes the surface.
+		constexpr float c_DecalPickCoverage = 0.05f;
+		// The decal a click on a surface picks (what the person sees there): the topmost decal (drawing order) whose box holds
+		// the hit point and that covers it at least c_DecalPickCoverage as the renderer weighs it (its material's alpha aside:
+		// its textures are on the GPU), where the hit mesh receives decals and the decal can draw and changes something; one
+		// the view leaves out or that is locked is passed over. Invalid when none does.
+		Entity FindDecalAt(Scene& scene, const SceneRayHit& hit, const EditorVisibility& visibility, uint32_t slot);
 
 		// Select Similar: the selection's own entities, then every other entity of the scene like one of them (`kind`),
 		// leaving out what the Scene view hides for editing and what is locked, as Blender leaves out what cannot be selected.

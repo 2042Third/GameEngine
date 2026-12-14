@@ -12,6 +12,7 @@
 #include "Editor/ProjectTemplates.h"
 #include "Editor/SceneRecovery.h"
 #include "Editor/SettingsFileWriter.h"
+#include "Editor/VFXPreview.h"
 #include "Panels/ActivityPanel.h"
 #include "Panels/AnimationGraphPanel.h"
 #include "Panels/AssetInspectorPanel.h"
@@ -27,6 +28,7 @@
 #include "Panels/SceneHierarchyPanel.h"
 #include "Panels/StreamingPanel.h"
 #include "Panels/ViewportGizmoTool.h"
+#include "Panels/ViewportMeasureTool.h"
 #include "Panels/ViewportModalTool.h"
 #include "Panels/ViewportPanel.h"
 #include "Panels/ViewportResizeTool.h"
@@ -1202,6 +1204,7 @@ namespace Strata
 		m_KeymapWindow.Draw(panelContext);
 		m_RecoveryDialog.Draw(panelContext);
 		m_CreatePrefabDialog.Draw(m_Context, m_Commands);
+		m_ArrayDialog.Draw(m_Context, m_Commands);
 		// Closed with changes still on offer ("Later"): a toast says where they are.
 		const bool recoveryOpen = m_RecoveryDialog.IsOpen();
 		if (m_RecoveryDialogWasOpen && !recoveryOpen && RecoveryDialog::HasOffer(m_Context))
@@ -1310,6 +1313,9 @@ namespace Strata
 			return true;
 		// A live graph preview advances by the frame's time: at the idle rate it would play in a few frames a second.
 		if (const AnimationPreview* preview = m_Context.FindAnimationPreview(); preview && preview->IsAnimating())
+			return true;
+		// A playing effect preview steps at the scene's rate: at the idle rate it would stutter.
+		if (const VFXPreview* preview = m_Context.FindVFXPreview(); preview && preview->IsAnimating() && !m_Context.IsPlaying())
 			return true;
 		if (m_Context.IsPlaying())
 		{
@@ -2005,7 +2011,9 @@ namespace Strata
 			return;
 		}
 
-		if (ImGui::BeginMenu("Edit"))
+		const bool editMenu = ImGui::BeginMenu("Edit");
+		UI::ItemProbe::Record("Menu.Edit");
+		if (editMenu)
 		{
 			const std::string undo = m_Context.GetUndoStack().GetUndoName();
 			const std::string redo = m_Context.GetUndoStack().GetRedoName();
@@ -2025,6 +2033,13 @@ namespace Strata
 				EditorActions::Paste(m_Context, m_Commands);
 			if (ImGui::MenuItem("Duplicate", KeymapInput::GetShortcutText(KeymapActions::c_Duplicate), false, selected && editable))
 				EditorActions::DuplicateSelection(m_Context, m_Commands);
+			// Blender's Shift+R, also for a keymap without that chord.
+			const bool repeatable = selected && editable && m_Context.GetViewport().CanRepeat(m_Context.GetUndoStack());
+			if (ImGui::MenuItem("Repeat Last (Duplicate and Move)", KeymapInput::GetShortcutText(KeymapActions::c_RepeatLast), false, repeatable))
+				EditorActions::RepeatLast(m_Context, m_Commands);
+			ImGui::SetItemTooltip("%s", repeatable ? "Duplicate the selection again and move the copies as far as the last Shift+D moved them"
+				: "Repeats a Shift+D duplicate and move right after it: duplicate and move something first");
+			UI::ItemProbe::Record("Menu.Edit.RepeatLast", repeatable);
 			if (ImGui::MenuItem("Rename", KeymapInput::GetShortcutText(KeymapActions::c_Rename), false, selected && editable))
 				RenameEntity(m_Context.GetPrimarySelection().GetUUID());
 			if (ImGui::MenuItem("Delete", KeymapInput::GetShortcutText(KeymapActions::c_Delete), false, selected && editable))
@@ -2053,6 +2068,13 @@ namespace Strata
 			}
 			if (ImGui::MenuItem("Reset Layout"))
 				m_ResetLayout = true;
+			ImGui::Separator();
+			// The Measure tool's rulers stay until cleared: here in every keymap (the Scene view's tool menu has it too).
+			const bool rulers = !m_Context.GetViewport().GetRulers().empty();
+			if (ImGui::MenuItem("Clear Rulers", nullptr, false, rulers))
+				RunEditorCommand(m_Context, m_Commands, "viewport.clearRulers", nlohmann::json::object());
+			ImGui::SetItemTooltip("Remove the edited scene's rulers (the Measure tool's); a view's menu hides them instead (Rulers)");
+			UI::ItemProbe::Record("Menu.View.ClearRulers", rulers);
 			ImGui::EndMenu();
 		}
 
@@ -2062,6 +2084,12 @@ namespace Strata
 		{
 			SceneHierarchyPanel::DrawCreateMenu(m_Context, m_Commands, m_CommandRunner, UUID::Null());
 			ImGui::Separator();
+			// Copies of the selection in a row or a ring (entity.array), as Blender's Array modifier lays them out.
+			const bool canArray = m_Context.GetPrimarySelection().IsValid() && m_Context.AcceptsEditShortcuts();
+			static const std::string arrayLabel = fmt::format("{}  Array...", Icons::Grid3X3); // Built once: the menu is drawn every frame it is open
+			if (ImGui::MenuItem(arrayLabel.c_str(), nullptr, false, canArray))
+				m_ArrayDialog.Open(m_Context.GetSelection());
+			UI::ItemProbe::Record("Menu.Entity.Array", canArray);
 			JointConnectMenu::DrawMenus(m_Context, m_Commands, "Menu.Entity.Connect");
 			ImGui::EndMenu();
 		}
@@ -2421,6 +2449,8 @@ namespace Strata
 						return KeymapHintArea::GizmoDrag;
 					if (dynamic_cast<const ViewportResizeTool*>(tool.get()))
 						return KeymapHintArea::ResizeDrag;
+					if (dynamic_cast<const ViewportMeasureTool*>(tool.get()))
+						return KeymapHintArea::Measure;
 				}
 			}
 			// A box being dragged (or Blender's B waiting): its modifiers and the way out.
@@ -2443,6 +2473,9 @@ namespace Strata
 			// The view under the mouse: a locked one pans where the others orbit and fly.
 			const ViewportPanel* view = m_Panels.Get<ViewportPanel>(EditorPanels::c_Viewport);
 			const uint32_t slot = view ? view->GetHoveredSlot() : 0;
+			// The Measure tool takes the left drag: its keys, not selection's.
+			if (m_Context.GetViewport().GetToolSettings().Gizmo == GizmoOperation::Measure && !KeymapInput::IsDragging(KeymapActions::c_Fly))
+				return KeymapHintArea::Measure;
 			if (slot != 0 && m_Context.GetViewport().GetView(slot).GetCamera().IsRotationLocked())
 				return KeymapHintArea::SceneViewLocked;
 			return KeymapInput::IsDragging(KeymapActions::c_Fly) ? KeymapHintArea::SceneViewFlying : KeymapHintArea::SceneView;

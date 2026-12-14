@@ -3492,6 +3492,318 @@ namespace Strata
 		}
 
 		////////////////////////////////////////////////////////////////////////////////
+		// Physics joints and grabs
+		////////////////////////////////////////////////////////////////////////////////
+
+		IJointControl* RequireJointControl(ScriptSystem& system, const char* function)
+		{
+			IJointControl* joints = system.GetScene().GetService<IJointControl>();
+			if (!joints)
+				system.ReportProblem(function, c_WithoutPhysics);
+			return joints;
+		}
+
+		// A physics joint a joint function acts on, with its state now.
+		struct JointTarget
+		{
+			IJointControl* Joints = nullptr;
+			Entity Joint;
+			PhysicsJointReading Reading;
+		};
+
+		// The joint `id` names, reporting why there is none: the entity does not exist, the scene plays without physics, or the
+		// entity is no physics joint.
+		std::optional<JointTarget> RequireJoint(ScriptSystem& system, StrataScriptEntityID id, const char* function)
+		{
+			JointTarget target;
+			target.Joint = RequireEntity(system, id, function);
+			target.Joints = target.Joint ? RequireJointControl(system, function) : nullptr;
+			if (!target.Joints)
+				return std::nullopt;
+			const std::optional<PhysicsJointReading> reading = target.Joints->GetJointState(target.Joint);
+			if (!reading)
+			{
+				system.ReportProblem(function, fmt::format("'{}' is no physics joint (an entity with a FixedJoint, HingeJoint, SliderJoint, BallJoint, "
+					"DistanceJoint, WheelJoint or MotorJoint component)", target.Joint.GetName()));
+				return std::nullopt;
+			}
+			target.Reading = *reading;
+			return target;
+		}
+
+		bool HostJointGetState(StrataScriptContext* context, StrataScriptEntityID joint, StrataScriptJointState* outState)
+		{
+			return HostCall("JointGetState", false, [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "JointGetState");
+				if (!system)
+					return false;
+				if (!outState)
+				{
+					system->ReportProblem("JointGetState", "the output pointer is null");
+					return false;
+				}
+				const std::optional<JointTarget> target = RequireJoint(*system, joint, "JointGetState");
+				if (!target)
+					return false;
+				const PhysicsJointReading& reading = target->Reading;
+				*outState = {};
+				outState->Type = static_cast<uint32_t>(reading.Type);
+				outState->State = static_cast<uint32_t>(reading.State);
+				outState->BodyA = reading.BodyA ? static_cast<uint64_t>(reading.BodyA.GetUUID()) : 0;
+				outState->BodyB = reading.BodyB ? static_cast<uint64_t>(reading.BodyB.GetUUID()) : 0;
+				outState->Value = reading.Value;
+				outState->Speed = reading.Speed;
+				WriteVector3(reading.Force, outState->Force);
+				WriteVector3(reading.Torque, outState->Torque);
+				return true;
+			});
+		}
+
+		bool HostJointBreak(StrataScriptContext* context, StrataScriptEntityID joint)
+		{
+			return HostCall("JointBreak", false, [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "JointBreak");
+				const std::optional<JointTarget> target = system ? RequireJoint(*system, joint, "JointBreak") : std::nullopt;
+				// A joint that is not Active (broken already, waiting, disabled) has nothing to break: an answer, not misuse.
+				return target && target->Joints->BreakJoint(target->Joint);
+			});
+		}
+
+		bool HostJointRepair(StrataScriptContext* context, StrataScriptEntityID joint)
+		{
+			return HostCall("JointRepair", false, [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "JointRepair");
+				const std::optional<JointTarget> target = system ? RequireJoint(*system, joint, "JointRepair") : std::nullopt;
+				return target && target->Joints->RepairJoint(target->Joint);
+			});
+		}
+
+		uint64_t HostPhysicsGrab(StrataScriptContext* context, StrataScriptEntityID entity, const float point[3], float maxForce, bool holdRotation)
+		{
+			return HostCall("PhysicsGrab", uint64_t(0), [&]() -> uint64_t
+			{
+				ScriptSystem* system = ResolveContext(context, "PhysicsGrab");
+				const Entity target = system ? RequireEntity(*system, entity, "PhysicsGrab") : Entity();
+				const std::optional<glm::vec3> worldPoint = target ? ReadVector3(*system, point, "point", "PhysicsGrab") : std::nullopt;
+				if (!worldPoint)
+					return 0;
+				if (!std::isfinite(maxForce) || maxForce < 0.0f)
+				{
+					system->ReportProblem("PhysicsGrab", "the maximum force must be finite and at least 0 (0: a hundred times the body's weight)");
+					return 0;
+				}
+				IJointControl* joints = RequireJointControl(*system, "PhysicsGrab");
+				if (!joints)
+					return 0;
+				const PhysicsGrabID grab = joints->Grab(target, *worldPoint, maxForce, holdRotation);
+				// An entity that owns no dynamic body (a wall, the floor, a kinematic platform, something switched off) is an answer, not
+				// misuse: players press Use at whatever is under the cursor, and scripts cannot tell bodies apart before they try.
+				if (grab == 0)
+					return 0;
+				// The target starts at the body's rotation, as the grab does: a move without a rotation keeps it.
+				glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
+				IBodyMotionQuery* motion = GetBodyMotion(*system);
+				const Entity body = motion ? motion->GetSimulatingBody(target) : Entity();
+				glm::vec3 translation(0.0f);
+				glm::vec3 scale(1.0f);
+				if (body && Math::DecomposeTransform(system->GetScene().GetWorldTransform(body), translation, rotation, scale))
+					rotation = glm::normalize(rotation);
+				else
+					rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+				system->AddGrab(grab, rotation);
+				return grab;
+			});
+		}
+
+		bool HostPhysicsMoveGrab(StrataScriptContext* context, uint64_t grab, const float position[3], const float rotation[4])
+		{
+			return HostCall("PhysicsMoveGrab", false, [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "PhysicsMoveGrab");
+				const std::optional<glm::vec3> target = system ? ReadVector3(*system, position, "position", "PhysicsMoveGrab") : std::nullopt;
+				if (!target)
+					return false;
+				std::optional<glm::quat> turn;
+				if (rotation)
+				{
+					turn = ReadRotation(*system, rotation, "PhysicsMoveGrab");
+					if (!turn)
+						return false;
+				}
+				// Only the scripts' own grabs, and an ended one is an answer: the body went, or play or a reload let go.
+				glm::quat* kept = system->FindGrabRotation(grab);
+				IJointControl* joints = kept ? system->GetScene().GetService<IJointControl>() : nullptr;
+				if (!joints)
+					return false;
+				if (turn)
+					*kept = *turn;
+				if (joints->MoveGrab(grab, *target, *kept))
+					return true;
+				system->RemoveGrab(grab);
+				return false;
+			});
+		}
+
+		bool HostPhysicsReleaseGrab(StrataScriptContext* context, uint64_t grab)
+		{
+			return HostCall("PhysicsReleaseGrab", false, [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "PhysicsReleaseGrab");
+				if (!system || !system->FindGrabRotation(grab))
+					return false;
+				system->RemoveGrab(grab);
+				IJointControl* joints = system->GetScene().GetService<IJointControl>();
+				return joints && joints->ReleaseGrab(grab);
+			});
+		}
+
+		////////////////////////////////////////////////////////////////////////////////
+		// Particle effects
+		////////////////////////////////////////////////////////////////////////////////
+
+		constexpr const char* c_WithoutEffects = "the scene plays without effects (the engine has no VFX module)";
+
+		IParticleControl* RequireParticleControl(ScriptSystem& system, const char* function)
+		{
+			IParticleControl* effects = system.GetScene().GetService<IParticleControl>();
+			if (!effects)
+				system.ReportProblem(function, c_WithoutEffects);
+			return effects;
+		}
+
+		// Runs `action(effects, entity, error)` on the entity a Particle* function names, reporting why it cannot (the entity
+		// does not exist, the scene plays without effects) and the reason the action leaves in `error`.
+		template<typename Result, typename Action>
+		Result ControlEffect(StrataScriptContext* context, StrataScriptEntityID entity, const char* function, Result failure, Action&& action)
+		{
+			return HostCall(function, failure, [&]() -> Result
+			{
+				ScriptSystem* system = ResolveContext(context, function);
+				const Entity target = system ? RequireEntity(*system, entity, function) : Entity();
+				IParticleControl* effects = target ? RequireParticleControl(*system, function) : nullptr;
+				if (!effects)
+					return failure;
+				std::string error;
+				const Result result = action(*effects, target, error);
+				if (!error.empty())
+					system->ReportProblem(function, error);
+				return result;
+			});
+		}
+
+		bool HostParticlePlay(StrataScriptContext* context, StrataScriptEntityID entity)
+		{
+			return ControlEffect(context, entity, "ParticlePlay", false,
+				[](IParticleControl& effects, Entity target, std::string& error) { return effects.Play(target, &error); });
+		}
+
+		bool HostParticleStop(StrataScriptContext* context, StrataScriptEntityID entity, bool clear)
+		{
+			return ControlEffect(context, entity, "ParticleStop", false,
+				[clear](IParticleControl& effects, Entity target, std::string& error) { return effects.Stop(target, clear, &error); });
+		}
+
+		bool HostParticlePause(StrataScriptContext* context, StrataScriptEntityID entity)
+		{
+			return ControlEffect(context, entity, "ParticlePause", false,
+				[](IParticleControl& effects, Entity target, std::string& error) { return effects.Pause(target, &error); });
+		}
+
+		bool HostParticleRestart(StrataScriptContext* context, StrataScriptEntityID entity)
+		{
+			return ControlEffect(context, entity, "ParticleRestart", false,
+				[](IParticleControl& effects, Entity target, std::string& error) { return effects.Restart(target, &error); });
+		}
+
+		bool HostParticleEmit(StrataScriptContext* context, StrataScriptEntityID entity, uint32_t count, int32_t emitter)
+		{
+			return ControlEffect(context, entity, "ParticleEmit", false,
+				[count, emitter](IParticleControl& effects, Entity target, std::string& error) { return effects.Emit(target, count, emitter, &error); });
+		}
+
+		bool HostParticleIsPlaying(StrataScriptContext* context, StrataScriptEntityID entity)
+		{
+			return ControlEffect(context, entity, "ParticleIsPlaying", false,
+				[](IParticleControl& effects, Entity target, std::string& error) { return effects.IsPlaying(target, &error); });
+		}
+
+		bool HostParticleIsAlive(StrataScriptContext* context, StrataScriptEntityID entity)
+		{
+			return ControlEffect(context, entity, "ParticleIsAlive", false,
+				[](IParticleControl& effects, Entity target, std::string& error) { return effects.IsAlive(target, &error); });
+		}
+
+		bool HostParticleSetParameter(StrataScriptContext* context, StrataScriptEntityID entity, StrataScriptString name, const float value[4])
+		{
+			return ControlEffect(context, entity, "ParticleSetParameter", false, [&](IParticleControl& effects, Entity target, std::string& error)
+			{
+				if (!value)
+				{
+					error = "the value pointer is null";
+					return false;
+				}
+				return effects.SetParameter(target, ScriptStringView(name), glm::vec4(value[0], value[1], value[2], value[3]), &error);
+			});
+		}
+
+		bool HostParticleSetSimulationSpeed(StrataScriptContext* context, StrataScriptEntityID entity, float speed)
+		{
+			return ControlEffect(context, entity, "ParticleSetSimulationSpeed", false,
+				[speed](IParticleControl& effects, Entity target, std::string& error) { return effects.SetSimulationSpeed(target, speed, &error); });
+		}
+
+		uint64_t HostEffectPlayAt(StrataScriptContext* context, StrataScriptAssetHandle effect, const float position[3], const float rotation[4], float scale)
+		{
+			return HostCall("EffectPlayAt", uint64_t(0), [&]() -> uint64_t
+			{
+				ScriptSystem* system = ResolveContext(context, "EffectPlayAt");
+				const std::optional<glm::vec3> worldPosition = system ? ReadVector3(*system, position, "position", "EffectPlayAt") : std::nullopt;
+				if (!worldPosition)
+					return 0;
+				const std::optional<glm::quat> worldRotation = rotation ? ReadRotation(*system, rotation, "EffectPlayAt") : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+				IParticleControl* effects = worldRotation ? RequireParticleControl(*system, "EffectPlayAt") : nullptr;
+				if (!effects)
+					return 0;
+				std::string error;
+				const EffectInstanceID instance = effects->PlayAt(AssetHandle(effect), *worldPosition, *worldRotation, scale, &error);
+				// No reason: play has ended (a death effect in OnDestroy when play stops), which is no misuse.
+				if (instance == 0 && !error.empty())
+					system->ReportProblem("EffectPlayAt", error);
+				return instance;
+			});
+		}
+
+		bool HostEffectStop(StrataScriptContext* context, uint64_t effect, bool clear)
+		{
+			return HostCall("EffectStop", false, [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "EffectStop");
+				IParticleControl* effects = system ? RequireParticleControl(*system, "EffectStop") : nullptr;
+				// An effect that ended (its particles gone, play stopped) is an answer, as for grabs: scripts drop the handle.
+				if (!effects || !effects->IsInstanceAlive(effect))
+					return false;
+				std::string error;
+				if (effects->StopInstance(effect, clear, &error))
+					return true;
+				system->ReportProblem("EffectStop", error);
+				return false;
+			});
+		}
+
+		bool HostEffectIsAlive(StrataScriptContext* context, uint64_t effect)
+		{
+			return HostCall("EffectIsAlive", false, [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "EffectIsAlive");
+				IParticleControl* effects = system ? RequireParticleControl(*system, "EffectIsAlive") : nullptr;
+				return effects && effects->IsInstanceAlive(effect);
+			});
+		}
+
+		////////////////////////////////////////////////////////////////////////////////
 		// The table
 		////////////////////////////////////////////////////////////////////////////////
 
@@ -3668,7 +3980,25 @@ namespace Strata
 	X(AnimatorSetVector) \
 	X(AnimatorSetID) \
 	X(AnimatorSetTarget) \
-	X(AnimatorSetJointTarget)
+	X(AnimatorSetJointTarget) \
+	X(JointGetState) \
+	X(JointBreak) \
+	X(JointRepair) \
+	X(PhysicsGrab) \
+	X(PhysicsMoveGrab) \
+	X(PhysicsReleaseGrab) \
+	X(ParticlePlay) \
+	X(ParticleStop) \
+	X(ParticlePause) \
+	X(ParticleRestart) \
+	X(ParticleEmit) \
+	X(ParticleIsPlaying) \
+	X(ParticleIsAlive) \
+	X(ParticleSetParameter) \
+	X(ParticleSetSimulationSpeed) \
+	X(EffectPlayAt) \
+	X(EffectStop) \
+	X(EffectIsAlive)
 
 		struct HostFunctionEntry
 		{

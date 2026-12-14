@@ -6,6 +6,7 @@
 #include "Editor/EditorViewport.h"
 #include "Editor/PlacementPreview.h"
 #include "Editor/SceneEdit.h"
+#include "Editor/VFXPreview.h"
 #include "Editor/ViewportToolSettings.h"
 
 #include <Strata/Asset/AssetManager.h>
@@ -123,6 +124,9 @@ namespace Strata
 		gizmos.Joints = settings.ShowJoints;
 		gizmos.AllJoints = false;
 		gizmos.JointEntities = outlined;
+		// Decals' boxes and arrows for the selection, icons for the others (a level's many decals would cover it in boxes).
+		gizmos.AllDecals = false;
+		gizmos.DecalEntities = outlined;
 		return gizmos;
 	}
 
@@ -489,6 +493,11 @@ namespace Strata
 					gizmos.Visibility = view.Visibility;
 				}
 				DrawSceneGizmos(m_DebugDraw, *scene, gizmos);
+				// The selected effects' emitter shapes, and the previewed effects' bounds when the preview shows them (the edited
+				// scene's: in Play the preview does not run).
+				VFXPreview::DrawGizmos(m_DebugDraw, *scene, m_Outlined, false);
+				if (const VFXPreview* preview = context.FindVFXPreview(); preview && preview->GetShowBounds() && !context.IsPlaying())
+					VFXPreview::DrawBounds(m_DebugDraw, *scene, preview->GetPreviewedEntities());
 			}
 			if (settings.CellBounds)
 				DrawCellBounds(context, view);

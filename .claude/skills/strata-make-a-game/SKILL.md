@@ -51,6 +51,23 @@ restyle with `material.set`, and a static box collider with its top at y = 0: dy
 on it) and "Post Process". Keep what fits your game and change or delete the rest
 (`entity.find {"name": "Ground"}` gives the IDs). Without a template the project has no scene.
 
+### Starting from the First Person kit
+
+For a first-person game, offer to start from `Samples/FirstPerson` instead of an empty project:
+`project.openSample {"sample": "FirstPerson", "directory": "<absolute>"}` copies it (`project.samples` lists the
+samples). It brings what every such game writes first, tested by `StrataEditor.FirstPerson`: the player
+(`Prefabs/Player.stprefab`, `Scripts/FirstPersonPlayer.cpp`: walk, run, jump, mouse and gamepad look, Interact through a
+raycast with a prompt naming the bound control, carrying and throwing with `Physics::Grab` on the "Held" collision layer,
+respawn), a hinged `Door` and a `Lever` that unlocks it (`physics.connect` hinges; set a lever's `Door` field per
+instance), and the main, pause and settings menus as prefabs (`Prefabs/Menus/`: graphics preset, volume, sensitivities,
+inverted look, rebinding that keeps the gamepad bindings). Keep the project's Gameplay input actions and collision layers
+(the scripts read `Gameplay/Move`, `Look`, `Jump`, `Run`, `Interact`, `Throw`, `Respawn`, `Pause` and the layers Player
+and Held), rename the project and game (`project.setGameInfo`), replace `Scenes/Level.stscene` with your level (the Player
+and menu prefabs dropped in: the pause and main menus find the settings menu by its name, "Settings Menu"), and point the
+main menu's `FirstScene` and the pause menu's `MainMenuScene` at your scenes (set the main menu's `AttractDelaySeconds` to
+0, or give your level a `DemoTour` of its own: the kit's demo walks the kit's level). Its `README.md` maps every file to what it
+does; its command script, `StrataTests/Editor/FirstPersonCommands.json.in`, shows how to play-test each part.
+
 Design the code for verification before writing it:
 
 - Rules in a plain C++ class without engine calls (`Scripts/TetrisGame.h/.cpp`), a `Script` class for input, time and
@@ -82,7 +99,7 @@ Design the code for verification before writing it:
   `.bin` and images it names, and `"directories": [...]` imports whole folders with their tree. Delete assets with
   `asset.delete` (refused while something uses them: `asset.findReferences` lists the users; deleted files go to the
   project's trash and `edit.undo` brings them back).
-- Built-in meshes: `Builtin/Cube`, `Sphere`, `Plane`, `Quad`, `Cylinder`, `Capsule`, `Cone`, `Torus` (also reachable
+- Built-in meshes: `Builtin/Cube`, `Sphere`, `Plane`, `Quad`, `Cylinder`, `Capsule`, `Cone`, `Torus`, `Wedge` (a ramp, rising toward -Z; also reachable
   from scripts: `Assets::Find("Builtin/Cube")`).
 - Animated characters: import a skinned `.glb`/`.gltf` (`asset.import`), then `animation.info {"asset": "<model>"}` for
   its clips (handles, names, durations). `prefab.instantiate` the model: the root is the animator, already playing the
@@ -512,6 +529,9 @@ The samples in `Samples/` were made this way; their `README.md` says how, and `S
 is each one's regression:
 
 - **Tetris**: scripted rules on a grid, a HUD, generated sounds.
+- **FirstPerson** (First Person Kit): a first-person controller, carrying and throwing with `Physics::Grab`, a door and a
+  lever on hinges, a room lit by a Room Probe, and the main, pause and settings menus as prefabs (above: start a game
+  from it).
 - **Showcase** (High Desert Outpost): terrain and props written by committed generators and imported, the scene laid out
   by a generated command script; three times of day as stations, each with its own baked reflection probe entities
   switched by `SetActive` (the old ones held on a second, so a box never falls to the sky); a camera tour over marker

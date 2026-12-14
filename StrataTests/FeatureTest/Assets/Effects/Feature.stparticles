@@ -435,6 +435,12 @@
 						]
 					},
 					{
+						"Type": "Noise",
+						"Strength": 0.3,
+						"Frequency": 0.6,
+						"Quality": "High"
+					},
+					{
 						"Type": "Flipbook",
 						"Columns": 4,
 						"Rows": 4,
@@ -495,6 +501,7 @@
 				],
 				"Renderer": {
 					"Mode": "Horizontal",
+					"Shape": "Puff",
 					"Pivot": [
 						0,
 						0.5

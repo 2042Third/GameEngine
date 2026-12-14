@@ -3,6 +3,7 @@
 #include "Editor/EditorContext.h"
 
 #include <Strata/Math/Ray.h>
+#include <Strata/Scene/Scene.h>
 
 #include <glm/gtc/quaternion.hpp>
 #include <spdlog/fmt/fmt.h>
@@ -287,6 +288,7 @@ namespace Strata
 		{
 			case GizmoOperation::Translate:
 			{
+				const bool moveSnap = snap && m_Steps.Moves;
 				if (m_Constraint == ModalConstraint::Axis)
 				{
 					// Along the axis as far as the mouse moved along the axis's line on the screen, per unit at the pivot.
@@ -301,10 +303,10 @@ namespace Strata
 						if (unitSquared > 1e-6f)
 							amount = glm::dot(m_Mouse - m_StartMouse, unit) / unitSquared;
 					}
-					if (snap && m_Steps.Grid && !m_Local)
+					if (moveSnap && m_Steps.Grid && !m_Local)
 						m_Amount = SnapToGridAlong(m_Key, amount);
 					else
-						m_Amount = snap ? RoundToStep(amount, m_Steps.Translate) : amount;
+						m_Amount = moveSnap ? RoundToStep(amount, m_Steps.Translate) : amount;
 					m_Offset = axis * m_Amount;
 					break;
 				}
@@ -321,21 +323,21 @@ namespace Strata
 					// The plane's two axes as the keys name them (Blender's Shift+Z: its X and Y, Strata's X and -Z).
 					const auto [first, second] = GetPlaneAxes(m_Key);
 					m_PlaneAmounts = glm::vec2(glm::dot(offset, GetKeyDirection(first)), glm::dot(offset, GetKeyDirection(second)));
-					if (snap && m_Steps.Grid && !m_Local)
+					if (moveSnap && m_Steps.Grid && !m_Local)
 					{
 						m_PlaneAmounts = glm::vec2(SnapToGridAlong(first, m_PlaneAmounts.x), SnapToGridAlong(second, m_PlaneAmounts.y));
 					}
-					else if (snap)
+					else if (moveSnap)
 					{
 						m_PlaneAmounts = glm::vec2(RoundToStep(m_PlaneAmounts.x, m_Steps.Translate), RoundToStep(m_PlaneAmounts.y, m_Steps.Translate));
 					}
 					offset = GetKeyDirection(first) * m_PlaneAmounts.x + GetKeyDirection(second) * m_PlaneAmounts.y;
 				}
-				else if (snap && m_Steps.Grid)
+				else if (moveSnap && m_Steps.Grid)
 				{
 					offset = TransformEdit::SnapOffsetToGrid(m_Pivot, offset, m_Steps.Translate);
 				}
-				else if (snap)
+				else if (moveSnap)
 				{
 					offset = glm::vec3(RoundToStep(offset.x, m_Steps.Translate), RoundToStep(offset.y, m_Steps.Translate), RoundToStep(offset.z, m_Steps.Translate));
 				}
@@ -368,8 +370,50 @@ namespace Strata
 			}
 			case GizmoOperation::None:
 			case GizmoOperation::Resize:
+			case GizmoOperation::Measure:
 				break;
 		}
+	}
+
+	bool ModalTransform::SnapToElement(EditorContext& context, const ModalSnapElements& elements)
+	{
+		const Ref<Scene>& scene = context.GetActiveScene();
+		if (!scene)
+			return false;
+		const std::optional<SnapHit> hit = m_Drag.FindSnapTarget(*scene, elements.Request);
+		if (!hit)
+			return false;
+		// Where the mouse would take the selection unsnapped: Closest chooses its point by it.
+		MeasureMouse(false);
+		SnapConstraint constraint;
+		if (m_Constraint == ModalConstraint::Axis)
+		{
+			constraint.Axes[0] = GetKeyDirection(m_Key);
+			constraint.Count = 1;
+		}
+		else if (m_Constraint == ModalConstraint::Plane)
+		{
+			const auto [first, second] = GetPlaneAxes(m_Key);
+			constraint.Axes[0] = GetKeyDirection(first);
+			constraint.Axes[1] = GetKeyDirection(second);
+			constraint.Count = 2;
+		}
+		const SnapMove move = m_Drag.ResolveSnap(*scene, *hit, m_Offset, constraint, elements.Base, elements.AlignToSurface);
+		m_Offset = move.Translation;
+		m_SnapRotation = move.Rotation;
+		m_SnapHit = hit;
+		m_SnapSource = move.Source;
+		// The header shows the snapped amounts.
+		if (m_Constraint == ModalConstraint::Axis)
+		{
+			m_Amount = glm::dot(m_Offset, constraint.Axes[0]);
+		}
+		else if (m_Constraint == ModalConstraint::Plane)
+		{
+			const auto [first, second] = GetPlaneAxes(m_Key);
+			m_PlaneAmounts = glm::vec2(glm::dot(m_Offset, GetKeyDirection(first)), glm::dot(m_Offset, GetKeyDirection(second)));
+		}
+		return true;
 	}
 
 	void ModalTransform::MeasureTyped(double value)
@@ -401,6 +445,7 @@ namespace Strata
 		{
 			case GizmoOperation::Translate:
 				delta.Translation = m_Offset;
+				delta.Rotation = m_SnapRotation;
 				break;
 			case GizmoOperation::Rotate:
 			{
@@ -442,12 +487,14 @@ namespace Strata
 				break;
 			case GizmoOperation::None:
 			case GizmoOperation::Resize:
+			case GizmoOperation::Measure:
 				break;
 		}
 		return delta;
 	}
 
-	bool ModalTransform::Update(EditorContext& context, const glm::vec2& mouse, bool snap, bool precise, std::string* outError)
+	bool ModalTransform::Update(EditorContext& context, const glm::vec2& mouse, bool snap, bool precise, std::string* outError,
+		const ModalSnapElements* elements)
 	{
 		m_Mouse += (mouse - m_LastMouse) * (precise ? c_PreciseMouseScale : 1.0f);
 		m_LastMouse = mouse;
@@ -476,11 +523,18 @@ namespace Strata
 		const glm::vec3 offset = m_Offset;
 		const float amount = m_Amount;
 		const glm::vec2 planeAmounts = m_PlaneAmounts;
+		// What snapped before this frame, as a flag and a target: GCC 14's -O3 takes an optional<SnapTarget> compared below for
+		// one read uninitialized (-Wmaybe-uninitialized).
+		const bool wasSnapped = m_SnapHit.has_value();
+		const SnapTarget snappedTo = wasSnapped ? m_SnapHit->Target : SnapTarget::Increment;
+		m_SnapHit.reset();
+		m_SnapRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 		if (const std::optional<double> typed = GetTypedValue())
 			MeasureTyped(*typed);
-		else
+		else if (!(snap && elements && m_Operation == GizmoOperation::Translate && SnapToElement(context, *elements)))
 			MeasureMouse(snap);
-		if (m_Offset != offset || m_Amount != amount || m_PlaneAmounts != planeAmounts)
+		const bool snapChanged = m_SnapHit.has_value() != wasSnapped || (wasSnapped && m_SnapHit->Target != snappedTo);
+		if (m_Offset != offset || m_Amount != amount || m_PlaneAmounts != planeAmounts || snapChanged)
 			m_Version++;
 
 		// A frame that changes nothing (the mouse still, nothing typed) writes nothing: no scene edit, no transform change the
@@ -576,6 +630,8 @@ namespace Strata
 			value = fmt::format("{}, {}", FormatAmount(m_PlaneAmounts.x), FormatAmount(m_PlaneAmounts.y));
 		else
 			value = FormatAmount(m_Amount);
+		if (m_SnapHit)
+			return fmt::format("{}{}: {}{} | {}", name, label, value, unit, GetSnapTargetReadout(m_SnapHit->Target));
 		return fmt::format("{}{}: {}{}", name, label, value, unit);
 	}
 

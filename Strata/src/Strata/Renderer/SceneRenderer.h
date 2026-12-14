@@ -688,6 +688,10 @@ namespace Strata
 		// The forward passes drew with the shaders that shade rect lights: the scene has a rect light (a RectLightComponent,
 		// drawn or not, in view or not)
 		bool AreaLightShading = false;
+		// Decals drawn: in view, within their fade distance, their materials loaded (both draw paths; RenderDecals)
+		uint32_t Decals = 0;
+		// The opaque pass drew with the shaders that lay decals (PipelineKey::Decals): Decals above 0
+		bool DecalShading = false;
 		bool HeightFog = false;           // The scene's height fog (SceneRenderer::FindHeightFog) was drawn
 		uint32_t ShadowCasters = 0;       // Instances drawn into shadow cascades (summed over cascades)
 		// GPU-driven frames: the cascades (a bit each) that kept their shadow map layer from the previous frame
@@ -1317,6 +1321,9 @@ namespace Strata
 			// Draws of box-projected materials (SceneDrawBatch::BoxProjected): the pixel shader's box specialization
 			// (GetBoxSpecialization), so the others run a shader without the box's code at all.
 			bool BoxProjected = false;
+			// The opaque pass of a frame with decals in view (m_DecalsFrame): the forms that lay them (ST_DECALS). GetScenePipeline
+			// sets it from the frame, so frames without decals draw with the shaders of before them.
+			bool Decals = false;
 			bool operator==(const PipelineKey&) const = default;
 		};
 
@@ -2200,6 +2207,15 @@ namespace Strata
 			const std::function<void(const SceneDrawBatch&)>& afterState);
 		void BuildLightClusters(nvrhi::ICommandList* commandList);
 
+		// Decals (SceneRendererDecals.cpp), both draw paths alike. CollectDecals takes the render scene's decal records in the
+		// view frustum and within their fade distance and requests their materials (after the view's culling marked its own, before
+		// ResolveAssets); FinishDecals keeps those whose materials the scene's GPU copy holds complete (IsMaterialComplete), in
+		// drawing order, camera-relative, with their view-space bounds, and decides m_DecalsFrame (FrameConstants::LightCounts.z).
+		void CollectDecals(const RenderScene& renderScene, const SceneCamera& camera, const Frustum& frustum);
+		void FinishDecals(const RenderScene& renderScene, const SceneCamera& camera, RenderData::FrameConstants& frame);
+		// Lists the decals of each light cluster (Scene/DecalClusters.comp); frames with decals only.
+		void BuildDecalClusters(nvrhi::ICommandList* commandList);
+
 		// The GPU-driven path (SceneRendererGPUDriven.cpp; SceneRendererSpecification::GPUDriven).
 		enum class GPUIndirectPath : uint8_t
 		{
@@ -2435,6 +2451,14 @@ namespace Strata
 		nvrhi::ShaderHandle m_GlassVelocityFieldNearPixelShader;
 		nvrhi::ShaderHandle m_GlassVelocityAreaFieldNearPixelShader;
 		bool m_AreaLightsFrame = false;
+		// The six opaque forms' decal twins (ST_DECALS; PipelineKey::Decals), by the forward forms' order: plain, field, field
+		// with the near probes, then the same three with rect lights.
+		nvrhi::ShaderHandle m_ForwardDecalsPixelShader;
+		nvrhi::ShaderHandle m_ForwardFieldDecalsPixelShader;
+		nvrhi::ShaderHandle m_ForwardFieldNearDecalsPixelShader;
+		nvrhi::ShaderHandle m_ForwardAreaDecalsPixelShader;
+		nvrhi::ShaderHandle m_ForwardAreaFieldDecalsPixelShader;
+		nvrhi::ShaderHandle m_ForwardAreaFieldNearDecalsPixelShader;
 		nvrhi::ShaderHandle m_FullscreenVertexShader;
 		nvrhi::ShaderHandle m_TonemapPixelShader;
 		nvrhi::ShaderHandle m_SkyboxPixelShader;
@@ -2694,6 +2718,21 @@ namespace Strata
 		nvrhi::ComputePipelineHandle m_ClusterPipeline;
 		nvrhi::BufferHandle m_LightBoundsBuffer; // View-space bounding spheres, parallel to m_LightBuffer
 		nvrhi::BufferHandle m_ClusterBuffer;     // Per cluster: light count, then light indices (Include/Clusters.slang)
+
+		// Decals (SceneRendererDecals.cpp): the frame's (RenderData::DecalData, camera-relative, in drawing order) and their
+		// view-space bounds, the record of each, and per light cluster their count and indices (Include/Decals.slang), sized for
+		// every cluster in the first frame with decals. Frames without decals leave them as they are.
+		nvrhi::BindingLayoutHandle m_DecalClusterBindingLayout;
+		nvrhi::BindingSetHandle m_DecalClusterBindingSet;
+		nvrhi::ComputePipelineHandle m_DecalClusterPipeline;
+		nvrhi::BufferHandle m_DecalBuffer;
+		nvrhi::BufferHandle m_DecalBoundsBuffer;
+		nvrhi::BufferHandle m_DecalClusterBuffer;
+		nvrhi::BufferHandle m_ShadowDecalClusterBuffer; // What the shadow sets bind at t68: their shaders read no decals
+		std::vector<uint32_t> m_DecalCandidates; // Records in view, in drawing order (CollectDecals)
+		std::vector<RenderData::DecalData> m_FrameDecals;
+		std::vector<RenderData::DecalBounds> m_FrameDecalBounds;
+		bool m_DecalsFrame = false;
 
 		nvrhi::BindingLayoutHandle m_SceneBindingLayout;
 		nvrhi::BindingSetHandle m_SceneBindingSet;
@@ -2967,6 +3006,10 @@ namespace Strata
 		std::vector<Scope<ISceneEffectPass>> m_EffectPasses;
 		std::vector<uint8_t> m_EffectPassesPrepared; // Per pass: its Prepare returned true this frame
 		nvrhi::FramebufferHandle m_EffectFramebuffer;
+		// The effects' reactive mask (R8, the effect framebuffer's second attachment, read by the TAA resolve): cleared and
+		// handed to the passes in frames with effect work and temporal anti-aliasing (m_ReactiveFrame).
+		nvrhi::TextureHandle m_ReactiveTexture;
+		bool m_ReactiveFrame = false;
 
 		// Lights gathered per frame (kept between frames to reuse the allocations)
 		std::vector<RenderData::LightData> m_Lights;

@@ -10,7 +10,12 @@
 #include "Strata/Renderer/RendererQuality.h"
 #include "Strata/Renderer/SceneRenderer.h"
 #include "Strata/Scene/Entity.h"
+#if ST_WITH_VFX
+	#include "Strata/VFX/EffectsSystem.h"
+	#include "Strata/VFX/ParticleWorld.h"
+#endif
 
+#include <chrono>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -63,6 +68,7 @@ TEST_SUITE("GPU.FeatureTest")
 		CHECK(quality.AmbientOcclusionQuality == AmbientOcclusionLevel::Low);
 		CHECK(quality.EnvironmentResolution == 256);
 		CHECK(quality.GlobalIllumination == GlobalIlluminationLevel::Low);
+		CHECK(quality.EffectsDensity == 0.75f);
 
 		SceneRenderer renderer;
 		renderer.SetViewportSize(c_Width, c_Height);
@@ -120,6 +126,10 @@ TEST_SUITE("GPU.FeatureTest")
 		// in the scene, lit or not, drawn or not.
 		CHECK(GetLightCounts(renderer).AreaLights >= 1);
 		CHECK(stats.AreaLightShading);
+		// The Feature Decal lies on the ground in view: the opaque pass draws with the decal forms (this run's path; the decal
+		// suite covers both). The Feature Decal Switches, every switch off, changes nothing and is not drawn.
+		CHECK(stats.Decals == 1);
+		CHECK(stats.DecalShading);
 		CHECK(GetDrawnCounts(renderer).Instances >= 8);
 		CHECK(stats.Texts == 2); // The HUD (with the project's font) and the world-space sign
 		CHECK(stats.TextGlyphs > 0);
@@ -217,6 +227,52 @@ TEST_SUITE("GPU.FeatureTest")
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
+
+#if ST_WITH_VFX
+	TEST_CASE("The running feature scene simulates its effects on the GPU and draws them, its colliders gathered for them")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		FeatureProject project;
+		LoadAllAssets(*project.GetAssetManager());
+		const Ref<Scene> scene = project.LoadStartScene();
+		const Entity cameraEntity = scene->GetPrimaryCameraEntity();
+		REQUIRE(cameraEntity.IsValid());
+		const SceneCamera camera = SceneCamera::FromEntity(*scene, cameraEntity, static_cast<float>(c_Width) / static_cast<float>(c_Height));
+		SceneRenderer renderer;
+		renderer.SetViewportSize(c_Width, c_Height);
+		renderer.SetQuality(RendererQuality::GetProjectQuality());
+
+		// Simulate: physics and effects run, scripts do not (the feature scripts run in StrataEditor.FeatureTest).
+		scene->OnRuntimeStart(SceneRuntimeMode::Simulate);
+		EffectsSystem* effects = scene->GetSystem<EffectsSystem>();
+		REQUIRE(effects);
+		const ParticleWorld& world = effects->GetWorld();
+		uint64_t simulated = 0;
+		bool gatheredCollider = false;
+		SceneEffectStats stats;
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		do
+		{
+			project.GetAssetManager()->Update();
+			scene->OnUpdateRuntime(scene->GetFixedTimestep());
+			REQUIRE(renderer.Render(*scene, camera));
+			Renderer::GetDevice()->waitForIdle();
+			stats = renderer.GetStats().Effects;
+			simulated += stats.SimulatedSteps;
+			// The Fire's Embers collide with the physics world's colliders (Collision > Colliders): its step gathered some.
+			if (const ParticleStepRecord* record = world.FindStep(world.GetLatestStep()))
+				gatheredCollider = gatheredCollider || !record->Primitives.empty();
+		} while ((stats.DrawnParticles == 0 || !gatheredCollider) && std::chrono::steady_clock::now() < deadline);
+		CHECK(simulated > 0);
+		CHECK(stats.DrawnInstances >= 1);
+		CHECK(stats.AliveParticles > 0);
+		CHECK(stats.DrawnParticles > 0);
+		CHECK(gatheredCollider);
+		scene->OnRuntimeStop();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+#endif
 
 	TEST_CASE("The skinned arm shows the pose of an animation preview in the entity-ID buffer")
 	{

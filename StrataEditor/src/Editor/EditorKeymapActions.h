@@ -62,10 +62,12 @@ namespace Strata
 		constexpr const char* c_ModalRotate = "viewport.modalRotate";
 		constexpr const char* c_ModalScale = "viewport.modalScale";
 		constexpr const char* c_DuplicateMove = "viewport.duplicateMove";
+		constexpr const char* c_RepeatLast = "viewport.repeatLast";
 		constexpr const char* c_ClearTranslation = "viewport.clearTranslation";
 		constexpr const char* c_ClearRotation = "viewport.clearRotation";
 		constexpr const char* c_ClearScale = "viewport.clearScale";
 		constexpr const char* c_ResizeTool = "viewport.resizeTool";
+		constexpr const char* c_MeasureTool = "viewport.measureTool";
 		constexpr const char* c_SnapSurface = "viewport.snapSurface";
 		constexpr const char* c_PlaceCursor = "viewport.placeCursor";
 		constexpr const char* c_CursorMenu = "viewport.cursorMenu";
@@ -125,6 +127,15 @@ namespace Strata
 		constexpr const char* c_GraphPaste = "graph.paste";
 		constexpr const char* c_GraphFrameAll = "graph.frameAll";
 		constexpr const char* c_GraphAddNode = "graph.addNode";
+
+		// The curve and gradient editors (UI/CurveEditor, UI/GradientEditor): read while the mouse is over their canvas
+		constexpr const char* c_CurveDelete = "curve.delete";
+		constexpr const char* c_CurveFrameAll = "curve.frameAll";
+		constexpr const char* c_CurveAddPoint = "curve.addPoint";
+		constexpr const char* c_CurvePan = "curve.pan";
+		constexpr const char* c_CurveZoom = "curve.zoom";
+		constexpr const char* c_CurveZoomHorizontal = "curve.zoomHorizontal";
+		constexpr const char* c_CurveZoomVertical = "curve.zoomVertical";
 
 		// The Performance panel
 		constexpr const char* c_PerformancePause = "performance.pause";

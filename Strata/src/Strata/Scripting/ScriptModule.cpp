@@ -849,6 +849,8 @@ namespace Strata
 			case ScriptCallback::OnUIFocusChanged:
 			case ScriptCallback::OnUISubmit:
 				return ScriptCallResult::Rejected; // They take the widget (InvokeUIEventCallback)
+			case ScriptCallback::OnJointBreak:
+				return ScriptCallResult::Rejected; // It takes the break (InvokeJointBreakCallback)
 		}
 		return ScriptCallResult::Rejected;
 	}
@@ -878,7 +880,9 @@ namespace Strata
 			case ScriptCallback::OnUIValueChanged:
 			case ScriptCallback::OnUIFocusChanged:
 			case ScriptCallback::OnUISubmit:
-				return ScriptCallResult::Rejected; // Not contact callbacks (InvokeCallback, InvokeAnimationEventCallback, InvokeUIEventCallback)
+			case ScriptCallback::OnJointBreak:
+				return ScriptCallResult::Rejected; // Not contact callbacks (InvokeCallback, InvokeAnimationEventCallback, InvokeUIEventCallback,
+				                                   // InvokeJointBreakCallback)
 		}
 		return function ? Call(site, [&]() { return function(instance, &contact); }) : ScriptCallResult::Unavailable;
 	}
@@ -934,9 +938,19 @@ namespace Strata
 			case ScriptCallback::OnTriggerEnter:
 			case ScriptCallback::OnTriggerExit:
 			case ScriptCallback::OnAnimationEvent:
+			case ScriptCallback::OnJointBreak:
 				return ScriptCallResult::Rejected; // Not UI callbacks
 		}
 		return ScriptCallResult::Rejected;
+	}
+
+	ScriptCallResult ScriptModule::InvokeJointBreakCallback(const ScriptCallSite& site, StrataScriptInstance instance, const StrataScriptJointBreak& jointBreak)
+	{
+		const ClassFunctions* functions = GetFunctions(site);
+		if (!functions || !instance)
+			return ScriptCallResult::Rejected;
+		const auto function = functions->OnJointBreak;
+		return function ? Call(site, [&]() { return function(instance, &jointBreak); }) : ScriptCallResult::Unavailable;
 	}
 
 	bool ScriptModule::ReadModuleDescription(std::string& outName, std::vector<ScriptClassInfo>& outClasses, std::vector<ClassFunctions>& outFunctions,
@@ -1014,6 +1028,8 @@ namespace Strata
 				functions.OnUIFocusChanged = descriptor->OnUIFocusChanged;
 			if (ST_SCRIPT_HAS_MEMBER(StrataScriptClassDesc, descriptor, OnUISubmit))
 				functions.OnUISubmit = descriptor->OnUISubmit;
+			if (ST_SCRIPT_HAS_MEMBER(StrataScriptClassDesc, descriptor, OnJointBreak))
+				functions.OnJointBreak = descriptor->OnJointBreak;
 			if (!functions.Create || !functions.Destroy || !functions.GetField || !functions.SetField)
 			{
 				outError = fmt::format("class '{}' lacks its lifetime or field functions", info.Name);
@@ -1035,7 +1051,8 @@ namespace Strata
 				{ ScriptCallback::OnUIClick, functions.OnUIClick != nullptr },
 				{ ScriptCallback::OnUIValueChanged, functions.OnUIValueChanged != nullptr },
 				{ ScriptCallback::OnUIFocusChanged, functions.OnUIFocusChanged != nullptr },
-				{ ScriptCallback::OnUISubmit, functions.OnUISubmit != nullptr }
+				{ ScriptCallback::OnUISubmit, functions.OnUISubmit != nullptr },
+				{ ScriptCallback::OnJointBreak, functions.OnJointBreak != nullptr }
 			};
 			for (const auto& [callback, implemented] : callbacks)
 			{

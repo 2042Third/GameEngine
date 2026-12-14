@@ -76,13 +76,14 @@ message with what to install and where its log is); [Docs/Releases/](Docs/Releas
   touching the editor. Agents play-test deterministically (fixed steps, scripted input sequences) and look through
   viewport captures, and the Activity panel lists every command with who ran it and exports a session as a command
   script that repeats it.
-- **Samples:** five games an AI agent made through the editor, each played by a test that also exports it: the
+- **Samples:** six games an AI agent made through the editor, each played by a test that also exports it: the
   graphical showcase "High Desert Outpost" (a derelict fuel stop in a desert valley at three times of day, from 22 Poly
   Haven scans and generated terrain and props: a camera tour, a walk, free flight and a photo mode), the
   Third-Person Adventure "Sky Islands" (an animated robot on a platformer course, with menus, save files and an attract
   mode), the Open World (a 768 m island streamed in cells, 20,000 props drawn on the GPU, foxes, day and night), the
-  Physics Playground (six stations and about 600 bodies to shoot, grab and pour) and Tetris, with assets from CC0 and
-  CC-BY packs credited per sample.
+  Physics Playground (six stations and about 600 bodies to shoot, grab and pour), Tetris and the First Person Kit (a
+  first-person controller that carries and throws, a door and a lever on joints, and menus as prefabs to start a game
+  from), with assets from CC0 and CC-BY packs credited per sample.
 - **Runtime:** plays exported games (`<Game>` executable, `.stgame` manifest, `.stpak` asset pack and the game's script
   module) under the game's title and icon, and can play a loading scene while the start scene loads. With `--headless`
   it runs the simulation without a window or GPU, at 60 frames per second.
@@ -132,9 +133,9 @@ Binaries land in `build/<preset>/bin/<Config>/`:
 
 Games can be play-tested without a person: while a game runs in the editor, the `input.key`, `input.mouseButton`,
 `input.mouseMove` and `input.scroll` commands press keys and buttons the way a player would, and `viewport.capture`
-returns the frame as a PNG. The five samples, [`Samples/Showcase`](Samples/Showcase), [`Samples/ThirdPerson`](Samples/ThirdPerson),
-[`Samples/OpenWorld`](Samples/OpenWorld), [`Samples/PhysicsPlayground`](Samples/PhysicsPlayground) and
-[`Samples/Tetris`](Samples/Tetris), are complete games an AI agent made this way, entirely through editor commands: open
+returns the frame as a PNG. The six samples, [`Samples/Showcase`](Samples/Showcase), [`Samples/ThirdPerson`](Samples/ThirdPerson),
+[`Samples/OpenWorld`](Samples/OpenWorld), [`Samples/PhysicsPlayground`](Samples/PhysicsPlayground),
+[`Samples/Tetris`](Samples/Tetris) and [`Samples/FirstPerson`](Samples/FirstPerson), are complete games an AI agent made this way, entirely through editor commands: open
 a copy of one from the launcher (**Open Sample**) and press Play, which builds its scripts first.
 
 Every step is also available as an editor command. For example, this command script creates a lit cube

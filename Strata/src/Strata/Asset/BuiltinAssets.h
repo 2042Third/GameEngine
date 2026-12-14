@@ -34,6 +34,7 @@ namespace Strata
 		static constexpr AssetHandle CapsuleMesh = UUID(0x06);
 		static constexpr AssetHandle ConeMesh = UUID(0x07);
 		static constexpr AssetHandle TorusMesh = UUID(0x08);
+		static constexpr AssetHandle WedgeMesh = UUID(0x09);
 		static constexpr AssetHandle DefaultMaterial = UUID(0x10);
 		// The blockout grid (Renderer/BlockoutMaterial.h): the material the editor's Create menu gives cubes and planes, and
 		// its texture.

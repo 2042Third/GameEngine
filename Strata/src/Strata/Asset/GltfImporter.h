@@ -78,8 +78,8 @@ namespace Strata
 		// version 3). 10: clear coat, transmission, volume and index of refraction (KHR_materials_clearcoat, _transmission,
 		// _volume, _ior). 11: BaseColorFactorsAreSRGB. 12: separate roughness and metallic maps (material version 2); data
 		// textures gray in their color channels stored as one channel. 13: KHR_materials_specular (the material's Specular).
-		// 14: IncludeNodes and ExcludeNodes.
-		uint32_t GetVersion() const override { return 14; }
+		// 14: IncludeNodes and ExcludeNodes. 15: skinned meshes' renderers receive no decals (MeshRendererComponent::ReceiveDecals).
+		uint32_t GetVersion() const override { return 15; }
 		bool ReadsExternalFiles() const override { return true; }
 		// The URIs of the model's buffers and images that name files (data URIs and buffers in a .glb are no files); fails for
 		// URLs and absolute paths.

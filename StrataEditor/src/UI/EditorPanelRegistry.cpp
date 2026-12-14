@@ -188,13 +188,17 @@ namespace Strata
 			if (entry.ShowTabRequested)
 			{
 				// The tab of a docked window is selected in its node's tab bar (or, before the bar exists, in the node);
-				// a floating window comes to the front. Neither takes the keyboard focus. A window that does not exist yet
-				// (the first frame) is shown once it does.
+				// a floating window comes to the front. Neither takes the keyboard focus, unless it lies in another tab of the
+				// same node: ImGui keeps the focused window's tab selected, so a button in the Inspector that shows the Asset
+				// tab moves the focus along. A window that does not exist yet (the first frame) is shown once it does.
 				if (ImGuiWindow* window = ImGui::FindWindowByName(entry.WindowName.c_str()))
 				{
 					entry.ShowTabRequested = false;
 					if (ImGuiDockNode* node = window->DockNode)
 					{
+						const ImGuiWindow* focused = ImGui::GetCurrentContext()->NavWindow;
+						if (focused && focused->RootWindow != window && focused->RootWindow->DockNode == node && !ImGui::GetTopMostPopupModal())
+							ImGui::FocusWindow(window);
 						ImGuiTabItem* tab = node->TabBar ? ImGui::TabBarFindTabByID(node->TabBar, window->TabId) : nullptr;
 						if (tab)
 							ImGui::TabBarQueueFocus(node->TabBar, tab);

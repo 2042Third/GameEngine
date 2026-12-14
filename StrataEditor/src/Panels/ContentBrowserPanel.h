@@ -166,6 +166,14 @@ namespace Strata
 			AssetType type, const char* resultKey);
 		// A new world in the current folder (world.create), opened once unsaved changes are settled.
 		void CreateWorld(EditorPanelContext& context, EditorAssetManager& assets);
+		// The New menus' Particle Effect submenu: Empty, then the presets; the chosen one is made by CreateEffect. Its items are
+		// recorded under "<probePrefix>.<Preset>".
+		void DrawEffectMenu(EditorPanelContext& context, EditorAssetManager& assets, std::string_view probePrefix);
+		// A new particle effect from `preset` in the open folder (vfx.create, which answers once its file is written in the
+		// background): selected and renamed in place when it is (FollowCreatedEffect).
+		void CreateEffect(EditorPanelContext& context, EditorAssetManager& assets, std::string_view preset);
+		// Once the effect CreateEffect asked for is written: selects it and renames it in place, if its project is still open.
+		void FollowCreatedEffect(EditorPanelContext& context);
 		void RebuildLabels();
 		// Once the folder rename the runner ran ended: the selection and the open folder follow a moved folder.
 		void FollowFolderRename();
@@ -189,6 +197,15 @@ namespace Strata
 		AssetHandle m_Selected = UUID::Null();
 		std::string m_SelectedFolder;
 		AssetHandle m_Revealed = UUID::Null(); // Highlighted until another item is clicked
+		// The effect vfx.create is making for CreateEffect: its completion fills it in (shared, so a completion after this
+		// panel is gone writes nothing of it).
+		struct CreatedEffect
+		{
+			uint64_t ProjectGeneration = 0;
+			bool Done = false;
+			AssetHandle Handle = UUID::Null(); // Null when it failed (the runner showed why)
+		};
+		Ref<CreatedEffect> m_CreatedEffect;
 		bool m_ScrollToRevealed = false;
 		bool m_ScrollTreeToFolder = false;
 		uint64_t m_SeenInspectionVersion = 0;

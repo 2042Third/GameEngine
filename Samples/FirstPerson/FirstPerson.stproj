@@ -1,0 +1,190 @@
+{
+	"Project": {
+		"AssetDirectory": "Assets",
+		"Game": {
+			"Company": "",
+			"Copyright": "",
+			"Icon": "DF299C9811A72126",
+			"Title": "First Person",
+			"Version": "1.0.0"
+		},
+		"Name": "FirstPerson",
+		"Scripts": {
+			"ModuleName": "FirstPersonScripts",
+			"SourceDirectory": "Scripts"
+		},
+		"StartScene": "4C5C1E2F13EEA2CC"
+	},
+	"Settings": {
+		"Input.Actions": {
+			"Value": {
+				"Maps": [
+					{
+						"Actions": [
+							{
+								"Bindings": [
+									"Key/Enter",
+									"Key/KPEnter",
+									"Key/Space",
+									"Gamepad/A"
+								],
+								"DeadZone": 0.15,
+								"Kind": "Button",
+								"Name": "Submit"
+							},
+							{
+								"Bindings": [
+									"Key/Escape",
+									"Gamepad/B"
+								],
+								"DeadZone": 0.15,
+								"Kind": "Button",
+								"Name": "Cancel"
+							},
+							{
+								"Bindings": [
+									"Key/Up",
+									"Gamepad/DPadUp",
+									"Gamepad/LeftY+"
+								],
+								"DeadZone": 0.15,
+								"Kind": "Button",
+								"Name": "Up"
+							},
+							{
+								"Bindings": [
+									"Key/Down",
+									"Gamepad/DPadDown",
+									"Gamepad/LeftY-"
+								],
+								"DeadZone": 0.15,
+								"Kind": "Button",
+								"Name": "Down"
+							},
+							{
+								"Bindings": [
+									"Key/Left",
+									"Gamepad/DPadLeft",
+									"Gamepad/LeftX-"
+								],
+								"DeadZone": 0.15,
+								"Kind": "Button",
+								"Name": "Left"
+							},
+							{
+								"Bindings": [
+									"Key/Right",
+									"Gamepad/DPadRight",
+									"Gamepad/LeftX+"
+								],
+								"DeadZone": 0.15,
+								"Kind": "Button",
+								"Name": "Right"
+							}
+						],
+						"Enabled": true,
+						"Name": "UI"
+					},
+					{
+						"Actions": [
+							{
+								"Bindings": [
+									"2D:Key/W,Key/S,Key/A,Key/D",
+									"2D:Key/Up,Key/Down,Key/Left,Key/Right",
+									"Gamepad/LeftStick"
+								],
+								"DeadZone": 0.15,
+								"Kind": "Vector2",
+								"Name": "Move"
+							},
+							{
+								"Bindings": [
+									"Gamepad/RightStick"
+								],
+								"DeadZone": 0.15,
+								"Kind": "Vector2",
+								"Name": "Look"
+							},
+							{
+								"Bindings": [
+									"Key/Space",
+									"Gamepad/A"
+								],
+								"DeadZone": 0.15,
+								"Kind": "Button",
+								"Name": "Jump"
+							},
+							{
+								"Bindings": [
+									"Key/LeftShift",
+									"Gamepad/LeftThumb"
+								],
+								"DeadZone": 0.15,
+								"Kind": "Button",
+								"Name": "Run"
+							},
+							{
+								"Bindings": [
+									"Key/E",
+									"Gamepad/X"
+								],
+								"DeadZone": 0.15,
+								"Kind": "Button",
+								"Name": "Interact"
+							},
+							{
+								"Bindings": [
+									"Mouse/Left",
+									"Gamepad/RightTrigger+"
+								],
+								"DeadZone": 0.15,
+								"Kind": "Button",
+								"Name": "Throw"
+							},
+							{
+								"Bindings": [
+									"Key/R",
+									"Gamepad/Back"
+								],
+								"DeadZone": 0.15,
+								"Kind": "Button",
+								"Name": "Respawn"
+							},
+							{
+								"Bindings": [
+									"Key/Escape",
+									"Gamepad/Start"
+								],
+								"DeadZone": 0.15,
+								"Kind": "Button",
+								"Name": "Pause"
+							}
+						],
+						"Enabled": true,
+						"Name": "Gameplay"
+					}
+				]
+			},
+			"Version": 1
+		},
+		"Scene.CollisionLayers": {
+			"Value": {
+				"Names": {
+					"1": "Player",
+					"2": "Held"
+				},
+				"NoCollisions": [
+					[
+						1,
+						2
+					]
+				]
+			},
+			"Version": 1
+		}
+	},
+	"Strata": {
+		"Format": "Project",
+		"Version": 3
+	}
+}
