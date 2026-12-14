@@ -83,6 +83,8 @@ namespace Strata
 		AssetHandle GetHandle() const { return m_Handle; }
 		// The asset object the mesh was made of (null without a mesh).
 		Ref<const NavMeshAsset> GetAsset() const { return m_Built.lock(); }
+		// The mesh as of the last Update, shared: what was made on it (a crowd) keeps it alive until it is made anew.
+		Ref<const NavMeshQuery> GetShared() const { return m_Query; }
 		// Counts the meshes made: what was made for an older mesh (a crowd, polygon references) is made anew.
 		uint64_t GetGeneration() const { return m_Generation; }
 		void Reset();

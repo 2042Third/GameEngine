@@ -204,7 +204,7 @@ namespace Strata
 		bool HasDestination() const { return (ReadState().Flags & StrataScriptNavAgentFlag_HasDestination) != 0; }
 		// Meters along its path to the destination (0 without one, or once arrived).
 		float GetRemainingDistance() const { return ReadState().RemainingDistance; }
-		// How it moves, as steered (m/s, world space).
+		// The velocity the crowd steers it with (m/s, world space; a Character Controller agent's body can be held back from it).
 		glm::vec3 GetVelocity() const { return Detail::FromABIVector3(ReadState().Velocity); }
 		// Where its path leads at its speed, before avoidance and acceleration: what Manual agents move by themselves.
 		glm::vec3 GetDesiredVelocity() const { return Detail::FromABIVector3(ReadState().DesiredVelocity); }

@@ -392,8 +392,9 @@ extern "C"
 	} StrataScriptNavAgentFlags;
 
 	/* A navigation agent as of the last fixed step (NavAgentGetState). Its layout is frozen for the ABI version, as
-	 * StrataScriptJointState's. Velocity is how it moves as steered (m/s, world space), DesiredVelocity where its path leads at
-	 * its speed before avoidance and acceleration, RemainingDistance the meters along its path to the destination (0 without one
+	 * StrataScriptJointState's. Velocity is the velocity the crowd steers it with (m/s, world space; for Character Controller
+	 * agents what the controller is asked to walk, which a wall can hold the body back from), DesiredVelocity where its path
+	 * leads at its speed before avoidance and acceleration, RemainingDistance the meters along its path to the destination (0 without one
 	 * or once arrived). */
 	typedef struct StrataScriptNavAgentState
 	{

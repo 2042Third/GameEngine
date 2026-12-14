@@ -874,11 +874,14 @@ namespace Strata
 	struct NavAgentState
 	{
 		NavAgentStatus Status = NavAgentStatus::Idle;
-		glm::vec3 Velocity = glm::vec3(0.0f);        // m/s: how it moves, as steered (its body's own for Character Controller agents)
+		// m/s: the velocity the crowd steers it with (for Character Controller agents, what the controller is asked to walk; a
+		// wall can hold the body back from it).
+		glm::vec3 Velocity = glm::vec3(0.0f);
 		glm::vec3 DesiredVelocity = glm::vec3(0.0f); // m/s: where its path leads at its speed, before avoidance and acceleration
 		float RemainingDistance = 0.0f;              // m along the path to the destination (0 without one)
 		glm::vec3 Destination = glm::vec3(0.0f);     // The destination on the mesh (the given one until it is planned)
 		bool HasDestination = false;
+		bool OffMesh = false;                        // It stands too far from the mesh to be placed on it: it waits (Pending) until it is near
 	};
 
 	// The scene's navigation agents (entities with an active, enabled NavAgentComponent) while it plays: the "Navigation"

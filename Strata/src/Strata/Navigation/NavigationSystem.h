@@ -42,9 +42,13 @@ namespace Strata
 		const NavMeshQuery* GetQuery();
 		const NavAgentCrowd& GetCrowd() const { return m_Crowd; }
 	private:
+		// Agents wait without a mesh: the console says why once per play (no surface, or a surface never baked).
+		void WarnWithoutMesh();
+
 		Scene& m_Scene;
 		NavMeshQueryCache m_Query;
 		NavAgentCrowd m_Crowd;
+		bool m_WarnedWithoutMesh = false;
 	};
 
 }

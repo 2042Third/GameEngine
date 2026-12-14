@@ -108,11 +108,12 @@ namespace Strata
 		if (m_Crowd)
 			dtFreeCrowd(m_Crowd);
 		m_Crowd = nullptr;
+		m_CrowdMesh.reset();
 		m_CrowdGeneration = 0;
 		for (auto& [handle, record] : m_Agents)
 		{
 			record.Index = -1;
-			record.NeedsRequest = record.HasDestination && !record.Stopped;
+			record.NeedsRequest = WantsPath(record);
 			record.Planned = false;
 		}
 	}
@@ -174,7 +175,7 @@ namespace Strata
 		return it != m_Agents.end() && it->second.ID == entity.GetUUID() ? &it->second : nullptr;
 	}
 
-	bool NavAgentCrowd::EnsureCrowd(const NavMeshQuery& navMesh, uint64_t generation, uint32_t agents, float maxRadius)
+	bool NavAgentCrowd::EnsureCrowd(const Ref<const NavMeshQuery>& navMesh, uint64_t generation, uint32_t agents, float maxRadius)
 	{
 		if (m_Crowd && m_CrowdGeneration == generation && agents <= m_Capacity && maxRadius <= m_MaxRadius)
 			return true;
@@ -189,7 +190,7 @@ namespace Strata
 			ST_CORE_INFO("Navigation: the crowd grows to {} agents of up to {} m radius", capacity, radius);
 
 		m_Crowd = dtAllocCrowd();
-		if (!m_Crowd || !m_Crowd->init(static_cast<int>(capacity), radius, navMesh.GetDetourNavMesh()))
+		if (!m_Crowd || !m_Crowd->init(static_cast<int>(capacity), radius, navMesh->GetDetourNavMesh()))
 		{
 			ST_CORE_ERROR("Navigation: Detour could not make a crowd of {} agents; the scene's agents do not move", capacity);
 			if (m_Crowd)
@@ -197,6 +198,7 @@ namespace Strata
 			m_Crowd = nullptr;
 			return false;
 		}
+		m_CrowdMesh = navMesh;
 		m_CrowdGeneration = generation;
 		m_Capacity = capacity;
 		m_MaxRadius = radius;
@@ -223,7 +225,7 @@ namespace Strata
 			m_Crowd->removeAgent(record.Index);
 		record.Index = -1;
 		record.Planned = false;
-		record.NeedsRequest = record.HasDestination && !record.Stopped;
+		record.NeedsRequest = WantsPath(record);
 	}
 
 	void NavAgentCrowd::PlaceAgent(AgentRecord& record, const glm::vec3& position)
@@ -233,8 +235,8 @@ namespace Strata
 		const dtCrowdAgentParams params = MakeParams(record.Settings);
 		record.Index = m_Crowd->addAgent(&position.x, &params);
 		record.Planned = false;
-		record.NeedsRequest = record.HasDestination && !record.Stopped;
-		record.AtRest = false;
+		// An agent that arrived or gave up stays at rest, its entity left to scripts: it walks again only when told to.
+		record.NeedsRequest = WantsPath(record);
 		record.WindowTime = 0.0f;
 		record.WindowExpected = 0.0f;
 		record.WindowStart = position;
@@ -282,8 +284,7 @@ namespace Strata
 		for (const entt::entity handle : m_Removed)
 		{
 			auto it = m_Agents.find(handle);
-			if (it->second.Index >= 0 && m_Crowd)
-				m_Crowd->removeAgent(it->second.Index);
+			RemoveFromCrowd(it->second);
 			m_Agents.erase(it);
 		}
 	}
@@ -308,8 +309,7 @@ namespace Strata
 			if (agent->state == DT_CROWDAGENT_STATE_INVALID || glm::distance(position, ToVector(agent->npos)) > c_TeleportDistance)
 			{
 				// Off the mesh when it was placed (it may have walked on since), or teleported: placed anew where it is.
-				m_Crowd->removeAgent(record.Index);
-				record.Index = -1;
+				RemoveFromCrowd(record);
 				PlaceAgent(record, position);
 				continue;
 			}
@@ -343,6 +343,7 @@ namespace Strata
 			record.Destination = goal;
 			record.FromTarget = true;
 			record.NeedsRequest = true;
+			record.Finished = false;
 			record.Replans = 0;
 		}
 	}
@@ -367,6 +368,7 @@ namespace Strata
 			{
 				m_Crowd->resetMoveTarget(record.Index);
 				record.Status = NavAgentStatus::NoPath;
+				record.Finished = true;
 				record.Planned = false;
 				continue;
 			}
@@ -472,6 +474,9 @@ namespace Strata
 				record.Status = NavAgentStatus::Idle;
 				continue;
 			}
+			// Arrived or gave up: as decided then, however it was placed since (off the mesh, by a script).
+			if (record.Finished)
+				continue;
 			if (record.Index < 0 || record.NeedsRequest || m_Crowd->getAgent(record.Index)->state == DT_CROWDAGENT_STATE_INVALID)
 			{
 				if (record.Status != NavAgentStatus::NoPath || record.NeedsRequest)
@@ -486,6 +491,7 @@ namespace Strata
 					continue;
 				case DT_CROWDAGENT_TARGET_FAILED:
 					record.Status = NavAgentStatus::NoPath;
+					record.Finished = true;
 					continue;
 				case DT_CROWDAGENT_TARGET_VALID:
 					break;
@@ -507,6 +513,7 @@ namespace Strata
 				m_Crowd->resetMoveTarget(record.Index);
 				// A partial path ends as near the destination as the mesh allows: it cannot get there.
 				record.Status = agent->partial ? NavAgentStatus::NoPath : NavAgentStatus::Arrived;
+				record.Finished = true;
 				continue;
 			}
 			record.Status = NavAgentStatus::Moving;
@@ -533,6 +540,7 @@ namespace Strata
 			{
 				m_Crowd->resetMoveTarget(record.Index);
 				record.Status = NavAgentStatus::NoPath;
+				record.Finished = true;
 				continue;
 			}
 			record.NeedsRequest = true;
@@ -544,15 +552,23 @@ namespace Strata
 		return !m_Agents.empty() || !scene.GetRegistry().view<NavAgentComponent>().empty();
 	}
 
-	void NavAgentCrowd::Step(Scene& scene, const NavMeshQuery* navMesh, uint64_t generation, float timestep)
+	void NavAgentCrowd::Step(Scene& scene, const Ref<const NavMeshQuery>& navMesh, uint64_t generation, float timestep)
 	{
 		SyncAgents(scene);
 		if (!navMesh)
 		{
-			// No mesh (not baked, loading, replaced by one Detour refused): the agents wait where they are.
+			// No mesh (not baked, loading, replaced by one Detour refused): the agents wait where they are; those that arrived
+			// or gave up keep saying so.
 			DestroyCrowd();
 			for (auto& [handle, record] : m_Agents)
-				record.Status = record.Stopped ? NavAgentStatus::Stopped : record.HasDestination ? NavAgentStatus::Pending : NavAgentStatus::Idle;
+			{
+				if (record.Stopped)
+					record.Status = NavAgentStatus::Stopped;
+				else if (!record.HasDestination)
+					record.Status = NavAgentStatus::Idle;
+				else if (!record.Finished)
+					record.Status = NavAgentStatus::Pending;
+			}
 			return;
 		}
 		if (m_Order.empty())
@@ -561,12 +577,15 @@ namespace Strata
 		float maxRadius = 0.0f;
 		for (const auto& [handle, record] : m_Agents)
 			maxRadius = std::max(maxRadius, MakeParams(record.Settings).radius);
-		if (!EnsureCrowd(*navMesh, generation, static_cast<uint32_t>(m_Order.size()), maxRadius))
+		// Room for every agent the scene has, enabled or not, so that enabling or spawning a few does not make the crowd anew.
+		const uint32_t agents = static_cast<uint32_t>(std::max<size_t>(m_Order.size(), scene.GetRegistry().storage<NavAgentComponent>().size()));
+		if (!EnsureCrowd(navMesh, generation, agents, maxRadius))
 			return;
+		const NavMeshQuery& mesh = *navMesh;
 
-		ReadPositions(scene, *navMesh);
+		ReadPositions(scene, mesh);
 		FollowTargets(scene);
-		RequestDestinations(*navMesh);
+		RequestDestinations(mesh);
 		if (timestep > 0.0f)
 			m_Crowd->update(timestep, nullptr);
 		MoveEntities(scene, timestep);
@@ -586,6 +605,7 @@ namespace Strata
 		record->HasDestination = true;
 		record->Destination = destination;
 		record->FromTarget = false;
+		record->Finished = false;
 		record->NeedsRequest = !record->Stopped;
 		record->Planned = false;
 		record->Replans = 0;
@@ -625,6 +645,7 @@ namespace Strata
 		if (record->Stopped)
 		{
 			record->Stopped = false;
+			record->Finished = false;
 			record->NeedsRequest = record->HasDestination;
 			record->Replans = 0;
 			record->Status = record->HasDestination ? NavAgentStatus::Pending : NavAgentStatus::Idle;
@@ -632,11 +653,15 @@ namespace Strata
 		return true;
 	}
 
-	bool NavAgentCrowd::Warp(Scene& scene, const NavMeshQuery* navMesh, Entity entity, const glm::vec3& position)
+	bool NavAgentCrowd::Warp(Scene& scene, const Ref<const NavMeshQuery>& navMesh, uint64_t generation, Entity entity, const glm::vec3& position)
 	{
 		AgentRecord* record = IsFinite(position) && navMesh ? EnsureRecord(scene, entity) : nullptr;
 		if (!record)
 			return false;
+		// The crowd was made on another mesh (the asset was replaced since the last step): its agents are placed on this one
+		// at the next step, where this agent then is.
+		if (m_Crowd && m_CrowdGeneration != generation)
+			DestroyCrowd();
 		dtQueryFilter filter;
 		dtPolyRef reference = 0;
 		glm::vec3 nearest(0.0f);
@@ -661,11 +686,10 @@ namespace Strata
 		record->Position = nearest;
 		if (record->Index >= 0 && m_Crowd)
 		{
-			m_Crowd->removeAgent(record->Index);
-			record->Index = -1;
+			RemoveFromCrowd(*record);
 			PlaceAgent(*record, nearest);
 		}
-		record->NeedsRequest = record->HasDestination && !record->Stopped;
+		record->NeedsRequest = WantsPath(*record);
 		return true;
 	}
 
@@ -685,6 +709,7 @@ namespace Strata
 			const dtCrowdAgent* agent = m_Crowd->getAgent(record->Index);
 			state.Velocity = ToVector(agent->vel);
 			state.DesiredVelocity = ToVector(agent->dvel);
+			state.OffMesh = agent->state == DT_CROWDAGENT_STATE_INVALID;
 		}
 		if (record->HasDestination && record->Status != NavAgentStatus::Arrived)
 			state.RemainingDistance = GetRemainingDistance(*record);

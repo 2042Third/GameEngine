@@ -3928,7 +3928,7 @@ namespace Strata
 					return false;
 				}
 				const std::optional<AgentTarget> target = RequireAgent(*system, entity, "NavAgentGetPath");
-				std::vector<glm::vec3> corners;
+				std::vector<glm::vec3>& corners = t_NavPathScratch;
 				if (!target || !target->Agents->GetPath(target->Agent, corners))
 					return false;
 				const uint32_t count = static_cast<uint32_t>(corners.size());

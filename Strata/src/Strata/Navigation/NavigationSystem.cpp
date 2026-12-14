@@ -1,6 +1,8 @@
 #include "stpch.h"
 #include "Strata/Navigation/NavigationSystem.h"
 
+#include "Strata/Core/Log.h"
+#include "Strata/Navigation/NavigationComponents.h"
 #include "Strata/Scene/Scene.h"
 
 namespace Strata
@@ -28,8 +30,26 @@ namespace Strata
 	{
 		if (!m_Crowd.HasWork(m_Scene))
 			return;
-		const NavMeshQuery* query = GetQuery();
+		GetQuery();
+		const Ref<const NavMeshQuery> query = m_Query.GetShared();
 		m_Crowd.Step(m_Scene, query, m_Query.GetGeneration(), timestep);
+		if (!query && m_Crowd.GetAgentCount() > 0 && !m_WarnedWithoutMesh)
+			WarnWithoutMesh();
+	}
+
+	void NavigationSystem::WarnWithoutMesh()
+	{
+		// Once per play, for what the person can fix: a loading mesh is waited for, and one Detour refused was reported.
+		const Entity surface = FindNavMeshSurface(m_Scene);
+		if (!surface)
+			ST_CORE_WARN("Navigation: the scene '{}' has NavAgents but no active NavMesh Surface, so they do not move: add one (Create > Navigation > "
+				"Surface) and bake it", m_Scene.GetName());
+		else if (!surface.GetComponent<NavMeshSurfaceComponent>().NavMesh.IsValid())
+			ST_CORE_WARN("Navigation: the NavMesh Surface '{}' of scene '{}' is not baked, so its NavAgents do not move: select it and click Bake",
+				surface.GetName(), m_Scene.GetName());
+		else
+			return;
+		m_WarnedWithoutMesh = true;
 	}
 
 	bool NavigationSystem::HasAgent(Entity entity)
@@ -54,7 +74,8 @@ namespace Strata
 
 	bool NavigationSystem::Warp(Entity entity, const glm::vec3& position)
 	{
-		return m_Crowd.Warp(m_Scene, GetQuery(), entity, position);
+		GetQuery();
+		return m_Crowd.Warp(m_Scene, m_Query.GetShared(), m_Query.GetGeneration(), entity, position);
 	}
 
 	std::optional<NavAgentState> NavigationSystem::GetState(Entity entity)
@@ -70,6 +91,7 @@ namespace Strata
 	void NavigationSystem::OnRuntimeStart()
 	{
 		// Requests the navigation mesh, so that it is there by the time scripts ask.
+		m_WarnedWithoutMesh = false;
 		GetQuery();
 	}
 

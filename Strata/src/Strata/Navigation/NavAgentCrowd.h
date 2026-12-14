@@ -42,15 +42,17 @@ namespace Strata
 		// Whether the scene has agents, or had some at the last step (the one check a scene without agents costs).
 		bool HasWork(Scene& scene) const;
 		// One fixed step of `timestep` seconds on the scene's navigation mesh (null while there is none: agents wait);
-		// `generation` names the mesh (NavMeshQueryCache::GetGeneration): another one makes the crowd anew.
-		void Step(Scene& scene, const NavMeshQuery* navMesh, uint64_t generation, float timestep);
+		// `generation` names the mesh (NavMeshQueryCache::GetGeneration): another one makes the crowd anew. The crowd keeps the
+		// mesh it was made on alive until then, so that nothing it reads (Warp, GetPath) is freed under it.
+		void Step(Scene& scene, const Ref<const NavMeshQuery>& navMesh, uint64_t generation, float timestep);
 		void Clear();
 
 		bool HasAgent(Scene& scene, Entity entity) const;
 		bool SetDestination(Scene& scene, Entity entity, const glm::vec3& destination);
 		bool Stop(Scene& scene, Entity entity);
 		bool Resume(Scene& scene, Entity entity);
-		bool Warp(Scene& scene, const NavMeshQuery* navMesh, Entity entity, const glm::vec3& position);
+		// On a mesh of another generation than the crowd's, the crowd is made anew first (at the next step).
+		bool Warp(Scene& scene, const Ref<const NavMeshQuery>& navMesh, uint64_t generation, Entity entity, const glm::vec3& position);
 		std::optional<NavAgentState> GetState(Scene& scene, Entity entity) const;
 		bool GetPath(Scene& scene, Entity entity, std::vector<glm::vec3>& outCorners) const;
 
@@ -84,13 +86,17 @@ namespace Strata
 			bool FromTarget = false;              // The destination is the Target's position
 			bool NeedsRequest = false;            // Plan the destination at the next chance
 			bool Stopped = false;
+			// Arrived, or gave up (NoPath): nothing is planned until a new destination, Resume or the Target moving, however the
+			// agent is placed again (the crowd grows or is made anew, a teleport, Warp).
+			bool Finished = false;
 			NavAgentStatus Status = NavAgentStatus::Idle;
 			glm::vec3 PlannedDestination = glm::vec3(0.0f); // Snapped to the mesh
 			bool Planned = false;                 // PlannedDestination is the destination's point on the mesh
 			glm::vec3 TargetGoal = glm::vec3(0.0f); // Where the Target was when the agent last planned for it (or was given a destination)
 			bool TargetKnown = false;
 			glm::vec3 Position = glm::vec3(0.0f); // The entity's world position as of the step's start
-			bool AtRest = false;                  // Braked with nowhere to go: the crowd leaves the entity to scripts
+			// Braked with nowhere to go: the crowd leaves the entity to scripts. A new agent has never moved its entity.
+			bool AtRest = true;
 
 			// Stuck detection (Character Controller agents).
 			float WindowTime = 0.0f;
@@ -99,9 +105,11 @@ namespace Strata
 			uint32_t Replans = 0;
 		};
 
-		bool EnsureCrowd(const NavMeshQuery& navMesh, uint64_t generation, uint32_t agents, float maxRadius);
+		bool EnsureCrowd(const Ref<const NavMeshQuery>& navMesh, uint64_t generation, uint32_t agents, float maxRadius);
 		void SyncAgents(Scene& scene);
 		void PlaceAgent(AgentRecord& record, const glm::vec3& position);
+		// Whether the agent plans its destination once it is placed (again).
+		static bool WantsPath(const AgentRecord& record) { return record.HasDestination && !record.Stopped && !record.Finished; }
 		void RemoveFromCrowd(AgentRecord& record);
 		void ReadPositions(Scene& scene, const NavMeshQuery& navMesh);
 		void FollowTargets(Scene& scene);
@@ -117,6 +125,7 @@ namespace Strata
 		static MoveMode ResolveMode(Scene& scene, Entity entity, const NavAgentComponent& component);
 
 		dtCrowd* m_Crowd = nullptr;
+		Ref<const NavMeshQuery> m_CrowdMesh;      // The mesh m_Crowd was made on, alive while the crowd reads it
 		uint64_t m_CrowdGeneration = 0;           // The mesh m_Crowd was made for
 		uint32_t m_Capacity = 0;
 		float m_MaxRadius = 0.0f;

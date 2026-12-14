@@ -3,6 +3,7 @@
 #include "Navigation/NavigationTestUtils.h"
 #include "Physics/PhysicsTestUtils.h"
 #include "Scene/SceneTestUtils.h"
+#include "Strata/Core/Log.h"
 #include "Strata/Navigation/NavigationComponents.h"
 #include "Strata/Navigation/NavigationSystem.h"
 #include "Strata/Physics/PhysicsComponents.h"
@@ -14,7 +15,9 @@
 #include "TestHelpers.h"
 
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -171,12 +174,39 @@ TEST_SUITE("Navigation.Agents")
 		CHECK(GetStatus(agents, agent) == NavAgentStatus::Arrived);
 		REQUIRE(characters.MoveCharacter(agent, glm::vec3(0.0f)));
 
+		// Stopped, it brakes for a moment (the crowd still steers it then) and hands the controller back as well.
+		REQUIRE(agents.SetDestination(agent, { 8.0f, 0.0f, 28.0f }));
+		StepScene(level.Level, 30);
+		REQUIRE(agents.Stop(agent));
+		uint32_t braking = 0;
+		for (; braking < 120 && glm::length(agents.GetState(agent)->Velocity) >= 0.05f; braking++)
+			StepScene(level.Level, 1);
+		CHECK(braking < 120);
+		StepScene(level.Level, 2);
+		const glm::vec3 stopped = GetWorldPosition(level.Level, agent);
+		REQUIRE(characters.MoveCharacter(agent, { 2.0f, 0.0f, 0.0f }));
+		StepScene(level.Level, 30);
+		CHECK(GetWorldPosition(level.Level, agent).x - stopped.x > 0.8f);
+		CHECK(GetStatus(agents, agent) == NavAgentStatus::Stopped);
+		REQUIRE(characters.MoveCharacter(agent, glm::vec3(0.0f)));
+		REQUIRE(agents.Resume(agent));
+
 		// Back through a door a box now blocks: it pushes against it, plans anew three times, then reports that it cannot get there.
 		CreateStaticBox(level.Level, "Door Block", { 16.0f, 1.0f, 16.0f }, { 1.0f, 1.0f, 0.6f });
 		REQUIRE(agents.SetDestination(agent, { 8.0f, 0.0f, 8.0f }));
 		const uint32_t blocked = StepUntil(level.Level, agents, agent, NavAgentStatus::NoPath, 60 * 20);
 		CHECK(blocked < 60 * 20);
+		// Not at its first sight of the box: four stuck windows of a second each (three plans anew, then it gives up).
+		CHECK(blocked >= static_cast<uint32_t>((NavAgentCrowd::c_MaxReplans + 1) * NavAgentCrowd::c_StuckWindow * 60.0f));
 		CHECK(GetWorldPosition(level.Level, agent).z > 16.0f);
+
+		// Having given up, it hands the controller back too.
+		StepScene(level.Level, 30);
+		const glm::vec3 gaveUp = GetWorldPosition(level.Level, agent);
+		REQUIRE(characters.MoveCharacter(agent, { 0.0f, 0.0f, 2.0f }));
+		StepScene(level.Level, 30);
+		CHECK(GetWorldPosition(level.Level, agent).z - gaveUp.z > 0.8f);
+		CHECK(GetStatus(agents, agent) == NavAgentStatus::NoPath);
 		CheckSceneCaches(level.Level);
 		level.Level.OnRuntimeStop();
 	}
@@ -259,8 +289,10 @@ TEST_SUITE("Navigation.Agents")
 		CHECK(glm::distance(glm::vec2(warped.x, warped.z), glm::vec2(10.0f, 24.0f)) < 0.01f);
 		CHECK(std::abs(warped.y) < 0.3f);
 		CHECK_FALSE(agents.Warp(agent, { 100.0f, 0.0f, 100.0f }));
-		StepScene(level.Level, 2);
+		// It had arrived: warped, it stays where it was put, not walking back to where it arrived.
+		StepScene(level.Level, 60);
 		CHECK(glm::distance(GetWorldPosition(level.Level, agent), warped) < 0.01f);
+		CHECK(GetStatus(agents, agent) == NavAgentStatus::Arrived);
 
 		// The island cannot be reached: it walks to the floor's edge nearest to it and reports NoPath. Off the mesh: NoPath at once.
 		REQUIRE(agents.SetDestination(agent, { 45.0f, 0.0f, 6.0f }));
@@ -360,5 +392,205 @@ TEST_SUITE("Navigation.Agents")
 		REQUIRE(first.size() == second.size());
 		for (size_t index = 0; index < first.size(); index++)
 			CHECK(first[index] == second[index]);
+	}
+
+	TEST_CASE("Agents that arrived or gave up stay at rest when the crowd grows and when a script moves them off the mesh")
+	{
+		AgentLevel level;
+		Entity arrived = CreateAgent(level.Level, "Arrived", { 6.0f, 0.0f, 6.0f });
+		Entity gaveUp = CreateAgent(level.Level, "Gave Up", { 20.0f, 0.0f, 6.0f });
+		level.Start();
+		INavAgentControl& agents = level.Agents();
+		NavigationSystem& system = *level.Level.GetSystem<NavigationSystem>();
+		REQUIRE(agents.SetDestination(arrived, { 12.0f, 0.0f, 10.0f }));
+		REQUIRE(agents.SetDestination(gaveUp, { 45.0f, 0.0f, 6.0f }));
+		CHECK(StepUntil(level.Level, agents, arrived, NavAgentStatus::Arrived, 900) < 900);
+		CHECK(StepUntil(level.Level, agents, gaveUp, NavAgentStatus::NoPath, 1200) < 1200);
+		StepScene(level.Level, 30);
+		const glm::vec3 arrivedAt = GetWorldPosition(level.Level, arrived);
+		const glm::vec3 gaveUpAt = GetWorldPosition(level.Level, gaveUp);
+
+		// Forty agents spawned: the crowd grows and places every agent anew, without sending these two on again.
+		const uint32_t capacity = system.GetCrowd().GetCapacity();
+		for (int index = 0; index < 40; index++)
+			CreateAgent(level.Level, "Spawned " + std::to_string(index), { 4.0f + 0.6f * static_cast<float>(index % 20), 0.0f, 20.0f + static_cast<float>(index / 20) });
+		StepScene(level.Level, 60);
+		CHECK(system.GetCrowd().GetCapacity() > capacity);
+		CHECK(glm::distance(GetWorldPosition(level.Level, arrived), arrivedAt) < 0.01f);
+		CHECK(glm::distance(GetWorldPosition(level.Level, gaveUp), gaveUpAt) < 0.01f);
+		CHECK(GetStatus(agents, arrived) == NavAgentStatus::Arrived);
+		CHECK(GetStatus(agents, gaveUp) == NavAgentStatus::NoPath);
+
+		// A script throws the arrived one off the floor's edge (farther than a teleport): it stays where it was put.
+		glm::mat4 world = level.Level.GetWorldTransform(arrived);
+		world[3] = glm::vec4(0.5f, 0.0f, 10.0f, 1.0f);
+		REQUIRE(level.Level.SetWorldTransform(arrived, world));
+		StepScene(level.Level, 60);
+		CHECK(GetWorldPosition(level.Level, arrived) == glm::vec3(0.5f, 0.0f, 10.0f));
+		CHECK(GetStatus(agents, arrived) == NavAgentStatus::Arrived);
+		// Put back on the floor and given a destination again, it walks.
+		world[3] = glm::vec4(4.0f, 0.0f, 10.0f, 1.0f);
+		REQUIRE(level.Level.SetWorldTransform(arrived, world));
+		REQUIRE(agents.SetDestination(arrived, { 8.0f, 0.0f, 10.0f }));
+		CHECK(StepUntil(level.Level, agents, arrived, NavAgentStatus::Arrived, 900) < 900);
+		CheckSceneCaches(level.Level);
+		level.Level.OnRuntimeStop();
+	}
+
+	TEST_CASE("A teleported agent keeps its destination, one placed off the mesh waits until it is on it, and a small move is walked on from")
+	{
+		AgentLevel level;
+		Entity teleported = CreateAgent(level.Level, "Teleported", { 6.0f, 0.0f, 6.0f });
+		Entity nudged = CreateAgent(level.Level, "Nudged", { 22.0f, 0.0f, 4.0f });
+		Entity airborne = CreateAgent(level.Level, "Airborne", { 26.0f, 3.0f, 26.0f });
+		level.Start();
+		INavAgentControl& agents = level.Agents();
+		REQUIRE(agents.SetDestination(teleported, { 8.0f, 0.0f, 24.0f }));
+		REQUIRE(agents.SetDestination(nudged, { 22.0f, 0.0f, 12.0f }));
+		REQUIRE(agents.SetDestination(airborne, { 20.0f, 0.0f, 26.0f }));
+		StepScene(level.Level, 30);
+		REQUIRE(GetStatus(agents, teleported) == NavAgentStatus::Moving);
+		REQUIRE(GetStatus(agents, nudged) == NavAgentStatus::Moving);
+
+		// Above the floor beyond where an agent is placed: it waits, saying so.
+		CHECK(GetStatus(agents, airborne) == NavAgentStatus::Pending);
+		CHECK(agents.GetState(airborne)->OffMesh);
+		CHECK(GetWorldPosition(level.Level, airborne) == glm::vec3(26.0f, 3.0f, 26.0f));
+
+		// Moved 5 m along the floor while walking (a script's respawn), 0.5 m aside (a shove), and the airborne one down.
+		glm::mat4 world = level.Level.GetWorldTransform(teleported);
+		world[3] += glm::vec4(5.0f, 0.0f, 0.0f, 0.0f);
+		REQUIRE(level.Level.SetWorldTransform(teleported, world));
+		world = level.Level.GetWorldTransform(nudged);
+		world[3] += glm::vec4(0.5f, 0.0f, 0.0f, 0.0f);
+		REQUIRE(level.Level.SetWorldTransform(nudged, world));
+		world = level.Level.GetWorldTransform(airborne);
+		world[3] = glm::vec4(26.0f, 0.0f, 26.0f, 1.0f);
+		REQUIRE(level.Level.SetWorldTransform(airborne, world));
+		StepScene(level.Level, 1);
+		const NavAgentStatus afterTeleport = GetStatus(agents, teleported);
+		CHECK((afterTeleport == NavAgentStatus::Pending || afterTeleport == NavAgentStatus::Moving));
+		CHECK_FALSE(agents.GetState(airborne)->OffMesh);
+
+		CHECK(StepUntil(level.Level, agents, teleported, NavAgentStatus::Arrived, 1200) < 1200);
+		CHECK(glm::distance(GetWorldPosition(level.Level, teleported), glm::vec3(8.0f, 0.0f, 24.0f)) <= 0.25f);
+		CHECK(StepUntil(level.Level, agents, nudged, NavAgentStatus::Arrived, 900) < 900);
+		CHECK(glm::distance(GetWorldPosition(level.Level, nudged), glm::vec3(22.0f, 0.0f, 12.0f)) <= 0.25f);
+		CHECK(StepUntil(level.Level, agents, airborne, NavAgentStatus::Arrived, 900) < 900);
+		CHECK(glm::distance(GetWorldPosition(level.Level, airborne), glm::vec3(20.0f, 0.0f, 26.0f)) <= 0.25f);
+		CheckSceneCaches(level.Level);
+		level.Level.OnRuntimeStop();
+	}
+
+	TEST_CASE("Replaced or gone, the mesh a crowd was made on stays valid for Warp and GetPath until the crowd is made anew")
+	{
+		AgentLevel level;
+		Entity agent = CreateAgent(level.Level, "Walker", { 8.0f, 0.0f, 8.0f });
+		level.Start();
+		INavAgentControl& agents = level.Agents();
+		INavigationQueries& queries = *level.Level.GetService<INavigationQueries>();
+		REQUIRE(agents.SetDestination(agent, { 8.0f, 0.0f, 24.0f }));
+		StepScene(level.Level, 10);
+		REQUIRE(GetStatus(agents, agent) == NavAgentStatus::Moving);
+
+		// A bake replaces the asset between two steps; a query makes the new mesh before the crowd's next step.
+		REQUIRE(level.Assets.Manager->ReplaceLoadedAsset(c_TestNavMeshHandle, BakeNavWalledLevel(false)));
+		REQUIRE(queries.IsReadyAround({ 8.0f, 0.0f, 8.0f }, 1.0f));
+		std::vector<glm::vec3> path;
+		CHECK(agents.GetPath(agent, path));
+		REQUIRE(agents.Warp(agent, { 10.0f, 0.0f, 6.0f }));
+		CHECK(agents.GetPath(agent, path));
+		// On the new mesh (no wall) it walks straight on to where it was going.
+		StepScene(level.Level, 2);
+		REQUIRE(agents.GetPath(agent, path));
+		CHECK(path.size() == 2);
+		CHECK(StepUntil(level.Level, agents, agent, NavAgentStatus::Arrived, 900) < 900);
+
+		// The surface goes away mid-walk: Warp has no mesh to put it on, GetPath answers from what the crowd holds.
+		REQUIRE(agents.SetDestination(agent, { 8.0f, 0.0f, 8.0f }));
+		StepScene(level.Level, 10);
+		const Entity surface = FindNavMeshSurface(level.Level);
+		REQUIRE(surface);
+		level.Level.DestroyEntity(surface);
+		CHECK_FALSE(queries.IsReadyAround({ 8.0f, 0.0f, 8.0f }, 1.0f));
+		CHECK(agents.GetPath(agent, path));
+		CHECK_FALSE(agents.Warp(agent, { 10.0f, 0.0f, 6.0f }));
+		StepScene(level.Level, 2);
+		CHECK(GetStatus(agents, agent) == NavAgentStatus::Pending);
+		level.Level.OnRuntimeStop();
+	}
+
+	TEST_CASE("Agent settings steer: no turning without AutoRotate, a new MaxSpeed at once, a Target destroyed while followed, and a "
+		"Character Controller agent without a controller")
+	{
+		AgentLevel level;
+		Entity still = CreateAgent(level.Level, "Still", { 6.0f, 0.0f, 4.0f });
+		still.GetComponent<NavAgentComponent>().AutoRotate = false;
+		Entity slowed = CreateAgent(level.Level, "Slowed", { 4.0f, 0.0f, 8.0f });
+		Entity target = level.Level.CreateEntity("Target");
+		target.GetTransform().Translation = { 26.0f, 0.0f, 12.0f };
+		target.MarkModified<TransformComponent>();
+		Entity follower = CreateAgent(level.Level, "Follower", { 20.0f, 0.0f, 4.0f });
+		follower.GetComponent<NavAgentComponent>().Target = target.GetUUID();
+		Entity bodiless = CreateAgent(level.Level, "Bodiless", { 12.0f, 0.0f, 12.0f }, NavAgentMovement::CharacterController);
+		level.Start();
+		INavAgentControl& agents = level.Agents();
+		const glm::quat rotation = GetWorldRotation(level.Level, still);
+		REQUIRE(agents.SetDestination(still, { 14.0f, 0.0f, 4.0f }));
+		REQUIRE(agents.SetDestination(slowed, { 28.0f, 0.0f, 8.0f }));
+		REQUIRE(agents.SetDestination(bodiless, { 4.0f, 0.0f, 12.0f }));
+		StepScene(level.Level, 60);
+		CHECK(std::abs(glm::dot(GetWorldRotation(level.Level, still), rotation)) > 0.99999f);
+		CHECK(GetWorldPosition(level.Level, still).x > 7.0f);
+
+		// MaxSpeed 1 while it walks: half a second later it covers 1 m/s.
+		slowed.GetComponent<NavAgentComponent>().MaxSpeed = 1.0f;
+		StepScene(level.Level, 60);
+		const glm::vec3 before = GetWorldPosition(level.Level, slowed);
+		StepScene(level.Level, 30);
+		const float walked = glm::distance(GetWorldPosition(level.Level, slowed), before);
+		CHECK(walked > 0.4f);
+		CHECK(walked < 0.55f);
+
+		// The Target destroyed: the follower goes on to where it last was, and arrives.
+		level.Level.DestroyEntity(target);
+		CHECK(StepUntil(level.Level, agents, follower, NavAgentStatus::Arrived, 900) < 900);
+		CHECK(glm::distance(GetWorldPosition(level.Level, follower), glm::vec3(26.0f, 0.0f, 12.0f)) < 0.3f);
+
+		// Told to walk a controller it does not have, it moves nothing and, stuck, gives up.
+		CHECK(StepUntil(level.Level, agents, bodiless, NavAgentStatus::NoPath, 60 * 10) < 60 * 10);
+		CHECK(glm::distance(GetWorldPosition(level.Level, bodiless), glm::vec3(12.0f, 0.0f, 12.0f)) < 1e-4f);
+		CheckSceneCaches(level.Level);
+		level.Level.OnRuntimeStop();
+	}
+
+	TEST_CASE("Agents without a mesh to walk say so once per play: no surface, or a surface not baked")
+	{
+		for (const bool surface : { false, true })
+		{
+			CAPTURE(surface);
+			Scene level("Unbaked");
+			if (surface)
+				CreateNavSurface(level, AssetHandle::Null());
+			CreateAgent(level, "Walker", { 8.0f, 0.0f, 8.0f });
+			const char* warning = surface ? "of scene 'Unbaked' is not baked, so its NavAgents do not move: select it and click Bake"
+				: "the scene 'Unbaked' has NavAgents but no active NavMesh Surface, so they do not move";
+			for (int play = 0; play < 2; play++)
+			{
+				const uint64_t logStart = Log::GetBuffer().GetLatestSequence();
+				level.OnRuntimeStart(SceneRuntimeMode::Play);
+				StepScene(level, 30);
+				CHECK(CountLogMessages(logStart, warning) == 1);
+				level.OnRuntimeStop();
+			}
+		}
+
+		// A scene without agents says nothing.
+		Scene empty("Empty");
+		const uint64_t logStart = Log::GetBuffer().GetLatestSequence();
+		empty.OnRuntimeStart(SceneRuntimeMode::Play);
+		StepScene(empty, 30);
+		CHECK(CountLogMessages(logStart, "Navigation:") == 0);
+		empty.OnRuntimeStop();
 	}
 }
