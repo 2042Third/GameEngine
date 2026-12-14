@@ -364,6 +364,16 @@ extern "C"
 		&& offsetof(StrataScriptJointBreak, Joint) == 8 && offsetof(StrataScriptJointBreak, BodyA) == 16 && offsetof(StrataScriptJointBreak, BodyB) == 24
 		&& offsetof(StrataScriptJointBreak, Force) == 32 && offsetof(StrataScriptJointBreak, Torque) == 44, "StrataScriptJointBreak's layout is part of the ABI");
 
+	/* How a path search on the navigation mesh ended (NavFindPath's result). */
+	typedef enum StrataScriptNavPathStatus
+	{
+		StrataScriptNavPathStatus_Complete = 0, /* The path reaches the goal */
+		StrataScriptNavPathStatus_Partial = 1,  /* The goal cannot be reached: the path ends at the reachable point nearest to it */
+		StrataScriptNavPathStatus_NoPath = 2,   /* The start or the goal is not on the navigation mesh (within 2 m across, 4 m up or down) */
+		StrataScriptNavPathStatus_NotReady = 3, /* No navigation mesh yet: none baked, or it is still loading */
+		StrataScriptNavPathStatus_Invalid = 4   /* Bad arguments (reported), or the scene plays without navigation */
+	} StrataScriptNavPathStatus;
+
 	/*
 	 * Engine services for scripts. Unless noted otherwise, functions taking a context only work while the engine is
 	 * calling into the module for that context, on the engine's main thread; otherwise they fail (returning false, 0
@@ -863,6 +873,29 @@ extern "C"
 		uint64_t (*PhysicsGrab)(StrataScriptContext* context, StrataScriptEntityID entity, const float point[3], float maxForce, bool holdRotation);
 		bool (*PhysicsMoveGrab)(StrataScriptContext* context, uint64_t grab, const float position[3], const float rotation[4]);
 		bool (*PhysicsReleaseGrab)(StrataScriptContext* context, uint64_t grab);
+
+		/*
+		 * Navigation queries (added after PhysicsReleaseGrab, ABI version 1: check ST_SCRIPT_HAS_MEMBER before use) on the scene's
+		 * navigation mesh: its NavMesh Surface's baked asset. Points are three floats in the world. They fail and are reported
+		 * for null or non-finite points and while the scene plays without navigation (the engine has no navigation module);
+		 * while the mesh is missing or loading they answer without a report as if nothing were walkable (NavFindPath answers
+		 * NotReady, NavRaycast a hit at `from`, the others false; NavIsReadyAround says when the mesh is there).
+		 * NavFindPath writes the corners of the shortest path from `from` to `to` along the mesh (both ends included, snapped to
+		 * the mesh; at most 256), three floats each, into outPoints (at most `capacity` corners; null with capacity 0 to ask
+		 * the count) and their full count into outCount, and returns a StrataScriptNavPathStatus. areaMask: bit i lets the path
+		 * cross area i (all: 0xFFFFFFFF). NavFindClosestPoint writes the point of the mesh nearest `position` within maxDistance
+		 * along each axis; false when there is none. NavRaycast walks the mesh in a straight line from `from` (snapped to it)
+		 * toward `to`: true when it met the mesh's edge (or `from` is off the mesh: a hit there), writing where and the edge's
+		 * horizontal normal (null pointers skip them); false when it got there. NavGetRandomPoint writes a random point of the mesh reachable from `center` and
+		 * within `radius` of it across (the same seed gives the same point). NavIsReadyAround: whether the mesh is loaded with
+		 * the tiles within `radius` of `position`.
+		 */
+		int32_t (*NavFindPath)(StrataScriptContext* context, const float from[3], const float to[3], uint32_t areaMask, float* outPoints, uint32_t capacity,
+			uint32_t* outCount);
+		bool (*NavFindClosestPoint)(StrataScriptContext* context, const float position[3], float maxDistance, float outPoint[3]);
+		bool (*NavRaycast)(StrataScriptContext* context, const float from[3], const float to[3], float outPoint[3], float outNormal[3]);
+		bool (*NavGetRandomPoint)(StrataScriptContext* context, const float center[3], float radius, uint32_t seed, float outPoint[3]);
+		bool (*NavIsReadyAround)(StrataScriptContext* context, const float position[3], float radius);
 
 		/* New functions are appended here (see the compatibility rules above). */
 	} StrataScriptHostAPI;

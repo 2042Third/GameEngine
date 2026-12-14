@@ -1,9 +1,6 @@
 #include <doctest/doctest.h>
 
 #include "Navigation/NavigationTestUtils.h"
-#include "Strata/Asset/AssetManager.h"
-#include "Strata/Asset/AssetPackWriter.h"
-#include "Strata/Asset/RuntimeAssetManager.h"
 #include "Strata/Navigation/NavMeshQuery.h"
 #include "Strata/Navigation/NavigationComponents.h"
 #include "Strata/Navigation/NavigationSystem.h"
@@ -23,69 +20,6 @@ using namespace Strata::Tests;
 
 namespace
 {
-
-	constexpr AssetHandle c_NavMeshHandle = AssetHandle(0x4E0001);
-
-	// A floor of [2, 30] in X and Z crossed at z = 16 by a wall with a 1.2 m door at x = 16, and an island at [40, 50] x [2, 10]
-	// that nothing connects to it.
-	std::vector<StaticGeometryShape> MakeWalledLevel(bool wall = true)
-	{
-		std::vector<StaticGeometryShape> shapes = { MakeNavFloor({ 2.0f, 2.0f }, { 30.0f, 30.0f }), MakeNavFloor({ 40.0f, 2.0f }, { 50.0f, 10.0f }) };
-		if (wall)
-		{
-			shapes.push_back(MakeNavBox({ 8.7f, 1.5f, 16.0f }, { 6.7f, 1.5f, 0.25f }));
-			shapes.push_back(MakeNavBox({ 23.3f, 1.5f, 16.0f }, { 6.7f, 1.5f, 0.25f }));
-		}
-		return shapes;
-	}
-
-	Ref<NavMeshAsset> BakeLevel(bool wall = true)
-	{
-		const NavMeshBakeResult result = BakeNavMeshNow(MakeWalledLevel(wall));
-		REQUIRE(result.NavMesh);
-		REQUIRE_FALSE(result.NavMesh->Tiles.empty());
-		return result.NavMesh;
-	}
-
-	// A runtime asset manager whose pack holds the level's navigation mesh, active while it lives.
-	struct NavigationAssets
-	{
-		Ref<RuntimeAssetManager> Manager;
-
-		explicit NavigationAssets(const NavMeshAsset& navMesh)
-		{
-			const std::filesystem::path pack = CreateTemporaryDirectory("NavigationQueries") / "Game.stpak";
-			AssetMetadata metadata;
-			metadata.Handle = c_NavMeshHandle;
-			metadata.Type = AssetType::NavMesh;
-			metadata.Path = "Level.stnavmesh";
-			metadata.Name = "Level";
-			const std::vector<uint8_t> bytes = navMesh.Serialize();
-			REQUIRE(AssetPackWriter::Write(pack, { metadata }, [&bytes](const AssetMetadata&, std::vector<uint8_t>& outData, std::string*)
-			{
-				outData = bytes;
-				return true;
-			}));
-			Manager = RuntimeAssetManager::Create(pack);
-			REQUIRE(Manager);
-			AssetManager::SetActive(Manager);
-		}
-
-		~NavigationAssets()
-		{
-			AssetManager::SetActive(nullptr);
-		}
-
-		NavigationAssets(const NavigationAssets&) = delete;
-		NavigationAssets& operator=(const NavigationAssets&) = delete;
-	};
-
-	Entity CreateSurface(Scene& scene, AssetHandle navMesh)
-	{
-		Entity surface = scene.CreateEntity("Surface");
-		surface.AddComponent<NavMeshSurfaceComponent>().NavMesh = navMesh;
-		return surface;
-	}
 
 	INavigationQueries& StartNavigation(Scene& scene)
 	{
@@ -109,10 +43,10 @@ TEST_SUITE("Navigation.Queries")
 {
 	TEST_CASE("Paths go straight, round a wall through its door, end short of what cannot be reached and fail off the mesh")
 	{
-		NavigationAssets assets(*BakeLevel());
-		REQUIRE(assets.Manager->LoadAssetSync(c_NavMeshHandle));
+		ScopedNavMeshPack assets(*BakeNavWalledLevel());
+		REQUIRE(assets.Manager->LoadAssetSync(c_TestNavMeshHandle));
 		Scene scene("Queries");
-		CreateSurface(scene, c_NavMeshHandle);
+		CreateNavSurface(scene, c_TestNavMeshHandle);
 		INavigationQueries& navigation = StartNavigation(scene);
 		std::vector<glm::vec3> points;
 
@@ -157,10 +91,10 @@ TEST_SUITE("Navigation.Queries")
 
 	TEST_CASE("Closest points, walks along the surface and random points")
 	{
-		NavigationAssets assets(*BakeLevel());
-		REQUIRE(assets.Manager->LoadAssetSync(c_NavMeshHandle));
+		ScopedNavMeshPack assets(*BakeNavWalledLevel());
+		REQUIRE(assets.Manager->LoadAssetSync(c_TestNavMeshHandle));
 		Scene scene("Queries");
-		CreateSurface(scene, c_NavMeshHandle);
+		CreateNavSurface(scene, c_TestNavMeshHandle);
 		INavigationQueries& navigation = StartNavigation(scene);
 
 		const std::optional<glm::vec3> closest = navigation.FindClosestPoint({ 8.0f, 1.5f, 8.0f }, 2.0f);
@@ -213,9 +147,9 @@ TEST_SUITE("Navigation.Queries")
 
 	TEST_CASE("Queries are not ready until the surface's navigation mesh has loaded, and follow a replaced one")
 	{
-		NavigationAssets assets(*BakeLevel());
+		ScopedNavMeshPack assets(*BakeNavWalledLevel());
 		Scene scene("Queries");
-		Entity surface = CreateSurface(scene, AssetHandle::Null());
+		Entity surface = CreateNavSurface(scene, AssetHandle::Null());
 		INavigationQueries& navigation = StartNavigation(scene);
 		std::vector<glm::vec3> points;
 
@@ -225,7 +159,7 @@ TEST_SUITE("Navigation.Queries")
 		CHECK_FALSE(navigation.FindClosestPoint({ 8.0f, 0.0f, 8.0f }, 1.0f));
 
 		// The asset loads in the background: not ready until it has.
-		surface.GetComponent<NavMeshSurfaceComponent>().NavMesh = c_NavMeshHandle;
+		surface.GetComponent<NavMeshSurfaceComponent>().NavMesh = c_TestNavMeshHandle;
 		CHECK(navigation.FindPath({ 8.0f, 0.0f, 8.0f }, { 8.0f, 0.0f, 24.0f }, points) == NavPathStatus::NotReady);
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 		while (!navigation.IsReadyAround({ 8.0f, 0.0f, 8.0f }, 1.0f) && std::chrono::steady_clock::now() < deadline)
@@ -237,7 +171,7 @@ TEST_SUITE("Navigation.Queries")
 		CHECK(points.size() >= 3);
 
 		// A bake without the wall replaces it: the path goes straight.
-		REQUIRE(assets.Manager->ReplaceLoadedAsset(c_NavMeshHandle, BakeLevel(false)));
+		REQUIRE(assets.Manager->ReplaceLoadedAsset(c_TestNavMeshHandle, BakeNavWalledLevel(false)));
 		CHECK(navigation.FindPath({ 8.0f, 0.0f, 8.0f }, { 8.0f, 0.0f, 24.0f }, points) == NavPathStatus::Complete);
 		CHECK(points.size() == 2);
 
@@ -250,7 +184,7 @@ TEST_SUITE("Navigation.Queries")
 
 	TEST_CASE("Detour's navigation mesh of a bake holds its tiles, and the surface describes the bake")
 	{
-		const Ref<NavMeshAsset> navMesh = BakeLevel();
+		const Ref<NavMeshAsset> navMesh = BakeNavWalledLevel();
 		std::string error;
 		const Scope<NavMeshQuery> query = NavMeshQuery::Create(*navMesh, &error);
 		INFO(error);

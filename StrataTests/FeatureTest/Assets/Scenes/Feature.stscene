@@ -7309,6 +7309,40 @@
 					}
 				},
 				"ID": "F7E00000000D4E02"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Script Navigation"
+					},
+					"Script": {
+						"Scripts": [
+							{
+								"Class": "NavigationFeatures",
+								"Fields": {}
+							}
+						]
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							-7,
+							1,
+							7
+						]
+					}
+				},
+				"ID": "F7E00000000D4E03"
 			}
 		],
 		"Name": "Feature",

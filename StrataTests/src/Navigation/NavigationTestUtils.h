@@ -1,14 +1,24 @@
 #pragma once
 
+#include "Strata/Asset/AssetManager.h"
+#include "Strata/Asset/AssetPackWriter.h"
+#include "Strata/Asset/RuntimeAssetManager.h"
 #include "Strata/Navigation/NavMeshAsset.h"
 #include "Strata/Navigation/NavMeshBuilder.h"
+#include "Strata/Navigation/NavigationComponents.h"
+#include "Strata/Scene/Entity.h"
+#include "Strata/Scene/Scene.h"
 #include "Strata/Scene/StaticGeometry.h"
+#include "TestHelpers.h"
 
+#include <doctest/doctest.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <filesystem>
 #include <numeric>
+#include <string>
 #include <vector>
 
 namespace Strata::Tests
@@ -87,6 +97,70 @@ namespace Strata::Tests
 		for (uint32_t polygon = 0; polygon < count; polygon++)
 			components += find(polygon) == polygon ? 1 : 0;
 		return components;
+	}
+
+	// The handle ScopedNavMeshPack gives its navigation mesh.
+	inline constexpr AssetHandle c_TestNavMeshHandle = AssetHandle(0x4E0001);
+
+	// A floor of [2, 30] in X and Z crossed at z = 16 by a wall with a 1.2 m door at x = 16, and an island at [40, 50] x [2, 10]
+	// that nothing connects to it.
+	inline std::vector<StaticGeometryShape> MakeNavWalledLevel(bool wall = true)
+	{
+		std::vector<StaticGeometryShape> shapes = { MakeNavFloor({ 2.0f, 2.0f }, { 30.0f, 30.0f }), MakeNavFloor({ 40.0f, 2.0f }, { 50.0f, 10.0f }) };
+		if (wall)
+		{
+			shapes.push_back(MakeNavBox({ 8.7f, 1.5f, 16.0f }, { 6.7f, 1.5f, 0.25f }));
+			shapes.push_back(MakeNavBox({ 23.3f, 1.5f, 16.0f }, { 6.7f, 1.5f, 0.25f }));
+		}
+		return shapes;
+	}
+
+	inline Ref<NavMeshAsset> BakeNavWalledLevel(bool wall = true)
+	{
+		const NavMeshBakeResult result = BakeNavMeshNow(MakeNavWalledLevel(wall));
+		REQUIRE(result.NavMesh);
+		REQUIRE_FALSE(result.NavMesh->Tiles.empty());
+		return result.NavMesh;
+	}
+
+	// A runtime asset manager whose pack holds a navigation mesh (c_TestNavMeshHandle), active while it lives.
+	struct ScopedNavMeshPack
+	{
+		Ref<RuntimeAssetManager> Manager;
+
+		explicit ScopedNavMeshPack(const NavMeshAsset& navMesh)
+		{
+			const std::filesystem::path pack = CreateTemporaryDirectory("NavigationQueries") / "Game.stpak";
+			AssetMetadata metadata;
+			metadata.Handle = c_TestNavMeshHandle;
+			metadata.Type = AssetType::NavMesh;
+			metadata.Path = "Level.stnavmesh";
+			metadata.Name = "Level";
+			const std::vector<uint8_t> bytes = navMesh.Serialize();
+			REQUIRE(AssetPackWriter::Write(pack, { metadata }, [&bytes](const AssetMetadata&, std::vector<uint8_t>& outData, std::string*)
+			{
+				outData = bytes;
+				return true;
+			}));
+			Manager = RuntimeAssetManager::Create(pack);
+			REQUIRE(Manager);
+			AssetManager::SetActive(Manager);
+		}
+
+		~ScopedNavMeshPack()
+		{
+			AssetManager::SetActive(nullptr);
+		}
+
+		ScopedNavMeshPack(const ScopedNavMeshPack&) = delete;
+		ScopedNavMeshPack& operator=(const ScopedNavMeshPack&) = delete;
+	};
+
+	inline Entity CreateNavSurface(Scene& scene, AssetHandle navMesh)
+	{
+		Entity surface = scene.CreateEntity("Surface");
+		surface.AddComponent<NavMeshSurfaceComponent>().NavMesh = navMesh;
+		return surface;
 	}
 
 }

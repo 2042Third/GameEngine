@@ -79,7 +79,7 @@ set(STRATA_TESTS_OF_AUDIO "src/Audio/" "src/Core/ApplicationAudioTests.cpp" "src
 set(STRATA_TESTS_OF_ANIMATION "src/Animation/" "src/Asset/GltfSkinImportTests.cpp" "src/Perf/AnimationPerfTests.cpp"
 	"src/Renderer/GPUAnimationTests.cpp" "src/Renderer/RenderSceneSkinTests.cpp" "src/Scripting/ScriptAnimationTests.cpp")
 set(STRATA_TESTS_OF_VFX "src/VFX/")
-set(STRATA_TESTS_OF_NAVIGATION "src/Navigation/")
+set(STRATA_TESTS_OF_NAVIGATION "src/Navigation/" "src/Scripting/ScriptNavigationTests.cpp")
 # The window backend's (STRATA_WITH_GLFW): tests of real windows. A backend, not a module: the feature test needs no window.
 set(STRATA_TESTS_OF_GLFW "src/Core/GPUWindowTests.cpp" "src/Core/ApplicationIconTests.cpp" "src/Platform/DockIconTests.cpp")
 set(STRATA_TESTS_HAVE_EVERY_MODULE ON)
