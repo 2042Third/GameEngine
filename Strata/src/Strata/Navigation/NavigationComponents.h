@@ -4,6 +4,7 @@
 #include "Strata/Core/UUID.h"
 #include "Strata/Math/AABB.h"
 #include "Strata/Navigation/NavMeshAsset.h"
+#include "Strata/Scene/Entity.h"
 
 #include <glm/glm.hpp>
 
@@ -36,6 +37,10 @@ namespace Strata
 		// The box a bake is limited to, around the entity's world position (not valid when UseBounds is off).
 		AABB GetBakeBounds(const glm::vec3& position) const;
 	};
+
+	// The scene's surface: the active entity of the lowest UUID with a NavMeshSurface (an invalid entity when there is none).
+	// `outSurfaces`, when given, receives how many active surfaces the scene has.
+	Entity FindNavMeshSurface(Scene& scene, uint32_t* outSurfaces = nullptr);
 
 	void RegisterNavigationComponents();
 

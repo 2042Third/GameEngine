@@ -51,7 +51,7 @@ namespace Strata::CLI::McpToolsets
 			{ "viewport.", "viewport" }, { "camera.", "viewport" },
 			{ "editor.", "editor" }, { "log.", "editor" },
 			{ "ui.", "ui" },
-			{ "world.", "world" }, { "physics.", "world" },
+			{ "world.", "world" }, { "physics.", "world" }, { "navigation.", "world" },
 			{ "preferences.", "settings" }, { "inputActions.", "settings" }, { "graphics.", "settings" } };
 
 		constexpr ToolsetInfo c_Toolsets[] = {
@@ -67,7 +67,8 @@ namespace Strata::CLI::McpToolsets
 			{ "perf", "Where frames go: the frame profiler" },
 			{ "editor", "The editor itself: status, activity, panels, dialogs, logs" },
 			{ "ui", "Game UI: canvases and widgets" },
-			{ "world", "Worlds, their cells, physics statistics and physics joints (connect bodies, read, break and repair joints)" },
+			{ "world", "Worlds, their cells, physics statistics and navigation: physics joints (connect bodies, read, break and repair joints), "
+				"navigation meshes (bake, status, paths)" },
 			{ "settings", "Project settings, graphics quality, collision layers, input actions, the game's identity and the editor's preferences" } };
 
 		size_t FindSentenceEnd(std::string_view text)

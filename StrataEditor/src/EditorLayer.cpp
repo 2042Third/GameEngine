@@ -5,6 +5,7 @@
 #include "Editor/EditorInterface.h"
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorKeymapSettings.h"
+#include "Editor/EditorNavMesh.h"
 #include "Editor/EditorPreferences.h"
 #include "Editor/ExternalEditor.h"
 #include "Editor/GameExport.h"
@@ -115,6 +116,10 @@ namespace Strata
 		constexpr float c_PlacementGuessAlpha = 0.7f;
 		// The wireframe view's lines: dense meshes still show the surface under their edges.
 		constexpr float c_WireframeAlpha = 0.8f;
+		// The Navigation overlay's walkable surface: the ground shows through its fill, its edges between polygons are fainter
+		// than its borders.
+		constexpr float c_NavMeshFillAlpha = 0.35f;
+		constexpr float c_NavMeshEdgeAlpha = 0.55f;
 
 		// editor.screenshot reads the window back in the second frame after the command at the earliest: the commands before it
 		// (a panel brought to the front, a dialog opened, a selection) take effect in the first one's UI.
@@ -733,6 +738,10 @@ namespace Strata
 		toolSettings.DebugColors.CellLoading = ToVec4(themeColors.Warning);
 		toolSettings.DebugColors.CellLoaded = ToVec4(themeColors.Accent);
 		toolSettings.DebugColors.CellUnloading = ToVec4(themeColors.TextSecondary);
+		// The walkable surface in the information color: a translucent fill, fainter edges between polygons, solid borders.
+		toolSettings.DebugColors.NavMeshFill = ToVec4(UI::WithAlpha(themeColors.Info, c_NavMeshFillAlpha));
+		toolSettings.DebugColors.NavMeshEdge = ToVec4(UI::WithAlpha(themeColors.Info, c_NavMeshEdgeAlpha));
+		toolSettings.DebugColors.NavMeshBorder = ToVec4(themeColors.Info);
 		// The luminance bands ramp evenly from the chrome's dark through Azurite, Malachite and Sulfur to the text's light; the
 		// albedo marks are Azurite (too dark) and Cinnabar (too bright), over the disabled text's gray where nothing is drawn.
 		const ImVec4* rampColors[] = { &themeColors.Chrome, &themeColors.Info, &themeColors.Success, &themeColors.Warning, &themeColors.Text };
@@ -1426,6 +1435,8 @@ namespace Strata
 			SaveSceneAs();
 		if (KeymapInput::IsPressed(c_OpenScene, c_Global))
 			ShowOpenSceneDialog();
+		if (KeymapInput::IsPressed(c_BakeNavigation, c_Global) && !m_Context.IsPlaying() && !m_Context.GetNavMesh().IsBaking())
+			RunEditorCommandDeferred(m_CommandRunner, m_Context, m_Commands, "navigation.bake");
 		// Like the menu item and the toolbar button, the shortcut does nothing while a build runs.
 		if (KeymapInput::IsPressed(c_BuildScripts, c_Global) && !m_Context.GetScriptBuilder().IsRunning())
 			BuildScripts();
@@ -2063,6 +2074,12 @@ namespace Strata
 			SceneHierarchyPanel::DrawCreateMenu(m_Context, m_Commands, m_CommandRunner, UUID::Null());
 			ImGui::Separator();
 			JointConnectMenu::DrawMenus(m_Context, m_Commands, "Menu.Entity.Connect");
+			ImGui::Separator();
+			// The scene's navigation surface, baked as its Inspector's Bake button does.
+			const bool canBake = m_Context.HasProject() && !m_Context.IsPlaying() && !m_Context.GetNavMesh().IsBaking();
+			if (ImGui::MenuItem("Bake Navigation", KeymapInput::GetShortcutText(KeymapActions::c_BakeNavigation), false, canBake))
+				RunEditorCommandDeferred(m_CommandRunner, m_Context, m_Commands, "navigation.bake");
+			UI::ItemProbe::Record("Menu.Entity.BakeNavigation", canBake);
 			ImGui::EndMenu();
 		}
 

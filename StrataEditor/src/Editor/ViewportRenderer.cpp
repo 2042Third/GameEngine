@@ -2,6 +2,7 @@
 
 #include "Editor/EditorCamera.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorNavMesh.h"
 #include "Editor/EditorWorld.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/PlacementPreview.h"
@@ -495,6 +496,8 @@ namespace Strata
 			}
 			if (settings.CellBounds)
 				DrawCellBounds(context, view);
+			if (settings.Navigation)
+				context.GetNavMesh().DrawOverlay(*scene, view.Camera.Position, colors.DebugColors, m_DebugDraw);
 		}
 		// The ghost of a dragged asset: lines over the finished image, like the gizmos (no history, no entity id).
 		const bool ghost = overlays && placement && (placement->GetKind() == PlacementPreview::Kind::Place || placement->GetKind() == PlacementPreview::Kind::Material);

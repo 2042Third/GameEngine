@@ -1,6 +1,11 @@
 #include "stpch.h"
 #include "Strata/Navigation/NavMeshQuery.h"
 
+#include "Strata/Asset/AssetManager.h"
+#include "Strata/Core/Log.h"
+#include "Strata/Navigation/NavigationComponents.h"
+#include "Strata/Scene/Scene.h"
+
 #include <DetourAlloc.h>
 #include <DetourCommon.h>
 #include <DetourNavMesh.h>
@@ -266,6 +271,63 @@ namespace Strata
 			}
 		}
 		return false;
+	}
+
+	const NavMeshQuery* NavMeshQueryCache::Update(Scene& scene)
+	{
+		uint32_t surfaces = 0;
+		const Entity surface = FindNavMeshSurface(scene, &surfaces);
+		if (surfaces > 1 && !m_WarnedSurfaces)
+		{
+			ST_CORE_WARN("Navigation: the scene '{}' has {} active NavMesh Surfaces; only the one of entity {} is used", scene.GetName(), surfaces,
+				surface.GetUUID().ToString());
+			m_WarnedSurfaces = true;
+		}
+
+		const AssetHandle handle = surface ? surface.GetComponent<NavMeshSurfaceComponent>().NavMesh : AssetHandle::Null();
+		if (handle != m_Handle)
+		{
+			m_Handle = handle;
+			m_Query.reset();
+			m_Built.reset();
+		}
+		AssetManagerBase* manager = scene.GetAssetManager();
+		if (!m_Handle.IsValid() || !manager)
+		{
+			m_Query.reset();
+			m_Built.reset();
+			return nullptr;
+		}
+
+		// Keeps the mesh made while its asset loads again (evicted and requested anew), and makes it again once replaced.
+		const Ref<NavMeshAsset> asset = manager->GetAsset<NavMeshAsset>(m_Handle);
+		if (!asset || asset == m_Built.lock())
+			return m_Query.get();
+		if (asset == m_Failed.lock())
+			return nullptr;
+
+		std::string error;
+		Scope<NavMeshQuery> query = NavMeshQuery::Create(*asset, &error);
+		if (!query)
+		{
+			ST_CORE_ERROR("Navigation: the navigation mesh {} of scene '{}' cannot be used: {}", m_Handle.ToString(), scene.GetName(), error);
+			m_Failed = asset;
+			m_Query.reset();
+			m_Built.reset();
+			return nullptr;
+		}
+		m_Query = std::move(query);
+		m_Built = asset;
+		return m_Query.get();
+	}
+
+	void NavMeshQueryCache::Reset()
+	{
+		m_Query.reset();
+		m_Handle = AssetHandle::Null();
+		m_Built.reset();
+		m_Failed.reset();
+		m_WarnedSurfaces = false;
 	}
 
 }

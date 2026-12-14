@@ -81,6 +81,7 @@ purpose: its other keys do that work.
 | Save Scene | Everywhere | Ctrl+S |
 | Save Scene As | Everywhere | Ctrl+Shift+S |
 | Open Scene | Everywhere | Ctrl+O |
+| Bake Navigation | Everywhere | unbound |
 | Build Scripts | Everywhere | Ctrl+B |
 | Delete | Scene view and Hierarchy | Delete |
 | Duplicate | Scene view and Hierarchy | Ctrl+D |
@@ -205,6 +206,7 @@ purpose: its other keys do that work.
 | Save Scene | Everywhere | Ctrl+S |
 | Save Scene As | Everywhere | Ctrl+Shift+S |
 | Open Scene | Everywhere | Ctrl+O |
+| Bake Navigation | Everywhere | unbound |
 | Build Scripts | Everywhere | Ctrl+B |
 | Delete | Scene view and Hierarchy | Delete, X |
 | Duplicate | Scene view and Hierarchy | Ctrl+D |

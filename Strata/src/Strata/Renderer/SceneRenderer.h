@@ -702,6 +702,7 @@ namespace Strata
 		uint32_t StalePoses = 0;
 		uint64_t PaletteBytesUploaded = 0; // Joint matrices uploaded this frame (only palettes that changed)
 		uint32_t DebugLines = 0;          // Lines drawn from SceneRenderOptions::DebugShapes
+		uint32_t DebugTriangles = 0;      // Triangles drawn from SceneRenderOptions::DebugShapes
 		uint32_t OutlinedEntities = 0;    // Selected entities of the rendered scene
 		uint32_t TintedEntities = 0;      // Entities of SceneRenderOptions::EntityTints in the rendered scene
 		uint32_t Texts = 0;               // Text components drawn
@@ -2270,6 +2271,8 @@ namespace Strata
 		bool PrepareOverlayPasses(Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, nvrhi::ICommandList* commandList,
 			GPUPassTimer& gpuTimer);
 		void DrawDebugLines(nvrhi::ICommandList* commandList, DebugDrawDepth depth, uint32_t firstVertex, uint32_t vertexCount);
+		// The same for DebugDraw's triangles (the same buffer and shaders, filled).
+		void DrawDebugTriangles(nvrhi::ICommandList* commandList, DebugDrawDepth depth, uint32_t firstVertex, uint32_t vertexCount);
 		// The motion debug view (SceneRenderOptions::ShowMotionVectors) into the output texture; false when GPU resources failed.
 		bool DrawMotionView(nvrhi::ICommandList* commandList, const nvrhi::Viewport& viewport);
 		// The shadows debug view (SceneRenderOptions::ShowShadowView, SceneRendererShadowView.cpp): counts the frame's pixels
@@ -2705,7 +2708,7 @@ namespace Strata
 		nvrhi::ComputePipelineHandle m_CascadeFitPipeline;
 		RenderData::CascadeFitConstants m_CascadeFit;
 		glm::dvec3 m_CameraLightPosition = glm::dvec3(0.0); // The camera's position in light view space (FindShadowCasters)
-		std::vector<DebugLineVertex> m_DebugLineScratch; // The frame's debug lines, camera-relative
+		std::vector<DebugLineVertex> m_DebugLineScratch; // The frame's debug lines and triangles, camera-relative
 
 		nvrhi::TextureHandle m_DepthTexture;
 		nvrhi::TextureHandle m_NormalTexture;
@@ -2927,6 +2930,8 @@ namespace Strata
 		nvrhi::InputLayoutHandle m_DebugLineInputLayout;
 		std::array<nvrhi::GraphicsPipelineHandle, 2> m_DebugLinePipelines; // Indexed by DebugDrawDepth
 		nvrhi::GraphicsPipelineHandle m_JitteredDebugLinePipeline; // Tested against a jittered depth (SetJitteredDepthBias)
+		std::array<nvrhi::GraphicsPipelineHandle, 2> m_DebugTrianglePipelines; // Indexed by DebugDrawDepth
+		nvrhi::GraphicsPipelineHandle m_JitteredDebugTrianglePipeline;
 		nvrhi::BufferHandle m_DebugLineBuffer;
 		nvrhi::FramebufferHandle m_OverlayFramebuffer; // Output texture with the scene depth (read-only)
 		nvrhi::BindingSetHandle m_CopyBindingSet;      // Output texture, copied into external targets

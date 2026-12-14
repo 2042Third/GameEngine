@@ -34,6 +34,7 @@
 #include <Strata/Scene/PrefabInstances.h>
 #include <Strata/Scene/Scene.h>
 #include <Strata/Scene/SceneHierarchy.h>
+#include <Strata/Scene/StaticGeometry.h>
 #include <Strata/World/WorldAsset.h>
 
 #include <glm/gtc/quaternion.hpp>
@@ -212,6 +213,38 @@ namespace Strata
 			RunEditorCommandDeferred(runner, context, commands, "lighting.bakeProbes", { { "entities", { created["entity"] } }, { "untilSettled", true } });
 		}
 
+		// How far a new navigation surface's bounds reach beyond the static geometry: room for agents at its edges.
+		constexpr float c_NavSurfaceMargin = 1.0f;
+
+		// A NavMesh Surface whose bounds (Use Bounds on) hold the scene's static geometry, centered on it, then selected; where
+		// a preset would go, with the bounds off, in a scene without static colliders.
+		void CreateNavMeshSurface(EditorContext& context, const EditorCommandRegistry& commands, const std::optional<EditorPlacement::Surface>& at)
+		{
+			Scene& scene = *context.GetActiveScene();
+			std::vector<StaticGeometryShape> shapes;
+			std::vector<AssetHandle> pending;
+			StaticGeometryRegistry::Gather(scene, AABB(), shapes, pending);
+			AABB bounds;
+			for (const StaticGeometryShape& shape : shapes)
+				bounds.Expand(shape.Bounds);
+			nlohmann::json surface = nlohmann::json::object();
+			glm::vec3 position = FindCreateSurface(context, at).Point;
+			if (bounds.IsValid())
+			{
+				const glm::vec3 size = bounds.GetSize() + glm::vec3(2.0f * c_NavSurfaceMargin);
+				position = bounds.GetCenter();
+				surface = { { "UseBounds", true }, { "BoundsSize", { size.x, size.y, size.z } } };
+			}
+			const nlohmann::json parameters = { { "name", "Navigation Surface" }, { "components", { { "NavMeshSurface", surface },
+				{ "Transform", { { "Translation", { position.x, position.y, position.z } } } } } } };
+			const nlohmann::json created = RunEditorCommand(context, commands, "entity.create", parameters);
+			if (created.is_object())
+			{
+				if (const std::optional<UUID> id = UUIDFromJson(created["id"]))
+					context.Select(*id);
+			}
+		}
+
 		// The game UI's presets (ui.create): under the parent, or under a new canvas when the parent is outside every canvas.
 		const char* GetUIPresetIcon(UIPresetType type)
 		{
@@ -373,6 +406,32 @@ namespace Strata
 			for (const EntityPreset& plain : GetMeshOnlyPresets())
 				drawItem(plain, "Create.MeshOnly");
 			ImGui::EndMenu();
+		}
+
+		// Navigation: where agents walk, sized to the scene's static geometry.
+		if (!parent.IsValid())
+		{
+			static const std::string navigationLabel = fmt::format("{}  Navigation", Icons::Footprints); // Built once: drawn every frame it is open
+			const bool navigationOpen = ImGui::BeginMenu(navigationLabel.c_str());
+			UI::ItemProbe::Record("Create.Navigation");
+			if (navigationOpen)
+			{
+				static const std::string surfaceLabel = fmt::format("{}  Surface", Icons::Map);
+				const bool chosen = ImGui::MenuItem(surfaceLabel.c_str());
+				UI::ItemProbe::Record("Create.Navigation.Surface");
+				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+					ImGui::SetTooltip("A NavMesh Surface around the scene's static colliders: bake it (its Bake button) to make the walkable "
+						"surface agents find paths on");
+				if (chosen)
+				{
+					auto action = [&context, &commands, at]() { CreateNavMeshSurface(context, commands, at); };
+					if (schedule)
+						schedule(std::move(action));
+					else
+						action();
+				}
+				ImGui::EndMenu();
+			}
 		}
 
 		// The game UI's elements, made ready to use (a button with its label, a slider with its parts).

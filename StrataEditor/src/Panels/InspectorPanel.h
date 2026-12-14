@@ -162,6 +162,8 @@ namespace Strata
 		void DrawSky(EditorPanelContext& panelContext);
 		// The Bake button of reflection probes (lighting.bakeProbes for the selected ones).
 		void DrawReflectionProbeBake(EditorPanelContext& panelContext, std::span<const Entity> entities);
+		// The Bake button of a NavMesh Surface (navigation.bake), its status line and the last bake's warnings.
+		void DrawNavMeshSurfaceBake(EditorPanelContext& panelContext, Entity entity);
 		// The values new components of the type have (what axis labels reset to), computed once per type.
 		const std::vector<std::optional<PropertyValue>>& GetDefaults(const ComponentInfo& info);
 		// Opens the field menu of a property (DrawFieldMenu) when the item drawn last (its label, or its value's group) was

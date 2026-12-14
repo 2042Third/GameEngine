@@ -1,17 +1,12 @@
 #pragma once
 
-#include "Strata/Asset/AssetTypes.h"
-#include "Strata/Core/Base.h"
+#include "Strata/Navigation/NavMeshQuery.h"
 #include "Strata/Scene/SceneServices.h"
 #include "Strata/Scene/SceneSystem.h"
-
-#include <memory>
 
 namespace Strata
 {
 
-	class NavMeshAsset;
-	class NavMeshQuery;
 	class Scene;
 
 	// The "Navigation" scene system (Play mode): the running scene's navigation mesh, made from the NavMeshSurface's baked
@@ -35,11 +30,7 @@ namespace Strata
 		const NavMeshQuery* GetQuery();
 	private:
 		Scene& m_Scene;
-		Scope<NavMeshQuery> m_Query;
-		AssetHandle m_Handle = AssetHandle::Null();
-		std::weak_ptr<const NavMeshAsset> m_Built;  // The asset object m_Query was made of: a replaced one is made again
-		std::weak_ptr<const NavMeshAsset> m_Failed; // An asset object Detour refused, reported once
-		bool m_WarnedSurfaces = false;
+		NavMeshQueryCache m_Query;
 	};
 
 }

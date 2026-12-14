@@ -152,6 +152,7 @@ namespace Strata
 			{ "debugView", "DebugView" },
 			{ "pilotGameCamera", "PilotGameCamera" },
 			{ "cellBounds", "CellBounds" },
+			{ "navigation", "Navigation" },
 			{ "selectThrough", "SelectThrough" },
 			{ "quality", "Quality" }
 		};
@@ -1256,6 +1257,8 @@ namespace Strata
 			{ "pilotGameCamera", BoolSchema("The Scene view looks through the scene's primary camera, with the editor's overlays (F8)") },
 			{ "cellBounds", BoolSchema("While a world is open (or the game streams one), draw the squares of its cells loading (Sulfur), loaded (Ochre) "
 				"and unloading (gray) around the camera") },
+			{ "navigation", BoolSchema("Draw the scene's navigation mesh (its NavMesh Surface's baked asset, navigation.bake) around the camera: the "
+				"walkable surface filled in Azurite, its polygons' edges and its borders as lines, within 150 m") },
 			{ "quality", QualitySchema("What the Scene view draws with: the project's Graphics Quality (Renderer.Quality, the default) or a preset "
 				"of this editor's for the view (a view setting, saved with the editor's state, no undo step); the Game view and the scene's camera "
 				"always draw at the game's: the project's, and while playing the players' options over it") } }));

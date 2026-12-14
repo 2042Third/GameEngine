@@ -18,6 +18,7 @@ namespace Strata
 		constexpr const char* c_SaveSceneAs = "file.saveSceneAs";
 		constexpr const char* c_OpenScene = "file.openScene";
 		constexpr const char* c_BuildScripts = "scripts.build";
+		constexpr const char* c_BakeNavigation = "navigation.bake";
 
 		// The selection (the Scene view and the Hierarchy: EditorActions::HandleSelectionShortcuts)
 		constexpr const char* c_Delete = "selection.delete";

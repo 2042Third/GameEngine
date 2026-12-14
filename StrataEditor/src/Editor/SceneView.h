@@ -63,6 +63,9 @@ namespace Strata
 		// While the edited scene is a world (or the game streams one): the squares of the cells loading, loaded and unloading
 		// around the camera, colored by state (CellBoundsOverlay).
 		bool CellBounds = false;
+		// The walkable surface of the scene's navigation mesh (its NavMesh Surface's baked asset) around the camera, filled and
+		// outlined (EditorNavMesh::DrawOverlay).
+		bool Navigation = false;
 		// The view looks through the scene's primary camera (with the editor's overlays) instead of its editor camera ("Game
 		// camera", F8).
 		bool PilotGameCamera = false;

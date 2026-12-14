@@ -118,6 +118,7 @@ namespace
 		"lighting.makeAreaLight",
 		"physics.connect",
 		"material.create", "material.set",
+		"navigation.bake", "navigation.clear",
 		"prefab.apply", "prefab.create", "prefab.instantiate", "prefab.revert", "prefab.unpack",
 		"project.save", "project.setCollisionLayers", "project.setExportSettings", "project.setGameInfo", "project.setSettings", "project.setStartScene",
 		"scene.loadAdditive", "scene.new", "scene.open", "scene.save", "scene.saveAs", "scene.setSettings", "scene.unloadAdditive",
@@ -138,6 +139,7 @@ namespace
 		"input.state",
 		"log.read",
 		"material.get",
+		"navigation.closestPoint", "navigation.findPath", "navigation.status",
 		"physics.jointState", "physics.stats",
 		"play.state",
 		"prefab.status",
@@ -175,7 +177,7 @@ namespace
 	constexpr std::string_view c_SessionResultCommands[] = {
 		"animation.debug", "asset.stats", "audio.state", "camera.get", "edit.history", "editor.activity", "editor.perf", "editor.recentProjects",
 		"editor.shortcuts", "editor.status", "input.state",
-		"log.read", "physics.jointState", "physics.stats", "play.state", "preferences.get", "project.exportStatus", "scene.loadStatus", "scene.recoveryStatus", "script.status",
+		"log.read", "navigation.status", "physics.jointState", "physics.stats", "play.state", "preferences.get", "project.exportStatus", "scene.loadStatus", "scene.recoveryStatus", "script.status",
 		"selection.box", "selection.get", "selection.similar", "viewport.getCursor", "viewport.getHidden", "viewport.getLayout", "viewport.getSettings", "viewport.setCursor",
 		"viewport.setLayout", "world.status",
 	};
@@ -191,6 +193,7 @@ namespace
 		"input.scroll", "input.sequence", "input.type",
 		"lighting.addRoomProbe", "lighting.bakeProbes", "lighting.extractSun", "lighting.makeAreaLight",
 		"material.create", "material.get", "material.set",
+		"navigation.bake", "navigation.closestPoint", "navigation.findPath",
 		"play.start", "play.step",
 		"preferences.save",
 		"project.close", "project.create", "project.export", "project.open", "project.openSample", "project.save",

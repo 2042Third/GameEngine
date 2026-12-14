@@ -6,6 +6,7 @@
 
 #include <glm/glm.hpp>
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -15,6 +16,8 @@ class dtNavMeshQuery;
 
 namespace Strata
 {
+
+	class Scene;
 
 	// A navigation mesh ready to be queried: Detour's mesh made of a NavMesh asset's tiles (its own copy of their Detour data:
 	// Detour links tiles by writing into it) and a query object of 2,048 nodes. What INavigationQueries answers, for running
@@ -51,6 +54,29 @@ namespace Strata
 		glm::vec2 m_Origin = glm::vec2(0.0f);
 		float m_TileWorldSize = 0.0f;
 		uint32_t m_TileCount = 0;
+	};
+
+	// The navigation mesh of a scene's surface (FindNavMeshSurface) ready to be queried, kept from call to call: made of the
+	// surface's NavMesh asset once it has loaded (each call requests it through the scene's asset manager, never blocking),
+	// and again when the asset is replaced (a bake). What running scenes (NavigationSystem) and the editor's edited scene
+	// query. Main thread.
+	class NavMeshQueryCache
+	{
+	public:
+		// The scene's navigation mesh as of now: null while there is no surface, no asset or it has not loaded, or Detour
+		// refused it (logged once per asset object).
+		const NavMeshQuery* Update(Scene& scene);
+		// The surface's asset as of the last Update.
+		AssetHandle GetHandle() const { return m_Handle; }
+		// The asset object the mesh was made of (null without a mesh).
+		Ref<const NavMeshAsset> GetAsset() const { return m_Built.lock(); }
+		void Reset();
+	private:
+		Scope<NavMeshQuery> m_Query;
+		AssetHandle m_Handle = AssetHandle::Null();
+		std::weak_ptr<const NavMeshAsset> m_Built;  // The asset object m_Query was made of: a replaced one is made again
+		std::weak_ptr<const NavMeshAsset> m_Failed; // An asset object Detour refused, reported once
+		bool m_WarnedSurfaces = false;
 	};
 
 }

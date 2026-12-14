@@ -4,6 +4,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorNavMesh.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/EditorWorld.h"
 #include "Editor/ProbeBake.h"
@@ -32,6 +33,7 @@
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
 #include <Strata/Core/StringUtils.h>
+#include <Strata/Navigation/NavigationComponents.h>
 #include <Strata/Reflection/ComponentRegistry.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/RendererComponents.h>
@@ -55,6 +57,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cfloat>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -822,6 +825,8 @@ namespace Strata
 				DrawAnimatorState(context, entities.front());
 			if (info.TypeId == entt::type_id<ReflectionProbeComponent>().hash())
 				DrawReflectionProbeBake(panelContext, entities);
+			if (info.TypeId == entt::type_id<NavMeshSurfaceComponent>().hash() && entities.size() == 1)
+				DrawNavMeshSurfaceBake(panelContext, entities.front());
 			if (info.TypeId == entt::type_id<DirectionalLightComponent>().hash())
 				DrawSunShadowQuality(panelContext, entities);
 			if (info.TypeId == entt::type_id<PostProcessComponent>().hash())
@@ -1822,6 +1827,67 @@ namespace Strata
 			const std::string progress = running->MaxBakes > 1 ? fmt::format("Baking {} of up to {}...", running->Bake, running->MaxBakes) : std::string("Baking...");
 			ImGui::TextDisabled("%s", progress.c_str());
 			UI::ItemProbe::Record("Inspector.ReflectionProbe.Progress");
+		}
+	}
+
+	void InspectorPanel::DrawNavMeshSurfaceBake(EditorPanelContext& panelContext, Entity entity)
+	{
+		EditorContext& context = panelContext.Context;
+		EditorNavMesh& navMesh = context.GetNavMesh();
+		// Baking reads and writes the edited scene: not while playing, nor while a bake runs (navigation.bake refuses both).
+		const bool playing = context.IsPlaying();
+		const bool baking = navMesh.IsBaking();
+		ImGui::BeginDisabled(playing || baking);
+		const char* tooltip = playing ? "Stop playing to bake: the bake reads the edited scene"
+			: baking ? "Baking: wait until the bake finishes"
+			: "Bake the walkable surface of the scene's static colliders for this surface's agent into its navigation mesh (in the "
+			  "background; the first bake makes the asset next to the scene, one undo step)";
+		if (UI::ToolbarButton("Inspector.NavMeshSurface.Bake", Icons::Footprints, "Bake", tooltip))
+			RunEditorCommandDeferred(panelContext.Runner, context, panelContext.Commands, "navigation.bake", { { "entity", UUIDToJson(entity.GetUUID()) } });
+		ImGui::EndDisabled();
+
+		// The status: what the asset holds (a request a frame, as everything used), the last bake's time and warnings.
+		const NavMeshSurfaceComponent& surface = entity.GetComponent<NavMeshSurfaceComponent>();
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		std::string status;
+		bool stale = false;
+		if (navMesh.GetBakingSurface() == entity.GetUUID())
+			status = "Baking...";
+		else if (!surface.NavMesh.IsValid())
+			status = "Not baked yet";
+		else if (AssetManagerBase* manager = entity.GetScene()->GetAssetManager())
+		{
+			const Ref<NavMeshAsset> asset = manager->GetAsset<NavMeshAsset>(surface.NavMesh);
+			if (!asset)
+				status = manager->GetAssetState(surface.NavMesh) == AssetState::Failed ? "The navigation mesh could not be loaded" : "Loading...";
+			else
+			{
+				status = fmt::format("{} tiles, {} polygons", asset->Tiles.size(), asset->GetPolygonCount());
+				if (const NavMeshBakeReport* report = navMesh.FindLastBake(entity.GetUUID()))
+				{
+					const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - report->When).count();
+					status += seconds < 60 ? fmt::format(", baked {} s ago", seconds) : fmt::format(", baked {} min ago", seconds / 60);
+				}
+				stale = !(asset->Settings == surface.GetBuildSettings());
+			}
+		}
+		ImGui::SameLine();
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextDisabled("%s", status.c_str());
+		UI::ItemProbe::Record("Inspector.NavMeshSurface.Status", true, 0, status);
+		if (stale)
+		{
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextColored(colors.Warning, "The settings changed since the bake: bake again");
+			ImGui::PopTextWrapPos();
+			UI::ItemProbe::Record("Inspector.NavMeshSurface.Stale");
+		}
+		if (const NavMeshBakeReport* report = navMesh.FindLastBake(entity.GetUUID()))
+		{
+			ImGui::PushTextWrapPos(0.0f);
+			for (const std::string& warning : report->Warnings)
+				ImGui::TextColored(colors.Warning, "%s", warning.c_str());
+			ImGui::PopTextWrapPos();
 		}
 	}
 

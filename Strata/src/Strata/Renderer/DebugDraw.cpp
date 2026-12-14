@@ -294,15 +294,37 @@ namespace Strata
 		return true;
 	}
 
+	void DebugDraw::Triangle(const glm::vec3& a, const glm::vec3& b, const glm::vec3& c, const glm::vec4& color, DebugDrawDepth depth)
+	{
+		Triangle(a, b, c, PackColor(color), depth);
+	}
+
+	void DebugDraw::Triangle(const glm::vec3& a, const glm::vec3& b, const glm::vec3& c, uint32_t packedColor, DebugDrawDepth depth)
+	{
+		if (!IsFinite(a) || !IsFinite(b) || !IsFinite(c))
+			return;
+		std::vector<DebugLineVertex>& triangles = m_Triangles[static_cast<size_t>(depth)];
+		triangles.push_back(DebugLineVertex { a, packedColor });
+		triangles.push_back(DebugLineVertex { b, packedColor });
+		triangles.push_back(DebugLineVertex { c, packedColor });
+	}
+
 	void DebugDraw::Clear()
 	{
 		for (std::vector<DebugLineVertex>& lines : m_Lines)
 			lines.clear();
+		for (std::vector<DebugLineVertex>& triangles : m_Triangles)
+			triangles.clear();
 	}
 
 	bool DebugDraw::IsEmpty() const
 	{
-		return m_Lines[0].empty() && m_Lines[1].empty();
+		return m_Lines[0].empty() && m_Lines[1].empty() && m_Triangles[0].empty() && m_Triangles[1].empty();
+	}
+
+	size_t DebugDraw::GetTriangleCount() const
+	{
+		return (m_Triangles[0].size() + m_Triangles[1].size()) / 3;
 	}
 
 	size_t DebugDraw::GetLineCount() const

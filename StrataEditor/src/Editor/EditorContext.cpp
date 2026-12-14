@@ -3,6 +3,7 @@
 #include "Editor/CommandJournal.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/Commands/ViewLayoutCommands.h"
+#include "Editor/EditorNavMesh.h"
 #include "Editor/EditorPreferences.h"
 #include "Editor/EditorWorld.h"
 #include "Editor/ExternalEditor.h"
@@ -143,7 +144,7 @@ namespace Strata
 		  m_Preferences(CreateScope<EditorPreferences>(GetSettingsRegistry(), specification.PreferencesFile, specification.EditorSettingsFile,
 			  [this](const std::string& error) { OnPreferencesWritten(error); })),
 		  m_ExternalEditor(CreateScope<ExternalEditorLauncher>(*m_Preferences)),
-		  m_RecentProjects(specification.RecentProjectsFile, specification.RecentProjectsReadOnly)
+		  m_RecentProjects(specification.RecentProjectsFile, specification.RecentProjectsReadOnly), m_NavMesh(CreateScope<EditorNavMesh>())
 	{
 		ActivateBuiltinAssets();
 		if (specification.ToolchainEnvironment)
@@ -637,6 +638,7 @@ namespace Strata
 		Stop();
 		// The world reads the project's assets: it goes before them.
 		m_World.reset();
+		m_NavMesh->Reset();
 		const bool hadProject = m_Project != nullptr;
 		if (hadProject)
 		{

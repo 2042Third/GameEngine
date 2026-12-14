@@ -3,6 +3,8 @@
 
 #include "Strata/Reflection/ComponentRegistry.h"
 #include "Strata/Reflection/PropertyOptions.h"
+#include "Strata/Scene/Components.h"
+#include "Strata/Scene/Scene.h"
 
 #include <cmath>
 
@@ -63,6 +65,28 @@ namespace Strata
 			!std::isfinite(position.z) || half.x <= 0.0f || half.y <= 0.0f || half.z <= 0.0f)
 			return AABB();
 		return AABB(position - half, position + half);
+	}
+
+	Entity FindNavMeshSurface(Scene& scene, uint32_t* outSurfaces)
+	{
+		Entity surface;
+		UUID surfaceID = UUID::Null();
+		uint32_t surfaces = 0;
+		for (const auto [handle, component, id] : scene.GetRegistry().view<NavMeshSurfaceComponent, IDComponent>().each())
+		{
+			const Entity entity(handle, &scene);
+			if (!scene.IsActiveInHierarchy(entity))
+				continue;
+			surfaces++;
+			if (!surface || id.ID < surfaceID)
+			{
+				surface = entity;
+				surfaceID = id.ID;
+			}
+		}
+		if (outSurfaces)
+			*outSurfaces = surfaces;
+		return surface;
 	}
 
 	void RegisterNavigationComponents()
