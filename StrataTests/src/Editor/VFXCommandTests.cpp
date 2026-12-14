@@ -15,6 +15,7 @@
 #include <Strata/Renderer/DebugDraw.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
+#include <Strata/VFX/EffectsSystem.h>
 #include <Strata/VFX/ParticleWorld.h>
 #include <Strata/VFX/VFXComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
@@ -746,6 +747,53 @@ TEST_SUITE("Editor.VFX.Placement")
 		const nlohmann::json saved = nlohmann::json::parse(project.ReadFile(project.FireFile));
 		CHECK_FALSE(saved["ParticleSystem"].contains("FutureSetting"));
 		CHECK(saved["ParticleSystem"]["Seed"] == 9);
+	}
+
+	TEST_CASE("component.add and component.remove take a Particle System in one undo step each, and while playing make and end its effect")
+	{
+		VFXProject project("VFXComponentCommands");
+		const UUID id = *UUIDFromJson(project.Run("entity.create", { { "name", "Torch" } })["id"]);
+		const size_t steps = project.Context.GetUndoStack().GetCount();
+		project.Run("component.add", { { "entity", UUIDToJson(id) }, { "component", "ParticleSystem" }, { "values", { { "Effect", UUIDToJson(project.Fire) } } } });
+		CHECK(project.Context.GetUndoStack().GetCount() == steps + 1);
+		const auto effectOf = [&]() -> std::optional<AssetHandle>
+		{
+			const Entity entity = project.Context.GetEditScene()->GetEntityByUUID(id);
+			REQUIRE(entity);
+			if (!entity.HasComponent<ParticleSystemComponent>())
+				return std::nullopt;
+			return entity.GetComponent<ParticleSystemComponent>().Effect;
+		};
+		CHECK(effectOf() == std::optional<AssetHandle>(project.Fire));
+		project.Run("edit.undo");
+		CHECK_FALSE(effectOf().has_value());
+		project.Run("edit.redo");
+		CHECK(effectOf() == std::optional<AssetHandle>(project.Fire));
+		const nlohmann::json described = project.Run("entity.get", { { "entity", UUIDToJson(id) } });
+		CHECK(described.dump().find("ParticleSystem") != std::string::npos);
+
+		// While playing, adding it to the running copy makes an instance of its effect, and removing it ends that one.
+		const UUID other = *UUIDFromJson(project.Run("entity.create", { { "name", "Lantern" } })["id"]);
+		project.Run("play.start");
+		project.Context.Update(Timestep(1.0f / 60.0f));
+		const Ref<Scene>& running = project.Context.GetActiveScene();
+		EffectsSystem* effects = running->GetSystem<EffectsSystem>();
+		REQUIRE(effects);
+		CHECK(effects->GetWorld().GetInstanceCount() == 1);
+		project.Run("component.add", { { "entity", UUIDToJson(other) }, { "component", "ParticleSystem" }, { "values", { { "Effect", UUIDToJson(project.Fire) } } } });
+		project.Context.Update(Timestep(1.0f / 60.0f));
+		const Entity lantern = running->GetEntityByUUID(other);
+		REQUIRE(lantern);
+		CHECK(effects->FindInstance(lantern) != 0);
+		CHECK(effects->GetWorld().GetInstanceCount() == 2);
+		project.Run("component.remove", { { "entity", UUIDToJson(other) }, { "component", "ParticleSystem" } });
+		project.Context.Update(Timestep(1.0f / 60.0f));
+		CHECK(effects->FindInstance(lantern) == 0);
+		CHECK(effects->GetWorld().GetInstanceCount() == 1);
+		project.Run("play.stop");
+		// The running copy's changes stay there.
+		project.Context.Update(Timestep(1.0f / 60.0f));
+		CHECK_FALSE(project.Context.GetEditScene()->GetEntityByUUID(other).HasComponent<ParticleSystemComponent>());
 	}
 
 	TEST_CASE("vfx.addPreset makes the preset's asset the first time and reuses it afterwards")

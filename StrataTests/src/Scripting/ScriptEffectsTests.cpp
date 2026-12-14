@@ -181,6 +181,27 @@ TEST_SUITE("Scripting.Effects")
 		scene.OnRuntimeStop();
 	}
 
+	TEST_CASE("A script adds a Particle System by name, and the effect it names plays")
+	{
+		EffectAssets assets;
+		ScopedScriptEngine engine(GetTestScriptModule(STRATA_TEST_SCRIPTS_API));
+		Scene scene;
+		const EffectScene effects = CreateEffectScene(scene, "EffectAdder", "Plain");
+		scene.OnRuntimeStart();
+		const ScriptSystem& system = GetScriptSystem(scene);
+		for (int frame = 0; frame < 600 && !GetField<bool>(system, effects.Plain, "EffectAdder", "Done"); frame++)
+			RunFrames(scene, 1);
+		CHECK(GetField<bool>(system, effects.Plain, "EffectAdder", "Done"));
+		CheckScriptChecks(system, effects.Plain, "EffectAdder", 4);
+		EffectsSystem* effectsSystem = scene.GetSystem<EffectsSystem>();
+		REQUIRE(effectsSystem != nullptr);
+		const EffectInstanceID instance = effectsSystem->FindInstance(effects.Plain);
+		REQUIRE(instance != 0);
+		CHECK(effectsSystem->GetWorld().GetInstanceSettings(instance)->Effect == c_Effect);
+		CHECK_FALSE(engine->IsFaulted());
+		scene.OnRuntimeStop();
+	}
+
 	TEST_CASE("Effect functions refuse misuse and report why")
 	{
 		EffectAssets assets;

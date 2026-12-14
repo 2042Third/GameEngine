@@ -788,6 +788,10 @@ TEST_SUITE("VFX.System")
 		CHECK_FALSE(HasFlag(info->Flags, ComponentFlags::Hidden));
 		CHECK_FALSE(HasFlag(info->Flags, ComponentFlags::NoSerialize));
 		CHECK_FALSE(info->Description.empty());
+		// The Inspector's Add Component lists it under Effects, found by "particle".
+		CHECK(info->IsAddable());
+		CHECK(info->Category == "Effects");
+		CHECK(info->DisplayName.find("Particle") != std::string::npos);
 	}
 
 	TEST_CASE("A playing scene's effects collide with its colliders and fall with its gravity")

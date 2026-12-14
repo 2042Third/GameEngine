@@ -124,10 +124,196 @@ namespace
 		}
 	}
 
+	// The constants a Slang file mirrors from ParticleGPU, by name: `#define ST_... <value>` (ParticleLayouts.slang) or
+	// `static const uint c_... = <value>;` (ParticleData.slang), values written Nu, 0xNu or (1u << N).
+	std::map<std::string, uint32_t> ParseSlangConstants(const std::string& source, bool defines)
+	{
+		std::map<std::string, uint32_t> constants;
+		const std::regex pattern(defines ? R"(#define\s+(ST_PARTICLE_\w+)\s+([^\n/]+))" : R"(static\s+const\s+uint\s+(c_\w+)\s*=\s*([^;]+);)");
+		const std::regex number(R"(^\s*\(?\s*(0x[0-9A-Fa-f]+|\d+)u?\s*(?:<<\s*(\d+)u?\s*)?\)?\s*$)");
+		for (auto match = std::sregex_iterator(source.begin(), source.end(), pattern); match != std::sregex_iterator(); ++match)
+		{
+			const std::string name = (*match)[1].str();
+			const std::string expression = (*match)[2].str();
+			std::smatch parts;
+			if (!std::regex_match(expression, parts, number))
+				continue; // Not an integer constant (ST_PARTICLE_MIN_PIXELS and the like live elsewhere)
+			uint32_t value = static_cast<uint32_t>(std::stoul(parts[1].str(), nullptr, 0));
+			if (parts[2].matched)
+				value <<= std::stoul(parts[2].str());
+			constants[name] = value;
+		}
+		return constants;
+	}
+
+	template<typename T>
+	constexpr uint32_t Value(T value)
+	{
+		return static_cast<uint32_t>(value);
+	}
+
+	// Every integer constant of `file` has an expected value, and each value is ParticleGPU's.
+	void CheckMirroredConstants(const char* file, bool defines, const std::map<std::string, uint32_t>& expected)
+	{
+		CAPTURE(file);
+		const std::optional<std::string> source = FileSystem::ReadText(FileSystem::FromUTF8(STRATA_SOURCE_DIR) / "Strata" / "shaders" / "Include" / file);
+		REQUIRE(source);
+		const std::map<std::string, uint32_t> constants = ParseSlangConstants(*source, defines);
+		CHECK(constants.size() >= expected.size());
+		for (const auto& [name, value] : constants)
+		{
+			CAPTURE(name);
+			const auto found = expected.find(name);
+			// A new mirrored constant gets its C++ value in this test's table.
+			REQUIRE(found != expected.end());
+			CHECK(value == found->second);
+		}
+		for (const auto& entry : expected)
+		{
+			CAPTURE(entry.first);
+			CHECK(constants.count(entry.first) == 1);
+		}
+	}
+
 }
 
 TEST_SUITE("VFX.Contract")
 {
+	TEST_CASE("Both Slang mirrors of the particle constants hold ParticleGPU's values: modules, modes, flags and random streams")
+	{
+		using namespace ParticleGPU;
+		// The renderer's mirror (Include/ParticleLayouts.slang, which the draw's modules over life read).
+		CheckMirroredConstants("ParticleLayouts.slang", true, {
+			{ "ST_PARTICLE_CURVE_SAMPLES", c_CurveSamples },
+			{ "ST_PARTICLE_MAX_PARAMETERS", c_MaxParameters },
+			{ "ST_PARTICLE_MAX_SUB_EMITTERS", c_MaxSubEmitters },
+			{ "ST_PARTICLE_MAX_COLLISION_PLANES", c_MaxCollisionPlanes },
+			{ "ST_PARTICLE_NO_PARAMETER", c_NoParameter },
+			{ "ST_PARTICLE_NO_ROW", c_NoRow },
+			{ "ST_PARTICLE_VALUE_CONSTANT", Value(ValueMode::Constant) },
+			{ "ST_PARTICLE_VALUE_RANGE", Value(ValueMode::Range) },
+			{ "ST_PARTICLE_VALUE_CURVE", Value(ValueMode::Curve) },
+			{ "ST_PARTICLE_VALUE_CURVE_RANGE", Value(ValueMode::CurveRange) },
+			{ "ST_PARTICLE_COLOR_CONSTANT", Value(ColorMode::Constant) },
+			{ "ST_PARTICLE_COLOR_GRADIENT", Value(ColorMode::Gradient) },
+			{ "ST_PARTICLE_COLOR_RANDOM_FROM_GRADIENT", Value(ColorMode::RandomFromGradient) },
+			{ "ST_PARTICLE_SPACE_WORLD", Value(SimulationSpace::World) },
+			{ "ST_PARTICLE_SPACE_LOCAL", Value(SimulationSpace::Local) },
+			{ "ST_PARTICLE_RENDER_BILLBOARD", Value(RenderMode::Billboard) },
+			{ "ST_PARTICLE_RENDER_STRETCHED", Value(RenderMode::Stretched) },
+			{ "ST_PARTICLE_RENDER_HORIZONTAL", Value(RenderMode::Horizontal) },
+			{ "ST_PARTICLE_RENDER_VERTICAL", Value(RenderMode::Vertical) },
+			{ "ST_PARTICLE_UNLIT", Value(LightingMode::Unlit) },
+			{ "ST_PARTICLE_LIT", Value(LightingMode::Lit) },
+			{ "ST_PARTICLE_MODULE_COLOR_OVER_LIFE", c_ModuleColorOverLife },
+			{ "ST_PARTICLE_MODULE_SIZE_OVER_LIFE", c_ModuleSizeOverLife },
+			{ "ST_PARTICLE_MODULE_FLIPBOOK", c_ModuleFlipbook },
+			{ "ST_PARTICLE_SIZE_SEPARATE_AXES", c_SizeSeparateAxes },
+			{ "ST_PARTICLE_FLIPBOOK_OVER_LIFE", Value(FlipbookMode::OverLife) },
+			{ "ST_PARTICLE_FLIPBOOK_FRAMES_PER_SECOND", Value(FlipbookMode::FramesPerSecond) },
+			{ "ST_PARTICLE_FLIPBOOK_BY_SPEED", Value(FlipbookMode::BySpeed) },
+			{ "ST_PARTICLE_FLIPBOOK_BLEND", c_FlipbookBlend },
+			{ "ST_PARTICLE_EMITTER_MASK", c_ParticleEmitterMask },
+			{ "ST_PARTICLE_EMITTER_ACTIVE", c_EmitterActive },
+			{ "ST_PARTICLE_STREAM_COLOR_OVER_LIFE", Value(RandomStream::ColorOverLife) },
+			{ "ST_PARTICLE_STREAM_ALPHA_OVER_LIFE", Value(RandomStream::AlphaOverLife) },
+			{ "ST_PARTICLE_STREAM_SIZE_OVER_LIFE", Value(RandomStream::SizeOverLife) },
+			{ "ST_PARTICLE_STREAM_SIZE_Y_OVER_LIFE", Value(RandomStream::SizeYOverLife) },
+			{ "ST_PARTICLE_STREAM_START_FRAME", Value(RandomStream::StartFrame) }
+		});
+		// The simulation's mirror (Include/ParticleData.slang).
+		CheckMirroredConstants("ParticleData.slang", false, {
+			{ "c_CurveSamples", c_CurveSamples },
+			{ "c_MaxParameters", c_MaxParameters },
+			{ "c_MaxSubEmitters", c_MaxSubEmitters },
+			{ "c_MaxCollisionPlanes", c_MaxCollisionPlanes },
+			{ "c_NoParameter", c_NoParameter },
+			{ "c_NoRow", c_NoRow },
+			{ "c_ModuleShape", c_ModuleShape },
+			{ "c_ModuleVelocity", c_ModuleVelocity },
+			{ "c_ModuleForces", c_ModuleForces },
+			{ "c_ModuleNoise", c_ModuleNoise },
+			{ "c_ModuleCollision", c_ModuleCollision },
+			{ "c_ModuleColorOverLife", c_ModuleColorOverLife },
+			{ "c_ModuleSizeOverLife", c_ModuleSizeOverLife },
+			{ "c_ModuleRotationOverLife", c_ModuleRotationOverLife },
+			{ "c_ModuleSubEmitters", c_ModuleSubEmitters },
+			{ "c_SimulationLooping", c_SimulationLooping },
+			{ "c_ShapeFromSurface", c_ShapeFromSurface },
+			{ "c_ShapeConeFromBase", c_ShapeConeFromBase },
+			{ "c_InitialSeparateAxes", c_InitialSeparateAxes },
+			{ "c_VelocityLimit", c_VelocityLimit },
+			{ "c_ForcesDragBySize", c_ForcesDragBySize },
+			{ "c_CollisionPlanes", c_CollisionPlanes },
+			{ "c_CollisionPrimitives", c_CollisionPrimitives },
+			{ "c_CollisionKill", c_CollisionKill },
+			{ "c_SizeSeparateAxes", c_SizeSeparateAxes },
+			{ "c_InheritColor", c_InheritColor },
+			{ "c_InheritSize", c_InheritSize },
+			{ "c_InheritRotation", c_InheritRotation },
+			{ "c_ParticleCollided", c_ParticleCollided },
+			{ "c_ParticleDied", c_ParticleDied },
+			{ "c_ParticleBorn", c_ParticleBorn },
+			{ "c_ParticleSpawned", c_ParticleSpawned },
+			{ "c_ParticleEmitterMask", c_ParticleEmitterMask },
+			{ "c_ParticleFlagMask", c_ParticleFlagMask },
+			{ "c_ParticleCycleShift", c_ParticleCycleShift },
+			{ "c_ParticleCycleMax", c_ParticleCycleMax },
+			{ "c_EmitterActive", c_EmitterActive },
+			{ "c_InstanceClear", c_InstanceClear },
+			{ "c_ValueConstant", Value(ValueMode::Constant) },
+			{ "c_ValueRange", Value(ValueMode::Range) },
+			{ "c_ValueCurve", Value(ValueMode::Curve) },
+			{ "c_ValueCurveRange", Value(ValueMode::CurveRange) },
+			{ "c_ColorGradient", Value(ColorMode::Gradient) },
+			{ "c_ColorRandomFromGradient", Value(ColorMode::RandomFromGradient) },
+			{ "c_SpaceLocal", Value(SimulationSpace::Local) },
+			{ "c_ShapePoint", Value(ShapeType::Point) },
+			{ "c_ShapeSphere", Value(ShapeType::Sphere) },
+			{ "c_ShapeHemisphere", Value(ShapeType::Hemisphere) },
+			{ "c_ShapeCone", Value(ShapeType::Cone) },
+			{ "c_ShapeBox", Value(ShapeType::Box) },
+			{ "c_ShapeCircle", Value(ShapeType::Circle) },
+			{ "c_ShapeEdge", Value(ShapeType::Edge) },
+			{ "c_NoiseHigh", Value(NoiseQuality::High) },
+			{ "c_TriggerBirth", Value(SubEmitterTrigger::Birth) },
+			{ "c_PrimitiveSphere", Value(CollisionPrimitiveKind::Sphere) },
+			{ "c_PrimitiveCapsule", Value(CollisionPrimitiveKind::Capsule) },
+			{ "c_PrimitiveBox", Value(CollisionPrimitiveKind::Box) },
+			{ "c_StreamLifetime", Value(RandomStream::Lifetime) },
+			{ "c_StreamSpeed", Value(RandomStream::Speed) },
+			{ "c_StreamSize", Value(RandomStream::Size) },
+			{ "c_StreamSizeY", Value(RandomStream::SizeY) },
+			{ "c_StreamRotation", Value(RandomStream::Rotation) },
+			{ "c_StreamAngularVelocity", Value(RandomStream::AngularVelocity) },
+			{ "c_StreamMass", Value(RandomStream::Mass) },
+			{ "c_StreamColor", Value(RandomStream::Color) },
+			{ "c_StreamShapeA", Value(RandomStream::ShapeA) },
+			{ "c_StreamShapeB", Value(RandomStream::ShapeB) },
+			{ "c_StreamShapeC", Value(RandomStream::ShapeC) },
+			{ "c_StreamShapeDirectionA", Value(RandomStream::ShapeDirectionA) },
+			{ "c_StreamShapeDirectionB", Value(RandomStream::ShapeDirectionB) },
+			{ "c_StreamVelocityX", Value(RandomStream::VelocityX) },
+			{ "c_StreamVelocityY", Value(RandomStream::VelocityY) },
+			{ "c_StreamVelocityZ", Value(RandomStream::VelocityZ) },
+			{ "c_StreamOrbitalX", Value(RandomStream::OrbitalX) },
+			{ "c_StreamOrbitalY", Value(RandomStream::OrbitalY) },
+			{ "c_StreamOrbitalZ", Value(RandomStream::OrbitalZ) },
+			{ "c_StreamRadial", Value(RandomStream::Radial) },
+			{ "c_StreamSpeedLimit", Value(RandomStream::SpeedLimit) },
+			{ "c_StreamGravityMultiplier", Value(RandomStream::GravityMultiplier) },
+			{ "c_StreamDrag", Value(RandomStream::Drag) },
+			{ "c_StreamNoiseStrength", Value(RandomStream::NoiseStrength) },
+			{ "c_StreamBounce", Value(RandomStream::Bounce) },
+			{ "c_StreamColorOverLife", Value(RandomStream::ColorOverLife) },
+			{ "c_StreamAlphaOverLife", Value(RandomStream::AlphaOverLife) },
+			{ "c_StreamSizeOverLife", Value(RandomStream::SizeOverLife) },
+			{ "c_StreamSizeYOverLife", Value(RandomStream::SizeYOverLife) },
+			{ "c_StreamRotationOverLife", Value(RandomStream::RotationOverLife) },
+			{ "c_StreamSubEmitter", Value(RandomStream::SubEmitter) }
+		});
+	}
+
 	TEST_CASE("The particle buffers' Slang layouts match the frozen C++ layouts")
 	{
 		const std::optional<std::string> source = FileSystem::ReadText(FileSystem::FromUTF8(STRATA_SOURCE_DIR) / "Strata" / "shaders" / "Include" / "ParticleLayouts.slang");
@@ -188,6 +374,68 @@ TEST_SUITE("VFX.Contract")
 		REQUIRE(!params.Members.empty());
 		CHECK(params.Members.back().Name == "Renderer");
 		CHECK(params.Members.back().Offset == offsetof(ParticleGPU::GPUEmitterParams, Renderer));
+	}
+
+	TEST_CASE("The simulation's Slang layouts (ParticleData.slang) match the frozen C++ layouts")
+	{
+		const std::optional<std::string> source = FileSystem::ReadText(FileSystem::FromUTF8(STRATA_SOURCE_DIR) / "Strata" / "shaders" / "Include" / "ParticleData.slang");
+		REQUIRE(source);
+		const std::map<std::string, SlangStruct> structs = ParseParticleLayouts(*source);
+		const std::map<std::string, size_t> sizes = {
+			{ "GPUValue", sizeof(ParticleGPU::GPUValue) },
+			{ "GPUColorValue", sizeof(ParticleGPU::GPUColorValue) },
+			{ "GPUSimulation", sizeof(ParticleGPU::GPUSimulation) },
+			{ "GPUShape", sizeof(ParticleGPU::GPUShape) },
+			{ "GPUInitial", sizeof(ParticleGPU::GPUInitial) },
+			{ "GPUVelocity", sizeof(ParticleGPU::GPUVelocity) },
+			{ "GPUForces", sizeof(ParticleGPU::GPUForces) },
+			{ "GPUNoise", sizeof(ParticleGPU::GPUNoise) },
+			{ "GPUCollision", sizeof(ParticleGPU::GPUCollision) },
+			{ "GPUColorOverLife", sizeof(ParticleGPU::GPUColorOverLife) },
+			{ "GPUSizeOverLife", sizeof(ParticleGPU::GPUSizeOverLife) },
+			{ "GPURotationOverLife", sizeof(ParticleGPU::GPURotationOverLife) },
+			{ "GPUFlipbook", sizeof(ParticleGPU::GPUFlipbook) },
+			{ "GPUSubEmitter", sizeof(ParticleGPU::GPUSubEmitter) },
+			{ "GPUSubEmitters", sizeof(ParticleGPU::GPUSubEmitters) },
+			{ "GPURenderer", sizeof(ParticleGPU::GPURenderer) },
+			{ "GPUEmitterParams", sizeof(ParticleGPU::GPUEmitterParams) },
+			{ "GPUParticle", sizeof(ParticleGPU::GPUParticle) },
+			{ "GPUEmitter", sizeof(ParticleGPU::GPUEmitter) },
+			{ "GPUPose", sizeof(ParticleGPU::GPUPose) },
+			{ "GPUInstance", sizeof(ParticleGPU::GPUInstance) },
+			{ "GPUSpawnRecord", sizeof(ParticleGPU::GPUSpawnRecord) },
+			{ "GPUInstanceStep", sizeof(ParticleGPU::GPUInstanceStep) },
+			{ "GPUCollisionPrimitive", sizeof(ParticleGPU::GPUCollisionPrimitive) }
+		};
+		for (const auto& [name, size] : sizes)
+		{
+			CAPTURE(name);
+			const auto layout = structs.find(name);
+			REQUIRE(layout != structs.end());
+			CHECK(layout->second.Size == size);
+		}
+
+		// The structs the simulation writes and the renderer reads, member by member.
+		CheckMembers(structs.at("GPUParticle"), { ST_TEST_MEMBER(GPUParticle, Position), ST_TEST_MEMBER(GPUParticle, Age),
+			ST_TEST_MEMBER(GPUParticle, PreviousPosition), ST_TEST_MEMBER(GPUParticle, Lifetime), ST_TEST_MEMBER(GPUParticle, Velocity),
+			ST_TEST_MEMBER(GPUParticle, SpawnIndex), ST_TEST_MEMBER(GPUParticle, Size), ST_TEST_MEMBER(GPUParticle, Rotation),
+			ST_TEST_MEMBER(GPUParticle, ColorRG), ST_TEST_MEMBER(GPUParticle, ColorBA), ST_TEST_MEMBER(GPUParticle, Emitter),
+			ST_TEST_MEMBER(GPUParticle, RibbonPrevious), ST_TEST_MEMBER(GPUParticle, RibbonPreviousSpawn),
+			ST_TEST_MEMBER(GPUParticle, RibbonDistance) });
+		CheckMembers(structs.at("GPUEmitter"), { ST_TEST_MEMBER(GPUEmitter, FirstSlot), ST_TEST_MEMBER(GPUEmitter, Capacity),
+			ST_TEST_MEMBER(GPUEmitter, Params), ST_TEST_MEMBER(GPUEmitter, Instance), ST_TEST_MEMBER(GPUEmitter, CurveBase),
+			ST_TEST_MEMBER(GPUEmitter, GradientBase), ST_TEST_MEMBER(GPUEmitter, Seed), ST_TEST_MEMBER(GPUEmitter, Flags),
+			ST_TEST_MEMBER(GPUEmitter, FirstChild) });
+		CheckMembers(structs.at("GPUInstance"), { ST_TEST_MEMBER(GPUInstance, Origin), ST_TEST_MEMBER(GPUInstance, Seed),
+			ST_TEST_MEMBER(GPUInstance, Rotation), ST_TEST_MEMBER(GPUInstance, Scale), ST_TEST_MEMBER(GPUInstance, SizeScale),
+			ST_TEST_MEMBER(GPUInstance, Tint), ST_TEST_MEMBER(GPUInstance, Brightness), ST_TEST_MEMBER(GPUInstance, Time),
+			ST_TEST_MEMBER(GPUInstance, StepSeconds), ST_TEST_MEMBER(GPUInstance, Flags), ST_TEST_MEMBER(GPUInstance, OriginShift),
+			ST_TEST_MEMBER(GPUInstance, ParameterBase), ST_TEST_MEMBER(GPUInstance, Velocity), ST_TEST_MEMBER(GPUInstance, Index) });
+		CheckMembers(structs.at("GPURenderer"), { ST_TEST_MEMBER(GPURenderer, Mode), ST_TEST_MEMBER(GPURenderer, Lighting),
+			ST_TEST_MEMBER(GPURenderer, Flags), ST_TEST_MEMBER(GPURenderer, SortBias), ST_TEST_MEMBER(GPURenderer, Albedo),
+			ST_TEST_MEMBER(GPURenderer, Blend), ST_TEST_MEMBER(GPURenderer, Emission), ST_TEST_MEMBER(GPURenderer, AmbientScale),
+			ST_TEST_MEMBER(GPURenderer, SoftDistance), ST_TEST_MEMBER(GPURenderer, Curvature), ST_TEST_MEMBER(GPURenderer, CameraFade),
+			ST_TEST_MEMBER(GPURenderer, ScreenSize), ST_TEST_MEMBER(GPURenderer, Pivot), ST_TEST_MEMBER(GPURenderer, StretchSeconds) });
 	}
 
 #undef ST_TEST_MEMBER

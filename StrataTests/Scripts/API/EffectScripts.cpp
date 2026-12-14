@@ -1,6 +1,7 @@
 // Scripts of the Scripting.Effects tests (StrataTests/src/Scripting/ScriptEffectsTests.cpp): an entity's ParticleSystem
 // driven through its play states, emits, parameters and speed, effects played without an entity, misuse, and scenes and
-// engines without effects.
+// engines without effects, a ParticleSystem a script adds by name; and of GPU.VFX.EndToEnd
+// (StrataTests/src/VFX/GPUParticleEndToEndTests.cpp): effects a script plays and clears, drawn.
 
 #include "TestScripts.h"
 
@@ -305,5 +306,87 @@ ST_SCRIPT_CLASS(EffectUnavailable)
 	ST_SCRIPT_FIELD(Failure);
 	ST_SCRIPT_FIELD(Effect);
 	ST_SCRIPT_FIELD(Mode);
+	ST_SCRIPT_FIELD(Done);
+}
+
+// On "Glow" (a ParticleSystem with Effect, not played on start) in GPU.VFX.EndToEnd: plays it at the first fixed step; at
+// step 40 stops it, clearing its particles, and plays Effect without an entity at (2, 0, 0); at step 80 stops that one,
+// clearing it too. The test draws the scene between the steps: what a script plays and clears reaches the GPU's particles.
+class EffectShow : public Script
+{
+public:
+	AssetHandle Effect;
+	int32_t Steps = 0;
+	bool Done = false;
+
+	// Counts every step, also after Done (the test waits for steps past it).
+	void OnFixedUpdate(float) override
+	{
+		Steps++;
+		if (Done)
+			return;
+		ParticleSystem effect = GetEntity().GetParticleSystem();
+		if (Steps == 1)
+		{
+			effect.Play();
+		}
+		else if (Steps == 40)
+		{
+			effect.Stop(true);
+			m_Played = Effects::PlayAt(Effect, glm::vec3(2.0f, 0.0f, 0.0f));
+		}
+		else if (Steps == 80)
+		{
+			Effects::Stop(m_Played, true);
+			Done = true;
+		}
+	}
+private:
+	EffectInstance m_Played;
+};
+
+ST_SCRIPT_CLASS(EffectShow)
+{
+	ST_SCRIPT_FIELD(Effect);
+	ST_SCRIPT_FIELD(Steps);
+	ST_SCRIPT_FIELD(Done);
+}
+
+// On "Plain" (no ParticleSystem) in Scripting.Effects: adds a ParticleSystem by name and names Effect in it; the effect plays
+// on its own (Play On Start), and the script waits until it is alive.
+class EffectAdder : public CheckingScript
+{
+public:
+	AssetHandle Effect;
+	int32_t Steps = 0;
+	bool Done = false;
+
+	void OnFixedUpdate(float) override
+	{
+		if (Done)
+			return;
+		Steps++;
+		Entity self = GetEntity();
+		if (Steps == 1)
+		{
+			Expect(!self.HasComponent("ParticleSystem"), "no ParticleSystem before the script adds one");
+			Expect(self.AddComponent("ParticleSystem") && self.HasComponent("ParticleSystem"), "AddComponent ParticleSystem by name");
+			Expect(self.SetProperty("ParticleSystem", "Effect", Effect), "the effect named by property");
+			return;
+		}
+		const ParticleSystem effect = self.GetParticleSystem();
+		if (!effect.IsAlive() && Steps < 120)
+			return;
+		Expect(effect.IsAlive() && effect.IsPlaying(), "the added effect plays");
+		Done = true;
+	}
+};
+
+ST_SCRIPT_CLASS(EffectAdder)
+{
+	ST_SCRIPT_FIELD(Checks);
+	ST_SCRIPT_FIELD(Failure);
+	ST_SCRIPT_FIELD(Effect);
+	ST_SCRIPT_FIELD(Steps);
 	ST_SCRIPT_FIELD(Done);
 }

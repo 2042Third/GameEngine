@@ -8,6 +8,7 @@
 #include "Strata/Renderer/GPUProfiler.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
+#include "Strata/VFX/ParticleMath.h"
 #include "Strata/VFX/ParticleRenderer.h"
 #include "Strata/VFX/ParticleSort.h"
 #include "Strata/VFX/ParticleValues.h"
@@ -22,6 +23,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <numeric>
 #include <random>
 #include <string>
@@ -220,6 +222,89 @@ TEST_SUITE("GPU.VFX.Render")
 			CHECK(frame.At(outside, c_Size / 2).r == 0.0f);
 			CHECK(frame.At(c_Size / 2, outside).r == 0.0f);
 		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The modules over life read each particle's age and random streams when it is drawn, as the CPU twin does")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		const AssetHandle white = assets.AddSolidTexture({ 255, 255, 255, 255 }, TextureFormat::RGBA8);
+		// Values that change with the age (a gradient, curves) and with the particle's own random numbers (a range, a curve
+		// range), with separate axes: a drawn age, stream or axis other than the CPU twin's moves a particle's color or size.
+		const nlohmann::json modules = nlohmann::json::array({
+			{ { "Type", "ColorOverLife" }, { "Color", { { "Gradient", { { "Colors", { { 0, 1.0, 0.2, 0.1 }, { 1, 0.1, 0.4, 1.0 } } } } } } },
+				{ "Alpha", { { "Range", { 0.3, 0.9 } } } } },
+			{ { "Type", "SizeOverLife" }, { "Size", { { "CurveRange", { { { 0, 0.3 }, { 1, 0.6 } }, { { 0, 0.5 }, { 1, 1.0 } } } } } }, { "SeparateAxes", true },
+				{ "SizeY", { { "Curve", { { 0, 0.9 }, { 1, 0.4 } } } } } } });
+		ParticleScene particles(MakeEffect({ { "Texture", FormatHandle(white) }, { "Emission", 100.0 } }, modules));
+		struct Probe
+		{
+			float X;
+			float Age;
+			float Lifetime;
+		};
+		const Probe probes[] = { { -1.5f, 0.1f, 1.0f }, { -0.5f, 0.5f, 2.0f }, { 0.5f, 0.9f, 1.0f }, { 1.5f, 1.2f, 1.5f } };
+		std::vector<uint32_t> slots;
+		for (const Probe& probe : probes)
+			slots.push_back(particles.Add(glm::vec3(probe.X, 0.0f, 0.0f), 0.8f, glm::vec4(1.0f), glm::vec3(0.0f), probe.Age, probe.Lifetime));
+		ScopedSimulation simulation(particles.Simulation);
+		constexpr uint32_t size = 256;
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(size, size);
+		const HDRFrame frame = RenderSettledHDR(renderer, particles.SceneData, LookAt(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f)));
+		CHECK(frame.Stats.Effects.DrawnInstances == 1);
+
+		// The CPU twin's values (ParticleMath), from the same tables the renderer uploads.
+		const ParticleWorld& world = *particles.World;
+		const ParticleGPU::GPUEmitter& emitter = world.GetEmitters()[particles.Emitter];
+		ParticleMath::EmitterView view;
+		view.Emitter = &emitter;
+		view.Params = &world.GetParams()[emitter.Params];
+		view.Curves = world.GetCurveRows().data() + size_t(emitter.CurveBase) * ParticleGPU::c_CurveSamples;
+		view.Gradients = world.GetGradientRows().data() + size_t(emitter.GradientBase) * ParticleGPU::c_CurveSamples;
+		view.Index = particles.Emitter;
+		const ParticleGPU::GPUInstance record {};
+		const std::vector<glm::vec4> parameters(ParticleGPU::c_MaxParameters, glm::vec4(0.0f));
+		ParticleMath::InstanceView instance;
+		instance.Instance = &record;
+		instance.Parameters = parameters.data();
+
+		const float pixelsPerMeter = static_cast<float>(size) * 0.5f / (5.0f * std::tan(glm::radians(30.0f)));
+		const auto covered = [&](uint32_t x, uint32_t y, int dx, int dy)
+		{
+			// Pixels lit from the particle's center outward along one axis (the center's included).
+			int count = 0;
+			for (int px = static_cast<int>(x), py = static_cast<int>(y); px >= 0 && py >= 0 && px < static_cast<int>(size) && py < static_cast<int>(size)
+				&& frame.At(static_cast<uint32_t>(px), static_cast<uint32_t>(py)).r > 0.0f; px += dx, py += dy)
+				count++;
+			return count;
+		};
+		std::vector<float> alphas;
+		for (size_t index = 0; index < std::size(probes); index++)
+		{
+			CAPTURE(index);
+			const ParticleGPU::GPUParticle& particle = particles.Simulation.Particles[slots[index]];
+			const glm::vec4 color = ParticleMath::GetParticleColor(particle, view, instance);
+			const glm::vec2 drawnSize = ParticleMath::GetParticleSize(particle, view, instance);
+			alphas.push_back(color.a);
+			const uint32_t x = static_cast<uint32_t>(static_cast<float>(size) * 0.5f + probes[index].X * pixelsPerMeter);
+			const uint32_t y = size / 2;
+			// Alpha blended over black: the emission times the color times its coverage.
+			const glm::vec3 expected = 100.0f * glm::vec3(color) * color.a;
+			const glm::vec3 center = frame.At(x, y);
+			CHECK(center.r == doctest::Approx(expected.r).epsilon(0.01));
+			CHECK(center.g == doctest::Approx(expected.g).epsilon(0.01));
+			CHECK(center.b == doctest::Approx(expected.b).epsilon(0.01));
+			// Its width and height in pixels, within a pixel of the twin's (each half within one pixel).
+			const float width = static_cast<float>(covered(x, y, 1, 0) + covered(x, y, -1, 0) - 1);
+			const float height = static_cast<float>(covered(x, y, 0, 1) + covered(x, y, 0, -1) - 1);
+			CHECK(std::abs(width - drawnSize.x * pixelsPerMeter) <= 2.0f);
+			CHECK(std::abs(height - drawnSize.y * pixelsPerMeter) <= 2.0f);
+		}
+		// The ranges drew different numbers for different particles (one stream for all would draw them alike).
+		CHECK(*std::max_element(alphas.begin(), alphas.end()) - *std::min_element(alphas.begin(), alphas.end()) > 0.05f);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
