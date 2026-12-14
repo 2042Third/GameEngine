@@ -245,6 +245,14 @@ strata_add_shaders(Strata_Renderer
 		"GI/FieldReduce.comp|GI/FieldReduceNear.comp|ST_GI_NEAR_PASS"
 		"GI/CascadeMarch.comp|GI/CascadeMarchCells.comp|ST_GI_CELL_MARCH"
 		"GI/CascadeMarch.comp|GI/CascadeMarchNearCells.comp|ST_GI_NEAR_PASS,ST_GI_CELL_MARCH"
+		"GI/CascadeMarch.comp|GI/CascadeMarchAllParents.comp|ST_GI_MERGE_ALL_PARENTS"
+		"GI/CascadeMarch.comp|GI/CascadeMarchNearAllParents.comp|ST_GI_NEAR_PASS,ST_GI_MERGE_ALL_PARENTS"
+		"GI/CascadeMarch.comp|GI/CascadeMarchCellsAllParents.comp|ST_GI_CELL_MARCH,ST_GI_MERGE_ALL_PARENTS"
+		"GI/CascadeMarch.comp|GI/CascadeMarchNearCellsAllParents.comp|ST_GI_NEAR_PASS,ST_GI_CELL_MARCH,ST_GI_MERGE_ALL_PARENTS"
+		"GI/FieldReduce.comp|GI/FieldReduceAllParents.comp|ST_GI_MERGE_ALL_PARENTS"
+		"GI/FieldReduce.comp|GI/FieldReduceNearAllParents.comp|ST_GI_NEAR_PASS,ST_GI_MERGE_ALL_PARENTS"
+		"GI/FieldReduce.comp|GI/FieldReduceCellsAllParents.comp|ST_GI_CELL_MARCH,ST_GI_MERGE_ALL_PARENTS"
+		"GI/FieldReduce.comp|GI/FieldReduceNearCellsAllParents.comp|ST_GI_NEAR_PASS,ST_GI_CELL_MARCH,ST_GI_MERGE_ALL_PARENTS"
 		"GI/FieldReduce.comp|GI/FieldReduceCells.comp|ST_GI_CELL_MARCH"
 		"GI/FieldReduce.comp|GI/FieldReduceNearCells.comp|ST_GI_NEAR_PASS,ST_GI_CELL_MARCH"
 	# The depth prepass's EQUAL test needs the forward pass's positions bit-identical (Scene/Mesh.vert).
@@ -271,8 +279,16 @@ strata_add_shaders(Strata_Renderer
 		GI/FieldReduceNear.comp
 		GI/CascadeMarchCells.comp
 		GI/CascadeMarchNearCells.comp
+		GI/CascadeMarchAllParents.comp
+		GI/CascadeMarchNearAllParents.comp
+		GI/CascadeMarchCellsAllParents.comp
+		GI/CascadeMarchNearCellsAllParents.comp
 		GI/FieldReduceCells.comp
-		GI/FieldReduceNearCells.comp)
+		GI/FieldReduceNearCells.comp
+		GI/FieldReduceAllParents.comp
+		GI/FieldReduceNearAllParents.comp
+		GI/FieldReduceCellsAllParents.comp
+		GI/FieldReduceNearCellsAllParents.comp)
 
 # The default font of text rendering (Roboto Medium, Apache License 2.0; see ThirdPartyNotices.md).
 strata_embed_file(Strata_Renderer "${CMAKE_CURRENT_SOURCE_DIR}/vendor/imgui/misc/fonts/Roboto-Medium.ttf" GetDefaultFont)

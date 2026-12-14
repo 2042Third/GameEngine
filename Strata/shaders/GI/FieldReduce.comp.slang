@@ -138,9 +138,9 @@ groupshared float s_DrawnLuminance[6];
 groupshared float s_OutputWeight;
 // The distance from the probe to the nearest region where something moves (asuint of a float >= 0: uints order alike).
 groupshared uint s_RegionDistance;
-// The parents each of this probe's rays merges this frame (Include/GIMerge.slang's MergeBentRays: 1, or 8 while the frame's history
-// is short or something moves near the probe).
-groupshared uint s_MergeParents;
+// Whether this variant of the pass takes the group's probe: the one-parent variant those far from movers, the variant that merges
+// every parent (ST_GI_MERGE_ALL_PARENTS) every probe while the frame's history is short and those near a mover otherwise.
+groupshared uint s_Mine;
 
 // The history's arithmetic is `precise` and written out (no dot, lerp or smoothstep, which `precise` does not reach into): the
 // weight decides every blended bit, and the same frames must give the same field in every compile of the pass.
@@ -386,6 +386,11 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 	// a single parent's choice, and the frame after a sun's jump drew one parent's ray alone, dark for a frame. Frame-wide and by
 	// the movers' regions, not by each probe's own count: the change test shortens a probe's history where one parent's frame
 	// differs from the eight's mean, and a probe that chose by its own count went on switching between the two.
+	// The count is a literal of the pass's variant (ST_GI_MERGE_ALL_PARENTS: every parent), as one pipeline that held both counts
+	// kept the eight parents' registers every frame (6.8 against 6.0 ms at 3840 x 2160, High, the sun room, with the cells; 11.7
+	// against 10.3 at Ultra): the renderer dispatches the variant with every parent alone in a frame whose history may be short, and
+	// in the others the one-parent variant over every probe but those near a mover, then, where movers are, the variant with every
+	// parent over those. Each probe is taken by one of them; the group's decision is uniform, so its threads return together.
 	if (index == 0u)
 	{
 #ifdef ST_GI_NEAR_PASS
@@ -394,9 +399,20 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 		float reach = ST_GI_HISTORY_MOVER_REACH.y * spacing;
 #endif
 		bool nearMover = u_GI.HistoryRegions.x > 0u && asfloat(s_RegionDistance) < reach;
-		s_MergeParents = u_GI.HistoryLimits.x < ST_GI_MERGE_SHORT_FRAMES || nearMover ? 8u : 1u;
+#ifdef ST_GI_MERGE_ALL_PARENTS
+		s_Mine = u_GI.HistoryLimits.x < ST_GI_MERGE_SHORT_FRAMES || nearMover ? 1u : 0u;
+#else
+		s_Mine = nearMover ? 0u : 1u;
+#endif
 	}
 	GroupMemoryBarrierWithGroupSync();
+	if (s_Mine == 0u)
+		return;
+#ifdef ST_GI_MERGE_ALL_PARENTS
+	const uint parents = 8u;
+#else
+	const uint parents = 1u;
+#endif
 	if (live)
 	{
 		// From the probe as ProbeValidity.comp moved it off a surface it sat on.
@@ -419,17 +435,12 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 			}
 			// The light: the merge's bent ray (Include/GIMerge.slang) into cascade 1's texel of the same index, which holds the same
 			// turned direction (every cascade turns alike, and cascade 0 marches cascade 1's directions).
-			// The parents' count as literals in a branch the group takes together: one loop with the count read from s_MergeParents
-			// costs every frame the eight parents' registers (CascadeMarch.comp's measure: 7.2 against 4.8 ms at 3840 x 2160).
 			float4 light = ray;
 			if (hasParents)
 			{
 				float guard = GetMergeGuard(u_Pass.MinimumLevel);
 				uint seed = GetMergeSeed(probe, texel, 0u);
-				if (s_MergeParents == 1u)
-					light = MergeBentRays(probe, texel, origin, d, u_Pass.Interval.y, u_Pass.Interval.z, u_Pass.MinimumLevel, guard, seed, 1u);
-				else
-					light = MergeBentRays(probe, texel, origin, d, u_Pass.Interval.y, u_Pass.Interval.z, u_Pass.MinimumLevel, guard, seed, 8u);
+				light = MergeBentRays(probe, texel, origin, d, u_Pass.Interval.y, u_Pass.Interval.z, u_Pass.MinimumLevel, guard, seed, parents);
 			}
 			float solidAngle = GetTileSolidAngle(texel, a, u_GI.SolidAngleNorms.x);
 			precise float4 value = light * solidAngle;

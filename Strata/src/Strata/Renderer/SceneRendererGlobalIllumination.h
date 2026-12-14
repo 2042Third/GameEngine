@@ -178,6 +178,9 @@ namespace Strata
 		{
 			nvrhi::BindingLayoutHandle Layout;
 			nvrhi::ComputePipelineHandle Pipeline;
+			// The marches' variant that merges every parent (GI/CascadeMarch.comp, ST_GI_MERGE_ALL_PARENTS), for frames whose history may
+			// hold fewer than c_GIMergeShortFrames frames; null for the other passes.
+			nvrhi::ComputePipelineHandle AllParentsPipeline;
 			std::vector<nvrhi::BindingSetHandle> Sets; // Per level (inject) or per cascade
 		};
 		Pass Inject;

@@ -7214,7 +7214,12 @@ probe-field levels and local lights follow.
   fewer than `c_GIMergeShortFrames` (8) frames (`u_GI.HistoryLimits.x`: after a cut or a light's jump) and, in cascade 0,
   within `c_GIHistoryMoverReach` of a mover: a short history cannot average one parent's choice, and the frame after a
   sun's jump showed one parent's ray alone (the counts are literals in a branch the group takes together: read from a
-  variable in one loop they cost 2.4 ms every frame); a probe whose parents all weigh nothing marches its own interval
+  variable in one loop they cost 2.4 ms every frame, and since the cell march they are variants of the passes,
+  `ST_GI_MERGE_ALL_PARENTS`, as one pipeline holding both counts kept the eight parents' registers every frame: 11.7 against
+  6.9 ms for the marches, 6.8 against 6.2 ms for the reduce, in the sun room at 3840 x 2160 with the cells. The renderer
+  picks the marches' variant by the frame's `HistoryLimits.x`; the reduce dispatches its one-parent variant over every probe
+  but those near a mover, then, where movers are, its other variant over those, each probe taken by one of them); a probe
+  whose parents all weigh nothing marches its own interval
   (they read black before); each of cascades 1-2's sub-rays continues with the parent texel of its own direction (the
   parents' tiles have `SubRays` times the child's directions a side); every start away from the probe (a bent ray's, the
   top cascade's) has a guard, a step of its level that absorbs only solid voxels and gathers no light, so a start in a
