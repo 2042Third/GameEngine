@@ -3237,8 +3237,8 @@ TEST_SUITE("GPU.Editor.Viewport")
 		editor.Harness.SetKey(ImGuiKey_Escape, false);
 		frames(2);
 
-		// A click on the sky (beside the label) clears the selection.
-		click(glm::vec2(image.Min.x + image.Size.x - 20.0f, image.Min.y + 20.0f));
+		// A click on the sky (beside the label, away from the navigation gizmo in the top right corner) clears the selection.
+		click(glm::vec2(label->Max.x + 40.0f, label->GetCenter().y));
 		CHECK(framesUntil([&]() { return selected().is_null() && !viewport.IsPickPending(); }));
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
