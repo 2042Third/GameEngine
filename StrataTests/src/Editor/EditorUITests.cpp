@@ -1020,6 +1020,9 @@ TEST_SUITE("Editor.UI")
 	TEST_CASE("Loading assets keep the full frame rate")
 	{
 		HarnessEditor editor({}, WithFeatureProject("EditorUILoading"));
+		// The feature scene's effects play in the Scene view (Play All) and keep the editor at its busy rate; this checks other
+		// activity, so only the selection's effects play (none is selected).
+		editor.Run("vfx.preview", { { "all", false } });
 		editor.Frames(2);
 		editor.Frames(1, 1.0f);
 		REQUIRE(editor.Host->MaxFrameRate == EditorFrameRate::c_DefaultIdleFrameRate);
@@ -1081,6 +1084,9 @@ TEST_SUITE("Editor.UI")
 		REQUIRE(FileSystem::CreateDirectories(scripts));
 		REQUIRE(FileSystem::WriteText(scripts / "CMakeLists.txt", "# Built by the stand-in for CMake\n"));
 		HarnessEditor editor({}, options);
+		// The feature scene's effects play in the Scene view (Play All) and keep the editor at its busy rate; this checks other
+		// activity, so only the selection's effects play (none is selected).
+		editor.Run("vfx.preview", { { "all", false } });
 		editor.Frames(2);
 		CHECK(editor.GetPillColor("Status.Scripts") == ToColor(UI::GetThemeColors().Warning));
 

@@ -344,6 +344,33 @@ TEST_SUITE("Editor.VFX")
 
 TEST_SUITE("Editor.VFX.Preview")
 {
+	TEST_CASE("Every effect of the edited scene plays by default, with nothing selected")
+	{
+		VFXProject project("VFXPreviewDefault");
+		const UUID first = project.CreateEffectEntity(project.Fire);
+		const UUID second = project.CreateEffectEntity(project.Fire, glm::vec3(5.0f, 0.0f, 0.0f));
+		project.Run("selection.set", { { "entities", nlohmann::json::array() } });
+		VFXPreview* preview = project.Context.FindVFXPreview();
+		REQUIRE(preview);
+		CHECK(preview->GetPlayAll());
+		project.UpdateUntil([&]() { return preview->GetStatus().size() == 2 && preview->GetStatus()[0].Loaded && preview->GetStatus()[0].Time > 0.2; });
+		CHECK(preview->FindInstance(first) != 0);
+		CHECK(preview->FindInstance(second) != 0);
+		const nlohmann::json state = project.Run("vfx.preview");
+		CHECK(state["all"] == true);
+		CHECK(state["effects"].size() == 2);
+		const nlohmann::json stats = project.Run("vfx.stats");
+		CHECK(stats["instances"] == 2);
+		// The Fire's flames and smoke count their spawns; its embers spawn on the GPU (sub-emitter events), counted as null, not 0.
+		for (const nlohmann::json& spawned : { state["effects"][0]["spawned"], stats["effects"][0]["spawned"] })
+		{
+			REQUIRE(spawned.size() == 3);
+			CHECK(spawned[0].get<uint64_t>() > 0);
+			CHECK(spawned[1].is_null());
+			CHECK(spawned[2].is_number());
+		}
+	}
+
 	TEST_CASE("Selected effects play in the edited scene without changing it, and stop playing when deselected")
 	{
 		VFXProject project("VFXPreviewSelection");
@@ -353,6 +380,8 @@ TEST_SUITE("Editor.VFX.Preview")
 		const uint64_t undoVersion = project.Context.GetUndoStack().GetVersion();
 		VFXPreview* preview = project.Context.FindVFXPreview();
 		REQUIRE(preview);
+		// Only the selection's effects (Unity's model): Play All off.
+		project.Run("vfx.preview", { { "all", false } });
 		project.Context.Update(Timestep(1.0f / 60.0f));
 		CHECK(preview->GetPreviewedCount() == 0);
 
@@ -548,8 +577,7 @@ TEST_SUITE("Editor.VFX.Preview")
 		project.Run("scene.save");
 		CHECK(project.ReadFile(sceneFile) == saved);
 
-		// Another effect on the entity (the component is hidden from the inspector until it ships, so set here): the preview
-		// plays that one.
+		// Another effect on the entity (set directly, as the Inspector's Effect row would): the preview plays that one.
 		Entity entity = project.Context.GetEditScene()->GetEntityByUUID(id);
 		entity.GetComponent<ParticleSystemComponent>().Effect = smoke;
 		entity.MarkModified<ParticleSystemComponent>();

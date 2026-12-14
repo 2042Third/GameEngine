@@ -61,7 +61,12 @@ namespace Strata
 		m_Shown = false;
 		EditorContext& editor = context.GetEditor();
 		const VFXPreview* preview = editor.FindVFXPreview();
-		if (!preview || !context.ShowsHints || editor.IsPlaying() || (preview->GetPreviewedCount() == 0 && !preview->GetPlayAll()))
+		if (!preview || !context.ShowsHints || editor.IsPlaying())
+			return false;
+		// Shown while an effect plays, and in a scene with effects when none does (Play All off, nothing selected), so that Play
+		// All can be turned back on without selecting one. A storage's size, not a walk of the scene.
+		const Ref<Scene>& editScene = editor.GetEditScene();
+		if (preview->GetPreviewedCount() == 0 && !(editScene && !editScene->GetRegistry().view<ParticleSystemComponent>().empty()))
 			return false;
 
 		// The time within the first effect's cycle (a total since Play says nothing about what is on screen) and how many play.

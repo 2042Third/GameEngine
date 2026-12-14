@@ -147,6 +147,9 @@ TEST_SUITE("Editor.UI.AnimationGraphPreview")
 	TEST_CASE("A running graph preview keeps the editor at its busy frame rate, and a paused one lets it idle")
 	{
 		PreviewEditor editor("EditorAnimationGraphPreviewBusy");
+		// The feature scene's effects play in the Scene view (Play All) and keep the editor at its busy rate; this checks other
+		// activity, so only the selection's effects play (none is selected).
+		editor.Editor.Run("vfx.preview", { { "all", false } });
 		REQUIRE(editor.Editor.Layer->IsThrottlingEnabled());
 		REQUIRE(editor.Editor.FramesUntil([&]() { return editor.HasLiveRequest(); }));
 		// Seconds without input or commands: the graph still plays, so the editor does not idle (it would show the pose

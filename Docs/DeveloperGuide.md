@@ -4095,14 +4095,17 @@ editor, previewed in the Scene view while the scene is edited.
   entity gets a `ParticleSystem` component named after the asset.
 - **The preview never writes the scene.** `Editor/VFXPreview` (the context's, `EditorContext::FindVFXPreview`) steps the
   edit scene's `ParticleWorld` at the scene's fixed step while the scene is edited (the Play mode copy has its own
-  Effects system), inside the frame's `Scene.Effects` stage: the selected effects, those `vfx.preview {entities}` pins,
-  or every effect with Play All. It plays, pauses, stops, restarts, changes speed and seeks (`vfx.preview {action:
-  "seek", time}` re-simulates from the start: instances are made again in UUID order, so a seek takes the same steps and
-  spawns every time; it runs at most `VFXPreview::c_SeekInstanceStepsPerFrame` instance steps a frame, answering once
-  done, and ends with the reason when the preview changes meanwhile; the record ring is sized to what the effects'
-  lifetimes reach, within `c_MaxSeekRecordedSteps` and `c_MaxSeekInstanceRecords`);
-  one-shots replay after `VFXPreview::c_ReplayDelaySeconds`. Its instances are its own and go with the scene. The editor
-  keeps drawing frames while it plays (`EditorLayer::IsActive`). `vfx.stats` reports the active scene's particle world.
+  Effects system), inside the frame's `Scene.Effects` stage: every effect of the scene with Play All (the default, so
+  that what was placed stays visible while other things are placed), else the selected effects and those
+  `vfx.preview {entities}` pins. The Scene view's preview bar shows while effects play and, in a scene with effects,
+  also when none does, so that Play All can be turned back on without a selection. It plays, pauses, stops, restarts,
+  changes speed and seeks (`vfx.preview {action: "seek", time}` re-simulates from the start: instances are made again in
+  UUID order, so a seek takes the same steps and spawns every time; it runs at most
+  `VFXPreview::c_SeekInstanceStepsPerFrame` instance steps a frame, answering once done, and ends with the reason when
+  the preview changes meanwhile; the record ring is sized to what the effects' lifetimes reach, within
+  `c_MaxSeekRecordedSteps` and `c_MaxSeekInstanceRecords`); one-shots replay after `VFXPreview::c_ReplayDelaySeconds`.
+  Its instances are its own and go with the scene. The editor keeps drawing frames while it plays
+  (`EditorLayer::IsActive`). `vfx.stats` reports the active scene's particle world.
 - **Gizmos.** The outlined effects draw each enabled emitter's shape (`VFXPreview::DrawGizmos`, from the baked
   `GPUShape`) and, with Show Bounds, the effect's bounds.
 - **UI.** The Asset tab's `ParticleSystemEditor` draws the effect (header with the entities of the scene that play it, a

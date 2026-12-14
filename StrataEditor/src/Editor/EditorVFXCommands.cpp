@@ -127,8 +127,8 @@ namespace Strata
 				return failed;
 			}
 			transaction.TrackCreated(entity.GetUUID());
-			// Added directly: the component is hidden from the component commands until the effect editor and its pass land (VFX
-			// integration). Made with its effect, so that what observes its construction sees it.
+			// Added directly, made with its effect, so that what observes its construction (the preview, the Effects system) sees
+			// it.
 			ParticleSystemComponent component;
 			component.Effect = effect;
 			entity.AddComponent<ParticleSystemComponent>(component);
@@ -243,16 +243,22 @@ namespace Strata
 			return "Playing";
 		}
 
-		nlohmann::json DescribeSpawnCounts(const std::vector<uint64_t>& counts)
+		// Spawns per emitter; null for an emitter that only sub-emitter events spawn: the GPU spawns those, and the CPU counts
+		// nothing of them (they may well be alive and drawn).
+		nlohmann::json DescribeSpawnCounts(const std::vector<uint64_t>& counts, AssetManagerBase* assets, AssetHandle effect)
 		{
+			const Ref<ParticleSystemAsset> asset = assets ? assets->PeekLoadedAsset<ParticleSystemAsset>(effect) : nullptr;
 			nlohmann::json spawned = nlohmann::json::array();
-			for (const uint64_t count : counts)
-				spawned.push_back(count);
+			for (size_t emitter = 0; emitter < counts.size(); emitter++)
+			{
+				const bool child = asset && emitter < asset->GetEmitterSpawns().size() && asset->GetEmitterSpawns()[emitter].Child;
+				spawned.push_back(child ? nlohmann::json(nullptr) : nlohmann::json(counts[emitter]));
+			}
 			return spawned;
 		}
 
 		// What vfx.preview answers: the preview's state and its effects.
-		nlohmann::json DescribePreview(const VFXPreview& preview)
+		nlohmann::json DescribePreview(const VFXPreview& preview, AssetManagerBase* assets)
 		{
 			nlohmann::json pinned = nlohmann::json::array();
 			for (const UUID entity : preview.GetPinned())
@@ -262,7 +268,7 @@ namespace Strata
 			{
 				effects.push_back({ { "entity", UUIDToJson(status.Entity) }, { "effect", UUIDToJson(status.Effect) }, { "time", status.Time },
 					{ "state", InstanceStateToString(status.InstanceState) }, { "loaded", status.Loaded }, { "alive", status.Alive },
-					{ "capacity", status.Capacity }, { "spawned", DescribeSpawnCounts(status.SpawnCounts) }, { "refused", status.Instance == 0 } });
+					{ "capacity", status.Capacity }, { "spawned", DescribeSpawnCounts(status.SpawnCounts, assets, status.Effect) }, { "refused", status.Instance == 0 } });
 			}
 			return { { "state", PreviewStateToString(preview.GetState()) }, { "speed", preview.GetSpeed() }, { "all", preview.GetPlayAll() },
 				{ "bounds", preview.GetShowBounds() }, { "pinned", std::move(pinned) }, { "effects", std::move(effects) } };
@@ -623,15 +629,15 @@ namespace Strata
 
 		registry.Register(MayDefer({ "vfx.preview",
 			"Plays particle effects in the Scene views while the scene is edited, without changing it (in Play and Simulate effects play by "
-			"themselves): the selection's effects, the entities given here (pinned: they play whatever is selected; [] clears them) and with "
-			"all: true every effect of the scene. action: play, pause, stop (removes the particles), restart, or seek (re-simulates from the "
-			"start to time in the scene's fixed steps, a budget of them per frame, and pauses there: the same steps and spawns every run; waits "
-			"for the effects' assets, and fails when another action or a change of the previewed effects interrupts it). speed multiplies "
-			"their time; bounds draws their bounds. Returns the preview's state and each previewed effect: its time, state, capacity and spawns "
-			"per emitter.",
+			"themselves): with all: true (the default) every effect of the scene; with all: false the selection's effects and the entities "
+			"given here (pinned: they play whatever is selected; [] clears them). action: play, pause, stop (removes the particles), restart, "
+			"or seek (re-simulates from the start to time in the scene's fixed steps, a budget of them per frame, and pauses there: the same "
+			"steps and spawns every run; waits for the effects' assets, and fails when another action or a change of the previewed effects "
+			"interrupts it). speed multiplies their time; bounds draws their bounds. Returns the preview's state and each previewed effect: "
+			"its time, state, capacity and spawns per emitter (null for an emitter only sub-emitter events spawn: those spawn on the GPU).",
 			ObjectSchema({
 				{ "entities", EntityArraySchema("Entities with a ParticleSystem component to preview whatever is selected; [] clears them") },
-				{ "all", BoolSchema("Preview every effect of the scene (the Scene view's option)") },
+				{ "all", BoolSchema("Preview every effect of the scene (the Scene view's Play All, on by default); false: the selection's and the pinned ones") },
 				{ "action", EnumSchema("What the preview does (none: only the other options change)", { "play", "pause", "stop", "restart", "seek" }) },
 				{ "time", NumberRangeSchema("seek: seconds of preview time from the start", 0.0, VFXPreview::c_MaxSeekSeconds) },
 				{ "speed", NumberRangeSchema("Multiplies the effects' time", 0.0, ParticleWorld::c_MaxSpeed) },
@@ -720,7 +726,7 @@ namespace Strata
 				else if (action == "restart")
 					preview->Restart();
 				if (action != "seek")
-					return EditorCommandResult::Ok(DescribePreview(*preview));
+					return EditorCommandResult::Ok(DescribePreview(*preview, context.GetAssetManager()));
 				// Seek waits for the effects' assets, then steps a budget of steps per frame until it reaches the time.
 				struct SeekState
 				{
@@ -742,7 +748,7 @@ namespace Strata
 					switch (result)
 					{
 						case VFXPreview::SeekResult::Done:
-							return EditorCommandResult::Ok(DescribePreview(*preview));
+							return EditorCommandResult::Ok(DescribePreview(*preview, context.GetAssetManager()));
 						case VFXPreview::SeekResult::Failed:
 							return EditorCommandResult::Fail(error);
 						case VFXPreview::SeekResult::Waiting:
@@ -756,7 +762,8 @@ namespace Strata
 		registry.Register({ "vfx.stats",
 			"The particle effects of the scene in view (the running copy in Play and Simulate, else the edited scene's preview): instances, those "
 			"waiting for their assets, pool slots allocated and the pool's size, instances refused for want of room, and each instance's entity, "
-			"effect, time, state and spawns per emitter. Particles alive need the GPU simulation: this counts what was spawned.",
+			"effect, time, state and spawns per emitter. Particles alive need the GPU simulation: this counts what was spawned. An emitter that only "
+			"sub-emitter events spawn (a fire's embers) spawns on the GPU: its count is null, not 0, and its particles may well be alive and drawn.",
 			ObjectSchema({}),
 			[](EditorContext& context, const nlohmann::json&)
 			{
@@ -786,7 +793,7 @@ namespace Strata
 					}
 					effects.push_back({ { "entity", settings->Entity.IsValid() ? UUIDToJson(settings->Entity) : nlohmann::json(nullptr) },
 						{ "effect", UUIDToJson(settings->Effect) }, { "time", world->GetTime(instance) }, { "state", InstanceStateToString(world->GetState(instance)) },
-						{ "loaded", world->IsLoaded(instance) }, { "alive", world->IsAlive(instance) }, { "spawned", DescribeSpawnCounts(spawned) } });
+						{ "loaded", world->IsLoaded(instance) }, { "alive", world->IsAlive(instance) }, { "spawned", DescribeSpawnCounts(spawned, assets, settings->Effect) } });
 				}
 				return EditorCommandResult::Ok(std::move(result));
 			}, EditorCommandKind::Query, EditorCommandResults::Session });

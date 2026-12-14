@@ -20,7 +20,8 @@ namespace Strata
 	class Scene;
 
 	// The particle effects of the edited scene playing in the Scene views while it is edited (the Effects system runs only in
-	// Play and Simulate): the selection's effects play (Unity's model), and with PlayAll every effect of the scene (Godot's).
+	// Play and Simulate): with PlayAll, the default, every effect of the scene plays (Godot's and Blender's model: what was
+	// placed stays visible while other things are placed); without it only the selection's and the pinned ones (Unity's).
 	// Each previewed ParticleSystem component gets an instance of the edited scene's ParticleWorld, which this keeps at its
 	// entity's pose and settings and steps at the scene's fixed step with a step count of its own; particles never write the
 	// scene, so nothing of the preview is saved, undone or copied into Play. One play state (playing, paused, stopped) and
@@ -161,7 +162,7 @@ namespace Strata
 		double m_Clock = 0.0; // Seconds of preview steps so far
 		uint64_t m_StepCount = 0;
 		uint32_t m_RecordedSteps = 0;
-		bool m_PlayAll = false;
+		bool m_PlayAll = true;
 		bool m_ShowBounds = false;
 		bool m_RestoreRecordedSteps = false;
 		// The seek in progress: its number and the steps it has left (0: none).

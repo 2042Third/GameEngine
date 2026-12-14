@@ -407,17 +407,21 @@ TEST_SUITE("Editor.UI.VFX")
 	{
 		VFXEditor rig("UIVFXBar", c_Large);
 		HarnessEditor& editor = rig.Editor;
+		// No effect in the scene: no bar.
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.VFX.Status").has_value());
 		const nlohmann::json added = editor.RunToCompletion("vfx.addPreset", { { "preset", "Sparks" } });
 		const Entity sparks = editor.Context().GetActiveScene()->GetEntityByUUID(*UUIDFromJson(added["id"]));
 		REQUIRE(sparks);
+		const VFXPreview* preview = editor.Context().FindVFXPreview();
+		REQUIRE(preview);
+		// Play All is on by default: the placed effect keeps playing, and the bar showing, with nothing selected.
 		editor.Context().ClearSelection();
-		editor.Frames(2);
-		CHECK_FALSE(UI::ItemProbe::Find("Viewport.VFX.Status").has_value());
+		CHECK(preview->GetPlayAll());
+		REQUIRE(editor.FramesUntil([&]() { return preview->GetPreviewedCount() == 1 && UI::ItemProbe::Find("Viewport.VFX.Pause").has_value(); }));
 
 		editor.Context().Select(sparks.GetUUID());
 		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("Viewport.VFX.Pause").has_value(); }));
-		const VFXPreview* preview = editor.Context().FindVFXPreview();
-		REQUIRE(preview);
 		CHECK(rig.Item("Viewport.VFX.Status").Text.find("1 effect") != std::string::npos);
 		REQUIRE(editor.Click("Viewport.VFX.Pause"));
 		REQUIRE(editor.FramesUntil([&]() { return preview->GetState() == VFXPreview::State::Paused; }));
@@ -442,14 +446,15 @@ TEST_SUITE("Editor.UI.VFX")
 		REQUIRE(editor.Click("Viewport.VFX.Play"));
 		REQUIRE(editor.FramesUntil([&]() { return preview->GetState() == VFXPreview::State::Playing; }));
 
-		// Play All keeps the bar without a selection; off, the bar goes.
-		REQUIRE(editor.Click("Viewport.VFX.All"));
-		REQUIRE(editor.FramesUntil([&]() { return preview->GetPlayAll(); }));
+		// Play All off without a selection: nothing plays, and the bar stays so that Play All can be turned on again.
 		editor.Context().ClearSelection();
 		editor.Frames(2);
 		REQUIRE(editor.Click("Viewport.VFX.All"));
-		REQUIRE(editor.FramesUntil([&]() { return !preview->GetPlayAll(); }));
-		REQUIRE(editor.FramesUntil([]() { return !UI::ItemProbe::Find("Viewport.VFX.Status").has_value(); }));
+		REQUIRE(editor.FramesUntil([&]() { return !preview->GetPlayAll() && preview->GetPreviewedCount() == 0; }));
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("Viewport.VFX.All").has_value());
+		REQUIRE(editor.Click("Viewport.VFX.All"));
+		REQUIRE(editor.FramesUntil([&]() { return preview->GetPlayAll() && preview->GetPreviewedCount() == 1; }));
 	}
 
 	TEST_CASE("The Content Browser's New menu makes a fresh effect from a preset, selected and renamed in place")
@@ -509,7 +514,9 @@ TEST_SUITE("Editor.UI.VFX")
 		CHECK(rig.Item("AssetInspector.Effect.Emitter0.Spawn").Text.find("Distance") == std::string::npos);
 		CHECK(rig.Item("AssetInspector.Effect.Emitter0.Spawn").Text.find("burst") == std::string::npos);
 
-		// Two entities play it (the preset's asset is reused while unchanged): Play previews both without a selection.
+		// Two entities play it (the preset's asset is reused while unchanged): with Play All off, Play previews both without a
+		// selection.
+		editor.RunToCompletion("vfx.preview", { { "all", false } });
 		editor.RunToCompletion("vfx.addPreset", { { "preset", "Fire" } });
 		editor.RunToCompletion("vfx.addPreset", { { "preset", "Fire" }, { "translation", { 3, 0, 0 } } });
 		editor.Context().ClearSelection();
@@ -592,6 +599,11 @@ TEST_SUITE("Editor.UI.VFX")
 		REQUIRE(editor.FramesUntil([&]() { return preview->GetPreviewedCount() == 1 && preview->IsAnimating(); }));
 		editor.Frames(3, 1.0f);
 		CHECK_FALSE(editor.Layer->IsIdle());
+		// Play All plays it with nothing selected too, and so keeps the editor busy (Pause on the bar lets it idle).
+		editor.Context().ClearSelection();
+		editor.Frames(3, 1.0f);
+		CHECK(preview->IsAnimating());
+		CHECK_FALSE(editor.Layer->IsIdle());
 
 		editor.RunToCompletion("vfx.preview", { { "action", "pause" } });
 		CHECK_FALSE(preview->IsAnimating());
@@ -605,7 +617,9 @@ TEST_SUITE("Editor.UI.VFX")
 		HarnessEditor& editor = rig.Editor;
 		const nlohmann::json added = editor.RunToCompletion("vfx.addPreset", { { "preset", "Sparks" } });
 		editor.Context().Select(*UUIDFromJson(added["id"]));
-		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("Viewport.VFX.Pause").has_value(); }));
+		// Play All already shows the bar: wait for the frame that draws the selection's Edit.
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("Viewport.VFX.Edit").has_value(); }));
+		CHECK(UI::ItemProbe::Find("Viewport.VFX.Pause").has_value());
 		CHECK(UI::ItemProbe::Find("Viewport.VFX.Restart").has_value());
 		CHECK(UI::ItemProbe::Find("Viewport.VFX.Stop").has_value());
 		// The selection's effect opens in the Asset tab from the bar.
@@ -635,13 +649,31 @@ TEST_SUITE("Editor.UI.VFX")
 		editor.Frames(3);
 		CHECK(panels.GetShownWindowRect(EditorPanels::c_Inspector).has_value());
 
-		// Without an effect there is nothing to open.
-		editor.Run("component.set", { { "entities", { UUIDToJson(entity) } }, { "component", "ParticleSystem" }, { "values", { { "Effect", nullptr } } } });
-		REQUIRE(editor.FramesUntil([]()
+		const auto editEnabled = []()
 		{
 			const std::optional<UI::ItemProbe::Item> edit = UI::ItemProbe::Find("Inspector.ParticleSystem.Effect.Edit");
-			return edit && !edit->Enabled;
-		}));
+			return edit ? std::optional<bool>(edit->Enabled) : std::nullopt;
+		};
+		// Two entities playing different effects: which one Edit would open is unclear, so it is off.
+		const nlohmann::json smoke = editor.RunToCompletion("vfx.addPreset", { { "preset", "Smoke" } });
+		editor.Context().Select(entity);
+		editor.Context().Select(*UUIDFromJson(smoke["id"]), true);
+		REQUIRE(editor.FramesUntil([&]() { return editEnabled() == std::optional<bool>(false); }));
+		editor.Context().Select(entity);
+		REQUIRE(editor.FramesUntil([&]() { return editEnabled() == std::optional<bool>(true); }));
+
+		// An effect the project does not have (deleted, or a scene from elsewhere naming it) has nothing to open.
+		{
+			Entity made = editor.Context().GetEditScene()->GetEntityByUUID(entity);
+			REQUIRE(made);
+			made.GetComponent<ParticleSystemComponent>().Effect = UUID(0x7E57AB5E17000002ull);
+			made.MarkModified<ParticleSystemComponent>();
+		}
+		REQUIRE(editor.FramesUntil([&]() { return editEnabled() == std::optional<bool>(false); }));
+
+		// Without an effect there is nothing to open.
+		editor.Run("component.set", { { "entities", { UUIDToJson(entity) } }, { "component", "ParticleSystem" }, { "values", { { "Effect", nullptr } } } });
+		REQUIRE(editor.FramesUntil([&]() { return editEnabled() == std::optional<bool>(false); }));
 	}
 
 	TEST_CASE("The curve editor zooms, pans and frames its view, and the mode menu's presets shape the curve")
