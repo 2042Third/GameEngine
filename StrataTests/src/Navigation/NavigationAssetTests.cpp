@@ -150,7 +150,26 @@ TEST_SUITE("Navigation.Asset")
 			std::string::npos);
 		CHECK(Reject(SerializeChanged(*navMesh, [](NavTileData& tile) { tile.BoundsMax.x = tile.BoundsMin.x - 1.0f; })).find("bounds") != std::string::npos);
 		CHECK(Reject(SerializeChanged(*navMesh, [](NavTileData& tile) { tile.X = NavMeshAsset::c_MaxTileCoordinate + 1; })).find("range") != std::string::npos);
-		CHECK(Reject(SerializeChanged(*navMesh, [&navMesh](NavTileData& tile) { tile.X = navMesh->Tiles[1]->X; })).find("twice") != std::string::npos);
+		// The first tile moved onto the second's cell, bounds and all (a tile off its cell is refused for that first).
+		CHECK(Reject(SerializeChanged(*navMesh, [&navMesh](NavTileData& tile)
+		{
+			tile.X = navMesh->Tiles[1]->X;
+			tile.BoundsMin.x = navMesh->Tiles[1]->BoundsMin.x;
+			tile.BoundsMax.x = navMesh->Tiles[1]->BoundsMax.x;
+		})).find("twice") != std::string::npos);
+		// Where a tile lies and what its detail triangles flag reach Detour unchecked: a tile 1e22 m off its grid cell, a vertex
+		// beyond its tile and a polygon whose detail triangles flag no boundary edge crashed queries before they were refused.
+		CHECK(Reject(SerializeChanged(*navMesh, [](NavTileData& tile) { tile.BoundsMin.x = -3.5e22f; })).find("grid cell") != std::string::npos);
+		CHECK(Reject(SerializeChanged(*navMesh, [](NavTileData& tile) { tile.BoundsMin.y = -2.0e6f; })).find("world's extent") != std::string::npos);
+		CHECK(Reject(SerializeChanged(*navMesh, [](NavTileData& tile) { tile.Vertices[0] = 0xF000; })).find("vertex outside") != std::string::npos);
+		CHECK(Reject(SerializeChanged(*navMesh, [](NavTileData& tile) { tile.DetailVertices[0] = 1.0e20f; })).find("detail vertex outside") != std::string::npos);
+		CHECK(Reject(SerializeChanged(*navMesh, [](NavTileData& tile) { tile.DetailTriangles[3] |= 0x02; })).find("edge flags") != std::string::npos);
+		CHECK(Reject(SerializeChanged(*navMesh, [](NavTileData& tile)
+		{
+			const uint32_t* detail = &tile.DetailMeshes[0];
+			for (uint32_t triangle = detail[2]; triangle < detail[2] + detail[3]; triangle++)
+				tile.DetailTriangles[size_t(triangle) * 4 + 3] = 0;
+		})).find("without boundary edges") != std::string::npos);
 		NavMeshAsset outOfRange;
 		outOfRange.Settings.AgentRadius = 50.0f;
 		CHECK(Reject(outOfRange.Serialize()).find("settings") != std::string::npos);
@@ -179,26 +198,34 @@ TEST_SUITE("Navigation.Asset.Sweep")
 		const std::vector<uint8_t> bytes = navMesh->Serialize();
 		const std::vector<size_t> offsets = SelectSweepOffsets(bytes.size(), { { 0, 128 } }, 1024, 256);
 		for (const size_t offset : offsets)
-		{
-			CAPTURE(offset);
 			CHECK_FALSE(NavMeshAsset::Deserialize(std::span<const uint8_t>(bytes.data(), offset), nullptr));
-			// A flipped byte with the checksum made valid again: validation alone must catch what matters, and never crash.
-			std::vector<uint8_t> flipped = bytes;
-			flipped[offset] ^= 0xA5;
-			if (offset + sizeof(uint32_t) < flipped.size())
-				FixChecksum(flipped);
-			// What the loader accepts goes to Detour: making the query and querying it must not crash either.
-			const Ref<NavMeshAsset> accepted = NavMeshAsset::Deserialize(flipped, nullptr);
-			if (!accepted)
-				continue;
-			const Ref<NavMeshQuery> query = NavMeshQuery::Create(*accepted, nullptr);
-			if (!query)
-				continue;
-			std::vector<glm::vec3> points;
-			query->FindPath({ 4.0f, 0.0f, 4.0f }, { 55.0f, 0.0f, 25.0f }, points, ~0u);
-			query->FindClosestPoint({ 30.0f, 1.0f, 15.0f }, 5.0f);
-			query->Raycast({ 4.0f, 0.0f, 4.0f }, { 55.0f, 0.0f, 25.0f });
-			query->GetRandomPoint({ 30.0f, 0.0f, 15.0f }, 20.0f, static_cast<uint32_t>(offset));
+		// Every byte flipped by several masks (a two-tile mesh is small: a few seconds in Debug). Which bytes a bake writes
+		// differs between compilers, so a sampled sweep that passed on one crashed on another: a float's exponent (a tile
+		// 1e22 m away) and a detail triangle's edge flags (none on the boundary) each crashed Detour's queries.
+		for (const uint8_t mask : { uint8_t(0xA5), uint8_t(0xFF), uint8_t(0x80), uint8_t(0x01) })
+		{
+			for (size_t offset = 0; offset < bytes.size(); offset++)
+			{
+				CAPTURE(mask);
+				CAPTURE(offset);
+				// A flipped byte with the checksum made valid again: validation alone must catch what matters, and never crash.
+				std::vector<uint8_t> flipped = bytes;
+				flipped[offset] ^= mask;
+				if (offset + sizeof(uint32_t) < flipped.size())
+					FixChecksum(flipped);
+				// What the loader accepts goes to Detour: making the query and querying it must not crash either.
+				const Ref<NavMeshAsset> accepted = NavMeshAsset::Deserialize(flipped, nullptr);
+				if (!accepted)
+					continue;
+				const Ref<NavMeshQuery> query = NavMeshQuery::Create(*accepted, nullptr);
+				if (!query)
+					continue;
+				std::vector<glm::vec3> points;
+				query->FindPath({ 4.0f, 0.0f, 4.0f }, { 55.0f, 0.0f, 25.0f }, points, ~0u);
+				query->FindClosestPoint({ 30.0f, 1.0f, 15.0f }, 5.0f);
+				query->Raycast({ 4.0f, 0.0f, 4.0f }, { 55.0f, 0.0f, 25.0f });
+				query->GetRandomPoint({ 30.0f, 0.0f, 15.0f }, 20.0f, static_cast<uint32_t>(offset));
+			}
 		}
 	}
 }

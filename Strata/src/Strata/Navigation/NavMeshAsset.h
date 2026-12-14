@@ -83,8 +83,8 @@ namespace Strata
 	//
 	// The stored form is binary, little-endian: the magic "STNM", the format version, the settings, the grid, the tiles' arrays
 	// and a CRC-32C of everything before it. The loader rejects a wrong magic or version, any count beyond the file or Detour's
-	// limits, indices out of range, non-finite values, duplicate tiles and a checksum mismatch, and asks to be cancelled
-	// between tiles.
+	// limits, indices out of range, non-finite values, tiles off their grid cell or with vertices outside their bounds,
+	// duplicate tiles and a checksum mismatch, and asks to be cancelled between tiles.
 	class NavMeshAsset : public Asset
 	{
 	public:

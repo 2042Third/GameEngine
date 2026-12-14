@@ -43,6 +43,46 @@ namespace Strata
 			return std::isfinite(value) ? std::clamp(value, minimum, maximum) : fallback;
 		}
 
+		// How far from the world's origin a navigation mesh reaches (m): the grid's origin and the tiles' heights stay within it,
+		// so that Detour's arithmetic on what a damaged file holds stays finite.
+		constexpr float c_MaxWorldExtent = 1.0e6f;
+
+		// Detour trusts where a tile lies: a bake puts its x and z bounds on its grid cell (the cell's, without the border), its
+		// heights within the world, and its vertices and detail vertices within its bounds. A file that places a tile elsewhere
+		// (a flipped exponent puts it 1e22 m away) is refused here, before Detour builds the tile. The cell's bounds are
+		// compared with a cell's slack plus the float rounding of far tiles; the vertices with a tile's slack.
+		bool ValidateNavTilePlacement(const NavTileData& tile, const NavMeshBuildSettings& settings, const glm::vec2& origin, std::string* outError)
+		{
+			const float tileWorld = settings.GetTileWorldSize();
+			const float minX = origin.x + static_cast<float>(tile.X) * tileWorld;
+			const float minZ = origin.y + static_cast<float>(tile.Z) * tileWorld;
+			const float slack = settings.Sanitized().CellSize + (std::abs(minX) + std::abs(minZ) + tileWorld) * 1.0e-6f;
+			if (std::abs(tile.BoundsMin.x - minX) > slack || std::abs(tile.BoundsMin.z - minZ) > slack || std::abs(tile.BoundsMax.x - (minX + tileWorld)) > slack ||
+				std::abs(tile.BoundsMax.z - (minZ + tileWorld)) > slack)
+				return Fail(outError, fmt::format("tile ({}, {}) does not lie on its grid cell", tile.X, tile.Z));
+			if (std::abs(tile.BoundsMin.y) > c_MaxWorldExtent || std::abs(tile.BoundsMax.y) > c_MaxWorldExtent)
+				return Fail(outError, fmt::format("tile ({}, {}) has heights beyond the world's extent", tile.X, tile.Z));
+
+			const glm::vec3 low = tile.BoundsMin - glm::vec3(tileWorld);
+			const glm::vec3 high = tile.BoundsMax + glm::vec3(tileWorld);
+			const auto inside = [&](const glm::vec3& point) { return glm::all(glm::greaterThanEqual(point, low)) && glm::all(glm::lessThanEqual(point, high)); };
+			const NavMeshBuildSettings sanitized = settings.Sanitized();
+			for (size_t index = 0; index + 2 < tile.Vertices.size(); index += 3)
+			{
+				// Polygon vertices are in cells from the tile's lower corner, as Detour reads them.
+				const glm::vec3 point = tile.BoundsMin + glm::vec3(static_cast<float>(tile.Vertices[index]) * sanitized.CellSize,
+					static_cast<float>(tile.Vertices[index + 1]) * sanitized.CellHeight, static_cast<float>(tile.Vertices[index + 2]) * sanitized.CellSize);
+				if (!inside(point))
+					return Fail(outError, fmt::format("tile ({}, {}) has a vertex outside its bounds", tile.X, tile.Z));
+			}
+			for (size_t index = 0; index + 2 < tile.DetailVertices.size(); index += 3)
+			{
+				if (!inside(glm::vec3(tile.DetailVertices[index], tile.DetailVertices[index + 1], tile.DetailVertices[index + 2])))
+					return Fail(outError, fmt::format("tile ({}, {}) has a detail vertex outside its bounds", tile.X, tile.Z));
+			}
+			return true;
+		}
+
 		void WriteSettings(BinaryWriter& writer, const NavMeshBuildSettings& settings)
 		{
 			writer.Write(settings.AgentRadius);
@@ -200,6 +240,11 @@ namespace Strata
 			if (firstVertex + vertices > detailVertexCount || firstTriangle + triangles > detailTriangleCount || vertices < corners || vertices - corners > 255 ||
 				triangles > 255 || triangles == 0)
 				return Fail(outError, fmt::format("polygon {} of tile ({}, {}) has a detail mesh outside its arrays", polygon, tile.X, tile.Z));
+			// A triangle's fourth byte flags which of its three edges lie on the polygon's boundary (DT_DETAIL_EDGE_BOUNDARY, two
+			// bits per edge). Detour's closest point off a polygon walks only boundary edges and dereferences what it found, so
+			// a polygon whose triangles flag none of them would crash it.
+			constexpr uint8_t c_BoundaryEdgeBits = DT_DETAIL_EDGE_BOUNDARY | (DT_DETAIL_EDGE_BOUNDARY << 2) | (DT_DETAIL_EDGE_BOUNDARY << 4);
+			bool hasBoundary = false;
 			for (uint64_t triangle = firstTriangle; triangle < firstTriangle + triangles; triangle++)
 			{
 				for (uint32_t corner = 0; corner < 3; corner++)
@@ -207,7 +252,13 @@ namespace Strata
 					if (tile.DetailTriangles[size_t(triangle) * 4 + corner] >= vertices)
 						return Fail(outError, fmt::format("polygon {} of tile ({}, {}) has a detail triangle out of range", polygon, tile.X, tile.Z));
 				}
+				const uint8_t edgeFlags = tile.DetailTriangles[size_t(triangle) * 4 + 3];
+				if ((edgeFlags & ~c_BoundaryEdgeBits) != 0)
+					return Fail(outError, fmt::format("polygon {} of tile ({}, {}) has invalid detail edge flags", polygon, tile.X, tile.Z));
+				hasBoundary = hasBoundary || edgeFlags != 0;
 			}
+			if (!hasBoundary)
+				return Fail(outError, fmt::format("polygon {} of tile ({}, {}) has a detail mesh without boundary edges", polygon, tile.X, tile.Z));
 		}
 		return true;
 	}
@@ -342,8 +393,9 @@ namespace Strata
 			return fail("the settings are out of range");
 		asset->Origin.x = reader.Read<float>();
 		asset->Origin.y = reader.Read<float>();
-		if (!std::isfinite(asset->Origin.x) || !std::isfinite(asset->Origin.y))
-			return fail("the grid's origin is not finite");
+		if (!std::isfinite(asset->Origin.x) || !std::isfinite(asset->Origin.y) || std::abs(asset->Origin.x) > c_MaxWorldExtent ||
+			std::abs(asset->Origin.y) > c_MaxWorldExtent)
+			return fail("the grid's origin is not finite or beyond the world's extent");
 		const uint32_t tileCount = reader.Read<uint32_t>();
 		if (!reader.IsValid() || tileCount > c_MaxTiles)
 			return fail("the tile count is out of range");
@@ -380,6 +432,8 @@ namespace Strata
 				return fail(error);
 			if (!coordinates.emplace(tile->X, tile->Z).second)
 				return fail(fmt::format("tile ({}, {}) appears twice", tile->X, tile->Z));
+			if (!ValidateNavTilePlacement(*tile, asset->Settings, asset->Origin, &error))
+				return fail(error);
 			if (!CreateNavTileDetourData(*tile, asset->Settings))
 				return fail(fmt::format("Detour refused tile ({}, {})", tile->X, tile->Z));
 			asset->Tiles.push_back(std::move(tile));

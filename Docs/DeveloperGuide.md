@@ -3763,9 +3763,9 @@ side: [Manual/Navigation.md](Manual/Navigation.md).
   height, climb and slope, cell size and height, tile size, region area, detail sampling, layers, bounds) and names the
   asset. Bakes run in the editor only (`navigation.bake`); games load the asset.
 - **The asset.** `NavMesh` (`.stnavmesh`, `NavMeshAsset`) stores the settings and each tile's Recast polygon and detail
-  meshes, ending with a CRC32C. Loading validates indices, counts, neighbour links, areas and bounds before Detour builds
-  its tile data, so a crafted file is rejected with the reason and never reaches Detour; the loader stops between tiles
-  when the load is cancelled. A format change extends `Navigation.Asset` and its sweep (`Navigation.Asset.Sweep`).
+  meshes, ending with a CRC32C. Loading validates indices, counts, neighbour links, areas and bounds (each tile on its
+  grid cell, its vertices within it, heights within 1,000 km) before Detour builds its tile data, so a crafted file is
+  rejected with the reason and never reaches Detour; the loader stops between tiles when the load is cancelled. A format change extends `Navigation.Asset` and its sweep (`Navigation.Asset.Sweep`).
   Polygons carry the flag `1 << area`, so an area mask is a filter's include flags.
 - **Queries.** `NavMeshQuery` holds Detour's mesh and query object for an asset; `NavMeshQueryCache` makes one per
   loaded asset object and counts generations, so the editor (`EditorNavMesh`) and running scenes share the code. The
