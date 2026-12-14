@@ -670,8 +670,12 @@ namespace Strata
 			float PreviousDepthOffset;   // dot(camera position - the previous camera's, PreviousForward)
 			float ResampleWeight;        // The current frame's least weight halfway between the history's texels; 0 = off
 			glm::vec4 PreviousForward;   // xyz: the previous camera's forward; w: the depth scale of the rejection's margin
+			// 1 when effects wrote the reactive mask this frame (SceneEffectFrame's TranslucentFramebuffer): the current frame
+			// weighs at least the mask's value. 0: the mask is not read.
+			uint32_t ReactiveMask;
+			uint32_t Padding[3];
 		};
-		static_assert(sizeof(TemporalParameters) == 64 && offsetof(TemporalParameters, PreviousForward) == 48);
+		static_assert(sizeof(TemporalParameters) == 80 && offsetof(TemporalParameters, PreviousForward) == 48 && offsetof(TemporalParameters, ReactiveMask) == 64);
 		// The history's alpha holds the pixel's signed view distance within this (the largest half float), the sky's.
 		constexpr float c_TemporalSkyDistance = 65504.0f;
 

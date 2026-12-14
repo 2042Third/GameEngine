@@ -7263,6 +7263,44 @@
 					}
 				},
 				"ID": "F7E00000000DEC03"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Script Effect"
+					},
+					"ParticleSystem": {
+						"Effect": "F7A00000000EF001",
+						"PlayOnStart": false
+					},
+					"Script": {
+						"Scripts": [
+							{
+								"Class": "EffectFeatures",
+								"Fields": {}
+							}
+						]
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							0,
+							0.5,
+							-2
+						]
+					}
+				},
+				"ID": "F7E00000000E5001"
 			}
 		],
 		"Name": "Feature",

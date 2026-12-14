@@ -251,6 +251,21 @@ namespace Strata
 			Add(keymap, c_GraphAddNode, "Add Node", KeymapScope::Graph, { KeyChord::FromKey(Key::A, c_Shift) });
 		}
 
+		void RegisterCurveActions(EditorKeymap& keymap)
+		{
+			// Blender's Graph Editor: X or Delete deletes, Home frames (F here, as the other canvases), the middle button pans,
+			// the wheel zooms (Ctrl+wheel only time, Alt+wheel only values, as Esoterica's curve editor).
+			Add(keymap, c_CurveDelete, "Delete Point or Stop", KeymapScope::Curve, { KeyChord::FromKey(Key::Delete) });
+			BindPreset(keymap, c_CurveDelete, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::X), KeyChord::FromKey(Key::Delete) });
+			Add(keymap, c_CurveFrameAll, "Frame All", KeymapScope::Curve, { KeyChord::FromKey(Key::F) });
+			BindPreset(keymap, c_CurveFrameAll, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::Home), KeyChord::FromKey(Key::F) });
+			Add(keymap, c_CurveAddPoint, "Add Point or Stop", KeymapScope::Curve, { KeyChord::FromMouseClick(Mouse::ButtonLeft, c_Ctrl) });
+			Add(keymap, c_CurvePan, "Pan", KeymapScope::Curve, { KeyChord::FromMouseDrag(Mouse::ButtonMiddle).WithAnyModifiers() });
+			Add(keymap, c_CurveZoom, "Zoom", KeymapScope::Curve, { KeyChord::FromWheel() });
+			Add(keymap, c_CurveZoomHorizontal, "Zoom Time", KeymapScope::Curve, { KeyChord::FromWheel(c_Ctrl) });
+			Add(keymap, c_CurveZoomVertical, "Zoom Values", KeymapScope::Curve, { KeyChord::FromWheel(c_Alt) });
+		}
+
 		void RegisterPerformanceActions(EditorKeymap& keymap)
 		{
 			Add(keymap, c_PerformancePause, "Pause / Resume", KeymapScope::Performance, { KeyChord::FromKey(Key::Space) });
@@ -277,6 +292,7 @@ namespace Strata
 		RegisterTimelineActions(keymap);
 		RegisterContentBrowserActions(keymap);
 		RegisterGraphActions(keymap);
+		RegisterCurveActions(keymap);
 		RegisterPerformanceActions(keymap);
 		RegisterInspectorActions(keymap);
 	}

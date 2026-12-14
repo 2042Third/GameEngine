@@ -153,6 +153,7 @@
 				"AntiAliasing": "TAA",
 				"ChromaticAberration": "Scene",
 				"DepthOfField": "Scene",
+				"EffectsDensity": 0.75,
 				"EnvironmentResolution": "256",
 				"FilmGrain": "Scene",
 				"GlobalIllumination": "Low",
@@ -172,7 +173,7 @@
 				"ShadowFilterQuality": "32",
 				"ShadowResolution": "1024"
 			},
-			"Version": 7
+			"Version": 8
 		},
 		"Scene.CollisionLayers": {
 			"Value": {

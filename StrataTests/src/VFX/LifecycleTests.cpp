@@ -1,9 +1,10 @@
 // The lives of effect instances at their edges: the ring of step records against long updates, failed and refused assets,
 // emits, holds, pauses and replays, extreme speeds, seeds and settings, capacities scaled by SpawnScale and parameters,
-// data built in code, and the Effects system's work per fixed step.
+// data built in code, and the Effects system's work per fixed step (the scene's gravity and colliders included).
 
 #include "Asset/AssetTestUtils.h"
 #include "Strata/Math/FloatCurve.h"
+#include "Strata/Physics/PhysicsComponents.h"
 #include "Strata/Reflection/ComponentRegistry.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Entity.h"
@@ -492,10 +493,13 @@ TEST_SUITE("VFX.World")
 		CHECK(world.GetEmitters()[0].Seed == world.GetEmitters()[2].Seed);
 
 		const uint64_t version = world.GetTablesVersion();
+		const uint64_t rows = world.GetRowsVersion();
 		ParticleInstanceSettings seeded = Settings(0x1001);
 		seeded.Seed = 7;
 		CHECK(world.SetSettings(twin, seeded));
 		CHECK(world.GetTablesVersion() > version);
+		// A seed is an emitter entry, not a row: the rows stay as they were uploaded.
+		CHECK(world.GetRowsVersion() == rows);
 		CHECK(world.GetEmitters()[2].Seed != world.GetEmitters()[0].Seed);
 		StepCount(world, asset, step);
 		CHECK(world.FindStep(step)->Instances[2].Seed != world.FindStep(step)->Instances[0].Seed);
@@ -777,12 +781,58 @@ TEST_SUITE("VFX.System")
 		CHECK(warnings[0].find("Smokiness") != std::string::npos);
 	}
 
-	TEST_CASE("The ParticleSystem component stays hidden from editing until effects draw")
+	TEST_CASE("The ParticleSystem component is edited like any other, now that effects draw")
 	{
 		const ComponentInfo* info = ComponentRegistry::Find("ParticleSystem");
 		REQUIRE(info);
-		CHECK(HasFlag(info->Flags, ComponentFlags::Hidden));
+		CHECK_FALSE(HasFlag(info->Flags, ComponentFlags::Hidden));
 		CHECK_FALSE(HasFlag(info->Flags, ComponentFlags::NoSerialize));
 		CHECK_FALSE(info->Description.empty());
+		// The Inspector's Add Component lists it under Effects, found by "particle".
+		CHECK(info->IsAddable());
+		CHECK(info->Category == "Effects");
+		CHECK(info->DisplayName.find("Particle") != std::string::npos);
+	}
+
+	TEST_CASE("A playing scene's effects collide with its colliders and fall with its gravity")
+	{
+		nlohmann::json modules = nlohmann::json::array();
+		modules.push_back({ { "Type", "Collision" }, { "Colliders", true }, { "LayerMask", 1 } });
+		// Its bounds reach 2 m about it, down to the ground below it.
+		nlohmann::json content = MakeSimpleContent(60.0f, 1.0f, true, 1.0f, modules);
+		content["Bounds"] = { { "Center", { 0, 0, 0 } }, { "Extents", { 2, 2, 2 } } };
+		EffectScene assets(content);
+
+		Scene scene("Sparks");
+		scene.GetSettings().Gravity = glm::vec3(0.0f, -4.0f, 0.0f);
+		// A static box whose top face is the plane y = 0 (a collider without a body is static, on layer 0).
+		Entity ground = scene.CreateEntity("Ground");
+		ground.GetTransform().Translation = glm::vec3(0.0f, -0.5f, 0.0f);
+		ground.MarkModified<TransformComponent>();
+		ground.AddComponent<BoxColliderComponent>().HalfExtents = glm::vec3(50.0f, 0.5f, 50.0f);
+		Entity effect = scene.CreateEntity("Effect");
+		effect.GetTransform().Translation = glm::vec3(2.0f, 0.5f, 0.0f);
+		effect.MarkModified<TransformComponent>();
+		effect.AddComponent<ParticleSystemComponent>().Effect = c_Effect;
+		scene.OnRuntimeStart();
+		for (int step = 0; step < 3; step++)
+			scene.OnUpdateRuntime(scene.GetFixedTimestep());
+
+		EffectsSystem* system = scene.GetSystem<EffectsSystem>();
+		REQUIRE(system);
+		const ParticleStepRecord* record = system->GetWorld().FindStep(scene.GetFixedStepCount());
+		REQUIRE(record);
+		CHECK(record->Gravity == glm::vec3(0.0f, -4.0f, 0.0f));
+		REQUIRE(record->Instances.size() == 1);
+		REQUIRE(record->InstanceSteps.size() == 1);
+		CHECK(record->InstanceSteps[0].FirstPrimitive == 0u);
+		CHECK(record->InstanceSteps[0].PrimitiveCount == 1u);
+		REQUIRE(record->Primitives.size() == 1);
+		// The ground, relative to the effect's origin.
+		CHECK(record->Instances[0].Origin == glm::vec3(2.0f, 0.5f, 0.0f));
+		CHECK(record->Primitives[0].Kind == static_cast<uint32_t>(ParticleGPU::CollisionPrimitiveKind::Box));
+		CHECK(glm::length(record->Primitives[0].Center - (glm::vec3(0.0f, -0.5f, 0.0f) - glm::vec3(2.0f, 0.5f, 0.0f))) < 1.0e-5f);
+		CHECK(record->Primitives[0].HalfExtents == glm::vec3(50.0f, 0.5f, 50.0f));
+		scene.OnRuntimeStop();
 	}
 }

@@ -56,6 +56,9 @@ Guides for people making games in the editor:
   frames TAA keeps and when it trails, the Sharp and Original presets and every tunable of Custom, and TAA's limits.
 - [Manual/Graphics.md](Manual/Graphics.md): graphics quality: the presets and what each costs, where quality is chosen
   (the project, the Scene view, pictures, a run), players' options in a game's menu, and why there is no render scale.
+- [Manual/Effects.md](Manual/Effects.md): fire, smoke, sparks and dust: placing presets with Shift+A, the Scene view's
+  preview (Play All, the preview bar), editing an effect in the Asset tab, how particles look (Shape: Dot or Puff) and
+  effects in scripts.
 - [Manual/Settings.md](Manual/Settings.md): the Project Settings panel (the start and loading scenes, the game's title,
   version and icon, what exports keep, collision layers, input actions and the settings the engine and the game define)
   and the Preferences window (the external editor, the size of the interface), undo, saving and moving from 0.5.0.

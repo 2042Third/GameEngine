@@ -21,6 +21,7 @@ namespace Strata
 	class CharacterController;
 	class Component;
 	class Joint;
+	class ParticleSystem;
 	class RigidBody;
 	class TransformComponent;
 
@@ -85,6 +86,8 @@ namespace Strata
 		AudioSource GetAudioSource() const;
 		// Control of the entity's Animator component (see Animator.h).
 		Animator GetAnimator() const;
+		// Control of the entity's ParticleSystem component (see Effects.h).
+		ParticleSystem GetParticleSystem() const;
 		// The entity as an element of the game UI (see UI.h).
 		UIElement GetUI() const;
 

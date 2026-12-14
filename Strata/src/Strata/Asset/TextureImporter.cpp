@@ -213,6 +213,8 @@ namespace Strata
 		json["FlipVertically"] = FlipVertically;
 		json["FlipGreen"] = FlipGreen;
 		json["RemoveSun"] = RemoveSun;
+		json["FlipbookColumns"] = FlipbookColumns;
+		json["FlipbookRows"] = FlipbookRows;
 		return json;
 	}
 
@@ -277,6 +279,16 @@ namespace Strata
 		if (maxSize > TextureImporter::c_MaxImageDimension)
 			warn(fmt::format("MaxSize {} exceeds the engine limit of {}", maxSize, TextureImporter::c_MaxImageDimension));
 		settings.MaxSize = static_cast<uint32_t>(std::min<uint64_t>(maxSize, TextureImporter::c_MaxImageDimension));
+		auto readCells = [&](const char* name, uint32_t& target)
+		{
+			const uint64_t value = JsonUtils::GetUInt(json, name, target);
+			// 0 is no flipbook, as 1 is.
+			if (value > TextureImporter::c_MaxFlipbookCells)
+				warn(fmt::format("{} {} exceeds the limit of {}", name, value, TextureImporter::c_MaxFlipbookCells));
+			target = static_cast<uint32_t>(std::clamp<uint64_t>(value, 1, TextureImporter::c_MaxFlipbookCells));
+		};
+		readCells("FlipbookColumns", settings.FlipbookColumns);
+		readCells("FlipbookRows", settings.FlipbookRows);
 		return settings;
 	}
 
@@ -415,6 +427,8 @@ namespace Strata
 			return "Flip Green applies to normal maps only (Usage NormalMap)";
 		if (setting == "RemoveSun" && values.Usage != TextureUsage::HDR)
 			return "Remove Sun applies to HDR environment maps only (Usage HDR)";
+		if ((setting == "FlipbookColumns" || setting == "FlipbookRows") && values.Usage == TextureUsage::HDR)
+			return "Flipbooks need Usage Color, Normal Map or Data";
 		if (setting == "Quality")
 		{
 			if (values.Usage == TextureUsage::HDR)
@@ -459,7 +473,14 @@ namespace Strata
 			.Bool("RemoveSun", defaults.RemoveSun).DisplayName("Remove Sun")
 				.Tooltip("Paint the sun's disk out of the sky (with the sky around it), for scenes whose directional light gives the sun's "
 					"light instead: the Sky section's Extract Sun makes that light from this map and turns this on, so the sun does "
-					"not light the scene twice");
+					"not light the scene twice")
+			.UInt("FlipbookColumns", defaults.FlipbookColumns, c_MaxFlipbookCells).DisplayName("Flipbook Columns")
+				.Tooltip("Frames across a particle flipbook (1: not a flipbook), as the effect's Flipbook module sets them. The image's "
+					"width must be a whole multiple of it, e.g. 8 columns on a 2048-wide sheet. Each frame gets its own mip levels, so "
+					"distant particles never show the frames beside theirs")
+			.UInt("FlipbookRows", defaults.FlipbookRows, c_MaxFlipbookCells).DisplayName("Flipbook Rows")
+				.Tooltip("Frames down a particle flipbook (1: not a flipbook), as the effect's Flipbook module sets them. The image's "
+					"height must be a whole multiple of it");
 		return properties;
 	}
 
@@ -684,6 +705,37 @@ namespace Strata
 			cook.AlphaWeighted = color && hasAlpha;
 			cook.NormalMap = settings.Usage == TextureUsage::NormalMap;
 			cook.Wrap = settings.Wrap;
+			cook.FlipbookCells = glm::uvec2(settings.FlipbookColumns, settings.FlipbookRows);
+			if (cook.FlipbookCells != glm::uvec2(1))
+			{
+				// A grid that does not divide the image (after MaxSize) cooks as an ordinary image, said in a warning: the texture
+				// keeps working, only its distant mips blend neighboring frames.
+				const uint32_t imageWidth = level0.Width;
+				const uint32_t imageHeight = level0.Height;
+				if (imageWidth % cook.FlipbookCells.x != 0 || imageHeight % cook.FlipbookCells.y != 0)
+				{
+					if (outWarnings)
+					{
+						outWarnings->push_back(fmt::format("Flipbook Columns {} and Rows {} do not divide the {} x {} image into whole frames: its mips are "
+							"made over the whole image, so distant particles blend neighboring frames. Use a grid that divides it, or resize the "
+							"image (MaxSize included)", cook.FlipbookCells.x, cook.FlipbookCells.y, imageWidth, imageHeight));
+					}
+					cook.FlipbookCells = glm::uvec2(1);
+				}
+				else if (settings.GenerateMips && outWarnings)
+				{
+					// Frames of an odd size (or small ones) stop their mips early: far particles then alias without TAA.
+					const uint32_t levels = TextureCooker::CalculateFlipbookMipCount(imageWidth, imageHeight, cook.FlipbookCells);
+					const uint32_t frameWidth = imageWidth / cook.FlipbookCells.x;
+					const uint32_t frameHeight = imageHeight / cook.FlipbookCells.y;
+					if (std::max(frameWidth, frameHeight) >> (levels - 1) >= 2 * TextureCooker::c_MinFlipbookCellTexels)
+					{
+						outWarnings->push_back(fmt::format("Flipbook frames of {} x {} texels stop making smaller mip levels at {} x {} (a frame's "
+							"sides must stay even): distant particles may shimmer. Frames of a power of two (an image of 1024 or 2048 texels) "
+							"make every level", frameWidth, frameHeight, frameWidth >> (levels - 1), frameHeight >> (levels - 1)));
+					}
+				}
+			}
 			// Fast's BC7 tries only the single-subset modes (6, and 5 when alpha varies), which keep a block's colors on one
 			// line through RGB space as BC1 does. Color mostly follows such lines; the channels of data vary independently,
 			// and a metallic edge would shift the roughness beside it (see ChooseFormat), so data is searched in full at

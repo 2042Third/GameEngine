@@ -6457,7 +6457,7 @@
 			"Description": "Plays a particle effect (.stparticles) at the entity: fire, smoke, sparks, dust. Its particles are not entities",
 			"DisplayName": "Particle System",
 			"Extra": false,
-			"Flags": 1,
+			"Flags": 0,
 			"Name": "ParticleSystem",
 			"Properties": [
 				{
@@ -6565,7 +6565,7 @@
 					"Min": 0.0,
 					"Name": "CullDistance",
 					"Speed": 1.0,
-					"Tooltip": "Meters from the camera beyond which it neither simulates nor draws; 0: the effect's own",
+					"Tooltip": "Meters from the camera (its bounds' nearest point) beyond which views draw none of it; it keeps simulating, so it returns as it would have been. 0: the effect's own",
 					"Type": "Float"
 				},
 				{

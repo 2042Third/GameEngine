@@ -14,6 +14,7 @@
 #include "Editor/SettingsFileWriter.h"
 #include "Editor/ScriptProject.h"
 #include "Editor/ThumbnailCache.h"
+#include "Editor/VFXPreview.h"
 #include "Editor/WorldCook.h"
 
 #include <Strata/Asset/AssetDependencies.h>
@@ -169,6 +170,7 @@ namespace Strata
 		m_UndoStack.AddObserver(m_Recovery.get());
 		m_Recovery->BeginScene(*m_EditScene, UUID::Null(), {}, {});
 		CreateAnimationPreview();
+		m_VFXPreview = CreateScope<VFXPreview>(*m_EditScene);
 		m_Recovery->SetEntryValidator([this](const RecoveryEntry& entry) -> std::string
 		{
 			if (!entry.Scene.IsValid())
@@ -711,10 +713,12 @@ namespace Strata
 			m_Viewport.GetVisibility().Prune(*m_EditScene, m_SceneHandle);
 		m_PendingFrame.reset();
 		m_AnimationPreview.reset(); // Of the scene that goes, which it refers to: before the scene is released
+		m_VFXPreview.reset();        // Likewise
 		m_World.reset();             // Likewise
 		Ref<Scene> previous = std::exchange(m_EditScene, std::move(scene));
 		AdoptProjectLayers(*m_EditScene, handle);
 		CreateAnimationPreview();
+		m_VFXPreview = CreateScope<VFXPreview>(*m_EditScene);
 		m_SceneHandle = handle;
 		ClearSelection();
 		m_Viewport.RestoreSceneCursor(handle);
@@ -2807,6 +2811,12 @@ namespace Strata
 				m_World->Update(camera.GetPosition(), camera.GetForward(), m_Selection, m_SelectionVersion);
 			}
 			m_EditScene->OnUpdateEditor(timestep, &budget);
+			// The selected effects play where the scene is edited (the scene's own Effects system runs only in Play).
+			if (m_VFXPreview)
+			{
+				ST_PROFILE_STAGE("Scene.Effects"); // The preview does the Effects system's work while the scene is edited
+				m_VFXPreview->Update(timestep, m_Selection);
+			}
 		}
 		// Before the viewports render: previews whose assets arrived get their poses (live graph previews advance by the frame's
 		// time), animators without a request the edit pose the viewport settings ask for (a change of it looks at every animator

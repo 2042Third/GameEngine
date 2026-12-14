@@ -62,6 +62,7 @@ namespace Strata
 		RegisterWorldCommands(*this);
 		RegisterLightingCommands(*this);
 		RegisterAudioCommands(*this);
+		RegisterVFXCommands(*this);
 		RegisterUICommands(*this);
 		RegisterUIInputCommands(*this);
 		RegisterBatchCommands(*this);

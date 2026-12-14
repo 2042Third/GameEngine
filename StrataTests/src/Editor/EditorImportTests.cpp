@@ -852,7 +852,7 @@ TEST_SUITE("Editor.ImportSettings")
 		// Every setting with what it accepts, for the inspector and for agents.
 		const nlohmann::json info = harness.Run("asset.info", { { "asset", texture } });
 		const nlohmann::json& properties = info["importSettingsProperties"];
-		REQUIRE(properties.size() == 10);
+		REQUIRE(properties.size() == 12);
 		CHECK(properties[0]["Name"] == "Usage");
 		CHECK(properties[0]["Options"] == nlohmann::json { "Color", "NormalMap", "Data", "HDR" });
 		CHECK(properties[1]["Name"] == "Compression");
@@ -860,6 +860,8 @@ TEST_SUITE("Editor.ImportSettings")
 		CHECK(properties[2]["Name"] == "Quality");
 		CHECK(properties[2]["Options"] == nlohmann::json { "High", "Fast" });
 		CHECK(properties[3]["Name"] == "MaxSize");
+		CHECK(properties[10]["Name"] == "FlipbookColumns");
+		CHECK(properties[11]["Name"] == "FlipbookRows");
 		CHECK(harness.Run("asset.info", { { "asset", material } })["importSettingsProperties"].empty());
 	}
 

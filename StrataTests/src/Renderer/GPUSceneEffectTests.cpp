@@ -235,11 +235,14 @@ TEST_SUITE("GPU.SceneEffect")
 		CHECK(frame.CommandList != nullptr);
 		CHECK(frame.GPUTimer != nullptr);
 		CHECK(frame.VisibleTextures != nullptr);
-		// The HDR target with the depth attached read-only.
+		// The HDR target and the reactive mask (one channel, the HDR target's size), with the depth attached read-only.
 		REQUIRE(frame.TranslucentFramebuffer != nullptr);
 		const nvrhi::FramebufferDesc& targets = frame.TranslucentFramebuffer->getDesc();
-		REQUIRE(targets.colorAttachments.size() == 1);
+		REQUIRE(targets.colorAttachments.size() == 2);
 		CHECK(targets.colorAttachments[0].texture == renderer.GetHDRTexture());
+		REQUIRE(targets.colorAttachments[1].texture != nullptr);
+		CHECK(targets.colorAttachments[1].texture->getDesc().format == nvrhi::Format::R8_UNORM);
+		CHECK(targets.colorAttachments[1].texture->getDesc().width == renderer.GetHDRTexture()->getDesc().width);
 		CHECK(targets.depthAttachment.texture == renderer.GetDepthTexture());
 		CHECK(targets.depthAttachment.isReadOnly);
 		CHECK(renderer.GetStats().Effects.Instances == 3);

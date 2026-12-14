@@ -123,6 +123,7 @@ namespace
 		"scene.loadAdditive", "scene.new", "scene.open", "scene.save", "scene.saveAs", "scene.setSettings", "scene.unloadAdditive",
 		"script.add", "script.build", "script.create", "script.init", "script.load", "script.reload", "script.remove", "script.setField",
 		"ui.create",
+		"vfx.addEmitter", "vfx.addModule", "vfx.addPreset", "vfx.create", "vfx.removeEmitter", "vfx.removeModule", "vfx.set", "vfx.setParameter",
 		"world.cook", "world.create", "world.moveEntities", "world.setLayers",
 	};
 	constexpr std::string_view c_QueryCommands[] = {
@@ -147,6 +148,7 @@ namespace
 		"script.get", "script.list", "script.status",
 		"selection.get",
 		"ui.hitTest", "ui.layout",
+		"vfx.get", "vfx.stats",
 		"viewport.capture", "viewport.getCursor", "viewport.getHidden", "viewport.getLayout", "viewport.getRulers", "viewport.getSettings",
 		"world.info", "world.status",
 	};
@@ -167,6 +169,7 @@ namespace
 		"scene.recover",
 		"script.open", "script.setExternalEditor",
 		"selection.box", "selection.set", "selection.similar",
+		"vfx.preview",
 		"viewport.addRuler", "viewport.clearRulers", "viewport.hide", "viewport.localView", "viewport.lock", "viewport.reveal", "viewport.setCursor",
 		"viewport.setLayout", "viewport.setSettings",
 		"world.edit", "world.loadCells",
@@ -177,8 +180,8 @@ namespace
 		"animation.debug", "asset.stats", "audio.state", "camera.get", "edit.history", "editor.activity", "editor.perf", "editor.recentProjects",
 		"editor.shortcuts", "editor.status", "input.state",
 		"log.read", "physics.jointState", "physics.stats", "play.state", "preferences.get", "project.exportStatus", "scene.loadStatus", "scene.recoveryStatus", "script.status",
-		"selection.box", "selection.get", "selection.similar", "viewport.addRuler", "viewport.clearRulers", "viewport.getCursor", "viewport.getHidden", "viewport.getLayout",
-		"viewport.getRulers", "viewport.getSettings", "viewport.setCursor", "viewport.setLayout", "world.status",
+		"selection.box", "selection.get", "selection.similar", "vfx.stats", "viewport.addRuler", "viewport.clearRulers", "viewport.getCursor", "viewport.getHidden",
+		"viewport.getLayout", "viewport.getRulers", "viewport.getSettings", "viewport.setCursor", "viewport.setLayout", "world.status",
 	};
 
 	// Commands whose handlers may answer later (EditorCommand::MayDefer): editor.batch refuses them, and Debug builds assert
@@ -198,6 +201,7 @@ namespace
 		"scene.loadAdditive", "scene.loadStatus", "scene.new", "scene.open", "scene.recover", "scene.recoveryStatus", "scene.save", "scene.saveAs",
 		"script.build",
 		"selection.box",
+		"vfx.addPreset", "vfx.create", "vfx.preview",
 		"viewport.capture",
 		"world.cook", "world.create", "world.loadCells", "world.setLayers",
 	};
@@ -207,7 +211,7 @@ namespace
 	// another file keeps its flag.
 	constexpr std::string_view c_AssetScanCommands[] = {
 		"animation.info", "animgraph.info", "asset.findReferences", "asset.info", "asset.list", "clip.info", "material.get", "prefab.status",
-		"project.export", "scene.recover", "scene.recoveryStatus", "world.info",
+		"project.export", "scene.recover", "scene.recoveryStatus", "vfx.get", "world.info",
 	};
 
 	template<size_t N>

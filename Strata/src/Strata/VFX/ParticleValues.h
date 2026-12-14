@@ -120,6 +120,10 @@ namespace Strata
 		// resolve or more rows than a row index holds.
 		bool BakeValue(const ParticleValue& value, float scale, ParticleGPU::GPUValue& outValue, std::string* outError);
 		bool BakeColor(const ParticleColorValue& value, ParticleGPU::GPUColorValue& outValue, std::string* outError);
+		// A value the simulation integrates over its parameter (the rotation over life): each curve row is followed by its
+		// running sums of trapezoids (sample k: the integral up to sample k, times c_CurveSamples - 1), so the integral costs
+		// two reads instead of a loop over the samples (ParticleMath::IntegrateCurveRow).
+		bool BakeIntegratedValue(const ParticleValue& value, float scale, ParticleGPU::GPUValue& outValue, std::string* outError);
 
 		const std::vector<float>& GetCurveRows() const { return m_Curves; }         // CurveRowCount * c_CurveSamples
 		const std::vector<glm::vec4>& GetGradientRows() const { return m_Gradients; } // GradientRowCount * c_CurveSamples
@@ -128,6 +132,8 @@ namespace Strata
 
 	private:
 		std::optional<uint32_t> AddCurveRow(const FloatCurve& curve, float scale, std::string* outError);
+		std::optional<uint32_t> AddIntegratedCurveRow(const FloatCurve& curve, float scale, std::string* outError);
+		bool BakeValueRows(const ParticleValue& value, float scale, bool integrated, ParticleGPU::GPUValue& outValue, std::string* outError);
 		std::optional<uint32_t> AddGradientRow(const std::function<glm::vec4(float)>& evaluate, std::string* outError);
 		bool ResolveParameter(const std::string& name, bool color, uint32_t& outSlot, std::string* outError);
 

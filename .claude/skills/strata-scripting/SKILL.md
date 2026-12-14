@@ -157,6 +157,7 @@ ST_SCRIPT_CLASS(Turret)
 - `RigidBody` (`GetEntity().GetRigidBody()`), `Physics` (raycasts, overlaps, `Grab`), `Collision` (contact callbacks),
   `Joint` (`entity.GetJoint()`: read, drive, break and repair physics joints),
   `CharacterController` (`GetEntity().GetCharacterController()`: walk, jump, ground state),
+  `ParticleSystem` (`GetEntity().GetParticleSystem()`: play, stop, emit, parameters) and `Effects` (`PlayAt`),
   `AudioSource` (`GetEntity().GetAudioSource()`), `Audio` (one-shots, master volume), `Animator`
   (`GetEntity().GetAnimator()`: states, parameters, joints), `Game` (quit, load scenes, the window, save files),
   `Random`, `Timer`, `KeyRepeat`, `Motion` (`LookAt`, `SmoothDamp`): see [Gameplay API](#gameplay-api).
@@ -292,6 +293,33 @@ void OnUpdate(float) override // On the player's camera
 
 Without `holdRotation` the body hangs from the grabbed point and turns freely (doors, levers, a lamp on a chain); a
 target too far for `maxForce` is simply not reached (a 0.5 g grab never lifts the body).
+
+### Particle effects
+
+An entity with a `ParticleSystem` component plays an effect asset (`.stparticles`); its properties (`Effect`,
+`PlayOnStart`, `Seed`, scales, `Tint`, `Brightness`, `StopAction`) are the component's. Scripts drive it, and play
+effects without an entity for impacts and muzzle flashes:
+
+```cpp
+ParticleSystem fire = GetEntity().GetParticleSystem();
+fire.Play();                          // From the start once finished, else resumes after Pause
+fire.Stop();                          // Stops spawning, the particles live on; Stop(true) clears them at once
+fire.Pause(); fire.Restart();
+fire.Emit(20);                        // A burst (every emitter; Emit(20, 1): the second); fails while the asset loads
+fire.SetParameter("Intensity", 2.0f); // The effect's user parameters: float, glm::vec3 or glm::vec4 (a color)
+fire.SetSimulationSpeed(0.5f);        // On top of the component's SimulationSpeed
+fire.IsPlaying(); fire.IsAlive();     // Spawning; or particles still alive (exact without a GPU too)
+
+// Effects open along +Y: turn +Y to the surface's normal (never glm::quatLookAt, which turns -Z)
+EffectInstance hit = Effects::PlayAt(SparksEffect, hitPoint, glm::quat(glm::vec3(0.0f, 1.0f, 0.0f), normal), 1.0f);
+Effects::Stop(hit);                   // One-shots end once nothing of them lives (a looping one once stopped)
+```
+
+Request effect assets early (`Assets::RequestLoad` in `OnCreate`) so bursts are not refused while they load. Changes
+take effect at the next fixed step. An `EffectInstance` is not a field: a hot reload drops it, and a looping effect
+played with `PlayAt` then plays until play stops. So `PlayAt` is for effects that end by themselves (impacts, flashes,
+explosions); put looping ones on entities (`ParticleSystem`). Calls from `OnDestroy` when play stops fail quietly.
+There is no decal API for scripts yet.
 
 ### Character controllers
 

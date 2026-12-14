@@ -1,6 +1,7 @@
 #include "Panels/SceneHierarchyPanel.h"
 
 #include "Editor/CommandUtils.h"
+#include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
@@ -214,6 +215,60 @@ namespace Strata
 			RunEditorCommandDeferred(runner, context, commands, "lighting.bakeProbes", { { "entities", { created["entity"] } }, { "untilSettled", true } });
 		}
 
+		// The particle effect presets of the Effects submenu (vfx.addPreset), with their icons.
+		struct EffectPreset
+		{
+			const char* Icon;
+			const char* Name; // ParticleSystemEdit's preset
+			const char* Description;
+		};
+		constexpr EffectPreset c_EffectPresets[] = {
+			{ Icons::Flame, "Fire", "A campfire: flames, embers and smoke" },
+			{ Icons::CloudFog, "Smoke", "A rising column of smoke" },
+			{ Icons::Sparkles, "Sparks", "Sparks in bursts that bounce on the surface they start from" },
+			{ Icons::Wind, "Dust", "Dust stirred up near the ground" },
+			{ Icons::Sparkle, "Empty", "One plain emitter to start from" } };
+
+		// A menu row's tooltip: its description, wrapped at a width relative to the font, and how the presets share effects.
+		void DrawEffectPresetTooltip(const char* description)
+		{
+			if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) || !ImGui::BeginTooltip())
+				return;
+			ImGui::PushTextWrapPos(ImGui::GetFontSize() * 24.0f);
+			ImGui::TextUnformatted(description);
+			ImGui::TextColored(UI::GetThemeColors().TextSecondary, "%s",
+				"Effects you place from one preset share an effect until you change it; after that a new copy is made.");
+			ImGui::PopTextWrapPos();
+			ImGui::EndTooltip();
+		}
+
+		// An entity playing a preset's effect (vfx.addPreset, which reuses the project's asset of the preset while it is unchanged
+		// and else makes a fresh one, taking frames), selected once it is there: under the parent at its origin, or at the top level with
+		// its origin on the surface a preset would rest on (an effect plays around its origin).
+		void CreateEffect(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, std::string_view preset, UUID parent,
+			const std::optional<EditorPlacement::Surface>& at)
+		{
+			nlohmann::json parameters = { { "preset", preset } };
+			if (parent.IsValid())
+				parameters["parent"] = UUIDToJson(parent);
+			else
+			{
+				const glm::vec3 translation = PlacePreset(context, EntityPreset { Icons::Sparkle, "Effect", "Effect", nlohmann::json::object() }, at);
+				parameters["translation"] = { translation.x, translation.y, translation.z };
+			}
+			runner.Run(context, commands, "vfx.addPreset", parameters, [&context](const EditorCommandResult& result)
+			{
+				if (!result.Success)
+				{
+					if (result.ErrorKind != EditorCommandError::Cancelled)
+						ST_ERROR("vfx.addPreset: {}", result.Error);
+					return;
+				}
+				if (const std::optional<UUID> id = UUIDFromJson(result.Value["id"]))
+					context.Select(*id);
+			}, CommandOrigin { CommandSource::UI });
+		}
+
 		// The game UI's presets (ui.create): under the parent, or under a new canvas when the parent is outside every canvas.
 		const char* GetUIPresetIcon(UIPresetType type)
 		{
@@ -374,6 +429,35 @@ namespace Strata
 				continue;
 			for (const EntityPreset& plain : GetMeshOnlyPresets())
 				drawItem(plain, "Create.MeshOnly");
+			ImGui::EndMenu();
+		}
+
+		// Particle effects from the presets: Fire, Smoke, Sparks, Dust and an empty one to start from.
+		static const std::string s_EffectsLabel = fmt::format("{}  Effects", Icons::Flame); // Built once: the menu is drawn every frame it is open
+		const bool effectsOpen = ImGui::BeginMenu(s_EffectsLabel.c_str(), context.HasProject());
+		UI::ItemProbe::Record("Create.Effects", context.HasProject());
+		// The header says only why it is off: over an open menu a tooltip would cover the rows it describes (each row has its own).
+		if (!context.HasProject() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+			ImGui::SetTooltip("%s", "Open a project to add particle effects: they are assets of the project");
+		if (effectsOpen)
+		{
+			for (const EffectPreset& preset : c_EffectPresets)
+			{
+				const std::string label = fmt::format("{}  {}", preset.Icon, preset.Name);
+				const bool chosen = ImGui::MenuItem(label.c_str());
+				UI::ItemProbe::Record(fmt::format("Create.Effects.{}", preset.Name));
+				DrawEffectPresetTooltip(preset.Description);
+				if (!chosen)
+					continue;
+				auto action = [&context, &commands, &runner, name = std::string(preset.Name), parent, at]()
+				{
+					CreateEffect(context, commands, runner, name, parent, at);
+				};
+				if (schedule)
+					schedule(std::move(action));
+				else
+					action();
+			}
 			ImGui::EndMenu();
 		}
 

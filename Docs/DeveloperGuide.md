@@ -1765,6 +1765,11 @@ registration (and the tests'), and any a module registers. They hold for every p
 
 - glTF models: `BaseColorFactorsAreSRGB` (off by default, inactive without Import Materials) decodes base color factors an
   exporter wrote as sRGB bytes (Kenney's kits) to the linear values glTF expects; the alpha stays. Importer version 11.
+- Textures: `FlipbookColumns` and `FlipbookRows` (1 by default; inactive on HDR textures) mark a particle flipbook's grid:
+  its mips are filtered per frame with the frame's edges clamped (`TextureCooker::CookSettings::FlipbookCells`) and stop
+  before a frame would be smaller than `TextureCooker::c_MinFlipbookCellTexels` (4) or of an odd size, so distant
+  particles never blend the frames beside theirs. A grid that does not divide the image (after `MaxSize`) imports it as an
+  ordinary image with a warning; frames whose odd size stops the mips early warn too. Importer version 8.
 - Importers (`Asset/AssetImporter.h`, built-ins in `Asset/AssetImporters.cpp`) turn source files into
   the stored form, cached per handle in `<project>/.strata/Cache` (derived data, never committed). A
   cached import is redone when the source content, the import settings, the importer's `GetVersion()`
@@ -1962,7 +1967,7 @@ Writing scripts is described in `.claude/skills/strata-scripting/SKILL.md`.
 | Where | What |
 | --- | --- |
 | `StrataScriptCore/Include/StrataScript/ScriptABI.h` | The versioned C ABI: host API table, module/class/field descriptors, values. |
-| `StrataScriptCore/Include/StrataScript/*.h` | Header-only C++ SDK (`StrataScript.h` includes all): `Script`, `Entity`, `Scene`, `Assets`, `Input` (keyboard, mouse, gamepads, the cursor mode), `Time`, `Log`, `RigidBody` and `Physics` (bodies, queries, collision layers and `Grab`; `Collision` for the contact callbacks of `Script`), `Joint` (physics joints; `OnJointBreak` of `Script`), `CharacterController` (walking, jumping, ground state), `AudioSource` and `Audio`, `Animator` (states, parameters, joints; `OnAnimationEvent` of `Script`), `Game` (quit, scene loads and their progress, the window's mode, resolution and vsync, save files), `SubScene` (additive scenes), `ST_SCRIPT_CLASS`/`ST_SCRIPT_FIELD`. |
+| `StrataScriptCore/Include/StrataScript/*.h` | Header-only C++ SDK (`StrataScript.h` includes all): `Script`, `Entity`, `Scene`, `Assets`, `Input` (keyboard, mouse, gamepads, the cursor mode), `Time`, `Log`, `RigidBody` and `Physics` (bodies, queries, collision layers and `Grab`; `Collision` for the contact callbacks of `Script`), `Joint` (physics joints; `OnJointBreak` of `Script`), `ParticleSystem`, `Effects` and `EffectInstance` (particle effects), `CharacterController` (walking, jumping, ground state), `AudioSource` and `Audio`, `Animator` (states, parameters, joints; `OnAnimationEvent` of `Script`), `Game` (quit, scene loads and their progress, the window's mode, resolution and vsync, save files), `SubScene` (additive scenes), `ST_SCRIPT_CLASS`/`ST_SCRIPT_FIELD`. |
 | `StrataScriptCore/Source/ScriptModuleEntry.cpp` | The module entry points, compiled into every module by `strata_add_script_module()`. |
 | `StrataScriptCore/CMake/` | `strata_add_script_module()` and the package game projects use (`StrataScriptCoreConfig.cmake`). |
 | `Strata/src/Strata/Scripting/` | `ScriptEngine` (module, hot reload, faults, watchdog), `ScriptModule` (loading, validation, guarded calls), `ScriptSystem` (instances and lifecycle), `ScriptHostAPI` (the host table), `ScriptValue` (value conversion). |
@@ -2000,6 +2005,21 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   grab again). A grab that ended (its body destroyed, gone from the simulation, no longer dynamic) answers `MoveTo` with
   false, unreported. A motor joint has no drive target for scripts: moving a joint entity re-anchors its joint, so
   scripts drive a motor joint by its velocities (`SetDriveVelocity`).
+- Particle effects (`StrataScript/Effects.h`; host functions `ParticlePlay` to `EffectIsAlive`, [VFX](#vfx)):
+  `ParticleSystem` (`Entity::GetParticleSystem`) plays, stops (with or without clearing), pauses, restarts and emits an
+  entity's effect, sets its user parameters (Float, Vector3 and Color overloads, all crossing as four floats) and its
+  speed, and asks `IsPlaying` and `IsAlive`; `Effects::PlayAt` plays an effect asset without an entity and returns an
+  `EffectInstance` (`Effects::Stop`, `Effects::IsAlive`). All go through the scene's `IParticleControl` (the Effects
+  system): answers come from the CPU's timings, so they are exact headless, and changes take effect at the next fixed
+  step. A component added or changed since the last step is reached at the call (a script's `Instantiate`). Misuse is
+  reported (no component, an effect that plays nothing, non-finite values, an asset that is no particle system, a scale
+  of 0 or less); `Emit` fails while the asset loads, and parameters given then wait for it. Queries of an effect that
+  plays nothing, and `Effects::Stop` and `IsAlive` of an ended one-shot, are answers, unreported, and so are calls after
+  play ended (scripts' `OnDestroy` runs after the Effects system stopped) and on an entity being destroyed (a parent's
+  `OnDestroy` stopping its child's effect). One-shots end once nothing of them lives and when play stops; effects open
+  along +Y, so an impact turns +Y to the normal (`glm::quat(up, normal)`), and looping effects belong on entities (a hot
+  reload drops an `EffectInstance`). There is no script API for decals: transient decals are not built
+  (`IParticleControl::SpawnDecal` fails).
 - Character controllers: `CharacterController` (`Move`, `Jump`, `Teleport`, the ground state) goes through the scene's
   `ICharacterControl` (the `PhysicsSystem`, see Docs/Architecture.md, "Engine modules", Physics). A controller is an entity
   with an enabled `CharacterControllerComponent` and no `RigidBodyComponent`; its contacts reach the scripts like a body's.
@@ -2078,7 +2098,8 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   `InputCancelBindingCapture`), then wave 7's graphics options (`GraphicsGetOptionCount` to `GraphicsSaveOptions`), then
   wave 8's interpolation functions (`GetStepAlpha` to `ResetInterpolation`), then wave 9's graph parameters
   (`AnimatorSetVector` to `AnimatorSetJointTarget`), then wave 10's joints and grabs (`JointGetState` to
-  `PhysicsReleaseGrab`). Class callbacks: `OnJointBreak` follows `OnUISubmit`.
+  `PhysicsReleaseGrab`), then its particle effects (`ParticlePlay` to `EffectIsAlive`). Class callbacks: `OnJointBreak`
+  follows `OnUISubmit`.
 - Drawn poses: `Time::GetStepAlpha`, `TransformComponent::GetDrawnPosition`, `GetDrawnRotation` (between the last two
   fixed poses while the scene interpolates, else the world pose; read them in `OnLateUpdate` to follow a moving body)
   and `ResetInterpolation` (after moving an entity far by setting its transform in `OnFixedUpdate`)
@@ -3904,8 +3925,49 @@ the simulation, the renderer, the editor and scripts build on.
   step (the newest: the ring keeps no more), so no speed or step length makes a step's work unbounded. It steps only at
   the scene's fixed step (`Scene::GetFixedStepCount`), never per frame, so the same steps and calls record the same
   bytes whatever the frame rate; random numbers are `ParticleGPU::ParticleRandom` of the instance seed, spawn index and
-  stream, never a stateful generator. Effects more than `ParticleWorld::c_RebaseDistance` from their origin are rebased
-  (`OriginShift`).
+  stream, never a stateful generator. An instance's origin follows its effect every step it moves (`GPUInstance::Origin`,
+  the move in `OriginShift`, which world-space particles subtract), so particles stay small numbers near the camera
+  however far the effect goes; poses that are not finite are refused (`Create` fails, `SetPose` keeps the last one). World
+  space noise stays fixed in the world: it is sampled at the particle's place plus the step's `GPUInstanceStep::
+  NoiseOffset` (the origin less the instance's noise anchor, which moves to the effect only beyond 1024 m, so the numbers
+  stay small). A step's `ParticleStepContext` brings the scene's gravity and its `ICollisionShapes`: instances whose
+  enabled emitters collide with colliders gather the shapes in their bounds (turned and scaled with the effect, at least
+  1 mm thick) once per step (`c_MaxCollisionPrimitives`, those whose bounds come nearest first, relative to the origin;
+  paused ones gather nothing). Writes to the emitter table (binds, unbinds, seeds) are logged with the value they replace
+  (`ParticleEmitterWrite`, the next record's `EmitterWrites`), so the GPU side can rebuild the table as of any recorded
+  step; the params and rows tables go up whole only when an asset is bound (`GetRowsVersion`). A step whose number is
+  not past the latest record's (the scene stopped and plays again) drops the records and starts a new timeline
+  (`GetTimeline`). Records that leave the ring leave their cleared ranges behind (`GetEvictedClears`, per 64 slots), and
+  rows of released assets are freed only once no record refers to them.
+- **GPU simulation.** `ParticleSceneGPU` (one per device and `ParticleWorld::GetID`, shared by every view through
+  `Acquire`) simulates the steps recorded after the one it reached when a view calls `Simulate`; views after the first in
+  a frame find nothing to do. Its `ParticleSimulation::Planner` turns the records into work items (in scratch it keeps)
+  and each step runs with the emitter table it had: the planner keeps the GPU's table and writes the entries that
+  changed before the step that changed them (their sub-emitter counters restart), so a frame of several steps across a
+  destroy, a re-create or a seed edit writes the bits single steps do. Instance records go up only for the slots the
+  frame touched. Work runs per step in this order: `Clear` (ranges given back), `Update` (age, death, forces, drag, noise, velocity over life, collision; spawns of
+  the step before become born), sub-emitter event passes deepest source first (per pass `EventsCount`, a multi-level
+  `Scan`, `Events` spawning children, `EventsAdvance`), then `Spawn`. Every thread writes its own slot: spawn slots are
+  numbered on the CPU, children by the scan's exclusive sums ordered by child, parent slot and entry, and random numbers
+  come from `ParticleRandom` streams, so one frame of four steps writes the bits four frames of one step do, run after
+  run (`GPU.VFX.Simulation`). Events run before the step's spawns, which may reuse the slots of particles that died in
+  it; birth events fire for the particles spawned in the step before (`c_ParticleBorn`). A step spawning more than an
+  emitter holds writes only the newest (`firstWritten` of a spawn item), so slots never race. Steps that left the ring
+  are caught up by one update of their summed length (at most 5000 steps), without spawns, after clearing what they
+  cleared and shifting world-space particles by all the origin moved since the GPU last saw the instance; a new timeline
+  starts the GPU state afresh. A step in which an instance stands still (paused, held) keeps a new spawn's flag, so its
+  Birth events fire in the first step that moves. Size and color are stored as
+  base values that the over-life modules multiply at read time (`GetParticleSize`, `GetParticleColor` in
+  `Include/ParticleMath.slang`); the angle is evaluated in closed form from the starting angle, so slow spins never stall
+  in half floats, and bits 20 to 31 of `GPUParticle::Emitter` keep the emitter's cycle position at spawn. The kernels
+  have a CPU twin, `ParticleMath` (`VFX/ParticleMath.h`), the same expressions line for line, held to the GPU by a
+  reference that replays each frame's plan from the GPU's particles: positions, velocities, ages and lifetimes within
+  1e-5 (relative above 1), sizes, colors and angles (half floats) within 1e-3, cycle positions within one of their 4096
+  steps, flags and indices exact. A change to one twin changes the other in the same commit (`VFX.Math`,
+  `GPU.VFX.Simulation`); clamps are comparisons in both, so NaN becomes 0 alike. Curl noise is our own simplex noise
+  with analytic gradients (`Include/CurlNoise.slang`). Rotation over life integrates its curve from a row of running
+  sums baked after it (`ParticleTableBuilder::BakeIntegratedValue`). The kernels compile with precise floating point
+  (`PRECISE_MATH`).
 - **Activity.** An inactive entity holds its effect (`ParticleWorld::SetHeld`: time and particles still in every play
   state, the GPU told so); Pause, Play and Stop apply underneath, and a held instance stays paused when Pause was asked.
   When the entity is activated again an effect with PlayOnStart that finished meanwhile plays from the start, so
@@ -3921,19 +3983,148 @@ the simulation, the renderer, the editor and scripts build on.
   its stage after each hook. A frame with no pass registered costs one empty-list check (`GPU.SceneEffect` checks the
   order, a pass's real work in the frame, probe captures, two renderers and two passes, and that a no-op pass leaves
   the image unchanged).
+- **Particle rendering** is `ParticleRenderer` (`VFX/ParticleRenderer.*`), the effect pass `RegisterVFXModule` registers
+  ("VFX.Particles"). Each renderer holds the world's `ParticleSceneGPU` (`Acquire`: one per world and device, shared by
+  the world's renderers, dropped by a renderer whose scene has no effects) and brings it to the world's latest step in
+  `RecordCompute`: the first view of a frame simulates, the others find nothing to do. Tests can lend a pool they filled
+  instead (`IParticleSimulation`, `ParticleRenderer::SetSimulation`). `ParticleSceneBuffers::Instances` is indexed by
+  `GPUInstance::Index` (the slot `GPUEmitter::Instance` names; `InstanceCount` the highest slot plus one), and local-space
+  particles are relative to the effect's position, in its frame (rotation and scale). Every pass builds a particle's quad
+  alike (`BuildParticleQuad`, `Include/ParticleDraw.slang`), and it reads size and color as the simulation does: the
+  stored base values times the Size over Life and Color over Life modules at the drawn age (the gradient rows are bound
+  beside the curve rows). Per view:
+  - `Prepare` culls instances on the CPU against the unjittered frustum and the component's `CullDistance` (else the
+    asset's; measured to the bounds' nearest point), by `ParticleWorld::GetCullBounds`: the asset's bounds at the latest
+    pose, for world-space effects swept over the poses of their latest particle lifetime, so a trail left behind stays
+    drawn. It uploads each drawn instance's origin and drawn pose (`ParticleWorld::GetDrawnPose`, between the latest step's
+    poses by the step alpha, as entities are drawn) relative to the camera, subtracted in double (effects 100 km out draw
+    as at the origin), and a table of the emitters drawn. It requests each distinct texture once at High priority and
+    reports it with its largest on-screen size (a flipbook's coordinates span the cells times the quad); an emitter whose
+    texture is still loading or uploading is not drawn and counts pending, one whose texture is missing or failed draws
+    the soft dot (logged once). Without a texture the Renderer's Shape draws that dot or a puff (`ST_PARTICLE_PUFF`: three
+    octaves of value noise per particle seed, scrolled by its age, faded in between 8 and 24 pixels across so that small
+    particles keep the dot's coverage). It asks the world for the renderer's `EffectsDensity`
+    (`ParticleWorld::RequestDensity`: the densest view of a device frame wins; rates scale, bursts do not). Lighting views
+    other than the lit image and Luminance draw no particles.
+  - `RecordCompute`: the simulation (stage `GPU.EffectsSimulate`), which runs whenever the scene has effects, drawn or
+    not, so effects off screen keep living; then (stage `GPU.Effects`), for what is drawn, `VFX/Compact.comp` (count, scan, write: the live particles of
+    drawn emitters inside the frustum, at most `c_MaxDrawnParticles`, with the indirect arguments and the live count),
+    `ParticleSort` (a port of FidelityFX Parallel Sort, MIT: eight 4-bit passes of a stable radix sort driven by indirect
+    arguments, with groupshared scans instead of wave operations, which the shader capability list does not allow; made
+    on first use) on keys of the sort bias and the quantized logarithmic view depth (far first), and
+    `VFX/ParticleLight.comp`, which lights each lit particle once (`Include/ParticleLighting.slang`: an ambient cube of
+    the probes' irradiance or the sky, joined with global illumination's field at cascade 0 in frames that have one,
+    times `AmbientScale`; the clustered point, spot and rect lights with their shadows, a rect light as a point of its
+    luminance times its area toward its lit side; the sun's visibility toward the quad's four corners, sampled inside the
+    drawn dot and at most `c_SunSampleReach` (0.35 m) from the center so that large smoke quads never reach past walls
+    and roofs into the sun, through `SampleDirectionalShadow`, through wrapped diffuse and a Henyey-Greenstein lobe that
+    peaks when the camera looks toward the sun through the particle; height fog and aerial perspective at the particle).
+  - `DrawTranslucent` (stage `GPU.EffectsDraw`): one indirect draw of six vertices per particle, placed with the
+    unjittered view-projection (particles look alike with TAA on and off), premultiplied (`One`, `InvSrcAlpha`): a `Blend`
+    of 0 is alpha blending, 1 additive. The HDR target's alpha takes the coverage (`Zero`, `InvSrcAlpha`) as the blended
+    submeshes leave it, so temporal anti-aliasing weighs the current frame by it; additive light writes the effect
+    framebuffer's second target, the reactive mask (`SceneEffectFrame::TranslucentFramebuffer`, R8, maximum blend), by
+    its exposed luminance, and the TAA resolve shows masked pixels from the current frame (`TemporalParameters::
+    ReactiveMask`, set only in frames whose effects drew: other frames resolve bit for bit as before), so moving sparks
+    keep their light and leave no trail. Quads smaller than about 1.5 pixels widen and lower their coverage to keep their
+    light (a stretched quad by its streak's widening alone). Soft particles read the scene depth, the camera fade is per
+    particle, and the fragment entry reads the bindless table (the Metal conversion's `c_KnownFailures` lists it).
+  Memory per view: about 21 MiB at the 2^18 drawn-particle cap (keys, payloads, the sort's scratch and the lighting
+  records), made when a view first draws effects. Statistics: `SceneRendererStats::Effects` (instances, drawn instances
+  and pending textures of the frame; alive, drawn and culled particles read back frames later). `GPU.VFX.Render` checks
+  the sort, exact pixels of the blends, the fades, stretching, flipbooks, the lights, local space, trails, culling, TAA
+  with still and moving sparks, missing textures, the cells' edges, the density and 100 km; `VFX.Contract` the Slang mirror of
+  the layouts member by member; `VFX.World` the drawn poses and swept bounds.
 - **Frozen layouts.** `ParticleSceneGPU.h` holds the structured buffers' layouts (`GPUParticle` 80 bytes,
-  `GPUEmitterParams`, `GPUEmitter`, `GPUInstance`, `GPUSpawnRecord`, `GPUStep`), checked by `static_assert`s and
-  `VFX.Contract`; a change to one changes its Slang mirror and the tests in one commit.
+  `GPUEmitterParams`, `GPUEmitter`, `GPUInstance`, `GPUInstanceStep`, `GPUSpawnRecord`, `GPUStep`), checked by
+  `static_assert`s and `VFX.Contract`; a change to one changes its Slang mirror and the tests in one commit.
 - **Services.** Scripts and other modules reach effects through `IParticleControl` and colliders through
-  `ICollisionShapes` (`Scene/SceneServices.h`), never the VFX classes.
-- **Until effects draw** the `ParticleSystem` component is registered `ComponentFlags::Hidden`: scenes keep it, the
-  Inspector, Add Component and the entity commands leave it out; the effect integration removes the flag with the
-  renderer's pass and the effect editor. The `vfx` MCP toolset is declared now and empty: its commands come with the
-  effect editor. Names: the component is a "Particle System" (it plays an effect), the asset a "Particle Effect" in
-  asset pickers and the Streaming panel's "Effect" group; documents are `.stparticles`.
+  `ICollisionShapes` (`Scene/SceneServices.h`), never the VFX classes. `PhysicsSystem` provides `ICollisionShapes`
+  (`Physics/PhysicsCollisionShapes`) while the scene runs: the boxes, spheres and capsules of non-trigger bodies in
+  world space by the physics world's scaling rules, convex mesh colliders as their bounding box (`Approximate`). Static
+  bodies' shapes are kept until their colliders, bodies, transforms or the hierarchy change or their mesh data goes;
+  moving bodies' are made again every call. Edited scenes have no provider: without a running physics world particles
+  collide with their planes only. The Effects system offers `IParticleControl` while the scene runs: entity calls sync
+  changed components first (in entity order, as steps do) and map onto `ParticleWorld`'s; queries set an error only for
+  misuse; `PlayAt` makes an instance without an entity (seeded from the play-at count), which the world destroys once
+  nothing of it lives and the system destroys when play stops; `StopInstance` and `IsInstanceAlive` answer only for such
+  one-shots. A component whose instance the world refused (its limit) answers with `Create`'s reason; an entity
+  announced as destroyed loses its instance at once and answers without a reason (it gets one again at the next step
+  should it survive); after `OnRuntimeStop` every call fails without a reason. `SpawnDecal` fails and `ClearDecals` does
+  nothing until a renderer keeps transient decals. Tests: `VFX.Control`, `Scripting.Effects`.
+- **End to end.** The Effects system (Play, Simulate) or the editor's preview (edited scenes) steps the scene's world;
+  every view's particle pass simulates it on the GPU and draws it. `GPU.VFX.EndToEnd` checks the whole path: one
+  simulation a frame for every view and the same image in each, the same image run after run and for any grouping of
+  steps into frames, local-space particles following their entity while world-space ones stay, and a preview's seek
+  drawing the same image every time; `GPU.FeatureTest` runs the feature scene and checks that its effects are
+  simulated, drawn and given colliders. Names: the component is a "Particle System" (it plays an effect; the Inspector's
+  Effect row has an Edit button that opens the effect editor), the asset a "Particle Effect" in asset pickers and the
+  Streaming panel's "Effect" group; documents are `.stparticles`.
 - **Tests:** `StrataTests/src/VFX/` (suites `VFX.*`, shard `VFX`; corruption sweeps in `VFX.Asset.Sweep`); the fixtures
   in `VFX/ParticleFixtures.h` (an effect using every module and value kind, a pool filled on the CPU in the GPU layouts
   for renderer tests) are shared by the VFX tests.
+
+### The effect editor
+
+Effects are made and changed in the editor through the `vfx.*` commands (MCP toolset `vfx`) and the Asset tab's effect
+editor, previewed in the Scene view while the scene is edited.
+
+- **Edits are commands' edits.** `Editor/ParticleSystemEdit` holds every change of an effect document (values, emitters,
+  modules, parameters) on its JSON content; `vfx.set`, `vfx.addEmitter`, `vfx.removeEmitter`, `vfx.addModule`,
+  `vfx.removeModule` and `vfx.setParameter` go through it. The effect editor runs those commands for every edit that is
+  not a drag (a click, a menu choice, a typed value: `ParticleSystemEditor::MakeCommand`, through the runner as the
+  person's, `CommandSource::UI`), so the journal shows them as agents' are; only a drag previews and saves directly.
+  Content is read strictly (`BuildDocument`: unknown members are errors) and baked before anything changes; a failed edit changes
+  nothing. `WriteContent` publishes the result as the loaded effect at once (instances in every scene follow) and saves
+  it through `AssetEdit::SaveDocument` (the `DocumentSaver`, never in the frame) with one `AssetDocumentAction` undo
+  step; equal bytes record nothing. A preview (`Edit::Preview`, a value being dragged, `vfx.set {"save": false}`) only
+  publishes, until the next saved edit, undo or reload; the effect editor saves a drag once it ends, and a drag its panel
+  stops showing (`ParticleSystemEditor::CommitPending`). `vfx.create` reserves its path and writes the document through
+  the saver before it records the asset's creation (`AssetCreateAction`). Members a document holds that this engine does
+  not know (a newer engine's) are listed in `vfx.get`'s warnings and the editor's banner, and a saved edit says it drops
+  them (`ReadContent`'s `outDropped`).
+- **Presets.** `vfx.create {preset}`, `vfx.addPreset` and the Scene view's Shift+A > Effects make Fire, Smoke, Sparks,
+  Dust or Empty without textures (`ParticleSystemEdit::GetPresetNames`). `vfx.addPreset` and the menu reuse
+  `Effects/<Preset>.stparticles` only while it still holds the preset as made (`ParticleSystemEdit::MatchesPreset`), else
+  the first of `<Preset> 2`, `<Preset> 3`... that does, or a fresh copy at the first free name, so a placed preset always
+  looks as the preset does; a path another call is still writing (`EditorAssetManager::FindReservedAsset`) is waited for
+  and shared. The Content Browser's New > Particle Effect makes a fresh effect (Empty or a preset) in the open folder,
+  selected and renamed in place once written.
+- **Placing.** `asset.place` takes effects: an effect's origin goes on the surface (`EditorPlacement::PlacesAtOrigin`,
+  `PlacementRequest::AtOrigin`), its ghost is the effect's bounds (`GetEffectBounds`, pending while it loads), and the
+  entity gets a `ParticleSystem` component named after the asset.
+- **The preview never writes the scene.** `Editor/VFXPreview` (the context's, `EditorContext::FindVFXPreview`) steps the
+  edit scene's `ParticleWorld` at the scene's fixed step while the scene is edited (the Play mode copy has its own
+  Effects system), inside the frame's `Scene.Effects` stage: every effect of the scene with Play All (the default, so
+  that what was placed stays visible while other things are placed), else the selected effects and those
+  `vfx.preview {entities}` pins. The Scene view's preview bar shows while effects play and, in a scene with effects,
+  also when none does, so that Play All can be turned back on without a selection. It plays, pauses, stops, restarts,
+  changes speed and seeks (`vfx.preview {action: "seek", time}` re-simulates from the start: instances are made again in
+  UUID order, so a seek takes the same steps and spawns every time; it runs at most
+  `VFXPreview::c_SeekInstanceStepsPerFrame` instance steps a frame, answering once done, and ends with the reason when
+  the preview changes meanwhile; the record ring is sized to what the effects' lifetimes reach, within
+  `c_MaxSeekRecordedSteps` and `c_MaxSeekInstanceRecords`); one-shots replay after `VFXPreview::c_ReplayDelaySeconds`.
+  Its instances are its own and go with the scene. The editor keeps drawing frames while it plays
+  (`EditorLayer::IsActive`). `vfx.stats` reports the active scene's particle world.
+- **Gizmos.** The outlined effects draw each enabled emitter's shape (`VFXPreview::DrawGizmos`, from the baked
+  `GPUShape`) and, with Show Bounds, the effect's bounds.
+- **UI.** The Asset tab's `ParticleSystemEditor` draws the effect (header with the entities of the scene that play it, a
+  Play/Pause that previews them when none is selected, effect values,
+  parameters, a card per emitter with its modules as sections, Add Module listing what the emitter lacks); numbers are a
+  constant, a range or a small curve, colors a swatch, a gradient bar or a temperature, and the bar or curve opens the
+  curve editor (`UI/CurveEditor`, Esoterica's: the selected point's Time and Value are fields, a unit labels the values,
+  a temperature shows its blackbody colors) or the gradient editor (`UI/GradientEditor`) in a popup kept on the display,
+  each with a hint line. Fields and choices show names in words (`Utils::PascalCaseToDisplayName`); documents and
+  commands keep the keys. Their keys and drags are the keymap's `curve` scope (`curve.delete`, `curve.frameAll`,
+  `curve.addPoint`, `curve.pan`, `curve.zoom*`), read while the mouse is over their canvas and no field takes typing.
+  The scene's users of the effect are counted again only when the undo history's version changes, never per frame. The
+  Scene view's preview bar is a `ViewportTool` (`Panels/ViewportVFXTool`): its buttons run `vfx.preview`, it claims
+  presses on itself, never hides its play buttons (a narrow view drops the status, the chips' labels and the speed
+  first) and its Edit opens the selection's effect in the Asset tab.
+- **Tests:** `Editor.VFX`, `Editor.VFX.Preview`, `Editor.VFX.Placement` (commands, preview, placement) and
+  `Editor.UI.VFX` (the create and New menus, the effect editor's drags, commands, header, curves, gradients and
+  structure, the preview bar); the feature command script copies `Feature.stparticles` through `vfx.get` and
+  `vfx.create` and edits it.
 
 ## Editor
 
@@ -3958,7 +4149,9 @@ the simulation, the renderer, the editor and scripts build on.
     in points apply already, `ImGuiLayer::ToUIScale`, times the person's `Editor.Interface` scale, or `--ui-scale`). The default layout gives the side panels at least
     16 (Hierarchy) and 24 (Inspector: a row's label and three numbers whole) text heights, each at most 30% of the width
     (`EditorLayer::c_LayoutVersion` 6 replaces older saved layouts), and a new selection brings the Inspector back from
-    an Asset tab that shows no asset, without taking the keyboard focus. The scan
+    an Asset tab that shows no asset, without taking the keyboard focus. `EditorPanelRegistry::ShowTab` moves the keyboard
+    focus along only when it lies in another tab of the same dock node (ImGui keeps the focused window's tab selected, so a
+    button in the Inspector that shows the Asset tab would otherwise change nothing). The scan
     judges every value passed to size-taking calls by the product it is part of, and follows names that hold sizes
     (`const float width = 200.0f` used later is found too). `UI::ApplyTheme` sets every size ImGui scales to an even
     base (hairlines stay one pixel), so 150% and 200% give exact multiples.
@@ -6122,6 +6315,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | `MotionBlurQuality` (samples, for scenes with motion blur) | Off | 8 | 12 | 16 |
 | `ReflectionProbeResolution` (reflection probes' cubes per face) | 128 | 128 | 256 | 256 |
 | `GlobalIllumination` (experimental: the layout for scenes whose Post Process asks for it; "Global illumination") | Off | Off | High | High |
+| `EffectsDensity` (the share of particle effects' spawn rates; bursts keep their counts; "Effects density") | 0.5 | 1 | 1 | 1 |
 | `AntiAliasing`, `MotionBlur`, `DepthOfField`, `FilmGrain`, `ChromaticAberration` (players' rows, under every preset: they only turn off what a scene uses) | Scene | Scene | Scene | Scene |
 | Cascades' memory per view (D32) | 12 MiB | 64 MiB | 320 MiB, 1.25 GiB from 1440 rows | 1.25 GiB |
 | Atlas memory per view | 16 MiB | 64 MiB | 64 MiB | 256 MiB |
@@ -9702,7 +9896,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   (`GPU.Volumetric` after `GPU.Shadows`; `GPU.RadianceCascades` after `GPU.AO` is global illumination's, registered; debug
   views after `albedo`: `voxels`, then `gi`, `open` and `probes` with the GI's later stages).
 - Register a module's GPU stages when the module registers (`RegisterRendererModule` registers `RendererGPUStages`), so they
-  exist before a perf log writes its header (`GPU.UI` by `RegisterGameUIModule`), and so are the CPU stages its passes
+  exist before a perf log writes its header (`GPU.UI` by `RegisterGameUIModule`, `GPU.EffectsSimulate`, `GPU.Effects` and
+  `GPU.EffectsDraw` by `RegisterVFXModule`), and so are the CPU stages its passes
   time (`Render.UI`): a stage `ST_PROFILE_STAGE` first registers in a frame after the header gets no column; a stage of a
   program that only some programs have (`GPU.ImGui`) registers where it is first used.
 - An overlay pass (`ISceneOverlayPass`) times its draws with the renderer's timer, `SceneOverlayFrame::GPUTimer`:

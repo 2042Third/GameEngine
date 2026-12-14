@@ -661,6 +661,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_SRV(24),
 			nvrhi::BindingLayoutItem::Texture_SRV(25),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(26),
+			nvrhi::BindingLayoutItem::Texture_SRV(30),
 			nvrhi::BindingLayoutItem::Sampler(8),
 			nvrhi::BindingLayoutItem::Texture_UAV(0),
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::TemporalParameters))
@@ -1780,6 +1781,8 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(24, m_VelocityTexture),
 				nvrhi::BindingSetItem::Texture_SRV(25, textures[index]),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(26, m_ExposureBuffer),
+				// Renderers without effect passes read none (ReactiveMask 0).
+				nvrhi::BindingSetItem::Texture_SRV(30, m_ReactiveTexture ? m_ReactiveTexture.Get() : Renderer::GetBlackTexture()),
 				nvrhi::BindingSetItem::Sampler(8, m_LinearClampSampler),
 				nvrhi::BindingSetItem::Texture_UAV(0, textures[1 - index]),
 				nvrhi::BindingSetItem::PushConstants(1, sizeof(RenderData::TemporalParameters))
@@ -1845,6 +1848,7 @@ namespace Strata
 		parameters.ClipWidth = settings.ClipWidth;
 		parameters.TransparentWeight = settings.TransparentWeight;
 		parameters.ResampleWeight = settings.ResampleWeight;
+		parameters.ReactiveMask = m_ReactiveFrame ? 1u : 0u;
 		if (settings.DisocclusionRejection)
 		{
 			parameters.DisocclusionThreshold = settings.DisocclusionThreshold;
@@ -2414,6 +2418,7 @@ namespace Strata
 		release(m_EntityIDTexture);
 		ReleaseGlobalIllumination(released);
 		release(m_HDRTexture);
+		release(m_ReactiveTexture);
 		release(m_OutputTexture);
 		ReleaseAmbientOcclusionTargets(released);
 		release(m_PrepassFramebuffer);
@@ -2514,7 +2519,10 @@ namespace Strata
 		if (m_Specification.EntityIDs)
 			m_EntityIDTexture = CreateRenderTarget(m_Device, width, height, c_EntityIDFormat, name + ".EntityIDs", false);
 		m_HDRTexture = CreateRenderTarget(m_Device, width, height, c_HDRFormat, name + ".HDR", false);
-		if (!m_DepthTexture || !m_NormalTexture || (m_Specification.EntityIDs && !m_EntityIDTexture) || !m_HDRTexture)
+		if (!m_EffectPasses.empty())
+			m_ReactiveTexture = CreateRenderTarget(m_Device, width, height, nvrhi::Format::R8_UNORM, name + ".Reactive", false);
+		if (!m_DepthTexture || !m_NormalTexture || (m_Specification.EntityIDs && !m_EntityIDTexture) || !m_HDRTexture
+			|| (!m_EffectPasses.empty() && !m_ReactiveTexture))
 			return fail("render targets");
 		if (!CreateAmbientOcclusionTargets(width, height))
 			return fail("ambient occlusion targets");
@@ -2539,6 +2547,7 @@ namespace Strata
 		{
 			m_EffectFramebuffer = m_Device->createFramebuffer(nvrhi::FramebufferDesc()
 				.addColorAttachment(m_HDRTexture)
+				.addColorAttachment(m_ReactiveTexture)
 				.setDepthAttachment(nvrhi::FramebufferAttachment().setTexture(m_DepthTexture).setReadOnly(true)));
 		}
 		if (!m_PrepassFramebuffer || !m_ForwardFramebuffer || !m_GlassFramebuffer || (!m_EffectPasses.empty() && !m_EffectFramebuffer))
@@ -3717,6 +3726,7 @@ namespace Strata
 		// Probe captures call none: effects are never baked into a probe.
 		const bool effectPasses = !m_EffectPasses.empty() && !options.ProbeCapture;
 		const bool effectWork = effectPasses && PrepareEffectPasses(scene, camera, options, frame, commandList, gpuTimer);
+		m_ReactiveFrame = false;
 
 		if (m_GPUDrivenFrame)
 		{
@@ -3958,6 +3968,12 @@ namespace Strata
 		{
 			commandList->beginMarker("Effects");
 			const FrameStageID stage = gpuTimer.GetStage();
+			// The reactive mask starts empty in frames the TAA resolves (it reads it only in those).
+			if (m_TemporalFrame)
+			{
+				commandList->clearTextureFloat(m_ReactiveTexture, nvrhi::AllSubresources, nvrhi::Color(0.0f));
+				m_ReactiveFrame = true;
+			}
 			for (size_t pass = 0; pass < m_EffectPasses.size(); pass++)
 			{
 				if (m_EffectPassesPrepared[pass])
@@ -4449,6 +4465,7 @@ namespace Strata
 		effectFrame.PreExposure = m_PreExposure;
 		effectFrame.StepAlpha = scene.GetStepAlpha();
 		effectFrame.GlobalIlluminationField = m_FieldFrame;
+		effectFrame.EffectsDensity = m_Specification.Quality.EffectsDensity;
 		effectFrame.HDROutput = options.HDROutput;
 		effectFrame.LightingView = options.LightingView;
 		effectFrame.SceneBindingLayout = m_SceneBindingLayout;

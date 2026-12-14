@@ -8,8 +8,8 @@
 # A failure prints "<source file>:1: error: <name>: <converter|metal>: <first lines>", and one c_KnownFailures lists
 # "known failure: <name>: <converter|metal>: <first lines>": not an error line, because CI's annotations take the first
 # few error lines of the job's logs, and the listed entries would take them all from the job's real failures. Exit 1 on
-# a failure not in c_KnownFailures, or when a listed entry now converts and compiles (a listed entry that converts is
-# removed; entries are added only for new forms of a listed source, which fail for the listed reason);
+# a failure not in c_KnownFailures, or when a listed entry now converts and compiles (an entry leaves once it converts;
+# entries join only with new shaders or new forms of a listed source that read the bindless table);
 # --report-only prints and never fails.
 set -u
 
@@ -22,7 +22,8 @@ set -u
 # *AreaLightsField.frag: ST_AREA_LIGHTS, for frames whose scene has a rect light), the field variants of Ultra's GI
 # (*FieldNear.frag: ST_FORWARD_FIELD_NEAR, the near probes), the prepass's light surface forms (*LightSurfaces.frag:
 # ST_PREPASS_LIGHT_SURFACES) and the opaque forms' decal twins (*Decals.frag: ST_DECALS, for frames with decals in view) read
-# the same table and fail with the same reason.
+# the same table and fail with the same reason, as does the particles' fragment entry (VFX/Particle.frag: their textures
+# and normal maps).
 c_KnownFailures=(
 	GameUI/UIQuad.frag
 	Scene/DepthPrepass.frag
@@ -77,6 +78,7 @@ c_KnownFailures=(
 	Scene/ForwardTransparentFieldNear.frag
 	Scene/SelectionMask.frag
 	Scene/ShadowMask.frag
+	VFX/Particle.frag
 )
 
 IsKnownFailure()

@@ -864,6 +864,43 @@ extern "C"
 		bool (*PhysicsMoveGrab)(StrataScriptContext* context, uint64_t grab, const float position[3], const float rotation[4]);
 		bool (*PhysicsReleaseGrab)(StrataScriptContext* context, uint64_t grab);
 
+		/*
+		 * Particle effects (added after PhysicsReleaseGrab, ABI version 1: check ST_SCRIPT_HAS_MEMBER before use). The
+		 * Particle* functions act on an entity's ParticleSystem component and fail and are reported for an entity
+		 * without one, one whose component plays no effect (ParticleIsPlaying and ParticleIsAlive answer false for it
+		 * without a report), and while the scene plays without effects; after play ended (OnDestroy when play stops)
+		 * and on an entity being destroyed they fail without a report. What they change takes effect at the next fixed
+		 * step. Whether an effect plays and lives is answered from the CPU's timings (durations, the longest
+		 * lifetimes), so it is exact without a GPU too. ParticlePlay starts the effect, or resumes it after
+		 * ParticlePause (one whose asset still loads starts once it is in); ParticleStop stops spawning, and with
+		 * `clear` removes its particles at once; ParticleRestart clears it and plays from the start. ParticleEmit
+		 * spawns `count` particles from the emitter of that index (-1: every one that spawns by itself), playing or
+		 * not; it fails while the effect's asset loads, for an emitter the effect lacks, and while the effect is paused
+		 * or its entity inactive. ParticleIsPlaying: spawning or about to (its start delay or asset load);
+		 * ParticleIsAlive: also while particles live. ParticleSetParameter sets a user parameter of the effect's asset
+		 * by name (four floats: a Float reads x, a Vector3 xyz, a Color rgba; a name the asset lacks fails once it is
+		 * in). ParticleSetSimulationSpeed multiplies the effect's time (and its component's SimulationSpeed): at least
+		 * 0, and clamped to at most 100 (the product with the component's too). EffectPlayAt plays a ParticleSystem
+		 * asset once at a world position and rotation (x, y, z, w; null: the identity), scaled, without an entity:
+		 * impacts, muzzle flashes. It returns the effect, or 0 (reported) for an asset that is no particle system, a
+		 * bad pose or scale, or the scene's limit of effects (0 without a report after play ended); the effect ends by
+		 * itself once nothing of it lives (a looping one when it is stopped) and when play stops. Effects open along
+		 * +Y: a rotation from +Y to a surface's normal sprays an impact out of it. EffectStop stops it as ParticleStop
+		 * does; it and EffectIsAlive return false, without a report, once the effect has ended.
+		 */
+		bool (*ParticlePlay)(StrataScriptContext* context, StrataScriptEntityID entity);
+		bool (*ParticleStop)(StrataScriptContext* context, StrataScriptEntityID entity, bool clear);
+		bool (*ParticlePause)(StrataScriptContext* context, StrataScriptEntityID entity);
+		bool (*ParticleRestart)(StrataScriptContext* context, StrataScriptEntityID entity);
+		bool (*ParticleEmit)(StrataScriptContext* context, StrataScriptEntityID entity, uint32_t count, int32_t emitter);
+		bool (*ParticleIsPlaying)(StrataScriptContext* context, StrataScriptEntityID entity);
+		bool (*ParticleIsAlive)(StrataScriptContext* context, StrataScriptEntityID entity);
+		bool (*ParticleSetParameter)(StrataScriptContext* context, StrataScriptEntityID entity, StrataScriptString name, const float value[4]);
+		bool (*ParticleSetSimulationSpeed)(StrataScriptContext* context, StrataScriptEntityID entity, float speed);
+		uint64_t (*EffectPlayAt)(StrataScriptContext* context, StrataScriptAssetHandle effect, const float position[3], const float rotation[4], float scale);
+		bool (*EffectStop)(StrataScriptContext* context, uint64_t effect, bool clear);
+		bool (*EffectIsAlive)(StrataScriptContext* context, uint64_t effect);
+
 		/* New functions are appended here (see the compatibility rules above). */
 	} StrataScriptHostAPI;
 

@@ -236,6 +236,10 @@ TEST_SUITE("Editor.Saves")
 		REQUIRE(fresh.IsValid());
 		const AssetHandle material = project.Manager->ReserveNativeAsset("Materials/Index.stmat", UUID::Null(), &error);
 		REQUIRE(material.IsValid());
+		// A reserved place names its handle; others name none.
+		CHECK(project.Manager->FindReservedAsset("Cells/C.stscene") == fresh);
+		CHECK_FALSE(project.Manager->FindReservedAsset("Cells/D.stscene").IsValid());
+		CHECK_FALSE(project.Manager->FindReservedAsset("../Outside.stscene").IsValid());
 		// Reserved places and handles are nobody else's.
 		CHECK_FALSE(project.Manager->ReserveNativeAsset("Cells/B.stscene", UUID::Null(), &error).IsValid());
 		CHECK_FALSE(project.Manager->ReserveNativeAsset("Cells/Other.stscene", given, &error).IsValid());
@@ -297,6 +301,7 @@ TEST_SUITE("Editor.Saves")
 		CHECK(project.Manager->GetAssetType(given) == AssetType::Scene);
 		CHECK(project.Manager->GetAssetType(material) == AssetType::Material);
 		CHECK(project.Manager->GetReservedPath(given).empty());
+		CHECK_FALSE(project.Manager->FindReservedAsset("Cells/C.stscene").IsValid());
 		CHECK(project.Manager->HasFolder("Cells"));
 		const std::optional<std::string> meta = FileSystem::ReadText(project.Assets / "Cells" / "B.stscene.meta");
 		REQUIRE(meta.has_value());

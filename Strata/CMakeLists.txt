@@ -177,6 +177,16 @@ strata_add_shaders(Strata_Renderer
 		Overlay/Text.frag
 		GameUI/UIQuad.vert
 		GameUI/UIQuad.frag
+		VFX/Clear.comp
+		VFX/Update.comp
+		VFX/Spawn.comp
+		VFX/Events.comp
+		VFX/Scan.comp
+		VFX/Compact.comp
+		VFX/Sort.comp
+		VFX/ParticleLight.comp
+		VFX/Particle.vert
+		VFX/Particle.frag
 	VARIANTS
 		"Scene/Forward.frag|Scene/ForwardTransparent.frag|ST_FORWARD_TRANSPARENT"
 		"Scene/Forward.frag|Scene/ForwardGlass.frag|ST_FORWARD_TRANSPARENT,ST_FORWARD_GLASS"
@@ -251,6 +261,16 @@ strata_add_shaders(Strata_Renderer
 		"GI/ProbeWeights.comp|GI/ProbeWeightsNear.comp|ST_GI_NEAR_PASS"
 		"GI/CascadeMarch.comp|GI/CascadeMarchNear.comp|ST_GI_NEAR_PASS"
 		"GI/FieldReduce.comp|GI/FieldReduceNear.comp|ST_GI_NEAR_PASS"
+		"VFX/Events.comp|VFX/EventsCount.comp|ST_EVENTS_COUNT"
+		"VFX/Events.comp|VFX/EventsAdvance.comp|ST_EVENTS_ADVANCE"
+		"VFX/Scan.comp|VFX/ScanAdd.comp|ST_SCAN_ADD"
+		"VFX/Compact.comp|VFX/CompactCount.comp|ST_COMPACT_COUNT"
+		"VFX/Compact.comp|VFX/CompactScan.comp|ST_COMPACT_SCAN"
+		"VFX/Sort.comp|VFX/SortSetup.comp|ST_SORT_SETUP"
+		"VFX/Sort.comp|VFX/SortCount.comp|ST_SORT_COUNT"
+		"VFX/Sort.comp|VFX/SortReduce.comp|ST_SORT_REDUCE"
+		"VFX/Sort.comp|VFX/SortScan.comp|ST_SORT_SCAN"
+		"VFX/Sort.comp|VFX/SortScanAdd.comp|ST_SORT_SCAN_ADD"
 	# The depth prepass's EQUAL test needs the forward pass's positions bit-identical (Scene/Mesh.vert).
 	INVARIANT_POSITION
 		Scene/Mesh.vert
@@ -272,7 +292,13 @@ strata_add_shaders(Strata_Renderer
 		GI/CascadeMarch.comp
 		GI/CascadeMarchNear.comp
 		GI/FieldReduce.comp
-		GI/FieldReduceNear.comp)
+		GI/FieldReduceNear.comp
+		# Particles are simulated on the GPU once for every view and grouping of steps into frames, and tests hold them to
+		# their CPU twin (VFX/ParticleMath.cpp): no fused operation may make one compile differ from another or the twin.
+		VFX/Update.comp
+		VFX/Spawn.comp
+		VFX/Events.comp
+		VFX/EventsCount.comp)
 
 # The default font of text rendering (Roboto Medium, Apache License 2.0; see ThirdPartyNotices.md).
 strata_embed_file(Strata_Renderer "${CMAKE_CURRENT_SOURCE_DIR}/vendor/imgui/misc/fonts/Roboto-Medium.ttf" GetDefaultFont)

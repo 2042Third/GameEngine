@@ -1,10 +1,13 @@
 #pragma once
 
+#include "Strata/Core/Base.h"
+
 #include <glm/glm.hpp>
 #include <nvrhi/nvrhi.h>
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 // The GPU layouts of particle simulation and drawing: the contract between the CPU bookkeeping (ParticleWorld, the asset's
 // bake), the simulation (ParticleSceneGPU.cpp, Strata/shaders/VFX/Spawn, Update, Events) and the renderer (ParticleRenderer,
@@ -101,7 +104,10 @@ namespace Strata::ParticleGPU
 	enum class SimulationSpace : uint32_t
 	{
 		World = 0, // Particles stay where they were spawned when the effect moves
-		Local      // Particles move with the effect (stored in its frame: GPUInstance's rotation and scale)
+		// Particles move with the effect: positions and velocities in its frame, relative to its position and before its rotation
+		// and scale (a particle at 0 is at the effect's position). Renderers place them by the effect's drawn pose
+		// (ParticleWorld::GetDrawnPose); GPUInstance carries the step's end rotation and scale for the simulation.
+		Local
 	};
 
 	// GPUSimulation::Flags.
@@ -331,6 +337,7 @@ namespace Strata::ParticleGPU
 
 	// GPURenderer::Flags.
 	constexpr uint32_t c_RendererNormalMap = 1u << 0; // The emitter has a normal map
+	constexpr uint32_t c_RendererPuff = 1u << 1;      // Without a texture it draws a puff, not a round dot (Renderer's Shape)
 
 	struct GPURenderer
 	{
@@ -386,8 +393,13 @@ namespace Strata::ParticleGPU
 		float Lifetime = 0.0f;                // Seconds
 		glm::vec3 Velocity = glm::vec3(0.0f); // Meters per second
 		uint32_t SpawnIndex = 0;              // Its emitter's spawn count when it spawned (low 32 bits)
-		uint32_t Size = 0;                    // Half floats: x (low 16 bits), y (high)
-		uint32_t Rotation = 0;                // Half floats: angle (radians), angular velocity (radians per second)
+		// Its base size and color: what it spawned with (the Initial module's, or its parent's where a sub-emitter
+		// inherits). The modules over life multiply them by the normalized age when they are read (ParticleMath's
+		// GetParticleSize and GetParticleColor, Include/ParticleMath.slang's twins), so drawing at an interpolated age stays
+		// smooth; SizeScale, Tint and Brightness of the instance apply when drawn.
+		uint32_t Size = 0;                    // Half floats: x (low 16 bits), y (high), meters
+		// Half floats: its angle now (radians in [0, 2 pi), ParticleMath::GetParticleAngle) and the angle it started with
+		uint32_t Rotation = 0;
 		uint32_t ColorRG = 0;                 // Half floats: linear red, green
 		uint32_t ColorBA = 0;                 // Half floats: blue, alpha
 		uint32_t Emitter = 0;                 // Low 16 bits: its GPUEmitter index; high 16 bits: c_Particle* flags
@@ -396,10 +408,18 @@ namespace Strata::ParticleGPU
 		float RibbonDistance = 0.0f;          // Meters along the ribbon
 	};
 
-	// GPUParticle::Emitter's flags (shifted into the high 16 bits).
+	// GPUParticle::Emitter's flags (bits 16 to 19) and the spawn's position in its emitter's cycle (bits 20 to 31, a fraction
+	// of 4095: values with curves over the cycle read it again after the spawn, as the Initial module's Mass does).
 	constexpr uint32_t c_ParticleCollided = 1u << 16; // Collided in the latest step
 	constexpr uint32_t c_ParticleDied = 1u << 17;     // Died in the latest step (Death sub-emitter events)
+	// Birth sub-emitter events fire in the step after their parent spawned (its first update), so that each step's events
+	// come before its spawns, which may reuse the slots of particles that died in it.
+	constexpr uint32_t c_ParticleBorn = 1u << 18;     // Spawned in the step before the latest (Birth sub-emitter events)
+	constexpr uint32_t c_ParticleSpawned = 1u << 19;  // Spawned in the latest step
 	constexpr uint32_t c_ParticleEmitterMask = 0xFFFFu;
+	constexpr uint32_t c_ParticleFlagMask = 0xF0000u;
+	constexpr uint32_t c_ParticleCycleShift = 20;
+	constexpr uint32_t c_ParticleCycleMax = 0xFFFu;
 
 	// GPUEmitter::Flags.
 	constexpr uint32_t c_EmitterActive = 1u << 0; // The slot holds an emitter (else free)
@@ -468,7 +488,10 @@ namespace Strata::ParticleGPU
 		// The first's slot within its emitter's range: its 64-bit spawn index modulo GPUEmitter::Capacity. Spawn k of the record
 		// takes slot FirstSlot + (FirstRingSlot + k) % Capacity, so the ring keeps its order when 32-bit indices wrap.
 		uint32_t FirstRingSlot = 0;
-		uint32_t Padding = 0;
+		// The emitter's time (seconds of its own, Simulation.Speed applied) of the first spawn since its cycles began: values
+		// of the Initial module with curves read them at its position in the cycle. Spawn k is OffsetStep * k * the step's
+		// length in the emitter's time later (bursts: all at once).
+		float CycleTime = 0.0f;
 		GPUPose Start;
 		GPUPose End;
 	};
@@ -481,6 +504,39 @@ namespace Strata::ParticleGPU
 		uint32_t SpawnRecords = 0;
 		glm::vec3 Gravity = glm::vec3(0.0f, -9.81f, 0.0f);
 		uint32_t Instances = 0;
+	};
+
+	// The kind of a collider primitive (GPUCollisionPrimitive::Kind), as ICollisionShapes gives them.
+	enum class CollisionPrimitiveKind : uint32_t
+	{
+		Sphere = 0,
+		Capsule, // Along its rotation's Y axis
+		Box
+	};
+
+	// A collider near an effect instance as of a step (at most c_MaxCollisionPrimitives an instance): what the Collision
+	// module's Colliders collide with. Positions relative to the instance's origin, world axes.
+	struct GPUCollisionPrimitive
+	{
+		glm::vec3 Center = glm::vec3(0.0f);
+		uint32_t Kind = 0;
+		glm::vec4 Rotation = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f); // Quaternion (x, y, z, w)
+		glm::vec3 HalfExtents = glm::vec3(0.0f);                 // Box
+		float Radius = 0.0f;                                     // Sphere, capsule
+		float HalfHeight = 0.0f;                                 // Capsule: from its center to each cap's center
+		uint32_t Layer = 0;                                      // Collision layer (GPUCollision::LayerMask's bit)
+		uint32_t Padding[2] = {};
+	};
+
+	// What a step gives an instance besides its GPUInstance (the simulation's, beside each frame entry of GPUInstance).
+	struct GPUInstanceStep
+	{
+		// World space noise is sampled at a particle's position plus this: the instance's origin less its noise anchor, which
+		// stays put in the world (ParticleWorld), so the field does not follow a moving effect.
+		glm::vec3 NoiseOffset = glm::vec3(0.0f);
+		uint32_t FirstPrimitive = 0; // Its colliders in the step's GPUCollisionPrimitive list
+		uint32_t PrimitiveCount = 0;
+		uint32_t Padding[3] = {};
 	};
 
 	//////////////////////////////////////////////////////////////////////////
@@ -568,7 +624,9 @@ namespace Strata::ParticleGPU
 		nvrhi::IBuffer* Particles = nullptr;  // GPUParticle[PoolCapacity]
 		nvrhi::IBuffer* Emitters = nullptr;   // GPUEmitter[EmitterCount]
 		nvrhi::IBuffer* Params = nullptr;     // GPUEmitterParams[ParamCount]
-		nvrhi::IBuffer* Instances = nullptr;  // GPUInstance[InstanceCount], as of the latest simulated step
+		// GPUInstance[InstanceCount] by instance slot (GPUEmitter::Instance), each as of the latest simulated step that recorded
+		// it (ParameterBase is its slot times c_MaxParameters); slots never recorded hold GPUInstance's defaults.
+		nvrhi::IBuffer* Instances = nullptr;
 		nvrhi::IBuffer* Parameters = nullptr; // glm::vec4[InstanceCount * c_MaxParameters]
 		nvrhi::IBuffer* Curves = nullptr;     // float[CurveRows * c_CurveSamples]
 		nvrhi::IBuffer* Gradients = nullptr;  // glm::vec4[GradientRows * c_CurveSamples]
@@ -604,5 +662,138 @@ namespace Strata::ParticleGPU
 	static_assert(sizeof(GPUInstance) == 112);
 	static_assert(sizeof(GPUSpawnRecord) == 128);
 	static_assert(sizeof(GPUStep) == 32);
+	static_assert(sizeof(GPUCollisionPrimitive) == 64);
+	static_assert(sizeof(GPUInstanceStep) == 32);
+
+}
+
+namespace Strata
+{
+
+	class ParticleWorld;
+
+	namespace ParticleSimulation
+	{
+		class Kernels;
+		class Planner;
+		struct FramePlan;
+	}
+
+	// The GPU state of a world's particles (the pool, the scene's tables, the step it is at), shared by every renderer of
+	// the world: four views of one scene simulate once. The first renderer of a frame that finds it behind the world calls
+	// Simulate, which runs the steps the world recorded since (ParticleSimulation plans them); the others find nothing to
+	// do. Main thread only.
+	class ParticleSceneGPU
+	{
+	public:
+		// The world's GPU state on `device`, made by the first that asks and released with the last reference (renderers
+		// hold one while they draw the world, and drop it before the device goes).
+		static Ref<ParticleSceneGPU> Acquire(nvrhi::IDevice* device, const ParticleWorld& world);
+
+		ParticleSceneGPU(nvrhi::IDevice* device, uint64_t worldID);
+		~ParticleSceneGPU();
+		ParticleSceneGPU(const ParticleSceneGPU&) = delete;
+		ParticleSceneGPU& operator=(const ParticleSceneGPU&) = delete;
+
+		// Records the simulation of every step `world` recorded after GetSimulatedStep() into `commandList` (open, compute
+		// allowed), each step with the emitter table it had (the plan's writes go in between), uploading the scene's rows
+		// when they changed. Steps that left the world's ring before this call are caught up by one long update that first
+		// clears what they cleared (their spawns are lost). A world whose steps started again (GetTimeline) is simulated
+		// afresh. False when there was nothing to simulate or the kernels are missing (logged once); the buffers are valid
+		// either way.
+		bool Simulate(nvrhi::ICommandList* commandList, const ParticleWorld& world);
+
+		// The buffers as of the latest Simulate (handles change when the pool or a table grows: ask every frame).
+		ParticleGPU::ParticleSceneBuffers GetBuffers() const;
+		uint64_t GetSimulatedStep() const { return m_SimulatedStep; }
+		uint64_t GetWorldID() const { return m_WorldID; }
+		// Dispatches the latest Simulate recorded (statistics and tests).
+		uint32_t GetLastDispatchCount() const { return m_LastDispatches; }
+		// The plan of the latest Simulate that planned (tests replay it on the CPU twin).
+		const ParticleSimulation::FramePlan& GetLastPlan() const;
+		// The emitter table the GPU holds as of GetSimulatedStep().
+		const std::vector<ParticleGPU::GPUEmitter>& GetEmitterTable() const;
+
+	private:
+		nvrhi::BufferHandle MakeBuffer(const char* name, uint32_t stride, uint64_t count, bool writable);
+		// Grows `buffer` to at least `count` elements (doubling), keeping its contents when `keep` (new elements are zero).
+		bool Reserve(nvrhi::ICommandList* commandList, nvrhi::BufferHandle& buffer, uint64_t& capacity, const char* name, uint32_t stride, uint64_t count,
+			bool writable, bool keep);
+		template<typename T>
+		bool Upload(nvrhi::ICommandList* commandList, nvrhi::BufferHandle& buffer, uint64_t& capacity, const char* name, const std::vector<T>& data);
+		bool UploadRows(nvrhi::ICommandList* commandList, const ParticleWorld& world);
+		// Grows the emitter table's buffer to `count` entries, keeping what it holds.
+		bool ReserveEmitters(nvrhi::ICommandList* commandList, size_t count);
+		// The emitter table's writes before a step: the entries and their sub-emitter counters, which start from zero.
+		void WriteEmitters(nvrhi::ICommandList* commandList, const ParticleSimulation::FramePlan& plan, uint32_t step);
+		// Forgets the pool and the table (the world's steps started again).
+		void StartAfresh(uint64_t timeline);
+		void Dispatch(nvrhi::ICommandList* commandList, nvrhi::IComputePipeline* pipeline, const void* constants, uint32_t groups);
+		void Barrier(nvrhi::ICommandList* commandList);
+
+		nvrhi::DeviceHandle m_Device;
+		uint64_t m_WorldID = 0;
+		Scope<ParticleSimulation::Kernels> m_Kernels;
+		Scope<ParticleSimulation::Planner> m_Planner;
+		bool m_ReportedMissingKernels = false;
+		uint64_t m_Timeline = 0;
+
+		// The pool and the per-emitter counters of sub-emitter children (kept across frames).
+		nvrhi::BufferHandle m_Particles;
+		nvrhi::BufferHandle m_Counters;
+		uint64_t m_ParticleCapacity = 0;
+		uint64_t m_CounterCapacity = 0;
+		// The scene's emitter table (as of the simulated step) and rows (as of m_RowsVersion).
+		nvrhi::BufferHandle m_Emitters;
+		nvrhi::BufferHandle m_Params;
+		nvrhi::BufferHandle m_Curves;
+		nvrhi::BufferHandle m_Gradients;
+		uint64_t m_EmitterCapacity = 0;
+		uint64_t m_ParamCapacity = 0;
+		uint64_t m_CurveCapacity = 0;
+		uint64_t m_GradientCapacity = 0;
+		uint64_t m_RowsVersion = ~0ull;
+		std::vector<ParticleGPU::GPUEmitter> m_EmitterScratch; // A grown table's first upload
+		std::vector<glm::uvec4> m_ZeroCounters;
+		uint32_t m_EmitterCount = 0;
+		uint32_t m_ParamCount = 0;
+		uint32_t m_CurveRows = 0;
+		uint32_t m_GradientRows = 0;
+		// Instances by slot as of their latest simulated step, for the renderer.
+		nvrhi::BufferHandle m_Instances;
+		nvrhi::BufferHandle m_Parameters;
+		uint64_t m_InstanceCapacity = 0;
+		uint64_t m_ParameterCapacity = 0;
+		std::vector<ParticleGPU::GPUInstance> m_InstanceMirror;
+		std::vector<glm::vec4> m_ParameterMirror;
+		// The frame's packed steps (ParticleSimulation::FramePlan) and the event passes' scan.
+		nvrhi::BufferHandle m_FrameInstances;
+		nvrhi::BufferHandle m_FrameParameters;
+		nvrhi::BufferHandle m_FrameInstanceSteps;
+		nvrhi::BufferHandle m_FramePrimitives;
+		nvrhi::BufferHandle m_FrameSpawns;
+		nvrhi::BufferHandle m_FrameWork;
+		nvrhi::BufferHandle m_Scan;
+		uint64_t m_FrameInstanceCapacity = 0;
+		uint64_t m_FrameParameterCapacity = 0;
+		uint64_t m_FrameInstanceStepCapacity = 0;
+		uint64_t m_FramePrimitiveCapacity = 0;
+		uint64_t m_FrameSpawnCapacity = 0;
+		uint64_t m_FrameWorkCapacity = 0;
+		uint64_t m_ScanCapacity = 0;
+		nvrhi::BindingSetHandle m_BindingSet;
+		bool m_BindingsChanged = true;
+		// An event pass's scan levels (Simulate's scratch).
+		struct ScanLevel
+		{
+			uint32_t Offset = 0;
+			uint32_t Count = 0;
+			uint32_t SumOffset = 0;
+		};
+		std::vector<ScanLevel> m_ScanLevels;
+
+		uint64_t m_SimulatedStep = 0;
+		uint32_t m_LastDispatches = 0;
+	};
 
 }

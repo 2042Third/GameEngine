@@ -62,7 +62,7 @@ namespace Strata
 		glm::vec3 BoundsCenter = glm::vec3(0.0f, 1.0f, 0.0f); // The effect's bounds in its frame: culling, collision gathering
 		glm::vec3 BoundsExtents = glm::vec3(1.0f);
 		float LODDistance = 50.0f;   // Meters: beyond it spawn rates fall off toward CullDistance
-		float CullDistance = 200.0f; // Meters: beyond it the effect neither simulates nor draws (the component may override)
+		float CullDistance = 200.0f; // Meters from a view to its bounds beyond which it is not drawn (still simulated; the component may override)
 		std::vector<ParticleParameter> Parameters;
 		std::vector<ParticleEmitterData> Emitters;
 

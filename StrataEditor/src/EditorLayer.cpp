@@ -12,6 +12,7 @@
 #include "Editor/ProjectTemplates.h"
 #include "Editor/SceneRecovery.h"
 #include "Editor/SettingsFileWriter.h"
+#include "Editor/VFXPreview.h"
 #include "Panels/ActivityPanel.h"
 #include "Panels/AnimationGraphPanel.h"
 #include "Panels/AssetInspectorPanel.h"
@@ -1312,6 +1313,9 @@ namespace Strata
 			return true;
 		// A live graph preview advances by the frame's time: at the idle rate it would play in a few frames a second.
 		if (const AnimationPreview* preview = m_Context.FindAnimationPreview(); preview && preview->IsAnimating())
+			return true;
+		// A playing effect preview steps at the scene's rate: at the idle rate it would stutter.
+		if (const VFXPreview* preview = m_Context.FindVFXPreview(); preview && preview->IsAnimating() && !m_Context.IsPlaying())
 			return true;
 		if (m_Context.IsPlaying())
 		{

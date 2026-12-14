@@ -414,7 +414,8 @@ to two folders above it, such as `../Textures`, keep their layout), so it import
 command** (the message names the file; the error's data has `items` with each `error`) and its copied files are removed
 again, unless `"keepOnFailure": true`; the result lists `items` with their `assets`. `asset.info` reports import errors and warnings, the import
 settings and what each accepts (`importSettingsProperties`: textures `Usage`, `Compression`, `Quality`, `MaxSize`,
-`Filter`, `Wrap`, `GenerateMips`, `FlipVertically`, `FlipGreen` (DirectX normal maps); models `Scale` (baked into the model's meshes, skeleton and clips: the
+`Filter`, `Wrap`, `GenerateMips`, `FlipVertically`, `FlipGreen` (DirectX normal maps), `RemoveSun`, `FlipbookColumns` and
+`FlipbookRows` (particle flipbooks: mips per frame); models `Scale` (baked into the model's meshes, skeleton and clips: the
 root keeps scale 1 and placed instances follow a change), `GenerateLODs`, `LODCount`, `MaxTextureSize`,
 `TextureCompression`, `TextureQuality`, `OptimizeMeshes`, `Import*`, `IncludeNodes` and `ExcludeNodes` (node names
 separated by commas, `*` and `?` as wildcards: the parts imported or left out, with what is under them; `asset.modelNodes`
@@ -502,6 +503,17 @@ origins to a point (`{entities, grid: 0.5}` each to its nearest point of a 0.5 m
 returns the length, runs and slope between two points (and draws a ruler in the Scene view for the person);
 `viewport.getRulers` and `viewport.clearRulers {index?}` list and remove them (`viewport.setSettings {rulers: false}`
 hides them in a view).
+
+**Particle effects** (toolset `vfx`): `vfx.addPreset {"preset": "Fire", "translation": [x, y, z]}` adds an entity playing a
+preset (Fire, Smoke, Sparks, Dust, Empty; it reuses `Effects/<Preset>.stparticles` while that still holds the preset, else
+makes a fresh copy `Effects/<Preset> 2.stparticles`, so changing one effect never changes another), `vfx.create {path,
+preset}` makes an effect asset (or `{path, content}` a copy of `vfx.get`'s content), and `asset.place` puts an effect's origin on a surface. `vfx.get {asset}` returns its
+content (emitters, modules with every field, parameters), its warnings and every module type's schema; change it with
+`vfx.set {asset, emitter, module, properties}` (`"save": false` previews without writing), `vfx.addEmitter`,
+`vfx.removeEmitter`, `vfx.addModule`, `vfx.removeModule` and `vfx.setParameter` (one undo step each). In the edited scene
+`vfx.preview {action: "play" | "pause" | "stop" | "restart" | "seek", time, speed, all, entities, bounds}` plays the
+selected (or pinned, or all) effects (a seek re-runs the same steps and spawns, and answers once it reached the time), and
+`vfx.stats` tells what plays; capture the Scene view to look at them.
 
 **Edit**: `component.add` (adds if missing, then sets values), `component.set` (component must exist),
 `component.remove`, `entity.setActive`: each takes `"entities": [...]` instead of `"entity"` to change all of them in one
@@ -709,7 +721,8 @@ time: presenting, and the wait for the display's image at the back buffer's firs
 2-3 frames late, `busy`, `stages` per GPU stage: `GPU.Uploads`, `GPU.Setup`, `GPU.Aerial` (the atmosphere's aerial
 perspective), `GPU.Cull`, `GPU.Shadows`, `GPU.Prepass`, `GPU.ScreenShadows` (the sun's shadow mask, its blur, contact
 shadows when a Custom quality draws them), `GPU.AO`, `GPU.RadianceCascades` (global illumination's voxels), `GPU.Reflections` (reflection probes' conversions, screen-space
-reflections), `GPU.Opaque` (with the sky), `GPU.Transparent`, `GPU.TAA` (motion vectors' history, temporal
+reflections), `GPU.Opaque` (with the sky), `GPU.Transparent`, `GPU.EffectsSimulate` (the particles'
+simulation), `GPU.Effects` (particles: sorting, lighting), `GPU.EffectsDraw` (the particles' draw), `GPU.TAA` (motion vectors' history, temporal
 anti-aliasing), `GPU.MotionBlur`, `GPU.DepthOfField`, `GPU.Post`, `GPU.Overlays`, `GPU.UI` (the game UI), `GPU.ImGui`)
 and `boundBy`: `"gpu"`
 (the GPU's median busy time takes at least 90% of the frame interval and exceeds the CPU's frame time: make the scene

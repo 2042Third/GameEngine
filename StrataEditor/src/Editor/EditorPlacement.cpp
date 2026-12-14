@@ -15,6 +15,7 @@
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Prefab.h>
 #include <Strata/Scene/Scene.h>
+#include <Strata/VFX/ParticleSystemAsset.h>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -195,7 +196,9 @@ namespace Strata
 			}
 
 			// InFront has nothing to rest on: the box straddles the point, so the ghost surrounds the pointer.
-			if (placement.Source == PlacementSource::InFront)
+			if (request.AtOrigin)
+				placement.Translation = placement.RestingOn.Point;
+			else if (placement.Source == PlacementSource::InFront)
 				placement.Translation = placement.PlacedBounds.IsValid() ? placement.RestingOn.Point - placement.PlacedBounds.GetCenter() : placement.RestingOn.Point;
 			else
 				placement.Translation = RestOn(placement.RestingOn, placement.PlacedBounds);
@@ -212,6 +215,20 @@ namespace Strata
 			const glm::vec3 extents = bounds.GetExtents();
 			const float behind = glm::dot(glm::abs(normal), extents) - glm::dot(normal, center);
 			return surface.Point + normal * behind;
+		}
+
+		bool PlacesAtOrigin(AssetType type)
+		{
+			return type == AssetType::ParticleSystem;
+		}
+
+		AABB GetEffectBounds(const AssetManagerBase& assets, AssetHandle effect)
+		{
+			const Ref<ParticleSystemAsset> asset = assets.PeekLoadedAsset<ParticleSystemAsset>(effect);
+			if (!asset)
+				return AABB();
+			const ParticleSystemData& data = asset->GetData();
+			return AABB(data.BoundsCenter - data.BoundsExtents, data.BoundsCenter + data.BoundsExtents);
 		}
 
 		AABB GetMeshBounds(AssetHandle mesh)

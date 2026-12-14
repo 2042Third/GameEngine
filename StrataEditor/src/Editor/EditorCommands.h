@@ -226,6 +226,7 @@ namespace Strata
 	void RegisterPhysicsCommands(EditorCommandRegistry& registry);
 	void RegisterLightingCommands(EditorCommandRegistry& registry); // lighting.* (EditorLightingCommands.cpp)
 	void RegisterAudioCommands(EditorCommandRegistry& registry); // audio.* (Commands/AudioCommands.cpp)
+	void RegisterVFXCommands(EditorCommandRegistry& registry); // vfx.* (EditorVFXCommands.cpp)
 	void RegisterUICommands(EditorCommandRegistry& registry);      // ui.create, ui.layout, ui.hitTest (EditorUICommands.cpp)
 	void RegisterUIInputCommands(EditorCommandRegistry& registry); // input.click, input.type (EditorInputCommands.cpp)
 

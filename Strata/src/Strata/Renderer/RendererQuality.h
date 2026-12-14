@@ -173,6 +173,10 @@ namespace Strata
 		// Medium: none runs). 25 MiB at Low and 156 MiB at High per view that runs it, at any resolution
 		// (GlobalIlluminationLayout::GetMemoryBytes; DG "Global illumination").
 		GlobalIlluminationLevel GlobalIllumination = GlobalIlluminationLevel::Off;
+		// The share of particle effects' spawn rates that spawn (0.25 to 1; ParticleWorld::RequestDensity): Low halves the particles
+		// effects spawn by their rates (bursts keep their counts), so their simulation, sorting and overdraw cost about half. No
+		// memory: the pools keep their capacities. A scene without effects costs the same at every value.
+		float EffectsDensity = 1.0f;
 		// The players' rows, the same under every preset (comfort and preference, not cost): the anti-aliasing method (the
 		// scene's, or off, FXAA, TAA or the morphological anti-aliasing) and whether the scene's motion blur, its cameras' depth
 		// of field, its film grain and its chromatic aberration show.
@@ -192,7 +196,7 @@ namespace Strata
 	namespace RendererQuality
 	{
 		constexpr std::string_view c_SectionId = "Renderer.Quality";
-		constexpr uint32_t c_SectionVersion = 7; // Each landing of a row adds one (Docs/DeveloperGuide.md, "Quality settings")
+		constexpr uint32_t c_SectionVersion = 8; // Each landing of a row adds one (Docs/DeveloperGuide.md, "Quality settings")
 		constexpr uint32_t c_HighResolutionRows = 1440;
 		constexpr uint32_t c_MaxShadowMapSize = 8192; // The most texels each way of a cascade (SceneRenderer applies it)
 

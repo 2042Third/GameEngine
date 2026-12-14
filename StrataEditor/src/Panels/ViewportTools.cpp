@@ -7,6 +7,7 @@
 #include "Panels/ViewportModalTool.h"
 #include "Panels/ViewportToolKeys.h"
 #include "Panels/ViewportResizeTool.h"
+#include "Panels/ViewportVFXTool.h"
 #include "Panels/ViewportMenuTools.h"
 #include "UI/EditorPanelRegistry.h"
 
@@ -49,6 +50,8 @@ namespace Strata
 		tools.push_back(CreateScope<ViewportContextMenuTool>());
 		tools.push_back(CreateScope<ViewportAddMenuTool>());
 		tools.push_back(CreateScope<ViewportConnectMenuTool>());
+		// The particle preview's bar last, over the other tools; it claims presses on itself, so the view never picks through it.
+		tools.push_back(CreateScope<ViewportVFXTool>());
 		return tools;
 	}
 

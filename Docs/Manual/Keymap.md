@@ -210,6 +210,13 @@ purpose: its other keys do that work.
 | Paste | Animation graph | Ctrl+V |
 | Frame All | Animation graph | F |
 | Add Node | Animation graph | Shift+A |
+| Delete Point or Stop | Curve and gradient editors | Delete |
+| Frame All | Curve and gradient editors | F |
+| Add Point or Stop | Curve and gradient editors | Ctrl+Left click |
+| Pan | Curve and gradient editors | Middle drag |
+| Zoom | Curve and gradient editors | Mouse wheel |
+| Zoom Time | Curve and gradient editors | Ctrl+Mouse wheel |
+| Zoom Values | Curve and gradient editors | Alt+Mouse wheel |
 | Pause / Resume | Performance panel | Space |
 | Copy Value | Inspector | Ctrl+C |
 | Paste Value | Inspector | Ctrl+V |
@@ -336,6 +343,13 @@ purpose: its other keys do that work.
 | Paste | Animation graph | Ctrl+V |
 | Frame All | Animation graph | F |
 | Add Node | Animation graph | Shift+A |
+| Delete Point or Stop | Curve and gradient editors | X, Delete |
+| Frame All | Curve and gradient editors | Home, F |
+| Add Point or Stop | Curve and gradient editors | Ctrl+Left click |
+| Pan | Curve and gradient editors | Middle drag |
+| Zoom | Curve and gradient editors | Mouse wheel |
+| Zoom Time | Curve and gradient editors | Ctrl+Mouse wheel |
+| Zoom Values | Curve and gradient editors | Alt+Mouse wheel |
 | Pause / Resume | Performance panel | Space |
 | Copy Value | Inspector | Ctrl+C |
 | Paste Value | Inspector | Ctrl+V |

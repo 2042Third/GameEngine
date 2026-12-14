@@ -115,6 +115,7 @@ namespace Strata
 			bool SceneLoading = false;
 			bool CanvasMode = false;
 			bool Playing = false;
+			bool EffectLoaded = false; // A particle effect's bounds arrived (its load publishes no content version)
 			uint32_t Slot = 1;
 			uint64_t Visibility = 0; // EditorVisibility::GetVersion: what the view leaves out
 
