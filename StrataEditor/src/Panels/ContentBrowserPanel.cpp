@@ -552,6 +552,9 @@ namespace Strata
 		EditorContext& context = panelContext.Context;
 		m_ItemRects.clear();
 		m_FolderRects.clear();
+		// A press that is not the second of a double click starts afresh: whether the last press dragged an item no longer matters.
+		if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+			m_LastPressDragged = false;
 		EditorAssetManager* assets = context.GetAssetManager();
 		if (!assets)
 		{
@@ -1173,11 +1176,14 @@ namespace Strata
 		// asset shows in the Asset tab once it is released without one (Select).
 		if (activated || ImGui::IsItemClicked(ImGuiMouseButton_Right))
 			Select(context, item, activated && ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left));
-		if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+		// ImGui counts two presses on one spot within the double-click time as a double click, also when the first dragged the
+		// item away: placing a prefab twice in quick succession is two drags, never an open (which would enter prefab edit mode).
+		if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !m_LastPressDragged)
 			Open(panelContext, item);
 
 		if (ImGui::BeginDragDropSource())
 		{
+			m_LastPressDragged = true;
 			if (item.Kind == AssetBrowserItemKind::Folder)
 			{
 				ImGui::SetDragDropPayload(c_FolderPayload, item.Path.data(), item.Path.size());

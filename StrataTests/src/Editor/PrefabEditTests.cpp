@@ -17,6 +17,7 @@
 #include "EditorLayer.h"
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/SceneHierarchyPanel.h"
+#include "Panels/ViewportPanel.h"
 #include "UI/EditorPanelRegistry.h"
 #include "TestHelpers.h"
 #include "UI/ItemProbe.h"
@@ -37,6 +38,7 @@
 
 #include <glm/glm.hpp>
 
+#include <cmath>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -1170,6 +1172,46 @@ TEST_SUITE("Editor.UI.Hierarchy.PrefabEdit")
 		}
 		REQUIRE(editor.WaitForMode(true));
 		CHECK(editor.Context().GetEditedPrefab() == editor.Prefab);
+	}
+
+	TEST_CASE("A prefab's tile dragged into the Scene view twice in quick succession is placed twice: a press after a drag is no double click")
+	{
+		EditEditor editor("PrefabEditUITileDrags");
+		ContentBrowserPanel* browser = editor.Layer->GetPanels().Get<ContentBrowserPanel>(EditorPanels::c_ContentBrowser);
+		ViewportPanel* viewport = editor.Layer->GetPanels().Get<ViewportPanel>(EditorPanels::c_Viewport);
+		REQUIRE(browser);
+		REQUIRE(viewport);
+		editor.Layer->GetPanels().Focus(EditorPanels::c_ContentBrowser);
+		browser->SetCurrentDirectory("Prefabs");
+		editor.Frames(3);
+		const std::optional<ContentBrowserPanel::ItemRect> rect = browser->FindItemRect(editor.Prefab);
+		REQUIRE(rect.has_value());
+		const ImVec2 tile((rect->Min.x + rect->Max.x) * 0.5f, (rect->Min.y + rect->Max.y) * 0.5f);
+		const ViewportImageArea& image = viewport->GetImageArea();
+		REQUIRE(image.Size.x > 0.0f);
+		const ImVec2 drop(std::floor(image.Min.x + image.Size.x * 0.4f), std::floor(image.Min.y + image.Size.y * 0.6f));
+		const size_t entities = editor.Context().GetEditScene()->GetEntityCount();
+		// The second press lands on the tile a few frames after the first drag's release, well within ImGui's double-click time
+		// (0.3 s at the harness's 1/60 s frames), where ImGui counts it as the second click of a double click.
+		constexpr int c_DragSteps = 4;
+		for (int drag = 0; drag < 2; drag++)
+		{
+			editor.Harness.MoveMouse(tile);
+			editor.Frames(1);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+			editor.Frames(1);
+			for (int step = 1; step <= c_DragSteps; step++)
+			{
+				const float t = static_cast<float>(step) / static_cast<float>(c_DragSteps);
+				editor.Harness.MoveMouse(ImVec2(tile.x + (drop.x - tile.x) * t, tile.y + (drop.y - tile.y) * t));
+				editor.Frames(1);
+			}
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+			editor.Frames(2);
+		}
+		REQUIRE(editor.FramesUntil([&editor, entities]() { return editor.Context().GetEditScene()->GetEntityCount() == entities + 2; }));
+		CHECK_FALSE(editor.Context().IsEditingPrefab());
+		CHECK_FALSE(editor.Context().IsSceneLoading());
 	}
 
 	TEST_CASE("The ways in: the tile's menu, the Asset tab and the Hierarchy's row menu; in the mode Add to Scene and Create Prefab are off")
