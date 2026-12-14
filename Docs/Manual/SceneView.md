@@ -49,6 +49,9 @@ The mouse over the gizmo is the gizmo's: a selected entity's move, turn or scale
 leaves it. In a view whose rotation is locked (the quad view's Top, Front and Right), the gizmo is only the hand, which
 pans. A view too small to hold it beside its picture leaves it out.
 
+Cameras show their view as a short pyramid, a metre long, as Blender draws a camera at its display size, so cameras
+far from your work never cross the view; a selected camera shows its frustum up to 10 m, or to its far plane if nearer.
+
 ## Axis views and the numpad
 
 The numpad turns the view under the mouse as in Blender:
