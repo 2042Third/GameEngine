@@ -400,6 +400,20 @@ else()
 endif()
 set_tests_properties(StrataTools.PerfLock PROPERTIES LABELS "tools" TIMEOUT 300)
 
+# The Showcase's effects' textures (Tools/GenerateVFXTextures.py needs only Python and the source tree, so every build that
+# runs CTest checks them): the committed ones equal what it writes (by their pixels) and their import settings (.meta)
+# name its grid, wrap and usage; every frame keeps its margin empty, the flame grows and wanes, the smoke swells and its
+# normals bulge the right way, the embers' glow is cracks in a dark crust and tiles.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.VFXTextures
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/GenerateVFXTextures.py" selftest
+			--committed "${PROJECT_SOURCE_DIR}/Samples/Showcase/Assets/Generated/VFX")
+else()
+	add_test(NAME StrataTools.VFXTextures
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.VFXTextures" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.VFXTextures PROPERTIES LABELS "tools" TIMEOUT 300)
+
 # Games contain no tooling: the runtime's linker map names no object or library of Dear ImGui, ImGuizmo, the asset
 # pipeline, the network or zstd's compressor (Architecture/CheckNoTooling.cmake; the configure checks what it links).
 if(TARGET StrataRuntime)
@@ -610,17 +624,6 @@ if(TARGET StrataEditor AND TARGET StrataCLI)
 			COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.ShowcaseProps" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
 	endif()
 	set_tests_properties(StrataTools.ShowcaseProps PROPERTIES LABELS "tools" TIMEOUT 300)
-	# And its effects' flipbooks: the committed ones equal what GenerateVFXTextures.py writes (by their pixels), every frame
-	# keeps its margin empty, the flame grows and wanes, the smoke swells and its normals bulge the right way.
-	if(Python3_Interpreter_FOUND)
-		add_test(NAME StrataTools.VFXTextures
-			COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/GenerateVFXTextures.py" selftest
-				--committed "${PROJECT_SOURCE_DIR}/Samples/Showcase/Assets/Generated/VFX")
-	else()
-		add_test(NAME StrataTools.VFXTextures
-			COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.VFXTextures" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
-	endif()
-	set_tests_properties(StrataTools.VFXTextures PROPERTIES LABELS "tools" TIMEOUT 300)
 endif()
 
 # The runtime's command line, before any game is looked for: --help prints the usage and exits 0, an argument it does not

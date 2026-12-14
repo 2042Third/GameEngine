@@ -21,15 +21,19 @@ Smoke_mask.png    one channel (Data): a smoke puff's density, 0-1. Born small an
 Smoke_nor_gl.png  the puff's normals (import it as a Normal Map; +X right, +Y up as OpenGL's convention): a sphere's
                   bulge under the billows' relief, so lit smoke shades as a volume with its own folds.
 
+Embers_glow.png   one channel (import it as Color, Repeat): the fire pit's embers' glow, one tile: a dark crust
+                  broken by glowing cracks, brighter where the bed is hottest. The Embers material's Emissive Map.
+
 Every frame keeps a margin of MARGIN texels empty, so filtering never carries one frame into another. Standard library
 only, seeded by SEED: value noise from a shuffled table, built only from + - * /, floor and sqrt, so runs on every
 platform write the same bytes. selftest writes the textures to memory, compares them with the committed ones by their
-pixels and checks every frame (light or density inside, its margin empty, its life's course: a flame's light grows then
+pixels, checks their .meta files' import settings (IMPORT_SETTINGS) and checks every frame (light or density inside, its margin empty, its life's course: a flame's light grows then
 wanes, the smoke's area grows, its normals are unit length and face the viewer). Exit codes: 0 done, 1 a check failed,
 2 usage.
 """
 
 import argparse
+import json
 import math
 import os
 import random
@@ -42,6 +46,16 @@ CELL = 128                  # Texels of a frame's side
 FRAMES_ACROSS = 8           # Columns and rows: 64 frames
 SIZE = CELL * FRAMES_ACROSS
 MARGIN = 2                  # Empty texels around every frame
+EMBERS_SIZE = 256           # Texels of the embers' glow's side (one tile)
+# How the editor imports each texture (its .meta's ImportSettings, which selftest checks): the flipbooks name their grid
+# (so their mips are made per frame) and clamp, the masks are one channel (Data), the smoke's normals a normal map, the
+# embers' glow a color that repeats over the bed.
+IMPORT_SETTINGS = {
+    "Flame_mask.png": {"Usage": "Data", "Wrap": "Clamp", "FlipbookColumns": FRAMES_ACROSS, "FlipbookRows": FRAMES_ACROSS},
+    "Smoke_mask.png": {"Usage": "Data", "Wrap": "Clamp", "FlipbookColumns": FRAMES_ACROSS, "FlipbookRows": FRAMES_ACROSS},
+    "Smoke_nor_gl.png": {"Usage": "NormalMap", "Wrap": "Clamp", "FlipbookColumns": FRAMES_ACROSS, "FlipbookRows": FRAMES_ACROSS},
+    "Embers_glow.png": {"Usage": "Color", "Wrap": "Repeat", "FlipbookColumns": 1, "FlipbookRows": 1},
+}
 
 # The noise: a shuffled table of 256 values; lattice points hash through the doubled permutation.
 _rng = random.Random(SEED)
@@ -105,6 +119,49 @@ def fbm(x, y, z, octaves):
     return total / norm
 
 
+def tiled_noise(x, y, z, period):
+    """Value noise in [0, 1] that repeats every `period` (a whole number of lattice cells) in x and y."""
+    fx = math.floor(x)
+    fy = math.floor(y)
+    fz = math.floor(z)
+    tx = smooth(x - fx)
+    ty = smooth(y - fy)
+    tz = smooth(z - fz)
+    i0 = int(fx) % period
+    j0 = int(fy) % period
+    i1 = (i0 + 1) % period
+    j1 = (j0 + 1) % period
+    k = int(fz) & 255
+    p = PERMUTATION
+    v = LATTICE
+
+    def at(i, j, kk):
+        return v[p[p[p[i] + j] + kk]]
+
+    x00 = at(i0, j0, k) + (at(i1, j0, k) - at(i0, j0, k)) * tx
+    x10 = at(i0, j1, k) + (at(i1, j1, k) - at(i0, j1, k)) * tx
+    x01 = at(i0, j0, k + 1) + (at(i1, j0, k + 1) - at(i0, j0, k + 1)) * tx
+    x11 = at(i0, j1, k + 1) + (at(i1, j1, k + 1) - at(i0, j1, k + 1)) * tx
+    y0 = x00 + (x10 - x00) * ty
+    y1 = x01 + (x11 - x01) * ty
+    return y0 + (y1 - y0) * tz
+
+
+def tiled_fbm(x, y, period, octaves, z=0.0):
+    """Fractal sum of tiled noise (each octave twice the frequency and period, half the weight), in [0, 1]."""
+    total = 0.0
+    weight = 0.5
+    norm = 0.0
+    for octave in range(octaves):
+        total += tiled_noise(x, y, z + octave * 17.0, period) * weight
+        norm += weight
+        x *= 2.0
+        y *= 2.0
+        period *= 2
+        weight *= 0.5
+    return total / norm
+
+
 def stretched(n, gain):
     """Fractal noise (which clusters about 0.5) spread over [0, 1] by `gain`."""
     return clamp01((n - 0.5) * gain + 0.5)
@@ -120,7 +177,7 @@ def flame_frame(index):
     """A flame tongue's light (CELL * CELL values, rows top to bottom) at frame `index` of its life."""
     t = index / (FRAMES_ACROSS * FRAMES_ACROSS - 1.0)
     # The foot lifts off late in life; the tongue stretches as it rises and its edge tears more.
-    foot = 0.03 + 0.5 * t * t
+    foot = 0.03 + 0.3 * t * t
     top = 0.70 + 0.27 * smoothstep(0.0, 0.45, t)
     width = 0.72 - 0.22 * t
     tearing = 0.55 + 0.7 * smoothstep(0.2, 1.0, t)
@@ -151,16 +208,18 @@ def flame_frame(index):
             if inside <= -0.3:
                 values.append(0.0)
                 continue
-            detail = stretched(fbm(x * 2.6 + 1.0, y * 2.4 - rise * 1.6, t * 2.0 + 5.0, 5), 2.6)
+            # Turbulence at two scales tears the whole body, not only its edge: licks that break away near the tip.
+            detail = stretched(fbm(xs * 3.4 + 1.0, y * 2.8 - rise * 1.6, t * 2.0 + 5.0, 6), 3.2)
             body = clamp01(inside * 1.7 + 0.25 - tearing * (1.0 - detail) * (0.55 + 1.1 * u))
             if body <= 0.0:
                 values.append(0.0)
                 continue
             body = smooth(body)
-            # Streaks of brighter gas rise through it; the core burns brightest low in the tongue, the tips glow less.
-            streaks = stretched(fbm(x * 4.5 + 3.0, y * 1.8 - rise * 2.2, t * 1.7 + 9.0, 3), 2.2)
+            # Filaments: thin bright sheets of burning gas rising through the tongue (fine across, long upward), with
+            # darker gaps between them; the core burns brightest low in the tongue, the tips glow less.
+            filaments = stretched(fbm(xs * 7.5 + 3.0, y * 1.6 - rise * 2.2, t * 1.7 + 9.0, 4), 3.0)
             core = clamp01((1.0 - u) * 1.4) * clamp01(inside * 1.5)
-            light = body * (0.22 + 0.55 * core * core + 0.23 * streaks)
+            light = body * (0.12 + 0.55 * core * core + 0.33 * filaments) * (0.55 + 0.45 * filaments)
             # The foot glows in rather than starting at a hard line.
             light *= smoothstep(0.0, 0.10, u)
             values.append(clamp01(light) * fade)
@@ -170,9 +229,9 @@ def flame_frame(index):
 def smoke_frame(index):
     """A smoke puff's density (CELL * CELL values) and the height its normals are taken from, at frame `index`."""
     t = index / (FRAMES_ACROSS * FRAMES_ACROSS - 1.0)
-    radius = 0.58 + 0.36 * smoothstep(0.0, 1.0, t)
-    erosion = 0.45 + 0.5 * t
-    contrast = 1.7 - 0.7 * t
+    radius = 0.62 + 0.32 * smoothstep(0.0, 1.0, t)
+    erosion = 0.3 + 0.6 * t
+    contrast = 1.25 - 0.35 * t
     thinning = 1.0 - 0.4 * t
     scale = 2.2 - 0.6 * t  # The billows grow with the puff
     drift = t * 0.8
@@ -193,11 +252,33 @@ def smoke_frame(index):
             billow = stretched(fbm(x * scale + 11.0, cy * scale - drift, t * 1.1 + 3.0, 5), 2.4)
             billow = 1.0 - (1.0 - billow) * (1.0 - billow)
             wisps = stretched(fbm(x * scale * 2.3 + 5.0, cy * scale * 2.3 - drift * 1.7, t * 1.6 + 8.0, 3), 2.0)
-            d = clamp01((sphere * 1.3 - erosion * (1.0 - billow)) * contrast) * (0.55 + 0.45 * wisps) * thinning
+            # A soft ball, densest in its middle and thinning toward its edge ((1 - r^2) to the power 1.5), so overlapping
+            # puffs build a plume without outlines; the billows erode its edge far more than its middle (no holes in a
+            # young puff), and the wisps streak it more as it ages.
+            soft = sphere * math.sqrt(sphere) * 1.5
+            streaking = 0.15 + 0.3 * t
+            d = (clamp01((soft - erosion * (1.0 - billow) * (0.25 + 0.75 * r2)) * contrast)
+                 * (1.0 - streaking + streaking * wisps) * thinning)
             d *= margin_fade(column, row)
             density.append(d)
             height.append(math.sqrt(sphere) * 0.8 + billow * 0.35 + wisps * 0.1)
     return density, height
+
+
+def embers_glow():
+    """The embers' glow (EMBERS_SIZE squared values, tileable): a dark crust broken by glowing cracks, which burn
+    brighter where the bed is hottest, and a few patches glowing through the crust."""
+    values = []
+    for row in range(EMBERS_SIZE):
+        v = (row + 0.5) / EMBERS_SIZE
+        for column in range(EMBERS_SIZE):
+            u = (column + 0.5) / EMBERS_SIZE
+            heat = stretched(tiled_fbm(u * 3.0, v * 3.0, 3, 3, 40.0), 2.2)
+            cracks = tiled_fbm(u * 7.0, v * 7.0, 7, 4, 60.0)
+            ridge = 1.0 - smoothstep(0.0, 0.045, abs(cracks - 0.5))
+            glow = ridge * (0.25 + 0.75 * heat) + 0.5 * smoothstep(0.6, 0.95, heat) * (0.3 + 0.7 * stretched(cracks, 2.5))
+            values.append(clamp01(glow))
+    return values
 
 
 def smoke_normals(height):
@@ -290,6 +371,8 @@ def png_pixels(data):
                 p = left + up - corner
                 pa, pb, pc = abs(p - left), abs(p - up), abs(p - corner)
                 row[i] = (row[i] + (left if pa <= pb and pa <= pc else (up if pb <= pc else corner))) & 0xFF
+            elif kind != 0:
+                raise ValueError("row %d has the unknown filter %d" % (y, kind))
         out += row
         prior = row
     return width, height, channels, bytes(out)
@@ -305,7 +388,9 @@ def generate():
         density, height = smoke_frame(frame)
         place(smoke, 1, frame, density)
         place(normals, 3, frame, [(n[0] * 0.5 + 0.5, n[1] * 0.5 + 0.5, n[2] * 0.5 + 0.5) for n in smoke_normals(height)])
-    return {"Flame_mask.png": (1, bytes(flame)), "Smoke_mask.png": (1, bytes(smoke)), "Smoke_nor_gl.png": (3, bytes(normals))}
+    embers = bytes(code(value) for value in embers_glow())
+    return {"Flame_mask.png": (1, bytes(flame)), "Smoke_mask.png": (1, bytes(smoke)), "Smoke_nor_gl.png": (3, bytes(normals)),
+            "Embers_glow.png": (1, embers)}
 
 
 def frame_values(pixels, channels, frame, channel=0):
@@ -318,12 +403,13 @@ def check_textures(textures):
     """The problems of the generated textures (an empty list when every check passes)."""
     problems = []
     count = FRAMES_ACROSS * FRAMES_ACROSS
-    for name, (channels, pixels) in textures.items():
+    for name in ("Flame_mask.png", "Smoke_mask.png"):
+        channels, pixels = textures[name]
         for frame in range(count):
             values = frame_values(pixels, channels, frame)
             for row in range(CELL):
                 for column in range(CELL):
-                    if min(column, row, CELL - 1 - column, CELL - 1 - row) < MARGIN and name.endswith("_mask.png") and values[row * CELL + column] != 0:
+                    if min(column, row, CELL - 1 - column, CELL - 1 - row) < MARGIN and values[row * CELL + column] != 0:
                         problems.append("%s frame %d has light in its margin at (%d, %d)" % (name, frame, column, row))
                         break
                 else:
@@ -368,11 +454,32 @@ def check_textures(textures):
         bottom = ys[(middle + CELL // 4) * CELL + middle]
         if not (right > left and top > bottom):
             problems.append("smoke normals of frame %d do not bulge toward +X right and +Y up" % frame)
+    problems += check_embers(textures["Embers_glow.png"][1])
     return problems
 
 
+def check_embers(glow):
+    """The embers' glow: mostly dark crust with glowing cracks, and seamless where its tiles meet."""
+    problems = []
+    lit = sum(1 for v in glow if v > 96) / float(len(glow))
+    if not 0.05 <= lit <= 0.4:
+        problems.append("%.0f%% of the embers' glow is lit (5-40%% expected: cracks in a dark crust)" % (100.0 * lit))
+    n = EMBERS_SIZE
+    # Across the tile's seams the glow changes no more than between neighbours inside it.
+    inner = sum(abs(glow[r * n + n // 2] - glow[r * n + n // 2 - 1]) + abs(glow[(n // 2) * n + r] - glow[(n // 2 - 1) * n + r]) for r in range(n))
+    seams = sum(abs(glow[r * n] - glow[r * n + n - 1]) + abs(glow[r] - glow[(n - 1) * n + r]) for r in range(n))
+    if seams > inner * 2.0 + n:
+        problems.append("the embers' glow does not tile (its seams change by %d codes, its middle by %d)" % (seams, inner))
+    return problems
+
+
+def texture_size(name):
+    """The side of a texture of the set: the embers' glow is one tile, the others flipbooks."""
+    return EMBERS_SIZE if name == "Embers_glow.png" else SIZE
+
+
 def encode(textures):
-    return {name: png_bytes(SIZE, SIZE, channels, pixels) for name, (channels, pixels) in textures.items()}
+    return {name: png_bytes(texture_size(name), texture_size(name), channels, pixels) for name, (channels, pixels) in textures.items()}
 
 
 def command_textures(arguments):
@@ -404,10 +511,24 @@ def command_selftest(arguments):
         except (ValueError, zlib.error, struct.error, IndexError) as error:
             problems.append("the committed %s cannot be read (%s)" % (name, error))
             continue
-        if (width, height, stored_channels) != (SIZE, SIZE, channels) or stored_pixels != pixels:
+        size = texture_size(name)
+        if (width, height, stored_channels) != (size, size, channels) or stored_pixels != pixels:
             problems.append("the committed %s's pixels differ from what the generator writes (run textures again and commit them)" % name)
+        problems += check_meta(committed + ".meta", name)
     print("FAIL: %s" % "; ".join(problems) if problems else "PASS")
     return 1 if problems else 0
+
+
+def check_meta(path, name):
+    """The problems of a committed texture's .meta: its import settings must be IMPORT_SETTINGS' (what the effects and the
+    Embers material were made for)."""
+    try:
+        with open(path, encoding="utf-8") as file:
+            settings = json.load(file)["ImportSettings"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return ["%s cannot be read (%s)" % (path, error)]
+    wrong = ["%s %s, not %s" % (key, settings.get(key), value) for key, value in IMPORT_SETTINGS[name].items() if settings.get(key) != value]
+    return ["%s imports with %s" % (name, ", ".join(wrong))] if wrong else []
 
 
 def main():
