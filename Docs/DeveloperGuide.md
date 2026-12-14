@@ -4836,6 +4836,21 @@ the simulation, the renderer, the editor and scripts build on.
   holding a game key on Ctrl can still leave); timelines play on Space and step on the arrows; the Content Browser goes
   up on Backspace and deletes and renames on Delete and F2; the animation graph's canvases delete, copy and paste on
   Delete, Ctrl+C and Ctrl+V; the Performance panel pauses on Space.
+- **Action search:** Blender's F3 (`editor.searchActions`, Global: F3 in both presets, Strata's Ctrl+Shift+P first;
+  `UI/ActionSearch`, drawn by `EditorLayer`) is a modal search field at the top of the window over every keymap action,
+  every docked panel of `EditorPanelRegistry` and every user section of the settings registry, made when it opens (no
+  registry of its own; `Matches`: every word of the text in the name, area, id or chords, case ignored). The entries that
+  can run come first, those run last (`c_MaxRecent`) first among them, then names that start with the text; Up and Down
+  (the field's history callback) move the highlight, Enter or a click runs it, Esc or a click outside closes. Panels
+  open through `EditorShell::ShowPanel`, pages through `ShowPreferencesDialog`. An action runs through
+  `KeymapInput::Trigger`: `KeymapInput::BeginFrame` (the start of `EditorLayer::OnImGuiRender`) makes it the next frame's,
+  and `IsPressed` answers true for it once, to the first reader, whatever its route, device and the modifiers; while it
+  waits (`GetTriggered`) the Scene view makes the view last hovered its key target and reads the view's and the
+  selection's keys whatever the pointer is over, and its tools read keys as if hovered (`ViewportToolContext::ActionTarget`).
+  So only scopes some reader takes without the pointer run: Global, Selection (with the Scene view or the Hierarchy
+  shown) and Viewport (with the Scene view); the others, actions bound only to the mouse or held modifiers, and the
+  scope of a fly or a running operation are listed disabled with the reason (`GetScopeReason`), as the search teaches
+  the keys too (Editor.UI.Keymap.Search).
 - **Status bar hints:** as Blender's status bar does, the right of the status bar lists the keys of where the mouse is
   (`Editor/KeymapHints`, drawn by `EditorLayer::DrawKeyHints`, probe `Status.KeyHints`): `EditorLayer::FindKeymapHintArea`
   picks the operation a tool of any of the Scene view's views runs (the modal transform's keys, a gizmo drag's or a

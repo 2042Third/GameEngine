@@ -35,6 +35,18 @@ namespace Strata::KeymapInput
 	void SetKeymap(const EditorKeymap* keymap);
 	const EditorKeymap& GetKeymap();
 
+	// Runs an action as if its chord had been pressed, for what offers actions by name (the action search, F3): from the next
+	// frame on (BeginFrame), IsPressed answers true for it once, to the first reader that asks, whatever the route, the device
+	// and the modifiers held, and GetTriggered names it until then, so that the panel of its scope reads it without the mouse
+	// or the keyboard focus (the Scene view in the view last hovered). An action no reader asks for in that frame is dropped.
+	// A later Trigger before BeginFrame replaces an earlier one.
+	void Trigger(std::string_view action);
+	// Once a frame before anything reads chords (EditorLayer): the action triggered since the last call becomes this frame's,
+	// and one this frame did not take is dropped.
+	void BeginFrame();
+	// The action triggered for this frame that no reader took yet; empty when there is none.
+	std::string_view GetTriggered();
+
 	// The action took an input this frame (EditorKeymap::Takes: its chord accepts the modifiers held, and no chord of an
 	// action read with it takes them more specifically). Keys: the key went down, routed as asked; `repeat` also takes the
 	// keyboard's repeats. Presses and drags: the button went down. Clicks: the button was released without having moved past

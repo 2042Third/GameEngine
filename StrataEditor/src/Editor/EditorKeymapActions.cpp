@@ -59,6 +59,9 @@ namespace Strata
 			Add(keymap, c_SaveSceneAs, "Save Scene As", KeymapScope::Global, { KeyChord::FromKey(Key::S, c_CtrlShift) });
 			Add(keymap, c_OpenScene, "Open Scene", KeymapScope::Global, { KeyChord::FromKey(Key::O, c_Ctrl) });
 			Add(keymap, c_BuildScripts, "Build Scripts", KeymapScope::Global, { KeyChord::FromKey(Key::B, c_Ctrl) });
+			// Blender's F3 menu search in both presets; Strata's shows Ctrl+Shift+P first, as code editors' command palettes have it.
+			Add(keymap, c_SearchActions, "Search Actions", KeymapScope::Global, { KeyChord::FromKey(Key::F3) });
+			BindPreset(keymap, c_SearchActions, EditorKeymap::c_StrataPreset, { KeyChord::FromKey(Key::P, c_CtrlShift), KeyChord::FromKey(Key::F3) });
 		}
 
 		void RegisterSelectionActions(EditorKeymap& keymap)

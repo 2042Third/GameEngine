@@ -1152,6 +1152,8 @@ namespace Strata
 		m_UIDrawn = true;
 		// Every chord the UI reads this frame comes from this editor's keymap.
 		KeymapInput::SetKeymap(&m_Context.GetKeymap());
+		// An action the search ran last frame is this frame's, for the panel that reads it.
+		KeymapInput::BeginFrame();
 		TrackInput();
 		// Before any shortcut reads the keyboard: a binding capture the Project Settings window runs keeps it.
 		BindingCapture::BeginFrame();
@@ -1200,6 +1202,7 @@ namespace Strata
 		m_NewScriptDialog.Draw(panelContext);
 		m_PreferencesDialog.Draw(panelContext, m_SettingsPages);
 		m_KeymapWindow.Draw(panelContext);
+		m_ActionSearch.Draw(panelContext);
 		m_RecoveryDialog.Draw(panelContext);
 		m_CreatePrefabDialog.Draw(m_Context, m_Commands);
 		// Closed with changes still on offer ("Later"): a toast says where they are.
@@ -1429,6 +1432,13 @@ namespace Strata
 		// Like the menu item and the toolbar button, the shortcut does nothing while a build runs.
 		if (KeymapInput::IsPressed(c_BuildScripts, c_Global) && !m_Context.GetScriptBuilder().IsRunning())
 			BuildScripts();
+		if (KeymapInput::IsPressed(c_SearchActions, c_Global))
+		{
+			ActionSearch::Places places;
+			places.SceneView = m_Panels.GetShownWindowRect(EditorPanels::c_Viewport).has_value();
+			places.Hierarchy = m_Panels.GetShownWindowRect(EditorPanels::c_Hierarchy).has_value();
+			m_ActionSearch.Open(m_Context.GetKeymap(), m_Panels, m_Context.GetSettingsRegistry(), places);
+		}
 	}
 
 	void EditorLayer::RequestDiscardChanges(std::function<void()> action)

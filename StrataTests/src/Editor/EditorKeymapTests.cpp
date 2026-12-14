@@ -346,6 +346,7 @@ TEST_SUITE("Editor.Keymap")
 		const std::map<std::string, std::string> strata = {
 			{ "editor.play", "Ctrl+P" }, { "edit.undo", "Ctrl+Z" }, { "edit.redo", "Ctrl+Y, Ctrl+Shift+Z" }, { "file.saveScene", "Ctrl+S" },
 			{ "file.saveSceneAs", "Ctrl+Shift+S" }, { "file.openScene", "Ctrl+O" }, { "scripts.build", "Ctrl+B" },
+			{ "editor.searchActions", "Ctrl+Shift+P, F3" },
 			{ "selection.delete", "Delete" }, { "selection.duplicate", "Ctrl+D" }, { "selection.copy", "Ctrl+C" }, { "selection.cut", "Ctrl+X" },
 			{ "selection.paste", "Ctrl+V" }, { "selection.selectAll", "Ctrl+A" }, { "selection.dropToGround", "End" }, { "selection.rename", "F2" },
 			{ "selection.deselectAll", "Escape" }, { "selection.parentToActive", "" }, { "selection.clearParent", "" },
@@ -383,9 +384,9 @@ TEST_SUITE("Editor.Keymap")
 		// A selects all, the middle button navigates (Alt+left emulates it), G/R/S transform at once instead of picking gizmos
 		// (Shift+Space's tool menu picks them), Shift+D duplicates and grabs, Alt+G/R/S clear, Shift+Tab toggles snapping, Alt+A
 		// deselects, Ctrl+P and Alt+P parent and clear the parent, Shift+L selects the linked, B starts a box, Alt+Z selects through,
-		// Alt+click lists what is under the mouse and Shift+G selects the similar.
+		// Alt+click lists what is under the mouse, Shift+G selects the similar and F3 alone searches actions.
 		const std::map<std::string, std::string> blender = {
-			{ "editor.play", "F5" }, { "edit.redo", "Ctrl+Shift+Z, Ctrl+Y" }, { "viewport.selectExtend", "" },
+			{ "editor.play", "F5" }, { "edit.redo", "Ctrl+Shift+Z, Ctrl+Y" }, { "editor.searchActions", "F3" }, { "viewport.selectExtend", "" },
 			{ "viewport.selectToggle", "Shift+LeftClick" }, { "selection.delete", "Delete, X" },
 			{ "selection.selectAll", "A" }, { "viewport.gizmoNone", "" }, { "viewport.gizmoMove", "" }, { "viewport.gizmoRotate", "" },
 			{ "viewport.gizmoScale", "" }, { "viewport.orbit", "Any+MiddleDrag, Any+Alt+LeftDrag" }, { "viewport.pan", "Shift+MiddleDrag" },

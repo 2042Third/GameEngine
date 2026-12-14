@@ -30,6 +30,9 @@ namespace Strata::KeymapInput
 		const EditorKeymap* s_TooltipKeymap = nullptr;
 		uint64_t s_TooltipVersion = 0;
 		std::string s_ScratchTooltip;
+		// Trigger's action, waiting for the next frame, and this frame's until a reader takes it.
+		std::string s_PendingTrigger;
+		std::string s_Triggered;
 
 		ImGuiKeyChord ToImGuiModifiers(KeyModifier modifiers)
 		{
@@ -139,8 +142,29 @@ namespace Strata::KeymapInput
 		return s_Default;
 	}
 
+	void Trigger(std::string_view action)
+	{
+		s_PendingTrigger = std::string(action);
+	}
+
+	void BeginFrame()
+	{
+		s_Triggered = std::move(s_PendingTrigger);
+		s_PendingTrigger.clear();
+	}
+
+	std::string_view GetTriggered()
+	{
+		return s_Triggered;
+	}
+
 	bool IsPressed(std::string_view action, Route route, bool repeat, Device device)
 	{
+		if (!s_Triggered.empty() && s_Triggered == action)
+		{
+			s_Triggered.clear();
+			return true;
+		}
 		const EditorKeymap& keymap = GetKeymap();
 		const KeyModifier held = GetHeldModifiers();
 		bool pressed = false;

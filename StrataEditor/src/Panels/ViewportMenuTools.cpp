@@ -119,7 +119,7 @@ namespace Strata
 	{
 		// As the Create menu's key: over a view that is not flying, while no field of another panel types or drags.
 		const ImGuiIO& io = ImGui::GetIO();
-		if (context.KeysClaimed || !context.Hovered || KeymapInput::IsDragging(KeymapActions::c_Fly) || io.WantTextInput || ImGui::IsAnyItemActive())
+		if (context.KeysClaimed || !(context.Hovered || context.ActionTarget) || KeymapInput::IsDragging(KeymapActions::c_Fly) || io.WantTextInput || ImGui::IsAnyItemActive())
 			return {};
 		if (!KeymapInput::IsPressed(KeymapActions::c_ConnectMenu, KeymapInput::Route::Direct, false))
 			return {};
@@ -163,7 +163,7 @@ namespace Strata
 		// Shift+A while flying moves left faster: only over a view that is not flying. Nor while a field of another panel types
 		// or drags (a capital A typed into a name with the mouse resting over the view), whose keys are its own.
 		const ImGuiIO& io = ImGui::GetIO();
-		if (context.KeysClaimed || !context.Hovered || KeymapInput::IsDragging(KeymapActions::c_Fly) || io.WantTextInput || ImGui::IsAnyItemActive())
+		if (context.KeysClaimed || !(context.Hovered || context.ActionTarget) || KeymapInput::IsDragging(KeymapActions::c_Fly) || io.WantTextInput || ImGui::IsAnyItemActive())
 			return {};
 		if (!KeymapInput::IsPressed(KeymapActions::c_AddMenu, KeymapInput::Route::Direct, false, KeymapInput::Device::Keyboard))
 			return {};

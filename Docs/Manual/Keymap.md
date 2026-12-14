@@ -14,6 +14,16 @@ Keyboard Shortcuts** lists every action with its keys and a search field. While 
 shows the keys of the panel under the pointer (in the quad view, of the view under it: a view that cannot turn pans
 where the others orbit), and those of a move, turn, scale or resize while one runs.
 
+## Search for an action (F3)
+
+Forgot a key? Press **F3** (with the Strata preset also **Ctrl+Shift+P**) and type part of a name: "hide" lists Hide,
+Hide Unselected and Reveal Hidden with their keys, "quad" Toggle Quad View, "console" the Console panel, "keymap" this
+page of the Preferences. **Up** and **Down** move through the list, **Enter** or a click runs what is highlighted,
+**Esc** closes it. Actions of the Scene view run in the view the pointer was over last, the selection's on the
+selection, wherever the pointer is now; what ran last comes first the next time. Actions that only work elsewhere (a
+panel's own keys, a key held during a move, a drag of the mouse) are listed grayed out with where they work, so the list
+also teaches the keys.
+
 Keys belong to the area under the pointer: the Scene view's keys work while the pointer is over it (with the Strata
 preset, the selection's keys, such as Delete, also while the view has the keyboard after a click in it), the Hierarchy's
 while it has the keyboard (the tables' "Where"). A key takes exactly the modifiers shown (Shift+W is not W), except the
@@ -82,6 +92,7 @@ purpose: its other keys do that work.
 | Save Scene As | Everywhere | Ctrl+Shift+S |
 | Open Scene | Everywhere | Ctrl+O |
 | Build Scripts | Everywhere | Ctrl+B |
+| Search Actions | Everywhere | Ctrl+Shift+P, F3 |
 | Delete | Scene view and Hierarchy | Delete |
 | Duplicate | Scene view and Hierarchy | Ctrl+D |
 | Copy | Scene view and Hierarchy | Ctrl+C |
@@ -206,6 +217,7 @@ purpose: its other keys do that work.
 | Save Scene As | Everywhere | Ctrl+Shift+S |
 | Open Scene | Everywhere | Ctrl+O |
 | Build Scripts | Everywhere | Ctrl+B |
+| Search Actions | Everywhere | F3 |
 | Delete | Scene view and Hierarchy | Delete, X |
 | Duplicate | Scene view and Hierarchy | Ctrl+D |
 | Copy | Scene view and Hierarchy | Ctrl+C |

@@ -8,6 +8,7 @@
 #include "Editor/KeymapHints.h"
 #include "EditorHost.h"
 #include "UI/AboutDialog.h"
+#include "UI/ActionSearch.h"
 #include "UI/AnimationGraphEditor.h"
 #include "UI/CreatePrefabDialog.h"
 #include "UI/EditorPanelRegistry.h"
@@ -174,6 +175,7 @@ namespace Strata
 		NewScriptDialog& GetNewScriptDialog() { return m_NewScriptDialog; }
 		PreferencesDialog& GetPreferencesDialog() { return m_PreferencesDialog; }
 		KeymapWindow& GetKeymapWindow() { return m_KeymapWindow; }
+		ActionSearch& GetActionSearch() { return m_ActionSearch; }
 		// Where the status bar's line of keys is for: the operation a Scene view's tool runs (its keys wherever the mouse
 		// is), else the panel under the mouse (KeymapHintArea::None over anything else).
 		KeymapHintArea FindKeymapHintArea();
@@ -332,6 +334,7 @@ namespace Strata
 		NewScriptDialog m_NewScriptDialog;
 		PreferencesDialog m_PreferencesDialog;
 		KeymapWindow m_KeymapWindow;
+		ActionSearch m_ActionSearch;
 		KeymapHints m_KeyHints;
 		// The widths of the key line up to the end of each entry, measured again only when the line or the font changed.
 		std::vector<float> m_KeyHintWidths;
