@@ -182,6 +182,38 @@ if(STRATA_WITH_PHYSICS)
 	endif()
 endif()
 
+# --- recastnavigation (Recast, Detour, DetourCrowd; the navigation module's: STRATA_WITH_NAVIGATION) -----------------
+# Built from its sources here instead of through its own CMake, which adds install rules, the demo and its tests (Catch2).
+# Recast bakes navigation meshes, Detour holds them and answers queries, DetourCrowd steers agents; DetourTileCache and
+# DebugUtils are not built.
+if(STRATA_WITH_NAVIGATION)
+	set(RECASTNAVIGATION_DIR "${CMAKE_CURRENT_SOURCE_DIR}/recastnavigation")
+	file(GLOB RECASTNAVIGATION_SOURCES CONFIGURE_DEPENDS
+		"${RECASTNAVIGATION_DIR}/Recast/Source/*.cpp"
+		"${RECASTNAVIGATION_DIR}/Detour/Source/*.cpp"
+		"${RECASTNAVIGATION_DIR}/DetourCrowd/Source/*.cpp")
+	add_library(recastnavigation STATIC ${RECASTNAVIGATION_SOURCES})
+	target_compile_features(recastnavigation PUBLIC cxx_std_17)
+	target_include_directories(recastnavigation SYSTEM PUBLIC
+		"${RECASTNAVIGATION_DIR}/Recast/Include"
+		"${RECASTNAVIGATION_DIR}/Detour/Include"
+		"${RECASTNAVIGATION_DIR}/DetourCrowd/Include")
+	# 64-bit polygon references (16 salt, 28 tile and 20 polygon bits), so that a 20 km world of 32 m tiles fits: PUBLIC,
+	# because every translation unit that sees dtPolyRef must agree on its size.
+	target_compile_definitions(recastnavigation PUBLIC DT_POLYREF64)
+	# Asserts follow ST_CORE_ASSERT: on in Debug and Release (routed to the engine's handler by the navigation module),
+	# compiled out of Dist. PUBLIC, so that the inline functions of the headers agree in Strata's objects.
+	target_compile_definitions(recastnavigation PUBLIC "$<$<CONFIG:Dist>:RC_DISABLE_ASSERTS>")
+	# Bakes agree across compilers only without contraction into fused multiply-adds (as box3d's determinism needs).
+	if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+		if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+			target_compile_options(recastnavigation PRIVATE /clang:-ffp-contract=off)
+		else()
+			target_compile_options(recastnavigation PRIVATE -ffp-contract=off)
+		endif()
+	endif()
+endif()
+
 # --- zstd (zstd_decompress, zstd_compress) --------------------------------------------------------
 # Asset packs store their blocks zstd-compressed. Games only decompress; compression is a separate library that only the
 # pack writer (tooling) references, so a shipped game links none of it. Built without zstd's multithreading (packs

@@ -3,8 +3,10 @@
 
 #include "Strata/Core/SettingsRegistry.h"
 #include "Strata/Physics/PhysicsSimulationSettings.h"
+#include "Strata/Physics/PhysicsStaticGeometry.h"
 #include "Strata/Physics/PhysicsSystem.h"
 #include "Strata/Scene/SceneSystem.h"
+#include "Strata/Scene/StaticGeometry.h"
 
 namespace Strata
 {
@@ -24,6 +26,10 @@ namespace Strata
 		descriptor.PrepareLoadedScene = &PhysicsSystem::PrepareLoadedScene;
 		const bool registered = SceneSystemRegistry::Register(std::move(descriptor));
 		ST_CORE_VERIFY(registered, "The physics module could not register its scene system");
+
+		// Static colliders are the solid ground other modules (navigation) bake from.
+		const bool gathererRegistered = StaticGeometryRegistry::Register("Colliders", &GatherStaticColliders);
+		ST_CORE_VERIFY(gathererRegistered, "The physics module could not register its static geometry");
 	}
 
 }

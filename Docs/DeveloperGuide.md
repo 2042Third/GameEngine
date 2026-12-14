@@ -266,12 +266,12 @@ compile time of the editor's and the tests' objects by about 40%.
 
 ### Optional modules
 
-`-DSTRATA_WITH_PHYSICS=OFF`, `-DSTRATA_WITH_AUDIO=OFF`, `-DSTRATA_WITH_ANIMATION=OFF` and `-DSTRATA_WITH_VFX=OFF` build the engine without a module,
+`-DSTRATA_WITH_PHYSICS=OFF`, `-DSTRATA_WITH_AUDIO=OFF`, `-DSTRATA_WITH_ANIMATION=OFF`, `-DSTRATA_WITH_VFX=OFF` and `-DSTRATA_WITH_NAVIGATION=OFF` build the engine without a module,
 for games that do not need it: its layer's library (the layer's `"Option"` in `Layers.json`) and its vendor library (box3d,
-miniaudio) are not built, and nothing links them. The editor is a tool with every module: leaving one out needs
+miniaudio, recastnavigation) are not built, and nothing links them. The editor is a tool with every module: leaving one out needs
 `-DSTRATA_BUILD_EDITOR=OFF`, or the configure fails saying so. Scripting is always built.
 
-- **Code** reads the build's modules from `ST_WITH_PHYSICS`, `ST_WITH_AUDIO`, `ST_WITH_ANIMATION` and `ST_WITH_VFX` (1 or 0), definitions
+- **Code** reads the build's modules from `ST_WITH_PHYSICS`, `ST_WITH_AUDIO`, `ST_WITH_ANIMATION`, `ST_WITH_VFX` and `ST_WITH_NAVIGATION` (1 or 0), definitions
   every target that links the engine gets from `Strata_Core`: never from a header, so that no file reads one as 0 for want
   of an include. `#if ST_WITH_<MODULE>` appears only in the composition root (`Engine/BuiltinModules.cpp`, the module
   table), the asset pipeline (`AssetImporters.cpp`: the audio importer and animation controllers; `GltfImporter.cpp`:

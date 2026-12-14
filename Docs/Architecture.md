@@ -78,6 +78,7 @@ linker. Vendor and system libraries attach to the layers that use them (`strata_
 | Asset | `PRIVATE` zstd_decompress |
 | Renderer | `PUBLIC` nvrhi; `PRIVATE` nvrhi_vk, Vulkan headers, stb, MikkTSpace, meshoptimizer (no glfw: the device presents through the window's `VulkanPresentation`); the shaders (`strata_add_shaders(Strata_Renderer ...)`) and the default font |
 | Physics | `PRIVATE` box3d |
+| Navigation | `PRIVATE` recastnavigation (Recast, Detour and DetourCrowd, built from the submodule's sources with `DT_POLYREF64`) |
 | Audio | `PRIVATE` miniaudio |
 | Scripting | `PRIVATE` StrataScriptCore (`ScriptABI.h` only) |
 | Network | `PRIVATE` ws2_32 (Windows) |

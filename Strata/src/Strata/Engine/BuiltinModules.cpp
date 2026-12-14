@@ -12,12 +12,16 @@
 #include "Strata/Renderer/RendererRegistration.h"
 #include "Strata/Scene/SceneRegistration.h"
 #include "Strata/Scene/SceneSystem.h"
+#include "Strata/Scene/StaticGeometry.h"
 #include "Strata/Scripting/ScriptingRegistration.h"
 #include "Strata/World/WorldRegistration.h"
 
 // The optional modules this build has (STRATA_WITH_*, Docs/DeveloperGuide.md, "Optional modules").
 #if ST_WITH_PHYSICS
 	#include "Strata/Physics/PhysicsRegistration.h"
+#endif
+#if ST_WITH_NAVIGATION
+	#include "Strata/Navigation/NavigationRegistration.h"
 #endif
 #if ST_WITH_AUDIO
 	#include "Strata/Audio/AudioRegistration.h"
@@ -69,6 +73,9 @@ namespace Strata::Engine
 			{ "Renderer", RegisterRendererModule },
 #if ST_WITH_PHYSICS
 			{ "Physics", RegisterPhysicsModule },
+#endif
+#if ST_WITH_NAVIGATION
+			{ "Navigation", RegisterNavigationModule },
 #endif
 #if ST_WITH_AUDIO
 			{ "Audio", RegisterAudioModule },
@@ -145,6 +152,7 @@ namespace Strata::Engine
 		BuiltinAssets::BeginRegistration();
 		MeshGeometryRegistry::BeginRegistration();
 		SceneSystemRegistry::BeginRegistration();
+		StaticGeometryRegistry::BeginRegistration();
 
 		const std::vector<std::string_view> excluded = GetExcludedModules(options);
 		for (const BuiltinModule& module : c_BuiltinModules)
