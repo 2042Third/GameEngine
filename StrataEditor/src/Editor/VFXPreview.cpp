@@ -286,9 +286,20 @@ namespace Strata
 	{
 		ParticleWorld& world = GetWorld();
 		const uint32_t recordedSteps = std::max(m_Scene.GetMaxFixedSteps() + 1, ParticleWorldSettings().RecordedSteps);
-		if (m_RestoreRecordedSteps || recordedSteps != m_RecordedSteps)
+		// After a seek the ring keeps its records while playing pushes them out one a step: a view simulates them only when it
+		// draws (a headless editor's only when it captures), and shrinking the ring at once would drop those it has not drawn,
+		// so that it caught the effects up without their particles and the fire started again. Once the seek's newest record
+		// left, every record is a played step and the ring returns to its size.
+		if (m_SeekRecordsKept > 0)
 		{
-			m_RestoreRecordedSteps = false;
+			if (--m_SeekRecordsKept == 0)
+			{
+				m_RecordedSteps = recordedSteps;
+				world.SetRecordedSteps(recordedSteps);
+			}
+		}
+		else if (recordedSteps != m_RecordedSteps)
+		{
 			m_RecordedSteps = recordedSteps;
 			world.SetRecordedSteps(recordedSteps);
 		}
@@ -490,10 +501,11 @@ namespace Strata
 			world.SetHeld(previewed.Instance, !previewed.Active);
 		}
 		const uint64_t steps = static_cast<uint64_t>(std::llround(seconds / static_cast<double>(fixedStep)));
-		// The steps the renderer has not simulated keep their records (the next steps of playing restore the ring), as far
-		// back as the longest particles reach.
-		world.SetRecordedSteps(GetSeekRecordedSteps(steps));
-		m_RestoreRecordedSteps = true;
+		// The steps the renderer has not simulated keep their records (the steps of playing push them out before the ring
+		// returns to its size), as far back as the longest particles reach.
+		const uint32_t seekRecords = GetSeekRecordedSteps(steps);
+		world.SetRecordedSteps(seekRecords);
+		m_SeekRecordsKept = seekRecords;
 		m_Seek++;
 		m_SeekInterrupted.clear();
 		if (outSeek)

@@ -1612,9 +1612,12 @@ PROBES = (
 # the Manual's fire pit 0.2-0.3, lantern 0.03-0.06), and the glowing embers and wicks, which only burn at dusk.
 LOCAL_LIGHTS = (("Fire", 400.0, 0.25), ("LanternA.Light", 40.0, 0.04), ("LanternB.Light", 25.0, 0.04))
 GLOWS = ("FirePit.Embers", "LanternA.Wick", "LanternB.Wick")
+# Where the stations with the glows on hold the flames' preview (seconds from their start): past every emitter's first
+# loop, so the fire looks as it does once it has burned a while.
+FLAMES_SEEK_SECONDS = 3.0
 FOG = {"BaseHeight": -8.0, "HeightFalloff": 0.10, "StartDistance": 80.0, "MaxOpacity": 0.7, "ColorFromSky": True, "SunScattering": 0.6}
 EYE_HEIGHT = 1.6
-FIRE_LIGHT_HEIGHT = 0.9
+FIRE_LIGHT_HEIGHT = 1.2
 
 # The graybox's measurement views of shot 5's check (D15): the sunlit apron, and the hut's dark corner away from the sun
 # patches of the door and the window (hut-local x right, z toward the door).
@@ -1727,7 +1730,8 @@ def scan_path(name):
 
 def station_steps(name, script_form):
     """A station's edit-mode steps (D4): the sky preset turned to its sun, the sun's intensity and shadow distance, the
-    fog, the exposure, the local lights, the embers and wicks, and its two probes on (the other four off). As command
+    fog, the exposure, the local lights, the embers and wicks, its two probes on (the other four off) and, where the
+    glows burn, the flames' preview held at FLAMES_SEEK_SECONDS. As command
     steps that find their entities (script_form) or as LookDev Setup entries naming them (entityName)."""
     _, _, elevation, drawn, azimuth, scale, fog, exposure, shadow, local = station(name)
     steps = []
@@ -1762,6 +1766,10 @@ def station_steps(name, script_form):
     for other in STATIONS:
         for part in PROBES:
             step("entity.setActive", "Probe.%s.%s" % (other[0], part[0]), {"active": other[0] == name})
+    if local:
+        # The flames' preview paused at one moment of their loops, so every picture and shot of the station shows the
+        # same fire (a capture otherwise lands at whatever time the preview reached).
+        step("vfx.preview", None, {"action": "seek", "time": FLAMES_SEEK_SECONDS})
     return steps
 
 
@@ -1825,7 +1833,8 @@ def layout_script(world):
     # The fire pit and the two lanterns: renamed so that each light, ember and wick has a name of its own (D9).
     place("%s/FirePit.stprefab" % PREFABS, "FirePit", FIRE_PIT["center"][0], FIRE_PIT["center"][1])
     s.rename(s.find("Embers", "FirePitEmbers"), "FirePit.Embers")
-    # The fire's light where its flames are, above the stones: at the prefab's 0.35 m the ring of stones shadows the ground.
+    # The fire's light where its flames are, above the stones: at the prefab's 0.35 m the ring of stones shadows the ground
+    # (and at 0.9 m still drew a black star around the pit).
     s.add("component.set", {"entity": s.find("Fire", "FireLight"), "component": "Transform", "values": {"Translation": [0.0, FIRE_LIGHT_HEIGHT, 0.0]}})
     lantern_b_y = surface_at(world, *LANTERN_B_DRUM) + SCAN_BOUNDS["Barrel_01"][1][1]
     for lantern, (x, y, z) in (("LanternA", LANTERN_A), ("LanternB", (LANTERN_B_DRUM[0], lantern_b_y, LANTERN_B_DRUM[1]))):

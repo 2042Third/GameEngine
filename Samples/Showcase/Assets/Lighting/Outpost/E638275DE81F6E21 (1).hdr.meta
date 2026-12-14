@@ -1,10 +1,12 @@
 {
-	"Handle": "D2045BB10C38682B",
+	"Handle": "7282B3789DBE12D6",
 	"ImportSettings": {
 		"Compression": "Auto",
 		"Filter": "Linear",
 		"FlipGreen": false,
 		"FlipVertically": false,
+		"FlipbookColumns": 1,
+		"FlipbookRows": 1,
 		"GenerateMips": true,
 		"MaxSize": 0,
 		"Quality": "High",

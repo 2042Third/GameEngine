@@ -102,5 +102,6 @@
 	{"command": "entity.setActive", "parameters": {"active": false, "entity": {"$ref": "station_Probe.Golden.Hut"}}},
 	{"command": "entity.setActive", "parameters": {"active": true, "entity": {"$ref": "station_Probe.Dusk.Yard"}}},
 	{"command": "entity.setActive", "parameters": {"active": true, "entity": {"$ref": "station_Probe.Dusk.Hut"}}},
+	{"command": "vfx.preview", "parameters": {"action": "seek", "time": 3.0}},
 	{"command": "viewport.capture", "parameters": {"position": [-2.0, 1.6, -2.0], "target": [-16.0, 1.2, -16.0], "fov": 50.0, "width": 960, "height": 540, "quality": "high"}, "expect": {"/pendingAssets": {"equals": 0}, "/reflectionProbesPending": {"equals": 0}}}
 ]

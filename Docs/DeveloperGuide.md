@@ -4085,6 +4085,41 @@ the simulation, the renderer, the editor and scripts build on.
   simulated, drawn and given colliders. Names: the component is a "Particle System" (it plays an effect; the Inspector's
   Effect row has an Edit button that opens the effect editor), the asset a "Particle Effect" in asset pickers and the
   Streaming panel's "Effect" group; documents are `.stparticles`.
+- **Flipbook content.** The engine's flipbooks are written by `Tools/GenerateVFXTextures.py` (standard library, seeded,
+  only + - * /, floor and sqrt, so every platform writes the same bytes) into the Showcase sample
+  (`Assets/Generated/VFX/`): a flame tongue's light and a smoke puff's density over their lives as one-channel images
+  (imported as Data: BC4, sampled as coverage of white, `ST_PARTICLE_GRAYSCALE`) and the puff's normals (OpenGL's +Y
+  up), 8 x 8 frames of 128 texels, frame 0 at birth for the Flipbook module's OverLife mode, each frame with an empty
+  margin of `MARGIN` texels; and the fire pit's embers' glow (`Embers_glow`, one tileable texture: cracks glowing in a
+  dark crust, the Embers material's emissive map). Its `IMPORT_SETTINGS` names each texture's grid, wrap and usage, and
+  `GenerateShowcaseProps.py` reads that table and `FRAMES_ACROSS` from it. `StrataTools.VFXTextures` (label `tools`,
+  also in builds without the editor) keeps the committed images equal to the generator's pixels and their `.meta` files
+  to `IMPORT_SETTINGS`, and checks each frame's margin, the lives' course (the flame grows then wanes, the puff swells,
+  its normals bulge toward +X right and +Y up) and the glow (cracks in a dark crust, seamless). A change to the textures
+  runs the generator, re-imports them in the sample and retakes its look-dev shots.
+- **The acceptance scene.** The Showcase's fire pit and lanterns (`Effects/Campfire`, `Effects/LanternFlame`) are made
+  by `Tools/GenerateShowcaseProps.py effects` from its tables (`campfire_content`, `lantern_flame_content`,
+  `LANTERN_GLASS`, `EMBERS_GLOW`, `FIRE_LIGHT`), never edited by hand: `StrataTools.ShowcaseProps` checks that every
+  field the tables set holds their value in the committed documents (curves by their keys; the editor adds tangents).
+  The script runs once on the laid-out scene, before `GenerateShowcaseTerrain.py bake` (the probes see the glass, the
+  embers and the fire light). The effects play on the embers and the wicks, which only the dusk station turns on, so the
+  flames come and go with them in edit mode (the stations' steps, which also seek the preview to `FLAMES_SEEK_SECONDS`,
+  3 s, so that every picture and look-dev shot of the station shows the same particles) and in play (the director). The
+  tongues rise slowly under strong drag and fade before the flipbook lifts their feet, so they grow on the fire instead
+  of flying off it; the smoke is many faint puffs, which overlap into a column, born 0.4 m above the fire light (lit
+  particles near a point light glow as a ball). Glass drawn as glass (`Transmission` above 0) writes depth, so particles
+  behind it are hidden: the lanterns' glass is a blended `Materials/LanternGlass` with a black base color (reflections
+  only; white scattered the lantern's own light into a frosted globe), and the wicks' glowing capsules, the flames'
+  stand-ins before particles, are hidden. The fire light stands at `FIRE_LIGHT_HEIGHT` (1.2 m, above the flames' middle)
+  with its shadow filter at its widest, so the stones' shadow is a soft band, not a black star. Their look is judged at
+  dusk at 3840 x 2160 with TAA on and off, paused and playing: LookDev shots `showcase.shot6`, `showcase.shot6.firepit`
+  and `showcase.shot6.lantern` (paused at 3 s), `showcase.shot6.firepit.playing` (the preview playing on from the seek,
+  so TAA sees the particles move), `showcase.firepit.golden` (the fire in daylight) and the `showcase.live.shot6*`
+  shots' `fire` crop (the game playing); `PerfGPU.VFX.ShowcaseFirePit` times the campfire and a lantern flame with their
+  flipbooks at 3840 x 2160 over a ground, beside the fire's shadowed light, from the fire-pit shot's 50 degree view (the
+  target: under 0.5 ms of `GPU.EffectsSimulate`, `GPU.Effects` and `GPU.EffectsDraw` together; most of it is the sort
+  and lighting passes' fixed cost, which a frame with one particle pays too), and `StrataEditor.Showcase` checks that
+  the three effects play at dusk in the game.
 - **Tests:** `StrataTests/src/VFX/` (suites `VFX.*`, shard `VFX`; corruption sweeps in `VFX.Asset.Sweep`); the fixtures
   in `VFX/ParticleFixtures.h` (an effect using every module and value kind, a pool filled on the CPU in the GPU layouts
   for renderer tests) are shared by the VFX tests.
@@ -4128,7 +4163,8 @@ editor, previewed in the Scene view while the scene is edited.
   UUID order, so a seek takes the same steps and spawns every time; it runs at most
   `VFXPreview::c_SeekInstanceStepsPerFrame` instance steps a frame, answering once done, and ends with the reason when
   the preview changes meanwhile; the record ring is sized to what the effects' lifetimes reach, within
-  `c_MaxSeekRecordedSteps` and `c_MaxSeekInstanceRecords`); one-shots replay after `VFXPreview::c_ReplayDelaySeconds`.
+  `c_MaxSeekRecordedSteps` and `c_MaxSeekInstanceRecords`, and keeps that size while playing pushes the seek's records
+  out, so a view that has not drawn them yet, as a headless editor until it captures, still simulates them); one-shots replay after `VFXPreview::c_ReplayDelaySeconds`.
   Its instances are its own and go with the scene. The editor keeps drawing frames while it plays
   (`EditorLayer::IsActive`). `vfx.stats` reports the active scene's particle world.
 - **Gizmos.** The outlined effects draw each enabled emitter's shape (`VFXPreview::DrawGizmos`, from the baked
@@ -10279,9 +10315,10 @@ again with `setup --station <name> --format script|lookdev`, never by hand), che
 with one thing wrong must fail the check) and that `Picture.png` shows what `Screenshots/Shot2.png` shows (the mean
 codes of 16 x 9 blocks, within 1 on average and 4 in any block). To change the ground or a prop, change the generator,
 write in place (`terrain` or `props --output Samples/Showcase/Assets/Generated/...`): the editor reimports and keeps the
-handles. The generators' command scripts (`materials`, `prefabs`, `layout`, `controls`, `dress`, `bake`) are run once
-with `StrataEditor --quit-after-commands` (on Windows through `Start-Process -Wait`: the editor is a GUI program, and a
-second run would add `dress`'s props again); `layout` builds a fresh scene only, later edits are commands of their own.
+handles. The generators' command scripts (`materials`, `prefabs`, `layout`, `controls`, `dress`, `effects`, `bake`, in
+that order) are run once with `StrataEditor --quit-after-commands` (on Windows through `Start-Process -Wait`: the editor
+is a GUI program, and a second run would add `dress`'s props again); `layout` builds a fresh scene only, later edits are
+commands of their own.
 The materials' values live in `GenerateShowcaseProps.py`'s table: change them there and run its `tune` script, which
 sets them on the existing materials.
 
