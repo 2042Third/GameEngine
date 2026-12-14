@@ -40,13 +40,15 @@ and Z blue, the positive ones filled and lettered, the negative ones hollow. It 
 which way the axes point.
 
 - **Click an axis** to look along it toward the middle: the green Y gives the Top view, the blue Z the Front view, the
-  red X the Right view, the hollow ones the opposite sides (as the numpad's keys, with Auto Perspective).
-- **Drag the ball** to orbit, as Alt + left drag does.
+  red X the Right view, the hollow ones the opposite sides (as the numpad's keys, with Auto Perspective). Clicking the
+  axis of the view already shown turns to the opposite side: Y in the Top view gives the Bottom view.
+- **Drag the ball** to orbit, as Alt + left drag does (around the selection with Orbit Around Selection).
 - The buttons below it: **drag the magnifier** up and down to zoom, **drag the hand** to pan, **click the grid** to
   switch perspective and orthographic, **click the camera** to look through the game's camera and back.
 
-The mouse over the gizmo is the gizmo's: a selected entity's move, turn or scale handles under it wait until the mouse
-leaves it. In a view whose rotation is locked (the quad view's Top, Front and Right), the gizmo is only the hand, which
+Its tooltips open to its left and name the keys that do the same ("Top view (Numpad 7)"). A press on the gizmo is the
+gizmo's: a selected entity's move, turn or scale handles under it do not take it, while the pointer only passing over it
+changes nothing, and a box select dragged across it goes on. In a view whose rotation is locked (the quad view's Top, Front and Right), the gizmo is only the hand, which
 pans. A view too small to hold it beside its picture leaves it out.
 
 Cameras show their view as a short pyramid, a metre long, as Blender draws a camera at its display size, so cameras

@@ -1380,25 +1380,6 @@ namespace Strata
 			view.Focus(context, selection);
 	}
 
-	std::optional<glm::vec3> ViewportPanel::FindSelectionCenter(EditorContext& context)
-	{
-		Scene* scene = context.GetActiveScene().get();
-		if (!scene)
-			return std::nullopt;
-		std::vector<Entity> selection;
-		for (UUID id : context.GetSelection())
-		{
-			if (Entity entity = scene->GetEntityByUUID(id))
-				selection.push_back(entity);
-		}
-		if (selection.empty())
-			return std::nullopt;
-		const AABB bounds = SceneBounds::GetEntitiesBounds(*scene, selection);
-		if (!bounds.IsValid())
-			return std::nullopt;
-		return (bounds.Min + bounds.Max) * 0.5f;
-	}
-
 	void ViewportPanel::UpdateClickPick(EditorContext& context, SubView& sub, const std::optional<ViewportView>& view, bool imagePress)
 	{
 		// A plain click picks what is under the cursor in the image that is shown (the running scene's entities while the
@@ -1727,7 +1708,10 @@ namespace Strata
 			// Orbit Around Selection: the drag turns around the selection's center as it was when the drag started.
 			sub.OrbitPivot.reset();
 			if (sub.Drag == CameraDrag::Orbit && m_Navigation.OrbitAroundSelection)
-				sub.OrbitPivot = FindSelectionCenter(context);
+			{
+				if (Scene* scene = context.GetActiveScene().get())
+					sub.OrbitPivot = SceneBounds::GetSelectionCenter(*scene, context.GetSelection());
+			}
 		}
 		const bool held = (sub.Drag == CameraDrag::Fly && KeymapInput::IsDragging(c_Fly))
 			|| (sub.Drag == CameraDrag::Pan && KeymapInput::IsDragging(c_Pan))

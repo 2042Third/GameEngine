@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace Strata
 {
@@ -66,15 +67,22 @@ namespace Strata
 	// The axis view a disc gives, as Blender's gizmo does: looking along the disc's axis toward the center, from the disc's
 	// side (+Y: Top, +Z: Front, +X: Right; the hollow negative discs the opposite views).
 	SceneViewAxis GetNavigationDiscView(uint32_t axis, float sign);
+	// What a click on the disc does in a view now at `current`: its axis view, or the opposite one when the view already looks
+	// from the disc's side (in Top, a click on Y turns to Bottom), as Blender's gizmo does.
+	SceneViewAxis GetNavigationDiscClickView(uint32_t axis, float sign, SceneViewAxis current);
 
 	// Blender's navigation gizmo in each Scene view (Preferences > Navigation > Navigation Gizmo, on by default): a click on an
 	// axis disc turns the view to look along it, a drag of the ball orbits, and the buttons below zoom and pan while dragged,
 	// switch perspective and orthographic, and look through the game's camera and back. It works on the view's own editor
 	// camera only (nothing is added to the renderer), as the numpad's keys do, and leaves the game's camera when it turns the
-	// view. Last of the view's tools, so it draws over the transform gizmo; its corner takes the mouse before the gizmo does,
-	// unless a gizmo drag runs. Probes: "Viewport.NavGizmo.<slot>" (the ball, its text the hovered part), each disc as
-	// "Viewport.NavGizmo.<slot>.<the view it gives: Top, Front...>" (its text its depth toward the viewer) and the buttons as
-	// "Viewport.NavGizmo.<slot>.<Zoom|Pan|Projection|Camera>" (their text "on" or "off").
+	// view; the ball's orbit turns around the selection with Orbit Around Selection, as an orbit drag does. Last of the view's
+	// tools, so it draws over the transform gizmo. It takes the mouse only in the frame of a press on it and while its own drag
+	// runs: a press there never starts a pick, a box, a camera drag or a transform handle's drag under it, while a hover takes
+	// nothing (the transform gizmo keeps its colors) and a drag that started elsewhere (a box select) crosses it. Its tooltips
+	// name the keys that do the same and open left of it, off the discs. Probes: "Viewport.NavGizmo.<slot>" (the ball, its text
+	// the hovered part), each disc as "Viewport.NavGizmo.<slot>.<the view it gives: Top, Front...>" (its text its depth toward
+	// the viewer), the buttons as "Viewport.NavGizmo.<slot>.<Zoom|Pan|Projection|Camera>" (their text "on" or "off") and the
+	// tooltip shown as "Viewport.NavGizmo.<slot>.Tooltip" (its text; its point is the tooltip's right middle).
 	class ViewportNavigationGizmo final : public ViewportTool
 	{
 	public:
@@ -94,9 +102,18 @@ namespace Strata
 		// The preferences' options, read again when the preferences change.
 		const EditorNavigation::Options& GetOptions(EditorContext& context);
 		std::optional<NavigationGizmoLayout> MakeLayout(const ViewportToolContext& context);
+		// The probes' keys of the view's slot, made once (the gizmo draws in every view every frame).
+		void MakeKeys(uint32_t slot);
 	private:
 		DragKind m_Drag = DragKind::None;
 		glm::vec2 m_LastMouse = glm::vec2(0.0f);
+		// The ball's orbit turns around this point (the selection's center at the press) when Orbit Around Selection is on.
+		std::optional<glm::vec3> m_OrbitPivot;
+		std::optional<uint32_t> m_KeysSlot;
+		std::string m_BallKey;
+		std::array<std::string, 7> m_DiscKeys;   // By SceneViewAxis
+		std::array<std::string, static_cast<size_t>(NavigationButton::Count)> m_ButtonKeys;
+		std::string m_TooltipKey;
 		NavigationGizmoLayout::Hit m_Hovered;
 		EditorNavigation::Options m_Options;
 		uint64_t m_OptionsVersion = 0;

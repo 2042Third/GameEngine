@@ -1742,14 +1742,21 @@ registration (and the tests'), and any a module registers. They hold for every p
   route), so the chords and the keymap stay the numpad's; nothing else of the view reads digits (a running modal
   transform types them, and it claims the keys).
 - **Navigation gizmo.** `Panels/ViewportNavigationGizmo` is the last `ViewportTool` of `CreateViewportTools`, so it draws
-  over the transform gizmo, and its claim of the mouse (whenever the mouse is over a part of it and no other tool's
-  operation runs) is known when `ImGuizmo::Manipulate` runs in the same frame's `DrawTools`: handles under it are inert.
+  over the transform gizmo. It claims the mouse only in the frame of a press (any button) on a part of it and while its
+  own drag runs, never on a hover nor while a button pressed elsewhere is held: the claim is known when
+  `ImGuizmo::Manipulate` runs in the same frame's `DrawTools`, and ImGuizmo starts drags only in a press's frame, so the
+  handles under it are inert for its presses, while a hover leaves the transform gizmo enabled (not grayed) and a box
+  select crosses it.
   `NavigationGizmoLayout` (font-relative sizes, the image's top right, nothing for a tiny image, the Pan button alone for a
   locked view) places the ball and the buttons; `GetDiscs` projects the world's axes through the view's rotation, the
-  farthest first, and `Find` hits the nearest disc. A disc calls `EditorCamera::SetAxisView` (`GetNavigationDiscView`,
-  with Auto Perspective), the ball's drag `EditorCamera::Update` with `Orbit` (zoom and pan buttons likewise), the
+  farthest first, and `Find` hits the nearest disc. A disc calls `EditorCamera::SetAxisView`
+  (`GetNavigationDiscClickView`: the disc's view, its opposite when that view shows already; with Auto Perspective), the
+  ball's drag `EditorCamera::Update` with `Orbit` and, with Orbit Around Selection, the selection's center at the press
+  as `OrbitPivot` (`SceneBounds::GetSelectionCenter`, as the orbit drag) (zoom and pan buttons likewise), the
   projection button `ToggleProjection`, the camera button `PilotGameCamera`; all of them but the camera button leave
-  the game's camera. Probes: `Viewport.NavGizmo.<slot>`, `.<view>` per disc (its depth), `.<button>` (on or off)
+  the game's camera. Tooltips open left of the gizmo (`SetNextWindowPos`) with the matching action's chord
+  (`KeymapInput::WithShortcut`). Its probe keys are made once per slot: it draws in every view every frame. Probes:
+  `Viewport.NavGizmo.<slot>`, `.<view>` per disc (its depth), `.<button>` (on or off), `.Tooltip` (its text)
   (Editor.UI.Views.Navigation).
 
 ## Asset pipeline

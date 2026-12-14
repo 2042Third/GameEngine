@@ -1,6 +1,8 @@
 #include <doctest/doctest.h>
 
 #include "Editor/EditorCamera.h"
+#include "Editor/EditorKeymap.h"
+#include "Editor/EditorKeymapSettings.h"
 #include "Editor/EditorNavigation.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/HarnessEditor.h"
@@ -29,6 +31,7 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <vector>
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -107,6 +110,28 @@ namespace
 		return center;
 	}
 
+	// Records, after every other tool of the view, whether the transform gizmo was enabled in each frame it drew.
+	class GizmoStateTool final : public ViewportTool
+	{
+	public:
+		bool Draw(const ViewportToolContext& context) override
+		{
+			m_Frames++;
+			if (!context.GizmoEnabled)
+				m_DisabledFrames++;
+			return false;
+		}
+		bool IsActive() const override { return false; }
+		void Reset(EditorContext&) override {}
+
+		void Clear() { m_Frames = 0; m_DisabledFrames = 0; }
+		int GetFrames() const { return m_Frames; }
+		int GetDisabledFrames() const { return m_DisabledFrames; }
+	private:
+		int m_Frames = 0;
+		int m_DisabledFrames = 0;
+	};
+
 	void SetNavigation(HarnessEditor& editor, const nlohmann::json& value)
 	{
 		editor.Run("preferences.set", { { "section", EditorNavigation::c_SettingsSection }, { "value", value } });
@@ -131,6 +156,12 @@ TEST_SUITE("Editor.UI.Views.Navigation")
 		// Looking down, the Top disc faces the viewer; the Front disc shows below the center (the Top view's screen up is -Z).
 		CHECK(FindProbe(1, "Top")->Text == "1.000");
 		CHECK(GetCenter(1, "Front").y > GetCenter(1).y);
+		// The disc of the view shown turns to the opposite side, as Blender's does: in Top, Y gives Bottom.
+		ClickAt(editor, GetCenter(1, "Top"));
+		CHECK(camera.GetAxis() == SceneViewAxis::Bottom);
+		CHECK(GetNavigationDiscClickView(1, 1.0f, SceneViewAxis::Top) == SceneViewAxis::Bottom);
+		CHECK(GetNavigationDiscClickView(1, 1.0f, SceneViewAxis::Front) == SceneViewAxis::Top);
+		CHECK(GetNavigationDiscClickView(0, -1.0f, SceneViewAxis::Left) == SceneViewAxis::Right);
 
 		ClickAt(editor, GetCenter(1, "Front"));
 		CHECK(camera.GetAxis() == SceneViewAxis::Front);
@@ -158,23 +189,31 @@ TEST_SUITE("Editor.UI.Views.Navigation")
 		EditorCamera& camera = keys.GetCamera();
 		const size_t selected = editor.Context().GetSelection().size();
 
+		// As an orbit drag (Alt + left): the mouse to the left turns the view's yaw up, the mouse down its pitch down.
 		const float yaw = camera.GetYaw();
 		const float pitch = camera.GetPitch();
 		Drag(editor, FindBareBall(1), ImVec2(-60.0f, 25.0f));
-		CHECK(camera.GetYaw() != doctest::Approx(yaw));
-		CHECK(camera.GetPitch() != doctest::Approx(pitch));
+		CHECK(camera.GetYaw() > yaw + 1.0f);
+		CHECK(camera.GetPitch() < pitch - 1.0f);
 		CHECK(camera.GetAxis() == SceneViewAxis::Free);
 		// No box selection or pick came of it.
 		CHECK(editor.Context().GetSelection().size() == selected);
 
-		const float distance = camera.GetDistance();
+		// Dragged down, the zoom button zooms out; up, in.
+		float distance = camera.GetDistance();
 		Drag(editor, GetCenter(1, "Zoom"), ImVec2(0.0f, 60.0f));
-		CHECK(camera.GetDistance() != doctest::Approx(distance));
+		CHECK(camera.GetDistance() > distance * 1.05f);
+		distance = camera.GetDistance();
+		Drag(editor, GetCenter(1, "Zoom"), ImVec2(0.0f, -60.0f));
+		CHECK(camera.GetDistance() < distance * 0.95f);
 
+		// The scene follows the pan button's drag: the camera's target moves against it.
 		const glm::vec3 target = camera.GetTarget();
 		const float turnedYaw = camera.GetYaw();
 		Drag(editor, GetCenter(1, "Pan"), ImVec2(50.0f, 20.0f));
-		CHECK(glm::length(camera.GetTarget() - target) > 0.01f);
+		const glm::vec3 panned = camera.GetTarget() - target;
+		CHECK(glm::dot(panned, camera.GetRight()) < -0.01f);
+		CHECK(glm::dot(panned, camera.GetUp()) > 0.001f);
 		CHECK(camera.GetYaw() == doctest::Approx(turnedYaw));
 
 		const bool orthographic = camera.IsOrthographic();
@@ -214,11 +253,16 @@ TEST_SUITE("Editor.UI.Views.Navigation")
 		CHECK(glm::length(moved) > 0.01f);
 		CHECK(std::abs(glm::dot(moved, locked.GetForward())) < 1e-3f);
 
-		// The perspective view keeps its ball, and the views' gizmos are their own.
+		// The perspective view keeps its ball, and the views' gizmos are their own: a drag of view 2's pan button moves view 2
+		// only.
 		REQUIRE(FindProbe(1));
-		const SceneViewAxis axis = viewport.GetView(1).GetCamera().GetAxis();
-		ClickAt(editor, GetCenter(2, "Pan"));
-		CHECK(viewport.GetView(1).GetCamera().GetAxis() == axis);
+		const EditorCamera first = viewport.GetView(1).GetCamera();
+		const EditorCamera second = viewport.GetView(2).GetCamera();
+		const EditorCamera third = locked;
+		Drag(editor, GetCenter(2, "Pan"), ImVec2(-30.0f, 20.0f));
+		CHECK(glm::length(viewport.GetView(2).GetCamera().GetTarget() - second.GetTarget()) > 0.01f);
+		CHECK(viewport.GetView(1).GetCamera().GetViewMatrix() == first.GetViewMatrix());
+		CHECK(locked.GetViewMatrix() == third.GetViewMatrix());
 	}
 
 	TEST_CASE("The navigation gizmo takes the mouse in its corner before the transform gizmo, whose handles there are inert")
@@ -283,6 +327,95 @@ TEST_SUITE("Editor.UI.Views.Navigation")
 		CHECK(entity.GetComponent<TransformComponent>().Translation != before);
 	}
 
+	TEST_CASE("Resting on the navigation gizmo takes nothing: the transform gizmo stays enabled, a box select crosses it")
+	{
+		ViewportKeys keys;
+		HarnessEditor& editor = keys.GetEditor();
+		ViewportPanel& panel = keys.GetPanel();
+		// A tool after the navigation gizmo sees what the view's tools claimed: whether the transform gizmo may take the mouse.
+		std::vector<Scope<ViewportTool>>& tools = panel.GetTools(1);
+		tools.push_back(CreateScope<GizmoStateTool>());
+		GizmoStateTool& state = static_cast<GizmoStateTool&>(*tools.back());
+
+		editor.Harness.MoveMouse(FindBareBall(1));
+		editor.Frames(2);
+		state.Clear();
+		editor.Frames(3);
+		CHECK(FindProbe(1)->Text == "Orbit");
+		CHECK(state.GetFrames() == 3);
+		CHECK(state.GetDisabledFrames() == 0);
+		// A press on it is its own, in the frame of the press: no transform handle's drag can start there.
+		state.Clear();
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		CHECK(state.GetDisabledFrames() == 1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+
+		// A box dragged from the middle of the image into the ball goes on over it, and ends where it is released.
+		const ViewportImageArea image = panel.GetImageArea();
+		const ImVec2 start(image.Min.x + image.Size.x * 0.35f, image.Min.y + image.Size.y * 0.7f);
+		const ImVec2 ball = FindBareBall(1);
+		editor.Harness.MoveMouse(start);
+		editor.Frames(2);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		for (int step = 1; step <= 8; step++)
+		{
+			const float t = static_cast<float>(step) / 8.0f;
+			editor.Harness.MoveMouse(ImVec2(start.x + (ball.x - start.x) * t, start.y + (ball.y - start.y) * t));
+			editor.Frames(1);
+		}
+		editor.Frames(2);
+		CHECK(panel.IsBoxSelecting());
+		// Nothing of the gizmo lights up under a drag that is not its own.
+		CHECK(FindProbe(1)->Text.empty());
+		const EditorCamera camera = keys.GetCamera();
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		CHECK_FALSE(panel.IsBoxSelecting());
+		CHECK(keys.GetCamera().GetViewMatrix() == camera.GetViewMatrix());
+		tools.pop_back();
+	}
+
+	TEST_CASE("The navigation gizmo's tooltips name the keys and open left of the ball; with Orbit Around Selection the ball orbits the selection")
+	{
+		ViewportKeys keys;
+		HarnessEditor& editor = keys.GetEditor();
+		EditorCamera& camera = keys.GetCamera();
+		const std::optional<UI::ItemProbe::Item> ball = FindProbe(1);
+		REQUIRE(ball);
+
+		editor.Harness.MoveMouse(GetCenter(1, "Top"));
+		REQUIRE(editor.FramesUntil([]() { return FindProbe(1, "Tooltip").has_value(); }));
+		std::optional<UI::ItemProbe::Item> tooltip = FindProbe(1, "Tooltip");
+		CHECK(tooltip->Text == "Top view (Numpad 7)");
+		CHECK(tooltip->Max.x < ball->Min.x);
+		editor.Harness.MoveMouse(GetCenter(1, "Projection"));
+		REQUIRE(editor.FramesUntil([]() { return FindProbe(1, "Tooltip") && FindProbe(1, "Tooltip")->Text != "Top view (Numpad 7)"; }));
+		CHECK(FindProbe(1, "Tooltip")->Text == "Perspective / Orthographic (Numpad 5)");
+		CHECK(FindProbe(1, "Tooltip")->Max.x < GetCenter(1, "Projection").x);
+
+		// The selected entity off the camera's target keeps its place in the view while the ball orbits around it.
+		editor.Run("preferences.set", { { "section", EditorNavigation::c_SettingsSection }, { "value", { { "OrbitAroundSelection", true } } } });
+		editor.Run("camera.set", { { "target", { 2.0, 0.5, -3.0 } } });
+		editor.Frames(2);
+		const ViewportImageArea image = keys.GetPanel().GetImageArea();
+		const std::optional<UUID> id = UUIDFromJson(keys.GetEntity());
+		REQUIRE(id);
+		const glm::vec3 position = editor.Context().GetActiveScene()->GetEntityByUUID(*id).GetComponent<TransformComponent>().Translation;
+		const auto project = [&](const glm::vec3& point)
+		{
+			const glm::vec4 clip = camera.GetProjectionMatrix(image.Size.x / image.Size.y) * camera.GetViewMatrix() * glm::vec4(point, 1.0f);
+			return glm::vec2(clip) / clip.w;
+		};
+		const glm::vec2 before = project(position);
+		const float yaw = camera.GetYaw();
+		Drag(editor, FindBareBall(1), ImVec2(-40.0f, 15.0f));
+		CHECK(camera.GetYaw() != doctest::Approx(yaw));
+		CHECK(glm::length(project(position) - before) < 1e-3f);
+	}
+
 	TEST_CASE("Emulate Numpad turns the view with the top row's digits; off by default, the digits turn nothing")
 	{
 		ViewportKeys keys;
@@ -318,6 +451,27 @@ TEST_SUITE("Editor.UI.Views.Navigation")
 		editor.Harness.SetKey(ImGuiKey_7, false);
 		editor.Frames(2);
 		CHECK(camera.GetAxis() == SceneViewAxis::Front);
+
+		// A running move types the digits (Blender's G Z 2): they turn no view meanwhile.
+		editor.Run("preferences.set", { { "section", EditorKeymapSettings::c_SettingsSection },
+			{ "value", { { EditorKeymapSettings::c_PresetField, EditorKeymap::c_BlenderPreset } } } });
+		editor.Frames(1);
+		keys.Hover();
+		keys.Tap(ImGuiKey_G);
+		REQUIRE(UI::ItemProbe::Find("Viewport.ModalHeader").has_value());
+		const glm::mat4 view = camera.GetViewMatrix();
+		editor.Harness.SetKey(ImGuiKey_2, true);
+		editor.Harness.TypeText("2");
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_2, false);
+		editor.Frames(2);
+		const std::optional<UI::ItemProbe::Item> header = UI::ItemProbe::Find("Viewport.ModalHeader");
+		REQUIRE(header);
+		CHECK(header->Text.find('2') != std::string::npos);
+		CHECK(camera.GetAxis() == SceneViewAxis::Front);
+		CHECK(camera.GetViewMatrix() == view);
+		keys.Tap(ImGuiKey_Escape);
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.ModalHeader").has_value());
 	}
 
 	TEST_CASE("Turned off in the preferences, the gizmo neither shows nor takes the mouse")

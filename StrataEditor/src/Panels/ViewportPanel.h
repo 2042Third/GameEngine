@@ -230,8 +230,6 @@ namespace Strata
 		void HandleShortcuts(EditorPanelContext& context, SubView* target);
 		// Frames the selected entities of the edited (or running) scene in `view`, when there are any.
 		void FrameSelection(EditorContext& context, SceneView& view);
-		// The center of the selection's bounds in the active scene; nothing without a selection with bounds.
-		static std::optional<glm::vec3> FindSelectionCenter(EditorContext& context);
 		// Delete, Ctrl+D, Ctrl+C/X/V, Ctrl+A and F2 on the selection (also in the 2D canvas mode).
 		void HandleSelectionShortcuts(EditorPanelContext& context);
 		void UpdateCamera(EditorContext& context, SubView& sub, bool hovered);

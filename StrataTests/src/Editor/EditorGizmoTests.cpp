@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "Editor/EditorCamera.h"
+#include "Editor/EditorNavigation.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/TransformEdit.h"
 #include "Editor/ViewportToolSettings.h"
@@ -345,6 +346,16 @@ namespace
 				ViewportGizmoTool::GetGizmoClipSize(image.Size, ImGui::GetStyle().FontScaleDpi));
 		}
 
+		// Turns the navigation gizmo off: it draws in the axes' colors at the image's top right, where FindGizmoVertices would count
+		// it as the transform gizmo's.
+		void HideNavigationGizmo()
+		{
+			m_Editor.Run("preferences.set", { { "section", EditorNavigation::c_SettingsSection },
+				{ "value", { { EditorNavigation::c_NavigationGizmoField, false } } } });
+			m_Editor.Frames(2);
+			REQUIRE_FALSE(UI::ItemProbe::Find("Viewport.NavGizmo.1").has_value());
+		}
+
 		// The vertices the Scene view drew last in a color (its RGB, any alpha) within `reach` pixels of the gizmo's center.
 		std::vector<ImDrawVert> FindGizmoVertices(const ImVec4& color, float reach)
 		{
@@ -352,26 +363,10 @@ namespace
 			REQUIRE(window);
 			const ImU32 rgb = ImGui::ColorConvertFloat4ToU32(color) & ~IM_COL32_A_MASK;
 			const glm::vec2 center = GetGeometry().GetScreenCenter();
-			// The navigation gizmo in the image's top right corner draws in the axes' colors too: its corner is left out.
-			std::optional<ImVec2> navigationMin;
-			std::optional<ImVec2> navigationMax;
-			for (const char* part : { "Viewport.NavGizmo.1", "Viewport.NavGizmo.1.Camera", "Viewport.NavGizmo.1.Pan" })
-			{
-				if (const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(part))
-				{
-					navigationMin = ImVec2(std::min(item->Min.x, navigationMin ? navigationMin->x : item->Min.x), std::min(item->Min.y, navigationMin ? navigationMin->y : item->Min.y));
-					navigationMax = ImVec2(std::max(item->Max.x, navigationMax ? navigationMax->x : item->Max.x), std::max(item->Max.y, navigationMax ? navigationMax->y : item->Max.y));
-				}
-			}
-			const auto inNavigation = [&](const ImVec2& position)
-			{
-				return navigationMin && position.x >= navigationMin->x - 1.0f && position.y >= navigationMin->y - 1.0f && position.x <= navigationMax->x + 1.0f
-					&& position.y <= navigationMax->y + 1.0f;
-			};
 			std::vector<ImDrawVert> vertices;
 			for (const ImDrawVert& vertex : window->DrawList->VtxBuffer)
 			{
-				if ((vertex.col & ~IM_COL32_A_MASK) == rgb && glm::length(glm::vec2(vertex.pos.x, vertex.pos.y) - center) < reach && !inNavigation(vertex.pos))
+				if ((vertex.col & ~IM_COL32_A_MASK) == rgb && glm::length(glm::vec2(vertex.pos.x, vertex.pos.y) - center) < reach)
 					vertices.push_back(vertex);
 			}
 			return vertices;
@@ -862,6 +857,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 		const auto measure = [](const ImGuiHarness::Specification& specification, Shape shape)
 		{
 			EditorRig rig(specification);
+			rig.HideNavigationGizmo();
 			rig.SetView(0.0f, 0.0f);
 			rig.SetOperation(GizmoOperation::Rotate);
 			const glm::vec2 image = rig.GetPanel().GetImageArea().Size;
@@ -903,6 +899,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 	TEST_CASE("The ring under the mouse is drawn opaque in the accent and thicker than the others")
 	{
 		EditorRig rig;
+		rig.HideNavigationGizmo();
 		// From the side at eye level the X ring faces the camera (a circle) and the Y ring is seen edge-on (a level line).
 		rig.SetView(90.0f, 0.0f);
 		rig.SetOperation(GizmoOperation::Rotate);

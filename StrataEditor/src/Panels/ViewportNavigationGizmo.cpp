@@ -1,13 +1,19 @@
 #include "Panels/ViewportNavigationGizmo.h"
 
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorPreferences.h"
 #include "Editor/EditorViewport.h"
+#include "Editor/SceneBounds.h"
 #include "Editor/SceneView.h"
+#include "Editor/SceneViewActions.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
+
+#include <Strata/Scene/Scene.h>
 
 #include <imgui.h>
 #include <spdlog/fmt/fmt.h>
@@ -45,6 +51,42 @@ namespace Strata
 		ImVec2 ToImVec2(const glm::vec2& value)
 		{
 			return ImVec2(value.x, value.y);
+		}
+
+		// The tooltip of what a click on a disc gives, with the key that does the same ("Top view (Numpad 7)"), by SceneViewAxis.
+		struct AxisTip
+		{
+			const char* Text;
+			const char* Action;
+		};
+		constexpr AxisTip c_AxisTips[] = {
+			{ "", "" },
+			{ "Top view", KeymapActions::c_ViewTop },
+			{ "Bottom view", KeymapActions::c_ViewBottom },
+			{ "Front view", KeymapActions::c_ViewFront },
+			{ "Back view", KeymapActions::c_ViewBack },
+			{ "Right view", KeymapActions::c_ViewRight },
+			{ "Left view", KeymapActions::c_ViewLeft }
+		};
+
+		bool IsAnyMouseClicked()
+		{
+			for (int button = 0; button < ImGuiMouseButton_COUNT; button++)
+			{
+				if (ImGui::IsMouseClicked(button))
+					return true;
+			}
+			return false;
+		}
+
+		// A tooltip to the left of the gizmo, at the height of what it explains (under the pointer it would hide the discs aimed
+		// at), recorded as the probe `key` at that point.
+		void ShowTooltipLeftOf(std::string_view key, float left, float y, const char* text)
+		{
+			const ImVec2 anchor(left - ImGui::GetStyle().ItemSpacing.x, y);
+			ImGui::SetNextWindowPos(anchor, ImGuiCond_Always, ImVec2(1.0f, 0.5f));
+			ImGui::SetTooltip("%s", text);
+			UI::ItemProbe::RecordRect(key, anchor, anchor, true, 0, text);
 		}
 
 	}
@@ -151,6 +193,12 @@ namespace Strata
 		}
 	}
 
+	SceneViewAxis GetNavigationDiscClickView(uint32_t axis, float sign, SceneViewAxis current)
+	{
+		const SceneViewAxis view = GetNavigationDiscView(axis, sign);
+		return view == current ? GetOppositeAxis(view) : view;
+	}
+
 	const EditorNavigation::Options& ViewportNavigationGizmo::GetOptions(EditorContext& context)
 	{
 		const EditorPreferences& preferences = context.GetPreferences();
@@ -199,6 +247,8 @@ namespace Strata
 			input.MouseDelta = mouse - m_LastMouse;
 			m_LastMouse = mouse;
 			input.Orbit = m_Drag == DragKind::Orbit && !camera.IsRotationLocked();
+			if (input.Orbit)
+				input.OrbitPivot = m_OrbitPivot;
 			input.Zoom = m_Drag == DragKind::Zoom;
 			input.Pan = m_Drag == DragKind::Pan;
 			if (input.MouseDelta != glm::vec2(0.0f))
@@ -209,12 +259,17 @@ namespace Strata
 			return { true, false };
 		}
 
-		// Only for the view under the mouse, and never under another tool's operation or what a tool before it took.
+		// Only for the view under the mouse, and never under another tool's operation or what a tool before it took, nor while a
+		// button pressed elsewhere is held: a box select or a camera drag that crosses the corner goes on.
 		m_Hovered = {};
 		if (!context.Hovered || context.MouseClaimed || !ImGui::IsMousePosValid())
 			return {};
+		const bool pressed = IsAnyMouseClicked();
+		if (!pressed && ImGui::IsAnyMouseDown())
+			return {};
 		m_Hovered = layout->Find(mouse, layout->GetDiscs(context.GetViewMatrix()));
-		if (!m_Hovered.Any())
+		// A hover takes nothing: the transform gizmo keeps its colors, and only a press decides what the mouse does.
+		if (!m_Hovered.Any() || !pressed)
 			return {};
 		if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
 		{
@@ -222,12 +277,16 @@ namespace Strata
 			if (m_Hovered.Disc)
 			{
 				const NavigationGizmoLayout::Disc disc = layout->GetDiscs(context.GetViewMatrix())[*m_Hovered.Disc];
-				camera.SetAxisView(GetNavigationDiscView(disc.Axis, disc.Sign), autoPerspective);
+				camera.SetAxisView(GetNavigationDiscClickView(disc.Axis, disc.Sign, camera.GetAxis()), autoPerspective);
 				view.GetSettings().PilotGameCamera = false;
 			}
 			else if (m_Hovered.Ball)
 			{
 				m_Drag = DragKind::Orbit;
+				// As an orbit drag: around the selection's center at the press, with Orbit Around Selection.
+				m_OrbitPivot.reset();
+				if (Scene* scene = editor.GetActiveScene().get(); scene && GetOptions(editor).OrbitAroundSelection)
+					m_OrbitPivot = SceneBounds::GetSelectionCenter(*scene, editor.GetSelection());
 			}
 			else if (m_Hovered.Button == NavigationButton::Zoom)
 			{
@@ -248,7 +307,8 @@ namespace Strata
 			}
 			m_LastMouse = mouse;
 		}
-		// Every press over it is its own: no pick, box or camera drag starts under the gizmo.
+		// The press is the gizmo's (any button): no pick, box, camera drag or transform handle's drag starts under it. ImGuizmo
+		// starts a drag only in the frame of a press, so this frame's claim keeps the handles under the gizmo inert.
 		return { true, false };
 	}
 
@@ -264,7 +324,9 @@ namespace Strata
 		const ImVec2 imageMin = ToImVec2(context.ImageRect.Min);
 		const ImVec2 imageMax = ToImVec2(context.ImageRect.Min + context.ImageRect.Size);
 		drawList->PushClipRect(imageMin, imageMax, true);
-		const std::string slotKey = fmt::format("Viewport.NavGizmo.{}", context.Slot);
+		MakeKeys(context.Slot);
+		const SceneView& view = context.GetEditor().GetViewport().GetView(context.Slot);
+		const float tooltipLeft = layout->Center.x - (layout->Ball ? layout->Radius : layout->ButtonSize * 0.5f);
 
 		if (layout->Ball)
 		{
@@ -300,28 +362,45 @@ namespace Strata
 				if (hovered)
 					drawList->AddCircle(position, layout->DiscRadius, ImGui::GetColorU32(colors.Text), 0, lineWidth);
 				const glm::vec2 extent(layout->DiscRadius);
-				UI::ItemProbe::RecordRect(fmt::format("{}.{}", slotKey, GetSceneViewAxisName(GetNavigationDiscView(disc.Axis, disc.Sign))),
-					ToImVec2(disc.Position - extent), ToImVec2(disc.Position + extent), true, 0, fmt::format("{:.3f}", disc.Depth));
+				// The depth as the probe's text, formatted in place.
+				std::array<char, 16> depth {};
+				const auto written = fmt::format_to_n(depth.data(), depth.size() - 1, "{:.3f}", disc.Depth);
+				const std::string& key = m_DiscKeys[static_cast<size_t>(GetNavigationDiscView(disc.Axis, disc.Sign))];
+				UI::ItemProbe::RecordRect(key, ToImVec2(disc.Position - extent), ToImVec2(disc.Position + extent), true, 0,
+					std::string_view(depth.data(), static_cast<size_t>(written.out - depth.data())));
 			}
-			std::string hovered;
+			const char* hovered = "";
+			SceneViewAxis clickView = SceneViewAxis::Free;
 			if (m_Hovered.Disc)
 			{
 				const NavigationGizmoLayout::Disc& disc = discs[*m_Hovered.Disc];
 				hovered = GetSceneViewAxisName(GetNavigationDiscView(disc.Axis, disc.Sign));
+				clickView = GetNavigationDiscClickView(disc.Axis, disc.Sign, view.GetCamera().GetAxis());
 			}
 			else if (m_Hovered.Ball)
 			{
 				hovered = "Orbit";
 			}
 			const glm::vec2 extent(layout->Radius);
-			UI::ItemProbe::RecordRect(slotKey, ToImVec2(layout->Center - extent), ToImVec2(layout->Center + extent), true, 0, hovered);
-			if (!hovered.empty() && UI::IsTooltipDue())
-				ImGui::SetTooltip("%s", m_Hovered.Ball ? "Drag to orbit" : fmt::format("{} view", hovered).c_str());
+			UI::ItemProbe::RecordRect(m_BallKey, ToImVec2(layout->Center - extent), ToImVec2(layout->Center + extent), true, 0, hovered);
+			if (UI::IsTooltipDue())
+			{
+				if (m_Hovered.Ball)
+				{
+					ShowTooltipLeftOf(m_TooltipKey, tooltipLeft, layout->Center.y, "Drag to orbit");
+				}
+				else if (m_Hovered.Disc)
+				{
+					const AxisTip& tip = c_AxisTips[static_cast<size_t>(clickView)];
+					ShowTooltipLeftOf(m_TooltipKey, tooltipLeft, layout->Center.y, KeymapInput::WithShortcut(tip.Text, tip.Action));
+				}
+			}
 		}
 
-		const SceneView& view = context.GetEditor().GetViewport().GetView(context.Slot);
 		const char* icons[] = { Icons::ZoomIn, Icons::Hand, Icons::Grid, Icons::Camera };
 		const char* tooltips[] = { "Drag to zoom", "Drag to pan", "Perspective / Orthographic", "Look through the game's camera" };
+		// The keys that do the same, where there are any.
+		const char* actions[] = { "", "", KeymapActions::c_ToggleProjection, KeymapActions::c_GameCamera };
 		for (size_t button = 0; button < layout->Buttons.size(); button++)
 		{
 			if (!layout->Buttons[button])
@@ -341,19 +420,32 @@ namespace Strata
 			drawList->AddCircleFilled(ToImVec2(center), layout->ButtonSize * 0.5f, ImGui::GetColorU32(fill));
 			const ImVec2 size = ImGui::CalcTextSize(icons[button]);
 			drawList->AddText(ImVec2(center.x - size.x * 0.5f, center.y - size.y * 0.5f), ImGui::GetColorU32(colors.Text), icons[button]);
-			UI::ItemProbe::RecordRect(fmt::format("{}.{}", slotKey, c_ButtonNames[button]), ToImVec2(min),
-				ToImVec2(min + glm::vec2(layout->ButtonSize)), true, 0, on ? "on" : "off");
+			UI::ItemProbe::RecordRect(m_ButtonKeys[button], ToImVec2(min), ToImVec2(min + glm::vec2(layout->ButtonSize)), true, 0, on ? "on" : "off");
 			if (hovered && UI::IsTooltipDue())
-				ImGui::SetTooltip("%s", tooltips[button]);
+				ShowTooltipLeftOf(m_TooltipKey, std::min(tooltipLeft, min.x), center.y, actions[button][0] != '\0' ? KeymapInput::WithShortcut(tooltips[button], actions[button]) : tooltips[button]);
 		}
 		drawList->PopClipRect();
 		return m_Hovered.Any() || IsActive();
+	}
+
+	void ViewportNavigationGizmo::MakeKeys(uint32_t slot)
+	{
+		if (m_KeysSlot == slot)
+			return;
+		m_KeysSlot = slot;
+		m_BallKey = fmt::format("Viewport.NavGizmo.{}", slot);
+		for (size_t axis = 1; axis < m_DiscKeys.size(); axis++)
+			m_DiscKeys[axis] = fmt::format("{}.{}", m_BallKey, GetSceneViewAxisName(static_cast<SceneViewAxis>(axis)));
+		for (size_t button = 0; button < m_ButtonKeys.size(); button++)
+			m_ButtonKeys[button] = fmt::format("{}.{}", m_BallKey, c_ButtonNames[button]);
+		m_TooltipKey = m_BallKey + ".Tooltip";
 	}
 
 	void ViewportNavigationGizmo::Reset(EditorContext&)
 	{
 		m_Drag = DragKind::None;
 		m_Hovered = {};
+		m_OrbitPivot.reset();
 	}
 
 }

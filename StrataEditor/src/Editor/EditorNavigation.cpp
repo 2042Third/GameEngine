@@ -41,7 +41,7 @@ namespace Strata::EditorNavigation
 		section.Id = c_SettingsSection;
 		section.Title = "Navigation";
 		section.Category = "Editor";
-		section.Description = "How the Scene view's camera answers the mouse wheel, orbit drags and the axis keys (Blender's options), and whether it highlights what a click would pick.";
+		section.Description = "How the Scene view's camera answers the mouse wheel, orbit drags and the axis keys (Blender's options), whether it highlights what a click would pick, whether each view shows Blender's navigation gizmo, and whether the top row's digits act as the numpad.";
 		section.Scope = SettingsScope::User;
 		section.Fields.push_back(MakeBool(c_ZoomToMousePositionField, "Zoom to Mouse Position",
 			"The mouse wheel zooms toward the point under the cursor instead of the center of the view.", defaults.ZoomToMousePosition));
