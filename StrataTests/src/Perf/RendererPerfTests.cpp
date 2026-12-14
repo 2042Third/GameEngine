@@ -491,6 +491,80 @@ TEST_SUITE("PerfGPU.Renderer")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("Render cost of a room under eight caged pendant lamps at 1080p High, with the fixed and the soft filter")
+	{
+		// A 16 x 8 m room, 3 m high, of matte walls with a crate under each of eight pendant lamps (bulbs of 5 cm radius at 2.4 m,
+		// a shade 15 cm above and four bars 9 cm around them, as Room 1's), every lamp casting shadows, seen whole from a corner
+		// at 1920 x 1080 and High, its views cached once drawn. PendantLamps8Fixed: the fixed filter (Medium's, and High's before
+		// 0.10.0). PendantLamps8Soft: High's LightSize filter, so the frame pays the eight lamps' soft masks
+		// (GPU.ScreenShadows), whose evaluation reaches across the shade's wide penumbra.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		Perf::ScopedApplicationJobSystem jobs;
+		SceneTestAssets assets;
+		constexpr uint32_t c_Width1080 = 1920;
+		constexpr uint32_t c_Height1080 = 1080;
+		const bool measuresGPU = Perf::MeasuresGPU();
+		for (const bool soft : { false, true })
+		{
+			CAPTURE(soft);
+			Scene scene(soft ? "PendantLamps8Soft" : "PendantLamps8Fixed");
+			AddNeutralPostProcess(scene);
+			scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().AmbientColor = glm::vec3(0.0f);
+			MaterialProperties matte;
+			matte.BaseColor = glm::vec4(0.7f, 0.68f, 0.65f, 1.0f);
+			matte.Roughness = 0.8f;
+			const AssetHandle material = assets.AddMaterial(matte);
+			const auto addBox = [&](const glm::vec3& center, const glm::vec3& size)
+			{
+				AddMesh(scene, BuiltinAssets::CubeMesh, material, center, "Box").GetComponent<TransformComponent>().Scale = size;
+			};
+			addBox({ 0.0f, -0.1f, 0.0f }, { 16.0f, 0.2f, 8.0f });
+			addBox({ 0.0f, 3.1f, 0.0f }, { 16.0f, 0.2f, 8.0f });
+			addBox({ -8.1f, 1.5f, 0.0f }, { 0.2f, 3.0f, 8.0f });
+			addBox({ 8.1f, 1.5f, 0.0f }, { 0.2f, 3.0f, 8.0f });
+			addBox({ 0.0f, 1.5f, -4.1f }, { 16.0f, 3.0f, 0.2f });
+			addBox({ 0.0f, 1.5f, 4.1f }, { 16.0f, 3.0f, 0.2f });
+			for (int index = 0; index < 8; index++)
+			{
+				const glm::vec3 bulb(-6.0f + 4.0f * static_cast<float>(index % 4), 2.4f, index < 4 ? -2.0f : 2.0f);
+				addBox(bulb + glm::vec3(0.0f, 0.15f, 0.0f), { 0.5f, 0.03f, 0.5f });
+				for (const glm::vec2& bar : { glm::vec2(0.09f, 0.0f), glm::vec2(-0.09f, 0.0f), glm::vec2(0.0f, 0.09f), glm::vec2(0.0f, -0.09f) })
+					addBox(bulb + glm::vec3(bar.x, 0.0f, bar.y), { 0.01f, 0.3f, 0.01f });
+				addBox({ bulb.x + 0.8f, 0.4f, bulb.z + 0.5f }, glm::vec3(0.8f));
+				Entity lamp = AddPointLight(scene, bulb, glm::vec3(1.0f, 0.85f, 0.7f), 60.0f, 8.0f);
+				PointLightComponent& light = lamp.GetComponent<PointLightComponent>();
+				light.CastShadows = true;
+				light.SourceRadius = 0.05f;
+				lamp.MarkModified<PointLightComponent>();
+			}
+			const SceneCamera camera = LookAt(glm::vec3(7.5f, 2.2f, 3.6f), glm::vec3(-3.0f, 0.8f, -1.5f), static_cast<float>(c_Width1080) / static_cast<float>(c_Height1080));
+			SceneRendererSpecification specification = Perf::MeasuredRendererSpecification();
+			specification.Quality = RendererQuality::GetPreset(RendererQualityPreset::High);
+			specification.Quality.LocalShadowSoftness = soft ? LocalShadowFilter::LightSize : LocalShadowFilter::Fixed;
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Width1080, c_Height1080);
+			const std::string key = soft ? "PerfGPU.Renderer.PendantLamps8Soft" : "PerfGPU.Renderer.PendantLamps8Fixed";
+			std::vector<std::string> keys = { key };
+			if (measuresGPU)
+				keys.push_back(key + "GPU");
+			Perf::CheckBudgetsConfirmed(keys, [&]
+			{
+				const Perf::FrameMeasurement measurement = MeasureRender(gpu, renderer, scene, camera,
+					soft ? "a room under eight caged pendant lamps, soft filter, at 1080p High" : "a room under eight caged pendant lamps, fixed filter, at 1080p High");
+				const SceneRendererStats& stats = renderer.GetStats();
+				CHECK(stats.LocalShadowLights == 8);
+				CHECK(stats.LocalShadowSoftLights == (soft ? 8u : 0u));
+				CHECK(stats.LocalShadowSoftMasks == (soft ? 8u : 0u));
+				Perf::MetricValues values { { key, measurement.CPU.MedianMs } };
+				if (measuresGPU)
+					values.emplace(key + "GPU", Perf::MeasureGPU(measurement));
+				return values;
+			});
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Render cost of 100,000, 300,000 and 1,000,000 cubes and of 10,000 cubes with unique materials")
 	{
 		GPUContext gpu;
