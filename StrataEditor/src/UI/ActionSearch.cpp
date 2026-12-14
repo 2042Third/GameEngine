@@ -3,6 +3,7 @@
 #include "Editor/EditorKeymap.h"
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorKeymapSettings.h"
+#include "Editor/SceneViewActions.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/EditorShell.h"
 #include "UI/Icons.h"
@@ -15,6 +16,7 @@
 #include <Strata/Core/StringUtils.h>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <imgui_stdlib.h>
 #include <spdlog/fmt/fmt.h>
 
@@ -58,6 +60,29 @@ namespace Strata
 				return std::string();
 			return held ? "Held while you work: not run from here" : "Done with the mouse in the view: not run from here";
 		}
+
+		// Words a person looks for an action by that its name, area and id do not have: Blender's names for it, and what the
+		// menu it opens holds. Lower case.
+		struct OtherWords
+		{
+			const char* Action;
+			const char* Words;
+		};
+		constexpr OtherWords c_OtherWords[] = {
+			{ KeymapActions::c_Reveal, "unhide show hidden hide" },
+			{ KeymapActions::c_Delete, "remove erase" },
+			{ KeymapActions::c_Duplicate, "copy clone" },
+			{ KeymapActions::c_FrameSelection, "view selected focus zoom to selection" },
+			{ KeymapActions::c_FrameAll, "view all home zoom to all" },
+			{ KeymapActions::c_GameCamera, "camera view look through" },
+			{ KeymapActions::c_ModalMove, "grab translate" },
+			{ KeymapActions::c_ModalRotate, "turn" },
+			{ KeymapActions::c_ModalScale, "resize size" },
+			{ KeymapActions::c_AddMenu, "create new object entity cube sphere plane cylinder capsule cone wedge light camera empty" },
+			{ KeymapActions::c_Play, "run start game" },
+			{ KeymapActions::c_ToggleQuadView, "four split views" },
+			{ KeymapActions::c_ToggleProjection, "ortho" }
+		};
 
 		int ImGuiCallback(ImGuiInputTextCallbackData* data)
 		{
@@ -115,6 +140,27 @@ namespace Strata
 			start = end + 1;
 		}
 		return true;
+	}
+
+	std::string_view ActionSearch::GetOtherWords(std::string_view action)
+	{
+		for (const OtherWords& words : c_OtherWords)
+		{
+			if (action == words.Action)
+				return words.Words;
+		}
+		return {};
+	}
+
+	ActionSearch::RowLayout ActionSearch::LayoutRow(float width, float nameWidth, float chordsWidth, float spacing)
+	{
+		RowLayout layout;
+		layout.ChordsMin = width - spacing - chordsWidth;
+		const float nameRoom = chordsWidth > 0.0f ? layout.ChordsMin - spacing * 2.0f : width - spacing;
+		layout.NameMax = std::max(0.0f, std::min(nameWidth, nameRoom));
+		layout.DetailMin = layout.NameMax + spacing * 2.0f;
+		layout.DetailMax = (chordsWidth > 0.0f ? layout.ChordsMin : width) - spacing * 2.0f;
+		return layout;
 	}
 
 	void ActionSearch::Open(const EditorKeymap& keymap, const EditorPanelRegistry& panels, const SettingsRegistry& settings, const Places& places)
@@ -176,7 +222,11 @@ namespace Strata
 			m_Entries.push_back(std::move(entry));
 		}
 		for (Entry& entry : m_Entries)
-			entry.Search = StringUtils::ToLower(fmt::format("{}\n{}\n{}\n{}", entry.Name, entry.Area, entry.Id, entry.Chords));
+		{
+			const std::string_view other = entry.Kind == EntryKind::Action ? GetOtherWords(entry.Id) : std::string_view();
+			entry.Search = StringUtils::ToLower(fmt::format("{}\n{}\n{}\n{}\n{}", entry.Name, entry.Area, entry.Id, entry.Chords, other));
+			entry.LowerName = StringUtils::ToLower(entry.Name);
+		}
 	}
 
 	void ActionSearch::Filter()
@@ -196,7 +246,7 @@ namespace Strata
 			const auto found = std::find(m_Recent.begin(), m_Recent.end(), entry->Key);
 			return found == m_Recent.end() ? m_Recent.size() : static_cast<size_t>(found - m_Recent.begin());
 		};
-		const auto startsWith = [&lower](const Entry* entry) { return !lower.empty() && StringUtils::ToLower(entry->Name).starts_with(lower); };
+		const auto startsWith = [&lower](const Entry* entry) { return !lower.empty() && entry->LowerName.starts_with(lower); };
 		std::stable_sort(m_Shown.begin(), m_Shown.end(), [&](const Entry* a, const Entry* b)
 		{
 			if (a->Reason.empty() != b->Reason.empty())
@@ -287,13 +337,16 @@ namespace Strata
 		if (count == 0)
 		{
 			ImGui::PushStyleColor(ImGuiCol_Text, colors.TextSecondary);
-			ImGui::TextUnformatted("Nothing is called that.");
+			ImGui::PushTextWrapPos(width - ImGui::GetStyle().WindowPadding.x);
+			ImGui::TextUnformatted(c_NothingFound);
+			ImGui::PopTextWrapPos();
 			ImGui::PopStyleColor();
+			UI::ItemProbe::Record("ActionSearch.NothingFound", true, 0, c_NothingFound);
 		}
 		else
 		{
 			const float rowHeight = ImGui::GetTextLineHeightWithSpacing();
-			const float listHeight = rowHeight * static_cast<float>(std::min(count, c_MaxVisibleRows)) + ImGui::GetStyle().WindowPadding.y;
+			const float listHeight = rowHeight * static_cast<float>(std::min(count, c_MaxVisibleRows));
 			if (ImGui::BeginChild("Rows", ImVec2(0.0f, listHeight)))
 			{
 				const float right = ImGui::GetContentRegionAvail().x;
@@ -321,25 +374,38 @@ namespace Strata
 							ImGui::SetScrollHereY();
 							m_Scroll = false;
 						}
-						// The name, where it works (or why it cannot run from here) and its keys at the right.
+						// The name, where it works (or why it cannot run from here) and its keys at the right, a spacing in from the
+						// edge; what does not fit ends with "...".
 						ImDrawList* drawList = ImGui::GetWindowDrawList();
 						const ImU32 nameColor = ImGui::GetColorU32(available ? colors.Text : colors.TextDisabled);
 						const ImU32 detailColor = ImGui::GetColorU32(available ? colors.TextSecondary : colors.TextDisabled);
 						const float spacing = ImGui::GetStyle().ItemSpacing.x;
-						drawList->AddText(start, nameColor, entry.Name.c_str());
-						const float nameWidth = ImGui::CalcTextSize(entry.Name.c_str()).x;
+						const ImVec2 nameSize = ImGui::CalcTextSize(entry.Name.c_str());
 						const float chordsWidth = entry.Chords.empty() ? 0.0f : ImGui::CalcTextSize(entry.Chords.c_str()).x;
+						const RowLayout layout = LayoutRow(right, nameSize.x, chordsWidth, spacing);
+						const float textHeight = ImGui::GetTextLineHeight();
+						ImGui::PushStyleColor(ImGuiCol_Text, nameColor);
+						ImGui::RenderTextEllipsis(drawList, start, ImVec2(start.x + layout.NameMax, start.y + textHeight), start.x + layout.NameMax,
+							entry.Name.c_str(), nullptr, &nameSize);
+						ImGui::PopStyleColor();
 						const std::string& detail = available ? entry.Area : entry.Reason;
-						const ImVec2 detailMin(start.x + nameWidth + spacing * 2.0f, start.y);
-						const ImVec2 detailMax(start.x + right - chordsWidth - spacing * 2.0f, start.y + rowHeight);
-						if (detailMax.x > detailMin.x)
+						if (layout.DetailMax > layout.DetailMin && !detail.empty())
 						{
-							drawList->PushClipRect(detailMin, detailMax, true);
-							drawList->AddText(detailMin, detailColor, detail.c_str());
-							drawList->PopClipRect();
+							ImGui::PushStyleColor(ImGuiCol_Text, detailColor);
+							ImGui::RenderTextEllipsis(drawList, ImVec2(start.x + layout.DetailMin, start.y), ImVec2(start.x + layout.DetailMax, start.y + textHeight),
+								start.x + layout.DetailMax, detail.c_str(), nullptr, nullptr);
+							ImGui::PopStyleColor();
 						}
 						if (!entry.Chords.empty())
-							drawList->AddText(ImVec2(start.x + right - chordsWidth, start.y), detailColor, entry.Chords.c_str());
+							drawList->AddText(ImVec2(start.x + layout.ChordsMin, start.y), detailColor, entry.Chords.c_str());
+						// Where the name and the keys went: the name's text "cut" when it ends with "...".
+						UI::ItemProbe::RecordRect(fmt::format("ActionSearch.Name.{}", entry.Key), start, ImVec2(start.x + layout.NameMax, start.y + textHeight),
+							true, 0, layout.NameMax < nameSize.x ? "cut" : "");
+						if (!entry.Chords.empty())
+						{
+							UI::ItemProbe::RecordRect(fmt::format("ActionSearch.Keys.{}", entry.Key), ImVec2(start.x + layout.ChordsMin, start.y),
+								ImVec2(start.x + layout.ChordsMin + chordsWidth, start.y + textHeight));
+						}
 						ImGui::PopID();
 					}
 				}

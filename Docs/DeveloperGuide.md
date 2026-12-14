@@ -4865,10 +4865,14 @@ the simulation, the renderer, the editor and scripts build on.
   holding a game key on Ctrl can still leave); timelines play on Space and step on the arrows; the Content Browser goes
   up on Backspace and deletes and renames on Delete and F2; the animation graph's canvases delete, copy and paste on
   Delete, Ctrl+C and Ctrl+V; the Performance panel pauses on Space.
-- **Action search:** Blender's F3 (`editor.searchActions`, Global: F3 in both presets, Strata's Ctrl+Shift+P first;
-  `UI/ActionSearch`, drawn by `EditorLayer`) is a modal search field at the top of the window over every keymap action,
-  every docked panel of `EditorPanelRegistry` and every user section of the settings registry, made when it opens (no
-  registry of its own; `Matches`: every word of the text in the name, area, id or chords, case ignored). The entries that
+- **Action search:** Blender's F3 (`editor.searchActions`, Global: F3 in both presets, Strata's Ctrl+Shift+P first; also
+  Edit > Search Actions...; `UI/ActionSearch`, drawn by `EditorLayer`) is a modal search field at the top of the window
+  over every keymap action, every docked panel of `EditorPanelRegistry` and every user section of the settings registry,
+  made when it opens (no registry of its own; `Matches`: every word of the text in the name, area, id, chords or the
+  action's other words, case ignored: `GetOtherWords` holds Blender's names and menu words, "unhide" for Reveal Hidden,
+  "cube" for the Add menu). With no match the list says what it covers and that the menus have the rest
+  (`c_NothingFound`); rows keep their chords a spacing in from the edge and end a cut reason with an ellipsis
+  (`LayoutRow`). The entries that
   can run come first, those run last (`c_MaxRecent`) first among them, then names that start with the text; Up and Down
   (the field's history callback) move the highlight, Enter or a click runs it, Esc or a click outside closes. Panels
   open through `EditorShell::ShowPanel`, pages through `ShowPreferencesDialog`. An action runs through
@@ -4879,7 +4883,12 @@ the simulation, the renderer, the editor and scripts build on.
   So only scopes some reader takes without the pointer run: Global, Selection (with the Scene view or the Hierarchy
   shown) and Viewport (with the Scene view); the others, actions bound only to the mouse or held modifiers, and the
   scope of a fly or a running operation are listed disabled with the reason (`GetScopeReason`), as the search teaches
-  the keys too (Editor.UI.Keymap.Search).
+  the keys too (Editor.UI.Keymap.Search). A trigger no reader took in its frame (the action had nothing to work on, as
+  Move without a selection) comes back from the next `BeginFrame`, and `EditorLayer::ReportUntakenAction` posts a toast
+  saying it did nothing; a trigger never outlives its keymap (`SetKeymap` with another drops it). Every entry listed as
+  available is taken by some reader with a selection in both presets, with the Scene view shown and with only the
+  Hierarchy (the sweep in Editor.UI.Keymap.Search): an action read under a hover or focus gate either reads
+  `GetTriggered` too or gets a reason in `GetScopeReason`.
 - **Status bar hints:** as Blender's status bar does, the right of the status bar lists the keys of where the mouse is
   (`Editor/KeymapHints`, drawn by `EditorLayer::DrawKeyHints`, probe `Status.KeyHints`): `EditorLayer::FindKeymapHintArea`
   picks the operation a tool of any of the Scene view's views runs (the modal transform's keys, a gizmo drag's or a

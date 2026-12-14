@@ -1153,8 +1153,9 @@ namespace Strata
 		m_UIDrawn = true;
 		// Every chord the UI reads this frame comes from this editor's keymap.
 		KeymapInput::SetKeymap(&m_Context.GetKeymap());
-		// An action the search ran last frame is this frame's, for the panel that reads it.
-		KeymapInput::BeginFrame();
+		// An action the search ran last frame is this frame's, for the panel that reads it; one no panel took did nothing.
+		if (const std::string dropped = KeymapInput::BeginFrame(); !dropped.empty())
+			ReportUntakenAction(dropped);
 		TrackInput();
 		// Before any shortcut reads the keyboard: a binding capture the Project Settings window runs keeps it.
 		BindingCapture::BeginFrame();
@@ -1434,12 +1435,25 @@ namespace Strata
 		if (KeymapInput::IsPressed(c_BuildScripts, c_Global) && !m_Context.GetScriptBuilder().IsRunning())
 			BuildScripts();
 		if (KeymapInput::IsPressed(c_SearchActions, c_Global))
-		{
-			ActionSearch::Places places;
-			places.SceneView = m_Panels.GetShownWindowRect(EditorPanels::c_Viewport).has_value();
-			places.Hierarchy = m_Panels.GetShownWindowRect(EditorPanels::c_Hierarchy).has_value();
-			m_ActionSearch.Open(m_Context.GetKeymap(), m_Panels, m_Context.GetSettingsRegistry(), places);
-		}
+			OpenActionSearch();
+	}
+
+	void EditorLayer::OpenActionSearch()
+	{
+		ActionSearch::Places places;
+		places.SceneView = m_Panels.GetShownWindowRect(EditorPanels::c_Viewport).has_value();
+		places.Hierarchy = m_Panels.GetShownWindowRect(EditorPanels::c_Hierarchy).has_value();
+		m_ActionSearch.Open(m_Context.GetKeymap(), m_Panels, m_Context.GetSettingsRegistry(), places);
+	}
+
+	void EditorLayer::ReportUntakenAction(std::string_view action)
+	{
+		const KeymapAction* found = m_Context.GetKeymap().FindAction(action);
+		EditorNotification notification;
+		notification.Title = fmt::format("{} did nothing here", found ? found->DisplayName : std::string(action));
+		notification.Message = "It had nothing to work on: select something first, or use it where it works (the search lists where).";
+		notification.Group = "ActionSearch";
+		m_Context.GetNotifications().Post(std::move(notification));
 	}
 
 	void EditorLayer::RequestDiscardChanges(std::function<void()> action)
@@ -2016,7 +2030,9 @@ namespace Strata
 			return;
 		}
 
-		if (ImGui::BeginMenu("Edit"))
+		const bool editMenu = ImGui::BeginMenu("Edit");
+		UI::ItemProbe::Record("Menu.Edit");
+		if (editMenu)
 		{
 			const std::string undo = m_Context.GetUndoStack().GetUndoName();
 			const std::string redo = m_Context.GetUndoStack().GetRedoName();
@@ -2046,6 +2062,11 @@ namespace Strata
 			if (ImGui::MenuItem("Select All", KeymapInput::GetShortcutText(KeymapActions::c_SelectAll)))
 				EditorActions::SelectAll(m_Context);
 			EditorActions::DrawSelectionMenuItems(m_Context, m_Commands, editable);
+			// Blender's Menu Search (F3), where Blender lists it: every key action, panel and Preferences page by name.
+			ImGui::Separator();
+			if (ImGui::MenuItem("Search Actions...", KeymapInput::GetShortcutText(KeymapActions::c_SearchActions)))
+				OpenActionSearch();
+			UI::ItemProbe::Record("Menu.Edit.SearchActions");
 			ImGui::EndMenu();
 		}
 

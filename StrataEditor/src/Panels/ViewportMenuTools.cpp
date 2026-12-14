@@ -32,6 +32,20 @@ namespace Strata
 		constexpr const char* c_AddMenuPopup = "ViewportAddMenu";
 		constexpr const char* c_ConnectMenuPopup = "ViewportConnectMenu";
 
+		// Opens a menu of the view at the pointer, or at the image's center when the pointer is off it (run from the action
+		// search with the pointer elsewhere). Without the position, ImGui would open it where the keyboard's navigation was
+		// last (the search's field), as it does for a popup opened after a key.
+		void OpenMenuAtPointer(const ViewportToolContext& context, const char* popup)
+		{
+			const ImVec2 mouse = ImGui::GetIO().MousePos;
+			const glm::vec2 min = context.ImageRect.Min;
+			const glm::vec2 max = context.ImageRect.Min + context.ImageRect.Size;
+			const bool inside = ImGui::IsMousePosValid() && mouse.x >= min.x && mouse.y >= min.y && mouse.x < max.x && mouse.y < max.y;
+			const glm::vec2 center = context.ImageRect.Min + context.ImageRect.Size * 0.5f;
+			ImGui::OpenPopup(popup);
+			ImGui::SetNextWindowPos(inside ? mouse : ImVec2(center.x, center.y), ImGuiCond_Appearing);
+		}
+
 		// The surface under the mouse, as a drop there would land (EditorPlacement::Place: a surface of the scene, else the
 		// grid, else in front of the camera).
 		EditorPlacement::Surface FindSurfaceUnderMouse(const ViewportToolContext& context)
@@ -132,7 +146,7 @@ namespace Strata
 		ImGui::PushID(static_cast<int>(context.Slot));
 		if (m_Open)
 		{
-			ImGui::OpenPopup(c_ConnectMenuPopup);
+			OpenMenuAtPointer(context, c_ConnectMenuPopup);
 			m_Open = false;
 		}
 		if (ImGui::BeginPopup(c_ConnectMenuPopup))
@@ -178,7 +192,7 @@ namespace Strata
 		ImGui::PushID(static_cast<int>(context.Slot));
 		if (m_Open)
 		{
-			ImGui::OpenPopup(c_AddMenuPopup);
+			OpenMenuAtPointer(context, c_AddMenuPopup);
 			m_Open = false;
 		}
 		if (ImGui::BeginPopup(c_AddMenuPopup))

@@ -16,13 +16,17 @@ where the others orbit), and those of a move, turn, scale or resize while one ru
 
 ## Search for an action (F3)
 
-Forgot a key? Press **F3** (with the Strata preset also **Ctrl+Shift+P**) and type part of a name: "hide" lists Hide and
-Hide Unselected with their keys, "quad" Toggle Quad View, "console" the Console panel, "keymap" this
-page of the Preferences. **Up** and **Down** move through the list, **Enter** or a click runs what is highlighted,
-**Esc** closes it. Actions of the Scene view run in the view the pointer was over last, the selection's on the
-selection, wherever the pointer is now; what ran last comes first the next time. Actions that only work elsewhere (a
-panel's own keys, a key held during a move, a drag of the mouse) are listed grayed out with where they work, so the list
-also teaches the keys.
+Forgot a key? Press **F3** (with the Strata preset also **Ctrl+Shift+P**), or choose **Edit > Search Actions...**, and
+type part of a name: "hide" lists Hide, Hide Unselected and Reveal Hidden with their keys, "quad" Toggle Quad View,
+"console" the Console panel, "keymap" this page of the Preferences. Blender's words find Strata's actions too: "unhide"
+finds Reveal Hidden, "view selected" Frame Selection, "cube" the Scene view's Add menu. **Up** and **Down** move through
+the list, **Enter** or a click runs what is highlighted, **Esc** or a click outside closes it. Actions of the Scene view
+run in the view the pointer was over last (its Add menu opens under the pointer), the selection's on the selection,
+wherever the pointer is now; what ran last comes first the next time. An action with nothing to work on (Move with nothing selected) says so in a message at the
+bottom right. Actions that only work elsewhere (a panel's own keys, a key held during a move, a drag of the mouse) are
+listed grayed out with where they work, so the list also teaches the keys. The search finds key actions, panels and
+Preferences pages; what only the menus have (File > Export Game..., the Entity menu's shapes) stays in the menus, as the
+list says when nothing matches.
 
 Keys belong to the area under the pointer: the Scene view's keys work while the pointer is over it (with the Strata
 preset, the selection's keys, such as Delete, also while the view has the keyboard after a click in it), the Hierarchy's

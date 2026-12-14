@@ -21,7 +21,9 @@ namespace Strata
 	// mouse gestures) is listed with why, unavailable, so the search also teaches the keys. The list is made from the keymap,
 	// the panel registry and the settings registry when the search opens (no registry of its own), with the entries run last
 	// first. Drawn by EditorLayer. Probes: "ActionSearch.Field", "ActionSearch.Row.<key>" (the entry's keys as text, disabled
-	// when unavailable) with <key> the action's id, "Panel.<id>" or "Preferences.<section>".
+	// when unavailable) with <key> the action's id, "Panel.<id>" or "Preferences.<section>"; in each row "ActionSearch.Name.<key>"
+	// (where the name is drawn, its text "cut" when it ends with "...") and "ActionSearch.Keys.<key>" (where its keys are);
+	// "ActionSearch.NothingFound" when nothing matches.
 	class ActionSearch
 	{
 	public:
@@ -45,7 +47,19 @@ namespace Strata
 			std::string Area;    // Where it works ("Scene view"), "Panel" or "Preferences"
 			std::string Chords;  // The active preset's chords as a person reads them, joined; empty without any
 			std::string Reason;  // Why it cannot run from the search; empty when it can
-			std::string Search;  // Name, area, id and chords in lower case
+			std::string Search;  // Name, area, id, chords and other words for it (Blender's: "unhide") in lower case
+			std::string LowerName; // The name in lower case, for the order
+		};
+
+		// Where a row draws its parts, in points from the row's left, within `width`: the name at 0 (cut at NameMax only when the
+		// chords leave too little room), the area or reason from DetailMin to DetailMax (ended with "..." when cut; nothing when
+		// DetailMax <= DetailMin), the chords from ChordsMin, ending a spacing in from the right.
+		struct RowLayout
+		{
+			float NameMax = 0.0f;
+			float DetailMin = 0.0f;
+			float DetailMax = 0.0f;
+			float ChordsMin = 0.0f;
 		};
 
 		// Where the search was opened: which of the panels that read scoped actions are shown.
@@ -64,11 +78,19 @@ namespace Strata
 		// The entries shown for the text typed, in their order, for tests.
 		const std::vector<const Entry*>& GetShown() const { return m_Shown; }
 		const std::vector<std::string>& GetRecent() const { return m_Recent; }
+		int GetHighlighted() const { return m_Highlighted; }
 
 		// Why an action of the scope cannot run from the search opened at `places`; empty when it can.
 		static std::string GetScopeReason(KeymapScope scope, const Places& places);
 		// Whether the text matches the entry: every word of it (split at spaces, case ignored) is in its search text.
 		static bool Matches(const Entry& entry, std::string_view text);
+		// The other words an action is found by: Blender's names and menu words for what Strata names otherwise ("unhide" for
+		// Reveal Hidden, "cube" for the Create menu); empty for most.
+		static std::string_view GetOtherWords(std::string_view action);
+		static RowLayout LayoutRow(float width, float nameWidth, float chordsWidth, float spacing);
+		// What the list says when nothing matches: what the search covers and where the rest is.
+		static constexpr const char* c_NothingFound = "No key action, panel or Preferences page is called that. The menus have the "
+			"rest: File (export, projects, scenes), Edit, Entity (create) and Scripts, and the Scene view's Add menu.";
 	private:
 		void BuildEntries(const EditorKeymap& keymap, const EditorPanelRegistry& panels, const SettingsRegistry& settings, const Places& places);
 		void Filter();

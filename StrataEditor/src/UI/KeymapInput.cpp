@@ -143,6 +143,12 @@ namespace Strata::KeymapInput
 
 	void SetKeymap(const EditorKeymap* keymap)
 	{
+		// A trigger belongs to the editor whose search made it: another keymap (another editor, or none) never takes it.
+		if (keymap != s_Keymap)
+		{
+			s_PendingTrigger.clear();
+			s_Triggered.clear();
+		}
 		s_Keymap = keymap;
 	}
 
@@ -159,10 +165,12 @@ namespace Strata::KeymapInput
 		s_PendingTrigger = std::string(action);
 	}
 
-	void BeginFrame()
+	std::string BeginFrame()
 	{
+		std::string dropped = std::move(s_Triggered);
 		s_Triggered = std::move(s_PendingTrigger);
 		s_PendingTrigger.clear();
+		return dropped;
 	}
 
 	std::string_view GetTriggered()

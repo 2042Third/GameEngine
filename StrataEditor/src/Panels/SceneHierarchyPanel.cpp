@@ -449,9 +449,10 @@ namespace Strata
 		DrawWorldStrip(context, commands);
 		DrawHeader(context, commands, panelContext.Runner);
 
-		// While the panel (or its list) has the keyboard focus.
+		// While the panel (or its list) has the keyboard focus. Select All's key is the Scene view's, but Select All run from the
+		// action search (F3) with only the Hierarchy shown is this panel's to run.
 		if (!readOnly)
-			EditorActions::HandleSelectionShortcuts(context, commands, false);
+			EditorActions::HandleSelectionShortcuts(context, commands, KeymapInput::GetTriggered() == KeymapActions::c_SelectAll);
 		if (!readOnly && context.AcceptsEditShortcuts() && !ImGui::GetTopMostPopupModal() && KeymapInput::IsPressed(KeymapActions::c_Rename, KeymapInput::Route::Focused))
 		{
 			if (const Entity primary = context.GetPrimarySelection())

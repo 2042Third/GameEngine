@@ -229,6 +229,10 @@ namespace Strata
 		void DrawToolbar();
 		void DrawPlayControls();
 		void DrawPlayClock();
+		// Opens the action search (F3, Edit > Search Actions...) with the panels that read scoped actions as they are shown now.
+		void OpenActionSearch();
+		// The action search ran an action that no panel took (nothing to work on there): a toast says so.
+		void ReportUntakenAction(std::string_view action);
 		void DrawBuildControls();
 		void DrawStatusBar();
 		// The keys of FindKeymapHintArea at the status bar's right, as many entries as fit after the pills.

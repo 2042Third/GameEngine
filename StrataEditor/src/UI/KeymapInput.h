@@ -5,6 +5,7 @@
 #include <imgui.h>
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace Strata::KeymapInput
@@ -39,11 +40,13 @@ namespace Strata::KeymapInput
 	// frame on (BeginFrame), IsPressed answers true for it once, to the first reader that asks, whatever the route, the device
 	// and the modifiers held, and GetTriggered names it until then, so that the panel of its scope reads it without the mouse
 	// or the keyboard focus (the Scene view in the view last hovered). An action no reader asks for in that frame is dropped.
-	// A later Trigger before BeginFrame replaces an earlier one.
+	// A later Trigger before BeginFrame replaces an earlier one. A trigger waiting or not taken when the keymap changes
+	// (SetKeymap: another editor, or none) is dropped.
 	void Trigger(std::string_view action);
-	// Once a frame before anything reads chords (EditorLayer): the action triggered since the last call becomes this frame's,
-	// and one this frame did not take is dropped.
-	void BeginFrame();
+	// Once a frame before anything reads chords (EditorLayer): the action triggered since the last call becomes this frame's.
+	// Returns the one the frame before did not take (empty when every trigger was taken), which is dropped: its caller says
+	// that it did nothing.
+	[[nodiscard]] std::string BeginFrame();
 	// The action triggered for this frame that no reader took yet; empty when there is none.
 	std::string_view GetTriggered();
 
