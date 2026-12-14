@@ -251,9 +251,13 @@ namespace Strata
 			}
 			if (name == c_EmptyPresetName)
 			{
-				std::optional<nlohmann::json> content = JsonUtils::Parse(c_EmptyPreset);
-				ST_CORE_ASSERT(content, "The Empty preset's content is valid JSON");
-				return content;
+				const std::optional<nlohmann::json> content = JsonUtils::Parse(c_EmptyPreset);
+				std::string error;
+				std::optional<nlohmann::json> canonical = content ? CanonicalContent({ { "ParticleSystem", *content } }, &error, nullptr) : std::nullopt;
+				ST_CORE_ASSERT(canonical, "The Empty preset's content is a particle effect: {}", error);
+				if (!canonical)
+					Fail(outError, fmt::format("The Empty preset does not read: {}", error));
+				return canonical;
 			}
 			const std::filesystem::path file = GetPresetFile(presetsDirectory, name);
 			const std::optional<uint64_t> size = FileSystem::IsRegularFile(file) ? FileSystem::GetFileSize(file) : std::nullopt;
@@ -275,6 +279,29 @@ namespace Strata
 			if (!content)
 				Fail(outError, fmt::format("The {} preset's file '{}' is no particle effect: {}", name, FileSystem::ToUTF8(file), error));
 			return content;
+		}
+
+		const PresetLight* FindPresetLight(std::string_view preset)
+		{
+			// The Showcase fire pit's light (Tools/GenerateShowcaseProps.py, its scene's Fire entity): its color, height and
+			// source, brighter (600 cd, the Showcase's is 400) so that the ground it lights weighs more in a new project's auto
+			// exposure, and with a narrower shadow filter: on open ground the widest (8 texels) darkens everything beyond the
+			// square right below the light.
+			static const PresetLight s_FireLight = []()
+			{
+				PresetLight light;
+				light.Name = "Fire Light";
+				light.Translation = glm::vec3(0.0f, 1.2f, 0.0f);
+				light.Light.Color = glm::vec3(1.0f, 0.55f, 0.25f);
+				light.Light.Intensity = 600.0f;
+				light.Light.Range = 12.0f;
+				light.Light.SourceRadius = 0.25f;
+				light.Light.CastShadows = true;
+				light.Light.ShadowNormalBias = 3.0f;
+				light.Light.ShadowFilterRadius = 3.0f;
+				return light;
+			}();
+			return FindPresetName(preset) == "Fire" ? &s_FireLight : nullptr;
 		}
 
 		std::optional<std::vector<PresetFlipbook>> FindPresetFlipbooks(const std::filesystem::path& presetsDirectory, const nlohmann::json& content,
@@ -382,18 +409,9 @@ namespace Strata
 
 		bool MatchesPresetContent(EditorContext& context, AssetHandle effect, const nlohmann::json& presetContent)
 		{
+			// Both are canonical (ReadContent's and MakePresetContent's).
 			const std::optional<nlohmann::json> content = ReadContent(context, effect);
-			if (!content)
-				return false;
-			std::vector<std::string> warnings;
-			const std::optional<ParticleSystemData> data = ParticleSystemAsset::DataFromJson(presetContent, GetRegistry(), &warnings);
-			return data && *content == ParticleSystemAsset::DataToJson(*data, GetRegistry());
-		}
-
-		bool MatchesPreset(EditorContext& context, AssetHandle effect, std::string_view preset)
-		{
-			const std::optional<nlohmann::json> made = MakePresetContent(context.GetPresetsDirectory(), preset);
-			return made && MatchesPresetContent(context, effect, *made);
+			return content && *content == presetContent;
 		}
 
 		bool WriteContent(EditorContext& context, AssetHandle effect, const nlohmann::json& content, const Edit& edit, std::string* outError,

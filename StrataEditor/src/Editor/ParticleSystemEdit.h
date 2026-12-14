@@ -3,7 +3,10 @@
 #include "Editor/EditorCommands.h"
 
 #include <Strata/Asset/AssetTypes.h>
+#include <Strata/Renderer/RendererComponents.h>
 #include <Strata/VFX/ParticleSystemAsset.h>
+
+#include <glm/glm.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -41,9 +44,21 @@ namespace Strata
 		std::string FindPresetName(std::string_view preset);
 		// The document of a preset made from a file (`presetsDirectory`/VFX/<Name>.stparticles); empty for Empty and unknown names.
 		std::filesystem::path GetPresetFile(const std::filesystem::path& presetsDirectory, std::string_view preset);
-		// The content of a preset (its "ParticleSystem" object, in the canonical form), or nullopt with the reason for a name no
-		// preset has (case ignored) and a preset file that is missing or does not read. Reads the preset's file (a few KiB).
+		// The content of a preset (its "ParticleSystem" object, in the canonical form ReadContent gives), or nullopt with the
+		// reason for a name no preset has (case ignored) and a preset file that is missing or does not read. Reads the preset's
+		// file (a few KiB): the commands keep what they read.
 		std::optional<nlohmann::json> MakePresetContent(const std::filesystem::path& presetsDirectory, std::string_view preset, std::string* outError = nullptr);
+
+		// The light a preset's entity gets as a child when it is placed (vfx.addPreset, Shift+A > Effects): flames light what
+		// is around them, and particles light nothing, so Fire comes with a warm, shadowed point light (the Showcase fire pit's,
+		// brighter) 1.2 m above its origin. Null for the presets without one.
+		struct PresetLight
+		{
+			std::string_view Name;
+			glm::vec3 Translation = glm::vec3(0.0f);
+			PointLightComponent Light;
+		};
+		const PresetLight* FindPresetLight(std::string_view preset);
 		// "Fire, Smoke, Sparks, Dust, Empty": the preset names, for messages and schemas.
 		std::string ListPresets();
 
@@ -73,9 +88,8 @@ namespace Strata
 		std::optional<nlohmann::json> ReadContent(EditorContext& context, AssetHandle effect, std::string* outError = nullptr,
 			EditorCommandError* outErrorKind = nullptr, std::vector<std::string>* outDropped = nullptr);
 		// Whether an effect of the project holds a preset's content as it was made (vfx.addPreset reuses only such an asset):
-		// `presetContent` is MakePresetContent's (MatchesPresetContent), or the preset is read from the context's presets directory.
+		// `presetContent` is MakePresetContent's.
 		bool MatchesPresetContent(EditorContext& context, AssetHandle effect, const nlohmann::json& presetContent);
-		bool MatchesPreset(EditorContext& context, AssetHandle effect, std::string_view preset);
 
 		// How WriteContent applies a change.
 		struct Edit

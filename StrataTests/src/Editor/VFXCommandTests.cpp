@@ -19,7 +19,9 @@
 #include <Strata/VFX/ParticleWorld.h>
 #include <Strata/VFX/VFXComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/VFX/ParticleModules.h>
 #include <Strata/VFX/ParticleSystemAsset.h>
+#include <Strata/Renderer/RendererComponents.h>
 
 #include <algorithm>
 #include <chrono>
@@ -50,8 +52,31 @@ namespace
 		return specification;
 	}
 
-	// An editor with a project holding the Fire preset as "Effects/Fire.stparticles" (and its flipbooks in Effects/Flipbooks),
-	// or with no effect (withFire false). The presets are the editor's (beside the executable) unless a directory is given.
+	// The Fire preset's content without its textures: what the tests of commands that need no flipbooks start from, so that
+	// they import none.
+	nlohmann::json MakeUntexturedFire(const std::filesystem::path& presetsDirectory)
+	{
+		std::string error;
+		std::optional<nlohmann::json> content = ParticleSystemEdit::MakePresetContent(presetsDirectory, "Fire", &error);
+		REQUIRE_MESSAGE(content.has_value(), error);
+		for (nlohmann::json& emitter : (*content)["Emitters"])
+		{
+			emitter["Renderer"]["Texture"] = UUIDToJson(UUID::Null());
+			emitter["Renderer"]["NormalMap"] = UUIDToJson(UUID::Null());
+		}
+		return *content;
+	}
+
+	// How VFXProject's project starts.
+	enum class StartingFire
+	{
+		None,       // No effect
+		Untextured, // The Fire preset without its textures, from content (no flipbook is imported)
+		Preset      // The Fire preset, with its flipbooks in Effects/Flipbooks
+	};
+
+	// An editor with a project holding a Fire as "Effects/Fire.stparticles" (see StartingFire). The presets are the editor's
+	// (beside the executable) unless a directory is given.
 	struct VFXProject
 	{
 		EditorContext Context;
@@ -59,17 +84,35 @@ namespace
 		std::filesystem::path Directory;
 		AssetHandle Fire = UUID::Null();
 		std::filesystem::path FireFile;
+		nlohmann::json FireContent; // What vfx.create was given (the preset's content for Preset)
 		nlohmann::json FireCreated;
 
-		explicit VFXProject(const std::string& name, bool withFire = true, const std::filesystem::path& presetsDirectory = {})
+		explicit VFXProject(const std::string& name, StartingFire fire = StartingFire::Untextured, const std::filesystem::path& presetsDirectory = {})
 			: Context(MakeSpecification(presetsDirectory)), Directory(CreateTemporaryDirectory(name) / "Game")
 		{
 			Run("project.create", { { "directory", FileSystem::ToUTF8(Directory) }, { "name", "Game" } });
-			if (!withFire)
+			if (fire == StartingFire::None)
 				return;
-			FireCreated = Run("vfx.create", { { "path", "Effects/Fire" }, { "preset", "Fire" } });
+			if (fire == StartingFire::Preset)
+			{
+				FireContent = *ParticleSystemEdit::MakePresetContent(Context.GetPresetsDirectory(), "Fire");
+				FireCreated = Run("vfx.create", { { "path", "Effects/Fire" }, { "preset", "Fire" } });
+			}
+			else
+			{
+				FireContent = MakeUntexturedFire(Context.GetPresetsDirectory());
+				FireCreated = Run("vfx.create", { { "path", "Effects/Fire" }, { "content", FireContent } });
+			}
 			Fire = *UUIDFromJson(FireCreated["asset"]);
 			FireFile = Context.GetAssetManager()->GetAbsolutePath(Fire);
+		}
+
+		// Whether the project's asset directory has the folder (relative, '/' separators), on disk and in the index.
+		bool HasFolder(const std::string& folder)
+		{
+			const bool indexed = Context.GetAssetManager()->HasFolder(folder);
+			CHECK(indexed == std::filesystem::is_directory(Directory / "Assets" / FileSystem::FromUTF8(folder)));
+			return indexed;
 		}
 
 		nlohmann::json Run(std::string_view name, const nlohmann::json& parameters = nlohmann::json::object())
@@ -178,21 +221,27 @@ TEST_SUITE("Editor.VFX")
 			CHECK(FileSystem::ReadText(file) == document);
 			CHECK(FileSystem::ReadText(ParticleSystemEdit::GetPresetFile(source, preset)) == document);
 		}
+		// Empty too is in the canonical form (what MatchesPresetContent compares).
+		const std::optional<nlohmann::json> empty = ParticleSystemEdit::MakePresetContent(presets, "Empty");
+		REQUIRE(empty.has_value());
+		const std::optional<ParticleSystemData> emptyData = ParticleSystemAsset::DataFromJson(*empty, ParticleModuleRegistry::GetProcessRegistry(), nullptr);
+		REQUIRE(emptyData.has_value());
+		CHECK(ParticleSystemAsset::DataToJson(*emptyData, ParticleModuleRegistry::GetProcessRegistry()) == *empty);
 		CHECK(ParticleSystemEdit::FindPresetName("fire") == "Fire");
 		CHECK(ParticleSystemEdit::MakePresetContent(presets, "fire").has_value());
 		std::string error;
 		CHECK_FALSE(ParticleSystemEdit::MakePresetContent(presets, "Rain", &error).has_value());
 		CHECK(error.find("no preset") != std::string::npos);
 		// Without the presets' files only Empty is made; the others say what is missing.
-		const std::filesystem::path empty = CreateTemporaryDirectory("VFXNoPresets");
-		CHECK(ParticleSystemEdit::MakePresetContent(empty, "Empty").has_value());
-		CHECK_FALSE(ParticleSystemEdit::MakePresetContent(empty, "Fire", &error).has_value());
+		const std::filesystem::path none = CreateTemporaryDirectory("VFXNoPresets");
+		CHECK(ParticleSystemEdit::MakePresetContent(none, "Empty").has_value());
+		CHECK_FALSE(ParticleSystemEdit::MakePresetContent(none, "Fire", &error).has_value());
 		CHECK(error.find("missing") != std::string::npos);
 	}
 
 	TEST_CASE("A preset's flipbooks come into the project with their handles and import settings, one undo step with the effect")
 	{
-		VFXProject project("VFXPresetFlipbooks");
+		VFXProject project("VFXPresetFlipbooks", StartingFire::Preset);
 		EditorAssetManager& assets = *project.Context.GetAssetManager();
 		CHECK(project.FireCreated["flipbooks"] == nlohmann::json({ "Effects/Flipbooks/Flame_mask.png", "Effects/Flipbooks/Smoke_mask.png",
 			"Effects/Flipbooks/Smoke_nor_gl.png" }));
@@ -210,18 +259,22 @@ TEST_SUITE("Editor.VFX")
 		CHECK(project.Loaded(project.Fire)->GetData().Emitters.size() == 3);
 		CHECK_FALSE(project.Context.IsSceneModified());
 
-		// One step: undo moves the effect and its flipbooks to the trash, redo brings them back with their handles.
+		// One step: undo moves the effect and its flipbooks to the trash and removes the folders the copy made (the asset tree
+		// is as before), redo brings them back with their handles.
 		const std::filesystem::path flame = assets.GetAbsolutePath(c_FlameFlipbook);
 		CHECK(project.Context.GetUndoStack().GetUndoName() == "Create Effects/Fire.stparticles");
 		project.Run("edit.undo");
 		CHECK_FALSE(FileSystem::Exists(project.FireFile));
 		CHECK_FALSE(FileSystem::Exists(flame));
 		CHECK_FALSE(assets.GetMetadata(c_SmokeNormals).has_value());
+		CHECK_FALSE(project.HasFolder("Effects/Flipbooks"));
+		CHECK_FALSE(project.HasFolder("Effects"));
 		CHECK_FALSE(project.Context.GetUndoStack().CanUndo());
 		project.Run("edit.redo");
 		CHECK(FileSystem::Exists(project.FireFile));
 		CHECK(FileSystem::Exists(flame));
 		CHECK(assets.GetMetadata(c_SmokeNormals).has_value());
+		CHECK(project.HasFolder("Effects/Flipbooks"));
 
 		// A preset whose flipbooks the project has copies none: Smoke and Dust draw the smoke's flipbook.
 		const nlohmann::json smoke = project.Run("vfx.create", { { "path", "Effects/Smoke" }, { "preset", "Smoke" } });
@@ -234,7 +287,7 @@ TEST_SUITE("Editor.VFX")
 
 	TEST_CASE("Two presets placed in one frame share the import of the flipbooks both draw")
 	{
-		VFXProject project("VFXPresetFlipbooksTwice", false);
+		VFXProject project("VFXPresetFlipbooksTwice", StartingFire::None);
 		EditorCommandResult fire = project.Commands.Execute(project.Context, "vfx.addPreset", { { "preset", "Fire" } });
 		EditorCommandResult smoke = project.Commands.Execute(project.Context, "vfx.addPreset", { { "preset", "Smoke" }, { "translation", { 2, 0, 0 } } });
 		REQUIRE(fire.IsPending());
@@ -260,6 +313,7 @@ TEST_SUITE("Editor.VFX")
 		project.Run("edit.undo");
 		project.FinishSaves();
 		CHECK_FALSE(project.Context.GetAssetManager()->GetMetadata(c_SmokeFlipbook).has_value());
+		CHECK_FALSE(project.HasFolder("Effects"));
 		CHECK_FALSE(project.Context.GetUndoStack().CanUndo());
 	}
 
@@ -269,7 +323,7 @@ TEST_SUITE("Editor.VFX")
 		const std::filesystem::path presets = CreateTemporaryDirectory("VFXPresetsIncomplete") / "Presets";
 		std::filesystem::copy(EditorContext::GetDefaultPresetsDirectory(), presets, std::filesystem::copy_options::recursive);
 		REQUIRE(std::filesystem::remove(presets / "VFX" / "Flipbooks" / "Flame_mask.png.meta"));
-		VFXProject project("VFXPresetMissingFlipbook", false, presets);
+		VFXProject project("VFXPresetMissingFlipbook", StartingFire::None, presets);
 		const EditorCommandResult refused = project.Try("vfx.addPreset", { { "preset", "Fire" } });
 		CHECK_FALSE(refused.Success);
 		CHECK(refused.Error.find("F9E15343318C3AD2") != std::string::npos);
@@ -282,9 +336,84 @@ TEST_SUITE("Editor.VFX")
 		CHECK(smoke["flipbooks"].size() == 2);
 	}
 
+	TEST_CASE("A preset flipbook that fails to import leaves every flipbook that came in to one undo step, which takes them all back")
+	{
+		// A copy of the editor's presets whose smoke flipbook (the second of Fire's three) is no PNG, its .meta kept.
+		const std::filesystem::path presets = CreateTemporaryDirectory("VFXPresetsDamaged") / "Presets";
+		std::filesystem::copy(EditorContext::GetDefaultPresetsDirectory(), presets, std::filesystem::copy_options::recursive);
+		REQUIRE(FileSystem::WriteText(presets / "VFX" / "Flipbooks" / "Smoke_mask.png", "not a PNG"));
+		VFXProject project("VFXPresetDamagedFlipbook", StartingFire::None, presets);
+		EditorAssetManager& assets = *project.Context.GetAssetManager();
+		const size_t entities = project.Context.GetEditScene()->GetEntityCount();
+		const EditorCommandResult refused = project.Try("vfx.addPreset", { { "preset", "Fire" } });
+		CHECK_FALSE(refused.Success);
+		CHECK(refused.Error.find("Smoke_mask.png") != std::string::npos);
+		project.FinishSaves();
+		// The flipbooks before and after the failed one came in, and the effect was not written.
+		CHECK(assets.GetMetadata(c_FlameFlipbook).has_value());
+		CHECK(assets.GetMetadata(c_SmokeNormals).has_value());
+		CHECK_FALSE(assets.GetMetadata(c_SmokeFlipbook).has_value());
+		CHECK_FALSE(FileSystem::Exists(project.Directory / "Assets" / "Effects" / "Fire.stparticles"));
+		CHECK(project.Context.GetEditScene()->GetEntityCount() == entities);
+		// One step holds both, and the folders: undo leaves the asset tree as it was.
+		REQUIRE(project.Context.GetUndoStack().GetCount() == 1);
+		CHECK(project.Context.GetUndoStack().GetUndoName() == "Copy the flipbooks of Effects/Fire.stparticles");
+		project.Run("edit.undo");
+		CHECK_FALSE(assets.GetMetadata(c_FlameFlipbook).has_value());
+		CHECK_FALSE(assets.GetMetadata(c_SmokeNormals).has_value());
+		CHECK_FALSE(project.HasFolder("Effects"));
+	}
+
+	TEST_CASE("A placed Fire comes with its light, and a reused effect whose flipbooks were removed brings them back, one undo step each")
+	{
+		VFXProject project("VFXFireLight", StartingFire::Preset);
+		EditorAssetManager& assets = *project.Context.GetAssetManager();
+		const size_t entities = project.Context.GetEditScene()->GetEntityCount();
+		const nlohmann::json placed = project.Run("vfx.addPreset", { { "preset", "Fire" }, { "translation", { 2, 0, 0 } } });
+		CHECK(placed["created"] == false);
+		CHECK(placed["flipbooks"].empty());
+		const Entity fire = project.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(placed["id"]));
+		REQUIRE(fire);
+		const Entity light = project.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(placed["light"]));
+		REQUIRE(light);
+		CHECK(light.GetParent() == fire);
+		CHECK(light.GetName() == "Fire Light");
+		REQUIRE(light.HasComponent<PointLightComponent>());
+		const PointLightComponent& component = light.GetComponent<PointLightComponent>();
+		CHECK(component.Intensity == doctest::Approx(ParticleSystemEdit::FindPresetLight("Fire")->Light.Intensity));
+		CHECK(component.CastShadows);
+		CHECK(light.GetComponent<TransformComponent>().Translation == glm::vec3(0.0f, 1.2f, 0.0f));
+		CHECK(ParticleSystemEdit::FindPresetLight("fire") != nullptr);
+		CHECK(ParticleSystemEdit::FindPresetLight("Smoke") == nullptr);
+		// One step takes both back.
+		CHECK(project.Context.GetUndoStack().GetUndoName() == "Add Fire");
+		const size_t steps = project.Context.GetUndoStack().GetCount();
+		project.Run("edit.undo");
+		CHECK(project.Context.GetEditScene()->GetEntityCount() == entities);
+		project.Run("edit.redo");
+		CHECK(project.Context.GetEditScene()->GetEntityCount() == entities + 2);
+
+		// The flame's flipbook trashed (forced: the effect uses it): the next Fire reuses the effect and brings the flipbook
+		// back with its handle, in the placement's step.
+		const std::filesystem::path flame = assets.GetAbsolutePath(c_FlameFlipbook);
+		project.Run("asset.delete", { { "asset", UUIDToJson(c_FlameFlipbook) }, { "force", true } });
+		REQUIRE_FALSE(assets.GetMetadata(c_FlameFlipbook).has_value());
+		const nlohmann::json again = project.Run("vfx.addPreset", { { "preset", "Fire" } });
+		CHECK(again["created"] == false);
+		CHECK(*UUIDFromJson(again["asset"]) == project.Fire);
+		CHECK(again["flipbooks"] == nlohmann::json({ "Effects/Flipbooks/Flame_mask.png" }));
+		CHECK(assets.GetMetadata(c_FlameFlipbook).has_value());
+		CHECK(FileSystem::Exists(flame));
+		CHECK(project.Context.GetUndoStack().GetCount() == steps + 2);
+		CHECK(project.Context.GetUndoStack().GetUndoName() == "Add Fire");
+		project.Run("edit.undo");
+		CHECK_FALSE(assets.GetMetadata(c_FlameFlipbook).has_value());
+		CHECK(project.Context.GetEditScene()->GetEntityCount() == entities + 2);
+	}
+
 	TEST_CASE("vfx.create writes the preset's document in the background, never over a file, and undo trashes it")
 	{
-		VFXProject project("VFXCreate");
+		VFXProject project("VFXCreate", StartingFire::Preset);
 		CHECK(project.FireFile.filename() == "Fire.stparticles");
 		const std::optional<nlohmann::json> written = JsonUtils::Parse(project.ReadFile(project.FireFile));
 		REQUIRE(written.has_value());
@@ -453,12 +582,11 @@ TEST_SUITE("Editor.VFX")
 		CHECK(project.Loaded(fire)->GetData().Emitters.size() == 1);
 
 		// Every one of them was a step: undoing them all gives the preset's document back.
-		const std::optional<nlohmann::json> preset = ParticleSystemEdit::MakePresetContent(project.Context.GetPresetsDirectory(), "Fire");
 		while (project.Context.GetUndoStack().GetUndoName() != "Create Effects/Fire.stparticles")
 			project.Run("edit.undo");
 		const std::optional<nlohmann::json> written = JsonUtils::Parse(project.ReadFile(project.FireFile));
 		REQUIRE(written.has_value());
-		CHECK(*ParticleSystemEdit::BuildDocument(*preset) == JsonUtils::Dump(*written, 1, '\t') + "\n");
+		CHECK(*ParticleSystemEdit::BuildDocument(project.FireContent) == JsonUtils::Dump(*written, 1, '\t') + "\n");
 	}
 
 	TEST_CASE("vfx.get describes the effect, its capacities and every module type")
@@ -999,8 +1127,10 @@ TEST_SUITE("Editor.VFX.Placement")
 		const AssetHandle fresh = *UUIDFromJson(second["asset"]);
 		CHECK(fresh != sparks);
 		CHECK(project.ReadFile(project.Context.GetAssetManager()->GetAbsolutePath(sparks)) == changed);
-		CHECK(ParticleSystemEdit::MatchesPreset(project.Context, fresh, "Sparks"));
-		CHECK_FALSE(ParticleSystemEdit::MatchesPreset(project.Context, sparks, "Sparks"));
+		const nlohmann::json sparksPreset = *ParticleSystemEdit::MakePresetContent(project.Context.GetPresetsDirectory(), "Sparks");
+		CHECK(ParticleSystemEdit::MatchesPresetContent(project.Context, fresh, sparksPreset));
+		CHECK_FALSE(ParticleSystemEdit::MatchesPresetContent(project.Context, sparks, sparksPreset));
+		CHECK_FALSE(first.contains("light"));
 		const Entity child = project.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(second["id"]));
 		REQUIRE(child);
 		CHECK(child.GetParent() == made);

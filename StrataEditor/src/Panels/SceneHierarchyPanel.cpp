@@ -221,21 +221,25 @@ namespace Strata
 			const char* Icon;
 			const char* Name; // ParticleSystemEdit's preset
 			const char* Description;
+			bool Textured; // Draws flipbooks of the editor's presets, which the first placement copies into the project
 		};
 		constexpr EffectPreset c_EffectPresets[] = {
-			{ Icons::Flame, "Fire", "A campfire: flames, embers and smoke" },
-			{ Icons::CloudFog, "Smoke", "A rising column of smoke" },
-			{ Icons::Sparkles, "Sparks", "Sparks in bursts that bounce on the surface they start from" },
-			{ Icons::Wind, "Dust", "Dust stirred up near the ground" },
-			{ Icons::Sparkle, "Empty", "One plain emitter to start from" } };
+			{ Icons::Flame, "Fire", "A campfire: flames, embers and smoke, with a warm light that shines on what is around it", true },
+			{ Icons::CloudFog, "Smoke", "A rising column of smoke", true },
+			{ Icons::Sparkles, "Sparks", "Sparks in bursts that bounce on the surface they start from", true },
+			{ Icons::Wind, "Dust", "Dust stirred up near the ground", true },
+			{ Icons::Sparkle, "Empty", "One plain emitter to start from", false } };
 
-		// A menu row's tooltip: its description, wrapped at a width relative to the font, and how the presets share effects.
-		void DrawEffectPresetTooltip(const char* description)
+		// A menu row's tooltip: its description, wrapped at a width relative to the font, where its textures go and how the presets
+		// share effects.
+		void DrawEffectPresetTooltip(const EffectPreset& preset)
 		{
 			if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) || !ImGui::BeginTooltip())
 				return;
 			ImGui::PushTextWrapPos(ImGui::GetFontSize() * 24.0f);
-			ImGui::TextUnformatted(description);
+			ImGui::TextUnformatted(preset.Description);
+			if (preset.Textured)
+				ImGui::TextColored(UI::GetThemeColors().TextSecondary, "%s", "The first one copies its textures into Effects/Flipbooks.");
 			ImGui::TextColored(UI::GetThemeColors().TextSecondary, "%s",
 				"Effects you place from one preset share an effect until you change it; after that a new copy is made.");
 			ImGui::PopTextWrapPos();
@@ -446,7 +450,7 @@ namespace Strata
 				const std::string label = fmt::format("{}  {}", preset.Icon, preset.Name);
 				const bool chosen = ImGui::MenuItem(label.c_str());
 				UI::ItemProbe::Record(fmt::format("Create.Effects.{}", preset.Name));
-				DrawEffectPresetTooltip(preset.Description);
+				DrawEffectPresetTooltip(preset);
 				if (!chosen)
 					continue;
 				auto action = [&context, &commands, &runner, name = std::string(preset.Name), parent, at]()

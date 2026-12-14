@@ -87,16 +87,19 @@ namespace Strata
 		std::optional<TrashedAssets> m_Trashed; // While undone
 	};
 
-	// A folder created: undo removes it while it is empty.
+	// A folder created: undo removes it while it is empty. With `keepWhileUsed` (a folder a step's files went into, as an
+	// effect preset's flipbooks): undo leaves it, and succeeds, when it holds something by then, and redo succeeds when it is
+	// there.
 	class AssetFolderCreateAction final : public AssetFileAction
 	{
 	public:
-		AssetFolderCreateAction(EditorAssetManager& assets, std::string path);
+		AssetFolderCreateAction(EditorAssetManager& assets, std::string path, bool keepWhileUsed = false);
 
 		bool Execute(std::string* outError) override;
 		bool Undo(std::string* outError) override;
 	private:
 		std::string m_Path;
+		bool m_KeepWhileUsed;
 	};
 
 }
