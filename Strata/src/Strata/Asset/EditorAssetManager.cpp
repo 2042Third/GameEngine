@@ -370,8 +370,8 @@ namespace Strata
 
 			bool IsCancelled() const { return Strata::IsCancelled(m_Cancel); }
 
-			// A file and the files its importer reads beside it.
-			ExternalImportItem CopyExternalFile(const std::filesystem::path& file, const std::filesystem::path& targetDirectory)
+			// A file and the files its importer reads beside it; with `keepMeta` also its .meta file, when it has one.
+			ExternalImportItem CopyExternalFile(const std::filesystem::path& file, const std::filesystem::path& targetDirectory, bool keepMeta = false)
 			{
 				ExternalImportItem item;
 				item.Source = file;
@@ -445,6 +445,9 @@ namespace Strata
 					return item;
 				// The file itself first: ImportExternal registers it before the files it reads.
 				std::rotate(item.Files.begin(), item.Files.end() - 1, item.Files.end());
+				// Its .meta beside the copy (a name made unique keeps it): registering it reads its handle and settings.
+				if (keepMeta && FileSystem::IsRegularFile(GetMetaPath(file)) && !Copy(GetMetaPath(file), GetMetaPath(destination), item))
+					return item;
 				item.Path = Relative(destination);
 				return item;
 			}
@@ -3469,7 +3472,7 @@ namespace Strata
 			};
 			ExternalCopy copier(assetDirectory, &task->Cancel, createdFolders, claim);
 			for (const std::filesystem::path& file : request.Files)
-				items.push_back(copier.CopyExternalFile(file, directory));
+				items.push_back(copier.CopyExternalFile(file, directory, request.KeepMetaFiles));
 			for (const std::filesystem::path& folder : request.Directories)
 				items.push_back(copier.CopyExternalFolder(folder, directory));
 			if (copier.IsCancelled())

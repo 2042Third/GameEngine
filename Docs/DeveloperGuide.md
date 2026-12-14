@@ -1827,7 +1827,9 @@ registration (and the tests'), and any a module registers. They hold for every p
   running and what a started one wrote, with the .meta files its preparation wrote, taken back before the import
   finishes, while the file watcher still leaves those files alone; callers wait for `ExternalImport::GetCopyJob` before
   they change or remove the sources); an importer whose files name others (a glTF's buffers and images) lists them in
-  `FindExternalFiles` (with `ReadsExternalFiles`), so the copy brings them along, and messages that can quote file bytes
+  `FindExternalFiles` (with `ReadsExternalFiles`), so the copy brings them along; `ExternalImportRequest::KeepMetaFiles`
+  brings a file's `.meta` along too (its handle and import settings, unless the project has the handle: the editor's
+  effect presets' flipbooks), and messages that can quote file bytes
   are made valid UTF-8 (`StringUtils::MakeValidUTF8`).
   **Registering and applying touch no file on the main thread.** A scan prepares every file on jobs
   (`EditorAssetManager::BeginScan`: `.meta` files read once and written by the job when missing or given a new handle,
