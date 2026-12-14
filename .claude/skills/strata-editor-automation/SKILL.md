@@ -479,8 +479,9 @@ the prefab. **Prefab edit mode**: `prefab.edit {"prefab"}` (or `{"entity"}` of a
 edited scene and parks the scene as it is (history, selection, unsaved changes); edits, `edit.undo` and `scene.save` (which
 writes the prefab) then work on the prefab; `prefab.endEdit {"save"?: true, "force"?}` returns, and the scene's instances
 take the change except their overrides (one undo step, "Update Instances of ..."). `editor.status`'s `prefabEdit` says
-whether a prefab is edited (`{prefab, path, name, modified, outerScene}`); `play.start`, `scene.saveAs` and instantiating
-the prefab into itself are refused meanwhile, and models cannot be edited. While playing, revert and unpack change the running copy (their answers carry a `warning`) and apply is
+whether a prefab is edited (`{prefab, path, name, modified, outerScene}`); `play.start`, `scene.saveAs`, `scene.setSettings`
+and placing instances of any prefab or model into it (prefabs do not nest yet) are refused meanwhile, as is saving it
+empty, and models cannot be edited. The root's transform and name stay each instance's own: change its children or other components. While playing, revert and unpack change the running copy (their answers carry a `warning`) and apply is
 refused; while a scene is being opened, apply, revert, unpack and a linking `prefab.create` are refused like every edit. The root's transform and name always stay the instance's own. Imported models are instantiated the same way
 but cannot be applied to (unpack them, or make a prefab of the instance with `"force": true`).
 
