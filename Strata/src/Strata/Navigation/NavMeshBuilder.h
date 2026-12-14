@@ -32,12 +32,13 @@ namespace Strata
 	struct NavMeshBakeResult
 	{
 		Ref<NavMeshAsset> NavMesh;         // Every tile that has walkable polygons; null when the bake failed or was cancelled
-		std::vector<std::string> Warnings; // Recast's warnings and errors, collected per tile and logged once
+		std::string Document;              // NavMesh serialized (NavMeshAsset::Serialize, made on the bake's job): its file's bytes
+		std::vector<std::string> Warnings; // Recast's warnings and errors, collected per tile (navigation.bake reports them)
 		std::string Error;                 // Why there is no navigation mesh
 		uint32_t TilesBuilt = 0;           // Tiles Recast ran for
 		uint32_t TilesReused = 0;          // Tiles whose input hash matched a previous tile, kept as they were
 		uint32_t TriangleCount = 0;        // Triangles of the static geometry
-		double Milliseconds = 0.0;         // From the start to the last tile
+		double Milliseconds = 0.0;         // From the start to the last tile and the document
 	};
 
 	// Bakes a navigation mesh from static geometry: one background job triangulates the shapes and lists each tile's

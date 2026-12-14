@@ -7,6 +7,7 @@
 #include "Editor/StreamingView.h"
 #include "TestHelpers.h"
 
+#include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/UUID.h>
@@ -17,9 +18,11 @@
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
 
+#include <chrono>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <thread>
 
 using namespace Strata;
 
@@ -106,8 +109,8 @@ TEST_SUITE("Editor.Navigation")
 		CHECK(project.Error("navigation.bake").find("no active NavMesh Surface") != std::string::npos);
 		const UUID surface = project.AddSurface();
 		// A scene never saved has no folder for its navigation mesh.
-		if (!project.Context.GetSceneHandle().IsValid())
-			CHECK(project.Error("navigation.bake").find("Save the scene first") != std::string::npos);
+		REQUIRE_FALSE(project.Context.GetSceneHandle().IsValid());
+		CHECK(project.Error("navigation.bake").find("Save the scene first") != std::string::npos);
 		project.Run("scene.saveAs", { { "path", "Levels/Ruin.stscene" } });
 		CHECK(project.Error("navigation.bake", { { "scope", "some" } }).find("scope") != std::string::npos);
 		const nlohmann::json notSurface = project.Run("entity.create", { { "name", "Plain" } });
@@ -138,6 +141,11 @@ TEST_SUITE("Editor.Navigation")
 		CHECK(second["tilesReused"] == second["tiles"]);
 		CHECK(second["tilesBuilt"] == 0);
 		CHECK(project.GetHistorySize() == history + 1);
+		CHECK(second["gatherMilliseconds"].get<double>() >= 0.0);
+		// "all" (the default) builds every tile again.
+		const nlohmann::json all = project.Run("navigation.bake", { { "scope", "all" } });
+		CHECK(all["tilesBuilt"] == all["tiles"]);
+		CHECK(all["tilesReused"] == 0);
 
 		// Undo takes the asset away with its file; redo brings both back.
 		project.Run("edit.undo");
@@ -195,6 +203,8 @@ TEST_SUITE("Editor.Navigation")
 		CHECK(closest["found"] == true);
 		CHECK(std::abs(closest["point"][1].get<float>()) < 0.3f);
 		CHECK(project.Run("navigation.closestPoint", { { "position", { -5, 30, -5 } }, { "maxDistance", 1.0 } })["found"] == false);
+		CHECK(project.Execute("navigation.closestPoint", { { "position", { 0, 0, 0 } }, { "maxDistance", 0.0 } }).ErrorKind == EditorCommandError::InvalidParameters);
+		CHECK(project.Execute("navigation.closestPoint", { { "position", { 0, 0, 0 } }, { "maxDistance", 2000.0 } }).ErrorKind == EditorCommandError::InvalidParameters);
 
 		// In play the running scene's mesh answers; bakes and clears wait for the edited scene.
 		project.Run("play.start");
@@ -245,5 +255,150 @@ TEST_SUITE("Editor.Navigation")
 		// The viewport's setting turns it on.
 		CHECK(project.Run("viewport.setSettings", { { "navigation", true } })["navigation"] == true);
 		CHECK(project.Run("viewport.getSettings")["navigation"] == true);
+	}
+
+	TEST_CASE("A bake that the scene changes under fails without a step, keeps the surface as it was and lets the next bake run")
+	{
+		struct Interruption
+		{
+			const char* Name;
+			const char* Message;
+		};
+		const Interruption interruptions[] = {
+			{ "play", "Play started while the navigation mesh was baked" },
+			{ "new scene", "Another scene was opened while the navigation mesh was baked" },
+			{ "surface deleted", "was deleted while its navigation mesh was baked" },
+			{ "second bake", nullptr },
+		};
+		for (const Interruption& interruption : interruptions)
+		{
+			for (const bool baked : { false, true })
+			{
+				const std::string name = interruption.Name;
+				CAPTURE(name);
+				CAPTURE(baked);
+				NavigationProject project(Tests::CreateTemporaryDirectory("NavigationInterrupted") / "Ruin");
+				project.AddRuin();
+				const UUID surface = project.AddSurface();
+				project.Run("scene.saveAs", { { "path", "Ruin.stscene" } });
+				if (baked)
+					project.Run("navigation.bake");
+				const AssetHandle before = project.GetSurfaceNavMesh(surface);
+				const size_t history = project.GetHistorySize();
+				const Ref<Scene> edited = project.Context.GetEditScene();
+
+				EditorCommandResult bake = project.Commands.Execute(project.Context, "navigation.bake", nlohmann::json::object());
+				REQUIRE(bake.IsPending());
+				CHECK(project.Context.GetNavMesh().IsBaking());
+				size_t expectedHistory = history;
+				if (name == "play")
+					project.Run("play.start");
+				else if (name == "new scene")
+					project.Run("scene.new", { { "force", true } });
+				else if (name == "surface deleted")
+				{
+					project.Run("entity.delete", { { "entities", { IdOf(surface) } } });
+					expectedHistory++;
+				}
+				else
+					CHECK(project.Error("navigation.bake").find("A navigation bake is running") != std::string::npos);
+
+				bake = Tests::CompleteCommand(project.Context, std::move(bake));
+				CHECK(project.Context.GetNavMesh().IsBaking() == false);
+				if (interruption.Message)
+				{
+					CHECK_FALSE(bake.Success);
+					CHECK(bake.Error.find(interruption.Message) != std::string::npos);
+				}
+				else
+				{
+					// The bake that ran on: a first bake's step.
+					CHECK(bake.Success);
+					expectedHistory += baked ? 0 : 1;
+				}
+				if (name == "new scene")
+					continue;
+				CHECK(project.GetHistorySize() == expectedHistory);
+				if (name == "play")
+					project.Run("play.stop");
+				if (name == "surface deleted")
+				{
+					project.Run("edit.undo");
+					REQUIRE(project.Context.GetEditScene() == edited);
+				}
+				if (interruption.Message)
+					CHECK(project.GetSurfaceNavMesh(surface) == before);
+				// The next bake runs.
+				CHECK(project.Run("navigation.bake")["polygons"].get<uint32_t>() > 0);
+			}
+		}
+	}
+
+	TEST_CASE("A first bake interrupted after its file was written says where the file is and records no step")
+	{
+		NavigationProject project(Tests::CreateTemporaryDirectory("NavigationWritten") / "Ruin");
+		project.AddRuin();
+		const UUID surface = project.AddSurface();
+		project.Run("scene.saveAs", { { "path", "Ruin.stscene" } });
+		const size_t history = project.GetHistorySize();
+		const std::filesystem::path file = project.Context.GetAssetManager()->GetAssetDirectory() / "Ruin.stnavmesh";
+
+		// Polled without editor frames, the save's end is never delivered: the bake waits with its file written.
+		EditorCommandResult bake = project.Commands.Execute(project.Context, "navigation.bake", nlohmann::json::object());
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+		while (!FileSystem::Exists(file) && std::chrono::steady_clock::now() < deadline)
+		{
+			REQUIRE_FALSE(PollCommandResult(bake, project.Context));
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		REQUIRE(FileSystem::Exists(file));
+		REQUIRE(bake.IsPending());
+		project.Run("entity.delete", { { "entities", { IdOf(surface) } } });
+		bake = Tests::CompleteCommand(project.Context, std::move(bake));
+		CHECK_FALSE(bake.Success);
+		CHECK(bake.Error.find("'Ruin.stnavmesh' was written") != std::string::npos);
+		CHECK(project.GetHistorySize() == history + 1); // The delete's
+		CHECK(FileSystem::Exists(file));
+		CHECK_FALSE(project.Context.GetNavMesh().IsBaking());
+	}
+
+	TEST_CASE("navigation.bake refuses a surface naming another kind of asset, and warns of no floor and of an agent taller than a span holds")
+	{
+		NavigationProject project(Tests::CreateTemporaryDirectory("NavigationRefusals") / "Ruin");
+		const UUID pillar = project.AddBox("Pillar", glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.1f, 1.0f, 0.1f));
+		const UUID surface = project.AddSurface();
+		project.Run("scene.saveAs", { { "path", "Ruin.stscene" } });
+
+		// component.set refuses another kind of asset; a document written by hand (or an older tool) can still name one.
+		CHECK(project.Error("component.set", { { "entity", IdOf(surface) }, { "component", "NavMeshSurface" },
+			{ "values", { { "NavMesh", UUIDToJson(BuiltinAssets::DefaultMaterial) } } } }).find("is a Material, not a NavMesh") != std::string::npos);
+		Entity entity = project.GetScene().GetEntityByUUID(surface);
+		entity.GetComponent<NavMeshSurfaceComponent>().NavMesh = BuiltinAssets::DefaultMaterial;
+		entity.MarkModified<NavMeshSurfaceComponent>();
+		const size_t history = project.GetHistorySize();
+		CHECK(project.Error("navigation.bake").find("which is not a navigation mesh of the project") != std::string::npos);
+		CHECK(project.GetHistorySize() == history);
+		CHECK(project.GetSurfaceNavMesh(surface) == BuiltinAssets::DefaultMaterial);
+		entity.GetComponent<NavMeshSurfaceComponent>().NavMesh = AssetHandle::Null();
+		entity.MarkModified<NavMeshSurfaceComponent>();
+
+		// A 0.2 m pillar has no floor for the agent.
+		const nlohmann::json bare = project.Run("navigation.bake");
+		bool noFloor = false;
+		for (const nlohmann::json& warning : bare["warnings"])
+			noFloor = noFloor || warning.get<std::string>().find("No walkable surface was found") != std::string::npos;
+		CHECK(noFloor);
+		CHECK(bare["tiles"] == 0);
+		project.Run("entity.delete", { { "entities", { IdOf(pillar) } } });
+
+		// 4 m of 0.01 m cells: 400 cells, beyond Recast's 255.
+		project.AddRuin();
+		project.Run("component.set", { { "entity", IdOf(surface) }, { "component", "NavMeshSurface" },
+			{ "values", { { "AgentHeight", 4.0 }, { "CellHeight", 0.01 } } } });
+		const nlohmann::json tall = project.Run("navigation.bake");
+		bool tooTall = false;
+		for (const nlohmann::json& warning : tall["warnings"])
+			tooTall = tooTall || warning.get<std::string>().find("Raise Cell Height to at least 0.016 m") != std::string::npos;
+		CHECK(tooTall);
 	}
 }

@@ -555,6 +555,12 @@ namespace Strata
 
 			const auto finish = [&state, &result]()
 			{
+				// The file's bytes are made here, on the job, rather than on the main thread that saves them.
+				if (result.NavMesh)
+				{
+					const std::vector<uint8_t> bytes = result.NavMesh->Serialize();
+					result.Document.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+				}
 				result.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - state.StartTime).count();
 			};
 

@@ -191,11 +191,34 @@ namespace Strata
 			Ref<Asset> asset = LoadDocument(*assets, handle, document, outError);
 			if (!asset)
 				return false;
+			return SaveObject(context, handle, std::move(asset), std::string(reinterpret_cast<const char*>(document.data()), document.size()), outError,
+				outSave);
+		}
+
+		bool SaveObject(EditorContext& context, AssetHandle handle, Ref<Asset> asset, std::string document, std::string* outError, uint64_t* outSave)
+		{
+			auto fail = [outError](std::string message)
+			{
+				if (outError)
+					*outError = std::move(message);
+				return false;
+			};
+
+			EditorAssetManager* assets = context.GetAssetManager();
+			if (!assets)
+				return fail("No project is open (project.open or project.create)");
+			const std::optional<AssetMetadata> metadata = assets->GetMetadata(handle);
+			if (!metadata)
+				return fail(fmt::format("Unknown asset {}", handle.ToString()));
+			if (metadata->IsBuiltin() || metadata->IsSubAsset() || GetNativeAssetExtension(metadata->Type).empty())
+				return fail(fmt::format("'{}' is not a document of the project (a material, prefab, scene or animation controller file)", metadata->Name));
+			if (!asset || asset->GetType() != metadata->Type)
+				return fail(fmt::format("'{}' cannot be saved from an object of another type", metadata->Path));
 
 			DocumentSaveRequest request;
 			DocumentSaveItem& item = request.Items.emplace_back();
 			item.Asset = handle;
-			item.Document = std::string(reinterpret_cast<const char*>(document.data()), document.size());
+			item.Document = std::move(document);
 			request.Label = metadata->Path;
 			request.Kind = DocumentSaveKind::AssetEdit;
 			// No save point of the scene's history (its generation is 0, which no history of an open project has, since opening

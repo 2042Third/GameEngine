@@ -45,6 +45,8 @@ namespace Strata
 
 		// How long a bake waits for the meshes of static colliders that are still loading before it bakes without them.
 		constexpr auto c_MaxMeshWait = std::chrono::seconds(30);
+		// The most cells of clearance Recast represents (rcCompactSpan::h has 8 bits).
+		constexpr uint32_t c_MaxClearanceCells = 255;
 		// How long a query waits for the navigation mesh asset to load.
 		constexpr auto c_MaxQueryWait = std::chrono::seconds(10);
 
@@ -93,7 +95,7 @@ namespace Strata
 			}
 			const Entity surface = FindNavMeshSurface(scene);
 			if (!surface)
-				outError = "The scene has no active NavMesh Surface: add one (Add Component > Navigation > NavMesh Surface) to say where agents walk";
+				outError = "The scene has no active NavMesh Surface: add one (Create > Navigation > Surface, which fits it to the level) to say where agents walk";
 			return surface;
 		}
 
@@ -112,21 +114,47 @@ namespace Strata
 		{
 			uint32_t wider = 0;
 			uint32_t higher = 0;
+			float widest = 0.0f;
+			float highest = 0.0f;
+			std::string widestName;
+			std::string highestName;
 			for (const auto [handle, controller] : scene.GetRegistry().view<CharacterControllerComponent>().each())
 			{
-				if (!scene.IsActiveInHierarchy(Entity(handle, &scene)))
+				const Entity entity(handle, &scene);
+				if (!scene.IsActiveInHierarchy(entity))
 					continue;
 				if (controller.Radius > settings.AgentRadius + 1e-4f)
+				{
 					wider++;
+					if (controller.Radius > widest)
+					{
+						widest = controller.Radius;
+						widestName = entity.GetName();
+					}
+				}
 				if (controller.StepHeight > settings.MaxClimb + 1e-4f)
+				{
 					higher++;
+					if (controller.StepHeight > highest)
+					{
+						highest = controller.StepHeight;
+						highestName = entity.GetName();
+					}
+				}
 			}
+			// What to set, and the character that needs it, so that the person does not have to look for it.
 			if (wider > 0)
 				warnings.push_back(fmt::format("{} character controller(s) are wider than the surface's Agent Radius ({} m): paths may lead them through "
-					"gaps they do not fit", wider, settings.AgentRadius));
+					"gaps they do not fit. Set Agent Radius to {} m (the widest: '{}')", wider, settings.AgentRadius, widest, widestName));
 			if (higher > 0)
 				warnings.push_back(fmt::format("{} character controller(s) step higher than the surface's Max Climb ({} m): they can climb steps the "
-					"navigation mesh leaves out", higher, settings.MaxClimb));
+					"navigation mesh leaves out. Set Max Climb to {} m (the highest: '{}')", higher, settings.MaxClimb, highest, highestName));
+			// Recast keeps a span's clearance in 8 bits: an agent taller than 255 cells fits nowhere.
+			const NavMeshBuildSettings sanitized = settings.Sanitized();
+			if (std::ceil(sanitized.AgentHeight / sanitized.CellHeight) > static_cast<float>(c_MaxClearanceCells))
+				warnings.push_back(fmt::format("Agent Height {} m is more than {} cells of Cell Height {} m, which the bake cannot represent: nothing "
+					"is walkable. Raise Cell Height to at least {:.3f} m", sanitized.AgentHeight, c_MaxClearanceCells, sanitized.CellHeight,
+					sanitized.AgentHeight / static_cast<float>(c_MaxClearanceCells)));
 			const float baked = settings.GetTileWorldSize();
 			if (std::abs(baked - settings.TileSize) > 1e-3f)
 				warnings.push_back(fmt::format("Tile Size {} m is not a whole number of cells of {} m: tiles are {} m", settings.TileSize, settings.CellSize, baked));
@@ -150,6 +178,10 @@ namespace Strata
 			NavMeshBuildSettings Settings;
 			AABB Bounds;
 			bool Stale = false; // scope "stale": tiles of the asset whose input did not change are kept
+			// The command's gathering: the bake starts from it when every mesh was there (else it gathers again once they are).
+			std::vector<StaticGeometryShape> Shapes;
+			bool HasShapes = false;
+			double GatherMilliseconds = 0.0; // Main thread: reading the scene's static geometry
 			std::vector<AssetHandle> PendingMeshes;
 			std::chrono::steady_clock::time_point MeshDeadline;
 			Ref<NavMeshBake> Bake;
@@ -222,7 +254,7 @@ namespace Strata
 				{ "created", session.Created }, { "tiles", session.NavMesh ? session.NavMesh->Tiles.size() : 0 },
 				{ "tilesBuilt", result.TilesBuilt }, { "tilesReused", result.TilesReused },
 				{ "polygons", session.NavMesh ? session.NavMesh->GetPolygonCount() : 0 }, { "triangles", result.TriangleCount },
-				{ "milliseconds", result.Milliseconds }, { "warnings", std::move(warnings) } };
+				{ "milliseconds", result.Milliseconds }, { "gatherMilliseconds", session.GatherMilliseconds }, { "warnings", std::move(warnings) } };
 		}
 
 		// The bake made its tiles: the asset's file is written (a new asset reserved next to the scene).
@@ -241,16 +273,16 @@ namespace Strata
 			EditorAssetManager* assets = nullptr;
 			if (std::optional<std::string> problem = CheckBakeTarget(context, session, assets))
 				return EndBake(context, session, EditorCommandResult::Fail(std::move(*problem)));
-			const std::vector<uint8_t> bytes = result.NavMesh->Serialize();
 			const Entity surface = session.EditScene->GetEntityByUUID(session.Surface);
 			const AssetHandle current = surface.GetComponent<NavMeshSurfaceComponent>().NavMesh;
 			std::string error;
 			if (current.IsValid() && assets->GetMetadata(current))
 			{
-				// Later bakes write the surface's asset again: derived data, no undo step.
+				// Later bakes write the surface's asset again: derived data, no undo step. The baked object is published as it is
+				// (the job serialized it), so that nothing reads the bytes again on the main thread.
 				session.Target = current;
 				session.Path = assets->GetMetadata(current)->Path;
-				if (!AssetEdit::SaveDocument(context, current, bytes, &error, &session.Save))
+				if (!AssetEdit::SaveObject(context, current, result.NavMesh, result.Document, &error, &session.Save))
 					return EndBake(context, session, EditorCommandResult::Fail(fmt::format("The navigation mesh could not be saved: {}", error)));
 				session.Stage = BakeStage::Save;
 				return std::nullopt;
@@ -258,7 +290,7 @@ namespace Strata
 
 			const std::optional<AssetMetadata> scene = assets->GetMetadata(context.GetSceneHandle());
 			if (!scene)
-				return EndBake(context, session, EditorCommandResult::Fail("Save the scene first (scene.saveAs): its navigation mesh is written next to it"));
+				return EndBake(context, session, EditorCommandResult::Fail("Save the scene first (File > Save Scene As, or scene.saveAs): its navigation mesh is written next to it"));
 			session.Target = ReserveBakeAsset(*assets, scene->Path, session.Path, error);
 			if (!session.Target.IsValid())
 				return EndBake(context, session, EditorCommandResult::Fail(fmt::format("The navigation mesh could not be created: {}", error)));
@@ -267,7 +299,7 @@ namespace Strata
 			DocumentSaveItem& item = request.Items.emplace_back();
 			item.Asset = session.Target;
 			item.NewPath = session.Path;
-			item.Document = std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+			item.Document = result.Document;
 			request.Label = session.Path;
 			request.Kind = DocumentSaveKind::AssetEdit;
 			const Ref<DocumentSaveStatus> written = CreateRef<DocumentSaveStatus>();
@@ -367,7 +399,14 @@ namespace Strata
 					return EndBake(context, session, EditorCommandResult::Fail(std::move(*problem)));
 				std::vector<StaticGeometryShape> shapes;
 				std::vector<AssetHandle> pending;
-				StaticGeometryRegistry::Gather(*session.EditScene, session.Bounds, shapes, pending);
+				if (session.HasShapes)
+					shapes = std::move(session.Shapes);
+				else
+				{
+					const auto start = std::chrono::steady_clock::now();
+					StaticGeometryRegistry::Gather(*session.EditScene, session.Bounds, shapes, pending);
+					session.GatherMilliseconds += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+				}
 				if (!pending.empty())
 					session.Warnings.push_back(fmt::format("{} mesh(es) of static colliders could not be loaded in time and are not in the navigation mesh",
 						pending.size()));
@@ -478,7 +517,8 @@ namespace Strata
 			"did not change (the default \"all\" builds every tile). Answers once the file is written; the Navigation overlay "
 			"(viewport.setSettings navigation) and the next play use it at once. Refused while playing, while the scene is being opened, "
 			"for a scene never saved, while another bake runs, and for a scene without a NavMesh Surface. Returns {entity, asset, path, "
-			"created, tiles, tilesBuilt, tilesReused, polygons, triangles (of the static geometry), milliseconds, warnings (meshes not "
+			"created, tiles, tilesBuilt, tilesReused, polygons, triangles (of the static geometry), milliseconds (the background bake), "
+			"gatherMilliseconds (reading the scene's static colliders on the main thread), warnings (meshes not "
 			"loaded in time, characters wider than the agent, no walkable surface)}.",
 			ObjectSchema({ { "entity", EntitySchema("The NavMesh Surface to bake (default: the scene's, the active one of the lowest ID)") },
 				{ "scope", [] {
@@ -507,7 +547,7 @@ namespace Strata
 				if (!surface)
 					return EditorCommandResult::Fail(std::move(error));
 				if (!context.GetSceneHandle().IsValid() || !assets->GetMetadata(context.GetSceneHandle()))
-					return EditorCommandResult::Fail("Save the scene first (scene.saveAs): its navigation mesh is written next to it");
+					return EditorCommandResult::Fail("Save the scene first (File > Save Scene As, or scene.saveAs): its navigation mesh is written next to it");
 				if (context.GetNavMesh().IsBaking())
 					return EditorCommandResult::Fail("A navigation bake is running: wait until it finishes");
 				const NavMeshSurfaceComponent& component = surface.GetComponent<NavMeshSurfaceComponent>();
@@ -529,9 +569,14 @@ namespace Strata
 				session->Stale = scope == "stale";
 				session->MeshDeadline = std::chrono::steady_clock::now() + c_MaxMeshWait;
 				AddSettingsWarnings(*scene, session->Settings, session->Warnings);
-				// The shapes are gathered once their meshes are there: this first gathering requests them.
-				std::vector<StaticGeometryShape> shapes;
-				StaticGeometryRegistry::Gather(*scene, session->Bounds, shapes, session->PendingMeshes);
+				// The shapes the bake starts from when every mesh is there; else this gathering requests the meshes, and the
+				// shapes are gathered again once they have loaded.
+				const auto gatherStart = std::chrono::steady_clock::now();
+				StaticGeometryRegistry::Gather(*scene, session->Bounds, session->Shapes, session->PendingMeshes);
+				session->GatherMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gatherStart).count();
+				session->HasShapes = session->PendingMeshes.empty();
+				if (!session->HasShapes)
+					session->Shapes.clear();
 				context.GetNavMesh().SetBaking(session->Surface);
 				return EditorCommandResult::Defer([session](EditorContext& pollContext) -> std::optional<EditorCommandResult>
 				{
@@ -561,7 +606,7 @@ namespace Strata
 			"as agents walk it: the points where it turns, from the point of the mesh nearest `from` (within 2 m across and 4 m up and "
 			"down) to the one nearest `to`. Use it to check that places are reachable without playing. Waits up to 10 s while the mesh "
 			"loads. Returns {status: complete, partial (the path ends at the reachable point nearest `to`), noPath (`from` or `to` is "
-			"not near the mesh), points: [[x, y, z]...] (at most 256), length (meters along the points)}.",
+			"not near the mesh), points: [[x, y, z]...] (at most 256: a longer path is cut there and is partial), length (meters along the points)}.",
 			ObjectSchema({ { "from", Vec3Schema("The start [x, y, z] in the world") }, { "to", Vec3Schema("The destination [x, y, z] in the world") },
 				{ "areaMask", IntegerSchema("The areas the path may cross (bit i: area i; default: all)", 0, 0xFFFFFFFFll) } }, { "from", "to" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
@@ -592,8 +637,8 @@ namespace Strata
 			}, EditorCommandKind::Query }));
 
 		registry.Register(MayDefer({ "navigation.closestPoint",
-			"The point of the navigation mesh of the scene shown nearest a position (where an agent could stand), within maxDistance "
-			"horizontally and twice that vertically. Waits up to 10 s while the mesh loads. Returns {found, point: [x, y, z] or null, "
+			"The point of the navigation mesh of the scene shown nearest a position (where an agent could stand), if it is within "
+			"maxDistance of it (straight-line distance). Waits up to 10 s while the mesh loads. Returns {found, point: [x, y, z] or null, "
 			"distance (meters, or null)}.",
 			ObjectSchema({ { "position", Vec3Schema("The position [x, y, z] in the world") },
 				{ "maxDistance", NumberRangeSchema("How far to look, in meters (default 2)", 0.01, 1000.0) } }, { "position" }),
