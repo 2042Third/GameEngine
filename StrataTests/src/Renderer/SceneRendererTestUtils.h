@@ -132,17 +132,18 @@ namespace Strata::Tests
 		}
 	};
 
-	inline SceneCamera LookAt(const glm::vec3& position, const glm::vec3& target, float aspectRatio = 1.0f)
+	// A perspective camera at `position` looking at `target`, `verticalFovDegrees` high.
+	inline SceneCamera LookAt(const glm::vec3& position, const glm::vec3& target, float aspectRatio = 1.0f, float verticalFovDegrees = 60.0f)
 	{
 		SceneCamera camera;
 		const glm::vec3 forward = glm::normalize(target - position);
 		const glm::vec3 up = std::abs(forward.y) > 0.999f ? glm::vec3(0.0f, 0.0f, -1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
 		camera.View = glm::lookAt(position, target, up);
-		camera.Projection = Math::PerspectiveReverseZ(glm::radians(60.0f), aspectRatio, 0.1f, 100.0f);
+		camera.Projection = Math::PerspectiveReverseZ(glm::radians(verticalFovDegrees), aspectRatio, 0.1f, 100.0f);
 		camera.Position = position;
 		camera.Near = 0.1f;
 		camera.Far = 100.0f;
-		camera.VerticalFOV = glm::radians(60.0f);
+		camera.VerticalFOV = glm::radians(verticalFovDegrees);
 		camera.ClearColor = { 0.0f, 0.0f, 0.0f, 1.0f };
 		return camera;
 	}

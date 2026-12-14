@@ -1,9 +1,10 @@
 // The particle renderer's costs (PerfGPU.VFX, Release and Dist, with a GPU): 100,000 sparks simulated, sorted, lit and drawn
 // at 1920x1080 (the whole pipeline), lit smoke filling a 3840x2160 view, the overdraw case, the Showcase's fire pit at
-// 3840x2160 (the acceptance scene's effects with their flipbooks) and the CPU side of a view over 4,096 idle effects. Smoke4K and the view's culling use the fixture simulation, which fills the pool
-// (VFX/ParticleRenderFixtures.h): GPU.EffectsSimulate holds its uploads of the scene's tables (about 100 KiB a frame here,
-// where the GPU simulation stands in a game), GPU.Effects the compaction, sort and lighting, GPU.EffectsDraw the draw. Smoke4K
-// is the three, as it was measured before the simulation had a stage of its own.
+// 3840x2160 (the acceptance scene's effects with their flipbooks) and the CPU side of a view over 4,096 idle effects.
+// Smoke4K and the view's culling use the fixture simulation, which fills the pool (VFX/ParticleRenderFixtures.h):
+// GPU.EffectsSimulate holds its uploads of the scene's tables (about 100 KiB a frame here, where the GPU simulation stands
+// in a game), GPU.Effects the compaction, sort and lighting, GPU.EffectsDraw the draw. Smoke4K is the three, as it was
+// measured before the simulation had a stage of its own.
 
 #include "Perf/PerfUtils.h"
 #include "Perf/RendererPerfUtils.h"
@@ -15,6 +16,8 @@
 #include "Strata/Core/FrameProfiler.h"
 #include "Strata/Core/JsonUtils.h"
 #include "Strata/Reflection/PropertyJson.h"
+#include "Strata/Renderer/Material.h"
+#include "Strata/Renderer/MeshFactory.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/RendererQuality.h"
@@ -29,6 +32,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <optional>
 #include <random>
 #include <string>
 #include <utility>
@@ -253,51 +257,74 @@ TEST_SUITE("PerfGPU.VFX")
 		}
 		Perf::ScopedApplicationJobSystem jobs;
 		SceneTestAssets assets;
-		// The sample's effect as GenerateShowcaseProps.py made it, its texture handles turned into this test's.
+		// The sample's effects as GenerateShowcaseProps.py made them, their texture handles turned into this test's.
 		const std::filesystem::path sample = GetShowcaseAssets();
-		const std::optional<std::string> text = FileSystem::ReadText(sample / "Effects" / "Campfire.stparticles");
-		REQUIRE(text);
-		std::optional<nlohmann::json> document = JsonUtils::Parse(*text);
-		REQUIRE(document);
-		REQUIRE(document->contains("ParticleSystem"));
-		nlohmann::json content = (*document)["ParticleSystem"];
 		std::vector<std::pair<std::string, AssetHandle>> textures;
 		for (const char* name : { "Flame_mask.png", "Smoke_mask.png", "Smoke_nor_gl.png" })
 			textures.push_back(AddSampleTexture(assets, sample / "Generated" / "VFX" / name));
 		uint32_t replaced = 0;
-		for (nlohmann::json& emitter : content["Emitters"])
+		const auto loadEffect = [&](const char* name)
 		{
-			for (const char* field : { "Texture", "NormalMap" })
+			const std::optional<std::string> text = FileSystem::ReadText(sample / "Effects" / (std::string(name) + ".stparticles"));
+			REQUIRE(text);
+			std::optional<nlohmann::json> document = JsonUtils::Parse(*text);
+			REQUIRE(document);
+			REQUIRE(document->contains("ParticleSystem"));
+			nlohmann::json content = (*document)["ParticleSystem"];
+			for (nlohmann::json& emitter : content["Emitters"])
 			{
-				nlohmann::json& renderer = emitter["Renderer"];
-				if (!renderer.contains(field))
-					continue;
-				for (const auto& [sampleHandle, handle] : textures)
+				for (const char* field : { "Texture", "NormalMap" })
 				{
-					if (renderer[field].get<std::string>() == sampleHandle)
+					nlohmann::json& renderer = emitter["Renderer"];
+					if (!renderer.contains(field))
+						continue;
+					for (const auto& [sampleHandle, handle] : textures)
 					{
-						renderer[field] = UUIDToJson(handle);
-						replaced++;
+						if (renderer[field].get<std::string>() == sampleHandle)
+						{
+							renderer[field] = UUIDToJson(handle);
+							replaced++;
+						}
 					}
 				}
 			}
-		}
-		CHECK(replaced == 3); // The flames' and the smoke's flipbooks and the smoke's normals
-		const AssetHandle campfire = assets.Add(CreateEffect(content), "Campfire");
+			return assets.Add(CreateEffect(content), name);
+		};
+		const AssetHandle campfire = loadEffect("Campfire");
+		const AssetHandle lanternFlame = loadEffect("LanternFlame");
+		CHECK(replaced == 4); // The flames' and the smoke's flipbooks, the smoke's normals and the lantern's flame
 
-		// The fire on a ground at dusk: a low sun, a dim sky, the scene's step and the view as in a game.
+		// The fire pit as the sample holds it at dusk: the fire on a ground, its shadowed light where the flames are, a lantern
+		// 4 m away, a low sun, a dim sky and the scene's step.
 		Scene scene;
 		scene.GetSettings().FixedTimestep = 1.0f / 60.0f;
 		Entity fire = scene.CreateEntity("Campfire");
 		fire.AddComponent<ParticleSystemComponent>().Effect = campfire;
+		Entity lantern = scene.CreateEntity("Lantern");
+		lantern.GetComponent<TransformComponent>().Translation = glm::vec3(-3.0f, 1.0f, -2.6f);
+		lantern.AddComponent<ParticleSystemComponent>().Effect = lanternFlame;
+		MaterialProperties groundMaterial;
+		groundMaterial.BaseColor = glm::vec4(0.2f, 0.17f, 0.14f, 1.0f);
+		groundMaterial.Roughness = 1.0f;
+		AddMesh(scene, assets.Add(MeshFactory::CreatePlane(40.0f), "Ground"), assets.AddMaterial(groundMaterial), glm::vec3(0.0f), "Ground");
+		Entity fireLight = scene.CreateEntity("Fire");
+		fireLight.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 1.2f, 0.0f);
+		PointLightComponent& light = fireLight.AddComponent<PointLightComponent>();
+		light.Color = glm::vec3(1.0f, 0.55f, 0.25f);
+		light.Intensity = 400.0f;
+		light.Range = 12.0f;
+		light.SourceRadius = 0.25f;
+		light.CastShadows = true;
+		light.ShadowFilterRadius = PointLightComponent::c_MaxShadowFilterRadius;
 		AddSun(scene, SunDirection(2.0f, 16.0f), 240.0f, true);
 		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().AmbientColor = glm::vec3(0.02f, 0.025f, 0.035f);
 		scene.CreateEntity("Post Process").AddComponent<PostProcessComponent>();
 		scene.OnRuntimeStart(SceneRuntimeMode::Simulate);
 		REQUIRE(scene.GetSystem<EffectsSystem>());
-		// The LookDev shot showcase.shot6.firepit's view of it: 4.9 m away, the flames and the smoke above them in frame.
+		// The LookDev shot showcase.shot6.firepit's view of it: 4.9 m away with its 50 degree field of view, the flames and
+		// the smoke above them in frame.
 		const SceneCamera camera = LookAt(glm::vec3(3.5f, 1.55f, 3.0f), glm::vec3(-0.2f, 0.7f, -0.2f),
-			static_cast<float>(c_Width4K) / static_cast<float>(c_Height4K));
+			static_cast<float>(c_Width4K) / static_cast<float>(c_Height4K), 50.0f);
 		SceneRendererSpecification specification = Perf::MeasuredRendererSpecification();
 		specification.Quality = RendererQuality::GetPreset(RendererQualityPreset::Medium);
 		SceneRenderer renderer(specification);
@@ -316,12 +343,13 @@ TEST_SUITE("PerfGPU.VFX")
 		{
 			const Perf::FrameMeasurement measurement = Perf::MeasureFrames(gpu, c_WarmupFrames, c_MeasuredFrames, frame);
 			const SceneEffectStats& effects = renderer.GetStats().Effects;
-			CHECK(effects.DrawnInstances == 1);
+			CHECK(effects.DrawnInstances == 2);
 			CHECK(effects.DrawnParticles > 0);
 			const double simulate = MedianGPUStageMs("GPU.EffectsSimulate");
 			const double prepare = MedianGPUStageMs("GPU.Effects");
 			const double draw = MedianGPUStageMs("GPU.EffectsDraw");
-			MESSAGE("PerfGPU.VFX.ShowcaseFirePit: ", effects.AliveParticles, " alive, ", effects.DrawnParticles, " drawn; GPU.EffectsSimulate ",
+			// The counts come from the renderer's lagged readbacks: they vary between runs that time the same particles.
+			MESSAGE("PerfGPU.VFX.ShowcaseFirePit: ", effects.AliveParticles, " alive, ", effects.DrawnParticles, " drawn (readback); GPU.EffectsSimulate ",
 				simulate, " ms, GPU.Effects ", prepare, " ms, GPU.EffectsDraw ", draw, " ms median, GPU ",
 				measurement.GPU ? measurement.GPU->MedianMs : 0.0, " ms busy");
 			return Perf::MetricValues { { "PerfGPU.VFX.ShowcaseFirePit", simulate + prepare + draw } };
