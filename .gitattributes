@@ -29,3 +29,4 @@
 *.stpak binary
 *.stmesh binary
 *.sttex binary
+*.stnavmesh binary

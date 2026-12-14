@@ -24,6 +24,7 @@ namespace Strata
 			case AssetType::ColorLookup:         return "ColorLookup";
 			case AssetType::AnimationClipSetup:  return "AnimationClipSetup";
 			case AssetType::ParticleSystem:      return "ParticleSystem";
+			case AssetType::NavMesh:             return "NavMesh";
 		}
 		return "None";
 	}
@@ -34,7 +35,7 @@ namespace Strata
 			AssetType::None, AssetType::Scene, AssetType::Prefab, AssetType::Model, AssetType::Mesh,
 			AssetType::Material, AssetType::Texture, AssetType::AudioClip, AssetType::Font,
 			AssetType::Skeleton, AssetType::AnimationClip, AssetType::AnimationController, AssetType::World,
-			AssetType::ColorLookup, AssetType::AnimationClipSetup, AssetType::ParticleSystem
+			AssetType::ColorLookup, AssetType::AnimationClipSetup, AssetType::ParticleSystem, AssetType::NavMesh
 		};
 		for (AssetType type : types)
 		{
@@ -55,6 +56,7 @@ namespace Strata
 			case AssetType::World:               return ".stworld";
 			case AssetType::AnimationClipSetup:  return ".stclip";
 			case AssetType::ParticleSystem:      return ".stparticles";
+			case AssetType::NavMesh:             return ".stnavmesh";
 			default:                             return {};
 		}
 	}

@@ -171,6 +171,10 @@ namespace Strata
 #if ST_WITH_VFX
 		AssetImporterRegistry::Register(CreateScope<NativeAssetImporter>(AssetType::ParticleSystem, GetNativeAssetExtension(AssetType::ParticleSystem)));
 #endif
+#if ST_WITH_NAVIGATION
+		// Navigation meshes are baked by the editor (navigation.bake), never imported from other formats.
+		AssetImporterRegistry::Register(CreateScope<NativeAssetImporter>(AssetType::NavMesh, GetNativeAssetExtension(AssetType::NavMesh)));
+#endif
 		AssetImporterRegistry::Register(CreateScope<TextureImporter>());
 		AssetImporterRegistry::Register(CreateScope<GltfImporter>());
 #if ST_WITH_AUDIO

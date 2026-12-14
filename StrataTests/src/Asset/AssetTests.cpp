@@ -97,7 +97,7 @@ TEST_SUITE("Asset")
 	{
 		for (AssetType type : { AssetType::None, AssetType::Scene, AssetType::Prefab, AssetType::Model, AssetType::Mesh, AssetType::Material,
 			AssetType::Texture, AssetType::AudioClip, AssetType::Font, AssetType::World, AssetType::ColorLookup, AssetType::AnimationClipSetup,
-			AssetType::ParticleSystem })
+			AssetType::ParticleSystem, AssetType::NavMesh })
 			CHECK(AssetTypeFromString(AssetTypeToString(type)) == type);
 		CHECK_FALSE(AssetTypeFromString("Shader").has_value());
 
@@ -106,6 +106,7 @@ TEST_SUITE("Asset")
 		CHECK(GetNativeAssetExtension(AssetType::Material) == ".stmat");
 		CHECK(GetNativeAssetExtension(AssetType::AnimationClipSetup) == ".stclip");
 		CHECK(GetNativeAssetExtension(AssetType::ParticleSystem) == ".stparticles");
+		CHECK(GetNativeAssetExtension(AssetType::NavMesh) == ".stnavmesh");
 		CHECK(GetNativeAssetExtension(AssetType::Texture).empty());
 		CHECK(AssetStateToString(AssetState::Ready) == std::string("Ready"));
 	}
@@ -169,6 +170,7 @@ TEST_SUITE("Asset")
 			CHECK((AssetLoaderRegistry::Find(type) != nullptr) == ST_WITH_ANIMATION);
 		}
 		CHECK((AssetLoaderRegistry::Find(AssetType::ParticleSystem) != nullptr) == ST_WITH_VFX);
+		CHECK((AssetLoaderRegistry::Find(AssetType::NavMesh) != nullptr) == ST_WITH_NAVIGATION);
 		CHECK(AssetLoaderRegistry::Find(AssetType::None) == nullptr);
 	}
 

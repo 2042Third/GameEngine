@@ -1640,6 +1640,7 @@ namespace Strata
 				case AssetType::ColorLookup: return Icons::Blend;
 				case AssetType::AnimationClipSetup: return Icons::Film;
 				case AssetType::ParticleSystem: return Icons::Flame;
+				case AssetType::NavMesh: return Icons::Route;
 				case AssetType::None:      break;
 			}
 			return Icons::File;
@@ -1664,6 +1665,7 @@ namespace Strata
 				case AssetType::ColorLookup: return "Color Lookup";
 				case AssetType::AnimationClipSetup: return "Clip Setup";
 				case AssetType::ParticleSystem: return "Particle Effect";
+				case AssetType::NavMesh: return "Navigation Mesh";
 				case AssetType::None:      break;
 			}
 			return "Asset";

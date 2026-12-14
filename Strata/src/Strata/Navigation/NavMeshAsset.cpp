@@ -1,0 +1,396 @@
+#include "stpch.h"
+#include "Strata/Navigation/NavMeshAsset.h"
+
+#include "Strata/Core/BinaryStream.h"
+#include "Strata/Core/Hash.h"
+
+#include <DetourAlloc.h>
+#include <DetourNavMesh.h>
+#include <DetourNavMeshBuilder.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <set>
+#include <utility>
+
+namespace Strata
+{
+
+	namespace
+	{
+
+		// Detour's polygon references have 20 polygon bits (DT_POLYREF64).
+		constexpr uint32_t c_MaxPolygonsPerTile = (1u << 20) - 1;
+		constexpr uint32_t c_MaxVerticesPerTile = 0xFFFE;
+		constexpr uint32_t c_MaxDetailVerticesPerTile = 1u << 24;
+		constexpr uint32_t c_MaxDetailTrianglesPerTile = 1u << 24;
+
+		bool Fail(std::string* outError, std::string message)
+		{
+			if (outError)
+				*outError = std::move(message);
+			return false;
+		}
+
+		bool IsFinite(const glm::vec3& value)
+		{
+			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+		}
+
+		float ClampOr(float value, float minimum, float maximum, float fallback)
+		{
+			return std::isfinite(value) ? std::clamp(value, minimum, maximum) : fallback;
+		}
+
+		void WriteSettings(BinaryWriter& writer, const NavMeshBuildSettings& settings)
+		{
+			writer.Write(settings.AgentRadius);
+			writer.Write(settings.AgentHeight);
+			writer.Write(settings.MaxClimb);
+			writer.Write(settings.MaxSlope);
+			writer.Write(settings.CellSize);
+			writer.Write(settings.CellHeight);
+			writer.Write(settings.TileSize);
+			writer.Write(settings.MinRegionArea);
+			writer.Write(settings.DetailSampleDistance);
+			writer.Write(settings.DetailMaxError);
+			writer.Write(settings.IncludeLayers);
+		}
+
+		NavMeshBuildSettings ReadSettings(BinaryReader& reader)
+		{
+			NavMeshBuildSettings settings;
+			settings.AgentRadius = reader.Read<float>();
+			settings.AgentHeight = reader.Read<float>();
+			settings.MaxClimb = reader.Read<float>();
+			settings.MaxSlope = reader.Read<float>();
+			settings.CellSize = reader.Read<float>();
+			settings.CellHeight = reader.Read<float>();
+			settings.TileSize = reader.Read<float>();
+			settings.MinRegionArea = reader.Read<float>();
+			settings.DetailSampleDistance = reader.Read<float>();
+			settings.DetailMaxError = reader.Read<float>();
+			settings.IncludeLayers = reader.Read<uint32_t>();
+			return settings;
+		}
+
+		template<typename T>
+		bool ReadValues(BinaryReader& reader, std::vector<T>& outValues, uint64_t count)
+		{
+			if (count > reader.GetRemaining() / sizeof(T))
+				return false;
+			outValues.resize(static_cast<size_t>(count));
+			return reader.ReadBytes(outValues.data(), outValues.size() * sizeof(T));
+		}
+
+		template<typename T>
+		void WriteValues(BinaryWriter& writer, const std::vector<T>& values)
+		{
+			writer.WriteBytes(values.data(), values.size() * sizeof(T));
+		}
+
+	}
+
+	NavMeshBuildSettings NavMeshBuildSettings::Sanitized() const
+	{
+		const NavMeshBuildSettings defaults;
+		NavMeshBuildSettings result;
+		result.AgentRadius = ClampOr(AgentRadius, 0.05f, 5.0f, defaults.AgentRadius);
+		result.AgentHeight = ClampOr(AgentHeight, 0.1f, 10.0f, defaults.AgentHeight);
+		result.MaxClimb = ClampOr(MaxClimb, 0.0f, 5.0f, defaults.MaxClimb);
+		result.MaxSlope = ClampOr(MaxSlope, 0.0f, 89.0f, defaults.MaxSlope);
+		result.CellSize = ClampOr(CellSize, 0.02f, 1.0f, defaults.CellSize);
+		result.CellHeight = ClampOr(CellHeight, 0.01f, 1.0f, defaults.CellHeight);
+		result.TileSize = ClampOr(TileSize, 4.0f, 256.0f, defaults.TileSize);
+		result.MinRegionArea = ClampOr(MinRegionArea, 0.0f, 100.0f, defaults.MinRegionArea);
+		result.DetailSampleDistance = ClampOr(DetailSampleDistance, 0.0f, 16.0f, defaults.DetailSampleDistance);
+		result.DetailMaxError = ClampOr(DetailMaxError, 0.0f, 16.0f, defaults.DetailMaxError);
+		result.IncludeLayers = IncludeLayers;
+		return result;
+	}
+
+	int32_t NavMeshBuildSettings::GetTileCells() const
+	{
+		const NavMeshBuildSettings settings = Sanitized();
+		return std::clamp(static_cast<int32_t>(std::lround(settings.TileSize / settings.CellSize)), 8, 1024);
+	}
+
+	float NavMeshBuildSettings::GetTileWorldSize() const
+	{
+		return static_cast<float>(GetTileCells()) * Sanitized().CellSize;
+	}
+
+	uint64_t NavTileData::GetMemoryUsage() const
+	{
+		return sizeof(NavTileData) + Vertices.size() * sizeof(uint16_t) + Polygons.size() * sizeof(uint16_t) + PolygonFlags.size() * sizeof(uint16_t) +
+			PolygonAreas.size() + DetailMeshes.size() * sizeof(uint32_t) + DetailVertices.size() * sizeof(float) + DetailTriangles.size() + DetourData.size();
+	}
+
+	bool ValidateNavTile(const NavTileData& tile, std::string* outError)
+	{
+		constexpr uint32_t nvp = c_NavMaxVertsPerPolygon;
+		if (tile.X < -NavMeshAsset::c_MaxTileCoordinate || tile.X > NavMeshAsset::c_MaxTileCoordinate || tile.Z < -NavMeshAsset::c_MaxTileCoordinate ||
+			tile.Z > NavMeshAsset::c_MaxTileCoordinate)
+			return Fail(outError, fmt::format("tile ({}, {}) is beyond the grid's range", tile.X, tile.Z));
+		if (!IsFinite(tile.BoundsMin) || !IsFinite(tile.BoundsMax) || glm::any(glm::greaterThan(tile.BoundsMin, tile.BoundsMax)))
+			return Fail(outError, fmt::format("tile ({}, {}) has invalid bounds", tile.X, tile.Z));
+		if (tile.Vertices.size() % 3 != 0 || tile.GetVertexCount() > c_MaxVerticesPerTile)
+			return Fail(outError, fmt::format("tile ({}, {}) has an invalid vertex count", tile.X, tile.Z));
+		const uint32_t polygonCount = tile.GetPolygonCount();
+		const uint32_t vertexCount = tile.GetVertexCount();
+		if (polygonCount == 0 || polygonCount > c_MaxPolygonsPerTile || tile.Polygons.size() != size_t(polygonCount) * 2 * nvp ||
+			tile.PolygonFlags.size() != polygonCount || tile.DetailMeshes.size() != size_t(polygonCount) * 4)
+			return Fail(outError, fmt::format("tile ({}, {}) has an invalid polygon count", tile.X, tile.Z));
+		if (tile.DetailVertices.size() % 3 != 0 || tile.DetailVertices.size() / 3 > c_MaxDetailVerticesPerTile || tile.DetailTriangles.size() % 4 != 0 ||
+			tile.DetailTriangles.size() / 4 > c_MaxDetailTrianglesPerTile)
+			return Fail(outError, fmt::format("tile ({}, {}) has an invalid detail mesh size", tile.X, tile.Z));
+		for (float value : tile.DetailVertices)
+		{
+			if (!std::isfinite(value))
+				return Fail(outError, fmt::format("tile ({}, {}) has a non-finite detail vertex", tile.X, tile.Z));
+		}
+
+		const uint64_t detailVertexCount = tile.DetailVertices.size() / 3;
+		const uint64_t detailTriangleCount = tile.DetailTriangles.size() / 4;
+		for (uint32_t polygon = 0; polygon < polygonCount; polygon++)
+		{
+			const uint16_t* data = &tile.Polygons[size_t(polygon) * 2 * nvp];
+			uint32_t corners = 0;
+			for (uint32_t corner = 0; corner < nvp; corner++)
+			{
+				if (data[corner] == c_NavNullIndex)
+					break;
+				if (data[corner] >= vertexCount)
+					return Fail(outError, fmt::format("polygon {} of tile ({}, {}) names vertex {} of {}", polygon, tile.X, tile.Z, data[corner], vertexCount));
+				corners++;
+			}
+			if (corners < 3)
+				return Fail(outError, fmt::format("polygon {} of tile ({}, {}) has {} corners", polygon, tile.X, tile.Z, corners));
+			for (uint32_t corner = corners; corner < nvp; corner++)
+			{
+				if (data[corner] != c_NavNullIndex)
+					return Fail(outError, fmt::format("polygon {} of tile ({}, {}) has a corner after its last", polygon, tile.X, tile.Z));
+			}
+			for (uint32_t edge = 0; edge < corners; edge++)
+			{
+				const uint16_t neighbour = data[nvp + edge];
+				if (neighbour & 0x8000)
+				{
+					// A tile border (0xF) or a portal to the neighbouring tile in one of four directions.
+					const uint16_t direction = neighbour & 0xF;
+					if (direction != 0xF && direction > 3)
+						return Fail(outError, fmt::format("polygon {} of tile ({}, {}) has an invalid portal", polygon, tile.X, tile.Z));
+				}
+				else if (neighbour >= polygonCount)
+				{
+					return Fail(outError, fmt::format("polygon {} of tile ({}, {}) names neighbour {} of {}", polygon, tile.X, tile.Z, neighbour, polygonCount));
+				}
+			}
+			if (tile.PolygonAreas[polygon] >= DT_MAX_AREAS)
+				return Fail(outError, fmt::format("polygon {} of tile ({}, {}) has area {}", polygon, tile.X, tile.Z, tile.PolygonAreas[polygon]));
+
+			const uint32_t* detail = &tile.DetailMeshes[size_t(polygon) * 4];
+			const uint64_t firstVertex = detail[0];
+			const uint64_t vertices = detail[1];
+			const uint64_t firstTriangle = detail[2];
+			const uint64_t triangles = detail[3];
+			// A detail mesh's vertices start with the polygon's corners (Detour keeps the others, and the triangle count, in bytes),
+			// and its triangles index its own vertices.
+			if (firstVertex + vertices > detailVertexCount || firstTriangle + triangles > detailTriangleCount || vertices < corners || vertices - corners > 255 ||
+				triangles > 255 || triangles == 0)
+				return Fail(outError, fmt::format("polygon {} of tile ({}, {}) has a detail mesh outside its arrays", polygon, tile.X, tile.Z));
+			for (uint64_t triangle = firstTriangle; triangle < firstTriangle + triangles; triangle++)
+			{
+				for (uint32_t corner = 0; corner < 3; corner++)
+				{
+					if (tile.DetailTriangles[size_t(triangle) * 4 + corner] >= vertices)
+						return Fail(outError, fmt::format("polygon {} of tile ({}, {}) has a detail triangle out of range", polygon, tile.X, tile.Z));
+				}
+			}
+		}
+		return true;
+	}
+
+	bool CreateNavTileDetourData(NavTileData& tile, const NavMeshBuildSettings& buildSettings)
+	{
+		const NavMeshBuildSettings settings = buildSettings.Sanitized();
+		dtNavMeshCreateParams params = {};
+		params.verts = tile.Vertices.data();
+		params.vertCount = static_cast<int>(tile.GetVertexCount());
+		params.polys = tile.Polygons.data();
+		params.polyAreas = tile.PolygonAreas.data();
+		params.polyFlags = tile.PolygonFlags.data();
+		params.polyCount = static_cast<int>(tile.GetPolygonCount());
+		params.nvp = static_cast<int>(c_NavMaxVertsPerPolygon);
+		params.detailMeshes = tile.DetailMeshes.data();
+		params.detailVerts = tile.DetailVertices.data();
+		params.detailVertsCount = static_cast<int>(tile.DetailVertices.size() / 3);
+		params.detailTris = tile.DetailTriangles.data();
+		params.detailTriCount = static_cast<int>(tile.DetailTriangles.size() / 4);
+		params.walkableHeight = settings.AgentHeight;
+		params.walkableRadius = settings.AgentRadius;
+		params.walkableClimb = settings.MaxClimb;
+		params.tileX = tile.X;
+		params.tileY = tile.Z;
+		params.tileLayer = 0;
+		params.bmin[0] = tile.BoundsMin.x;
+		params.bmin[1] = tile.BoundsMin.y;
+		params.bmin[2] = tile.BoundsMin.z;
+		params.bmax[0] = tile.BoundsMax.x;
+		params.bmax[1] = tile.BoundsMax.y;
+		params.bmax[2] = tile.BoundsMax.z;
+		params.cs = settings.CellSize;
+		params.ch = settings.CellHeight;
+		params.buildBvTree = true;
+
+		unsigned char* data = nullptr;
+		int size = 0;
+		if (!dtCreateNavMeshData(&params, &data, &size) || !data || size <= 0)
+		{
+			dtFree(data);
+			tile.DetourData.clear();
+			return false;
+		}
+		tile.DetourData.assign(data, data + size);
+		dtFree(data);
+		return true;
+	}
+
+	AssetMemoryUsage NavMeshAsset::GetMemoryUsage() const
+	{
+		AssetMemoryUsage usage;
+		usage.Cpu = sizeof(NavMeshAsset);
+		for (const Ref<const NavTileData>& tile : Tiles)
+			usage.Cpu += tile ? tile->GetMemoryUsage() : 0;
+		return usage;
+	}
+
+	uint32_t NavMeshAsset::GetPolygonCount() const
+	{
+		uint32_t count = 0;
+		for (const Ref<const NavTileData>& tile : Tiles)
+			count += tile ? tile->GetPolygonCount() : 0;
+		return count;
+	}
+
+	std::vector<uint8_t> NavMeshAsset::Serialize() const
+	{
+		BinaryWriter writer;
+		writer.Write(c_Magic);
+		writer.Write(c_FormatVersion);
+		writer.Write(static_cast<uint32_t>(DT_NAVMESH_VERSION)); // For information: the tiles are made again on load
+		WriteSettings(writer, Settings);
+		writer.Write(Origin.x);
+		writer.Write(Origin.y);
+		uint32_t tileCount = 0;
+		for (const Ref<const NavTileData>& tile : Tiles)
+			tileCount += tile ? 1 : 0;
+		writer.Write(tileCount);
+		for (const Ref<const NavTileData>& tile : Tiles)
+		{
+			if (!tile)
+				continue;
+			writer.Write(tile->X);
+			writer.Write(tile->Z);
+			writer.Write(tile->BoundsMin);
+			writer.Write(tile->BoundsMax);
+			writer.Write(tile->InputHash);
+			writer.Write(tile->GetVertexCount());
+			writer.Write(tile->GetPolygonCount());
+			writer.Write(static_cast<uint32_t>(tile->DetailVertices.size() / 3));
+			writer.Write(static_cast<uint32_t>(tile->DetailTriangles.size() / 4));
+			WriteValues(writer, tile->Vertices);
+			WriteValues(writer, tile->Polygons);
+			WriteValues(writer, tile->PolygonFlags);
+			WriteValues(writer, tile->PolygonAreas);
+			WriteValues(writer, tile->DetailMeshes);
+			WriteValues(writer, tile->DetailVertices);
+			WriteValues(writer, tile->DetailTriangles);
+		}
+		const uint32_t checksum = Hash::CRC32C(writer.GetData());
+		writer.Write(checksum);
+		return writer.TakeData();
+	}
+
+	Ref<NavMeshAsset> NavMeshAsset::Deserialize(std::span<const uint8_t> bytes, std::string* outError, const std::function<bool()>& isCancelled)
+	{
+		const auto fail = [outError](std::string message) -> Ref<NavMeshAsset>
+		{
+			if (outError)
+				*outError = "Invalid navigation mesh: " + message;
+			return nullptr;
+		};
+
+		if (bytes.size() < 3 * sizeof(uint32_t) + sizeof(uint32_t))
+			return fail("the file is too short");
+		BinaryReader reader(bytes.first(bytes.size() - sizeof(uint32_t)));
+		if (reader.Read<uint32_t>() != c_Magic)
+			return fail("not a navigation mesh (wrong magic)");
+		const uint32_t version = reader.Read<uint32_t>();
+		if (version != c_FormatVersion)
+			return fail(fmt::format("format version {} is not supported (this engine reads version {})", version, c_FormatVersion));
+		uint32_t storedChecksum = 0;
+		std::memcpy(&storedChecksum, bytes.data() + bytes.size() - sizeof(uint32_t), sizeof(uint32_t));
+		if (Hash::CRC32C(bytes.first(bytes.size() - sizeof(uint32_t))) != storedChecksum)
+			return fail("the checksum does not match (the file is damaged)");
+
+		reader.Read<uint32_t>(); // Detour's version the tiles were baked with: they are made again below
+		Ref<NavMeshAsset> asset = CreateRef<NavMeshAsset>();
+		asset->Settings = ReadSettings(reader);
+		if (!reader.IsValid() || asset->Settings.Sanitized() != asset->Settings)
+			return fail("the settings are out of range");
+		asset->Origin.x = reader.Read<float>();
+		asset->Origin.y = reader.Read<float>();
+		if (!std::isfinite(asset->Origin.x) || !std::isfinite(asset->Origin.y))
+			return fail("the grid's origin is not finite");
+		const uint32_t tileCount = reader.Read<uint32_t>();
+		if (!reader.IsValid() || tileCount > c_MaxTiles)
+			return fail("the tile count is out of range");
+
+		std::set<std::pair<int32_t, int32_t>> coordinates;
+		asset->Tiles.reserve(std::min<size_t>(tileCount, reader.GetRemaining() / 64));
+		for (uint32_t index = 0; index < tileCount; index++)
+		{
+			if (isCancelled && isCancelled())
+				return fail("the load was cancelled");
+			Ref<NavTileData> tile = CreateRef<NavTileData>();
+			tile->X = reader.Read<int32_t>();
+			tile->Z = reader.Read<int32_t>();
+			tile->BoundsMin = reader.Read<glm::vec3>();
+			tile->BoundsMax = reader.Read<glm::vec3>();
+			tile->InputHash = reader.Read<uint64_t>();
+			const uint32_t vertexCount = reader.Read<uint32_t>();
+			const uint32_t polygonCount = reader.Read<uint32_t>();
+			const uint32_t detailVertexCount = reader.Read<uint32_t>();
+			const uint32_t detailTriangleCount = reader.Read<uint32_t>();
+			if (!reader.IsValid())
+				return fail(fmt::format("tile {} is truncated", index));
+			if (vertexCount > c_MaxVerticesPerTile || polygonCount > c_MaxPolygonsPerTile || detailVertexCount > c_MaxDetailVerticesPerTile ||
+				detailTriangleCount > c_MaxDetailTrianglesPerTile)
+				return fail(fmt::format("tile {} has counts beyond Detour's limits", index));
+			const bool read = ReadValues(reader, tile->Vertices, uint64_t(vertexCount) * 3) &&
+				ReadValues(reader, tile->Polygons, uint64_t(polygonCount) * 2 * c_NavMaxVertsPerPolygon) && ReadValues(reader, tile->PolygonFlags, polygonCount) &&
+				ReadValues(reader, tile->PolygonAreas, polygonCount) && ReadValues(reader, tile->DetailMeshes, uint64_t(polygonCount) * 4) &&
+				ReadValues(reader, tile->DetailVertices, uint64_t(detailVertexCount) * 3) && ReadValues(reader, tile->DetailTriangles, uint64_t(detailTriangleCount) * 4);
+			if (!read)
+				return fail(fmt::format("tile {} is truncated", index));
+			std::string error;
+			if (!ValidateNavTile(*tile, &error))
+				return fail(error);
+			if (!coordinates.emplace(tile->X, tile->Z).second)
+				return fail(fmt::format("tile ({}, {}) appears twice", tile->X, tile->Z));
+			if (!CreateNavTileDetourData(*tile, asset->Settings))
+				return fail(fmt::format("Detour refused tile ({}, {})", tile->X, tile->Z));
+			asset->Tiles.push_back(std::move(tile));
+		}
+		if (reader.GetRemaining() != 0)
+			return fail("there are bytes after the last tile");
+		std::sort(asset->Tiles.begin(), asset->Tiles.end(), [](const Ref<const NavTileData>& a, const Ref<const NavTileData>& b)
+		{
+			return std::make_pair(a->Z, a->X) < std::make_pair(b->Z, b->X);
+		});
+		return asset;
+	}
+
+}

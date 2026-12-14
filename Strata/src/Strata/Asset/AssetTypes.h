@@ -29,14 +29,15 @@ namespace Strata
 		World,               // Layers and cells of a streamed world (".stworld", World/WorldAsset.h)
 		ColorLookup,         // 3D color lookup table of a grade, applied after the tone curve (".cube", Renderer/ColorLookup.h)
 		AnimationClipSetup,  // Events, sync track, looping and root motion of an imported clip (".stclip", Animation/AnimationClipSetup.h)
-		ParticleSystem       // Emitters, modules and parameters of a particle effect (".stparticles", VFX/ParticleSystemAsset.h)
+		ParticleSystem,      // Emitters, modules and parameters of a particle effect (".stparticles", VFX/ParticleSystemAsset.h)
+		NavMesh              // A baked navigation mesh, derived from a scene's static geometry (".stnavmesh", Navigation/NavMeshAsset.h)
 	};
 
 	const char* AssetTypeToString(AssetType type);
 	std::optional<AssetType> AssetTypeFromString(std::string_view text);
 
 	// File extension of the asset types the engine writes itself (".stscene", ".stprefab", ".stmat", ".stanimator", ".stworld",
-	// ".stclip", ".stparticles"); empty for types that are always imported from other formats.
+	// ".stclip", ".stparticles", ".stnavmesh"); empty for types that are always imported from other formats.
 	std::string_view GetNativeAssetExtension(AssetType type);
 
 }
