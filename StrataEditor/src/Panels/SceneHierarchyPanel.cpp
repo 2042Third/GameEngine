@@ -253,7 +253,7 @@ namespace Strata
 				parameters["parent"] = UUIDToJson(parent);
 			else
 			{
-				const glm::vec3 translation = PlacePreset(context, EntityPreset { Icons::Sparkle, "Effect", "Effect", nlohmann::json::object() }, at);
+				const glm::vec3 translation = PlacePreset(EntityPreset { Icons::Sparkle, "Effect", "Effect", nlohmann::json::object() }, FindCreateSurface(context, at));
 				parameters["translation"] = { translation.x, translation.y, translation.z };
 			}
 			runner.Run(context, commands, "vfx.addPreset", parameters, [&context](const EditorCommandResult& result)
