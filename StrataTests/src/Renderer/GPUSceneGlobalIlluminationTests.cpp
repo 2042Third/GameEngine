@@ -133,6 +133,108 @@ namespace
 		return wrong;
 	}
 
+	// GI/VoxelMovers.comp's cells of a moving box (center and half-extent axes, world meters) in the voxels of a level's cells around
+	// it, against what the GPU holds: a cell is solid where its point nearest the box's center along each of the box's axes (its
+	// center less its half extent along the axis, not past the center) lies inside the ellipsoid the box holds. Cells whose test lies
+	// within a thousandth of the ellipsoid's boundary are left out (the GPU computes in floats, camera-relative), and so is every voxel
+	// in `others`' boxes (minimum and maximum corners) and those beside them. `columns` counts the cells' lines along `thinAxis` (0-2,
+	// world) through the box's middle within `columnRadius` of its center that hold no solid cell: every ray across a box thinner
+	// than a cell must meet one.
+	struct MoverCellCheck
+	{
+		uint32_t Wrong = 0;
+		uint32_t Compared = 0;
+		uint32_t OpenColumns = 0;
+	};
+
+	MoverCellCheck CheckMoverCells(const CellLevel& cells, const glm::dvec3& center, const glm::dvec3 (&axes)[3],
+		const std::vector<std::pair<glm::dvec3, glm::dvec3>>& others, int thinAxis = -1, double columnRadius = 0.0)
+	{
+		const double cellSize = static_cast<double>(cells.CellSize);
+		const double voxelSize = cellSize * RenderData::c_GICellsPerAxis;
+		glm::dvec3 units[3];
+		glm::dvec3 reach;
+		glm::dvec3 halfCell;
+		glm::dvec3 extent(0.0);
+		for (int axis = 0; axis < 3; axis++)
+		{
+			const double length = glm::length(axes[axis]);
+			units[axis] = axes[axis] / length;
+			reach[axis] = std::max(length, 1e-6);
+			halfCell[axis] = 0.5 * cellSize * (std::abs(units[axis].x) + std::abs(units[axis].y) + std::abs(units[axis].z));
+			extent += glm::abs(axes[axis]);
+		}
+		const auto solid = [&](const glm::dvec3& cellCenter, bool& ambiguous)
+		{
+			const glm::dvec3 offset = cellCenter - center;
+			glm::dvec3 relative;
+			for (int axis = 0; axis < 3; axis++)
+				relative[axis] = std::max(std::abs(glm::dot(offset, units[axis])) - halfCell[axis], 0.0) / reach[axis];
+			const double measure = glm::dot(relative, relative);
+			ambiguous = std::abs(measure - 1.0) < 1e-3;
+			return measure <= 1.0;
+		};
+		MoverCellCheck check;
+		const glm::i64vec3 first = glm::i64vec3(glm::floor((center - extent) / voxelSize)) - glm::i64vec3(1);
+		const glm::i64vec3 last = glm::i64vec3(glm::floor((center + extent) / voxelSize)) + glm::i64vec3(1);
+		for (int64_t z = first.z; z <= last.z; z++)
+		{
+			for (int64_t y = first.y; y <= last.y; y++)
+			{
+				for (int64_t x = first.x; x <= last.x; x++)
+				{
+					const glm::dvec3 low = glm::dvec3(x, y, z) * voxelSize;
+					bool besideOther = false;
+					for (const auto& [minimum, maximum] : others)
+						besideOther = besideOther || glm::all(glm::lessThan(low - voxelSize, maximum) && glm::greaterThan(low + 2.0 * voxelSize, minimum));
+					if (besideOther)
+						continue;
+					const uint64_t value = cells.Get(glm::i64vec3(x, y, z));
+					for (int bit = 0; bit < 64; bit++)
+					{
+						const glm::dvec3 cellCenter = low + (glm::dvec3(bit % 4, (bit / 4) % 4, bit / 16) + 0.5) * cellSize;
+						bool ambiguous = false;
+						const bool expected = solid(cellCenter, ambiguous);
+						if (ambiguous)
+							continue;
+						check.Compared++;
+						check.Wrong += expected != (((value >> bit) & 1ull) != 0) ? 1 : 0;
+					}
+				}
+			}
+		}
+		if (thinAxis >= 0)
+		{
+			// The lines along the thin axis through the cells around the center, each a cell's width apart.
+			const int across[2] = { (thinAxis + 1) % 3, (thinAxis + 2) % 3 };
+			const int64_t steps = static_cast<int64_t>(std::floor(columnRadius / cellSize));
+			const glm::i64vec3 centerCell = glm::i64vec3(glm::floor(center / cellSize));
+			for (int64_t v = -steps; v <= steps; v++)
+			{
+				for (int64_t u = -steps; u <= steps; u++)
+				{
+					glm::i64vec3 cell = centerCell;
+					cell[across[0]] += u;
+					cell[across[1]] += v;
+					if (glm::length(glm::dvec2(static_cast<double>(u), static_cast<double>(v)) * cellSize) > columnRadius)
+						continue;
+					bool met = false;
+					for (int64_t w = -4; w <= 4 && !met; w++)
+					{
+						glm::i64vec3 along = cell;
+						along[thinAxis] += w;
+						const glm::i64vec3 voxel = glm::i64vec3(glm::floor(glm::dvec3(along) / static_cast<double>(RenderData::c_GICellsPerAxis)));
+						const glm::i64vec3 inside = along - voxel * static_cast<int64_t>(RenderData::c_GICellsPerAxis);
+						const int bit = static_cast<int>(inside.x + 4 * inside.y + 16 * inside.z);
+						met = ((cells.Get(voxel) >> bit) & 1ull) != 0;
+					}
+					check.OpenColumns += met ? 0 : 1;
+				}
+			}
+		}
+		return check;
+	}
+
 	SceneRenderOptions VoxelView()
 	{
 		SceneRenderOptions options;
@@ -1316,10 +1418,13 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 
 	TEST_CASE("Moving objects' cells follow them and leave nothing behind")
 	{
-		// Three objects move every frame for a while (the layer's backup is put back and written again each frame), then rest:
+		// Four objects move every frame for a while (the layer's backup is put back and written again each frame), then rest:
 		// - a cube: every frame the voxel at its middle is solid in its cells and the one two voxels beyond its leading face open;
 		// - an alpha-masked cube: its layer marks no cells (its voxels let most light through);
-		// - a 5 cm slab turned 30 degrees about y: the voxel at its middle holds some of its cells, not all of them.
+		// - a 5 cm slab turned 30 degrees about y: the voxel at its middle holds some of its cells, not all of them, and from the
+		//   third frame (past where its triangles' voxels fade) its cells are exactly the ellipsoid's (CheckMoverCells);
+		// - a 1 cm slab facing x, thinner than a cell: exactly the ellipsoid's cells too, and every line of cells along x within
+		//   0.45 m of its middle meets one (the cells' centers a slab that thin holds missed it where it lay between them).
 		// Once all have rested and faded in, the cells are what a renderer made then holds.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
@@ -1336,6 +1441,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 		slab.GetComponent<TransformComponent>().Scale = glm::vec3(0.05f, 1.0f, 1.0f);
 		slab.GetComponent<TransformComponent>().Rotation = glm::quat(glm::vec3(0.0f, glm::radians(30.0f), 0.0f));
 		slab.MarkModified<TransformComponent>();
+		Entity thinSlab = AddMesh(scene, cube, assets.AddMaterial(white), glm::vec3(1.05f, 0.55f, 4.65f), "Thin slab");
+		thinSlab.GetComponent<TransformComponent>().Scale = glm::vec3(0.01f, 1.0f, 1.0f);
+		thinSlab.MarkModified<TransformComponent>();
 		const SceneCamera camera = LookAt(glm::vec3(-1.0f, 1.5f, -1.0f), glm::vec3(1.5f, 0.5f, 2.0f), c_Aspect);
 		Scope<SceneRenderer> renderer = CreateVoxelRenderer(CellsSpecification(), 64, 64);
 		RenderUntilSettled(*renderer, scene, camera);
@@ -1346,13 +1454,13 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 		{
 			CAPTURE(frame);
 			const float x = 1.05f + 0.3f * static_cast<float>(frame);
-			for (Entity entity : { box, maskedBox, slab })
+			for (Entity entity : { box, maskedBox, slab, thinSlab })
 			{
 				entity.GetComponent<TransformComponent>().Translation.x = x;
 				entity.MarkModified<TransformComponent>();
 			}
 			REQUIRE(RenderGIFrame(*renderer, scene, camera, options));
-			CHECK(renderer->GetStats().GIMovingProxies == 3);
+			CHECK(renderer->GetStats().GIMovingProxies == 4);
 			const CellLevel cells = ReadCells(*renderer, 0);
 			const int64_t middle = static_cast<int64_t>(std::floor(x / 0.1f));
 			CHECK(cells.Get(glm::i64vec3(middle, 5, 20)) == ~0ull);
@@ -1361,6 +1469,25 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 			const uint64_t slabCells = cells.Get(glm::i64vec3(middle, 5, 8));
 			CHECK(slabCells != 0);
 			CHECK(slabCells != ~0ull);
+			if (frame >= 3)
+			{
+				// The boxes the movers are made of (VoxelClipmap: the cube's bounds under the drawn transform).
+				const std::vector<std::pair<glm::dvec3, glm::dvec3>> cubes = {
+					{ glm::dvec3(x - 0.5, 0.05, 1.55), glm::dvec3(x + 0.5, 1.05, 2.55) },
+					{ glm::dvec3(x - 0.5, 0.05, 2.75), glm::dvec3(x + 0.5, 1.05, 3.75) } };
+				const glm::dmat3 turn = glm::dmat3(glm::mat3_cast(glm::quat(glm::vec3(0.0f, glm::radians(30.0f), 0.0f))));
+				const glm::dvec3 slabAxes[3] = { turn[0] * 0.025, turn[1] * 0.5, turn[2] * 0.5 };
+				const MoverCellCheck turned = CheckMoverCells(cells, glm::dvec3(x, 0.55, 0.85), slabAxes, cubes);
+				CAPTURE(turned.Compared);
+				CHECK(turned.Compared > 1000);
+				CHECK(turned.Wrong == 0);
+				const glm::dvec3 thinAxes[3] = { glm::dvec3(0.005, 0.0, 0.0), glm::dvec3(0.0, 0.5, 0.0), glm::dvec3(0.0, 0.0, 0.5) };
+				const MoverCellCheck thin = CheckMoverCells(cells, glm::dvec3(x, 0.55, 4.65), thinAxes, cubes, 0, 0.45);
+				CAPTURE(thin.Compared);
+				CHECK(thin.Compared > 1000);
+				CHECK(thin.Wrong == 0);
+				CHECK(thin.OpenColumns == 0);
+			}
 		}
 		// Rest and fade in: 2 rest times and 2 fades of frames are more than enough.
 		const uint32_t settleFrames = static_cast<uint32_t>(std::ceil(2.0f * (RenderData::c_GIMoverRestSeconds + RenderData::c_GIMoverFadeSeconds) / frameSeconds));

@@ -7025,9 +7025,12 @@ probe-field levels and local lights follow.
   solid to its faces (`Thin walls and a plane keep their shape in the voxels' cells`), and the sealed room's shell is
   watertight at every level and offset with its walls solid between their faces (`GlobalIlluminationRoom`: a six-neighbor
   flood through the open cells from its middle reaches every cell inside and none outside). Alpha-masked surfaces mark
-  none (their voxels let most light through). Movers add the cells of the ellipsoid their box holds (`GetMoverCells`:
-  cells whose centers lie inside it, each half axis at least half a cell's width, so a box thinner than a cell keeps a
-  layer every ray across it meets; none for alpha-masked boxes; the ellipsoid, not the box: a box is a mesh's bounds, and
+  none (their voxels let most light through). Movers add the cells of the ellipsoid their box holds (`GetMoverCells`: a cell
+  is solid where its point nearest the box's center along each of the box's axes lies inside it, so a box thinner than a
+  cell keeps a layer every ray across it meets and a round object's cells end within half a cell of its surface; testing
+  the cells' centers, a slab thinner than a cell kept only the middle of its layer, where a cell's center lay off its
+  middle plane; `Moving objects' cells follow them and leave nothing behind` checks the shape cell by cell and that every
+  line across a 1 cm slab meets a cell; none for alpha-masked boxes; the ellipsoid, not the box: a box is a mesh's bounds, and
   with the cell march its corners took the light of the probes around a round object, the audit ruin's moving sphere
   keeping 0.34 of the traced light for its bound of 0.62), the backup restores them, and a fading voxel keeps both forms'
   cells until its fade ends. What they cost the voxelizer: Perf `The global illumination's sub-voxel cells' cost`.

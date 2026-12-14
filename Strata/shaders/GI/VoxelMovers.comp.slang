@@ -203,9 +203,11 @@ float GetMoverOccupancy(VoxelMover mover, float3 position, float voxel, out floa
 	return occupancy;
 }
 
-// The cells (bit x + 4 y + 16 z, the low word first) of the voxel with minimum corner `corner` (camera-relative) whose centers lie
-// inside the ellipsoid the box holds, each axis's half extent at least the half of a cell's extent along it: a box thinner than a
-// cell still has a layer of cells every ray across it meets (the cells' centers a slab that wide holds separate its two sides).
+// The cells (bit x + 4 y + 16 z, the low word first) of the voxel with minimum corner `corner` (camera-relative) that reach into
+// the ellipsoid the box holds: a cell is solid where its point nearest the box's center along each of the box's axes (the cell's
+// center less the cell's half extent along the axis, not past the center) lies inside the ellipsoid. A box thinner than a cell
+// still has a layer of cells every ray across it meets (the cells that straddle its middle plane are at 0 along its thin axis),
+// and the cells of a round object end within half a cell of its surface.
 // The ellipsoid, not the box: a box is a mesh's bounds, and the cell march (Include/GIMarch.slang) stops every ray at a solid cell,
 // so a round object's box corners took the light of the probes around it (the audit ruin's moving sphere kept 0.34 of the
 // traced light, 0.62 being its bound); the box's occupancy still absorbs in its corners.
@@ -215,6 +217,7 @@ uint2 GetMoverCells(VoxelMover mover, float3 corner, float voxel)
 	float3 axes[3] = { mover.AxisX.xyz, mover.AxisY.xyz, mover.AxisZ.xyz };
 	float3 units[3];
 	float3 reach;
+	float3 halfCell;
 	[unroll]
 	for (uint axis = 0u; axis < 3u; axis++)
 	{
@@ -224,7 +227,9 @@ uint2 GetMoverCells(VoxelMover mover, float3 corner, float voxel)
 		if (unitLength < 1e-12)
 			return uint2(0u, 0u);
 		units[axis] = unit / unitLength;
-		reach[axis] = max(extent, 0.5 * cell * (abs(units[axis].x) + abs(units[axis].y) + abs(units[axis].z)));
+		// A flat box's axis keeps a small reach: its straddling cells are at 0 along it, the others outside.
+		reach[axis] = max(extent, 1e-6);
+		halfCell[axis] = 0.5 * cell * (abs(units[axis].x) + abs(units[axis].y) + abs(units[axis].z));
 	}
 	float3 first = corner + 0.5 * cell - mover.Center.xyz;
 	uint2 bits = uint2(0u, 0u);
@@ -233,7 +238,7 @@ uint2 GetMoverCells(VoxelMover mover, float3 corner, float voxel)
 		uint3 cellIndex = uint3(index % uint(ST_GI_CELLS), (index / uint(ST_GI_CELLS)) % uint(ST_GI_CELLS), index / uint(ST_GI_CELLS * ST_GI_CELLS));
 		float3 offset = first + float3(cellIndex) * cell;
 		float3 along = float3(dot(offset, units[0]), dot(offset, units[1]), dot(offset, units[2]));
-		float3 relative = along / reach;
+		float3 relative = max(abs(along) - halfCell, float3(0.0, 0.0, 0.0)) / reach;
 		if (dot(relative, relative) <= 1.0)
 		{
 			if (index < 32u)
