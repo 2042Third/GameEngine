@@ -6023,7 +6023,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | `LocalShadowMaxTile` | 512 | 1024 | 1024 | 2048 |
 | `MaxShadowedLocalLights` | 4 | 16 | 64 | 256 |
 | `LocalShadowViewsPerFrame` (point and spot views drawn again per frame) | 12 | 12 | 24 | 48 |
-| `LocalShadowSoftness` (point and spot shadows' edges; "Local light shadows") | Fixed | Fixed | Fixed | LightSize |
+| `LocalShadowSoftness` (point and spot shadows' edges; "Local light shadows") | Fixed | Fixed | LightSize | LightSize |
 | `LODErrorPixels` / `MinProjectedPixels` | 2 / 1 | 1 / 0.5 | 1 / 0.5 | 0.5 / 0.25 |
 | `ShadowFilterQuality` (taps of the sun's wide penumbrae) | 8 | 16 | 24 | 32 |
 | `ContactShadows` (steps of the sun's contact shadows; 0 off) | 0 | 0 | 0 | 0 |
@@ -6035,7 +6035,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | `GlobalIllumination` (experimental: the layout for scenes whose Post Process asks for it; "Global illumination") | Off | Off | High | High |
 | `AntiAliasing`, `MotionBlur`, `DepthOfField`, `FilmGrain`, `ChromaticAberration` (players' rows, under every preset: they only turn off what a scene uses) | Scene | Scene | Scene | Scene |
 | Cascades' memory per view (D32) | 12 MiB | 64 MiB | 320 MiB, 1.25 GiB from 1440 rows | 1.25 GiB |
-| Atlas memory per view (with its depth ranges in scenes with rect lights or, at Ultra, sized point and spot lights: +5.6 and +22 MiB; soft and rect lights' masks: 8.3 MB a layer at 2160 rows) | 16 MiB | 64 MiB | 64 MiB | 256 MiB |
+| Atlas memory per view (with its depth ranges in scenes with rect lights or, at High and Ultra, sized point and spot lights: +5.6 and +22 MiB; soft and rect lights' masks: 8.3 MB a layer at 2160 rows) | 16 MiB | 64 MiB | 64 MiB | 256 MiB |
 | Prefiltered sky per set of maps (RGBA16F, six levels; the atmosphere keeps two sets) | 4 MiB | 4 MiB | 16 MiB | 16 MiB |
 | Screen-space reflections' targets per view (scenes that ask for them; "Reflections") | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
@@ -6046,8 +6046,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   High, the default of the `Renderer.Quality` section, is Medium below 1440 output rows but for rows that cost at every
   size (`ShadowResolution`, 4096 against 2048, and `ShadowCascades`, five against four: the stable cascades' detail;
   `ShadowFilterQuality`, `AmbientOcclusionQuality`, `EnvironmentResolution`, `Reflections`, and `MotionBlurQuality`,
-  `ReflectionProbeResolution`, `GlobalIllumination`, `MaxShadowedLocalLights` and `LocalShadowViewsPerFrame` for scenes
-  that use them; `Renderer.Quality` checks it).
+  `ReflectionProbeResolution`, `GlobalIllumination`, `MaxShadowedLocalLights`, `LocalShadowViewsPerFrame` and
+  `LocalShadowSoftness` for scenes that use them; `Renderer.Quality` checks it).
   Custom is the section's fields (High's values by default). `RendererQuality::Clamp` keeps every knob in its range.
 - **Auto by rows:** `RendererQuality::ResolveShadowMapSize` resolves Auto and AutoFine for the renderer's viewport rows
   (its output: the Scene and Game views' panel pixels, the window's back buffer, a capture's image), limited to
@@ -6919,8 +6919,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   The depth bias moves the lookup toward the light and the normal bias off the surface, both in texels at the surface's
   depth. A light behind a surface without a clear coat (N.L <= 0, where `EvaluateLightWeighted` adds nothing, glass too)
   is skipped before its shadow's taps.
-- **Soft shadows** (`RendererQualitySettings::LocalShadowSoftness`: Fixed at Low, Medium and High, 0.6.0's filter above;
-  LightSize at Ultra, its cost below): point and spot lights whose `SourceRadius` is above 0 soften their shadows with it as the
+- **Soft shadows** (`RendererQualitySettings::LocalShadowSoftness`: Fixed at Low and Medium, 0.6.0's filter above;
+  LightSize at High and Ultra, its cost below): point and spot lights whose `SourceRadius` is above 0 soften their shadows with it as the
   sun's soften with its disk: sharp where a shadow touches its caster, wider the farther it falls (percentage-closer soft
   shadows, `FilterSoftLocalShadow` in `Include/LocalShadows.slang`, compiled only where `ST_LOCAL_SHADOW_SOFT_FILTER` is
   defined: the masks' pass and the transparent forms of `Scene/Forward.frag`). In the view that sees the receiver, the
@@ -6996,8 +6996,9 @@ lights, Post Process and the sky), and never a resolution below the output's.
   looking up at the ceiling, Ultra, RTX 5090, Release, medians of three interleaved rounds) spends 0.61 ms in
   `GPU.ScreenShadows` at 1920 x 1080 and 2.0 ms at 3840 x 2160 under LightSize against 0.13 and 0.44 ms under Fixed (the
   whole frame 1.5 and 6.3 ms against 1.0 and 4.6 ms): about 0.21 and 0.8 ms a lamp, where full-resolution masks took 1.1
-  and 4.4 ms (2.3 and 9.5 ms in the stage). Before the half-resolution masks the Showcase's shot 6 (the fire pit and two
-  lanterns) took 0.24 and 0.77 ms against 0.09 and 0.33 ms; Medium's frames are main's to the noise.
+  and 4.4 ms (2.3 and 9.5 ms in the stage); at High (12 of the disk's taps) 0.19 and 0.7 ms a lamp against 0.8 and 3.2.
+  Before the half-resolution masks the Showcase's shot 6 (the fire pit and two lanterns) took 0.24 and 0.77 ms against
+  0.09 and 0.33 ms; Medium's frames are main's to the noise.
   `PerfGPU.Renderer.PendantLamps8Fixed` and `PendantLamps8Soft` time eight caged pendant lamps at 1080p High. The main thread's
   share (`FindLocalShadowCasters`, `LocalShadowFindMs`) grows with the lights and with the proxies that changed in the
   frame: `PerfGPU.Renderer.LocalShadows256LightsUltraMoving1kFind` measures it under Ultra's 256 lights with 1,000

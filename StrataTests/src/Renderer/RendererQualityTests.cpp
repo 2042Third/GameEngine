@@ -35,7 +35,7 @@ namespace
 	constexpr std::array<uint32_t, 4> c_LocalShadowMaxTile = { 512, 1024, 1024, 2048 };
 	constexpr std::array<uint32_t, 4> c_MaxShadowedLocalLights = { 4, 16, 64, 256 };
 	constexpr std::array<uint32_t, 4> c_LocalShadowViewsPerFrame = { 12, 12, 24, 48 };
-	constexpr std::array<LocalShadowFilter, 4> c_LocalShadowSoftness = { LocalShadowFilter::Fixed, LocalShadowFilter::Fixed, LocalShadowFilter::Fixed,
+	constexpr std::array<LocalShadowFilter, 4> c_LocalShadowSoftness = { LocalShadowFilter::Fixed, LocalShadowFilter::Fixed, LocalShadowFilter::LightSize,
 		LocalShadowFilter::LightSize };
 	constexpr std::array<float, 4> c_LODErrorPixels = { 2.0f, 1.0f, 1.0f, 0.5f };
 	constexpr std::array<float, 4> c_MinProjectedPixels = { 1.0f, 0.5f, 0.5f, 0.25f };
@@ -292,8 +292,10 @@ TEST_SUITE("Renderer.Quality")
 			CHECK(resolved.LocalShadowViewsPerFrame == 24);
 			resolved.MaxShadowedLocalLights = medium.MaxShadowedLocalLights;
 			resolved.LocalShadowViewsPerFrame = medium.LocalShadowViewsPerFrame;
-			// Only Ultra softens point and spot shadows by their lights' size: High keeps Medium's fixed filter.
-			CHECK(resolved.LocalShadowSoftness == LocalShadowFilter::Fixed);
+			// High softens point and spot shadows by their lights' size (the masks' cost where they are soft, at every size).
+			CHECK(resolved.LocalShadowSoftness == LocalShadowFilter::LightSize);
+			CHECK(medium.LocalShadowSoftness == LocalShadowFilter::Fixed);
+			resolved.LocalShadowSoftness = medium.LocalShadowSoftness;
 			CHECK(resolved.HasSameKnobs(medium));
 		}
 		CHECK(RendererQuality::ResolveShadowMapSize(high.ShadowResolution, 1440) == 8192);
@@ -378,16 +380,16 @@ TEST_SUITE("Renderer.Quality")
 		CHECK(customSettings.EnvironmentResolution == 256);
 		CHECK(customSettings.Reflections == ReflectionsQuality::Off);
 		CHECK(customSettings.ReflectionProbeResolution == 256);
-		CHECK(customSettings.LocalShadowSoftness == LocalShadowFilter::Fixed);
+		CHECK(customSettings.LocalShadowSoftness == LocalShadowFilter::Fixed); // High's is LightSize
 		CHECK(RendererQuality::ToSectionValue(customSettings)["LocalShadowSoftness"] == "Fixed");
 		// The field round-trips through the section's value.
 		CHECK(RendererQuality::ToSectionValue(customSettings)["ReflectionProbeResolution"] == "256");
 		CHECK(RendererQuality::FromSectionValue(&custom).ReflectionProbeResolution == 256);
-		// A Custom value written before the field existed reads High's value, as every field it lacks does: the fixed filter, as
-		// before the field existed.
+		// A Custom value written before the field existed reads High's value, as every field it lacks does: its point and spot
+		// shadows soften by the lights' sizes.
 		nlohmann::json customWithoutTheField = custom;
 		customWithoutTheField.erase("LocalShadowSoftness");
-		CHECK(RendererQuality::FromSectionValue(&customWithoutTheField).LocalShadowSoftness == LocalShadowFilter::Fixed);
+		CHECK(RendererQuality::FromSectionValue(&customWithoutTheField).LocalShadowSoftness == LocalShadowFilter::LightSize);
 
 		const RendererQualitySettings none = RendererQuality::FromSectionValue(nullptr);
 		CHECK(none.Preset == RendererQualityPreset::High);

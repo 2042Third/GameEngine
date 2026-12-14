@@ -23,8 +23,8 @@ reference work as they are. Hover a light's **Intensity** in the Inspector to se
   **Range**. Their **Source Radius** is the radius in meters of the bulb or the flame (0, a point, by default): metal and
   wet ground show the light's highlight at that size, the same light spread wider, instead of a pin dot. Give it the real
   size, never more: a lantern's bulb about 0.03 to 0.06, a fire pit's flames about 0.2 to 0.3. The light's brightness on
-  matte surfaces stays as it is. With **Cast Shadows** on, at the Ultra Graphics Quality (Point and spot shadow softness:
-  LightSize), the size softens the shadows too, as the sun's: sharp where a shadow touches what casts it, softer
+  matte surfaces stays as it is. With **Cast Shadows** on, at the High and Ultra Graphics Quality (Point and spot shadow
+  softness: LightSize), the size softens the shadows too, as the sun's: sharp where a shadow touches what casts it, softer
   the farther it falls (a pendant lamp's shadow of its own fitting on the ceiling is a soft glow, a chair leg's on the
   floor stays crisp at its foot).
 - A **Rect Light** is a glowing rectangle: a ceiling panel, a lit sign, a window's glow, a photographer's softbox. It
@@ -254,9 +254,9 @@ Point and spot lights cast shadows when **Cast Shadows** is on (it is off by def
 cone, a point light's every direction (the renderer draws it as the six faces of a cube). **Shadow Filter Radius** softens
 the shadow's edge (0 is sharp, 8 the softest), and **Shadow Bias** and **Shadow Normal Bias** work as for the sun; all
 three are measured in texels of the light's shadow map, whose detail follows how large the light's range looks on
-screen. Where the Graphics Quality's **Point and spot shadow softness** is LightSize (Ultra) and the light has a
+screen. Where the Graphics Quality's **Point and spot shadow softness** is LightSize (High and Ultra) and the light has a
 **Source Radius**, its shadows soften by its size and by how far they fall from their caster instead, with the filter
-radius as the least softness; Fixed (Low to High) softens every edge alike by the filter radius.
+radius as the least softness; Fixed (Low and Medium) softens every edge alike by the filter radius.
 
 They cost more than the sun's shadows, so use them where they show:
 

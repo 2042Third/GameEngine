@@ -111,7 +111,7 @@ namespace Strata
 		// Point and spot lights' size (highlights, and soft shadows under RendererQualitySettings::LocalShadowSoftness LightSize).
 		constexpr const char* c_SourceRadiusTooltip = "Radius in meters of the light's bulb or flame: smooth and wet surfaces show its highlight at "
 			"that size, the same light spread wider (a lantern about 0.05, a fire about 0.25), and where the Graphics Quality softens point and spot "
-			"shadows by size (Ultra) its shadows soften with it, sharp where they touch their caster. Its diffuse light does not change. 0: a point";
+			"shadows by size (High, Ultra) its shadows soften with it, sharp where they touch their caster. Its diffuse light does not change. 0: a point";
 
 		std::string WithAutoExposure(const PostProcessComponent& post)
 		{

@@ -21,7 +21,7 @@ what each one costs:
 | Point and spot shadow updates per frame (views) | 12 | 12 | 24 | 48 |
 | Level of detail error (pixels) | 2 | 1 | 1 | 0.5 |
 | Smallest drawn size (pixels) | 1 | 0.5 | 0.5 | 0.25 |
-| Point and spot shadow softness | Fixed | Fixed | Fixed | LightSize |
+| Point and spot shadow softness | Fixed | Fixed | LightSize | LightSize |
 | Shadow filter taps (the sun's and soft point and spot lights' wide soft edges; rect lights take twice as many) | 8 | 16 | 24 | 32 |
 | Contact shadow steps | Off | Off | Off | Off |
 | Ambient occlusion samples (slices x steps each side) | 1 x 4 | 2 x 6 | 3 x 8 | 4 x 12 |
@@ -37,7 +37,7 @@ what each one costs:
   penumbrae at every size, and sharper sun shadows at every size: twice Medium's shadow map size each way below 1440
   rows and four times from 1440 rows on, with a fifth cascade for what lies within about 1.5 m of the camera.
   **Ultra** is for large GPUs; **Low** for older and integrated ones.
-- **Point and spot shadow softness**: at LightSize (Ultra) the shadows of point and spot lights with a Source
+- **Point and spot shadow softness**: at LightSize (High, Ultra) the shadows of point and spot lights with a Source
   Radius soften by the bulb's or flame's size, sharp where they touch what casts them and softer the farther they fall,
   as the sun's do; Fixed blurs every edge alike by the light's Shadow Filter Radius. LightSize costs GPU time wherever
   such a lamp's light reaches (a shade or cage near the bulb spreads its penumbrae over the whole room): two caged pendant
