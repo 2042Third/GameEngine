@@ -16,6 +16,7 @@
 #include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
 #include "UI/KeymapWindow.h"
+#include "UI/PreferencesDialog.h"
 #include "UI/Theme.h"
 
 #include <Strata/Core/SettingsRegistry.h>
@@ -243,6 +244,46 @@ TEST_SUITE("Editor.UI.Keymap.Blender")
 		}
 	}
 
+	TEST_CASE("The Preferences dialog opens large enough for a dozen keymap rows with whole names at 100% and 150%, and resizes")
+	{
+		for (const ImGuiHarness::Specification& specification : { ImGuiHarness::Specification { ImVec2(1920.0f, 1080.0f), 1.0f },
+			ImGuiHarness::Specification { ImVec2(2400.0f, 1350.0f), 1.5f } })
+		{
+			INFO("UI scale ", specification.ContentScale);
+			ViewportKeys view(specification);
+			HarnessEditor& editor = view.GetEditor();
+			editor.Run("editor.showDialog", { { "dialog", "preferences" }, { "section", EditorKeymapSettings::c_SettingsSection } });
+			REQUIRE(editor.FramesUntil([&editor]() { return editor.Layer->GetPreferencesDialog().IsOpen(); }));
+			editor.Frames(2);
+			const nlohmann::json listed = editor.Run("editor.shortcuts", nlohmann::json::object());
+			editor.Frames(1);
+			const size_t rows = CheckTable(nullptr, listed, "Preferences.Keymap");
+			CHECK(rows >= 12);
+
+			// Its bottom right corner resizes it: a drag up and left shows fewer rows, never less than its smallest size.
+			const std::optional<UI::ItemProbe::Item> dialog = UI::ItemProbe::Find("Preferences.Dialog");
+			REQUIRE(dialog);
+			const ImGuiWindow* window = ImGui::FindWindowByName(PreferencesDialog::c_Popup);
+			REQUIRE(window);
+			const ImVec2 size = window->Size;
+			const ImVec2 corner(window->Pos.x + window->Size.x - 2.0f, window->Pos.y + window->Size.y - 2.0f);
+			editor.Harness.MoveMouse(corner);
+			editor.Frames(2);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+			editor.Frames(1);
+			for (int step = 1; step <= 4; step++)
+			{
+				editor.Harness.MoveMouse(ImVec2(corner.x - 40.0f * static_cast<float>(step), corner.y - 40.0f * static_cast<float>(step)));
+				editor.Frames(1);
+			}
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+			editor.Frames(2);
+			CHECK(window->Size.x < size.x - 100.0f);
+			CHECK(window->Size.y < size.y - 100.0f);
+			CHECK(CheckTable(nullptr, listed, "Preferences.Keymap") < rows);
+		}
+	}
+
 	TEST_CASE("Help > Keyboard Shortcuts and the Keymap preferences page list what editor.shortcuts lists, and switch the preset at once")
 	{
 		ViewportKeys view;
@@ -288,7 +329,8 @@ TEST_SUITE("Editor.UI.Keymap.Blender")
 		editor.Frames(2);
 		CHECK(UI::ItemProbe::Find("Preferences.Keymap.Conflicts")->Text == "0");
 		CHECK(UI::ItemProbe::Find("Preferences.Keymap.Preset")->Text == EditorKeymap::c_BlenderPreset);
-		CHECK(CheckTable(nullptr, listed, "Preferences.Keymap") >= 3);
+		// The dialog opens large enough for a dozen rows at least, every name whole.
+		CHECK(CheckTable(nullptr, listed, "Preferences.Keymap") >= 12);
 
 		// Blender's axes are on by default with its preset; the page turns them off through preferences.set.
 		const EditorPreferences& preferences = editor.Context().GetPreferences();
@@ -317,7 +359,7 @@ TEST_SUITE("Editor.UI.Keymap.Blender")
 			== nlohmann::json({ { EditorKeymapSettings::c_PresetField, EditorKeymap::c_StrataPreset }, { EditorKeymapSettings::c_BlenderAxisKeysField, false } }));
 		listed = editor.Run("editor.shortcuts", nlohmann::json::object());
 		editor.Frames(1);
-		CHECK(CheckTable(nullptr, listed, "Preferences.Keymap") >= 3);
+		CHECK(CheckTable(nullptr, listed, "Preferences.Keymap") >= 12);
 
 		// editor.showDialog opens the shortcuts too.
 		editor.Run("editor.showDialog", { { "dialog", "shortcuts" } });

@@ -13,9 +13,15 @@ namespace Strata
 	namespace
 	{
 
-		// The dialog's content, in text heights: room for the list of pages and a page of fields.
-		constexpr float c_WidthInFontSizes = 46.0f;
-		constexpr float c_HeightInFontSizes = 26.0f;
+		// The dialog's content at least, in text heights: room for the list of pages and a page of fields.
+		constexpr float c_MinWidthInFontSizes = 46.0f;
+		constexpr float c_MinHeightInFontSizes = 26.0f;
+		// It opens this large, within these parts of the window: the Keymap page's table shows a few dozen rows, its names
+		// whole. The person resizes it from its edges.
+		constexpr float c_WidthInFontSizes = 64.0f;
+		constexpr float c_HeightInFontSizes = 46.0f;
+		constexpr float c_WindowWidthShare = 0.8f;
+		constexpr float c_WindowHeightShare = 0.85f;
 
 	}
 
@@ -38,18 +44,27 @@ namespace Strata
 			m_OpenRequested = false;
 		}
 		bool open = true;
-		m_Open = UI::BeginModal(c_Popup, "Preferences", &open);
+		const float fontSize = ImGui::GetFontSize();
+		const ImGuiStyle& style = ImGui::GetStyle();
+		const ImVec2 work = ImGui::GetMainViewport()->WorkSize;
+		// The window's size around the content: its padding (doubled by modals) and the title.
+		const ImVec2 frame(style.WindowPadding.x * 4.0f, style.WindowPadding.y * 4.0f + ImGui::GetFrameHeightWithSpacing() * 2.0f);
+		const ImVec2 minimum(fontSize * c_MinWidthInFontSizes + frame.x, fontSize * c_MinHeightInFontSizes + frame.y);
+		const ImVec2 size(std::max(minimum.x, std::min(fontSize * c_WidthInFontSizes + frame.x, work.x * c_WindowWidthShare)),
+			std::max(minimum.y, std::min(fontSize * c_HeightInFontSizes + frame.y, work.y * c_WindowHeightShare)));
+		m_Open = UI::BeginResizableModal(c_Popup, "Preferences", &open, size, minimum);
 		if (!m_Open)
 			return;
 		// Escape leaves a field first, then closes the dialog.
 		const bool editing = ImGui::IsAnyItemActive();
-		const float fontSize = ImGui::GetFontSize();
-		const ImVec2 size(fontSize * c_WidthInFontSizes, fontSize * c_HeightInFontSizes);
 		UI::ItemProbe::Record("Preferences.Dialog");
-		m_Browser.Draw(context, pages, size);
+		// The pages take what the dialog has, less the line of the Close button.
+		const ImVec2 available = ImGui::GetContentRegionAvail();
+		const ImVec2 pageSize(std::max(available.x, 1.0f), std::max(available.y - ImGui::GetFrameHeight() - style.ItemSpacing.y * 2.0f, fontSize));
+		m_Browser.Draw(context, pages, pageSize);
 
 		ImGui::Spacing();
-		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(size.x - UI::DialogButtonWidth("Close"), 0.0f));
+		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(pageSize.x - UI::DialogButtonWidth("Close"), 0.0f));
 		const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 		if (UI::DialogButton("Preferences.Close", "Close", true) || (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !editing && focused))
 			open = false;

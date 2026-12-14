@@ -1708,7 +1708,10 @@ registration (and the tests'), and any a module registers. They hold for every p
 - **The window.** File > Preferences... (also from the launcher, where docked panels are not drawn) opens
   `UI/PreferencesDialog`, a modal dialog drawn by `EditorLayer` (`EditorShell::ShowPreferencesDialog`, `editor.showDialog
   {dialog: "preferences", section?}`) with the same list and pages as the Project Settings panel
-  ([Settings pages](#settings-pages)); its edits run `preferences.set` and apply at once.
+  ([Settings pages](#settings-pages)); its edits run `preferences.set` and apply at once. It is resizable
+  (`UI::BeginResizableModal`: the pages fill what the dialog has) and opens at 64 x 46 text heights within 80% x 85% of
+  the window, at least 46 x 26: the Keymap page shows a dozen rows or more with whole names at 1920 x 1080, at 100% and
+  150% (Editor.UI.Keymap.Blender).
 - **The external editor.** `ExternalEditorLauncher` reads and writes its command through the store (the section's value
   `{ "Command": ... }`); `STRATA_EXTERNAL_EDITOR` still wins. The section checks the template's form only; whether its
   program is there depends on the machine and the PATH the editor started with, so `script.setExternalEditor` (and the
