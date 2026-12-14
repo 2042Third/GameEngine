@@ -38,9 +38,10 @@ namespace Strata
 		// tests compare the floor with.
 		bool NeverBlack = true;
 		// Whether the voxels keep their sub-voxel cells (GlobalIlluminationLayout::Cells; Docs/DeveloperGuide.md, "Global
-		// illumination", sub-voxel cells). Off by default: no march reads them yet, so a view would pay their memory and the
-		// voxelizer's time for nothing. Tests and tools that look at the cells turn it on.
-		bool SubVoxelCells = false;
+		// illumination", sub-voxel cells) and the marches stop at them (the cell march: rays no longer pass thin walls or coarse
+		// voxels a wall half fills). On by default; off is the march through the trilinear occupancy alone, which the tests
+		// compare with.
+		bool SubVoxelCells = true;
 	};
 
 	// A level of the voxel clipmap: every level has the same dimensions, each twice the voxel size of the one before.

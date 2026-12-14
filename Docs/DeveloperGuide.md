@@ -5634,7 +5634,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | Screen-space reflections' targets per view (scenes that ask for them; "Reflections") | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
 | Reflection probes per view (16 slots, scenes with probes) | 17 MiB | 17 MiB | 68 MiB | 68 MiB |
-| Global illumination per view (scenes that ask for it; Low's layout 28.2 MiB) | none | none | 186.3 MiB | 253.2 MiB |
+| Global illumination per view (scenes that ask for it; Low's layout 38.7 MiB) | none | none | 233.3 MiB | 300.2 MiB |
 
 - **Medium is Strata 0.6.0's costs** and `SceneRendererSpecification`'s default, so tests and tools keep their meaning;
   High, the default of the `Renderer.Quality` section, is Medium below 1440 output rows but for rows that cost at every
@@ -6940,11 +6940,10 @@ probe-field levels and local lights follow.
   (High four of 128 x 64 x 128 voxels from 10 cm, Low three of 64 x 32 x 64 from 20 cm, each level twice the voxel size of
   the one before) and the probe cascades (High four from 0.5 m, 16 to 1,024 directions; Low three from 1 m; Ultra High's and
   the near probes, below). Memory per view that runs GI (`GetMemory`, the same at every output size, the frame's work and
-  region lists included): 186.3 MiB at High, 253.2 MiB at Ultra (the near probes 66.8 MiB),
-  28.2 MiB at Low (the probes' depth moments 35.2 and 4.4 of them, their spherical harmonics 6.3 and 0.8, the dynamic layer
+  region lists included): 233.3 MiB at High, 300.2 MiB at Ultra (the near probes 66.8 MiB),
+  38.7 MiB at Low (the voxels' sub-voxel cells, below, 47.0 and 10.5 MiB of it: 186.3 and 28.2 MiB without them; the probes' depth moments 35.2 and 4.4 of them, their spherical harmonics 6.3 and 0.8, the dynamic layer
   of moving objects 3.1 and 1.5, the field's history 30.2 and 3.3: cascade 0's state and its running means in single
-  precision, and at High its frame's faces for re-injection, 344 and 296 bytes a probe, and the mover regions; the voxels'
-  sub-voxel cells, below, add 47.0 and 10.5 MiB where asked for);
+  precision, and at High its frame's faces for re-injection, 344 and 296 bytes a probe, and the mover regions);
   `SceneRenderer::GetGlobalIlluminationMemoryBytes` adds the
   scene's material table (4 KiB for 256 materials, doubling as it grows). A frame that wants none releases everything
   (`ReleaseGlobalIllumination`), and so do the render targets' release and a `SetQuality` that changes the row.
@@ -7008,9 +7007,9 @@ probe-field levels and local lights follow.
   items), and `VoxelFill` marks every voxel whose sum is not 0 and that no triangle marked as interior (occupancy 1, no
   albedo, no normal): probes inside walls die, sealed rooms stay dark. A closed mesh with a glass or cut-out part is
   voxelized open.
-- **Sub-voxel cells** (W10-GI-3; only where asked for: `GlobalIlluminationSettings::SubVoxelCells`, which sets
-  `GlobalIlluminationLayout::Cells`; no quality level keeps them, nothing reads them yet, and without them each level
-  binds an uncounted one-texel placeholder and `ReadGlobalIlluminationVoxels` refuses them): each voxel holds 4 x 4 x 4
+- **Sub-voxel cells** (W10-GI-3; `GlobalIlluminationSettings::SubVoxelCells`, on by default, sets
+  `GlobalIlluminationLayout::Cells`; turned off, each level binds an uncounted one-texel placeholder,
+  `ReadGlobalIlluminationVoxels` refuses them and the marches read the trilinear occupancy alone): each voxel holds 4 x 4 x 4
   cells (`c_GICellsPerAxis`, 2.5 cm at High's level 0), one bit each (`<renderer>.GI.Cells<l>`, RGBA16_UINT holding two
   words, `PackCellTexel`: RG32_UINT needs the extended storage formats; cell x + 4 y + 16 z, the low word first). A
   triangle marks the cells it reaches by the voxels' own rule at the cells' scale
@@ -7026,11 +7025,24 @@ probe-field levels and local lights follow.
   solid to its faces (`Thin walls and a plane keep their shape in the voxels' cells`), and the sealed room's shell is
   watertight at every level and offset with its walls solid between their faces (`GlobalIlluminationRoom`: a six-neighbor
   flood through the open cells from its middle reaches every cell inside and none outside). Alpha-masked surfaces mark
-  none (their voxels let most light through). Movers add their boxes' cells (`GetMoverCells`: cells whose centers lie
-  inside the box, each half extent at least half a cell's width, so a box thinner than a cell keeps a layer every ray
-  across it meets; none for alpha-masked boxes), the backup restores them, and a fading voxel keeps both forms' cells
-  until its fade ends. What they cost the voxelizer: Perf `The global illumination's sub-voxel cells' cost`. What a march
-  through them did is in What it cannot do.
+  none (their voxels let most light through). Movers add the cells of the ellipsoid their box holds (`GetMoverCells`:
+  cells whose centers lie inside it, each half axis at least half a cell's width, so a box thinner than a cell keeps a
+  layer every ray across it meets; none for alpha-masked boxes; the ellipsoid, not the box: a box is a mesh's bounds, and
+  with the cell march its corners took the light of the probes around a round object, the audit ruin's moving sphere
+  keeping 0.34 of the traced light for its bound of 0.62), the backup restores them, and a fading voxel keeps both forms'
+  cells until its fade ends. What they cost the voxelizer: Perf `The global illumination's sub-voxel cells' cost`.
+- **The cell march** (W10-GI-4; where the voxels keep their cells: the `...Cells` variants of `CascadeMarch` and
+  `FieldReduce`, `ST_GI_CELL_MARCH`, which bind the levels' cells at SRV 67-70; a variant, not a branch, as every
+  register the march's loop holds costs every cascade's rays: the same code behind a uniform branch made the march 2.4 ms
+  slower at 3840 x 2160): `MarchRayFrom` stops a ray at the first solid cell it enters (`FindSolidCell`: a 3D DDA through
+  the cells of the level sampled last, over each step a sample with occupancy, or the one before, opened). The trilinear
+  occupancy sampled every `c_GIStepVoxels` voxels let rays through walls thinner than its tent at grazing angles and
+  through coarse voxels a thin wall half fills: the paired rooms' room B read up to 0.0047 of room A's light against its
+  bound of 0.0017, the sealed room at Low 0.0040. A ray that starts in a solid cell sees nothing (a probe or a bent ray's
+  start inside a wall), one that enters a solid cell in its lead-in is closed without light, and one that enters a solid
+  cell in its interval is absorbed there, taking the light read half a cell before the cell (a run's first sample) by the
+  transmittance it reached the cell with. The trilinear absorption stays: cells alone (a march absorbing nothing between
+  them) let the paired rooms' walls read 12 nits.
 - **Finalize** writes each level's textures (`<renderer>.GI.Material<l>` RGBA8: linear albedo and occupancy 1, 0.15 for
   alpha-masked voxels; `Emission<l>` R32_UINT: RGB9E5 nits; `Normal<l>` RGBA8_SNORM: the summed normal, w 1; w -1 where
   the sum is shorter than `c_GITwoSidedSum` times the triangles that added (they face against each other: the scratch
@@ -7214,7 +7226,7 @@ probe-field levels and local lights follow.
   with the guard (up to 0.06 without it), but Low's 0.2 m voxels hold its walls faintly (up to 0.004 at a point against the bound's
   0.0017), the paired rooms' shared wall lets up to 0.0047 of room A's light into room B at High (marched from level 0 in
   every cascade, none: level 1's 0.2 m voxels straddle it), and the 0.2 m-wall room from 8 m reads 9% off; the voxels'
-  sub-voxel cells (W10-GI-3, above) are what closes that path once a march walks them (What it cannot do); a run of occupied samples reads the light at its first sample
+  sub-voxel cells close that path (the cell march, above); a run of occupied samples reads the light at its first sample
   and again at every sample up to `c_GIRefreshOccupancy` full, the layer in front of the surface it entered, never
   deeper, so a thin wall's far face sends nothing through its near one; the miss rule: an unabsorbed ray continues into
   the parents' merged rays, only the top cascade, leaving the clipmap, reads the sky; the orphan rule (High and Ultra:

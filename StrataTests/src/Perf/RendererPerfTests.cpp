@@ -369,11 +369,12 @@ namespace
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	// What the voxels' sub-voxel cells (GlobalIlluminationSettings::SubVoxelCells) add to GPU.RadianceCascades in the sun room at
-	// 3840 x 2160 at High where the voxelizer works every frame: the camera strafes (up to 10 cm a frame, so every level's window
-	// scrolls and voxelizes its new slabs) and eight boxes slide (the dynamic layer's bricks, cells included, are put back and
+	// What the voxels' sub-voxel cells (GlobalIlluminationSettings::SubVoxelCells: the voxelizer's cells and the cell march) add to
+	// GPU.RadianceCascades in the sun room at 3840 x 2160 at High where the voxelizer works every frame: the camera strafes (up
+	// to 10 cm a frame, so every level's window scrolls and voxelizes its new slabs) and eight boxes slide (the dynamic layer's bricks, cells included, are put back and
 	// written again). Two renderers of one scene, without the cells and with them, in five interleaved pairs of blocks (A B, B A,
-	// ...) of one process; the medians of the blocks. Reported, not budgeted: no quality level keeps the cells.
+	// ...) of one process; the medians of the blocks. Reported, not budgeted: GlobalIllumination4KSunRoom budgets the whole stage,
+	// cells and all (the renderers' default).
 	void MeasureGlobalIlluminationCells4K()
 	{
 		GPUContext gpu;

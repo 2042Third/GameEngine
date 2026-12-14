@@ -2928,8 +2928,12 @@ namespace
 	// the scene's material table (its first 256 entries, all these scenes use).
 	uint64_t LayoutBytes(GlobalIlluminationLevel level)
 	{
-		const std::optional<GlobalIlluminationLayout> layout = GlobalIllumination::ComputeLayout(level);
-		return layout ? layout->GetMemoryBytes() + 256 * sizeof(RenderData::GIMaterial) : 0;
+		std::optional<GlobalIlluminationLayout> layout = GlobalIllumination::ComputeLayout(level);
+		if (!layout)
+			return 0;
+		// The renderer keeps the cells by default (GlobalIlluminationSettings::SubVoxelCells).
+		layout->Cells = GlobalIlluminationSettings {}.SubVoxelCells;
+		return layout->GetMemoryBytes() + 256 * sizeof(RenderData::GIMaterial);
 	}
 
 	// The sun room's lit image, only its indirect light (the Indirect view), read at the points after three frames.
@@ -5097,9 +5101,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 					{
 						const glm::vec2 point(-2.6f + 0.025f * static_cast<float>(i), -2.6f + 0.025f * static_cast<float>(j));
 						const float fromSphere = glm::distance(point, sphere);
-						const bool near = area == 0 ? fromSphere >= c_SphereRadius && fromSphere <= c_SphereRadius + 0.6f
+						const bool inArea = area == 0 ? fromSphere >= c_SphereRadius && fromSphere <= c_SphereRadius + 0.6f
 							: area == 1 ? fromSphere < c_SphereRadius : fromSphere >= c_SphereRadius && outsideBox(point) <= 0.8f;
-						if (!near || covered(point))
+						if (!inArea || covered(point))
 							continue;
 						const std::optional<float> value = view.Read(glm::vec3(point.x, 0.0f, point.y));
 						if (!value)

@@ -67,7 +67,7 @@ what each one costs:
   the reflections it asks for show at full resolution from High on, and not at all at Low.
 - **Global illumination** (experimental) applies only to scenes whose Post Process turns it on (it is off by default, and
   in the template and the samples). The Low and Medium presets draw none; set to Low, it traces a coarser, shorter field for
-  about 28 MiB of GPU memory per view, High a finer one for about 186 MiB and several milliseconds of GPU time at 3840 x
+  about 39 MiB of GPU memory per view, High a finer one for about 233 MiB and several milliseconds of GPU time at 3840 x
   2160 (the `GPU.RadianceCascades` stage). Ultra (set by hand: no preset's) adds probes twice as fine within about 5 m of the
   camera, from 3 m below it to 1.6 m above it (where the finest voxels reach): most floors and walls there show slightly
   fewer blotches and follow the light more closely, though contact shadows deepen and some corners show seams of their own

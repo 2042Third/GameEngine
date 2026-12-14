@@ -1358,6 +1358,9 @@ namespace Strata
 					add3D(45 + level, present ? gi.Levels[level].Normal.Get() : nullptr);
 					if (radiance)
 						add3D(49 + level, present ? gi.Levels[level].Radiance.Get() : nullptr);
+					// The marches' cell variants (Include/GIMarch.slang's ST_GI_CELL_MARCH) read the levels' cells.
+					if (radiance && gi.Layout.Cells)
+						add3D(67 + level, present ? gi.Levels[level].Cells.Get() : nullptr);
 				}
 				return desc;
 			};
@@ -1437,7 +1440,7 @@ namespace Strata
 				add3D(march, 60, top ? nullptr : gi.Cascades[k + 1].Atlas.Get());
 				add3D(march, 62, top ? nullptr : gi.Cascades[k + 1].Validity.Get());
 				addUAV(march, 0, cascade.Atlas);
-				makeSet(gi.March, march, "GI/CascadeMarch.comp");
+				makeSet(gi.March, march, gi.Layout.Cells ? "GI/CascadeMarchCells.comp" : "GI/CascadeMarch.comp");
 			}
 			nvrhi::BindingSetDesc reduce = common(true);
 			const bool single = cascades == 1;
@@ -1455,7 +1458,7 @@ namespace Strata
 			addUAV(reduce, 6, gi.FieldIrradianceMean);
 			addUAV(reduce, 7, gi.FieldBound);
 			reduce.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(61, gi.HistoryRegions));
-			makeSet(gi.Reduce, reduce, "GI/FieldReduce.comp");
+			makeSet(gi.Reduce, reduce, gi.Layout.Cells ? "GI/FieldReduceCells.comp" : "GI/FieldReduce.comp");
 			// The near cascades' sets, in their own passes (near cascade k's validity and weights set k, its march's k - 1, the
 			// finest's reduce 0): each one's parents are the next near cascade's probes, the last's the top cascade's.
 			const GlobalIlluminationResources::NearProbeTextures& nearTextures = gi.Near;
@@ -1486,7 +1489,7 @@ namespace Strata
 					add3D(march, 60, parent.Atlas);
 					add3D(march, 62, parent.Validity);
 					addUAV(march, 0, cascade.Atlas);
-					makeSet(gi.NearMarch, march, "GI/CascadeMarchNear.comp");
+					makeSet(gi.NearMarch, march, gi.Layout.Cells ? "GI/CascadeMarchNearCells.comp" : "GI/CascadeMarchNear.comp");
 				}
 				const GlobalIlluminationResources::Cascade& finest = nearTextures.Cascades.front();
 				nvrhi::BindingSetDesc nearReduce = common(true, c_NearPushBytes);
@@ -1506,7 +1509,7 @@ namespace Strata
 				addUAV(nearReduce, 5, nearTextures.FieldMean);
 				addUAV(nearReduce, 6, nearTextures.IrradianceMean);
 				nearReduce.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(61, gi.HistoryRegions));
-				makeSet(gi.NearReduce, nearReduce, "GI/FieldReduceNear.comp");
+				makeSet(gi.NearReduce, nearReduce, gi.Layout.Cells ? "GI/FieldReduceNearCells.comp" : "GI/FieldReduceNear.comp");
 			}
 			gi.LightBound = created;
 			gi.BoundEnvironment = environment;

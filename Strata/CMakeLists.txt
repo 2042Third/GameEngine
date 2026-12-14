@@ -243,6 +243,10 @@ strata_add_shaders(Strata_Renderer
 		"GI/ProbeWeights.comp|GI/ProbeWeightsNear.comp|ST_GI_NEAR_PASS"
 		"GI/CascadeMarch.comp|GI/CascadeMarchNear.comp|ST_GI_NEAR_PASS"
 		"GI/FieldReduce.comp|GI/FieldReduceNear.comp|ST_GI_NEAR_PASS"
+		"GI/CascadeMarch.comp|GI/CascadeMarchCells.comp|ST_GI_CELL_MARCH"
+		"GI/CascadeMarch.comp|GI/CascadeMarchNearCells.comp|ST_GI_NEAR_PASS,ST_GI_CELL_MARCH"
+		"GI/FieldReduce.comp|GI/FieldReduceCells.comp|ST_GI_CELL_MARCH"
+		"GI/FieldReduce.comp|GI/FieldReduceNearCells.comp|ST_GI_NEAR_PASS,ST_GI_CELL_MARCH"
 	# The depth prepass's EQUAL test needs the forward pass's positions bit-identical (Scene/Mesh.vert).
 	INVARIANT_POSITION
 		Scene/Mesh.vert
@@ -264,7 +268,11 @@ strata_add_shaders(Strata_Renderer
 		GI/CascadeMarch.comp
 		GI/CascadeMarchNear.comp
 		GI/FieldReduce.comp
-		GI/FieldReduceNear.comp)
+		GI/FieldReduceNear.comp
+		GI/CascadeMarchCells.comp
+		GI/CascadeMarchNearCells.comp
+		GI/FieldReduceCells.comp
+		GI/FieldReduceNearCells.comp)
 
 # The default font of text rendering (Roboto Medium, Apache License 2.0; see ThirdPartyNotices.md).
 strata_embed_file(Strata_Renderer "${CMAKE_CURRENT_SOURCE_DIR}/vendor/imgui/misc/fonts/Roboto-Medium.ttf" GetDefaultFont)

@@ -47,7 +47,8 @@ namespace
 		return renderer;
 	}
 
-	// ExactSpecification with the voxels' sub-voxel cells kept (GlobalIlluminationSettings::SubVoxelCells; no quality keeps them).
+	// ExactSpecification with the voxels' sub-voxel cells kept (GlobalIlluminationSettings::SubVoxelCells, on by default: said
+	// here, as these tests read them).
 	SceneRendererSpecification CellsSpecification()
 	{
 		SceneRendererSpecification specification = ExactSpecification();
@@ -666,9 +667,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 
 	TEST_CASE("Without the setting the voxels keep no cells")
 	{
-		// The cells cost memory and the voxelizer's time and nothing reads them yet: a renderer that does not ask for them makes a
-		// texel in their place (not counted: the two renderers' tracked bytes differ by their layouts' exactly), and reading them
-		// fails.
+		// The cells cost memory and the voxelizer's time: a renderer whose settings turn them off makes a texel in their place (not
+		// counted: the two renderers' tracked bytes differ by their layouts' exactly), and reading them fails.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SceneTestAssets assets;
@@ -676,7 +676,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 		AddNeutralPostProcess(scene);
 		MaterialProperties white;
 		AddMesh(scene, assets.Add(MeshFactory::CreateCube(), "Cube"), assets.AddMaterial(white), glm::vec3(1.0f, 0.5f, 2.0f), "Box");
-		Scope<SceneRenderer> renderer = CreateVoxelRenderer(ExactSpecification(), 64, 64);
+		SceneRendererSpecification withoutCells = ExactSpecification();
+		withoutCells.GlobalIllumination.SubVoxelCells = false;
+		Scope<SceneRenderer> renderer = CreateVoxelRenderer(withoutCells, 64, 64);
 		RenderUntilSettled(*renderer, scene, LookAt(glm::vec3(-1.0f, 1.5f, -1.0f), glm::vec3(1.5f, 0.5f, 2.0f), c_Aspect));
 		const GlobalIlluminationLayout* layout = renderer->GetGlobalIlluminationLayout();
 		REQUIRE(layout);
@@ -1206,8 +1208,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 
 	TEST_CASE("A moved object leaves no trace")
 	{
-		// A cube moved 1 m: the dynamic layer holds it where it is from the frame it moved (its cells too: every cell of the
-		// voxels it covers, none beyond its face), and its old voxels fade out over c_GIMoverFadeSeconds of the renderer's clock;
+		// A cube moved 1 m: the dynamic layer holds it where it is from the frame it moved (its cells too: those of the
+		// ellipsoid its box holds, none beyond its face), and its old voxels fade out over c_GIMoverFadeSeconds of the renderer's clock;
 		// c_GIMoverRestSeconds after the move its triangles are in the voxels again, and once those have faded in, the voxels
 		// and their cells are what a renderer made then holds and nothing of the layer is left. The cells (kept on request) of
 		// a fading voxel are both its forms' until the fade ends: the old place stays solid in them while it fades.
@@ -1262,7 +1264,11 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 				return value;
 			};
 			CHECK(getCells(glm::i64vec3(20, 5, 20)) == ~0ull);
-			CHECK(getCells(glm::i64vec3(24, 5, 20)) == ~0ull); // The cube's face (x 2.5) is the voxel's far side
+			// The cells of the ellipsoid the cube's box holds (GI/VoxelMovers.comp's GetMoverCells): the voxel inside its face whole,
+			// and of the voxel whose far side is the face (x 2.5) the three layers of cells nearer the middle (bits x 0-2), the
+			// layer at the face (x 2.4875) lying beyond the ellipsoid at its corners.
+			CHECK(getCells(glm::i64vec3(23, 5, 20)) == ~0ull);
+			CHECK((getCells(glm::i64vec3(24, 5, 20)) & 0x7777777777777777ull) == 0x7777777777777777ull);
 			CHECK(getCells(glm::i64vec3(25, 5, 20)) == 0);
 			CHECK(getCells(glm::i64vec3(10, 5, 20)) == ~0ull); // The old place, fading
 		}

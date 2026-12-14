@@ -28,7 +28,7 @@
 //   A voxel that held a surface of its own below the box's occupancy (the layer in front of a floor's face, a cut-out) turns
 //   into the box's by how far that has passed its own, so it does not change in a step.
 //   - Cells, where the voxels keep them (sub-voxel occupancy; Docs/DeveloperGuide.md, "Global illumination", sub-voxel cells):
-//     the voxel's own and the box's (GetMoverCells, none for alpha-masked boxes), where the box reaches.
+//     the voxel's own and those of the ellipsoid the box holds (GetMoverCells, none for alpha-masked boxes), where the box reaches.
 //   A fading voxel (BlendFade) then shows a blend of that and what it showed when its fade began (its cells: both, until the
 //   fade ends): a proxy's triangles' voxels
 //   and its box are two forms of it (whole voxels, a box with soft edges), and where one takes the other's place, the frame it
@@ -204,8 +204,11 @@ float GetMoverOccupancy(VoxelMover mover, float3 position, float voxel, out floa
 }
 
 // The cells (bit x + 4 y + 16 z, the low word first) of the voxel with minimum corner `corner` (camera-relative) whose centers lie
-// inside a box, each axis's half extent at least the half of a cell's extent along it: a box thinner than a cell still has a layer
-// of cells every ray across it meets (the cells' centers a slab that wide holds separate its two sides).
+// inside the ellipsoid the box holds, each axis's half extent at least the half of a cell's extent along it: a box thinner than a
+// cell still has a layer of cells every ray across it meets (the cells' centers a slab that wide holds separate its two sides).
+// The ellipsoid, not the box: a box is a mesh's bounds, and the cell march (Include/GIMarch.slang) stops every ray at a solid cell,
+// so a round object's box corners took the light of the probes around it (the audit ruin's moving sphere kept 0.34 of the
+// traced light, 0.62 being its bound); the box's occupancy still absorbs in its corners.
 uint2 GetMoverCells(VoxelMover mover, float3 corner, float voxel)
 {
 	float cell = voxel / float(ST_GI_CELLS);
@@ -230,7 +233,8 @@ uint2 GetMoverCells(VoxelMover mover, float3 corner, float voxel)
 		uint3 cellIndex = uint3(index % uint(ST_GI_CELLS), (index / uint(ST_GI_CELLS)) % uint(ST_GI_CELLS), index / uint(ST_GI_CELLS * ST_GI_CELLS));
 		float3 offset = first + float3(cellIndex) * cell;
 		float3 along = float3(dot(offset, units[0]), dot(offset, units[1]), dot(offset, units[2]));
-		if (all(abs(along) <= reach))
+		float3 relative = along / reach;
+		if (dot(relative, relative) <= 1.0)
 		{
 			if (index < 32u)
 				bits.x |= 1u << index;
