@@ -1,8 +1,8 @@
 # Installs the build into a fresh prefix (the layout of a release archive, CMake/StrataPackaging.cmake) and makes a game with
 # the installed editor alone, the way a person who downloaded Strata does:
 #   1. `cmake --install` into <WORK_DIR>/Strata; the layout holds what a release promises and nothing else;
-#   2. the installed editor and runtime report the version; the editor offers the installed samples and creates a project
-#      from the basic3d template;
+#   2. the installed editor and runtime report the version; the editor offers the installed samples, creates a project
+#      from the basic3d template and places the Fire preset, which it copies from the installed presets with its flipbooks;
 #   3. a script is written into the project's Scripts folder; the editor builds it with the installed SDK (the build's
 #      STRATA_ENGINE_DIR must be the installation, never the source tree the editor was built from), attaches it, plays and
 #      exports the game;
@@ -51,7 +51,7 @@ endif()
 
 # Exactly what a release holds at its top: anything else (a dependency's install rules, a stray file) would ship too.
 set(expected_entries
-	"Docs" "README.md" "Samples" "Skills" "StrataCLI${EXECUTABLE_SUFFIX}" "StrataEditor${EXECUTABLE_SUFFIX}" "StrataInstall.json"
+	"Docs" "Presets" "README.md" "Samples" "Skills" "StrataCLI${EXECUTABLE_SUFFIX}" "StrataEditor${EXECUTABLE_SUFFIX}" "StrataInstall.json"
 	"StrataRuntime${EXECUTABLE_SUFFIX}" "StrataScriptCore" "ThirdPartyNotices.md")
 list(SORT expected_entries)
 file(GLOB entries LIST_DIRECTORIES true RELATIVE "${prefix}" "${prefix}/*")
@@ -67,6 +67,9 @@ foreach(file
 		"Samples/Samples.json" "Samples/Showcase/Showcase.stproj" "Samples/ThirdPerson/ThirdPerson.stproj"
 		"Samples/OpenWorld/OpenWorld.stproj" "Samples/PhysicsPlayground/PhysicsPlayground.stproj" "Samples/Tetris/Tetris.stproj"
 		"Samples/FirstPerson/FirstPerson.stproj"
+		"Presets/VFX/Fire.stparticles" "Presets/VFX/Smoke.stparticles" "Presets/VFX/Sparks.stparticles" "Presets/VFX/Dust.stparticles"
+		"Presets/VFX/Flipbooks/Flame_mask.png" "Presets/VFX/Flipbooks/Flame_mask.png.meta" "Presets/VFX/Flipbooks/Smoke_mask.png"
+		"Presets/VFX/Flipbooks/Smoke_mask.png.meta" "Presets/VFX/Flipbooks/Smoke_nor_gl.png" "Presets/VFX/Flipbooks/Smoke_nor_gl.png.meta"
 		"Docs/Manual/Scripting.md"
 		"Skills/strata-editor-automation/SKILL.md" "Skills/strata-make-a-game/SKILL.md" "Skills/strata-scripting/SKILL.md")
 	if(NOT EXISTS "${prefix}/${file}")
@@ -141,11 +144,14 @@ run_editor(Create "[
 		\"/samples/4/id\": { \"equals\": \"Tetris\" }, \"/samples/5/id\": { \"equals\": \"FirstPerson\" } } },
 	{ \"command\": \"project.create\", \"parameters\": { \"directory\": \"${project_json}\", \"name\": \"Install Game\", \"template\": \"basic3d\" } },
 	{ \"command\": \"entity.create\", \"parameters\": { \"name\": \"Greeter Host\" } },
+	{ \"command\": \"vfx.addPreset\", \"parameters\": { \"preset\": \"Fire\", \"translation\": [3, 0, 0] },
+		\"expect\": { \"/created\": { \"equals\": true }, \"/path\": { \"equals\": \"Effects/Fire.stparticles\" } } },
 	{ \"command\": \"scene.save\" }
 ]")
-foreach(file "${project}/Scripts/CMakeLists.txt" "${project}/Assets/Scenes/Main.stscene")
+foreach(file "${project}/Scripts/CMakeLists.txt" "${project}/Assets/Scenes/Main.stscene" "${project}/Assets/Effects/Fire.stparticles"
+		"${project}/Assets/Effects/Flipbooks/Flame_mask.png" "${project}/Assets/Effects/Flipbooks/Smoke_nor_gl.png.meta")
 	if(NOT EXISTS "${file}")
-		fail("project.create did not write '${file}'")
+		fail("project.create and vfx.addPreset did not write '${file}'")
 	endif()
 endforeach()
 

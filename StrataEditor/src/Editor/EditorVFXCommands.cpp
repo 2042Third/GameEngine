@@ -19,11 +19,15 @@
 #include <Strata/VFX/ParticleWorld.h>
 #include <Strata/VFX/VFXComponents.h>
 
+#include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 // The vfx.* commands that make and change particle effects (".stparticles"): documents saved in the background through the
 // DocumentSaver (ParticleSystemEdit), one undo step each, never marking the scene unsaved.
@@ -46,9 +50,9 @@ namespace Strata
 			std::string Error;
 		};
 
-		// Reserves `path` for a new effect and hands its document to the DocumentSaver, which writes it in the background and
-		// never over a file: null with the reason when the path is taken or the saver refuses.
-		Ref<CreateState> BeginCreate(EditorContext& context, EditorAssetManager& assets, const std::string& path, std::string document, std::string* outError)
+		// Reserves `path` for a new effect, whose document SubmitCreate hands to the saver: null with the reason when the path is
+		// taken.
+		Ref<CreateState> ReserveCreate(EditorAssetManager& assets, const std::string& path, std::string* outError)
 		{
 			const AssetHandle handle = assets.ReserveNativeAsset(path, UUID::Null(), outError);
 			if (!handle.IsValid())
@@ -56,9 +60,16 @@ namespace Strata
 			const Ref<CreateState> state = CreateRef<CreateState>();
 			state->Asset = handle;
 			state->Path = assets.GetReservedPath(handle);
+			return state;
+		}
+
+		// Hands a reserved effect's document to the DocumentSaver, which writes it in the background and never over a file;
+		// false with the reason (the reservation released) when the saver refuses.
+		bool SubmitCreate(EditorContext& context, EditorAssetManager& assets, const Ref<CreateState>& state, std::string document, std::string* outError)
+		{
 			DocumentSaveRequest request;
 			DocumentSaveItem& item = request.Items.emplace_back();
-			item.Asset = handle;
+			item.Asset = state->Asset;
 			item.NewPath = state->Path;
 			item.Document = std::move(document);
 			request.Label = state->Path;
@@ -72,28 +83,245 @@ namespace Strata
 			}, &error);
 			if (save == 0)
 			{
-				assets.ReleaseNativeAssetReservation(handle);
+				assets.ReleaseNativeAssetReservation(state->Asset);
 				if (outError)
 					*outError = fmt::format("'{}' cannot be saved: {}", state->Path, error);
-				return nullptr;
+				return false;
 			}
+			return true;
+		}
+
+		// Reserves `path` for a new effect and hands its document to the saver: null with the reason when the path is taken or
+		// the saver refuses.
+		Ref<CreateState> BeginCreate(EditorContext& context, EditorAssetManager& assets, const std::string& path, std::string document, std::string* outError)
+		{
+			const Ref<CreateState> state = ReserveCreate(assets, path, outError);
+			if (!state || !SubmitCreate(context, assets, state, std::move(document), outError))
+				return nullptr;
 			return state;
 		}
 
+		// A file a preset copy brought into the project (a flipbook) and where it went.
+		struct CopiedFile
+		{
+			AssetHandle Asset = UUID::Null();
+			std::string Path;
+		};
+
+		// The undo step of files a preset copy brought (and of the effect, when given): one step, whose undo moves them all to
+		// the trash (the effect first) and whose redo brings them back with their handles.
+		void RecordCreated(EditorContext& context, EditorAssetManager& assets, std::string name, const std::vector<CopiedFile>& copied, const CreateState* effect)
+		{
+			if (copied.empty())
+			{
+				if (effect)
+					context.GetUndoStack().Record(CreateScope<AssetCreateAction>(assets, std::move(name), effect->Asset, effect->Path));
+				return;
+			}
+			Scope<EditorActionGroup> step = CreateScope<EditorActionGroup>(name);
+			for (const CopiedFile& file : copied)
+				step->Add(CreateScope<AssetCreateAction>(assets, fmt::format("Create {}", file.Path), file.Asset, file.Path));
+			if (effect)
+				step->Add(CreateScope<AssetCreateAction>(assets, fmt::format("Create {}", effect->Path), effect->Asset, effect->Path));
+			context.GetUndoStack().Record(std::move(step));
+		}
+
 		// A create's outcome once its document is written: nullopt while it is not, a failure, or Ok (null) with its undo step
-		// (AssetCreateAction) recorded.
-		std::optional<EditorCommandResult> FinishCreate(EditorContext& context, const CreateState& state)
+		// recorded: the effect's (AssetCreateAction), with the flipbooks `copied` brought for it when there are any.
+		std::optional<EditorCommandResult> FinishCreate(EditorContext& context, const CreateState& state, const std::vector<CopiedFile>& copied = {})
 		{
 			if (!state.Finished)
 				return std::nullopt;
-			if (!state.Written)
-				return EditorCommandResult::Fail(fmt::format("'{}' could not be written: {}", state.Path, state.Error));
 			EditorAssetManager* assets = context.GetAssetManager();
+			if (!state.Written)
+			{
+				// The flipbooks came in and stay: their own step takes them back.
+				if (assets && !copied.empty())
+					RecordCreated(context, *assets, fmt::format("Copy the flipbooks of {}", state.Path), copied, nullptr);
+				return EditorCommandResult::Fail(fmt::format("'{}' could not be written: {}{}", state.Path, state.Error,
+					copied.empty() ? "" : " (its flipbooks were copied and stay; undo removes them)"));
+			}
 			// The project was closed (or another opened) since: its history is gone, so no step is recorded.
 			if (!assets || !assets->GetMetadata(state.Asset))
 				return EditorCommandResult::Fail(fmt::format("The project was closed after '{}' was written", state.Path), EditorCommandError::Cancelled);
-			context.GetUndoStack().Record(CreateScope<AssetCreateAction>(*assets, fmt::format("Create {}", state.Path), state.Asset, state.Path));
+			RecordCreated(context, *assets, fmt::format("Create {}", state.Path), copied, &state);
 			return EditorCommandResult::Ok();
+		}
+
+		// Where the flipbooks of presets go in a project, shared by every effect copied from a preset.
+		constexpr std::string_view c_PresetFlipbookDirectory = "Effects/Flipbooks";
+
+		// An import of preset flipbooks in flight (PresetCopy). The copies of vfx.create and vfx.addPreset share them: a copy
+		// that needs a flipbook another one is importing waits for that import rather than importing it again (whose copy would
+		// get a new handle, as the project has the preset's by then).
+		struct FlipbookImport
+		{
+			std::weak_ptr<AssetManagerBase> Assets;
+			std::vector<AssetHandle> Handles;
+			Ref<ExternalImport> Import;
+		};
+
+		struct FlipbookImports
+		{
+			std::vector<Ref<FlipbookImport>> InFlight;
+		};
+
+		// A preset being copied into the project (vfx.create {preset}, vfx.addPreset): first the flipbooks it draws that the
+		// project lacks, imported in the background with the presets' .meta files (so with the handles the preset references and
+		// their import settings: the flipbook grid, usage and wrap), then its effect document, written by the DocumentSaver at a
+		// path reserved at the start. The flipbooks and the effect are one undo step.
+		struct PresetCopy
+		{
+			std::weak_ptr<AssetManagerBase> Assets;
+			std::string Document;
+			std::vector<AssetHandle> Flipbooks;        // Every texture the effect draws
+			Ref<FlipbookImport> Import;                // The flipbooks this copy imports (null: none)
+			std::vector<Ref<FlipbookImport>> Awaited;  // Other copies' imports of flipbooks it draws
+			std::vector<CopiedFile> Copied;            // What its import brought, once done
+			Ref<CreateState> Create;                   // The effect, reserved at the start
+			bool Submitted = false;                    // Its document went to the saver
+		};
+
+		// Starts copying a preset (its content, MakePresetContent's) to `path`: null with the reason when the path is taken, a
+		// flipbook is missing from the presets directory or the import cannot start; nothing is left behind then.
+		Ref<PresetCopy> StartPresetCopy(EditorContext& context, EditorAssetManager& assets, FlipbookImports& imports, const std::string& path,
+			const nlohmann::json& content, std::string* outError)
+		{
+			std::string error;
+			const std::optional<std::string> document = ParticleSystemEdit::BuildDocument(content, &error);
+			if (!document)
+			{
+				if (outError)
+					*outError = fmt::format("The preset does not bake: {}", error);
+				return nullptr;
+			}
+			const std::optional<std::vector<ParticleSystemEdit::PresetFlipbook>> flipbooks =
+				ParticleSystemEdit::FindPresetFlipbooks(context.GetPresetsDirectory(), content, outError);
+			if (!flipbooks)
+				return nullptr;
+			const std::weak_ptr<AssetManagerBase> manager = assets.weak_from_this();
+			// Imports that finished, or of a project closed since, are dropped.
+			std::erase_if(imports.InFlight, [&manager](const Ref<FlipbookImport>& import)
+			{
+				return import->Import->IsFinished() || import->Assets.expired() || import->Assets.owner_before(manager) || manager.owner_before(import->Assets);
+			});
+			Ref<PresetCopy> copy = CreateRef<PresetCopy>();
+			copy->Assets = manager;
+			copy->Document = *document;
+			std::vector<std::filesystem::path> files;
+			std::vector<AssetHandle> handles;
+			for (const ParticleSystemEdit::PresetFlipbook& flipbook : *flipbooks)
+			{
+				copy->Flipbooks.push_back(flipbook.Handle);
+				if (const std::optional<AssetMetadata> metadata = assets.GetMetadata(flipbook.Handle))
+				{
+					if (metadata->Type != AssetType::Texture)
+					{
+						if (outError)
+							*outError = fmt::format("The preset's flipbook {} is a {} in this project ('{}'), not a texture", flipbook.Handle.ToString(),
+								AssetTypeToString(metadata->Type), metadata->Path);
+						return nullptr;
+					}
+					continue; // The project's copy of it
+				}
+				const auto importing = std::find_if(imports.InFlight.begin(), imports.InFlight.end(), [&flipbook](const Ref<FlipbookImport>& import)
+				{
+					return std::find(import->Handles.begin(), import->Handles.end(), flipbook.Handle) != import->Handles.end();
+				});
+				if (importing != imports.InFlight.end())
+				{
+					if (std::find(copy->Awaited.begin(), copy->Awaited.end(), *importing) == copy->Awaited.end())
+						copy->Awaited.push_back(*importing);
+					continue;
+				}
+				files.push_back(flipbook.File);
+				handles.push_back(flipbook.Handle);
+			}
+			copy->Create = ReserveCreate(assets, path, outError);
+			if (!copy->Create)
+				return nullptr;
+			if (!files.empty())
+			{
+				ExternalImportRequest request;
+				request.Files = std::move(files);
+				request.TargetDirectory = std::string(c_PresetFlipbookDirectory);
+				request.KeepMetaFiles = true;
+				const Ref<ExternalImport> import = assets.ImportExternal(request, &error);
+				if (!import)
+				{
+					assets.ReleaseNativeAssetReservation(copy->Create->Asset);
+					if (outError)
+						*outError = fmt::format("The preset's flipbooks cannot be copied: {}", error);
+					return nullptr;
+				}
+				copy->Import = CreateRef<FlipbookImport>(FlipbookImport { manager, std::move(handles), import });
+				imports.InFlight.push_back(copy->Import);
+			}
+			return copy;
+		}
+
+		// A preset copy's outcome: nullopt while its flipbooks import or its effect is written, a failure (naming what it
+		// copied, which then stays as an undo step of its own), or Ok (null) with its one undo step recorded.
+		std::optional<EditorCommandResult> PollPresetCopy(EditorContext& context, PresetCopy& copy)
+		{
+			EditorAssetManager* assets = context.GetAssetManager();
+			const Ref<AssetManagerBase> manager = copy.Assets.lock();
+			if (!assets || manager.get() != assets)
+				return EditorCommandResult::Fail("The project was closed before the preset was copied", EditorCommandError::Cancelled);
+			if (!copy.Submitted)
+			{
+				if ((copy.Import && !copy.Import->Import->IsFinished())
+					|| std::any_of(copy.Awaited.begin(), copy.Awaited.end(), [](const Ref<FlipbookImport>& other) { return !other->Import->IsFinished(); }))
+					return std::nullopt;
+				auto fail = [&](std::string message)
+				{
+					assets->ReleaseNativeAssetReservation(copy.Create->Asset);
+					if (!copy.Copied.empty())
+					{
+						RecordCreated(context, *assets, fmt::format("Copy the flipbooks of {}", copy.Create->Path), copy.Copied, nullptr);
+						message += " (the flipbooks it copied stay; undo removes them)";
+					}
+					return EditorCommandResult::Fail(std::move(message));
+				};
+				if (copy.Import)
+				{
+					const ExternalImport& import = *copy.Import->Import;
+					// A failed import took its files back (no KeepOnFailure).
+					if (!import.GetError().empty())
+						return fail(fmt::format("The preset's flipbooks could not be copied: {}", import.GetError()));
+					for (const ExternalImportItem& item : import.GetItems())
+					{
+						if (!item.Error.empty())
+							return fail(fmt::format("The preset's flipbook '{}' could not be imported: {}", FileSystem::ToUTF8(item.Source.filename()), item.Error));
+						if (!item.Assets.empty())
+							copy.Copied.push_back({ item.Assets.front(), item.Path });
+					}
+				}
+				for (const AssetHandle flipbook : copy.Flipbooks)
+				{
+					const std::optional<AssetMetadata> metadata = assets->GetMetadata(flipbook);
+					if (!metadata || metadata->Type != AssetType::Texture)
+						return fail(fmt::format("The preset's flipbook {} is not in the project (another copy of it failed)", flipbook.ToString()));
+				}
+				std::string error;
+				if (!SubmitCreate(context, *assets, copy.Create, std::move(copy.Document), &error))
+				{
+					if (!copy.Copied.empty())
+						RecordCreated(context, *assets, fmt::format("Copy the flipbooks of {}", copy.Create->Path), copy.Copied, nullptr);
+					return EditorCommandResult::Fail(copy.Copied.empty() ? error : error + " (the flipbooks it copied stay; undo removes them)");
+				}
+				copy.Submitted = true;
+				return std::nullopt;
+			}
+			return FinishCreate(context, *copy.Create, copy.Copied);
+		}
+
+		nlohmann::json CopiedPaths(const PresetCopy& copy)
+		{
+			nlohmann::json paths = nlohmann::json::array();
+			for (const CopiedFile& file : copy.Copied)
+				paths.push_back(file.Path);
+			return paths;
 		}
 
 		// An entity playing `effect` at `translation` (under `parent`, when valid), one undo step: vfx.addPreset's. `made` names the
@@ -291,17 +519,21 @@ namespace Strata
 
 	void RegisterVFXCommands(EditorCommandRegistry& registry)
 	{
+		// The preset flipbooks being imported, which the two commands that copy presets share.
+		const Ref<FlipbookImports> flipbookImports = CreateRef<FlipbookImports>();
+
 		registry.Register(MayDefer({ "vfx.create",
 			"Creates a particle effect asset (.stparticles) from a preset or given content; answers once its file is written (in the background, "
-			"never overwriting a file). One undo step (edit.undo moves it to the trash). Presets: " + ParticleSystemEdit::ListPresets() + " (Empty: "
-			"one emitter with a spawn rate, a shape and its initial values). Place it with asset.place; vfx.get describes it, vfx.set changes it. "
-			"Returns {asset, path, warnings}.",
+			"never overwriting a file). Presets: " + ParticleSystemEdit::ListPresets() + " (Empty: one emitter with a spawn rate, a shape and its "
+			"initial values). A preset's flipbook textures that the project lacks are copied into Effects/Flipbooks first (with their import "
+			"settings and handles) and imported. One undo step for the effect and its flipbooks (edit.undo moves them to the trash). Place it "
+			"with asset.place; vfx.get describes it, vfx.set changes it. Returns {asset, path, warnings, flipbooks (the paths it copied)}.",
 			ObjectSchema({
 				{ "path", StringSchema("Path relative to the asset directory, e.g. \"Effects/Torch.stparticles\" (the extension is added when missing)") },
 				{ "preset", EnumSchema("The preset it starts from (default Empty)", GetPresetList()) },
 				{ "content", AnyObjectSchema("The effect's content instead of a preset: the \"ParticleSystem\" object of a document, as vfx.get's "
 					"content shows it") } }, { "path" }),
-			[](EditorContext& context, const nlohmann::json& parameters)
+			[flipbookImports](EditorContext& context, const nlohmann::json& parameters)
 			{
 				EditorAssetManager* assets = context.GetAssetManager();
 				if (!assets)
@@ -319,10 +551,29 @@ namespace Strata
 					path += ".stparticles";
 				else if (extension != ".stparticles")
 					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'path': '{}' is no particle effect file (.stparticles)", path));
-				std::optional<nlohmann::json> content = given ? std::optional<nlohmann::json>(*given) : ParticleSystemEdit::MakePresetContent(preset);
-				if (!content)
+				if (!given && ParticleSystemEdit::FindPresetName(preset).empty())
 					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'preset': there is no preset \"{}\" ({})", preset, ParticleSystemEdit::ListPresets()));
 				std::string error;
+				if (!given)
+				{
+					const std::optional<nlohmann::json> content = ParticleSystemEdit::MakePresetContent(context.GetPresetsDirectory(), preset, &error);
+					if (!content)
+						return EditorCommandResult::Fail(error);
+					const Ref<PresetCopy> copy = StartPresetCopy(context, *assets, *flipbookImports, path, *content, &error);
+					if (!copy)
+						return EditorCommandResult::Fail(error);
+					return EditorCommandResult::Defer([copy](EditorContext& context) -> std::optional<EditorCommandResult>
+					{
+						std::optional<EditorCommandResult> finished = PollPresetCopy(context, *copy);
+						if (finished && finished->Success)
+						{
+							finished->Value = { { "asset", UUIDToJson(copy->Create->Asset) }, { "path", copy->Create->Path },
+								{ "warnings", nlohmann::json::array() }, { "flipbooks", CopiedPaths(*copy) } };
+						}
+						return finished;
+					});
+				}
+				std::optional<nlohmann::json> content = *given;
 				std::vector<std::string> warnings;
 				const std::optional<std::string> document = ParticleSystemEdit::BuildDocument(*content, &error, &warnings);
 				if (!document)
@@ -335,7 +586,10 @@ namespace Strata
 				{
 					std::optional<EditorCommandResult> finished = FinishCreate(context, *state);
 					if (finished && finished->Success)
-						finished->Value = { { "asset", UUIDToJson(state->Asset) }, { "path", state->Path }, { "warnings", warnings } };
+					{
+						finished->Value = { { "asset", UUIDToJson(state->Asset) }, { "path", state->Path }, { "warnings", warnings },
+							{ "flipbooks", nlohmann::json::array() } };
+					}
 					return finished;
 				});
 			} }));
@@ -343,15 +597,16 @@ namespace Strata
 		registry.Register(MayDefer({ "vfx.addPreset",
 			"Adds an entity playing a preset particle effect (the Scene view's Shift+A > Effects): the project's Effects/<Preset>.stparticles while "
 			"it still holds the preset as made, else a fresh copy of the preset (Effects/<Preset> 2.stparticles, ...), so a placed preset always "
-			"looks as the preset does and edits of one effect never change another's. A new asset is written in the background, its own undo "
-			"step; one another call is still writing is waited for and shared. The entity's origin goes at translation (an effect plays around "
-			"its origin). One undo step for the entity. Returns {id, asset, path, created}; a failure after the asset was made names it in "
-			"its message and returns {asset, path}.",
+			"looks as the preset does and edits of one effect never change another's. A new asset is written in the background, with the "
+			"preset's flipbook textures the project lacks copied into Effects/Flipbooks and imported first; one another call is still writing "
+			"is waited for and shared. The entity's origin goes at translation (an effect plays around its origin). One undo step for the "
+			"entity with what was copied for it. Returns {id, asset, path, created, flipbooks (the paths it copied)}; a failure after the asset "
+			"was made names it in its message and returns {asset, path}.",
 			ObjectSchema({
 				{ "preset", EnumSchema("The preset (case is ignored)", GetPresetList()) },
 				{ "translation", Vec3Schema("Where its origin goes, in world space (or under parent; default [0, 0, 0])") },
 				{ "parent", OptionalEntitySchema("Parent of the new entity; null or omitted for the top level") } }, { "preset" }),
-			[](EditorContext& context, const nlohmann::json& parameters)
+			[flipbookImports](EditorContext& context, const nlohmann::json& parameters)
 			{
 				EditorAssetManager* assets = context.GetAssetManager();
 				if (!assets)
@@ -371,16 +626,14 @@ namespace Strata
 				}
 				if (!arguments.IsValid())
 					return arguments.Fail();
-				std::string name;
-				for (const std::string_view known : ParticleSystemEdit::GetPresetNames())
-				{
-					if (StringUtils::ToLower(std::string(known)) == StringUtils::ToLower(preset))
-						name = known;
-				}
+				const std::string name = ParticleSystemEdit::FindPresetName(preset);
 				if (name.empty())
 					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'preset': there is no preset \"{}\" ({})", preset, ParticleSystemEdit::ListPresets()));
 				std::string error;
 				if (!context.CheckSceneEditable(&error))
+					return EditorCommandResult::Fail(error);
+				const std::optional<nlohmann::json> presetContent = ParticleSystemEdit::MakePresetContent(context.GetPresetsDirectory(), name, &error);
+				if (!presetContent)
 					return EditorCommandResult::Fail(error);
 
 				const UUID parentId = parent ? parent.GetUUID() : UUID::Null();
@@ -388,15 +641,15 @@ namespace Strata
 				// The first of Effects/<Preset>.stparticles, "<Preset> 2", ... that holds the preset as made (reused), is being written
 				// by another call (waited for, then reused: it was made from the preset) or is free (made).
 				constexpr uint32_t c_MaxCopies = 1000;
-				for (uint32_t copy = 1; copy <= c_MaxCopies; copy++)
+				for (uint32_t number = 1; number <= c_MaxCopies; number++)
 				{
-					const std::string path = copy == 1 ? fmt::format("Effects/{}.stparticles", name) : fmt::format("Effects/{} {}.stparticles", name, copy);
+					const std::string path = number == 1 ? fmt::format("Effects/{}.stparticles", name) : fmt::format("Effects/{} {}.stparticles", name, number);
 					if (const std::optional<FoundAsset> found = FindAsset(path))
 					{
-						if (found->Type != AssetType::ParticleSystem || !ParticleSystemEdit::MatchesPreset(context, found->Handle, name))
+						if (found->Type != AssetType::ParticleSystem || !ParticleSystemEdit::MatchesPresetContent(context, found->Handle, *presetContent))
 							continue;
 						return AddEffectEntity(context, *scene, found->Handle, name, translation, parentId,
-							{ { "asset", UUIDToJson(found->Handle) }, { "path", path }, { "created", false } }, {});
+							{ { "asset", UUIDToJson(found->Handle) }, { "path", path }, { "created", false }, { "flipbooks", nlohmann::json::array() } }, {});
 					}
 					if (const AssetHandle writing = assets->FindReservedAsset(path); writing.IsValid())
 					{
@@ -413,32 +666,37 @@ namespace Strata
 							if (!scene || scene != context.GetActiveScene())
 								return EditorCommandResult::Fail("The active scene changed (play started or stopped, or another scene opened) before the entity was added");
 							return AddEffectEntity(context, *scene, writing, name, translation, parentId,
-								{ { "asset", UUIDToJson(writing) }, { "path", path }, { "created", false } }, {});
+								{ { "asset", UUIDToJson(writing) }, { "path", path }, { "created", false }, { "flipbooks", nlohmann::json::array() } }, {});
 						});
 					}
 					if (FileSystem::Exists(assets->GetAssetDirectory() / FileSystem::FromUTF8(path)))
 						continue; // A file the registry does not list (yet): never written over
-					const std::optional<std::string> document = ParticleSystemEdit::BuildDocument(*ParticleSystemEdit::MakePresetContent(name), &error);
-					if (!document)
-						return EditorCommandResult::Fail(fmt::format("The {} preset does not bake: {}", name, error));
-					const Ref<CreateState> state = BeginCreate(context, *assets, path, *document, &error);
-					if (!state)
-						return EditorCommandResult::Fail(error);
-					return EditorCommandResult::Defer([state, target, name, translation, parentId](EditorContext& context) -> std::optional<EditorCommandResult>
+					const Ref<PresetCopy> copy = StartPresetCopy(context, *assets, *flipbookImports, path, *presetContent, &error);
+					if (!copy)
+						return EditorCommandResult::Fail(fmt::format("The {} preset cannot be copied: {}", name, error));
+					return EditorCommandResult::Defer([copy, target, name, translation, parentId](EditorContext& context) -> std::optional<EditorCommandResult>
 					{
-						std::optional<EditorCommandResult> finished = FinishCreate(context, *state);
+						std::optional<EditorCommandResult> finished = PollPresetCopy(context, *copy);
 						if (!finished || !finished->Success)
 							return finished;
-						const nlohmann::json made = { { "asset", UUIDToJson(state->Asset) }, { "path", state->Path }, { "created", true } };
+						const CreateState& state = *copy->Create;
+						// The copy's step, which the entity's joins: Shift+A is one undo step, whatever it copied.
+						const uint64_t copied = context.GetUndoStack().GetLastRecordedSerial();
+						const nlohmann::json made = { { "asset", UUIDToJson(state.Asset) }, { "path", state.Path }, { "created", true },
+							{ "flipbooks", CopiedPaths(*copy) } };
 						const Ref<Scene> scene = target.lock();
 						if (!scene || scene != context.GetActiveScene())
 						{
 							EditorCommandResult failed = EditorCommandResult::Fail(fmt::format("'{}' was made and stays, but the active scene changed (play "
-								"started or stopped, or another scene opened) before the entity was added", state->Path));
+								"started or stopped, or another scene opened) before the entity was added", state.Path));
 							failed.Value = made;
 							return failed;
 						}
-						return AddEffectEntity(context, *scene, state->Asset, name, translation, parentId, made, state->Path);
+						EditorCommandResult added = AddEffectEntity(context, *scene, state.Asset, name, translation, parentId, made, state.Path);
+						// Inside editor.batch the batch's group holds both already.
+						if (added.Success && copied != 0 && !context.GetUndoStack().IsGrouping())
+							context.GetUndoStack().CombineLatest(copied, fmt::format("Add {}", name));
+						return added;
 					});
 				}
 				return EditorCommandResult::Fail(fmt::format("Effects/ holds {} copies of the {} preset that differ from it: rename or remove some", c_MaxCopies, name));

@@ -1,0 +1,253 @@
+{
+	"ParticleSystem": {
+		"Bounds": {
+			"Center": [
+				0,
+				0.5,
+				0
+			],
+			"Extents": [
+				2.8,
+				1,
+				2.8
+			]
+		},
+		"CullDistance": 200,
+		"Emitters": [
+			{
+				"Capacity": 0,
+				"Enabled": true,
+				"Modules": [
+					{
+						"Bursts": [
+							{
+								"Count": {
+									"Range": [
+										10,
+										16
+									]
+								},
+								"Cycles": 1,
+								"Interval": 1,
+								"Probability": 1,
+								"Time": 0
+							}
+						],
+						"Enabled": true,
+						"Rate": 10,
+						"RateOverDistance": 0,
+						"Type": "Spawn"
+					},
+					{
+						"Angle": 25,
+						"Arc": 360,
+						"EmitFrom": "Volume",
+						"Enabled": true,
+						"Length": 1,
+						"Position": [
+							0,
+							0.05,
+							0
+						],
+						"Radius": 0.5,
+						"RadiusThickness": 1,
+						"RandomizeDirection": 0,
+						"Rotation": [
+							0,
+							0,
+							0
+						],
+						"Scale": [
+							1.2,
+							0.05,
+							1.2
+						],
+						"Shape": "Box",
+						"Spherize": 1,
+						"Type": "Shape"
+					},
+					{
+						"AngularVelocity": {
+							"Range": [
+								-10,
+								10
+							]
+						},
+						"Color": [
+							1,
+							1,
+							1,
+							0.22
+						],
+						"Enabled": true,
+						"Lifetime": {
+							"Range": [
+								2.5,
+								4
+							]
+						},
+						"Mass": 1,
+						"Rotation": {
+							"Range": [
+								0,
+								360
+							]
+						},
+						"SeparateAxes": false,
+						"Size": {
+							"Range": [
+								0.5,
+								0.8
+							]
+						},
+						"SizeY": 0.1,
+						"Speed": {
+							"Range": [
+								0.3,
+								0.8
+							]
+						},
+						"Type": "Initial"
+					},
+					{
+						"Drag": 1.5,
+						"DragBySize": false,
+						"Enabled": true,
+						"Force": [
+							0,
+							0,
+							0
+						],
+						"Gravity": 0.02,
+						"Space": "World",
+						"Type": "Forces"
+					},
+					{
+						"Enabled": true,
+						"Frequency": 0.6,
+						"Octaves": 1,
+						"PositionAmount": 0,
+						"Quality": "High",
+						"ScrollSpeed": 0.2,
+						"Strength": 0.15,
+						"Type": "Noise"
+					},
+					{
+						"Alpha": {
+							"Curve": [
+								[
+									0,
+									0,
+									1,
+									1
+								],
+								[
+									0.12,
+									1,
+									1,
+									-1
+								],
+								[
+									1,
+									0,
+									-1,
+									-1
+								]
+							]
+						},
+						"Color": [
+							1,
+							1,
+							1,
+							1
+						],
+						"Enabled": true,
+						"Type": "ColorOverLife"
+					},
+					{
+						"Enabled": true,
+						"SeparateAxes": false,
+						"Size": {
+							"Curve": [
+								[
+									0,
+									0.6,
+									2.4,
+									2.4
+								],
+								[
+									1,
+									3,
+									2.4,
+									2.4
+								]
+							]
+						},
+						"SizeY": 1,
+						"Type": "SizeOverLife"
+					},
+					{
+						"Blend": true,
+						"Columns": 8,
+						"Cycles": 1,
+						"Enabled": true,
+						"FramesPerSecond": 30,
+						"Mode": "OverLife",
+						"Rows": 8,
+						"SpeedRange": [
+							0,
+							1
+						],
+						"StartFrame": 0,
+						"Type": "Flipbook"
+					}
+				],
+				"Name": "Dust",
+				"Renderer": {
+					"Albedo": [
+						0.62,
+						0.55,
+						0.45
+					],
+					"AmbientScale": 1,
+					"Blend": 0,
+					"CameraFade": [
+						0.5,
+						1.5
+					],
+					"Curvature": 0.5,
+					"Emission": 0,
+					"Lighting": "Lit",
+					"MaxScreenSize": 0.5,
+					"MinScreenSize": 0,
+					"Mode": "Billboard",
+					"NormalMap": "BAA7431A8109E5D4",
+					"Pivot": [
+						0,
+						0
+					],
+					"Shape": "Puff",
+					"SoftDistance": 0.3,
+					"SortBias": 0,
+					"StretchSeconds": 0,
+					"Texture": "D8AAD265A7032405"
+				},
+				"Simulation": {
+					"Duration": 3,
+					"Looping": true,
+					"Prewarm": true,
+					"Space": "World",
+					"Speed": 1,
+					"StartDelay": 0
+				}
+			}
+		],
+		"LODDistance": 50,
+		"Parameters": [],
+		"Seed": 0
+	},
+	"Strata": {
+		"Format": "ParticleSystem",
+		"Version": 1
+	}
+}

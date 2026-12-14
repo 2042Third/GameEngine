@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <span>
@@ -30,13 +31,33 @@ namespace Strata
 	{
 
 		// The built-in starting points of effects (vfx.create {preset}, the Scene view's Shift+A > Effects): "Fire", "Smoke",
-		// "Sparks", "Dust" and "Empty" (one emitter with a spawn rate, a shape and its initial values). They use no textures (the
-		// renderer's soft dot), so they hold no reference that a project lacks.
+		// "Sparks", "Dust" and "Empty". Empty (one emitter with a spawn rate, a shape and its initial values) is made in code.
+		// The others are documents in the presets directory's VFX/ (the repository's Presets/VFX, beside the editor once built
+		// or installed: EditorContext::GetPresetsDirectory), whose flipbooks lie in VFX/Flipbooks with .meta files holding the
+		// handles the documents reference: vfx.create and vfx.addPreset copy the flipbooks a project lacks into it with their
+		// handles (PresetFlipbook), then write the effect.
 		std::span<const std::string_view> GetPresetNames();
-		// The content of a preset (its "ParticleSystem" object), or nullopt for a name no preset has (case ignored).
-		std::optional<nlohmann::json> MakePresetContent(std::string_view preset);
+		// The preset's own name for a name in any case ("fire": "Fire"), or empty when no preset has it.
+		std::string FindPresetName(std::string_view preset);
+		// The document of a preset made from a file (`presetsDirectory`/VFX/<Name>.stparticles); empty for Empty and unknown names.
+		std::filesystem::path GetPresetFile(const std::filesystem::path& presetsDirectory, std::string_view preset);
+		// The content of a preset (its "ParticleSystem" object, in the canonical form), or nullopt with the reason for a name no
+		// preset has (case ignored) and a preset file that is missing or does not read. Reads the preset's file (a few KiB).
+		std::optional<nlohmann::json> MakePresetContent(const std::filesystem::path& presetsDirectory, std::string_view preset, std::string* outError = nullptr);
 		// "Fire, Smoke, Sparks, Dust, Empty": the preset names, for messages and schemas.
 		std::string ListPresets();
+
+		// A flipbook a preset draws: the handle its content references and the file (with a .meta holding that handle) in the
+		// presets directory's VFX/Flipbooks.
+		struct PresetFlipbook
+		{
+			AssetHandle Handle = UUID::Null();
+			std::filesystem::path File;
+		};
+		// The flipbooks content draws, one per referenced texture, found by their .meta files' handles in
+		// `presetsDirectory`/VFX/Flipbooks. Fails, naming it, for a referenced handle no flipbook there has.
+		std::optional<std::vector<PresetFlipbook>> FindPresetFlipbooks(const std::filesystem::path& presetsDirectory, const nlohmann::json& content,
+			std::string* outError = nullptr);
 
 		// Validates content (the document's "ParticleSystem" object) strictly (unknown members, fields and module types are
 		// errors, as commands read them), bakes it and returns the canonical document (the header, tabs, a final newline).
@@ -51,7 +72,9 @@ namespace Strata
 		// gets one line each, which a saved edit drops.
 		std::optional<nlohmann::json> ReadContent(EditorContext& context, AssetHandle effect, std::string* outError = nullptr,
 			EditorCommandError* outErrorKind = nullptr, std::vector<std::string>* outDropped = nullptr);
-		// Whether an effect of the project holds a preset's content as it was made (vfx.addPreset reuses only such an asset).
+		// Whether an effect of the project holds a preset's content as it was made (vfx.addPreset reuses only such an asset):
+		// `presetContent` is MakePresetContent's (MatchesPresetContent), or the preset is read from the context's presets directory.
+		bool MatchesPresetContent(EditorContext& context, AssetHandle effect, const nlohmann::json& presetContent);
 		bool MatchesPreset(EditorContext& context, AssetHandle effect, std::string_view preset);
 
 		// How WriteContent applies a change.

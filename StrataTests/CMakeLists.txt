@@ -156,6 +156,8 @@ if(TARGET StrataEditorUI)
 	target_link_libraries(StrataTests PRIVATE ImGuizmo)
 	# The samples the editor offers are copied next to the executables; the tests check that copy.
 	add_dependencies(StrataTests StrataSamples)
+	# The effect presets' files too (vfx.create and vfx.addPreset read them where the editor finds them).
+	add_dependencies(StrataTests StrataPresets)
 endif()
 target_include_directories(StrataTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 # Its own precompiled header rather than one reused from the editor's libraries: reuse needs identical definitions, and
@@ -403,16 +405,22 @@ set_tests_properties(StrataTools.PerfLock PROPERTIES LABELS "tools" TIMEOUT 300)
 # The Showcase's effects' textures (Tools/GenerateVFXTextures.py needs only Python and the source tree, so every build that
 # runs CTest checks them): the committed ones equal what it writes (by their pixels) and their import settings (.meta)
 # name its grid, wrap and usage; every frame keeps its margin empty, the flame grows and wanes, the smoke swells and its
-# normals bulge the right way, the embers' glow is cracks in a dark crust and tiles.
+# normals bulge the right way, the embers' glow is cracks in a dark crust and tiles. StrataTools.VFXPresetTextures checks the
+# effect presets' flipbooks (Presets/VFX/Flipbooks) the same way.
 if(Python3_Interpreter_FOUND)
 	add_test(NAME StrataTools.VFXTextures
 		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/GenerateVFXTextures.py" selftest
 			--committed "${PROJECT_SOURCE_DIR}/Samples/Showcase/Assets/Generated/VFX")
+	add_test(NAME StrataTools.VFXPresetTextures
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/GenerateVFXTextures.py" selftest --set presets
+			--committed "${PROJECT_SOURCE_DIR}/Presets/VFX/Flipbooks")
 else()
-	add_test(NAME StrataTools.VFXTextures
-		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.VFXTextures" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+	foreach(test IN ITEMS StrataTools.VFXTextures StrataTools.VFXPresetTextures)
+		add_test(NAME ${test}
+			COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=${test}" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+	endforeach()
 endif()
-set_tests_properties(StrataTools.VFXTextures PROPERTIES LABELS "tools" TIMEOUT 300)
+set_tests_properties(StrataTools.VFXTextures StrataTools.VFXPresetTextures PROPERTIES LABELS "tools" TIMEOUT 300)
 
 # Games contain no tooling: the runtime's linker map names no object or library of Dear ImGui, ImGuizmo, the asset
 # pipeline, the network or zstd's compressor (Architecture/CheckNoTooling.cmake; the configure checks what it links).

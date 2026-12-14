@@ -4286,7 +4286,8 @@ runners in DeveloperGuide.md, "Feature test".
 release archive holds: `StrataEditor`, `StrataRuntime` and `StrataCLI` side by side (the export copies the runtime from
 beside the editor, `project.samples` reads `Samples/` beside it, the launcher's MCP line names the CLI beside it),
 `StrataInstall.json`, `README.md` (`Docs/Releases/PackageReadme.md`), `ThirdPartyNotices.md`, `Samples/` (without
-`.strata`), the script SDK in `StrataScriptCore/` (`CMake/`, `Include/`, `Source/` and glm's headers and license in
+`.strata`), `Presets/` (the effect presets and their flipbooks, which `vfx.addPreset` copies into projects from beside
+the editor), the script SDK in `StrataScriptCore/` (`CMake/`, `Include/`, `Source/` and glm's headers and license in
 `ThirdParty/glm`, where `StrataScriptCoreConfig.cmake` looks before the source tree's `Strata/vendor/glm`),
 `Docs/Manual/` and the skills `strata-editor-automation`, `strata-make-a-game` and `strata-scripting` in `Skills/`. The
 marker makes an editor beside it an installed one (`FindEngineInstallation`): its script builds use the folder as

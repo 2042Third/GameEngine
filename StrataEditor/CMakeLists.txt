@@ -102,5 +102,14 @@ add_custom_target(StrataSamples
 	VERBATIM)
 add_dependencies(StrataEditor StrataSamples)
 
+# The presets the editor copies into projects (Presets/VFX: the effect presets and their flipbooks), next to the
+# executables as installations hold them (EditorContext::GetDefaultPresetsDirectory). Synced at every build like the samples.
+add_custom_target(StrataPresets
+	COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${PROJECT_SOURCE_DIR}/Presets" "-DDESTINATION=$<TARGET_FILE_DIR:StrataEditor>/Presets"
+		-P "${PROJECT_SOURCE_DIR}/CMake/StrataCopySamples.cmake"
+	COMMENT "Copying the editor's presets next to the editor"
+	VERBATIM)
+add_dependencies(StrataEditor StrataPresets)
+
 set_target_properties(StrataEditor PROPERTIES
 	VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataEditor>")

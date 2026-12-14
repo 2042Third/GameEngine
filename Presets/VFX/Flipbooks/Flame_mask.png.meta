@@ -1,0 +1,22 @@
+{
+	"Handle": "F9E15343318C3AD2",
+	"ImportSettings": {
+		"Compression": "Auto",
+		"Filter": "Linear",
+		"FlipGreen": false,
+		"FlipVertically": false,
+		"FlipbookColumns": 8,
+		"FlipbookRows": 8,
+		"GenerateMips": true,
+		"MaxSize": 0,
+		"Quality": "High",
+		"RemoveSun": false,
+		"Usage": "Data",
+		"Wrap": "Clamp"
+	},
+	"Strata": {
+		"Format": "AssetMeta",
+		"Version": 1
+	},
+	"Type": "Texture"
+}

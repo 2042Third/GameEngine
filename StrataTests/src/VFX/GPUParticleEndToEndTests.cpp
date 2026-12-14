@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #if ST_TESTS_HAVE_EDITOR
+	#include "Editor/EditorContext.h"
 	#include "Editor/ParticleSystemEdit.h"
 	#include "Editor/VFXPreview.h"
 #endif
@@ -27,9 +28,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 // The particles end to end: the scene's Effects system (or the editor's preview) steps its world, every renderer's particle
@@ -408,17 +411,25 @@ TEST_SUITE("GPU.VFX.EndToEnd")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("Every preset draws through the real simulation: the fire warm, not white; smoke, sparks and dust lit and in view")
+	TEST_CASE("Every preset draws through the real simulation with its flipbooks: the fire warm, not white; smoke, sparks and dust lit and in view")
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		constexpr uint32_t c_PresetSize = 128;
 		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.0f, 5.0f), glm::vec3(0.0f, 0.8f, 0.0f));
+		// The editor's presets as built, with their flipbooks imported as a project imports them (their .meta files' settings).
+		const std::filesystem::path presets = EditorContext::GetDefaultPresetsDirectory();
+		SceneTestAssets assets;
+		std::vector<std::pair<std::string, AssetHandle>> flipbooks;
+		for (const char* name : { "Flame_mask.png", "Smoke_mask.png", "Smoke_nor_gl.png" })
+			flipbooks.push_back(AddTextureFile(assets, presets / "VFX" / "Flipbooks" / name));
 		for (const char* preset : { "Fire", "Smoke", "Sparks", "Dust" })
 		{
 			CAPTURE(preset);
-			const std::optional<nlohmann::json> content = ParticleSystemEdit::MakePresetContent(preset);
+			std::optional<nlohmann::json> content = ParticleSystemEdit::MakePresetContent(presets, preset);
 			REQUIRE(content);
+			// Every preset draws a flipbook (Sparks its puff of smoke), never the untextured shape for want of one.
+			CHECK(ReplaceTextureHandles(*content, flipbooks) > 0);
 			// Under a sky, so that the lit presets (smoke, dust) show; placed at the origin as Shift+A places them on the ground.
 			RunningEffect effect(*content, glm::vec3(0.0f), [](RunningEffect& running)
 			{
@@ -426,7 +437,7 @@ TEST_SUITE("GPU.VFX.EndToEnd")
 				SkyLightComponent& sky = running.SceneData.CreateEntity("Sky").AddComponent<SkyLightComponent>();
 				sky.AmbientColor = glm::vec3(2.0f);
 				sky.ShowBackground = false;
-			});
+			}, SceneRuntimeMode::Simulate, &assets);
 			Scope<SceneRenderer> renderer = MakeRenderer(c_PresetSize);
 			for (int frame = 0; frame < 80; frame++)
 			{
@@ -456,7 +467,7 @@ TEST_SUITE("GPU.VFX.EndToEnd")
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
-		const std::optional<nlohmann::json> content = ParticleSystemEdit::MakePresetContent("Sparks");
+		const std::optional<nlohmann::json> content = ParticleSystemEdit::MakePresetContent(EditorContext::GetDefaultPresetsDirectory(), "Sparks");
 		REQUIRE(content);
 		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.0f, 5.0f), glm::vec3(0.0f, 0.8f, 0.0f));
 		const auto render = [&](bool temporal)

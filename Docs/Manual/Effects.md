@@ -14,11 +14,25 @@ API for agents.
 - The first placement of a preset makes its asset in `Effects/` (`Effects/Fire.stparticles`); later placements share
   it while it still holds the preset as made. Once you changed that copy, the next placement makes a fresh one
   (`Fire 2`), so a placed preset always looks as the preset does.
-- The Content Browser's **New > Particle Effect** makes an effect (Empty or a preset) in the open folder without placing
-  it; drag it into the Scene view to place it.
-- The presets come without textures: their flames, smoke and dust are drawn as soft procedural puffs (see "How
-  particles look" below). They read well from a few meters away; for close-ups, give the emitters a flipbook (see
-  "Textures and flipbooks" below), as the Showcase sample's fire pit does.
+- The presets are textured: their flames, smoke and dust play flipbooks (see "Textures and flipbooks" below). The first
+  placement copies the flipbooks your project does not have yet into `Effects/Flipbooks` (a flame, a smoke puff and its
+  normals) and imports them, which takes a moment; the effect appears once they are in. **Ctrl+Z** takes the whole
+  placement back: the entity, the effect and the flipbooks it copied.
+- The Content Browser's **New > Particle Effect** makes an effect (Empty or a preset, with its flipbooks) in the open
+  folder without placing it; drag it into the Scene view to place it.
+- The presets come with Strata, in the `Presets/VFX` folder beside the editor. Change your project's copy, not those
+  files: an update of Strata replaces them.
+
+| Preset | What it is | Start from it for |
+| --- | --- | --- |
+| Fire | A campfire about a meter tall: flame tongues (2,500 nits, a flipbook drawn upright), embers rising from them and lit wood smoke above | Campfires, braziers, burning wrecks (scale the entity) |
+| Smoke | A rising column of many faint, lit puffs (albedo 0.55) that widen as they climb | Chimneys, smoldering ruins, signal fires |
+| Sparks | A burst of stretched sparks (50,000 nits) that fall, bounce and die, with a few puffs of smoke | Impacts, welding, a hammer on an anvil |
+| Dust | A low cloud of lit, sandy puffs that spread and settle | Footfalls, landings, a vehicle on a dirt road |
+
+Every preset is judged in a new project at noon and at dusk, close up and from 6 meters, with TAA on and off. A fire
+reads faint in full sun, as real flames do; at night or dusk it lights nothing but itself, so place a Point Light above
+the flames (see "The Showcase's fire" below).
 
 ## Seeing effects while you edit
 
@@ -107,8 +121,9 @@ playing and paused, with temporal anti-aliasing on and off, and are a good start
 
 Real flames are of the order of 10,000 nits, but at an exposure for a dusk sky a textured flame that bright burns to a
 white blob with no tongues in it. Around 1,500 nits the tongues keep an orange body around a yellow-white core, as film
-shows a fire at dusk; the untextured Fire preset's soft puffs take more (16,000). In daylight the same fire reads faint
-and dull orange, as real flames do in sunlight. Smoke is lit by the scene: it glows where the fire's light and the low
+shows a fire at dusk; the Fire preset burns at 2,500 nits with a yellower gradient, so that it keeps some body at noon
+in a new project's daylight and still shows tongues at dusk. In daylight a fire reads faint and orange, as real flames
+do in sunlight. Smoke is lit by the scene: it glows where the fire's light and the low
 sun reach it and is grey elsewhere, so give it a real albedo (0.3 to 0.6) rather than making it bright, and build its
 density from many faint puffs rather than a few dense ones (those read as cotton balls).
 

@@ -360,7 +360,8 @@ Ctrl+C, the dialogs' text) and `StrataEditor.Install` check this and the executa
 holds it (`CMake/StrataPackaging.cmake`): the executables side by side, `StrataInstall.json` (which makes the editor
 build scripts with the installation's SDK and a toolchain it finds on the machine, see Scripting, "Building and loading
 scripts"), `README.md` (from `Docs/Releases/PackageReadme.md`), `ThirdPartyNotices.md`, `Samples/` (the sample games: about 14 MB of a
-compressed archive in wave 5, bounded by `Samples.Content`, see Samples), the script SDK in
+compressed archive in wave 5, bounded by `Samples.Content`, see Samples), `Presets/` (the effect presets and their
+flipbooks the editor copies into projects, see VFX), the script SDK in
 `StrataScriptCore/` (with glm's headers in `ThirdParty/glm`), `Docs/Manual/` and the skills for making games in
 `Skills/`. `cpack --config build/<preset>/CPackConfig.cmake -C Dist` packs it into
 `build/<preset>/Packages/Strata-<version>-<windows-x64|linux-x64|macos-arm64>.<zip|tar.gz>` (Linux executables
@@ -4146,12 +4147,26 @@ editor, previewed in the Scene view while the scene is edited.
   not know (a newer engine's) are listed in `vfx.get`'s warnings and the editor's banner, and a saved edit says it drops
   them (`ReadContent`'s `outDropped`).
 - **Presets.** `vfx.create {preset}`, `vfx.addPreset` and the Scene view's Shift+A > Effects make Fire, Smoke, Sparks,
-  Dust or Empty without textures (`ParticleSystemEdit::GetPresetNames`). `vfx.addPreset` and the menu reuse
+  Dust or Empty (`ParticleSystemEdit::GetPresetNames`). Empty is made in code; the others are documents in the
+  repository's `Presets/VFX/`, which the `StrataPresets` target copies beside the editor and the install rule
+  (`CMake/StrataPackaging.cmake`, checked by `StrataEditor.Install`) ships beside it
+  (`EditorContext::GetPresetsDirectory`, `EditorContextSpecification::PresetsDirectory` for tests). They draw the
+  flipbooks of `Presets/VFX/Flipbooks` (`Tools/GenerateVFXTextures.py --set presets`, `StrataTools.VFXPresetTextures`),
+  whose `.meta` files hold the handles the documents reference; the documents are stored in the canonical form
+  (`Editor.VFX` compares them with `BuildDocument`). A copy (`PresetCopy` in `EditorVFXCommands.cpp`) reserves the
+  effect's path, imports the flipbooks the project lacks into `Effects/Flipbooks` through
+  `EditorAssetManager::ImportExternal` with `KeepMetaFiles` (their handles and import settings come along), waits for an
+  import of the same flipbooks another copy started instead of importing them twice, then writes the effect through the
+  saver; the flipbooks and the effect are one undo step (an `EditorActionGroup` of `AssetCreateAction`s), and
+  `vfx.addPreset` joins the entity's step to it (`UndoStack::CombineLatest`), so Shift+A is one step. A preset whose files
+  are missing fails with the path it lacks and leaves nothing. `vfx.addPreset` and the menu reuse
   `Effects/<Preset>.stparticles` only while it still holds the preset as made (`ParticleSystemEdit::MatchesPreset`), else
   the first of `<Preset> 2`, `<Preset> 3`... that does, or a fresh copy at the first free name, so a placed preset always
   looks as the preset does; a path another call is still writing (`EditorAssetManager::FindReservedAsset`) is waited for
   and shared. The Content Browser's New > Particle Effect makes a fresh effect (Empty or a preset) in the open folder,
-  selected and renamed in place once written.
+  selected and renamed in place once written. A preset is changed in a project and its document copied back into
+  `Presets/VFX` (`Presets/VFX/README.md`); its look is judged with the look-dev harness's `vfxpresets.*` shots (a new
+  project at noon and at dusk, 1 m and 6 m away, TAA on and off).
 - **Placing.** `asset.place` takes effects: an effect's origin goes on the surface (`EditorPlacement::PlacesAtOrigin`,
   `PlacementRequest::AtOrigin`), its ghost is the effect's bounds (`GetEffectBounds`, pending while it loads), and the
   entity gets a `ParticleSystem` component named after the asset.

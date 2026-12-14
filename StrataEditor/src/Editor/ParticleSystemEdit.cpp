@@ -3,7 +3,9 @@
 #include "Editor/AssetEdit.h"
 #include "Editor/EditorContext.h"
 
+#include <Strata/Asset/AssetRegistration.h>
 #include <Strata/Asset/EditorAssetManager.h>
+#include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/StringUtils.h>
 #include <Strata/Reflection/PropertyJson.h>
@@ -11,6 +13,8 @@
 
 #include <algorithm>
 #include <array>
+#include <filesystem>
+#include <system_error>
 #include <utility>
 
 namespace Strata
@@ -19,109 +23,7 @@ namespace Strata
 	namespace
 	{
 
-		// The presets' contents. Starting values from the study's look-dev notes (research/vfx.md, 4.8): flames of the order
-		// of 10^4 nits, sparks 5 * 10^4, lit smoke and dust with the albedos of wood smoke and dry soil. No textures: flames,
-		// smoke and dust draw the renderer's puff (Shape), whose ragged edge and uneven inside keep them from reading as balls.
-		// The flames' color is a blackbody's path from 2100 K down to 1200 K with its brightness falling as it cools (a real
-		// flame's tips are far dimmer than its base), so that the body stays orange under the tone mapper's shoulder at dusk
-		// instead of washing out; they grow about twice as tall as wide, as tongues of flame do. Sparks bounce on a plane through the effect's origin (where placement puts it on a surface).
-		// Smoke and fire smoke stop at colliders (a room's ceiling) and fade near the camera. Judged in the showcase at golden
-		// hour and at twilight and in the basic 3D template at noon, with and without TAA.
-		constexpr std::string_view c_FirePreset = R"({
-			"Bounds": { "Center": [0, 1.4, 0], "Extents": [1, 1.6, 1] },
-			"Emitters": [
-				{ "Name": "Flames", "Simulation": { "Duration": 2, "Looping": true, "Prewarm": true },
-					"Modules": [
-						{ "Type": "Spawn", "Rate": 70 },
-						{ "Type": "Shape", "Shape": "Cone", "EmitFrom": "Base", "Radius": 0.22, "Angle": 10 },
-						{ "Type": "Initial", "Lifetime": { "Range": [0.45, 0.8] }, "Speed": { "Range": [0.4, 0.9] }, "Size": { "Range": [0.25, 0.4] },
-							"Rotation": { "Range": [0, 360] }, "AngularVelocity": { "Range": [-60, 60] } },
-						{ "Type": "Forces", "Gravity": -0.4, "Drag": 1.5 },
-						{ "Type": "Noise", "Strength": 0.6, "Frequency": 1.5, "ScrollSpeed": 0.8 },
-						{ "Type": "ColorOverLife", "Color": { "Gradient": { "Colors": [[0, 0.616, 0.178, 0.011], [0.25, 0.96, 0.233, 0], [0.55, 0.378, 0.069, 0],
-							[0.8, 0.124, 0.015, 0], [1, 0.042, 0.003, 0]] } }, "Alpha": { "Curve": [[0, 0], [0.15, 1], [1, 0]] } },
-						{ "Type": "SizeOverLife", "Size": { "Curve": [[0, 0.6], [0.4, 1], [1, 0.4]] }, "SeparateAxes": true,
-							"SizeY": { "Curve": [[0, 0.9], [0.4, 1.8], [1, 0.8]] } },
-						{ "Type": "SubEmitters", "Entries": [ { "Trigger": "Death", "Emitter": "Embers", "Count": 1, "Probability": 0.2, "InheritVelocity": 0.5 } ] }
-					],
-					"Renderer": { "Mode": "Billboard", "Shape": "Puff", "Blend": 0.5, "Emission": 16000, "SoftDistance": 0.3 } },
-				{ "Name": "Embers", "Simulation": { "Duration": 2, "Looping": true },
-					"Modules": [
-						{ "Type": "Initial", "Lifetime": { "Range": [1, 2] }, "Speed": { "Range": [0.3, 1] }, "Size": 0.015,
-							"Color": { "Temperature": { "Range": [1400, 1900] } } },
-						{ "Type": "Forces", "Gravity": -0.15, "Drag": 0.5 },
-						{ "Type": "Noise", "Strength": 2, "Frequency": 2, "ScrollSpeed": 0.5 },
-						{ "Type": "ColorOverLife", "Alpha": { "Curve": [[0, 1], [0.7, 1], [1, 0]] } }
-					],
-					"Renderer": { "Mode": "Stretched", "Blend": 1, "Emission": 30000, "SoftDistance": 0.05 } },
-				{ "Name": "Smoke", "Simulation": { "Duration": 4, "Looping": true, "Prewarm": true },
-					"Modules": [
-						{ "Type": "Spawn", "Rate": 10 },
-						{ "Type": "Shape", "Shape": "Cone", "EmitFrom": "Base", "Radius": 0.3, "Angle": 15, "Position": [0, 0.9, 0] },
-						{ "Type": "Initial", "Lifetime": { "Range": [3, 4] }, "Speed": { "Range": [0.3, 0.6] }, "Size": { "Range": [0.3, 0.5] },
-							"Rotation": { "Range": [0, 360] }, "AngularVelocity": { "Range": [-20, 20] }, "Color": [1, 1, 1, 0.4] },
-						{ "Type": "Forces", "Gravity": -0.08, "Drag": 0.4 },
-						{ "Type": "Noise", "Strength": 0.4, "Frequency": 0.8, "ScrollSpeed": 0.3 },
-						{ "Type": "Collision", "Colliders": true, "RadiusScale": 0.3, "Bounce": 0, "Friction": 0.3 },
-						{ "Type": "ColorOverLife", "Alpha": { "Curve": [[0, 0], [0.2, 1], [1, 0]] } },
-						{ "Type": "SizeOverLife", "Size": { "Curve": [[0, 0.6], [1, 3]] } }
-					],
-					"Renderer": { "Mode": "Billboard", "Shape": "Puff", "Lighting": "Lit", "Albedo": [0.5, 0.5, 0.5], "Emission": 0, "SoftDistance": 0.5,
-						"Curvature": 0.3, "CameraFade": [0.5, 1.5] } }
-			] })";
-
-		constexpr std::string_view c_SmokePreset = R"({
-			"Bounds": { "Center": [0, 2.5, 0], "Extents": [2, 2.5, 2] },
-			"Emitters": [
-				{ "Name": "Smoke", "Simulation": { "Duration": 5, "Looping": true, "Prewarm": true },
-					"Modules": [
-						{ "Type": "Spawn", "Rate": 20 },
-						{ "Type": "Shape", "Shape": "Cone", "EmitFrom": "Base", "Radius": 0.35, "Angle": 12 },
-						{ "Type": "Initial", "Lifetime": { "Range": [4, 5] }, "Speed": { "Range": [0.4, 0.8] }, "Size": { "Range": [0.3, 0.5] },
-							"Rotation": { "Range": [0, 360] }, "AngularVelocity": { "Range": [-15, 15] }, "Color": [1, 1, 1, 0.45] },
-						{ "Type": "Forces", "Gravity": -0.05, "Drag": 0.3 },
-						{ "Type": "Noise", "Strength": 0.3, "Frequency": 0.6, "ScrollSpeed": 0.2 },
-						{ "Type": "Collision", "Colliders": true, "RadiusScale": 0.3, "Bounce": 0, "Friction": 0.3 },
-						{ "Type": "ColorOverLife", "Alpha": { "Curve": [[0, 0], [0.15, 1], [1, 0]] } },
-						{ "Type": "SizeOverLife", "Size": { "Curve": [[0, 0.6], [1, 3.5]] } }
-					],
-					"Renderer": { "Mode": "Billboard", "Shape": "Puff", "Lighting": "Lit", "Albedo": [0.6, 0.6, 0.6], "Emission": 0, "SoftDistance": 0.6,
-						"Curvature": 0.3, "CameraFade": [0.5, 1.5] } }
-			] })";
-
-		constexpr std::string_view c_SparksPreset = R"({
-			"Bounds": { "Center": [0, 1, 0], "Extents": [2.5, 2, 2.5] },
-			"Emitters": [
-				{ "Name": "Sparks", "Simulation": { "Duration": 1, "Looping": true },
-					"Modules": [
-						{ "Type": "Spawn", "Rate": 20, "Bursts": [ { "Time": 0, "Count": { "Range": [20, 40] } } ] },
-						{ "Type": "Shape", "Shape": "Cone", "EmitFrom": "Base", "Radius": 0.05, "Angle": 35 },
-						{ "Type": "Initial", "Lifetime": { "Range": [0.6, 1.4] }, "Speed": { "Range": [3, 6] }, "Size": 0.01 },
-						{ "Type": "Forces", "Gravity": 1, "Drag": 0.3 },
-						{ "Type": "Collision", "Planes": [ { "Normal": [0, 1, 0], "Height": 0, "Space": "Local" } ], "Bounce": { "Range": [0.3, 0.5] },
-							"Friction": 0.2, "LifetimeLoss": 0.2 },
-						{ "Type": "ColorOverLife", "Color": { "Temperature": { "Curve": [[0, 2200], [1, 900]] } }, "Alpha": { "Curve": [[0, 1], [0.8, 1], [1, 0]] } }
-					],
-					"Renderer": { "Mode": "Stretched", "Blend": 1, "Emission": 50000, "SoftDistance": 0.02, "StretchSeconds": 0.02 } }
-			] })";
-
-		constexpr std::string_view c_DustPreset = R"({
-			"Bounds": { "Center": [0, 0.4, 0], "Extents": [1.5, 0.6, 1.5] },
-			"Emitters": [
-				{ "Name": "Dust", "Simulation": { "Duration": 2, "Looping": true },
-					"Modules": [
-						{ "Type": "Spawn", "Rate": 4, "Bursts": [ { "Time": 0, "Count": { "Range": [10, 16] } } ] },
-						{ "Type": "Shape", "Shape": "Box", "Scale": [0.6, 0.05, 0.6], "Position": [0, 0.05, 0], "Spherize": 1 },
-						{ "Type": "Initial", "Lifetime": { "Range": [1.5, 2.5] }, "Speed": { "Range": [0.3, 0.8] }, "Size": { "Range": [0.25, 0.45] },
-							"Rotation": { "Range": [0, 360] }, "AngularVelocity": { "Range": [-10, 10] }, "Color": [1, 1, 1, 0.8] },
-						{ "Type": "Forces", "Gravity": 0.02, "Drag": 2 },
-						{ "Type": "ColorOverLife", "Alpha": { "Curve": [[0, 0], [0.1, 1], [1, 0]] } },
-						{ "Type": "SizeOverLife", "Size": { "Curve": [[0, 0.5], [1, 2]] } }
-					],
-					"Renderer": { "Mode": "Billboard", "Shape": "Puff", "Lighting": "Lit", "Albedo": [0.62, 0.55, 0.45], "Emission": 0, "SoftDistance": 0.3,
-						"Curvature": 0.3, "CameraFade": [0.5, 1.5] } }
-			] })";
-
+		// The Empty preset, the one made in code: the others are documents of the presets directory (Presets/VFX).
 		constexpr std::string_view c_EmptyPreset = R"({
 			"Emitters": [
 				{ "Name": "Emitter", "Simulation": {},
@@ -130,7 +32,12 @@ namespace Strata
 			] })";
 
 		constexpr std::array<std::string_view, 5> c_PresetNames = { "Fire", "Smoke", "Sparks", "Dust", "Empty" };
-		constexpr std::array<std::string_view, 5> c_PresetContents = { c_FirePreset, c_SmokePreset, c_SparksPreset, c_DustPreset, c_EmptyPreset };
+		constexpr std::string_view c_EmptyPresetName = "Empty";
+		// Where the presets' documents and flipbooks lie below the presets directory.
+		constexpr std::string_view c_PresetFolder = "VFX";
+		constexpr std::string_view c_PresetFlipbookFolder = "Flipbooks";
+		// Presets are a few KiB; a larger file is no preset.
+		constexpr uint64_t c_MaxPresetFileSize = 1024 * 1024;
 
 		bool Fail(std::string* outError, std::string message)
 		{
@@ -315,17 +222,104 @@ namespace Strata
 			return c_PresetNames;
 		}
 
-		std::optional<nlohmann::json> MakePresetContent(std::string_view preset)
+		std::string FindPresetName(std::string_view preset)
 		{
-			for (size_t index = 0; index < c_PresetNames.size(); index++)
+			const std::string lower = StringUtils::ToLower(std::string(preset));
+			for (const std::string_view name : c_PresetNames)
 			{
-				if (StringUtils::ToLower(std::string(c_PresetNames[index])) != StringUtils::ToLower(std::string(preset)))
-					continue;
-				std::optional<nlohmann::json> content = JsonUtils::Parse(c_PresetContents[index]);
-				ST_CORE_ASSERT(content, "The {} preset's content is valid JSON", c_PresetNames[index]);
+				if (StringUtils::ToLower(std::string(name)) == lower)
+					return std::string(name);
+			}
+			return {};
+		}
+
+		std::filesystem::path GetPresetFile(const std::filesystem::path& presetsDirectory, std::string_view preset)
+		{
+			const std::string name = FindPresetName(preset);
+			if (name.empty() || name == c_EmptyPresetName)
+				return {};
+			return presetsDirectory / FileSystem::FromUTF8(std::string(c_PresetFolder)) / FileSystem::FromUTF8(name + ".stparticles");
+		}
+
+		std::optional<nlohmann::json> MakePresetContent(const std::filesystem::path& presetsDirectory, std::string_view preset, std::string* outError)
+		{
+			const std::string name = FindPresetName(preset);
+			if (name.empty())
+			{
+				Fail(outError, fmt::format("There is no preset \"{}\" ({})", preset, ListPresets()));
+				return std::nullopt;
+			}
+			if (name == c_EmptyPresetName)
+			{
+				std::optional<nlohmann::json> content = JsonUtils::Parse(c_EmptyPreset);
+				ST_CORE_ASSERT(content, "The Empty preset's content is valid JSON");
 				return content;
 			}
-			return std::nullopt;
+			const std::filesystem::path file = GetPresetFile(presetsDirectory, name);
+			const std::optional<uint64_t> size = FileSystem::IsRegularFile(file) ? FileSystem::GetFileSize(file) : std::nullopt;
+			if (!size || *size > c_MaxPresetFileSize)
+			{
+				Fail(outError, fmt::format("The {} preset's file '{}' is {} (the editor's Presets folder, beside it, is incomplete: reinstall "
+					"Strata or rebuild the editor)", name, FileSystem::ToUTF8(file), size ? "too large" : "missing"));
+				return std::nullopt;
+			}
+			const std::optional<std::string> text = FileSystem::ReadText(file);
+			std::string error;
+			const std::optional<nlohmann::json> document = text ? JsonUtils::Parse(*text, &error) : std::nullopt;
+			if (!document)
+			{
+				Fail(outError, fmt::format("The {} preset's file '{}' does not read: {}", name, FileSystem::ToUTF8(file), text ? error : "it cannot be read"));
+				return std::nullopt;
+			}
+			std::optional<nlohmann::json> content = CanonicalContent(*document, &error, nullptr);
+			if (!content)
+				Fail(outError, fmt::format("The {} preset's file '{}' is no particle effect: {}", name, FileSystem::ToUTF8(file), error));
+			return content;
+		}
+
+		std::optional<std::vector<PresetFlipbook>> FindPresetFlipbooks(const std::filesystem::path& presetsDirectory, const nlohmann::json& content,
+			std::string* outError)
+		{
+			std::vector<AssetHandle> references;
+			std::string error;
+			const nlohmann::json document = { { "Strata", { { "Format", "ParticleSystem" }, { "Version", 1 } } }, { "ParticleSystem", content } };
+			if (!ParticleSystemAsset::CollectReferences(document, references, &error))
+			{
+				Fail(outError, fmt::format("The preset's references do not read: {}", error));
+				return std::nullopt;
+			}
+			std::vector<PresetFlipbook> flipbooks;
+			if (references.empty())
+				return flipbooks;
+			// The flipbooks' .meta files name their handles: a few small files, read once per copy.
+			const std::filesystem::path folder = presetsDirectory / FileSystem::FromUTF8(std::string(c_PresetFolder))
+				/ FileSystem::FromUTF8(std::string(c_PresetFlipbookFolder));
+			std::vector<PresetFlipbook> available;
+			std::error_code walkError;
+			for (std::filesystem::directory_iterator it(folder, walkError), end; !walkError && it != end; it.increment(walkError))
+			{
+				const std::filesystem::path path = it->path();
+				if (StringUtils::ToLower(FileSystem::ToUTF8(path.extension())) != ".meta")
+					continue;
+				const std::filesystem::path file = path.parent_path() / path.stem();
+				const AssetMeta meta = ReadAssetMeta(path);
+				if (meta.Status == AssetMetaStatus::Valid && FileSystem::IsRegularFile(file))
+					available.push_back({ meta.Handle, file });
+			}
+			for (const AssetHandle handle : references)
+			{
+				if (!handle.IsValid() || std::any_of(flipbooks.begin(), flipbooks.end(), [handle](const PresetFlipbook& known) { return known.Handle == handle; }))
+					continue;
+				const auto found = std::find_if(available.begin(), available.end(), [handle](const PresetFlipbook& flipbook) { return flipbook.Handle == handle; });
+				if (found == available.end())
+				{
+					Fail(outError, fmt::format("The preset draws the texture {}, which no flipbook in '{}' has (the editor's Presets folder, beside it, is "
+						"incomplete: reinstall Strata or rebuild the editor)", handle.ToString(), FileSystem::ToUTF8(folder)));
+					return std::nullopt;
+				}
+				flipbooks.push_back(*found);
+			}
+			return flipbooks;
 		}
 
 		std::string ListPresets()
@@ -386,15 +380,20 @@ namespace Strata
 			return content;
 		}
 
-		bool MatchesPreset(EditorContext& context, AssetHandle effect, std::string_view preset)
+		bool MatchesPresetContent(EditorContext& context, AssetHandle effect, const nlohmann::json& presetContent)
 		{
 			const std::optional<nlohmann::json> content = ReadContent(context, effect);
-			const std::optional<nlohmann::json> made = MakePresetContent(preset);
-			if (!content || !made)
+			if (!content)
 				return false;
 			std::vector<std::string> warnings;
-			const std::optional<ParticleSystemData> data = ParticleSystemAsset::DataFromJson(*made, GetRegistry(), &warnings);
+			const std::optional<ParticleSystemData> data = ParticleSystemAsset::DataFromJson(presetContent, GetRegistry(), &warnings);
 			return data && *content == ParticleSystemAsset::DataToJson(*data, GetRegistry());
+		}
+
+		bool MatchesPreset(EditorContext& context, AssetHandle effect, std::string_view preset)
+		{
+			const std::optional<nlohmann::json> made = MakePresetContent(context.GetPresetsDirectory(), preset);
+			return made && MatchesPresetContent(context, effect, *made);
 		}
 
 		bool WriteContent(EditorContext& context, AssetHandle effect, const nlohmann::json& content, const Edit& edit, std::string* outError,
@@ -616,7 +615,7 @@ namespace Strata
 				emitter = GetEmitters(content)[*source];
 			}
 			else
-				emitter = (*MakePresetContent("Empty"))["Emitters"][0];
+				emitter = (*MakePresetContent({}, c_EmptyPresetName))["Emitters"][0];
 			if (GetEmitters(content).size() >= ParticleGPU::c_MaxEmitters)
 			{
 				Fail(outError, fmt::format("An effect has at most {} emitters", ParticleGPU::c_MaxEmitters));

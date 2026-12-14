@@ -28,6 +28,7 @@
 #include <Strata/Core/JobSystem.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
+#include <Strata/Core/Platform.h>
 #include <Strata/Core/Profiling.h>
 #include <Strata/Core/SettingsRegistry.h>
 #include <Strata/Core/StringUtils.h>
@@ -3067,6 +3068,16 @@ namespace Strata
 	std::filesystem::path EditorContext::GetSamplesDirectory() const
 	{
 		return m_Specification.SamplesDirectory.empty() ? ProjectSamples::GetDefaultDirectory() : m_Specification.SamplesDirectory;
+	}
+
+	std::filesystem::path EditorContext::GetPresetsDirectory() const
+	{
+		return m_Specification.PresetsDirectory.empty() ? GetDefaultPresetsDirectory() : m_Specification.PresetsDirectory;
+	}
+
+	std::filesystem::path EditorContext::GetDefaultPresetsDirectory()
+	{
+		return Platform::GetExecutableDirectory() / "Presets";
 	}
 
 	void EditorContext::SetStatusProvider(const std::string& section, StatusProvider provider, StatusProvider compactProvider)

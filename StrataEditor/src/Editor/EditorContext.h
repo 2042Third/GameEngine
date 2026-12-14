@@ -118,6 +118,9 @@ namespace Strata
 		// Where project.samples and project.openSample find the samples (ProjectSamples); empty: next to the executable
 		// (ProjectSamples::GetDefaultDirectory).
 		std::filesystem::path SamplesDirectory;
+		// Where the presets the editor copies into projects are (the effect presets' documents and flipbooks in VFX/: vfx.create,
+		// vfx.addPreset); empty: next to the executable (EditorContext::GetDefaultPresetsDirectory).
+		std::filesystem::path PresetsDirectory;
 		// Running scenes slow down instead of catching up when their fixed steps cannot keep up with real time
 		// (Scene::SetTimeDilation). The editor turns it on for interactive and automation sessions; off by default, so that
 		// tests and scripted runs step deterministically.
@@ -714,6 +717,10 @@ namespace Strata
 		RecentProjects& GetRecentProjects() { return m_RecentProjects; }
 		// The directory of the samples the editor offers (EditorContextSpecification::SamplesDirectory).
 		std::filesystem::path GetSamplesDirectory() const;
+		// The directory of the presets the editor copies into projects (EditorContextSpecification::PresetsDirectory).
+		std::filesystem::path GetPresetsDirectory() const;
+		// "Presets" next to the executable, where builds copy the repository's Presets/ and installations hold it.
+		static std::filesystem::path GetDefaultPresetsDirectory();
 
 		// Asks the editor to close after the current frame (editor.quit); the application layer polls the request.
 		void RequestQuit() { m_QuitRequested = true; }

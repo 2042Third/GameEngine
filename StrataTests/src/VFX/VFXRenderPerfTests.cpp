@@ -11,7 +11,6 @@
 #include "Perf/SceneGenerators.h"
 #include "VFX/ParticleRenderFixtures.h"
 
-#include "Strata/Asset/TextureImporter.h"
 #include "Strata/Core/FileSystem.h"
 #include "Strata/Core/FrameProfiler.h"
 #include "Strata/Core/JsonUtils.h"
@@ -77,27 +76,6 @@ namespace
 	std::filesystem::path GetShowcaseAssets()
 	{
 		return FileSystem::FromUTF8(STRATA_SOURCE_DIR) / "Samples" / "Showcase" / "Assets";
-	}
-
-	// A texture of the sample imported as the editor imports it (its .meta's settings) and added to `assets`; returns the
-	// handle its .meta gives it in the sample and the one it has here.
-	std::pair<std::string, AssetHandle> AddSampleTexture(SceneTestAssets& assets, const std::filesystem::path& file)
-	{
-		const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(file);
-		REQUIRE_MESSAGE(bytes, FileSystem::ToUTF8(file));
-		std::filesystem::path metaPath = file;
-		metaPath += ".meta";
-		const std::optional<std::string> metaText = FileSystem::ReadText(metaPath);
-		REQUIRE_MESSAGE(metaText, FileSystem::ToUTF8(metaPath));
-		const std::optional<nlohmann::json> meta = JsonUtils::Parse(*metaText);
-		REQUIRE(meta);
-		REQUIRE(meta->contains("Handle"));
-		REQUIRE(meta->contains("ImportSettings"));
-		const TextureImportSettings settings = TextureImportSettings::FromJson((*meta)["ImportSettings"]);
-		std::string error;
-		const Ref<Texture> texture = TextureImporter::Decode(*bytes, settings, FileSystem::ToUTF8(file.filename()), &error);
-		REQUIRE_MESSAGE(texture, error);
-		return { (*meta)["Handle"].get<std::string>(), assets.Add(texture, FileSystem::ToUTF8(file.stem())) };
 	}
 
 	// The median over the measured frames of a GPU stage's time, in milliseconds (0 when it ran in none).
@@ -261,7 +239,7 @@ TEST_SUITE("PerfGPU.VFX")
 		const std::filesystem::path sample = GetShowcaseAssets();
 		std::vector<std::pair<std::string, AssetHandle>> textures;
 		for (const char* name : { "Flame_mask.png", "Smoke_mask.png", "Smoke_nor_gl.png" })
-			textures.push_back(AddSampleTexture(assets, sample / "Generated" / "VFX" / name));
+			textures.push_back(AddTextureFile(assets, sample / "Generated" / "VFX" / name));
 		uint32_t replaced = 0;
 		const auto loadEffect = [&](const char* name)
 		{
@@ -271,23 +249,7 @@ TEST_SUITE("PerfGPU.VFX")
 			REQUIRE(document);
 			REQUIRE(document->contains("ParticleSystem"));
 			nlohmann::json content = (*document)["ParticleSystem"];
-			for (nlohmann::json& emitter : content["Emitters"])
-			{
-				for (const char* field : { "Texture", "NormalMap" })
-				{
-					nlohmann::json& renderer = emitter["Renderer"];
-					if (!renderer.contains(field))
-						continue;
-					for (const auto& [sampleHandle, handle] : textures)
-					{
-						if (renderer[field].get<std::string>() == sampleHandle)
-						{
-							renderer[field] = UUIDToJson(handle);
-							replaced++;
-						}
-					}
-				}
-			}
+			replaced += ReplaceTextureHandles(content, textures);
 			return assets.Add(CreateEffect(content), name);
 		};
 		const AssetHandle campfire = loadEffect("Campfire");

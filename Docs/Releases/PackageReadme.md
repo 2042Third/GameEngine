@@ -16,6 +16,7 @@ project's releases page: https://github.com/2042Third/GameEngine/releases
 | `StrataRuntime` | Plays exported games. The editor copies it into every game it exports, renamed after the game. |
 | `StrataCLI` | Command-line client of a running editor, and an MCP server for AI agents (`StrataCLI mcp`). |
 | `Samples/` | Finished games to learn from, made by an AI agent through the editor: High Desert Outpost, Third-Person Adventure, Open World, Physics Playground and Tetris, each with a `README.md` of what it shows and a `CREDITS.md` of its assets. The editor opens copies of them (Open Sample). |
+| `Presets/` | The effect presets (fire, smoke, sparks, dust) and their flipbook textures, which the editor copies into your project when you place one (Shift+A > Effects). |
 | `StrataScriptCore/` | The script SDK: the headers your scripts include and the CMake package their build uses. |
 | `Docs/Manual/` | Guides for making games: `Scripting.md`, `Animation.md`, `Worlds.md`, `Importing.md`, `Prefabs.md`, `SceneView.md`, `Shaping.md`, `Keymap.md`, `GameView.md`, `GameUI.md`, `Lighting.md`, `Camera.md`, `AntiAliasing.md`, `Graphics.md` and `Settings.md`. |
 | `Skills/` | Guides for AI agents that make games with the editor (see "Connect an AI agent"). |
