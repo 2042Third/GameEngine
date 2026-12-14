@@ -33,6 +33,15 @@ namespace Strata::KeymapInput
 		// Trigger's action, waiting for the next frame, and this frame's until a reader takes it.
 		std::string s_PendingTrigger;
 		std::string s_Triggered;
+		bool s_EmulateNumpad = false;
+
+		// The top row's digit a numpad digit's chord also takes while the numpad is emulated; ImGuiKey_None for other keys.
+		ImGuiKey GetEmulatedDigit(KeyCode key)
+		{
+			if (!s_EmulateNumpad || key < Key::KP0 || key > Key::KP9)
+				return ImGuiKey_None;
+			return ImGuiPlatform::ToImGuiKey(static_cast<KeyCode>(Key::D0 + (key - Key::KP0)));
+		}
 
 		ImGuiKeyChord ToImGuiModifiers(KeyModifier modifiers)
 		{
@@ -98,7 +107,10 @@ namespace Strata::KeymapInput
 					if (key == ImGuiKey_None)
 						return false;
 					if (route == Route::Direct)
-						return ImGui::IsKeyPressed(key, repeat);
+					{
+						const ImGuiKey digit = GetEmulatedDigit(chord.Key);
+						return ImGui::IsKeyPressed(key, repeat) || (digit != ImGuiKey_None && ImGui::IsKeyPressed(digit, repeat));
+					}
 					// Routed shortcuts are asked every frame (ImGui gives the route in the frame after it was asked for), with
 					// the modifiers the chord takes now: its own, or those held when it takes more.
 					ImGuiInputFlags flags = route == Route::Focused ? ImGuiInputFlags_RouteFocused : ImGuiInputFlags_RouteGlobal;
@@ -156,6 +168,17 @@ namespace Strata::KeymapInput
 	std::string_view GetTriggered()
 	{
 		return s_Triggered;
+	}
+
+	EmulateNumpadScope::EmulateNumpadScope(bool emulate)
+		: m_Previous(s_EmulateNumpad)
+	{
+		s_EmulateNumpad = emulate;
+	}
+
+	EmulateNumpadScope::~EmulateNumpadScope()
+	{
+		s_EmulateNumpad = m_Previous;
 	}
 
 	bool IsPressed(std::string_view action, Route route, bool repeat, Device device)

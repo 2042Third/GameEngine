@@ -4,6 +4,7 @@
 #include "Panels/ViewportCursorTool.h"
 #include "Panels/ViewportGizmoTool.h"
 #include "Panels/ViewportModalTool.h"
+#include "Panels/ViewportNavigationGizmo.h"
 #include "Panels/ViewportToolKeys.h"
 #include "Panels/ViewportResizeTool.h"
 #include "Panels/ViewportMenuTools.h"
@@ -45,6 +46,9 @@ namespace Strata
 		tools.push_back(CreateScope<ViewportContextMenuTool>());
 		tools.push_back(CreateScope<ViewportAddMenuTool>());
 		tools.push_back(CreateScope<ViewportConnectMenuTool>());
+		// Last: the navigation gizmo draws over the transform gizmo, and the mouse in its corner is its own (the transform
+		// gizmo draws in the same frame with the claim known, so its handles there are inert), unless a drag of another runs.
+		tools.push_back(CreateScope<ViewportNavigationGizmo>());
 		return tools;
 	}
 

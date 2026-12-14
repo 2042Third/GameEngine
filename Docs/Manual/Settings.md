@@ -152,7 +152,9 @@ them back on the same page. **Close** or Escape closes the window.
   mouse wheel toward the point under the cursor instead of the middle of the view. **Orbit Around Selection** turns an
   orbit drag around the middle of what is selected instead of the point the view looks at. **Auto Perspective** makes the
   axis views (the numpad keys and the view menu) orthographic and turns the view back to perspective when you orbit away.
-  The first two are off and Auto Perspective is on by default, as in Blender.
+  **Navigation Gizmo** shows the ball with the axes in each view's top right corner. **Emulate Numpad** makes the digits
+  above the letters work as the numpad's over the Scene view. Auto Perspective and the gizmo are on, the others off by
+  default, as in Blender.
 
 Strata 0.5.0 kept the external editor in `EditorSettings.json` in the same folder. The first time a later editor starts,
 it copies that setting into its preferences; from then on each version keeps its own, so an older editor installed beside

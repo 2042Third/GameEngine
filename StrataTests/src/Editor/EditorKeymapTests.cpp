@@ -374,7 +374,7 @@ TEST_SUITE("Editor.Keymap")
 			{ "viewport.flyUp", "E" }, { "viewport.flyDown", "Q" }, { "viewport.flyFast", "Shift" },
 			{ "viewport.cancelOperation", "Escape, RightPress" }, { "viewport.confirmOperation", "Any+Enter, Any+KPEnter, Any+LeftPress" },
 			{ "transform.axisX", "Any+X" }, { "transform.axisY", "Any+Y" }, { "transform.axisZ", "Any+Z" }, { "transform.planeX", "Shift+X" },
-			{ "transform.planeY", "Shift+Y" }, { "transform.planeZ", "Shift+Z" }, { "transform.erase", "Any+Backspace" }, { "transform.precise", "Shift" }, { "gameView.releaseInput", "Any+Shift+F1" },
+			{ "transform.planeY", "Shift+Y" }, { "transform.planeZ", "Shift+Z" }, { "transform.erase", "Any+Backspace" }, { "transform.precise", "Shift" }, { "transform.trackball", "" }, { "gameView.releaseInput", "Any+Shift+F1" },
 			{ "timeline.play", "Space" }, { "timeline.previousFrame", "Left" }, { "timeline.nextFrame", "Right" }, { "timeline.delete", "Delete" },
 			{ "contentBrowser.parentFolder", "Backspace" }, { "contentBrowser.delete", "Delete" }, { "contentBrowser.rename", "F2" },
 			{ "graph.delete", "Delete" }, { "graph.copy", "Ctrl+C" }, { "graph.paste", "Ctrl+V" }, { "graph.frameAll", "F" }, { "graph.addNode", "Shift+A" },
@@ -384,7 +384,8 @@ TEST_SUITE("Editor.Keymap")
 		// A selects all, the middle button navigates (Alt+left emulates it), G/R/S transform at once instead of picking gizmos
 		// (Shift+Space's tool menu picks them), Shift+D duplicates and grabs, Alt+G/R/S clear, Shift+Tab toggles snapping, Alt+A
 		// deselects, Ctrl+P and Alt+P parent and clear the parent, Shift+L selects the linked, B starts a box, Alt+Z selects through,
-		// Alt+click lists what is under the mouse, Shift+G selects the similar and F3 alone searches actions.
+		// Alt+click lists what is under the mouse, Shift+G selects the similar, F3 alone searches actions and R during a rotation
+		// turns it into the trackball.
 		const std::map<std::string, std::string> blender = {
 			{ "editor.play", "F5" }, { "edit.redo", "Ctrl+Shift+Z, Ctrl+Y" }, { "editor.searchActions", "F3" }, { "viewport.selectExtend", "" },
 			{ "viewport.selectToggle", "Shift+LeftClick" }, { "selection.delete", "Delete, X" },
@@ -395,11 +396,11 @@ TEST_SUITE("Editor.Keymap")
 			{ "viewport.clearTranslation", "Alt+G" }, { "viewport.clearRotation", "Alt+R" }, { "viewport.clearScale", "Alt+S" },
 			{ "selection.deselectAll", "Alt+A" }, { "selection.parentToActive", "Ctrl+P" }, { "selection.clearParent", "Alt+P" },
 			{ "selection.selectLinked", "Shift+L" }, { "viewport.boxSelectKey", "B" }, { "viewport.selectThrough", "Alt+Z" },
-			{ "viewport.selectMenu", "Alt+LeftClick" }, { "viewport.selectSimilar", "Shift+G" } };
+			{ "viewport.selectMenu", "Alt+LeftClick" }, { "viewport.selectSimilar", "Shift+G" }, { "transform.trackball", "R" } };
 		// The actions a preset leaves without chords, on purpose: what the preset does instead is in the comments above. Any
 		// other action is bound in both presets.
 		const std::map<std::string, std::vector<std::string>> unbound = {
-			{ EditorKeymap::c_StrataPreset, { "selection.clearParent", "selection.parentToActive", "selection.selectLinked", "viewport.boxSelectKey",
+			{ EditorKeymap::c_StrataPreset, { "selection.clearParent", "selection.parentToActive", "selection.selectLinked", "transform.trackball", "viewport.boxSelectKey",
 				"viewport.clearRotation", "viewport.clearScale", "viewport.clearTranslation", "viewport.connectMenu", "viewport.duplicateMove", "viewport.modalMove",
 				"viewport.modalRotate", "viewport.modalScale", "viewport.pivotMenu", "viewport.selectMenu", "viewport.selectSimilar",
 				"viewport.selectThrough", "viewport.toggleSnap", "viewport.toolMenu" } },

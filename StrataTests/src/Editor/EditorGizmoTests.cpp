@@ -352,10 +352,26 @@ namespace
 			REQUIRE(window);
 			const ImU32 rgb = ImGui::ColorConvertFloat4ToU32(color) & ~IM_COL32_A_MASK;
 			const glm::vec2 center = GetGeometry().GetScreenCenter();
+			// The navigation gizmo in the image's top right corner draws in the axes' colors too: its corner is left out.
+			std::optional<ImVec2> navigationMin;
+			std::optional<ImVec2> navigationMax;
+			for (const char* part : { "Viewport.NavGizmo.1", "Viewport.NavGizmo.1.Camera", "Viewport.NavGizmo.1.Pan" })
+			{
+				if (const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(part))
+				{
+					navigationMin = ImVec2(std::min(item->Min.x, navigationMin ? navigationMin->x : item->Min.x), std::min(item->Min.y, navigationMin ? navigationMin->y : item->Min.y));
+					navigationMax = ImVec2(std::max(item->Max.x, navigationMax ? navigationMax->x : item->Max.x), std::max(item->Max.y, navigationMax ? navigationMax->y : item->Max.y));
+				}
+			}
+			const auto inNavigation = [&](const ImVec2& position)
+			{
+				return navigationMin && position.x >= navigationMin->x - 1.0f && position.y >= navigationMin->y - 1.0f && position.x <= navigationMax->x + 1.0f
+					&& position.y <= navigationMax->y + 1.0f;
+			};
 			std::vector<ImDrawVert> vertices;
 			for (const ImDrawVert& vertex : window->DrawList->VtxBuffer)
 			{
-				if ((vertex.col & ~IM_COL32_A_MASK) == rgb && glm::length(glm::vec2(vertex.pos.x, vertex.pos.y) - center) < reach)
+				if ((vertex.col & ~IM_COL32_A_MASK) == rgb && glm::length(glm::vec2(vertex.pos.x, vertex.pos.y) - center) < reach && !inNavigation(vertex.pos))
 					vertices.push_back(vertex);
 			}
 			return vertices;

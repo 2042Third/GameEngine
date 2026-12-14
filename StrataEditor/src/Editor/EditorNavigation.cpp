@@ -53,6 +53,13 @@ namespace Strata::EditorNavigation
 			defaults.AutoPerspective));
 		section.Fields.push_back(MakeBool(c_HoverHighlightField, "Highlight What a Click Picks",
 			"A faint tint on what a click in the Scene view would select, while the mouse rests over it.", defaults.HoverHighlight));
+		section.Fields.push_back(MakeBool(c_NavigationGizmoField, "Navigation Gizmo",
+			"Blender's navigation gizmo at the top right of each Scene view: click an axis to look along it, drag the ball to orbit, "
+			"and drag or click the buttons below it to zoom, pan, switch the projection and look through the game's camera.",
+			defaults.NavigationGizmo));
+		section.Fields.push_back(MakeBool(c_EmulateNumpadField, "Emulate Numpad",
+			"The digits above the letters act as the numpad's over the Scene view (1 Front, 3 Right, 7 Top, 5 the projection...), "
+			"for keyboards without a numpad.", defaults.EmulateNumpad));
 		return section;
 	}
 
@@ -66,6 +73,8 @@ namespace Strata::EditorNavigation
 		options.OrbitAroundSelection = ReadBool(*section, c_OrbitAroundSelectionField, options.OrbitAroundSelection);
 		options.AutoPerspective = ReadBool(*section, c_AutoPerspectiveField, options.AutoPerspective);
 		options.HoverHighlight = ReadBool(*section, c_HoverHighlightField, options.HoverHighlight);
+		options.NavigationGizmo = ReadBool(*section, c_NavigationGizmoField, options.NavigationGizmo);
+		options.EmulateNumpad = ReadBool(*section, c_EmulateNumpadField, options.EmulateNumpad);
 		return options;
 	}
 

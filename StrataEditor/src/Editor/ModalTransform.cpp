@@ -116,11 +116,29 @@ namespace Strata
 		return transform;
 	}
 
+	void ModalTransform::ToggleTrackball()
+	{
+		if (m_Operation != GizmoOperation::Rotate)
+			return;
+		m_Version++;
+		m_Trackball = !m_Trackball;
+		// Each way it goes on from the mouse where it is: the turn the other way made is dropped, as Blender's switch does.
+		m_TrackballStart = m_Mouse;
+		m_TrackballAngles = glm::vec2(0.0f);
+		m_Constraint = ModalConstraint::None;
+		m_Local = false;
+		m_Typed.clear();
+		m_Negative = false;
+		m_ScreenAngle = 0.0f;
+		m_AngleMouse = m_Mouse;
+	}
+
 	void ModalTransform::Cycle(ModalConstraint constraint, uint32_t key)
 	{
 		if (key > 2)
 			return;
 		m_Version++;
+		m_Trackball = false;
 		if (m_Constraint == constraint && m_Key == key)
 		{
 			// World, then the entity's own axes, then free again.
@@ -187,6 +205,9 @@ namespace Strata
 
 	bool ModalTransform::Type(char character)
 	{
+		// The trackball's two turns follow the mouse only.
+		if (m_Trackball)
+			return false;
 		if (character == '-')
 		{
 			m_Negative = !m_Negative;
@@ -344,6 +365,13 @@ namespace Strata
 			}
 			case GizmoOperation::Rotate:
 			{
+				if (m_Trackball)
+				{
+					// Across turns about the view's vertical axis, up and down about its horizontal one (the screen's Y points down).
+					const glm::vec2 degrees = (m_Mouse - m_TrackballStart) * c_TrackballDegreesPerPixel;
+					m_TrackballAngles = snap ? glm::vec2(RoundToStep(degrees.x, m_Steps.Rotate), RoundToStep(degrees.y, m_Steps.Rotate)) : degrees;
+					break;
+				}
 				// The mouse's angle around the pivot turns the entities as it turns on the screen: around the view's axis, or
 				// around the constraint's axis in the direction that matches the screen (the axis may point away).
 				float degrees = glm::degrees(m_ScreenAngle);
@@ -404,6 +432,16 @@ namespace Strata
 				break;
 			case GizmoOperation::Rotate:
 			{
+				if (m_Trackball)
+				{
+					// The view's own axes: dragging right turns what faces the camera to the right, dragging down turns it down.
+					const glm::mat4 cameraWorld = glm::inverse(m_View.View);
+					const glm::vec3 right = glm::normalize(glm::vec3(cameraWorld[0]));
+					const glm::vec3 up = glm::normalize(glm::vec3(cameraWorld[1]));
+					if (m_TrackballAngles != glm::vec2(0.0f))
+						delta.Rotation = glm::angleAxis(glm::radians(m_TrackballAngles.y), right) * glm::angleAxis(glm::radians(m_TrackballAngles.x), up);
+					break;
+				}
 				const glm::vec3 axis = m_Constraint == ModalConstraint::None ? GetTowardCamera() : GetKeyDirection(m_Key);
 				if (m_Amount != 0.0f)
 					delta.Rotation = glm::angleAxis(glm::radians(m_Amount), axis);
@@ -476,11 +514,14 @@ namespace Strata
 		const glm::vec3 offset = m_Offset;
 		const float amount = m_Amount;
 		const glm::vec2 planeAmounts = m_PlaneAmounts;
-		if (const std::optional<double> typed = GetTypedValue())
+		const glm::vec2 trackballAngles = m_TrackballAngles;
+		if (m_Trackball)
+			MeasureMouse(snap);
+		else if (const std::optional<double> typed = GetTypedValue())
 			MeasureTyped(*typed);
 		else
 			MeasureMouse(snap);
-		if (m_Offset != offset || m_Amount != amount || m_PlaneAmounts != planeAmounts)
+		if (m_Offset != offset || m_Amount != amount || m_PlaneAmounts != planeAmounts || m_TrackballAngles != trackballAngles)
 			m_Version++;
 
 		// A frame that changes nothing (the mouse still, nothing typed) writes nothing: no scene edit, no transform change the
@@ -560,6 +601,8 @@ namespace Strata
 			}
 		}
 
+		if (m_Trackball)
+			return fmt::format("Trackball: {}{}, {}{}", FormatAmount(m_TrackballAngles.x), unit, FormatAmount(m_TrackballAngles.y), unit);
 		std::string value;
 		if (IsTyping())
 			value = (m_Negative ? "-" : "") + (m_Typed.empty() ? std::string(m_Operation == GizmoOperation::Scale ? "1" : "0") : m_Typed);

@@ -47,6 +47,20 @@ namespace Strata::KeymapInput
 	// The action triggered for this frame that no reader took yet; empty when there is none.
 	std::string_view GetTriggered();
 
+	// While one lives, a chord of a numpad digit also takes the top row's digit (Blender's Emulate Numpad): the Scene view
+	// reads its view keys inside one when the person's Editor.Navigation preference asks for it. Scopes nest.
+	class EmulateNumpadScope
+	{
+	public:
+		explicit EmulateNumpadScope(bool emulate);
+		~EmulateNumpadScope();
+
+		EmulateNumpadScope(const EmulateNumpadScope&) = delete;
+		EmulateNumpadScope& operator=(const EmulateNumpadScope&) = delete;
+	private:
+		bool m_Previous = false;
+	};
+
 	// The action took an input this frame (EditorKeymap::Takes: its chord accepts the modifiers held, and no chord of an
 	// action read with it takes them more specifically). Keys: the key went down, routed as asked; `repeat` also takes the
 	// keyboard's repeats. Presses and drags: the button went down. Clicks: the button was released without having moved past

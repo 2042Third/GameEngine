@@ -1294,6 +1294,9 @@ namespace Strata
 			return;
 
 		using namespace KeymapActions;
+		// Emulate Numpad (Editor.Navigation): the view's numpad keys also take the top row's digits, which nothing else of the
+		// view reads (a move's typed amounts are the modal tool's, which claims the keys).
+		const KeymapInput::EmulateNumpadScope emulateNumpad(m_Navigation.EmulateNumpad);
 		EditorViewport& viewport = context.GetViewport();
 		SceneView& view = viewport.GetView(target->Slot);
 		ViewportSettings& settings = view.GetSettings();

@@ -179,6 +179,8 @@ namespace Strata
 			transform.ConstrainPlane(2);
 		else if (IsKeyPressed(c_TransformAxisZ))
 			transform.ConstrainAxis(2);
+		if (IsKeyPressed(c_TransformTrackball))
+			transform.ToggleTrackball();
 		// The typed amount: the characters the keys made this frame (letters, such as the X of a constraint, are not amounts).
 		const ImGuiIO& io = ImGui::GetIO();
 		for (const ImWchar character : io.InputQueueCharacters)

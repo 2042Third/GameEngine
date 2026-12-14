@@ -106,6 +106,7 @@ namespace Strata
 		constexpr const char* c_TransformPlaneZ = "transform.planeZ";
 		constexpr const char* c_TransformErase = "transform.erase";
 		constexpr const char* c_TransformPrecise = "transform.precise";
+		constexpr const char* c_TransformTrackball = "transform.trackball";
 
 		// The Game view
 		constexpr const char* c_ReleaseGameInput = "gameView.releaseInput";

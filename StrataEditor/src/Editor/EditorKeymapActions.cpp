@@ -216,6 +216,10 @@ namespace Strata
 			Add(keymap, c_TransformPlaneZ, "Constrain to the XY Plane", KeymapScope::ViewportOperation, { KeyChord::FromKey(Key::Z, c_Shift) });
 			Add(keymap, c_TransformErase, "Erase a Typed Character", KeymapScope::ViewportOperation, { KeyChord::FromKey(Key::Backspace).WithAnyModifiers() });
 			Add(keymap, c_TransformPrecise, "Precise Movement (Hold)", KeymapScope::ViewportOperation, { KeyChord::FromModifiers(c_Shift) });
+			// Blender's R R: R again during a modal rotation turns it into the trackball and back. Strata's keys have no modal
+			// rotation, so nothing to bind there.
+			Add(keymap, c_TransformTrackball, "Trackball (R During a Rotation)", KeymapScope::ViewportOperation, {});
+			BindPreset(keymap, c_TransformTrackball, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::R) });
 		}
 
 		void RegisterGameViewActions(EditorKeymap& keymap)

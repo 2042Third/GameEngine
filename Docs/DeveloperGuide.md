@@ -1731,9 +1731,23 @@ registration (and the tests'), and any a module registers. They hold for every p
   options with Blender's defaults: `ZoomToMousePosition` (false; the wheel dollies toward the point under the cursor,
   `EditorCamera::DollyToward`), `OrbitAroundSelection` (false; an orbit drag turns around the center of the selection's
   bounds as they were when it started, `OrbitAround`) and `AutoPerspective` (true; the axis keys and the view menu turn a
-  perspective view orthographic). `ViewportPanel` reads `EditorNavigation::GetOptions` whenever the preferences' version
-  changes and passes them as `EditorCameraInput::ZoomPoint` and `OrbitPivot`. Commands do not follow them (`camera.set`
-  does the same for everyone), nor do the layouts' axis views, which are orthographic as Blender's quad view is.
+  perspective view orthographic), `NavigationGizmo` (true) and `EmulateNumpad` (false). `ViewportPanel` reads
+  `EditorNavigation::GetOptions` whenever the preferences' version changes and passes them as `EditorCameraInput::ZoomPoint`
+  and `OrbitPivot`. Commands do not follow them (`camera.set` does the same for everyone), nor do the layouts' axis views,
+  which are orthographic as Blender's quad view is. Emulate Numpad is `KeymapInput::EmulateNumpadScope` around the view's
+  keys in `ViewportPanel::HandleShortcuts`: inside it a chord of a numpad digit also takes the top row's digit (Direct
+  route), so the chords and the keymap stay the numpad's; nothing else of the view reads digits (a running modal
+  transform types them, and it claims the keys).
+- **Navigation gizmo.** `Panels/ViewportNavigationGizmo` is the last `ViewportTool` of `CreateViewportTools`, so it draws
+  over the transform gizmo, and its claim of the mouse (whenever the mouse is over a part of it and no other tool's
+  operation runs) is known when `ImGuizmo::Manipulate` runs in the same frame's `DrawTools`: handles under it are inert.
+  `NavigationGizmoLayout` (font-relative sizes, the image's top right, nothing for a tiny image, the Pan button alone for a
+  locked view) places the ball and the buttons; `GetDiscs` projects the world's axes through the view's rotation, the
+  farthest first, and `Find` hits the nearest disc. A disc calls `EditorCamera::SetAxisView` (`GetNavigationDiscView`,
+  with Auto Perspective), the ball's drag `EditorCamera::Update` with `Orbit` (zoom and pan buttons likewise), the
+  projection button `ToggleProjection`, the camera button `PilotGameCamera`; all of them but the camera button leave
+  the game's camera. Probes: `Viewport.NavGizmo.<slot>`, `.<view>` per disc (its depth), `.<button>` (on or off)
+  (Editor.UI.Views.Navigation).
 
 ## Asset pipeline
 
@@ -4787,7 +4801,11 @@ the simulation, the renderer, the editor and scripts build on.
   0.0001; Backspace: `transform.erase`);
   Ctrl inverts snapping to the tool settings' steps, Shift makes the mouse ten times slower from where it is
   (`transform.precise`). Rotation follows the mouse's signed angle around the projected pivot (whole turns add up; about
-  a constraint axis that points away from the camera, in the direction the screen shows); scaling, the ratio of the
+  a constraint axis that points away from the camera, in the direction the screen shows), or, after R again during it
+  (`transform.trackball`, R in the Blender preset, unbound in Strata's), Blender's trackball: `ToggleTrackball` turns it
+  on and off from where the mouse is, the mouse's movement since then turns about the view's vertical (across) and
+  horizontal (up and down) axes, `c_TrackballDegreesPerPixel` each, snapped per turn; axis keys leave it and typing is
+  refused there ("Trackball: 20°, 15°"); scaling, the ratio of the
   mouse's distances from the pivot (negative past it), along the constraint's axes: a world axis scales along the world
   (`TransformDelta::ScaleAlongFrame`: each own axis by how much it lies along the scaled one, so S X on a wall turned a
   quarter stretches it along world X), a local one or none along each entity's own axes. An update whose change is the one

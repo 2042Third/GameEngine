@@ -18,6 +18,8 @@ namespace Strata
 		inline constexpr const char* c_OrbitAroundSelectionField = "OrbitAroundSelection";
 		inline constexpr const char* c_AutoPerspectiveField = "AutoPerspective";
 		inline constexpr const char* c_HoverHighlightField = "HoverHighlight";
+		inline constexpr const char* c_NavigationGizmoField = "NavigationGizmo";
+		inline constexpr const char* c_EmulateNumpadField = "EmulateNumpad";
 
 		struct Options
 		{
@@ -27,6 +29,11 @@ namespace Strata
 			// A faint tint on what a click in the Scene view would pick (Unity's): off unless chosen, as Blender has none and a tint
 			// that washes over a floor whenever the mouse rests on it changes the image being judged.
 			bool HoverHighlight = false;
+			// Blender's navigation gizmo at each view's top right (Panels/ViewportNavigationGizmo): on, as in Blender.
+			bool NavigationGizmo = true;
+			// The top row's digits act as the numpad's over the Scene view (Blender's Emulate Numpad, for laptops): off, as in
+			// Blender, where those keys are free otherwise.
+			bool EmulateNumpad = false;
 
 			bool operator==(const Options& other) const = default;
 		};

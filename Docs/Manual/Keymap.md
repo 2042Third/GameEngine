@@ -16,8 +16,8 @@ where the others orbit), and those of a move, turn, scale or resize while one ru
 
 ## Search for an action (F3)
 
-Forgot a key? Press **F3** (with the Strata preset also **Ctrl+Shift+P**) and type part of a name: "hide" lists Hide,
-Hide Unselected and Reveal Hidden with their keys, "quad" Toggle Quad View, "console" the Console panel, "keymap" this
+Forgot a key? Press **F3** (with the Strata preset also **Ctrl+Shift+P**) and type part of a name: "hide" lists Hide and
+Hide Unselected with their keys, "quad" Toggle Quad View, "console" the Console panel, "keymap" this
 page of the Preferences. **Up** and **Down** move through the list, **Enter** or a click runs what is highlighted,
 **Esc** closes it. Actions of the Scene view run in the view the pointer was over last, the selection's on the
 selection, wherever the pointer is now; what ran last comes first the next time. Actions that only work elsewhere (a
@@ -53,6 +53,9 @@ selection follows the pointer from where it is, and a strip at the top of the vi
   **Backspace** to take one back. G X 2 Enter moves two metres along X; G Z 2 Enter lifts it two metres; R Z 90 Enter
   turns a quarter about the vertical; S 0.5 Enter halves the size, S X -1 mirrors it along X. A typed scale never
   reaches 0 (0 scales to a ten-thousandth).
+- **R** again during a rotation turns it into the **trackball**: moving the pointer across turns the selection about the
+  view's vertical, up and down about its horizontal, both at once ("Trackball: 20°, 15°"); **R** once more goes back to a
+  turn about one axis, and an axis key constrains it again. Snapping rounds each turn to the rotation step.
 - **Ctrl** inverts snapping while held; **Shift** makes the pointer ten times slower from where it is.
 - **Enter** or a left click keeps the change (one undo step); **Esc** or a right click puts everything back.
 - While moving, the pointer wraps around the view's edges, so a long move never runs out of screen (where the system
@@ -166,6 +169,7 @@ purpose: its other keys do that work.
 | Constrain to the XY Plane | Scene view, while transforming | Shift+Z |
 | Erase a Typed Character | Scene view, while transforming | Backspace |
 | Precise Movement (Hold) | Scene view, while transforming | Shift |
+| Trackball (R During a Rotation) | Scene view, while transforming | unbound |
 | Front View | Scene view | Numpad 1 |
 | Back View | Scene view | Ctrl+Numpad 1 |
 | Right View | Scene view | Numpad 3 |
@@ -291,6 +295,7 @@ purpose: its other keys do that work.
 | Constrain to the XY Plane | Scene view, while transforming | Shift+Z |
 | Erase a Typed Character | Scene view, while transforming | Backspace |
 | Precise Movement (Hold) | Scene view, while transforming | Shift |
+| Trackball (R During a Rotation) | Scene view, while transforming | R |
 | Front View | Scene view | Numpad 1 |
 | Back View | Scene view | Ctrl+Numpad 1 |
 | Right View | Scene view | Numpad 3 |

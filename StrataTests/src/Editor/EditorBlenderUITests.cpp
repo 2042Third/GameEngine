@@ -469,6 +469,44 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		CHECK(blender.GetHeader().empty());
 	}
 
+	TEST_CASE("R R turns the selection with the trackball about both of the view's axes, R again turns about one; Esc puts it back")
+	{
+		BlenderView blender;
+		ViewportKeys& view = blender.GetView();
+		const glm::quat start = blender.GetTransform().Rotation;
+		const glm::vec3 right = view.GetCamera().GetRight();
+		const glm::vec3 up = view.GetCamera().GetUp();
+
+		view.Tap(ImGuiKey_R);
+		CHECK(blender.GetHeader().starts_with("Rotate"));
+		view.Tap(ImGuiKey_R);
+		CHECK(blender.GetHeader().starts_with("Trackball: 0"));
+		// Across and down: turns about the view's vertical and its horizontal, both.
+		blender.MoveBy(glm::vec2(40.0f, 30.0f));
+		CHECK(blender.GetHeader() == "Trackball: 20\xc2\xb0, 15\xc2\xb0");
+		const glm::quat turned = blender.GetTransform().Rotation * glm::inverse(start);
+		const glm::quat expected = glm::angleAxis(glm::radians(15.0f), right) * glm::angleAxis(glm::radians(20.0f), up);
+		CHECK(Math::IsNearlyEqual(turned, expected, 1e-3f));
+		// R again: a rotation about the view's axis, as before; Esc puts everything back.
+		view.Tap(ImGuiKey_R);
+		CHECK(blender.GetHeader().starts_with("Rotate"));
+		view.Tap(ImGuiKey_R);
+		CHECK(blender.GetHeader().starts_with("Trackball"));
+		view.Tap(ImGuiKey_Escape);
+		CHECK(blender.GetHeader().empty());
+		CHECK(Math::IsNearlyEqual(blender.GetTransform().Rotation, start));
+
+		// Confirmed, it is one undo step.
+		const size_t steps = blender.GetUndoCount();
+		view.Hover();
+		view.Tap(ImGuiKey_R);
+		view.Tap(ImGuiKey_R);
+		blender.MoveBy(glm::vec2(-30.0f, 0.0f));
+		view.Tap(ImGuiKey_Enter);
+		CHECK(blender.GetUndoCount() == steps + 1);
+		CHECK_FALSE(Math::IsNearlyEqual(blender.GetTransform().Rotation, start));
+	}
+
 	TEST_CASE("In the quad view at 150%, the header of the longest Blender-axis move stays clear of every view's name label and inside its view")
 	{
 		ViewportKeys view(ImGuiHarness::Specification { ImVec2(2400.0f, 1350.0f), 1.5f });
