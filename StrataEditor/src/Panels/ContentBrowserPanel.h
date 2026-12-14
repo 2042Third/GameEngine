@@ -211,6 +211,7 @@ namespace Strata
 		uint64_t m_SeenInspectionVersion = 0;
 		AssetHandle m_InspectedFromHere = UUID::Null(); // Inspected by a click in the browser: no reveal needed
 		AssetHandle m_InspectOnRelease = UUID::Null();  // Pressed: inspected once the button is up, unless it was dragged
+		bool m_LastPressDragged = false;                 // The last press of the left button dragged an item: the next is no double click
 
 		std::vector<ItemRect> m_ItemRects;   // Drawn in the last frame
 		std::vector<std::pair<std::string, ItemRect>> m_FolderRects;

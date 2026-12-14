@@ -399,7 +399,7 @@ namespace Strata
 					return arguments.Fail();
 				if (std::optional<EditorCommandResult> refused = CheckUnsavedChanges(context, force, "starting a new scene", DiscardScope::Scene))
 					return std::move(*refused);
-				const bool discarded = context.IsSceneModified();
+				const bool discarded = context.HasUnsavedChanges();
 				if (!context.NewScene(name, templateId))
 					return EditorCommandResult::Fail(fmt::format("The template '{}' could not be applied", templateId));
 				return EditorCommandResult::Ok({ { "discardedChanges", discarded } });
@@ -423,7 +423,7 @@ namespace Strata
 					return arguments.Fail();
 				if (std::optional<EditorCommandResult> refused = CheckUnsavedChanges(context, force, fmt::format("opening the scene {}", parameters["scene"].dump()), DiscardScope::Scene))
 					return std::move(*refused);
-				return OpenSceneAndWait(context, handle, context.IsSceneModified());
+				return OpenSceneAndWait(context, handle, context.HasUnsavedChanges());
 			}) }));
 
 		registry.Register(MayDefer({ "scene.loadStatus",
@@ -573,7 +573,7 @@ namespace Strata
 			"warning). Collision layers are the project's: set them with project.setCollisionLayers. The project's fixed rate (Scene.Timing, "
 			"project.setSettings) overrides fixedTimestep and maxFixedStepsPerFrame; they apply when its FixedRate is Scene (a change is stored "
 			"either way, with a warning). Returns the settings with the step the scene runs (fixedRate) and the collision layers it runs with "
-			"(scene.info shows them too).",
+			"(scene.info shows them too). Refused in prefab edit mode (prefab.edit): prefabs have no scene settings.",
 			ObjectSchema({
 				{ "gravity", Vec3Schema("Gravity in m/s^2") },
 				{ "fixedTimestep", NumberSchema("Fixed simulation step in seconds (1/1000 to 1/10)") },
@@ -590,6 +590,12 @@ namespace Strata
 				{ "layerCollisions", movedLayerParameter } }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
+				// A prefab document stores entities only: settings changed in prefab edit mode would be recorded and then lost on save.
+				if (context.IsEditingPrefab())
+				{
+					return EditorCommandResult::Fail(fmt::format("The prefab '{}' is open in prefab edit mode, and prefabs have no scene settings (their "
+						"instances run with their scene's): go back to the scene first (prefab.endEdit)", context.GetEditScene()->GetName()));
+				}
 				// 0.5.0 set the scene's collision layers here; they are the project's now, and a scene command does not write the
 				// project file: one command per change.
 				for (const char* layerParameter : { "layerNames", "resetLayerCollisions", "layerCollisions" })

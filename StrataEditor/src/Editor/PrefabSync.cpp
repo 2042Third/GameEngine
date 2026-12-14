@@ -101,6 +101,63 @@ namespace Strata
 		m_BaselineVersion++;
 	}
 
+	Scope<PrefabSync::ParkedState> PrefabSync::Park(EditorContext& context, AssetHandle edited)
+	{
+		// What the sync knows is of the edited scene (Update has not looked at a scene that just replaced another yet).
+		if (m_Scene.lock() != context.GetEditScene())
+		{
+			Reset();
+			m_Scene = context.GetEditScene();
+			m_Assets = context.GetAssetManager();
+		}
+		FindBaseline(context, edited);
+		Scope<ParkedState> parked = CreateScope<ParkedState>();
+		parked->Scene = m_Scene;
+		parked->Baselines = std::move(m_Baselines);
+		Reset();
+		m_Scene.reset();
+		return parked;
+	}
+
+	void PrefabSync::Resume(EditorContext& context, Scope<ParkedState> parked, AssetHandle changed)
+	{
+		const Ref<Scene>& scene = context.GetEditScene();
+		EditorAssetManager* assets = context.GetAssetManager();
+		if (!parked || !assets || !scene || parked->Scene.lock() != scene || !parked->Baselines.contains(changed))
+		{
+			OnSceneOpened(context);
+			return;
+		}
+		Reset();
+		m_Scene = scene;
+		m_Assets = assets;
+		m_Baselines = std::move(parked->Baselines);
+		Watch(context);
+		for (auto& [prefab, baseline] : m_Baselines)
+		{
+			const uint64_t revision = assets->GetSourceRevisions(prefab).Current;
+			if (revision == 0 || (prefab != changed && revision == baseline.SourceRevision))
+				continue;
+			baseline.SourceRevision = revision;
+			std::string error;
+			std::optional<nlohmann::json> snapshot = PrefabSyncUtils::ReadTemplate(context, prefab, &error);
+			if (!snapshot)
+			{
+				ST_WARN("The prefab {} changed but cannot be read, so its instances keep their values: {}", prefab.ToString(), error);
+				continue;
+			}
+			if (*snapshot == baseline.Snapshot)
+				continue;
+			nlohmann::json previous = std::move(baseline.Snapshot);
+			baseline.Snapshot = *snapshot;
+			baseline.PartVersions.Clear();
+			baseline.Parts.Clear();
+			m_BaselineVersion++;
+			if (!previous.is_null())
+				Propagate(context, prefab, previous, *snapshot);
+		}
+	}
+
 	bool PrefabSync::AreEditsContinuing(uint64_t changes) const
 	{
 		// A change Update has not seen yet (made in this frame) continues a run when the last change it saw was recent.

@@ -59,6 +59,8 @@ namespace Strata
 		constexpr const char* c_ToggleSnap = "viewport.toggleSnap";
 		constexpr const char* c_ToolMenu = "viewport.toolMenu";
 		constexpr const char* c_PivotMenu = "viewport.pivotMenu";
+		// Prefab edit mode: the selection's prefab alone, or Back to the scene while a prefab is edited (Blender's Tab)
+		constexpr const char* c_TogglePrefabEdit = "viewport.togglePrefabEdit";
 		// Blender's modal transform (Panels/ViewportModalTool), and its clearing keys
 		constexpr const char* c_ModalMove = "viewport.modalMove";
 		constexpr const char* c_ModalRotate = "viewport.modalRotate";

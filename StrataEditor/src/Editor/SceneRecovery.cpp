@@ -694,6 +694,59 @@ namespace Strata
 		return Write(scene, modified, false);
 	}
 
+	Scope<SceneRecovery::ParkedJournal> SceneRecovery::ParkScene(const Scene& scene, bool modified)
+	{
+		if (IsActive() && m_Journal && m_Changed)
+			Write(scene, modified, false);
+		Scope<ParkedJournal> parked = CreateScope<ParkedJournal>();
+		parked->Data = std::move(m_Journal);
+		parked->PendingSteps = std::move(m_PendingSteps);
+		parked->Changed = m_Changed;
+		parked->NeedsSnapshot = m_NeedsSnapshot;
+		parked->Unjournaled = m_Unjournaled;
+		parked->ScenePath = std::move(m_ScenePath);
+		parked->Skipped = std::move(m_Skipped);
+		parked->LastChange = m_LastChange;
+		parked->LastWrite = m_LastWrite;
+		parked->Writes = m_Writes;
+		m_Journal.reset();
+		m_PendingSteps.clear();
+		m_Changed = false;
+		m_NeedsSnapshot = false;
+		m_Unjournaled = false;
+		m_ScenePath.clear();
+		m_Skipped.clear();
+		// Saves of the scene that is set aside no longer concern the journal.
+		m_Epoch++;
+		m_OpenSaves.clear();
+		m_RetainedSteps.clear();
+		return parked;
+	}
+
+	void SceneRecovery::ResumeScene(Scope<ParkedJournal> parked)
+	{
+		m_Epoch++;
+		m_OpenSaves.clear();
+		m_RetainedSteps.clear();
+		if (!parked)
+		{
+			m_Journal.reset();
+			m_PendingSteps.clear();
+			m_Changed = false;
+			return;
+		}
+		m_Journal = std::move(parked->Data);
+		m_PendingSteps = std::move(parked->PendingSteps);
+		m_Changed = parked->Changed;
+		m_NeedsSnapshot = parked->NeedsSnapshot;
+		m_Unjournaled = parked->Unjournaled;
+		m_ScenePath = std::move(parked->ScenePath);
+		m_Skipped = std::move(parked->Skipped);
+		m_LastChange = parked->LastChange;
+		m_LastWrite = parked->LastWrite;
+		m_Writes = parked->Writes;
+	}
+
 	bool SceneRecovery::Write(const Scene& scene, bool modified, bool discarded)
 	{
 		m_Changed = false;

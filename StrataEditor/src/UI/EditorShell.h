@@ -96,6 +96,12 @@ namespace Strata
 		// the question when instances of other prefabs among them would stop following theirs (CreatePrefabDialog). `created`
 		// gets the new prefab.
 		virtual void RequestCreatePrefab(std::vector<UUID> entities, std::string path, std::function<void(AssetHandle)> created) = 0;
+		// Prefab edit mode (prefab.edit): opens a prefab alone, the edited scene parked behind it. Editing another prefab first
+		// asks about the one edited (Save writes it); the parked scene is never asked about, since it stays.
+		virtual void EditPrefab(AssetHandle prefab) = 0;
+		// Back from prefab edit mode (prefab.endEdit) once the prefab's unsaved changes are saved or discarded (asked like
+		// RequestDiscardChanges); `then` runs once the parked scene is back. Nothing outside the mode.
+		virtual void LeavePrefabEdit(std::function<void()> then = {}) = 0;
 
 		virtual EditorEnvironment GetEnvironment() const = 0;
 		virtual EditorAutomationState GetAutomationState() const = 0;

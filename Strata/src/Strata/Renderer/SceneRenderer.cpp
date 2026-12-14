@@ -187,6 +187,15 @@ namespace Strata
 			&& !HasActiveComponent<RectLightComponent>(scene);
 	}
 
+	bool SceneRenderer::UsesPreviewLighting(Scene& scene, const SceneRenderOptions& options)
+	{
+		if (!options.PreviewEnvironment)
+			return false;
+		if (options.PreviewWhatIsMissing)
+			return !HasActiveComponent<DirectionalLightComponent>(scene) || !HasActiveComponent<SkyLightComponent>(scene);
+		return NeedsPreviewLighting(scene);
+	}
+
 	SceneCamera SceneCamera::FromEntity(const Scene& scene, Entity entity, float aspectRatio)
 	{
 		SceneCamera camera;
@@ -2873,8 +2882,10 @@ namespace Strata
 			brightest = light.Intensity;
 			useDirectionalLight(light, direction / length);
 		}
-		// The preview sun is a default directional light (with shadows). The preview sky's disk follows it, like any sun.
-		if (preview)
+		// The preview sun is a default directional light (with shadows), for a scene without a sun of its own (a scene with
+		// none of any light has none; SceneRenderOptions::PreviewWhatIsMissing keeps a scene's own). The preview sky's disk
+		// follows it, like any sun.
+		if (preview && brightest < 0.0f)
 			useDirectionalLight(DirectionalLightComponent(), -GetPreviewSunDirection());
 
 		frame.AmbientColor = glm::vec4(0.03f, 0.03f, 0.04f, 0.0f);
@@ -3435,7 +3446,7 @@ namespace Strata
 		frame.ViewportSize = glm::vec4(glm::vec2(m_ViewportSize), 1.0f / glm::vec2(m_ViewportSize));
 		frame.TimeParams = glm::vec4(static_cast<float>(scene.GetTime()), 0.0f, 0.0f, 0.0f);
 		// Preview lighting only stands in for lighting the scene does not have at all.
-		const bool preview = options.PreviewEnvironment && NeedsPreviewLighting(scene);
+		const bool preview = UsesPreviewLighting(scene, options);
 		m_Stats.PreviewLighting = preview;
 		// The GPU-driven path culls and builds the opaque and shadow draws on the GPU, and culls the point and spot lights; the
 		// CPU still resolves the frame's assets and fits the cascades, and draws transparent surfaces.

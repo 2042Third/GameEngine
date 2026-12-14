@@ -212,6 +212,8 @@ namespace Strata
 		void ShowRecoveryDialog() override;
 		void ShowAsset(AssetHandle asset) override;
 		void RequestCreatePrefab(std::vector<UUID> entities, std::string path, std::function<void(AssetHandle)> created) override;
+		void EditPrefab(AssetHandle prefab) override;
+		void LeavePrefabEdit(std::function<void()> then = {}) override;
 		const CreatePrefabDialog& GetCreatePrefabDialog() const { return m_CreatePrefabDialog; }
 		ArrayDialog& GetArrayDialog() { return m_ArrayDialog; }
 		EditorEnvironment GetEnvironment() const override;
@@ -263,6 +265,9 @@ namespace Strata
 		void DrawUnwrittenSettingsQuestion();
 		// The question of RequestQuit about the unwritten preferences, inside its modal.
 		void DrawUnwrittenPreferencesQuestion();
+		// RequestDiscardChanges for the edited document alone (in prefab edit mode, the prefab): asks about its unsaved changes,
+		// then runs the action. RequestDiscardChanges first leaves prefab edit mode through it, then asks about the scene.
+		void AskDiscardEditedChanges(std::function<void()> action);
 		// Runs the action that waited for the answer about unwritten settings, or first asks about the scene's changes made
 		// while it waited.
 		void RunPendingReleaseAction();
@@ -373,6 +378,9 @@ namespace Strata
 		// only, so the question stays when the scene changed meanwhile (an agent or a script edited it).
 		uint64_t m_DiscardQuestionVersion = 0;
 		bool m_SceneChangedSinceQuestion = false;
+		// The document the question asks about: when another replaced it meanwhile (an agent left prefab edit mode or opened a
+		// scene), the question closes unanswered, since its Save and Don't Save would apply to a document it never asked about.
+		std::weak_ptr<Scene> m_DiscardQuestionScene;
 		bool m_OpenUnsavedChangesModal = false;
 		// An action that releases the project (RequestReleaseProject) waiting for the answer about the project's unwritten
 		// settings, and whether the question's Retry (project.save) is writing.

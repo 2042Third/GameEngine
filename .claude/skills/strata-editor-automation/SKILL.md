@@ -252,9 +252,10 @@ editor started with `--no-gpu` (use `--headless`):
   coarser than needed, 0 once the view is complete).
 - **Editor views are not the game's view.** With the editor camera outside play mode, a scene without any light (no
   directional, point, spot or sky light) is lit by *preview lighting* (a sun and a procedural sky that the game will not
-  have: the result says `"previewLighting": true`), and the game's screen-space UI (its HUD text and UI canvases) is
-  hidden (`hiddenScreenSpaceTexts` and `ui.hiddenCanvases` count it; `gameUI` shows it, and a click then selects a UI
-  element). To see what a player sees, capture with `{"camera": "scene"}` (or while playing).
+  have: the result says `"previewLighting": true`; in prefab edit mode the prefab gets the preview sun and sky it lacks
+  by design, `"prefabEdit": true`, and the capture still counts as complete), and the game's screen-space UI (its HUD
+  text and UI canvases) is hidden (`hiddenScreenSpaceTexts` and `ui.hiddenCanvases` count it; `gameUI` shows it, and a
+  click then selects a UI element). To see what a player sees, capture with `{"camera": "scene"}` (or while playing).
   `viewport.getSettings` / `viewport.setSettings {previewLighting?, gameUI?, grid?, selectionOutline?, sceneGizmos?,
   allColliders?, joints?, stats?, gizmo?, space?, pivot?, snapTo?, snapBase?, alignToSurface?, debugView?, editPose?, quality?, ...}` change these view settings (no undo step;
   saved with the project's editor state). `quality` is the Scene view's Graphics Quality: "project" (the default) or a
@@ -479,7 +480,13 @@ write its older values over the newer ones) unless `"force": true`: `prefab.reve
 `prefab.status` also says whether an instance differs (`modified`, `outdated`, `changed`, `added`, `removed`),
 `prefab.revert {"entity"}` gives it the prefab's values again (IDs kept; with `component` and `property`, one override),
 `prefab.unpack {"entity"}` makes its entities plain ones, `prefab.select {"entity", "asset"?}` selects the root or shows
-the prefab. While playing, revert and unpack change the running copy (their answers carry a `warning`) and apply is
+the prefab. **Prefab edit mode**: `prefab.edit {"prefab"}` (or `{"entity"}` of an instance) opens the prefab alone as the
+edited scene and parks the scene as it is (history, selection, unsaved changes); edits, `edit.undo` and `scene.save` (which
+writes the prefab) then work on the prefab; `prefab.endEdit {"save"?: true, "force"?}` returns, and the scene's instances
+take the change except their overrides (one undo step, "Update Instances of ..."). `editor.status`'s `prefabEdit` says
+whether a prefab is edited (`{prefab, path, name, modified, outerScene}`); `play.start`, `scene.saveAs`, `scene.setSettings`
+and placing instances of any prefab or model into it (prefabs do not nest yet) are refused meanwhile, as is saving it
+empty, and models cannot be edited. The root's transform and name stay each instance's own: change its children or other components. While playing, revert and unpack change the running copy (their answers carry a `warning`) and apply is
 refused; while a scene is being opened, apply, revert, unpack and a linking `prefab.create` are refused like every edit. The root's transform and name always stay the instance's own. Imported models are instantiated the same way
 but cannot be applied to (unpack them, or make a prefab of the instance with `"force": true`).
 

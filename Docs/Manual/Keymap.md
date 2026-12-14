@@ -154,6 +154,7 @@ purpose: its other keys do that work.
 | Invert Snapping (Hold) | Scene view | Ctrl |
 | Toggle Snapping | Scene view | unbound |
 | Tool Menu | Scene view | unbound |
+| Edit Prefab / Back | Scene view | unbound |
 | Pivot Menu | Scene view | unbound |
 | Move (Modal) | Scene view | unbound |
 | Rotate (Modal) | Scene view | unbound |
@@ -289,6 +290,7 @@ purpose: its other keys do that work.
 | Invert Snapping (Hold) | Scene view | Ctrl |
 | Toggle Snapping | Scene view | Shift+Tab |
 | Tool Menu | Scene view | Shift+Space |
+| Edit Prefab / Back | Scene view | Tab |
 | Pivot Menu | Scene view | Period |
 | Move (Modal) | Scene view | G |
 | Rotate (Modal) | Scene view | R |

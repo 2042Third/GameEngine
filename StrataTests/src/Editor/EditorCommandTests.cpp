@@ -462,7 +462,9 @@ TEST_SUITE("Editor.Commands")
 		std::vector<std::string> keys;
 		for (const auto& [key, value] : status.items())
 			keys.push_back(key);
-		CHECK(keys == std::vector<std::string> { "assets", "engineVersion", "errors", "play", "project", "saving", "scene", "selection", "undo" });
+		CHECK(keys == std::vector<std::string> { "assets", "engineVersion", "errors", "play", "prefabEdit", "project", "saving", "scene", "selection",
+			"undo" });
+		CHECK(status["prefabEdit"].is_null()); // No prefab is edited alone
 		CHECK(status["project"] == nlohmann::json { { "open", false }, { "name", nullptr }, { "path", nullptr } });
 		CHECK(status["scene"]["modified"] == false);
 		CHECK(status["scene"]["scene"].is_null());
@@ -524,7 +526,7 @@ TEST_SUITE("Editor.Commands")
 		for (const auto& [key, value] : status.items())
 			keys.push_back(key);
 		CHECK(keys == std::vector<std::string> { "assets", "automation", "brief", "engineCommit", "engineVersion", "errors", "game", "memory",
-			"platform", "play", "project", "recovery", "saving", "scene", "sceneLayout", "sceneLoad", "selection", "undo", "world" });
+			"platform", "play", "prefabEdit", "project", "recovery", "saving", "scene", "sceneLayout", "sceneLoad", "selection", "undo", "world" });
 		CHECK(status["world"].is_null()); // The edited scene is no world
 		CHECK(status["undo"]["position"] == 1);
 		CHECK(status["undo"]["count"] == 1);

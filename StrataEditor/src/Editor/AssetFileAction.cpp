@@ -1,6 +1,7 @@
 #include "Editor/AssetFileAction.h"
 
 #include "Editor/AssetReferences.h"
+#include "Editor/CommandUtils.h"
 #include "Editor/EditorContext.h"
 
 #include <Strata/Asset/AssetManager.h>
@@ -76,9 +77,11 @@ namespace Strata
 				return Fail(outError, fmt::format("The folder '{}' no longer holds what this step deleted", m_Trashed.Path));
 		}
 		// What asset.delete and asset.deleteFolder refuse, they refuse here too.
-		const AssetHandle scene = m_Context.GetSceneHandle();
-		if (scene.IsValid() && std::find(m_Trashed.Handles.begin(), m_Trashed.Handles.end(), scene) != m_Trashed.Handles.end())
-			return Fail(outError, fmt::format("'{}' holds the open scene, which cannot be deleted; open another scene first", m_Trashed.Path));
+		for (const AssetHandle scene : { m_Context.GetSceneHandle(), m_Context.GetParkedSceneHandle() })
+		{
+			if (scene.IsValid() && std::find(m_Trashed.Handles.begin(), m_Trashed.Handles.end(), scene) != m_Trashed.Handles.end())
+				return Fail(outError, fmt::format("'{}' holds {}", m_Trashed.Path, CommandUtils::DescribeOpenSceneDelete(m_Context, scene)));
+		}
 		if (!m_Force)
 		{
 			const std::vector<AssetHandle> targets = AssetReferences::WithSubAssets(m_Context, m_Trashed.Handles);

@@ -81,6 +81,7 @@ stays under 40,000 characters (the test `Docs.AgentGuide` fails beyond). How the
   - [Changes go through commands](#changes-go-through-commands)
   - [Asset files are never lost](#asset-files-are-never-lost)
   - [Prefab instances](#prefab-instances)
+  - [Prefab edit mode](#prefab-edit-mode)
   - [Command conventions](#command-conventions)
   - [No silent data loss](#no-silent-data-loss)
   - [Autosave and recovery](#autosave-and-recovery)
@@ -4365,6 +4366,42 @@ editor, previewed in the Scene view while the scene is edited.
   entity (moving a placed model) does not even walk the instance for its prefab ids. A property the prefab's document does not store
   (one added to its component since) counts as overridden only when the instance's value is not the type's default.
 
+### Prefab edit mode
+
+- **A prefab is edited alone in the edited scene's place, and the scene is parked, never copied or reloaded**
+  (`EditorContext::BeginEditPrefab`/`EndEditPrefab`, `Editor/PrefabEditMode.cpp`; commands `prefab.edit` and
+  `prefab.endEdit`, Edit kind like `scene.open`, so replays repeat them). Parking moves the scene object, its undo
+  history (`UndoStack::TakeHistory`/`RestoreHistory`: a new generation, observers hear nothing), its recovery journal
+  (`SceneRecovery::ParkScene`/`ResumeScene`), its world (`EditorWorld` stops observing the stack), animation preview,
+  cameras, cursor, selection, inspected asset, an untitled scene's hidden and locked entities
+  (`EditorVisibility::TakeUntitledSets`), the prefab sync's baselines (`PrefabSync::Park`) and pins of the resident assets
+  its saved form uses (`GetDependencyClosure`, `AssetPin`: no trim lets them go) into `EditorContext::ParkedScene`; Back
+  puts them back as they were and applies the project's collision layers and timing to it. Code that keeps state per edited
+  scene parks it there too. A scene parked is still open: `EditorContext::IsOpenScene` refuses deleting it (or the
+  prefab), `AssetReferences::Find` counts its entities, export refuses its unsaved changes.
+- The prefab loads like a scene (`EditorSceneLoadStatus::Prefab`; read on an I/O job with `SceneDocumentReader` into a
+  `SceneBuilder`, which keeps the entity IDs its instances name, then prepared over frames): the edited scene is read-only
+  meanwhile and `scene.loadStatus` reports it, and saves are refused (`CheckNoPrefabLoad`). `scene.save` writes the prefab
+  (`SceneDocumentKind::Prefab`) through the `DocumentSaver`; `OnSceneSaved` runs only for scenes.
+- **Prefabs do not nest yet, and nothing is dropped silently**: a prefab document stores no `PrefabInstanceComponent`, so
+  in the mode `CommandUtils::RefuseNestedInstance` refuses what would put an instance in (`prefab.instantiate`,
+  `asset.place` of a prefab or model, `entity.paste` of linked entities), `prefab.create` refuses `link`, and the save
+  (`CheckPrefabWritable`) refuses a prefab that holds an instance anyway (naming it, to unpack) or no entity.
+  `scene.setSettings` is refused (a prefab has no settings). New ways to add entities in the mode go through these.
+- The Scene view shows the prefab under the preview environment whatever lights it has
+  (`SceneRenderOptions::PreviewWhatIsMissing`: the preview sun without a directional light of its own, the sky without a
+  sky light; `SceneRenderer::UsesPreviewLighting`), and the viewport renderer meters exposure at once and drops temporal
+  history when the scene it draws changes (an editor view outside play mode).
+- Back runs `PrefabSync::Resume` with the parked baselines: only prefabs whose source revision moved (and the prefab
+  edited) are read again; their instances catch up, overrides kept, as one undo step on top of its history. Unsaved prefab changes block Back unless saved or forced (forced: recovery data, which reopens the
+  mode; `EditorContext::BeginRecovery` routes prefab entries to it).
+- Anything that replaces the edited scene (`ResetScene`, `ReleaseProject`) first restores the parked scene, so its own
+  unsaved changes are guarded: `EditorContext::HasUnsavedChanges` counts both, `CheckUnsavedChanges` names both, and the
+  UI's `RequestDiscardChanges` leaves the mode first (asking about the prefab), then asks about the scene
+  (`EditorShell::EditPrefab`/`LeavePrefabEdit`); window close, the title, New Project and Open Sample count both too.
+  Play, Save As and the prefab inside itself are refused while editing. Tab bound to a view's action is owned by the view
+  under the pointer (`ImGui::SetKeyOwner`), so ImGui's keyboard navigation never moves the focus into another panel.
+
 ### Command conventions
 
 - Commands are named `<group>.<action>`, take a JSON object and return a JSON value or an error. Each
@@ -4412,7 +4449,9 @@ editor, previewed in the Scene view while the scene is edited.
   Save and Cancel (changes of the scene made while it waits are asked about before the action runs); before quitting
   with `EditorShell::RequestQuit`, which then asks the same about unwritten preferences (Retry runs `preferences.save`). The UI keeps asking (the unsaved-changes
   dialog, `EditorShell::RequestDiscardChanges`) and passes `force` once the person has answered, for the changes they were
-  asked about only: the question's Don't Save asks again when the scene changed while it waited, a dialog that runs the
+  asked about only: the question's Don't Save asks again when the scene changed while it waited, the question closes
+  unanswered (giving up its action, with a notice) when another document replaced the one it asks about (an agent left
+  prefab edit mode or opened a scene), a dialog that runs the
   command later asks again when the scene changed since (`UndoStack::GetVersion`), a modal dialog asks over itself
   (`EditorShell::DrawDiscardQuestion` between its `BeginModal` and `EndModal`), and a recorded `force` is never repeated
   for the person (the Activity panel's Re-run asks, through `RequestReleaseProject` for a command that releases the
@@ -5248,7 +5287,8 @@ editor, previewed in the Scene view while the scene is edited.
   loading arrive unless the camera moved. `ResolveViewportView` picks the camera: the scene's primary camera while
   playing (the editor camera with a notice when there is none), the editor camera when editing or simulating. Views of
   the editor camera outside play mode are *editor views* (`ViewportView::EditorView`): with `PreviewLighting` (on by
-  default) a scene without any light (directional, point, spot or sky) gets a preview sun and procedural sky, and the
+  default) a scene without any light (directional, point, spot or sky) gets a preview sun and procedural sky (a prefab in
+  prefab edit mode gets whichever of them it lacks, whatever other lights it has), and the
   game's screen-space text is hidden unless `ShowGameUI` is on (`GetViewportRenderOptions`). Without a project the
   context keeps an asset manager with only the built-in assets active, so built-in meshes render.
 - **Four views** (`Editor/SceneView`): the Scene view shows one, two or four `SceneView`s by its layout (`SceneLayout`:
@@ -5773,7 +5813,7 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   <base64>}, "width", "height", "camera", "view": {"position", "forward", "fov"}, "waitedFrames", "temporalFrames", "overlays",
   "pendingAssets", "texturesBelowWanted", "stalePoses", "pendingTextGlyphs", "localShadowViewsPending",
   "reflectionProbesPending", "preExposureSettled",
-  "previewLighting",
+  "previewLighting", "prefabEdit",
   "screenSpaceTexts", "hiddenScreenSpaceTexts", "ui": {"canvases",
   "hiddenCanvases", "elements", "drawCalls", "pendingGlyphs"}, "debugView":
   {"view", "tintedEntities", "pendingEntities", "failedEntities", "placeholderBoxes", "entitiesPerLOD",
@@ -5782,7 +5822,8 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   out, so `incomplete` lists, as JSON pointers into the result, the fields that say what the picture lacks:
   `ListIncompleteCapture`'s `/pendingAssets`, `/texturesBelowWanted`, `/stalePoses`, `/pendingTextGlyphs`,
   `/ui/pendingGlyphs`, `/localShadowViewsPending`, `/reflectionProbesPending`, `/renderStats/deferredInstanceBytes`,
-  `/preExposureSettled`, `/globalIlluminationSettled`, `/previewLighting` (lit by the editor's preview, not the scene),
+  `/preExposureSettled`, `/globalIlluminationSettled`, `/previewLighting` (lit by the editor's preview, not the scene;
+  not for `prefabEdit`, the editor camera's picture of a prefab in prefab edit mode, which the preview lights by design),
   `/temporalFrames` (under TAA, fewer than 8), `/screenSpaceReflectionsPending`, `/debugView/shadows/complete`,
   `/debugView/lightingPending` and `/notice` (another camera than the one asked for), and `complete` is true when it is
   empty; the mip view counts entities

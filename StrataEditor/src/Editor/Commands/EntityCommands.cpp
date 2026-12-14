@@ -335,6 +335,21 @@ namespace Strata
 					return arguments.Fail();
 				if (scene.GetEntityCount() + data["Entities"].size() > Scene::c_MaxEntities)
 					return EditorCommandResult::Fail(fmt::format("The scene is full: it holds at most {} entities", Scene::c_MaxEntities));
+				// Copies of instances keep their links (PrefabInstance), which a prefab edited in prefab edit mode cannot hold.
+				if (context.IsEditingPrefab() && !context.IsPlaying())
+				{
+					for (const nlohmann::json& entity : data["Entities"])
+					{
+						const nlohmann::json* components = entity.is_object() ? JsonUtils::Find(entity, "Components") : nullptr;
+						if (!components || !components->is_object() || !components->contains("PrefabInstance"))
+							continue;
+						const nlohmann::json* name = JsonUtils::Find(*components, "Name");
+						const nlohmann::json* text = name && name->is_object() ? JsonUtils::Find(*name, "Name") : nullptr;
+						const std::string described = text && text->is_string() ? fmt::format("'{}', a linked instance", text->get<std::string>()) : "a linked instance";
+						if (std::optional<EditorCommandResult> refused = RefuseNestedInstance(context, described))
+							return std::move(*refused);
+					}
+				}
 
 				SceneEditTransaction transaction(scene, "Paste Entities", {});
 				EntityInstantiationOptions options;

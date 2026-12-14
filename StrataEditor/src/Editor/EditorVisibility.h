@@ -117,6 +117,16 @@ namespace Strata
 		void Prune(const Scene& scene, AssetHandle sceneHandle);
 		// No sets, no local views, no marks (another project).
 		void Reset();
+		// The hidden and locked entities of an untitled scene (kept under no handle, which Sync drops when another scene comes):
+		// prefab edit mode takes them out with the scene it parks and puts them back when the scene returns. A scene asset's
+		// sets stay under its handle meanwhile.
+		struct UntitledSets
+		{
+			std::vector<UUID> Hidden;
+			std::vector<UUID> Locked;
+		};
+		UntitledSets TakeUntitledSets();
+		void RestoreUntitledSets(UntitledSets sets);
 
 		// {"<scene handle>": {"Hidden": [ids], "Locked": [ids]}} of the scene assets with any (an untitled scene's are not
 		// kept). FromJson validates first and changes nothing on error.

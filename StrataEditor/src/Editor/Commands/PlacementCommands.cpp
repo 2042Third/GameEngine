@@ -581,6 +581,14 @@ namespace Strata
 					return EditorCommandResult::InvalidParameters(fmt::format("'{}' is a {}: asset.place places prefabs, models, meshes and particle effects "
 						"(component.set gives a mesh renderer a material)", reference, AssetTypeToString(type)));
 				}
+				if (found->Handle == context.GetEditedPrefab())
+					return EditorCommandResult::Fail(fmt::format("'{}' is the prefab open in prefab edit mode: it cannot hold an instance of itself", reference));
+				// A mesh is placed as a plain entity; prefabs and models as instances, which a prefab cannot hold yet.
+				if (type != AssetType::Mesh)
+				{
+					if (std::optional<EditorCommandResult> refused = RefuseNestedInstance(context, fmt::format("an instance of '{}'", reference)))
+						return std::move(*refused);
+				}
 
 				// Exactly one place to put it, and the options that go with it.
 				const bool hasRay = arguments.Has("ray");

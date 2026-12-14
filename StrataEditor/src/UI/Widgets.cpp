@@ -142,6 +142,8 @@ namespace Strata::UI
 			const bool pressed = ImGui::InvisibleButton(id, ImVec2(width, height), ImGuiButtonFlags_NoFocus | ImGuiButtonFlags_NoNavFocus);
 			const bool hovered = ImGui::IsItemHovered();
 			const bool held = ImGui::IsItemActive();
+			// Inside ImGui::BeginDisabled the chip is drawn faded (the theme's colors take the style's alpha) and not clickable.
+			const bool enabled = (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) == 0;
 			const ImVec2 min = ImGui::GetItemRectMin();
 			const ImVec2 max = ImGui::GetItemRectMax();
 
@@ -188,7 +190,7 @@ namespace Strata::UI
 				ImGui::SetTooltip("%s", tooltip && *tooltip ? fmt::format("{}\n{}", label, tooltip).c_str() : label);
 			else
 				ShowTooltip(tooltip);
-			ItemProbe::Record(id, true, ToColorU32(iconColor), hasLabel ? std::string_view(label) : std::string_view());
+			ItemProbe::Record(id, enabled, ToColorU32(iconColor), hasLabel ? std::string_view(label) : std::string_view());
 			return pressed;
 		}
 

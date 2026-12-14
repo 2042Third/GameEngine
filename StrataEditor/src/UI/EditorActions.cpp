@@ -19,6 +19,7 @@
 #include "UI/Widgets.h"
 
 #include <Strata/Asset/AssetTypes.h>
+#include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/Assert.h>
 #include <Strata/Core/Base.h>
 #include <Strata/Core/JsonUtils.h>
@@ -27,6 +28,7 @@
 #include <Strata/Reflection/ComponentRegistry.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Entity.h>
+#include <Strata/Scene/PrefabInstances.h>
 #include <Strata/Scene/Scene.h>
 #include <Strata/Scene/SceneHierarchy.h>
 
@@ -417,6 +419,16 @@ namespace Strata
 		{
 			if (SelectionHasPrefab(context))
 				SelectSimilar(context, commands, "prefab");
+		}
+
+		AssetHandle FindSelectedPrefab(const EditorContext& context)
+		{
+			const Entity root = PrefabInstances::FindInstanceRoot(context.GetPrimarySelection());
+			if (!root)
+				return UUID::Null();
+			const AssetHandle prefab = PrefabInstances::GetPrefab(root);
+			const EditorAssetManager* assets = context.GetAssetManager();
+			return assets && assets->GetAssetType(prefab) == AssetType::Prefab ? prefab : UUID::Null();
 		}
 
 		bool SelectionHasPrefab(const EditorContext& context)

@@ -366,6 +366,73 @@ TEST_SUITE("GPU.ProceduralSky")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("Preview lighting of what is missing adds the sun and sky a scene lacks to its own lights")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+
+		// A lamp prefab as prefab edit mode shows it: a cube beside its point light, and nothing else.
+		Scene scene;
+		AddMesh(scene, BuiltinAssets::CubeMesh, UUID::Null(), glm::vec3(0.0f), "Cube");
+		Entity torch = scene.CreateEntity("Torch");
+		torch.GetComponent<TransformComponent>().Translation = glm::vec3(1.5f, 1.5f, 1.5f);
+		torch.AddComponent<PointLightComponent>().Range = 8.0f;
+		SceneRenderer renderer;
+		renderer.SetViewportSize(c_Size, c_Size);
+		const SceneCamera camera = LookAt(glm::vec3(3.0f, 2.5f, 3.0f), glm::vec3(0.0f));
+		SceneRenderOptions preview;
+		preview.PreviewEnvironment = true;
+		SceneRenderOptions missing = preview;
+		missing.PreviewWhatIsMissing = true;
+		auto render = [&](const SceneRenderOptions& options)
+		{
+			renderer.ResetExposureAdaptation();
+			REQUIRE(renderer.Render(scene, camera, nullptr, options));
+			ReadbackImage image;
+			REQUIRE(Renderer::ReadTexture(renderer.GetOutputTexture(), image));
+			return image;
+		};
+
+		// Its own light alone, as plain preview lighting leaves it; with what is missing, the preview sun and sky add to it.
+		const ReadbackImage torchOnly = render(preview);
+		CHECK_FALSE(renderer.GetStats().PreviewLighting);
+		CHECK_FALSE(renderer.GetStats().EnvironmentLighting);
+		CHECK_FALSE(SceneRenderer::UsesPreviewLighting(scene, preview));
+		CHECK(SceneRenderer::UsesPreviewLighting(scene, missing));
+		const ReadbackImage withPreview = render(missing);
+		CHECK(renderer.GetStats().PreviewLighting);
+		CHECK(renderer.GetStats().EnvironmentLighting);
+		CHECK(GetDrawnCounts(renderer).ShadowCasters > 0);
+		CHECK(MaxDifference(torchOnly, withPreview) > 40);
+		// Without PreviewEnvironment the option does nothing.
+		SceneRenderOptions off;
+		off.PreviewWhatIsMissing = true;
+		CHECK_FALSE(SceneRenderer::UsesPreviewLighting(scene, off));
+
+		// A sun of its own stays the sun (only the sky is added); with a sky light too, nothing is missing and the scene renders
+		// as it is.
+		Entity sun = AddSun(scene, glm::vec3(0.0f, -1.0f, -0.2f), 1.0f);
+		const ReadbackImage ownSun = render({});
+		CHECK(SceneRenderer::UsesPreviewLighting(scene, missing));
+		const ReadbackImage ownSunWithSky = render(missing);
+		CHECK(renderer.GetStats().EnvironmentLighting);
+		CHECK(MaxDifference(ownSun, ownSunWithSky) > 0);
+		Entity sky = scene.CreateEntity("Sky");
+		sky.AddComponent<SkyLightComponent>().AmbientColor = glm::vec3(0.2f);
+		CHECK_FALSE(SceneRenderer::UsesPreviewLighting(scene, missing));
+		const ReadbackImage lit = render({});
+		CHECK(MaxDifference(render(missing), lit) == 0);
+		CHECK_FALSE(renderer.GetStats().PreviewLighting);
+		// Without a sun of its own the preview sun stands in again (beside the scene's sky and torch).
+		scene.DestroyEntity(sun);
+		CHECK(SceneRenderer::UsesPreviewLighting(scene, missing));
+		CHECK_FALSE(SceneRenderer::NeedsPreviewLighting(scene));
+		render(missing);
+		CHECK(renderer.GetStats().PreviewLighting);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("New procedural skies against the default sun keep a real ratio")
 	{
 		// A default procedural sky and a default directional light 45 degrees up (3 lux): flat ground gets at least five times

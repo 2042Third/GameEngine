@@ -425,11 +425,24 @@ namespace Strata
 		{
 			m_MaterialEditor.CommitPending(context);
 			DrawSceneSettings(panelContext);
-			DrawSky(panelContext);
+			if (!context.IsEditingPrefab())
+				DrawSky(panelContext);
 			return;
 		}
 
 		DrawHeader(context, commands, entities);
+		// Prefab edit mode: the transform and the name of a top-level entity are each instance's own (never overrides), so
+		// changing them here reaches no instance; its other components and everything below it do.
+		if (context.IsEditingPrefab() && std::any_of(entities.begin(), entities.end(), [](Entity entity) { return !entity.GetParent(); }))
+		{
+			const UI::ThemeColors& colors = UI::GetThemeColors();
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextColored(colors.TextSecondary, "%s The prefab's root: each instance places, turns, scales and names its own root, so "
+				"changing its transform or name here changes no instance (only how new ones start). Its other components and its children reach "
+				"the instances.", Icons::Info);
+			ImGui::PopTextWrapPos();
+			UI::ItemProbe::Record("Inspector.PrefabRootNote");
+		}
 		const std::optional<PrefabView> prefab = FindPrefabView(entities);
 		if (prefab)
 			DrawPrefabBar(panelContext, *prefab);
@@ -683,8 +696,22 @@ namespace Strata
 		if (UI::Chip("Inspector.Prefab.Select", Icons::MousePointer2, "Select", "Select the instance's root"))
 			RunEditorCommand(context, commands, "prefab.select", { { "entity", entity } });
 		ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
-		if (UI::Chip("Inspector.Prefab.Open", Icons::FolderOpen, "Open", "Show the prefab in the Asset tab and the Content Browser") && panelContext.Shell)
+		// A prefab opens in prefab edit mode; a model's content is its import's, so it shows in the Asset tab.
+		if (!view.Model)
+		{
+			// Not while playing or while a scene or prefab is being opened: the mode replaces the edited scene.
+			const bool editable = !context.IsPlaying() && !context.IsSceneLoading();
+			ImGui::BeginDisabled(!editable);
+			const bool edit = UI::Chip("Inspector.Prefab.Edit", Icons::Package, "Edit", editable ? "Edit the prefab alone (prefab edit mode): this scene "
+				"waits behind it" : "Stop playing first (or wait until the scene or prefab being opened is open) to edit the prefab");
+			ImGui::EndDisabled();
+			if (edit && panelContext.Shell)
+				panelContext.Shell->EditPrefab(view.Prefab);
+		}
+		else if (UI::Chip("Inspector.Prefab.Open", Icons::FolderOpen, "Open", "Show the model in the Asset tab and the Content Browser") && panelContext.Shell)
+		{
 			panelContext.Shell->ShowAsset(view.Prefab);
+		}
 		ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
 		const size_t count = view.Overrides.size();
 		const std::string overrides = fmt::format("Overrides ({})", count);
@@ -1479,18 +1506,29 @@ namespace Strata
 		Scene& scene = *context.GetActiveScene();
 		UI::PushFont(UI::EditorFont::Regular, UI::TextSize::Title);
 		ImGui::AlignTextToFramePadding();
-		ImGui::TextColored(colors.Accent, "%s", Icons::Clapperboard);
+		// Prefab edit mode: a prefab has no scene settings (its instances run with their scene's), so none are offered.
+		const bool prefab = context.IsEditingPrefab();
+		ImGui::TextColored(colors.Accent, "%s", prefab ? Icons::Package : Icons::Clapperboard);
 		ImGui::PopFont();
 		ImGui::SameLine();
 		ImGui::BeginGroup();
 		UI::Heading(scene.GetName(), UI::TextSize::Body);
 		UI::PushFont(UI::EditorFont::Regular, UI::TextSize::Caption);
-		ImGui::TextColored(colors.TextSecondary, "Scene \xC2\xB7 %zu %s \xC2\xB7 select an entity to edit it", scene.GetEntityCount(),
-			scene.GetEntityCount() == 1 ? "entity" : "entities");
+		ImGui::TextColored(colors.TextSecondary, "%s \xC2\xB7 %zu %s \xC2\xB7 select an entity to edit it", prefab ? "Prefab" : "Scene",
+			scene.GetEntityCount(), scene.GetEntityCount() == 1 ? "entity" : "entities");
 		ImGui::PopFont();
 		ImGui::EndGroup();
 		UI::ItemProbe::Record("Inspector.SceneSettings");
 		ImGui::Spacing();
+		if (prefab)
+		{
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextColored(colors.TextSecondary, "A prefab has no scene settings: its instances run with the settings of their scene. Back in the "
+				"Hierarchy returns to '%s'.", context.GetParkedScene()->GetName().c_str());
+			ImGui::PopTextWrapPos();
+			UI::ItemProbe::Record("Inspector.SceneSettings.Prefab");
+			return;
+		}
 
 		// The sections start closed, their headers summing up what they hold: their rows are live widgets, which cost frame
 		// time while they are drawn, and they are opened to be edited (each keeps its state while the editor runs).

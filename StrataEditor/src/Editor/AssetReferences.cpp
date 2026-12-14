@@ -194,30 +194,36 @@ namespace Strata
 				return a.Path != b.Path ? a.Path < b.Path : a.Name < b.Name;
 			});
 
-			// The edited scene as it is now: its file's references may be out of date while it has unsaved changes.
+			// The scenes the editor holds open as they are now: their files' references may be out of date while they have unsaved
+			// changes. In prefab edit mode these are the prefab edited and the scene parked behind it.
 			const std::unordered_set<AssetHandle> wanted(targets.begin(), targets.end());
-			std::vector<SceneEntityReference> entities = FindInScene(*context.GetEditScene(), wanted);
-			const AssetHandle scene = context.GetSceneHandle();
-			auto open = std::find_if(referencers.begin(), referencers.end(), [scene](const AssetReferencer& entry)
+			auto addOpen = [&](Scene& openScene, AssetHandle scene, AssetType type)
 			{
-				return scene.IsValid() && entry.Asset == scene;
-			});
-			if (open != referencers.end())
-			{
-				open->OpenScene = true;
-				open->Entities = std::move(entities);
-			}
-			else if (!entities.empty() && !(scene.IsValid() && ignored.contains(scene)))
-			{
-				AssetReferencer entry;
-				entry.Asset = scene;
-				entry.Type = AssetType::Scene;
-				if (const std::optional<AssetMetadata> metadata = scene.IsValid() ? assets->GetMetadata(scene) : std::nullopt)
-					entry.Path = metadata->Path;
-				entry.OpenScene = true;
-				entry.Entities = std::move(entities);
-				referencers.insert(referencers.begin(), std::move(entry));
-			}
+				std::vector<SceneEntityReference> entities = FindInScene(openScene, wanted);
+				auto open = std::find_if(referencers.begin(), referencers.end(), [scene](const AssetReferencer& entry)
+				{
+					return scene.IsValid() && entry.Asset == scene;
+				});
+				if (open != referencers.end())
+				{
+					open->OpenScene = true;
+					open->Entities = std::move(entities);
+				}
+				else if (!entities.empty() && !(scene.IsValid() && ignored.contains(scene)))
+				{
+					AssetReferencer entry;
+					entry.Asset = scene;
+					entry.Type = type;
+					if (const std::optional<AssetMetadata> metadata = scene.IsValid() ? assets->GetMetadata(scene) : std::nullopt)
+						entry.Path = metadata->Path;
+					entry.OpenScene = true;
+					entry.Entities = std::move(entities);
+					referencers.insert(referencers.begin(), std::move(entry));
+				}
+			};
+			if (const Ref<Scene> parked = context.GetParkedScene())
+				addOpen(*parked, context.GetParkedSceneHandle(), AssetType::Scene);
+			addOpen(*context.GetEditScene(), context.GetSceneHandle(), context.IsEditingPrefab() ? AssetType::Prefab : AssetType::Scene);
 
 			if (std::optional<AssetReferencer> project = FindProjectReferencer(context, wanted))
 				referencers.insert(referencers.begin(), std::move(*project));

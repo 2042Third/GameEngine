@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Strata/Asset/AssetTypes.h>
+#include <Strata/Core/Base.h>
 #include <Strata/Core/UUID.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/PrefabInstances.h>
@@ -79,6 +80,19 @@ namespace Strata
 		// Forgets every baseline and mark (another scene or project).
 		void Reset();
 
+		// What the sync knows of a scene set aside while another is edited (prefab edit mode parks the edited scene): its
+		// baselines. Only Park makes one and only Resume reads it.
+		struct ParkedState;
+		// Takes what the sync knows of the edited scene out, as the scene is parked (the sync then starts afresh, Reset). The
+		// baseline of `edited` (the prefab edited meanwhile) is read first if the sync has none yet: Resume propagates from it.
+		Scope<ParkedState> Park(EditorContext& context, AssetHandle edited);
+		// The parked scene is edited again: the sync knows it as it did, and its instances of prefabs that changed meanwhile take
+		// the change except what they override (Propagate from the kept baseline, one undo step per prefab), reading only those
+		// prefabs: `changed` (the prefab just edited, which may have been written without its revision moving yet) and those
+		// whose source revision moved. Without a parked state, or without a baseline of `changed`, it catches up as when a scene
+		// opens (OnSceneOpened).
+		void Resume(EditorContext& context, Scope<ParkedState> parked, AssetHandle changed);
+
 		// How many instances the sync updated after prefab changes (tests).
 		uint64_t GetPropagationCount() const { return m_PropagationCount; }
 		// How many instance roots the catch-up after a scene opened looked at (tests: once per instance and scene).
@@ -142,6 +156,12 @@ namespace Strata
 		uint64_t m_SeenChanges = UINT64_MAX;
 		uint64_t m_LastChangeFrame = 0;
 		uint64_t m_PreviousChangeFrame = 0;
+	};
+
+	struct PrefabSync::ParkedState
+	{
+		std::weak_ptr<Strata::Scene> Scene;
+		std::unordered_map<AssetHandle, Baseline> Baselines;
 	};
 
 }

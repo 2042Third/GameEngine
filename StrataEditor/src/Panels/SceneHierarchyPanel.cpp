@@ -541,6 +541,7 @@ namespace Strata
 		// While a scene is being opened, the scene shown cannot change: its rows show, disabled.
 		const bool readOnly = DrawSceneLoadBanner("Hierarchy.SceneLoadBanner", context);
 		ImGui::BeginDisabled(readOnly);
+		DrawPrefabBreadcrumb(context, panelContext.Runner, commands);
 		DrawWorldStrip(context, commands);
 		DrawHeader(context, commands, panelContext.Runner);
 
@@ -621,6 +622,78 @@ namespace Strata
 			m_ResolvedWorldAsset = asset;
 			m_View.InvalidateCells();
 		}
+	}
+
+	void SceneHierarchyPanel::DrawPrefabBreadcrumb(EditorContext& context, EditorCommandRunner& runner, const EditorCommandRegistry& commands)
+	{
+		if (!context.IsEditingPrefab() || context.IsPlaying())
+			return;
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		const ImGuiStyle& style = ImGui::GetStyle();
+		const Ref<Scene> parked = context.GetParkedScene();
+		const std::string& prefab = context.GetEditScene()->GetName();
+		const bool modified = context.IsSceneModified();
+		auto back = [this, &context, &runner, &commands]()
+		{
+			if (m_Shell)
+				m_Shell->LeavePrefabEdit();
+			else
+				RunEditorCommandDeferred(runner, context, commands, "prefab.endEdit");
+		};
+
+		// The buttons at the right, as wide as their labels in the current font.
+		const char* saveLabel = "Save";
+		const char* backLabel = "Back";
+		const float buttonsWidth = UI::GetToolbarButtonWidth(Icons::Save, saveLabel) + UI::GetToolbarButtonWidth(Icons::ArrowLeft, backLabel)
+			+ style.ItemInnerSpacing.x;
+		const float left = ImGui::GetCursorPosX();
+		const float right = left + ImGui::GetContentRegionAvail().x;
+
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextColored(colors.Info, "%s", Icons::Package);
+		ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
+		const std::string sceneName = parked->GetName() + (context.IsParkedSceneModified() ? "*" : "");
+		if (UI::LinkButton("Hierarchy.Prefab.Scene", sceneName, nullptr, "Back to the scene (it kept its selection, views and undo history)"))
+			back();
+		ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
+		ImGui::TextColored(colors.TextSecondary, "%s", Icons::ChevronRight);
+		ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
+		UI::PushFont(UI::EditorFont::SemiBold, UI::TextSize::Body);
+		const std::string prefabName = prefab + (modified ? "*" : "");
+		ImGui::TextUnformatted(prefabName.c_str());
+		ImGui::PopFont();
+		UI::ItemProbe::Record("Hierarchy.Prefab.Name", true, 0, prefabName);
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+		{
+			ImGui::SetTooltip("Prefab edit mode: the prefab alone. Save writes it; Back returns to the scene, whose instances then take the "
+				"changes they do not override (one undo step there).");
+		}
+
+		// Beside the names when they leave room, else on a row of their own under them (a narrow Hierarchy, long names, a large
+		// UI scale): never over the names.
+		const float namesEnd = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetScrollX();
+		if (namesEnd + style.ItemSpacing.x <= right - buttonsWidth)
+			ImGui::SameLine(right - buttonsWidth);
+		else
+			ImGui::SetCursorPosX(std::max(left, right - buttonsWidth));
+		UI::ButtonStyle save;
+		save.Enabled = modified;
+		save.Primary = modified;
+		if (UI::ToolbarButton("Hierarchy.Prefab.Save", Icons::Save, saveLabel, "Write the prefab (scene.save); its instances follow when you go back", save))
+			RunEditorCommandDeferred(runner, context, commands, "scene.save");
+		ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
+		const char* backTooltip = KeymapInput::WithShortcut("Back to the scene (unsaved changes of the prefab are asked about first)",
+			KeymapActions::c_TogglePrefabEdit);
+		if (UI::ToolbarButton("Hierarchy.Prefab.Back", Icons::ArrowLeft, backLabel, backTooltip))
+			back();
+
+		// The mode's band ends in the accent: everything below edits the prefab, not the scene.
+		const ImVec2 min = ImGui::GetCursorScreenPos();
+		const float thickness = std::max(1.0f, std::round(style.FramePadding.y * 0.5f));
+		ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(min.x, min.y), ImVec2(min.x + ImGui::GetContentRegionAvail().x, min.y + thickness),
+			ImGui::GetColorU32(colors.Info));
+		ImGui::Dummy(ImVec2(0.0f, thickness));
+		ImGui::Spacing();
 	}
 
 	void SceneHierarchyPanel::DrawWorldStrip(EditorContext& context, const EditorCommandRegistry& commands)
@@ -1283,7 +1356,12 @@ namespace Strata
 		};
 		const bool playing = context.IsPlaying();
 		const EditorAssetManager* assets = context.GetAssetManager();
-		if (item("Create Prefab", "Create", assets && !playing))
+		// Prefab edit mode: the entities would become an instance inside the prefab edited, which cannot hold one yet.
+		const bool editingPrefab = context.IsEditingPrefab();
+		const bool created = item("Create Prefab", "Create", assets && !playing && !editingPrefab);
+		if (editingPrefab && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+			ImGui::SetTooltip("Prefabs do not nest yet: go back to the scene (Back) to make a prefab of entities there");
+		if (created)
 		{
 			// The selected entities (those below another selected one go with it), or the row's, as a prefab in Prefabs/ that
 			// they become an instance of; the window asks first when that drops another prefab's links.
@@ -1312,6 +1390,12 @@ namespace Strata
 			return;
 		const nlohmann::json instance = { { "entity", UUIDToJson(rowId) } };
 		const bool isPrefab = AssetManager::GetAssetType(PrefabInstances::GetPrefab(root)) == AssetType::Prefab;
+		// Prefab edit mode: the prefab alone, this scene parked behind it (Back in the breadcrumb returns).
+		if (shell && item("Edit Prefab", "Edit", isPrefab && !playing && !context.IsSceneLoading()))
+		{
+			const AssetHandle prefab = PrefabInstances::GetPrefab(root);
+			run([shell, prefab]() { shell->EditPrefab(prefab); });
+		}
 		// An outdated instance missed later changes of its prefab: its Apply says that it writes over them.
 		const bool outdated = !playing && context.GetPrefabSync().IsOutdated(context, root);
 		if (item(outdated ? "Apply to Prefab (Over Its Newer Changes)" : "Apply to Prefab", "Apply", isPrefab && !playing))
