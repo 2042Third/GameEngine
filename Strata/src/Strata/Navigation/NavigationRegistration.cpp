@@ -14,11 +14,13 @@
 namespace Strata
 {
 
+#if !defined(RC_DISABLE_ASSERTS)
 	namespace
 	{
 
 		// Recast's and Detour's asserts go through the engine's assert handling (logging, debugger break, test handlers), as
-		// box3d's do. They are compiled out of Dist with ST_CORE_ASSERT (RC_DISABLE_ASSERTS, Strata/vendor/CMakeLists.txt).
+		// box3d's do. They are compiled out of Dist with ST_CORE_ASSERT (RC_DISABLE_ASSERTS, Strata/vendor/CMakeLists.txt),
+		// and Detour then has no hook to set.
 		void NavigationAssertFailed(const char* expression, const char* file, int line)
 		{
 			const AssertAction action = Detail::HandleAssertFailure(true, false, expression ? expression : "", file ? file : "", line, "Recast/Detour assertion");
@@ -27,12 +29,15 @@ namespace Strata
 		}
 
 	}
+#endif
 
 	void RegisterNavigationModule()
 	{
+#if !defined(RC_DISABLE_ASSERTS)
 		// Process-wide hooks, set once while the composition root registers the modules.
 		rcAssertFailSetCustom(&NavigationAssertFailed);
 		dtAssertFailSetCustom(&NavigationAssertFailed);
+#endif
 
 		// Navigation meshes are validated and their Detour tiles made on the load job; a large one stops once the load is
 		// given up.
