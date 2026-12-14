@@ -6,6 +6,8 @@
 #include "Strata/Core/Platform.h"
 #include "Strata/Navigation/NavMeshAsset.h"
 #include "Strata/Navigation/NavMeshBuilder.h"
+#include "Strata/Navigation/NavigationComponents.h"
+#include "Strata/Scene/Entity.h"
 #include "Strata/Scene/Scene.h"
 #include "Strata/Scene/StaticGeometry.h"
 
@@ -51,14 +53,21 @@ TEST_SUITE("FeatureTest")
 			StaticGeometryRegistry::Gather(*scene, AABB(), shapes, pending);
 			REQUIRE(pending.empty());
 		}
-		// With the committed file's settings (a damaged file is baked again with the defaults, to replace it).
-		Ref<NavMeshBake> bake = NavMeshBake::Start(std::move(shapes), committed ? committed->Settings : NavMeshBuildSettings(), AABB());
+		// As the editor bakes it: with the scene's surface's settings, within its bounds.
+		Entity surface = scene->FindEntityByName("Navigation Surface");
+		REQUIRE(surface.IsValid());
+		const NavMeshSurfaceComponent& component = surface.GetComponent<NavMeshSurfaceComponent>();
+		CHECK(component.NavMesh == handle);
+		const NavMeshBuildSettings settings = component.GetBuildSettings();
+		const AABB bounds = component.GetBakeBounds(glm::vec3(scene->GetWorldTransform(surface)[3]));
+		Ref<NavMeshBake> bake = NavMeshBake::Start(std::move(shapes), settings, bounds);
 		bake->Wait();
 		const NavMeshBakeResult& result = bake->GetResult();
 		REQUIRE(result.NavMesh);
 		if (const std::optional<std::string> output = Platform::GetEnvVar(c_OutputVariable); output && !output->empty())
 			CHECK(FileSystem::WriteBytes(FileSystem::FromUTF8(*output), result.NavMesh->Serialize()));
 		REQUIRE_MESSAGE(committed, manager->GetAssetError(handle));
+		CHECK(committed->Settings == settings);
 
 		// The same tiles with about the same polygons: bakes agree on one machine byte for byte, but other compilers may round
 		// a few voxels differently, so the committed file is compared by its shape.

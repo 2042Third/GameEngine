@@ -7263,6 +7263,52 @@
 					}
 				},
 				"ID": "F7E00000000DEC03"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Navigation Surface"
+					},
+					"NavMeshSurface": {
+						"AgentHeight": 1.9,
+						"AgentRadius": 0.35,
+						"BoundsSize": [
+							40,
+							12,
+							40
+						],
+						"CellHeight": 0.15,
+						"CellSize": 0.2,
+						"DetailMaxError": 0.2,
+						"DetailSampleDistance": 2,
+						"IncludeLayers": 2147483647,
+						"MaxClimb": 0.4,
+						"MaxSlope": 40,
+						"MinRegionArea": 0.5,
+						"NavMesh": "F7A00000000D4E01",
+						"TileSize": 24,
+						"UseBounds": true
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							0,
+							0,
+							0
+						]
+					}
+				},
+				"ID": "F7E00000000D4E02"
 			}
 		],
 		"Name": "Feature",

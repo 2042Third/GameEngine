@@ -3,6 +3,7 @@
 #include "Navigation/NavigationTestUtils.h"
 #include "Strata/Navigation/NavMeshAsset.h"
 #include "Strata/Navigation/NavMeshBuilder.h"
+#include "Strata/Navigation/NavigationComponents.h"
 
 #include <glm/gtc/quaternion.hpp>
 
@@ -52,6 +53,14 @@ namespace
 
 TEST_SUITE("Navigation.Build")
 {
+	TEST_CASE("The default settings make tiles of a whole number of cells")
+	{
+		// Otherwise every bake with the defaults warns that its tiles are not the size asked for.
+		const NavMeshBuildSettings defaults = NavMeshSurfaceComponent().GetBuildSettings();
+		CHECK(defaults.GetTileWorldSize() == doctest::Approx(defaults.TileSize).epsilon(1e-6));
+		CHECK(NavMeshBuildSettings().GetTileWorldSize() == doctest::Approx(NavMeshBuildSettings().TileSize).epsilon(1e-6));
+	}
+
 	TEST_CASE("A floor bakes one region, kept an agent's radius from its edges")
 	{
 		const NavMeshBuildSettings settings;

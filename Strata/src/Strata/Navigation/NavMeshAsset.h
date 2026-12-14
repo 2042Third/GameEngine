@@ -25,7 +25,7 @@ namespace Strata
 		float MaxSlope = 45.0f;            // Degrees from the horizontal
 		float CellSize = 0.15f;            // m: voxel width
 		float CellHeight = 0.1f;           // m: voxel height
-		float TileSize = 32.0f;            // m: side of a tile
+		float TileSize = 30.0f;            // m: side of a tile (200 cells of the default 0.15 m)
 		float MinRegionArea = 1.0f;        // m^2: islands smaller than this are dropped
 		float DetailSampleDistance = 1.0f; // m: height samples of the detail mesh (0: none, the polygons' own heights)
 		float DetailMaxError = 0.1f;       // m: how far the detail mesh may leave the voxels' surface

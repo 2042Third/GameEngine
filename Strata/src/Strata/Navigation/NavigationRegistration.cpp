@@ -4,6 +4,9 @@
 #include "Strata/Asset/AssetManager.h"
 #include "Strata/Core/Assert.h"
 #include "Strata/Navigation/NavMeshAsset.h"
+#include "Strata/Navigation/NavigationComponents.h"
+#include "Strata/Navigation/NavigationSystem.h"
+#include "Strata/Scene/SceneSystem.h"
 
 #include <DetourAssert.h>
 #include <RecastAssert.h>
@@ -37,6 +40,16 @@ namespace Strata
 		{
 			return NavMeshAsset::Deserialize(data.GetBytes(), outError, [&data]() { return data.IsCancelled(); });
 		});
+
+		RegisterNavigationComponents();
+
+		// After the scripts, whose requests it answers within their step, and before physics, which moves what it steers.
+		SceneSystemDescriptor descriptor = MakeSceneSystemDescriptor<NavigationSystem>("Navigation", false, [](Scene& scene) { return CreateScope<NavigationSystem>(scene); });
+		descriptor.AfterIfPresent = { "Scripting" };
+		descriptor.BeforeIfPresent = { "Physics" };
+		descriptor.ProfileStage = "Scene.Navigation";
+		const bool registered = SceneSystemRegistry::Register(std::move(descriptor));
+		ST_CORE_VERIFY(registered, "The navigation module could not register its scene system");
 	}
 
 }

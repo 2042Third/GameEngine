@@ -30,7 +30,8 @@
 // IWorldStreaming; the Animation module's system offers ISkinningPoses, IAnimatorControl and IAnimationEventSource (the
 // editor's pose preview provides ISkinningPoses for edited scenes, where no system runs); the GameUI module's system
 // offers IUIEvents and IUIControl; the VFX module's system offers IParticleControl, and PhysicsSystem ICollisionShapes
-// (the editor's effect preview provides ICollisionShapes for edited scenes); PhysicsSystem also offers IJointControl.
+// (the editor's effect preview provides ICollisionShapes for edited scenes); PhysicsSystem also offers IJointControl; the
+// Navigation module's system offers INavigationQueries.
 // All services are main thread only, like the scene. IAudioOutput, defined here too, is an engine service
 // (Core/EngineServices.h): it belongs to the process, not to a scene.
 namespace Strata
@@ -809,6 +810,53 @@ namespace Strata
 		virtual bool ReleaseGrab(PhysicsGrabID grab) = 0;
 		// Whether a grab still holds its body.
 		virtual bool IsGrabbing(PhysicsGrabID grab) = 0;
+	};
+
+	//////////////////////////////////////////////////////////////////////////
+	// Navigation
+	//////////////////////////////////////////////////////////////////////////
+
+	// How a path search ended.
+	enum class NavPathStatus : uint8_t
+	{
+		Complete = 0, // The path reaches the goal
+		Partial,      // The goal cannot be reached: the path ends at the reachable point nearest to it
+		NoPath,       // The start or the goal is not on the navigation mesh (within the search box around it)
+		NotReady,     // No navigation mesh yet (none baked, or still loading)
+		Invalid       // Non-finite points
+	};
+
+	// Where a walk along the navigation mesh stopped short of its end.
+	struct NavRaycastHit
+	{
+		glm::vec3 Position = glm::vec3(0.0f); // On the navigation mesh, where it met the edge
+		glm::vec3 Normal = glm::vec3(0.0f);   // Horizontal normal of the edge it met (zero when the start is off the mesh)
+		float Fraction = 0.0f;                // How far along from the start toward the end (0-1)
+	};
+
+	// Queries on the scene's navigation mesh (the NavMeshSurface's baked NavMesh asset), as running scenes see it. Points
+	// snap to the mesh within a search box of 2 m across and 4 m up and down. Bit i of `areaMask` accepts area i (every
+	// surface of a bake is area 0). Main thread only, like the scene.
+	class INavigationQueries
+	{
+	public:
+		virtual ~INavigationQueries() = default;
+
+		// The corners of the shortest path along the navigation mesh (the funnel's straight path, both ends included), at most
+		// c_MaxPathPoints. The search visits at most 2,048 polygons.
+		virtual NavPathStatus FindPath(const glm::vec3& from, const glm::vec3& to, std::vector<glm::vec3>& outPoints, uint32_t areaMask = ~0u) = 0;
+		// The point of the navigation mesh nearest to `position`, if one is within maxDistance of it.
+		virtual std::optional<glm::vec3> FindClosestPoint(const glm::vec3& position, float maxDistance) = 0;
+		// Walks the navigation mesh in a straight line from `from` (snapped to it) toward `to`: where it met the mesh's edge,
+		// or nothing when it got there. A start off the mesh is a hit at the start.
+		virtual std::optional<NavRaycastHit> Raycast(const glm::vec3& from, const glm::vec3& to) = 0;
+		// A random point of the navigation mesh reachable from `center` and within `radius` of it horizontally (the center
+		// itself when the mesh around it is too small to draw one); the same seed gives the same point.
+		virtual std::optional<glm::vec3> GetRandomPoint(const glm::vec3& center, float radius, uint32_t seed) = 0;
+		// Whether the navigation mesh around the point is there to be queried: loaded, with a tile overlapping the circle.
+		virtual bool IsReadyAround(const glm::vec3& position, float radius) = 0;
+
+		static constexpr uint32_t c_MaxPathPoints = 256;
 	};
 
 }
