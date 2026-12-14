@@ -352,7 +352,9 @@ you can go on with `{"wait": false}` and watch `editor.status`'s `saving` (the s
   point light) every time something in its range moves, so keep it to the few that matter (the quality shadows the 4,
   16, 64 or 256 in view that matter most: Low to Ultra). Give
   lanterns and fires a `SourceRadius` of the bulb's or flame's real radius (a lantern 0.03-0.06 m, a fire pit 0.2-0.3 m):
-  their highlights on metal and wet ground take that size instead of a pin dot (highlights only; free).
+  their highlights on metal and wet ground take that size instead of a pin dot, and at High and Ultra their shadows soften
+  with it, sharp at their casters' feet (each such shadowed lamp costs up to about 0.2 ms of GPU time at 1920 x 1080
+  where its light reaches).
 - Flames, smoke, sparks and dust are particle effects (`vfx.addPreset`; skill `strata-editor-automation`, "Particle
   effects"), never emissive cones or entity cubes. Give a fire its light as well (a point light at the flames, with the
   `SourceRadius` above, standing above the flames' middle with `ShadowFilterRadius` 8, or the stones around a pit throw a

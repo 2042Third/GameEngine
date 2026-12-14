@@ -22,8 +22,11 @@ reference work as they are. Hover a light's **Intensity** in the Inspector to se
   axis: making its cone narrower does not make it brighter. Both fade with the square of the distance and reach zero at
   **Range**. Their **Source Radius** is the radius in meters of the bulb or the flame (0, a point, by default): metal and
   wet ground show the light's highlight at that size, the same light spread wider, instead of a pin dot. Give it the real
-  size, never more: a lantern's bulb about 0.03 to 0.06, a fire pit's flames about 0.2 to 0.3. Only the highlights change:
-  the light's brightness on matte surfaces and its shadows stay as they are.
+  size, never more: a lantern's bulb about 0.03 to 0.06, a fire pit's flames about 0.2 to 0.3. The light's brightness on
+  matte surfaces stays as it is. With **Cast Shadows** on, at the High and Ultra Graphics Quality (Point and spot shadow
+  softness: LightSize), the size softens the shadows too, as the sun's: sharp where a shadow touches what casts it, softer
+  the farther it falls (a pendant lamp's shadow of its own fitting on the ceiling is a soft glow, a chair leg's on the
+  floor stays crisp at its foot).
 - A **Rect Light** is a glowing rectangle: a ceiling panel, a lit sign, a window's glow, a photographer's softbox. It
   shines from the entity's X-Y plane along its forward (-Z) axis (from both faces with **Two Sided**), **Width** by
   **Height** meters times the entity's scale, so a light scaled with its panel stays the panel's size. Its **Intensity** is
@@ -232,7 +235,7 @@ The project's **Graphics Quality** (Project Settings, [Graphics.md](Graphics.md)
 | --- | --- | --- | --- | --- |
 | Shadow resolution (texels each way of every cascade) | 1024 | 2048 | 4096, 8192 from 1440 output rows | 8192 |
 | Shadow cascades | 3 | 4 | 4 | 4 |
-| Shadow Filter Quality (taps of the sun's wide soft edges; rect lights take twice as many) | 8 | 16 | 24 | 32 |
+| Shadow Filter Quality (taps of the sun's and soft point and spot lights' wide soft edges; rect lights take twice as many) | 8 | 16 | 24 | 32 |
 | Contact Shadows (steps; off in every preset) | off | off | off | off |
 
 High and Ultra's shadow maps are large (four 8192 texel cascades take 1 GiB of video memory) because stable cascades
@@ -251,7 +254,9 @@ Point and spot lights cast shadows when **Cast Shadows** is on (it is off by def
 cone, a point light's every direction (the renderer draws it as the six faces of a cube). **Shadow Filter Radius** softens
 the shadow's edge (0 is sharp, 8 the softest), and **Shadow Bias** and **Shadow Normal Bias** work as for the sun; all
 three are measured in texels of the light's shadow map, whose detail follows how large the light's range looks on
-screen.
+screen. Where the Graphics Quality's **Point and spot shadow softness** is LightSize (High and Ultra) and the light has a
+**Source Radius**, its shadows soften by its size and by how far they fall from their caster instead, with the filter
+radius as the least softness; Fixed (Low and Medium) softens every edge alike by the filter radius.
 
 They cost more than the sun's shadows, so use them where they show:
 

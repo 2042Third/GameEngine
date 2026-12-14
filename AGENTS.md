@@ -414,8 +414,8 @@ reaches the application only through `EditorHost`. Every command family, panel a
   pending) keeps the indirect light's old expression, bit for bit; its rays turn by the renderer's frame count, never the
   clock ([GI](Docs/DeveloperGuide.md#global-illumination)).
 - Screen-space reflections march fixed steps, keep only validated crossings, fade only where rays leave the screen; F0
-  comes from the IOR (1.5 stays 0.04); a light's size widens only its highlight
-  ([Reflections](Docs/DeveloperGuide.md#reflections)).
+  comes from the IOR (1.5 stays 0.04); a light's size widens its highlight and its shadows' penumbrae, never its diffuse
+  light ([Reflections](Docs/DeveloperGuide.md#reflections)).
 - Temporal effects jitter only the frame's camera copy and keep history per renderer; single images settle or turn TAA
   off.
 - Font files are untrusted input: extend `Renderer/FontValidation.h`, with crafted-font tests, before calling another

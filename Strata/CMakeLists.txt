@@ -126,6 +126,7 @@ strata_add_shaders(Strata_Renderer
 		Effects/ContactShadows.frag
 		Effects/ScreenShadowsBlur.frag
 		Effects/AreaScreenShadows.frag
+		Effects/LocalScreenShadows.frag
 		Effects/LightingViewStats.comp
 		GI/VoxelTriangles.comp
 		GI/VoxelTiles.comp
@@ -254,6 +255,7 @@ strata_add_shaders(Strata_Renderer
 		"Scene/ShadowRanges.comp|Scene/ShadowRangesDownsample.comp|ST_SHADOW_RANGES_DOWNSAMPLE"
 		"Scene/LocalShadowRanges.comp|Scene/LocalShadowRangesDownsample.comp|ST_LOCAL_SHADOW_RANGES_DOWNSAMPLE"
 		"Effects/ScreenShadowsBlur.frag|Effects/AreaShadowsBlur.frag|ST_AREA_SHADOW_BLUR"
+		"Effects/LocalScreenShadows.frag|Effects/LocalScreenShadowsUpsample.frag|ST_LOCAL_SHADOW_MASK_UPSAMPLE"
 		"Effects/GTAO.comp|Effects/GTAOHalf.comp|ST_AO_HALF"
 		"Scene/Skybox.frag|Scene/SkyboxAtmosphere.frag|ST_ATMOSPHERE"
 		"Effects/AODenoise.comp|Effects/AODenoiseHalf.comp|ST_AO_HALF"

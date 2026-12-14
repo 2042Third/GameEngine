@@ -62,6 +62,7 @@ TEST_SUITE("GPU.FeatureTest")
 		CHECK(quality.LocalShadowMaxTile == 512);
 		CHECK(quality.MaxShadowedLocalLights == 8);
 		CHECK(quality.LocalShadowViewsPerFrame == 20);
+		CHECK(quality.LocalShadowSoftness == LocalShadowFilter::LightSize); // The Lamp's and the spot light's shadows soften by their size
 		CHECK(quality.LODErrorPixels == 1.5f);
 		CHECK(quality.MinProjectedPixels == 0.75f);
 		CHECK(quality.AmbientOcclusionQuality == AmbientOcclusionLevel::Low);
@@ -111,6 +112,9 @@ TEST_SUITE("GPU.FeatureTest")
 		CHECK(assets->GetStats().PartialLoads >= 1);
 		CHECK(assets->GetStats().Detail.LevelsRaised >= 1);
 		CHECK(stats.PendingAssets == 0);
+		// The Lamp's shadow softens by its size once its views are drawn for the soft filter, through its mask on opaque surfaces.
+		CHECK(stats.LocalShadowSoftLights >= 1);
+		CHECK(stats.LocalShadowSoftMasks >= 1);
 		CHECK(stats.EnvironmentLighting); // The sky light's HDR environment map
 		CHECK(stats.HeightFog);           // The Fog entity's
 		CHECK(stats.ReflectionProbes == 1); // The Probe entity's, its capture converted

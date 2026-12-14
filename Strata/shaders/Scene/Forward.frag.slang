@@ -5,6 +5,11 @@
 #include "Include/PBR.slang"
 #include "Include/Shadows.slang"
 #define ST_LOCAL_SHADOW_SAMPLING
+#ifdef ST_FORWARD_TRANSPARENT
+// Transparent surfaces filter soft point and spot shadows per pixel; opaque ones read the lights' masks (u_AreaShadowMasks), so
+// their forms hold none of the soft filter's code.
+#define ST_LOCAL_SHADOW_SOFT_FILTER
+#endif
 #include "Include/LocalShadows.slang"
 #ifdef ST_AREA_LIGHTS
 #define ST_AREA_LIGHT_SHADING
@@ -101,11 +106,10 @@ Texture2D<float4> u_SceneColor : register(t19);
 Texture2D<float4> u_ScreenReflections : register(t18);
 // The sun's screen-space shadow mask (Effects/ScreenShadows.frag): red the square root of the sun's visibility at the pixel.
 Texture2D<float4> u_ScreenShadows : register(t28);
-#ifdef ST_AREA_LIGHTS
-// The shadowed rect lights' masks (Effects/AreaScreenShadows.frag), a layer per light (its SpotAngles.w is the layer plus one):
-// red the square root of its visibility at the pixel.
+// The screen-space shadow masks of shadowed rect lights (Effects/AreaScreenShadows.frag; a rect light's SpotAngles.w is its layer
+// plus one) and of soft point and spot lights (Effects/LocalScreenShadows.frag; LocalShadowData::Penumbra.w): red the square
+// root of the light's visibility at the pixel.
 Texture2DArray<float4> u_AreaShadowMasks : register(t59);
-#endif
 #endif
 
 // The frame's lighting debug view (ST_LIGHTING_VIEW_*, SceneRenderOptions::LightingView): the same for every pixel.
@@ -400,12 +404,24 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 			// for glass): skipped before its shadow's taps.
 			if (coat.Strength <= 0.0 && dot(surface.Normal, lightDirection) <= 0.0)
 				continue;
-			// A shadowed light's slot plus one (SceneRenderer's local shadows).
+			// A shadowed light's slot plus one (SceneRenderer's local shadows). Opaque surfaces take a soft light's shadow from its
+			// mask (the soft filter, blurred), as the sun's.
 			uint shadowSlot = uint(light.SpotAngles.z + 0.5);
 			if (shadowSlot > 0u)
 			{
-				float3 geometricNormal = normalize(v_Normal) * (st_FrontFacing ? 1.0 : -1.0);
-				attenuation *= SampleLocalShadow(shadowSlot - 1u, surface.Position, geometricNormal, st_FragCoord.xy);
+#ifndef ST_FORWARD_TRANSPARENT
+				uint softMask = uint(u_LocalShadows[shadowSlot - 1u].Penumbra.w + 0.5);
+				if (softMask > 0u)
+				{
+					float encoded = u_AreaShadowMasks.Load(int4(int2(st_FragCoord.xy), int(softMask - 1u), 0)).r;
+					attenuation *= encoded * encoded;
+				}
+				else
+#endif
+				{
+					float3 geometricNormal = normalize(v_Normal) * (st_FrontFacing ? 1.0 : -1.0);
+					attenuation *= SampleLocalShadow(shadowSlot - 1u, surface.Position, geometricNormal, st_FragCoord.xy);
+				}
 			}
 			// The highlight takes the bulb's or flame's angular size (SpotAngles.w: its radius; 0, a point, skips it).
 			float sourceAlpha2 = GetSourceLobeAlpha2(light.SpotAngles.w, distanceSquared);

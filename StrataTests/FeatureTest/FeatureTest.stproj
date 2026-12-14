@@ -160,6 +160,7 @@
 				"LODErrorPixels": 1.5,
 				"LocalShadowAtlasSize": "2048",
 				"LocalShadowMaxTile": "512",
+				"LocalShadowSoftness": "LightSize",
 				"LocalShadowViewsPerFrame": 20,
 				"MaxShadowedLocalLights": 8,
 				"MinProjectedPixels": 0.75,
@@ -173,7 +174,7 @@
 				"ShadowFilterQuality": "32",
 				"ShadowResolution": "1024"
 			},
-			"Version": 8
+			"Version": 9
 		},
 		"Scene.CollisionLayers": {
 			"Value": {

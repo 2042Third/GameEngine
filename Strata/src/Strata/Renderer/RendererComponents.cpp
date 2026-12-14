@@ -118,12 +118,14 @@ namespace Strata
 			"surfaces show stripes of shadow (acne)";
 		constexpr const char* c_LocalShadowNormalBiasTooltip = "Offset along the surface normal, in texels of the light's shadow tiles: raise it "
 			"against acne on surfaces lit at grazing angles; too much detaches shadows from their casters";
-		constexpr const char* c_LocalShadowFilterTooltip = "Radius of the shadow's soft edge, in texels of the light's shadow tiles (0 to 8)";
+		constexpr const char* c_LocalShadowFilterTooltip = "Radius of the shadow's soft edge, in texels of the light's shadow tiles (0 to 8); where "
+			"the Graphics Quality softens shadows by the light's Source Radius, the least softness";
 		constexpr const char* c_LocalShadowCastTooltip = "Casts shadows: the renderer gives the most relevant shadowed lights in view (16) tiles "
 			"of its shadow atlas, six for a point light, one for a spot light; each costs drawing its casters again when they move";
-		// Point and spot lights' size (highlights only).
+		// Point and spot lights' size (highlights, and soft shadows under RendererQualitySettings::LocalShadowSoftness LightSize).
 		constexpr const char* c_SourceRadiusTooltip = "Radius in meters of the light's bulb or flame: smooth and wet surfaces show its highlight at "
-			"that size, the same light spread wider (a lantern about 0.05, a fire about 0.25). Its diffuse light and shadows do not change. 0: a point";
+			"that size, the same light spread wider (a lantern about 0.05, a fire about 0.25), and where the Graphics Quality softens point and spot "
+			"shadows by size (High, Ultra) its shadows soften with it, sharp where they touch their caster. Its diffuse light does not change. 0: a point";
 
 		std::string WithAutoExposure(const PostProcessComponent& post)
 		{

@@ -440,7 +440,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_SRV(55),
 			nvrhi::BindingLayoutItem::Texture_SRV(56),          // The rect lights' LTC table (Renderer::GetAreaLightTable)
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(57), // The lights' faces (RenderData::LightShape, parallel to SRV 2)
-			nvrhi::BindingLayoutItem::Texture_SRV(58),          // The local shadow atlas's depth ranges (Include/AreaShadows.slang)
+			nvrhi::BindingLayoutItem::Texture_SRV(58),          // The local shadow atlas's depth ranges (Include/LocalShadows.slang)
 			nvrhi::BindingLayoutItem::Texture_SRV(59),          // The rect lights' screen-space shadow masks (Scene/Forward.frag)
 			nvrhi::BindingLayoutItem::Texture_SRV(60),          // The rect lights' back faces (Include/AreaShadows.slang)
 			// The GI's near probes (Include/GIField.slang): their harmonics, ambient cubes, validity and depth moments.
@@ -3518,7 +3518,7 @@ namespace Strata
 		// the rect lights without their shadows (reported), and their views are drawn again once the ranges and back faces exist.
 		AssignAreaShadowMasks(renderScene.GetLights(), camera);
 		const bool areaViews = !m_AreaShadowMasks.empty() || HoldsAreaShadowViews();
-		if (areaViews && (!EnsureLocalShadowRanges() || !EnsureLocalShadowBackAtlas() || (!m_AreaShadowMasks.empty() && !EnsureAreaShadowMasks())))
+		if (areaViews && (!EnsureLocalShadowRanges() || !EnsureLocalShadowBackAtlas() || (!m_AreaShadowMasks.empty() && !EnsureShadowMasks(static_cast<uint32_t>(m_AreaShadowMasks.size()), true))))
 		{
 			m_Errors.Report("failed to create the rect lights' shadow masks, depth ranges or back faces; rendering rect lights without shadows");
 			for (LocalShadowLight& light : m_LocalShadowLights)
@@ -3531,6 +3531,29 @@ namespace Strata
 			}
 			m_AreaShadowMasks.clear();
 			m_Stats.AreaShadowMasks = 0;
+			degraded = true;
+		}
+		// Soft point and spot shadows read the depth ranges too: without them the lights keep the fixed filter (BuildLocalShadowData),
+		// and the ranges made later are built for every view holding content.
+		if (!areaViews && HoldsSoftLocalShadowViews() && !EnsureLocalShadowRanges())
+		{
+			m_Errors.Report("failed to create the local shadows' depth ranges; point and spot lights' shadows keep the fixed filter");
+			degraded = true;
+		}
+		// Opaque surfaces take soft point and spot shadows from masks too, in the layers after the rect lights'; without them
+		// they keep the fixed filter (reported).
+		const bool spreadLocalShadows = m_Specification.SpreadLightingUpdates && m_Specification.CacheLocalShadows;
+		AssignSoftShadowMasks(renderScene.GetLights(), camera, spreadLocalShadows, localShadowFadeStep);
+		if (!m_SoftShadowMasks.empty() && !EnsureShadowMasks(static_cast<uint32_t>(m_AreaShadowMasks.size() + m_SoftShadowMasks.size()), !m_AreaShadowMasks.empty()))
+		{
+			m_Errors.Report("failed to create the soft shadow masks; point and spot lights' opaque surfaces keep the fixed filter");
+			for (LocalShadowLight& light : m_LocalShadowLights)
+			{
+				light.SoftShare = 0.0f;
+				light.SoftMaskLayer = 0;
+			}
+			m_SoftShadowMasks.clear();
+			m_Stats.LocalShadowSoftMasks = 0;
 			degraded = true;
 		}
 		// The CPU's lights name their shadow slots (the GPU-driven path's light culling reads them from a table).
@@ -3652,6 +3675,18 @@ namespace Strata
 			m_FullUpload = m_FullUpload || drawListsRecreated;
 			m_Stats = {};
 			return false;
+		}
+		// The soft masks' evaluation names the local shadows' buffer, which may have just been replaced: without its binding set
+		// the masks are not drawn, and opaque surfaces keep the fixed filter (their data names no layer).
+		if (!m_SoftShadowMasks.empty() && !EnsureSoftShadowMaskPipeline())
+		{
+			m_Errors.Report("failed to create the soft shadow masks' targets or binding sets; point and spot lights' opaque surfaces keep the fixed filter");
+			for (RenderData::LocalShadowData& data : m_LocalShadowData)
+				data.Penumbra.w = 0.0f;
+			for (LocalShadowLight& light : m_LocalShadowLights)
+				light.SoftMaskLayer = 0;
+			m_SoftShadowMasks.clear();
+			m_Stats.LocalShadowSoftMasks = 0;
 		}
 
 		m_Stats.Lights = static_cast<uint32_t>(m_Lights.size()) + (frame.DirectionalLightDirection.w > 0.0f ? 1u : 0u);
@@ -3858,8 +3893,9 @@ namespace Strata
 			DrawBatches(commandList, Pass::Prepass, false);
 		commandList->endMarker();
 
-		// The sun's and the shadowed rect lights' shadows on every opaque pixel of the prepass, before anything shades them.
-		if (frame.ShadowParams.w > 0.0f || !m_AreaShadowMasks.empty())
+		// The sun's, the shadowed rect lights' and the soft point and spot lights' shadows on every opaque pixel of the prepass,
+		// before anything shades them.
+		if (frame.ShadowParams.w > 0.0f || !m_AreaShadowMasks.empty() || !m_SoftShadowMasks.empty())
 		{
 			gpuTimer.Next(gpuStages.ScreenShadows);
 			commandList->beginMarker("ScreenShadows");
@@ -3868,6 +3904,9 @@ namespace Strata
 				RenderScreenShadows(commandList, frame);
 				m_Stats.ScreenShadows = true;
 			}
+			// The soft lights' first: the rect lights' evaluation stays the last in the scratch target (GetAreaShadowEvaluation).
+			if (!m_SoftShadowMasks.empty())
+				RenderSoftShadowMasks(commandList);
 			if (!m_AreaShadowMasks.empty())
 				RenderAreaShadowMasks(commandList);
 			commandList->endMarker();

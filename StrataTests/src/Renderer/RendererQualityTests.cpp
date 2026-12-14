@@ -35,6 +35,8 @@ namespace
 	constexpr std::array<uint32_t, 4> c_LocalShadowMaxTile = { 512, 1024, 1024, 2048 };
 	constexpr std::array<uint32_t, 4> c_MaxShadowedLocalLights = { 4, 16, 64, 256 };
 	constexpr std::array<uint32_t, 4> c_LocalShadowViewsPerFrame = { 12, 12, 24, 48 };
+	constexpr std::array<LocalShadowFilter, 4> c_LocalShadowSoftness = { LocalShadowFilter::Fixed, LocalShadowFilter::Fixed, LocalShadowFilter::LightSize,
+		LocalShadowFilter::LightSize };
 	constexpr std::array<float, 4> c_LODErrorPixels = { 2.0f, 1.0f, 1.0f, 0.5f };
 	constexpr std::array<float, 4> c_MinProjectedPixels = { 1.0f, 0.5f, 0.5f, 0.25f };
 	constexpr std::array<uint32_t, 4> c_ShadowFilterQuality = { 8, 16, 24, 32 };
@@ -58,6 +60,7 @@ namespace
 		CHECK(settings.LocalShadowMaxTile == c_LocalShadowMaxTile[column]);
 		CHECK(settings.MaxShadowedLocalLights == c_MaxShadowedLocalLights[column]);
 		CHECK(settings.LocalShadowViewsPerFrame == c_LocalShadowViewsPerFrame[column]);
+		CHECK(settings.LocalShadowSoftness == c_LocalShadowSoftness[column]);
 		CHECK(settings.LODErrorPixels == c_LODErrorPixels[column]);
 		CHECK(settings.MinProjectedPixels == c_MinProjectedPixels[column]);
 		CHECK(settings.ShadowFilterQuality == c_ShadowFilterQuality[column]);
@@ -218,6 +221,12 @@ TEST_SUITE("Renderer.Quality")
 		CHECK(std::string(RendererQuality::GlobalIlluminationLevelToString(GlobalIlluminationLevel::Low)) == "Low");
 		CHECK(std::string(RendererQuality::GlobalIlluminationLevelToString(GlobalIlluminationLevel::Ultra)) == "Ultra");
 		CHECK_FALSE(RendererQuality::GlobalIlluminationLevelFromString("Highest").has_value());
+		CHECK(static_cast<int>(LocalShadowFilter::Fixed) == 0);
+		CHECK(static_cast<int>(LocalShadowFilter::LightSize) == 1);
+		for (const LocalShadowFilter filter : { LocalShadowFilter::Fixed, LocalShadowFilter::LightSize })
+			CHECK(RendererQuality::LocalShadowFilterFromString(RendererQuality::LocalShadowFilterToString(filter)) == filter);
+		CHECK(std::string(RendererQuality::LocalShadowFilterToString(LocalShadowFilter::LightSize)) == "LightSize");
+		CHECK_FALSE(RendererQuality::LocalShadowFilterFromString("Soft").has_value());
 	}
 
 	TEST_CASE("Auto resolves by output rows")
@@ -285,6 +294,10 @@ TEST_SUITE("Renderer.Quality")
 			CHECK(resolved.LocalShadowViewsPerFrame == 24);
 			resolved.MaxShadowedLocalLights = medium.MaxShadowedLocalLights;
 			resolved.LocalShadowViewsPerFrame = medium.LocalShadowViewsPerFrame;
+			// High softens point and spot shadows by their lights' size (the masks' cost where they are soft, at every size).
+			CHECK(resolved.LocalShadowSoftness == LocalShadowFilter::LightSize);
+			CHECK(medium.LocalShadowSoftness == LocalShadowFilter::Fixed);
+			resolved.LocalShadowSoftness = medium.LocalShadowSoftness;
 			CHECK(resolved.HasSameKnobs(medium));
 		}
 		CHECK(RendererQuality::ResolveShadowMapSize(high.ShadowResolution, 1440) == 8192);
@@ -323,6 +336,8 @@ TEST_SUITE("Renderer.Quality")
 		refused({ { "LODErrorPixels", -1.0 } });
 		refused({ { "LODErrorPixels", 9.0 } });
 		refused({ { "ShadowFilterQuality", "12" } });
+		refused({ { "LocalShadowSoftness", "Soft" } });
+		refused({ { "LocalShadowSoftness", 1 } });
 		refused({ { "ShadowFilterQuality", 16 } });
 		refused({ { "ContactShadows", 33 } });
 		refused({ { "ContactShadows", -1 } });
@@ -337,7 +352,8 @@ TEST_SUITE("Renderer.Quality")
 
 		const nlohmann::json custom = { { "Preset", "Custom" }, { "ShadowResolution", "4096" }, { "ShadowCascades", 2 }, { "LocalShadowAtlasSize", "2048" },
 			{ "LocalShadowMaxTile", "512" }, { "MaxShadowedLocalLights", 8 }, { "LODErrorPixels", 1.5 }, { "MinProjectedPixels", 0.75 },
-			{ "AmbientOcclusionQuality", "Low" }, { "EnvironmentResolution", "256" }, { "Reflections", "Off" }, { "ReflectionProbeResolution", "256" } };
+			{ "AmbientOcclusionQuality", "Low" }, { "EnvironmentResolution", "256" }, { "Reflections", "Off" }, { "ReflectionProbeResolution", "256" },
+			{ "LocalShadowSoftness", "Fixed" } };
 		std::string error;
 		CHECK_MESSAGE(section.Validate(custom, RendererQuality::c_SectionVersion, &error).has_value(), error);
 	}
@@ -351,7 +367,8 @@ TEST_SUITE("Renderer.Quality")
 
 		const nlohmann::json custom = { { "Preset", "Custom" }, { "ShadowResolution", "4096" }, { "ShadowCascades", 2 }, { "LocalShadowAtlasSize", "2048" },
 			{ "LocalShadowMaxTile", "512" }, { "MaxShadowedLocalLights", 8 }, { "LODErrorPixels", 1.5 }, { "MinProjectedPixels", 0.75 },
-			{ "AmbientOcclusionQuality", "Low" }, { "EnvironmentResolution", "256" }, { "Reflections", "Off" }, { "ReflectionProbeResolution", "256" } };
+			{ "AmbientOcclusionQuality", "Low" }, { "EnvironmentResolution", "256" }, { "Reflections", "Off" }, { "ReflectionProbeResolution", "256" },
+			{ "LocalShadowSoftness", "Fixed" } };
 		const RendererQualitySettings customSettings = RendererQuality::FromSectionValue(&custom);
 		CHECK(customSettings.Preset == RendererQualityPreset::Custom);
 		CHECK(customSettings.ShadowResolution == ShadowMapResolution::Size4096);
@@ -365,9 +382,16 @@ TEST_SUITE("Renderer.Quality")
 		CHECK(customSettings.EnvironmentResolution == 256);
 		CHECK(customSettings.Reflections == ReflectionsQuality::Off);
 		CHECK(customSettings.ReflectionProbeResolution == 256);
+		CHECK(customSettings.LocalShadowSoftness == LocalShadowFilter::Fixed); // High's is LightSize
+		CHECK(RendererQuality::ToSectionValue(customSettings)["LocalShadowSoftness"] == "Fixed");
 		// The field round-trips through the section's value.
 		CHECK(RendererQuality::ToSectionValue(customSettings)["ReflectionProbeResolution"] == "256");
 		CHECK(RendererQuality::FromSectionValue(&custom).ReflectionProbeResolution == 256);
+		// A Custom value written before the field existed reads High's value, as every field it lacks does: its point and spot
+		// shadows soften by the lights' sizes.
+		nlohmann::json customWithoutTheField = custom;
+		customWithoutTheField.erase("LocalShadowSoftness");
+		CHECK(RendererQuality::FromSectionValue(&customWithoutTheField).LocalShadowSoftness == LocalShadowFilter::LightSize);
 
 		const RendererQualitySettings none = RendererQuality::FromSectionValue(nullptr);
 		CHECK(none.Preset == RendererQualityPreset::High);
@@ -531,8 +555,10 @@ TEST_SUITE("Renderer.Quality")
 		wild.LODErrorPixels = std::numeric_limits<float>::quiet_NaN();
 		wild.MinProjectedPixels = -1.0f;
 		wild.GlobalIllumination = static_cast<GlobalIlluminationLevel>(7);
+		wild.LocalShadowSoftness = static_cast<LocalShadowFilter>(9);
 		wild.EffectsDensity = std::numeric_limits<float>::quiet_NaN();
 		RendererQualitySettings clamped = RendererQuality::Clamp(wild);
+		CHECK(clamped.LocalShadowSoftness == LocalShadowFilter::Fixed); // Medium's
 		CHECK(clamped.GlobalIllumination == GlobalIlluminationLevel::Off); // Medium's
 		CHECK(clamped.EffectsDensity == 1.0f); // Medium's
 		wild.EffectsDensity = 0.1f;

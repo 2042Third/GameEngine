@@ -53,7 +53,9 @@ namespace Strata
 		glm::vec3 Color = { 1.0f, 1.0f, 1.0f };
 		float Intensity = 10.0f; // Luminous intensity in candela, times Color (P lumens in every direction: P / 4pi cd)
 		float Range = 10.0f; // Light fades to zero at this distance
-		float SourceRadius = 0.0f; // Meters: the radius of the bulb or flame, which widens the light's highlights only (0: a point)
+		// Meters: the radius of the bulb or flame (0: a point), which widens the light's highlights and, under
+		// RendererQualitySettings::LocalShadowSoftness LightSize, softens its shadows.
+		float SourceRadius = 0.0f;
 		bool CastShadows = false;
 		float ShadowBias = 1.0f;         // Depth offset toward the light, in texels of the light's shadow tiles
 		float ShadowNormalBias = 1.5f;   // Offset along the surface normal, in texels of the light's shadow tiles

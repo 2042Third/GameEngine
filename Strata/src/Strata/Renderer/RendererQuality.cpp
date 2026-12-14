@@ -44,6 +44,10 @@ namespace Strata
 		// they settle as fast.
 		constexpr PresetRow<uint32_t> c_MaxShadowedLocalLightsRow = { 4, 16, 64, 256 };
 		constexpr PresetRow<uint32_t> c_LocalShadowViewsPerFrameRow = { 12, 12, 24, 48 };
+		// High and Ultra soften point and spot shadows by their lights' size (the sun's contact hardening); Low and Medium keep
+		// 0.6.0's fixed filter: a sized lamp's soft masks cost up to about 0.2 ms at 1920 x 1080 and 0.8 ms at 3840 x 2160 where
+		// its light reaches.
+		constexpr PresetRow<LocalShadowFilter> c_LocalShadowSoftnessRow = { LocalShadowFilter::Fixed, LocalShadowFilter::Fixed, LocalShadowFilter::LightSize, LocalShadowFilter::LightSize };
 		constexpr PresetRow<float> c_LODErrorPixelsRow = { 2.0f, 1.0f, 1.0f, 0.5f };
 		constexpr PresetRow<float> c_MinProjectedPixelsRow = { 1.0f, 0.5f, 0.5f, 0.25f };
 		constexpr PresetRow<uint32_t> c_ShadowFilterQualityRow = { 8, 16, 24, 32 };
@@ -68,9 +72,10 @@ namespace Strata
 
 		uint64_t LocalShadowAtlasBytes(const RendererQualitySettings& settings, glm::uvec2)
 		{
-			// The local lights' D32 atlas (SceneRendererLocalShadows.cpp), and with a shadowed rect light its depth ranges
-			// (Scene/LocalShadowRanges.comp: R32 cells of 4 texels and their coarser levels, about a third more) and the rect
-			// lights' back faces (a second D32 atlas of its size, SceneRenderer::EnsureLocalShadowBackAtlas).
+			// The local lights' D32 atlas (SceneRendererLocalShadows.cpp), and with a shadowed rect light (or a sized point or
+			// spot light under LightSize) its depth ranges (Scene/LocalShadowRanges.comp: R32 cells of 4 texels and their
+			// coarser levels, about a third more) and the rect lights' back faces (a second D32 atlas of its size,
+			// SceneRenderer::EnsureLocalShadowBackAtlas).
 			const uint64_t size = settings.LocalShadowAtlasSize;
 			const uint64_t ranges = (size / RenderData::c_ShadowRangeCellTexels) * (size / RenderData::c_ShadowRangeCellTexels) * 4 * 4 / 3;
 			return 2 * size * size * 4 + ranges;
@@ -168,6 +173,9 @@ namespace Strata
 			{ "LocalShadowMaxTile", true, "GPU.Shadows", nullptr },
 			{ "MaxShadowedLocalLights", true, "GPU.Shadows", nullptr }, // The atlas's tiles, counted with LocalShadowAtlasSize; sampled in GPU.Opaque
 			{ "LocalShadowViewsPerFrame", true, "GPU.Shadows", nullptr },
+			// The soft lights' masks (GPU.ScreenShadows), which opaque surfaces read; transparent ones filter per pixel
+			// (GPU.Transparent); the depth ranges (GPU.Shadows) are counted with LocalShadowAtlasSize.
+			{ "LocalShadowSoftness", true, "GPU.ScreenShadows", nullptr },
 			{ "LODErrorPixels", true, "GPU.Opaque", nullptr },
 			{ "MinProjectedPixels", true, "GPU.Opaque", nullptr },
 			{ "ShadowFilterQuality", true, "GPU.ScreenShadows", nullptr }, // The filter runs in the mask's pass; taps allocate nothing
@@ -245,6 +253,7 @@ namespace Strata
 		constexpr const char* c_AntiAliasingChoiceNames[] = { "Scene", "Off", "FXAA", "TAA", "Morphological" };
 		constexpr const char* c_SceneEffectChoiceNames[] = { "Scene", "Off" };
 		constexpr const char* c_GlobalIlluminationNames[] = { "Off", "Low", "High", "Ultra" };
+		constexpr const char* c_LocalShadowFilterNames[] = { "Fixed", "LightSize" };
 
 		template<typename T, size_t N>
 		const char* EnumToString(T value, const char* const (&names)[N])
@@ -466,6 +475,7 @@ namespace Strata
 					settings.LocalShadowMaxTile = c_LocalShadowMaxTileRow[index];
 					settings.MaxShadowedLocalLights = c_MaxShadowedLocalLightsRow[index];
 					settings.LocalShadowViewsPerFrame = c_LocalShadowViewsPerFrameRow[index];
+					settings.LocalShadowSoftness = c_LocalShadowSoftnessRow[index];
 					settings.LODErrorPixels = c_LODErrorPixelsRow[index];
 					settings.MinProjectedPixels = c_MinProjectedPixelsRow[index];
 					settings.ShadowFilterQuality = c_ShadowFilterQualityRow[index];
@@ -501,6 +511,8 @@ namespace Strata
 			clamped.LocalShadowMaxTile = FloorPowerOfTwo(std::clamp(clamped.LocalShadowMaxTile, c_MinLocalShadowTile, clamped.LocalShadowAtlasSize));
 			clamped.MaxShadowedLocalLights = std::min(clamped.MaxShadowedLocalLights, RenderData::c_MaxShadowedLocalLights);
 			clamped.LocalShadowViewsPerFrame = std::clamp(clamped.LocalShadowViewsPerFrame, 1u, c_MaxLocalShadowViewsPerFrame);
+			if (static_cast<size_t>(clamped.LocalShadowSoftness) >= std::size(c_LocalShadowFilterNames))
+				clamped.LocalShadowSoftness = medium.LocalShadowSoftness;
 			clamped.LODErrorPixels = ClampPixels(clamped.LODErrorPixels, medium.LODErrorPixels);
 			clamped.MinProjectedPixels = ClampPixels(clamped.MinProjectedPixels, medium.MinProjectedPixels);
 			// The next option at or above the value, at most the largest.
@@ -609,6 +621,16 @@ namespace Strata
 		std::optional<GlobalIlluminationLevel> GlobalIlluminationLevelFromString(std::string_view name)
 		{
 			return EnumFromString<GlobalIlluminationLevel>(name, c_GlobalIlluminationNames);
+		}
+
+		const char* LocalShadowFilterToString(LocalShadowFilter filter)
+		{
+			return EnumToString(filter, c_LocalShadowFilterNames);
+		}
+
+		std::optional<LocalShadowFilter> LocalShadowFilterFromString(std::string_view name)
+		{
+			return EnumFromString<LocalShadowFilter>(name, c_LocalShadowFilterNames);
 		}
 
 		uint32_t GetMotionBlurSampleCount(MotionBlurSamples samples)
@@ -768,14 +790,18 @@ namespace Strata
 				"and spot lights drawn again per frame when lights or what they shine on move (a point light has six, a spot light one): more "
 				"keep many moving lights' shadows current and fill a new view's shadows sooner, for more GPU time in such frames.",
 				SettingsFieldType::Int, 1, c_MaxLocalShadowViewsPerFrame, high.LocalShadowViewsPerFrame));
+			section.Fields.push_back(EnumField("LocalShadowSoftness", "Point and spot shadow softness", "How the edges of point and spot "
+				"lights' shadows are softened: LightSize follows each light's bulb or flame size, sharp where a shadow touches what casts it and "
+				"softer the farther it falls, as sunlight's are, for more GPU time where shadows are soft; Fixed blurs every edge alike by the "
+				"light's own filter radius.", EnumOptions(c_LocalShadowFilterNames), LocalShadowFilterToString(high.LocalShadowSoftness)));
 			section.Fields.push_back(NumberField("LODErrorPixels", "Level of detail error (pixels)", "Levels of detail are chosen so that their "
 				"error spans at most this many pixels on screen: lower draws more triangles (0: full detail).", SettingsFieldType::Float, 0.0,
 				c_MaxPixels, high.LODErrorPixels));
 			section.Fields.push_back(NumberField("MinProjectedPixels", "Smallest drawn size (pixels)", "Meshes smaller on screen than this many "
 				"pixels are not drawn: higher draws fewer (0: all).", SettingsFieldType::Float, 0.0, c_MaxPixels, high.MinProjectedPixels));
 			section.Fields.push_back(EnumField("ShadowFilterQuality", "Shadow filter quality", "Taps of the sun's shadow edges where they are wider "
-				"than a shadow texel, and half the taps of rect lights' soft shadows: more taps leave less grain in soft shadows for more GPU time "
-				"(8, 16, 24 or 32).",
+				"than a shadow texel and of soft point and spot lights' shadows, and half the taps of rect lights' soft shadows: more taps leave "
+				"less grain in soft shadows for more GPU time (8, 16, 24 or 32).",
 				SizeOptions(c_ShadowFilterTapOptions), std::to_string(high.ShadowFilterQuality)));
 			section.Fields.push_back(NumberField("ContactShadows", "Contact shadows", "Steps of the sun's contact shadows, which ground small objects "
 				"below the shadow map's detail: more steps find thinner contacts for more GPU time, but they can shimmer in motion, so no "
@@ -854,6 +880,7 @@ namespace Strata
 				ReadField(*value, "LocalShadowMaxTile", settings.LocalShadowMaxTile);
 				ReadField(*value, "MaxShadowedLocalLights", settings.MaxShadowedLocalLights);
 				ReadField(*value, "LocalShadowViewsPerFrame", settings.LocalShadowViewsPerFrame);
+				ReadEnumField(*value, "LocalShadowSoftness", c_LocalShadowFilterNames, settings.LocalShadowSoftness);
 				ReadField(*value, "LODErrorPixels", settings.LODErrorPixels);
 				ReadField(*value, "MinProjectedPixels", settings.MinProjectedPixels);
 				ReadField(*value, "ShadowFilterQuality", settings.ShadowFilterQuality);
@@ -888,6 +915,7 @@ namespace Strata
 				{ "LocalShadowMaxTile", std::to_string(settings.LocalShadowMaxTile) },
 				{ "MaxShadowedLocalLights", settings.MaxShadowedLocalLights },
 				{ "LocalShadowViewsPerFrame", settings.LocalShadowViewsPerFrame },
+				{ "LocalShadowSoftness", LocalShadowFilterToString(settings.LocalShadowSoftness) },
 				{ "LODErrorPixels", settings.LODErrorPixels },
 				{ "MinProjectedPixels", settings.MinProjectedPixels },
 				{ "ShadowFilterQuality", std::to_string(settings.ShadowFilterQuality) },
