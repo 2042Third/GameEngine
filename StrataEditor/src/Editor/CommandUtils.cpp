@@ -291,6 +291,23 @@ namespace Strata
 				"discarded them");
 		}
 
+		nlohmann::json DescribePrefabEdit(const EditorContext& context)
+		{
+			if (!context.IsEditingPrefab())
+				return nullptr;
+			const AssetHandle prefab = context.GetEditedPrefab();
+			const AssetHandle parked = context.GetParkedSceneHandle();
+			return {
+				{ "prefab", UUIDToJson(prefab) },
+				{ "path", context.GetSceneFile(prefab).second },
+				{ "name", context.GetEditScene()->GetName() },
+				{ "modified", context.IsSceneModified() },
+				{ "outerScene", {
+					{ "scene", parked.IsValid() ? UUIDToJson(parked) : nlohmann::json(nullptr) },
+					{ "name", context.GetParkedScene()->GetName() },
+					{ "modified", context.IsParkedSceneModified() } } } };
+		}
+
 		std::optional<EditorCommandResult> CheckUnsavedChanges(const EditorContext& context, bool force, std::string_view action, DiscardScope scope)
 		{
 			if (force)
@@ -310,7 +327,7 @@ namespace Strata
 					"editor, and {} would discard them. Write it with preferences.save once the cause is fixed, or pass force: true to discard them",
 					settings.empty() ? "" : ". ", FileSystem::ToUTF8(preferences.GetFile()), preferences.GetFileError(), action);
 			}
-			if (!context.IsSceneModified())
+			if (!context.HasUnsavedChanges())
 			{
 				if (settings.empty())
 					return std::nullopt;
@@ -318,7 +335,23 @@ namespace Strata
 			}
 			const std::string& scene = context.GetEditScene()->GetName();
 			std::string message;
-			if (!context.HasProject())
+			if (context.IsEditingPrefab())
+			{
+				// Prefab edit mode: the prefab's changes and the parked scene's are both at stake.
+				const Ref<Scene> parked = context.GetParkedScene();
+				const std::string prefab = fmt::format("the prefab '{}' (prefab edit mode)", scene);
+				const std::string parkedScene = fmt::format("the scene '{}' parked behind it", parked->GetName());
+				std::string unsaved;
+				if (context.IsSceneModified() && context.IsParkedSceneModified())
+					unsaved = fmt::format("Both {} and {} have", prefab, parkedScene);
+				else
+					unsaved = fmt::format("{} has", context.IsSceneModified() ? prefab : parkedScene);
+				if (!unsaved.empty() && unsaved[0] == 't')
+					unsaved[0] = 'T';
+				message = fmt::format("{} unsaved changes, which {} would discard: go back to the scene first (prefab.endEdit {{save: true}} saves the "
+					"prefab), save them, or pass force: true to discard them (they are kept as recovery data, scene.recoveryStatus)", unsaved, action);
+			}
+			else if (!context.HasProject())
 			{
 				message = fmt::format("The scene '{}' has unsaved changes, which {} would discard; without a project they cannot be saved: pass "
 					"force: true to discard them", scene, action);

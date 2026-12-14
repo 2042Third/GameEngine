@@ -387,7 +387,7 @@ namespace Strata
 					return arguments.Fail();
 				if (std::optional<EditorCommandResult> refused = CheckUnsavedChanges(context, force, fmt::format("creating the project '{}'", name), DiscardScope::Project))
 					return std::move(*refused);
-				const bool discarded = context.IsSceneModified();
+				const bool discarded = context.HasUnsavedChanges();
 				const bool discardedSettings = context.HasUnwrittenProjectSettings();
 				std::string error;
 				if (!context.CreateProject(FileSystem::FromUTF8(directory), name, templateId, &error))
@@ -424,7 +424,7 @@ namespace Strata
 				if (std::optional<EditorCommandResult> refused = CheckUnsavedChanges(context, force, fmt::format("opening the project '{}'", path), DiscardScope::Project))
 					return std::move(*refused);
 				// A project that cannot be loaded changes nothing (OpenProject reads it before closing the open one).
-				const bool modified = context.IsSceneModified();
+				const bool modified = context.HasUnsavedChanges();
 				const bool discardedSettings = context.HasUnwrittenProjectSettings();
 				std::string error;
 				if (!context.BeginOpenProject(FileSystem::FromUTF8(path), &error))
@@ -450,7 +450,7 @@ namespace Strata
 					return EditorCommandResult::Ok({ { "closed", false }, { "discardedChanges", false }, { "discardedSettings", false } });
 				if (std::optional<EditorCommandResult> refused = CheckUnsavedChanges(context, force, "closing the project", DiscardScope::Project))
 					return std::move(*refused);
-				const bool discarded = context.IsSceneModified();
+				const bool discarded = context.HasUnsavedChanges();
 				const bool discardedSettings = context.HasUnwrittenProjectSettings();
 				context.CloseProject();
 				return EditorCommandResult::Ok({ { "closed", true }, { "discardedChanges", discarded }, { "discardedSettings", discardedSettings } });
@@ -507,7 +507,7 @@ namespace Strata
 				}
 				if (std::optional<EditorCommandResult> refused = CheckUnsavedChanges(context, force, fmt::format("opening the sample '{}'", sample->Id), DiscardScope::Project))
 					return std::move(*refused);
-				const bool discarded = context.IsSceneModified();
+				const bool discarded = context.HasUnsavedChanges();
 				const bool discardedSettings = context.HasUnwrittenProjectSettings();
 				const std::filesystem::path projectFile = ProjectSamples::Copy(*sample, FileSystem::FromUTF8(directory), &error);
 				if (projectFile.empty())

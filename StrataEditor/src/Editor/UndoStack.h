@@ -209,6 +209,26 @@ namespace Strata
 
 		void Clear();
 
+		// A history set aside while another document is edited with this stack (prefab edit mode parks the scene's history):
+		// its steps, where it stands and its save point. Only TakeHistory makes one and only RestoreHistory reads it.
+		struct ParkedHistory
+		{
+			std::deque<Scope<EditorAction>> Actions;
+			std::deque<uint64_t> Serials;
+			size_t Position = 0;
+			size_t SavedPosition = 0;
+			uint64_t SceneTrims = 0;
+		};
+		// Takes the whole history out, leaving the stack empty as Clear does (a new generation: save points taken before mark
+		// nothing here). Observers hear nothing: the scene the history belongs to is set aside with it. False, taking nothing,
+		// while a group is open.
+		bool TakeHistory(ParkedHistory& outHistory);
+		// Puts a history TakeHistory took back in place of the current one, which goes: its steps, position and save point
+		// (IsModified answers as before it was taken), under a new generation, so that no save point of the history that goes
+		// marks it. Serials stay unique: they were given out by this stack. Observers hear nothing. False, changing nothing,
+		// while a group is open.
+		bool RestoreHistory(ParkedHistory history);
+
 		// Told about every change the stack applies, in the order they were added (the recovery journal, a world's dirty cells).
 		// Adding one twice changes nothing; an observer must outlive the stack or be removed first. Not while the stack tells
 		// its observers.

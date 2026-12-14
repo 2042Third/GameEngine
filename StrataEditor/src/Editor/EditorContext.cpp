@@ -8,6 +8,7 @@
 #include "Editor/ExternalEditor.h"
 #include "Editor/GameExport.h"
 #include "Editor/InputSequence.h"
+#include "Editor/PrefabEditMode.h"
 #include "Editor/ProjectSamples.h"
 #include "Editor/ProjectThumbnail.h"
 #include "Editor/SceneRecovery.h"
@@ -31,6 +32,7 @@
 #include <Strata/Core/StringUtils.h>
 #include <Strata/Input/Input.h>
 #include <Strata/Input/InputActions.h>
+#include <Strata/Reflection/ComponentRegistry.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/Renderer.h>
@@ -50,6 +52,7 @@
 #include <unordered_set>
 #include <limits>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 namespace Strata
@@ -173,7 +176,9 @@ namespace Strata
 		{
 			if (!entry.Scene.IsValid())
 				return {};
-			if (!m_AssetManager || m_AssetManager->GetAssetType(entry.Scene) != AssetType::Scene)
+			// A prefab's entries are of prefab edit mode.
+			const AssetType type = m_AssetManager ? m_AssetManager->GetAssetType(entry.Scene) : AssetType::None;
+			if (type != AssetType::Scene && type != AssetType::Prefab)
 				return fmt::format("The scene {} ('{}') is no longer in the project", entry.Scene.ToString(), entry.ScenePath);
 			return {};
 		});
@@ -182,12 +187,19 @@ namespace Strata
 			SceneRecovery::ScenePaths scenes;
 			if (m_AssetManager)
 			{
-				for (const AssetMetadata& metadata : m_AssetManager->GetAllMetadata(AssetType::Scene))
-					scenes.emplace(metadata.Handle, metadata.Path);
+				// Prefabs too: their changes in prefab edit mode are journaled like a scene's.
+				for (const AssetType type : { AssetType::Scene, AssetType::Prefab })
+				{
+					for (const AssetMetadata& metadata : m_AssetManager->GetAllMetadata(type))
+						scenes.emplace(metadata.Handle, metadata.Path);
+				}
 			}
 			return scenes;
 		});
 		SetStatusProvider("recovery", [this]() { return m_Recovery->DescribeStatus(); });
+		// Prefab edit mode: the prefab edited alone and the scene parked behind it (null outside the mode).
+		SetStatusProvider("prefabEdit", [this]() { return CommandUtils::DescribePrefabEdit(*this); },
+			[this]() { return CommandUtils::DescribePrefabEdit(*this); });
 		// The Scene view's layout of views, as viewport.getLayout answers it.
 		SetStatusProvider("sceneLayout", [this]() { return DescribeSceneLayout(GetViewport()); });
 		// The world the edited scene is, when it is one (world.status has the details).
@@ -635,6 +647,10 @@ namespace Strata
 		}
 		m_ProjectMigrationResult = nullptr;
 		Stop();
+		// A prefab edited in prefab edit mode goes first (its unsaved changes kept as recovery data): the scene parked behind it
+		// is the one whose view is kept and whose changes are kept below.
+		if (m_ParkedScene)
+			RestoreParkedScene(activateBuiltinAssets ? DiscardNotice::ProjectCloses : DiscardNotice::None);
 		// The world reads the project's assets: it goes before them.
 		m_World.reset();
 		const bool hadProject = m_Project != nullptr;
@@ -647,7 +663,13 @@ namespace Strata
 				m_Viewport.GetVisibility().Prune(*m_EditScene, m_SceneHandle);
 			// Cameras of scenes deleted since are not kept.
 			if (m_AssetManager)
-				m_Viewport.PruneSceneCameras([this](AssetHandle scene) { return m_AssetManager->GetAssetType(scene) == AssetType::Scene; });
+			{
+				m_Viewport.PruneSceneCameras([this](AssetHandle scene)
+				{
+					const AssetType type = m_AssetManager->GetAssetType(scene);
+					return type == AssetType::Scene || type == AssetType::Prefab; // Prefabs keep their views of prefab edit mode
+				});
+			}
 			std::string error;
 			if (!m_Viewport.Save(GetViewportStateFile(), &error))
 				ST_WARN("The viewport state was not saved: {}", error);
@@ -697,6 +719,10 @@ namespace Strata
 	void EditorContext::ResetScene(Ref<Scene> scene, AssetHandle handle, DiscardNotice notice)
 	{
 		Stop();
+		// Prefab edit mode ends first (the prefab's unsaved changes kept as recovery data): what is replaced is the scene parked
+		// behind the prefab.
+		if (m_ParkedScene)
+			RestoreParkedScene(notice);
 		// Discarded changes name where the scene is now, also when it moved in this frame.
 		FollowSceneMoves();
 		// Unsaved changes of the scene that goes are written as recovery data first, so nothing is lost whatever replaced
@@ -847,9 +873,22 @@ namespace Strata
 			m_AssetManager->Scan(ScanImports::InBackground);
 		UpdateProjectMigration(true);
 		FinishAssetScan();
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		// A prefab being opened in prefab edit mode: its file is read on an I/O job, then it is prepared here.
+		while (m_PrefabLoad)
+		{
+			if (std::chrono::steady_clock::now() >= deadline)
+			{
+				CancelSceneLoad();
+				m_SceneLoadStatus.Error = "Opening the prefab took too long";
+				return false;
+			}
+			UpdateSceneLoad();
+			if (m_PrefabLoad)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
 		if (!m_SceneLoad)
 			return m_SceneLoadStatus.State == SceneLoadState::Ready;
-		const auto deadline = std::chrono::steady_clock::now() + timeout;
 		while (m_SceneLoad)
 		{
 			const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
@@ -884,8 +923,8 @@ namespace Strata
 			return true;
 		if (outError)
 		{
-			*outError = fmt::format("Scene {} is being opened ({:.0f}%): the edited scene is read-only until it replaces it (scene.loadStatus)",
-				m_SceneLoadStatus.Scene.ToString(), m_SceneLoadStatus.Progress * 100.0f);
+			*outError = fmt::format("{} {} is being opened ({:.0f}%): the edited scene is read-only until it replaces it (scene.loadStatus)",
+				m_SceneLoadStatus.Prefab ? "The prefab" : "Scene", m_SceneLoadStatus.Scene.ToString(), m_SceneLoadStatus.Progress * 100.0f);
 		}
 		return false;
 	}
@@ -899,6 +938,16 @@ namespace Strata
 			m_SceneLoadStatus.Error = "Opening the scene was cancelled";
 			m_SceneLoadStatus.Seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_SceneLoadStatus.Started).count();
 		}
+		if (m_PrefabLoad)
+		{
+			// Its read stops; the scene it read goes with it.
+			if (m_PrefabLoad->Reading)
+				m_PrefabLoad->Reading->Cancelled = true;
+			m_PrefabLoad.reset();
+			m_SceneLoadStatus.State = SceneLoadState::Cancelled;
+			m_SceneLoadStatus.Error = "Opening the prefab was cancelled";
+			m_SceneLoadStatus.Seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_SceneLoadStatus.Started).count();
+		}
 		if (!m_SceneLoad)
 			return;
 		m_SceneLoad->Request.Cancel();
@@ -910,6 +959,12 @@ namespace Strata
 
 	void EditorContext::UpdateSceneLoad(SceneWorkBudget* budget)
 	{
+		if (m_PrefabLoad)
+		{
+			ST_PROFILE_STAGE("Scene.Load");
+			UpdatePrefabLoad(budget);
+			return;
+		}
 		if (!m_SceneLoad)
 			return;
 		ST_PROFILE_STAGE("Scene.Load");
@@ -959,6 +1014,11 @@ namespace Strata
 		// What the previous scene used, this one's load did not bring in and the viewport does not request for this one in its
 		// first frames is released then.
 		m_AssetManager->ScheduleTrim(AssetResidency::c_SceneSwitchTrimFrames, AssetResidency::c_SceneSwitchTrimFrames, loaded);
+		RestoreOrFrameViews(handle);
+	}
+
+	void EditorContext::RestoreOrFrameViews(AssetHandle handle)
+	{
 		std::vector<uint32_t> unframed;
 		std::vector<AssetHandle> pendingMeshes;
 		SceneView& first = m_Viewport.GetView(1);
@@ -1039,6 +1099,13 @@ namespace Strata
 				*outError = "A world is saved in place (scene.save); world.create makes another";
 			return 0;
 		}
+		if (m_ParkedScene)
+		{
+			if (outError)
+				*outError = fmt::format("The prefab '{}' is open in prefab edit mode: it is saved in place (scene.save); to make another prefab of "
+					"it, go back to the scene (prefab.endEdit) and use prefab.create on an instance", m_EditScene->GetName());
+			return 0;
+		}
 		const std::filesystem::path path = FileSystem::FromUTF8(relativePath);
 		const AssetImporter* importer = AssetImporterRegistry::FindByExtension(StringUtils::ToLower(FileSystem::ToUTF8(path.extension())));
 		if (!importer || importer->GetType() != AssetType::Scene)
@@ -1079,6 +1146,15 @@ namespace Strata
 		DocumentSaveItem item;
 		item.Asset = handle;
 		item.NewPath = newPath;
+		if (m_ParkedScene)
+		{
+			// Prefab edit mode writes the prefab's document: its entities as they are, without prefab links (a prefab stores none),
+			// and its loaded copy takes the written version, so that new instances are made of it.
+			item.Write.Kind = SceneDocumentKind::Prefab;
+			if (const ComponentInfo* link = ComponentRegistry::Find<PrefabInstanceComponent>())
+				item.Write.LeaveOut.push_back(link);
+			item.Reload = true;
+		}
 		request.Items.push_back(std::move(item));
 		const SceneRecovery::SaveToken token = m_Recovery->BeginSave();
 		const uint64_t id = m_DocumentSaver.Submit(std::move(request), [this, handle, token, restore](const DocumentSaveStatus& status)
@@ -1122,7 +1198,9 @@ namespace Strata
 			return;
 		}
 		m_UndoStack.MarkSaved(status.SavePoint);
-		OnSceneSaved();
+		// The project's picture shows its scenes, not a prefab of prefab edit mode.
+		if (m_AssetManager && m_AssetManager->GetAssetType(handle) == AssetType::Scene)
+			OnSceneSaved();
 		const auto [sceneFile, scenePath] = GetSceneFile(handle);
 		const std::string baseHash = status.Items.empty() ? std::string() : Crypto::ToHex(status.Items.front().Sha256);
 		m_Recovery->OnSaved(handle, sceneFile, scenePath, baseHash, token, *m_EditScene, IsSceneModified());
@@ -1400,6 +1478,15 @@ namespace Strata
 			{
 				*outError = fmt::format("A scene is being opened ({}, {:.0f}%): play once it is open (scene.open answers then; scene.loadStatus)",
 					m_SceneLoadStatus.Scene.ToString(), m_SceneLoadStatus.Progress * 100.0f);
+			}
+			return false;
+		}
+		if (m_ParkedScene)
+		{
+			if (outError)
+			{
+				*outError = fmt::format("The prefab '{}' is open in prefab edit mode: go back to the scene first (prefab.endEdit, or Back in the "
+					"Hierarchy's breadcrumb), then play", m_EditScene->GetName());
 			}
 			return false;
 		}
@@ -2059,12 +2146,28 @@ namespace Strata
 		// The open under way would replace whatever is recovered now.
 		if (!CheckSceneEditable(outError))
 			return false;
+		// Changes made in prefab edit mode apply to the prefab opened in it: the scene edited now is parked, not discarded; only a
+		// prefab edited already gives way.
+		if (entry.Scene.IsValid() && m_AssetManager->GetAssetType(entry.Scene) == AssetType::Prefab)
+		{
+			if (m_ParkedScene && m_SceneHandle == entry.Scene && !IsSceneModified())
+				return true;
+			if (m_ParkedScene && IsSceneModified() && !force)
+			{
+				return fail(fmt::format("The prefab '{}' has unsaved changes, which recovering '{}' would discard: save them first or pass force: true",
+					m_EditScene->GetName(), entry.SceneName));
+			}
+			if (!BeginEditPrefab(entry.Scene, outError))
+				return false;
+			*outSceneLoad = m_SceneLoadStatus.ID;
+			return true;
+		}
 		const bool modified = IsSceneModified();
-		const bool replaces = !entry.Scene.IsValid() || m_SceneHandle != entry.Scene || modified;
-		if (replaces && modified && !force)
+		const bool replaces = !entry.Scene.IsValid() || m_SceneHandle != entry.Scene || modified || m_ParkedScene != nullptr;
+		if (replaces && HasUnsavedChanges() && !force)
 		{
 			return fail(fmt::format("The scene '{}' has unsaved changes, which recovering '{}' would discard: save them first or pass force: true",
-				m_EditScene->GetName(), entry.SceneName));
+				m_ParkedScene && !modified ? m_ParkedScene->Scene->GetName() : m_EditScene->GetName(), entry.SceneName));
 		}
 		if (!replaces)
 			return true;

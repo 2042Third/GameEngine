@@ -207,6 +207,17 @@ namespace Strata
 		// Writes the journal at once if it changed, whatever the timing. Returns whether a write (or the removal of the file
 		// of an unmodified scene) was asked for.
 		bool Flush(const Scene& scene, bool modified);
+		// The journal of a scene set aside while another is edited in its place (prefab edit mode parks the edited scene): what
+		// ParkScene keeps and ResumeScene takes back. Opaque to its holder.
+		struct ParkedJournal;
+		// The edited scene is set aside, not discarded (prefab edit mode): its changes are written now if they changed (not
+		// marked discarded: this editor still has them, and they are offered after a crash), and its journal is kept for
+		// ResumeScene. No journal follows anything until BeginScene starts one for the scene edited in its place. Saves of the
+		// scene in flight no longer concern the journal (their tokens do nothing).
+		Scope<ParkedJournal> ParkScene(const Scene& scene, bool modified);
+		// The scene ParkScene set aside is edited again: its journal follows it from where it stood. The journal of the scene
+		// edited meanwhile must have ended first (EndScene). A null journal starts none.
+		void ResumeScene(Scope<ParkedJournal> parked);
 		// Blocks until every file operation asked for has finished (the editor closing, tests).
 		void Wait();
 		bool IsBusy() const;
@@ -321,6 +332,21 @@ namespace Strata
 			std::optional<AppliedStep> Step; // Entity states; none for a change only a snapshot captures, or of the settings
 			bool NeedsSnapshot = false;      // A step of kind Other, or one without entity states
 		};
+	public:
+		struct ParkedJournal
+		{
+			Ref<Journal> Data;
+			std::vector<AppliedStep> PendingSteps;
+			bool Changed = false;
+			bool NeedsSnapshot = false;
+			bool Unjournaled = false;
+			std::string ScenePath;
+			std::string Skipped;
+			std::chrono::steady_clock::time_point LastChange;
+			std::chrono::steady_clock::time_point LastWrite;
+			uint64_t Writes = 0;
+		};
+	private:
 		// Records a step for the saves that write (BeginSave), as OnApplied records it for the journal.
 		void RetainStep(const EditorAction& action, bool undone, bool merged);
 		// Drops the kept steps no save needs any more.

@@ -167,6 +167,9 @@ namespace Strata
 		// The name editor.perf and renderStats give a FrameBound ("gpu", "cpu", "capped", "unknown").
 		const char* GetFrameBoundName(FrameBound bound);
 
+		// Prefab edit mode as editor.status's prefabEdit and prefab.edit report it: {prefab, path, name, modified, outerScene {scene,
+		// name, modified}}; null outside the mode.
+		nlohmann::json DescribePrefabEdit(const EditorContext& context);
 		// The "force" parameter of the commands that replace the edited scene (see CheckUnsavedChanges).
 		nlohmann::json ForceSchema();
 		// What a command that replaces the edited scene lets go of (CheckUnsavedChanges).

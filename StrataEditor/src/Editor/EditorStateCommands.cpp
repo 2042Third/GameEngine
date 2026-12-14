@@ -42,6 +42,30 @@ namespace Strata
 	namespace
 	{
 
+		// Whether recovery data is of a prefab's changes, made in prefab edit mode (it opens the prefab in that mode).
+		bool IsPrefabEntry(const EditorContext& context, const RecoveryEntry& entry)
+		{
+			return entry.Scene.IsValid() && context.GetAssetManager() && context.GetAssetManager()->GetAssetType(entry.Scene) == AssetType::Prefab;
+		}
+
+		// Whether applying recovery data replaces what is edited now (EditorContext::BeginRecovery): another scene, the scene
+		// with unsaved changes, or prefab edit mode. A prefab's data replaces only another prefab edited in prefab edit mode, or
+		// the prefab itself with unsaved changes; the scene parked or edited stays.
+		bool WouldRecoveryReplace(const EditorContext& context, const RecoveryEntry& entry)
+		{
+			if (IsPrefabEntry(context, entry))
+				return context.IsEditingPrefab() && (context.GetSceneHandle() != entry.Scene || context.IsSceneModified());
+			return !entry.Scene.IsValid() || context.GetSceneHandle() != entry.Scene || context.IsSceneModified() || context.IsEditingPrefab();
+		}
+
+		// Whether applying it discards unsaved changes (they are kept as recovery data).
+		bool WouldRecoveryDiscard(const EditorContext& context, const RecoveryEntry& entry)
+		{
+			if (!WouldRecoveryReplace(context, entry))
+				return false;
+			return IsPrefabEntry(context, entry) ? context.IsSceneModified() : context.HasUnsavedChanges();
+		}
+
 		// About four and a half hours at 60 frames per second.
 		constexpr int64_t c_MaxWaitFrames = 1'000'000;
 		// Frames editor.perf summarizes by default: two seconds at 60 frames per second.
@@ -655,8 +679,7 @@ namespace Strata
 						std::string error;
 						if (!progress->Begun)
 						{
-							const bool replaces = !data.Entry.Scene.IsValid() || context.GetSceneHandle() != data.Entry.Scene || context.IsSceneModified();
-							progress->Discarded = replaces && context.IsSceneModified();
+							progress->Discarded = WouldRecoveryDiscard(context, data.Entry);
 							if (!context.BeginRecovery(data, force, &progress->SceneLoad, &error))
 								return EditorCommandResult::Fail(error);
 							progress->Begun = true;
@@ -705,7 +728,7 @@ namespace Strata
 					const RecoveryEntry* entry = recovery.FindEntry(reference);
 					if (!entry)
 					{
-						if (const std::optional<FoundAsset> scene = FindAsset(reference); scene && scene->Type == AssetType::Scene)
+						if (const std::optional<FoundAsset> scene = FindAsset(reference); scene && (scene->Type == AssetType::Scene || scene->Type == AssetType::Prefab))
 						{
 							for (const RecoveryEntry& candidate : recovery.GetEntries())
 							{
@@ -726,8 +749,16 @@ namespace Strata
 					}
 					if (!entry->Applicable)
 						return EditorCommandResult::Fail(fmt::format("The recovery data '{}' cannot be applied: {}. Discard it with action \"discard\"", entry->Id, entry->Problem));
-					const bool replaces = !entry->Scene.IsValid() || context.GetSceneHandle() != entry->Scene || context.IsSceneModified();
-					if (replaces && !force)
+					if (!force && IsPrefabEntry(context, *entry))
+					{
+						// Prefab edit mode parks the edited scene: only a prefab edited already would be discarded.
+						if (WouldRecoveryDiscard(context, *entry))
+						{
+							return EditorCommandResult::Fail(fmt::format("The prefab '{}' has unsaved changes, which recovering '{}' would discard: save them "
+								"first (scene.save) or pass force: true", context.GetEditScene()->GetName(), entry->SceneName));
+						}
+					}
+					else if (!force && WouldRecoveryReplace(context, *entry))
 					{
 						if (std::optional<EditorCommandResult> refused = CheckUnsavedChanges(context, false, fmt::format("recovering '{}'", entry->SceneName), DiscardScope::Scene))
 							return std::move(*refused);
@@ -751,7 +782,9 @@ namespace Strata
 			"Overview of the editor; start here to orient yourself. The default answer is compact: engineVersion, project {open, name, path, "
 			"fileState: written, writing or unwritten (its last write failed: project.save)}, scene {name, scene, modified, entityCount, hidden and locked (entities hidden or locked for editing: viewport.getHidden)}, play "
 			"{state, paused, pendingSteps, running}, selection {count, primary}, undo {undo, redo}, errors {unread (errors logged since the last "
-			"log.read), scriptBuild {failed, errors}, scriptFault, importFailures}, assets {ready, loading, importing, scanning, failed}, saving and "
+			"log.read), scriptBuild {failed, errors}, scriptFault, importFailures}, assets {ready, loading, importing, scanning, failed}, saving, "
+			"prefabEdit (prefab edit mode, prefab.edit: {prefab, path, name, modified, outerScene {scene, name, modified}}, null outside it; scene "
+			"then describes the prefab) and "
 			"editor {launcher}. sections adds whole sections: engine (engineCommit, platform), project (directories, start scene, export settings, "
 			"fileError), selection (with inspectedAsset), undo (position, count), sceneLoad "
 			"(the scene scene.open or project.open is opening: {scene, startScene, state, progress}, null when none), memory (privateMB, "
@@ -888,7 +921,7 @@ namespace Strata
 					return arguments.Fail();
 				if (std::optional<EditorCommandResult> refused = CheckUnsavedChanges(context, force, "quitting", DiscardScope::Editor))
 					return std::move(*refused);
-				const bool modified = context.IsSceneModified();
+				const bool modified = context.HasUnsavedChanges();
 				const bool discardedSettings = context.HasUnwrittenProjectSettings();
 				const bool discardedPreferences = context.HasUnwrittenPreferences();
 				context.RequestQuit();

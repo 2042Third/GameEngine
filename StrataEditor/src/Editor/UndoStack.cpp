@@ -357,6 +357,37 @@ namespace Strata
 		m_SceneTrims = 0;
 	}
 
+	bool UndoStack::TakeHistory(ParkedHistory& outHistory)
+	{
+		if (m_Group)
+			return false;
+		outHistory = ParkedHistory();
+		for (Entry& entry : m_Entries)
+		{
+			outHistory.Actions.push_back(std::move(entry.Action));
+			outHistory.Serials.push_back(entry.Serial);
+		}
+		outHistory.Position = m_Position;
+		outHistory.SavedPosition = m_SavedPosition;
+		outHistory.SceneTrims = m_SceneTrims;
+		Clear();
+		return true;
+	}
+
+	bool UndoStack::RestoreHistory(ParkedHistory history)
+	{
+		if (m_Group || history.Actions.size() != history.Serials.size() || history.Position > history.Actions.size())
+			return false;
+		Clear();
+		for (size_t index = 0; index < history.Actions.size(); index++)
+			m_Entries.push_back(Entry { std::move(history.Actions[index]), history.Serials[index] });
+		m_Position = history.Position;
+		m_SavedPosition = history.SavedPosition;
+		m_SceneTrims = history.SceneTrims;
+		m_LastRecordedSerial = 0;
+		return true;
+	}
+
 	////////////////////////////////////////////////////////////////////////////////
 	// EditorActionGroup
 	////////////////////////////////////////////////////////////////////////////////

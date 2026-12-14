@@ -1,4 +1,5 @@
 #include "Editor/AssetEdit.h"
+#include "Editor/DocumentSaver.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
@@ -361,6 +362,11 @@ namespace Strata
 				const AssetType type = AssetManager::GetAssetType(handle);
 				if (type != AssetType::Prefab && type != AssetType::Model)
 					return EditorCommandResult::InvalidParameters(fmt::format("'{}' is a {}, not a prefab or model", parameters["prefab"].get<std::string>(), AssetTypeToString(type)));
+				if (handle == context.GetEditedPrefab())
+				{
+					return EditorCommandResult::Fail(fmt::format("'{}' is the prefab open in prefab edit mode: it cannot hold an instance of itself",
+						parameters["prefab"].get<std::string>()));
+				}
 				if (arguments.Has("instances") && (arguments.Has("parent") || components))
 					return EditorCommandResult::InvalidParameters("Pass either 'instances' or 'parent' and 'components', not both");
 
@@ -700,6 +706,152 @@ namespace Strata
 				}
 				return EditorCommandResult::Ok({ { "root", UUIDToJson(root.GetUUID()) }, { "prefab", UUIDToJson(prefab) } });
 			}, EditorCommandKind::Session });
+
+		// Edit kind, like scene.open: the edits after it apply to the prefab, so replays repeat it.
+		registry.Register(MayDefer({ "prefab.edit",
+			"Opens a prefab alone in prefab edit mode (as Blender's Tab enters editing): the prefab's entities, with the IDs its instances name, "
+			"become the edited scene, lit by the preview sun and sky when they have no light, and the edited scene is parked as it is, with its undo "
+			"history, selection, views and unsaved changes, until prefab.endEdit returns to it. Every edit command, edit.undo and scene.save "
+			"(which writes the prefab) work on the prefab meanwhile; play.start, scene.saveAs and instantiating the prefab into itself are "
+			"refused. Name the prefab (prefab) or an entity of one of its instances (entity). Models are refused (their content is their "
+			"import's). While another prefab is edited, it gives way (refused while it has unsaved changes, unless force is true: they are kept as "
+			"recovery data); the parked scene stays parked. Waits for saves in flight, then answers once the prefab is open: {prefab, path, name, "
+			"entities, outerScene {scene, name, modified}, discardedChanges, seconds, frames}. editor.status's prefabEdit and scene.loadStatus "
+			"report the mode and the opening.",
+			ObjectSchema({
+				{ "prefab", AssetSchema("The prefab to edit") },
+				{ "entity", EntitySchema("Or an entity of an instance of the prefab to edit (the active scene's)") },
+				{ "force", ForceSchema() } }),
+			AfterSaves([](EditorContext& context, const nlohmann::json& parameters)
+			{
+				CommandArguments arguments(parameters);
+				const bool force = arguments.GetBool("force", false);
+				AssetHandle prefab = UUID::Null();
+				if (parameters.contains("prefab") == parameters.contains("entity"))
+					arguments.SetError("Name either 'prefab' or 'entity'");
+				else if (parameters.contains("prefab"))
+					prefab = ResolveAsset(context, arguments, "prefab", AssetType::None);
+				else
+				{
+					const Entity root = GetInstanceRoot(arguments, *context.GetActiveScene());
+					if (arguments.IsValid())
+						prefab = PrefabInstances::GetPrefab(root);
+				}
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				if (context.IsPlaying())
+					return EditorCommandResult::Fail("Stop play mode first (play.stop): prefab edit mode replaces the edited scene");
+				std::string error;
+				if (!context.CheckSceneEditable(&error))
+					return EditorCommandResult::Fail(error);
+				if (context.GetEditedPrefab() == prefab)
+				{
+					nlohmann::json value = DescribePrefabEdit(context);
+					value["entities"] = context.GetEditScene()->GetEntityCount();
+					value["discardedChanges"] = false;
+					return EditorCommandResult::Ok(std::move(value));
+				}
+				// Only a prefab edited already would be replaced: the scene parked behind it (or the edited scene) is parked, never
+				// discarded.
+				const bool discards = context.IsEditingPrefab() && context.IsSceneModified();
+				if (discards && !force)
+				{
+					return EditorCommandResult::Fail(fmt::format("The prefab '{}' has unsaved changes, which editing {} would discard: save them first "
+						"(scene.save) or pass force: true to discard them (they are kept as recovery data, scene.recoveryStatus)",
+						context.GetEditScene()->GetName(), DescribeAssetName(context, prefab)));
+				}
+				if (!context.BeginEditPrefab(prefab, &error))
+					return EditorCommandResult::Fail(error);
+				const uint64_t id = context.GetSceneLoadStatus().ID;
+				return EditorCommandResult::Defer([id, discards, frames = uint64_t(0)](EditorContext& context) mutable -> std::optional<EditorCommandResult>
+				{
+					frames++;
+					const EditorSceneLoadStatus& status = context.GetSceneLoadStatus();
+					if (status.ID != id)
+						return EditorCommandResult::Fail("Opening the prefab was cancelled: another scene or prefab is being opened", EditorCommandError::Cancelled);
+					if (!status.IsFinished())
+						return std::nullopt;
+					if (status.State == SceneLoadState::Cancelled)
+						return EditorCommandResult::Fail(status.Error, EditorCommandError::Cancelled);
+					if (status.State == SceneLoadState::Failed)
+						return EditorCommandResult::Fail(status.Error);
+					nlohmann::json value = DescribePrefabEdit(context);
+					value["entities"] = context.GetEditScene()->GetEntityCount();
+					value["discardedChanges"] = discards;
+					value["seconds"] = status.Seconds;
+					value["frames"] = frames;
+					return EditorCommandResult::Ok(std::move(value));
+				});
+			}) }));
+
+		registry.Register(MayDefer({ "prefab.endEdit",
+			"Leaves prefab edit mode (prefab.edit) and returns to the parked scene as it was left: its history, selection and views. With save, "
+			"the prefab is written first (as scene.save writes it; a failed write fails the command and the mode stays). Unsaved changes of the "
+			"prefab are refused unless save or force is true (forced, they are kept as recovery data). Back in the scene, its instances of the prefab "
+			"take what changed except what each overrides, as one undo step on top of the scene's history (edit.undo takes it back). Waits for "
+			"saves in flight. Returns {prefab, scene (null for a scene never saved), name, saved, discardedChanges, updatedInstances}.",
+			ObjectSchema({
+				{ "save", BoolSchema("Write the prefab before leaving (default false)") },
+				{ "force", ForceSchema() } }),
+			AfterSaves([](EditorContext& context, const nlohmann::json& parameters)
+			{
+				CommandArguments arguments(parameters);
+				const bool save = arguments.GetBool("save", false);
+				const bool force = arguments.GetBool("force", false);
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				if (!context.IsEditingPrefab())
+					return EditorCommandResult::Fail("No prefab is open in prefab edit mode (prefab.edit opens one)");
+				std::string error;
+				if (!context.CheckSceneEditable(&error))
+					return EditorCommandResult::Fail(error);
+				const AssetHandle prefab = context.GetEditedPrefab();
+				auto end = [prefab](EditorContext& context, bool saved) -> EditorCommandResult
+				{
+					// The mode may have ended or moved to another prefab while the save wrote.
+					if (context.GetEditedPrefab() != prefab)
+						return EditorCommandResult::Fail("The prefab is no longer open in prefab edit mode", EditorCommandError::Cancelled);
+					const uint64_t propagated = context.GetPrefabSync().GetPropagationCount();
+					bool discarded = false;
+					std::string error;
+					if (!context.EndEditPrefab(&discarded, &error))
+						return EditorCommandResult::Fail(error);
+					const AssetHandle scene = context.GetSceneHandle();
+					return EditorCommandResult::Ok({
+						{ "prefab", UUIDToJson(prefab) },
+						{ "scene", scene.IsValid() ? UUIDToJson(scene) : nlohmann::json(nullptr) },
+						{ "name", context.GetEditScene()->GetName() },
+						{ "saved", saved },
+						{ "discardedChanges", discarded },
+						{ "updatedInstances", context.GetPrefabSync().GetPropagationCount() - propagated } });
+				};
+				if (!save || !context.IsSceneModified())
+				{
+					if (context.IsSceneModified() && !force)
+					{
+						return EditorCommandResult::Fail(fmt::format("The prefab '{}' has unsaved changes: pass save: true to write them first, or force: true "
+							"to discard them (they are kept as recovery data, scene.recoveryStatus)", context.GetEditScene()->GetName()));
+					}
+					return end(context, false);
+				}
+				const uint64_t id = context.BeginSaveScene(&error);
+				if (id == 0)
+					return EditorCommandResult::Fail(error);
+				return EditorCommandResult::Defer([id, end](EditorContext& context) -> std::optional<EditorCommandResult>
+				{
+					const std::optional<DocumentSaveStatus> status = context.GetDocumentSaver().GetStatus(id);
+					if (!status)
+						return EditorCommandResult::Fail("The prefab's save is no longer known");
+					if (!status->IsFinished())
+						return std::nullopt;
+					if (status->State != DocumentSaveState::Done)
+						return EditorCommandResult::Fail(fmt::format("The prefab could not be saved, so prefab edit mode stays: {}", status->Error));
+					// Published: the scene's history marked it saved. Edits made while it wrote keep it modified.
+					if (context.IsSceneModified())
+						return EditorCommandResult::Fail("The prefab changed while it was saved: save it again (scene.save) or pass force: true");
+					return end(context, true);
+				});
+			}) }));
 	}
 
 }

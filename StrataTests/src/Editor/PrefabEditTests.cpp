@@ -1,0 +1,458 @@
+#include <doctest/doctest.h>
+
+#include "Animation/SkinnedGltf.h"
+#include "Editor/CommandTestUtils.h"
+#include "Editor/EditorCommands.h"
+#include "Editor/EditorContext.h"
+#include "Editor/SceneRecovery.h"
+#include "Editor/UndoStack.h"
+#include "TestHelpers.h"
+
+#include <Strata/Asset/EditorAssetManager.h>
+#include <Strata/Core/FileSystem.h>
+#include <Strata/Core/JsonUtils.h>
+#include <Strata/Core/Timestep.h>
+#include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/RendererComponents.h>
+#include <Strata/Scene/Components.h>
+#include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
+
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+// Prefab edit mode (prefab.edit, prefab.endEdit; EditorContext::BeginEditPrefab): a prefab edited alone while the scene waits
+// behind it, parked with its history, selection and unsaved changes.
+
+using namespace Strata;
+
+namespace
+{
+
+	// Adds a delta to a value.
+	class CountAction final : public EditorAction
+	{
+	public:
+		CountAction(int& value, int delta)
+			: m_Value(value), m_Delta(delta)
+		{
+		}
+
+		const std::string& GetName() const override { return m_Name; }
+		bool Execute(std::string*) override { m_Value += m_Delta; return true; }
+		bool Undo(std::string*) override { m_Value -= m_Delta; return true; }
+	private:
+		int& m_Value;
+		int m_Delta;
+		std::string m_Name = "Count";
+	};
+
+	// An editor on a new basic3d project, whose saved start scene is Scenes/Main.stscene.
+	struct EditHarness
+	{
+		std::filesystem::path Directory;
+		EditorContext Context { EditorContextSpecification { false } };
+		EditorCommandRegistry Commands;
+
+		explicit EditHarness(const std::string& name, bool create = true)
+			: EditHarness(Tests::CreateTemporaryDirectory(name) / "Game", create)
+		{
+		}
+
+		EditHarness(const std::filesystem::path& directory, bool create)
+			: Directory(directory)
+		{
+			if (create)
+				Run("project.create", { { "directory", FileSystem::ToUTF8(Directory) }, { "name", "Game" }, { "template", "basic3d" } });
+			else
+				Run("project.open", { { "path", FileSystem::ToUTF8(Directory) } });
+		}
+
+		nlohmann::json Run(std::string_view name, const nlohmann::json& parameters = nlohmann::json::object())
+		{
+			return Tests::RunCommandToCompletion(Context, Commands, name, parameters);
+		}
+
+		// A command run to its end that must fail: its result.
+		EditorCommandResult Fail(std::string_view name, const nlohmann::json& parameters = nlohmann::json::object())
+		{
+			const EditorCommandResult result = Tests::CompleteCommand(Context, Commands.Execute(Context, name, parameters));
+			CHECK_FALSE(result.Success);
+			return result;
+		}
+
+		void Frames(int count)
+		{
+			for (int frame = 0; frame < count; frame++)
+				Context.Update(Timestep(1.0f / 60.0f));
+		}
+
+		std::string Create(const std::string& name, const nlohmann::json& parent = nullptr, float intensity = 1.0f)
+		{
+			nlohmann::json parameters = { { "name", name }, { "components", { { "PointLight", { { "Intensity", intensity } } } } } };
+			if (!parent.is_null())
+				parameters["parent"] = parent;
+			return Run("entity.create", parameters)["id"].get<std::string>();
+		}
+
+		// The edited scene's entity of that name (the prefab's while it is edited).
+		std::string Find(const std::string& name)
+		{
+			const Entity entity = Context.GetEditScene()->FindEntityByName(name);
+			REQUIRE_MESSAGE(entity, "No entity named ", name);
+			return entity.GetUUID().ToString();
+		}
+
+		double Intensity(const std::string& entity)
+		{
+			return Run("entity.get", { { "entity", entity } })["components"]["PointLight"]["Intensity"].get<double>();
+		}
+
+		void SetIntensity(const std::string& entity, float value)
+		{
+			Run("component.set", { { "entity", entity }, { "component", "PointLight" }, { "values", { { "Intensity", value } } } });
+		}
+
+		std::vector<std::string> History() { return Run("edit.history")["history"].get<std::vector<std::string>>(); }
+
+		// The prefab's file as stored, once the saves in flight are written.
+		nlohmann::json ReadPrefab(const std::string& path)
+		{
+			Context.GetDocumentSaver().FinishAll();
+			const std::optional<std::string> text = FileSystem::ReadText(Directory / "Assets" / FileSystem::FromUTF8(path));
+			REQUIRE(text);
+			const std::optional<nlohmann::json> document = JsonUtils::Parse(*text);
+			REQUIRE(document);
+			return *document;
+		}
+
+		nlohmann::json ReadPrefabEntity(const std::string& path, const std::string& name)
+		{
+			const nlohmann::json document = ReadPrefab(path);
+			for (const nlohmann::json& entity : document["Prefab"]["Entities"])
+			{
+				if (entity["Components"]["Name"]["Name"] == name)
+					return entity;
+			}
+			FAIL("The prefab has no entity named ", name);
+			return nullptr;
+		}
+
+		// The recovery entry of that path, if one is offered.
+		std::optional<nlohmann::json> FindOffer(const std::string& path)
+		{
+			const nlohmann::json status = Run("scene.recoveryStatus");
+			for (const nlohmann::json& entry : status["entries"])
+			{
+				if (entry["scenePath"] == path)
+					return entry;
+			}
+			return std::nullopt;
+		}
+	};
+
+	// A lamp with a bulb below it, saved as Prefabs/Lamp.stprefab and instantiated twice in the saved Main scene: the second
+	// instance overrides the lamp's intensity. The scene keeps the lamp selected and one unsaved change ("Unsaved").
+	struct LampScene
+	{
+		std::string Lamp, Prefab, Plain, Overriding, Unsaved;
+		std::vector<std::string> History;
+
+		explicit LampScene(EditHarness& harness)
+		{
+			Lamp = harness.Create("Lamp", nullptr, 2.0f);
+			harness.Create("Bulb", Lamp, 3.0f);
+			Prefab = harness.Run("prefab.create", { { "entities", { Lamp } }, { "path", "Prefabs/Lamp.stprefab" } })["asset"].get<std::string>();
+			Plain = harness.Run("prefab.instantiate", { { "prefab", Prefab } })["id"].get<std::string>();
+			Overriding = harness.Run("prefab.instantiate", { { "prefab", Prefab } })["id"].get<std::string>();
+			harness.SetIntensity(Overriding, 4.0f);
+			harness.Run("scene.save");
+			Unsaved = harness.Run("entity.create", { { "name", "Unsaved" } })["id"].get<std::string>();
+			harness.Run("selection.set", { { "entities", { Plain } } });
+			History = harness.History();
+			REQUIRE(harness.Run("scene.info")["modified"] == true);
+		}
+	};
+
+}
+
+TEST_SUITE("Editor.PrefabEdit")
+{
+	TEST_CASE("UndoStack hands its history over and takes it back whole, as a new generation, without telling observers")
+	{
+		UndoStack stack;
+		int value = 0;
+		REQUIRE(stack.Execute(CreateScope<CountAction>(value, 1)));
+		REQUIRE(stack.Execute(CreateScope<CountAction>(value, 1)));
+		stack.MarkSaved();
+		REQUIRE(stack.Execute(CreateScope<CountAction>(value, 1)));
+		REQUIRE(stack.Undo());
+		CHECK(value == 2);
+		const UndoStack::SavePoint before = stack.GetSavePoint();
+
+		UndoStack::ParkedHistory parked;
+		REQUIRE(stack.TakeHistory(parked));
+		CHECK_FALSE(stack.CanUndo());
+		CHECK_FALSE(stack.CanRedo());
+		CHECK(stack.GetSavePoint().Generation != before.Generation);
+		int other = 0;
+		REQUIRE(stack.Execute(CreateScope<CountAction>(other, 5)));
+
+		REQUIRE(stack.RestoreHistory(std::move(parked)));
+		CHECK(stack.GetPosition() == 2);
+		CHECK_FALSE(stack.IsModified());
+		CHECK(stack.CanRedo());
+		REQUIRE(stack.Redo());
+		CHECK(value == 3);
+		CHECK(stack.IsModified());
+		REQUIRE(stack.Undo());
+		REQUIRE(stack.Undo());
+		REQUIRE(stack.Undo());
+		CHECK(value == 0);
+		CHECK_FALSE(stack.CanUndo());
+		CHECK(other == 5);
+
+		// Not while steps are grouped: the group would end in another history.
+		REQUIRE(stack.BeginGroup("Group"));
+		UndoStack::ParkedHistory grouped;
+		CHECK_FALSE(stack.TakeHistory(grouped));
+		CHECK(stack.CancelGroup());
+	}
+
+	TEST_CASE("prefab.edit opens the prefab alone; the scene waits with its history, selection and unsaved changes")
+	{
+		EditHarness harness("PrefabEditParks");
+		const LampScene setup(harness);
+
+		const nlohmann::json opened = harness.Run("prefab.edit", { { "prefab", "Prefabs/Lamp.stprefab" } });
+		CHECK(opened["prefab"] == setup.Prefab);
+		CHECK(opened["path"] == "Prefabs/Lamp.stprefab");
+		CHECK(opened["name"] == "Lamp");
+		CHECK(opened["entities"] == 2);
+		CHECK(opened["modified"] == false);
+		CHECK(opened["discardedChanges"] == false);
+		CHECK(opened["outerScene"]["name"] == "Main");
+		CHECK(opened["outerScene"]["modified"] == true);
+		CHECK(harness.Context.IsEditingPrefab());
+		CHECK(harness.Context.GetEditScene()->GetEntityCount() == 2);
+		CHECK_FALSE(harness.Context.GetEditScene()->FindEntityByName("Unsaved"));
+		CHECK(harness.History().empty());
+		CHECK(harness.Context.GetSelection().empty());
+		const nlohmann::json status = harness.Run("editor.status");
+		CHECK(status["prefabEdit"]["prefab"] == setup.Prefab);
+		CHECK(status["prefabEdit"]["outerScene"]["modified"] == true);
+		CHECK(status["scene"]["name"] == "Lamp");
+
+		// The prefab's entities keep the IDs its instances name.
+		const std::string lamp = harness.Find("Lamp");
+		CHECK(lamp == harness.Context.GetParkedScene()->GetEntityByUUID(*UUIDFromJson(nlohmann::json(setup.Plain)))
+			.GetComponent<PrefabInstanceComponent>().PrefabEntityID.ToString());
+
+		// Edits are the prefab's, with an undo history of their own; scene.save writes the prefab, without links.
+		harness.SetIntensity(lamp, 7.0f);
+		CHECK(harness.History().size() == 1);
+		CHECK(harness.Run("scene.info")["modified"] == true);
+		harness.Run("scene.save");
+		CHECK(harness.Run("scene.info")["modified"] == false);
+		const nlohmann::json stored = harness.ReadPrefabEntity("Prefabs/Lamp.stprefab", "Lamp");
+		CHECK(stored["Components"]["PointLight"]["Intensity"] == 7.0);
+		CHECK(stored["ID"] == lamp);
+		CHECK_FALSE(stored["Components"].contains("PrefabInstance"));
+		CHECK(harness.ReadPrefab("Prefabs/Lamp.stprefab")["Strata"]["Format"] == "Prefab");
+
+		// Back: the scene as it was left, whose instances took the change except where they override it, in one step on top.
+		const nlohmann::json back = harness.Run("prefab.endEdit");
+		CHECK(back["prefab"] == setup.Prefab);
+		CHECK(back["name"] == "Main");
+		CHECK(back["saved"] == false);
+		CHECK(back["discardedChanges"] == false);
+		CHECK_FALSE(harness.Context.IsEditingPrefab());
+		CHECK(harness.Run("editor.status")["prefabEdit"].is_null());
+		CHECK(harness.Context.GetEditScene()->FindEntityByName("Unsaved"));
+		CHECK(harness.Context.GetSelection() == std::vector<UUID> { *UUIDFromJson(nlohmann::json(setup.Plain)) });
+		CHECK(harness.Intensity(setup.Plain) == 7.0);
+		CHECK(harness.Intensity(setup.Overriding) == 4.0);
+		std::vector<std::string> expected = setup.History;
+		expected.push_back("Update Instances of Lamp");
+		CHECK(harness.History() == expected);
+		CHECK(harness.Run("scene.info")["modified"] == true);
+
+		// The scene's own history goes on below it.
+		harness.Run("edit.undo");
+		CHECK(harness.Intensity(setup.Plain) == 2.0);
+		harness.Run("edit.undo");
+		CHECK_FALSE(harness.Context.GetEditScene()->FindEntityByName("Unsaved"));
+		CHECK(harness.Run("scene.info")["modified"] == false);
+	}
+
+	TEST_CASE("Prefab edit mode refuses models, play, Save As, the prefab inside itself and leaving with unsaved changes")
+	{
+		EditHarness harness("PrefabEditRefusals");
+		const LampScene setup(harness);
+		REQUIRE(FileSystem::CreateDirectories(harness.Directory / "Assets" / "Models"));
+		REQUIRE(FileSystem::WriteBytes(harness.Directory / "Assets" / "Models" / "Arm.gltf", Tests::CreateSkinnedArmGltf()));
+		harness.Context.GetAssetManager()->Scan();
+		REQUIRE(harness.Context.GetAssetManager()->FindAssetByPath("Models/Arm.gltf").IsValid());
+
+		CHECK(harness.Fail("prefab.edit", { { "prefab", "Models/Arm.gltf" } }).Error.find("imported model") != std::string::npos);
+		CHECK(harness.Fail("prefab.edit", { { "prefab", "Scenes/Main.stscene" } }).Error.find("not a prefab") != std::string::npos);
+		harness.Fail("prefab.edit");
+		harness.Fail("prefab.edit", { { "prefab", setup.Prefab }, { "entity", setup.Plain } });
+		harness.Fail("prefab.edit", { { "entity", setup.Unsaved } });
+		CHECK(harness.Fail("prefab.endEdit").Error.find("No prefab") != std::string::npos);
+		CHECK_FALSE(harness.Context.IsEditingPrefab());
+
+		// An instance's entity names its prefab; asking again for the same prefab changes nothing.
+		harness.Run("prefab.edit", { { "entity", setup.Overriding } });
+		REQUIRE(harness.Context.IsEditingPrefab());
+		harness.SetIntensity(harness.Find("Lamp"), 5.0f);
+		CHECK(harness.Run("prefab.edit", { { "prefab", setup.Prefab } })["modified"] == true);
+		CHECK(harness.History().size() == 1);
+
+		CHECK(harness.Fail("play.start").Error.find("prefab") != std::string::npos);
+		CHECK_FALSE(harness.Context.IsPlaying());
+		CHECK(harness.Fail("scene.saveAs", { { "path", "Scenes/Copy.stscene" } }).Error.find("prefab") != std::string::npos);
+		CHECK(harness.Fail("prefab.instantiate", { { "prefab", setup.Prefab } }).Error.find("itself") != std::string::npos);
+		const std::string placed = harness.Fail("asset.place", { { "asset", setup.Prefab }, { "point", { 0, 0, 0 } } }).Error;
+		CHECK_MESSAGE(placed.find("itself") != std::string::npos, placed);
+		CHECK(harness.Context.GetEditScene()->GetEntityCount() == 2);
+
+		// Leaving with unsaved changes needs save or force; scene.new names both documents and leaves nothing changed.
+		CHECK(harness.Fail("prefab.endEdit").Error.find("unsaved changes") != std::string::npos);
+		const std::string refused = harness.Fail("scene.new").Error;
+		CHECK(refused.find("prefab 'Lamp'") != std::string::npos);
+		CHECK(refused.find("scene 'Main'") != std::string::npos);
+		CHECK(harness.Context.IsEditingPrefab());
+
+		// save: the prefab is written, then the scene comes back.
+		const nlohmann::json back = harness.Run("prefab.endEdit", { { "save", true } });
+		CHECK(back["saved"] == true);
+		CHECK(back["discardedChanges"] == false);
+		CHECK_FALSE(harness.Context.IsEditingPrefab());
+		CHECK(harness.ReadPrefabEntity("Prefabs/Lamp.stprefab", "Lamp")["Components"]["PointLight"]["Intensity"] == 5.0);
+		CHECK(harness.Intensity(setup.Plain) == 5.0);
+		CHECK(harness.Intensity(setup.Overriding) == 4.0);
+	}
+
+	TEST_CASE("Forced away, a prefab's changes are kept as recovery data, which reopens prefab edit mode")
+	{
+		EditHarness harness("PrefabEditForced");
+		const LampScene setup(harness);
+		harness.Run("prefab.edit", { { "prefab", setup.Prefab } });
+		harness.SetIntensity(harness.Find("Lamp"), 6.0f);
+
+		const nlohmann::json back = harness.Run("prefab.endEdit", { { "force", true } });
+		CHECK(back["discardedChanges"] == true);
+		CHECK(harness.ReadPrefabEntity("Prefabs/Lamp.stprefab", "Lamp")["Components"]["PointLight"]["Intensity"] == 2.0);
+		CHECK(harness.Intensity(setup.Plain) == 2.0);
+		CHECK(harness.History() == setup.History);
+
+		const std::optional<nlohmann::json> offer = harness.FindOffer("Prefabs/Lamp.stprefab");
+		REQUIRE(offer);
+		CHECK((*offer)["applicable"] == true);
+		// Applying it edits the prefab again: the scene with its unsaved changes is parked, not discarded.
+		const nlohmann::json recovered = harness.Run("scene.recover", { { "scene", "Prefabs/Lamp.stprefab" }, { "action", "apply" } });
+		CHECK(recovered["discardedChanges"] == false);
+		REQUIRE(harness.Context.IsEditingPrefab());
+		CHECK(harness.Intensity(harness.Find("Lamp")) == 6.0);
+		CHECK(harness.Run("scene.info")["modified"] == true);
+		CHECK(harness.Context.IsParkedSceneModified());
+		harness.Run("edit.undo");
+		CHECK(harness.Intensity(harness.Find("Lamp")) == 2.0);
+	}
+
+	TEST_CASE("Another prefab gives way only once its changes are saved or forced away; the scene stays parked")
+	{
+		EditHarness harness("PrefabEditSwitch");
+		const LampScene setup(harness);
+		const std::string crate = harness.Create("Crate");
+		const std::string cratePrefab = harness.Run("prefab.create", { { "entities", { crate } }, { "path", "Prefabs/Crate.stprefab" } })["asset"]
+			.get<std::string>();
+		const std::vector<std::string> history = harness.History();
+
+		harness.Run("prefab.edit", { { "prefab", setup.Prefab } });
+		harness.SetIntensity(harness.Find("Lamp"), 8.0f);
+		CHECK(harness.Fail("prefab.edit", { { "prefab", cratePrefab } }).Error.find("unsaved changes") != std::string::npos);
+		CHECK(harness.Context.GetEditedPrefab() == *UUIDFromJson(nlohmann::json(setup.Prefab)));
+
+		const nlohmann::json opened = harness.Run("prefab.edit", { { "prefab", cratePrefab }, { "force", true } });
+		CHECK(opened["discardedChanges"] == true);
+		CHECK(opened["name"] == "Crate");
+		CHECK(harness.History().empty());
+		CHECK(harness.FindOffer("Prefabs/Lamp.stprefab"));
+
+		harness.Run("prefab.endEdit");
+		CHECK_FALSE(harness.Context.IsEditingPrefab());
+		CHECK(harness.Context.GetEditScene()->GetName() == "Main");
+		CHECK(harness.History() == history);
+		CHECK(harness.Intensity(setup.Plain) == 2.0);
+	}
+
+	TEST_CASE("A scene command in prefab edit mode brings the parked scene back first; forced, both kinds of changes are recoverable")
+	{
+		EditHarness harness("PrefabEditSceneNew");
+		const LampScene setup(harness);
+		harness.Run("prefab.edit", { { "prefab", setup.Prefab } });
+
+		// Only the parked scene has unsaved changes: they are named.
+		CHECK(harness.Fail("scene.open", { { "scene", "Scenes/Main.stscene" } }).Error.find("parked") != std::string::npos);
+		harness.SetIntensity(harness.Find("Lamp"), 3.0f);
+		const nlohmann::json created = harness.Run("scene.new", { { "force", true } });
+		CHECK(created["discardedChanges"] == true);
+		CHECK_FALSE(harness.Context.IsEditingPrefab());
+		CHECK(harness.Context.GetEditScene()->GetEntityCount() == 0);
+		CHECK(harness.History().empty());
+		CHECK(harness.FindOffer("Prefabs/Lamp.stprefab"));
+		CHECK(harness.FindOffer("Scenes/Main.stscene"));
+
+		// The parked scene's changes come back into it.
+		harness.Run("scene.recover", { { "scene", "Scenes/Main.stscene" }, { "action", "apply" } });
+		CHECK_FALSE(harness.Context.IsEditingPrefab());
+		CHECK(harness.Context.GetEditScene()->FindEntityByName("Unsaved"));
+	}
+
+	TEST_CASE("What a crash in prefab edit mode left is offered as the prefab's, and applying it edits the prefab with it")
+	{
+		const std::filesystem::path project = Tests::CreateTemporaryDirectory("PrefabEditCrash") / "Game";
+		std::filesystem::path journal;
+		nlohmann::json header;
+		std::string body;
+		{
+			EditHarness harness(project, true);
+			const LampScene setup(harness);
+			harness.Run("scene.save");
+			harness.Run("prefab.edit", { { "prefab", setup.Prefab } });
+			harness.Run("entity.create", { { "name", "Crashed" }, { "parent", harness.Find("Lamp") } });
+			harness.Context.GetRecovery().Flush(*harness.Context.GetEditScene(), harness.Context.IsSceneModified());
+			harness.Context.GetRecovery().Wait();
+			const std::filesystem::path directory = project / ".strata" / SceneRecovery::c_DirectoryName;
+			for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(directory))
+			{
+				if (FileSystem::ToUTF8(entry.path().extension()) == SceneRecovery::c_FileExtension)
+					journal = entry.path();
+			}
+			REQUIRE_FALSE(journal.empty());
+			const std::optional<std::string> text = FileSystem::ReadText(journal);
+			REQUIRE(text);
+			header = *JsonUtils::Parse(std::string_view(*text).substr(0, text->find('\n')));
+			body = text->substr(text->find('\n') + 1);
+			CHECK(header["ScenePath"] == "Prefabs/Lamp.stprefab");
+		}
+
+		// As a crash leaves it: its process is gone (another start time).
+		header["Owner"]["ProcessStartTime"] = header["Owner"]["ProcessStartTime"].get<uint64_t>() + 1;
+		REQUIRE(FileSystem::WriteText(journal, JsonUtils::Dump(header) + "\n" + body));
+		EditHarness harness(project, false);
+		const std::optional<nlohmann::json> offer = harness.FindOffer("Prefabs/Lamp.stprefab");
+		REQUIRE(offer);
+		CHECK((*offer)["applicable"] == true);
+		harness.Run("scene.recover", { { "scene", (*offer)["id"] }, { "action", "apply" } });
+		REQUIRE(harness.Context.IsEditingPrefab());
+		CHECK(harness.Context.GetEditScene()->FindEntityByName("Crashed"));
+		CHECK(harness.Context.GetParkedScene()->GetName() == "Main");
+		harness.Run("prefab.endEdit", { { "save", true } });
+		CHECK(harness.ReadPrefab("Prefabs/Lamp.stprefab")["Prefab"]["Entities"].size() == 3);
+	}
+}

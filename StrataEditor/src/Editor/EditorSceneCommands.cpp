@@ -399,7 +399,7 @@ namespace Strata
 					return arguments.Fail();
 				if (std::optional<EditorCommandResult> refused = CheckUnsavedChanges(context, force, "starting a new scene", DiscardScope::Scene))
 					return std::move(*refused);
-				const bool discarded = context.IsSceneModified();
+				const bool discarded = context.HasUnsavedChanges();
 				if (!context.NewScene(name, templateId))
 					return EditorCommandResult::Fail(fmt::format("The template '{}' could not be applied", templateId));
 				return EditorCommandResult::Ok({ { "discardedChanges", discarded } });
@@ -423,7 +423,7 @@ namespace Strata
 					return arguments.Fail();
 				if (std::optional<EditorCommandResult> refused = CheckUnsavedChanges(context, force, fmt::format("opening the scene {}", parameters["scene"].dump()), DiscardScope::Scene))
 					return std::move(*refused);
-				return OpenSceneAndWait(context, handle, context.IsSceneModified());
+				return OpenSceneAndWait(context, handle, context.HasUnsavedChanges());
 			}) }));
 
 		registry.Register(MayDefer({ "scene.loadStatus",

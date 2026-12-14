@@ -554,6 +554,8 @@ namespace Strata
 					return EditorCommandResult::InvalidParameters(fmt::format("'{}' is a {}: asset.place places prefabs, models and meshes (component.set gives a "
 						"mesh renderer a material)", reference, AssetTypeToString(type)));
 				}
+				if (found->Handle == context.GetEditedPrefab())
+					return EditorCommandResult::Fail(fmt::format("'{}' is the prefab open in prefab edit mode: it cannot hold an instance of itself", reference));
 
 				// Exactly one place to put it, and the options that go with it.
 				const bool hasRay = arguments.Has("ray");

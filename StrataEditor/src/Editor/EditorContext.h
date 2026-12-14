@@ -150,6 +150,7 @@ namespace Strata
 		uint64_t ID = 0;                      // 0 before the first load
 		AssetHandle Scene = UUID::Null();
 		bool StartScene = false;              // The project's start scene, opened with the project (BeginOpenProject)
+		bool Prefab = false;                  // A prefab opened in prefab edit mode (BeginEditPrefab): Scene is the prefab
 		SceneLoadState State = SceneLoadState::Cancelled;
 		float Progress = 0.0f;                // Of the scene and everything it uses (SceneLoadRequest::GetProgress)
 		std::string Error;                    // Why it failed or was cancelled
@@ -258,8 +259,9 @@ namespace Strata
 		// for tools and tests, never in a frame. False when the load failed, was cancelled or took longer than `timeout` (it is
 		// then cancelled); GetSceneLoadStatus says why.
 		bool WaitForSceneLoad(std::chrono::milliseconds timeout = std::chrono::minutes(2));
-		// A scene is being opened (BeginOpenScene) and has not replaced the edited scene yet.
-		bool IsSceneLoading() const { return m_SceneLoad != nullptr || m_StartSceneAfterScan.IsValid(); }
+		// A scene is being opened (BeginOpenScene), or a prefab in prefab edit mode (BeginEditPrefab), and has not replaced the
+		// edited scene yet.
+		bool IsSceneLoading() const { return m_SceneLoad != nullptr || m_PrefabLoad != nullptr || m_StartSceneAfterScan.IsValid(); }
 		// The edited scene cannot change while a scene is being opened (edits of a running copy are allowed): false, with the
 		// reason, then. Code that edits the scene outside SceneEditTransaction/CommitEdit (which rolls such edits back) checks it.
 		bool CheckSceneEditable(std::string* outError = nullptr) const;
@@ -306,6 +308,42 @@ namespace Strata
 		bool IsSceneModified() const { return m_UndoStack.IsModified(); }
 
 		const Ref<Scene>& GetEditScene() const { return m_EditScene; }
+
+		//////////////////////////////////////////////////////////////////////////
+		// Prefab edit mode
+		//////////////////////////////////////////////////////////////////////////
+
+		// Prefab edit mode (prefab.edit; Docs/Manual/Prefabs.md): a prefab of the project opened alone as the edited scene, its
+		// entities with the prefab's own IDs where the prefab puts them, while the scene it was opened from is parked: loaded
+		// but not updated, with its undo history, selection, recovery journal, views' cameras, 3D cursor and world set aside.
+		// Edits, undo, saving (BeginSaveScene writes the prefab) and recovery work on the prefab as they work on a scene; play
+		// mode is refused. Replacing the edited scene in any way (ResetScene) leaves the mode first, keeping the prefab's unsaved
+		// changes as recovery data, then replaces the scene that was parked.
+		//
+		// Starts opening a prefab in prefab edit mode: its file is read into a scene on an I/O job, then prepared for the viewport
+		// over frames, reported as a scene load (GetSceneLoadStatus with Prefab set; IsSceneLoading, CancelSceneLoad and
+		// WaitForSceneLoad cover it), and Update makes it the edited scene once it is ready, parking the scene edited until then.
+		// When a prefab is edited already, the new one replaces it (its unsaved changes kept as recovery data) and the parked
+		// scene stays parked. Fails, changing nothing, without a project, while playing, for models (their content is their
+		// import's) and for other assets.
+		bool BeginEditPrefab(AssetHandle prefab, std::string* outError = nullptr);
+		bool IsEditingPrefab() const { return m_ParkedScene != nullptr; }
+		// The prefab edited in prefab edit mode; null otherwise.
+		AssetHandle GetEditedPrefab() const { return IsEditingPrefab() ? m_SceneHandle : UUID::Null(); }
+		// The scene parked behind the prefab and its asset (null when none is parked, or for a scene never saved), and whether it
+		// has unsaved changes (it cannot change while it is parked).
+		Ref<Scene> GetParkedScene() const;
+		AssetHandle GetParkedSceneHandle() const;
+		bool IsParkedSceneModified() const;
+		// The unsaved changes replacing the edited scene would discard: the edited scene's, and in prefab edit mode also the
+		// parked scene's.
+		bool HasUnsavedChanges() const { return IsSceneModified() || IsParkedSceneModified(); }
+		// Leaves prefab edit mode (prefab.endEdit, the breadcrumb's Back): the prefab's scene goes (unsaved changes are kept as
+		// recovery data and posted, as ResetScene keeps a scene's; *outDiscarded says whether there were any), and the parked
+		// scene is edited again as it was left, history, selection and views included. Its instances of prefabs that changed
+		// meanwhile then take the change except what they override (PrefabSync::OnSceneOpened: one undo step per prefab).
+		// False, with the reason, when no prefab is edited, or while a scene or prefab is being opened.
+		bool EndEditPrefab(bool* outDiscarded = nullptr, std::string* outError = nullptr);
 		// The animation preview of the edited scene: its animators show their skeleton's rest pose, or what animation.preview
 		// asked of them, while it does not play, without changing the scene. Made with every edited scene (another edited
 		// scene starts without requests); Update advances it.
@@ -746,6 +784,22 @@ namespace Strata
 		// Replaces the edited scene. Unsaved changes of the scene that goes are written as recovery data first, and the
 		// person hears that they were discarded and by whom (NotifyDiscardedChanges).
 		void ResetScene(Ref<Scene> scene, AssetHandle handle, DiscardNotice notice = DiscardNotice::Recoverable);
+		// The views' cameras for a scene that just became the edited one: where they were when it was last shown, or framed on
+		// what it renders (and framed again once its loading meshes are in, UpdatePendingFrame).
+		void RestoreOrFrameViews(AssetHandle handle);
+		// Prefab edit mode (PrefabEditMode.cpp). The prefab load's I/O job reads the prefab's file into a scene.
+		void StartPrefabRead();
+		// Advances the prefab being opened and enters prefab edit mode once it is ready (UpdateSceneLoad).
+		void UpdatePrefabLoad(SceneWorkBudget* budget);
+		// Makes a prefab's scene the edited one: parks the edited scene, or drops a prefab edited already.
+		void EnterPrefabEdit(Ref<Scene> scene, AssetHandle prefab);
+		// Sets the edited scene aside (prefab edit mode starts).
+		void ParkEditedScene();
+		// The edited prefab's scene goes: its unsaved changes are kept as recovery data and posted (`notice`), its view kept for
+		// when it opens again. The edited scene is empty until another takes its place.
+		void DropPrefabScene(DiscardNotice notice);
+		// Leaves prefab edit mode: DropPrefabScene, then the parked scene is the edited one again, as it was left.
+		void RestoreParkedScene(DiscardNotice notice);
 		// Posts that the unsaved changes of `sceneName` were discarded, naming who did it (the command running now: the
 		// person, an agent, a command script) and where they are kept.
 		void NotifyDiscardedChanges(const std::string& sceneName, DiscardOutcome outcome, const std::string& reason, DiscardNotice notice);
@@ -1052,6 +1106,12 @@ namespace Strata
 			std::string Error; // The World document's write failed (or could not be made)
 		};
 		WorldSaveState m_WorldSave;
+		// Prefab edit mode (PrefabEditMode.h): the prefab being opened, and the scene parked while a prefab is edited. Declared
+		// last, after the undo stack and the recovery journal the parked scene's history and world refer to: they go first.
+		struct PrefabLoad;
+		struct ParkedScene;
+		Scope<PrefabLoad> m_PrefabLoad;
+		Scope<ParkedScene> m_ParkedScene;
 	};
 
 }
