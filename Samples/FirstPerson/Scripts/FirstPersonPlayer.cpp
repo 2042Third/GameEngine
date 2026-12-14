@@ -127,15 +127,20 @@ void FirstPersonPlayer::Walk(float deltaTime)
 	const float speed = Input::IsActionDown(FirstPerson::c_RunAction) ? RunSpeed : WalkSpeed;
 	const glm::vec3 wanted = (flatForward * move.y + right * move.x) * speed;
 	const float acceleration = Acceleration * (Grounded ? 1.0f : AirControl);
-	m_Velocity = MoveTowards(m_Velocity, wanted, acceleration * deltaTime);
-	// Against a wall the controller slides: keep asking for what it actually manages, so stepping away is immediate.
+	// Against a wall the controller slides: when it managed much less than the last frame asked, ask from what it actually
+	// managed, so stepping away is immediate. The comparison is with the last request, before this frame's acceleration,
+	// and allows what one fixed step's acceleration adds before the controller reports it (frames between steps): compared
+	// after the acceleration, a frame longer than 0.5 / Acceleration seconds (below about 56 frames per second, or at 30
+	// steps per second) asked for more than the standing player's 0 + 0.5 and took it all back, so the player never walked.
 	if (Grounded)
 	{
 		const glm::vec3 actual = controller.GetVelocity();
 		const glm::vec2 actualFlat(actual.x, actual.z);
-		if (glm::length(actualFlat) + 0.5f < glm::length(glm::vec2(m_Velocity.x, m_Velocity.z)))
-			m_Velocity = MoveTowards(m_Velocity, glm::vec3(actual.x, 0.0f, actual.z), acceleration * deltaTime);
+		const float tolerance = 0.5f + acceleration * Time::GetFixedDeltaTime();
+		if (glm::length(actualFlat) + tolerance < glm::length(glm::vec2(m_Velocity.x, m_Velocity.z)))
+			m_Velocity = glm::vec3(actual.x, 0.0f, actual.z);
 	}
+	m_Velocity = MoveTowards(m_Velocity, wanted, acceleration * deltaTime);
 	controller.Move(m_Velocity);
 
 	// Jumps: a press waits JumpGrace for the ground, and the ground stays JumpGrace after a ledge.
