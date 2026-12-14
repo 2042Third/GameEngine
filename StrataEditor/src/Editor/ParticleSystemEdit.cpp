@@ -20,25 +20,31 @@ namespace Strata
 	{
 
 		// The presets' contents. Starting values from the study's look-dev notes (research/vfx.md, 4.8): flames of the order
-		// of 10^4 nits, sparks 5 * 10^4, lit smoke and dust with the albedos of wood smoke and dry soil. No textures: the
-		// renderer's soft dot, so the flames are many small, half additive dots that merge into one body, and the dust is
-		// dense enough to read on dark ground in shade (judged in the showcase at golden hour, with and without TAA).
+		// of 10^4 nits, sparks 5 * 10^4, lit smoke and dust with the albedos of wood smoke and dry soil. No textures: flames,
+		// smoke and dust draw the renderer's puff (Shape), whose ragged edge and uneven inside keep them from reading as balls.
+		// The flames' color is a blackbody's path from 2100 K down to 1200 K with its brightness falling as it cools (a real
+		// flame's tips are far dimmer than its base), so that the body stays orange under the tone mapper's shoulder at dusk
+		// instead of washing out; they grow about twice as tall as wide, as tongues of flame do. Sparks bounce on a plane through the effect's origin (where placement puts it on a surface).
+		// Smoke and fire smoke stop at colliders (a room's ceiling) and fade near the camera. Judged in the showcase at golden
+		// hour and at twilight and in the basic 3D template at noon, with and without TAA.
 		constexpr std::string_view c_FirePreset = R"({
 			"Bounds": { "Center": [0, 1.4, 0], "Extents": [1, 1.6, 1] },
 			"Emitters": [
 				{ "Name": "Flames", "Simulation": { "Duration": 2, "Looping": true, "Prewarm": true },
 					"Modules": [
-						{ "Type": "Spawn", "Rate": 90 },
+						{ "Type": "Spawn", "Rate": 70 },
 						{ "Type": "Shape", "Shape": "Cone", "EmitFrom": "Base", "Radius": 0.22, "Angle": 10 },
-						{ "Type": "Initial", "Lifetime": { "Range": [0.45, 0.8] }, "Speed": { "Range": [0.4, 0.9] }, "Size": { "Range": [0.2, 0.32] },
-							"Rotation": { "Range": [0, 360] }, "AngularVelocity": { "Range": [-45, 45] } },
+						{ "Type": "Initial", "Lifetime": { "Range": [0.45, 0.8] }, "Speed": { "Range": [0.4, 0.9] }, "Size": { "Range": [0.25, 0.4] },
+							"Rotation": { "Range": [0, 360] }, "AngularVelocity": { "Range": [-60, 60] } },
 						{ "Type": "Forces", "Gravity": -0.4, "Drag": 1.5 },
 						{ "Type": "Noise", "Strength": 0.6, "Frequency": 1.5, "ScrollSpeed": 0.8 },
-						{ "Type": "ColorOverLife", "Color": { "Temperature": { "Curve": [[0, 1900], [1, 1200]] } }, "Alpha": { "Curve": [[0, 0], [0.15, 1], [1, 0]] } },
-						{ "Type": "SizeOverLife", "Size": { "Curve": [[0, 0.6], [0.4, 1], [1, 0.4]] } },
+						{ "Type": "ColorOverLife", "Color": { "Gradient": { "Colors": [[0, 0.616, 0.178, 0.011], [0.25, 0.96, 0.233, 0], [0.55, 0.378, 0.069, 0],
+							[0.8, 0.124, 0.015, 0], [1, 0.042, 0.003, 0]] } }, "Alpha": { "Curve": [[0, 0], [0.15, 1], [1, 0]] } },
+						{ "Type": "SizeOverLife", "Size": { "Curve": [[0, 0.6], [0.4, 1], [1, 0.4]] }, "SeparateAxes": true,
+							"SizeY": { "Curve": [[0, 0.9], [0.4, 1.8], [1, 0.8]] } },
 						{ "Type": "SubEmitters", "Entries": [ { "Trigger": "Death", "Emitter": "Embers", "Count": 1, "Probability": 0.2, "InheritVelocity": 0.5 } ] }
 					],
-					"Renderer": { "Mode": "Billboard", "Blend": 0.6, "Emission": 9000, "SoftDistance": 0.3 } },
+					"Renderer": { "Mode": "Billboard", "Shape": "Puff", "Blend": 0.5, "Emission": 16000, "SoftDistance": 0.3 } },
 				{ "Name": "Embers", "Simulation": { "Duration": 2, "Looping": true },
 					"Modules": [
 						{ "Type": "Initial", "Lifetime": { "Range": [1, 2] }, "Speed": { "Range": [0.3, 1] }, "Size": 0.015,
@@ -50,16 +56,18 @@ namespace Strata
 					"Renderer": { "Mode": "Stretched", "Blend": 1, "Emission": 30000, "SoftDistance": 0.05 } },
 				{ "Name": "Smoke", "Simulation": { "Duration": 4, "Looping": true, "Prewarm": true },
 					"Modules": [
-						{ "Type": "Spawn", "Rate": 5 },
+						{ "Type": "Spawn", "Rate": 10 },
 						{ "Type": "Shape", "Shape": "Cone", "EmitFrom": "Base", "Radius": 0.3, "Angle": 15, "Position": [0, 0.9, 0] },
-						{ "Type": "Initial", "Lifetime": { "Range": [3, 4] }, "Speed": { "Range": [0.3, 0.6] }, "Size": { "Range": [0.4, 0.7] },
-							"Rotation": { "Range": [0, 360] }, "AngularVelocity": { "Range": [-20, 20] }, "Color": [1, 1, 1, 0.5] },
+						{ "Type": "Initial", "Lifetime": { "Range": [3, 4] }, "Speed": { "Range": [0.3, 0.6] }, "Size": { "Range": [0.3, 0.5] },
+							"Rotation": { "Range": [0, 360] }, "AngularVelocity": { "Range": [-20, 20] }, "Color": [1, 1, 1, 0.4] },
 						{ "Type": "Forces", "Gravity": -0.08, "Drag": 0.4 },
 						{ "Type": "Noise", "Strength": 0.4, "Frequency": 0.8, "ScrollSpeed": 0.3 },
+						{ "Type": "Collision", "Colliders": true, "RadiusScale": 0.3, "Bounce": 0, "Friction": 0.3 },
 						{ "Type": "ColorOverLife", "Alpha": { "Curve": [[0, 0], [0.2, 1], [1, 0]] } },
-						{ "Type": "SizeOverLife", "Size": { "Curve": [[0, 0.5], [1, 2.5]] } }
+						{ "Type": "SizeOverLife", "Size": { "Curve": [[0, 0.6], [1, 3]] } }
 					],
-					"Renderer": { "Mode": "Billboard", "Lighting": "Lit", "Albedo": [0.5, 0.5, 0.5], "Emission": 0, "SoftDistance": 0.5 } }
+					"Renderer": { "Mode": "Billboard", "Shape": "Puff", "Lighting": "Lit", "Albedo": [0.5, 0.5, 0.5], "Emission": 0, "SoftDistance": 0.5,
+						"Curvature": 0.3, "CameraFade": [0.5, 1.5] } }
 			] })";
 
 		constexpr std::string_view c_SmokePreset = R"({
@@ -67,16 +75,18 @@ namespace Strata
 			"Emitters": [
 				{ "Name": "Smoke", "Simulation": { "Duration": 5, "Looping": true, "Prewarm": true },
 					"Modules": [
-						{ "Type": "Spawn", "Rate": 8 },
-						{ "Type": "Shape", "Shape": "Cone", "EmitFrom": "Base", "Radius": 0.4, "Angle": 12 },
-						{ "Type": "Initial", "Lifetime": { "Range": [4, 5] }, "Speed": { "Range": [0.4, 0.8] }, "Size": { "Range": [0.6, 1.0] },
-							"Rotation": { "Range": [0, 360] }, "AngularVelocity": { "Range": [-15, 15] }, "Color": [1, 1, 1, 0.6] },
+						{ "Type": "Spawn", "Rate": 20 },
+						{ "Type": "Shape", "Shape": "Cone", "EmitFrom": "Base", "Radius": 0.35, "Angle": 12 },
+						{ "Type": "Initial", "Lifetime": { "Range": [4, 5] }, "Speed": { "Range": [0.4, 0.8] }, "Size": { "Range": [0.3, 0.5] },
+							"Rotation": { "Range": [0, 360] }, "AngularVelocity": { "Range": [-15, 15] }, "Color": [1, 1, 1, 0.45] },
 						{ "Type": "Forces", "Gravity": -0.05, "Drag": 0.3 },
 						{ "Type": "Noise", "Strength": 0.3, "Frequency": 0.6, "ScrollSpeed": 0.2 },
+						{ "Type": "Collision", "Colliders": true, "RadiusScale": 0.3, "Bounce": 0, "Friction": 0.3 },
 						{ "Type": "ColorOverLife", "Alpha": { "Curve": [[0, 0], [0.15, 1], [1, 0]] } },
-						{ "Type": "SizeOverLife", "Size": { "Curve": [[0, 0.5], [1, 3]] } }
+						{ "Type": "SizeOverLife", "Size": { "Curve": [[0, 0.6], [1, 3.5]] } }
 					],
-					"Renderer": { "Mode": "Billboard", "Lighting": "Lit", "Albedo": [0.6, 0.6, 0.6], "Emission": 0, "SoftDistance": 0.6 } }
+					"Renderer": { "Mode": "Billboard", "Shape": "Puff", "Lighting": "Lit", "Albedo": [0.6, 0.6, 0.6], "Emission": 0, "SoftDistance": 0.6,
+						"Curvature": 0.3, "CameraFade": [0.5, 1.5] } }
 			] })";
 
 		constexpr std::string_view c_SparksPreset = R"({
@@ -88,7 +98,7 @@ namespace Strata
 						{ "Type": "Shape", "Shape": "Cone", "EmitFrom": "Base", "Radius": 0.05, "Angle": 35 },
 						{ "Type": "Initial", "Lifetime": { "Range": [0.6, 1.4] }, "Speed": { "Range": [3, 6] }, "Size": 0.01 },
 						{ "Type": "Forces", "Gravity": 1, "Drag": 0.3 },
-						{ "Type": "Collision", "Planes": [ { "Normal": [0, 1, 0], "Height": 0, "Space": "World" } ], "Bounce": { "Range": [0.3, 0.5] },
+						{ "Type": "Collision", "Planes": [ { "Normal": [0, 1, 0], "Height": 0, "Space": "Local" } ], "Bounce": { "Range": [0.3, 0.5] },
 							"Friction": 0.2, "LifetimeLoss": 0.2 },
 						{ "Type": "ColorOverLife", "Color": { "Temperature": { "Curve": [[0, 2200], [1, 900]] } }, "Alpha": { "Curve": [[0, 1], [0.8, 1], [1, 0]] } }
 					],
@@ -100,15 +110,16 @@ namespace Strata
 			"Emitters": [
 				{ "Name": "Dust", "Simulation": { "Duration": 2, "Looping": true },
 					"Modules": [
-						{ "Type": "Spawn", "Rate": 0, "Bursts": [ { "Time": 0, "Count": { "Range": [12, 20] } } ] },
+						{ "Type": "Spawn", "Rate": 4, "Bursts": [ { "Time": 0, "Count": { "Range": [10, 16] } } ] },
 						{ "Type": "Shape", "Shape": "Box", "Scale": [0.6, 0.05, 0.6], "Position": [0, 0.05, 0], "Spherize": 1 },
-						{ "Type": "Initial", "Lifetime": { "Range": [1.5, 2.5] }, "Speed": { "Range": [0.3, 0.8] }, "Size": { "Range": [0.2, 0.4] },
-							"Rotation": { "Range": [0, 360] }, "Color": [1, 1, 1, 0.6] },
+						{ "Type": "Initial", "Lifetime": { "Range": [1.5, 2.5] }, "Speed": { "Range": [0.3, 0.8] }, "Size": { "Range": [0.25, 0.45] },
+							"Rotation": { "Range": [0, 360] }, "AngularVelocity": { "Range": [-10, 10] }, "Color": [1, 1, 1, 0.8] },
 						{ "Type": "Forces", "Gravity": 0.02, "Drag": 2 },
 						{ "Type": "ColorOverLife", "Alpha": { "Curve": [[0, 0], [0.1, 1], [1, 0]] } },
 						{ "Type": "SizeOverLife", "Size": { "Curve": [[0, 0.5], [1, 2]] } }
 					],
-					"Renderer": { "Mode": "Billboard", "Lighting": "Lit", "Albedo": [0.5, 0.44, 0.36], "Emission": 0, "SoftDistance": 0.3 } }
+					"Renderer": { "Mode": "Billboard", "Shape": "Puff", "Lighting": "Lit", "Albedo": [0.62, 0.55, 0.45], "Emission": 0, "SoftDistance": 0.3,
+						"Curvature": 0.3, "CameraFade": [0.5, 1.5] } }
 			] })";
 
 		constexpr std::string_view c_EmptyPreset = R"({

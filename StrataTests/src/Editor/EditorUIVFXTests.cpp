@@ -61,6 +61,15 @@ namespace
 			return effect;
 		}
 
+		// The first emitter's color over life as a temperature cooling from 2100 K to 1200 K (the Fire preset's flames are a
+		// gradient of those colors that also darkens).
+		void SetTemperatureColor(AssetHandle effect)
+		{
+			Editor.RunToCompletion("vfx.set", { { "asset", UUIDToJson(effect) }, { "emitter", "0" }, { "module", "ColorOverLife" },
+				{ "properties", { { "Color", { { "Temperature", { { "Curve", { { 0, 2100 }, { 1, 1200 } } } } } } } } } });
+			Editor.Frames(1);
+		}
+
 		const ParticleSystemData& Data(AssetHandle effect)
 		{
 			const Ref<ParticleSystemAsset> loaded = Editor.Context().GetAssetManager()->PeekLoadedAsset<ParticleSystemAsset>(effect);
@@ -342,6 +351,7 @@ TEST_SUITE("Editor.UI.VFX")
 		VFXEditor rig("UIVFXTemperature", c_Large);
 		HarnessEditor& editor = rig.Editor;
 		const AssetHandle effect = rig.InspectEffect("Fire");
+		rig.SetTemperatureColor(effect);
 		const ParticleColorValue flames = std::get<ParticleColorValue>(rig.Field(effect, "ColorOverLife", "Color"));
 		REQUIRE(flames.Mode == ParticleColorMode::Temperature);
 		REQUIRE(flames.Temperature.Mode == ParticleValueMode::Curve);
@@ -520,6 +530,7 @@ TEST_SUITE("Editor.UI.VFX")
 		REQUIRE(editor.FramesUntil([&]() { return preview->GetState() == VFXPreview::State::Stopped; }));
 
 		// A temperature shows its color and unit.
+		rig.SetTemperatureColor(effect);
 		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.ColorOverLife"));
 		editor.Frames(1);
 		CHECK(UI::ItemProbe::Find("AssetInspector.Effect.Emitter0.ColorOverLife.Color.TemperatureLabel.Label").has_value());

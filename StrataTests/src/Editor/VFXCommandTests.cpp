@@ -213,8 +213,8 @@ TEST_SUITE("Editor.VFX")
 		project.Run("edit.undo");
 		project.Run("edit.undo");
 		project.Run("edit.undo");
-		CHECK(project.ReadFile(project.FireFile).find("\"Rate\": 90") != std::string::npos);
-		CHECK(std::get<ParticleValue>(project.Loaded(project.Fire)->GetData().Emitters[0].FindModule("Spawn")->Fields[0]).Min == doctest::Approx(90.0f));
+		CHECK(project.ReadFile(project.FireFile).find("\"Rate\": 70") != std::string::npos);
+		CHECK(std::get<ParticleValue>(project.Loaded(project.Fire)->GetData().Emitters[0].FindModule("Spawn")->Fields[0]).Min == doctest::Approx(70.0f));
 	}
 
 	TEST_CASE("vfx.set refuses what an effect does not take, changing nothing")
@@ -263,9 +263,9 @@ TEST_SUITE("Editor.VFX")
 
 		// Saving the value the file holds puts the loaded effect back: saved again, no step.
 		const nlohmann::json restored = project.Run("vfx.set", { { "asset", UUIDToJson(project.Fire) }, { "emitter", "Flames" }, { "module", "Renderer" },
-			{ "properties", { { "Emission", 9000 } } } });
+			{ "properties", { { "Emission", 16000 } } } });
 		CHECK(restored["saved"] == true);
-		CHECK(project.Loaded(project.Fire)->GetEmitterParams()[0].Renderer.Emission == doctest::Approx(9000.0f));
+		CHECK(project.Loaded(project.Fire)->GetEmitterParams()[0].Renderer.Emission == doctest::Approx(16000.0f));
 		CHECK(project.Context.GetUndoStack().GetCount() == steps);
 	}
 
@@ -733,6 +733,10 @@ TEST_SUITE("Editor.VFX.Placement")
 		CHECK(made.GetComponent<TransformComponent>().Translation == glm::vec3(0.0f, 1.0f, 0.0f));
 		CHECK(made.GetName() == "Sparks");
 		CHECK(project.Context.GetUndoStack().GetUndoName() == "Add Sparks");
+		// The sparks bounce on a plane through the effect's origin (the surface placement puts it on), not at the world's
+		// height 0.
+		const nlohmann::json sparksContent = project.Run("vfx.get", { { "asset", first["asset"] } })["content"];
+		CHECK(FindModule(sparksContent, 0, "Collision")["Planes"][0]["Space"] == "Local");
 
 		// Unchanged: the same asset again.
 		const nlohmann::json again = project.Run("vfx.addPreset", { { "preset", "Sparks" } });

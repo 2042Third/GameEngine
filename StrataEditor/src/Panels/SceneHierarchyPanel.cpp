@@ -209,9 +209,27 @@ namespace Strata
 		{
 			const char* Icon;
 			const char* Name; // ParticleSystemEdit's preset
+			const char* Description;
 		};
 		constexpr EffectPreset c_EffectPresets[] = {
-			{ Icons::Flame, "Fire" }, { Icons::CloudFog, "Smoke" }, { Icons::Sparkles, "Sparks" }, { Icons::Wind, "Dust" }, { Icons::Sparkle, "Empty" } };
+			{ Icons::Flame, "Fire", "A campfire: flames, embers and smoke" },
+			{ Icons::CloudFog, "Smoke", "A rising column of smoke" },
+			{ Icons::Sparkles, "Sparks", "Sparks in bursts that bounce on the surface they start from" },
+			{ Icons::Wind, "Dust", "Dust stirred up near the ground" },
+			{ Icons::Sparkle, "Empty", "One plain emitter to start from" } };
+
+		// A menu row's tooltip: its description, wrapped at a width relative to the font, and how the presets share effects.
+		void DrawEffectPresetTooltip(const char* description)
+		{
+			if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) || !ImGui::BeginTooltip())
+				return;
+			ImGui::PushTextWrapPos(ImGui::GetFontSize() * 24.0f);
+			ImGui::TextUnformatted(description);
+			ImGui::TextColored(UI::GetThemeColors().TextSecondary, "%s",
+				"Effects you place from one preset share an effect until you change it; after that a new copy is made.");
+			ImGui::PopTextWrapPos();
+			ImGui::EndTooltip();
+		}
 
 		// An entity playing a preset's effect (vfx.addPreset, which reuses the project's asset of the preset while it is unchanged
 		// and else makes a fresh one, taking frames), selected once it is there: under the parent at its origin, or at the top level with
@@ -407,12 +425,9 @@ namespace Strata
 		static const std::string s_EffectsLabel = fmt::format("{}  Effects", Icons::Flame); // Built once: the menu is drawn every frame it is open
 		const bool effectsOpen = ImGui::BeginMenu(s_EffectsLabel.c_str(), context.HasProject());
 		UI::ItemProbe::Record("Create.Effects", context.HasProject());
-		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
-		{
-			ImGui::SetTooltip("%s", context.HasProject() ? "A particle effect from a preset, as the preset looks: the project's Effects/<Preset>.stparticles while it is unchanged, else a "
-				"fresh copy (edit one effect without changing the others)"
-				: "Open a project to add particle effects: they are assets of the project");
-		}
+		// The header says only why it is off: over an open menu a tooltip would cover the rows it describes (each row has its own).
+		if (!context.HasProject() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+			ImGui::SetTooltip("%s", "Open a project to add particle effects: they are assets of the project");
 		if (effectsOpen)
 		{
 			for (const EffectPreset& preset : c_EffectPresets)
@@ -420,6 +435,7 @@ namespace Strata
 				const std::string label = fmt::format("{}  {}", preset.Icon, preset.Name);
 				const bool chosen = ImGui::MenuItem(label.c_str());
 				UI::ItemProbe::Record(fmt::format("Create.Effects.{}", preset.Name));
+				DrawEffectPresetTooltip(preset.Description);
 				if (!chosen)
 					continue;
 				auto action = [&context, &commands, &runner, name = std::string(preset.Name), parent, at]()
