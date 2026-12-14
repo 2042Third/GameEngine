@@ -6035,7 +6035,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | `GlobalIllumination` (experimental: the layout for scenes whose Post Process asks for it; "Global illumination") | Off | Off | High | High |
 | `AntiAliasing`, `MotionBlur`, `DepthOfField`, `FilmGrain`, `ChromaticAberration` (players' rows, under every preset: they only turn off what a scene uses) | Scene | Scene | Scene | Scene |
 | Cascades' memory per view (D32) | 12 MiB | 64 MiB | 320 MiB, 1.25 GiB from 1440 rows | 1.25 GiB |
-| Atlas memory per view | 16 MiB | 64 MiB | 64 MiB | 256 MiB |
+| Atlas memory per view (with its depth ranges in scenes with rect lights or, at High and Ultra, sized point and spot lights: +5.6 and +22 MiB; soft and rect lights' masks: 8.3 MB a layer at 2160 rows) | 16 MiB | 64 MiB | 64 MiB | 256 MiB |
 | Prefiltered sky per set of maps (RGBA16F, six levels; the atmosphere keeps two sets) | 4 MiB | 4 MiB | 16 MiB | 16 MiB |
 | Screen-space reflections' targets per view (scenes that ask for them; "Reflections") | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
@@ -6922,8 +6922,9 @@ lights, Post Process and the sky), and never a resolution below the output's.
 - **Soft shadows** (`RendererQualitySettings::LocalShadowSoftness`: Fixed at Low and Medium, 0.6.0's filter above;
   LightSize at High and Ultra): point and spot lights whose `SourceRadius` is above 0 soften their shadows with it as the
   sun's soften with its disk: sharp where a shadow touches its caster, wider the farther it falls (percentage-closer soft
-  shadows, `SampleSoftLocalShadow` in `Include/LocalShadows.slang`). In the view that sees the receiver, the atlas's depth
-  ranges (`u_LocalShadowRanges`, "Area lights": built for these lights' drawn and cleared tiles as for rect lights', made by
+  shadows, `FilterSoftLocalShadow` in `Include/LocalShadows.slang`, compiled only where `ST_LOCAL_SHADOW_SOFT_FILTER` is
+  defined: the masks' pass and the transparent forms of `Scene/Forward.frag`). In the view that sees the receiver, the
+  atlas's depth ranges (`u_LocalShadowRanges`, "Area lights": built for these lights' drawn and cleared tiles as for rect lights', made by
   the first frame that draws a soft view) classify it lit or in umbra without a comparison (searched over the reach, then
   again at finer levels around the nearest blocker that reaches it, at most three times), else bound the region the nearest
   blocker can shadow, over which the 4 texels under the lookup and 16 more (`c_SoftLocalShadowSearchTaps`, a Vogel disk
@@ -6943,22 +6944,50 @@ lights, Post Process and the sky), and never a resolution below the output's.
   still shades it: comparing taps with the paths as well lit the umbrae above pendant lamps' shades. The filter is the
   sun's: a tent of four bilinear comparisons, and from one to two texels of radius a
   Vogel disk of `ShadowFilterQuality` taps turned per pixel by the fixed blue-noise tile (shift (29, 7)): nothing turns with
-  the frame, so the edges hold with TAA off and in single images. **Never blinking:** a soft light's views are drawn with
+  the frame, so the edges hold with TAA off and in single images. **Opaque surfaces read masks**, as the sun's and rect
+  lights' do (`Effects/LocalScreenShadows.frag`, `RenderSoftShadowMasks` in `GPU.ScreenShadows` before the rect lights'):
+  per soft light, at most `RenderData::c_MaxSoftLocalShadowMasks` (8) a frame
+  (`SceneRendererStats::LocalShadowSoftMasks`, `AssignSoftShadowMasks`: by importance, a light holding a mask ranked as if
+  it mattered `c_LocalShadowKeepRatio` more), the filter at every prepass pixel within the light's range on screen, then
+  the rect lights' blur (`Effects/AreaShadowsBlur.frag`)
+  over 0.35 of the penumbra's half-width in pixels where the disk's taps ran (none where the ranges classified the pixel or
+  the tent alone filtered), which takes the disk's grain (a few taps per pixel over a penumbra tens of texels wide), into a
+  layer after the rect lights' of their R8 array (`LocalShadowData::Penumbra.w`: the layer plus one, 0 without a mask). The
+  array grows by four layers at a time (8.3 MB a layer at 3840 x 2160, beside the scratch targets' 33 MB). A light gaining
+  or losing its mask changes by time: the mask holds the fixed filter's result mixed with the soft one's by the light's
+  `SoftShare` (stepped by the shadows' fade step where lighting updates are spread, its blur scaled alike), so a ninth lamp
+  coming nearer than another takes its place as a fade. Lights without a mask keep the fixed filter on opaque surfaces;
+  transparent surfaces filter every soft light per pixel, without the blur. A frame whose masks cannot be made keeps the
+  fixed filter (reported, the frame counted degraded). **Never blinking:** a soft light's views are drawn with
   a guard band holding the reach (`LocalShadowViewKey::SoftReach`, so turning the filter on or off, or a radius from or to
   0, redraws them as a key change does), and `LocalShadowData::Penumbra` names the radius only once every view the shader
   may sample (`DrawnKey` until a view is redrawn) holds content drawn for it and the ranges exist; until then, and when
-  the ranges cannot be made (`m_Errors`, the frame counted degraded), the light keeps the fixed filter, which every guard
-  band holds. Lights of radius 0 and Fixed take the fixed filter's code bit for bit; the sun's filter is untouched.
-  `GPU.SceneRenderer.LocalShadows` checks the penumbra against the sphere's (a plate halfway to the light: 0.2 and 0.8
-  lit at half the radius each side of the edge), contact hardening, a crate's shadow on the floor in a side view (bare,
-  and inside a lamp's shade and cage), the seam between cube faces, Fixed and radius 0 giving the same image, a still
-  view's images alike, and the switch both ways under a budget of one view a frame (no frame lights the umbra or darkens
-  the light by more than 5%).
+  the ranges cannot be made (`m_Errors`, the frame counted degraded; `SceneRendererSpecification::RefuseLocalShadowRanges`
+  makes them fail in tests), the light keeps the fixed filter, which every guard band holds
+  (`SceneRendererStats::LocalShadowSoftLights` counts the lights past the gate). New ranges are cleared when made, so a cell
+  no build reached reads lit instead of what the memory held. Lights of radius 0 and Fixed take the fixed filter's code
+  bit for bit; the sun's filter is untouched.
+  `GPU.SceneRenderer.LocalShadows` checks the penumbra against the sphere's (a plate halfway to the light: the share of
+  the light's disk beyond the edge, 0.054, 0.196, 0.5, 0.804 and 0.946 at -5/6, -1/2, 0, 1/2 and 5/6 of the radius from
+  it, within 0.08), contact hardening, a crate's shadow on the floor in a side view (bare, and inside a lamp's shade and
+  cage, with the shade's umbra on the ceiling above), a penumbra straddling the seam between cube faces (it fails
+  without the soft guard band), a ceiling a bare bulb grazes keeping its light, nine soft lamps at once (eight masks, every
+  lamp's umbra and lit side), the failure of the ranges (reported once, the fixed filter's image to the pixel), Fixed and
+  radius 0 giving the same image, a still view's images alike, and the switch to LightSize and back and a radius to 0 and
+  back under a budget of one view a frame (no frame lights the umbra or darkens the light by more than 5%, the soft
+  filter only once no view is pending, soft once settled, Fixed again the image of before to the pixel).
 - Cost: the views drawn (none in a still scene), their casters' culling (a sphere query per drawn light on the CPU, or the
   GPU's tests per view), and 16 comparison taps per pixel for each shadowed light in front of it (soft lights: the ranges'
   cells, about 9 to 25 loads per search, and nothing more where they find the receiver lit or in umbra; in penumbrae 20
-  loads and 4 taps, plus `ShadowFilterQuality` where the radius passes a texel; the ranges' build for their redrawn tiles
-  in `GPU.Shadows`, and a guard band of an eighth of the tile each side, so a quarter fewer texels per degree). The main thread's
+  loads and 4 taps, plus `ShadowFilterQuality` where the radius passes a texel, once per pixel in the light's mask, in
+  `GPU.ScreenShadows`, with its blur, and per transparent pixel; the ranges' build for their redrawn tiles in
+  `GPU.Shadows`, and a guard band of an eighth of the tile each side, so a quarter fewer texels per degree). A fitting
+  near the bulb (a shade, a cage) widens the penumbrae over the whole room, so every pixel a lamp reaches pays the full
+  path: Room 1 of the puzzle audit at dusk (two caged pendant lamps of 5 cm filling the view, RTX 5090, Release) spends
+  1.75 ms in `GPU.ScreenShadows` at 1920 x 1080 and 7.0 ms at 3840 x 2160 under LightSize against 0.11 and 0.41 ms under
+  Fixed (the whole frame 2.4 and 10 ms against 0.8 and 3.1 ms), and the Showcase's shot 6 (the fire pit and two lanterns)
+  0.24 and 0.77 ms against 0.09 and 0.33 ms; Medium's frames are main's to the noise. `PerfGPU.Renderer.PendantLamps8Fixed`
+  and `PendantLamps8Soft` time eight caged pendant lamps at 1080p High (2.6 ms of masks). The main thread's
   share (`FindLocalShadowCasters`, `LocalShadowFindMs`) grows with the lights and with the proxies that changed in the
   frame: `PerfGPU.Renderer.LocalShadows256LightsUltraMoving1kFind` measures it under Ultra's 256 lights with 1,000
   casters moving every frame (wave 8's target: 0.5 ms), beside the 256 lights' whole frame with every view drawn and
@@ -7258,7 +7287,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   `SceneRendererStats::AreaShadowMasks`) the filter at every prepass pixel within the light's bounds on screen (the pass's
   scissor, grown by the blur's reach), with a blur radius of 0.35 of the penumbra's half-width in pixels as the sun's, then
   `Effects/ScreenShadowsBlur.frag`'s two passes in their `ST_AREA_SHADOW_BLUR` form (`Effects/AreaShadowsBlur.frag`: radii up
-  to 16 pixels, the sun's 8) into the light's layer of an R8 array (scene SRV 59; a 1 x 1 dummy without masks). The light
+  to 16 pixels, the sun's 8) into the light's layer of an R8 array (scene SRV 59; a 1 x 1 dummy without masks; soft
+  point and spot lights' masks take the layers after the rect lights', "Local light shadows"). The light
   buffer's `SpotAngles.w` is a rect light's layer plus one (the CPU path writes it with the slot, the GPU-driven path packs it
   in the top byte of the slot table, t21, which `Scene/LightCompact.comp` unpacks). The masks and two RG8 scratch targets
   (66 MB at 3840 x 2160) are made by the first frame with one and released with the render targets. The ranges and back faces

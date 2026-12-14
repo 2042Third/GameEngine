@@ -70,9 +70,10 @@ namespace Strata
 
 		uint64_t LocalShadowAtlasBytes(const RendererQualitySettings& settings, glm::uvec2)
 		{
-			// The local lights' D32 atlas (SceneRendererLocalShadows.cpp), and with a shadowed rect light its depth ranges
-			// (Scene/LocalShadowRanges.comp: R32 cells of 4 texels and their coarser levels, about a third more) and the rect
-			// lights' back faces (a second D32 atlas of its size, SceneRenderer::EnsureLocalShadowBackAtlas).
+			// The local lights' D32 atlas (SceneRendererLocalShadows.cpp), and with a shadowed rect light (or a sized point or
+			// spot light under LightSize) its depth ranges (Scene/LocalShadowRanges.comp: R32 cells of 4 texels and their
+			// coarser levels, about a third more) and the rect lights' back faces (a second D32 atlas of its size,
+			// SceneRenderer::EnsureLocalShadowBackAtlas).
 			const uint64_t size = settings.LocalShadowAtlasSize;
 			const uint64_t ranges = (size / RenderData::c_ShadowRangeCellTexels) * (size / RenderData::c_ShadowRangeCellTexels) * 4 * 4 / 3;
 			return 2 * size * size * 4 + ranges;
@@ -170,7 +171,9 @@ namespace Strata
 			{ "LocalShadowMaxTile", true, "GPU.Shadows", nullptr },
 			{ "MaxShadowedLocalLights", true, "GPU.Shadows", nullptr }, // The atlas's tiles, counted with LocalShadowAtlasSize; sampled in GPU.Opaque
 			{ "LocalShadowViewsPerFrame", true, "GPU.Shadows", nullptr },
-			{ "LocalShadowSoftness", true, "GPU.Opaque", nullptr }, // Sampled in the forward pass; its depth ranges (GPU.Shadows) are counted with LocalShadowAtlasSize
+			// The soft lights' masks (GPU.ScreenShadows), which opaque surfaces read; transparent ones filter per pixel
+			// (GPU.Transparent); the depth ranges (GPU.Shadows) are counted with LocalShadowAtlasSize.
+			{ "LocalShadowSoftness", true, "GPU.ScreenShadows", nullptr },
 			{ "LODErrorPixels", true, "GPU.Opaque", nullptr },
 			{ "MinProjectedPixels", true, "GPU.Opaque", nullptr },
 			{ "ShadowFilterQuality", true, "GPU.ScreenShadows", nullptr }, // The filter runs in the mask's pass; taps allocate nothing
