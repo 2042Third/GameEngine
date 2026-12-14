@@ -1984,10 +1984,12 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   `ScriptSystem` listens to the scene's `ICollisionEventSource` while it runs and calls the scripts of both entities,
   skipping removed, disabled and not yet started instances; contacts begin only for active entities, and each instance
   that got an Enter gets its Exit, also after its entity was deactivated.
-- Navigation (`StrataScript/Navigation.h`; host functions `NavFindPath` to `NavIsReadyAround`, [Navigation](#navigation)):
+- Navigation (`StrataScript/Navigation.h`; host functions `NavFindPath` to `NavAgentGetPath`, [Navigation](#navigation)):
   `Navigation` queries the scene's mesh through `INavigationQueries` (`FindPath` returns a `NavPath`: its status and
-  corners, `IsUsable` for Complete or Partial). Points that are null or not finite, distances that are not positive and
-  scenes without navigation are reported;
+  corners, `IsUsable` for Complete or Partial), and `NavAgent` (`Entity::GetNavAgent`) drives an agent through
+  `INavAgentControl` (`SetDestination`, `Stop`, `Resume`, `Warp`, the status, velocities, remaining distance and path from
+  `NavAgentGetState`, whose `StrataScriptNavAgentState` layout is frozen, and `NavAgentGetPath`). Points that are null or
+  not finite, distances that are not positive, entities that are no agents and scenes without navigation are reported;
   while the mesh is missing or loading the queries answer as if nothing were walkable, without a report.
 - Physics joints and grabs (`StrataScript/Joint.h`, `Physics::Grab`; host functions `JointGetState` to
   `PhysicsReleaseGrab`, [Joints](#joints)): `Joint` (`Entity::GetJoint`) reads a joint through the scene's
@@ -2084,7 +2086,7 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   `InputCancelBindingCapture`), then wave 7's graphics options (`GraphicsGetOptionCount` to `GraphicsSaveOptions`), then
   wave 8's interpolation functions (`GetStepAlpha` to `ResetInterpolation`), then wave 9's graph parameters
   (`AnimatorSetVector` to `AnimatorSetJointTarget`), then wave 10's joints and grabs (`JointGetState` to
-  `PhysicsReleaseGrab`), then wave 10's navigation (`NavFindPath` to `NavIsReadyAround`). Class callbacks: `OnJointBreak` follows `OnUISubmit`.
+  `PhysicsReleaseGrab`), then wave 10's navigation (`NavFindPath` to `NavAgentGetPath`). Class callbacks: `OnJointBreak` follows `OnUISubmit`.
 - Drawn poses: `Time::GetStepAlpha`, `TransformComponent::GetDrawnPosition`, `GetDrawnRotation` (between the last two
   fixed poses while the scene interpolates, else the world pose; read them in `OnLateUpdate` to follow a moving body)
   and `ResetInterpolation` (after moving an entity far by setting its transform in `OnFixedUpdate`)
@@ -3696,7 +3698,8 @@ tool, were rejected.
 ## Navigation
 
 `Strata/src/Strata/Navigation/` (optional module, `STRATA_WITH_NAVIGATION`; its layer includes Core, Asset, Reflection
-and Scene, and only Engine includes it) bakes walkable surfaces with Recast and answers path queries with Detour. recastnavigation is a pinned submodule (`Strata/vendor/recastnavigation`, zlib), built from
+and Scene, and only Engine includes it) bakes walkable surfaces with Recast, answers path queries with Detour and steers
+agents with Detour's crowd. recastnavigation is a pinned submodule (`Strata/vendor/recastnavigation`, zlib), built from
 its sources by `Strata/vendor/CMakeLists.txt` as the `recastnavigation` target with 64-bit polygon references
 (`DT_POLYREF64`), contraction of floating-point expressions off in that target (the engine's own triangulation is built
 as the rest of the engine is, so another compiler may round a few voxels differently) and its asserts compiled out of
@@ -3719,7 +3722,7 @@ side: [Manual/Navigation.md](Manual/Navigation.md).
   when the load is cancelled. A format change extends `Navigation.Asset` and its sweep (`Navigation.Asset.Sweep`).
   Polygons carry the flag `1 << area`, so an area mask is a filter's include flags.
 - **Queries.** `NavMeshQuery` holds Detour's mesh and query object for an asset; `NavMeshQueryCache` makes one per
-  loaded asset object, so the editor (`EditorNavMesh`) and running scenes share the code. The
+  loaded asset object and counts generations, so the editor (`EditorNavMesh`) and running scenes share the code. The
   "Navigation" scene system (Play mode, after Scripting and before Physics, soft) makes its query once the surface's
   asset has loaded and again when it is replaced, and offers `INavigationQueries`: `FindPath` (the funnel's corners;
   `Partial` toward goals that cannot be reached and for paths cut at `c_MaxPathPoints` (256) corners, `NoPath` when the
@@ -3730,8 +3733,34 @@ side: [Manual/Navigation.md](Manual/Navigation.md).
   without a mesh it stops at its start), `GetRandomPoint` (seeded: the same seed gives the same point) and
   `IsReadyAround`. Code that waits for a mesh asks, every frame; nothing blocks. The cache looks the asset up again only
   when the asset manager's content version (`GetContentVersion`: a load finished, a bake replaced an object) or the
-  scene's fixed step changed, so scripts that query every frame do not take the manager's lock per query. The mesh is made on the main thread the first time a loaded asset object is seen (a copy of its tiles: well under a
+  scene's fixed step changed, so scripts that query every frame do not take the manager's lock per query. Queries hand
+  out the mesh as `Ref<const NavMeshQuery>` (`NavMeshQueryCache::GetShared`): the crowd keeps the one it was made on
+  alive until it is made anew, so a replaced or vanished asset never frees the `dtNavMesh` under `Warp` or `GetPath`.
+  The mesh is made on the main thread the first time a loaded asset object is seen (a copy of its tiles: well under a
   millisecond for the MVP's 16 tiles); a job would prepare it for the large surfaces of wave 11's streamed cells.
+- **Agents.** `NavAgentComponent` entities are steered by `NavAgentCrowd` (a `dtCrowd` the system owns) in
+  `OnFixedUpdate`, in entity UUID order so that twin runs agree bit for bit. Each step first moves the crowd's copy of an
+  agent to where its entity is (`dtPathCorridor::movePosition`; a jump over 2 m or an agent off the mesh is placed anew),
+  so what physics, walls and pushes did is never lost, follows Targets that moved more than `RepathDistance`, plans
+  requested destinations, updates the crowd, then moves entities: Character Controller agents through
+  `MoveCharacter` with the steered velocity (physics walks them in the same step), Transform agents through
+  `Scene::SetWorldTransform` (interpolated like other fixed-step motion), Manual agents not at all. `AutoRotate` turns the
+  yaw at `TurnSpeed`. An agent with nowhere to go (idle, stopped, arrived, without a path) hands its entity back once it
+  has braked: one last zero velocity, then nothing until it has a destination again, so scripts may walk it themselves.
+  An agent that arrived or gave up is `Finished` (a flag of its record, cleared only by a new destination, `Resume` of a
+  stopped agent or a Target that moved): when the crowd is made anew (a new mesh, more room) or its entity is put
+  somewhere else (a script, `Warp`), it is placed where it is without a move request, so it never walks back to where it
+  arrived. An agent at its destination within `StoppingDistance` (or standing within its radius of a goal on
+  the mesh's edge, where Detour keeps it) is `Arrived`, or `NoPath` when its path was partial. A Character Controller agent
+  that makes less than a tenth of its steered progress for a second plans again; after three plans it is `NoPath`. The
+  crowd grows by doubling (at least 32 agents, and at once to the count of `NavAgentComponent`s the scene holds, so a wave
+  of spawns makes it anew once) and is made anew when the mesh's generation changes, keeping the agents and their
+  destinations. `NavAgentState::OffMesh` says that an agent waits because it is not on the mesh (placed in the air or
+  beyond its edge); the system logs one warning per play when agents exist without a mesh (no surface, or one not
+  baked), and the Inspector shows the status and the reason while the game plays (`Inspector.NavAgent.Status`).
+  Detour's crowd has no avoidance priorities: `Avoidance` picks one of its sampling profiles (index 0 Low, 1 Medium,
+  2 High; None turns obstacle avoidance off). `INavAgentControl` (`SetDestination`, `Stop`,
+  `Resume`, `Warp`, `GetState`, `GetPath`) is the scene service scripts reach through `NavAgent`.
 - **Editor.** `navigation.bake` (deferred: it gathers the static colliders once on the main thread, timed as
   `gatherMilliseconds`, waits for the meshes still loading, bakes in the background and serializes there too, then
   writes through the `DocumentSaver`: a later bake publishes the baked object as it is with `AssetEdit::SaveObject`, so
@@ -3743,18 +3772,23 @@ side: [Manual/Navigation.md](Manual/Navigation.md).
   without a step and says so, naming a created file it wrote. The bake warns of characters wider or stepping higher than
   the surface's agent (naming the widest and the value to set) and of an Agent Height over 255 cells. Create >
   Navigation > Surface fits its agent to the scene's Character Controllers and selects the scene's surface when it has
-  one. The Navigation overlay (shown while a surface is selected with scene gizmos on, `EditorNavMesh::IsOverlayShown`,
-  and always with the Scene view's "NavMesh" chip, `viewport.setSettings` `navigation`) draws tiles within
+  one; Create > Navigation > Agent makes a capsule character (a controller, a Nav Agent of its size, a capsule child) in
+  one undo step. The Navigation overlay (shown while a surface or an agent is selected with scene gizmos on,
+  `EditorNavMesh::IsOverlayShown`, and always with the Scene view's "NavMesh" chip, `viewport.setSettings` `navigation`;
+  while playing it also draws each agent's remaining path in the theme's warning color) draws tiles within
   `EditorNavMesh::c_OverlayDistance` (150 m, at most 300,000 vertices) from geometry made once per asset object
   (`NavMeshDebugGeometry`) through `DebugDraw`'s blended triangles. The keymap's "Bake Navigation" is unbound.
-- **Tests.** `Navigation.*` (build, asset and its sweep, queries, overlay), `Editor.Navigation`,
-  `Editor.UI.Navigation`, `GPU.Navigation.Overlay`, `Scripting.Navigation`; `NavigationTestUtils.h` bakes the walled test level (a floor, a wall with a door, an island) and packs it. The feature project's mesh is baked
+- **Tests.** `Navigation.*` (build, asset and its sweep, queries, overlay, agents), `Editor.Navigation`,
+  `Editor.UI.Navigation`, `GPU.Navigation.Overlay`, `Scripting.Navigation`, `Perf.Navigation` (`Crowd256`: the median
+  step while 256 agents cross at the center; `Crowd256Repath`: the step in which all of them get new destinations; both
+  provisional until the reference machine measures them); `NavigationTestUtils.h`
+  bakes the walled test level (a floor, a wall with a door, an island) and packs it. The feature project's mesh is baked
   from its scene and checked against a fresh bake (`FeatureTest`): when the feature scene's static colliders change, run
   that case with `STRATA_FEATURE_NAVMESH_OUTPUT` set to a file and copy it over `Navigation/Feature.stnavmesh`. This asset
   is the one feature asset `FeatureTest/Tools/GenerateAssets.py` does not make: a standard-library Python generator
   cannot run Recast, so the engine's own bake is its generator (its `.meta` keeps the handle `F7A00000000D4E01`).
-- **Limits.** No bakes while a game runs (moving obstacles are not carved), no off-mesh links, area costs or
-  world-cell streaming yet.
+- **Limits.** No bakes while a game runs (moving obstacles are not carved: Character Controller agents blocked by them
+  plan again, then report `NoPath`), no off-mesh links, area costs or world-cell streaming yet.
 
 ## World partition
 

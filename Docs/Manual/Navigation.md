@@ -1,32 +1,33 @@
 # Navigation
 
 Characters find their way around walls with a **navigation mesh**: the surface they can walk, baked from the level's
-static colliders. Scripts ask it for paths around the walls. This guide is for people working in the editor; the
-Developer Guide's "Navigation" section explains how the engine does it, and the [strata-scripting
-skill](../../.claude/skills/strata-scripting/SKILL.md) has the script side for agents.
+static colliders. Scripts ask it for paths, and **NavAgents** walk it on their own, around the walls and each other.
+This guide is for people working in the editor; the Developer Guide's "Navigation" section explains how the engine does
+it, and the [strata-scripting skill](../../.claude/skills/strata-scripting/SKILL.md) has the script side for agents.
 
 ## Bake the walkable surface
 
 1. **Add a surface.** In the Hierarchy, **Create > Navigation > Surface** (Shift+A in the Scene view) adds a
    **Navigation Surface** entity whose **NavMesh Surface** component's box (Use Bounds, Bounds Size) covers every static
-   collider of the scene with a meter to spare, and whose agent settings fit the scene's Character Controllers (the
-   widest radius, the tallest height, the highest step and the steepest slope). A scene has one surface: when it has
-   one, the menu selects it. Its box is drawn with the colliders. A level with a roof or a ceiling: lower the box's top
-   (Bounds Size Y) below it, or the roof's top is walkable too.
-2. **Match your characters.** The surface's settings describe the widest character that walks it: **Agent Radius**
-   (walls are kept this far from where it walks), **Agent Height** (the lowest overhang it passes under), **Max Climb**
-   (its Character Controller's Step Height) and **Max Slope** (its Max Slope). Smaller **Cell Size** and **Cell Height**
-   follow the level more closely and bake slower (half the radius keeps narrow doors open). **Include Layers** chooses
-   which collision layers count; **Min Region Area** drops tabletops and other small islands.
+   collider of the scene with a meter to spare, and whose agent settings fit the scene's Character Controllers (the widest
+   radius, the tallest height, the highest step and the steepest slope). A scene has one surface: when it has one, the
+   menu selects it. Its box is drawn with the colliders. A level with a roof or a ceiling: lower the box's top (Bounds
+   Size Y) below it, or the roof's top is walkable too.
+2. **Match your characters.** The surface's settings describe the widest character that walks it: **Agent Radius** (walls
+   are kept this far from where it walks), **Agent Height** (the lowest overhang it passes under), **Max Climb** (its
+   Character Controller's Step Height) and **Max Slope** (its Max Slope). Smaller **Cell Size** and **Cell Height** follow
+   the level more closely and bake slower (half the radius keeps narrow doors open). **Include Layers** chooses which
+   collision layers count; **Min Region Area** drops tabletops and other small islands.
 3. **Bake.** The surface's **Bake** button in the Inspector (or **Entity > Bake Navigation**; agents use
    `navigation.bake`) bakes in the background and writes `<scene>.stnavmesh` next to the scene: the first bake creates
    the asset and sets the surface's **NavMesh** (one undo step), later bakes rewrite it and rebuild only the tiles whose
    colliders or settings changed. Save the scene first: a scene never saved has no folder for the asset. Only static
    colliders count (a Rigid Body of type Static, or colliders without a Rigid Body); bodies that move, triggers and
    inactive entities do not.
-4. **Look at it.** Select the surface: the Scene view draws the walkable surface in blue, its outline, and
+4. **Look at it.** Select the surface (or an agent): the Scene view draws the walkable surface in blue, its outline, and
    its edges where characters cannot step off, within 150 m of the camera. The view's **NavMesh** chip (shown while the
-   scene has a surface) keeps it drawn whatever is selected.
+   scene has a surface) keeps it drawn whatever is selected. While the game plays it also draws, in yellow, the way each
+   agent still has to go.
 
 The Inspector's status line says how many tiles and polygons the last bake made and when; it warns when the surface's
 settings changed since (bake again). The bake warns when a Character Controller of the scene is wider than the Agent
@@ -47,8 +48,59 @@ loaded yet. A path has at most 256 corners: a longer one is cut there and is `Pa
 point of the surface within a straight-line distance; any distance is cheap), `Raycast` (a walk along the surface that
 stops at its edge), `GetRandomPoint` (repeatable by its seed) and `IsReadyAround` complete the queries.
 
+## Agents
+
+A **Nav Agent** component (Add Component > Navigation) makes its entity walk the surface; **Create > Navigation >
+Agent** adds a capsule character ready to walk (a Character Controller, a Nav Agent of its size and a capsule to see it
+by). Give it a destination in a script (`GetNavAgent().SetDestination(position)`), or name an entity it follows in its
+**Target**. Agents plan their path, slow down as they arrive, steer around each other and keep apart.
+
+- **Movement** says what moves: **Character Controller** (the entity's controller walks with the steered velocity, so
+  steps, slopes, gravity and pushes work as for a player), **Transform** (the agent moves the entity's position along the
+  surface itself), **Manual** (nothing moves: scripts read the desired velocity, for root motion or vehicles). **Auto**
+  picks the controller when the entity has one.
+- **Radius** and **Height** are the room it keeps from other agents (walls are kept the surface's Agent Radius away).
+  **Max Speed**, **Acceleration** and **Stopping Distance** (how near counts as there) shape its walk; **Auto Rotate** turns
+  it to face where it walks at **Turn Speed**.
+- **Target** follows an entity, planning again once it moved more than **Repath Distance**; a destination a script
+  gives takes over until the target moves.
+- **Avoidance** (None, Low, Medium, High) is how carefully it steers around agents near it; **Separation Weight** how hard
+  it keeps apart from them.
+
+A script reads how the agent is doing: `GetStatus()` is Idle (no destination), Pending (planning, or waiting for the
+mesh), Moving, Arrived, NoPath (it cannot get there: it walked as near as it could, or something the mesh does not know
+blocks it and it gave up after planning three times) or Stopped (`Stop()`, until `Resume()`). `GetRemainingDistance()`,
+`GetVelocity()`, `GetPath()` and `Warp(position)` (a respawn) complete it. An agent with nowhere to go (Idle, Stopped,
+Arrived, NoPath) stops moving its entity once it has braked, so a script can walk it itself (a patrol, a knockback) until
+it gives the agent a destination again.
+
+While the game plays, the agent's Inspector says what it does (Moving with the meters to go, Arrived...) and, when it
+waits, why: no surface, a surface not baked, an agent that is not on the mesh (placed in the air or beyond its edge), or
+a mesh still loading. A game whose agents have no baked mesh to walk also says so once in the Console.
+
+## A chasing enemy
+
+The ruin's skeletons used to walk straight at the knight and stop at the first wall. With a surface baked and a NavAgent on
+each skeleton (Movement: Character Controller, Max Speed a little under the knight's), the chase becomes:
+
+```cpp
+void OnUpdate(float timestep) override
+{
+	m_Repath -= timestep;
+	Entity knight = Scene::FindEntityByName("Knight");
+	if (knight && m_Repath <= 0.0f)
+	{
+		m_Repath = 0.2f;
+		GetEntity().GetNavAgent().SetDestination(knight.GetTransform().GetWorldPosition());
+	}
+}
+```
+
+Five times a second is often enough; the agent turns the skeleton and walks it round the wall and through the doorway.
+Setting the agent's **Target** to the knight does the same without a script.
+
 ## What it does not do yet
 
-The surface is baked in the editor only: moving a wall while the game runs does not change the paths scripts find. There
-are no areas with costs, jumps or ladders between separate parts of the surface, and worlds of streamed cells have no
-navigation yet.
+The surface is baked in the editor only: moving a wall while the game runs does not change where agents walk (a box the
+mesh does not know blocks a Character Controller agent, which plans again and then reports NoPath). There are no areas
+with costs, jumps or ladders between separate parts of the surface, and worlds of streamed cells have no navigation yet.

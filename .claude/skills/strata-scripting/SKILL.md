@@ -1,6 +1,6 @@
 ---
 name: strata-scripting
-description: How to write, build, attach, debug and ship Strata game scripts (C++ script classes in a game project's script module, built against the StrataScriptCore SDK) through the editor's script.* commands - the lifecycle, the whole gameplay API (entities, components, transforms, input with keyboard, mouse, gamepads and the cursor, the project's rebindable input actions, time, physics bodies, raycasts, contacts and collision layers, physics joints and grabbing bodies, character controllers, navigation paths, audio, quitting and loading scenes, the game window, save files, random numbers, timers, key repeat) and how to test it. Use when creating gameplay logic or whole games for a project, adding script classes or fields, spawning prefabs from scripts, iterating with hot reload, diagnosing script build errors or crashes, or exporting a scripted game.
+description: How to write, build, attach, debug and ship Strata game scripts (C++ script classes in a game project's script module, built against the StrataScriptCore SDK) through the editor's script.* commands - the lifecycle, the whole gameplay API (entities, components, transforms, input with keyboard, mouse, gamepads and the cursor, the project's rebindable input actions, time, physics bodies, raycasts, contacts and collision layers, physics joints and grabbing bodies, character controllers, navigation paths and agents, audio, quitting and loading scenes, the game window, save files, random numbers, timers, key repeat) and how to test it. Use when creating gameplay logic or whole games for a project, adding script classes or fields, spawning prefabs from scripts, iterating with hot reload, diagnosing script build errors or crashes, or exporting a scripted game.
 ---
 
 # Writing Strata game scripts
@@ -334,7 +334,23 @@ Navigation::FindClosestPoint(position, 2.0f);    // std::optional<glm::vec3> on 
 Navigation::Raycast(from, to);                   // std::optional<NavRaycastHit>: the wall met walking along the mesh
 Navigation::GetRandomPoint(center, 10.0f, seed); // A point within the radius (same seed, same point): wandering
 Navigation::IsReadyAround(position, 5.0f);       // The mesh has loaded there (queries answer nothing before)
+
+NavAgent agent = GetEntity().GetNavAgent();      // An entity with a NavAgent component
+agent.SetDestination(player.GetTransform().GetWorldPosition()); // Plans within the next fixed step; call again as it moves
+agent.GetStatus();       // NavAgentStatus::Idle, Pending, Moving, Arrived, NoPath, Stopped
+agent.Stop(); agent.Resume(); agent.Warp(spawn);  // Hold and walk on; respawn on the mesh
+agent.GetRemainingDistance(); agent.GetVelocity(); agent.GetDesiredVelocity(); agent.GetPath(); agent.HasArrived();
 ```
+
+The `NavAgent` component's `Movement` chooses what moves: `CharacterController` (the entity's controller walks with the
+steered velocity: steps, slopes, gravity and pushes as for a player; the default `Auto` picks it when there is one),
+`Transform` (the agent moves the entity's position along the mesh) or `Manual` (nothing: read `GetDesiredVelocity`).
+`Radius`, `Height`, `MaxSpeed`, `Acceleration`, `StoppingDistance`, `AutoRotate` and `TurnSpeed`, `Avoidance` (None, Low,
+Medium, High) and `SeparationWeight` shape the walk; a `Target` entity is followed without a script (`RepathDistance`).
+Agents never walk where the mesh does not go: a box the mesh does not know blocks a Character Controller agent, which plans
+again and then reports `NoPath`. Calling `SetDestination` every frame works, every few frames is enough. Once an agent
+with nowhere to go (Idle, Stopped, Arrived, NoPath) has braked it moves its entity no more: `Stop()` it and your own
+`CharacterController::Move` (a patrol, a knockback) works again until the next destination.
 
 ### Contacts
 
