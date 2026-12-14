@@ -329,6 +329,16 @@ A world is a persistent scene whose `WorldComponent` names a World asset; its ce
 - Physics never leaves a body without collision below its growth limit: box3d grows while bodies are created; only at
   the limit do bodies wait, never polled.
 
+## Navigation
+
+Navigation meshes, paths and agents (Recast and Detour) live in `Strata/src/Strata/Navigation/`; only Engine includes
+the module ([Navigation](Docs/DeveloperGuide.md#navigation)).
+
+- Navigation never includes Physics: static geometry comes from `StaticGeometryRegistry` gatherers. Bakes run in the
+  editor only (`navigation.bake`, serialized on its job); games load the `NavMesh` asset.
+- Code reaches meshes through `INavigationQueries` and agents through `INavAgentControl`, asks again every frame while a
+  mesh loads (`NotReady`), and holds a mesh as `Ref<const NavMeshQuery>`, so a replaced asset never frees one in use.
+
 ## Game UI
 
 The game's UI (canvases, rects, widgets) lives in `Strata/src/Strata/GameUI/`; only the composition root includes the
