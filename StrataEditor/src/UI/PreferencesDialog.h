@@ -11,7 +11,8 @@ namespace Strata
 	// File > Preferences...: the person's preferences (the settings registry's user sections, kept for every project by
 	// EditorPreferences) in a modal dialog drawn by EditorLayer, so that it works from the launcher as well, where docked panels
 	// are not drawn. Scripts > External Editor... opens it at that section (EditorShell::ShowPreferencesDialog). Changes apply
-	// at once (preferences.set, or the page's command); Close or Escape closes it.
+	// at once (preferences.set, or the page's command); Close or Escape closes it. The person resizes it from its edges, and it
+	// opens again at that size for the rest of the session.
 	class PreferencesDialog
 	{
 	public:
@@ -26,6 +27,9 @@ namespace Strata
 		SettingsPage* GetPage() const { return m_Browser.GetPage(); }
 	private:
 		SettingsBrowser m_Browser { SettingsWindowKind::Preferences };
+		// The size the person left it at, for the next time it opens in this session (0: the size it opens at first).
+		float m_Width = 0.0f;
+		float m_Height = 0.0f;
 		bool m_OpenRequested = false;
 		bool m_Open = false;
 	};

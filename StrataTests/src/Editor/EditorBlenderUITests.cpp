@@ -247,9 +247,11 @@ TEST_SUITE("Editor.UI.Keymap.Blender")
 	TEST_CASE("The Preferences dialog opens large enough for a dozen keymap rows with whole names at 100% and 150%, and resizes")
 	{
 		for (const ImGuiHarness::Specification& specification : { ImGuiHarness::Specification { ImVec2(1920.0f, 1080.0f), 1.0f },
-			ImGuiHarness::Specification { ImVec2(2400.0f, 1350.0f), 1.5f } })
+			ImGuiHarness::Specification { ImVec2(2400.0f, 1350.0f), 1.5f }, ImGuiHarness::Specification { ImVec2(1280.0f, 720.0f), 1.5f } })
 		{
-			INFO("UI scale ", specification.ContentScale);
+			INFO("UI scale ", specification.ContentScale, " at ", specification.DisplaySize.x, " x ", specification.DisplaySize.y);
+			// A small window at 150% has no room for a dozen rows: there the dialog only has to fit, its Close button inside.
+			const bool roomy = specification.DisplaySize.y >= 1080.0f;
 			ViewportKeys view(specification);
 			HarnessEditor& editor = view.GetEditor();
 			editor.Run("editor.showDialog", { { "dialog", "preferences" }, { "section", EditorKeymapSettings::c_SettingsSection } });
@@ -258,29 +260,86 @@ TEST_SUITE("Editor.UI.Keymap.Blender")
 			const nlohmann::json listed = editor.Run("editor.shortcuts", nlohmann::json::object());
 			editor.Frames(1);
 			const size_t rows = CheckTable(nullptr, listed, "Preferences.Keymap");
-			CHECK(rows >= 12);
-
-			// Its bottom right corner resizes it: a drag up and left shows fewer rows, never less than its smallest size.
-			const std::optional<UI::ItemProbe::Item> dialog = UI::ItemProbe::Find("Preferences.Dialog");
-			REQUIRE(dialog);
+			if (roomy)
+				CHECK(rows >= 12);
 			const ImGuiWindow* window = ImGui::FindWindowByName(PreferencesDialog::c_Popup);
 			REQUIRE(window);
+			const ImGuiViewport* viewport = ImGui::GetMainViewport();
+			const auto checkInside = [&]()
+			{
+				CHECK(window->Pos.x >= viewport->WorkPos.x - 0.5f);
+				CHECK(window->Pos.y >= viewport->WorkPos.y - 0.5f);
+				CHECK(window->Pos.x + window->Size.x <= viewport->WorkPos.x + viewport->WorkSize.x + 0.5f);
+				CHECK(window->Pos.y + window->Size.y <= viewport->WorkPos.y + viewport->WorkSize.y + 0.5f);
+				const std::optional<UI::ItemProbe::Item> close = UI::ItemProbe::Find("Preferences.Close");
+				REQUIRE(close);
+				CHECK(close->Min.x >= window->Pos.x);
+				CHECK(close->Min.y >= window->Pos.y);
+				CHECK(close->Max.x <= window->Pos.x + window->Size.x);
+				CHECK(close->Max.y <= window->Pos.y + window->Size.y);
+			};
+			checkInside();
+			// Only the table scrolls: the page around it fits the dialog, so there is one scrollbar, not two.
+			if (roomy)
+			{
+				for (const ImGuiWindow* child : ImGui::GetCurrentContext()->Windows)
+				{
+					// The page's own child, not the table's inside it (whose name continues after the page's).
+					const std::string_view name(child->Name);
+					const size_t page = name.find("/##Page_");
+					if (child->RootWindow == window && child->Active && page != std::string_view::npos && name.find('/', page + 1) == std::string_view::npos)
+						CHECK(child->ScrollMax.y < 1.0f);
+				}
+			}
+
+			// Its bottom right corner resizes it: a drag up and left shows fewer rows, a drag past its smallest size stops there.
 			const ImVec2 size = window->Size;
 			const ImVec2 corner(window->Pos.x + window->Size.x - 2.0f, window->Pos.y + window->Size.y - 2.0f);
-			editor.Harness.MoveMouse(corner);
-			editor.Frames(2);
-			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
-			editor.Frames(1);
-			for (int step = 1; step <= 4; step++)
+			const auto dragCorner = [&](const ImVec2& from, const ImVec2& by)
 			{
-				editor.Harness.MoveMouse(ImVec2(corner.x - 40.0f * static_cast<float>(step), corner.y - 40.0f * static_cast<float>(step)));
+				editor.Harness.MoveMouse(from);
+				editor.Frames(2);
+				editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
 				editor.Frames(1);
+				for (int step = 1; step <= 4; step++)
+				{
+					editor.Harness.MoveMouse(ImVec2(from.x + by.x * 0.25f * static_cast<float>(step), from.y + by.y * 0.25f * static_cast<float>(step)));
+					editor.Frames(1);
+				}
+				editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+				editor.Frames(2);
+			};
+			if (roomy)
+			{
+				dragCorner(corner, ImVec2(-160.0f, -160.0f));
+				CHECK(window->Size.x < size.x - 100.0f);
+				CHECK(window->Size.y < size.y - 100.0f);
+				CHECK(CheckTable(nullptr, listed, "Preferences.Keymap") < rows);
 			}
-			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+			const ImVec2 resized = window->Size;
+			const ImGuiStyle& style = ImGui::GetStyle();
+			// The body text's height, as the dialog measures it in its frame.
+			const float fontSize = style.FontSizeBase * style.FontScaleMain * style.FontScaleDpi;
+			dragCorner(ImVec2(window->Pos.x + window->Size.x - 2.0f, window->Pos.y + window->Size.y - 2.0f), ImVec2(-window->Size.x, -window->Size.y));
+			// The smallest size is the content's 46 x 26 text heights plus the frame, or the whole work area when that is smaller.
+			CHECK(window->Size.x >= std::min(46.0f * fontSize, viewport->WorkSize.x) - 0.5f);
+			CHECK(window->Size.y >= std::min(26.0f * fontSize, viewport->WorkSize.y) - 0.5f);
+			checkInside();
+
+			// Closed and opened again, it keeps the size the person gave it.
+			const ImVec2 smallest = window->Size;
+			if (roomy)
+				CHECK(smallest.x < resized.x);
+			REQUIRE(editor.Click("Preferences.Close"));
 			editor.Frames(2);
-			CHECK(window->Size.x < size.x - 100.0f);
-			CHECK(window->Size.y < size.y - 100.0f);
-			CHECK(CheckTable(nullptr, listed, "Preferences.Keymap") < rows);
+			REQUIRE_FALSE(editor.Layer->GetPreferencesDialog().IsOpen());
+			editor.Run("editor.showDialog", { { "dialog", "preferences" }, { "section", EditorKeymapSettings::c_SettingsSection } });
+			REQUIRE(editor.FramesUntil([&editor]() { return editor.Layer->GetPreferencesDialog().IsOpen(); }));
+			editor.Frames(2);
+			const ImGuiWindow* reopened = ImGui::FindWindowByName(PreferencesDialog::c_Popup);
+			REQUIRE(reopened);
+			CHECK(reopened->Size.x == doctest::Approx(smallest.x));
+			CHECK(reopened->Size.y == doctest::Approx(smallest.y));
 		}
 	}
 

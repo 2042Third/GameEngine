@@ -52,9 +52,13 @@ namespace Strata
 		const ImVec2 minimum(fontSize * c_MinWidthInFontSizes + frame.x, fontSize * c_MinHeightInFontSizes + frame.y);
 		const ImVec2 size(std::max(minimum.x, std::min(fontSize * c_WidthInFontSizes + frame.x, work.x * c_WindowWidthShare)),
 			std::max(minimum.y, std::min(fontSize * c_HeightInFontSizes + frame.y, work.y * c_WindowHeightShare)));
-		m_Open = UI::BeginResizableModal(c_Popup, "Preferences", &open, size, minimum);
+		const ImVec2 kept = m_Width > 0.0f && m_Height > 0.0f ? ImVec2(m_Width, m_Height) : size;
+		m_Open = UI::BeginResizableModal(c_Popup, "Preferences", &open, kept, minimum);
 		if (!m_Open)
 			return;
+		const ImVec2 shown = ImGui::GetWindowSize();
+		m_Width = shown.x;
+		m_Height = shown.y;
 		// Escape leaves a field first, then closes the dialog.
 		const bool editing = ImGui::IsAnyItemActive();
 		UI::ItemProbe::Record("Preferences.Dialog");
