@@ -443,6 +443,10 @@ namespace Strata
 		// content shows its shape. Scenes with any lighting of their own, also a dark one lit by a torch, render unchanged.
 		// Never part of the scene (not saved, not in games).
 		bool PreviewEnvironment = false;
+		// With PreviewEnvironment, also scenes that have lights of their own get what they lack: the preview sun when they have
+		// no active directional light, the preview sky when they have no active sky light, their own lights adding to them.
+		// The editor's prefab edit mode shows a prefab this way: a lamp prefab under the sun and sky, its own light on as well.
+		bool PreviewWhatIsMissing = false;
 		// The game's screen-space UI: the HUD text and screen-space canvases (the overlay passes, SceneOverlayRegistry). Editor
 		// views turn it off so the HUD does not cover the scene being edited; world-space text and canvases are always drawn.
 		bool DrawScreenSpaceText = true;
@@ -681,7 +685,7 @@ namespace Strata
 		uint32_t EnvironmentRefreshSteps = 0;
 		bool EnvironmentRefreshPending = false;
 		glm::vec3 SunTransmittance = glm::vec3(1.0f);
-		bool PreviewLighting = false;     // SceneRenderOptions::PreviewEnvironment lit the scene (it has no light of its own)
+		bool PreviewLighting = false;     // SceneRenderOptions::PreviewEnvironment lit the scene (UsesPreviewLighting)
 		// The forward passes drew with the shaders that shade rect lights: the scene has a rect light (a RectLightComponent,
 		// drawn or not, in view or not)
 		bool AreaLightShading = false;
@@ -965,6 +969,9 @@ namespace Strata
 		static glm::vec3 GetPreviewSunDirection();
 		// Whether SceneRenderOptions::PreviewEnvironment lights the scene: it has no active light of any kind.
 		static bool NeedsPreviewLighting(Scene& scene);
+		// Whether the preview lights the scene with these options: as NeedsPreviewLighting, or with PreviewWhatIsMissing while the
+		// scene lacks a directional light or a sky light (SceneRendererStats::PreviewLighting reports it).
+		static bool UsesPreviewLighting(Scene& scene, const SceneRenderOptions& options);
 		// The height fog the scene is rendered with: its first active HeightFogComponent, or null.
 		static const HeightFogComponent* FindHeightFog(Scene& scene);
 

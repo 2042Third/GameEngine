@@ -440,6 +440,18 @@ namespace Strata
 		}
 
 		SceneRenderOptions options = GetViewportRenderOptions(view, settings);
+		// Prefab edit mode shows the prefab under the preview sun and sky whatever lights it has (a lamp prefab's own light adds
+		// to them), as the prefab sits in a scene's daylight rather than alone in the dark.
+		options.PreviewWhatIsMissing = options.PreviewEnvironment && context.IsEditingPrefab();
+		// Another edited scene than the last one shown (a scene opened, prefab edit mode entered or left, play stopped) is
+		// metered from its own frames at once, as a camera cut is, rather than adapted from the previous scene's brightness over
+		// seconds (a prefab under the preview's few lux after a scene under a real sun's hundred thousand would show black), and
+		// its history starts again. Play goes on from the edited scene's exposure: its running copy shows the same scene.
+		if (!view.OverlayOnly && !context.IsPlaying() && m_RenderedScene.lock() != scene)
+		{
+			m_Renderer->ResetExposureAdaptation();
+			m_Renderer->ResetHistory();
+		}
 		// Only the game's camera blurs, while the game plays, in the live views: the editor camera never does (camera moves
 		// made by editing are not the game's), and the capture renderer's single pictures never do (it renders a view again for
 		// its settle frames while a running game moves).
