@@ -13,6 +13,7 @@ Exported games ship this file alongside the executable. Slang, the shader compil
 | [glm](https://github.com/g-truc/glm) | 1.0.3 | MIT | Yes | Math |
 | [EnTT](https://github.com/skypjack/entt) | 3.16.0 | MIT | Yes | Entity-component system |
 | [box3d](https://github.com/erincatto/box3d) | efca0c1 | MIT | Yes | Physics |
+| [Recast & Detour](https://github.com/recastnavigation/recastnavigation) | 9f4ce64 | zlib | Yes | Navigation meshes: baking (Recast) and path queries (Detour) |
 | [miniaudio](https://github.com/mackron/miniaudio) | 0.11.25 | Public domain (Unlicense) or MIT-0 | Yes | Audio |
 | [spdlog](https://github.com/gabime/spdlog) (bundles [fmt](https://github.com/fmtlib/fmt)) | 1.17.0 | MIT | Yes | Logging |
 | [nlohmann/json](https://github.com/nlohmann/json) | 3.12.0 | MIT | Yes | JSON serialization |
