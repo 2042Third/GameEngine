@@ -4122,7 +4122,8 @@ editor, previewed in the Scene view while the scene is edited.
   UUID order, so a seek takes the same steps and spawns every time; it runs at most
   `VFXPreview::c_SeekInstanceStepsPerFrame` instance steps a frame, answering once done, and ends with the reason when
   the preview changes meanwhile; the record ring is sized to what the effects' lifetimes reach, within
-  `c_MaxSeekRecordedSteps` and `c_MaxSeekInstanceRecords`); one-shots replay after `VFXPreview::c_ReplayDelaySeconds`.
+  `c_MaxSeekRecordedSteps` and `c_MaxSeekInstanceRecords`, and keeps that size while playing pushes the seek's records
+  out, so a view that has not drawn them yet, as a headless editor until it captures, still simulates them); one-shots replay after `VFXPreview::c_ReplayDelaySeconds`.
   Its instances are its own and go with the scene. The editor keeps drawing frames while it plays
   (`EditorLayer::IsActive`). `vfx.stats` reports the active scene's particle world.
 - **Gizmos.** The outlined effects draw each enabled emitter's shape (`VFXPreview::DrawGizmos`, from the baked

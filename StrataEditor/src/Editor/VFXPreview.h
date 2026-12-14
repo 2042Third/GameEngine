@@ -164,7 +164,9 @@ namespace Strata
 		uint32_t m_RecordedSteps = 0;
 		bool m_PlayAll = true;
 		bool m_ShowBounds = false;
-		bool m_RestoreRecordedSteps = false;
+		// Steps of playing left before the ring a seek widened returns to its size: until then the seek's records stay for views
+		// that have not drawn them yet (0: the ring has its size).
+		uint64_t m_SeekRecordsKept = 0;
 		// The seek in progress: its number and the steps it has left (0: none).
 		uint64_t m_Seek = 0;
 		uint64_t m_SeekStepsLeft = 0;

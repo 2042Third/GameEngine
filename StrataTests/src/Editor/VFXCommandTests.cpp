@@ -21,6 +21,7 @@
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/VFX/ParticleSystemAsset.h>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -436,6 +437,37 @@ TEST_SUITE("Editor.VFX.Preview")
 		const nlohmann::json stopped = project.Run("vfx.preview", { { "action", "stop" } });
 		CHECK(stopped["state"] == "Stopped");
 		CHECK(stopped["effects"][0]["state"] == "Stopped");
+	}
+
+	TEST_CASE("Playing right after a seek keeps the seek's records until played steps push them out")
+	{
+		// A view simulates the records when it draws (a headless editor's when it captures): playing before it drew them
+		// must not drop them, or the effects start again from a few particles.
+		VFXProject project("VFXPreviewSeekPlay");
+		const UUID entity = project.CreateEffectEntity(project.Fire);
+		project.Run("vfx.preview", { { "entities", { UUIDToJson(entity) } }, { "action", "seek" }, { "time", 3.0 } });
+		const ParticleWorld* world = ParticleWorld::Find(*project.Context.GetEditScene());
+		REQUIRE(world);
+		const uint32_t seekRing = world->GetRecordedSteps();
+		const uint32_t ring = ParticleWorldSettings().RecordedSteps;
+		REQUIRE(seekRing > ring + 4);
+		const uint64_t seekEnd = world->GetLatestStep();
+		const uint64_t evicted = world->GetEvictedThrough();
+		REQUIRE(world->FindStep(seekEnd - seekRing + 1));
+
+		project.Run("vfx.preview", { { "action", "play" } });
+		project.UpdateUntil([&]() { return world->GetLatestStep() >= seekEnd + 2; });
+		const uint64_t played = world->GetLatestStep() - seekEnd;
+		// Each played step pushed out one record, the oldest; the rest of the seek's are still there.
+		CHECK(world->GetRecordedSteps() == seekRing);
+		CHECK(world->FindStep(seekEnd - seekRing + 1 + played));
+		CHECK(world->FindStep(seekEnd));
+		CHECK(world->GetEvictedThrough() == std::max(evicted, seekEnd - seekRing + played));
+
+		// Once every record is a played step, the ring has its size again.
+		project.UpdateUntil([&]() { return world->GetLatestStep() >= seekEnd + seekRing + 1; });
+		CHECK(world->GetRecordedSteps() < seekRing);
+		CHECK(world->FindStep(world->GetLatestStep()));
 	}
 
 	TEST_CASE("vfx.preview plays every effect with all, refuses what it cannot do, and vfx.stats counts the instances")
