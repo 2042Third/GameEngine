@@ -6956,11 +6956,18 @@ lights, Post Process and the sky), and never a resolution below the output's.
   few taps per pixel over a penumbra tens of texels wide), then an upsample (`Effects/LocalScreenShadowsUpsample.frag`)
   into a layer after the rect lights' of their R8 array (`LocalShadowData::Penumbra.w`: the layer plus one, 0 without a
   mask): a pixel takes the samples around it by their bilinear weights, each as near to its plane and as alike in normal
-  as the blur's taps must be, and is evaluated at full resolution where they differ by more than 0.05 without a blur (a
-  contact shadow's edge, narrower than the mask's pixels) or none lies on its surface (an edge between objects), so
-  silhouettes and contact shadows stay as sharp as the full resolution draws them. The array grows by four layers at a
-  time (8.3 MB a layer at 3840 x 2160, beside the two half-resolution targets' 8.3 MB; the full-resolution scratch
-  targets' 33 MB exist only for rect lights' masks). A light gaining
+  as the blur's taps must be, and is evaluated at full resolution, with all the disk's taps and no blur, where none lies on
+  its surface (a sliver narrower than the samples' spacing: a cage's bar, a pole), and, unless every sample it takes was
+  blurred over two of the mask's pixels or more (a wide penumbra, smooth between them), where they differ by more than
+  0.05 (a shadow's edge, narrower than the mask's pixels) or one it would take lies off its surface or beyond the image
+  (a silhouette, where the pixel's own surface may hold what no sample shows). Shadows' edges, slivers and silhouettes stay
+  as sharp as the full resolution draws them. Along a silhouette inside a penumbra (the samples on the pixel's surface
+  agree and were blurred) the evaluation, its taps turned by the noise of the mask's pixel it lies in, is mixed half and
+  half with their mean, so the outline does not take the disk's grain. A shadow line narrower than a pixel whose samples on
+  both sides are lit and agree (a thin wire's, seen far off) is mixed away between the sample rows; at full resolution such
+  a line already breaks up, one sample a pixel. The array grows by four layers at a time (8.3 MB a
+  layer at 3840 x 2160, beside the two half-resolution targets' 8.3 MB; the full-resolution scratch targets' 33 MB exist
+  only for rect lights' masks). A light gaining
   or losing its mask changes by time: the mask holds the fixed filter's result mixed with the soft one's by the light's
   `SoftShare` (stepped by the shadows' fade step where lighting updates are spread, its blur scaled alike), so a ninth lamp
   coming nearer than another takes its place as a fade. Lights without a mask keep the fixed filter on opaque surfaces;

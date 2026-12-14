@@ -27,7 +27,8 @@
 // over c_SmoothBlur of the mask's pixels or more (a wide penumbra, smooth between them), where they differ by more than
 // c_SharpEdge (a contact shadow's edge, narrower than two of the mask's pixels) or one it would take lies off its surface or
 // beyond the image (a silhouette, whose pixel the samples beside it do not show): contact shadows and silhouettes stay as
-// sharp as the full resolution draws them.
+// sharp as the full resolution draws them. Beside a silhouette inside a penumbra (the samples on the surface agree and were
+// blurred) the evaluation is mixed half and half with their mean, so the outline does not take the disk's grain.
 
 Texture2D<float4> u_Depth : register(t22);
 Texture2D<float4> u_Normals : register(t23); // The prepass's view-space geometric normal, octahedral
@@ -171,7 +172,15 @@ float UpsampleLocalShadowMask(int2 pixel)
 	}
 	if (weightSum > 1e-6 && (leastBlur >= c_SmoothBlur || (!apart && highest - lowest <= c_SharpEdge)))
 		return sqrt(clamp(visibilitySum / weightSum, 0.0, 1.0));
-	return EvaluateLocalShadowMask(pixel, pixel, 1, GetDiskTaps()).r;
+	// The disk turns with the noise of the mask's pixel the pixel lies in, as the sample there did, so its grain follows the
+	// pattern the blur smoothed instead of adding one of its own.
+	float evaluated = EvaluateLocalShadowMask(pixel, cell, 1, GetDiskTaps()).r;
+	// Beside a silhouette inside a penumbra (the samples on the pixel's surface agree and were blurred: only one off it or beyond
+	// the image sent the pixel here), the fresh evaluation keeps the disk's grain the blur took from its neighbours: half of it
+	// is the samples' smooth mean, which a pixel between them on its own surface takes.
+	if (weightSum > 1e-6 && leastBlur > 0.0 && highest - lowest <= c_SharpEdge)
+		return sqrt(clamp(0.5 * (evaluated * evaluated + visibilitySum / weightSum), 0.0, 1.0));
+	return evaluated;
 }
 #endif
 
