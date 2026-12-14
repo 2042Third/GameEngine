@@ -6319,7 +6319,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | `EffectsDensity` (the share of particle effects' spawn rates; bursts keep their counts; "Effects density") | 0.5 | 1 | 1 | 1 |
 | `AntiAliasing`, `MotionBlur`, `DepthOfField`, `FilmGrain`, `ChromaticAberration` (players' rows, under every preset: they only turn off what a scene uses) | Scene | Scene | Scene | Scene |
 | Cascades' memory per view (D32) | 12 MiB | 64 MiB | 320 MiB, 1.25 GiB from 1440 rows | 1.25 GiB |
-| Atlas memory per view (with its depth ranges in scenes with rect lights or, at High and Ultra, sized point and spot lights: +5.6 and +22 MiB; soft and rect lights' masks: 8.3 MB a layer at 2160 rows) | 16 MiB | 64 MiB | 64 MiB | 256 MiB |
+| Atlas memory per view (with its depth ranges in scenes with rect lights or, at High and Ultra, sized point and spot lights: +5.6 and +22 MiB; soft and rect lights' masks: 8.3 MB a layer at 2160 rows, with two half-resolution targets for soft lights, 8.3 MB, and 33 MB of full-resolution scratch for rect lights) | 16 MiB | 64 MiB | 64 MiB | 256 MiB |
 | Prefiltered sky per set of maps (RGBA16F, six levels; the atmosphere keeps two sets) | 4 MiB | 4 MiB | 16 MiB | 16 MiB |
 | Screen-space reflections' targets per view (scenes that ask for them; "Reflections") | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
@@ -7288,13 +7288,17 @@ lights, Post Process and the sky), and never a resolution below the output's.
   build for their redrawn tiles in `GPU.Shadows`, and a guard band of an eighth of the tile each side, so a quarter fewer
   texels per degree). A fitting near the bulb (a shade, a cage) widens the penumbrae over the whole room, so every pixel a
   lamp reaches pays the full path: Room 1 of the puzzle audit at dusk (two caged pendant lamps of 5 cm filling the view,
-  looking up at the ceiling, Ultra, RTX 5090, Release, medians of three interleaved rounds) spends 0.61 ms in
-  `GPU.ScreenShadows` at 1920 x 1080 and 2.0 ms at 3840 x 2160 under LightSize against 0.13 and 0.44 ms under Fixed (the
-  whole frame 1.5 and 6.3 ms against 1.0 and 4.6 ms): about 0.21 and 0.8 ms a lamp, where full-resolution masks took 1.1
-  and 4.4 ms (2.3 and 9.5 ms in the stage); at High (12 of the disk's taps) 0.19 and 0.7 ms a lamp against 0.8 and 3.2.
-  Before the half-resolution masks the Showcase's shot 6 (the fire pit and two lanterns) took 0.24 and 0.77 ms against
-  0.09 and 0.33 ms; Medium's frames are main's to the noise.
-  `PerfGPU.Renderer.PendantLamps8Fixed` and `PendantLamps8Soft` time eight caged pendant lamps at 1080p High. The main thread's
+  looking up at the ceiling, Ultra, RTX 5090, Release, medians of three interleaved rounds) spends 0.62 ms in
+  `GPU.ScreenShadows` at 1920 x 1080 and 2.5 ms at 3840 x 2160 under LightSize against 0.13 and 0.44 ms under Fixed (the
+  GPU's whole frame 1.7 and 6.3 ms against 1.2 and 4.8 ms): about 0.22 and 0.97 ms a lamp, where full-resolution masks
+  took 1.1 and 4.4 ms; at High (12 of the disk's taps) 0.20 and 0.86 ms a lamp against 1.0 and 3.2. The half-resolution
+  masks save where penumbrae fill the view on large surfaces; silhouettes and contact shadows' edges keep the
+  full-resolution evaluation's cost. The Showcase's shot 6 (the fire pit and two lanterns, mostly small props and their
+  outlines) takes 0.26 and 0.73 ms at High (0.03 and 0.05 ms of it the full-resolution evaluation) against 0.23 and 0.76
+  ms with full-resolution masks and 0.075 and 0.26 ms at Medium (Fixed); a lantern of ThirdPerson's at night costs 0.07
+  and 0.16 ms against 0.07 and 0.23 ms; Medium's frames are main's to the noise. `PerfGPU.Renderer.PendantLamps8Fixed`
+  and `PendantLamps8Soft` time eight caged pendant lamps at 1080p High (the soft ones 0.98 ms of `GPU.ScreenShadows`, the
+  GPU's frame 1.2 ms against 0.34 ms; full-resolution masks took 2.6 ms in the stage). The main thread's
   share (`FindLocalShadowCasters`, `LocalShadowFindMs`) grows with the lights and with the proxies that changed in the
   frame: `PerfGPU.Renderer.LocalShadows256LightsUltraMoving1kFind` measures it under Ultra's 256 lights with 1,000
   casters moving every frame (wave 8's target: 0.5 ms), beside the 256 lights' whole frame with every view drawn and
