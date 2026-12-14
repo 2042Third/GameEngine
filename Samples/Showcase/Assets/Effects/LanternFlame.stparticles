@@ -1,0 +1,278 @@
+{
+	"ParticleSystem": {
+		"Bounds": {
+			"Center": [
+				0,
+				0.02,
+				0
+			],
+			"Extents": [
+				0.04,
+				0.05,
+				0.04
+			]
+		},
+		"CullDistance": 200,
+		"Emitters": [
+			{
+				"Capacity": 0,
+				"Enabled": true,
+				"Modules": [
+					{
+						"Bursts": [],
+						"Enabled": true,
+						"Rate": 16,
+						"RateOverDistance": 0,
+						"Type": "Spawn"
+					},
+					{
+						"Angle": 25,
+						"Arc": 360,
+						"EmitFrom": "Volume",
+						"Enabled": true,
+						"Length": 1,
+						"Position": [
+							0,
+							-0.013,
+							0
+						],
+						"Radius": 0.5,
+						"RadiusThickness": 1,
+						"RandomizeDirection": 0,
+						"Rotation": [
+							0,
+							0,
+							0
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Shape": "Point",
+						"Spherize": 0,
+						"Type": "Shape"
+					},
+					{
+						"AngularVelocity": 0,
+						"Color": [
+							1,
+							1,
+							1,
+							1
+						],
+						"Enabled": true,
+						"Lifetime": {
+							"Range": [
+								0.35,
+								0.5
+							]
+						},
+						"Mass": 1,
+						"Rotation": 0,
+						"SeparateAxes": false,
+						"Size": {
+							"Range": [
+								0.024,
+								0.028
+							]
+						},
+						"SizeY": 0.1,
+						"Speed": {
+							"Range": [
+								0.01,
+								0.03
+							]
+						},
+						"Type": "Initial"
+					},
+					{
+						"Drag": 2,
+						"DragBySize": false,
+						"Enabled": true,
+						"Force": [
+							0,
+							0,
+							0
+						],
+						"Gravity": 0,
+						"Space": "World",
+						"Type": "Forces"
+					},
+					{
+						"Alpha": {
+							"Curve": [
+								[
+									0,
+									0,
+									1,
+									1
+								],
+								[
+									0.15,
+									1,
+									1,
+									-0.100000024
+								],
+								[
+									0.75,
+									0.9,
+									-0.100000024,
+									-0.9
+								],
+								[
+									1,
+									0,
+									-0.9,
+									-0.9
+								]
+							]
+						},
+						"Color": {
+							"Color": [
+								1,
+								1,
+								1,
+								1
+							],
+							"Gradient": {
+								"Alphas": [],
+								"Colors": [
+									[
+										0,
+										0.75,
+										0.32,
+										0.06
+									],
+									[
+										0.5,
+										0.9,
+										0.3,
+										0.02
+									],
+									[
+										1,
+										0.35,
+										0.08,
+										0
+									]
+								]
+							}
+						},
+						"Enabled": true,
+						"Type": "ColorOverLife"
+					},
+					{
+						"Enabled": true,
+						"SeparateAxes": true,
+						"Size": {
+							"Curve": [
+								[
+									0,
+									0.8,
+									0.19999999,
+									0.19999999
+								],
+								[
+									0.3,
+									1,
+									0.19999999,
+									-0.14999998
+								],
+								[
+									1,
+									0.85,
+									-0.14999998,
+									-0.14999998
+								]
+							]
+						},
+						"SizeY": {
+							"Curve": [
+								[
+									0,
+									1.4,
+									0.6,
+									0.6
+								],
+								[
+									0.4,
+									2,
+									0.6,
+									-0.20000005
+								],
+								[
+									1,
+									1.8,
+									-0.20000005,
+									-0.20000005
+								]
+							]
+						},
+						"Type": "SizeOverLife"
+					},
+					{
+						"Blend": true,
+						"Columns": 8,
+						"Cycles": 1,
+						"Enabled": true,
+						"FramesPerSecond": 30,
+						"Mode": "OverLife",
+						"Rows": 8,
+						"SpeedRange": [
+							0,
+							1
+						],
+						"StartFrame": 0,
+						"Type": "Flipbook"
+					}
+				],
+				"Name": "Flame",
+				"Renderer": {
+					"Albedo": [
+						0.5,
+						0.5,
+						0.5
+					],
+					"AmbientScale": 1,
+					"Blend": 0.6,
+					"CameraFade": [
+						0.3,
+						1
+					],
+					"Curvature": 0.5,
+					"Emission": 2500,
+					"Lighting": "Unlit",
+					"MaxScreenSize": 0.5,
+					"MinScreenSize": 0,
+					"Mode": "Vertical",
+					"NormalMap": "0000000000000000",
+					"Pivot": [
+						0,
+						-0.4
+					],
+					"Shape": "Dot",
+					"SoftDistance": 0.01,
+					"SortBias": 0,
+					"StretchSeconds": 0,
+					"Texture": "F9E15343318C3AD2"
+				},
+				"Simulation": {
+					"Duration": 1,
+					"Looping": true,
+					"Prewarm": true,
+					"Space": "World",
+					"Speed": 1,
+					"StartDelay": 0
+				}
+			}
+		],
+		"LODDistance": 50,
+		"Parameters": [],
+		"Seed": 0
+	},
+	"Strata": {
+		"Format": "ParticleSystem",
+		"Version": 1
+	}
+}

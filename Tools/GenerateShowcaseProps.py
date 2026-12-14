@@ -8,6 +8,7 @@ The props and maps are committed and a CTest (StrataTools.ShowcaseProps) keeps t
     python3 -I Tools/GenerateShowcaseProps.py materials --output <Materials.json>
     python3 -I Tools/GenerateShowcaseProps.py tune      --output <Tune.json>
     python3 -I Tools/GenerateShowcaseProps.py prefabs   --output <Prefabs.json>
+    python3 -I Tools/GenerateShowcaseProps.py effects   --output <Effects.json>
     python3 -I Tools/GenerateShowcaseProps.py selftest  --committed Samples/Showcase/Assets/Generated/Props --work <dir>
 
 Standard library only, seeded by SEED, every vertex attribute quantized as GenerateShowcaseTerrain.py's (which provides
@@ -30,6 +31,12 @@ prefabs    writes the command script that turns the models into prefabs (Assets/
            material, convex colliders from the hulls, the bus's tyres, the tank's pipes and ladder, the hut's lean-to, the
            fire pit's embers and light, the lantern's wick and light. Run both in an editor with the project open, e.g.
            StrataEditor --no-gpu --no-automation --quit-after-commands --project <dir> --commands <script>.
+effects    writes the command script that gives the laid-out scene its fire and lantern flames (run once, after
+           GenerateShowcaseTerrain.py layout, with Assets/Generated/VFX written by Tools/GenerateVFXTextures.py): the
+           flipbooks' import settings, Effects/Campfire.stparticles (flame tongues, embers, lit smoke) and
+           Effects/LanternFlame.stparticles (a steady flame on the burner), the lanterns' clear glass
+           (Materials/LanternGlass.stmat) with the wicks' glowing capsules hidden, a ParticleSystem on FirePit.Embers,
+           LanternA.Wick and LanternB.Wick (which burn only at dusk) and a scene.save.
 selftest   props twice (byte-equal), each model byte-equal to the committed one and the maps equal by their pixels, the
            bus's letterboard vertical, every node present with its triangle count in range, every hull convex with at
            most 32 vertices. Exit codes: 0 done, 1 a check failed, 2 usage.
@@ -1454,6 +1461,130 @@ def prefabs_script():
     return steps
 
 
+# The flames' colors: a blackbody's path from 2100 K down to 1200 K (linear Rec. 709 from the engine's table), dimming as
+# they cool, as the Fire preset's: a real flame's tips are far dimmer than its base, which keeps its body orange under the
+# tone mapper's shoulder at dusk.
+FLAME_GRADIENT = [[0, 0.616, 0.178, 0.011], [0.25, 0.96, 0.233, 0], [0.55, 0.378, 0.069, 0], [0.8, 0.124, 0.015, 0], [1, 0.042, 0.003, 0]]
+LANTERN_GRADIENT = [[0, 0.75, 0.32, 0.06], [0.5, 0.9, 0.3, 0.02], [1, 0.35, 0.08, 0.0]]
+VFX_DIRECTORY = "Generated/VFX"
+# The flipbooks of Tools/GenerateVFXTextures.py: 8 x 8 frames over a particle's life.
+FLIPBOOK = {"Type": "Flipbook", "Columns": 8, "Rows": 8, "Mode": "OverLife", "Blend": True}
+# The effects (Effects/<name>.stparticles) and the entities that play them: the glowing embers and wicks, which burn only
+# at dusk (the stations' steps and the director turn them on), so the flames come and go with them.
+EFFECT_PLAYERS = (("Campfire", ("FirePit.Embers",)), ("LanternFlame", ("LanternA.Wick", "LanternB.Wick")))
+# Where a lantern's flame stands, from its wick entity (0.1 m up the lantern): on the burner, 1.3 cm lower, in the middle of
+# the glass (the chimney's cap above it is opaque).
+LANTERN_FLAME_BASE = -0.013
+# The lanterns' clear glass. The scan's 1k package gives its glass the brass's color map, a JPEG without alpha, so the glass
+# drew opaque and hid the flame; a clear blended glass shows it, keeping the glass's reflections.
+LANTERN_GLASS = {"BaseColor": [1.0, 1.0, 1.0, 0.02], "Metallic": 0.0, "Roughness": 0.05, "AlphaMode": "Blend", "DoubleSided": True}
+
+
+def campfire_content(flame, smoke, smoke_normals):
+    """The fire pit's effect (texture handles as command-script references): flame tongues from the flipbook standing
+    upright over the embers, embers rising from them, and lit smoke drifting up above."""
+    return {
+        "Bounds": {"Center": [0, 1.6, 0], "Extents": [1.2, 1.9, 1.2]},
+        "Emitters": [
+            {"Name": "Flames", "Simulation": {"Duration": 2, "Looping": True, "Prewarm": True},
+             "Modules": [
+                 {"Type": "Spawn", "Rate": 34},
+                 {"Type": "Shape", "Shape": "Cone", "EmitFrom": "Base", "Radius": 0.2, "Angle": 8},
+                 {"Type": "Initial", "Lifetime": {"Range": [0.55, 0.9]}, "Speed": {"Range": [0.35, 0.7]}, "Size": {"Range": [0.34, 0.5]}},
+                 {"Type": "Forces", "Gravity": -0.5, "Drag": 1.5},
+                 {"Type": "Noise", "Strength": 0.35, "Frequency": 1.5, "ScrollSpeed": 0.8},
+                 {"Type": "ColorOverLife", "Color": {"Gradient": {"Colors": FLAME_GRADIENT}},
+                  "Alpha": {"Curve": [[0, 0], [0.12, 1], [0.7, 0.85], [1, 0]]}},
+                 {"Type": "SizeOverLife", "Size": {"Curve": [[0, 0.75], [0.35, 1], [1, 0.7]]}, "SeparateAxes": True,
+                  "SizeY": {"Curve": [[0, 1.0], [0.4, 1.6], [1, 1.4]]}},
+                 dict(FLIPBOOK),
+                 {"Type": "SubEmitters", "Entries": [{"Trigger": "Death", "Emitter": "Embers", "Count": 1, "Probability": 0.25, "InheritVelocity": 0.5}]},
+             ],
+             "Renderer": {"Mode": "Vertical", "Texture": flame, "Blend": 0.6, "Emission": 3500, "SoftDistance": 0.15, "Pivot": [0, -0.4]}},
+            {"Name": "Embers", "Simulation": {"Duration": 2, "Looping": True},
+             "Modules": [
+                 {"Type": "Initial", "Lifetime": {"Range": [1.2, 2.4]}, "Speed": {"Range": [0.4, 1.2]}, "Size": 0.012,
+                  "Color": {"Temperature": {"Range": [1400, 1900]}}},
+                 {"Type": "Forces", "Gravity": -0.2, "Drag": 0.5},
+                 {"Type": "Noise", "Strength": 2, "Frequency": 2, "ScrollSpeed": 0.5},
+                 {"Type": "ColorOverLife", "Alpha": {"Curve": [[0, 1], [0.6, 1], [1, 0]]}},
+             ],
+             "Renderer": {"Mode": "Stretched", "Blend": 1, "Emission": 30000, "SoftDistance": 0.05}},
+            {"Name": "Smoke", "Simulation": {"Duration": 5, "Looping": True, "Prewarm": True},
+             "Modules": [
+                 {"Type": "Spawn", "Rate": 7},
+                 {"Type": "Shape", "Shape": "Cone", "EmitFrom": "Base", "Radius": 0.25, "Angle": 12, "Position": [0, 0.75, 0]},
+                 {"Type": "Initial", "Lifetime": {"Range": [4, 6]}, "Speed": {"Range": [0.35, 0.6]}, "Size": {"Range": [0.45, 0.7]},
+                  "Rotation": {"Range": [0, 360]}, "AngularVelocity": {"Range": [-15, 15]}, "Color": [1, 1, 1, 0.3]},
+                 {"Type": "Forces", "Gravity": -0.06, "Drag": 0.35},
+                 {"Type": "Noise", "Strength": 0.35, "Frequency": 0.6, "ScrollSpeed": 0.25},
+                 {"Type": "Collision", "Colliders": True, "RadiusScale": 0.3, "Bounce": 0, "Friction": 0.3},
+                 {"Type": "ColorOverLife", "Alpha": {"Curve": [[0, 0], [0.15, 1], [1, 0]]}},
+                 {"Type": "SizeOverLife", "Size": {"Curve": [[0, 0.6], [1, 3.2]]}},
+                 dict(FLIPBOOK),
+             ],
+             "Renderer": {"Mode": "Billboard", "Texture": smoke, "NormalMap": smoke_normals, "Lighting": "Lit", "Albedo": [0.42, 0.41, 0.4],
+                          "Emission": 0, "SoftDistance": 0.5, "CameraFade": [0.5, 1.5]}},
+        ]}
+
+
+def lantern_flame_content(flame):
+    """A lantern's flame: a few small, steady tongues from the flipbook standing on the burner, overlapping so that the flame
+    never gaps."""
+    return {
+        "Bounds": {"Center": [0, 0.02, 0], "Extents": [0.04, 0.05, 0.04]},
+        "Emitters": [
+            {"Name": "Flame", "Simulation": {"Duration": 1, "Looping": True, "Prewarm": True},
+             "Modules": [
+                 {"Type": "Spawn", "Rate": 16},
+                 {"Type": "Shape", "Shape": "Point", "Position": [0, LANTERN_FLAME_BASE, 0]},
+                 {"Type": "Initial", "Lifetime": {"Range": [0.35, 0.5]}, "Speed": {"Range": [0.01, 0.03]}, "Size": {"Range": [0.024, 0.028]}},
+                 {"Type": "Forces", "Gravity": 0, "Drag": 2},
+                 {"Type": "ColorOverLife", "Color": {"Gradient": {"Colors": LANTERN_GRADIENT}},
+                  "Alpha": {"Curve": [[0, 0], [0.15, 1], [0.75, 0.9], [1, 0]]}},
+                 {"Type": "SizeOverLife", "Size": {"Curve": [[0, 0.8], [0.3, 1], [1, 0.85]]}, "SeparateAxes": True,
+                  "SizeY": {"Curve": [[0, 1.4], [0.4, 2.0], [1, 1.8]]}},
+                 dict(FLIPBOOK),
+             ],
+             "Renderer": {"Mode": "Vertical", "Texture": flame, "Blend": 0.6, "Emission": 2500, "SoftDistance": 0.01, "Pivot": [0, -0.4],
+                          "MinScreenSize": 0.0}},
+        ]}
+
+
+def effects_script():
+    """Command steps that give the open Outpost scene its fire and lantern flames: the flipbooks' import settings, the effects
+    Effects/Campfire.stparticles and Effects/LanternFlame.stparticles, the lanterns' clear glass with the wicks' capsules
+    hidden, and a ParticleSystem on the embers and the wicks, then a save (the scene stays at its station: the embers and wicks are off but at dusk). Run once on the laid-out scene, after
+    GenerateVFXTextures.py wrote Assets/Generated/VFX."""
+    steps = []
+    for name, usage in (("Flame_mask", "Data"), ("Smoke_mask", "Data"), ("Smoke_nor_gl", "NormalMap")):
+        path = "%s/%s.png" % (VFX_DIRECTORY, name)
+        steps.append({"command": "asset.setImportSettings", "parameters": {"asset": path, "settings": {
+            "Usage": usage, "Wrap": "Clamp", "FlipbookColumns": FLIPBOOK["Columns"], "FlipbookRows": FLIPBOOK["Rows"]}},
+            "expect": {"/importWarnings": {"equals": []}}, "bind": {name: "/asset"}})
+    contents = {"Campfire": campfire_content({"$ref": "Flame_mask"}, {"$ref": "Smoke_mask"}, {"$ref": "Smoke_nor_gl"}),
+                "LanternFlame": lantern_flame_content({"$ref": "Flame_mask"})}
+    # The lanterns: clear glass, and the wicks' glowing capsules (the flame's stand-ins before particles) hidden.
+    steps.append({"command": "material.create", "parameters": {"path": "Materials/LanternGlass.stmat", "properties": LANTERN_GLASS},
+                  "expect": {"/warnings": {"equals": []}}})
+    for lantern in ("LanternA", "LanternB"):
+        steps.append({"command": "entity.find", "parameters": {"name": lantern + ".Glass"}, "bind": {lantern + "_glass": "/entities/0"}})
+        steps.append({"command": "component.set", "parameters": {"entity": {"$ref": lantern + "_glass"}, "component": "MeshRenderer",
+                                                                  "values": {"Material": "Materials/LanternGlass.stmat"}}})
+    steps.append({"command": "entity.find", "parameters": {"name": "Wick.Wick"}, "bind": {"wick_mesh_a": "/entities/0", "wick_mesh_b": "/entities/1"}})
+    steps.append({"command": "entity.setActive", "parameters": {"entities": [{"$ref": "wick_mesh_a"}, {"$ref": "wick_mesh_b"}], "active": False}})
+    for effect, players in EFFECT_PLAYERS:
+        steps.append({"command": "vfx.create", "parameters": {"path": "Effects/%s.stparticles" % effect, "content": contents[effect]},
+                      "expect": {"/warnings": {"equals": []}}})
+        for player in players:
+            bind = "effect_" + player.replace(".", "_")
+            steps.append({"command": "entity.find", "parameters": {"name": player}, "bind": {bind: "/entities/0"}})
+            steps.append({"command": "component.add", "parameters": {"entity": {"$ref": bind}, "component": "ParticleSystem",
+                                                                      "values": {"Effect": "Effects/%s.stparticles" % effect}}})
+    steps.append({"command": "scene.save"})
+    return steps
+
+
 def letterboard_faces(meshes):
     """The bus's letterboard: Body and BarePanels faces of the +X side between its heights."""
     faces = []
@@ -1656,6 +1787,8 @@ def main():
     tune.add_argument("--output", required=True, help="The command script to write (.json)")
     prefabs = commands.add_parser("prefabs", help="Write the prefabs' command script")
     prefabs.add_argument("--output", required=True, help="The command script to write (.json)")
+    effects = commands.add_parser("effects", help="Write the command script of the fire's and the lanterns' flames")
+    effects.add_argument("--output", required=True, help="The command script to write (.json)")
     selftest = commands.add_parser("selftest", help="Generate twice and compare with the committed files")
     selftest.add_argument("--committed", required=True, help="The committed files' directory")
     selftest.add_argument("--work", required=True, help="A directory to write into")
@@ -1668,6 +1801,9 @@ def main():
             return 0
         if arguments.command == "prefabs":
             write_script(prefabs_script(), arguments.output)
+            return 0
+        if arguments.command == "effects":
+            write_script(effects_script(), arguments.output)
             return 0
         return command_selftest(arguments)
     except terrain.CheckFailed as error:
