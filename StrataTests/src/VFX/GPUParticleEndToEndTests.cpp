@@ -1,7 +1,9 @@
 #include <doctest/doctest.h>
 
-#include "Editor/ParticleSystemEdit.h"
-#include "Editor/VFXPreview.h"
+#if ST_TESTS_HAVE_EDITOR
+	#include "Editor/ParticleSystemEdit.h"
+	#include "Editor/VFXPreview.h"
+#endif
 #include "Renderer/SceneRendererTestUtils.h"
 #include "Scripting/ScriptTestUtils.h"
 #include "VFX/ParticleFixtures.h"
@@ -196,6 +198,7 @@ namespace
 		return alive;
 	}
 
+#if ST_TESTS_HAVE_EDITOR
 	// The brightest pixel's color (by the sum of its channels).
 	glm::vec3 BrightestPixel(const ReadbackImage& image)
 	{
@@ -214,6 +217,7 @@ namespace
 		}
 		return brightest;
 	}
+#endif
 
 }
 
@@ -348,6 +352,8 @@ TEST_SUITE("GPU.VFX.EndToEnd")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+#if ST_TESTS_HAVE_EDITOR
+	// The editor's preview and its presets (StrataEditorCore): builds without the editor leave these cases out.
 	TEST_CASE("The editor's preview draws an edited scene's effect, and a seek to a time draws the same image every time")
 	{
 		GPUContext gpu;
@@ -481,6 +487,8 @@ TEST_SUITE("GPU.VFX.EndToEnd")
 		CHECK(with <= 1.25f * without);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
+
+#endif
 
 	TEST_CASE("Effects density scales what the real simulation spawns over time")
 	{

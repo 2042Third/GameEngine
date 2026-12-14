@@ -18,12 +18,14 @@
 #include "Strata/Scene/Scene.h"
 #include "Strata/Scene/SceneServices.h"
 #include "Strata/Core/FrameProfiler.h"
-#include "Strata/Physics/PhysicsComponents.h"
 #include "Strata/Renderer/GPUProfiler.h"
 #include "Strata/VFX/ParticleSceneGPU.h"
 #include "Strata/VFX/EffectsSystem.h"
 #include "Strata/VFX/ParticleWorld.h"
 #include "Strata/VFX/VFXComponents.h"
+#if ST_WITH_PHYSICS
+	#include "Strata/Physics/PhysicsComponents.h"
+#endif
 
 #include <doctest/doctest.h>
 
@@ -246,6 +248,8 @@ TEST_SUITE("Perf.VFX")
 	}
 }
 
+// The colliders the effects gather here are the physics module's (its ICollisionShapes).
+#if ST_WITH_PHYSICS
 TEST_SUITE("Perf.VFX")
 {
 	TEST_CASE("The steps of 64 colliding effects in a running physics scene")
@@ -335,6 +339,7 @@ TEST_SUITE("Perf.VFX")
 		scene.OnRuntimeStop();
 	}
 }
+#endif
 
 namespace
 {

@@ -4,7 +4,6 @@
 
 #include "Asset/AssetTestUtils.h"
 #include "Strata/Math/FloatCurve.h"
-#include "Strata/Physics/PhysicsComponents.h"
 #include "Strata/Reflection/ComponentRegistry.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Entity.h"
@@ -17,6 +16,9 @@
 #include "Strata/VFX/ParticleWorld.h"
 #include "Strata/VFX/VFXComponents.h"
 #include "VFX/ParticleFixtures.h"
+#if ST_WITH_PHYSICS
+	#include "Strata/Physics/PhysicsComponents.h"
+#endif
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -794,6 +796,8 @@ TEST_SUITE("VFX.System")
 		CHECK(info->DisplayName.find("Particle") != std::string::npos);
 	}
 
+#if ST_WITH_PHYSICS
+	// The colliders the effects gather here are the physics module's (its ICollisionShapes).
 	TEST_CASE("A playing scene's effects collide with its colliders and fall with its gravity")
 	{
 		nlohmann::json modules = nlohmann::json::array();
@@ -835,4 +839,5 @@ TEST_SUITE("VFX.System")
 		CHECK(record->Primitives[0].HalfExtents == glm::vec3(50.0f, 0.5f, 50.0f));
 		scene.OnRuntimeStop();
 	}
+#endif
 }
