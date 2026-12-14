@@ -12,6 +12,7 @@
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Navigation/NavigationComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
 
@@ -57,8 +58,17 @@ TEST_SUITE("Editor.UI.Navigation")
 			{ "BoxCollider", { { "HalfExtents", { 8.0, 0.25, 6.0 } } } } } } });
 		editor.Run("scene.saveAs", { { "path", "Ruin.stscene" } });
 		editor.Frames(2);
-		// Without a surface the view has no Navigation chip.
+		// Without a surface the view has no NavMesh chip, and the Entity menu's bake says to add one.
 		CHECK_FALSE(UI::ItemProbe::Find("Viewport.Navigation").has_value());
+		REQUIRE(editor.Click("Menu.Entity"));
+		editor.Frames(1);
+		const std::optional<UI::ItemProbe::Item> menuBake = UI::ItemProbe::Find("Menu.Entity.BakeNavigation");
+		REQUIRE(menuBake);
+		CHECK_FALSE(menuBake->Enabled);
+		editor.Harness.SetKey(ImGuiKey_Escape, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Escape, false);
+		editor.Frames(2);
 
 		REQUIRE(editor.Click("Hierarchy.Create"));
 		REQUIRE(editor.Click("Create.Navigation"));
@@ -83,8 +93,10 @@ TEST_SUITE("Editor.UI.Navigation")
 		CHECK(bake->Command == "navigation.bake");
 		CHECK(bake->Source == CommandSource::UI);
 		CHECK(bake->Parameters["entity"] == UUIDToJson(surface.GetUUID()));
+		// Only the tiles whose input changed are built again.
+		CHECK(bake->Parameters["scope"] == "stale");
 		const std::string status = ProbeText("Inspector.NavMeshSurface.Status");
-		CHECK(status.find("1 tiles") != std::string::npos);
+		CHECK(status.find("1 tile,") != std::string::npos);
 		CHECK(status.find("baked") != std::string::npos);
 		CHECK_FALSE(UI::ItemProbe::Find("Inspector.NavMeshSurface.Stale").has_value());
 		// A changed setting says to bake again.
@@ -92,8 +104,9 @@ TEST_SUITE("Editor.UI.Navigation")
 		editor.Frames(2);
 		CHECK(UI::ItemProbe::Find("Inspector.NavMeshSurface.Stale").has_value());
 
-		// The view's chip turns the overlay on.
+		// The view's chip turns the overlay on; the selected surface shows it already.
 		REQUIRE(UI::ItemProbe::Find("Viewport.Navigation").has_value());
+		CHECK(ProbeText("Viewport.Navigation") == "NavMesh");
 		CHECK_FALSE(editor.Context().GetViewport().GetSettings().Navigation);
 		REQUIRE(editor.Click("Viewport.Navigation"));
 		editor.Frames(2);
@@ -110,13 +123,22 @@ TEST_SUITE("Editor.UI.Navigation")
 			return bakes;
 		};
 		const size_t bakes = countBakes();
-		if (UI::ItemProbe::Find("Inspector.NavMeshSurface.Bake"))
-		{
-			editor.Click("Inspector.NavMeshSurface.Bake");
-			editor.Frames(2);
-		}
+		REQUIRE(UI::ItemProbe::Find("Inspector.NavMeshSurface.Bake"));
+		editor.Click("Inspector.NavMeshSurface.Bake");
+		editor.Frames(2);
 		CHECK(countBakes() == bakes);
 		editor.Run("play.stop");
 		editor.Frames(1);
+
+		// Create > Navigation > Surface again selects the scene's surface instead of adding a second one.
+		editor.Context().ClearSelection();
+		editor.Frames(1);
+		const size_t surfaces = editor.Context().GetActiveScene()->GetRegistry().view<NavMeshSurfaceComponent>().size();
+		REQUIRE(editor.Click("Hierarchy.Create"));
+		REQUIRE(editor.Click("Create.Navigation"));
+		REQUIRE(editor.Click("Create.Navigation.Surface"));
+		editor.Frames(2);
+		CHECK(editor.Context().GetActiveScene()->GetRegistry().view<NavMeshSurfaceComponent>().size() == surfaces);
+		CHECK(editor.Context().GetPrimarySelection().GetUUID() == surface.GetUUID());
 	}
 }

@@ -87,8 +87,8 @@ namespace Strata
 		glm::vec4 CellUnloading = { 0.60f, 0.58f, 0.55f, 1.0f };
 		// The Navigation overlay (EditorNavMesh): the walkable surface filled, the edges between its polygons, and its borders
 		// (Azurite, as the theme's information color).
-		glm::vec4 NavMeshFill = { 0.30f, 0.56f, 0.88f, 0.35f };
-		glm::vec4 NavMeshEdge = { 0.30f, 0.56f, 0.88f, 0.55f };
+		glm::vec4 NavMeshFill = { 0.30f, 0.56f, 0.88f, 0.5f };
+		glm::vec4 NavMeshEdge = { 0.30f, 0.56f, 0.88f, 0.25f };
 		glm::vec4 NavMeshBorder = { 0.30f, 0.56f, 0.88f, 1.0f };
 		// The shadows view's ramp (SceneRenderOptions::ShadowViewColors): at most one screen pixel per shadow texel, two, and four
 		// or more (Malachite, Sulfur and Cinnabar).

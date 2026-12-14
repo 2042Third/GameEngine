@@ -496,7 +496,9 @@ namespace Strata
 			}
 			if (settings.CellBounds)
 				DrawCellBounds(context, view);
-			if (settings.Navigation)
+			// The navigation mesh while the view asks for it, or, as a selected collider's shape is, while the selection's
+			// primary entity is a NavMesh Surface or a NavAgent (what was baked shows at once, the chip off).
+			if (EditorNavMesh::IsOverlayShown(settings.Navigation, settings.ShowSceneGizmos, context.GetPrimarySelection()))
 				context.GetNavMesh().DrawOverlay(*scene, view.Camera.Position, colors.DebugColors, m_DebugDraw);
 		}
 		// The ghost of a dragged asset: lines over the finished image, like the gizmos (no history, no entity id).

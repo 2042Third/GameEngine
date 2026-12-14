@@ -28,6 +28,8 @@
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
 #include <Strata/GameUI/GameUIComponents.h>
+#include <Strata/Navigation/NavigationComponents.h>
+#include <Strata/Physics/PhysicsComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
@@ -216,11 +218,18 @@ namespace Strata
 		// How far a new navigation surface's bounds reach beyond the static geometry: room for agents at its edges.
 		constexpr float c_NavSurfaceMargin = 1.0f;
 
-		// A NavMesh Surface whose bounds (Use Bounds on) hold the scene's static geometry, centered on it, then selected; where
-		// a preset would go, with the bounds off, in a scene without static colliders.
+		// A NavMesh Surface whose bounds (Use Bounds on) hold the scene's static geometry, centered on it, with the agent of the
+		// scene's widest and tallest character controllers (so that the first bake warns about none of them), then selected;
+		// where a preset would go, with the bounds off, in a scene without static colliders. A scene has one surface: when it
+		// has one already, that one is selected instead.
 		void CreateNavMeshSurface(EditorContext& context, const EditorCommandRegistry& commands, const std::optional<EditorPlacement::Surface>& at)
 		{
 			Scene& scene = *context.GetActiveScene();
+			if (const Entity existing = FindNavMeshSurface(scene))
+			{
+				context.Select(existing.GetUUID());
+				return;
+			}
 			std::vector<StaticGeometryShape> shapes;
 			std::vector<AssetHandle> pending;
 			StaticGeometryRegistry::Gather(scene, AABB(), shapes, pending);
@@ -229,11 +238,32 @@ namespace Strata
 				bounds.Expand(shape.Bounds);
 			nlohmann::json surface = nlohmann::json::object();
 			glm::vec3 position = FindCreateSurface(context, at).Point;
-			if (bounds.IsValid())
+			// Meshes of colliders still loading have no bounds yet: a box without them would leave them out of every bake.
+			if (bounds.IsValid() && pending.empty())
 			{
 				const glm::vec3 size = bounds.GetSize() + glm::vec3(2.0f * c_NavSurfaceMargin);
 				position = bounds.GetCenter();
 				surface = { { "UseBounds", true }, { "BoundsSize", { size.x, size.y, size.z } } };
+			}
+			float radius = 0.0f;
+			float height = 0.0f;
+			float climb = 0.0f;
+			float slope = 0.0f;
+			for (const auto [handle, controller] : scene.GetRegistry().view<CharacterControllerComponent>().each())
+			{
+				if (!scene.IsActiveInHierarchy(Entity(handle, &scene)))
+					continue;
+				radius = std::max(radius, controller.Radius);
+				height = std::max(height, controller.Height);
+				climb = std::max(climb, controller.StepHeight);
+				slope = std::max(slope, controller.MaxSlopeDegrees);
+			}
+			if (radius > 0.0f)
+			{
+				surface["AgentRadius"] = std::max(radius, 0.05f);
+				surface["AgentHeight"] = height;
+				surface["MaxClimb"] = climb;
+				surface["MaxSlope"] = std::clamp(slope, 0.0f, 89.0f);
 			}
 			const nlohmann::json parameters = { { "name", "Navigation Surface" }, { "components", { { "NavMeshSurface", surface },
 				{ "Transform", { { "Translation", { position.x, position.y, position.z } } } } } } };
@@ -420,8 +450,8 @@ namespace Strata
 				const bool chosen = ImGui::MenuItem(surfaceLabel.c_str());
 				UI::ItemProbe::Record("Create.Navigation.Surface");
 				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-					ImGui::SetTooltip("A NavMesh Surface around the scene's static colliders: bake it (its Bake button) to make the walkable "
-						"surface agents find paths on");
+					ImGui::SetTooltip("A NavMesh Surface around the scene's static colliders, for agents the size of its characters: bake it "
+						"(its Bake button) to make the walkable surface agents find paths on. A scene has one: when it has one, it is selected");
 				if (chosen)
 				{
 					auto action = [&context, &commands, at]() { CreateNavMeshSurface(context, commands, at); };

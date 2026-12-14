@@ -760,8 +760,10 @@ namespace Strata
 		// While the scene has a navigation surface: its baked walkable surface around the camera.
 		if (const Ref<Scene>& shown = context.GetActiveScene(); shown && !shown->GetRegistry().view<NavMeshSurfaceComponent>().empty())
 		{
-			UI::ToggleChip("Viewport.Navigation", Icons::Route, "Navigation", &settings.Navigation,
-				"The walkable surface of the scene's navigation mesh around the camera (its NavMesh Surface's last bake): where agents can go");
+			// "NavMesh", the component's word: "Navigation" is the camera's in the preferences (Blender's word for moving the view).
+			UI::ToggleChip("Viewport.Navigation", Icons::Route, "NavMesh", &settings.Navigation,
+				"The walkable surface of the scene's navigation mesh around the camera (its NavMesh Surface's last bake): where agents can go. "
+				"Shown anyway while a NavMesh Surface or a NavAgent is selected");
 			ImGui::SameLine();
 		}
 		DrawStatsChip(settings);

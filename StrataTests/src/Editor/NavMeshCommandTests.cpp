@@ -252,6 +252,15 @@ TEST_SUITE("Editor.Navigation")
 		CHECK(navMesh.GetDrawnTileCount() == 0);
 		CHECK(debugDraw.IsEmpty());
 
+		// Off, it is still shown for a selected surface while scene gizmos are on.
+		const Entity surface = FindNavMeshSurface(project.GetScene());
+		const Entity plain = project.GetScene().CreateEntity("Plain");
+		CHECK(EditorNavMesh::IsOverlayShown(true, false, Entity()));
+		CHECK_FALSE(EditorNavMesh::IsOverlayShown(false, true, Entity()));
+		CHECK_FALSE(EditorNavMesh::IsOverlayShown(false, true, plain));
+		CHECK(EditorNavMesh::IsOverlayShown(false, true, surface));
+		CHECK_FALSE(EditorNavMesh::IsOverlayShown(false, false, surface));
+
 		// The viewport's setting turns it on.
 		CHECK(project.Run("viewport.setSettings", { { "navigation", true } })["navigation"] == true);
 		CHECK(project.Run("viewport.getSettings")["navigation"] == true);

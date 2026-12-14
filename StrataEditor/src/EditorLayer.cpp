@@ -62,6 +62,7 @@
 #include <Strata/Events/KeyEvent.h>
 #include <Strata/Events/MouseEvent.h>
 #include <Strata/Input/InputActionSet.h>
+#include <Strata/Navigation/NavigationComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/RendererQuality.h>
 #include <Strata/Renderer/ImageWriter.h>
@@ -116,10 +117,11 @@ namespace Strata
 		constexpr float c_PlacementGuessAlpha = 0.7f;
 		// The wireframe view's lines: dense meshes still show the surface under their edges.
 		constexpr float c_WireframeAlpha = 0.8f;
-		// The Navigation overlay's walkable surface: the ground shows through its fill, its edges between polygons are fainter
-		// than its borders.
-		constexpr float c_NavMeshFillAlpha = 0.35f;
-		constexpr float c_NavMeshEdgeAlpha = 0.55f;
+		// The NavMesh overlay's walkable surface: the fill reads on sunlit ground with the ground still showing through it; the
+		// edges between polygons (the triangulation, which means nothing to the person) are faint beside the borders, which
+		// show where agents cannot go.
+		constexpr float c_NavMeshFillAlpha = 0.5f;
+		constexpr float c_NavMeshEdgeAlpha = 0.25f;
 
 		// editor.screenshot reads the window back in the second frame after the command at the earliest: the commands before it
 		// (a panel brought to the front, a dialog opened, a selection) take effect in the first one's UI.
@@ -1436,7 +1438,7 @@ namespace Strata
 		if (KeymapInput::IsPressed(c_OpenScene, c_Global))
 			ShowOpenSceneDialog();
 		if (KeymapInput::IsPressed(c_BakeNavigation, c_Global) && !m_Context.IsPlaying() && !m_Context.GetNavMesh().IsBaking())
-			RunEditorCommandDeferred(m_CommandRunner, m_Context, m_Commands, "navigation.bake");
+			RunEditorCommandDeferred(m_CommandRunner, m_Context, m_Commands, "navigation.bake", { { "scope", "stale" } });
 		// Like the menu item and the toolbar button, the shortcut does nothing while a build runs.
 		if (KeymapInput::IsPressed(c_BuildScripts, c_Global) && !m_Context.GetScriptBuilder().IsRunning())
 			BuildScripts();
@@ -2075,10 +2077,13 @@ namespace Strata
 			ImGui::Separator();
 			JointConnectMenu::DrawMenus(m_Context, m_Commands, "Menu.Entity.Connect");
 			ImGui::Separator();
-			// The scene's navigation surface, baked as its Inspector's Bake button does.
-			const bool canBake = m_Context.HasProject() && !m_Context.IsPlaying() && !m_Context.GetNavMesh().IsBaking();
+			// The scene's navigation surface, baked as its Inspector's Bake button does (the menu is open: one look for a surface).
+			const bool hasSurface = m_Context.HasProject() && FindNavMeshSurface(*m_Context.GetEditScene());
+			const bool canBake = hasSurface && !m_Context.IsPlaying() && !m_Context.GetNavMesh().IsBaking();
 			if (ImGui::MenuItem("Bake Navigation", KeymapInput::GetShortcutText(KeymapActions::c_BakeNavigation), false, canBake))
-				RunEditorCommandDeferred(m_CommandRunner, m_Context, m_Commands, "navigation.bake");
+				RunEditorCommandDeferred(m_CommandRunner, m_Context, m_Commands, "navigation.bake", { { "scope", "stale" } });
+			if (!hasSurface && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+				ImGui::SetTooltip("Add a surface first: Create > Navigation > Surface");
 			UI::ItemProbe::Record("Menu.Entity.BakeNavigation", canBake);
 			ImGui::EndMenu();
 		}

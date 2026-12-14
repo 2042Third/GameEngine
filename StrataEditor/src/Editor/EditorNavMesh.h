@@ -7,6 +7,7 @@
 #include <Strata/Navigation/NavMeshDebugGeometry.h>
 #include <Strata/Navigation/NavMeshQuery.h>
 #include <Strata/Renderer/DebugDraw.h>
+#include <Strata/Scene/Entity.h>
 
 #include <glm/glm.hpp>
 
@@ -57,6 +58,9 @@ namespace Strata
 		// polygons (NavMeshEdge) and its borders (NavMeshBorder), depth-tested. A tile's vertices are made once per asset
 		// object (a bake makes them again), when the tile first comes within reach.
 		void DrawOverlay(Scene& scene, const glm::vec3& camera, const ViewportDebugColors& colors, DebugDraw& debugDraw);
+		// Whether a view draws the overlay: its Navigation setting asks for it, or it draws scene gizmos while the selection's
+		// primary entity is a NavMesh Surface (as a selected collider's shape is drawn).
+		static bool IsOverlayShown(bool navigationSetting, bool sceneGizmos, Entity primarySelection);
 		// The tiles and triangles the last DrawOverlay drew.
 		uint32_t GetDrawnTileCount() const { return m_DrawnTiles; }
 		uint32_t GetDrawnTriangleCount() const { return m_DrawnTriangles; }

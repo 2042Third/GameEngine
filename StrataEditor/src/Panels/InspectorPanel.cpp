@@ -1843,7 +1843,8 @@ namespace Strata
 			: "Bake the walkable surface of the scene's static colliders for this surface's agent into its navigation mesh (in the "
 			  "background; the first bake makes the asset next to the scene, one undo step)";
 		if (UI::ToolbarButton("Inspector.NavMeshSurface.Bake", Icons::Footprints, "Bake", tooltip))
-			RunEditorCommandDeferred(panelContext.Runner, context, panelContext.Commands, "navigation.bake", { { "entity", UUIDToJson(entity.GetUUID()) } });
+			RunEditorCommandDeferred(panelContext.Runner, context, panelContext.Commands, "navigation.bake", { { "entity", UUIDToJson(entity.GetUUID()) },
+				{ "scope", "stale" } });
 		ImGui::EndDisabled();
 
 		// The status: what the asset holds (a request a frame, as everything used), the last bake's time and warnings.
@@ -1862,7 +1863,9 @@ namespace Strata
 				status = manager->GetAssetState(surface.NavMesh) == AssetState::Failed ? "The navigation mesh could not be loaded" : "Loading...";
 			else
 			{
-				status = fmt::format("{} tiles, {} polygons", asset->Tiles.size(), asset->GetPolygonCount());
+				const size_t tiles = asset->Tiles.size();
+				const uint32_t polygons = asset->GetPolygonCount();
+				status = fmt::format("{} {}, {} {}", tiles, tiles == 1 ? "tile" : "tiles", polygons, polygons == 1 ? "polygon" : "polygons");
 				if (const NavMeshBakeReport* report = navMesh.FindLastBake(entity.GetUUID()))
 				{
 					const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - report->When).count();
@@ -1881,6 +1884,16 @@ namespace Strata
 			ImGui::TextColored(colors.Warning, "The settings changed since the bake: bake again");
 			ImGui::PopTextWrapPos();
 			UI::ItemProbe::Record("Inspector.NavMeshSurface.Stale");
+		}
+		// A scene has one surface: another one's bake is not what agents walk on.
+		const Entity used = FindNavMeshSurface(*entity.GetScene());
+		if (used && used != entity)
+		{
+			const std::string unused = fmt::format("Not used: the scene uses '{}' (a scene has one surface: the active one of the lowest ID)", used.GetName());
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextColored(colors.Warning, "%s", unused.c_str());
+			ImGui::PopTextWrapPos();
+			UI::ItemProbe::Record("Inspector.NavMeshSurface.Unused", true, 0, unused);
 		}
 		if (const NavMeshBakeReport* report = navMesh.FindLastBake(entity.GetUUID()))
 		{

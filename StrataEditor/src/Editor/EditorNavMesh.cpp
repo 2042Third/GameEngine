@@ -15,6 +15,13 @@ namespace Strata
 		return m_Query.Update(scene);
 	}
 
+	bool EditorNavMesh::IsOverlayShown(bool navigationSetting, bool sceneGizmos, Entity primarySelection)
+	{
+		if (navigationSetting)
+			return true;
+		return sceneGizmos && primarySelection && primarySelection.HasComponent<NavMeshSurfaceComponent>();
+	}
+
 	void EditorNavMesh::DrawOverlay(Scene& scene, const glm::vec3& camera, const ViewportDebugColors& colors, DebugDraw& debugDraw)
 	{
 		ST_PROFILE_FUNCTION();
