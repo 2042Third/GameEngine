@@ -309,6 +309,13 @@ TEST_SUITE("Asset.Registration")
 		CHECK(plain.Assets.front() != handle);
 		CHECK(plain.Files.size() == 1);
 		CHECK(manager.GetImportSettings(plain.Assets.front())["Usage"] != "Data");
+		// A .meta left at the next free name (its file deleted outside the editor) is passed over, never refused.
+		CHECK(plain.Path == "Flipbooks/Texture_0000 (2).png");
+		const std::filesystem::path orphan = root / "Project" / "Assets" / "Flipbooks" / "Texture_0000 (3).png.meta";
+		REQUIRE(WriteAssetMeta(orphan, AssetHandle(0x0D0D0D0D0D0D0D0Dull), AssetType::Texture, {}));
+		const ExternalImportItem passed = import(true);
+		CHECK(passed.Path == "Flipbooks/Texture_0000 (4).png");
+		CHECK(FileSystem::IsRegularFile(orphan));
 		CHECK(StateCountsMatch(manager));
 	}
 

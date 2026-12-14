@@ -428,7 +428,10 @@ namespace Strata
 				std::filesystem::path destination;
 				if (companions.empty())
 				{
-					destination = FileSystem::GetUniquePath(targetDirectory / file.filename());
+					// A name whose .meta is free too when the .meta comes along: a .meta left behind by a file deleted outside the
+					// editor would otherwise refuse the copy.
+					destination = keepMeta && FileSystem::IsRegularFile(GetMetaPath(file)) ? GetUniquePathWithMeta(targetDirectory / file.filename())
+						: FileSystem::GetUniquePath(targetDirectory / file.filename());
 				}
 				else
 				{
@@ -530,6 +533,17 @@ namespace Strata
 			std::string Relative(const std::filesystem::path& absolute) const
 			{
 				return FileSystem::ToUTF8(FileSystem::GetRelativePath(absolute, m_AssetDirectory));
+			}
+
+			// `desired`, or "<stem> (n)<extension>" beside it, whose file and .meta file are both free.
+			static std::filesystem::path GetUniquePathWithMeta(const std::filesystem::path& desired)
+			{
+				std::filesystem::path candidate = desired;
+				const std::string stem = FileSystem::ToUTF8(desired.stem());
+				const std::string extension = FileSystem::ToUTF8(desired.extension());
+				for (uint32_t index = 1; index < 100000 && (FileSystem::Exists(candidate) || FileSystem::Exists(GetMetaPath(candidate))); index++)
+					candidate = desired.parent_path() / FileSystem::FromUTF8(fmt::format("{} ({}){}", stem, index, extension));
+				return candidate;
 			}
 
 			// Creates a folder and the parents it lacks, recording those it made (parents first).
