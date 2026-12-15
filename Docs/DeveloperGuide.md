@@ -5634,7 +5634,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | Screen-space reflections' targets per view (scenes that ask for them; "Reflections") | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
 | Reflection probes per view (16 slots, scenes with probes) | 17 MiB | 17 MiB | 68 MiB | 68 MiB |
-| Global illumination per view (scenes that ask for it; Low's layout 31.9 MiB) | none | none | 213.1 MiB | 279.9 MiB |
+| Global illumination per view (scenes that ask for it; Low's layout 38.7 MiB) | none | none | 233.3 MiB | 300.2 MiB |
 
 - **Medium is Strata 0.6.0's costs** and `SceneRendererSpecification`'s default, so tests and tools keep their meaning;
   High, the default of the `Renderer.Quality` section, is Medium below 1440 output rows but for rows that cost at every
@@ -6940,9 +6940,8 @@ probe-field levels and local lights follow.
   (High four of 128 x 64 x 128 voxels from 10 cm, Low three of 64 x 32 x 64 from 20 cm, each level twice the voxel size of
   the one before) and the probe cascades (High four from 0.5 m, 16 to 1,024 directions; Low three from 1 m; Ultra High's and
   the near probes, below). Memory per view that runs GI (`GetMemory`, the same at every output size, the frame's work and
-  region lists included): 213.1 MiB at High, 279.9 MiB at Ultra (the near probes 66.8 MiB),
-  31.9 MiB at Low (the voxels' sub-voxel cells, below, 37.3 and 7.3 MiB of it: 175.8 and 24.7 MiB without them; the
-  voxelizer's scratch, a batch of `c_GIBatchVoxels` voxels, 6.8 MiB with the cells; the probes' depth moments 35.2 and 4.4 of them, their spherical harmonics 6.3 and 0.8, the dynamic layer
+  region lists included): 233.3 MiB at High, 300.2 MiB at Ultra (the near probes 66.8 MiB),
+  38.7 MiB at Low (the voxels' sub-voxel cells, below, 47.0 and 10.5 MiB of it: 186.3 and 28.2 MiB without them; the probes' depth moments 35.2 and 4.4 of them, their spherical harmonics 6.3 and 0.8, the dynamic layer
   of moving objects 3.1 and 1.5, the field's history 30.2 and 3.3: cascade 0's state and its running means in single
   precision, and at High its frame's faces for re-injection, 344 and 296 bytes a probe, and the mover regions);
   `SceneRenderer::GetGlobalIlluminationMemoryBytes` adds the
@@ -6966,9 +6965,7 @@ probe-field levels and local lights follow.
   `SceneRendererSpecification::GlobalIllumination` (`VoxelizeTrianglesPerFrame` 500,000, `VoxelizeTrianglesOnCut`
   4,000,000 on a rebuild's or a jump's frame; 0: no limit, the renderers of single images), at least one region a frame,
   and lists the GPU's work: regions, work items (instance, mesh slot, submesh, level of detail, flags) and groups of 64
-  triangles, in batches of one level that fit the scratch (regions of at most `c_GIMaxRegionVoxels`, 32, voxels a side and
-  batches of at most `c_GIBatchVoxels`, two such regions: a quarter of the 64^3 they were, the same cost in the 4K GI
-  cases). A frame is pending (`GlobalIlluminationPending`) only while a
+  triangles, in batches of one level that fit the scratch. A frame is pending (`GlobalIlluminationPending`) only while a
   valid box of levels 0-2 misses its window shrunk by two scroll steps (a rebuild or a jump under way), never for a slab,
   a change or a waiting proxy; it is settled (`GlobalIlluminationSettled`) once nothing is left to voxelize and the bounces
   have settled (`GISettleFrames`; Multi-bounce, below).

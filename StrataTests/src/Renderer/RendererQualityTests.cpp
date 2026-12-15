@@ -822,14 +822,14 @@ TEST_SUITE("Renderer.Quality")
 		// Global illumination, for a scene that asks for it: its layout's voxel clipmap, cascades and field, the same at every
 		// output size, with the sub-voxel cells a renderer keeps by default (GlobalIlluminationLayout::GetMemoryBytes, checked in
 		// Renderer.GlobalIlluminationLayout); none at Off.
-		CHECK(MemoryBytes(high, { 3840, 2160 }, "GlobalIllumination") == 223432304);
-		CHECK(MemoryBytes(ultra, { 1280, 720 }, "GlobalIllumination") == 223432304); // The Ultra preset's row is High
+		CHECK(MemoryBytes(high, { 3840, 2160 }, "GlobalIllumination") == 244665968);
+		CHECK(MemoryBytes(ultra, { 1280, 720 }, "GlobalIllumination") == 244665968); // The Ultra preset's row is High
 		RendererQualitySettings ultraGI = high;
 		ultraGI.GlobalIllumination = GlobalIlluminationLevel::Ultra;
-		CHECK(MemoryBytes(ultraGI, { 1280, 720 }, "GlobalIllumination") == 293517964); // High's and the near probes' 70,085,660
+		CHECK(MemoryBytes(ultraGI, { 1280, 720 }, "GlobalIllumination") == 314751628); // High's and the near probes' 70,085,660
 		RendererQualitySettings lowGI = medium;
 		lowGI.GlobalIllumination = GlobalIlluminationLevel::Low;
-		CHECK(MemoryBytes(lowGI, { 3840, 2160 }, "GlobalIllumination") == 33485432);
+		CHECK(MemoryBytes(lowGI, { 3840, 2160 }, "GlobalIllumination") == 40563320);
 		CHECK(MemoryBytes(medium, { 3840, 2160 }, "GlobalIllumination") == 0);
 		// The rows that allocate nothing of their own have no estimate.
 		for (const RendererQuality::RowTraits& row : RendererQuality::GetRowTraits())
