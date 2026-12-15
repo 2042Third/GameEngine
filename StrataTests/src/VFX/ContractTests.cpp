@@ -19,6 +19,7 @@
 #include "VFX/ParticleFixtures.h"
 
 #include <doctest/doctest.h>
+#include <glm/gtc/quaternion.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -1143,6 +1144,8 @@ TEST_SUITE("VFX.World")
 		CHECK(lights[0].Position.x == doctest::Approx(3.5f));
 		CHECK(lights[0].Position.y == doctest::Approx(1.0f));
 		CHECK(lights[0].Intensity == doctest::Approx(before + (after - before) * 0.25f));
+		// Shadows rank it by its intensity without the flicker: the module's, faded in, times the brightness.
+		CHECK(lights[0].SteadyIntensity == doctest::Approx(500.0f));
 		CHECK(lights[0].Range == 6.0f);
 		CHECK(lights[0].CastShadows);
 		CHECK(lights[0].Key != 0);
@@ -1208,6 +1211,94 @@ TEST_SUITE("VFX.World")
 		lights.clear();
 		world.GetTransientLights(1.0f, lights);
 		CHECK(lights.size() == 1); // The other entity's alone
+	}
+
+	TEST_CASE("A Light module's flicker has no jumps: every step changes it by less than the noise's steepest slope allows")
+	{
+		// Slow (half a knot a second, the second octave 1.2): the smooth noise moves little per step, where a jump at a knot of
+		// either octave (two knots that are not the same value) would move it by a share of its whole range. Each octave is
+		// value noise whose slope is at most 3 knots' worth per knot (2 for the range [-1, 1] times smoothstep's 1.5), the
+		// second's 2.37 times as many knots: at most (0.7 + 0.3 * 2.37) * 3 per knot of the first.
+		const float rate = 0.5f;
+		nlohmann::json light = { { "Type", "Light" }, { "Intensity", 500.0f }, { "Flicker", 0.3f }, { "FlickerRate", rate }, { "FadeIn", 0.0f } };
+		const Ref<ParticleSystemAsset> asset = CreateEffect(MakeSimpleContent(10.0f, 1.0f, true, 2.0f, nlohmann::json::array({ light })));
+		ParticleWorld world;
+		const EffectInstanceID instance = world.Create(Settings(), ParticlePose(), true);
+		const float steepest = 500.0f * 0.3f * (0.7f + 0.3f * 2.37f) * 3.0f * rate * c_Step;
+		float previous = -1.0f;
+		float largest = 0.0f;
+		uint64_t step = 0;
+		for (int index = 0; index < 1200; index++)
+		{
+			world.Step(++step, c_Step, ResolveOnly(c_Effect, asset));
+			const float intensity = world.GetLightIntensity(instance, 0);
+			if (previous >= 0.0f)
+				largest = std::max(largest, std::abs(intensity - previous));
+			previous = intensity;
+		}
+		CHECK(largest > 0.0f);
+		CHECK(largest <= steepest * 1.01f);
+	}
+
+	TEST_CASE("A Light module's light turns and scales with its instance, takes its tint, goes out with a clearing stop, and outlives a one-shot's particles while it fades")
+	{
+		// 1 m to the side, 6 m reach, a 0.25 m source, steady.
+		nlohmann::json light = { { "Type", "Light" }, { "Intensity", 400.0f }, { "Offset", { 1.0f, 0.0f, 0.0f } }, { "Range", 6.0f }, { "SourceRadius", 0.25f },
+			{ "Color", { 1.0f, 0.5f, 0.25f } }, { "Flicker", 0.0f }, { "FadeIn", 0.0f }, { "FadeOut", 1.0f } };
+		const Ref<ParticleSystemAsset> looping = CreateEffect(MakeSimpleContent(10.0f, 1.0f, true, 2.0f, nlohmann::json::array({ light })));
+		ParticleWorld world;
+		ParticlePose pose;
+		pose.Position = glm::vec3(10.0f, 0.0f, 0.0f);
+		pose.Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f)); // +X turns to -Z
+		pose.Scale = glm::vec3(2.0f);
+		ParticleInstanceSettings tinted = Settings();
+		tinted.Tint = glm::vec4(0.5f, 1.0f, 1.0f, 1.0f);
+		const EffectInstanceID instance = world.Create(tinted, pose, true);
+		uint64_t step = 0;
+		for (int index = 0; index < 3; index++)
+			world.Step(++step, c_Step, ResolveOnly(c_Effect, looping));
+		std::vector<TransientLight> lights;
+		world.GetTransientLights(1.0f, lights);
+		REQUIRE(lights.size() == 1);
+		CHECK(lights[0].Position.x == doctest::Approx(10.0f));
+		CHECK(lights[0].Position.y == doctest::Approx(0.0f));
+		CHECK(lights[0].Position.z == doctest::Approx(-2.0f));
+		CHECK(lights[0].Range == doctest::Approx(12.0f));
+		CHECK(lights[0].SourceRadius == doctest::Approx(0.5f));
+		CHECK(lights[0].Color.r == doctest::Approx(0.5f));
+		CHECK(lights[0].Color.g == doctest::Approx(0.5f));
+		CHECK(lights[0].Color.b == doctest::Approx(0.25f));
+		CHECK(lights[0].Intensity == doctest::Approx(400.0f));
+		// A stop that clears the particles puts the light out at once (no fade).
+		CHECK(world.Stop(instance, true));
+		world.Step(++step, c_Step, ResolveOnly(c_Effect, looping));
+		CHECK(world.GetLightIntensity(instance, 0) == 0.0f);
+		lights.clear();
+		world.GetTransientLights(1.0f, lights);
+		CHECK(lights.empty());
+
+		// A one-shot without an entity (an Effects::PlayAt muzzle flash): spawning for 0.25 s, its particles living 0.1 s, its
+		// light fading out over 1 s after that. The instance stays, its time going on, until the light is dark, then goes.
+		const Ref<ParticleSystemAsset> shot = CreateEffect(MakeSimpleContent(40.0f, 0.1f, false, 0.25f, nlohmann::json::array({ light })));
+		ParticleWorld shots;
+		ParticleInstanceSettings oneShot = Settings();
+		oneShot.Entity = UUID(0);
+		const EffectInstanceID flash = shots.Create(oneShot, ParticlePose(), true);
+		uint64_t shotStep = 0;
+		for (int index = 0; index < 30; index++) // 0.5 s: the particles are gone, the light half way out
+			shots.Step(++shotStep, c_Step, ResolveOnly(c_Effect, shot));
+		CHECK(shots.IsAlive(flash));
+		const double time = shots.GetTime(flash);
+		CHECK(shots.GetLightIntensity(flash, 0) > 0.0f);
+		CHECK(shots.GetLightIntensity(flash, 0) < 400.0f);
+		shots.Step(++shotStep, c_Step, ResolveOnly(c_Effect, shot));
+		CHECK(shots.GetTime(flash) > time);
+		for (int index = 0; index < 60; index++)
+			shots.Step(++shotStep, c_Step, ResolveOnly(c_Effect, shot));
+		CHECK_FALSE(shots.IsAlive(flash));
+		lights.clear();
+		shots.GetTransientLights(1.0f, lights);
+		CHECK(lights.empty());
 	}
 
 	TEST_CASE("Lights without a Light module, from child emitters and from prewarmed loops")

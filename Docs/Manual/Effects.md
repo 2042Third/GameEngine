@@ -92,8 +92,17 @@ fire, a lantern or a magic glow has:
   it stops. A paused effect keeps its light; an inactive entity's effect has none.
 - **Cast Shadows** with **Shadow Bias**, **Shadow Normal Bias** and **Shadow Filter Radius**, as a Point Light's. A
   flickering light keeps its shadow; it takes one of the scene's shadowed lights' places like any point light.
-- The entity's Particle System **Tint** colors the light and its **Brightness** scales it. A scene draws at most 64 such
-  lights at once.
+- The entity's Particle System **Tint** colors the light and its **Brightness** scales it. Scaling the entity widens the
+  light's Range and Source Radius with it; its Intensity stays the effect's, so raise it for a bonfire.
+- A prewarmed loop (the Fire preset) starts at full light, as its flames do.
+- The light belongs to the effect, not the entity: every fire placed from one effect shares it, so changing it changes
+  them all (duplicate the effect for a fire of its own), and the entity's Brightness and Tint act on its flames and its
+  light together.
+- In the editor the light shows while its effect plays or is paused in the preview: Stop, or Play All off for effects
+  you have not selected, puts it out with the particles, and a reflection probe baked then sees no fire light.
+- A scene draws at most 64 such lights at once: those nearest the camera, a kept light holding its place until another
+  is a quarter nearer, so they do not trade places as you move. The editor's `editor.status` reports how many were
+  left out (its `renderStats.transientLightsDropped`).
 
 ## Textures and flipbooks
 

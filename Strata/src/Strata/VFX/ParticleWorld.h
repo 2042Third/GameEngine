@@ -239,7 +239,7 @@ namespace Strata
 		ParticleInstanceState GetState(EffectInstanceID instance) const;
 		// Spawning or about to (start delay, asset loading; not once its asset failed). Exact from the CPU's timings.
 		bool IsPlaying(EffectInstanceID instance) const;
-		// Playing, or particles (or their children) may still be alive.
+		// Playing, or particles (or their children) may still be alive, or a Light module's light is still fading out.
 		bool IsAlive(EffectInstanceID instance) const;
 		// The instance's time (seconds of the effect's time since it played), and whether its asset is in.
 		double GetTime(EffectInstanceID instance) const;
@@ -349,12 +349,14 @@ namespace Strata
 		// The scene's copy of an asset's baked form: its params and rows in the scene's tables, its spawn settings.
 		struct BoundAsset;
 
-		// An emitter's Light module in an instance: its intensity at the latest step's start and end (drawn between them) and
-		// the fade's level.
+		// An emitter's Light module in an instance: its intensity at the latest step's start and end (drawn between them), the
+		// same without the flicker (TransientLight::SteadyIntensity) and the fade's level.
 		struct LightState
 		{
 			float Start = 0.0f;
 			float End = 0.0f;
+			float SteadyStart = 0.0f;
+			float SteadyEnd = 0.0f;
 			float Level = 0.0f;
 		};
 

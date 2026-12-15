@@ -246,6 +246,8 @@ namespace Strata
 		// The scene's point and spot lights (synced with the proxies): what the GPU-driven path culls into the light clusters,
 		// and the CPU path walks.
 		const RenderLights& GetLights() const { return m_Lights; }
+		// Where the scene is seen from this frame, for the cap of its transient lights (RenderLights::SetFocus).
+		void SetLightFocus(const glm::dvec3& position, uint64_t frame) { m_Lights.SetFocus(position, frame); }
 		// The scene's decals (synced with the proxies), in drawing order, each holding its material's slot: what the forward
 		// pass's decal forms project (SceneRenderer::CollectDecals, both paths).
 		const RenderDecals& GetDecals() const { return m_Decals; }

@@ -4199,16 +4199,25 @@ the simulation, the renderer, the editor and scripts build on.
   seed, never a stateful generator), times the instance's Brightness, its color times its Tint.
   `GetTransientLights(stepAlpha)` draws it between its last two steps' intensities at the instance's drawn pose, keyed
   by its entity's UUID and emitter (a one-shot's by its ID), so the key, and with it the light's shadow slot, stays the
-  same while it lives. The renderer reaches the lights through `TransientLightRegistry` (`Renderer/TransientLights.h`,
-  the source `RegisterVFXModule` registers as "Effects"): `RenderLights` keeps a record per transient light beside the
-  components' (logged only when it changed, freed when its key goes), at most `c_MaxLightsPerScene` (64) a scene, the
-  smallest keys kept so the same ones stay from frame to frame. Shadows go through the local shadows' slots and
-  hysteresis like any light's: they rank lights by `RenderLights::GetShadowKey` (entity and type, or the transient key),
-  and a flicker changes no view (the views depend on where a light is and its range, not its intensity). The Fire
-  preset's flames carry its light (no child light entity). Tests: `VFX.World` (stepping, fades, flicker, keys,
-  determinism), `VFX.System` (the registry's source), `Renderer.RenderScene` (records, changes, the cap),
-  `GPU.SceneRenderer.LocalShadows` (shading and shadows as a component's, the slot kept through a flicker),
-  `GPU.FeatureTest`.
+  same while it lives. Range and SourceRadius scale with the instance's largest scale axis; the intensity does not. An
+  instance stays alive while its lights fade out (a one-shot's light outlives its particles), and a clearing stop puts
+  them out at once. The flicker's noise is continuous: its second octave offsets the knot index (`+ salt`), never
+  scrambles it. The renderer reaches the lights through `TransientLightRegistry` (`Renderer/TransientLights.h`, the
+  source `RegisterVFXModule` registers as "Effects"; a key given twice keeps one light, `std::sort` because a stable sort
+  allocates per call in libstdc++): `RenderLights` keeps a record per transient light beside the components' (logged
+  only when it changed, freed when its key goes). At most `c_MaxLightsPerScene` (64) a scene: `RenderLights::SetFocus`
+  (the main view's camera, the first focus of a device frame) keeps those whose reach is nearest, a kept light's distance
+  divided by `c_TransientKeepRatio` (1.25) so that lights at the cut do not trade places as the camera moves; without a
+  focus, the smallest keys. What is left out is counted (`SceneRendererStats::DroppedTransientLights`, renderStats
+  `transientLightsDropped`) and warned about once. Shadows go through the local shadows' slots and hysteresis like any
+  light's: they rank lights by `RenderLights::GetShadowKey` (entity and type, or the transient key) and their importance
+  by `GetShadowRankLuminance`: a transient light's steady intensity (`TransientLight::SteadyIntensity`, the faded level
+  without the flicker), so a flicker never moves a slot, and changes no view (the views depend on where a light is and
+  its range, not its intensity). The Fire preset's flames carry its light (no child light entity). Tests: `VFX.World`
+  (stepping, fades, flicker and its continuity, keys, pose and scale, one-shots, determinism), `VFX.System` (the
+  registry's source), `Renderer.RenderScene` (records, changes, the cap by focus with its hysteresis),
+  `GPU.SceneRenderer.LocalShadows` (shading and shadows as a component's, the slot kept through a flicker, flickering
+  lights competing for one slot), `GPU.FeatureTest`.
 - **End to end.** The Effects system (Play, Simulate) or the editor's preview (edited scenes) steps the scene's world;
   every view's particle pass simulates it on the GPU and draws it. `GPU.VFX.EndToEnd` checks the whole path: one
   simulation a frame for every view and the same image in each, the same image run after run and for any grouping of

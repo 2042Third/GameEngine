@@ -139,14 +139,15 @@ namespace Strata
 		}
 
 		// A light's flicker at `x` (the effect's seconds times the rate): value noise between hashed knots, smoothed, in [-1, 1],
-		// two octaves (the second 2.37 times as fast, a third as strong) so that it never repeats a beat.
+		// two octaves (the second 2.37 times as fast, 0.3 against 0.7 strong) so that it never repeats a beat. Each octave's knots
+		// are offset by its salt (added, so that a segment's end knot is the next one's start: the noise has no jumps).
 		float FlickerNoise(uint32_t seed, double x)
 		{
 			const auto octave = [seed](double position, uint32_t salt)
 			{
 				const double knot = std::floor(position);
 				const float t = static_cast<float>(position - knot);
-				const uint32_t index = static_cast<uint32_t>(static_cast<int64_t>(knot)) ^ salt;
+				const uint32_t index = static_cast<uint32_t>(static_cast<int64_t>(knot)) + salt;
 				const float a = ParticleGPU::ParticleRandom(seed, index, ParticleGPU::RandomStream::LightFlicker);
 				const float b = ParticleGPU::ParticleRandom(seed, index + 1u, ParticleGPU::RandomStream::LightFlicker);
 				const float smooth = t * t * (3.0f - 2.0f * t);
@@ -450,6 +451,9 @@ namespace Strata
 				emitter.LastSpawn = -1.0e30;
 				emitter.PendingEmits = 0;
 			}
+			// Its lights go out with its particles, without fading.
+			for (LightState& light : instance->Lights)
+				light = LightState();
 		}
 		return true;
 	}
@@ -616,7 +620,9 @@ namespace Strata
 
 	bool ParticleWorld::IsAlive(const Instance& instance, const BoundAsset* bound) const
 	{
-		return IsPlaying(instance, bound) || instance.Time < instance.AliveUntil;
+		// A light still fading out keeps the instance stepping (its time, flicker and poses go on) until it is dark.
+		const bool lit = std::any_of(instance.Lights.begin(), instance.Lights.end(), [](const LightState& light) { return light.Level > 0.0f; });
+		return IsPlaying(instance, bound) || instance.Time < instance.AliveUntil || lit;
 	}
 
 	bool ParticleWorld::IsPlaying(EffectInstanceID id) const
@@ -735,14 +741,16 @@ namespace Strata
 				const float intensity = state.Start + (state.End - state.Start) * alpha;
 				if (!settings.Enabled || !(intensity > 0.0f))
 					continue;
+				const float steady = state.SteadyStart + (state.SteadyEnd - state.SteadyStart) * alpha;
 				TransientLight light;
 				light.Key = MixKey(owner ^ MixKey(index + 1)) & (TransientLightRegistry::c_KeyLimit - 1);
 				light.Key = light.Key != 0 ? light.Key : 1;
 				light.Position = pose.Position + pose.Rotation * (settings.Offset * pose.Scale);
 				light.Color = settings.Color * glm::max(glm::vec3(instance.Settings.Tint), glm::vec3(0.0f));
 				light.Intensity = intensity;
+				light.SteadyIntensity = steady > 0.0f ? steady : intensity;
 				light.Range = settings.Range * rangeScale;
-				light.SourceRadius = settings.SourceRadius;
+				light.SourceRadius = settings.SourceRadius * rangeScale;
 				light.CastShadows = settings.CastShadows;
 				light.ShadowBias = settings.ShadowBias;
 				light.ShadowNormalBias = settings.ShadowNormalBias;
@@ -1541,6 +1549,7 @@ namespace Strata
 			const ParticleEmitterSpawn& spawn = bound.Spawns[index];
 			LightState& state = instance.Lights[index];
 			state.Start = state.End;
+			state.SteadyStart = state.SteadyEnd;
 			// An inactive entity's effect is held, and its light is off (as an inactive light component's is).
 			if (!settings.Enabled || instance.Held || index >= instance.Emitters.size() || instance.Emitters[index].FirstSlot == RangeAllocator::c_InvalidOffset)
 			{
@@ -1564,6 +1573,7 @@ namespace Strata
 			if (!(state.Level > 0.0f))
 			{
 				state.End = 0.0f;
+				state.SteadyEnd = 0.0f;
 				continue;
 			}
 
@@ -1577,7 +1587,8 @@ namespace Strata
 				m_Curves.data() + size_t(m_Emitters[instance.EmitterBlock + index].CurveBase) * ParticleGPU::c_CurveSamples, instance.Parameters.data()));
 			const float flicker = settings.Flicker > 0.0f && settings.FlickerRate > 0.0f
 				? std::max(0.0f, 1.0f + settings.Flicker * FlickerNoise(seed, instance.Time * settings.FlickerRate)) : 1.0f;
-			state.End = static_cast<float>(Finite(double(intensity) * state.Level * flicker * brightness));
+			state.SteadyEnd = static_cast<float>(Finite(double(intensity) * state.Level * brightness));
+			state.End = static_cast<float>(Finite(double(state.SteadyEnd) * flicker));
 		}
 	}
 

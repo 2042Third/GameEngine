@@ -2,6 +2,7 @@
 
 #include "Asset/AssetTestUtils.h"
 #include "Renderer/MeshTestUtils.h"
+#include "Renderer/TransientLightTestUtils.h"
 #include "Scene/InterpolationTestUtils.h"
 #include "Scene/SceneTestUtils.h"
 #include "Strata/Asset/BuiltinAssets.h"
@@ -1377,11 +1378,12 @@ TEST_SUITE("Renderer.RenderScene")
 		lamp.AddComponent<PointLightComponent>();
 		std::vector<TransientLight> given;
 		const Scene* lit = &scene;
-		REQUIRE(TransientLightRegistry::Register("Tests.RenderScene", [&](const Scene& asked, std::vector<TransientLight>& outLights)
+		ScopedTransientLightSource source("Tests.RenderScene", [&](const Scene& asked, std::vector<TransientLight>& outLights)
 		{
 			if (&asked == lit)
 				outLights.insert(outLights.end(), given.begin(), given.end());
-		}));
+		});
+		REQUIRE(source.IsRegistered());
 		CHECK_FALSE(TransientLightRegistry::Register("", [](const Scene&, std::vector<TransientLight>&) {}));
 		CHECK_FALSE(TransientLightRegistry::Register("Tests.Empty", TransientLightSource()));
 		const auto make = [](uint64_t key, float x)
@@ -1395,8 +1397,8 @@ TEST_SUITE("Renderer.RenderScene")
 			light.SourceRadius = 0.1f;
 			return light;
 		};
-		// Two lights, one shadowed; a key of 0 and one at the limit are dropped, a key given twice keeps its first light.
-		given = { make(7, 1.0f), make(3, 2.0f), make(0, 3.0f), make(TransientLightRegistry::c_KeyLimit, 4.0f), make(7, 5.0f) };
+		// Two lights, one shadowed; a key of 0 and one at the limit are dropped, a key given twice keeps one light.
+		given = { make(7, 1.0f), make(3, 2.0f), make(0, 3.0f), make(TransientLightRegistry::c_KeyLimit, 4.0f), make(7, 1.0f) };
 		given[1].CastShadows = true;
 		RenderScene& renderScene = RenderScene::Get(scene);
 		renderScene.Sync(nullptr);
@@ -1453,15 +1455,53 @@ TEST_SUITE("Renderer.RenderScene")
 		CHECK(lights.FindTransient(11) == second);
 		CHECK_MESSAGE(renderScene.Validate(&error), error);
 
-		// At most c_MaxLightsPerScene, the smallest keys: the same ones from sync to sync.
+		// At most c_MaxLightsPerScene. Without a view to keep them for, the smallest keys: the same ones from sync to sync.
+		// Light n is at x = 10 n with key (max + 6 - n) * 1000 (the farthest has the smallest key), reaching 5 m.
+		const uint32_t limit = TransientLightRegistry::c_MaxLightsPerScene;
 		given.clear();
-		for (uint64_t key = 1; key <= TransientLightRegistry::c_MaxLightsPerScene + 5; key++)
-			given.push_back(make((TransientLightRegistry::c_MaxLightsPerScene + 6 - key) * 1000, static_cast<float>(key)));
+		for (uint64_t key = 1; key <= limit + 5; key++)
+			given.push_back(make((limit + 6 - key) * 1000, 10.0f * static_cast<float>(key)));
 		renderScene.Sync(nullptr);
-		CHECK(lights.GetTransientCount() == TransientLightRegistry::c_MaxLightsPerScene);
+		CHECK(lights.GetTransientCount() == limit);
 		CHECK(lights.GetDroppedTransientCount() == 5);
 		CHECK(lights.FindTransient(1000) != RenderLights::c_InvalidIndex);
-		CHECK(lights.FindTransient((TransientLightRegistry::c_MaxLightsPerScene + 1) * 1000) == RenderLights::c_InvalidIndex);
+		CHECK(lights.FindTransient((limit + 1) * 1000) == RenderLights::c_InvalidIndex);
+		CHECK_MESSAGE(renderScene.Validate(&error), error);
+		// Seen from x = 0 the nearest are kept (lights 1 to max, keys 6000 and up); the first focus of a frame holds for it.
+		renderScene.SetLightFocus(glm::dvec3(0.0), 1);
+		renderScene.SetLightFocus(glm::dvec3(10'000.0, 0.0, 0.0), 1);
+		renderScene.Sync(nullptr);
+		CHECK(lights.GetTransientCount() == limit);
+		CHECK(lights.GetDroppedTransientCount() == 5);
+		CHECK(lights.FindTransient((limit + 5) * 1000) != RenderLights::c_InvalidIndex); // Light 1
+		CHECK(lights.FindTransient(6000) != RenderLights::c_InvalidIndex);                // Light max
+		CHECK(lights.FindTransient(5000) == RenderLights::c_InvalidIndex);                // Light max + 1
+		CHECK_MESSAGE(renderScene.Validate(&error), error);
+		// A kept light holds its place against one a little nearer (c_TransientKeepRatio, 1.25): max - 1 lights at the origin,
+		// within reach of the focus, then A at x = -100 and B at x = 100. From x the reach of A is x + 95 away and B's 95 - x,
+		// A's c_TransientKeepRatio times B's at x = 95 (r - 1) / (r + 1).
+		given.clear();
+		for (uint64_t key = 1; key < limit; key++)
+			given.push_back(make(key, 0.0f));
+		const uint64_t keyA = 900'001;
+		const uint64_t keyB = 900'002;
+		given.push_back(make(keyA, -100.0f));
+		given.push_back(make(keyB, 100.0f));
+		const auto focusAt = [](double ratio) { return 95.0 * (ratio - 1.0) / (ratio + 1.0); };
+		renderScene.SetLightFocus(glm::dvec3(-10.0, 0.0, 0.0), 2);
+		renderScene.Sync(nullptr);
+		CHECK(lights.FindTransient(keyA) != RenderLights::c_InvalidIndex);
+		CHECK(lights.FindTransient(keyB) == RenderLights::c_InvalidIndex);
+		renderScene.SetLightFocus(glm::dvec3(focusAt(1.2), 0.0, 0.0), 3); // B 1.2 times as near: A keeps its place
+		renderScene.Sync(nullptr);
+		CHECK(lights.FindTransient(keyA) != RenderLights::c_InvalidIndex);
+		CHECK(lights.FindTransient(keyB) == RenderLights::c_InvalidIndex);
+		renderScene.SetLightFocus(glm::dvec3(focusAt(1.3), 0.0, 0.0), 4); // 1.3 times: B takes it
+		renderScene.Sync(nullptr);
+		CHECK(lights.FindTransient(keyA) == RenderLights::c_InvalidIndex);
+		CHECK(lights.FindTransient(keyB) != RenderLights::c_InvalidIndex);
+		CHECK(lights.GetTransientCount() == limit);
+		CHECK(lights.GetDroppedTransientCount() == 1);
 		CHECK_MESSAGE(renderScene.Validate(&error), error);
 
 		// Another scene's lights are not this one's; a source that gives nothing frees them all.
@@ -1471,8 +1511,6 @@ TEST_SUITE("Renderer.RenderScene")
 		CHECK(lights.GetDroppedTransientCount() == 0);
 		CHECK(lights.GetCount() == 1);
 		CHECK_MESSAGE(renderScene.Validate(&error), error);
-		CHECK(TransientLightRegistry::Unregister("Tests.RenderScene"));
-		CHECK_FALSE(TransientLightRegistry::Unregister("Tests.RenderScene"));
 	}
 
 	TEST_CASE("Rect lights are render scene records of their own type: face, luminance, bounds and their changes")

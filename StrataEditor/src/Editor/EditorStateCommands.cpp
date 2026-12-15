@@ -298,6 +298,8 @@ namespace Strata
 				{ "areaShadowMasks", stats.AreaShadowMasks },
 				{ "areaShadowTiles", stats.AreaShadowTiles },
 				{ "droppedLights", stats.DroppedLights },
+				{ "transientLights", stats.TransientLights },
+				{ "transientLightsDropped", stats.DroppedTransientLights },
 				{ "materials", stats.Materials },
 				{ "pendingAssets", stats.PendingAssets },
 				{ "extractMs", stats.ExtractMs },
@@ -999,7 +1001,8 @@ namespace Strata
 			"sizeCulledProxies (in view but below a pixel), instancesPerLod, lights, areaLights (of lights, the rect lights), areaLightShading (the forward passes used "
 			"the shaders that shade rect lights, a little costlier: the scene has a rect light, lit or not, in view or not), areaShadowMasks (the shadowed rect lights whose shadows opaque surfaces took from "
 			"screen-space masks, at most 4), areaShadowTiles (the atlas tiles the shadowed rect lights hold, six each), droppedLights, "
-			"materials, pendingAssets, extractMs, sortMs, proxyUpdates, instanceBytesUploaded, deferredInstanceBytes (new mesh renderers waiting for "
+			"transientLights (the scene's lights of effects' Light modules), transientLightsDropped (those beyond the scene's 64, the farthest from its "
+			"view, left out), materials, pendingAssets, extractMs, sortMs, proxyUpdates, instanceBytesUploaded, deferredInstanceBytes (new mesh renderers waiting for "
 			"their upload to the GPU), geometryPool "
 			"(the meshes' GPU geometry: usedMB, capacityMB, allocations, fragmentation, moves, growths), sceneMirrorMB (the GPU memory of the scenes' "
 			"GPU copies: a playing scene's doubles its scene's), exposure (what automatic exposure metered, frames late: ev100, EV100 = log2 of the "

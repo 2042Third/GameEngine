@@ -311,7 +311,7 @@ namespace Strata
 		return true;
 	}
 
-	float SceneRenderer::GetLocalShadowImportance(const SceneCamera& camera, const RenderData::LightRecord& record)
+	float SceneRenderer::GetLocalShadowImportance(const SceneCamera& camera, const RenderData::LightRecord& record, float luminance)
 	{
 		const glm::vec4 bounds = record.Bounds;
 		const float radius = std::max(bounds.w, 1e-4f);
@@ -323,8 +323,8 @@ namespace Strata
 			const float distance = glm::length(glm::vec3(bounds) - camera.Position) / radius;
 			coverage = distance >= 1.0f ? 1.0f / std::max(distance - 1.0f, c_NearCoverageDistance) : (2.0f - distance) / c_NearCoverageDistance;
 		}
-		// A dim light's shadow shows less: the square root of its luminous intensity (color times intensity, as the record holds it).
-		const float luminance = glm::dot(glm::vec3(record.Color), glm::vec3(0.2126f, 0.7152f, 0.0722f));
+		// A dim light's shadow shows less: the square root of its luminous intensity (RenderLights::GetShadowRankLuminance: color
+		// times intensity, without a transient light's flicker, which would trade slots between lights near the cut).
 		return coverage * std::sqrt(std::max(luminance, 1e-6f));
 	}
 
@@ -402,7 +402,7 @@ namespace Strata
 			const glm::vec4 bounds = records[record].Bounds;
 			if (!frustum.IsSphereVisible(glm::vec3(bounds), bounds.w))
 				continue;
-			const float importance = GetLocalShadowImportance(camera, records[record]);
+			const float importance = GetLocalShadowImportance(camera, records[record], lights.GetShadowRankLuminance(record));
 			const uint32_t held = findHeld(lights.GetShadowKey(record));
 			candidates.push_back(Candidate { record, importance, held != c_NoLocalShadowLight ? importance * c_LocalShadowKeepRatio : importance, held });
 		}

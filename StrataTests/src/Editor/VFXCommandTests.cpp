@@ -13,6 +13,7 @@
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Renderer/DebugDraw.h>
+#include <Strata/Renderer/TransientLights.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
 #include <Strata/VFX/EffectsSystem.h>
@@ -638,6 +639,46 @@ TEST_SUITE("Editor.VFX.Preview")
 			CHECK(spawned[1].is_null());
 			CHECK(spawned[2].is_number());
 		}
+	}
+
+	TEST_CASE("A previewed Fire lights the edited scene through its Light module, and the light goes when the preview lets it go")
+	{
+		VFXProject project("VFXPreviewLight");
+		const UUID entity = project.CreateEffectEntity(project.Fire, glm::vec3(2.0f, 0.0f, 0.0f));
+		Scene& scene = *project.Context.GetEditScene();
+		std::vector<TransientLight> lights;
+		project.Run("vfx.preview", { { "entities", { UUIDToJson(entity) } }, { "action", "seek" }, { "time", 3.0 } });
+		project.UpdateUntil([&]()
+		{
+			TransientLightRegistry::Gather(scene, lights);
+			return lights.size() == 1;
+		});
+		REQUIRE(lights.size() == 1);
+		CHECK(lights[0].Position.x == doctest::Approx(2.0f));
+		CHECK(lights[0].Position.y == doctest::Approx(1.2f));
+		CHECK(lights[0].Intensity > 0.0f);
+		CHECK(lights[0].CastShadows);
+
+		// Stopped (the preview clears its particles): dark at once.
+		project.Run("vfx.preview", { { "action", "stop" } });
+		project.Context.Update(Timestep(1.0f / 60.0f));
+		TransientLightRegistry::Gather(scene, lights);
+		CHECK(lights.empty());
+
+		// Playing again, then no longer previewed (Play All off, nothing selected or pinned): the instance goes, and its light
+		// with it.
+		project.Run("vfx.preview", { { "action", "play" } });
+		project.UpdateUntil([&]()
+		{
+			TransientLightRegistry::Gather(scene, lights);
+			return lights.size() == 1;
+		});
+		CHECK(lights.size() == 1);
+		project.Run("selection.set", { { "entities", nlohmann::json::array() } });
+		project.Run("vfx.preview", { { "all", false }, { "entities", nlohmann::json::array() } });
+		project.Context.Update(Timestep(1.0f / 60.0f));
+		TransientLightRegistry::Gather(scene, lights);
+		CHECK(lights.empty());
 	}
 
 	TEST_CASE("Selected effects play in the edited scene without changing it, and stop playing when deselected")

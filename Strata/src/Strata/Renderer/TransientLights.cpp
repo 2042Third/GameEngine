@@ -45,21 +45,16 @@ namespace Strata
 		return GetEntries();
 	}
 
-	uint32_t TransientLightRegistry::Gather(const Scene& scene, std::vector<TransientLight>& outLights)
+	void TransientLightRegistry::Gather(const Scene& scene, std::vector<TransientLight>& outLights)
 	{
 		outLights.clear();
 		for (const Entry& entry : GetEntries())
 			entry.Source(scene, outLights);
 		std::erase_if(outLights, [](const TransientLight& light) { return light.Key == 0 || light.Key >= c_KeyLimit; });
-		// By key, the first of a key given twice kept: the cap then keeps the same lights from frame to frame.
-		std::stable_sort(outLights.begin(), outLights.end(), [](const TransientLight& a, const TransientLight& b) { return a.Key < b.Key; });
+		// By key (std::sort: a stable sort allocates a buffer per call in some standard libraries, and this runs every frame).
+		std::sort(outLights.begin(), outLights.end(), [](const TransientLight& a, const TransientLight& b) { return a.Key < b.Key; });
 		outLights.erase(std::unique(outLights.begin(), outLights.end(), [](const TransientLight& a, const TransientLight& b) { return a.Key == b.Key; }),
 			outLights.end());
-		if (outLights.size() <= c_MaxLightsPerScene)
-			return 0;
-		const uint32_t dropped = static_cast<uint32_t>(outLights.size() - c_MaxLightsPerScene);
-		outLights.resize(c_MaxLightsPerScene);
-		return dropped;
 	}
 
 }

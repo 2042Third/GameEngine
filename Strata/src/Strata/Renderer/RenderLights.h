@@ -74,8 +74,15 @@ namespace Strata
 		// Records below GetCapacity (free ones are not drawn); the lights the scene has, transient ones included.
 		uint32_t GetCapacity() const { return static_cast<uint32_t>(m_Records.size()); }
 		uint32_t GetCount() const { return m_Count; }
-		// The transient lights' records (in GetCount), and how many the latest sync left out for the scene's cap
-		// (TransientLightRegistry::c_MaxLightsPerScene).
+		// Where the scene is seen from, for the transient lights' cap (TransientLightRegistry::c_MaxLightsPerScene): the lights
+		// whose reach is nearest it are kept, a light kept at the previous sync counting c_TransientKeepRatio nearer (so that two
+		// lights near the cut do not trade places every frame). The first focus of a device frame (`frame`,
+		// Renderer::GetFrameNumber) holds for its syncs: views of one scene in one frame do not take turns. Without a focus the
+		// smallest keys are kept.
+		void SetFocus(const glm::dvec3& position, uint64_t frame);
+		static constexpr float c_TransientKeepRatio = 1.25f;
+		// The transient lights' records (in GetCount), and how many the latest sync left out for the scene's cap (the first
+		// time a sync leaves some out, it logs a warning).
 		uint32_t GetTransientCount() const { return static_cast<uint32_t>(m_Transient.size()); }
 		uint32_t GetDroppedTransientCount() const { return m_DroppedTransient; }
 		// The record of a transient light's key, or c_InvalidIndex.
@@ -83,6 +90,9 @@ namespace Strata
 		// Which light a record is, the same as long as the light exists (local shadows keep their slots by it): its entity and
 		// type, or its transient key. Distinct for every record in use.
 		uint64_t GetShadowKey(uint32_t record) const;
+		// The luminous intensity (luminance of color times intensity) local shadows rank a record's light by: its record's, or
+		// a transient light's without its flicker (TransientLight::SteadyIntensity).
+		float GetShadowRankLuminance(uint32_t record) const;
 		std::span<const RenderData::LightRecord> GetRecords() const { return m_Records; }
 		// The records of a type (RenderData::c_LightPoint, c_LightSpot or c_LightRect), drawn or not: the scene's entities with
 		// that light component and a world transform, also the inactive ones and those without light.
@@ -123,6 +133,8 @@ namespace Strata
 		void ReleaseRecord(uint32_t record);
 		// The transient lights of the scene's sources against their records.
 		uint32_t SyncTransient(const Scene& scene);
+		// Leaves c_MaxLightsPerScene of m_Gathered, nearest the focus (SetFocus), in key order.
+		void CapTransient();
 		static RenderData::LightRecord MakeTransientRecord(const TransientLight& light, LightShadowSettings& outShadow);
 		// Keeps m_Shadowed in step with a record's SpotAngles.w.
 		void UpdateShadowed(uint32_t record);
@@ -138,12 +150,23 @@ namespace Strata
 		std::vector<uint32_t> m_FreeRecords;
 		std::vector<uint32_t> m_ByKey;         // Per entity index and type (GetKey): its record
 		std::vector<uint64_t> m_TransientKeys; // Per record: its transient light's key (0: none)
+		std::vector<float> m_RankLuminance;    // Per record: a transient light's GetShadowRankLuminance
 		// The transient lights' records by key (sorted), what they were given at the latest sync, and its scratch.
 		std::vector<std::pair<uint64_t, uint32_t>> m_Transient;
 		std::vector<TransientLight> m_TransientLights;
 		std::vector<TransientLight> m_Gathered;
 		std::vector<std::pair<uint64_t, uint32_t>> m_TransientScratch;
+		struct TransientRank
+		{
+			float Distance = 0.0f; // From the focus to its reach, divided by c_TransientKeepRatio for a light kept
+			uint32_t Index = 0;    // In m_Gathered (key order)
+		};
+		std::vector<TransientRank> m_TransientRanks;
+		glm::dvec3 m_Focus = glm::dvec3(0.0);
+		uint64_t m_FocusFrame = 0;
+		bool m_HasFocus = false;
 		uint32_t m_DroppedTransient = 0;
+		bool m_WarnedDropped = false;
 		uint32_t m_Count = 0;                  // Records in use, transient ones included
 		std::array<uint32_t, RenderData::c_LightTypeCount> m_TypeCounts = {}; // Per type: its records
 

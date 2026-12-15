@@ -375,7 +375,8 @@ namespace Strata
 			case ParticleFieldType::Bool:    type = PropertyType::Bool; break;
 			case ParticleFieldType::Int:     type = PropertyType::Int; break;
 			case ParticleFieldType::Vector2: type = PropertyType::Vec2; break;
-			case ParticleFieldType::Vector3: type = PropertyType::Vec3; break;
+			// A color (the Light's, lit particles' Albedo) gets the swatch and picker light components have.
+			case ParticleFieldType::Vector3: type = field.Unit == "linear RGB" ? PropertyType::Color3 : PropertyType::Vec3; break;
 			case ParticleFieldType::Enum:    type = PropertyType::Enum; break;
 			case ParticleFieldType::Asset:   type = PropertyType::Asset; break;
 			case ParticleFieldType::Color:   type = PropertyType::Color4; break;

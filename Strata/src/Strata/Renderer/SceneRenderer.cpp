@@ -3234,7 +3234,9 @@ namespace Strata
 			// Following the scene's changes is the first part of extraction, like the culling and gathering below.
 			ST_PROFILE_STAGE("Render.Extract");
 			// Another user of the render scene (a second renderer, the editor's debug views) may have synced it already: the
-			// stat counts the updates since this renderer's previous frame.
+			// stat counts the updates since this renderer's previous frame. The first renderer of a frame chooses the effects'
+			// lights the scene keeps under its cap (RenderLights::SetFocus).
+			renderScene.SetLightFocus(glm::dvec3(camera.Position), Renderer::GetFrameNumber());
 			renderScene.Sync(assets);
 			const uint64_t totalUpdates = renderScene.GetStats().TotalUpdates;
 			// A clone of the render scene the renderer saw counts on from the source's updates (it copied their count).
@@ -3244,6 +3246,8 @@ namespace Strata
 			m_ProxyUpdatesSeen = totalUpdates;
 			m_Assets.BeginFrame(assets);
 			PrepareExtraction(renderScene);
+			m_Stats.TransientLights = renderScene.GetLights().GetTransientCount();
+			m_Stats.DroppedTransientLights = renderScene.GetLights().GetDroppedTransientCount();
 		}
 
 		// The GPU's copy of the render scene, shared with the scene's other renderers: what changed since its last update

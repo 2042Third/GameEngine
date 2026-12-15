@@ -639,6 +639,10 @@ namespace Strata
 		uint32_t AreaLights = 0;      // Of Lights, the rect lights (the GPU-driven path's: SceneRendererGPUStats::AreaLights)
 		uint32_t CulledLights = 0;    // Point, spot and rect lights outside the view frustum
 		uint32_t DroppedLights = 0;   // Visible point, spot and rect lights beyond SceneRendererSpecification::MaxLights
+		// The scene's transient lights (effects' Light modules: RenderLights::GetTransientCount), in or out of view, and those its
+		// cap left out (RenderLights::GetDroppedTransientCount: the farthest from the scene's view).
+		uint32_t TransientLights = 0;
+		uint32_t DroppedTransientLights = 0;
 		uint32_t Materials = 0;       // Distinct materials drawn
 		// Of the materials drawn and casting shadows, those whose flags and texture maps the frame took over from an earlier
 		// frame's (the same materials and textures used the same ways: still frames), with their assets looked up in one call
@@ -2110,7 +2114,7 @@ namespace Strata
 		uint32_t ScheduleLocalShadowViews(bool spread);
 		// How much a shadowed light matters to the view: the projected size of its range (more within it, the nearer its center)
 		// times the square root of its luminous intensity.
-		static float GetLocalShadowImportance(const SceneCamera& camera, const RenderData::LightRecord& record);
+		static float GetLocalShadowImportance(const SceneCamera& camera, const RenderData::LightRecord& record, float luminance);
 		// The CPU path's draws of the views (m_LocalShadowBatches), after the frame's assets are resolved (none with
 		// `casterDraws` false: the GPU's culling draws them).
 		void GatherLocalShadowDraws(RenderScene& renderScene, bool casterDraws);

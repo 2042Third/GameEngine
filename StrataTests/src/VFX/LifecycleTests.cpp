@@ -5,10 +5,10 @@
 #include "Asset/AssetTestUtils.h"
 #include "Strata/Math/FloatCurve.h"
 #include "Strata/Reflection/ComponentRegistry.h"
+#include "Strata/Renderer/TransientLights.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Entity.h"
 #include "Strata/Scene/Scene.h"
-#include "Strata/Renderer/TransientLights.h"
 #include "Strata/VFX/EffectsSystem.h"
 #include "Strata/VFX/ParticleModules.h"
 #include "Strata/VFX/ParticleSceneGPU.h"
@@ -703,12 +703,12 @@ TEST_SUITE("VFX.System")
 		fire.GetComponent<TransformComponent>().Translation = glm::vec3(2.0f, 0.0f, 0.0f);
 		fire.AddComponent<ParticleSystemComponent>().Effect = c_Effect;
 		std::vector<TransientLight> lights;
-		CHECK(TransientLightRegistry::Gather(scene, lights) == 0);
+		TransientLightRegistry::Gather(scene, lights);
 		CHECK(lights.empty()); // Not running: no world
 		scene.OnRuntimeStart(SceneRuntimeMode::Simulate);
 		scene.OnUpdateRuntime(scene.GetFixedTimestep());
 		scene.OnUpdateRuntime(scene.GetFixedTimestep());
-		CHECK(TransientLightRegistry::Gather(scene, lights) == 0);
+		TransientLightRegistry::Gather(scene, lights);
 		REQUIRE(lights.size() == 1);
 		CHECK(lights[0].Position == glm::vec3(2.0f, 1.0f, 0.0f));
 		CHECK(lights[0].Intensity == doctest::Approx(300.0f));

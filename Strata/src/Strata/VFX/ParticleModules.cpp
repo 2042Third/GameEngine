@@ -1236,12 +1236,14 @@ namespace Strata
 		Add(registry, MakeModule("Light", "Light", "A point light the effect gives off while this emitter spawns (a fire, a muzzle flash, an explosion "
 			"lighting the walls around it): one per effect instance, its intensity over the cycle with a flicker, fading in and out with "
 			"the spawning. It lights the scene as a point light does, and may cast shadows.", false, 0, {
-				Vector3Field("Color", glm::vec3(1.0f, 0.55f, 0.25f), 0.0f, 1.0f, "The light's color (linear)"),
+				Vector3Field("Color", glm::vec3(1.0f, 0.55f, 0.25f), 0.0f, 1.0f, "The light's color", "linear RGB"),
 				ValueField("Intensity", ParticleValue::Constant(600.0f), 0.0f, 1.0e7f, "Its luminous intensity (curves: over the cycle)", "cd"),
 				FloatField("Range", 12.0f, 0.01f, 10000.0f, "How far it reaches", "m"),
-				Vector3Field("Offset", glm::vec3(0.0f, 1.2f, 0.0f), -10000.0f, 10000.0f, "Where it is in the effect's frame", "m"),
+				Vector3Field("Offset", glm::vec3(0.0f, 1.2f, 0.0f), -10000.0f, 10000.0f, "Where it is, from the effect's origin: it turns and scales with "
+					"the entity, as Range and Source Radius scale", "m"),
 				FloatField("SourceRadius", 0.25f, 0.0f, 2.0f, "The size of its source: wider highlights and softer shadows", "m"),
-				FloatField("Flicker", 0.3f, 0.0f, 1.0f, "How much the intensity flickers: up to this share above and below it (0: steady)"),
+				FloatField("Flicker", 0.3f, 0.0f, 1.0f, "How much the intensity flickers: up to this share above and below it (0.3: 30% either "
+					"way; 0: steady)"),
 				FloatField("FlickerRate", 6.0f, 0.0f, 120.0f, "How often the flicker changes, per second of the effect's time", "1/s"),
 				FloatField("FadeIn", 0.25f, 0.0f, 60.0f, "Time to full intensity once the emitter starts spawning", "s"),
 				FloatField("FadeOut", 0.5f, 0.0f, 60.0f, "Time to darkness once it stops spawning", "s"),
@@ -1255,7 +1257,7 @@ namespace Strata
 				return true;
 			});
 
-		Add(registry, MakeModule("Renderer", "Renderer","How the emitter's particles draw: quads facing the camera, stretched by velocity, flat or upright; "
+		Add(registry, MakeModule("Renderer", "Renderer", "How the emitter's particles draw: quads facing the camera, stretched by velocity, flat or upright; "
 			"a texture; blending from alpha (0) to additive (1); unlit emission in nits or lit by the scene. Every emitter has it.", true, 0, {
 				EnumField("Mode", { "Billboard", "Stretched", "Horizontal", "Vertical" }, "Billboard",
 					"Billboard: faces the camera. Stretched: along its screen velocity. Horizontal: flat. Vertical: upright"),
@@ -1266,7 +1268,7 @@ namespace Strata
 				AssetField("NormalMap", AssetType::Texture, "Lit particles' normals (else a sphere's)"),
 				FloatField("Blend", 0.0f, 0.0f, 1.0f, "0: alpha blending (smoke). 1: additive (sparks, flames). Between: both"),
 				EnumField("Lighting", { "Unlit", "Lit" }, "Unlit", "Unlit: emission only. Lit: the scene's light on Albedo, plus emission"),
-				Vector3Field("Albedo", glm::vec3(0.5f), 0.0f, 1.0f, "Lit particles' diffuse reflectance (linear; wood smoke 0.6, soot 0.1)"),
+				Vector3Field("Albedo", glm::vec3(0.5f), 0.0f, 1.0f, "Lit particles' diffuse reflectance (wood smoke 0.6, soot 0.1)", "linear RGB"),
 				FloatField("Emission", 1000.0f, 0.0f, 10000000.0f, "Luminance of the particle's color and texture (flames about 15,000, sparks 50,000)", "nits"),
 				FloatField("AmbientScale", 1.0f, 0.0f, 10.0f, "Multiplies the ambient light lit particles take (indoors without GI: below 1)"),
 				FloatField("SoftDistance", 0.3f, 0.0f, 100.0f, "The fade where particles meet the scene's surfaces (0: hard cuts)", "m"),

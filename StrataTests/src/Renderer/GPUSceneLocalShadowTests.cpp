@@ -3,6 +3,7 @@
 #include "Animation/SkinnedMeshTestUtils.h"
 #include "Animation/TestSkinningPoses.h"
 #include "Renderer/FlickerMetrics.h"
+#include "Renderer/TransientLightTestUtils.h"
 #include "Strata/Math/Math.h"
 #include "Strata/Renderer/Material.h"
 #include "Strata/Renderer/Renderer.h"
@@ -996,11 +997,12 @@ TEST_SUITE("GPU.SceneRenderer.LocalShadows")
 		light.ShadowNormalBias = settings.ShadowNormalBias;
 		light.ShadowFilterRadius = settings.ShadowFilterRadius;
 		const Scene* lit = &transient;
-		REQUIRE(TransientLightRegistry::Register("Tests.LocalShadows", [&](const Scene& scene, std::vector<TransientLight>& outLights)
+		ScopedTransientLightSource source("Tests.LocalShadows", [&](const Scene& scene, std::vector<TransientLight>& outLights)
 		{
 			if (&scene == lit)
 				outLights.push_back(light);
-		}));
+		});
+		REQUIRE(source.IsRegistered());
 		const SceneCamera camera = LookAt(glm::vec3(0.0f, 7.0f, 6.0f), glm::vec3(0.0f));
 		const glm::uvec2 shadow = ProjectToPixel(camera, glm::vec3(0.0f), c_Size);
 		const glm::uvec2 beside = ProjectToPixel(camera, glm::vec3(2.0f, 0.0f, 0.0f), c_Size);
@@ -1039,7 +1041,67 @@ TEST_SUITE("GPU.SceneRenderer.LocalShadows")
 			CHECK(ReadRed(image, besideIndex) < 0.01f * ReadRed(expected, besideIndex));
 			lit = &transient;
 		}
-		CHECK(TransientLightRegistry::Unregister("Tests.LocalShadows"));
+		gpu.GetDevice().WaitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Flickering transient lights that compete for one shadow slot keep it where it is: they rank by their steady intensity")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		const AssetHandle matte = MatteMaterial(assets);
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		AddBox(scene, matte, glm::vec3(-10.0f, -1.0f, -10.0f), glm::vec3(10.0f, 0.0f, 10.0f), "Floor");
+		// Two fires as alike as the camera sees them, flickering in opposite phase by up to 30% (the Fire preset's): ranked by
+		// their flickered intensity their importance would swing by sqrt(1.3 / 0.7) = 1.36, past the slots' keep ratio (1.25),
+		// and the one slot would change hands (drawing the newcomer's six views) as the flickers cross.
+		std::array<TransientLight, 2> fires;
+		for (uint32_t index = 0; index < fires.size(); index++)
+		{
+			TransientLight& fire = fires[index];
+			fire.Key = 0x51 + index;
+			fire.Position = glm::vec3(index == 0 ? -2.0f : 2.0f, 1.2f, 0.0f);
+			fire.Color = glm::vec3(1.0f, 0.55f, 0.25f);
+			fire.Intensity = 100.0f;
+			fire.SteadyIntensity = 100.0f;
+			fire.Range = 8.0f;
+			fire.CastShadows = true;
+		}
+		ScopedTransientLightSource source("Tests.LocalShadows.Flicker", [&](const Scene& asked, std::vector<TransientLight>& outLights)
+		{
+			if (&asked == &scene)
+				outLights.insert(outLights.end(), fires.begin(), fires.end());
+		});
+		REQUIRE(source.IsRegistered());
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 6.0f, 8.0f), glm::vec3(0.0f));
+		for (const GPUDrivenMode mode : { GPUDrivenMode::Off, GPUDrivenMode::Auto })
+		{
+			CAPTURE(static_cast<int>(mode));
+			SceneRendererSpecification specification = AtOnceSpecification(mode);
+			specification.Quality.MaxShadowedLocalLights = 1;
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Size, c_Size);
+			fires[0].Intensity = fires[1].Intensity = 100.0f;
+			RenderHDR(renderer, scene, camera);
+			REQUIRE(renderer.GetStats().LocalShadowLights == 1);
+			uint32_t viewsDrawn = 0;
+			uint32_t fading = 0;
+			for (uint32_t frame = 0; frame < 24; frame++)
+			{
+				const float swing = (frame % 2 == 0) ? 0.3f : -0.3f;
+				fires[0].Intensity = 100.0f * (1.0f + swing);
+				fires[1].Intensity = 100.0f * (1.0f - swing);
+				RenderHDR(renderer, scene, camera);
+				CHECK(renderer.GetStats().LocalShadowLights == 1);
+				viewsDrawn += renderer.GetStats().LocalShadowViewsDrawn;
+				fading += renderer.GetStats().LocalShadowFading;
+			}
+			CHECK(viewsDrawn == 0);
+			CHECK(fading == 0);
+			CHECK(RenderScene::Get(scene).GetLights().GetTransientCount() == 2);
+		}
 		gpu.GetDevice().WaitForIdle();
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
