@@ -173,8 +173,11 @@ density from many faint puffs rather than a few dense ones (those read as cotton
 
 The fire pit's light stands above the flames' middle (1.2 m) with its shadow filter at its widest (Shadow Filter Radius
 8): a light low in the flames throws the stones' shadow as a hard black star around the pit. On open ground so wide a
-filter darkens the ground beyond the square right below the light, so the Fire preset's light filters 3 texels. The embers glow through
-cracks in a dark crust (an emissive map), not as one glowing color.
+filter darkened the ground beyond the square right below the light at Low and Medium before 0.10, so the Fire preset's
+light filters 3 texels. The ground just beyond the stones sees none of the flames, so under that light alone it is a
+black ring at dusk; real stones, smoke and embers throw some light back into it, which the Campfire gives with a dim
+Light module on its Flames emitter (80 candela, 0.6 m up, no shadows, range 4 m). The embers glow through cracks in a
+dark crust (an emissive map), not as one glowing color.
 
 A flame inside glass needs glass that lets it through: a blended glass (Alpha Mode Blend, Base Color black with an alpha
 of a few hundredths) shows the flame and keeps the glass's reflections, while a transmissive glass (Transmission above

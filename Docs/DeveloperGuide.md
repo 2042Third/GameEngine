@@ -4257,7 +4257,9 @@ the simulation, the renderer, the editor and scripts build on.
   runs the generator, re-imports them in the sample and retakes its look-dev shots.
 - **The acceptance scene.** The Showcase's fire pit and lanterns (`Effects/Campfire`, `Effects/LanternFlame`) are made
   by `Tools/GenerateShowcaseProps.py effects` from its tables (`campfire_content`, `lantern_flame_content`,
-  `LANTERN_GLASS`, `EMBERS_GLOW`, `FIRE_LIGHT`), never edited by hand: `StrataTools.ShowcaseProps` checks that every
+  `LANTERN_GLASS`, `EMBERS_GLOW`, `FIRE_LIGHT`, `FIRE_FILL_LIGHT`: the Flames emitter's dim, unshadowed Light module that
+  stands for the light the stones, the smoke and the embers throw back into the ring the stones shadow), never edited by
+  hand: `StrataTools.ShowcaseProps` checks that every
   field the tables set holds their value in the committed documents (curves by their keys; the editor adds tangents).
   The script runs once on the laid-out scene, before `GenerateShowcaseTerrain.py bake` (the probes see the glass, the
   embers and the fire light). The effects play on the embers and the wicks, which only the dusk station turns on, so the

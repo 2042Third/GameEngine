@@ -1491,6 +1491,13 @@ EMBERS_GLOW = {"EmissiveMap": VFX_DIRECTORY + "/Embers_glow.png", "UVTiling": [2
 # light the ground over the stones from their whole height (one point at 0.9 m with a sharp filter drew the stones' shadow
 # as a hard black star around the pit).
 FIRE_LIGHT = {"ShadowFilterRadius": 8.0}
+# The light the fire throws back off its stones' inner faces, its smoke and the embers: the ground right beyond the stones
+# sees none of the flames (from 0.9 m out the stones' tops hide everything below 1.8 m over the pit's middle), so under the
+# shadowed light alone it was a pitch-black ring at dusk. A dim, unshadowed light at the stones' height, flickering with
+# the flames (the Flames emitter's Light module: it plays only where the fire burns, at dusk), lifts that ring to a dim
+# warm shadow, about a quarter of the lit ground beside it, and falls off within 4 m.
+FIRE_FILL_LIGHT = {"Type": "Light", "Color": [1.0, 0.5, 0.2], "Intensity": 80, "Range": 4, "Offset": [0, 0.6, 0], "SourceRadius": 0.3,
+                   "Flicker": 0.2, "FlickerRate": 4, "FadeIn": 0.5, "FadeOut": 1, "CastShadows": False}
 
 
 def campfire_content(flame, smoke, smoke_normals):
@@ -1514,6 +1521,7 @@ def campfire_content(flame, smoke, smoke_normals):
                   "SizeY": {"Curve": [[0, 1.1], [0.4, 1.9], [1, 1.6]]}},
                  dict(FLIPBOOK),
                  {"Type": "SubEmitters", "Entries": [{"Trigger": "Death", "Emitter": "Embers", "Count": 1, "Probability": 0.15, "InheritVelocity": 0.5}]},
+                 dict(FIRE_FILL_LIGHT),
              ],
              "Renderer": {"Mode": "Vertical", "Texture": flame, "Blend": 0.6, "Emission": 1500, "SoftDistance": 0.15, "Pivot": [0, -0.4]}},
             {"Name": "Embers", "Simulation": {"Duration": 2, "Looping": True},
