@@ -7502,8 +7502,10 @@ lights, Post Process and the sky), and never a resolution below the output's.
   changes depth across the kernel by about its slope times the radius in texels, so with one reference a wide filter
   (`ShadowFilterRadius` 8 at 1.2 m above a floor) shadowed the floor beyond about a meter with its own acne and lit only
   the square under the lamp (`GPU.SceneRenderer.LocalShadows`: 0.68-0.78 of an open floor lit before, above 0.9 after,
-  a caster on it still shadowing). A light behind a surface without a clear coat (N.L <= 0, where `EvaluateLightWeighted` adds nothing, glass too)
-  is skipped before its shadow's taps.
+  for a point and a spot light, a 1 m wall on it still shadowing). The plane costs Medium about 3% of `GPU.Opaque` with
+  two shadowed lights on the Showcase fire pit (0.713 to 0.731 ms at 3840 x 2160), so Medium is 0.6.0's costs plus that.
+  A light behind a surface without a clear coat (N.L <= 0, where `EvaluateLightWeighted` adds nothing, glass too) is
+  skipped before its shadow's taps.
 - **Soft shadows** (`RendererQualitySettings::LocalShadowSoftness`: Fixed at Low and Medium, 0.6.0's filter above;
   LightSize at High and Ultra, its cost below): point and spot lights whose `SourceRadius` is above 0 soften their shadows with it as the
   sun's soften with its disk: sharp where a shadow touches its caster, wider the farther it falls (percentage-closer soft

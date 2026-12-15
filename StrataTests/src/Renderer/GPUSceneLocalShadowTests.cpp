@@ -798,14 +798,29 @@ TEST_SUITE("GPU.SceneRenderer.LocalShadows")
 		AddNeutralPostProcess(scene);
 		const AssetHandle matte = MatteMaterial(assets);
 		AddBox(scene, matte, glm::vec3(-12.0f, -0.2f, -12.0f), glm::vec3(12.0f, 0.0f, 12.0f), "Ground");
-		AddBox(scene, matte, glm::vec3(-3.3f, 0.0f, -1.5f), glm::vec3(-2.7f, 0.6f, 1.5f), "Wall");
+		// A wall 1 m high 2.7 m out along -X: seen from the lamp it covers 4 to 24 degrees below the horizon. A lower one (0.6 m,
+		// 12 to 24 degrees) is narrower than what the filter's 8 texels span in the small tiles a 128-pixel image gives the lamp,
+		// so its whole shadow was penumbra (0.3-0.45 lit, also at High).
+		AddBox(scene, matte, glm::vec3(-3.3f, 0.0f, -1.5f), glm::vec3(-2.7f, 1.0f, 1.5f), "Wall");
 		Entity lamp = AddShadowedPointLight(scene, glm::vec3(0.0f, 1.2f, 0.0f), 400.0f, 12.0f);
 		PointLightComponent& light = lamp.GetComponent<PointLightComponent>();
 		light.ShadowFilterRadius = PointLightComponent::c_MaxShadowFilterRadius;
 		light.ShadowNormalBias = 1.5f;
 		light.SourceRadius = 0.25f;
 		lamp.MarkModified<PointLightComponent>();
+		// A spot light at the same height aimed 60 degrees off straight down along +X, as wide a filter: its one view sees the
+		// floor ever more grazing out along +X.
+		Entity spot = AddShadowedSpotLight(scene, glm::vec3(0.0f, 1.2f, 0.0f), glm::normalize(glm::vec3(0.866f, -0.5f, 0.0f)), 400.0f, 12.0f, 50.0f);
+		SpotLightComponent& spotLight = spot.GetComponent<SpotLightComponent>();
+		spotLight.ShadowFilterRadius = PointLightComponent::c_MaxShadowFilterRadius;
+		spotLight.ShadowNormalBias = 1.5f;
+		spotLight.SourceRadius = 0.25f;
+		spotLight.Intensity = 0.0f;
+		spot.MarkModified<SpotLightComponent>();
 		const SceneCamera camera = LookAt(glm::vec3(0.0f, 9.0f, 7.0f), glm::vec3(0.0f));
+		// Lit where the light reaches more than 0.5% of the most it adds anywhere: the floor 5 m out gets 1.3% of what it gets
+		// right under the lamp (1.2 / 5.14^3 against 1 / 1.2^2), the wall's shadow at 4.5 m 1.7% and at 5 m 1.3%.
+		constexpr float c_Least = 0.005f;
 		for (const LocalShadowFilter filter : { LocalShadowFilter::Fixed, LocalShadowFilter::LightSize })
 		{
 			CAPTURE(static_cast<int>(filter));
@@ -813,8 +828,9 @@ TEST_SUITE("GPU.SceneRenderer.LocalShadows")
 			specification.Quality.LocalShadowSoftness = filter;
 			SceneRenderer renderer(specification);
 			renderer.SetViewportSize(c_Size, c_Size);
-			const LightFraction ground = RenderLightFraction(renderer, scene, camera, lamp);
+			const LightFraction ground = RenderLightFraction(renderer, scene, camera, lamp, c_Least);
 			// Out along +X, +Z and -Z (no caster there) from inside the -Y view's square (1.2 m) to 5 m: lit.
+			uint32_t checked = 0;
 			for (float distance = 0.5f; distance <= 5.0f; distance += 0.25f)
 			{
 				CAPTURE(distance);
@@ -822,12 +838,36 @@ TEST_SUITE("GPU.SceneRenderer.LocalShadows")
 				{
 					CAPTURE(direction);
 					const float fraction = ground.At(ProjectToPixel(camera, direction * distance, c_Size));
-					if (fraction >= 0.0f)
-						CHECK(fraction > 0.9f);
+					REQUIRE(fraction >= 0.0f);
+					CHECK(fraction > 0.9f);
+					checked++;
 				}
 			}
-			// The low wall's shadow behind it (-X: from 3.3 m to 6.6 m out) is still dark, wider than the filter's blur.
-			CHECK(ground.At(ProjectToPixel(camera, glm::vec3(-4.5f, 0.0f, 0.0f), c_Size)) < 0.25f);
+			CHECK(checked == 19 * 3);
+			// The wall's shadow behind it (-X: from 3.3 m out to the image's edge) is still dark: at most 3 of the fixed filter's
+			// 16 taps (and as much of the soft one) reach the wall's foot, where its back face is hardly nearer the light than
+			// the ground behind it (measured 0.13-0.19 lit fixed, 0.09-0.11 soft from 4 to 5 m; 1 without shadows).
+			for (const float x : { -4.5f, -5.0f })
+			{
+				CAPTURE(x);
+				const float fraction = ground.At(ProjectToPixel(camera, glm::vec3(x, 0.0f, 0.0f), c_Size));
+				REQUIRE(fraction >= 0.0f);
+				CHECK(fraction < 0.25f);
+			}
+
+			// The spot light alone: the floor it grazes along +X stays lit too.
+			SetLight(lamp, std::nullopt, 0.0f);
+			SetLight(spot, std::nullopt, 400.0f);
+			const LightFraction spotGround = RenderLightFraction(renderer, scene, camera, spot, c_Least);
+			for (float distance = 0.75f; distance <= 5.0f; distance += 0.25f)
+			{
+				CAPTURE(distance);
+				const float fraction = spotGround.At(ProjectToPixel(camera, glm::vec3(distance, 0.0f, 0.0f), c_Size));
+				REQUIRE(fraction >= 0.0f);
+				CHECK(fraction > 0.9f);
+			}
+			SetLight(spot, std::nullopt, 0.0f);
+			SetLight(lamp, std::nullopt, 400.0f);
 		}
 		gpu.GetDevice().WaitForIdle();
 		CHECK(gpu.GetNewErrorCount() == 0);
