@@ -236,11 +236,11 @@ namespace
 
 	// The 32 px blocks' means of a fresh renderer's gi view of a scene, c_GIMaxSettleFrames + 64 frames after its cut (settled, its
 	// history long): what a view of the scene's light as it stands shows.
-	std::vector<float> SettledBlockMeans(Scene& scene, const SceneCamera& camera)
+	std::vector<float> SettledBlockMeans(Scene& scene, const SceneCamera& camera, GlobalIlluminationLevel level = GlobalIlluminationLevel::High)
 	{
 		std::vector<float> means;
 		{
-			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(GlobalIlluminationLevel::High, 1.0f));
+			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(level, 1.0f));
 			renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
 			for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames + 64; frame++)
 				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
@@ -4075,56 +4075,69 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 		// step 2.67%; 0.2 degrees 13.5%, 2.34% and 4.18%. What lies between the two renderers is mostly the turns' own spread:
 		// the sun's patch of this room seen through one turn differs from the cycle's mean by up to the whole of a dark block's
 		// light, and a history of a few dozen frames keeps a share of that. Bounded at 1.5 times the measurements.
+		// At High, then at Ultra (High's field and the near probes: their rays, one or 2 x 2 sub-rays a texel, decide how far the
+		// near light steps while the sun turns; GlobalIlluminationLayout's near cascades).
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
-		for (const float degrees : { 0.05f, 0.2f })
+		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra })
 		{
-			CAPTURE(degrees);
-			const float c_Largest = degrees < 0.1f ? 0.11f : 0.2f;
-			const float c_Mean = degrees < 0.1f ? 0.027f : 0.036f;
-			const float c_Step = degrees < 0.1f ? 0.04f : 0.063f;
-			SceneTestAssets assets;
-			Scene scene;
-			BuildSunRoom(scene, assets, DefaultRoom());
-			const SceneCamera camera = RoomCamera();
-			const auto setSun = [&](float yaw)
+			const bool ultra = level == GlobalIlluminationLevel::Ultra;
+			for (const float degrees : { 0.05f, 0.2f })
 			{
-				for (auto [entity, light, transform] : scene.GetRegistry().view<DirectionalLightComponent, TransformComponent>().each())
+				CAPTURE(ultra);
+				CAPTURE(degrees);
+				const float c_Largest = degrees < 0.1f ? 0.11f : 0.2f;
+				const float c_Mean = degrees < 0.1f ? 0.027f : 0.036f;
+				const float c_Step = degrees < 0.1f ? 0.04f : 0.063f;
+				SceneTestAssets assets;
+				Scene scene;
+				BuildSunRoom(scene, assets, DefaultRoom());
+				const SceneCamera camera = RoomCamera();
+				const auto setSun = [&](float yaw)
 				{
-					transform.Rotation = Math::LookRotation(SunRoomDirection(-40.0f, yaw));
-					scene.GetRegistry().patch<TransformComponent>(entity);
-				}
-			};
-			float yaw = 30.0f;
-			setSun(yaw);
-			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(GlobalIlluminationLevel::High, 1.0f));
-			renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
-			for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames; frame++)
-				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
-			std::vector<float> previous;
-			float largestStep = 0.0f;
-			for (uint32_t frame = 0; frame < 90; frame++)
-			{
-				yaw += degrees;
+					for (auto [entity, light, transform] : scene.GetRegistry().view<DirectionalLightComponent, TransformComponent>().each())
+					{
+						transform.Rotation = Math::LookRotation(SunRoomDirection(-40.0f, yaw));
+						scene.GetRegistry().patch<TransformComponent>(entity);
+					}
+				};
+				float yaw = 30.0f;
 				setSun(yaw);
-				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
-				ReadbackImage image;
-				REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
-				std::vector<float> means = BlockMeans(image);
-				if (!previous.empty())
-					largestStep = std::max(largestStep, LargestBlockChange(previous, means));
-				previous = std::move(means);
+				Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(level, 1.0f));
+				renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
+				for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames; frame++)
+					REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+				std::vector<float> previous;
+				float largestStep = 0.0f;
+				std::string stepCurve;
+				for (uint32_t frame = 0; frame < 90; frame++)
+				{
+					yaw += degrees;
+					setSun(yaw);
+					REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+					ReadbackImage image;
+					REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
+					std::vector<float> means = BlockMeans(image);
+					if (!previous.empty())
+					{
+						const float step = LargestBlockChange(previous, means);
+						largestStep = std::max(largestStep, step);
+						stepCurve += fmt::format(" {:.2f}", 100.0f * step);
+					}
+					previous = std::move(means);
+				}
+				renderer.reset();
+				CollectReleases();
+				const std::vector<float> settled = SettledBlockMeans(scene, camera, level);
+				const float largest = LargestBlockChange(settled, previous);
+				const float mean = MeanBlockChange(settled, previous);
+				MESSAGE(std::string(ultra ? "Ultra, " : "High, ") << degrees << " degrees a frame: against a renderer settled at the end's sun, the largest block " << 100.0f * largest
+					<< "%, the mean " << 100.0f * mean << "%; the largest block's step " << 100.0f * largestStep << "%");
+				MESSAGE(std::string(ultra ? "Ultra, " : "High, ") << degrees << " degrees a frame: the largest block's step frame by frame (%):" << stepCurve);
+				CHECK(largest <= c_Largest);
+				CHECK(mean <= c_Mean);
+				CHECK(largestStep <= c_Step);
 			}
-			renderer.reset();
-			CollectReleases();
-			const std::vector<float> settled = SettledBlockMeans(scene, camera);
-			const float largest = LargestBlockChange(settled, previous);
-			const float mean = MeanBlockChange(settled, previous);
-			MESSAGE(degrees << " degrees a frame: against a renderer settled at the end's sun, the largest block " << 100.0f * largest << "%, the mean "
-				<< 100.0f * mean << "%; the largest block's step " << 100.0f * largestStep << "%");
-			CHECK(largest <= c_Largest);
-			CHECK(mean <= c_Mean);
-			CHECK(largestStep <= c_Step);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
@@ -4137,54 +4150,68 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 		// crawl over the walls. The turn moves on in the first jump's frame and once the sun stands still. Every block's step
 		// from frame to frame stays within c_Step: measured, the largest 33.8% with the turn held (the sun's patch moving) and
 		// 78.6% with the rays turning every frame as well (the condition left out). Bounded at 1.5 times the measurement.
+		// At High, then at Ultra (the near probes' rays).
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		constexpr float c_Degrees = 1.0f;
 		constexpr uint32_t c_Frames = 24;
 		constexpr float c_Step = 0.5f;
-		SceneTestAssets assets;
-		Scene scene;
-		BuildSunRoom(scene, assets, DefaultRoom());
-		const SceneCamera camera = RoomCamera();
-		float yaw = 30.0f;
-		const auto setSun = [&](float degrees)
+		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra })
 		{
-			for (auto [entity, light, transform] : scene.GetRegistry().view<DirectionalLightComponent, TransformComponent>().each())
+			const bool ultra = level == GlobalIlluminationLevel::Ultra;
+			CAPTURE(ultra);
+			SceneTestAssets assets;
+			Scene scene;
+			BuildSunRoom(scene, assets, DefaultRoom());
+			const SceneCamera camera = RoomCamera();
+			float yaw = 30.0f;
+			const auto setSun = [&](float degrees)
 			{
-				transform.Rotation = Math::LookRotation(SunRoomDirection(-40.0f, degrees));
-				scene.GetRegistry().patch<TransformComponent>(entity);
+				for (auto [entity, light, transform] : scene.GetRegistry().view<DirectionalLightComponent, TransformComponent>().each())
+				{
+					transform.Rotation = Math::LookRotation(SunRoomDirection(-40.0f, degrees));
+					scene.GetRegistry().patch<TransformComponent>(entity);
+				}
+			};
+			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(level, 1.0f));
+			renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
+			for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames; frame++)
+				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+			const uint32_t settledTurn = renderer->GetStats().GITurn;
+			std::vector<float> previous;
+			float largestStep = 0.0f;
+			double stepSum = 0.0;
+			std::string stepCurve;
+			for (uint32_t frame = 0; frame < c_Frames; frame++)
+			{
+				CAPTURE(frame);
+				yaw += c_Degrees;
+				setSun(yaw);
+				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+				CHECK(renderer->GetStats().GITurn == settledTurn + 1);
+				ReadbackImage image;
+				REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
+				std::vector<float> means = BlockMeans(image);
+				if (!previous.empty())
+				{
+					const float step = LargestBlockChange(previous, means);
+					largestStep = std::max(largestStep, step);
+					stepSum += MeanBlockChange(previous, means);
+					stepCurve += fmt::format(" {:.1f}", 100.0f * step);
+				}
+				previous = std::move(means);
 			}
-		};
-		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(GlobalIlluminationLevel::High, 1.0f));
-		renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
-		for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames; frame++)
+			// Standing still, the turns go on.
 			REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
-		const uint32_t settledTurn = renderer->GetStats().GITurn;
-		std::vector<float> previous;
-		float largestStep = 0.0f;
-		for (uint32_t frame = 0; frame < c_Frames; frame++)
-		{
-			CAPTURE(frame);
-			yaw += c_Degrees;
-			setSun(yaw);
+			CHECK(renderer->GetStats().GITurn == settledTurn + 2);
 			REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
-			CHECK(renderer->GetStats().GITurn == settledTurn + 1);
-			ReadbackImage image;
-			REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
-			std::vector<float> means = BlockMeans(image);
-			if (!previous.empty())
-				largestStep = std::max(largestStep, LargestBlockChange(previous, means));
-			previous = std::move(means);
+			CHECK(renderer->GetStats().GITurn == settledTurn + 3);
+			MESSAGE(std::string(ultra ? "Ultra" : "High") << ": the largest block's step " << 100.0f * largestStep << "%, the blocks' mean step " << 100.0 * stepSum / (c_Frames - 1)
+				<< "%; frame by frame (%):" << stepCurve);
+			CHECK(largestStep <= c_Step);
+			renderer.reset();
+			CollectReleases();
 		}
-		// Standing still, the turns go on.
-		REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
-		CHECK(renderer->GetStats().GITurn == settledTurn + 2);
-		REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
-		CHECK(renderer->GetStats().GITurn == settledTurn + 3);
-		MESSAGE("the largest block's step " << 100.0f * largestStep << "%");
-		CHECK(largestStep <= c_Step);
-		renderer.reset();
-		CollectReleases();
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
