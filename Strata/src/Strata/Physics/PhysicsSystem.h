@@ -164,6 +164,7 @@ namespace Strata
 		std::vector<Entity> OverlapSphere(const glm::vec3& center, float radius, uint32_t layerMask = c_AllPhysicsLayers, bool includeTriggers = false) override;
 		std::vector<Entity> OverlapBox(const glm::vec3& center, const glm::vec3& halfExtents, const glm::quat& rotation, uint32_t layerMask = c_AllPhysicsLayers,
 			bool includeTriggers = false) override;
+		std::optional<float> FindFootprintDistance(Entity entity, const glm::vec3& point) override;
 
 		//////////////////////////////////////////////////////////////////////////
 		// Character controllers (ICharacterControl; see PhysicsWorld)
@@ -248,6 +249,9 @@ namespace Strata
 		void DispatchJointBreakEvents();
 		// Tells the world which contacts to track: all of them while a listener of every entity is registered.
 		void UpdateContactTracking();
+		// The horizontal distance from `point` to the box, sphere and capsule colliders of `entity` (taken upright) when it
+		// has any; nothing otherwise (FindFootprintDistance).
+		std::optional<float> FindColliderFootprintDistance(Entity entity, const glm::vec2& point) const;
 	private:
 		Scene& m_Scene;
 		PhysicsSettings m_Settings;
@@ -271,6 +275,7 @@ namespace Strata
 		std::unordered_map<UUID, uint32_t> m_CollisionWatches; // Watched entities and their watch counts (see WatchCollisions)
 		glm::vec3 m_AppliedGravity = glm::vec3(0.0f); // Scene gravity last applied to the world
 		std::array<uint32_t, c_PhysicsLayerCount> m_AppliedLayerMasks = {}; // Layer matrix last applied to the world
+		std::vector<Entity> m_FootprintStack; // Scratch of FindFootprintDistance's walk of a body's collider entities
 	};
 
 }

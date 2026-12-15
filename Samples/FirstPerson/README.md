@@ -54,11 +54,16 @@ In the launcher, Open Sample > First Person Kit makes a copy of it in a folder y
 menu; to start in the level, open `Scenes/Level.stscene` and press Play.
 
 To start your own game from it, keep the scripts and drop `Prefabs/Player.stprefab` and the three menus of
-`Prefabs/Menus/` into your scenes: the pause menu's `MainMenuScene` and the main menu's `FirstScene` name the scenes they
-load, and a lever's `Door` names the door it unlocks. The pause and main menus open the scene's entity named "Settings
-Menu" (or the one their `Settings` field names): keep that name. Turn the player with the rotation gizmo to choose where it looks at
-the start. The project's "Held" collision layer must stay: without it the player warns that what it carries collides
-with it.
+`Prefabs/Menus/` into your scenes: the pause menu's `MainMenuScene` and the main menu's `FirstScene` name the scenes
+they load, and a lever's `Door` names the door it unlocks. The pause and main menus open the scene's entity named
+"Settings Menu" (or the one their `Settings` field names): keep that name, and put a Settings Menu in every scene with a
+pause or main menu. In the player's scenes the player's camera takes over from a camera above it in the hierarchy (a new
+scene's "Main Camera"): while the game plays, that camera is no longer primary and its Audio Listener is off, so the game
+shows and hears the player's eye with the player camera's settings (field of view, depth of field), and the Console says
+"the player's camera takes over from Main Camera". The camera's entity and what it carries stay active. To keep the
+scene's camera instead, untick **Take Over View** on the Player's First Person Player script in the Inspector. Turn the
+player with the rotation gizmo to choose where it looks at the start. The project's "Held" collision layer must stay: without it the
+player warns that what it carries collides with it.
 
 The menus' panels start hidden, so the scenes do not show them while you edit. To see and restyle one, open its prefab
 (or select it in a scene), tick **Active** on `Settings Panel` (or `Pause Panel`, `Main Panel`) in the Inspector, and

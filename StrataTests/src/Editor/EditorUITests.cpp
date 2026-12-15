@@ -29,6 +29,7 @@
 #include <Strata/Events/ApplicationEvent.h>
 #include <Strata/GameUI/GameUIComponents.h>
 #include <Strata/GameUI/GameUIScene.h>
+#include <Strata/Input/GamepadCodes.h>
 #include <Strata/Input/Input.h>
 #include <Strata/Network/EditorSession.h>
 #include <Strata/Network/RpcClient.h>
@@ -1667,6 +1668,108 @@ TEST_SUITE("Editor.UI")
 		editor.Run("editor.showPanel", { { "panel", "Game" } });
 		editor.Frames(3);
 		CHECK(game->IsShown());
+	}
+
+	TEST_CASE("While another program has the focus the playing Game view keeps the input but the game reads no devices")
+	{
+		ScopedAudioEngine audio;
+		REQUIRE(audio.Initialized);
+		HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f }, WithFeatureProject("EditorUIGameViewFocus"));
+		editor.Frames(2);
+		REQUIRE(editor.Click("Toolbar.Play"));
+		editor.Frames(3);
+		REQUIRE(editor.Context().IsPlaying());
+		CHECK(editor.Context().IsGameInputActive());
+		CHECK(Input::IsEnabled());
+
+		// The person switches to the IDE: the application reads the window's focus every frame (Input::SetWindowFocused; the
+		// harness runs no application frames, so the test does it, and begins input frames as Application does). The Game
+		// view keeps ImGui's focus and the input, so the edit shortcuts stay off, and a gamepad touched there reads at rest.
+		editor.Host->WindowFocused = false;
+		Input::SetWindowFocused(false);
+		editor.Frames(2);
+		CHECK(editor.Context().IsGameInputActive());
+		CHECK_FALSE(editor.Context().AcceptsEditShortcuts());
+		CHECK(Input::IsEnabled());
+		float axes[c_GamepadAxisCount] = {};
+		axes[static_cast<size_t>(GamepadAxis::LeftX)] = 1.0f;
+		bool buttons[c_GamepadButtonCount] = {};
+		buttons[static_cast<size_t>(GamepadButton::A)] = true;
+		Input::BeginFrame();
+		Input::ProcessGamepad(0, true, axes, buttons);
+		editor.Frames(2);
+		Input::BeginFrame();
+		CHECK_FALSE(Input::IsGamepadButtonDown(0, GamepadButton::A));
+		CHECK(Input::GetGamepadAxis(0, GamepadAxis::LeftX) == 0.0f);
+
+		// Back in the editor a frame later, without a click: the game reads the devices again, and the pad still held presses
+		// nothing.
+		Input::BeginFrame();
+		editor.Host->WindowFocused = true;
+		Input::SetWindowFocused(true);
+		editor.Frames(2);
+		CHECK(editor.Context().IsGameInputActive());
+		CHECK_FALSE(Input::IsGamepadButtonDown(0, GamepadButton::A));
+		CHECK(Input::GetGamepadAxis(0, GamepadAxis::LeftX) == 0.0f);
+		// Let go and press again: that press is the game's.
+		Input::BeginFrame();
+		Input::ProcessGamepad(0, true, nullptr, nullptr);
+		editor.Frames(1);
+		Input::BeginFrame();
+		Input::ProcessGamepad(0, true, axes, buttons);
+		CHECK(Input::IsGamepadButtonDown(0, GamepadButton::A));
+		CHECK(Input::GetGamepadAxis(0, GamepadAxis::LeftX) == doctest::Approx(1.0f));
+		Input::ProcessGamepad(0, false, nullptr, nullptr);
+
+		REQUIRE(editor.Click("Toolbar.Stop"));
+		editor.Frames(3);
+		CHECK_FALSE(editor.Context().IsGameInputActive());
+	}
+
+	TEST_CASE("The click that gives the playing Game view the focus reaches the game, and a button held before it does not")
+	{
+		ScopedAudioEngine audio;
+		REQUIRE(audio.Initialized);
+		HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f }, WithFeatureProject("EditorUIGameViewClick"));
+		editor.Frames(2);
+		REQUIRE(editor.Click("Toolbar.Play"));
+		editor.Frames(3);
+		REQUIRE(editor.Context().IsPlaying());
+		// Another panel has the focus: the game has no input, and the person holds the right mouse button meanwhile.
+		editor.Layer->GetPanels().Focus(EditorPanels::c_Hierarchy);
+		editor.Frames(2);
+		REQUIRE_FALSE(editor.Context().IsGameInputActive());
+		REQUIRE_FALSE(Input::IsEnabled());
+		Input::BeginFrame();
+		Input::ProcessMouseButton(Mouse::ButtonRight, true);
+		const std::optional<UI::ItemProbe::Item> image = UI::ItemProbe::Find("GameView.Image");
+		REQUIRE(image.has_value());
+		editor.Harness.MoveMouse(image->GetCenter());
+		editor.Frames(1);
+
+		// The left click into the image, which the device reports in the same input frame as ImGui gets it (as GLFW's events
+		// reach both). ImGui gives the view the focus as that frame ends, so the game gets the input in the next one: the
+		// click, pressed in the frame before, is still the game's (it reads as held).
+		Input::BeginFrame();
+		Input::ProcessMouseButton(Mouse::ButtonLeft, true);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		Input::BeginFrame();
+		editor.Frames(1);
+		CHECK(editor.Context().IsGameInputActive());
+		CHECK(Input::IsEnabled());
+		CHECK(Input::IsMouseButtonDown(Mouse::ButtonLeft));
+		CHECK_FALSE(Input::IsMouseButtonDown(Mouse::ButtonRight));
+		Input::BeginFrame();
+		Input::ProcessMouseButton(Mouse::ButtonLeft, false);
+		Input::ProcessMouseButton(Mouse::ButtonRight, false);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(1);
+		CHECK(Input::IsMouseButtonReleased(Mouse::ButtonLeft));
+		CHECK_FALSE(Input::IsMouseButtonReleased(Mouse::ButtonRight));
+
+		REQUIRE(editor.Click("Toolbar.Stop"));
+		editor.Frames(3);
 	}
 
 	TEST_CASE("The Game view letterboxes aspect ratios and scales fixed resolutions to fit")

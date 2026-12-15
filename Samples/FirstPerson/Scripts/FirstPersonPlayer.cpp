@@ -49,7 +49,29 @@ void FirstPersonPlayer::OnCreate()
 	SpawnYaw = Yaw;
 	Pitch = std::clamp(Pitch, -MaxPitch, MaxPitch);
 	SetPrompt("", "", false);
+	TakeOverSceneView();
 	Log::Info("FirstPerson: the player is ready");
+}
+
+void FirstPersonPlayer::TakeOverSceneView()
+{
+	if (!TakeOverView || !Camera.IsValid() || !Camera.IsActiveInHierarchy())
+		return;
+	// A few at most: a scene with more primary cameras before the player than that was not made for it.
+	constexpr int c_MaxCameras = 4;
+	for (int switchedOff = 0; switchedOff < c_MaxCameras; switchedOff++)
+	{
+		const Entity shown = Scene::GetPrimaryCamera();
+		if (!shown.IsValid() || shown == Camera)
+			return;
+		// Only its camera and its ears give way: the entity stays active, with what it carries (a light, a sound, the player
+		// itself if it was placed below it).
+		if (!shown.SetProperty("Camera", "Primary", false))
+			return;
+		if (shown.HasComponent("AudioListener"))
+			shown.SetProperty("AudioListener", "Active", false);
+		Log::Info("FirstPerson: the player's camera takes over from ", shown.GetName());
+	}
 }
 
 void FirstPersonPlayer::OnReload()
@@ -370,6 +392,7 @@ ST_SCRIPT_CLASS(FirstPersonPlayer)
 	ST_SCRIPT_FIELD(Camera);
 	ST_SCRIPT_FIELD(Hint);
 	ST_SCRIPT_FIELD(Crosshair);
+	ST_SCRIPT_FIELD(TakeOverView);
 	ST_SCRIPT_FIELD(WalkSpeed);
 	ST_SCRIPT_FIELD(RunSpeed);
 	ST_SCRIPT_FIELD(Acceleration);

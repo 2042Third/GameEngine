@@ -143,6 +143,10 @@ const float steer = Input::GetActionAxis("Steer");            // An Axis: -1 to 
 Input::SetActionMapEnabled("Vehicle", true);                  // A disabled map's actions read as up (held ones release once)
 ```
 
+Actions also see a control let go as the game stops reading the devices (its window goes to the background, or the
+editor's Game view loses the focus), which `Input::IsKeyReleased` and the other device reads do not report: a charge
+released on `IsActionReleased` fires, one on `IsKeyReleased` would wait for the next press.
+
 Name an action `<Map>/<Action>`, or by its bare name when no other map has an action of that name: the map **UI** has
 `Left`, so a game's own `Left` needs its map's name (`Gameplay/Left`). A misspelled or ambiguous name reads as up, and
 the Console says which script asked. A rebinding menu shows `Input::GetActionBindings("Jump")` (texts such as
@@ -150,7 +154,8 @@ the Console says which script asked. A rebinding menu shows `Input::GetActionBin
 action's kind cannot use it), offers `Input::ResetActionBindings()` to go back to the project's bindings, and calls
 `Input::SaveBindings()` when it closes: the next session starts with them. To let the player press the new control,
 call `Input::BeginBindingCapture()` (or `BeginBindingCapture(InputDevices::Gamepad)` for a gamepad's row) and then
-`Input::PollBindingCapture()` every frame: it returns the binding of the first control pressed, which you pass to
+`Input::PollBindingCapture()` every frame: it returns the binding of the first control pressed while the game's window
+is in front (a pad touched in another program, or held as the player comes back, is not taken), which you pass to
 `SetActionBindings`. While it listens no action reacts and a mouse click it captures presses no button of the game's UI,
 so the control the player presses (even Escape, when the menu closes on an action) does not also close the menu; code
 that reads the keys themselves (`Input::IsKeyPressed`) still sees it. `Input::CancelBindingCapture()` stops listening, for a timeout or a Cancel button. In the editor they are kept in the project's

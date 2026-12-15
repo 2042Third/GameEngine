@@ -4,6 +4,7 @@
 
 #include <spdlog/fmt/fmt.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -12,6 +13,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 using namespace Strata;
@@ -421,6 +423,43 @@ TEST_SUITE("Docs.AgentGuide")
 		// AGENTS.md leads into the guide, and a scan that found no links would pass for nothing.
 		CHECK(report.LinksFromAgentsToGuide >= 10);
 		CHECK(report.CheckedLinks >= 50);
+	}
+
+	TEST_CASE("The links of the Manual and the documentation index name existing files and headings")
+	{
+		// Every page of Docs/Manual, the index that lists them and the guide they link into, so that a link to a page's or
+		// the guide's heading is checked against that heading.
+		std::vector<std::string> names = { "Docs/README.md", c_GuideDocument };
+		std::error_code error;
+		std::vector<std::string> pages;
+		for (std::filesystem::directory_iterator entry(GetRepositoryRoot() / "Docs" / "Manual", error), end; !error && entry != end; entry.increment(error))
+		{
+			if (entry->path().extension() == ".md")
+				pages.push_back("Docs/Manual/" + FileSystem::ToUTF8(entry->path().filename()));
+		}
+		INFO(fmt::format("Docs/Manual cannot be listed: {}", error.message()));
+		REQUIRE(!error);
+		std::sort(pages.begin(), pages.end());
+		names.insert(names.end(), pages.begin(), pages.end());
+
+		std::vector<Document> documents;
+		for (const std::string& name : names)
+			documents.push_back(ReadDocument(name.c_str()));
+		const LinkReport report = CheckLinks(GetRepositoryRoot(), documents);
+
+		INFO("Broken links (fix the target, or the heading it names):", JoinLines(report.Errors));
+		CHECK(report.Errors.empty());
+		// The pages the Manual must have (the index lists each), and a scan that found no links would pass for nothing.
+		const std::vector<std::string> indexTargets = GetLinkTargets(documents.front().Text);
+		for (const char* page : { "Docs/Manual/Physics.md", "Docs/Manual/Audio.md", "Docs/Manual/Saving.md", "Docs/Manual/Exporting.md" })
+		{
+			INFO(page);
+			CHECK(std::find(pages.begin(), pages.end(), page) != pages.end());
+			const std::string fromIndex = std::string(page).substr(std::string_view("Docs/").size());
+			CHECK(std::find(indexTargets.begin(), indexTargets.end(), fromIndex) != indexTargets.end());
+		}
+		CHECK(pages.size() >= 20);
+		CHECK(report.CheckedLinks >= 200);
 	}
 
 	TEST_CASE("Characters are counted as code points")

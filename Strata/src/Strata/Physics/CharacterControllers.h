@@ -18,7 +18,12 @@ namespace Strata
 {
 
 	class Scene;
+	struct CharacterControllerComponent;
 	struct CharacterControllerSetData;
+
+	// The radius of the capsule a controller has for `component`: its Radius made finite, at least the smallest extent and at
+	// most half its height (a short character is a sphere).
+	float GetCharacterRadius(const CharacterControllerComponent& component);
 
 	// A body a character controller touched at the end of its last move (the ground, a wall, a box it pushed). Triggers are
 	// not among them: the controller's presence body meets those (see CharacterControllerSet).

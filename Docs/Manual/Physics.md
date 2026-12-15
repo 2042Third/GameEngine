@@ -1,8 +1,174 @@
 # Physics
 
-Bodies fall, collide and push each other with a Rigid Body and colliders; physics joints hold bodies together. This guide
-is for people working in the editor; the Developer Guide's "Physics" and "Joints" sections explain how the engine does
-it.
+Bodies fall, collide and push each other with a Rigid Body and colliders; characters walk with a Character Controller;
+physics joints hold bodies together. This guide is for people working in the editor; the Developer Guide's "Physics" and
+"Joints" sections explain how the engine does it, and the [scripting
+skill](../../.claude/skills/strata-scripting/SKILL.md) ("Physics", "Character controllers", "Contacts") lists every call
+scripts have.
+
+The physics runs only while the game plays (and in Simulate): in the editor bodies stay where you placed them. It steps
+at the project's fixed rate (Project Settings > Physics > Timing, [Settings.md](Settings.md#project-settings)), 60 times
+a second by default, whatever the frame rate, and moving bodies are drawn between their last two steps so that they
+glide.
+
+## Bodies and colliders
+
+An entity takes part in the physics with two kinds of component, both in the Inspector's **Add Component** menu under
+**Physics**:
+
+- a **collider** gives it a shape: **Box Collider** (Half Extents, the default 0.5 m fits the editor's 1 m cube),
+  **Sphere Collider** (Radius), **Capsule Collider** (Radius and the Half Height of its straight part, standing along
+  the entity's local Y) or **Mesh Collider** (the Mesh Renderer's mesh, or another you pick). Each has an **Offset**
+  from the entity's origin. The entity's scale stretches the shape: a cube scaled to (4, 0.2, 4) with a Box Collider is
+  a 4 x 0.2 x 4 m slab. A sphere takes the largest of the three scales, a capsule's radius the larger of X and Z. The
+  Scene view outlines the colliders of the selected entities and their children.
+- a **Rigid Body** makes it a body that the physics moves. Its **Type** is what kind:
+
+  | Type | Moves | For |
+  | --- | --- | --- |
+  | **Dynamic** | by gravity, collisions, joints and scripts' forces | crates, barrels, balls, debris |
+  | **Kinematic** | only where you or a script put it; pushes dynamic bodies and is never pushed | moving platforms, lifts, doors driven by a script |
+  | **Static** | never | the ground, walls, buildings |
+
+An entity with colliders and no Rigid Body (on itself or on a parent) is static, so the ground and the walls need only
+their colliders. Colliders on children without a Rigid Body of their own are parts of their parent's body: a table is
+one body with a box for its top and four for its legs. A child with its own Rigid Body is a separate body.
+
+A dynamic body's other fields:
+
+- **Mass** in kilograms, spread over its colliders; **Center Of Mass Offset** moves that center (lower it to steady a
+  cart or a tall prop).
+- **Friction** (0.5: wood on wood; 0 slides like ice, 1 grips like rubber) and **Restitution**, how much it bounces (0
+  not at all, 1 back to the height it fell from). Bodies bounce only when they hit faster than 1 m/s.
+- **Linear Damping** and **Angular Damping** slow it down as air would; **Gravity Scale** multiplies the scene's gravity
+  (0 floats, -1 falls upwards).
+- **Lock Rotation X, Y, Z** keep it from turning about the world's axes: lock X and Z to keep a sliding box upright.
+- **Continuous Collision** for bullets and other small, fast bodies: every dynamic body is kept from passing through
+  static walls and floors, and this also keeps it from passing through moving bodies.
+- **Layer**, its collision layer (below), and **Is Trigger** (below).
+
+A Mesh Collider is **Convex** by default: the physics wraps the mesh in a hull, which is what moving bodies need. Clear
+Convex for the exact triangles of a static body, such as a terrain or a cave; a dynamic or kinematic body cannot be
+concave. Prefer boxes, spheres and capsules wherever they fit: they cost less and roll and stack more steadily. A floor
+of many tiles is better as one long box than as a box per tile, whose edges bodies sliding over it can bump into.
+
+Bodies that start inside each other are pushed apart at up to 3 m/s (the project's **Overlap push speed**), which can
+throw a light body over a wall: place and spawn bodies apart. A body that rests long enough falls asleep and costs nothing until something touches it; how quickly
+is the project's **Sleep threshold** ([Settings.md](Settings.md#project-settings), "Simulation").
+
+## Triggers
+
+A trigger is a body that notices what enters it without colliding: a pickup, a checkpoint, a door's sensor, a kill zone
+below the level. Give an entity a collider and a Rigid Body with **Is Trigger** ticked; its type is usually Static (a
+zone) or Kinematic (a zone that moves). Bodies and characters pass through it, and the scripts of both entities hear of
+it:
+
+```cpp
+void OnTriggerEnter(const Collision& collision) override
+{
+	if (collision.Other.GetTag() == "Player")
+		GetEntity().Destroy(); // A coin picked up
+}
+void OnTriggerExit(const Collision& collision) override {}
+```
+
+Every enter is followed by one exit, also when one of them is destroyed or deactivated. A trigger notices dynamic and
+kinematic bodies and character controllers on layers its layer collides with; two static bodies never notice each other,
+and a trigger passes through Mesh Colliders that are not Convex without noticing them. Raycasts and overlap queries in
+scripts skip triggers unless they ask for them. Solid contacts reach scripts the same way, as `OnCollisionEnter` and
+`OnCollisionExit` ([Writing scripts](Scripting.md)).
+
+## Collision layers
+
+Every Rigid Body and Character Controller is on one of 32 collision layers (its **Layer** field), and two bodies collide
+only when the project lets their layers collide. Everything is on layer 0 and collides with everything until you say
+otherwise. The layers belong to the project: name them and clear the pairs that should pass through each other in
+**Project Settings > Physics > Collision Layers** ([Settings.md](Settings.md#project-settings)). The Inspector's Layer
+field then offers the names.
+
+Typical uses: a "Held" layer that does not collide with the player, so that what the player carries does not push them
+(the First Person kit does this); debris that does not collide with other debris; ghosts that pass through walls.
+Scripts find a layer by its name (`Physics::GetLayerIndex("Debris")`), ask queries for some layers only, and can let two
+layers pass through each other while the game plays (`Physics::SetLayersCollide`), until the next scene starts.
+
+## Character Controller
+
+A player or an NPC that walks rather than tumbles is a **Character Controller** (Add Component > Physics), not a Rigid
+Body: an upright capsule whose bottom is the entity's origin, so place the entity where its feet are. Its scripts give
+it a walking speed every frame and the controller does the rest at every fixed step: it falls, slides along walls, walks
+up steps and slopes, follows the ground down and stops at what it cannot climb. It moves the entity's position, never
+its rotation: turn the entity yourself to face where it walks. Its fields:
+
+- **Height** and **Radius** of the capsule, in meters (1.8 and 0.3: an adult). The entity's scale and rotation do not
+  change them.
+- **Step Height**, the highest step it walks up and how far it follows the ground down (0.35 m), and **Max Slope
+  Degrees**, the steepest slope it walks up (45 degrees); on steeper ground it slides.
+- **Gravity Scale** times the scene's gravity; at 0 it flies or swims, and the walking speed's up and down count.
+- **Push Strength**: the largest force, in newtons, with which it pushes the dynamic bodies it walks into (200 by
+  default: on a floor of the default friction it moves a 20 kg crate, which friction holds with about 100 N, but not a
+  200 kg barrel, held with about 1,000 N). 0 pushes nothing. Its weight, that of a 70 kg person, presses on a dynamic
+  body it stands on, so a plank on a hinge tips under it.
+- **Layer** and **Enabled**: a disabled controller neither moves nor collides, and its entity can be moved freely (a cut
+  scene, a ladder a script climbs).
+
+```cpp
+CharacterController controller = GetEntity().GetCharacterController();
+controller.Move(direction * 4.0f);         // Walk at 4 m/s in a world direction, until the next Move
+if (controller.IsGrounded() && Input::IsActionPressed("Jump"))
+	controller.Jump(5.0f);                 // Upward speed, in meters per second
+controller.Teleport(spawnPoint);           // Feet at that point, at once
+```
+
+**Riding platforms.** A character standing on something that moves (a kinematic platform, a lift, a dynamic raft) moves
+with it, and keeps that motion for a moment when it walks or jumps off, as a person would. A platform that turns carries
+the character around with it but does not turn it: turn the entity in its script if it should face along. What it walks
+on and into reaches its script as `OnCollisionEnter` and `OnCollisionExit`, triggers it walks through as
+`OnTriggerEnter` and `OnTriggerExit`; dynamic bodies land on its head, raycasts find it.
+
+An entity with both a Rigid Body and a Character Controller is simulated as the rigid body, with a warning. The First
+Person kit's player ([Writing scripts](Scripting.md#start-from-the-first-person-kit)) is a complete controller to start
+from.
+
+## Kinematic platforms
+
+A kinematic body moves only where it is put, and pushes and carries everything else: lifts, moving platforms, sliding
+doors and turntables. Give it a collider and a Rigid Body of type **Kinematic**, and move it from a script's
+`OnFixedUpdate` by setting its Transform's position and rotation:
+
+```cpp
+#include <cmath>
+
+class Platform : public Script
+{
+public:
+	void OnCreate() override
+	{
+		m_Start = GetTransform().GetTranslation();
+	}
+
+	void OnFixedUpdate(float timestep) override
+	{
+		m_Time += timestep;
+		const float offset = std::sin(m_Time * 0.5f) * 3.0f; // Back and forth over 6 m
+		GetTransform().SetTranslation(m_Start + glm::vec3(offset, 0.0f, 0.0f));
+	}
+private:
+	glm::vec3 m_Start = glm::vec3(0.0f);
+	float m_Time = 0.0f;
+};
+
+ST_SCRIPT_CLASS(Platform)
+{
+}
+```
+
+The physics takes the new pose at its next step and moves the body there with the speed that takes, so crates on it are
+carried by friction and characters ride it. Move it in `OnFixedUpdate`, not `OnUpdate`: what it carries steps at the
+fixed rate, and the riders of a platform moved every frame are drawn a step behind it, and seem to shake. Static bodies
+can be moved too, but they jump to the new place and carry nothing: use Kinematic for anything that moves while the game
+plays. A kinematic door or lift that should stop at what is in its way needs its script to check (a
+`Physics::OverlapBox` before it closes): it pushes dynamic bodies aside, however heavy. For a door that swings when
+pushed, use a dynamic body on a Hinge joint (below) instead.
 
 ## Joints
 

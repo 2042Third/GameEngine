@@ -375,6 +375,9 @@ steered velocity: steps, slopes, gravity and pushes as for a player; the default
 `Transform` (the agent moves the entity's position along the mesh) or `Manual` (nothing: read `GetDesiredVelocity`).
 `Radius`, `Height`, `MaxSpeed`, `Acceleration`, `StoppingDistance`, `AutoRotate` and `TurnSpeed`, `Avoidance` (None, Low,
 Medium, High) and `SeparationWeight` shape the walk; a `Target` entity is followed without a script (`RepathDistance`).
+Following a Target with a solid body (a Character Controller, box, sphere or capsule colliders; not a trigger),
+`GetRemainingDistance()` and `StoppingDistance` count from where the two touch: the agent is `Arrived` standing beside
+the player, so act on `HasArrived()` or a small remaining distance.
 Agents never walk where the mesh does not go: a box the mesh does not know blocks a Character Controller agent, which plans
 again and then reports `NoPath`. Calling `SetDestination` every frame works, every few frames is enough. Once an agent
 with nowhere to go (Idle, Stopped, Arrived, NoPath) has braked it moves its entity no more: `Stop()` it and your own

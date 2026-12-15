@@ -319,6 +319,7 @@ TEST_SUITE("Core.Input")
 		Input::BeginFrame();
 		Input::SetEnabled(false);
 		Input::ProcessKey(Key::A, true);
+		Input::BeginFrame();
 		Input::SimulateKey(Key::D, true);
 		Input::SimulateMouseButton(Mouse::ButtonLeft, true);
 		Input::SimulateScroll({ 0.0f, 1.0f });
@@ -330,9 +331,124 @@ TEST_SUITE("Core.Input")
 		CHECK(Input::IsMouseButtonPressed(Mouse::ButtonLeft));
 		CHECK(Input::GetScrollDelta() == glm::vec2(0.0f, 1.0f));
 
+		// A, held since an earlier frame, stays held back once input is enabled again (no press the game never saw) until it
+		// is let go and pressed again; the frame's scroll counts.
+		// A binding capture does not take it either (the raw key reads up). Simulated input is never held back: D, which it
+		// held through the change, stays down.
 		Input::SetEnabled(true);
-		CHECK(Input::IsKeyDown(Key::A));
+		CHECK_FALSE(Input::IsKeyDown(Key::A));
+		CHECK_FALSE(Input::IsRawKeyDown(Key::A));
+		CHECK(Input::IsKeyDown(Key::D));
 		CHECK(Input::GetScrollDelta() == glm::vec2(0.0f, 6.0f));
+		// A tool pressing the held-back key presses it for the game.
+		Input::SimulateKey(Key::A, true);
+		Input::BeginFrame();
+		CHECK(Input::IsKeyPressed(Key::A));
+		CHECK(Input::IsKeyDown(Key::A));
+		Input::SimulateKey(Key::A, false);
+		Input::BeginFrame();
+		CHECK(Input::IsKeyReleased(Key::A));
+		// The device lets go: no release the game would not have seen pressed by it, and its next press is a press.
+		Input::ProcessKey(Key::A, false);
+		Input::BeginFrame();
+		Input::ProcessKey(Key::A, true);
+		CHECK(Input::IsKeyPressed(Key::A));
+		CHECK(Input::IsRawKeyDown(Key::A));
+		Input::Reset();
+	}
+
+	TEST_CASE("Gamepad axes held away from rest as input comes back read at rest until they are back within a quarter")
+	{
+		Input::Reset();
+		Input::BeginFrame();
+		Input::SetEnabled(false);
+		float axes[c_GamepadAxisCount] = {};
+		axes[static_cast<size_t>(GamepadAxis::LeftX)] = 0.2f;  // Within the threshold: the game sees it at once
+		axes[static_cast<size_t>(GamepadAxis::LeftY)] = -0.3f; // Beyond it: held back
+		axes[static_cast<size_t>(GamepadAxis::LeftTrigger)] = 0.3f;
+		Input::ProcessGamepad(0, true, axes, nullptr);
+		Input::SetEnabled(true);
+		CHECK(Input::GetGamepadAxis(0, GamepadAxis::LeftX) == doctest::Approx(0.2f));
+		CHECK(Input::GetGamepadAxis(0, GamepadAxis::LeftY) == 0.0f);
+		CHECK(Input::GetGamepadAxis(0, GamepadAxis::LeftTrigger) == 0.0f);
+		CHECK(Input::GetRawGamepadAxis(0, GamepadAxis::LeftY) == 0.0f);
+		// Still beyond it: still at rest.
+		axes[static_cast<size_t>(GamepadAxis::LeftY)] = -0.26f;
+		Input::BeginFrame();
+		Input::ProcessGamepad(0, true, axes, nullptr);
+		CHECK(Input::GetGamepadAxis(0, GamepadAxis::LeftY) == 0.0f);
+		// Back within it: the game's again, from there on.
+		axes[static_cast<size_t>(GamepadAxis::LeftY)] = -0.24f;
+		axes[static_cast<size_t>(GamepadAxis::LeftTrigger)] = 0.1f;
+		Input::BeginFrame();
+		Input::ProcessGamepad(0, true, axes, nullptr);
+		CHECK(Input::GetGamepadAxis(0, GamepadAxis::LeftY) == doctest::Approx(-0.24f));
+		CHECK(Input::GetGamepadAxis(0, GamepadAxis::LeftTrigger) == doctest::Approx(0.1f));
+		axes[static_cast<size_t>(GamepadAxis::LeftY)] = -0.9f;
+		Input::BeginFrame();
+		Input::ProcessGamepad(0, true, axes, nullptr);
+		CHECK(Input::GetGamepadAxis(0, GamepadAxis::LeftY) == doctest::Approx(-0.9f));
+		// A simulated axis wins over a held-back one.
+		Input::SetEnabled(false);
+		Input::SetEnabled(true);
+		CHECK(Input::GetGamepadAxis(0, GamepadAxis::LeftY) == 0.0f);
+		Input::SimulateGamepadAxis(0, GamepadAxis::LeftY, 0.5f);
+		Input::BeginFrame();
+		Input::ProcessGamepad(0, true, axes, nullptr);
+		CHECK(Input::GetGamepadAxis(0, GamepadAxis::LeftY) == doctest::Approx(0.5f));
+		Input::Reset();
+	}
+
+	TEST_CASE("While the window is in the background the game reads no devices, and nor does a binding capture")
+	{
+		Input::Reset();
+		Input::BeginFrame();
+		Input::SetGameCursorMode(CursorMode::Locked);
+		CHECK(Input::GetCursorMode() == CursorMode::Locked);
+		Input::SetWindowFocused(false);
+		CHECK(Input::IsEnabled());
+		CHECK(Input::GetCursorMode() == CursorMode::Normal);
+		Input::ProcessKey(Key::W, true);
+		Input::ProcessMouseButton(Mouse::ButtonRight, true);
+		bool buttons[c_GamepadButtonCount] = {};
+		buttons[static_cast<size_t>(GamepadButton::A)] = true;
+		Input::ProcessGamepad(0, true, nullptr, buttons);
+		Input::SimulateKey(Key::E, true);
+		Input::BeginFrame();
+		CHECK_FALSE(Input::IsKeyDown(Key::W));
+		CHECK_FALSE(Input::IsRawKeyDown(Key::W));
+		CHECK_FALSE(Input::IsMouseButtonDown(Mouse::ButtonRight));
+		CHECK_FALSE(Input::IsGamepadButtonDown(0, GamepadButton::A));
+		CHECK_FALSE(Input::IsRawGamepadButtonDown(0, GamepadButton::A));
+		CHECK(Input::IsGamepadConnected(0));
+		CHECK(Input::IsKeyPressed(Key::E));
+		CHECK(Input::IsRawKeyDown(Key::E));
+
+		// The focus comes back with them held (since before the last input frame: see the click case below): nothing until
+		// they are let go; the game's cursor is locked again. Input disabled meanwhile (the editor's Game view lost its focus)
+		// reads nothing either way.
+		Input::BeginFrame();
+		Input::SetEnabled(false);
+		Input::SetWindowFocused(true);
+		CHECK(Input::GetCursorMode() == CursorMode::Normal);
+		CHECK_FALSE(Input::IsRawGamepadButtonDown(0, GamepadButton::A));
+		Input::SetEnabled(true);
+		CHECK(Input::GetCursorMode() == CursorMode::Locked);
+		CHECK_FALSE(Input::IsKeyDown(Key::W));
+		CHECK_FALSE(Input::IsGamepadButtonDown(0, GamepadButton::A));
+		CHECK_FALSE(Input::IsRawGamepadButtonDown(0, GamepadButton::A));
+		Input::BeginFrame();
+		Input::ProcessGamepad(0, true, nullptr, nullptr);
+		CHECK_FALSE(Input::IsGamepadButtonReleased(0, GamepadButton::A));
+		Input::BeginFrame();
+		Input::ProcessGamepad(0, true, nullptr, buttons);
+		CHECK(Input::IsGamepadButtonPressed(0, GamepadButton::A));
+		CHECK(Input::IsRawGamepadButtonDown(0, GamepadButton::A));
+		// Reset keeps the window's focus: it is the program's, not the game's.
+		Input::SetWindowFocused(false);
+		Input::Reset();
+		CHECK_FALSE(Input::IsWindowFocused());
+		Input::SetWindowFocused(true);
 		Input::Reset();
 	}
 
