@@ -12,7 +12,9 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 #include <optional>
 
 namespace Strata
@@ -22,9 +24,18 @@ namespace Strata
 	{
 
 		constexpr float c_MinGizmoSize = 0.15f; // Meters: the arcs and axes of joints between small bodies
-		constexpr float c_MaxGizmoSize = 1.0f;
-		constexpr float c_DefaultGizmoSize = 0.5f; // Without body B
+		constexpr float c_MaxGizmoSize = 1.5f;
+		constexpr float c_DefaultGizmoSize = 0.5f; // Without bodies to measure
+		// A joint's gizmo is this share of the largest side of the body it moves (the box around its colliders, in the body's
+		// own frame): a ball's cone over a 2 m body is 1.2 m long.
+		constexpr float c_GizmoShareOfBody = 0.6f;
+		// The entities of a body (itself and the descendants physics merges into it) looked at for its colliders, at most.
+		constexpr size_t c_MaxBodyEntities = 64;
 		constexpr float c_MinAxisLength = 0.25f;   // Meters each way: a main axis stays findable beside the move gizmo
+		constexpr float c_MaxAxisLength = 3.0f;    // Meters each way: a long body's axis stays near its joint
+		constexpr float c_AxisMargin = 0.1f;       // Meters: a hinge's axis runs this far past the body it turns
+		// The marker's three crossed lines without a view, in meters (in a view the marker is an icon-sized diamond).
+		constexpr float c_MarkerSize = 0.1f;
 
 		// How a joint's gizmo looks: in its colors; muted (disabled, or waiting for its bodies while physics runs); in the
 		// warning color (set up so that physics cannot simulate it); or broken (the warning color and a cross at its anchor).
@@ -123,6 +134,144 @@ namespace Strata
 		{
 			const RigidBodyComponent* rigidBody = body != entt::null ? registry.try_get<RigidBodyComponent>(body) : nullptr;
 			return rigidBody && rigidBody->Type == RigidBodyType::Dynamic;
+		}
+
+		// Calls `visit` with the world-space corners of the box around each of an entity's box, sphere and capsule colliders (in
+		// its local space, transformed: a gizmo's size needs no more). False when it has none whose corners are all finite.
+		template<typename Visit>
+		bool VisitColliderCorners(const entt::registry& registry, entt::entity entity, Visit&& visit)
+		{
+			const WorldTransformComponent* world = registry.try_get<WorldTransformComponent>(entity);
+			if (!world)
+				return false;
+			bool visited = false;
+			const auto visitBox = [&](const glm::vec3& center, const glm::vec3& halfExtents)
+			{
+				if (!IsFiniteVector(center) || !IsFiniteVector(halfExtents))
+					return;
+				std::array<glm::vec3, 8> corners;
+				for (int corner = 0; corner < 8; corner++)
+				{
+					const glm::vec3 sign((corner & 1) ? 1.0f : -1.0f, (corner & 2) ? 1.0f : -1.0f, (corner & 4) ? 1.0f : -1.0f);
+					corners[corner] = glm::vec3(world->Matrix * glm::vec4(center + halfExtents * sign, 1.0f));
+					if (!IsFiniteVector(corners[corner]))
+						return;
+				}
+				for (const glm::vec3& corner : corners)
+					visit(corner);
+				visited = true;
+			};
+			if (const BoxColliderComponent* box = registry.try_get<BoxColliderComponent>(entity))
+				visitBox(box->Offset, glm::abs(box->HalfExtents));
+			if (const SphereColliderComponent* sphere = registry.try_get<SphereColliderComponent>(entity))
+				visitBox(sphere->Offset, glm::vec3(std::abs(sphere->Radius)));
+			if (const CapsuleColliderComponent* capsule = registry.try_get<CapsuleColliderComponent>(entity))
+			{
+				const float radius = std::abs(capsule->Radius);
+				visitBox(capsule->Offset, glm::vec3(radius, std::abs(capsule->HalfHeight) + radius, radius));
+			}
+			return visited;
+		}
+
+		// What a joint's gizmo measures of the body it moves, from the corners of its box, sphere and capsule colliders (its own
+		// and those of the descendants without a rigid body of their own, which physics merges into it).
+		struct BodyMeasure
+		{
+			// The largest side of the box around them in the body's own frame: the same however the body is turned.
+			float LargestSide = 0.0f;
+			// The farthest a corner lies from the joint's main axis (frame A's Y through the anchor): how far a hinge's body
+			// sweeps, which does not change as it turns about that axis.
+			float AxisReach = 0.0f;
+			// The corners' span along the main axis, from the anchor.
+			float AxisLower = std::numeric_limits<float>::max();
+			float AxisUpper = std::numeric_limits<float>::lowest();
+		};
+
+		// Measures a body; nullopt for no body or none of those colliders (mesh colliders are not measured: their data may not
+		// be loaded).
+		std::optional<BodyMeasure> MeasureBody(const ComponentGizmoContext& context, entt::entity body, const glm::vec3& anchor, const glm::vec3& axis)
+		{
+			if (body == entt::null || !context.Registry.valid(body))
+				return std::nullopt;
+			const WorldTransformComponent* bodyWorld = context.Registry.try_get<WorldTransformComponent>(body);
+			glm::vec3 translation(0.0f);
+			glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
+			glm::vec3 scale(1.0f);
+			if (!bodyWorld || !Math::DecomposeTransform(bodyWorld->Matrix, translation, rotation, scale))
+				return std::nullopt;
+			// Into the body's frame without its scale, which sizes the colliders and so stays in their corners.
+			const glm::quat toBody = glm::conjugate(rotation);
+			glm::vec3 min(std::numeric_limits<float>::max());
+			glm::vec3 max(std::numeric_limits<float>::lowest());
+			BodyMeasure measure;
+			const auto visit = [&](const glm::vec3& corner)
+			{
+				const glm::vec3 local = toBody * (corner - translation);
+				min = glm::min(min, local);
+				max = glm::max(max, local);
+				const glm::vec3 fromAnchor = corner - anchor;
+				const float along = glm::dot(fromAnchor, axis);
+				measure.AxisReach = std::max(measure.AxisReach, glm::length(fromAnchor - axis * along));
+				measure.AxisLower = std::min(measure.AxisLower, along);
+				measure.AxisUpper = std::max(measure.AxisUpper, along);
+			};
+			bool found = false;
+			std::array<entt::entity, c_MaxBodyEntities> pending {};
+			size_t pendingCount = 0;
+			pending[pendingCount++] = body;
+			for (size_t visited = 0; pendingCount > 0 && visited < c_MaxBodyEntities; visited++)
+			{
+				const entt::entity entity = pending[--pendingCount];
+				found |= VisitColliderCorners(context.Registry, entity, visit);
+				const RelationshipComponent* relationship = context.Registry.try_get<RelationshipComponent>(entity);
+				if (!relationship)
+					continue;
+				for (const UUID& childID : relationship->Children)
+				{
+					const entt::entity child = context.Scene.FindEntity(childID);
+					if (child != entt::null && pendingCount < pending.size() && !context.Registry.all_of<RigidBodyComponent>(child))
+						pending[pendingCount++] = child;
+				}
+			}
+			if (!found)
+				return std::nullopt;
+			const glm::vec3 extent = max - min;
+			measure.LargestSide = std::max(extent.x, std::max(extent.y, extent.z));
+			if (!std::isfinite(measure.LargestSide) || !std::isfinite(measure.AxisReach))
+				return std::nullopt;
+			return measure;
+		}
+
+		// The body a joint moves: the dynamic one (body B before body A), else body B, else body A. A joint usually holds
+		// its moving body as body B, but a door can as well be body A of a hinge under its frame.
+		entt::entity GetMovingBody(const entt::registry& registry, entt::entity bodyA, entt::entity bodyB)
+		{
+			if (IsDynamicBody(registry, bodyB))
+				return bodyB;
+			if (IsDynamicBody(registry, bodyA))
+				return bodyA;
+			return bodyB != entt::null ? bodyB : bodyA;
+		}
+
+		// How large a joint's gizmo is drawn: its size, and the measure of the body it moves when it has colliders to measure.
+		struct GizmoScale
+		{
+			float Size = c_DefaultGizmoSize;
+			std::optional<BodyMeasure> Body;
+		};
+
+		// A share of the moving body's largest side; without colliders to measure, half the anchor's distance to the body's
+		// center.
+		GizmoScale GetGizmoScale(const ComponentGizmoContext& context, const JointPose& pose)
+		{
+			const entt::entity moving = GetMovingBody(context.Registry, pose.BodyA, pose.BodyB);
+			GizmoScale scale;
+			scale.Body = MeasureBody(context, moving, pose.PositionA, pose.RotationA * glm::vec3(0.0f, 1.0f, 0.0f));
+			if (scale.Body)
+				scale.Size = std::clamp(scale.Body->LargestSide * c_GizmoShareOfBody, c_MinGizmoSize, c_MaxGizmoSize);
+			else if (const std::optional<glm::vec3> center = GetBodyCenter(context.Registry, moving))
+				scale.Size = std::clamp(glm::length(*center - pose.PositionA) * 0.5f, c_MinGizmoSize, c_MaxGizmoSize);
+			return scale;
 		}
 
 		// Whether physics would refuse the joint as it is set up (PhysicsWorld reports these): a reference to a missing entity or
@@ -303,7 +452,17 @@ namespace Strata
 			glm::vec3 AxisY;
 			glm::vec3 AxisZ;
 			float Size;
+			const std::optional<BodyMeasure>& Body;
 		};
+
+		// The radius of an arc about the main axis (a hinge's limits, a wheel's steering): as far as the moving body sweeps
+		// about the axis (a door's width), else three quarters of the size.
+		float GetSweepRadius(const TypeShapes& type)
+		{
+			if (type.Body)
+				return std::clamp(type.Body->AxisReach, c_MinGizmoSize, c_MaxGizmoSize);
+			return type.Size * 0.75f;
+		}
 
 		void AddTypeShapes(const FixedJointComponent&, const TypeShapes&, JointShapes&)
 		{
@@ -311,17 +470,33 @@ namespace Strata
 
 		void AddTypeShapes(const HingeJointComponent& joint, const TypeShapes& type, JointShapes& shapes)
 		{
-			// The axis through the anchor both ways, long enough to find beside the move gizmo.
+			// The axis through the anchor along the body it turns (a door's edge, a little past its ends), else the size both
+			// ways; long enough to find beside the move gizmo either way.
 			const glm::vec3& anchor = type.Pose.PositionA;
-			const float axis = std::max(type.Size, c_MinAxisLength);
-			shapes.Arrow(anchor - type.AxisY * axis, anchor + type.AxisY * axis);
+			float axisLower = -std::max(type.Size, c_MinAxisLength);
+			float axisUpper = std::max(type.Size, c_MinAxisLength);
+			if (type.Body)
+			{
+				axisLower = std::min(type.Body->AxisLower - c_AxisMargin, 0.0f);
+				axisUpper = std::max(type.Body->AxisUpper + c_AxisMargin, 0.0f);
+				if (axisUpper - axisLower < 2.0f * c_MinAxisLength)
+				{
+					const float middle = (axisLower + axisUpper) * 0.5f;
+					axisLower = middle - c_MinAxisLength;
+					axisUpper = middle + c_MinAxisLength;
+				}
+				axisLower = std::max(axisLower, -c_MaxAxisLength);
+				axisUpper = std::min(axisUpper, c_MaxAxisLength);
+			}
+			shapes.Arrow(anchor + type.AxisY * axisLower, anchor + type.AxisY * axisUpper);
 			float lower = 0.0f;
 			float upper = 360.0f;
 			if (joint.UseLimits)
 				Limits(joint.LowerAngle, joint.UpperAngle, -178.0f, 178.0f, lower, upper);
-			shapes.Arc(anchor, type.Pose.RotationA, type.Size * 0.75f, lower, upper);
+			const float radius = GetSweepRadius(type);
+			shapes.Arc(anchor, type.Pose.RotationA, radius, lower, upper);
 			// The needle: frame B's X, which turns with body B.
-			shapes.Segment(anchor, anchor + type.Pose.RotationB * glm::vec3(type.Size * 0.75f, 0.0f, 0.0f), ComponentGizmoShape::Shade::Secondary);
+			shapes.Segment(anchor, anchor + type.Pose.RotationB * glm::vec3(radius, 0.0f, 0.0f), ComponentGizmoShape::Shade::Secondary);
 		}
 
 		void AddTypeShapes(const SliderJointComponent& joint, const TypeShapes& type, JointShapes& shapes)
@@ -375,7 +550,7 @@ namespace Strata
 				float lowerSteering = 0.0f;
 				float upperSteering = 0.0f;
 				Limits(joint.LowerSteering, joint.UpperSteering, -178.0f, 178.0f, lowerSteering, upperSteering);
-				shapes.Arc(anchor, type.Pose.RotationA, type.Size * 0.75f, lowerSteering, upperSteering);
+				shapes.Arc(anchor, type.Pose.RotationA, GetSweepRadius(type), lowerSteering, upperSteering);
 			}
 			// The axle, through the wheel's frame: it turns with the steering.
 			const glm::vec3 axle = type.Pose.RotationB * glm::vec3(std::max(type.Size * 0.5f, c_MinAxisLength), 0.0f, 0.0f);
@@ -392,10 +567,15 @@ namespace Strata
 			shapes.Segment(anchor, anchor + type.AxisZ * length);
 		}
 
-		// The marker at the anchor (a cross too for a broken joint): all that shows of a joint whose whole gizmo is not asked for.
-		void AddMarker(const JointPose& pose, float size, JointShapes& shapes)
+		// The marker at the anchor: all that shows of a joint whose whole gizmo is not asked for (with a cross when it broke).
+		void AddMarker(const JointPose& pose, JointShapes& shapes)
 		{
-			shapes.Marker(pose.PositionA, size * 0.2f, pose.Detailed ? ComponentGizmoShape::Shade::Primary : ComponentGizmoShape::Shade::Muted);
+			shapes.Marker(pose.PositionA, c_MarkerSize, pose.Detailed ? ComponentGizmoShape::Shade::Primary : ComponentGizmoShape::Shade::Muted);
+		}
+
+		// A broken joint's cross, 0.3 of the gizmo's size each way.
+		void AddBrokenCross(const JointPose& pose, float size, JointShapes& shapes)
+		{
 			if (pose.Look == JointLook::Broken)
 				shapes.Cross(pose.PositionA, pose.RotationA, size * 0.3f);
 		}
@@ -408,19 +588,22 @@ namespace Strata
 			if (!GetJointPose(context, joint, pose))
 				return false;
 			JointShapes shapes(outShapes, pose.Look);
-			const std::optional<glm::vec3> centerB = GetBodyCenter(context.Registry, pose.BodyB);
-			const float size = centerB ? std::clamp(glm::length(*centerB - pose.PositionA) * 0.5f, c_MinGizmoSize, c_MaxGizmoSize) : c_DefaultGizmoSize;
-			AddMarker(pose, size, shapes);
+			AddMarker(pose, shapes);
+			// The marker alone measures nothing: a scene's many joints in view cost no walk over their bodies' colliders.
+			if (!pose.Detailed && pose.Look != JointLook::Broken)
+				return true;
+			const GizmoScale scale = GetGizmoScale(context, pose);
+			AddBrokenCross(pose, scale.Size, shapes);
 			if (!pose.Detailed)
 				return true;
 
 			// What it connects: a line to each body's center of mass, body B's in the second shade.
 			if (const std::optional<glm::vec3> centerA = GetBodyCenter(context.Registry, pose.BodyA))
 				shapes.Segment(pose.PositionA, *centerA);
-			if (centerB)
+			if (const std::optional<glm::vec3> centerB = GetBodyCenter(context.Registry, pose.BodyB))
 				shapes.Segment(pose.PositionB, *centerB, ComponentGizmoShape::Shade::Secondary);
 			const TypeShapes type { pose, pose.RotationA * glm::vec3(1.0f, 0.0f, 0.0f), pose.RotationA * glm::vec3(0.0f, 1.0f, 0.0f),
-				pose.RotationA * glm::vec3(0.0f, 0.0f, 1.0f), size };
+				pose.RotationA * glm::vec3(0.0f, 0.0f, 1.0f), scale.Size, scale.Body };
 			AddTypeShapes(joint, type, shapes);
 			return true;
 		}
@@ -447,7 +630,8 @@ namespace Strata
 			JointShapes shapes(outShapes, pose.Look);
 			const float distance = glm::length(pose.PositionB - pose.PositionA);
 			const float size = std::clamp(distance * 0.5f, c_MinGizmoSize, c_MaxGizmoSize);
-			AddMarker(pose, size, shapes);
+			AddMarker(pose, shapes);
+			AddBrokenCross(pose, size, shapes);
 			if (!pose.Detailed)
 				return true;
 			if (const std::optional<glm::vec3> centerA = GetBodyCenter(context.Registry, pose.BodyA))

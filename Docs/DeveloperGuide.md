@@ -3447,11 +3447,17 @@ connects first (`Enabled`, the bodies, `CollideConnected`), then its type's fiel
   marker at its anchor, an icon-sized diamond (`ComponentGizmoShape::Kind::Marker`, `IconPixels`, which the editor
   scales with its interface), muted grey unless its whole gizmo shows; listed joints
   (`SceneGizmoSettings::JointEntities` or `AllJoints`) and the joints of listed bodies also show a line to each body's
-  center of mass (body B's in the second shade) and their type's shape in the joint yellow, sized by half the distance
-  to body B (0.15 to 1 m): a hinge's axis through the anchor both ways (at least 0.25 m each way, so it shows beside the
-  move gizmo), limit arc and needle (frame B's X), a slider's segment with end ticks, a ball's cone (up to a quarter
-  turn) and twist arc, a distance joint's segment with its length marks, a wheel's suspension, steering arc and axle, a
-  motor's target axes. Joints sit on or inside their bodies, so with depth testing what the scene hides is drawn again
+  center of mass (body B's in the second shade) and their type's shape in the joint yellow, sized by the body it moves
+  (the dynamic one, body B before body A, else body B): 0.6 of the largest side of the box around its box, sphere and
+  capsule colliders (its merged children's included), measured in the body's own frame so that the gizmo keeps its size
+  as the body turns, 0.15 to 1.5 m; mesh colliders are not measured (their data may not be loaded), and a body without
+  other colliders gets half its center's distance to the anchor. Only the whole gizmo (and a broken joint's cross)
+  measures: a marker alone walks no colliders. A hinge's limit arc and needle, and a wheel's steering arc, reach as far
+  as the body sweeps about the axis (its farthest collider corner from the axis: a door's width), and a hinge's axis runs
+  along the body (a door's edge, 0.1 m past its ends, at least 0.25 m each way so that it shows beside the move gizmo).
+  The other shapes: a slider's segment with end ticks, a ball's cone (up to a quarter turn) and twist arc, a distance
+  joint's segment with its length marks, a wheel's suspension, steering arc and axle, a motor's target axes. Joints sit
+  on or inside their bodies, so with depth testing what the scene hides is drawn again
   on top at `JointHiddenAlpha` (points and markers of every group whole, a center of mass too). Joints that physics
   cannot simulate as they are set up (the problems above that the scene shows) are in the warning color before anything
   runs; disabled joints are muted. While physics runs they draw from the live frames (`PhysicsJointGizmoSource` in the
