@@ -67,12 +67,12 @@ namespace
 			CHECK(cascade.SubRays == expected[k].SubRays);
 			// Every cascade covers the same field.
 			CHECK(glm::vec3(cascade.Grid) * cascade.Spacing == layout.FieldExtent);
-			// Each interval starts where the one before ends, and each sub-ray's direction has its own texel in the next cascade's
-			// tile (CascadeMarch.comp's sub-rays, Include/GIMerge.slang's MergeParents).
+			// Each interval starts where the one before ends, and the next cascade has four times the directions (cascade 0 as many
+			// as cascade 1): Include/GIMerge.slang's MergeParents averages the next tile's texels a direction holds.
 			if (k + 1 < expected.size())
 			{
 				CHECK(layout.Cascades[k + 1].IntervalStart == cascade.IntervalEnd);
-				CHECK(layout.Cascades[k + 1].DirectionsPerAxis == cascade.DirectionsPerAxis * cascade.SubRays);
+				CHECK(layout.Cascades[k + 1].DirectionsPerAxis == (k == 0 ? cascade.DirectionsPerAxis : 2 * cascade.DirectionsPerAxis));
 			}
 		}
 	}
@@ -489,8 +489,8 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 	TEST_CASE("Ultra's near probes")
 	{
 		// High's layout, and the field's cascades but the top at half their spacings, grids and intervals, nested in the field, the
-		// last marching on to the top cascade's start, each tracing the rays of the field's cascade of its index; their texels
-		// toroidal as the field's.
+		// last marching on to the top cascade's start, each tracing the directions of the field's cascade of its index (one ray a
+		// texel); their texels toroidal as the field's.
 		const GlobalIlluminationLayout high = GetLayout(GlobalIlluminationLevel::High);
 		const GlobalIlluminationLayout layout = GetLayout(GlobalIlluminationLevel::Ultra);
 		REQUIRE(layout.Cascades.size() == high.Cascades.size());
@@ -508,14 +508,14 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(layout.FieldExtent == high.FieldExtent);
 		CHECK(layout.Bounces == high.Bounces);
 		CHECK(layout.OrphanWeight == high.OrphanWeight);
-		// The field's cascades' 10,506,240 and the near cascades': 75,712 probes of 64 rays, 9,464 of 64 directions and 1,183 of
-		// 256, both of 2 x 2 rays each.
-		CHECK(layout.GetRaysPerFrame() == 18985984);
+		// The field's cascades' 10,506,240 and the near cascades': 75,712 probes of 64 rays, 9,464 of 64 and 1,183 of 256, one ray a
+		// direction (the near cascades trace no sub-rays).
+		CHECK(layout.GetRaysPerFrame() == 16260352);
 
 		const std::vector<ExpectedCascade> expected = {
 			{ 0.25f, { 52, 28, 52 }, 64, 0.0f, 0.25f, 0.0f, 0.25f, 0, 1 },
-			{ 0.5f, { 26, 14, 26 }, 64, 0.25f, 1.0f, 0.25f, 0.5f, 0, 2 },
-			{ 1.0f, { 13, 7, 13 }, 256, 1.0f, 8.0f, 1.0f, 1.0f, 1, 2 },
+			{ 0.5f, { 26, 14, 26 }, 64, 0.25f, 1.0f, 0.25f, 0.5f, 0, 1 },
+			{ 1.0f, { 13, 7, 13 }, 256, 1.0f, 8.0f, 1.0f, 1.0f, 1, 1 },
 		};
 		const NearProbeLayout& nearLayout = layout.NearProbes;
 		CHECK(nearLayout.Snap == 1.0f);
@@ -545,7 +545,7 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 			CHECK(glm::vec3(cascade.Grid) * cascade.Spacing == nearExtent);
 			const ProbeCascadeLayout& parent = k + 1 < nearLayout.Cascades.size() ? nearLayout.Cascades[k + 1] : layout.Cascades.back();
 			CHECK(parent.IntervalStart == cascade.IntervalEnd);
-			CHECK(parent.DirectionsPerAxis == cascade.DirectionsPerAxis * cascade.SubRays);
+			CHECK(parent.DirectionsPerAxis == (k == 0 ? cascade.DirectionsPerAxis : 2 * cascade.DirectionsPerAxis));
 		}
 		CHECK(nearLayout.Snap == nearLayout.Cascades.back().Spacing);
 		const double spacing = static_cast<double>(nearLayout.Cascades.front().Spacing);

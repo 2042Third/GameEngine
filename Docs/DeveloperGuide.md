@@ -7499,7 +7499,9 @@ probe-field levels and local lights follow.
   gather's grid template `Include/GIFieldGrid.slang`, `GetNearWeight`; the forward shaders' near twins): a second hierarchy
   of cascades at half the field's spacings and intervals but the top cascade's, nested in the field over 13 x 7 x 13 m:
   52 x 28 x 52 probes of 0.25 m over [0, 0.25] m, 26 x 14 x 26 of 0.5 m over [0.25, 1] m and 13 x 7 x 13 of 1 m over [1, 8]
-  m, each with the directions and sub-rays of the field's cascade of its index. All share one minimum corner, snapped to
+  m, each with the directions of the field's cascade of its index and one ray a texel (with the field's 2 x 2 sub-rays their
+  marches cost 3.5 ms at 3840 x 2160, the sun room's GI 11.5 against 9.0 ms; with one every GI case holds, the near
+  probes' blotches 1.78% against 1.81%). All share one minimum corner, snapped to
   whole meters (the last one's spacing) so every near probe keeps its world place, around voxel level 0's window's center
   (`NearProbeLayout::Center`, `c_GIFinestLevelDrop` below the camera); each merges the next one's rays (`ProbeWeights` and
   `CascadeMarch` over the next near grid), the last the top cascade's from where its grid lies among the top cascade's

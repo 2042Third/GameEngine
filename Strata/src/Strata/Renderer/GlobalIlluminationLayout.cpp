@@ -236,8 +236,9 @@ namespace Strata
 			// sample's floor and a dark rim along the Cornell box's ceiling. Within that the gather's lookup point
 			// (c_GINearGatherNormalBiasVoxels off the surface) keeps all eight probes around it in the finest grid with that center
 			// half a step off the grid's (half the extent less half a spacing, half a step and the bias: 5.74 m across, 2.74 m up and
-			// down). Each traces the rays of the field's cascade of its index: one a direction measured no blotchier, but twice as
-			// unsteady while the sun turns.
+			// down). Each traces the directions of the field's cascade of its index, one ray a texel (no sub-rays): with the field's
+			// 2 x 2 sub-rays their marches cost Ultra 3.5 ms at 3840 x 2160 (the sun room's GI 11.5 against 9.0 ms, over its budget),
+			// and with one every GI case holds (the near probes' blotches 1.78% against 1.81%; their concave corners within 0.013).
 			if (level == GlobalIlluminationLevel::Ultra)
 			{
 				const float nearFirstSpacing = 0.5f * firstSpacing;
@@ -255,7 +256,7 @@ namespace Strata
 					cascade.LeadIn = cascade.IntervalStart;
 					cascade.Overlap = cascade.Spacing;
 					cascade.MinimumLevel = k == 0 ? 0 : std::min(k - 1, 1u);
-					cascade.SubRays = layout.Cascades[k].SubRays;
+					cascade.SubRays = 1;
 					layout.NearProbes.Cascades.push_back(cascade);
 				}
 				layout.NearProbes.Snap = layout.NearProbes.Cascades.back().Spacing;
