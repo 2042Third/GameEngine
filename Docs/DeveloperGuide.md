@@ -7182,7 +7182,11 @@ probe-field levels and local lights follow.
   High (61 bricks): `GPU.RadianceCascades` read 4.22, 4.21 and 4.24 ms against 4.20, 4.23 and 4.20 ms with them at rest
   in three runs under PerfLock (+0.02, -0.01 and +0.04 ms: less than the blocks' own spread of 0.3 ms lets one tell;
   `PerfGPU.Renderer`'s "Global illumination's moving objects' cost at 3840x2160": one renderer, interleaved blocks,
-  medians; at most 0.2 ms was the goal). The blocks hold the steady move: a fade's bricks cost their share of the same
+  medians; at most 0.2 ms was the goal). With the cells (wave 10, GI-3 and GI-4c) the boxes cost 0.12 ms (4.68 to 4.80
+  ms, main 0.02); with the march's `[branch]` on the lead-in stop alone instead of on the whole solid-cell stop they cost
+  0.63 ms, and the still stage 1.46 ms more (6.29 against 4.83 ms). `PerfGPU.Renderer.GlobalIllumination4KMovers` (the
+  moving blocks' median) and `...4KCellsStrafe` (the camera strafing with the boxes moving and the cells: 4.81 against 3.94
+  ms without them) are provisional metrics. The blocks hold the steady move: a fade's bricks cost their share of the same
   pass for a quarter of a second, and the frame it starts one more dispatch a level; neither is measured apart. Skinned characters are not in the layer (5c of the spec): they receive the
   field and neither occlude nor bounce.
 - **The light** (`GPU.RadianceCascades` after the voxels, every frame; `Include/GIProbes.slang`): `GI/VoxelInject` lights
@@ -7551,7 +7555,7 @@ probe-field levels and local lights follow.
   (its window wall, 5.5 m off, and its ceiling lie in the fade), its high sun 4.69% to 4.50%, the red floor 3.47% to 3.27%,
   the low sun 3.50% to 3.54%; the Cornell box 5.57% to 5.96% (the floor under the sphere loses its black notches: a deeper,
   smooth contact shadow the measure counts). Cost at 3840 x 2160 (`PerfGPU.Renderer.GlobalIllumination4KSunRoomUltra`):
-  `GPU.RadianceCascades` 7.04 ms against High's 4.40, `GPU.Opaque` 2.09-2.37 against 1.14 (medians of five runs under
+  `GPU.RadianceCascades` 7.33 ms against High's 4.83 with the cells (2026-12-15; main 6.61 and 4.10); at wave 9's end 7.04 ms against High's 4.40, `GPU.Opaque` 2.09-2.37 against 1.14 (medians of five runs under
   `PerfLock`, 2026-12-04, with the orphan rule; the yard 7.50 against 4.70 and 1.25 against 0.88; where the fade covers a
   surface, as it does the sun room's window wall and ceiling from its camera, both gathers run); memory 66.8 MiB more. What Ultra does
   worse than High: the furnace's rim off the grid (above: more near probes lie within two voxels of the sphere's side, where
