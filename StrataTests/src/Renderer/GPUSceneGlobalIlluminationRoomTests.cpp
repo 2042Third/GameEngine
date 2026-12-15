@@ -2055,13 +2055,23 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 				}
 			}
 		}
-		// Settled, every turn of the history's cycle taken (twice): some turns' rays find their way through the window's seal,
-		// so the floor where the open room's sun patch lies lit up only then (wave 10, GI-4b: 0.13% of the open floor's light at
-		// High after 64 frames, none after 3; the look-dev shot's gi view showed it). The floor's points, its junctions and the
-		// patch's against the open floor's mean.
+		// Settled, every turn of the history's cycle taken (twice): some turns' rays found their way through the window's seal, so
+		// the floor where the open room's sun patch lies lit up only then (wave 10, GI-4b: 0.00126 of the open floor's light at
+		// High and 2.8e-5 at Low after 64 frames, none after 3; the look-dev shot's gi view showed it). Since the history averages
+		// whole cycles of turns with main's merge (GI-4c) the floor reads 0 at both: its points, its junctions and the patch's
+		// against the open floor's mean, within c_SettledSealedBound.
+		constexpr float c_SettledSealedBound = 1.0e-5f;
+		// The walls and the ceiling from the room camera (the look-dev shot's), every bounce, voxelized as the editor does (within
+		// its budget a frame), each point on its own, and a grid of points over the south wall beside the seal, where Low's 0.2 m
+		// voxels hold the 0.2 m wall whole (the look-dev's sealed room at Low glows there). High reads 0 everywhere (main up to
+		// 1.4e-4 of the open floor); Low's largest point reads 0.0057 of the open floor and the wall west of the seal 0.0024 on
+		// average, from the first settled frame on (main, whose rays turned frame by frame, 0.0005 to 0.0043 on average over the
+		// frames 49 to 400, its largest point 0.0098): bounded at c_SealedLowWallBound, about 1.15 times the largest point.
+		constexpr float c_SealedLowWallBound = 0.0065f;
 		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Low })
 		{
-			CAPTURE(level == GlobalIlluminationLevel::High ? "High, settled" : "Low, settled");
+			const std::string levelName = level == GlobalIlluminationLevel::High ? "High, settled" : "Low, settled";
+			CAPTURE(levelName);
 			constexpr uint32_t c_SettledFrames = 2 * RenderData::c_GIHistoryTurns;
 			SunRoomOptions open = DefaultRoom();
 			SunRoomOptions sealed = open;
@@ -2078,13 +2088,56 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 			float largest = 0.0f;
 			for (const glm::vec3& value : sealedFloors)
 				largest = std::max(largest, Luminance(value));
-			MESSAGE("settled: the open floor " << openMean << ", the sealed floor's brightest point " << largest << " (" << largest / openMean << ")");
+			MESSAGE(levelName << ": the open floor " << openMean << ", the sealed floor's brightest point " << largest << " (" << largest / openMean << ")");
 			CHECK(openMean > 0.0f);
 			for (size_t index = 0; index < floors.size(); index++)
 			{
 				INFO(floors[index].Name << " " << floors[index].Point.x << ", " << floors[index].Point.z);
-				CHECK(Luminance(sealedFloors[index]) <= c_SealedBound * openMean);
+				CHECK(Luminance(sealedFloors[index]) <= c_SettledSealedBound * openMean);
 			}
+			std::vector<RoomPoint> walls = GetWallPoints();
+			const std::vector<RoomPoint> ceilingJunctions = GetCeilingJunctions();
+			walls.insert(walls.end(), ceilingJunctions.begin(), ceilingJunctions.end());
+			const size_t sideStart = walls.size();
+			for (int side = 0; side < 2; side++)
+			{
+				// 7 x 6 points from the corner to the seal's edge, 0.95 to 2.85 m up.
+				for (int column = 0; column < 7; column++)
+				{
+					for (int row = 0; row < 6; row++)
+					{
+						const float x = side == 0 ? -12.9f + 0.3f * static_cast<float>(column) : -7.1f - 0.3f * static_cast<float>(column);
+						walls.push_back({ side == 0 ? "south wall west of the seal" : "south wall east of the seal", { x, 0.95f + 0.38f * static_cast<float>(row), 1.0f }, c_North });
+					}
+				}
+			}
+			SceneRendererSpecification wallSpecification = RoomSpecification(level, 1.0f);
+			wallSpecification.GlobalIllumination.VoxelizeTrianglesOnCut = GlobalIlluminationSettings {}.VoxelizeTrianglesOnCut;
+			RoomRender sealedWallRender(sealed, c_RoomSize, wallSpecification);
+			const std::vector<glm::vec3> sealedWalls = sealedWallRender.Measure(RoomCamera(), walls, RenderData::c_GIMaxSettleFrames + c_SettledFrames);
+			CollectReleases();
+			const float wallBound = level == GlobalIlluminationLevel::High ? c_SettledSealedBound : c_SealedLowWallBound;
+			std::string wallTable;
+			size_t largestWall = 0;
+			for (size_t index = 0; index < walls.size(); index++)
+			{
+				const float value = Luminance(sealedWalls[index]);
+				if (value > Luminance(sealedWalls[largestWall]))
+					largestWall = index;
+				if (index < sideStart)
+					wallTable += fmt::format(" {} {:.3g};", walls[index].Name, value / openMean);
+				INFO(walls[index].Name << " " << walls[index].Point.x << ", " << walls[index].Point.y << ", " << walls[index].Point.z);
+				CHECK(value <= wallBound * openMean);
+			}
+			for (size_t side = 0; side < 2; side++)
+			{
+				float sum = 0.0f;
+				for (size_t index = sideStart + 42 * side; index < sideStart + 42 * (side + 1); index++)
+					sum += Luminance(sealedWalls[index]);
+				wallTable += fmt::format(" {} (mean) {:.3g};", walls[sideStart + 42 * side].Name, sum / 42.0f / openMean);
+			}
+			MESSAGE(levelName << ", every bounce: the sealed walls against the open floor:" << wallTable << " the largest " << walls[largestWall].Name << " ("
+				<< walls[largestWall].Point.x << ", " << walls[largestWall].Point.y << ") " << Luminance(sealedWalls[largestWall]) / openMean);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
@@ -2414,15 +2467,16 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		// (c_GIMoverRestSeconds after its last step by the renderer's clock, not frames), the voxels fade over
 		// c_GIMoverFadeSeconds instead of changing in that frame, which stepped a point's light by 26.5% and 26.1% here (a
 		// second difference of 4.9% over the run):
-		// - the frame it starts changes nothing (c_StartStep), and the frames of the move step by at most c_MoveStep: 10.1% once,
-		//   12 frames in, where the sun's walk lets go of the voxels that leave (it passes voxels under c_GITouchOccupancy), and
-		//   at most 5.3% otherwise, which is what the move itself steps by once the fade is over;
-		// - no frame after the last step changes a point's light by more than c_HandoverStep (4.3%: the steps left are probes
+		// - the frame it starts changes nothing (c_StartStep), and the frames of the move step by at most c_MoveStep: 4.26%, 13
+		//   frames in, where the sun's walk lets go of the voxels that leave (it passes voxels under c_GITouchOccupancy), and at
+		//   most 2.88% once the fade is over (main, whose march had no cells, 2.86% and 2.58%: the cells' stops move with the box in
+		//   steps of a cell); about 1.1 times the largest;
+		// - no frame after the last step changes a point's light by more than c_HandoverStep (2.37%: the steps left are probes
 		//   whose way out of the box changes and voxels changing kind, a few a frame);
-		// - the largest second difference of the points' light over the whole run stays under c_Second (3.1%; the spec's flicker
+		// - the largest second difference of the points' light over the whole run stays under c_Second (0.55%; the spec's flicker
 		//   measure, 2% for a steady move, which "A moving prop occludes the ground beside it" holds);
 		// - through the hand-over a point's light stays between the box's (the wait's last frame) and the voxels' (faded) but
-		//   for c_Excursion of its light (3.3%).
+		//   for c_Excursion of its light (4.19%; main 4.01%).
 		// Faded, it is within c_Rested of a fresh renderer's resting prop that drew as many frames (the field's history: what its
 		// probes saw of the move has faded, and both histories turned alike).
 		GPUContext gpu;
@@ -2430,7 +2484,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		constexpr float c_Rested = 0.01f;
 		constexpr float c_FormStep = 0.25f;
 		constexpr float c_StartStep = 0.01f;
-		constexpr float c_MoveStep = 0.12f;
+		constexpr float c_MoveStep = 0.047f;
 		constexpr float c_HandoverStep = 0.06f;
 		constexpr float c_Second = 0.04f;
 		constexpr float c_Excursion = 0.045f;
@@ -2512,6 +2566,10 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		// From the wait's last frame (the box alone) to the faded one (its triangles' voxels alone).
 		const size_t waited = c_Steps + restFrames;
 		const float largestOutside = GetLargestExcursion(frames, waited, frames[waited], frames.back());
+		std::string stepCurve;
+		for (size_t frame = 1; frame < frames.size(); frame++)
+			stepCurve += fmt::format("{}{:.2f}", frame == c_Steps + 1 ? " | " : " ", 100.0f * GetLargestStep(frames[frame - 1], frames[frame]));
+		MESSAGE("a point's largest step frame by frame (%; the move's " << c_Steps << " steps | after it stopped):" << stepCurve);
 		MESSAGE("through the hand-over a point's light leaves the range between the box's and the voxels' by at most " << 100.0f * largestOutside << "%");
 		MESSAGE("a frame steps at most " << 100.0f * largestStart << "% when it starts, " << 100.0f * largestMoving << "% while it moves (" << 100.0f * nextMoving
 			<< "% but for that frame, " << 100.0f * largestSteady << "% once the voxels it left have faded) and " << 100.0f * largestLater
@@ -2866,6 +2924,13 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 			<< 100.0f * largestHandover << "%, and a point leaves the range between the box's light and the voxels' by at most " << 100.0f * largestOutside
 			<< "%; faded, within " << 100.0f * largestRested << "% of a fresh renderer's resting box");
 		MESSAGE("the frame it stops: " << stoppedShade / referenceShade << " times the reference's shade");
+		std::string stepCurve;
+		for (size_t step = 1; step < steps.size(); step++)
+			stepCurve += fmt::format(" {:.2f}", 100.0f * GetLargestStep(steps[step - 1], steps[step]));
+		stepCurve += " |";
+		for (size_t frame = 1; frame < frames.size(); frame++)
+			stepCurve += fmt::format(" {:.2f}", 100.0f * GetLargestStep(frames[frame - 1], frames[frame]));
+		MESSAGE("a point's largest step frame by frame (%; the move | after it stopped):" << stepCurve);
 		CHECK(stoppedShade >= c_ShadeLeast * restingShade);
 		CHECK(stoppedShade <= c_StoppedMost * referenceShade);
 		CHECK(largestWait <= c_WaitStep);
@@ -4004,6 +4069,46 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 			INFO(points[index].Name);
 			CHECK(Luminance(every[index]) >= 1.1f * Luminance(one[index]));
 		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The high sun's bounce on the sun room's walls follows the one-bounce reference")
+	{
+		// The look-dev's high sun (-55, -25: its patch on the floor, the walls lit by its bounce alone), one bounce, settled, the
+		// walls and the ceiling from the room camera against the one-bounce reference (SunRoomReference) at High: the mean |log2|
+		// of the field over the reference at the points the reference lights. Measured 0.404 (main 0.409; with every bounce 0.662
+		// and 0.659); bounded at c_MaxMeanAbsLog2, about 1.1 times that.
+		constexpr float c_MaxMeanAbsLog2 = 0.45f;
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SunRoomOptions room = DefaultRoom();
+		room.SunDirection = SunRoomDirection(-55.0f, -25.0f);
+		const std::vector<RoomPoint> walls = GetWallPoints();
+		const std::vector<glm::vec3> references = References(room, walls);
+		std::vector<glm::vec3> measured;
+		{
+			RoomRender render(room, c_RoomSize, RoomSpecification(GlobalIlluminationLevel::High));
+			measured = render.Measure(RoomCamera(), walls, RenderData::c_GIMaxSettleFrames);
+		}
+		CollectReleases();
+		std::string table = "High, the high sun, one bounce, against the reference:";
+		double sum = 0.0;
+		uint32_t count = 0;
+		for (size_t index = 0; index < walls.size(); index++)
+		{
+			const float value = Luminance(measured[index]);
+			const float reference = Luminance(references[index]);
+			table += fmt::format("\n  {:<30} field {:9.3f}  reference {:9.3f}  ratio {:6.3f}", walls[index].Name, value, reference, value / std::max(reference, 1e-6f));
+			if (reference <= 1.0f)
+				continue;
+			sum += std::abs(std::log2(std::max(value, 1e-3f) / reference));
+			count++;
+		}
+		REQUIRE(count > 0);
+		const float meanAbsLog2 = static_cast<float>(sum / count);
+		table += fmt::format("\n  mean |log2| over the {} points the reference lights: {:.3f}", count, meanAbsLog2);
+		MESSAGE(table);
+		CHECK(meanAbsLog2 <= c_MaxMeanAbsLog2);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -5495,8 +5600,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// 0.9.0's merge where it stands, measured: mean |log2| 0.434, 77.4% of the points within 1.5 times, 36 under a quarter,
 		// the back band's (z under -1.5 m) worst tenth 0.31, faces' medians 0.85 (back wall) to 1.18 (floor), none black; the bounds
 		// leave a little room for other GPUs' rounding. The
-		// merge's parallax is most of the error (the back of the room too dark): wave 10's GI-2 lowers these bounds toward gate
-		// line 2 (every face within 0.8-1.25, mean at most 0.25, 90% within 1.5 times).
+		// merge's parallax is most of the error (the back of the room too dark). Gate line 2 (every face within 0.8-1.25, mean at
+		// most 0.25, 90% within 1.5 times) is still open: wave 10's bent merge met most of it and was not kept
+		// (Docs/DeveloperGuide.md, "Global illumination": The bent merge, tried and not kept).
 		constexpr size_t c_MinPoints = 1100;
 		constexpr float c_MaxMeanAbsLog2 = 0.45f;
 		constexpr float c_MinWithin15 = 0.76f;
@@ -5572,7 +5678,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// least), 9.28, 21.2 and 44.8 from the second (a change of 1.73 at most), 9.38, 21.5 and 45.1 from the third; without
 		// the orphan rays (Include/GIMerge.slang's MarchOrphanRay) 1.29, 2.04 and 6.93, then 2.58, 3.46 and 8.37 (shares of 0.07 to
 		// 0.14): the nook went black. What stays is the merge's parallax (Docs/DeveloperGuide.md, "Global illumination": What
-		// it cannot do).
+		// it cannot do; The bent merge, tried and not kept).
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		constexpr float c_MinShare = 0.25f;

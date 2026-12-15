@@ -1220,7 +1220,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 			for (const GPUStageTime& stage : counts.StageMs)
 			{
 				if (stage.Stage == RendererGPUStages::Get().RadianceCascades)
-					MESSAGE("GPU.RadianceCascades voxelizing the whole clipmap with the 220 m quad: ", stage.Milliseconds, " ms (Debug)");
+					MESSAGE("GPU.RadianceCascades voxelizing the whole clipmap with the 220 m quad: ", stage.Milliseconds, " ms (the frame's whole GI stage, on the GPU)");
 			}
 		}
 		// Its voxels are the plane's layer in every level.

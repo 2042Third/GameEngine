@@ -574,8 +574,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 		// 11 and where Skeleton (2) stands, each a gray sphere 1 m up (a chest), from a camera inside the ruin. The goal is the
 		// characters at least half the reference with GI on, and their specular with GI on within a stop of GI off's. (The
 		// floor slab's measure is the audit rooms' case's.) The field's light comes from the merge, which reads the ruin's sky
-		// through its doorway and window at a fifth of the tracer's (research/gi-wave10.md, P2: GI-2's step); the never-black
-		// floor leaves it as it was.
+		// through its doorway and window at a fifth of the tracer's (research/gi-wave10.md, P2: the merge's parallax; wave 10's
+		// bent merge took the characters to 0.75 and 0.54 and was not kept: Docs/DeveloperGuide.md, "Global illumination", The
+		// bent merge, tried and not kept); the never-black floor leaves it as it was.
 		// Measured (medians against the tracer): the knight's place 0.36 in the field, 0.35 with GI on and 0.88 with GI off; the
 		// skeleton's 0.28, 0.27 and 1.75. Each is bounded at about 0.9 of its own measure.
 		// Moving (MeasureMovingCharacter: the sphere in the dynamic layer, an oriented box, as a walking character is; the
