@@ -867,18 +867,23 @@ namespace Strata
 		const float tableWidth = ImGui::GetContentRegionAvail().x;
 		while (optionalColumns > 0 && tableWidth < GetTableWidth(optionalColumns))
 			optionalColumns--;
+		// The table's id as BeginTable makes it: a table in the other pane layout is another table.
+		const ImGuiID tableId = ImGui::GetID("Assets");
 		if (!ImGui::BeginTable("Assets", c_ColumnCount, flags, ImVec2(0.0f, std::max(ImGui::GetContentRegionAvail().y, ImGui::GetFrameHeight() * 4.0f))))
 			return;
 		ImGui::TableSetupScrollFreeze(0, 1);
 		SetupTableColumns();
-		if (optionalColumns != m_OptionalColumnsShown)
+		ImGui::TableHeadersRow();
+		// After the header row, whose layout initializes a new table's columns as all shown (a choice made before it, in a
+		// table's first frame, was lost); it applies from the next frame.
+		if (optionalColumns != m_OptionalColumnsShown || tableId != m_OptionalColumnsTable)
 		{
 			const size_t firstShown = c_OptionalColumns.size() - static_cast<size_t>(optionalColumns);
 			for (size_t index = 0; index < c_OptionalColumns.size(); index++)
 				ImGui::TableSetColumnEnabled(c_OptionalColumns[index], index >= firstShown);
 			m_OptionalColumnsShown = optionalColumns;
+			m_OptionalColumnsTable = tableId;
 		}
-		ImGui::TableHeadersRow();
 
 		if (ImGuiTableSortSpecs* specs = ImGui::TableGetSortSpecs(); specs && specs->SpecsDirty)
 		{

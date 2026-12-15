@@ -467,7 +467,7 @@ namespace Strata
 				.Tooltip("Store the smaller versions of the image that keep distant surfaces from shimmering")
 			.Bool("FlipVertically", defaults.FlipVertically)
 				.Tooltip("Store the image upside down (for images whose rows start at the bottom)")
-			.Bool("FlipGreen", defaults.FlipGreen).DisplayName("Flip Green (DirectX normal map)")
+			.Bool("FlipGreen", defaults.FlipGreen).DisplayName("Flip Green (DirectX)")
 				.Tooltip("Invert the green channel: normal maps made for DirectX (+Y down, names with \"dx\" such as \"rocks_nor_dx_2k\") "
 					"store it the other way round from the OpenGL convention Strata reads")
 			.Bool("RemoveSun", defaults.RemoveSun).DisplayName("Remove Sun")

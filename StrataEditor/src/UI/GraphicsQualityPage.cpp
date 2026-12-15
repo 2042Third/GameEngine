@@ -23,6 +23,7 @@
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <limits>
@@ -45,6 +46,13 @@ namespace Strata
 		constexpr const char* c_ColumnIcons[c_Columns] = { Icons::SignalLow, Icons::SignalMedium, Icons::SignalHigh, Icons::Signal,
 			Icons::SlidersHorizontal };
 		constexpr float c_ColumnWidthInFontSizes = 7.0f;
+		// In a narrow panel the presets' columns give way down to this ("1024", "Fixed" and "0.25" still fit; longer values
+		// wrap), so that the settings' titles keep the width below and wrap at words. Custom's column, whose fields are
+		// edited, gives way only to its own minimum, where its widest combo ("AutoFine" and the arrow) still shows whole: a
+		// combo cut to "409" would show a wrong value.
+		constexpr float c_MinColumnWidthInFontSizes = 3.0f;
+		constexpr float c_MinCustomWidthInFontSizes = 6.5f;
+		constexpr float c_MinSettingWidthInFontSizes = 11.0f;
 		// The GPU line's times change every frame: they are formatted again at most this often.
 		constexpr double c_GPULineSeconds = 0.5;
 		constexpr glm::uvec2 c_Output1080 = { 1920, 1080 };
@@ -356,7 +364,10 @@ namespace Strata
 		Data& data = *m_Data;
 		if (!data.EngineModel || !JsonUtils::Find(data.PlayerOptions, field))
 			return;
+		// Beside the title, or under it where the rest of the line is too short (a title wrapped in a narrow column).
 		ImGui::SameLine();
+		if (ImGui::GetContentRegionAvail().x < UI::CalcPillWidth(Icons::Gamepad2, "Player"))
+			ImGui::NewLine();
 		UI::Pill(fmt::format("{}Row.{}.Player", data.Prefix, field).c_str(), Icons::Gamepad2, "Player", UI::GetThemeColors().Info,
 			"The players' graphics options set this in play");
 	}
@@ -392,15 +403,21 @@ namespace Strata
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		const size_t chosen = static_cast<size_t>(data.Preset);
 		const ImU32 chosenBackground = ImGui::ColorConvertFloat4ToU32(colors.AccentMuted);
-		const float columnWidth = c_ColumnWidthInFontSizes * ImGui::GetFontSize();
+		const float fontSize = ImGui::GetFontSize();
+		const float cellPadding = ImGui::GetStyle().CellPadding.x * 2.0f + 1.0f;
+		const float room = width - c_MinSettingWidthInFontSizes * fontSize - cellPadding;
+		const float customWidth = std::clamp(room / static_cast<float>(c_Columns) - cellPadding, c_MinCustomWidthInFontSizes * fontSize,
+			c_ColumnWidthInFontSizes * fontSize);
+		const float presetWidth = std::clamp((room - customWidth - cellPadding) / static_cast<float>(c_PresetColumns) - cellPadding,
+			c_MinColumnWidthInFontSizes * fontSize, c_ColumnWidthInFontSizes * fontSize);
 		if (!ImGui::BeginTable("Rows", static_cast<int>(c_Columns) + 1, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV,
 			ImVec2(width, 0.0f)))
 		{
 			return;
 		}
 		ImGui::TableSetupColumn("Setting", ImGuiTableColumnFlags_WidthStretch);
-		for (const char* name : c_ColumnNames)
-			ImGui::TableSetupColumn(name, ImGuiTableColumnFlags_WidthFixed, columnWidth);
+		for (size_t column = 0; column < c_Columns; column++)
+			ImGui::TableSetupColumn(c_ColumnNames[column], ImGuiTableColumnFlags_WidthFixed, column < c_PresetColumns ? presetWidth : customWidth);
 
 		// The header: the presets, the chosen one in the accent on its column's highlight.
 		ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
@@ -427,7 +444,11 @@ namespace Strata
 			ImGui::TableNextRow();
 			ImGui::TableSetColumnIndex(0);
 			ImGui::AlignTextToFramePadding();
+			// Titles and values longer than their column (at 150%, in a narrow panel) wrap within it instead of running under
+			// the next column, where they were cut off.
+			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextUnformatted(row.Field->Title.c_str());
+			ImGui::PopTextWrapPos();
 			UI::ItemProbe::Record(data.Prefix + "Row." + name, true, 0, row.Field->Title);
 			if (UI::IsTooltipDue())
 			{
@@ -448,7 +469,11 @@ namespace Strata
 				if (isChosen)
 					ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, chosenBackground);
 				ImGui::AlignTextToFramePadding();
-				ImGui::TextColored(isChosen ? colors.Text : colors.TextSecondary, "%s", row.Cells[column].c_str());
+				ImGui::PushStyleColor(ImGuiCol_Text, isChosen ? colors.Text : colors.TextSecondary);
+				ImGui::PushTextWrapPos(0.0f);
+				ImGui::TextUnformatted(row.Cells[column].c_str());
+				ImGui::PopTextWrapPos();
+				ImGui::PopStyleColor();
 				UI::ItemProbe::Record(fmt::format("{}Cell.{}.{}", data.Prefix, name, c_ColumnNames[column]), true, isChosen ? chosenBackground : 0,
 					row.Cells[column]);
 				if (!row.CellTooltips[column].empty() && UI::IsTooltipDue())

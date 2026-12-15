@@ -4376,6 +4376,12 @@ editor, previewed in the Scene view while the scene is edited.
     item's, `SetItemTooltip`'s test) and `UI::BeginTooltip`/`EndTooltip` for content of their own. They wrap at
     `UI::c_TooltipWrapInFontSizes` (35) text heights, so a long one is a column inside the window, not a line past its edge
     (at 150% most of all); `Editor.UI.Source` refuses ImGui's own tooltip calls outside `UI/Widgets.cpp`.
+  - Text whose length the editor does not choose (a setting's title, a value, a note) wraps where it can outgrow its place
+    at 150%: in a table cell (`PushTextWrapPos(0.0f)`: Graphics Quality's rows), a card (`UI::Card` lays the description
+    under the whole wrapped title) or a toolbar line (the Clip Timeline's note takes a line of its own when it does not fit
+    beside the chips). A table that hides columns where it is narrow chooses them after its header row
+    (`TableSetColumnEnabled` before a new table's first layout is lost) and again for every new table (the Streaming panel's
+    one and two pane layouts are two).
   - UI tests draw the real `EditorLayer` without a window or GPU through `StrataTests/src/Editor/ImGuiHarness.h` (a fake
     `EditorHost`, ImGui's texture requests honored without a renderer, injected input and typed text, a clipboard of its
     own, `ClickItem` by probe key) and `HarnessEditor.h` (an editor on that harness, `ReplaceText` for kit text fields,

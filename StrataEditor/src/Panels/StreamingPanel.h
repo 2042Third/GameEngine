@@ -201,9 +201,12 @@ namespace Strata
 		// Widths of the fixed columns at m_ColumnFontSize (they hold their headers, sort arrows and values).
 		std::array<float, 8> m_ColumnWidths = {};
 		float m_ColumnFontSize = 0.0f;
-		// How many of the optional columns the table showed when it last chose (-1 before it did): they are hidden only
-		// when the width calls for it, so columns the user hides through the header's menu stay hidden meanwhile.
+		// How many of the optional columns the table showed when it last chose (-1 before it did), and which table it chose
+		// for: they are hidden only when the width calls for it, so columns the user hides through the header's menu stay
+		// hidden meanwhile. The table is another one (its own columns, all shown) when the panel switches between one pane and
+		// the overview beside the list, as a docked panel does while its size settles.
 		int m_OptionalColumnsShown = -1;
+		ImGuiID m_OptionalColumnsTable = 0;
 		std::function<void(AssetHandle)> m_RevealAsset;
 	};
 

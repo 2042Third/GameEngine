@@ -411,9 +411,17 @@ namespace Strata
 
 		if (!m_PreviewNote.empty())
 		{
+			// Beside the chips while it fits, else on a line of its own, wrapped within the panel (it ran past the panel's edge
+			// at 150%).
 			ImGui::SameLine();
+			if (ImGui::CalcTextSize(m_PreviewNote.c_str()).x > ImGui::GetContentRegionAvail().x)
+				ImGui::NewLine();
 			ImGui::AlignTextToFramePadding();
-			ImGui::TextColored(colors.TextSecondary, "%s", m_PreviewNote.c_str());
+			ImGui::PushStyleColor(ImGuiCol_Text, colors.TextSecondary);
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextUnformatted(m_PreviewNote.c_str());
+			ImGui::PopTextWrapPos();
+			ImGui::PopStyleColor();
 			UI::ItemProbe::Record("ClipTimeline.PreviewNote", true, 0, m_PreviewNote);
 		}
 
