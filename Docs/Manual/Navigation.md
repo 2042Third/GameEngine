@@ -63,9 +63,16 @@ by). Give it a destination in a script (`GetNavAgent().SetDestination(position)`
   **Max Speed**, **Acceleration** and **Stopping Distance** (how near counts as there) shape its walk; **Auto Rotate** turns
   it to face where it walks at **Turn Speed**.
 - **Target** follows an entity, planning again once it moved more than **Repath Distance**; a destination a script
-  gives takes over until the target moves.
+  gives takes over until the target moves. A target with a solid body (a Character Controller, or box, sphere or capsule
+  colliders: its own, and with a Rigid Body those of its children that join it) is reached when the agent stands against
+  it: Stopping Distance and the meters to go count from where the two touch, along the side the agent comes from (a long
+  box is reached at its side as at its end), so an agent following the player says Arrived beside them instead of pushing
+  into them, and walks again once they walk away. A trigger is no body to stand against: an agent sent to a checkpoint
+  walks into it. Mesh colliders, and the colliders of a target's children when it has no Rigid Body, do not count: such
+  a target is reached at its position.
 - **Avoidance** (None, Low, Medium, High) is how carefully it steers around agents near it; **Separation Weight** how hard
-  it keeps apart from them.
+  it keeps apart from them. That includes an agent it follows as its Target: a follower that must reach its leader (rather
+  than circle at a distance) has a Separation Weight of 0.
 
 A script reads how the agent is doing: `GetStatus()` is Idle (no destination), Pending (planning, or waiting for the
 mesh), Moving, Arrived, NoPath (it cannot get there: it walked as near as it could, or something the mesh does not know

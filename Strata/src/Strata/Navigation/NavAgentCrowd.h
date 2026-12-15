@@ -94,6 +94,11 @@ namespace Strata
 			bool Planned = false;                 // PlannedDestination is the destination's point on the mesh
 			glm::vec3 TargetGoal = glm::vec3(0.0f); // Where the Target was when the agent last planned for it (or was given a destination)
 			bool TargetKnown = false;
+			// How far from the Target's position the agent touches it, as of this step: the Target's footprint toward the agent
+			// plus the agent's own toward the Target (FindTargetReach). 0 for a Target without one: it is reached at its
+			// position.
+			float TargetReach = 0.0f;
+			bool SpeedLimited = false;            // LimitApproachSpeeds slowed it in the crowd
 			glm::vec3 Position = glm::vec3(0.0f); // The entity's world position as of the step's start
 			// Braked with nowhere to go: the crowd leaves the entity to scripts. A new agent has never moved its entity.
 			bool AtRest = true;
@@ -113,10 +118,22 @@ namespace Strata
 		void RemoveFromCrowd(AgentRecord& record);
 		void ReadPositions(Scene& scene, const NavMeshQuery& navMesh);
 		void FollowTargets(Scene& scene);
+		// How far the agent of `record` stands from `target`'s position (`targetPosition`) when the two touch, across the ground
+		// along the line between them: the target's footprint toward the agent (its solid collision,
+		// IPhysicsQueries::FindFootprintDistance, else its NavAgent radius) plus the agent's own toward the target (the larger of
+		// its collision's and its NavAgent radius). 0 when the target has no footprint.
+		float FindTargetReach(Scene& scene, Entity agent, Entity target, const glm::vec3& targetPosition, const AgentRecord& record) const;
+		// Following a Target with a footprint: the distance left counts to where the two touch.
+		static bool HasTargetReach(const AgentRecord& record) { return record.FromTarget && record.TargetReach > 0.0f; }
 		void RequestDestinations(const NavMeshQuery& navMesh);
+		// Slows agents walking up to a Target with a footprint so that they can stop where they touch it: Detour slows down
+		// for the destination (the Target's position) only within two of its radii, which is too late to brake before the
+		// footprints meet. Each agent's crowd speed is its MaxSpeed, or less while it approaches such a Target.
+		void LimitApproachSpeeds();
 		void MoveEntities(Scene& scene, float timestep);
 		void UpdateStatuses(float timestep);
 		void DestroyCrowd();
+		// Along the path to the destination; following a Target with a footprint, to where the agent touches it.
 		float GetRemainingDistance(const AgentRecord& record) const;
 		// The record of an entity that is an agent (made at once for one added since the last step), or null.
 		AgentRecord* EnsureRecord(Scene& scene, Entity entity);

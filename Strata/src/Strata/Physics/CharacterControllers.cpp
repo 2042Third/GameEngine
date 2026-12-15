@@ -210,6 +210,11 @@ namespace Strata
 
 	}
 
+	float GetCharacterRadius(const CharacterControllerComponent& component)
+	{
+		return GetShapeOf(component).Radius;
+	}
+
 	struct CharacterControllerSetData
 	{
 		Scene* OwnerScene = nullptr;

@@ -1,6 +1,8 @@
 #include "stpch.h"
 #include "Strata/Physics/PhysicsSystem.h"
 
+#include "Strata/Math/Math.h"
+#include "Strata/Physics/CharacterControllers.h"
 #include "Strata/Physics/PhysicsComponents.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Scene.h"
@@ -8,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <unordered_map>
 
@@ -485,6 +488,107 @@ namespace Strata
 		if (!m_World)
 			return {};
 		return m_World->OverlapBox(center, halfExtents, rotation, layerMask, includeTriggers);
+	}
+
+	std::optional<float> PhysicsSystem::FindFootprintDistance(Entity entity, const glm::vec3& point)
+	{
+		ApplyPendingChanges();
+		if (!entity.IsValid() || !std::isfinite(point.x) || !std::isfinite(point.z))
+			return std::nullopt;
+		const glm::vec2 from(point.x, point.z);
+		// A character's capsule stands upright on the entity's origin whatever its rotation and scale.
+		if (m_World && m_World->HasCharacterController(entity))
+		{
+			const glm::vec3 origin(m_Scene.GetWorldTransform(entity)[3]);
+			const float distance = glm::distance(from, glm::vec2(origin.x, origin.z)) - GetCharacterRadius(entity.GetComponent<CharacterControllerComponent>());
+			return std::isfinite(distance) ? std::optional<float>(std::max(distance, 0.0f)) : std::nullopt;
+		}
+
+		// The entity's body: a trigger is no obstacle (an agent sent to a checkpoint walks into it).
+		const RigidBodyComponent* body = entity.TryGetComponent<RigidBodyComponent>();
+		if (body && body->IsTrigger)
+			return std::nullopt;
+		std::optional<float> nearest = FindColliderFootprintDistance(entity, from);
+		if (!body)
+			return nearest; // A static body of its own colliders: the colliders below it are bodies of their own
+
+		// As PhysicsWorld composes a rigid body: the colliders of its active descendants, down to those with a body of their own.
+		m_FootprintStack.clear();
+		if (const RelationshipComponent* relationship = entity.TryGetComponent<RelationshipComponent>())
+		{
+			for (const UUID child : relationship->Children)
+			{
+				if (const Entity childEntity = m_Scene.GetEntityByUUID(child))
+					m_FootprintStack.push_back(childEntity);
+			}
+		}
+		while (!m_FootprintStack.empty())
+		{
+			const Entity part = m_FootprintStack.back();
+			m_FootprintStack.pop_back();
+			if (!part.IsValid() || part.HasComponent<RigidBodyComponent>() || !m_Scene.IsActiveInHierarchy(part))
+				continue;
+			if (const std::optional<float> distance = FindColliderFootprintDistance(part, from))
+				nearest = nearest ? std::min(*nearest, *distance) : *distance;
+			if (const RelationshipComponent* relationship = part.TryGetComponent<RelationshipComponent>())
+			{
+				for (const UUID child : relationship->Children)
+				{
+					if (const Entity childEntity = m_Scene.GetEntityByUUID(child))
+						m_FootprintStack.push_back(childEntity);
+				}
+			}
+		}
+		return nearest;
+	}
+
+	std::optional<float> PhysicsSystem::FindColliderFootprintDistance(Entity entity, const glm::vec2& point) const
+	{
+		const BoxColliderComponent* box = entity.TryGetComponent<BoxColliderComponent>();
+		const SphereColliderComponent* sphere = entity.TryGetComponent<SphereColliderComponent>();
+		const CapsuleColliderComponent* capsule = entity.TryGetComponent<CapsuleColliderComponent>();
+		if (!box && !sphere && !capsule)
+			return std::nullopt;
+		glm::vec3 translation(0.0f);
+		glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
+		glm::vec3 scale(1.0f);
+		if (!Math::DecomposeTransform(m_Scene.GetWorldTransform(entity), translation, rotation, scale))
+			return std::nullopt;
+		// As PhysicsWorld scales colliders: boxes per axis, spheres by the largest axis, capsules' radii by the larger of X and Z.
+		const glm::vec3 absoluteScale = glm::abs(scale);
+		const auto placeCenter = [&](const glm::vec3& offset)
+		{
+			const glm::vec3 center = translation + rotation * (offset * scale);
+			return glm::vec2(center.x, center.z);
+		};
+		std::optional<float> nearest;
+		const auto add = [&](float distance)
+		{
+			if (std::isfinite(distance))
+				nearest = std::max(nearest ? std::min(*nearest, distance) : distance, 0.0f);
+		};
+		if (box)
+		{
+			// Upright: turned only about Y, its local X and Z across the ground (a box tipped on its side keeps its turn).
+			glm::vec3 axisX = rotation * glm::vec3(1.0f, 0.0f, 0.0f);
+			glm::vec2 across(axisX.x, axisX.z);
+			if (glm::length(across) < 1.0e-3f)
+			{
+				const glm::vec3 axisZ = rotation * glm::vec3(0.0f, 0.0f, 1.0f);
+				across = glm::vec2(axisZ.z, -axisZ.x);
+			}
+			across = glm::length(across) > 1.0e-6f ? glm::normalize(across) : glm::vec2(1.0f, 0.0f);
+			const glm::vec2 along(-across.y, across.x);
+			const glm::vec2 halfExtents = glm::vec2(std::abs(box->HalfExtents.x) * absoluteScale.x, std::abs(box->HalfExtents.z) * absoluteScale.z);
+			const glm::vec2 local = point - placeCenter(box->Offset);
+			const glm::vec2 outside = glm::max(glm::abs(glm::vec2(glm::dot(local, across), glm::dot(local, along))) - halfExtents, glm::vec2(0.0f));
+			add(glm::length(outside));
+		}
+		if (sphere)
+			add(glm::distance(point, placeCenter(sphere->Offset)) - std::abs(sphere->Radius) * std::max({ absoluteScale.x, absoluteScale.y, absoluteScale.z }));
+		if (capsule)
+			add(glm::distance(point, placeCenter(capsule->Offset)) - std::abs(capsule->Radius) * std::max(absoluteScale.x, absoluteScale.z));
+		return nearest;
 	}
 
 	bool PhysicsSystem::HasCharacterController(Entity entity)

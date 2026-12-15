@@ -190,6 +190,13 @@ namespace Strata
 		virtual std::vector<Entity> OverlapSphere(const glm::vec3& center, float radius, uint32_t layerMask, bool includeTriggers) = 0;
 		virtual std::vector<Entity> OverlapBox(const glm::vec3& center, const glm::vec3& halfExtents, const glm::quat& rotation, uint32_t layerMask,
 			bool includeTriggers) = 0;
+		// How far `point` is across the ground (in X and Z) from the entity's solid collision, in meters (0 within it): its
+		// simulated Character Controller's capsule, else the box, sphere and capsule colliders of its body (its own, and with a
+		// Rigid Body those of the descendants that join it), placed as their world transforms scale and offset them and taken
+		// upright. Nothing when it has none: no Character Controller and no such collider, or its body is a trigger; mesh
+		// colliders are not counted. Navigation agents following a Target arrive by where they touch it
+		// (NavAgentComponent::Target).
+		virtual std::optional<float> FindFootprintDistance(Entity entity, const glm::vec3& point) = 0;
 	};
 
 	//////////////////////////////////////////////////////////////////////////
@@ -880,7 +887,8 @@ namespace Strata
 		// wall can hold the body back from it).
 		glm::vec3 Velocity = glm::vec3(0.0f);
 		glm::vec3 DesiredVelocity = glm::vec3(0.0f); // m/s: where its path leads at its speed, before avoidance and acceleration
-		float RemainingDistance = 0.0f;              // m along the path to the destination (0 without one)
+		// m along the path to the destination (0 without one); following a Target with a body, to where the agent touches it
+		float RemainingDistance = 0.0f;
 		glm::vec3 Destination = glm::vec3(0.0f);     // The destination on the mesh (the given one until it is planned)
 		bool HasDestination = false;
 		bool OffMesh = false;                        // It stands too far from the mesh to be placed on it: it waits (Pending) until it is near

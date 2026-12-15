@@ -140,7 +140,7 @@ namespace Strata
 		Idle = StrataScriptNavAgentStatus_Idle,       // No destination
 		Pending = StrataScriptNavAgentStatus_Pending, // Planning, or waiting for the navigation mesh
 		Moving = StrataScriptNavAgentStatus_Moving,
-		Arrived = StrataScriptNavAgentStatus_Arrived, // Within its StoppingDistance of the destination
+		Arrived = StrataScriptNavAgentStatus_Arrived, // Within its StoppingDistance of the destination (of touching a Target's body)
 		NoPath = StrataScriptNavAgentStatus_NoPath,   // It cannot get there (it walked as near as it could), or it got stuck
 		Stopped = StrataScriptNavAgentStatus_Stopped  // Stop: it holds, keeping the destination until Resume
 	};
@@ -202,7 +202,8 @@ namespace Strata
 		bool HasArrived() const { return GetStatus() == NavAgentStatus::Arrived; }
 		// Whether it was given a destination (or follows its Target).
 		bool HasDestination() const { return (ReadState().Flags & StrataScriptNavAgentFlag_HasDestination) != 0; }
-		// Meters along its path to the destination (0 without one, or once arrived).
+		// Meters along its path to the destination (0 without one, or once arrived); following a Target with a body (a Character
+		// Controller, a solid box, sphere or capsule collider), to where the agent touches it.
 		float GetRemainingDistance() const { return ReadState().RemainingDistance; }
 		// The velocity the crowd steers it with (m/s, world space; a Character Controller agent's body can be held back from it).
 		glm::vec3 GetVelocity() const { return Detail::FromABIVector3(ReadState().Velocity); }

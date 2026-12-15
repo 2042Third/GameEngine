@@ -321,11 +321,33 @@ namespace Strata
 		}
 	}
 
+	float NavAgentCrowd::FindTargetReach(Scene& scene, Entity agent, Entity target, const glm::vec3& targetPosition, const AgentRecord& record) const
+	{
+		// Measured across the ground along the line between the two: a box reaches farther toward its corners than its sides.
+		const float apart = glm::distance(glm::vec2(record.Position.x, record.Position.z), glm::vec2(targetPosition.x, targetPosition.z));
+		if (!std::isfinite(apart))
+			return 0.0f;
+		IPhysicsQueries* physics = scene.GetService<IPhysicsQueries>();
+		float targetReach = 0.0f;
+		if (const std::optional<float> distance = physics ? physics->FindFootprintDistance(target, record.Position) : std::nullopt)
+			targetReach = apart - *distance;
+		else if (const NavAgentComponent* targetAgent = target.TryGetComponent<NavAgentComponent>(); targetAgent && targetAgent->Enabled)
+			targetReach = MakeParams(*targetAgent).radius;
+		targetReach = Sanitize(targetReach, 0.0f, 100.0f, 0.0f);
+		if (targetReach <= 0.0f)
+			return 0.0f;
+		float agentReach = MakeParams(record.Settings).radius;
+		if (const std::optional<float> distance = physics ? physics->FindFootprintDistance(agent, targetPosition) : std::nullopt)
+			agentReach = std::max(agentReach, Sanitize(apart - *distance, 0.0f, 100.0f, 0.0f));
+		return targetReach + agentReach;
+	}
+
 	void NavAgentCrowd::FollowTargets(Scene& scene)
 	{
 		for (const auto& [id, handle] : m_Order)
 		{
 			AgentRecord& record = m_Agents.at(handle);
+			record.TargetReach = 0.0f;
 			if (!record.Settings.Target.IsValid() || record.Stopped)
 				continue;
 			const Entity target = scene.GetEntityByUUID(record.Settings.Target);
@@ -334,6 +356,8 @@ namespace Strata
 			const glm::vec3 goal(scene.GetWorldTransform(target)[3]);
 			if (!IsFinite(goal))
 				continue;
+			// A character (or any body) the agent follows keeps it at arm's length: it has arrived once it stands against it.
+			record.TargetReach = FindTargetReach(scene, Entity(handle, &scene), target, goal, record);
 			const float repath = Sanitize(record.Settings.RepathDistance, 0.01f, 100.0f, NavAgentComponent().RepathDistance);
 			if (record.TargetKnown && glm::distance(goal, record.TargetGoal) <= repath)
 				continue;
@@ -379,6 +403,33 @@ namespace Strata
 			record.WindowTime = 0.0f;
 			record.WindowExpected = 0.0f;
 			record.WindowStart = record.Position;
+		}
+	}
+
+	void NavAgentCrowd::LimitApproachSpeeds()
+	{
+		for (const auto& [id, handle] : m_Order)
+		{
+			AgentRecord& record = m_Agents.at(handle);
+			if (record.Index < 0)
+				continue;
+			const dtCrowdAgent* agent = m_Crowd->getAgent(record.Index);
+			if (agent->state == DT_CROWDAGENT_STATE_INVALID)
+				continue;
+			const bool approaching = HasTargetReach(record) && !record.Finished && !record.Stopped && agent->targetState == DT_CROWDAGENT_TARGET_VALID;
+			// Agents that neither approach such a Target nor were slowed for one cost nothing here.
+			if (!approaching && !record.SpeedLimited)
+				continue;
+			dtCrowdAgentParams params = MakeParams(record.Settings);
+			if (approaching)
+			{
+				// Fast enough to brake to a stop (at the agent's acceleration) by the point where the footprints touch: it arrives
+				// within its stopping distance of it, then brakes over the rest.
+				params.maxSpeed = std::min(params.maxSpeed, std::sqrt(2.0f * params.maxAcceleration * GetRemainingDistance(record)));
+			}
+			record.SpeedLimited = approaching;
+			if (agent->params.maxSpeed != params.maxSpeed)
+				m_Crowd->updateAgentParameters(record.Index, &params);
 		}
 	}
 
@@ -443,7 +494,10 @@ namespace Strata
 	float NavAgentCrowd::GetRemainingDistance(const AgentRecord& record) const
 	{
 		if (record.Index < 0 || !m_Crowd)
-			return record.HasDestination ? glm::distance(record.Position, record.Destination) : 0.0f;
+		{
+			const float straight = record.HasDestination ? glm::distance(record.Position, record.Destination) : 0.0f;
+			return HasTargetReach(record) ? std::max(straight - record.TargetReach, 0.0f) : straight;
+		}
 		const dtCrowdAgent* agent = m_Crowd->getAgent(record.Index);
 		glm::vec3 from = ToVector(agent->npos);
 		float distance = 0.0f;
@@ -456,6 +510,9 @@ namespace Strata
 		const bool reachesEnd = agent->ncorners > 0 && (agent->cornerFlags[agent->ncorners - 1] & DT_STRAIGHTPATH_END);
 		if (!reachesEnd)
 			distance += glm::distance(from, ToVector(agent->corridor.getTarget()));
+		// To where the agent touches a Target with a body, which it cannot pass.
+		if (HasTargetReach(record))
+			distance = std::max(distance - record.TargetReach, 0.0f);
 		return distance;
 	}
 
@@ -502,12 +559,16 @@ namespace Strata
 					continue;
 			}
 
+			// Following a Target with a body, the agent can come no nearer than both footprints: the distance left counts to
+			// where they touch (GetRemainingDistance), and it arrives within its stopping distance of there.
 			const float stopping = std::max(Sanitize(record.Settings.StoppingDistance, 0.0f, 100.0f, NavAgentComponent().StoppingDistance), 0.01f);
 			const bool atEnd = agent->ncorners == 0 || (agent->cornerFlags[agent->ncorners - 1] & DT_STRAIGHTPATH_END);
 			const float remaining = atEnd ? GetRemainingDistance(record) : stopping + 1.0f;
 			// Detour keeps an agent its radius from the mesh's edges: a destination on an edge (a partial path's end, a goal by a
-			// wall) is reached once the agent stands still within its radius of it.
-			const bool stalled = glm::length(glm::vec2(agent->vel[0], agent->vel[2])) < c_MinTurnSpeed && remaining <= stopping + agent->params.radius + 0.01f;
+			// wall) is reached once the agent stands still within its radius of it. A Target's body is what keeps it away from
+			// a Target with a footprint, which the distance left already counts.
+			const float edgeMargin = HasTargetReach(record) ? 0.0f : agent->params.radius;
+			const bool stalled = glm::length(glm::vec2(agent->vel[0], agent->vel[2])) < c_MinTurnSpeed && remaining <= stopping + edgeMargin + 0.01f;
 			if (remaining <= stopping || stalled)
 			{
 				m_Crowd->resetMoveTarget(record.Index);
@@ -586,6 +647,7 @@ namespace Strata
 		ReadPositions(scene, mesh);
 		FollowTargets(scene);
 		RequestDestinations(mesh);
+		LimitApproachSpeeds();
 		if (timestep > 0.0f)
 			m_Crowd->update(timestep, nullptr);
 		MoveEntities(scene, timestep);

@@ -3807,7 +3807,16 @@ side: [Manual/Navigation.md](Manual/Navigation.md).
   stopped agent or a Target that moved): when the crowd is made anew (a new mesh, more room) or its entity is put
   somewhere else (a script, `Warp`), it is placed where it is without a move request, so it never walks back to where it
   arrived. An agent at its destination within `StoppingDistance` (or standing within its radius of a goal on
-  the mesh's edge, where Detour keeps it) is `Arrived`, or `NoPath` when its path was partial. A Character Controller agent
+  the mesh's edge, where Detour keeps it) is `Arrived`, or `NoPath` when its path was partial. Following a Target, the
+  distance left (`GetRemainingDistance`, which scripts and the Inspector read) and so the stopping distance count to where
+  the two touch (`AgentRecord::TargetReach`, found every step along the line between them): the Target's footprint toward
+  the agent (`IPhysicsQueries::FindFootprintDistance`: a simulated Character Controller's capsule, else the box, sphere
+  and capsule colliders of its body, descendants that join a Rigid Body included, taken upright; triggers and mesh
+  colliders do not count; else its NavAgent radius) plus the agent's toward the Target (at least its NavAgent radius); a
+  Target without one is reached at its position, and the stall rule's extra radius (for goals on the mesh's edge) does not
+  apply to one with it. Agents approaching such a Target are slowed so that they can brake by where the two touch
+  (`LimitApproachSpeeds`: Detour slows down only within two radii of the Target's position; other agents are not
+  touched). A Character Controller agent
   that makes less than a tenth of its steered progress for a second plans again; after three plans it is `NoPath`. The
   crowd grows by doubling (at least 32 agents, and at once to the count of `NavAgentComponent`s the scene holds, so a wave
   of spawns makes it anew once) and is made anew when the mesh's generation changes, keeping the agents and their

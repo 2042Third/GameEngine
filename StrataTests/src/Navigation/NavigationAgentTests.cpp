@@ -261,6 +261,197 @@ TEST_SUITE("Navigation.Agents")
 		level.Level.OnRuntimeStop();
 	}
 
+	TEST_CASE("An agent following a character arrives once it stands against it, and walks again when the character walks away")
+	{
+		AgentLevel level;
+		// A default agent with a Character Controller (Stopping Distance 0.2 m, radius 0.3 m) and the character it follows (radius
+		// 0.4 m): their capsules keep their centers 0.7 m apart, farther than the stopping distance.
+		Entity character = level.Level.CreateEntity("Character");
+		character.GetTransform().Translation = { 12.0f, 0.05f, 10.0f };
+		character.MarkModified<TransformComponent>();
+		character.AddComponent<CharacterControllerComponent>().Radius = 0.4f;
+		Entity agent = CreateAgent(level.Level, "Follower", { 6.0f, 0.05f, 6.0f }, NavAgentMovement::Auto);
+		agent.AddComponent<CharacterControllerComponent>();
+		agent.GetComponent<NavAgentComponent>().Target = character.GetUUID();
+		level.Start();
+		IPhysicsQueries& physics = *level.Level.GetService<IPhysicsQueries>();
+		CHECK(physics.FindFootprintDistance(character, { 14.0f, 5.0f, 10.0f }) == doctest::Approx(1.6f));
+		CHECK(physics.FindFootprintDistance(character, { 12.1f, 0.0f, 10.0f }) == 0.0f);
+
+		INavAgentControl& agents = level.Agents();
+		ICharacterControl& characters = *level.Level.GetService<ICharacterControl>();
+		StepScene(level.Level, 3);
+		// The meters to go count to where the two touch.
+		const std::optional<NavAgentState> walking = agents.GetState(agent);
+		REQUIRE(walking);
+		CHECK(walking->Status == NavAgentStatus::Moving);
+		const glm::vec3 start = GetWorldPosition(level.Level, agent);
+		CHECK(walking->RemainingDistance < glm::distance(glm::vec2(start.x, start.z), glm::vec2(12.0f, 10.0f)) - 0.6f);
+		const uint32_t steps = StepUntil(level.Level, agents, agent, NavAgentStatus::Arrived, 900);
+		// It arrives on reaching the character, without shoving it out of its way (it once pushed on until it stood where the
+		// character had been, or stood against a character that would not give way, "Moving" forever).
+		CHECK(steps < 150);
+		StepScene(level.Level, 30);
+		CHECK(GetStatus(agents, agent) == NavAgentStatus::Arrived);
+		const glm::vec3 position = GetWorldPosition(level.Level, agent);
+		const glm::vec3 characterPosition = GetWorldPosition(level.Level, character);
+		CHECK(glm::distance(glm::vec2(characterPosition.x, characterPosition.z), glm::vec2(12.0f, 10.0f)) < 0.05f);
+		const float apart = glm::length(glm::vec2(position.x - characterPosition.x, position.z - characterPosition.z));
+		CHECK(apart >= 0.6f);
+		CHECK(apart <= 0.7f + 0.2f + 0.05f);
+
+		// The character walks 3 m away: the agent follows and arrives again.
+		REQUIRE(characters.TeleportCharacter(character, characterPosition + glm::vec3(3.0f, 0.0f, 0.0f)));
+		StepScene(level.Level, 3);
+		CHECK(GetStatus(agents, agent) == NavAgentStatus::Moving);
+		CHECK(StepUntil(level.Level, agents, agent, NavAgentStatus::Arrived, 900) < 900);
+		const glm::vec3 followed = GetWorldPosition(level.Level, agent);
+		const glm::vec3 walkedTo = GetWorldPosition(level.Level, character);
+		CHECK(glm::length(glm::vec2(followed.x - walkedTo.x, followed.z - walkedTo.z)) <= 0.7f + 0.2f + 0.05f);
+		CheckSceneCaches(level.Level);
+		level.Level.OnRuntimeStop();
+	}
+
+	TEST_CASE("A Target's footprint is its solid body's colliders, measured toward the agent; a trigger has none")
+	{
+		AgentLevel level;
+		// A capsule scaled by the larger of X and Z.
+		Entity barrel = level.Level.CreateEntity("Barrel");
+		barrel.GetTransform().Translation = { 20.0f, 0.5f, 6.0f };
+		barrel.GetTransform().Scale = { 2.0f, 1.0f, 1.5f };
+		barrel.MarkModified<TransformComponent>();
+		barrel.AddComponent<CapsuleColliderComponent>().Radius = 0.25f;
+		// A box with an offset: nearer along its sides than toward its corners.
+		Entity crate = level.Level.CreateEntity("Crate");
+		crate.GetTransform().Translation = { 24.0f, 0.5f, 6.0f };
+		crate.MarkModified<TransformComponent>();
+		BoxColliderComponent& crateBox = crate.AddComponent<BoxColliderComponent>();
+		crateBox.HalfExtents = { 0.5f, 0.5f, 0.8f };
+		crateBox.Offset = { 0.3f, 0.0f, 0.4f };
+		// A 4 x 1 m cart turned a quarter about Y: long along Z.
+		Entity cart = level.Level.CreateEntity("Cart");
+		cart.GetTransform().Translation = { 28.0f, 0.5f, 6.0f };
+		cart.GetTransform().Rotation = glm::quat(glm::vec3(0.0f, glm::radians(90.0f), 0.0f));
+		cart.MarkModified<TransformComponent>();
+		cart.AddComponent<BoxColliderComponent>().HalfExtents = { 2.0f, 0.5f, 0.5f };
+		// A sphere scaled by its largest axis.
+		Entity ball = level.Level.CreateEntity("Ball");
+		ball.GetTransform().Translation = { 8.0f, 0.5f, 12.0f };
+		ball.GetTransform().Scale = { 1.0f, 3.0f, 1.0f };
+		ball.MarkModified<TransformComponent>();
+		ball.AddComponent<SphereColliderComponent>().Radius = 0.5f;
+		// A checkpoint: a trigger sphere.
+		Entity checkpoint = level.Level.CreateEntity("Checkpoint");
+		checkpoint.GetTransform().Translation = { 12.0f, 0.5f, 12.0f };
+		checkpoint.MarkModified<TransformComponent>();
+		checkpoint.AddComponent<RigidBodyComponent>().IsTrigger = true;
+		checkpoint.GetComponent<RigidBodyComponent>().Type = RigidBodyType::Static;
+		checkpoint.AddComponent<SphereColliderComponent>().Radius = 2.0f;
+		// An enemy whose capsule is on a child of its kinematic body; a child with a body of its own, and an inactive child, do
+		// not count.
+		Entity enemy = level.Level.CreateEntity("Enemy");
+		enemy.GetTransform().Translation = { 4.0f, 0.0f, 12.0f };
+		enemy.MarkModified<TransformComponent>();
+		enemy.AddComponent<RigidBodyComponent>().Type = RigidBodyType::Kinematic;
+		Entity enemyCollision = level.Level.CreateEntity("Enemy Collision");
+		enemyCollision.AddComponent<CapsuleColliderComponent>().Radius = 0.35f;
+		REQUIRE(level.Level.SetParent(enemyCollision, enemy, false));
+		Entity enemyShield = level.Level.CreateEntity("Enemy Shield");
+		enemyShield.GetTransform().Translation = { 3.0f, 0.0f, 0.0f };
+		enemyShield.MarkModified<TransformComponent>();
+		enemyShield.AddComponent<SphereColliderComponent>().Radius = 1.0f;
+		enemyShield.SetActive(false);
+		REQUIRE(level.Level.SetParent(enemyShield, enemy, false));
+		Entity enemyProp = level.Level.CreateEntity("Enemy Prop");
+		enemyProp.GetTransform().Translation = { -3.0f, 0.0f, 0.0f };
+		enemyProp.MarkModified<TransformComponent>();
+		enemyProp.AddComponent<RigidBodyComponent>().Type = RigidBodyType::Kinematic;
+		enemyProp.AddComponent<SphereColliderComponent>().Radius = 1.0f;
+		REQUIRE(level.Level.SetParent(enemyProp, enemy, false));
+		Entity marker = level.Level.CreateEntity("Marker");
+		level.Start();
+
+		IPhysicsQueries& physics = *level.Level.GetService<IPhysicsQueries>();
+		CHECK(physics.FindFootprintDistance(barrel, { 23.0f, 0.0f, 6.0f }) == doctest::Approx(2.5f));
+		const glm::vec2 crateCenter(24.3f, 6.4f);
+		CHECK(physics.FindFootprintDistance(crate, { crateCenter.x + 3.0f, 9.0f, crateCenter.y }) == doctest::Approx(2.5f));
+		CHECK(physics.FindFootprintDistance(crate, { crateCenter.x, 0.0f, crateCenter.y - 3.0f }) == doctest::Approx(2.2f));
+		CHECK(physics.FindFootprintDistance(crate, { crateCenter.x + 2.5f, 0.0f, crateCenter.y + 2.8f }) == doctest::Approx(2.0f * std::sqrt(2.0f)));
+		CHECK(physics.FindFootprintDistance(cart, { 31.0f, 0.0f, 6.0f }) == doctest::Approx(2.5f));
+		CHECK(physics.FindFootprintDistance(cart, { 28.0f, 0.0f, 9.0f }) == doctest::Approx(1.0f));
+		CHECK(physics.FindFootprintDistance(ball, { 8.0f, 0.0f, 16.0f }) == doctest::Approx(2.5f));
+		CHECK_FALSE(physics.FindFootprintDistance(checkpoint, { 20.0f, 0.0f, 12.0f }).has_value());
+		CHECK(physics.FindFootprintDistance(enemy, { 6.0f, 0.0f, 12.0f }) == doctest::Approx(1.65f));
+		CHECK(physics.FindFootprintDistance(enemy, { 10.0f, 0.0f, 12.0f }) == doctest::Approx(5.65f));
+		CHECK(physics.FindFootprintDistance(enemy, { -2.0f, 0.0f, 12.0f }) == doctest::Approx(5.65f));
+		CHECK_FALSE(physics.FindFootprintDistance(marker, { 0.0f, 0.0f, 0.0f }).has_value());
+		CheckSceneCaches(level.Level);
+		level.Level.OnRuntimeStop();
+	}
+
+	TEST_CASE("Agents arrive beside the side or the corner of a box Target they come to, and walk into a trigger Target")
+	{
+		AgentLevel level;
+		// A 4 x 1 m cart, which the agent comes to from its long side: it stands by its side, not 2 m short of it.
+		Entity cart = CreateStaticBox(level.Level, "Cart", { 24.0f, 0.5f, 6.0f }, { 2.0f, 0.5f, 0.5f });
+		Entity side = CreateAgent(level.Level, "To the side", { 24.0f, 0.05f, 11.0f }, NavAgentMovement::Auto);
+		side.AddComponent<CharacterControllerComponent>();
+		side.GetComponent<NavAgentComponent>().Target = cart.GetUUID();
+		// A 2 x 2 m crate it comes to across a corner: it stands at the corner, not "Moving" into it until it gives up.
+		Entity crate = CreateStaticBox(level.Level, "Crate", { 8.0f, 0.5f, 6.0f }, { 1.0f, 0.5f, 1.0f });
+		Entity corner = CreateAgent(level.Level, "To the corner", { 12.0f, 0.05f, 10.0f }, NavAgentMovement::Auto);
+		corner.AddComponent<CharacterControllerComponent>();
+		corner.GetComponent<NavAgentComponent>().Target = crate.GetUUID();
+		// A checkpoint trigger of radius 2: walked into, to its center, as before Targets had footprints.
+		Entity checkpoint = level.Level.CreateEntity("Checkpoint");
+		checkpoint.GetTransform().Translation = { 16.0f, 0.5f, 12.0f };
+		checkpoint.MarkModified<TransformComponent>();
+		RigidBodyComponent& trigger = checkpoint.AddComponent<RigidBodyComponent>();
+		trigger.Type = RigidBodyType::Static;
+		trigger.IsTrigger = true;
+		checkpoint.AddComponent<SphereColliderComponent>().Radius = 2.0f;
+		Entity runner = CreateAgent(level.Level, "To the checkpoint", { 16.0f, 0.05f, 4.0f }, NavAgentMovement::Auto);
+		runner.AddComponent<CharacterControllerComponent>();
+		runner.GetComponent<NavAgentComponent>().Target = checkpoint.GetUUID();
+		// Two crowd-moved agents without colliders, one following the other: the NavAgent's radius is its footprint.
+		Entity leader = CreateAgent(level.Level, "Leader", { 4.0f, 0.0f, 4.0f });
+		Entity follower = CreateAgent(level.Level, "Follower", { 4.0f, 0.0f, 10.0f });
+		follower.GetComponent<NavAgentComponent>().Target = leader.GetUUID();
+		// Without separation: the crowd's separation would hold it off the leader, short of touching (see Navigation.md).
+		follower.GetComponent<NavAgentComponent>().SeparationWeight = 0.0f;
+		level.Start();
+
+		INavAgentControl& agents = level.Agents();
+		const auto horizontal = [&](Entity a, Entity b)
+		{
+			const glm::vec3 pa = GetWorldPosition(level.Level, a);
+			const glm::vec3 pb = GetWorldPosition(level.Level, b);
+			return glm::length(glm::vec2(pa.x - pb.x, pa.z - pb.z));
+		};
+		for (uint32_t step = 0; step < 600; step++)
+		{
+			if (GetStatus(agents, side) == NavAgentStatus::Arrived && GetStatus(agents, corner) == NavAgentStatus::Arrived
+				&& GetStatus(agents, runner) == NavAgentStatus::Arrived && GetStatus(agents, follower) == NavAgentStatus::Arrived)
+				break;
+			StepScene(level.Level, 1);
+		}
+		CHECK(GetStatus(agents, side) == NavAgentStatus::Arrived);
+		CHECK(GetStatus(agents, corner) == NavAgentStatus::Arrived);
+		CHECK(GetStatus(agents, runner) == NavAgentStatus::Arrived);
+		CHECK(GetStatus(agents, follower) == NavAgentStatus::Arrived);
+		// The cart's side is 0.5 m from its center, the agent's capsule 0.3 m: within the stopping distance of touching.
+		CHECK(horizontal(side, cart) >= 0.75f);
+		CHECK(horizontal(side, cart) <= 0.8f + 0.2f + 0.05f);
+		// The crate's corner is 1.41 m from its center.
+		CHECK(horizontal(corner, crate) >= std::sqrt(2.0f) + 0.25f);
+		CHECK(horizontal(corner, crate) <= std::sqrt(2.0f) + 0.3f + 0.2f + 0.05f);
+		CHECK(horizontal(runner, checkpoint) <= 0.2f + 0.3f + 0.05f);
+		// Two default radii (0.3 m each) apart at most the stopping distance more.
+		CHECK(horizontal(follower, leader) <= 0.6f + 0.2f + 0.05f);
+		CheckSceneCaches(level.Level);
+		level.Level.OnRuntimeStop();
+	}
+
 	TEST_CASE("Stop holds an agent, Resume walks on, Warp teleports it; unreachable and off-mesh destinations report NoPath; Manual agents "
 		"move nothing")
 	{
