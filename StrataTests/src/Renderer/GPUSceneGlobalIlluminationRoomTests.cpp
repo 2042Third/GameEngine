@@ -1031,15 +1031,21 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		// sealed room's case takes it: one bounce leaves A's floor nearly dark (its reference is 0-60 nits), so a floor mean alone
 		// made the bound a thousandth of a nit. Every point of B is checked, its floor's and ceiling's junctions with the walls
 		// too (correction 4).
-		// At High, then at Ultra (High's field and the near probes, whose marches have their own compiled variants).
+		// At High, at Ultra (High's field and the near probes, whose marches have their own compiled variants), within
+		// c_SealedBound, and at Low within c_PairedLowBound: there room B's floor by its own east wall, sunlit outside, reads up to
+		// 0.079 of room A's light (main 0.082; 0.098 while cascade 0's rays without the cells stepped c_GICoarseStepVoxels at the
+		// coarser levels), Low's 0.2 m voxels holding the 0.2 m walls whole; about 1.15 times that.
+		constexpr float c_PairedLowBound = 0.09f;
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SunRoomOptions room = DefaultRoom();
 		room.PairedRoom = true;
 		const glm::vec3 toB(6.2f, 0.0f, 0.0f);
-		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra })
+		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra, GlobalIlluminationLevel::Low })
 		{
-			CAPTURE(level == GlobalIlluminationLevel::High ? "High" : "Ultra");
+			const std::string levelName = level == GlobalIlluminationLevel::High ? "High" : level == GlobalIlluminationLevel::Ultra ? "Ultra" : "Low";
+			CAPTURE(levelName);
+			const float bound = level == GlobalIlluminationLevel::Low ? c_PairedLowBound : c_SealedBound;
 			RoomRender wallsA(room, c_RoomSize, RoomSpecification(level));
 			RoomRender floorA(room, c_FloorSize, RoomSpecification(level));
 			const float meanA = 0.5f * (MeanLuminance(wallsA.Measure(RoomCamera(), GetWallPoints())) + MeanLuminance(floorA.Measure(FloorCamera(), GetFloorPoints())));
@@ -1051,17 +1057,23 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 			RoomRender floorB(room, c_FloorSize, RoomSpecification(level));
 			const std::vector<glm::vec3> valuesB = wallsB.Measure(RoomCamera(toB), wallPointsB);
 			const std::vector<glm::vec3> floorValuesB = floorB.Measure(FloorCamera(toB), floorPointsB);
-			MESSAGE("room A " << meanA << ", room B walls " << MeanLuminance(valuesB) << ", floor " << MeanLuminance(floorValuesB));
+			float largestB = 0.0f;
+			for (const glm::vec3& value : valuesB)
+				largestB = std::max(largestB, Luminance(value));
+			for (const glm::vec3& value : floorValuesB)
+				largestB = std::max(largestB, Luminance(value));
+			MESSAGE(levelName << ": room A " << meanA << ", room B walls " << MeanLuminance(valuesB) << ", floor " << MeanLuminance(floorValuesB) << ", its brightest point "
+				<< largestB / meanA << " of room A");
 			CHECK(meanA > 0.0f);
 			for (size_t index = 0; index < wallPointsB.size(); index++)
 			{
 				INFO("room B " << wallPointsB[index].Name);
-				CHECK(Luminance(valuesB[index]) <= c_SealedBound * meanA);
+				CHECK(Luminance(valuesB[index]) <= bound * meanA);
 			}
 			for (size_t index = 0; index < floorPointsB.size(); index++)
 			{
 				INFO("room B " << floorPointsB[index].Name << " " << floorPointsB[index].Point.x << ", " << floorPointsB[index].Point.z);
-				CHECK(Luminance(floorValuesB[index]) <= c_SealedBound * meanA);
+				CHECK(Luminance(floorValuesB[index]) <= bound * meanA);
 			}
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);

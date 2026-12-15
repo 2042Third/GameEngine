@@ -7040,7 +7040,9 @@ probe-field levels and local lights follow.
   register the march's loop holds costs every cascade's rays: the same code behind a uniform branch made the march 2.4 ms
   slower at 3840 x 2160): `MarchRayFrom` stops a ray at the first solid cell it enters (`FindSolidCell`: a 3D DDA through
   the cells of the level sampled last, over each step a sample with occupancy, or the one before, opened; it keeps the voxel
-  it loaded last from step to step), from its first sample to its interval's end: a last pass at `end` searches the
+  it loaded last from step to step; only at the levels below `c_GICellSearchLevels`, 2: every GI case reads the same to a
+  millionth with levels 2 and 3 searched or not, and their search cost 0.1 ms at 3840 x 2160), from its first sample to its
+  interval's end: a last pass at `end` searches the
   stretch after the last sample, which neither the ray nor the parent's ray continuing it from `end` crossed (without it the
   sealed room at Low read 0.0022 of the open room's light at its floor's junctions against the bound's 0.0018). The trilinear
   occupancy sampled every `c_GIStepVoxels` voxels let rays through walls thinner than its tent at grazing angles and
@@ -7057,20 +7059,27 @@ probe-field levels and local lights follow.
   one radiance (read from the march's level, room B of the paired rooms took up to 1.5 times its bound through level 1's
   voxels on the shared wall). The trilinear absorption stays: cells alone (a march absorbing nothing between them) let
   the paired rooms' walls read 12 nits. `FieldReduce`'s rays of a probe with parents march without the cells (`MarchRay`'s
-  `cells`): the parents' rays they continue into carry the cells' stops, the cells cost them 0.44 ms at 3840 x 2160, and
-  with them a stopping prop's light left its two forms' range by 7.0% (bound 4.5%) against 4.2% without. With the cell march the sealed room reads 0 inside at High and
+  `cells`), at the fine step at every level: the cells cost them 0.44 ms at 3840 x 2160, and with them a stopping prop's
+  light left its two forms' range by 7.0% (bound 4.5%) against 4.2% without. Their own stretch (cascade 0's interval and
+  overlap, 1 m at High and 2 m at Low) has no cell stops, only the parents' rays past it do: the paired rooms' room B at Low
+  reads up to 0.079 of room A's light there (main 0.082; 0.098 with the coarse step), Low's 0.2 m voxels holding the 0.2 m
+  walls whole, which the cells in these rays do not change (wave 11: cells against movers in cascade 0). With the cell march the sealed room reads 0 inside at High and
   Ultra on the grid, at most 0.00028 of the open room's light (the nineteen points' mean, Low at a half spacing's offset with
   every bounce) and 0.0036 at its brightest point; the paired rooms' room B at most 0.00019 of room A's at High and Ultra.
   Its cost, against the march without the cells (`GPU.RadianceCascades` at 3840 x 2160, medians of three interleaved
   rounds): the sun room 4.89 to 6.17 ms and the yard 4.83 to 6.15 ms at High, 7.80 to 10.66 and 7.66 to 10.06 ms at Ultra;
   memory 47.0 MiB at High, 10.5 MiB at Low (above). Each pass marches from one call site: a second call of the cell march
   in `CascadeMarch` held its registers twice (13.0 against 6.8 ms in the sun room at High). A march steps
-  `c_GIStepVoxels` (0.75) voxels where it samples level 0 and `c_GICoarseStepVoxels` (0.875) where it samples a coarser
-  level, where the cascades' rays take most of their steps: the sun room 6.29 against 6.73 ms and the yard 6.45 against
+  `c_GIStepVoxels` (0.75) voxels where it samples level 0 (and everywhere without the cells) and `c_GICoarseStepVoxels`
+  (0.875) where the cell march samples a coarser level, where the cascades' rays take most of their steps: the sun room 6.29 against 6.73 ms and the yard 6.45 against
   6.93 at High, 8.49 and 8.56 against 9.02 and 9.11 at Ultra, every GI case passing. A whole voxel there (1.0) let the
   sealed room's floor read 2.3 times its bound at Low (half a spacing off the grid, every bounce), with the cells searched
   over every step or the samples' absorption scaled to the longer step alike; 0.875 at level 0 too took the stopping prop's
-  hand-over out of its bound (4.60% against 4.5%).
+  hand-over out of its bound (4.60% against 4.5%). The march's `[branch]` covers the whole solid-cell stop, the lead-in's
+  close and `TakeSolidCell` under one test: on the lead-in's close alone it left `TakeSolidCell`'s surface read unhinted,
+  and the stage cost 6.29 and 6.44 ms at High, 8.49 and 8.56 at Ultra, against 4.83 and 4.93, 7.33 and 7.25 (with near
+  cascade 1's sub-rays: Near probes, below; main 4.10 and 4.39, 6.61 and 6.94; 2026-12-15, one process each, the same
+  hour), every GI case reading the same.
 - **Finalize** writes each level's textures (`<renderer>.GI.Material<l>` RGBA8: linear albedo and occupancy 1, 0.15 for
   alpha-masked voxels; `Emission<l>` R32_UINT: RGB9E5 nits; `Normal<l>` RGBA8_SNORM: the summed normal, w 1; w -1 where
   the sum is shorter than `c_GITwoSidedSum` times the triangles that added (they face against each other: the scratch

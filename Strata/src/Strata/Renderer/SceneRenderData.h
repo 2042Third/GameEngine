@@ -823,10 +823,18 @@ namespace Strata
 		// edges and corners touching a voxel from outside do not (more than c_GISnapVoxels, so snapped faces stay exact).
 		constexpr float c_GISolidInsetVoxels = 1.0f / 64.0f;
 		constexpr float c_GINormalFixedPoint = 256.0f;   // Normals add as integers times this
-		constexpr float c_GIStepVoxels = 0.75f;          // Marches step this many voxels of level 0 where they sample it
-		// ... and this many of the coarser levels they sample (the cascades' marches spend most of their steps there: High's GI
-		// 6.73 against 6.29 ms at 3840 x 2160 in the sun room; 1.0 let the sealed room's floor read 2.3 times its bound at Low).
+		// Marches step this many voxels of level 0 where they sample it, and marches without the cells (FieldReduce.comp's rays of
+		// a probe with parents) at every level: with the coarse step there the paired rooms' room B read 0.098 of room A's light
+		// at Low against 0.079 (main 0.082), for 0.08 ms at 3840 x 2160.
+		constexpr float c_GIStepVoxels = 0.75f;
+		// ... and this many of the coarser levels the cell march samples (the cascades' marches spend most of their steps there:
+		// High's GI 6.73 against 6.29 ms at 3840 x 2160 in the sun room; 1.0 let the sealed room's floor read 2.3 times its bound
+		// at Low).
 		constexpr float c_GICoarseStepVoxels = 0.875f;
+		// The cell march searches the cells of the levels below this one only (Include/GIMarch.slang's MarchRayFrom): every GI
+		// case reads the same to a millionth with levels 2 and 3 searched or not, and their search cost 0.1 ms at 3840 x 2160
+		// (the whole clipmap's frame 0.16 ms). Levels 2 and 3 keep their cells (GlobalIlluminationLayout::GetMemory counts them).
+		constexpr uint32_t c_GICellSearchLevels = 2;
 		// The light (GI/VoxelInject.comp, GI/CascadeMarch.comp, GI/FieldReduce.comp, Include/GIField.slang).
 		constexpr float c_GIOccupancyGain = 2.5f;        // A sample absorbs saturate(occupancy * this): a wall two voxels thick is opaque
 		constexpr float c_GILeadInOccupancy = 0.3f;      // The lead-in absorbs only voxels at least this full (correction 2: not masked ones twice)

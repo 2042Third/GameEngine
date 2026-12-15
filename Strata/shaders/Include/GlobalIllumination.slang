@@ -30,6 +30,7 @@
 #define ST_GI_NORMAL_FIXED_POINT 256.0    // c_GINormalFixedPoint
 #define ST_GI_STEP_VOXELS 0.75            // c_GIStepVoxels
 #define ST_GI_COARSE_STEP_VOXELS 0.875    // c_GICoarseStepVoxels
+#define ST_GI_CELL_SEARCH_LEVELS 2u       // c_GICellSearchLevels
 #define ST_GI_OCCUPANCY_GAIN 2.5          // c_GIOccupancyGain
 #define ST_GI_LEAD_IN_OCCUPANCY 0.3       // c_GILeadInOccupancy
 #define ST_GI_PROBE_MOVE_VOXELS 1.5       // c_GIProbeMoveVoxels
