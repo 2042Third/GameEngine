@@ -7046,24 +7046,25 @@ probe-field levels and local lights follow.
   occupancy sampled every `c_GIStepVoxels` voxels let rays through walls thinner than its tent at grazing angles and
   through coarse voxels a thin wall half fills: the paired rooms' room B read up to 0.0047 of room A's light against its
   bound of 0.0017, the sealed room at Low 0.0040. A ray that starts in solid cells leaves them first (a probe in a wall's
-  surface cells, a bent ray's start: as the trilinear march leaves its own sample to the probe's validity). A solid cell
-  ends the ray, in its lead-in too (`TakeSolidCell`), taking the light read half a cell of the searched level before the
-  cell, no earlier than the ray's first sample, as a run's first sample, by the transmittance it reached the cell with:
-  a lead-in is a stretch no other ray covers with light (the guard of a bent ray, of an orphan's and of the top cascade's),
-  and rays closed there without light took 5-17% off rooms lit from inside (the glowing closed box's floor 0.88 of its
-  emission, bound 0.9). The light at a cell is read from the finest level that holds the point (minimum level 0), whatever
+  surface cells: as the trilinear march leaves its own sample to the probe's validity). A solid cell past the ray's
+  interval start ends the ray (`TakeSolidCell`), taking the light read half a cell of the searched level before the
+  cell, no earlier than the ray's first sample, as a run's first sample, by the transmittance it reached the cell with. One in
+  its lead-in closes the ray without light, as a solid voxel there does: the lead-in runs over what the cascade below
+  covered with light (its interval and overlap, from a probe at most a spacing away), and stops there that took light read
+  a wall's face twice or the far side of a thin wall (with the top cascade's lead-in a step long, the sealed room at Low
+  read 29.8 times its bound and the sealed hall 2.4 times). The light at a cell is read from the finest level that holds the point (minimum level 0), whatever
   level the march samples: the cells say where the surface is, and a coarser voxel there holds both sides of a thin wall in
   one radiance (read from the march's level, room B of the paired rooms took up to 1.5 times its bound through level 1's
   voxels on the shared wall). The trilinear absorption stays: cells alone (a march absorbing nothing between them) let
-  the paired rooms' walls read 12 nits. `FieldReduce`'s straight ray, whose light the merge replaces where the probe has
-  parents, marches without the cells (`MarchRay`'s `cells`): its depth moments gain nothing from a cell-sharp hit (no GI
-  case moved), and the cells cost it 0.44 ms at 3840 x 2160. With the cell march the sealed room reads 0 inside at High and
+  the paired rooms' walls read 12 nits. `FieldReduce`'s rays of a probe with parents march without the cells (`MarchRay`'s
+  `cells`): the parents' rays they continue into carry the cells' stops, the cells cost them 0.44 ms at 3840 x 2160, and
+  with them a stopping prop's light left its two forms' range by 7.0% (bound 4.5%) against 4.2% without. With the cell march the sealed room reads 0 inside at High and
   Ultra on the grid, at most 0.00028 of the open room's light (the nineteen points' mean, Low at a half spacing's offset with
   every bounce) and 0.0036 at its brightest point; the paired rooms' room B at most 0.00019 of room A's at High and Ultra.
   Its cost, against the march without the cells (`GPU.RadianceCascades` at 3840 x 2160, medians of three interleaved
   rounds): the sun room 4.89 to 6.17 ms and the yard 4.83 to 6.15 ms at High, 7.80 to 10.66 and 7.66 to 10.06 ms at Ultra;
-  memory 47.0 MiB at High, 10.5 MiB at Low (above). The parents' counts are pipelines (`ST_GI_MERGE_ALL_PARENTS`, the
-  merge above), not branches of one: with the cells, one pipeline holding both counts cost 11.7 ms in the sun room.
+  memory 47.0 MiB at High, 10.5 MiB at Low (above). Each pass marches from one call site: a second call of the cell march
+  in `CascadeMarch` held its registers twice (13.0 against 6.8 ms in the sun room at High).
 - **Finalize** writes each level's textures (`<renderer>.GI.Material<l>` RGBA8: linear albedo and occupancy 1, 0.15 for
   alpha-masked voxels; `Emission<l>` R32_UINT: RGB9E5 nits; `Normal<l>` RGBA8_SNORM: the summed normal, w 1; w -1 where
   the sum is shorter than `c_GITwoSidedSum` times the triangles that added (they face against each other: the scratch
@@ -7210,59 +7211,26 @@ probe-field levels and local lights follow.
   close gaps under objects beyond: no probe enters the yard's car's 0.15 m gap there, whose ground takes its opening's light
   instead: the gather, below),
   `ProbeWeights` (the
-  eight parents' trilinear weights times their validity; in field cascade 0 only also times the transmittance from the moved
-  probe to each moved parent, `ProbeCascadeLayout::ParentTransmittance`: without it the white furnace's sphere off the grid kept
-  0.80 of its light at its center and a strafe's settled view moved 10%, with it 0.94 and 3%; in every cascade it made the
-  Cornell box twice as bright), `CascadeMarch`
+  eight parents' trilinear weights times their validity and the transmittance between the moved probes), `CascadeMarch`
   (cascades from the top down to 1, a thread per texel, fixed directions, each texel the mean of
   `ProbeCascadeLayout::SubRays` squared rays spread over it: 2 x 2 for the cascades between 0 and the top, whose texels are as
   wide as a room's sunlit patch seen across the room, which one ray caught whole or missed; light front to back with
   transmittance through `Include/GIMarch.slang`, from voxel level 0 for cascades 0 and 1 and level 1 above
   (`ProbeCascadeLayout::MinimumLevel`: the top cascade's rays crossed a sealed 16 m hall's 0.2 m walls in level 2's 0.4 m
-  voxels and let up to 0.056 of the open hall's light in); the merge, the bilinear fix (Sannikov's, in 3D with eight parents;
-  `Include/GIMerge.slang`): a child's ray of every cascade but the top runs bent from its interval's start to where a parent's
-  ray of its direction starts (the parent probe as moved plus the direction times the child's interval end), and that parent's
-  ray continues it, so the parallax between a child's line and its parents' lines is gone by construction and the intervals
-  chain without a lead-in or an overlap; one parent a ray and frame, chosen in proportion to the weights at the stratum of
-  the history's turn (`u_GI.Merge.y`, the turn modulo `c_GIHistoryTurns`, in the radical inverse's order: turn by turn in
-  order a still view's running means swung with the cycle and the sun room's settled blocks stepped 2.3% a frame, the
-  Cornell box's 5.7%; now 0.17% and 0.47%), from an offset keyed by the probe's place in the world (its index in the
-  toroidal storage at its cascade's spacing: keyed by its slot around the camera, a wall's light changed with where the
-  camera stood), so the field's history averages the eight; every parent by its weight while the frame's history may hold
-  fewer than `c_GIMergeShortFrames` (8) frames (`u_GI.HistoryLimits.x`: after a cut or a light's jump) and, in cascade 0,
-  within `c_GIHistoryMoverReach` of a mover: a short history cannot average one parent's choice, and the frame after a
-  sun's jump showed one parent's ray alone (the counts are literals in a branch the group takes together: read from a
-  variable in one loop they cost 2.4 ms every frame, and since the cell march they are variants of the passes,
-  `ST_GI_MERGE_ALL_PARENTS`, as one pipeline holding both counts kept the eight parents' registers every frame: 11.7 against
-  6.9 ms for the marches, 6.8 against 6.2 ms for the reduce, in the sun room at 3840 x 2160 with the cells. The renderer
-  picks the marches' variant by the frame's `HistoryLimits.x`; the reduce dispatches its one-parent variant over every probe
-  but those near a mover, then, where movers are, its other variant over those, each probe taken by one of them); a probe
-  whose parents all weigh nothing marches its own interval
-  (they read black before); each of cascades 1-2's sub-rays continues with the parent texel of its own direction (the
-  parents' tiles have `SubRays` times the child's directions a side); every start away from the probe (a bent ray's, the
-  top cascade's) has a guard, a step of its level that absorbs only solid voxels and gathers no light, so a start in a
-  wall's soft shell no longer reads the wall's outer face into a sealed room. Against the straight merge before it (lead-ins,
-  overlaps and the transmittance between probes in every cascade) it takes the Cornell grid's mean abs log2 error from
-  0.434 to 0.235, its points under a quarter of the reference from 36 to 1, the blotches (QuadraticResidual) from 7.05% to
-  4.1% in the Cornell box and 3.7% to 2.3% in the sun room, the audit rooms with GI on from 0.35 and 0.23 of the
-  triangle tracer's light to 0.51 and 0.57 (their walls from 3.5 m) and the ruin's characters from 0.35 and 0.27 to 0.75
-  and 0.54; `GPU.RadianceCascades` at 3840 x 2160 goes from 4.47 to 4.85 ms in the sun room and stays 4.82 ms in the yard
-  (Ultra 7.28 to 7.83 and 7.64 to 7.72 ms; medians of three interleaved rounds). Walls thinner than a voxel of the level a
-  cascade's march reads still pass light: the sealed room at High takes at most 0.0006 of the open room's light at a point
-  with the guard (up to 0.06 without it), but Low's 0.2 m voxels hold its walls faintly (up to 0.004 at a point against the bound's
-  0.0017), the paired rooms' shared wall lets up to 0.0047 of room A's light into room B at High (marched from level 0 in
-  every cascade, none: level 1's 0.2 m voxels straddle it), and the 0.2 m-wall room from 8 m reads 9% off; the voxels'
-  sub-voxel cells close that path (the cell march, above: the sealed room and the paired rooms within their bound at High,
-  Low and Ultra), but the 0.2 m-wall room's inside still reads 2.48 times the tracer's light (median, from 8 m: each voxel
-  keeps one radiance, and the trilinear runs at level 1 read the wall's sunlit outside; two radiances for two-sided voxels,
-  research P3 B, are not built) and its open side 9% off; a run of occupied samples reads the light at its first sample
-  and again at every sample up to `c_GIRefreshOccupancy` full, the layer in front of the surface it entered, never
-  deeper, so a thin wall's far face sends nothing through its near one; the miss rule: an unabsorbed ray continues into
-  the parents' merged rays, only the top cascade, leaving the clipmap, reads the sky; the orphan rule (High and Ultra:
-  `GlobalIlluminationLayout::OrphanWeight`, `u_GI.Merge.x`): a probe of cascades 1-2 whose parents weigh less than
-  `c_GIOrphanWeight` (0.01) in all (dead, in a solid, behind a wall: a nook) marches its own ray from its interval's
-  start on to the clipmap's end and the sky instead, blended in as the weight falls (`GIMarch.slang`'s
-  `GetOrphanShare`; Low has none:
+  voxels and let up to 0.056 of the open hall's light in); for every cascade but the first an occlusion-only lead-in from the probe
+  that absorbs only voxels at least `c_GILeadInOccupancy` full, and every cascade but the top marches
+  `ProbeCascadeLayout::Overlap` (a spacing) past its interval's end, so a surface just past a child's end, which lies in
+  its parents' lead-ins, is taken on the child's own line; gathering light in the lead-in instead took surfaces beside the
+  parent that the child never meets, up to 4.8 times the reference on the sun room's ceiling; a run of occupied samples reads
+  the light at its first sample and again at every sample up to `c_GIRefreshOccupancy` full, the layer in front of the
+  surface it entered, never deeper, so a thin wall's far face sends nothing through its near one; the merge
+  (`Include/GIMerge.slang`'s `MergeParents`): what a ray leaves unabsorbed continues into its eight parents' rays of the same
+  direction, weighted by `ProbeWeights`, every parent every frame (a parent tile with `SubRays` times the child's directions a
+  side gives the mean of the texels a child's texel holds); the miss rule: an
+  unabsorbed ray continues into the parents' merged rays, only the top cascade, leaving the clipmap, reads the sky; the
+  orphan rule (High and Ultra: `GlobalIlluminationLayout::OrphanWeight`, `u_GI.Orphan`): a probe of cascades 1-2 whose
+  parents weigh less than `c_GIOrphanWeight` (0.01) in all (dead, in a solid, behind a wall: a nook) marches its own ray on
+  to the clipmap's end and the sky instead, blended in as the weight falls (`GIMarch.slang`'s `GetOrphanShare`; Low has none:
   its coarse voxels hold thin walls so faintly that such rays went through them and lit the sealed room's floor; at 0.1 the
   Cornell box's settled blocks stepped 0.54% a frame, at 0.01 0.25%). The merge's dark had also darkened the floor and the
   tall box around a resting 0.7 m box in the Cornell box to about four times a path-traced reference's shade; with the rule
@@ -7273,7 +7241,7 @@ probe-field levels and local lights follow.
   and nothing measurable in the sun room (4.41 to 4.40 ms). Cascade 0's rays into the field keep the miss rule: there the
   rule changed nothing at High and cost 0.7 ms at 3840 x 2160, its groups waiting for their slowest ray), and
   `FieldReduce` (a group per cascade-0 probe, a thread per direction: cascade 0 marches cascade 1's 64 directions, each
-  each the merge's bent ray into a parent of cascade 1 continued by its ray of the same direction, into the field's ambient cube:
+  continued by cascade 1's merged ray of the same direction and gated by its own transmittance, into the field's ambient cube:
   six RGBA16F faces per cascade-0 probe, irradiance over pi and the sky share, normalized by the directions' cosine sum, which
   re-injection reads; and the same rays projected on the real spherical harmonics of bands 0-2, each band times the cosine
   lobe's factor over pi (1, 2/3, 1/4), less what a uniform radiance leaves in a coefficient through the 64 directions'
@@ -7429,10 +7397,10 @@ probe-field levels and local lights follow.
     place of the value never arrived, and a mean of 256 frames stood a few percent off), and the drawn field moves by at
     least a unit in its last place toward the mean while it differs (`BlendDrawn`). The depth moments blend once.
     Re-injection reads the frame's faces alone (`FrameField`, kept only by layouts that bounce: `HistoryLimits.y`).
-  - **Whole cycles once the light stands still** (wave 10, GI-4b). With one parent a ray chosen by the turn, a still view's
+  - **Whole cycles once the light stands still** (wave 10, GI-4b). The rays' rotation steps with the turn, so a still view's
     per-frame faces repeat every `c_GIHistoryTurns` frames, and a cycle's frames differ from each other by a fixed sampling
-    pattern (up to 12% of a face in the sun room). A running mean swings with the part of a cycle it holds, and it keeps the
-    bounces' climb (merged with every parent) for hundreds of frames: the sun room's view still drifted 2.4% 64 frames
+    pattern (up to 12% of a face in the sun room, measured with GI-2's merge: The bent merge, below). A running mean swings
+    with the part of a cycle it holds, and it keeps the bounces' climb for hundreds of frames: the sun room's view still drifted 2.4% 64 frames
     after it said it was settled (bound 0.7%). So once the light's inputs have stood still for the climb and
     `c_GIHistoryCycleDelayFrames` (5) more (`GlobalIllumination::GetHistoryCycleFrame`, `HistoryLimits.w`), cascade 0's
     probes average whole cycles: the first means restart at each cycle's first frame; during the first cycle what is drawn
@@ -7441,10 +7409,10 @@ probe-field levels and local lights follow.
     the change test does not shorten the history (a frame lies off a part of a cycle by the pattern, not a change); any
     change of the light's inputs ends the cycles instead, and a probe leaving them goes on from what is drawn (its last
     whole cycle). A probe the field brings in, or one that started again, joins at a cycle's start once it holds a cycle.
-    The delay: the first frames after the switch from every parent to one still carry its step through the bounces (with
-    none, the sun room drifted 0.48% largest, 0.22% mean). Measured 64 frames after "settled": the sun room 0.085%
-    (largest) and 0.0095% (mean), the yard 0, the Cornell box 0.058% and 0.0021%, the glowing box 0.071% and 0.012%. The
-    near probes keep the running means. Rejected: easing what is drawn toward the last cycle's mean (an eighth or a quarter
+    The delay: the climb's last frames still carry its step through the bounces (with none and GI-2's merge, the sun room
+    drifted 0.48% largest, 0.22% mean). Measured 64 frames after "settled": the sun room 0.0022% (largest) and 0.00003%
+    (mean), the yard 0, the Cornell box 0.0021% and 0.00001%, the glowing box 0.075% and 0.0098% (without the cycles 0.45%
+    and 0.091%, 0.11% and 0.013%, 2.3% and 0.25%, 0.089% and 0.017%). The near probes keep the running means. Rejected: easing what is drawn toward the last cycle's mean (an eighth or a quarter
     a frame) instead of holding it (the sun room 0.114%, Cornell 0.106%, and a second set of textures: 11 MB at High).
   - **Where the light changed the history is short** (`UpdateHistory`, per face, in the face's own noise, learned from
     consecutive frames): two frames running further than `c_GIHistoryChange.x` noises on one side (a light switched, a
@@ -7557,8 +7525,8 @@ probe-field levels and local lights follow.
   High, the sun room from a camera that has its walls, ceiling and window wall in reach): the regions' residual 1.83%
   against 2.53%, the lines into the corners against the one-bounce reference 0.187 against 0.395 in mean |log2|, the
   concave corners' darkest point 0.627 of the point 0.1 m out against 0.522; the white furnace's sphere 0.973 at its
-  center and 0.971 at its rim (High 0.977 and 0.970), off the grid 0.936 and 0.944 (High 0.895 and 0.975; with GI-2's
-  bent merge Ultra 0.991 and 0.989, off the grid 0.963 and 0.975): that rim is a defect, held to 6% (more of the near
+  center and 0.971 at its rim (High 0.977 and 0.970), off the grid 0.936 and 0.944 (High 0.895 and 0.975): that rim is a
+  defect, held to 6% (more of the near
   probes lie within two voxels of the sphere's side, where they lose the rays that skim it). LookDev
   (`blotch.py`, 1920 x 1080, no AA, High against Ultra; captures/gi/g2 of the wave's plan): the sun room 3.86% to 3.68%
   (its window wall, 5.5 m off, and its ceiling lie in the fade), its high sun 4.69% to 4.50%, the red floor 3.47% to 3.27%,
@@ -7884,9 +7852,27 @@ probe-field levels and local lights follow.
   - **The thin gap against the tracer** ("A thin gap takes field light beyond the finest voxels", above): the tracer's
     light 0.02-0.2, 0.2-0.5 and 0.5-1 m under the yard's car, 0.30, 0.093 and 0.053 of the open ground's, bounds High's
     inner bands from both sides.
+- **The bent merge, tried and not kept** (wave 10, GI-2 to GI-4c; research/gi-wave10.md, W10-GI-2): the bilinear fix
+  (Sannikov's, in 3D with eight parents): a child's ray ran bent from its interval's start to where a parent's ray of its
+  direction starts and that parent's ray continued it, one parent a ray and frame chosen by the weights at the history's
+  turn, every parent while the history was short or a mover near, a one-step guard instead of the lead-in, and the
+  transmittance to the parents in cascade 0 only. Against the merge above it took the Cornell grid's mean abs log2 error
+  from 0.434 to 0.235 and its points under a quarter of the reference from 36 to 1, the blotches (QuadraticResidual) from
+  7.05% to 4.1% in the Cornell box and 3.7% to 2.3% in the sun room, the audit rooms' walls with GI on from 0.35 and 0.23
+  of the triangle tracer's light to 0.51 and 0.57 and the ruin's characters from 0.35 and 0.27 to 0.75 and 0.54. It failed
+  ten cases this merge passes: a moving prop's shade on the ground beside it (2465 against at least 4286), the Cornell
+  box's far corners (0.39 against at least 0.52), the thin gap (0.142 against 0.116), the yard's car (2.58 against 1.7)
+  and the near probes against the one-bounce reference (0.578 against 0.21) even with every parent every frame (a parent's
+  ray starts from the parent, so a child beside an occluder takes light the occluder hides from it); the thin-wall room's
+  open side, a stopping box's shade, a slowly turning sun, the Cornell room's faces and the near probes' blotches only
+  with every parent every frame, at 2.3 times the stage's cost. Measured over the 106 GI cases (GI-4c): the transmittance
+  in every cascade 15 failing (the Cornell box twice as bright), an overlap of a spacing 17, both 18, the skimming
+  parents' weight in the near pass 10 (no help), the march's own rays straight and only the field's bent 12, the reverse
+  16 (the sealed and paired rooms leak). None of its code is kept; the history's whole cycles (History), made for it,
+  stay: this merge's rays turn with the same cycle.
 - **What it cannot do** (so far): the history (above) takes 5-18% off the clouds by `blotch.py`'s measure: what is left
-  is the probes' own interpolation, 0.5 m apart, and the walls' color bleeding. The white furnace's sphere reads 0.979
-  at its center (0.979 before the history), 0.947 off the probes' grid (0.892 before the bent merge, GI-2), a glowing
+  is the probes' own interpolation, 0.5 m apart, and the walls' color bleeding. The white furnace's sphere reads 0.975
+  at its center (0.979 before the history), 0.892 off the probes' grid (0.902), a glowing
   closed box 5-9% low with one bounce; the tests hold what is measured, 3% is the goal. The Cornell box's probes beside
   the panel catch it with one ray in some turns: its settled blocks step up to 0.27% a frame (0.25% elsewhere). Light
   that changes keeps a history of a few jumps of its change: a slow sun's bounce trails it by about two jumps (half a

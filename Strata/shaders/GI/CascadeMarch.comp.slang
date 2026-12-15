@@ -1,6 +1,6 @@
 #include "Include/Common.slang"
 
-#include "Include/GIMarch.slang"
+#include "Include/GIMerge.slang"
 
 // One cascade's rays (Docs/DeveloperGuide.md, "Global illumination"), cascades top down from the top to 1 (FieldReduce.comp marches
 // cascade 0): a thread per atlas texel (probe.xy * a + direction texel, probe.z), from the probe as ProbeValidity.comp moved it off
@@ -8,15 +8,17 @@
 // accumulates what the turned rays see; this cascade keeps no history of its own). The texel is the mean of s x s sub-rays
 // spread over it (ProbeCascadeLayout::SubRays): one ray a texel catches a source smaller than the texel whole or not at all (the
 // sun room's floor patch, half a texel of cascade 2 seen from the north wall, lit some probes three times over and left their
-// neighbours dark). Each sub-ray of a cascade below the top is the merge's bent ray (Include/GIMerge.slang): from its interval's
-// start to where one parent's ray of the sub-ray's own direction starts, continued by that ray. Where its parents weigh too
-// little in all (all dead: a nook), the probe marches on itself to the clipmap's end and the sky (GIMarch.slang's
-// GetOrphanShare). The top cascade marches its own interval until its rays leave every level and reads the sky. A dead probe
-// writes zero. The near cascades (GlobalIlluminationLayout::NearProbes) march alike from their own grids in the
-// CascadeMarchNear variant (ST_GI_NEAR_PASS), the last merging the top cascade's rays (GetParentCoordinate).
-// Output: rgb the merged light (scaled luminance), a the merged transmittance to the sky.
-
-#include "Include/GIMerge.slang"
+// neighbours dark). Each ray marches GIMarch.slang's march over [start - lead-in, end + overlap): the lead-in reaches back to the
+// probe for every cascade but the first and only absorbs, so a wall between a child's interval and its parents' is crossed by a
+// marched side; the overlap (ProbeCascadeLayout::Overlap) takes what lies just past the interval's end on the child's own line.
+// A dead probe writes zero. The near cascades (GlobalIlluminationLayout::NearProbes) march alike from their own grids in the
+// CascadeMarchNear variant (ST_GI_NEAR_PASS), the last continuing into the top cascade's merged rays (GetParentCoordinate).
+// The miss rule: what a texel's rays leave unabsorbed continues into the next cascade's merged ray (Include/GIMerge.slang's
+// MergeParents), never into the sky; where its parents weigh too little in all (none seen: a nook), the probe marches on itself to
+// the clipmap's end and the sky (GIMarch.slang's GetOrphanShare). Else only the top cascade, marching until it leaves every level,
+// reads the sky. Output: rgb the merged light (scaled luminance), a the merged transmittance to the sky.
+// One march call in the sub-rays' loop for the top cascade and the others alike (the top's end is negative): a second call site
+// of the cell march in this pass held its registers twice (13.0 against 6.8 ms at 3840 x 2160, High, the sun room).
 
 Texture3D<float4> u_Validity : register(t57);
 [vk::image_format("rgba16f")] RWTexture3D<float4> o_Atlas : register(u0);
@@ -44,65 +46,38 @@ void main(uint3 globalID : SV_DispatchThreadID)
 	uint minimumLevel = u_Pass.MinimumLevel;
 
 	uint subRays = max(u_Pass.SubRays, 1u);
-	// The guard at the interval's start (GIMerge.slang's GetMergeGuard).
-	float guard = GetMergeGuard(minimumLevel);
-	// One parent a sub-ray and frame; every parent by its weight while the frame's history may hold fewer than
-	// ST_GI_MERGE_SHORT_FRAMES frames (FieldReduce.comp's rule, frame-wide here: these cascades keep no history, and their one
-	// choice reaches cascade 0's short history as noise: the frame after a sun's jump, a switched panel). The renderer picks the
-	// variant compiled for the frame (ST_GI_MERGE_ALL_PARENTS: every parent): the count as a literal in a pipeline of its own, as
-	// one pipeline that held both branches kept the eight parents' registers every frame (11.7 against 6.9 ms at 3840 x 2160, High,
-	// the sun room, with the cells).
-#ifdef ST_GI_MERGE_ALL_PARENTS
-	const uint parents = 8u;
-#else
-	const uint parents = 1u;
-#endif
 	float4 own = float4(0.0, 0.0, 0.0, 0.0);
 	float leftShare = 0.0;
 	[loop]
 	for (uint sub = 0u; sub < subRays * subRays; sub++)
 	{
 		// The sub-ray's direction: OctahedralDecode of its point in the texel (GetTileDirection's arithmetic at that point).
-		uint2 offset = uint2(sub % subRays, sub / subRays);
-		float2 position = (float2(texel) + (float2(offset) + 0.5) / float(subRays)) / float(a) * 2.0 - 1.0;
+		float2 position = (float2(texel) + (float2(sub % subRays, sub / subRays) + 0.5) / float(subRays)) / float(a) * 2.0 - 1.0;
 		float3 n = float3(position, 1.0 - abs(position.x) - abs(position.y));
 		float fold = max(-n.z, 0.0);
 		n.x += n.x >= 0.0 ? -fold : fold;
 		n.y += n.y >= 0.0 ? -fold : fold;
-		float3 direction = RotateFrameDirection(normalize(n));
-		if (top)
-		{
-			bool left;
-			float3 hit;
-			float4 ray = MarchRayFrom(origin, direction, start + guard, end, true, minimumLevel, guard, left, hit);
-			own += ray;
-			if (left)
-				leftShare += ray.a;
-		}
-		else
-		{
-			// The merge (Include/GIMerge.slang's MergeBentRays), each parent continuing with its texel of the sub-ray's own direction:
-			// the parents' tiles have SubRays times this tile's texels a side.
-			uint seed = GetMergeSeed(probe, texel, sub);
-			own += MergeBentRays(probe, texel * subRays + offset, origin, direction, start, end, minimumLevel, guard, seed, parents);
-		}
+		bool left;
+		float3 hit;
+		float4 ray = MarchRay(origin, RotateFrameDirection(normalize(n)), start, end, top, minimumLevel, left, hit);
+		own += ray;
+		if (left)
+			leftShare += ray.a;
 	}
 	own /= float(subRays * subRays);
 	leftShare /= float(subRays * subRays);
 
-	float4 merged;
+	// The top cascade's rays that left every level read the sky (the texel's direction); the others' rest merges the next cascade.
+	float4 rest = float4(0.0, 0.0, 0.0, 0.0);
 	if (top)
+		rest = own.a > 0.0 ? float4(GetSkyRadiance(RotateFrameDirection(GetTileDirection(texel, a))), 1.0) * (leftShare / own.a) : float4(0.0, 0.0, 0.0, 0.0);
+	else if (own.a > 0.0)
 	{
-		// The top cascade's rays that left every level read the sky (the texel's direction).
-		float4 sky = own.a > 0.0 ? float4(GetSkyRadiance(RotateFrameDirection(GetTileDirection(texel, a))), 1.0) * (leftShare / own.a) : float4(0.0, 0.0, 0.0, 0.0);
-		merged = float4(own.rgb + own.a * sky.rgb, own.a * sky.a);
-	}
-	else
-	{
-		merged = own;
-		float orphan = GetOrphanShare(GetParentWeight(probe));
+		float parentWeight;
+		rest = MergeParents(probe, texel, a, parentWeight);
+		float orphan = GetOrphanShare(parentWeight);
 		if (orphan > 0.0)
-			merged = lerp(merged, MarchOrphanRay(origin, RotateFrameDirection(GetTileDirection(texel, a)), start, minimumLevel), orphan);
+			rest = lerp(rest, MarchOrphanRay(origin, RotateFrameDirection(GetTileDirection(texel, a)), end, minimumLevel), orphan);
 	}
-	o_Atlas[globalID] = merged;
+	o_Atlas[globalID] = float4(own.rgb + own.a * rest.rgb, own.a * rest.a);
 }

@@ -4,13 +4,13 @@
 #include "Include/SphericalHarmonics.slang"
 
 // Cascade 0 and the irradiance field (Docs/DeveloperGuide.md, "Global illumination"): a group per cascade-0 probe, a thread per
-// direction of its tile (cascade 1's directions: the layout gives cascade 0 as many). Each thread takes the merge's bent ray
-// (Include/GIMerge.slang, as CascadeMarch merges: from its interval's start to a parent chosen by the probe's weights, continued
-// by that parent's ray of the same direction) and adds it, times the direction's solid angle and its cosine to each face's axis,
-// to the probe's ambient cube; its straight ray over the interval and a spacing past it gives only the depth moments below; the group sums the faces. Six faces (+X, -X, +Y, -Y, +Z, -Z) at
-// (3x + f % 3, 2y + f / 3, z): rgb irradiance over pi (the radiance of a white Lambertian surface facing the face's axis), a the
-// share of the sky the face sees, each normalized by its directions' cosine sum (C_f: a uniform radiance gives every face exactly
-// that radiance). Every direction is gated by its own ray: a separate reduce of a 16-direction cascade 0 gated four of cascade
+// direction of its tile (cascade 1's directions: the layout gives cascade 0 as many). Each thread marches its own ray over cascade
+// 0's interval and overlap (GI/CascadeMarch.comp's march), continues it into cascade 1's merged ray of the same direction (the
+// probe's weights over its eight parents: Include/GIMerge.slang, as CascadeMarch merges) and adds the result, times the direction's
+// solid angle and its cosine to each face's axis, to the probe's ambient cube; the group sums the faces. Six faces (+X, -X, +Y, -Y,
+// +Z, -Z) at (3x + f % 3, 2y + f / 3, z): rgb irradiance over pi (the radiance of a white Lambertian surface facing the face's
+// axis), a the share of the sky the face sees, each normalized by its directions' cosine sum (C_f: a uniform radiance gives every
+// face exactly that radiance). Every direction is gated by its own ray: a separate reduce of a 16-direction cascade 0 gated four of cascade
 // 1's directions at once by one coarse ray (a wall beside the probe hid light its other directions reach, about a fifth of a
 // room's bounce). A dead probe writes zero.
 // The probe's visibility for the forward gather (DDGI's depth moments, Majercik et al. 2019; ideas only): each ray's distance
@@ -53,7 +53,7 @@
 // bits in every dispatch, because the same sequence of frames must give the same field to the byte. Left free, one driver
 // (NVIDIA 621.1) ran these sums in two ways from dispatch to dispatch, a unit in the last place apart: a face of one probe and
 // the harmonics of some 180. `precise` does not reach into a called function, a dot or a square root: what feeds the sums
-// declares it where it is computed (GetTileSolidAngle, ProbeSHBasisPrecise). The march and the octahedral mapping,
+// declares it where it is computed (GetTileSolidAngle, MergeParents, ProbeSHBasisPrecise). The march and the octahedral mapping,
 // shared with GI/CascadeMarch.comp, are as they were: what they give never differed.
 // The finest near cascade (GlobalIlluminationLayout::NearProbes) runs this pass on its own grid and textures in the FieldReduceNear
 // variant (ST_GI_NEAR_PASS): its interval and directions from its places, continued into the next near cascade's merged rays
@@ -152,9 +152,6 @@ groupshared float s_DrawnLuminance[6];
 groupshared float s_OutputWeight;
 // The distance from the probe to the nearest region where something moves (asuint of a float >= 0: uints order alike).
 groupshared uint s_RegionDistance;
-// Whether this variant of the pass takes the group's probe: the one-parent variant those far from movers, the variant that merges
-// every parent (ST_GI_MERGE_ALL_PARENTS) every probe while the frame's history is short and those near a mover otherwise.
-groupshared uint s_Mine;
 
 // The history's arithmetic is `precise` and written out (no dot, lerp or smoothstep, which `precise` does not reach into): the
 // weight decides every blended bit, and the same frames must give the same field in every compile of the pass.
@@ -370,9 +367,9 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 #endif
 	float spacing = u_Pass.Interval.x;
 	float3 move = DecodeProbeMove(validity, spacing);
-	// The straight rays' reach for the depth moments, and what passes them counts there: farther than any point the gather asks
-	// about (a cell's diagonal, sqrt(3) spacings, plus the view bias) as far as the interval's end plus a spacing reaches.
-	float missDistance = u_Pass.Interval.z + spacing;
+	// What passes the march counts at its end: farther than any point the gather asks about (a cell's diagonal, sqrt(3)
+	// spacings, plus the view bias).
+	float missDistance = u_Pass.Interval.z;
 	if (index < ST_GI_FIELD_DIRECTIONS)
 	{
 		s_Distances[index] = float2(missDistance, missDistance * missDistance);
@@ -397,39 +394,6 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 		InterlockedMin(s_RegionDistance, asuint(nearest));
 	}
 	GroupMemoryBarrierWithGroupSync();
-	// One parent a ray while the frame's history may hold ST_GI_MERGE_SHORT_FRAMES frames or more: the running means then average
-	// the parents over the turns. While it may hold fewer (u_GI.HistoryLimits.x: a history that started again climbing back, a
-	// light's jump) and near a mover (whose history holds a few frames), every parent by its weight: a short history cannot average
-	// a single parent's choice, and the frame after a sun's jump drew one parent's ray alone, dark for a frame. Frame-wide and by
-	// the movers' regions, not by each probe's own count: the change test shortens a probe's history where one parent's frame
-	// differs from the eight's mean, and a probe that chose by its own count went on switching between the two.
-	// The count is a literal of the pass's variant (ST_GI_MERGE_ALL_PARENTS: every parent), as one pipeline that held both counts
-	// kept the eight parents' registers every frame (6.8 against 6.0 ms at 3840 x 2160, High, the sun room, with the cells; 11.7
-	// against 10.3 at Ultra): the renderer dispatches the variant with every parent alone in a frame whose history may be short, and
-	// in the others the one-parent variant over every probe but those near a mover, then, where movers are, the variant with every
-	// parent over those. Each probe is taken by one of them; the group's decision is uniform, so its threads return together.
-	if (index == 0u)
-	{
-#ifdef ST_GI_NEAR_PASS
-		float reach = ST_GI_HISTORY_MOVER_REACH.y * u_GI.FieldOrigin.w;
-#else
-		float reach = ST_GI_HISTORY_MOVER_REACH.y * spacing;
-#endif
-		bool nearMover = u_GI.HistoryRegions.x > 0u && asfloat(s_RegionDistance) < reach;
-#ifdef ST_GI_MERGE_ALL_PARENTS
-		s_Mine = u_GI.HistoryLimits.x < ST_GI_MERGE_SHORT_FRAMES || nearMover ? 1u : 0u;
-#else
-		s_Mine = nearMover ? 0u : 1u;
-#endif
-	}
-	GroupMemoryBarrierWithGroupSync();
-	if (s_Mine == 0u)
-		return;
-#ifdef ST_GI_MERGE_ALL_PARENTS
-	const uint parents = 8u;
-#else
-	const uint parents = 1u;
-#endif
 	if (live)
 	{
 		// From the probe as ProbeValidity.comp moved it off a surface it sat on.
@@ -440,9 +404,8 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 		{
 			uint2 texel = uint2(direction % a, direction / a);
 			float3 d = RotateFrameDirection(GetTileDirection(texel, a));
-			// The straight ray from the probe: its hits are the probe's visibility (the depth moments), and without parents its light.
-			// With parents it is the moments alone and marches without the cells (Include/GIMarch.slang): the moments' filtered depth
-			// gains nothing from a cell-sharp hit (no GI case moved), and the cells cost this ray 0.44 ms at 3840 x 2160 at High.
+			// The ray over the interval and its overlap: its hits are the probe's visibility (the depth moments). With parents it
+			// marches without the cells (Include/GIMarch.slang's MarchRay).
 			bool left;
 			float3 hit;
 			float4 ray = MarchRay(origin, d, u_Pass.Interval.y, missDistance, false, u_Pass.MinimumLevel, left, hit, !hasParents);
@@ -452,15 +415,11 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 				float passed = max(1.0 - hit.z, 0.0);
 				s_Distances[direction] = (hit.xy + passed * float2(missDistance, missDistance * missDistance)) / max(hit.z + passed, 1e-6);
 			}
-			// The light: the merge's bent ray (Include/GIMerge.slang) into cascade 1's texel of the same index, which holds the same
-			// turned direction (every cascade turns alike, and cascade 0 marches cascade 1's directions).
-			float4 light = ray;
-			if (hasParents)
-			{
-				float guard = GetMergeGuard(u_Pass.MinimumLevel);
-				uint seed = GetMergeSeed(probe, texel, 0u);
-				light = MergeBentRays(probe, texel, origin, d, u_Pass.Interval.y, u_Pass.Interval.z, u_Pass.MinimumLevel, guard, seed, parents);
-			}
+			// What the ray leaves continues into cascade 1's merged ray (Include/GIMerge.slang): its texel of the same index holds the
+			// same turned direction (every cascade turns alike, and cascade 0 marches cascade 1's directions).
+			float parentWeight;
+			float4 rest = ray.a > 0.0 && hasParents ? MergeParents(probe, texel, a, parentWeight) : float4(0.0, 0.0, 0.0, 0.0);
+			precise float4 light = float4(ray.rgb + ray.a * rest.rgb, ray.a * rest.a);
 			float solidAngle = GetTileSolidAngle(texel, a, u_GI.SolidAngleNorms.x);
 			precise float4 value = light * solidAngle;
 			if (direction < ST_GI_FIELD_DIRECTIONS)
@@ -641,8 +600,8 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 				bool goesOn = frames > 0.0;
 				float previousFrames = frames;
 				// Whole cycles (cascade 0): once the renderer's inputs have stood still past the bounces' climb, every turn a
-				// cycle of ST_GI_HISTORY_TURNS frames shows the same per-frame faces again (one parent a ray, its strata and the
-				// rotation stepping with the turn), so a running mean swings with the part of a cycle it holds, and keeps the
+				// cycle of ST_GI_HISTORY_TURNS frames shows the same per-frame faces again (the rotation stepping with the turn),
+				// so a running mean swings with the part of a cycle it holds, and keeps the
 				// climb's frames for hundreds of frames: a settled view drifted 2.4% after it said it was settled (the sun room).
 				// The mean of a whole cycle holds neither; what is drawn takes it at each cycle's end and holds it meanwhile.
 #ifndef ST_GI_NEAR_PASS

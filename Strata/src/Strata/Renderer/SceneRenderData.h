@@ -826,7 +826,7 @@ namespace Strata
 		constexpr float c_GIStepVoxels = 0.75f;          // Marches step this many voxels of the level they sample
 		// The light (GI/VoxelInject.comp, GI/CascadeMarch.comp, GI/FieldReduce.comp, Include/GIField.slang).
 		constexpr float c_GIOccupancyGain = 2.5f;        // A sample absorbs saturate(occupancy * this): a wall two voxels thick is opaque
-		constexpr float c_GILeadInOccupancy = 0.3f;      // The lead-in (the orphan rays', the merge's guard) absorbs only voxels at least this full
+		constexpr float c_GILeadInOccupancy = 0.3f;      // The lead-in absorbs only voxels at least this full (correction 2: not masked ones twice)
 		// A probe of cascades 1 and up that a surface covers moves along the surface's normal by up to this many voxels of its
 		// cascade's minimum level (ProbeValidity.comp): a probe plane on a wall's face would otherwise die, leaving its children
 		// one parent metres away whose view they take.
@@ -943,19 +943,13 @@ namespace Strata
 		// more than c_GIHistoryMove spacings starts again.
 		constexpr uint32_t c_GIHistoryFrames = 256;
 		constexpr uint32_t c_GIHistoryTurns = 32;
-		// Once the light's inputs stand still, a turn's per-frame faces repeat every c_GIHistoryTurns frames (one parent a ray,
-		// chosen by the turn), and a running mean swings with the part of a cycle it holds and keeps the bounces' climb for hundreds
-		// of frames (the sun room drifted 2.4% after it said it was settled). From c_GIHistoryCycleDelayFrames after the climb
-		// (its last frames merge every parent: frames that close to the switch to one parent still carry its step through the
-		// bounces) cascade 0's probes average whole cycles, and what is drawn takes each cycle's mean at its end and holds it
-		// (GI/FieldReduce.comp, SceneRenderer's SettleGlobalIllumination).
+		// Once the light's inputs stand still, a turn's per-frame faces repeat every c_GIHistoryTurns frames (the rotation steps
+		// with the turn), and a running mean swings with the part of a cycle it holds and keeps the bounces' climb for hundreds of
+		// frames (the sun room drifted 2.4% after it said it was settled). From c_GIHistoryCycleDelayFrames after the climb (a
+		// margin: the climb's last frames still carry its step through the bounces) cascade 0's probes average whole cycles, and
+		// what is drawn takes each cycle's mean at its end and holds it (GI/FieldReduce.comp, SceneRenderer's
+		// SettleGlobalIllumination).
 		constexpr uint32_t c_GIHistoryCycleDelayFrames = 5;
-		// The parent choice's strata follow the turns' radical inverse (Include/GIMerge.slang's MergeBentRays), a whole number of bits.
-		static_assert((c_GIHistoryTurns & (c_GIHistoryTurns - 1)) == 0 && c_GIHistoryTurns > 1, "c_GIHistoryTurns is a power of two");
-		// Cascade 0's probes merge every parent by its weight while the frame's history limit is lower than this (a history climbing
-		// back after it started again or the light jumped) or something moves near them, else one parent a ray and frame
-		// (GI/FieldReduce.comp).
-		constexpr float c_GIMergeShortFrames = 8.0f;
 		constexpr glm::vec2 c_GIHistoryChange { 3.0f, 6.0f };
 		constexpr glm::vec2 c_GIHistoryDrift { 1.2f, 2.4f };
 		constexpr float c_GIHistoryDriftRate = 0.25f;
@@ -1107,10 +1101,9 @@ namespace Strata
 			glm::vec4 HistoryTuning[4];
 			// x: the frame's regions where something moves (GIHistoryRegion, at most c_GIMaxHistoryRegions); yzw unused.
 			glm::uvec4 HistoryRegions;
-			// x: the orphan rays' parent weight (GlobalIlluminationLayout::OrphanWeight; 0: none, a probe's rays always merge its
-			// parents'); y: the frame's turn in the history's cycle, turn mod c_GIHistoryTurns (Include/GIMerge.slang's parent
-			// choice); zw unused.
-			glm::vec4 Merge;
+			// x: the orphan rays' parent weight (GlobalIlluminationLayout::OrphanWeight; 0: none, a probe's rays past its interval
+			// always merge its parents'); yzw unused.
+			glm::vec4 Orphan;
 			// The near probes (GlobalIlluminationLayout::NearProbes), read by their passes alone (ST_GI_NEAR_PASS: the field's
 			// passes declare the constants without them): xyz their grids' minimum corner, camera-relative (near cascade k's probe i
 			// at + (i + 0.5) of its spacings), w the finest's spacing (m).
@@ -1139,7 +1132,7 @@ namespace Strata
 		{
 			glm::uvec4 Grid;          // xyz: the cascade's probes per axis; w: the cascade
 			glm::uvec4 ParentGrid;    // xyz: the next cascade's probes per axis (0 for the top one); w: its directions per axis
-			glm::vec4 Interval;       // x: spacing (m); y: the interval's start, z: its end (m; negative for the top: until the ray leaves); w: 1 where the merge's weights take the transmittance to the parents (ProbeWeights)
+			glm::vec4 Interval;       // x: spacing (m); y: the interval's start, z: its end plus its overlap (m; negative for the top: until the ray leaves); w: lead-in (m)
 			uint32_t DirectionsPerAxis;
 			uint32_t MinimumLevel;    // The finest voxel level its samples read
 			uint32_t Level;           // VoxelInject: the level it lights

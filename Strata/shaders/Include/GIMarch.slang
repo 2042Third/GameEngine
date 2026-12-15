@@ -116,7 +116,7 @@ float FindSolidCell(float3 origin, float3 direction, float t0, float t1, uint le
 #endif
 
 #ifdef ST_GI_CELL_MARCH
-// A ray that entered a solid cell at `solidT` (found in `level`'s cells): it ends there, in its lead-in too, and takes the light
+// A ray that entered a solid cell at `solidT` (found in `level`'s cells) past its interval's start: it ends there and takes the light
 // read half a cell of that level before the cell, no earlier than where the ray began (`firstT`), as a run's first sample (a ray
 // already in a run keeps that run's light), by the transmittance it reached the cell with. The light is read from the finest
 // level holding that point (minimum level 0): the cells say where the surface is, and a coarser level's voxel there holds a thin
@@ -142,7 +142,7 @@ void TakeSolidCell(float3 origin, float3 direction, float solidT, uint level, fl
 
 // One ray's own light (rgb, scaled luminance) and transmittance (a) over [start - leadIn, end) (top: until it leaves every level,
 // `left`), from `minimumLevel` up, ST_GI_STEP_VOXELS voxels of the level sampled a step, front to back. The lead-in (meters
-// before `start`: the orphan rays' and the merge's guard, GIMerge.slang) absorbs only solid voxels (partial ones,
+// before `start`: back to the probe for every cascade but the first, ProbeCascadeLayout::LeadIn) absorbs only solid voxels (partial ones,
 // alpha-masked or the layer in front of a face on the grid, are taken once, in the interval) and gathers no light. Each run of
 // occupied samples takes the light read at its samples up to ST_GI_REFRESH_OCCUPANCY full (the layer in front of the surface the
 // ray entered; one read at the run's first sample and nothing deeper, so a thin wall's sunlit far face never lights its near
@@ -155,10 +155,12 @@ void TakeSolidCell(float3 origin, float3 direction, float solidT, uint level, fl
 // sample to `end` (the stretch after the last sample too: a wall there was crossed by neither this ray nor the parent's ray that
 // continues it from `end`): the trilinear occupancy, sampled every ST_GI_STEP_VOXELS voxels, let rays through walls thinner than
 // its tent at grazing angles and through coarse voxels a thin wall half fills (the paired and sealed rooms' leaks). A ray that
-// starts in a solid leaves it first (FindSolidCell: a probe in a wall's surface cells). A solid cell ends the ray with the light
-// before it (TakeSolidCell), in the lead-in too: a lead-in is a stretch no other ray covers with light (a bent ray's guard, the
-// orphans' and the top cascade's), and rays closed there without it darkened what they saw (a glowing closed box's floor read
-// 0.88 of its emission, bound 0.9).
+// starts in a solid leaves it first (FindSolidCell: a probe in a wall's surface cells). A solid cell past `start` ends the ray with
+// the light before it (TakeSolidCell); one in the lead-in closes the ray without light, as a solid voxel there does: the lead-in
+// runs over what the cascade below covered with light (its interval and overlap, from a probe at most a spacing away), so a stop
+// there that took light counted a wall's face twice or read the far side of a thin wall (lit, with a top cascade that marched one
+// step of lead-in: the sealed room at Low 29.8 times its bound, the sealed hall 2.4 times; Docs/DeveloperGuide.md, "Global
+// illumination": The merge).
 float4 MarchRayFrom(float3 origin, float3 direction, float start, float end, bool top, uint minimumLevel, float leadIn, out bool left,
 	out float3 hit, bool cells = true)
 {
@@ -216,6 +218,13 @@ float4 MarchRayFrom(float3 origin, float3 direction, float start, float end, boo
 		previousOccupancy = occupancy;
 		previousLevel = finest;
 		[branch]
+		if (solidT >= 0.0 && solidT < start)
+		{
+			if (solidT > 0.0)
+				hit += hitTransmittance * float3(solidT, solidT * solidT, 1.0);
+			transmittance = 0.0;
+			break;
+		}
 		if (solidT >= 0.0)
 		{
 			TakeSolidCell(origin, direction, solidT, solidLevel, firstT, inRun, light, runWeight, runRadiance, transmittance, hit, hitTransmittance);
@@ -268,22 +277,25 @@ float4 MarchRayFrom(float3 origin, float3 direction, float start, float end, boo
 	return float4(light, transmittance);
 }
 
-// MarchRayFrom without a lead-in: a cascade's own rays (the merge's bent rays continue each other from the probe on, so nothing
-// before an interval's start is left to absorb). `cells` false marches through the trilinear occupancy alone where the passes
-// compiled with the cells keep it (a ray whose light the merge replaces: FieldReduce.comp's straight ray, its depth moments only).
+// MarchRayFrom with the pass's lead-in (u_Pass.Interval.w: ProbeCascadeLayout::LeadIn): a cascade's own rays. `cells` false
+// marches through the trilinear occupancy alone where the passes compiled with the cells keep it (FieldReduce.comp's rays of a
+// probe with parents: the merge's parents' rays carry the cells' stops, and the cells in cascade 0's rays cost 0.44 ms at
+// 3840 x 2160, High, and took a stopping prop's light 7.0% out of its two forms' range against 4.2%).
 float4 MarchRay(float3 origin, float3 direction, float start, float end, bool top, uint minimumLevel, out bool left, out float3 hit, bool cells = true)
 {
-	return MarchRayFrom(origin, direction, start, end, top, minimumLevel, 0.0, left, hit, cells);
+	return MarchRayFrom(origin, direction, start, end, top, minimumLevel, u_Pass.Interval.w, left, hit, cells);
 }
 
-// The share of a probe's rays that it marches on itself (GIMerge.slang's MarchOrphanRay) instead of the merge's bent rays: 0 where
-// its eight parents in the next cascade weigh u_GI.Merge.x or more in all (their trilinear weights times their validity; all
-// eight weigh 1), rising to 1 where none weighs anything (all of them dead, inside walls and solids: a nook's). Only the cascades
-// above the first (CascadeMarch.comp) march such rays: cascade 0's into the field (FieldReduce.comp) changed nothing at High and
-// cost 0.7 ms at 3840 x 2160 (its groups wait for their slowest ray).
+// The share of a probe's rays past its interval that it marches on itself (GIMerge.slang's MarchOrphanRay) instead of taking its
+// parents' merged rays: 0 where its eight parents in the next cascade weigh u_GI.Orphan.x or more in all (their trilinear weights
+// times their validity and the transmittance to them; all eight weigh 1), rising to 1 where it sees none. A probe in a nook whose
+// parents lie behind the room's walls and inside the object beside it took the merge's dark there ("no visible parent: dark"):
+// the Cornell box's nook behind its tall box read a fourteenth of the reference from the look-dev's camera, and the room's gi view
+// had 3138 black pixels at High. Only the cascades' merge (CascadeMarch.comp) marches such rays: cascade 0's into the field
+// (FieldReduce.comp) changed nothing at High and cost 0.7 ms at 3840 x 2160 (its groups wait for their slowest ray).
 float GetOrphanShare(float parentWeight)
 {
-	float weight = u_GI.Merge.x;
+	float weight = u_GI.Orphan.x;
 	return weight > 0.0 ? 1.0 - saturate(parentWeight / weight) : 0.0;
 }
 

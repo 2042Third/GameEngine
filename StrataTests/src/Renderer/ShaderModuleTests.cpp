@@ -406,10 +406,9 @@ TEST_SUITE("Renderer.ShaderModules")
 			}
 			CHECK(fusable == 0);
 		}
-		// Twenty-seven entries (VoxelFill's arithmetic is integer only): fifteen passes, the cell variants of the four marches and
-		// reduces (CascadeMarch and FieldReduce, each also near) and the variants of those eight that merge every parent. Thousands
-		// of operations among them.
-		CHECK(giEntries == 27);
+		// Nineteen entries (VoxelFill's arithmetic is integer only): fifteen passes and the cell variants of the four marches and
+		// reduces (CascadeMarch and FieldReduce, each also near). Thousands of operations among them.
+		CHECK(giEntries == 19);
 		CHECK(operations > 1000);
 	}
 

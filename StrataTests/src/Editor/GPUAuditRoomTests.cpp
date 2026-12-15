@@ -506,12 +506,11 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 	TEST_CASE("The audit rooms with their fitted probes against the triangle tracer")
 	{
 		// Each room's walls (the far one from 3.5 m; it, and the side walls beyond, from 11.5 m) and floor, in the three lights.
-		// With the bent merge (GI-2) GI on reads the walls at 0.51 (the ruin) and 0.57 (Room 1) of the reference from 3.5 m and the
-		// floors at 0.55 and 0.57 (0.35, 0.34, 0.23 and 0.24 with 0.9.0's straight merge), and the probe baked without GI at twice
-		// and four times the reference, so GI on and off are still 2 and 2.8 stops apart (gate line 9 asks within one stop of the
-		// reference and of GI off); from 11.5 m the far wall lies beyond High's field (7.5 m at full weight and a 2 m fade around
-		// the camera), so GI on there is the probe's light. The floor in the field alone (the gi view) from 3.5 m reads 0.54 in the
-		// ruin and 0.56 in Room 1 (0.33 and 0.24 before). The minimums are about 0.9 of the measures.
+		// 0.9.0 measures the field at a third (the ruin) and a fifth (Room 1) of the reference from 3.5 m, and the probe baked
+		// without GI at twice and four times it; from 11.5 m the far wall lies beyond High's field (7.5 m at full weight and a 2 m
+		// fade around the camera), so GI on there is the probe's light. The bounds hold those values (gate line 9 asks within one
+		// stop of the reference and of GI off). The floor in the field alone (the gi view) from 3.5 m reads 0.33 in the ruin and
+		// 0.24 in Room 1, as the walls do; bounded at about 0.9 of it.
 		struct Bounds
 		{
 			float MinNearWalls;    // GI on from 3.5 m: the walls' median ratio at least
@@ -555,7 +554,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 			// GI-1's measures of the characters (the plan): the reference where they stand, for the field's irradiance there.
 			text += DescribeReferenceAt(*tracer, "a skeleton inside the ruin (Skeleton (2))", { -3.0f, 1.0f, -22.0f });
 			text += DescribeReferenceAt(*tracer, "the knight at its start, outside", { 0.0f, 1.0f, 8.0f });
-			check(measure, { 0.46f, 0.49f, 0.48f, 2.3f, { 1.75f, 2.15f } });
+			check(measure, { 0.30f, 0.30f, 0.29f, 2.3f, { 1.75f, 2.15f } });
 		}
 		{
 			SceneTestAssets assets;
@@ -563,7 +562,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 			const AuditRoom room = BuildPuzzleRoom(scene, assets);
 			const AuditMeasure measure = MeasureAuditRoom(scene, assets, room, "\nthe puzzle's Room 1");
 			text += measure.Text;
-			check(measure, { 0.51f, 0.51f, 0.50f, 5.0f, { 3.65f, 4.45f } });
+			check(measure, { 0.20f, 0.21f, 0.21f, 5.0f, { 3.65f, 4.45f } });
 		}
 		MESSAGE(text);
 		CHECK(gpu.GetNewErrorCount() == 0);
@@ -575,21 +574,21 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 		// 11 and where Skeleton (2) stands, each a gray sphere 1 m up (a chest), from a camera inside the ruin. The goal is the
 		// characters at least half the reference with GI on, and their specular with GI on within a stop of GI off's. (The
 		// floor slab's measure is the audit rooms' case's.) The field's light comes from the merge, which reads the ruin's sky
-		// through its doorway and window; the never-black floor leaves it as it was.
-		// Measured (medians against the tracer): the knight's place 0.76 in the field, 0.75 with GI on and 0.88 with GI off; the
-		// skeleton's 0.55, 0.54 and 1.75 (with 0.9.0's straight merge 0.36, 0.35 and 0.28, 0.27: GI-2's bent merge). Each is
-		// bounded at about 0.9 of its own measure.
+		// through its doorway and window at a fifth of the tracer's (research/gi-wave10.md, P2: GI-2's step); the never-black
+		// floor leaves it as it was.
+		// Measured (medians against the tracer): the knight's place 0.36 in the field, 0.35 with GI on and 0.88 with GI off; the
+		// skeleton's 0.28, 0.27 and 1.75. Each is bounded at about 0.9 of its own measure.
 		// Moving (MeasureMovingCharacter: the sphere in the dynamic layer, an oriented box, as a walking character is; the
-		// audit's are skinned, which this does not measure): the knight's place 0.69 and the skeleton's 0.53 with GI on (0.32 and
-		// 0.27 before), so the movers' boxes take 0.06 of the reference from "characters dark" at the knight's place and 0.01 at
-		// the skeleton's (GI-3's movers' shapes); bounded at about 0.9 of the measure.
+		// audit's are skinned, which this does not measure): the knight's place 0.32 and the skeleton's 0.27 with GI on, so the
+		// movers' boxes add 0.03 of the reference to "characters dark" at the knight's place and none at the skeleton's (GI-3's
+		// movers' shapes); bounded at about 0.9 of the measure.
 		// The specular: GI changes none today (the forward join keeps the specular light, Scene/Forward.frag.slang), so GI on
 		// over GI off is 1.00 at both places (30.3 and 19.1 nits) by design: c_MaxSpecularChange guards later joins (a stop is
 		// the plan's line; a few percent shows a change long before it).
-		constexpr float c_MinKnight = 0.67f;
-		constexpr float c_MinSkeleton = 0.49f;
-		constexpr float c_MinKnightMoving = 0.62f;
-		constexpr float c_MinSkeletonMoving = 0.48f;
+		constexpr float c_MinKnight = 0.31f;
+		constexpr float c_MinSkeleton = 0.24f;
+		constexpr float c_MinKnightMoving = 0.28f;
+		constexpr float c_MinSkeletonMoving = 0.24f;
 		constexpr float c_MaxSpecularChange = 0.03f;
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());

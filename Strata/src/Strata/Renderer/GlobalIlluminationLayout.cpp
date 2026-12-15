@@ -204,9 +204,10 @@ namespace Strata
 				// Intervals four times as long per cascade: [0, s0], [s0, 4 s0], [4 s0, 16 s0]..., the top one without an end.
 				cascade.IntervalStart = k == 0 ? 0.0f : firstSpacing * static_cast<float>(1u << (2 * (k - 1)));
 				cascade.IntervalEnd = k + 1 == cascadeCount ? std::numeric_limits<float>::infinity() : firstSpacing * static_cast<float>(1u << (2 * k));
+				cascade.LeadIn = cascade.IntervalStart;
+				cascade.Overlap = k + 1 == cascadeCount ? 0.0f : cascade.Spacing;
 				cascade.MinimumLevel = k == 0 ? 0 : std::min(k - 1, 1u);
 				cascade.SubRays = k > 0 && k + 1 < cascadeCount ? 2u : 1u;
-				cascade.ParentTransmittance = k == 0;
 				layout.Cascades.push_back(cascade);
 			}
 			layout.BatchVoxels = std::min(RenderData::c_GIMaxRegionVoxels * RenderData::c_GIMaxRegionVoxels * RenderData::c_GIMaxRegionVoxels,
@@ -251,6 +252,8 @@ namespace Strata
 					cascade.DirectionsPerAxis = layout.Cascades[k].DirectionsPerAxis;
 					cascade.IntervalStart = k == 0 ? 0.0f : nearFirstSpacing * static_cast<float>(1u << (2 * (k - 1)));
 					cascade.IntervalEnd = last ? layout.Cascades.back().IntervalStart : nearFirstSpacing * static_cast<float>(1u << (2 * k));
+					cascade.LeadIn = cascade.IntervalStart;
+					cascade.Overlap = cascade.Spacing;
 					cascade.MinimumLevel = k == 0 ? 0 : std::min(k - 1, 1u);
 					cascade.SubRays = layout.Cascades[k].SubRays;
 					layout.NearProbes.Cascades.push_back(cascade);

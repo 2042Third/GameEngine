@@ -665,7 +665,6 @@ namespace Strata
 			for (nvrhi::BindingSetHandle& set : pass->Sets)
 				release(set);
 			release(pass->Pipeline);
-			release(pass->AllParentsPipeline);
 			release(pass->Layout);
 		}
 		release(gi.ProbeViewSet);
@@ -729,8 +728,6 @@ namespace Strata
 	{
 		RenderData::GlobalIlluminationConstants& constants = Constants;
 		Turn = turn;
-		// The merge's parent choice steps through its strata with the turns (Include/GIMerge.slang).
-		constants.Merge.y = static_cast<float>(turn % RenderData::c_GIHistoryTurns);
 		const glm::mat3 rotation = GlobalIllumination::GetFrameRotation(turn);
 		for (uint32_t row = 0; row < 3; row++)
 			constants.Rotation[row] = glm::vec4(rotation[0][row], rotation[1][row], rotation[2][row], 0.0f);
@@ -947,7 +944,7 @@ namespace Strata
 		m_Stats.GIHistoryRegions = static_cast<uint32_t>(gi.HistoryRegionData.size());
 		m_Stats.GIHistoryRegionsLeftOut = regionsLeftOut;
 		constants.HistoryRegions = glm::uvec4(static_cast<uint32_t>(gi.HistoryRegionData.size()), 0u, 0u, 0u);
-		constants.Merge.x = gi.Layout.OrphanWeight; // y is the turn's (SetFieldTurn)
+		constants.Orphan = glm::vec4(gi.Layout.OrphanWeight, 0.0f, 0.0f, 0.0f);
 		gi.LastField = field;
 		gi.LastCamera = cameraPosition;
 		gi.FieldMinimum = fieldMinimum;
@@ -1389,19 +1386,12 @@ namespace Strata
 			};
 			bool created = true;
 			// A pass's layout and pipeline come with its first set (every set of a pass holds the same items).
-			const auto makeSet = [&](GlobalIlluminationResources::Pass& pass, const nvrhi::BindingSetDesc& desc, const char* shader,
-				const char* allParentsShader = nullptr)
+			const auto makeSet = [&](GlobalIlluminationResources::Pass& pass, const nvrhi::BindingSetDesc& desc, const char* shader)
 			{
 				if (!pass.Layout)
 				{
 					pass.Layout = CreateLayoutFor(m_Device, desc);
 					pass.Pipeline = pass.Layout ? CreateComputePipeline(shader, pass.Layout) : nullptr;
-					if (pass.Pipeline && allParentsShader)
-					{
-						pass.AllParentsPipeline = CreateComputePipeline(allParentsShader, pass.Layout);
-						if (!pass.AllParentsPipeline)
-							pass.Pipeline = nullptr;
-					}
 				}
 				nvrhi::BindingSetHandle set = pass.Pipeline ? m_Device->createBindingSet(desc, pass.Layout) : nullptr;
 				created = created && set;
@@ -1458,10 +1448,8 @@ namespace Strata
 				add3D(march, 58, top ? nullptr : cascade.WeightsA.Get());
 				add3D(march, 59, top ? nullptr : cascade.WeightsB.Get());
 				add3D(march, 60, top ? nullptr : gi.Cascades[k + 1].Atlas.Get());
-				add3D(march, 62, top ? nullptr : gi.Cascades[k + 1].Validity.Get());
 				addUAV(march, 0, cascade.Atlas);
-				makeSet(gi.March, march, gi.Layout.Cells ? "GI/CascadeMarchCells.comp" : "GI/CascadeMarch.comp",
-					gi.Layout.Cells ? "GI/CascadeMarchCellsAllParents.comp" : "GI/CascadeMarchAllParents.comp");
+				makeSet(gi.March, march, gi.Layout.Cells ? "GI/CascadeMarchCells.comp" : "GI/CascadeMarch.comp");
 			}
 			nvrhi::BindingSetDesc reduce = common(true);
 			const bool single = cascades == 1;
@@ -1469,7 +1457,6 @@ namespace Strata
 			add3D(reduce, 58, single ? nullptr : gi.Cascades.front().WeightsA.Get());
 			add3D(reduce, 59, single ? nullptr : gi.Cascades.front().WeightsB.Get());
 			add3D(reduce, 60, single ? nullptr : gi.Cascades[1].Atlas.Get());
-			add3D(reduce, 62, single ? nullptr : gi.Cascades[1].Validity.Get());
 			addUAV(reduce, 0, gi.Field);
 			addUAV(reduce, 1, gi.FieldDepth);
 			addUAV(reduce, 2, gi.FieldIrradiance);
@@ -1479,8 +1466,7 @@ namespace Strata
 			addUAV(reduce, 6, gi.FieldIrradianceMean);
 			addUAV(reduce, 7, gi.FieldBound);
 			reduce.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(61, gi.HistoryRegions));
-			makeSet(gi.Reduce, reduce, gi.Layout.Cells ? "GI/FieldReduceCells.comp" : "GI/FieldReduce.comp",
-				gi.Layout.Cells ? "GI/FieldReduceCellsAllParents.comp" : "GI/FieldReduceAllParents.comp");
+			makeSet(gi.Reduce, reduce, gi.Layout.Cells ? "GI/FieldReduceCells.comp" : "GI/FieldReduce.comp");
 			// The near cascades' sets, in their own passes (near cascade k's validity and weights set k, its march's k - 1, the
 			// finest's reduce 0): each one's parents are the next near cascade's probes, the last's the top cascade's.
 			const GlobalIlluminationResources::NearProbeTextures& nearTextures = gi.Near;
@@ -1509,10 +1495,8 @@ namespace Strata
 					add3D(march, 58, cascade.WeightsA);
 					add3D(march, 59, cascade.WeightsB);
 					add3D(march, 60, parent.Atlas);
-					add3D(march, 62, parent.Validity);
 					addUAV(march, 0, cascade.Atlas);
-					makeSet(gi.NearMarch, march, gi.Layout.Cells ? "GI/CascadeMarchNearCells.comp" : "GI/CascadeMarchNear.comp",
-						gi.Layout.Cells ? "GI/CascadeMarchNearCellsAllParents.comp" : "GI/CascadeMarchNearAllParents.comp");
+					makeSet(gi.NearMarch, march, gi.Layout.Cells ? "GI/CascadeMarchNearCells.comp" : "GI/CascadeMarchNear.comp");
 				}
 				const GlobalIlluminationResources::Cascade& finest = nearTextures.Cascades.front();
 				nvrhi::BindingSetDesc nearReduce = common(true, c_NearPushBytes);
@@ -1523,7 +1507,6 @@ namespace Strata
 				// near cascade today (Ultra has the field's count less one, three: GlobalIlluminationLayout.cpp), so the second form runs in
 				// no test; it is the last near cascade's own binding (CascadeMarchNear below), which Ultra's tests run.
 				add3D(nearReduce, 60, nearCount > 1 ? nearTextures.Cascades[1].Atlas.Get() : gi.Cascades.back().Atlas.Get());
-				add3D(nearReduce, 62, nearCount > 1 ? nearTextures.Cascades[1].Validity.Get() : gi.Cascades.back().Validity.Get());
 				addUAV(nearReduce, 0, nearTextures.Field);
 				addUAV(nearReduce, 1, nearTextures.Depth);
 				addUAV(nearReduce, 2, nearTextures.Irradiance);
@@ -1532,8 +1515,7 @@ namespace Strata
 				addUAV(nearReduce, 5, nearTextures.FieldMean);
 				addUAV(nearReduce, 6, nearTextures.IrradianceMean);
 				nearReduce.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(61, gi.HistoryRegions));
-				makeSet(gi.NearReduce, nearReduce, gi.Layout.Cells ? "GI/FieldReduceNearCells.comp" : "GI/FieldReduceNear.comp",
-					gi.Layout.Cells ? "GI/FieldReduceNearCellsAllParents.comp" : "GI/FieldReduceNearAllParents.comp");
+				makeSet(gi.NearReduce, nearReduce, gi.Layout.Cells ? "GI/FieldReduceNearCells.comp" : "GI/FieldReduceNear.comp");
 			}
 			gi.LightBound = created;
 			gi.BoundEnvironment = environment;
@@ -1552,38 +1534,21 @@ namespace Strata
 			pass.Grid = glm::uvec4(cascade.Grid, k);
 			if (!top)
 				pass.ParentGrid = glm::uvec4(layout.Cascades[k + 1].Grid, layout.Cascades[k + 1].DirectionsPerAxis);
-			pass.Interval = glm::vec4(cascade.Spacing, cascade.IntervalStart, top ? -1.0f : cascade.IntervalEnd, cascade.ParentTransmittance ? 1.0f : 0.0f);
+			pass.Interval = glm::vec4(cascade.Spacing, cascade.IntervalStart, top ? -1.0f : cascade.IntervalEnd + cascade.Overlap, cascade.LeadIn);
 			pass.DirectionsPerAxis = cascade.DirectionsPerAxis;
 			pass.MinimumLevel = cascade.MinimumLevel;
 			pass.SubRays = cascade.SubRays;
 			return pass;
 		};
 		// constants: GIProbePassParameters, or GINearProbePassParameters for the near cascades' passes.
-		// The marches merge every parent while the frame's history may hold fewer than c_GIMergeShortFrames frames, one a ray after
-		// that (Include/GIMerge.slang): two pipelines, as one that held both branches kept the eight parents' registers every frame
-		// (11.7 against 6.9 ms at 3840 x 2160, High, the sun room, with the cells). The reduce also merges every parent near a mover:
-		// in a frame whose history may hold more, its one-parent pipeline leaves those probes to the other, dispatched after it where
-		// movers are (FieldReduce.comp).
-		const bool allParents = gi.Constants.HistoryLimits.x < RenderData::c_GIMergeShortFrames;
-		const auto dispatchWith = [&](nvrhi::IComputePipeline* pipeline, const GlobalIlluminationResources::Pass& pass, size_t set, const auto& constants,
-			uint32_t x, uint32_t y, uint32_t z)
+		const auto dispatch = [&](const GlobalIlluminationResources::Pass& pass, size_t set, const auto& constants, uint32_t x, uint32_t y, uint32_t z)
 		{
 			nvrhi::ComputeState state;
-			state.pipeline = pipeline;
+			state.pipeline = pass.Pipeline;
 			state.bindings = { pass.Sets[set] };
 			commandList->setComputeState(state);
 			commandList->setPushConstants(&constants, sizeof(constants));
 			commandList->dispatch(x, y, z);
-		};
-		const auto dispatch = [&](const GlobalIlluminationResources::Pass& pass, size_t set, const auto& constants, uint32_t x, uint32_t y, uint32_t z)
-		{
-			dispatchWith(allParents && pass.AllParentsPipeline ? pass.AllParentsPipeline.Get() : pass.Pipeline.Get(), pass, set, constants, x, y, z);
-		};
-		const auto dispatchReduce = [&](const GlobalIlluminationResources::Pass& pass, const auto& constants, const glm::uvec3& grid)
-		{
-			dispatch(pass, 0, constants, grid.x, grid.y, grid.z);
-			if (!allParents && gi.Constants.HistoryRegions.x > 0)
-				dispatchWith(pass.AllParentsPipeline, pass, 0, constants, grid.x, grid.y, grid.z);
 		};
 
 		// Injection: every voxel of every level.
@@ -1621,7 +1586,7 @@ namespace Strata
 			dispatch(gi.March, k - 1, parameters(k), DivideUp(cascade.Grid.x * a, c_MarchGroupSize), DivideUp(cascade.Grid.y * a, c_MarchGroupSize), cascade.Grid.z);
 		}
 		const glm::uvec3 grid = layout.Cascades.front().Grid;
-		dispatchReduce(gi.Reduce, parameters(0), grid);
+		dispatch(gi.Reduce, 0, parameters(0), grid.x, grid.y, grid.z);
 		gi.FieldRender = m_RenderCount + 1; // The next frame may read this field (re-injection)
 		// The near cascades (after the field's, whose top cascade the last near one continues into): their validity, their weights
 		// over their parents, their rays top down, and the finest's into its own field.
@@ -1638,7 +1603,7 @@ namespace Strata
 				const ProbeCascadeLayout& parent = last ? layout.Cascades.back() : nearCascades[k + 1];
 				pass.Grid = glm::uvec4(cascade.Grid, k);
 				pass.ParentGrid = glm::uvec4(parent.Grid, parent.DirectionsPerAxis);
-				pass.Interval = glm::vec4(cascade.Spacing, cascade.IntervalStart, cascade.IntervalEnd, cascade.ParentTransmittance ? 1.0f : 0.0f);
+				pass.Interval = glm::vec4(cascade.Spacing, cascade.IntervalStart, cascade.IntervalEnd + cascade.Overlap, cascade.LeadIn);
 				pass.DirectionsPerAxis = cascade.DirectionsPerAxis;
 				pass.MinimumLevel = cascade.MinimumLevel;
 				pass.SubRays = cascade.SubRays;
@@ -1665,7 +1630,7 @@ namespace Strata
 					cascade.Grid.z);
 			}
 			const glm::uvec3 nearGrid = nearCascades.front().Grid;
-			dispatchReduce(gi.NearReduce, nearParameters(0), nearGrid);
+			dispatch(gi.NearReduce, 0, nearParameters(0), nearGrid.x, nearGrid.y, nearGrid.z);
 			gi.NearRender = m_RenderCount + 1;
 		}
 
@@ -1802,11 +1767,6 @@ namespace Strata
 		if (!m_GI || cascade >= m_GI->Cascades.size())
 			return false;
 		return ReadTexture3D(m_Device, m_GI->Cascades[cascade].Validity, outTexels);
-	}
-
-	uint32_t SceneRenderer::GetGlobalIlluminationMergeTurn() const
-	{
-		return m_GI ? static_cast<uint32_t>(m_GI->Constants.Merge.y) : 0u;
 	}
 
 	bool SceneRenderer::ReadGlobalIlluminationField(std::vector<uint8_t>& outTexels) const
