@@ -857,10 +857,12 @@ namespace Strata
 		uint32_t LocalShadowSoftLights = 0;
 		uint32_t LocalShadowSoftMasks = 0;
 		// Automatic exposure, from the newest readback of the renderer's metering (frames late, as the pre-exposure's): the
-		// adapted log2 average luminance, the exposure key's stops and the log2 luminance of the sun's gray card the key compares
-		// with (unset without a directional light). Unset with manual exposure and until a readback arrived.
+		// adapted log2 average luminance, the exposure key's stops, the stops the highlights' protection raised the metered
+		// average by (PostProcessComponent::AutoExposureHighlights; 0 or above) and the log2 luminance of the sun's gray card the
+		// key compares with (unset without a directional light). Unset with manual exposure and until a readback arrived.
 		std::optional<float> ExposureLog2Luminance;
 		float ExposureKeyStops = 0.0f;
+		float ExposureHighlightStops = 0.0f;
 		std::optional<float> ExposureKeyReferenceLog2;
 		// Motion blur (PostProcessComponent::MotionBlur): whether the frame's passes ran (not without a motion history or on a
 		// camera cut), their samples per pixel and their tile size in pixels.
@@ -2931,9 +2933,11 @@ namespace Strata
 		uint32_t m_ExposureReadbackIndex = 0;
 		bool m_ExposureReadbackRecorded = false; // The frame being recorded copies the exposure (SubmitExposureReadback)
 		uint64_t m_ExposureReadbackSeen = 0;
-		// The newest readback's metering (SceneRendererStats::ExposureLog2Luminance, ExposureKeyStops), of the current epoch only.
+		// The newest readback's metering (SceneRendererStats::ExposureLog2Luminance, ExposureKeyStops, ExposureHighlightStops), of
+		// the current epoch only.
 		std::optional<float> m_MeteredLog2Luminance;
 		float m_MeteredKeyStops = 0.0f;
+		float m_MeteredHighlightStops = 0.0f;
 		float m_HistoryPreExposure = 1.0f; // The pre-exposure of the temporal history's newest image
 		// Temporal anti-aliasing (SceneRendererSpecification::TemporalAntiAliasing): the frame being rendered uses it; the frames
 		// the history holds (0: none); the frame that resolved it last (RenderCount + 1; 0: none, or not since a frame failed),

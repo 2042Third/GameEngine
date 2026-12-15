@@ -30,9 +30,17 @@ brighter than a lamp-lit room. Exposure scales that light to the display, as a c
   stops). It only darkens: a scene brighter than the card is lit by more than the sun (an overcast sky, dusk, lamps),
   and showing it brighter would make an overcast day lighter than a sunny one. 0 meters every scene to middle gray. It
   needs a directional light, and a night lit by the moon (the directional light) is not darkened by it: set Exposure for
-  that, as for a scene that should look bright, such as snow in the sun (+0.5 to +1). At dusk or night the metering
-  opens up for the dark ground until fires and lamps burn white: lower Exposure to about -2.5 there (the Showcase's dusk
-  does) for an orange fire ([Effects](Effects.md)).
+  that, as for a scene that should look bright, such as snow in the sun (+0.5 to +1).
+- **The highlights** (**Auto Exposure Highlights**, 5 in a new project's scene, 0 is off): the metering averages the
+  middle of the image and leaves its brightest tenth out, so a lamp in view does not darken a room. At dusk or night that
+  average is the dark ground, and a fire or a lamp's bulb at the center of the view would show many stops above white.
+  With the highlights on, the brightest quarter percent of the image (weighed as the metering weighs it: the flames of a
+  fire 6 meters away) shows at most this many stops above middle gray: where it would show brighter, the camera darkens
+  the image until it does not, by at most 3 stops, as a photographer meters for the highlights. 5 keeps a fire's flames
+  orange with their detail at dusk; the ground around them then shows darker, as on a photograph exposed for the fire
+  (about 2.5 stops from 6 meters). A scene without such a light source keeps its exposure, and a spark or the sun's disk
+  covers far less than the share and changes nothing; a lamp's bulb that fills more of the view darkens a dim room the
+  same way. Scenes saved before it have it off and meter as they did ([Effects](Effects.md)).
 - **Auto Exposure Min EV**, **Max EV** bound the metered average (in log2 nits; EV100 is 3 more). Real sunlight needs
   Max EV 16.
 

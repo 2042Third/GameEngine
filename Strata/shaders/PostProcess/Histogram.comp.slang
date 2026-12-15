@@ -29,8 +29,8 @@ struct ExposureParameters
 	float KeyMaxStops;
 	float MeteringAspect;
 	uint Metering; // ExposureMetering: 0 every pixel alike, 1 center-weighted
-	float Padding0;
-	float Padding1;
+	float HighlightStops;
+	float HighlightShare;
 };
 [[vk::push_constant]] ConstantBuffer<ExposureParameters> u_Parameters;
 

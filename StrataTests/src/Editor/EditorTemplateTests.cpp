@@ -155,6 +155,10 @@ namespace
 		const PostProcessComponent defaults;
 		CHECK(look.AutoExposureMetering == defaults.AutoExposureMetering);
 		CHECK(look.AutoExposureKey == defaults.AutoExposureKey);
+		// The highlights' protection is the template's (off in the component's defaults, as scenes saved before it meter): a fire
+		// at dusk keeps its flames in range.
+		CHECK(look.AutoExposureHighlights == PostProcessComponent::c_TemplateAutoExposureHighlights);
+		CHECK(defaults.AutoExposureHighlights == 0.0f);
 		CHECK(look.AutoExposureLowPercentile == defaults.AutoExposureLowPercentile);
 		CHECK(look.AutoExposureHighPercentile == defaults.AutoExposureHighPercentile);
 		CHECK(look.Toe == defaults.Toe);

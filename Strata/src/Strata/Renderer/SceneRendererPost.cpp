@@ -146,9 +146,10 @@ namespace Strata
 			.setKeepInitialState(true)
 			.setDebugName(m_Specification.DebugName + ".Exposure"));
 		// The automatic exposure's results come back to choose the pre-exposure and for the statistics: three floats
-		// (Include/Exposure.slang: the adapted log2 luminance, the multiplier, the key's stops).
+		// (Include/Exposure.slang: the adapted log2 luminance, the multiplier, the key's stops, the highlights' stops).
 		for (ExposureReadback& entry : m_ExposureReadbacks)
-			entry.Readback = CreateScope<BufferReadback>(m_Device, 3 * sizeof(float), m_Specification.DebugName + ".ExposureReadback");
+			entry.Readback = CreateScope<BufferReadback>(m_Device, RenderData::c_ExposureValues * sizeof(float),
+				m_Specification.DebugName + ".ExposureReadback");
 		const bool exposureReadbacks = std::all_of(m_ExposureReadbacks.begin(), m_ExposureReadbacks.end(),
 			[](const ExposureReadback& entry) { return entry.Readback->IsValid(); });
 
@@ -957,6 +958,9 @@ namespace Strata
 		parameters.KeyMaxStops = RenderData::c_ExposureKeyMaxStops;
 		parameters.MeteringAspect = static_cast<float>(m_ViewportSize.x) / static_cast<float>(std::max(m_ViewportSize.y, 1u));
 		parameters.Metering = static_cast<uint32_t>(settings.AutoExposureMetering);
+		parameters.HighlightStops = std::isfinite(settings.AutoExposureHighlights)
+			? std::clamp(settings.AutoExposureHighlights, 0.0f, PostProcessComponent::c_MaxAutoExposureHighlights) : 0.0f;
+		parameters.HighlightShare = RenderData::c_ExposureHighlightShare;
 		m_ResetExposure = false;
 
 		commandList->clearBufferUInt(m_HistogramBuffer, 0);
@@ -980,7 +984,7 @@ namespace Strata
 		ExposureReadback& readback = m_ExposureReadbacks[m_ExposureReadbackIndex];
 		if (readback.Readback->IsPending() && !readback.Readback->IsReady())
 			return;
-		readback.Readback->Record(commandList, m_ExposureBuffer, 0, 3 * sizeof(float));
+		readback.Readback->Record(commandList, m_ExposureBuffer, 0, RenderData::c_ExposureValues * sizeof(float));
 		readback.Render = m_RenderCount + 1;
 		readback.Epoch = m_PreExposureEpoch;
 		readback.PreExposure = m_PreExposure;

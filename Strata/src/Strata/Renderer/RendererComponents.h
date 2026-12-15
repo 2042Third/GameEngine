@@ -429,6 +429,14 @@ namespace Strata
 		// a scene above the card is not brightened (RenderData::c_ExposureKeyMaxStops). 0 meters every scene to middle gray;
 		// without a directional light there is no key.
 		float AutoExposureKey = 0.12f;
+		// The highlights' protection: the brightest pixels (RenderData::c_ExposureHighlightShare of the metered ones, about a fire
+		// or a lamp's bulb at the center of the view) show at most this many stops above middle gray, before Exposure and the
+		// key: where they would show brighter (a fire at dusk, metered on the dark ground around it), the image darkens until
+		// they do not, by at most RenderData::c_ExposureHighlightMaxStops. 0 is off, as scenes saved before it meter; the Basic
+		// 3D template's start scene uses c_TemplateAutoExposureHighlights.
+		float AutoExposureHighlights = 0.0f;
+		static constexpr float c_MaxAutoExposureHighlights = 12.0f;
+		static constexpr float c_TemplateAutoExposureHighlights = 5.0f;
 	};
 
 	// The settings the TAA resolves with: the preset's table, or the component's tunables under Custom, clamped to their
