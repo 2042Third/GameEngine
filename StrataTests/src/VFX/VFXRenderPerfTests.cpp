@@ -366,7 +366,10 @@ TEST_SUITE("PerfGPU.VFX")
 			// The preset at noon on a ground, as placed in a new project (Fire with its Light module's light).
 			Scene scene;
 			scene.GetSettings().FixedTimestep = 1.0f / 60.0f;
-			scene.CreateEntity(preset.Name).AddComponent<ParticleSystemComponent>().Effect = effect;
+			// A fixed seed: from the entity's random UUID the same preset spread by about 30% from run to run.
+			ParticleSystemComponent& component = scene.CreateEntity(preset.Name).AddComponent<ParticleSystemComponent>();
+			component.Effect = effect;
+			component.Seed = 1;
 			AddMesh(scene, ground, groundMaterialHandle, glm::vec3(0.0f), "Ground");
 			AddSun(scene, SunDirection(40.0f, 16.0f), 120000.0f, true);
 			scene.CreateEntity("Sky").AddComponent<SkyLightComponent>();
