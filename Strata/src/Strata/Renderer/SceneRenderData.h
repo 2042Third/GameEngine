@@ -823,7 +823,10 @@ namespace Strata
 		// edges and corners touching a voxel from outside do not (more than c_GISnapVoxels, so snapped faces stay exact).
 		constexpr float c_GISolidInsetVoxels = 1.0f / 64.0f;
 		constexpr float c_GINormalFixedPoint = 256.0f;   // Normals add as integers times this
-		constexpr float c_GIStepVoxels = 0.75f;          // Marches step this many voxels of the level they sample
+		constexpr float c_GIStepVoxels = 0.75f;          // Marches step this many voxels of level 0 where they sample it
+		// ... and this many of the coarser levels they sample (the cascades' marches spend most of their steps there: High's GI
+		// 6.73 against 6.29 ms at 3840 x 2160 in the sun room; 1.0 let the sealed room's floor read 2.3 times its bound at Low).
+		constexpr float c_GICoarseStepVoxels = 0.875f;
 		// The light (GI/VoxelInject.comp, GI/CascadeMarch.comp, GI/FieldReduce.comp, Include/GIField.slang).
 		constexpr float c_GIOccupancyGain = 2.5f;        // A sample absorbs saturate(occupancy * this): a wall two voxels thick is opaque
 		constexpr float c_GILeadInOccupancy = 0.3f;      // The lead-in absorbs only voxels at least this full (correction 2: not masked ones twice)

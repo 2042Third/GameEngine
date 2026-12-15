@@ -12,10 +12,10 @@
 // The levels' sub-voxel cells (GlobalIlluminationLayout::Cells; the ...Cells variants of the march's passes, which the renderer
 // picks where the voxels keep them): a march that reads them never crosses a solid cell (Docs/DeveloperGuide.md, "Global
 // illumination", the cell march).
-// The most cells a segment of a march step (ST_GI_STEP_VOXELS voxels, ST_GI_STEP_VOXELS * ST_GI_CELLS cells long: 3) enters:
-// along each axis at most its length rounded up plus one boundary (a segment that starts just before one), and the cell it starts
-// in. Derived from the two constants, so a change of either keeps the search to the end of its segment.
-#define ST_GI_CELL_SEARCH_CELLS (3u * (uint(ceil(ST_GI_STEP_VOXELS * float(ST_GI_CELLS))) + 1u) + 1u)
+// The most cells a segment of a march step (ST_GI_COARSE_STEP_VOXELS voxels at most, the longer of the two steps, times ST_GI_CELLS
+// cells long: 3.5) enters: along each axis at most its length rounded up plus one boundary (a segment that starts just before
+// one), and the cell it starts in. Derived from the constants, so a change of any keeps the search to the end of its segment.
+#define ST_GI_CELL_SEARCH_CELLS (3u * (uint(ceil(max(ST_GI_STEP_VOXELS, ST_GI_COARSE_STEP_VOXELS) * float(ST_GI_CELLS))) + 1u) + 1u)
 
 Texture3D<uint4> u_GICells0 : register(t67);
 Texture3D<uint4> u_GICells1 : register(t68);
@@ -60,8 +60,8 @@ bool IsInSolidCell(uint level, float3 position)
 // it crosses (a 3D DDA, Amanatides and Woo), a voxel without solid cells crossed in one step (most of those a march asks about lie
 // beside a surface, in the trilinear tent of its voxels), each voxel's cells loaded once. Solid cells before the ray has been in
 // an open one (`opened`, carried from segment to segment) do not count: a ray that starts inside a solid (a probe in a wall's
-// surface cells, a bent ray's start) leaves it, as the trilinear march leaves its own sample to the probe's validity. The
-// segments asked about are a march step (ST_GI_STEP_VOXELS voxels) or less: at most ST_GI_CELL_SEARCH_CELLS steps.
+// surface cells) leaves it, as the trilinear march leaves its own sample to the probe's validity. The segments asked about are a
+// march step (ST_GI_STEP_VOXELS or ST_GI_COARSE_STEP_VOXELS voxels) or less: at most ST_GI_CELL_SEARCH_CELLS steps.
 float FindSolidCell(float3 origin, float3 direction, float t0, float t1, uint level, inout bool opened, inout int3 loaded, inout uint2 cells)
 {
 	GIVoxelLevel data = u_GI.Levels[level];
@@ -141,7 +141,8 @@ void TakeSolidCell(float3 origin, float3 direction, float solidT, uint level, fl
 #endif
 
 // One ray's own light (rgb, scaled luminance) and transmittance (a) over [start - leadIn, end) (top: until it leaves every level,
-// `left`), from `minimumLevel` up, ST_GI_STEP_VOXELS voxels of the level sampled a step, front to back. The lead-in (meters
+// `left`), from `minimumLevel` up, front to back, a step ST_GI_STEP_VOXELS voxels where it samples level 0 and
+// ST_GI_COARSE_STEP_VOXELS voxels of a coarser level it samples. The lead-in (meters
 // before `start`: back to the probe for every cascade but the first, ProbeCascadeLayout::LeadIn) absorbs only solid voxels (partial ones,
 // alpha-masked or the layer in front of a face on the grid, are taken once, in the interval) and gathers no light. Each run of
 // occupied samples takes the light read at its samples up to ST_GI_REFRESH_OCCUPANCY full (the layer in front of the surface the
@@ -260,7 +261,7 @@ float4 MarchRayFrom(float3 origin, float3 direction, float start, float end, boo
 			runWeight = 0.0;
 			inRun = false;
 		}
-		t += ST_GI_STEP_VOXELS * u_GI.Levels[finest].Origin.w;
+		t += (finest == 0u ? ST_GI_STEP_VOXELS : ST_GI_COARSE_STEP_VOXELS) * u_GI.Levels[finest].Origin.w;
 #ifdef ST_GI_CELL_MARCH
 		// The tail, from the last sample to `end` (less than a step): one pass more, at `end`, that searches the cells as a step
 		// does and takes no sample of its own (the stretch from `end` on is the parent's ray's).

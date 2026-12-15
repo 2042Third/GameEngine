@@ -7064,7 +7064,13 @@ probe-field levels and local lights follow.
   Its cost, against the march without the cells (`GPU.RadianceCascades` at 3840 x 2160, medians of three interleaved
   rounds): the sun room 4.89 to 6.17 ms and the yard 4.83 to 6.15 ms at High, 7.80 to 10.66 and 7.66 to 10.06 ms at Ultra;
   memory 47.0 MiB at High, 10.5 MiB at Low (above). Each pass marches from one call site: a second call of the cell march
-  in `CascadeMarch` held its registers twice (13.0 against 6.8 ms in the sun room at High).
+  in `CascadeMarch` held its registers twice (13.0 against 6.8 ms in the sun room at High). A march steps
+  `c_GIStepVoxels` (0.75) voxels where it samples level 0 and `c_GICoarseStepVoxels` (0.875) where it samples a coarser
+  level, where the cascades' rays take most of their steps: the sun room 6.29 against 6.73 ms and the yard 6.45 against
+  6.93 at High, 8.49 and 8.56 against 9.02 and 9.11 at Ultra, every GI case passing. A whole voxel there (1.0) let the
+  sealed room's floor read 2.3 times its bound at Low (half a spacing off the grid, every bounce), with the cells searched
+  over every step or the samples' absorption scaled to the longer step alike; 0.875 at level 0 too took the stopping prop's
+  hand-over out of its bound (4.60% against 4.5%).
 - **Finalize** writes each level's textures (`<renderer>.GI.Material<l>` RGBA8: linear albedo and occupancy 1, 0.15 for
   alpha-masked voxels; `Emission<l>` R32_UINT: RGB9E5 nits; `Normal<l>` RGBA8_SNORM: the summed normal, w 1; w -1 where
   the sum is shorter than `c_GITwoSidedSum` times the triangles that added (they face against each other: the scratch

@@ -105,6 +105,7 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 			{ "c_GIMoverCellBackupWords", { c_GIMoverCellBackupWords } },
 			{ "c_GINormalFixedPoint", { c_GINormalFixedPoint } },
 			{ "c_GIStepVoxels", { c_GIStepVoxels } },
+			{ "c_GICoarseStepVoxels", { c_GICoarseStepVoxels } },
 			{ "c_GIOccupancyGain", { c_GIOccupancyGain } },
 			{ "c_GILeadInOccupancy", { c_GILeadInOccupancy } },
 			{ "c_GIProbeMoveVoxels", { c_GIProbeMoveVoxels } },
