@@ -806,7 +806,9 @@ TEST_SUITE("PerfGPU.Renderer")
 	TEST_CASE("Global illumination's cost at 3840x2160")
 	{
 		// Experimental, asked at High: the GI's own stage and the forward pass with the field's gather, in the sun room and the
-		// yard (measured on the reference machine, 2026-12-04: 4.40 and 1.13 ms in the sun room, 4.37 and 0.875 ms in the yard).
+		// yard (measured on the reference machine, 2026-12-04: 4.40 and 1.13 ms in the sun room, 4.37 and 0.875 ms in the yard; the
+		// budgets' measurements. With the bent merge, the sub-voxel cells and the whole cycles, 2026-12-14: 6.12-6.14 and 1.21-1.22
+		// ms in the sun room, 6.07-6.10 and 0.99-1.00 ms in the yard).
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoom", false);
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KYard", true);
 	}
@@ -814,7 +816,8 @@ TEST_SUITE("PerfGPU.Renderer")
 	TEST_CASE("Ultra global illumination's cost at 3840x2160")
 	{
 		// The High preset with Ultra's global illumination (High's and the near probes) in the sun room (measured on the reference
-		// machine, 2026-12-04: 7.16 ms, the forward pass 2.10 ms).
+		// machine, 2026-12-04: 7.16 ms, the forward pass 2.10 ms; the budget's measurement. With the bent merge, the sub-voxel cells
+		// and the whole cycles, 2026-12-14: 10.40-10.64 ms, 97-99% of the budget, the forward pass 2.22 ms; the yard 9.93-10.00 ms).
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoomUltra", false, GlobalIlluminationLevel::Ultra);
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KYardUltra", true, GlobalIlluminationLevel::Ultra);
 	}
