@@ -1554,6 +1554,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 			}
 			MESSAGE("a rebuild at 2,000 triangles a frame was pending for ", pendingFrames, " frames");
 			CHECK(pendingFrames > 2);
+			// And not much longer than it takes (22 frames, Release and Debug, wave 10): a submesh is listed and counted against
+			// the budget once per region it overlaps, so smaller regions slow every budgeted rebuild (32-voxel regions: 56).
+			CHECK(pendingFrames <= 33);
 			CHECK(VoxelsComplete(renderer->GetStats()));
 			CHECK(CountDifferences(ReadLevels(*renderer), ReadFreshVoxels(scene, home, home)) == 0);
 		}
