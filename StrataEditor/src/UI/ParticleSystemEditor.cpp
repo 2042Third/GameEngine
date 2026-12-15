@@ -10,6 +10,7 @@
 #include "UI/ItemProbe.h"
 #include "UI/PropertyWidgets.h"
 #include "UI/Theme.h"
+#include "UI/Widgets.h"
 
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/Log.h>
@@ -897,7 +898,7 @@ namespace Strata
 				if (!descriptor)
 					continue;
 				const bool add = ImGui::MenuItem(descriptor->DisplayName.c_str());
-				ImGui::SetItemTooltip("%s", descriptor->Description.c_str());
+				UI::ItemTooltip(descriptor->Description);
 				UI::ItemProbe::Record(fmt::format("{}.{}", addId, type));
 				if (add)
 					RunCommand(state, "vfx.addModule", { { "emitter", emitter.Name }, { "module", type } });
@@ -927,7 +928,7 @@ namespace Strata
 		ImGui::PushID(type.c_str());
 		const bool open = UI::SectionHeader(id.c_str(), descriptor->DisplayName.c_str(), ImGuiTreeNodeFlags_None, SummarizeModule(*descriptor, *module));
 		if (ImGui::IsItemHovered() && !descriptor->Description.empty())
-			ImGui::SetItemTooltip("%s", descriptor->Description.c_str());
+			UI::ItemTooltip(descriptor->Description);
 		if (!open)
 		{
 			ImGui::PopID();
@@ -1262,7 +1263,7 @@ namespace Strata
 			ImGui::GetWindowDrawList()->AddRectFilled(at, ImVec2(at.x + size, at.y + size), ImGui::ColorConvertFloat4ToU32(ImVec4(color.r, color.g, color.b, 1.0f)),
 				ImGui::GetStyle().FrameRounding);
 			UI::ItemProbe::Record(fmt::format("{}.Swatch", probe), true, 0, fmt::format("{:.3f}, {:.3f}, {:.3f}", color.r, color.g, color.b));
-			ImGui::SetItemTooltip("The color at %.0f K", kelvin);
+			UI::ItemTooltip(fmt::format("The color at {:.0f} K", kelvin));
 			ImGui::SameLine();
 		};
 		switch (value.Mode)
@@ -1319,7 +1320,7 @@ namespace Strata
 					popup.Max = max;
 					OpenPopup(popup);
 				}
-				ImGui::SetItemTooltip("Click to edit the curve");
+				UI::ItemTooltip("Click to edit the curve");
 				break;
 			}
 		}
@@ -1438,7 +1439,7 @@ namespace Strata
 					popup.Title = fmt::format("{}: {}", GetModuleDisplayName(state.Registry, path.Module), GetPropertyInfo(field).DisplayName);
 					OpenPopup(popup);
 				}
-				ImGui::SetItemTooltip("Click to edit the gradient");
+				UI::ItemTooltip("Click to edit the gradient");
 				subRow("Tint", "Multiplies the gradient's colors (linear RGB and alpha)", "TintLabel");
 				drawTint("Tint");
 				break;

@@ -2175,6 +2175,36 @@ TEST_SUITE("Editor.UI")
 		CHECK(DrewColor(rowMin[0], rowMax[0], selected));
 	}
 
+	TEST_CASE("A card whose title wraps puts its description below the whole title, within the height GetCardHeight gives")
+	{
+		// The launcher's Third-Person Adventure sample at 150%: its title took two lines and its description started on the
+		// second one.
+		ImGuiHarness harness({ ImVec2(1600.0f, 900.0f), 1.5f });
+		const char* title = "Third-Person Adventure sample";
+		const char* description = "Sky Islands: an animated robot runs, jumps and pushes a crate across floating islands";
+		float width = 0.0f;
+		float height = 0.0f;
+		ImVec2 cardMin(0.0f, 0.0f);
+		const auto draw = [&]()
+		{
+			ImGui::Begin("Cards");
+			width = ImGui::GetFontSize() * 12.0f; // Narrower than the title, wider than its words
+			height = UI::GetCardHeight(width, true, title, description);
+			UI::Card("Test.WrappedCard", Icons::Box, title, description, ImVec2(width, height));
+			cardMin = ImGui::GetItemRectMin();
+			ImGui::End();
+		};
+		harness.Frame(draw);
+		harness.Frame(draw);
+		const std::optional<UI::ItemProbe::Item> titleRect = UI::ItemProbe::Find("Test.WrappedCard.Title");
+		const std::optional<UI::ItemProbe::Item> descriptionRect = UI::ItemProbe::Find("Test.WrappedCard.Description");
+		REQUIRE(titleRect.has_value());
+		REQUIRE(descriptionRect.has_value());
+		CHECK(titleRect->Max.y - titleRect->Min.y > ImGui::GetFontSize() * 1.5f); // The title wraps
+		CHECK(descriptionRect->Min.y >= titleRect->Max.y);
+		CHECK(descriptionRect->Max.y <= cardMin.y + height);
+	}
+
 	TEST_CASE("The widget kit: buttons, chips, pills, cards and dialogs")
 	{
 		ImGuiHarness harness;

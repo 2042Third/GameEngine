@@ -9,6 +9,7 @@
 #include "UI/ItemProbe.h"
 #include "UI/PropertyWidgets.h"
 #include "UI/Theme.h"
+#include "UI/Widgets.h"
 
 #include <Strata/Core/Log.h>
 #include <Strata/GameUI/GameUIComponents.h>
@@ -115,12 +116,12 @@ namespace Strata::UI
 			ImGui::Checkbox("Pivot", &s_GridOptions.SetPivot);
 			ItemProbe::Record("Inspector.UIRect.Anchor.Pivot");
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-				ImGui::SetTooltip("Set the pivot with the anchors (a top-left preset puts the pivot in the top-left corner)");
+				UI::Tooltip("Set the pivot with the anchors (a top-left preset puts the pivot in the top-left corner)");
 			ImGui::SameLine();
 			ImGui::Checkbox("Position", &s_GridOptions.SnapToAnchors);
 			ItemProbe::Record("Inspector.UIRect.Anchor.Position");
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-				ImGui::SetTooltip("Move the rect onto its new anchors (else it stays where it is)");
+				UI::Tooltip("Move the rect onto its new anchors (else it stays where it is)");
 
 			const float cell = ImGui::GetFrameHeight() * 1.6f;
 			ImDrawList* drawList = ImGui::GetWindowDrawList();
@@ -135,7 +136,7 @@ namespace Strata::UI
 				DrawPresetGlyph(drawList, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), preset, current && *current == preset, hovered);
 				ItemProbe::Record(std::string("Inspector.UIRect.Anchor.") + UIRectEdit::GetPresetName(preset));
 				if (hovered)
-					ImGui::SetTooltip("%s", UIRectEdit::GetPresetDisplayName(preset));
+					UI::Tooltip(UIRectEdit::GetPresetDisplayName(preset));
 				ImGui::PopID();
 				if (!clicked)
 					continue;

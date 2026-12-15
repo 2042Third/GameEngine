@@ -94,8 +94,13 @@ namespace Strata
 			ImVec2 Max;
 		};
 		std::optional<ItemRect> FindItemRect(AssetHandle asset) const;
-		// Where a folder's tile, list row or tree row was drawn in the last frame, when it was in view.
+		// The part of a folder's tile, list row or tree row shown in the last frame, when it was in view; of a folder shown in
+		// the tree and as a tile, the larger part.
 		std::optional<ItemRect> FindFolderRect(const std::string& folder) const;
+		// The tile, list row or folder tree row of the item being renamed that the rename field opens over, from the last frame
+		// it drew (the tree's row for a rename started there, else the tile or list row, else the tree's row); nullopt while
+		// none of them is in view.
+		std::optional<ItemRect> GetRenameTileRect() const;
 		// The name a grid tile of the asset showed in the last frame it was drawn, cut to the tile's width (empty when it was not
 		// drawn): for tests.
 		std::string GetShownTileTitle(AssetHandle asset) const;
@@ -140,7 +145,8 @@ namespace Strata
 		// double-click, drag and drop, context menu, tooltip.
 		void HandleItem(EditorPanelContext& context, size_t index, bool activated);
 		void DrawItemMenu(EditorPanelContext& context, const AssetBrowserItem& item);
-		void DrawFolderMenu(EditorPanelContext& context, const std::string& folder);
+		// A folder's context menu; `inTree` for the folder tree's (its Rename opens the name field over the tree's row).
+		void DrawFolderMenu(EditorPanelContext& context, const std::string& folder, bool inTree = false);
 		void DrawBackgroundMenu(EditorPanelContext& context);
 		// Takes what is dropped on a folder: assets and folders move into it, entities become a linked prefab in it.
 		void AcceptDrops(EditorPanelContext& context, const std::string& folder);
@@ -153,7 +159,10 @@ namespace Strata
 		// is released without a drag, so that a drag onto another panel (the Inspector's fields, the Asset tab's material)
 		// leaves that panel in front.
 		void Select(EditorContext& context, const AssetBrowserItem& item, bool onRelease = false);
-		void BeginRename(const AssetBrowserItem& item);
+		void BeginRename(const AssetBrowserItem& item, bool inTree = false);
+		bool IsRenaming(const AssetBrowserItem& item) const;
+		// Puts the rename popup (opened or open) over the renamed item's tile, inside the panel.
+		void PlaceRenamePopup() const;
 		void CreateFolder(EditorPanelContext& context);
 		// A new material in the open folder (material.create), selected and renamed in place.
 		void CreateMaterial(EditorPanelContext& context, EditorAssetManager& assets);
@@ -221,6 +230,11 @@ namespace Strata
 		AssetHandle m_RenameAsset = UUID::Null();
 		std::string m_RenameFolder;
 		std::string m_RenameText;
+		std::optional<ItemRect> m_RenameTileRect; // The renamed item's tile or list row, drawn in this frame
+		std::optional<ItemRect> m_RenameTreeRect; // The renamed folder's tree row, drawn in this frame
+		bool m_RenameInTree = false;              // The rename started from the folder tree's menu
+		std::optional<ImVec2> m_ItemsAreaMin;     // The items' pane's top left in this frame, when it was drawn
+		ImVec2 m_RenameSize { 0.0f, 0.0f };       // The popup's size when it was last drawn
 		// A folder rename the runner runs (it may wait a few frames): the selection and the open folder follow once it moved.
 		struct FolderRename
 		{

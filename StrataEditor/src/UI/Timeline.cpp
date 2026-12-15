@@ -441,7 +441,7 @@ namespace Strata::UI
 		PopSelectionColors();
 		ItemProbe::Record(GetTrackKey(m_HeaderKeys, "Header.", trackIndex));
 		if (!track.Description.empty() && IsTooltipDue())
-			ImGui::SetTooltip("%.*s", static_cast<int>(track.Description.size()), track.Description.data());
+			Tooltip(track.Description);
 		if (ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Right))
 		{
 			SelectTrack(trackIndex);
@@ -588,11 +588,10 @@ namespace Strata::UI
 			}
 			if (hover.Item == ref && IsTooltipDue())
 			{
-				const int labelSize = static_cast<int>(item.Label.size());
 				if (track.Immediate)
-					ImGui::SetTooltip("%.*s\nat %.3f s", labelSize, item.Label.data(), item.Start);
+					Tooltip(fmt::format("{}\nat {:.3f} s", item.Label, item.Start));
 				else
-					ImGui::SetTooltip("%.*s\n%.3f s to %.3f s (%.3f s)", labelSize, item.Label.data(), item.Start, item.Start + item.Duration, item.Duration);
+					Tooltip(fmt::format("{}\n{:.3f} s to {:.3f} s ({:.3f} s)", item.Label, item.Start, item.Start + item.Duration, item.Duration));
 			}
 		}
 		drawList->PopClipRect();

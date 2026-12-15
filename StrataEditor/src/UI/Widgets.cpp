@@ -39,7 +39,7 @@ namespace Strata::UI
 		void ShowTooltip(const char* tooltip)
 		{
 			if (tooltip && *tooltip && IsTooltipDue())
-				ImGui::SetTooltip("%s", tooltip);
+				Tooltip(tooltip);
 		}
 
 		// The strip the chips drawn now belong to (ChipStrip), if any.
@@ -187,7 +187,7 @@ namespace Strata::UI
 			ImGui::RenderNavCursor(ImRect(min, max), ImGui::GetItemID());
 
 			if (hasLabel && !showLabel && IsTooltipDue())
-				ImGui::SetTooltip("%s", tooltip && *tooltip ? fmt::format("{}\n{}", label, tooltip).c_str() : label);
+				Tooltip(tooltip && *tooltip ? fmt::format("{}\n{}", label, tooltip) : std::string(label));
 			else
 				ShowTooltip(tooltip);
 			ItemProbe::Record(id, enabled, ToColorU32(iconColor), hasLabel ? std::string_view(label) : std::string_view());
@@ -199,6 +199,49 @@ namespace Strata::UI
 	bool IsTooltipDue()
 	{
 		return ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled);
+	}
+
+	void Tooltip(std::string_view text)
+	{
+		if (text.empty())
+			return;
+		// ImGui::SetTooltip's window, which replaces a tooltip shown earlier in the frame.
+		if (!ImGui::BeginTooltipEx(ImGuiTooltipFlags_OverridePrevious, ImGuiWindowFlags_None))
+			return;
+		ImGui::PushTextWrapPos(ImGui::GetFontSize() * c_TooltipWrapInFontSizes);
+		ImGui::TextUnformatted(text.data(), text.data() + text.size());
+		ImGui::PopTextWrapPos();
+		ImGui::EndTooltip();
+	}
+
+	void Tooltip(const char* text)
+	{
+		Tooltip(text ? std::string_view(text) : std::string_view());
+	}
+
+	void ItemTooltip(std::string_view text)
+	{
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+			Tooltip(text);
+	}
+
+	void ItemTooltip(const char* text)
+	{
+		ItemTooltip(text ? std::string_view(text) : std::string_view());
+	}
+
+	bool BeginTooltip()
+	{
+		if (!ImGui::BeginTooltip())
+			return false;
+		ImGui::PushTextWrapPos(ImGui::GetFontSize() * c_TooltipWrapInFontSizes);
+		return true;
+	}
+
+	void EndTooltip()
+	{
+		ImGui::PopTextWrapPos();
+		ImGui::EndTooltip();
 	}
 
 	bool IconButton(const char* id, const char* icon, const char* tooltip, bool enabled)
@@ -584,11 +627,22 @@ namespace Strata::UI
 		}
 		const float wrapWidth = std::max(max.x - padding.x - textLeft, 1.0f);
 		const float titleSize = GetTextSize(TextSize::Body) * fontScale;
-		drawList->AddText(EditorFonts::Get(EditorFont::SemiBold), titleSize, ImVec2(textLeft, y), ToDrawColor(colors.Text), title.data(),
-			title.data() + title.size(), wrapWidth);
-		y += titleSize + style.ItemInnerSpacing.y;
-		drawList->AddText(EditorFonts::Get(EditorFont::Regular), GetTextSize(TextSize::Caption) * fontScale, ImVec2(textLeft, y),
-			ToDrawColor(colors.TextSecondary), description.data(), description.data() + description.size(), wrapWidth);
+		ImFont* titleFont = EditorFonts::Get(EditorFont::SemiBold);
+		ImFont* descriptionFont = EditorFonts::Get(EditorFont::Regular);
+		const float descriptionSize = GetTextSize(TextSize::Caption) * fontScale;
+		// The description goes below the whole title: a title that wraps (a long name, at 150%) takes more than a line, as
+		// GetCardHeight counts it.
+		const ImVec2 titleExtent = (titleFont ? titleFont : ImGui::GetFont())->CalcTextSizeA(titleSize, FLT_MAX, wrapWidth, title.data(),
+			title.data() + title.size());
+		drawList->AddText(titleFont, titleSize, ImVec2(textLeft, y), ToDrawColor(colors.Text), title.data(), title.data() + title.size(), wrapWidth);
+		ItemProbe::RecordRect(std::string(id) + ".Title", ImVec2(textLeft, y), ImVec2(textLeft + titleExtent.x, y + titleExtent.y), true, 0, title);
+		y += std::max(titleExtent.y, titleSize) + style.ItemInnerSpacing.y;
+		const ImVec2 descriptionExtent = (descriptionFont ? descriptionFont : ImGui::GetFont())->CalcTextSizeA(descriptionSize, FLT_MAX, wrapWidth,
+			description.data(), description.data() + description.size());
+		drawList->AddText(descriptionFont, descriptionSize, ImVec2(textLeft, y), ToDrawColor(colors.TextSecondary), description.data(),
+			description.data() + description.size(), wrapWidth);
+		ItemProbe::RecordRect(std::string(id) + ".Description", ImVec2(textLeft, y), ImVec2(textLeft + descriptionExtent.x, y + descriptionExtent.y), true,
+			0, description);
 		drawList->PopClipRect();
 		ImGui::RenderNavCursor(ImRect(min, max), ImGui::GetItemID());
 

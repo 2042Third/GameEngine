@@ -154,7 +154,7 @@ namespace Strata::UI
 					change["snapTo"] = targetsParameter(targets);
 				}
 				ItemProbe::Record(fmt::format("Toolbar.SnapTo.{}", SnapTargetToString(target)));
-				ImGui::SetItemTooltip("%s", target == SnapTarget::Increment ? "Moves go by whole steps of the move step below"
+				UI::ItemTooltip(target == SnapTarget::Increment ? "Moves go by whole steps of the move step below"
 					: "Moved positions land on the grid of the move step (absolute)");
 			}
 			ImGui::SameLine();
@@ -168,7 +168,7 @@ namespace Strata::UI
 			}
 			ImGui::EndDisabled();
 			ItemProbe::Record("Toolbar.SnapTo.None", canDropStep);
-			ImGui::SetItemTooltip("%s", canDropStep ? "Moves follow the mouse freely until an element is near"
+			UI::ItemTooltip(canDropStep ? "Moves follow the mouse freely until an element is near"
 				: "Tick an element below first: without a step or an element there is nothing to snap to");
 			ImGui::Separator();
 			for (const SnapTarget target : c_SnapTargetOrder)
@@ -201,7 +201,7 @@ namespace Strata::UI
 					if (ImGui::RadioButton(SnapBaseToString(base), settings.SnapWith == base))
 						change["snapBase"] = SnapBaseToString(base);
 					ItemProbe::Record(fmt::format("Toolbar.SnapBase.{}", SnapBaseToString(base)));
-					ImGui::SetItemTooltip("%s", GetSnapBaseTooltip(base));
+					UI::ItemTooltip(GetSnapBaseTooltip(base));
 					if (base != c_SnapBaseOrder[std::size(c_SnapBaseOrder) - 1])
 						ImGui::SameLine();
 				}
@@ -210,7 +210,7 @@ namespace Strata::UI
 					change["alignToSurface"] = align;
 				ItemProbe::Record("Toolbar.AlignToSurface");
 				if (ImGui::IsItemHovered())
-					ImGui::SetTooltip("A move snapped onto a surface turns the selection's up axis along the surface's normal");
+					UI::Tooltip("A move snapped onto a surface turns the selection's up axis along the surface's normal");
 			}
 			ImGui::Separator();
 			const float fieldWidth = ImGui::GetFontSize() * c_SnapFieldWidthInFontSizes;

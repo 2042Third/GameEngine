@@ -5,6 +5,7 @@
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/Theme.h"
+#include "UI/Widgets.h"
 
 #include <Strata/World/WorldAsset.h>
 
@@ -427,7 +428,8 @@ namespace Strata
 	{
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		const WorldLayer& layer = world.GetData().Layers[cell.LayerIndex];
-		ImGui::BeginTooltip();
+		if (!UI::BeginTooltip())
+			return;
 		UI::PushFont(UI::EditorFont::SemiBold, UI::TextSize::Body);
 		ImGui::Text("%s (%d, %d)", layer.Name.c_str(), cell.Key.X, cell.Key.Z);
 		ImGui::PopFont();
@@ -450,7 +452,7 @@ namespace Strata
 			ImGui::TextColored(colors.Error, "%s", cell.Error.c_str());
 			ImGui::PopTextWrapPos();
 		}
-		ImGui::EndTooltip();
+		UI::EndTooltip();
 		UI::ItemProbe::Record("Streaming.CellMap.Tooltip", true, 0, layer.Name);
 	}
 
@@ -474,7 +476,7 @@ namespace Strata
 			request = Request { Request::Kind::LoadAndPin, cell->Key, cell->Scene };
 		UI::ItemProbe::Record("Streaming.CellMap.LoadAndPin", editable);
 		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
-			ImGui::SetTooltip("%s", editable ? "Load the cell and keep it loaded wherever the camera goes (world.loadCells)" : "Cells are pinned in the edited world (stop play first)");
+			UI::Tooltip(editable ? "Load the cell and keep it loaded wherever the camera goes (world.loadCells)" : "Cells are pinned in the edited world (stop play first)");
 		if (ImGui::MenuItem("Unpin", nullptr, false, editable && cell->Pinned))
 			request = Request { Request::Kind::Unpin, cell->Key, cell->Scene };
 		UI::ItemProbe::Record("Streaming.CellMap.Unpin", editable && cell->Pinned);
@@ -512,7 +514,7 @@ namespace Strata
 			ImGui::EndGroup();
 			UI::ItemProbe::Record(UI::NumberedProbeKey("Streaming.CellMap.Legend", index), true, 0, line.Count);
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-				ImGui::SetTooltip("Cells %s; unsaved cells are outlined, and pinned ones (kept loaded) carry a pin", line.Label.c_str());
+				UI::Tooltip(fmt::format("Cells {}; unsaved cells are outlined, and pinned ones (kept loaded) carry a pin", line.Label));
 		}
 	}
 

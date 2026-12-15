@@ -48,8 +48,8 @@ namespace
 	{
 		HarnessEditor Editor;
 
-		explicit TimelineEditor(const std::string& name)
-			: Editor({ ImVec2(1600.0f, 1400.0f), 1.0f }, WithFeatureProject(name))
+		explicit TimelineEditor(const std::string& name, const ImGuiHarness::Specification& specification = { ImVec2(1600.0f, 1400.0f), 1.0f })
+			: Editor(specification, WithFeatureProject(name))
 		{
 			Editor.Frames(2);
 			LoadAllAssets(*Editor.Context().GetAssetManager());
@@ -504,6 +504,19 @@ TEST_SUITE("Editor.UI.ClipTimeline")
 		REQUIRE(timeline.Editor.Click("ClipTimeline.Preview"));
 		timeline.Editor.Frames(1);
 		CHECK(timeline.Panel().GetPreviewNote().empty());
+	}
+
+	TEST_CASE("At 150% the note on why nothing is previewed stays inside the panel")
+	{
+		// A narrow window at 150%: the bottom dock is narrower than the toolbar's chips and the note.
+		TimelineEditor timeline("ClipTimelineNote150", { ImVec2(1700.0f, 2000.0f), 1.5f }); // Tall enough for the panel to show
+		timeline.Show();
+		const std::optional<UI::ItemProbe::Item> note = UI::ItemProbe::Find("ClipTimeline.PreviewNote");
+		REQUIRE(note.has_value());
+		const ImGuiWindow* window = timeline.Editor.FindPanelWindow(EditorPanels::c_ClipTimeline);
+		REQUIRE(window);
+		CHECK(note->Min.x >= window->InnerRect.Min.x);
+		CHECK(note->Max.x <= window->InnerRect.Max.x);
 	}
 
 	TEST_CASE("The toolbar goes to the ends and toggles looping and snapping; Space plays and the arrows step a frame")

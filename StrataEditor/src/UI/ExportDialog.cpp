@@ -67,7 +67,7 @@ namespace Strata
 			ImGui::PopID();
 			UI::ItemProbe::Record(id, true, 0, *value ? "Checked" : "Unchecked");
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-				ImGui::SetTooltip("%s", tooltip);
+				UI::Tooltip(tooltip);
 		}
 
 		// Buttons at the right end of the dialog's width.
@@ -396,7 +396,7 @@ namespace Strata
 		UI::ItemProbe::RecordRect("Export.LoadingScene", min, ImVec2(min.x + fieldWidth, min.y + ImGui::GetFrameHeight()), true, 0, preview);
 		if (!open && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
 		{
-			ImGui::SetTooltip("A scene the game plays while its start scene loads (the project's export setting, saved in the project file); "
+			UI::Tooltip("A scene the game plays while its start scene loads (the project's export setting, saved in the project file); "
 				"without one the game shows a cleared frame meanwhile");
 		}
 		if (!open)

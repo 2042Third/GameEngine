@@ -644,7 +644,7 @@ namespace Strata
 			if (UI::EntryCard(id.c_str(), content, cardSize))
 				open = project.Path;
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_DelayNormal))
-				ImGui::SetTooltip("%s", UI::DisplayPath(project.Path).c_str());
+				UI::Tooltip(UI::DisplayPath(project.Path));
 			if (ImGui::BeginPopupContextItem())
 			{
 				if (ImGui::MenuItem("Open"))
@@ -736,7 +736,7 @@ namespace Strata
 					context.Shell->ShowNewProjectDialog(card.Source->Id);
 			}
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_DelayNormal))
-				ImGui::SetTooltip("%s", card.Sample ? "Open a copy of this finished game in a folder you choose" : "Create a project from this template");
+				UI::Tooltip(card.Sample ? "Open a copy of this finished game in a folder you choose" : "Create a project from this template");
 		}
 	}
 

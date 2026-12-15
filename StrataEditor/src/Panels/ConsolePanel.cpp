@@ -141,7 +141,7 @@ namespace Strata
 					{
 						ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 						if (UI::IsTooltipDue())
-							ImGui::SetTooltip("Click to open %s at line %u", reference->File.c_str(), reference->Line);
+							UI::Tooltip(fmt::format("Click to open {} at line {}", reference->File, reference->Line));
 						if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
 							open = static_cast<size_t>(row);
 					}

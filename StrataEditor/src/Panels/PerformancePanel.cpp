@@ -469,7 +469,8 @@ namespace Strata
 		const auto byTime = [](const auto& a, const auto& b) { return a.first > b.first; };
 		std::sort(stages.begin(), stages.end(), byTime);
 		std::sort(gpuStages.begin(), gpuStages.end(), byTime);
-		ImGui::BeginTooltip();
+		if (!UI::BeginTooltip())
+			return;
 		ImGui::Text("Frame %llu: %.3f ms%s", static_cast<unsigned long long>(frame.Index), frame.WorkMs, frame.WorkMs > spikeMs ? " (spike)" : "");
 		UI::ItemProbe::Record(gpu ? "Performance.GPUHoveredFrame" : "Performance.HoveredFrame", true, 0, std::to_string(frame.Index));
 		ImGui::TextColored(colors.TextSecondary, "%.2f ms after the previous frame \xC2\xB7 workers %.0f%% \xC2\xB7 I/O %.0f%% \xC2\xB7 background %.0f%% busy",
@@ -499,7 +500,7 @@ namespace Strata
 		{
 			ImGui::TextColored(colors.TextSecondary, "GPU: no times for this frame (yet)");
 		}
-		ImGui::EndTooltip();
+		UI::EndTooltip();
 	}
 
 	void PerformancePanel::UpdateTableRows()

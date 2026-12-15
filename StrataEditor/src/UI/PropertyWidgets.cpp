@@ -399,7 +399,7 @@ namespace Strata
 			drawList->AddText(ImVec2(left, itemMin.y + (itemMax.y - itemMin.y - size.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), text.c_str());
 			drawList->PopClipRect();
 			if (text != full && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) && !ImGui::IsItemActive())
-				ImGui::SetTooltip("%s", full.c_str());
+				UI::Tooltip(full);
 			if (!probeKey.empty())
 				UI::ItemProbe::Record(probeKey, true, 0, text);
 			return changed;
@@ -516,7 +516,7 @@ namespace Strata
 				ImGui::TextDisabled("%s", c_Hint);
 				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
 				{
-					ImGui::SetTooltip("File > Project Settings, Collision Layers (or the link in the Inspector with nothing selected) names the "
+					UI::Tooltip("File > Project Settings, Collision Layers (or the link in the Inspector with nothing selected) names the "
 						"project's layers (Name a Layer) and says which of them collide");
 				}
 				if (!options.ProbeKey.empty())
@@ -631,7 +631,7 @@ namespace Strata
 			drawList->AddText(ImVec2(min.x + (width - textSize.x) * 0.5f, min.y + (height - textSize.y) * 0.5f), ImGui::GetColorU32(colors.TextOnAccent), name);
 			ImGui::PopFont();
 			if (resettable && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-				ImGui::SetTooltip("Reset %s", name);
+				UI::Tooltip(fmt::format("Reset {}", name));
 			if (!probeKey.empty())
 				UI::ItemProbe::Record(ProbeKey(probeKey, name), resettable, UI::ToColorU32(color));
 			return pressed;
@@ -729,14 +729,14 @@ namespace Strata
 			{
 				if (mixed)
 				{
-					ImGui::SetTooltip("The selected entities have different colors: click to pick one for all");
+					UI::Tooltip("The selected entities have different colors: click to pick one for all");
 				}
 				else
 				{
 					std::string text;
 					for (int channel = 0; channel < count; channel++)
 						text += fmt::format("{}{} {}", channel > 0 ? "  " : "", c_ChannelNames[channel], FormatNumber(channels[channel]));
-					ImGui::SetTooltip("%s\nClick to pick", text.c_str());
+					UI::Tooltip(text + "\nClick to pick");
 				}
 			}
 			if (!probeKey.empty())
@@ -1075,11 +1075,11 @@ namespace Strata
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
 			{
 				if (handle.IsValid())
-					ImGui::SetTooltip("%s", label.c_str());
+					UI::Tooltip(label);
 				else if (!options.NoneLabel.empty())
-					ImGui::SetTooltip("None is chosen: %s is used in its place. Click to choose an asset, or drag one here from the Content Browser", label.c_str());
+					UI::Tooltip(fmt::format("None is chosen: {} is used in its place. Click to choose an asset, or drag one here from the Content Browser", label));
 				else
-					ImGui::SetTooltip("Click to choose an asset, or drag one here from the Content Browser");
+					UI::Tooltip("Click to choose an asset, or drag one here from the Content Browser");
 			}
 			if (ImGui::BeginDragDropTarget())
 			{
@@ -1196,7 +1196,7 @@ namespace Strata
 			if (ReferenceButton(Icons::Box, label, options.Mixed, id.IsValid(), options.ProbeKey, options.TrailingWidth))
 				ImGui::OpenPopup("EntityPicker");
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-				ImGui::SetTooltip("Click to choose an entity, or drag one here from the Hierarchy");
+				UI::Tooltip("Click to choose an entity, or drag one here from the Hierarchy");
 			if (ImGui::BeginDragDropTarget())
 			{
 				// The first of the dragged entities.
@@ -1610,7 +1610,7 @@ namespace Strata
 			if (options.Overridden)
 				text += fmt::format("{}{}", text.empty() ? "" : "\n", "Overridden: this instance's own value (right-click to apply it to the prefab or revert it)");
 			if (!text.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-				ImGui::SetTooltip("%s", text.c_str());
+				UI::Tooltip(text);
 			if (!probeKey.empty())
 			{
 				// Disabled while inactive, with the reason under "<probeKey>.Inactive".

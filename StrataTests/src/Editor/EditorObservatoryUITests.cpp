@@ -246,7 +246,8 @@ TEST_SUITE("Editor.UI")
 		const std::optional<UI::ItemProbe::Item> first = UI::ItemProbe::Find("Streaming.FirstAsset");
 		REQUIRE(first);
 		CHECK(first->Enabled);
-		REQUIRE(editor.Click("Streaming.FirstAsset"));
+		// On the asset's name: the row spans every column, and its middle can fall on a border between two, which resizes them.
+		editor.ClickAt(ImVec2(first->Min.x + ImGui::GetFontSize(), first->GetCenter().y));
 		editor.Frames(2);
 		ContentBrowserPanel* contentBrowser = editor.Layer->GetPanels().Get<ContentBrowserPanel>(EditorPanels::c_ContentBrowser);
 		REQUIRE(contentBrowser);
@@ -506,6 +507,48 @@ TEST_SUITE("Editor.UI")
 		CHECK(laptop.AssetWidth >= minAsset);
 		// Wide again: the columns come back.
 		CHECK(draw(3000.0f).Columns == 8);
+	}
+
+	TEST_CASE("Opened in the editor's bottom dock at 150%, the Streaming table hides columns so that asset names stay readable")
+	{
+		// The owner's window at 150%: the Streaming panel opens in the bottom dock, whose size settles over its first frames, so
+		// the panel switches from one pane to the overview beside the list, which is another table; the columns it hides
+		// must be hidden in that table too (they were all shown, the names squeezed to two letters).
+		HarnessEditor editor({ ImVec2(2400.0f, 1350.0f), 1.5f }, WithFeatureProject("EditorUIStreamingDock"));
+		REQUIRE(editor.Context().HasProject());
+		editor.Frames(2);
+		EditorAssetManager* assets = editor.Context().GetAssetManager();
+		REQUIRE(assets);
+		REQUIRE(editor.FramesUntil([&]() { return !assets->HasPendingLoads(); }));
+		REQUIRE(editor.Click("Status.Assets"));
+		// Until the dock has settled: the panel's size unchanged over two frames.
+		ImVec2 lastSize(-1.0f, -1.0f);
+		int stableFrames = 0;
+		REQUIRE(editor.FramesUntil([&]()
+		{
+			const ImGuiWindow* window = editor.FindPanelWindow(EditorPanels::c_Streaming);
+			if (!window || window->Hidden)
+				return false;
+			stableFrames = window->Size.x == lastSize.x && window->Size.y == lastSize.y ? stableFrames + 1 : 0;
+			lastSize = window->Size;
+			return stableFrames >= 2;
+		}));
+		const auto check = [&editor]()
+		{
+			ImGuiWindow* window = editor.FindPanelWindow(EditorPanels::c_Streaming);
+			REQUIRE(window);
+			ImGuiTable* table = FindTable(window, 8);
+			REQUIRE(table);
+			int shown = 0;
+			for (int column = 0; column < table->ColumnsCount; column++)
+				shown += table->Columns[column].IsEnabled ? 1 : 0;
+			CHECK(shown < 8);
+			CHECK(table->Columns[0].WidthGiven >= ImGui::GetFontSize() * 14.0f - 1.0f);
+		};
+		check();
+		// And it stays so: the choice was lost when the layout switched tables.
+		editor.Frames(4);
+		check();
 	}
 
 	TEST_CASE("Instruments opened in a layout saved before they existed join the Console")

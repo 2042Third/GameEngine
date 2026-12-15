@@ -8,6 +8,7 @@
 #include "UI/ItemProbe.h"
 #include "UI/KeymapInput.h"
 #include "UI/Theme.h"
+#include "UI/Widgets.h"
 
 #include <glm/glm.hpp>
 #include <imgui.h>
@@ -187,7 +188,7 @@ namespace Strata
 		UI::ItemProbe::Record(c_LabelProbes[slot >= 1 && slot <= c_LabelProbes.size() ? slot - 1 : 0], true, ImGui::GetColorU32(textColor), text);
 		if (hovered)
 		{
-			ImGui::SetTooltip("%s", active ? "The active view, whose settings the toolbar's chips change. Click: perspective or orthographic, the axis views "
+			UI::Tooltip(active ? "The active view, whose settings the toolbar's chips change. Click: perspective or orthographic, the axis views "
 				"(the numpad keys), the rotation lock, this view's overlays, framing and the game camera"
 				: "Click: perspective or orthographic, the axis views (the numpad keys), the rotation lock, this view's overlays, framing and the game camera");
 		}
@@ -214,7 +215,7 @@ namespace Strata
 			ImGui::Separator();
 			if (ImGui::MenuItem("Lock rotation", nullptr, camera.IsRotationLocked()))
 				camera.SetRotationLocked(!camera.IsRotationLocked());
-			ImGui::SetItemTooltip("Orbit and fly drags pan the view instead; the numpad's turning keys turn the first view that is not locked");
+			UI::ItemTooltip("Orbit and fly drags pan the view instead; the numpad's turning keys turn the first view that is not locked");
 			UI::ItemProbe::Record(menu + ".Lock");
 			// This view's own overlays, so that a view other than the active one changes without a click into it first.
 			ImGui::SeparatorText("This view shows");
@@ -228,7 +229,7 @@ namespace Strata
 				if (ImGui::MenuItem(label, nullptr, *value, enabled))
 					*value = !*value;
 				if (!enabled)
-					ImGui::SetItemTooltip("Shown with Gizmos: turn Gizmos on to see the joints");
+					UI::ItemTooltip("Shown with Gizmos: turn Gizmos on to see the joints");
 				UI::ItemProbe::Record(menu + probe, enabled);
 			}
 			ImGui::Separator();
@@ -247,11 +248,11 @@ namespace Strata
 			UI::ItemProbe::Record(menu + ".LocalView", localView || hasSelection);
 			if (ImGui::MenuItem("Reveal hidden", KeymapInput::GetShortcutText(KeymapActions::c_Reveal), false, hidden > 0))
 				request.RevealHidden = true;
-			ImGui::SetItemTooltip("Show what is hidden for editing again, and select it");
+			UI::ItemTooltip("Show what is hidden for editing again, and select it");
 			UI::ItemProbe::Record(menu + ".RevealHidden", hidden > 0);
 			if (ImGui::MenuItem("Select through", KeymapInput::GetShortcutText(KeymapActions::c_SelectThrough), settings.SelectThrough))
 				settings.SelectThrough = !settings.SelectThrough;
-			ImGui::SetItemTooltip("A box drawn with a left drag also selects what lies hidden behind other things");
+			UI::ItemTooltip("A box drawn with a left drag also selects what lies hidden behind other things");
 			UI::ItemProbe::Record(menu + ".SelectThrough");
 			request.LabelHovered = true;
 			ImGui::EndPopup();

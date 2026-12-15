@@ -847,7 +847,7 @@ namespace Strata
 				if (clicked && issue.Target)
 					state.Navigate(*issue.Target);
 				if (issue.Target && UI::IsTooltipDue())
-					ImGui::SetTooltip("Shows it in the graph");
+					UI::Tooltip("Shows it in the graph");
 				ImGui::PopID();
 			}
 		}

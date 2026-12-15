@@ -55,3 +55,11 @@ code").
    gizmo of an entity behind the camera was drawn and picked mirrored. And it pops the view's clip rectangle before
    returning there: upstream returned with it pushed, so everything the window drew afterwards (the Scene view's chips,
    another view's gizmo) was clipped to the view.
+9. **A press on a handle while a field of another window is being edited takes the handle.** Upstream's `CanActivate`
+   refuses every press while any ImGui item is active, so the first press on a handle after typing into the Inspector
+   (without Enter) only ended that edit. Now an active item whose root window is not the gizmo's defers the press by a
+   frame instead (`mDeferredPressID`, `mDeferredPressType`, `mDeferredPressFrame`): `IsPressDeferred()` tells the caller,
+   which ends the edit (`ImGui::ClearActiveID`) so that its window applies the value in the press's frame, and in the next
+   frame, while the button is still down, the gizmo starts the drag on the handle that was pressed (`GetDeferredPress`,
+   without a second hit test) from the matrix the edit left. A drag thus starts from the typed value, also when the field
+   was the dragged entity's own. An active item of the gizmo's own window still refuses the press.

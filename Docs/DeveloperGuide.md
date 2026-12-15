@@ -3448,11 +3448,17 @@ connects first (`Enabled`, the bodies, `CollideConnected`), then its type's fiel
   marker at its anchor, an icon-sized diamond (`ComponentGizmoShape::Kind::Marker`, `IconPixels`, which the editor
   scales with its interface), muted grey unless its whole gizmo shows; listed joints
   (`SceneGizmoSettings::JointEntities` or `AllJoints`) and the joints of listed bodies also show a line to each body's
-  center of mass (body B's in the second shade) and their type's shape in the joint yellow, sized by half the distance
-  to body B (0.15 to 1 m): a hinge's axis through the anchor both ways (at least 0.25 m each way, so it shows beside the
-  move gizmo), limit arc and needle (frame B's X), a slider's segment with end ticks, a ball's cone (up to a quarter
-  turn) and twist arc, a distance joint's segment with its length marks, a wheel's suspension, steering arc and axle, a
-  motor's target axes. Joints sit on or inside their bodies, so with depth testing what the scene hides is drawn again
+  center of mass (body B's in the second shade) and their type's shape in the joint yellow, sized by the body it moves
+  (the dynamic one, body B before body A, else body B): 0.6 of the largest side of the box around its box, sphere and
+  capsule colliders (its merged children's included), measured in the body's own frame so that the gizmo keeps its size
+  as the body turns, 0.15 to 1.5 m; mesh colliders are not measured (their data may not be loaded), and a body without
+  other colliders gets half its center's distance to the anchor. Only the whole gizmo (and a broken joint's cross)
+  measures: a marker alone walks no colliders. A hinge's limit arc and needle, and a wheel's steering arc, reach as far
+  as the body sweeps about the axis (its farthest collider corner from the axis: a door's width), and a hinge's axis runs
+  along the body (a door's edge, 0.1 m past its ends, at least 0.25 m each way so that it shows beside the move gizmo).
+  The other shapes: a slider's segment with end ticks, a ball's cone (up to a quarter turn) and twist arc, a distance
+  joint's segment with its length marks, a wheel's suspension, steering arc and axle, a motor's target axes. Joints sit
+  on or inside their bodies, so with depth testing what the scene hides is drawn again
   on top at `JointHiddenAlpha` (points and markers of every group whole, a center of mass too). Joints that physics
   cannot simulate as they are set up (the problems above that the scene shows) are in the warning color before anything
   runs; disabled joints are muted. While physics runs they draw from the live frames (`PhysicsJointGizmoSource` in the
@@ -4351,8 +4357,10 @@ editor, previewed in the Scene view while the scene is edited.
   - Sizes are relative to the font (multiples of `ImGui::GetFontSize()` or `GetFrameHeight()`, or the style's sizes),
     never fixed pixels above 16, so the UI follows the UI scale (the window's content scale less what window coordinates
     in points apply already, `ImGuiLayer::ToUIScale`, times the person's `Editor.Interface` scale, or `--ui-scale`). The default layout gives the side panels at least
-    16 (Hierarchy) and 24 (Inspector: a row's label and three numbers whole) text heights, each at most 30% of the width
-    (`EditorLayer::c_LayoutVersion` 6 replaces older saved layouts), and a new selection brings the Inspector back from
+    16 (Hierarchy) and 30 (Inspector: a row's label and three numbers whole) text heights, each at most 30% of the width,
+    and the bottom area at least 18 text heights (a row of Content Browser tiles, Streaming rows, Clip Timeline tracks),
+    at most 30% of the height (`EditorLayer::c_LayoutVersion` 7 replaces older saved layouts), and a new selection brings
+    the Inspector back from
     an Asset tab that shows no asset, without taking the keyboard focus. `EditorPanelRegistry::ShowTab` moves the keyboard
     focus along only when it lies in another tab of the same dock node (ImGui keeps the focused window's tab selected, so a
     button in the Inspector that shows the Asset tab would otherwise change nothing). The scan
@@ -4382,6 +4390,16 @@ editor, previewed in the Scene view while the scene is edited.
     and a field left for another still commits. A name chosen from a list (a skeleton's joints) is a `UI::NameCombo`:
     search field, clipped list, the typed name when the list lacks it; Enter picks the name typed (case ignored), else
     the only match, else the text as typed.
+  - Tooltips come from the kit too: `UI::Tooltip(text)` (in place of `ImGui::SetTooltip`), `UI::ItemTooltip` (the last
+    item's, `SetItemTooltip`'s test) and `UI::BeginTooltip`/`EndTooltip` for content of their own. They wrap at
+    `UI::c_TooltipWrapInFontSizes` (35) text heights, so a long one is a column inside the window, not a line past its edge
+    (at 150% most of all); `Editor.UI.Source` refuses ImGui's own tooltip calls outside `UI/Widgets.cpp`.
+  - Text whose length the editor does not choose (a setting's title, a value, a note) wraps where it can outgrow its place
+    at 150%: in a table cell (`PushTextWrapPos(0.0f)`: Graphics Quality's rows), a card (`UI::Card` lays the description
+    under the whole wrapped title) or a toolbar line (the Clip Timeline's note takes a line of its own when it does not fit
+    beside the chips). A table that hides columns where it is narrow chooses them after its header row
+    (`TableSetColumnEnabled` before a new table's first layout is lost) and again for every new table (the Streaming panel's
+    one and two pane layouts are two).
   - UI tests draw the real `EditorLayer` without a window or GPU through `StrataTests/src/Editor/ImGuiHarness.h` (a fake
     `EditorHost`, ImGui's texture requests honored without a renderer, injected input and typed text, a clipboard of its
     own, `ClickItem` by probe key) and `HarnessEditor.h` (an editor on that harness, `ReplaceText` for kit text fields,
@@ -5002,7 +5020,11 @@ editor, previewed in the Scene view while the scene is edited.
   `HierarchyView::GetDropTarget`; F2 or a double click renames in place.
 - The Content Browser (`Panels/ContentBrowserPanel`) draws `Editor/AssetBrowserView`'s rows (folder tree, grid or list,
   clipped), rebuilt only when `EditorAssetManager::GetChangeVersion` changed: never list the asset directory per frame.
-  Its drops, renames, folders and deletes run `asset.*` commands; inspecting an asset elsewhere reveals it there.
+  Its drops, renames, folders and deletes run `asset.*` commands; inspecting an asset elsewhere reveals it there. The name
+  field of a rename or a new folder, material, graph or effect opens over the renamed tile (its rectangle recorded as the
+  grid, list or folder tree draws it, `GetRenameTileRect`; a rename from the tree takes the tree's row), else at the
+  items' top left, clamped inside the panel: never where the menu that made the item was clicked. Escape cancels it, as
+  in the Hierarchy.
 - **Thumbnails** (`Editor/ThumbnailCache`, `EditorContext::GetThumbnails`, null without a GPU): ask for an asset's
   thumbnail every frame it is on screen (`Request`) and draw the type's icon until it is ready. Textures come from their
   mip tail by byte range (never a load), materials, meshes, models and prefabs are rendered one at a time offscreen and
@@ -5814,8 +5836,11 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   keep a handle from answering in the first frame the mouse is on it: picks and camera drags take presses at the
   window's level, only while no other item of the view's own window (a chip being pressed) is hovered or active. Items
   of other panels never block the view: a field still being edited in the Inspector ends its edit when the view is
-  clicked, and that first click picks, orbits or flies, as the wheel dollies while the field stays active (ImGuizmo
-  itself starts no drag in that frame, so a press on a handle then only ends the edit). The window's background never
+  clicked, and that first click picks, orbits or flies, as the wheel dollies while the field stays active. A first press
+  on a handle drags too: ImGuizmo defers it by a frame (`ImGuizmo::IsPressDeferred`, STRATA_CHANGES.md change 9),
+  `ViewportGizmoTool` ends the field's edit in the press's frame (`ImGui::ClearActiveID`), so that the Inspector applies
+  the typed value as its own undo step, and the drag starts in the next frame from what the value made (also when the
+  field was the dragged entity's Translation), as the drag's own step. The window's background never
   moves it (`BgClickFlags`), and assets are dropped on the image's rectangle (`BeginDragDropTargetCustom`). Gizmo drags
   go through `TransformDrag` (`Editor/TransformEdit.h`): selected entities without a selected ancestor
   (`TransformEdit::GetMovedEntities`) follow the gizmo, which sits at the pivot (`ViewportToolSettings::Pivot`, Blender's

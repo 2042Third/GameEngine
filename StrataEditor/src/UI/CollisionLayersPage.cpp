@@ -238,7 +238,7 @@ namespace Strata
 			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (cellWidth - ImGui::CalcTextSize(index.c_str()).x) * 0.5f);
 			ImGui::TextColored(colors.TextSecondary, "%s", index.c_str());
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-				ImGui::SetTooltip("%s", current.GetDisplayName(shown[column]).c_str());
+				UI::Tooltip(current.GetDisplayName(shown[column]));
 		}
 		ImGui::PopFont();
 		std::optional<std::pair<std::pair<uint32_t, uint32_t>, bool>> toggled;
@@ -252,7 +252,7 @@ namespace Strata
 			ImGui::TextUnformatted(shownLabel.c_str());
 			UI::ItemProbe::Record(ProbeKey(fmt::format("Label.{}", layer)), true, 0, shownLabel);
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-				ImGui::SetTooltip("%s", labels[row].c_str());
+				UI::Tooltip(labels[row]);
 			for (size_t column = 0; column <= row; column++)
 			{
 				const uint32_t other = shown[column];
@@ -265,7 +265,7 @@ namespace Strata
 				{
 					const std::string pair = layer == other ? fmt::format("Bodies on {}", current.GetDisplayName(layer))
 						: fmt::format("{} and {}", current.GetDisplayName(other), current.GetDisplayName(layer));
-					ImGui::SetTooltip("%s %s", pair.c_str(), collide ? "collide" : "pass through each other");
+					UI::Tooltip(fmt::format("{} {}", pair, collide ? "collide" : "pass through each other"));
 				}
 				UI::ItemProbe::Record(ProbeKey(fmt::format("Cell.{}.{}", other, layer)), true, 0, collide ? "on" : "off");
 				ImGui::PopID();

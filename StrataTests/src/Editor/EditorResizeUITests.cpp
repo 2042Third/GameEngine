@@ -824,8 +824,10 @@ TEST_SUITE("Editor.UI.Shaping")
 			float last = rig.GetSize(2);
 			for (int step = 1; step <= 6; step++)
 			{
-				const glm::vec2 mouse = handle.Screen + axis * (15.0f * static_cast<float>(step));
-				rig.MoveMouse(mouse);
+				rig.MoveMouse(handle.Screen + axis * (15.0f * static_cast<float>(step)));
+				// Where the tool saw the mouse: ImGui floors its position, which at these angles moves the axis point nearest the
+				// ray by up to a few pixels along the axis from the point asked for (2.05 pixels in one view of 1080 pixels).
+				const glm::vec2 mouse(ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y);
 				CHECK(glm::length(rig.ToScreen(rig.GetFace(2, 1.0f) + (handle.Point - handle.Center)) - mouse) < 2.0f);
 				CHECK(rig.GetSize(2) > last);
 				last = rig.GetSize(2);

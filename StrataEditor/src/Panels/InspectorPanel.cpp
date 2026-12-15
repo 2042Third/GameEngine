@@ -525,7 +525,7 @@ namespace Strata
 		UI::ItemProbe::Record("Inspector.Cell", true, 0, text);
 		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
 		{
-			ImGui::SetTooltip("%s", key ? "The world cell the entity belongs to (through its top-level ancestor): it streams in and out with the cell"
+			UI::Tooltip(key ? "The world cell the entity belongs to (through its top-level ancestor): it streams in and out with the cell"
 				: subScene != 0 ? "The entity belongs to a scene loaded additively, not to a cell of the world"
 				: "The entity is in the world's persistent scene, which never streams out");
 		}
@@ -586,7 +586,7 @@ namespace Strata
 		UI::ItemProbe::Record("Inspector.Active");
 		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
 		{
-			ImGui::SetTooltip("%s", mixed ? "Some of the entities are inactive: click to activate them all"
+			UI::Tooltip(mixed ? "Some of the entities are inactive: click to activate them all"
 				: "Active: inactive entities and their children are neither simulated nor drawn");
 		}
 
@@ -786,7 +786,7 @@ namespace Strata
 		if (hasMenu && ImGui::IsItemClicked(ImGuiMouseButton_Right))
 			ImGui::OpenPopup("ComponentMenu");
 		if (!info.Description.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-			ImGui::SetTooltip("%s", info.Description.c_str());
+			UI::Tooltip(info.Description);
 
 		const float buttons = ImGui::GetFrameHeight() * ((hasMenu ? 1.0f : 0.0f) + (removable ? 1.0f : 0.0f)) + (hasMenu && removable ? style.ItemInnerSpacing.x : 0.0f);
 		if (hasMenu)
@@ -1274,7 +1274,7 @@ namespace Strata
 				Icons::Palette);
 			UI::ItemProbe::Record("Inspector.MeshRenderer.EditMaterial");
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-				ImGui::SetTooltip("%s: changes apply to every entity that uses this material", name.c_str());
+				UI::Tooltip(fmt::format("{}: changes apply to every entity that uses this material", name));
 			if (open)
 			{
 				m_MaterialEditor.Draw(panelContext, material, "Inspector.Material");
@@ -1414,7 +1414,7 @@ namespace Strata
 					ImGui::CloseCurrentPopup();
 				}
 				if (!info->Description.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-					ImGui::SetTooltip("%s", info->Description.c_str());
+					UI::Tooltip(info->Description);
 			}
 		}
 		if (categories.empty())

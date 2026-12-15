@@ -140,6 +140,11 @@ namespace IMGUIZMO_NAMESPACE
    // for the previous frame), so that a press can be known as the gizmo's in its own frame.
    IMGUI_API bool IsOverNow();
 
+   // Strata: whether this frame's Manipulate of the gizmo of the current ID deferred a press on a handle because an item of
+   // another window was active (a field still being typed into); the drag starts in the next frame, while the button stays
+   // down. The caller ends that item's edit now (ImGui::ClearActiveID), so that its window applies it in this frame.
+   IMGUI_API bool IsPressDeferred();
+
    // return true if mouse IsOver or if the gizmo is in moving state
    IMGUI_API bool IsUsing();
 

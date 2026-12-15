@@ -110,6 +110,11 @@ namespace Strata
 		constexpr float c_MinHierarchyFontSizes = 16.0f;
 		constexpr float c_MinInspectorFontSizes = 30.0f;
 		constexpr float c_MaxSideWidth = 0.3f;
+		// The bottom area keeps room for a row of the Content Browser's tiles, a few Streaming rows or Clip Timeline tracks: at
+		// least this many text heights tall (at 150% in a 2400 x 1350 window, 22% of the height was 13), at most
+		// c_MaxBottomHeight of the height.
+		constexpr float c_MinBottomFontSizes = 18.0f;
+		constexpr float c_MaxBottomHeight = 0.3f;
 		// The status bar's pills grow back from their compact texts once the full ones fit with this margin, in font sizes, so
 		// that a frame time's digits cannot make them flicker between the two.
 		constexpr float c_StatusBarMarginFontSizes = 2.0f;
@@ -1895,8 +1900,9 @@ namespace Strata
 		ImGui::DockBuilderSetNodeSize(dockspaceId, ImMax(ImGui::GetContentRegionAvail(), ImVec2(1.0f, 1.0f)));
 
 		// The viewport first: the side panels take a fixed share of the width (more at large UI scales, for their text), the
-		// bottom area a share of the height under the viewport only.
+		// bottom area a share of the height under the viewport only (more at large UI scales too).
 		const float width = std::max(ImGui::GetContentRegionAvail().x, 1.0f);
+		const float height = std::max(ImGui::GetContentRegionAvail().y, 1.0f);
 		const auto sideShare = [width](float share, float minimumFontSizes)
 		{
 			return std::min(std::max(share, minimumFontSizes * ImGui::GetFontSize() / width), c_MaxSideWidth);
@@ -1906,7 +1912,8 @@ namespace Strata
 		ImGuiID center = dockspaceId;
 		const ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, hierarchyWidth, nullptr, &center);
 		const ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, inspectorWidth / (1.0f - hierarchyWidth), nullptr, &center);
-		const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, c_BottomHeight, nullptr, &center);
+		const float bottomHeight = std::min(std::max(c_BottomHeight, c_MinBottomFontSizes * ImGui::GetFontSize() / height), c_MaxBottomHeight);
+		const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, bottomHeight, nullptr, &center);
 
 		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(EditorPanels::c_Hierarchy).c_str(), left);
 		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(EditorPanels::c_Inspector).c_str(), right);
@@ -2152,7 +2159,7 @@ namespace Strata
 			const bool repeatable = selected && editable && m_Context.GetViewport().CanRepeat(m_Context.GetUndoStack());
 			if (ImGui::MenuItem("Repeat Last (Duplicate and Move)", KeymapInput::GetShortcutText(KeymapActions::c_RepeatLast), false, repeatable))
 				EditorActions::RepeatLast(m_Context, m_Commands);
-			ImGui::SetItemTooltip("%s", repeatable ? "Duplicate the selection again and move the copies as far as the last Shift+D moved them"
+			UI::ItemTooltip(repeatable ? "Duplicate the selection again and move the copies as far as the last Shift+D moved them"
 				: "Repeats a Shift+D duplicate and move right after it: duplicate and move something first");
 			UI::ItemProbe::Record("Menu.Edit.RepeatLast", repeatable);
 			if (ImGui::MenuItem("Rename", KeymapInput::GetShortcutText(KeymapActions::c_Rename), false, selected && editable))
@@ -2193,7 +2200,7 @@ namespace Strata
 			const bool rulers = !m_Context.GetViewport().GetRulers().empty();
 			if (ImGui::MenuItem("Clear Rulers", nullptr, false, rulers))
 				RunEditorCommand(m_Context, m_Commands, "viewport.clearRulers", nlohmann::json::object());
-			ImGui::SetItemTooltip("Remove the edited scene's rulers (the Measure tool's); a view's menu hides them instead (Rulers)");
+			UI::ItemTooltip("Remove the edited scene's rulers (the Measure tool's); a view's menu hides them instead (Rulers)");
 			UI::ItemProbe::Record("Menu.View.ClearRulers", rulers);
 			ImGui::EndMenu();
 		}
@@ -2218,7 +2225,7 @@ namespace Strata
 			if (ImGui::MenuItem("Bake Navigation", KeymapInput::GetShortcutText(KeymapActions::c_BakeNavigation), false, canBake))
 				RunEditorCommandDeferred(m_CommandRunner, m_Context, m_Commands, "navigation.bake", { { "scope", "stale" } });
 			if (!hasSurface && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
-				ImGui::SetTooltip("Add a surface first: Create > Navigation > Surface");
+				UI::Tooltip("Add a surface first: Create > Navigation > Surface");
 			UI::ItemProbe::Record("Menu.Entity.BakeNavigation", canBake);
 			ImGui::EndMenu();
 		}
@@ -2291,7 +2298,7 @@ namespace Strata
 				chosen = project.Path;
 			UI::ItemProbe::Record(fmt::format("Menu.File.Recent.{}", shown));
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-				ImGui::SetTooltip("%s", UI::DisplayPath(project.Path).c_str());
+				UI::Tooltip(UI::DisplayPath(project.Path));
 			shown++;
 		}
 		if (shown == 0)
@@ -2432,7 +2439,7 @@ namespace Strata
 		ImGui::PopStyleColor();
 		UI::ItemProbe::Record("Toolbar.PlayClock", true, 0, text.data());
 		if (ImGui::IsItemHovered() && UI::IsTooltipDue())
-			ImGui::SetTooltip("Game time since Play, the fixed updates the game has run, and how many it runs per second");
+			UI::Tooltip("Game time since Play, the fixed updates the game has run, and how many it runs per second");
 	}
 
 	size_t EditorLayer::FormatPlayClock(char* buffer, size_t capacity, uint64_t steps, float timestep)
@@ -2569,8 +2576,8 @@ namespace Strata
 			const bool clicked = UI::Pill("Status.InputHolds", Icons::Keyboard, StatusPillText(Icons::Keyboard, text, compact), colors.Warning);
 			if (UI::IsTooltipDue())
 			{
-				ImGui::SetTooltip("Held: %s.\nKeys, buttons and input actions a tool holds down in the running game (input.* commands). They stay down until "
-					"the tool releases them, also after it disconnected, or until play stops. Click to release them all.", held.c_str());
+				UI::Tooltip(fmt::format("Held: {}.\nKeys, buttons and input actions a tool holds down in the running game (input.* commands). They stay down until "
+					"the tool releases them, also after it disconnected, or until play stops. Click to release them all.", held));
 			}
 			if (clicked)
 				RunEditorCommand(m_Context, m_Commands, "input.releaseAll", { { "wait", false } });
@@ -2752,7 +2759,7 @@ namespace Strata
 			}
 			// What paces the frames, of the last two seconds' frames: summarized only while the tooltip shows.
 			tooltip += "\n" + PerformancePanel::DescribeBound(FrameProfiler::Get().Summarize(c_FramePillBoundFrames));
-			ImGui::SetTooltip("%s", tooltip.c_str());
+			UI::Tooltip(tooltip);
 			UI::ItemProbe::Record("Status.FrameTooltip", true, 0, tooltip);
 		}
 		if (clicked)
@@ -2773,9 +2780,9 @@ namespace Strata
 		const bool clicked = UI::Pill("Status.Physics", Icons::CircleAlert, StatusPillText(Icons::CircleAlert, text, compact), UI::GetThemeColors().Error);
 		if (UI::IsTooltipDue())
 		{
-			ImGui::SetTooltip("%u bodies of the running game have no collision: its physics world is at its growth limit of %u bodies "
+			UI::Tooltip(fmt::format("{} bodies of the running game have no collision: its physics world is at its growth limit of {} bodies "
 				"(PhysicsSettings::GrowthLimit), so they wait until bodies are removed. Click to see the world's capacity (Streaming, Physics).",
-				physics.WaitingForSlot, physics.MaxBodies);
+				physics.WaitingForSlot, physics.MaxBodies));
 		}
 		if (clicked)
 		{
@@ -2861,7 +2868,7 @@ namespace Strata
 				}
 			}
 			tooltip += "\nClick to open the Streaming panel.";
-			ImGui::SetTooltip("%s", tooltip.c_str());
+			UI::Tooltip(tooltip);
 		}
 		if (clicked)
 			m_Panels.Focus(EditorPanels::c_Streaming);
@@ -2883,7 +2890,7 @@ namespace Strata
 		const bool clicked = UI::Pill("Status.Saving", Icons::Save, StatusPillText(Icons::Save, text, compact), UI::GetThemeColors().Info);
 		if (UI::IsTooltipDue())
 		{
-			ImGui::SetTooltip("Saving in the background: the editor goes on while the files are written; edits of the scene made meanwhile "
+			UI::Tooltip("Saving in the background: the editor goes on while the files are written; edits of the scene made meanwhile "
 				"stay unsaved, edits of assets are saved after it. Closing the project or the editor waits for the save. Click to see it in the "
 				"Activity panel.");
 		}
@@ -2960,7 +2967,7 @@ namespace Strata
 						UI::DescribeTimeAgo(client.ConnectedAt / 1000, now));
 				}
 				tooltip += fmt::format("\n{} pending requests, {} answered", m_Automation.GetPendingRequestCount(), m_Automation.GetCompletedRequestCount());
-				ImGui::SetTooltip("%s", tooltip.c_str());
+				UI::Tooltip(tooltip);
 			}
 			return false;
 		}
@@ -3023,7 +3030,7 @@ namespace Strata
 			const std::string text = engine->GetModuleName() + c_Separator + compact;
 			UI::Pill("Status.Scripts", Icons::FileCode, StatusPillText(Icons::FileCode, text, compact), colors.TextSecondary);
 			if (UI::IsTooltipDue())
-				ImGui::SetTooltip("The loaded script module, %s: %s", engine->GetModuleName().c_str(), compact.c_str());
+				UI::Tooltip(fmt::format("The loaded script module, {}: {}", engine->GetModuleName(), compact));
 			return false;
 		}
 		// The project has scripts that its scenes use but no module runs them: never built here (e.g. a fresh copy of a sample),

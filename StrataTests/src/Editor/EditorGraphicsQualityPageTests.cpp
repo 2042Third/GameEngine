@@ -185,6 +185,61 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 		CHECK(TextOf(PageKey("Cell.LocalShadowViewsPerFrame.High")) == "24");
 	}
 
+	TEST_CASE("At 150% long titles and values wrap within their columns instead of running under the next one")
+	{
+		HarnessEditor editor({ ImVec2(2400.0f, 1350.0f), 1.5f }); // The owner's window at 150%
+		editor.Frames(1);
+		CreateProject(editor, "GraphicsQualityPageAt150");
+		OpenGraphicsQuality(editor);
+		editor.Frames(2);
+
+		// The longest title and the widest value end before the next column starts; they take more than a line instead.
+		const std::optional<UI::ItemProbe::Item> title = UI::ItemProbe::Find(PageKey("Row.LocalShadowViewsPerFrame"));
+		const std::optional<UI::ItemProbe::Item> titleNext = UI::ItemProbe::Find(PageKey("Cell.LocalShadowViewsPerFrame.Low"));
+		REQUIRE(title.has_value());
+		REQUIRE(titleNext.has_value());
+		CHECK(title->Max.x <= titleNext->Min.x);
+		const std::optional<UI::ItemProbe::Item> value = UI::ItemProbe::Find(PageKey("Cell.ShadowResolution.High"));
+		const std::optional<UI::ItemProbe::Item> valueNext = UI::ItemProbe::Find(PageKey("Cell.ShadowResolution.Ultra"));
+		REQUIRE(value.has_value());
+		REQUIRE(valueNext.has_value());
+		CHECK(value->Text == "Auto fine (4096 / 8192)");
+		CHECK(value->Max.x <= valueNext->Min.x);
+		CHECK(value->Max.y - value->Min.y > ImGui::GetTextLineHeight() * 1.5f);
+	}
+
+	TEST_CASE("In a narrow Project Settings panel the value columns give way so that titles wrap at words, not letters")
+	{
+		HarnessEditor editor({ ImVec2(1280.0f, 800.0f), 1.0f }); // A small window: the panel is about 650 pixels wide
+		editor.Frames(1);
+		CreateProject(editor, "GraphicsQualityPageNarrow");
+		OpenGraphicsQuality(editor);
+		editor.Frames(2);
+
+		const std::optional<UI::ItemProbe::Item> title = UI::ItemProbe::Find(PageKey("Row.ShadowResolution"));
+		const std::optional<UI::ItemProbe::Item> next = UI::ItemProbe::Find(PageKey("Cell.ShadowResolution.Low"));
+		REQUIRE(title.has_value());
+		REQUIRE(next.has_value());
+		// The title's column keeps about ten font sizes ("Shadow resolution" on one or two lines; it was squeezed to a letter's
+		// width, a letter per line), and the title ends before the next column.
+		CHECK(next->Min.x - title->Min.x >= ImGui::GetFontSize() * 9.0f);
+		CHECK(title->Max.y - title->Min.y <= ImGui::GetTextLineHeight() * 2.5f);
+		CHECK(title->Max.x <= next->Min.x);
+
+		// Custom's column, the one whose values are edited, keeps its width: its combos show "AutoFine" and "4096" whole (cut to
+		// "Auto" and "409", they read as other values). Only the presets' columns give way.
+		for (const char* row : { "ShadowResolution", "LocalShadowAtlasSize" })
+		{
+			CAPTURE(row);
+			const std::optional<UI::ItemProbe::Item> custom = UI::ItemProbe::Find(PageKey(std::string("Custom.") + row));
+			REQUIRE(custom.has_value());
+			CAPTURE(custom->Max.x - custom->Min.x);
+			CHECK(custom->Max.x - custom->Min.x >= ImGui::GetFontSize() * 6.0f);
+			const ImGuiStyle& style = ImGui::GetStyle();
+			CHECK(ImGui::CalcTextSize("AutoFine").x + ImGui::GetFrameHeight() + style.FramePadding.x * 2.0f <= custom->Max.x - custom->Min.x);
+		}
+	}
+
 	TEST_CASE("The memory rows match the estimates and the GPU line names the Scene view's stages")
 	{
 		HarnessEditor editor;
@@ -389,6 +444,18 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 		CHECK(TextOf(PageKey("PlayerOptions")).find("LODErrorPixels 0.6,") != std::string::npos);
 		CHECK(TextOf(PageKey("PlayerOptions")).find("0.600") == std::string::npos);
 		CHECK(IsDrawn(PageKey("Row.ShadowCascades.Player")));
+		// The pills stay in the Setting column, under their titles where these leave too little room beside them (a wrapped
+		// title's pill ran under the next column, which cut it off).
+		editor.Frames(1);
+		for (const char* row : { "ShadowCascades", "LODErrorPixels" })
+		{
+			CAPTURE(row);
+			const std::optional<UI::ItemProbe::Item> pill = UI::ItemProbe::Find(PageKey(fmt::format("Row.{}.Player", row)));
+			const std::optional<UI::ItemProbe::Item> next = UI::ItemProbe::Find(PageKey(fmt::format("Cell.{}.Low", row)));
+			REQUIRE(pill.has_value());
+			REQUIRE(next.has_value());
+			CHECK(pill->Max.x <= next->Min.x);
+		}
 		// It saves them and play stops: the next session starts with them.
 		REQUIRE(graphics.SaveOptions());
 		editor.Run("play.stop");

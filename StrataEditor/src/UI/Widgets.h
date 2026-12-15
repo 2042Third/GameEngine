@@ -98,8 +98,25 @@ namespace Strata::UI
 
 	// Whether the last item's tooltip shows this frame (hovered for the tooltip delay, also while disabled). Widgets take
 	// finished tooltips; one that takes work to write (formatted statistics) is better written only then:
-	// `if (UI::IsTooltipDue()) ImGui::SetTooltip("%s", Describe().c_str());` after the widget.
+	// `if (UI::IsTooltipDue()) UI::Tooltip(Describe());` after the widget.
 	bool IsTooltipDue();
+
+	// The width tooltips wrap at, in font sizes: a long one stays a readable column inside the window instead of a line that
+	// runs past its edge (ImGui keeps a tooltip inside the viewport only while it is narrower than the viewport).
+	inline constexpr float c_TooltipWrapInFontSizes = 35.0f;
+	// The tooltip of this frame (it replaces one an earlier call of the frame showed, as ImGui::SetTooltip does): `text`,
+	// wrapped at c_TooltipWrapInFontSizes. Call it while the item is hovered (IsTooltipDue). Every tooltip of the editor is
+	// drawn through Tooltip, ItemTooltip or BeginTooltip (the Editor.UI.Source scan), never ImGui's own.
+	void Tooltip(std::string_view text);
+	// The same for a C string; a null one is empty (no tooltip), as many of the editor's optional tooltips are.
+	void Tooltip(const char* text);
+	// Tooltip for the last item, when it is hovered long enough for a tooltip (ImGui::SetItemTooltip's test).
+	void ItemTooltip(std::string_view text);
+	void ItemTooltip(const char* text);
+	// A tooltip with content of its own (rows, colors), wrapping text at c_TooltipWrapInFontSizes. When it returns true, draw
+	// the content and call EndTooltip.
+	bool BeginTooltip();
+	void EndTooltip();
 
 	// A banner across the available width: an icon and text (wrapped) in a color on a tint of that color, e.g. the play-mode
 	// notice over the Hierarchy and the Inspector. The probe records its color and text.

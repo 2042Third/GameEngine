@@ -445,8 +445,9 @@ TEST_SUITE("Editor.UI.ContentBrowser")
 
 	TEST_CASE("A short browser lowers its tiles' pictures so that a whole tile with its name shows, keeping the names' width")
 	{
-		// The default layout in a window of laptop proportions (1600x900 at any scale) leaves the docked browser too short for
-		// tiles of the slider's size: their pictures get lower, while the tiles keep the slider's width for their names.
+		// The default layout in a short window (1600x720: its bottom area as short as 1600x900's before the area got its floor
+		// of text heights) leaves the docked browser too short for tiles of the slider's size: their pictures get lower, while
+		// the tiles keep the slider's width for their names.
 
 		// The checker's tile, the name roughness's tile shows and the bottom of the items' pane in view, for a window of this
 		// height.
@@ -480,7 +481,7 @@ TEST_SUITE("Editor.UI.ContentBrowser")
 		const Shown desktop = show(1400.0f);
 		CHECK(desktop.Tile.Max.y <= desktop.PaneBottom + 0.5f);
 		CHECK(desktop.Title == "Roughness");
-		const Shown laptop = show(900.0f);
+		const Shown laptop = show(720.0f);
 		CHECK(laptop.Tile.Max.y <= laptop.PaneBottom + 0.5f);
 		CHECK(laptop.GetWidth() == doctest::Approx(desktop.GetWidth()));
 		CHECK(laptop.GetHeight() < desktop.GetHeight());
@@ -542,6 +543,153 @@ TEST_SUITE("Editor.UI.ContentBrowser")
 		editor.Frames(1);
 		editor.PressKey(ImGuiKey_Enter);
 		CHECK(editor.Assets().GetMetadata(created)->Path == "Materials/Brick.stmat");
+	}
+
+	TEST_CASE("New Folder from a menu opened at the panel's right edge opens its name field over the new tile, inside the panel")
+	{
+		BrowserEditor editor("ContentBrowserRenamePlace");
+		ContentBrowserPanel& browser = editor.Browser();
+		browser.SetCurrentDirectory("Audio");
+		editor.Frames(3);
+		const ImGuiWindow* panel = editor.FindPanelWindow(EditorPanels::c_ContentBrowser);
+		REQUIRE(panel);
+		const ImRect area = panel->InnerRect;
+		// The folder's background at the panel's right edge, below its few items: its menu opens there.
+		const ImVec2 corner(area.Max.x - ImGui::GetFontSize(), area.Max.y - ImGui::GetFrameHeight() * 2.0f);
+		editor.Harness.MoveMouse(corner);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		editor.Frames(2);
+		REQUIRE(editor.Click("ContentBrowser.Background.Folder"));
+		editor.Frames(3);
+		REQUIRE(editor.Assets().HasFolder("Audio/New Folder"));
+		REQUIRE(ImGui::GetIO().WantTextInput);
+
+		const std::optional<UI::ItemProbe::Item> popup = UI::ItemProbe::Find("ContentBrowser.Rename");
+		REQUIRE(popup.has_value());
+		const std::optional<ContentBrowserPanel::ItemRect> tile = browser.GetRenameTileRect();
+		REQUIRE(tile.has_value());
+		CAPTURE(popup->Min.x);
+		CAPTURE(popup->Min.y);
+		CAPTURE(tile->Min.x);
+		CAPTURE(tile->Min.y);
+		// Inside the panel.
+		CHECK(popup->Min.x >= area.Min.x);
+		CHECK(popup->Min.y >= area.Min.y);
+		CHECK(popup->Max.x <= area.Max.x);
+		CHECK(popup->Max.y <= area.Max.y);
+		// Over the new folder's tile (it starts at the tile's left edge and covers its name), not where the menu was opened.
+		CHECK(popup->Min.x == doctest::Approx(tile->Min.x));
+		CHECK(popup->Min.y < tile->Max.y);
+		CHECK(popup->Max.y >= tile->Max.y - 1.0f);
+		CHECK(popup->Min.x < corner.x - ImGui::GetFontSize() * 10.0f);
+
+		// Typing names it.
+		editor.Harness.TypeText("Music");
+		editor.Frames(1);
+		editor.PressKey(ImGuiKey_Enter);
+		CHECK(editor.FramesUntil([&editor]() { return editor.Assets().HasFolder("Audio/Music"); }));
+	}
+
+	TEST_CASE("The name field stays over a renamed folder's tree row, a list row, or the items' top left while its tile is scrolled away")
+	{
+		BrowserEditor editor("ContentBrowserRenameRows", { ImVec2(1600.0f, 1400.0f), 1.0f }); // Tall enough for the tree's rows
+		ContentBrowserPanel& browser = editor.Browser();
+		browser.SetCurrentDirectory("Textures");
+		editor.Frames(3);
+		const ImGuiWindow* panel = editor.FindPanelWindow(EditorPanels::c_ContentBrowser);
+		REQUIRE(panel);
+		const auto popupRect = []()
+		{
+			const std::optional<UI::ItemProbe::Item> popup = UI::ItemProbe::Find("ContentBrowser.Rename");
+			REQUIRE(popup.has_value());
+			return *popup;
+		};
+		const auto checkInside = [panel](const UI::ItemProbe::Item& popup)
+		{
+			CHECK(popup.Min.x >= panel->InnerRect.Min.x);
+			CHECK(popup.Min.y >= panel->InnerRect.Min.y);
+			CHECK(popup.Max.x <= panel->InnerRect.Max.x);
+			CHECK(popup.Max.y <= panel->InnerRect.Max.y);
+		};
+		const auto closeRename = [&editor]()
+		{
+			editor.PressKey(ImGuiKey_Escape);
+			editor.Frames(2);
+			REQUIRE_FALSE(UI::ItemProbe::Find("ContentBrowser.Rename").has_value());
+		};
+
+		// The tree's Materials row (the listing shows Textures): Rename from its menu opens the field on the row (it opened over
+		// the items' top left, away from the row).
+		const std::optional<ContentBrowserPanel::ItemRect> row = browser.FindFolderRect("Materials");
+		REQUIRE(row.has_value());
+		editor.Harness.MoveMouse(BrowserEditor::Center(*row));
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		editor.Frames(2);
+		REQUIRE(editor.Click("ContentBrowser.FolderMenu.Rename"));
+		editor.Frames(2);
+		REQUIRE(ImGui::GetIO().WantTextInput);
+		UI::ItemProbe::Item popup = popupRect();
+		CAPTURE(popup.Min.y);
+		CAPTURE(row->Min.y);
+		CHECK(popup.Min.y == doctest::Approx(row->Min.y));
+		CHECK(popup.Min.x == doctest::Approx(row->Min.x));
+		checkInside(popup);
+		closeRename();
+
+		// More materials than the docked browser shows at once. The first, renamed with F2: over its tile; scrolled out of
+		// view, at the items' top left, inside the panel.
+		for (int index = 0; index < 60; index++)
+			editor.Run("material.create", { { "path", fmt::format("Many/Material {:02}.stmat", index) } });
+		const AssetHandle first = editor.Assets().FindAssetByPath("Many/Material 00.stmat");
+		REQUIRE(first.IsValid());
+		browser.SetCurrentDirectory("Many");
+		editor.Frames(3);
+		editor.ClickAt(editor.ItemCenter(first));
+		editor.PressKey(ImGuiKey_F2);
+		editor.Frames(2);
+		REQUIRE(ImGui::GetIO().WantTextInput);
+		const std::optional<ContentBrowserPanel::ItemRect> tile = browser.FindItemRect(first);
+		REQUIRE(tile.has_value());
+		popup = popupRect();
+		CHECK(popup.Min.x == doctest::Approx(tile->Min.x));
+		CHECK(popup.Max.y >= tile->Max.y - 1.0f);
+		ImGuiWindow* pane = nullptr;
+		for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+		{
+			if (std::string_view(window->Name).find("ContentBrowser.Items") != std::string_view::npos)
+				pane = window;
+		}
+		REQUIRE(pane);
+		REQUIRE(pane->ScrollMax.y > tile->Max.y - tile->Min.y);
+		ImGui::SetScrollY(pane, pane->ScrollMax.y);
+		editor.Frames(2);
+		CHECK_FALSE(browser.GetRenameTileRect().has_value());
+		popup = popupRect();
+		CHECK(popup.Min.x == doctest::Approx(pane->InnerRect.Min.x));
+		CHECK(popup.Min.y == doctest::Approx(pane->InnerRect.Min.y));
+		checkInside(popup);
+		closeRename();
+
+		// In the list, over the material's row.
+		browser.SetViewMode(ContentBrowserPanel::ViewMode::List);
+		ImGui::SetScrollY(pane, 0.0f);
+		editor.Frames(3);
+		editor.ClickAt(editor.ItemCenter(first));
+		editor.PressKey(ImGuiKey_F2);
+		editor.Frames(2);
+		const std::optional<ContentBrowserPanel::ItemRect> listRow = browser.FindItemRect(first);
+		REQUIRE(listRow.has_value());
+		popup = popupRect();
+		CHECK(popup.Min.x == doctest::Approx(listRow->Min.x));
+		CHECK(popup.Min.y <= listRow->Max.y);
+		CHECK(popup.Max.y >= listRow->Max.y - 1.0f);
+		checkInside(popup);
 	}
 
 	TEST_CASE("Graph controllers open in the Animation Graph panel from a double click and the Asset tab, and New makes one")

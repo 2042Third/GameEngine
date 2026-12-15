@@ -125,7 +125,10 @@ namespace
 	{
 		HarnessEditor Editor;
 
+		// A 1080p window: the page's three actions, with their bindings and Add buttons, stay above the bottom area (at least
+		// 18 text heights), where a click reaches them without scrolling.
 		explicit CapturePage(const std::string& name)
+			: Editor(ImGuiHarness::Specification { ImVec2(1920.0f, 1080.0f), 1.0f })
 		{
 			Input::Reset();
 			Editor.Frames(1);

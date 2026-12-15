@@ -138,8 +138,8 @@ namespace Strata
 		// Version of the default layout: a saved layout of another version is replaced by the default one. Bump it when the
 		// default layout gains a docked panel that is open by default (4: the Problems panel, and Activity beside it; 5: the
 		// Game view beside the Scene view, a wider Hierarchy; 6: a wider Inspector), which an older layout would show floating
-		// over the viewport.
-		static constexpr int c_LayoutVersion = 6;
+		// over the viewport, or when its sizes change much (7: a taller bottom area at large UI scales).
+		static constexpr int c_LayoutVersion = 7;
 
 		EditorLayer(const EditorOptions& options, Scope<EditorHost> host);
 		~EditorLayer() override = default;

@@ -4,6 +4,7 @@
 #include "Editor/EditorNavigation.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/TransformEdit.h"
+#include "Editor/UndoStack.h"
 #include "Editor/ViewportToolSettings.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
@@ -1204,7 +1205,8 @@ TEST_SUITE("Editor.UI.Gizmo")
 
 	TEST_CASE("At UI scale 2 handles are grabbed as far off as the UI is larger, and the front views' rings and scale handles work")
 	{
-		EditorRig rig({ ImVec2(1920.0f, 1080.0f), 2.0f });
+		// A 1440p display: at UI scale 2 a 1080p window's view is so short that the rings' ends reach its toolbars.
+		EditorRig rig({ ImVec2(2560.0f, 1440.0f), 2.0f });
 		// 12 pixels outside the face-on Z ring (8 pixels at UI scale 1).
 		rig.SetView(0.0f, 0.0f);
 		rig.SetOperation(GizmoOperation::Rotate);
@@ -1389,8 +1391,8 @@ TEST_SUITE("Editor.UI.Gizmo")
 		CHECK(camera.GetDistance() < distance);
 		CHECK(isEditingName());
 
-		// A press on a handle ends the edit (the name is taken) and picks nothing on its release; the gizmo, which starts no
-		// drag while another panel's item is active in the press's frame, turns nothing.
+		// A press on a handle ends the edit (the name is taken) and picks nothing on its release; released in the next frame,
+		// before the drag the press started could move, it turns nothing.
 		GizmoGeometry geometry = rig.GetGeometry();
 		glm::vec2 center = geometry.GetScreenCenter();
 		const glm::vec2 onRing = geometry.ToScreen(GetFrontHalf(geometry, 0)[16]);
@@ -1420,6 +1422,165 @@ TEST_SUITE("Editor.UI.Gizmo")
 		editor.Frames(2);
 		CHECK(rig.GetSelected() == panelID);
 		CHECK(rig.GetEntity().GetName() == "Renamed again");
+	}
+
+	TEST_CASE("A press on a handle while a Transform field is typed into applies the typed value, then drags from it: two undo steps")
+	{
+		EditorRig rig;
+		HarnessEditor& editor = rig.GetEditor();
+		editor.Context().GetViewport().GetSettings().ShowGameUI = true;
+		// A panel of the game's UI under the gizmo, which a press beside the handles picks without a GPU.
+		const nlohmann::json canvas = editor.Run("ui.create", { { "type", "canvas" } });
+		const nlohmann::json panel = editor.Run("ui.create", { { "type", "panel" }, { "parent", canvas["entity"] }, { "size", { 800, 600 } } });
+		const UUID panelID = *UUIDFromJson(panel["entity"]);
+		rig.SetView(0.0f, -20.0f);
+		rig.SetOperation(GizmoOperation::Translate);
+		rig.Select(UUIDToJson(rig.GetEntityID()));
+		UndoStack& undo = editor.Context().GetUndoStack();
+		const size_t position = undo.GetPosition();
+		const glm::vec3 start = rig.GetCenter();
+		const auto translation = [&]() { return rig.GetEntity().GetComponent<TransformComponent>().Translation; };
+		const auto xFieldCenter = []()
+		{
+			const std::optional<UI::ItemProbe::Item> field = UI::ItemProbe::Find("Inspector.Transform.Translation.X.Value");
+			REQUIRE(field.has_value());
+			return field->GetCenter();
+		};
+
+		// The X axis where the gizmo is drawn while the field is typed into (the value is not applied yet), from 60% of its length.
+		const GizmoGeometry geometry = rig.GetGeometry();
+		const glm::vec2 center = geometry.GetScreenCenter();
+		glm::vec3 axis(1.0f, 0.0f, 0.0f);
+		if (glm::length(geometry.ToScreen(start - axis * geometry.ScreenFactor) - center) > glm::length(geometry.ToScreen(start + axis * geometry.ScreenFactor) - center))
+			axis = -axis;
+		const glm::vec2 tip = geometry.ToScreen(start + axis * geometry.ScreenFactor);
+		const glm::vec2 grab = center + (tip - center) * 0.6f;
+		const glm::vec2 direction = glm::normalize(tip - center);
+		const float pixelsPerMeter = glm::length(tip - center) / geometry.ScreenFactor;
+
+		// X typed (one meter along the axis), not confirmed.
+		const float typed = start.x + axis.x;
+		editor.ClickAt(xFieldCenter());
+		editor.Frames(2);
+		editor.Harness.TypeText(fmt::format("{:.3f}", typed));
+		editor.Frames(1);
+		REQUIRE(ImGui::GetActiveID() != 0);
+		REQUIRE(translation() == start);
+
+		// The press on the X handle (where it was drawn) takes the typed value as its own step, then drags from it.
+		editor.Harness.MoveMouse(ImVec2(grab.x, grab.y));
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(2);
+		REQUIRE(ImGuizmo::IsUsingAny());
+		CHECK(translation().x == doctest::Approx(typed));
+		CHECK(undo.GetPosition() == position + 1);
+		constexpr float c_DragPixels = 40.0f;
+		for (int step = 1; step <= 4; step++)
+		{
+			const glm::vec2 point = grab + direction * (c_DragPixels * 0.25f * static_cast<float>(step));
+			editor.Harness.MoveMouse(ImVec2(point.x, point.y));
+			editor.Frames(1);
+		}
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		CHECK_FALSE(ImGuizmo::IsUsingAny());
+		const glm::vec3 dragged = translation();
+		CHECK((dragged.x - typed) * axis.x == doctest::Approx(c_DragPixels / pixelsPerMeter).epsilon(0.1));
+		CHECK(dragged.y == start.y);
+		CHECK(dragged.z == start.z);
+		CHECK(rig.GetSelected() == rig.GetEntityID());
+		CHECK(undo.GetPosition() == position + 2);
+		REQUIRE(undo.Undo());
+		editor.Frames(1);
+		CHECK(translation().x == doctest::Approx(typed));
+		REQUIRE(undo.Undo());
+		editor.Frames(1);
+		CHECK(translation() == start);
+
+		// Typed into again: a press beside the handles takes the value and picks what is behind them, as without the field.
+		const float typedAgain = start.x + 2.0f * axis.x;
+		editor.ClickAt(xFieldCenter());
+		editor.Frames(2);
+		editor.Harness.TypeText(fmt::format("{:.3f}", typedAgain));
+		editor.Frames(1);
+		REQUIRE(ImGui::GetActiveID() != 0);
+		const glm::vec2 beside = center - (tip - center) * 0.6f + glm::vec2(direction.y, -direction.x) * glm::length(tip - center) * 0.6f;
+		editor.Harness.MoveMouse(ImVec2(beside.x, beside.y));
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		CHECK_FALSE(ImGuizmo::IsUsingAny());
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		CHECK_FALSE(ImGuizmo::IsUsingAny());
+		CHECK(rig.GetSelected() == panelID);
+		CHECK(translation().x == doctest::Approx(typedAgain));
+		CHECK(undo.GetPosition() == position + 1);
+	}
+
+	TEST_CASE("A press on a rotation ring while a Rotation field is typed into applies the typed angle, then turns from it: two undo steps")
+	{
+		EditorRig rig;
+		HarnessEditor& editor = rig.GetEditor();
+		rig.SetView(30.0f, -30.0f);
+		rig.SetOperation(GizmoOperation::Rotate);
+		rig.Select(UUIDToJson(rig.GetEntityID()));
+		UndoStack& undo = editor.Context().GetUndoStack();
+		const size_t position = undo.GetPosition();
+		const auto rotation = [&]() { return rig.GetEntity().GetComponent<TransformComponent>().Rotation; };
+		REQUIRE(GetTurn(rotation()).Degrees < 0.01f);
+
+		// The Y ring where it is drawn (the yaw typed below leaves it where it is), an eighth along its front half.
+		const GizmoGeometry geometry = rig.GetGeometry();
+		const glm::vec2 center = geometry.GetScreenCenter();
+		const glm::vec2 grab = geometry.ToScreen(GetFrontHalf(geometry, 1)[16]);
+		const float radius = glm::length(grab - center);
+		REQUIRE(radius > 12.0f);
+
+		// Rotation Y typed (30 degrees), not confirmed.
+		const std::optional<UI::ItemProbe::Item> field = UI::ItemProbe::Find("Inspector.Transform.Rotation.Y.Value");
+		REQUIRE(field.has_value());
+		editor.ClickAt(field->GetCenter());
+		editor.Frames(2);
+		editor.Harness.TypeText("30");
+		editor.Frames(1);
+		REQUIRE(ImGui::GetActiveID() != 0);
+		REQUIRE(GetTurn(rotation()).Degrees < 0.01f);
+		const glm::quat typed = glm::angleAxis(glm::radians(30.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+
+		// The press on the ring takes the typed angle as its own step, then turns from it as a dial does.
+		editor.Harness.MoveMouse(ImVec2(grab.x, grab.y));
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(2);
+		REQUIRE(ImGuizmo::IsUsingAny());
+		CHECK(GetTurn(glm::inverse(typed) * rotation()).Degrees < 0.1f);
+		CHECK(undo.GetPosition() == position + 1);
+		const float startAngle = AngleAround(grab, center);
+		for (int step = 1; step <= 8; step++)
+		{
+			const float angle = startAngle + glm::radians(c_DialDegrees) * static_cast<float>(step) / 8.0f;
+			const glm::vec2 point = center + radius * glm::vec2(std::cos(angle), -std::sin(angle));
+			editor.Harness.MoveMouse(ImVec2(point.x, point.y));
+			editor.Frames(1);
+		}
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		CHECK_FALSE(ImGuizmo::IsUsingAny());
+		// The drag's turn is about Y and starts from the typed angle (from the old one, it would be 30 degrees off the dial's).
+		const Turn turn = GetTurn(glm::inverse(typed) * rotation());
+		INFO("turned ", turn.Degrees, " degrees from the typed angle about (", turn.Axis.x, ", ", turn.Axis.y, ", ", turn.Axis.z, ")");
+		CHECK(turn.Degrees > c_DialDegrees - 5.0f);
+		CHECK(turn.Degrees < c_DialDegrees + 5.0f);
+		CHECK(std::abs(turn.Axis.y) > 0.99f);
+		CHECK(undo.GetPosition() == position + 2);
+		REQUIRE(undo.Undo());
+		editor.Frames(1);
+		CHECK(GetTurn(glm::inverse(typed) * rotation()).Degrees < 0.1f);
+		REQUIRE(undo.Undo());
+		editor.Frames(1);
+		CHECK(GetTurn(rotation()).Degrees < 0.01f);
 	}
 
 	TEST_CASE("While one of the view's own chips is held, presses in the image are the chip's: a right press flies nowhere")

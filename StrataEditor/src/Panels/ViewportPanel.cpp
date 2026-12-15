@@ -773,7 +773,7 @@ namespace Strata
 				if (ImGui::MenuItem(GetEditPoseLabel(choice), nullptr, editPose == choice) && editPose != choice)
 					RunEditorCommand(context, panelContext.Commands, "viewport.setSettings", { { "editPose", AnimationEditPoseToString(choice) } });
 				UI::ItemProbe::Record(clipStart ? "Viewport.EditPose.ClipStart" : "Viewport.EditPose.Rest");
-				ImGui::SetItemTooltip("%s", clipStart ? "Skinned characters show what they play on start at its first frame (their controller's default "
+				UI::ItemTooltip(clipStart ? "Skinned characters show what they play on start at its first frame (their controller's default "
 					"state, else their Animator's clip), as the game shows them before its first update" : "Skinned characters stand in their skeleton's rest pose");
 			}
 			ImGui::EndPopup();
@@ -927,7 +927,7 @@ namespace Strata
 		ImGui::SameLine();
 		const bool clicked = UI::Chip("Viewport.AnimationPreview", Icons::Bone, text.c_str(), nullptr);
 		if (UI::IsTooltipDue())
-			ImGui::SetTooltip("%s", "Poses shown by animation.preview: the scene is unchanged.\nClick to stop the preview.");
+			UI::Tooltip("Poses shown by animation.preview: the scene is unchanged.\nClick to stop the preview.");
 		if (clicked)
 			RunEditorCommand(context, panelContext.Commands, "animation.preview", { { "stop", true } });
 	}
@@ -962,7 +962,7 @@ namespace Strata
 		if (UI::IsTooltipDue())
 		{
 			const std::string client = activity.Client.empty() ? std::string("An automation client") : activity.Client;
-			ImGui::SetTooltip("%s", fmt::format("{} ran {} {}{}.\nClick to show it in the Activity panel.", client, activity.Command, UI::DescribeSecondsAgo(age),
+			UI::Tooltip(fmt::format("{} ran {} {}{}.\nClick to show it in the Activity panel.", client, activity.Command, UI::DescribeSecondsAgo(age),
 				activity.Succeeded ? "" : " (it failed)").c_str());
 		}
 		if (clicked && panelContext.Shell)
@@ -1196,7 +1196,7 @@ namespace Strata
 		if (ImGui::MenuItem("Graphics Quality...", nullptr, false, panelContext.Shell != nullptr))
 			panelContext.Shell->ShowProjectSettings(std::string(RendererQuality::c_SectionId));
 		UI::ItemProbe::Record("Viewport.Quality.Open", panelContext.Shell != nullptr);
-		ImGui::SetItemTooltip("The project's quality, its presets side by side with what each costs (Project Settings)");
+		UI::ItemTooltip("The project's quality, its presets side by side with what each costs (Project Settings)");
 		ImGui::EndPopup();
 	}
 

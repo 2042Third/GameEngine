@@ -58,8 +58,9 @@ namespace
 		return false;
 	}
 
-	// A door (1 x 2 m) on a vertical hinge to the world at its left edge, (0, 1, 0), limited to -30..90 degrees: its gizmo is
-	// 0.25 m (half the distance to the door's center), its arc 0.1875 m.
+	// A door (1 x 2 x 0.1 m) on a vertical hinge to the world at its left edge, (0, 1, 0), limited to -30..90 degrees: its gizmo
+	// is 1.2 m (0.6 of the door's height, its largest side), its arc as wide as the door sweeps (its far corners, just over 1 m
+	// from the axis), its axis along the door's edge and 0.1 m past it.
 	struct Door
 	{
 		Entity Body;
@@ -81,7 +82,7 @@ namespace
 		return door;
 	}
 
-	constexpr float c_ArcRadius = 0.1875f;
+	const float c_ArcRadius = std::sqrt(1.0f + 0.05f * 0.05f);
 	const glm::vec3 c_Anchor(0.0f, 1.0f, 0.0f);
 
 }
@@ -96,13 +97,13 @@ TEST_SUITE("Physics.Joints.Gizmos")
 		const SceneGizmoSettings defaults;
 		DebugDraw debugDraw;
 
-		// Unlisted: a muted marker of three crossed lines at the anchor, a fifth of the gizmo's size.
+		// Unlisted: a muted marker of three crossed lines at the anchor, 0.1 m (without a view: in one, an icon).
 		SceneGizmoSettings settings = JointSettings();
 		std::span<const DebugLineVertex> lines = Draw(debugDraw, scene, settings);
 		REQUIRE(lines.size() == 2 * 3);
 		const uint32_t muted = DebugDraw::PackColor(defaults.JointMutedColor);
 		CHECK(lines[0].Color == muted);
-		CHECK(HasLine(lines, c_Anchor - glm::vec3(0.025f, 0.0f, 0.0f), c_Anchor + glm::vec3(0.025f, 0.0f, 0.0f), muted));
+		CHECK(HasLine(lines, c_Anchor - glm::vec3(0.05f, 0.0f, 0.0f), c_Anchor + glm::vec3(0.05f, 0.0f, 0.0f), muted));
 
 		// Listed: the marker, the line to the door's center (body B's shade; the world has none), the axis arrow through the
 		// anchor both ways (5 lines), the limit arc from -30 to 90 degrees (11 of a circle's 32 segments) and the needle along
@@ -114,8 +115,8 @@ TEST_SUITE("Physics.Joints.Gizmos")
 		const uint32_t primary = DebugDraw::PackColor(defaults.JointColor);
 		const uint32_t secondary = DebugDraw::PackColor(defaults.JointSecondaryColor);
 		CHECK(HasLine(lines, c_Anchor, glm::vec3(0.5f, 1.0f, 0.0f), secondary));
-		CHECK(HasLine(lines, c_Anchor - glm::vec3(0.025f, 0.0f, 0.0f), c_Anchor + glm::vec3(0.025f, 0.0f, 0.0f), primary));
-		CHECK(HasLine(lines, c_Anchor - glm::vec3(0.0f, 0.25f, 0.0f), c_Anchor + glm::vec3(0.0f, 0.25f, 0.0f), primary));
+		CHECK(HasLine(lines, c_Anchor - glm::vec3(0.05f, 0.0f, 0.0f), c_Anchor + glm::vec3(0.05f, 0.0f, 0.0f), primary));
+		CHECK(HasLine(lines, c_Anchor - glm::vec3(0.0f, 1.1f, 0.0f), c_Anchor + glm::vec3(0.0f, 1.1f, 0.0f), primary));
 		// The arc turns about +Y from +X: -30 degrees is toward +Z, 90 degrees is -Z.
 		const float lower = glm::radians(-30.0f);
 		CHECK(HasVertexNear(lines, c_Anchor + c_ArcRadius * glm::vec3(std::cos(lower), 0.0f, -std::sin(lower))));
@@ -138,6 +139,164 @@ TEST_SUITE("Physics.Joints.Gizmos")
 		settings.Joints = true;
 		door.Hinge.SetActive(false);
 		CHECK(Draw(debugDraw, scene, settings).empty());
+	}
+
+	TEST_CASE("A joint's gizmo is sized by the body it moves: a tall door's hinge arcs as far as the door is wide")
+	{
+		Scene scene("Joint gizmo size");
+		// A 0.9 x 2 x 0.05 m door whose collider is on a child (physics merges it into the door's body), hinged at its left edge.
+		Entity door = scene.CreateEntity("Door");
+		door.GetTransform().Translation = glm::vec3(0.45f, 1.0f, 0.0f);
+		door.MarkModified<TransformComponent>();
+		door.AddComponent<RigidBodyComponent>();
+		Entity panel = scene.CreateEntity("Panel");
+		scene.SetParent(panel, door, false);
+		panel.AddComponent<BoxColliderComponent>().HalfExtents = glm::vec3(0.45f, 1.0f, 0.025f);
+		Entity hinge = scene.CreateEntity("Hinge");
+		scene.SetParent(hinge, door);
+		hinge.GetTransform().Translation = glm::vec3(-0.45f, 0.0f, 0.0f);
+		hinge.MarkModified<TransformComponent>();
+		hinge.AddComponent<HingeJointComponent>();
+		glm::vec3 anchor(0.0f, 1.0f, 0.0f);
+
+		SceneGizmoSettings settings = JointSettings();
+		settings.AllJoints = true;
+		const SceneGizmoSettings defaults;
+		const uint32_t primary = DebugDraw::PackColor(defaults.JointColor);
+		DebugDraw debugDraw;
+		// The farthest the arc (a whole circle without limits, about the hinge's Y) reaches from the anchor.
+		const auto arcReach = [&]()
+		{
+			float reach = 0.0f;
+			for (const DebugLineVertex& vertex : Draw(debugDraw, scene, settings))
+			{
+				if (vertex.Color == primary && std::abs(vertex.Position.y - anchor.y) < 1e-4f)
+					reach = std::max(reach, glm::distance(vertex.Position, anchor));
+			}
+			return reach;
+		};
+		// As far as the door sweeps about its hinge: 0.9 m, the door's width (it was 0.17 m, from the anchor's distance to the
+		// door's center). The axis runs along the door's edge, 0.1 m past its top and bottom (not 1.2 m each way, out of a 2 m
+		// door).
+		CHECK(arcReach() == doctest::Approx(0.9f).epsilon(0.01));
+		CHECK(HasLine(Draw(debugDraw, scene, settings), glm::vec3(0.0f, -0.1f, 0.0f), glm::vec3(0.0f, 2.1f, 0.0f), primary));
+
+		// A child with a rigid body of its own is another body: its 5 m box changes nothing.
+		Entity handle = CreateDynamicBox(scene, "Handle", glm::vec3(0.0f), glm::vec3(2.5f));
+		scene.SetParent(handle, door, false);
+		CHECK(arcReach() == doctest::Approx(0.9f).epsilon(0.01));
+		scene.DestroyEntity(handle);
+
+		// Wider, the door sweeps farther, up to the largest gizmo (1.5 m; its hinge, at its edge, moves out with it).
+		door.GetTransform().Scale = glm::vec3(2.0f, 1.0f, 1.0f);
+		door.MarkModified<TransformComponent>();
+		anchor = glm::vec3(-0.45f, 1.0f, 0.0f);
+		CHECK(arcReach() == doctest::Approx(1.5f).epsilon(0.01));
+		anchor = glm::vec3(0.0f, 1.0f, 0.0f);
+		door.GetTransform().Scale = glm::vec3(1.0f);
+		door.MarkModified<TransformComponent>();
+
+		// A small box at the hinge gets the smallest gizmo (0.15 m).
+		panel.GetTransform().Translation = glm::vec3(-0.45f, 0.0f, 0.0f);
+		panel.MarkModified<TransformComponent>();
+		panel.GetComponent<BoxColliderComponent>().HalfExtents = glm::vec3(0.02f);
+		CHECK(arcReach() == doctest::Approx(0.15f).epsilon(0.01));
+		panel.GetTransform().Translation = glm::vec3(0.0f);
+		panel.MarkModified<TransformComponent>();
+
+		// A body without colliders to measure (a mesh collider's data may not be loaded): half the anchor's distance to the
+		// body's center (0.45 m away: 0.225 m, arcs of about 0.17 m).
+		panel.RemoveComponent<BoxColliderComponent>();
+		panel.AddComponent<MeshColliderComponent>();
+		CHECK(arcReach() == doctest::Approx(0.16875f).epsilon(0.01));
+	}
+
+	TEST_CASE("A joint's gizmo follows its dynamic body, keeps its size as the body turns and sizes a capsule by its length")
+	{
+		Scene scene("Joint gizmo body");
+		SceneGizmoSettings settings = JointSettings();
+		settings.AllJoints = true;
+		const SceneGizmoSettings defaults;
+		const uint32_t primary = DebugDraw::PackColor(defaults.JointColor);
+		DebugDraw debugDraw;
+		// How far the joint's shapes above its anchor reach from it: a ball joint without a cone shows its main axis (up in these
+		// scenes) as an arrow as long as the gizmo's size. (The line to body A's center goes down.)
+		const auto reach = [&](const glm::vec3& anchor)
+		{
+			float farthest = 0.0f;
+			for (const DebugLineVertex& vertex : Draw(debugDraw, scene, settings))
+			{
+				if (vertex.Color == primary && vertex.Position.y > anchor.y + 1e-3f)
+					farthest = std::max(farthest, glm::distance(vertex.Position, anchor));
+			}
+			return farthest;
+		};
+
+		SUBCASE("A lever keeps its gizmo as it turns")
+		{
+			// A 1.1 m lever standing on its pivot, with a ball joint there: 0.6 of its length (0.66 m) at any angle. Measured in
+			// the world's axes it would shrink to 0.54 m at 40 degrees.
+			Entity lever = scene.CreateEntity("Lever");
+			lever.AddComponent<RigidBodyComponent>();
+			BoxColliderComponent& box = lever.AddComponent<BoxColliderComponent>();
+			box.HalfExtents = glm::vec3(0.04f, 0.55f, 0.04f);
+			box.Offset = glm::vec3(0.0f, 0.55f, 0.0f);
+			Entity pivot = scene.CreateEntity("Pivot");
+			scene.SetParent(pivot, lever);
+			pivot.AddComponent<BallJointComponent>();
+			CHECK(reach(glm::vec3(0.0f)) == doctest::Approx(0.66f).epsilon(0.01));
+			lever.GetTransform().Rotation = glm::angleAxis(glm::radians(40.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+			lever.MarkModified<TransformComponent>();
+			CHECK(reach(glm::vec3(0.0f)) == doctest::Approx(0.66f).epsilon(0.01));
+		}
+		SUBCASE("A hinge under a door's frame, with the door as body A, is sized by the door")
+		{
+			// The frame (a static 2.2 m post) holds the hinge as its body B; the door, body A, is the dynamic one that turns.
+			Entity frame = CreateStaticBox(scene, "Frame", glm::vec3(0.0f, 1.1f, 0.0f), glm::vec3(0.05f, 1.1f, 0.05f));
+			Entity door = CreateDynamicBox(scene, "Door", glm::vec3(0.5f, 1.0f, 0.0f), glm::vec3(0.45f, 1.0f, 0.025f));
+			Entity hinge = scene.CreateEntity("Hinge");
+			scene.SetParent(hinge, frame, false);
+			hinge.AddComponent<HingeJointComponent>().BodyA = door.GetUUID();
+			const glm::vec3 anchor(0.0f, 1.1f, 0.0f);
+			// The door's far edge is 0.95 m from the post's axis; the post itself would give the smallest arc.
+			float arc = 0.0f;
+			for (const DebugLineVertex& vertex : Draw(debugDraw, scene, settings))
+			{
+				if (vertex.Color == primary && std::abs(vertex.Position.y - anchor.y) < 1e-4f)
+					arc = std::max(arc, glm::distance(vertex.Position, anchor));
+			}
+			CHECK(arc == doctest::Approx(std::sqrt(0.95f * 0.95f + 0.025f * 0.025f)).epsilon(0.01));
+		}
+		SUBCASE("A crate with a mesh collider on a large floor is not sized by the floor")
+		{
+			// The crate (dynamic, its mesh collider not measured) on a ball joint to a 40 m floor (body A): half the anchor's
+			// distance to the crate's center (0.4 m: 0.2 m), not the floor's 1.5 m.
+			Entity floor = CreateStaticBox(scene, "Floor", glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 0.5f, 20.0f));
+			Entity crate = scene.CreateEntity("Crate");
+			crate.GetTransform().Translation = glm::vec3(0.0f, 1.0f, 0.0f);
+			crate.MarkModified<TransformComponent>();
+			crate.AddComponent<RigidBodyComponent>();
+			crate.AddComponent<MeshColliderComponent>();
+			Entity joint = scene.CreateEntity("Joint");
+			scene.SetParent(joint, crate);
+			joint.GetTransform().Translation = glm::vec3(0.0f, 0.4f, 0.0f);
+			joint.MarkModified<TransformComponent>();
+			joint.AddComponent<BallJointComponent>().BodyA = floor.GetUUID();
+			CHECK(reach(glm::vec3(0.0f, 1.4f, 0.0f)) == doctest::Approx(0.2f).epsilon(0.01));
+		}
+		SUBCASE("A capsule is measured along its length")
+		{
+			// Radius 0.3 m, a 1 m cylinder: 1.6 m from end to end, a 0.96 m gizmo.
+			Entity body = scene.CreateEntity("Capsule");
+			body.AddComponent<RigidBodyComponent>();
+			CapsuleColliderComponent& capsule = body.AddComponent<CapsuleColliderComponent>();
+			capsule.Radius = 0.3f;
+			capsule.HalfHeight = 0.5f;
+			Entity joint = scene.CreateEntity("Joint");
+			scene.SetParent(joint, body);
+			joint.AddComponent<BallJointComponent>();
+			CHECK(reach(glm::vec3(0.0f)) == doctest::Approx(0.96f).epsilon(0.01));
+		}
 	}
 
 	TEST_CASE("Joints off (a view's Joints overlay) draws no joint, listed or not")
@@ -189,7 +348,7 @@ TEST_SUITE("Physics.Joints.Gizmos")
 		REQUIRE_FALSE(lines.empty());
 		CHECK(std::all_of(lines.begin(), lines.end(), [&](const DebugLineVertex& vertex) { return vertex.Color == warning; }));
 		// The cross, so that the break does not rest on color: in frame A's X and Z plane, 0.3 of the gizmo's size each way.
-		const glm::vec3 cross = frames->RotationA * glm::vec3(0.075f, 0.0f, 0.075f);
+		const glm::vec3 cross = frames->RotationA * glm::vec3(0.36f, 0.0f, 0.36f);
 		CHECK(HasLine(lines, frames->PositionA - cross, frames->PositionA + cross, warning));
 		// Unlisted, the broken joint keeps its cross beside its marker.
 		settings.AllJoints = false;
@@ -229,10 +388,10 @@ TEST_SUITE("Physics.Joints.Gizmos")
 			slider.Lower = -0.5f;
 			slider.Upper = 0.25f;
 			const std::span<const DebugLineVertex> lines = Draw(debugDraw, scene, settings);
-			// Marker 3, body line 1, segment and two ticks (0.15 of the 1 m gizmo, half each way).
+			// Marker 3, body line 1, segment and two ticks (0.15 of the 0.24 m gizmo, the bob's 0.4 m times 0.6, each way).
 			CHECK(lines.size() == 2 * (3 + 1 + 3));
 			CHECK(HasLine(lines, anchor + glm::vec3(0.0f, -0.5f, 0.0f), anchor + glm::vec3(0.0f, 0.25f, 0.0f), primary));
-			CHECK(HasLine(lines, anchor + glm::vec3(-0.15f, 0.25f, 0.0f), anchor + glm::vec3(0.15f, 0.25f, 0.0f), primary));
+			CHECK(HasLine(lines, anchor + glm::vec3(-0.036f, 0.25f, 0.0f), anchor + glm::vec3(0.036f, 0.25f, 0.0f), primary));
 		}
 		SUBCASE("Ball")
 		{
@@ -244,7 +403,7 @@ TEST_SUITE("Physics.Joints.Gizmos")
 			ball.ConeAngle = 120.0f;
 			ball.UseTwistLimit = true;
 			const std::span<const DebugLineVertex> lines = Draw(debugDraw, scene, settings);
-			CHECK(HasLine(lines, anchor, anchor + glm::vec3(1.0f, 0.0f, 0.0f), primary));
+			CHECK(HasLine(lines, anchor, anchor + glm::vec3(0.24f, 0.0f, 0.0f), primary));
 			// Marker 3, body line 1, cone sides 4 and rim 32, twist arc (90 degrees: 8), frame B's Y 1.
 			CHECK(lines.size() == 2 * (3 + 1 + 4 + 32 + 8 + 1));
 		}
@@ -270,8 +429,8 @@ TEST_SUITE("Physics.Joints.Gizmos")
 			wheelJoint.UseSteering = true;
 			wheelJoint.UseSteeringLimits = true;
 			std::span<const DebugLineVertex> lines = Draw(debugDraw, scene, settings);
-			// The axle along local X through the wheel's frame, half the gizmo each way.
-			CHECK(HasLine(lines, anchor - glm::vec3(0.5f, 0.0f, 0.0f), anchor + glm::vec3(0.5f, 0.0f, 0.0f), DebugDraw::PackColor(defaults.JointSecondaryColor)));
+			// The axle along local X through the wheel's frame, half the gizmo each way, at least 0.25 m.
+			CHECK(HasLine(lines, anchor - glm::vec3(0.25f, 0.0f, 0.0f), anchor + glm::vec3(0.25f, 0.0f, 0.0f), DebugDraw::PackColor(defaults.JointSecondaryColor)));
 			// Marker 3, body line 1, suspension 1, steering arc (70 degrees: 7), axle 1.
 			CHECK(lines.size() == 2 * (3 + 1 + 1 + 7 + 1));
 
@@ -303,7 +462,7 @@ TEST_SUITE("Physics.Joints.Gizmos")
 		REQUIRE(tested.size() == 2 * 21);
 		REQUIRE(onTop.size() == tested.size());
 		const glm::vec4 faint(glm::vec3(defaults.JointColor), defaults.JointColor.a * defaults.JointHiddenAlpha);
-		CHECK(HasLine(onTop, c_Anchor - glm::vec3(0.0f, 0.25f, 0.0f), c_Anchor + glm::vec3(0.0f, 0.25f, 0.0f), DebugDraw::PackColor(faint)));
+		CHECK(HasLine(onTop, c_Anchor - glm::vec3(0.0f, 1.1f, 0.0f), c_Anchor + glm::vec3(0.0f, 1.1f, 0.0f), DebugDraw::PackColor(faint)));
 		// The marker's three crossed lines come first, in the joint color at full strength.
 		for (size_t index = 0; index < 6; index++)
 			CHECK(onTop[index].Color == DebugDraw::PackColor(defaults.JointColor));

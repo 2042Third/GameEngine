@@ -159,7 +159,7 @@ namespace Strata
 		ImGui::Checkbox("Changes only", &m_EditsOnly);
 		UI::ItemProbe::Record("Activity.ChangesOnly");
 		if (ImGui::IsItemHovered())
-			ImGui::SetTooltip("Only commands that change the scene, its assets or the project (what a replay repeats)");
+			UI::Tooltip("Only commands that change the scene, its assets or the project (what a replay repeats)");
 	}
 
 	void ActivityPanel::RebuildRows(const CommandJournal& journal)
@@ -300,7 +300,7 @@ namespace Strata
 				UI::PopSelectionColors();
 				UI::ItemProbe::Record(fmt::format("Activity.Row.{}", entry->Id), true, 0, entry->Command);
 				if (ImGui::IsItemHovered() && UI::IsTooltipDue())
-					ImGui::SetTooltip("#%llu %s", static_cast<unsigned long long>(entry->Id), DescribeSource(*entry).c_str());
+					UI::Tooltip(fmt::format("#{} {}", entry->Id, DescribeSource(*entry)));
 				if (selectedLine && *selectedLine == index)
 				{
 					ImGui::SetScrollHereY(0.5f);

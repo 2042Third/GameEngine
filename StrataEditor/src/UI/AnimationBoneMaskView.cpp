@@ -273,7 +273,7 @@ namespace Strata
 		ImGui::PopStyleColor();
 		UI::ItemProbe::Record("AnimationGraph.BoneMasks.ViewportHint", true, 0, hint);
 		if (UI::IsTooltipDue() && ImGui::IsItemHovered())
-			ImGui::SetTooltip("%s", details);
+			UI::Tooltip(details);
 	}
 
 	void AnimationBoneMaskView::DrawJoints(const AnimationGraphBoneMask& mask, const Skeleton& skeleton, Scene& scene)
@@ -297,7 +297,7 @@ namespace Strata
 				continue;
 			ImGui::TableHeader(ImGui::TableGetColumnName(column));
 			if (column == 2 && UI::IsTooltipDue() && ImGui::IsItemHovered())
-				ImGui::SetTooltip("Feather: the weight interpolated along the chain between the weighted joints around it");
+				UI::Tooltip("Feather: the weight interpolated along the chain between the weighted joints around it");
 		}
 		const PropertyInfo& weightInfo = GetWeightInfo();
 		static const PropertyInfo s_Feather = { .Name = "Feather", .Tooltip = "Interpolates the weight along the chain between the weighted joints around it",
@@ -334,7 +334,7 @@ namespace Strata
 				ImGui::TextColored(listed ? colors.Text : colors.TextSecondary, "%s", name.c_str());
 				UI::ItemProbe::Record(key, true, UI::ToColorU32(GetWeightColor(effective)), fmt::format("{:.3f}", effective));
 				if (UI::IsTooltipDue() && ImGui::IsItemHovered())
-					ImGui::SetTooltip("%s: weight %.3f%s", name.c_str(), effective, listed ? "" : " (the mask's default)");
+					UI::Tooltip(fmt::format("{}: weight {:.3f}{}", name, effective, listed ? "" : " (the mask's default)"));
 
 				ImGui::TableNextColumn();
 				if (feathered)
