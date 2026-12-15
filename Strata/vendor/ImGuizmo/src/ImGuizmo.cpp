@@ -786,6 +786,11 @@ namespace IMGUIZMO_NAMESPACE
       // snapshot of mbOverGizmoHotspot from the previous complete frame, so IsOver()
       // reports hovering over any gizmo regardless of when it is called
       bool mbOverGizmoHotspotLastFrame = false;
+      // Strata: a press on a handle while an item of another window was active (CanActivate), which the gizmo of
+      // mDeferredPressID takes in the frame after mDeferredPressFrame.
+      ImGuiID mDeferredPressID = 0;
+      MOVETYPE mDeferredPressType = MT_NONE;
+      int mDeferredPressFrame = -1;
 
       ImGuiWindow* mAlternativeWindow = nullptr;
       ImVector<ImGuiID> mIDStack;
@@ -1141,6 +1146,12 @@ namespace IMGUIZMO_NAMESPACE
    bool IsOverNow()
    {
       return gContext.mbOverGizmoHotspot;
+   }
+
+   bool IsPressDeferred()
+   {
+      return gContext.mDeferredPressType != MT_NONE && gContext.mDeferredPressID == gContext.GetCurrentID()
+         && gContext.mDeferredPressFrame == ImGui::GetFrameCount();
    }
 
    bool IsOver(OPERATION op)
@@ -1862,11 +1873,45 @@ namespace IMGUIZMO_NAMESPACE
       }
    }
 
-   static bool CanActivate()
+   // Strata: the handle of a press deferred by this gizmo's CanActivate in the previous frame, while the button is still down;
+   // MT_NONE otherwise.
+   static MOVETYPE GetDeferredPress()
    {
-      if (ImGui::IsMouseClicked(0) && !ImGui::IsAnyItemHovered() && !ImGui::IsAnyItemActive())
+      if (gContext.mDeferredPressType == MT_NONE || gContext.mDeferredPressID != gContext.GetCurrentID()
+         || gContext.mDeferredPressFrame != ImGui::GetFrameCount() - 1 || !ImGui::GetIO().MouseDown[0])
+      {
+         return MT_NONE;
+      }
+      return gContext.mDeferredPressType;
+   }
+
+   // Strata: `type` is the handle under the mouse (MT_NONE for the bounds' anchors, which defer nothing). A press while an
+   // item of another window is active (a field still being typed into) is deferred to the next frame instead of refused:
+   // that window ends its edit when it sees the press (or the caller ends it, IsPressDeferred), and the drag then starts from
+   // the matrix the edit left, with the handle pressed (GetDeferredPress, no second hit test). An active item of the gizmo's
+   // own window still refuses the press.
+   static bool CanActivate(MOVETYPE type = MT_NONE)
+   {
+      if (type != MT_NONE && type == GetDeferredPress())
+      {
+         gContext.mDeferredPressType = MT_NONE;
+         return true;
+      }
+      if (!ImGui::IsMouseClicked(0) || ImGui::IsAnyItemHovered())
+      {
+         return false;
+      }
+      if (!ImGui::IsAnyItemActive())
       {
          return true;
+      }
+      const ImGuiContext& g = *GImGui;
+      const ImGuiWindow* window = ImGui::GetCurrentWindowRead();
+      if (type != MT_NONE && g.ActiveIdWindow && window && g.ActiveIdWindow->RootWindow != window->RootWindow)
+      {
+         gContext.mDeferredPressID = gContext.GetCurrentID();
+         gContext.mDeferredPressType = type;
+         gContext.mDeferredPressFrame = ImGui::GetFrameCount();
       }
       return false;
    }
@@ -2477,7 +2522,12 @@ namespace IMGUIZMO_NAMESPACE
       {
          // find new possible way to move
          vec_t gizmoHitProportion;
-         type = gContext.mbOverGizmoHotspot ? MT_NONE : GetMoveType(op, &gizmoHitProportion);
+         // Strata: a deferred press keeps the handle it was on (CanActivate), without a second hit test.
+         const MOVETYPE deferred = GetDeferredPress();
+         if (deferred != MT_NONE)
+            type = IsTranslateType(deferred) ? deferred : MT_NONE;
+         else
+            type = gContext.mbOverGizmoHotspot ? MT_NONE : GetMoveType(op, &gizmoHitProportion);
          gContext.mbOverGizmoHotspot |= type != MT_NONE;
          if (type != MT_NONE)
          {
@@ -2487,7 +2537,7 @@ namespace IMGUIZMO_NAMESPACE
             ImGui::CaptureMouseFromApp();
 #endif
          }
-         if (CanActivate() && type != MT_NONE)
+         if (type != MT_NONE && CanActivate(type))
          {
             gContext.mActiveTripodState = gContext.mTripodState;
             gContext.mbUsing = true;
@@ -2528,7 +2578,12 @@ namespace IMGUIZMO_NAMESPACE
       if (!gContext.mbUsing)
       {
          // find new possible way to scale
-         type = gContext.mbOverGizmoHotspot ? MT_NONE : GetScaleType(op);
+         // Strata: a deferred press keeps the handle it was on (CanActivate), without a second hit test.
+         const MOVETYPE deferred = GetDeferredPress();
+         if (deferred != MT_NONE)
+            type = IsScaleType(deferred) ? deferred : MT_NONE;
+         else
+            type = gContext.mbOverGizmoHotspot ? MT_NONE : GetScaleType(op);
          gContext.mbOverGizmoHotspot |= type != MT_NONE;
 
          if (type != MT_NONE)
@@ -2539,7 +2594,7 @@ namespace IMGUIZMO_NAMESPACE
             ImGui::CaptureMouseFromApp();
 #endif
          }
-         if (CanActivate() && type != MT_NONE)
+         if (type != MT_NONE && CanActivate(type))
          {
             gContext.mActiveTripodState = gContext.mTripodState;
             gContext.mbUsing = true;
@@ -2663,7 +2718,12 @@ namespace IMGUIZMO_NAMESPACE
 
       if (!gContext.mbUsing)
       {
-         type = gContext.mbOverGizmoHotspot ? MT_NONE : GetRotateType(op);
+         // Strata: a deferred press keeps the handle it was on (CanActivate), without a second hit test.
+         const MOVETYPE deferred = GetDeferredPress();
+         if (deferred != MT_NONE)
+            type = IsRotateType(deferred) ? deferred : MT_NONE;
+         else
+            type = gContext.mbOverGizmoHotspot ? MT_NONE : GetRotateType(op);
          gContext.mbOverGizmoHotspot |= type != MT_NONE;
 
          if (type != MT_NONE)
@@ -2680,7 +2740,7 @@ namespace IMGUIZMO_NAMESPACE
             applyRotationLocaly = true;
          }
 
-         if (CanActivate() && type != MT_NONE)
+         if (type != MT_NONE && CanActivate(type))
          {
             gContext.mbUsing = true;
             gContext.mEditingID = gContext.GetCurrentID();

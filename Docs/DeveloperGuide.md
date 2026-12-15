@@ -5804,8 +5804,11 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   keep a handle from answering in the first frame the mouse is on it: picks and camera drags take presses at the
   window's level, only while no other item of the view's own window (a chip being pressed) is hovered or active. Items
   of other panels never block the view: a field still being edited in the Inspector ends its edit when the view is
-  clicked, and that first click picks, orbits or flies, as the wheel dollies while the field stays active (ImGuizmo
-  itself starts no drag in that frame, so a press on a handle then only ends the edit). The window's background never
+  clicked, and that first click picks, orbits or flies, as the wheel dollies while the field stays active. A first press
+  on a handle drags too: ImGuizmo defers it by a frame (`ImGuizmo::IsPressDeferred`, STRATA_CHANGES.md change 9),
+  `ViewportGizmoTool` ends the field's edit in the press's frame (`ImGui::ClearActiveID`), so that the Inspector applies
+  the typed value as its own undo step, and the drag starts in the next frame from what the value made (also when the
+  field was the dragged entity's Translation), as the drag's own step. The window's background never
   moves it (`BgClickFlags`), and assets are dropped on the image's rectangle (`BeginDragDropTargetCustom`). Gizmo drags
   go through `TransformDrag` (`Editor/TransformEdit.h`): selected entities without a selected ancestor
   (`TransformEdit::GetMovedEntities`) follow the gizmo, which sits at the pivot (`ViewportToolSettings::Pivot`, Blender's

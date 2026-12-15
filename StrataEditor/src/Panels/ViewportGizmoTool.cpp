@@ -17,6 +17,7 @@
 #include <Strata/Scene/Scene.h>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <spdlog/fmt/fmt.h>
 #include <ImGuizmo.h>
 
@@ -192,6 +193,12 @@ namespace Strata
 				&world[0][0], nullptr, stepSnapping ? snap : nullptr);
 			overHandle = !overBefore && ImGuizmo::IsOverNow();
 			dragging = ImGuizmo::IsUsing();
+			// A press on a handle while a field of another panel is still being typed into (the Inspector's Translation X)
+			// ends that edit now: the panel applies the typed value as its own undo step when it draws in this frame, and
+			// ImGuizmo starts the drag in the next one, from the transform the value made (STRATA_CHANGES.md, change 9), so
+			// that the drag neither undoes the value nor merges with it.
+			if (ImGuizmo::IsPressDeferred())
+				ImGui::ClearActiveID();
 			// The handle being dragged (asked within the gizmo's ID; the release frame no longer has one): a snapped move keeps
 			// to its axes.
 			if (const std::optional<uint32_t> axes = GetMoveAxes(static_cast<int>(ImGuizmo::GetActiveHandleType())))
