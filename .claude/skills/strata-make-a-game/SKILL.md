@@ -362,8 +362,8 @@ you can go on with `{"wait": false}` and watch `editor.status`'s `saving` (the s
   `Effects/Flipbooks` with the first placement); the Showcase sample's fire pit (`Assets/Effects/Campfire`, its flipbooks
   in `Assets/Generated/VFX/`; `asset.import {directories: [...]}` of both folders brings them with their `.meta` files) is
   another worked fire, its values in Docs/Manual/Effects.md ("Textures and flipbooks"); textured flames take about 1,500
-  nits blended (Blend 0.6) or 700 added (Blend 1, the preset's) at a dusk exposure (brighter burns them white; a new
-  project's Post Process protects its highlights, `AutoExposureHighlights` 5, so a fire at dusk keeps its orange), rise slowly and fade before they detach, smoke is many faint lit puffs with
+  nits blended (Blend 0.6) or 700 added (Blend 1, the preset's) at a dusk exposure (brighter burns them white; at dusk
+  set the Post Process `Exposure` to about -2.5, as auto exposure alone brightens a dark scene until fire is white), rise slowly and fade before they detach, smoke is many faint lit puffs with
   a real albedo (0.3-0.6), and a flame inside a lantern needs blended glass with a black base color (transmissive glass
   hides particles, white glass glows like frosted glass). Judge effects playing (`vfx.preview play`), not only paused.
 - Fog and depth: a `HeightFog` entity (`Density`, `HeightFalloff`, color from the sky) fades the distance and fills

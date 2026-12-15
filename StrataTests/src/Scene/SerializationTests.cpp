@@ -568,18 +568,6 @@ TEST_SUITE("Scene.Serialization")
 		CHECK(loaded.AutoExposureLightSpeed == 20.0f);
 		CHECK(loaded.AutoExposureKey == 0.5f);
 
-		// The highlights' protection: off in files without it (they meter as they did), round-trips, clamped.
-		loaded = load({ { "AutoExposure", true } }, warnings);
-		CHECK(warnings.empty());
-		CHECK(loaded.AutoExposureHighlights == 0.0f);
-		loaded = load({ { "AutoExposureHighlights", 5.5 } }, warnings);
-		CHECK(warnings.empty());
-		CHECK(loaded.AutoExposureHighlights == 5.5f);
-		loaded = load({ { "AutoExposureHighlights", 40.0 } }, warnings);
-		CHECK(loaded.AutoExposureHighlights == PostProcessComponent::c_MaxAutoExposureHighlights);
-		loaded = load({ { "AutoExposureHighlights", -1.0 } }, warnings);
-		CHECK(loaded.AutoExposureHighlights == 0.0f);
-
 		// Bloom's radius: 64 / 1080 in older files; clamped. The vignette keeps its stored value under the lens's model.
 		loaded = load({ { "Bloom", true }, { "Vignette", 0.2 } }, warnings);
 		CHECK(warnings.empty());

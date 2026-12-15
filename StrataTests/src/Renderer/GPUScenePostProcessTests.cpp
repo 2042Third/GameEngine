@@ -53,17 +53,6 @@ namespace
 		return value;
 	}
 
-	// The stops the highlights' protection raised the latest frame's metered target by (Include/Exposure.slang's fourth float).
-	float ReadExposureHighlights(GPUContext& gpu, SceneRenderer& renderer)
-	{
-		const std::vector<uint8_t> bytes = ReadBufferRange(gpu, renderer.GetExposureBuffer(), RenderData::c_ExposureHighlightStops * sizeof(float),
-			sizeof(float));
-		REQUIRE(bytes.size() == sizeof(float));
-		float value = 0.0f;
-		std::memcpy(&value, bytes.data(), sizeof(value));
-		return value;
-	}
-
 	// PostProcess/Histogram.comp and Exposure.comp's metering of an HDR image (pre-exposure 1) on the CPU: the same bins, pixel
 	// weights and percentile window; the metered log2 luminance.
 	float MeterOnCPU(const ReadbackImage& hdr, bool centerWeighted, float low, float high)
@@ -872,68 +861,6 @@ TEST_SUITE("GPU.SceneRenderer.PostProcess")
 		const float upperHalf = meter(ExposureMetering::Average, 0.5f, 0.9f);
 		CHECK(std::abs(upperHalf - MeterOnCPU(hdr, false, 0.5f, 0.9f)) < 0.06f);
 		CHECK(upperHalf > average);
-		CHECK(gpu.GetNewErrorCount() == 0);
-	}
-
-	TEST_CASE("The highlights' protection keeps the brightest pixels within its stops above middle gray, darkening by at most 3 stops")
-	{
-		GPUContext gpu;
-		REQUIRE(gpu.IsValid());
-		SceneTestAssets assets;
-		Scene scene;
-		PostProcessComponent& postProcess = AddNeutralPostProcess(scene);
-		postProcess.AutoExposure = true;
-		postProcess.AutoExposureMetering = ExposureMetering::Average;
-		// A surround of 0.1 nits and, at the center, a patch over about 3% of the view (more than the protected share, less than
-		// the percentile window's top tenth, which leaves it out of the average): a fire 10 stops brighter than the dusk around it.
-		AddMesh(scene, BuiltinAssets::QuadMesh, assets.AddMaterial(Emitting(0.1f)), glm::vec3(0.0f, 0.0f, -1.0f), "Surround")
-			.GetComponent<TransformComponent>().Scale = glm::vec3(40.0f);
-		const float viewHeight = 2.0f * 2.0f * std::tan(glm::radians(30.0f));
-		Entity patch = AddMesh(scene, BuiltinAssets::QuadMesh, assets.AddMaterial(Emitting(0.1f * 1024.0f)), glm::vec3(0.0f), "Patch");
-		patch.GetComponent<TransformComponent>().Scale = glm::vec3(viewHeight * std::sqrt(0.03f));
-		SceneRenderer renderer(ExactSpecification());
-		renderer.SetViewportSize(c_Size, c_Size);
-		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 2.0f), glm::vec3(0.0f));
-		SceneRenderOptions options;
-		options.PreExposure = 1.0f;
-		const auto meter = [&](float highlights)
-		{
-			postProcess.AutoExposureHighlights = highlights;
-			renderer.ResetExposureAdaptation();
-			REQUIRE(renderer.Render(scene, camera, nullptr, options));
-			return glm::vec2(ReadExposure(gpu, renderer).x, ReadExposureHighlights(gpu, renderer));
-		};
-		// Off: the average of the surround alone, as before the setting existed.
-		const glm::vec2 off = meter(0.0f);
-		const ReadbackImage hdr = ReadHDRImage(renderer);
-		const float average = MeterOnCPU(hdr, false, 0.1f, 0.9f);
-		CHECK(std::abs(off.x - average) < 0.06f);
-		CHECK(std::abs(off.x - std::log2(0.1f)) < 0.1f);
-		CHECK(off.y == 0.0f);
-		// 8 stops: the patch (10 stops up) would show 2 stops too bright; the image darkens by 2 stops (within a histogram bin).
-		const glm::vec2 eight = meter(8.0f);
-		CHECK(eight.y == doctest::Approx(2.0f).epsilon(0.06));
-		CHECK(eight.x == doctest::Approx(off.x + eight.y).epsilon(1e-4));
-		// 5 stops would ask for 5: it darkens by the most it may, 3.
-		const glm::vec2 five = meter(5.0f);
-		CHECK(five.y == doctest::Approx(RenderData::c_ExposureHighlightMaxStops));
-		CHECK(five.x == doctest::Approx(off.x + RenderData::c_ExposureHighlightMaxStops).epsilon(1e-4));
-		// 11 stops: the patch already shows within them, nothing changes.
-		CHECK(meter(11.0f) == off);
-		// Without the patch (or with one smaller than the protected share) nothing changes either: the brightest share is the
-		// surround's own.
-		patch.GetComponent<TransformComponent>().Scale = glm::vec3(viewHeight * std::sqrt(0.001f));
-		patch.MarkModified<TransformComponent>();
-		const glm::vec2 small = meter(5.0f);
-		CHECK(small.y == 0.0f);
-		CHECK(std::abs(small.x - std::log2(0.1f)) < 0.1f);
-		// The stats report it (frames late, from the readback) and the editor shows it.
-		patch.GetComponent<TransformComponent>().Scale = glm::vec3(viewHeight * std::sqrt(0.03f));
-		patch.MarkModified<TransformComponent>();
-		postProcess.AutoExposureHighlights = 8.0f;
-		for (int frame = 0; frame < 6; frame++)
-			RenderToImage(renderer, scene, camera);
-		CHECK(renderer.GetStats().ExposureHighlightStops == doctest::Approx(2.0f).epsilon(0.06));
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

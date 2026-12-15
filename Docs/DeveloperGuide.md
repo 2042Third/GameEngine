@@ -741,9 +741,8 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
     casters, an alpha-masked leaf card whose texture the tool draws, the physical sky; every look property at its
     component's default, so each build shows what new content gets), and `VFXPresets`, a new `basic3d` project with the
     four effect presets placed 12 m apart by `vfx.addPreset` (`Tools/LookDev/VFXPresetsScene.json`; the `vfxpresets.*`
-    shots: each preset at noon and at a dusk of the Showcase's sun and exposure (its Exposure -2.5, the highlights'
-    protection off), 1 m and 6 m away, seeked to 3 s; the `vfxpresets.duskauto.*` shots at the same dusk with a new
-    project's own exposure, which protects its highlights, and the `*.playing` ones playing
+    shots: each preset at noon and at a dusk of the Showcase's sun and exposure, 1 m and 6 m away, seeked to 3 s; the
+    `vfxpresets.duskauto.*` shots at the same dusk with a new project's own exposure, and the `*.playing` ones playing
     after the seek, so that TAA sees motion). A
     headless editor per project
     (`StrataCLI launch`, a private `STRATA_SESSION_DIR` of the work directory) captures every shot of
@@ -9247,23 +9246,11 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     own lights. Brightening those would show an overcast day lighter than a sunny one and dusk lighter than the
     afternoon, and jump when the light reached 0 (no card, no key); with the range ending at 0 the key stays 0 through
     all of it. A scene that is bright in the sun (snow) takes a positive `Exposure`, as a photographer compensates.
-  - The highlights' protection (`AutoExposureHighlights`, stops; 0 off, the component's default, so saved scenes meter
-    as they did; the Basic 3D template's 5, `c_TemplateAutoExposureHighlights`): `h`, the log2 luminance where the
-    brightest `c_ExposureHighlightShare` (0.25%) of the weighed pixels is complete, raises the window's average before it
-    is clamped and adapted, `a = min(max(a, h - stops), a + c_ExposureHighlightMaxStops)` (3). The window leaves light
-    sources out of the average (a lamp must not darken a room), so at dusk the average is the dark ground and a fire 6 m
-    away showed 9-10 stops above middle gray, its far flame box 23% white (2% with 5 stops, which darkened the image by
-    2.5 stops, what the Manual's -2.5 advice did by hand; the brightest 1% was the lit ground, and did not find it).
-    Metering without the particles cannot fix that: they move the average by 0.05 EV at 6 m (the flames are above the
-    window) and the fire's light darkens it, so the clipping is the window's, not the particles'. Glints, sparks and the
-    sun's disk cover far less than the share and change nothing; glass and other transparent surfaces meter as before
-    (the histogram reads the composited image, as it did). The stops it raised by are the buffer's fourth float.
-  - The exposure buffer holds the metered log2 luminance, the multiplier, the key's stops (`c_ExposureKeyStops`) and the
-    highlights' (`c_ExposureHighlightStops`); the readback copies all four: `SceneRendererStats::ExposureLog2Luminance`,
-    `ExposureKeyStops`, `ExposureHighlightStops` (frames late, unset with
+  - The exposure buffer holds the metered log2 luminance, the multiplier and the key's stops (`c_ExposureKeyStops`); the
+    readback copies all three: `SceneRendererStats::ExposureLog2Luminance`, `ExposureKeyStops` (frames late, unset with
     manual exposure, and unset after a reset or a stretch of manual exposure until a readback of the new stretch
     arrives: `StartPreExposureEpoch`) and `ExposureKeyReferenceLog2` (the frame's card), reported by
-    `renderStats.exposure` (`ev100`, `keyStops`, `highlightStops`, `cardEv100`).
+    `renderStats.exposure` (`ev100`, `keyStops`, `cardEv100`).
   - `AddNeutralPostProcess` meters as 0.6.0 did (`Average`, key 0, one speed both ways), so tests that turn automatic
     exposure on keep their meaning.
   - Measured on the look-dev shots (run `camera-and-tone/7-final`, 3840x2160 TAA, before the key stopped brightening):

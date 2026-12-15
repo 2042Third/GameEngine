@@ -313,7 +313,6 @@ namespace Strata
 				// compared with (null without a directional light); null with manual exposure.
 				{ "exposure", stats.ExposureLog2Luminance ? nlohmann::json { { "ev100", *stats.ExposureLog2Luminance + 3.0f },
 					{ "keyStops", stats.ExposureKeyStops },
-					{ "highlightStops", stats.ExposureHighlightStops },
 					{ "cardEv100", stats.ExposureKeyReferenceLog2 ? nlohmann::json(*stats.ExposureKeyReferenceLog2 + 3.0f) : nlohmann::json(nullptr) } }
 					: nlohmann::json(nullptr) },
 				// The motion blur's samples and tile size (pixels) on frames that blurred.
@@ -1004,8 +1003,7 @@ namespace Strata
 			"their upload to the GPU), geometryPool "
 			"(the meshes' GPU geometry: usedMB, capacityMB, allocations, fragmentation, moves, growths), sceneMirrorMB (the GPU memory of the scenes' "
 			"GPU copies: a playing scene's doubles its scene's), exposure (what automatic exposure metered, frames late: ev100, EV100 = log2 of the "
-			"metered luminance in nits + 3; keyStops, the exposure key's darkening, 0 or below; highlightStops, how much the highlights' "
-			"protection darkened it, 0 or above; cardEv100, the EV100 of a gray card in the "
+			"metered luminance in nits + 3; keyStops, the exposure key's darkening, 0 or below; cardEv100, the EV100 of a gray card in the "
 			"directional light's light, null without one; exposure is null with manual exposure), motionBlur (samples, tileSize in pixels; null on "
 			"frames that did not blur), depthOfField (focusDistance in meters, focalLength in millimeters, fNumber, infinityBlurPixels: the blur's "
 			"diameter of a point infinitely far; null without a lens), colorLookup (whether the Post Process's color lookup was applied; false "

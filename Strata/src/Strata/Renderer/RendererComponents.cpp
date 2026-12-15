@@ -674,10 +674,6 @@ namespace Strata
 				WithTooltip(Range(0.0f, 0.5f, 0.01f), "How much a scene's brightness against a gray card in the sun shows: 0 meters every scene to "
 					"middle gray; 0.12 shows an interior 5 stops below the sun's card 0.6 stops darker (at most 2); scenes above the card are not "
 					"brightened. Needs a directional light"))
-			.Property("AutoExposureHighlights", &PostProcessComponent::AutoExposureHighlights,
-				WithTooltip(Range(0.0f, PostProcessComponent::c_MaxAutoExposureHighlights, 0.05f), "How many stops above middle gray the "
-					"brightest pixels (a fire, a lamp's bulb in view) may show: where they would show brighter, as a fire at dusk does, the "
-					"image darkens until they do not, by at most 3 stops. 0 is off: light sources may burn white"))
 			.Section("Bloom")
 			.Property("BloomRadius", &PostProcessComponent::BloomRadius,
 				WithTooltip(Range(0.01f, 0.25f, 0.001f), "How far the glow reaches, as a fraction of the image height: the same share of the image "
@@ -711,8 +707,7 @@ namespace Strata
 					"image's center, a halo, and six rays around the sun's disk while it is in view and not covered. 0 none"));
 		// Exposure is the compensation SceneRenderer applies with automatic exposure too: always active.
 		SetInactiveReasons<PostProcessComponent>({ "AutoExposureMinEV", "AutoExposureMaxEV", "AutoExposureSpeed", "AutoExposureMetering",
-			"AutoExposureLowPercentile", "AutoExposureHighPercentile", "AutoExposureLightSpeed", "AutoExposureKey", "AutoExposureHighlights" },
-			&WithAutoExposure);
+			"AutoExposureLowPercentile", "AutoExposureHighPercentile", "AutoExposureLightSpeed", "AutoExposureKey" }, &WithAutoExposure);
 		SetInactiveReasons<PostProcessComponent>({ "BloomIntensity", "BloomThreshold", "BloomRadius" }, &WithBloom);
 		SetInactiveReasons<PostProcessComponent>({ "MotionBlurShutterAngle", "MotionBlurMaxLength" }, &WithMotionBlur);
 		SetInactiveReasons<PostProcessComponent>({ "ColorLookupIntensity" }, &WithColorLookup);

@@ -2256,19 +2256,6 @@
 				},
 				{
 					"AssetFilter": 0,
-					"DisplayName": "Auto Exposure Highlights",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 12.0,
-					"Min": 0.0,
-					"Name": "AutoExposureHighlights",
-					"Section": "Exposure",
-					"Speed": 0.05000000074505806,
-					"Tooltip": "How many stops above middle gray the brightest pixels (a fire, a lamp's bulb in view) may show: where they would show brighter, as a fire at dusk does, the image darkens until they do not, by at most 3 stops. 0 is off: light sources may burn white",
-					"Type": "Float"
-				},
-				{
-					"AssetFilter": 0,
 					"DisplayName": "Bloom Radius",
 					"EnumValues": [],
 					"Flags": 0,

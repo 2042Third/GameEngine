@@ -1684,7 +1684,6 @@ namespace Strata
 		// scene metered before a reset or a stretch of manual exposure).
 		m_MeteredLog2Luminance.reset();
 		m_MeteredKeyStops = 0.0f;
-		m_MeteredHighlightStops = 0.0f;
 	}
 
 	void SceneRenderer::ChoosePreExposure(const PostProcessComponent& settings, const SceneRenderOptions& options, bool hold)
@@ -1734,12 +1733,11 @@ namespace Strata
 		if (!newest)
 			return;
 		m_ExposureReadbackSeen = newest->Render;
-		float values[RenderData::c_ExposureValues] = {};
+		float values[3] = {};
 		if (!newest->Readback->Read(values, sizeof(values)))
 			return;
 		m_MeteredLog2Luminance = values[RenderData::c_ExposureLogLuminance];
 		m_MeteredKeyStops = values[RenderData::c_ExposureKeyStops];
-		m_MeteredHighlightStops = values[RenderData::c_ExposureHighlightStops];
 		const float multiplier = values[RenderData::c_ExposureMultiplier];
 		if (!(multiplier > 0.0f) || !std::isfinite(multiplier))
 			return; // Nothing to follow (an image that metered nothing keeps its exposure)
@@ -3284,7 +3282,6 @@ namespace Strata
 		{
 			m_Stats.ExposureLog2Luminance = m_MeteredLog2Luminance;
 			m_Stats.ExposureKeyStops = m_MeteredKeyStops;
-			m_Stats.ExposureHighlightStops = m_MeteredHighlightStops;
 		}
 		const bool temporalWanted = m_Specification.TemporalAntiAliasing && postProcess.AntiAliasing && postProcess.AntiAliasingMethod == AntiAliasingMode::TAA;
 		const TemporalAntiAliasingSettings temporalSettings = GetTemporalAntiAliasingSettings(postProcess);

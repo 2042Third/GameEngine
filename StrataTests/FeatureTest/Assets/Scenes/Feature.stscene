@@ -451,7 +451,6 @@
 						"AntiAliasingMethod": "FXAA",
 						"AutoExposure": true,
 						"AutoExposureHighPercentile": 0.95,
-						"AutoExposureHighlights": 6,
 						"AutoExposureKey": 0.2,
 						"AutoExposureLightSpeed": 4,
 						"AutoExposureLowPercentile": 0.05,

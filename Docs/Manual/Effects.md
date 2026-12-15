@@ -37,11 +37,11 @@ API for agents.
 
 Every preset is judged in a new project at noon and at dusk (the sun 2 degrees up, 240 lux), close up and from
 6 meters, with TAA on and off, paused and playing. In full sun a fire reads faint and yellow, as real flames do; at
-dusk its light pools on the ground around it. A new project's camera exposes automatically and protects its highlights
-(**Auto Exposure Highlights**, [Camera](Camera.md)): at dusk the flames keep their orange and their detail, and the
-ground around them shows darker, as on a photograph exposed for the fire, with no Exposure to set. The Effects Density
-row of the quality settings thins every effect on Low. The GPU times (measured on an RTX 5090) include about 0.13-0.17 ms
-that the first effect in view pays for sorting and setup, whatever it draws; more effects share it.
+dusk its light pools on the ground around it. A new project's camera exposes automatically, and at dusk it opens up for
+the dark until the scene reads almost as day and the flames burn yellow-white: for an orange fire at dusk or night,
+lower the Post Process **Exposure** to about -2.5 (the Showcase's dusk uses -2.5). The Effects Density row of the
+quality settings thins every effect on Low. The GPU times (measured on an RTX 5090) include about 0.13-0.17 ms that
+the first effect in view pays for sorting and setup, whatever it draws; more effects share it.
 
 ## Seeing effects while you edit
 

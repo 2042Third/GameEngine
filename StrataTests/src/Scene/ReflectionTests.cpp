@@ -694,8 +694,7 @@ TEST_SUITE("Scene.InactiveProperties")
 		CHECK(reason("PostProcess", "ColorLookupIntensity").empty());
 		post.ColorLookup = UUID::Null();
 		// The metering, its window, the light adaptation and the key: automatic exposure's.
-		for (const char* property : { "AutoExposureMetering", "AutoExposureLowPercentile", "AutoExposureHighPercentile", "AutoExposureLightSpeed", "AutoExposureKey",
-			"AutoExposureHighlights" })
+		for (const char* property : { "AutoExposureMetering", "AutoExposureLowPercentile", "AutoExposureHighPercentile", "AutoExposureLightSpeed", "AutoExposureKey" })
 		{
 			CHECK_MESSAGE(reason("PostProcess", property).empty(), property);
 			post.AutoExposure = false;

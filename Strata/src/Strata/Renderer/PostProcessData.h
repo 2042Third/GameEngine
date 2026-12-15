@@ -148,12 +148,10 @@ namespace Strata
 		static_assert(sizeof(FXAAParameters) == 16);
 
 		// Include/Exposure.slang: the exposure buffer's floats (the adapted log2 luminance, the multiplier of luminance the tone
-		// mapping applies, the exposure key's stops, the stops the highlights' protection raised the metered target by) and the
-		// luminance histogram.
+		// mapping applies, the exposure key's stops) and the luminance histogram.
 		constexpr uint32_t c_ExposureLogLuminance = 0;
 		constexpr uint32_t c_ExposureMultiplier = 1;
 		constexpr uint32_t c_ExposureKeyStops = 2;
-		constexpr uint32_t c_ExposureHighlightStops = 3;
 		constexpr uint32_t c_ExposureValues = 4;
 		constexpr uint32_t c_HistogramBins = 256;
 		constexpr float c_HistogramMinLog2 = -12.0f;
@@ -176,8 +174,8 @@ namespace Strata
 			float KeyMaxStops;
 			float MeteringAspect;     // 48: width / height of the metered image
 			uint32_t Metering;        //     ExposureMetering
-			float HighlightStops;     //     PostProcessComponent::AutoExposureHighlights; 0: off
-			float HighlightShare;     //     c_ExposureHighlightShare
+			float Padding0;
+			float Padding1;
 		};
 		static_assert(sizeof(ExposureParameters) == 64);
 		static_assert(offsetof(ExposureParameters, Compensation) == 16 && offsetof(ExposureParameters, KeyStrength) == 32);
@@ -188,12 +186,6 @@ namespace Strata
 		// sunny day; a bright scene in the sun (snow) takes a positive Exposure, as a photographer compensates.
 		constexpr float c_ExposureKeyMinStops = -2.0f;
 		constexpr float c_ExposureKeyMaxStops = 0.0f;
-		// The highlights' protection (PostProcessComponent::AutoExposureHighlights): the brightest share of the metered pixels
-		// (weighed as the metering weighs them) whose luminance is kept within the setting's stops above middle gray, and the
-		// most it darkens the image. The flames of a fire 6 meters away at the center of a dusk scene cover more than this share
-		// (the brightest 1% there is the ground the fire lights); the sun's disk and sparks cover far less and do not move it.
-		constexpr float c_ExposureHighlightShare = 0.0025f;
-		constexpr float c_ExposureHighlightMaxStops = 3.0f;
 
 		// PostProcess/Bloom.comp's modes, and the most levels its chain allocates (every level down to 4 pixels: a frame uses
 		// as many as PostProcessComponent::BloomRadius asks for, so a change of the radius never reallocates).

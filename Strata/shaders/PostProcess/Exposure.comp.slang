@@ -3,10 +3,9 @@
 #include "Include/Common.slang"
 #include "Include/Exposure.slang"
 
-// Automatic exposure: the average log2 luminance of the histogram (ignoring the darkest and brightest pixels), raised where
-// the brightest pixels would show more than HighlightStops above middle gray (the highlights' protection), clamped to the
-// allowed range, adapts over time (faster toward brighter scenes than toward darker ones, as eyes do) and is mapped to middle
-// gray, offset by the exposure key: a scene that meters below the sun's gray card shows darker (one above it is not
+// Automatic exposure: the average log2 luminance of the histogram (ignoring the darkest and brightest pixels), clamped to
+// the allowed range, adapts over time (faster toward brighter scenes than toward darker ones, as eyes do) and is mapped to
+// middle gray, offset by the exposure key: a scene that meters below the sun's gray card shows darker (one above it is not
 // brightened: RenderData::c_ExposureKeyMaxStops).
 
 RWStructuredBuffer<uint> u_Histogram : register(u0);
@@ -29,11 +28,9 @@ struct ExposureParameters
 	float KeyMaxStops;
 	float MeteringAspect;     // Width / height of the metered image
 	uint Metering;            // ExposureMetering
-	float HighlightStops;     // The most stops above middle gray the brightest HighlightShare of the pixels may show; 0: off
-	float HighlightShare;
+	float Padding0;
+	float Padding1;
 };
-
-static const float c_HighlightMaxStops = 3.0; // RenderData::c_ExposureHighlightMaxStops
 [[vk::push_constant]] ConstantBuffer<ExposureParameters> u_Parameters;
 
 static const float c_MiddleGray = 0.18;
@@ -56,7 +53,6 @@ void st_Main()
 
 	bool metered = false;
 	float target = 0.0;
-	float highlightStops = 0.0;
 	if (total > 0.0)
 	{
 		// Weighted mean of the bins, counting only the part of each bin inside the percentile window.
@@ -77,30 +73,6 @@ void st_Main()
 		{
 			target = sum / weight;
 			metered = true;
-		}
-
-		// The highlights' protection: the luminance the brightest HighlightShare of the pixels reach (the bin where that share,
-		// counted down from the brightest, is complete) shows at most HighlightStops above middle gray. The percentile window
-		// leaves light sources out of the average, so that a lamp in view does not darken a room; without this a fire at dusk,
-		// metered on the dark ground around it, would show its flames many stops above white. Raising the target darkens the
-		// image toward what keeps them in range, by at most c_HighlightMaxStops.
-		if (metered && u_Parameters.HighlightStops > 0.0)
-		{
-			float brightest = total * u_Parameters.HighlightShare;
-			float counted = 0.0;
-			float highlight = target;
-			for (uint index = ST_HISTOGRAM_BINS - 1u; index >= 1u; index--)
-			{
-				counted += float(s_Bins[index]);
-				if (counted >= brightest)
-				{
-					highlight = HistogramBinToLog2(index);
-					break;
-				}
-			}
-			float protectedTarget = min(max(target, highlight - u_Parameters.HighlightStops), target + c_HighlightMaxStops);
-			highlightStops = protectedTarget - target;
-			target = protectedTarget;
 		}
 	}
 	target = clamp(target, u_Parameters.MinLog2, u_Parameters.MaxLog2);
@@ -123,7 +95,6 @@ void st_Main()
 	u_Exposure[ST_EXPOSURE_LOG_LUMINANCE] = adapted;
 	u_Exposure[ST_EXPOSURE_MULTIPLIER] = u_Parameters.Compensation * c_MiddleGray / exp2(adapted) * exp2(keyStops);
 	u_Exposure[ST_EXPOSURE_KEY] = keyStops;
-	u_Exposure[ST_EXPOSURE_HIGHLIGHTS] = highlightStops;
 }
 
 // --- Entry point ---
