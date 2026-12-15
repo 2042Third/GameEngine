@@ -639,6 +639,10 @@ namespace Strata
 		uint32_t AreaLights = 0;      // Of Lights, the rect lights (the GPU-driven path's: SceneRendererGPUStats::AreaLights)
 		uint32_t CulledLights = 0;    // Point, spot and rect lights outside the view frustum
 		uint32_t DroppedLights = 0;   // Visible point, spot and rect lights beyond SceneRendererSpecification::MaxLights
+		// The scene's transient lights (effects' Light modules: RenderLights::GetTransientCount), in or out of view, and those its
+		// cap left out (RenderLights::GetDroppedTransientCount: the farthest from the scene's view).
+		uint32_t TransientLights = 0;
+		uint32_t DroppedTransientLights = 0;
 		uint32_t Materials = 0;       // Distinct materials drawn
 		// Of the materials drawn and casting shadows, those whose flags and texture maps the frame took over from an earlier
 		// frame's (the same materials and textures used the same ways: still frames), with their assets looked up in one call
@@ -1507,7 +1511,7 @@ namespace Strata
 		// view and fade it out, keeping their tiles until it is gone.
 		struct LocalShadowLight
 		{
-			entt::entity Entity = entt::null; // With Type, which light it is
+			uint64_t Key = 0;                 // Which light it is (RenderLights::GetShadowKey)
 			uint32_t Type = 0;
 			uint32_t Record = 0;              // RenderLights' record this frame
 			float Importance = 0.0f;          // GetLocalShadowImportance this frame
@@ -1822,9 +1826,12 @@ namespace Strata
 		void ResolveTemporal(nvrhi::ICommandList* commandList, const TemporalAntiAliasingSettings& settings, const glm::vec4& previousForward,
 			float previousDepthOffset);
 		// Meters the HDR image (automatic exposure) through `bindingSet` (the HDR target's or the resolved image's) or writes the
-		// manual exposure into the exposure buffer.
+		// manual exposure into the exposure buffer. A histogram the frame recorded before its effects drew (RecordExposureHistogram)
+		// is the one metered.
 		void UpdateExposure(nvrhi::ICommandList* commandList, const PostProcessComponent& settings, const SceneRenderOptions& options, nvrhi::IBindingSet* bindingSet,
 			std::optional<float> keyReferenceLog2);
+		// Counts the frame's luminance histogram (PostProcess/Histogram.comp) of the image `bindingSet` reads, for UpdateExposure.
+		void RecordExposureHistogram(nvrhi::ICommandList* commandList, const PostProcessComponent& settings, nvrhi::IBindingSet* bindingSet);
 		// Seconds since `last`, which becomes now: the wall clock, at most c_MaxStepSeconds so that pauses (breakpoints, minimized
 		// windows) never become one long step, or SceneRenderOptions::AdaptationSeconds when set (a non-finite value: 0). 0 the
 		// first time.
@@ -2110,7 +2117,7 @@ namespace Strata
 		uint32_t ScheduleLocalShadowViews(bool spread);
 		// How much a shadowed light matters to the view: the projected size of its range (more within it, the nearer its center)
 		// times the square root of its luminous intensity.
-		static float GetLocalShadowImportance(const SceneCamera& camera, const RenderData::LightRecord& record);
+		static float GetLocalShadowImportance(const SceneCamera& camera, const RenderData::LightRecord& record, float luminance);
 		// The CPU path's draws of the views (m_LocalShadowBatches), after the frame's assets are resolved (none with
 		// `casterDraws` false: the GPU's culling draws them).
 		void GatherLocalShadowDraws(RenderScene& renderScene, bool casterDraws);
@@ -2911,6 +2918,10 @@ namespace Strata
 		nvrhi::BindingSetHandle m_DepthOfFieldTonemapSet;
 		nvrhi::FramebufferHandle m_LDRFramebuffer;
 		bool m_ResetExposure = true;
+		// The frame's histogram was counted before its effects drew (glowing particles never move the exposure); UpdateExposure
+		// meters it and clears the flag.
+		bool m_HistogramRecorded = false;
+		bool m_ExposureWritten = false; // UpdateExposure wrote m_ExposureBuffer (SceneEffectFrame::ExposureBuffer, from then on)
 		// The pre-exposure (SceneRendererStats::PreExposure): the value frames are drawn with; whether it settled; a reset asked
 		// for; the readbacks of the exposure buffer after the automatic exposure of a frame (its RenderCount + 1, the epoch and
 		// pre-exposure it was drawn with: readbacks of an earlier epoch, before a reset or a stretch of frames without automatic

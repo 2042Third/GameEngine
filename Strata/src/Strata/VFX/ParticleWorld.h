@@ -4,6 +4,7 @@
 #include "Strata/Core/Base.h"
 #include "Strata/Core/RangeAllocator.h"
 #include "Strata/Core/UUID.h"
+#include "Strata/Renderer/TransientLights.h"
 #include "Strata/Scene/SceneServices.h"
 #include "Strata/VFX/ParticleSceneGPU.h"
 
@@ -184,6 +185,7 @@ namespace Strata
 		// The scene's world, or null before the Effects system tracked a component of it (or GetWorld was asked); Ensure
 		// makes it.
 		static ParticleWorld* Find(Scene& scene);
+		static const ParticleWorld* Find(const Scene& scene);
 		static ParticleWorld& Ensure(Scene& scene);
 
 		const ParticleWorldSettings& GetSettings() const { return m_Settings; }
@@ -237,13 +239,15 @@ namespace Strata
 		ParticleInstanceState GetState(EffectInstanceID instance) const;
 		// Spawning or about to (start delay, asset loading; not once its asset failed). Exact from the CPU's timings.
 		bool IsPlaying(EffectInstanceID instance) const;
-		// Playing, or particles (or their children) may still be alive.
+		// Playing, or particles (or their children) may still be alive, or a Light module's light is still fading out.
 		bool IsAlive(EffectInstanceID instance) const;
 		// The instance's time (seconds of the effect's time since it played), and whether its asset is in.
 		double GetTime(EffectInstanceID instance) const;
 		bool IsLoaded(EffectInstanceID instance) const;
 		// Spawns so far of one emitter, or 0.
 		uint64_t GetSpawnCount(EffectInstanceID instance, uint32_t emitter) const;
+		// The intensity (candela) an emitter's Light module gave the instance at its latest step (0 without a light).
+		float GetLightIntensity(EffectInstanceID instance, uint32_t emitter) const;
 		// The instance whose entity is `entity`, or 0.
 		EffectInstanceID FindByEntity(UUID entity) const;
 		// Every instance, in slot order.
@@ -310,6 +314,11 @@ namespace Strata
 		// (Scene::GetStepAlpha), as entities are drawn; false for a free slot or an instance not stepped yet.
 		bool GetDrawnPose(uint32_t slot, float stepAlpha, ParticlePose& outPose) const;
 
+		// Appends the lights of the instances' Light modules (TransientLightRegistry's source for the scene): each where its
+		// instance is drawn (GetDrawnPose) and with its intensity between its latest step's start and end by `stepAlpha`,
+		// keyed by its entity (or its instance, for one without an entity) and emitter. Lights without intensity are left out.
+		void GetTransientLights(float stepAlpha, std::vector<TransientLight>& outLights) const;
+
 		// The share of their spawn rates effects spawn (RendererQualitySettings::EffectsDensity; bursts keep their counts):
 		// renderers ask every frame they draw the scene, and the largest a device frame's renderers asked applies from the next
 		// step on (the first request of a new frame replaces the previous frame's). 1 until a renderer asks (headless).
@@ -339,6 +348,17 @@ namespace Strata
 
 		// The scene's copy of an asset's baked form: its params and rows in the scene's tables, its spawn settings.
 		struct BoundAsset;
+
+		// An emitter's Light module in an instance: its intensity at the latest step's start and end (drawn between them), the
+		// same without the flicker (TransientLight::SteadyIntensity) and the fade's level.
+		struct LightState
+		{
+			float Start = 0.0f;
+			float End = 0.0f;
+			float SteadyStart = 0.0f;
+			float SteadyEnd = 0.0f;
+			float Level = 0.0f;
+		};
 
 		struct Instance
 		{
@@ -376,6 +396,7 @@ namespace Strata
 			uint32_t RefusedFactor = 0;
 			uint32_t EmitterBlock = RangeAllocator::c_InvalidOffset;
 			std::vector<EmitterState> Emitters;
+			std::vector<LightState> Lights; // Per emitter while its asset has lights
 			std::array<glm::vec4, ParticleGPU::c_MaxParameters> Parameters {};
 			std::vector<std::pair<std::string, glm::vec4>> PendingParameters;
 		};
@@ -400,6 +421,8 @@ namespace Strata
 		bool FollowAsset(Instance& instance, const ParticleAssetResolution& resolution, ParticleStepRecord& record);
 		void StepInstance(Instance& instance, const BoundAsset& bound, uint32_t slot, float seconds, const ParticleStepContext& context,
 			ParticleStepRecord& record);
+		// The step's light of every emitter with a Light module (after StepInstance, or in its place when nothing was simulated).
+		void StepLights(Instance& instance, const BoundAsset& bound, float seconds);
 		void GatherPrimitives(const Instance& instance, const BoundAsset& bound, ICollisionShapes& shapes, ParticleStepRecord& record);
 		// Writes an emitter table entry, logging its value before for the next record (once per record).
 		void WriteEmitter(uint32_t index, const ParticleGPU::GPUEmitter& value);

@@ -185,7 +185,7 @@ namespace Strata
 	}
 
 	// The built-in module types and the two sections, in emitter order: Simulation, Spawn, Shape, Initial, Velocity, Forces,
-	// Noise, Collision, ColorOverLife, SizeOverLife, RotationOverLife, Flipbook, SubEmitters, Renderer.
+	// Noise, Collision, ColorOverLife, SizeOverLife, RotationOverLife, Flipbook, SubEmitters, Light, Renderer.
 	void RegisterBuiltinParticleModules(ParticleModuleRegistry& registry);
 
 }

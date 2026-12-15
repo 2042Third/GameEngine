@@ -4205,6 +4205,52 @@ the simulation, the renderer, the editor and scripts build on.
   announced as destroyed loses its instance at once and answers without a reason (it gets one again at the next step
   should it survive); after `OnRuntimeStop` every call fails without a reason. `SpawnDecal` fails and `ClearDecals` does
   nothing until a renderer keeps transient decals. Tests: `VFX.Control`, `Scripting.Effects`.
+- **Lights.** An emitter's `Light` module (CPU only: no GPU flag, read by `ParticleSystemAsset::Bake` into
+  `GetEmitterLights`; child emitters' are ignored with a warning) gives its instance a point light: Color, Intensity in
+  candela (a `ParticleValue` over the emitter's cycle, its random value drawn per cycle), Range, an Offset in the
+  effect's space, SourceRadius, the PointLightComponent's shadow settings and a flicker. `ParticleWorld::StepLights`
+  steps it at the fixed step only: a level faded in over FadeIn while the emitter spawns and out over FadeOut once it
+  stops (held: off at once; paused: kept; a prewarmed loop starts lit), times `1 + Flicker * noise(time * FlickerRate)`
+  (two octaves of value noise from `ParticleRandom` with the `LightFlicker` stream, a function of the effect's time and
+  seed, never a stateful generator), times the instance's Brightness, its color times its Tint.
+  `GetTransientLights(stepAlpha)` draws it between its last two steps' intensities at the instance's drawn pose, keyed
+  by its entity's UUID and emitter (a one-shot's by its ID), so the key, and with it the light's shadow slot, stays the
+  same while it lives. Range and SourceRadius scale with the instance's largest scale axis; the intensity does not. An
+  instance stays alive while its lights fade out (a one-shot's light outlives its particles), and a clearing stop puts
+  them out at once. The flicker's noise is continuous: its second octave offsets the knot index (`+ salt`), never
+  scrambles it. The renderer reaches the lights through `TransientLightRegistry` (`Renderer/TransientLights.h`, the
+  source `RegisterVFXModule` registers as "Effects"; a key given twice keeps one light, `std::sort` because a stable sort
+  allocates per call in libstdc++): `RenderLights` keeps a record per transient light beside the components' (logged
+  only when it changed, freed when its key goes). At most `c_MaxLightsPerScene` (64) a scene: `RenderLights::SetFocus`
+  (the main view's camera, the first focus of a device frame) keeps those whose reach is nearest, a kept light's distance
+  divided by `c_TransientKeepRatio` (1.25) so that lights at the cut do not trade places as the camera moves; without a
+  focus, the smallest keys. What is left out is counted (`SceneRendererStats::DroppedTransientLights`, renderStats
+  `transientLightsDropped`) and warned about once. Shadows go through the local shadows' slots and hysteresis like any
+  light's: they rank lights by `RenderLights::GetShadowKey` (entity and type, or the transient key) and their importance
+  by `GetShadowRankLuminance`: a transient light's steady intensity (`TransientLight::SteadyIntensity`, the faded level
+  without the flicker), so a flicker never moves a slot, and changes no view (the views depend on where a light is and
+  its range, not its intensity). The Fire preset's flames carry its light (no child light entity). Tests: `VFX.World`
+  (stepping, fades, flicker and its continuity, keys, pose and scale, one-shots, determinism), `VFX.System` (the
+  registry's source), `Renderer.RenderScene` (records, changes, the cap by focus with its hysteresis),
+  `GPU.SceneRenderer.LocalShadows` (shading and shadows as a component's, the slot kept through a flicker, flickering
+  lights competing for one slot), `GPU.FeatureTest`.
+- **Emission roll-off and metering.** An unlit particle's emission is in nits, while the auto exposure meters the scene
+  around it: at a new project's dusk (EV100 3.3 to 4.4) a 700-nit flame is 7 to 8 stops above middle gray and burnt
+  white. Two parts keep a fire at dusk a flame with detail while the scene keeps its exposure:
+  - Automatic exposure meters the frame before its effects draw: `RecordExposureHistogram` counts the HDR target right
+    before the `Effects` pass in frames with effect work (glass and other blended surfaces are counted, as before), and
+    `UpdateExposure` meters that histogram in the post chain. So particles, glowing or not, never move the exposure: a
+    burst of sparks cannot pump it, and the scene around a fire is exposed as it is without the flames (their light on the
+    ground still counts, as any light's). Frames without effects, HDR images and lighting views meter the post source as
+    before.
+  - The Renderer's `RollOffEmission` (on) with `EmissionHeadroom` (3 stops) eases, per particle in `Particle.vert`, what
+    lies more than the headroom above the frame's middle gray toward 2 stops more (`h + 2 (1 - exp(-(t - h) / 2))`, slope
+    1 at the headroom), against the previous frame's exposure multiplier (`SceneEffectFrame::ExposureBuffer`, bound at
+    t84, as UE's EyeAdaptationInverse and Frostbite's exposure-relative emissive do). In daylight the same flames are
+    below the headroom and unchanged. It is off for HDR output, lighting debug views and frames before the renderer wrote
+    its exposure (`m_ExposureWritten`); the exact-pixel fixtures turn it off (`ParticleRenderFixtures`).
+  Tests: `GPU.VFX.Render` (the roll-off against the analytic curve at two exposures and headrooms, off, below the headroom
+  and in HDR images; a 1,000-nit particle over half the view leaves the metering at the wall's).
 - **End to end.** The Effects system (Play, Simulate) or the editor's preview (edited scenes) steps the scene's world;
   every view's particle pass simulates it on the GPU and draws it. `GPU.VFX.EndToEnd` checks the whole path: one
   simulation a frame for every view and the same image in each, the same image run after run and for any grouping of
@@ -4227,7 +4273,9 @@ the simulation, the renderer, the editor and scripts build on.
   runs the generator, re-imports them in the sample and retakes its look-dev shots.
 - **The acceptance scene.** The Showcase's fire pit and lanterns (`Effects/Campfire`, `Effects/LanternFlame`) are made
   by `Tools/GenerateShowcaseProps.py effects` from its tables (`campfire_content`, `lantern_flame_content`,
-  `LANTERN_GLASS`, `EMBERS_GLOW`, `FIRE_LIGHT`), never edited by hand: `StrataTools.ShowcaseProps` checks that every
+  `LANTERN_GLASS`, `EMBERS_GLOW`, `FIRE_LIGHT`, `FIRE_FILL_LIGHT`: the Flames emitter's dim, unshadowed Light module that
+  stands for the light the stones, the smoke and the embers throw back into the ring the stones shadow), never edited by
+  hand: `StrataTools.ShowcaseProps` checks that every
   field the tables set holds their value in the committed documents (curves by their keys; the editor adds tangents).
   The script runs once on the laid-out scene, before `GenerateShowcaseTerrain.py bake` (the probes see the glass, the
   embers and the fire light). The effects play on the embers and the wicks, which only the dusk station turns on, so the
@@ -4288,8 +4336,8 @@ editor, previewed in the Scene view while the scene is edited.
   `AssetFolderCreateAction`s that keep a folder something else went into, and `AssetCreateAction`s), and
   `vfx.addPreset` joins the entity's step to it (`UndoStack::CombineLatest`), so Shift+A is one step. A preset whose files
   are missing fails with the path it lacks and leaves nothing; a flipbook that fails to import fails the copy, and every
-  flipbook that came in is the failure's own undo step. Fire's entity gets a child Point Light
-  (`ParticleSystemEdit::FindPresetLight`) in the same step, as particles light nothing. `vfx.addPreset` and the menu reuse
+  flipbook that came in is the failure's own undo step. Fire lights its surroundings through its flames' Light module
+  (see Lights above), so the placement is one entity. `vfx.addPreset` and the menu reuse
   `Effects/<Preset>.stparticles` only while it still holds the preset as made (`ParticleSystemEdit::MatchesPresetContent`;
   flipbooks of it removed since are copied back first, in the placement's step), else
   the first of `<Preset> 2`, `<Preset> 3`... that does, or a fresh copy at the first free name, so a placed preset always
@@ -7514,8 +7562,15 @@ lights, Post Process and the sky), and never a resolution below the output's.
   lights whose `LightData::SpotAngles.z` names their slot plus one: the CPU path writes it with the frame's lights through
   a table by light record, `Scene/LightCompact.comp` from the renderer's slot table per light record (light-culling SRV 21).
   The depth bias moves the lookup toward the light and the normal bias off the surface, both in texels at the surface's
-  depth. A light behind a surface without a clear coat (N.L <= 0, where `EvaluateLightWeighted` adds nothing, glass too)
-  is skipped before its shadow's taps.
+  depth. Each tap compares with the receiver's plane at the tap (`GetLocalShadowReceiverPlane`, the soft filter's plane,
+  kept from half the receiver's depth to its own), not with the depth at the pixel's center: a surface the light grazes
+  changes depth across the kernel by about its slope times the radius in texels, so with one reference a wide filter
+  (`ShadowFilterRadius` 8 at 1.2 m above a floor) shadowed the floor beyond about a meter with its own acne and lit only
+  the square under the lamp (`GPU.SceneRenderer.LocalShadows`: 0.68-0.78 of an open floor lit before, above 0.9 after,
+  for a point and a spot light, a 1 m wall on it still shadowing). The plane costs Medium about 3% of `GPU.Opaque` with
+  two shadowed lights on the Showcase fire pit (0.713 to 0.731 ms at 3840 x 2160), so Medium is 0.6.0's costs plus that.
+  A light behind a surface without a clear coat (N.L <= 0, where `EvaluateLightWeighted` adds nothing, glass too) is
+  skipped before its shadow's taps.
 - **Soft shadows** (`RendererQualitySettings::LocalShadowSoftness`: Fixed at Low and Medium, 0.6.0's filter above;
   LightSize at High and Ultra, its cost below): point and spot lights whose `SourceRadius` is above 0 soften their shadows with it as the
   sun's soften with its disk: sharp where a shadow touches its caster, wider the farther it falls (percentage-closer soft
@@ -9254,6 +9309,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     `round(16 (0.25 + 0.75 exp(-r^2 / (2 * 0.25^2))))` (4 to 16), r its distance from the image's center in image heights:
     the middle third decides, the edges count a quarter. The window's percentiles are properties (high - low at least
     0.02).
+  - What is metered: the post chain's source (the resolved or blurred image), or, in frames with effect work, the HDR
+    target right before the effects draw (`RecordExposureHistogram`; [Emission roll-off and metering](#vfx)): particles
+    never move the exposure.
   - The key (`AutoExposureKey`, 0.12): `k = clamp(key * (a - log2(L_ref)), -2, 0)` stops (`c_ExposureKeyMinStops`,
     `c_ExposureKeyMaxStops`), `L_ref = Luminance(sun) * 0.18 / pi` the luminance of a gray card facing the frame's
     directional light as `Forward.frag` lights it (the atmosphere's transmittance and the editor's preview sun

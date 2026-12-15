@@ -105,25 +105,74 @@ bool FindLocalShadowLookup(uint slot, float3 relativePosition, float3 normal, ou
 	return !(any((lookup.TileUV < float2(0.0))) || any((lookup.TileUV > float2(1.0))));
 }
 
-// The fixed filter (Strata 0.6.0's): percentage-closer filtering over 16 rotated taps within the light's filter radius, kept
-// inside the view's tile (its guard band holds what the taps reach beyond the view's own region). The lit fraction, before the
-// light's strength.
-float FilterFixedLocalShadow(uint slot, LocalShadowLookup lookup, float2 pixel)
+// The receiver's plane in its view (through the lookup's offset position, with the receiver's normal): what the filters' taps
+// compare with, so a surface the light grazes does not shadow itself across a filter of many texels (its depth changes by
+// more than any bias over them). The plane's NDC depth is DepthB * dot(normal, ray) / dot(normal, offset - light) - DepthA,
+// affine in the image: `Gradient` per atlas texel from the lookup, kept from the receiver's own depth (`Low`: a tap never
+// compares farther from the light than the receiver) to half its depth (`High`).
+struct LocalShadowReceiverPlane
 {
-	float2 atlasTexel = 1.0 / float2(TextureSize(u_LocalShadowAtlas, 0));
+	float Reference;   // The lookup's NDC depth
+	float2 Gradient;
+	float Low;
+	float High;
+	float DepthA;      // A depth along the view's axis for an NDC depth d: DepthB / (d + DepthA)
+	float DepthB;
+};
+
+LocalShadowReceiverPlane GetLocalShadowReceiverPlane(uint slot, LocalShadowLookup lookup, float3 normal, float tileTexels)
+{
+	float4x4 viewProjection = lookup.ViewProjection;
+	float3 lightPosition = u_LocalShadows[slot].Light.xyz;
+	LocalShadowReceiverPlane plane;
+	// The view's depth along its axis for an NDC depth d is DepthB / (d + DepthA); a world direction of unit depth through NDC
+	// (x, y) is forward + rowX x + rowY y.
+	float3 forward = viewProjection[3].xyz;
+	plane.DepthA = -dot(viewProjection[2].xyz, forward);
+	plane.DepthB = dot(viewProjection[2], float4(lightPosition, 1.0));
+	float3 rowX = viewProjection[0].xyz / max(dot(viewProjection[0].xyz, viewProjection[0].xyz), 1e-12);
+	float3 rowY = viewProjection[1].xyz / max(dot(viewProjection[1].xyz, viewProjection[1].xyz), 1e-12);
+	float2 ndcPerTexel = float2(2.0, -2.0) / tileTexels;
+	float planeOffset = dot(normal, lookup.OffsetPosition - lightPosition);
+	plane.Reference = lookup.NDC.z;
+	plane.Gradient = float2(0.0);
+	if (abs(planeOffset) > 1e-6 * lookup.Clip.w)
+		plane.Gradient = plane.DepthB * float2(dot(normal, rowX), dot(normal, rowY)) * ndcPerTexel / planeOffset;
+	plane.Low = lookup.NDC.z;
+	plane.High = plane.DepthB / (0.5 * lookup.Clip.w) - plane.DepthA;
+	return plane;
+}
+
+// The receiver plane's NDC depth `offset` atlas texels from the lookup.
+float GetLocalShadowPlaneReference(LocalShadowReceiverPlane plane, float2 offset)
+{
+	return clamp(plane.Reference + dot(plane.Gradient, offset), plane.Low, plane.High);
+}
+
+// The fixed filter (Strata 0.6.0's): percentage-closer filtering over 16 rotated taps within the light's filter radius, kept
+// inside the view's tile (its guard band holds what the taps reach beyond the view's own region), each compared with the
+// receiver's plane where it reads (GetLocalShadowReceiverPlane): with one depth for every tap, a floor the light grazes
+// shadowed itself beyond the bias wherever the radius spans more depth than the bias (a radius of 8 texels darkened all but
+// the square under a lamp 1.2 m up). The lit fraction, before the light's strength.
+float FilterFixedLocalShadow(uint slot, LocalShadowLookup lookup, float3 normal, float2 pixel)
+{
+	float2 atlasSize = float2(TextureSize(u_LocalShadowAtlas, 0));
+	float2 atlasTexel = 1.0 / atlasSize;
 	float4 tile = lookup.Tile;
 	float2 uv = tile.xy + lookup.TileUV * tile.z;
 	float2 lowest = tile.xy + 0.5 * atlasTexel;
 	float2 highest = tile.xy + float2(tile.z) - 0.5 * atlasTexel;
 	float2 radius = max(u_LocalShadows[slot].Parameters.z, 0.0) * atlasTexel;
 	float2x2 rotation = LocalShadowSampleRotation(pixel);
+	LocalShadowReceiverPlane plane = GetLocalShadowReceiverPlane(slot, lookup, normal, tile.z * atlasSize.x);
 	// The comparison sampler tests reference < stored: true where a caster is nearer to the light (reversed-Z).
 	float shadowed = 0.0;
 	for (int index = 0; index < 16; index++)
 	{
 		float2 tap = clamp(uv + mul(rotation, c_LocalShadowPoissonDisk[index]) * radius, lowest, highest);
+		float reference = GetLocalShadowPlaneReference(plane, (tap - uv) * atlasSize);
 		// An explicit level: lights are shaded in non-uniform control flow, where implicit derivatives are undefined.
-		shadowed += u_LocalShadowAtlas.SampleCmpLevelZero(u_ShadowCompareSampler, tap, lookup.NDC.z);
+		shadowed += u_LocalShadowAtlas.SampleCmpLevelZero(u_ShadowCompareSampler, tap, reference);
 	}
 	return 1.0 - shadowed / 16.0;
 }
@@ -300,11 +349,8 @@ struct SoftLocalShadowSample
 // the disk's grain as the sun's and rect lights' masks do; transparent surfaces filter per pixel.
 SoftLocalShadowSample FilterSoftLocalShadow(uint slot, LocalShadowLookup lookup, float3 normal, int2 pixel, int diskTaps)
 {
-	float4x4 viewProjection = lookup.ViewProjection;
 	float4 tile = lookup.Tile;
-	float3 offsetPosition = lookup.OffsetPosition;
 	float4 clip = lookup.Clip;
-	float3 ndc = lookup.NDC;
 	float2 tileUV = lookup.TileUV;
 	SoftLocalShadowSample result;
 	result.Visibility = 1.0;
@@ -312,7 +358,6 @@ SoftLocalShadowSample FilterSoftLocalShadow(uint slot, LocalShadowLookup lookup,
 	result.DiskWeight = 0.0;
 	float4 parameters = u_LocalShadows[slot].Parameters;
 	float4 penumbra = u_LocalShadows[slot].Penumbra;
-	float3 lightPosition = u_LocalShadows[slot].Light.xyz;
 	float atlasSize = float(TextureSize(u_LocalShadowAtlas, 0).x);
 	SoftLocalShadowView view;
 	view.TileTexels = tile.z * atlasSize;
@@ -320,23 +365,13 @@ SoftLocalShadowSample FilterSoftLocalShadow(uint slot, LocalShadowLookup lookup,
 	view.TileMax = view.TileMin + view.TileTexels;
 	view.Texel = view.TileMin + tileUV * view.TileTexels;
 	view.ReceiverDepth = clip.w;
-	// The view's depth along its axis for an NDC depth d is DepthB / (d + DepthA); a world direction of unit depth through NDC
-	// (x, y) is forward + rowX x + rowY y.
-	float3 forward = viewProjection[3].xyz;
-	view.DepthA = -dot(viewProjection[2].xyz, forward);
-	view.DepthB = dot(viewProjection[2], float4(lightPosition, 1.0));
-	float3 rowX = viewProjection[0].xyz / max(dot(viewProjection[0].xyz, viewProjection[0].xyz), 1e-12);
-	float3 rowY = viewProjection[1].xyz / max(dot(viewProjection[1].xyz, viewProjection[1].xyz), 1e-12);
-	float2 ndcPerTexel = float2(2.0, -2.0) / view.TileTexels;
-	// The receiver's plane (through the offset position, with its normal): its NDC depth is
-	// DepthB * dot(normal, ray) / dot(normal, offset - light) - DepthA, affine in the image.
-	float planeOffset = dot(normal, offsetPosition - lightPosition);
-	view.Reference = ndc.z;
-	view.Gradient = float2(0.0);
-	if (abs(planeOffset) > 1e-6 * view.ReceiverDepth)
-		view.Gradient = view.DepthB * float2(dot(normal, rowX), dot(normal, rowY)) * ndcPerTexel / planeOffset;
-	view.Low = ndc.z;
-	view.High = view.DepthB / (0.5 * view.ReceiverDepth) - view.DepthA;
+	LocalShadowReceiverPlane plane = GetLocalShadowReceiverPlane(slot, lookup, normal, view.TileTexels);
+	view.DepthA = plane.DepthA;
+	view.DepthB = plane.DepthB;
+	view.Reference = plane.Reference;
+	view.Gradient = plane.Gradient;
+	view.Low = plane.Low;
+	view.High = plane.High;
 	view.TexelsPerSpread = penumbra.x / max(tile.w, 1e-12);
 	view.Reach = max(penumbra.y * view.TileTexels, 1.0);
 	view.Floor = clamp(parameters.z, 0.0, view.Reach);
@@ -463,7 +498,7 @@ float SampleLocalShadow(uint slot, float3 relativePosition, float3 normal, float
 	if (u_LocalShadows[slot].Penumbra.x > 0.0)
 		return lerp(1.0, FilterSoftLocalShadow(slot, lookup, normal, int2(pixel), int(u_LocalShadows[slot].Penumbra.z)).Visibility, strength);
 #endif
-	return lerp(1.0, FilterFixedLocalShadow(slot, lookup, pixel), strength);
+	return lerp(1.0, FilterFixedLocalShadow(slot, lookup, normal, pixel), strength);
 }
 #endif
 

@@ -56,8 +56,9 @@ namespace Strata::Tests::VFX
 	// over these defaults: unlit billboards of 100 nits, alpha blended, no soft fade, camera fade or screen size limit.
 	inline nlohmann::json MakeEffect(const nlohmann::json& renderer, const nlohmann::json& modules = nlohmann::json::array(), const std::string& space = "World")
 	{
-		nlohmann::json fields = { { "Mode", "Billboard" }, { "Blend", 0.0 }, { "Emission", 100.0 }, { "SoftDistance", 0.0 }, { "CameraFade", { 0.0, 0.0 } },
-			{ "MaxScreenSize", 1.0 } };
+		// Emission as given, whatever the exposure: tests of the roll-off turn it on.
+		nlohmann::json fields = { { "Mode", "Billboard" }, { "Blend", 0.0 }, { "Emission", 100.0 }, { "RollOffEmission", false }, { "SoftDistance", 0.0 },
+			{ "CameraFade", { 0.0, 0.0 } }, { "MaxScreenSize", 1.0 } };
 		for (auto field = renderer.begin(); field != renderer.end(); ++field)
 			fields[field.key()] = field.value();
 		nlohmann::json stack = modules;

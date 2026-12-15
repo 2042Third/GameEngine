@@ -117,6 +117,7 @@ namespace Strata
 			std::array<nvrhi::IBuffer*, 15> Buffers {};
 			nvrhi::ITexture* Depth = nullptr;
 			nvrhi::IBindingSet* Scene = nullptr;
+			nvrhi::IBuffer* Exposure = nullptr;
 			bool operator==(const BindingKey&) const = default;
 		};
 
@@ -150,6 +151,7 @@ namespace Strata
 
 		// The view's buffers.
 		nvrhi::BufferHandle m_ViewConstantBuffer;
+		nvrhi::BufferHandle m_NoExposure;
 		nvrhi::BufferHandle m_ViewInstanceBuffer; // A ViewInstance per instance slot
 		nvrhi::BufferHandle m_ViewEmitterBuffer;
 		nvrhi::BufferHandle m_GroupCounts;

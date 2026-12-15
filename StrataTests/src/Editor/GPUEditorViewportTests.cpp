@@ -343,7 +343,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		INFO(stats.dump(1));
 		for (const char* key : { "gpuDriven", "gpuCulled", "drawCommands", "draws", "opaqueDraws", "shadowDraws", "instances", "shadowCasters", "triangles", "visibleProxies",
 			"occludedProxies", "occludedCasters", "cachedCascades", "culledProxies", "instancesPerLod", "lights", "areaLights", "areaLightShading", "areaShadowMasks", "areaShadowTiles",
-			"droppedLights", "materials", "pendingAssets",
+			"droppedLights", "transientLights", "transientLightsDropped", "materials", "pendingAssets",
 			"extractMs", "sortMs", "proxyUpdates",
 			"instanceBytesUploaded", "deferredInstanceBytes", "geometryPool", "gpuMs", "gpuStatsFrame" })
 		{

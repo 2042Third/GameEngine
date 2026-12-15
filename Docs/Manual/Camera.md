@@ -15,8 +15,8 @@ are also what a new component gets.
 Light in Strata has real units (lux, candela, nits: [Lighting.md](Lighting.md)), so a sunny street is thousands of times
 brighter than a lamp-lit room. Exposure scales that light to the display, as a camera's aperture and shutter do.
 
-- **Auto Exposure** (on) meters the image and maps its average brightness to middle gray. **Exposure** adds stops on top
-  (+1 shows the scene twice as bright); without Auto Exposure it is the only exposure.
+- **Auto Exposure** (on) meters the image (without its particle effects) and maps its average brightness to middle
+  gray. **Exposure** adds stops on top (+1 shows the scene twice as bright); without Auto Exposure it is the only exposure.
 - **Metering:** **Center Weighted** (the default) counts the middle of the image most and its edges a quarter, as a
   camera's center-weighted meter, so a bright sky at the top or a dark corner moves the exposure less. **Average** weighs
   every pixel alike (Strata 0.6.0's). The darkest 10% and the brightest 10% of the pixels are left out (**Auto Exposure
@@ -31,8 +31,9 @@ brighter than a lamp-lit room. Exposure scales that light to the display, as a c
   and showing it brighter would make an overcast day lighter than a sunny one. 0 meters every scene to middle gray. It
   needs a directional light, and a night lit by the moon (the directional light) is not darkened by it: set Exposure for
   that, as for a scene that should look bright, such as snow in the sun (+0.5 to +1). At dusk or night the metering
-  opens up for the dark ground until fires and lamps burn white: lower Exposure to about -2.5 there (the Showcase's dusk
-  does) for an orange fire ([Effects](Effects.md)).
+  opens up for the dark ground, as an eye does; an effect's flames keep their orange and their tongues there, because
+  glowing particles far brighter than the exposure roll off ([Effects](Effects.md)) and never move the exposure. Lower
+  Exposure for a night that should read darker than the eye adapts to.
 - **Auto Exposure Min EV**, **Max EV** bound the metered average (in log2 nits; EV100 is 3 more). Real sunlight needs
   Max EV 16.
 

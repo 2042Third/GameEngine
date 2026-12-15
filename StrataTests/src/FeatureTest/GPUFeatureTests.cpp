@@ -6,6 +6,8 @@
 #include "Strata/Animation/AnimationPreview.h"
 #include "Strata/Core/FrameProfiler.h"
 #include "Strata/Renderer/GlobalIlluminationLayout.h"
+#include "Strata/Renderer/RenderLights.h"
+#include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererQuality.h"
 #include "Strata/Renderer/SceneRenderer.h"
@@ -229,7 +231,7 @@ TEST_SUITE("GPU.FeatureTest")
 	}
 
 #if ST_WITH_VFX
-	TEST_CASE("The running feature scene simulates its effects on the GPU and draws them, its colliders gathered for them")
+	TEST_CASE("The running feature scene simulates its effects on the GPU and draws them, its colliders gathered for them, its light lit")
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
@@ -269,6 +271,10 @@ TEST_SUITE("GPU.FeatureTest")
 		CHECK(stats.AliveParticles > 0);
 		CHECK(stats.DrawnParticles > 0);
 		CHECK(gatheredCollider);
+		// The effect's Light module lights the scene through a transient light, which its render scene keeps.
+		const RenderLights& lights = RenderScene::Get(*scene).GetLights();
+		CHECK(lights.GetTransientCount() >= 1);
+		CHECK(lights.GetDroppedTransientCount() == 0);
 		scene->OnRuntimeStop();
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

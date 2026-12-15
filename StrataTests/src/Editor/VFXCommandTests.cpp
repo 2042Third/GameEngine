@@ -13,6 +13,7 @@
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Renderer/DebugDraw.h>
+#include <Strata/Renderer/TransientLights.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
 #include <Strata/VFX/EffectsSystem.h>
@@ -365,7 +366,7 @@ TEST_SUITE("Editor.VFX")
 		CHECK_FALSE(project.HasFolder("Effects"));
 	}
 
-	TEST_CASE("A placed Fire comes with its light, and a reused effect whose flipbooks were removed brings them back, one undo step each")
+	TEST_CASE("A placed Fire lights through its effect, and a reused effect whose flipbooks were removed brings them back, one undo step each")
 	{
 		VFXProject project("VFXFireLight", StartingFire::Preset);
 		EditorAssetManager& assets = *project.Context.GetAssetManager();
@@ -375,24 +376,26 @@ TEST_SUITE("Editor.VFX")
 		CHECK(placed["flipbooks"].empty());
 		const Entity fire = project.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(placed["id"]));
 		REQUIRE(fire);
-		const Entity light = project.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(placed["light"]));
-		REQUIRE(light);
-		CHECK(light.GetParent() == fire);
-		CHECK(light.GetName() == "Fire Light");
-		REQUIRE(light.HasComponent<PointLightComponent>());
-		const PointLightComponent& component = light.GetComponent<PointLightComponent>();
-		CHECK(component.Intensity == doctest::Approx(ParticleSystemEdit::FindPresetLight("Fire")->Light.Intensity));
-		CHECK(component.CastShadows);
-		CHECK(light.GetComponent<TransformComponent>().Translation == glm::vec3(0.0f, 1.2f, 0.0f));
-		CHECK(ParticleSystemEdit::FindPresetLight("fire") != nullptr);
-		CHECK(ParticleSystemEdit::FindPresetLight("Smoke") == nullptr);
-		// One step takes both back.
+		// The light is the effect's own (its Flames' Light module: warm, flickering, shadowed, 1.2 m up): no child entity.
+		CHECK_FALSE(placed.contains("light"));
+		CHECK(fire.GetChildren().empty());
+		const Ref<const ParticleSystemAsset> effect = project.Loaded(project.Fire);
+		REQUIRE(effect);
+		const std::vector<ParticleEmitterLight>& lights = effect->GetEmitterLights();
+		REQUIRE(lights.size() == 3);
+		CHECK(lights[0].Enabled);
+		CHECK(lights[0].CastShadows);
+		CHECK(lights[0].Flicker > 0.0f);
+		CHECK(lights[0].Offset == glm::vec3(0.0f, 1.2f, 0.0f));
+		CHECK(lights[0].Intensity.A == doctest::Approx(600.0f));
+		CHECK_FALSE(lights[1].Enabled);
+		CHECK_FALSE(lights[2].Enabled);
 		CHECK(project.Context.GetUndoStack().GetUndoName() == "Add Fire");
 		const size_t steps = project.Context.GetUndoStack().GetCount();
 		project.Run("edit.undo");
 		CHECK(project.Context.GetEditScene()->GetEntityCount() == entities);
 		project.Run("edit.redo");
-		CHECK(project.Context.GetEditScene()->GetEntityCount() == entities + 2);
+		CHECK(project.Context.GetEditScene()->GetEntityCount() == entities + 1);
 
 		// The flame's flipbook trashed (forced: the effect uses it): the next Fire reuses the effect and brings the flipbook
 		// back with its handle, in the placement's step.
@@ -409,7 +412,7 @@ TEST_SUITE("Editor.VFX")
 		CHECK(project.Context.GetUndoStack().GetUndoName() == "Add Fire");
 		project.Run("edit.undo");
 		CHECK_FALSE(assets.GetMetadata(c_FlameFlipbook).has_value());
-		CHECK(project.Context.GetEditScene()->GetEntityCount() == entities + 2);
+		CHECK(project.Context.GetEditScene()->GetEntityCount() == entities + 1);
 	}
 
 	TEST_CASE("vfx.create writes the preset's document in the background, never over a file, and undo trashes it")
@@ -636,6 +639,46 @@ TEST_SUITE("Editor.VFX.Preview")
 			CHECK(spawned[1].is_null());
 			CHECK(spawned[2].is_number());
 		}
+	}
+
+	TEST_CASE("A previewed Fire lights the edited scene through its Light module, and the light goes when the preview lets it go")
+	{
+		VFXProject project("VFXPreviewLight");
+		const UUID entity = project.CreateEffectEntity(project.Fire, glm::vec3(2.0f, 0.0f, 0.0f));
+		Scene& scene = *project.Context.GetEditScene();
+		std::vector<TransientLight> lights;
+		project.Run("vfx.preview", { { "entities", { UUIDToJson(entity) } }, { "action", "seek" }, { "time", 3.0 } });
+		project.UpdateUntil([&]()
+		{
+			TransientLightRegistry::Gather(scene, lights);
+			return lights.size() == 1;
+		});
+		REQUIRE(lights.size() == 1);
+		CHECK(lights[0].Position.x == doctest::Approx(2.0f));
+		CHECK(lights[0].Position.y == doctest::Approx(1.2f));
+		CHECK(lights[0].Intensity > 0.0f);
+		CHECK(lights[0].CastShadows);
+
+		// Stopped (the preview clears its particles): dark at once.
+		project.Run("vfx.preview", { { "action", "stop" } });
+		project.Context.Update(Timestep(1.0f / 60.0f));
+		TransientLightRegistry::Gather(scene, lights);
+		CHECK(lights.empty());
+
+		// Playing again, then no longer previewed (Play All off, nothing selected or pinned): the instance goes, and its light
+		// with it.
+		project.Run("vfx.preview", { { "action", "play" } });
+		project.UpdateUntil([&]()
+		{
+			TransientLightRegistry::Gather(scene, lights);
+			return lights.size() == 1;
+		});
+		CHECK(lights.size() == 1);
+		project.Run("selection.set", { { "entities", nlohmann::json::array() } });
+		project.Run("vfx.preview", { { "all", false }, { "entities", nlohmann::json::array() } });
+		project.Context.Update(Timestep(1.0f / 60.0f));
+		TransientLightRegistry::Gather(scene, lights);
+		CHECK(lights.empty());
 	}
 
 	TEST_CASE("Selected effects play in the edited scene without changing it, and stop playing when deselected")

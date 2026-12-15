@@ -223,6 +223,7 @@
 					],
 					"Curvature": 0.5,
 					"Emission": 0,
+					"EmissionHeadroom": 3,
 					"Lighting": "Lit",
 					"MaxScreenSize": 0.3,
 					"MinScreenSize": 0,
@@ -232,6 +233,7 @@
 						0,
 						0
 					],
+					"RollOffEmission": true,
 					"Shape": "Puff",
 					"SoftDistance": 0.5,
 					"SortBias": 0,

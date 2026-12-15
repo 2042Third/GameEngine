@@ -8,6 +8,30 @@
 // reactive mask shows the current frame alone (sparks), makes it shimmer with the jitter. Particles look alike with TAA on
 // and off.
 
+// The emission's roll-off (the Renderer module's RollOffEmission): a particle whose emission would show more than its
+// emitter's headroom (GPURenderer::EmissionHeadroom) above the frame's middle gray eases toward c_EmissionShoulderStops more,
+// smoothly (the stops above the headroom h map to h + s (1 - exp(-(t - h) / s)): slope 1 at the headroom, never above
+// h + s). The exposure is the one the previous frame was tone mapped with, so a fire at dusk keeps its color and the
+// texture's detail while the scene around it keeps its exposure, as an eye adapts to a fire at night; in daylight the
+// same emission is below the headroom and unchanged. Per particle, so a flipbook's texture keeps its contrast; overlapping
+// additive flames still add up toward white at their core.
+static const float c_EmissionShoulderStops = 2.0;
+static const float c_EmissionMiddleGray = 0.18;
+
+float RollOffEmission(float emission, float3 color, float headroom)
+{
+	if (!(headroom > 0.0) || u_ParticleView.Screen.z < 0.5)
+		return emission;
+	float exposed = Luminance(color) * emission * u_Exposure[ST_EXPOSURE_MULTIPLIER];
+	if (!(exposed > 0.0) || isinf(exposed))
+		return emission;
+	float stops = log2(exposed / c_EmissionMiddleGray);
+	if (stops <= headroom)
+		return emission;
+	float rolled = headroom + c_EmissionShoulderStops * (1.0 - exp(-(stops - headroom) / c_EmissionShoulderStops));
+	return emission * exp2(rolled - stops);
+}
+
 static const float2 c_Corners[6] = { float2(0.0, 0.0), float2(1.0, 0.0), float2(1.0, 1.0), float2(0.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0) };
 
 ParticleVertex main(int vertexIndex : SV_VulkanVertexID, int instanceIndex : SV_VulkanInstanceID)
@@ -47,7 +71,7 @@ ParticleVertex main(int vertexIndex : SV_VulkanVertexID, int instanceIndex : SV_
 	output.Item = uint4(item, viewEmitter.Flags, viewEmitter.Texture, viewEmitter.NormalMap);
 	float softDistance = params.Renderer.SoftDistance;
 	output.Parameters = float4(frames.Blend, softDistance > 0.0 ? 1.0 / softDistance : 0.0, saturate(params.Renderer.Blend),
-		params.Renderer.Emission * instance.Brightness);
+		RollOffEmission(params.Renderer.Emission * instance.Brightness, quad.Color.rgb, params.Renderer.EmissionHeadroom));
 	output.ViewDepth = dot(position, u_Frame.CameraForward.xyz);
 	output.SunVisibility = lighting.Sun[cornerIndex];
 	output.RelativePosition = position;

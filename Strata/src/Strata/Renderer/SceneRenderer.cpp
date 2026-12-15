@@ -3234,7 +3234,9 @@ namespace Strata
 			// Following the scene's changes is the first part of extraction, like the culling and gathering below.
 			ST_PROFILE_STAGE("Render.Extract");
 			// Another user of the render scene (a second renderer, the editor's debug views) may have synced it already: the
-			// stat counts the updates since this renderer's previous frame.
+			// stat counts the updates since this renderer's previous frame. The first renderer of a frame chooses the effects'
+			// lights the scene keeps under its cap (RenderLights::SetFocus).
+			renderScene.SetLightFocus(glm::dvec3(camera.Position), Renderer::GetFrameNumber());
 			renderScene.Sync(assets);
 			const uint64_t totalUpdates = renderScene.GetStats().TotalUpdates;
 			// A clone of the render scene the renderer saw counts on from the source's updates (it copied their count).
@@ -3244,6 +3246,8 @@ namespace Strata
 			m_ProxyUpdatesSeen = totalUpdates;
 			m_Assets.BeginFrame(assets);
 			PrepareExtraction(renderScene);
+			m_Stats.TransientLights = renderScene.GetLights().GetTransientCount();
+			m_Stats.DroppedTransientLights = renderScene.GetLights().GetDroppedTransientCount();
 		}
 
 		// The GPU's copy of the render scene, shared with the scene's other renderers: what changed since its last update
@@ -3560,8 +3564,8 @@ namespace Strata
 		if (!m_GPULightsFrame && !m_LocalShadowLights.empty())
 		{
 			// Through a table by light record, filled for the frame's shadowed lights and cleared after.
-			if (m_LocalShadowRecordSlots.size() < renderScene.GetLights().GetCount())
-				m_LocalShadowRecordSlots.resize(renderScene.GetLights().GetCount(), 0u);
+			if (m_LocalShadowRecordSlots.size() < renderScene.GetLights().GetCapacity())
+				m_LocalShadowRecordSlots.resize(renderScene.GetLights().GetCapacity(), 0u);
 			for (uint32_t slot = 0; slot < m_LocalShadowLights.size(); slot++)
 			{
 				if (m_LocalShadowLights[slot].Strength > 0.0f && m_LocalShadowLights[slot].Record < m_LocalShadowRecordSlots.size())
@@ -4014,8 +4018,20 @@ namespace Strata
 		DrawBatches(commandList, Pass::Transparent, true);
 		commandList->endMarker();
 		// Effects draw after the blended submeshes, into the HDR target with the depth read-only.
+		m_HistogramRecorded = false;
 		if (effectWork)
 		{
+			// Automatic exposure meters the frame as it is before its effects draw (UpdateExposure meters this histogram): the
+			// scene around a fire keeps the exposure it has without it, as an eye adapts to the dark around a flame and not to
+			// the flame, and a burst of sparks never pumps it; glass and other blended surfaces are metered as before. Lighting
+			// views meter what they show, drawn later.
+			if (postProcess.AutoExposure && !options.HDROutput && options.LightingView == SceneLightingView::None && m_ExposureBindingSet)
+			{
+				commandList->beginMarker("ExposureHistogram");
+				RecordExposureHistogram(commandList, postProcess, m_ExposureBindingSet);
+				commandList->endMarker();
+				m_HistogramRecorded = true;
+			}
 			commandList->beginMarker("Effects");
 			const FrameStageID stage = gpuTimer.GetStage();
 			// The reactive mask starts empty in frames the TAA resolves (it reads it only in those).
@@ -4526,6 +4542,7 @@ namespace Strata
 		effectFrame.UnjitteredViewProjection = frame.UnjitteredViewProjection;
 		effectFrame.TemporalFrame = m_TemporalFrame;
 		effectFrame.PreExposure = m_PreExposure;
+		effectFrame.ExposureBuffer = m_ExposureWritten && !options.HDROutput ? m_ExposureBuffer.Get() : nullptr;
 		effectFrame.StepAlpha = scene.GetStepAlpha();
 		effectFrame.GlobalIlluminationField = m_FieldFrame;
 		effectFrame.EffectsDensity = m_Specification.Quality.EffectsDensity;

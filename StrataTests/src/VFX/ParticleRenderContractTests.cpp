@@ -369,7 +369,8 @@ TEST_SUITE("VFX.Contract")
 			ST_TEST_MEMBER(GPURenderer, Flags), ST_TEST_MEMBER(GPURenderer, SortBias), ST_TEST_MEMBER(GPURenderer, Albedo),
 			ST_TEST_MEMBER(GPURenderer, Blend), ST_TEST_MEMBER(GPURenderer, Emission), ST_TEST_MEMBER(GPURenderer, AmbientScale),
 			ST_TEST_MEMBER(GPURenderer, SoftDistance), ST_TEST_MEMBER(GPURenderer, Curvature), ST_TEST_MEMBER(GPURenderer, CameraFade),
-			ST_TEST_MEMBER(GPURenderer, ScreenSize), ST_TEST_MEMBER(GPURenderer, Pivot), ST_TEST_MEMBER(GPURenderer, StretchSeconds) });
+			ST_TEST_MEMBER(GPURenderer, ScreenSize), ST_TEST_MEMBER(GPURenderer, Pivot), ST_TEST_MEMBER(GPURenderer, StretchSeconds),
+			ST_TEST_MEMBER(GPURenderer, EmissionHeadroom) });
 		const SlangStruct& params = structs.at("ParticleEmitterParams");
 		REQUIRE(!params.Members.empty());
 		CHECK(params.Members.back().Name == "Renderer");
@@ -435,7 +436,8 @@ TEST_SUITE("VFX.Contract")
 			ST_TEST_MEMBER(GPURenderer, Flags), ST_TEST_MEMBER(GPURenderer, SortBias), ST_TEST_MEMBER(GPURenderer, Albedo),
 			ST_TEST_MEMBER(GPURenderer, Blend), ST_TEST_MEMBER(GPURenderer, Emission), ST_TEST_MEMBER(GPURenderer, AmbientScale),
 			ST_TEST_MEMBER(GPURenderer, SoftDistance), ST_TEST_MEMBER(GPURenderer, Curvature), ST_TEST_MEMBER(GPURenderer, CameraFade),
-			ST_TEST_MEMBER(GPURenderer, ScreenSize), ST_TEST_MEMBER(GPURenderer, Pivot), ST_TEST_MEMBER(GPURenderer, StretchSeconds) });
+			ST_TEST_MEMBER(GPURenderer, ScreenSize), ST_TEST_MEMBER(GPURenderer, Pivot), ST_TEST_MEMBER(GPURenderer, StretchSeconds),
+			ST_TEST_MEMBER(GPURenderer, EmissionHeadroom) });
 	}
 
 #undef ST_TEST_MEMBER

@@ -60,7 +60,9 @@ namespace Strata::Tests::VFX
 						{ "Type": "Flipbook", "Columns": 8, "Rows": 8, "Mode": "OverLife", "Cycles": 1, "StartFrame": { "Range": [0, 4] }, "Blend": true },
 						{ "Type": "SubEmitters", "Entries": [
 							{ "Trigger": "Death", "Emitter": "Embers", "Count": 2, "Probability": 0.5, "InheritVelocity": 0.5, "InheritColor": true },
-							{ "Trigger": "Birth", "Emitter": "Smoke", "Count": 1, "InheritSize": true, "InheritRotation": true } ] }
+							{ "Trigger": "Birth", "Emitter": "Smoke", "Count": 1, "InheritSize": true, "InheritRotation": true } ] },
+						{ "Type": "Light", "Color": [1, 0.6, 0.3], "Intensity": { "Range": [400, 600] }, "Range": 8, "Offset": [0, 1, 0],
+							"Flicker": 0.25, "FlickerRate": 5, "FadeIn": 0.5, "FadeOut": 1, "CastShadows": true, "ShadowFilterRadius": 2 }
 					],
 					"Renderer": { "Mode": "Billboard", "Texture": "07E57F11B0000001", "Blend": 0.15, "Lighting": "Unlit", "Emission": 15000,
 						"SoftDistance": 0.3, "CameraFade": [0.3, 1.0], "MaxScreenSize": 0.5, "SortBias": 1 } },

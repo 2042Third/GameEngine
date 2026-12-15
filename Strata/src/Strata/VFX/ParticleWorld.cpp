@@ -30,6 +30,8 @@ namespace Strata
 		float MaxLifetime = 0.0f;  // The longest a particle lives (effect seconds)
 		bool WorldSpace = false;   // An emitter leaves its particles where they spawned (their trail sweeps the bounds)
 		std::vector<ParticleEmitterSpawn> Spawns;
+		std::vector<ParticleEmitterLight> Lights; // Per emitter
+		bool HasLights = false;                   // An emitter has an enabled Light module
 		std::vector<ParticleParameter> Parameters;
 		std::vector<std::string> EmitterNames; // For errors
 		uint32_t CollisionLayers = 0;          // The layers its enabled emitters' Colliders collide with (0: none collides)
@@ -126,6 +128,34 @@ namespace Strata
 				&& IsFinite(pose.Rotation.w);
 		}
 
+		// SplitMix64's finalizer (Steele, Lea and Flood, "Fast Splittable Pseudorandom Number Generators", 2014): spreads keys
+		// of transient lights over 63 bits.
+		uint64_t MixKey(uint64_t value)
+		{
+			value += 0x9E3779B97F4A7C15ull;
+			value = (value ^ (value >> 30)) * 0xBF58476D1CE4E5B9ull;
+			value = (value ^ (value >> 27)) * 0x94D049BB133111EBull;
+			return value ^ (value >> 31);
+		}
+
+		// A light's flicker at `x` (the effect's seconds times the rate): value noise between hashed knots, smoothed, in [-1, 1],
+		// two octaves (the second 2.37 times as fast, 0.3 against 0.7 strong) so that it never repeats a beat. Each octave's knots
+		// are offset by its salt (added, so that a segment's end knot is the next one's start: the noise has no jumps).
+		float FlickerNoise(uint32_t seed, double x)
+		{
+			const auto octave = [seed](double position, uint32_t salt)
+			{
+				const double knot = std::floor(position);
+				const float t = static_cast<float>(position - knot);
+				const uint32_t index = static_cast<uint32_t>(static_cast<int64_t>(knot)) + salt;
+				const float a = ParticleGPU::ParticleRandom(seed, index, ParticleGPU::RandomStream::LightFlicker);
+				const float b = ParticleGPU::ParticleRandom(seed, index + 1u, ParticleGPU::RandomStream::LightFlicker);
+				const float smooth = t * t * (3.0f - 2.0f * t);
+				return (a + (b - a) * smooth) * 2.0f - 1.0f;
+			};
+			return 0.7f * octave(x, 0u) + 0.3f * octave(x * 2.37 + 0.5, 0x9E3779B9u);
+		}
+
 		// How far an effect goes from its noise anchor before the anchor moves to it (ParticleWorld's Instance::NoiseAnchor):
 		// the noise's sample points stay within a few kilometers, exact enough in float.
 		constexpr float c_NoiseRebaseDistance = 1024.0f;
@@ -177,6 +207,11 @@ namespace Strata
 	ParticleWorld& ParticleWorld::operator=(ParticleWorld&&) noexcept = default;
 
 	ParticleWorld* ParticleWorld::Find(Scene& scene)
+	{
+		return scene.GetRegistry().ctx().find<ParticleWorld>();
+	}
+
+	const ParticleWorld* ParticleWorld::Find(const Scene& scene)
 	{
 		return scene.GetRegistry().ctx().find<ParticleWorld>();
 	}
@@ -416,6 +451,9 @@ namespace Strata
 				emitter.LastSpawn = -1.0e30;
 				emitter.PendingEmits = 0;
 			}
+			// Its lights go out with its particles, without fading.
+			for (LightState& light : instance->Lights)
+				light = LightState();
 		}
 		return true;
 	}
@@ -582,7 +620,9 @@ namespace Strata
 
 	bool ParticleWorld::IsAlive(const Instance& instance, const BoundAsset* bound) const
 	{
-		return IsPlaying(instance, bound) || instance.Time < instance.AliveUntil;
+		// A light still fading out keeps the instance stepping (its time, flicker and poses go on) until it is dark.
+		const bool lit = std::any_of(instance.Lights.begin(), instance.Lights.end(), [](const LightState& light) { return light.Level > 0.0f; });
+		return IsPlaying(instance, bound) || instance.Time < instance.AliveUntil || lit;
 	}
 
 	bool ParticleWorld::IsPlaying(EffectInstanceID id) const
@@ -613,6 +653,12 @@ namespace Strata
 	{
 		const Instance* instance = FindInstance(id);
 		return instance && emitter < instance->Emitters.size() ? instance->Emitters[emitter].SpawnCount : 0;
+	}
+
+	float ParticleWorld::GetLightIntensity(EffectInstanceID id, uint32_t emitter) const
+	{
+		const Instance* instance = FindInstance(id);
+		return instance && emitter < instance->Lights.size() ? instance->Lights[emitter].End : 0.0f;
 	}
 
 	EffectInstanceID ParticleWorld::FindByEntity(UUID entity) const
@@ -667,6 +713,51 @@ namespace Strata
 		outPose.Rotation = glm::slerp(instance.StepStartPose.Rotation, instance.StepEndPose.Rotation, alpha);
 		outPose.Scale = glm::mix(instance.StepStartPose.Scale, instance.StepEndPose.Scale, alpha);
 		return true;
+	}
+
+	void ParticleWorld::GetTransientLights(float stepAlpha, std::vector<TransientLight>& outLights) const
+	{
+		const float alpha = std::isfinite(stepAlpha) ? std::clamp(stepAlpha, 0.0f, 1.0f) : 1.0f;
+		for (uint32_t slot = 0; slot < m_Instances.size(); slot++)
+		{
+			const Instance& instance = m_Instances[slot];
+			if (instance.ID == 0 || instance.Lights.empty() || !instance.HasStepPoses)
+				continue;
+			const BoundAsset* bound = FindBound(instance.BakeID);
+			if (!bound || !bound->HasLights)
+				continue;
+			ParticlePose pose;
+			if (!GetDrawnPose(slot, alpha, pose))
+				continue;
+			const glm::vec3 scale = glm::abs(pose.Scale);
+			const float rangeScale = std::max(scale.x, std::max(scale.y, scale.z));
+			// The same light keeps its key for as long as its entity (or one-shot) and emitter exist: shadows keep their slots by it.
+			const uint64_t owner = static_cast<uint64_t>(instance.Settings.Entity) != 0 ? static_cast<uint64_t>(instance.Settings.Entity)
+				: MixKey(instance.ID);
+			for (uint32_t index = 0; index < instance.Lights.size() && index < bound->Lights.size(); index++)
+			{
+				const ParticleEmitterLight& settings = bound->Lights[index];
+				const LightState& state = instance.Lights[index];
+				const float intensity = state.Start + (state.End - state.Start) * alpha;
+				if (!settings.Enabled || !(intensity > 0.0f))
+					continue;
+				const float steady = state.SteadyStart + (state.SteadyEnd - state.SteadyStart) * alpha;
+				TransientLight light;
+				light.Key = MixKey(owner ^ MixKey(index + 1)) & (TransientLightRegistry::c_KeyLimit - 1);
+				light.Key = light.Key != 0 ? light.Key : 1;
+				light.Position = pose.Position + pose.Rotation * (settings.Offset * pose.Scale);
+				light.Color = settings.Color * glm::max(glm::vec3(instance.Settings.Tint), glm::vec3(0.0f));
+				light.Intensity = intensity;
+				light.SteadyIntensity = steady > 0.0f ? steady : intensity;
+				light.Range = settings.Range * rangeScale;
+				light.SourceRadius = settings.SourceRadius * rangeScale;
+				light.CastShadows = settings.CastShadows;
+				light.ShadowBias = settings.ShadowBias;
+				light.ShadowNormalBias = settings.ShadowNormalBias;
+				light.ShadowFilterRadius = settings.ShadowFilterRadius;
+				outLights.push_back(light);
+			}
+		}
 	}
 
 	glm::vec4 ParticleWorld::GetBoundsSphere(const ParticlePose& pose, const BoundAsset& bound)
@@ -747,6 +838,9 @@ namespace Strata
 		for (const ParticleEmitterSpawn& spawn : asset->GetEmitterSpawns())
 			bound->WorldSpace = bound->WorldSpace || !spawn.Local;
 		bound->Spawns = asset->GetEmitterSpawns();
+		bound->Lights = asset->GetEmitterLights();
+		for (const ParticleEmitterLight& light : bound->Lights)
+			bound->HasLights = bound->HasLights || light.Enabled;
 		bound->Parameters = asset->GetData().Parameters;
 		bound->EmitterNames.clear();
 		for (const ParticleEmitterData& emitter : asset->GetData().Emitters)
@@ -1121,6 +1215,8 @@ namespace Strata
 				instance.PreviousPose = instance.Pose;
 				instance.Teleported = false;
 			}
+			if (bound->HasLights || !instance.Lights.empty())
+				StepLights(instance, *bound, seconds);
 			const bool alive = IsAlive(instance, bound);
 			if (instance.WasAlive && !alive)
 				m_Ended.push_back(instance.ID);
@@ -1432,6 +1528,68 @@ namespace Strata
 		record.Spawns.push_back(spawn);
 		emitter.SpawnCount += count;
 		emitter.LastSpawn = std::max(emitter.LastSpawn, lastSpawnTime);
+	}
+
+	void ParticleWorld::StepLights(Instance& instance, const BoundAsset& bound, float seconds)
+	{
+		if (!bound.HasLights)
+		{
+			instance.Lights.clear(); // An edited asset without lights
+			return;
+		}
+		if (instance.Lights.size() != bound.Lights.size())
+			instance.Lights.assign(bound.Lights.size(), LightState());
+		const bool paused = instance.State == ParticleInstanceState::Paused;
+		const double instanceSpeed = std::clamp(double(instance.Settings.SimulationSpeed) * instance.Speed, 0.0, double(c_MaxSpeed));
+		const double stepSeconds = paused || !std::isfinite(instanceSpeed) ? 0.0 : double(seconds) * instanceSpeed;
+		const float brightness = IsFinite(instance.Settings.Brightness) ? std::max(instance.Settings.Brightness, 0.0f) : 0.0f;
+		for (uint32_t index = 0; index < instance.Lights.size(); index++)
+		{
+			const ParticleEmitterLight& settings = bound.Lights[index];
+			const ParticleEmitterSpawn& spawn = bound.Spawns[index];
+			LightState& state = instance.Lights[index];
+			state.Start = state.End;
+			state.SteadyStart = state.SteadyEnd;
+			// An inactive entity's effect is held, and its light is off (as an inactive light component's is).
+			if (!settings.Enabled || instance.Held || index >= instance.Emitters.size() || instance.Emitters[index].FirstSlot == RangeAllocator::c_InvalidOffset)
+			{
+				state = LightState();
+				continue;
+			}
+			if (paused)
+				continue; // Holds its intensity, as the particles hold still
+
+			// Lit while the emitter spawns: fading in from its start, out after its end (or a Stop). A prewarmed loop burns from
+			// its first step, as its particles do.
+			const double local = (instance.Time - spawn.StartDelay) * spawn.Speed;
+			const bool spawning = instance.State == ParticleInstanceState::Playing && instance.Spawning && local >= 0.0
+				&& (spawn.Looping || local < spawn.Duration);
+			if (spawning && spawn.Prewarm && spawn.Looping)
+				state.Level = 1.0f;
+			else if (spawning)
+				state.Level = settings.FadeIn > 0.0f ? static_cast<float>(std::min(1.0, state.Level + stepSeconds / settings.FadeIn)) : 1.0f;
+			else
+				state.Level = settings.FadeOut > 0.0f ? static_cast<float>(std::max(0.0, state.Level - stepSeconds / settings.FadeOut)) : 0.0f;
+			if (!(state.Level > 0.0f))
+			{
+				state.End = 0.0f;
+				state.SteadyEnd = 0.0f;
+				continue;
+			}
+
+			// The intensity over the emitter's cycle (a range picks once per cycle), times the flicker over the effect's time.
+			const uint32_t seed = m_Emitters[instance.EmitterBlock + index].Seed;
+			const double cycles = spawn.Duration > 0.0f ? std::max(local, 0.0) / spawn.Duration : 0.0;
+			const double cycle = spawn.Looping ? std::floor(cycles) : 0.0;
+			const float parameter = static_cast<float>(spawn.Looping ? cycles - cycle : std::min(cycles, 1.0));
+			const float random = ParticleGPU::ParticleRandom(seed, static_cast<uint32_t>(static_cast<int64_t>(cycle)), ParticleGPU::RandomStream::LightIntensity);
+			const float intensity = std::max(0.0f, ParticleGPU::EvaluateValue(settings.Intensity, parameter, random,
+				m_Curves.data() + size_t(m_Emitters[instance.EmitterBlock + index].CurveBase) * ParticleGPU::c_CurveSamples, instance.Parameters.data()));
+			const float flicker = settings.Flicker > 0.0f && settings.FlickerRate > 0.0f
+				? std::max(0.0f, 1.0f + settings.Flicker * FlickerNoise(seed, instance.Time * settings.FlickerRate)) : 1.0f;
+			state.SteadyEnd = static_cast<float>(Finite(double(intensity) * state.Level * brightness));
+			state.End = static_cast<float>(Finite(double(state.SteadyEnd) * flicker));
+		}
 	}
 
 	void ParticleWorld::GatherPrimitives(const Instance& instance, const BoundAsset& bound, ICollisionShapes& shapes, ParticleStepRecord& record)

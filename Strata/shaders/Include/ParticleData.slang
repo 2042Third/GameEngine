@@ -287,7 +287,7 @@ struct GPURenderer
 	float2 ScreenSize;
 	float2 Pivot;
 	float StretchSeconds;
-	float Padding;
+	float EmissionHeadroom; // Stops above the frame's middle gray where the emission rolls off (Particle.vert); 0: never
 };
 
 struct GPUEmitterParams

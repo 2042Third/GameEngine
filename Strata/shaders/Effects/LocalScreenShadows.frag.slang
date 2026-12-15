@@ -97,7 +97,7 @@ float2 EvaluateLocalShadowMask(int2 pixel, int2 noisePixel, int stride, int disk
 	float share = clamp(u_Mask.Filter.y, 0.0, 1.0);
 	if (share < 1.0)
 	{
-		visibility = lerp(FilterFixedLocalShadow(slot, lookup, float2(noisePixel)), visibility, share);
+		visibility = lerp(FilterFixedLocalShadow(slot, lookup, normal, float2(noisePixel)), visibility, share);
 		blur *= share;
 	}
 	visibility = lerp(1.0, visibility, strength);

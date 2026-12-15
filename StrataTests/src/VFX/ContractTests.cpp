@@ -19,6 +19,7 @@
 #include "VFX/ParticleFixtures.h"
 
 #include <doctest/doctest.h>
+#include <glm/gtc/quaternion.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -326,7 +327,7 @@ TEST_SUITE("VFX.Modules")
 		for (const ParticleModuleDescriptor* descriptor : registry.GetAll())
 			types.push_back(descriptor->Type);
 		CHECK(types == std::vector<std::string> { "Simulation", "Spawn", "Shape", "Initial", "Velocity", "Forces", "Noise", "Collision", "ColorOverLife",
-			"SizeOverLife", "RotationOverLife", "Flipbook", "SubEmitters", "Renderer" });
+			"SizeOverLife", "RotationOverLife", "Flipbook", "SubEmitters", "Light", "Renderer" });
 		CHECK(registry.Find("Simulation")->Section);
 		CHECK(registry.Find("Renderer")->Section);
 		CHECK_FALSE(registry.Find("Spawn")->Section);
@@ -509,6 +510,26 @@ TEST_SUITE("VFX.Asset")
 		CHECK(asset->GetEmitterSpawns()[1].Child);
 		CHECK_FALSE(asset->GetEmitterSpawns()[3].Enabled);
 		CHECK(asset->GetEmitterSpawns()[0].Texture == UUID(c_FlipbookTexture));
+		// The Light module is the CPU's: the flames' light, and none for the others.
+		const std::vector<ParticleEmitterLight>& lights = asset->GetEmitterLights();
+		REQUIRE(lights.size() == 4);
+		CHECK(lights[0].Enabled);
+		CHECK(lights[0].Color == glm::vec3(1.0f, 0.6f, 0.3f));
+		CHECK(static_cast<ValueMode>(lights[0].Intensity.Mode & 0xFFu) == ValueMode::Range);
+		CHECK(lights[0].Intensity.A == 400.0f);
+		CHECK(lights[0].Intensity.B == 600.0f);
+		CHECK(lights[0].Range == 8.0f);
+		CHECK(lights[0].Offset == glm::vec3(0.0f, 1.0f, 0.0f));
+		CHECK(lights[0].Flicker == 0.25f);
+		CHECK(lights[0].FlickerRate == 5.0f);
+		CHECK(lights[0].FadeIn == 0.5f);
+		CHECK(lights[0].FadeOut == 1.0f);
+		CHECK(lights[0].CastShadows);
+		CHECK(lights[0].ShadowFilterRadius == 2.0f);
+		CHECK(lights[0].ShadowNormalBias == 1.5f); // Its default
+		CHECK_FALSE(lights[1].Enabled);
+		CHECK_FALSE(lights[2].Enabled);
+		CHECK_FALSE(lights[3].Enabled);
 
 		// Serialize, load again: the same data and the same bake.
 		std::string error;
@@ -1067,6 +1088,249 @@ TEST_SUITE("VFX.World")
 		world.Step(++step, c_Step, ResolveOnly(c_Effect, asset));
 		CHECK(world.FindStep(step) == nullptr);
 		CHECK(world.GetLatestStep() == last);
+	}
+
+	TEST_CASE("A Light module gives a light per instance: faded in and out with the spawning, flickering by the effect's time, drawn between steps")
+	{
+		// A looping emitter lit at 500 cd, 1 m above the effect, flickering by up to 30% six times a second, fading in over
+		// 0.5 s and out over 1 s.
+		nlohmann::json light = { { "Type", "Light" }, { "Intensity", 500.0f }, { "Offset", { 0.0f, 1.0f, 0.0f } }, { "Range", 6.0f },
+			{ "Flicker", 0.3f }, { "FlickerRate", 6.0f }, { "FadeIn", 0.5f }, { "FadeOut", 1.0f }, { "CastShadows", true } };
+		const Ref<ParticleSystemAsset> asset = CreateEffect(MakeSimpleContent(10.0f, 1.0f, true, 2.0f, nlohmann::json::array({ light })));
+		REQUIRE(asset->GetEmitterLights().size() == 1);
+		REQUIRE(asset->GetEmitterLights()[0].Enabled);
+		ParticleWorld world;
+		ParticlePose pose;
+		pose.Position = glm::vec3(3.0f, 0.0f, -2.0f);
+		const EffectInstanceID instance = world.Create(Settings(), pose, true);
+		uint64_t step = 0;
+		std::vector<TransientLight> lights;
+		world.GetTransientLights(1.0f, lights);
+		CHECK(lights.empty()); // Not stepped yet
+
+		// Fading in: below full until 0.5 s (30 steps), flickering within 30% of 500 cd afterwards, never steady.
+		std::vector<float> intensities;
+		for (int index = 0; index < 120; index++)
+		{
+			world.Step(++step, c_Step, ResolveOnly(c_Effect, asset));
+			intensities.push_back(world.GetLightIntensity(instance, 0));
+		}
+		CHECK(intensities[0] > 0.0f);
+		CHECK(intensities[0] < 500.0f * 1.3f * 0.05f);
+		CHECK(intensities[14] < 500.0f * 1.3f * 0.55f);
+		float smallest = 1.0e9f;
+		float largest = 0.0f;
+		for (size_t index = 30; index < intensities.size(); index++)
+		{
+			smallest = std::min(smallest, intensities[index]);
+			largest = std::max(largest, intensities[index]);
+		}
+		CHECK(smallest >= 500.0f * 0.7f - 0.01f);
+		CHECK(largest <= 500.0f * 1.3f + 0.01f);
+		CHECK(largest - smallest > 500.0f * 0.1f);
+		// Smooth: a step changes it by far less than its depth.
+		for (size_t index = 31; index < intensities.size(); index++)
+			CHECK(std::abs(intensities[index] - intensities[index - 1]) < 500.0f * 0.3f * 0.5f);
+
+		// Drawn where the instance is drawn and between its step's intensities, keyed by its entity and emitter.
+		pose.Position = glm::vec3(5.0f, 0.0f, -2.0f);
+		world.SetPose(instance, pose);
+		world.Step(++step, c_Step, ResolveOnly(c_Effect, asset));
+		const float before = intensities.back();
+		const float after = world.GetLightIntensity(instance, 0);
+		lights.clear();
+		world.GetTransientLights(0.25f, lights);
+		REQUIRE(lights.size() == 1);
+		CHECK(lights[0].Position.x == doctest::Approx(3.5f));
+		CHECK(lights[0].Position.y == doctest::Approx(1.0f));
+		CHECK(lights[0].Intensity == doctest::Approx(before + (after - before) * 0.25f));
+		// Shadows rank it by its intensity without the flicker: the module's, faded in, times the brightness.
+		CHECK(lights[0].SteadyIntensity == doctest::Approx(500.0f));
+		CHECK(lights[0].Range == 6.0f);
+		CHECK(lights[0].CastShadows);
+		CHECK(lights[0].Key != 0);
+		CHECK(lights[0].Key < TransientLightRegistry::c_KeyLimit);
+		const uint64_t key = lights[0].Key;
+
+		// The same steps give the same light (deterministic: ParticleRandom by the effect's time, no state), with the same key.
+		{
+			ParticleWorld again;
+			const EffectInstanceID other = again.Create(Settings(), ParticlePose { glm::vec3(3.0f, 0.0f, -2.0f) }, true);
+			uint64_t otherStep = 0;
+			for (int index = 0; index < 120; index++)
+			{
+				again.Step(++otherStep, c_Step, ResolveOnly(c_Effect, asset));
+				CHECK(again.GetLightIntensity(other, 0) == intensities[static_cast<size_t>(index)]);
+			}
+			std::vector<TransientLight> otherLights;
+			again.GetTransientLights(1.0f, otherLights);
+			REQUIRE(otherLights.size() == 1);
+			CHECK(otherLights[0].Key == key);
+		}
+		// Another entity's light has another key.
+		ParticleInstanceSettings second = Settings();
+		second.Entity = UUID(0x5678);
+		world.Create(second, ParticlePose(), true);
+		world.Step(++step, c_Step, ResolveOnly(c_Effect, asset));
+		lights.clear();
+		world.GetTransientLights(1.0f, lights);
+		REQUIRE(lights.size() == 2);
+		CHECK(lights[0].Key != lights[1].Key);
+
+		// Paused: held. Brightness and Tint scale it. Held (an inactive entity): off at once.
+		CHECK(world.Pause(instance));
+		const float paused = world.GetLightIntensity(instance, 0);
+		world.Step(++step, c_Step, ResolveOnly(c_Effect, asset));
+		CHECK(world.GetLightIntensity(instance, 0) == paused);
+		CHECK(world.Play(instance));
+		ParticleInstanceSettings dimmed = Settings();
+		dimmed.Brightness = 0.0f;
+		CHECK(world.SetSettings(instance, dimmed));
+		world.Step(++step, c_Step, ResolveOnly(c_Effect, asset));
+		CHECK(world.GetLightIntensity(instance, 0) == 0.0f);
+		CHECK(world.SetSettings(instance, Settings()));
+		CHECK(world.SetHeld(instance, true));
+		world.Step(++step, c_Step, ResolveOnly(c_Effect, asset));
+		CHECK(world.GetLightIntensity(instance, 0) == 0.0f);
+		CHECK(world.SetHeld(instance, false));
+
+		// Stopped: it fades out over a second (60 steps) after the fade in.
+		for (int index = 0; index < 60; index++)
+			world.Step(++step, c_Step, ResolveOnly(c_Effect, asset));
+		CHECK(world.GetLightIntensity(instance, 0) > 500.0f * 0.69f);
+		CHECK(world.Stop(instance, false));
+		world.Step(++step, c_Step, ResolveOnly(c_Effect, asset));
+		CHECK(world.GetLightIntensity(instance, 0) > 0.0f);
+		for (int index = 0; index < 30; index++)
+			world.Step(++step, c_Step, ResolveOnly(c_Effect, asset));
+		CHECK(world.GetLightIntensity(instance, 0) > 0.0f);
+		CHECK(world.GetLightIntensity(instance, 0) < 500.0f * 1.3f * 0.5f);
+		for (int index = 0; index < 30; index++)
+			world.Step(++step, c_Step, ResolveOnly(c_Effect, asset));
+		CHECK(world.GetLightIntensity(instance, 0) == 0.0f);
+		lights.clear();
+		world.GetTransientLights(1.0f, lights);
+		CHECK(lights.size() == 1); // The other entity's alone
+	}
+
+	TEST_CASE("A Light module's flicker has no jumps: every step changes it by less than the noise's steepest slope allows")
+	{
+		// Slow (half a knot a second, the second octave 1.2): the smooth noise moves little per step, where a jump at a knot of
+		// either octave (two knots that are not the same value) would move it by a share of its whole range. Each octave is
+		// value noise whose slope is at most 3 knots' worth per knot (2 for the range [-1, 1] times smoothstep's 1.5), the
+		// second's 2.37 times as many knots: at most (0.7 + 0.3 * 2.37) * 3 per knot of the first.
+		const float rate = 0.5f;
+		nlohmann::json light = { { "Type", "Light" }, { "Intensity", 500.0f }, { "Flicker", 0.3f }, { "FlickerRate", rate }, { "FadeIn", 0.0f } };
+		const Ref<ParticleSystemAsset> asset = CreateEffect(MakeSimpleContent(10.0f, 1.0f, true, 2.0f, nlohmann::json::array({ light })));
+		ParticleWorld world;
+		const EffectInstanceID instance = world.Create(Settings(), ParticlePose(), true);
+		const float steepest = 500.0f * 0.3f * (0.7f + 0.3f * 2.37f) * 3.0f * rate * c_Step;
+		float previous = -1.0f;
+		float largest = 0.0f;
+		uint64_t step = 0;
+		for (int index = 0; index < 1200; index++)
+		{
+			world.Step(++step, c_Step, ResolveOnly(c_Effect, asset));
+			const float intensity = world.GetLightIntensity(instance, 0);
+			if (previous >= 0.0f)
+				largest = std::max(largest, std::abs(intensity - previous));
+			previous = intensity;
+		}
+		CHECK(largest > 0.0f);
+		CHECK(largest <= steepest * 1.01f);
+	}
+
+	TEST_CASE("A Light module's light turns and scales with its instance, takes its tint, goes out with a clearing stop, and outlives a one-shot's particles while it fades")
+	{
+		// 1 m to the side, 6 m reach, a 0.25 m source, steady.
+		nlohmann::json light = { { "Type", "Light" }, { "Intensity", 400.0f }, { "Offset", { 1.0f, 0.0f, 0.0f } }, { "Range", 6.0f }, { "SourceRadius", 0.25f },
+			{ "Color", { 1.0f, 0.5f, 0.25f } }, { "Flicker", 0.0f }, { "FadeIn", 0.0f }, { "FadeOut", 1.0f } };
+		const Ref<ParticleSystemAsset> looping = CreateEffect(MakeSimpleContent(10.0f, 1.0f, true, 2.0f, nlohmann::json::array({ light })));
+		ParticleWorld world;
+		ParticlePose pose;
+		pose.Position = glm::vec3(10.0f, 0.0f, 0.0f);
+		pose.Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f)); // +X turns to -Z
+		pose.Scale = glm::vec3(2.0f);
+		ParticleInstanceSettings tinted = Settings();
+		tinted.Tint = glm::vec4(0.5f, 1.0f, 1.0f, 1.0f);
+		const EffectInstanceID instance = world.Create(tinted, pose, true);
+		uint64_t step = 0;
+		for (int index = 0; index < 3; index++)
+			world.Step(++step, c_Step, ResolveOnly(c_Effect, looping));
+		std::vector<TransientLight> lights;
+		world.GetTransientLights(1.0f, lights);
+		REQUIRE(lights.size() == 1);
+		CHECK(lights[0].Position.x == doctest::Approx(10.0f));
+		CHECK(lights[0].Position.y == doctest::Approx(0.0f));
+		CHECK(lights[0].Position.z == doctest::Approx(-2.0f));
+		CHECK(lights[0].Range == doctest::Approx(12.0f));
+		CHECK(lights[0].SourceRadius == doctest::Approx(0.5f));
+		CHECK(lights[0].Color.r == doctest::Approx(0.5f));
+		CHECK(lights[0].Color.g == doctest::Approx(0.5f));
+		CHECK(lights[0].Color.b == doctest::Approx(0.25f));
+		CHECK(lights[0].Intensity == doctest::Approx(400.0f));
+		// A stop that clears the particles puts the light out at once (no fade).
+		CHECK(world.Stop(instance, true));
+		world.Step(++step, c_Step, ResolveOnly(c_Effect, looping));
+		CHECK(world.GetLightIntensity(instance, 0) == 0.0f);
+		lights.clear();
+		world.GetTransientLights(1.0f, lights);
+		CHECK(lights.empty());
+
+		// A one-shot without an entity (an Effects::PlayAt muzzle flash): spawning for 0.25 s, its particles living 0.1 s, its
+		// light fading out over 1 s after that. The instance stays, its time going on, until the light is dark, then goes.
+		const Ref<ParticleSystemAsset> shot = CreateEffect(MakeSimpleContent(40.0f, 0.1f, false, 0.25f, nlohmann::json::array({ light })));
+		ParticleWorld shots;
+		ParticleInstanceSettings oneShot = Settings();
+		oneShot.Entity = UUID(0);
+		const EffectInstanceID flash = shots.Create(oneShot, ParticlePose(), true);
+		uint64_t shotStep = 0;
+		for (int index = 0; index < 30; index++) // 0.5 s: the particles are gone, the light half way out
+			shots.Step(++shotStep, c_Step, ResolveOnly(c_Effect, shot));
+		CHECK(shots.IsAlive(flash));
+		const double time = shots.GetTime(flash);
+		CHECK(shots.GetLightIntensity(flash, 0) > 0.0f);
+		CHECK(shots.GetLightIntensity(flash, 0) < 400.0f);
+		shots.Step(++shotStep, c_Step, ResolveOnly(c_Effect, shot));
+		CHECK(shots.GetTime(flash) > time);
+		for (int index = 0; index < 60; index++)
+			shots.Step(++shotStep, c_Step, ResolveOnly(c_Effect, shot));
+		CHECK_FALSE(shots.IsAlive(flash));
+		lights.clear();
+		shots.GetTransientLights(1.0f, lights);
+		CHECK(lights.empty());
+	}
+
+	TEST_CASE("Lights without a Light module, from child emitters and from prewarmed loops")
+	{
+		// No module: no light.
+		ParticleWorld world;
+		const Ref<ParticleSystemAsset> plain = CreateEffect(MakeSimpleContent(10.0f, 1.0f));
+		CHECK_FALSE(plain->GetEmitterLights()[0].Enabled);
+		const EffectInstanceID instance = world.Create(Settings(), ParticlePose(), true);
+		uint64_t step = 0;
+		world.Step(++step, c_Step, ResolveOnly(c_Effect, plain));
+		std::vector<TransientLight> lights;
+		world.GetTransientLights(1.0f, lights);
+		CHECK(lights.empty());
+		CHECK(world.GetLightIntensity(instance, 0) == 0.0f);
+
+		// A prewarmed loop burns at full intensity from its first step, as its particles do (no flicker: exactly the intensity).
+		nlohmann::json content = MakeSimpleContent(10.0f, 1.0f, true, 2.0f,
+			nlohmann::json::array({ { { "Type", "Light" }, { "Intensity", 250.0f }, { "Flicker", 0.0f }, { "FadeIn", 5.0f } } }));
+		content["Emitters"][0]["Simulation"]["Prewarm"] = true;
+		ParticleWorld prewarmed;
+		const EffectInstanceID burning = prewarmed.Create(Settings(), ParticlePose(), true);
+		prewarmed.Step(1, c_Step, ResolveOnly(c_Effect, CreateEffect(content)));
+		CHECK(prewarmed.GetLightIntensity(burning, 0) == 250.0f);
+
+		// A child emitter's module is not used (it has no cycle of its own), with a warning.
+		nlohmann::json parent = MakeEveryModuleContent();
+		parent["Emitters"][1]["Modules"].push_back({ { "Type", "Light" } });
+		std::vector<std::string> warnings;
+		const Ref<ParticleSystemAsset> asset = CreateEffect(parent, &warnings);
+		CHECK_FALSE(asset->GetEmitterLights()[1].Enabled);
+		CHECK(std::any_of(warnings.begin(), warnings.end(), [](const std::string& warning) { return warning.find("Light module is not used") != std::string::npos; }));
 	}
 }
 

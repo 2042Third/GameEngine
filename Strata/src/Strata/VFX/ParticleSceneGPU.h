@@ -355,7 +355,9 @@ namespace Strata::ParticleGPU
 		glm::vec2 ScreenSize = glm::vec2(0.0f, 0.5f); // Smallest and largest size, shares of the viewport's height
 		glm::vec2 Pivot = glm::vec2(0.0f);     // Of the quad's center, in sizes
 		float StretchSeconds = 0.0f;           // Stretched quads' length per speed (0: the camera's shutter or 1/48 s)
-		float Padding = 0.0f;
+		// Stops above the frame's middle gray where the emission starts to roll off (Particle.vert's RollOffEmission; the
+		// Renderer module's EmissionHeadroom while RollOffEmission is on); 0: never.
+		float EmissionHeadroom = 0.0f;
 	};
 
 	// One emitter's baked parameters (ParticleSystemAsset bakes them; the scene's table holds those of every loaded asset).
@@ -550,7 +552,7 @@ namespace Strata::ParticleGPU
 		Lifetime = 0, Speed, Size, SizeY, Rotation, AngularVelocity, Mass, Color, ShapeA, ShapeB, ShapeC, ShapeDirectionA,
 		ShapeDirectionB, VelocityX, VelocityY, VelocityZ, OrbitalX, OrbitalY, OrbitalZ, Radial, SpeedLimit, GravityMultiplier,
 		Drag, NoiseStrength, Bounce, ColorOverLife, AlphaOverLife, SizeOverLife, SizeYOverLife, RotationOverLife, StartFrame,
-		SubEmitter, BurstCount, BurstProbability, SpawnRate
+		SubEmitter, BurstCount, BurstProbability, SpawnRate, LightIntensity, LightFlicker
 	};
 
 	// PCG's output permutation of one 32-bit word (O'Neill, "PCG: A Family of Simple Fast Space-Efficient Statistically Good

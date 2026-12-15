@@ -269,6 +269,31 @@
 							}
 						],
 						"Type": "SubEmitters"
+					},
+					{
+						"CastShadows": true,
+						"Color": [
+							1,
+							0.55,
+							0.25
+						],
+						"Enabled": true,
+						"FadeIn": 0.25,
+						"FadeOut": 0.5,
+						"Flicker": 0.3,
+						"FlickerRate": 6,
+						"Intensity": 600,
+						"Offset": [
+							0,
+							1.2,
+							0
+						],
+						"Range": 12,
+						"ShadowBias": 1,
+						"ShadowFilterRadius": 3,
+						"ShadowNormalBias": 3,
+						"SourceRadius": 0.25,
+						"Type": "Light"
 					}
 				],
 				"Name": "Flames",
@@ -286,6 +311,7 @@
 					],
 					"Curvature": 0.5,
 					"Emission": 700,
+					"EmissionHeadroom": 3,
 					"Lighting": "Unlit",
 					"MaxScreenSize": 0.5,
 					"MinScreenSize": 0,
@@ -295,6 +321,7 @@
 						0,
 						-0.4
 					],
+					"RollOffEmission": true,
 					"Shape": "Puff",
 					"SoftDistance": 0.15,
 					"SortBias": 0,
@@ -421,6 +448,7 @@
 					],
 					"Curvature": 0.5,
 					"Emission": 15000,
+					"EmissionHeadroom": 3,
 					"Lighting": "Unlit",
 					"MaxScreenSize": 0.5,
 					"MinScreenSize": 0,
@@ -430,6 +458,7 @@
 						0,
 						0
 					],
+					"RollOffEmission": true,
 					"Shape": "Dot",
 					"SoftDistance": 0.05,
 					"SortBias": 0,
@@ -654,6 +683,7 @@
 					],
 					"Curvature": 0.5,
 					"Emission": 0,
+					"EmissionHeadroom": 3,
 					"Lighting": "Lit",
 					"MaxScreenSize": 0.5,
 					"MinScreenSize": 0,
@@ -663,6 +693,7 @@
 						0,
 						0
 					],
+					"RollOffEmission": true,
 					"Shape": "Puff",
 					"SoftDistance": 0.5,
 					"SortBias": 0,

@@ -19,10 +19,10 @@ API for agents.
   normals) and imports them, which takes a moment; the effect appears once they are in. If you deleted them since, the
   next placement brings them back. **Ctrl+Z** takes the whole placement back: the entity, the effect, the flipbooks it
   copied and the folders it made for them.
-- **Fire comes with its light** when placed from Shift+A (an effect dragged from the Content Browser comes alone): a
-  child entity, *Fire Light*, a warm Point Light 1.2 m above the flames (600 candela, Source Radius 0.25 m, shadows
-  with a Shadow Filter Radius of 3), so the fire lights the ground and what stands around it. Particles light nothing themselves; the light is steady (it does not flicker with the flames). Delete it for a
-  fire that should not light its surroundings, or change it like any light.
+- **Fire lights what is around it**: its flames' **Light** module gives it a warm light 1.2 m above them (600 candela,
+  Source Radius 0.25 m, with shadows) that flickers with the flames, comes up as the fire starts and dies down when it
+  stops. Change it, or remove the module for a fire that should not light its surroundings, in the effect's Flames
+  emitter (see "Lights" below).
 - The Content Browser's **New > Particle Effect** makes an effect (Empty or a preset, with its flipbooks) in the open
   folder without placing it; drag it into the Scene view to place it.
 - The presets come with Strata, in the `Presets/VFX` folder beside the editor. Change your project's copy, not those
@@ -35,13 +35,14 @@ API for agents.
 | Sparks | A burst of thin stretched sparks (12,000 nits) that fall, bounce and die, with a few soft puffs of smoke | Impacts, welding, a hammer on an anvil | 0.15 ms |
 | Dust | A low, wide cloud of many faint, sandy puffs that spread and settle | Footfalls, landings, a vehicle on a dirt road | 0.26 ms |
 
-Every preset is judged in a new project at noon and at dusk (the sun 2 degrees up, 240 lux), close up and from
-6 meters, with TAA on and off, paused and playing. In full sun a fire reads faint and yellow, as real flames do; at
-dusk its light pools on the ground around it. A new project's camera exposes automatically, and at dusk it opens up for
-the dark until the scene reads almost as day and the flames burn yellow-white: for an orange fire at dusk or night,
-lower the Post Process **Exposure** to about -2.5 (the Showcase's dusk uses -2.5). The Effects Density row of the
-quality settings thins every effect on Low. The GPU times (measured on an RTX 5090) include about 0.13-0.17 ms that
-the first effect in view pays for sorting and setup, whatever it draws; more effects share it.
+Every preset is judged in a new project at noon and at dusk (the sun 2 degrees up, 240 lux), close up and from 6
+meters, with TAA on and off, paused and playing. In full sun a fire reads faint and yellow, as real flames do; at dusk
+its light pools on the ground around it. A new project's camera exposes automatically, and at dusk it opens up for the
+dark ground (the flames themselves are not metered); the flames still keep their tongues and their orange, because a
+glowing particle far brighter than what the camera exposes for rolls off (**Roll Off Emission**, below) instead of
+burning white. The Effects Density row of the quality settings thins every effect on Low. The GPU times (measured on an
+RTX 5090) include about 0.13-0.17 ms that the first effect in view pays for sorting and setup, whatever it draws; more
+effects share it.
 
 ## Seeing effects while you edit
 
@@ -77,7 +78,40 @@ Effects play in the Scene view while you edit, without pressing Play, and never 
   particle ages, so that smoke and flames without textures do not look like bubbles. Puffs are drawn only where a
   particle covers enough pixels to show them; tiny particles stay dots.
 - **Blend** goes from alpha blending (0: smoke, dust) to adding light (1: sparks, flames).
+- **Roll Off Emission** (on) keeps a glowing particle from burning white when the camera exposes for something much
+  darker, as a fire at dusk does: up to **Emission Headroom** (3 stops, eight times brighter than middle gray) above what
+  the camera exposes for its Emission is as given; beyond that it eases toward 2 stops more, and its color and the
+  flipbook's detail stay. In daylight, or with the Exposure set for the fire, nothing changes. It follows the exposure
+  of the frame before, so the flames brighten and dim with the auto exposure as you look around, as film does. Effects
+  never move the auto exposure themselves: the camera exposes for the scene around them (their light on the ground
+  counts, the particles do not), so a burst of sparks does not darken the picture. Turn Roll Off Emission off for an
+  effect that must be exactly as bright as its Emission says.
 - The graphics quality's **Effects density** (see [Graphics.md](Graphics.md)) spawns fewer particles on Low.
+
+## Lights
+
+Particles themselves light nothing around them. An emitter's **Light** module gives its effect a point light, as a
+fire, a lantern or a magic glow has:
+
+- **Color** and **Intensity** (candela, as a Point Light's; a range or a curve over the emitter's cycle), **Range**,
+  **Offset** (where the light is, from the effect's origin; it turns and scales with the entity) and **Source Radius**.
+- **Flicker** (0 steady, 0.3 a lively fire: up to 30% brighter or darker) at **Flicker Rate** times a second. The
+  flicker follows the effect's time, so a replay flickers the same way.
+- **Fade In** and **Fade Out**: seconds the light takes to come up when the emitter starts spawning and to die down when
+  it stops. A paused effect keeps its light; an inactive entity's effect has none.
+- **Cast Shadows** with **Shadow Bias**, **Shadow Normal Bias** and **Shadow Filter Radius**, as a Point Light's. A
+  flickering light keeps its shadow; it takes one of the scene's shadowed lights' places like any point light.
+- The entity's Particle System **Tint** colors the light and its **Brightness** scales it. Scaling the entity widens the
+  light's Range and Source Radius with it; its Intensity stays the effect's, so raise it for a bonfire.
+- A prewarmed loop (the Fire preset) starts at full light, as its flames do.
+- The light belongs to the effect, not the entity: every fire placed from one effect shares it, so changing it changes
+  them all (duplicate the effect for a fire of its own), and the entity's Brightness and Tint act on its flames and its
+  light together.
+- In the editor the light shows while its effect plays or is paused in the preview: Stop, or Play All off for effects
+  you have not selected, puts it out with the particles, and a reflection probe baked then sees no fire light.
+- A scene draws at most 64 such lights at once: those nearest the camera, a kept light holding its place until another
+  is a quarter nearer, so they do not trade places as you move. The editor's `editor.status` reports how many were
+  left out (its `renderStats.transientLightsDropped`).
 
 ## Textures and flipbooks
 
@@ -139,8 +173,11 @@ density from many faint puffs rather than a few dense ones (those read as cotton
 
 The fire pit's light stands above the flames' middle (1.2 m) with its shadow filter at its widest (Shadow Filter Radius
 8): a light low in the flames throws the stones' shadow as a hard black star around the pit. On open ground so wide a
-filter darkens the ground beyond the square right below the light, so the Fire preset's light filters 3 texels. The embers glow through
-cracks in a dark crust (an emissive map), not as one glowing color.
+filter darkened the ground beyond the square right below the light at Low and Medium before 0.10, so the Fire preset's
+light filters 3 texels. The ground just beyond the stones sees none of the flames, so under that light alone it is a
+black ring at dusk; real stones, smoke and embers throw some light back into it, which the Campfire gives with a dim
+Light module on its Flames emitter (80 candela, 0.6 m up, no shadows, range 4 m). The embers glow through cracks in a
+dark crust (an emissive map), not as one glowing color.
 
 A flame inside glass needs glass that lets it through: a blended glass (Alpha Mode Blend, Base Color black with an alpha
 of a few hundredths) shows the flame and keeps the glass's reflections, while a transmissive glass (Transmission above

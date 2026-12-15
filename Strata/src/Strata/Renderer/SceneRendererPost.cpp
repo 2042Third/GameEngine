@@ -918,6 +918,22 @@ namespace Strata
 		return true;
 	}
 
+	void SceneRenderer::RecordExposureHistogram(nvrhi::ICommandList* commandList, const PostProcessComponent& settings, nvrhi::IBindingSet* bindingSet)
+	{
+		// The histogram reads the pre-exposure and the metering's shape; Exposure.comp the rest (UpdateExposure).
+		RenderData::ExposureParameters parameters = {};
+		parameters.InversePreExposure = 1.0f / m_PreExposure;
+		parameters.MeteringAspect = static_cast<float>(m_ViewportSize.x) / static_cast<float>(std::max(m_ViewportSize.y, 1u));
+		parameters.Metering = static_cast<uint32_t>(settings.AutoExposureMetering);
+		commandList->clearBufferUInt(m_HistogramBuffer, 0);
+		nvrhi::ComputeState state;
+		state.pipeline = m_HistogramPipeline;
+		state.bindings = { bindingSet };
+		commandList->setComputeState(state);
+		commandList->setPushConstants(&parameters, sizeof(parameters));
+		commandList->dispatch((m_ViewportSize.x + 15) / 16, (m_ViewportSize.y + 15) / 16, 1);
+	}
+
 	void SceneRenderer::UpdateExposure(nvrhi::ICommandList* commandList, const PostProcessComponent& settings, const SceneRenderOptions& options,
 		nvrhi::IBindingSet* bindingSet, std::optional<float> keyReferenceLog2)
 	{
@@ -930,6 +946,7 @@ namespace Strata
 		{
 			const float values[RenderData::c_ExposureValues] = { 0.0f, compensation, 0.0f, 0.0f };
 			commandList->writeBuffer(m_ExposureBuffer, values, sizeof(values));
+			m_ExposureWritten = true;
 			m_ResetExposure = true; // Automatic exposure starts from the scene's brightness when turned on
 			return;
 		}
@@ -959,21 +976,20 @@ namespace Strata
 		parameters.Metering = static_cast<uint32_t>(settings.AutoExposureMetering);
 		m_ResetExposure = false;
 
-		commandList->clearBufferUInt(m_HistogramBuffer, 0);
-		nvrhi::ComputeState state;
-		state.pipeline = m_HistogramPipeline;
-		state.bindings = { bindingSet };
-		commandList->setComputeState(state);
-		commandList->setPushConstants(&parameters, sizeof(parameters));
-		commandList->dispatch((m_ViewportSize.x + 15) / 16, (m_ViewportSize.y + 15) / 16, 1);
+		if (!m_HistogramRecorded)
+			RecordExposureHistogram(commandList, settings, bindingSet);
+		m_HistogramRecorded = false;
 
 		// NVRHI places barriers only when the binding sets change: the histogram must be complete before it is read.
 		commandList->setBufferState(m_HistogramBuffer, nvrhi::ResourceStates::UnorderedAccess);
 		commandList->commitBarriers();
+		nvrhi::ComputeState state;
 		state.pipeline = m_ExposurePipeline;
+		state.bindings = { bindingSet };
 		commandList->setComputeState(state);
 		commandList->setPushConstants(&parameters, sizeof(parameters));
 		commandList->dispatch(1, 1, 1);
+		m_ExposureWritten = true;
 
 		// The metered exposure comes back frames later to choose the pre-exposure (ChoosePreExposure). A readback whose earlier
 		// copy is still under way is left to finish: the frame's is skipped.

@@ -522,7 +522,8 @@ content (emitters, modules with every field, parameters), its warnings and every
 selected (or pinned, or all) effects (a seek re-runs the same steps and spawns, and answers once it reached the time), and
 `vfx.stats` tells what plays; capture the Scene view to look at them. The presets are textured: the first one placed
 copies its **flipbooks** into `Effects/Flipbooks` with their handles and import settings (in the same undo step), and
-Fire comes with a child "Fire Light" (a warm point light with shadows), so a placed preset needs nothing more. The
+Fire lights its surroundings through its flames' `Light` module (a warm, flickering point light with shadows; remove
+the module with `vfx.removeModule` for an unlit fire), so a placed preset needs nothing more. The
 Showcase's own `Campfire`/`LanternFlame` effects: `asset.import {"directories": [<a Showcase copy>/Assets/Generated/VFX,
 <a Showcase copy>/Assets/Effects]}` brings them with their textures' `.meta` files. A flipbook of your own by hand: copy the Showcase sample's `Assets/Generated/VFX/` images (a flame tongue and a smoke puff over their
 lives, 8 x 8 frames, and the puff's normals) into the project, `asset.setImportSettings {asset, settings: {"Usage": "Data" (or "NormalMap" for

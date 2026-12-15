@@ -3,7 +3,6 @@
 #include "Editor/EditorCommands.h"
 
 #include <Strata/Asset/AssetTypes.h>
-#include <Strata/Renderer/RendererComponents.h>
 #include <Strata/VFX/ParticleSystemAsset.h>
 
 #include <glm/glm.hpp>
@@ -49,16 +48,6 @@ namespace Strata
 		// file (a few KiB): the commands keep what they read.
 		std::optional<nlohmann::json> MakePresetContent(const std::filesystem::path& presetsDirectory, std::string_view preset, std::string* outError = nullptr);
 
-		// The light a preset's entity gets as a child when it is placed (vfx.addPreset, Shift+A > Effects): flames light what
-		// is around them, and particles light nothing, so Fire comes with a warm, shadowed point light (the Showcase fire pit's,
-		// brighter) 1.2 m above its origin. Null for the presets without one.
-		struct PresetLight
-		{
-			std::string_view Name;
-			glm::vec3 Translation = glm::vec3(0.0f);
-			PointLightComponent Light;
-		};
-		const PresetLight* FindPresetLight(std::string_view preset);
 		// "Fire, Smoke, Sparks, Dust, Empty": the preset names, for messages and schemas.
 		std::string ListPresets();
 
