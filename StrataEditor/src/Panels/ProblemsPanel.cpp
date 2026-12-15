@@ -31,8 +31,6 @@ namespace Strata
 		constexpr float c_FileColumnWeight = 0.4f;
 		// Rows recorded in the item probe (for tests).
 		constexpr size_t c_ProbedRows = 8;
-		// Where a row's tooltip wraps, in text heights: a path or message longer than that wraps rather than leaving the screen.
-		constexpr float c_TooltipWidthInFontSizes = 40.0f;
 		// Functions of the script SDK's internals start with it.
 		constexpr std::string_view c_SDKInternalNamespace = "Strata::Detail::";
 
@@ -307,15 +305,15 @@ namespace Strata
 					// The file as the File column shows it (relative to the project when it is the project's), wrapped like the
 					// message: neither runs off the screen.
 					const std::string where = row.ShownFile.empty() ? std::string() : (row.Line > 0 ? fmt::format("{}({})", row.ShownFile, row.Line) : row.ShownFile);
-					ImGui::BeginTooltip();
-					ImGui::PushTextWrapPos(ImGui::GetFontSize() * c_TooltipWidthInFontSizes);
-					ImGui::TextUnformatted(row.Text.c_str(), row.Text.c_str() + row.Text.size());
-					if (!where.empty())
-						ImGui::TextUnformatted(where.c_str(), where.c_str() + where.size());
-					ImGui::TextUnformatted(row.Source.empty() ? (row.File.empty() ? "No source file" : "The file is not on this machine")
-						: "Double-click to open it in the external editor");
-					ImGui::PopTextWrapPos();
-					ImGui::EndTooltip();
+					if (UI::BeginTooltip())
+					{
+						ImGui::TextUnformatted(row.Text.c_str(), row.Text.c_str() + row.Text.size());
+						if (!where.empty())
+							ImGui::TextUnformatted(where.c_str(), where.c_str() + where.size());
+						ImGui::TextUnformatted(row.Source.empty() ? (row.File.empty() ? "No source file" : "The file is not on this machine")
+							: "Double-click to open it in the external editor");
+						UI::EndTooltip();
+					}
 				}
 				ImGui::SameLine(0.0f, 0.0f);
 				ImGui::TextUnformatted(row.Text.c_str());

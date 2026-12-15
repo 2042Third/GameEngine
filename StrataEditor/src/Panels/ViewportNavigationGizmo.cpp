@@ -85,7 +85,7 @@ namespace Strata
 		{
 			const ImVec2 anchor(left - ImGui::GetStyle().ItemSpacing.x, y);
 			ImGui::SetNextWindowPos(anchor, ImGuiCond_Always, ImVec2(1.0f, 0.5f));
-			ImGui::SetTooltip("%s", text);
+			UI::Tooltip(text);
 			UI::ItemProbe::RecordRect(key, anchor, anchor, true, 0, text);
 		}
 

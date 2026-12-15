@@ -368,7 +368,7 @@ namespace Strata
 							chosen = &entry;
 						UI::PopSelectionColors();
 						if (!available && ImGui::IsItemHovered())
-							ImGui::SetTooltip("%s", entry.Reason.c_str());
+							UI::Tooltip(entry.Reason);
 						UI::ItemProbe::Record(fmt::format("ActionSearch.Row.{}", entry.Key), available, 0, entry.Chords);
 						if (row == m_Highlighted && m_Scroll)
 						{

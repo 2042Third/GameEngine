@@ -966,7 +966,7 @@ namespace Strata
 							  "names only this one's, or leave out the part above it"
 							: node.Selection == GltfNodeSelection::Placed ? "Kept only as the place of the parts under it (Include Nodes)"
 							: "Left out by Include Nodes, a pattern of Exclude Nodes or a part above it";
-						ImGui::SetTooltip("%s", reason);
+						UI::Tooltip(reason);
 					}
 					const char* selectionText = imported ? "Imported" : node.Selection == GltfNodeSelection::Placed ? "Placed" : "Left out";
 					UI::ItemProbe::Record(parts.ProbeKeys[index], canToggle, 0, selectionText);
@@ -1011,13 +1011,13 @@ namespace Strata
 		ImGui::TextUnformatted(view.SizeText.c_str());
 		UI::ItemProbe::Record("AssetInspector.Model.Size", true, 0, view.SizeText);
 		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-			ImGui::SetTooltip("Width, height and depth of what an instance draws (in metres: 1 is a metre)");
+			UI::Tooltip("Width, height and depth of what an instance draws (in metres: 1 is a metre)");
 		ImGui::PushStyleColor(ImGuiCol_Text, colors.Warning);
 		ImGui::TextWrapped("%s  %s", Icons::TriangleAlert, view.Warning->Summary.c_str());
 		ImGui::PopStyleColor();
 		UI::ItemProbe::Record("AssetInspector.Model.SizeWarning", true, 0, view.Warning->Summary);
 		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-			ImGui::SetTooltip("%s", view.Warning->Message.c_str());
+			UI::Tooltip(view.Warning->Message);
 		if (!view.Warning->SuggestedScale)
 			return;
 		UI::ButtonStyle style;
@@ -1148,7 +1148,7 @@ namespace Strata
 				ImGui::TableNextColumn();
 				ImGui::TextColored(layer.EnabledByDefault ? colors.Text : colors.TextSecondary, "%s", layer.Name.c_str());
 				if (!layer.EnabledByDefault && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-					ImGui::SetTooltip("Off until a game enables it (World::SetLayerEnabled)");
+					UI::Tooltip("Off until a game enables it (World::SetLayerEnabled)");
 				ImGui::TableNextColumn();
 				ImGui::Text("%g m", static_cast<double>(layer.CellSize));
 				ImGui::TableNextColumn();
@@ -1159,7 +1159,7 @@ namespace Strata
 				ImGui::TextColored(layer.LoadBeforeStart ? colors.Text : colors.TextSecondary, "%s", layer.LoadBeforeStart ? "Loaded" : "Streams");
 				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
 				{
-					ImGui::SetTooltip("%s", layer.LoadBeforeStart ? "A game starts once these cells around its sources are in, with their collision"
+					UI::Tooltip(layer.LoadBeforeStart ? "A game starts once these cells around its sources are in, with their collision"
 						: "These cells stream in after the game starts");
 				}
 			}

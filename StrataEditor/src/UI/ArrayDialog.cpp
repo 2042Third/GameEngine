@@ -156,10 +156,10 @@ namespace Strata
 				ImGui::AlignTextToFramePadding();
 				ImGui::TextUnformatted(label);
 				if (tooltip)
-					ImGui::SetItemTooltip("%s", tooltip);
+					UI::ItemTooltip(tooltip);
 				ImGui::TableNextColumn();
 			};
-			auto tooltip = [](const char* text) { ImGui::SetItemTooltip("%s", text); };
+			auto tooltip = [](const char* text) { UI::ItemTooltip(text); };
 
 			row("Copies", c_CopiesTooltip);
 			ImGui::SetNextItemWidth(-FLT_MIN);

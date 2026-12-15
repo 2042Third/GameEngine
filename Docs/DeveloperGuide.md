@@ -4372,6 +4372,10 @@ editor, previewed in the Scene view while the scene is edited.
     and a field left for another still commits. A name chosen from a list (a skeleton's joints) is a `UI::NameCombo`:
     search field, clipped list, the typed name when the list lacks it; Enter picks the name typed (case ignored), else
     the only match, else the text as typed.
+  - Tooltips come from the kit too: `UI::Tooltip(text)` (in place of `ImGui::SetTooltip`), `UI::ItemTooltip` (the last
+    item's, `SetItemTooltip`'s test) and `UI::BeginTooltip`/`EndTooltip` for content of their own. They wrap at
+    `UI::c_TooltipWrapInFontSizes` (35) text heights, so a long one is a column inside the window, not a line past its edge
+    (at 150% most of all); `Editor.UI.Source` refuses ImGui's own tooltip calls outside `UI/Widgets.cpp`.
   - UI tests draw the real `EditorLayer` without a window or GPU through `StrataTests/src/Editor/ImGuiHarness.h` (a fake
     `EditorHost`, ImGui's texture requests honored without a renderer, injected input and typed text, a clipboard of its
     own, `ClickItem` by probe key) and `HarnessEditor.h` (an editor on that harness, `ReplaceText` for kit text fields,

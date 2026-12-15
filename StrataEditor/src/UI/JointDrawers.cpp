@@ -196,7 +196,7 @@ namespace Strata::UI
 			{
 				const std::string label = fmt::format("{}  Repair", Icons::Wrench);
 				const bool repair = ImGui::Button(label.c_str());
-				ImGui::SetItemTooltip("Make the joint again at the joint entity's pose now (physics.repairJoint)");
+				UI::ItemTooltip("Make the joint again at the joint entity's pose now (physics.repairJoint)");
 				ItemProbe::Record(probe + ".Repair", true, 0, label);
 				if (repair)
 					RunEditorCommand(context, commands, "physics.repairJoint", parameters);
@@ -205,7 +205,7 @@ namespace Strata::UI
 			{
 				const std::string label = fmt::format("{}  Break", Icons::Unlink);
 				const bool breakJoint = ImGui::Button(label.c_str());
-				ImGui::SetItemTooltip("Break the joint as if it had to hold more than its Break Force; scripts hear of it (physics.breakJoint)");
+				UI::ItemTooltip("Break the joint as if it had to hold more than its Break Force; scripts hear of it (physics.breakJoint)");
 				ItemProbe::Record(probe + ".Break", true, 0, label);
 				if (breakJoint)
 					RunEditorCommand(context, commands, "physics.breakJoint", parameters);

@@ -437,7 +437,7 @@ namespace Strata
 					if (stage == row.Traits->GPUStage)
 						tooltip += fmt::format("\n\n{}: {:.2f} ms now in the Scene view", stage, milliseconds);
 				}
-				ImGui::SetTooltip("%s", tooltip.c_str());
+				UI::Tooltip(tooltip);
 			}
 			DrawPlayerPill(name);
 
@@ -452,7 +452,7 @@ namespace Strata
 				UI::ItemProbe::Record(fmt::format("{}Cell.{}.{}", data.Prefix, name, c_ColumnNames[column]), true, isChosen ? chosenBackground : 0,
 					row.Cells[column]);
 				if (!row.CellTooltips[column].empty() && UI::IsTooltipDue())
-					ImGui::SetTooltip("%s", row.CellTooltips[column].c_str());
+					UI::Tooltip(row.CellTooltips[column]);
 			}
 
 			// Custom's cell edits the value; under a named preset it shows where a switch to Custom starts, in secondary text.
@@ -470,7 +470,7 @@ namespace Strata
 				ImGui::PopStyleColor();
 			if (!data.CustomTooltip.empty() && UI::IsTooltipDue())
 			{
-				ImGui::SetTooltip("%s", data.CustomTooltip.c_str());
+				UI::Tooltip(data.CustomTooltip);
 				UI::ItemProbe::Record(data.Prefix + "CustomTooltip", true, 0, data.CustomTooltip);
 			}
 			// A drag or a text edit shows its value as it goes and runs the command once, when it ends.

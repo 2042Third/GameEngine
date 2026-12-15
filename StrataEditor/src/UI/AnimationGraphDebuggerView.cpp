@@ -199,8 +199,8 @@ namespace Strata
 		if (shown >= 0 && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
 		{
 			const AnimationGraphSnapshot& reviewed = recording->Get(static_cast<uint32_t>(shown));
-			ImGui::SetTooltip("Update %llu, delta time %.4f s%s", static_cast<unsigned long long>(reviewed.Update), reviewed.DeltaTime,
-				recordingNow ? " (recording: the updates move as new ones come)" : "");
+			UI::Tooltip(fmt::format("Update {}, delta time {:.4f} s{}", reviewed.Update, reviewed.DeltaTime,
+				recordingNow ? " (recording: the updates move as new ones come)" : ""));
 		}
 	}
 
@@ -243,7 +243,7 @@ namespace Strata
 			ImGui::EndCombo();
 		}
 		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-			ImGui::SetTooltip("The recordings of animators that played this graph (kept until the project closes)");
+			UI::Tooltip("The recordings of animators that played this graph (kept until the project closes)");
 		UI::ItemProbe::Record("AnimationGraph.Debugger.Recordings", true, 0, chosen ? std::string_view(chosen->Name) : std::string_view());
 	}
 
@@ -406,7 +406,7 @@ namespace Strata
 				ImGui::SameLine();
 				ImGui::TextColored(colors.Info, "consumed");
 				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
-					ImGui::SetTooltip("Set as the update began; a transition or a clip's reset consumed it in the update");
+					UI::Tooltip("Set as the update began; a transition or a clip's reset consumed it in the update");
 			}
 			ImGui::PopID();
 		}
@@ -465,7 +465,7 @@ namespace Strata
 						ImGui::TextUnformatted(shown.c_str());
 						UI::ItemProbe::Record(UI::NumberedProbeKey("AnimationGraph.Debugger.Node.", static_cast<size_t>(row)), true, 0, shown);
 						if (UI::IsTooltipDue() && ImGui::IsItemHovered())
-							ImGui::SetTooltip("%s", path.c_str());
+							UI::Tooltip(path);
 					}
 				}
 				ImGui::TableNextColumn();

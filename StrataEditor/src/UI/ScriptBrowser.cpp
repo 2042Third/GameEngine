@@ -181,8 +181,8 @@ namespace Strata
 					if (UI::IsTooltipDue())
 					{
 						const std::string classes = file.Classes.empty() ? std::string("Registers no script class") : "Script classes: " + m_ClassTexts[index];
-						ImGui::SetTooltip("%s\n%s\nDouble-click to open it in the external editor", FileSystem::ToUTF8(directory / FileSystem::FromUTF8(file.Path)).c_str(),
-							classes.c_str());
+						UI::Tooltip(fmt::format("{}\n{}\nDouble-click to open it in the external editor", FileSystem::ToUTF8(directory / FileSystem::FromUTF8(file.Path)),
+							classes));
 					}
 					if (ImGui::BeginPopupContextItem())
 					{

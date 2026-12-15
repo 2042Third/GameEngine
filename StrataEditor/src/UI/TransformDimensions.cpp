@@ -277,7 +277,7 @@ namespace Strata
 		ImGui::EndDisabled();
 		// Greyed, the fields say why where the person looks: on the number they wanted to change.
 		if (!known && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-			ImGui::SetTooltip("%s", m_Problem.c_str());
+			UI::Tooltip(m_Problem);
 		if (known && result.Changed)
 		{
 			// The field shows the size it is given while it is dragged; the entities change when the edit ends.

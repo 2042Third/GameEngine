@@ -252,7 +252,7 @@ namespace Strata
 			drawList->AddText(ImVec2(start.x + nameWidth, start.y), ImGui::GetColorU32(colors.Text), shown.c_str());
 			ImGui::PopFont();
 			if (hovered)
-				ImGui::SetTooltip("%s", choice.Command.c_str());
+				UI::Tooltip(choice.Command);
 			if (picked)
 				m_Command = choice.Command;
 			ImGui::PopID();

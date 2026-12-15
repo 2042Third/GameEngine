@@ -9,6 +9,7 @@
 #include "Editor/ViewportToolSettings.h"
 #include "UI/EditorActions.h"
 #include "UI/ItemProbe.h"
+#include "UI/Widgets.h"
 
 #include <Strata/Physics/PhysicsJointSetup.h>
 #include <Strata/Reflection/PropertyJson.h>
@@ -126,7 +127,7 @@ namespace Strata
 			{
 				if (ImGui::MenuItem(item.Label))
 					Connect(context, commands, item.Type, chain);
-				ImGui::SetItemTooltip("%s", item.Tooltip);
+				UI::ItemTooltip(item.Tooltip);
 				UI::ItemProbe::Record(fmt::format("{}.{}", probePrefix, PhysicsJointTypeToString(item.Type)));
 			}
 		}
@@ -140,7 +141,7 @@ namespace Strata
 			const bool open = ImGui::BeginMenu("Connect with Joint", enabled);
 			if (problem)
 			{
-				ImGui::SetItemTooltip("%s", problem->c_str());
+				UI::ItemTooltip(problem->c_str());
 			}
 			else
 			{
@@ -149,7 +150,7 @@ namespace Strata
 				// The 3D Cursor pivot with the cursor hidden puts the joints halfway: say so before they land there.
 				if (context.GetViewport().GetToolSettings().Pivot == TransformPivot::Cursor && !context.GetSceneCursor().Visible)
 					tooltip += ". The 3D cursor is hidden: the joints go halfway between the bodies (Shift+right click places it)";
-				ImGui::SetItemTooltip("%s", tooltip.c_str());
+				UI::ItemTooltip(tooltip);
 			}
 			UI::ItemProbe::Record(std::string(probePrefix), enabled, 0, problem ? *problem : std::string());
 			if (open)
@@ -161,7 +162,7 @@ namespace Strata
 			const bool chain = !chainProblem;
 			const std::string chainPrefix = fmt::format("{}.Chain", probePrefix);
 			const bool chainOpen = ImGui::BeginMenu("Connect as Joint Chain", chain);
-			ImGui::SetItemTooltip("%s", chain ? "A chain from the last one selected, each body joined to the nearest of those left, with the joints between them"
+			UI::ItemTooltip(chain ? "A chain from the last one selected, each body joined to the nearest of those left, with the joints between them"
 				: chainProblem->c_str());
 			UI::ItemProbe::Record(chainPrefix, chain, 0, chainProblem ? *chainProblem : std::string());
 			if (chainOpen)

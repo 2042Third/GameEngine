@@ -238,7 +238,7 @@ namespace Strata
 		// share effects.
 		void DrawEffectPresetTooltip(const EffectPreset& preset)
 		{
-			if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) || !ImGui::BeginTooltip())
+			if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) || !UI::BeginTooltip())
 				return;
 			ImGui::PushTextWrapPos(ImGui::GetFontSize() * 24.0f);
 			ImGui::TextUnformatted(preset.Description);
@@ -247,7 +247,7 @@ namespace Strata
 			ImGui::TextColored(UI::GetThemeColors().TextSecondary, "%s",
 				"Effects you place from one preset share an effect until you change it; after that a new copy is made.");
 			ImGui::PopTextWrapPos();
-			ImGui::EndTooltip();
+			UI::EndTooltip();
 		}
 
 		// An entity playing a preset's effect (vfx.addPreset, which reuses the project's asset of the preset while it is unchanged
@@ -467,7 +467,7 @@ namespace Strata
 			ImGui::GetWindowDrawList()->AddText(ImVec2(position.x + (size - iconSize.x) * 0.5f, position.y + (size - iconSize.y) * 0.5f),
 				ImGui::GetColorU32(hovered ? UI::GetThemeColors().Text : color), icon);
 			if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-				ImGui::SetTooltip("%s", tooltip);
+				UI::Tooltip(tooltip);
 			return pressed;
 		}
 
@@ -503,7 +503,7 @@ namespace Strata
 				UI::ItemProbe::Record("Create.Room Probe", !context.IsPlaying());
 				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
 				{
-					ImGui::SetTooltip("%s", context.IsPlaying() ? "Stop playing to add a Room Probe: it bakes the edited scene"
+					UI::Tooltip(context.IsPlaying() ? "Stop playing to add a Room Probe: it bakes the edited scene"
 						: "A reflection probe that lights the room it stands in: fitted to the walls, floor and ceiling, then baked until "
 						  "its light settles");
 				}
@@ -523,7 +523,7 @@ namespace Strata
 			const bool open = ImGui::BeginMenu(label.c_str());
 			UI::ItemProbe::Record("Create.MeshOnly");
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-				ImGui::SetTooltip("The same meshes without colliders");
+				UI::Tooltip("The same meshes without colliders");
 			if (!open)
 				continue;
 			for (const EntityPreset& plain : GetMeshOnlyPresets())
@@ -537,7 +537,7 @@ namespace Strata
 		UI::ItemProbe::Record("Create.Effects", context.HasProject());
 		// The header says only why it is off: over an open menu a tooltip would cover the rows it describes (each row has its own).
 		if (!context.HasProject() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
-			ImGui::SetTooltip("%s", "Open a project to add particle effects: they are assets of the project");
+			UI::Tooltip("Open a project to add particle effects: they are assets of the project");
 		if (effectsOpen)
 		{
 			for (const EffectPreset& preset : c_EffectPresets)
@@ -572,7 +572,7 @@ namespace Strata
 				const bool chosen = ImGui::MenuItem(surfaceLabel.c_str());
 				UI::ItemProbe::Record("Create.Navigation.Surface");
 				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-					ImGui::SetTooltip("A NavMesh Surface around the scene's static colliders, for agents the size of its characters: bake it "
+					UI::Tooltip("A NavMesh Surface around the scene's static colliders, for agents the size of its characters: bake it "
 						"(its Bake button) to make the walkable surface agents find paths on. A scene has one: when it has one, it is selected");
 				if (chosen)
 				{
@@ -586,7 +586,7 @@ namespace Strata
 				const bool agentChosen = ImGui::MenuItem(agentLabel.c_str());
 				UI::ItemProbe::Record("Create.Navigation.Agent");
 				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-					ImGui::SetTooltip("A capsule character where you point (a Character Controller with a NavAgent): it walks the baked surface "
+					UI::Tooltip("A capsule character where you point (a Character Controller with a NavAgent): it walks the baked surface "
 						"to where its scripts send it, or after its Target");
 				if (agentChosen)
 				{
@@ -809,7 +809,7 @@ namespace Strata
 		UI::ItemProbe::Record("Hierarchy.Prefab.Name", true, 0, prefabName);
 		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
 		{
-			ImGui::SetTooltip("Prefab edit mode: the prefab alone. Save writes it; Back returns to the scene, whose instances then take the "
+			UI::Tooltip("Prefab edit mode: the prefab alone. Save writes it; Back returns to the scene, whose instances then take the "
 				"changes they do not override (one undo step there).");
 		}
 
@@ -864,7 +864,7 @@ namespace Strata
 		UI::ItemProbe::Record("Hierarchy.WorldName", true, 0, asset ? std::string_view(asset->GetData().Name) : std::string_view("World"));
 		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
 		{
-			ImGui::SetTooltip("This scene is the persistent scene of a world: the cells around the camera stream in and out as it "
+			UI::Tooltip("This scene is the persistent scene of a world: the cells around the camera stream in and out as it "
 				"moves, and saving writes only the cells that changed. Search \"l:Props\" or \"cell:3,-1\" to find a cell's entities.");
 		}
 		// The counts, as far as they fit before the map button (a narrow panel shows fewer; the cell map has them all).
@@ -902,7 +902,7 @@ namespace Strata
 		UI::ItemProbe::RecordRect("Hierarchy.EditLayer", min, ImVec2(min.x + width, min.y + ImGui::GetFrameHeight()), true, 0, current);
 		if (!open && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
 		{
-			ImGui::SetTooltip("Where new top-level entities go: Persistent keeps them in the persistent scene, which never streams out "
+			UI::Tooltip("Where new top-level entities go: Persistent keeps them in the persistent scene, which never streams out "
 				"(cameras, lights, game managers); a layer puts them into its cell at their position (world.edit editLayer)");
 		}
 		if (!open)
@@ -1504,7 +1504,7 @@ namespace Strata
 		const bool editingPrefab = context.IsEditingPrefab();
 		const bool created = item("Create Prefab", "Create", assets && !playing && !editingPrefab);
 		if (editingPrefab && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
-			ImGui::SetTooltip("Prefabs do not nest yet: go back to the scene (Back) to make a prefab of entities there");
+			UI::Tooltip("Prefabs do not nest yet: go back to the scene (Back) to make a prefab of entities there");
 		if (created)
 		{
 			// The selected entities (those below another selected one go with it), or the row's, as a prefab in Prefabs/ that

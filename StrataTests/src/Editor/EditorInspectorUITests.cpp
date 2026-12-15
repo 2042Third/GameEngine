@@ -14,6 +14,7 @@
 #include "UI/EditorActions.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
+#include "UI/Widgets.h"
 
 #include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Core/FileSystem.h>
@@ -1173,5 +1174,84 @@ TEST_SUITE("Editor.UI.Daily.Grouping")
 		CHECK(same(scene.GetWorldTransform(editor.Get(second)), secondWorld));
 		CHECK(editor.Get(first).GetComponent<TransformComponent>().Rotation == firstLocal.Rotation);
 		CHECK(editor.Get(first).GetComponent<TransformComponent>().Scale == firstLocal.Scale);
+	}
+}
+
+TEST_SUITE("Editor.UI.Daily.Tooltips")
+{
+	TEST_CASE("At UI scale 1.5 a long tooltip wraps at about 35 text heights and stays inside the window")
+	{
+		// The rigid body's Center Of Mass Offset explains itself in about 140 characters: on one line, about 65 text heights.
+		InspectorEditor editor({ ImVec2(2400.0f, 1350.0f), 1.5f }); // The owner's window at 150%
+		const UUID id = editor.Create("Body", { { "components", { { "RigidBody", nlohmann::json::object() } } } });
+		editor.Context().Select(id);
+		editor.Frames(4);
+		const UI::ItemProbe::Item label = editor.Probe("Inspector.RigidBody.CenterOfMassOffset.Label");
+		editor.Harness.MoveMouse(label.GetCenter());
+		ImGuiWindow* tooltip = nullptr;
+		REQUIRE(editor.FramesUntil([&tooltip]()
+		{
+			tooltip = ImGui::FindWindowByName("##Tooltip_00");
+			return tooltip && tooltip->Active && tooltip->DrawList->VtxBuffer.Size > 0;
+		}));
+		editor.Frames(2);
+		const float em = tooltip->FontRefSize;
+		CAPTURE(em);
+		CAPTURE(tooltip->Size.x);
+		CHECK(em > ImGui::GetStyle().FontSizeBase * 1.4f);
+		CHECK(tooltip->Size.x <= em * 36.0f);
+		// Its widest line is close to the wrap (the text fills more than one 35 text height line), not wrapped much shorter.
+		CHECK(tooltip->Size.x >= em * 30.0f);
+		// Wrapped onto more than one line, not cut.
+		CHECK(tooltip->Size.y > em * 2.5f);
+		const ImVec2 display = ImGui::GetIO().DisplaySize;
+		CHECK(tooltip->Pos.x >= 0.0f);
+		CHECK(tooltip->Pos.y >= 0.0f);
+		CHECK(tooltip->Pos.x + tooltip->Size.x <= display.x);
+		CHECK(tooltip->Pos.y + tooltip->Size.y <= display.y);
+	}
+
+	TEST_CASE("A tooltip with content of its own wraps its text as plain ones do, and a null text shows no tooltip")
+	{
+		ImGuiHarness harness({ ImVec2(2400.0f, 1350.0f), 1.5f });
+		std::string text;
+		for (int word = 0; word < 60; word++)
+			text += "streaming ";
+		const char* none = nullptr;
+		bool content = true;
+		const auto draw = [&]()
+		{
+			ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+			ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 20.0f, ImGui::GetFontSize() * 10.0f));
+			ImGui::Begin("Tooltips");
+			ImGui::TextUnformatted("Target");
+			if (content && UI::BeginTooltip())
+			{
+				ImGui::TextUnformatted(text.c_str());
+				UI::EndTooltip();
+			}
+			else if (!content)
+			{
+				UI::Tooltip(none);
+				UI::ItemTooltip(none);
+			}
+			ImGui::End();
+		};
+		harness.Frame(draw);
+		harness.Frame(draw);
+		ImGuiWindow* tooltip = ImGui::FindWindowByName("##Tooltip_00");
+		REQUIRE(tooltip);
+		CHECK(tooltip->Active);
+		const float em = tooltip->FontRefSize;
+		CAPTURE(em);
+		CAPTURE(tooltip->Size.x);
+		CHECK(tooltip->Size.x <= em * 36.0f);
+		CHECK(tooltip->Size.x >= em * 30.0f);
+		CHECK(tooltip->Size.y > em * 2.5f);
+
+		content = false;
+		harness.Frame(draw);
+		harness.Frame(draw);
+		CHECK_FALSE(tooltip->Active);
 	}
 }

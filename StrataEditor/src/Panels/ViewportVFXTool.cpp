@@ -170,7 +170,7 @@ namespace Strata
 				}
 				ImGui::EndCombo();
 			}
-			ImGui::SetItemTooltip("How fast the preview plays");
+			UI::ItemTooltip("How fast the preview plays");
 			UI::ItemProbe::Record("Viewport.VFX.Speed", true, 0, speed);
 			ImGui::SameLine();
 		}
@@ -182,7 +182,7 @@ namespace Strata
 			const ImVec2 statusAt = ImGui::GetCursorScreenPos();
 			ImGui::TextUnformatted(m_Status.c_str());
 			ImGui::PopStyleColor();
-			ImGui::SetItemTooltip("%s", cycle > 0.0 ? "The time within the effect's cycle, and the effects previewed" : "The effect's time, and the effects previewed");
+			UI::ItemTooltip(cycle > 0.0 ? "The time within the effect's cycle, and the effects previewed" : "The effect's time, and the effects previewed");
 			UI::ItemProbe::Record("Viewport.VFX.Status", true, 0, m_Status);
 			ImGui::SameLine();
 			ImGui::SetCursorScreenPos(ImVec2(statusAt.x + statusWidth + spacing, statusAt.y));

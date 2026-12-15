@@ -436,7 +436,7 @@ namespace Strata
 		const bool empty = ImGui::MenuItem("Empty");
 		UI::ItemProbe::Record(fmt::format("{}.Empty", probePrefix));
 		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-			ImGui::SetTooltip("One emitter with a spawn rate, a shape and its initial values, to build on (vfx.create)");
+			UI::Tooltip("One emitter with a spawn rate, a shape and its initial values, to build on (vfx.create)");
 		if (empty)
 			CreateEffect(panelContext, assets, "Empty");
 		ImGui::Separator();
@@ -448,7 +448,7 @@ namespace Strata
 			const bool chosen = ImGui::MenuItem(label.c_str());
 			UI::ItemProbe::Record(fmt::format("{}.{}", probePrefix, preset));
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-				ImGui::SetTooltip("A fresh copy of the preset, to change without changing other effects (vfx.create)");
+				UI::Tooltip("A fresh copy of the preset, to change without changing other effects (vfx.create)");
 			if (chosen)
 				CreateEffect(panelContext, assets, preset);
 		}
@@ -740,12 +740,12 @@ namespace Strata
 			const bool graph = ImGui::MenuItem((std::string(Icons::Workflow) + "  Animation Graph").c_str());
 			UI::ItemProbe::Record("ContentBrowser.New.AnimationGraph");
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-				ImGui::SetTooltip("An animation graph controller an Animator plays: nodes, state machines, parameters and bone masks, edited in the "
+				UI::Tooltip("An animation graph controller an Animator plays: nodes, state machines, parameters and bone masks, edited in the "
 					"Animation Graph panel (animgraph.create)");
 			const bool world = ImGui::MenuItem((std::string(Icons::Earth) + "  World").c_str());
 			UI::ItemProbe::Record("ContentBrowser.New.World");
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-				ImGui::SetTooltip("A world of streamed cells and its persistent scene, opened for editing (world.create)");
+				UI::Tooltip("A world of streamed cells and its persistent scene, opened for editing (world.create)");
 			// Scripts live in the project's script directory, not among the assets: the editor's New Script dialog writes them.
 			const bool canWriteScript = panelContext.Shell != nullptr;
 			const bool script = ImGui::MenuItem((std::string(Icons::FileCode) + "  Script...").c_str(), nullptr, false, canWriteScript);
@@ -795,7 +795,7 @@ namespace Strata
 			ImGui::SetNextItemWidth(sliderWidth);
 			ImGui::SliderFloat("##TileSize", &m_TileScale, c_MinTileScale, c_MaxTileScale, "");
 			if (ImGui::IsItemHovered())
-				ImGui::SetTooltip("Tile size");
+				UI::Tooltip("Tile size");
 			ImGui::SameLine();
 		}
 		UI::ButtonStyle grid;
@@ -988,7 +988,7 @@ namespace Strata
 		if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
 			ShowScripts(context, true);
 		if (UI::IsTooltipDue())
-			ImGui::SetTooltip("The project's script sources and the script classes they register");
+			UI::Tooltip("The project's script sources and the script classes they register");
 	}
 
 	void ContentBrowserPanel::DrawItems(EditorPanelContext& panelContext)
@@ -1283,7 +1283,7 @@ namespace Strata
 				tooltip += fmt::format("\nImport failed: {}", item.ImportError);
 			else if (item.WarningCount > 0)
 				tooltip += fmt::format("\n{} import {} (the Asset tab lists them)", item.WarningCount, item.WarningCount == 1 ? "warning" : "warnings");
-			ImGui::SetTooltip("%s", tooltip.c_str());
+			UI::Tooltip(tooltip);
 		}
 
 		if (ImGui::BeginPopupContextItem("ItemMenu"))
@@ -1318,7 +1318,7 @@ namespace Strata
 			const bool added = ImGui::MenuItem("Add to Scene", nullptr, false, !context.IsEditingPrefab());
 			UI::ItemProbe::Record("ContentBrowser.Menu.AddToScene", !context.IsEditingPrefab());
 			if (context.IsEditingPrefab() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
-				ImGui::SetTooltip("Prefabs do not nest yet: the prefab edited cannot hold an instance. Go back to the scene (Back in the Hierarchy) to add it there");
+				UI::Tooltip("Prefabs do not nest yet: the prefab edited cannot hold an instance. Go back to the scene (Back in the Hierarchy) to add it there");
 			if (added)
 				EditorActions::InstantiatePrefab(context, commands, item.Handle);
 		}

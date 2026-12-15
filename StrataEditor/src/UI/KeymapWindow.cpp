@@ -129,9 +129,9 @@ namespace Strata
 					const float room = ImGui::GetContentRegionAvail().x;
 					ImGui::TextUnformatted(binding.Name.c_str());
 					if (ImGui::CalcTextSize(binding.Name.c_str()).x > room)
-						ImGui::SetItemTooltip("%s (%s)", binding.Name.c_str(), binding.Id.c_str());
+						UI::ItemTooltip(fmt::format("{} ({})", binding.Name, binding.Id));
 					else
-						ImGui::SetItemTooltip("%s", binding.Id.c_str());
+						UI::ItemTooltip(binding.Id);
 					UI::ItemProbe::RecordRect(fmt::format("{}.Action.{}", prefix, binding.Id), cell, ImVec2(cell.x + room, cell.y + fontSize), true, 0,
 						binding.Name);
 					ImGui::TableNextColumn();
@@ -195,7 +195,7 @@ namespace Strata
 			UI::ItemProbe::Record(fmt::format("{}.BlenderAxisKeys", prefix), true, 0, axisKeys ? "on" : "off");
 			if (UI::IsTooltipDue())
 			{
-				ImGui::SetTooltip("%s", "On: X, Y and Z during G, R and S name Blender's axes (G Z lifts, R Z turns about the vertical, G Y moves "
+				UI::Tooltip("On: X, Y and Z during G, R and S name Blender's axes (G Z lifts, R Z turns about the vertical, G Y moves "
 					"along Strata's -Z). Off: they name Strata's, where Y is up. The gizmo and the Inspector show Strata's axes either way.");
 			}
 			// What it does not change, in view beside it where the row has room (the tooltip says it everywhere): a Blender hand

@@ -1224,7 +1224,7 @@ namespace Strata
 			}
 			UI::ItemProbe::Record(fmt::format("AnimationGraph.Menu.Type.{}", descriptor.Name));
 			if (!descriptor.Description.empty() && UI::IsTooltipDue())
-				ImGui::SetTooltip("%s", descriptor.Description.c_str());
+				UI::Tooltip(descriptor.Description);
 		};
 		DrawNodeTypes(registry, [](const AnimationNodeDescriptor&) { return true; }, item);
 		ImGui::EndPopup();
@@ -1354,7 +1354,7 @@ namespace Strata
 			}
 			UI::ItemProbe::Record(fmt::format("AnimationGraph.Menu.Type.{}", descriptor.Name));
 			if (!descriptor.Description.empty() && UI::IsTooltipDue())
-				ImGui::SetTooltip("%s", descriptor.Description.c_str());
+				UI::Tooltip(descriptor.Description);
 		};
 		DrawNodeTypes(registry, fits, item);
 	}

@@ -456,7 +456,7 @@ namespace Strata
 		DrawBar("In flight", GetFraction(stats.InFlightBytes, limit), UI::GetThemeColors().Info,
 			fmt::format("{:.1f} / {:.1f} MB \xC2\xB7 {} loads, {} reads", ToMB(stats.InFlightBytes), ToMB(limit), stats.InFlightLoads, stats.OutstandingReads));
 		if (ImGui::IsItemHovered())
-			ImGui::SetTooltip("Bytes of loads being read and decoded against the limit that throttles new reads (asset.setBudget inFlightMB)");
+			UI::Tooltip("Bytes of loads being read and decoded against the limit that throttles new reads (asset.setBudget inFlightMB)");
 		ImGui::Text("Queued: %u high \xC2\xB7 %u normal \xC2\xB7 %u low", stats.QueuedLoads[0], stats.QueuedLoads[1], stats.QueuedLoads[2]);
 		ImGui::Text("Evictions %llu (%llu checked) \xC2\xB7 cancellations %llu \xC2\xB7 staging releases %llu", static_cast<unsigned long long>(stats.Evictions),
 			static_cast<unsigned long long>(stats.EvictionChecks), static_cast<unsigned long long>(stats.Cancellations),
@@ -478,7 +478,7 @@ namespace Strata
 			fmt::format("{} / {} ({:.0f}%)", physics.Bodies, physics.MaxBodies, 100.0 * static_cast<double>(physics.Bodies) / static_cast<double>(physics.MaxBodies)));
 		UI::ItemProbe::Record("Streaming.PhysicsBodies");
 		if (ImGui::IsItemHovered())
-			ImGui::SetTooltip("Body slots in use (bodies of inactive entities and character controllers' presence bodies count) against the world's capacity, "
+			UI::Tooltip("Body slots in use (bodies of inactive entities and character controllers' presence bodies count) against the world's capacity, "
 				"which grows before it is full (physics.stats)");
 		if (physics.WaitingForSlot > 0)
 		{
@@ -506,7 +506,7 @@ namespace Strata
 		ImGui::TextWrapped("Step %.2f ms (box3d %.2f)", step->StepMs, step->LibraryMs);
 		UI::ItemProbe::Record("Streaming.Physics.Step");
 		if (ImGui::IsItemHovered())
-			ImGui::SetTooltip("Wall time of the last physics step and box3d's own part of it; Strata's part is the rest (physics.stats has its parts)");
+			UI::Tooltip("Wall time of the last physics step and box3d's own part of it; Strata's part is the rest (physics.stats has its parts)");
 		std::snprintf(fact.data(), fact.size(), "awake %u of %u", step->AwakeBodies, step->AwakeBodies + step->SleepingBodies);
 		ContinueLine(fact.data(), colors.TextSecondary);
 		if (step->DetailedStats && step->AwakeContacts > 0)
@@ -524,7 +524,7 @@ namespace Strata
 		}
 		UI::ItemProbe::Record("Streaming.Physics.CountContacts");
 		if (ImGui::IsItemHovered())
-			ImGui::SetTooltip("Read box3d's contact counters after every step of the running game, to show the share of the awake contacts it "
+			UI::Tooltip("Read box3d's contact counters after every step of the running game, to show the share of the awake contacts it "
 				"recycled (about 0.1 ms a step at 70,000 bodies; physics.setDetailedStats)");
 	}
 
@@ -579,7 +579,7 @@ namespace Strata
 		}
 		UI::ItemProbe::Record("Streaming.Uploads", true, 0, note);
 		if (hovered)
-			ImGui::SetTooltip("GPU megabytes uploaded per frame over the last %u frames; the line is the frame's upload budget", c_UploadHistoryFrames);
+			UI::Tooltip(fmt::format("GPU megabytes uploaded per frame over the last {} frames; the line is the frame's upload budget", c_UploadHistoryFrames));
 
 		ImGui::Text("Uploads %.2f MB last frame \xC2\xB7 at most %.2f MB of %.0f MB \xC2\xB7 finalize %.2f ms (at most %.2f of %.1f ms)", ToMB(stats.UploadedBytesLastFrame),
 			ToMB(stats.UploadedBytesWindowMax), budgetMB, stats.FinalizeMsLastFrame, stats.FinalizeMsWindowMax, stats.Budgets.FinalizeMsPerFrame);
@@ -917,8 +917,8 @@ namespace Strata
 				if (ImGui::IsItemHovered())
 				{
 					// The type in full (the Type column may shorten it), then the handle.
-					ImGui::SetTooltip("%s\n%s \xC2\xB7 %s\n%s", label.Text.c_str(), AssetTypeToString(sample.Type), sample.Handle.ToString().c_str(),
-						revealable ? "Click to show it in the Content Browser" : "A built-in or memory asset: it has no file in the project");
+					UI::Tooltip(fmt::format("{}\n{} \xC2\xB7 {}\n{}", label.Text, AssetTypeToString(sample.Type), sample.Handle.ToString(),
+						revealable ? "Click to show it in the Content Browser" : "A built-in or memory asset: it has no file in the project"));
 				}
 				ImGui::PopID();
 				ImGui::TableSetColumnIndex(c_ColumnType);
@@ -938,8 +938,8 @@ namespace Strata
 						ImGui::TextUnformatted(levels.c_str());
 					if (UI::IsTooltipDue())
 					{
-						ImGui::SetTooltip("Mip level %u resident of %u (0 is the full resolution), %u wanted by its views; %.2f MB resident",
-							sample.Detail->Resident, sample.Detail->Count, sample.Detail->Wanted, ToMB(sample.Detail->ResidentBytes));
+						UI::Tooltip(fmt::format("Mip level {} resident of {} (0 is the full resolution), {} wanted by its views; {:.2f} MB resident",
+							sample.Detail->Resident, sample.Detail->Count, sample.Detail->Wanted, ToMB(sample.Detail->ResidentBytes)));
 					}
 				}
 				ImGui::TableSetColumnIndex(c_ColumnCpu);

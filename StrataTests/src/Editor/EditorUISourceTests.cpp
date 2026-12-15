@@ -473,6 +473,17 @@ namespace
 		return findings;
 	}
 
+	// Tooltips go through the widget kit (UI::Tooltip, ItemTooltip, BeginTooltip in UI/Widgets.cpp), which wraps their text at a
+	// width relative to the font: ImGui's own run a long text past the window's edge on one line.
+	std::vector<std::string> FindRawTooltips(const SourceFile& file)
+	{
+		static const std::regex tooltip(R"(\bImGui::(SetTooltip|SetTooltipV|SetItemTooltip|SetItemTooltipV|BeginTooltip|BeginItemTooltip|BeginTooltipEx)\s*\()");
+		std::vector<std::string> findings;
+		for (std::sregex_iterator it(file.Code.begin(), file.Code.end(), tooltip), end; it != end; ++it)
+			findings.push_back(Describe(file, static_cast<size_t>(it->position()), it->str()));
+		return findings;
+	}
+
 	// Panels change the project only through commands, which validate, record undo steps and are what agents use: they never
 	// write, move or remove files themselves.
 	std::vector<std::string> FindFileSystemWrites(const SourceFile& file)
@@ -751,6 +762,31 @@ TEST_SUITE("Editor.UI.Source")
 			const std::vector<SourceFile> sources = LoadUISources();
 			CHECK(std::any_of(sources.begin(), sources.end(), [name](const SourceFile& file) { return file.Name == name; }));
 		}
+	}
+
+	TEST_CASE("Tooltips go through the widget kit, which wraps them")
+	{
+		std::vector<std::string> findings;
+		for (const SourceFile& file : LoadSources({ "" }, {}))
+		{
+			if (file.Name == "UI/Widgets.cpp")
+				continue;
+			for (std::string& finding : FindRawTooltips(file))
+				findings.push_back(std::move(finding));
+		}
+		for (const std::string& finding : findings)
+			FAIL_CHECK("An ImGui tooltip outside UI/Widgets.cpp (use UI::Tooltip, UI::ItemTooltip or UI::BeginTooltip, which wrap): " << finding);
+		CHECK(findings.empty());
+	}
+
+	TEST_CASE("The tooltip rule finds ImGui's tooltips however they are begun, and only those")
+	{
+		const SourceFile raw = MakeSourceFile("Panels/Old.cpp", "ImGui::SetTooltip(\"%s\", text.c_str());\n"
+			"ImGui::SetItemTooltip(\"Click\");\nif (ImGui::BeginTooltip())\nif (ImGui::BeginItemTooltip())\nImGui::SetTooltip (\"x\");\n");
+		CHECK(FindRawTooltips(raw).size() == 5);
+		const SourceFile kit = MakeSourceFile("Panels/Ok.cpp", "UI::Tooltip(text);\nUI::ItemTooltip(\"Click\");\nif (UI::BeginTooltip())\n"
+			"UI::EndTooltip();\nImGui::EndTooltip();\n// ImGui::SetTooltip(\"x\") in a comment\nconst char* t = \"ImGui::SetTooltip(\";\n");
+		CHECK(FindRawTooltips(kit).empty());
 	}
 
 	TEST_CASE("The panel rule finds windows panels begin themselves")

@@ -6,6 +6,7 @@
 #include "UI/KeymapInput.h"
 #include "UI/PropertyWidgets.h"
 #include "UI/Theme.h"
+#include "UI/Widgets.h"
 
 #include <Strata/Core/Log.h>
 
@@ -677,7 +678,7 @@ namespace Strata::UI
 			if (index >= 0 && kind == DragKind::Point)
 			{
 				const FloatCurve::Point& point = curve.GetPoint(static_cast<uint32_t>(index));
-				ImGui::SetTooltip("%.3f, %.3f", point.Parameter, point.Value);
+				UI::Tooltip(fmt::format("{:.3f}, {:.3f}", point.Parameter, point.Value));
 			}
 		}
 
