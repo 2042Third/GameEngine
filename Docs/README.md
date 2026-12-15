@@ -37,9 +37,13 @@ Guides for people making games in the editor:
 - [Manual/Shaping.md](Manual/Shaping.md): resizing boxes from one side with the Resize tool (T), snapping faces to the
   grid or a surface, typed sizes, the Inspector's Dimensions and anchors, children, and the 3D cursor (Shift+right
   click, Shift+S).
-- [Manual/Physics.md](Manual/Physics.md): physics joints (not a skeleton's joints): the seven kinds, Body A and Body B,
-  connecting bodies with Connect and Connect as Chain at the pivot, seeing joints, the Inspector's live readings with
-  Break and Repair, and the commands agents use.
+- [Manual/Physics.md](Manual/Physics.md): bodies and colliders (static, dynamic and kinematic bodies, their fields),
+  triggers, collision layers, the Character Controller (riding platforms, Push Strength), kinematic platforms, and
+  physics joints (not a skeleton's joints): the seven kinds, Body A and Body B, connecting bodies with Connect and
+  Connect as Chain at the pivot, seeing joints, the Inspector's live readings with Break and Repair, and the commands
+  agents use.
+- [Manual/Audio.md](Manual/Audio.md): sound: importing clips (formats, decompressed or streamed), the Audio Source and
+  its 3D falloff, the listener, music, one-shots from scripts and the players' volume.
 - [Manual/Importing.md](Manual/Importing.md): bringing glTF models in, units and axes (exporting from Blender), the size
   warning and its Scale buttons, exporting a model again while the editor runs, and import settings.
 - [Manual/Prefabs.md](Manual/Prefabs.md): making prefabs, placing instances, overrides (the prefab bar, the marks,
@@ -65,6 +69,10 @@ Guides for people making games in the editor:
 - [Manual/Settings.md](Manual/Settings.md): the Project Settings panel (the start and loading scenes, the game's title,
   version and icon, what exports keep, collision layers, input actions and the settings the engine and the game define)
   and the Preferences window (the external editor, the size of the interface), undo, saving and moving from 0.5.0.
+- [Manual/Saving.md](Manual/Saving.md): saving and settings: `SaveData` and save files, where saves are kept in the
+  editor and in exported games, and the players' controls, graphics options and other settings.
+- [Manual/Exporting.md](Manual/Exporting.md): exporting a game: the Export Game dialog, what the folder holds, running
+  it and its options (`--quality`, `--headless`), its log, saves kept apart from the editor's, and exporting again.
 - [Manual/Keymap.md](Manual/Keymap.md): the Strata and Blender keymaps and choosing one, Blender's G, R and S with
   constraints and typed amounts, the pivot, grid snapping, the status bar's keys, and every action's keys in both presets.
 
