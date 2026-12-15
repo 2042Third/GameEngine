@@ -110,6 +110,11 @@ namespace Strata
 		constexpr float c_MinHierarchyFontSizes = 16.0f;
 		constexpr float c_MinInspectorFontSizes = 30.0f;
 		constexpr float c_MaxSideWidth = 0.3f;
+		// The bottom area keeps room for a row of the Content Browser's tiles, a few Streaming rows or Clip Timeline tracks: at
+		// least this many text heights tall (at 150% in a 2400 x 1350 window, 22% of the height was 13), at most
+		// c_MaxBottomHeight of the height.
+		constexpr float c_MinBottomFontSizes = 18.0f;
+		constexpr float c_MaxBottomHeight = 0.3f;
 		// The status bar's pills grow back from their compact texts once the full ones fit with this margin, in font sizes, so
 		// that a frame time's digits cannot make them flicker between the two.
 		constexpr float c_StatusBarMarginFontSizes = 2.0f;
@@ -1895,8 +1900,9 @@ namespace Strata
 		ImGui::DockBuilderSetNodeSize(dockspaceId, ImMax(ImGui::GetContentRegionAvail(), ImVec2(1.0f, 1.0f)));
 
 		// The viewport first: the side panels take a fixed share of the width (more at large UI scales, for their text), the
-		// bottom area a share of the height under the viewport only.
+		// bottom area a share of the height under the viewport only (more at large UI scales too).
 		const float width = std::max(ImGui::GetContentRegionAvail().x, 1.0f);
+		const float height = std::max(ImGui::GetContentRegionAvail().y, 1.0f);
 		const auto sideShare = [width](float share, float minimumFontSizes)
 		{
 			return std::min(std::max(share, minimumFontSizes * ImGui::GetFontSize() / width), c_MaxSideWidth);
@@ -1906,7 +1912,8 @@ namespace Strata
 		ImGuiID center = dockspaceId;
 		const ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, hierarchyWidth, nullptr, &center);
 		const ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, inspectorWidth / (1.0f - hierarchyWidth), nullptr, &center);
-		const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, c_BottomHeight, nullptr, &center);
+		const float bottomHeight = std::min(std::max(c_BottomHeight, c_MinBottomFontSizes * ImGui::GetFontSize() / height), c_MaxBottomHeight);
+		const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, bottomHeight, nullptr, &center);
 
 		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(EditorPanels::c_Hierarchy).c_str(), left);
 		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(EditorPanels::c_Inspector).c_str(), right);

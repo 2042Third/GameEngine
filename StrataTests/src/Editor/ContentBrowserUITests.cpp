@@ -445,8 +445,9 @@ TEST_SUITE("Editor.UI.ContentBrowser")
 
 	TEST_CASE("A short browser lowers its tiles' pictures so that a whole tile with its name shows, keeping the names' width")
 	{
-		// The default layout in a window of laptop proportions (1600x900 at any scale) leaves the docked browser too short for
-		// tiles of the slider's size: their pictures get lower, while the tiles keep the slider's width for their names.
+		// The default layout in a short window (1600x720: its bottom area as short as 1600x900's before the area got its floor
+		// of text heights) leaves the docked browser too short for tiles of the slider's size: their pictures get lower, while
+		// the tiles keep the slider's width for their names.
 
 		// The checker's tile, the name roughness's tile shows and the bottom of the items' pane in view, for a window of this
 		// height.
@@ -480,7 +481,7 @@ TEST_SUITE("Editor.UI.ContentBrowser")
 		const Shown desktop = show(1400.0f);
 		CHECK(desktop.Tile.Max.y <= desktop.PaneBottom + 0.5f);
 		CHECK(desktop.Title == "Roughness");
-		const Shown laptop = show(900.0f);
+		const Shown laptop = show(720.0f);
 		CHECK(laptop.Tile.Max.y <= laptop.PaneBottom + 0.5f);
 		CHECK(laptop.GetWidth() == doctest::Approx(desktop.GetWidth()));
 		CHECK(laptop.GetHeight() < desktop.GetHeight());

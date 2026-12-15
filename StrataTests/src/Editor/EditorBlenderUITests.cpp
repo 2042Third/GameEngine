@@ -1360,6 +1360,36 @@ TEST_SUITE("Editor.UI.DefaultLayout")
 		}
 	}
 
+	TEST_CASE("The default layout's bottom area is at least 18 text heights tall, within 30% of the height")
+	{
+		struct Screen
+		{
+			ImVec2 Size;
+			float Scale;
+		};
+		// The owner's window at 150% first: 22% of its height was 13 text heights, half a row of Content Browser tiles.
+		for (const Screen screen : { Screen { ImVec2(2400.0f, 1350.0f), 1.5f }, Screen { ImVec2(1280.0f, 720.0f), 1.0f },
+			Screen { ImVec2(1920.0f, 1080.0f), 1.0f }, Screen { ImVec2(3840.0f, 2054.0f), 1.5f } })
+		{
+			CAPTURE(screen.Size.x);
+			CAPTURE(screen.Scale);
+			HarnessEditor editor(ImGuiHarness::Specification { screen.Size, screen.Scale }, WithFeatureProject("DefaultLayoutBottom"));
+			editor.Frames(3);
+			const ImGuiWindow* browser = editor.FindPanelWindow(EditorPanels::c_ContentBrowser);
+			REQUIRE(browser);
+			REQUIRE(browser->DockNode);
+			const ImGuiDockNode* root = ImGui::DockNodeGetRootNode(browser->DockNode);
+			REQUIRE(root);
+			const float fontSize = ImGui::GetFontSize() * ImGui::GetStyle().FontScaleDpi;
+			const float height = root->Size.y;
+			const float expected = std::min(std::max(height * 0.22f, 18.0f * fontSize), height * 0.3f);
+			INFO("Bottom area ", browser->DockNode->Size.y, " of ", height, " at a text height of ", fontSize);
+			CHECK(std::abs(browser->DockNode->Size.y - expected) <= 4.0f);
+			if (screen.Size.x == 2400.0f)
+				CHECK(browser->DockNode->Size.y >= 17.0f * fontSize); // 13 before
+		}
+	}
+
 	TEST_CASE("At 1920 x 1080 the default Inspector shows a transform's numbers of eight characters whole")
 	{
 		HarnessEditor editor(ImGuiHarness::Specification { ImVec2(1920.0f, 1080.0f), 1.0f }, WithFeatureProject("InspectorNumbers"));

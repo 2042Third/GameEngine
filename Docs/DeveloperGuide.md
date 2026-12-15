@@ -4347,8 +4347,10 @@ editor, previewed in the Scene view while the scene is edited.
   - Sizes are relative to the font (multiples of `ImGui::GetFontSize()` or `GetFrameHeight()`, or the style's sizes),
     never fixed pixels above 16, so the UI follows the UI scale (the window's content scale less what window coordinates
     in points apply already, `ImGuiLayer::ToUIScale`, times the person's `Editor.Interface` scale, or `--ui-scale`). The default layout gives the side panels at least
-    16 (Hierarchy) and 24 (Inspector: a row's label and three numbers whole) text heights, each at most 30% of the width
-    (`EditorLayer::c_LayoutVersion` 6 replaces older saved layouts), and a new selection brings the Inspector back from
+    16 (Hierarchy) and 30 (Inspector: a row's label and three numbers whole) text heights, each at most 30% of the width,
+    and the bottom area at least 18 text heights (a row of Content Browser tiles, Streaming rows, Clip Timeline tracks),
+    at most 30% of the height (`EditorLayer::c_LayoutVersion` 7 replaces older saved layouts), and a new selection brings
+    the Inspector back from
     an Asset tab that shows no asset, without taking the keyboard focus. `EditorPanelRegistry::ShowTab` moves the keyboard
     focus along only when it lies in another tab of the same dock node (ImGui keeps the focused window's tab selected, so a
     button in the Inspector that shows the Asset tab would otherwise change nothing). The scan

@@ -1205,7 +1205,8 @@ TEST_SUITE("Editor.UI.Gizmo")
 
 	TEST_CASE("At UI scale 2 handles are grabbed as far off as the UI is larger, and the front views' rings and scale handles work")
 	{
-		EditorRig rig({ ImVec2(1920.0f, 1080.0f), 2.0f });
+		// A 1440p display: at UI scale 2 a 1080p window's view is so short that the rings' ends reach its toolbars.
+		EditorRig rig({ ImVec2(2560.0f, 1440.0f), 2.0f });
 		// 12 pixels outside the face-on Z ring (8 pixels at UI scale 1).
 		rig.SetView(0.0f, 0.0f);
 		rig.SetOperation(GizmoOperation::Rotate);
