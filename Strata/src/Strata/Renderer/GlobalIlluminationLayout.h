@@ -289,6 +289,12 @@ namespace Strata
 		// that falls below c_GISettleChange, plus c_GISettleMarginFrames. 0 for a ratio of 0 (one bounce: settled with the
 		// voxels).
 		uint32_t GetSettleFrames(float ratio);
+
+		// The frame's place in the field history's whole cycles of turns (u_GI.HistoryLimits.w, GI/FieldReduce.comp), the light's
+		// inputs having stood still for `stillFrames` frames and the cycles starting after `cycleStart` of them: -1 before, then
+		// the first cycle's frames as they are (0 to c_GIHistoryTurns - 1: its first frame is 0) and later ones c_GIHistoryTurns
+		// plus the frame modulo the cycle, so the value stays small enough for a float to keep exactly however long the view stands.
+		float GetHistoryCycleFrame(uint32_t stillFrames, uint32_t cycleStart);
 	}
 
 }

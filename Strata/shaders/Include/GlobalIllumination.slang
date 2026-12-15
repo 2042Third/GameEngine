@@ -196,7 +196,7 @@ struct GlobalIlluminationConstants
 	float4 Rotation[3];     // The frame's rotation of the cascades' directions (rows; GlobalIllumination::GetFrameRotation)
 	int4 FieldTexel;        // xyz: the field's textures hold cascade-0 probe i at texel (i + FieldTexel) mod the grid (toroidal)
 	int4 History;           // xyz: probe i held probe i + History.xyz of the history's grid; w: 1 when the history goes on
-	float4 HistoryLimits;   // x: the longest history this frame, frames; y: 1 when the layout keeps the frame's faces; zw unused
+	float4 HistoryLimits;   // x: the longest history this frame, frames; y: 1 when the layout keeps the frame's faces; z unused; w: the frame's place in the history's whole cycles (-1: none)
 	float4 HistoryTuning[4]; // The history's tuning, RenderData::c_GIHistory* (GI/FieldReduce.comp names each component)
 	uint4 HistoryRegions;   // x: the frame's regions where something moves (GIHistoryRegion)
 	float4 Merge;           // x: the orphan rays' parent weight (GlobalIlluminationLayout::OrphanWeight; 0: none); y: the frame's turn in the

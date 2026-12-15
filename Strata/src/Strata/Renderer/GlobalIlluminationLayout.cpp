@@ -594,6 +594,15 @@ namespace Strata
 			return static_cast<uint32_t>(std::max(frames, 1.0)) + RenderData::c_GISettleMarginFrames;
 		}
 
+		float GetHistoryCycleFrame(uint32_t stillFrames, uint32_t cycleStart)
+		{
+			if (stillFrames < cycleStart)
+				return -1.0f;
+			const uint32_t frame = stillFrames - cycleStart;
+			constexpr uint32_t c_Turns = RenderData::c_GIHistoryTurns;
+			return static_cast<float>(frame < c_Turns ? frame : c_Turns + frame % c_Turns);
+		}
+
 	}
 
 }

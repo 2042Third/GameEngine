@@ -947,6 +947,13 @@ namespace Strata
 		// more than c_GIHistoryMove spacings starts again.
 		constexpr uint32_t c_GIHistoryFrames = 256;
 		constexpr uint32_t c_GIHistoryTurns = 32;
+		// Once the light's inputs stand still, a turn's per-frame faces repeat every c_GIHistoryTurns frames (one parent a ray,
+		// chosen by the turn), and a running mean swings with the part of a cycle it holds and keeps the bounces' climb for hundreds
+		// of frames (the sun room drifted 2.4% after it said it was settled). From c_GIHistoryCycleDelayFrames after the climb
+		// (its last frames merge every parent: frames that close to the switch to one parent still carry its step through the
+		// bounces) cascade 0's probes average whole cycles, and what is drawn takes each cycle's mean at its end and holds it
+		// (GI/FieldReduce.comp, SceneRenderer's SettleGlobalIllumination).
+		constexpr uint32_t c_GIHistoryCycleDelayFrames = 5;
 		// The parent choice's strata follow the turns' radical inverse (Include/GIMerge.slang's MergeBentRays), a whole number of bits.
 		static_assert((c_GIHistoryTurns & (c_GIHistoryTurns - 1)) == 0 && c_GIHistoryTurns > 1, "c_GIHistoryTurns is a power of two");
 		// Cascade 0's probes merge every parent by its weight while the frame's history limit is lower than this (a history climbing
@@ -999,6 +1006,8 @@ namespace Strata
 		// inputs last changed (on top of the bounces' settling): what is drawn then changes by less than c_GISettleChange a
 		// frame in every 32 px block of the look-dev rooms ("Bounces settle after a cut").
 		constexpr uint32_t c_GIHistorySettleFrames = 48;
+		// What is drawn takes the first whole cycle's mean before the renderer says it settled.
+		static_assert(c_GIHistoryCycleDelayFrames + c_GIHistoryTurns <= c_GIHistorySettleFrames, "the first cycle ends before the history settles");
 		// The bounces' wait at the albedo clamp (GetSettleFrames(c_GIMaxBounceAlbedo)), and the whole wait with the history's:
 		// what captures allow for.
 		constexpr uint32_t c_GIMaxBounceSettleFrames = 38;
@@ -1092,7 +1101,8 @@ namespace Strata
 			// x: the longest history this frame, in frames (c_GIHistoryFrames; 1 in a frame the light jumped, growing to
 			// c_GIHistoryJumpFrames while the bounces build up after it or after the history started, and c_GIHistoryJumpFrames
 			// jumps of the light's change while it changes: SceneRenderer::SettleGlobalIllumination); y: 1 when the layout
-			// bounces and keeps the frame's faces for re-injection (FrameField), 0 at Low; zw unused.
+			// bounces and keeps the frame's faces for re-injection (FrameField), 0 at Low; z unused; w: the frame's place in the
+			// history's whole cycles of turns (GlobalIllumination::GetHistoryCycleFrame; -1: none).
 			glm::vec4 HistoryLimits;
 			// The history's tuning, as GI/FieldReduce.comp reads it: (c_GIHistoryChange, c_GIHistoryDrift), (c_GIHistoryDriftRate,
 			// c_GIHistoryDriftClamp, c_GIHistoryNoiseFrames, c_GIHistoryNoiseClamp), (c_GIHistoryNoiseInitial,

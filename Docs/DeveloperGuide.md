@@ -7432,6 +7432,23 @@ probe-field levels and local lights follow.
     place of the value never arrived, and a mean of 256 frames stood a few percent off), and the drawn field moves by at
     least a unit in its last place toward the mean while it differs (`BlendDrawn`). The depth moments blend once.
     Re-injection reads the frame's faces alone (`FrameField`, kept only by layouts that bounce: `HistoryLimits.y`).
+  - **Whole cycles once the light stands still** (wave 10, GI-4b). With one parent a ray chosen by the turn, a still view's
+    per-frame faces repeat every `c_GIHistoryTurns` frames, and a cycle's frames differ from each other by a fixed sampling
+    pattern (up to 12% of a face in the sun room). A running mean swings with the part of a cycle it holds, and it keeps the
+    bounces' climb (merged with every parent) for hundreds of frames: the sun room's view still drifted 2.4% 64 frames
+    after it said it was settled (bound 0.7%). So once the light's inputs have stood still for the climb and
+    `c_GIHistoryCycleDelayFrames` (5) more (`GlobalIllumination::GetHistoryCycleFrame`, `HistoryLimits.w`), cascade 0's
+    probes average whole cycles: the first means restart at each cycle's first frame; during the first cycle what is drawn
+    eases toward its mean so far, and at every cycle's end it takes the cycle's mean whole and holds it, bit for bit, while
+    the next cycle collects. The probe's stage is the fraction of its state's frame count (whole frames). Inside a cycle
+    the change test does not shorten the history (a frame lies off a part of a cycle by the pattern, not a change); any
+    change of the light's inputs ends the cycles instead, and a probe leaving them goes on from what is drawn (its last
+    whole cycle). A probe the field brings in, or one that started again, joins at a cycle's start once it holds a cycle.
+    The delay: the first frames after the switch from every parent to one still carry its step through the bounces (with
+    none, the sun room drifted 0.48% largest, 0.22% mean). Measured 64 frames after "settled": the sun room 0.085%
+    (largest) and 0.0095% (mean), the yard 0, the Cornell box 0.058% and 0.0021%, the glowing box 0.071% and 0.012%. The
+    near probes keep the running means. Rejected: easing what is drawn toward the last cycle's mean (an eighth or a quarter
+    a frame) instead of holding it (the sun room 0.114%, Cornell 0.106%, and a second set of textures: 11 MB at High).
   - **Where the light changed the history is short** (`UpdateHistory`, per face, in the face's own noise, learned from
     consecutive frames): two frames running further than `c_GIHistoryChange.x` noises on one side (a light switched, a
     door opened), or a running mean of the distances further than `c_GIHistoryDrift.x` (a light that keeps moving), cut

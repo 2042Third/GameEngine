@@ -885,6 +885,25 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(GlobalIllumination::ComputeLayout(GlobalIlluminationLevel::Low)->OrphanWeight == 0.0f);
 	}
 
+	TEST_CASE("The field history's cycles start after the climb and keep their phase")
+	{
+		// -1 until the light has stood still for the start, then the first cycle's frames, then c_GIHistoryTurns plus the phase:
+		// a phase of 0 is a cycle's first frame, and only the very first cycle reads 0.
+		constexpr uint32_t c_Turns = RenderData::c_GIHistoryTurns;
+		CHECK(GlobalIllumination::GetHistoryCycleFrame(0, 17) == -1.0f);
+		CHECK(GlobalIllumination::GetHistoryCycleFrame(16, 17) == -1.0f);
+		CHECK(GlobalIllumination::GetHistoryCycleFrame(17, 17) == 0.0f);
+		CHECK(GlobalIllumination::GetHistoryCycleFrame(17 + c_Turns - 1, 17) == static_cast<float>(c_Turns - 1));
+		CHECK(GlobalIllumination::GetHistoryCycleFrame(17 + c_Turns, 17) == static_cast<float>(c_Turns));
+		CHECK(GlobalIllumination::GetHistoryCycleFrame(17 + 3 * c_Turns + 5, 17) == static_cast<float>(c_Turns + 5));
+		CHECK(GlobalIllumination::GetHistoryCycleFrame(0, 0) == 0.0f);
+		// A view that stands for days: the value stays below twice the cycle, which a float keeps exactly.
+		const float late = GlobalIllumination::GetHistoryCycleFrame(std::numeric_limits<uint32_t>::max(), 17);
+		CHECK(late >= static_cast<float>(c_Turns));
+		CHECK(late < static_cast<float>(2 * c_Turns));
+		CHECK(static_cast<uint32_t>(late) % c_Turns == (std::numeric_limits<uint32_t>::max() - 17) % c_Turns);
+	}
+
 	TEST_CASE("Bounces settle by the scene's brightest albedo")
 	{
 		// The series' next term r^k (1 - r) below 0.25%, plus two frames: 10 + 2 for the sun room's plaster (0.58, its measured K

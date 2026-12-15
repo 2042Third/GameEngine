@@ -712,7 +712,8 @@ namespace Strata
 		RenderData::GlobalIlluminationConstants& constants = Constants;
 		HistoryFrames = goesOn ? HistoryFrames + 1 : 1;
 		constants.History = glm::ivec4(goesOn ? glm::ivec3(shift) : glm::ivec3(0), goesOn ? 1 : 0);
-		constants.HistoryLimits = glm::vec4(static_cast<float>(RenderData::c_GIHistoryFrames), Layout.Bounces ? 1.0f : 0.0f, 0.0f, 0.0f);
+		// w: no cycle of turns until SettleGlobalIllumination finds the light's inputs still.
+		constants.HistoryLimits = glm::vec4(static_cast<float>(RenderData::c_GIHistoryFrames), Layout.Bounces ? 1.0f : 0.0f, 0.0f, -1.0f);
 		// The history's tuning, as FieldReduce.comp reads it (the frame's constants start from zero).
 		constants.HistoryTuning[0] = glm::vec4(RenderData::c_GIHistoryChange, RenderData::c_GIHistoryDrift);
 		constants.HistoryTuning[1] = glm::vec4(RenderData::c_GIHistoryDriftRate, RenderData::c_GIHistoryDriftClamp,
@@ -1025,6 +1026,13 @@ namespace Strata
 			gi.Constants.HistoryLimits.x = std::max(c_JumpFrames / lightChange, c_JumpFrames);
 		gi.StableFrames = changed ? 0 : gi.StableFrames + 1;
 		gi.StableInputFrames = lightChanged ? 0 : gi.StableInputFrames + 1;
+		// Whole cycles of turns (GI/FieldReduce.comp): once the light's inputs have stood still for the bounces' climb and
+		// c_GIHistoryCycleDelayFrames more, cascade 0's probes average whole cycles of c_GIHistoryTurns frames, the frame's place in
+		// them in HistoryLimits.w (the first cycle's frames as they are, later ones c_GIHistoryTurns on modulo the cycle, which a
+		// float keeps exactly); -1 while the light is not still.
+		const uint32_t stillFrames = std::min(gi.ClimbFrames, gi.StableInputFrames);
+		const uint32_t cycleStart = std::max(settleFrames, 1u) + RenderData::c_GIHistoryCycleDelayFrames;
+		gi.Constants.HistoryLimits.w = GlobalIllumination::GetHistoryCycleFrame(stillFrames, cycleStart);
 		m_Stats.GISettleFrames = settleFrames;
 		// One bounce is a function of the frame's voxels (settled with them, whatever the field read before): only the history waits.
 		const bool bounces = gi.Constants.Bounce.x > 0.0f || GetBounceGain(m_Specification.GlobalIllumination, gi.Layout) > 0.0f;
