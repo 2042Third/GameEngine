@@ -1779,7 +1779,10 @@ upscaling, and nothing may need temporal accumulation to look right (TAA stays o
 - **`scene-contexts`:** per-scene asset managers and script engines instead of process-wide active ones.
 - **`vfx`:** particles and decals came with wave 10 (the Showcase's fire pit and lanterns burn from flipbooks made by
   `Tools/GenerateVFXTextures.py`, and the presets installed with the editor in `Presets/VFX/` are textured, Fire lit
-  by its Light module, a flickering transient light); left: sharper preset flipbooks for close-ups (their 128-texel
+  by its Light module, a flickering transient light; glowing particles roll off above the frame's exposure, so a fire
+  at dusk keeps its flames under auto exposure; the Showcase's fire pit fills the stones' shadow ring with a dim,
+  unshadowed Light module of its Campfire); left: a gizmo for an effect's light in the Scene view (it is found only in the
+  effect's Light card), a per-entity light scale, sharper preset flipbooks for close-ups (their 128-texel
   frames soften at a meter), particles behind transmissive glass (glass drawn with `Transmission` writes
   depth and hides them: composite them before the glass pass or into the scene-color copy it samples), a single-group
   sort for small counts (an effect of 75 particles pays the radix sort's fixed passes, about 0.15 ms on the RTX 5090, as
