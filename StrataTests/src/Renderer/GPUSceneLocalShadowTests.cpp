@@ -785,6 +785,53 @@ TEST_SUITE("GPU.SceneRenderer.LocalShadows")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A wide filter keeps an open floor the light grazes lit, with either filter, while a caster on it still shadows")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		// A campfire's lamp 1.2 m over open ground with the widest filter (8 texels): beyond the square its -Y view sees, the
+		// side views see the floor at grazing angles, where the depth across the filter's taps changes by far more than the
+		// biases. The taps compare with the floor's plane, so the floor stays lit out to the light's range.
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		const AssetHandle matte = MatteMaterial(assets);
+		AddBox(scene, matte, glm::vec3(-12.0f, -0.2f, -12.0f), glm::vec3(12.0f, 0.0f, 12.0f), "Ground");
+		AddBox(scene, matte, glm::vec3(-3.3f, 0.0f, -1.5f), glm::vec3(-2.7f, 0.6f, 1.5f), "Wall");
+		Entity lamp = AddShadowedPointLight(scene, glm::vec3(0.0f, 1.2f, 0.0f), 400.0f, 12.0f);
+		PointLightComponent& light = lamp.GetComponent<PointLightComponent>();
+		light.ShadowFilterRadius = PointLightComponent::c_MaxShadowFilterRadius;
+		light.ShadowNormalBias = 1.5f;
+		light.SourceRadius = 0.25f;
+		lamp.MarkModified<PointLightComponent>();
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 9.0f, 7.0f), glm::vec3(0.0f));
+		for (const LocalShadowFilter filter : { LocalShadowFilter::Fixed, LocalShadowFilter::LightSize })
+		{
+			CAPTURE(static_cast<int>(filter));
+			SceneRendererSpecification specification = AtOnceSpecification(GPUDrivenMode::Off);
+			specification.Quality.LocalShadowSoftness = filter;
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Size, c_Size);
+			const LightFraction ground = RenderLightFraction(renderer, scene, camera, lamp);
+			// Out along +X, +Z and -Z (no caster there) from inside the -Y view's square (1.2 m) to 5 m: lit.
+			for (float distance = 0.5f; distance <= 5.0f; distance += 0.25f)
+			{
+				CAPTURE(distance);
+				for (const glm::vec3 direction : { glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 0.0f, -1.0f) })
+				{
+					CAPTURE(direction);
+					const float fraction = ground.At(ProjectToPixel(camera, direction * distance, c_Size));
+					if (fraction >= 0.0f)
+						CHECK(fraction > 0.9f);
+				}
+			}
+			// The low wall's shadow behind it (-X: from 3.3 m to 6.6 m out) is still dark, wider than the filter's blur.
+			CHECK(ground.At(ProjectToPixel(camera, glm::vec3(-4.5f, 0.0f, 0.0f), c_Size)) < 0.25f);
+		}
+		gpu.GetDevice().WaitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A point light's views meet without a seam also where its normal bias reaches beyond its filter")
 	{
 		GPUContext gpu;

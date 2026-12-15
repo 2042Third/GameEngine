@@ -7489,7 +7489,12 @@ lights, Post Process and the sky), and never a resolution below the output's.
   lights whose `LightData::SpotAngles.z` names their slot plus one: the CPU path writes it with the frame's lights through
   a table by light record, `Scene/LightCompact.comp` from the renderer's slot table per light record (light-culling SRV 21).
   The depth bias moves the lookup toward the light and the normal bias off the surface, both in texels at the surface's
-  depth. A light behind a surface without a clear coat (N.L <= 0, where `EvaluateLightWeighted` adds nothing, glass too)
+  depth. Each tap compares with the receiver's plane at the tap (`GetLocalShadowReceiverPlane`, the soft filter's plane,
+  kept from half the receiver's depth to its own), not with the depth at the pixel's center: a surface the light grazes
+  changes depth across the kernel by about its slope times the radius in texels, so with one reference a wide filter
+  (`ShadowFilterRadius` 8 at 1.2 m above a floor) shadowed the floor beyond about a meter with its own acne and lit only
+  the square under the lamp (`GPU.SceneRenderer.LocalShadows`: 0.68-0.78 of an open floor lit before, above 0.9 after,
+  a caster on it still shadowing). A light behind a surface without a clear coat (N.L <= 0, where `EvaluateLightWeighted` adds nothing, glass too)
   is skipped before its shadow's taps.
 - **Soft shadows** (`RendererQualitySettings::LocalShadowSoftness`: Fixed at Low and Medium, 0.6.0's filter above;
   LightSize at High and Ultra, its cost below): point and spot lights whose `SourceRadius` is above 0 soften their shadows with it as the
