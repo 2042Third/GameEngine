@@ -2469,8 +2469,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		// second difference of 4.9% over the run):
 		// - the frame it starts changes nothing (c_StartStep), and the frames of the move step by at most c_MoveStep: 4.26%, 13
 		//   frames in, where the sun's walk lets go of the voxels that leave (it passes voxels under c_GITouchOccupancy), and at
-		//   most 2.88% once the fade is over (main, whose march had no cells, 2.86% and 2.58%: the cells' stops move with the box in
-		//   steps of a cell); about 1.1 times the largest;
+		//   most 2.88% once the fade is over (main 2.86% and 2.58%; neither the cells nor the history's whole cycles are the
+		//   difference: without the cells 4.23%, without the movers' cells or the whole cycles 4.26%); about 1.1 times the largest;
 		// - no frame after the last step changes a point's light by more than c_HandoverStep (2.37%: the steps left are probes
 		//   whose way out of the box changes and voxels changing kind, a few a frame);
 		// - the largest second difference of the points' light over the whole run stays under c_Second (0.55%; the spec's flicker
