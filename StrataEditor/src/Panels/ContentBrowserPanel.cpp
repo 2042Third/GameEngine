@@ -76,6 +76,8 @@ namespace Strata
 		constexpr float c_TreeWidthInFontSizes = 13.0f;
 		// A tile without a thumbnail shows its type's icon this large, as a share of the picture's side.
 		constexpr float c_TileIconScale = 0.45f;
+		// The rename field's width.
+		constexpr float c_RenameFieldWidthInFontSizes = 16.0f;
 		// Dropped files no importer reads: the toast names this many of them.
 		constexpr size_t c_SkippedFilesNamed = 3;
 		// Tiles and list rows select when pressed (once per click, so that a drag starts from the selected item; a double click
@@ -98,6 +100,17 @@ namespace Strata
 		{
 			ImGui::SetDragDropPayload(DragDrop::c_Asset, &handle, sizeof(AssetHandle));
 			ImGui::TextUnformatted(label.c_str());
+		}
+
+		// The part of an item the current window shows (a tree row half under the pane's edge shows its top), nullopt when it
+		// shows none.
+		std::optional<ImRect> GetShownPart(const ImVec2& min, const ImVec2& max)
+		{
+			ImRect shown(min, max);
+			shown.ClipWithFull(ImGui::GetCurrentWindow()->ClipRect);
+			if (shown.GetWidth() <= 0.0f || shown.GetHeight() <= 0.0f)
+				return std::nullopt;
+			return shown;
 		}
 
 	}
@@ -181,12 +194,19 @@ namespace Strata
 
 	std::optional<ContentBrowserPanel::ItemRect> ContentBrowserPanel::FindFolderRect(const std::string& folder) const
 	{
+		// A folder can show in the tree and as a tile: the place that shows most of it.
+		std::optional<ItemRect> found;
+		float foundArea = 0.0f;
 		for (const auto& [path, rect] : m_FolderRects)
 		{
-			if (path == folder)
-				return rect;
+			const float area = (rect.Max.x - rect.Min.x) * (rect.Max.y - rect.Min.y);
+			if (path == folder && area > foundArea)
+			{
+				found = rect;
+				foundArea = area;
+			}
 		}
-		return std::nullopt;
+		return found;
 	}
 
 	void ContentBrowserPanel::RebuildLabels()
@@ -382,7 +402,7 @@ namespace Strata
 		}
 	}
 
-	void ContentBrowserPanel::BeginRename(const AssetBrowserItem& item)
+	void ContentBrowserPanel::BeginRename(const AssetBrowserItem& item, bool inTree)
 	{
 		if (item.Kind == AssetBrowserItemKind::SubAsset)
 			return;
@@ -390,6 +410,15 @@ namespace Strata
 		m_RenameFolder = item.Kind == AssetBrowserItemKind::Folder ? item.Path : std::string();
 		m_RenameText = item.Name;
 		m_OpenRename = true;
+		m_RenameInTree = inTree;
+		m_RenameSize = ImVec2(0.0f, 0.0f);
+	}
+
+	bool ContentBrowserPanel::IsRenaming(const AssetBrowserItem& item) const
+	{
+		if (item.Kind == AssetBrowserItemKind::Folder)
+			return !m_RenameFolder.empty() && item.Path == m_RenameFolder;
+		return m_RenameAsset.IsValid() && item.Kind != AssetBrowserItemKind::SubAsset && item.Handle == m_RenameAsset;
 	}
 
 	void ContentBrowserPanel::CreateFolder(EditorPanelContext& panelContext)
@@ -618,6 +647,9 @@ namespace Strata
 		EditorContext& context = panelContext.Context;
 		m_ItemRects.clear();
 		m_FolderRects.clear();
+		m_RenameTileRect.reset();
+		m_RenameTreeRect.reset();
+		m_ItemsAreaMin.reset();
 		// A press that is not the second of a double click starts afresh: whether the last press dragged an item no longer matters.
 		if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
 			m_LastPressDragged = false;
@@ -941,7 +973,10 @@ namespace Strata
 				const std::string& label = static_cast<size_t>(index) < m_FolderLabels.size() ? m_FolderLabels[static_cast<size_t>(index)] : row.Name;
 				ImGui::TreeNodeEx("##Folder", flags, "%s", label.c_str());
 				UI::PopSelectionColors();
-				m_FolderRects.emplace_back(row.Path, ItemRect { UUID::Null(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax() });
+				if (const std::optional<ImRect> shown = GetShownPart(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()))
+					m_FolderRects.emplace_back(row.Path, ItemRect { UUID::Null(), shown->Min, shown->Max });
+				if (!m_RenameFolder.empty() && row.Path == m_RenameFolder)
+					m_RenameTreeRect = ItemRect { UUID::Null(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
 				if (ImGui::IsItemToggledOpen())
 					toggle = std::make_pair(row.Path, !row.Expanded);
 				else if (ImGui::IsItemClicked(ImGuiMouseButton_Left) || ImGui::IsItemClicked(ImGuiMouseButton_Right))
@@ -956,7 +991,7 @@ namespace Strata
 				AcceptDrops(panelContext, row.Path);
 				if (ImGui::BeginPopupContextItem("FolderMenu"))
 				{
-					DrawFolderMenu(panelContext, row.Path);
+					DrawFolderMenu(panelContext, row.Path, true);
 					ImGui::EndPopup();
 				}
 				ImGui::PopID();
@@ -993,6 +1028,7 @@ namespace Strata
 
 	void ContentBrowserPanel::DrawItems(EditorPanelContext& panelContext)
 	{
+		m_ItemsAreaMin = ImGui::GetCurrentWindow()->InnerRect.Min;
 		if (m_View.GetItems().empty())
 			DrawEmptyState();
 		else if (m_Mode == ViewMode::Grid)
@@ -1171,10 +1207,13 @@ namespace Strata
 					drawList->AddText(ImVec2(min.x + (tileSize.x - titleWidth) * 0.5f, max.y - titleHeight - style.ItemInnerSpacing.y),
 						UI::ToColorU32(!item.ImportError.empty() ? colors.Error : colors.Text), title.c_str());
 
-					if (item.Kind == AssetBrowserItemKind::Folder)
-						m_FolderRects.emplace_back(item.Path, ItemRect { UUID::Null(), min, max });
+					const std::optional<ImRect> shown = GetShownPart(min, max);
+					if (item.Kind == AssetBrowserItemKind::Folder && shown)
+						m_FolderRects.emplace_back(item.Path, ItemRect { UUID::Null(), shown->Min, shown->Max });
 					else
 						m_ItemRects.push_back({ item.Handle, min, max });
+					if (IsRenaming(item))
+						m_RenameTileRect = ItemRect { item.Handle, min, max };
 					ImGui::PopID();
 				}
 			}
@@ -1230,10 +1269,13 @@ namespace Strata
 						item.Expanded ? "Hide the meshes, materials and textures" : "Show the meshes, materials and textures it brings"))
 						m_View.SetAssetExpanded(item.Handle, !item.Expanded);
 				}
-				if (item.Kind == AssetBrowserItemKind::Folder)
-					m_FolderRects.emplace_back(item.Path, ItemRect { UUID::Null(), min, max });
+				const std::optional<ImRect> shown = GetShownPart(min, max);
+				if (item.Kind == AssetBrowserItemKind::Folder && shown)
+					m_FolderRects.emplace_back(item.Path, ItemRect { UUID::Null(), shown->Min, shown->Max });
 				else
 					m_ItemRects.push_back({ item.Handle, min, max });
+				if (IsRenaming(item))
+					m_RenameTileRect = ItemRect { item.Handle, min, max };
 				ImGui::PopID();
 			}
 		}
@@ -1349,7 +1391,7 @@ namespace Strata
 			m_DeleteDialog.OpenForAsset(context, item.Handle);
 	}
 
-	void ContentBrowserPanel::DrawFolderMenu(EditorPanelContext& panelContext, const std::string& folder)
+	void ContentBrowserPanel::DrawFolderMenu(EditorPanelContext& panelContext, const std::string& folder, bool inTree)
 	{
 		if (ImGui::MenuItem("Open"))
 		{
@@ -1359,13 +1401,15 @@ namespace Strata
 		if (folder.empty())
 			return;
 		ImGui::Separator();
-		if (ImGui::MenuItem("Rename", KeymapInput::GetShortcutText(KeymapActions::c_BrowserRename)))
+		const bool rename = ImGui::MenuItem("Rename", KeymapInput::GetShortcutText(KeymapActions::c_BrowserRename));
+		UI::ItemProbe::Record("ContentBrowser.FolderMenu.Rename");
+		if (rename)
 		{
 			AssetBrowserItem item;
 			item.Kind = AssetBrowserItemKind::Folder;
 			item.Name = AssetBrowserView::GetFileName(folder);
 			item.Path = folder;
-			BeginRename(item);
+			BeginRename(item, inTree);
 		}
 		if (ImGui::MenuItem("Copy Path"))
 			ImGui::SetClipboardText(folder.c_str());
@@ -1377,9 +1421,13 @@ namespace Strata
 	void ContentBrowserPanel::DrawBackgroundMenu(EditorPanelContext& panelContext)
 	{
 		EditorContext& context = panelContext.Context;
-		if (ImGui::MenuItem((std::string(Icons::FolderPlus) + "  New Folder").c_str()))
+		const bool newFolder = ImGui::MenuItem((std::string(Icons::FolderPlus) + "  New Folder").c_str());
+		UI::ItemProbe::Record("ContentBrowser.Background.Folder");
+		if (newFolder)
 			CreateFolder(panelContext);
-		if (ImGui::MenuItem((std::string(Icons::Palette) + "  New Material").c_str()))
+		const bool newMaterial = ImGui::MenuItem((std::string(Icons::Palette) + "  New Material").c_str());
+		UI::ItemProbe::Record("ContentBrowser.Background.Material");
+		if (newMaterial)
 		{
 			if (EditorAssetManager* assets = context.GetAssetManager())
 				CreateMaterial(panelContext, *assets);
@@ -1469,6 +1517,32 @@ namespace Strata
 		}
 	}
 
+	std::optional<ContentBrowserPanel::ItemRect> ContentBrowserPanel::GetRenameTileRect() const
+	{
+		// A rename from the tree's menu stays by the tree's row, even when the folder is a tile of the listing too.
+		if (m_RenameInTree && m_RenameTreeRect)
+			return m_RenameTreeRect;
+		return m_RenameTileRect ? m_RenameTileRect : m_RenameTreeRect;
+	}
+
+	void ContentBrowserPanel::PlaceRenamePopup() const
+	{
+		// ImGui opens a popup at the mouse, which is where the menu that made the item was clicked (over the Asset tab when it
+		// was opened at the panel's right edge): the field goes over the item's name instead (the bottom of its tile, or its
+		// row), and while the item is not in view (the folder's listing rebuilds a frame later, or it scrolled away) at the
+		// top left of the items. It follows the tile while it is open, and stays inside the panel.
+		const ImGuiStyle& style = ImGui::GetStyle();
+		const ImVec2 size = m_RenameSize.x > 0.0f ? m_RenameSize : ImVec2(ImGui::GetFontSize() * c_RenameFieldWidthInFontSizes
+			+ style.ItemSpacing.x + UI::DialogButtonWidth("Rename") + style.WindowPadding.x * 2.0f, ImGui::GetFrameHeight() + style.WindowPadding.y * 2.0f);
+		const ImRect area = ImGui::GetCurrentWindow()->InnerRect;
+		ImVec2 position = m_ItemsAreaMin.value_or(area.Min);
+		if (const std::optional<ItemRect> over = GetRenameTileRect())
+			position = ImVec2(over->Min.x, std::max(over->Min.y, over->Max.y - size.y));
+		position.x = std::max(area.Min.x, std::min(position.x, area.Max.x - size.x));
+		position.y = std::max(area.Min.y, std::min(position.y, area.Max.y - size.y));
+		ImGui::SetNextWindowPos(position);
+	}
+
 	void ContentBrowserPanel::DrawRenamePopup(EditorPanelContext& panelContext)
 	{
 		if (m_OpenRename)
@@ -1476,12 +1550,25 @@ namespace Strata
 			ImGui::OpenPopup("ContentBrowser.Rename");
 			m_OpenRename = false;
 		}
+		if (!ImGui::IsPopupOpen("ContentBrowser.Rename"))
+			return;
+		PlaceRenamePopup();
 		if (!ImGui::BeginPopup("ContentBrowser.Rename"))
 			return;
+		m_RenameSize = ImGui::GetWindowSize();
+		UI::ItemProbe::RecordRect("ContentBrowser.Rename", ImGui::GetWindowPos(), ImVec2(ImGui::GetWindowPos().x + m_RenameSize.x,
+			ImGui::GetWindowPos().y + m_RenameSize.y));
 		if (ImGui::IsWindowAppearing())
 			ImGui::SetKeyboardFocusHere();
-		ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16.0f);
+		ImGui::SetNextItemWidth(ImGui::GetFontSize() * c_RenameFieldWidthInFontSizes);
 		const bool submitted = ImGui::InputText("##Name", &m_RenameText, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+		// Escape cancels, as in the Hierarchy's rename.
+		if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+		{
+			ImGui::CloseCurrentPopup();
+			ImGui::EndPopup();
+			return;
+		}
 		ImGui::SameLine();
 		if ((UI::DialogButton("ContentBrowser.RenameConfirm", "Rename", true, !m_RenameText.empty()) || submitted) && !m_RenameText.empty())
 		{

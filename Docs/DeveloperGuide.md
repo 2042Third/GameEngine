@@ -5002,7 +5002,11 @@ editor, previewed in the Scene view while the scene is edited.
   `HierarchyView::GetDropTarget`; F2 or a double click renames in place.
 - The Content Browser (`Panels/ContentBrowserPanel`) draws `Editor/AssetBrowserView`'s rows (folder tree, grid or list,
   clipped), rebuilt only when `EditorAssetManager::GetChangeVersion` changed: never list the asset directory per frame.
-  Its drops, renames, folders and deletes run `asset.*` commands; inspecting an asset elsewhere reveals it there.
+  Its drops, renames, folders and deletes run `asset.*` commands; inspecting an asset elsewhere reveals it there. The name
+  field of a rename or a new folder, material, graph or effect opens over the renamed tile (its rectangle recorded as the
+  grid, list or folder tree draws it, `GetRenameTileRect`; a rename from the tree takes the tree's row), else at the
+  items' top left, clamped inside the panel: never where the menu that made the item was clicked. Escape cancels it, as
+  in the Hierarchy.
 - **Thumbnails** (`Editor/ThumbnailCache`, `EditorContext::GetThumbnails`, null without a GPU): ask for an asset's
   thumbnail every frame it is on screen (`Request`) and draw the type's icon until it is ready. Textures come from their
   mip tail by byte range (never a load), materials, meshes, models and prefabs are rendered one at a time offscreen and
