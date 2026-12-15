@@ -4,11 +4,14 @@
 #include "Strata/Asset/AssetManager.h"
 #include "Strata/Core/Assert.h"
 #include "Strata/Core/Log.h"
+#include "Strata/Renderer/TransientLights.h"
+#include "Strata/Scene/Scene.h"
 #include "Strata/Scene/SceneSystem.h"
 #include "Strata/VFX/EffectsSystem.h"
 #include "Strata/VFX/ParticleModules.h"
 #include "Strata/VFX/ParticleRenderer.h"
 #include "Strata/VFX/ParticleSystemAsset.h"
+#include "Strata/VFX/ParticleWorld.h"
 
 namespace Strata
 {
@@ -39,6 +42,13 @@ namespace Strata
 
 		// The particles' pass of every renderer (simulated on the GPU by the simulation it is given) and its GPU stages.
 		RegisterParticleRenderer();
+
+		// The Light modules' lights reach the scene's lights through the renderer's registry (the renderer never includes VFX).
+		TransientLightRegistry::Register("Effects", [](const Scene& scene, std::vector<TransientLight>& outLights)
+		{
+			if (const ParticleWorld* world = ParticleWorld::Find(scene))
+				world->GetTransientLights(scene.GetStepAlpha(), outLights);
+		});
 	}
 
 }

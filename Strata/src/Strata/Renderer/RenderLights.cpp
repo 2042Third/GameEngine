@@ -7,6 +7,7 @@
 #include "Strata/Scene/Scene.h"
 
 #include <entt/entt.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -278,20 +279,7 @@ namespace Strata
 		uint32_t index = Find(entity, type);
 		if (index == c_InvalidIndex)
 		{
-			if (!m_FreeRecords.empty())
-			{
-				index = m_FreeRecords.back();
-				m_FreeRecords.pop_back();
-			}
-			else
-			{
-				index = static_cast<uint32_t>(m_Records.size());
-				m_Records.emplace_back();
-				m_Entities.push_back(entt::null);
-				m_Types.push_back(0);
-				m_ShadowSettings.emplace_back();
-				m_ShadowedIndex.push_back(c_InvalidIndex);
-			}
+			index = AllocateRecord();
 			m_Entities[index] = entity;
 			m_Types[index] = type;
 			const size_t key = GetKey(entity, type);
@@ -319,13 +307,120 @@ namespace Strata
 			return;
 		m_ByKey[GetKey(entity, type)] = c_InvalidIndex;
 		m_Entities[index] = entt::null;
+		m_TypeCounts[type]--;
+		ReleaseRecord(index);
+	}
+
+	uint32_t RenderLights::AllocateRecord()
+	{
+		if (!m_FreeRecords.empty())
+		{
+			const uint32_t index = m_FreeRecords.back();
+			m_FreeRecords.pop_back();
+			return index;
+		}
+		const uint32_t index = static_cast<uint32_t>(m_Records.size());
+		m_Records.emplace_back();
+		m_Entities.push_back(entt::null);
+		m_Types.push_back(0);
+		m_ShadowSettings.emplace_back();
+		m_ShadowedIndex.push_back(c_InvalidIndex);
+		m_TransientKeys.push_back(0);
+		return index;
+	}
+
+	void RenderLights::ReleaseRecord(uint32_t index)
+	{
 		m_Records[index] = RenderData::LightRecord {};
 		m_ShadowSettings[index] = LightShadowSettings {};
+		m_TransientKeys[index] = 0;
 		UpdateShadowed(index);
 		m_FreeRecords.push_back(index);
 		m_Count--;
-		m_TypeCounts[type]--;
 		LogChange(index);
+	}
+
+	uint32_t RenderLights::FindTransient(uint64_t key) const
+	{
+		const auto it = std::lower_bound(m_Transient.begin(), m_Transient.end(), std::pair<uint64_t, uint32_t>(key, 0u));
+		return it != m_Transient.end() && it->first == key && key != 0 ? it->second : c_InvalidIndex;
+	}
+
+	uint64_t RenderLights::GetShadowKey(uint32_t record) const
+	{
+		// Component lights by entity and type, transient ones by their key: the low bit tells the two apart (transient keys are
+		// below 2^63, TransientLight::Key).
+		if (record < m_TransientKeys.size() && m_TransientKeys[record] != 0)
+			return (m_TransientKeys[record] << 1) | 1u;
+		if (record >= m_Entities.size())
+			return 0;
+		return ((static_cast<uint64_t>(entt::to_integral(m_Entities[record])) << 8) | (m_Types[record] & 0xFFu)) << 1;
+	}
+
+	RenderData::LightRecord RenderLights::MakeTransientRecord(const TransientLight& light, LightShadowSettings& outShadow)
+	{
+		// A point light at its position, shaded and shadowed as PointLightComponent's (its ranges and defaults).
+		const glm::mat4 world = glm::translate(glm::mat4(1.0f), light.Position);
+		RenderData::LightRecord record = MakeRecord(world, true, light.Color, light.Intensity, light.Range, RenderData::c_LightPoint, 0.0f, 0.0f,
+			light.SourceRadius);
+		outShadow = LightShadowSettings {};
+		if (!light.CastShadows || record.SpotAngles.z == 0.0f)
+			return record;
+		record.SpotAngles.w = RenderData::c_LightRecordShadowed;
+		const auto sanitize = [](float value, float fallback, float maximum) { return std::isfinite(value) ? std::clamp(value, 0.0f, maximum) : fallback; };
+		outShadow.Bias = sanitize(light.ShadowBias, outShadow.Bias, 10.0f);
+		outShadow.NormalBias = sanitize(light.ShadowNormalBias, outShadow.NormalBias, 10.0f);
+		outShadow.FilterRadius = sanitize(light.ShadowFilterRadius, outShadow.FilterRadius, PointLightComponent::c_MaxShadowFilterRadius);
+		return record;
+	}
+
+	uint32_t RenderLights::SyncTransient(const Scene& scene)
+	{
+		m_DroppedTransient = TransientLightRegistry::Gather(scene, m_Gathered);
+		uint32_t updated = 0;
+		// Keys that went free their records first, so that new ones may reuse them.
+		size_t next = 0;
+		for (const auto& [key, record] : m_Transient)
+		{
+			while (next < m_Gathered.size() && m_Gathered[next].Key < key)
+				next++;
+			if (next < m_Gathered.size() && m_Gathered[next].Key == key)
+				continue;
+			ReleaseRecord(record);
+			updated++;
+		}
+		m_TransientScratch.clear();
+		m_TransientLights.clear();
+		for (const TransientLight& light : m_Gathered)
+		{
+			// Gather gives valid keys, sorted, each once.
+			const uint64_t key = light.Key;
+			LightShadowSettings shadow;
+			const RenderData::LightRecord record = MakeTransientRecord(light, shadow);
+			uint32_t index = FindTransient(key);
+			if (index == c_InvalidIndex)
+			{
+				index = AllocateRecord();
+				m_TransientKeys[index] = key;
+				m_Types[index] = RenderData::c_LightPoint;
+				m_Count++;
+			}
+			else if (RecordsEqual(m_Records[index], record) && m_ShadowSettings[index] == shadow)
+			{
+				m_TransientScratch.emplace_back(key, index);
+				m_TransientLights.push_back(light);
+				continue;
+			}
+			m_Records[index] = record;
+			m_ShadowSettings[index] = shadow;
+			UpdateShadowed(index);
+			LogChange(index);
+			updated++;
+			m_TransientScratch.emplace_back(key, index);
+			m_TransientLights.push_back(light);
+		}
+		m_Transient.swap(m_TransientScratch);
+		return updated;
 	}
 
 	uint32_t RenderLights::Sync(const Scene& scene, std::span<const entt::entity> transformChanges, bool allTransforms, bool drawnChanged)
@@ -337,8 +432,8 @@ namespace Strata
 			updated += UpdateRecord(scene, queued.Entity, queued.Type) ? 1u : 0u;
 		}
 		m_Queued.clear();
-		if (m_Count == 0)
-			return updated;
+		if (m_Count == m_Transient.size())
+			return updated + SyncTransient(scene); // No component light
 		if (allTransforms)
 		{
 			for (uint32_t index = 0; index < m_Entities.size(); index++)
@@ -346,7 +441,7 @@ namespace Strata
 				if (m_Entities[index] != entt::null)
 					updated += UpdateRecord(scene, m_Entities[index], m_Types[index]) ? 1u : 0u;
 			}
-			return updated;
+			return updated + SyncTransient(scene);
 		}
 		const auto updateLights = [&](entt::entity entity)
 		{
@@ -364,7 +459,7 @@ namespace Strata
 			for (const entt::entity entity : scene.GetInterpolatedEntities())
 				updateLights(entity);
 		}
-		return updated;
+		return updated + SyncTransient(scene);
 	}
 
 	void RenderLights::LogChange(uint32_t record)
@@ -410,6 +505,22 @@ namespace Strata
 		for (uint32_t index = 0; index < m_Entities.size(); index++)
 		{
 			const entt::entity entity = m_Entities[index];
+			if (m_TransientKeys[index] != 0)
+			{
+				count++;
+				const uint32_t found = FindTransient(m_TransientKeys[index]);
+				if (entity != entt::null || found != index)
+					return fail("transient light record " + std::to_string(index) + " is not found by its key");
+				const size_t place = static_cast<size_t>(std::lower_bound(m_Transient.begin(), m_Transient.end(),
+					std::pair<uint64_t, uint32_t>(m_TransientKeys[index], 0u)) - m_Transient.begin());
+				LightShadowSettings expectedShadow;
+				const RenderData::LightRecord expected = MakeTransientRecord(m_TransientLights[place], expectedShadow);
+				if (!RecordsEqual(expected, m_Records[index]) || !(expectedShadow == m_ShadowSettings[index]))
+					return fail("transient light record " + std::to_string(index) + " differs from its light");
+				if ((m_ShadowedIndex[index] != c_InvalidIndex) != (m_Records[index].SpotAngles.w == RenderData::c_LightRecordShadowed))
+					return fail("light record " + std::to_string(index) + " is listed among the shadowed lights wrongly");
+				continue;
+			}
 			if (entity == entt::null)
 			{
 				if (m_Records[index].SpotAngles.z != 0.0f)
@@ -432,6 +543,8 @@ namespace Strata
 		}
 		if (count != m_Count)
 			return fail("the light count differs from the records");
+		if (m_Transient.size() != m_TransientLights.size())
+			return fail("the transient lights' list is out of step with its records");
 		if (types != m_TypeCounts)
 			return fail("the light types' counts differ from the records");
 		for (uint32_t place = 0; place < m_Shadowed.size(); place++)

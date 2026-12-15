@@ -365,7 +365,7 @@ TEST_SUITE("Editor.VFX")
 		CHECK_FALSE(project.HasFolder("Effects"));
 	}
 
-	TEST_CASE("A placed Fire comes with its light, and a reused effect whose flipbooks were removed brings them back, one undo step each")
+	TEST_CASE("A placed Fire lights through its effect, and a reused effect whose flipbooks were removed brings them back, one undo step each")
 	{
 		VFXProject project("VFXFireLight", StartingFire::Preset);
 		EditorAssetManager& assets = *project.Context.GetAssetManager();
@@ -375,24 +375,26 @@ TEST_SUITE("Editor.VFX")
 		CHECK(placed["flipbooks"].empty());
 		const Entity fire = project.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(placed["id"]));
 		REQUIRE(fire);
-		const Entity light = project.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(placed["light"]));
-		REQUIRE(light);
-		CHECK(light.GetParent() == fire);
-		CHECK(light.GetName() == "Fire Light");
-		REQUIRE(light.HasComponent<PointLightComponent>());
-		const PointLightComponent& component = light.GetComponent<PointLightComponent>();
-		CHECK(component.Intensity == doctest::Approx(ParticleSystemEdit::FindPresetLight("Fire")->Light.Intensity));
-		CHECK(component.CastShadows);
-		CHECK(light.GetComponent<TransformComponent>().Translation == glm::vec3(0.0f, 1.2f, 0.0f));
-		CHECK(ParticleSystemEdit::FindPresetLight("fire") != nullptr);
-		CHECK(ParticleSystemEdit::FindPresetLight("Smoke") == nullptr);
-		// One step takes both back.
+		// The light is the effect's own (its Flames' Light module: warm, flickering, shadowed, 1.2 m up): no child entity.
+		CHECK_FALSE(placed.contains("light"));
+		CHECK(fire.GetChildren().empty());
+		const Ref<const ParticleSystemAsset> effect = project.Loaded(project.Fire);
+		REQUIRE(effect);
+		const std::vector<ParticleEmitterLight>& lights = effect->GetEmitterLights();
+		REQUIRE(lights.size() == 3);
+		CHECK(lights[0].Enabled);
+		CHECK(lights[0].CastShadows);
+		CHECK(lights[0].Flicker > 0.0f);
+		CHECK(lights[0].Offset == glm::vec3(0.0f, 1.2f, 0.0f));
+		CHECK(lights[0].Intensity.A == doctest::Approx(600.0f));
+		CHECK_FALSE(lights[1].Enabled);
+		CHECK_FALSE(lights[2].Enabled);
 		CHECK(project.Context.GetUndoStack().GetUndoName() == "Add Fire");
 		const size_t steps = project.Context.GetUndoStack().GetCount();
 		project.Run("edit.undo");
 		CHECK(project.Context.GetEditScene()->GetEntityCount() == entities);
 		project.Run("edit.redo");
-		CHECK(project.Context.GetEditScene()->GetEntityCount() == entities + 2);
+		CHECK(project.Context.GetEditScene()->GetEntityCount() == entities + 1);
 
 		// The flame's flipbook trashed (forced: the effect uses it): the next Fire reuses the effect and brings the flipbook
 		// back with its handle, in the placement's step.
@@ -409,7 +411,7 @@ TEST_SUITE("Editor.VFX")
 		CHECK(project.Context.GetUndoStack().GetUndoName() == "Add Fire");
 		project.Run("edit.undo");
 		CHECK_FALSE(assets.GetMetadata(c_FlameFlipbook).has_value());
-		CHECK(project.Context.GetEditScene()->GetEntityCount() == entities + 2);
+		CHECK(project.Context.GetEditScene()->GetEntityCount() == entities + 1);
 	}
 
 	TEST_CASE("vfx.create writes the preset's document in the background, never over a file, and undo trashes it")

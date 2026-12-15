@@ -449,23 +449,6 @@ namespace Strata
 			entity.MarkModified<TransformComponent>();
 			SceneEdit::MakeNameUnique(scene, entity);
 			result["id"] = UUIDToJson(entity.GetUUID());
-			if (const ParticleSystemEdit::PresetLight* light = ParticleSystemEdit::FindPresetLight(name))
-			{
-				Entity child = scene.CreateChildEntity(entity, std::string(light->Name));
-				if (!child)
-				{
-					EditorCommandResult failed = RollBackEdit(transaction, fmt::format("The scene is full: it holds at most {} entities{}", Scene::c_MaxEntities,
-						made.empty() ? std::string() : fmt::format(" ('{}' was made and stays)", made)), EditorCommandError::Failed);
-					result.erase("id");
-					failed.Value = result;
-					return failed;
-				}
-				transaction.TrackCreated(child.GetUUID());
-				child.AddComponent<PointLightComponent>(light->Light);
-				child.GetComponent<TransformComponent>().Translation = light->Translation;
-				child.MarkModified<TransformComponent>();
-				result["light"] = UUIDToJson(child.GetUUID());
-			}
 			return FinishEdit(context, transaction, std::move(result));
 		}
 
@@ -702,10 +685,9 @@ namespace Strata
 			"looks as the preset does and edits of one effect never change another's. A new asset is written in the background, with the "
 			"preset's flipbook textures the project lacks copied into Effects/Flipbooks and imported first (also for a reused effect whose "
 			"flipbooks were removed); one another call is still writing is waited for and shared. The entity's origin goes at translation (an "
-			"effect plays around its origin). Fire comes with a child \"Fire Light\" (a warm point light with shadows, 1.2 m up), as particles "
-			"light nothing around them. One undo step for the entity (and its light) with what was copied for it. Returns {id, asset, path, "
-			"created, flipbooks (the paths it copied), light (Fire's light entity)}; a failure after the asset was made names it in its message "
-			"and returns {asset, path}.",
+			"effect plays around its origin). Fire lights what is around it through its effect's Light module (a warm, flickering point light "
+			"with shadows, 1.2 m up). One undo step for the entity with what was copied for it. Returns {id, asset, path, created, flipbooks "
+			"(the paths it copied)}; a failure after the asset was made names it in its message and returns {asset, path}.",
 			ObjectSchema({
 				{ "preset", EnumSchema("The preset (case is ignored)", GetPresetList()) },
 				{ "translation", Vec3Schema("Where its origin goes, in world space (or under parent; default [0, 0, 0])") },

@@ -550,7 +550,7 @@ namespace Strata::ParticleGPU
 		Lifetime = 0, Speed, Size, SizeY, Rotation, AngularVelocity, Mass, Color, ShapeA, ShapeB, ShapeC, ShapeDirectionA,
 		ShapeDirectionB, VelocityX, VelocityY, VelocityZ, OrbitalX, OrbitalY, OrbitalZ, Radial, SpeedLimit, GravityMultiplier,
 		Drag, NoiseStrength, Bounce, ColorOverLife, AlphaOverLife, SizeOverLife, SizeYOverLife, RotationOverLife, StartFrame,
-		SubEmitter, BurstCount, BurstProbability, SpawnRate
+		SubEmitter, BurstCount, BurstProbability, SpawnRate, LightIntensity, LightFlicker
 	};
 
 	// PCG's output permutation of one 32-bit word (O'Neill, "PCG: A Family of Simple Fast Space-Efficient Statistically Good

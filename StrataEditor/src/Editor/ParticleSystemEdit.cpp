@@ -281,29 +281,6 @@ namespace Strata
 			return content;
 		}
 
-		const PresetLight* FindPresetLight(std::string_view preset)
-		{
-			// The Showcase fire pit's light (Tools/GenerateShowcaseProps.py, its scene's Fire entity): its color, height and
-			// source, brighter (600 cd, the Showcase's is 400) so that the ground it lights weighs more in a new project's auto
-			// exposure, and with a narrower shadow filter: on open ground the widest (8 texels) darkens everything beyond the
-			// square right below the light.
-			static const PresetLight s_FireLight = []()
-			{
-				PresetLight light;
-				light.Name = "Fire Light";
-				light.Translation = glm::vec3(0.0f, 1.2f, 0.0f);
-				light.Light.Color = glm::vec3(1.0f, 0.55f, 0.25f);
-				light.Light.Intensity = 600.0f;
-				light.Light.Range = 12.0f;
-				light.Light.SourceRadius = 0.25f;
-				light.Light.CastShadows = true;
-				light.Light.ShadowNormalBias = 3.0f;
-				light.Light.ShadowFilterRadius = 3.0f;
-				return light;
-			}();
-			return FindPresetName(preset) == "Fire" ? &s_FireLight : nullptr;
-		}
-
 		std::optional<std::vector<PresetFlipbook>> FindPresetFlipbooks(const std::filesystem::path& presetsDirectory, const nlohmann::json& content,
 			std::string* outError)
 		{

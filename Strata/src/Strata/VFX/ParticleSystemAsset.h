@@ -102,6 +102,26 @@ namespace Strata
 		AssetHandle NormalMap = UUID::Null();
 	};
 
+	// An emitter's Light module as the CPU evaluates it (ParticleWorld): one point light per effect instance, at Offset in the
+	// effect's frame, while the emitter spawns (fading in and out), its intensity over the emitter's cycle times a flicker.
+	struct ParticleEmitterLight
+	{
+		bool Enabled = false;     // The emitter has an enabled Light module (and spawns by itself)
+		glm::vec3 Color = glm::vec3(1.0f);  // Linear
+		ParticleGPU::GPUValue Intensity;    // Candela; rows in the asset's curve rows, curves over the cycle
+		float Range = 10.0f;      // Meters
+		glm::vec3 Offset = glm::vec3(0.0f); // In the effect's frame, meters
+		float SourceRadius = 0.0f;
+		float Flicker = 0.0f;     // The flicker's depth: the intensity varies by up to this share
+		float FlickerRate = 0.0f; // Changes per second of the effect's time
+		float FadeIn = 0.0f;      // Seconds of the effect's time to full intensity once spawning starts
+		float FadeOut = 0.0f;     // Seconds to none once spawning ends
+		bool CastShadows = false;
+		float ShadowBias = 1.0f;
+		float ShadowNormalBias = 1.5f;
+		float ShadowFilterRadius = 1.5f;
+	};
+
 	// A particle effect (".stparticles", AssetType::ParticleSystem): user parameters and emitters, each with its simulation
 	// settings, an ordered stack of modules (ParticleModuleRegistry) and a renderer. A small engine-native JSON document:
 	//   { "Strata": { "Format": "ParticleSystem", "Version": 1 },
@@ -114,8 +134,8 @@ namespace Strata
 	// out-of-range counts, names taken twice and sub-emitter cycles are errors.
 	//
 	// Loading bakes it for the GPU (ParticleSceneGPU.h): every emitter's GPUEmitterParams, the curve and gradient rows its
-	// values use (ParticleGPU::c_CurveSamples samples each, indices relative to the asset's rows), and the CPU's spawn
-	// settings. A loaded asset is immutable: edits publish a new one (AssetManager::ReplaceLoadedAsset), with a new GetBakeID.
+	// values use (ParticleGPU::c_CurveSamples samples each, indices relative to the asset's rows), and the CPU's spawn and
+	// light settings. A loaded asset is immutable: edits publish a new one (AssetManager::ReplaceLoadedAsset), with a new GetBakeID.
 	class ParticleSystemAsset : public Asset
 	{
 	public:
@@ -161,6 +181,8 @@ namespace Strata
 		// The baked form: one entry per emitter, in the document's order.
 		const std::vector<ParticleGPU::GPUEmitterParams>& GetEmitterParams() const { return m_Params; }
 		const std::vector<ParticleEmitterSpawn>& GetEmitterSpawns() const { return m_Spawns; }
+		// One per emitter (Enabled where it has a Light module).
+		const std::vector<ParticleEmitterLight>& GetEmitterLights() const { return m_Lights; }
 		const std::vector<float>& GetCurveRows() const { return m_CurveRows; }        // GetCurveRowCount() * c_CurveSamples
 		const std::vector<glm::vec4>& GetGradientRows() const { return m_GradientRows; } // GetGradientRowCount() * c_CurveSamples
 		uint32_t GetCurveRowCount() const { return static_cast<uint32_t>(m_CurveRows.size() / ParticleGPU::c_CurveSamples); }
@@ -187,6 +209,7 @@ namespace Strata
 		std::vector<std::string> m_Warnings;
 		std::vector<ParticleGPU::GPUEmitterParams> m_Params;
 		std::vector<ParticleEmitterSpawn> m_Spawns;
+		std::vector<ParticleEmitterLight> m_Lights;
 		std::vector<float> m_CurveRows;
 		std::vector<glm::vec4> m_GradientRows;
 		uint32_t m_TotalCapacity = 0;

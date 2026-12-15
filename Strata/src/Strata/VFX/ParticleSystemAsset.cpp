@@ -716,6 +716,8 @@ namespace Strata
 
 		m_Params.assign(emitterCount, ParticleGPU::GPUEmitterParams());
 		m_Spawns.assign(emitterCount, ParticleEmitterSpawn());
+		m_Lights.assign(emitterCount, ParticleEmitterLight());
+		const ParticleModuleDescriptor* lightDescriptor = registry.Find("Light");
 		const std::optional<ParticleModuleData> defaultInitial = registry.MakeDefault("Initial");
 		const ParticleModuleDescriptor* spawnDescriptor = registry.Find("Spawn");
 		const ParticleModuleDescriptor* simulationDescriptor = registry.Find("Simulation");
@@ -795,6 +797,35 @@ namespace Strata
 				}
 			}
 			spawn.MaxLifetime = std::max(largestWithDefault(params.Initial.Lifetime, tables.GetCurveRows()), 0.001f);
+
+			// The CPU's light (registries without the module have none). A child emitter has no cycle of its own to light over.
+			const ParticleModuleData* lightModule = lightDescriptor ? emitter.FindModule("Light") : nullptr;
+			if (lightModule && lightModule->Enabled && spawn.Child && outWarnings)
+				outWarnings->push_back(fmt::format("Emitter \"{}\" spawns only from sub-emitter events: its Light module is not used", emitter.Name));
+			if (lightModule && lightModule->Enabled && !spawn.Child)
+			{
+				const std::span<const ParticleFieldValue> fields = lightModule->Fields;
+				ParticleEmitterLight& light = m_Lights[index];
+				std::string error;
+				if (!tables.BakeValue(ParticleFields::GetValue(fields, *lightDescriptor, "Intensity"), 1.0f, light.Intensity, &error))
+				{
+					Fail(outError, fmt::format("Emitter \"{}\": Light: {}", emitter.Name, error));
+					return false;
+				}
+				light.Enabled = emitter.Enabled;
+				light.Color = ParticleFields::GetVector3(fields, *lightDescriptor, "Color");
+				light.Range = ParticleFields::GetFloat(fields, *lightDescriptor, "Range");
+				light.Offset = ParticleFields::GetVector3(fields, *lightDescriptor, "Offset");
+				light.SourceRadius = ParticleFields::GetFloat(fields, *lightDescriptor, "SourceRadius");
+				light.Flicker = ParticleFields::GetFloat(fields, *lightDescriptor, "Flicker");
+				light.FlickerRate = ParticleFields::GetFloat(fields, *lightDescriptor, "FlickerRate");
+				light.FadeIn = ParticleFields::GetFloat(fields, *lightDescriptor, "FadeIn");
+				light.FadeOut = ParticleFields::GetFloat(fields, *lightDescriptor, "FadeOut");
+				light.CastShadows = ParticleFields::GetBool(fields, *lightDescriptor, "CastShadows");
+				light.ShadowBias = ParticleFields::GetFloat(fields, *lightDescriptor, "ShadowBias");
+				light.ShadowNormalBias = ParticleFields::GetFloat(fields, *lightDescriptor, "ShadowNormalBias");
+				light.ShadowFilterRadius = ParticleFields::GetFloat(fields, *lightDescriptor, "ShadowFilterRadius");
+			}
 		}
 
 		// Derived capacities: the peak rate (the rate's largest value, and rate over distance at c_AssumedEmitterSpeed) times
@@ -888,7 +919,8 @@ namespace Strata
 	AssetMemoryUsage ParticleSystemAsset::GetMemoryUsage() const
 	{
 		uint64_t bytes = sizeof(ParticleSystemAsset) + m_Params.capacity() * sizeof(ParticleGPU::GPUEmitterParams)
-			+ m_Spawns.capacity() * sizeof(ParticleEmitterSpawn) + m_CurveRows.capacity() * sizeof(float) + m_GradientRows.capacity() * sizeof(glm::vec4)
+			+ m_Spawns.capacity() * sizeof(ParticleEmitterSpawn) + m_Lights.capacity() * sizeof(ParticleEmitterLight)
+			+ m_CurveRows.capacity() * sizeof(float) + m_GradientRows.capacity() * sizeof(glm::vec4)
 			+ m_Data.Emitters.capacity() * sizeof(ParticleEmitterData) + m_Data.Parameters.capacity() * sizeof(ParticleParameter);
 		for (const ParticleEmitterData& emitter : m_Data.Emitters)
 		{

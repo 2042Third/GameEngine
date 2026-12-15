@@ -8,6 +8,7 @@
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Entity.h"
 #include "Strata/Scene/Scene.h"
+#include "Strata/Renderer/TransientLights.h"
 #include "Strata/VFX/EffectsSystem.h"
 #include "Strata/VFX/ParticleModules.h"
 #include "Strata/VFX/ParticleSceneGPU.h"
@@ -690,6 +691,40 @@ TEST_SUITE("VFX.System")
 			empty.OnUpdateRuntime(empty.GetFixedTimestep());
 		CHECK(ParticleWorld::Find(empty) == nullptr);
 		empty.OnRuntimeStop();
+	}
+
+	TEST_CASE("A running effect's Light module reaches the renderer through the transient light registry, and goes when play stops")
+	{
+		nlohmann::json light = { { "Type", "Light" }, { "Intensity", 300.0f }, { "Offset", { 0.0f, 1.0f, 0.0f } }, { "Flicker", 0.0f },
+			{ "FadeIn", 0.0f } };
+		EffectScene assets(MakeSimpleContent(10.0f, 1.0f, true, 2.0f, nlohmann::json::array({ light })));
+		Scene scene;
+		Entity fire = scene.CreateEntity("Fire");
+		fire.GetComponent<TransformComponent>().Translation = glm::vec3(2.0f, 0.0f, 0.0f);
+		fire.AddComponent<ParticleSystemComponent>().Effect = c_Effect;
+		std::vector<TransientLight> lights;
+		CHECK(TransientLightRegistry::Gather(scene, lights) == 0);
+		CHECK(lights.empty()); // Not running: no world
+		scene.OnRuntimeStart(SceneRuntimeMode::Simulate);
+		scene.OnUpdateRuntime(scene.GetFixedTimestep());
+		scene.OnUpdateRuntime(scene.GetFixedTimestep());
+		CHECK(TransientLightRegistry::Gather(scene, lights) == 0);
+		REQUIRE(lights.size() == 1);
+		CHECK(lights[0].Position == glm::vec3(2.0f, 1.0f, 0.0f));
+		CHECK(lights[0].Intensity == doctest::Approx(300.0f));
+		CHECK(lights[0].Key != 0);
+		// An inactive entity's effect is held: its light is off.
+		fire.SetActive(false);
+		scene.OnUpdateRuntime(scene.GetFixedTimestep());
+		TransientLightRegistry::Gather(scene, lights);
+		CHECK(lights.empty());
+		fire.SetActive(true);
+		scene.OnUpdateRuntime(scene.GetFixedTimestep());
+		TransientLightRegistry::Gather(scene, lights);
+		CHECK(lights.size() == 1);
+		scene.OnRuntimeStop();
+		TransientLightRegistry::Gather(scene, lights);
+		CHECK(lights.empty());
 	}
 
 	TEST_CASE("The records of a step are the same whether the scene ran its steps in one update or one per update")

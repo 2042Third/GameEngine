@@ -11,9 +11,6 @@
 #include "Perf/RendererPerfUtils.h"
 #include "Perf/SceneGenerators.h"
 #include "VFX/ParticleRenderFixtures.h"
-#if ST_TESTS_HAVE_EDITOR
-	#include "Editor/ParticleSystemEdit.h"
-#endif
 
 #include "Strata/Core/FileSystem.h"
 #include "Strata/Core/FrameProfiler.h"
@@ -326,8 +323,7 @@ TEST_SUITE("PerfGPU.VFX")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-#if ST_TESTS_HAVE_EDITOR
-	// The editor's presets (StrataEditorCore's light for Fire): builds without the editor leave this case out.
+	// The presets the editor places (Presets/VFX), Fire with its Light module's light.
 	TEST_CASE("The editor's effect presets at 3840x2160: each one 6 m away, filling the view as the look-dev's far shots do")
 	{
 		GPUContext gpu;
@@ -367,17 +363,11 @@ TEST_SUITE("PerfGPU.VFX")
 			CHECK((ReplaceTextureHandles(content, textures) > 0) == (std::string_view(preset.Name) != "Sparks"));
 			const AssetHandle effect = assets.Add(CreateEffect(content), preset.Name);
 
-			// The preset at noon on a ground, as placed in a new project (Fire with its light, as vfx.addPreset adds it).
+			// The preset at noon on a ground, as placed in a new project (Fire with its Light module's light).
 			Scene scene;
 			scene.GetSettings().FixedTimestep = 1.0f / 60.0f;
 			scene.CreateEntity(preset.Name).AddComponent<ParticleSystemComponent>().Effect = effect;
 			AddMesh(scene, ground, groundMaterialHandle, glm::vec3(0.0f), "Ground");
-			if (const ParticleSystemEdit::PresetLight* light = ParticleSystemEdit::FindPresetLight(preset.Name))
-			{
-				Entity fireLight = scene.CreateEntity(std::string(light->Name));
-				fireLight.GetComponent<TransformComponent>().Translation = light->Translation;
-				fireLight.AddComponent<PointLightComponent>(light->Light);
-			}
 			AddSun(scene, SunDirection(40.0f, 16.0f), 120000.0f, true);
 			scene.CreateEntity("Sky").AddComponent<SkyLightComponent>();
 			scene.CreateEntity("Post Process").AddComponent<PostProcessComponent>();
@@ -416,7 +406,6 @@ TEST_SUITE("PerfGPU.VFX")
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
-#endif
 
 	TEST_CASE("A view's culling of 4,096 idle effects: the CPU side of a frame's particles")
 	{

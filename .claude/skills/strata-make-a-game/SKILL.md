@@ -356,9 +356,9 @@ you can go on with `{"wait": false}` and watch `editor.status`'s `saving` (the s
   with it, sharp at their casters' feet (each such shadowed lamp costs up to about 0.2 ms of GPU time at 1920 x 1080
   where its light reaches).
 - Flames, smoke, sparks and dust are particle effects (`vfx.addPreset`; skill `strata-editor-automation`, "Particle
-  effects"), never emissive cones or entity cubes. Give a fire its light as well (a point light at the flames, with the
-  `SourceRadius` above, standing above the flames' middle with `ShadowFilterRadius` 8, or the stones around a pit throw a
-  black star; `vfx.addPreset` Fire adds such a light as its child). The presets are textured (their flipbooks come into
+  effects"), never emissive cones or entity cubes. A fire lights its surroundings through its effect's Light module (a
+  flickering point light with the flames' `SourceRadius`; `vfx.addPreset` Fire has one), or through a point light at the
+  flames standing above their middle. The presets are textured (their flipbooks come into
   `Effects/Flipbooks` with the first placement); the Showcase sample's fire pit (`Assets/Effects/Campfire`, its flipbooks
   in `Assets/Generated/VFX/`; `asset.import {directories: [...]}` of both folders brings them with their `.meta` files) is
   another worked fire, its values in Docs/Manual/Effects.md ("Textures and flipbooks"); textured flames take about 1,500

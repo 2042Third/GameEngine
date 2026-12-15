@@ -3563,8 +3563,8 @@ namespace Strata
 		if (!m_GPULightsFrame && !m_LocalShadowLights.empty())
 		{
 			// Through a table by light record, filled for the frame's shadowed lights and cleared after.
-			if (m_LocalShadowRecordSlots.size() < renderScene.GetLights().GetCount())
-				m_LocalShadowRecordSlots.resize(renderScene.GetLights().GetCount(), 0u);
+			if (m_LocalShadowRecordSlots.size() < renderScene.GetLights().GetCapacity())
+				m_LocalShadowRecordSlots.resize(renderScene.GetLights().GetCapacity(), 0u);
 			for (uint32_t slot = 0; slot < m_LocalShadowLights.size(); slot++)
 			{
 				if (m_LocalShadowLights[slot].Strength > 0.0f && m_LocalShadowLights[slot].Record < m_LocalShadowRecordSlots.size())

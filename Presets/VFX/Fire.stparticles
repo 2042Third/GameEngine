@@ -269,6 +269,31 @@
 							}
 						],
 						"Type": "SubEmitters"
+					},
+					{
+						"CastShadows": true,
+						"Color": [
+							1,
+							0.55,
+							0.25
+						],
+						"Enabled": true,
+						"FadeIn": 0.25,
+						"FadeOut": 0.5,
+						"Flicker": 0.3,
+						"FlickerRate": 6,
+						"Intensity": 600,
+						"Offset": [
+							0,
+							1.2,
+							0
+						],
+						"Range": 12,
+						"ShadowBias": 1,
+						"ShadowFilterRadius": 3,
+						"ShadowNormalBias": 3,
+						"SourceRadius": 0.25,
+						"Type": "Light"
 					}
 				],
 				"Name": "Flames",

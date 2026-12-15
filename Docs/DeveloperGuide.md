@@ -4190,6 +4190,26 @@ the simulation, the renderer, the editor and scripts build on.
   announced as destroyed loses its instance at once and answers without a reason (it gets one again at the next step
   should it survive); after `OnRuntimeStop` every call fails without a reason. `SpawnDecal` fails and `ClearDecals` does
   nothing until a renderer keeps transient decals. Tests: `VFX.Control`, `Scripting.Effects`.
+- **Lights.** An emitter's `Light` module (CPU only: no GPU flag, read by `ParticleSystemAsset::Bake` into
+  `GetEmitterLights`; child emitters' are ignored with a warning) gives its instance a point light: Color, Intensity in
+  candela (a `ParticleValue` over the emitter's cycle, its random value drawn per cycle), Range, an Offset in the
+  effect's space, SourceRadius, the PointLightComponent's shadow settings and a flicker. `ParticleWorld::StepLights`
+  steps it at the fixed step only: a level faded in over FadeIn while the emitter spawns and out over FadeOut once it
+  stops (held: off at once; paused: kept; a prewarmed loop starts lit), times `1 + Flicker * noise(time * FlickerRate)`
+  (two octaves of value noise from `ParticleRandom` with the `LightFlicker` stream, a function of the effect's time and
+  seed, never a stateful generator), times the instance's Brightness, its color times its Tint.
+  `GetTransientLights(stepAlpha)` draws it between its last two steps' intensities at the instance's drawn pose, keyed
+  by its entity's UUID and emitter (a one-shot's by its ID), so the key, and with it the light's shadow slot, stays the
+  same while it lives. The renderer reaches the lights through `TransientLightRegistry` (`Renderer/TransientLights.h`,
+  the source `RegisterVFXModule` registers as "Effects"): `RenderLights` keeps a record per transient light beside the
+  components' (logged only when it changed, freed when its key goes), at most `c_MaxLightsPerScene` (64) a scene, the
+  smallest keys kept so the same ones stay from frame to frame. Shadows go through the local shadows' slots and
+  hysteresis like any light's: they rank lights by `RenderLights::GetShadowKey` (entity and type, or the transient key),
+  and a flicker changes no view (the views depend on where a light is and its range, not its intensity). The Fire
+  preset's flames carry its light (no child light entity). Tests: `VFX.World` (stepping, fades, flicker, keys,
+  determinism), `VFX.System` (the registry's source), `Renderer.RenderScene` (records, changes, the cap),
+  `GPU.SceneRenderer.LocalShadows` (shading and shadows as a component's, the slot kept through a flicker),
+  `GPU.FeatureTest`.
 - **End to end.** The Effects system (Play, Simulate) or the editor's preview (edited scenes) steps the scene's world;
   every view's particle pass simulates it on the GPU and draws it. `GPU.VFX.EndToEnd` checks the whole path: one
   simulation a frame for every view and the same image in each, the same image run after run and for any grouping of
@@ -4273,8 +4293,8 @@ editor, previewed in the Scene view while the scene is edited.
   `AssetFolderCreateAction`s that keep a folder something else went into, and `AssetCreateAction`s), and
   `vfx.addPreset` joins the entity's step to it (`UndoStack::CombineLatest`), so Shift+A is one step. A preset whose files
   are missing fails with the path it lacks and leaves nothing; a flipbook that fails to import fails the copy, and every
-  flipbook that came in is the failure's own undo step. Fire's entity gets a child Point Light
-  (`ParticleSystemEdit::FindPresetLight`) in the same step, as particles light nothing. `vfx.addPreset` and the menu reuse
+  flipbook that came in is the failure's own undo step. Fire lights its surroundings through its flames' Light module
+  (see Lights above), so the placement is one entity. `vfx.addPreset` and the menu reuse
   `Effects/<Preset>.stparticles` only while it still holds the preset as made (`ParticleSystemEdit::MatchesPresetContent`;
   flipbooks of it removed since are copied back first, in the placement's step), else
   the first of `<Preset> 2`, `<Preset> 3`... that does, or a fresh copy at the first free name, so a placed preset always

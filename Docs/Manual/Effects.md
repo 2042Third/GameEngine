@@ -19,10 +19,10 @@ API for agents.
   normals) and imports them, which takes a moment; the effect appears once they are in. If you deleted them since, the
   next placement brings them back. **Ctrl+Z** takes the whole placement back: the entity, the effect, the flipbooks it
   copied and the folders it made for them.
-- **Fire comes with its light** when placed from Shift+A (an effect dragged from the Content Browser comes alone): a
-  child entity, *Fire Light*, a warm Point Light 1.2 m above the flames (600 candela, Source Radius 0.25 m, shadows
-  with a Shadow Filter Radius of 3), so the fire lights the ground and what stands around it. Particles light nothing themselves; the light is steady (it does not flicker with the flames). Delete it for a
-  fire that should not light its surroundings, or change it like any light.
+- **Fire lights what is around it**: its flames' **Light** module gives it a warm light 1.2 m above them (600 candela,
+  Source Radius 0.25 m, with shadows) that flickers with the flames, comes up as the fire starts and dies down when it
+  stops. Change it, or remove the module for a fire that should not light its surroundings, in the effect's Flames
+  emitter (see "Lights" below).
 - The Content Browser's **New > Particle Effect** makes an effect (Empty or a preset, with its flipbooks) in the open
   folder without placing it; drag it into the Scene view to place it.
 - The presets come with Strata, in the `Presets/VFX` folder beside the editor. Change your project's copy, not those
@@ -78,6 +78,22 @@ Effects play in the Scene view while you edit, without pressing Play, and never 
   particle covers enough pixels to show them; tiny particles stay dots.
 - **Blend** goes from alpha blending (0: smoke, dust) to adding light (1: sparks, flames).
 - The graphics quality's **Effects density** (see [Graphics.md](Graphics.md)) spawns fewer particles on Low.
+
+## Lights
+
+Particles themselves light nothing around them. An emitter's **Light** module gives its effect a point light, as a
+fire, a lantern or a magic glow has:
+
+- **Color** and **Intensity** (candela, as a Point Light's; a range or a curve over the emitter's cycle), **Range**,
+  **Offset** (where the light is, from the effect's origin; it turns and scales with the entity) and **Source Radius**.
+- **Flicker** (0 steady, 0.3 a lively fire: up to 30% brighter or darker) at **Flicker Rate** times a second. The
+  flicker follows the effect's time, so a replay flickers the same way.
+- **Fade In** and **Fade Out**: seconds the light takes to come up when the emitter starts spawning and to die down when
+  it stops. A paused effect keeps its light; an inactive entity's effect has none.
+- **Cast Shadows** with **Shadow Bias**, **Shadow Normal Bias** and **Shadow Filter Radius**, as a Point Light's. A
+  flickering light keeps its shadow; it takes one of the scene's shadowed lights' places like any point light.
+- The entity's Particle System **Tint** colors the light and its **Brightness** scales it. A scene draws at most 64 such
+  lights at once.
 
 ## Textures and flipbooks
 

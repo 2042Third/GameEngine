@@ -13,6 +13,7 @@
 #include "Strata/Renderer/RenderLights.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RendererComponents.h"
+#include "Strata/Renderer/TransientLights.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Scene.h"
 
@@ -30,6 +31,7 @@
 #include <cstring>
 #include <limits>
 #include <random>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -1366,6 +1368,111 @@ TEST_SUITE("Renderer.RenderScene")
 		clone->Sync(nullptr);
 		CHECK(clone->GetLights().GetRecords()[0].PositionRange.w == 2.0f);
 		CHECK(RenderScene::Get(*source).GetLights().GetRecords()[0].PositionRange.w == PointLightComponent().Range);
+	}
+
+	TEST_CASE("Transient lights are point light records kept by key: added, changed, capped and freed with their sources' lights")
+	{
+		Scene scene("Transient");
+		Entity lamp = scene.CreateEntity("Lamp");
+		lamp.AddComponent<PointLightComponent>();
+		std::vector<TransientLight> given;
+		const Scene* lit = &scene;
+		REQUIRE(TransientLightRegistry::Register("Tests.RenderScene", [&](const Scene& asked, std::vector<TransientLight>& outLights)
+		{
+			if (&asked == lit)
+				outLights.insert(outLights.end(), given.begin(), given.end());
+		}));
+		CHECK_FALSE(TransientLightRegistry::Register("", [](const Scene&, std::vector<TransientLight>&) {}));
+		CHECK_FALSE(TransientLightRegistry::Register("Tests.Empty", TransientLightSource()));
+		const auto make = [](uint64_t key, float x)
+		{
+			TransientLight light;
+			light.Key = key;
+			light.Position = glm::vec3(x, 1.0f, 0.0f);
+			light.Color = glm::vec3(1.0f, 0.5f, 0.25f);
+			light.Intensity = 100.0f;
+			light.Range = 5.0f;
+			light.SourceRadius = 0.1f;
+			return light;
+		};
+		// Two lights, one shadowed; a key of 0 and one at the limit are dropped, a key given twice keeps its first light.
+		given = { make(7, 1.0f), make(3, 2.0f), make(0, 3.0f), make(TransientLightRegistry::c_KeyLimit, 4.0f), make(7, 5.0f) };
+		given[1].CastShadows = true;
+		RenderScene& renderScene = RenderScene::Get(scene);
+		renderScene.Sync(nullptr);
+		const RenderLights& lights = renderScene.GetLights();
+		CHECK(lights.GetCount() == 3);
+		CHECK(lights.GetTransientCount() == 2);
+		CHECK(lights.GetTypeCount(RenderData::c_LightPoint) == 1); // The components' alone
+		const uint32_t first = lights.FindTransient(7);
+		const uint32_t second = lights.FindTransient(3);
+		REQUIRE(first != RenderLights::c_InvalidIndex);
+		REQUIRE(second != RenderLights::c_InvalidIndex);
+		CHECK(lights.FindTransient(0) == RenderLights::c_InvalidIndex);
+		CHECK(lights.GetEntity(first) == static_cast<entt::entity>(entt::null));
+		CHECK(lights.GetType(first) == RenderData::c_LightPoint);
+		const RenderData::LightRecord& record = lights.GetRecords()[first];
+		CHECK(record.PositionRange == glm::vec4(1.0f, 1.0f, 0.0f, 5.0f));
+		CHECK(record.SpotAngles.z == RenderData::c_LightRecordDrawn);
+		CHECK(record.Bounds == glm::vec4(1.0f, 1.0f, 0.0f, 5.0f));
+		CHECK(lights.GetShadowedRecords().size() == 1);
+		CHECK(lights.GetShadowedRecords()[0] == second);
+		// Shadow keys tell every light apart: the entity's lamp, and each transient key.
+		const uint32_t lampRecord = lights.Find(lamp.GetHandle(), RenderData::c_LightPoint);
+		std::set<uint64_t> keys = { lights.GetShadowKey(first), lights.GetShadowKey(second), lights.GetShadowKey(lampRecord) };
+		CHECK(keys.size() == 3);
+		std::string error;
+		CHECK_MESSAGE(renderScene.Validate(&error), error);
+
+		// An unchanged light logs nothing; a changed one logs its record alone, in place.
+		uint64_t version = lights.GetVersion();
+		renderScene.Sync(nullptr);
+		std::vector<uint32_t> changes;
+		REQUIRE(lights.GetChanges(version, changes));
+		CHECK(changes.empty());
+		given[0].Intensity = 70.0f;
+		renderScene.Sync(nullptr);
+		REQUIRE(lights.GetChanges(version, changes));
+		CHECK(changes == std::vector<uint32_t> { first });
+		CHECK(lights.FindTransient(7) == first);
+		CHECK_MESSAGE(renderScene.Validate(&error), error);
+		// No light: kept, not drawn.
+		given[0].Intensity = 0.0f;
+		renderScene.Sync(nullptr);
+		CHECK(lights.GetRecords()[first].SpotAngles.z == 0.0f);
+
+		// A light that went frees its record (the next light reuses it); the shadowed list follows.
+		given.erase(given.begin() + 1);
+		renderScene.Sync(nullptr);
+		CHECK(lights.GetTransientCount() == 1);
+		CHECK(lights.FindTransient(3) == RenderLights::c_InvalidIndex);
+		CHECK(lights.GetShadowedRecords().empty());
+		CHECK(lights.GetCount() == 2);
+		given.push_back(make(11, 6.0f));
+		renderScene.Sync(nullptr);
+		CHECK(lights.FindTransient(11) == second);
+		CHECK_MESSAGE(renderScene.Validate(&error), error);
+
+		// At most c_MaxLightsPerScene, the smallest keys: the same ones from sync to sync.
+		given.clear();
+		for (uint64_t key = 1; key <= TransientLightRegistry::c_MaxLightsPerScene + 5; key++)
+			given.push_back(make((TransientLightRegistry::c_MaxLightsPerScene + 6 - key) * 1000, static_cast<float>(key)));
+		renderScene.Sync(nullptr);
+		CHECK(lights.GetTransientCount() == TransientLightRegistry::c_MaxLightsPerScene);
+		CHECK(lights.GetDroppedTransientCount() == 5);
+		CHECK(lights.FindTransient(1000) != RenderLights::c_InvalidIndex);
+		CHECK(lights.FindTransient((TransientLightRegistry::c_MaxLightsPerScene + 1) * 1000) == RenderLights::c_InvalidIndex);
+		CHECK_MESSAGE(renderScene.Validate(&error), error);
+
+		// Another scene's lights are not this one's; a source that gives nothing frees them all.
+		lit = nullptr;
+		renderScene.Sync(nullptr);
+		CHECK(lights.GetTransientCount() == 0);
+		CHECK(lights.GetDroppedTransientCount() == 0);
+		CHECK(lights.GetCount() == 1);
+		CHECK_MESSAGE(renderScene.Validate(&error), error);
+		CHECK(TransientLightRegistry::Unregister("Tests.RenderScene"));
+		CHECK_FALSE(TransientLightRegistry::Unregister("Tests.RenderScene"));
 	}
 
 	TEST_CASE("Rect lights are render scene records of their own type: face, luminance, bounds and their changes")

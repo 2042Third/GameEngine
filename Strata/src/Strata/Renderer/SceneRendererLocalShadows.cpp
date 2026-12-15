@@ -372,15 +372,14 @@ namespace Strata
 
 	uint32_t SceneRenderer::RankLocalShadowLights(const RenderLights& lights, const SceneCamera& camera, const Frustum& frustum, bool spread, float fadeStep)
 	{
-		// The lights holding a shadow by (entity, type), for a lookup per shadowed light in view.
-		const auto keyOf = [](entt::entity entity, uint32_t type) { return (static_cast<uint64_t>(entt::to_integral(entity)) << 8) | (type & 0xFFu); };
+		// The lights holding a shadow by their keys (component lights by entity and type, transient ones by their own key), for a
+		// lookup per shadowed light in view.
 		m_LocalShadowLightIndex.clear();
 		for (uint32_t index = 0; index < m_LocalShadowLights.size(); index++)
-			m_LocalShadowLightIndex.emplace_back(keyOf(m_LocalShadowLights[index].Entity, m_LocalShadowLights[index].Type), index);
+			m_LocalShadowLightIndex.emplace_back(m_LocalShadowLights[index].Key, index);
 		std::sort(m_LocalShadowLightIndex.begin(), m_LocalShadowLightIndex.end());
-		const auto findHeld = [&](entt::entity entity, uint32_t type)
+		const auto findHeld = [&](uint64_t key)
 		{
-			const uint64_t key = keyOf(entity, type);
 			const auto it = std::lower_bound(m_LocalShadowLightIndex.begin(), m_LocalShadowLightIndex.end(), std::pair<uint64_t, uint32_t>(key, 0u));
 			return it != m_LocalShadowLightIndex.end() && it->first == key ? it->second : c_NoLocalShadowLight;
 		};
@@ -404,7 +403,7 @@ namespace Strata
 			if (!frustum.IsSphereVisible(glm::vec3(bounds), bounds.w))
 				continue;
 			const float importance = GetLocalShadowImportance(camera, records[record]);
-			const uint32_t held = findHeld(lights.GetEntity(record), lights.GetType(record));
+			const uint32_t held = findHeld(lights.GetShadowKey(record));
 			candidates.push_back(Candidate { record, importance, held != c_NoLocalShadowLight ? importance * c_LocalShadowKeepRatio : importance, held });
 		}
 		std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b)
@@ -509,7 +508,7 @@ namespace Strata
 			}
 			const Candidate& candidate = candidates[place.Candidate];
 			LocalShadowLight& light = m_LocalShadowScratch.emplace_back();
-			light.Entity = lights.GetEntity(candidate.Record);
+			light.Key = lights.GetShadowKey(candidate.Record);
 			light.Type = lights.GetType(candidate.Record);
 			light.ViewCount = HasSixViews(light.Type) ? RenderData::c_LocalShadowFaces : 1u;
 			light.Record = candidate.Record;

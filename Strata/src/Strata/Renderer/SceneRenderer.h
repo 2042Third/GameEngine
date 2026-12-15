@@ -1509,7 +1509,7 @@ namespace Strata
 		// view and fade it out, keeping their tiles until it is gone.
 		struct LocalShadowLight
 		{
-			entt::entity Entity = entt::null; // With Type, which light it is
+			uint64_t Key = 0;                 // Which light it is (RenderLights::GetShadowKey)
 			uint32_t Type = 0;
 			uint32_t Record = 0;              // RenderLights' record this frame
 			float Importance = 0.0f;          // GetLocalShadowImportance this frame

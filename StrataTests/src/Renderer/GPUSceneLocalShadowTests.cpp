@@ -6,7 +6,10 @@
 #include "Strata/Math/Math.h"
 #include "Strata/Renderer/Material.h"
 #include "Strata/Renderer/Renderer.h"
+#include "Strata/Renderer/RenderLights.h"
+#include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RendererComponents.h"
+#include "Strata/Renderer/TransientLights.h"
 #include "TestHelpers.h"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -854,6 +857,142 @@ TEST_SUITE("GPU.SceneRenderer.LocalShadows")
 		const size_t index = static_cast<size_t>(pixel.y) * c_Size + pixel.x;
 		CHECK(ReadRed(expected, index) > 0.01f);
 		CHECK(ReadRed(after, index) == doctest::Approx(ReadRed(expected, index)).epsilon(0.02));
+		gpu.GetDevice().WaitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A shadowed light whose record lies past the scene's light count keeps its shadow")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		const AssetHandle matte = MatteMaterial(assets);
+		// Three lamps made before the shadowed one and destroyed: its record (the fourth) lies past the count (one), and the
+		// CPU path's table of shadow slots by record must still reach it. The same lamp alone is the reference.
+		const auto makeScene = [&](Scene& scene, bool holes)
+		{
+			AddNeutralPostProcess(scene);
+			AddBox(scene, matte, glm::vec3(-10.0f, -1.0f, -10.0f), glm::vec3(10.0f, 0.0f, 10.0f), "Floor");
+			AddBox(scene, matte, glm::vec3(-0.3f, 1.2f, -0.3f), glm::vec3(0.3f, 1.8f, 0.3f), "Caster");
+			std::vector<Entity> before;
+			if (holes)
+			{
+				for (int index = 0; index < 3; index++)
+					before.push_back(AddPointLight(scene, glm::vec3(4.0f, 3.0f, 0.0f), glm::vec3(1.0f), 0.0f, 1.0f));
+				RenderScene::Get(scene).Sync(nullptr);
+			}
+			AddShadowedPointLight(scene, glm::vec3(0.0f, 3.0f, 0.0f), 200.0f, 8.0f);
+			RenderScene::Get(scene).Sync(nullptr);
+			for (Entity lamp : before)
+				scene.DestroyEntity(lamp);
+		};
+		Scene holed;
+		makeScene(holed, true);
+		Scene alone;
+		makeScene(alone, false);
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 7.0f, 6.0f), glm::vec3(0.0f));
+		for (const GPUDrivenMode mode : { GPUDrivenMode::Off, GPUDrivenMode::Auto })
+		{
+			CAPTURE(static_cast<int>(mode));
+			SceneRenderer renderer(AtOnceSpecification(mode));
+			renderer.SetViewportSize(c_Size, c_Size);
+			const ReadbackImage image = RenderHDR(renderer, holed, camera);
+			const RenderLights& lights = RenderScene::Get(holed).GetLights();
+			CHECK(lights.GetCount() == 1);
+			CHECK(lights.GetCapacity() == 4);
+			CHECK(renderer.GetStats().LocalShadowLights == 1);
+			SceneRenderer reference(AtOnceSpecification(mode));
+			reference.SetViewportSize(c_Size, c_Size);
+			const ReadbackImage expected = RenderHDR(reference, alone, camera);
+			// Under the caster: the shadow, as the lamp alone casts it; beside it: the lamp's light.
+			const glm::uvec2 shadow = ProjectToPixel(camera, glm::vec3(0.0f), c_Size);
+			const glm::uvec2 lit = ProjectToPixel(camera, glm::vec3(2.0f, 0.0f, 0.0f), c_Size);
+			const size_t shadowIndex = static_cast<size_t>(shadow.y) * c_Size + shadow.x;
+			const size_t litIndex = static_cast<size_t>(lit.y) * c_Size + lit.x;
+			CHECK(ReadRed(expected, litIndex) > 0.01f);
+			CHECK(ReadRed(expected, shadowIndex) < 0.1f * ReadRed(expected, litIndex));
+			CHECK(ReadRed(image, shadowIndex) == doctest::Approx(ReadRed(expected, shadowIndex)).epsilon(0.02));
+			CHECK(ReadRed(image, litIndex) == doctest::Approx(ReadRed(expected, litIndex)).epsilon(0.02));
+		}
+		gpu.GetDevice().WaitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A transient light shades and shadows as a point light component does, keeps its shadow slot by its key and goes with its source")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		const AssetHandle matte = MatteMaterial(assets);
+		const auto makeScene = [&](Scene& scene)
+		{
+			AddNeutralPostProcess(scene);
+			AddBox(scene, matte, glm::vec3(-10.0f, -1.0f, -10.0f), glm::vec3(10.0f, 0.0f, 10.0f), "Floor");
+			AddBox(scene, matte, glm::vec3(-0.3f, 1.2f, -0.3f), glm::vec3(0.3f, 1.8f, 0.3f), "Caster");
+		};
+		// The reference: a component lamp; the same lamp as a transient light of a source of this test's.
+		Scene component;
+		makeScene(component);
+		Entity lamp = AddShadowedPointLight(component, glm::vec3(0.0f, 3.0f, 0.0f), 200.0f, 8.0f);
+		const PointLightComponent& settings = lamp.GetComponent<PointLightComponent>();
+		Scene transient;
+		makeScene(transient);
+		TransientLight light;
+		light.Key = 0x1234;
+		light.Position = glm::vec3(0.0f, 3.0f, 0.0f);
+		light.Color = settings.Color;
+		light.Intensity = settings.Intensity;
+		light.Range = settings.Range;
+		light.SourceRadius = settings.SourceRadius;
+		light.CastShadows = true;
+		light.ShadowBias = settings.ShadowBias;
+		light.ShadowNormalBias = settings.ShadowNormalBias;
+		light.ShadowFilterRadius = settings.ShadowFilterRadius;
+		const Scene* lit = &transient;
+		REQUIRE(TransientLightRegistry::Register("Tests.LocalShadows", [&](const Scene& scene, std::vector<TransientLight>& outLights)
+		{
+			if (&scene == lit)
+				outLights.push_back(light);
+		}));
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 7.0f, 6.0f), glm::vec3(0.0f));
+		const glm::uvec2 shadow = ProjectToPixel(camera, glm::vec3(0.0f), c_Size);
+		const glm::uvec2 beside = ProjectToPixel(camera, glm::vec3(2.0f, 0.0f, 0.0f), c_Size);
+		const size_t shadowIndex = static_cast<size_t>(shadow.y) * c_Size + shadow.x;
+		const size_t besideIndex = static_cast<size_t>(beside.y) * c_Size + beside.x;
+		for (const GPUDrivenMode mode : { GPUDrivenMode::Off, GPUDrivenMode::Auto })
+		{
+			CAPTURE(static_cast<int>(mode));
+			SceneRenderer reference(AtOnceSpecification(mode));
+			reference.SetViewportSize(c_Size, c_Size);
+			const ReadbackImage expected = RenderHDR(reference, component, camera);
+			SceneRenderer renderer(AtOnceSpecification(mode));
+			renderer.SetViewportSize(c_Size, c_Size);
+			ReadbackImage image = RenderHDR(renderer, transient, camera);
+			CHECK(renderer.GetStats().LocalShadowLights == 1);
+			CHECK(RenderScene::Get(transient).GetLights().GetTransientCount() == 1);
+			CHECK(ReadRed(expected, besideIndex) > 0.01f);
+			CHECK(ReadRed(image, besideIndex) == doctest::Approx(ReadRed(expected, besideIndex)).epsilon(0.02));
+			CHECK(ReadRed(image, shadowIndex) == doctest::Approx(ReadRed(expected, shadowIndex)).epsilon(0.02));
+			CHECK(ReadRed(image, shadowIndex) < 0.1f * ReadRed(image, besideIndex));
+
+			// A flicker of its intensity keeps the slot (no view is drawn again: the views depend on where it is, not how bright).
+			light.Intensity = settings.Intensity * 0.7f;
+			image = RenderHDR(renderer, transient, camera);
+			CHECK(renderer.GetStats().LocalShadowLights == 1);
+			CHECK(renderer.GetStats().LocalShadowViewsDrawn == 0);
+			CHECK(ReadRed(image, besideIndex) == doctest::Approx(ReadRed(expected, besideIndex) * 0.7f).epsilon(0.03));
+			CHECK(ReadRed(image, shadowIndex) < 0.1f * ReadRed(image, besideIndex));
+			light.Intensity = settings.Intensity;
+
+			// Its source gives it no more: its record goes and nothing lights the floor.
+			lit = nullptr;
+			image = RenderHDR(renderer, transient, camera);
+			CHECK(RenderScene::Get(transient).GetLights().GetTransientCount() == 0);
+			CHECK(RenderScene::Get(transient).GetLights().GetCount() == 0);
+			CHECK(ReadRed(image, besideIndex) < 0.01f * ReadRed(expected, besideIndex));
+			lit = &transient;
+		}
+		CHECK(TransientLightRegistry::Unregister("Tests.LocalShadows"));
 		gpu.GetDevice().WaitForIdle();
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

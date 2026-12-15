@@ -303,6 +303,35 @@
 								"InheritRotation": true
 							}
 						]
+					},
+					{
+						"Type": "Light",
+						"Color": [
+							1,
+							0.6,
+							0.3
+						],
+						"Intensity": {
+							"Range": [
+								300,
+								400
+							]
+						},
+						"Range": 8,
+						"Offset": [
+							0,
+							1,
+							0
+						],
+						"SourceRadius": 0.2,
+						"Flicker": 0.25,
+						"FlickerRate": 5,
+						"FadeIn": 0.5,
+						"FadeOut": 1,
+						"CastShadows": true,
+						"ShadowBias": 1,
+						"ShadowNormalBias": 2,
+						"ShadowFilterRadius": 2
 					}
 				],
 				"Renderer": {

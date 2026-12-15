@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Strata/Renderer/SceneRenderData.h"
+#include "Strata/Renderer/TransientLights.h"
 
 #include <entt/entity/fwd.hpp>
 #include <glm/glm.hpp>
@@ -20,7 +21,9 @@ namespace Strata
 	// syncs it; RenderSceneGPU mirrors the records). A record per light component (an entity with a PointLightComponent and a
 	// SpotLightComponent has two), kept from component signals and the scene's world transform changes like the mesh
 	// proxies, with a change log the mirror follows. Records of inactive or unlit lights stay, marked not drawn
-	// (RenderData::c_LightRecordDrawn), so that lights switched on and off cost no allocation. Main thread.
+	// (RenderData::c_LightRecordDrawn), so that lights switched on and off cost no allocation. Besides them it keeps a record
+	// per transient light (TransientLightRegistry: lights no component holds, such as effects'), read again at every sync
+	// and logged when they changed; their records name no entity. Main thread.
 	// How a light record that casts shadows (RenderData::c_LightRecordShadowed) is shadowed: its component's settings, finite
 	// and within their ranges.
 	struct LightShadowSettings
@@ -63,17 +66,29 @@ namespace Strata
 		// Reads the queued lights, then the lights of `transformChanges` (entities whose world transform or activity changed),
 		// or every light when `allTransforms`, then, when `drawnChanged` (the scene's drawn transforms version changed), the
 		// lights of the scene's interpolated set. A light is placed where the scene draws its entity (Scene::FindDrawnTransform,
-		// after Scene::UpdateDrawnTransforms), else at its world transform. Returns the number of records updated.
+		// after Scene::UpdateDrawnTransforms), else at its world transform. Then the transient lights
+		// (TransientLightRegistry::Gather): records for new keys, updates of changed ones, freed records for keys that went.
+		// Returns the number of records updated.
 		uint32_t Sync(const Scene& scene, std::span<const entt::entity> transformChanges, bool allTransforms, bool drawnChanged);
 
-		// Records below GetCapacity (free ones are not drawn); the lights the scene has.
+		// Records below GetCapacity (free ones are not drawn); the lights the scene has, transient ones included.
 		uint32_t GetCapacity() const { return static_cast<uint32_t>(m_Records.size()); }
 		uint32_t GetCount() const { return m_Count; }
+		// The transient lights' records (in GetCount), and how many the latest sync left out for the scene's cap
+		// (TransientLightRegistry::c_MaxLightsPerScene).
+		uint32_t GetTransientCount() const { return static_cast<uint32_t>(m_Transient.size()); }
+		uint32_t GetDroppedTransientCount() const { return m_DroppedTransient; }
+		// The record of a transient light's key, or c_InvalidIndex.
+		uint32_t FindTransient(uint64_t key) const;
+		// Which light a record is, the same as long as the light exists (local shadows keep their slots by it): its entity and
+		// type, or its transient key. Distinct for every record in use.
+		uint64_t GetShadowKey(uint32_t record) const;
 		std::span<const RenderData::LightRecord> GetRecords() const { return m_Records; }
 		// The records of a type (RenderData::c_LightPoint, c_LightSpot or c_LightRect), drawn or not: the scene's entities with
 		// that light component and a world transform, also the inactive ones and those without light.
 		uint32_t GetTypeCount(uint32_t type) const { return type < RenderData::c_LightTypeCount ? m_TypeCounts[type] : 0u; }
-		// The record of an entity's point (RenderData::c_LightPoint), spot or rect light, or c_InvalidIndex.
+		// The record of an entity's point (RenderData::c_LightPoint), spot or rect light, or c_InvalidIndex (transient lights
+		// have no entity: null).
 		uint32_t Find(entt::entity entity, uint32_t type) const;
 		entt::entity GetEntity(uint32_t record) const { return m_Entities[record]; }
 		uint32_t GetType(uint32_t record) const { return m_Types[record]; }
@@ -88,8 +103,8 @@ namespace Strata
 		// appending nothing, when more than c_MaxChanges changes happened since: then any record may have changed.
 		bool GetChanges(uint64_t sinceVersion, std::vector<uint32_t>& outRecords) const;
 
-		// Compares every record with what the scene's components and drawn transforms give. Returns false with the first
-		// difference.
+		// Compares every component light's record with what the scene's components and drawn transforms give, and the
+		// transient lights' with what they were given at the latest sync. Returns false with the first difference.
 		bool Validate(const Scene& scene, std::string* outError) const;
 	private:
 		template<typename Component>
@@ -103,6 +118,12 @@ namespace Strata
 		bool ComputeRecord(const Scene& scene, entt::entity entity, uint32_t type, RenderData::LightRecord& outRecord,
 			LightShadowSettings& outShadow) const;
 		void Free(entt::entity entity, uint32_t type);
+		// A free record (reused or appended), without a light yet.
+		uint32_t AllocateRecord();
+		void ReleaseRecord(uint32_t record);
+		// The transient lights of the scene's sources against their records.
+		uint32_t SyncTransient(const Scene& scene);
+		static RenderData::LightRecord MakeTransientRecord(const TransientLight& light, LightShadowSettings& outShadow);
 		// Keeps m_Shadowed in step with a record's SpotAngles.w.
 		void UpdateShadowed(uint32_t record);
 		void LogChange(uint32_t record);
@@ -116,7 +137,14 @@ namespace Strata
 		std::vector<uint32_t> m_ShadowedIndex; // Per record: its place in m_Shadowed, or c_InvalidIndex
 		std::vector<uint32_t> m_FreeRecords;
 		std::vector<uint32_t> m_ByKey;         // Per entity index and type (GetKey): its record
-		uint32_t m_Count = 0;
+		std::vector<uint64_t> m_TransientKeys; // Per record: its transient light's key (0: none)
+		// The transient lights' records by key (sorted), what they were given at the latest sync, and its scratch.
+		std::vector<std::pair<uint64_t, uint32_t>> m_Transient;
+		std::vector<TransientLight> m_TransientLights;
+		std::vector<TransientLight> m_Gathered;
+		std::vector<std::pair<uint64_t, uint32_t>> m_TransientScratch;
+		uint32_t m_DroppedTransient = 0;
+		uint32_t m_Count = 0;                  // Records in use, transient ones included
 		std::array<uint32_t, RenderData::c_LightTypeCount> m_TypeCounts = {}; // Per type: its records
 
 		// Entities whose light components were signaled since the last sync, each once per type.
