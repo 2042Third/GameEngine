@@ -14,6 +14,7 @@
 
 #include <spdlog/fmt/fmt.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -254,6 +255,67 @@ TEST_SUITE("Asset.Registration")
 		updateUntilDone();
 		CHECK(kept->GetError().empty());
 		CHECK(manager.FindAssetByPath("Cancelled/Second.stmat").IsValid());
+		CHECK(StateCountsMatch(manager));
+	}
+
+	TEST_CASE("Files imported with KeepMetaFiles keep their .meta's handle and import settings unless the project has the handle")
+	{
+		ScopedJobSystem jobs(4, 2);
+		const std::filesystem::path root = CreateTemporaryDirectory("RegistrationKeepMeta");
+		std::string error;
+		const std::optional<std::vector<std::filesystem::path>> textures = WriteTextureFolder(root / "Outside", 1, 8, 3, error);
+		REQUIRE_MESSAGE(textures.has_value(), error);
+		const std::filesystem::path source = textures->front();
+		const AssetHandle handle(0x5EED5EED12345678ull);
+		REQUIRE(WriteAssetMeta(FileSystem::FromUTF8(FileSystem::ToUTF8(source) + ".meta"), handle, AssetType::Texture, { { "Usage", "Data" }, { "Wrap", "Clamp" } }));
+		REQUIRE(FileSystem::CreateDirectories(root / "Project" / "Assets"));
+		EditorAssetManager manager(MakeSpecification(root / "Project"));
+		manager.Scan();
+		auto import = [&](bool keepMeta)
+		{
+			ExternalImportRequest request;
+			request.Files = { source };
+			request.TargetDirectory = "Flipbooks";
+			request.KeepMetaFiles = keepMeta;
+			const Ref<ExternalImport> started = manager.ImportExternal(request, &error);
+			REQUIRE_MESSAGE(started, error);
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+			while (!started->IsFinished() || manager.HasPendingImports())
+			{
+				REQUIRE(std::chrono::steady_clock::now() < deadline);
+				manager.Update();
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+			CHECK_FALSE(started->HasFailures());
+			REQUIRE(started->GetItems().size() == 1);
+			REQUIRE(started->GetItems().front().Assets.size() == 1);
+			return started->GetItems().front();
+		};
+
+		// Kept: the .meta's handle and settings.
+		const ExternalImportItem kept = import(true);
+		CHECK(kept.Assets.front() == handle);
+		CHECK(kept.Path == "Flipbooks/Texture_0000.png");
+		CHECK(std::find(kept.Files.begin(), kept.Files.end(), "Flipbooks/Texture_0000.png.meta") != kept.Files.end());
+		CHECK(manager.GetImportSettings(handle)["Usage"] == "Data");
+		CHECK(manager.GetImportSettings(handle)["Wrap"] == "Clamp");
+		// Again, while the project has the handle: a new one (the copy is another asset), with the settings, under a free name.
+		const ExternalImportItem again = import(true);
+		CHECK(again.Assets.front() != handle);
+		CHECK(again.Path == "Flipbooks/Texture_0000 (1).png");
+		CHECK(manager.GetImportSettings(again.Assets.front())["Usage"] == "Data");
+		// Without the option the .meta stays behind, as before: a new handle and the default settings.
+		const ExternalImportItem plain = import(false);
+		CHECK(plain.Assets.front() != handle);
+		CHECK(plain.Files.size() == 1);
+		CHECK(manager.GetImportSettings(plain.Assets.front())["Usage"] != "Data");
+		// A .meta left at the next free name (its file deleted outside the editor) is passed over, never refused.
+		CHECK(plain.Path == "Flipbooks/Texture_0000 (2).png");
+		const std::filesystem::path orphan = root / "Project" / "Assets" / "Flipbooks" / "Texture_0000 (3).png.meta";
+		REQUIRE(WriteAssetMeta(orphan, AssetHandle(0x0D0D0D0D0D0D0D0Dull), AssetType::Texture, {}));
+		const ExternalImportItem passed = import(true);
+		CHECK(passed.Path == "Flipbooks/Texture_0000 (4).png");
+		CHECK(FileSystem::IsRegularFile(orphan));
 		CHECK(StateCountsMatch(manager));
 	}
 

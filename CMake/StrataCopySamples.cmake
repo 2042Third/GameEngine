@@ -3,6 +3,9 @@
 #
 #   cmake -DSOURCE=<repository>/Samples -DDESTINATION=<bin>/Samples -P StrataCopySamples.cmake
 #
+# The StrataPresets target copies the editor's presets (<repository>/Presets, the effect presets and their flipbooks) the
+# same way, to <bin>/Presets.
+#
 # The copy holds what the samples' checkout holds: local editor data (.strata, from opening a sample in place) is left
 # out. Only changed files are copied, and files no longer in the source are removed, so builds keep the copy in sync
 # without rewriting it.

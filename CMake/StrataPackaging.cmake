@@ -67,6 +67,9 @@ install(FILES "${PROJECT_SOURCE_DIR}/Docs/Releases/PackageReadme.md" DESTINATION
 # The samples, without local editor data (.strata), as the StrataSamples target copies them next to the editor.
 install(DIRECTORY "${PROJECT_SOURCE_DIR}/Samples/" DESTINATION Samples PATTERN ".strata" EXCLUDE)
 
+# The presets the editor copies into projects (the effect presets with their flipbooks), where it looks for them: beside it.
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/Presets/" DESTINATION Presets)
+
 # The script SDK: what StrataScriptCoreConfig.cmake and the scripts it builds read. glm, the only library scripts see, comes
 # along with its license (its headers only).
 install(DIRECTORY

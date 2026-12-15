@@ -98,6 +98,10 @@ namespace Strata
 		// Files of imports that failed stay in the project (asset.import keepOnFailure), with their errors; otherwise they are
 		// removed with their .meta files.
 		bool KeepOnFailure = false;
+		// A file's .meta file comes along when it has one (as a folder's do), so that it keeps its handle and import settings:
+		// files made to be copied into projects with fixed handles (the editor's effect presets' flipbooks). A handle the project
+		// has is replaced by a new one, as for folders.
+		bool KeepMetaFiles = false;
 	};
 
 	// An import of external files that EditorAssetManager::Update advances (main thread).
@@ -115,6 +119,9 @@ namespace Strata
 		// The job copying the sources, once the copy started (an empty handle before): wait for it before changing or removing
 		// the sources.
 		const JobHandle& GetCopyJob() const { return m_CopyJob; }
+		// The folders the copy created, relative, parents first (complete once copied; a failed item's roll-back may have
+		// removed some again).
+		const std::vector<std::string>& GetCreatedFolders() const { return m_CreatedFolders; }
 	private:
 		friend class EditorAssetManager;
 

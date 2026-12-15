@@ -179,21 +179,31 @@ namespace Strata
 	// AssetFolderCreateAction
 	////////////////////////////////////////////////////////////////////////////////
 
-	AssetFolderCreateAction::AssetFolderCreateAction(EditorAssetManager& assets, std::string path)
-		: AssetFileAction(assets, fmt::format("Create Folder {}", path)), m_Path(std::move(path))
+	AssetFolderCreateAction::AssetFolderCreateAction(EditorAssetManager& assets, std::string path, bool keepWhileUsed)
+		: AssetFileAction(assets, fmt::format("Create Folder {}", path)), m_Path(std::move(path)), m_KeepWhileUsed(keepWhileUsed)
 	{
 	}
 
 	bool AssetFolderCreateAction::Execute(std::string* outError)
 	{
 		EditorAssetManager* assets = GetAssets(outError);
-		return assets && assets->CreateFolder(m_Path, outError);
+		if (!assets)
+			return false;
+		if (m_KeepWhileUsed && assets->HasFolder(m_Path))
+			return true;
+		return assets->CreateFolder(m_Path, outError);
 	}
 
 	bool AssetFolderCreateAction::Undo(std::string* outError)
 	{
 		EditorAssetManager* assets = GetAssets(outError);
-		return assets && assets->RemoveEmptyFolder(m_Path, outError);
+		if (!assets)
+			return false;
+		if (!m_KeepWhileUsed)
+			return assets->RemoveEmptyFolder(m_Path, outError);
+		// What else went into it since (files of other steps, or added outside the editor) keeps it, as it is theirs too.
+		std::string error;
+		return !assets->HasFolder(m_Path) || assets->RemoveEmptyFolder(m_Path, &error) || assets->HasFolder(m_Path);
 	}
 
 }

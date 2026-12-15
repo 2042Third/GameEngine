@@ -6,6 +6,9 @@
 
 #include "Renderer/SceneRendererTestUtils.h"
 #include "VFX/ParticleFixtures.h"
+#include "Strata/Asset/TextureImporter.h"
+#include "Strata/Core/FileSystem.h"
+#include "Strata/Core/JsonUtils.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/VFX/ParticleRenderer.h"
 #include "Strata/VFX/ParticleSceneGPU.h"
@@ -18,7 +21,11 @@
 #include <glm/gtc/packing.hpp>
 
 #include <algorithm>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Strata::Tests::VFX
@@ -220,5 +227,51 @@ namespace Strata::Tests::VFX
 		}
 	};
 
+
+	// A texture file imported as the editor imports it (its .meta's settings) and added to `assets`: the handle its .meta gives
+	// it (as documents reference it) and the one it has here.
+	inline std::pair<std::string, AssetHandle> AddTextureFile(SceneTestAssets& assets, const std::filesystem::path& file)
+	{
+		const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(file);
+		REQUIRE_MESSAGE(bytes, FileSystem::ToUTF8(file));
+		std::filesystem::path metaPath = file;
+		metaPath += ".meta";
+		const std::optional<std::string> metaText = FileSystem::ReadText(metaPath);
+		REQUIRE_MESSAGE(metaText, FileSystem::ToUTF8(metaPath));
+		const std::optional<nlohmann::json> meta = JsonUtils::Parse(*metaText);
+		REQUIRE(meta);
+		REQUIRE(meta->contains("Handle"));
+		REQUIRE(meta->contains("ImportSettings"));
+		const TextureImportSettings settings = TextureImportSettings::FromJson((*meta)["ImportSettings"]);
+		std::string error;
+		const Ref<Texture> texture = TextureImporter::Decode(*bytes, settings, FileSystem::ToUTF8(file.filename()), &error);
+		REQUIRE_MESSAGE(texture, error);
+		return { (*meta)["Handle"].get<std::string>(), assets.Add(texture, FileSystem::ToUTF8(file.stem())) };
+	}
+
+	// Turns the textures and normal maps of an effect's emitters that `textures` names (AddTextureFile's pairs) into their
+	// handles here; returns how many it turned.
+	inline uint32_t ReplaceTextureHandles(nlohmann::json& content, const std::vector<std::pair<std::string, AssetHandle>>& textures)
+	{
+		uint32_t replaced = 0;
+		for (nlohmann::json& emitter : content["Emitters"])
+		{
+			nlohmann::json& renderer = emitter["Renderer"];
+			for (const char* field : { "Texture", "NormalMap" })
+			{
+				if (!renderer.contains(field))
+					continue;
+				for (const auto& [stored, handle] : textures)
+				{
+					if (renderer[field].get<std::string>() == stored)
+					{
+						renderer[field] = FormatHandle(handle);
+						replaced++;
+					}
+				}
+			}
+		}
+		return replaced;
+	}
 
 }

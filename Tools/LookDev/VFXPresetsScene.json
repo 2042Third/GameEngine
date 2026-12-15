@@ -1,0 +1,8 @@
+[
+	{"command": "project.create", "parameters": {"directory": "@LOOKDEV_DIRECTORY@", "name": "VFXPresets", "template": "basic3d"}},
+	{"command": "vfx.addPreset", "parameters": {"preset": "Fire", "translation": [0, 0, 0]}},
+	{"command": "vfx.addPreset", "parameters": {"preset": "Smoke", "translation": [12, 0, 0]}},
+	{"command": "vfx.addPreset", "parameters": {"preset": "Sparks", "translation": [24, 0, 0]}},
+	{"command": "vfx.addPreset", "parameters": {"preset": "Dust", "translation": [36, 0, 0]}},
+	{"command": "scene.save"}
+]

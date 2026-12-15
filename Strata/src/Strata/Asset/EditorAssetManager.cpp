@@ -370,8 +370,8 @@ namespace Strata
 
 			bool IsCancelled() const { return Strata::IsCancelled(m_Cancel); }
 
-			// A file and the files its importer reads beside it.
-			ExternalImportItem CopyExternalFile(const std::filesystem::path& file, const std::filesystem::path& targetDirectory)
+			// A file and the files its importer reads beside it; with `keepMeta` also its .meta file, when it has one.
+			ExternalImportItem CopyExternalFile(const std::filesystem::path& file, const std::filesystem::path& targetDirectory, bool keepMeta = false)
 			{
 				ExternalImportItem item;
 				item.Source = file;
@@ -428,7 +428,10 @@ namespace Strata
 				std::filesystem::path destination;
 				if (companions.empty())
 				{
-					destination = FileSystem::GetUniquePath(targetDirectory / file.filename());
+					// A name whose .meta is free too when the .meta comes along: a .meta left behind by a file deleted outside the
+					// editor would otherwise refuse the copy.
+					destination = keepMeta && FileSystem::IsRegularFile(GetMetaPath(file)) ? GetUniquePathWithMeta(targetDirectory / file.filename())
+						: FileSystem::GetUniquePath(targetDirectory / file.filename());
 				}
 				else
 				{
@@ -445,6 +448,9 @@ namespace Strata
 					return item;
 				// The file itself first: ImportExternal registers it before the files it reads.
 				std::rotate(item.Files.begin(), item.Files.end() - 1, item.Files.end());
+				// Its .meta beside the copy (a name made unique keeps it): registering it reads its handle and settings.
+				if (keepMeta && FileSystem::IsRegularFile(GetMetaPath(file)) && !Copy(GetMetaPath(file), GetMetaPath(destination), item))
+					return item;
 				item.Path = Relative(destination);
 				return item;
 			}
@@ -527,6 +533,17 @@ namespace Strata
 			std::string Relative(const std::filesystem::path& absolute) const
 			{
 				return FileSystem::ToUTF8(FileSystem::GetRelativePath(absolute, m_AssetDirectory));
+			}
+
+			// `desired`, or "<stem> (n)<extension>" beside it, whose file and .meta file are both free.
+			static std::filesystem::path GetUniquePathWithMeta(const std::filesystem::path& desired)
+			{
+				std::filesystem::path candidate = desired;
+				const std::string stem = FileSystem::ToUTF8(desired.stem());
+				const std::string extension = FileSystem::ToUTF8(desired.extension());
+				for (uint32_t index = 1; index < 100000 && (FileSystem::Exists(candidate) || FileSystem::Exists(GetMetaPath(candidate))); index++)
+					candidate = desired.parent_path() / FileSystem::FromUTF8(fmt::format("{} ({}){}", stem, index, extension));
+				return candidate;
 			}
 
 			// Creates a folder and the parents it lacks, recording those it made (parents first).
@@ -3469,7 +3486,7 @@ namespace Strata
 			};
 			ExternalCopy copier(assetDirectory, &task->Cancel, createdFolders, claim);
 			for (const std::filesystem::path& file : request.Files)
-				items.push_back(copier.CopyExternalFile(file, directory));
+				items.push_back(copier.CopyExternalFile(file, directory, request.KeepMetaFiles));
 			for (const std::filesystem::path& folder : request.Directories)
 				items.push_back(copier.CopyExternalFolder(folder, directory));
 			if (copier.IsCancelled())

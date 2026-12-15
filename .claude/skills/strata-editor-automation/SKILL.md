@@ -520,10 +520,11 @@ content (emitters, modules with every field, parameters), its warnings and every
 `vfx.removeEmitter`, `vfx.addModule`, `vfx.removeModule` and `vfx.setParameter` (one undo step each). In the edited scene
 `vfx.preview {action: "play" | "pause" | "stop" | "restart" | "seek", time, speed, all, entities, bounds}` plays the
 selected (or pinned, or all) effects (a seek re-runs the same steps and spawns, and answers once it reached the time), and
-`vfx.stats` tells what plays; capture the Scene view to look at them. For close-ups give an emitter a **flipbook**. The quickest fire: `asset.import
-{"directories": [<a Showcase copy>/Assets/Generated/VFX, <a Showcase copy>/Assets/Effects]}` brings its textures with
-their `.meta` files (handles and import settings) and its `Campfire`/`LanternFlame` effects, which then play as they do
-there. By hand: copy the Showcase sample's `Assets/Generated/VFX/` images (a flame tongue and a smoke puff over their
+`vfx.stats` tells what plays; capture the Scene view to look at them. The presets are textured: the first one placed
+copies its **flipbooks** into `Effects/Flipbooks` with their handles and import settings (in the same undo step), and
+Fire comes with a child "Fire Light" (a warm point light with shadows), so a placed preset needs nothing more. The
+Showcase's own `Campfire`/`LanternFlame` effects: `asset.import {"directories": [<a Showcase copy>/Assets/Generated/VFX,
+<a Showcase copy>/Assets/Effects]}` brings them with their textures' `.meta` files. A flipbook of your own by hand: copy the Showcase sample's `Assets/Generated/VFX/` images (a flame tongue and a smoke puff over their
 lives, 8 x 8 frames, and the puff's normals) into the project, `asset.setImportSettings {asset, settings: {"Usage": "Data" (or "NormalMap" for
 `Smoke_nor_gl`), "Wrap": "Clamp", "FlipbookColumns": 8, "FlipbookRows": 8}}`, then add the `Flipbook` module (Columns
 and Rows 8, Mode OverLife) and set the Renderer's `Texture` (and `NormalMap`) to the images' handles; flames draw

@@ -2,11 +2,17 @@
 """Generates the particle effects' flipbook textures: a flame tongue and a smoke puff over their lives, and the smoke's
 normals.
 
-The textures are committed (the Showcase sample's Assets/Generated/VFX) and a CTest (StrataTools.VFXTextures) keeps them
-equal to what this script writes:
+The textures are committed in two sets, and a CTest (StrataTools.VFXTextures) keeps each equal to what this script writes:
+the Showcase sample's (Assets/Generated/VFX, every texture) and the editor's effect presets' (Presets/VFX/Flipbooks, the
+flipbooks the Fire, Smoke and Dust presets draw, which the editor copies into projects with their .meta files):
 
     python3 -I Tools/GenerateVFXTextures.py textures --output Samples/Showcase/Assets/Generated/VFX
     python3 -I Tools/GenerateVFXTextures.py selftest --committed Samples/Showcase/Assets/Generated/VFX
+    python3 -I Tools/GenerateVFXTextures.py textures --set presets --output Presets/VFX/Flipbooks
+    python3 -I Tools/GenerateVFXTextures.py selftest --set presets --committed Presets/VFX/Flipbooks
+
+A new texture's .meta is written by importing it in the editor (its handle); the presets' flipbooks keep the handles of
+the Showcase's, so that a project holding both shares them.
 
 Each texture is a flipbook of FRAMES_ACROSS x FRAMES_ACROSS frames of CELL x CELL texels, read left to right and top to
 bottom, frame 0 at a particle's birth and the last at its death (the Flipbook module's OverLife mode with the same
@@ -55,6 +61,12 @@ IMPORT_SETTINGS = {
     "Smoke_mask.png": {"Usage": "Data", "Wrap": "Clamp", "FlipbookColumns": FRAMES_ACROSS, "FlipbookRows": FRAMES_ACROSS},
     "Smoke_nor_gl.png": {"Usage": "NormalMap", "Wrap": "Clamp", "FlipbookColumns": FRAMES_ACROSS, "FlipbookRows": FRAMES_ACROSS},
     "Embers_glow.png": {"Usage": "Color", "Wrap": "Repeat", "FlipbookColumns": 1, "FlipbookRows": 1},
+}
+
+# The textures each committed set holds (--set).
+SETS = {
+    "showcase": ("Flame_mask.png", "Smoke_mask.png", "Smoke_nor_gl.png", "Embers_glow.png"),
+    "presets": ("Flame_mask.png", "Smoke_mask.png", "Smoke_nor_gl.png"),
 }
 
 # The noise: a shuffled table of 256 values; lattice points hash through the doubled permutation.
@@ -489,7 +501,7 @@ def command_textures(arguments):
         print("FAIL: %s; nothing written" % "; ".join(problems))
         return 1
     os.makedirs(arguments.output, exist_ok=True)
-    for name, data in encode(textures).items():
+    for name, data in encode({name: textures[name] for name in SETS[arguments.set]}).items():
         with open(os.path.join(arguments.output, name), "wb") as file:
             file.write(data)
         print("%s: %d bytes" % (name, len(data)))
@@ -499,7 +511,8 @@ def command_textures(arguments):
 def command_selftest(arguments):
     textures = generate()
     problems = check_textures(textures)
-    for name, (channels, pixels) in textures.items():
+    for name in SETS[arguments.set]:
+        channels, pixels = textures[name]
         committed = os.path.join(arguments.committed, name)
         if not os.path.isfile(committed):
             problems.append("%s is not committed in %s" % (name, arguments.committed))
@@ -536,8 +549,10 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     textures = commands.add_parser("textures", help="Write the flipbooks")
     textures.add_argument("--output", required=True, help="The directory to write them into")
+    textures.add_argument("--set", choices=sorted(SETS), default="showcase", help="Which textures (default: showcase, all of them)")
     selftest = commands.add_parser("selftest", help="Generate and compare with the committed textures")
     selftest.add_argument("--committed", required=True, help="The committed textures' directory")
+    selftest.add_argument("--set", choices=sorted(SETS), default="showcase", help="Which textures it holds (default: showcase)")
     arguments = parser.parse_args()
     if arguments.command == "textures":
         return command_textures(arguments)
