@@ -2043,6 +2043,37 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 				}
 			}
 		}
+		// Settled, every turn of the history's cycle taken (twice): some turns' rays find their way through the window's seal,
+		// so the floor where the open room's sun patch lies lit up only then (wave 10, GI-4b: 0.13% of the open floor's light at
+		// High after 64 frames, none after 3; the look-dev shot's gi view showed it). The floor's points, its junctions and the
+		// patch's against the open floor's mean.
+		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Low })
+		{
+			CAPTURE(level == GlobalIlluminationLevel::High ? "High, settled" : "Low, settled");
+			constexpr uint32_t c_SettledFrames = 2 * RenderData::c_GIHistoryTurns;
+			SunRoomOptions open = DefaultRoom();
+			SunRoomOptions sealed = open;
+			sealed.SealWindow = true;
+			std::vector<RoomPoint> floors = GetFloorPoints(glm::vec3(0.0f), true);
+			for (const glm::vec3& point : { glm::vec3(-7.7f, 0.1f, -1.5f), glm::vec3(-8.1f, 0.1f, -0.9f), glm::vec3(-7.3f, 0.1f, -0.7f), glm::vec3(-8.4f, 0.1f, -2.0f) })
+				floors.push_back({ "floor in the open room's sun patch", point, c_Up });
+			RoomRender openRender(open, c_FloorSize, RoomSpecification(level));
+			const std::vector<glm::vec3> openFloors = openRender.Measure(FloorCamera(), GetFloorPoints(), c_SettledFrames);
+			RoomRender sealedRender(sealed, c_FloorSize, RoomSpecification(level));
+			const std::vector<glm::vec3> sealedFloors = sealedRender.Measure(FloorCamera(), floors, c_SettledFrames);
+			CollectReleases();
+			const float openMean = MeanLuminance(openFloors);
+			float largest = 0.0f;
+			for (const glm::vec3& value : sealedFloors)
+				largest = std::max(largest, Luminance(value));
+			MESSAGE("settled: the open floor " << openMean << ", the sealed floor's brightest point " << largest << " (" << largest / openMean << ")");
+			CHECK(openMean > 0.0f);
+			for (size_t index = 0; index < floors.size(); index++)
+			{
+				INFO(floors[index].Name << " " << floors[index].Point.x << ", " << floors[index].Point.z);
+				CHECK(Luminance(sealedFloors[index]) <= c_SealedBound * openMean);
+			}
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
