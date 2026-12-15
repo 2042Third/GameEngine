@@ -20,6 +20,11 @@ public:
 	Strata::Entity Camera;              // A child at eye height: it pitches, the player yaws
 	Strata::Entity Hint;                // A UIText under the crosshair
 	Strata::Entity Crosshair;           // A UIImage at the screen's center
+	// The game shows the first primary camera of the scene's hierarchy, and hears through the first audio listener: in a scene
+	// of your own that has a camera before the player (a new scene's "Main Camera"), the player makes it no longer primary
+	// and silences its listener while it plays, so the game shows and hears Camera. Untick to keep the scene's cameras as
+	// they are.
+	bool TakeOverView = true;
 	float WalkSpeed = 3.2f;             // Meters per second
 	float RunSpeed = 5.8f;
 	float Acceleration = 28.0f;         // Meters per second squared on the ground
@@ -67,6 +72,8 @@ public:
 	// press.
 	void SetDemoInput(const glm::vec2& move, bool interact);
 private:
+	// Makes the scene's primary cameras that the game would show instead of Camera no longer primary (TakeOverView).
+	void TakeOverSceneView();
 	void Look(float deltaTime);
 	void Walk(float deltaTime);
 	void Interact();
