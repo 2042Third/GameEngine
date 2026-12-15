@@ -35,13 +35,14 @@ API for agents.
 | Sparks | A burst of thin stretched sparks (12,000 nits) that fall, bounce and die, with a few soft puffs of smoke | Impacts, welding, a hammer on an anvil | 0.15 ms |
 | Dust | A low, wide cloud of many faint, sandy puffs that spread and settle | Footfalls, landings, a vehicle on a dirt road | 0.26 ms |
 
-Every preset is judged in a new project at noon and at dusk (the sun 2 degrees up, 240 lux), close up and from
-6 meters, with TAA on and off, paused and playing. In full sun a fire reads faint and yellow, as real flames do; at
-dusk its light pools on the ground around it. A new project's camera exposes automatically, and at dusk it opens up for
-the dark until the scene reads almost as day and the flames burn yellow-white: for an orange fire at dusk or night,
-lower the Post Process **Exposure** to about -2.5 (the Showcase's dusk uses -2.5). The Effects Density row of the
-quality settings thins every effect on Low. The GPU times (measured on an RTX 5090) include about 0.13-0.17 ms that
-the first effect in view pays for sorting and setup, whatever it draws; more effects share it.
+Every preset is judged in a new project at noon and at dusk (the sun 2 degrees up, 240 lux), close up and from 6
+meters, with TAA on and off, paused and playing. In full sun a fire reads faint and yellow, as real flames do; at dusk
+its light pools on the ground around it. A new project's camera exposes automatically, and at dusk it opens up for the
+dark ground (the flames themselves are not metered); the flames still keep their tongues and their orange, because a
+glowing particle far brighter than what the camera exposes for rolls off (**Roll Off Emission**, below) instead of
+burning white. The Effects Density row of the quality settings thins every effect on Low. The GPU times (measured on an
+RTX 5090) include about 0.13-0.17 ms that the first effect in view pays for sorting and setup, whatever it draws; more
+effects share it.
 
 ## Seeing effects while you edit
 
@@ -77,6 +78,14 @@ Effects play in the Scene view while you edit, without pressing Play, and never 
   particle ages, so that smoke and flames without textures do not look like bubbles. Puffs are drawn only where a
   particle covers enough pixels to show them; tiny particles stay dots.
 - **Blend** goes from alpha blending (0: smoke, dust) to adding light (1: sparks, flames).
+- **Roll Off Emission** (on) keeps a glowing particle from burning white when the camera exposes for something much
+  darker, as a fire at dusk does: up to **Emission Headroom** (3 stops, eight times brighter than middle gray) above what
+  the camera exposes for its Emission is as given; beyond that it eases toward 2 stops more, and its color and the
+  flipbook's detail stay. In daylight, or with the Exposure set for the fire, nothing changes. It follows the exposure
+  of the frame before, so the flames brighten and dim with the auto exposure as you look around, as film does. Effects
+  never move the auto exposure themselves: the camera exposes for the scene around them (their light on the ground
+  counts, the particles do not), so a burst of sparks does not darken the picture. Turn Roll Off Emission off for an
+  effect that must be exactly as bright as its Emission says.
 - The graphics quality's **Effects density** (see [Graphics.md](Graphics.md)) spawns fewer particles on Low.
 
 ## Lights

@@ -442,6 +442,7 @@
 					"Mode": "Stretched",
 					"Blend": 1,
 					"Emission": 50000,
+					"EmissionHeadroom": 4,
 					"StretchSeconds": 0.02
 				}
 			},

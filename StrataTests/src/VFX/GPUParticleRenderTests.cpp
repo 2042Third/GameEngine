@@ -60,12 +60,12 @@ namespace
 		glm::vec3 At(const glm::uvec2& pixel) const { return At(pixel.x, pixel.y); }
 	};
 
-	HDRFrame RenderSettledHDR(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera)
+	HDRFrame RenderSettledHDR(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options = {})
 	{
 		HDRFrame frame;
 		for (int attempt = 0; attempt < 30; attempt++)
 		{
-			REQUIRE(renderer.Render(scene, camera));
+			REQUIRE(renderer.Render(scene, camera, nullptr, options));
 			frame.Stats = renderer.GetStats();
 			if (frame.Stats.PendingAssets == 0 && attempt >= 1)
 				break;
@@ -222,6 +222,111 @@ TEST_SUITE("GPU.VFX.Render")
 			CHECK(frame.At(outside, c_Size / 2).r == 0.0f);
 			CHECK(frame.At(c_Size / 2, outside).r == 0.0f);
 		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Emission far above the frame's exposure rolls off toward its headroom; below it, off, or in HDR images it is as given")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		const AssetHandle white = assets.AddSolidTexture({ 255, 255, 255, 255 }, TextureFormat::RGBA8);
+		// With manual exposure the tone mapping multiplies nits by 2^Exposure, and middle gray is 0.18 exposed. A particle t stops
+		// above it, past the headroom h, shows h + 2 (1 - exp(-(t - h) / 2)) stops above it (Particle.vert's RollOffEmission).
+		const auto rolled = [](float nits, float exposure, float headroom)
+		{
+			const float multiplier = std::exp2(exposure);
+			const float stops = std::log2(nits * multiplier / 0.18f);
+			if (stops <= headroom)
+				return nits;
+			return 0.18f * std::exp2(headroom + 2.0f * (1.0f - std::exp(-(stops - headroom) / 2.0f))) / multiplier;
+		};
+		struct Case
+		{
+			float Emission;
+			float Exposure;
+			float Headroom;
+			bool RollOff;
+			bool HDROutput;
+		};
+		const Case cases[] = {
+			{ 100.0f, 0.0f, 3.0f, true, false },  // 9.1 stops above middle gray: shows 4.9 (5.4 nits)
+			{ 100.0f, -2.0f, 3.0f, true, false }, // The exposure moves it: 7.1 stops, shows 4.7
+			{ 100.0f, 0.0f, 6.0f, true, false },  // More headroom keeps more
+			{ 1.0f, 0.0f, 3.0f, true, false },    // 2.5 stops: below the headroom, unchanged
+			{ 100.0f, 0.0f, 3.0f, false, false }, // Off
+			{ 100.0f, 0.0f, 3.0f, true, true },   // An HDR image is not tone mapped: nothing to roll off against
+		};
+		for (const Case& test : cases)
+		{
+			CAPTURE(test.Emission);
+			CAPTURE(test.Exposure);
+			CAPTURE(test.Headroom);
+			CAPTURE(test.RollOff);
+			CAPTURE(test.HDROutput);
+			ParticleScene particles(MakeEffect({ { "Texture", FormatHandle(white) }, { "Emission", test.Emission }, { "RollOffEmission", test.RollOff },
+				{ "EmissionHeadroom", test.Headroom } }), glm::vec3(0.0f), false);
+			AddNeutralPostProcess(particles.SceneData).Exposure = test.Exposure;
+			particles.Add(glm::vec3(0.0f), 1.0f, glm::vec4(1.0f));
+			ScopedSimulation simulation(particles.Simulation);
+			SceneRenderer renderer(ExactSpecification());
+			renderer.SetViewportSize(c_Size, c_Size);
+			SceneRenderOptions options;
+			options.HDROutput = test.HDROutput;
+			const HDRFrame frame = RenderSettledHDR(renderer, particles.SceneData, LookAt(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f)), options);
+			const float expected = test.RollOff && !test.HDROutput ? rolled(test.Emission, test.Exposure, test.Headroom) : test.Emission;
+			const glm::vec3 center = frame.At(c_Size / 2, c_Size / 2);
+			CHECK(center.r == doctest::Approx(expected).epsilon(0.01));
+			CHECK(center.g == doctest::Approx(expected).epsilon(0.01));
+			CHECK(center.b == doctest::Approx(expected).epsilon(0.01));
+		}
+		CHECK(rolled(100.0f, 0.0f, 3.0f) < 6.0f);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Automatic exposure meters the frame before its effects draw: a glowing particle over half the view never moves it")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::QuadMesh));
+		const AssetHandle white = assets.AddSolidTexture({ 255, 255, 255, 255 }, TextureFormat::RGBA8);
+		// A 1,000-nit particle (without the roll-off: it adds all of it) 1.6 m wide, half of the view, in front of a wall of 0.5
+		// nits that fills it. Metered with the particle, the window of 10% to 90% of the pixels would average about 4 in log2
+		// nits instead of the wall's -1.
+		ParticleScene particles(MakeEffect({ { "Texture", FormatHandle(white) }, { "Emission", 1000.0 }, { "RollOffEmission", false } }),
+			glm::vec3(0.0f), false);
+		AddNeutralPostProcess(particles.SceneData).AutoExposure = true;
+		Entity wall = AddMesh(particles.SceneData, BuiltinAssets::QuadMesh, assets.AddMaterial(Emitting(0.5f)), glm::vec3(0.0f, 0.0f, -1.0f), "Wall");
+		wall.GetComponent<TransformComponent>().Scale = glm::vec3(20.0f);
+		wall.MarkModified<TransformComponent>();
+		ScopedSimulation simulation(particles.Simulation);
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_Size, c_Size);
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 2.0f), glm::vec3(0.0f));
+		// Each frame's exposure is what it meters (JumpExposureAdaptation); the metering comes back frames later.
+		const auto meter = [&]()
+		{
+			std::optional<float> metered;
+			for (int frame = 0; frame < 12; frame++)
+			{
+				renderer.JumpExposureAdaptation();
+				REQUIRE(renderer.Render(particles.SceneData, camera));
+				Renderer::GetDevice()->waitForIdle();
+				metered = renderer.GetStats().ExposureLog2Luminance;
+			}
+			REQUIRE(metered.has_value());
+			return *metered;
+		};
+
+		const float alone = meter();
+		CHECK(alone == doctest::Approx(-1.0f).epsilon(0.02));
+		particles.Add(glm::vec3(0.0f), 1.6f, glm::vec4(1.0f));
+		const float withParticle = meter();
+		const HDRFrame frame = RenderSettledHDR(renderer, particles.SceneData, camera);
+		CHECK(frame.At(c_Size / 2, c_Size / 2).r > 900.0f); // Drawn, over half the view
+		CHECK(frame.At(2, 2).r == doctest::Approx(0.5f).epsilon(0.02));
+		CHECK(withParticle == doctest::Approx(alone).epsilon(0.01));
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

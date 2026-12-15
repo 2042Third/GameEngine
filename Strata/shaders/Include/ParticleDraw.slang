@@ -15,7 +15,9 @@ struct ParticleViewConstants
 	float4 Timing;     // x: the step alpha (Scene::GetStepAlpha), y: stretched quads' seconds when an emitter says 0
 	float4 DepthRange; // x: near, y: far, z: 1 / log2(far / near) (perspective) or 1 / (far - near) (orthographic), w: 1 orthographic
 	uint4 Counts;      // x: pool slots, y: emitters, z: entries of the view's instance table, w: 0
-	float4 Screen;     // x: the viewport's height in pixels, y: the projection's vertical scale (Projection[1][1])
+	// x: the viewport's height in pixels, y: the projection's vertical scale (Projection[1][1]), z: 1 where emission rolls off
+	// against the exposure (VFX/Particle.vert), 0 where the image is not tone mapped by it
+	float4 Screen;
 };
 
 // The narrowest a particle is drawn, in pixels (BuildParticleQuad).

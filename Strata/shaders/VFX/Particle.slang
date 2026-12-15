@@ -5,12 +5,16 @@
 // vertex shader's outputs. One instanced, indirect draw (VFX/ParticleRenderer.cpp, GPU.EffectsDraw) of six vertices per
 // drawn particle, instances in sorted order (far first).
 
+#include "Include/Exposure.slang"
 #include "Include/ParticleLighting.slang"
 
 Texture2D<float> u_SceneDepth : register(t78, space2);   // Reversed-Z, read-only (soft particles)
 StructuredBuffer<uint> u_Items : register(t79, space2);  // Drawn particles' slots (Compact.comp)
 StructuredBuffer<uint> u_SortedItems : register(t80, space2); // Items far first (the sort's payloads)
 StructuredBuffer<ParticleLighting> u_Lighting : register(t81, space2); // Per item (ParticleLight.comp)
+// The renderer's exposure (Include/Exposure.slang; SceneEffectFrame::ExposureBuffer), read only where
+// ParticleViewConstants::Screen.z says the frame has one.
+StructuredBuffer<float> u_Exposure : register(t84, space2);
 
 struct ParticleVertex
 {

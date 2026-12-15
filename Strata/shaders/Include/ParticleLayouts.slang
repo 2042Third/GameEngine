@@ -249,7 +249,7 @@ struct ParticleRendererParams
 	float2 ScreenSize;
 	float2 Pivot;
 	float StretchSeconds;
-	float Padding;
+	float EmissionHeadroom;
 };
 
 // GPUEmitterParams (1088 bytes)

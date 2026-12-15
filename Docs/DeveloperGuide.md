@@ -4218,6 +4218,23 @@ the simulation, the renderer, the editor and scripts build on.
   registry's source), `Renderer.RenderScene` (records, changes, the cap by focus with its hysteresis),
   `GPU.SceneRenderer.LocalShadows` (shading and shadows as a component's, the slot kept through a flicker, flickering
   lights competing for one slot), `GPU.FeatureTest`.
+- **Emission roll-off and metering.** An unlit particle's emission is in nits, while the auto exposure meters the scene
+  around it: at a new project's dusk (EV100 3.3 to 4.4) a 700-nit flame is 7 to 8 stops above middle gray and burnt
+  white. Two parts keep a fire at dusk a flame with detail while the scene keeps its exposure:
+  - Automatic exposure meters the frame before its effects draw: `RecordExposureHistogram` counts the HDR target right
+    before the `Effects` pass in frames with effect work (glass and other blended surfaces are counted, as before), and
+    `UpdateExposure` meters that histogram in the post chain. So particles, glowing or not, never move the exposure: a
+    burst of sparks cannot pump it, and the scene around a fire is exposed as it is without the flames (their light on the
+    ground still counts, as any light's). Frames without effects, HDR images and lighting views meter the post source as
+    before.
+  - The Renderer's `RollOffEmission` (on) with `EmissionHeadroom` (3 stops) eases, per particle in `Particle.vert`, what
+    lies more than the headroom above the frame's middle gray toward 2 stops more (`h + 2 (1 - exp(-(t - h) / 2))`, slope
+    1 at the headroom), against the previous frame's exposure multiplier (`SceneEffectFrame::ExposureBuffer`, bound at
+    t84, as UE's EyeAdaptationInverse and Frostbite's exposure-relative emissive do). In daylight the same flames are
+    below the headroom and unchanged. It is off for HDR output, lighting debug views and frames before the renderer wrote
+    its exposure (`m_ExposureWritten`); the exact-pixel fixtures turn it off (`ParticleRenderFixtures`).
+  Tests: `GPU.VFX.Render` (the roll-off against the analytic curve at two exposures and headrooms, off, below the headroom
+  and in HDR images; a 1,000-nit particle over half the view leaves the metering at the wall's).
 - **End to end.** The Effects system (Play, Simulate) or the editor's preview (edited scenes) steps the scene's world;
   every view's particle pass simulates it on the GPU and draws it. `GPU.VFX.EndToEnd` checks the whole path: one
   simulation a frame for every view and the same image in each, the same image run after run and for any grouping of
@@ -9244,6 +9261,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     `round(16 (0.25 + 0.75 exp(-r^2 / (2 * 0.25^2))))` (4 to 16), r its distance from the image's center in image heights:
     the middle third decides, the edges count a quarter. The window's percentiles are properties (high - low at least
     0.02).
+  - What is metered: the post chain's source (the resolved or blurred image), or, in frames with effect work, the HDR
+    target right before the effects draw (`RecordExposureHistogram`; [Emission roll-off and metering](#vfx)): particles
+    never move the exposure.
   - The key (`AutoExposureKey`, 0.12): `k = clamp(key * (a - log2(L_ref)), -2, 0)` stops (`c_ExposureKeyMinStops`,
     `c_ExposureKeyMaxStops`), `L_ref = Luminance(sun) * 0.18 / pi` the luminance of a gray card facing the frame's
     directional light as `Forward.frag` lights it (the atmosphere's transmittance and the editor's preview sun

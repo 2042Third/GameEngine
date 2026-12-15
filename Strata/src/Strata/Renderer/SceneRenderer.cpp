@@ -4018,8 +4018,20 @@ namespace Strata
 		DrawBatches(commandList, Pass::Transparent, true);
 		commandList->endMarker();
 		// Effects draw after the blended submeshes, into the HDR target with the depth read-only.
+		m_HistogramRecorded = false;
 		if (effectWork)
 		{
+			// Automatic exposure meters the frame as it is before its effects draw (UpdateExposure meters this histogram): the
+			// scene around a fire keeps the exposure it has without it, as an eye adapts to the dark around a flame and not to
+			// the flame, and a burst of sparks never pumps it; glass and other blended surfaces are metered as before. Lighting
+			// views meter what they show, drawn later.
+			if (postProcess.AutoExposure && !options.HDROutput && options.LightingView == SceneLightingView::None && m_ExposureBindingSet)
+			{
+				commandList->beginMarker("ExposureHistogram");
+				RecordExposureHistogram(commandList, postProcess, m_ExposureBindingSet);
+				commandList->endMarker();
+				m_HistogramRecorded = true;
+			}
 			commandList->beginMarker("Effects");
 			const FrameStageID stage = gpuTimer.GetStage();
 			// The reactive mask starts empty in frames the TAA resolves (it reads it only in those).
@@ -4530,6 +4542,7 @@ namespace Strata
 		effectFrame.UnjitteredViewProjection = frame.UnjitteredViewProjection;
 		effectFrame.TemporalFrame = m_TemporalFrame;
 		effectFrame.PreExposure = m_PreExposure;
+		effectFrame.ExposureBuffer = m_ExposureWritten && !options.HDROutput ? m_ExposureBuffer.Get() : nullptr;
 		effectFrame.StepAlpha = scene.GetStepAlpha();
 		effectFrame.GlobalIlluminationField = m_FieldFrame;
 		effectFrame.EffectsDensity = m_Specification.Quality.EffectsDensity;

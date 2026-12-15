@@ -1826,9 +1826,12 @@ namespace Strata
 		void ResolveTemporal(nvrhi::ICommandList* commandList, const TemporalAntiAliasingSettings& settings, const glm::vec4& previousForward,
 			float previousDepthOffset);
 		// Meters the HDR image (automatic exposure) through `bindingSet` (the HDR target's or the resolved image's) or writes the
-		// manual exposure into the exposure buffer.
+		// manual exposure into the exposure buffer. A histogram the frame recorded before its effects drew (RecordExposureHistogram)
+		// is the one metered.
 		void UpdateExposure(nvrhi::ICommandList* commandList, const PostProcessComponent& settings, const SceneRenderOptions& options, nvrhi::IBindingSet* bindingSet,
 			std::optional<float> keyReferenceLog2);
+		// Counts the frame's luminance histogram (PostProcess/Histogram.comp) of the image `bindingSet` reads, for UpdateExposure.
+		void RecordExposureHistogram(nvrhi::ICommandList* commandList, const PostProcessComponent& settings, nvrhi::IBindingSet* bindingSet);
 		// Seconds since `last`, which becomes now: the wall clock, at most c_MaxStepSeconds so that pauses (breakpoints, minimized
 		// windows) never become one long step, or SceneRenderOptions::AdaptationSeconds when set (a non-finite value: 0). 0 the
 		// first time.
@@ -2915,6 +2918,10 @@ namespace Strata
 		nvrhi::BindingSetHandle m_DepthOfFieldTonemapSet;
 		nvrhi::FramebufferHandle m_LDRFramebuffer;
 		bool m_ResetExposure = true;
+		// The frame's histogram was counted before its effects drew (glowing particles never move the exposure); UpdateExposure
+		// meters it and clears the flag.
+		bool m_HistogramRecorded = false;
+		bool m_ExposureWritten = false; // UpdateExposure wrote m_ExposureBuffer (SceneEffectFrame::ExposureBuffer, from then on)
 		// The pre-exposure (SceneRendererStats::PreExposure): the value frames are drawn with; whether it settled; a reset asked
 		// for; the readbacks of the exposure buffer after the automatic exposure of a frame (its RenderCount + 1, the epoch and
 		// pre-exposure it was drawn with: readbacks of an earlier epoch, before a reset or a stretch of frames without automatic

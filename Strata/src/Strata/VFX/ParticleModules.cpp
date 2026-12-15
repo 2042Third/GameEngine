@@ -1270,6 +1270,11 @@ namespace Strata
 				EnumField("Lighting", { "Unlit", "Lit" }, "Unlit", "Unlit: emission only. Lit: the scene's light on Albedo, plus emission"),
 				Vector3Field("Albedo", glm::vec3(0.5f), 0.0f, 1.0f, "Lit particles' diffuse reflectance (wood smoke 0.6, soot 0.1)", "linear RGB"),
 				FloatField("Emission", 1000.0f, 0.0f, 10000000.0f, "Luminance of the particle's color and texture (flames about 15,000, sparks 50,000)", "nits"),
+				BoolField("RollOffEmission", true, "Whether emission far brighter than the frame's exposure rolls off, as an eye adapts to a fire at "
+					"night: above Emission Headroom it eases toward 2 stops more, so flames keep their color and detail at dusk while the scene keeps "
+					"its exposure. Off: the emission in nits whatever the exposure (it may burn white)"),
+				FloatField("EmissionHeadroom", 3.0f, 0.5f, 10.0f, "How far above the frame's middle gray a particle's emission shows before it rolls "
+					"off (with Roll Off Emission): more keeps more glare", "stops"),
 				FloatField("AmbientScale", 1.0f, 0.0f, 10.0f, "Multiplies the ambient light lit particles take (indoors without GI: below 1)"),
 				FloatField("SoftDistance", 0.3f, 0.0f, 100.0f, "The fade where particles meet the scene's surfaces (0: hard cuts)", "m"),
 				FloatField("Curvature", 0.5f, 0.0f, 1.0f, "Lit particles' normals: 0 flat, 1 a sphere"),
@@ -1291,6 +1296,7 @@ namespace Strata
 				renderer.Albedo = read.Vector3("Albedo");
 				renderer.Blend = read.Float("Blend");
 				renderer.Emission = read.Float("Emission");
+				renderer.EmissionHeadroom = read.Bool("RollOffEmission") ? read.Float("EmissionHeadroom") : 0.0f;
 				renderer.AmbientScale = read.Float("AmbientScale");
 				renderer.SoftDistance = read.Float("SoftDistance");
 				renderer.Curvature = read.Float("Curvature");

@@ -58,6 +58,7 @@ namespace Strata
 		constexpr uint32_t c_LightingRegister = 81;
 		constexpr uint32_t c_ArgumentsRegister = 82;
 		constexpr uint32_t c_GradientsRegister = 83; // The pool's color rows (a table of the view's, past the passes' own)
+		constexpr uint32_t c_ExposureRegister = 84;  // The renderer's exposure (SceneEffectFrame::ExposureBuffer), for the draw
 
 		struct CompactParameters
 		{
@@ -168,6 +169,7 @@ namespace Strata
 		drawLayout.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(c_ItemsRegister));
 		drawLayout.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(c_SortedItemsRegister));
 		drawLayout.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(c_LightingRegister));
+		drawLayout.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(c_ExposureRegister));
 		m_DrawLayout = m_Device->createBindingLayout(drawLayout);
 
 		m_VertexShader = shaders.Get("VFX/Particle.vert");
@@ -179,9 +181,12 @@ namespace Strata
 			.setMaxVersions(c_ViewConstantVersions)
 			.setDebugName(m_DebugName + ".View"));
 		m_Arguments = CreateStructuredBuffer(m_Device, c_ArgumentCount, sizeof(uint32_t), m_DebugName + ".Arguments", true, true);
+		// Bound in place of the renderer's exposure in frames without one; the draw then never reads it (ViewConstants::Screen.z).
+		m_NoExposure = CreateStructuredBuffer(m_Device, 4, sizeof(float), m_DebugName + ".NoExposure", false);
 		// The sort's pipelines and the readbacks are made by the first frame that draws particles (EnsureViewBuffers): renderers
 		// of scenes without effects (thumbnails, previews, probe bakes) never make them.
-		m_Valid = m_CompactLayout && m_LightLayout && m_DrawLayout && m_VertexShader && m_PixelShader && m_ViewConstantBuffer && m_Arguments;
+		m_Valid = m_CompactLayout && m_LightLayout && m_DrawLayout && m_VertexShader && m_PixelShader && m_ViewConstantBuffer && m_Arguments
+			&& m_NoExposure;
 		if (!m_Valid)
 			ST_CORE_ERROR("{}: the particle renderer's resources could not be created; particles are not drawn", m_DebugName);
 	}
@@ -467,6 +472,7 @@ namespace Strata
 			m_ViewInstanceBuffer.Get(), m_ViewEmitterBuffer.Get(), m_GroupCounts.Get(), m_Arguments.Get(), m_Keys.Get(), m_Payloads.Get(), m_Items.Get(), m_Lighting.Get() };
 		key.Depth = m_Frame.DepthTexture;
 		key.Scene = m_Frame.SceneBindingSet;
+		key.Exposure = m_Frame.ExposureBuffer ? m_Frame.ExposureBuffer : m_NoExposure.Get();
 		if (key == m_BindingKey && m_CompactSet && m_LightSet && m_DrawSet && m_SceneLayout == m_Frame.SceneBindingLayout && m_CountPipeline)
 			return true;
 		auto viewItems = [&]()
@@ -502,6 +508,7 @@ namespace Strata
 		draw.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(c_ItemsRegister, m_Items));
 		draw.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(c_SortedItemsRegister, m_Payloads));
 		draw.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(c_LightingRegister, m_Lighting));
+		draw.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(c_ExposureRegister, key.Exposure));
 		m_CompactSet = m_Device->createBindingSet(compact, m_CompactLayout);
 		m_LightSet = m_Device->createBindingSet(light, m_LightLayout);
 		m_DrawSet = m_Device->createBindingSet(draw, m_DrawLayout);
@@ -564,7 +571,10 @@ namespace Strata
 			m_Frame.Orthographic ? 1.0f : 0.0f);
 		constants.Counts = glm::uvec4(buffers->PoolCapacity, std::min<uint32_t>(buffers->EmitterCount, static_cast<uint32_t>(m_ViewEmitters.size())),
 			std::min<uint32_t>(buffers->InstanceCount, static_cast<uint32_t>(m_ViewInstances.size())), 0u);
-		constants.Screen = glm::vec4(static_cast<float>(m_Frame.ViewportSize.y), std::abs(m_Frame.Projection[1][1]), 0.0f, 0.0f);
+		// Emission rolls off against the frame's exposure only where the image is tone mapped by it: not in HDR images (bakes,
+		// captures) or the lighting views, whose values are not exposed.
+		const bool rollOff = m_Frame.ExposureBuffer && m_Frame.LightingView == SceneLightingView::None;
+		constants.Screen = glm::vec4(static_cast<float>(m_Frame.ViewportSize.y), std::abs(m_Frame.Projection[1][1]), rollOff ? 1.0f : 0.0f, 0.0f);
 		commandList->writeBuffer(m_ViewConstantBuffer, &constants, sizeof(constants));
 
 		CompactParameters parameters;

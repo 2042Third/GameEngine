@@ -64,6 +64,11 @@ namespace Strata
 
 		// The HDR target's scale: what is written to it is luminance in nits times PreExposure (as every scene pass writes).
 		float PreExposure = 1.0f;
+		// The renderer's exposure as its latest post-processing left it (Include/Exposure.slang's buffer of
+		// RenderData::c_ExposureValues floats; [ST_EXPOSURE_MULTIPLIER] is what the tone mapping multiplies luminance in nits
+		// by, so 0.18 is middle gray): a frame behind, smooth as the adaptation. Shaders only read it. Null before the renderer
+		// wrote one and in HDROutput frames, which are not tone mapped.
+		nvrhi::IBuffer* ExposureBuffer = nullptr;
 		// How far from the poses before the scene's latest stepping frame to those after it this frame draws (Scene::GetStepAlpha).
 		float StepAlpha = 1.0f;
 		// The forward pass joins global illumination's field this frame (the scene set's field is valid).
