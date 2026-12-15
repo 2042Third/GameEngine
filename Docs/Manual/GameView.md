@@ -44,9 +44,14 @@ hit where it is drawn at every size.
 
 ## Input and the mouse
 
-The game reads the keyboard, the mouse and gamepads only while the Game view has the focus (click into it). A game that
-locks the cursor (a first-person camera) takes the mouse; **Shift+F1** gives it back to the editor. The view says how for
-a few seconds each time the game takes it.
+The game reads the keyboard, the mouse and gamepads only while the Game view has the focus (click into it; that click
+reaches the game too) and the editor's window is the one in front: switch to another program and the game stops reading
+them, a gamepad included, and gives back a cursor it locked; come back and it takes them again. A gamepad button or stick
+you still hold as the game gets them back does nothing until you let it go, so a pad touched while you were in another
+program presses nothing on the way back. Keys and mouse buttons are let go as the window loses the focus; a key you keep
+holding as you come back presses again once your keyboard repeats it. A game that locks the cursor (a first-person
+camera) takes the mouse; **Shift+F1** gives it back to the editor. The view says how for a few seconds each time the game
+takes it.
 
 ## Pausing and stepping
 

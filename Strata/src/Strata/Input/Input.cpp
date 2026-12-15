@@ -23,28 +23,68 @@ namespace Strata
 			std::bitset<Count> Down;
 			std::bitset<Count> Pressed;
 			std::bitset<Count> Released;
+			// The devices' buttons that were held when the game began to read the devices again (Input::SetEnabled,
+			// SetWindowFocused): the game never saw them go down, so it sees neither them nor their release until they are
+			// pressed again (a gamepad button held while the window was in the background must not press anything when it
+			// gets the focus back).
+			std::bitset<Count> HeldWhenEnabled;
+			// Pressed in the input frame before this one: the click that gives the editor's Game view the focus reaches the
+			// game, which gets the input a frame after ImGui got the click.
+			std::bitset<Count> PressedBefore;
 
 			void Set(size_t index, bool down)
 			{
 				if (down && !Down.test(index))
+				{
 					Pressed.set(index);
+					// A new press after a release the game did not see: the game sees the press, not the release.
+					if (HeldWhenEnabled.test(index))
+					{
+						HeldWhenEnabled.reset(index);
+						Released.reset(index);
+					}
+				}
 				else if (!down && Down.test(index))
+				{
 					Released.set(index);
+				}
 				Down.set(index, down);
 			}
 
 			void ClearTransitions()
 			{
+				PressedBefore = Pressed;
 				Pressed.reset();
 				Released.reset();
+				// A held button released in the frame that ended is free again: its release was not reported.
+				HeldWhenEnabled &= Down;
+			}
+
+			// The devices are read again: what is held without having been pressed in this input frame or the one before stays
+			// out of the game's sight.
+			void HoldBack()
+			{
+				HeldWhenEnabled = Down & ~Pressed & ~PressedBefore;
+			}
+
+			bool IsHeldBack(size_t index) const
+			{
+				return HeldWhenEnabled.test(index);
 			}
 		};
+
+		// An axis farther than this from rest when input is enabled is held back until it comes back within it: below the input
+		// actions' release level (InputActions::c_Release), so an action bound to it never presses as it is let go.
+		constexpr float c_HeldAxisThreshold = 0.25f;
 
 		struct GamepadState
 		{
 			bool Connected = false;
 			float Axes[c_GamepadAxisCount] = {};
 			ButtonStates<c_GamepadButtonCount> Buttons;
+			// Axes held away from rest when the devices were read again (see ButtonStates::HeldWhenEnabled): they read as at
+			// rest until they come back.
+			std::bitset<c_GamepadAxisCount> AxesHeldWhenEnabled;
 		};
 
 		// A gamepad of simulated input: connected once used, with the axes it holds.
@@ -124,6 +164,7 @@ namespace Strata
 			bool FrameSeen = true; // Whether the game has had the current transitions (false once suspended frames collect them)
 			uint64_t FrameIndex = 0;
 			bool Enabled = true;
+			bool WindowFocused = true; // SetWindowFocused: the program's window has the system's focus
 			glm::vec2 ViewportOrigin = { 0.0f, 0.0f };
 			glm::vec2 ViewportSize = { 0.0f, 0.0f };
 			glm::vec2 ViewportResolution = { 0.0f, 0.0f }; // Zero: ViewportSize
@@ -144,6 +185,12 @@ namespace Strata
 			return resolution / size;
 		}
 
+		// Whether the game reads the devices: input is enabled and the window has the system's focus.
+		bool ReadsDevices()
+		{
+			return s_State.Enabled && s_State.WindowFocused;
+		}
+
 		// Whether a source held a button through the whole input frame (down, without a transition).
 		template<size_t Count>
 		bool IsHeldThroughout(const ButtonStates<Count>& states, size_t index)
@@ -151,12 +198,20 @@ namespace Strata
 			return states.Down.test(index) && !states.Pressed.test(index) && !states.Released.test(index);
 		}
 
-		// The game sees the devices (only while input is enabled) and simulated input merged: a button is down while either source
-		// holds it.
+		// The game sees the devices (only while it reads them: ReadsDevices) and simulated input merged: a button is down while
+		// either source holds it.
 		template<size_t Count>
 		bool IsMergedDown(const ButtonStates<Count>& device, const ButtonStates<Count>& simulated, size_t index)
 		{
-			return index < Count && ((s_State.Enabled && device.Down.test(index)) || simulated.Down.test(index));
+			return index < Count && ((ReadsDevices() && device.Down.test(index) && !device.IsHeldBack(index)) || simulated.Down.test(index));
+		}
+
+		// A device's button as a binding capture reads it (Input::IsRawKeyDown...): whether or not input is enabled, but only
+		// while the window has the focus, and not while it is held back (a control held as the focus comes back is no press).
+		template<size_t Count>
+		bool IsRawDeviceDown(const ButtonStates<Count>& device, size_t index)
+		{
+			return s_State.WindowFocused && device.Down.test(index) && !device.IsHeldBack(index);
 		}
 
 		// A press or release of one source is a transition of the merged button only if the other source did not hold the button
@@ -168,8 +223,9 @@ namespace Strata
 		{
 			if (index >= Count)
 				return false;
-			const bool deviceTransition = s_State.Enabled && (device.*transition).test(index);
-			const bool deviceHeld = s_State.Enabled && IsHeldThroughout(device, index);
+			const bool deviceSeen = ReadsDevices() && !device.IsHeldBack(index);
+			const bool deviceTransition = deviceSeen && (device.*transition).test(index);
+			const bool deviceHeld = deviceSeen && IsHeldThroughout(device, index);
 			const bool simulatedTransition = (simulated.*transition).test(index);
 			return (deviceTransition && !IsHeldThroughout(simulated, index)) || (simulatedTransition && !deviceHeld);
 		}
@@ -293,6 +349,35 @@ namespace Strata
 			return std::max(GetGamepadAxisMinimum(axis), 0.0f);
 		}
 
+		bool IsAwayFromRest(GamepadAxis axis, float value)
+		{
+			return std::abs(value - GetRestValue(axis)) > c_HeldAxisThreshold;
+		}
+
+		// After Enabled or WindowFocused changed (`gained`: it became true), from `wasReading` (ReadsDevices before). What the
+		// devices hold as either comes back stays out of the game's sight until let go (ButtonStates::HoldBack), so a control
+		// held meanwhile (a pad touched while another window had the focus) presses nothing; held back on either, so that a
+		// binding capture, which reads the devices whether or not input is enabled, does not take it either. The game's cursor
+		// applies while the game reads the devices (see SetGameCursorMode).
+		void UpdateDeviceReading(bool wasReading, bool gained)
+		{
+			if (gained)
+			{
+				s_State.Keys.HoldBack();
+				s_State.MouseButtons.HoldBack();
+				for (GamepadState& gamepad : s_State.Gamepads)
+				{
+					gamepad.Buttons.HoldBack();
+					gamepad.AxesHeldWhenEnabled.reset();
+					for (uint32_t index = 0; gamepad.Connected && index < c_GamepadAxisCount; index++)
+						gamepad.AxesHeldWhenEnabled.set(index, IsAwayFromRest(static_cast<GamepadAxis>(index), gamepad.Axes[index]));
+				}
+			}
+			const bool reading = ReadsDevices();
+			if (reading != wasReading && s_State.GameCursor != CursorMode::Normal)
+				ApplyCursorMode(reading ? s_State.GameCursor : CursorMode::Normal);
+		}
+
 		void ApplySimulatedEvent(SimulatedState& state, const SimulatedEvent& event)
 		{
 			switch (event.Type)
@@ -371,14 +456,14 @@ namespace Strata
 	glm::vec2 Input::GetMouseDelta()
 	{
 		// Simulated movements are given in the game's pixels already.
-		return (s_State.Enabled ? s_State.MouseDelta * GetViewportPixelScale() : glm::vec2(0.0f)) + s_State.Simulated.MouseDelta;
+		return (ReadsDevices() ? s_State.MouseDelta * GetViewportPixelScale() : glm::vec2(0.0f)) + s_State.Simulated.MouseDelta;
 	}
 
 	glm::vec2 Input::GetScrollDelta()
 	{
 		if (s_State.PointerCaptured)
 			return glm::vec2(0.0f);
-		return (s_State.Enabled ? s_State.ScrollDelta : glm::vec2(0.0f)) + s_State.Simulated.ScrollDelta;
+		return (ReadsDevices() ? s_State.ScrollDelta : glm::vec2(0.0f)) + s_State.Simulated.ScrollDelta;
 	}
 
 	std::string Input::GetTypedText()
@@ -388,7 +473,7 @@ namespace Strata
 
 	std::string Input::GetUncapturedTypedText()
 	{
-		std::string text = s_State.Enabled ? s_State.TypedText.Bytes : std::string();
+		std::string text = ReadsDevices() ? s_State.TypedText.Bytes : std::string();
 		// Together within the frame's limit: simulated text after the devices', whole characters only.
 		const std::string& simulated = s_State.Simulated.TypedText.Bytes;
 		size_t index = 0;
@@ -435,19 +520,19 @@ namespace Strata
 
 	bool Input::IsRawKeyDown(KeyCode key)
 	{
-		return key < c_MaxKeyCode && (s_State.Keys.Down.test(key) || s_State.Simulated.Keys.Down.test(key));
+		return key < c_MaxKeyCode && (IsRawDeviceDown(s_State.Keys, key) || s_State.Simulated.Keys.Down.test(key));
 	}
 
 	bool Input::IsRawMouseButtonDown(MouseCode button)
 	{
-		return button < c_MaxMouseButtons && (s_State.MouseButtons.Down.test(button) || s_State.Simulated.MouseButtons.Down.test(button));
+		return button < c_MaxMouseButtons && (IsRawDeviceDown(s_State.MouseButtons, button) || s_State.Simulated.MouseButtons.Down.test(button));
 	}
 
 	bool Input::IsRawGamepadButtonDown(uint32_t gamepad, GamepadButton button)
 	{
 		const size_t index = static_cast<size_t>(button);
 		return gamepad < c_MaxGamepads && index < c_GamepadButtonCount
-			&& (s_State.Gamepads[gamepad].Buttons.Down.test(index) || s_State.Simulated.Gamepads[gamepad].Buttons.Down.test(index));
+			&& (IsRawDeviceDown(s_State.Gamepads[gamepad].Buttons, index) || s_State.Simulated.Gamepads[gamepad].Buttons.Down.test(index));
 	}
 
 	float Input::GetRawGamepadAxis(uint32_t gamepad, GamepadAxis axis)
@@ -457,14 +542,15 @@ namespace Strata
 			return 0.0f;
 		if (const std::optional<float>& simulated = s_State.Simulated.Gamepads[gamepad].Axes[index])
 			return *simulated;
-		return s_State.Gamepads[gamepad].Axes[index];
+		const GamepadState& device = s_State.Gamepads[gamepad];
+		return s_State.WindowFocused && !device.AxesHeldWhenEnabled.test(index) ? device.Axes[index] : GetRestValue(axis);
 	}
 
 	PointerState Input::GetPointerState()
 	{
 		PointerState state;
 		state.Position = GetMousePosition();
-		state.ScrollDelta = (s_State.Enabled ? s_State.ScrollDelta : glm::vec2(0.0f)) + s_State.Simulated.ScrollDelta;
+		state.ScrollDelta = (ReadsDevices() ? s_State.ScrollDelta : glm::vec2(0.0f)) + s_State.Simulated.ScrollDelta;
 		for (MouseCode button = 0; button < c_MaxMouseButtons; button++)
 		{
 			const uint32_t bit = 1u << button;
@@ -514,7 +600,8 @@ namespace Strata
 		// An axis simulated input holds wins over the device's, like a tool taking the stick.
 		if (const std::optional<float>& simulated = s_State.Simulated.Gamepads[gamepad].Axes[index])
 			return *simulated;
-		return s_State.Enabled ? s_State.Gamepads[gamepad].Axes[index] : GetRestValue(axis);
+		const GamepadState& device = s_State.Gamepads[gamepad];
+		return ReadsDevices() && !device.AxesHeldWhenEnabled.test(index) ? device.Axes[index] : GetRestValue(axis);
 	}
 
 	void Input::SetCursorMode(CursorMode mode)
@@ -530,7 +617,7 @@ namespace Strata
 	void Input::SetGameCursorMode(CursorMode mode)
 	{
 		s_State.GameCursor = mode;
-		if (s_State.Enabled)
+		if (ReadsDevices())
 			ApplyCursorMode(mode);
 	}
 
@@ -587,9 +674,12 @@ namespace Strata
 
 	void Input::Reset()
 	{
+		// The window and its focus are the program's, not the game's.
 		InputWindow* window = s_State.TargetWindow;
+		const bool windowFocused = s_State.WindowFocused;
 		s_State = InputState();
 		s_State.TargetWindow = window;
+		s_State.WindowFocused = windowFocused;
 		InputActions::Reset();
 	}
 
@@ -612,10 +702,23 @@ namespace Strata
 	{
 		if (enabled == s_State.Enabled)
 			return;
+		const bool wasReading = ReadsDevices();
 		s_State.Enabled = enabled;
-		// The game's cursor applies while the game has the input (see SetGameCursorMode).
-		if (s_State.GameCursor != CursorMode::Normal)
-			ApplyCursorMode(enabled ? s_State.GameCursor : CursorMode::Normal);
+		UpdateDeviceReading(wasReading, enabled);
+	}
+
+	void Input::SetWindowFocused(bool focused)
+	{
+		if (focused == s_State.WindowFocused)
+			return;
+		const bool wasReading = ReadsDevices();
+		s_State.WindowFocused = focused;
+		UpdateDeviceReading(wasReading, focused);
+	}
+
+	bool Input::IsWindowFocused()
+	{
+		return s_State.WindowFocused;
 	}
 
 	bool Input::IsEnabled()
@@ -673,6 +776,9 @@ namespace Strata
 			const GamepadAxis axis = static_cast<GamepadAxis>(index);
 			const float value = connected && axes && std::isfinite(axes[index]) ? axes[index] : GetRestValue(axis);
 			state.Axes[index] = std::clamp(value, GetGamepadAxisMinimum(axis), 1.0f);
+			// A held-back axis is the game's again once it is back at rest.
+			if (!IsAwayFromRest(axis, state.Axes[index]))
+				state.AxesHeldWhenEnabled.reset(index);
 		}
 		for (uint32_t index = 0; index < c_GamepadButtonCount; index++)
 			state.Buttons.Set(index, connected && buttons ? buttons[index] : false);

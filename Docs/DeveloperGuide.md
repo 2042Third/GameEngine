@@ -1652,7 +1652,8 @@ section; the composition root runs it first, and Input is a module every engine 
   whatever the bindings, with a value (Button: 1); for tools that play the game.
 - **Capture** (`BeginCapture(InputCaptureDevices)`, `TakeCapturedBinding`, `CancelCapture`): listens for the next control
   that goes down on the devices given (keys, mouse buttons, gamepad buttons, an axis beyond 0.5 from rest as its half),
-  comparing the raw state (`Input::IsRawKeyDown` and friends: whether or not input is enabled) at every `Update` call, also
+  comparing the raw state (`Input::IsRawKeyDown` and friends: whether or not input is enabled, but devices only while the
+  window has the focus and not a control held as it came back: see Game input) at every `Update` call, also
   while input frames are suspended, so it works while play is paused. While it listens every action reads as up, and the
   control it took stays up for actions until an input frame went by with it released, so the captured press triggers
   no action, also when it was pressed and released while play was paused (Input keeps those transitions for the game's next
@@ -5882,8 +5883,19 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   view under the mouse, else the active one while the panel has the keyboard focus; one view at a time, so a key never
   acts in two), `GizmoEnabled` and the draw list. Tools change the scene only through commands, a `TransformDrag` or a
   `BoxResizeDrag` ([Shaping](#shaping)).
-- **Game input:** `Input` is enabled only while the Game view is focused in play mode (`GameViewPanel::UpdateGameInput`);
-  in every play frame it shows, focused or not, the view sets the game's screen (`Input::SetViewport(origin, size,
+- **Game input:** `Input` is enabled only while the Game view is focused in play mode (`GameViewPanel::UpdateGameInput`).
+  Every program reads devices only while its window has the system's focus: `Application::RunFrame` calls
+  `Input::SetWindowFocused` right after the window's events, before `InputActions::Update`, so the game, its actions and a
+  binding capture see the frame's focus (ImGui's focus outlives the window's, and GLFW polls gamepads whatever has the
+  focus); headless programs keep their input, and the Game view keeps the input (edit shortcuts stay off) while the
+  window is in the background. When the devices are read again (`SetEnabled(true)`, `SetWindowFocused(true)`), `Input`
+  holds back what they hold without a press in that input frame or the one before (the click that focuses the Game view
+  lands a frame before ImGui gives the focus): keys, mouse buttons, gamepad buttons, and axes farther than 0.25 from rest
+  (below the actions' release level), until let go, also for the raw reads a binding capture compares; simulated input is
+  never held back. Raw `Input` releases are not reported for a control the game stops reading (the focus goes, the view
+  loses the input); input actions report them, so gameplay reads controls through actions. GLFW lets go of keys and mouse
+  buttons when its window loses the focus, so the hold-back matters for pads and for the Game view's own focus changes.
+  In every play frame it shows, focused or not, the view sets the game's screen (`Input::SetViewport(origin, size,
   renderResolution)`: `Input::GetViewportSize` is then the rendered resolution, which mouse positions, the game's window
   size and UI hit tests use); Shift+F1 leaves it and frees a cursor the game locked; while
   the game holds a locked cursor the editor's UI ignores the mouse, and the view says so for a few seconds after each time

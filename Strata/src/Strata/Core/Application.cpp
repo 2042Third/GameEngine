@@ -101,8 +101,10 @@ namespace Strata
 				windowOpened = false;
 			}
 		}
-		// Also after a failed start: tests run several applications in one process.
+		// Also after a failed start: tests run several applications in one process. The window's focus is read with its first
+		// events; without a window the program has the focus.
 		Input::Reset();
+		Input::SetWindowFocused(true);
 
 		if (!windowOpened || !StartModules())
 		{
@@ -119,6 +121,7 @@ namespace Strata
 		m_Modules.Clear();
 
 		Input::SetWindow(nullptr);
+		Input::SetWindowFocused(true);
 		m_Window.reset();
 		s_Instance = nullptr;
 	}
@@ -303,6 +306,9 @@ namespace Strata
 			{
 				m_Window->ProcessEvents();
 				m_Minimized = m_Window->IsMinimized();
+				// A program in the background reads no devices (Input::SetWindowFocused), from the frame it lost the focus on,
+				// actions included: decided before they take the frame's input.
+				Input::SetWindowFocused(m_Window->IsFocused());
 			}
 			// The frame's input is in: the actions take it (once per input frame; a binding capture at every call).
 			InputActions::Update();

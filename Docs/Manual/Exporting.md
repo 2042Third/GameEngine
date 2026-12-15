@@ -74,6 +74,10 @@ Options on the command line, for players and for testing (`MyGame --help` lists 
 | `--game <file.stgame>` | plays another manifest than the one next to the executable |
 | `--version` | prints the engine's version and build |
 
+While another window is in front, the game keeps running but reads no keyboard, mouse or gamepad, and frees a mouse it
+locked; a gamepad button still held as the player comes back presses nothing until it is let go. Scripts cannot yet ask
+whether the window is in front, so a game that must not go on meanwhile relies on the player pausing it first.
+
 A run with `--headless`, `--frames` or `--seconds` prints its log into the terminal that started it; a player's run does
 not. A game whose scripts crash keeps running without them (with `--headless` it exits with code 2), and the log says
 where they crashed.

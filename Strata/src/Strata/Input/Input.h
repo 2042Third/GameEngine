@@ -44,8 +44,10 @@ namespace Strata
 	//
 	// "Down" queries report the current state; "Pressed"/"Released" report transitions that happened
 	// during the current frame (a press and release within one frame reports both). While input is
-	// disabled (e.g. the editor viewport is not focused) every query reports nothing from the devices;
-	// simulated input (see SimulateKey) still comes through.
+	// disabled (e.g. the editor viewport is not focused) or the program's window does not have the
+	// system's focus (SetWindowFocused) every query reports nothing from the devices; simulated input
+	// (see SimulateKey) still comes through. A control the devices hold as the game reads them again
+	// reads as released until it is let go: it presses nothing, and its release is not reported.
 	class Input
 	{
 	public:
@@ -73,10 +75,10 @@ namespace Strata
 		// The cursor of the window Input reads, set directly (the editor's fly camera hides and confines it while flying).
 		static void SetCursorMode(CursorMode mode);
 		static CursorMode GetCursorMode();
-		// The cursor mode the game asks for (scripts' Input::SetCursorMode). It applies to the window while input is enabled
-		// (always in a game; in the editor while the focused game view has the input), and the window's cursor is Normal while
-		// input is disabled, so a game that locked the cursor gives it back when it loses the input and takes it again when
-		// it gets the input back. Reset makes it Normal again.
+		// The cursor mode the game asks for (scripts' Input::SetCursorMode). It applies to the window while the game reads the
+		// devices (input enabled: always in a game, in the editor while the focused game view has the input; and the window
+		// focused), and the window's cursor is Normal otherwise, so a game that locked the cursor gives it back when it loses
+		// the input and takes it again when it gets the input back. Reset makes it Normal again.
 		static void SetGameCursorMode(CursorMode mode);
 		static CursorMode GetGameCursorMode();
 
@@ -108,7 +110,9 @@ namespace Strata
 		static std::string GetUncapturedTypedText();
 
 		// The controls as the devices and simulated input hold them, whether or not input is enabled, captured or suspended: what
-		// a binding capture compares (InputActions::BeginCapture). A gamepad's axis is at rest while it is not connected.
+		// a binding capture compares (InputActions::BeginCapture). The devices count only while the window has the focus, and
+		// a control held as it came back (or as input was enabled) counts once it was let go and pressed again, so that a
+		// capture takes no pad touched in the background. A gamepad's axis is at rest while it is not connected.
 		static bool IsRawKeyDown(KeyCode key);
 		static bool IsRawMouseButtonDown(MouseCode button);
 		static bool IsRawGamepadButtonDown(uint32_t gamepad, GamepadButton button);
@@ -134,6 +138,11 @@ namespace Strata
 
 		static void SetEnabled(bool enabled);
 		static bool IsEnabled();
+		// Whether the program's window has the system's focus: Application sets it every frame right after the window's events,
+		// before the input actions update, so a game in the background reads no devices (a gamepad touched while another
+		// program is in front moves nothing) and gives back a cursor it locked. True without a window (headless runs).
+		static void SetWindowFocused(bool focused);
+		static bool IsWindowFocused();
 		static void SetWindow(InputWindow* window);
 		// Region of the window that receives game input, in window pixels, and the resolution the game renders it at (zero:
 		// the region's size). Mouse positions and movements reach the game in pixels of that resolution (an editor's Game view
