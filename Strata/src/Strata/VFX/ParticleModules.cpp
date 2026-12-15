@@ -1270,9 +1270,8 @@ namespace Strata
 				EnumField("Lighting", { "Unlit", "Lit" }, "Unlit", "Unlit: emission only. Lit: the scene's light on Albedo, plus emission"),
 				Vector3Field("Albedo", glm::vec3(0.5f), 0.0f, 1.0f, "Lit particles' diffuse reflectance (wood smoke 0.6, soot 0.1)", "linear RGB"),
 				FloatField("Emission", 1000.0f, 0.0f, 10000000.0f, "Luminance of the particle's color and texture (flames about 15,000, sparks 50,000)", "nits"),
-				BoolField("RollOffEmission", true, "Whether emission far brighter than the frame's exposure rolls off, as an eye adapts to a fire at "
-					"night: above Emission Headroom it eases toward 2 stops more, so flames keep their color and detail at dusk while the scene keeps "
-					"its exposure. Off: the emission in nits whatever the exposure (it may burn white)"),
+				BoolField("RollOffEmission", true, "Eases emission far above the frame's exposure (Emission Headroom) toward 2 stops more, so flames "
+					"keep their color at dusk. Off: nits as given (may burn white)"),
 				FloatField("EmissionHeadroom", 3.0f, 0.5f, 10.0f, "How far above the frame's middle gray a particle's emission shows before it rolls "
 					"off (with Roll Off Emission): more keeps more glare", "stops"),
 				FloatField("AmbientScale", 1.0f, 0.0f, 10.0f, "Multiplies the ambient light lit particles take (indoors without GI: below 1)"),
