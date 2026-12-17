@@ -937,6 +937,38 @@ TEST_SUITE("Editor.Prefab")
 		CHECK(harness.Run("scene.info")["modified"] == true);
 	}
 
+	TEST_CASE("A prefab's document without a field its instances hold at the default leaves their scene unchanged when it opens")
+	{
+		// A scene saved by a newer editor in a project whose imports an older one made (a sample copied with its cache, a
+		// checkout updated over its own): the document the scene opens with lacks a field the instances hold at its default.
+		PrefabHarness harness("PrefabOlderDocument");
+		const std::string lamp = harness.Create("Lamp", nullptr, 2.0f);
+		const std::string prefab = harness.Run("prefab.create", { { "entities", { lamp } }, { "path", "Prefabs/Lamp.stprefab" } })["asset"].get<std::string>();
+		harness.Run("scene.new", { { "force", true } });
+		const std::string plain = harness.Run("prefab.instantiate", { { "prefab", prefab } })["id"].get<std::string>();
+		const std::string edited = harness.Run("prefab.instantiate", { { "prefab", prefab } })["id"].get<std::string>();
+		harness.SetIntensity(edited, 4.0f);
+		harness.Run("scene.saveAs", { { "path", "Scenes/B.stscene" } });
+		harness.Run("scene.new");
+
+		const std::filesystem::path file = harness.Directory / "Assets" / "Prefabs" / "Lamp.stprefab";
+		std::optional<nlohmann::json> document = JsonUtils::Parse(*FileSystem::ReadText(file));
+		REQUIRE(document);
+		(*document)["Prefab"]["Entities"][0]["Components"]["PointLight"].erase("Range");
+		REQUIRE(FileSystem::WriteText(file, JsonUtils::Dump(*document, 1, '\t') + "\n"));
+		REQUIRE(harness.Context.GetAssetManager()->ReimportAsset(*UUIDFromJson(prefab)));
+
+		harness.Run("scene.open", { { "scene", "Scenes/B.stscene" } });
+		harness.Frames(2);
+		CHECK(harness.History().empty());
+		CHECK(harness.Run("scene.info")["modified"] == false);
+		CHECK(harness.Status(plain)["outdated"] == false);
+		CHECK(harness.Status(edited)["outdated"] == false);
+		CHECK(harness.Status(edited)["overrides"].size() == 1);
+		CHECK(harness.Intensity(plain) == 2.0);
+		CHECK(harness.Intensity(edited) == 4.0);
+	}
+
 	TEST_CASE("Every prefab an opened scene uses catches its instances up as the scene replaces the edited one, before anything runs")
 	{
 		PrefabHarness harness("PrefabCatchUpAtOpen");

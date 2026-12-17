@@ -4697,9 +4697,11 @@ editor, previewed in the Scene view while the scene is edited.
   `prefab.apply` refuses them unless `force`). An instance the change reaches none of the values of (its overrides shield
   it, or a component gained a field that the prefab's or model's document now stores at the instance's value) takes the
   new version without an undo step, so opening a scene after such a change leaves it unmodified. The same holds while the
-  scene is open (a model an older editor imported, imported again once the scene opened): `PrefabOverrides::Propagate`
-  skips a property the instance already holds at the new value. Opening a scene never leaves a step or an unsaved mark the
-  person did not cause (`Editor.Prefab`: "now stores a field"). Several actions that form one step go into an `EditorActionGroup`.
+  scene is open (a model an older editor imported, imported again once the scene opened) and for unmodified instances
+  remade at open (`Replace`, a document that gained or lost a field at the instances' values): `PrefabOverrides::Propagate`
+  skips a property the instance already holds at the new value, and `PrefabSync` gives a remade instance whose template
+  came out unchanged its new version after the step. Opening a scene never leaves a step or an unsaved mark the person did
+  not cause (`Editor.Prefab`: "now stores a field", "without a field"). Several actions that form one step go into an `EditorActionGroup`.
   Instance roots keep their override list (`PrefabInstanceComponent::Overrides`, `Scene/PrefabOverrides`): edits that go
   through `CommitEdit` keep it; code that records a scene step otherwise and changes instances calls
   `EditorContext::UpdatePrefabOverrides` for its transaction (or sets the list itself, as `prefab.apply` does), and code
