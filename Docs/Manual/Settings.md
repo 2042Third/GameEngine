@@ -149,8 +149,8 @@ them back on the same page. **Close** or Escape closes the window.
   display's vertical sync allows); a cap above your display's refresh rate shows nothing more. Stepping a paused game
   and commands that wait for frames always run at full speed. The defaults are 0.7.0's: idle after half a second, 30
   frames per second idle, 10 in the background, no cap while active. While the editor idles, the frame readout at the
-  left of the status bar shows a moon in place of its gauge; it keeps its width whatever its numbers, so the readouts
-  after it stay where they are.
+  left of the status bar shows a moon in place of its gauge, and the last line of its tooltip says whether the editor
+  idles now; it keeps its width whatever its numbers, so the readouts after it stay where they are.
 - **Navigation**: how the Scene view's camera answers you, as Blender's options do. **Zoom to Mouse Position** zooms the
   mouse wheel toward the point under the cursor instead of the middle of the view. **Orbit Around Selection** turns an
   orbit drag around the middle of what is selected instead of the point the view looks at. **Auto Perspective** makes the
