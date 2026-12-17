@@ -141,8 +141,8 @@ void TakeSolidCell(float3 origin, float3 direction, float solidT, uint level, fl
 #endif
 
 // One ray's own light (rgb, scaled luminance) and transmittance (a) over [start - leadIn, end) (top: until it leaves every level,
-// `left`), from `minimumLevel` up, front to back, a step ST_GI_STEP_VOXELS voxels where it samples level 0 or marches without
-// the cells and ST_GI_COARSE_STEP_VOXELS voxels of a coarser level it samples. The lead-in (meters
+// `left`), from `minimumLevel` up, front to back, a step ST_GI_STEP_VOXELS voxels where it samples a level below
+// ST_GI_COARSE_STEP_LEVEL or marches without the cells and ST_GI_COARSE_STEP_VOXELS voxels of a coarser level it samples. The lead-in (meters
 // before `start`: back to the probe for every cascade but the first, ProbeCascadeLayout::LeadIn) absorbs only solid voxels (partial ones,
 // alpha-masked or the layer in front of a face on the grid, are taken once, in the interval) and gathers no light. Each run of
 // occupied samples takes the light read at its samples up to ST_GI_REFRESH_OCCUPANCY full (the layer in front of the surface the
@@ -262,7 +262,7 @@ float4 MarchRayFrom(float3 origin, float3 direction, float start, float end, boo
 			runWeight = 0.0;
 			inRun = false;
 		}
-		t += (finest == 0u || !cells ? ST_GI_STEP_VOXELS : ST_GI_COARSE_STEP_VOXELS) * u_GI.Levels[finest].Origin.w;
+		t += (finest < ST_GI_COARSE_STEP_LEVEL || !cells ? ST_GI_STEP_VOXELS : ST_GI_COARSE_STEP_VOXELS) * u_GI.Levels[finest].Origin.w;
 #ifdef ST_GI_CELL_MARCH
 		// The tail, from the last sample to `end` (less than a step): one pass more, at `end`, that searches the cells as a step
 		// does and takes no sample of its own (the stretch from `end` on is the parent's ray's).

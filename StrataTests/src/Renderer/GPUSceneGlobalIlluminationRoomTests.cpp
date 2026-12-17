@@ -1033,11 +1033,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		// too (correction 4).
 		// At High, at Ultra (High's field and the near probes, whose marches have their own compiled variants), within
 		// c_SealedBound, and at Low within c_PairedLowBound: there room B's floor by its own east wall, sunlit outside, reads up to
-		// 0.090 of room A's light in the third frame (main 0.082; 0.098 while cascade 0's rays without the cells stepped
-		// c_GICoarseStepVoxels at the coarser levels and 0.079 once they did not, both while the history's frames were rounded
-		// down to whole ones, which shortens the history in the bounces' climb), Low's 0.2 m voxels holding the 0.2 m walls whole;
-		// about 1.1 times that.
-		constexpr float c_PairedLowBound = 0.1f;
+		// 0.082 of room A's light in the third frame (main 0.082; 0.090 while the cell march stepped c_GICoarseStepVoxels from
+		// level 1 on), Low's 0.2 m voxels holding the 0.2 m walls whole; about 1.1 times that.
+		constexpr float c_PairedLowBound = 0.09f;
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SunRoomOptions room = DefaultRoom();

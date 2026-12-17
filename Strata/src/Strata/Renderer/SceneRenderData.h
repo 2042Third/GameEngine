@@ -823,15 +823,20 @@ namespace Strata
 		// edges and corners touching a voxel from outside do not (more than c_GISnapVoxels, so snapped faces stay exact).
 		constexpr float c_GISolidInsetVoxels = 1.0f / 64.0f;
 		constexpr float c_GINormalFixedPoint = 256.0f;   // Normals add as integers times this
-		// Marches step this many voxels of level 0 where they sample it, and marches without the cells (FieldReduce.comp's rays of
-		// a probe with parents) at every level: with the coarse step there the paired rooms' room B read 0.098 of room A's light
+		// Marches step this many voxels of the levels below c_GICoarseStepLevel where they sample them, and marches without the
+		// cells (FieldReduce.comp's rays of a probe with parents) at every level: with the coarse step there the paired rooms' room B read 0.098 of room A's light
 		// at Low against 0.079 (both with the history's frames then rounded down to whole ones; main 0.082), for 0.08 ms at
 		// 3840 x 2160.
 		constexpr float c_GIStepVoxels = 0.75f;
 		// ... and this many of the coarser levels the cell march samples (the cascades' marches spend most of their steps there:
-		// High's GI 6.73 against 6.29 ms at 3840 x 2160 in the sun room; 1.0 let the sealed room's floor read 2.3 times its bound
-		// at Low).
+		// High's GI 6.73 against 6.29 ms at 3840 x 2160 in the sun room from level 1 on; 1.0 let the sealed room's floor read 2.3
+		// times its bound at Low).
 		constexpr float c_GICoarseStepVoxels = 0.875f;
+		// The first level the cell march steps c_GICoarseStepVoxels in. From level 1 the resting box in a closed room took 1.49
+		// times the reference's shade (main 1.375), Low's back wall stepped 5.18% at a probe plane (main 4.35%) and the paired
+		// rooms' room B read 0.090 of room A's light at Low (main 0.082); from level 2: 1.41, 3.95% and 0.082, for about 0.2 ms
+		// more at 3840 x 2160 (High and Ultra, the sun room and the yard).
+		constexpr uint32_t c_GICoarseStepLevel = 2;
 		// The cell march searches the cells of the levels below this one only (Include/GIMarch.slang's MarchRayFrom): every GI
 		// case reads the same to a millionth with levels 2 and 3 searched or not, and their search cost 0.1 ms at 3840 x 2160
 		// (the whole clipmap's frame 0.16 ms). Levels 2 and 3 keep their cells (GlobalIlluminationLayout::GetMemory counts them).

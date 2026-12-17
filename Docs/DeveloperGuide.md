@@ -7062,7 +7062,7 @@ probe-field levels and local lights follow.
   `cells`), at the fine step at every level: the cells cost them 0.44 ms at 3840 x 2160, and with them a stopping prop's
   light left its two forms' range by 7.1% (bound 4.5%) against 3.9% without. Their own stretch (cascade 0's interval and
   overlap, 1 m at High and 2 m at Low) has no cell stops, only the parents' rays past it do: the paired rooms' room B at Low
-  reads up to 0.090 of room A's light there in the third frame (main 0.082), Low's 0.2 m voxels holding the 0.2 m walls
+  reads up to 0.082 of room A's light there in the third frame (main 0.082), Low's 0.2 m voxels holding the 0.2 m walls
   whole, and the cells in these rays make it 0.0996 (wave 11: cells against movers in cascade 0). With the cell march the
   sealed room reads 0 inside at High and Ultra on the grid, at most 0.00028 of the open room's light (the nineteen points'
   mean, Low at a half spacing's offset with every bounce) and 0.0036 at its brightest point; the paired rooms' room B at
@@ -7071,9 +7071,13 @@ probe-field levels and local lights follow.
   rounds): the sun room 4.89 to 6.17 ms and the yard 4.83 to 6.15 ms at High, 7.80 to 10.66 and 7.66 to 10.06 ms at Ultra;
   memory 47.0 MiB at High, 10.5 MiB at Low (above). Each pass marches from one call site: a second call of the cell march
   in `CascadeMarch` held its registers twice (13.0 against 6.8 ms in the sun room at High). A march steps
-  `c_GIStepVoxels` (0.75) voxels where it samples level 0 (and everywhere without the cells) and `c_GICoarseStepVoxels`
-  (0.875) where the cell march samples a coarser level, where the cascades' rays take most of their steps: the sun room 6.29 against 6.73 ms and the yard 6.45 against
-  6.93 at High, 8.49 and 8.56 against 9.02 and 9.11 at Ultra, every GI case passing. A whole voxel there (1.0) let the
+  `c_GIStepVoxels` (0.75) voxels where it samples levels 0 and 1 (and everywhere without the cells) and
+  `c_GICoarseStepVoxels` (0.875) where the cell march samples a coarser level (from `c_GICoarseStepLevel`, 2), where the
+  cascades' rays take most of their steps. From level 1 on it saved 0.44 ms at High (the sun room 6.29 against 6.73 ms
+  and the yard 6.45 against 6.93, 8.49 and 8.56 against 9.02 and 9.11 at Ultra, before the `[branch]` below), but the
+  resting box in a closed room took 1.49 times the reference's shade (main 1.375), Low's back wall stepped 5.18% at a
+  probe plane (main 4.35%) and the paired rooms' room B read 0.090 of room A at Low (main 0.082); from level 2 they read
+  1.41, 3.95% and 0.082, for about 0.2 ms more at 3840 x 2160 (2026-12-17). A whole voxel there (1.0) let the
   sealed room's floor read 2.3 times its bound at Low (half a spacing off the grid, every bounce), with the cells searched
   over every step or the samples' absorption scaled to the longer step alike; 0.875 at level 0 too took the stopping prop's
   hand-over out of its bound (4.60% against 4.5%). The march's `[branch]` covers the whole solid-cell stop, the lead-in's
