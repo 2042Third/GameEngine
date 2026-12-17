@@ -190,6 +190,28 @@ TEST_SUITE("Editor.Clip")
 		harness.Refuse("clip.setOptions", { { "clip", c_SwingSetup }, { "rootMotion", 1 } }, "'rootMotion' must be true or false");
 	}
 
+	TEST_CASE("While the game plays, a clip setup's edit is undone and redone at once: the loaded setup follows")
+	{
+		ClipHarness harness;
+		harness.Run("play.start", { { "build", false } });
+		REQUIRE(harness.Context.IsPlaying());
+		const size_t history = harness.GetHistorySize();
+		harness.Run("clip.moveEvent", { { "clip", c_SwingSetup }, { "track", "Swoosh" }, { "event", 0 }, { "start", 0.5 } });
+		CHECK(harness.GetHistorySize() == history + 1);
+		auto start = [&harness]() { return harness.GetLoaded(c_SwingSetup)->GetData().FindTrack("Swoosh")->Events[0].StartTime; };
+		CHECK(start() == doctest::Approx(0.5f));
+
+		// Animators of the running game read the loaded setup: undo and redo replace it while the game runs.
+		CHECK(harness.Context.CanUndo());
+		harness.Run("edit.undo");
+		CHECK(start() == doctest::Approx(0.3f));
+		CHECK(harness.Context.CanRedo());
+		harness.Run("edit.redo");
+		CHECK(start() == doctest::Approx(0.5f));
+		CHECK_FALSE(harness.Context.IsSceneModified());
+		harness.Run("play.stop");
+	}
+
 	TEST_CASE("clip.addEvent, moveEvent and removeEvent edit events in one undo step each and refuse what does not fit")
 	{
 		ClipHarness harness;

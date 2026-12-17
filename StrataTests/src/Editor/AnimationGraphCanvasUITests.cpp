@@ -614,6 +614,55 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		CHECK(panel->GetCanvas().GetSelection() == std::vector<std::string> { "ReferencePose" });
 	}
 
+	TEST_CASE("While the game plays, a node's drag is one step, which Ctrl+Z takes back and Ctrl+Y redoes")
+	{
+		HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f }, WithFeatureProject("EditorAnimationGraphPlayUndo"));
+		editor.RunToCompletion("play.start", { { "build", false } });
+		REQUIRE(editor.Context().IsPlaying());
+		REQUIRE(editor.Context().SetInspectedAsset(c_ArmGraph));
+		editor.Layer->GetPanels().Focus(EditorPanels::c_AnimationGraph);
+		AnimationGraphPanel* panel = editor.Layer->GetPanels().Get<AnimationGraphPanel>(EditorPanels::c_AnimationGraph);
+		REQUIRE(panel != nullptr);
+		REQUIRE(editor.FramesUntil([&]() { return panel->GetCanvas().FindNodeTitle("Rest").has_value(); }));
+		editor.Frames(3);
+		auto rest = []() { return AssetManager::GetAsset<AnimationController>(c_ArmGraph)->GetGraphData()->FindNode("Rest")->Position; };
+		auto chord = [&editor](ImGuiKey key)
+		{
+			editor.Harness.SetKey(ImGuiMod_Ctrl, true);
+			editor.Harness.SetKey(key, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(key, false);
+			editor.Harness.SetKey(ImGuiMod_Ctrl, false);
+			editor.Frames(2);
+		};
+		const glm::vec2 before = rest();
+		const size_t history = editor.Context().GetUndoStack().GetHistory().size();
+
+		const ImVec2 from = *panel->GetCanvas().FindNodeTitle("Rest");
+		editor.Harness.MoveMouse(from);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		for (int step = 1; step <= 4; step++)
+		{
+			editor.Harness.MoveMouse(ImVec2(from.x + 20.0f * static_cast<float>(step), from.y + 10.0f * static_cast<float>(step)));
+			editor.Frames(1);
+		}
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		REQUIRE(editor.Context().GetUndoStack().GetHistory().size() == history + 1);
+		const glm::vec2 moved = rest();
+		CHECK(moved.x > before.x + 40.0f);
+
+		// The running game's animators play the loaded controller, which the steps replace at once.
+		chord(ImGuiKey_Z);
+		CHECK(rest() == before);
+		chord(ImGuiKey_Y);
+		CHECK(rest() == moved);
+		CHECK_FALSE(editor.Context().IsSceneModified());
+		editor.RunToCompletion("play.stop");
+	}
+
 	TEST_CASE("A graph opens fitted into the canvas, zoomed out at most to half; F fits it again and SetView sets the view")
 	{
 		auto inside = [](const AnimationGraphCanvas& canvas, std::string_view id)
