@@ -265,6 +265,10 @@ strata_add_shaders(Strata_Renderer
 		"GI/ProbeWeights.comp|GI/ProbeWeightsNear.comp|ST_GI_NEAR_PASS"
 		"GI/CascadeMarch.comp|GI/CascadeMarchNear.comp|ST_GI_NEAR_PASS"
 		"GI/FieldReduce.comp|GI/FieldReduceNear.comp|ST_GI_NEAR_PASS"
+		"GI/CascadeMarch.comp|GI/CascadeMarchCells.comp|ST_GI_CELL_MARCH"
+		"GI/CascadeMarch.comp|GI/CascadeMarchNearCells.comp|ST_GI_NEAR_PASS,ST_GI_CELL_MARCH"
+		"GI/FieldReduce.comp|GI/FieldReduceCells.comp|ST_GI_CELL_MARCH"
+		"GI/FieldReduce.comp|GI/FieldReduceNearCells.comp|ST_GI_NEAR_PASS,ST_GI_CELL_MARCH"
 		"VFX/Events.comp|VFX/EventsCount.comp|ST_EVENTS_COUNT"
 		"VFX/Events.comp|VFX/EventsAdvance.comp|ST_EVENTS_ADVANCE"
 		"VFX/Scan.comp|VFX/ScanAdd.comp|ST_SCAN_ADD"
@@ -297,6 +301,10 @@ strata_add_shaders(Strata_Renderer
 		GI/CascadeMarchNear.comp
 		GI/FieldReduce.comp
 		GI/FieldReduceNear.comp
+		GI/CascadeMarchCells.comp
+		GI/CascadeMarchNearCells.comp
+		GI/FieldReduceCells.comp
+		GI/FieldReduceNearCells.comp
 		# Particles are simulated on the GPU once for every view and grouping of steps into frames, and tests hold them to
 		# their CPU twin (VFX/ParticleMath.cpp): no fused operation may make one compile differ from another or the twin.
 		VFX/Update.comp

@@ -1,0 +1,64 @@
+#ifndef STRATA_GI_MERGE_SLANG
+#define STRATA_GI_MERGE_SLANG
+
+// The cascades' merge (GI/CascadeMarch.comp, GI/FieldReduce.comp; Docs/DeveloperGuide.md, "Global illumination": The merge): a
+// child's ray marches its own interval from the probe (with the lead-in before it and the overlap past it: GIMarch.slang's
+// MarchRay), and what it leaves unabsorbed continues into its eight parents' rays of the same direction in the next cascade,
+// weighted by the probe's weights (ProbeWeights.comp: trilinear times the parent's validity times the transmittance from the probe
+// to the parent). Every parent a ray, every frame: the field's history then averages one estimator, whatever its length.
+// The bilinear fix's bent rays (one parent a ray and frame, each continuing from where its parent's ray starts) were tried in
+// wave 10 (GI-2 to GI-4b) and left ten of the GI cases failing that this merge passes, the moving prop's shade, the Cornell
+// box's far corners, the thin gap, the yard's car and the near probes among them; Docs/DeveloperGuide.md has the measures.
+// Needs u_Pass (GIProbes.slang) and the march (GIMarch.slang). The near cascades (ST_GI_NEAR_PASS) merge alike into the next near
+// cascade, the last into the top cascade (GetParentCoordinate).
+
+#include "Include/GIMarch.slang"
+
+// Each probe's eight parents' weights (ProbeWeights.comp: corners 0-3, 4-7) and the parents' rays.
+Texture3D<float4> u_WeightsA : register(t58);
+Texture3D<float4> u_WeightsB : register(t59);
+Texture3D<float4> u_ParentAtlas : register(t60);
+
+// The next cascade's merged light along the texel `texel` of an `a`-directions tile: each parent's rays of the texel's directions
+// (one texel, or the mean of the s x s texels a parent tile with s times the directions per axis holds), weighted by the probe's
+// weights. `total` receives the weights' sum (GetOrphanShare's measure).
+float4 MergeParents(uint3 probe, uint2 texel, uint a, out float total)
+{
+	float4 weightsA = u_WeightsA.Load(int4(int3(probe), 0));
+	float4 weightsB = u_WeightsB.Load(int4(int3(probe), 0));
+	int3 base = int3(floor(GetParentCoordinate(probe, u_Pass.Interval.x)));
+	uint parentDirections = u_Pass.ParentGrid.w;
+	uint children = max(parentDirections / a, 1u);
+	precise float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+	precise float weightSum = 0.0;
+	[loop]
+	for (uint corner = 0u; corner < 8u; corner++)
+	{
+		float weight = corner < 4u ? weightsA[corner] : weightsB[corner - 4u];
+		if (weight <= 0.0)
+			continue;
+		int3 parent = base + int3(int(corner & 1u), int((corner >> 1) & 1u), int((corner >> 2) & 1u));
+		int2 first = parent.xy * int(parentDirections) + int2(texel * children);
+		precise float4 rays = float4(0.0, 0.0, 0.0, 0.0);
+		for (uint child = 0u; child < children * children; child++)
+			rays += u_ParentAtlas.Load(int4(first + int2(int(child % children), int(child / children)), parent.z, 0));
+		sum += weight * rays / float(children * children);
+		weightSum += weight;
+	}
+	total = weightSum;
+	precise float4 merged = weightSum < 1e-4 ? float4(0.0, 0.0, 0.0, 0.0) : sum / weightSum;
+	return merged;
+}
+
+// What a probe's ray sees from `start` on where its parents cannot tell it (GetOrphanShare): its own march on until it leaves every
+// level (no lead-in: its own interval took what lies before `start`), then the sky, as the top cascade's rays do; rgb the light
+// (scaled luminance), a the transmittance to the sky.
+float4 MarchOrphanRay(float3 origin, float3 direction, float start, uint minimumLevel)
+{
+	bool left;
+	float3 hit;
+	float4 ray = MarchRayFrom(origin, direction, start, -1.0, true, minimumLevel, 0.0, left, hit);
+	return left ? float4(ray.rgb + ray.a * GetSkyRadiance(direction), ray.a) : float4(ray.rgb, 0.0);
+}
+
+#endif

@@ -160,9 +160,11 @@ namespace Strata
 		uint64_t GlobalIlluminationBytes(const RendererQualitySettings& settings, glm::uvec2)
 		{
 			// For a scene whose Post Process asks for global illumination (SceneRenderer::EnsureGlobalIlluminationResources): the
-			// layout's voxel clipmap, probe cascades and field, the same at every output size. None at Off.
-			const std::optional<GlobalIlluminationLayout> layout = GlobalIllumination::ComputeLayout(settings.GlobalIllumination);
-			return layout ? layout->GetMemoryBytes() : 0;
+			// layout's voxel clipmap (its sub-voxel cells included), probe cascades and field, the same at every output size. None at Off.
+			std::optional<GlobalIlluminationLayout> layout = GlobalIllumination::ComputeLayout(settings.GlobalIllumination);
+			if (!layout)
+				return 0;
+			return layout->GetMemoryBytes();
 		}
 
 		// What graphics options know of each field but Preset, in field order: one line per row, beside its PresetRow line.

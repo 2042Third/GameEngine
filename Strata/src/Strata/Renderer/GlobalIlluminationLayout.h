@@ -37,6 +37,11 @@ namespace Strata
 		// ApplyNeverBlack: a twentieth of the light of the probes toward the viewer). Off is the join without it: what the
 		// tests compare the floor with.
 		bool NeverBlack = true;
+		// Whether the voxels keep the sub-voxel cells every GI level's layout has (GlobalIlluminationLayout::Cells;
+		// Docs/DeveloperGuide.md, "Global illumination", sub-voxel cells) and the marches stop at them (the cell march: rays no
+		// longer pass thin walls or coarse voxels a wall half fills). On by default; off drops them, and the march goes through the
+		// trilinear occupancy alone, which the tests compare with.
+		bool SubVoxelCells = true;
 	};
 
 	// A level of the voxel clipmap: every level has the same dimensions, each twice the voxel size of the one before.
@@ -97,8 +102,8 @@ namespace Strata
 	// The bytes of each resource a layout makes, as the renderer makes them.
 	struct GlobalIlluminationMemory
 	{
-		uint64_t VoxelLevels = 0; // Material, emission, normal and radiance per voxel (20 bytes)
-		uint64_t Scratch = 0;     // A voxelization batch's scratch (32 bytes per voxel)
+		uint64_t VoxelLevels = 0; // Material, emission, normal and radiance per voxel (20 bytes), and the cells where kept (8 more)
+		uint64_t Scratch = 0;     // A voxelization batch's scratch (56 bytes per voxel, 108 with the cells)
 		uint64_t Atlases = 0;     // The cascades' rays (RGBA16F)
 		uint64_t Weights = 0;     // Each probe's eight parents' weights (two RGBA8), of every cascade but the top
 		uint64_t Validity = 0;    // RGBA8 per probe of every cascade
@@ -113,8 +118,8 @@ namespace Strata
 		uint64_t Tiles = 0;       // The large triangles' tiles of a batch (8 bytes each)
 		uint64_t WorkItems = 0;   // The frame's work items (16 bytes) and triangle groups (8 bytes)
 		uint64_t Regions = 0;     // The frame's voxel regions (48 bytes each) and the GI's counters
-		// The dynamic layer of moving objects: what its bricks held before it wrote them (12 bytes a voxel), the bricks written and
-		// those put back (48 bytes each) and the frame's boxes (80 bytes each)
+		// The dynamic layer of moving objects: what its bricks held before it wrote them (12 bytes a voxel, 20 with the cells), the
+		// bricks written and those put back (48 bytes each) and the frame's boxes (80 bytes each)
 		uint64_t Movers = 0;
 
 		uint64_t GetTotal() const;
@@ -143,9 +148,15 @@ namespace Strata
 		// room's floor read up to three times its bound of the open room's light), and its nooks lie in solids either way.
 		float OrphanWeight = 0.0f;
 		NearProbeLayout NearProbes;
+		// Whether the voxels keep their sub-voxel cells (c_GICellsPerAxis^3 a voxel: a texture per level, the scratch's cell words,
+		// the movers' backup of them; Docs/DeveloperGuide.md, "Global illumination", sub-voxel cells). Every quality level keeps them
+		// (part of the level's cost); GlobalIlluminationSettings::SubVoxelCells off drops them (what the tests compare with). Without
+		// them a level binds a texel in their place.
+		bool Cells = false;
 
 		GlobalIlluminationMemory GetMemory() const;
 		uint64_t GetMemoryBytes() const { return GetMemory().GetTotal(); }
+		// The rays a frame's cascades trace: probes times directions times sub-rays squared, field and near.
 		uint64_t GetRaysPerFrame() const;
 	};
 
@@ -277,6 +288,12 @@ namespace Strata
 		// that falls below c_GISettleChange, plus c_GISettleMarginFrames. 0 for a ratio of 0 (one bounce: settled with the
 		// voxels).
 		uint32_t GetSettleFrames(float ratio);
+
+		// The frame's place in the field history's whole cycles of turns (u_GI.HistoryLimits.w, GI/FieldReduce.comp), the light's
+		// inputs having stood still for `stillFrames` frames and the cycles starting after `cycleStart` of them: -1 before, then
+		// the first cycle's frames as they are (0 to c_GIHistoryTurns - 1: its first frame is 0) and later ones c_GIHistoryTurns
+		// plus the frame modulo the cycle, so the value stays small enough for a float to keep exactly however long the view stands.
+		float GetHistoryCycleFrame(uint32_t stillFrames, uint32_t cycleStart);
 	}
 
 }

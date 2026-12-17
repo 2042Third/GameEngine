@@ -98,8 +98,16 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 			{ "c_GIOpposedShare", { c_GIOpposedShare } },
 			{ "c_GISnapVoxels", { c_GISnapVoxels } },
 			{ "c_GISolidInsetVoxels", { c_GISolidInsetVoxels } },
+			{ "c_GICellsPerAxis", { c_GICellsPerAxis } },
+			{ "c_GIScratchWords", { c_GIScratchWords } },
+			{ "c_GICellScratchWords", { c_GICellScratchWords } },
+			{ "c_GIMoverBackupWords", { c_GIMoverBackupWords } },
+			{ "c_GIMoverCellBackupWords", { c_GIMoverCellBackupWords } },
 			{ "c_GINormalFixedPoint", { c_GINormalFixedPoint } },
 			{ "c_GIStepVoxels", { c_GIStepVoxels } },
+			{ "c_GICoarseStepVoxels", { c_GICoarseStepVoxels } },
+			{ "c_GICoarseStepLevel", { c_GICoarseStepLevel } },
+			{ "c_GICellSearchLevels", { c_GICellSearchLevels } },
 			{ "c_GIOccupancyGain", { c_GIOccupancyGain } },
 			{ "c_GILeadInOccupancy", { c_GILeadInOccupancy } },
 			{ "c_GIProbeMoveVoxels", { c_GIProbeMoveVoxels } },
@@ -134,6 +142,7 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 			{ "c_GIFieldDirections", { c_GIFieldDirections } },
 			{ "c_GIFieldDepthSharpness", { c_GIFieldDepthSharpness } },
 			{ "c_GIHistoryStateTexels", { c_GIHistoryStateTexels } },
+			{ "c_GIHistoryTurns", { c_GIHistoryTurns } },
 		};
 		const std::optional<std::string> source =
 			FileSystem::ReadText(FileSystem::FromUTF8(STRATA_SOURCE_DIR) / "Strata" / "shaders" / "Include" / "GlobalIllumination.slang");

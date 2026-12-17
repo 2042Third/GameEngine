@@ -73,10 +73,10 @@ namespace Strata
 
 	GlobalIlluminationMemory GlobalIlluminationLayout::GetMemory() const
 	{
-		// Material (RGBA8), emission (R32_UINT), normal (RGBA8_SNORM) and radiance (RGBA16F) per voxel; the scratch's eleven words
-		// per voxel (key, winding, emission, three normal sums, the emission's coverage, the normals' count and their magnitudes' three sums).
-		constexpr uint64_t c_VoxelBytes = 4 + 4 + 4 + 8;
-		constexpr uint64_t c_ScratchBytes = RenderData::c_GIScratchWords * 4;
+		// Material (RGBA8), emission (R32_UINT), normal (RGBA8_SNORM), radiance (RGBA16F) and, where kept, cells (RGBA16_UINT) per voxel;
+		// the scratch's words per voxel (Include/Voxelize.slang). Without the cells a level's one placeholder texel is not counted.
+		const uint64_t voxelBytes = 4 + 4 + 4 + 8 + (Cells ? 8 : 0);
+		const uint64_t scratchBytes = (RenderData::c_GIScratchWords + (Cells ? RenderData::c_GICellScratchWords : 0)) * 4;
 		constexpr uint64_t c_RayBytes = 8;
 		constexpr uint64_t c_WeightBytes = 2 * 4;
 		constexpr uint64_t c_ValidityBytes = 4;
@@ -95,8 +95,8 @@ namespace Strata
 
 		GlobalIlluminationMemory memory;
 		for (const VoxelLevelLayout& level : Levels)
-			memory.VoxelLevels += static_cast<uint64_t>(level.Dimensions.x) * level.Dimensions.y * level.Dimensions.z * c_VoxelBytes;
-		memory.Scratch = static_cast<uint64_t>(BatchVoxels) * c_ScratchBytes;
+			memory.VoxelLevels += static_cast<uint64_t>(level.Dimensions.x) * level.Dimensions.y * level.Dimensions.z * voxelBytes;
+		memory.Scratch = static_cast<uint64_t>(BatchVoxels) * scratchBytes;
 		for (size_t k = 0; k < Cascades.size(); k++)
 		{
 			const ProbeCascadeLayout& cascade = Cascades[k];
@@ -130,10 +130,11 @@ namespace Strata
 		memory.Tiles = c_MaxTiles * c_TileBytes;
 		memory.WorkItems = c_MaxWorkItems * c_WorkItemBytes;
 		memory.Regions = static_cast<uint64_t>(RenderData::c_GIMaxRegions) * sizeof(RenderData::VoxelRegion) + RenderData::c_GICounterWords * sizeof(uint32_t);
-		// Per voxel of a brick the material, emission and normal it held; the frame's bricks and those of the frame before; the boxes.
+		// Per voxel of a brick the material, emission, normal and (where kept) cells it held; the frame's bricks and those of the frame
+		// before; the boxes.
 		constexpr uint64_t c_BrickVoxels = RenderData::c_GIMoverBrickVoxels * RenderData::c_GIMoverBrickVoxels * RenderData::c_GIMoverBrickVoxels;
-		constexpr uint64_t c_BackupBytes = 4 + 4 + 4;
-		memory.Movers = static_cast<uint64_t>(MoverBricks) * (c_BrickVoxels * c_BackupBytes + 2 * sizeof(RenderData::VoxelMoverBrick))
+		const uint64_t backupBytes = (RenderData::c_GIMoverBackupWords + (Cells ? RenderData::c_GIMoverCellBackupWords : 0)) * 4;
+		memory.Movers = static_cast<uint64_t>(MoverBricks) * (c_BrickVoxels * backupBytes + 2 * sizeof(RenderData::VoxelMoverBrick))
 			+ RenderData::c_GIMaxMoverBoxes * sizeof(RenderData::VoxelMover);
 		return memory;
 	}
@@ -222,6 +223,7 @@ namespace Strata
 			layout.FieldFullExtent = high ? glm::vec2(7.5f, 5.5f) : glm::vec2(7.0f, 2.8f);
 			layout.FieldFade = 2.0f;
 			layout.Bounces = high;
+			layout.Cells = true;
 			layout.OrphanWeight = high ? RenderData::c_GIOrphanWeight : 0.0f;
 			// Ultra's near cascades: the field's cascades but the top at half their spacings and intervals over 13 x 7 x 13 m (the
 			// finest 52 x 28 x 52 probes of 0.25 m, then 0.5 m and 1 m), the last marching on to the top cascade's start (over
@@ -234,8 +236,11 @@ namespace Strata
 			// sample's floor and a dark rim along the Cornell box's ceiling. Within that the gather's lookup point
 			// (c_GINearGatherNormalBiasVoxels off the surface) keeps all eight probes around it in the finest grid with that center
 			// half a step off the grid's (half the extent less half a spacing, half a step and the bias: 5.74 m across, 2.74 m up and
-			// down). Each traces the rays of the field's cascade of its index: one a direction measured no blotchier, but twice as
-			// unsteady while the sun turns.
+			// down). Each traces the directions of the field's cascade of its index; near cascade 1 the field's 2 x 2 sub-rays a
+			// texel, the others one ray: with one ray in near cascade 1 the sun room's bounce stepped twice as far a frame while the
+			// sun turned 0.2 degrees a frame (its largest block 8.2% against 3.7%, main's 3.5%; one ray in near cascade 2 changed
+			// nothing there), and the sub-rays of both cascades cost Ultra 3.5 ms at 3840 x 2160 (the sun room's GI 11.5 against 9.0 ms,
+			// over its budget), cascade 1's alone 0.5 ms.
 			if (level == GlobalIlluminationLevel::Ultra)
 			{
 				const float nearFirstSpacing = 0.5f * firstSpacing;
@@ -253,7 +258,7 @@ namespace Strata
 					cascade.LeadIn = cascade.IntervalStart;
 					cascade.Overlap = cascade.Spacing;
 					cascade.MinimumLevel = k == 0 ? 0 : std::min(k - 1, 1u);
-					cascade.SubRays = layout.Cascades[k].SubRays;
+					cascade.SubRays = k == 1 ? layout.Cascades[k].SubRays : 1u;
 					layout.NearProbes.Cascades.push_back(cascade);
 				}
 				layout.NearProbes.Snap = layout.NearProbes.Cascades.back().Spacing;
@@ -592,6 +597,15 @@ namespace Strata
 			const double kept = std::min(static_cast<double>(ratio), static_cast<double>(RenderData::c_GIMaxBounceAlbedo));
 			const double frames = std::ceil(std::log(static_cast<double>(RenderData::c_GISettleChange) / (1.0 - kept)) / std::log(kept));
 			return static_cast<uint32_t>(std::max(frames, 1.0)) + RenderData::c_GISettleMarginFrames;
+		}
+
+		float GetHistoryCycleFrame(uint32_t stillFrames, uint32_t cycleStart)
+		{
+			if (stillFrames < cycleStart)
+				return -1.0f;
+			const uint32_t frame = stillFrames - cycleStart;
+			constexpr uint32_t c_Turns = RenderData::c_GIHistoryTurns;
+			return static_cast<float>(frame < c_Turns ? frame : c_Turns + frame % c_Turns);
 		}
 
 	}

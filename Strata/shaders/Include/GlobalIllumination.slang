@@ -22,8 +22,16 @@
 #define ST_GI_OPPOSED_SHARE 0.25         // c_GIOpposedShare
 #define ST_GI_SNAP_VOXELS (1.0 / 256.0)   // c_GISnapVoxels
 #define ST_GI_SOLID_INSET_VOXELS (1.0 / 64.0) // c_GISolidInsetVoxels
+#define ST_GI_CELLS 4                     // c_GICellsPerAxis
+#define ST_GI_SCRATCH_WORDS 14u           // c_GIScratchWords
+#define ST_GI_CELL_SCRATCH_WORDS 13u      // c_GICellScratchWords
+#define ST_GI_MOVER_BACKUP_WORDS 3u       // c_GIMoverBackupWords
+#define ST_GI_MOVER_CELL_BACKUP_WORDS 2u  // c_GIMoverCellBackupWords
 #define ST_GI_NORMAL_FIXED_POINT 256.0    // c_GINormalFixedPoint
 #define ST_GI_STEP_VOXELS 0.75            // c_GIStepVoxels
+#define ST_GI_COARSE_STEP_VOXELS 0.875    // c_GICoarseStepVoxels
+#define ST_GI_COARSE_STEP_LEVEL 2u        // c_GICoarseStepLevel
+#define ST_GI_CELL_SEARCH_LEVELS 2u       // c_GICellSearchLevels
 #define ST_GI_OCCUPANCY_GAIN 2.5          // c_GIOccupancyGain
 #define ST_GI_LEAD_IN_OCCUPANCY 0.3       // c_GILeadInOccupancy
 #define ST_GI_PROBE_MOVE_VOXELS 1.5       // c_GIProbeMoveVoxels
@@ -58,6 +66,7 @@
 #define ST_GI_FIELD_DIRECTIONS 64u        // c_GIFieldDirections
 #define ST_GI_FIELD_DEPTH_SHARPNESS 8.0   // c_GIFieldDepthSharpness (FieldReduce.comp squares three times: change both)
 #define ST_GI_HISTORY_STATE_TEXELS 7u     // c_GIHistoryStateTexels
+#define ST_GI_HISTORY_TURNS 32u           // c_GIHistoryTurns
 
 // A probe's move off the surface it sits on (ProbeValidity.comp), stored in its validity texel's gba (RGBA8) as 128 + round(127 o)
 // over 255, o the move over half a spacing (so no move is stored exactly), and read back in meters.
@@ -151,6 +160,21 @@ float3 GetFaceAxis(uint face)
 #define ST_VOXEL_ITEM_MIRRORED 8u
 #define ST_VOXEL_ITEM_FILL_ONLY 16u
 
+// VoxelPassParameters::Flags and VoxelMoverPassParameters::Flags (c_VoxelPass*)
+#define ST_VOXEL_PASS_CELLS 1u
+
+// A voxel's sub-voxel cells (two words, the low word first) as their RGBA16_UINT texel holds them: four 16-bit halves, the same
+// bytes as two 32-bit words. RG32_UINT would need shaderStorageImageExtendedFormats, which not every accepted device has.
+uint4 PackCellTexel(uint2 cells)
+{
+	return uint4(cells.x & 0xFFFFu, cells.x >> 16u, cells.y & 0xFFFFu, cells.y >> 16u);
+}
+
+uint2 UnpackCellTexel(uint4 texel)
+{
+	return uint2((texel.x & 0xFFFFu) | ((texel.y & 0xFFFFu) << 16u), (texel.z & 0xFFFFu) | ((texel.w & 0xFFFFu) << 16u));
+}
+
 struct GIVoxelLevel
 {
 	float4 Origin;      // xyz: the window's minimum corner, camera-relative (m); w: the voxel size (m)
@@ -174,7 +198,7 @@ struct GlobalIlluminationConstants
 	float4 Rotation[3];     // The frame's rotation of the cascades' directions (rows; GlobalIllumination::GetFrameRotation)
 	int4 FieldTexel;        // xyz: the field's textures hold cascade-0 probe i at texel (i + FieldTexel) mod the grid (toroidal)
 	int4 History;           // xyz: probe i held probe i + History.xyz of the history's grid; w: 1 when the history goes on
-	float4 HistoryLimits;   // x: the longest history this frame, frames; y: 1 when the layout keeps the frame's faces; zw unused
+	float4 HistoryLimits;   // x: the longest history this frame, frames; y: 1 when the layout keeps the frame's faces; z unused; w: the frame's place in the history's whole cycles (-1: none)
 	float4 HistoryTuning[4]; // The history's tuning, RenderData::c_GIHistory* (GI/FieldReduce.comp names each component)
 	uint4 HistoryRegions;   // x: the frame's regions where something moves (GIHistoryRegion)
 	float4 Orphan;          // x: the orphan rays' parent weight (GlobalIlluminationLayout::OrphanWeight; 0: none)

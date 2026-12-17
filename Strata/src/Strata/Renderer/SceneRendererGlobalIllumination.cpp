@@ -213,7 +213,7 @@ namespace Strata
 		bool SameLayout(const GlobalIlluminationLayout& a, const GlobalIlluminationLayout& b)
 		{
 			if (a.Levels.size() != b.Levels.size() || a.BatchVoxels != b.BatchVoxels || a.MoverBricks != b.MoverBricks
-				|| a.NearProbes.Cascades.size() != b.NearProbes.Cascades.size())
+				|| a.NearProbes.Cascades.size() != b.NearProbes.Cascades.size() || a.Cells != b.Cells)
 				return false;
 			for (size_t k = 0; k < a.NearProbes.Cascades.size(); k++)
 			{
@@ -323,7 +323,10 @@ namespace Strata
 		uint64_t bytes = 0;
 		bool created = true;
 
-		const auto createTexture = [&](nvrhi::Format format, const glm::uvec3& dimensions, const std::string& debugName)
+		// `counted`: its bytes are the layout's (GlobalIlluminationLayout::GetMemory); a placeholder the bindings need is not. Textures
+		// only shaders' UAVs and copies touch (the cells) stay unordered access between frames instead of a round trip a frame.
+		const auto createTexture = [&](nvrhi::Format format, const glm::uvec3& dimensions, const std::string& debugName, bool counted = true,
+			nvrhi::ResourceStates state = nvrhi::ResourceStates::ShaderResource)
 		{
 			nvrhi::TextureDesc desc;
 			desc.dimension = nvrhi::TextureDimension::Texture3D;
@@ -332,12 +335,13 @@ namespace Strata
 			desc.depth = dimensions.z;
 			desc.format = format;
 			desc.isUAV = true;
-			desc.initialState = nvrhi::ResourceStates::ShaderResource;
+			desc.initialState = state;
 			desc.keepInitialState = true;
 			desc.debugName = debugName;
 			nvrhi::TextureHandle texture = m_Device->createTexture(desc);
 			created = created && texture;
-			bytes += static_cast<uint64_t>(dimensions.x) * dimensions.y * dimensions.z * nvrhi::getFormatInfo(format).bytesPerBlock;
+			if (counted)
+				bytes += static_cast<uint64_t>(dimensions.x) * dimensions.y * dimensions.z * nvrhi::getFormatInfo(format).bytesPerBlock;
 			return texture;
 		};
 		for (uint32_t level = 0; level < layout.Levels.size(); level++)
@@ -348,6 +352,10 @@ namespace Strata
 			textures.Emission = createTexture(nvrhi::Format::R32_UINT, dimensions, name + "Emission" + std::to_string(level));
 			textures.Normal = createTexture(nvrhi::Format::RGBA8_SNORM, dimensions, name + "Normal" + std::to_string(level));
 			textures.Radiance = createTexture(nvrhi::Format::RGBA16_FLOAT, dimensions, name + "Radiance" + std::to_string(level));
+			// RGBA16_UINT, a base storage format (RG32_UINT needs the extended ones), whose 8 bytes are the cells' two words. Without the
+			// cells a texel the voxelizer's and the movers' bindings take, which no pass writes (c_VoxelPassCells).
+			textures.Cells = createTexture(nvrhi::Format::RGBA16_UINT, layout.Cells ? dimensions : glm::uvec3(1), name + "Cells" + std::to_string(level), layout.Cells,
+				nvrhi::ResourceStates::UnorderedAccess);
 			gi->Levels.push_back(textures);
 		}
 		// The probes: per cascade its validity, its weights (but the top's) and its rays (probe-major a x a tiles); the field.
@@ -447,7 +455,8 @@ namespace Strata
 			bytes += byteSize;
 			return buffer;
 		};
-		gi->Scratch = createBuffer(static_cast<uint64_t>(layout.BatchVoxels) * RenderData::c_GIScratchWords * sizeof(uint32_t), 0, true, true, "Scratch");
+		const uint32_t scratchWords = RenderData::c_GIScratchWords + (layout.Cells ? RenderData::c_GICellScratchWords : 0);
+		gi->Scratch = createBuffer(static_cast<uint64_t>(layout.BatchVoxels) * scratchWords * sizeof(uint32_t), 0, true, true, "Scratch");
 		gi->Tiles = createBuffer(static_cast<uint64_t>(RenderData::c_GIMaxTiles) * 8, 8, false, true, "Tiles");
 		{
 			nvrhi::BufferDesc desc;
@@ -515,7 +524,8 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_UAV(2),
 				nvrhi::BindingLayoutItem::RawBuffer_UAV(3),
 				nvrhi::BindingLayoutItem::StructuredBuffer_UAV(4),
-				nvrhi::BindingLayoutItem::RawBuffer_UAV(6)
+				nvrhi::BindingLayoutItem::RawBuffer_UAV(6),
+				nvrhi::BindingLayoutItem::Texture_UAV(7)
 			};
 			if (tileArguments)
 				desc.bindings.push_back(nvrhi::BindingLayoutItem::RawBuffer_UAV(5));
@@ -542,7 +552,8 @@ namespace Strata
 		gi->MoverBoxes = createBuffer(static_cast<uint64_t>(RenderData::c_GIMaxMoverBoxes) * sizeof(RenderData::VoxelMover), sizeof(RenderData::VoxelMover), false, false,
 			"MoverBoxes");
 		gi->MoverBricks = createBuffer(2ull * layout.MoverBricks * sizeof(RenderData::VoxelMoverBrick), sizeof(RenderData::VoxelMoverBrick), false, false, "MoverBricks");
-		gi->MoverBackup = createBuffer(layout.MoverBricks * c_BrickVoxels * 3 * sizeof(uint32_t), 0, true, true, "MoverBackup");
+		const uint32_t backupWords = RenderData::c_GIMoverBackupWords + (layout.Cells ? RenderData::c_GIMoverCellBackupWords : 0);
+		gi->MoverBackup = createBuffer(layout.MoverBricks * c_BrickVoxels * backupWords * sizeof(uint32_t), 0, true, true, "MoverBackup");
 		gi->HistoryRegions = createBuffer(static_cast<uint64_t>(RenderData::c_GIMaxHistoryRegions) * sizeof(RenderData::GIHistoryRegion),
 			sizeof(RenderData::GIHistoryRegion), false, false, "HistoryRegions");
 		{
@@ -556,7 +567,8 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_UAV(0),
 				nvrhi::BindingLayoutItem::Texture_UAV(1),
 				nvrhi::BindingLayoutItem::Texture_UAV(2),
-				nvrhi::BindingLayoutItem::RawBuffer_UAV(3)
+				nvrhi::BindingLayoutItem::RawBuffer_UAV(3),
+				nvrhi::BindingLayoutItem::Texture_UAV(4)
 			};
 			gi->MoverLayout = m_Device->createBindingLayout(desc);
 			created = created && gi->MoverLayout;
@@ -578,7 +590,8 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_UAV(0, textures.Material, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
 				nvrhi::BindingSetItem::Texture_UAV(1, textures.Emission, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
 				nvrhi::BindingSetItem::Texture_UAV(2, textures.Normal, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
-				nvrhi::BindingSetItem::RawBuffer_UAV(3, gi->MoverBackup)
+				nvrhi::BindingSetItem::RawBuffer_UAV(3, gi->MoverBackup),
+				nvrhi::BindingSetItem::Texture_UAV(4, textures.Cells, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D)
 			};
 			gi->MoverSets.push_back(m_Device->createBindingSet(desc, gi->MoverLayout));
 			created = created && gi->MoverSets.back();
@@ -615,6 +628,7 @@ namespace Strata
 			release(level.Emission);
 			release(level.Normal);
 			release(level.Radiance);
+			release(level.Cells);
 		}
 		for (GlobalIlluminationResources::Cascade& cascade : gi.Cascades)
 		{
@@ -697,7 +711,8 @@ namespace Strata
 		RenderData::GlobalIlluminationConstants& constants = Constants;
 		HistoryFrames = goesOn ? HistoryFrames + 1 : 1;
 		constants.History = glm::ivec4(goesOn ? glm::ivec3(shift) : glm::ivec3(0), goesOn ? 1 : 0);
-		constants.HistoryLimits = glm::vec4(static_cast<float>(RenderData::c_GIHistoryFrames), Layout.Bounces ? 1.0f : 0.0f, 0.0f, 0.0f);
+		// w: no cycle of turns until SettleGlobalIllumination finds the light's inputs still.
+		constants.HistoryLimits = glm::vec4(static_cast<float>(RenderData::c_GIHistoryFrames), Layout.Bounces ? 1.0f : 0.0f, 0.0f, -1.0f);
 		// The history's tuning, as FieldReduce.comp reads it (the frame's constants start from zero).
 		constants.HistoryTuning[0] = glm::vec4(RenderData::c_GIHistoryChange, RenderData::c_GIHistoryDrift);
 		constants.HistoryTuning[1] = glm::vec4(RenderData::c_GIHistoryDriftRate, RenderData::c_GIHistoryDriftClamp,
@@ -1008,6 +1023,13 @@ namespace Strata
 			gi.Constants.HistoryLimits.x = std::max(c_JumpFrames / lightChange, c_JumpFrames);
 		gi.StableFrames = changed ? 0 : gi.StableFrames + 1;
 		gi.StableInputFrames = lightChanged ? 0 : gi.StableInputFrames + 1;
+		// Whole cycles of turns (GI/FieldReduce.comp): once the light's inputs have stood still for the bounces' climb and
+		// c_GIHistoryCycleDelayFrames more, cascade 0's probes average whole cycles of c_GIHistoryTurns frames, the frame's place in
+		// them in HistoryLimits.w (the first cycle's frames as they are, later ones c_GIHistoryTurns on modulo the cycle, which a
+		// float keeps exactly); -1 while the light is not still.
+		const uint32_t stillFrames = std::min(gi.ClimbFrames, gi.StableInputFrames);
+		const uint32_t cycleStart = std::max(settleFrames, 1u) + RenderData::c_GIHistoryCycleDelayFrames;
+		gi.Constants.HistoryLimits.w = GlobalIllumination::GetHistoryCycleFrame(stillFrames, cycleStart);
 		m_Stats.GISettleFrames = settleFrames;
 		// One bounce is a function of the frame's voxels (settled with them, whatever the field read before): only the history waits.
 		const bool bounces = gi.Constants.Bounce.x > 0.0f || GetBounceGain(m_Specification.GlobalIllumination, gi.Layout) > 0.0f;
@@ -1035,6 +1057,7 @@ namespace Strata
 				commandList->clearTextureUInt(level.Emission, nvrhi::AllSubresources, 0);
 				commandList->clearTextureFloat(level.Normal, nvrhi::AllSubresources, nvrhi::Color(0.0f));
 				commandList->clearTextureFloat(level.Radiance, nvrhi::AllSubresources, nvrhi::Color(0.0f));
+				commandList->clearTextureUInt(level.Cells, nvrhi::AllSubresources, 0);
 			}
 			for (GlobalIlluminationResources::Cascade& cascade : gi.Cascades)
 			{
@@ -1127,6 +1150,7 @@ namespace Strata
 				parameters.FirstBrick = firstBrick + static_cast<uint32_t>(first);
 				parameters.BrickCount = static_cast<uint32_t>(end - first);
 				parameters.Mode = mode;
+				parameters.Flags = gi.Layout.Cells ? RenderData::c_VoxelPassCells : 0;
 				state.bindings = { gi.MoverSets[level] };
 				commandList->setComputeState(state);
 				commandList->setPushConstants(&parameters, sizeof(parameters));
@@ -1136,6 +1160,7 @@ namespace Strata
 				commandList->setTextureState(textures.Material, nvrhi::AllSubresources, nvrhi::ResourceStates::UnorderedAccess);
 				commandList->setTextureState(textures.Emission, nvrhi::AllSubresources, nvrhi::ResourceStates::UnorderedAccess);
 				commandList->setTextureState(textures.Normal, nvrhi::AllSubresources, nvrhi::ResourceStates::UnorderedAccess);
+				commandList->setTextureState(textures.Cells, nvrhi::AllSubresources, nvrhi::ResourceStates::UnorderedAccess);
 				commandList->setBufferState(gi.MoverBackup, nvrhi::ResourceStates::UnorderedAccess);
 				commandList->commitBarriers();
 				first = end;
@@ -1205,7 +1230,8 @@ namespace Strata
 					nvrhi::BindingSetItem::Texture_UAV(2, textures.Normal, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
 					nvrhi::BindingSetItem::RawBuffer_UAV(3, gi.Scratch),
 					nvrhi::BindingSetItem::StructuredBuffer_UAV(4, gi.Tiles),
-					nvrhi::BindingSetItem::RawBuffer_UAV(6, gi.Counters)
+					nvrhi::BindingSetItem::RawBuffer_UAV(6, gi.Counters),
+					nvrhi::BindingSetItem::Texture_UAV(7, textures.Cells, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D)
 				};
 				gi.TilesSets[level] = m_Device->createBindingSet(desc, gi.TilesLayout);
 				desc.bindings.push_back(nvrhi::BindingSetItem::RawBuffer_UAV(5, gi.TileArguments));
@@ -1249,6 +1275,7 @@ namespace Strata
 			parameters.Voxels = batch.Voxels;
 			parameters.Columns = batch.Columns;
 			parameters.GroupCount = batch.GroupCount;
+			parameters.Flags = gi.Layout.Cells ? RenderData::c_VoxelPassCells : 0;
 			nvrhi::IBindingSet* voxelSet = gi.VoxelSets[batch.Level];
 
 			commandList->clearBufferUInt(gi.Scratch, 0);
@@ -1306,6 +1333,7 @@ namespace Strata
 		const uint32_t levels = static_cast<uint32_t>(gi.Levels.size());
 		const uint32_t cascades = static_cast<uint32_t>(gi.Cascades.size());
 		nvrhi::ITexture* black = Renderer::GetBlack3DTexture();
+		nvrhi::ITexture* zeroUint = Renderer::GetZero3DUintTexture();
 		nvrhi::ITexture* environment = GetEnvironmentCube() ? GetEnvironmentCube() : Renderer::GetBlackCubeTexture();
 
 		// The binding sets, made again when the environment cube changes (the textures live as long as the resources).
@@ -1337,6 +1365,12 @@ namespace Strata
 					add3D(45 + level, present ? gi.Levels[level].Normal.Get() : nullptr);
 					if (radiance)
 						add3D(49 + level, present ? gi.Levels[level].Radiance.Get() : nullptr);
+					// The marches' cell variants (Include/GIMarch.slang's ST_GI_CELL_MARCH) read the levels' cells.
+					// A level the layout lacks binds the unsigned placeholder: the cells are declared Texture3D<uint4>, and a view's numeric
+					// type must match the shader's.
+					if (radiance && gi.Layout.Cells)
+						desc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(67 + level, present ? gi.Levels[level].Cells.Get() : zeroUint,
+							nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D));
 				}
 				return desc;
 			};
@@ -1415,7 +1449,7 @@ namespace Strata
 				add3D(march, 59, top ? nullptr : cascade.WeightsB.Get());
 				add3D(march, 60, top ? nullptr : gi.Cascades[k + 1].Atlas.Get());
 				addUAV(march, 0, cascade.Atlas);
-				makeSet(gi.March, march, "GI/CascadeMarch.comp");
+				makeSet(gi.March, march, gi.Layout.Cells ? "GI/CascadeMarchCells.comp" : "GI/CascadeMarch.comp");
 			}
 			nvrhi::BindingSetDesc reduce = common(true);
 			const bool single = cascades == 1;
@@ -1432,7 +1466,7 @@ namespace Strata
 			addUAV(reduce, 6, gi.FieldIrradianceMean);
 			addUAV(reduce, 7, gi.FieldBound);
 			reduce.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(61, gi.HistoryRegions));
-			makeSet(gi.Reduce, reduce, "GI/FieldReduce.comp");
+			makeSet(gi.Reduce, reduce, gi.Layout.Cells ? "GI/FieldReduceCells.comp" : "GI/FieldReduce.comp");
 			// The near cascades' sets, in their own passes (near cascade k's validity and weights set k, its march's k - 1, the
 			// finest's reduce 0): each one's parents are the next near cascade's probes, the last's the top cascade's.
 			const GlobalIlluminationResources::NearProbeTextures& nearTextures = gi.Near;
@@ -1462,13 +1496,16 @@ namespace Strata
 					add3D(march, 59, cascade.WeightsB);
 					add3D(march, 60, parent.Atlas);
 					addUAV(march, 0, cascade.Atlas);
-					makeSet(gi.NearMarch, march, "GI/CascadeMarchNear.comp");
+					makeSet(gi.NearMarch, march, gi.Layout.Cells ? "GI/CascadeMarchNearCells.comp" : "GI/CascadeMarchNear.comp");
 				}
 				const GlobalIlluminationResources::Cascade& finest = nearTextures.Cascades.front();
 				nvrhi::BindingSetDesc nearReduce = common(true, c_NearPushBytes);
 				add3D(nearReduce, 57, finest.Validity);
 				add3D(nearReduce, 58, finest.WeightsA);
 				add3D(nearReduce, 59, finest.WeightsB);
+				// The finest near cascade's parents: the next near cascade, or the top cascade where it is the only one. No layout has one
+				// near cascade today (Ultra has the field's count less one, three: GlobalIlluminationLayout.cpp), so the second form runs in
+				// no test; it is the last near cascade's own binding (CascadeMarchNear below), which Ultra's tests run.
 				add3D(nearReduce, 60, nearCount > 1 ? nearTextures.Cascades[1].Atlas.Get() : gi.Cascades.back().Atlas.Get());
 				addUAV(nearReduce, 0, nearTextures.Field);
 				addUAV(nearReduce, 1, nearTextures.Depth);
@@ -1478,7 +1515,7 @@ namespace Strata
 				addUAV(nearReduce, 5, nearTextures.FieldMean);
 				addUAV(nearReduce, 6, nearTextures.IrradianceMean);
 				nearReduce.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(61, gi.HistoryRegions));
-				makeSet(gi.NearReduce, nearReduce, "GI/FieldReduceNear.comp");
+				makeSet(gi.NearReduce, nearReduce, gi.Layout.Cells ? "GI/FieldReduceNearCells.comp" : "GI/FieldReduceNear.comp");
 			}
 			gi.LightBound = created;
 			gi.BoundEnvironment = environment;
@@ -1714,12 +1751,13 @@ namespace Strata
 	bool SceneRenderer::ReadGlobalIlluminationVoxels(uint32_t level, GlobalIlluminationTexture which, std::vector<uint8_t>& outTexels) const
 	{
 		outTexels.clear();
-		if (!m_GI || level >= m_GI->Levels.size())
+		if (!m_GI || level >= m_GI->Levels.size() || (which == GlobalIlluminationTexture::Cells && !m_GI->Layout.Cells))
 			return false;
 		const GlobalIlluminationResources::Level& textures = m_GI->Levels[level];
 		nvrhi::ITexture* texture = which == GlobalIlluminationTexture::Material ? textures.Material.Get()
 			: which == GlobalIlluminationTexture::Emission ? textures.Emission.Get()
-			: which == GlobalIlluminationTexture::Normal ? textures.Normal.Get() : textures.Radiance.Get();
+			: which == GlobalIlluminationTexture::Normal ? textures.Normal.Get()
+			: which == GlobalIlluminationTexture::Radiance ? textures.Radiance.Get() : textures.Cells.Get();
 		return ReadTexture3D(m_Device, texture, outTexels);
 	}
 

@@ -9,6 +9,7 @@
 #include "Strata/Renderer/GPUProfiler.h"
 #include "Strata/Renderer/GlobalIlluminationLayout.h"
 #include "Strata/Renderer/RendererQuality.h"
+#include "Strata/Renderer/VoxelClipmap.h"
 
 #include <glm/gtc/constants.hpp>
 #include <spdlog/fmt/fmt.h>
@@ -20,6 +21,7 @@
 #include <cstring>
 #include <limits>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -234,11 +236,11 @@ namespace
 
 	// The 32 px blocks' means of a fresh renderer's gi view of a scene, c_GIMaxSettleFrames + 64 frames after its cut (settled, its
 	// history long): what a view of the scene's light as it stands shows.
-	std::vector<float> SettledBlockMeans(Scene& scene, const SceneCamera& camera)
+	std::vector<float> SettledBlockMeans(Scene& scene, const SceneCamera& camera, GlobalIlluminationLevel level = GlobalIlluminationLevel::High)
 	{
 		std::vector<float> means;
 		{
-			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(GlobalIlluminationLevel::High, 1.0f));
+			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(level, 1.0f));
 			renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
 			for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames + 64; frame++)
 				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
@@ -1029,33 +1031,50 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		// sealed room's case takes it: one bounce leaves A's floor nearly dark (its reference is 0-60 nits), so a floor mean alone
 		// made the bound a thousandth of a nit. Every point of B is checked, its floor's and ceiling's junctions with the walls
 		// too (correction 4).
+		// At High, at Ultra (High's field and the near probes, whose marches have their own compiled variants), within
+		// c_SealedBound, and at Low within c_PairedLowBound: there room B's floor by its own east wall, sunlit outside, reads up to
+		// 0.082 of room A's light in the third frame (main 0.082; 0.090 while the cell march stepped c_GICoarseStepVoxels from
+		// level 1 on), Low's 0.2 m voxels holding the 0.2 m walls whole; about 1.1 times that.
+		constexpr float c_PairedLowBound = 0.09f;
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SunRoomOptions room = DefaultRoom();
 		room.PairedRoom = true;
 		const glm::vec3 toB(6.2f, 0.0f, 0.0f);
-		RoomRender wallsA(room, c_RoomSize, RoomSpecification());
-		RoomRender floorA(room, c_FloorSize, RoomSpecification());
-		const float meanA = 0.5f * (MeanLuminance(wallsA.Measure(RoomCamera(), GetWallPoints())) + MeanLuminance(floorA.Measure(FloorCamera(), GetFloorPoints())));
-		std::vector<RoomPoint> wallPointsB = GetWallPoints(toB);
-		const std::vector<RoomPoint> ceilingJunctionsB = GetCeilingJunctions(toB);
-		wallPointsB.insert(wallPointsB.end(), ceilingJunctionsB.begin(), ceilingJunctionsB.end());
-		std::vector<RoomPoint> floorPointsB = GetFloorPoints(toB, true);
-		RoomRender wallsB(room, c_RoomSize, RoomSpecification());
-		RoomRender floorB(room, c_FloorSize, RoomSpecification());
-		const std::vector<glm::vec3> valuesB = wallsB.Measure(RoomCamera(toB), wallPointsB);
-		const std::vector<glm::vec3> floorValuesB = floorB.Measure(FloorCamera(toB), floorPointsB);
-		MESSAGE("room A " << meanA << ", room B walls " << MeanLuminance(valuesB) << ", floor " << MeanLuminance(floorValuesB));
-		CHECK(meanA > 0.0f);
-		for (size_t index = 0; index < wallPointsB.size(); index++)
+		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra, GlobalIlluminationLevel::Low })
 		{
-			INFO("room B " << wallPointsB[index].Name);
-			CHECK(Luminance(valuesB[index]) <= c_SealedBound * meanA);
-		}
-		for (size_t index = 0; index < floorPointsB.size(); index++)
-		{
-			INFO("room B " << floorPointsB[index].Name << " " << floorPointsB[index].Point.x << ", " << floorPointsB[index].Point.z);
-			CHECK(Luminance(floorValuesB[index]) <= c_SealedBound * meanA);
+			const std::string levelName = level == GlobalIlluminationLevel::High ? "High" : level == GlobalIlluminationLevel::Ultra ? "Ultra" : "Low";
+			CAPTURE(levelName);
+			const float bound = level == GlobalIlluminationLevel::Low ? c_PairedLowBound : c_SealedBound;
+			RoomRender wallsA(room, c_RoomSize, RoomSpecification(level));
+			RoomRender floorA(room, c_FloorSize, RoomSpecification(level));
+			const float meanA = 0.5f * (MeanLuminance(wallsA.Measure(RoomCamera(), GetWallPoints())) + MeanLuminance(floorA.Measure(FloorCamera(), GetFloorPoints())));
+			std::vector<RoomPoint> wallPointsB = GetWallPoints(toB);
+			const std::vector<RoomPoint> ceilingJunctionsB = GetCeilingJunctions(toB);
+			wallPointsB.insert(wallPointsB.end(), ceilingJunctionsB.begin(), ceilingJunctionsB.end());
+			std::vector<RoomPoint> floorPointsB = GetFloorPoints(toB, true);
+			RoomRender wallsB(room, c_RoomSize, RoomSpecification(level));
+			RoomRender floorB(room, c_FloorSize, RoomSpecification(level));
+			const std::vector<glm::vec3> valuesB = wallsB.Measure(RoomCamera(toB), wallPointsB);
+			const std::vector<glm::vec3> floorValuesB = floorB.Measure(FloorCamera(toB), floorPointsB);
+			float largestB = 0.0f;
+			for (const glm::vec3& value : valuesB)
+				largestB = std::max(largestB, Luminance(value));
+			for (const glm::vec3& value : floorValuesB)
+				largestB = std::max(largestB, Luminance(value));
+			MESSAGE(levelName << ": room A " << meanA << ", room B walls " << MeanLuminance(valuesB) << ", floor " << MeanLuminance(floorValuesB) << ", its brightest point "
+				<< largestB / meanA << " of room A");
+			CHECK(meanA > 0.0f);
+			for (size_t index = 0; index < wallPointsB.size(); index++)
+			{
+				INFO("room B " << wallPointsB[index].Name);
+				CHECK(Luminance(valuesB[index]) <= bound * meanA);
+			}
+			for (size_t index = 0; index < floorPointsB.size(); index++)
+			{
+				INFO("room B " << floorPointsB[index].Name << " " << floorPointsB[index].Point.x << ", " << floorPointsB[index].Point.z);
+				CHECK(Luminance(floorValuesB[index]) <= bound * meanA);
+			}
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
@@ -1963,15 +1982,18 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		REQUIRE(gpu.IsValid());
 		for (const float bounceGain : { 0.0f, 1.0f })
 		{
-			for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Low })
+			for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Low, GlobalIlluminationLevel::Ultra })
 			{
 				const float spacing = FirstSpacing(level);
 				const uint32_t frames = bounceGain > 0.0f ? c_BounceFrames : 3;
 				for (float share : { 0.0f, 0.25f, 0.5f })
 				{
+					// Ultra (High's field and the near probes, whose marches have their own compiled variants) with one bounce, on the grid.
+					if (level == GlobalIlluminationLevel::Ultra && (bounceGain > 0.0f || share > 0.0f))
+						continue;
 					const glm::vec3 offset(share * spacing, 0.0f, share * spacing);
-					const std::string name = fmt::format("{}, offset {} m, bounce gain {}", level == GlobalIlluminationLevel::High ? "High" : "Low", offset.x,
-						bounceGain);
+					const std::string name = fmt::format("{}, offset {} m, bounce gain {}", level == GlobalIlluminationLevel::High ? "High"
+						: level == GlobalIlluminationLevel::Low ? "Low" : "Ultra", offset.x, bounceGain);
 					CAPTURE(name);
 					SunRoomOptions open = DefaultRoom();
 					open.Offset = offset;
@@ -2031,6 +2053,226 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 						CHECK(Luminance(sealedFloors[index]) <= c_SealedBound * openMean);
 					}
 				}
+			}
+		}
+		// Settled, every turn of the history's cycle taken (twice): some turns' rays found their way through the window's seal, so
+		// the floor where the open room's sun patch lies lit up only then (wave 10, GI-4b: 0.00126 of the open floor's light at
+		// High and 2.8e-5 at Low after 64 frames, none after 3; the look-dev shot's gi view showed it). Since the history averages
+		// whole cycles of turns with main's merge (GI-4c) the floor reads 0 at both: its points, its junctions and the patch's
+		// against the open floor's mean, within c_SettledSealedBound.
+		constexpr float c_SettledSealedBound = 1.0e-5f;
+		// The walls and the ceiling from the room camera (the look-dev shot's), every bounce, voxelized as the editor does (within
+		// its budget a frame), each point on its own, and a grid of points over the south wall beside the seal, where Low's 0.2 m
+		// voxels hold the 0.2 m wall whole (the look-dev's sealed room at Low glows there). High reads 0 everywhere (main up to
+		// 1.4e-4 of the open floor); Low's largest point reads 0.0057 of the open floor and the wall west of the seal 0.0024 on
+		// average, from the first settled frame on (main, whose rays turned frame by frame, 0.0005 to 0.0043 on average over the
+		// frames 49 to 400, its largest point 0.0098): bounded at c_SealedLowWallBound, about 1.15 times the largest point.
+		constexpr float c_SealedLowWallBound = 0.0065f;
+		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Low })
+		{
+			const std::string levelName = level == GlobalIlluminationLevel::High ? "High, settled" : "Low, settled";
+			CAPTURE(levelName);
+			constexpr uint32_t c_SettledFrames = 2 * RenderData::c_GIHistoryTurns;
+			SunRoomOptions open = DefaultRoom();
+			SunRoomOptions sealed = open;
+			sealed.SealWindow = true;
+			std::vector<RoomPoint> floors = GetFloorPoints(glm::vec3(0.0f), true);
+			for (const glm::vec3& point : { glm::vec3(-7.7f, 0.1f, -1.5f), glm::vec3(-8.1f, 0.1f, -0.9f), glm::vec3(-7.3f, 0.1f, -0.7f), glm::vec3(-8.4f, 0.1f, -2.0f) })
+				floors.push_back({ "floor in the open room's sun patch", point, c_Up });
+			RoomRender openRender(open, c_FloorSize, RoomSpecification(level));
+			const std::vector<glm::vec3> openFloors = openRender.Measure(FloorCamera(), GetFloorPoints(), c_SettledFrames);
+			RoomRender sealedRender(sealed, c_FloorSize, RoomSpecification(level));
+			const std::vector<glm::vec3> sealedFloors = sealedRender.Measure(FloorCamera(), floors, c_SettledFrames);
+			CollectReleases();
+			const float openMean = MeanLuminance(openFloors);
+			float largest = 0.0f;
+			for (const glm::vec3& value : sealedFloors)
+				largest = std::max(largest, Luminance(value));
+			MESSAGE(levelName << ": the open floor " << openMean << ", the sealed floor's brightest point " << largest << " (" << largest / openMean << ")");
+			CHECK(openMean > 0.0f);
+			for (size_t index = 0; index < floors.size(); index++)
+			{
+				INFO(floors[index].Name << " " << floors[index].Point.x << ", " << floors[index].Point.z);
+				CHECK(Luminance(sealedFloors[index]) <= c_SettledSealedBound * openMean);
+			}
+			std::vector<RoomPoint> walls = GetWallPoints();
+			const std::vector<RoomPoint> ceilingJunctions = GetCeilingJunctions();
+			walls.insert(walls.end(), ceilingJunctions.begin(), ceilingJunctions.end());
+			const size_t sideStart = walls.size();
+			for (int side = 0; side < 2; side++)
+			{
+				// 7 x 6 points from the corner to the seal's edge, 0.95 to 2.85 m up.
+				for (int column = 0; column < 7; column++)
+				{
+					for (int row = 0; row < 6; row++)
+					{
+						const float x = side == 0 ? -12.9f + 0.3f * static_cast<float>(column) : -7.1f - 0.3f * static_cast<float>(column);
+						walls.push_back({ side == 0 ? "south wall west of the seal" : "south wall east of the seal", { x, 0.95f + 0.38f * static_cast<float>(row), 1.0f }, c_North });
+					}
+				}
+			}
+			SceneRendererSpecification wallSpecification = RoomSpecification(level, 1.0f);
+			wallSpecification.GlobalIllumination.VoxelizeTrianglesOnCut = GlobalIlluminationSettings {}.VoxelizeTrianglesOnCut;
+			RoomRender sealedWallRender(sealed, c_RoomSize, wallSpecification);
+			const std::vector<glm::vec3> sealedWalls = sealedWallRender.Measure(RoomCamera(), walls, RenderData::c_GIMaxSettleFrames + c_SettledFrames);
+			CollectReleases();
+			const float wallBound = level == GlobalIlluminationLevel::High ? c_SettledSealedBound : c_SealedLowWallBound;
+			std::string wallTable;
+			size_t largestWall = 0;
+			for (size_t index = 0; index < walls.size(); index++)
+			{
+				const float value = Luminance(sealedWalls[index]);
+				if (value > Luminance(sealedWalls[largestWall]))
+					largestWall = index;
+				if (index < sideStart)
+					wallTable += fmt::format(" {} {:.3g};", walls[index].Name, value / openMean);
+				INFO(walls[index].Name << " " << walls[index].Point.x << ", " << walls[index].Point.y << ", " << walls[index].Point.z);
+				CHECK(value <= wallBound * openMean);
+			}
+			for (size_t side = 0; side < 2; side++)
+			{
+				float sum = 0.0f;
+				for (size_t index = sideStart + 42 * side; index < sideStart + 42 * (side + 1); index++)
+					sum += Luminance(sealedWalls[index]);
+				wallTable += fmt::format(" {} (mean) {:.3g};", walls[sideStart + 42 * side].Name, sum / 42.0f / openMean);
+			}
+			MESSAGE(levelName << ", every bounce: the sealed walls against the open floor:" << wallTable << " the largest " << walls[largestWall].Name << " ("
+				<< walls[largestWall].Point.x << ", " << walls[largestWall].Point.y << ") " << Luminance(sealedWalls[largestWall]) / openMean);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The sealed room's cells keep its inside from the outside")
+	{
+		// The voxels' cells (4 x 4 x 4 a voxel) are watertight: in every level, at High and Low, with the room moved by a quarter
+		// and a half of the first cascade's spacing (its faces in the cells' middles and on their boundaries), a flood through
+		// the open cells from the room's middle (six neighbors: the path of a ray stepping from cell to cell) never leaves the
+		// room's shell, the outer faces of its 0.2 m walls, 0.1 m floor and 0.2 m ceiling, and reaches every cell wholly inside
+		// it; every cell wholly inside a wall, the floor, the ceiling or the window's seal is solid (the fill, not only the faces).
+		// The cells are kept on request (GlobalIlluminationSettings::SubVoxelCells).
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		for (GlobalIlluminationLevel quality : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Low })
+		{
+			for (float share : { 0.0f, 0.25f, 0.5f })
+			{
+				const glm::vec3 offset(share * FirstSpacing(quality), 0.0f, share * FirstSpacing(quality));
+				CAPTURE(quality == GlobalIlluminationLevel::High ? "High" : "Low");
+				CAPTURE(offset.x);
+				SunRoomOptions sealed = DefaultRoom();
+				sealed.Offset = offset;
+				sealed.SealWindow = true;
+				SceneRendererSpecification specification = RoomSpecification(quality);
+				specification.GlobalIllumination.SubVoxelCells = true;
+				RoomRender render(sealed, c_RoomSize, specification);
+				render.Measure(RoomCamera(offset), GetWallPoints(offset));
+				const GlobalIlluminationLayout* layout = render.Renderer->GetGlobalIlluminationLayout();
+				REQUIRE(layout);
+				const glm::vec3 shellMinimum = glm::vec3(-13.2f, 0.0f, -5.2f) + offset;
+				const glm::vec3 shellMaximum = glm::vec3(-6.8f, 3.2f, 1.2f) + offset;
+				for (uint32_t level = 0; level < layout->Levels.size(); level++)
+				{
+					CAPTURE(level);
+					const glm::uvec3 dimensions = layout->Levels[level].Dimensions;
+					const float cellSize = layout->Levels[level].VoxelSize / static_cast<float>(RenderData::c_GICellsPerAxis);
+					std::vector<uint8_t> cells;
+					REQUIRE(render.Renderer->ReadGlobalIlluminationVoxels(level, SceneRenderer::GlobalIlluminationTexture::Cells, cells));
+					const auto isSolid = [&](const glm::ivec3& cell)
+					{
+						const glm::ivec3 voxel = glm::ivec3(glm::floor(glm::vec3(cell) / static_cast<float>(RenderData::c_GICellsPerAxis)));
+						const glm::uvec3 texel = GlobalIllumination::GetTexel(glm::i64vec3(voxel), dimensions);
+						const size_t index = texel.x + dimensions.x * (static_cast<size_t>(texel.y) + static_cast<size_t>(dimensions.y) * texel.z);
+						uint64_t value = 0;
+						std::memcpy(&value, cells.data() + index * sizeof(value), sizeof(value));
+						const glm::ivec3 inside = cell - voxel * static_cast<int>(RenderData::c_GICellsPerAxis);
+						const int bit = inside.x + 4 * inside.y + 16 * inside.z;
+						return ((value >> bit) & 1ull) != 0;
+					};
+					// The flood's box: the shell and a margin of a cell, whose cells count as outside.
+					const glm::ivec3 first = glm::ivec3(glm::floor(shellMinimum / cellSize)) - 1;
+					const glm::ivec3 last = glm::ivec3(glm::floor(shellMaximum / cellSize)) + 1;
+					const glm::ivec3 size = last - first + 1;
+					{
+						const glm::i64vec3 firstVoxel = glm::i64vec3(glm::floor(glm::vec3(first) / static_cast<float>(RenderData::c_GICellsPerAxis)));
+						const glm::i64vec3 lastVoxel = glm::i64vec3(glm::floor(glm::vec3(last) / static_cast<float>(RenderData::c_GICellsPerAxis)));
+						REQUIRE(render.Renderer->GetVoxelClipmap()->GetLevel(level).Valid.Contains(VoxelBox { firstVoxel, lastVoxel + glm::i64vec3(1) }));
+					}
+					const auto indexOf = [&](const glm::ivec3& cell)
+					{
+						const glm::ivec3 local = cell - first;
+						return static_cast<size_t>(local.x) + size.x * (static_cast<size_t>(local.y) + static_cast<size_t>(size.y) * local.z);
+					};
+					std::vector<uint8_t> seen(static_cast<size_t>(size.x) * size.y * size.z, 0);
+					const glm::ivec3 middle = glm::ivec3(glm::floor((glm::vec3(-10.0f, 1.5f, -2.0f) + offset) / cellSize));
+					REQUIRE_FALSE(isSolid(middle));
+					std::vector<glm::ivec3> open { middle };
+					seen[indexOf(middle)] = 1;
+					uint64_t reached = 0;
+					uint64_t escaped = 0;
+					while (!open.empty())
+					{
+						const glm::ivec3 cell = open.back();
+						open.pop_back();
+						reached++;
+						const glm::vec3 center = (glm::vec3(cell) + 0.5f) * cellSize;
+						if (glm::any(glm::lessThan(center, shellMinimum)) || glm::any(glm::greaterThan(center, shellMaximum)))
+						{
+							escaped++;
+							continue;
+						}
+						for (int axis = 0; axis < 3; axis++)
+						{
+							for (int side : { -1, 1 })
+							{
+								glm::ivec3 neighbor = cell;
+								neighbor[axis] += side;
+								if (glm::any(glm::lessThan(neighbor, first)) || glm::any(glm::greaterThan(neighbor, last)) || seen[indexOf(neighbor)] != 0
+									|| isSolid(neighbor))
+									continue;
+								seen[indexOf(neighbor)] = 1;
+								open.push_back(neighbor);
+							}
+						}
+					}
+					MESSAGE(fmt::format("{} offset {} m, level {}: {} open cells inside, {} outside", quality == GlobalIlluminationLevel::High ? "High" : "Low",
+						offset.x, level, reached - escaped, escaped));
+					// The room's inside (6 x 2.9 x 6 m) is open: the cells wholly within it, and no others (those its faces pass
+					// through share the walls' volume). A face on the cells' grid (within a thousandth of a cell) leaves the cell
+					// beyond it open.
+					const auto countWithin = [&](double minimum, double maximum)
+					{
+						const double low = minimum / static_cast<double>(cellSize);
+						const double high = maximum / static_cast<double>(cellSize);
+						const double lowCell = std::abs(low - std::round(low)) < 1e-3 ? std::round(low) : std::ceil(low);
+						const double highCell = std::abs(high - std::round(high)) < 1e-3 ? std::round(high) : std::floor(high);
+						return static_cast<uint64_t>(std::max(highCell - lowCell, 0.0));
+					};
+					const glm::dvec3 insideMinimum = glm::dvec3(-13.0, 0.1, -5.0) + glm::dvec3(offset);
+					const glm::dvec3 insideMaximum = glm::dvec3(-7.0, 3.0, 1.0) + glm::dvec3(offset);
+					const uint64_t within = countWithin(insideMinimum.x, insideMaximum.x) * countWithin(insideMinimum.y, insideMaximum.y)
+						* countWithin(insideMinimum.z, insideMaximum.z);
+					CHECK(reached - escaped == within);
+					CHECK(escaped == 0);
+					// The solid boxes' cells (the ground is a plane: its top face's cells only).
+					uint64_t openInBoxes = 0;
+					for (const RoomBox& box : GetSunRoomBoxes(sealed))
+					{
+						if (box.Ground)
+							continue;
+						const glm::ivec3 boxFirst = glm::ivec3(glm::ceil(box.Minimum / static_cast<double>(cellSize) - 1e-3));
+						const glm::ivec3 boxLast = glm::ivec3(glm::floor(box.Maximum / static_cast<double>(cellSize) + 1e-3));
+						for (int z = boxFirst.z; z < boxLast.z; z++)
+						{
+							for (int y = boxFirst.y; y < boxLast.y; y++)
+							{
+								for (int x = boxFirst.x; x < boxLast.x; x++)
+									openInBoxes += isSolid(glm::ivec3(x, y, z)) ? 0 : 1;
+							}
+						}
+					}
+					CHECK(openInBoxes == 0);
+				}
+				CollectReleases();
 			}
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
@@ -2225,15 +2467,16 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		// (c_GIMoverRestSeconds after its last step by the renderer's clock, not frames), the voxels fade over
 		// c_GIMoverFadeSeconds instead of changing in that frame, which stepped a point's light by 26.5% and 26.1% here (a
 		// second difference of 4.9% over the run):
-		// - the frame it starts changes nothing (c_StartStep), and the frames of the move step by at most c_MoveStep: 10.1% once,
-		//   12 frames in, where the sun's walk lets go of the voxels that leave (it passes voxels under c_GITouchOccupancy), and
-		//   at most 5.3% otherwise, which is what the move itself steps by once the fade is over;
-		// - no frame after the last step changes a point's light by more than c_HandoverStep (4.3%: the steps left are probes
+		// - the frame it starts changes nothing (c_StartStep), and the frames of the move step by at most c_MoveStep: 2.94% while
+		//   the sun's walk lets go of the voxels that leave (it passes voxels under c_GITouchOccupancy), 3.16% once their fade is
+		//   over (main 2.86% and 2.58%); about 1.1 times the largest. With the history's frames rounded down to whole ones (the
+		//   history then took a frame near a mover at 1, 1/2 or 1/3 instead of its weight between) it read 4.26%;
+		// - no frame after the last step changes a point's light by more than c_HandoverStep (2.37%: the steps left are probes
 		//   whose way out of the box changes and voxels changing kind, a few a frame);
-		// - the largest second difference of the points' light over the whole run stays under c_Second (3.1%; the spec's flicker
+		// - the largest second difference of the points' light over the whole run stays under c_Second (0.55%; the spec's flicker
 		//   measure, 2% for a steady move, which "A moving prop occludes the ground beside it" holds);
 		// - through the hand-over a point's light stays between the box's (the wait's last frame) and the voxels' (faded) but
-		//   for c_Excursion of its light (3.3%).
+		//   for c_Excursion of its light (3.91%; main 4.01%).
 		// Faded, it is within c_Rested of a fresh renderer's resting prop that drew as many frames (the field's history: what its
 		// probes saw of the move has faded, and both histories turned alike).
 		GPUContext gpu;
@@ -2241,7 +2484,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		constexpr float c_Rested = 0.01f;
 		constexpr float c_FormStep = 0.25f;
 		constexpr float c_StartStep = 0.01f;
-		constexpr float c_MoveStep = 0.12f;
+		constexpr float c_MoveStep = 0.035f;
 		constexpr float c_HandoverStep = 0.06f;
 		constexpr float c_Second = 0.04f;
 		constexpr float c_Excursion = 0.045f;
@@ -2323,6 +2566,10 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		// From the wait's last frame (the box alone) to the faded one (its triangles' voxels alone).
 		const size_t waited = c_Steps + restFrames;
 		const float largestOutside = GetLargestExcursion(frames, waited, frames[waited], frames.back());
+		std::string stepCurve;
+		for (size_t frame = 1; frame < frames.size(); frame++)
+			stepCurve += fmt::format("{}{:.2f}", frame == c_Steps + 1 ? " | " : " ", 100.0f * GetLargestStep(frames[frame - 1], frames[frame]));
+		MESSAGE("a point's largest step frame by frame (%; the move's " << c_Steps << " steps | after it stopped):" << stepCurve);
 		MESSAGE("through the hand-over a point's light leaves the range between the box's and the voxels' by at most " << 100.0f * largestOutside << "%");
 		MESSAGE("a frame steps at most " << 100.0f * largestStart << "% when it starts, " << 100.0f * largestMoving << "% while it moves (" << 100.0f * nextMoving
 			<< "% but for that frame, " << 100.0f * largestSteady << "% once the voxels it left have faded) and " << 100.0f * largestLater
@@ -2677,6 +2924,13 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 			<< 100.0f * largestHandover << "%, and a point leaves the range between the box's light and the voxels' by at most " << 100.0f * largestOutside
 			<< "%; faded, within " << 100.0f * largestRested << "% of a fresh renderer's resting box");
 		MESSAGE("the frame it stops: " << stoppedShade / referenceShade << " times the reference's shade");
+		std::string stepCurve;
+		for (size_t step = 1; step < steps.size(); step++)
+			stepCurve += fmt::format(" {:.2f}", 100.0f * GetLargestStep(steps[step - 1], steps[step]));
+		stepCurve += " |";
+		for (size_t frame = 1; frame < frames.size(); frame++)
+			stepCurve += fmt::format(" {:.2f}", 100.0f * GetLargestStep(frames[frame - 1], frames[frame]));
+		MESSAGE("a point's largest step frame by frame (%; the move | after it stopped):" << stepCurve);
 		CHECK(stoppedShade >= c_ShadeLeast * restingShade);
 		CHECK(stoppedShade <= c_StoppedMost * referenceShade);
 		CHECK(largestWait <= c_WaitStep);
@@ -2790,8 +3044,12 @@ namespace
 	// the scene's material table (its first 256 entries, all these scenes use).
 	uint64_t LayoutBytes(GlobalIlluminationLevel level)
 	{
-		const std::optional<GlobalIlluminationLayout> layout = GlobalIllumination::ComputeLayout(level);
-		return layout ? layout->GetMemoryBytes() + 256 * sizeof(RenderData::GIMaterial) : 0;
+		std::optional<GlobalIlluminationLayout> layout = GlobalIllumination::ComputeLayout(level);
+		if (!layout)
+			return 0;
+		// The renderer keeps the cells by default (GlobalIlluminationSettings::SubVoxelCells).
+		layout->Cells = GlobalIlluminationSettings {}.SubVoxelCells;
+		return layout->GetMemoryBytes() + 256 * sizeof(RenderData::GIMaterial);
 	}
 
 	// The sun room's lit image, only its indirect light (the Indirect view), read at the points after three frames.
@@ -2892,17 +3150,20 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationJoin")
 		const AssetHandle material = assets.AddMaterial(dielectric);
 		// The sphere's light at its center (x) and rim (y): without GI, with one bounce and with every bounce, then both again
 		// with the sphere (and the camera) moved off the probes' grid; then at Ultra, whose near probes hold the sphere (every
-		// bounce, on the grid and off it).
+		// bounce, on the grid and off it); then with one bounce on and off the grid without the sub-voxel cells (the march through
+		// the trilinear occupancy alone, GlobalIlluminationSettings::SubVoxelCells off), within the same tolerances.
 		struct Furnace
 		{
 			bool Asked = false;
 			float BounceGain = 0.0f;
 			glm::vec3 Position { 0.0f };
 			GlobalIlluminationLevel Level = GlobalIlluminationLevel::High;
+			bool Cells = true;
 			glm::vec2 Light { 0.0f };
 		};
-		Furnace furnaces[7] = { { false, 0.0f }, { true, 0.0f }, { true, 1.0f }, { true, 0.0f, offGrid }, { true, 1.0f, offGrid },
-			{ true, 1.0f, glm::vec3(0.0f), GlobalIlluminationLevel::Ultra }, { true, 1.0f, offGrid, GlobalIlluminationLevel::Ultra } };
+		Furnace furnaces[9] = { { false, 0.0f }, { true, 0.0f }, { true, 1.0f }, { true, 0.0f, offGrid }, { true, 1.0f, offGrid },
+			{ true, 1.0f, glm::vec3(0.0f), GlobalIlluminationLevel::Ultra }, { true, 1.0f, offGrid, GlobalIlluminationLevel::Ultra },
+			{ true, 0.0f, glm::vec3(0.0f), GlobalIlluminationLevel::High, false }, { true, 0.0f, offGrid, GlobalIlluminationLevel::High, false } };
 		for (Furnace& furnace : furnaces)
 		{
 			Scene scene;
@@ -2911,6 +3172,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationJoin")
 			AddMesh(scene, BuiltinAssets::SphereMesh, material, furnace.Position, "Sphere");
 			SceneRendererSpecification specification = RoomSpecification(furnace.Level, furnace.BounceGain);
 			specification.TextureStreaming = false;
+			specification.GlobalIllumination.SubVoxelCells = furnace.Cells;
 			SceneRenderer renderer(specification);
 			renderer.SetViewportSize(c_Size, c_Size);
 			const SceneCamera camera = OrthographicLookAt(furnace.Position + glm::vec3(0.0f, 0.0f, 3.0f), furnace.Position, c_View);
@@ -2944,12 +3206,16 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationJoin")
 		const glm::vec2 offGridBounced = furnaces[4].Light / furnaces[0].Light;
 		const glm::vec2 ultra = furnaces[5].Light / furnaces[0].Light;
 		const glm::vec2 offGridUltra = furnaces[6].Light / furnaces[0].Light;
+		const glm::vec2 withoutCells = furnaces[7].Light / furnaces[0].Light;
+		const glm::vec2 offGridWithoutCells = furnaces[8].Light / furnaces[0].Light;
 		MESSAGE("Furnace with GI: center " << once.x << ", rim " << once.y << " of today's with one bounce; center " << bounced.x << ", rim " << bounced.y
 			<< " with every bounce");
 		MESSAGE("Furnace with GI, the sphere off the probes' grid: center " << offGridOnce.x << ", rim " << offGridOnce.y << " with one bounce; center "
 			<< offGridBounced.x << ", rim " << offGridBounced.y << " with every bounce");
 		MESSAGE("Furnace with GI at Ultra, every bounce: center " << ultra.x << ", rim " << ultra.y << "; off the probes' grid: center " << offGridUltra.x
 			<< ", rim " << offGridUltra.y);
+		MESSAGE("Furnace with GI without the cells, one bounce: center " << withoutCells.x << ", rim " << withoutCells.y << "; off the probes' grid: center "
+			<< offGridWithoutCells.x << ", rim " << offGridWithoutCells.y);
 		CHECK(std::abs(once.x - 1.0f) <= c_Tolerance);
 		CHECK(std::abs(once.y - 1.0f) <= c_RimTolerance);
 		CHECK(std::abs(bounced.x - 1.0f) <= c_Tolerance);
@@ -2962,6 +3228,10 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationJoin")
 		CHECK(std::abs(ultra.y - 1.0f) <= c_RimTolerance);
 		CHECK(std::abs(offGridUltra.x - 1.0f) <= c_OffGridTolerance);
 		CHECK(std::abs(offGridUltra.y - 1.0f) <= c_UltraOffGridRimTolerance);
+		CHECK(std::abs(withoutCells.x - 1.0f) <= c_Tolerance);
+		CHECK(std::abs(withoutCells.y - 1.0f) <= c_RimTolerance);
+		CHECK(std::abs(offGridWithoutCells.x - 1.0f) <= c_OffGridTolerance);
+		CHECK(std::abs(offGridWithoutCells.y - 1.0f) <= c_RimTolerance);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -3802,6 +4072,46 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("The high sun's bounce on the sun room's walls follows the one-bounce reference")
+	{
+		// The look-dev's high sun (-55, -25: its patch on the floor, the walls lit by its bounce alone), one bounce, settled, the
+		// walls and the ceiling from the room camera against the one-bounce reference (SunRoomReference) at High: the mean |log2|
+		// of the field over the reference at the points the reference lights. Measured 0.404 (main 0.409; with every bounce 0.662
+		// and 0.659); bounded at c_MaxMeanAbsLog2, about 1.1 times that.
+		constexpr float c_MaxMeanAbsLog2 = 0.45f;
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SunRoomOptions room = DefaultRoom();
+		room.SunDirection = SunRoomDirection(-55.0f, -25.0f);
+		const std::vector<RoomPoint> walls = GetWallPoints();
+		const std::vector<glm::vec3> references = References(room, walls);
+		std::vector<glm::vec3> measured;
+		{
+			RoomRender render(room, c_RoomSize, RoomSpecification(GlobalIlluminationLevel::High));
+			measured = render.Measure(RoomCamera(), walls, RenderData::c_GIMaxSettleFrames);
+		}
+		CollectReleases();
+		std::string table = "High, the high sun, one bounce, against the reference:";
+		double sum = 0.0;
+		uint32_t count = 0;
+		for (size_t index = 0; index < walls.size(); index++)
+		{
+			const float value = Luminance(measured[index]);
+			const float reference = Luminance(references[index]);
+			table += fmt::format("\n  {:<30} field {:9.3f}  reference {:9.3f}  ratio {:6.3f}", walls[index].Name, value, reference, value / std::max(reference, 1e-6f));
+			if (reference <= 1.0f)
+				continue;
+			sum += std::abs(std::log2(std::max(value, 1e-3f) / reference));
+			count++;
+		}
+		REQUIRE(count > 0);
+		const float meanAbsLog2 = static_cast<float>(sum / count);
+		table += fmt::format("\n  mean |log2| over the {} points the reference lights: {:.3f}", count, meanAbsLog2);
+		MESSAGE(table);
+		CHECK(meanAbsLog2 <= c_MaxMeanAbsLog2);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("The field's history takes the blotches away")
 	{
 		// Flat surfaces of the sun room and the Cornell box in the gi view, settled: each region's light against a quadratic fit
@@ -3882,56 +4192,69 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 		// step 2.67%; 0.2 degrees 13.5%, 2.34% and 4.18%. What lies between the two renderers is mostly the turns' own spread:
 		// the sun's patch of this room seen through one turn differs from the cycle's mean by up to the whole of a dark block's
 		// light, and a history of a few dozen frames keeps a share of that. Bounded at 1.5 times the measurements.
+		// At High, then at Ultra (High's field and the near probes: their rays, one or 2 x 2 sub-rays a texel, decide how far the
+		// near light steps while the sun turns; GlobalIlluminationLayout's near cascades).
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
-		for (const float degrees : { 0.05f, 0.2f })
+		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra })
 		{
-			CAPTURE(degrees);
-			const float c_Largest = degrees < 0.1f ? 0.11f : 0.2f;
-			const float c_Mean = degrees < 0.1f ? 0.027f : 0.036f;
-			const float c_Step = degrees < 0.1f ? 0.04f : 0.063f;
-			SceneTestAssets assets;
-			Scene scene;
-			BuildSunRoom(scene, assets, DefaultRoom());
-			const SceneCamera camera = RoomCamera();
-			const auto setSun = [&](float yaw)
+			const bool ultra = level == GlobalIlluminationLevel::Ultra;
+			for (const float degrees : { 0.05f, 0.2f })
 			{
-				for (auto [entity, light, transform] : scene.GetRegistry().view<DirectionalLightComponent, TransformComponent>().each())
+				CAPTURE(ultra);
+				CAPTURE(degrees);
+				const float c_Largest = degrees < 0.1f ? 0.11f : 0.2f;
+				const float c_Mean = degrees < 0.1f ? 0.027f : 0.036f;
+				const float c_Step = degrees < 0.1f ? 0.04f : 0.063f;
+				SceneTestAssets assets;
+				Scene scene;
+				BuildSunRoom(scene, assets, DefaultRoom());
+				const SceneCamera camera = RoomCamera();
+				const auto setSun = [&](float yaw)
 				{
-					transform.Rotation = Math::LookRotation(SunRoomDirection(-40.0f, yaw));
-					scene.GetRegistry().patch<TransformComponent>(entity);
-				}
-			};
-			float yaw = 30.0f;
-			setSun(yaw);
-			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(GlobalIlluminationLevel::High, 1.0f));
-			renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
-			for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames; frame++)
-				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
-			std::vector<float> previous;
-			float largestStep = 0.0f;
-			for (uint32_t frame = 0; frame < 90; frame++)
-			{
-				yaw += degrees;
+					for (auto [entity, light, transform] : scene.GetRegistry().view<DirectionalLightComponent, TransformComponent>().each())
+					{
+						transform.Rotation = Math::LookRotation(SunRoomDirection(-40.0f, yaw));
+						scene.GetRegistry().patch<TransformComponent>(entity);
+					}
+				};
+				float yaw = 30.0f;
 				setSun(yaw);
-				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
-				ReadbackImage image;
-				REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
-				std::vector<float> means = BlockMeans(image);
-				if (!previous.empty())
-					largestStep = std::max(largestStep, LargestBlockChange(previous, means));
-				previous = std::move(means);
+				Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(level, 1.0f));
+				renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
+				for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames; frame++)
+					REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+				std::vector<float> previous;
+				float largestStep = 0.0f;
+				std::string stepCurve;
+				for (uint32_t frame = 0; frame < 90; frame++)
+				{
+					yaw += degrees;
+					setSun(yaw);
+					REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+					ReadbackImage image;
+					REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
+					std::vector<float> means = BlockMeans(image);
+					if (!previous.empty())
+					{
+						const float step = LargestBlockChange(previous, means);
+						largestStep = std::max(largestStep, step);
+						stepCurve += fmt::format(" {:.2f}", 100.0f * step);
+					}
+					previous = std::move(means);
+				}
+				renderer.reset();
+				CollectReleases();
+				const std::vector<float> settled = SettledBlockMeans(scene, camera, level);
+				const float largest = LargestBlockChange(settled, previous);
+				const float mean = MeanBlockChange(settled, previous);
+				MESSAGE(std::string(ultra ? "Ultra, " : "High, ") << degrees << " degrees a frame: against a renderer settled at the end's sun, the largest block " << 100.0f * largest
+					<< "%, the mean " << 100.0f * mean << "%; the largest block's step " << 100.0f * largestStep << "%");
+				MESSAGE(std::string(ultra ? "Ultra, " : "High, ") << degrees << " degrees a frame: the largest block's step frame by frame (%):" << stepCurve);
+				CHECK(largest <= c_Largest);
+				CHECK(mean <= c_Mean);
+				CHECK(largestStep <= c_Step);
 			}
-			renderer.reset();
-			CollectReleases();
-			const std::vector<float> settled = SettledBlockMeans(scene, camera);
-			const float largest = LargestBlockChange(settled, previous);
-			const float mean = MeanBlockChange(settled, previous);
-			MESSAGE(degrees << " degrees a frame: against a renderer settled at the end's sun, the largest block " << 100.0f * largest << "%, the mean "
-				<< 100.0f * mean << "%; the largest block's step " << 100.0f * largestStep << "%");
-			CHECK(largest <= c_Largest);
-			CHECK(mean <= c_Mean);
-			CHECK(largestStep <= c_Step);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
@@ -3944,54 +4267,68 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 		// crawl over the walls. The turn moves on in the first jump's frame and once the sun stands still. Every block's step
 		// from frame to frame stays within c_Step: measured, the largest 33.8% with the turn held (the sun's patch moving) and
 		// 78.6% with the rays turning every frame as well (the condition left out). Bounded at 1.5 times the measurement.
+		// At High, then at Ultra (the near probes' rays).
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		constexpr float c_Degrees = 1.0f;
 		constexpr uint32_t c_Frames = 24;
 		constexpr float c_Step = 0.5f;
-		SceneTestAssets assets;
-		Scene scene;
-		BuildSunRoom(scene, assets, DefaultRoom());
-		const SceneCamera camera = RoomCamera();
-		float yaw = 30.0f;
-		const auto setSun = [&](float degrees)
+		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra })
 		{
-			for (auto [entity, light, transform] : scene.GetRegistry().view<DirectionalLightComponent, TransformComponent>().each())
+			const bool ultra = level == GlobalIlluminationLevel::Ultra;
+			CAPTURE(ultra);
+			SceneTestAssets assets;
+			Scene scene;
+			BuildSunRoom(scene, assets, DefaultRoom());
+			const SceneCamera camera = RoomCamera();
+			float yaw = 30.0f;
+			const auto setSun = [&](float degrees)
 			{
-				transform.Rotation = Math::LookRotation(SunRoomDirection(-40.0f, degrees));
-				scene.GetRegistry().patch<TransformComponent>(entity);
+				for (auto [entity, light, transform] : scene.GetRegistry().view<DirectionalLightComponent, TransformComponent>().each())
+				{
+					transform.Rotation = Math::LookRotation(SunRoomDirection(-40.0f, degrees));
+					scene.GetRegistry().patch<TransformComponent>(entity);
+				}
+			};
+			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(level, 1.0f));
+			renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
+			for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames; frame++)
+				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+			const uint32_t settledTurn = renderer->GetStats().GITurn;
+			std::vector<float> previous;
+			float largestStep = 0.0f;
+			double stepSum = 0.0;
+			std::string stepCurve;
+			for (uint32_t frame = 0; frame < c_Frames; frame++)
+			{
+				CAPTURE(frame);
+				yaw += c_Degrees;
+				setSun(yaw);
+				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+				CHECK(renderer->GetStats().GITurn == settledTurn + 1);
+				ReadbackImage image;
+				REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
+				std::vector<float> means = BlockMeans(image);
+				if (!previous.empty())
+				{
+					const float step = LargestBlockChange(previous, means);
+					largestStep = std::max(largestStep, step);
+					stepSum += MeanBlockChange(previous, means);
+					stepCurve += fmt::format(" {:.1f}", 100.0f * step);
+				}
+				previous = std::move(means);
 			}
-		};
-		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(GlobalIlluminationLevel::High, 1.0f));
-		renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
-		for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames; frame++)
+			// Standing still, the turns go on.
 			REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
-		const uint32_t settledTurn = renderer->GetStats().GITurn;
-		std::vector<float> previous;
-		float largestStep = 0.0f;
-		for (uint32_t frame = 0; frame < c_Frames; frame++)
-		{
-			CAPTURE(frame);
-			yaw += c_Degrees;
-			setSun(yaw);
+			CHECK(renderer->GetStats().GITurn == settledTurn + 2);
 			REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
-			CHECK(renderer->GetStats().GITurn == settledTurn + 1);
-			ReadbackImage image;
-			REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
-			std::vector<float> means = BlockMeans(image);
-			if (!previous.empty())
-				largestStep = std::max(largestStep, LargestBlockChange(previous, means));
-			previous = std::move(means);
+			CHECK(renderer->GetStats().GITurn == settledTurn + 3);
+			MESSAGE(std::string(ultra ? "Ultra" : "High") << ": the largest block's step " << 100.0f * largestStep << "%, the blocks' mean step " << 100.0 * stepSum / (c_Frames - 1)
+				<< "%; frame by frame (%):" << stepCurve);
+			CHECK(largestStep <= c_Step);
+			renderer.reset();
+			CollectReleases();
 		}
-		// Standing still, the turns go on.
-		REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
-		CHECK(renderer->GetStats().GITurn == settledTurn + 2);
-		REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
-		CHECK(renderer->GetStats().GITurn == settledTurn + 3);
-		MESSAGE("the largest block's step " << 100.0f * largestStep << "%");
-		CHECK(largestStep <= c_Step);
-		renderer.reset();
-		CollectReleases();
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -4923,9 +5260,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 					{
 						const glm::vec2 point(-2.6f + 0.025f * static_cast<float>(i), -2.6f + 0.025f * static_cast<float>(j));
 						const float fromSphere = glm::distance(point, sphere);
-						const bool near = area == 0 ? fromSphere >= c_SphereRadius && fromSphere <= c_SphereRadius + 0.6f
+						const bool inArea = area == 0 ? fromSphere >= c_SphereRadius && fromSphere <= c_SphereRadius + 0.6f
 							: area == 1 ? fromSphere < c_SphereRadius : fromSphere >= c_SphereRadius && outsideBox(point) <= 0.8f;
-						if (!near || covered(point))
+						if (!inArea || covered(point))
 							continue;
 						const std::optional<float> value = view.Read(glm::vec3(point.x, 0.0f, point.y));
 						if (!value)
@@ -5092,7 +5429,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// High and Ultra meet it. The nook between the tall box, the red wall and the back wall, 7 m from the camera, lies in
 		// coarse voxels (0.2 m and more) whose merge parents behind its walls see nothing: its probes went black there (3138
 		// pixels at High, 3608 at Ultra) until rays whose parents see too little march on through the coarse voxels (the orphan
-		// rays, GIMarch.slang's MarchOrphanRay): measured, none at High and Ultra (131 and 137 pixels at contacts). Low's coarser
+		// rays, Include/GIMerge.slang's MarchOrphanRay): measured, none at High and Ultra (131 and 137 pixels at contacts). Low's coarser
 		// probes still lie in solids along every wall: 21254 pixels (1188 at contacts).
 		// The join's never-black floor (Include/GIField.slang's ApplyNeverBlack: at least a twentieth of the light of the probes
 		// toward the viewer, as far as they see) lifts the contacts too: none at High and Ultra, and at Low 6776 pixels
@@ -5263,8 +5600,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// 0.9.0's merge where it stands, measured: mean |log2| 0.434, 77.4% of the points within 1.5 times, 36 under a quarter,
 		// the back band's (z under -1.5 m) worst tenth 0.31, faces' medians 0.85 (back wall) to 1.18 (floor), none black; the bounds
 		// leave a little room for other GPUs' rounding. The
-		// merge's parallax is most of the error (the back of the room too dark): wave 10's GI-2 lowers these bounds toward gate
-		// line 2 (every face within 0.8-1.25, mean at most 0.25, 90% within 1.5 times).
+		// merge's parallax is most of the error (the back of the room too dark). Gate line 2 (every face within 0.8-1.25, mean at
+		// most 0.25, 90% within 1.5 times) is still open: wave 10's bent merge met most of it and was not kept
+		// (Docs/DeveloperGuide.md, "Global illumination": The bent merge, tried and not kept).
 		constexpr size_t c_MinPoints = 1100;
 		constexpr float c_MaxMeanAbsLog2 = 0.45f;
 		constexpr float c_MinWithin15 = 0.76f;
@@ -5338,9 +5676,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// keeps at least c_MinShare of the reference, and from one camera to the next it changes by at most c_MaxChange times.
 		// Measured against the reference's 18.6, 35.9 and 89.8: 5.36, 15.5 and 37.2 from the first camera (a share of 0.29 at
 		// least), 9.28, 21.2 and 44.8 from the second (a change of 1.73 at most), 9.38, 21.5 and 45.1 from the third; without
-		// the orphan rays (GIMarch.slang's MarchOrphanRay) 1.29, 2.04 and 6.93, then 2.58, 3.46 and 8.37 (shares of 0.07 to
+		// the orphan rays (Include/GIMerge.slang's MarchOrphanRay) 1.29, 2.04 and 6.93, then 2.58, 3.46 and 8.37 (shares of 0.07 to
 		// 0.14): the nook went black. What stays is the merge's parallax (Docs/DeveloperGuide.md, "Global illumination": What
-		// it cannot do).
+		// it cannot do; The bent merge, tried and not kept).
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		constexpr float c_MinShare = 0.25f;

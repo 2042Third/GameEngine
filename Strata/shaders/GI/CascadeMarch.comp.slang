@@ -1,6 +1,6 @@
 #include "Include/Common.slang"
 
-#include "Include/GIMarch.slang"
+#include "Include/GIMerge.slang"
 
 // One cascade's rays (Docs/DeveloperGuide.md, "Global illumination"), cascades top down from the top to 1 (FieldReduce.comp marches
 // cascade 0): a thread per atlas texel (probe.xy * a + direction texel, probe.z), from the probe as ProbeValidity.comp moved it off
@@ -10,46 +10,18 @@
 // sun room's floor patch, half a texel of cascade 2 seen from the north wall, lit some probes three times over and left their
 // neighbours dark). Each ray marches GIMarch.slang's march over [start - lead-in, end + overlap): the lead-in reaches back to the
 // probe for every cascade but the first and only absorbs, so a wall between a child's interval and its parents' is crossed by a
-// marched side (correction 2); the overlap (ProbeCascadeLayout::Overlap) takes what lies just past the interval's end on the
-// child's own line. A dead probe writes zero. The near cascades (GlobalIlluminationLayout::NearProbes) march alike from their own
-// grids in the CascadeMarchNear variant (ST_GI_NEAR_PASS), the last continuing into the top cascade's merged rays
-// (GetParentCoordinate).
-// The miss rule: what a texel's rays leave unabsorbed continues into the next cascade's merged ray (its eight parents by the probe's
-// weights, each the mean of the four parent directions this one covers), never into the sky; where its parents weigh too little
-// in all (none seen: a nook), the probe marches on itself to the clipmap's end and the sky (GIMarch.slang's GetOrphanShare). Else
-// only the top cascade, marching until it leaves every level, reads the sky. Output: rgb the merged light (scaled luminance), a the merged
-// transmittance to the sky.
+// marched side; the overlap (ProbeCascadeLayout::Overlap) takes what lies just past the interval's end on the child's own line.
+// A dead probe writes zero. The near cascades (GlobalIlluminationLayout::NearProbes) march alike from their own grids in the
+// CascadeMarchNear variant (ST_GI_NEAR_PASS), the last continuing into the top cascade's merged rays (GetParentCoordinate).
+// The miss rule: what a texel's rays leave unabsorbed continues into the next cascade's merged ray (Include/GIMerge.slang's
+// MergeParents), never into the sky; where its parents weigh too little in all (none seen: a nook), the probe marches on itself to
+// the clipmap's end and the sky (GIMarch.slang's GetOrphanShare). Else only the top cascade, marching until it leaves every level,
+// reads the sky. Output: rgb the merged light (scaled luminance), a the merged transmittance to the sky.
+// One march call in the sub-rays' loop for the top cascade and the others alike (the top's end is negative): a second call site
+// of the cell march in this pass held its registers twice (13.0 against 6.8 ms at 3840 x 2160, High, the sun room).
 
 Texture3D<float4> u_Validity : register(t57);
-Texture3D<float4> u_WeightsA : register(t58);
-Texture3D<float4> u_WeightsB : register(t59);
-Texture3D<float4> u_ParentAtlas : register(t60);
 [vk::image_format("rgba16f")] RWTexture3D<float4> o_Atlas : register(u0);
-
-// total receives the parents' weights in all (GetOrphanShare).
-float4 Merge(uint3 probe, uint2 texel, out float total)
-{
-	float4 weightsA = u_WeightsA.Load(int4(int3(probe), 0));
-	float4 weightsB = u_WeightsB.Load(int4(int3(probe), 0));
-	int3 base = int3(floor(GetParentCoordinate(probe, u_Pass.Interval.x)));
-	uint parentDirections = u_Pass.ParentGrid.w;
-	float4 sum = float4(0.0, 0.0, 0.0, 0.0);
-	total = 0.0;
-	[loop]
-	for (uint corner = 0u; corner < 8u; corner++)
-	{
-		float weight = corner < 4u ? weightsA[corner] : weightsB[corner - 4u];
-		if (weight <= 0.0)
-			continue;
-		int3 parent = base + int3(int(corner & 1u), int((corner >> 1) & 1u), int((corner >> 2) & 1u));
-		int2 first = parent.xy * int(parentDirections) + int2(texel) * 2;
-		float4 rays = u_ParentAtlas.Load(int4(first, parent.z, 0)) + u_ParentAtlas.Load(int4(first + int2(1, 0), parent.z, 0))
-			+ u_ParentAtlas.Load(int4(first + int2(0, 1), parent.z, 0)) + u_ParentAtlas.Load(int4(first + int2(1, 1), parent.z, 0));
-		sum += weight * 0.25 * rays;
-		total += weight;
-	}
-	return total < 1e-4 ? float4(0.0, 0.0, 0.0, 0.0) : sum / total;
-}
 
 [numthreads(8, 8, 1)]
 void main(uint3 globalID : SV_DispatchThreadID)
@@ -102,7 +74,7 @@ void main(uint3 globalID : SV_DispatchThreadID)
 	else if (own.a > 0.0)
 	{
 		float parentWeight;
-		rest = Merge(probe, texel, parentWeight);
+		rest = MergeParents(probe, texel, a, parentWeight);
 		float orphan = GetOrphanShare(parentWeight);
 		if (orphan > 0.0)
 			rest = lerp(rest, MarchOrphanRay(origin, RotateFrameDirection(GetTileDirection(texel, a)), end, minimumLevel), orphan);

@@ -119,71 +119,63 @@ namespace Strata::Tests
 			}
 			return assets.AddTexture(c_Width, c_Height, pixels, TextureFormat::RGBA8SRGB, TextureFilter::Linear, TextureWrap::Clamp);
 		}
+	}
 
-		// A box of the sun room: its corners and diffuse albedo.
-		struct RoomBox
+	std::vector<RoomBox> GetSunRoomBoxes(const SunRoomOptions& options)
+	{
+		const glm::vec3 plaster(0.58f);
+		const glm::dvec3 offset(options.Offset);
+		const auto part = [&](const glm::dvec3& center, const glm::dvec3& size, const glm::vec3& albedo)
 		{
-			glm::dvec3 Minimum;
-			glm::dvec3 Maximum;
-			glm::vec3 Albedo;
-			bool Ground = false; // The ground plane (its top face at y = 0), not a cube
+			return RoomBox { center + offset - 0.5 * size, center + offset + 0.5 * size, albedo };
 		};
-
-		// LookDevScene.json's Room Floor, Ceiling and Walls (centers and sizes there) on its 60 x 60 m ground, with the options'
-		// seal, offset and paired room.
-		std::vector<RoomBox> GetSunRoomBoxes(const SunRoomOptions& options)
+		if (options.Hall)
 		{
-			const glm::vec3 plaster(0.58f);
-			const glm::dvec3 offset(options.Offset);
-			const auto part = [&](const glm::dvec3& center, const glm::dvec3& size, const glm::vec3& albedo)
-			{
-				return RoomBox { center + offset - 0.5 * size, center + offset + 0.5 * size, albedo };
-			};
-			if (options.Hall)
-			{
-				// A 16 x 2.9 x 16 m hall (inside x -18 to -2, z -15 to 1) with the room's 0.2 m walls, ceiling and window.
-				std::vector<RoomBox> hall = {
-					RoomBox { { -30.0, -1.0, -30.0 }, { 30.0, 0.0, 30.0 }, glm::vec3(0.35f), true },
-					part({ -10.0, 0.05, -7.0 }, { 16.4, 0.1, 16.4 }, options.FloorAlbedo), // Floor
-					part({ -10.0, 3.1, -7.0 }, { 16.4, 0.2, 16.4 }, plaster),              // Ceiling
-					part({ -18.1, 1.5, -7.0 }, { 0.2, 3.0, 16.4 }, plaster),               // West wall
-					part({ -1.9, 1.5, -7.0 }, { 0.2, 3.0, 16.4 }, plaster),                // East wall
-					part({ -10.0, 1.5, -15.1 }, { 16.4, 3.0, 0.2 }, plaster),              // North wall
-					part({ -14.6, 1.5, 1.1 }, { 7.2, 3.0, 0.2 }, plaster),                 // South wall, left of the window
-					part({ -5.4, 1.5, 1.1 }, { 7.2, 3.0, 0.2 }, plaster),                  // Right of it
-					part({ -10.0, 0.45, 1.1 }, { 2.0, 0.9, 0.2 }, plaster),                // Below it
-					part({ -10.0, 2.6, 1.1 }, { 2.0, 0.8, 0.2 }, plaster)                  // Above it
-				};
-				if (options.SealWindow)
-					hall.push_back(part({ -10.0, 1.55, 1.1 }, { 2.0, 1.3, 0.2 }, plaster));
-				return hall;
-			}
-			std::vector<RoomBox> boxes = {
+			// A 16 x 2.9 x 16 m hall (inside x -18 to -2, z -15 to 1) with the room's 0.2 m walls, ceiling and window.
+			std::vector<RoomBox> hall = {
 				RoomBox { { -30.0, -1.0, -30.0 }, { 30.0, 0.0, 30.0 }, glm::vec3(0.35f), true },
-				part({ -10.0, 0.05, -2.0 }, { 6.4, 0.1, 6.4 }, options.FloorAlbedo), // Floor
-				part({ -10.0, 3.1, -2.0 }, { 6.4, 0.2, 6.4 }, plaster),              // Ceiling
-				part({ -13.1, 1.5, -2.0 }, { 0.2, 3.0, 6.4 }, plaster),              // West wall
-				part({ -6.9, 1.5, -2.0 }, { 0.2, 3.0, 6.4 }, plaster),               // East wall
-				part({ -10.0, 1.5, -5.1 }, { 6.4, 3.0, 0.2 }, plaster),              // North wall
-				part({ -12.1, 1.5, 1.1 }, { 2.2, 3.0, 0.2 }, plaster),               // South wall, left of the window
-				part({ -7.9, 1.5, 1.1 }, { 2.2, 3.0, 0.2 }, plaster),                // Right of it
-				part({ -10.0, 0.45, 1.1 }, { 2.0, 0.9, 0.2 }, plaster),              // Below it
-				part({ -10.0, 2.6, 1.1 }, { 2.0, 0.8, 0.2 }, plaster)                // Above it
+				part({ -10.0, 0.05, -7.0 }, { 16.4, 0.1, 16.4 }, options.FloorAlbedo), // Floor
+				part({ -10.0, 3.1, -7.0 }, { 16.4, 0.2, 16.4 }, plaster),              // Ceiling
+				part({ -18.1, 1.5, -7.0 }, { 0.2, 3.0, 16.4 }, plaster),               // West wall
+				part({ -1.9, 1.5, -7.0 }, { 0.2, 3.0, 16.4 }, plaster),                // East wall
+				part({ -10.0, 1.5, -15.1 }, { 16.4, 3.0, 0.2 }, plaster),              // North wall
+				part({ -14.6, 1.5, 1.1 }, { 7.2, 3.0, 0.2 }, plaster),                 // South wall, left of the window
+				part({ -5.4, 1.5, 1.1 }, { 7.2, 3.0, 0.2 }, plaster),                  // Right of it
+				part({ -10.0, 0.45, 1.1 }, { 2.0, 0.9, 0.2 }, plaster),                // Below it
+				part({ -10.0, 2.6, 1.1 }, { 2.0, 0.8, 0.2 }, plaster)                  // Above it
 			};
 			if (options.SealWindow)
-				boxes.push_back(part({ -10.0, 1.55, 1.1 }, { 2.0, 1.3, 0.2 }, plaster));
-			if (options.PairedRoom)
-			{
-				// Room B: x from -6.8 (A's east wall) to -0.8, sealed.
-				boxes.push_back(part({ -3.75, 0.05, -2.0 }, { 6.1, 0.1, 6.4 }, plaster)); // Floor
-				boxes.push_back(part({ -3.75, 3.1, -2.0 }, { 6.1, 0.2, 6.4 }, plaster));  // Ceiling
-				boxes.push_back(part({ -0.7, 1.5, -2.0 }, { 0.2, 3.0, 6.4 }, plaster));   // East wall
-				boxes.push_back(part({ -3.75, 1.5, -5.1 }, { 6.1, 3.0, 0.2 }, plaster));  // North wall
-				boxes.push_back(part({ -3.75, 1.5, 1.1 }, { 6.1, 3.0, 0.2 }, plaster));   // South wall
-			}
-			return boxes;
+				hall.push_back(part({ -10.0, 1.55, 1.1 }, { 2.0, 1.3, 0.2 }, plaster));
+			return hall;
 		}
+		std::vector<RoomBox> boxes = {
+			RoomBox { { -30.0, -1.0, -30.0 }, { 30.0, 0.0, 30.0 }, glm::vec3(0.35f), true },
+			part({ -10.0, 0.05, -2.0 }, { 6.4, 0.1, 6.4 }, options.FloorAlbedo), // Floor
+			part({ -10.0, 3.1, -2.0 }, { 6.4, 0.2, 6.4 }, plaster),              // Ceiling
+			part({ -13.1, 1.5, -2.0 }, { 0.2, 3.0, 6.4 }, plaster),              // West wall
+			part({ -6.9, 1.5, -2.0 }, { 0.2, 3.0, 6.4 }, plaster),               // East wall
+			part({ -10.0, 1.5, -5.1 }, { 6.4, 3.0, 0.2 }, plaster),              // North wall
+			part({ -12.1, 1.5, 1.1 }, { 2.2, 3.0, 0.2 }, plaster),               // South wall, left of the window
+			part({ -7.9, 1.5, 1.1 }, { 2.2, 3.0, 0.2 }, plaster),                // Right of it
+			part({ -10.0, 0.45, 1.1 }, { 2.0, 0.9, 0.2 }, plaster),              // Below it
+			part({ -10.0, 2.6, 1.1 }, { 2.0, 0.8, 0.2 }, plaster)                // Above it
+		};
+		if (options.SealWindow)
+			boxes.push_back(part({ -10.0, 1.55, 1.1 }, { 2.0, 1.3, 0.2 }, plaster));
+		if (options.PairedRoom)
+		{
+			// Room B: x from -6.8 (A's east wall) to -0.8, sealed.
+			boxes.push_back(part({ -3.75, 0.05, -2.0 }, { 6.1, 0.1, 6.4 }, plaster)); // Floor
+			boxes.push_back(part({ -3.75, 3.1, -2.0 }, { 6.1, 0.2, 6.4 }, plaster));  // Ceiling
+			boxes.push_back(part({ -0.7, 1.5, -2.0 }, { 0.2, 3.0, 6.4 }, plaster));   // East wall
+			boxes.push_back(part({ -3.75, 1.5, -5.1 }, { 6.1, 3.0, 0.2 }, plaster));  // North wall
+			boxes.push_back(part({ -3.75, 1.5, 1.1 }, { 6.1, 3.0, 0.2 }, plaster));   // South wall
+		}
+		return boxes;
+	}
 
+	namespace
+	{
 		// The nearest box a ray enters at a distance above 1e-9, its distance and the normal of the face it enters.
 		const RoomBox* TraceRoom(const std::vector<RoomBox>& boxes, const glm::dvec3& origin, const glm::dvec3& direction, double& distance, glm::dvec3& normal)
 		{

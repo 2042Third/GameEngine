@@ -1,16 +1,16 @@
 #include "Include/Common.slang"
 
-#include "Include/GIMarch.slang"
+#include "Include/GIMerge.slang"
 #include "Include/SphericalHarmonics.slang"
 
 // Cascade 0 and the irradiance field (Docs/DeveloperGuide.md, "Global illumination"): a group per cascade-0 probe, a thread per
 // direction of its tile (cascade 1's directions: the layout gives cascade 0 as many). Each thread marches its own ray over cascade
-// 0's interval (GI/CascadeMarch.comp's march), continues it into cascade 1's merged ray of the same direction (the probe's
-// weights over its eight parents, as CascadeMarch merges) and adds the result, times the direction's solid angle and its cosine
-// to each face's axis, to the probe's ambient cube; the group sums the faces. Six faces (+X, -X, +Y, -Y, +Z, -Z) at
-// (3x + f % 3, 2y + f / 3, z): rgb irradiance over pi (the radiance of a white Lambertian surface facing the face's axis), a the
-// share of the sky the face sees, each normalized by its directions' cosine sum (C_f: a uniform radiance gives every face exactly
-// that radiance). Every direction is gated by its own ray: a separate reduce of a 16-direction cascade 0 gated four of cascade
+// 0's interval and overlap (GI/CascadeMarch.comp's march), continues it into cascade 1's merged ray of the same direction (the
+// probe's weights over its eight parents: Include/GIMerge.slang, as CascadeMarch merges) and adds the result, times the direction's
+// solid angle and its cosine to each face's axis, to the probe's ambient cube; the group sums the faces. Six faces (+X, -X, +Y, -Y,
+// +Z, -Z) at (3x + f % 3, 2y + f / 3, z): rgb irradiance over pi (the radiance of a white Lambertian surface facing the face's
+// axis), a the share of the sky the face sees, each normalized by its directions' cosine sum (C_f: a uniform radiance gives every
+// face exactly that radiance). Every direction is gated by its own ray: a separate reduce of a 16-direction cascade 0 gated four of cascade
 // 1's directions at once by one coarse ray (a wall beside the probe hid light its other directions reach, about a fifth of a
 // room's bounce). A dead probe writes zero.
 // The probe's visibility for the forward gather (DDGI's depth moments, Majercik et al. 2019; ideas only): each ray's distance
@@ -61,15 +61,13 @@
 // re-injection reads cascade 0's field alone. A mover's reach is in cascade 0's spacings for both grids (the same meters).
 
 Texture3D<float4> u_Validity : register(t57);
-Texture3D<float4> u_WeightsA : register(t58);
-Texture3D<float4> u_WeightsB : register(t59);
-Texture3D<float4> u_ParentAtlas : register(t60);
 [vk::image_format("rgba16f")] RWTexture3D<float4> o_Field : register(u0);
 // Two halves a texel (PackHalf2x16): RG16F is an extended storage format, which devices may lack.
 [vk::image_format("r32ui")] RWTexture3D<uint> o_Depth : register(u1);
 [vk::image_format("rgba16f")] RWTexture3D<float4> o_Irradiance : register(u2);
-// Each probe's history, ST_GI_HISTORY_STATE_TEXELS texels at (7 x + i, y, z) of its storage probe: (the frames it accumulated,
-// the move off a surface it accumulated them at, meters), then its faces' state (UpdateHistory): the last distances from the
+// Each probe's history, ST_GI_HISTORY_STATE_TEXELS texels at (7 x + i, y, z) of its storage probe: (the frames it accumulated, or
+// for a probe in the whole cycles (ST_GI_CYCLE_*) minus their whole number plus a quarter for each step of its stage, the move off
+// a surface it accumulated them at, meters), then its faces' state (UpdateHistory): the last distances from the
 // history 0-3, the last distances 4-5 and the noise 0-1, the noise 2-5, the last frame's light 0-3, the last light 4-5 and the
 // drift 0-1, the drift 2-5.
 [vk::image_format("rgba16f")] RWTexture3D<float4> o_State : register(u3);
@@ -113,6 +111,12 @@ StructuredBuffer<GIHistoryRegion> u_HistoryRegions : register(t61);
 #define ST_GI_HISTORY_MOVER_FRAMES u_GI.HistoryTuning[2].w   // c_GIHistoryMoverFrames
 #define ST_GI_HISTORY_MOVER_REACH u_GI.HistoryTuning[3].xy   // c_GIHistoryMoverReach
 #define ST_GI_HISTORY_OUTPUT_FRAMES u_GI.HistoryTuning[3].z  // c_GIHistoryOutputFrames
+// A cascade-0 probe's stage in the history's whole cycles of turns (u_GI.HistoryLimits.w, RenderData::c_GIHistoryCycleDelayFrames):
+// none (the running mean), collecting its first cycle (what is drawn eases toward the cycle's mean so far, and takes it whole at its
+// end), or holding the last whole cycle's mean while it collects the next.
+#define ST_GI_CYCLE_NONE 0u
+#define ST_GI_CYCLE_FIRST 1u
+#define ST_GI_CYCLE_HELD 2u
 #define ST_GI_HISTORY_MOVER_NOISE u_GI.HistoryTuning[3].w    // c_GIHistoryMoverNoise
 
 groupshared float4 s_Faces[ST_GI_REDUCE_GROUP][6];
@@ -128,10 +132,17 @@ groupshared float s_SolidAngles[ST_GI_FIELD_DIRECTIONS];
 groupshared float s_Basis[ST_GI_FIELD_DIRECTIONS][9];
 // The depth tile's interior texels as written (PackHalf2x16), for its border to repeat.
 groupshared uint s_Depths[(ST_GI_FIELD_DEPTH_TEXELS - 2) * (ST_GI_FIELD_DEPTH_TEXELS - 2)];
-// This frame's faces and those the history holds, and the weight this frame takes in the blend.
+// This frame's faces, those the history holds and those drawn, and the weight this frame takes in the blend.
 groupshared float4 s_NewFaces[6];
 groupshared float4 s_OldFaces[6];
+groupshared float4 s_DrawnFaces[6];
 groupshared float s_Weight;
+// The depth moments' weight: the running history's, also while the faces and harmonics average whole cycles (they hold no
+// sampling pattern of the turns).
+groupshared float s_DepthWeight;
+// 1 where the running means go on from what is drawn (a probe leaving its cycles: what is drawn is its last whole cycle's mean,
+// what its first means hold is a part of one).
+groupshared uint s_FromDrawn;
 // The luminance of each face as drawn, for the probe's bound (o_FieldBound).
 groupshared float s_DrawnLuminance[6];
 // The weight the drawn textures take the first means with: twice the history's (they follow the means over half as many
@@ -173,9 +184,9 @@ float PreciseSmoothstep(float edge0, float edge1, float x)
 // from consecutive frames' differences (half their mean square) over about ST_GI_HISTORY_NOISE_FRAMES frames, outliers and
 // all: a lasting change (the bounces' tail fading after a light was switched off) moves the light from the history much
 // further than from the frame before, so it does not hide in the noise; where the light changed, the noise keeps its share
-// of the light.
+// of the light. `cycle` keeps the whole history (a probe averaging whole cycles: the state still learns).
 float UpdateHistory(inout float frames, inout float noise[6], inout float lastChange[6], inout float drift[6], inout float lastLight[6],
-	float newLight[6], float oldLight[6], float longest)
+	float newLight[6], float oldLight[6], float longest, bool cycle)
 {
 	float brightest = 0.0;
 	[unroll]
@@ -215,6 +226,8 @@ float UpdateHistory(inout float frames, inout float noise[6], inout float lastCh
 		drift[face] = drifted;
 		change = max(change, PreciseSmoothstep(ST_GI_HISTORY_DRIFT.x, ST_GI_HISTORY_DRIFT.y, abs(drifted)));
 	}
+	if (cycle)
+		change = 0.0;
 	precise float learn = (1.0 - change) / min(frames + 1.0, ST_GI_HISTORY_NOISE_FRAMES);
 	[unroll]
 	for (uint face = 0u; face < 6u; face++)
@@ -238,6 +251,10 @@ float UpdateHistory(inout float frames, inout float noise[6], inout float lastCh
 			drift[face] = 0.0;
 		lastLight[face] = newLight[face];
 	}
+	// Not rounded to whole frames: a history shortened by a part of a frame keeps that part. Rounded down (when the state kept the
+	// cycle stage in the frames' fraction), a probe near a mover took each frame at 1, 1/2 or 1/3 instead of its weight between,
+	// and the stopping prop's largest step while it moved read 4.26% against 3.16% (main 2.86%), the slowly turning sun's 4.62%
+	// against 4.10% (main 4.18%).
 	precise float accumulated = max(1.0, min(frames + 1.0, longest) * (1.0 - change));
 	frames = accumulated;
 	precise float weight = 1.0 / accumulated;
@@ -270,35 +287,6 @@ uint2 GetDepthTileBorderTexel(uint index)
 		return uint2(index - size, size - 1u);
 	uint side = index - 2u * size;
 	return side < size - 2u ? uint2(0u, side + 1u) : uint2(size - 1u, side - (size - 2u) + 1u);
-}
-
-// Cascade 1's merged light along cascade 0's texel: the parents' rays of the texel's directions (one, or the mean of the 2 x 2 a
-// finer parent tile holds), weighted.
-float4 MergeParents(uint3 probe, uint2 texel, uint a)
-{
-	float4 weightsA = u_WeightsA.Load(int4(int3(probe), 0));
-	float4 weightsB = u_WeightsB.Load(int4(int3(probe), 0));
-	int3 base = int3(floor(GetParentCoordinate(probe, u_Pass.Interval.x)));
-	uint parentDirections = u_Pass.ParentGrid.w;
-	uint children = max(parentDirections / a, 1u);
-	precise float4 sum = float4(0.0, 0.0, 0.0, 0.0);
-	precise float total = 0.0;
-	[loop]
-	for (uint corner = 0u; corner < 8u; corner++)
-	{
-		float weight = corner < 4u ? weightsA[corner] : weightsB[corner - 4u];
-		if (weight <= 0.0)
-			continue;
-		int3 parent = base + int3(int(corner & 1u), int((corner >> 1) & 1u), int((corner >> 2) & 1u));
-		int2 first = parent.xy * int(parentDirections) + int2(texel * children);
-		precise float4 rays = float4(0.0, 0.0, 0.0, 0.0);
-		for (uint child = 0u; child < children * children; child++)
-			rays += u_ParentAtlas.Load(int4(first + int2(int(child % children), int(child / children)), parent.z, 0));
-		sum += weight * rays / float(children * children);
-		total += weight;
-	}
-	precise float4 merged = total < 1e-4 ? float4(0.0, 0.0, 0.0, 0.0) : sum / total;
-	return merged;
 }
 
 // A value whose components that are not finite (an overflow, a fault upstream) are zero: a frame's NaN would stay in a history
@@ -393,6 +381,22 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 	}
 	if (index == 0u)
 		s_RegionDistance = asuint(3.0e38);
+	GroupMemoryBarrierWithGroupSync();
+	// The probe's distance to the nearest region where something moves, each thread taking its share of the regions.
+	if (live && index < u_GI.HistoryRegions.x)
+	{
+		float3 position = GetPassProbePosition(probe, spacing) + move;
+		float nearest = 3.0e38;
+		for (uint region = index; region < u_GI.HistoryRegions.x; region += ST_GI_REDUCE_GROUP)
+		{
+			GIHistoryRegion box = u_HistoryRegions[region];
+			float3 outside = max(max(box.Minimum.xyz - position, position - box.Maximum.xyz), float3(0.0, 0.0, 0.0));
+			precise float distance = sqrt((outside.x * outside.x + outside.y * outside.y) + outside.z * outside.z);
+			nearest = min(nearest, distance);
+		}
+		InterlockedMin(s_RegionDistance, asuint(nearest));
+	}
+	GroupMemoryBarrierWithGroupSync();
 	if (live)
 	{
 		// From the probe as ProbeValidity.comp moved it off a surface it sat on.
@@ -403,19 +407,24 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 		{
 			uint2 texel = uint2(direction % a, direction / a);
 			float3 d = RotateFrameDirection(GetTileDirection(texel, a));
+			// The ray over the interval and its overlap: its hits are the probe's visibility (the depth moments). With parents it
+			// marches without the cells (Include/GIMarch.slang's MarchRay).
 			bool left;
 			float3 hit;
-			float4 ray = MarchRay(origin, d, u_Pass.Interval.y, u_Pass.Interval.z, false, u_Pass.MinimumLevel, left, hit);
+			float4 ray = MarchRay(origin, d, u_Pass.Interval.y, missDistance, false, u_Pass.MinimumLevel, left, hit, !hasParents);
 			if (direction < ST_GI_FIELD_DIRECTIONS)
 			{
 				s_Directions[direction] = d;
 				float passed = max(1.0 - hit.z, 0.0);
 				s_Distances[direction] = (hit.xy + passed * float2(missDistance, missDistance * missDistance)) / max(hit.z + passed, 1e-6);
 			}
-			// Cascade 1's texel of the same index holds the same turned direction: every cascade turns alike.
-			float4 rest = ray.a > 0.0 && hasParents ? MergeParents(probe, texel, a) : float4(0.0, 0.0, 0.0, 0.0);
+			// What the ray leaves continues into cascade 1's merged ray (Include/GIMerge.slang): its texel of the same index holds the
+			// same turned direction (every cascade turns alike, and cascade 0 marches cascade 1's directions).
+			float parentWeight;
+			float4 rest = ray.a > 0.0 && hasParents ? MergeParents(probe, texel, a, parentWeight) : float4(0.0, 0.0, 0.0, 0.0);
+			precise float4 light = float4(ray.rgb + ray.a * rest.rgb, ray.a * rest.a);
 			float solidAngle = GetTileSolidAngle(texel, a, u_GI.SolidAngleNorms.x);
-			precise float4 value = float4(ray.rgb + ray.a * rest.rgb, ray.a * rest.a) * solidAngle;
+			precise float4 value = light * solidAngle;
 			if (direction < ST_GI_FIELD_DIRECTIONS)
 			{
 				s_Rays[direction] = value;
@@ -449,6 +458,7 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 		precise float4 face = sum * u_GI.FaceWeights[index >> 2][index & 3u];
 		s_NewFaces[index] = FiniteOrZero(face);
 		s_OldFaces[index] = inside ? o_FieldMean[faceTexel] : float4(0.0, 0.0, 0.0, 0.0);
+		s_DrawnFaces[index] = inside ? o_Field[faceTexel] : float4(0.0, 0.0, 0.0, 0.0);
 	}
 	// The irradiance's coefficients: a thread each, over every direction (none of a dead probe, whose threads wrote no
 	// direction: it writes zero).
@@ -509,20 +519,6 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 		precise float variance = moments.y - moments.x * moments.x;
 		depth = float2(moments.x, max(variance, 0.0));
 	}
-	// The probe's distance to the nearest region where something moves, each thread taking its share of the regions.
-	if (live && index < u_GI.HistoryRegions.x)
-	{
-		float3 position = GetPassProbePosition(probe, spacing) + move;
-		float nearest = 3.0e38;
-		for (uint region = index; region < u_GI.HistoryRegions.x; region += ST_GI_REDUCE_GROUP)
-		{
-			GIHistoryRegion box = u_HistoryRegions[region];
-			float3 outside = max(max(box.Minimum.xyz - position, position - box.Maximum.xyz), float3(0.0, 0.0, 0.0));
-			precise float distance = sqrt((outside.x * outside.x + outside.y * outside.y) + outside.z * outside.z);
-			nearest = min(nearest, distance);
-		}
-		InterlockedMin(s_RegionDistance, asuint(nearest));
-	}
 	GroupMemoryBarrierWithGroupSync();
 
 	// The history's weight, once for the probe.
@@ -530,6 +526,8 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 	{
 		float weight = 1.0;
 		float outputWeight = 1.0;
+		float depthWeight = 1.0;
+		uint fromDrawn = 0u;
 		float longest = u_GI.HistoryLimits.x;
 		if (inside)
 		{
@@ -547,7 +545,11 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 			[unroll]
 			for (uint face = 0u; face < 6u; face++)
 				finite = finite && all(isfinite(s_OldFaces[face]));
-			float frames = continues && finite ? state.x : 0.0;
+			// A probe in the whole cycles keeps its stage in the fraction of its negated frames (o_State); any other its frames as
+			// they are.
+			float stored = continues && finite ? state.x : 0.0;
+			uint stage = stored < 0.0 ? uint(round(frac(-stored) * 4.0)) : ST_GI_CYCLE_NONE;
+			float frames = stored < 0.0 ? floor(-stored) : stored;
 			precise float3 moved = move - state.yzw;
 			precise float movedSquared = (moved.x * moved.x + moved.y * moved.y) + moved.z * moved.z;
 			precise float reach = ST_GI_HISTORY_MOVE * spacing;
@@ -564,7 +566,8 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 			for (uint face = 0u; face < 6u; face++)
 			{
 				newLight[face] = GetLuminance(s_NewFaces[face].rgb);
-				oldLight[face] = GetLuminance(s_OldFaces[face].rgb);
+				// A probe holding a whole cycle's mean measures the frame against it: its first means hold a part of the next.
+				oldLight[face] = GetLuminance((stage == ST_GI_CYCLE_HELD ? s_DrawnFaces[face] : s_OldFaces[face]).rgb);
 			}
 			// Near something that moves the history is short, as short as the probe's own noise allows: (r /
 			// ST_GI_HISTORY_MOVER_NOISE)^2 frames, r its largest face's frame-to-frame spread over its light, within
@@ -600,15 +603,63 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 			if (live)
 			{
 				bool goesOn = frames > 0.0;
-				weight = UpdateHistory(frames, noise, lastChange, drift, lastLight, newLight, oldLight, longest);
+				float previousFrames = frames;
+				// Whole cycles (cascade 0): once the renderer's inputs have stood still past the bounces' climb, every turn a
+				// cycle of ST_GI_HISTORY_TURNS frames shows the same per-frame faces again (the rotation stepping with the turn),
+				// so a running mean swings with the part of a cycle it holds, and keeps the
+				// climb's frames for hundreds of frames: a settled view drifted 2.4% after it said it was settled (the sun room).
+				// The mean of a whole cycle holds neither; what is drawn takes it at each cycle's end and holds it meanwhile.
+#ifndef ST_GI_NEAR_PASS
+				int cycleFrame = int(u_GI.HistoryLimits.w);
+				bool cycling = goesOn && cycleFrame >= 0 && longest >= float(ST_GI_HISTORY_TURNS);
+#else
+				int cycleFrame = -1;
+				bool cycling = false;
+#endif
+				// The change test runs against the running mean, but not inside a cycle: one frame lies off a part of a cycle
+				// by the sampling pattern the cycle averages (12% of a face in the sun room), and the renderer ends the cycles
+				// on any change of the light's inputs (u_GI.HistoryLimits.w -1).
+				weight = UpdateHistory(frames, noise, lastChange, drift, lastLight, newLight, oldLight, longest, stage != ST_GI_CYCLE_NONE && cycling);
+				depthWeight = weight;
 				// A relocated probe's running mean starts again from this frame, which alone is as far off as the rays' turn
 				// leaves it (a Cornell box's floor beside a box pushing its probes: a frame's tenth of the light); what is drawn
 				// still moves there over ST_GI_HISTORY_OUTPUT_FRAMES frames, as where a history that went on shortened.
 				outputWeight = (goesOn || relocated) && longest > 1.0 ? min(2.0 * weight, 1.0 / ST_GI_HISTORY_OUTPUT_FRAMES) : weight;
+				bool shortened = frames < min(previousFrames + 1.0, longest) - 0.5;
+				if (stage != ST_GI_CYCLE_NONE && (!cycling || shortened))
+				{
+					// Leaves its cycles: the running mean goes on from what is drawn.
+					stage = ST_GI_CYCLE_NONE;
+					fromDrawn = 1u;
+				}
+				else if (cycling)
+				{
+					uint phase = uint(cycleFrame) % ST_GI_HISTORY_TURNS;
+					// A probe joins at a cycle's start: the first cycle's, or once its own history holds a cycle (a probe the
+					// field brought in, or one that started again, averages a whole cycle first).
+					if (stage == ST_GI_CYCLE_NONE && phase == 0u && (cycleFrame == 0 || frames >= float(ST_GI_HISTORY_TURNS)))
+						stage = ST_GI_CYCLE_FIRST;
+					if (stage != ST_GI_CYCLE_NONE)
+					{
+						bool last = phase == ST_GI_HISTORY_TURNS - 1u;
+						weight = 1.0 / float(phase + 1u);
+						if (last)
+							outputWeight = 1.0;
+						else if (stage == ST_GI_CYCLE_FIRST)
+							outputWeight = min(2.0 * weight, 1.0 / ST_GI_HISTORY_OUTPUT_FRAMES) * float(phase + 1u) / float(ST_GI_HISTORY_TURNS);
+						else
+							outputWeight = 0.0;
+						if (last)
+							stage = ST_GI_CYCLE_HELD;
+					}
+				}
 			}
 			else
+			{
 				frames = 0.0; // Dead: nothing accumulated (it writes zero)
-			o_State[stateTexel] = float4(frames, move);
+				stage = ST_GI_CYCLE_NONE;
+			}
+			o_State[stateTexel] = float4(stage != ST_GI_CYCLE_NONE ? -(floor(frames) + 0.25 * float(stage)) : frames, move);
 			o_State[stateTexel + uint3(1u, 0u, 0u)] = float4(lastChange[0], lastChange[1], lastChange[2], lastChange[3]);
 			o_State[stateTexel + uint3(2u, 0u, 0u)] = float4(lastChange[4], lastChange[5], noise[0], noise[1]);
 			o_State[stateTexel + uint3(3u, 0u, 0u)] = float4(noise[2], noise[3], noise[4], noise[5]);
@@ -618,6 +669,8 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 		}
 		s_Weight = weight;
 		s_OutputWeight = outputWeight;
+		s_DepthWeight = depthWeight;
+		s_FromDrawn = fromDrawn;
 	}
 	GroupMemoryBarrierWithGroupSync();
 	if (!inside)
@@ -625,9 +678,10 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 	float weight = s_Weight;
 	if (index < 6u)
 	{
-		float4 mean = BlendHistory(s_OldFaces[index], s_NewFaces[index], weight);
+		float4 mean = BlendHistory(s_FromDrawn != 0u ? s_DrawnFaces[index] : s_OldFaces[index], s_NewFaces[index], weight);
 		o_FieldMean[faceTexel] = mean;
-		float4 drawn = BlendDrawn(o_Field[faceTexel], mean, s_OutputWeight);
+		// Held (a weight of 0): what is drawn stays bit for bit.
+		float4 drawn = s_OutputWeight > 0.0 ? BlendDrawn(s_DrawnFaces[index], mean, s_OutputWeight) : s_DrawnFaces[index];
 		o_Field[faceTexel] = drawn;
 		s_DrawnLuminance[index] = GetFieldLuminance(drawn.rgb);
 #ifndef ST_GI_NEAR_PASS
@@ -638,9 +692,11 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 	if (index >= 6u && index < 15u)
 	{
 		uint3 texel = uint3(stored.x * 3u + coefficient % 3u, stored.y * 3u + coefficient / 3u, stored.z);
-		float4 mean = BlendHistory(o_IrradianceMean[texel], irradiance, weight);
+		float4 drawn = o_Irradiance[texel];
+		float4 mean = BlendHistory(s_FromDrawn != 0u ? drawn : o_IrradianceMean[texel], irradiance, weight);
 		o_IrradianceMean[texel] = mean;
-		o_Irradiance[texel] = BlendDrawn(o_Irradiance[texel], mean, s_OutputWeight);
+		if (s_OutputWeight > 0.0)
+			o_Irradiance[texel] = BlendDrawn(drawn, mean, s_OutputWeight);
 	}
 	// The depth tile's interior blended as moments (the mean and the mean square), then its border: interior texels repeated
 	// across the octahedron's edges, copied from what the group wrote.
@@ -648,11 +704,12 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 	{
 		uint3 texel = uint3(stored.xy * ST_GI_FIELD_DEPTH_TEXELS + source + 1u, stored.z);
 		float2 blended = depth;
-		if (live && weight < 1.0)
+		float momentWeight = s_DepthWeight;
+		if (live && momentWeight < 1.0)
 		{
 			float2 history = UnpackHalf2x16(o_Depth[texel]);
 			float spread = 2.0 * sqrt(history.y) + 0.25 * spacing;
-			float depthWeight = depth.x < history.x - spread ? 1.0 : depth.x > history.x + spread ? max(weight, 0.5) : weight;
+			float depthWeight = depth.x < history.x - spread ? 1.0 : depth.x > history.x + spread ? max(momentWeight, 0.5) : momentWeight;
 			precise float2 old = float2(history.x, history.y + history.x * history.x);
 			precise float2 fresh = float2(depth.x, depth.y + depth.x * depth.x);
 			precise float2 moments = old + (fresh - old) * depthWeight;

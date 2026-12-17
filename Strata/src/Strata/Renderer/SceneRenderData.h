@@ -862,6 +862,8 @@ namespace Strata
 		// long by the same clock, so the light around it never steps.
 		constexpr float c_GIMoverFadeSeconds = 0.25f;
 		constexpr uint32_t c_GIMoverBrickVoxels = 8;    // The dynamic layer is written in bricks of 8^3 voxels, a group of threads each
+		constexpr uint32_t c_GIMoverBackupWords = 3;     // What a brick's voxel held (material, emission, normal; GI/VoxelMovers.comp)
+		constexpr uint32_t c_GIMoverCellBackupWords = 2; // And its cells, where the layout keeps them (GlobalIlluminationLayout::Cells)
 		constexpr uint32_t c_GIMaxMoverBoxes = 64;       // Oriented boxes (a moving proxy's submeshes) a frame: a brick names them by two words of bits
 		constexpr float c_GIMaskedOccupancy = 0.15f;     // Guess: alpha-masked surfaces' occupancy
 		// Guess: the occupancy of voxels marked only because a face on their boundary faces into them (the lit layer in front of a
@@ -875,6 +877,13 @@ namespace Strata
 		constexpr float c_GIOpposedFacing = 0.75f;
 		constexpr float c_GIOpposedShare = 0.25f;
 		constexpr uint32_t c_GIScratchWords = 14;        // The voxelizer's scratch words per voxel of a batch (Include/Voxelize.slang)
+		// A voxel's sub-voxel cells per axis (c_GICellsPerAxis^3 = 64, a bit each in the levels' cells textures, Include/Voxelize.slang):
+		// gaps and walls down to a quarter of a voxel keep their shape (Docs/DeveloperGuide.md, "Global illumination", sub-voxel cells).
+		constexpr uint32_t c_GICellsPerAxis = 4;
+		// The scratch's words per voxel the cells add, where the layout keeps them: the cells (two), the closed meshes' winding steps
+		// at the cells' scale (eight: a signed 4-bit count a cell) and, in a column's first voxel of its region, the steps below the
+		// region (its center line's sum, and two words of a sub-column's own difference from it, 4 bits each).
+		constexpr uint32_t c_GICellScratchWords = 13;
 		// Voxel coordinates this close to a voxel boundary snap onto it: faces meant to lie on the grid, or on each other, meet
 		// exactly whatever the floats' rounding (0.4 mm at level 0; four ulps of a coordinate 16,384 voxels from its anchor).
 		constexpr float c_GISnapVoxels = 1.0f / 256.0f;
@@ -882,7 +891,24 @@ namespace Strata
 		// edges and corners touching a voxel from outside do not (more than c_GISnapVoxels, so snapped faces stay exact).
 		constexpr float c_GISolidInsetVoxels = 1.0f / 64.0f;
 		constexpr float c_GINormalFixedPoint = 256.0f;   // Normals add as integers times this
-		constexpr float c_GIStepVoxels = 0.75f;          // Marches step this many voxels of the level they sample
+		// Marches step this many voxels of the levels below c_GICoarseStepLevel where they sample them, and marches without the
+		// cells (FieldReduce.comp's rays of a probe with parents) at every level: with the coarse step there the paired rooms' room B read 0.098 of room A's light
+		// at Low against 0.079 (both with the history's frames then rounded down to whole ones; main 0.082), for 0.08 ms at
+		// 3840 x 2160.
+		constexpr float c_GIStepVoxels = 0.75f;
+		// ... and this many of the coarser levels the cell march samples (the cascades' marches spend most of their steps there:
+		// High's GI 6.73 against 6.29 ms at 3840 x 2160 in the sun room from level 1 on; 1.0 let the sealed room's floor read 2.3
+		// times its bound at Low).
+		constexpr float c_GICoarseStepVoxels = 0.875f;
+		// The first level the cell march steps c_GICoarseStepVoxels in. From level 1 the resting box in a closed room took 1.49
+		// times the reference's shade (main 1.375), Low's back wall stepped 5.18% at a probe plane (main 4.35%) and the paired
+		// rooms' room B read 0.090 of room A's light at Low (main 0.082); from level 2: 1.41, 3.95% and 0.082, for about 0.2 ms
+		// more at 3840 x 2160 (High and Ultra, the sun room and the yard).
+		constexpr uint32_t c_GICoarseStepLevel = 2;
+		// The cell march searches the cells of the levels below this one only (Include/GIMarch.slang's MarchRayFrom): every GI
+		// case reads the same to a millionth with levels 2 and 3 searched or not, and their search cost 0.1 ms at 3840 x 2160
+		// (the whole clipmap's frame 0.16 ms). Levels 2 and 3 keep their cells (GlobalIlluminationLayout::GetMemory counts them).
+		constexpr uint32_t c_GICellSearchLevels = 2;
 		// The light (GI/VoxelInject.comp, GI/CascadeMarch.comp, GI/FieldReduce.comp, Include/GIField.slang).
 		constexpr float c_GIOccupancyGain = 2.5f;        // A sample absorbs saturate(occupancy * this): a wall two voxels thick is opaque
 		constexpr float c_GILeadInOccupancy = 0.3f;      // The lead-in absorbs only voxels at least this full (correction 2: not masked ones twice)
@@ -1002,6 +1028,13 @@ namespace Strata
 		// more than c_GIHistoryMove spacings starts again.
 		constexpr uint32_t c_GIHistoryFrames = 256;
 		constexpr uint32_t c_GIHistoryTurns = 32;
+		// Once the light's inputs stand still, a turn's per-frame faces repeat every c_GIHistoryTurns frames (the rotation steps
+		// with the turn), and a running mean swings with the part of a cycle it holds and keeps the bounces' climb for hundreds of
+		// frames (the sun room drifted 2.4% after it said it was settled). From c_GIHistoryCycleDelayFrames after the climb (a
+		// margin: the climb's last frames still carry its step through the bounces) cascade 0's probes average whole cycles, and
+		// what is drawn takes each cycle's mean at its end and holds it (GI/FieldReduce.comp, SceneRenderer's
+		// SettleGlobalIllumination).
+		constexpr uint32_t c_GIHistoryCycleDelayFrames = 5;
 		constexpr glm::vec2 c_GIHistoryChange { 3.0f, 6.0f };
 		constexpr glm::vec2 c_GIHistoryDrift { 1.2f, 2.4f };
 		constexpr float c_GIHistoryDriftRate = 0.25f;
@@ -1048,6 +1081,8 @@ namespace Strata
 		// inputs last changed (on top of the bounces' settling): what is drawn then changes by less than c_GISettleChange a
 		// frame in every 32 px block of the look-dev rooms ("Bounces settle after a cut").
 		constexpr uint32_t c_GIHistorySettleFrames = 48;
+		// What is drawn takes the first whole cycle's mean before the renderer says it settled.
+		static_assert(c_GIHistoryCycleDelayFrames + c_GIHistoryTurns <= c_GIHistorySettleFrames, "the first cycle ends before the history settles");
 		// The bounces' wait at the albedo clamp (GetSettleFrames(c_GIMaxBounceAlbedo)), and the whole wait with the history's:
 		// what captures allow for.
 		constexpr uint32_t c_GIMaxBounceSettleFrames = 38;
@@ -1141,7 +1176,8 @@ namespace Strata
 			// x: the longest history this frame, in frames (c_GIHistoryFrames; 1 in a frame the light jumped, growing to
 			// c_GIHistoryJumpFrames while the bounces build up after it or after the history started, and c_GIHistoryJumpFrames
 			// jumps of the light's change while it changes: SceneRenderer::SettleGlobalIllumination); y: 1 when the layout
-			// bounces and keeps the frame's faces for re-injection (FrameField), 0 at Low; zw unused.
+			// bounces and keeps the frame's faces for re-injection (FrameField), 0 at Low; z unused; w: the frame's place in the
+			// history's whole cycles of turns (GlobalIllumination::GetHistoryCycleFrame; -1: none).
 			glm::vec4 HistoryLimits;
 			// The history's tuning, as GI/FieldReduce.comp reads it: (c_GIHistoryChange, c_GIHistoryDrift), (c_GIHistoryDriftRate,
 			// c_GIHistoryDriftClamp, c_GIHistoryNoiseFrames, c_GIHistoryNoiseClamp), (c_GIHistoryNoiseInitial,
@@ -1181,7 +1217,7 @@ namespace Strata
 		{
 			glm::uvec4 Grid;          // xyz: the cascade's probes per axis; w: the cascade
 			glm::uvec4 ParentGrid;    // xyz: the next cascade's probes per axis (0 for the top one); w: its directions per axis
-			glm::vec4 Interval;       // x: spacing (m); y: the interval's start, z: its end (m; negative for the top: until the ray leaves); w: lead-in (m)
+			glm::vec4 Interval;       // x: spacing (m); y: the interval's start, z: its end plus its overlap (m; negative for the top: until the ray leaves); w: lead-in (m)
 			uint32_t DirectionsPerAxis;
 			uint32_t MinimumLevel;    // The finest voxel level its samples read
 			uint32_t Level;           // VoxelInject: the level it lights
@@ -1235,9 +1271,12 @@ namespace Strata
 			uint32_t Voxels;
 			uint32_t Columns;
 			uint32_t GroupCount;
-			uint32_t Padding;
+			uint32_t Flags;     // c_VoxelPass*
 		};
 		static_assert(sizeof(VoxelPassParameters) == 32);
+
+		// VoxelPassParameters::Flags and VoxelMoverPassParameters::Flags
+		constexpr uint32_t c_VoxelPassCells = 1u << 0; // The voxels keep their sub-voxel cells (GlobalIlluminationLayout::Cells)
 
 		// VoxelMover::Flags
 		constexpr uint32_t c_VoxelMoverAlphaMasked = 1u << 0; // Its coverage counts c_GIMaskedOccupancy
@@ -1290,8 +1329,12 @@ namespace Strata
 			uint32_t FirstBrick;
 			uint32_t BrickCount;
 			uint32_t Mode;      // c_VoxelMoverPass*
+			uint32_t Flags;     // c_VoxelPass*
+			uint32_t Padding0;
+			uint32_t Padding1;
+			uint32_t Padding2;
 		};
-		static_assert(sizeof(VoxelMoverPassParameters) == 16);
+		static_assert(sizeof(VoxelMoverPassParameters) == 32);
 
 		// The voxels view's push constants (b2; GI/VoxelView.frag): display colors, RGBA8 sRGB packed (red in the low byte).
 		struct VoxelViewParameters
