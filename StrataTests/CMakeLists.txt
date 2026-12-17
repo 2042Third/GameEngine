@@ -403,6 +403,18 @@ else()
 endif()
 set_tests_properties(StrataTools.PerfLock PROPERTIES LABELS "tools" TIMEOUT 300)
 
+# The soak tool (Tools/Soak.py) samples a running program's memory, handles and perf log and reports what grows and whether
+# the device was lost: checked against stand-in programs that stay flat, leak and lose the device, and one that runs past
+# its timeout.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.Soak
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/Soak.py" --selftest)
+else()
+	add_test(NAME StrataTools.Soak
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.Soak" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.Soak PROPERTIES LABELS "tools" TIMEOUT 120)
+
 # The Showcase's effects' textures (Tools/GenerateVFXTextures.py needs only Python and the source tree, so every build that
 # runs CTest checks them): the committed ones equal what it writes (by their pixels) and their import settings (.meta)
 # name its grid, wrap and usage; every frame keeps its margin empty, the flame grows and wanes, the smoke swells and its
