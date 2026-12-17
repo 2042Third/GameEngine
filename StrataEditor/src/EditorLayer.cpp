@@ -1449,10 +1449,11 @@ namespace Strata
 		// another scene under it would act on its half-done change.
 		if (!m_Context.AcceptsEditShortcuts() || IsViewOperationRunning())
 			return;
-		// Undo and redo go through their commands, so the activity journal shows them and replays repeat them.
-		if (KeymapInput::IsPressed(c_Undo, c_Global) && m_Context.GetUndoStack().CanUndo() && !m_Context.IsPlaying())
+		// Undo and redo go through their commands, so the activity journal shows them and replays repeat them. While playing they
+		// take back and redo only the steps of assets (a material's values), which the running game shows (EditorContext::CanUndo).
+		if (KeymapInput::IsPressed(c_Undo, c_Global) && m_Context.CanUndo())
 			RunEditorCommand(m_Context, m_Commands, "edit.undo");
-		if (KeymapInput::IsPressed(c_Redo, c_Global) && m_Context.GetUndoStack().CanRedo() && !m_Context.IsPlaying())
+		if (KeymapInput::IsPressed(c_Redo, c_Global) && m_Context.CanRedo())
 			RunEditorCommand(m_Context, m_Commands, "edit.redo");
 		if (KeymapInput::IsPressed(c_SaveScene, c_Global))
 			SaveScene();
@@ -2139,9 +2140,9 @@ namespace Strata
 		{
 			const std::string undo = m_Context.GetUndoStack().GetUndoName();
 			const std::string redo = m_Context.GetUndoStack().GetRedoName();
-			if (ImGui::MenuItem(undo.empty() ? "Undo" : ("Undo " + undo).c_str(), KeymapInput::GetShortcutText(KeymapActions::c_Undo), false, !undo.empty() && !m_Context.IsPlaying()))
+			if (ImGui::MenuItem(undo.empty() ? "Undo" : ("Undo " + undo).c_str(), KeymapInput::GetShortcutText(KeymapActions::c_Undo), false, m_Context.CanUndo()))
 				RunEditorCommand(m_Context, m_Commands, "edit.undo");
-			if (ImGui::MenuItem(redo.empty() ? "Redo" : ("Redo " + redo).c_str(), KeymapInput::GetShortcutText(KeymapActions::c_Redo), false, !redo.empty() && !m_Context.IsPlaying()))
+			if (ImGui::MenuItem(redo.empty() ? "Redo" : ("Redo " + redo).c_str(), KeymapInput::GetShortcutText(KeymapActions::c_Redo), false, m_Context.CanRedo()))
 				RunEditorCommand(m_Context, m_Commands, "edit.redo");
 			// The selection's actions: also shortcuts of the Hierarchy and the Viewport while they have the keyboard focus.
 			ImGui::Separator();

@@ -74,6 +74,17 @@ namespace
 		size_t HistorySize() { return Context.GetUndoStack().GetHistory().size(); }
 	};
 
+	// A step of the edited scene, as far as play is concerned (EditorAction's defaults).
+	class SceneStep final : public EditorAction
+	{
+	public:
+		const std::string& GetName() const override { return m_Name; }
+		bool Execute(std::string*) override { return true; }
+		bool Undo(std::string*) override { return true; }
+	private:
+		std::string m_Name = "Scene Step";
+	};
+
 	const PropertyInfo& FindProperty(std::string_view name)
 	{
 		const std::vector<PropertyInfo>& properties = Material::GetPropertyInfos();
@@ -252,5 +263,90 @@ TEST_SUITE("Editor.Material")
 		std::string error;
 		CHECK_FALSE(orphan.Execute(&error));
 		CHECK(error.find("closed") != std::string::npos);
+	}
+
+	TEST_CASE("While playing, material edits are undone and redone at once, and a scene step under them waits until play stops")
+	{
+		MaterialHarness harness;
+		harness.Run("entity.create", { { "name", "Cube" }, { "components", { { "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) },
+			{ "Material", UUIDToJson(harness.Red) } } } } } });
+		harness.Run("scene.saveAs", { { "path", "Scenes/Main.stscene" } });
+		const std::vector<uint8_t> before = harness.ReadFile();
+		const size_t history = harness.HistorySize();
+		harness.Run("play.start", { { "build", false } });
+		REQUIRE(harness.Context.IsPlaying());
+
+		// The inspector's drag of the IOR while the game runs: previews, then one step when it is released.
+		const PropertyInfo& ior = FindProperty("IOR");
+		std::string error;
+		for (int step = 1; step <= 30; step++)
+			REQUIRE_MESSAGE(AssetEdit::SetMaterialProperty(harness.Context, harness.Red, ior, PropertyValue(1.5f + step / 30.0f), true, &error), error);
+		REQUIRE_MESSAGE(AssetEdit::SetMaterialProperty(harness.Context, harness.Red, ior, PropertyValue(2.5f), false, &error), error);
+		harness.Context.GetUndoStack().BreakMerge();
+		CHECK(harness.HistorySize() == history + 1);
+		CHECK(harness.Context.GetUndoStack().GetUndoName() == "Edit Red IOR");
+		const std::vector<uint8_t> after = harness.ReadFile();
+		CHECK(after != before);
+
+		// Undone and redone in play: the loaded material (what the running game draws) and the file follow at once.
+		CHECK(harness.Context.CanUndo());
+		harness.Run("edit.undo");
+		CHECK(harness.Loaded().IOR == 1.5f);
+		CHECK(harness.ReadFile() == before);
+		CHECK(harness.Context.CanRedo());
+		harness.Run("edit.redo");
+		CHECK(harness.Loaded().IOR == 2.5f);
+		CHECK(harness.ReadFile() == after);
+		// A typed value is a step of its own, undone the same way.
+		harness.Run("material.set", { { "material", UUIDToJson(harness.Red) }, { "properties", { { "Metallic", 1.0 } } } });
+		harness.Run("edit.undo");
+		CHECK(harness.Loaded().Metallic == 0.0f);
+		harness.Run("edit.undo");
+		CHECK(harness.Loaded().IOR == 1.5f);
+		CHECK_FALSE(harness.Context.IsSceneModified());
+
+		// The entity's creation, a step of the edited scene, waits: play runs a copy of it.
+		CHECK_FALSE(harness.Context.CanUndo());
+		const EditorCommandResult refused = harness.Fail("edit.undo", nlohmann::json::object());
+		CHECK(refused.Error.find("Undo of 'Create 'Cube'' is not available while the scene is running") != std::string::npos);
+		CHECK(harness.HistorySize() == history + 2);
+		CHECK(harness.Context.GetUndoStack().GetPosition() == history);
+		harness.Run("play.stop");
+		CHECK(harness.Context.CanUndo());
+		harness.Run("edit.undo");
+		CHECK_FALSE(static_cast<bool>(harness.Context.GetActiveScene()->FindEntityByName("Cube")));
+	}
+
+	TEST_CASE("While playing, redo of a scene step waits, and a group of asset steps applies only when all of its members do")
+	{
+		MaterialHarness harness;
+		harness.Run("entity.create", { { "name", "Light" } });
+		harness.Run("edit.undo");
+		harness.Run("play.start", { { "build", false } });
+		REQUIRE(harness.Context.IsPlaying());
+		CHECK_FALSE(harness.Context.CanRedo());
+		const EditorCommandResult refused = harness.Fail("edit.redo", nlohmann::json::object());
+		CHECK(refused.Error.find("Redo of 'Create 'Light'' is not available while the scene is running") != std::string::npos);
+		harness.Run("play.stop");
+		CHECK(harness.Context.CanRedo());
+
+		const std::vector<uint8_t> document = harness.ReadFile();
+		EditorActionGroup assets("Assets");
+		assets.Add(CreateScope<AssetDocumentAction>(harness.Context, harness.Red, "Red", document, document));
+		CHECK(assets.AppliesWhilePlaying());
+		// prefab.apply's kind of group: the prefab's file with the instances it updated in the scene.
+		EditorActionGroup mixed("Mixed");
+		mixed.Add(CreateScope<AssetDocumentAction>(harness.Context, harness.Red, "Red", document, document));
+		mixed.Add(CreateScope<SceneStep>());
+		CHECK_FALSE(mixed.AppliesWhilePlaying());
+		CHECK_FALSE(EditorActionGroup("Empty").AppliesWhilePlaying());
+
+		// A prefab's document goes with its instances in the edited scene, and one of an asset the project does not know is
+		// nothing the game shows: both wait for play to stop.
+		const UUID crate = *UUIDFromJson(harness.Run("entity.create", { { "name", "Crate" } })["id"]);
+		const AssetHandle prefab = *UUIDFromJson(harness.Run("prefab.create", { { "entities", { UUIDToJson(crate) } },
+			{ "path", "Prefabs/Crate.stprefab" } })["asset"]);
+		CHECK_FALSE(AssetDocumentAction(harness.Context, prefab, "Crate", document, document).AppliesWhilePlaying());
+		CHECK_FALSE(AssetDocumentAction(harness.Context, UUID(), "Unknown", document, document).AppliesWhilePlaying());
 	}
 }

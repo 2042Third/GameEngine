@@ -1329,8 +1329,8 @@ setting is one registration, and no other code learns of it.
   refuses): it sets the values and queues a write when it runs and when it is undone, changes no scene
   (`ChangesScene() == false`, so the scene stays saved) and goes with the rest of the history when a scene opens. Such
   commands are allowed while playing: the change is the project's, not the running copy's, so it stays after `play.stop`
-  and reports neither a `warning` nor `RunningCopy`; its step is undone once play stops (Undo and Redo refuse while
-  playing).
+  and reports neither a `warning` nor `RunningCopy`; its step is undone once play stops (Undo and Redo apply only
+  asset document steps while playing).
 - **Exported games.** The export copies the project's sections into the game's manifest (`.stgame` version 5,
   `"Settings"` in the project file's form), refusing to export while a section a registered module claims is invalid;
   sections no module of the build claims go as they are stored. `GameManifest` keeps them unvalidated (bounded at 1 MiB),
@@ -4748,8 +4748,13 @@ editor, previewed in the Scene view while the scene is edited.
 - Undo works on entity snapshots: a `SceneEditTransaction` captures the entities an edit touches
   (`Track`, `TrackSubtree` before changing or deleting them, `TrackCreated` after creating them) and
   `EditorContext::CommitEdit` records the difference. Scene edits while playing are not recorded (they change the running
-  copy); steps of the project's settings and of assets are recorded in play too and undone after it, as Undo and Redo
-  refuse while playing. Continuous edits merge
+  copy); steps of the project's settings and of assets are recorded in play too. While playing, Undo and Redo apply only
+  steps whose `EditorAction::AppliesWhilePlaying` holds: edits of the asset documents the running game reads as it plays
+  (`AssetDocumentAction` of a material, an effect, an animation controller or a clip setup), which it shows at once, so a
+  material tweaked in play is taken back in play; a step of the edited scene (or a group with one), of the project's
+  settings, of asset files, of a world's document (its streaming read it at play start) or a prefab's waits until play
+  stops, and the command says why (`EditorContext::CanUndo`/`CanRedo` gate the shortcuts, the Edit menu and the Activity
+  panel's Undo to here). Continuous edits merge
   into one step (`EditorAction::MergeWith`); a merged step that ends where it started (`IsNoOp`) is dropped. Capturing
   reads cached sibling positions and applying a step removes and places entities in batches (`Scene::DestroyEntities`,
   `Scene::PlaceEntities`), so edits of many entities in long sibling lists stay linear. Commands that act on several

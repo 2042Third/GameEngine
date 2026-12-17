@@ -817,7 +817,28 @@ namespace Strata
 		: m_Context(context), m_Handle(handle), m_Name(std::move(name)), m_Before(std::move(before)), m_After(std::move(after)), m_MergeKey(std::move(mergeKey))
 	{
 		if (EditorAssetManager* assets = context.GetAssetManager())
+		{
 			m_Assets = assets->weak_from_this();
+			if (const std::optional<AssetMetadata> metadata = assets->GetMetadata(handle))
+				m_Type = metadata->Type;
+		}
+	}
+
+	bool AssetDocumentAction::AppliesWhilePlaying() const
+	{
+		// What the running game reads from the loaded asset as it plays, so the step shows there at once. A world's document
+		// (its cooked cell index) is read by the game's streaming when play starts, and a prefab's goes with its instances in
+		// the edited scene: those wait until play stops, as scene steps do.
+		switch (m_Type)
+		{
+			case AssetType::Material:
+			case AssetType::ParticleSystem:
+			case AssetType::AnimationController:
+			case AssetType::AnimationClipSetup:
+				return true;
+			default:
+				return false;
+		}
 	}
 
 	bool AssetDocumentAction::Apply(const std::vector<uint8_t>& document, std::string* outError)

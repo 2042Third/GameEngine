@@ -560,10 +560,16 @@ namespace Strata
 			uint64_t Entities = 0;
 		};
 		const OverrideUpkeepStats& GetOverrideUpkeepStats() const { return m_OverrideUpkeep; }
-		// Undo and redo of the history (UndoStack::Undo, Redo): false while playing, with nothing to do, or when the step
-		// fails (the reason in outError).
+		// Undo and redo of the history (UndoStack::Undo, Redo): false with nothing to do, while a scene is being opened, while
+		// playing for a step that changes the edited scene (only steps that apply while playing, EditorAction::AppliesWhilePlaying,
+		// such as a material's values, are taken back and redone in play), or when the step fails (the reason in outError).
 		bool Undo(std::string* outError = nullptr);
 		bool Redo(std::string* outError = nullptr);
+		// Whether Undo and Redo would apply a step now (the shortcuts and the Edit menu).
+		bool CanUndo() const;
+		bool CanRedo() const;
+		// Whether undoing until `position` steps are applied would run now: the steps after it can each be undone now.
+		bool CanUndoTo(size_t position) const;
 
 		//////////////////////////////////////////////////////////////////////////
 		// Activity

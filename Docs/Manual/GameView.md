@@ -26,6 +26,11 @@ Pressing Play brings the Game view forward and gives it the keyboard, so the gam
 view back. Drag a tab beside the other to see both at once. To look through the game's camera in the Scene view (with the
 overlays), press **F8** or the toolbar's **Game camera** chip.
 
+While the game plays you can tune its assets: a change to a material, an effect, a clip's events or an animation graph
+shows in the running game at once and stays after Stop. **Ctrl+Z** and **Ctrl+Y** (or the Edit menu) take such changes
+back and redo them while the game runs, once a click in the Inspector or another panel has taken the keyboard from the
+game. Changes of the scene itself made before Play wait: the Edit menu shows them greyed until you stop.
+
 A scene without a primary camera shows a notice in the Game view, as an exported game does: add a Camera component and
 tick **Primary**. A scene without a camera that has a UI canvas (a main menu) shows its UI over black instead, as the game
 does.

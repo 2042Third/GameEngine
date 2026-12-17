@@ -361,7 +361,7 @@ editor started with `--no-gpu` (use `--headless`):
   `scene.open` first; `{"paused": true}` starts it paused before its first fixed step, for `play.step`, `input.sequence`
   and live captures from step 0). Changes made while playing apply to that copy, carry a
   `warning` in the result, and are discarded by `play.stop`; commands made for the running game (`scene.loadAdditive`,
-  `scene.unloadAdditive`, `script.add`/`remove`/`setField` on live scripts) are discarded too, without the warning. Undo and redo are not available while playing;
+  `scene.unloadAdditive`, `script.add`/`remove`/`setField` on live scripts) are discarded too, without the warning. While playing, undo and redo apply only edits of materials, effects, animation controllers and clip setups (the game shows them at once); other steps wait for `play.stop`;
   `scene.save` saves the edited scene, never the running copy.
 - **Errors** (JSON-RPC codes): `-32602` invalid parameters (the error's `data.parameters` is the command's schema:
   fix the request and retry), `-32005` the request was valid but cannot be done now (message says why, e.g.

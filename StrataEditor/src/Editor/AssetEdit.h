@@ -214,6 +214,9 @@ namespace Strata
 		bool MergeWith(const EditorAction& next) override;
 		bool IsNoOp() const override { return m_Before == m_After; }
 		bool ChangesScene() const override { return false; }
+		// Undone and redone while playing for the documents the running game shows at once: materials, effects, animation
+		// controllers and clip setups (not worlds or prefabs).
+		bool AppliesWhilePlaying() const override;
 
 		AssetHandle GetAsset() const { return m_Handle; }
 		const std::vector<uint8_t>& GetBefore() const { return m_Before; }
@@ -228,6 +231,7 @@ namespace Strata
 		std::vector<uint8_t> m_Before;
 		std::vector<uint8_t> m_After;
 		std::string m_MergeKey;
+		AssetType m_Type = AssetType::None; // The asset's type when the step was made (AppliesWhilePlaying)
 	};
 
 }
