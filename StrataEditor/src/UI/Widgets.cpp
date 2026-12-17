@@ -408,6 +408,21 @@ namespace Strata::UI
 		return width;
 	}
 
+	void SlottedText(std::span<const TextSlot> slots, const ImVec4& color)
+	{
+		// As ImGui::Text places a line: on the line's text baseline (AlignTextToFramePadding), one item as wide as the slots.
+		ImGuiWindow* window = ImGui::GetCurrentWindow();
+		if (window->SkipItems)
+			return;
+		const ImVec2 position(window->DC.CursorPos.x, window->DC.CursorPos.y + window->DC.CurrLineTextBaseOffset);
+		const ImVec2 size(CalcTextSlotsWidth(slots), ImGui::GetTextLineHeight());
+		const ImRect bounds(position, ImVec2(position.x + size.x, position.y + size.y));
+		ImGui::ItemSize(size, 0.0f);
+		if (!ImGui::ItemAdd(bounds, 0))
+			return;
+		AddSlottedText(window->DrawList, position, color, slots);
+	}
+
 	float CalcPillWidth(const char* icon, std::span<const TextSlot> slots, float iconWidth)
 	{
 		const ImGuiStyle& style = ImGui::GetStyle();

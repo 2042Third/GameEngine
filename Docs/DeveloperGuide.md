@@ -4431,9 +4431,10 @@ editor, previewed in the Scene view while the scene is edited.
     Characters beyond ASCII in the sources are their `\x` escapes or plain UTF-8, never UTF-8 encoded twice (a middle dot
     pasted through a Latin-1 tool shows as "A circumflex, dot"): `Editor.UI.Source` scans every editor source for it.
   - Numbers that change while they are read (a frame rate, a time, a count) sit in slots as wide as the widest they
-    show, right-aligned (`UI::TextSlot` in `UI::Pill`; `UI::CalcDigitsWidth` measures the font's widest digit, as a
-    font's digits need not all be as wide), and words or icons that come and go take a fixed slot or the place of
-    another: whatever follows them on their line never moves (the status bar's frame pill).
+    show, right-aligned (`UI::TextSlot` in `UI::Pill` or `UI::SlottedText`; `UI::CalcDigitsWidth` measures the font's
+    widest digit, as a font's digits need not all be as wide), and words or icons that come and go take a fixed slot
+    or the place of another: whatever follows them on their line never moves (the status bar's frame pill, the
+    Performance panel's summary, whose busy threads give way with an ellipsis before its buttons).
   - Controls come from the widget kit (`UI/Widgets.h`: toolbar, icon and action buttons, links, chips, status pills,
     section headers, headings, cards and entry cards, text fields, copyable code, the brand mark, modal dialogs); every
     kit widget records its rectangle in `UI::ItemProbe` under its id. A field whose text becomes an edit when it ends (a

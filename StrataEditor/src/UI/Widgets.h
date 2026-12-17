@@ -110,6 +110,8 @@ namespace Strata::UI
 	float CalcDigitsWidth(std::string_view pattern);
 	// What the slots take side by side.
 	float CalcTextSlotsWidth(std::span<const TextSlot> slots);
+	// A line of text in slots, as one item: SameLine and AlignTextToFramePadding apply to it as to ImGui::Text.
+	void SlottedText(std::span<const TextSlot> slots, const ImVec4& color);
 	// A pill whose text is in slots, so that a pill of changing numbers keeps one width; its icon in a slot `iconWidth` wide
 	// (0: the icon's own width), centered, for a pill whose icon changes.
 	bool Pill(const char* id, const char* icon, std::span<const TextSlot> slots, const ImVec4& color, const char* tooltip = nullptr,

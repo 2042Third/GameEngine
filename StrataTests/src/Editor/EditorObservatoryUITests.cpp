@@ -699,6 +699,64 @@ TEST_SUITE("Editor.UI")
 		CHECK((*copied)["stages"]["Assets.Update"]["avgMs"].get<float>() > 0.0f);
 	}
 
+	TEST_CASE("The Performance panel's summary keeps its numbers in slots, so what follows them stays in place")
+	{
+		// The frame times go from fractions of a millisecond to over a hundred: the summary's numbers take slots as wide as the
+		// widest they show, so the busy threads and jobs after them stay in place, at 100% and at 150%, and the buttons at the
+		// line's end stay whole when the paused frames' label joins it.
+		const ImGuiHarness::Specification windows[] = { { ImVec2(1600.0f, 900.0f), 1.0f }, { ImVec2(2400.0f, 1350.0f), 1.5f } };
+		for (const ImGuiHarness::Specification& window : windows)
+		{
+			CAPTURE(window.ContentScale);
+			HarnessEditor editor(window);
+			editor.Layer->DismissLauncher();
+			editor.Frames(2);
+			FrameProfiler& profiler = FrameProfiler::Get();
+			profiler.Reset();
+			OpenPerformancePanel(editor);
+			struct Placement
+			{
+				std::string Summary;
+				float SummaryRight = 0.0f;
+				float BusyLeft = 0.0f;
+			};
+			// Frames whose work took `workSeconds`, for longer than the summary's refresh period.
+			const auto measure = [&](double workSeconds)
+			{
+				profiler.Reset();
+				ProfiledWork(editor, 40, workSeconds);
+				const std::optional<UI::ItemProbe::Item> summary = UI::ItemProbe::Find("Performance.Summary");
+				const std::optional<UI::ItemProbe::Item> busy = UI::ItemProbe::Find("Performance.Busy");
+				REQUIRE(summary.has_value());
+				REQUIRE(busy.has_value());
+				MESSAGE("'" << summary->Text << "' to " << summary->Max.x << ", the busy threads from " << busy->Min.x);
+				return Placement { summary->Text, summary->Max.x, busy->Min.x };
+			};
+			const Placement fast = measure(0.0004);
+			CHECK(fast.Summary.starts_with("Frame 0.40 ms"));
+			const Placement slow = measure(0.120);
+			CHECK(slow.Summary.starts_with("Frame 120.00 ms"));
+			CHECK(slow.SummaryRight == fast.SummaryRight);
+			CHECK(slow.BusyLeft == fast.BusyLeft);
+
+			// Paused, the frames' label joins the line: the busy threads give way, and Pause and Copy as JSON at its end stay
+			// whole in the editor's default layout.
+			REQUIRE(editor.Click("Performance.Pause"));
+			ProfiledWork(editor, 4, 0.120);
+			REQUIRE(UI::ItemProbe::Find("Performance.Paused").has_value());
+			ImGuiWindow* panelWindow = editor.FindPanelWindow(EditorPanels::c_Performance);
+			REQUIRE(panelWindow);
+			for (const char* button : { "Performance.Pause", "Performance.CopyJson" })
+			{
+				CAPTURE(button);
+				const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(button);
+				REQUIRE(item.has_value());
+				CHECK(IsVisibleIn(*item, *panelWindow));
+			}
+			profiler.Reset();
+		}
+	}
+
 	TEST_CASE("The Performance panel shows the GPU's frames under the CPU's, and the frame pill what bounds them")
 	{
 		HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f }, WithFeatureProject("EditorUIPerformanceGPU"));

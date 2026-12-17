@@ -19,6 +19,8 @@
 #include <array>
 #include <cmath>
 #include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -48,6 +50,13 @@ namespace Strata
 		constexpr float c_ReferenceFrameMs[] = { 1000.0f / 60.0f, 1000.0f / 30.0f };
 		// The side of a color swatch, in text heights.
 		constexpr float c_SwatchInFontSizes = 0.7f;
+		// The summary's frame numbers, each right-aligned in a slot as wide as the widest it shows (UI::CalcDigitsWidth), so that
+		// what follows them (the paused frames, the busy threads and jobs) stays in place as they change: times up to 999.99 ms
+		// (the longest frame up to 9999.99 ms, as loading a scene takes), frame rates up to 9999. The line's end moves nothing
+		// (Pause and Copy as JSON are placed from the right), so its numbers keep their own widths.
+		constexpr std::string_view c_SummaryMilliseconds = "000.00";
+		constexpr std::string_view c_SummaryMaxMilliseconds = "0000.00";
+		constexpr std::string_view c_SummaryFramesPerSecond = "0000";
 
 		// The smallest of 1, 2 and 5 times a power of ten at or above `value` (at least 1 ms): the timeline's scale.
 		float GetNiceScale(float value)
@@ -252,9 +261,32 @@ namespace Strata
 	{
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		const FrameProfileSummary& summary = *m_Summary;
+		// Pause and Copy as JSON at the line's end, as wide as with the longer of Pause's labels, so the line does not move
+		// when it toggles (measured in the buttons' font).
+		const char* label = "Copy as JSON";
+		const ImGuiStyle& style = ImGui::GetStyle();
+		const float width = UI::GetToolbarButtonWidth(Icons::Pause, "Resume") + style.ItemSpacing.x + UI::GetToolbarButtonWidth(Icons::Copy, label);
 		UI::PushFont(UI::EditorFont::Mono, UI::TextSize::Caption);
 		ImGui::AlignTextToFramePadding();
-		ImGui::Text("Frame %.2f ms \xC2\xB7 p95 %.2f \xC2\xB7 max %.2f \xC2\xB7 %.0f FPS", summary.Work.Average, summary.Work.P95, summary.Work.Max, summary.FramesPerSecond);
+		const std::string average = fmt::format("{:.2f}", summary.Work.Average);
+		const std::string p95 = fmt::format("{:.2f}", summary.Work.P95);
+		const std::string longest = fmt::format("{:.2f}", summary.Work.Max);
+		const std::string framesPerSecond = fmt::format("{:.0f}", summary.FramesPerSecond);
+		const float milliseconds = UI::CalcDigitsWidth(c_SummaryMilliseconds);
+		const std::array<UI::TextSlot, 9> frame = {
+			UI::TextSlot { "Frame " },
+			UI::TextSlot { average, milliseconds, true },
+			UI::TextSlot { " ms \xC2\xB7 p95 " },
+			UI::TextSlot { p95, milliseconds, true },
+			UI::TextSlot { " \xC2\xB7 max " },
+			UI::TextSlot { longest, UI::CalcDigitsWidth(c_SummaryMaxMilliseconds), true },
+			UI::TextSlot { " \xC2\xB7 " },
+			UI::TextSlot { framesPerSecond, UI::CalcDigitsWidth(c_SummaryFramesPerSecond), true },
+			UI::TextSlot { " FPS" }
+		};
+		UI::SlottedText(frame, colors.Text);
+		UI::ItemProbe::Record("Performance.Summary", true, 0, fmt::format("Frame {} ms \xC2\xB7 p95 {} \xC2\xB7 max {} \xC2\xB7 {} FPS", average, p95, longest,
+			framesPerSecond));
 		if (m_Snapshot)
 		{
 			ImGui::SameLine();
@@ -263,18 +295,20 @@ namespace Strata
 		}
 		// The jobs running and queued as they were when the paused frames were taken.
 		const JobSystemStats& jobs = m_Snapshot ? m_SnapshotJobs : m_Jobs;
-		ImGui::SameLine();
-		ImGui::TextColored(colors.TextSecondary, "\xC2\xB7 workers %.0f%% \xC2\xB7 I/O %.0f%% \xC2\xB7 background %.0f%% busy \xC2\xB7 %u jobs running, %llu queued",
+		// The busy threads and jobs take the room left before the buttons, cut with an ellipsis where they would reach them (a
+		// narrow panel, or the paused frames' label beside the summary): the buttons stay whole at the line's end.
+		const std::string busy = fmt::format("\xC2\xB7 workers {:.0f}% \xC2\xB7 I/O {:.0f}% \xC2\xB7 background {:.0f}% busy \xC2\xB7 {} jobs running, {} queued",
 			summary.WorkerBusyPercent, summary.IOBusyPercent, summary.BackgroundBusyPercent,
 			jobs.Workers.RunningJobs + jobs.IO.RunningJobs + jobs.Background.RunningJobs,
-			static_cast<unsigned long long>(jobs.Workers.QueuedJobs + jobs.IO.QueuedJobs + jobs.Background.QueuedJobs));
+			jobs.Workers.QueuedJobs + jobs.IO.QueuedJobs + jobs.Background.QueuedJobs);
+		ImGui::SameLine();
+		const float room = std::max(ImGui::GetContentRegionAvail().x - width - style.ItemSpacing.x, 0.0f);
+		ImGui::PushStyleColor(ImGuiCol_Text, colors.TextSecondary);
+		ImGui::TextUnformatted(UI::ElideEnd(busy, room).c_str());
+		ImGui::PopStyleColor();
+		UI::ItemProbe::Record("Performance.Busy", true, 0, busy);
 		ImGui::PopFont();
 
-		// Pause and Copy as JSON at the line's end, as wide as with the longer of Pause's labels, so the line does not move
-		// when it toggles.
-		const char* label = "Copy as JSON";
-		const ImGuiStyle& style = ImGui::GetStyle();
-		const float width = UI::GetToolbarButtonWidth(Icons::Pause, "Resume") + style.ItemSpacing.x + UI::GetToolbarButtonWidth(Icons::Copy, label);
 		ImGui::SameLine();
 		ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - width));
 		const FrameProfiler& profiler = FrameProfiler::Get();
