@@ -773,6 +773,10 @@ namespace Strata
 					nlohmann::json values = nlohmann::json::object();
 					if (nextValue.is_object())
 					{
+						// The instance's values, read once a property changed in the prefab: one it already holds at the new value is
+						// no change. A document that now stores a field the instance has (a component that gained one, a model imported
+						// again by a newer editor) would otherwise record an undo step that changes nothing but the link's bookkeeping.
+						std::optional<nlohmann::json> current;
 						for (const auto& [property, value] : nextValue.items())
 						{
 							const nlohmann::json* previousProperty = previousValue ? JsonUtils::Find(*previousValue, property) : nullptr;
@@ -780,6 +784,11 @@ namespace Strata
 								continue;
 							nlohmann::json remapped = value;
 							RemapStrings(remapped, remap);
+							if (!current)
+								current = ComponentAccess::Serialize(*info, info->Get(scene.GetRegistry(), entity.GetHandle()));
+							const nlohmann::json* held = JsonUtils::Find(*current, property);
+							if (held && *held == remapped)
+								continue;
 							values[property] = std::move(remapped);
 						}
 					}

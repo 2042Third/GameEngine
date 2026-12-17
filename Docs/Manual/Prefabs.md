@@ -68,7 +68,9 @@ make their changes again; Apply refuses an outdated instance, whose older values
 changes).
 
 Editing the `.stprefab` file another way (another editor, a version control update) reaches the instances the same way:
-the editor notices the file changed.
+the editor notices the file changed. A change that leaves an instance's values as they are updates nothing: when a newer
+editor imports a model again (after an update, its file may now name a setting the instances already have), the scene
+opens without an undo step and without an unsaved mark.
 
 ## Edit a prefab alone
 

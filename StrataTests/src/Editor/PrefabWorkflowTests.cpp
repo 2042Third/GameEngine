@@ -870,6 +870,73 @@ TEST_SUITE("Editor.Prefab")
 		CHECK(harness.Run("scene.info")["modified"] == false);
 	}
 
+	TEST_CASE("A prefab's document that now stores a field at the value its instances hold records no step while their scene is open")
+	{
+		// As when a newer editor imports a model again that an older one imported (the Showcase's scans after MeshRenderer
+		// gained ReceiveDecals): the scene opened with the older document, and the new one stores a field the instances already
+		// hold at its value. Nothing of theirs changes, so no undo step nobody made marks the scene unsaved.
+		PrefabHarness harness("PrefabGainedField");
+		const std::string lamp = harness.Create("Lamp", nullptr, 2.0f);
+		const std::string prefab = harness.Run("prefab.create", { { "entities", { lamp } }, { "path", "Prefabs/Lamp.stprefab" } })["asset"].get<std::string>();
+		harness.Run("scene.new", { { "force", true } });
+		const std::string plain = harness.Run("prefab.instantiate", { { "prefab", prefab } })["id"].get<std::string>();
+		const std::string edited = harness.Run("prefab.instantiate", { { "prefab", prefab } })["id"].get<std::string>();
+		harness.SetIntensity(edited, 4.0f);
+		harness.Run("scene.saveAs", { { "path", "Scenes/A.stscene" } });
+		harness.Frames(2); // The sync reads the prefab it compares with
+		const std::vector<std::string> history = harness.History();
+		REQUIRE(harness.Run("scene.info")["modified"] == false);
+
+		const std::filesystem::path file = harness.Directory / "Assets" / "Prefabs" / "Lamp.stprefab";
+		const AssetHandle handle = *UUIDFromJson(prefab);
+		auto writeRange = [&](bool stored)
+		{
+			std::optional<std::string> text = FileSystem::ReadText(file);
+			REQUIRE(text);
+			std::optional<nlohmann::json> document = JsonUtils::Parse(*text);
+			REQUIRE(document);
+			nlohmann::json& light = (*document)["Prefab"]["Entities"][0]["Components"]["PointLight"];
+			if (stored)
+				light["Range"] = harness.Get(plain)["components"]["PointLight"]["Range"];
+			else
+				light.erase("Range");
+			REQUIRE(FileSystem::WriteText(file, JsonUtils::Dump(*document, 1, '\t') + "\n"));
+			REQUIRE(harness.Context.GetAssetManager()->ReimportAsset(handle));
+			harness.Frames(2);
+		};
+		// The document as the older editor wrote it, before the component had the field: the instances keep their values.
+		writeRange(false);
+		CHECK(harness.History() == history);
+		CHECK(harness.Run("scene.info")["modified"] == false);
+		// The newer document stores the field at the value both instances hold.
+		const uint64_t propagated = harness.Context.GetPrefabSync().GetPropagationCount();
+		writeRange(true);
+		CHECK(harness.History() == history);
+		CHECK(harness.Run("scene.info")["modified"] == false);
+		CHECK(harness.Context.GetPrefabSync().GetPropagationCount() == propagated);
+		// Both took the new version: neither is outdated, and the edited one keeps its override.
+		CHECK(harness.Status(plain)["outdated"] == false);
+		CHECK(harness.Status(plain)["modified"] == false);
+		CHECK(harness.Status(edited)["outdated"] == false);
+		CHECK(harness.Status(edited)["modified"] == true);
+		CHECK(harness.Status(edited)["overrides"].size() == 1);
+		CHECK(harness.Intensity(edited) == 4.0);
+
+		// A real change of the field still reaches the instances, in one undo step.
+		std::optional<nlohmann::json> document = JsonUtils::Parse(*FileSystem::ReadText(file));
+		REQUIRE(document);
+		(*document)["Prefab"]["Entities"][0]["Components"]["PointLight"]["Range"] = 7.0;
+		REQUIRE(FileSystem::WriteText(file, JsonUtils::Dump(*document, 1, '\t') + "\n"));
+		REQUIRE(harness.Context.GetAssetManager()->ReimportAsset(handle));
+		harness.Frames(2);
+		CHECK(harness.Get(plain)["components"]["PointLight"]["Range"] == 7.0);
+		CHECK(harness.Get(edited)["components"]["PointLight"]["Range"] == 7.0);
+		std::vector<std::string> expected = history;
+		expected.push_back("Update Instances of Lamp");
+		CHECK(harness.History() == expected);
+		CHECK(harness.Run("scene.info")["modified"] == true);
+	}
+
 	TEST_CASE("Every prefab an opened scene uses catches its instances up as the scene replaces the edited one, before anything runs")
 	{
 		PrefabHarness harness("PrefabCatchUpAtOpen");
