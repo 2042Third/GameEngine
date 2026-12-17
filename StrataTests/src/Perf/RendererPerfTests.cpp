@@ -290,8 +290,8 @@ namespace
 	// What eight moving boxes add to GPU.RadianceCascades in the sun room at 3840 x 2160 at High: the dynamic layer's passes (its
 	// bricks put back and written again every frame) and whatever the marches pay for the voxels it fills. One renderer of one
 	// scene, the boxes at rest (no pass of the layer runs) and sliding 3 cm a frame, in interleaved blocks (A B, B A, A B) of one
-	// process. The moving blocks' median is PerfGPU.Renderer.GlobalIllumination4KMovers (provisional: the reference machine sets
-	// its budget; GlobalIllumination4KSunRoom budgets the still stage).
+	// process. The moving blocks' median is PerfGPU.Renderer.GlobalIllumination4KMovers (5.43 ms on the reference machine,
+	// 2026-12-17, five runs; GlobalIllumination4KSunRoom budgets the still stage).
 	void MeasureGlobalIlluminationMovers4K()
 	{
 		GPUContext gpu;
@@ -376,8 +376,8 @@ namespace
 	// to 10 cm a frame, so every level's window scrolls and voxelizes its new slabs) and eight boxes slide (the dynamic layer's bricks, cells included, are put back and
 	// written again). Two renderers of one scene, without the cells and with them, in five interleaved pairs of blocks (A B, B A,
 	// ...) of one process; the medians of the blocks. The cells' side is PerfGPU.Renderer.GlobalIllumination4KCellsStrafe
-	// (provisional: the reference machine sets its budget; GlobalIllumination4KSunRoom budgets the still stage, cells and all, the
-	// renderers' default).
+	// (5.41 ms on the reference machine, 2026-12-17, five runs; GlobalIllumination4KSunRoom budgets the still stage, cells and
+	// all, the renderers' default).
 	void MeasureGlobalIlluminationCells4K()
 	{
 		GPUContext gpu;
@@ -811,8 +811,8 @@ TEST_SUITE("PerfGPU.Renderer")
 	{
 		// Experimental, asked at High: the GI's own stage and the forward pass with the field's gather, in the sun room and the
 		// yard (measured on the reference machine, 2026-12-04: 4.40 and 1.13 ms in the sun room, 4.37 and 0.875 ms in the yard; the
-		// budgets' measurements. With the sub-voxel cells and the whole cycles, 2026-12-15: 4.83 and 1.25 ms in the sun room, 4.93
-		// and 0.99 ms in the yard; main's binary the same hour 4.10 and 4.39 ms).
+		// budgets. With the sub-voxel cells, the whole cycles and the fine step through level 1, 2026-12-17, the medians of five
+		// runs: 5.23 and 1.26 ms in the sun room, 5.32 and 1.00 ms in the yard; main's binary 2026-12-15: 4.10 and 4.39 ms).
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoom", false);
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KYard", true);
 	}
@@ -820,8 +820,9 @@ TEST_SUITE("PerfGPU.Renderer")
 	TEST_CASE("Ultra global illumination's cost at 3840x2160")
 	{
 		// The High preset with Ultra's global illumination (High's and the near probes) in the sun room (measured on the reference
-		// machine, 2026-12-04: 7.16 ms, the forward pass 2.10 ms; the budget's measurement. With the sub-voxel cells and the whole
-		// cycles, 2026-12-15: 7.33 ms, the forward pass 2.27 ms; the yard 7.25 ms; main's binary the same hour 6.61 and 6.94 ms).
+		// machine, 2026-12-04: 7.16 ms, the forward pass 2.10 ms; the budget's measurement. With the sub-voxel cells, the whole
+		// cycles and the fine step through level 1, 2026-12-17, the medians of five runs: 8.10 ms, the forward pass 2.27 ms; the
+		// yard 8.09 ms; main's binary 2026-12-15: 6.61 and 6.94 ms).
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoomUltra", false, GlobalIlluminationLevel::Ultra);
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KYardUltra", true, GlobalIlluminationLevel::Ultra);
 	}
