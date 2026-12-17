@@ -651,14 +651,36 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
 		editor.Frames(2);
 		REQUIRE(editor.Context().GetUndoStack().GetHistory().size() == history + 1);
+		CHECK(editor.Context().GetUndoStack().GetUndoName().find("Move 'Rest'") != std::string::npos);
 		const glm::vec2 moved = rest();
 		CHECK(moved.x > before.x + 40.0f);
 
+		// The dragged node is selected: its name typed in the Properties panel is a step of its own.
+		auto name = []() { return AssetManager::GetAsset<AnimationController>(c_ArmGraph)->GetGraphData()->FindNode("Rest")->Name; };
+		const std::string originalName = name();
+		editor.Layer->GetPanels().Focus(AnimationGraphPanels::c_Properties);
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AnimationGraph.Properties.Rest.Name").has_value(); }));
+		REQUIRE(editor.ReplaceText("AnimationGraph.Properties.Rest.Name", "Resting"));
+		editor.Harness.SetKey(ImGuiKey_Enter, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Enter, false);
+		editor.Frames(2);
+		CHECK(name() == "Resting");
+		CHECK(editor.Context().GetUndoStack().GetHistory().size() == history + 2);
+		const std::string typedName = editor.Context().GetUndoStack().GetUndoName();
+		CHECK_MESSAGE(typedName.find("Rest") != std::string::npos, typedName);
+
 		// The running game's animators play the loaded controller, which the steps replace at once.
+		chord(ImGuiKey_Z);
+		CHECK(name() == originalName);
+		CHECK(rest() == moved);
 		chord(ImGuiKey_Z);
 		CHECK(rest() == before);
 		chord(ImGuiKey_Y);
 		CHECK(rest() == moved);
+		chord(ImGuiKey_Y);
+		CHECK(name() == "Resting");
+		CHECK(editor.Context().GetUndoStack().GetHistory().size() == history + 2);
 		CHECK_FALSE(editor.Context().IsSceneModified());
 		editor.RunToCompletion("play.stop");
 	}

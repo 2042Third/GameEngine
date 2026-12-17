@@ -240,6 +240,8 @@ TEST_SUITE("Editor.UI.VFX")
 		const float dragged = rate();
 		CHECK(dragged > before);
 		CHECK(rig.UndoCount() == steps + 1);
+		const std::string dragName = editor.Context().GetUndoStack().GetUndoName();
+		CHECK_MESSAGE(dragName.find("Rate") != std::string::npos, dragName);
 		REQUIRE(editor.ReplaceText("AssetInspector.Effect.Emitter0.Spawn.Rate", "42"));
 		editor.Harness.SetKey(ImGuiKey_Enter, true);
 		editor.Frames(1);
@@ -247,6 +249,7 @@ TEST_SUITE("Editor.UI.VFX")
 		editor.Frames(2);
 		CHECK(rate() == doctest::Approx(42.0f));
 		CHECK(rig.UndoCount() == steps + 2);
+		CHECK(editor.Context().GetUndoStack().GetUndoName() == dragName);
 
 		// The running game plays the loaded effect, which the steps replace at once.
 		chord(ImGuiKey_Z);

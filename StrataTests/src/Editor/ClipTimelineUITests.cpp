@@ -402,9 +402,11 @@ TEST_SUITE("Editor.UI.ClipTimeline")
 		timeline.Drag(from, ImVec2(from.x + 6.0f * timeline.Timeline().GetFrameLength() * timeline.Timeline().GetPixelsPerSecond(), from.y));
 		CHECK(start() == doctest::Approx(0.5f));
 		CHECK(timeline.GetHistorySize() == history + 1);
+		CHECK(timeline.Editor.Context().GetUndoStack().GetUndoName() == "Move event in Swing");
 		timeline.TypeNumber("ClipTimeline.Details.Start", "0.1");
 		CHECK(start() == doctest::Approx(0.1f));
 		CHECK(timeline.GetHistorySize() == history + 2);
+		CHECK(timeline.Editor.Context().GetUndoStack().GetUndoName() == "Move event in Swing");
 
 		// The running game's animators read the loaded setup, which the steps replace at once.
 		chord(ImGuiKey_Z);
