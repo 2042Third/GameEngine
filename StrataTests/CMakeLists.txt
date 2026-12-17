@@ -124,6 +124,9 @@ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src" FILES ${STRATA_TEST_SOURCES}
 target_link_libraries(StrataTests PRIVATE Strata StrataTooling StrataScriptCore doctest stb)
 # Renderer.ShaderTool and Renderer.ShaderModules read SPIR-V with the shader tool's code (CMake/StrataShaderTool).
 target_link_libraries(StrataTests PRIVATE StrataShaderToolCore)
+# Renderer.DeviceFault builds the Vulkan structs VK_EXT_device_fault reports, and GPU.Renderer reads the device's extension
+# list through the engine's Vulkan dispatcher.
+target_link_libraries(StrataTests PRIVATE Vulkan::Headers)
 # The glTF tests compress models with meshoptimizer's encoders (EXT_meshopt_compression), which the engine only decodes.
 target_link_libraries(StrataTests PRIVATE meshoptimizer)
 # The physics tests drive box3d directly too, among them box3d's own cross-platform determinism scenario (its golden hash,

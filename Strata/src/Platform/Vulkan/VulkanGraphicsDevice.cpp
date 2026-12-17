@@ -298,7 +298,7 @@ namespace Strata
 
 			m_BarrierCommandList = m_NvrhiDevice->createCommandList();
 			ST_CORE_INFO("Graphics device: {} (Vulkan {}, driver {}){}{}", m_Info.AdapterName, m_Info.APIVersion, m_Info.DriverVersion,
-				m_Info.ValidationEnabled ? ", validation enabled" : "", m_HasDeviceFault ? ", device fault reports" : "");
+				m_Info.ValidationEnabled ? ", validation enabled" : "", m_Info.DeviceFaultReports ? ", device fault reports" : "");
 			return true;
 		}
 
@@ -419,7 +419,9 @@ namespace Strata
 		void InitializeAcquiredImage();
 		// Submits the GPU's wait for the acquired image (m_PendingAcquireWait), which is then cleared.
 		VkResult SubmitPendingAcquireWait();
-		void OnDeviceLost(const char* operation);
+		// Stops rendering for good. `deviceLost` is false for other unrecoverable errors of a Vulkan call (an exception of
+		// vulkan.hpp that is not VK_ERROR_DEVICE_LOST): the driver has no fault to report about them.
+		void OnDeviceLost(const char* operation, bool deviceLost = true);
 		// Logs what VK_EXT_device_fault reports about the loss (FormatVulkanDeviceFault), where the device has it.
 		void ReportDeviceFault();
 		void Shutdown();
@@ -445,7 +447,8 @@ namespace Strata
 		std::vector<std::string> m_DeviceExtensions;
 		bool m_HasDebugUtils = false;
 		bool m_HasMemoryBudget = false;
-		bool m_HasDeviceFault = false;          // VK_EXT_device_fault: a lost device says what failed (ReportDeviceFault)
+		// Why a lost device cannot say what failed (VK_EXT_device_fault unusable: GraphicsDeviceInfo::DeviceFaultReports false).
+		const char* m_DeviceFaultUnavailable = "the driver does not offer VK_EXT_device_fault";
 		bool m_HostQueryReset = false;          // Queries are reset on the host (vkResetQueryPool)
 		uint32_t m_TimestampValidBits = 0;      // Of the graphics queue's timestamps
 		VkDriverId m_DriverID = {};
@@ -948,7 +951,11 @@ namespace Strata
 			enabledFault.deviceFault = VK_TRUE;
 			enabledFault.pNext = enabled.pNext;
 			enabled.pNext = &enabledFault;
-			m_HasDeviceFault = true;
+			m_Info.DeviceFaultReports = true;
+		}
+		else if (faultExtension)
+		{
+			m_DeviceFaultUnavailable = "the driver offers VK_EXT_device_fault without its deviceFault feature";
 		}
 
 		const float queuePriority = 1.0f;
@@ -982,8 +989,12 @@ namespace Strata
 			return false;
 		}
 		VULKAN_HPP_DEFAULT_DISPATCHER.init(vk::Device(m_Device));
-		if (m_HasDeviceFault && !VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceFaultInfoEXT)
-			m_HasDeviceFault = false; // Enabled, but the loader gives no entry point: nothing to ask
+		if (m_Info.DeviceFaultReports && !VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceFaultInfoEXT)
+		{
+			// Enabled, but the loader gives no entry point: nothing to ask.
+			m_Info.DeviceFaultReports = false;
+			m_DeviceFaultUnavailable = "the Vulkan loader gives no vkGetDeviceFaultInfoEXT";
+		}
 		CheckBindlessTableSupport();
 
 		dispatch.vkGetDeviceQueue(m_Device, static_cast<uint32_t>(m_GraphicsFamily), 0, &m_GraphicsQueue);
@@ -1479,12 +1490,13 @@ namespace Strata
 		return timestamps;
 	}
 
-	void VulkanGraphicsDevice::OnDeviceLost(const char* operation)
+	void VulkanGraphicsDevice::OnDeviceLost(const char* operation, bool deviceLost)
 	{
 		if (!m_DeviceLost)
 		{
 			ST_CORE_CRITICAL("The graphics device was lost ({}) after {} frames. Rendering stops; restart the application.", operation, m_FrameIndex);
-			ReportDeviceFault();
+			if (deviceLost)
+				ReportDeviceFault();
 		}
 		m_DeviceLost = true;
 		m_ImageAcquired = false;
@@ -1492,9 +1504,9 @@ namespace Strata
 
 	void VulkanGraphicsDevice::ReportDeviceFault()
 	{
-		if (!m_HasDeviceFault)
+		if (!m_Info.DeviceFaultReports)
 		{
-			ST_CORE_ERROR("The device reports nothing about the loss: the driver lacks VK_EXT_device_fault");
+			ST_CORE_ERROR("The device reports nothing about the loss: {}", m_DeviceFaultUnavailable);
 			return;
 		}
 		const auto& dispatch = VULKAN_HPP_DEFAULT_DISPATCHER;
@@ -1520,21 +1532,8 @@ namespace Strata
 			return;
 		}
 
-		VulkanDeviceFault fault;
-		// The descriptions are fixed arrays, terminated within them.
-		const auto text = [](const char* characters) { return std::string(characters, std::find(characters, characters + VK_MAX_DESCRIPTION_SIZE, '\0')); };
-		fault.Description = text(info.description);
-		fault.VendorBinaryBytes = vendorBinaryBytes;
-		for (uint32_t index = 0; index < std::min<uint32_t>(counts.addressInfoCount, static_cast<uint32_t>(addresses.size())); index++)
-		{
-			const VkDeviceFaultAddressInfoEXT& address = addresses[index];
-			fault.Addresses.push_back({ static_cast<uint32_t>(address.addressType), address.reportedAddress, address.addressPrecision });
-		}
-		for (uint32_t index = 0; index < std::min<uint32_t>(counts.vendorInfoCount, static_cast<uint32_t>(vendorInfos.size())); index++)
-		{
-			const VkDeviceFaultVendorInfoEXT& vendor = vendorInfos[index];
-			fault.VendorInfos.push_back({ text(vendor.description), vendor.vendorFaultCode, vendor.vendorFaultData });
-		}
+		const VulkanDeviceFault fault = CopyVulkanDeviceFault(counts, info, static_cast<uint32_t>(addresses.size()), static_cast<uint32_t>(vendorInfos.size()),
+			vendorBinaryBytes);
 		for (const std::string& line : FormatVulkanDeviceFault(fault))
 			ST_CORE_ERROR("{}", line);
 	}
@@ -1558,7 +1557,7 @@ namespace Strata
 		}
 		catch (const vk::SystemError& error)
 		{
-			OnDeviceLost(error.what());
+			OnDeviceLost(error.what(), error.code().value() == static_cast<int>(vk::Result::eErrorDeviceLost));
 			return false;
 		}
 

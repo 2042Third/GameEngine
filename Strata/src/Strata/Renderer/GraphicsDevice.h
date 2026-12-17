@@ -42,6 +42,9 @@ namespace Strata
 		// Storage images of the extended formats (r16f, r8...; shaderStorageImageExtendedFormats), enabled when present.
 		bool SupportsExtendedStorageFormats = false;
 		bool ValidationEnabled = false;
+		// A lost device logs what the driver reports about the loss (Vulkan: VK_EXT_device_fault with its deviceFault
+		// feature, enabled where offered).
+		bool DeviceFaultReports = false;
 		uint32_t MaxTextureDimension2D = 4096; // Largest width or height of a 2D texture or render target
 		// Slots of the renderer's bindless texture table: GraphicsDevice::c_MaxBindlessTextures, or fewer on a device whose
 		// update-after-bind limits allow fewer sampled images (bindless tables are update-after-bind descriptor sets) or

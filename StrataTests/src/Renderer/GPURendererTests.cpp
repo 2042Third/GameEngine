@@ -10,11 +10,15 @@
 
 #include <imgui.h>
 #include <spdlog/fmt/fmt.h>
+// The device's own extension list, read through the engine's dispatcher (VulkanGraphicsDevice.cpp defines its storage).
+#define VULKAN_HPP_DISPATCH_LOADER_DYNAMIC 1
+#include <vulkan/vulkan.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace Strata;
@@ -100,6 +104,35 @@ TEST_SUITE("GPU.Renderer")
 		// A headless device has no swapchain to create.
 		CHECK(after.SwapchainCreations == before.SwapchainCreations);
 		CHECK_FALSE(device.IsDeviceLost());
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A lost device can say what failed exactly where the driver offers VK_EXT_device_fault with its feature")
+	{
+		// The driver's own list, asked here directly: the device enables the fault reports wherever they exist (a loss in a
+		// player's game is then logged with the faulting address and the vendor's codes) and claims them nowhere else.
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const VkPhysicalDevice physicalDevice = gpu.GetNvrhiDevice()->getNativeObject(nvrhi::ObjectTypes::VK_PhysicalDevice);
+		REQUIRE(physicalDevice != VK_NULL_HANDLE);
+		const auto& dispatch = VULKAN_HPP_DEFAULT_DISPATCHER;
+		uint32_t count = 0;
+		REQUIRE(dispatch.vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &count, nullptr) == VK_SUCCESS);
+		std::vector<VkExtensionProperties> extensions(count);
+		REQUIRE(dispatch.vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &count, extensions.data()) == VK_SUCCESS);
+		const bool offered = std::any_of(extensions.begin(), extensions.end(),
+			[](const VkExtensionProperties& extension) { return std::string_view(extension.extensionName) == VK_EXT_DEVICE_FAULT_EXTENSION_NAME; });
+		bool supported = false;
+		if (offered)
+		{
+			VkPhysicalDeviceFaultFeaturesEXT fault = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT };
+			VkPhysicalDeviceFeatures2 features = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+			features.pNext = &fault;
+			dispatch.vkGetPhysicalDeviceFeatures2(physicalDevice, &features);
+			supported = fault.deviceFault == VK_TRUE && dispatch.vkGetDeviceFaultInfoEXT != nullptr;
+		}
+		MESSAGE("VK_EXT_device_fault offered: " << offered << ", usable: " << supported);
+		CHECK(gpu.GetDevice().GetInfo().DeviceFaultReports == supported);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
