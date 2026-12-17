@@ -887,6 +887,7 @@ python -I Tools/Soak.py --out soak --timeout 43 -- build/windows/bin/Release/Str
   | Exported Showcase (its tour), vsync off | 300,000 | 379 s | flat: 81 bindless slots, staging 0 MB held (489 buffers created while mips stream), device 882-950 MB with streaming | 1,196-1,255 MB, 676 handles, flat |
   | Editor, Showcase copy, 1280x720 window (vsync) | 200,000 | 1,668 s | (no perf log) | 1,123 MB, 926 handles, flat |
   | Debug runtime (NVRHI validation), Showcase, vsync off | 151,559 (ended at 38 minutes) | 2,284 s | flat as in Release: device 836-863 MB, 81 bindless slots, staging at most 16 MB held | 1,064-1,175 MB, 665 handles, flat; no validation error |
+  | `StrataTests --test-suite=PerfGPU.*` (Release, the perf suites in one process on their shared device, as `StrataTests.PerfGPU` runs them) | 63 cases, their 4K effect and editor frames | 839 s | no loss (its CPU budgets are judged elsewhere) | |
 
   `GPU.Renderer`'s pacing test drives the device's frames past 65,536 and checks that the pacing's queries stay at most
   one more than the frames in flight. What VI's run had that these did not is unknown: its report names no program,
