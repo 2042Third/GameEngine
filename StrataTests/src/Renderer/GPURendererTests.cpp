@@ -5,6 +5,7 @@
 #include "Strata/Core/Process.h"
 #include "Strata/ImGui/ImGuiRenderer.h"
 #include "Strata/Renderer/EmbeddedShaders.h"
+#include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/ShaderLibrary.h"
 #include "TestHelpers.h"
 
@@ -74,35 +75,63 @@ TEST_SUITE("GPU.Renderer")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("Frame pacing holds the same queries over tens of thousands of frames while its counters advance")
+	TEST_CASE("Frame pacing and the renderer's frame pools hold the same over tens of thousands of frames while the counters advance")
 	{
-		// A long session must keep what the device holds for its frames flat (Tools/Soak.py measures it in whole games);
-		// this drives the pacing path past 65,536 frames, where a pool that kept one query a frame, or a 16-bit counter,
-		// would show.
+		// A long session must keep what the device and the renderer hold for their frames flat (Tools/Soak.py measures it in
+		// whole games). This drives the device's pacing and the renderer's frame-keyed retirement (bindless slots, textures,
+		// staging, deferred releases, the GPU profiler) past 65,536 frames, with a submission every so often so that the
+		// queue's completed count advances too: a pool that kept something every frame, or a frame count or age narrowed to
+		// 16 bits on the way, would show here.
 		Tests::GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		GraphicsDevice& device = gpu.GetDevice();
 		constexpr uint32_t c_Frames = 70000;
+		constexpr uint32_t c_SubmitEvery = 1000;
+		nvrhi::CommandListHandle commandList = gpu.GetNvrhiDevice()->createCommandList();
+		REQUIRE(commandList);
+
 		const GraphicsDeviceCounters before = device.GetCounters();
+		const uint64_t frameNumberBefore = Renderer::GetFrameNumber();
+		const uint32_t bindlessBefore = Renderer::GetBindlessTextures().GetAllocatedCount();
+		const uint32_t timestampSlotsBefore = Renderer::GetGPUProfiler().GetSlotCount();
+		const uint64_t stagingCreatedBefore = Renderer::GetStagingPool().GetCreatedCount();
+		const uint32_t maxFramesInFlight = device.GetMaxFramesInFlight();
 		uint32_t maxHeld = 0;
+		uint32_t submissions = 0;
 		for (uint32_t frame = 0; frame < c_Frames; frame++)
 		{
 			REQUIRE(device.BeginFrame());
+			Renderer::BeginFrame();
+			if (frame % c_SubmitEvery == 0)
+			{
+				commandList->open();
+				commandList->close();
+				REQUIRE(gpu.ExecuteAndWait(commandList));
+				submissions++;
+			}
 			device.EndFrame();
 			const GraphicsDeviceCounters counters = device.GetCounters();
-			maxHeld = std::max(maxHeld, counters.FramesInFlight + counters.PooledFrameQueries);
+			// Every query a frame takes comes back to the pool once the frame completes: once the pacing has filled its
+			// frames in flight, it holds exactly that many queries, in flight or pooled.
+			if (frame >= maxFramesInFlight)
+				maxHeld = std::max(maxHeld, counters.FramesInFlight + counters.PooledFrameQueries);
 		}
 		const GraphicsDeviceCounters after = device.GetCounters();
 		CHECK(after.FrameIndex == before.FrameIndex + c_Frames);
 		CHECK(after.FrameIndex == device.GetFrameIndex());
 		CHECK(after.FrameIndex > 65536u);
-		CHECK(after.FramesInFlight <= device.GetMaxFramesInFlight());
-		// Every query a frame takes comes back to the pool: at most one more than the frames in flight exists.
-		CHECK(maxHeld <= device.GetMaxFramesInFlight() + 1);
-		// What the GPU completed only advances (these frames submit nothing of their own).
-		CHECK(after.CompletedSubmissions >= before.CompletedSubmissions);
+		CHECK(Renderer::GetFrameNumber() == frameNumberBefore + c_Frames);
+		CHECK(after.FramesInFlight <= maxFramesInFlight);
+		CHECK(maxHeld <= maxFramesInFlight);
+		CHECK(after.CompletedSubmissions >= before.CompletedSubmissions + submissions);
 		// A headless device has no swapchain to create.
 		CHECK(after.SwapchainCreations == before.SwapchainCreations);
+		// Frames that load nothing allocate nothing in the renderer's pools, and keep nothing back for the GPU.
+		CHECK(Renderer::GetBindlessTextures().GetAllocatedCount() == bindlessBefore);
+		CHECK(Renderer::GetGPUProfiler().GetSlotCount() == timestampSlotsBefore);
+		CHECK(Renderer::GetStagingPool().GetCreatedCount() == stagingCreatedBefore);
+		CHECK(Renderer::GetStagingPool().GetPendingBytes() == 0);
+		CHECK(Renderer::GetDeferredReleases().GetPendingCount() == 0);
 		CHECK_FALSE(device.IsDeviceLost());
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
