@@ -149,6 +149,8 @@ namespace Strata
 		// A route around the states for a transition whose arrow passes through one; 0 when no candidate is clear.
 		size_t RouteAround(const TransitionLayout& transition, size_t ordinal, std::array<glm::vec2, c_MaxPathPoints>& outPoints) const;
 		void UpdateHover(const ImVec2& mouse);
+		// Ends a press or drag without what its release would do (no edit, no selection change).
+		void CancelInteraction();
 		void HandleInput(const AnimationGraphData& data, bool hovered, const ImVec2& mouse);
 		void DrawTransitions(ImDrawList& drawList);
 		void DrawStates(ImDrawList& drawList);
@@ -184,6 +186,7 @@ namespace Strata
 		int32_t m_HoveredState = -1;
 		int32_t m_HoveredTransition = -1;
 
+		int m_InputFrame = -1; // The ImGui frame whose input the canvas handled last
 		DragMode m_Drag = DragMode::None;
 		bool m_LeftPressed = false;
 		bool m_OtherPressed = false;

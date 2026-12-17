@@ -386,6 +386,90 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		CHECK(ProbeText("AnimationGraph.Crumb.0") == "Graph");
 	}
 
+	TEST_CASE("Nodes and states opened with a double click stay where they are when the breadcrumbs lead back, and so do the views")
+	{
+		// The owner's report (2026-12-16): the second click of the double click that opened a machine was still pressed in the
+		// root graph's canvas when the breadcrumb showed it again, so the canvas dragged the machine node to the breadcrumb.
+		GraphEditorHarness editor(MakeMachineDocument());
+		const AnimationGraphCanvas& canvas = editor.View.GetCanvas();
+		const AnimationStateMachineCanvas& machineCanvas = editor.View.GetStateMachineCanvas();
+		const auto findNode = [&editor](std::string_view id) -> const AnimationGraphNode&
+		{
+			const std::vector<AnimationGraphNode>& nodes = editor.Data.Graphs.front().Nodes;
+			const auto node = std::find_if(nodes.begin(), nodes.end(), [id](const AnimationGraphNode& item) { return item.Id == id; });
+			REQUIRE(node != nodes.end());
+			return *node;
+		};
+		const auto findState = [&editor](std::string_view id) -> const AnimationGraphState&
+		{
+			const std::vector<AnimationGraphState>& states = editor.Machine().States;
+			const auto state = std::find_if(states.begin(), states.end(), [id](const AnimationGraphState& item) { return item.Id == id; });
+			REQUIRE(state != states.end());
+			return *state;
+		};
+		const auto requireTitle = [&canvas](std::string_view id)
+		{
+			const std::optional<ImVec2> title = canvas.FindNodeTitle(id);
+			REQUIRE(title.has_value());
+			return *title;
+		};
+		// An empty place of a canvas, away from its nodes and the breadcrumbs: a click there commits a drag still under way.
+		const auto clickEmpty = [&editor](const ImVec2& canvasMax) { editor.Click(ImVec2(canvasMax.x - 8.0f, canvasMax.y - 8.0f)); };
+
+		// The person moves the machine node first: one moveNodes.
+		const float scale = canvas.GetZoom() * ImGui::GetFontSize() / AnimationGraphCanvas::c_UnitsPerText;
+		const ImVec2 start = requireTitle("Locomotion");
+		editor.Drag(start, ImVec2(start.x + 60.0f * scale, start.y + 100.0f * scale));
+		REQUIRE(editor.Edits == std::vector<std::string> { "moveNodes" });
+		editor.Edits.clear();
+		const glm::vec2 moved = findNode("Locomotion").Position;
+		CHECK(moved != glm::vec2(-400.0f, 0.0f));
+		const ImVec2 drawn = requireTitle("Locomotion");
+		const float zoom = canvas.GetZoom();
+		const glm::vec2 offset = canvas.GetViewOffset();
+
+		// In with a double click, back with the root's breadcrumb; the mouse then moves over the canvas and clicks empty space.
+		editor.DoubleClick(drawn);
+		REQUIRE(editor.State.GetLocation() == AnimationGraphNavigation::Location { {}, "Locomotion" });
+		editor.Click("AnimationGraph.Crumb.0");
+		REQUIRE(editor.State.GetLocation() == AnimationGraphNavigation::Location {});
+		CHECK_FALSE(editor.View.IsInteracting());
+		const ImVec2 back = requireTitle("Locomotion");
+		CHECK(back.x == doctest::Approx(drawn.x));
+		CHECK(back.y == doctest::Approx(drawn.y));
+		clickEmpty(canvas.GetCanvasMax());
+		CHECK(editor.Edits.empty());
+		CHECK(findNode("Locomotion").Position == moved);
+		CHECK(requireTitle("Locomotion").x == doctest::Approx(drawn.x));
+		CHECK(requireTitle("Locomotion").y == doctest::Approx(drawn.y));
+		CHECK(canvas.GetZoom() == doctest::Approx(zoom));
+		CHECK(canvas.GetViewOffset().x == doctest::Approx(offset.x));
+		CHECK(canvas.GetViewOffset().y == doctest::Approx(offset.y));
+
+		// The same one level down: a state opened with a double click, the machine's breadcrumb back.
+		editor.DoubleClick(requireTitle("Locomotion"));
+		REQUIRE(editor.State.GetLocation() == AnimationGraphNavigation::Location { {}, "Locomotion" });
+		const glm::vec2 run = findState("Run").Position;
+		const ImVec2 runDrawn = editor.StateAt("Run");
+		const float machineZoom = machineCanvas.GetZoom();
+		const glm::vec2 machineOffset = machineCanvas.GetViewOffset();
+		editor.DoubleClick(runDrawn);
+		REQUIRE(editor.State.GetLocation() == AnimationGraphNavigation::Location { "Run", {} });
+		editor.Click("AnimationGraph.Crumb.1");
+		REQUIRE(editor.State.GetLocation() == AnimationGraphNavigation::Location { {}, "Locomotion" });
+		CHECK_FALSE(editor.View.IsInteracting());
+		CHECK(editor.StateAt("Run").x == doctest::Approx(runDrawn.x));
+		CHECK(editor.StateAt("Run").y == doctest::Approx(runDrawn.y));
+		clickEmpty(machineCanvas.GetCanvasMax());
+		CHECK(editor.Edits.empty());
+		CHECK(findState("Run").Position == run);
+		CHECK(editor.StateAt("Run").x == doctest::Approx(runDrawn.x));
+		CHECK(editor.StateAt("Run").y == doctest::Approx(runDrawn.y));
+		CHECK(machineCanvas.GetZoom() == doctest::Approx(machineZoom));
+		CHECK(machineCanvas.GetViewOffset().x == doctest::Approx(machineOffset.x));
+		CHECK(machineCanvas.GetViewOffset().y == doctest::Approx(machineOffset.y));
+	}
+
 	TEST_CASE("The canvas lays its graph out once per document version, not every frame")
 	{
 		GraphEditorHarness editor(MakeMachineDocument());

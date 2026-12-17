@@ -542,6 +542,17 @@ namespace Strata
 			Request("removeNodes", { { "nodes", std::move(ids) } });
 	}
 
+	void AnimationGraphCanvas::CancelInteraction()
+	{
+		m_Drag = DragMode::None;
+		m_LeftPressed = false;
+		m_OtherPressed = false;
+		m_PressedNode = -1;
+		m_PressedPin = {};
+		m_DraggedNodes.clear();
+		m_DragOffset = glm::vec2(0.0f);
+	}
+
 	void AnimationGraphCanvas::HandleInput(const AnimationGraphData& data, const AnimationNodeRegistry& registry, bool hovered, const ImVec2& mouse)
 	{
 		const ImGuiIO& io = ImGui::GetIO();
@@ -1407,9 +1418,7 @@ namespace Strata
 			// selection made for the graph shown next, as navigation makes it, stays, with the results it names).
 			if (otherGraph)
 			{
-				m_Drag = DragMode::None;
-				m_LeftPressed = false;
-				m_OtherPressed = false;
+				CancelInteraction();
 				// Every graph has results of that id: those of the graph shown before go.
 				if (!m_SelectionGiven)
 					std::erase(m_Selection, std::string(c_Result));
@@ -1480,6 +1489,14 @@ namespace Strata
 			m_CenterOn.clear();
 		}
 
+		// A press waits for its release, which only a frame that draws the canvas sees. A canvas that missed a frame (another
+		// level was shown, as the double click that opens a state machine does, or the panel was hidden) drops what it had:
+		// kept, the next frame it draws would start dragging what was pressed then to wherever the mouse is now (the node
+		// that opened the level, to the breadcrumb that led back).
+		const int frame = ImGui::GetFrameCount();
+		if (frame > m_InputFrame + 1)
+			CancelInteraction();
+		m_InputFrame = frame;
 		ImGui::InvisibleButton("##Canvas", canvasSize, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
 		const bool hovered = ImGui::IsItemHovered();
 		m_Focused = ImGui::IsWindowFocused();
