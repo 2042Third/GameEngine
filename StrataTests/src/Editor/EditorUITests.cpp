@@ -983,7 +983,7 @@ TEST_SUITE("Editor.UI")
 			bool Compact = false;
 		};
 		const Window windows[] = { { { ImVec2(1600.0f, 900.0f), 1.0f }, false }, { { ImVec2(2400.0f, 1350.0f), 1.5f }, false },
-			{ { ImVec2(500.0f, 900.0f), 1.5f }, true } };
+			{ { ImVec2(340.0f, 900.0f), 1.0f }, true }, { { ImVec2(500.0f, 900.0f), 1.5f }, true } };
 		for (const Window& window : windows)
 		{
 			CAPTURE(window.Specification.ContentScale);
@@ -1018,26 +1018,47 @@ TEST_SUITE("Editor.UI")
 				std::string Text;
 				float FrameRight = 0.0f;
 				float NextLeft = 0.0f;
+				// Where the numbers end: right-aligned in their slots, they end in place, beside their units.
+				float MillisecondsRight = 0.0f;
+				float FramesPerSecondRight = 0.0f;
+				float JobsRight = 0.0f;
 			};
-			const auto measure = [&]()
+			const auto measure = [&](bool idle)
 			{
 				const std::optional<UI::ItemProbe::Item> frame = UI::ItemProbe::Find("Status.Frame");
 				const std::optional<UI::ItemProbe::Item> next = UI::ItemProbe::Find("Status.Automation");
+				const std::optional<UI::ItemProbe::Item> icon = UI::ItemProbe::Find("Status.FrameIcon");
+				const std::optional<UI::ItemProbe::Item> milliseconds = UI::ItemProbe::Find("Status.Frame.Milliseconds");
+				const std::optional<UI::ItemProbe::Item> framesPerSecond = UI::ItemProbe::Find("Status.Frame.FPS");
+				const std::optional<UI::ItemProbe::Item> jobs = UI::ItemProbe::Find("Status.Frame.Jobs");
 				REQUIRE(frame.has_value());
 				REQUIRE(next.has_value());
+				REQUIRE(icon.has_value());
+				REQUIRE(milliseconds.has_value());
+				REQUIRE(framesPerSecond.has_value());
 				MESSAGE("'" << frame->Text << "' to " << frame->Max.x << ", the next pill from " << next->Min.x);
+				// Idle is told by the icon: the moon in place of the gauge.
+				CHECK(icon->Text == (idle ? Icons::Moon : Icons::Gauge));
+				// The compact form leaves the jobs out (their unit is then not drawn in this frame).
 				CHECK((frame->Text.find("job") == std::string::npos) == window.Compact);
-				return Placement { frame->Text, frame->Max.x, next->Min.x };
+				CHECK((jobs.has_value() && jobs->Frame == frame->Frame) == !window.Compact);
+				return Placement { frame->Text, frame->Max.x, next->Min.x, milliseconds->Max.x, framesPerSecond->Max.x, window.Compact ? 0.0f : jobs->Max.x };
+			};
+			// The jobs part of the full form, exactly (with no padding in the probe's text).
+			const auto checkJobs = [&](const Placement& placement, std::string_view expected)
+			{
+				if (!window.Compact)
+					CHECK(placement.Text.ends_with(expected));
 			};
 
 			settle(9.0f, 0.0004, false);
-			const Placement first = measure();
-			CHECK(first.Text.starts_with("0.4 ms"));
-			CHECK(first.Text.find(" 9 FPS") != std::string::npos);
+			const Placement first = measure(false);
+			CHECK(first.Text.starts_with("0.4 ms \xC2\xB7 9 FPS"));
+			checkJobs(first, "\xC2\xB7 0 jobs");
 			settle(1200.0f, 0.120, true);
-			const Placement idleFast = measure();
-			CHECK(idleFast.Text.starts_with("120.0 ms"));
-			CHECK(idleFast.Text.find("1200 FPS") != std::string::npos);
+			const Placement idleFast = measure(true);
+			CHECK(idleFast.Text.starts_with("120.0 ms \xC2\xB7 1200 FPS"));
+			checkJobs(idleFast, "\xC2\xB7 0 jobs");
 
 			// Jobs in flight on the background threads (running and queued), held until the measurements are taken.
 			std::atomic<bool> release = false;
@@ -1061,19 +1082,145 @@ TEST_SUITE("Editor.UI")
 				}, JobPriority::Background));
 			}
 			settle(1200.0f, 0.0004, false);
-			const Placement withJobs = measure();
-			if (!window.Compact)
-				CHECK(withJobs.Text.find("25 jobs") != std::string::npos);
+			const Placement withJobs = measure(false);
+			CHECK(withJobs.Text.starts_with("0.4 ms \xC2\xB7 1200 FPS"));
+			checkJobs(withJobs, "\xC2\xB7 25 jobs");
 			settle(9.0f, 0.120, true);
-			const Placement idleWithJobs = measure();
+			const Placement idleWithJobs = measure(true);
+			CHECK(idleWithJobs.Text.starts_with("120.0 ms \xC2\xB7 9 FPS"));
+			checkJobs(idleWithJobs, "\xC2\xB7 25 jobs");
 
 			for (const Placement& placement : { idleFast, withJobs, idleWithJobs })
 			{
 				CAPTURE(placement.Text);
 				CHECK(placement.FrameRight == first.FrameRight);
 				CHECK(placement.NextLeft == first.NextLeft);
+				CHECK(placement.MillisecondsRight == doctest::Approx(first.MillisecondsRight));
+				CHECK(placement.FramesPerSecondRight == doctest::Approx(first.FramesPerSecondRight));
+				CHECK(placement.JobsRight == doctest::Approx(first.JobsRight));
 			}
+
+			// Hovered, the tooltip says on its last line whether the editor idles: the editor goes idle while the pointer rests on
+			// the pill, and that line changes in place, moving none of the lines above it.
+			const std::optional<UI::ItemProbe::Item> pill = UI::ItemProbe::Find("Status.Frame");
+			REQUIRE(pill.has_value());
+			editor.Harness.MoveMouse(pill->GetCenter());
+			editor.Frames(8, 0.1f);
+			REQUIRE(editor.Layer->IsIdle());
+			std::optional<UI::ItemProbe::Item> tooltip = UI::ItemProbe::Find("Status.FrameTooltip");
+			REQUIRE(tooltip.has_value());
+			CHECK(tooltip->Text.ends_with("\nNow: idle (the moon), redrawing less often until input."));
+			// The frame the input arrives in wakes the editor; the pill shows it from the next.
+			editor.Harness.MoveMouse(ImVec2(pill->GetCenter().x + 1.0f, pill->GetCenter().y));
+			editor.Frames(2, 0.05f);
+			CHECK_FALSE(editor.Layer->IsIdle());
+			tooltip = UI::ItemProbe::Find("Status.FrameTooltip");
+			REQUIRE(tooltip.has_value());
+			CHECK(tooltip->Text.ends_with("\nNow: at the full rate (the gauge)."));
 		}
+	}
+
+	TEST_CASE("A number's slot holds every digit at its widest, in the editor's fonts at 100% and 150%")
+	{
+		// The slots are measured with the font's widest digit: a font's digits need not all be as wide as each other, and a slot
+		// measured with one digit could then be too narrow for another (Inter's "8.4" and "7.3" differ in width). Measured a digit
+		// alone, Inter's widest digits all round to 7 pixels at 100%, yet "4444" is a pixel wider than "0000": the slot is the
+		// widest of the whole patterns.
+		for (const float scale : { 1.0f, 1.5f })
+		{
+			CAPTURE(scale);
+			HarnessEditor editor({ ImVec2(1600.0f, 900.0f), scale });
+			editor.Frames(2);
+			editor.Harness.Frame([&]()
+			{
+				for (const UI::EditorFont font : { UI::EditorFont::Regular, UI::EditorFont::Mono })
+				{
+					CAPTURE(static_cast<int>(font));
+					UI::PushFont(font, UI::TextSize::Caption);
+					std::string widths;
+					for (char digit = '0'; digit <= '9'; digit++)
+						widths += fmt::format("{}:{} ", digit, ImGui::CalcTextSize(&digit, &digit + 1).x);
+					MESSAGE("Digit widths: " << widths);
+					for (const std::string_view pattern : { "000.0", "0000", "000", "00.00", "000.00", "0000.0" })
+					{
+						CAPTURE(pattern);
+						const float slot = UI::CalcDigitsWidth(pattern);
+						float widest = 0.0f;
+						for (char digit = '0'; digit <= '9'; digit++)
+						{
+							std::string text(pattern);
+							std::replace(text.begin(), text.end(), '0', digit);
+							const float width = ImGui::CalcTextSize(text.data(), text.data() + text.size()).x;
+							CHECK(width <= slot);
+							widest = std::max(widest, width);
+						}
+						// No wider than it needs to be.
+						CHECK(widest == slot);
+					}
+					// A count's slot has as many digits as its largest value.
+					CHECK(UI::CalcCountWidth(0) == UI::CalcDigitsWidth("0"));
+					CHECK(UI::CalcCountWidth(9) == UI::CalcDigitsWidth("0"));
+					CHECK(UI::CalcCountWidth(10) == UI::CalcDigitsWidth("00"));
+					CHECK(UI::CalcCountWidth(15710) == UI::CalcDigitsWidth("00000"));
+					ImGui::PopFont();
+				}
+			});
+		}
+	}
+
+	TEST_CASE("A pill of slots keeps its width and its units in place, its numbers right-aligned")
+	{
+		// The status bar's pills of changing numbers (frame, assets, saving, build) are drawn so: a number right-aligned in its
+		// slot, so that it ends in place beside its unit, which stays put; the item after the pill too.
+		ImGuiHarness harness;
+		struct Placement
+		{
+			float PillRight = 0.0f;
+			float NumberRight = 0.0f;
+			float UnitLeft = 0.0f;
+			float NextLeft = 0.0f;
+		};
+		const auto draw = [&harness](std::string_view number)
+		{
+			harness.Frame([number]()
+			{
+				ImGui::Begin("Slots");
+				const std::array<UI::TextSlot, 2> slots = {
+					UI::TextSlot { number, UI::CalcDigitsWidth("000"), true, "Slots.Number" }, UI::TextSlot { " s", 0.0f, false, "Slots.Unit" }
+				};
+				UI::Pill("Slots.Pill", Icons::Hammer, slots, UI::GetThemeColors().Info);
+				ImGui::SameLine();
+				UI::Pill("Slots.Next", Icons::FileCode, "Next", UI::GetThemeColors().TextSecondary);
+				ImGui::End();
+			});
+			const std::optional<UI::ItemProbe::Item> pill = UI::ItemProbe::Find("Slots.Pill");
+			const std::optional<UI::ItemProbe::Item> drawn = UI::ItemProbe::Find("Slots.Number");
+			const std::optional<UI::ItemProbe::Item> unit = UI::ItemProbe::Find("Slots.Unit");
+			const std::optional<UI::ItemProbe::Item> next = UI::ItemProbe::Find("Slots.Next");
+			REQUIRE(pill.has_value());
+			REQUIRE(drawn.has_value());
+			REQUIRE(unit.has_value());
+			REQUIRE(next.has_value());
+			CHECK(pill->Text == std::string(number) + " s");
+			CHECK(drawn->Text == number);
+			CHECK(unit->Text == " s");
+			return Placement { pill->Max.x, drawn->Max.x, unit->Min.x, next->Min.x };
+		};
+		const Placement one = draw("1");
+		CHECK(one.NumberRight == doctest::Approx(one.UnitLeft));
+		for (const std::string_view number : { "8", "45", "100", "999" })
+		{
+			CAPTURE(number);
+			const Placement placement = draw(number);
+			CHECK(placement.PillRight == one.PillRight);
+			CHECK(placement.NumberRight == doctest::Approx(one.NumberRight));
+			CHECK(placement.UnitLeft == one.UnitLeft);
+			CHECK(placement.NextLeft == one.NextLeft);
+		}
+		// A number wider than its slot widens it: nothing is cut.
+		const Placement wider = draw("12345");
+		CHECK(wider.PillRight > one.PillRight);
+		CHECK(wider.UnitLeft > one.UnitLeft);
 	}
 
 	TEST_CASE("The status bar counts unread errors and opens the Console")

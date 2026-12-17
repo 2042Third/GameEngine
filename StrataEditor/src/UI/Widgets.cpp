@@ -72,7 +72,13 @@ namespace Strata::UI
 			{
 				const float textWidth = ImGui::CalcTextSize(slot.Text.data(), slot.Text.data() + slot.Text.size()).x;
 				const float width = std::max(slot.Width, textWidth);
-				AddText(drawList, ImVec2(position.x + (slot.AlignRight ? width - textWidth : 0.0f), position.y), color, slot.Text);
+				const ImVec2 textPosition(position.x + (slot.AlignRight ? width - textWidth : 0.0f), position.y);
+				AddText(drawList, textPosition, color, slot.Text);
+				if (!slot.ProbeKey.empty())
+				{
+					ItemProbe::RecordRect(slot.ProbeKey, textPosition, ImVec2(textPosition.x + textWidth, textPosition.y + ImGui::GetFontSize()), true, ToColorU32(color),
+						slot.Text);
+				}
 				position.x += width;
 			}
 		}
@@ -383,21 +389,29 @@ namespace Strata::UI
 
 	float CalcDigitsWidth(std::string_view pattern)
 	{
-		// The widest digit, then the pattern with it in every digit's place, measured whole as it would be drawn.
-		char widest = '0';
-		float widestWidth = 0.0f;
+		// The pattern with each digit in every digit's place, measured whole as it would be drawn: the widest of them. A digit
+		// measured alone would not do, as a text's width is rounded up to whole pixels once, not per character ("4" and "0"
+		// both round to 7 pixels where "4444" is a pixel wider than "0000").
+		std::string text(pattern);
+		float widest = 0.0f;
 		for (char digit = '0'; digit <= '9'; digit++)
 		{
-			const float width = ImGui::CalcTextSize(&digit, &digit + 1).x;
-			if (width > widestWidth)
+			for (size_t index = 0; index < pattern.size(); index++)
 			{
-				widest = digit;
-				widestWidth = width;
+				if (pattern[index] == '0')
+					text[index] = digit;
 			}
+			widest = std::max(widest, ImGui::CalcTextSize(text.data(), text.data() + text.size()).x);
 		}
-		std::string text(pattern);
-		std::replace(text.begin(), text.end(), '0', widest);
-		return ImGui::CalcTextSize(text.data(), text.data() + text.size()).x;
+		return widest;
+	}
+
+	float CalcCountWidth(uint64_t largest)
+	{
+		size_t digits = 1;
+		for (uint64_t rest = largest / 10; rest > 0; rest /= 10)
+			digits++;
+		return CalcDigitsWidth(std::string(digits, '0'));
 	}
 
 	float CalcTextSlotsWidth(std::span<const TextSlot> slots)

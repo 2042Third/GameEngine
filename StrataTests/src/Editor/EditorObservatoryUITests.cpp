@@ -643,6 +643,69 @@ TEST_SUITE("Editor.UI")
 		CHECK(editor.GetPillColor("Status.Assets") == ToColor(colors.TextSecondary));
 	}
 
+	TEST_CASE("The assets pill keeps one width as its counts, memory and pool change, so the pills after it stay in place")
+	{
+		// The counts and the memory change as assets stream: they sit in slots as wide as the registered count and the largest
+		// budget, and the pool shown and its budget in slots as wide as the widest of theirs.
+		const ImGuiHarness::Specification windows[] = { { ImVec2(1600.0f, 900.0f), 1.0f }, { ImVec2(2400.0f, 1350.0f), 1.5f } };
+		for (const ImGuiHarness::Specification& window : windows)
+		{
+			CAPTURE(window.ContentScale);
+			HarnessEditor editor(window, WithFeatureProject("EditorUIAssetsPillWidth"));
+			editor.Frames(2);
+			// Budgets that stay (no graphics device here: the pools have none until they are set); every pool comfortable, the
+			// pill shows the texture pool.
+			editor.Run("asset.setBudget", { { "gpuTexturesMB", 900 }, { "cpuMB", 900 } });
+			editor.Frames(2);
+			struct Placement
+			{
+				std::string Text;
+				float AssetsRight = 0.0f;
+				float NextLeft = 0.0f;
+			};
+			const auto measure = [&]()
+			{
+				const std::optional<UI::ItemProbe::Item> assets = UI::ItemProbe::Find("Status.Assets");
+				const std::optional<UI::ItemProbe::Item> next = UI::ItemProbe::Find("Status.Automation");
+				REQUIRE(assets.has_value());
+				REQUIRE(next.has_value());
+				MESSAGE("'" << assets->Text << "' to " << assets->Max.x << ", the next pill from " << next->Min.x);
+				return Placement { assets->Text, assets->Max.x, next->Min.x };
+			};
+			const Placement first = measure();
+			CHECK(first.Text.ends_with(" textures 0/900 MB"));
+
+			// What the project's materials, animations and sounds need, loaded: more assets ready, more memory in use.
+			EditorAssetManager& assets = *editor.Context().GetAssetManager();
+			for (const AssetMetadata& metadata : assets.GetAllMetadata())
+			{
+				if (metadata.Type == AssetType::Material || metadata.Type == AssetType::AnimationController || metadata.Type == AssetType::AnimationClip
+					|| metadata.Type == AssetType::AnimationClipSetup || metadata.Type == AssetType::Skeleton || metadata.Type == AssetType::AudioClip)
+				{
+					assets.LoadAssetSync(metadata.Handle);
+				}
+			}
+			editor.Frames(2);
+			const Placement loaded = measure();
+			const auto readyCount = [](const std::string& text) { return std::stoul(text.substr(0, text.find(' '))); };
+			CHECK(readyCount(loaded.Text) > readyCount(first.Text));
+
+			// Over a tiny CPU budget: the pill shows the CPU pool and its budget, in the slots of the texture pool's.
+			editor.Run("asset.setBudget", { { "cpuMB", 0.0001 } });
+			editor.Frames(2);
+			const Placement over = measure();
+			CHECK(over.Text.find(" CPU ") != std::string::npos);
+			CHECK(over.Text.ends_with("/0 MB"));
+
+			for (const Placement& placement : { loaded, over })
+			{
+				CAPTURE(placement.Text);
+				CHECK(placement.AssetsRight == first.AssetsRight);
+				CHECK(placement.NextLeft == first.NextLeft);
+			}
+		}
+	}
+
 	TEST_CASE("The Performance timeline is scaled to the usual frames and marks only frames that hitch")
 	{
 		FrameProfileSummary summary;

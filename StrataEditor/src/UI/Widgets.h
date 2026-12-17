@@ -103,11 +103,15 @@ namespace Strata::UI
 		std::string_view Text;
 		float Width = 0.0f;      // The slot's width; a longer text widens it (0: the text's own width)
 		bool AlignRight = false;
+		// Records where the text was drawn under this key (ItemProbe::RecordRect), so tests see a part of the line stay put.
+		std::string_view ProbeKey;
 	};
 	// The width of `pattern` in the current font with each '0' drawn as the font's widest digit: the slot of a number that
-	// shows at most that many digits ("0000" for up to 9999 frames per second, "000.0" for up to 999.9 ms). Measured, as
-	// digits need not all be as wide as each other.
+	// shows at most that many digits ("0000" for up to 9999 frames per second, "000.0" for up to 999.9 ms). Measured with
+	// every digit in turn, as digits need not all be as wide as each other.
 	float CalcDigitsWidth(std::string_view pattern);
+	// The slot of a whole number up to `largest` (as many digits as it has, at least one), measured as CalcDigitsWidth does.
+	float CalcCountWidth(uint64_t largest);
 	// What the slots take side by side.
 	float CalcTextSlotsWidth(std::span<const TextSlot> slots);
 	// A line of text in slots, as one item: SameLine and AlignTextToFramePadding apply to it as to ImGui::Text.
