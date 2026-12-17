@@ -85,7 +85,7 @@ namespace Strata
 		void SetFollowedInspection(AssetHandle asset) { m_FollowedInspection = asset; }
 
 		const Location& GetLocation() const { return m_Location; }
-		// Looks elsewhere, without a selection.
+		// Looks elsewhere, without a selection (a breadcrumb then selects the item it came out of).
 		void SetLocation(Location location);
 		// Looks where an item is, selects it and centers the view on it (the Validation view's links, breadcrumbs).
 		void Navigate(const AnimationGraphNavigation::Target& target);

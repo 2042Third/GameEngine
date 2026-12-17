@@ -431,7 +431,7 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		CHECK(ProbeText("AnimationGraph.Crumb.0") == "Graph");
 	}
 
-	TEST_CASE("A machine node opened with a double click stays where it was when the Graph breadcrumb leads back, in the root's view")
+	TEST_CASE("A machine node opened with a double click stays where it was when the Graph breadcrumb leads back, selected, in the root's view")
 	{
 		// The owner's report (2026-12-16): the second click of the double click that opened a machine was still pressed in the
 		// root graph's canvas when the breadcrumb showed it again, so the canvas dragged the machine node to the breadcrumb.
@@ -461,6 +461,7 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		editor.Click("AnimationGraph.Crumb.0");
 		REQUIRE(editor.State.GetLocation() == AnimationGraphNavigation::Location {});
 		CHECK_FALSE(editor.View.IsInteracting());
+		CHECK(editor.State.GetSelection() == std::vector<std::string> { "Locomotion" });
 		CHECK(editor.NodeAt("Locomotion").x == doctest::Approx(drawn.x));
 		CHECK(editor.NodeAt("Locomotion").y == doctest::Approx(drawn.y));
 
@@ -475,7 +476,7 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		CHECK(canvas.GetViewOffset().y == doctest::Approx(offset.y));
 	}
 
-	TEST_CASE("States and transitions opened with a double click stay where they were when the machine's breadcrumb leads back, in the machine's view")
+	TEST_CASE("States and transitions opened with a double click stay where they were when the machine's breadcrumb leads back, selected, in the machine's view")
 	{
 		GraphEditorHarness editor(MakeMachineDocument());
 		editor.State.SetLocation({ {}, "Locomotion" });
@@ -496,6 +497,7 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		editor.Click("AnimationGraph.Crumb.1");
 		REQUIRE(editor.State.GetLocation() == AnimationGraphNavigation::Location { {}, "Locomotion" });
 		CHECK_FALSE(editor.View.IsInteracting());
+		CHECK(editor.State.GetSelection() == std::vector<std::string> { "Run" });
 		CHECK(editor.StateAt("Run").x == doctest::Approx(runDrawn.x));
 		CHECK(editor.StateAt("Run").y == doctest::Approx(runDrawn.y));
 		editor.ClickEmpty(machineCanvas.GetCanvasMax());
@@ -507,7 +509,7 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		CHECK(machineCanvas.GetViewOffset().x == doctest::Approx(offset.x));
 		CHECK(machineCanvas.GetViewOffset().y == doctest::Approx(offset.y));
 
-		// A transition the same way: no state moves.
+		// A transition the same way: it is selected when the breadcrumb leads back, and no state moves.
 		const std::optional<ImVec2> transition = machineCanvas.FindTransition("StateToRun");
 		REQUIRE(transition.has_value());
 		editor.DoubleClick(*transition);
@@ -515,10 +517,19 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		editor.Click("AnimationGraph.Crumb.1");
 		REQUIRE(editor.State.GetLocation() == AnimationGraphNavigation::Location { {}, "Locomotion" });
 		CHECK_FALSE(editor.View.IsInteracting());
+		CHECK(editor.State.GetSelection() == std::vector<std::string> { "StateToRun" });
 		editor.ClickEmpty(machineCanvas.GetCanvasMax());
 		CHECK(editor.Edits.empty());
 		CHECK(editor.MachineState("State").Position == state);
 		CHECK(editor.MachineState("Run").Position == run);
+
+		// Up two levels at once, from Run's graph through the Graph breadcrumb: the machine node the person came out of.
+		editor.DoubleClick(editor.StateAt("Run"));
+		REQUIRE(editor.State.GetLocation() == AnimationGraphNavigation::Location { "Run", {} });
+		editor.Click("AnimationGraph.Crumb.0");
+		REQUIRE(editor.State.GetLocation() == AnimationGraphNavigation::Location {});
+		CHECK(editor.State.GetSelection() == std::vector<std::string> { "Locomotion" });
+		CHECK(editor.Edits.empty());
 	}
 
 	TEST_CASE("A press the canvas never saw released, while the Graph panel was hidden, moves nothing when the panel shows again")
