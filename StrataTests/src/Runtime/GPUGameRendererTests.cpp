@@ -6,6 +6,7 @@
 #include "Strata/Core/ProjectSettings.h"
 #include "Strata/Core/SettingsRegistry.h"
 #include "Strata/Renderer/RendererComponents.h"
+#include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererQuality.h"
 #include "Strata/Runtime/GameGraphicsService.h"
 #include "Strata/Runtime/GameRenderer.h"
@@ -297,6 +298,51 @@ TEST_SUITE("GPU.Runtime.GameRenderer")
 		REQUIRE(values.size() == 8);
 		CHECK(values[6] == 1.0);
 		CHECK(values[7] == 0.0);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The perf log's Renderer columns hold what the renderer and its device hold and have counted")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const FramePerfColumnGroup columns = GameRenderer::MakeDevicePerfLogColumns();
+		CHECK(columns.Names == std::vector<std::string> { "Renderer.DeviceFrames", "Renderer.CompletedSubmissions", "Renderer.SwapchainCreations",
+			"Renderer.FramesInFlight", "Renderer.PooledFrameQueries", "Renderer.FrameNumber", "Renderer.BindlessSlots", "Renderer.BindlessCapacity",
+			"Renderer.DeferredReleases", "Renderer.StagingBuffersCreated", "Renderer.StagingIdleMB", "Renderer.StagingPendingMB", "Renderer.TimestampSlots",
+			"Renderer.UploadBatches" });
+		GraphicsDevice& device = gpu.GetDevice();
+		for (int frame = 0; frame < 3; frame++)
+		{
+			REQUIRE(device.BeginFrame());
+			Renderer::BeginFrame();
+			device.EndFrame();
+		}
+
+		std::string line;
+		FramePerfRow row(line);
+		columns.Write(row);
+		REQUIRE(row.GetCount() == columns.Names.size());
+		std::vector<double> values;
+		std::stringstream fields(line.substr(1));
+		for (std::string field; std::getline(fields, field, ',');)
+			values.push_back(std::stod(field));
+		REQUIRE(values.size() == columns.Names.size());
+		const GraphicsDeviceCounters counters = device.GetCounters();
+		CHECK(values[0] == static_cast<double>(device.GetFrameIndex()));
+		CHECK(values[1] == static_cast<double>(counters.CompletedSubmissions));
+		CHECK(values[2] == 0.0); // Headless: no swapchain
+		CHECK(values[3] >= 1.0);
+		CHECK(values[3] <= static_cast<double>(device.GetMaxFramesInFlight()));
+		CHECK(values[4] == static_cast<double>(counters.PooledFrameQueries));
+		CHECK(values[5] == static_cast<double>(Renderer::GetFrameNumber()));
+		CHECK(values[6] == static_cast<double>(Renderer::GetBindlessTextures().GetAllocatedCount()));
+		CHECK(values[7] >= values[6]);
+		CHECK(values[8] == static_cast<double>(Renderer::GetDeferredReleases().GetPendingCount()));
+		CHECK(values[9] == static_cast<double>(Renderer::GetStagingPool().GetCreatedCount()));
+		CHECK(values[10] >= 0.0);
+		CHECK(values[11] >= 0.0);
+		CHECK(values[12] == static_cast<double>(Renderer::GetGPUProfiler().GetSlotCount()));
+		CHECK(values[13] == static_cast<double>(Renderer::GetUploadQueue().GetStats().Batches));
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

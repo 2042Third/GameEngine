@@ -221,6 +221,8 @@ namespace Strata
 			specification.Columns.push_back(std::move(columns));
 			// What the game's renderer drew, after them (empty in headless runs, which render nothing).
 			specification.Columns.push_back(GameRenderer::MakePerfLogColumns(m_Renderer.get()));
+			// What the renderer and its device hold and have counted, last: long runs watch them for growth (Tools/Soak.py).
+			specification.Columns.push_back(GameRenderer::MakeDevicePerfLogColumns());
 			m_PerfLog = FramePerfLog::Create(m_Options.PerfLogPath, FrameProfiler::Get(), specification, &error);
 			if (!m_PerfLog)
 			{

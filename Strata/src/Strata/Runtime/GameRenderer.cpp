@@ -2,6 +2,7 @@
 #include "Strata/Runtime/GameRenderer.h"
 
 #include "Strata/Math/Math.h"
+#include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Scene.h"
@@ -198,6 +199,42 @@ namespace Strata
 			row.Add(static_cast<double>(stats.InstanceBytesUploaded + stats.ProxyBytesUploaded) / (1024.0 * 1024.0), 3);
 			row.Add(static_cast<double>(stats.LocalShadowLights), 0);
 			row.Add(static_cast<double>(stats.LocalShadowViewsDrawn), 0);
+		};
+		return group;
+	}
+
+	FramePerfColumnGroup GameRenderer::MakeDevicePerfLogColumns()
+	{
+		FramePerfColumnGroup group;
+		group.Names = { "Renderer.DeviceFrames", "Renderer.CompletedSubmissions", "Renderer.SwapchainCreations", "Renderer.FramesInFlight",
+			"Renderer.PooledFrameQueries", "Renderer.FrameNumber", "Renderer.BindlessSlots", "Renderer.BindlessCapacity", "Renderer.DeferredReleases",
+			"Renderer.StagingBuffersCreated", "Renderer.StagingIdleMB", "Renderer.StagingPendingMB", "Renderer.TimestampSlots", "Renderer.UploadBatches" };
+		group.Write = [count = group.Names.size()](FramePerfRow& row)
+		{
+			if (!Renderer::IsInitialized())
+			{
+				for (size_t column = 0; column < count; column++)
+					row.AddEmpty();
+				return;
+			}
+			const GraphicsDeviceCounters counters = Renderer::GetGraphicsDevice().GetCounters();
+			const BindlessTextureTable& bindless = Renderer::GetBindlessTextures();
+			const StagingPool& staging = Renderer::GetStagingPool();
+			constexpr double megabyte = 1024.0 * 1024.0;
+			row.Add(static_cast<double>(counters.FrameIndex), 0);
+			row.Add(static_cast<double>(counters.CompletedSubmissions), 0);
+			row.Add(static_cast<double>(counters.SwapchainCreations), 0);
+			row.Add(static_cast<double>(counters.FramesInFlight), 0);
+			row.Add(static_cast<double>(counters.PooledFrameQueries), 0);
+			row.Add(static_cast<double>(Renderer::GetFrameNumber()), 0);
+			row.Add(static_cast<double>(bindless.GetAllocatedCount()), 0);
+			row.Add(static_cast<double>(bindless.GetCapacity()), 0);
+			row.Add(static_cast<double>(Renderer::GetDeferredReleases().GetPendingCount()), 0);
+			row.Add(static_cast<double>(staging.GetCreatedCount()), 0);
+			row.Add(static_cast<double>(staging.GetIdleBytes()) / megabyte, 3);
+			row.Add(static_cast<double>(staging.GetPendingBytes()) / megabyte, 3);
+			row.Add(static_cast<double>(Renderer::GetGPUProfiler().GetSlotCount()), 0);
+			row.Add(static_cast<double>(Renderer::GetUploadQueue().GetStats().Batches), 0);
 		};
 		return group;
 	}

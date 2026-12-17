@@ -2,6 +2,7 @@
 
 #include "Strata/Core/Platform.h"
 
+#include <cstdio>
 #include <cstring>
 #include <optional>
 #include <string>
@@ -121,6 +122,13 @@ namespace Strata::Tests
 		SharedGPU& shared = GetSharedGPU();
 		if (shared.Device)
 		{
+			// How far the run took the shared device (one process runs a whole GPU shard on it): what a loss after many
+			// frames would be compared with (Docs/DeveloperGuide.md, "Soak runs").
+			const GraphicsDeviceCounters counters = shared.Device->GetCounters();
+			std::printf("Shared GPU test device: %llu frames ended, %llu submissions completed, %s\n",
+				static_cast<unsigned long long>(counters.FrameIndex), static_cast<unsigned long long>(counters.CompletedSubmissions),
+				shared.Device->IsDeviceLost() ? "lost" : "not lost");
+			std::fflush(stdout);
 			Renderer::Shutdown();
 			shared.Device.reset();
 		}
