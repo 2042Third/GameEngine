@@ -372,6 +372,29 @@ namespace Strata
 		void RecordBufferToTextureCopies(nvrhi::ICommandList* commandList, std::span<const GPUBufferTextureCopy> copies) override;
 		Scope<GPUTimestampPool> CreateTimestampPool(uint32_t count) override;
 
+		GraphicsDeviceCounters GetCounters() const override
+		{
+			GraphicsDeviceCounters counters;
+			counters.FrameIndex = m_FrameIndex;
+			// A lost device reports no progress: its timeline semaphore cannot be read (vulkan.hpp throws when the loss was not
+			// noticed yet; the frame that notices it reports it).
+			if (m_NvrhiVulkanDevice && !m_DeviceLost)
+			{
+				try
+				{
+					counters.CompletedSubmissions = m_NvrhiVulkanDevice->queueGetCompletedInstance(nvrhi::CommandQueue::Graphics);
+				}
+				catch (const vk::SystemError&)
+				{
+					counters.CompletedSubmissions = 0;
+				}
+			}
+			counters.SwapchainCreations = m_SwapchainCreations;
+			counters.FramesInFlight = static_cast<uint32_t>(m_FramesInFlight.size());
+			counters.PooledFrameQueries = static_cast<uint32_t>(m_EventQueryPool.size());
+			return counters;
+		}
+
 		uint32_t GetErrorCount() const override
 		{
 			return m_MessageCallback.ErrorCount.load() + m_DebugMessengerState.ErrorCount.load();
@@ -454,6 +477,7 @@ namespace Strata
 		std::queue<nvrhi::EventQueryHandle> m_FramesInFlight;
 		std::vector<nvrhi::EventQueryHandle> m_EventQueryPool;
 		uint64_t m_FrameIndex = 0;
+		uint64_t m_SwapchainCreations = 0;
 		bool m_DeviceLost = false;
 	};
 
@@ -1250,6 +1274,7 @@ namespace Strata
 		}
 		m_AcquireSemaphoreIndex = 0;
 		m_SwapchainDirty = false;
+		m_SwapchainCreations++;
 
 		// The modes the surface offers too: whether vsync paces the frames is the presentation engine's (a driver or the
 		// compositor may present FIFO without waiting), and the log is where a report starts.

@@ -49,6 +49,15 @@ namespace Strata
 		// and their shadow views drawn in the frame). Empty fields without a renderer (null: a headless game) or before it rendered a frame. The renderer outlives
 		// the log.
 		static FramePerfColumnGroup MakePerfLogColumns(const GameRenderer* renderer);
+		// The perf log's Renderer columns: what the process-wide renderer and its device hold and have counted, so that a long
+		// run (Tools/Soak.py) shows what grows or nears a wrap. Renderer.DeviceFrames, .CompletedSubmissions and
+		// .SwapchainCreations (GraphicsDevice::GetCounters), .FramesInFlight and .PooledFrameQueries (the device's frame
+		// pacing), .FrameNumber (Renderer::GetFrameNumber), .BindlessSlots and .BindlessCapacity (the bindless table),
+		// .DeferredReleases (resources held for the GPU), .StagingBuffersCreated (so far: it advances while streaming creates
+		// staging), .StagingIdleMB and .StagingPendingMB (what the staging pool holds), .TimestampSlots (the GPU profiler's
+		// frames) and .UploadBatches (the upload queue's batches submitted so far). Empty fields without a renderer (a
+		// headless game).
+		static FramePerfColumnGroup MakeDevicePerfLogColumns();
 
 		// The quality the game draws with: the game's graphics options while an IGameGraphics with a section is provided (the
 		// project's Graphics Quality, the players' choices over it and StrataRuntime --quality over both: GameRuntime and the

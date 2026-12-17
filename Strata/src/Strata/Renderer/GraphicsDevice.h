@@ -125,6 +125,17 @@ namespace Strata
 		uint32_t Depth = 1;        // Slices of a 3D texture from its first, each Rows rows after the previous; 1 for 2D textures
 	};
 
+	// What a device holds for its frame pacing and has counted (GraphicsDevice::GetCounters). In a long session the held
+	// counts stay flat; the others only advance, in 64 bits.
+	struct GraphicsDeviceCounters
+	{
+		uint64_t FrameIndex = 0;           // Frames ended (GetFrameIndex)
+		uint64_t CompletedSubmissions = 0; // Submissions to the graphics queue the GPU completed (its timeline semaphore)
+		uint64_t SwapchainCreations = 0;   // Swapchains created, the first included
+		uint32_t FramesInFlight = 0;       // Frames whose completion the device still waits for (at most GetMaxFramesInFlight)
+		uint32_t PooledFrameQueries = 0;   // Event queries kept for frames to come
+	};
+
 	// Owns the GPU device (through NVRHI), the swapchain of the main window, and frame pacing.
 	class GraphicsDevice
 	{
@@ -191,6 +202,9 @@ namespace Strata
 		// A pool of `count` timestamps, all writable (reset). Null without timestamp support (SupportsTimestamps) or when the
 		// pool cannot be created (logged).
 		virtual Scope<GPUTimestampPool> CreateTimestampPool(uint32_t count) = 0;
+
+		// What the device's frame pacing holds and has counted so far (soak runs: StrataRuntime --perf-log, Tools/Soak.py).
+		virtual GraphicsDeviceCounters GetCounters() const = 0;
 
 		// Errors reported by the validation layers or NVRHI so far. Tests require this to stay zero.
 		virtual uint32_t GetErrorCount() const = 0;

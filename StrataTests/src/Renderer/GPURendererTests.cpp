@@ -11,6 +11,7 @@
 #include <imgui.h>
 #include <spdlog/fmt/fmt.h>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <string>
@@ -66,6 +67,39 @@ TEST_SUITE("GPU.Renderer")
 		}
 		CHECK(gpu.GetDevice().GetFrameIndex() == firstFrame + 4);
 		CHECK_FALSE(gpu.GetDevice().IsDeviceLost());
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Frame pacing holds the same queries over tens of thousands of frames while its counters advance")
+	{
+		// A long session must keep what the device holds for its frames flat (Tools/Soak.py measures it in whole games);
+		// this drives the pacing path past 65,536 frames, where a pool that kept one query a frame, or a 16-bit counter,
+		// would show.
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		GraphicsDevice& device = gpu.GetDevice();
+		constexpr uint32_t c_Frames = 70000;
+		const GraphicsDeviceCounters before = device.GetCounters();
+		uint32_t maxHeld = 0;
+		for (uint32_t frame = 0; frame < c_Frames; frame++)
+		{
+			REQUIRE(device.BeginFrame());
+			device.EndFrame();
+			const GraphicsDeviceCounters counters = device.GetCounters();
+			maxHeld = std::max(maxHeld, counters.FramesInFlight + counters.PooledFrameQueries);
+		}
+		const GraphicsDeviceCounters after = device.GetCounters();
+		CHECK(after.FrameIndex == before.FrameIndex + c_Frames);
+		CHECK(after.FrameIndex == device.GetFrameIndex());
+		CHECK(after.FrameIndex > 65536u);
+		CHECK(after.FramesInFlight <= device.GetMaxFramesInFlight());
+		// Every query a frame takes comes back to the pool: at most one more than the frames in flight exists.
+		CHECK(maxHeld <= device.GetMaxFramesInFlight() + 1);
+		// What the GPU completed only advances (these frames submit nothing of their own).
+		CHECK(after.CompletedSubmissions >= before.CompletedSubmissions);
+		// A headless device has no swapchain to create.
+		CHECK(after.SwapchainCreations == before.SwapchainCreations);
+		CHECK_FALSE(device.IsDeviceLost());
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
