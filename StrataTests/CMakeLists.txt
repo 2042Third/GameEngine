@@ -754,7 +754,7 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 	add_test(NAME StrataRuntime.PerfLogCheck
 		COMMAND StrataTests --strata-test-helper=check-perf-log "${STRATA_EXPORT_TEST_DIR}/PerfLog.csv" 30 --nonzero Assets.Update --column WorldCellsLoaded
 			--column PhysicsBodiesWaiting --column PhysicsBodiesPending --column PhysicsMaxBodies --column PhysicsStepMs --column PhysicsRecycledContacts
-			--column World.Streaming)
+			--column World.Streaming --column Renderer.DeviceFrames)
 	set_tests_properties(StrataRuntime.PerfLogCheck PROPERTIES FIXTURES_REQUIRED StrataRuntimePerfLog)
 	add_test(NAME StrataRuntime.InvalidPerfLog
 		COMMAND "${CMAKE_COMMAND}"
@@ -834,13 +834,15 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--quality|ultra" "-DEXPECT=Graphics quality: Ultra (--quality)"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataRuntime.Quality PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
-	# In a window the perf log also times rendering and presenting.
+	# In a window the perf log also times rendering and presenting, and its Renderer columns count the device's frames,
+	# submissions and swapchains while the frame pacing holds at most its two frames' queries (Tools/Soak.py reads them).
 	add_test(NAME StrataRuntime.PerfLogWindowed
 		COMMAND "${STRATA_EXPORT_TEST_DIR}/Build/SmokeGame${CMAKE_EXECUTABLE_SUFFIX}" --windowed --frames 10 --perf-log "${STRATA_EXPORT_TEST_DIR}/PerfLogWindowed.csv")
 	set_tests_properties(StrataRuntime.PerfLogWindowed PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame FIXTURES_SETUP StrataRuntimePerfLogWindowed)
 	add_test(NAME StrataRuntime.PerfLogWindowedCheck
 		COMMAND StrataTests --strata-test-helper=check-perf-log "${STRATA_EXPORT_TEST_DIR}/PerfLogWindowed.csv" 10 --nonzero Render.Extract --nonzero Render.Submit
-			--nonzero Present --nonzero Input)
+			--nonzero Present --nonzero Input --nonzero Renderer.DeviceFrames --nonzero Renderer.CompletedSubmissions --nonzero Renderer.SwapchainCreations
+			--nonzero Renderer.FrameNumber --max Renderer.FramesInFlight 2 --max Renderer.PooledFrameQueries 2)
 	set_tests_properties(StrataRuntime.PerfLogWindowedCheck PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataRuntimePerfLogWindowed)
 
 	# A game whose start scene has no camera shows a message frame: a screenshot of it fails the run.
