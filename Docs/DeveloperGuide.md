@@ -4430,6 +4430,10 @@ editor, previewed in the Scene view while the scene is edited.
     merged behind the editor's own glyphs between frames (`EditorFonts::BeginLoadingFallback`, `UpdateFallback`).
     Characters beyond ASCII in the sources are their `\x` escapes or plain UTF-8, never UTF-8 encoded twice (a middle dot
     pasted through a Latin-1 tool shows as "A circumflex, dot"): `Editor.UI.Source` scans every editor source for it.
+  - Numbers that change while they are read (a frame rate, a time, a count) sit in slots as wide as the widest they
+    show, right-aligned (`UI::TextSlot` in `UI::Pill`; `UI::CalcDigitsWidth` measures the font's widest digit, as a
+    font's digits need not all be as wide), and words or icons that come and go take a fixed slot or the place of
+    another: whatever follows them on their line never moves (the status bar's frame pill).
   - Controls come from the widget kit (`UI/Widgets.h`: toolbar, icon and action buttons, links, chips, status pills,
     section headers, headings, cards and entry cards, text fields, copyable code, the brand mark, modal dialogs); every
     kit widget records its rectangle in `UI::ItemProbe` under its id. A field whose text becomes an edit when it ends (a
@@ -4495,7 +4499,10 @@ editor, previewed in the Scene view while the scene is edited.
     85% of it and Cinnabar beyond it or on failures; click to open the Streaming panel), bodies of the running game
     without collision (`N bodies without collision`, Cinnabar, only while its physics world is at its growth limit with
     bodies waiting; click to open the Streaming panel's Physics section, scrolled into view). The frame pill (`ms · FPS · J
-    jobs`, jobs running or queued averaged over 60 frames) opens the Performance panel. Where the pills' full texts do
+    jobs`, jobs running or queued averaged over 60 frames) opens the Performance panel; it keeps one width whatever its
+    numbers (the work time to 999.9 ms, the rate to 9999 FPS, the jobs to 999 in slots, see the Editor UI rules) and shows
+    idle as a moon in place of its gauge, so the pills after it never move as the rate goes between idle and full.
+    Where the pills' full texts do
     not fit side by side (a window about 1,000 points wide with every stream's pill) they all show compact ones, until the
     full ones fit with a margin again (`EditorLayer::StatusPillText`: who is connected without the port, the class count
     without the module, how many controls are held, no memory or jobs; the tooltips keep the details): a new pill passes

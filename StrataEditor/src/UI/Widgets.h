@@ -96,6 +96,26 @@ namespace Strata::UI
 	// The width such a pill takes, e.g. to see whether pills fit side by side.
 	float CalcPillWidth(const char* icon, std::string_view text);
 
+	// A part of a line of text in a slot of its own. A number that changes, drawn in a slot as wide as the widest text it can
+	// take (CalcDigitsWidth), keeps what follows it in place as it changes; right-aligned, its digits stay put as well.
+	struct TextSlot
+	{
+		std::string_view Text;
+		float Width = 0.0f;      // The slot's width; a longer text widens it (0: the text's own width)
+		bool AlignRight = false;
+	};
+	// The width of `pattern` in the current font with each '0' drawn as the font's widest digit: the slot of a number that
+	// shows at most that many digits ("0000" for up to 9999 frames per second, "000.0" for up to 999.9 ms). Measured, as
+	// digits need not all be as wide as each other.
+	float CalcDigitsWidth(std::string_view pattern);
+	// What the slots take side by side.
+	float CalcTextSlotsWidth(std::span<const TextSlot> slots);
+	// A pill whose text is in slots, so that a pill of changing numbers keeps one width; its icon in a slot `iconWidth` wide
+	// (0: the icon's own width), centered, for a pill whose icon changes.
+	bool Pill(const char* id, const char* icon, std::span<const TextSlot> slots, const ImVec4& color, const char* tooltip = nullptr,
+		float iconWidth = 0.0f);
+	float CalcPillWidth(const char* icon, std::span<const TextSlot> slots, float iconWidth = 0.0f);
+
 	// Whether the last item's tooltip shows this frame (hovered for the tooltip delay, also while disabled). Widgets take
 	// finished tooltips; one that takes work to write (formatted statistics) is better written only then:
 	// `if (UI::IsTooltipDue()) UI::Tooltip(Describe());` after the widget.

@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Asset/AssetTestUtils.h"
 #include "Audio/AudioTestUtils.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
@@ -24,6 +25,7 @@
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/FrameProfiler.h>
+#include <Strata/Core/JobSystem.h>
 #include <Strata/Core/Log.h>
 #include <Strata/Core/Timestep.h>
 #include <Strata/Events/ApplicationEvent.h>
@@ -47,6 +49,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -966,6 +969,110 @@ TEST_SUITE("Editor.UI")
 			CHECK(editor.GetPillText("Status.InputHolds") == "Holds W, LeftShift, Mouse Left");
 			CHECK(editor.GetPillText("Status.Scripts").starts_with(editor.Context().GetScriptEngine()->GetModuleName()));
 			editor.Run("play.stop");
+		}
+	}
+
+	TEST_CASE("The frame pill keeps one width whatever its numbers show, so the pills after it stay in place")
+	{
+		// The owner's report: the frame rate went from 30 (idle) to 120 and back all the time, and each change of its width
+		// pushed the pills after it. Frame rates, frame times and job counts far apart, idle or not, in the full and the
+		// compact form, at 100% and 150%: the pill keeps its width and the next pill its place.
+		struct Window
+		{
+			ImGuiHarness::Specification Specification;
+			bool Compact = false;
+		};
+		const Window windows[] = { { { ImVec2(1600.0f, 900.0f), 1.0f }, false }, { { ImVec2(2400.0f, 1350.0f), 1.5f }, false },
+			{ { ImVec2(500.0f, 900.0f), 1.5f }, true } };
+		for (const Window& window : windows)
+		{
+			CAPTURE(window.Specification.ContentScale);
+			CAPTURE(window.Specification.DisplaySize.x);
+			// Background threads for the jobs the pill counts.
+			ScopedJobSystem jobSystem(2, 1);
+			HarnessEditor editor(window.Specification);
+			REQUIRE(editor.Layer->IsThrottlingEnabled());
+			editor.Layer->DismissLauncher();
+			editor.Frames(2);
+
+			// Frames at a rate, each taking `workSeconds`, with the mouse moving (busy) or still for longer than the idle delay;
+			// enough of them for the averages (frame rate, work time and jobs, over 60 frames) to settle.
+			const auto settle = [&](float framesPerSecond, double workSeconds, bool idle)
+			{
+				editor.Host->FrameWorkTime = workSeconds;
+				if (idle)
+					editor.Frames(1, static_cast<float>(EditorFrameRate::c_DefaultIdleAfterSeconds) + 0.25f);
+				for (int frame = 0; frame < 80; frame++)
+				{
+					if (!idle)
+					{
+						const ImVec2& display = window.Specification.DisplaySize;
+						editor.Harness.MoveMouse(ImVec2(display.x * 0.5f + static_cast<float>(frame % 2), display.y * 0.5f));
+					}
+					editor.Frames(1, 1.0f / framesPerSecond);
+				}
+				CHECK(editor.Layer->IsIdle() == idle);
+			};
+			struct Placement
+			{
+				std::string Text;
+				float FrameRight = 0.0f;
+				float NextLeft = 0.0f;
+			};
+			const auto measure = [&]()
+			{
+				const std::optional<UI::ItemProbe::Item> frame = UI::ItemProbe::Find("Status.Frame");
+				const std::optional<UI::ItemProbe::Item> next = UI::ItemProbe::Find("Status.Automation");
+				REQUIRE(frame.has_value());
+				REQUIRE(next.has_value());
+				MESSAGE("'" << frame->Text << "' to " << frame->Max.x << ", the next pill from " << next->Min.x);
+				CHECK((frame->Text.find("job") == std::string::npos) == window.Compact);
+				return Placement { frame->Text, frame->Max.x, next->Min.x };
+			};
+
+			settle(9.0f, 0.0004, false);
+			const Placement first = measure();
+			CHECK(first.Text.starts_with("0.4 ms"));
+			CHECK(first.Text.find(" 9 FPS") != std::string::npos);
+			settle(1200.0f, 0.120, true);
+			const Placement idleFast = measure();
+			CHECK(idleFast.Text.starts_with("120.0 ms"));
+			CHECK(idleFast.Text.find("1200 FPS") != std::string::npos);
+
+			// Jobs in flight on the background threads (running and queued), held until the measurements are taken.
+			std::atomic<bool> release = false;
+			std::vector<JobHandle> jobs;
+			struct ReleaseJobs
+			{
+				std::atomic<bool>& Release;
+				std::vector<JobHandle>& Jobs;
+				~ReleaseJobs()
+				{
+					Release = true;
+					JobSystem::WaitAll(Jobs);
+				}
+			} releaseJobs { release, jobs };
+			for (int job = 0; job < 25; job++)
+			{
+				jobs.push_back(JobSystem::Submit([&release]()
+				{
+					while (!release)
+						std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				}, JobPriority::Background));
+			}
+			settle(1200.0f, 0.0004, false);
+			const Placement withJobs = measure();
+			if (!window.Compact)
+				CHECK(withJobs.Text.find("25 jobs") != std::string::npos);
+			settle(9.0f, 0.120, true);
+			const Placement idleWithJobs = measure();
+
+			for (const Placement& placement : { idleFast, withJobs, idleWithJobs })
+			{
+				CAPTURE(placement.Text);
+				CHECK(placement.FrameRight == first.FrameRight);
+				CHECK(placement.NextLeft == first.NextLeft);
+			}
 		}
 	}
 

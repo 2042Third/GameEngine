@@ -255,6 +255,9 @@ namespace Strata
 		// The text a status bar pill shows: `text`, or `compact` (when given) while the pills' full texts do not fit side by
 		// side; counts the full text's width for that decision. Returns one of the two views.
 		std::string_view StatusPillText(const char* icon, std::string_view text, std::string_view compact = {});
+		// Counts the full width of a pill that lays out its own texts (UI::TextSlot) for that decision; true while the pills
+		// show their compact texts.
+		bool CountStatusPill(float fullWidth);
 		// Tool panels (Streaming, Performance) opened in a layout saved before they existed join the Console's dock node, the
 		// Project Settings the Scene view's.
 		void DockNewToolPanels();

@@ -80,6 +80,7 @@
 #include <cmath>
 #include <cstring>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -99,6 +100,11 @@ namespace Strata
 		constexpr const char* c_Separator = " \xC2\xB7 ";
 		// Frames the frame pill's tooltip summarizes for what bounds them: two seconds at 60 frames per second.
 		constexpr uint32_t c_FramePillBoundFrames = 120;
+		// The frame pill's numbers, each right-aligned in a slot as wide as the widest it shows (UI::CalcDigitsWidth): the
+		// work time up to 999.9 ms, the frame rate up to 9999 frames per second, the jobs up to 999.
+		constexpr std::string_view c_FramePillMilliseconds = "000.0";
+		constexpr std::string_view c_FramePillFramesPerSecond = "0000";
+		constexpr std::string_view c_FramePillJobs = "000";
 
 		// The default layout, as fractions of the dock space: the viewport gets over 45% of a 3840 x 2054 window at 150%.
 		constexpr float c_HierarchyWidth = 0.15f;
@@ -2723,32 +2729,55 @@ namespace Strata
 
 	std::string_view EditorLayer::StatusPillText(const char* icon, std::string_view text, std::string_view compact)
 	{
+		const bool showCompact = CountStatusPill(UI::CalcPillWidth(icon, text));
+		return showCompact && !compact.empty() ? compact : text;
+	}
+
+	bool EditorLayer::CountStatusPill(float fullWidth)
+	{
 		if (m_StatusBarFullWidth > 0.0f)
 			m_StatusBarFullWidth += ImGui::GetStyle().ItemSpacing.x;
-		m_StatusBarFullWidth += UI::CalcPillWidth(icon, text);
-		return m_StatusBarCompact && !compact.empty() ? compact : text;
+		m_StatusBarFullWidth += fullWidth;
+		return m_StatusBarCompact;
 	}
 
 	void EditorLayer::DrawFramePill()
 	{
 		// Frame time: what a frame takes to run, not the interval the idle frame rate cap stretches it to; then the jobs the
 		// worker, I/O and background threads have in hand (averaged over the last second, so the count does not flicker).
+		// The pill keeps one width whatever its numbers show, so that the pills after it stay in place while the frame rate goes
+		// between the idle and the full rate: each number is right-aligned in a slot as wide as the widest it shows, the word
+		// after the jobs in one as wide as "jobs", and idle is told by the icon (in a slot as wide as the wider of the two),
+		// not by a word that comes and goes.
 		const PerformancePanel* performance = m_Panels.Get<PerformancePanel>(EditorPanels::c_Performance);
-		const std::string compact = fmt::format("{:.1f} ms{}{:.0f} FPS", m_FrameStats.WorkMilliseconds, c_Separator, m_FrameStats.FramesPerSecond);
-		std::string text = compact;
-		if (performance)
-		{
-			const long jobs = std::lround(performance->GetAverageJobsInFlight());
-			text += fmt::format("{}{} {}", c_Separator, jobs, jobs == 1 ? "job" : "jobs");
-		}
-		if (m_FrameStats.Idle)
-			text += std::string(c_Separator) + "idle";
-		const bool clicked = UI::Pill("Status.Frame", Icons::Gauge, StatusPillText(Icons::Gauge, text, compact), UI::GetThemeColors().TextSecondary);
+		const std::string milliseconds = fmt::format("{:.1f}", m_FrameStats.WorkMilliseconds);
+		const std::string framesPerSecond = fmt::format("{:.0f}", m_FrameStats.FramesPerSecond);
+		const long jobs = performance ? std::lround(performance->GetAverageJobsInFlight()) : 0;
+		const std::string jobCount = fmt::format("{}", jobs);
+		const std::array<UI::TextSlot, 8> slots = {
+			UI::TextSlot { milliseconds, UI::CalcDigitsWidth(c_FramePillMilliseconds), true },
+			UI::TextSlot { " ms" },
+			UI::TextSlot { c_Separator },
+			UI::TextSlot { framesPerSecond, UI::CalcDigitsWidth(c_FramePillFramesPerSecond), true },
+			UI::TextSlot { " FPS" },
+			UI::TextSlot { c_Separator },
+			UI::TextSlot { jobCount, UI::CalcDigitsWidth(c_FramePillJobs), true },
+			UI::TextSlot { jobs == 1 ? " job" : " jobs", ImGui::CalcTextSize(" jobs").x }
+		};
+		// Compact: the time and the rate; without the Performance panel, which counts the jobs, that is all there is.
+		const std::span<const UI::TextSlot> compact(slots.data(), 5);
+		const std::span<const UI::TextSlot> full = performance ? std::span<const UI::TextSlot>(slots) : compact;
+		const char* icon = m_FrameStats.Idle ? Icons::Moon : Icons::Gauge;
+		const float iconWidth = std::max(ImGui::CalcTextSize(Icons::Gauge).x, ImGui::CalcTextSize(Icons::Moon).x);
+		const bool showCompact = CountStatusPill(UI::CalcPillWidth(icon, full, iconWidth));
+		const bool clicked = UI::Pill("Status.Frame", icon, showCompact ? compact : full, UI::GetThemeColors().TextSecondary, nullptr, iconWidth);
 		// Written only while it shows: the status bar is drawn every frame.
 		if (UI::IsTooltipDue())
 		{
-			std::string tooltip = "Frame time (what a frame takes to run, without waiting for the next one) and frame rate. While nothing happens the "
-				"editor redraws less often (idle) and returns to the full rate on input.";
+			std::string tooltip = m_FrameStats.Idle ? "Idle now: nothing happened for a moment, so the editor redraws less often (the moon); input returns it "
+				"to the full rate.\n" : "";
+			tooltip += "Frame time (what a frame takes to run, without waiting for the next one) and frame rate. While nothing happens the "
+				"editor idles: it redraws less often (the gauge turns into a moon) and returns to the full rate on input.";
 			if (performance)
 			{
 				const JobSystemStats& stats = performance->GetJobStats();
