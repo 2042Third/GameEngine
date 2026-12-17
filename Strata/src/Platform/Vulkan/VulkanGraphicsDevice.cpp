@@ -3,6 +3,7 @@
 
 #include "Platform/Vulkan/VulkanBindlessSupport.h"
 #include "Platform/Vulkan/VulkanDebugMessages.h"
+#include "Platform/Vulkan/VulkanDeviceFault.h"
 #include "Platform/Vulkan/VulkanLoader.h"
 #include "Platform/Vulkan/VulkanPresentation.h"
 #include "Strata/Core/Window.h"
@@ -18,10 +19,13 @@ VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 #endif
 #include <nvrhi/vulkan.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <optional>
 #include <queue>
 #include <string>
+#include <vector>
 
 namespace Strata
 {
@@ -293,8 +297,8 @@ namespace Strata
 				return false;
 
 			m_BarrierCommandList = m_NvrhiDevice->createCommandList();
-			ST_CORE_INFO("Graphics device: {} (Vulkan {}, driver {}){}", m_Info.AdapterName, m_Info.APIVersion, m_Info.DriverVersion,
-				m_Info.ValidationEnabled ? ", validation enabled" : "");
+			ST_CORE_INFO("Graphics device: {} (Vulkan {}, driver {}){}{}", m_Info.AdapterName, m_Info.APIVersion, m_Info.DriverVersion,
+				m_Info.ValidationEnabled ? ", validation enabled" : "", m_HasDeviceFault ? ", device fault reports" : "");
 			return true;
 		}
 
@@ -416,6 +420,8 @@ namespace Strata
 		// Submits the GPU's wait for the acquired image (m_PendingAcquireWait), which is then cleared.
 		VkResult SubmitPendingAcquireWait();
 		void OnDeviceLost(const char* operation);
+		// Logs what VK_EXT_device_fault reports about the loss (FormatVulkanDeviceFault), where the device has it.
+		void ReportDeviceFault();
 		void Shutdown();
 	private:
 		GraphicsDeviceSpecification m_Specification;
@@ -439,6 +445,7 @@ namespace Strata
 		std::vector<std::string> m_DeviceExtensions;
 		bool m_HasDebugUtils = false;
 		bool m_HasMemoryBudget = false;
+		bool m_HasDeviceFault = false;          // VK_EXT_device_fault: a lost device says what failed (ReportDeviceFault)
 		bool m_HostQueryReset = false;          // Queries are reset on the host (vkResetQueryPool)
 		uint32_t m_TimestampValidBits = 0;      // Of the graphics queue's timestamps
 		VkDriverId m_DriverID = {};
@@ -852,10 +859,17 @@ namespace Strata
 		// Query what is supported, then enable the required set plus every useful optional feature that exists.
 		VkPhysicalDeviceVulkan13Features supported13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
 		VkPhysicalDeviceVulkan12Features supported12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
+		VkPhysicalDeviceFaultFeaturesEXT supportedFault = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT };
 		VkPhysicalDeviceFeatures2 supported = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
 		supported.pNext = &supported12;
 		if (vulkan13)
 			supported12.pNext = &supported13;
+		const bool faultExtension = HasExtension(availableExtensions, VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+		if (faultExtension)
+		{
+			supportedFault.pNext = supported.pNext;
+			supported.pNext = &supportedFault;
+		}
 		dispatch.vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &supported);
 
 		VkPhysicalDeviceFeatures2 enabled = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
@@ -925,6 +939,17 @@ namespace Strata
 			dynamicRendering.pNext = &synchronization2;
 			enabled12.pNext = &dynamicRendering;
 		}
+		// A lost device says what failed (an address, the vendor's codes): what a report of a loss in a player's game starts
+		// from. The device's own dump is not asked for.
+		VkPhysicalDeviceFaultFeaturesEXT enabledFault = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT };
+		if (faultExtension && supportedFault.deviceFault == VK_TRUE)
+		{
+			m_DeviceExtensions.emplace_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+			enabledFault.deviceFault = VK_TRUE;
+			enabledFault.pNext = enabled.pNext;
+			enabled.pNext = &enabledFault;
+			m_HasDeviceFault = true;
+		}
 
 		const float queuePriority = 1.0f;
 		std::vector<VkDeviceQueueCreateInfo> queueInfos;
@@ -957,6 +982,8 @@ namespace Strata
 			return false;
 		}
 		VULKAN_HPP_DEFAULT_DISPATCHER.init(vk::Device(m_Device));
+		if (m_HasDeviceFault && !VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceFaultInfoEXT)
+			m_HasDeviceFault = false; // Enabled, but the loader gives no entry point: nothing to ask
 		CheckBindlessTableSupport();
 
 		dispatch.vkGetDeviceQueue(m_Device, static_cast<uint32_t>(m_GraphicsFamily), 0, &m_GraphicsQueue);
@@ -1455,9 +1482,61 @@ namespace Strata
 	void VulkanGraphicsDevice::OnDeviceLost(const char* operation)
 	{
 		if (!m_DeviceLost)
-			ST_CORE_CRITICAL("The graphics device was lost ({}). Rendering stops; restart the application.", operation);
+		{
+			ST_CORE_CRITICAL("The graphics device was lost ({}) after {} frames. Rendering stops; restart the application.", operation, m_FrameIndex);
+			ReportDeviceFault();
+		}
 		m_DeviceLost = true;
 		m_ImageAcquired = false;
+	}
+
+	void VulkanGraphicsDevice::ReportDeviceFault()
+	{
+		if (!m_HasDeviceFault)
+		{
+			ST_CORE_ERROR("The device reports nothing about the loss: the driver lacks VK_EXT_device_fault");
+			return;
+		}
+		const auto& dispatch = VULKAN_HPP_DEFAULT_DISPATCHER;
+		// First the counts, then the records: the second call fills at most as many as the first reported.
+		VkDeviceFaultCountsEXT counts = { VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT };
+		VkResult result = dispatch.vkGetDeviceFaultInfoEXT(m_Device, &counts, nullptr);
+		if (result != VK_SUCCESS)
+		{
+			ST_CORE_ERROR("vkGetDeviceFaultInfoEXT failed: {}", nvrhi::vulkan::resultToString(result));
+			return;
+		}
+		std::vector<VkDeviceFaultAddressInfoEXT> addresses(counts.addressInfoCount);
+		std::vector<VkDeviceFaultVendorInfoEXT> vendorInfos(counts.vendorInfoCount);
+		const uint64_t vendorBinaryBytes = counts.vendorBinarySize;
+		counts.vendorBinarySize = 0;
+		VkDeviceFaultInfoEXT info = { VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT };
+		info.pAddressInfos = addresses.empty() ? nullptr : addresses.data();
+		info.pVendorInfos = vendorInfos.empty() ? nullptr : vendorInfos.data();
+		result = dispatch.vkGetDeviceFaultInfoEXT(m_Device, &counts, &info);
+		if (result != VK_SUCCESS && result != VK_INCOMPLETE)
+		{
+			ST_CORE_ERROR("vkGetDeviceFaultInfoEXT failed: {}", nvrhi::vulkan::resultToString(result));
+			return;
+		}
+
+		VulkanDeviceFault fault;
+		// The descriptions are fixed arrays, terminated within them.
+		const auto text = [](const char* characters) { return std::string(characters, std::find(characters, characters + VK_MAX_DESCRIPTION_SIZE, '\0')); };
+		fault.Description = text(info.description);
+		fault.VendorBinaryBytes = vendorBinaryBytes;
+		for (uint32_t index = 0; index < std::min<uint32_t>(counts.addressInfoCount, static_cast<uint32_t>(addresses.size())); index++)
+		{
+			const VkDeviceFaultAddressInfoEXT& address = addresses[index];
+			fault.Addresses.push_back({ static_cast<uint32_t>(address.addressType), address.reportedAddress, address.addressPrecision });
+		}
+		for (uint32_t index = 0; index < std::min<uint32_t>(counts.vendorInfoCount, static_cast<uint32_t>(vendorInfos.size())); index++)
+		{
+			const VkDeviceFaultVendorInfoEXT& vendor = vendorInfos[index];
+			fault.VendorInfos.push_back({ text(vendor.description), vendor.vendorFaultCode, vendor.vendorFaultData });
+		}
+		for (const std::string& line : FormatVulkanDeviceFault(fault))
+			ST_CORE_ERROR("{}", line);
 	}
 
 	bool VulkanGraphicsDevice::BeginFrame()
