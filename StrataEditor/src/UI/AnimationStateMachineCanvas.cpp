@@ -559,6 +559,18 @@ namespace Strata
 			Request("removeNodes", { { "nodes", std::move(ids) } });
 	}
 
+	void AnimationStateMachineCanvas::CancelInteraction()
+	{
+		m_Drag = DragMode::None;
+		m_LeftPressed = false;
+		m_OtherPressed = false;
+		m_PressedWithAlt = false;
+		m_PressedState = -1;
+		m_PressedTransition = -1;
+		m_Dragged.assign(m_States.size(), false);
+		m_DragOffset = glm::vec2(0.0f);
+	}
+
 	void AnimationStateMachineCanvas::HandleInput(const AnimationGraphData& data, bool hovered, const ImVec2& mouse)
 	{
 		const ImGuiIO& io = ImGui::GetIO();
@@ -1014,11 +1026,7 @@ namespace Strata
 		if (version != m_LayoutVersion || otherMachine || fontSize != m_LayoutFontSize || &data != m_LayoutData)
 		{
 			if (otherMachine)
-			{
-				m_Drag = DragMode::None;
-				m_LeftPressed = false;
-				m_OtherPressed = false;
-			}
+				CancelInteraction();
 			RebuildLayout(data, machine);
 			m_LayoutVersion = version;
 			m_LayoutMachine = machine;
@@ -1072,6 +1080,14 @@ namespace Strata
 			m_CenterOn.clear();
 		}
 
+		// A press waits for its release, which only a frame that draws the canvas sees. A canvas that missed a frame (a state's
+		// or transition's graph was shown, as the double click that opens one does, or the panel was hidden) drops what it had:
+		// kept, the next frame it draws would start dragging the state pressed then to wherever the mouse is now (to the
+		// breadcrumb that led back).
+		const int frame = ImGui::GetFrameCount();
+		if (frame > m_InputFrame + 1)
+			CancelInteraction();
+		m_InputFrame = frame;
 		ImGui::InvisibleButton("##Canvas", canvasSize, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
 		const bool hovered = ImGui::IsItemHovered();
 		m_Focused = ImGui::IsWindowFocused();

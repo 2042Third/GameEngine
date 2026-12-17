@@ -6297,7 +6297,12 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   the "Any state" box adds a transition `AnimationGraphEdit::CheckTransition` allows (green while it would, red
   otherwise), a double click opens a state's or transition's graph (and on the flow canvas a state machine node's
   states), and the menus add states, set the entry state, add a transition from any state and delete. A location that
-  goes away (undo, another client) shows the root graph.
+  goes away (undo, another client) shows the root graph. A canvas keeps a press or a drag only while it draws every
+  frame: one that missed a frame (another level was shown, the panel was hidden) drops it, since it never saw the
+  release, so the node or state pressed by the double click that opened a level stays put when the breadcrumbs lead
+  back (it followed the mouse to the breadcrumb before 0.10.0). A breadcrumb that leads up selects the machine node,
+  state or transition whose level was left (as Blender keeps a group node selected after Tab leads out of it), without
+  centering the view on it.
 - **The graph editor's other panels** (closed until opened from the Graph panel's toolbar; docked around the graph as in
   Esoterica: parameters and bone masks with the Hierarchy, properties with the Inspector, validation and the debugger
   with the Console, so that no node holds more tabs than it shows) share that state and edit only through the animgraph

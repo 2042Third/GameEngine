@@ -126,7 +126,12 @@ namespace Strata
 			}
 			else if (UI::LinkButton(key.c_str(), m_Crumbs[index].Label))
 			{
+				// Up to a level, with the machine node, state or transition the person came out of selected, as Blender keeps a
+				// group node selected after Tab leads out of it: its properties stay shown, and the view stays as it was.
+				const AnimationGraphNavigation::Location& below = m_Crumbs[index + 1].Where;
+				std::string cameFrom = below.IsStateMachine() ? below.Machine : below.Graph;
 				state.SetLocation(m_Crumbs[index].Where);
+				state.SetSelection({ std::move(cameFrom) });
 			}
 		}
 	}

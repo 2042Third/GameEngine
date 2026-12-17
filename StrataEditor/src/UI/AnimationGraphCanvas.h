@@ -211,6 +211,8 @@ namespace Strata
 		glm::vec2 GetInputPosition(size_t node, uint32_t input) const;
 		glm::vec2 GetOutputPosition(size_t node) const;
 		void UpdateHover(const ImVec2& mouse);
+		// Ends a press or drag without what its release would do (no edit, no selection change).
+		void CancelInteraction();
 		void HandleInput(const AnimationGraphData& data, const AnimationNodeRegistry& registry, bool hovered, const ImVec2& mouse);
 		void DrawGrid(ImDrawList& drawList) const;
 		// While the graph holds nothing but its Result: "Right-click or Shift+A to add a node" in the canvas's middle.
@@ -273,6 +275,7 @@ namespace Strata
 		int32_t m_HoveredLink = -1;
 
 		// Interaction.
+		int m_InputFrame = -1; // The ImGui frame whose input the canvas handled last
 		DragMode m_Drag = DragMode::None;
 		bool m_LeftPressed = false;  // A left press on the canvas waits to become a click or a drag
 		bool m_OtherPressed = false; // A right or middle press, the same

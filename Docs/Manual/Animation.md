@@ -32,10 +32,10 @@ scene, not a property of this one (the Scene view's **Camera** chip offers the s
 ## The Animation Graph panel
 
 The panel shows one graph at a time; the breadcrumbs above it lead back from a state or transition to the graph that
-holds it. Its toolbar opens the panels the graph editor docks around it: **Parameters**, **Properties** (of the
-selected node, state or transition), **Validation**, **Bone masks** and **Debugger** (see [Checking it in
-play](#checking-it-in-play)). A banner says why the graph does not compile
-while it does not; the character then plays its Animator's clip instead.
+holds it, with the state machine, state or transition you came out of selected and the view as you left it. Its
+toolbar opens the panels the graph editor docks around it: **Parameters**, **Properties** (of the selected node, state
+or transition), **Validation**, **Bone masks** and **Debugger** (see [Checking it in play](#checking-it-in-play)). A
+banner says why the graph does not compile while it does not; the character then plays its Animator's clip instead.
 
 - **Starting a graph:** a new graph has only its result; the banner says "Connect a pose to Result". Select a
   character (an entity with an Animator) and press **Start from the model's clips**: it adds a state machine with a
