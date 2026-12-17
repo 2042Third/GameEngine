@@ -4511,6 +4511,14 @@ editor, previewed in the Scene view while the scene is edited.
     merged behind the editor's own glyphs between frames (`EditorFonts::BeginLoadingFallback`, `UpdateFallback`).
     Characters beyond ASCII in the sources are their `\x` escapes or plain UTF-8, never UTF-8 encoded twice (a middle dot
     pasted through a Latin-1 tool shows as "A circumflex, dot"): `Editor.UI.Source` scans every editor source for it.
+  - Numbers that change while they are read (a frame rate, a time, a count) sit in slots as wide as the widest they
+    show, right-aligned (`UI::TextSlot` in `UI::Pill` or `UI::SlottedText`; `UI::CalcDigitsWidth` measures the font's
+    widest digit, as a font's digits need not all be as wide; `UI::CalcCountWidth` a count's up to a value), and words
+    or icons that come and go take a fixed slot or the place of another: whatever follows them on their line never moves
+    (the status bar's pills, the Performance panel's summary, whose busy threads give way with an ellipsis before its
+    buttons and show whole while hovered). A slot may be sized to what a number usually shows where a rarer, longer
+    value only widens it while it lasts and what follows gives way (the summary). A slot's `ProbeKey` records where its
+    text is drawn, for tests.
   - Controls come from the widget kit (`UI/Widgets.h`: toolbar, icon and action buttons, links, chips, status pills,
     section headers, headings, cards and entry cards, text fields, copyable code, the brand mark, modal dialogs); every
     kit widget records its rectangle in `UI::ItemProbe` under its id. A field whose text becomes an edit when it ends (a
@@ -4576,12 +4584,19 @@ editor, previewed in the Scene view while the scene is edited.
     85% of it and Cinnabar beyond it or on failures; click to open the Streaming panel), bodies of the running game
     without collision (`N bodies without collision`, Cinnabar, only while its physics world is at its growth limit with
     bodies waiting; click to open the Streaming panel's Physics section, scrolled into view). The frame pill (`ms · FPS · J
-    jobs`, jobs running or queued averaged over 60 frames) opens the Performance panel. Where the pills' full texts do
-    not fit side by side (a window about 1,000 points wide with every stream's pill) they all show compact ones, until the
-    full ones fit with a margin again (`EditorLayer::StatusPillText`: who is connected without the port, the class count
-    without the module, how many controls are held, no memory or jobs; the tooltips keep the details): a new pill passes
-    its texts through it. Panels collect what the status bar shows about them in `OnUpdate`, which runs while they are
-    closed. Widgets drawn every frame write tooltips that take work (formatted statistics) only while they show
+    jobs`, jobs running or queued averaged over 60 frames) opens the Performance panel; it keeps one width whatever its
+    numbers (the work time to 999.9 ms, the rate to 9999 FPS, the jobs to 999 in slots, see the Editor UI rules) and shows
+    idle as a moon in place of its gauge (its tooltip's last line says which), so the pills after it never move as the
+    rate goes between idle and full. The pills of other numbers that change while they show keep one width the same way:
+    the assets pill (the counts in slots as wide as the registered count, the memory in one as wide as the largest
+    budget, the pool's name and budget in slots as wide as the widest of theirs; the scan, scene open and import parts
+    before them come and go at their own widths), the saving pill's percent and the build's seconds. Where the pills'
+    full texts do not fit side by side (a window about 1,000 points wide with every stream's pill) they all show compact
+    ones, until the full ones fit with a margin again (`EditorLayer::StatusPillText`: who is connected without the port,
+    the class count without the module, how many controls are held, no memory or jobs; the tooltips keep the details): a
+    new pill passes its texts through it, and a pill of slots counts its full width with `EditorLayer::CountStatusPill`.
+    Panels collect what the status bar shows about them in `OnUpdate`, which runs while they are closed.
+    Widgets drawn every frame write tooltips that take work (formatted statistics) only while they show
     (`UI::IsTooltipDue`). `editor.showPanel {panel, scripts?, search?}` (registered by
     `EditorLayer`, like `editor.showDialog {dialog: "export" | "newProject" | "openSample" | "recovery" | "newScript" |
     "preferences" | "externalEditor" | "shortcuts" | "about", section?}`, the commands of the window itself) opens a docked panel and

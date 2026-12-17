@@ -18,7 +18,9 @@
 #include <cmath>
 #include <cstdint>
 #include <iterator>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Strata::UI
@@ -61,6 +63,32 @@ namespace Strata::UI
 		void AddText(ImDrawList* drawList, const ImVec2& position, const ImVec4& color, std::string_view text, bool vivid = false)
 		{
 			drawList->AddText(position, ToDrawColor(color, vivid), text.data(), text.data() + text.size());
+		}
+
+		// Draws the slots side by side from `position`.
+		void AddSlottedText(ImDrawList* drawList, ImVec2 position, const ImVec4& color, std::span<const TextSlot> slots)
+		{
+			for (const TextSlot& slot : slots)
+			{
+				const float textWidth = ImGui::CalcTextSize(slot.Text.data(), slot.Text.data() + slot.Text.size()).x;
+				const float width = std::max(slot.Width, textWidth);
+				const ImVec2 textPosition(position.x + (slot.AlignRight ? width - textWidth : 0.0f), position.y);
+				AddText(drawList, textPosition, color, slot.Text);
+				if (!slot.ProbeKey.empty())
+				{
+					ItemProbe::RecordRect(slot.ProbeKey, textPosition, ImVec2(textPosition.x + textWidth, textPosition.y + ImGui::GetFontSize()), true, ToColorU32(color),
+						slot.Text);
+				}
+				position.x += width;
+			}
+		}
+
+		std::string JoinSlots(std::span<const TextSlot> slots)
+		{
+			std::string text;
+			for (const TextSlot& slot : slots)
+				text += slot.Text;
+			return text;
 		}
 
 		bool DrawButton(const char* id, const char* icon, const char* label, const char* tooltip, const ButtonStyle& style)
@@ -349,17 +377,79 @@ namespace Strata::UI
 
 	float CalcPillWidth(const char* icon, std::string_view text)
 	{
-		const ImGuiStyle& style = ImGui::GetStyle();
-		return style.FramePadding.x * 2.0f + ImGui::CalcTextSize(icon).x + style.ItemInnerSpacing.x
-			+ ImGui::CalcTextSize(text.data(), text.data() + text.size()).x;
+		const TextSlot slot { text };
+		return CalcPillWidth(icon, std::span<const TextSlot>(&slot, 1));
 	}
 
 	bool Pill(const char* id, const char* icon, std::string_view text, const ImVec4& color, const char* tooltip)
 	{
+		const TextSlot slot { text };
+		return Pill(id, icon, std::span<const TextSlot>(&slot, 1), color, tooltip);
+	}
+
+	float CalcDigitsWidth(std::string_view pattern)
+	{
+		// The pattern with each digit in every digit's place, measured whole as it would be drawn: the widest of them. A digit
+		// measured alone would not do, as a text's width is rounded up to whole pixels once, not per character ("4" and "0"
+		// both round to 7 pixels where "4444" is a pixel wider than "0000").
+		std::string text(pattern);
+		float widest = 0.0f;
+		for (char digit = '0'; digit <= '9'; digit++)
+		{
+			for (size_t index = 0; index < pattern.size(); index++)
+			{
+				if (pattern[index] == '0')
+					text[index] = digit;
+			}
+			widest = std::max(widest, ImGui::CalcTextSize(text.data(), text.data() + text.size()).x);
+		}
+		return widest;
+	}
+
+	float CalcCountWidth(uint64_t largest)
+	{
+		size_t digits = 1;
+		for (uint64_t rest = largest / 10; rest > 0; rest /= 10)
+			digits++;
+		return CalcDigitsWidth(std::string(digits, '0'));
+	}
+
+	float CalcTextSlotsWidth(std::span<const TextSlot> slots)
+	{
+		float width = 0.0f;
+		for (const TextSlot& slot : slots)
+			width += std::max(slot.Width, ImGui::CalcTextSize(slot.Text.data(), slot.Text.data() + slot.Text.size()).x);
+		return width;
+	}
+
+	void SlottedText(std::span<const TextSlot> slots, const ImVec4& color)
+	{
+		// As ImGui::Text places a line: on the line's text baseline (AlignTextToFramePadding), one item as wide as the slots.
+		ImGuiWindow* window = ImGui::GetCurrentWindow();
+		if (window->SkipItems)
+			return;
+		const ImVec2 position(window->DC.CursorPos.x, window->DC.CursorPos.y + window->DC.CurrLineTextBaseOffset);
+		const ImVec2 size(CalcTextSlotsWidth(slots), ImGui::GetTextLineHeight());
+		const ImRect bounds(position, ImVec2(position.x + size.x, position.y + size.y));
+		ImGui::ItemSize(size, 0.0f);
+		if (!ImGui::ItemAdd(bounds, 0))
+			return;
+		AddSlottedText(window->DrawList, position, color, slots);
+	}
+
+	float CalcPillWidth(const char* icon, std::span<const TextSlot> slots, float iconWidth)
+	{
+		const ImGuiStyle& style = ImGui::GetStyle();
+		return style.FramePadding.x * 2.0f + std::max(iconWidth, ImGui::CalcTextSize(icon).x) + style.ItemInnerSpacing.x + CalcTextSlotsWidth(slots);
+	}
+
+	bool Pill(const char* id, const char* icon, std::span<const TextSlot> slots, const ImVec4& color, const char* tooltip, float iconWidth)
+	{
 		const ImGuiStyle& style = ImGui::GetStyle();
 		const float height = ImGui::GetFrameHeight();
-		const ImVec2 iconSize = ImGui::CalcTextSize(icon);
-		const float width = CalcPillWidth(icon, text);
+		const float iconTextWidth = ImGui::CalcTextSize(icon).x;
+		const float iconSlot = std::max(iconWidth, iconTextWidth);
+		const float width = CalcPillWidth(icon, slots, iconWidth);
 
 		const bool pressed = ImGui::InvisibleButton(id, ImVec2(width, height));
 		const bool hovered = ImGui::IsItemHovered();
@@ -374,11 +464,11 @@ namespace Strata::UI
 		drawList->AddRectFilled(pillMin, pillMax, ToDrawColor(WithAlpha(color, hovered ? 0.24f : 0.13f)), (pillMax.y - pillMin.y) * 0.5f);
 		const float textY = min.y + (height - ImGui::GetFontSize()) * 0.5f;
 		const float iconX = min.x + style.FramePadding.x;
-		AddText(drawList, ImVec2(iconX, textY), color, icon);
-		AddText(drawList, ImVec2(iconX + iconSize.x + style.ItemInnerSpacing.x, textY), color, text);
+		AddText(drawList, ImVec2(iconX + (iconSlot - iconTextWidth) * 0.5f, textY), color, icon);
+		AddSlottedText(drawList, ImVec2(iconX + iconSlot + style.ItemInnerSpacing.x, textY), color, slots);
 
 		ShowTooltip(tooltip);
-		ItemProbe::Record(id, true, ToColorU32(color), text);
+		ItemProbe::Record(id, true, ToColorU32(color), JoinSlots(slots));
 		return pressed;
 	}
 

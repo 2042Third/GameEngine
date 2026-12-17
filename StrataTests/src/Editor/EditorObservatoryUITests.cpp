@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <optional>
 #include <set>
 #include <string>
@@ -643,6 +644,69 @@ TEST_SUITE("Editor.UI")
 		CHECK(editor.GetPillColor("Status.Assets") == ToColor(colors.TextSecondary));
 	}
 
+	TEST_CASE("The assets pill keeps one width as its counts, memory and pool change, so the pills after it stay in place")
+	{
+		// The counts and the memory change as assets stream: they sit in slots as wide as the registered count and the largest
+		// budget, and the pool shown and its budget in slots as wide as the widest of theirs.
+		const ImGuiHarness::Specification windows[] = { { ImVec2(1600.0f, 900.0f), 1.0f }, { ImVec2(2400.0f, 1350.0f), 1.5f } };
+		for (const ImGuiHarness::Specification& window : windows)
+		{
+			CAPTURE(window.ContentScale);
+			HarnessEditor editor(window, WithFeatureProject("EditorUIAssetsPillWidth"));
+			editor.Frames(2);
+			// Budgets that stay (no graphics device here: the pools have none until they are set); every pool comfortable, the
+			// pill shows the texture pool.
+			editor.Run("asset.setBudget", { { "gpuTexturesMB", 900 }, { "cpuMB", 900 } });
+			editor.Frames(2);
+			struct Placement
+			{
+				std::string Text;
+				float AssetsRight = 0.0f;
+				float NextLeft = 0.0f;
+			};
+			const auto measure = [&]()
+			{
+				const std::optional<UI::ItemProbe::Item> assets = UI::ItemProbe::Find("Status.Assets");
+				const std::optional<UI::ItemProbe::Item> next = UI::ItemProbe::Find("Status.Automation");
+				REQUIRE(assets.has_value());
+				REQUIRE(next.has_value());
+				MESSAGE("'" << assets->Text << "' to " << assets->Max.x << ", the next pill from " << next->Min.x);
+				return Placement { assets->Text, assets->Max.x, next->Min.x };
+			};
+			const Placement first = measure();
+			CHECK(first.Text.ends_with(" textures 0/900 MB"));
+
+			// What the project's materials, animations and sounds need, loaded: more assets ready, more memory in use.
+			EditorAssetManager& assets = *editor.Context().GetAssetManager();
+			for (const AssetMetadata& metadata : assets.GetAllMetadata())
+			{
+				if (metadata.Type == AssetType::Material || metadata.Type == AssetType::AnimationController || metadata.Type == AssetType::AnimationClip
+					|| metadata.Type == AssetType::AnimationClipSetup || metadata.Type == AssetType::Skeleton || metadata.Type == AssetType::AudioClip)
+				{
+					assets.LoadAssetSync(metadata.Handle);
+				}
+			}
+			editor.Frames(2);
+			const Placement loaded = measure();
+			const auto readyCount = [](const std::string& text) { return std::stoul(text.substr(0, text.find(' '))); };
+			CHECK(readyCount(loaded.Text) > readyCount(first.Text));
+
+			// Over a tiny CPU budget: the pill shows the CPU pool and its budget, in the slots of the texture pool's.
+			editor.Run("asset.setBudget", { { "cpuMB", 0.0001 } });
+			editor.Frames(2);
+			const Placement over = measure();
+			CHECK(over.Text.find(" CPU ") != std::string::npos);
+			CHECK(over.Text.ends_with("/0 MB"));
+
+			for (const Placement& placement : { loaded, over })
+			{
+				CAPTURE(placement.Text);
+				CHECK(placement.AssetsRight == first.AssetsRight);
+				CHECK(placement.NextLeft == first.NextLeft);
+			}
+		}
+	}
+
 	TEST_CASE("The Performance timeline is scaled to the usual frames and marks only frames that hitch")
 	{
 		FrameProfileSummary summary;
@@ -697,6 +761,97 @@ TEST_SUITE("Editor.UI")
 		CHECK((*copied)["frames"].get<uint32_t>() >= 8);
 		CHECK((*copied)["stages"].size() == perf["stages"].size());
 		CHECK((*copied)["stages"]["Assets.Update"]["avgMs"].get<float>() > 0.0f);
+	}
+
+	TEST_CASE("The Performance panel's summary keeps its numbers in slots, so what follows them stays in place")
+	{
+		// Frames of fractions of a millisecond at 120 frames per second, then of tens of milliseconds with a hitch of most of a
+		// second at 9 frames per second: the summary's numbers take slots as wide as the widest they usually show, so the busy
+		// threads and jobs after them stay in place, at 100% and at 150%, and the buttons at the line's end stay whole when the
+		// paused frames' label joins it, the busy threads then cut short and shown whole while hovered.
+		const ImGuiHarness::Specification windows[] = { { ImVec2(1600.0f, 900.0f), 1.0f }, { ImVec2(2400.0f, 1350.0f), 1.5f } };
+		for (const ImGuiHarness::Specification& window : windows)
+		{
+			CAPTURE(window.ContentScale);
+			HarnessEditor editor(window);
+			editor.Layer->DismissLauncher();
+			editor.Frames(2);
+			// The frame rate comes from the intervals between the profiler's frames: on a clock of the test's, it is exact.
+			FrameProfiler& profiler = FrameProfiler::Get();
+			int64_t time = 0;
+			profiler.SetClock([&time]() { return time; });
+			struct RestoreClock
+			{
+				~RestoreClock() { FrameProfiler::Get().SetClock({}); }
+			} restoreClock;
+			OpenPerformancePanel(editor);
+			// Frames whose work took `workSeconds`, `intervalSeconds` apart.
+			const auto work = [&](int count, double workSeconds, double intervalSeconds)
+			{
+				for (int frame = 0; frame < count; frame++)
+				{
+					profiler.BeginFrame();
+					editor.Frames(1);
+					time += static_cast<int64_t>(intervalSeconds * 1e9);
+					profiler.EndFrame(workSeconds);
+				}
+			};
+			struct Placement
+			{
+				std::string Summary;
+				float SummaryRight = 0.0f;
+				float BusyLeft = 0.0f;
+			};
+			// A hitch, then frames for several of the summary's refresh periods: the summary shown covers the hitch and at least 45
+			// frames.
+			const auto measure = [&](double workSeconds, double hitchSeconds, double intervalSeconds)
+			{
+				profiler.Reset();
+				work(1, hitchSeconds, intervalSeconds);
+				work(59, workSeconds, intervalSeconds);
+				const std::optional<UI::ItemProbe::Item> summary = UI::ItemProbe::Find("Performance.Summary");
+				const std::optional<UI::ItemProbe::Item> busy = UI::ItemProbe::Find("Performance.Busy");
+				REQUIRE(summary.has_value());
+				REQUIRE(busy.has_value());
+				MESSAGE("'" << summary->Text << "' to " << summary->Max.x << ", the busy threads from " << busy->Min.x);
+				return Placement { summary->Text, summary->Max.x, busy->Min.x };
+			};
+			const Placement fast = measure(0.0004, 0.0004, 1.0 / 120.0);
+			CHECK(fast.Summary == "Frame 0.40 ms \xC2\xB7 p95 0.40 \xC2\xB7 max 0.40 \xC2\xB7 120 FPS");
+			// Each number at the most digits of its slot: frames of 40 ms and one of 900 ms average between 54 and 60 ms.
+			const Placement slow = measure(0.040, 0.900, 1.0 / 9.0);
+			CHECK(slow.Summary.starts_with("Frame 5"));
+			CHECK(slow.Summary.find(" ms \xC2\xB7 p95 40.00 \xC2\xB7 max 900.00 \xC2\xB7 9 FPS") == std::string_view("Frame 00.00").size());
+			CHECK(slow.SummaryRight == fast.SummaryRight);
+			CHECK(slow.BusyLeft == fast.BusyLeft);
+
+			// Paused, the frames' label joins the line: the busy threads give way, and Pause and Copy as JSON at its end stay
+			// whole in the editor's default layout.
+			REQUIRE(editor.Click("Performance.Pause"));
+			work(4, 0.120, 1.0 / 9.0);
+			REQUIRE(UI::ItemProbe::Find("Performance.Paused").has_value());
+			ImGuiWindow* panelWindow = editor.FindPanelWindow(EditorPanels::c_Performance);
+			REQUIRE(panelWindow);
+			for (const char* button : { "Performance.Pause", "Performance.CopyJson" })
+			{
+				CAPTURE(button);
+				const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(button);
+				REQUIRE(item.has_value());
+				CHECK(IsVisibleIn(*item, *panelWindow));
+			}
+			// Cut short, the busy threads show whole while hovered.
+			const std::optional<UI::ItemProbe::Item> busy = UI::ItemProbe::Find("Performance.Busy");
+			REQUIRE(busy.has_value());
+			CAPTURE(busy->Text);
+			REQUIRE(busy->Text.ends_with("\xE2\x80\xA6"));
+			editor.Harness.MoveMouse(busy->GetCenter());
+			editor.Frames(8, 0.1f);
+			const std::optional<UI::ItemProbe::Item> tooltip = UI::ItemProbe::Find("Performance.BusyTooltip");
+			REQUIRE(tooltip.has_value());
+			CHECK(tooltip->Text.starts_with(busy->Text.substr(0, busy->Text.size() - 3)));
+			CHECK(tooltip->Text.ends_with(" queued"));
+			profiler.Reset();
+		}
 	}
 
 	TEST_CASE("The Performance panel shows the GPU's frames under the CPU's, and the frame pill what bounds them")

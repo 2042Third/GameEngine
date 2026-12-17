@@ -80,6 +80,7 @@
 #include <cmath>
 #include <cstring>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -99,6 +100,18 @@ namespace Strata
 		constexpr const char* c_Separator = " \xC2\xB7 ";
 		// Frames the frame pill's tooltip summarizes for what bounds them: two seconds at 60 frames per second.
 		constexpr uint32_t c_FramePillBoundFrames = 120;
+		// The frame pill's numbers, each right-aligned in a slot as wide as the widest it shows (UI::CalcDigitsWidth): the
+		// work time up to 999.9 ms, the frame rate up to 9999 frames per second, the jobs up to 999.
+		constexpr std::string_view c_FramePillMilliseconds = "000.0";
+		constexpr std::string_view c_FramePillFramesPerSecond = "0000";
+		constexpr std::string_view c_FramePillJobs = "000";
+		// The frame pill's compact form is its first slots: the time and the rate, without the jobs.
+		constexpr size_t c_FramePillCompactSlots = 5;
+		// The assets pill's loaded memory without budgets (no graphics device), up to 9999.9 MB.
+		constexpr std::string_view c_AssetsPillMegabytes = "0000.0";
+		// The saving pill's percent, and the seconds a script build has run (up to 999), in slots of their own.
+		constexpr std::string_view c_SavingPillPercent = "000";
+		constexpr std::string_view c_BuildPillSeconds = "000";
 
 		// The default layout, as fractions of the dock space: the viewport gets over 45% of a 3840 x 2054 window at 150%.
 		constexpr float c_HierarchyWidth = 0.15f;
@@ -2760,32 +2773,56 @@ namespace Strata
 
 	std::string_view EditorLayer::StatusPillText(const char* icon, std::string_view text, std::string_view compact)
 	{
+		const bool showCompact = CountStatusPill(UI::CalcPillWidth(icon, text));
+		return showCompact && !compact.empty() ? compact : text;
+	}
+
+	bool EditorLayer::CountStatusPill(float fullWidth)
+	{
 		if (m_StatusBarFullWidth > 0.0f)
 			m_StatusBarFullWidth += ImGui::GetStyle().ItemSpacing.x;
-		m_StatusBarFullWidth += UI::CalcPillWidth(icon, text);
-		return m_StatusBarCompact && !compact.empty() ? compact : text;
+		m_StatusBarFullWidth += fullWidth;
+		return m_StatusBarCompact;
 	}
 
 	void EditorLayer::DrawFramePill()
 	{
 		// Frame time: what a frame takes to run, not the interval the idle frame rate cap stretches it to; then the jobs the
 		// worker, I/O and background threads have in hand (averaged over the last second, so the count does not flicker).
+		// The pill keeps one width whatever its numbers show, so that the pills after it stay in place while the frame rate goes
+		// between the idle and the full rate: each number is right-aligned in a slot as wide as the widest it shows, the word
+		// after the jobs in one as wide as "jobs", and idle is told by the icon (in a slot as wide as the wider of the two),
+		// not by a word that comes and goes.
 		const PerformancePanel* performance = m_Panels.Get<PerformancePanel>(EditorPanels::c_Performance);
-		const std::string compact = fmt::format("{:.1f} ms{}{:.0f} FPS", m_FrameStats.WorkMilliseconds, c_Separator, m_FrameStats.FramesPerSecond);
-		std::string text = compact;
-		if (performance)
-		{
-			const long jobs = std::lround(performance->GetAverageJobsInFlight());
-			text += fmt::format("{}{} {}", c_Separator, jobs, jobs == 1 ? "job" : "jobs");
-		}
-		if (m_FrameStats.Idle)
-			text += std::string(c_Separator) + "idle";
-		const bool clicked = UI::Pill("Status.Frame", Icons::Gauge, StatusPillText(Icons::Gauge, text, compact), UI::GetThemeColors().TextSecondary);
+		const std::string milliseconds = fmt::format("{:.1f}", m_FrameStats.WorkMilliseconds);
+		const std::string framesPerSecond = fmt::format("{:.0f}", m_FrameStats.FramesPerSecond);
+		const long jobs = performance ? std::lround(performance->GetAverageJobsInFlight()) : 0;
+		const std::string jobCount = fmt::format("{}", jobs);
+		// The numbers record where they are drawn (Status.Frame.*), so tests see them end in place as they change.
+		const std::array<UI::TextSlot, 8> slots = {
+			UI::TextSlot { milliseconds, UI::CalcDigitsWidth(c_FramePillMilliseconds), true, "Status.Frame.Milliseconds" },
+			UI::TextSlot { " ms" },
+			UI::TextSlot { c_Separator },
+			UI::TextSlot { framesPerSecond, UI::CalcDigitsWidth(c_FramePillFramesPerSecond), true, "Status.Frame.FPS" },
+			UI::TextSlot { " FPS" },
+			UI::TextSlot { c_Separator },
+			UI::TextSlot { jobCount, UI::CalcDigitsWidth(c_FramePillJobs), true, "Status.Frame.Jobs" },
+			UI::TextSlot { jobs == 1 ? " job" : " jobs", ImGui::CalcTextSize(" jobs").x }
+		};
+		// Without the Performance panel, which counts the jobs, the compact form is all there is.
+		const std::span<const UI::TextSlot> compact(slots.data(), c_FramePillCompactSlots);
+		const std::span<const UI::TextSlot> full = performance ? std::span<const UI::TextSlot>(slots) : compact;
+		const char* icon = m_FrameStats.Idle ? Icons::Moon : Icons::Gauge;
+		const float iconWidth = std::max(ImGui::CalcTextSize(Icons::Gauge).x, ImGui::CalcTextSize(Icons::Moon).x);
+		const bool showCompact = CountStatusPill(UI::CalcPillWidth(icon, full, iconWidth));
+		const bool clicked = UI::Pill("Status.Frame", icon, showCompact ? compact : full, UI::GetThemeColors().TextSecondary, nullptr, iconWidth);
+		// The icon that tells idle from the full rate, for tests (the pill's probe records its text).
+		UI::ItemProbe::Record("Status.FrameIcon", true, 0, icon);
 		// Written only while it shows: the status bar is drawn every frame.
 		if (UI::IsTooltipDue())
 		{
 			std::string tooltip = "Frame time (what a frame takes to run, without waiting for the next one) and frame rate. While nothing happens the "
-				"editor redraws less often (idle) and returns to the full rate on input.";
+				"editor idles: it redraws less often (the gauge turns into a moon) and returns to the full rate on input.";
 			if (performance)
 			{
 				const JobSystemStats& stats = performance->GetJobStats();
@@ -2796,6 +2833,9 @@ namespace Strata
 			}
 			// What paces the frames, of the last two seconds' frames: summarized only while the tooltip shows.
 			tooltip += "\n" + PerformancePanel::DescribeBound(FrameProfiler::Get().Summarize(c_FramePillBoundFrames));
+			// The state now, on the last line: the editor goes idle while the pointer rests on the pill, and a line that changed at
+			// the top would move the lines being read.
+			tooltip += m_FrameStats.Idle ? "\nNow: idle (the moon), redrawing less often until input." : "\nNow: at the full rate (the gauge).";
 			UI::Tooltip(tooltip);
 			UI::ItemProbe::Record("Status.FrameTooltip", true, 0, tooltip);
 		}
@@ -2839,33 +2879,82 @@ namespace Strata
 		// memory when no pool has a budget (no device).
 		const std::optional<AssetMemoryPool> shownPool = GetMostPressuredPool(stats);
 		const BudgetPressure pressure = GetWorstPoolPressure(stats);
-		std::string memory = FormatMegabytes(stats.LoadedMemory);
-		if (shownPool)
-		{
-			memory = fmt::format("{} {:.0f}/{:.0f} MB", GetMemoryPoolShortName(*shownPool), static_cast<double>(GetPoolBytes(stats.Resident, *shownPool)) / c_BytesPerMB,
-				static_cast<double>(stats.Budgets.GetPoolBudget(*shownPool)) / c_BytesPerMB);
-		}
-		// Compact, without the memory (the tooltip lists every pool; the color still says how full the budgets are).
-		std::string compact = fmt::format("{} ready{}{} streaming", stats.LoadedAssets, c_Separator, stats.LoadingAssets);
+		// What happens for a while comes first, at its own width (it comes and goes with a scan, an open or imports).
+		std::string prefix;
 		// Imports in the background (a project opened with assets to import): their assets stream in once they finish.
 		const uint32_t importing = m_Context.GetAssetManager()->GetPendingImportCount();
 		if (importing > 0)
-			compact = fmt::format("{} importing{}{}", importing, c_Separator, compact);
+			prefix = fmt::format("{} importing{}", importing, c_Separator);
 		// A scene being opened (scene.open, a project's start scene) loads with everything it uses: the largest load while it
 		// lasts. Its progress counts its document as it is read, then what it uses in bytes.
 		if (m_Context.IsSceneLoading() && !m_Context.IsScanningAssets())
-			compact = fmt::format("Opening scene {:.0f}%{}{}", std::floor(m_Context.GetSceneLoadStatus().Progress * 100.0f), c_Separator, compact);
+			prefix = fmt::format("Opening scene {:.0f}%{}{}", std::floor(m_Context.GetSceneLoadStatus().Progress * 100.0f), c_Separator, prefix);
 		// The project's assets being scanned in the background come first: what needs them waits for it.
 		const std::optional<AssetScanProgress> scan = m_Context.GetAssetScanProgress();
 		if (scan)
-			compact = FormatAssetScan(*scan) + c_Separator + compact;
-		const std::string text = compact + c_Separator + memory;
+			prefix = FormatAssetScan(*scan) + c_Separator + prefix;
+
+		// The numbers change as assets stream (a camera that moves, a world's cells), so the pill keeps one width and the pills
+		// after it stay in place: the counts are right-aligned in slots as wide as the registered assets' count, the memory in
+		// use in one as wide as the largest budget, the pool's name and the budget in slots as wide as the widest of theirs.
+		const std::string ready = fmt::format("{}", stats.LoadedAssets);
+		const std::string loading = fmt::format("{}", stats.LoadingAssets);
+		const float countWidth = UI::CalcCountWidth(stats.RegisteredAssets);
+		uint64_t largestBudgetMB = 0;
+		for (AssetMemoryPool pool : c_AssetMemoryPools)
+		{
+			const uint64_t budget = stats.Budgets.GetPoolBudget(pool);
+			if (budget != AssetResidencyBudgets::c_Unlimited)
+				largestBudgetMB = std::max(largestBudgetMB, static_cast<uint64_t>(std::llround(static_cast<double>(budget) / c_BytesPerMB)));
+		}
+		float poolNameWidth = 0.0f;
+		for (AssetMemoryPool pool : c_AssetMemoryPools)
+			poolNameWidth = std::max(poolNameWidth, ImGui::CalcTextSize(GetMemoryPoolShortName(pool)).x);
+		std::string usedMB;
+		std::string budgetMB;
+		if (shownPool)
+		{
+			usedMB = fmt::format("{:.0f}", static_cast<double>(GetPoolBytes(stats.Resident, *shownPool)) / c_BytesPerMB);
+			budgetMB = fmt::format("{:.0f} MB", static_cast<double>(stats.Budgets.GetPoolBudget(*shownPool)) / c_BytesPerMB);
+		}
+		else
+		{
+			usedMB = fmt::format("{:.1f}", static_cast<double>(stats.LoadedMemory) / c_BytesPerMB);
+		}
+		std::array<UI::TextSlot, 12> slots = {
+			UI::TextSlot { prefix },
+			UI::TextSlot { ready, countWidth, true },
+			UI::TextSlot { " ready" },
+			UI::TextSlot { c_Separator },
+			UI::TextSlot { loading, countWidth, true },
+			UI::TextSlot { " streaming" },
+			UI::TextSlot { c_Separator }
+		};
+		// Compact, without the memory (the tooltip lists every pool; the color still says how full the budgets are).
+		constexpr size_t compactSlots = 6;
+		size_t slotCount = compactSlots + 1;
+		if (shownPool)
+		{
+			slots[slotCount++] = UI::TextSlot { GetMemoryPoolShortName(*shownPool), poolNameWidth, true };
+			slots[slotCount++] = UI::TextSlot { " " };
+			slots[slotCount++] = UI::TextSlot { usedMB, UI::CalcCountWidth(largestBudgetMB), true };
+			slots[slotCount++] = UI::TextSlot { "/" };
+			slots[slotCount++] = UI::TextSlot { budgetMB, UI::CalcCountWidth(largestBudgetMB) + ImGui::CalcTextSize(" MB").x };
+		}
+		else
+		{
+			slots[slotCount++] = UI::TextSlot { usedMB, UI::CalcDigitsWidth(c_AssetsPillMegabytes), true };
+			slots[slotCount++] = UI::TextSlot { " MB" };
+		}
+		const std::span<const UI::TextSlot> full(slots.data(), slotCount);
+		const std::span<const UI::TextSlot> compact(slots.data(), compactSlots);
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		// Failures matter most; then how full the budgets are (a comfortable budget is no news).
 		const ImVec4& color = stats.FailedAssets > 0 ? colors.Error
 			: (pressure == BudgetPressure::High || pressure == BudgetPressure::Over ? GetBudgetPressureColor(pressure) : colors.TextSecondary);
 		ImGui::SameLine();
-		const bool clicked = UI::Pill("Status.Assets", Icons::Package, StatusPillText(Icons::Package, text, compact), color);
+		const bool showCompact = CountStatusPill(UI::CalcPillWidth(Icons::Package, full));
+		const bool clicked = UI::Pill("Status.Assets", Icons::Package, showCompact ? compact : full, color);
 		// Written only while it shows: the status bar is drawn every frame.
 		if (UI::IsTooltipDue())
 		{
@@ -2918,13 +3007,19 @@ namespace Strata
 		if (saves.empty())
 			return;
 		const DocumentSaveStatus& first = saves.front();
-		const std::string percent = fmt::format("{:.0f}%", std::floor(first.Progress * 100.0f));
-		std::string text = fmt::format("Saving '{}' {}", first.Label, percent);
-		if (saves.size() > 1)
-			text += fmt::format("{}{} more queued", c_Separator, saves.size() - 1);
-		const std::string compact = "Saving " + percent;
+		// The percent right-aligned in a slot of its own, so the pills after it stay in place while the save goes on.
+		const std::string percent = fmt::format("{:.0f}", std::floor(first.Progress * 100.0f));
+		const float percentWidth = UI::CalcDigitsWidth(c_SavingPillPercent);
+		const std::string saving = fmt::format("Saving '{}' ", first.Label);
+		const std::string queued = saves.size() > 1 ? fmt::format("{}{} more queued", c_Separator, saves.size() - 1) : std::string();
+		const std::array<UI::TextSlot, 4> text = {
+			UI::TextSlot { saving }, UI::TextSlot { percent, percentWidth, true }, UI::TextSlot { "%" }, UI::TextSlot { queued }
+		};
+		const std::array<UI::TextSlot, 3> compact = { UI::TextSlot { "Saving " }, UI::TextSlot { percent, percentWidth, true }, UI::TextSlot { "%" } };
 		ImGui::SameLine();
-		const bool clicked = UI::Pill("Status.Saving", Icons::Save, StatusPillText(Icons::Save, text, compact), UI::GetThemeColors().Info);
+		const bool showCompact = CountStatusPill(UI::CalcPillWidth(Icons::Save, text));
+		const bool clicked = UI::Pill("Status.Saving", Icons::Save, showCompact ? std::span<const UI::TextSlot>(compact) : std::span<const UI::TextSlot>(text),
+			UI::GetThemeColors().Info);
 		if (UI::IsTooltipDue())
 		{
 			UI::Tooltip("Saving in the background: the editor goes on while the files are written; edits of the scene made meanwhile "
@@ -3029,9 +3124,15 @@ namespace Strata
 		{
 			// Clicking cancels: a build Play waits for, too (Play then does not start).
 			const bool forPlay = m_Context.GetPlayBuildID() == builder.GetCurrentID();
-			const std::string compact = fmt::format("Building {:.0f} s", builder.GetElapsedSeconds());
-			const std::string text = forPlay ? fmt::format("Building to play {:.0f} s", builder.GetElapsedSeconds()) : compact;
-			if (UI::Pill("Status.Scripts", Icons::LoaderCircle, StatusPillText(Icons::LoaderCircle, text, compact), colors.Info,
+			// The seconds right-aligned in a slot of their own, so the pills after it stay in place while the build runs.
+			const std::string seconds = fmt::format("{:.0f}", builder.GetElapsedSeconds());
+			const float secondsWidth = UI::CalcDigitsWidth(c_BuildPillSeconds);
+			const std::array<UI::TextSlot, 3> text = {
+				UI::TextSlot { forPlay ? "Building to play " : "Building " }, UI::TextSlot { seconds, secondsWidth, true }, UI::TextSlot { " s" }
+			};
+			const std::array<UI::TextSlot, 3> compact = { UI::TextSlot { "Building " }, UI::TextSlot { seconds, secondsWidth, true }, UI::TextSlot { " s" } };
+			const bool showCompact = CountStatusPill(UI::CalcPillWidth(Icons::LoaderCircle, text));
+			if (UI::Pill("Status.Scripts", Icons::LoaderCircle, showCompact ? std::span<const UI::TextSlot>(compact) : std::span<const UI::TextSlot>(text), colors.Info,
 				forPlay ? "The scripts changed: they build before the game plays (the output goes to the Console). Click to cancel."
 				: "The project's scripts are being built (the output goes to the Console). Click to cancel."))
 			{

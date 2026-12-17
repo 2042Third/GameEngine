@@ -257,6 +257,10 @@ namespace Strata
 		void Reset();
 		// How often Reset was called: GPU times are attached only to frames of the same reset count as their recording.
 		uint32_t GetResetCount() const { return m_ResetCount; }
+		// Replaces the clock (FrameProfilerSpecification::Clock; null for the steady clock): tests drive the process-wide
+		// profiler with a clock of their own. Forgets the recorded frames (Reset), as an interval across the change would mean
+		// nothing. The frame thread, between frames.
+		void SetClock(std::function<int64_t()> clock);
 	private:
 		friend class FrameProfileSnapshot;
 
