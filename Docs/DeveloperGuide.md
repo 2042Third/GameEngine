@@ -7060,12 +7060,13 @@ probe-field levels and local lights follow.
   voxels on the shared wall). The trilinear absorption stays: cells alone (a march absorbing nothing between them) let
   the paired rooms' walls read 12 nits. `FieldReduce`'s rays of a probe with parents march without the cells (`MarchRay`'s
   `cells`), at the fine step at every level: the cells cost them 0.44 ms at 3840 x 2160, and with them a stopping prop's
-  light left its two forms' range by 7.0% (bound 4.5%) against 4.2% without. Their own stretch (cascade 0's interval and
+  light left its two forms' range by 7.1% (bound 4.5%) against 3.9% without. Their own stretch (cascade 0's interval and
   overlap, 1 m at High and 2 m at Low) has no cell stops, only the parents' rays past it do: the paired rooms' room B at Low
-  reads up to 0.079 of room A's light there (main 0.082; 0.098 with the coarse step), Low's 0.2 m voxels holding the 0.2 m
-  walls whole, which the cells in these rays do not change (wave 11: cells against movers in cascade 0). With the cell march the sealed room reads 0 inside at High and
-  Ultra on the grid, at most 0.00028 of the open room's light (the nineteen points' mean, Low at a half spacing's offset with
-  every bounce) and 0.0036 at its brightest point; the paired rooms' room B at most 0.00019 of room A's at High and Ultra.
+  reads up to 0.090 of room A's light there in the third frame (main 0.082), Low's 0.2 m voxels holding the 0.2 m walls
+  whole, and the cells in these rays make it 0.0996 (wave 11: cells against movers in cascade 0). With the cell march the
+  sealed room reads 0 inside at High and Ultra on the grid, at most 0.00028 of the open room's light (the nineteen points'
+  mean, Low at a half spacing's offset with every bounce) and 0.0036 at its brightest point; the paired rooms' room B at
+  most 0.00019 of room A's at High and Ultra.
   Its cost, against the march without the cells (`GPU.RadianceCascades` at 3840 x 2160, medians of three interleaved
   rounds): the sun room 4.89 to 6.17 ms and the yard 4.83 to 6.15 ms at High, 7.80 to 10.66 and 7.66 to 10.06 ms at Ultra;
   memory 47.0 MiB at High, 10.5 MiB at Low (above). Each pass marches from one call site: a second call of the cell march
@@ -7424,8 +7425,10 @@ probe-field levels and local lights follow.
     `c_GIHistoryCycleDelayFrames` (5) more (`GlobalIllumination::GetHistoryCycleFrame`, `HistoryLimits.w`), cascade 0's
     probes average whole cycles: the first means restart at each cycle's first frame; during the first cycle what is drawn
     eases toward its mean so far, and at every cycle's end it takes the cycle's mean whole and holds it, bit for bit, while
-    the next cycle collects. The probe's stage is the fraction of its state's frame count (whole frames). Inside a cycle
-    the change test does not shorten the history (a frame lies off a part of a cycle by the pattern, not a change); any
+    the next cycle collects. A probe in the cycles keeps its stage in the fraction of its state's negated frame count
+    (whole frames there); other probes keep their frames unrounded (rounded down, a probe near a mover took each frame at
+    1, 1/2 or 1/3, and the stopping prop's largest step while it moved read 4.26% against 3.16%). Inside a cycle the
+    change test does not shorten the history (a frame lies off a part of a cycle by the pattern, not a change); any
     change of the light's inputs ends the cycles instead, and a probe leaving them goes on from what is drawn (its last
     whole cycle). A probe the field brings in, or one that started again, joins at a cycle's start once it holds a cycle.
     The delay: the climb's last frames still carry its step through the bounces (with none and GI-2's merge, the sun room

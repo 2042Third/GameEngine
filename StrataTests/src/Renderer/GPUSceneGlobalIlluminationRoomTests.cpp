@@ -1033,9 +1033,11 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		// too (correction 4).
 		// At High, at Ultra (High's field and the near probes, whose marches have their own compiled variants), within
 		// c_SealedBound, and at Low within c_PairedLowBound: there room B's floor by its own east wall, sunlit outside, reads up to
-		// 0.079 of room A's light (main 0.082; 0.098 while cascade 0's rays without the cells stepped c_GICoarseStepVoxels at the
-		// coarser levels), Low's 0.2 m voxels holding the 0.2 m walls whole; about 1.15 times that.
-		constexpr float c_PairedLowBound = 0.09f;
+		// 0.090 of room A's light in the third frame (main 0.082; 0.098 while cascade 0's rays without the cells stepped
+		// c_GICoarseStepVoxels at the coarser levels and 0.079 once they did not, both while the history's frames were rounded
+		// down to whole ones, which shortens the history in the bounces' climb), Low's 0.2 m voxels holding the 0.2 m walls whole;
+		// about 1.1 times that.
+		constexpr float c_PairedLowBound = 0.1f;
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SunRoomOptions room = DefaultRoom();
@@ -2467,16 +2469,16 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		// (c_GIMoverRestSeconds after its last step by the renderer's clock, not frames), the voxels fade over
 		// c_GIMoverFadeSeconds instead of changing in that frame, which stepped a point's light by 26.5% and 26.1% here (a
 		// second difference of 4.9% over the run):
-		// - the frame it starts changes nothing (c_StartStep), and the frames of the move step by at most c_MoveStep: 4.26%, 13
-		//   frames in, where the sun's walk lets go of the voxels that leave (it passes voxels under c_GITouchOccupancy), and at
-		//   most 2.88% once the fade is over (main 2.86% and 2.58%; neither the cells nor the history's whole cycles are the
-		//   difference: without the cells 4.23%, without the movers' cells or the whole cycles 4.26%); about 1.1 times the largest;
+		// - the frame it starts changes nothing (c_StartStep), and the frames of the move step by at most c_MoveStep: 2.94% while
+		//   the sun's walk lets go of the voxels that leave (it passes voxels under c_GITouchOccupancy), 3.16% once their fade is
+		//   over (main 2.86% and 2.58%); about 1.1 times the largest. With the history's frames rounded down to whole ones (the
+		//   history then took a frame near a mover at 1, 1/2 or 1/3 instead of its weight between) it read 4.26%;
 		// - no frame after the last step changes a point's light by more than c_HandoverStep (2.37%: the steps left are probes
 		//   whose way out of the box changes and voxels changing kind, a few a frame);
 		// - the largest second difference of the points' light over the whole run stays under c_Second (0.55%; the spec's flicker
 		//   measure, 2% for a steady move, which "A moving prop occludes the ground beside it" holds);
 		// - through the hand-over a point's light stays between the box's (the wait's last frame) and the voxels' (faded) but
-		//   for c_Excursion of its light (4.19%; main 4.01%).
+		//   for c_Excursion of its light (3.91%; main 4.01%).
 		// Faded, it is within c_Rested of a fresh renderer's resting prop that drew as many frames (the field's history: what its
 		// probes saw of the move has faded, and both histories turned alike).
 		GPUContext gpu;
@@ -2484,7 +2486,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		constexpr float c_Rested = 0.01f;
 		constexpr float c_FormStep = 0.25f;
 		constexpr float c_StartStep = 0.01f;
-		constexpr float c_MoveStep = 0.047f;
+		constexpr float c_MoveStep = 0.035f;
 		constexpr float c_HandoverStep = 0.06f;
 		constexpr float c_Second = 0.04f;
 		constexpr float c_Excursion = 0.045f;

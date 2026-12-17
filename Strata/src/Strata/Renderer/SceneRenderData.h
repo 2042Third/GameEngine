@@ -825,7 +825,8 @@ namespace Strata
 		constexpr float c_GINormalFixedPoint = 256.0f;   // Normals add as integers times this
 		// Marches step this many voxels of level 0 where they sample it, and marches without the cells (FieldReduce.comp's rays of
 		// a probe with parents) at every level: with the coarse step there the paired rooms' room B read 0.098 of room A's light
-		// at Low against 0.079 (main 0.082), for 0.08 ms at 3840 x 2160.
+		// at Low against 0.079 (both with the history's frames then rounded down to whole ones; main 0.082), for 0.08 ms at
+		// 3840 x 2160.
 		constexpr float c_GIStepVoxels = 0.75f;
 		// ... and this many of the coarser levels the cell march samples (the cascades' marches spend most of their steps there:
 		// High's GI 6.73 against 6.29 ms at 3840 x 2160 in the sun room; 1.0 let the sealed room's floor read 2.3 times its bound
