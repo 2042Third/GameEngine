@@ -3,6 +3,8 @@
 #include "Editor/HarnessEditor.h"
 
 #include "Editor/EditorContext.h"
+#include "Editor/EditorNotifications.h"
+#include "Editor/UndoStack.h"
 #include "UI/ItemProbe.h"
 
 #include <Strata/Asset/AssetManager.h>
@@ -108,13 +110,29 @@ namespace
 			Frames(2);
 		}
 
-		void PressChord(ImGuiKey key)
+		void PressChord(ImGuiKey key, bool shift = false)
 		{
 			Harness.SetKey(ImGuiMod_Ctrl, true);
+			if (shift)
+				Harness.SetKey(ImGuiMod_Shift, true);
 			Harness.SetKey(key, true);
 			Frames(1);
 			Harness.SetKey(key, false);
+			if (shift)
+				Harness.SetKey(ImGuiMod_Shift, false);
 			Harness.SetKey(ImGuiMod_Ctrl, false);
+			Frames(2);
+		}
+
+		// Opens the Edit menu and clicks its Undo or Redo item, which must be enabled and name the step.
+		void ClickEditMenu(std::string_view item, std::string_view label)
+		{
+			REQUIRE(Click("Menu.Edit"));
+			Frames(1);
+			const UI::ItemProbe::Item probe = Probe(item);
+			CHECK(probe.Enabled);
+			CHECK(probe.Text == label);
+			REQUIRE(Click(item));
 			Frames(2);
 		}
 
@@ -131,7 +149,6 @@ namespace
 			CHECK(dragged > ior);
 			CHECK(HistorySize() == history + 1);
 			CHECK(Context().GetUndoStack().GetUndoName() == "Edit Glass IOR");
-			// The Edit menu enables its Undo item by the same answer.
 			CHECK(Context().CanUndo());
 
 			PressChord(ImGuiKey_Z);
@@ -173,20 +190,73 @@ TEST_SUITE("Editor.UI.AssetInspector.MaterialUndo")
 	TEST_CASE("While the game plays, a material's edits are taken back by Ctrl+Z and redone by Ctrl+Y, and scene steps wait for play to stop")
 	{
 		MaterialUndoEditor editor;
-		editor.Run("play.start", { { "build", false } });
-		REQUIRE(editor.Context().IsPlaying());
+		// The toolbar's Play, as the person starts the game: the Game view comes forward with the keyboard.
+		REQUIRE(editor.Click("Toolbar.Play"));
 		editor.Frames(2);
+		REQUIRE(editor.Context().IsPlaying());
+		const UndoStack& undo = editor.Context().GetUndoStack();
+
+		// While the running game has the keyboard (Play gives it to the Game view), Ctrl+Z is the game's key: an agent's
+		// material.set stays.
+		editor.Run("material.set", { { "material", UUIDToJson(editor.Glass) }, { "properties", { { "Roughness", 0.9 } } } });
+		editor.Frames(2);
+		REQUIRE(editor.Context().IsGameInputActive());
+		const size_t position = undo.GetPosition();
+		editor.PressChord(ImGuiKey_Z);
+		CHECK(editor.Loaded().Roughness == 0.9f);
+		CHECK(undo.GetPosition() == position);
+		// With the keyboard in the Scene view, Ctrl+Z takes the step back and Ctrl+Shift+Z (Blender's redo) puts it back.
+		editor.Layer->GetPanels().Focus(EditorPanels::c_Viewport);
+		editor.Frames(3);
+		REQUIRE_FALSE(editor.Context().IsGameInputActive());
+		editor.PressChord(ImGuiKey_Z);
+		CHECK(editor.Loaded().Roughness == 0.5f);
+		CHECK(undo.GetPosition() == position - 1);
+		editor.PressChord(ImGuiKey_Z, true);
+		CHECK(editor.Loaded().Roughness == 0.9f);
+		CHECK(undo.GetPosition() == position);
+
+		// A drag and a typed value in the Asset tab.
 		editor.CheckDragAndTypedEdits();
+		const float dragged = editor.Loaded().IOR;
+
+		// The Edit menu names the step and takes it back and redoes it.
+		editor.ClickEditMenu("Menu.Edit.Undo", "Undo Edit Glass Metallic");
+		CHECK(editor.Loaded().Metallic == 0.0f);
+		editor.ClickEditMenu("Menu.Edit.Redo", "Redo Edit Glass Metallic");
+		CHECK(editor.Loaded().Metallic == 0.75f);
+		CHECK(editor.Loaded().IOR == dragged);
 
 		// Under the material's steps lies the pane's creation, a step of the edited scene: it waits until play stops.
 		editor.PressChord(ImGuiKey_Z);
 		editor.PressChord(ImGuiKey_Z);
+		editor.PressChord(ImGuiKey_Z);
 		CHECK(editor.Loaded().IOR == 1.5f);
+		CHECK(editor.Loaded().Roughness == 0.5f);
 		CHECK_FALSE(editor.Context().CanUndo());
+		// Ctrl+Z for it says so, naming the step, instead of doing nothing.
+		editor.Context().GetNotifications().Clear();
 		editor.PressChord(ImGuiKey_Z);
 		CHECK(static_cast<bool>(editor.Context().GetEditScene()->FindEntityByName("Pane")));
+		REQUIRE(editor.Context().GetNotifications().GetActive().size() == 1);
+		const EditorNotification& notice = editor.Context().GetNotifications().GetActive().front();
+		CHECK(notice.Title == "Undo waits until you stop the game");
+		CHECK(notice.Message.find("Undo of 'Create 'Pane'' waits until play stops") != std::string::npos);
+		// The Edit menu shows it greyed.
+		REQUIRE(editor.Click("Menu.Edit"));
+		editor.Frames(1);
+		CHECK_FALSE(editor.Probe("Menu.Edit.Undo").Enabled);
+		CHECK(editor.Probe("Menu.Edit.Undo").Text == "Undo Create 'Pane'");
+		CHECK(editor.Probe("Menu.Edit.Redo").Enabled);
+		editor.Harness.SetKey(ImGuiKey_Escape, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Escape, false);
+		editor.Frames(2);
+
 		editor.Run("play.stop");
 		editor.Frames(2);
+		// The material keeps what was undone in play.
+		CHECK(editor.Loaded().IOR == 1.5f);
 		editor.PressChord(ImGuiKey_Z);
 		CHECK_FALSE(static_cast<bool>(editor.Context().GetEditScene()->FindEntityByName("Pane")));
 	}

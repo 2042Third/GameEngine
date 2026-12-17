@@ -1329,8 +1329,9 @@ setting is one registration, and no other code learns of it.
   refuses): it sets the values and queues a write when it runs and when it is undone, changes no scene
   (`ChangesScene() == false`, so the scene stays saved) and goes with the rest of the history when a scene opens. Such
   commands are allowed while playing: the change is the project's, not the running copy's, so it stays after `play.stop`
-  and reports neither a `warning` nor `RunningCopy`; its step is undone once play stops (Undo and Redo apply only
-  asset document steps while playing).
+  and reports neither a `warning` nor `RunningCopy`; its step is undone once play stops (while playing, Undo and Redo
+  apply only the steps of the asset documents the running game reads as it plays: materials, effects, animation
+  controllers and clip setups).
 - **Exported games.** The export copies the project's sections into the game's manifest (`.stgame` version 5,
   `"Settings"` in the project file's form), refusing to export while a section a registered module claims is invalid;
   sections no module of the build claims go as they are stored. `GameManifest` keeps them unvalidated (bounded at 1 MiB),
@@ -4753,8 +4754,10 @@ editor, previewed in the Scene view while the scene is edited.
   (`AssetDocumentAction` of a material, an effect, an animation controller or a clip setup), which it shows at once, so a
   material tweaked in play is taken back in play; a step of the edited scene (or a group with one), of the project's
   settings, of asset files, of a world's document (its streaming read it at play start) or a prefab's waits until play
-  stops, and the command says why (`EditorContext::CanUndo`/`CanRedo` gate the shortcuts, the Edit menu and the Activity
-  panel's Undo to here). Continuous edits merge
+  stops, and the command says why (`EditorContext::DescribeWaitForPlay`). `EditorContext::CanUndo`/`CanRedo` gate the
+  shortcuts and the Edit menu, `CanUndoTo` the Activity panel's Undo to here; a shortcut pressed for a step that waits
+  posts a toast with that reason, a greyed Edit menu item shows it on hover, and the play banners say that asset edits
+  stay after Stop. Continuous edits merge
   into one step (`EditorAction::MergeWith`); a merged step that ends where it started (`IsNoOp`) is dropped. Capturing
   reads cached sibling positions and applying a step removes and places entities in batches (`Scene::DestroyEntities`,
   `Scene::PlaceEntities`), so edits of many entities in long sibling lists stay linear. Commands that act on several
@@ -5515,7 +5518,9 @@ editor, previewed in the Scene view while the scene is edited.
 - Mutating commands of the scene report a `warning` in their result while the scene is playing (and set
   `EditorCommandResult::RunningCopy`, which replays read): such changes apply
   to the running copy and are discarded by `play.stop`. Changes of the project's settings are the project's and stay, so
-  they report neither ([Project settings](#project-settings)). Commands whose only target is the running game set
+  they report neither ([Project settings](#project-settings)). So do edits of asset documents (`material.set`,
+  `vfx.set`, `clip.*`, `animgraph.*`): the running game shows them at once, they stay after `play.stop`, and their steps
+  are undone and redone while playing ([Undo](#undo)). Commands whose only target is the running game set
   `RunningCopy` without the warning, which would only repeat what they are for: `scene.loadAdditive`,
   `scene.unloadAdditive` and, while playing, `script.add`, `script.remove` and `script.setField` (live scripts). Unknown or missing parameters are errors, and so are values out of
   a property's range (`PropertyInfo::IsInRange`, checked by `CommandUtils::ApplyComponents` for `component.set`,

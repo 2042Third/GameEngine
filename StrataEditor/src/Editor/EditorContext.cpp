@@ -2107,12 +2107,10 @@ namespace Strata
 	{
 		// Play runs a copy of the edited scene: a step of the edited scene waits until play stops, while an asset document's
 		// (a material's values) is the running game's too.
-		const EditorAction* latest = m_UndoStack.GetLatestAction();
-		if (IsPlaying() && latest && !latest->AppliesWhilePlaying())
+		if (std::string waiting = DescribeWaitForPlay(false); !waiting.empty())
 		{
 			if (outError)
-				*outError = fmt::format("Undo of '{}' is not available while the scene is running: it waits until play stops (while playing, only "
-					"edits of materials, effects, animation controllers and clip setups, which the game shows at once, are undone)", latest->GetName());
+				*outError = std::move(waiting);
 			return false;
 		}
 		// While a scene is being opened the edited scene, and its history, are read-only.
@@ -2125,12 +2123,10 @@ namespace Strata
 
 	bool EditorContext::Redo(std::string* outError)
 	{
-		const EditorAction* next = m_UndoStack.GetRedoAction();
-		if (IsPlaying() && next && !next->AppliesWhilePlaying())
+		if (std::string waiting = DescribeWaitForPlay(true); !waiting.empty())
 		{
 			if (outError)
-				*outError = fmt::format("Redo of '{}' is not available while the scene is running: it waits until play stops (while playing, only "
-					"edits of materials, effects, animation controllers and clip setups, which the game shows at once, are redone)", next->GetName());
+				*outError = std::move(waiting);
 			return false;
 		}
 		if (!CheckSceneEditable(outError))
@@ -2149,6 +2145,15 @@ namespace Strata
 	{
 		const EditorAction* next = m_UndoStack.GetRedoAction();
 		return next && (!IsPlaying() || next->AppliesWhilePlaying());
+	}
+
+	std::string EditorContext::DescribeWaitForPlay(bool redo) const
+	{
+		const EditorAction* step = redo ? m_UndoStack.GetRedoAction() : m_UndoStack.GetLatestAction();
+		if (!IsPlaying() || !step || step->AppliesWhilePlaying())
+			return {};
+		return fmt::format("{} of '{}' waits until play stops: while the game plays, only edits of materials, effects, animation controllers and clip "
+			"setups, which the game shows at once, are {}", redo ? "Redo" : "Undo", step->GetName(), redo ? "redone" : "undone");
 	}
 
 	bool EditorContext::CanUndoTo(size_t position) const

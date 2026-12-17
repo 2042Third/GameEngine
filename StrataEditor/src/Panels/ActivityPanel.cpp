@@ -393,7 +393,7 @@ namespace Strata
 		undoStyle.Enabled = target.has_value();
 		const std::string undoTooltip = target ? fmt::format("Undo the {} steps after this one, back to '{}'", context.GetUndoStack().GetPosition() - *target, entry.UndoStep)
 			: (entry.UndoSerial == 0 ? std::string("This command recorded no undo step")
-				: std::string("Its step is the latest, undone, gone from the history, or the scene is playing and a step after it changed the scene"));
+				: std::string("Its step is the latest, undone, gone from the history, or the game is playing and a step after it waits until play stops"));
 		if (UI::ToolbarButton("Activity.UndoToHere", Icons::Undo2, "Undo to here", undoTooltip.c_str(), undoStyle) && target)
 			action = PendingAction { PendingAction::Type::UndoToHere, {}, {}, *target };
 

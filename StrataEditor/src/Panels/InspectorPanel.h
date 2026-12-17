@@ -46,7 +46,7 @@ namespace Strata
 	//   place (shared by every entity that uses it, see MaterialEditor).
 	// - The Script component has its own drawer: the attached script classes with their fields (from the loaded module).
 	// - With nothing selected: the scene's settings (scene.setSettings, one step per edit) and its active sky.
-	// - While playing, a banner says that changes are discarded when play stops.
+	// - While playing, a banner says that scene changes are discarded when play stops and asset edits stay.
 	class InspectorPanel : public EditorPanel
 	{
 	public:

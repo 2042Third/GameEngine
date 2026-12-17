@@ -10,6 +10,10 @@ Click a material in the Content Browser to open it in the **Asset** tab beside t
 (shared)** under a Mesh Renderer's material in the Inspector. Agents (StrataCLI, the MCP server) use `material.create` and
 `material.set` with the same property names (`material.get` lists them all).
 
+Every change is one undo step: **Ctrl+Z** takes it back, **Ctrl+Shift+Z** or **Ctrl+Y** redoes it, and a drag is one
+step however long it lasts. This works while the game plays too: the running game shows the change, and its undo, at
+once, and the material keeps the change after Stop.
+
 ## Maps from texture libraries
 
 A download from ambientCG, Poly Haven or a similar library is a set of images, one per map, named by what they hold.

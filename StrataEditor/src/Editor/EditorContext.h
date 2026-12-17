@@ -565,11 +565,16 @@ namespace Strata
 		// such as a material's values, are taken back and redone in play), or when the step fails (the reason in outError).
 		bool Undo(std::string* outError = nullptr);
 		bool Redo(std::string* outError = nullptr);
-		// Whether Undo and Redo would apply a step now (the shortcuts and the Edit menu).
+		// Whether the play rule lets Undo and Redo apply a step now (the shortcuts, the Edit menu): there is one, and while playing
+		// it applies while playing. A scene being opened (CheckSceneEditable) still makes Undo and Redo refuse.
 		bool CanUndo() const;
 		bool CanRedo() const;
-		// Whether undoing until `position` steps are applied would run now: the steps after it can each be undone now.
+		// Whether undoing until `position` steps are applied would run now (the Activity panel's Undo to here): the steps after
+		// it can each be undone now.
 		bool CanUndoTo(size_t position) const;
+		// Why Undo (or Redo) waits for play to stop, naming the step, for the person and for agents; empty when it does not
+		// wait (not playing, nothing to do, or the step applies while playing).
+		std::string DescribeWaitForPlay(bool redo) const;
 
 		//////////////////////////////////////////////////////////////////////////
 		// Activity

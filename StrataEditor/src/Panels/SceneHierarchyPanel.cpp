@@ -674,7 +674,7 @@ namespace Strata
 		{
 			const bool paused = context.IsPaused();
 			UI::Banner("Hierarchy.PlayBanner", paused ? Icons::Pause : Icons::Play,
-				paused ? "Paused: changes are discarded when play stops" : "Playing: changes are discarded when play stops", GetPlayStateColor(context));
+				GetPlayBannerText(context), GetPlayStateColor(context));
 			ImGui::Spacing();
 		}
 		// While a scene is being opened, the scene shown cannot change: its rows show, disabled.
