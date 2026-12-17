@@ -863,37 +863,64 @@ python -I Tools/Soak.py --out soak --timeout 43 -- build/windows/bin/Release/Str
   `PooledFrameQueries` (the device's frame pacing), `FrameNumber` (`Renderer::GetFrameNumber`), `BindlessSlots` and
   `BindlessCapacity`, `DeferredReleases`, `StagingBuffersCreated`, `StagingIdleMB`, `StagingPendingMB`,
   `TimestampSlots` (the GPU profiler's) and `UploadBatches`.
+  NVRHI's descriptor pools and binding sets and the renderer's binding-set and pipeline caches have no count of their
+  own: they are judged only through the device's and the process's memory.
 - **Report** (printed, and `report.json`, `samples.csv` and the program's output `program.log` in `--out`): the exit
-  code, the frames, whether the output says the device was lost, and per measure its medians over the first and last
-  fifth of the samples after the warm-up (`--warmup`, 60 seconds) and their difference; a measure **grows** when that
-  exceeds `--grow-mb` (32) or `--grow-count` (200) and `--grow-ratio` (0.1) of its start. Counters that advance by
-  design (frames, submissions, upload batches, staging buffers created) report their advance per frame and the frames
-  left until 2^32 instead. Exit 0 only when the program exited 0, nothing grows and the device was not lost; past
-  `--timeout` minutes the program is ended and the run fails. `--selftest` (CTest `StrataTools.Soak`, label `tools`)
-  checks it against stand-in programs that stay flat, leak, lose the device and outlive their timeout.
-- **A lost device says what failed.** The Vulkan device enables `VK_EXT_device_fault` where the driver offers it (the
-  startup line ends with "device fault reports"), and the loss's critical line names the operation and the frames ended
-  before it, followed by the driver's report (`FormatVulkanDeviceFault`: the faulting addresses and their kind, the
-  vendor's codes). Without the extension the log says the device reports nothing.
+  code, the frames, whether the output says the device was lost, the rules applied, and per measure the medians of the
+  first and last fifth of the samples after the warm-up (`--warmup`, 60 seconds, or `--warmup-frames`, frames of the
+  perf log) and its least-squares slope, per hour of play at 60 frames a second (by the perf log's frames; without
+  them, per hour of the clock). Each measure is judged by its kind:
+  - counters that advance by design (frames, submissions, the frame number, upload batches, staging buffers created)
+    report their advance per frame and the frames left until 2^32, where a 32-bit copy would wrap;
+  - held counts (frames in flight, pooled queries, deferred releases, bindless and timestamp slots, swapchains)
+    **grow** when the last fifth's median ends above the first fifth's largest value by more than `--grow-held` (2), the
+    process's handles, GDI and USER objects by more than `--grow-handles` (16: files open and close while assets
+    stream): one slot kept every few thousand frames shows;
+  - every other measure grows when its slope exceeds `--grow-mb-per-hour` (64) or `--grow-count-per-hour` (200) and the
+    fitted line rises by more than `--grow-mb` (32) or `--grow-count` (200) across the run: a slow leak shows in a long
+    enough run whatever the size of the process, the noise of a short run and a tour's streaming swings do not.
+
+  Exit 0 only when the program exited 0, the device was not lost, at least `--min-samples` (10) samples remain after the
+  warm-up, a `--perf-log` given was read, and nothing grows; the verdict lists every reason it failed. Past `--timeout`
+  minutes the program is ended and the run fails. `--reanalyze <out>` judges a stored run again with other rules.
+  `--selftest` (CTest `StrataTools.Soak`, label `tools`) checks it against stand-in programs that stay flat, leak, lose
+  the device, exit with 1, end in their warm-up, write a perf log other than the one read and outlive their timeout,
+  and against synthetic runs (a slow leak under a 1 GB start, held counts that leak by one every 1,500 frames, a
+  streaming cycle that must not grow).
+- **A lost device says what failed.** The Vulkan device enables `VK_EXT_device_fault` (its `deviceFault` feature, not
+  the vendor's binary dump) where the driver offers it: `GraphicsDeviceInfo::DeviceFaultReports`, and the startup line
+  ends with "device fault reports" (`GPU.Renderer` checks it against the driver's own list). The loss's critical line
+  names the operation and the frames ended before it, followed by the driver's report (`CopyVulkanDeviceFault`,
+  `FormatVulkanDeviceFault`: the faulting addresses and their kind, the vendor's codes); without the extension the log
+  says why (not offered, its feature missing, no entry point). Only `VK_ERROR_DEVICE_LOST` asks for a report: other
+  errors that stop rendering have none. A loss cannot be caused in a test; the copy and the formatting are tested on
+  crafted structs (`Renderer.DeviceFault`). Enabling it measured no cost (S1's review, an A/B against main's Release:
+  Render100kCubesGPU 1.489 against 1.498 ms, Render1MCubesGPU 12.35 against 12.28 ms).
 - **Run them** under the GPU lock (soaks are timed runs), in Release, at 1280x720 with vsync off where the program allows
   (an exported game: `"VSync": false` in its `.stgame`; the editor's window always presents with vsync), on copies of the
-  samples. The editor writes no perf log: its route measures the process only.
+  samples. The editor writes no perf log: its route measures the process only. A tour that streams (the Showcase) climbs
+  for its first 100,000 to 150,000 frames at 800 frames a second: judge it with `--warmup-frames 150000`.
 - **Wave 10's runs** (stream S1, RTX 5090, driver 621.1.0, Release unless named), after VI reported a device loss
-  "after about 85,000 frames, also with an empty scene": none lost the device, and nothing grew.
+  "after about 85,000 frames, also with an empty scene": none lost the device, and nothing grew. Slopes are per hour of
+  play at 60 frames a second, after the warm-up named.
 
   | Route | Frames | Time | Device and renderer counters | Process |
   | --- | --- | --- | --- | --- |
-  | Exported empty project (`basic3d`), vsync off | 300,000 | 114 s | flat: 2 frames in flight, 0 pooled queries, 1 bindless slot, 0 deferred releases, 510 MB device | 668 MB, 665 handles, flat |
-  | Exported Showcase (its tour), vsync off | 300,000 | 379 s | flat: 81 bindless slots, staging 0 MB held (489 buffers created while mips stream), device 882-950 MB with streaming | 1,196-1,255 MB, 676 handles, flat |
-  | Editor, Showcase copy, 1280x720 window (vsync) | 200,000 | 1,668 s | (no perf log) | 1,123 MB, 926 handles, flat |
-  | Debug runtime (NVRHI validation), Showcase, vsync off | 151,559 (ended at 38 minutes) | 2,284 s | flat as in Release: device 836-863 MB, 81 bindless slots, staging at most 16 MB held | 1,064-1,175 MB, 665 handles, flat; no validation error |
-  | `StrataTests --test-suite=PerfGPU.*` (Release, the perf suites in one process on their shared device, as `StrataTests.PerfGPU` runs them) | 63 cases, their 4K effect and editor frames | 839 s | no loss (its CPU budgets are judged elsewhere) | |
+  | Exported empty project (`basic3d`), vsync off; final build and tool | 300,000 | 115 s | 2 frames in flight, 0 pooled queries, 1 bindless slot, 0 deferred releases; device 510 MB, slope 0 | 643 MB (+4.7 MB an hour), 663 handles |
+  | Exported Showcase (its tour), vsync off; final build and tool, judged after 150,000 frames | 300,000 | 349 s | 81 bindless slots, 0 deferred releases, staging 0 MB held (1.5 buffers created a second of the tour, all released); device 905-934 MB (+7.3 MB an hour); before 150,000 frames it swings 755-1,009 MB with the tour | 1,223-1,284 MB (+21 MB an hour), 667-671 handles |
+  | Editor, Showcase copy, 1280x720 window (vsync); work-in-progress build, re-judged with the final tool | 200,000 | 1,668 s | (no perf log) | 1,123 MB (+0.8 MB an hour of the clock), 926 handles |
+  | Debug runtime (NVRHI validation), Showcase, vsync off; first committed build, re-judged with the final tool | 151,559 (ended at 38 minutes) | 2,284 s | device 836-863 MB (+3.8 MB an hour), 81 bindless slots, staging at most 16 MB held and 0 at the end (0.8 buffers created a second: Debug's frames are 12 times longer, so 0.015 a frame against Release's 0.002) | 1,064-1,175 MB (falling), 665 handles; no validation error |
+  | The Debug `StrataTests.GPU` shard (every `GPU*` suite but GI in one process on one shared device, validation on), as the GPU label runs it | 574,114 device frames | 1,145 s | no loss, no validation error | |
+  | `StrataTests --test-suite=PerfGPU.*` (Release, the perf suites in one process on their shared device, as `StrataTests.PerfGPU` runs them) | 63 cases, their 4K effect and editor frames | 839 s | no loss; 14 budgets over, none from this stream: 12 CPU frame times (builds ran beside it), `Render100kCubesTAAGPU` 1.554 against 1.525 ms and `FramesToSettle` 8 against 6, both as on main | |
 
-  `GPU.Renderer`'s pacing test drives the device's frames past 65,536 and checks that the pacing's queries stay at most
-  one more than the frames in flight. What VI's run had that these did not is unknown: its report names no program,
-  flags or log. A loss seen once on this machine, with its history of failing memory and a driver crash under Vulkan
-  instance churn, may be the machine; if one is seen again, its log now carries the frame count and the device's fault
-  report.
+  The runs of the empty project and the Showcase with the work-in-progress build (114 and 379 s, the same values) pass
+  the final tool too. `GPU.Renderer`'s pacing test drives the device and the renderer's frame pools past 65,536 frames
+  (70,000, half a second in Debug) and checks that the pacing holds no more queries than its frames in flight and the
+  pools nothing more; planted, a query kept every 1,000 frames and a 16-bit frame index both fail it. The shared GPU
+  test device prints its frames when a run ends ("Shared GPU test device: ..."). What VI's run had that these did not
+  is unknown: its report names no program, flags or log. A loss seen once on this machine, with its history of failing
+  memory and a driver crash under Vulkan instance churn, may be the machine; if one is seen again, its log now carries
+  the frame count and the device's fault report.
 
 ### End-to-end tests
 
