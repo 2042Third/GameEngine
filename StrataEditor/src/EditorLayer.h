@@ -272,6 +272,8 @@ namespace Strata
 		// while it waited.
 		void RunPendingReleaseAction();
 		void HandleShortcuts();
+		// Undo or Redo pressed while its step waits for play to stop: a toast that names the step and says why.
+		void NotifyWaitForPlay(bool redo);
 		void UpdateWindowTitle();
 		// Advances the startup command script; once it finished, reports the result (a failed script fails the process).
 		void UpdateCommandScript();

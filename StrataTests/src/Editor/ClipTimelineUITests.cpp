@@ -378,6 +378,49 @@ TEST_SUITE("Editor.UI.ClipTimeline")
 		CHECK(preview->GetCount() == 0);
 	}
 
+	TEST_CASE("While the game plays, a dragged event and a typed start are one step each, which Ctrl+Z takes back and Ctrl+Y redoes")
+	{
+		TimelineEditor timeline("ClipTimelinePlayUndo");
+		timeline.Show();
+		timeline.Editor.RunToCompletion("play.start", { { "build", false } });
+		REQUIRE(timeline.Editor.Context().IsPlaying());
+		timeline.Show();
+		const size_t history = timeline.GetHistorySize();
+		auto start = [&timeline]() { return timeline.Loaded().FindTrack("Swoosh")->Events[0].StartTime; };
+		auto chord = [&timeline](ImGuiKey key)
+		{
+			timeline.Editor.Harness.SetKey(ImGuiMod_Ctrl, true);
+			timeline.Editor.Harness.SetKey(key, true);
+			timeline.Editor.Frames(1);
+			timeline.Editor.Harness.SetKey(key, false);
+			timeline.Editor.Harness.SetKey(ImGuiMod_Ctrl, false);
+			timeline.Editor.Frames(2);
+		};
+
+		// Six frames to the right: the span moves from 0.3 to 0.5 seconds.
+		const ImVec2 from = timeline.Probe("ClipTimeline.Item.2.0").GetCenter();
+		timeline.Drag(from, ImVec2(from.x + 6.0f * timeline.Timeline().GetFrameLength() * timeline.Timeline().GetPixelsPerSecond(), from.y));
+		CHECK(start() == doctest::Approx(0.5f));
+		CHECK(timeline.GetHistorySize() == history + 1);
+		CHECK(timeline.Editor.Context().GetUndoStack().GetUndoName() == "Move event in Swing");
+		timeline.TypeNumber("ClipTimeline.Details.Start", "0.1");
+		CHECK(start() == doctest::Approx(0.1f));
+		CHECK(timeline.GetHistorySize() == history + 2);
+		CHECK(timeline.Editor.Context().GetUndoStack().GetUndoName() == "Move event in Swing");
+
+		// The running game's animators read the loaded setup, which the steps replace at once.
+		chord(ImGuiKey_Z);
+		CHECK(start() == doctest::Approx(0.5f));
+		chord(ImGuiKey_Z);
+		CHECK(start() == doctest::Approx(0.3f));
+		chord(ImGuiKey_Y);
+		chord(ImGuiKey_Y);
+		CHECK(start() == doctest::Approx(0.1f));
+		CHECK(timeline.GetHistorySize() == history + 2);
+		CHECK_FALSE(timeline.Editor.Context().IsSceneModified());
+		timeline.Editor.RunToCompletion("play.stop");
+	}
+
 	TEST_CASE("The details edit the selected event's id and start, one undo step each")
 	{
 		TimelineEditor timeline("ClipTimelineDetails");

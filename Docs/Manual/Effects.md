@@ -66,7 +66,8 @@ Effects play in the Scene view while you edit, without pressing Play, and never 
 - The Asset tab lists the effect's values, its parameters and a card per emitter with its modules. Numbers can be a
   constant, a range or a curve over the particle's life; colors a swatch, a gradient or a temperature in kelvin (a
   blackbody's color, as fire glows). Click a curve or gradient bar to edit it.
-- Every edit is saved and can be undone, and every instance of the effect in the scene follows at once.
+- Every edit is saved and is one undo step (**Ctrl+Z**; redo **Ctrl+Shift+Z** or **Ctrl+Y**; a drag is one step), also
+  while the game plays, and every instance of the effect in the scene follows at once.
 
 ## How particles look
 

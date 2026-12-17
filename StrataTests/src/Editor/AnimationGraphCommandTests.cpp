@@ -152,6 +152,31 @@ TEST_SUITE("Editor.AnimationGraph")
 		CHECK(harness.GetHistory() == settled);
 	}
 
+	TEST_CASE("While the game plays, an animgraph edit is undone and redone at once: the loaded controller follows")
+	{
+		GraphHarness harness;
+		const std::string original = harness.ReadFile(c_ArmGraph);
+		harness.Run("play.start", { { "build", false } });
+		REQUIRE(harness.Context.IsPlaying());
+		harness.Run("animgraph.addNode", With({ { "type", "ReferencePose" }, { "name", "Bind" }, { "position", { 0, 120 } } }));
+		const std::string edited = harness.ReadFile(c_ArmGraph);
+		CHECK(edited != original);
+		auto hasNode = []() { return AssetManager::GetAsset<AnimationController>(*UUIDFromJson(nlohmann::json(c_ArmGraph)))->GetGraphData()->FindNode("ReferencePose") != nullptr; };
+		CHECK(hasNode());
+
+		// The running game's animators play the loaded controller: undo and redo replace it while the game runs.
+		CHECK(harness.Context.CanUndo());
+		harness.Run("edit.undo");
+		CHECK_FALSE(hasNode());
+		CHECK(harness.ReadFile(c_ArmGraph) == original);
+		CHECK(harness.Context.CanRedo());
+		harness.Run("edit.redo");
+		CHECK(hasNode());
+		CHECK(harness.ReadFile(c_ArmGraph) == edited);
+		CHECK_FALSE(harness.Context.IsSceneModified());
+		harness.Run("play.stop");
+	}
+
 	TEST_CASE("animgraph.layout records one undo step that restores the file byte for byte, and none when nothing moves")
 	{
 		GraphHarness harness;

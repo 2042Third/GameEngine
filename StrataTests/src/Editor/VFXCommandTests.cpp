@@ -486,6 +486,34 @@ TEST_SUITE("Editor.VFX")
 		CHECK(std::get<ParticleValue>(project.Loaded(project.Fire)->GetData().Emitters[0].FindModule("Spawn")->Fields[0]).Min == doctest::Approx(presetRate));
 	}
 
+	TEST_CASE("While the game plays, vfx.set's step is undone and redone at once: the loaded effect and its file follow")
+	{
+		VFXProject project("VFXSetPlaying");
+		const float presetRate = std::get<ParticleValue>(project.Loaded(project.Fire)->GetData().Emitters[0].FindModule("Spawn")->Fields[0]).Min;
+		REQUIRE(presetRate != doctest::Approx(80.0f));
+		const std::string before = project.ReadFile(project.FireFile);
+		project.Run("play.start", { { "build", false } });
+		REQUIRE(project.Context.IsPlaying());
+
+		project.Run("vfx.set", { { "asset", UUIDToJson(project.Fire) }, { "emitter", "Flames" }, { "module", "Spawn" }, { "properties", { { "Rate", 80 } } } });
+		const std::string after = project.ReadFile(project.FireFile);
+		CHECK(after != before);
+		auto rate = [&project]() { return std::get<ParticleValue>(project.Loaded(project.Fire)->GetData().Emitters[0].FindModule("Spawn")->Fields[0]).Min; };
+
+		// The game plays the loaded effect: undo and redo replace it while it runs, and save the file through the saver.
+		CHECK(project.Context.CanUndo());
+		project.Run("edit.undo");
+		CHECK(rate() == doctest::Approx(presetRate));
+		CHECK(project.ReadFile(project.FireFile) == before);
+		CHECK(project.Context.CanRedo());
+		project.Run("edit.redo");
+		CHECK(rate() == doctest::Approx(80.0f));
+		CHECK(project.ReadFile(project.FireFile) == after);
+		CHECK_FALSE(project.Context.IsSceneModified());
+		project.Run("play.stop");
+		CHECK(rate() == doctest::Approx(80.0f));
+	}
+
 	TEST_CASE("vfx.set refuses what an effect does not take, changing nothing")
 	{
 		VFXProject project("VFXSetInvalid");

@@ -455,6 +455,11 @@ namespace Strata
 		return false;
 	}
 
+	bool EditorActionGroup::AppliesWhilePlaying() const
+	{
+		return !m_Actions.empty() && std::all_of(m_Actions.begin(), m_Actions.end(), [](const Scope<EditorAction>& action) { return action->AppliesWhilePlaying(); });
+	}
+
 	const EditorAction* EditorActionGroup::GetSceneMember() const
 	{
 		const EditorAction* member = nullptr;

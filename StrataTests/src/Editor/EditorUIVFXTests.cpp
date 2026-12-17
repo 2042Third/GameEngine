@@ -212,6 +212,58 @@ TEST_SUITE("Editor.UI.VFX")
 		CHECK(std::get<ParticleValue>(rig.Field(effect, "Spawn", "Rate")).Min == doctest::Approx(before));
 	}
 
+	TEST_CASE("While the game plays, a dragged and a typed number of the effect editor are one step each, which Ctrl+Z takes back and Ctrl+Y redoes")
+	{
+		VFXEditor rig("UIVFXPlayUndo", c_Large);
+		HarnessEditor& editor = rig.Editor;
+		const AssetHandle effect = rig.InspectEffect("Empty");
+		editor.RunToCompletion("play.start", { { "build", false } });
+		REQUIRE(editor.Context().IsPlaying());
+		editor.Frames(2);
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.Spawn"));
+		auto rate = [&]() { return std::get<ParticleValue>(rig.Field(effect, "Spawn", "Rate")).Min; };
+		auto chord = [&](ImGuiKey key)
+		{
+			editor.Harness.SetKey(ImGuiMod_Ctrl, true);
+			editor.Harness.SetKey(key, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(key, false);
+			editor.Harness.SetKey(ImGuiMod_Ctrl, false);
+			editor.Frames(2);
+		};
+		const float before = rate();
+		const size_t steps = rig.UndoCount();
+
+		const ImVec2 field = rig.Center("AssetInspector.Effect.Emitter0.Spawn.Rate");
+		rig.Drag(field, ImVec2(field.x + 200.0f, field.y));
+		editor.Frames(2);
+		const float dragged = rate();
+		CHECK(dragged > before);
+		CHECK(rig.UndoCount() == steps + 1);
+		const std::string dragName = editor.Context().GetUndoStack().GetUndoName();
+		CHECK_MESSAGE(dragName.find("Rate") != std::string::npos, dragName);
+		REQUIRE(editor.ReplaceText("AssetInspector.Effect.Emitter0.Spawn.Rate", "42"));
+		editor.Harness.SetKey(ImGuiKey_Enter, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Enter, false);
+		editor.Frames(2);
+		CHECK(rate() == doctest::Approx(42.0f));
+		CHECK(rig.UndoCount() == steps + 2);
+		CHECK(editor.Context().GetUndoStack().GetUndoName() == dragName);
+
+		// The running game plays the loaded effect, which the steps replace at once.
+		chord(ImGuiKey_Z);
+		CHECK(rate() == doctest::Approx(dragged));
+		chord(ImGuiKey_Z);
+		CHECK(rate() == doctest::Approx(before));
+		chord(ImGuiKey_Y);
+		chord(ImGuiKey_Y);
+		CHECK(rate() == doctest::Approx(42.0f));
+		CHECK(rig.UndoCount() == steps + 2);
+		CHECK_FALSE(editor.Context().IsSceneModified());
+		editor.RunToCompletion("play.stop");
+	}
+
 	TEST_CASE("A drag the Asset tab stops showing is saved: one undo step")
 	{
 		VFXEditor rig("UIVFXPending", c_Large);

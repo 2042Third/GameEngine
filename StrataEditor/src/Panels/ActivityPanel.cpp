@@ -346,12 +346,12 @@ namespace Strata
 
 	std::optional<size_t> ActivityPanel::GetUndoTarget(EditorContext& context, const CommandJournalEntry& entry)
 	{
-		if (entry.UndoSerial == 0 || context.IsPlaying())
+		if (entry.UndoSerial == 0)
 			return std::nullopt;
 		const UndoStack& undo = context.GetUndoStack();
 		const std::optional<size_t> index = undo.FindSerial(entry.UndoSerial);
-		// Its step must be applied and have steps after it.
-		if (!index || *index + 1 >= undo.GetPosition())
+		// Its step must be applied and have steps after it, which can be undone now (while playing, only steps of assets).
+		if (!index || !context.CanUndoTo(*index + 1))
 			return std::nullopt;
 		return *index + 1;
 	}
@@ -393,7 +393,7 @@ namespace Strata
 		undoStyle.Enabled = target.has_value();
 		const std::string undoTooltip = target ? fmt::format("Undo the {} steps after this one, back to '{}'", context.GetUndoStack().GetPosition() - *target, entry.UndoStep)
 			: (entry.UndoSerial == 0 ? std::string("This command recorded no undo step")
-				: std::string("Its step is the latest, undone, gone from the history, or the scene is playing"));
+				: std::string("Its step is the latest, undone, gone from the history, or the game is playing and a step after it waits until play stops"));
 		if (UI::ToolbarButton("Activity.UndoToHere", Icons::Undo2, "Undo to here", undoTooltip.c_str(), undoStyle) && target)
 			action = PendingAction { PendingAction::Type::UndoToHere, {}, {}, *target };
 

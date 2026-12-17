@@ -560,10 +560,21 @@ namespace Strata
 			uint64_t Entities = 0;
 		};
 		const OverrideUpkeepStats& GetOverrideUpkeepStats() const { return m_OverrideUpkeep; }
-		// Undo and redo of the history (UndoStack::Undo, Redo): false while playing, with nothing to do, or when the step
-		// fails (the reason in outError).
+		// Undo and redo of the history (UndoStack::Undo, Redo): false with nothing to do, while a scene is being opened, while
+		// playing for a step that changes the edited scene (only steps that apply while playing, EditorAction::AppliesWhilePlaying,
+		// such as a material's values, are taken back and redone in play), or when the step fails (the reason in outError).
 		bool Undo(std::string* outError = nullptr);
 		bool Redo(std::string* outError = nullptr);
+		// Whether the play rule lets Undo and Redo apply a step now (the shortcuts, the Edit menu): there is one, and while playing
+		// it applies while playing. A scene being opened (CheckSceneEditable) still makes Undo and Redo refuse.
+		bool CanUndo() const;
+		bool CanRedo() const;
+		// Whether undoing until `position` steps are applied would run now (the Activity panel's Undo to here): the steps after
+		// it can each be undone now.
+		bool CanUndoTo(size_t position) const;
+		// Why Undo (or Redo) waits for play to stop, naming the step, for the person and for agents; empty when it does not
+		// wait (not playing, nothing to do, or the step applies while playing).
+		std::string DescribeWaitForPlay(bool redo) const;
 
 		//////////////////////////////////////////////////////////////////////////
 		// Activity

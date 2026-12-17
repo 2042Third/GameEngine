@@ -135,4 +135,45 @@ TEST_SUITE("GPU.Editor.Material")
 		harness.Runner.CancelAll("The test ends");
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
+
+	TEST_CASE("While the game plays, undo and redo of a material edit change what the running game draws at once")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		MaterialGPUHarness harness;
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("GPUEditorMaterialPlay") / "Game";
+		harness.Run("project.create", { { "directory", FileSystem::ToUTF8(directory) }, { "name", "Game" } });
+		const AssetHandle red = *UUIDFromJson(harness.Run("material.create", { { "path", "Materials/Red.stmat" },
+			{ "properties", { { "BaseColor", { 1, 0, 0, 1 } } } } })["asset"]);
+		harness.Run("entity.create", { { "name", "PostProcess" }, { "components", { { "PostProcess", { { "Tonemapper", "None" }, { "AutoExposure", false },
+			{ "Vignette", 0.0 }, { "Bloom", false }, { "AmbientOcclusion", false }, { "AntiAliasing", false } } } } } });
+		harness.Run("entity.create", { { "name", "Sun" }, { "components", { { "DirectionalLight", { { "Intensity", 3.0 } } } } } });
+		harness.Run("entity.create", { { "name", "Cube" }, { "components", { { "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) },
+			{ "Material", UUIDToJson(red) } } } } } });
+		harness.Run("camera.set", { { "position", { 0, 0, 4 } }, { "target", { 0, 0, 0 } } });
+		harness.Run("play.start", { { "build", false } });
+		REQUIRE(harness.Context.IsPlaying());
+
+		const glm::ivec4 before = harness.CaptureCenter();
+		CHECK(before.r > before.b + 80);
+		const std::vector<PropertyInfo>& properties = Material::GetPropertyInfos();
+		const auto baseColor = std::find_if(properties.begin(), properties.end(), [](const PropertyInfo& property) { return property.Name == "BaseColor"; });
+		REQUIRE(baseColor != properties.end());
+		std::string error;
+		REQUIRE_MESSAGE(AssetEdit::SetMaterialProperty(harness.Context, red, *baseColor, PropertyValue(glm::vec4(0.0f, 0.0f, 1.0f, 1.0f)), false, &error), error);
+		harness.Context.GetUndoStack().BreakMerge();
+		const glm::ivec4 blue = harness.CaptureCenter();
+		CHECK(blue.b > blue.r + 80);
+
+		harness.Run("edit.undo");
+		const glm::ivec4 restored = harness.CaptureCenter();
+		CHECK(glm::all(glm::lessThanEqual(glm::abs(restored - before), glm::ivec4(2))));
+		harness.Run("edit.redo");
+		const glm::ivec4 redone = harness.CaptureCenter();
+		CHECK(glm::all(glm::lessThanEqual(glm::abs(redone - blue), glm::ivec4(2))));
+
+		harness.Run("play.stop");
+		harness.Runner.CancelAll("The test ends");
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
 }

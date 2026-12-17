@@ -404,8 +404,8 @@ namespace Strata
 		// Undo
 		////////////////////////////////////////////////////////////////////////////////
 
-		registry.Register({ "edit.undo", "Undoes the latest edit of the scene or of the project's files (not available while playing or while a "
-			"scene is being opened). Fails, changing nothing, when there is nothing to undo or the step cannot be undone now (e.g. another file "
+		registry.Register({ "edit.undo", "Undoes the latest edit of the scene or of the project's files (while playing only edits of materials, effects, animation "
+			"controllers and clip setups, which the game shows at once; not while a scene is being opened). Fails, changing nothing, when there is nothing to undo or the step cannot be undone now (e.g. another file "
 			"is where a deleted asset would come back), saying why; the step stays in the history. Returns the history like edit.history.",
 			ObjectSchema({}),
 			[](EditorContext& context, const nlohmann::json&)
@@ -416,7 +416,7 @@ namespace Strata
 				return EditorCommandResult::Ok(DescribeHistory(context));
 			} });
 
-		registry.Register({ "edit.redo", "Redoes the latest undone edit (not available while playing or while a scene is being opened). Fails "
+		registry.Register({ "edit.redo", "Redoes the latest undone edit (while playing only the asset edits edit.undo names; not while a scene is being opened). Fails "
 			"when there is nothing to redo or the step no longer fits the project (e.g. a deleted asset's path now holds another one), saying "
 			"why; such a step and the ones after it leave the history. Returns the history like edit.history.", ObjectSchema({}),
 			[](EditorContext& context, const nlohmann::json&)

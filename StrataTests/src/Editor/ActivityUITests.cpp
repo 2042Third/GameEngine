@@ -13,11 +13,14 @@
 #include "UI/ItemProbe.h"
 #include "UI/Theme.h"
 
+#include <Strata/Asset/AssetManager.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/Platform.h>
 #include <Strata/Network/EditorSession.h>
 #include <Strata/Network/RpcClient.h>
 #include <Strata/Project/Project.h>
+#include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/Material.h>
 
 #include <nlohmann/json.hpp>
 
@@ -159,6 +162,60 @@ TEST_SUITE("Editor.UI.Activity")
 		CHECK(rerun.Command == "entity.create");
 		CHECK(rerun.Source == CommandSource::UI);
 		CHECK(rerun.Parameters == nlohmann::json { { "name", "First" } });
+	}
+
+	TEST_CASE("While the game plays, Undo to here takes back asset steps and is off for an entry with a scene step after it")
+	{
+		HarnessEditor editor({}, WithFeatureProject("ActivityPlayUndo"));
+		editor.Frames(2);
+		REQUIRE(editor.Context().HasProject());
+		editor.Run("editor.showPanel", { { "panel", "Activity" } });
+		editor.Frames(2);
+		ActivityPanel* panel = editor.Layer->GetPanels().Get<ActivityPanel>(EditorPanels::c_Activity);
+		REQUIRE(panel);
+		const nlohmann::json created = editor.Run("material.create", { { "path", "Materials/ActivityGlass.stmat" }, { "properties", { { "IOR", 1.5 } } } });
+		const nlohmann::json glass = created["asset"];
+		auto ior = [&glass]() { return AssetManager::GetAsset<Material>(*UUIDFromJson(glass))->GetProperties().IOR; };
+		editor.Run("entity.create", { { "name", "First" } });
+		editor.Run("entity.create", { { "name", "Pane" } });
+		editor.RunToCompletion("play.start", { { "build", false } });
+		REQUIRE(editor.Context().IsPlaying());
+		editor.Run("material.set", { { "material", glass }, { "properties", { { "IOR", 1.6 } } } });
+		editor.Run("material.set", { { "material", glass }, { "properties", { { "IOR", 1.7 } } } });
+		editor.Run("material.set", { { "material", glass }, { "properties", { { "IOR", 1.8 } } } });
+		editor.Frames(2);
+		const UndoStack& undo = editor.Context().GetUndoStack();
+		const size_t applied = undo.GetPosition();
+		const CommandJournal& journal = editor.Context().GetJournal();
+		const uint64_t firstEdit = FindLatest(journal, "material.set") - 2; // The three edits follow each other
+		REQUIRE(journal.Find(firstEdit));
+		REQUIRE(journal.Find(firstEdit)->Parameters["properties"]["IOR"] == 1.6);
+
+		// The first edit's entry: the two edits after it apply while playing, so the button takes them back.
+		panel->Select(firstEdit);
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("Activity.UndoToHere").has_value());
+		REQUIRE(UI::ItemProbe::Find("Activity.UndoToHere")->Enabled);
+		REQUIRE(editor.Click("Activity.UndoToHere"));
+		editor.Frames(2);
+		CHECK(undo.GetPosition() == applied - 2);
+		CHECK(ior() == doctest::Approx(1.6f));
+		CHECK(editor.Context().GetEditScene()->FindEntityByName("Pane"));
+
+		// First's entry: Pane's creation after it waits for play to stop, so the button is off.
+		const uint64_t first = FindLatest(journal, "entity.create") - 1;
+		REQUIRE(journal.Find(first)->Parameters["name"] == "First");
+		panel->Select(first);
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("Activity.UndoToHere")->Enabled);
+		editor.Click("Activity.UndoToHere");
+		editor.Frames(2);
+		CHECK(undo.GetPosition() == applied - 2);
+		CHECK(editor.Context().GetEditScene()->FindEntityByName("Pane"));
+		editor.RunToCompletion("play.stop");
+		editor.Frames(2);
+		// Stopped, it takes back the rest down to First.
+		CHECK(UI::ItemProbe::Find("Activity.UndoToHere")->Enabled);
 	}
 
 	TEST_CASE("Re-running a command that replaces the scene asks about its unsaved changes again")

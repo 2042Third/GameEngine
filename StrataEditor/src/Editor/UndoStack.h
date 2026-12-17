@@ -46,6 +46,10 @@ namespace Strata
 		// Whether the action changes the edited scene, which saving the scene saves. Edits of asset documents (a material)
 		// write their files themselves: they share the history but never make the scene unsaved (UndoStack::IsModified).
 		virtual bool ChangesScene() const { return true; }
+		// Whether undo and redo may apply the action while the scene plays (EditorContext::Undo). Play runs a copy of the
+		// edited scene, so steps that change the edited scene wait until play stops; a step that only replaces an asset
+		// document (a material's values) changes what the running game shows at once and is the person's to take back there.
+		virtual bool AppliesWhilePlaying() const { return false; }
 		// What the action's effect on the scene consists of. Actions that change the scene describe it as entity states
 		// where they can (GetEntityStates): an action of kind Other makes the recovery journal snapshot the whole scene.
 		virtual SceneChangeKind GetSceneChange() const { return ChangesScene() ? SceneChangeKind::Other : SceneChangeKind::None; }
@@ -82,6 +86,8 @@ namespace Strata
 		bool Execute(std::string* outError) override;
 		bool Undo(std::string* outError) override;
 		bool ChangesScene() const override;
+		// When every member does (and it has members).
+		bool AppliesWhilePlaying() const override;
 		// The scene change of its one member that changes the scene (the others edit files: prefab.apply's prefab, the asset
 		// prefab.create writes), whose entity states are the group's. Several such members that all describe their change as
 		// entity states (Shift+D's duplicate and move, UndoStack::CombineLatest) are Entities too: per entity, the state before
@@ -143,6 +149,8 @@ namespace Strata
 		// The latest applied action and its serial (null and 0 when nothing is applied).
 		const EditorAction* GetLatestAction() const { return m_Position > 0 ? m_Entries[m_Position - 1].Action.get() : nullptr; }
 		uint64_t GetLatestSerial() const { return m_Position > 0 ? m_Entries[m_Position - 1].Serial : 0; }
+		// The action redo would apply (null when there is none).
+		const EditorAction* GetRedoAction() const { return m_Position < m_Entries.size() ? m_Entries[m_Position].Action.get() : nullptr; }
 		// Counts recorded actions, merges included: a command that changed it recorded (or extended) a step.
 		uint64_t GetRecordCount() const { return m_RecordCount; }
 		// Counts the steps recorded (serials given out), not the merges into them: a drag recorded in many merges is one.

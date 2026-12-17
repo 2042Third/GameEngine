@@ -15,6 +15,8 @@
 #include <Strata/Reflection/PropertyJson.h>
 
 #include <algorithm>
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -188,6 +190,43 @@ TEST_SUITE("Editor.Clip")
 		harness.Refuse("clip.setEvents", { { "clip", c_SwingClip }, { "tracks", nlohmann::json::array() } }, "not a AnimationClipSetup");
 		harness.Refuse("clip.setOptions", { { "clip", c_SwingSetup }, { "source", c_ArmSkeleton } }, "not a AnimationClip");
 		harness.Refuse("clip.setOptions", { { "clip", c_SwingSetup }, { "rootMotion", 1 } }, "'rootMotion' must be true or false");
+	}
+
+	TEST_CASE("While the game plays, a clip setup's edit is undone and redone at once: the loaded setup follows")
+	{
+		ClipHarness harness;
+		harness.Run("play.start", { { "build", false } });
+		REQUIRE(harness.Context.IsPlaying());
+		const size_t history = harness.GetHistorySize();
+		const std::filesystem::path file = harness.Context.GetAssetManager()->GetAbsolutePath(*UUIDFromJson(nlohmann::json(c_SwingSetup)));
+		auto read = [&harness, &file]()
+		{
+			harness.Context.GetDocumentSaver().FinishAll();
+			const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(file);
+			REQUIRE(bytes);
+			return *bytes;
+		};
+		const std::vector<uint8_t> before = read();
+		harness.Run("clip.moveEvent", { { "clip", c_SwingSetup }, { "track", "Swoosh" }, { "event", 0 }, { "start", 0.5 } });
+		CHECK(harness.GetHistorySize() == history + 1);
+		CHECK(harness.Context.GetUndoStack().GetUndoName() == "Move event in Swing");
+		auto start = [&harness]() { return harness.GetLoaded(c_SwingSetup)->GetData().FindTrack("Swoosh")->Events[0].StartTime; };
+		CHECK(start() == doctest::Approx(0.5f));
+		const std::vector<uint8_t> after = read();
+		CHECK(after != before);
+
+		// Animators of the running game read the loaded setup: undo and redo replace it while the game runs, and its file follows.
+		CHECK(harness.Context.CanUndo());
+		harness.Run("edit.undo");
+		CHECK(start() == doctest::Approx(0.3f));
+		CHECK(read() == before);
+		CHECK(harness.Context.CanRedo());
+		harness.Run("edit.redo");
+		CHECK(start() == doctest::Approx(0.5f));
+		CHECK(read() == after);
+		CHECK_FALSE(harness.Context.IsSceneModified());
+		harness.Run("play.stop");
+		CHECK(start() == doctest::Approx(0.5f));
 	}
 
 	TEST_CASE("clip.addEvent, moveEvent and removeEvent edit events in one undo step each and refuse what does not fit")

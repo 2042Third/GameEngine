@@ -2105,10 +2105,12 @@ namespace Strata
 
 	bool EditorContext::Undo(std::string* outError)
 	{
-		if (IsPlaying())
+		// Play runs a copy of the edited scene: a step of the edited scene waits until play stops, while an asset document's
+		// (a material's values) is the running game's too.
+		if (std::string waiting = DescribeWaitForPlay(false); !waiting.empty())
 		{
 			if (outError)
-				*outError = "Undo is not available while the scene is running";
+				*outError = std::move(waiting);
 			return false;
 		}
 		// While a scene is being opened the edited scene, and its history, are read-only.
@@ -2121,10 +2123,10 @@ namespace Strata
 
 	bool EditorContext::Redo(std::string* outError)
 	{
-		if (IsPlaying())
+		if (std::string waiting = DescribeWaitForPlay(true); !waiting.empty())
 		{
 			if (outError)
-				*outError = "Redo is not available while the scene is running";
+				*outError = std::move(waiting);
 			return false;
 		}
 		if (!CheckSceneEditable(outError))
@@ -2132,6 +2134,41 @@ namespace Strata
 		const bool redone = m_UndoStack.Redo(outError);
 		PruneSelection();
 		return redone;
+	}
+
+	bool EditorContext::CanUndo() const
+	{
+		return m_UndoStack.GetPosition() > 0 && CanUndoTo(m_UndoStack.GetPosition() - 1);
+	}
+
+	bool EditorContext::CanRedo() const
+	{
+		const EditorAction* next = m_UndoStack.GetRedoAction();
+		return next && (!IsPlaying() || next->AppliesWhilePlaying());
+	}
+
+	std::string EditorContext::DescribeWaitForPlay(bool redo) const
+	{
+		const EditorAction* step = redo ? m_UndoStack.GetRedoAction() : m_UndoStack.GetLatestAction();
+		if (!IsPlaying() || !step || step->AppliesWhilePlaying())
+			return {};
+		return fmt::format("{} of '{}' waits until play stops: while the game plays, only edits of materials, effects, animation controllers and clip "
+			"setups, which the game shows at once, are {}", redo ? "Redo" : "Undo", step->GetName(), redo ? "redone" : "undone");
+	}
+
+	bool EditorContext::CanUndoTo(size_t position) const
+	{
+		const size_t applied = m_UndoStack.GetPosition();
+		if (position >= applied)
+			return false;
+		if (!IsPlaying())
+			return true;
+		for (size_t index = position; index < applied; index++)
+		{
+			if (!m_UndoStack.GetAction(index).AppliesWhilePlaying())
+				return false;
+		}
+		return true;
 	}
 
 	////////////////////////////////////////////////////////////////////////////////

@@ -42,6 +42,9 @@ namespace Strata
 	// edited scene is read-only: draws a banner naming the scene that opens and returns true, so that the panel draws its
 	// contents disabled. Draws nothing and returns false otherwise.
 	bool DrawSceneLoadBanner(const char* id, const EditorContext& context);
+	// The Hierarchy's and the Inspector's banner while playing: the running copy's changes go at Stop, while edits of assets (a
+	// material's values, which undo and redo reach in play) stay.
+	const char* GetPlayBannerText(const EditorContext& context);
 	// The scene being opened as people read it: its path, or "the start scene" while it waits for the asset scan.
 	std::string DescribeOpeningScene(const EditorContext& context);
 	// The background scan of the project's assets as the status bar and the Content Browser show it: "Scanning 12,345 /

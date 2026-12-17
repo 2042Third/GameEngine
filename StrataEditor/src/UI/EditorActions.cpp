@@ -126,6 +126,12 @@ namespace Strata
 		return status.StartScene ? std::string("the start scene") : status.Scene.ToString();
 	}
 
+	const char* GetPlayBannerText(const EditorContext& context)
+	{
+		return context.IsPaused() ? "Paused: scene changes are discarded when play stops, asset edits stay"
+			: "Playing: scene changes are discarded when play stops, asset edits stay";
+	}
+
 	bool DrawSceneLoadBanner(const char* id, const EditorContext& context)
 	{
 		if (!context.IsSceneLoading() || context.IsPlaying())

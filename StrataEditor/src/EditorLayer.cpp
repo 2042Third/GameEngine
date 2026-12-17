@@ -1427,6 +1427,20 @@ namespace Strata
 	// Actions
 	////////////////////////////////////////////////////////////////////////////////
 
+	void EditorLayer::NotifyWaitForPlay(bool redo)
+	{
+		std::string waiting = m_Context.DescribeWaitForPlay(redo);
+		if (waiting.empty())
+			return;
+		EditorNotification notification;
+		notification.Level = NotificationLevel::Info;
+		notification.Title = redo ? "Redo waits until you stop the game" : "Undo waits until you stop the game";
+		notification.Message = std::move(waiting);
+		// Pressed again, the one toast counts up instead of stacking.
+		notification.Group = "Editor.UndoWaitsForPlay";
+		m_Context.GetNotifications().Post(std::move(notification));
+	}
+
 	void EditorLayer::HandleShortcuts()
 	{
 		// Nothing changes behind a modal dialog (global routes ignore modality). The shortcuts that act on the selection
@@ -1449,11 +1463,23 @@ namespace Strata
 		// another scene under it would act on its half-done change.
 		if (!m_Context.AcceptsEditShortcuts() || IsViewOperationRunning())
 			return;
-		// Undo and redo go through their commands, so the activity journal shows them and replays repeat them.
-		if (KeymapInput::IsPressed(c_Undo, c_Global) && m_Context.GetUndoStack().CanUndo() && !m_Context.IsPlaying())
-			RunEditorCommand(m_Context, m_Commands, "edit.undo");
-		if (KeymapInput::IsPressed(c_Redo, c_Global) && m_Context.GetUndoStack().CanRedo() && !m_Context.IsPlaying())
-			RunEditorCommand(m_Context, m_Commands, "edit.redo");
+		// Undo and redo go through their commands, so the activity journal shows them and replays repeat them. While playing they
+		// take back and redo only the steps of assets (a material's values), which the running game shows (EditorContext::CanUndo);
+		// a key pressed for a step that waits for play to stop says so instead of doing nothing.
+		if (KeymapInput::IsPressed(c_Undo, c_Global))
+		{
+			if (m_Context.CanUndo())
+				RunEditorCommand(m_Context, m_Commands, "edit.undo");
+			else
+				NotifyWaitForPlay(false);
+		}
+		if (KeymapInput::IsPressed(c_Redo, c_Global))
+		{
+			if (m_Context.CanRedo())
+				RunEditorCommand(m_Context, m_Commands, "edit.redo");
+			else
+				NotifyWaitForPlay(true);
+		}
 		if (KeymapInput::IsPressed(c_SaveScene, c_Global))
 			SaveScene();
 		if (KeymapInput::IsPressed(c_SaveSceneAs, c_Global))
@@ -2137,12 +2163,23 @@ namespace Strata
 		UI::ItemProbe::Record("Menu.Edit");
 		if (editMenu)
 		{
+			// A step that waits for play to stop shows greyed, and hovering it says why.
 			const std::string undo = m_Context.GetUndoStack().GetUndoName();
 			const std::string redo = m_Context.GetUndoStack().GetRedoName();
-			if (ImGui::MenuItem(undo.empty() ? "Undo" : ("Undo " + undo).c_str(), KeymapInput::GetShortcutText(KeymapActions::c_Undo), false, !undo.empty() && !m_Context.IsPlaying()))
+			const std::string undoLabel = undo.empty() ? std::string("Undo") : "Undo " + undo;
+			const std::string redoLabel = redo.empty() ? std::string("Redo") : "Redo " + redo;
+			const bool canUndo = m_Context.CanUndo();
+			const bool canRedo = m_Context.CanRedo();
+			if (ImGui::MenuItem(undoLabel.c_str(), KeymapInput::GetShortcutText(KeymapActions::c_Undo), false, canUndo))
 				RunEditorCommand(m_Context, m_Commands, "edit.undo");
-			if (ImGui::MenuItem(redo.empty() ? "Redo" : ("Redo " + redo).c_str(), KeymapInput::GetShortcutText(KeymapActions::c_Redo), false, !redo.empty() && !m_Context.IsPlaying()))
+			UI::ItemProbe::Record("Menu.Edit.Undo", canUndo, 0, undoLabel);
+			if (!canUndo && UI::IsTooltipDue())
+				UI::Tooltip(m_Context.DescribeWaitForPlay(false));
+			if (ImGui::MenuItem(redoLabel.c_str(), KeymapInput::GetShortcutText(KeymapActions::c_Redo), false, canRedo))
 				RunEditorCommand(m_Context, m_Commands, "edit.redo");
+			UI::ItemProbe::Record("Menu.Edit.Redo", canRedo, 0, redoLabel);
+			if (!canRedo && UI::IsTooltipDue())
+				UI::Tooltip(m_Context.DescribeWaitForPlay(true));
 			// The selection's actions: also shortcuts of the Hierarchy and the Viewport while they have the keyboard focus.
 			ImGui::Separator();
 			const bool selected = m_Context.GetPrimarySelection().IsValid();
