@@ -50,13 +50,15 @@ namespace Strata
 		constexpr float c_ReferenceFrameMs[] = { 1000.0f / 60.0f, 1000.0f / 30.0f };
 		// The side of a color swatch, in text heights.
 		constexpr float c_SwatchInFontSizes = 0.7f;
-		// The summary's frame numbers, each right-aligned in a slot as wide as the widest it shows (UI::CalcDigitsWidth), so that
-		// what follows them (the paused frames, the busy threads and jobs) stays in place as they change: times up to 999.99 ms
-		// (the longest frame up to 9999.99 ms, as loading a scene takes), frame rates up to 9999. The line's end moves nothing
-		// (Pause and Copy as JSON are placed from the right), so its numbers keep their own widths.
-		constexpr std::string_view c_SummaryMilliseconds = "000.00";
-		constexpr std::string_view c_SummaryMaxMilliseconds = "0000.00";
-		constexpr std::string_view c_SummaryFramesPerSecond = "0000";
+		// The summary's frame numbers, each right-aligned in a slot as wide as the widest it usually shows (UI::CalcDigitsWidth), so
+		// that what follows them (the paused frames, the busy threads and jobs) stays in place as they change: average and p95
+		// times up to 99.99 ms (10 frames per second), the longest frame up to 999.99 ms, frame rates up to 999. A rarer, longer
+		// value widens its slot while it lasts: slots for those would leave wide gaps between the labels and their numbers in
+		// every other frame, and what follows gives way (the busy threads end in an ellipsis before the buttons). The line's end
+		// moves nothing (Pause and Copy as JSON are placed from the right), so its numbers keep their own widths.
+		constexpr std::string_view c_SummaryMilliseconds = "00.00";
+		constexpr std::string_view c_SummaryMaxMilliseconds = "000.00";
+		constexpr std::string_view c_SummaryFramesPerSecond = "000";
 
 		// The smallest of 1, 2 and 5 times a power of ten at or above `value` (at least 1 ms): the timeline's scale.
 		float GetNiceScale(float value)
@@ -303,11 +305,18 @@ namespace Strata
 			jobs.Workers.QueuedJobs + jobs.IO.QueuedJobs + jobs.Background.QueuedJobs);
 		ImGui::SameLine();
 		const float room = std::max(ImGui::GetContentRegionAvail().x - width - style.ItemSpacing.x, 0.0f);
+		const std::string shown = UI::ElideEnd(busy, room);
 		ImGui::PushStyleColor(ImGuiCol_Text, colors.TextSecondary);
-		ImGui::TextUnformatted(UI::ElideEnd(busy, room).c_str());
+		ImGui::TextUnformatted(shown.c_str());
 		ImGui::PopStyleColor();
-		UI::ItemProbe::Record("Performance.Busy", true, 0, busy);
+		UI::ItemProbe::Record("Performance.Busy", true, 0, shown);
 		ImGui::PopFont();
+		// Cut short, the whole of it shows while hovered.
+		if (shown != busy && UI::IsTooltipDue())
+		{
+			UI::Tooltip(busy);
+			UI::ItemProbe::Record("Performance.BusyTooltip", true, 0, busy);
+		}
 
 		ImGui::SameLine();
 		ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - width));

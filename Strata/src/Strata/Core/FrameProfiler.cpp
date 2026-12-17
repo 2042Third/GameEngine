@@ -226,6 +226,12 @@ namespace Strata
 		return stage < GetStageCount() ? m_StageKinds[stage] : FrameStageKind::CPU;
 	}
 
+	void FrameProfiler::SetClock(std::function<int64_t()> clock)
+	{
+		m_Specification.Clock = std::move(clock);
+		Reset();
+	}
+
 	int64_t FrameProfiler::Now() const
 	{
 		if (m_Specification.Clock)

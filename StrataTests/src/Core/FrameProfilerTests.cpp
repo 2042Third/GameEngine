@@ -424,6 +424,40 @@ TEST_SUITE("Core.FrameProfiler")
 		CHECK(profiler.GetFrame(0).IntervalMs == 0.0f); // The first frame after a reset has no interval
 	}
 
+	TEST_CASE("A clock set later drives the profiler from the next frame, and the steady clock returns")
+	{
+		FrameProfilerSpecification specification;
+		specification.SampleJobs = false;
+		FrameProfiler profiler(specification);
+		profiler.BeginFrame();
+		profiler.EndFrame(0.001);
+		REQUIRE(profiler.GetRecordedFrameCount() == 1);
+
+		// Setting a clock forgets the frames timed on the old one.
+		int64_t time = 0;
+		profiler.SetClock([&time]() { return time; });
+		CHECK(profiler.GetRecordedFrameCount() == 0);
+		for (int frame = 0; frame < 4; frame++)
+		{
+			profiler.BeginFrame();
+			time += 25 * c_Millisecond;
+			profiler.EndFrame(0.002);
+		}
+		CHECK(profiler.GetFrame(0).IntervalMs == doctest::Approx(25.0f));
+		CHECK(profiler.Summarize(4).FramesPerSecond == doctest::Approx(40.0f));
+
+		// Back on the steady clock: no interval spans the two clocks.
+		profiler.SetClock({});
+		CHECK(profiler.GetRecordedFrameCount() == 0);
+		profiler.BeginFrame();
+		profiler.EndFrame(0.001);
+		CHECK(profiler.GetFrame(0).IntervalMs == 0.0f);
+		profiler.BeginFrame();
+		profiler.EndFrame(0.001);
+		CHECK(profiler.GetFrame(0).IntervalMs >= 0.0f);
+		CHECK(profiler.GetFrame(0).IntervalMs < 1000.0f);
+	}
+
 	TEST_CASE("Percentiles are exact samples by nearest rank")
 	{
 		// 1 to 100 in a shuffled order.
