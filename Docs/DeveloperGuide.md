@@ -212,7 +212,8 @@ the Windows SDK and Ninja.
 **CI** (`.github/workflows/ci.yml`) runs on pushes to `main`, on pull requests and on pushes to branches named
 `ci/<name>`: Windows (`windows-ninja` with sccache, MSVC), Linux (GCC 14 with ccache) and macOS (`macos-15`, Apple
 Clang 17, with ccache; GitHub retired `macos-14` and its Apple Clang 15 in November 2026) build and test Release, and
-Windows also Debug (`ctest -LE "gpu|perf" -j 4`, the only Debug build CI makes). Each job keeps its compiler cache in
+Windows also Debug (`ctest -LE "gpu|perf" -j 4`, the only Debug build CI makes; its job may take 180 minutes, the
+others 120). Each job keeps its compiler cache in
 the GitHub Actions cache (keyed per job and commit, restored from the newest of its branch or main, saved even when
 tests fail; at most 250 MB for ccache and 1 GB for sccache per job).
 Each ref keeps one entry per job: after the save, the job deletes its ref's older entries, so that main's set and the

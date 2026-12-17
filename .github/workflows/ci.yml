@@ -35,6 +35,9 @@ jobs:
             config: debug
             cache: sccache
             key: windows-debug
+            # Debug tests take about two hours on a hosted runner (the samples' editor runs alone take 35 minutes, one
+            # after another): 120 minutes cancelled T18's and T19's first rounds with every finished test passing.
+            timeout: 180
           - name: Linux
             os: ubuntu-24.04
             preset: linux
@@ -59,7 +62,7 @@ jobs:
             options: -DSTRATA_WITH_AUDIO=OFF -DSTRATA_WITH_PHYSICS=OFF -DSTRATA_WITH_GLFW=OFF -DSTRATA_BUILD_EDITOR=OFF
             exclude: package
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: ${{ matrix.timeout || 120 }}
     # Deleting this ref's superseded cache entries needs actions: write; checking out needs contents: read.
     permissions:
       contents: read
