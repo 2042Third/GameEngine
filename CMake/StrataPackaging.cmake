@@ -10,7 +10,7 @@
 #   StrataInstall.json, README.md, ThirdPartyNotices.md
 #   Samples/                                 Samples.json and the sample projects
 #   Presets/                                 the effect presets and their flipbooks the editor copies into projects
-#   StrataScriptCore/                       CMake/ (the package), Include/, Source/, ThirdParty/glm/
+#   StrataScriptCore/                        CMake/ (the package), Include/, Source/, ThirdParty/glm/
 #   Docs/Manual/                             guides for people making games
 #   Skills/                                  the agent skills for making games with the editor
 #

@@ -1220,16 +1220,17 @@ pages named):
   marched finely at levels 0 and 1, and a history that settles and then holds still; 106 of 106 GI cases pass. GI-2's
   bent merge failed 10 to 18 cases in every form and was dropped (main's merge kept). The lead's ruling of 2026-12-17
   accepted the measures worse than before the cells, within their bounds (a moving prop's step 3.16% against 2.86%, the
-  resting box 1.414 against 1.375 times the reference, Ultra's sun-jump pop about twice, +1.1 ms at High and +1.5 ms at
-  Ultra at 3840x2160: 5.2-5.3 and 8.1 ms), because GI stays experimental and off by default: its gate and default (GI-5)
-  and the far field (GI-F) did not run.
+  resting box 1.414 against 1.375 times the reference, the Ultra GI level's sun-jump pop about twice, +1.1 ms at the High
+  level and +1.5 ms at the Ultra level, which only Custom sets, at 3840x2160: 5.2-5.3 and 8.1 ms), because GI stays
+  experimental and off by default: its gate and default (GI-5) and the far field (GI-F) did not run.
 - **Long sessions:** soaks of 200,000 to 300,000 frames per route lost no device (`Tools/Soak.py`), the runtime's perf
-  log records the renderer's and the device's counters, and a lost device logs the driver's fault report.
+  log records the renderer's and the device's counters, and a lost device logs the driver's fault report where the
+  driver offers `VK_EXT_device_fault`.
 - Open: 132 perf budgets stay `Provisional` until the reference machine (its memory back since 2026-12-17) measures
   them, and main fails `PerfGPU.Renderer.Render100kCubesTAAGPU` (1.554 against 1.525 ms) and
   `PerfGPU.Streaming.FramesToSettle` (8 against 6 frames) since the material and decal work; GI holds 233.3 MiB a view
   at High against its gate's 200 (a 6 x 6 depth tile with no cells at levels 2-3, about 194.8 MiB, was not built
-  together), High's GI cost reads up to 88% of its budget, and `Docs/Manual/Lighting.md` still gives 4.5 ms; with GI off
+  together), High's GI cost reads up to 88% of its budget; with GI off
   a fitted room's walls still read 1.9 (the ruin) and 4.0 (Room 1) times the tracer's light, from a cause before the
   probe's own step, not yet measured; the Renderer.Quality section's description names 4096-texel sun cascades for High
   at 1440 rows, where it draws 8192; the Smoke preset takes 0.457 ms against its 0.4; X4's single-key rebinding was cut.
@@ -1839,8 +1840,8 @@ upscaling, and nothing may need temporal accumulation to look right (TAA stays o
   model, normal-map-aware filtering of rough reflections, anisotropy, screen-space reflections on clear coat, probe
   slots allocated by demand); the rest of the open items' list.
 - **Global illumination after wave 10** (open items above, "Wave 10 landed"), beside the hardware rays above: the
-  measures the cells left worse (a moving prop's step, the resting box, Ultra's sun-jump pop, +1.1 to 1.5 ms at 4K),
-  memory under the gate's 200 MiB at High (a 6 x 6 depth tile and no cells at levels 2-3, about 194.8 MiB, built
+  measures the cells left worse (a moving prop's step, the resting box, the Ultra level's sun-jump pop, +1.1 to 1.5 ms
+  at 4K), memory under the gate's 200 MiB at High (a 6 x 6 depth tile and no cells at levels 2-3, about 194.8 MiB, built
   together first), two radiances for two-sided voxels, the GI-0 reference bounds raised to their goals, the Showcase
   road's voxel holes, Low's high-sun walls, the halo leak and the voxelizing frame; then its gate and whether it can be
   on by default (GI-5), Ultra's near cascades measured again and removed if they still streak, the far field (GI-F), the

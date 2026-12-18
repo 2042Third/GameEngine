@@ -167,8 +167,9 @@ showcase at Medium, a frame of the quad view takes about three times as long as 
 shown keeps rendering while the game plays (as Unity's Scene view and Blender's playback do), beside the Game view when you dock it next to the Scene view. The first view draws at the project's
 Graphics Quality unless you choose another; the views a layout adds draw at their own quality, **Medium** by default.
 The quality chip's tooltip names the GPU memory the active view's quality holds at its size (its shadow maps,
-reflections, probes and global illumination): four views at High in a scene with global illumination hold about 2.4 GiB,
-the extra views at Medium far less. A view that has not shown for 5 seconds (outside the layout, or with the Scene view
+reflections, probes and global illumination): at High, with global illumination, a view of 1920 x 1080 holds about
+0.85 GiB and one of 3840 x 2160 about 2 GiB, so four views at High hold four times that; the extra views at Medium hold
+far less (0.26 GiB at 1920 x 1080; [Graphics.md](Graphics.md) gives every preset's figures). A view that has not shown for 5 seconds (outside the layout, or with the Scene view
 hidden behind the Game view's tab) lets go of all of its GPU memory; it renders again when it shows. The views a
 maximized view hides keep theirs, so showing the layout again is instant.
 

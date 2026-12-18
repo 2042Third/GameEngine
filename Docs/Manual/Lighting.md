@@ -523,7 +523,7 @@ averaged again from there; a sun that keeps moving trails a little behind.
     64 parts moving at once, or very large moving objects, are left out of the bounce light until they rest. In a room
     lit by bounce light, the floor right before a moving object visibly flickers as the object advances: by about a
     tenth of its brightness, a few frames at a time, about every half meter at High.
-  - It costs about 4.5 ms of GPU time at 3840 x 2160 at High.
+  - It costs about 5.2-5.3 ms of GPU time at 3840 x 2160 at High.
 
   Use it for interiors and look at them with the **GI** debug view.
 

@@ -74,13 +74,13 @@ what each one costs:
   the reflections it asks for show at full resolution from High on, and not at all at Low.
 - **Global illumination** (experimental) applies only to scenes whose Post Process turns it on (it is off by default, and
   in the template and the samples). The Low and Medium presets draw none; set to Low, it traces a coarser, shorter field for
-  about 39 MiB of GPU memory per view, High a finer one for about 233 MiB and about 6.2 ms of GPU time at 3840 x 2160 (the
-  `GPU.RadianceCascades` stage; both levels keep a finer map of thin walls, which keeps light from passing through them,
-  for 47 MiB and 1.3 ms of that at High). Ultra (set by hand: no preset's) adds probes twice as fine within about 5 m of the
+  about 39 MiB of GPU memory per view, High a finer one for about 233 MiB and about 5.2-5.3 ms of GPU time at 3840 x 2160
+  (the `GPU.RadianceCascades` stage; both levels keep a finer map of thin walls, which keeps light from passing through
+  them, for 47 MiB and about 1.1 ms of that at High). Ultra (set by hand: no preset's) adds probes twice as fine within about 5 m of the
   camera, from 3 m below it to 1.6 m above it (where the finest voxels reach): most floors and walls there show slightly
   fewer blotches and follow the light more closely, though contact shadows deepen and some corners show seams of their own
-  (which is why no preset uses it), for about 67 MiB and 4.5 ms more (10.7 ms in that stage against High's 6.2, and 2.1-2.4
-  ms in `GPU.Opaque` against 1.1, in the sun room at 3840 x 2160); as the camera walks up to a wall, or a ceiling
+  (which is why no preset uses it), for about 67 MiB and 2.9 ms more (8.1 ms in that stage against High's 5.2, and 2.3
+  ms in `GPU.Opaque` against 1.3, in the sun room at 3840 x 2160); as the camera walks up to a wall, or a ceiling
   comes within reach, its light moves over to the finer probes' within about 0.8 m. The costs were measured on one Windows
   machine with an NVIDIA GPU only: on integrated and Apple GPUs choose Low until measured there.
 - **Effects density** is the share of particles fire, smoke, sparks and dust make over time: Low makes half of them,
