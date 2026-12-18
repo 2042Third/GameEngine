@@ -1167,6 +1167,75 @@ graph debugger and the proof on the Third-Person robot with these docs (`ci/wave
   a room 2.5 to 4 times too dark), the voxel data near surfaces, moving objects breaking up, Ultra's streaks and smudges,
   and its cost (4.4 to 4.7 ms at 3840x2160 and High).
 
+**Wave 10 landed (2026-12-17); release 0.10.0 holds it.** After 0.9.0 the owner said "continue working" and left the
+priorities to the lead. The wave began with a study: two audits made games with the published 0.9.0 package and ranked
+what hurt (a closed room lit like the street, EV 14.4 against an interior's 7-9, came first), with designs for GI,
+particles, joints and the editor's next items. The plan put first what hurts making a game, in pieces that land within
+two days, then the features games need most, with global illumination in its own lane all wave. It ran in four build
+lanes behind a fair GPU lock and a four-slot build semaphore (`Tools/PerfLock.py`, F0) and landed on main in twenty
+trains, T1 (2026-12-11) to T20 (2026-12-17), each after a whole Debug ctest and a green CI round; the feature freeze
+passed on 2026-12-18 with main at 24b1d423. What it adds (Docs/DeveloperGuide.md for each area; for people, the Manual
+pages named):
+
+- **Interiors** (Docs/DeveloperGuide.md, "Reflections"; `Docs/Manual/Lighting.md`, Interiors): the Room Probe and Fit to
+  Room (rays put each face of a probe's box at the far side of its wall, with a blend short enough to light the walls
+  fully and box projection on), Bake until settled (at most eight bakes, until no part changes by 1%): Room 1's north
+  wall reads EV 7.7 instead of 14.4 with GI off; probes' diffuse light from an irradiance cube integrated from the
+  capture instead of L2 spherical harmonics, which overshot 1 to 1.5 stops on surfaces facing away from a window; the
+  Basic 3D template's kilometer of ground and haze. The ruin check needed no interior probes (F1b): fitted boxes put
+  every wall 3.2-5.4 stops below 0.9.0.
+- **Soft local shadows:** at High and Ultra a point or spot light's Source Radius softens its shadows as the sun's
+  (LightSize), through a half-resolution mask with a depth-aware upsample at 0.19-0.22 ms per lamp at 1920x1080 and
+  0.75-0.97 ms at 3840x2160 in Room 1 (the first version's 1.0 and 3.1-4.4 ms); the fixed filter's grazing acne is gone.
+- **Materials** (`Docs/Manual/Materials.md`): Roughness, Metallic and Occlusion maps with their channels, Specular from
+  `KHR_materials_specular`, image usage from the name's suffix, the warning for a grayscale map shared by several slots,
+  a model's Parts and imported size; Box (Object) and Box (World) UV projections in meters and the blockout grid.
+- **Physics joints** (Docs/DeveloperGuide.md, "Joints"; `Docs/Manual/Physics.md`): seven joint components on box3d's
+  joints with limits, springs, motors and breaking, gizmos, Connect with Joint, the Inspector's live readings with Break
+  and Repair, the `physics.*` joint commands, `Joint`, `OnJointBreak` and `Physics::Grab` for scripts, and the Physics
+  Playground's Joints station; `Docs/Manual/Physics.md` also covers bodies, triggers, layers and the Character
+  Controller.
+- **Particles and decals** (Docs/DeveloperGuide.md, "VFX"; `Docs/Manual/Effects.md`): effects simulated on the GPU at
+  the fixed step and drawn interpolated, the effect editor in the Asset tab, the Fire, Smoke, Sparks and Dust presets
+  textured from `Tools/GenerateVFXTextures.py`'s flipbooks, the Light module (a flickering transient light), emission
+  rolled off above the frame's exposure, decals in clusters, `ParticleSystem` and `Effects` for scripts, and the
+  Showcase's fire pit and lanterns at dusk.
+- **Navigation** (Docs/DeveloperGuide.md, "Navigation"; `Docs/Manual/Navigation.md`), the wave's stretch: Recast and
+  Detour (zlib), a navigation surface baked in the editor into a NavMesh asset, paths, agents with avoidance that follow
+  targets and arrive against a character, `Navigation` and `NavAgent` for scripts.
+- **The First Person Kit,** a sample to start first-person games from: a controller, carrying and throwing, a door and a
+  lever on hinges, a Room Probe, and main, pause and settings menus with rebinding as prefabs.
+- **The editor** (`Docs/Manual/SceneView.md`, `Keymap.md`, `Prefabs.md`): the Blender preset's axis keys as Blender's (Z
+  up) and Shift+D as one undo step; `editor.uiInput`; hiding, locking, local view, rectangle selection, Select Through,
+  Similar and Linked; snapping onto vertices, edges, surfaces and the 3D cursor, Repeat Last, Array, Measure and the
+  Wedge; asset documents saved in the background; prefab edit mode; F3 search, the navigation gizmo, the trackball and
+  Emulate Numpad; the gizmo's first press after a typed field, wrapped tooltips, a pass at 150% (layout version 7 resets
+  saved layouts once), joint gizmos sized by their body; the owner's three reports (a graph node's position after the
+  breadcrumb, material undo in play, the status bar's pills of one width) and samples that open without unsaved changes.
+- **Fixes and pages:** rotations read back as typed, logs that keep the previous run, case-only renames, `SaveData` in
+  the SDK, input given back while a game's window is in the background, and the Manual's Physics, Materials, Audio,
+  Saving and Exporting pages.
+- **Global illumination** (Docs/DeveloperGuide.md, "Global illumination"): measures against a triangle tracer, floors
+  and gaps that never go black at High and Ultra, sub-voxel cells that thin walls and small objects block rays through,
+  marched finely at levels 0 and 1, and a history that settles and then holds still; 106 of 106 GI cases pass. GI-2's
+  bent merge failed 10 to 18 cases in every form and was dropped (main's merge kept). The lead's ruling of 2026-12-17
+  accepted the measures worse than before the cells, within their bounds (a moving prop's step 3.16% against 2.86%, the
+  resting box 1.414 against 1.375 times the reference, Ultra's sun-jump pop about twice, +1.1 ms at High and +1.5 ms at
+  Ultra at 3840x2160: 5.2-5.3 and 8.1 ms), because GI stays experimental and off by default: its gate and default (GI-5)
+  and the far field (GI-F) did not run.
+- **Long sessions:** soaks of 200,000 to 300,000 frames per route lost no device (`Tools/Soak.py`), the runtime's perf
+  log records the renderer's and the device's counters, and a lost device logs the driver's fault report.
+- Open: 132 perf budgets stay `Provisional` until the reference machine (its memory back since 2026-12-17) measures
+  them, and main fails `PerfGPU.Renderer.Render100kCubesTAAGPU` (1.554 against 1.525 ms) and
+  `PerfGPU.Streaming.FramesToSettle` (8 against 6 frames) since the material and decal work; GI holds 233.3 MiB a view
+  at High against its gate's 200 (a 6 x 6 depth tile with no cells at levels 2-3, about 194.8 MiB, was not built
+  together), High's GI cost reads up to 88% of its budget, and `Docs/Manual/Lighting.md` still gives 4.5 ms; with GI off
+  a fitted room's walls still read 1.9 (the ruin) and 4.0 (Room 1) times the tracer's light, from a cause before the
+  probe's own step, not yet measured; the Renderer.Quality section's description names 4096-texel sun cascades for High
+  at 1440 rows, where it draws 8192; the Smoke preset takes 0.457 ms against its 0.4; X4's single-key rebinding was cut.
+  Ragdolls, terrain and foliage, multi-viewports, nested prefabs, exported-game automation and GI's hardware rays were
+  left for later by the plan (the Later list).
+
 ## Waves
 
 Workstreams of a wave run in parallel in separate branches and merge in the listed order. A wave starts when
@@ -1711,7 +1780,7 @@ the previous frame's lit color, as screen-space reflections' is.
 - **`showcase-engine`: layers on materials, stills.** One blended material layer with wetness on both draw paths. Below
   the cut: supersampled stills.
 
-### Later (wave 9 and beyond)
+### Later (wave 11 and beyond)
 
 The owner's direction for rendering (2026-10-26): realistic, filmic images at native resolution, with the Fox Engine of
 Metal Gear Solid V as the baseline look; neither the smear of temporal upscaling ("The blurry mess that current gen
@@ -1719,6 +1788,26 @@ engine has (like unreal) is completely the opposite of what this engine is plann
 Strata never renders below native resolution: no render scaling below 1, no dynamic resolution, no TAA or other temporal
 upscaling, and nothing may need temporal accumulation to look right (TAA stays one anti-aliasing choice).
 
+- **Wave 11, the owner's requests (2026-12-17),** agreed directions that wave 11's plan takes in:
+  - **Hardware ray tracing** for the players whose GPU has it, with every feature keeping a path without it (other GPUs,
+    macOS): one foundation (device features, acceleration structures from the geometry pool, compute skinning with
+    refits) shared by global illumination and reflections, starting with a ray-query spike that measures cost and
+    repeatability. Glossy traced reflections get what an in-frame filter and the GI field give: no temporal denoiser.
+  - **Probe GI traced against triangles:** after the voxel cells (wave 10), the cascades' probe rays traced by hardware
+    and their hits lit from the field, the voxels kept for GPUs without ray tracing and macOS.
+  - **Planar reflections,** a stream of its own: a reflection plane placed for water, mirror walls and flat ground,
+    working on every GPU and macOS (a mirrored view with its own culling and history, normal-map distortion and
+    roughness blur, Fresnel, a cost budget and a cap on active planes, a gizmo and Shift+A entry, quality rows, perf
+    tests, the Manual).
+  - **A Path Traced view** in the editor, a reference tool on the shared ray tracing (any scene, textures and every
+    light, refining while the camera is still), the reference for wave 11's GI comparison; before it, a CPU reference
+    picture of the test rooms from the GI tests' triangle tracer beside the renderer's GI view.
+  - **Frame rate on players' hardware** (the owner could not run their game much above 80 fps on an RTX 5090): a
+    frame-time study of the owner's games per preset and GPU tier, targets set with the owner, the largest costs first.
+    The first known one is sun shadows while the camera moves: every cascade is drawn again (Ultra's five 8192-texel
+    cascades 4.1 ms at 1920x1080, High's 4096 0.33 ms, and High draws 8192 from 1440 rows); far cascades updated less
+    often, cached cascades scrolled with only the new strip drawn (static casters apart from moving ones), clears of
+    only what is drawn, and a profile of why 8192 costs about 12 times 4096.
 - **Wave 9, recorded in wave 8's step 0** (`Docs/Plans/Wave8/plan.md`, section 11). Wave 9's animation work (Status)
   lands the canvas, the clip timeline, the mask editor, live debugging, Blend2D, selectors, typed clip events, both
   IKs and forced transitions; the rest of these items waits:
@@ -1735,34 +1824,47 @@ upscaling, and nothing may need temporal accumulation to look right (TAA stays o
   - What tranche 3 and the streams' cut lines leave.
 - **Rendering after wave 8:** what fell below wave 7's cut lines (supersampled stills,
   `viewport.capture {supersample: 2}`: rendered at twice the size and filtered down with the output's dither, for the
-  showcase's screenshots; point and spot lights' diffuse light and shadows from their source radius (wave 8 gave their
-  highlights its size) and the sun's physical filter, up to 8 sun
-  cascades, distant shadows for open worlds, 16-bit depth for far cascades, per-cascade cache keys that keep cascades
-  while the camera moves; bent normals with cone specular occlusion and reflection probes' "Fit to Room",
-  coverage-preserving alpha mips for cutouts; the Open World's real sun and moon values, its DayNight's 3 lux sun and
-  0.05 lux moon under automatic exposure; motion blur in the template and the samples once the owner's sheet clears it);
-  a replacement for contact shadows, off in every preset since 0.8.0 (a crossing test instead of a thin shell, noise
-  not locked to the screen, look-dev in every sample; 0.7.0's could also leave 1-pixel fringes beside thin foliage);
-  gap-aware cascade slices for a near object that stays (with hysteresis of their own: since 0.8.0 such an object still
-  re-fits the cascades once); the Physics Playground's empty first cascade (its nearest receiver at 18.9 m, the first
-  split at 18.66 m); MSAA; virtual shadow maps if the shadows debug view shows cascades falling short; frame-level
-  variants of the forward shader if `GPU.Opaque` shows the need; more shadowed lights with occlusion culling of their
-  views; run-time probe capture for moving suns; render scale above 1 for live views; area lights; what fell below
-  wave 8 `reflections`' cut line (keyframed probe captures, a blur of reflections by hit distance, a wet-surface model,
-  normal-map-aware filtering of rough reflections, anisotropy, screen-space reflections on clear coat, probe slots
-  allocated by demand); the rest of the open items' list.
-- **Global illumination after wave 9** (open items above, "Wave 9 landed"): the gaps below two voxels, the cascade
-  merge's parallax, the voxel data near surfaces, moving objects, Ultra's streaks and its cost, then whether it can be
-  on by default; area lights in it (`area-lights` stage 4) and disk lights.
-- **The editor after wave 9** (below the editor-usability plan's cut): hiding in one view only and a pick lock, box
-  select and hover highlight, surface and vertex snapping of gizmo drags, box-projected UVs for shaped blocks, a
-  trackball and a view cube, separate Scene windows and panels on a second monitor.
+  showcase's screenshots; the sun's physical filter, up to 8 sun cascades, distant shadows for open worlds, 16-bit depth
+  for far cascades, per-cascade cache keys that keep cascades while the camera moves; bent normals with cone specular
+  occlusion, coverage-preserving alpha mips for cutouts; the Open World's real sun and moon values, its DayNight's 3 lux
+  sun and 0.05 lux moon under automatic exposure; motion blur in the template and the samples once the owner's sheet
+  clears it); a replacement for contact shadows, off in every preset since 0.8.0 (a crossing test instead of a thin
+  shell, noise not locked to the screen, look-dev in every sample; 0.7.0's could also leave 1-pixel fringes beside thin
+  foliage); gap-aware cascade slices for a near object that stays (with hysteresis of their own: since 0.8.0 such an
+  object still re-fits the cascades once); the Physics Playground's empty first cascade (its nearest receiver at 18.9 m,
+  the first split at 18.66 m); MSAA; virtual shadow maps if the shadows debug view shows cascades falling short;
+  frame-level variants of the forward shader if `GPU.Opaque` shows the need; more shadowed lights with occlusion culling
+  of their views; run-time probe capture for moving suns; render scale above 1 for live views; area lights; what fell
+  below wave 8 `reflections`' cut line (keyframed probe captures, a blur of reflections by hit distance, a wet-surface
+  model, normal-map-aware filtering of rough reflections, anisotropy, screen-space reflections on clear coat, probe
+  slots allocated by demand); the rest of the open items' list.
+- **Global illumination after wave 10** (open items above, "Wave 10 landed"), beside the hardware rays above: the
+  measures the cells left worse (a moving prop's step, the resting box, Ultra's sun-jump pop, +1.1 to 1.5 ms at 4K),
+  memory under the gate's 200 MiB at High (a 6 x 6 depth tile and no cells at levels 2-3, about 194.8 MiB, built
+  together first), two radiances for two-sided voxels, the GI-0 reference bounds raised to their goals, the Showcase
+  road's voxel holes, Low's high-sun walls, the halo leak and the voxelizing frame; then its gate and whether it can be
+  on by default (GI-5), Ultra's near cascades measured again and removed if they still streak, the far field (GI-F), the
+  cascade merge's parallax, specular from the field, a surface cache, sparse probes, GI at Medium and on macOS; area
+  lights in it (`area-lights` stage 4) and disk lights.
+- **The editor after wave 10** (wave 10 landed hiding, locking and local view, box select and hover, snapping onto
+  vertices, edges and surfaces, box-projected UVs, the trackball and the navigation gizmo, and prefab edit mode):
+  separate Scene windows and panels on a second monitor, nested prefabs (a change of the prefab data model), rebinding
+  single keys (wave 10 X4's cut item 12: an override layer over the presets, capture on the Keymap page, conflict
+  checks), menu items as F3 search entries (a menu registry), typed trackball angles, a key to go up a level in the
+  graph editor, undo of import settings, Ctrl+Z during a field's drag, lines wider than a pixel in `DebugDraw` (joint
+  gizmos, agents' paths), a joint's anchor typed in world space and a Problems entry for joint setups, X-ray shading,
+  circle select, procedural stairs and saved layouts.
 - **Creating asset documents off the frame** (wave 10 `asset-saves` moved edits, Apply, undo and redo of materials,
   prefabs, controllers, clip setups and worlds onto `DocumentSaver`): `material.create`, `prefab.create`,
   `animation.createController`, `animgraph.create`, `clip.create`, the clip setups `animation.upgradeController` makes and
   a template's ground material still write their file in the frame (`CreateNativeAsset`). They move onto
   `ReserveNativeAsset` plus a saver item, with `AssetCreateAction` and the prefab link taking effect once the asset is
   published (the commands then answer later, so `editor.batch` and the Content Browser's drop go through the runner).
+- **Lighting after wave 10:** interior probes (`F1b`) if a scene shows sky through a fitted box; baked light volumes if
+  one probe per room proves too coarse; the cause of GI-off rooms reading 1.9 to 4 times the tracer's light; soft local
+  shadows' normal offset in world units for small tiles, a blur on transparent surfaces, and soft masks beyond the
+  eighth light; a pipeline cache or prewarm for variants compiled on first use (box projections, decals, rect lights); a
+  blend for box UVs on round shapes.
 - **Sunlight thrown off bright metal onto nearby surfaces** (the owner wants it, "not a priority"), planned after
   `radiance-cascades` lands, its technique chosen then.
 - **Physics after wave 7:** what fell below `physics-runtime`'s cut line or did not land ("Physics at runtime" in the
@@ -1778,22 +1880,35 @@ upscaling, and nothing may need temporal accumulation to look right (TAA stays o
   with wave 5; what they left open is in Status).
 - **`scene-contexts`:** per-scene asset managers and script engines instead of process-wide active ones.
 - **`vfx`:** particles and decals came with wave 10 (the Showcase's fire pit and lanterns burn from flipbooks made by
-  `Tools/GenerateVFXTextures.py`, and the presets installed with the editor in `Presets/VFX/` are textured, Fire lit
-  by its Light module, a flickering transient light; glowing particles roll off above the frame's exposure, so a fire
-  at dusk keeps its flames under auto exposure; the Showcase's fire pit fills the stones' shadow ring with a dim,
-  unshadowed Light module of its Campfire); left: a gizmo for an effect's light in the Scene view (it is found only in the
-  effect's Light card), a per-entity light scale, sharper preset flipbooks for close-ups (their 128-texel
-  frames soften at a meter), particles behind transmissive glass (glass drawn with `Transmission` writes
-  depth and hides them: composite them before the glass pass or into the scene-color copy it samples), a single-group
-  sort for small counts (an effect of 75 particles pays the radix sort's fixed passes, about 0.15 ms on the RTX 5090, as
-  100,000 do), six-way lit smoke, motion-vector flipbooks, trails and ribbons, the Rain and Magic presets.
+  `Tools/GenerateVFXTextures.py`, and the presets installed with the editor in `Presets/VFX/` are textured, Fire lit by
+  its Light module, a flickering transient light; glowing particles roll off above the frame's exposure, so a fire at
+  dusk keeps its flames under auto exposure; the Showcase's fire pit fills the stones' shadow ring with a dim,
+  unshadowed Light module of its Campfire); left: a gizmo for an effect's light in the Scene view (it is found only in
+  the effect's Light card), a per-entity light scale, sharper preset flipbooks for close-ups (their 128-texel frames
+  soften at a meter), particles behind transmissive glass (glass drawn with `Transmission` writes depth and hides them:
+  composite them before the glass pass or into the scene-color copy it samples), a single-group sort for small counts
+  (an effect of 75 particles pays the radix sort's fixed passes, about 0.15 ms on the RTX 5090, as 100,000 do), six-way
+  lit smoke, motion-vector flipbooks, trails and ribbons, the Rain and Magic presets, the Smoke preset's cost (0.457 ms
+  against its 0.4 ms target at 4K from 6 m) and a coal bed for the Fire; decals spawned by scripts (`Decals::Spawn`) and
+  dropped as materials, decals in the prepass so that reflections and ambient occlusion see them, a decal normal mode
+  and an overflow count; and what fell below wave 10's VFX line (opaque mesh particles, distortion, particle shadows, a
+  rain occluder, emission from meshes, force fields, SDF and height-field collision, a node graph).
+- **Navigation after wave 10** (wave 10 landed baked surfaces, paths and agents): the running `dtNavMesh` made on a job,
+  only the regions connected to a seed kept (roofs drop out), an Advanced fold and a stale-bake hint, a Problems entry
+  for stuck agents, `MaxAgents` and a surface-wide agent radius, an agent that follows another arriving with separation
+  on; then bakes at run time and carving, off-mesh links, area costs and streamed world cells.
+- **Ragdolls** (the wave 10 joints study's cuts 2 and 3), after navigation: a death ragdoll with blend back, then
+  powered and partial ragdolls, get-ups and hit boxes, with a CC0 or CC-BY humanoid that has get-up clips.
 - **`mesh-streaming`:** Mesh v2 with quantized vertices, per-LOD streaming on the geometry pool, and a collision
   sub-asset, so physics stops depending on the renderer's Mesh.
 - **HLOD:** merged, simplified cells with baked atlases for distant parts of a world.
-- **`world-environment`:** terrain cooked into world cells, with height-field colliders (box3d's height-field shapes)
-  and sculpt and paint tools.
+- **`world-environment`:** terrain and foliage (studied in wave 10), terrain cooked into world cells, with height-field
+  colliders (box3d's height-field shapes) and sculpt and paint tools.
 - **Animation authoring:** wave 9's `animation-tools` and `animation-runtime-2` above.
 - **Exported-game automation:** command scripts, simulated input and expectations in StrataRuntime.
+- **Games and scripts after wave 10:** `Game::IsFocused` and the game's title and version for scripts (host functions),
+  raw input releases reported while a game's window is away, persistent entities (a save system beyond `SaveData`, once
+  the owner's first games show what they save), and a shorter route through the skills for an agent's first game.
 - **Interpolation, the rest (below `physics-timing`'s cut in wave 8):** world-space game UI and editor gizmos and picking
   on drawn poses; reflection probes, fog and post-process volumes, the sky and the sun on drawn poses; attachments placed
   outside their animator's hierarchy following its drawn pose; a cap on interpolated bodies and parallel proxy placement,
@@ -1812,14 +1927,10 @@ Further:
 - Localization with string tables and font fallback chains.
 - BC6H.
 - ImGui multi-viewports.
-- Physics joints, ragdolls and vehicles, on box3d's joints (revolute, prismatic, spherical, weld, wheel, distance,
-  motor): components, gizmos, a script API and the feature test, in a stream of their own now that physics runs on
-  box3d.
+- After the joints of wave 10: a real vehicle (the Physics Playground's car and breakable fence were cut), 6-DOF joints,
+  cloth and soft bodies, ropes as skinned splines, `TeleportConnected`, and a motor joint's drive target for scripts.
 - Triggers that meet triangle-mesh colliders (box3d's sensors skip meshes), and box3d's recordings and replays as an
   editor debugging tool.
-- Level-design tools beyond placement: orthographic views, surface and vertex snapping, hiding and locking in the editor
-  only.
 - OBJ and FBX import.
 - Morph targets.
-- A prefab edit mode.
 - A timestep display and other editor polish.
