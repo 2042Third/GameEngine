@@ -417,6 +417,69 @@ TEST_SUITE("Scene.PrefabOverrides")
 		CHECK(crate.Root.GetComponent<PrefabInstanceComponent>().Overrides.empty());
 	}
 
+	TEST_CASE("Propagate leaves a property the instance already holds at the prefab's new value, and applies the others")
+	{
+		// A document that now stores a field the instance holds at that value (a component that gained one, a model imported
+		// again by a newer editor) changes nothing of it, so nothing is tracked and no step is recorded.
+		Crate crate;
+		auto withoutProperty = [](nlohmann::json part, UUID id, const std::string& component, const std::string& property)
+		{
+			for (nlohmann::json& candidate : part["Entities"])
+			{
+				if (candidate["ID"] == UUIDToJson(id))
+					candidate["Components"][component].erase(property);
+			}
+			return part;
+		};
+		const nlohmann::json older = withoutProperty(crate.Part, crate.Lid.GetUUID(), "PointLight", "Range");
+		const uint64_t before = PrefabInstances::GetContentHash(*crate.World, crate.Root);
+		PrefabOverrides::PropagateResult result;
+		std::vector<UUID> touched;
+		std::string error;
+		REQUIRE_MESSAGE(PrefabOverrides::Propagate(*crate.World, crate.Root, older, crate.Part, result, [&](UUID id) { touched.push_back(id); }, &error),
+			error);
+		CHECK(result.Changed.empty());
+		CHECK(result.Created.empty());
+		CHECK(touched.empty());
+		CHECK(result.ContentHash == before);
+
+		// Another property of the same component that changed is applied, alone.
+		result = {};
+		REQUIRE_MESSAGE(PrefabOverrides::Propagate(*crate.World, crate.Root, older, crate.PartWith(crate.Lid, "PointLight", "Intensity", 7.0), result, {},
+			&error), error);
+		CHECK(result.Changed == std::vector<UUID> { crate.Lid.GetUUID() });
+		CHECK(crate.Lid.GetComponent<PointLightComponent>().Intensity == 7.0f);
+		CHECK(crate.Lid.GetComponent<PointLightComponent>().Range == 10.0f);
+
+		// A reference to an entity of the instance is compared as the instance holds it: remapped to its own UUIDs. A second
+		// instance, made from the part with the handle's skin naming the lid, has UUIDs of its own.
+		nlohmann::json skinned = crate.Part;
+		for (nlohmann::json& candidate : skinned["Entities"])
+		{
+			if (candidate["ID"] == UUIDToJson(crate.Handle.GetUUID()))
+				candidate["Components"]["Skin"] = { { "Animator", UUIDToJson(crate.Lid.GetUUID()) } };
+		}
+		Entity other = crate.World->CreateEntity("Other");
+		other.AddComponent<PrefabInstanceComponent>(PrefabInstanceComponent { c_Prefab, crate.Root.GetUUID() });
+		const UUID otherId = other.GetUUID();
+		REQUIRE_MESSAGE(PrefabInstances::Replace(*crate.World, other, skinned, nullptr, &error), error);
+		const Entity otherRoot = crate.World->GetEntityByUUID(otherId);
+		REQUIRE(otherRoot);
+		REQUIRE(otherRoot.GetChildren().size() == 1);
+		const Entity otherLid = otherRoot.GetChildren()[0];
+		REQUIRE(otherLid.GetChildren().size() == 1);
+		const Entity otherHandle = otherLid.GetChildren()[0];
+		REQUIRE(otherLid.GetUUID() != crate.Lid.GetUUID());
+		REQUIRE(otherHandle.GetComponent<SkinComponent>().Animator == otherLid.GetUUID());
+		result = {};
+		touched.clear();
+		REQUIRE_MESSAGE(PrefabOverrides::Propagate(*crate.World, otherRoot, withoutProperty(skinned, crate.Handle.GetUUID(), "Skin", "Animator"), skinned,
+			result, [&](UUID id) { touched.push_back(id); }, &error), error);
+		CHECK(result.Changed.empty());
+		CHECK(touched.empty());
+		CHECK(otherHandle.GetComponent<SkinComponent>().Animator == otherLid.GetUUID());
+	}
+
 	TEST_CASE("Propagate works out an unrecorded list from the instance, and an instance that overrides every change keeps its values")
 	{
 		Crate crate;

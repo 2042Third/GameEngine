@@ -4,6 +4,7 @@
 #include "Strata/Core/Hash.h"
 #include "Strata/Core/JsonUtils.h"
 #include "Strata/Core/Log.h"
+#include "Strata/Reflection/ComponentRegistry.h"
 #include "Strata/Reflection/PropertyJson.h"
 #include "Strata/Scene/ComponentAccess.h"
 #include "Strata/Scene/Components.h"
@@ -172,6 +173,52 @@ namespace Strata
 					linked.emplace(link->PrefabEntityID, entity.GetUUID());
 			}
 			return linked;
+		}
+
+		// Whether an instance's entity (MakeTemplate's) matches its template entity: equal but for properties the template
+		// does not store that the instance holds at their default (Compare).
+		bool MatchesTemplate(const nlohmann::json& templateEntity, const nlohmann::json& entity)
+		{
+			if (templateEntity == entity)
+				return true;
+			if (!templateEntity.is_object() || !entity.is_object() || templateEntity.size() != entity.size())
+				return false;
+			for (const auto& [key, value] : templateEntity.items())
+			{
+				const nlohmann::json* other = JsonUtils::Find(entity, key);
+				if (!other)
+					return false;
+				if (key != "Components")
+				{
+					if (value != *other)
+						return false;
+					continue;
+				}
+				if (!value.is_object() || !other->is_object() || value.size() != other->size())
+					return false;
+				for (const auto& [name, component] : value.items())
+				{
+					const nlohmann::json* held = JsonUtils::Find(*other, name);
+					if (!held)
+						return false;
+					if (component == *held)
+						continue;
+					if (!component.is_object() || !held->is_object())
+						return false;
+					for (const auto& [property, propertyValue] : component.items())
+					{
+						const nlohmann::json* heldValue = JsonUtils::Find(*held, property);
+						if (!heldValue || *heldValue != propertyValue)
+							return false;
+					}
+					for (const auto& [property, heldValue] : held->items())
+					{
+						if (!component.contains(property) && !PrefabInstances::IsDefaultValue(name, property, heldValue))
+							return false;
+					}
+				}
+			}
+			return true;
 		}
 
 	}
@@ -432,7 +479,7 @@ namespace Strata
 				const auto found = templates.find(templateId);
 				if (found == templates.end())
 					difference.Added.push_back(entityOf.at(templateId));
-				else if (*found->second != entity)
+				else if (!MatchesTemplate(*found->second, entity))
 					difference.Changed.push_back(entityOf.at(templateId));
 			}
 			for (const nlohmann::json& entity : part["Entities"])
@@ -441,6 +488,27 @@ namespace Strata
 					difference.Removed.push_back(GetId(entity));
 			}
 			return difference;
+		}
+
+		bool IsDefaultValue(std::string_view component, std::string_view property, const nlohmann::json& value)
+		{
+			const ComponentInfo* info = ComponentRegistry::Find(component);
+			if (!info || !info->CreateValueArray)
+				return false;
+			const PropertyInfo* propertyInfo = info->FindProperty(property);
+			if (!propertyInfo || !propertyInfo->Getter)
+				return false;
+			// Kept per property (registrations live as long as the process): override upkeep and the instances' modified marks
+			// compare every instance of an older prefab, and a default needs a component made and serialized.
+			thread_local std::unordered_map<const PropertyInfo*, nlohmann::json> t_DefaultValues;
+			auto it = t_DefaultValues.find(propertyInfo);
+			if (it == t_DefaultValues.end())
+			{
+				const Scope<ComponentValueArray> defaults = info->CreateValueArray();
+				const size_t index = defaults->AppendDefault();
+				it = t_DefaultValues.emplace(propertyInfo, PropertyValueToJson(*propertyInfo, propertyInfo->GetValue(defaults->At(index)))).first;
+			}
+			return it->second == value;
 		}
 
 		bool Replace(Scene& scene, Entity root, const nlohmann::json& snapshot, std::vector<UUID>* outCreated, std::string* outError)

@@ -474,9 +474,11 @@ a Transform). Instances stay linked: change one instance (any of its entities) a
 them (`overrides: [{entity, prefabEntity, component, property, kind}]`, kind `Property`, `AddedComponent`,
 `RemovedComponent` or `RemovedEntity`; script fields as `Script` / `<Class>.<Field>`). Instances in other scenes follow
 when their scene opens next (also after the prefab changed on disk; done by the time `scene.open` answers), again except
-their overrides (an undo step per prefab, "Update Instances of ..."; save the scene). Instances of scenes saved before
-override lists keep their values when modified and are `outdated`; `prefab.apply` refuses an outdated instance (it would
-write its older values over the newer ones) unless `"force": true`: `prefab.revert` it and make its change again instead.
+their overrides (an undo step per prefab whose change reaches an instance's values, "Update Instances of ..."; save the
+scene; a change that reaches none, such as a model imported again by a newer editor, records nothing).
+Instances of scenes saved before override lists keep their values when modified and are `outdated`; `prefab.apply`
+refuses an outdated instance (it would write its older values over the newer ones) unless `"force": true`:
+`prefab.revert` it and make its change again instead.
 `prefab.status` also says whether an instance differs (`modified`, `outdated`, `changed`, `added`, `removed`),
 `prefab.revert {"entity"}` gives it the prefab's values again (IDs kept; with `component` and `property`, one override),
 `prefab.unpack {"entity"}` makes its entities plain ones, `prefab.select {"entity", "asset"?}` selects the root or shows

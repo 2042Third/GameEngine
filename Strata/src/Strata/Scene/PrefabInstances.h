@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -69,8 +70,13 @@ namespace Strata
 		nlohmann::json MakeTemplateComponents(Entity entity, const std::unordered_map<UUID, UUID>& templateIds);
 
 		// How an instance differs from the prefab's snapshot (the template below the root's template id), ignoring the root's
-		// transform and name.
+		// transform and name, and a property the prefab's entity does not store that the instance holds at its default
+		// (IsDefaultValue: the prefab's document was written before the component had it), as override lists do.
 		PrefabInstanceDifference Compare(const Scene& scene, Entity root, const nlohmann::json& snapshot);
+		// Whether a property's stored value is the one its component type constructs by default. A prefab document written
+		// before the property existed does not store it, and loads it as that default: an instance holding the default does
+		// not differ from the prefab there. False for components and properties the registry does not know.
+		bool IsDefaultValue(std::string_view component, std::string_view property, const nlohmann::json& value);
 
 		// Replaces an instance with the prefab's values (the template below the root's template id): entities keep their UUIDs
 		// by PrefabEntityID, entities the template lacks go, entities the instance lacks are made with new UUIDs, and the root

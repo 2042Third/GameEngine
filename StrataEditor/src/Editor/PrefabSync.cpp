@@ -338,21 +338,37 @@ namespace Strata
 		for (const Entity root : replaced)
 			transaction.TrackSubtree(root.GetUUID());
 		// The roots' Scale first: Replace keeps a root's transform.
+		bool rescaledAny = false;
 		for (const RootRescale& rescale : rescaled)
 		{
 			Entity root = scene.GetEntityByUUID(rescale.Root.GetUUID());
 			if (!root)
 				continue;
+			rescaledAny = true;
 			transaction.Track(root.GetUUID());
 			root.GetComponent<TransformComponent>().Scale = rescale.Scale;
 			root.MarkModified<TransformComponent>();
 		}
+		const uint64_t propagationsBefore = m_PropagationCount;
+		// Replaced instances whose values came out as they were (their content hash is the one they last took): the version
+		// and hash they took, and the ones they had.
+		struct UnchangedInstance
+		{
+			UUID Root;
+			uint64_t PrefabVersion = 0;
+			uint64_t SyncedHash = 0;
+			uint64_t PreviousVersion = 0;
+			uint64_t PreviousHash = 0;
+		};
+		std::vector<UnchangedInstance> unchanged;
 		for (const Entity root : replaced)
 		{
 			const UUID id = root.GetUUID();
 			std::vector<UUID> created;
 			std::string error;
 			const Entity current = scene.GetEntityByUUID(id);
+			const uint64_t previousVersion = current ? current.GetComponent<PrefabInstanceComponent>().PrefabVersion : 0;
+			const uint64_t previousHash = current ? current.GetComponent<PrefabInstanceComponent>().SyncedHash : 0;
 			if (!current || !PrefabInstances::Replace(scene, current, snapshot, &created, &error))
 			{
 				ST_WARN("An instance of {} could not take its new values: {}", metadata ? metadata->Path : prefab.ToString(), error);
@@ -360,6 +376,15 @@ namespace Strata
 			}
 			for (const UUID entity : created)
 				transaction.TrackCreated(entity);
+			// Replaced instances are unmodified since their last sync (CatchUp), so their content hash then (SyncedHash) is
+			// their values before Replace, and the one Replace gave them is their values now: equal hashes, nothing changed.
+			const Entity after = scene.GetEntityByUUID(id);
+			const PrefabInstanceComponent* replacedLink = after ? after.TryGetComponent<PrefabInstanceComponent>() : nullptr;
+			if (replacedLink && created.empty() && previousHash != 0 && replacedLink->SyncedHash == previousHash)
+			{
+				unchanged.push_back({ id, replacedLink->PrefabVersion, replacedLink->SyncedHash, previousVersion, previousHash });
+				continue;
+			}
 			m_PropagationCount++;
 		}
 		// Instances of one prefab mostly share a few parts: each is extracted and hashed once.
@@ -396,9 +421,32 @@ namespace Strata
 			if (changed)
 				m_PropagationCount++;
 		}
+		// A prefab version that reaches none of the replaced instances' values (a document that gained or lost a field they
+		// hold at that value, as when a newer editor imports a model again) would record a step of the links' bookkeeping alone,
+		// marking the scene changed each time it opens. When nothing else changes, they keep their old version within the step,
+		// which then records nothing, and take the new one after it. When the step records anyway (another instance changed, a
+		// root was rescaled, or Replace changed what the hash leaves out, such as the order of children), they take it within
+		// the step, so that redoing it gives it back.
+		bool syncAfterCommit = false;
+		if (!unchanged.empty() && m_PropagationCount == propagationsBefore && !rescaledAny)
+		{
+			for (const UnchangedInstance& instance : unchanged)
+				PrefabInstances::MarkSynced(scene.GetEntityByUUID(instance.Root), instance.PreviousVersion, instance.PreviousHash);
+			syncAfterCommit = !transaction.HasChanges();
+			if (!syncAfterCommit)
+			{
+				for (const UnchangedInstance& instance : unchanged)
+					PrefabInstances::MarkSynced(scene.GetEntityByUUID(instance.Root), instance.PrefabVersion, instance.SyncedHash);
+			}
+		}
 		// Every list is current: Replace remakes an instance with its prefab's values (and no list), Propagate works it out, and a
 		// rescaled root's transform is its own, never an override.
 		context.CommitEdit(transaction, EditorContext::OverrideUpkeep::Current);
+		if (syncAfterCommit)
+		{
+			for (const UnchangedInstance& instance : unchanged)
+				PrefabInstances::MarkSynced(scene.GetEntityByUUID(instance.Root), instance.PrefabVersion, instance.SyncedHash);
+		}
 		context.PruneSelection();
 	}
 

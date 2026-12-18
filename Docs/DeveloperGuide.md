@@ -4696,7 +4696,16 @@ editor, previewed in the Scene view while the scene is edited.
   unmodified instances when it opens (`PrefabSync::CatchUp`), and modified ones are outdated (`prefab.status`;
   `prefab.apply` refuses them unless `force`). An instance the change reaches none of the values of (its overrides shield
   it, or a component gained a field that the prefab's or model's document now stores at the instance's value) takes the
-  new version without an undo step, so opening a scene after such a change leaves it unmodified. Several actions that form one step go into an `EditorActionGroup`.
+  new version without an undo step, so opening a scene after such a change leaves it unmodified. The same holds while the
+  scene is open (a model an older editor imported, imported again once the scene opened) and for unmodified instances
+  remade at open (`Replace`, a document that gained or lost a field at the instances' values): `PrefabOverrides::Propagate`
+  skips a property the instance already holds at the new value, and when nothing else in the step changes, `PrefabSync`
+  gives a remade instance whose content hash came out unchanged its new version after the step (otherwise within it, so
+  redo gives it back). Opening a scene records a step (and marks it unsaved) only when a prefab's change reaches an
+  instance's values (`Editor.Prefab`: "now stores a field", "without a field", "changes one part").
+  `PrefabInstances::Compare` (`prefab.status`'s `modified`, the Hierarchy's mark) judges as override lists do: a property
+  the prefab's document lacks that the instance holds at its default (`PrefabInstances::IsDefaultValue`) is no difference.
+  Several actions that form one step go into an `EditorActionGroup`.
   Instance roots keep their override list (`PrefabInstanceComponent::Overrides`, `Scene/PrefabOverrides`): edits that go
   through `CommitEdit` keep it; code that records a scene step otherwise and changes instances calls
   `EditorContext::UpdatePrefabOverrides` for its transaction (or sets the list itself, as `prefab.apply` does), and code

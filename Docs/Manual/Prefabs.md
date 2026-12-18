@@ -65,10 +65,16 @@ prefab in the open scene takes the change at once, except where it overrides it,
 undo restores the file and the instances. Instances in scenes that are not open follow when their scene opens, unless
 they were changed since they last took their prefab's values (the Hierarchy then marks them *outdated*: revert them and
 make their changes again; Apply refuses an outdated instance, whose older values would overwrite the prefab's later
-changes).
+changes). When the prefab's change does reach an instance, the scene opens marked unsaved with one undo step per prefab
+(*Update Instances of* and the prefab's or model's name): save to keep it, or undo it.
 
 Editing the `.stprefab` file another way (another editor, a version control update) reaches the instances the same way:
 the editor notices the file changed.
+
+After you update Strata, the editor may import your models again in the background, and prefabs saved by the older
+version may lack a setting a component has since gained. Where that leaves an instance's values as they are, nothing
+is recorded: the scene opens without an undo step and without an unsaved mark, and the Hierarchy does not mark the
+instances modified.
 
 ## Edit a prefab alone
 

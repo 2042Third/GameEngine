@@ -31,6 +31,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -288,6 +289,17 @@ TEST_SUITE("Editor.Prefab")
 			CHECK(harness.Get(old)["components"]["Transform"]["Scale"] == nlohmann::json::array({ 1, 1, 1 }));
 			CheckSameBounds(GetBounds(harness, old), expected);
 			CHECK(harness.Get(reference)["components"]["Transform"]["Scale"] == nlohmann::json::array({ 1, 1, 1 }));
+			// The rescale is a step, and the instance's new version is in it: undo gives back both the old scale and the old
+			// version (outdated, so the next open migrates it again), never the old scale under the new version.
+			REQUIRE_FALSE(harness.History().empty());
+			CHECK(harness.History().back() == "Update Instances of Arm");
+			CHECK(harness.Status(old)["outdated"] == false);
+			harness.Run("edit.undo");
+			CHECK(harness.Get(old)["components"]["Transform"]["Scale"][0].get<double>() == doctest::Approx(0.01));
+			CHECK(harness.Status(old)["outdated"] == true);
+			harness.Run("edit.redo");
+			CHECK(harness.Get(old)["components"]["Transform"]["Scale"] == nlohmann::json::array({ 1, 1, 1 }));
+			CHECK(harness.Status(old)["outdated"] == false);
 		}
 	}
 
@@ -868,6 +880,189 @@ TEST_SUITE("Editor.Prefab")
 		CHECK(harness.Status(edited)["modified"] == true);
 		CHECK(harness.History().empty());
 		CHECK(harness.Run("scene.info")["modified"] == false);
+	}
+
+	TEST_CASE("A prefab's document that now stores a field at the value its instances hold records no step while their scene is open")
+	{
+		// As when a newer editor imports a model again that an older one imported (the Showcase's scans after MeshRenderer
+		// gained ReceiveDecals): the scene opened with the older document, and the new one stores a field the instances already
+		// hold at its value. Nothing of theirs changes, so no undo step nobody made marks the scene unsaved.
+		PrefabHarness harness("PrefabGainedField");
+		const std::string lamp = harness.Create("Lamp", nullptr, 2.0f);
+		const std::string prefab = harness.Run("prefab.create", { { "entities", { lamp } }, { "path", "Prefabs/Lamp.stprefab" } })["asset"].get<std::string>();
+		harness.Run("scene.new", { { "force", true } });
+		const std::string plain = harness.Run("prefab.instantiate", { { "prefab", prefab } })["id"].get<std::string>();
+		const std::string edited = harness.Run("prefab.instantiate", { { "prefab", prefab } })["id"].get<std::string>();
+		harness.SetIntensity(edited, 4.0f);
+		harness.Run("scene.saveAs", { { "path", "Scenes/A.stscene" } });
+		harness.Frames(2); // The sync reads the prefab it compares with
+		const std::vector<std::string> history = harness.History();
+		REQUIRE(harness.Run("scene.info")["modified"] == false);
+
+		const std::filesystem::path file = harness.Directory / "Assets" / "Prefabs" / "Lamp.stprefab";
+		const AssetHandle handle = *UUIDFromJson(prefab);
+		auto writeRange = [&](bool stored)
+		{
+			std::optional<std::string> text = FileSystem::ReadText(file);
+			REQUIRE(text);
+			std::optional<nlohmann::json> document = JsonUtils::Parse(*text);
+			REQUIRE(document);
+			nlohmann::json& light = (*document)["Prefab"]["Entities"][0]["Components"]["PointLight"];
+			if (stored)
+				light["Range"] = harness.Get(plain)["components"]["PointLight"]["Range"];
+			else
+				light.erase("Range");
+			REQUIRE(FileSystem::WriteText(file, JsonUtils::Dump(*document, 1, '\t') + "\n"));
+			REQUIRE(harness.Context.GetAssetManager()->ReimportAsset(handle));
+			harness.Frames(2);
+		};
+		// The document as the older editor wrote it, before the component had the field: the instances keep their values.
+		writeRange(false);
+		// The sync compares the next document with this one (else the checks below would pass without anything to propagate).
+		const nlohmann::json* baseline = harness.Context.GetPrefabSync().GetBaseline(harness.Context, handle);
+		REQUIRE(baseline);
+		REQUIRE_FALSE((*baseline)["Entities"][0]["Components"]["PointLight"].contains("Range"));
+		CHECK(harness.History() == history);
+		CHECK(harness.Run("scene.info")["modified"] == false);
+		// The newer document stores the field at the value both instances hold.
+		const uint64_t propagated = harness.Context.GetPrefabSync().GetPropagationCount();
+		writeRange(true);
+		CHECK(harness.History() == history);
+		CHECK(harness.Run("scene.info")["modified"] == false);
+		CHECK(harness.Context.GetPrefabSync().GetPropagationCount() == propagated);
+		// Both took the new version: neither is outdated, and the edited one keeps its override.
+		CHECK(harness.Status(plain)["outdated"] == false);
+		CHECK(harness.Status(plain)["modified"] == false);
+		CHECK(harness.Status(edited)["outdated"] == false);
+		CHECK(harness.Status(edited)["modified"] == true);
+		CHECK(harness.Status(edited)["overrides"].size() == 1);
+		CHECK(harness.Intensity(edited) == 4.0);
+
+		// A real change of the field still reaches the instances, in one undo step.
+		std::optional<nlohmann::json> document = JsonUtils::Parse(*FileSystem::ReadText(file));
+		REQUIRE(document);
+		(*document)["Prefab"]["Entities"][0]["Components"]["PointLight"]["Range"] = 7.0;
+		REQUIRE(FileSystem::WriteText(file, JsonUtils::Dump(*document, 1, '\t') + "\n"));
+		REQUIRE(harness.Context.GetAssetManager()->ReimportAsset(handle));
+		harness.Frames(2);
+		CHECK(harness.Get(plain)["components"]["PointLight"]["Range"] == 7.0);
+		CHECK(harness.Get(edited)["components"]["PointLight"]["Range"] == 7.0);
+		std::vector<std::string> expected = history;
+		expected.push_back("Update Instances of Lamp");
+		CHECK(harness.History() == expected);
+		CHECK(harness.Run("scene.info")["modified"] == true);
+	}
+
+	TEST_CASE("A prefab's document without a field its instances hold at the default leaves their scene unchanged when it opens")
+	{
+		// A scene saved by a newer editor in a project whose imports an older one made (a sample copied with its cache, a
+		// checkout updated over its own): the document the scene opens with lacks a field the instances hold at its default.
+		PrefabHarness harness("PrefabOlderDocument");
+		const std::string lamp = harness.Create("Lamp", nullptr, 2.0f);
+		const std::string prefab = harness.Run("prefab.create", { { "entities", { lamp } }, { "path", "Prefabs/Lamp.stprefab" } })["asset"].get<std::string>();
+		harness.Run("scene.new", { { "force", true } });
+		const std::string plain = harness.Run("prefab.instantiate", { { "prefab", prefab } })["id"].get<std::string>();
+		const std::string edited = harness.Run("prefab.instantiate", { { "prefab", prefab } })["id"].get<std::string>();
+		harness.SetIntensity(edited, 4.0f);
+		// One that changed the field away from its default: it stays modified whatever the document stores.
+		const std::string distant = harness.Run("prefab.instantiate", { { "prefab", prefab } })["id"].get<std::string>();
+		harness.Run("component.set", { { "entity", distant }, { "component", "PointLight" }, { "values", { { "Range", 12.0 } } } });
+		harness.Run("scene.saveAs", { { "path", "Scenes/B.stscene" } });
+		harness.Run("scene.new");
+
+		const std::filesystem::path file = harness.Directory / "Assets" / "Prefabs" / "Lamp.stprefab";
+		auto writeDocument = [&](const std::function<void(nlohmann::json&)>& change)
+		{
+			std::optional<nlohmann::json> document = JsonUtils::Parse(*FileSystem::ReadText(file));
+			REQUIRE(document);
+			change((*document)["Prefab"]["Entities"][0]["Components"]["PointLight"]);
+			REQUIRE(FileSystem::WriteText(file, JsonUtils::Dump(*document, 1, '\t') + "\n"));
+			REQUIRE(harness.Context.GetAssetManager()->ReimportAsset(*UUIDFromJson(prefab)));
+		};
+		writeDocument([](nlohmann::json& light) { light.erase("Range"); });
+
+		harness.Run("scene.open", { { "scene", "Scenes/B.stscene" } });
+		harness.Frames(2);
+		CHECK(harness.History().empty());
+		CHECK(harness.Run("scene.info")["modified"] == false);
+		CHECK(harness.Status(plain)["outdated"] == false);
+		CHECK(harness.Status(edited)["outdated"] == false);
+		CHECK(harness.Status(edited)["overrides"].size() == 1);
+		CHECK(harness.Intensity(plain) == 2.0);
+		CHECK(harness.Intensity(edited) == 4.0);
+		// The Hierarchy's mark and prefab.status judge as the override lists do: the default the document lacks is no change.
+		CHECK(harness.Status(plain)["modified"] == false);
+		CHECK(harness.Status(distant)["modified"] == true);
+		CHECK(harness.Status(distant)["overrides"].size() == 1);
+
+		// The version and hash the unchanged instance took after the step are the ones it keeps: saved, then the prefab changes
+		// for real while the scene is closed, and the next open updates it in one step (an instance whose hash were stale would
+		// read as modified and keep its values).
+		harness.Run("scene.save");
+		harness.Run("scene.new");
+		writeDocument([](nlohmann::json& light) { light["Intensity"] = 7.0; });
+		harness.Run("scene.open", { { "scene", "Scenes/B.stscene" } });
+		harness.Frames(2);
+		CHECK(harness.Intensity(plain) == 7.0);
+		CHECK(harness.Intensity(edited) == 4.0);
+		CHECK(harness.History() == std::vector<std::string> { "Update Instances of Lamp" });
+		CHECK(harness.Status(plain)["modified"] == false);
+		CHECK(harness.Status(plain)["outdated"] == false);
+	}
+
+	TEST_CASE("A catch-up step that changes one part of an instance gives the unchanged part its version in the step, so redo keeps it")
+	{
+		// A prefab of two lamps: each instance has two roots, one per part. While the scene is closed, the first part's document
+		// only loses a field its root holds at the default, the second's intensity changes: one step, which undo and redo
+		// replay whole.
+		PrefabHarness harness("PrefabMixedCatchUp");
+		const std::string first = harness.Create("First", nullptr, 2.0f);
+		const std::string second = harness.Create("Second", nullptr, 2.0f);
+		const std::string prefab = harness.Run("prefab.create", { { "entities", { first, second } }, { "path", "Prefabs/Pair.stprefab" } })["asset"]
+			.get<std::string>();
+		harness.Run("scene.new", { { "force", true } });
+		const nlohmann::json roots = harness.Run("prefab.instantiate", { { "prefab", prefab } })["entities"];
+		REQUIRE(roots.size() == 2);
+		std::string firstRoot;
+		std::string secondRoot;
+		for (const nlohmann::json& root : roots)
+		{
+			const std::string id = root.get<std::string>();
+			(harness.Get(id)["components"]["Name"]["Name"].get<std::string>().starts_with("First") ? firstRoot : secondRoot) = id;
+		}
+		REQUIRE_FALSE(firstRoot.empty());
+		REQUIRE_FALSE(secondRoot.empty());
+		harness.Run("scene.saveAs", { { "path", "Scenes/C.stscene" } });
+		harness.Run("scene.new");
+
+		const std::filesystem::path file = harness.Directory / "Assets" / "Prefabs" / "Pair.stprefab";
+		std::optional<nlohmann::json> document = JsonUtils::Parse(*FileSystem::ReadText(file));
+		REQUIRE(document);
+		for (nlohmann::json& entity : (*document)["Prefab"]["Entities"])
+		{
+			nlohmann::json& light = entity["Components"]["PointLight"];
+			if (entity["Components"]["Name"]["Name"] == "First")
+				light.erase("Range");
+			else
+				light["Intensity"] = 7.0;
+		}
+		REQUIRE(FileSystem::WriteText(file, JsonUtils::Dump(*document, 1, '\t') + "\n"));
+		REQUIRE(harness.Context.GetAssetManager()->ReimportAsset(*UUIDFromJson(prefab)));
+
+		harness.Run("scene.open", { { "scene", "Scenes/C.stscene" } });
+		harness.Frames(2);
+		CHECK(harness.History() == std::vector<std::string> { "Update Instances of Pair" });
+		CHECK(harness.Intensity(secondRoot) == 7.0);
+		CHECK(harness.Status(firstRoot)["outdated"] == false);
+		CHECK(harness.Status(secondRoot)["outdated"] == false);
+		harness.Run("edit.undo");
+		CHECK(harness.Intensity(secondRoot) == 2.0);
+		CHECK(harness.Status(firstRoot)["outdated"] == true);
+		CHECK(harness.Status(secondRoot)["outdated"] == true);
+		harness.Run("edit.redo");
+		CHECK(harness.Intensity(secondRoot) == 7.0);
+		CHECK(harness.Status(firstRoot)["outdated"] == false);
+		CHECK(harness.Status(secondRoot)["outdated"] == false);
 	}
 
 	TEST_CASE("Every prefab an opened scene uses catches its instances up as the scene replaces the edited one, before anything runs")
