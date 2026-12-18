@@ -441,6 +441,11 @@ namespace Strata
 		m_Tracked.clear();
 	}
 
+	bool SceneEditTransaction::HasChanges() const
+	{
+		return SceneEdit::CaptureEntities(m_Scene, m_Entities) != m_Before;
+	}
+
 	bool SceneEditTransaction::Commit(UndoStack& undoStack)
 	{
 		Scope<EditorAction> action = TakeAction();

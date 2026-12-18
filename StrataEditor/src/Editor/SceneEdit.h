@@ -149,6 +149,8 @@ namespace Strata
 		// The entities the edit tracks, in the order tracked, and whether the edit created the one at an index.
 		const std::vector<UUID>& GetEntities() const { return m_Entities; }
 		bool WasCreated(size_t index) const { return !m_Before[index].Exists; }
+		// Whether a tracked entity differs from its state before the edit (what Commit would record), without ending it.
+		bool HasChanges() const;
 		// Records the edit on the stack. Returns false when nothing changed.
 		bool Commit(UndoStack& undoStack);
 		// The edit as an action, for a step that holds more (EditorActionGroup); null when nothing changed. Ends the
