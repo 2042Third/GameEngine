@@ -78,6 +78,32 @@ TEST_SUITE("Scene.PrefabInstances")
 		CHECK(difference.Removed == std::vector<UUID> { handleId });
 	}
 
+	TEST_CASE("Compare counts a property the prefab's document predates as a difference only when the instance changed it")
+	{
+		// A prefab written before PointLight had Range stores no value for it: it loads as the default, which an instance
+		// holding the default does not differ from (as override lists judge it), so the instance is not marked modified.
+		LinkedCrate crate;
+		nlohmann::json older = crate.Snapshot;
+		for (nlohmann::json& entity : older["Entities"])
+		{
+			if (entity["ID"] == UUIDToJson(crate.Lid.GetUUID()))
+				entity["Components"]["PointLight"].erase("Range");
+		}
+		CHECK(PrefabInstances::Compare(*crate.World, crate.Crate, older).IsEmpty());
+		CHECK(PrefabInstances::IsDefaultValue("PointLight", "Range", 10.0));
+		CHECK_FALSE(PrefabInstances::IsDefaultValue("PointLight", "Range", 12.0));
+		CHECK_FALSE(PrefabInstances::IsDefaultValue("NoSuchComponent", "Range", 10.0));
+
+		crate.Lid.GetComponent<PointLightComponent>().Range = 12.0f;
+		crate.Lid.MarkModified<PointLightComponent>();
+		CHECK(PrefabInstances::Compare(*crate.World, crate.Crate, older).Changed == std::vector<UUID> { crate.Lid.GetUUID() });
+		// A property the document stores still compares by value.
+		crate.Lid.GetComponent<PointLightComponent>().Range = 10.0f;
+		crate.Lid.GetComponent<PointLightComponent>().Intensity = 4.0f;
+		crate.Lid.MarkModified<PointLightComponent>();
+		CHECK(PrefabInstances::Compare(*crate.World, crate.Crate, older).Changed == std::vector<UUID> { crate.Lid.GetUUID() });
+	}
+
 	TEST_CASE("Replace gives the instance the template's values, keeping UUIDs and the root's place, transform and name")
 	{
 		LinkedCrate crate;

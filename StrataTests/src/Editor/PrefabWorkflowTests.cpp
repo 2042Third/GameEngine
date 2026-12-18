@@ -964,6 +964,9 @@ TEST_SUITE("Editor.Prefab")
 		const std::string plain = harness.Run("prefab.instantiate", { { "prefab", prefab } })["id"].get<std::string>();
 		const std::string edited = harness.Run("prefab.instantiate", { { "prefab", prefab } })["id"].get<std::string>();
 		harness.SetIntensity(edited, 4.0f);
+		// One that changed the field away from its default: it stays modified whatever the document stores.
+		const std::string distant = harness.Run("prefab.instantiate", { { "prefab", prefab } })["id"].get<std::string>();
+		harness.Run("component.set", { { "entity", distant }, { "component", "PointLight" }, { "values", { { "Range", 12.0 } } } });
 		harness.Run("scene.saveAs", { { "path", "Scenes/B.stscene" } });
 		harness.Run("scene.new");
 
@@ -987,6 +990,10 @@ TEST_SUITE("Editor.Prefab")
 		CHECK(harness.Status(edited)["overrides"].size() == 1);
 		CHECK(harness.Intensity(plain) == 2.0);
 		CHECK(harness.Intensity(edited) == 4.0);
+		// The Hierarchy's mark and prefab.status judge as the override lists do: the default the document lacks is no change.
+		CHECK(harness.Status(plain)["modified"] == false);
+		CHECK(harness.Status(distant)["modified"] == true);
+		CHECK(harness.Status(distant)["overrides"].size() == 1);
 
 		// The version and hash the unchanged instance took after the step are the ones it keeps: saved, then the prefab changes
 		// for real while the scene is closed, and the next open updates it in one step (an instance whose hash were stale would
@@ -999,6 +1006,7 @@ TEST_SUITE("Editor.Prefab")
 		CHECK(harness.Intensity(plain) == 7.0);
 		CHECK(harness.Intensity(edited) == 4.0);
 		CHECK(harness.History() == std::vector<std::string> { "Update Instances of Lamp" });
+		CHECK(harness.Status(plain)["modified"] == false);
 		CHECK(harness.Status(plain)["outdated"] == false);
 	}
 

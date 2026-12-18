@@ -73,7 +73,8 @@ the editor notices the file changed.
 
 After you update Strata, the editor may import your models again in the background, and prefabs saved by the older
 version may lack a setting a component has since gained. Where that leaves an instance's values as they are, nothing
-is recorded: the scene opens without an undo step and without an unsaved mark.
+is recorded: the scene opens without an undo step and without an unsaved mark, and the Hierarchy does not mark the
+instances modified.
 
 ## Edit a prefab alone
 

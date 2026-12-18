@@ -4702,8 +4702,10 @@ editor, previewed in the Scene view while the scene is edited.
   skips a property the instance already holds at the new value, and when nothing else in the step changes, `PrefabSync`
   gives a remade instance whose content hash came out unchanged its new version after the step (otherwise within it, so
   redo gives it back). Opening a scene records a step (and marks it unsaved) only when a prefab's change reaches an
-  instance's values (`Editor.Prefab`: "now stores a field", "without a field", "changes one part"). Several actions that
-  form one step go into an `EditorActionGroup`.
+  instance's values (`Editor.Prefab`: "now stores a field", "without a field", "changes one part").
+  `PrefabInstances::Compare` (`prefab.status`'s `modified`, the Hierarchy's mark) judges as override lists do: a property
+  the prefab's document lacks that the instance holds at its default (`PrefabInstances::IsDefaultValue`) is no difference.
+  Several actions that form one step go into an `EditorActionGroup`.
   Instance roots keep their override list (`PrefabInstanceComponent::Overrides`, `Scene/PrefabOverrides`): edits that go
   through `CommitEdit` keep it; code that records a scene step otherwise and changes instances calls
   `EditorContext::UpdatePrefabOverrides` for its transaction (or sets the list itself, as `prefab.apply` does), and code
