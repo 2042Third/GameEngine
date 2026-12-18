@@ -1,14 +1,16 @@
 # The installed layout of Strata and its release archives (`cmake --install`, `cpack`).
 #
 # An installation is one folder: the executables side by side (exported games copy StrataRuntime from beside the editor,
-# the launcher offers the samples beside it), the script SDK game projects build against, the samples, the people's
-# manual, the agent skills and a marker that tells the editor it runs from an installation (StrataInstall.json: script
-# builds then use this folder's SDK and find a toolchain on the machine, StrataEditor/src/Editor/ScriptToolchain.h):
+# the launcher offers the samples beside it), the script SDK game projects build against, the samples, the effect
+# presets, the people's manual, the agent skills and a marker that tells the editor it runs from an installation
+# (StrataInstall.json: script builds then use this folder's SDK and find a toolchain on the machine,
+# StrataEditor/src/Editor/ScriptToolchain.h):
 #
 #   StrataEditor, StrataRuntime, StrataCLI   (.exe on Windows)
 #   StrataInstall.json, README.md, ThirdPartyNotices.md
 #   Samples/                                 Samples.json and the sample projects
-#   StrataScriptCore/                        CMake/ (the package), Include/, Source/, ThirdParty/glm/
+#   Presets/                                 the effect presets and their flipbooks the editor copies into projects
+#   StrataScriptCore/                       CMake/ (the package), Include/, Source/, ThirdParty/glm/
 #   Docs/Manual/                             guides for people making games
 #   Skills/                                  the agent skills for making games with the editor
 #

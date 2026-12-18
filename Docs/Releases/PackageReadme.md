@@ -15,10 +15,10 @@ project's releases page: https://github.com/2042Third/GameEngine/releases
 | `StrataEditor` | The editor. Start it to get the launcher: new project, open a project, the samples, connecting an AI agent. |
 | `StrataRuntime` | Plays exported games. The editor copies it into every game it exports, renamed after the game. |
 | `StrataCLI` | Command-line client of a running editor, and an MCP server for AI agents (`StrataCLI mcp`). |
-| `Samples/` | Finished games to learn from, made by an AI agent through the editor: High Desert Outpost, Third-Person Adventure, Open World, Physics Playground and Tetris, each with a `README.md` of what it shows and a `CREDITS.md` of its assets. The editor opens copies of them (Open Sample). |
+| `Samples/` | Finished games to learn from, made by an AI agent through the editor: High Desert Outpost, Third-Person Adventure, Open World, Physics Playground, Tetris and the First Person Kit (a start for first-person games), each with a `README.md` of what it shows and a `CREDITS.md` of its assets. The editor opens copies of them (Open Sample). |
 | `Presets/` | The effect presets (fire, smoke, sparks, dust) and their flipbook textures, which the editor copies into your project when you place one (Shift+A > Effects). |
 | `StrataScriptCore/` | The script SDK: the headers your scripts include and the CMake package their build uses. |
-| `Docs/Manual/` | Guides for making games: `Scripting.md`, `Animation.md`, `Worlds.md`, `Importing.md`, `Prefabs.md`, `SceneView.md`, `Shaping.md`, `Keymap.md`, `GameView.md`, `GameUI.md`, `Lighting.md`, `Camera.md`, `AntiAliasing.md`, `Graphics.md` and `Settings.md`. |
+| `Docs/Manual/` | Guides for making games: `Scripting.md`, `Animation.md`, `Worlds.md`, `Navigation.md`, `Materials.md`, `Shaping.md`, `Physics.md`, `Audio.md`, `Importing.md`, `Prefabs.md`, `GameView.md`, `SceneView.md`, `GameUI.md`, `Lighting.md`, `Camera.md`, `AntiAliasing.md`, `Graphics.md`, `Effects.md`, `Settings.md`, `Saving.md`, `Exporting.md` and `Keymap.md`. |
 | `Skills/` | Guides for AI agents that make games with the editor (see "Connect an AI agent"). |
 | `StrataInstall.json` | Marks this folder as a Strata installation. Keep it next to the executables. |
 | `ThirdPartyNotices.md` | The third-party components Strata contains (box3d for physics, among others) and their licenses, and the samples' asset packs with the attributions games made from them must show. |
@@ -88,28 +88,37 @@ and get its exit code, pipe its output, e.g. `.\StrataEditor --version | Write-O
    template (a lit scene with a camera, a sun, a sky and a ground), a name and a folder. Or choose **Open Sample** and
    open a copy of one of the samples: the High Desert Outpost (the graphical showcase: a camera tour, a walk and a photo
    mode), the Third-Person Adventure (a robot animated by an animation graph, menus, several scenes), the Open World (a
-   streamed island), the Physics Playground (about 600 box3d bodies to play with) or Tetris (a small scripted game).
-   Press **Play** in a sample: it builds the sample's scripts first.
+   streamed island), the Physics Playground (about 600 box3d bodies and joints to play with), Tetris (a small scripted
+   game) or the First Person Kit (a first-person player, a door and a lever, and menus with rebinding, as prefabs for
+   your own scenes). Press **Play** in a sample: it builds the sample's scripts first.
 2. Build the scene with the Scene view (one to four views, `Docs/Manual/SceneView.md`), the Hierarchy and the
    Inspector; shape blocks from one side with the Resize tool (**T**, `Docs/Manual/Shaping.md`). Drop models, textures
-   and sounds onto the window to import them (`Docs/Manual/Importing.md`: units, and exporting from Blender). A
-   character's animation is an animation graph, built in the Animation Graph panel (`Docs/Manual/Animation.md`). Menus
-   and HUDs are UI elements (**Hierarchy > + > UI**, see `Docs/Manual/GameUI.md`); a level too large to keep loaded is a
-   world of streamed cells (**New > World** in the Content Browser, see `Docs/Manual/Worlds.md`).
-   `Docs/Manual/Lighting.md` explains the lights and their units, the sky, fog, shadows and reflections,
+   and sounds onto the window to import them (`Docs/Manual/Importing.md`: units, and exporting from Blender), and give a
+   texture library's maps to a material (`Docs/Manual/Materials.md`: its slots, box projections that keep a texture's
+   size on blocks, and decals). Make prefabs of what you place often and edit them alone (`Docs/Manual/Prefabs.md`).
+   Give bodies colliders and connect them with joints (`Docs/Manual/Physics.md`), bake a navigation surface for
+   characters that find their way (`Docs/Manual/Navigation.md`), and place fire, smoke, sparks and dust with
+   **Shift+A > Effects** (`Docs/Manual/Effects.md`). A character's animation is an animation graph, built in the
+   Animation Graph panel (`Docs/Manual/Animation.md`). Menus and HUDs are UI elements (**Hierarchy > + > UI**, see
+   `Docs/Manual/GameUI.md`); a level too large to keep loaded is a world of streamed cells (**New > World** in the
+   Content Browser, see `Docs/Manual/Worlds.md`). `Docs/Manual/Lighting.md` explains the lights and their units, the
+   sky, fog, shadows and reflections, and how a **Room Probe** (Shift+A) lights a room as a room,
    `Docs/Manual/Camera.md` the camera's image (exposure, the tone curve, color, bloom, motion blur, depth of field),
-   `Docs/Manual/AntiAliasing.md` TAA, and `Docs/Manual/Graphics.md` each row of the Graphics Quality presets.
+   `Docs/Manual/AntiAliasing.md` TAA, `Docs/Manual/Graphics.md` each row of the Graphics Quality presets and
+   `Docs/Manual/Audio.md` sound and music.
 3. Write scripts in the project's `Scripts` folder (**Scripts > New Script...** starts one) and build them with
    **Scripts > Build Scripts** (Ctrl+B). Build errors are listed in the Problems panel; a double click opens the line.
    Attach a script in the Inspector (**Add Component > Script**) and press **Play**: Play builds changed scripts first,
    and rebuilding while the game plays reloads them without stopping it. The Game view shows the game as a player sees
    it, at the resolution you pick (`Docs/Manual/GameView.md`). `Docs/Manual/Scripting.md` describes the SDK; read the
-   player's controls as input actions (**File > Project Settings...**, Input Actions) so that players can rebind them.
+   player's controls as input actions (**File > Project Settings...**, Input Actions) so that players can rebind them,
+   and keep the players' progress and settings in save files (`Docs/Manual/Saving.md`).
 4. Choose the start scene (**File > Set as Start Scene**), give the game a title, a version and an icon (**File >
-   Project Settings...**, Game, see `Docs/Manual/Settings.md`) and export with **File > Export Game...**. The export
-   folder holds everything the game needs: run the game's executable there. On Linux it also holds `<Game>.desktop`,
-   which lists the game among your applications once copied into `~/.local/share/applications`; it names the folder's
-   absolute paths, so after moving the folder, edit its `Exec` and `Icon` lines (or export again).
+   Project Settings...**, Game, see `Docs/Manual/Settings.md`) and export with **File > Export Game...**
+   (`Docs/Manual/Exporting.md`). The export folder holds everything the game needs: run the game's executable there. On
+   Linux it also holds `<Game>.desktop`, which lists the game among your applications once copied into
+   `~/.local/share/applications`; it names the folder's absolute paths, so after moving the folder, edit its `Exec` and
+   `Icon` lines (or export again).
 
 ## Connect an AI agent
 

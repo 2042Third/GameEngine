@@ -80,6 +80,10 @@ Guides for people making games in the editor:
 
 What each release of Strata delivers, for the people who download it, and what the archives hold:
 
+- [Releases/0.10.0.md](Releases/0.10.0.md): Strata 0.10.0 (wave 10: rooms lit by fitted Room Probes, soft lamp shadows;
+  materials with separate maps and box projections, decals; particle effects with lit fire; physics joints; navigation
+  meshes and agents; the First Person Kit; prefab edit mode; selecting, hiding and snapping as in Blender; seven new
+  Manual pages; global illumination in world cells, still experimental and off).
 - [Releases/0.9.0.md](Releases/0.9.0.md): Strata 0.9.0 (wave 9: animation graphs ported from Esoterica, with state
   machines, blends, clip setups, IK, the graph editor and debugger, and the Third-Person robot made as a graph; an editor
   for Blender's hands: gizmos that answer at every angle, a Blender keymap, up to four Scene views, shaping from one side;
