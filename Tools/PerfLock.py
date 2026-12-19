@@ -113,6 +113,27 @@ def unlock(handle, offset=0):
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
+class InterruptGuard:
+    """Holds back the interrupts run_locked turns into KeyboardInterrupt (interrupt() below) while a ticket file is made,
+    written again or removed, and raises the one that came at the end of the block. An interrupt inside Ticket's creation
+    would otherwise leave its file behind: raised after the file exists but before the caller holds the ticket, nothing
+    removes it. Blocks nest; the interrupt is raised when the outermost one ends without an exception of its own."""
+    s_Depth = 0
+    s_Pending = False
+
+    def __enter__(self):
+        InterruptGuard.s_Depth += 1
+        return self
+
+    def __exit__(self, exception_type, exception, traceback):
+        InterruptGuard.s_Depth -= 1
+        if InterruptGuard.s_Depth == 0 and InterruptGuard.s_Pending:
+            InterruptGuard.s_Pending = False
+            if exception_type is None:
+                raise KeyboardInterrupt
+        return False
+
+
 def remove_quietly(path, attempts=1):
     """Removes the file; on Windows another process that has it open (a waiter reading a ticket) makes the removal fail
     for a moment, so the owner of a file tries a few times. What stays is removed later as a dead ticket."""
@@ -509,29 +530,31 @@ class Ticket:
     def renew(self):
         """Writes the ticket again after its file was removed by someone else (a cleaner of the temporary directory on
         POSIX; Windows removes no open file), keeping its arrival and so its place. False when that failed."""
-        self.leave()
-        try:
-            self.create()
-            return True
-        except OSError as error:
-            print('PerfLock: cannot write the ticket again: %s' % error, file=sys.stderr)
-            return False
+        with InterruptGuard():
+            self.leave()
+            try:
+                self.create()
+                return True
+            except OSError as error:
+                print('PerfLock: cannot write the ticket again: %s' % error, file=sys.stderr)
+                return False
 
     def leave(self):
         """Removes the ticket (more than once does nothing). POSIX removes it while it is locked, so no waiter sees it
         free; Windows cannot remove an open file, so it is unlocked and closed first."""
-        if self.handle is None:
-            return
-        if os.name != 'nt':
-            remove_quietly(self.path)
-        try:
-            unlock(self.handle, c_TicketLockOffset)
-        except OSError:
-            pass
-        self.handle.close()
-        self.handle = None
-        if os.name == 'nt':
-            remove_quietly(self.path, attempts=20)
+        with InterruptGuard():
+            if self.handle is None:
+                return
+            if os.name != 'nt':
+                remove_quietly(self.path)
+            try:
+                unlock(self.handle, c_TicketLockOffset)
+            except OSError:
+                pass
+            self.handle.close()
+            self.handle = None
+            if os.name == 'nt':
+                remove_quietly(self.path, attempts=20)
 
 
 def ticket_data(options, command, arrival):
@@ -682,6 +705,9 @@ def wait_for_turn(options, directory, resource, ticket):
 
 
 def interrupt(signum, frame):
+    if InterruptGuard.s_Depth > 0:
+        InterruptGuard.s_Pending = True
+        return
     raise KeyboardInterrupt
 
 
@@ -728,7 +754,9 @@ def run_locked(options, command):
                 resource = BuildSlots(directory, options.slots, options.slots_all, options.label)
             else:
                 resource = GPULock(directory)
-            ticket = Ticket(directory, ticket_data(options, command, time.time()))
+            # The guard's interrupt comes once `ticket` holds the file, so the finally below removes it.
+            with InterruptGuard():
+                ticket = Ticket(directory, ticket_data(options, command, time.time()))
         except OSError as error:
             print('PerfLock: cannot queue in %s: %s' % (directory, error), file=sys.stderr)
             return c_ExitNotAcquired
@@ -1091,9 +1119,55 @@ def selftest_interrupt(work):
     return failures
 
 
+def selftest_interrupt_while_queueing(work):
+    """An interrupt that comes while the ticket is being made (its file exists, the caller does not hold it yet) exits
+    130 and leaves no ticket. The signal is raised from inside the ticket's creation, where its lock is taken, which a
+    signal from outside only hits by chance (CI's Linux runner did, through selftest_interrupt's thread)."""
+    failures = []
+    signals = [('SIGINT', signal.SIGINT), ('SIGBREAK', signal.SIGBREAK) if os.name == 'nt' else ('SIGTERM', signal.SIGTERM)]
+    original_try_lock = globals()['try_lock']
+    for name, number in signals:
+        directory = os.path.join(work, 'InterruptQueueing' + name)
+        os.makedirs(directory)
+        options = make_parser().parse_args(['--label', 'interrupt', '--wait', '1', '--poll-seconds', '0.05',
+            '--lock-directory', directory, '--build-lock-directory', os.path.join(directory, 'Build'), '--',
+            sys.executable, '-c', 'pass'])
+        check_options(options)
+        holder = hold_gpu_lock(directory)
+        raised = []
+        def try_lock_and_raise(handle, offset=0):
+            locked = original_try_lock(handle, offset)
+            if locked and offset == c_TicketLockOffset and not raised:
+                raised.append(True)
+                signal.raise_signal(number)
+            return locked
+        globals()['try_lock'] = try_lock_and_raise
+        errors = io.StringIO()
+        saved = sys.stderr
+        sys.stderr = errors
+        try:
+            code = run_locked(options, options.command)
+        except KeyboardInterrupt:
+            code = None
+        finally:
+            sys.stderr = saved
+            globals()['try_lock'] = original_try_lock
+            holder.close()
+        if not raised:
+            failures.append('interrupt while queueing: %s was never raised (the ticket takes no lock?)' % name)
+        if code != c_ExitInterrupted or 'interrupted' not in errors.getvalue():
+            failures.append('interrupt while queueing: %s gave %s, expected %d: %r' % (name, code, c_ExitInterrupted,
+                errors.getvalue()))
+        left = [entry for entry in os.listdir(directory) if entry.startswith(c_TicketPrefix)]
+        if left:
+            failures.append('interrupt while queueing: %s left %s' % (name, left))
+    return failures
+
+
 def selftest_queue(work):
     """The queue with real processes, under private locks and short polls."""
-    failures = selftest_order() + selftest_usage(work) + selftest_interrupt(work)
+    failures = (selftest_order() + selftest_usage(work) + selftest_interrupt(work)
+        + selftest_interrupt_while_queueing(work))
 
     # Three waiters are served in the order they arrived, while a holder without a ticket keeps the lock; --status lists
     # them in that order.
