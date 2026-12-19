@@ -1226,14 +1226,24 @@ pages named):
 - **Long sessions:** soaks of 200,000 to 300,000 frames per route lost no device (`Tools/Soak.py`), the runtime's perf
   log records the renderer's and the device's counters, and a lost device logs the driver's fault report where the
   driver offers `VK_EXT_device_fault`.
-- Open: 132 perf budgets stay `Provisional` until the reference machine (its memory back since 2026-12-17) measures
-  them, and main fails `PerfGPU.Renderer.Render100kCubesTAAGPU` (1.554 against 1.525 ms) and
-  `PerfGPU.Streaming.FramesToSettle` (8 against 6 frames) since the material and decal work; GI holds 233.3 MiB a view
-  at High against its gate's 200 (a 6 x 6 depth tile with no cells at levels 2-3, about 194.8 MiB, was not built
-  together), High's GI cost reads up to 88% of its budget; with GI off
-  a fitted room's walls still read 1.9 (the ruin) and 4.0 (Room 1) times the tracer's light, from a cause before the
-  probe's own step, not yet measured; the Renderer.Quality section's description names 4096-texel sun cascades for High
-  at 1440 rows, where it draws 8192; the Smoke preset takes 0.457 ms against its 0.4; X4's single-key rebinding was cut.
+- Perf at the release (five `-L perf` runs of 18353e70's Release build on the reference memory, the canary 0.98-0.99 of
+  its reference): 104 provisional budgets got their `Measured` and `Budget`, 21 went down, and 28 stay `Provisional`
+  (their runs spread more than 25%). 12 metrics fail all five runs and 2 most of them. Interleaved with v0.9.0's Release
+  build (3 pairs, first attempts' medians), 11 of the 14 measure the same there, so they predate wave 10; their budgets
+  stay, and until an A/B against the commits that set them tells a machine change from a regression they are open:
+  `Perf.Asset.WarmScan10k` 642 against 638 ms (budget 455.5), `PerfGPU.Pack.StreamStressWorld` 124.8 against 126.7 ms
+  (59.16), `PerfGPU.Streaming.FramesToSettle` 8 against 8 (6), `PerfGPU.Renderer.Render100kCubesTAAGPU` 1.599 against
+  1.565 ms (1.525), `PerfGPU.Editor.EditFrameNested100k` 0.600 against 0.664, `PlayFrameNested100k` 0.626 against 0.660,
+  `EditFrameNested1M` 0.409 against 0.377, `ExportFrameStress` 1.56 against 1.67 and `EditFrameWorldIdle` 0.92 against
+  0.74 ms (noisy on both), and `PerfGPU.Renderer.EditFrameCubes100k` and `EditFrameCubes50kNarrow` (equal, about 1.0
+  times their budgets). Wave 10's own: `Perf.Scene.IdlePlayFrame1M` 1.16 times v0.9.0's (0.1012 against 0.0870 us,
+  budget 0.0939), `PerfGPU.Renderer.EditFrameCubes100kSelected` 1.39 times (1.005 against 0.722 ms, budget 0.694) and
+  `PerfGPU.Editor.PlayFrameNested1M` about 2 times in two of three pairs (0.728 against 0.369 ms, budget 0.313).
+- Open: GI holds 233.3 MiB a view at High against its gate's 200 (a 6 x 6 depth tile with no cells at levels 2-3,
+  about 194.8 MiB, was not built together), High's GI cost reads up to 88% of its budget; with GI off a fitted room's
+  walls still read 1.9 (the ruin) and 4.0 (Room 1) times the tracer's light, from a cause before the probe's own step,
+  not yet measured; the Renderer.Quality section's description names 4096-texel sun cascades for High at 1440 rows,
+  where it draws 8192; the Smoke preset takes 0.45-0.51 ms against its 0.4; X4's single-key rebinding was cut.
   Ragdolls, terrain and foliage, multi-viewports, nested prefabs, exported-game automation and GI's hardware rays were
   left for later by the plan (the Later list).
 

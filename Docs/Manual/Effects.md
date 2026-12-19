@@ -30,10 +30,10 @@ API for agents.
 
 | Preset | What it is | Start from it for | GPU time at 3840 x 2160, 6 m away |
 | --- | --- | --- | --- |
-| Fire | A campfire about a meter tall: flame tongues (700 nits, added to what is behind them, a flipbook drawn upright), embers rising from them, lit wood smoke above, and its light | Campfires and braziers; for a bonfire, scale the entity and set the Particle System's **Size Scale** and **Spawn Scale** to the same factor (scaling the entity alone gives a ring of small flames) | 0.33 ms |
-| Smoke | A rising column of faint, lit puffs (albedo 0.55) that widen as they climb and drift with a light wind | Chimneys, smoldering ruins, signal fires | 0.46 ms (the costly one: every pixel of the column is shaded by several lit layers) |
-| Sparks | A burst of thin stretched sparks (12,000 nits) that fall, bounce and die, with a few soft puffs of smoke | Impacts, welding, a hammer on an anvil | 0.15 ms |
-| Dust | A low, wide cloud of many faint, sandy puffs that spread and settle | Footfalls, landings, a vehicle on a dirt road | 0.27 ms |
+| Fire | A campfire about a meter tall: flame tongues (700 nits, added to what is behind them, a flipbook drawn upright), embers rising from them, lit wood smoke above, and its light | Campfires and braziers; for a bonfire, scale the entity and set the Particle System's **Size Scale** and **Spawn Scale** to the same factor (scaling the entity alone gives a ring of small flames) | 0.33-0.38 ms |
+| Smoke | A rising column of faint, lit puffs (albedo 0.55) that widen as they climb and drift with a light wind | Chimneys, smoldering ruins, signal fires | 0.45-0.51 ms (the costly one: every pixel of the column is shaded by several lit layers) |
+| Sparks | A burst of thin stretched sparks (12,000 nits) that fall, bounce and die, with a few soft puffs of smoke | Impacts, welding, a hammer on an anvil | 0.15-0.21 ms |
+| Dust | A low, wide cloud of many faint, sandy puffs that spread and settle | Footfalls, landings, a vehicle on a dirt road | 0.27-0.32 ms |
 
 Every preset is judged in a new project at noon and at dusk (the sun 2 degrees up, 240 lux), close up and from 6
 meters, with TAA on and off, paused and playing. In full sun a fire reads faint and yellow, as real flames do; at dusk
