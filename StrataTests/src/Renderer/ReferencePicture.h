@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Renderer/GIScenes.h"
 #include "Renderer/TriangleTracer.h"
 #include "Strata/Renderer/SceneRenderer.h"
 
@@ -8,7 +9,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // The triangle tracer's light as pictures (Docs/DeveloperGuide.md, "Global illumination": Measures and references): what a camera
@@ -22,7 +25,8 @@ namespace Strata::Tests
 	{
 		None = 0, // The sky, or nothing
 		Lamp,     // A surface that reflects nothing (an unlit emitter): no light on it is measured
-		Diffuse
+		Diffuse,
+		LeftOut   // A diffuse surface whose light cannot be compared: the renderer drew another surface there (ReadPictureView)
 	};
 
 	// The first surface each pixel's camera ray meets (through the pixel's center, rows top first), as the renderer draws it: faces
@@ -53,13 +57,17 @@ namespace Strata::Tests
 	// within 14 degrees and a point within 1 cm of its plane. Radius 0 changes nothing.
 	std::vector<glm::vec3> AverageOnSurface(const PictureSurfaces& surfaces, const std::vector<glm::vec3>& values, uint32_t radius);
 
-	// A light (nits) as an sRGB color: linear up to `white`, clipped above it, no tone curve.
+	// A light (nits) as an sRGB color: linear up to `white`, each channel clipped above it, no tone curve; what is no number is black.
 	glm::u8vec3 GetLightColor(const glm::vec3& value, float white);
-	// The luminance (nits, two significant digits) shown as white for a picture: its diffuse pixels' 98th percentile.
+	// The light (nits, two significant digits) shown as white for a picture: the 98th percentile of its diffuse pixels' brightest
+	// channels. Of their luminances it would clip colored light far below it (a blue sky's blue) and turn it pale.
 	float ChooseWhite(const PictureSurfaces& surfaces, const std::vector<glm::vec3>& values);
+	// The share of the diffuse pixels a picture clips: a channel is brighter than `white`.
+	float GetClippedShare(const PictureSurfaces& surfaces, const std::vector<glm::vec3>& values, float white);
 
 	// The difference map's color of renderer / reference: white where they are equal, bluer the darker the renderer is and redder the
-	// brighter, evenly in log2 up to c_DifferenceStops stops either way and the end colors beyond (and for no light at all).
+	// brighter, evenly in log2 up to c_DifferenceStops stops either way and the end colors beyond (no light at all, and what is no
+	// number, take the darkest).
 	constexpr float c_DifferenceStops = 2.0f;
 	glm::u8vec3 GetDifferenceColor(float ratio);
 
@@ -73,27 +81,63 @@ namespace Strata::Tests
 	};
 	DifferenceStatistics GetDifferenceStatistics(const std::vector<float>& ratios);
 
-	// One scene's sheet.
-	struct ReferenceScene
+	// A renderer's picture against the reference: the difference map and the statistics of values / references (their luminances)
+	// over the diffuse pixels where the reference found light. The other pixels take a mark (GetMarkColor).
+	struct PictureDifference
 	{
-		std::string Name;       // Of its files: <Name>.png, and its pictures alone in <Name>/
-		std::string Title;
-		std::string CameraText; // Where the camera stands and looks
-		std::string Notes;      // What to know when looking at it
-		SceneCamera Camera;     // For an image of GetReferencePictureSettings().Size
-		uint32_t Paths = 128;   // Per pixel, unless the run asks for another count
-		float PreExposure = 1.0f / 8192.0f; // Of the renderer's HDR image: keeps the scene's light within its half floats
+		std::vector<glm::u8vec3> Pixels;
+		DifferenceStatistics Statistics;
 	};
+	PictureDifference ComparePictures(const PictureSurfaces& surfaces, const std::vector<glm::vec3>& values, const std::vector<glm::vec3>& references);
+	// The diagonal stripes of a pixel that shows no measured light: gray for the sky or nothing, amber for a lamp's own face, purple
+	// for a surface left out of the comparison.
+	glm::u8vec3 GetMarkColor(PictureSurface kind, size_t pixel, uint32_t width);
+
+	// A settled view's light (nits) at the diffuse pixels.
+	struct PictureView
+	{
+		std::vector<glm::vec3> Values;
+		size_t Apart = 0;     // Pixels where the renderer drew another surface than the ray met (silhouettes, a coarser mesh level)
+		size_t NonFinite = 0; // Pixels whose value is no number: a fault of the renderer
+	};
+	// Reads the view's image (of the surfaces' size) without its pre-exposure. The pixels counted above become LeftOut.
+	PictureView ReadPictureView(const MeasuredView& view, PictureSurfaces& surfaces);
+
 	// What a run asked for: Tools/ReferencePictures.py sets the environment variables named here.
 	struct ReferencePictureSettings
 	{
-		std::filesystem::path Directory; // STRATA_REFERENCE_PICTURES_DIR; a private temporary folder without it
-		glm::uvec2 Size { 480, 270 };    // STRATA_REFERENCE_PICTURES_SIZE, <width>x<height>
-		uint32_t Paths = 0;              // STRATA_REFERENCE_PICTURES_PATHS; 0: the scene's own
+		std::filesystem::path Directory; // STRATA_REFERENCE_PICTURES_DIR; empty: a private temporary folder
+		glm::uvec2 Size { 0 };           // STRATA_REFERENCE_PICTURES_SIZE, <width>x<height>; 0: each scene's own
+		uint32_t Paths = 0;              // STRATA_REFERENCE_PICTURES_PATHS; 0: each scene's own
 	};
-	const ReferencePictureSettings& GetReferencePictureSettings();
+	// The variables' values as settings (empty: not set); none when one is malformed.
+	std::optional<ReferencePictureSettings> ParseReferencePictureSettings(std::string_view directory, std::string_view size, std::string_view paths);
+
+	// One scene's sheet.
+	struct ReferenceScene
+	{
+		std::filesystem::path Directory;
+		std::string Name;       // Of its files: <Name>.png, and its pictures alone in <Name>/
+		glm::uvec2 Size { 0 };  // Of a picture
+		uint32_t Paths = 0;     // Per pixel
+		std::string Title;
+		std::string CameraText; // Where the camera stands and looks
+		std::string Notes;      // What to know when looking at it
+		SceneCamera Camera;     // For an image of Size
+		float PreExposure = 1.0f / 8192.0f; // Of the renderer's HDR image: keeps the scene's light within its half floats
+	};
+	// A scene of the suite ReferencePictures with its size and paths, unless the environment asks for others; fails the test case
+	// when the environment's settings are malformed.
+	ReferenceScene MakeReferenceScene(const std::string& name, const glm::uvec2& size, uint32_t paths);
+
+	struct ReferenceDifferences
+	{
+		DifferenceStatistics GIHigh;
+		DifferenceStatistics GIOff;
+	};
 	// Traces the scene's reference, renders its gi view with GI at High (settled, as the GI's cases do) and its diffuse light without
-	// GI, and writes the sheet. Needs the caller's GPUContext; fails the test case when something cannot be made.
-	void WriteReferencePictures(Scene& scene, const ReferenceScene& pictures);
+	// GI, and writes the sheet. Needs the caller's GPUContext; fails the test case when something cannot be made. Leaves the scene
+	// with its GI off.
+	ReferenceDifferences WriteReferencePictures(Scene& scene, const ReferenceScene& pictures);
 
 }

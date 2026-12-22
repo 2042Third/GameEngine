@@ -1,6 +1,5 @@
 #include "Renderer/ReferencePicture.h"
 
-#include "Renderer/GIScenes.h"
 #include "Renderer/PictureCanvas.h"
 #include "Renderer/SceneRendererTestUtils.h"
 #include "Strata/Core/FileSystem.h"
@@ -32,6 +31,11 @@ namespace Strata::Tests
 		float Luminance(const glm::vec3& color)
 		{
 			return 0.2126f * color.r + 0.7152f * color.g + 0.0722f * color.b;
+		}
+
+		float BrightestChannel(const glm::vec3& color)
+		{
+			return std::max({ color.r, color.g, color.b });
 		}
 
 		// The smallest value `share` of the values do not exceed (sorts them).
@@ -174,7 +178,8 @@ namespace Strata::Tests
 		glm::u8vec3 color;
 		for (int channel = 0; channel < 3; channel++)
 		{
-			const float linear = white > 0.0f ? std::clamp(value[channel] / white, 0.0f, 1.0f) : 0.0f;
+			const float share = value[channel] / white;
+			const float linear = share > 0.0f ? std::min(share, 1.0f) : 0.0f; // 0 for what is no number, which fails the comparison
 			const float encoded = linear <= 0.0031308f ? 12.92f * linear : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
 			color[channel] = static_cast<uint8_t>(encoded * 255.0f + 0.5f);
 		}
@@ -184,17 +189,31 @@ namespace Strata::Tests
 	float ChooseWhite(const PictureSurfaces& surfaces, const std::vector<glm::vec3>& values)
 	{
 		constexpr float c_Share = 0.98f;
-		std::vector<float> luminances;
+		std::vector<float> brightest;
 		for (size_t pixel = 0; pixel < values.size(); pixel++)
 		{
 			if (surfaces.Kinds[pixel] == PictureSurface::Diffuse)
-				luminances.push_back(Luminance(values[pixel]));
+				brightest.push_back(BrightestChannel(values[pixel]));
 		}
-		const float value = Percentile(luminances, c_Share);
+		const float value = Percentile(brightest, c_Share);
 		if (!(value > 0.0f))
 			return 1.0f;
 		const float step = std::pow(10.0f, std::floor(std::log10(value)) - 1.0f);
 		return std::ceil(value / step) * step;
+	}
+
+	float GetClippedShare(const PictureSurfaces& surfaces, const std::vector<glm::vec3>& values, float white)
+	{
+		size_t diffuse = 0;
+		size_t clipped = 0;
+		for (size_t pixel = 0; pixel < values.size(); pixel++)
+		{
+			if (surfaces.Kinds[pixel] != PictureSurface::Diffuse)
+				continue;
+			diffuse++;
+			clipped += BrightestChannel(values[pixel]) > white ? 1 : 0;
+		}
+		return diffuse > 0 ? static_cast<float>(clipped) / static_cast<float>(diffuse) : 0.0f;
 	}
 
 	glm::u8vec3 GetDifferenceColor(float ratio)
@@ -202,7 +221,7 @@ namespace Strata::Tests
 		// From two stops too dark to two too bright, half the range apart; blue and red stay apart for every common color blindness.
 		constexpr glm::vec3 c_Colors[] = { { 8.0f, 48.0f, 120.0f }, { 90.0f, 160.0f, 215.0f }, { 255.0f, 255.0f, 255.0f }, { 240.0f, 125.0f, 90.0f },
 			{ 125.0f, 0.0f, 20.0f } };
-		const float stops = std::log2(std::max(ratio, c_MinRatio));
+		const float stops = std::log2(ratio > c_MinRatio ? ratio : c_MinRatio); // Not std::max, which lets what is no number through
 		const float position = (std::clamp(stops / c_DifferenceStops, -1.0f, 1.0f) + 1.0f) * 2.0f;
 		const int first = std::min(static_cast<int>(position), 3);
 		return glm::u8vec3(glm::mix(c_Colors[first], c_Colors[first + 1], position - static_cast<float>(first)) + 0.5f);
@@ -228,36 +247,111 @@ namespace Strata::Tests
 		return statistics;
 	}
 
-	const ReferencePictureSettings& GetReferencePictureSettings()
+	glm::u8vec3 GetMarkColor(PictureSurface kind, size_t pixel, uint32_t width)
 	{
-		static const ReferencePictureSettings s_Settings = []()
+		const bool stripe = (pixel % width + pixel / width) % 10 < 4;
+		if (kind == PictureSurface::Lamp)
+			return stripe ? glm::u8vec3(214, 158, 46) : glm::u8vec3(120, 92, 36);
+		if (kind == PictureSurface::None)
+			return stripe ? glm::u8vec3(104, 106, 112) : glm::u8vec3(78, 80, 86);
+		return stripe ? glm::u8vec3(170, 100, 200) : glm::u8vec3(124, 66, 150);
+	}
+
+	PictureDifference ComparePictures(const PictureSurfaces& surfaces, const std::vector<glm::vec3>& values, const std::vector<glm::vec3>& references)
+	{
+		PictureDifference difference;
+		difference.Pixels.resize(values.size());
+		std::vector<float> ratios;
+		for (size_t pixel = 0; pixel < values.size(); pixel++)
 		{
-			ReferencePictureSettings settings;
-			if (const std::optional<std::string> directory = Platform::GetEnvVar("STRATA_REFERENCE_PICTURES_DIR"); directory && !directory->empty())
-				settings.Directory = FileSystem::FromUTF8(*directory);
-			else
-				settings.Directory = CreateTemporaryDirectory("ReferencePictures");
-			if (const std::optional<std::string> size = Platform::GetEnvVar("STRATA_REFERENCE_PICTURES_SIZE"); size && !size->empty())
+			const PictureSurface kind = surfaces.Kinds[pixel];
+			const float reference = Luminance(references[pixel]);
+			if (kind != PictureSurface::Diffuse || !(reference > 0.0f))
 			{
-				const size_t separator = size->find('x');
-				REQUIRE(separator != std::string::npos);
-				const std::optional<uint32_t> width = ParseCount(std::string_view(*size).substr(0, separator));
-				const std::optional<uint32_t> height = ParseCount(std::string_view(*size).substr(separator + 1));
-				INFO("STRATA_REFERENCE_PICTURES_SIZE is " << *size);
-				REQUIRE(width.has_value());
-				REQUIRE(height.has_value());
-				settings.Size = glm::uvec2(*width, *height);
+				difference.Pixels[pixel] = GetMarkColor(kind == PictureSurface::Diffuse ? PictureSurface::LeftOut : kind, pixel, surfaces.Size.x);
+				continue;
 			}
-			if (const std::optional<std::string> paths = Platform::GetEnvVar("STRATA_REFERENCE_PICTURES_PATHS"); paths && !paths->empty())
+			const float ratio = Luminance(values[pixel]) / reference;
+			ratios.push_back(ratio);
+			difference.Pixels[pixel] = GetDifferenceColor(ratio);
+		}
+		difference.Statistics = GetDifferenceStatistics(ratios);
+		return difference;
+	}
+
+	PictureView ReadPictureView(const MeasuredView& view, PictureSurfaces& surfaces)
+	{
+		REQUIRE(view.Image.Width == surfaces.Size.x);
+		REQUIRE(view.Image.Height == surfaces.Size.y);
+		REQUIRE(view.Positions.size() == surfaces.Kinds.size());
+		PictureView picture;
+		picture.Values.resize(surfaces.Kinds.size(), glm::vec3(0.0f));
+		for (size_t pixel = 0; pixel < picture.Values.size(); pixel++)
+		{
+			if (surfaces.Kinds[pixel] != PictureSurface::Diffuse)
+				continue;
+			const TracePoint& point = surfaces.Points[pixel];
+			const float distance = glm::distance(point.Point, view.Camera.Position);
+			const std::optional<glm::vec3>& position = view.Positions[pixel];
+			if (!position || glm::distance(*position, point.Point) > 0.03f + 0.02f * distance)
 			{
-				const std::optional<uint32_t> count = ParseCount(*paths);
-				INFO("STRATA_REFERENCE_PICTURES_PATHS is " << *paths);
-				REQUIRE(count.has_value());
-				settings.Paths = *count;
+				picture.Apart++;
+				surfaces.Kinds[pixel] = PictureSurface::LeftOut;
+				continue;
 			}
-			return settings;
-		}();
-		return s_Settings;
+			const uint32_t x = static_cast<uint32_t>(pixel % surfaces.Size.x);
+			const uint32_t y = static_cast<uint32_t>(pixel / surfaces.Size.x);
+			const glm::vec3 value = glm::vec3(ReadHalfTexel(view.Image, x, y)) / view.PreExposure;
+			if (!std::isfinite(value.r) || !std::isfinite(value.g) || !std::isfinite(value.b))
+			{
+				picture.NonFinite++;
+				surfaces.Kinds[pixel] = PictureSurface::LeftOut;
+				continue;
+			}
+			picture.Values[pixel] = value;
+		}
+		return picture;
+	}
+
+	std::optional<ReferencePictureSettings> ParseReferencePictureSettings(std::string_view directory, std::string_view size, std::string_view paths)
+	{
+		ReferencePictureSettings settings;
+		settings.Directory = FileSystem::FromUTF8(std::string(directory));
+		if (!size.empty())
+		{
+			const size_t separator = size.find('x');
+			if (separator == std::string_view::npos)
+				return std::nullopt;
+			const std::optional<uint32_t> width = ParseCount(size.substr(0, separator));
+			const std::optional<uint32_t> height = ParseCount(size.substr(separator + 1));
+			if (!width || !height)
+				return std::nullopt;
+			settings.Size = glm::uvec2(*width, *height);
+		}
+		if (!paths.empty())
+		{
+			const std::optional<uint32_t> count = ParseCount(paths);
+			if (!count)
+				return std::nullopt;
+			settings.Paths = *count;
+		}
+		return settings;
+	}
+
+	ReferenceScene MakeReferenceScene(const std::string& name, const glm::uvec2& size, uint32_t paths)
+	{
+		const std::string directory = Platform::GetEnvVar("STRATA_REFERENCE_PICTURES_DIR").value_or("");
+		const std::string askedSize = Platform::GetEnvVar("STRATA_REFERENCE_PICTURES_SIZE").value_or("");
+		const std::string askedPaths = Platform::GetEnvVar("STRATA_REFERENCE_PICTURES_PATHS").value_or("");
+		const std::optional<ReferencePictureSettings> settings = ParseReferencePictureSettings(directory, askedSize, askedPaths);
+		REQUIRE_MESSAGE(settings.has_value(), "malformed: STRATA_REFERENCE_PICTURES_SIZE \"" << askedSize << "\" (<width>x<height>) or "
+			"STRATA_REFERENCE_PICTURES_PATHS \"" << askedPaths << "\" (a count)");
+		ReferenceScene pictures;
+		pictures.Name = name;
+		pictures.Directory = settings->Directory.empty() ? CreateTemporaryDirectory("ReferencePictures") : settings->Directory;
+		pictures.Size = settings->Size != glm::uvec2(0) ? settings->Size : size;
+		pictures.Paths = settings->Paths > 0 ? settings->Paths : paths;
+		return pictures;
 	}
 
 	namespace
@@ -272,15 +366,6 @@ namespace Strata::Tests
 		constexpr float c_CaptionHeight = 17.0f;
 		constexpr float c_TextHeight = 14.0f;
 
-		// Pixels that measure nothing: gray stripes for the sky or nothing, amber ones for a lamp's own face.
-		glm::u8vec3 GetMarkColor(PictureSurface kind, size_t pixel, uint32_t width)
-		{
-			const bool stripe = (pixel % width + pixel / width) % 10 < 4;
-			if (kind == PictureSurface::Lamp)
-				return stripe ? glm::u8vec3(214, 158, 46) : glm::u8vec3(120, 92, 36);
-			return stripe ? glm::u8vec3(104, 106, 112) : glm::u8vec3(78, 80, 86);
-		}
-
 		std::vector<glm::u8vec3> DrawLight(const PictureSurfaces& surfaces, const std::vector<glm::vec3>& values, float white)
 		{
 			std::vector<glm::u8vec3> pixels(values.size());
@@ -292,78 +377,40 @@ namespace Strata::Tests
 			return pixels;
 		}
 
-		struct Difference
+		// The exposure of a picture in words, with the pixels it clips where they are more than the few it is meant to.
+		std::string DescribeExposure(const PictureSurfaces& surfaces, const std::vector<glm::vec3>& values, float white)
 		{
-			std::vector<glm::u8vec3> Pixels;
-			DifferenceStatistics Statistics;
-		};
-
-		// Pixels whose reference found no light are not compared.
-		Difference Compare(const PictureSurfaces& surfaces, const std::vector<glm::vec3>& values, const std::vector<glm::vec3>& references)
-		{
-			Difference difference;
-			difference.Pixels.resize(values.size());
-			std::vector<float> ratios;
-			for (size_t pixel = 0; pixel < values.size(); pixel++)
-			{
-				const float reference = Luminance(references[pixel]);
-				if (surfaces.Kinds[pixel] != PictureSurface::Diffuse || !(reference > 0.0f))
-				{
-					difference.Pixels[pixel] = GetMarkColor(surfaces.Kinds[pixel], pixel, surfaces.Size.x);
-					continue;
-				}
-				const float ratio = Luminance(values[pixel]) / reference;
-				ratios.push_back(ratio);
-				difference.Pixels[pixel] = GetDifferenceColor(ratio);
-			}
-			difference.Statistics = GetDifferenceStatistics(ratios);
-			return difference;
+			constexpr float c_ManyClipped = 0.1f;
+			const std::string whiteText = fmt::format("white = {:g} nits", white);
+			const float clipped = GetClippedShare(surfaces, values, white);
+			if (clipped < c_ManyClipped)
+				return whiteText + ".";
+			return fmt::format("{}: {:.0f}% of the pixels are brighter.", whiteText, 100.0f * clipped);
 		}
 
 		std::string Describe(const DifferenceStatistics& statistics)
 		{
 			constexpr float c_NoLight = 0.01f;
+			const std::string measures = fmt::format("Median |log2| {:.2f}; within 1.25 times: {:.0f}% of the pixels.", statistics.MedianAbsLog2,
+				100.0f * statistics.Within125);
 			if (statistics.MedianRatio < c_NoLight)
-				return fmt::format("The engine has almost no light here: the median pixel is under a hundredth of the reference. Within 1.25 times: {:.0f}%.",
-					100.0f * statistics.Within125);
-			return fmt::format("Median |log2| {:.2f}; within 1.25 times: {:.0f}% of the pixels. The median pixel is {:.2f} times the reference.",
-				statistics.MedianAbsLog2, 100.0f * statistics.Within125, statistics.MedianRatio);
+				return measures + " Almost no light: the median pixel is under a hundredth of the reference.";
+			return fmt::format("{} The median pixel is {:.2f} times the reference.", measures, statistics.MedianRatio);
 		}
 
-		// The settled view's values (nits) per pixel. The renderer draws what the tracer's rays meet: where their surfaces lie apart
-		// (silhouettes, a mesh drawn at a coarser level), the pixel is no longer compared (`surfaces` marks it as nothing).
+		// The view's values. The renderer draws what the tracer's rays meet, but for a few pixels, and only numbers.
 		std::vector<glm::vec3> ReadView(const MeasuredView& view, PictureSurfaces& surfaces)
 		{
-			REQUIRE(view.Image.Width == surfaces.Size.x);
-			REQUIRE(view.Image.Height == surfaces.Size.y);
-			std::vector<glm::vec3> values(surfaces.Kinds.size(), glm::vec3(0.0f));
-			size_t diffuse = 0;
-			size_t apart = 0;
-			for (size_t pixel = 0; pixel < values.size(); pixel++)
-			{
-				if (surfaces.Kinds[pixel] != PictureSurface::Diffuse)
-					continue;
-				diffuse++;
-				const TracePoint& point = surfaces.Points[pixel];
-				const float distance = glm::distance(point.Point, view.Camera.Position);
-				const std::optional<glm::vec3>& position = view.Positions[pixel];
-				if (!position || glm::distance(*position, point.Point) > 0.03f + 0.02f * distance)
-				{
-					apart++;
-					surfaces.Kinds[pixel] = PictureSurface::None;
-					continue;
-				}
-				const uint32_t x = static_cast<uint32_t>(pixel % surfaces.Size.x);
-				const uint32_t y = static_cast<uint32_t>(pixel / surfaces.Size.x);
-				values[pixel] = glm::vec3(ReadHalfTexel(view.Image, x, y)) / view.PreExposure;
-			}
-			INFO(apart << " of " << diffuse << " pixels show another surface than the tracer's");
+			const auto diffuse = std::count(surfaces.Kinds.begin(), surfaces.Kinds.end(), PictureSurface::Diffuse);
+			PictureView picture = ReadPictureView(view, surfaces);
+			INFO(picture.Apart << " of " << diffuse << " pixels show another surface than the tracer's");
 			CHECK(diffuse > 0);
-			CHECK(static_cast<float>(apart) <= 0.01f * static_cast<float>(diffuse));
-			return values;
+			CHECK(static_cast<float>(picture.Apart) <= 0.01f * static_cast<float>(diffuse));
+			CHECK(picture.NonFinite == 0);
+			return std::move(picture.Values);
 		}
 
-		MeasuredView RenderView(Scene& scene, const ReferenceScene& pictures, const glm::uvec2& size, SceneLightingView lightingView)
+		MeasuredView RenderView(Scene& scene, const ReferenceScene& pictures, SceneLightingView lightingView)
 		{
 			SceneRendererSpecification specification = ExactSpecification();
 			specification.Quality.GlobalIllumination = GlobalIlluminationLevel::High;
@@ -374,7 +421,7 @@ namespace Strata::Tests
 			options.HDROutput = true;
 			options.PreExposure = pictures.PreExposure;
 			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(specification);
-			renderer->SetViewportSize(size.x, size.y);
+			renderer->SetViewportSize(pictures.Size.x, pictures.Size.y);
 			MeasuredView view = RenderMeasuredView(*renderer, scene, pictures.Camera, options, RenderData::c_GIMaxSettleFrames + 4);
 			REQUIRE(renderer->GetStats().GlobalIllumination == (lightingView == SceneLightingView::GlobalIllumination));
 			renderer.reset();
@@ -397,7 +444,7 @@ namespace Strata::Tests
 			for (const auto& [light, intensity] : intensities)
 				setIntensity(light, 0.0f);
 			SetGlobalIllumination(scene, false);
-			std::vector<glm::vec3> values = ReadView(RenderView(scene, pictures, surfaces.Size, SceneLightingView::Diffuse), surfaces);
+			std::vector<glm::vec3> values = ReadView(RenderView(scene, pictures, SceneLightingView::Diffuse), surfaces);
 			for (const auto& [light, intensity] : intensities)
 				setIntensity(light, intensity);
 			for (size_t pixel = 0; pixel < values.size(); pixel++)
@@ -426,27 +473,27 @@ namespace Strata::Tests
 
 	}
 
-	void WriteReferencePictures(Scene& scene, const ReferenceScene& pictures)
+	ReferenceDifferences WriteReferencePictures(Scene& scene, const ReferenceScene& pictures)
 	{
-		const ReferencePictureSettings& settings = GetReferencePictureSettings();
-		const uint32_t paths = settings.Paths > 0 ? settings.Paths : pictures.Paths;
 		std::string error;
 		const std::optional<TriangleTracer> tracer = TriangleTracer::Build(scene, &error);
 		REQUIRE_MESSAGE(tracer.has_value(), error);
-		PictureSurfaces surfaces = FindPictureSurfaces(*tracer, pictures.Camera, settings.Size);
+		PictureSurfaces surfaces = FindPictureSurfaces(*tracer, pictures.Camera, pictures.Size);
+		const auto measurable = std::count(surfaces.Kinds.begin(), surfaces.Kinds.end(), PictureSurface::Diffuse);
 
 		// The renderer first: a view that fails ends the case before the minutes the tracing takes.
 		SetGlobalIllumination(scene, true);
-		const std::vector<glm::vec3> field = ReadView(RenderView(scene, pictures, settings.Size, SceneLightingView::GlobalIllumination), surfaces);
+		const std::vector<glm::vec3> field = ReadView(RenderView(scene, pictures, SceneLightingView::GlobalIllumination), surfaces);
 		const std::vector<glm::vec3> withoutGI = RenderWithoutGI(scene, pictures, surfaces);
-		const ReferencePicture reference = TraceReferencePicture(*tracer, surfaces, paths, c_AverageRadius);
+		const ReferencePicture reference = TraceReferencePicture(*tracer, surfaces, pictures.Paths, c_AverageRadius);
 
 		const float white = ChooseWhite(surfaces, reference.Values);
 		const std::vector<glm::u8vec3> referencePixels = DrawLight(surfaces, reference.Values, white);
 		const std::vector<glm::u8vec3> fieldPixels = DrawLight(surfaces, field, white);
 		const std::vector<glm::u8vec3> withoutPixels = DrawLight(surfaces, withoutGI, white);
-		const Difference fieldDifference = Compare(surfaces, field, reference.Values);
-		const Difference withoutDifference = Compare(surfaces, withoutGI, reference.Values);
+		const PictureDifference fieldDifference = ComparePictures(surfaces, field, reference.Values);
+		const PictureDifference withoutDifference = ComparePictures(surfaces, withoutGI, reference.Values);
+		const size_t leftOut = static_cast<size_t>(measurable) - fieldDifference.Statistics.Count;
 
 		// The sheet: the reference, the renderer and their difference in a row; the notes and the same without GI below.
 		constexpr uint32_t c_Margin = 20;
@@ -454,12 +501,12 @@ namespace Strata::Tests
 		constexpr uint32_t c_HeaderHeight = 78;
 		constexpr uint32_t c_CaptionBlock = 62; // A picture's caption and its text over it
 		// The texts need the room of the default size's pictures, also around smaller ones.
-		const glm::uvec2 block = glm::max(settings.Size, glm::uvec2(480, 270));
+		const glm::uvec2 block = glm::max(pictures.Size, glm::uvec2(480, 270));
 		const glm::uvec2 cell(block.x + c_Gap, block.y + c_CaptionBlock);
 		PictureCanvas canvas({ 2 * c_Margin + 3 * block.x + 2 * c_Gap, c_HeaderHeight + 2 * cell.y + c_Margin }, c_SheetColor);
 		canvas.WriteText({ c_Margin, 14 }, c_TitleHeight, pictures.Title, c_TextColor);
 		canvas.WriteText({ c_Margin, 48 }, c_TextHeight, fmt::format("{} {} x {} pixels. Light arriving on each surface, as a white surface would show it, without "
-			"the sun's direct light.", pictures.CameraText, settings.Size.x, settings.Size.y), c_SecondaryTextColor);
+			"the sun's direct light.", pictures.CameraText, pictures.Size.x, pictures.Size.y), c_SecondaryTextColor);
 		const auto getCell = [&](uint32_t column, uint32_t row)
 		{
 			return glm::ivec2(static_cast<int>(c_Margin + column * cell.x), static_cast<int>(c_HeaderHeight + row * cell.y));
@@ -469,24 +516,25 @@ namespace Strata::Tests
 			const glm::ivec2 position = getCell(column, row);
 			canvas.WriteText(position, c_CaptionHeight, caption, c_TextColor);
 			canvas.WriteText(position + glm::ivec2(0, 22), c_TextHeight, text, c_SecondaryTextColor, block.x);
-			canvas.DrawPicture(position + glm::ivec2(0, static_cast<int>(c_CaptionBlock) - 4), settings.Size, pixels);
+			canvas.DrawPicture(position + glm::ivec2(0, static_cast<int>(c_CaptionBlock) - 4), pictures.Size, pixels);
 		};
-		const std::string exposure = fmt::format("white = {:g} nits", white);
-		drawPicture(0, 0, "Reference (path traced)", fmt::format("Every bounce, {} paths a pixel, {:.0f} s; {}.", reference.Paths, reference.Seconds, exposure),
-			referencePixels);
-		drawPicture(1, 0, "Engine, GI at High", fmt::format("The gi debug view, settled; {}.", exposure), fieldPixels);
+		drawPicture(0, 0, "Reference (path traced)", fmt::format("Every bounce, {} paths a pixel, {:.0f} s; {}", reference.Paths,
+			reference.Seconds, DescribeExposure(surfaces, reference.Values, white)), referencePixels);
+		drawPicture(1, 0, "Engine, GI at High", "The gi debug view, settled; " + DescribeExposure(surfaces, field, white), fieldPixels);
 		drawPicture(2, 0, "Difference, GI at High", Describe(fieldDifference.Statistics), fieldDifference.Pixels);
-		drawPicture(1, 1, "Engine, GI off", fmt::format("Its ambient, sky or baked probe light; {}.", exposure), withoutPixels);
+		drawPicture(1, 1, "Engine, GI off", "Its ambient, sky or baked probe light; " + DescribeExposure(surfaces, withoutGI, white), withoutPixels);
 		drawPicture(2, 1, "Difference, GI off", Describe(withoutDifference.Statistics), withoutDifference.Pixels);
 		const glm::ivec2 notes = getCell(0, 1);
 		canvas.WriteText(notes, c_CaptionHeight, "How to read it", c_TextColor);
+		const std::string leftOutText = leftOut == 0 ? "" : fmt::format(" Purple stripes: {} pixels left out, where the engine drew another surface than "
+			"the camera's ray met (at edges) or the reference found no light.", leftOut);
 		const uint32_t notesHeight = canvas.WriteText(notes + glm::ivec2(0, 22), c_TextHeight, fmt::format("The difference maps show engine / reference: blue where "
 			"the engine is darker, red where it is brighter, white where they are equal.\n\nGray stripes: the sky, or nothing. Amber stripes: a lamp's own "
-			"face. Neither is compared.\n\nEach reference pixel is averaged with its neighbors on the same surface ({} x {}); its remaining noise is |log2| "
-			"{:.3f} at the median.\n\n{}", 2 * c_AverageRadius + 1, 2 * c_AverageRadius + 1, reference.Noise, pictures.Notes), c_SecondaryTextColor, block.x);
+			"face. Neither is compared.{}\n\nEach reference pixel is averaged with its neighbors on the same surface ({} x {}); its remaining noise is |log2| "
+			"{:.3f} at the median.\n\n{}", leftOutText, 2 * c_AverageRadius + 1, 2 * c_AverageRadius + 1, reference.Noise, pictures.Notes), c_SecondaryTextColor, block.x);
 		DrawLegend(canvas, notes + glm::ivec2(0, 22 + static_cast<int>(notesHeight) + 14), block.x);
 
-		REQUIRE(FileSystem::CreateDirectories(settings.Directory / pictures.Name));
+		REQUIRE(FileSystem::CreateDirectories(pictures.Directory / pictures.Name));
 		const auto save = [&](const PictureCanvas& image, const std::filesystem::path& path)
 		{
 			std::string saveError;
@@ -498,15 +546,17 @@ namespace Strata::Tests
 			{ "GIHighDifference.png", &fieldDifference.Pixels }, { "GIOff.png", &withoutPixels }, { "GIOffDifference.png", &withoutDifference.Pixels } };
 		for (const auto& [name, pixels] : alone)
 		{
-			PictureCanvas image(settings.Size, c_SheetColor);
-			image.DrawPicture({ 0, 0 }, settings.Size, *pixels);
-			save(image, settings.Directory / pictures.Name / name);
+			PictureCanvas image(pictures.Size, c_SheetColor);
+			image.DrawPicture({ 0, 0 }, pictures.Size, *pixels);
+			save(image, pictures.Directory / pictures.Name / name);
 		}
-		const std::filesystem::path sheet = settings.Directory / (pictures.Name + ".png");
+		const std::filesystem::path sheet = pictures.Directory / (pictures.Name + ".png");
 		save(canvas, sheet);
-		MESSAGE(FileSystem::ToUTF8(sheet) << ": " << settings.Size.x << " x " << settings.Size.y << ", " << tracer->GetTriangleCount() << " triangles, "
+		MESSAGE(FileSystem::ToUTF8(sheet) << ": " << pictures.Size.x << " x " << pictures.Size.y << ", " << tracer->GetTriangleCount() << " triangles, "
 			<< reference.Paths << " paths a pixel in " << reference.Seconds << " s, noise " << reference.Noise << ", white " << white << " nits\n  GI at High: "
-			<< Describe(fieldDifference.Statistics) << " (" << fieldDifference.Statistics.Count << " pixels)\n  GI off: " << Describe(withoutDifference.Statistics));
+			<< Describe(fieldDifference.Statistics) << " (" << fieldDifference.Statistics.Count << " pixels compared, " << leftOut << " left out, "
+			<< 100.0f * GetClippedShare(surfaces, reference.Values, white) << "% of the reference clipped)\n  GI off: " << Describe(withoutDifference.Statistics));
+		return { fieldDifference.Statistics, withoutDifference.Statistics };
 	}
 
 }
