@@ -214,9 +214,9 @@ endif()
 set(STRATA_FEATURE_TEST_SUITES "FeatureTest,Editor.FeatureTest")
 
 # The suites without a CTest of their own run in shards, StrataTests.Core.<Shard> (label core; ctest -R StrataTests.Core
-# selects them all), so that ctest -j runs them side by side: CoreShards.json lists the shards and the suites that have
-# their own CTests, and Testing.Shards checks that every suite runs in exactly one. Suites ending in .Sweep run a sample of
-# their corruption sweep in their shard and all of it in StrataTests.Fuzz.
+# selects them all), so that ctest -j runs them side by side: CoreShards.json lists the shards, the suites that have their
+# own CTests and those only a tool runs (NamedRuns), and Testing.Shards checks that every suite is in exactly one. Suites
+# ending in .Sweep run a sample of their corruption sweep in their shard and all of it in StrataTests.Fuzz.
 set(STRATA_CORE_SHARDS_FILE "${CMAKE_CURRENT_SOURCE_DIR}/CoreShards.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${STRATA_CORE_SHARDS_FILE}")
 file(READ "${STRATA_CORE_SHARDS_FILE}" STRATA_CORE_SHARDS)
@@ -428,6 +428,17 @@ else()
 		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.Soak" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
 endif()
 set_tests_properties(StrataTools.Soak PROPERTIES LABELS "tools" TIMEOUT 120)
+
+# The reference pictures' tool (Tools/ReferencePictures.py) runs the suite ReferencePictures, which no CTest does, with what its
+# options ask for, and says which sheets were made: checked against a stand-in for StrataTests.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.ReferencePictures
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/ReferencePictures.py" --selftest)
+else()
+	add_test(NAME StrataTools.ReferencePictures
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.ReferencePictures" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.ReferencePictures PROPERTIES LABELS "tools" TIMEOUT 120)
 
 # The Showcase's effects' textures (Tools/GenerateVFXTextures.py needs only Python and the source tree, so every build that
 # runs CTest checks them): the committed ones equal what it writes (by their pixels) and their import settings (.meta)
