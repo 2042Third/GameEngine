@@ -418,6 +418,17 @@ else()
 endif()
 set_tests_properties(StrataTools.Soak PROPERTIES LABELS "tools" TIMEOUT 120)
 
+# The reference pictures' tool (Tools/ReferencePictures.py) runs the suite ReferencePictures, which no CTest does, with what its
+# options ask for, and says which sheets were made: checked against a stand-in for StrataTests.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.ReferencePictures
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/ReferencePictures.py" --selftest)
+else()
+	add_test(NAME StrataTools.ReferencePictures
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.ReferencePictures" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.ReferencePictures PROPERTIES LABELS "tools" TIMEOUT 120)
+
 # The Showcase's effects' textures (Tools/GenerateVFXTextures.py needs only Python and the source tree, so every build that
 # runs CTest checks them): the committed ones equal what it writes (by their pixels) and their import settings (.meta)
 # name its grid, wrap and usage; every frame keeps its margin empty, the flame grows and wanes, the smoke swells and its

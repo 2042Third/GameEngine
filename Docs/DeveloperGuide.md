@@ -9154,6 +9154,24 @@ probe-field levels and local lights follow.
     against `TraceCornellReference` (the same box as meshes: mean ratio 1.003, root mean square 0.07, the noise of both)
     and against `SunRoomReference` at 512 x 512 directions with one bounce (walls and ceiling within 6%); its sky against
     the field's on open ground: 1.00.
+  - **Reference pictures** (`Tools/ReferencePictures.py`, to look at): what the triangle tracer sees, beside the engine.
+
+    ```sh
+    python -I Tools/ReferencePictures.py --output pictures                                    # every scene
+    python -I Tools/ReferencePictures.py --output pictures --scenes Ruin Yard --size 960x540 --paths 2048
+    ```
+
+    It runs the suite `ReferencePictures` of `StrataTests` (the build folder's, Release first, or `--tests <program>`), a
+    case a scene: `CornellBox`, `SunRoom`, `Yard`, `Ruin` and `PuzzleRoom`, from the cameras above. No CTest runs the suite
+    (`NamedRuns` in `StrataTests/CoreShards.json`): it needs a GPU and minutes a scene, up to 14 in a Debug build at
+    480 x 270. Each sheet, `<scene>.png` (its pictures alone in `<scene>/`), shows at one exposure the reference (every bounce
+    at the first surface each pixel's ray meets, each pixel averaged with the 5 x 5 around it on the same surface; the
+    remaining noise is on the sheet), the gi view at High, settled, and the light without GI (the diffuse view over the
+    albedo, the sun off); and a map for each of engine / reference: blue darker, white equal, red brighter, two stops
+    either way, with the median |log2| and the share within 1.25 times. Gray stripes are the sky or nothing, amber ones a
+    lamp's own face. A pixel counts as often as the camera shows it, so the numbers differ from the point grids' here.
+    `Renderer.ReferencePicture`, `GlobalIlluminationReference`'s "A reference picture's pixels..." and CTest
+    `StrataTools.ReferencePictures` test the pictures and the tool.
   - **Gaps and wall feet** (`GlobalIlluminationReference`'s "The yard's gaps and the sun room's window wall..."): the yard's
     ground in the car's 15 cm gap reads 1.06-1.26 of the reference 0.1 m in and 0.04-0.06 at 0.25 m in, 0.91-0.95 at its
     edge, the lamp post 0.66-0.88, the sun room's window wall's foot 0.74-1.03.

@@ -76,7 +76,7 @@ namespace
 
 	struct ShardTable
 	{
-		std::vector<Shard> Runs; // The Core shards and the own CTests: each suite runs in exactly one
+		std::vector<Shard> Runs; // The Core shards, the own CTests and the named runs: each suite runs in exactly one
 		std::vector<std::string> FuzzSuites;
 	};
 
@@ -103,6 +103,13 @@ namespace
 			return std::nullopt;
 		for (const nlohmann::json& own : *ownTests)
 			table.Runs.push_back({ JsonUtils::GetString(own, "Test"), GetStrings(own, "Suites"), GetStrings(own, "Exclude") });
+		// Suites no CTest runs, only the tool the entry names (none in a table without the member).
+		const auto namedRuns = json.find("NamedRuns");
+		if (namedRuns != json.end() && namedRuns->is_array())
+		{
+			for (const nlohmann::json& named : *namedRuns)
+				table.Runs.push_back({ JsonUtils::GetString(named, "Run"), GetStrings(named, "Suites"), GetStrings(named, "Exclude") });
+		}
 		for (const nlohmann::json& shard : *shards)
 			table.Runs.push_back({ "StrataTests.Core." + JsonUtils::GetString(shard, "Name"), GetStrings(shard, "Suites"), GetStrings(shard, "Exclude") });
 		table.FuzzSuites = GetStrings(json, "FuzzSuites");
@@ -128,14 +135,14 @@ namespace
 			}
 			if (runs.empty())
 			{
-				report.Problems.push_back(fmt::format("{} runs in no Core shard and no CTest of its own: add it to StrataTests/CoreShards.json", suite));
+				report.Problems.push_back(fmt::format("{} runs in no Core shard, no CTest of its own and no named run: add it to StrataTests/CoreShards.json", suite));
 			}
 			else if (runs.size() > 1)
 			{
 				std::string names;
 				for (const std::string& run : runs)
 					names += (names.empty() ? "" : ", ") + run;
-				report.Problems.push_back(fmt::format("{} runs in several CTests ({}): exclude it from all but one", suite, names));
+				report.Problems.push_back(fmt::format("{} runs in several runs ({}): exclude it from all but one", suite, names));
 			}
 		}
 		for (const Shard& run : table.Runs)
@@ -222,7 +229,7 @@ TEST_SUITE("Testing.Shards")
 		const ShardReport bad = CheckShards(table, { "Audio.Engine", "Scene.Odd" });
 		REQUIRE(bad.Problems.size() == 2);
 		CHECK(bad.Problems[0].find("Audio.Engine runs in no Core shard") != std::string::npos);
-		CHECK(bad.Problems[1].find("Scene.Odd runs in several CTests (StrataTests.Core.Scene, StrataTests.Core.Core)") != std::string::npos);
+		CHECK(bad.Problems[1].find("Scene.Odd runs in several runs (StrataTests.Core.Scene, StrataTests.Core.Core)") != std::string::npos);
 	}
 
 	TEST_CASE("Own CTests leave out the suites their Exclude filters match")
@@ -241,7 +248,22 @@ TEST_SUITE("Testing.Shards")
 		CHECK(table->Runs[0].Exclude == std::vector<std::string> { "PerfGPU.Samples*" });
 	}
 
-	TEST_CASE("Every suite runs in exactly one Core shard or in its own CTest")
+	TEST_CASE("Suites of a named run belong to no CTest")
+	{
+		const std::optional<ShardTable> table = ParseShards(nlohmann::json::parse(R"({
+			"OwnTests": [ { "Test": "StrataTests.GPU", "Suites": [ "GPU*" ] } ],
+			"NamedRuns": [ { "Run": "Tools/Pictures.py", "Suites": [ "Pictures", "GPU.Pictures" ] } ],
+			"Shards": [ { "Name": "Core", "Suites": [ "Core*" ] } ],
+			"FuzzSuites": []
+		})"));
+		REQUIRE(table);
+		CHECK(CheckShards(*table, { "Pictures", "GPU.Renderer", "Core.Log" }).Problems.empty());
+		const ShardReport both = CheckShards(*table, { "GPU.Pictures" });
+		REQUIRE(both.Problems.size() == 1);
+		CHECK(both.Problems[0].find("GPU.Pictures runs in several runs (StrataTests.GPU, Tools/Pictures.py)") != std::string::npos);
+	}
+
+	TEST_CASE("Every suite runs in exactly one Core shard, in its own CTest or in a named run")
 	{
 		const std::optional<std::string> text = FileSystem::ReadText(FileSystem::FromUTF8(STRATA_SOURCE_DIR) / "StrataTests" / "CoreShards.json");
 		REQUIRE(text);
