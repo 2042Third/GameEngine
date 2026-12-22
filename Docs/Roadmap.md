@@ -1242,8 +1242,7 @@ pages named):
 - Open: GI holds 233.3 MiB a view at High against its gate's 200 (a 6 x 6 depth tile with no cells at levels 2-3,
   about 194.8 MiB, was not built together), High's GI cost reads up to 88% of its budget; with GI off a fitted room's
   walls still read 1.9 (the ruin) and 4.0 (Room 1) times the tracer's light, from a cause before the probe's own step,
-  not yet measured; the Renderer.Quality section's description names 4096-texel sun cascades for High at 1440 rows,
-  where it draws 8192; the Smoke preset takes 0.45-0.51 ms against its 0.4; X4's single-key rebinding was cut.
+  not yet measured; the Smoke preset takes 0.45-0.51 ms against its 0.4; X4's single-key rebinding was cut.
   Ragdolls, terrain and foliage, multi-viewports, nested prefabs, exported-game automation and GI's hardware rays were
   left for later by the plan (the Later list).
 
