@@ -2156,7 +2156,7 @@ namespace Strata
 		m_BoundShadowMaps = {};
 		m_BoundShadowRanges = nullptr;
 		// The cascades' occlusion culling starts again: its history named the released layers.
-		m_ShadowOcclusionPays = true;
+		m_ShadowOcclusionPays = false;
 		m_ShadowOcclusionRender = 0;
 		m_ResetVisibility = true;
 	}

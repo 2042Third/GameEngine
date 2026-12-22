@@ -144,6 +144,10 @@ namespace
 		}
 	};
 
+	// SceneRendererSpecification::ShadowOcclusionTexels with which one hidden box pays for the slab scene's cascades (four of
+	// 2048 texels each way: 12 triangles for 16.8 million texels).
+	constexpr uint32_t c_AnyTrianglePays = 1u << 24;
+
 	SceneCamera SlabCamera()
 	{
 		SceneCamera camera = LookAt(glm::vec3(0.0f, 2.5f, 14.0f), glm::vec3(0.0f, 2.0f, 0.0f));
@@ -368,6 +372,7 @@ TEST_SUITE("GPU.SceneRenderer.Occlusion")
 		// Every frame draws the cascades (no layer kept from the previous frame), so each frame's culling is measured.
 		SceneRendererSpecification redrawn;
 		redrawn.CacheShadowCascades = false;
+		redrawn.ShadowOcclusionTexels = c_AnyTrianglePays;
 		SceneRenderer culled(redrawn);
 		culled.SetViewportSize(c_Size, c_Size);
 		SceneRendererSpecification everything = redrawn;
@@ -425,6 +430,7 @@ TEST_SUITE("GPU.SceneRenderer.Occlusion")
 		scene.Slab.SetActive(false);
 		SceneRendererSpecification redrawn;
 		redrawn.CacheShadowCascades = false;
+		redrawn.ShadowOcclusionTexels = c_AnyTrianglePays;
 		SceneRenderer culled(redrawn);
 		culled.SetViewportSize(c_Size, c_Size);
 		SceneRendererSpecification everything = redrawn;
@@ -433,8 +439,8 @@ TEST_SUITE("GPU.SceneRenderer.Occlusion")
 		unculled.SetViewportSize(c_Size, c_Size);
 		const SceneCamera camera = SlabCamera();
 
-		// The second frame culls the cascades (the first has no history, and nothing says yet that it does not pay); once a
-		// frame's counters show nothing hidden, only every 16th frame looks again.
+		// The second frame culls the cascades (the first has no history), to look whether that pays; as its counters show nothing
+		// hidden, only every 16th frame looks again.
 		CheckSameShadows(gpu, culled, unculled, scene.World, camera);
 		CheckSameShadows(gpu, culled, unculled, scene.World, camera);
 		CHECK(culled.GetStats().ShadowOcclusionCulled);
@@ -453,6 +459,56 @@ TEST_SUITE("GPU.SceneRenderer.Occlusion")
 		CHECK(RenderUntilCascadesCulled(gpu, culled, unculled, scene.World, camera));
 		CHECK(culled.GetGPUStats().OccludedCasters >= 1);
 		CHECK(culled.GetGPUStats().ShadowInstances + culled.GetGPUStats().OccludedCasters == unculled.GetGPUStats().ShadowInstances);
+		gpu.GetDevice().WaitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The cascades' occlusion culling runs only where the triangles it leaves out pay for the texels")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!DeviceDrawsGPUDriven())
+			return;
+		SceneTestAssets assets;
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::CubeMesh));
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::PlaneMesh));
+		SlabScene scene(assets);
+		const SceneCamera camera = SlabCamera();
+		// The frames of 50 that culled the cascades: every cascade is drawn in each, and the slab hides the box in all of them.
+		uint64_t hiddenTriangles = 0;
+		const auto countCulled = [&](uint32_t texels)
+		{
+			SceneRendererSpecification specification;
+			specification.CacheShadowCascades = false;
+			specification.ShadowOcclusionTexels = texels;
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Size, c_Size);
+			uint32_t culled = 0;
+			for (int frame = 0; frame < 50; frame++)
+			{
+				Frame(gpu, renderer, scene.World, camera);
+				if (!renderer.GetStats().ShadowOcclusionCulled)
+				{
+					CHECK(renderer.GetGPUStats().OccludedCasterTriangles == 0);
+					continue;
+				}
+				culled++;
+				// A box is twelve triangles in each cascade it is hidden in.
+				CHECK(renderer.GetGPUStats().OccludedCasters >= 1);
+				CHECK(renderer.GetGPUStats().OccludedCasterTriangles == 12u * renderer.GetGPUStats().OccludedCasters);
+				hiddenTriangles = renderer.GetGPUStats().OccludedCasterTriangles;
+			}
+			return culled;
+		};
+		// By default a box does not pay for four cascades: the first look (the second frame, the first with history), then one
+		// every 16 frames (frames 2, 18, 34 and 50).
+		CHECK(countCulled(SceneRendererSpecification().ShadowOcclusionTexels) == 4);
+		REQUIRE(hiddenTriangles > 0);
+		// The threshold: as many texels to a triangle as make the hidden ones pay for the drawn ones, and one less.
+		const uint64_t texels = ShadowCascades::c_OcclusionBaseTexels + uint64_t(4) * 2048 * 2048;
+		const uint32_t enough = static_cast<uint32_t>((texels + hiddenTriangles - 1) / hiddenTriangles);
+		CHECK(countCulled(enough) == 49);
+		CHECK(countCulled(enough - 1) == 4);
 		gpu.GetDevice().WaitForIdle();
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

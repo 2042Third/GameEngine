@@ -2569,8 +2569,12 @@ ReleaseFrameAssets               (when Render returns, however it ends) every re
   caster hidden). `SceneRendererGPUStats::OccludedCasters` (`renderStats.occludedCasters`) counts the casters found hidden
   per cascade. The pass costs GPU time of its own (about 1 ms at 100,000 and 300,000 casters on the M2 Max, mostly the
   pyramids' wait for the first phase's shadow maps and the second pass over the proxies), so it runs while it pays: while
-  the latest frame that ran it with history found at least a sixteenth of the cascades' casters hidden, and otherwise
-  every 16th frame, to look again (`SceneRendererStats::ShadowOcclusionCulled`). Frames without it draw the cascades whole
+  the triangles that the latest frame that ran it with history left out weigh more than the texels it drew, and otherwise
+  every 16th frame, to look again (`SceneRendererStats::ShadowOcclusionCulled`); it is off until the first look, a
+  renderer's second frame. The weights are the RTX 5090's (`ShadowCascades::DoesOcclusionPay`): the pass costs 0.05 to 0.08
+  ms and 0.86 ms per billion texels of the cascades it draws (0.34 ms for five of 8192), and a hidden triangle saves what
+  64 texels cost. The share of hidden casters, which decided before, says nothing of either: First Person paid 0.34 ms to
+  leave out 17 casters. Frames without it draw the cascades whole
   and record what they drew as the next frame's history, so a look sees the whole picture; frames without history
   (camera cuts, a renderer's first frame) do the same.
 - **Camera-relative rendering** (Docs/DeveloperGuide.md, "Camera-relative space"). Scene shaders work with the camera at

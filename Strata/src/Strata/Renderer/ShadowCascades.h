@@ -101,6 +101,12 @@ namespace Strata
 		constexpr uint64_t c_MapTextureByteLimit = 1ull << 30;
 		constexpr uint32_t c_MapTextures = 2;
 		constexpr uint32_t c_MapBytesPerTexel = 4; // D32
+		// What the cascades' occlusion culling costs and saves, in shadow map texels (measured on the RTX 5090 at 2.7 GHz in the
+		// First Person, Showcase and Open World samples): 0.05 to 0.08 ms whatever the maps' size (the barriers, a second pass
+		// over the casters and their draws) and 0.86 ms per billion texels of the cascades it draws (their pyramids), so 0.34 ms
+		// for five of 8192. A hidden triangle saves about 5e-8 ms, what 64 texels cost.
+		constexpr uint64_t c_OcclusionBaseTexels = 5ull * 4096 * 4096;
+		constexpr uint32_t c_OcclusionTexelsPerTriangle = 64;
 
 		// The layout of a view: `count` slices from the near clip to the shadow distance, each blending into the next over the
 		// last CascadeBlend of its slice (the next slice starts at that band).
@@ -125,6 +131,8 @@ namespace Strata
 		// each way as stay below `byteLimit`, at least half of them, since there are two textures (every size up to
 		// RendererQuality::c_MaxShadowMapSize fits them at c_MapTextureByteLimit).
 		uint32_t GetNearMapLayers(uint32_t mapSize, uint32_t cascadeCount, uint64_t byteLimit = c_MapTextureByteLimit);
+		// Whether leaving out `hiddenTriangles` of the casters saves more than culling cascades of `drawnTexels` texels in all costs.
+		bool DoesOcclusionPay(uint64_t hiddenTriangles, uint64_t drawnTexels, uint32_t texelsPerTriangle = c_OcclusionTexelsPerTriangle);
 		// The place of a cascade's map when the first texture holds the first `nearLayers`.
 		ShadowMapPlace GetMapPlace(uint32_t cascade, uint32_t nearLayers);
 	}

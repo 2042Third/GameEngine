@@ -342,4 +342,21 @@ TEST_SUITE("Renderer.ShadowCascades")
 		CHECK(GetNearMapLayers(2048, 4, 0) == 2);
 		CHECK(GetNearMapLayers(2048, 1, 1) == 1);
 	}
+
+	TEST_CASE("The cascades' occlusion culling pays by the triangles it hides, not by their share")
+	{
+		using ShadowCascades::DoesOcclusionPay;
+		const auto texels = [](uint64_t size) { return 5 * size * size; };
+		// The samples, as they were measured: only the Showcase's Medium cascades are drawn faster culled (0.03 ms).
+		CHECK(DoesOcclusionPay(1'700'000, 4 * 2048 * 2048));
+		CHECK_FALSE(DoesOcclusionPay(1'650'000, texels(4096))); // 0.05 ms slower
+		CHECK_FALSE(DoesOcclusionPay(2'450'000, texels(8192))); // 0.24 ms slower
+		CHECK_FALSE(DoesOcclusionPay(38'000, texels(8192)));    // First Person: 0.34 ms slower
+		CHECK_FALSE(DoesOcclusionPay(60'000, 4 * 2048 * 2048)); // Open World: 0.05 ms slower
+		// Nothing hidden never pays, however small the maps; enough does at any size.
+		CHECK_FALSE(DoesOcclusionPay(0, 0));
+		CHECK_FALSE(DoesOcclusionPay(0, 256 * 256, 0xFFFFFFFFu));
+		CHECK(DoesOcclusionPay(10'000'000, texels(8192)));
+		CHECK(DoesOcclusionPay(~0ull, texels(8192), 0xFFFFFFFFu));
+	}
 }

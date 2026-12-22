@@ -12,6 +12,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 // The GPU-driven path (SceneRendererSpecification::GPUDriven): the render scene's GPU copy (RenderSceneGPU) is culled on the
@@ -43,10 +44,9 @@ namespace Strata
 		// Cull.comp tests, buckets and records every cascade the layout makes (Include/Culling.slang, ST_CULL_MAX_CASCADES).
 		static_assert(RenderData::c_CullMaxCascades == RenderData::c_MaxCascades);
 		// The cascades' occlusion culling costs GPU time (their pyramids, a second culling pass over the proxies, and the wait
-		// for the first phase's shadow maps) that only hidden casters pay back: it runs while the latest frame that ran it found
-		// at least 1 / c_ShadowOcclusionPaysShare of the cascades' casters hidden, and otherwise every
-		// c_ShadowOcclusionProbeFrames frames to look again.
-		constexpr uint64_t c_ShadowOcclusionPaysShare = 16;
+		// for the first phase's shadow maps) that only hidden triangles pay back: it runs while the latest frame that ran it left
+		// out enough of them (ShadowCascades::DoesOcclusionPay), and otherwise every c_ShadowOcclusionProbeFrames frames to look
+		// again.
 		constexpr uint64_t c_ShadowOcclusionProbeFrames = 16;
 		// Shadow cascade caching follows the old bounds of at most this many proxies that changed (beyond, a change of one it
 		// does not follow redraws every cascade), and tests boxes against the cascades with a margin of this many texels.
@@ -663,7 +663,7 @@ namespace Strata
 		// Without history (a camera cut, the first frame) the first phase would draw nothing: the cascades are drawn whole, and
 		// that records their history.
 		const bool shadowOcclusion = occlusion && m_CascadeCount > 0 && m_ShadowPyramid != nullptr && !m_ResetVisibility
-			&& (m_ShadowOcclusionPays || frame >= m_ShadowOcclusionRender + c_ShadowOcclusionProbeFrames);
+			&& (m_ShadowOcclusionPays || m_ShadowOcclusionRender == 0 || frame >= m_ShadowOcclusionRender + c_ShadowOcclusionProbeFrames);
 		m_Stats.ShadowOcclusionCulled = shadowOcclusion;
 		if (shadowOcclusion)
 		{
@@ -1228,7 +1228,8 @@ namespace Strata
 		readback.Readback->Record(commandList, m_CullCounterBuffer, 0, sizeof(RenderData::CullCounters));
 		readback.Render = m_RenderCount + 1;
 		readback.HasFeedback = false;
-		readback.ShadowOcclusion = m_ShadowOcclusionMeasured;
+		const uint32_t drawnCascades = static_cast<uint32_t>(std::popcount(((1u << m_CascadeCount) - 1u) & ~m_CachedCascadeMask));
+		readback.ShadowOcclusionTexels = m_ShadowOcclusionMeasured ? static_cast<uint64_t>(m_ShadowMapSize) * m_ShadowMapSize * drawnCascades : 0;
 		if (!feedback)
 			return;
 		// The feedback's copy: a readback whose earlier copy may still be under way is replaced only once it completed.
@@ -1677,15 +1678,11 @@ namespace Strata
 		stats.Overflow = counters.Overflow;
 		stats.OccludedProxies = counters.Occluded;
 		stats.OccludedCasters = counters.OccludedCasters;
+		stats.OccludedCasterTriangles = (static_cast<uint64_t>(counters.OccludedTrianglesHigh) << 32) | counters.OccludedTrianglesLow;
 		for (size_t lod = 0; lod < stats.InstancesPerLOD.size(); lod++)
 			stats.InstancesPerLOD[lod] = counters.InstancesPerLOD[lod];
-		if (newest->ShadowOcclusion)
-		{
-			// The casters it tested: those it drew and those it found hidden (in cascade instances and proxies, alike for meshes
-			// of one submesh; one drawn by the first phase and then found hidden counts twice, which only lowers the share).
-			const uint64_t tested = static_cast<uint64_t>(counters.ShadowInstances) + counters.OccludedCasters;
-			m_ShadowOcclusionPays = counters.OccludedCasters > 0 && counters.OccludedCasters * c_ShadowOcclusionPaysShare >= tested;
-		}
+		if (newest->ShadowOcclusionTexels > 0)
+			m_ShadowOcclusionPays = ShadowCascades::DoesOcclusionPay(stats.OccludedCasterTriangles, newest->ShadowOcclusionTexels, m_Specification.ShadowOcclusionTexels);
 
 		// The frame's visibility feedback: the touched mesh slots' records, then the material slots' (each part's count in
 		// the header, at most its places).
