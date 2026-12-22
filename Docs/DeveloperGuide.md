@@ -937,8 +937,10 @@ python -I Tools/Soak.py --out soak --timeout 43 -- build/windows/bin/Release/Str
 - Tests hold on any machine CI runs them on, the slowest included (its macOS runners have 3 hardware threads): waits go
   by the clock (`Tests::WaitUntil`) or by a condition, never by a count of frames or updates; tests size their own job
   pools (`Tests::ScopedJobSystem`) instead of relying on the application's defaults, which follow the hardware; a thread
-  that races another paces itself from its previous step, not by a fixed schedule it would catch up with in bursts; and
-  file times are not assumed to survive a copy (a copied file gets the current time on POSIX).
+  that races another paces itself from its previous step, not by a fixed schedule it would catch up with in bursts; a
+  test that looks at a scene load under way holds its read there (`Tests::SceneReadGate`), since a starved main thread
+  may find it finished at its next update; and file times are not assumed to survive a copy (a copied file gets the
+  current time on POSIX).
 - Tests follow the transform contract (see [Architecture rules](../AGENTS.md#architecture-rules)): a direct write to a
   `TransformComponent` after the scene was updated is followed by `MarkModified<TransformComponent>()` (or
   `Scene::MarkTransformChanged` when the test is about listeners not being signaled), otherwise Debug runs assert.

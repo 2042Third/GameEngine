@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <mutex>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace Strata
@@ -18,6 +19,7 @@ namespace Strata
 		{
 			std::mutex Mutex;
 			std::unordered_map<AssetHandle, std::vector<const SceneReadProgress::Tracker*>> Reads;
+			SceneReadProgress::Observer Observer;
 		};
 
 		ReadRegistry& GetRegistry()
@@ -53,8 +55,19 @@ namespace Strata
 	{
 		// Only the reading thread reports: a plain read and write keep the share from going back.
 		const float clamped = std::clamp(share, 0.0f, 1.0f);
-		if (clamped > m_Share.load(std::memory_order_relaxed))
-			m_Share.store(clamped, std::memory_order_relaxed);
+		if (clamped <= m_Share.load(std::memory_order_relaxed))
+			return;
+		m_Share.store(clamped, std::memory_order_relaxed);
+		// Reads report about every megabyte and every few thousand entities: the lock costs nothing here. The observer runs
+		// outside it, as it may wait for a thread that asks for the progress.
+		Observer observer;
+		{
+			ReadRegistry& registry = GetRegistry();
+			std::lock_guard lock(registry.Mutex);
+			observer = registry.Observer;
+		}
+		if (observer)
+			observer(m_Scene, clamped);
 	}
 
 	std::optional<float> SceneReadProgress::Get(AssetHandle scene)
@@ -68,6 +81,13 @@ namespace Strata
 		for (const Tracker* tracker : it->second)
 			furthest = std::max(furthest, tracker->GetShare());
 		return furthest;
+	}
+
+	void SceneReadProgress::SetObserver(Observer observer)
+	{
+		ReadRegistry& registry = GetRegistry();
+		std::lock_guard lock(registry.Mutex);
+		registry.Observer = std::move(observer);
 	}
 
 }
