@@ -1080,16 +1080,22 @@ exercised by it.
   does not fit a 4K display with its caption, and the runtime has no exclusive fullscreen), and measures 70 s of the tour
   from the first frame drawn with nothing loading: `GPUBusyMs` (median and 95th percentile) and, at High, `WorkMs`
   (`PerfGPU.Samples.ShowcaseHigh1440.*`, `.ShowcaseUltra1440.*`).
-- **The frames people play** are guarded on the First Person Kit at High, with vsync off: `PerfGPU.Samples.FirstPersonHighGI4K.*`
-  (its level's global illumination on, 3840 x 2160, fullscreen, so the primary display must have that size) and
-  `.FirstPersonHigh1440.*` (as it ships, in a window of 2560 x 1440), each `GPUBusyMs` (median and 95th percentile) and
-  `WorkMs` (median) over 6 s of the level's own demo. `Tests::ExportFirstPersonDemo` (`Perf/FirstPersonDemo.h`) exports both
-  games from a copy of the kit with a script of the tests, `StrataTests/Perf/FirstPersonDemo/PerfDemo.cpp`: it starts the
-  demo after 3 s in the level and ends the game with it. Measure moving pictures this way, never with `--seconds` or
-  `--frames`, which turn interpolation off: above 60 frames per second most frames would show nothing new, and cached
-  shadows look free. Input ends the demo; such a run does not count, and the game starts again, at most three times in all.
-  `Package.FirstPersonDemo` exports the same games and plays one headless, in every configuration: a change of the kit's
-  level (`Post Process`), its `FirstPerson::SetDemo` or its `DemoTour` that breaks the measurement fails there.
+- **The frames people play** are guarded on the First Person Kit at High, with vsync off:
+  `PerfGPU.Samples.FirstPersonHighGI4K.*` (its level's global illumination on, 3840 x 2160, fullscreen, so the primary
+  display must have that size) and `.FirstPersonHigh1440.*` (as it ships, in a window of 2560 x 1440), each
+  `GPUBusyMs` (median and 95th percentile) and `WorkMs` (median) over 6 s of the level's own demo, by the time the
+  frames lasted, not by their number (`Perf::TimeWeightedPercentile`): without vsync the cheap frames that keep the
+  sun's cascades come 2.5 times as fast, and how long the cascades are kept differs from run to run.
+  `Tests::ExportFirstPersonDemo` (`Perf/FirstPersonDemo.h`) exports both games from a copy of the kit with a script of
+  the tests, `StrataTests/Perf/FirstPersonDemo/PerfDemo.cpp`: it starts the demo after 15 s in the level and ends the
+  game with it (in the first 10 s of a process each of the GPU's dearest stages runs up to twice as long for a few
+  tenths of a second, once: leave those out of what you measure; the global illumination's field also settles at one
+  of two speeds in each process, 5.2 or 6.4 ms: compare several runs of each build, interleaved). Measure moving
+  pictures this way, never with `--seconds` or `--frames`, which turn interpolation off: above 60 frames per second
+  most frames would show nothing new, and cached shadows look free. Input ends the demo; such a run does not count,
+  and the game starts again, at most three times in all. `Package.FirstPersonDemo` exports the same games and plays
+  one headless, in every configuration: a change of the kit's level (`Post Process`), its `FirstPerson::SetDemo` or
+  its `DemoTour` that breaks the measurement fails there.
 - `StrataEditor.Install` (`Editor/InstallEndToEnd.cmake`) installs the build into
   a fresh prefix, checks the layout (exactly the top-level entries a release holds), and makes a game with the installed
   editor alone: `project.create` from `basic3d`, `script.build` (whose cache must name the installation as

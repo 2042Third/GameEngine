@@ -11,9 +11,13 @@
 namespace Strata::Tests
 {
 
-	// Seconds the level runs before the demo starts (its assets, the global illumination's field), and seconds of the demo a
-	// run plays: the walk to the lever, the lever, the door and most of the walk into the room (it is there after 6.5).
-	inline constexpr double c_FirstPersonDemoSettleSeconds = 3.0;
+	// Seconds the level runs before the demo starts, and seconds of the demo a run plays: the walk to the lever, the lever,
+	// the door and most of the walk into the room (it is there after 6.5). The assets and the global illumination's field are
+	// ready within 3 s, but on the reference machine each of the GPU's dearest stages runs up to twice as long, for a few
+	// tenths of a second, once in the first 10 s of every process, and at a slightly different speed from then on (the
+	// driver's doing, it seems: the frame's work does not change). Settled for 3 s only, the demo held these bursts, and the
+	// 95th percentile was theirs.
+	inline constexpr double c_FirstPersonDemoSettleSeconds = 15.0;
 	inline constexpr double c_FirstPersonDemoSeconds = 6.0;
 
 	// What a run prints when the demo played its seconds, and when something ended it before: any key, mouse movement or

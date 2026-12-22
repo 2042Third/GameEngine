@@ -55,7 +55,8 @@ namespace
 
 	// The First Person Kit's demo at High: the frames people play, at the sizes they play them. Over the demo's seconds the
 	// median of the GPU's busy time (the frame's cost), its 95th percentile (what the walk's worst views cost) and the median
-	// of the main thread's work.
+	// of the main thread's work, each by the time the frames lasted (Perf::TimeWeightedPercentile): while the sun's cascades
+	// are kept a frame is so cheap that 2.5 times as many fit into a second, and for how long they are kept differs by run.
 	struct FirstPersonMetrics
 	{
 		const char* GPUMedian;
@@ -205,24 +206,29 @@ namespace
 			const size_t gpuColumn = RequireColumn(*table, "GPUBusyMs");
 			const size_t fieldColumn = RequireColumn(*table, "GPU.RadianceCascades");
 			std::vector<double> work;
+			std::vector<double> intervals;
 			std::vector<double> gpu;
+			std::vector<double> gpuIntervals;
 			std::vector<double> field;
 			double elapsedMs = 0.0;
 			for (auto row = table->Rows.rbegin(); row != table->Rows.rend() && elapsedMs < Tests::c_FirstPersonDemoSeconds * 1000.0; ++row)
 			{
+				const double interval = (*row)[intervalColumn];
 				work.push_back((*row)[workColumn]);
+				intervals.push_back(interval);
 				if (std::isfinite((*row)[gpuColumn])) // The last frames end before their GPU times arrive
 				{
 					gpu.push_back((*row)[gpuColumn]);
+					gpuIntervals.push_back(interval);
 					field.push_back((*row)[fieldColumn]);
 				}
-				elapsedMs += (*row)[intervalColumn];
+				elapsedMs += interval;
 			}
 			REQUIRE_MESSAGE(gpu.size() * 10 >= work.size() * 9, "only ", gpu.size(), " of the demo's ", work.size(), " frames have GPU times (was the game minimized?)");
 			REQUIRE((Percentile(field, 0.5) > 0.0) == globalIllumination);
-			const double gpuMedian = Percentile(gpu, 0.5);
-			const double gpuP95 = Percentile(gpu, 0.95);
-			const double workMedian = Percentile(work, 0.5);
+			const double gpuMedian = Tests::Perf::TimeWeightedPercentile(gpu, gpuIntervals, 0.5);
+			const double gpuP95 = Tests::Perf::TimeWeightedPercentile(gpu, gpuIntervals, 0.95);
+			const double workMedian = Tests::Perf::TimeWeightedPercentile(work, intervals, 0.5);
 			MESSAGE("First Person Kit's demo at High, ", width, " x ", height, ", ", work.size(), " frames in ", elapsedMs / 1000.0, " s: GPU busy median ",
 				gpuMedian, " ms, 95th percentile ", gpuP95, " ms; work median ", workMedian, " ms");
 			return Tests::Perf::MetricValues { { metrics.GPUMedian, gpuMedian }, { metrics.GPUP95, gpuP95 }, { metrics.WorkMedian, workMedian } };
@@ -309,16 +315,19 @@ TEST_SUITE("PerfGPU.Samples")
 	{
 		// The dearest frame of a game played with the default preset: most of it is the global illumination's field, the sun's
 		// shadows, the ambient occlusion and the opaque pass with the field's gather. Fullscreen: a window of 3840 x 2160
-		// does not fit a display of that size. Measured on the reference machine, 2026-12-22, the medians of five runs:
-		// 14.53 ms, the 95th percentile 17.04 ms, the main thread's work 1.19 ms. The budget of the median lies 20% above it
-		// (the runs' spread was 6%): half as much again, the usual room, would hide the loss of a whole feature's saving.
+		// does not fit a display of that size. Measured on the reference machine while nothing else ran, 2026-12-22, the
+		// medians of eight runs: 14.30 ms (13.32 to 14.62), the 95th percentile 16.19 ms (14.62 to 16.72), the main thread's
+		// work 1.07 ms. The runs differ because the field settles at one of two speeds in each process, 5.2 or 6.4 ms (the
+		// driver's choice, it seems): judge a change by several runs of both builds, interleaved. The budgets of the GPU's times
+		// lie 10% above the measurement instead of the usual half: that shows a rise of about 1.4 ms, the ambient occlusion's
+		// whole cost, where half as much again would hide the sun's shadows drawn twice.
 		MeasureFirstPersonDemo(RequireFirstPersonDemo().GameGlobalIllumination, true, 3840, 2160, false, c_FirstPersonHighGI4K);
 	}
 
 	TEST_CASE("The First Person Kit's demo at High at 2560x1440: the GPU's time and the frames' work")
 	{
 		// The kit as it ships, at the first height whose sun shadows are 8192 texels wide at High. Measured like the case
-		// above: 5.49 ms, the 95th percentile 6.06 ms, the main thread's work 0.67 ms.
+		// above: 5.48 ms (5.45 to 5.56), the 95th percentile 6.06 ms (6.02 to 6.09), the main thread's work 0.72 ms.
 		MeasureFirstPersonDemo(RequireFirstPersonDemo().Game, false, 2560, 1440, true, c_FirstPersonHigh1440);
 	}
 }
