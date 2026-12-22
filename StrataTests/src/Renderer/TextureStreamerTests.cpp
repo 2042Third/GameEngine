@@ -248,10 +248,34 @@ TEST_SUITE("Renderer.TextureStreamer")
 		policy.Update(3, 10.5);
 		CHECK(policy.Find(texture)->Level == 6);
 		// Forgotten at twice the time; a negative time is no time.
-		policy.Update(4, 11.5);
+		policy.Update(4, 11.0);
+		REQUIRE(policy.Find(texture));
+		CHECK(policy.Find(texture)->Level == TextureStreamingPolicy::c_NoLevel);
+		policy.Update(5, 11.5);
 		CHECK(policy.Find(texture) == nullptr);
 		policy.SetIdleDropSeconds(-1.0);
 		CHECK(policy.GetIdleDropSeconds() == 0.0);
+	}
+
+	TEST_CASE("A frame long after the one before lets unneeded levels go before it forgets their texture")
+	{
+		// A program that was suspended for ten minutes, or a frame that took longer than the forget time: the texture's
+		// levels are dropped by what Update asks for, so a target forgotten without c_NoLevel would keep them for good.
+		TextureStreamingPolicy policy;
+		const double idle = TextureStreamingPolicy::c_IdleDropSeconds;
+		const AssetHandle texture(0x9230);
+		policy.AddNeed(texture, 1, 0.5f, false);
+		policy.Update(1, 10.0);
+		const double late = 10.0 + 600.0;
+		policy.Update(2, late);
+		REQUIRE(policy.Find(texture));
+		CHECK(policy.Find(texture)->Level == TextureStreamingPolicy::c_NoLevel);
+		CHECK(policy.GetChanged() == std::vector<AssetHandle> { texture });
+		// Many textures go a few per frame: they have the idle drop time for it.
+		policy.Update(3, late + idle - 0.1);
+		CHECK(policy.Find(texture) != nullptr);
+		policy.Update(4, late + idle);
+		CHECK(policy.Find(texture) == nullptr);
 	}
 
 	TEST_CASE("Only targets that changed in a way that can call for another level are listed as changed")
