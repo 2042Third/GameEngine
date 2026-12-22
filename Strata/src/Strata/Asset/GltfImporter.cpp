@@ -57,8 +57,6 @@ namespace Strata
 		// The largest index of refraction a material takes (MaterialProperties::IOR's range).
 		constexpr float c_MaxImportedIOR = 3.0f;
 
-		constexpr std::string_view c_ClipKeyPrefix = "Animation/";
-
 		// What a model's compressed buffer views may decode to, in all: hostile files must not exhaust memory.
 		constexpr uint64_t c_MaxDecodedBytes = 1ull << 30;
 
@@ -300,6 +298,7 @@ namespace Strata
 			return nodes;
 		}
 
+#if ST_WITH_ANIMATION
 		// A file's clips with their keys: an animation's name where only one has it, else its index.
 		std::vector<ModelOwnClip> ListClips(const cgltf_data& data)
 		{
@@ -322,6 +321,7 @@ namespace Strata
 			}
 			return clips;
 		}
+#endif
 
 		struct CgltfDataDeleter
 		{
@@ -1857,7 +1857,7 @@ namespace Strata
 						m_Warnings = &m_Result.CompanionWarnings;
 					}
 					if (imports)
-						m_DefaultClip = DeriveSubAssetHandle(m_Context.Handle, fmt::format("{}{}", c_ClipKeyPrefix, own[index].Key));
+						m_DefaultClip = DeriveSubAssetHandle(m_Context.Handle, fmt::format("{}{}", ModelClipFile::c_SubAssetPrefix, own[index].Key));
 				}
 
 				nlohmann::json origins = nlohmann::json::object(); // Of the clips that are not the model's own
@@ -1866,7 +1866,7 @@ namespace Strata
 					if (!clip.Clip)
 						continue;
 					ImportedSubAsset subAsset;
-					subAsset.Key = fmt::format("{}{}", c_ClipKeyPrefix, clip.Listed->Key);
+					subAsset.Key = fmt::format("{}{}", ModelClipFile::c_SubAssetPrefix, clip.Listed->Key);
 					subAsset.Name = clip.Listed->Name;
 					subAsset.Type = AssetType::AnimationClip;
 					subAsset.Data = clip.Clip->Serialize();
@@ -2668,7 +2668,7 @@ namespace Strata
 
 	bool GltfImporter::IsFromCompanions(std::string_view subAssetKey) const
 	{
-		return subAssetKey.starts_with(c_ClipKeyPrefix);
+		return subAssetKey.starts_with(ModelClipFile::c_SubAssetPrefix);
 	}
 
 	bool GltfImporter::ImportCompanions(const ImportContext& context, ImportResult& result, std::string* outError) const
@@ -2680,9 +2680,9 @@ namespace Strata
 	{
 		const nlohmann::json* details = JsonUtils::Find(importRecord, "CompanionDetails");
 		const nlohmann::json* origins = details && details->is_object() ? JsonUtils::Find(*details, "Origins") : nullptr;
-		if (!origins || !origins->is_object() || !subAssetKey.starts_with(c_ClipKeyPrefix))
+		if (!origins || !origins->is_object() || !subAssetKey.starts_with(ModelClipFile::c_SubAssetPrefix))
 			return ModelClipOrigin::Model;
-		const std::string text = JsonUtils::GetString(*origins, std::string(subAssetKey.substr(c_ClipKeyPrefix.size())));
+		const std::string text = JsonUtils::GetString(*origins, std::string(subAssetKey.substr(ModelClipFile::c_SubAssetPrefix.size())));
 		for (ModelClipOrigin origin : { ModelClipOrigin::Blender, ModelClipOrigin::Mirror })
 		{
 			if (text == ModelClipOriginToString(origin))

@@ -60,6 +60,7 @@ namespace Strata
 	{
 	public:
 		static constexpr std::string_view c_Extension = ".stkeys";
+		static constexpr std::string_view c_SubAssetPrefix = "Animation/"; // A clip's sub-asset key is this and its Key
 		static constexpr uint32_t c_Version = 1;
 		static constexpr size_t c_MaxClips = 4096;
 		static constexpr size_t c_MaxNameLength = 1024;
