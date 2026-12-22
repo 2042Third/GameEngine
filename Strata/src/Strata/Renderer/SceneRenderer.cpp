@@ -2016,6 +2016,7 @@ namespace Strata
 			layout.bindings = {
 				nvrhi::BindingLayoutItem::Texture_SRV(0),
 				nvrhi::BindingLayoutItem::Texture_UAV(0),
+				nvrhi::BindingLayoutItem::Sampler(0),
 				nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::ShadowRangeParameters))
 			};
 			m_ShadowRangeLayout = m_Device->createBindingLayout(layout);
@@ -2041,7 +2042,8 @@ namespace Strata
 		const auto createSet = [this](const nvrhi::BindingSetItem& source, const nvrhi::BindingSetItem& destination)
 		{
 			nvrhi::BindingSetDesc set;
-			set.bindings = { source, destination, nvrhi::BindingSetItem::PushConstants(0, sizeof(RenderData::ShadowRangeParameters)) };
+			set.bindings = { source, destination, nvrhi::BindingSetItem::Sampler(0, m_PointClampSampler),
+				nvrhi::BindingSetItem::PushConstants(0, sizeof(RenderData::ShadowRangeParameters)) };
 			return m_Device->createBindingSet(set, m_ShadowRangeLayout);
 		};
 		// Level 0 reads the shadow maps: a set per texture, whose layers it writes to their cascades' ranges alone (so the two
