@@ -1171,8 +1171,8 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DEXPECT=Command script finished (" -P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataEditor.ShowcaseRender PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataShowcaseExport)
 	# The tours' frames (Release and Dist, PerfGPU.Samples): the Open World at 1920 x 1080 and the showcase at 2560 x 1440,
-	# High and Ultra, each exported game started once per attempt, their metrics provisional while the reference machine is
-	# away (StrataTests/Perf/Budgets.json).
+	# High and Ultra, each exported game started once per attempt; and the First Person Kit's demo at High, at 3840 x 2160 with
+	# global illumination and at 2560 x 1440, whose games the tests export themselves (Perf/FirstPersonDemo.h).
 	add_test(NAME StrataTests.PerfGPU.Samples
 		COMMAND StrataTests --test-suite=PerfGPU.Samples* --no-intro=true
 		CONFIGURATIONS Release Dist

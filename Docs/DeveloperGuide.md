@@ -500,8 +500,9 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
 - **Perf tests** (the perf lab, `StrataTests/src/Perf/PerfUtils.h`): suites named `Perf.*` (CPU) and `PerfGPU.*`
   run as the CTests `StrataTests.Perf` and `StrataTests.PerfGPU` (label `perf`; PerfGPU also `gpu`) in Release and
   Dist only, one at a time: `ctest --preset windows-release -L perf`; `PerfGPU.Samples` measures the sample games that
-  the sample tests export, so it runs in `StrataTests.PerfGPU.Samples`, after them. No other CTest runs them; the lab's
-  own logic is tested by the suite `PerfLab` in the shard `StrataTests.Core.Core`. A perf test measures metrics in a
+  the sample tests export (and the First Person Kit's demo, which it exports itself: [Script modules and package
+  tests](#script-modules-and-package-tests)), so it runs in `StrataTests.PerfGPU.Samples`, after them. No other CTest runs
+  them; the lab's own logic is tested by the suite `PerfLab` in the shard `StrataTests.Core.Core`. A perf test measures metrics in a
   measurement function
   (`Perf::Measure(name, warmup, iterations, function)` times each call and returns the median, 95th percentile, minimum
   and maximum in milliseconds; `Platform::GetProcessMemory` reports private bytes and the working set with their peaks)
@@ -1056,7 +1057,8 @@ exercised by it.
   the StrataScriptCore package the way a game project does (and checks that the package's glm definitions match the
   engine's glm target), `StrataScriptCore.PackageDist` the same in the Dist configuration; they need CMake and the
   compiler at test time, like the other `package` tests: `StrataTests.Package` (doctest suites named `Package*`, e.g.
-  `Package.ScriptBuild`: script.build, hot reload while playing, compiler diagnostics, export) and
+  `Package.ScriptBuild`: script.build, hot reload while playing, compiler diagnostics, export; `Package.FirstPersonDemo`,
+  below) and
   `StrataEditor.Scripts` (`Editor/ScriptsEndToEnd.cmake`: the real editor creates a project, builds and attaches a
   script, plays and exports, and the game runs headless) and the sample tests, `StrataEditor.Tetris` and the others
   (`Editor/SampleProject.cmake`, one runner for every sample: the real editor builds a copy of the sample without its
@@ -1077,8 +1079,18 @@ exercised by it.
   It also starts the exported showcase (`STRATA_SHOWCASE_GAME`) at High and Ultra, windowed at 2560 x 1440 (a 4K window
   does not fit a 4K display with its caption, and the runtime has no exclusive fullscreen), and measures 70 s of the tour
   from the first frame drawn with nothing loading: `GPUBusyMs` (median and 95th percentile) and, at High, `WorkMs`
-  (`PerfGPU.Samples.ShowcaseHigh1440.*`, `.ShowcaseUltra1440.*`, provisional).
-  `StrataEditor.Install` (`Editor/InstallEndToEnd.cmake`) installs the build into
+  (`PerfGPU.Samples.ShowcaseHigh1440.*`, `.ShowcaseUltra1440.*`).
+- **The frames people play** are guarded on the First Person Kit at High, with vsync off: `PerfGPU.Samples.FirstPersonHighGI4K.*`
+  (its level's global illumination on, 3840 x 2160, fullscreen, so the primary display must have that size) and
+  `.FirstPersonHigh1440.*` (as it ships, in a window of 2560 x 1440), each `GPUBusyMs` (median and 95th percentile) and
+  `WorkMs` (median) over 6 s of the level's own demo. `Tests::ExportFirstPersonDemo` (`Perf/FirstPersonDemo.h`) exports both
+  games from a copy of the kit with a script of the tests, `StrataTests/Perf/FirstPersonDemo/PerfDemo.cpp`: it starts the
+  demo after 3 s in the level and ends the game with it. Measure moving pictures this way, never with `--seconds` or
+  `--frames`, which turn interpolation off: above 60 frames per second most frames would show nothing new, and cached
+  shadows look free. Input ends the demo; such a run does not count, and the game starts again, at most three times in all.
+  `Package.FirstPersonDemo` exports the same games and plays one headless, in every configuration: a change of the kit's
+  level (`Post Process`), its `FirstPerson::SetDemo` or its `DemoTour` that breaks the measurement fails there.
+- `StrataEditor.Install` (`Editor/InstallEndToEnd.cmake`) installs the build into
   a fresh prefix, checks the layout (exactly the top-level entries a release holds), and makes a game with the installed
   editor alone: `project.create` from `basic3d`, `script.build` (whose cache must name the installation as
   `STRATA_ENGINE_DIR`, never the source tree), play and export; the exported game runs headless. The `Package*` suites
