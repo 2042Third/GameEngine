@@ -1872,6 +1872,7 @@ namespace Strata
 					for (float& value : channel.Values)
 						value *= m_Settings.Scale;
 				}
+				AnimationClip::AlignRotationKeys(channel);
 				return channel;
 			}
 #endif

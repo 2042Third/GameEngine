@@ -98,6 +98,12 @@ namespace Strata
 		static bool ReduceKeys(AnimationChannelData& channel, const std::function<bool()>& isCancelled = {});
 		static constexpr size_t c_ReductionCancelInterval = 256;
 
+		// Puts the keys of a cubic spline's rotations on one side of the sphere: q and -q are the same rotation, but the spline
+		// between a key and a negated neighbour runs the long way round (linear channels take the shorter arc by themselves).
+		// Exporters negate single keys, and make a tangent from a spline handle they negated too: such a tangent points along the
+		// key instead of along the sphere, and is turned back. Other channels stay as they are.
+		static void AlignRotationKeys(AnimationChannelData& channel);
+
 		std::vector<uint8_t> Serialize() const;
 		static Ref<AnimationClip> Deserialize(std::span<const uint8_t> data, std::string* outError = nullptr);
 

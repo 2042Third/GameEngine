@@ -431,6 +431,74 @@ TEST_SUITE("Animation.Sampling")
 		CHECK(steps.Times == std::vector<float> { 0.0f, 2.0f, 3.0f });
 	}
 
+	TEST_CASE("A cubic spline's rotation keys that an exporter negated play like the others")
+	{
+		// A joint turning about +X, a key every 0.1 s, with the tangents of its own motion.
+		const std::vector<float> times = { 0.0f, 0.1f, 0.2f, 0.3f, 0.4f };
+		constexpr float c_HalfRate = 1.0f; // Radians per second of the half angle
+		std::vector<glm::vec4> rotations;
+		std::vector<float> values;
+		auto add = [&values](const glm::vec4& value) { values.insert(values.end(), { value.x, value.y, value.z, value.w }); };
+		for (float time : times)
+		{
+			const glm::vec4 rotation(std::sin(c_HalfRate * time), 0.0f, 0.0f, std::cos(c_HalfRate * time));
+			const glm::vec4 tangent = c_HalfRate * glm::vec4(rotation.w, 0.0f, 0.0f, -rotation.x);
+			rotations.push_back(rotation);
+			add(tangent);
+			add(rotation);
+			add(tangent);
+		}
+		const AnimationChannelData authored = Tests::MakeChannel("Elbow", AnimationPath::Rotation, AnimationInterpolation::CubicSpline, times, values);
+		AnimationChannelData unchanged = authored;
+		AnimationClip::AlignRotationKeys(unchanged);
+		CHECK(unchanged.Values == authored.Values);
+
+		// Key 2 negated with its tangents, and key 1's out-tangent and key 3's in-tangent made from handles negated with it, as
+		// Blender's exporter writes them: a tangent c * (h - q) of the handle h becomes c * (-h - q), here with c = 1 / 0.1 s.
+		AnimationChannelData broken = authored;
+		auto at = [&broken](size_t key, size_t part) { return broken.Values.data() + key * 12 + part * 4; };
+		for (size_t index = 0; index < 12; index++)
+			at(2, 0)[index] = -at(2, 0)[index];
+		for (int component = 0; component < 4; component++)
+		{
+			at(1, 2)[component] = -at(1, 2)[component] - 20.0f * rotations[1][component];
+			at(3, 0)[component] = -at(3, 0)[component] + 20.0f * rotations[3][component];
+		}
+		AnimationChannelData aligned = broken;
+		AnimationClip::AlignRotationKeys(aligned);
+
+		const Ref<Skeleton> skeleton = Tests::CreateArmSkeleton();
+		const JointIndex elbow = skeleton->FindJoint("Elbow");
+		auto maxError = [&](const AnimationChannelData& channel)
+		{
+			const Ref<AnimationClip> clip = AnimationClip::Create("Turn", { channel });
+			REQUIRE(clip);
+			const AnimationClipBinding binding = clip->Bind(*skeleton);
+			float error = 0.0f;
+			for (int step = 0; step <= 80; step++)
+			{
+				const float time = step * 0.005f;
+				std::vector<JointPose> pose = skeleton->GetRestPose();
+				clip->Sample(binding, time, pose);
+				const glm::quat expected(std::cos(c_HalfRate * time), std::sin(c_HalfRate * time), 0.0f, 0.0f);
+				error = std::max(error, 1.0f - std::abs(glm::dot(pose[elbow].Rotation, expected)));
+			}
+			return error;
+		};
+		CHECK(maxError(authored) < 1e-5f);
+		CHECK(maxError(broken) > 0.01f);
+		CHECK(maxError(aligned) < 1e-5f);
+
+		// Zero rotations and tangents, and other channels, stay as they are.
+		AnimationChannelData zero = Tests::MakeChannel("Elbow", AnimationPath::Rotation, AnimationInterpolation::CubicSpline, { 0.0f, 1.0f }, std::vector<float>(24, 0.0f));
+		AnimationClip::AlignRotationKeys(zero);
+		CHECK(zero.Values == std::vector<float>(24, 0.0f));
+		AnimationChannelData linear = Tests::MakeChannel("Elbow", AnimationPath::Rotation, AnimationInterpolation::Linear, { 0.0f, 1.0f }, { 0, 0, 0, 1, 0, 0, 0, -1 });
+		const std::vector<float> linearValues = linear.Values;
+		AnimationClip::AlignRotationKeys(linear);
+		CHECK(linear.Values == linearValues);
+	}
+
 	TEST_CASE("Keyframe reduction of a long channel stops when it is cancelled, leaving the channel as it was")
 	{
 		// A baked minute at 120 keys per second, all on one line: every key tests a window of earlier ones.
