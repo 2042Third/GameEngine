@@ -214,9 +214,9 @@ endif()
 set(STRATA_FEATURE_TEST_SUITES "FeatureTest,Editor.FeatureTest")
 
 # The suites without a CTest of their own run in shards, StrataTests.Core.<Shard> (label core; ctest -R StrataTests.Core
-# selects them all), so that ctest -j runs them side by side: CoreShards.json lists the shards and the suites that have
-# their own CTests, and Testing.Shards checks that every suite runs in exactly one. Suites ending in .Sweep run a sample of
-# their corruption sweep in their shard and all of it in StrataTests.Fuzz.
+# selects them all), so that ctest -j runs them side by side: CoreShards.json lists the shards, the suites that have their
+# own CTests and those only a tool runs (NamedRuns), and Testing.Shards checks that every suite is in exactly one. Suites
+# ending in .Sweep run a sample of their corruption sweep in their shard and all of it in StrataTests.Fuzz.
 set(STRATA_CORE_SHARDS_FILE "${CMAKE_CURRENT_SOURCE_DIR}/CoreShards.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${STRATA_CORE_SHARDS_FILE}")
 file(READ "${STRATA_CORE_SHARDS_FILE}" STRATA_CORE_SHARDS)

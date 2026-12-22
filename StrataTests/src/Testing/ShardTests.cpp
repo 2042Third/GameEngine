@@ -9,6 +9,7 @@
 
 #include <cctype>
 #include <chrono>
+#include <filesystem>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -77,6 +78,7 @@ namespace
 	struct ShardTable
 	{
 		std::vector<Shard> Runs; // The Core shards, the own CTests and the named runs: each suite runs in exactly one
+		std::vector<Shard> NamedRuns; // Of the runs, those no CTest makes: Name is the file that runs the suites
 		std::vector<std::string> FuzzSuites;
 	};
 
@@ -108,12 +110,39 @@ namespace
 		if (namedRuns != json.end() && namedRuns->is_array())
 		{
 			for (const nlohmann::json& named : *namedRuns)
-				table.Runs.push_back({ JsonUtils::GetString(named, "Run"), GetStrings(named, "Suites"), GetStrings(named, "Exclude") });
+				table.NamedRuns.push_back({ JsonUtils::GetString(named, "Run"), GetStrings(named, "Suites"), GetStrings(named, "Exclude") });
+			table.Runs.insert(table.Runs.end(), table.NamedRuns.begin(), table.NamedRuns.end());
 		}
 		for (const nlohmann::json& shard : *shards)
 			table.Runs.push_back({ "StrataTests.Core." + JsonUtils::GetString(shard, "Name"), GetStrings(shard, "Suites"), GetStrings(shard, "Exclude") });
 		table.FuzzSuites = GetStrings(json, "FuzzSuites");
 		return table;
+	}
+
+	// A suite leaves CTest only for a file of the repository that runs it: what is wrong with the named runs.
+	std::vector<std::string> CheckNamedRuns(const ShardTable& table, const std::filesystem::path& repository)
+	{
+		std::vector<std::string> problems;
+		for (const Shard& run : table.NamedRuns)
+		{
+			const std::filesystem::path file = FileSystem::FromUTF8(run.Name);
+			const std::optional<std::string> text = !run.Name.empty() && file.is_relative() ? FileSystem::ReadText(repository / file) : std::nullopt;
+			if (!text)
+			{
+				problems.push_back(fmt::format("the named run \"{}\" is no file of the repository", run.Name));
+				continue;
+			}
+			if (run.Suites.empty())
+				problems.push_back(fmt::format("the named run {} lists no suites", run.Name));
+			for (const std::string& suite : run.Suites)
+			{
+				if (suite.find_first_of("*?") != std::string::npos)
+					problems.push_back(fmt::format("the named run {} lists {}: name each suite in full", run.Name, suite));
+				else if (text->find(suite) == std::string::npos)
+					problems.push_back(fmt::format("{} does not name the suite {} it is to run", run.Name, suite));
+			}
+		}
+		return problems;
 	}
 
 	struct ShardReport
@@ -263,6 +292,27 @@ TEST_SUITE("Testing.Shards")
 		CHECK(both.Problems[0].find("GPU.Pictures runs in several runs (StrataTests.GPU, Tools/Pictures.py)") != std::string::npos);
 	}
 
+	TEST_CASE("A named run is a file that names its suites")
+	{
+		const std::filesystem::path repository = Tests::CreateTemporaryDirectory("NamedRuns");
+		REQUIRE(FileSystem::WriteText(repository / "Pictures.py", "c_Suite = 'Pictures'\n"));
+		const auto check = [&](const char* namedRuns)
+		{
+			const std::optional<ShardTable> table = ParseShards(nlohmann::json { { "OwnTests", nlohmann::json::array() }, { "Shards", nlohmann::json::array() },
+				{ "NamedRuns", nlohmann::json::parse(namedRuns) } });
+			REQUIRE(table);
+			return CheckNamedRuns(*table, repository);
+		};
+		CHECK(check(R"([ { "Run": "Pictures.py", "Suites": [ "Pictures" ] } ])").empty());
+		for (const char* wrong : { R"([ { "Run": "by hand", "Suites": [ "Pictures" ] } ])", R"([ { "Suites": [ "Pictures" ] } ])",
+			R"([ { "Run": "Pictures.py", "Suites": [ "Scene.Slow" ] } ])", R"([ { "Run": "Pictures.py", "Suites": [ "Pic*" ] } ])",
+			R"([ { "Run": "Pictures.py", "Suites": [] } ])" })
+		{
+			CAPTURE(wrong);
+			CHECK(check(wrong).size() == 1);
+		}
+	}
+
 	TEST_CASE("Every suite runs in exactly one Core shard, in its own CTest or in a named run")
 	{
 		const std::optional<std::string> text = FileSystem::ReadText(FileSystem::FromUTF8(STRATA_SOURCE_DIR) / "StrataTests" / "CoreShards.json");
@@ -272,6 +322,9 @@ TEST_SUITE("Testing.Shards")
 		const std::optional<ShardTable> table = ParseShards(*json);
 		REQUIRE(table);
 		CHECK_FALSE(table->FuzzSuites.empty());
+		const std::vector<std::string> namedRunProblems = CheckNamedRuns(*table, FileSystem::FromUTF8(STRATA_SOURCE_DIR));
+		INFO("StrataTests/CoreShards.json, NamedRuns:", JoinLines(namedRunProblems));
+		CHECK(namedRunProblems.empty());
 
 		const std::vector<std::string> suites = ListNames({ "--list-test-suites" });
 		REQUIRE(suites.size() > 100);
