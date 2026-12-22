@@ -330,6 +330,7 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: |
+          set +e +o pipefail
           cases='Transparent surfaces blend*,Overlapping transparent surfaces*,Soft particles fade*,Lit particles take*,Blended transparent surfaces leave*,Automatic exposure meters the frame before*'
           try() {
             local name="$1"; shift
