@@ -418,6 +418,17 @@ else()
 endif()
 set_tests_properties(StrataTools.Soak PROPERTIES LABELS "tools" TIMEOUT 120)
 
+# The tool of CI's second GPU driver job (Tools/SecondGPU.py) reads its list, goes on after a case that crashes or hangs,
+# and fails on new failures, on known ones that pass and on names nothing has any more: against a stand-in for StrataTests.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.SecondGPU
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/SecondGPU.py" --selftest)
+else()
+	add_test(NAME StrataTools.SecondGPU
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.SecondGPU" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.SecondGPU PROPERTIES LABELS "tools" TIMEOUT 120)
+
 # The Showcase's effects' textures (Tools/GenerateVFXTextures.py needs only Python and the source tree, so every build that
 # runs CTest checks them): the committed ones equal what it writes (by their pixels) and their import settings (.meta)
 # name its grid, wrap and usage; every frame keeps its margin empty, the flame grows and wanes, the smoke swells and its

@@ -1,0 +1,17 @@
+{
+	"_comment": [
+		"The GPU suites CI runs on a second Vulkan driver, Mesa's software driver lavapipe, and what is known of them there",
+		"(Tools/SecondGPU.py; Docs/DeveloperGuide.md, \"The second GPU driver\"). Suites: patterns, a suite of the engine joins",
+		"by its name. Excluded: suites or cases that do not run there, each group with its reason. KnownFailures: cases that",
+		"fail there, each group with its reason; one that passes fails the job until its line is removed."
+	],
+	"Driver": "llvmpipe",
+	"Suites": ["GPU*"],
+	"Excluded": [
+		{
+			"Reason": "They need a desktop, which the runner has not.",
+			"Suites": ["GPU.Window*", "GPU.Startup"]
+		}
+	],
+	"KnownFailures": []
+}
