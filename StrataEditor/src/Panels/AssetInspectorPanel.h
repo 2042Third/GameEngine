@@ -74,7 +74,11 @@ namespace Strata
 			std::optional<ModelSize::Warning> Warning;
 			std::string ButtonLabel;
 			std::string ButtonTooltip;
+			// "Animations only: 15 clips" of a file without meshes (Mixamo's "without skin", clips exported alone); empty for others.
+			std::string AnimationsOnly;
 		};
+		// Whether a model's file holds only animations: it has no size, no preview and nothing to add to a scene.
+		bool IsAnimationsOnly(EditorContext& context, EditorAssetManager& assets, const AssetMetadata& metadata);
 		const ModelSizeView& GetModelSize(EditorContext& context, EditorAssetManager& assets, AssetHandle handle);
 		// The row under Scale in a model's import settings: its size at the edited Scale (what Apply would make of it).
 		void DrawImportedSize(EditorContext& context, EditorAssetManager& assets, const AssetMetadata& metadata);

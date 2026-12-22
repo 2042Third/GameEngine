@@ -198,7 +198,7 @@ namespace Strata
 		}
 		if (metadata->Type == AssetType::Texture)
 			DrawTexturePreview(handle);
-		else if (ThumbnailCache::HasThumbnail(metadata->Type) && metadata->Type != AssetType::Material)
+		else if (ThumbnailCache::HasThumbnail(metadata->Type) && metadata->Type != AssetType::Material && !(assets && IsAnimationsOnly(context, *assets, *metadata)))
 			DrawThumbnail(context, handle);
 		if (metadata->Type == AssetType::Model && assets)
 			DrawModelSummary(*assets, *metadata);
@@ -362,7 +362,9 @@ namespace Strata
 			if (UI::ToolbarButton("AssetInspector.EditPrefab", Icons::Package, "Edit Prefab", tooltip, style))
 				panelContext.Shell->EditPrefab(metadata.Handle);
 		}
-		if (metadata.Type == AssetType::Prefab || metadata.Type == AssetType::Model)
+		const bool placeable = metadata.Type == AssetType::Prefab
+			|| (metadata.Type == AssetType::Model && !(context.GetAssetManager() && IsAnimationsOnly(context, *context.GetAssetManager(), metadata)));
+		if (placeable)
 		{
 			next();
 			UI::ButtonStyle style;
@@ -471,7 +473,7 @@ namespace Strata
 				ImGui::EndDisabled();
 				UI::ItemProbe::Record(probe + ".Active", inactive.empty(), 0, inactive);
 				// A model's size beside its Scale: what checking units looks at.
-				if (property.Name == "Scale" && metadata.Type == AssetType::Model)
+				if (property.Name == "Scale" && metadata.Type == AssetType::Model && !IsAnimationsOnly(context, assets, metadata))
 					DrawImportedSize(context, assets, metadata);
 			}
 			ImGui::EndDisabled();
@@ -670,22 +672,30 @@ namespace Strata
 			ImGui::TextUnformatted(value.c_str());
 			UI::ItemProbe::Record(probe, true, 0, value);
 		};
-		row("Meshes", "Meshes the import made (one per mesh of the file)", std::to_string(meshes), "AssetInspector.Model.Meshes");
-		const std::string triangleText = loading > 0 ? fmt::format("{} ({} meshes loading)", triangles, loading) : std::to_string(triangles);
-		row("Triangles", "Of every mesh at full detail", triangleText, "AssetInspector.Model.Triangles");
-		row("Levels of Detail", "The most levels a mesh has, full detail included", std::to_string(std::max<size_t>(levels, meshes > 0 ? 1 : 0)),
-			"AssetInspector.Model.Levels");
-		row("Materials", "Materials the import made", std::to_string(materials), "AssetInspector.Model.Materials");
-		row("Textures", "Images the file embeds or names", std::to_string(textures), "AssetInspector.Model.Textures");
+		if (meshes + materials + textures > 0 || animations == 0)
+		{
+			row("Meshes", "Meshes the import made (one per mesh of the file)", std::to_string(meshes), "AssetInspector.Model.Meshes");
+			const std::string triangleText = loading > 0 ? fmt::format("{} ({} meshes loading)", triangles, loading) : std::to_string(triangles);
+			row("Triangles", "Of every mesh at full detail", triangleText, "AssetInspector.Model.Triangles");
+			row("Levels of Detail", "The most levels a mesh has, full detail included", std::to_string(std::max<size_t>(levels, meshes > 0 ? 1 : 0)),
+				"AssetInspector.Model.Levels");
+			row("Materials", "Materials the import made", std::to_string(materials), "AssetInspector.Model.Materials");
+			row("Textures", "Images the file embeds or names", std::to_string(textures), "AssetInspector.Model.Textures");
+		}
 		// Only models with skins or animations have these, so static models keep their short summary.
 		if (skeletons > 0)
 			row("Skeletons", "Joint hierarchies of the file's skins (an Animator's Skeleton)", std::to_string(skeletons), "AssetInspector.Model.Skeletons");
 		if (animations > 0)
-			row("Animations", "Clips of the file's animations (states of an animation controller play them)", std::to_string(animations),
+			row("Animations", "Clips of the file's animations and those kept beside it (states of an animation controller play them)", std::to_string(animations),
 				"AssetInspector.Model.Animations");
 		if (others > 0)
 			row("Other", "Further sub-assets", std::to_string(others), "AssetInspector.Model.Other");
 		UI::EndPropertyTable();
+	}
+
+	bool AssetInspectorPanel::IsAnimationsOnly(EditorContext& context, EditorAssetManager& assets, const AssetMetadata& metadata)
+	{
+		return metadata.Type == AssetType::Model && !metadata.IsSubAsset() && !GetModelSize(context, assets, metadata.Handle).AnimationsOnly.empty();
 	}
 
 	const AssetInspectorPanel::ModelSizeView& AssetInspectorPanel::GetModelSize(EditorContext& context, EditorAssetManager& assets, AssetHandle handle)
@@ -703,6 +713,16 @@ namespace Strata
 		view.ChangeVersion = changeVersion;
 		view.ContentVersion = contentVersion;
 		view.Pending = measured.Pending;
+		size_t clips = 0;
+		size_t others = 0;
+		for (AssetHandle subAsset : assets.GetImportInfo(handle).SubAssets)
+		{
+			const AssetType type = assets.GetAssetType(subAsset);
+			clips += type == AssetType::AnimationClip ? 1 : 0;
+			others += type != AssetType::AnimationClip && type != AssetType::Skeleton ? 1 : 0;
+		}
+		if (clips > 0 && others == 0)
+			view.AnimationsOnly = fmt::format("Animations only: {} clip{}", clips, clips == 1 ? "" : "s");
 		if (measured.Pending)
 		{
 			view.SizeText = "Measuring...";
@@ -999,6 +1019,17 @@ namespace Strata
 		EditorContext& context = panelContext.Context;
 		const ModelSizeView& view = GetModelSize(context, assets, metadata.Handle);
 		const UI::ThemeColors& colors = UI::GetThemeColors();
+		if (!view.AnimationsOnly.empty())
+		{
+			ImGui::Spacing();
+			ImGui::Text("%s  %s", Icons::Film, view.AnimationsOnly.c_str());
+			UI::ItemProbe::Record("AssetInspector.Model.AnimationsOnly", true, 0, view.AnimationsOnly);
+			ImGui::PushStyleColor(ImGuiCol_Text, colors.TextSecondary);
+			ImGui::TextWrapped("The file has no mesh to show or place. Its clips play on any character whose joints have the same names: choose them in an "
+				"animation controller or an Animator.");
+			ImGui::PopStyleColor();
+			return;
+		}
 		// A size that looks wrong shows near the top, with the Scale that fixes it: the first thing to fix. Otherwise the size is
 		// under Scale in the import settings (DrawImportedSize).
 		if (!view.Warning)

@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Animation/SkinnedGltf.h"
 #include "Audio/AudioTestUtils.h"
 #include "Editor/CommandJournal.h"
 #include "Editor/CommandTestUtils.h"
@@ -3196,6 +3197,35 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		CHECK(UI::ItemProbe::Find("AssetInspector.Model.Animations")->Text == std::to_string(animations));
 		// They are named, not counted among the other sub-assets.
 		CHECK(UI::ItemProbe::Find("AssetInspector.Model.Other").has_value() == (others > 0));
+	}
+
+	TEST_CASE("A file of clips alone says so in the Asset tab, without a size, a preview or Add to Scene")
+	{
+		AuthoringEditor editor({ ImVec2(1600.0f, 1200.0f), 1.0f }, WithFeatureProject("EditorAuthoringClipsAlone"));
+		EditorAssetManager* assets = editor.Context().GetAssetManager();
+		REQUIRE(assets);
+		nlohmann::json document = Tests::CreateSkinnedArmDocument();
+		document.erase("meshes");
+		document.erase("skins");
+		document["nodes"][0] = { { "name", "Arm" } };
+		const std::filesystem::path file = Tests::CreateTemporaryDirectory("EditorAuthoringClipsAloneFile") / "Moves.gltf";
+		REQUIRE(FileSystem::WriteText(file, JsonUtils::Dump(document)));
+		std::string error;
+		const AssetHandle clips = assets->ImportExternalFile(file, "Models", &error);
+		REQUIRE_MESSAGE(clips.IsValid(), error);
+		editor.Run("selection.set", { { "asset", UUIDToJson(clips) } });
+		CHECK(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Model.AnimationsOnly").has_value(); }));
+		REQUIRE(UI::ItemProbe::Find("AssetInspector.Model.AnimationsOnly"));
+		CHECK(UI::ItemProbe::Find("AssetInspector.Model.AnimationsOnly")->Text == "Animations only: 2 clips");
+		CHECK(UI::ItemProbe::Find("AssetInspector.Reimport"));
+		for (const char* probe : { "AssetInspector.AddToScene", "AssetInspector.Thumbnail", "AssetInspector.Import.Size", "AssetInspector.Model.Meshes", "AssetInspector.Model.SizeWarning" })
+			CHECK_MESSAGE(!UI::ItemProbe::Find(probe), probe);
+
+		// A model with both keeps all of it.
+		editor.Run("selection.set", { { "asset", UUIDToJson(assets->FindAssetByPath("Models/Arm.gltf")) } });
+		CHECK(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Model.Meshes").has_value(); }));
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Model.AnimationsOnly"));
+		CHECK(UI::ItemProbe::Find("AssetInspector.AddToScene"));
 	}
 
 	TEST_CASE("An audio clip's Asset tab shows its length and waveform, and Play needs audio output")
