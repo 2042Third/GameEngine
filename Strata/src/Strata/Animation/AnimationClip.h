@@ -114,6 +114,8 @@ namespace Strata
 		const std::vector<std::string>& GetTargetNames() const { return m_TargetNames; }
 		const std::vector<AnimationChannel>& GetChannels() const { return m_Channels; }
 		uint64_t GetKeyCount() const;
+		// The key times of one of the clip's channels, in seconds.
+		std::span<const float> GetTimes(const AnimationChannel& channel) const { return std::span<const float>(m_Times).subspan(channel.FirstTime, channel.KeyCount); }
 		// The rate its keys were sampled at (frames per second, for editors that count in the clip's frames), estimated from
 		// the shortest step between two keys of a channel (baked clips keep some neighbouring keys after reduction); 0 when
 		// that says nothing plausible: no channel with two keys, or a rate outside c_MinFrameRate to c_MaxFrameRate.
