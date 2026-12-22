@@ -66,9 +66,61 @@ Asset tab shows its path under its name). The editor notices the changed file, i
 every instance in the open scene shows the new version. The scene does not become unsaved: it stores where its
 instances are, not the model's contents.
 
+**Do this only with the tool, and the file, the model was made from** (your own `.blend`, for a model you made in
+Blender). A model you downloaded, or one that came with a sample, was written by another program: importing it into
+Blender and exporting it over itself damages it, without a message (see below).
+
 The Asset tab's **Reimport** does the same by hand (a model's, a texture's or a sound's). Documents Strata writes itself
 (materials, scenes, prefabs, animation controllers) are not imported from another file, so they have no Reimport: they
 reload when they change.
+
+### Do not export from Blender over a model Blender did not make
+
+Two things go wrong when a character such as the Third-Person sample's robot goes through Blender with the settings
+Blender starts with, and comes back over its own file:
+
+- **The animations it had come back wrong.** Blender's import guesses a new rest pose for the bones. The character then
+  sinks into the ground and holds its arms out, in every clip, also those you never touched.
+- **Its parts can swap places** (a hand where the foot was). Blender writes the meshes in an order of its own, and a
+  character whose parts are entities of the scene, as the sample's robot is, finds its meshes by their order in the
+  file.
+
+To add an animation to such a character, leave its file alone and bring the animation in as a file of its own. Clips
+find their joints by name, so it plays on the character like the clips it came with:
+
+1. In Blender, start with an empty file and choose File, Import, glTF 2.0. Before you import, turn **Guess Original
+   Bind Pose** off (under Bones & Skin).
+2. Select the armature, make a new action in the Action Editor, name it (`StrafeLeft`) and pose it.
+3. Select the armature and nothing else, and choose File, Export, glTF 2.0. Turn on **Selected Objects** (under
+   Include) and **Set All glTF Animation Starting at 0** (under Animation, Rest & Ranges; without it, a clip keyed from
+   frame 1 waits a frame each time it starts over).
+4. Save it **under a new name** beside the character (`RobotStrafe.glb`), never over the character's file.
+5. In Strata, pick the clip under the new file (`RobotStrafe.glb`, `StrafeLeft`) in a Clip node or a clip setup. The
+   new file also holds copies of the clips the character had: ignore them, and do not place it in the scene (it has
+   bones and no meshes).
+
+Later changes go the same way: export over `RobotStrafe.glb`, and everything that plays the clip plays the new version.
+
+### If you already exported over it
+
+Put the original file back in the place of the damaged one: from version control, from the archive it came in or, for a
+sample's model, from a new copy of the sample. The animations are then as they were, and so is a character whose parts
+are entities of the scene, such as the sample's robot: the `.meta` file beside the model, which holds what scenes and
+graphs refer to, did not change.
+
+A character you dragged in from the Content Browser, still linked to its model, can keep parts in wrong places. If you
+have not saved the scene since the damage, open it again without saving. If you have, delete the character and place the
+model again.
+
+A clip you made on the damaged character is still in your `.blend`. To bring it in:
+
+1. Open that file and select every key of the clip in the Action Editor (A). Make the keys linear (T, Linear): with
+   curved keys Blender can export a bone turned the wrong way for a moment.
+2. Select the armature and export as in step 3 above with one more change: turn **Sampling Animations** off (under
+   Animation). Then the file holds only the bones you keyed, and they come out right. With it on, the clip also carries
+   the wrong rest pose of all the others.
+3. Save it under a new name, as in step 4 above. Where a clip setup or a graph played the old clip, pick the one from
+   the new file.
 
 ## Import settings
 
