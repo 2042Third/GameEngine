@@ -188,6 +188,16 @@ namespace Strata
 		return true;
 	}
 
+	bool UndoStack::DropLatest(std::string* outError)
+	{
+		if (!Undo(outError))
+			return false;
+		m_Entries.erase(m_Entries.begin() + static_cast<std::ptrdiff_t>(m_Position), m_Entries.end());
+		if (m_SavedPosition != c_NoSavePoint && m_SavedPosition > m_Position)
+			m_SavedPosition = c_NoSavePoint;
+		return true;
+	}
+
 	bool UndoStack::Redo(std::string* outError)
 	{
 		if (m_Group)

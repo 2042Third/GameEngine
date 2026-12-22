@@ -24,6 +24,9 @@ namespace Strata
 	{
 		bool Changed = false;  // The value was modified this frame
 		bool Finished = false; // An interactive edit (drag, text input) ended this frame, or a discrete one (a click) was made
+		// The edit that ended was a drag the person took back (Undo while the mouse held the field): the value is the one the drag
+		// started from, Changed says whether that differs from the value given, and there is nothing to save or record.
+		bool Cancelled = false;
 		// Vectors and rotations: the components (Euler angles) the edit changed, also when they were already at the new value
 		// for the value shown (an axis label resetting a mixed axis).
 		std::array<bool, 4> ChangedComponents = {};

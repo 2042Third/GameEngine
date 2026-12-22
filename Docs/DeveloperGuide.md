@@ -5467,7 +5467,11 @@ editor, previewed in the Scene view while the scene is edited.
   repeat that does nothing posts a "Nothing repeated" notification); Alt+G, Alt+R and Alt+S clear the
   selection's position, rotation and scale with one `component.set` each.
 - **Shortcuts:** `EditorLayer` handles the global ones (Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S, Ctrl+O,
-  Ctrl+P, Ctrl+B; `Route::Global`). Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
+  Ctrl+P, Ctrl+B; `Route::Global`). Undo while the mouse drags a field cancels that drag and undoes nothing else
+  (`UI/FieldDrag.h`, `EditorLayer::CancelFieldDrag`): the step the drag recorded so far is dropped, not left to redo, and
+  the field gives back the value it started from as a `PropertyEditResult` with `Cancelled` (a view that commits when an
+  edit is `Finished` commits nothing then). `DrawPropertyWidget` tracks its fields; a field drawn with ImGui itself calls
+  `FieldDrag::TrackLastItem`. While the mouse holds any other item, undo and redo do nothing. Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
   to `.stscene`, then `scene.open` through the runner once the question about unsaved changes is answered
   (`EditorLayer::OpenSceneFile`). Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2,
   End) are `Route::Focused` shortcuts of the Hierarchy and the Viewport (`UI/EditorActions.h`,

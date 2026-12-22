@@ -113,7 +113,7 @@ namespace Strata
 						const PropertyEditResult result = DrawPropertyWidget(m_Properties[index], m_Values[index], *context.Context.GetActiveScene(), options);
 						ImGui::PopID();
 						// A drag or a text edit shows its value as it goes and runs the command once, when it ends.
-						if (result.Finished)
+						if (result.Finished && !result.Cancelled)
 							edited = index;
 					}
 					UI::EndPropertyTable();

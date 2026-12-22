@@ -409,6 +409,39 @@ TEST_SUITE("Editor.Undo")
 		CHECK(value == 5);
 	}
 
+	TEST_CASE("DropLatest undoes the latest step for good")
+	{
+		UndoStack stack;
+		int value = 0;
+		CHECK_FALSE(stack.DropLatest());
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 1)));
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 10)));
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 100)));
+		REQUIRE(stack.Undo());
+		// The redo history goes with it: it began from the dropped step.
+		REQUIRE(stack.DropLatest());
+		CHECK(value == 1);
+		CHECK(stack.GetHistory() == std::vector<std::string> { "Add 1" });
+		CHECK_FALSE(stack.CanRedo());
+		// A save point after the dropped step cannot be reached any more.
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 5)));
+		stack.MarkSaved();
+		REQUIRE(stack.DropLatest());
+		CHECK(stack.IsModified());
+		// The next edit starts a step of its own.
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 2, true)));
+		CHECK(stack.GetCount() == 2);
+
+		// A step that cannot be undone stays.
+		auto blocked = CreateScope<AddAction>(value, 3);
+		blocked->SetUndoFails(true);
+		REQUIRE(stack.Execute(std::move(blocked)));
+		std::string error;
+		CHECK_FALSE(stack.DropLatest(&error));
+		CHECK_FALSE(error.empty());
+		CHECK(stack.GetCount() == 3);
+	}
+
 	TEST_CASE("The save point tracks modifications")
 	{
 		int value = 0;

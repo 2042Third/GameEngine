@@ -283,6 +283,11 @@ namespace Strata
 		// while it waited.
 		void RunPendingReleaseAction();
 		void HandleShortcuts();
+		// After the panels drew: which undo step the field drag that is going on has recorded (`recordsBefore`: the stack's
+		// record count before they drew, so that steps commands record meanwhile are never taken for the drag's).
+		void TrackFieldDragStep(uint64_t recordsBefore);
+		// Undo during a field's drag: the value from before the drag, no undo step of it, and nothing else undone.
+		void CancelFieldDrag();
 		// Undo or Redo pressed while its step waits for play to stop: a toast that names the step and says why.
 		void NotifyWaitForPlay(bool redo);
 		void UpdateWindowTitle();
@@ -379,6 +384,7 @@ namespace Strata
 		std::vector<std::shared_ptr<ScreenshotCapture>> m_ScreenshotsToRead; // Armed by their polls (editor.screenshot)
 		bool m_RecoveryDialogWasOpen = false; // Closed with an offer left: a toast says where to find it
 		float m_StatusBarHeight = 0.0f;       // Of the last frame, which the toasts stay above
+		uint64_t m_FieldDragStep = 0;         // The undo step the field drag that is going on recorded (its serial; 0: none)
 		bool m_StatusBarCompact = false;      // The pills show their compact texts (StatusPillText)
 		uint32_t m_LoadingPillImports = 0;    // The most imports pending since there were none, which the loading pill has room for
 		float m_StatusBarFullWidth = 0.0f;    // What the pills' full texts take side by side, summed as they are drawn

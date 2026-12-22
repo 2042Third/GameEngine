@@ -126,6 +126,9 @@ namespace Strata
 		// Reverts the latest applied action. When it cannot be reverted, it stays applied (the history keeps its position, so
 		// the step can be tried again once what blocks it is gone) and the reason goes to outError and the log.
 		bool Undo(std::string* outError = nullptr);
+		// Undo that forgets the step (and whatever was undone after it), so that Redo cannot bring it back: a drag that was
+		// cancelled. As Undo when it cannot be reverted.
+		bool DropLatest(std::string* outError = nullptr);
 		// Applies the next undone action again. When it cannot be applied, it and the actions after it are dropped (the world
 		// they were recorded in is gone) and the reason goes to outError and the log.
 		bool Redo(std::string* outError = nullptr);

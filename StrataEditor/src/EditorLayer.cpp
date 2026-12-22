@@ -39,6 +39,7 @@
 #include "UI/InputActionsPage.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
+#include "UI/FieldDrag.h"
 #include "UI/FileDialogs.h"
 #include "UI/GraphicsQualityPage.h"
 #include "UI/Icons.h"
@@ -1208,6 +1209,7 @@ namespace Strata
 		BindingCapture::BeginFrame();
 		// Before the panels: a drag cancelled now is gone for every drop target this frame.
 		UI::CancelDragDropOnEscape();
+		UI::FieldDrag::BeginFrame();
 		// Once a frame, before the panels: ImGuizmo gathers whether a handle is under the mouse across every gizmo the frame
 		// draws (each Scene view's, under its own ID).
 		ImGuizmo::BeginFrame();
@@ -1219,6 +1221,7 @@ namespace Strata
 		else
 		{
 			HandleShortcuts();
+			const uint64_t records = m_Context.GetUndoStack().GetRecordCount();
 			DrawDockspace();
 			DockNewToolPanels();
 			// A new inspection target brings its tab forward (the Asset tab for an asset, the Inspector for the entities),
@@ -1244,6 +1247,7 @@ namespace Strata
 				m_Panels.Focus(EditorPanels::c_Problems);
 			}
 			m_Panels.OnImGuiRender(panelContext);
+			TrackFieldDragStep(records);
 		}
 		m_ProjectDialogs.Draw(panelContext);
 		m_AboutDialog.Draw(GetEnvironment());
@@ -1464,6 +1468,28 @@ namespace Strata
 		m_Context.GetNotifications().Post(std::move(notification));
 	}
 
+	void EditorLayer::TrackFieldDragStep(uint64_t recordsBefore)
+	{
+		const UndoStack& undo = m_Context.GetUndoStack();
+		if (!UI::FieldDrag::IsActive())
+			m_FieldDragStep = 0;
+		else if (undo.GetRecordCount() != recordsBefore)
+			// The step the drag's edit of this frame made or merged into (0: the value is back where the drag began).
+			m_FieldDragStep = undo.GetLastRecordedSerial();
+	}
+
+	void EditorLayer::CancelFieldDrag()
+	{
+		// The step the drag recorded so far holds every edited entity's own value from before it. Fields that only preview their
+		// value while dragged have none, and get their starting value back from the field itself. A step recorded since by
+		// someone else (an agent) stays, and the field's value then goes back as an edit.
+		UndoStack& undo = m_Context.GetUndoStack();
+		if (m_FieldDragStep != 0 && undo.GetLatestSerial() == m_FieldDragStep)
+			undo.DropLatest();
+		m_FieldDragStep = 0;
+		UI::FieldDrag::Cancel();
+	}
+
 	void EditorLayer::HandleShortcuts()
 	{
 		// Nothing changes behind a modal dialog (global routes ignore modality). The shortcuts that act on the selection
@@ -1486,17 +1512,25 @@ namespace Strata
 		// another scene under it would act on its half-done change.
 		if (!m_Context.AcceptsEditShortcuts() || IsViewOperationRunning())
 			return;
+		const bool undo = KeymapInput::IsPressed(c_Undo, c_Global);
+		const bool redo = KeymapInput::IsPressed(c_Redo, c_Global);
+		// While the mouse holds a field's drag, undo takes back the drag and nothing else, as Escape does a view's operation; an
+		// earlier step undone under a drag (of a field, a node, a key of a curve) would go unnoticed, and the drag would write
+		// over it.
+		const bool dragging = ImGui::IsAnyItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+		if (undo && UI::FieldDrag::IsActive())
+			CancelFieldDrag();
 		// Undo and redo go through their commands, so the activity journal shows them and replays repeat them. While playing they
 		// take back and redo only the steps of assets (a material's values), which the running game shows (EditorContext::CanUndo);
 		// a key pressed for a step that waits for play to stop says so instead of doing nothing.
-		if (KeymapInput::IsPressed(c_Undo, c_Global))
+		if (undo && !dragging)
 		{
 			if (m_Context.CanUndo())
 				RunEditorCommand(m_Context, m_Commands, "edit.undo");
 			else
 				NotifyWaitForPlay(false);
 		}
-		if (KeymapInput::IsPressed(c_Redo, c_Global))
+		if (redo && !dragging)
 		{
 			if (m_Context.CanRedo())
 				RunEditorCommand(m_Context, m_Commands, "edit.redo");
