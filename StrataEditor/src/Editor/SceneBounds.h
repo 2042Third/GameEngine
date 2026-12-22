@@ -56,6 +56,13 @@ namespace Strata
 		// The same of what a view shows: entities whose render-scene visibility bits the filter excludes (hidden for editing,
 		// outside a local view) are left out, as if they were not in the scene.
 		AABB GetSceneBounds(Scene& scene, std::vector<AssetHandle>* outPendingMeshes, const ProxyVisibilityFilter& visibility);
+		// What the first look at a scene frames: GetSceneBounds without its surroundings, the content of at least
+		// c_SurroundingsSize that is more than c_SurroundingsFactor times as large as everything smaller together (the ground
+		// a level stands on, the sea around it, a backdrop), which would leave the rest a speck at the horizon. Sizes are the
+		// longest side of the world-space bounds. A scene of nothing else is framed whole.
+		AABB GetContentBounds(Scene& scene, std::vector<AssetHandle>* outPendingMeshes = nullptr);
+		constexpr float c_SurroundingsSize = 50.0f;
+		constexpr float c_SurroundingsFactor = 2.5f;
 
 		// The bounds of a skinned mesh renderer's mesh in its animator's pose, in the entity's local space: each skin joint's
 		// bounds through its pose (MeshSkinBinding::JointBounds[j] transformed by animatorToMesh * pose[Joints[j]] *

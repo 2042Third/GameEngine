@@ -5658,8 +5658,9 @@ editor, previewed in the Scene view while the scene is edited.
   the tools' parameters and their schema to it (`DescribeForCommand`, `ApplyCommandParameters`, `AddCommandSchema`);
   files from before per-scene cameras hold one `"Camera"`, given to the first scene that opens. `EditorContext::OpenScene`
   restores the scene's camera, or frames a scene shown for the first time (`SceneView::FrameScene` of view 1: along the
-  scene's primary camera, `EditorCamera::FitBounds` on what renders, `SceneBounds`), again once meshes that were still
-  loading arrive unless the camera moved. `ResolveViewportView` picks the camera: the scene's primary camera while
+  scene's primary camera, `EditorCamera::FitBounds` on what renders, `SceneBounds::GetContentBounds`: without content of
+  at least 50 m that is more than 2.5 times as large as everything smaller together, such as the ground a level stands
+  on; Frame All keeps everything), again once meshes that were still loading arrive unless the camera moved. `ResolveViewportView` picks the camera: the scene's primary camera while
   playing (the editor camera with a notice when there is none), the editor camera when editing or simulating. Views of
   the editor camera outside play mode are *editor views* (`ViewportView::EditorView`): with `PreviewLighting` (on by
   default) a scene without any light (directional, point, spot or sky) gets a preview sun and procedural sky (a prefab in

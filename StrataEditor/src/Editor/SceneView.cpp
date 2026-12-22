@@ -137,7 +137,7 @@ namespace Strata
 	bool SceneView::FrameScene(EditorContext& context, std::vector<AssetHandle>* outPendingMeshes)
 	{
 		Scene& scene = *context.GetActiveScene();
-		const AABB bounds = SceneBounds::GetSceneBounds(scene, outPendingMeshes);
+		const AABB bounds = SceneBounds::GetContentBounds(scene, outPendingMeshes);
 		if (!bounds.IsValid())
 			return false;
 		EditorCamera camera = m_Camera;

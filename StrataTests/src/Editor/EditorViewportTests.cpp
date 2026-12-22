@@ -1407,6 +1407,72 @@ TEST_SUITE("Editor.Viewport")
 		CHECK_FALSE(GameViewModeFromString("16:7"));
 	}
 
+	TEST_CASE("The first look at a scene leaves out surroundings far larger than its content")
+	{
+		Scene scene;
+		const auto createBox = [&scene](const char* name, const glm::vec3& position, const glm::vec3& size)
+		{
+			Entity entity = CreateEntity(scene, name, position, size);
+			entity.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+		};
+		const auto measure = [&scene]() { return SceneBounds::GetContentBounds(scene); };
+		CHECK_FALSE(measure().IsValid());
+
+		// A castle of 54 m on a ground of 180 m, as the first game made with the editor had: the castle.
+		createBox("Ground", glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(180.0f, 1.0f, 180.0f));
+		CHECK(Near(measure().GetSize(), glm::vec3(180.0f, 1.0f, 180.0f))); // Nothing else to look at
+		createBox("Keep", glm::vec3(0.0f, 3.0f, -10.0f), glm::vec3(12.0f, 6.0f, 24.0f));
+		createBox("Yard Wall", glm::vec3(18.0f, 2.0f, 15.0f), glm::vec3(0.5f, 4.0f, 30.0f));
+		createBox("Cup", glm::vec3(0.0f, 0.1f, 0.0f), glm::vec3(0.1f));
+		AABB bounds = measure();
+		CHECK(Near(bounds.Min, glm::vec3(-6.0f, 0.0f, -22.0f)));
+		CHECK(Near(bounds.Max, glm::vec3(18.25f, 6.0f, 30.0f)));
+		// Frame All still frames everything.
+		CHECK(SceneBounds::GetSceneBounds(scene).GetSize().x == doctest::Approx(180.0f));
+
+		// Water of the ground's size over it, and mountains around both, go too.
+		createBox("Water", glm::vec3(0.0f, -0.8f, 0.0f), glm::vec3(200.0f, 0.1f, 200.0f));
+		createBox("Backdrop", glm::vec3(0.0f), glm::vec3(4000.0f, 600.0f, 4000.0f));
+		CHECK(Near(measure().Max, bounds.Max));
+
+		// Content spread over the ground is as large as the ground, which counts then; the backdrop does not.
+		createBox("Tower", glm::vec3(-80.0f, 5.0f, 80.0f), glm::vec3(4.0f, 10.0f, 4.0f));
+		createBox("Gate", glm::vec3(80.0f, 5.0f, -80.0f), glm::vec3(4.0f, 10.0f, 4.0f));
+		CHECK(measure().GetSize().x == doctest::Approx(200.0f));
+	}
+
+	TEST_CASE("A room around a small thing is content, not its surroundings")
+	{
+		Scene scene;
+		Entity room = CreateEntity(scene, "Room", glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(20.0f, 10.0f, 20.0f));
+		room.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+		Entity cup = CreateEntity(scene, "Cup", glm::vec3(3.0f, 0.0f, 0.0f), glm::vec3(0.1f));
+		cup.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+		CHECK(SceneBounds::GetContentBounds(scene).GetSize().x == doctest::Approx(20.0f));
+	}
+
+	TEST_CASE("A scene opened for the first time shows its content, not the ground around it")
+	{
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("SceneGroundProject") / "Game";
+		ViewportHarness harness;
+		harness.Run("project.create", { { "directory", FileSystem::ToUTF8(directory) }, { "name", "Game" } });
+		const auto create = [&harness](const char* name, const nlohmann::json& position, const nlohmann::json& scale)
+		{
+			harness.Run("entity.create", { { "name", name }, { "components", { { "Transform", { { "Translation", position }, { "Scale", scale } } },
+				{ "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } } } } });
+		};
+		harness.Run("scene.new", { { "name", "Level" } });
+		create("Ground", { 0, -0.5, 0 }, { 180, 1, 180 });
+		create("House", { 40, 3, 0 }, { 6, 6, 6 });
+		const std::string level = harness.Run("scene.saveAs", { { "path", "Scenes/Level.stscene" } })["scene"].get<std::string>();
+		harness.Run("scene.new");
+		harness.Run("project.close");
+		REQUIRE(FileSystem::Remove(directory / ".strata" / "EditorViewport.json"));
+		Tests::RunCommandToCompletion(harness.Context, harness.Commands, "project.open", { { "path", FileSystem::ToUTF8(directory) } });
+		Tests::RunCommandToCompletion(harness.Context, harness.Commands, "scene.open", { { "scene", level } });
+		CHECK(Near(ToVec3(harness.Run("camera.get")["target"]), glm::vec3(40.0f, 3.0f, 0.0f)));
+	}
+
 	TEST_CASE("Every scene keeps its own editor camera, and a scene seen for the first time is framed")
 	{
 		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("SceneCameraProject") / "Game";

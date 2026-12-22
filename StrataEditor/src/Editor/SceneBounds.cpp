@@ -143,7 +143,7 @@ namespace Strata
 
 		// The renderable bounds of an entity's subtree (or of the entity alone), or its placeholder boxes when nothing in
 		// it renders. Uses the cached world transforms (call Scene::UpdateWorldTransforms first).
-		AABB GetContentBounds(const Scene& scene, Entity entity, bool includeDescendants, std::vector<AssetHandle>* outPending)
+		AABB GetSubtreeBounds(const Scene& scene, Entity entity, bool includeDescendants, std::vector<AssetHandle>* outPending)
 		{
 			std::vector<UUID> members;
 			if (includeDescendants)
@@ -174,6 +174,48 @@ namespace Strata
 					placeholders.Expand(GetPlaceholderBounds().Transformed(world));
 			}
 			return renderable.IsValid() ? renderable : (shapes.IsValid() ? shapes : placeholders);
+		}
+
+		// Calls `add` with the world bounds of what each entity renders that is active in the hierarchy and not excluded by the
+		// filter; returns the placeholder boxes of the others met before the first (all of them when nothing renders).
+		template<typename AddFunction>
+		AABB MeasureScene(Scene& scene, std::vector<AssetHandle>* outPendingMeshes, const ProxyVisibilityFilter& visibility, AddFunction&& add)
+		{
+			scene.UpdateWorldTransforms();
+			const RenderScene* renderScene = visibility.IsActive() ? &RenderScene::Get(scene) : nullptr;
+			AABB placeholders;
+			bool renders = false;
+			auto view = scene.GetRegistry().view<WorldTransformComponent>();
+			for (const entt::entity handle : view)
+			{
+				const WorldTransformComponent& world = view.get<WorldTransformComponent>(handle);
+				if (!world.ActiveInHierarchy)
+					continue;
+				if (renderScene && visibility.Excludes(renderScene->GetVisibilityBits(handle)))
+					continue;
+				const AABB local = GetRenderableLocalBounds(Entity(handle, &scene), outPendingMeshes);
+				if (local.IsValid())
+				{
+					add(local.Transformed(world.Matrix));
+					renders = true;
+				}
+				else if (!renders)
+				{
+					placeholders.Expand(GetPlaceholderBounds().Transformed(world.Matrix));
+				}
+			}
+			if (outPendingMeshes)
+			{
+				std::sort(outPendingMeshes->begin(), outPendingMeshes->end());
+				outPendingMeshes->erase(std::unique(outPendingMeshes->begin(), outPendingMeshes->end()), outPendingMeshes->end());
+			}
+			return placeholders;
+		}
+
+		float GetLongestSide(const AABB& bounds)
+		{
+			const glm::vec3 size = bounds.GetSize();
+			return std::max({ size.x, size.y, size.z });
 		}
 
 	}
@@ -236,7 +278,7 @@ namespace Strata
 			if (!entity || entity.GetScene() != &scene)
 				return {};
 			scene.UpdateWorldTransforms();
-			return GetContentBounds(scene, entity, includeDescendants, outPending);
+			return GetSubtreeBounds(scene, entity, includeDescendants, outPending);
 		}
 
 		AABB GetOwnBounds(const Scene& scene, Entity entity)
@@ -260,7 +302,7 @@ namespace Strata
 			for (Entity entity : entities)
 			{
 				if (entity && entity.GetScene() == &scene)
-					bounds.Expand(GetContentBounds(scene, entity, true, nullptr));
+					bounds.Expand(GetSubtreeBounds(scene, entity, true, nullptr));
 			}
 			return bounds;
 		}
@@ -289,30 +331,39 @@ namespace Strata
 
 		AABB GetSceneBounds(Scene& scene, std::vector<AssetHandle>* outPendingMeshes, const ProxyVisibilityFilter& visibility)
 		{
-			scene.UpdateWorldTransforms();
-			const RenderScene* renderScene = visibility.IsActive() ? &RenderScene::Get(scene) : nullptr;
 			AABB renderable;
-			AABB placeholders;
-			auto view = scene.GetRegistry().view<WorldTransformComponent>();
-			for (const entt::entity handle : view)
-			{
-				const WorldTransformComponent& world = view.get<WorldTransformComponent>(handle);
-				if (!world.ActiveInHierarchy)
-					continue;
-				if (renderScene && visibility.Excludes(renderScene->GetVisibilityBits(handle)))
-					continue;
-				const AABB local = GetRenderableLocalBounds(Entity(handle, &scene), outPendingMeshes);
-				if (local.IsValid())
-					renderable.Expand(local.Transformed(world.Matrix));
-				else if (!renderable.IsValid())
-					placeholders.Expand(GetPlaceholderBounds().Transformed(world.Matrix));
-			}
-			if (outPendingMeshes)
-			{
-				std::sort(outPendingMeshes->begin(), outPendingMeshes->end());
-				outPendingMeshes->erase(std::unique(outPendingMeshes->begin(), outPendingMeshes->end()), outPendingMeshes->end());
-			}
+			const AABB placeholders = MeasureScene(scene, outPendingMeshes, visibility, [&renderable](const AABB& bounds) { renderable.Expand(bounds); });
 			return renderable.IsValid() ? renderable : placeholders;
+		}
+
+		AABB GetContentBounds(Scene& scene, std::vector<AssetHandle>* outPendingMeshes)
+		{
+			std::vector<AABB> renderables;
+			const AABB placeholders = MeasureScene(scene, outPendingMeshes, ProxyVisibilityFilter {},
+				[&renderables](const AABB& bounds) { renderables.push_back(bounds); });
+			if (renderables.empty())
+				return placeholders;
+			std::sort(renderables.begin(), renderables.end(), [](const AABB& a, const AABB& b) { return GetLongestSide(a) < GetLongestSide(b); });
+			// The bounds of the first n, so that every cut below is one comparison.
+			std::vector<AABB> united(renderables.size() + 1);
+			for (size_t index = 0; index < renderables.size(); index++)
+			{
+				united[index + 1] = united[index];
+				united[index + 1].Expand(renderables[index]);
+			}
+			size_t count = renderables.size();
+			while (count > 1)
+			{
+				// The largest and what is of its size go together: a sea over a ground, the tiles of a floor.
+				size_t first = count - 1;
+				while (first > 0 && GetLongestSide(renderables[first - 1]) * 2.0f >= GetLongestSide(renderables[count - 1]))
+					first--;
+				const float size = GetLongestSide(renderables[first]);
+				if (first == 0 || size < c_SurroundingsSize || size <= c_SurroundingsFactor * GetLongestSide(united[first]))
+					break;
+				count = first;
+			}
+			return united[count];
 		}
 
 	}
