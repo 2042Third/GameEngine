@@ -24,6 +24,7 @@ why. The run fails (exit code 1) when
 - --minutes ran out before every suite ran.
 
 A case that cannot run on the device says so with MESSAGE("skipped: <what the device lacks>") and is counted as skipped.
+The errors the engine logged most, the validation layer's among them, are listed as the reason behind many failures.
 <out>/report.json holds every case with its seconds, <out>/<suite>.log what the suite printed. On GitHub the results are
 also annotations, which can be read without the job's log (Tools/CIStatus.py annotations <commit> --all). Only the
 standard library is used.
@@ -50,6 +51,13 @@ c_DefaultList = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__f
 c_TraceVariable = 'STRATA_TEST_TRACE'
 # What StrataTests prints per case with STRATA_TEST_TRACE=results (StrataTests/src/TestCrashReporter.cpp).
 c_TraceLine = re.compile(r'^\[(test case|passed|failed|failure|skipped)\] (.*)$')
+# An error the engine logged, the validation layer's among them (the console pattern of Strata/Core/Log.cpp).
+c_ErrorLine = re.compile(r'\[(?:error|critical)\] \S+: (.*)$')
+# What differs between two reports of one error: handles, addresses and numbers.
+c_ErrorVariable = re.compile(r'0x[0-9a-fA-F]+|\d+(?:\.\d+)?')
+c_MaxLoggedErrors = 12
+c_MaxErrorCharacters = 900
+c_SourcePrefix = re.compile(r'^\S*?/(?=StrataTests/src/)')
 c_MaxFailuresPerCase = 4
 c_MaxFailureCharacters = 600
 c_CrashTailLines = 12
@@ -202,6 +210,7 @@ class SuiteRun:
         self.results = [{'suite': suite, 'case': name, 'result': 'not run', 'seconds': 0.0, 'failures': [], 'skipped': ''}
                         for name in cases]
         self.problems = []
+        self.errors = {}
 
     def run(self):
         with open(self.log, 'wb') as log:
@@ -227,8 +236,12 @@ class SuiteRun:
 
         def read(stream, trace):
             for raw in stream:
+                error = c_ErrorLine.search(raw.decode('utf-8', errors='replace').rstrip())
                 with lock:
                     log.write(raw)
+                    if error:
+                        entry = self.errors.setdefault(c_ErrorVariable.sub('#', error.group(1)), [0, error.group(1)])
+                        entry[0] += 1
                     if not raw.startswith(b'[test case] '):
                         tail.append(raw.decode('utf-8', errors='replace').rstrip())
                         del tail[:-c_CrashTailLines]
@@ -270,7 +283,7 @@ class SuiteRun:
                 result = self.results[index]
                 if event == 'failure':
                     if len(result['failures']) < c_MaxFailuresPerCase:
-                        result['failures'].append(text[:c_MaxFailureCharacters])
+                        result['failures'].append(c_SourcePrefix.sub('', text)[:c_MaxFailureCharacters])
                 elif event == 'skipped':
                     result['skipped'] = text
                 else:
@@ -315,8 +328,15 @@ def judge(plan, known, runs):
     results = [result for run in runs for result in run.results]
     report = {'counts': {}, 'new': [], 'known': [], 'fixed': [], 'notRun': [], 'skipped': [], 'problems': list(plan.stale),
               'results': results}
+    errors = {}
     for run in runs:
         report['problems'] += run.problems
+        for key, (count, text) in run.errors.items():
+            entry = errors.setdefault(key, [0, text, run.suite])
+            entry[0] += count
+    # Tests log errors on purpose too: what is logged most comes first, and none of it fails the run by itself.
+    report['errors'] = ['%d times, first in %s: %s' % (count, suite, text[:c_MaxErrorCharacters])
+                        for count, text, suite in sorted(errors.values(), key=lambda entry: -entry[0])[:c_MaxLoggedErrors]]
     # Two cases of a suite may have one name: a known failure passes when every case of its name does.
     failing = {case_key(result['suite'], result['case']) for result in results if result['result'] == 'failed'}
     passing = {case_key(result['suite'], result['case']) for result in results if result['result'] in ('passed', 'skipped')}
@@ -409,7 +429,8 @@ def print_report(report, known):
                 ('error', 'Known failures that pass now (remove them from the list)', report['fixed']),
                 ('error', 'New failures', [describe_failure(result) for result in report['new']]),
                 ('error', 'Cases that did not run in time', report['notRun']),
-                ('notice', 'Skipped', report['skipped'])]
+                ('notice', 'Skipped', report['skipped']),
+                ('notice', 'Errors logged most', report['errors'])]
     reasons = {}
     for result in report['known']:
         key = case_key(result['suite'], result['case'])
@@ -521,7 +542,8 @@ def fake_tests(arguments):
         if name == 'traces rays':
             trace('skipped', 'no ray tracing')
         if name.startswith('fails'):
-            trace('failure', 'Test.cpp:12: a == b is 1 == 2; logged: frame := 3')
+            print('[12:00:00] [error] STRATA: Vulkan: image 0x12ab is %d wide' % len(name), flush=True)
+            trace('failure', '/somewhere/StrataTests/src/Test.cpp:12: a == b is 1 == 2; logged: frame := 3')
             failed = True
         trace('failed' if name.startswith('fails') else 'passed', '0.25')
     if suites == ['GPU.Exit']:
@@ -586,7 +608,8 @@ def selftest():
               'an exit code nothing explains is not a problem: %s' % report['problems'])
         check(not report['passed'], 'a run with new failures passes')
         details = {case_key(result['suite'], result['case']): result['failures'] for result in report['results']}
-        check(details['GPU.Bad / fails anew'] == ['Test.cpp:12: a == b is 1 == 2; logged: frame := 3'], 'details: %s' % details)
+        check(details['GPU.Bad / fails anew'] == ['StrataTests/src/Test.cpp:12: a == b is 1 == 2; logged: frame := 3'], 'details: %s' % details)
+        check(report['errors'] == ['2 times, first in GPU.Bad: Vulkan: image 0x12ab is 14 wide'], 'errors: %s' % report['errors'])
         check('exit code 139' in details[crash][0] and 'the last words' in details[crash][0], 'crash: %s' % details[crash])
         check('ran longer than 5 s' in details['GPU.Crash / hangs'][0], 'hang: %s' % details['GPU.Crash / hangs'])
         check(os.path.isfile(os.path.join(directory, 'whole', 'report.json')) and os.path.isfile(os.path.join(directory, 'whole', 'GPU.Bad.log')),
