@@ -542,6 +542,13 @@ namespace Strata
 			uint64_t ReferencesGeneration = 0;
 			// The search of what it references that runs (or ran last); a newer one cancels it: one per document at a time.
 			Ref<BackgroundJob> SearchJob;
+			// The content hashes of the stored forms (its own and its sub-assets') of the import applied last: a re-import reloads
+			// only what differs from them. Empty before the first one.
+			std::unordered_map<AssetHandle, uint64_t> StoredHashes;
+			// Set by an import that stored its result (under the exclusive file lock) and replaced with a new one when a result is
+			// applied: while it is set, an import that was cancelled after it stored left forms that assets may have been loaded
+			// from meanwhile, so the next result applied reloads everything.
+			Ref<std::atomic<bool>> StoredUnapplied = CreateRef<std::atomic<bool>>(false);
 		};
 
 		// Everything an import needs, copied so imports can run on any thread.
@@ -552,9 +559,7 @@ namespace Strata
 			const AssetImporter* Importer = nullptr;
 			nlohmann::json Settings;
 			bool Force = false; // Import even when the cached import is current (a requested re-import)
-			// It replaced an import that may have stored its result before it was cancelled, unapplied: a cached import found
-			// current may be that one, which loaded assets do not hold yet, so they are reloaded.
-			bool Replaced = false;
+			Ref<std::atomic<bool>> StoredUnapplied; // The source's (SourceAsset); null for a scan's, which nothing loaded yet
 		};
 
 		struct ImportOutcome
@@ -572,10 +577,14 @@ namespace Strata
 			uint64_t SourceSize = 0;
 			int64_t SourceTime = 0;
 			bool FromCache = false; // The cached import was current: loaded assets already hold this data
+			bool ReloadAll = false; // Also what is unchanged: the import was asked for, or see SourceAsset::StoredUnapplied
 			// The sizes of the cache files (the asset's and each sub-asset's, in order), known to the job that wrote or checked
 			// them: applying an outcome touches no file.
 			uint64_t StoredSize = 0;
 			std::vector<uint64_t> SubAssetStoredSizes;
+			// Their content hashes; 0 where unknown (a record written before they were kept).
+			uint64_t StoredHash = 0;
+			std::vector<uint64_t> SubAssetStoredHashes;
 		};
 
 		// What an engine-native asset (stored as its source, never imported) references, from its cached record or a scan.
@@ -603,15 +612,16 @@ namespace Strata
 		std::vector<AssetHandle> GetDependents(const std::filesystem::path& absolutePath) const;
 		bool WriteMetaFile(const SourceAsset& source) const;
 		ImportRequest MakeImportRequest(const SourceAsset& source) const;
+		// Registers what an import made. `reload`: loaded assets whose stored form it changed (all of them for a forced import)
+		// take the new one; the others keep their objects.
 		void ApplyImportOutcome(ImportOutcome outcome, bool reload);
-		// Removes the cache files of sub-assets an import no longer produces, on an I/O job (no file is touched on the main
+		// Removes the cache files of sub-assets an import of `source` no longer produces, on an I/O job (no file is touched on the main
 		// thread when an import is applied).
-		void RemoveCacheFilesLater(std::vector<AssetHandle> handles);
+		void RemoveCacheFilesLater(AssetHandle source, std::vector<AssetHandle> handles);
 		// Queues an import as a background job (JobPriority::Background; hot reload); with force, also when the cached import is
 		// current. An import of the source that is queued or running read an earlier state: it is cancelled (StopImport) and
-		// this one replaces it, forced if either is. `replacing`: the caller stopped the source's import itself (see
-		// ImportRequest::Replaced). Does nothing once the manager is closed.
-		void QueueImport(AssetHandle handle, bool force = false, bool replacing = false);
+		// this one replaces it, forced if either is. Does nothing once the manager is closed.
+		void QueueImport(AssetHandle handle, bool force = false);
 		// Submits the job QueueImport made the source's ImportJob.
 		void SubmitImport(const Ref<BackgroundJob>& job, const ImportRequest& request);
 		// Cancels the source's background import, without waiting for it, and forgets it: a queued one never starts, a running

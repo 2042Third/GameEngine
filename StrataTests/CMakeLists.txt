@@ -76,8 +76,9 @@ endif()
 set(STRATA_TESTS_OF_PHYSICS "src/Physics/" "src/Perf/PhysicsPerfTests.cpp" "src/Perf/WorldPerfTests.cpp" "src/Scripting/ScriptPhysicsTests.cpp"
 	"src/Scripting/ScriptCollisionTests.cpp" "src/Scripting/ScriptJointTests.cpp" "src/Navigation/NavigationAgentTests.cpp")
 set(STRATA_TESTS_OF_AUDIO "src/Audio/" "src/Core/ApplicationAudioTests.cpp" "src/Scripting/ScriptAudioTests.cpp")
-set(STRATA_TESTS_OF_ANIMATION "src/Animation/" "src/Asset/GltfSkinImportTests.cpp" "src/Perf/AnimationPerfTests.cpp"
-	"src/Renderer/GPUAnimationTests.cpp" "src/Renderer/RenderSceneSkinTests.cpp" "src/Scripting/ScriptAnimationTests.cpp")
+set(STRATA_TESTS_OF_ANIMATION "src/Animation/" "src/Asset/GltfSkinImportTests.cpp" "src/Asset/ModelClipImportTests.cpp"
+	"src/Perf/AnimationPerfTests.cpp" "src/Renderer/GPUAnimationTests.cpp" "src/Renderer/RenderSceneSkinTests.cpp"
+	"src/Scripting/ScriptAnimationTests.cpp")
 set(STRATA_TESTS_OF_VFX "src/VFX/" "src/Scripting/ScriptEffectsTests.cpp")
 set(STRATA_TESTS_OF_NAVIGATION "src/Navigation/" "src/Perf/NavigationPerfTests.cpp" "src/Scripting/ScriptNavigationTests.cpp")
 # The window backend's (STRATA_WITH_GLFW): tests of real windows. A backend, not a module: the feature test needs no window.

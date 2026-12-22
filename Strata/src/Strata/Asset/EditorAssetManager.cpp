@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -55,6 +56,20 @@ namespace Strata
 		std::string HashToString(uint64_t hash)
 		{
 			return fmt::format("{:016X}", hash);
+		}
+
+		// HashToString's number; 0 (unknown) for any other text.
+		uint64_t HashFromString(const std::string& text)
+		{
+			uint64_t hash = 0;
+			const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), hash, 16);
+			return error == std::errc() && end == text.data() + text.size() ? hash : 0;
+		}
+
+		// The content hash of a stored form, never 0 (unknown).
+		uint64_t HashStoredForm(std::span<const uint8_t> data)
+		{
+			return std::max<uint64_t>(Hash::FNV1a(data), 1);
 		}
 
 		uint64_t HashSettings(const nlohmann::json& settings)
@@ -1004,6 +1019,9 @@ namespace Strata
 		// exclusive file lock, after a last look at `cancel`: whoever cancels an import before it changes files under that
 		// lock (a move, a delete) never finds anything the import read before.
 		ImportOutcome RunImport(const ImportRequest& request, const std::atomic<bool>* cancel = nullptr) const;
+		// The content hashes of the stored forms an asset's last import left in the cache (its own and its sub-assets'), of those
+		// that are still there. Under the file lock, shared or exclusive: the record and the files it names change together.
+		std::unordered_map<AssetHandle, uint64_t> FindStoredHashesLocked(AssetHandle handle) const;
 		// References of engine-native assets (AssetDependencies::Scan of the source), cached per content in the asset's import
 		// record. Any thread: reads the record, or scans the file (`data` when given, else read under the shared file lock,
 		// with its size and time; `references` when the caller knows them) and writes the record, or with deferRecord hands it
@@ -1970,7 +1988,9 @@ namespace Strata
 
 	EditorAssetManager::ImportRequest EditorAssetManager::MakeImportRequest(const SourceAsset& source) const
 	{
-		return ImportRequest { source.Handle, source.Path, source.Importer, source.Settings };
+		ImportRequest request { source.Handle, source.Path, source.Importer, source.Settings };
+		request.StoredUnapplied = source.StoredUnapplied;
+		return request;
 	}
 
 	bool EditorAssetManager::BackgroundWork::LoadCurrentImport(const ImportRequest& request, ImportOutcome& outOutcome, const std::atomic<bool>* cancel) const
@@ -2035,6 +2055,7 @@ namespace Strata
 		if (!storedSize)
 			return false;
 		outcome.StoredSize = *storedSize;
+		outcome.StoredHash = HashFromString(JsonUtils::GetString(*record, "StoredHash"));
 		std::optional<std::vector<AssetHandle>> references = ReferencesFromJson(*record);
 		if (!references || !BoundsFromJson(*record, outcome.Bounds))
 			return false;
@@ -2059,8 +2080,10 @@ namespace Strata
 					return false;
 				outcome.SubAssets.push_back(std::move(entry));
 				outcome.SubAssetStoredSizes.push_back(*subAssetSize);
+				outcome.SubAssetStoredHashes.push_back(HashFromString(JsonUtils::GetString(subAsset, "StoredHash")));
 			}
 		}
+		outcome.ReloadAll = request.StoredUnapplied && request.StoredUnapplied->load();
 
 		fileLock.unlock();
 
@@ -2074,6 +2097,27 @@ namespace Strata
 		}
 		outOutcome = std::move(outcome);
 		return true;
+	}
+
+	std::unordered_map<AssetHandle, uint64_t> EditorAssetManager::BackgroundWork::FindStoredHashesLocked(AssetHandle handle) const
+	{
+		std::unordered_map<AssetHandle, uint64_t> hashes;
+		const std::optional<nlohmann::json> record = Records.FindRecord(handle);
+		if (!record || !record->is_object() || !JsonUtils::GetBool(*record, "Success", false))
+			return hashes;
+		auto add = [&](AssetHandle stored, const nlohmann::json& entry)
+		{
+			const uint64_t hash = HashFromString(JsonUtils::GetString(entry, "StoredHash"));
+			if (hash != 0 && FileSystem::IsRegularFile(GetCachePath(stored)))
+				hashes.emplace(stored, hash);
+		};
+		add(handle, *record);
+		if (const nlohmann::json* subAssets = JsonUtils::Find(*record, "SubAssets"); subAssets && subAssets->is_array())
+		{
+			for (const nlohmann::json& subAsset : *subAssets)
+				add(DeriveSubAssetHandle(handle, JsonUtils::GetString(subAsset, "Key")), subAsset);
+		}
+		return hashes;
 	}
 
 	EditorAssetManager::ImportOutcome EditorAssetManager::BackgroundWork::RunImport(const ImportRequest& request, const std::atomic<bool>* cancel) const
@@ -2179,12 +2223,22 @@ namespace Strata
 		else
 		{
 			const uint64_t stagingNumber = NextStagingNumber.fetch_add(1);
-			auto stage = [&](AssetHandle handle, std::vector<uint8_t>& data, uint64_t& outSize)
+			// What the import before this one stored: a form that is the same stays as it is on disk (its asset keeps what it
+			// loaded). A forced import writes everything, whatever happened to the cache.
+			std::unordered_map<AssetHandle, uint64_t> stored;
+			if (!request.Force)
+			{
+				std::shared_lock<std::shared_mutex> fileLock(FileMutex);
+				stored = FindStoredHashesLocked(request.Handle);
+			}
+			auto stage = [&](AssetHandle handle, std::vector<uint8_t>& data, uint64_t& outSize, uint64_t& outHash)
 			{
 				outSize = data.size();
+				outHash = HashStoredForm(data);
+				const auto previous = stored.find(handle);
 				// Nothing more is written once the import is cancelled.
-				bool written = false;
-				if (!IsCancelled(cancel))
+				bool written = previous != stored.end() && previous->second == outHash;
+				if (!written && !IsCancelled(cancel))
 				{
 					std::filesystem::path stagedPath = GetCachePath(handle);
 					stagedPath += fmt::format(".staged{}", stagingNumber);
@@ -2194,13 +2248,15 @@ namespace Strata
 				std::vector<uint8_t>().swap(data); // Free the memory now: imports can be large
 				return written;
 			};
-			staged = stage(request.Handle, result.Data, outcome.StoredSize);
+			staged = stage(request.Handle, result.Data, outcome.StoredSize, outcome.StoredHash);
 			outcome.SubAssetStoredSizes.resize(result.SubAssets.size());
+			outcome.SubAssetStoredHashes.resize(result.SubAssets.size());
 			for (size_t index = 0; index < result.SubAssets.size(); index++)
 			{
 				ImportedSubAsset& subAsset = result.SubAssets[index];
 				// Frees every sub-asset's data
-				staged = stage(DeriveSubAssetHandle(request.Handle, subAsset.Key), subAsset.Data, outcome.SubAssetStoredSizes[index]) && staged;
+				staged = stage(DeriveSubAssetHandle(request.Handle, subAsset.Key), subAsset.Data, outcome.SubAssetStoredSizes[index],
+					outcome.SubAssetStoredHashes[index]) && staged;
 			}
 			outcome.SubAssets = std::move(result.SubAssets);
 		}
@@ -2214,6 +2270,9 @@ namespace Strata
 		}
 		if (outcome.Success)
 		{
+			outcome.ReloadAll = request.Force || (request.StoredUnapplied && request.StoredUnapplied->load());
+			if (request.StoredUnapplied)
+				request.StoredUnapplied->store(true);
 			bool written = staged;
 			for (const auto& [stagedPath, cachePath] : stagedFiles)
 				written = written && FileSystem::Rename(stagedPath, cachePath);
@@ -2239,11 +2298,14 @@ namespace Strata
 		record["Warnings"] = outcome.Warnings;
 		record["References"] = ReferencesToJson(outcome.References);
 		record["Bounds"] = BoundsToJson(outcome.Bounds);
+		record["StoredHash"] = HashToString(outcome.StoredHash);
 		nlohmann::json subAssets = nlohmann::json::array();
-		for (const ImportedSubAsset& subAsset : outcome.SubAssets)
+		for (size_t index = 0; index < outcome.SubAssets.size(); index++)
 		{
+			const ImportedSubAsset& subAsset = outcome.SubAssets[index];
 			subAssets.push_back({ { "Key", subAsset.Key }, { "Name", subAsset.Name }, { "Type", AssetTypeToString(subAsset.Type) },
-				{ "References", ReferencesToJson(subAsset.References) }, { "Bounds", BoundsToJson(subAsset.Bounds) } });
+				{ "References", ReferencesToJson(subAsset.References) }, { "Bounds", BoundsToJson(subAsset.Bounds) },
+				{ "StoredHash", HashToString(outcome.SubAssetStoredHashes[index]) } });
 		}
 		record["SubAssets"] = std::move(subAssets);
 		record["Dependencies"] = std::move(dependencies);
@@ -2260,6 +2322,7 @@ namespace Strata
 		// Loads of the asset and its sub-assets that waited for a first import (IsAwaitingImport) go on once it is applied:
 		// with its data, or failing with its error.
 		std::vector<AssetHandle> awaited = { outcome.Handle };
+		std::unordered_map<AssetHandle, uint64_t> previousHashes;
 		bool reported = false; // A caller waits for this outcome and reports its failure
 		{
 			std::scoped_lock<std::mutex> lock(m_SourceMutex);
@@ -2285,6 +2348,11 @@ namespace Strata
 				for (const ImportedSubAsset& subAsset : outcome.SubAssets)
 					subAssetHandles.push_back(DeriveSubAssetHandle(source.Handle, subAsset.Key));
 				source.Import.SubAssets = subAssetHandles;
+				previousHashes = std::exchange(source.StoredHashes, {});
+				source.StoredHashes.emplace(source.Handle, outcome.StoredHash);
+				for (size_t index = 0; index < subAssetHandles.size(); index++)
+					source.StoredHashes.emplace(subAssetHandles[index], index < outcome.SubAssetStoredHashes.size() ? outcome.SubAssetStoredHashes[index] : 0);
+				source.StoredUnapplied = CreateRef<std::atomic<bool>>(false);
 			}
 		}
 
@@ -2334,29 +2402,40 @@ namespace Strata
 			dropped.push_back(previous);
 		}
 		if (!dropped.empty())
-			RemoveCacheFilesLater(std::move(dropped));
+			RemoveCacheFilesLater(outcome.Handle, std::move(dropped));
 
-		if (reload && !outcome.FromCache)
+		if (reload)
 		{
-			ReloadAsset(outcome.Handle);
-			for (AssetHandle subAsset : subAssetHandles)
-				ReloadAsset(subAsset);
+			// Only what changed: a model whose clips were edited keeps its meshes and textures on the GPU. An asset that failed to
+			// load gets another chance with every import.
+			auto reloadChanged = [&](AssetHandle handle, uint64_t hash)
+			{
+				const auto previous = previousHashes.find(handle);
+				const bool known = hash != 0 && previous != previousHashes.end() && previous->second != 0;
+				const bool changed = known ? hash != previous->second : !outcome.FromCache;
+				if (outcome.ReloadAll || changed || (!outcome.FromCache && GetAssetState(handle) == AssetState::Failed))
+					ReloadAsset(handle);
+			};
+			reloadChanged(outcome.Handle, outcome.StoredHash);
+			for (size_t index = 0; index < subAssetHandles.size(); index++)
+				reloadChanged(subAssetHandles[index], outcome.SubAssetStoredHashes[index]);
 		}
 		// Reloads restart waiting loads themselves; these are the others (an import found current, or applied without reload).
 		ResumeLoadsAwaitingImport(awaited);
 	}
 
-	void EditorAssetManager::RemoveCacheFilesLater(std::vector<AssetHandle> handles)
+	void EditorAssetManager::RemoveCacheFilesLater(AssetHandle source, std::vector<AssetHandle> handles)
 	{
-		auto remove = [work = m_Work, handles = std::move(handles)]()
+		auto remove = [work = m_Work, source, handles = std::move(handles)]()
 		{
-			// A handle registered again meanwhile (an import that brought the sub-asset back) keeps its file. Lock order: the
-			// owner before the file lock.
+			// A handle that came back meanwhile keeps its file: registered again, or stored by an import that is not applied yet.
+			// Lock order: the owner before the file lock.
 			std::scoped_lock<std::mutex> ownerLock(work->OwnerMutex);
 			std::unique_lock<std::shared_mutex> fileLock(work->FileMutex);
+			const std::unordered_map<AssetHandle, uint64_t> stored = work->FindStoredHashesLocked(source);
 			for (const AssetHandle handle : handles)
 			{
-				if (!work->Owner || !work->Owner->IsHandleValid(handle))
+				if (!stored.contains(handle) && (!work->Owner || !work->Owner->IsHandleValid(handle)))
 					FileSystem::Remove(work->GetCachePath(handle));
 			}
 		};
@@ -2371,7 +2450,7 @@ namespace Strata
 		}
 	}
 
-	void EditorAssetManager::QueueImport(AssetHandle handle, bool force, bool replacing)
+	void EditorAssetManager::QueueImport(AssetHandle handle, bool force)
 	{
 		if (m_Closed)
 			return;
@@ -2392,7 +2471,6 @@ namespace Strata
 			m_SourcesImporting++;
 			request = MakeImportRequest(it->second);
 			request.Force = force;
-			request.Replaced = replacing || replaced != nullptr;
 			m_Work->Add(job);
 		}
 		MarkChanged();
@@ -2466,8 +2544,6 @@ namespace Strata
 						BackgroundWork::RunAdmitted(work, job, request, estimate);
 					return;
 				}
-				if (request.Replaced)
-					outcome.FromCache = false; // The current cache may hold what the replaced import stored and nothing loaded
 			}
 			catch (const std::exception& exception)
 			{
@@ -3349,6 +3425,7 @@ namespace Strata
 				// on, and nothing waits for them.
 				StopImport(it->second);
 				request = MakeImportRequest(it->second);
+				request.Force = true;
 				// The caller gets the outcome (outError).
 				it->second.ImportAwaited = true;
 			}
@@ -4200,7 +4277,7 @@ namespace Strata
 		lock.unlock();
 
 		if (stopped)
-			QueueImport(handle, stopped->Force, true);
+			QueueImport(handle, stopped->Force);
 		if (!failure.empty())
 			return fail(std::move(failure));
 
@@ -4432,7 +4509,7 @@ namespace Strata
 		{
 			// The asset stays: so does its import.
 			if (stopped)
-				QueueImport(handle, stopped->Force, true);
+				QueueImport(handle, stopped->Force);
 			if (outError)
 				*outError = fmt::format("Could not delete '{}'", FileSystem::ToUTF8(path));
 			return false;
@@ -4836,7 +4913,7 @@ namespace Strata
 		for (const MovedSource& entry : moved)
 		{
 			if (entry.Stopped)
-				QueueImport(entry.Handle, entry.Stopped->Force, true);
+				QueueImport(entry.Handle, entry.Stopped->Force);
 		}
 		if (!failure.empty())
 			return fail(std::move(failure));
@@ -5009,7 +5086,7 @@ namespace Strata
 			FileSystem::Remove(entry);
 			// Nothing moved: the imports that were cancelled run again.
 			for (const auto& [handle, job] : stopped)
-				QueueImport(handle, job->Force, true);
+				QueueImport(handle, job->Force);
 			return fail(std::move(failure));
 		}
 
