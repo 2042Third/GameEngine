@@ -67,14 +67,14 @@ every instance in the open scene shows the new version. The scene does not becom
 instances are, not the model's contents.
 
 **Do this only with the tool, and the file, the model was made from** (your own `.blend`, for a model you made in
-Blender). A model you downloaded, or one that came with a sample, was written by another program: importing it into
-Blender and exporting it over itself damages it, without a message (see below).
+Blender). A model you downloaded, or one that came with a sample, was usually written by another program: importing it
+into Blender and exporting it over itself can damage it, without a message (see below).
 
 The Asset tab's **Reimport** does the same by hand (a model's, a texture's or a sound's). Documents Strata writes itself
 (materials, scenes, prefabs, animation controllers) are not imported from another file, so they have no Reimport: they
 reload when they change.
 
-### Do not export from Blender over a model Blender did not make
+### Do not export from Blender over a model you did not make
 
 Two things go wrong when a character such as the Third-Person sample's robot goes through Blender with the settings
 Blender starts with, and comes back over its own file:
@@ -85,42 +85,59 @@ Blender starts with, and comes back over its own file:
   character whose parts are entities of the scene, as the sample's robot is, finds its meshes by their order in the
   file.
 
+To change such a model's shape, export it under a new name and place that model instead of the old one. For a character,
+turn **Guess Original Bind Pose** off when you import it, as in step 1 below.
+
 To add an animation to such a character, leave its file alone and bring the animation in as a file of its own. Clips
 find their joints by name, so it plays on the character like the clips it came with:
 
-1. In Blender, start with an empty file and choose File, Import, glTF 2.0. Before you import, turn **Guess Original
-   Bind Pose** off (under Bones & Skin).
-2. Select the armature, make a new action in the Action Editor, name it (`StrafeLeft`) and pose it.
-3. Select the armature and nothing else, and choose File, Export, glTF 2.0. Turn on **Selected Objects** (under
-   Include) and **Set All glTF Animation Starting at 0** (under Animation, Rest & Ranges; without it, a clip keyed from
-   frame 1 waits a frame each time it starts over).
-4. Save it **under a new name** beside the character (`RobotStrafe.glb`), never over the character's file.
-5. In Strata, pick the clip under the new file (`RobotStrafe.glb`, `StrafeLeft`) in a Clip node or a clip setup. The
-   new file also holds copies of the clips the character had: ignore them, and do not place it in the scene (it has
-   bones and no meshes).
+1. In Blender, start with a new file and choose File, Import, glTF 2.0. Before you import, turn **Guess Original Bind
+   Pose** off (under Bones & Skin).
+2. Select the armature and go to Pose Mode. The Action Editor shows a clip the import left there: unlink it (the X
+   beside its name; the clip is not lost), then press **New**, name the action (`StrafeLeft`) and pose it. To start from
+   a clip the character has, choose that clip (`Walking`) instead of unlinking and press the New Action button beside
+   its name: Blender copies it, with a key on every frame. If you skip both, your new action begins as a copy of
+   whatever clip was there.
+3. Back in Object Mode, select the armature and nothing else, and choose File, Export, glTF 2.0. Turn on **Remember
+   Export Settings** (at the top), **Selected Objects** (under Include) and **Set All glTF Animation Starting at 0**
+   (under Animation, Rest & Ranges; without it, a clip keyed from frame 1 waits a frame each time it starts over).
+4. Save it **under a new name** beside the character (`RobotMoves.glb`), never over the character's file. Then save the
+   `.blend`: it keeps the export settings.
+5. In Strata, pick the clip in a Clip node or a clip setup: type `StrafeLeft` in the picker, which shows the file beside
+   each clip (`RobotMoves.glb`). The new file also holds copies of the clips the character had: ignore them, and do not
+   place it in the scene (it has bones and no meshes).
 
-Later changes go the same way: export over `RobotStrafe.glb`, and everything that plays the clip plays the new version.
+Later changes go the same way: open that `.blend`, select the armature alone, export over `RobotMoves.glb`, and
+everything that plays the clip plays the new version. Look at the export settings before you press the button: without
+**Remember Export Settings** Blender forgets them when the file is closed, and the next export writes everything in the
+`.blend`, also the cube a new file starts with.
 
 ### If you already exported over it
 
 Put the original file back in the place of the damaged one: from version control, from the archive it came in or, for a
-sample's model, from a new copy of the sample. The animations are then as they were, and so is a character whose parts
-are entities of the scene, such as the sample's robot: the `.meta` file beside the model, which holds what scenes and
-graphs refer to, did not change.
+sample's model, from a new copy of the sample. The `.meta` file beside the model, which holds what scenes and graphs
+refer to, did not change, so the animations are as they were. Whether the character's parts are too depends on how it is
+in the scene. Select it and look at the top of the Inspector:
 
-A character you dragged in from the Content Browser, still linked to its model, can keep parts in wrong places. If you
-have not saved the scene since the damage, open it again without saving. If you have, delete the character and place the
-model again.
+- **No prefab bar:** its parts are entities of the scene, as those of the sample's robot are. They are right again.
+- **A prefab bar** (**Select**, **Open**, **Overrides**): it is still linked to its model, as a character you dragged in
+  from the Content Browser is ([Prefabs.md](Prefabs.md#overrides-values-of-an-instances-own)), and can keep parts in
+  wrong places. If you have not saved the scene since the damage, open it again without saving. If you have, delete the
+  character and place the model again.
 
 A clip you made on the damaged character is still in your `.blend`. To bring it in:
 
-1. Open that file and select every key of the clip in the Action Editor (A). Make the keys linear (T, Linear): with
-   curved keys Blender can export a bone turned the wrong way for a moment.
-2. Select the armature and export as in step 3 above with one more change: turn **Sampling Animations** off (under
-   Animation). Then the file holds only the bones you keyed, and they come out right. With it on, the clip also carries
-   the wrong rest pose of all the others.
-3. Save it under a new name, as in step 4 above. Where a clip setup or a graph played the old clip, pick the one from
-   the new file.
+1. Open that file, select the armature, go to Pose Mode and select every bone (A, with the pointer over the 3D view):
+   the Action Editor shows only the keys of selected bones, and what it does not show stays as it is.
+2. Choose the clip in the Action Editor and select every key (A, with the pointer over the Action Editor). Make the keys
+   linear (T, Linear): with curved keys Blender can export a bone turned the wrong way for a moment. Then move them so
+   that the first one is at frame 0 (G, `-1`, Enter for a clip that starts at frame 1).
+3. Export as in step 3 above with one more change: turn **Sampling Animations** off (under Animation). Then the clip
+   holds only the bones you keyed, and they come out right. With it on, the clip also carries the wrong rest pose of all
+   the others. **Remember Export Settings** matters even more here: the next export with the settings Blender starts
+   with would bring the wrong rest pose back.
+4. Save it under a new name and save the `.blend`, as in step 4 above. Where a clip setup or a graph played the old
+   clip, pick the one from the new file.
 
 ## Import settings
 
