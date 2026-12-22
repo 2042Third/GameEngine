@@ -41,8 +41,10 @@ namespace
 		ModelClipHarness()
 		{
 			const std::filesystem::path projectFile = CopyFeatureProject(CreateTemporaryDirectory("EditorModelClip") / "Project");
-			Run("project.open", { { "path", FileSystem::ToUTF8(projectFile) } });
+			// The arm starts with the clips of its own file only.
 			Clips = projectFile.parent_path() / "Assets" / "Models" / "Arm.gltf.stkeys";
+			REQUIRE(FileSystem::Remove(Clips));
+			Run("project.open", { { "path", FileSystem::ToUTF8(projectFile) } });
 			Model = GetAssets().FindAssetByPath("Models/Arm.gltf");
 			REQUIRE(Model.IsValid());
 		}
