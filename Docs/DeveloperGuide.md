@@ -1091,7 +1091,7 @@ exercised by it.
 
 AGENTS.md, [Code style](../AGENTS.md#code-style-hazel-conventions), states the code style, the precompiled headers' rule
 in short ([Precompiled headers](#precompiled-headers) has it in full), the profiling rule in short (Frame stages, below)
-and three conventions whose details are these:
+and conventions whose details are these:
 
 - **Logging:** console lines are `[time] [level] logger: message` (the level, as the log file and `StrataCLI` write it, so
   that output captured without colors still tells a warning from information: the sample tests fail on unexpected ones).
@@ -1106,6 +1106,10 @@ and three conventions whose details are these:
   in `STRATA_SESSION_DIR` when it is set (`ChooseEditorLogFile`), so agents' and tests' editors never write the person's
   `<user data>/Logs/StrataEditor.log`; the session directory is made private first (it holds the automation's tokens), and
   one that cannot be is not logged into.
+- **Assertions:** `ST_CORE_ASSERT` stays on in Release, which the perf budgets measure: one in a per-frame path costs
+  constant time. A check that walks a list or the scene each frame is under `#ifdef ST_DEBUG`
+  (`Scene`'s cache validators, `DrawSceneGizmos`' sorted lists: with 100,000 entities selected two `std::is_sorted` took
+  about 0.1 ms of every editor frame).
 - **Private files:** Windows security descriptors and their checks live in `Platform/Windows/WindowsFileSecurity`. A
   private file or directory needs a volume that keeps permissions (NTFS, ReFS: `FILE_PERSISTENT_ACLS`); on exFAT or FAT32
   the checks fail first with `CheckVolumeKeepsPermissions`, whose error names the NTFS requirement.
