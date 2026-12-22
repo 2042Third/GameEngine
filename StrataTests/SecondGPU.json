@@ -10,7 +10,16 @@
 	"Excluded": [
 		{
 			"Reason": "They need a desktop, which the runner has not.",
-			"Suites": ["GPU.Window*", "GPU.Startup"]
+			"Suites": [
+				"GPU.Window*",
+				"GPU.Startup"
+			]
+		},
+		{
+			"Reason": "Global illumination traces for seconds a frame on a CPU: its suites alone take hours.",
+			"Suites": [
+				"GPU.SceneRenderer.GlobalIllumination*"
+			]
 		}
 	],
 	"KnownFailures": []
