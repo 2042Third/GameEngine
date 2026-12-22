@@ -425,7 +425,9 @@ TEST_SUITE("GPU.SceneRenderer.ShadowCascades")
 					if (mode == GPUDrivenMode::Auto && !DeviceDrawsGPUDriven())
 						continue;
 					CAPTURE(static_cast<int>(mode));
-					// Turns, a still frame (the GPU-driven path then keeps its cascades) and steps, which keep some of them.
+					// Turns and steps, which draw every cascade again, and still frames, in which the GPU-driven path keeps them all
+					// ("Cascades are kept while nothing reaches them..." and the filter's ranges test keep some of two textures).
+					bool refused = false;
 					const auto render = [&](uint64_t byteLimit, bool two)
 					{
 						SceneRendererSpecification specification = CascadeSpecification(mode, cascades);
@@ -438,15 +440,25 @@ TEST_SUITE("GPU.SceneRenderer.ShadowCascades")
 							images.push_back(RenderHDR(renderer, scene, YardCamera(width, height, yaw)));
 						for (int step = 1; step <= 3; step++)
 							images.push_back(RenderHDR(renderer, scene, YardCamera(width, height, 240.0f, glm::vec3(0.03f * static_cast<float>(step), 1.7f, 0.0f))));
-						CHECK((renderer.GetShadowMapLayer(cascades - 1).Texture != renderer.GetShadowMapLayer(0).Texture) == two);
-						CHECK(renderer.GetShadowMapLayer(0).Texture->getDesc().width == size);
+						REQUIRE(renderer.GetShadowMapLayer(0).Texture);
+						if (size > 4096u && renderer.GetShadowMapLayer(0).Texture->getDesc().width != size)
+							refused = true; // By design half the size then ("Both of the cascades' depth textures halve...")
+						else
+							CHECK(renderer.GetShadowMapLayer(0).Texture->getDesc().width == size);
 						CHECK(renderer.GetShadowMapLayer(cascades).Texture == nullptr);
+						if (!refused)
+							CHECK((renderer.GetShadowMapLayer(cascades - 1).Texture != renderer.GetShadowMapLayer(0).Texture) == two);
 						return images;
 					};
 					const std::vector<ReadbackImage> one = render(1ull << 40, false);
 					// The default at 8192; at 4096 a limit that splits the cascades alike.
 					const uint64_t limit = size == 8192u ? ShadowCascades::c_MapTextureByteLimit : ShadowCascades::c_MapTextureByteLimit / 4;
 					const std::vector<ReadbackImage> two = render(limit, true);
+					if (refused)
+					{
+						MESSAGE("skipped: the device refuses the memory of " << cascades << " cascades of " << size << " texels");
+						continue;
+					}
 					REQUIRE(one.size() == two.size());
 					for (size_t image = 0; image < one.size(); image++)
 					{
@@ -486,7 +498,9 @@ TEST_SUITE("GPU.SceneRenderer.ShadowCascades")
 			return image;
 		};
 		const ReadbackImage before = settle();
-		// Another resolution and back: the first frame of each has nothing to keep in either texture.
+		// Another resolution and back: the first frame of each has nothing to keep in either texture. This covers the release of
+		// both, which drops the cache; the cache's key compares the textures as a second guard, which nothing can reach today
+		// (they are only made and released together).
 		RendererQualitySettings quality = renderer.GetQuality();
 		for (const ShadowMapResolution resolution : { ShadowMapResolution::Size1024, ShadowMapResolution::Size2048 })
 		{
@@ -594,6 +608,10 @@ TEST_SUITE("GPU.SceneRenderer.ShadowCascades")
 				camera.View = glm::lookAt(camera.Position, glm::vec3(camera.Position.x, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
 				compare();
 				CHECK(gpuDriven.GetStats().FeedbackRequests);
+				// The still frames kept the cascades: the first one that draws them again looks what their occlusion culling hides,
+				// with casters entering the squares.
+				if (frame == 0)
+					CHECK(gpuDriven.GetStats().ShadowOcclusionCulled);
 			}
 			CHECK(cpu.GetStats().CascadeCount == cascades);
 		}

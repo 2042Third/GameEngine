@@ -2,6 +2,7 @@
 
 #include "SpirvModule.h"
 #include "Strata/Renderer/EmbeddedShaders.h"
+#include "Strata/Renderer/SceneRenderData.h"
 #include "Strata/Renderer/SceneVertexLayouts.h"
 
 #include <spdlog/fmt/fmt.h>
@@ -341,6 +342,9 @@ namespace
 			return std::nullopt;
 		}
 
+		// The bytes from the block's start to the end of its last member.
+		uint32_t GetSize(uint32_t block) const { return m_Sizes.at(block); }
+
 		std::vector<std::pair<uint32_t, uint32_t>> Blocks; // The structures and their storage classes
 	private:
 		uint32_t GetMemberEnd(uint32_t block, uint32_t member) const
@@ -436,9 +440,11 @@ TEST_SUITE("Renderer.ShaderModules")
 		// The engine mirrors each block as a C++ struct of 4-byte members, whose bytes lie side by side. SPIR-V aligns a vector of
 		// three or four to 16 bytes: after an odd number of scalars it starts later than its C++ twin, and the block ends past what
 		// the engine declares and sets (TAA's parameters ended at byte 92 of 80, which the Khronos validation layer reports).
-		// Explicit scalars in place of the vector close the gap.
+		// Explicit scalars in place of the vector close the gap. What this does not see: a block that ends past the engine's without
+		// a gap (a member only the shader has), except TAA's, and gaps inside a nested structure the shader has no pointer to.
 		size_t pushBlocks = 0;
 		size_t uniformBlocks = 0;
+		size_t temporalBlocks = 0;
 		for (const ParsedShader& shader : ParseEmbeddedShaders())
 		{
 			const BlockLayouts layouts(shader);
@@ -448,10 +454,16 @@ TEST_SUITE("Renderer.ShaderModules")
 				if (const std::optional<uint32_t> member = layouts.FindGap(block))
 					FAIL_CHECK(fmt::format("{}: member {} of a {} does not follow the one before it", shader.Name, *member,
 						storageClass == c_StorageClassPushConstant ? "push constant block" : "constant buffer"));
+				if (shader.Name == "PostProcess/TAA.comp" && storageClass == c_StorageClassPushConstant)
+				{
+					temporalBlocks++;
+					CHECK(layouts.GetSize(block) == sizeof(RenderData::TemporalParameters));
+				}
 			}
 		}
 		CHECK(pushBlocks > 10);
 		CHECK(uniformBlocks > 10);
+		CHECK(temporalBlocks == 1);
 	}
 
 	TEST_CASE("The depth prepass's vertex shaders keep their position invariant")
