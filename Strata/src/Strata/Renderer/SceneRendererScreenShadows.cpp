@@ -48,7 +48,8 @@ namespace Strata
 			layout.visibility = nvrhi::ShaderType::Pixel;
 			layout.bindings = {
 				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
-				nvrhi::BindingLayoutItem::Texture_SRV(7),           // The cascades' shadow map
+				nvrhi::BindingLayoutItem::Texture_SRV(7),           // The cascades' shadow maps
+				nvrhi::BindingLayoutItem::Texture_SRV(85),
 				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(17), // The cascades
 				nvrhi::BindingLayoutItem::Texture_SRV(22),          // The prepass's depth
 				nvrhi::BindingLayoutItem::Texture_SRV(23),          // Its normals
@@ -103,13 +104,15 @@ namespace Strata
 			ST_CORE_VERIFY(m_ScreenShadowPipeline && m_ScreenShadowBlurPipeline && m_ContactShadowPipeline,
 				"SceneRenderer: failed to create the screen-space shadow pipelines");
 		}
-		// The evaluation names the shadow map and its ranges, which the cascades' release (a quality change) replaces.
-		if (!m_ScreenShadowSet || m_ScreenShadowBoundMap != m_ShadowMap.Get() || m_ScreenShadowBoundRanges != m_ShadowRanges.Get())
+		// The evaluation names the shadow maps and their ranges, which the cascades' release (a quality change) replaces.
+		const std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures> shadowMaps = GetBoundShadowMaps();
+		if (!m_ScreenShadowSet || m_ScreenShadowBoundMaps != shadowMaps || m_ScreenShadowBoundRanges != m_ShadowRanges.Get())
 		{
 			nvrhi::BindingSetDesc desc;
 			desc.bindings = {
 				nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
-				nvrhi::BindingSetItem::Texture_SRV(7, m_ShadowMap),
+				nvrhi::BindingSetItem::Texture_SRV(7, shadowMaps[0]),
+				nvrhi::BindingSetItem::Texture_SRV(85, shadowMaps[1]),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(17, m_CascadeBuffer),
 				nvrhi::BindingSetItem::Texture_SRV(22, m_DepthTexture),
 				nvrhi::BindingSetItem::Texture_SRV(23, m_NormalTexture),
@@ -120,7 +123,7 @@ namespace Strata
 			m_ScreenShadowSet = m_Device->createBindingSet(desc, m_ScreenShadowLayout);
 			if (!m_ScreenShadowSet)
 				return false;
-			m_ScreenShadowBoundMap = m_ShadowMap.Get();
+			m_ScreenShadowBoundMaps = shadowMaps;
 			m_ScreenShadowBoundRanges = m_ShadowRanges.Get();
 		}
 		if (!m_ContactShadowSet)
@@ -179,7 +182,7 @@ namespace Strata
 			released.emplace_back(m_ContactShadowSet.Get());
 		m_ScreenShadowSet = nullptr;
 		m_ContactShadowSet = nullptr;
-		m_ScreenShadowBoundMap = nullptr;
+		m_ScreenShadowBoundMaps = {};
 		m_ScreenShadowBoundRanges = nullptr;
 	}
 

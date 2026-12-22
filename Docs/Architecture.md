@@ -2555,7 +2555,8 @@ ReleaseFrameAssets               (when Render returns, however it ends) every re
   `RunShadowOcclusionPhase`). Each cascade is culled in two phases too, around its shadow map: the first draws the casters
   that were drawn into it in the previous frame (a visibility bit per cascade and parity, beside the view's), a depth
   pyramid per cascade follows (a layer each of one array texture; level 0 a quarter of the shadow map each way, each
-  texel the farthest of 4x4 texels, about 5.6 MB for four 2048 cascades), and the second phase tests every caster in the
+  texel the farthest of 4x4 texels, about 5.6 MB for four 2048 cascades; level 0 is a dispatch per depth texture of the
+  cascades, of which there are two where one would reach 1 GiB: Docs/DeveloperGuide.md, "Sun shadows"), and the second phase tests every caster in the
   cascade's box against it and draws those visible now that the first did not draw. The test is the caster's light view
   box (the one the box and sub-texel tests use): its texel rectangle from the cascade's square and its nearest depth from
   the cascade's orthographic depth range, the near plane's z coming from `CascadeFit.comp` (`CascadeData::Parameters.w`).

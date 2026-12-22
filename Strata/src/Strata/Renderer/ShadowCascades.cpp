@@ -11,6 +11,20 @@ namespace Strata
 	namespace ShadowCascades
 	{
 
+		uint32_t GetNearMapLayers(uint32_t mapSize, uint32_t cascadeCount, uint64_t byteLimit)
+		{
+			const uint64_t layerBytes = std::max<uint64_t>(static_cast<uint64_t>(mapSize) * mapSize * c_MapBytesPerTexel, 1);
+			// Below the limit, not at it: a texture of exactly 1 GiB is slow already.
+			const uint64_t fitting = byteLimit > 0 ? (byteLimit - 1) / layerBytes : 0;
+			const uint32_t half = (cascadeCount + 1) / c_MapTextures;
+			return static_cast<uint32_t>(std::clamp<uint64_t>(fitting, half, cascadeCount));
+		}
+
+		ShadowMapPlace GetMapPlace(uint32_t cascade, uint32_t nearLayers)
+		{
+			return cascade < nearLayers ? ShadowMapPlace { 0, cascade } : ShadowMapPlace { 1, cascade - nearLayers };
+		}
+
 		float GetSplit(float rangeNear, float rangeFar, float distribution, uint32_t index, uint32_t count)
 		{
 			// A blend of logarithmic and uniform splits.

@@ -454,6 +454,7 @@ namespace Strata
 			// The frame's decals and their lists per light cluster (Include/Decals.slang; the decal forms of the opaque pass)
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(67),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(68),
+			nvrhi::BindingLayoutItem::Texture_SRV(85), // The sun shadow cascades' second depth texture (Include/Shadows.slang; its first is 7)
 			nvrhi::BindingLayoutItem::Sampler(0).setSize(RenderData::c_SamplerCount),
 			nvrhi::BindingLayoutItem::Sampler(8),
 			nvrhi::BindingLayoutItem::Sampler(9),
@@ -1154,7 +1155,8 @@ namespace Strata
 		nvrhi::ITexture* blackCube = Renderer::GetBlackCubeTexture();
 		nvrhi::ITexture* environmentCube = GetEnvironmentCube();
 		const bool hasEnvironment = environmentCube != nullptr;
-		nvrhi::ITexture* shadowMap = m_ShadowMap ? m_ShadowMap.Get() : m_DummyShadowMap.Get();
+		const std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures> shadowMaps = GetBoundShadowMaps();
+		const std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures> noShadowMaps = { m_DummyShadowMap.Get(), m_DummyShadowMap.Get() };
 		nvrhi::ITexture* shadowRanges = m_ShadowRanges ? m_ShadowRanges.Get() : m_DummyShadowRanges.Get();
 		nvrhi::ITexture* localShadowAtlas = m_LocalShadowAtlas ? m_LocalShadowAtlas.Get() : m_DummyLocalShadowAtlas.Get();
 		nvrhi::ITexture* localShadowRanges = m_LocalShadowRanges ? m_LocalShadowRanges.Get() : m_DummyLocalShadowRanges.Get();
@@ -1174,8 +1176,8 @@ namespace Strata
 		// The shadow pass reads the same resources except for its own draw list (and never the shadow maps it draws into, nor the
 		// decals' cluster lists: binding those would make the shadow draws wait for the lists' build, which may run beside them).
 		nvrhi::ITexture* screenShadows = GetBoundScreenShadows();
-		auto create = [&](nvrhi::IBuffer* drawList, nvrhi::ITexture* boundShadowMap, nvrhi::ITexture* boundRanges, nvrhi::ITexture* boundAtlas,
-			nvrhi::ITexture* boundMask, nvrhi::ITexture* boundLocalRanges, nvrhi::ITexture* boundAreaMasks, nvrhi::ITexture* boundBackAtlas,
+		auto create = [&](nvrhi::IBuffer* drawList, const std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures>& boundShadowMaps,
+			nvrhi::ITexture* boundRanges, nvrhi::ITexture* boundAtlas, nvrhi::ITexture* boundMask, nvrhi::ITexture* boundLocalRanges, nvrhi::ITexture* boundAreaMasks, nvrhi::ITexture* boundBackAtlas,
 			nvrhi::IBuffer* decalClusters)
 		{
 			nvrhi::BindingSetDesc desc;
@@ -1223,7 +1225,8 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(4, hasEnvironment ? m_Environment->Prefiltered.Get() : blackCube),
 				nvrhi::BindingSetItem::Texture_SRV(5, m_BRDFLut),
 				nvrhi::BindingSetItem::Texture_SRV(6, hasEnvironment ? environmentCube : blackCube),
-				nvrhi::BindingSetItem::Texture_SRV(7, boundShadowMap),
+				nvrhi::BindingSetItem::Texture_SRV(7, boundShadowMaps[0]),
+				nvrhi::BindingSetItem::Texture_SRV(85, boundShadowMaps[1]),
 				nvrhi::BindingSetItem::Texture_SRV(8, boundAtlas),
 				nvrhi::BindingSetItem::Texture_SRV(9, probeArray, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::TextureCubeArray),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(10, m_ReflectionProbeBuffer),
@@ -1239,16 +1242,16 @@ namespace Strata
 				desc.bindings.push_back(nvrhi::BindingSetItem::Sampler(0, m_MaterialSamplers[index]).setArrayElement(index));
 			return m_Device->createBindingSet(desc, m_SceneBindingLayout);
 		};
-		m_SceneBindingSet = create(m_DrawListBuffer, shadowMap, shadowRanges, localShadowAtlas, screenShadows, localShadowRanges, areaShadowMasks, localShadowBackAtlas,
+		m_SceneBindingSet = create(m_DrawListBuffer, shadowMaps, shadowRanges, localShadowAtlas, screenShadows, localShadowRanges, areaShadowMasks, localShadowBackAtlas,
 			m_DecalClusterBuffer);
-		m_ShadowBindingSet = create(m_ShadowDrawListBuffer, m_DummyShadowMap, m_DummyShadowRanges, m_DummyLocalShadowAtlas, Renderer::GetWhiteTexture(),
+		m_ShadowBindingSet = create(m_ShadowDrawListBuffer, noShadowMaps, m_DummyShadowRanges, m_DummyLocalShadowAtlas, Renderer::GetWhiteTexture(),
 			m_DummyLocalShadowRanges, m_DummyAreaShadowMasks, m_DummyLocalShadowAtlas, m_ShadowDecalClusterBuffer);
 		// The GPU-driven path's passes read the draw list its culling writes.
 		const bool gpuSets = m_GPUDrawListBuffer != nullptr;
-		m_GPUSceneBindingSet = gpuSets ? create(m_GPUDrawListBuffer, shadowMap, shadowRanges, localShadowAtlas, screenShadows, localShadowRanges, areaShadowMasks,
+		m_GPUSceneBindingSet = gpuSets ? create(m_GPUDrawListBuffer, shadowMaps, shadowRanges, localShadowAtlas, screenShadows, localShadowRanges, areaShadowMasks,
 			localShadowBackAtlas, m_DecalClusterBuffer)
 			: nullptr;
-		m_GPUShadowBindingSet = gpuSets ? create(m_GPUDrawListBuffer, m_DummyShadowMap, m_DummyShadowRanges, m_DummyLocalShadowAtlas, Renderer::GetWhiteTexture(),
+		m_GPUShadowBindingSet = gpuSets ? create(m_GPUDrawListBuffer, noShadowMaps, m_DummyShadowRanges, m_DummyLocalShadowAtlas, Renderer::GetWhiteTexture(),
 			m_DummyLocalShadowRanges, m_DummyAreaShadowMasks, m_DummyLocalShadowAtlas, m_ShadowDecalClusterBuffer) : nullptr;
 
 		nvrhi::BindingSetDesc clusterSet;
@@ -1270,7 +1273,7 @@ namespace Strata
 		m_BoundEnvironmentCube = environmentCube;
 		m_BoundIrradiance = GetIrradianceMap();
 		m_BoundPrefiltered = GetPrefilteredMap();
-		m_BoundShadowMap = shadowMap;
+		m_BoundShadowMaps = shadowMaps;
 		m_BoundShadowRanges = shadowRanges;
 		m_BoundScreenShadows = screenShadows;
 		m_BoundLocalShadowAtlas = localShadowAtlas;
@@ -1874,56 +1877,124 @@ namespace Strata
 		m_HistoryIndex = 1 - m_HistoryIndex;
 	}
 
-	bool SceneRenderer::EnsureShadowMap()
+	SceneRenderer::ShadowMapLayer SceneRenderer::GetShadowMapLayer(uint32_t cascade) const
 	{
-		if (m_ShadowMap)
-			return true;
+		if (cascade >= m_ShadowMapLayers)
+			return {};
+		const ShadowMapPlace place = ShadowCascades::GetMapPlace(cascade, m_ShadowMapNearLayers);
+		return ShadowMapLayer { m_ShadowMaps[place.Texture].Get(), place.Layer };
+	}
 
+	std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures> SceneRenderer::GetBoundShadowMaps() const
+	{
+		nvrhi::ITexture* first = m_ShadowMaps[0] ? m_ShadowMaps[0].Get() : m_DummyShadowMap.Get();
+		return { first, m_ShadowMaps[1] ? m_ShadowMaps[1].Get() : first };
+	}
+
+	std::pair<uint32_t, uint32_t> SceneRenderer::GetShadowMapCascades(uint32_t texture) const
+	{
+		const uint32_t nearCascades = std::min(m_CascadeCount, m_ShadowMapNearLayers);
+		return texture == 0 ? std::pair { 0u, nearCascades } : std::pair { m_ShadowMapNearLayers, m_CascadeCount - nearCascades };
+	}
+
+	void SceneRenderer::ClearShadowMapLayers(nvrhi::ICommandList* commandList, uint32_t cascadeMask)
+	{
+		const uint32_t allLayers = (1u << m_ShadowMapLayers) - 1u;
+		if ((cascadeMask & allLayers) == allLayers)
+		{
+			// Whole textures: one clear each.
+			for (const nvrhi::TextureHandle& shadowMap : m_ShadowMaps)
+			{
+				if (shadowMap)
+					commandList->clearDepthStencilTexture(shadowMap, nvrhi::AllSubresources, true, 0.0f, false, 0);
+			}
+			return;
+		}
+		for (uint32_t cascade = 0; cascade < m_ShadowMapLayers; cascade++)
+		{
+			if ((cascadeMask & (1u << cascade)) == 0)
+				continue;
+			const ShadowMapLayer layer = GetShadowMapLayer(cascade);
+			commandList->clearDepthStencilTexture(layer.Texture, nvrhi::TextureSubresourceSet(0, 1, layer.Layer, 1), true, 0.0f, false, 0);
+		}
+	}
+
+	bool SceneRenderer::CreateShadowMapTextures(uint32_t size, uint32_t layers, uint32_t nearLayers, ShadowMapTextures& outMaps)
+	{
+		outMaps = {};
 		nvrhi::TextureDesc desc;
-		// A layer per cascade the quality draws (a renderer drawing one cascade, thumbnails, keeps a quarter of four).
-		const uint32_t layers = m_Specification.Quality.ShadowCascades;
-		desc.width = m_RequestedShadowMapSize;
-		desc.height = m_RequestedShadowMapSize;
-		desc.arraySize = layers;
+		desc.width = size;
+		desc.height = size;
 		desc.dimension = nvrhi::TextureDimension::Texture2DArray;
 		desc.format = nvrhi::Format::D32;
 		desc.isRenderTarget = true;
-		desc.debugName = m_Specification.DebugName + ".ShadowMap";
 		desc.initialState = nvrhi::ResourceStates::ShaderResource;
 		desc.keepInitialState = true;
-		nvrhi::TextureHandle shadowMap = m_Device->createTexture(desc);
-		// Large sizes (Ultra's 8192: 1 GiB for four layers) may not fit the device's memory: half the size each way, down to
-		// 1024, rather than no shadows. The size made is the one every reader uses until a resize or a change of the
-		// resolution tries the requested one again.
-		while (!shadowMap && desc.width > c_MinFallbackShadowMapSize)
-		{
-			desc.width /= 2;
-			desc.height /= 2;
-			shadowMap = m_Device->createTexture(desc);
-		}
-		if (!shadowMap)
+		ShadowMapTextures maps;
+		desc.arraySize = nearLayers;
+		desc.debugName = m_Specification.DebugName + ".ShadowMap";
+		maps[0] = m_Device->createTexture(desc);
+		if (!maps[0])
 			return false;
-		if (desc.width != m_RequestedShadowMapSize && !m_ShadowMapFallbackReported)
+		if (nearLayers < layers)
+		{
+			if (m_Specification.MaxSecondShadowMapSize != 0 && size > m_Specification.MaxSecondShadowMapSize)
+				return false;
+			desc.arraySize = layers - nearLayers;
+			desc.debugName = m_Specification.DebugName + ".ShadowMapFar";
+			maps[1] = m_Device->createTexture(desc);
+			if (!maps[1])
+				return false;
+		}
+		outMaps = std::move(maps);
+		return true;
+	}
+
+	bool SceneRenderer::EnsureShadowMap()
+	{
+		if (m_ShadowMaps[0])
+			return true;
+
+		// A layer per cascade the quality draws (a renderer drawing one cascade, thumbnails, keeps a quarter of four).
+		const uint32_t layers = m_Specification.Quality.ShadowCascades;
+		uint32_t size = m_RequestedShadowMapSize;
+		uint32_t nearLayers = ShadowCascades::GetNearMapLayers(size, layers, m_Specification.ShadowMapByteLimit);
+		ShadowMapTextures shadowMaps;
+		bool created = CreateShadowMapTextures(size, layers, nearLayers, shadowMaps);
+		// Large sizes (Ultra's 8192: 1.25 GiB for five layers) may not fit the device's memory: half the size each way, down to
+		// 1024, rather than no shadows, for every cascade (either texture's failure is both's). The size made is the one every
+		// reader uses until a resize or a change of the resolution tries the requested one again.
+		while (!created && size > c_MinFallbackShadowMapSize)
+		{
+			size /= 2;
+			nearLayers = ShadowCascades::GetNearMapLayers(size, layers, m_Specification.ShadowMapByteLimit);
+			created = CreateShadowMapTextures(size, layers, nearLayers, shadowMaps);
+		}
+		if (!created)
+			return false;
+		if (size != m_RequestedShadowMapSize && !m_ShadowMapFallbackReported)
 		{
 			m_ShadowMapFallbackReported = true;
-			m_Errors.Report(fmt::format("the {}-texel sun shadow cascades could not be allocated; using {}", m_RequestedShadowMapSize, desc.width));
+			m_Errors.Report(fmt::format("the {}-texel sun shadow cascades could not be allocated; using {}", m_RequestedShadowMapSize, size));
 		}
-		m_ShadowMapSize = desc.width;
+		m_ShadowMapSize = size;
 
 		std::vector<nvrhi::FramebufferHandle> framebuffers;
 		for (uint32_t cascade = 0; cascade < layers; cascade++)
 		{
 			nvrhi::FramebufferDesc framebuffer;
-			framebuffer.setDepthAttachment(nvrhi::FramebufferAttachment().setTexture(shadowMap).setArraySlice(cascade));
+			const ShadowMapPlace place = ShadowCascades::GetMapPlace(cascade, nearLayers);
+			framebuffer.setDepthAttachment(nvrhi::FramebufferAttachment().setTexture(shadowMaps[place.Texture]).setArraySlice(place.Layer));
 			framebuffers.push_back(m_Device->createFramebuffer(framebuffer));
 			if (!framebuffers.back())
 				return false;
 		}
 		// The cascades' depth ranges, which the filter needs: without them, no shadows.
-		if (!CreateShadowRanges(shadowMap, desc.width, layers))
+		if (!CreateShadowRanges(shadowMaps, size, layers, nearLayers))
 			return false;
-		m_ShadowMap = shadowMap;
+		m_ShadowMaps = std::move(shadowMaps);
 		m_ShadowMapLayers = layers;
+		m_ShadowMapNearLayers = nearLayers;
 		m_ShadowFramebuffers = std::move(framebuffers);
 		// Without the cascades' pyramids the cascades are drawn whole (no occlusion culling): a limitation, not a failure.
 		if (!EnsureShadowPyramid())
@@ -1936,7 +2007,7 @@ namespace Strata
 		return m_ScreenShadowTextures[0] ? m_ScreenShadowTextures[0].Get() : Renderer::GetWhiteTexture();
 	}
 
-	bool SceneRenderer::CreateShadowRanges(nvrhi::ITexture* shadowMap, uint32_t size, uint32_t layers)
+	bool SceneRenderer::CreateShadowRanges(const ShadowMapTextures& shadowMaps, uint32_t size, uint32_t layers, uint32_t nearLayers)
 	{
 		if (!m_ShadowRangePipeline)
 		{
@@ -1967,22 +2038,37 @@ namespace Strata
 		nvrhi::TextureHandle ranges = m_Device->createTexture(desc);
 		if (!ranges)
 			return false;
-		// A binding set per level, over every layer (a dispatch builds the level of each cascade): level 0 reads the shadow map.
-		std::vector<nvrhi::BindingSetHandle> sets;
-		for (uint32_t level = 0; level < RenderData::c_ShadowRangeLevels; level++)
+		const auto createSet = [this](const nvrhi::BindingSetItem& source, const nvrhi::BindingSetItem& destination)
 		{
 			nvrhi::BindingSetDesc set;
-			set.bindings = {
-				level == 0 ? nvrhi::BindingSetItem::Texture_SRV(0, shadowMap, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(0, 1, 0, layers))
-					: nvrhi::BindingSetItem::Texture_SRV(0, ranges, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(level - 1, 1, 0, layers)),
-				nvrhi::BindingSetItem::Texture_UAV(0, ranges, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(level, 1, 0, layers)),
-				nvrhi::BindingSetItem::PushConstants(0, sizeof(RenderData::ShadowRangeParameters))
-			};
-			sets.push_back(m_Device->createBindingSet(set, m_ShadowRangeLayout));
+			set.bindings = { source, destination, nvrhi::BindingSetItem::PushConstants(0, sizeof(RenderData::ShadowRangeParameters)) };
+			return m_Device->createBindingSet(set, m_ShadowRangeLayout);
+		};
+		// Level 0 reads the shadow maps: a set per texture, whose layers it writes to their cascades' ranges alone (so the two
+		// dispatches write apart, and need no barrier between them).
+		std::array<nvrhi::BindingSetHandle, ShadowCascades::c_MapTextures> mapSets;
+		for (uint32_t texture = 0; texture < mapSets.size(); texture++)
+		{
+			if (!shadowMaps[texture])
+				continue;
+			const uint32_t first = texture == 0 ? 0u : nearLayers;
+			const uint32_t count = texture == 0 ? nearLayers : layers - nearLayers;
+			mapSets[texture] = createSet(nvrhi::BindingSetItem::Texture_SRV(0, shadowMaps[texture], nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(0, 1, 0, count)),
+				nvrhi::BindingSetItem::Texture_UAV(0, ranges, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(0, 1, first, count)));
+			if (!mapSets[texture])
+				return false;
+		}
+		// A set per level after it, over every layer (a dispatch builds the level of each cascade).
+		std::vector<nvrhi::BindingSetHandle> sets;
+		for (uint32_t level = 1; level < RenderData::c_ShadowRangeLevels; level++)
+		{
+			sets.push_back(createSet(nvrhi::BindingSetItem::Texture_SRV(0, ranges, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(level - 1, 1, 0, layers)),
+				nvrhi::BindingSetItem::Texture_UAV(0, ranges, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(level, 1, 0, layers))));
 			if (!sets.back())
 				return false;
 		}
 		m_ShadowRanges = std::move(ranges);
+		m_ShadowRangeMapSets = std::move(mapSets);
 		m_ShadowRangeSets = std::move(sets);
 		return true;
 	}
@@ -1992,24 +2078,35 @@ namespace Strata
 		if (layerMask == 0)
 			return;
 		commandList->beginMarker("ShadowRanges");
-		// Level by level, every layer of the mask in one dispatch; NVRHI places the barriers between the levels (each reads the
-		// one below through its own binding set).
+		// Level by level, every layer of the mask in one dispatch (level 0: one per depth texture); NVRHI places the barriers between
+		// the levels (each reads the one below through its own binding set).
 		glm::uvec2 source(m_ShadowMapSize);
 		glm::uvec2 destination(std::max((m_ShadowMapSize + RenderData::c_ShadowRangeCellTexels - 1) / RenderData::c_ShadowRangeCellTexels, 1u));
-		for (uint32_t level = 0; level < RenderData::c_ShadowRangeLevels; level++)
+		const auto dispatch = [&](nvrhi::IComputePipeline* pipeline, nvrhi::IBindingSet* set, uint32_t layers, uint32_t mask)
 		{
 			nvrhi::ComputeState state;
-			state.pipeline = level == 0 ? m_ShadowRangePipeline : m_ShadowRangeDownsamplePipeline;
-			state.bindings = { m_ShadowRangeSets[level] };
+			state.pipeline = pipeline;
+			state.bindings = { set };
 			commandList->setComputeState(state);
 			RenderData::ShadowRangeParameters parameters = {};
 			parameters.SourceSize = source;
 			parameters.DestinationSize = destination;
-			parameters.LayerMask = layerMask;
+			parameters.LayerMask = mask;
 			commandList->setPushConstants(&parameters, sizeof(parameters));
-			commandList->dispatch((destination.x + 7) / 8, (destination.y + 7) / 8, m_CascadeCount);
+			commandList->dispatch((destination.x + 7) / 8, (destination.y + 7) / 8, layers);
+		};
+		for (uint32_t texture = 0; texture < m_ShadowRangeMapSets.size(); texture++)
+		{
+			const auto [first, count] = GetShadowMapCascades(texture);
+			const uint32_t mask = (layerMask >> first) & ((1u << count) - 1u);
+			if (mask != 0)
+				dispatch(m_ShadowRangePipeline, m_ShadowRangeMapSets[texture], count, mask);
+		}
+		for (const nvrhi::BindingSetHandle& set : m_ShadowRangeSets)
+		{
 			source = destination;
 			destination = glm::max((destination + 1u) / 2u, glm::uvec2(1));
+			dispatch(m_ShadowRangeDownsamplePipeline, set, m_CascadeCount, layerMask);
 		}
 		commandList->endMarker();
 	}
@@ -2023,16 +2120,22 @@ namespace Strata
 				released.emplace_back(handle.Get());
 			handle = nullptr;
 		};
-		release(m_ShadowMap);
+		for (nvrhi::TextureHandle& shadowMap : m_ShadowMaps)
+			release(shadowMap);
 		for (nvrhi::FramebufferHandle& framebuffer : m_ShadowFramebuffers)
 			release(framebuffer);
 		m_ShadowFramebuffers.clear();
 		release(m_ShadowRanges);
+		for (nvrhi::BindingSetHandle& set : m_ShadowRangeMapSets)
+			release(set);
 		for (nvrhi::BindingSetHandle& set : m_ShadowRangeSets)
 			release(set);
 		m_ShadowRangeSets.clear();
 		m_ShadowMapLayers = 0;
+		m_ShadowMapNearLayers = 0;
 		release(m_ShadowPyramid);
+		for (nvrhi::BindingSetHandle& set : m_ShadowPyramidMapSets)
+			release(set);
 		for (nvrhi::BindingSetHandle& set : m_ShadowPyramidSets)
 			release(set);
 		m_ShadowPyramidSets.clear();
@@ -2042,13 +2145,13 @@ namespace Strata
 		// The screen-space shadows' evaluation reads the cascades and their ranges: made again by the next frame with them, also
 		// when a new texture gets a released one's address.
 		release(m_ScreenShadowSet);
-		m_ScreenShadowBoundMap = nullptr;
+		m_ScreenShadowBoundMaps = {};
 		m_ScreenShadowBoundRanges = nullptr;
 		Renderer::ReleaseDeferred(std::move(released));
 		InvalidateShadowCache();
 		// The scene's binding sets, which read the cascades, are made again by the next frame's comparison, even when a new
 		// texture gets the released one's address.
-		m_BoundShadowMap = nullptr;
+		m_BoundShadowMaps = {};
 		m_BoundShadowRanges = nullptr;
 		// The cascades' occlusion culling starts again: its history named the released layers.
 		m_ShadowOcclusionPays = true;
@@ -2296,7 +2399,7 @@ namespace Strata
 
 	void SceneRenderer::DrawShadows(nvrhi::ICommandList* commandList, uint32_t cascadeCount)
 	{
-		commandList->clearDepthStencilTexture(m_ShadowMap, nvrhi::AllSubresources, true, 0.0f, false, 0);
+		ClearShadowMapLayers(commandList, ~0u);
 		const float mapSize = static_cast<float>(m_ShadowMapSize);
 		// Batches are sorted by cascade first: the ones of cascades beyond the count (none) end the list.
 		size_t count = 0;
@@ -3617,6 +3720,7 @@ namespace Strata
 			m_Stats.CascadeCount = 0;
 			degraded = true;
 		}
+		frame.ShadowBias.w = static_cast<float>(m_ShadowMapNearLayers);
 		// Opaque surfaces take the sun's shadow from the screen-space mask: without it, no surface does (transparent ones neither).
 		if (frame.ShadowParams.w > 0.0f && !EnsureScreenShadowResources())
 		{
@@ -3637,7 +3741,7 @@ namespace Strata
 		frame.CaptureSwitches = glm::uvec4((m_Specification.SpecularEnergyCompensation ? 0u : RenderData::c_CaptureNoSpecularEnergy)
 			| (m_Specification.HorizonFade ? 0u : RenderData::c_CaptureNoHorizonFade), 0u, 0u, 0u);
 
-		bool buffersRecreated = !m_SceneBindingSet || m_BoundShadowMap != (m_ShadowMap ? m_ShadowMap.Get() : m_DummyShadowMap.Get())
+		bool buffersRecreated = !m_SceneBindingSet || m_BoundShadowMaps != GetBoundShadowMaps()
 			|| m_BoundShadowRanges != (m_ShadowRanges ? m_ShadowRanges.Get() : m_DummyShadowRanges.Get()) || m_BoundScreenShadows != GetBoundScreenShadows()
 			|| m_BoundLocalShadowAtlas != (m_LocalShadowAtlas ? m_LocalShadowAtlas.Get() : m_DummyLocalShadowAtlas.Get())
 			|| m_BoundLocalShadowRanges != (m_LocalShadowRanges ? m_LocalShadowRanges.Get() : m_DummyLocalShadowRanges.Get())

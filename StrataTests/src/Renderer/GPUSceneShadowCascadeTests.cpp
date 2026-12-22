@@ -401,6 +401,108 @@ TEST_SUITE("GPU.SceneRenderer.ShadowCascades")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("Cascades in two depth textures draw the picture of one")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		YardScene yard(assets);
+		Scene& scene = yard.SceneData;
+		constexpr uint32_t width = 320;
+		constexpr uint32_t height = 180;
+		const uint32_t largest = Renderer::GetGraphicsDevice().GetInfo().MaxTextureDimension2D;
+		for (const ShadowMapResolution resolution : { ShadowMapResolution::Size4096, ShadowMapResolution::Size8192 })
+		{
+			const uint32_t size = resolution == ShadowMapResolution::Size8192 ? 8192u : 4096u;
+			if (size > largest)
+				continue;
+			CAPTURE(size);
+			for (const uint32_t cascades : { 4u, 5u })
+			{
+				CAPTURE(cascades);
+				for (const GPUDrivenMode mode : { GPUDrivenMode::Off, GPUDrivenMode::Auto })
+				{
+					if (mode == GPUDrivenMode::Auto && !DeviceDrawsGPUDriven())
+						continue;
+					CAPTURE(static_cast<int>(mode));
+					// Turns, a still frame (the GPU-driven path then keeps its cascades) and steps, which keep some of them.
+					const auto render = [&](uint64_t byteLimit, bool two)
+					{
+						SceneRendererSpecification specification = CascadeSpecification(mode, cascades);
+						specification.Quality.ShadowResolution = resolution;
+						specification.ShadowMapByteLimit = byteLimit;
+						SceneRenderer renderer(specification);
+						renderer.SetViewportSize(width, height);
+						std::vector<ReadbackImage> images;
+						for (const float yaw : { 0.0f, 0.0f, 0.0f, 120.0f, 240.0f, 240.0f })
+							images.push_back(RenderHDR(renderer, scene, YardCamera(width, height, yaw)));
+						for (int step = 1; step <= 3; step++)
+							images.push_back(RenderHDR(renderer, scene, YardCamera(width, height, 240.0f, glm::vec3(0.03f * static_cast<float>(step), 1.7f, 0.0f))));
+						CHECK((renderer.GetShadowMapLayer(cascades - 1).Texture != renderer.GetShadowMapLayer(0).Texture) == two);
+						CHECK(renderer.GetShadowMapLayer(0).Texture->getDesc().width == size);
+						CHECK(renderer.GetShadowMapLayer(cascades).Texture == nullptr);
+						return images;
+					};
+					const std::vector<ReadbackImage> one = render(1ull << 40, false);
+					// The default at 8192; at 4096 a limit that splits the cascades alike.
+					const uint64_t limit = size == 8192u ? ShadowCascades::c_MapTextureByteLimit : ShadowCascades::c_MapTextureByteLimit / 4;
+					const std::vector<ReadbackImage> two = render(limit, true);
+					REQUIRE(one.size() == two.size());
+					for (size_t image = 0; image < one.size(); image++)
+					{
+						CAPTURE(image);
+						CHECK(CountDifferentPixels(one[image], two[image]) == 0);
+					}
+				}
+			}
+		}
+		gpu.GetDevice().WaitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("New depth textures draw every cascade again")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!DeviceDrawsGPUDriven())
+			return;
+		SceneTestAssets assets;
+		YardScene yard(assets);
+		Scene& scene = yard.SceneData;
+		constexpr uint32_t size = 128;
+		const SceneCamera camera = YardCamera(size, size, 0.0f);
+		SceneRendererSpecification specification = CascadeSpecification(GPUDrivenMode::Auto, 5);
+		specification.ShadowMapByteLimit = 1; // Three layers and two
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(size, size);
+		const auto settle = [&]()
+		{
+			ReadbackImage image;
+			for (int frame = 0; frame < 3; frame++)
+				image = RenderHDR(renderer, scene, camera);
+			CHECK(renderer.GetStats().CachedCascadeMask == 0x1Fu);
+			CHECK(renderer.GetShadowMapLayer(2).Texture == renderer.GetShadowMapLayer(0).Texture);
+			CHECK(renderer.GetShadowMapLayer(3).Texture != renderer.GetShadowMapLayer(0).Texture);
+			return image;
+		};
+		const ReadbackImage before = settle();
+		// Another resolution and back: the first frame of each has nothing to keep in either texture.
+		RendererQualitySettings quality = renderer.GetQuality();
+		for (const ShadowMapResolution resolution : { ShadowMapResolution::Size1024, ShadowMapResolution::Size2048 })
+		{
+			CAPTURE(static_cast<int>(resolution));
+			quality.ShadowResolution = resolution;
+			REQUIRE(renderer.SetQuality(quality));
+			const ReadbackImage first = RenderHDR(renderer, scene, camera);
+			CHECK(renderer.GetStats().CachedCascadeMask == 0u);
+			const ReadbackImage settled = settle();
+			CHECK(CountDifferentPixels(first, settled) == 0);
+			if (resolution == ShadowMapResolution::Size2048)
+				CHECK(CountDifferentPixels(before, first) == 0);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A still camera keeps its cascades and their cached layers")
 	{
 		GPUContext gpu;

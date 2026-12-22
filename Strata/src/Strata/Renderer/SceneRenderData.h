@@ -86,7 +86,8 @@ namespace Strata
 			// cascade count
 			glm::vec4 ShadowParams;
 			// x: depth bias (texels), y: normal offset (texels), z: the wide penumbrae's taps (RendererQualitySettings::
-			// ShadowFilterQuality), w: unused (0)
+			// ShadowFilterQuality), w: the cascades in the first shadow map texture (ShadowCascades::GetNearMapLayers; set once
+			// the maps exist, 0 before)
 			glm::vec4 ShadowBias;
 			// x: 1 when screen-space ambient occlusion is available; y: 1 when occlusion's multi-bounce applies
 			// (PostProcessComponent::AmbientOcclusionMultiBounce)

@@ -7393,9 +7393,21 @@ lights, Post Process and the sky), and never a resolution below the output's.
   largest), rounded outward. `Scene/ShadowRanges.comp` builds level 0 from the shadow map and its `Downsample` variant
   the others, in `GPU.Shadows` right after the layers are drawn: every layer on the CPU path, the drawn ones on the
   GPU-driven path (`LayerMask`), so a kept layer keeps its ranges: they belong to the cascade cache, made and released
-  with the shadow map (`CreateShadowRanges` in `EnsureShadowMap`, `ReleaseShadowMap`; a failure fails the map). Scene
+  with the shadow maps (`CreateShadowRanges` in `EnsureShadowMap`, `ReleaseShadowMap`; a failure fails the maps). Level 0
+  is a dispatch per depth texture (below), whose binding set writes only its cascades' layers. Scene
   slots: SRV 32 the ranges, 33 the blue-noise tile (the shadow pass's sets bind a dummy at 32). The filter changes how
   shadows are read, not how casters are drawn: no cache key changed.
+- **The depth textures** stay below 1 GiB each (`ShadowCascades::c_MapTextureByteLimit`): the cascades share one array while
+  it is smaller, else two (`ShadowCascades::GetNearMapLayers`: 3 + 2 layers of 8192). On the RTX 5090 (driver 621.01) a
+  D32 texture of 1 GiB or more is cleared, drawn and read at full memory bandwidth, as if its depth were not compressed:
+  five 8192 layers in one texture took 4.19 ms of `GPU.Shadows` in the First Person sample, in two 0.77 ms, with the same
+  pixels. Only the size matters, not the layers or the resolution, so **keep every new large depth target below 1 GiB**
+  too. Everything on the CPU that names a map (framebuffers, clears, tests) asks `SceneRenderer::GetShadowMapLayer(cascade)`
+  for its texture and layer; in shaders only `CompareShadowMap` chooses (`u_ShadowMap`, scene SRV 7, and `u_ShadowMapFar`,
+  SRV 85, from cascade `ShadowBias.w` on; one texture is bound to both). The two are one thing to what keeps them: made and
+  released together, compared together by the cascade cache's key and the binding sets (`GetBoundShadowMaps`), and when
+  either cannot be allocated both halve (`GPU.SceneRenderer.ShadowCascades` and `.Quality`, which set
+  `SceneRendererSpecification::ShadowMapByteLimit` and `MaxSecondShadowMapSize`).
 - **Biases** stay as they were: the rasterizer's slope bias, the light's 1-texel depth bias and 1.5-texel normal offset
   (texel-relative, so they follow the resolution) and the receiver plane bias; `GPU.SceneRenderer.Shadows` checks for
   acne at 1024, 2048 and 4096 texels with and without the light's biases, and `ShadowFilter` that contacts recede at
@@ -7497,7 +7509,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
     0.7.0 where its fit had crowded a few receivers: the Physics Playground's and Third-Person's high editor views (0.57
     and 0.31 to 0.96, still under a pixel), the showcase's shot 5 past a door post 0.3 m away (0.88 to 1.48, p90 1.24 to
     2.09; four cascades: 2.28 and 9.93) and its macro shot of what lies within 0.5 m at 30 degrees (1.24 to 8.35; four
-    cascades: 15.3; no shadow edge shows in it). The cost is memory: five 8192 layers take 1.25 GiB, with about 106 MiB
+    cascades: 15.3; no shadow edge shows in it). The cost is memory: five 8192 layers take 1.25 GiB (in two textures: "The depth textures"), with about 106 MiB
     of depth ranges beside; in time the 100,000-cube 4K perf case redraws every cascade in 2.81 ms at High (four
     cascades: 2.49; 0.7.0's fit at 4096: 2.68; the near cascade's clear, depth ranges and casters cost the 0.32 ms) and
     0.36 ms at Medium (1.80: the fit spread all four cascades over the grid; the spheres hold only its near part in the

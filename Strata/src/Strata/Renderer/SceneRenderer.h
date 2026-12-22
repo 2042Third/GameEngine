@@ -182,6 +182,12 @@ namespace Strata
 		// no limit beyond RendererQuality::c_MaxShadowMapSize and the device's texture limit, which always bound it). Tests
 		// set it low to check the limit.
 		uint32_t MaxShadowMapSize = 0;
+		// The bytes each of the sun's shadow cascades' depth textures stays below, where the cascades then share two of them
+		// (ShadowCascades::GetNearMapLayers). Tests change it to compare one texture with two at the same size.
+		uint64_t ShadowMapByteLimit = ShadowCascades::c_MapTextureByteLimit;
+		// The most texels each way of the cascades' second depth texture (0: no limit). A larger one counts as an allocation the
+		// device refused: the cascades fall back to half the size each way, both textures together. Tests set it.
+		uint32_t MaxSecondShadowMapSize = 0;
 		// The largest shadow atlas of point, spot and rect lights the renderer allocates, in texels each way (0: no limit beyond
 		// the quality's size). A larger one counts as an allocation the device refused, as on a device short of memory: the atlas
 		// falls back to half the size each way, down to 2048, and below that local lights cast no shadows. Tests set it to check
@@ -1097,9 +1103,16 @@ namespace Strata
 		// The local light shadows' depth atlas (RendererQualitySettings::LocalShadowAtlasSize): null until a frame draws a
 		// point or spot light that casts shadows, and again once the render targets are released.
 		nvrhi::ITexture* GetLocalShadowAtlas() const { return m_LocalShadowAtlas; }
-		// The sun's shadow cascades' depth array (Quality.ShadowCascades layers): null until a frame draws a shadowed sun, and
-		// again once the cascades were released (a zero viewport releases them with the render targets).
-		nvrhi::ITexture* GetShadowMap() const { return m_ShadowMap; }
+		// Where a cascade of the sun's shadow lies: a layer of one of the renderer's depth arrays (Quality.ShadowCascades layers in
+		// all, in two textures where one would reach 1 GiB: ShadowCascades::GetNearMapLayers). Everything that names the maps asks
+		// here. No texture until a frame draws a shadowed sun, again once the cascades were released (a zero viewport releases them
+		// with the render targets), and for a cascade the maps do not hold.
+		struct ShadowMapLayer
+		{
+			nvrhi::ITexture* Texture = nullptr;
+			uint32_t Layer = 0;
+		};
+		ShadowMapLayer GetShadowMapLayer(uint32_t cascade) const;
 		// The cascades' depth ranges (Include/Shadows.slang, Scene/ShadowRanges.comp): made and released with the shadow map.
 		nvrhi::ITexture* GetShadowRanges() const { return m_ShadowRanges; }
 		// The sun's screen-space shadow mask the forward pass read (RG8_UNORM: red the square root of the sun's visibility, green
@@ -2069,15 +2082,27 @@ namespace Strata
 		template<typename T>
 		uint64_t UploadChangedRange(nvrhi::ICommandList* commandList, nvrhi::IBuffer* buffer, std::vector<T>& list, std::vector<T>& uploaded, bool full);
 
-		// The cascades' depth ranges for a new shadow map of `size` texels and `layers` layers (m_ShadowRanges, its binding
+		// The cascades' depth textures: the first holds the first cascades, the second the others (null while one holds all).
+		using ShadowMapTextures = std::array<nvrhi::TextureHandle, ShadowCascades::c_MapTextures>;
+		// The cascades' depth textures of `size` texels for `layers` cascades, the first of `nearLayers` layers; false when the
+		// device refuses either (neither is kept then).
+		bool CreateShadowMapTextures(uint32_t size, uint32_t layers, uint32_t nearLayers, ShadowMapTextures& outMaps);
+		// What the scene's binding sets name as the cascades' two textures: the maps (the first in both slots while it holds every
+		// cascade), or the dummy without shadows.
+		std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures> GetBoundShadowMaps() const;
+		// The first cascade of a depth texture and how many of the frame's cascades (m_CascadeCount) it holds.
+		std::pair<uint32_t, uint32_t> GetShadowMapCascades(uint32_t texture) const;
+		// Clears the layers of the cascades in `cascadeMask` to the far plane.
+		void ClearShadowMapLayers(nvrhi::ICommandList* commandList, uint32_t cascadeMask);
+		// The cascades' depth ranges for new shadow maps of `size` texels and `layers` layers (m_ShadowRanges, its binding
 		// sets); false when they cannot be made (nothing is kept then).
-		bool CreateShadowRanges(nvrhi::ITexture* shadowMap, uint32_t size, uint32_t layers);
+		bool CreateShadowRanges(const ShadowMapTextures& shadowMaps, uint32_t size, uint32_t layers, uint32_t nearLayers);
 		// Builds the depth ranges of the cascade layers in `layerMask` from the shadow map (Scene/ShadowRanges.comp), right
 		// after they were drawn.
 		void BuildShadowRanges(nvrhi::ICommandList* commandList, uint32_t layerMask);
-		// Makes the cascades' depth array (Quality.ShadowCascades layers of m_ShadowMapSize) and their framebuffers once.
+		// Makes the cascades' depth arrays (Quality.ShadowCascades layers of m_ShadowMapSize) and their framebuffers once.
 		bool EnsureShadowMap();
-		// Releases the cascades' depth array with what references it (framebuffers, depth pyramids and their sets, the cached
+		// Releases the cascades' depth arrays with what references it (framebuffers, depth pyramids and their sets, the cached
 		// cascades), through Renderer::ReleaseDeferred; the next frame that draws a shadowed sun makes them again.
 		void ReleaseShadowMap();
 		// Drops the atmosphere's environment maps and its spare and refreshing ones through Renderer::ReleaseDeferred, so its
@@ -2521,14 +2546,17 @@ namespace Strata
 		// The frame's procedural sky's horizon radiance (its HorizonColor times its intensity), which lights height fog; unset
 		// when no procedural sky lights the scene (UpdateEnvironment).
 		std::optional<glm::vec3> m_SkyHorizon;
-		nvrhi::TextureHandle m_ShadowMap;      // Depth array, one layer per cascade (created on first use)
-		uint32_t m_ShadowMapLayers = 0;        // Its layers (the cascades it was made for)
+		ShadowMapTextures m_ShadowMaps;        // Depth arrays, one layer per cascade (created on first use, together)
+		uint32_t m_ShadowMapLayers = 0;        // Their layers (the cascades they were made for)
+		uint32_t m_ShadowMapNearLayers = 0;    // Of those, the first texture's (ShadowCascades::GetNearMapLayers)
 		nvrhi::TextureHandle m_DummyShadowMap; // Bound while no shadows are rendered
-		nvrhi::ITexture* m_BoundShadowMap = nullptr;
+		std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures> m_BoundShadowMaps = {};
 		// The cascades' depth ranges (R32_UINT, a layer per cascade, RenderData::c_ShadowRangeLevels levels; made and released
-		// with the shadow map, built for the layers a frame draws: they belong to the cascade cache), a binding set per level,
-		// the pipelines that build them, and what the scene binding sets name (a dummy without shadows).
+		// with the shadow maps, built for the layers a frame draws: they belong to the cascade cache), a binding set of the first
+		// level per depth texture (its layers, into their cascades' ranges) and one per level after it (every layer), the pipelines
+		// that build them, and what the scene binding sets name (a dummy without shadows).
 		nvrhi::TextureHandle m_ShadowRanges;
+		std::array<nvrhi::BindingSetHandle, ShadowCascades::c_MapTextures> m_ShadowRangeMapSets;
 		std::vector<nvrhi::BindingSetHandle> m_ShadowRangeSets;
 		nvrhi::BindingLayoutHandle m_ShadowRangeLayout;
 		nvrhi::ComputePipelineHandle m_ShadowRangePipeline;
@@ -2550,7 +2578,7 @@ namespace Strata
 		nvrhi::BindingSetHandle m_ScreenShadowSet;
 		nvrhi::BindingSetHandle m_ContactShadowSet;
 		std::array<nvrhi::BindingSetHandle, 2> m_ScreenShadowBlurSets;
-		const nvrhi::ITexture* m_ScreenShadowBoundMap = nullptr;
+		std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures> m_ScreenShadowBoundMaps = {};
 		const nvrhi::ITexture* m_ScreenShadowBoundRanges = nullptr;
 		nvrhi::ITexture* m_BoundScreenShadows = nullptr;
 		std::vector<nvrhi::FramebufferHandle> m_ShadowFramebuffers;
@@ -3199,14 +3227,15 @@ namespace Strata
 		nvrhi::BindingLayoutHandle m_DepthPyramidLayout;
 		nvrhi::ComputePipelineHandle m_DepthPyramidPipeline;
 		nvrhi::SamplerHandle m_DepthPyramidSampler; // A minimum filter where the device has one (samplerFilterMinmax)
-		// The cascades' depth pyramids (a layer each, level 0 a quarter of the shadow map each way) with a binding set per level
-		// (over every layer), and what the culling binds while there is none.
+		// The cascades' depth pyramids (a layer each, level 0 a quarter of the shadow map each way) with a binding set of level 0
+		// per depth texture and one per level after it (every layer), and what the culling binds while there is none.
 		nvrhi::TextureHandle m_ShadowPyramid;
 		nvrhi::ComputePipelineHandle m_ShadowPyramidPipeline; // Scene/HZBBuildArray.comp
 		nvrhi::TextureHandle m_DummyShadowPyramid;
 		nvrhi::ITexture* m_CullBoundShadowPyramid = nullptr;
 		uint32_t m_ShadowPyramidSize = 0; // Level 0
 		uint32_t m_ShadowPyramidLevels = 0;
+		std::array<nvrhi::BindingSetHandle, ShadowCascades::c_MapTextures> m_ShadowPyramidMapSets;
 		std::vector<nvrhi::BindingSetHandle> m_ShadowPyramidSets;
 		// Whether the latest frame whose counters arrived and that culled the cascades by occlusion found enough of their
 		// casters hidden (true until one did), and the latest frame that culled them (RenderCount + 1 while rendering).
@@ -3234,7 +3263,7 @@ namespace Strata
 			uint64_t PoolContentVersion = 0;
 			uint64_t TextureUploadVersion = 0; // While the scene has alpha-masked materials (0 otherwise)
 			ProxyVisibilityFilter Visibility;  // The casters left out (the frame's filter, SceneRenderOptions::ExcludeProxyBits)
-			nvrhi::ITexture* ShadowMap = nullptr;
+			std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures> ShadowMaps = {};
 			bool operator==(const ShadowCacheContent&) const = default;
 		};
 		std::array<ShadowCacheKey, RenderData::c_MaxCascades> m_ShadowCacheKeys = {};

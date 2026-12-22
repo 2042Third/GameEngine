@@ -305,7 +305,9 @@ TEST_SUITE("GPU.SceneRenderer.ShadowFilter")
 		{
 			CAPTURE(layer);
 			ReadbackImage depth;
-			REQUIRE(Renderer::ReadTexture(renderer.GetShadowMap(), depth, 0, layer));
+			const SceneRenderer::ShadowMapLayer map = renderer.GetShadowMapLayer(layer);
+			REQUIRE(map.Texture);
+			REQUIRE(Renderer::ReadTexture(map.Texture, depth, 0, map.Layer));
 			REQUIRE(depth.BytesPerPixel == 4);
 			const uint32_t size = depth.Width;
 			for (uint32_t level = 0; level < RenderData::c_ShadowRangeLevels; level++)
@@ -337,30 +339,37 @@ TEST_SUITE("GPU.SceneRenderer.ShadowFilter")
 		{
 			if (mode == GPUDrivenMode::Auto && !DeviceDrawsGPUDriven())
 				continue;
-			CAPTURE(static_cast<int>(mode));
-			SceneRenderer renderer(OneCascade(4, ShadowMapResolution::Size1024, mode));
-			renderer.SetViewportSize(128, 128);
-			RenderToImage(renderer, scene, camera);
-			REQUIRE(renderer.GetShadowRanges());
-			for (uint32_t layer = 0; layer < 4; layer++)
-				checkRanges(renderer, layer);
-			if (mode == GPUDrivenMode::Auto)
+			// In one depth texture, and in two of two layers.
+			for (const uint64_t byteLimit : { ShadowCascades::c_MapTextureByteLimit, uint64_t(1) })
 			{
-				// A still frame keeps every layer, with its ranges as they were.
-				std::array<std::vector<uint8_t>, 4> before;
-				for (uint32_t layer = 0; layer < 4; layer++)
-				{
-					ReadbackImage ranges;
-					REQUIRE(Renderer::ReadTexture(renderer.GetShadowRanges(), ranges, 0, layer));
-					before[layer] = ranges.Pixels;
-				}
+				CAPTURE(static_cast<int>(mode));
+				CAPTURE(byteLimit);
+				SceneRendererSpecification specification = OneCascade(4, ShadowMapResolution::Size1024, mode);
+				specification.ShadowMapByteLimit = byteLimit;
+				SceneRenderer renderer(specification);
+				renderer.SetViewportSize(128, 128);
 				RenderToImage(renderer, scene, camera);
-				CHECK(renderer.GetStats().CachedCascadeMask == 0xFu);
+				REQUIRE(renderer.GetShadowRanges());
 				for (uint32_t layer = 0; layer < 4; layer++)
+					checkRanges(renderer, layer);
+				if (mode == GPUDrivenMode::Auto)
 				{
-					ReadbackImage ranges;
-					REQUIRE(Renderer::ReadTexture(renderer.GetShadowRanges(), ranges, 0, layer));
-					CHECK(ranges.Pixels == before[layer]);
+					// A still frame keeps every layer, with its ranges as they were.
+					std::array<std::vector<uint8_t>, 4> before;
+					for (uint32_t layer = 0; layer < 4; layer++)
+					{
+						ReadbackImage ranges;
+						REQUIRE(Renderer::ReadTexture(renderer.GetShadowRanges(), ranges, 0, layer));
+						before[layer] = ranges.Pixels;
+					}
+					RenderToImage(renderer, scene, camera);
+					CHECK(renderer.GetStats().CachedCascadeMask == 0xFu);
+					for (uint32_t layer = 0; layer < 4; layer++)
+					{
+						ReadbackImage ranges;
+						REQUIRE(Renderer::ReadTexture(renderer.GetShadowRanges(), ranges, 0, layer));
+						CHECK(ranges.Pixels == before[layer]);
+					}
 				}
 			}
 		}
