@@ -400,5 +400,22 @@
 	{"command": "play.stop", "expect": {"/state": {"equals": "Edit"}}},
 	{"command": "script.setField", "parameters": {"entity": {"$ref": "yardPlayer"}, "class": "FirstPersonPlayer", "field": "TakeOverView", "value": true}},
 	{"command": "scene.save"},
-	{"command": "scene.info", "expect": {"/name": {"equals": "Yard"}, "/modified": {"equals": false}}}
+	{"command": "scene.info", "expect": {"/name": {"equals": "Yard"}, "/modified": {"equals": false}}},
+
+	{"command": "scene.new", "parameters": {"name": "Doorway", "template": "basic3d"}},
+	{"command": "scene.saveAs", "parameters": {"path": "Scenes/Doorway.stscene"}},
+	{"command": "entity.create", "parameters": {"name": "Left Jamb", "components": {"Transform": {"Translation": [-1, 1.2, 0], "Scale": [1, 2.4, 0.3]}, "MeshRenderer": {}, "BoxCollider": {"HalfExtents": [0.5, 0.5, 0.5]}}}},
+	{"command": "entity.create", "parameters": {"name": "Right Jamb", "components": {"Transform": {"Translation": [1, 1.2, 0], "Scale": [1, 2.4, 0.3]}, "MeshRenderer": {}, "BoxCollider": {"HalfExtents": [0.5, 0.5, 0.5]}}}},
+	{"command": "asset.place", "parameters": {"asset": "Prefabs/Door.stprefab", "point": [0, 0, 0]}, "bind": {"doorwayDoor": "/id"}},
+	{"command": "component.get", "parameters": {"entity": {"$ref": "doorwayDoor"}, "component": "Transform"}, "expect": {"/values/Translation/0": {"min": -0.001, "max": 0.001}, "/values/Translation/2": {"min": -0.001, "max": 0.001}}},
+	{"command": "script.setField", "parameters": {"entity": {"$ref": "doorwayDoor"}, "class": "Door", "field": "IsOpen", "value": true}},
+	{"command": "entity.find", "parameters": {"name": "Hinge Joint"}, "bind": {"doorwayHinge": "/entities/0"}},
+	{"command": "play.start", "expect": {"/state": {"equals": "Play"}}},
+	{"command": "play.pause", "parameters": {"paused": true}},
+	{"command": "play.step", "parameters": {"steps": 180}},
+	{"command": "script.get", "parameters": {"entity": {"$ref": "doorwayDoor"}, "class": "Door"}, "expect": {"/scripts/0/fields/Angle": {"min": 94, "max": 96}}},
+	{"command": "physics.jointState", "parameters": {"entities": [{"$ref": "doorwayHinge"}]}, "expect": {"/joints/0/running/target": {"min": 94.9, "max": 95.1}, "/joints/0/running/heldBy": {"equals": null}}},
+	{"command": "play.stop", "expect": {"/state": {"equals": "Edit"}}},
+	{"command": "scene.save"},
+	{"command": "scene.info", "expect": {"/name": {"equals": "Doorway"}, "/modified": {"equals": false}}}
 ]

@@ -3511,7 +3511,9 @@ connects first (`Enabled`, the bodies, `CollideConnected`), then its type's fiel
   (motor speeds and forces, targets, steering, a motor joint's velocities, a distance joint's length: a wheel that broke
   off stays off while the car's controller steers it) or a reactivation; a repair makes it at the joint entity's pose now.
 - **Reading and driving.** `IJointControl` (`Scene/SceneServices.h`, offered by `PhysicsSystem`) reads a joint's state,
-  bodies, coordinate along its axis, speed, force and torque (`GetJointState`) and its frames in world space
+  bodies, coordinate along its axis, speed, force and torque, and of a driven hinge or slider the drive's target and what
+  it stands against short of it (`GetJointState`: `Target`, `HeldBy`, from the normal and friction impulses of the last step's contacts,
+  as torque about the axis or force along it; what presses comes before what only drags), and its frames in world space
   (`GetJointFrames`), breaks and repairs joints, and grabs bodies: `Grab` holds a dynamic body by a point with an
   entity-less kinematic body that moves to the target every box3d step (`MoveGrab`) and a motor joint to the point, as
   box3d's samples drag with the mouse (7.5 Hz, damping ratio 1, at most a hundred times the body's weight, angular friction

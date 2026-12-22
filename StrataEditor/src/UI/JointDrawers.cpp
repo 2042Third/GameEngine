@@ -143,8 +143,19 @@ namespace Strata::UI
 			Banner(probe.c_str(), Icons::Info, text, GetThemeColors().TextSecondary);
 		}
 
-		// While the scene runs: the joint's state, its coordinate and speed, the force and torque it holds, and Break or Repair;
-		// the setup problem under them while physics does not simulate it.
+		// What keeps a driven joint from its target: "Held at 48 of 95 degrees by 'Hall South 2'", or without a target (a motor
+		// without limits) "Held at 48 degrees by ...".
+		std::string DescribeHeld(const PhysicsJointReading& reading, PhysicsJointType type)
+		{
+			const bool hinge = type == PhysicsJointType::Hinge;
+			const auto number = [hinge](float value) { return hinge ? fmt::format("{:.0f}", value) : fmt::format("{:.2f}", value); };
+			return fmt::format("Held at {}{} {} by '{}'", number(reading.Value), reading.Target ? " of " + number(*reading.Target) : std::string(),
+				hinge ? "degrees" : "m", reading.HeldBy.GetName());
+		}
+
+		// While the scene runs: the joint's state, its coordinate and speed, the force and torque it holds, what it stands
+		// against short of its drive's target, and Break or Repair; the setup problem under them while physics does not
+		// simulate it.
 		void DrawJointLive(EditorContext& context, const EditorCommandRegistry& commands, Entity joint, const ComponentInfo& info,
 			const PhysicsJointSetup& setup)
 		{
@@ -189,6 +200,12 @@ namespace Strata::UI
 			// Why it waits, where the person looks rather than in the Console.
 			if (setup.Kind == JointSetupProblem::SeveralJoints || (state == PhysicsJointState::Pending && setup.Kind != JointSetupProblem::None))
 				DrawSetupProblem(joint, info, setup);
+			// A door that stops half way names the wall it stands against.
+			if (reading && reading->HeldBy)
+			{
+				const std::string text = DescribeHeld(*reading, setup.Type);
+				Banner((probe + ".Held").c_str(), Icons::TriangleAlert, text, colors.Warning);
+			}
 
 			// Breaking and repairing change the running game only (play.stop forgets them), through the commands an agent uses.
 			const nlohmann::json parameters = { { "entity", UUIDToJson(joint.GetUUID()) } };

@@ -1080,6 +1080,114 @@ TEST_SUITE("Physics.Joints")
 		CHECK(lowest > -0.21f);
 	}
 
+	TEST_CASE("A driven joint at rest short of its target names what it stands against")
+	{
+		Scene scene("Held");
+		const auto placeDoor = [&scene](float x)
+		{
+			Door door = CreateDoor(scene);
+			door.Body.GetTransform().Translation = glm::vec3(x, 1.0f, 0.0f);
+			door.Body.MarkModified<TransformComponent>();
+			return door;
+		};
+		const auto open = [](Door& door, float target)
+		{
+			HingeJointComponent& hinge = door.Hinge.GetComponent<HingeJointComponent>();
+			hinge.UseSpring = true;
+			hinge.TargetAngle = target;
+			hinge.SpringStiffness = 1.5f;
+			hinge.SpringDamping = 1.0f;
+			hinge.UseLimits = true;
+			hinge.LowerAngle = -80.0f;
+			hinge.UpperAngle = 80.0f;
+		};
+		// Two doors open away from the viewer (-Z) and toward them, each past its limit's reach and against a wall that stops it
+		// near 45 degrees; the second also touches a post it swings away from. A third is free, and a fourth rubs on nothing
+		// it is driven against: it has no drive.
+		Door blocked = placeDoor(0.5f);
+		open(blocked, 120.0f);
+		Entity wall = CreateStaticBox(scene, "Wall", glm::vec3(0.75f, 1.0f, -1.25f), glm::vec3(0.75f, 1.0f, 0.5f));
+		Door other = placeDoor(5.5f);
+		open(other, -70.0f);
+		Entity block = CreateStaticBox(scene, "Block", glm::vec3(5.75f, 1.0f, 1.25f), glm::vec3(0.75f, 1.0f, 0.5f));
+		CreateStaticBox(scene, "Post", glm::vec3(5.9f, 1.0f, -0.1501f), glm::vec3(0.05f, 1.0f, 0.1f));
+		Door free = placeDoor(10.5f);
+		open(free, 60.0f);
+		Door undriven = placeDoor(15.5f);
+		// One whose lower edge drags on the floor until its friction stops it.
+		Door dragging = placeDoor(20.5f);
+		open(dragging, 60.0f);
+		Entity floor = CreateStaticBox(scene, "Floor", glm::vec3(20.0f, -0.495f, 0.0f), glm::vec3(2.0f, 0.5f, 2.0f));
+		// One that reaches a wall with its edge on the ground: the wall stops it.
+		Door grounded = placeDoor(25.5f);
+		open(grounded, 80.0f);
+		grounded.Hinge.GetComponent<HingeJointComponent>().SpringStiffness = 1.65f; // Just past what the ground's friction holds
+		CreateStaticBox(scene, "Ground", glm::vec3(25.0f, -0.5f, 0.0f), glm::vec3(2.0f, 0.5f, 2.0f));
+		Entity corner = CreateStaticBox(scene, "Corner", glm::vec3(25.75f, 1.0f, -1.25f), glm::vec3(0.75f, 1.0f, 0.5f));
+		// A slider pushed by its motor against a block, half way to its limit.
+		Entity carriage = CreateDynamicBox(scene, "Carriage", glm::vec3(0.0f, 2.0f, -5.0f), glm::vec3(0.2f));
+		Entity rail = CreateJoint<SliderJointComponent>(scene, "Rail", glm::vec3(0.0f), carriage);
+		rail.GetTransform().Rotation = glm::angleAxis(-glm::half_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f));
+		rail.MarkModified<TransformComponent>();
+		SliderJointComponent& slider = rail.GetComponent<SliderJointComponent>();
+		slider.UseLimits = true;
+		slider.Lower = -1.0f;
+		slider.Upper = 1.0f;
+		slider.UseMotor = true;
+		slider.MotorSpeed = 1.0f;
+		slider.MaxMotorForce = 100.0f;
+		Entity buffer = CreateStaticBox(scene, "Buffer", glm::vec3(0.8f, 2.0f, -5.0f), glm::vec3(0.1f, 0.5f, 0.5f));
+
+		scene.OnRuntimeStart();
+		StepScene(scene, 10);
+		// Under way: nothing holds them.
+		PhysicsJointReading reading = ReadJoint(scene, blocked.Hinge);
+		CHECK(reading.Speed > 1.0f);
+		CHECK_FALSE(reading.HeldBy);
+		StepScene(scene, 290);
+
+		reading = ReadJoint(scene, blocked.Hinge);
+		CHECK(reading.Value > 30.0f);
+		CHECK(reading.Value < 60.0f);
+		REQUIRE(reading.Target.has_value());
+		CHECK(*reading.Target == doctest::Approx(80.0f)); // The spring's 120 within the limits
+		CHECK(reading.HeldBy == wall);
+		reading = ReadJoint(scene, other.Hinge);
+		CHECK(reading.Value < -30.0f);
+		CHECK(*reading.Target == doctest::Approx(-70.0f));
+		CHECK(reading.HeldBy == block);
+		reading = ReadJoint(scene, free.Hinge);
+		CHECK(reading.Value == doctest::Approx(60.0f).epsilon(0.02));
+		CHECK_FALSE(reading.HeldBy);
+		reading = ReadJoint(scene, dragging.Hinge);
+		CHECK(reading.Value < 58.0f);
+		CHECK(reading.HeldBy == floor);
+		reading = ReadJoint(scene, grounded.Hinge);
+		CHECK(reading.Value > 40.0f);
+		CHECK(reading.Value < 60.0f);
+		CHECK(reading.HeldBy == corner);
+		reading = ReadJoint(scene, undriven.Hinge);
+		CHECK_FALSE(reading.Target.has_value());
+		CHECK_FALSE(reading.HeldBy);
+		reading = ReadJoint(scene, rail);
+		CHECK(reading.Value == doctest::Approx(0.5f).epsilon(0.03));
+		CHECK(*reading.Target == doctest::Approx(1.0f));
+		CHECK(reading.HeldBy == buffer);
+
+		// A motor without limits has no target and is held all the same; the wall gone, the door goes on and is free.
+		slider.UseLimits = false;
+		rail.MarkModified<SliderJointComponent>();
+		StepScene(scene, 30);
+		reading = ReadJoint(scene, rail);
+		CHECK_FALSE(reading.Target.has_value());
+		CHECK(reading.HeldBy == buffer);
+		scene.DestroyEntity(wall);
+		StepScene(scene, 240);
+		reading = ReadJoint(scene, blocked.Hinge);
+		CHECK(reading.Value == doctest::Approx(80.0f).epsilon(0.02));
+		CHECK_FALSE(reading.HeldBy);
+	}
+
 	TEST_CASE("A distance spring with limits stays within its lengths")
 	{
 		Scene scene("Spring limits");

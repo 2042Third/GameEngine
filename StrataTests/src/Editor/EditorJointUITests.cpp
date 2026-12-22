@@ -22,6 +22,7 @@
 
 #include <imgui.h>
 #include <nlohmann/json.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <optional>
 #include <string>
@@ -340,6 +341,33 @@ TEST_SUITE("Editor.UI.Daily.Joints")
 		editor.Run("play.stop");
 		editor.Frames(2);
 		CHECK_FALSE(UI::ItemProbe::Find("Inspector.HingeJoint.Live.State").has_value());
+	}
+
+	TEST_CASE("While the game runs, a door that stops short of its hinge's target names what it stands against")
+	{
+		JointEditor editor;
+		const UUID gate = editor.Create("Gate", { 5.0, 1.0, 0.0 }, "Dynamic");
+		const UUID joint = *UUIDFromJson(editor.Run("physics.connect", { { "entities", { UUIDToJson(gate) } }, { "type", "Hinge" },
+			{ "pivot", { 5.5, 1.0, 0.0 } }, { "properties", { { "UseSpring", true }, { "TargetAngle", 95.0 }, { "SpringStiffness", 1.5 },
+			{ "SpringDamping", 1.0 } } } })["id"]);
+		// The gate's far edge sweeps toward +Z and meets the wall on its way.
+		const UUID post = editor.Create("Hall South 2", { 4.4, 1.0, 1.2 }, nullptr);
+		editor.Run("play.start");
+		editor.Select(joint);
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("Inspector.HingeJoint.Live.Held").has_value(); }));
+		const nlohmann::json running = editor.Run("physics.jointState", { { "entities", { UUIDToJson(joint) } } })["joints"][0]["running"];
+		CHECK(running["heldBy"] == UUIDToJson(post));
+		CHECK(running["target"].get<float>() == doctest::Approx(95.0f));
+		const float value = running["value"].get<float>();
+		CHECK(value > 5.0f);
+		CHECK(value < 90.0f);
+		editor.Frames(1);
+		CHECK(editor.Probe("Inspector.HingeJoint.Live.Held").Text == fmt::format("Held at {:.0f} of 95 degrees by 'Hall South 2'", value));
+
+		// The way free, the door opens and the line goes.
+		editor.Run("entity.delete", { { "entities", { UUIDToJson(post) } } });
+		REQUIRE(editor.FramesUntil([]() { return !UI::ItemProbe::Find("Inspector.HingeJoint.Live.Held").has_value(); }));
+		editor.Run("play.stop");
 	}
 
 	TEST_CASE("The view menu's Joints overlay turns the view's joint gizmos off and on")

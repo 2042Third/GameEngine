@@ -117,7 +117,9 @@ namespace Strata
 				{ "value", reading->Value },
 				{ "speed", reading->Speed },
 				{ "force", ToJson(reading->Force) },
-				{ "torque", ToJson(reading->Torque) } };
+				{ "torque", ToJson(reading->Torque) },
+				{ "target", reading->Target ? nlohmann::json(*reading->Target) : nlohmann::json(nullptr) },
+				{ "heldBy", OptionalId(reading->HeldBy) } };
 			return value;
 		}
 
@@ -317,7 +319,9 @@ namespace Strata
 			"problem (why physics would not simulate it, with the fix; null when it would), running: null while editing, else {state: pending, "
 			"active, broken or disabled; bodyA, bodyB; value: a hinge's angle and a ball's twist in degrees, a slider's position and a distance "
 			"joint's length in meters, a wheel's steering angle; speed per second (a wheel: its spin in degrees per second); force [x, y, z] in "
-			"newtons and torque in newton-meters, world space, from the last step}}. Changes nothing.",
+			"newtons and torque in newton-meters, world space, from the last step; target: where a hinge's or slider's spring or motor takes value, "
+			"within the limits (null without a drive); heldBy: the entity whose collider keeps it at rest short of that, such as a wall a door "
+			"stands against (null: it moves, has arrived or nothing it touches is in its way)}}. Changes nothing.",
 			ObjectSchema({ { "entities", EntityArraySchema("The joint entities") } }, { "entities" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{

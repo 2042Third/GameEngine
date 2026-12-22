@@ -754,6 +754,13 @@ namespace Strata
 		float Speed = 0.0f;
 		glm::vec3 Force = glm::vec3(0.0f);  // The constraint's force in newtons, in world space
 		glm::vec3 Torque = glm::vec3(0.0f); // The constraint's torque in newton-meters, in world space
+		// Where its drive takes a hinge's or slider's coordinate, in Value's unit and within the joint's limits: its spring's
+		// target, else the limit its motor turns it to. Empty without a drive, and for a motor without limits.
+		std::optional<float> Target;
+		// The entity whose collider keeps a driven hinge or slider at rest short of its target (a wall a door stands against,
+		// the floor its edge drags on): of what touches the joint's bodies, the one acting hardest against the drive,
+		// what presses before what only drags. Invalid while it moves, has arrived or nothing it touches is in its way.
+		Entity HeldBy;
 	};
 
 	// A joint's two frames in world space as of now: frame A moves with body A (with the world: where the joint was placed) and
