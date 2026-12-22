@@ -88,6 +88,8 @@ namespace Strata
 		// ProjectDialogs::GetDefaultLocation, the user's projects folder. Tests pass a temporary directory: what the user keeps
 		// in that folder must not change the names the dialogs suggest.
 		std::filesystem::path DefaultProjectLocation;
+		// Where games keep their players' data (EditorContextSpecification::PlayerDataDirectory): empty is not looked at.
+		std::filesystem::path PlayerDataDirectory;
 		// The toolchain script builds use instead of the engine's (EditorContextSpecification::ScriptBuild); UI tests build
 		// with a stand-in for CMake.
 		std::optional<ScriptBuildSettings> ScriptBuild;
@@ -200,6 +202,7 @@ namespace Strata
 		void DrawDiscardQuestion() override;
 		void ShowNewProjectDialog(const std::string& templateId) override;
 		void ShowOpenSampleDialog(const std::string& sampleId) override;
+		void ShowRenameProjectDialog() override;
 		void ShowOpenProjectDialog() override;
 		void ShowAboutDialog() override;
 		void ShowNewScriptDialog() override;

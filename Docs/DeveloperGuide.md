@@ -1398,12 +1398,18 @@ setting is one registration, and no other code learns of it.
   game's identity (fields left out keep their values; `project.info` and `project.settings` report it as `game`): text of
   at most 128 characters without control characters, a version of one to four numbers up to 65535, and an icon that
   `GameIcon::FindSource` accepts from the asset's metadata alone (a texture of the project, not a sub-asset, whose source
-  is PNG, JPEG, TGA or BMP), else `InvalidParameters` naming the field. `project.open` and `project.openSample` report `settingsProblems`. While a
+  is PNG, JPEG, TGA or BMP), else `InvalidParameters` naming the field. `project.rename {name}` gives the project another
+  name (`Editor/ProjectRename.h`): the name in its file, the file's own name (`<name>.stproj`), and with them the exported
+  game's files and the folder its players' saves go into. The script module's name, which is internal, stays. The step
+  (`ProjectRenameAction`) sets a `ProjectIdentity`; the writer job moves the file and saves it, so there is always one
+  project file, and a name whose file exists already is refused. Saves the exported game left on this computer under the
+  old name (`FindSavesLeftBehind`, in `EditorContextSpecification::PlayerDataDirectory`; tests leave it empty) are
+  reported, never moved: they are the player's. `project.open` and `project.openSample` report `settingsProblems`. While a
   project is open the editor provides its sections as `IProjectSettings` (a provider the context owns for its life,
   forwarding to the open project's values).
 - **Changes are undo steps.** Every command that changes the project's settings (`project.setStartScene`,
-  `project.setExportSettings`, `project.setGameInfo`, `project.setSettings`, `project.setCollisionLayers`) records one
-  `ProjectSettingsAction` (`Editor/ProjectSettingsAction.h`,
+  `project.setExportSettings`, `project.setGameInfo`, `project.setSettings`, `project.setCollisionLayers`;
+  `project.rename` its own `ProjectRenameAction`) records one `ProjectSettingsAction` (`Editor/ProjectSettingsAction.h`,
   made with `ChangeProjectSettings` or `ChangeProjectSection`, which first refuse, on a copy, a change the project file
   could not be written with, such as one over its 1 MiB; a section's step keeps its stored entries,
   `ProjectSettingsValues::GetStoredEntry`, and puts them back with `RestoreStoredEntry`, also a value its section
@@ -1430,7 +1436,8 @@ right): the **Project Settings** panel (`Panels/ProjectSettingsPanel`, id `Proje
 beside the Scene view; File > Project Settings..., `editor.showPanel`), a panel so that it can stay open while the game
 plays, and the **Preferences** dialog ([Preferences](#preferences)).
 
-- **Pages.** The Project Settings window starts with the project's own fields: **Game** (the start scene,
+- **Pages.** The Project Settings window starts with the project's own fields: **Game** (the project's name with
+  **Rename...**, whose dialog warns about saves under the old name; the start scene,
   `project.setStartScene`, and the loading scene, `project.setExportSettings`, picked with the asset picker; the title,
   version, company and copyright, each running `project.setGameInfo` when its edit ends, and the icon, picked with the
   asset picker and shown as its thumbnail; the Export dialog sums them up with a link to the page) and
@@ -4601,7 +4608,7 @@ editor, previewed in the Scene view while the scene is edited.
     Panels collect what the status bar shows about them in `OnUpdate`, which runs while they are closed.
     Widgets drawn every frame write tooltips that take work (formatted statistics) only while they show
     (`UI::IsTooltipDue`). `editor.showPanel {panel, scripts?, search?}` (registered by
-    `EditorLayer`, like `editor.showDialog {dialog: "export" | "newProject" | "openSample" | "recovery" | "newScript" |
+    `EditorLayer`, like `editor.showDialog {dialog: "export" | "newProject" | "openSample" | "renameProject" | "recovery" | "newScript" |
     "preferences" | "externalEditor" | "shortcuts" | "about", section?}`, the commands of the window itself) opens a docked panel and
     brings it to the front, so agents can show the person what they look at (`scripts`: the Content Browser's Scripts
     root or its asset folders; `search`: the Hierarchy's search text, as if typed, e.g. a world's `l:Props`;
@@ -5730,7 +5737,8 @@ editor, previewed in the Scene view while the scene is edited.
   file and checks the projects on an I/O thread (`RecentProjects::ReadFile`, `CheckProjects`), takes deleted projects
   off the list (`Forget`) and hides those out of reach (a disconnected drive or share). `project.samples` lists the
   samples next to the executable (`Editor/ProjectSamples`, `EditorContextSpecification::SamplesDirectory` in tests) and
-  `project.openSample {sample, directory}` copies one (without `.strata`) into a new or empty directory and opens the
+  `project.openSample {sample, directory, name?}` copies one (without `.strata`) into a new or empty directory, names the
+  copy (default: the directory's name; the sample's game title goes, so that the copy shows its own name) and opens the
   copy; `project.close` closes the project. An index entry's optional `Picture` (a PNG inside the sample's directory: no
   absolute path, no `..`) is `ProjectSample::Picture` and `project.samples`' `picture`; a picture that is not one leaves the
   sample offered without it, the log saying why. The launcher's sample cards show it (read on an I/O job like the recent
@@ -10780,7 +10788,7 @@ described in `.claude/skills/strata-editor-automation/SKILL.md`.
   `play` (`play.`, `input.`, `audio.`: game-ui's `input.click` and `input.type` too), `scripts`, `animation` (`animation.`, `animgraph.`), `vfx` (`vfx.`: particle effects), `viewport`
   (`viewport.`, `camera.`), `streaming` (`asset.stats`, `asset.setBudget`), `perf` (`editor.perf`), `editor` (`editor.`,
   `log.`), `ui` (`ui.create`, `ui.layout`, `ui.hitTest`), `world` (`world.`, `physics.`) and `settings` (the project's
-  settings: `project.settings`, `project.setSettings`, `project.setCollisionLayers`, `project.setGameInfo`, `project.save`, the project's other
+  settings: `project.settings`, `project.setSettings`, `project.setCollisionLayers`, `project.setGameInfo`, `project.rename`, `project.save`, the project's other
   commands staying in `assets`; the input actions, `inputActions.`;
   and the preferences, `preferences.`). Exact names win over
   prefixes; a group the table does not know gets a toolset named after it, but a new built-in group goes into the table

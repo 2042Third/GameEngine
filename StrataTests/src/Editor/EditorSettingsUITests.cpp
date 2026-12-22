@@ -16,6 +16,7 @@
 
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/ProjectSettings.h>
+#include <Strata/Core/SaveFiles.h>
 #include <Strata/Core/SettingsRegistry.h>
 #include <Strata/Input/Input.h>
 #include <Strata/Input/InputActions.h>
@@ -26,6 +27,7 @@
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -241,6 +243,51 @@ TEST_SUITE("Editor.UI.ProjectSettings")
 		// One undo step each, as the commands record them; the scene stays saved.
 		CHECK(editor.Context().GetUndoStack().GetCount() == steps + 2);
 		CHECK_FALSE(editor.Context().IsSceneModified());
+	}
+
+	TEST_CASE("The Game page renames the project through a dialog that says whose saves stay behind")
+	{
+		const std::filesystem::path players = CreateTemporaryDirectory("ProjectSettingsRenamePlayers");
+		EditorOptions options;
+		options.PlayerDataDirectory = players;
+		HarnessEditor editor({}, options);
+		editor.Frames(1);
+		CreateProject(editor, "ProjectSettingsRename");
+		const std::filesystem::path directory = editor.Context().GetProject()->GetProjectDirectory();
+		std::string error;
+		REQUIRE_MESSAGE(SaveFiles::Write(SaveDirectory::GetGameDirectory(players, "Game"), "Slot 1", std::vector<uint8_t> { 1 }, &error), error);
+		OpenProjectSettings(editor);
+		CHECK(UI::ItemProbe::Find("ProjectSettings.Game.Name")->Text == "Game");
+		const size_t steps = editor.Context().GetUndoStack().GetCount();
+
+		REQUIRE(editor.Click("ProjectSettings.Game.Rename"));
+		editor.Frames(3);
+		REQUIRE(IsDrawn("RenameProject.Rename"));
+		// The name it has leaves nobody behind.
+		CHECK_FALSE(IsDrawn("RenameProject.Saves"));
+		// A name no project can have cannot be confirmed.
+		REQUIRE(editor.ReplaceText("RenameProject.Name", "a/b"));
+		editor.Frames(1);
+		CHECK_FALSE(UI::ItemProbe::Find("RenameProject.Rename")->Enabled);
+		REQUIRE(editor.ReplaceText("RenameProject.Name", "Star Quest"));
+		editor.Frames(1);
+		REQUIRE(IsDrawn("RenameProject.Saves"));
+		CHECK(UI::ItemProbe::Find("RenameProject.Saves")->Text.find("1 save of \"Game\"") != std::string::npos);
+		REQUIRE(editor.Click("RenameProject.Rename"));
+		editor.Frames(2);
+		CHECK_FALSE(editor.Layer->GetProjectDialogs().IsOpen());
+		CHECK(editor.Context().GetProject()->GetProjectFile() == directory / "Star Quest.stproj");
+		CHECK(UI::ItemProbe::Find("ProjectSettings.Game.Name")->Text == "Star Quest");
+		CHECK(editor.Context().GetUndoStack().GetCount() == steps + 1);
+
+		// Cancel renames nothing, and agents can show the dialog.
+		editor.Run("editor.showDialog", { { "dialog", "renameProject" } });
+		editor.Frames(3);
+		REQUIRE(editor.ReplaceText("RenameProject.Name", "Other"));
+		REQUIRE(editor.Click("RenameProject.Cancel"));
+		editor.Frames(1);
+		CHECK_FALSE(editor.Layer->GetProjectDialogs().IsOpen());
+		CHECK(editor.Context().GetProject()->GetConfig().Name == "Star Quest");
 	}
 
 	TEST_CASE("The Game page sets the icon through the asset picker")

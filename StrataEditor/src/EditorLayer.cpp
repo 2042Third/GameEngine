@@ -221,6 +221,7 @@ namespace Strata
 			specification.RecentProjectsReadOnly = options.RecentProjectsReadOnly;
 			specification.PreferencesFile = options.PreferencesFile;
 			specification.EditorSettingsFile = options.EditorSettingsFile;
+			specification.PlayerDataDirectory = options.PlayerDataDirectory;
 			specification.Settings = options.Settings;
 			specification.WatchAssetFiles = options.WatchFiles;
 			specification.HotReloadScripts = options.WatchFiles;
@@ -527,7 +528,8 @@ namespace Strata
 		m_Commands.Register({ "editor.showDialog",
 			"Opens a dialog of the editor's window for the person at it, e.g. to show what you are about to do or for a screenshot: export (the "
 			"Export Game dialog; needs a project), newProject (New Project, with template preselected), openSample (Open Sample: where to copy "
-			"the sample, the first one by default; see project.samples), recovery (Recover Unsaved Changes: the project's recovery data that "
+			"the sample and what to call it, the first one by default; see project.samples), renameProject (Rename Project, as project.rename "
+			"does; needs a project), recovery (Recover Unsaved Changes: the project's recovery data that "
 			"scene.recoveryStatus lists, for the person to recover or discard; needs a project, and closes by itself when nothing applies), "
 			"newScript (New Script: a script class for the project's script directory, as script.create writes; needs a project), "
 			"preferences (Preferences: the person's preferences that preferences.get lists, at section's page; works without a project), "
@@ -537,8 +539,8 @@ namespace Strata
 			"(--no-gpu or headless). Returns {dialog} and, for openSample, the sample it offers (sample), for preferences and externalEditor "
 			"the page it shows (section).",
 			CommandUtils::ObjectSchema({
-				{ "dialog", { { "type", "string" }, { "enum", { "export", "newProject", "openSample", "recovery", "newScript", "preferences", "externalEditor",
-					"shortcuts", "about" } }, { "description", "The dialog to open" } } },
+				{ "dialog", { { "type", "string" }, { "enum", { "export", "newProject", "openSample", "renameProject", "recovery", "newScript", "preferences",
+					"externalEditor", "shortcuts", "about" } }, { "description", "The dialog to open" } } },
 				{ "template", CommandUtils::StringSchema("newProject: the template to preselect (project.templates; default basic3d)") },
 				{ "sample", CommandUtils::StringSchema("openSample: the sample to copy (project.samples; default: the first one)") },
 				{ "section", CommandUtils::StringSchema("preferences: the preference section to show (preferences.get; default: the page shown last)") } },
@@ -552,11 +554,11 @@ namespace Strata
 				std::string section = arguments.GetString("section", "");
 				if (!arguments.IsValid())
 					return arguments.Fail();
-				if (dialog != "export" && dialog != "newProject" && dialog != "openSample" && dialog != "recovery" && dialog != "newScript"
-					&& dialog != "preferences" && dialog != "externalEditor" && dialog != "shortcuts" && dialog != "about")
+				if (dialog != "export" && dialog != "newProject" && dialog != "openSample" && dialog != "renameProject" && dialog != "recovery"
+					&& dialog != "newScript" && dialog != "preferences" && dialog != "externalEditor" && dialog != "shortcuts" && dialog != "about")
 				{
 					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'dialog': the editor has no dialog '{}' (export, newProject, "
-						"openSample, recovery, newScript, preferences, externalEditor, shortcuts, about)", dialog));
+						"openSample, renameProject, recovery, newScript, preferences, externalEditor, shortcuts, about)", dialog));
 				}
 				if (!section.empty() && dialog != "preferences")
 					return EditorCommandResult::InvalidParameters("Parameter 'section': only the preferences dialog shows a section");
@@ -597,6 +599,12 @@ namespace Strata
 					else if (std::none_of(samples->begin(), samples->end(), [&sample](const ProjectSample& offered) { return offered.Id == sample; }))
 						return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'sample': no sample '{}' (see project.samples)", sample));
 					ShowOpenSampleDialog(sample);
+				}
+				else if (dialog == "renameProject")
+				{
+					if (!context.HasProject())
+						return EditorCommandResult::Fail("No project is open: there is nothing to rename (project.open or project.create first)");
+					ShowRenameProjectDialog();
 				}
 				else if (dialog == "recovery")
 				{
@@ -1659,6 +1667,12 @@ namespace Strata
 			if (!m_ProjectDialogs.OpenSample(panelContext, sampleId, &error))
 				ReportError(fmt::format("The sample '{}' cannot be opened: {}", sampleId, error));
 		});
+	}
+
+	void EditorLayer::ShowRenameProjectDialog()
+	{
+		if (m_Context.HasProject())
+			m_ProjectDialogs.OpenRenameProject(m_Context);
 	}
 
 	void EditorLayer::ShowOpenProjectDialog()

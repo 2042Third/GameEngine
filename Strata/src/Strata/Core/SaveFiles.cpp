@@ -198,6 +198,14 @@ namespace Strata::SaveFiles
 namespace Strata
 {
 
+	namespace
+	{
+
+		// The saves' directory within a game's data directory.
+		constexpr std::string_view c_SavesDirectory = "Saves";
+
+	}
+
 	SaveDirectory::SaveDirectory(std::filesystem::path directory)
 		: m_Directory(std::move(directory))
 	{
@@ -210,6 +218,11 @@ namespace Strata
 		return saves;
 	}
 
+	std::filesystem::path SaveDirectory::GetGameDirectory(const std::filesystem::path& dataDirectory, std::string_view gameName)
+	{
+		return dataDirectory / FileSystem::FromUTF8(SaveFiles::MakeGameDirectoryName(gameName)) / c_SavesDirectory;
+	}
+
 	void SaveDirectory::SetDirectory(std::filesystem::path directory)
 	{
 		m_Directory = std::move(directory);
@@ -219,7 +232,7 @@ namespace Strata
 	std::optional<std::filesystem::path> SaveDirectory::GetSaveDirectory()
 	{
 		if (m_Directory.empty() && !m_GameName.empty())
-			m_Directory = Platform::GetUserDataDirectory(SaveFiles::MakeGameDirectoryName(m_GameName)) / "Saves";
+			m_Directory = Platform::GetUserDataDirectory(SaveFiles::MakeGameDirectoryName(m_GameName)) / c_SavesDirectory;
 		if (m_Directory.empty())
 			return std::nullopt;
 		return m_Directory;

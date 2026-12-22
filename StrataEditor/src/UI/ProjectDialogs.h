@@ -14,12 +14,13 @@ struct ImGuiTextBuffer;
 namespace Strata
 {
 
-	// The dialogs that start a project, drawn by EditorLayer over the launcher or the editor:
+	// The dialogs that start a project or rename it, drawn by EditorLayer over the launcher or the editor:
 	// - New Project: a template (cards from project.templates), a name and a location, then project.create;
-	// - Open Sample: where the copy of a sample (project.samples) goes, then project.openSample.
-	// Both suggest the location of the last project they made, remembered in imgui.ini (section "StrataLauncher"), first
+	// - Open Sample: what the copy of a sample (project.samples) is called and where it goes, then project.openSample;
+	// - Rename Project: the open project's new name, then project.rename (one undo step).
+	// The first two suggest the location of the last project they made, remembered in imgui.ini (section "StrataLauncher"), first
 	// <home>/StrataProjects, whose short paths keep script builds clear of path length limits. Creating a project replaces
-	// the edited scene: open the dialogs through EditorShell::RequestDiscardChanges. The answer covers the unsaved changes the
+	// the edited scene: open them through EditorShell::RequestDiscardChanges. The answer covers the unsaved changes the
 	// scene had then; when it changed while the dialog was open (an agent edited it), the dialog asks again before it replaces
 	// the scene. Main thread only.
 	class ProjectDialogs
@@ -27,6 +28,7 @@ namespace Strata
 	public:
 		static constexpr const char* c_NewProjectPopup = "New Project";
 		static constexpr const char* c_OpenSamplePopup = "Open Sample";
+		static constexpr const char* c_RenameProjectPopup = "Rename Project";
 		static constexpr const char* c_SettingsName = "StrataLauncher";
 		static constexpr const char* c_DefaultLocationName = "StrataProjects";
 		static constexpr const char* c_DefaultProjectName = "My Project";
@@ -42,6 +44,8 @@ namespace Strata
 		// or basic3d for an empty or unknown id.
 		void OpenNewProject(EditorPanelContext& context, const std::string& templateId = {});
 		bool OpenSample(EditorPanelContext& context, const std::string& sampleId, std::string* outError = nullptr);
+		// The Rename Project dialog, for the project open now; it closes with it.
+		void OpenRenameProject(EditorContext& context);
 		// Every frame, inside the ImGui frame: the open dialog.
 		void Draw(EditorPanelContext& context);
 		bool IsOpen() const { return m_Dialog != Dialog::None; }
@@ -68,7 +72,8 @@ namespace Strata
 		{
 			None = 0,
 			NewProject,
-			OpenSample
+			OpenSample,
+			RenameProject
 		};
 
 		struct TemplateCard
@@ -80,6 +85,7 @@ namespace Strata
 
 		void DrawNewProject(EditorPanelContext& context);
 		void DrawOpenSample(EditorPanelContext& context);
+		void DrawRenameProject(EditorPanelContext& context);
 		// The location field with its Browse button, at the given width. Returns true when Enter was pressed in the field.
 		bool DrawLocationField(float width);
 		// The directory the dialog would create from its fields, or why it cannot (outProblem). Checks the file system only
@@ -114,6 +120,11 @@ namespace Strata
 		std::string m_SampleId;
 		std::string m_SampleName;
 		std::string m_SampleDescription;
+		// Rename Project: the project it was opened for (EditorContext::GetProjectGeneration), why the name cannot be taken, and
+		// what the players of the old name leave behind (looked up again when the name changes).
+		uint64_t m_RenamedProject = 0;
+		std::string m_RenameProblem;
+		std::string m_RenameWarning;
 
 		// The undo stack's version (UndoStack::GetVersion) the person's answer about unsaved changes was given for, and
 		// whether a question the dialog asked has been answered since (the dialog then submits).

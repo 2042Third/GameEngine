@@ -5,6 +5,7 @@
 #include "Editor/ThumbnailCache.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
+#include "UI/EditorShell.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/PropertyWidgets.h"
@@ -240,6 +241,9 @@ namespace Strata
 				Scene& scene = *editor.GetActiveScene();
 				if (UI::BeginPropertyTable("Game"))
 				{
+					UI::PropertyLabel("Project Name", "What the project is called: its file, the exported game and the folder its players' saves go into "
+						"(project.rename)", "ProjectSettings.Game.Name");
+					DrawName(context, config.Name);
 					UI::PropertyLabel(m_StartScene.DisplayName, m_StartScene.Tooltip, "ProjectSettings.Game.StartScene");
 					PropertyWidgetOptions options;
 					options.ProbeKey = "ProjectSettings.Game.StartScene";
@@ -293,7 +297,7 @@ namespace Strata
 				ImGui::Spacing();
 				Caption("The game's start scene opens first when the project opens and when the exported game starts. The loading scene "
 					"plays while the start scene loads in the exported game. Exported games show the title, the version and the icon; the "
-					"project's name keeps naming their save and log folders.", UI::GetThemeColors().TextSecondary, width);
+					"project's name is their file's, and names the folder their saves and logs go into.", UI::GetThemeColors().TextSecondary, width);
 			}
 		private:
 			struct TextField
@@ -302,6 +306,24 @@ namespace Strata
 				const char* Parameter = nullptr; // Of project.setGameInfo
 				PropertyValue Value = std::string();
 			};
+
+			// The project's name, which a dialog changes: it renames files, and says what follows the name and what does not.
+			void DrawName(EditorPanelContext& context, const std::string& name)
+			{
+				const char* rename = "Rename...";
+				const float buttonWidth = UI::DialogButtonWidth(rename);
+				const float textWidth = std::max(ImGui::GetContentRegionAvail().x - buttonWidth - ImGui::GetStyle().ItemSpacing.x, 0.0f);
+				const std::string shown = UI::ElideEnd(name, textWidth);
+				ImGui::AlignTextToFramePadding();
+				ImGui::TextUnformatted(shown.c_str(), shown.c_str() + shown.size());
+				if (shown != name)
+					UI::ItemTooltip(name);
+				UI::ItemProbe::Record("ProjectSettings.Game.Name", true, 0, name);
+				ImGui::SameLine();
+				ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(ImGui::GetContentRegionAvail().x - buttonWidth, 0.0f));
+				if (UI::DialogButton("ProjectSettings.Game.Rename", rename, false, context.Shell != nullptr))
+					context.Shell->ShowRenameProjectDialog();
+			}
 
 			// The icon's thumbnail under its picker, while one is set.
 			void DrawIconPreview(EditorContext& editor, AssetHandle icon)

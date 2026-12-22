@@ -310,8 +310,9 @@ TEST_SUITE("Editor.Launcher")
 		editor.Frames(2);
 
 		REQUIRE(editor.Context().HasProject());
-		CHECK(editor.Context().GetProject()->GetProjectFile() == location / "Tetris" / "Tetris.stproj");
-		CHECK(FileSystem::IsRegularFile(location / "Tetris" / "Scripts" / "TetrisBoard.cpp"));
+		CHECK(editor.Context().GetProject()->GetProjectFile() == location / "My Tetris" / "My Tetris.stproj");
+		CHECK(editor.Context().GetProject()->GetConfig().Name == "My Tetris");
+		CHECK(FileSystem::IsRegularFile(location / "My Tetris" / "Scripts" / "TetrisBoard.cpp"));
 		CHECK_FALSE(editor.Layer->IsLauncherShown());
 
 		// Again: the copy goes next to the first one.
@@ -322,7 +323,20 @@ TEST_SUITE("Editor.Launcher")
 		REQUIRE(editor.Click("OpenSample.Open"));
 		editor.Frames(2);
 		REQUIRE(editor.Context().HasProject());
-		CHECK(editor.Context().GetProject()->GetProjectFile() == location / "Tetris 2" / "Tetris.stproj");
+		CHECK(editor.Context().GetProject()->GetProjectFile() == location / "My Tetris 2" / "My Tetris 2.stproj");
+
+		// A copy is called what the person types: the folder, the project file and the project.
+		editor.Run("project.close");
+		editor.Frames(2);
+		REQUIRE(editor.Click("Welcome.Sample.Tetris"));
+		editor.Frames(3);
+		REQUIRE(editor.ReplaceText("OpenSample.Name", "Falling Blocks"));
+		editor.Frames(1);
+		REQUIRE(editor.Click("OpenSample.Open"));
+		editor.Frames(2);
+		REQUIRE(editor.Context().HasProject());
+		CHECK(editor.Context().GetProject()->GetProjectFile() == location / "Falling Blocks" / "Falling Blocks.stproj");
+		CHECK(editor.Context().GetProject()->GetConfig().Name == "Falling Blocks");
 	}
 
 	TEST_CASE("Recent projects are cards that open their project and can leave the list")

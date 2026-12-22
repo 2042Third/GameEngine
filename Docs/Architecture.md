@@ -3362,7 +3362,7 @@ is the `strata-scripting` skill. The layers:
   layout gains a panel that is open by default, which an older layout would show floating over the viewport: version 4
   docks the Problems panel with the Console). Over either, the
   layer draws the dialogs it owns: New Project and Open Sample (`UI/ProjectDialogs`: template cards from
-  `project.templates`, name and location fields, then `project.create` or `project.openSample`; the location they last
+  `project.templates`, name and location fields for both, then `project.create` or `project.openSample`; the location they last
   used is kept in imgui.ini, `StrataLauncher`, first `<home>/StrataProjects`), About Strata (`UI/AboutDialog`: build,
   GPU, startup time, and `ThirdPartyNotices.md` compiled in and shown through `UI/Markdown`), Export Game
   (`UI/ExportDialog`, see [Export and the runtime](#export-and-the-runtime)), Recover Unsaved Changes
@@ -3455,7 +3455,7 @@ is the `strata-scripting` skill. The layers:
   `Materials/Ground.stmat`, and a static box collider whose top is the ground plane). Samples (`ProjectSamples`) are
   finished projects listed by `Samples.json` in a samples directory next to the executable, which the `StrataSamples` build target fills from the repository's `Samples/`
   (`CMake/StrataCopySamples.cmake`, without local `.strata` data); `project.openSample` copies one, again without its
-  `.strata`, into a new directory and opens the copy, so the shipped sample never changes; a sample's picture (the index's
+  `.strata`, into a new directory, names it as asked and opens the copy, so the shipped sample never changes; a sample's picture (the index's
   `Picture`) is its launcher card's image and the copy's first thumbnail. Opening a scene restores the editor camera it was last shown with (stored per
   scene handle in the viewport state) or frames what it renders (`SceneView::FrameScene`, `SceneBounds`; the layouts' other views center on the first, `EditorViewport::CenterOnFirstView`).
   `GetActiveScene` is the running copy while playing, else the edited scene. The **inspection target** says what the

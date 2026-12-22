@@ -49,9 +49,11 @@ beside it.
 
 ## Open it
 
-In the launcher, Open Sample > First Person Kit makes a copy of it in a folder you choose (or
-`project.openSample {"sample": "FirstPerson"}`); press Play, which builds the scripts first. The game starts in the main
-menu; to start in the level, open `Scenes/Level.stscene` and press Play.
+In the launcher, Open Sample > First Person Kit makes a copy of it: type your game's name, which the project, the
+exported game and its saves folder get, and choose the folder it goes into (or `project.openSample {"sample":
+"FirstPerson", "directory": "<new folder>", "name": "<Game>"}`). Project Settings > Game > Rename... changes the name
+later. Press Play, which builds the scripts first. The game starts in the main menu; to start in the level, open
+`Scenes/Level.stscene` and press Play.
 
 To start your own game from it, keep the scripts and drop `Prefabs/Player.stprefab` and the three menus of
 `Prefabs/Menus/` into your scenes: the pause menu's `MainMenuScene` and the main menu's `FirstScene` name the scenes

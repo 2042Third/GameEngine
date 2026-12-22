@@ -2,6 +2,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/GameIcon.h"
+#include "Editor/ProjectRename.h"
 #include "Editor/ProjectSettingsAction.h"
 #include "Editor/SettingsFileWriter.h"
 
@@ -206,7 +207,7 @@ namespace Strata
 	{
 		registry.Register({ "project.settings",
 			"The project's settings: its own fields (project: name, startScene, loadingScene, alwaysInclude, game: the game's identity; set with "
-			"project.setStartScene, project.setExportSettings and project.setGameInfo) and every project settings section the engine's modules and the game register (sections: id, title, "
+			"project.rename, project.setStartScene, project.setExportSettings and project.setGameInfo) and every project settings section the engine's modules and the game register (sections: id, title, "
 			"category, description, version, schema: the JSON Schema of its value, value: what applies, isDefault: whether the project leaves it "
 			"at its default, problem: why a stored value is refused, null when none), in registration order; unclaimed lists sections the file "
 			"stores that no module of this editor claims (kept as stored). section narrows sections to one. Set one with project.setSettings.",
@@ -439,6 +440,39 @@ namespace Strata
 				if (!ChangeProjectSettings(context, "Set Game Info", before, std::move(after), &error))
 					return EditorCommandResult::Fail(error);
 				return EditorCommandResult::Ok({ { "game", DescribeGameInfo(context.GetProject()->GetConfig().Game) } });
+			} });
+
+		registry.Register({ "project.rename",
+			"Renames the open project: its name and its project file (<name>.stproj), and with them what project.export calls the game and the "
+			"directory its players' saves, graphics options and bindings go into. The project's directory and its script module keep their "
+			"names, and a title set with project.setGameInfo stays the title. Players of a game exported under the old name keep their saves "
+			"there: the renamed game does not find them, and saves reports those on this machine. One undo step that leaves the scene saved; "
+			"writes the project file in the background (project.save waits for it). A name no project can have, or another project file with "
+			"it, changes nothing. Returns name, projectFile, previousName and saves ({directory, count}, or null when there are none).",
+			ObjectSchema({ { "name", StringSchema("The project's new name, a valid file name, e.g. \"My Game\"") } }, { "name" }),
+			[](EditorContext& context, const nlohmann::json& parameters) -> EditorCommandResult
+			{
+				CommandArguments arguments(parameters);
+				const std::string name = arguments.GetString("name");
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				if (!context.HasProject())
+					return EditorCommandResult::Fail("No project is open: there is nothing to rename (project.open or project.create first)");
+				if (!Project::IsValidName(name))
+				{
+					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'name': '{}' is not a valid project name: it becomes a file name, at most "
+						"128 bytes without <>:\"/\\|?*, spaces at its ends, a dot at its end, or a name such as CON", name));
+				}
+				const std::string previous = context.GetProject()->GetConfig().Name;
+				std::string error;
+				if (!RenameProject(context, name, &error))
+					return EditorCommandResult::Fail(error);
+				const std::optional<PlayerSaves> saves = FindSavesLeftBehind(context, previous, name);
+				return EditorCommandResult::Ok({
+					{ "name", name },
+					{ "projectFile", FileSystem::ToUTF8(context.GetProject()->GetProjectFile()) },
+					{ "previousName", previous },
+					{ "saves", saves ? nlohmann::json({ { "directory", FileSystem::ToUTF8(saves->Directory) }, { "count", saves->Count } }) : nlohmann::json(nullptr) } });
 			} });
 
 		registry.Register(MayDefer({ "project.save",

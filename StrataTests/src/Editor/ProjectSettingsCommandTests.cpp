@@ -14,6 +14,7 @@
 #include <Strata/Core/EngineServices.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/ProjectSettings.h>
+#include <Strata/Core/SaveFiles.h>
 #include <Strata/Core/SettingsRegistry.h>
 #include <Strata/Core/Timestep.h>
 #include <Strata/Project/Project.h>
@@ -21,11 +22,13 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -644,6 +647,159 @@ TEST_SUITE("Editor.ProjectSettings")
 		project.Run("edit.undo");
 		CHECK(project.Context.GetProject()->GetConfig().Game.Version == "1.2.0");
 		CHECK(project.Run("project.setGameInfo", { { "icon", nullptr } })["game"]["icon"].is_null());
+	}
+
+	TEST_CASE("project.rename renames the project and its file as one undo step")
+	{
+		SettingsHarness project("ProjectRename");
+		EditorContext& context = project.Context;
+		const std::filesystem::path directory = project.ProjectFile.parent_path();
+		const std::string module = context.GetProject()->GetScriptModuleName();
+		const size_t steps = context.GetUndoStack().GetCount();
+		std::string error;
+		// The project file's place on disk: exactly one, wherever the writes stand.
+		const auto findFile = [&]()
+		{
+			REQUIRE(project.WaitForWrites());
+			REQUIRE(context.GetProjectFileState() == SettingsFileState::Written);
+			const std::filesystem::path file = Project::FindProjectFile(directory, &error);
+			INFO(error);
+			REQUIRE_FALSE(file.empty());
+			return file;
+		};
+		const auto recent = [&]()
+		{
+			const nlohmann::json projects = project.Run("editor.recentProjects")["projects"];
+			REQUIRE(projects.size() == 1);
+			return projects[0]["name"].get<std::string>() + " at " + FileSystem::ToUTF8(FileSystem::FromUTF8(projects[0]["path"].get<std::string>()).filename());
+		};
+
+		const nlohmann::json renamed = project.Run("project.rename", { { "name", "Star Quest" } });
+		CHECK(renamed["name"] == "Star Quest");
+		CHECK(renamed["previousName"] == "Game");
+		CHECK(FileSystem::FromUTF8(renamed["projectFile"].get<std::string>()) == directory / "Star Quest.stproj");
+		CHECK(renamed["saves"].is_null());
+		CHECK(context.GetProject()->GetConfig().Name == "Star Quest");
+		CHECK(context.GetUndoStack().GetCount() == steps + 1);
+		CHECK_FALSE(context.IsSceneModified());
+		CHECK(findFile() == directory / "Star Quest.stproj");
+		const Ref<Project> written = Project::Load(directory / "Star Quest.stproj", &error);
+		REQUIRE_MESSAGE(written, error);
+		CHECK(written->GetConfig().Name == "Star Quest");
+		// CMakeLists.txt names the module: it keeps its name.
+		CHECK(written->GetScriptModuleName() == module);
+		CHECK(recent() == "Star Quest at Star Quest.stproj");
+
+		// Its own name again records nothing.
+		project.Run("project.rename", { { "name", "Star Quest" } });
+		CHECK(context.GetUndoStack().GetCount() == steps + 1);
+
+		REQUIRE(context.Undo());
+		CHECK(context.GetProject()->GetConfig().Name == "Game");
+		CHECK(findFile() == directory / "Game.stproj");
+		CHECK(recent() == "Game at Game.stproj");
+		REQUIRE(context.Redo());
+		CHECK(findFile() == directory / "Star Quest.stproj");
+
+		// Undone and redone before the first write ran: the file ends where the project is.
+		REQUIRE(context.Undo());
+		REQUIRE(context.Redo());
+		REQUIRE(context.Undo());
+		CHECK(findFile() == directory / "Game.stproj");
+		// Only the case differs.
+		project.Run("project.rename", { { "name", "GAME" } });
+		CHECK(findFile().filename() == "GAME.stproj");
+
+		// The renamed project opens again from its directory.
+		project.Run("project.close");
+		CHECK(project.Run("project.open", { { "path", FileSystem::ToUTF8(directory) } })["projectFile"] == FileSystem::ToUTF8(directory / "GAME.stproj"));
+	}
+
+	TEST_CASE("project.rename refuses names it cannot take and never replaces another file")
+	{
+		SettingsHarness project("ProjectRenameRefused");
+		EditorContext& context = project.Context;
+		const std::filesystem::path directory = project.ProjectFile.parent_path();
+		const size_t steps = context.GetUndoStack().GetCount();
+		for (const char* name : { "", "a/b", "Game.", " Game", "CON" })
+		{
+			CAPTURE(name);
+			CHECK(project.Execute("project.rename", { { "name", name } }).ErrorKind == EditorCommandError::InvalidParameters);
+		}
+		REQUIRE(FileSystem::WriteText(directory / "Taken.stproj", "someone else's"));
+		const EditorCommandResult taken = project.Execute("project.rename", { { "name", "Taken" } });
+		CHECK_FALSE(taken.Success);
+		CHECK(taken.Error.find("Taken.stproj") != std::string::npos);
+		CHECK(context.GetProject()->GetConfig().Name == "Game");
+		CHECK(context.GetUndoStack().GetCount() == steps);
+		CHECK(FileSystem::ReadText(directory / "Taken.stproj") == "someone else's");
+		REQUIRE(FileSystem::Remove(directory / "Taken.stproj"));
+
+		// Something took the old name since: undoing would replace it, so it fails and says so, and the project keeps its name.
+		project.Run("project.rename", { { "name", "Star Quest" } });
+		REQUIRE(project.WaitForWrites());
+		REQUIRE(FileSystem::WriteText(directory / "Game.stproj", "someone else's"));
+		std::string error;
+		CHECK_FALSE(context.Undo(&error));
+		CHECK(error.find("Game.stproj") != std::string::npos);
+		CHECK(context.GetProject()->GetConfig().Name == "Star Quest");
+		CHECK(FileSystem::ReadText(directory / "Game.stproj") == "someone else's");
+
+		project.Run("project.close");
+		CHECK_FALSE(project.Execute("project.rename", { { "name", "Other" } }).Success);
+	}
+
+	TEST_CASE("A rename whose write cannot move the file is reported, and the next write moves it")
+	{
+		SettingsHarness project("ProjectRenameBlocked");
+		EditorContext& context = project.Context;
+		const std::filesystem::path directory = project.ProjectFile.parent_path();
+		// The new name is taken between the command's look and the write.
+		std::atomic<bool> block = true;
+		context.GetProjectFileWriter()->SetTestHook([&]()
+		{
+			if (block.exchange(false))
+				FileSystem::WriteText(directory / "Star Quest.stproj", "someone else's");
+		});
+		project.Run("project.rename", { { "name", "Star Quest" } });
+		REQUIRE(project.WaitForWrites());
+		CHECK(context.GetProjectFileState() == SettingsFileState::Unwritten);
+		CHECK(context.GetProjectFileError().find("Star Quest.stproj") != std::string::npos);
+		CHECK(FileSystem::ReadText(directory / "Star Quest.stproj") == "someone else's");
+		// The recent projects still lead to the file that is there.
+		CHECK(FileSystem::FromUTF8(project.Run("editor.recentProjects")["projects"][0]["path"].get<std::string>()).filename() == "Game.stproj");
+
+		REQUIRE(FileSystem::Remove(directory / "Star Quest.stproj"));
+		project.Run("project.save");
+		std::string error;
+		CHECK(Project::FindProjectFile(directory, &error) == directory / "Star Quest.stproj");
+		context.GetProjectFileWriter()->SetTestHook({});
+	}
+
+	TEST_CASE("project.rename reports the saves the old name's players keep")
+	{
+		const std::filesystem::path players = CreateTemporaryDirectory("ProjectRenamePlayers");
+		EditorContextSpecification specification = MakeSpecification(nullptr);
+		specification.PlayerDataDirectory = players;
+		WriterJobSystem jobs;
+		EditorContext context(specification);
+		EditorCommandRegistry commands;
+		const std::filesystem::path directory = CreateTemporaryDirectory("ProjectRenameSaves") / "Project";
+		RunCommandToCompletion(context, commands, "project.create", { { "directory", FileSystem::ToUTF8(directory) }, { "name", "Old Game" } });
+		// Looking creates nothing.
+		CHECK(RunCommandToCompletion(context, commands, "project.rename", { { "name", "Older Game" } })["saves"].is_null());
+		CHECK_FALSE(FileSystem::Exists(players / "Old Game"));
+		RunCommandToCompletion(context, commands, "project.rename", { { "name", "Old Game" } });
+
+		std::string error;
+		const std::filesystem::path saves = SaveDirectory::GetGameDirectory(players, "Old Game");
+		CHECK(saves == players / "Old Game" / "Saves");
+		REQUIRE(FileSystem::CreateDirectories(saves));
+		REQUIRE_MESSAGE(SaveFiles::Write(saves, "Slot 1", std::vector<uint8_t> { 1, 2 }, &error), error);
+		REQUIRE_MESSAGE(SaveFiles::Write(saves, "Slot 2", std::vector<uint8_t> { 3 }, &error), error);
+		const nlohmann::json renamed = RunCommandToCompletion(context, commands, "project.rename", { { "name", "New Game" } });
+		CHECK(renamed["saves"]["count"] == 2);
+		CHECK(FileSystem::FromUTF8(renamed["saves"]["directory"].get<std::string>()) == saves);
 	}
 
 	TEST_CASE("project.setGameInfo refuses a sub-asset texture and an icon source it cannot convert")

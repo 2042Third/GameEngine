@@ -120,7 +120,7 @@ namespace
 		"material.create", "material.set",
 		"navigation.bake", "navigation.clear",
 		"prefab.apply", "prefab.create", "prefab.edit", "prefab.endEdit", "prefab.instantiate", "prefab.revert", "prefab.unpack",
-		"project.save", "project.setCollisionLayers", "project.setExportSettings", "project.setGameInfo", "project.setSettings", "project.setStartScene",
+		"project.rename", "project.save", "project.setCollisionLayers", "project.setExportSettings", "project.setGameInfo", "project.setSettings", "project.setStartScene",
 		"scene.loadAdditive", "scene.new", "scene.open", "scene.save", "scene.saveAs", "scene.setSettings", "scene.unloadAdditive",
 		"script.add", "script.build", "script.create", "script.init", "script.load", "script.reload", "script.remove", "script.setField",
 		"ui.create",
