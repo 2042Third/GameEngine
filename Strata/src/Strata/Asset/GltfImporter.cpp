@@ -2410,8 +2410,8 @@ namespace Strata
 			std::vector<glm::mat4> m_JointRestModel; // Per joint, its rest transform relative to the model's root
 			AssetHandle m_SkeletonHandle = UUID::Null();
 			std::map<const cgltf_skin*, MeshSkinBinding> m_Skins; // Empty joints: the skin cannot be used
-			AssetHandle m_DefaultClip = UUID::Null();             // What the model's animator plays
 #if ST_WITH_ANIMATION
+			AssetHandle m_DefaultClip = UUID::Null(); // What the model's animator plays
 			Ref<Skeleton> m_Skeleton;
 #endif
 		};
