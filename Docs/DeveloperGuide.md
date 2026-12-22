@@ -702,6 +702,17 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
     goes through the semaphore**, `cmake --build` and its rebuilds alike, so a fifth build waits instead of swapping.
     `--slots-all` takes every slot (a perf hour with no build beside it). `--slots` changes the count only of a private
     semaphore (`--build-lock-directory`, the self-test's), so that every caller of the shared one counts four.
+  - **Builds yield the CPU:** a `--kind build` command and everything it starts run below the normal CPU priority, so
+    that a game or an editor someone uses beside background builds stays smooth: the compilers take only the time it
+    leaves. (Four builds of eight compilers each want more threads than the machine has, and at the normal priority a
+    game's threads wait their turn among them.) On Windows the command starts in `BELOW_NORMAL_PRIORITY_CLASS`, which
+    its children inherit, and with `MSBUILDDISABLENODEREUSE=1`: MSBuild would otherwise compile in idle nodes of an
+    earlier build, which keep the priority they were started at. On Linux and macOS it gets nice level 10. An otherwise
+    idle machine gives a build all its time. `--normal-cpu-priority` turns it off. What is timed never yields: the GPU
+    lock's commands and those that take every slot (`--slots-all`) run at the normal priority, on Windows also when
+    PerfLock itself was started below it. Only the PDB server (`mspdbsrv`) may run at another priority than its build:
+    builds share the one that runs, which keeps the priority of the build that started it, so a build at the normal
+    priority may wait for a server that yields, until the server ends by itself some minutes after the last build.
   - **Every agent calls the main checkout's copy** of the tool, never a worktree's, so that every caller follows one
     queue. Waiters are served fairly: each writes a ticket (arrival, pid, label, class) into the lock's directory and
     keeps it locked while it lives, and only the first live ticket tries to take the lock. `--priority` tickets (the GI
@@ -717,18 +728,20 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
     (Windows). A holder killed without a chance to clean up (`taskkill /F`, SIGKILL) takes the command with it on
     Windows (the job ends when its handle closes); on Linux and macOS the command holds the lock's descriptor, so the
     lock stays taken until the command ends. After a GPU command ends, what it left running is ended too; a build's
-    leftovers on Windows stay (MSBuild's nodes and the PDB server, which other builds share).
+    leftovers on Windows stay (the PDB server and, of a build at the normal priority, MSBuild's nodes, which other
+    builds share).
   - `--wait` (minutes, 30 by default) bounds the wait (exit 75), `--limit` (25 by default) the command (exit 124, the
     command and what it started ended); an interrupt exits 130; otherwise the command's exit code. `--status` lists
     both locks: their holders (a `--slots-all` waiter keeping slots says so) and the tickets in the order they will be
     served.
   - `--selftest` (CTest `StrataTools.PerfLock`, label `tools`) checks the standard streams and exit codes, also of a
-    windowed program, the usage errors and interrupts, and the queue with real processes under private locks and short
-    times (`--poll-seconds`, `--promote-minutes`): the default promotion of an hour, three waiters in arrival order,
-    priority first, a promoted normal waiter before a later priority one, a killed waiter's ticket and an old unwritten
-    one removed, a timed-out waiter, a fifth build waiting for one of four and a priority build before it (and
-    `--status` naming holders and queues), `--slots-all` ahead of later builders and giving its slots back to an earlier
-    ticket, a killed holder whose slot stays taken while its command runs, and a GPU command's leftovers ended.
+    windowed program, the CPU priorities (a build's command and its child below normal, the others' normal), the usage
+    errors and interrupts, and the queue with real processes under private locks and short times (`--poll-seconds`,
+    `--promote-minutes`): the default promotion of an hour, three waiters in arrival order, priority first, a promoted
+    normal waiter before a later priority one, a killed waiter's ticket and an old unwritten one removed, a timed-out
+    waiter, a fifth build waiting for one of four and a priority build before it (and `--status` naming holders and
+    queues), `--slots-all` ahead of later builders and giving its slots back to an earlier ticket, a killed holder whose
+    slot stays taken while its command runs, and a GPU command's leftovers ended.
 
 ### Look-dev harness
 
