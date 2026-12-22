@@ -139,6 +139,20 @@ A clip you made on the damaged character is still in your `.blend`. To bring it 
 4. Save it under a new name and save the `.blend`, as in step 4 above. Where a clip setup or a graph played the old
    clip, pick the one from the new file.
 
+## Clips kept beside a model
+
+A file named after a model with `.stkeys` added (`RobotExpressive.glb.stkeys`) holds the clips and clip names made for it
+outside its own file. Commit it to version control with the model: it cannot be made again from the model. Moving,
+renaming, deleting and restoring the model in the editor takes it along; when you copy a model with another program, copy
+both files. Deleting it gives the model back the clips of its own file.
+
+`clip.rename` gives a clip another name without touching the model, and whatever plays the clip still does. `clip.remove`
+takes a clip away that the file added, unless something uses it. Both are one undo step (an agent runs them, or you
+through StrataCLI).
+
+A file that holds only animations (Mixamo's **Without Skin**, clips exported alone) says "Animations only" in its Asset
+tab: it has nothing to place in a scene, and its clips play on any character whose bones have the same names.
+
 ## Import settings
 
 A model's Asset tab lists its import settings (Scale, levels of detail, texture size and compression, materials,

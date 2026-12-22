@@ -570,7 +570,8 @@ wait for the textures they name to load (to know which are grayscale), so `edito
 its root entity is the animator (`Animator` component: `Skeleton`, `Controller`, `Clip`, `Speed`, `Loop`, `PlayOnStart`,
 `ApplyRootMotion`, `CullingMode`), its skinned meshes follow it (`Skin`), and joints that carry rigid parts follow their
 joint (`AttachToJoint`). `animation.info {"asset": "Models/Hero.glb"}` lists the model's skeleton (joint names) and
-clips (handles, names, durations); `{"asset": <skeleton|clip|controller>}` describes one; `{"entity": "<id>"}` an
+clips (handles, names, durations, origin; `clip.rename {clip, name}` names one without touching the model, `clip.remove`
+takes away one that `<model>.stkeys` beside the model added); `{"asset": <skeleton|clip|controller>}` describes one; `{"entity": "<id>"}` an
 animator, and while playing its current state, normalized time, blending and parameter values. A controller is made
 and changed without writing JSON files:
 

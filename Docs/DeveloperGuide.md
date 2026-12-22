@@ -1885,6 +1885,28 @@ registration (and the tests'), and any a module registers. They hold for every p
   before a frame would be smaller than `TextureCooker::c_MinFlipbookCellTexels` (4) or of an odd size, so distant
   particles never blend the frames beside theirs. A grid that does not divide the image (after `MaxSize`) imports it as an
   ordinary image with a warning; frames whose odd size stops the mips early warn too. Importer version 8.
+- **Companions:** a file that belongs to a source and is no asset is a companion (`AssetImporter::GetCompanionExtensions`,
+  named by what follows the source's file name: a model's clips, `Robot.glb.stkeys`). It is no dependency like others: it
+  moves, is copied, deleted, trashed and restored with its source (also when another program moved the source and left it
+  behind), needs no new import when they move together, and what lies in its way at the destination refuses the move. An
+  import reads it with `ReadImportCompanion`, and only the sub-assets for which `IsFromCompanions` is true may depend on it:
+  when nothing but a companion changed, the manager calls `ImportCompanions`, which makes those alone, and keeps the rest
+  of the last import, so the two paths must make the same bytes, warnings (`ImportResult::CompanionWarnings`) and details
+  (`CompanionDetails`, for the editor) (`Asset.ModelClips` compares them). The editor reads and writes a companion through
+  `EditorAssetManager::GetCompanion` (any thread) and `ApplyCompanionWrite`, or `WriteCompanion` in one: a write names the
+  bytes it expects to replace and fails when another program or version control changed them.
+- **A re-import reloads only what it changed.** Import records keep the content hash of every stored form (`StoredHash`):
+  a form that comes out the same is neither written nor reloaded, so a model whose clips changed keeps its meshes and
+  textures on the GPU. An import that is asked for (`ReimportAsset*`) writes and reloads everything. Importers must
+  therefore be deterministic: the same input makes the same bytes.
+- **Clips beside a model** (`Asset/ModelClipFiles.h`, `GltfImporter`): `<model file>.stkeys` holds what was made for a
+  model outside its own file: keys from Blender (a small `.glb` per clip), mirrored clips, names given in Strata, and which
+  versions were removed. It cannot be made again from the model, so it is committed with it. A clip has three names: `Key`
+  (its asset handle, never changes), `Name` (what people see) and `Action` (Blender's). Merge rules: Blender's keys replace
+  the model's clip of the same key, other clips are added after the model's own, joints match by name, and what cannot be
+  used is a warning while the model keeps its own clip; the animator's default clip is always one of the model's own file.
+  Change the rules in `ModelClipFile` (`TakeActions`, `Rename`, `Remove`, `AddMirror`), never in the importer or a command. A
+  change of the format extends `Asset.ModelClipFile.Sweep`; one of the merge bumps `GltfImporter::GetVersion`.
 - Importers (`Asset/AssetImporter.h`, built-ins in `Asset/AssetImporters.cpp`) turn source files into
   the stored form, cached per handle in `<project>/.strata/Cache` (derived data, never committed). A
   cached import is redone when the source content, the import settings, the importer's `GetVersion()`
@@ -2498,6 +2520,11 @@ and a whole character built through commands ([A character's graph: the Third-Pe
 robot](#a-characters-graph-the-third-person-robot)). The commands and the graph editor are in the Editor section's
 [Animation commands](#animation-commands). The rules every part keeps:
 
+- **Clips are made at import.** Cubic splines' rotation keys are put on one side of the sphere
+  (`AnimationClip::AlignRotationKeys`: exporters negate keys with their tangents, and the spline between would swing
+  around). Mirrored clips (`ClipMirror`) take each joint's partner by name (`.L`/`.R`, `Left`/`Right`) and its turn away
+  from the skin's bind pose or the rest pose, whichever is the more symmetric, never the joints' local rotations: the two
+  sides' bones have different axes. Only the import has the skins, so nothing mirrors at run time.
 - **Poses are not entities.** An `AnimatorComponent` (skeleton, controller or clip, speed, loop, play on start, root
   motion, culling mode) owns a pose in the system; meshes follow it through a `SkinComponent` naming the animator, other
   entities through an `AttachToJointComponent`. Never create entities per joint or write joint transforms into the
@@ -6473,6 +6500,12 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   it makes in fractions, `droppedEvents`). Tracks and events take the document's form; every edit is checked against
   the source clip's duration (events may not end after it) and is one undo step through `ClipSetupEdit::SetData`; edits
   answer as `clip.info` does, `addEvent` and `moveEvent` with the event's track and new index.
+- **Commands on a model's clips** (the same file, `Editor/ModelClipEdit`): `clip.rename {clip, name}` and `clip.remove
+  {clip}` change the file of clips beside the model (Asset pipeline, "Clips beside a model"), never the model. They go
+  through `ModelClipEdit::Run`: the file is read, edited and written on an I/O job, the edit is one undo step
+  (`ModelClipAction`, which holds only the clips that changed and fails when they were changed since), and the command
+  answers once the clips are imported. A damaged file is refused, never written over. New commands on these clips use it.
+  `animation.info` on a model tells each clip's `origin` (Model, Blender, Mirror).
 
 ### Stepping a paused game
 
