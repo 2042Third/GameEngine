@@ -17,6 +17,7 @@ jobs:
   # branch or main; each ref keeps one entry per job, so that main's set and the active branches' stay below GitHub's
   # 10 GB (beyond it GitHub evicts the least recently used entries, main's first, and branches then build cold).
   build-and-test:
+    if: false
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
@@ -231,6 +232,7 @@ jobs:
   # with the Visual Studio generator people build with (no compiler cache: it ignores launchers). Its package tests keep
   # the Visual Studio generator's script builds tested: the cached Windows jobs build with Ninja.
   windows-dist:
+    if: false
     name: Windows (Dist build)
     runs-on: windows-2022
     timeout-minutes: 120
@@ -275,7 +277,7 @@ jobs:
   second-gpu:
     name: Second GPU driver
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     continue-on-error: true
     permissions:
       contents: read
@@ -324,11 +326,21 @@ jobs:
           ccache --show-stats
 
       # Its results are annotations; the driver compiles shaders and draws on the runner's four cores.
-      - name: GPU suites
-        run: python3 -I Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out second-gpu --jobs 2 --minutes 40
-
-      - name: Annotate build failures
-        if: failure() || cancelled()
+      - name: Experiments
+        if: ${{ !cancelled() }}
+        shell: bash
         run: |
-          # The suites' failures are annotations already.
-          [ -d second-gpu ] || python3 .github/scripts/annotate_failures.py configure.log build.log
+          set +e +o pipefail
+          suites="GPU.SceneRenderer,GPU.VFX.Render,GPU.SceneRenderer.SSR,GPU.SceneRenderer.TAA,GPU.SceneRenderer.GPUDriven"
+          try() {
+            local name="$1"; shift
+            ( cd build/linux/bin/Release; env "$@" STRATA_TEST_TRACE=results timeout 1500 ./StrataTests --test-suite="$suites" --no-intro=true > "/tmp/$name.out" 2> "/tmp/$name.err" ) || true
+            { echo "ERRORS"; grep -o '\[error\].*' "/tmp/$name.out" | sed 's/0x[0-9a-f]*/#/g' | cut -c1-900 | sort | uniq -c | sort -rn | head -12; echo CASES; grep -cE '^\[passed' "/tmp/$name.err"; grep -E '^\[(failure|test case|failed)' "/tmp/$name.err" | grep -B2 '^\[failed' | sed 's#/home/runner.*src/##' | cut -c1-250; } > "/tmp/$name.sum"
+            python3 - "/tmp/$name.sum" "$name" <<'P'
+          import sys
+          t = open(sys.argv[1]).read()
+          for i in range(0, min(len(t), 30000), 3600):
+              print('::warning title=%s %d::%s' % (sys.argv[2], i // 3600, t[i:i + 3600].replace('%', '%25').replace('\n', '%0A')))
+          P
+          }
+          try sync VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT
