@@ -441,8 +441,9 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
   process), never beside tests that run jobs. (Library files cut short never reach the loader: on Linux
   `DynamicLibrary::Load` refuses a file whose loadable segments end past its end before `dlopen` would fault reading
   them.) `StrataTests/CoreShards.json` lists them with their doctest filters (`Suites`, `Exclude`; `*` and `?`,
-  case-insensitive) and the suites of the own CTests (`OwnTests`); `StrataTests/CMakeLists.txt` makes the CTests from
-  it. `Testing.Shards` fails, naming them, on suites that run in no shard or in two (it reads the binary's
+  case-insensitive), the suites of the own CTests (`OwnTests`) and those only a tool runs (`NamedRuns`: never tests, only
+  runs that make something to look at); `StrataTests/CMakeLists.txt` makes the CTests from it. `Testing.Shards` fails,
+  naming them, on suites that run in no shard, own CTest or named run, or in two (it reads the binary's
   `--list-test-suites`), and on test cases outside any `TEST_SUITE`, which no shard's filter matches: **a new suite
   prefix gets a shard, and every test case a suite**. Filters for suites a build lacks are only reported (`World*` and
   `GameUI*` are there for wave 4's layers). Keep a shard under about a minute in Debug; split one that grows past it.
