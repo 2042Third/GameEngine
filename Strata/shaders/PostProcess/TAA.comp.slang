@@ -42,7 +42,9 @@ struct TemporalParameters
 	float ResampleWeight;        // The current frame's least weight halfway between the history's texels; 0 = off
 	float4 PreviousForward;        // xyz: the previous camera's forward; w: the depth scale of the rejection's margin
 	uint ReactiveMask;             // 1: the current frame weighs at least u_Reactive's value (effects wrote it this frame)
-	uint3 Padding;
+	uint Padding0; // Not a uint3, which SPIR-V would place at byte 80, past the 80 bytes the engine declares and sets
+	uint Padding1;
+	uint Padding2;
 };
 [[vk::push_constant]] ConstantBuffer<TemporalParameters> u_Temporal;
 
