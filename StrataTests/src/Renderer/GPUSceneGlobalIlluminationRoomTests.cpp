@@ -3009,18 +3009,6 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 
 namespace
 {
-	// Asks for global illumination in the scene's Post Process (AddNeutralPostProcess's), at an intensity.
-	void SetGlobalIllumination(Scene& scene, bool asked, float intensity = 1.0f)
-	{
-		auto view = scene.GetRegistry().view<PostProcessComponent>();
-		REQUIRE(view.size() == 1);
-		scene.GetRegistry().patch<PostProcessComponent>(view.front(), [&](PostProcessComponent& postProcess)
-		{
-			postProcess.GlobalIllumination = asked;
-			postProcess.GlobalIlluminationIntensity = intensity;
-		});
-	}
-
 	ReadbackImage ReadImage(nvrhi::ITexture* texture)
 	{
 		ReadbackImage image;
