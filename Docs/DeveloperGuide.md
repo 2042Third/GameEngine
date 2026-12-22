@@ -7403,7 +7403,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 - **The depth textures** stay below 1 GiB each (`ShadowCascades::c_MapTextureByteLimit`): the cascades share one array while
   it is smaller, else two (`ShadowCascades::GetNearMapLayers`: 3 + 2 layers of 8192). On the RTX 5090 (driver 621.01) a
   D32 texture of 1 GiB or more is cleared, drawn and read at full memory bandwidth, as if its depth were not compressed:
-  five 8192 layers in one texture took 4.19 ms of `GPU.Shadows` in the First Person sample, in two 0.77 ms, with the same
+  five 8192 layers in one texture took 4.2 ms of `GPU.Shadows` in the First Person sample, in two 0.71 ms, with the same
   pixels. Only the size matters, not the layers or the resolution, so **keep every new large depth target below 1 GiB**
   too. Everything on the CPU that names a map (framebuffers, clears, tests) asks `SceneRenderer::GetShadowMapLayer(cascade)`
   for its texture and layer; in shaders only `CompareShadowMap` chooses (`u_ShadowMap`, scene SRV 7, and `u_ShadowMapFar`,
@@ -7512,10 +7512,11 @@ lights, Post Process and the sky), and never a resolution below the output's.
     0.7.0 where its fit had crowded a few receivers: the Physics Playground's and Third-Person's high editor views (0.57
     and 0.31 to 0.96, still under a pixel), the showcase's shot 5 past a door post 0.3 m away (0.88 to 1.48, p90 1.24 to
     2.09; four cascades: 2.28 and 9.93) and its macro shot of what lies within 0.5 m at 30 degrees (1.24 to 8.35; four
-    cascades: 15.3; no shadow edge shows in it). The cost is memory: five 8192 layers take 1.25 GiB (in two textures: "The depth textures"), with about 106 MiB
-    of depth ranges beside; in time the 100,000-cube 4K perf case redraws every cascade in 2.81 ms at High (four
-    cascades: 2.49; 0.7.0's fit at 4096: 2.68; the near cascade's clear, depth ranges and casters cost the 0.32 ms) and
-    0.36 ms at Medium (1.80: the fit spread all four cascades over the grid; the spheres hold only its near part in the
+    cascades: 15.3; no shadow edge shows in it). The cost is memory: five 8192 layers take 1.25 GiB (in two textures: "The
+    depth textures"), with about 106 MiB of depth ranges beside; in time the 100,000-cube 4K perf case redraws every
+    cascade in 1.21 ms at High (2.60 in one depth texture with the ranges built by loads; then, four cascades instead of five saved 0.32 ms) and
+    0.35 ms at Medium (some runs of the same build draw all geometry about 1.35 times slower, the prepass too: 1.60 and
+    0.49 ms; compare `GPU.Prepass` before comparing runs) (1.80: the fit spread all four cascades over the grid; the spheres hold only its near part in the
     first ones).
   - **Caching:** the cascade cache's keys hold the camera, the light and the boxes (`PrepareShadowCache`), so a moving camera
     draws its layers again (their squares moved, and the casters' levels of detail follow the camera) and a still one keeps
