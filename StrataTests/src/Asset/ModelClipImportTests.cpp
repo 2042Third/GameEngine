@@ -2,6 +2,7 @@
 
 #include "Animation/SkinnedGltf.h"
 #include "Strata/Animation/AnimationClip.h"
+#include "Strata/Animation/ClipMirror.h"
 #include "Strata/Animation/Skeleton.h"
 #include "Strata/Asset/EditorAssetManager.h"
 #include "Strata/Asset/GltfImporter.h"
@@ -297,6 +298,105 @@ TEST_SUITE("Asset.ModelClips")
 		CHECK(project.Manager->GetImportInfo(project.Model).SubAssets == before);
 		CHECK(project.GetInterpolation("Animation/Wave") == AnimationInterpolation::Linear);
 		CHECK(project.Load<Mesh>("Mesh/0") == mesh);
+	}
+
+	TEST_CASE("The sample's robot keeps every handle beside its clips, and its mirrored clips are mirror images")
+	{
+		ScopedJobSystem jobs;
+		const std::filesystem::path root = Tests::CreateTemporaryDirectory("ModelClipRobot");
+		std::string error;
+		const std::filesystem::path sample = Tests::CopySampleProject("ThirdPerson", &error);
+		REQUIRE_MESSAGE(!sample.empty(), error);
+		EditorAssetManagerSpecification specification;
+		specification.AssetDirectory = root / "Assets";
+		specification.CacheDirectory = root / "Cache";
+		specification.WatchFiles = false;
+		const std::filesystem::path model = specification.AssetDirectory / "Robot.glb";
+		for (const std::string extension : { "", ".meta" })
+		{
+			const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(sample / "Assets" / "Models" / "Robot" / ("RobotExpressive.glb" + extension));
+			REQUIRE(bytes);
+			REQUIRE(FileSystem::WriteBytes(FileSystem::FromUTF8(FileSystem::ToUTF8(model) + extension), *bytes));
+		}
+		const Ref<EditorAssetManager> manager = CreateRef<EditorAssetManager>(specification);
+		manager->Scan();
+		const AssetHandle robot = manager->FindAssetByPath("Robot.glb");
+		REQUIRE(robot.IsValid());
+		const std::vector<AssetHandle> before = manager->GetImportInfo(robot).SubAssets;
+		const std::vector<std::string> warnings = manager->GetImportInfo(robot).Warnings;
+
+		// Every clip of the robot, and its mirror image.
+		ModelClipFile file;
+		std::vector<std::string> names;
+		for (AssetHandle handle : before)
+		{
+			const std::optional<AssetMetadata> metadata = manager->GetMetadata(handle);
+			REQUIRE(metadata);
+			if (metadata->Type != AssetType::AnimationClip)
+				continue;
+			names.push_back(metadata->Name);
+			ModelClip mirror;
+			mirror.Key = metadata->Name + " Mirrored";
+			mirror.Name = mirror.Key;
+			mirror.Origin = ModelClipOrigin::Mirror;
+			mirror.MirrorOf = metadata->SubAssetKey.substr(ModelClipFile::c_SubAssetPrefix.size());
+			file.Clips.push_back(mirror);
+		}
+		REQUIRE(names.size() == 14);
+		REQUIRE(FileSystem::WriteBytes(FileSystem::FromUTF8(FileSystem::ToUTF8(model) + ".stkeys"), file.Serialize()));
+		REQUIRE_MESSAGE(manager->SetImportSettingsInBackground(robot, nlohmann::json::object(), &error), error);
+		manager->WaitForImports();
+		manager->Update();
+		const AssetImportInfo info = manager->GetImportInfo(robot);
+		CHECK(info.Warnings == warnings);
+		REQUIRE(info.SubAssets.size() == before.size() + names.size());
+		for (AssetHandle handle : before)
+			CHECK(std::find(info.SubAssets.begin(), info.SubAssets.end(), handle) != info.SubAssets.end());
+
+		const auto load = [&](const std::string& key) { return manager->LoadAssetSync(DeriveSubAssetHandle(robot, key)); };
+		const Ref<Skeleton> skeleton = std::static_pointer_cast<Skeleton>(load("Skeleton"));
+		REQUIRE(skeleton);
+		const std::vector<std::string>& joints = skeleton->GetJointNames();
+		const std::vector<JointIndex> partners = ClipMirror::FindPartners(joints);
+		const auto getPositions = [&](const AnimationClip& clip, float time)
+		{
+			std::vector<JointPose> pose = skeleton->GetRestPose();
+			clip.Sample(clip.Bind(*skeleton), time, pose);
+			std::vector<glm::mat4> transforms(pose.size());
+			skeleton->ComputeModelTransforms(pose, transforms);
+			return transforms;
+		};
+		// The figure is 4.4 units tall. Its two sides are not built the same, so the hands keep a little of the difference.
+		float legs = 0.0f;
+		float rest = 0.0f;
+		for (const std::string& name : names)
+		{
+			const Ref<AnimationClip> clip = std::static_pointer_cast<AnimationClip>(load("Animation/" + name));
+			const Ref<AnimationClip> mirrored = std::static_pointer_cast<AnimationClip>(load("Animation/" + name + " Mirrored"));
+			REQUIRE(clip);
+			REQUIRE(mirrored);
+			for (int step = 0; step <= 24; step++)
+			{
+				const float time = clip->GetDuration() * static_cast<float>(step) / 24.0f;
+				const std::vector<glm::mat4> source = getPositions(*clip, time);
+				const std::vector<glm::mat4> image = getPositions(*mirrored, time);
+				for (size_t joint = 0; joint < source.size(); joint++)
+				{
+					// The poles only aim the knees: no vertex follows them.
+					if (joints[joint].find("Pole") != std::string::npos)
+						continue;
+					glm::vec3 expected = source[partners[joint]][3];
+					expected.x = -expected.x;
+					const float distance = glm::length(glm::vec3(image[joint][3]) - expected);
+					const bool isLeg = joints[joint].find("Leg") != std::string::npos || joints[joint].starts_with("Foot");
+					float& largest = isLeg ? legs : rest;
+					largest = std::max(largest, distance);
+				}
+			}
+		}
+		MESSAGE("Largest distances from the mirror image: legs ", legs, ", the rest ", rest);
+		CHECK(legs < 0.02f);
+		CHECK(rest < 0.13f);
 	}
 
 	TEST_CASE("Importing the clips alone leaves what importing the whole model makes")
