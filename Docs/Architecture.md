@@ -3405,7 +3405,8 @@ is the `strata-scripting` skill. The layers:
   answer to the unsaved-changes question then: Copy as script leaves it out of their commands, and Re-run of a command
   that takes `force` asks again (`EditorShell::RequestDiscardChanges`). `EditorShell::ShowActivity(entry)`
   selects and reveals an entry (the viewport's agent chip, the toasts). The status bar's pills (play state, frame,
-  assets, automation, scripts, input holds, errors) choose between their full texts and compact ones
+  assets, automation, scripts, physics, input holds, errors) stand in this order, those that come and go for a moment
+  (loading, saving) after them, so that what a person reads never moves. All but these two choose between their full texts and compact ones
   (`EditorLayer::StatusPillText`) by the width the full texts took side by side in the previous frame, compact while
   that overflows the bar and full again once it fits with a margin of two font sizes, so a frame time's digits cannot
   make them flicker; `Editor.UI` checks that every pill shows within 1600x900 pixels at 150% (compact) and, with full
@@ -3607,7 +3608,7 @@ is the `strata-scripting` skill. The layers:
   deferred, one frame after the swap so that its `frameTimes` include the frame that swapped the scene in;
   `GetSceneLoadStatus` (and `editor.status`'s `sceneLoad`, `scene.loadStatus`) report its progress, the viewport draws a
   card with it over the image (`ViewportPanel::DrawSceneLoadOverlay`: the step, reading the scene or loading what it uses,
-  and the share done) and the assets pill counts it. `OpenScene` and `WaitForSceneLoad` wait for the load (tools and
+  and the share done) and the status bar's loading pill counts it. `OpenScene` and `WaitForSceneLoad` wait for the load (tools and
   tests).
   A project's start scene opens the same way (`BeginOpenProject`, the status's `StartScene`): the project is open at once
   with an empty, read-only scene that the start scene replaces; `project.open` and `project.openSample` answer once it is in

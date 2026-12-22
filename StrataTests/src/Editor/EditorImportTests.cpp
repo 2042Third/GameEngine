@@ -34,6 +34,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
@@ -606,37 +607,63 @@ TEST_SUITE("Editor.ImportSettings")
 		CHECK(assets->GetAssetState(font) == AssetState::Ready);
 	}
 
-	TEST_CASE("The assets pill counts the imports running in the background")
+	TEST_CASE("While imports run in the background a pill counts them, and the status bar's other pills stay where they are")
 	{
 		RegisterGatedImporter();
 		Tests::ScopedJobSystem jobs(2, 2);
-		Tests::HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f });
-		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("EditorImportPill") / "Game";
-		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(directory) }, { "name", "Game" } });
-		const std::filesystem::path external = directory.parent_path() / "External" / "Slow.stgated";
-		REQUIRE(FileSystem::CreateDirectories(external.parent_path()));
-		REQUIRE(FileSystem::WriteBytes(external, std::vector<uint8_t> { 's' }));
-		GatedImporter::SetGate(true);
-		const std::optional<UUID> asset = UUID::FromString(
-			editor.RunToCompletion("asset.import", { { "file", FileSystem::ToUTF8(external) }, { "directory", "Data" } })["asset"].get<std::string>());
-		REQUIRE(asset);
-		editor.Frames(2);
-		CHECK(editor.GetPillText("Status.Assets").find("importing") == std::string::npos);
+		// A window with room for every pill, then one in which the pills that stay just fit with their full texts: there the
+		// loading pill takes the little room left, and does not make the others shorter.
+		float width = 1600.0f;
+		for (int window = 0; window < 2; window++)
+		{
+			CAPTURE(width);
+			Tests::HarnessEditor editor({ ImVec2(width, 900.0f), 1.0f });
+			const std::filesystem::path directory = Tests::CreateTemporaryDirectory("EditorImportPill") / "Game";
+			editor.Run("project.create", { { "directory", FileSystem::ToUTF8(directory) }, { "name", "Game" } });
+			const std::filesystem::path external = directory.parent_path() / "External" / "Slow.stgated";
+			REQUIRE(FileSystem::CreateDirectories(external.parent_path()));
+			REQUIRE(FileSystem::WriteBytes(external, std::vector<uint8_t> { 's' }));
+			GatedImporter::SetGate(true);
+			const std::optional<UUID> asset = UUID::FromString(
+				editor.RunToCompletion("asset.import", { { "file", FileSystem::ToUTF8(external) }, { "directory", "Data" } })["asset"].get<std::string>());
+			REQUIRE(asset);
+			editor.Frames(3);
+			CHECK_FALSE(UI::ItemProbe::Find("Status.Loading").has_value());
+			CHECK(editor.GetPillText("Status.Assets").find(" MB") != std::string::npos);
 
-		// While the import waits at the gate, the pill says so first.
-		GatedImporter::SetGate(false);
-		EditorAssetManager* assets = editor.Context().GetAssetManager();
-		REQUIRE(assets);
-		REQUIRE(assets->ReimportAssetInBackground(*asset));
-		REQUIRE(Tests::WaitUntil([]() { return GatedImporter::IsWaiting(); }, std::chrono::seconds(20)));
-		editor.Frames(2);
-		const std::string pill = editor.GetPillText("Status.Assets");
-		CHECK_MESSAGE(pill.rfind("1 importing", 0) == 0, pill);
+			const auto measurePlaces = []()
+			{
+				std::vector<float> places;
+				for (const char* pill : { "Status.PlayState", "Status.Frame", "Status.Assets", "Status.Automation", "Status.Scripts" })
+				{
+					CAPTURE(pill);
+					const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(pill);
+					REQUIRE(item.has_value());
+					places.push_back(item->Min.x);
+					places.push_back(item->Max.x);
+				}
+				return places;
+			};
+			const std::vector<float> places = measurePlaces();
 
-		GatedImporter::SetGate(true);
-		REQUIRE(editor.FramesUntil([&]() { return assets->GetPendingImportCount() == 0; }));
-		editor.Frames(1);
-		CHECK(editor.GetPillText("Status.Assets").find("importing") == std::string::npos);
+			// The import waits at the gate.
+			GatedImporter::SetGate(false);
+			EditorAssetManager* assets = editor.Context().GetAssetManager();
+			REQUIRE(assets);
+			REQUIRE(assets->ReimportAssetInBackground(*asset));
+			REQUIRE(Tests::WaitUntil([]() { return GatedImporter::IsWaiting(); }, std::chrono::seconds(20)));
+			editor.Frames(3);
+			CHECK(editor.GetPillText("Status.Loading") == "1 importing");
+			CHECK(measurePlaces() == places);
+
+			GatedImporter::SetGate(true);
+			REQUIRE(editor.FramesUntil([&]() { return assets->GetPendingImportCount() == 0; }));
+			editor.Frames(3);
+			CHECK(measurePlaces() == places);
+			CHECK_FALSE(UI::ItemProbe::Find("Status.Loading").has_value());
+			// The bar's margins and what it keeps before it shows full texts again.
+			width = std::ceil(places.back() + 4.0f * ImGui::GetFontSize());
+		}
 	}
 
 	TEST_CASE("A failed background import fails the command, and closing the project ends it")

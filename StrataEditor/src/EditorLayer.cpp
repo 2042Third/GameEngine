@@ -109,8 +109,10 @@ namespace Strata
 		constexpr size_t c_FramePillCompactSlots = 5;
 		// The assets pill's loaded memory without budgets (no graphics device), up to 9999.9 MB.
 		constexpr std::string_view c_AssetsPillMegabytes = "0000.0";
-		// The saving pill's percent, and the seconds a script build has run (up to 999), in slots of their own.
-		constexpr std::string_view c_SavingPillPercent = "000";
+		// The assets pill's counts, up to 9999 (a larger project's in slots as wide as its registered assets' count).
+		constexpr uint64_t c_AssetsPillCount = 9999;
+		// The percent of the saving and loading pills, and the seconds a script build has run (up to 999), in slots of their own.
+		constexpr std::string_view c_StatusPillPercent = "000";
 		constexpr std::string_view c_BuildPillSeconds = "000";
 
 		// The default layout, as fractions of the dock space: the viewport gets over 45% of a 3840 x 2054 window at 150%.
@@ -2620,15 +2622,15 @@ namespace Strata
 		}
 
 		ImGui::SameLine();
+		// The pills that always show come first and those that come and go after them, so that nothing a person looks at moves
+		// when one does; last what happens for a moment (a scan, a scene that opens, imports, saves), which comes most often.
 		DrawFramePill();
 		DrawAssetsPill();
-		DrawSavingPill();
-		DrawPhysicsPill();
-
 		ImGui::SameLine();
 		bool showConsole = DrawAutomationPill();
 		ImGui::SameLine();
 		showConsole |= DrawScriptsPill();
+		DrawPhysicsPill();
 
 		// Keys a tool holds stay down after it disconnects: show them, with a way out that does not need the tool.
 		if (const SimulatedInput& simulated = m_Context.GetSimulatedInput(); simulated.HasHolds())
@@ -2659,6 +2661,8 @@ namespace Strata
 		if (showConsole)
 			m_Panels.Focus(EditorPanels::c_Console);
 
+		DrawLoadingPill();
+		DrawSavingPill();
 		DrawKeyHints();
 	}
 
@@ -2893,27 +2897,13 @@ namespace Strata
 		// memory when no pool has a budget (no device).
 		const std::optional<AssetMemoryPool> shownPool = GetMostPressuredPool(stats);
 		const BudgetPressure pressure = GetWorstPoolPressure(stats);
-		// What happens for a while comes first, at its own width (it comes and goes with a scan, an open or imports).
-		std::string prefix;
-		// Imports in the background (a project opened with assets to import): their assets stream in once they finish.
-		const uint32_t importing = m_Context.GetAssetManager()->GetPendingImportCount();
-		if (importing > 0)
-			prefix = fmt::format("{} importing{}", importing, c_Separator);
-		// A scene being opened (scene.open, a project's start scene) loads with everything it uses: the largest load while it
-		// lasts. Its progress counts its document as it is read, then what it uses in bytes.
-		if (m_Context.IsSceneLoading() && !m_Context.IsScanningAssets())
-			prefix = fmt::format("Opening scene {:.0f}%{}{}", std::floor(m_Context.GetSceneLoadStatus().Progress * 100.0f), c_Separator, prefix);
-		// The project's assets being scanned in the background come first: what needs them waits for it.
-		const std::optional<AssetScanProgress> scan = m_Context.GetAssetScanProgress();
-		if (scan)
-			prefix = FormatAssetScan(*scan) + c_Separator + prefix;
-
 		// The numbers change as assets stream (a camera that moves, a world's cells), so the pill keeps one width and the pills
-		// after it stay in place: the counts are right-aligned in slots as wide as the registered assets' count, the memory in
+		// after it stay in place: the counts are right-aligned in slots as wide as the registered assets' count (at least
+		// c_AssetsPillCount: a scan and imports register assets as they go), the memory in
 		// use in one as wide as the largest budget, the pool's name and the budget in slots as wide as the widest of theirs.
 		const std::string ready = fmt::format("{}", stats.LoadedAssets);
 		const std::string loading = fmt::format("{}", stats.LoadingAssets);
-		const float countWidth = UI::CalcCountWidth(stats.RegisteredAssets);
+		const float countWidth = UI::CalcCountWidth(std::max<uint64_t>(stats.RegisteredAssets, c_AssetsPillCount));
 		uint64_t largestBudgetMB = 0;
 		for (AssetMemoryPool pool : c_AssetMemoryPools)
 		{
@@ -2935,8 +2925,7 @@ namespace Strata
 		{
 			usedMB = fmt::format("{:.1f}", static_cast<double>(stats.LoadedMemory) / c_BytesPerMB);
 		}
-		std::array<UI::TextSlot, 12> slots = {
-			UI::TextSlot { prefix },
+		std::array<UI::TextSlot, 11> slots = {
 			UI::TextSlot { ready, countWidth, true },
 			UI::TextSlot { " ready" },
 			UI::TextSlot { c_Separator },
@@ -2945,7 +2934,7 @@ namespace Strata
 			UI::TextSlot { c_Separator }
 		};
 		// Compact, without the memory (the tooltip lists every pool; the color still says how full the budgets are).
-		constexpr size_t compactSlots = 6;
+		constexpr size_t compactSlots = 5;
 		size_t slotCount = compactSlots + 1;
 		if (shownPool)
 		{
@@ -2974,23 +2963,6 @@ namespace Strata
 		{
 			std::string tooltip = stats.FailedAssets > 0 ? fmt::format("{} assets failed to load (see the Console or the Streaming panel).", stats.FailedAssets)
 				: fmt::format("Assets ready and streaming in; {} are registered.", stats.RegisteredAssets);
-			if (scan)
-			{
-				tooltip += " The project's assets are being scanned: edits, asset commands and the start scene wait until every asset is "
-					"registered.";
-			}
-			if (importing > 0)
-			{
-				tooltip += fmt::format(" {} {} importing in the background: {} once imported.", importing, importing == 1 ? "asset is" : "assets are",
-					importing == 1 ? "it loads" : "they load");
-			}
-			if (m_Context.IsSceneLoading())
-			{
-				const EditorSceneLoadStatus& load = m_Context.GetSceneLoadStatus();
-				tooltip += fmt::format(" A scene is being opened ({:.0f}% of it and what it uses is in; {}); it replaces the edited scene once all of it is.",
-					std::floor(load.Progress * 100.0f), load.State == SceneLoadState::LoadingScene ? "its document is being read"
-					: load.State == SceneLoadState::Preparing ? "its view is being prepared" : "what it uses is loading");
-			}
 			if (!shownPool)
 			{
 				tooltip += fmt::format(" Loaded assets use {}; the pools have no budgets (no graphics device).", FormatMegabytes(stats.LoadedMemory));
@@ -3014,6 +2986,90 @@ namespace Strata
 			m_Panels.Focus(EditorPanels::c_Streaming);
 	}
 
+	bool EditorLayer::FitsStatusBar(float width)
+	{
+		return width <= ImGui::GetContentRegionAvail().x;
+	}
+
+	void EditorLayer::DrawLoadingPill()
+	{
+		const EditorAssetManager* assets = m_Context.GetAssetManager();
+		if (!assets)
+			return;
+		// The project's assets being scanned in the background come first: what needs them waits for it, also the start scene.
+		const std::optional<AssetScanProgress> scan = m_Context.GetAssetScanProgress();
+		// A scene being opened (scene.open, a project's start scene) loads with everything it uses: the largest load while it
+		// lasts. Its progress counts its document as it is read, then what it uses in bytes.
+		const bool opening = m_Context.IsSceneLoading() && !m_Context.IsScanningAssets();
+		// Imports in the background (a project opened with assets to import): their assets stream in once they finish.
+		const uint32_t importing = assets->GetPendingImportCount();
+		m_LoadingPillImports = importing > 0 ? std::max(m_LoadingPillImports, importing) : 0;
+		if (!scan && !opening && importing == 0)
+			return;
+
+		// The numbers in slots of their own, as wide as they get, so that the pill keeps its width while they count.
+		const std::string scanText = scan ? FormatAssetScan(*scan) : std::string();
+		std::string scanPattern = scan ? FormatAssetScan({ scan->Phase, std::max<uint64_t>(scan->Total, c_AssetsPillCount), scan->Total }) : std::string();
+		std::replace_if(scanPattern.begin(), scanPattern.end(), [](char character) { return character >= '0' && character <= '9'; }, '0');
+		const std::string percent = fmt::format("{:.0f}", std::floor(m_Context.GetSceneLoadStatus().Progress * 100.0f));
+		const float percentWidth = UI::CalcDigitsWidth(c_StatusPillPercent);
+		const std::string imports = fmt::format("{}", importing);
+		const float importsWidth = UI::CalcCountWidth(m_LoadingPillImports);
+		std::vector<UI::TextSlot> full;
+		std::vector<UI::TextSlot> compact; // The first of them alone
+		if (scan)
+		{
+			full.push_back({ scanText, UI::CalcDigitsWidth(scanPattern) });
+			compact.push_back({ "Scanning" });
+		}
+		else if (opening)
+		{
+			full = { { "Opening scene " }, { percent, percentWidth, true }, { "%" } };
+			compact = { { "Opening " }, { percent, percentWidth, true }, { "%" } };
+		}
+		if (importing > 0)
+		{
+			if (!full.empty())
+				full.push_back({ c_Separator });
+			for (std::vector<UI::TextSlot>* slots : { &full, &compact })
+			{
+				if (slots == &compact && !compact.empty())
+					continue;
+				slots->push_back({ imports, importsWidth, true });
+				slots->push_back({ " importing" });
+			}
+		}
+		ImGui::SameLine();
+		// Not counted among the pills that decide on compact texts (CountStatusPill): those would change as this one comes and
+		// goes. It takes what room they leave.
+		const bool showFull = FitsStatusBar(UI::CalcPillWidth(Icons::LoaderCircle, full));
+		const bool clicked = UI::Pill("Status.Loading", Icons::LoaderCircle, showFull ? full : compact, UI::GetThemeColors().Info);
+		if (UI::IsTooltipDue())
+		{
+			std::string tooltip;
+			if (scan)
+			{
+				tooltip += "The project's assets are being scanned: edits, asset commands and the start scene wait until every asset is "
+					"registered.\n";
+			}
+			if (importing > 0)
+			{
+				tooltip += fmt::format("{} {} importing in the background: {} once imported.\n", importing, importing == 1 ? "asset is" : "assets are",
+					importing == 1 ? "it loads" : "they load");
+			}
+			if (m_Context.IsSceneLoading())
+			{
+				const EditorSceneLoadStatus& load = m_Context.GetSceneLoadStatus();
+				tooltip += fmt::format("A scene is being opened ({:.0f}% of it and what it uses is in; {}); it replaces the edited scene once all of it is.\n",
+					std::floor(load.Progress * 100.0f), load.State == SceneLoadState::LoadingScene ? "its document is being read"
+					: load.State == SceneLoadState::Preparing ? "its view is being prepared" : "what it uses is loading");
+			}
+			UI::Tooltip(tooltip + "Click to open the Streaming panel.");
+		}
+		if (clicked)
+			m_Panels.Focus(EditorPanels::c_Streaming);
+	}
+
 	void EditorLayer::DrawSavingPill()
 	{
 		// The documents' saves: the project file's writes take a moment, and one that fails posts a notification.
@@ -3023,7 +3079,7 @@ namespace Strata
 		const DocumentSaveStatus& first = saves.front();
 		// The percent right-aligned in a slot of its own, so the pills after it stay in place while the save goes on.
 		const std::string percent = fmt::format("{:.0f}", std::floor(first.Progress * 100.0f));
-		const float percentWidth = UI::CalcDigitsWidth(c_SavingPillPercent);
+		const float percentWidth = UI::CalcDigitsWidth(c_StatusPillPercent);
 		const std::string saving = fmt::format("Saving '{}' ", first.Label);
 		const std::string queued = saves.size() > 1 ? fmt::format("{}{} more queued", c_Separator, saves.size() - 1) : std::string();
 		const std::array<UI::TextSlot, 4> text = {
@@ -3031,7 +3087,7 @@ namespace Strata
 		};
 		const std::array<UI::TextSlot, 3> compact = { UI::TextSlot { "Saving " }, UI::TextSlot { percent, percentWidth, true }, UI::TextSlot { "%" } };
 		ImGui::SameLine();
-		const bool showCompact = CountStatusPill(UI::CalcPillWidth(Icons::Save, text));
+		const bool showCompact = !FitsStatusBar(UI::CalcPillWidth(Icons::Save, text)); // As the loading pill
 		const bool clicked = UI::Pill("Status.Saving", Icons::Save, showCompact ? std::span<const UI::TextSlot>(compact) : std::span<const UI::TextSlot>(text),
 			UI::GetThemeColors().Info);
 		if (UI::IsTooltipDue())
@@ -3100,8 +3156,14 @@ namespace Strata
 					m_AutomationPillCompactText = fmt::format("{} agents", m_AutomationClients.size());
 				}
 			}
-			UI::Pill("Status.Automation", Icons::Bot, StatusPillText(Icons::Bot, m_AutomationPillText, m_AutomationPillCompactText),
-				m_AutomationClients.empty() ? colors.TextSecondary : colors.Info);
+			// In a slot as wide as the widest text it has had: a client that connects for each command (StrataCLI call) would move
+			// the pills after it twice a command.
+			m_AutomationPillWidth = std::max(m_AutomationPillWidth, ImGui::CalcTextSize(m_AutomationPillText.c_str()).x / ImGui::GetFontSize());
+			m_AutomationPillCompactWidth = std::max(m_AutomationPillCompactWidth, ImGui::CalcTextSize(m_AutomationPillCompactText.c_str()).x / ImGui::GetFontSize());
+			const std::array<UI::TextSlot, 1> text = { UI::TextSlot { m_AutomationPillText, m_AutomationPillWidth * ImGui::GetFontSize() } };
+			const std::array<UI::TextSlot, 1> compact = { UI::TextSlot { m_AutomationPillCompactText, m_AutomationPillCompactWidth * ImGui::GetFontSize() } };
+			const bool showCompact = CountStatusPill(UI::CalcPillWidth(Icons::Bot, text));
+			UI::Pill("Status.Automation", Icons::Bot, showCompact ? compact : text, m_AutomationClients.empty() ? colors.TextSecondary : colors.Info);
 			if (UI::IsTooltipDue())
 			{
 				std::string tooltip = fmt::format("Tools and AI agents control this editor through StrataCLI (or its MCP server, StrataCLI mcp), which "

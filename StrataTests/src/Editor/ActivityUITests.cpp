@@ -551,6 +551,37 @@ TEST_SUITE("Editor.UI.Activity")
 		CHECK_FALSE(activity->Hidden);
 	}
 
+	TEST_CASE("Clients that come and go, as StrataCLI does for each command, move no pill of the status bar")
+	{
+		const std::filesystem::path sessions = CreateTemporaryDirectory("ActivityPillSessions");
+		ScopedEnvironmentVariable sessionOverride("STRATA_SESSION_DIR", FileSystem::ToUTF8(sessions));
+		HarnessEditor editor({}, WithFeatureProject("ActivityPill"), {}, true);
+		editor.Frames(2);
+		const std::vector<EditorSessionInfo> found = EditorSession::FindSessions(sessions);
+		REQUIRE(found.size() == 1);
+		const auto findScripts = []()
+		{
+			const std::optional<UI::ItemProbe::Item> pill = UI::ItemProbe::Find("Status.Scripts");
+			return pill ? pill->Min.x : -1.0f;
+		};
+		std::optional<float> place;
+		for (int call = 0; call < 2; call++)
+		{
+			RpcClient client;
+			REQUIRE_MESSAGE(client.Connect(found[0].Address, found[0].Port, found[0].Token, std::chrono::milliseconds(5000), "StrataCLI"), client.GetLastError());
+			REQUIRE(editor.FramesUntil([&editor]() { return editor.GetPillText("Status.Automation") == "Agent connected \xC2\xB7 StrataCLI"; }));
+			editor.Frames(1);
+			if (!place)
+				place = findScripts();
+			CHECK(findScripts() == *place);
+			client.Close();
+			REQUIRE(editor.FramesUntil([&editor]() { return editor.GetPillText("Status.Automation").find("no agent") != std::string::npos; }));
+			editor.Frames(1);
+			CHECK(findScripts() == *place);
+		}
+		CHECK(*place > 0.0f);
+	}
+
 	TEST_CASE("An agent shows in the automation pill, a viewport chip and an outline of what it changed")
 	{
 		const std::filesystem::path sessions = CreateTemporaryDirectory("ActivityPresenceSessions");

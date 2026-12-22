@@ -258,7 +258,7 @@ TEST_SUITE("Editor.SceneLoad")
 		REQUIRE(bar.has_value());
 		CHECK(bar->Frame == ImGui::GetFrameCount());
 		CHECK(bar->Text.find("Reading the scene") != std::string::npos);
-		const std::optional<UI::ItemProbe::Item> pill = UI::ItemProbe::Find("Status.Assets");
+		const std::optional<UI::ItemProbe::Item> pill = UI::ItemProbe::Find("Status.Loading");
 		REQUIRE(pill.has_value());
 		CHECK(pill->Text.find("Opening scene") == 0);
 		CHECK(ImGuiHarness::CountFallbackGlyphs(editor.FindPanelWindow(EditorPanels::c_Viewport)) == 0);
@@ -277,9 +277,7 @@ TEST_SUITE("Editor.SceneLoad")
 		editor.Frames(1);
 		const std::optional<UI::ItemProbe::Item> barAfter = UI::ItemProbe::Find("Viewport.SceneLoad");
 		CHECK((!barAfter || barAfter->Frame < ImGui::GetFrameCount()));
-		const std::optional<UI::ItemProbe::Item> pillAfter = UI::ItemProbe::Find("Status.Assets");
-		REQUIRE(pillAfter.has_value());
-		CHECK(pillAfter->Text.find("Opening scene") == std::string::npos);
+		CHECK_FALSE(UI::ItemProbe::Find("Status.Loading").has_value());
 		const std::optional<UI::ItemProbe::Item> bannerAfter = UI::ItemProbe::Find("Hierarchy.SceneLoadBanner");
 		CHECK((!bannerAfter || bannerAfter->Frame < ImGui::GetFrameCount()));
 	}

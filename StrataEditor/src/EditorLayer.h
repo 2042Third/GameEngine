@@ -250,6 +250,11 @@ namespace Strata
 		// The status bar's pills of the frame time and of assets; clicking them opens the Performance and Streaming panels.
 		void DrawFramePill();
 		void DrawAssetsPill();
+		// What loads for a while, after the pills that stay: the scan of the project's assets, a scene being opened, imports.
+		void DrawLoadingPill();
+		// Whether a pill this wide fits after what the status bar shows already: the pills that come and go take their compact
+		// form by it.
+		static bool FitsStatusBar(float width);
 		// "N bodies without collision" while the running game's physics world is at its growth limit with bodies waiting.
 		void DrawPhysicsPill();
 		// The status bar's pills of automation and scripts; true when the pill was clicked to show the Console.
@@ -375,6 +380,7 @@ namespace Strata
 		bool m_RecoveryDialogWasOpen = false; // Closed with an offer left: a toast says where to find it
 		float m_StatusBarHeight = 0.0f;       // Of the last frame, which the toasts stay above
 		bool m_StatusBarCompact = false;      // The pills show their compact texts (StatusPillText)
+		uint32_t m_LoadingPillImports = 0;    // The most imports pending since there were none, which the loading pill has room for
 		float m_StatusBarFullWidth = 0.0f;    // What the pills' full texts take side by side, summed as they are drawn
 
 		std::function<void()> m_PendingDiscardAction;
@@ -419,6 +425,8 @@ namespace Strata
 		// The automation pill's text, made again only when the connected clients change (EditorAutomation::GetClientsVersion).
 		std::string m_AutomationPillText;
 		std::string m_AutomationPillCompactText;
+		float m_AutomationPillWidth = 0.0f; // The widest either has been, in font sizes
+		float m_AutomationPillCompactWidth = 0.0f;
 		std::vector<RpcClientInfo> m_AutomationClients;
 		uint64_t m_AutomationPillVersion = UINT64_MAX;
 		uint16_t m_AutomationPillPort = 0;

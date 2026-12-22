@@ -4589,8 +4589,7 @@ editor, previewed in the Scene view while the scene is edited.
     frame its window appears in), a failed automation start (`--no-automation` is shown as off), scripts that scenes use
     but are not built (click to build), failed or crashed (click to see the Problems panel), assets that failed to load or
     pools close to or over their budget (the assets pill,
-    `N ready · M streaming · <pool> X/Y MB` for the pool closest to its budget, `GetMostPressuredPool`, after
-    `K importing` while imports run (`editor.status` has the count as `assets.importing`), in Sulfur from
+    `N ready · M streaming · <pool> X/Y MB` for the pool closest to its budget, `GetMostPressuredPool`, in Sulfur from
     85% of it and Cinnabar beyond it or on failures; click to open the Streaming panel), bodies of the running game
     without collision (`N bodies without collision`, Cinnabar, only while its physics world is at its growth limit with
     bodies waiting; click to open the Streaming panel's Physics section, scrolled into view). The frame pill (`ms · FPS · J
@@ -4598,9 +4597,15 @@ editor, previewed in the Scene view while the scene is edited.
     numbers (the work time to 999.9 ms, the rate to 9999 FPS, the jobs to 999 in slots, see the Editor UI rules) and shows
     idle as a moon in place of its gauge (its tooltip's last line says which), so the pills after it never move as the
     rate goes between idle and full. The pills of other numbers that change while they show keep one width the same way:
-    the assets pill (the counts in slots as wide as the registered count, the memory in one as wide as the largest
-    budget, the pool's name and budget in slots as wide as the widest of theirs; the scan, scene open and import parts
-    before them come and go at their own widths), the saving pill's percent and the build's seconds. Where the pills'
+    the assets pill (the counts in slots as wide as the registered count, at least four digits, the memory in one as wide
+    as the largest budget, the pool's name and budget in slots as wide as the widest of theirs), the automation pill
+    (as wide as the widest text it has had: `StrataCLI call` connects for each command), the loading and saving pills'
+    percents and the build's seconds. **Nothing that stays moves when a pill comes or goes:** the pills that always
+    show (state, frame, assets, automation, scripts) come first, then those that show while something needs attention
+    (bodies without collision, held inputs, errors), and last what happens for a moment, the loading pill
+    (`DrawLoadingPill`, `Status.Loading`: the asset scan, a scene being opened, `K importing`, which `editor.status` has as
+    `assets.importing`) and the saving pill. These two take the room the others leave (`FitsStatusBar`: compact where the
+    full text does not fit) and do not count towards the others' compact texts. Where the pills'
     full texts do not fit side by side (a window about 1,000 points wide with every stream's pill) they all show compact
     ones, until the full ones fit with a margin again (`EditorLayer::StatusPillText`: who is connected without the port,
     the class count without the module, how many controls are held, no memory or jobs; the tooltips keep the details): a
@@ -4791,7 +4796,7 @@ editor, previewed in the Scene view while the scene is edited.
   registry's, so it needs no `MayDefer` (and `editor.batch`, an Edit command, is deferred whole). Session queries
   (`editor.status`, `editor.wait`, `editor.perf`, `log.read`, `scene.loadStatus`) answer at once; `editor.status`'s
   `assets.scanning` reports `{phase, done, total}` (null when no scan runs). UI code that runs a command at once
-  (`RunEditorCommand`) refuses it meanwhile with `EditorCommandRegistry::DescribeAssetScanWait`'s reason; the assets pill
+  (`RunEditorCommand`) refuses it meanwhile with `EditorCommandRegistry::DescribeAssetScanWait`'s reason; the loading pill
   and the Content Browser show the scan (`FormatAssetScan`).
 
 ### No silent data loss

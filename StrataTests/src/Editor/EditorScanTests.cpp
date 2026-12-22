@@ -156,7 +156,7 @@ TEST_SUITE("Editor.Scan")
 
 TEST_SUITE("Editor.UI.Scan")
 {
-	TEST_CASE("While the assets are scanned, the assets pill and the Content Browser say how far the scan is")
+	TEST_CASE("While the assets are scanned, the loading pill and the Content Browser say how far the scan is")
 	{
 		GatedJobSystem jobs;
 		const ManyAssetsProject project = WriteProject("EditorScanUI");
@@ -168,13 +168,13 @@ TEST_SUITE("Editor.UI.Scan")
 			editor.emplace(ImGuiHarness::Specification {}, options, std::string(), false, true);
 			editor->Frames(3);
 			REQUIRE(editor->Context().IsScanningAssets());
-			CHECK(editor->GetPillText("Status.Assets").find("Scanning") != std::string::npos);
+			CHECK(editor->GetPillText("Status.Loading").starts_with("Scanning "));
 			CHECK(UI::ItemProbe::Find("ContentBrowser.Scanning").has_value());
 		}
 		// The scan and the start scene take more than the usual ten seconds in CI's Windows Debug build.
 		REQUIRE(editor->FramesUntil([&]() { return !editor->Context().IsWaitingForAssets(); }, std::chrono::minutes(2)));
 		editor->Frames(2);
-		CHECK(editor->GetPillText("Status.Assets").find("Scanning") == std::string::npos);
+		CHECK_FALSE(UI::ItemProbe::Find("Status.Loading").has_value());
 		CHECK_FALSE(UI::ItemProbe::Find("ContentBrowser.Scanning").has_value());
 		CHECK(editor->Context().GetSceneHandle() == project.Scene);
 	}
