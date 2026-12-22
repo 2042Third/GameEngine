@@ -443,7 +443,9 @@ TEST_SUITE("GPU.Editor.Thumbnails")
 		nvrhi::ITexture* modelPreview = settle(model, 224);
 		REQUIRE(modelPreview);
 		CHECK(modelPreview->getDesc().width == 224);
-		CHECK(settle(checker, 224) == thumbnails.Request(checker));
+		nvrhi::ITexture* checkerPreview = settle(checker, 224); // Before the request it is compared with: == orders neither operand
+		REQUIRE(checkerPreview);
+		CHECK(checkerPreview == thumbnails.Request(checker));
 		CHECK(thumbnails.GetStats().Failed == 0);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
