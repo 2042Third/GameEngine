@@ -1,0 +1,717 @@
+#!/usr/bin/env python3
+"""Runs the GPU suites on a second driver and compares what fails with a list: CI's job on Mesa's software driver.
+
+The engine is developed on one vendor's card. The CI job "Second GPU driver" (.github/workflows/ci.yml) runs the GPU
+suites of StrataTests on lavapipe, Mesa's Vulkan driver for the CPU, so that a pass which only works on that card shows
+before a player finds it (Docs/DeveloperGuide.md, "The second GPU driver"). Any other machine can run it too:
+
+    python3 Tools/SecondGPU.py device                                         # what the Vulkan loader's first device is
+    python3 Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out results
+    python3 Tools/SecondGPU.py run --tests <StrataTests> --out results --suite 'GPU.SceneRenderer.SSR'
+    python3 Tools/SecondGPU.py --selftest
+
+device prints the driver, its version and whether it has what the renderer's optional passes ask for (ray queries, clip
+distances), from vulkaninfo; it fails without a device, and when the driver is not the one the list was written for.
+
+run asks StrataTests for its cases and runs every suite of the list (StrataTests/SecondGPU.json) in a process of its own,
+--jobs at a time. A case that crashes or outlasts --case-seconds costs that case: the suite goes on after it in a new
+process. The list says which suites run, which are left out and why, and which cases are known to fail on that driver and
+why. The run fails (exit code 1) when
+
+- a case fails that is not a known failure,
+- a known failure passes: its entry is removed, so that the list stays what the driver really does,
+- an unsteady case crashes or hangs (one whose outcome follows how fast the machine is: it may pass or fail),
+- the list names a suite or a case that no longer exists,
+- --minutes ran out before every suite ran.
+
+A case that cannot run on the device says so with MESSAGE("skipped: <what the device lacks>") and is counted as skipped.
+The errors the engine logged most, the validation layer's among them, are listed as the reason behind many failures.
+<out>/report.json holds every case with its seconds, <out>/<suite>.log what the suite printed. On GitHub the results are
+also annotations, which can be read without the job's log (Tools/CIStatus.py annotations <commit> --all). Only the
+standard library is used.
+"""
+
+import argparse
+import concurrent.futures
+import fnmatch
+import json
+import os
+import queue
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import xml.etree.ElementTree
+
+c_ExitUsage = 2
+c_DefaultList = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'StrataTests', 'SecondGPU.json')
+c_TraceVariable = 'STRATA_TEST_TRACE'
+# What StrataTests prints per case with STRATA_TEST_TRACE=results (StrataTests/src/TestCrashReporter.cpp).
+c_TraceLine = re.compile(r'^\[(test case|passed|failed|failure|skipped)\] (.*)$')
+# An error the engine logged, the validation layer's among them (the console pattern of Strata/Core/Log.cpp).
+c_ErrorLine = re.compile(r'\[(?:error|critical)\] \S+: (.*)$')
+# What differs between two reports of one error: handles, addresses and numbers.
+c_ErrorVariable = re.compile(r'0x[0-9a-fA-F]+|\d+(?:\.\d+)?')
+c_MaxLoggedErrors = 12
+c_MaxErrorCharacters = 900
+c_SourcePrefix = re.compile(r'^\S*?/(?=StrataTests/src/)')
+c_MaxFailuresPerCase = 4
+c_MaxFailureCharacters = 600
+c_CrashTailLines = 12
+c_SlowestCount = 12
+# GitHub keeps 4096 bytes of an annotation's message and 10 annotations of a kind per step.
+c_MaxAnnotationBytes = 3900
+c_MaxAnnotations = 9
+
+c_Separator = ' / '
+
+
+class ListError(Exception):
+    pass
+
+
+def case_key(suite, name):
+    return suite + c_Separator + name
+
+
+def load_list(path):
+    """The list: {'Driver', 'Suites', 'Excluded': [(suites, cases, reason)], 'KnownFailures': {case: reason},
+    'Unsteady': {case: reason}}."""
+    try:
+        with open(path, encoding='utf-8') as file:
+            document = json.load(file)
+    except (OSError, ValueError) as error:
+        raise ListError('%s cannot be read: %s' % (path, error))
+    if not isinstance(document, dict):
+        raise ListError('%s is not a JSON object' % path)
+    unknown = set(document) - {'_comment', 'Driver', 'Suites', 'Excluded', 'KnownFailures', 'Unsteady'}
+    if unknown:
+        raise ListError('%s has unknown members: %s' % (path, ', '.join(sorted(unknown))))
+
+    def texts(value, what):
+        if not isinstance(value, list) or not all(isinstance(entry, str) and entry for entry in value):
+            raise ListError('%s: %s is not a list of names' % (path, what))
+        return value
+
+    def groups(name, members):
+        entries = document.get(name, [])
+        if not isinstance(entries, list):
+            raise ListError('%s: %s is not a list' % (path, name))
+        for entry in entries:
+            if not isinstance(entry, dict) or not isinstance(entry.get('Reason'), str) or not entry['Reason'].strip():
+                raise ListError('%s: an entry of %s has no Reason' % (path, name))
+            if set(entry) - {'Reason'} - set(members) or not any(member in entry for member in members):
+                raise ListError('%s: an entry of %s must hold a Reason and %s' % (path, name, ' or '.join(members)))
+        return entries
+
+    excluded = []
+    for entry in groups('Excluded', ('Suites', 'Cases')):
+        excluded.append((texts(entry.get('Suites', []), 'Suites of Excluded'), texts(entry.get('Cases', []), 'Cases of Excluded'),
+                         entry['Reason']))
+    named = {'KnownFailures': {}, 'Unsteady': {}}
+    for member, cases in named.items():
+        for entry in groups(member, ('Cases',)):
+            for case in texts(entry['Cases'], 'Cases of ' + member):
+                if any(case in others for others in named.values()):
+                    raise ListError('%s: %s names "%s", which is named already' % (path, member, case))
+                cases[case] = entry['Reason']
+    suites = texts(document.get('Suites'), 'Suites')
+    if not suites:
+        raise ListError('%s: Suites is empty' % path)
+    driver = document.get('Driver', '')
+    if not isinstance(driver, str):
+        raise ListError('%s: Driver is not a name' % path)
+    return {'Driver': driver, 'Suites': suites, 'Excluded': excluded, **named}
+
+
+def matches(name, pattern):
+    return fnmatch.fnmatchcase(name.lower(), pattern.lower())
+
+
+def escape_filter(text):
+    """A name as a doctest filter: commas separate filters unless escaped."""
+    return text.replace('\\', '\\\\').replace(',', '\\,')
+
+
+def list_cases(tests, suites):
+    """Every case of the suites as (suite, name), in the order doctest runs them."""
+    command = tests + ['--test-suite=' + ','.join(suites), '--list-test-cases', '--reporters=xml', '--no-intro=true']
+    result = subprocess.run(command, capture_output=True, timeout=600, cwd=os.path.dirname(tests[0]) or None)
+    text = result.stdout.decode('utf-8', errors='replace')
+    start = text.find('<?xml')
+    end = text.rfind('</doctest>')
+    if start < 0 or end < 0:
+        raise ListError('the test program did not list its cases (exit code %d): %s' % (result.returncode, text[-500:]))
+    try:
+        root = xml.etree.ElementTree.fromstring(text[start:end + len('</doctest>')])
+    except xml.etree.ElementTree.ParseError as error:
+        raise ListError('the test program\'s list of cases is not XML: %s' % error)
+    return [(case.get('testsuite', ''), case.get('name', '')) for case in root.iter('TestCase') if case.get('skipped') != 'true']
+
+
+class Plan:
+    """What a run does: the suites in order with the cases of each, the cases left out, and what the list names wrongly."""
+
+    def __init__(self, cases, tests, only):
+        self.suites = {}
+        self.excluded_cases = {}
+        self.stale = []
+        keys = {case_key(suite, name) for suite, name in cases}
+        names = {suite for suite, _ in cases}
+        for patterns, excluded_cases, _ in tests['Excluded']:
+            self.stale += ['Excluded: no suite matches "%s"' % pattern for pattern in patterns
+                           if not any(matches(suite, pattern) for suite in names)]
+            self.stale += ['Excluded: there is no case "%s"' % case for case in excluded_cases if case not in keys]
+        for member in ('KnownFailures', 'Unsteady'):
+            self.stale += ['%s: there is no case "%s"' % (member, case) for case in tests[member] if case not in keys]
+        self.stale += ['Suites: no suite matches "%s"' % pattern for pattern in tests['Suites']
+                       if not any(matches(suite, pattern) for suite in names)]
+        for suite, name in cases:
+            if only and not any(matches(suite, pattern) for pattern in only):
+                continue
+            if any(matches(suite, pattern) for patterns, _, _ in tests['Excluded'] for pattern in patterns):
+                continue
+            if any(case_key(suite, name) in excluded_cases for _, excluded_cases, _ in tests['Excluded']):
+                self.excluded_cases.setdefault(suite, []).append(name)
+                continue
+            self.suites.setdefault(suite, []).append(name)
+        for patterns, excluded_cases, _ in tests['Excluded']:
+            for member in ('KnownFailures', 'Unsteady'):
+                for case in tests[member]:
+                    suite = case.split(c_Separator, 1)[0]
+                    if case in excluded_cases or any(matches(suite, pattern) for pattern in patterns):
+                        self.stale.append('%s: "%s" is also excluded' % (member, case))
+
+
+def end_process(process):
+    """Ends the process and, where the system groups them, what it started."""
+    if process.poll() is not None:
+        return
+    try:
+        if os.name == 'posix':
+            os.killpg(process.pid, signal.SIGKILL)
+        else:
+            process.kill()
+    except OSError:
+        process.kill()
+    process.wait()
+
+
+class SuiteRun:
+    """Runs one suite's cases, a new process after every one that ends the program."""
+
+    def __init__(self, tests, suite, cases, excluded, directory, case_seconds, deadline):
+        self.tests = tests
+        self.suite = suite
+        self.cases = cases
+        self.excluded = excluded
+        self.log = os.path.join(directory, re.sub(r'[^A-Za-z0-9._-]', '_', suite) + '.log')
+        self.case_seconds = case_seconds
+        self.deadline = deadline
+        self.results = [{'suite': suite, 'case': name, 'result': 'not run', 'seconds': 0.0, 'failures': [], 'skipped': '',
+                         'ended': False}
+                        for name in cases]
+        self.problems = []
+        self.errors = {}
+
+    def run(self):
+        with open(self.log, 'wb') as log:
+            first = 0
+            while first < len(self.cases) and time.monotonic() < self.deadline:
+                first = self.run_from(first, log)
+        return self
+
+    def run_from(self, first, log):
+        """Runs the cases from the index on, in one process. Returns the index to go on with."""
+        command = self.tests + ['--test-suite=' + self.suite, '--first=%d' % (first + 1), '--last=%d' % len(self.cases),
+                                '--no-intro=true', '--no-breaks=true']
+        if self.excluded:
+            command.append('--test-case-exclude=' + ','.join(escape_filter(name) for name in self.excluded))
+        environment = dict(os.environ)
+        environment[c_TraceVariable] = 'results'
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                   env=environment, cwd=os.path.dirname(self.tests[0]) or None,
+                                   start_new_session=os.name == 'posix')
+        lines = queue.Queue()
+        lock = threading.Lock()
+        tail = []
+
+        def read(stream, trace):
+            for raw in stream:
+                error = c_ErrorLine.search(raw.decode('utf-8', errors='replace').rstrip())
+                with lock:
+                    log.write(raw)
+                    if error:
+                        entry = self.errors.setdefault(c_ErrorVariable.sub('#', error.group(1)), [0, error.group(1)])
+                        entry[0] += 1
+                    if not raw.startswith(b'[test case] '):
+                        tail.append(raw.decode('utf-8', errors='replace').rstrip())
+                        del tail[:-c_CrashTailLines]
+                if trace:
+                    lines.put(raw.decode('utf-8', errors='replace').rstrip('\r\n'))
+            if trace:
+                lines.put(None)
+
+        readers = [threading.Thread(target=read, args=(process.stdout, False), daemon=True),
+                   threading.Thread(target=read, args=(process.stderr, True), daemon=True)]
+        for reader in readers:
+            reader.start()
+
+        index = first - 1  # The case that runs, or ran last
+        running = False
+        started = time.monotonic()
+        ended = ''
+        while True:
+            limit = min(started + self.case_seconds, self.deadline)
+            try:
+                line = lines.get(timeout=max(0.0, limit - time.monotonic()))
+            except queue.Empty:
+                if time.monotonic() < limit:
+                    continue
+                ended = 'time' if time.monotonic() >= self.deadline else 'case'
+                break
+            if line is None:
+                break
+            match = c_TraceLine.match(line)
+            if not match:
+                continue
+            event, text = match.groups()
+            if event == 'test case':
+                if index + 1 < len(self.cases) and text.startswith(self.suite + c_Separator):
+                    index += 1
+                    running = True
+                    started = time.monotonic()
+            elif running:
+                result = self.results[index]
+                if event == 'failure':
+                    if len(result['failures']) < c_MaxFailuresPerCase:
+                        result['failures'].append(c_SourcePrefix.sub('', text)[:c_MaxFailureCharacters])
+                elif event == 'skipped':
+                    result['skipped'] = text
+                else:
+                    result['result'] = 'skipped' if event == 'passed' and result['skipped'] else event
+                    result['seconds'] = float(text)
+                    running = False
+                    started = time.monotonic()
+        if ended:
+            end_process(process)
+        else:
+            try:
+                process.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                end_process(process)
+        for reader in readers:
+            reader.join(timeout=10)
+        if ended == 'time':
+            return len(self.cases)
+        with lock:
+            last_lines = ' | '.join(line for line in tail if line)
+        if running:
+            result = self.results[index]
+            result['result'] = 'failed'
+            result['ended'] = True
+            result['seconds'] = time.monotonic() - started
+            result['failures'].append('ran longer than %d s and was ended' % self.case_seconds if ended == 'case'
+                                      else 'ended the program (exit code %s): %s' % (process.returncode, last_lines[-c_MaxFailureCharacters:]))
+            return index + 1
+        if index + 1 < len(self.cases):
+            # No case ran when the program ended: a new process would end the same way when this one ran none at all.
+            self.problems.append('%s: the program ended between two cases (exit code %s): %s'
+                                 % (self.suite, process.returncode, last_lines[-c_MaxFailureCharacters:]))
+            return index + 1 if index >= first else len(self.cases)
+        failed = any(result['result'] == 'failed' for result in self.results[first:])
+        if process.returncode != (1 if failed else 0):
+            self.problems.append('%s: the program ended with exit code %s after its last case: %s'
+                                 % (self.suite, process.returncode, last_lines[-c_MaxFailureCharacters:]))
+        return len(self.cases)
+
+
+def judge(plan, tests, runs):
+    """What the results mean against the list."""
+    known, unsteady = tests['KnownFailures'], tests['Unsteady']
+    results = [result for run in runs for result in run.results]
+    report = {'counts': {}, 'new': [], 'known': [], 'unsteady': [], 'fixed': [], 'notRun': [], 'skipped': [], 'problems': list(plan.stale),
+              'results': results}
+    errors = {}
+    for run in runs:
+        report['problems'] += run.problems
+        for key, (count, text) in run.errors.items():
+            entry = errors.setdefault(key, [0, text, run.suite])
+            entry[0] += count
+    # Tests log errors on purpose too: what is logged most comes first, and none of it fails the run by itself.
+    report['errors'] = ['%d times, first in %s: %s' % (count, suite, text[:c_MaxErrorCharacters])
+                        for count, text, suite in sorted(errors.values(), key=lambda entry: -entry[0])[:c_MaxLoggedErrors]]
+    # Two cases of a suite may have one name: a known failure passes when every case of its name does.
+    failing = {case_key(result['suite'], result['case']) for result in results if result['result'] == 'failed'}
+    passing = {case_key(result['suite'], result['case']) for result in results if result['result'] in ('passed', 'skipped')}
+    for result in results:
+        key = case_key(result['suite'], result['case'])
+        report['counts'][result['result']] = report['counts'].get(result['result'], 0) + 1
+        if result['result'] == 'failed':
+            report['known' if key in known else 'unsteady' if key in unsteady and not result['ended'] else 'new'].append(result)
+        elif result['result'] == 'not run':
+            report['notRun'].append(key)
+        elif result['result'] == 'skipped':
+            report['skipped'].append('%s: %s' % (key, result['skipped']))
+    report['fixed'] = sorted(key for key in known if key in passing and key not in failing)
+    report['passed'] = bool(results) and not (report['new'] or report['fixed'] or report['notRun'] or report['problems'])
+    return report
+
+
+def suite_line(run, tests):
+    counts = {}
+    for result in run.results:
+        kind = result['result']
+        key = case_key(result['suite'], result['case'])
+        if kind == 'failed' and key in tests['KnownFailures']:
+            kind = 'known to fail'
+        elif kind == 'failed' and key in tests['Unsteady'] and not result['ended']:
+            kind = 'unsteady'
+        counts[kind] = counts.get(kind, 0) + 1
+    return '%s: %s in %.0f s' % (run.suite, ', '.join('%d %s' % (count, kind) for kind, count in sorted(counts.items())),
+                                 sum(result['seconds'] for result in run.results))
+
+
+def run_list(tests, tests_list, directory, only=None, jobs=2, case_seconds=300.0, minutes=0.0, quiet=False):
+    os.makedirs(directory, exist_ok=True)
+    began = time.monotonic()
+    deadline = began + minutes * 60.0 if minutes > 0 else float('inf')
+    plan = Plan(list_cases(tests, tests_list['Suites']), tests_list, only)
+    runs = [SuiteRun(tests, suite, cases, plan.excluded_cases.get(suite, []), directory, case_seconds, deadline)
+            for suite, cases in plan.suites.items()]
+    # The suites with the most cases first: a long one started last would run alone at the end.
+    runs.sort(key=lambda run: -len(run.cases))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as executor:
+        for done, future in enumerate(concurrent.futures.as_completed([executor.submit(run.run) for run in runs]), 1):
+            if not quiet:
+                print('[%d/%d] %s' % (done, len(runs), suite_line(future.result(), tests_list)), flush=True)
+            else:
+                future.result()
+    report = judge(plan, tests_list, runs)
+    report['minutes'] = (time.monotonic() - began) / 60.0
+    seconds = {run.suite: sum(result['seconds'] for result in run.results) for run in runs}
+    report['slowest'] = ['%s %.0f s' % entry for entry in sorted(seconds.items(), key=lambda entry: -entry[1])[:c_SlowestCount]]
+    with open(os.path.join(directory, 'report.json'), 'w', encoding='utf-8', newline='\n') as file:
+        json.dump(report, file, indent='\t')
+        file.write('\n')
+    return report
+
+
+def describe_failure(result):
+    return '%s%s%s' % (case_key(result['suite'], result['case']), ''.join('\n    ' + failure for failure in result['failures']),
+                       '\n    (%.0f s)' % result['seconds'])
+
+
+def summarize(report):
+    counts = report['counts']
+    return '%s: %d passed, %d failed (%d of them known, %d unsteady), %d skipped, %d not run in %.0f minutes\nslowest: %s' % (
+        'passed' if report['passed'] else 'FAILED', counts.get('passed', 0), counts.get('failed', 0), len(report['known']),
+        len(report['unsteady']),
+        counts.get('skipped', 0), counts.get('not run', 0), report['minutes'], ', '.join(report['slowest']))
+
+
+def cut(text, limit):
+    """Text in pieces of at most `limit` UTF-8 bytes, cut at line ends where a line fits."""
+    pieces = ['']
+    for line in text.split('\n'):
+        line = line.encode('utf-8')[:limit].decode('utf-8', errors='ignore')
+        joined = pieces[-1] + '\n' + line if pieces[-1] else line
+        if len(joined.encode('utf-8')) > limit:
+            pieces.append(line)
+        else:
+            pieces[-1] = joined
+    return pieces
+
+
+def annotate(kind, title, text):
+    pieces = cut(text, c_MaxAnnotationBytes)
+    for number, piece in enumerate(pieces, 1):
+        name = title if len(pieces) == 1 else '%s (%d of %d)' % (title, number, len(pieces))
+        escaped = piece.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+        yield '::%s title=%s::%s' % (kind, name.replace('%', '%25').replace(':', '%3A').replace(',', '%2C'), escaped)
+
+
+def print_report(report, tests):
+    print(summarize(report))
+    sections = [('error', 'Problems', report['problems']),
+                ('error', 'Known failures that pass now (remove them from the list)', report['fixed']),
+                ('error', 'New failures', [describe_failure(result) for result in report['new']]),
+                ('error', 'Cases that did not run in time', report['notRun']),
+                ('notice', 'Skipped', report['skipped']),
+                ('notice', 'Errors logged most', report['errors'])]
+    for title, results, reason_of in (('Known failures', report['known'], tests['KnownFailures']),
+                                      ('Unsteady cases that failed', report['unsteady'], tests['Unsteady'])):
+        reasons = {}
+        for result in results:
+            key = case_key(result['suite'], result['case'])
+            reasons.setdefault(reason_of[key], []).append(key)
+        sections.append(('notice', title, ['%s\n%s' % (reason, '\n'.join('    ' + case for case in cases))
+                                           for reason, cases in reasons.items()]))
+    for _, title, entries in sections:
+        if entries:
+            print('%s (%d):' % (title, len(entries)))
+            for entry in entries:
+                print('  ' + entry)
+    if os.environ.get('GITHUB_ACTIONS') != 'true':
+        return
+    annotations = {'error': [], 'notice': list(annotate('notice', 'Second GPU driver', summarize(report)))}
+    for kind, title, entries in sections:
+        if entries:
+            annotations[kind] += annotate(kind, title, '\n'.join(entries))
+    for lines in annotations.values():
+        for line in lines[:c_MaxAnnotations]:
+            print(line)
+
+
+def parse_device(text):
+    """The first device of vulkaninfo's text: driver, versions and the features the optional passes ask for."""
+
+    def value(name):
+        match = re.search(r'^\s*%s\s*=\s*(.+?)\s*$' % re.escape(name), text, re.MULTILINE)
+        return match.group(1) if match else ''
+
+    def has(feature, *extensions):
+        return value(feature) == 'true' and all(re.search(r'^\s*%s\s*:' % extension, text, re.MULTILINE) for extension in extensions)
+
+    if not value('deviceName'):
+        return None
+    return {
+        'device': value('deviceName'),
+        'driver': value('driverName'),
+        'driverInfo': value('driverInfo'),
+        'vulkan': value('apiVersion'),
+        'rayQueries': has('rayQuery', 'VK_KHR_ray_query') and has('accelerationStructure', 'VK_KHR_acceleration_structure'),
+        'clipDistances': value('maxClipDistances') if has('shaderClipDistance') else '0',
+    }
+
+
+def describe_device(device):
+    return '%s, driver %s (%s), Vulkan %s, ray queries: %s, clip distances: %s' % (
+        device['device'], device['driver'], device['driverInfo'], device['vulkan'], 'yes' if device['rayQueries'] else 'no',
+        device['clipDistances'] if device['clipDistances'] != '0' else 'no')
+
+
+def show_device(driver):
+    if not shutil.which('vulkaninfo'):
+        print('SecondGPU: vulkaninfo is not installed (package vulkan-tools)', file=sys.stderr)
+        return 1
+    result = subprocess.run(['vulkaninfo'], capture_output=True, timeout=120)
+    device = parse_device(result.stdout.decode('utf-8', errors='replace'))
+    if not device:
+        output = (result.stdout + result.stderr).decode('utf-8', errors='replace')
+        print('SecondGPU: vulkaninfo names no device (exit code %d): %s' % (result.returncode, output[-1000:]), file=sys.stderr)
+        return 1
+    text = describe_device(device)
+    print(text)
+    if os.environ.get('GITHUB_ACTIONS') == 'true':
+        print('\n'.join(annotate('notice', 'Second GPU driver: device', text)))
+    if driver and driver.lower() != device['driver'].lower():
+        print('SecondGPU: the list is written for the driver "%s", not "%s"' % (driver, device['driver']), file=sys.stderr)
+        return 1
+    return 0
+
+
+c_FakeCases = [
+    ('GPU.Good', 'draws'), ('GPU.Good', 'reads, back\\slash'), ('GPU.Good', 'traces rays'),
+    ('GPU.Bad', 'fails as known'), ('GPU.Bad', 'fails anew'), ('GPU.Bad', 'was known and passes'),
+    ('GPU.Crash', 'before'), ('GPU.Crash', 'crashes'), ('GPU.Crash', 'after'), ('GPU.Crash', 'hangs'), ('GPU.Crash', 'last'),
+    ('GPU.Exit', 'passes'), ('GPU.Window', 'needs a display'), ('GPU.Slow', 'left out, too slow'), ('GPU.Slow', 'quick'),
+]
+
+
+def fake_tests(arguments):
+    """Stands in for StrataTests in the self-test: doctest's filters, list and ranges, and the trace of its cases."""
+
+    def option(name):
+        values = [argument.split('=', 1)[1] for argument in arguments if argument.startswith('--%s=' % name)]
+        return [part.replace('\\,', ',').replace('\\\\', '\\') for part in re.split(r'(?<!\\),', values[-1])] if values else []
+
+    suites = option('test-suite')
+    excluded = option('test-case-exclude')
+    cases = [(suite, name) for suite, name in c_FakeCases if any(matches(suite, pattern) for pattern in suites) and name not in excluded]
+    if '--list-test-cases' in arguments:
+        root = xml.etree.ElementTree.Element('doctest')
+        for suite, name in cases:
+            xml.etree.ElementTree.SubElement(root, 'TestCase', name=name, testsuite=suite, skipped='false')
+        print('a warning before the list\n<?xml version="1.0" encoding="UTF-8"?>\n' + xml.etree.ElementTree.tostring(root, encoding='unicode'))
+        return 0
+    if os.environ.get(c_TraceVariable) != 'results':
+        return 3
+
+    def trace(event, text):
+        print('[%s] %s' % (event, text), file=sys.stderr, flush=True)
+
+    failed = False
+    for suite, name in cases[int(option('first')[0]) - 1:int(option('last')[0])]:
+        trace('test case', case_key(suite, name))
+        if name == 'crashes':
+            print('the last words', flush=True)
+            os._exit(139)
+        if name == 'hangs':
+            time.sleep(120)
+        if name == 'traces rays':
+            trace('skipped', 'no ray tracing')
+        if name.startswith('fails'):
+            print('[12:00:00] [error] STRATA: Vulkan: image 0x12ab is %d wide' % len(name), flush=True)
+            trace('failure', '/somewhere/StrataTests/src/Test.cpp:12: a == b is 1 == 2; logged: frame := 3')
+            failed = True
+        trace('failed' if name.startswith('fails') else 'passed', '0.25')
+    if suites == ['GPU.Exit']:
+        return 7
+    return 1 if failed else 0
+
+
+c_FakeDevice = '''GPU0:
+VkPhysicalDeviceProperties:
+	apiVersion        = 1.4.305 (4210993)
+	deviceName        = llvmpipe (LLVM 20.1.2, 256 bits)
+	maxClipDistances                      = 8
+VkPhysicalDeviceVulkan12Properties:
+	driverName                                           = llvmpipe
+	driverInfo                                           = Mesa 25.0.7
+Device Extensions: count = 2
+	VK_KHR_acceleration_structure          : extension revision 13
+	VK_KHR_ray_query                       : extension revision  1
+VkPhysicalDeviceFeatures:
+	shaderClipDistance                      = true
+	accelerationStructure                                 = true
+	rayQuery = true
+'''
+
+
+def selftest():
+    failed = []
+
+    def check(condition, message):
+        if not condition:
+            failed.append(message)
+
+    tests = [sys.executable, '-I', os.path.abspath(__file__), '--fake-tests']
+    crash = case_key('GPU.Crash', 'crashes')
+    document = {
+        'Driver': 'llvmpipe',
+        'Suites': ['GPU*'],
+        'Excluded': [{'Reason': 'no display', 'Suites': ['GPU.Window*']},
+                     {'Reason': 'slow', 'Cases': [case_key('GPU.Slow', 'left out, too slow')]}],
+        'KnownFailures': [{'Reason': 'rounds differently', 'Cases': [case_key('GPU.Bad', 'fails as known'), case_key('GPU.Bad', 'was known and passes')]},
+                          {'Reason': 'crashes the driver', 'Cases': [crash]}],
+    }
+    with tempfile.TemporaryDirectory(prefix='StrataSecondGPUSelftest') as directory:
+
+        def load(changes):
+            path = os.path.join(directory, 'List.json')
+            with open(path, 'w', encoding='utf-8') as file:
+                json.dump(dict(document, **changes), file)
+            return load_list(path)
+
+        def names(results):
+            return sorted(case_key(result['suite'], result['case']) for result in results)
+
+        whole = load({})
+        report = run_list(tests, whole, os.path.join(directory, 'whole'), case_seconds=5.0, quiet=True)
+        check(names(report['new']) == ['GPU.Bad / fails anew', 'GPU.Crash / hangs'], 'new failures: %s' % names(report['new']))
+        check(names(report['known']) == ['GPU.Bad / fails as known', crash], 'known failures: %s' % names(report['known']))
+        check(report['fixed'] == ['GPU.Bad / was known and passes'], 'fixed: %s' % report['fixed'])
+        check(report['skipped'] == ['GPU.Good / traces rays: no ray tracing'], 'skipped: %s' % report['skipped'])
+        check(report['counts'] == {'passed': 8, 'failed': 4, 'skipped': 1}, 'counts: %s' % report['counts'])
+        check(len(report['problems']) == 1 and 'GPU.Exit' in report['problems'][0] and 'exit code 7' in report['problems'][0],
+              'an exit code nothing explains is not a problem: %s' % report['problems'])
+        check(not report['passed'], 'a run with new failures passes')
+        details = {case_key(result['suite'], result['case']): result['failures'] for result in report['results']}
+        check(details['GPU.Bad / fails anew'] == ['StrataTests/src/Test.cpp:12: a == b is 1 == 2; logged: frame := 3'], 'details: %s' % details)
+        check(report['errors'] == ['2 times, first in GPU.Bad: Vulkan: image 0x12ab is 14 wide'], 'errors: %s' % report['errors'])
+        check('exit code 139' in details[crash][0] and 'the last words' in details[crash][0], 'crash: %s' % details[crash])
+        check('ran longer than 5 s' in details['GPU.Crash / hangs'][0], 'hang: %s' % details['GPU.Crash / hangs'])
+        check(os.path.isfile(os.path.join(directory, 'whole', 'report.json')) and os.path.isfile(os.path.join(directory, 'whole', 'GPU.Bad.log')),
+              'report.json or a suite\'s log is missing')
+        check('FAILED: 8 passed, 4 failed (2 of them known, 0 unsteady), 1 skipped' in summarize(report), 'summary: %s' % summarize(report))
+
+        # What the list calls known fails and nothing else does: the run passes.
+        settled = load({'KnownFailures': [{'Reason': 'r', 'Cases': ['GPU.Bad / fails as known', 'GPU.Bad / fails anew']}]})
+        report = run_list(tests, settled, os.path.join(directory, 'settled'), only=['GPU.Good', 'GPU.Bad', 'GPU.Slow'], quiet=True)
+        check(report['passed'] and report['counts'] == {'passed': 4, 'skipped': 1, 'failed': 2}, 'settled: %s' % report)
+
+        # An unsteady case may pass or fail, but not end the program.
+        unsteady = load({'KnownFailures': [], 'Unsteady': [{'Reason': 'r', 'Cases': ['GPU.Bad / fails as known', 'GPU.Bad / was known and passes', crash]}]})
+        report = run_list(tests, unsteady, os.path.join(directory, 'unsteady'), only=['GPU.Bad', 'GPU.Crash'], case_seconds=5.0, quiet=True)
+        check(names(report['unsteady']) == ['GPU.Bad / fails as known'] and not report['fixed'], 'unsteady: %s' % names(report['unsteady']))
+        check(names(report['new']) == ['GPU.Bad / fails anew', crash, 'GPU.Crash / hangs'], 'new with unsteady: %s' % names(report['new']))
+
+        # Names nothing has any more.
+        stale = load({'Excluded': [{'Reason': 'r', 'Suites': ['GPU.Gone'], 'Cases': ['GPU.Good / gone']}],
+                      'KnownFailures': [{'Reason': 'r', 'Cases': ['GPU.Good / went']}]})
+        report = run_list(tests, stale, os.path.join(directory, 'stale'), only=['GPU.Good'], quiet=True)
+        check(len(report['problems']) == 3 and not report['passed'], 'stale: %s' % report['problems'])
+
+        # The time runs out: what did not run is named, and the run fails.
+        report = run_list(tests, whole, os.path.join(directory, 'late'), only=['GPU.Crash'], jobs=1, minutes=4.0 / 60.0, quiet=True)
+        check('GPU.Crash / last' in report['notRun'] and not report['passed'], 'late: %s' % report['notRun'])
+
+        for changes, words in (({'Suites': []}, 'Suites is empty'), ({'Known': []}, 'unknown members'),
+                               ({'KnownFailures': [{'Cases': ['a']}]}, 'no Reason'), ({'Excluded': [{'Reason': 'r'}]}, 'must hold'),
+                               ({'KnownFailures': [{'Reason': 'r', 'Cases': ['a', 'a']}]}, 'already'),
+                               ({'KnownFailures': [{'Reason': 'r', 'Cases': ['a']}], 'Unsteady': [{'Reason': 'r', 'Cases': ['a']}]}, 'already')):
+            try:
+                load(changes)
+                check(False, 'a list with %s loads' % changes)
+            except ListError as error:
+                check(words in str(error), 'the error for %s is "%s"' % (changes, error))
+
+    device = parse_device(c_FakeDevice)
+    check(device == {'device': 'llvmpipe (LLVM 20.1.2, 256 bits)', 'driver': 'llvmpipe', 'driverInfo': 'Mesa 25.0.7',
+                     'vulkan': '1.4.305 (4210993)', 'rayQueries': True, 'clipDistances': '8'}, 'device: %s' % device)
+    check(not parse_device(c_FakeDevice.replace('rayQuery = true', 'rayQuery = false'))['rayQueries'], 'device: rays without the feature')
+    check(parse_device(c_FakeDevice.replace('shaderClipDistance   ', 'shaderCullDistance   '))['clipDistances'] == '0',
+          'device: clip distances without the feature')
+    check(parse_device('Cannot create a Vulkan instance.') is None, 'device: a machine without a driver has one')
+    lines = list(annotate('error', 'A, b', '100%\n' + 'x' * 5000 + '\nend'))
+    check(len(lines) == 3 and lines[0] == '::error title=A%2C b (1 of 3)::100%25' and lines[2].endswith('::end'),
+          'annotations: %s' % [line[:60] for line in lines])
+
+    for failure in failed:
+        print('FAIL: %s' % failure)
+    print('SecondGPU self-test: %s' % ('passed' if not failed else '%d failures' % len(failed)))
+    return 0 if not failed else 1
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == '--fake-tests':
+        return fake_tests(sys.argv[2:])
+    parser = argparse.ArgumentParser(description='Runs the GPU suites on a second driver and compares what fails with a list.')
+    parser.add_argument('command', nargs='?', choices=['device', 'run'])
+    parser.add_argument('--list', default=c_DefaultList, help='The list (default: StrataTests/SecondGPU.json)')
+    parser.add_argument('--tests', help='run: the StrataTests program')
+    parser.add_argument('--out', help='run: the folder for report.json and the suites\' logs')
+    parser.add_argument('--suite', action='append', help='run: only the suites of the list this pattern matches (repeatable)')
+    parser.add_argument('--jobs', type=int, default=2, help='run: suites side by side (default 2)')
+    parser.add_argument('--case-seconds', type=float, default=300.0, help='run: seconds a case may take (default 300)')
+    parser.add_argument('--minutes', type=float, default=0.0, help='run: minutes after which nothing more runs (0: no limit)')
+    parser.add_argument('--selftest', action='store_true', help='Check the tool against a stand-in program')
+    arguments = parser.parse_args()
+    if arguments.selftest:
+        return selftest()
+    if not arguments.command:
+        parser.error('a command (device, run) or --selftest is needed')
+    try:
+        tests_list = load_list(arguments.list)
+        if arguments.command == 'device':
+            return show_device(tests_list['Driver'])
+        if not arguments.tests or not arguments.out:
+            parser.error('run needs --tests and --out')
+        if arguments.jobs < 1 or arguments.case_seconds <= 0 or arguments.minutes < 0:
+            parser.error('--jobs and --case-seconds must be positive, --minutes not negative')
+        report = run_list([os.path.abspath(arguments.tests)], tests_list, arguments.out, arguments.suite, arguments.jobs,
+                          arguments.case_seconds, arguments.minutes)
+    except (ListError, OSError, subprocess.TimeoutExpired) as error:
+        print('SecondGPU: %s' % error, file=sys.stderr)
+        return c_ExitUsage
+    print_report(report, tests_list)
+    return 0 if report['passed'] else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

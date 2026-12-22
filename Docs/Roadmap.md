@@ -1083,10 +1083,12 @@ Open items and deferrals later waves own:
     offline conversion whatever compiled them (`c_KnownFailures` of `.github/scripts/convert_shaders_to_metal.sh`:
     "Runtime sized variables must be in device storage argument buffers"); the first `ctest -L gpu` through MoltenVK is
     the release's Mac gate.
-  - Besides NVIDIA's driver only Mesa's lavapipe has run Slang's modules, in a CI try of the lane (`ci/slang-mesa*`): 529
-    of 553 GPU cases pass with Slang's modules and with glslang's alike, and the same 24 fail with both (editor viewport
-    pictures and selection, on a CPU driver). AMD's and Intel's drivers have not run them; a permanent lavapipe job (its
-    24 failures understood first) is later work.
+  - Besides NVIDIA's driver only Mesa's lavapipe has run Slang's modules: CI's job "Second GPU driver"
+    ([The second GPU driver](DeveloperGuide.md#the-second-gpu-driver), wave 11) runs the GPU suites on it. Most of the 24
+    failures of wave 8's try were one bug of that driver, which the engine now goes around (a draw whose count the GPU
+    writes leaves its count to the draws after it). What fails or does not run there is in `StrataTests/SecondGPU.json`
+    with its reasons: four cases fail, and global illumination, windows and two long reflection cases do not run. AMD's
+    and Intel's drivers have not run the engine.
   - Slang's modules are not yet measured to cost what glslang's did. The lane's GPU-time gate (interleaved A/B captures of
     the 4K look-dev 84-set, glslang's modules against Slang's) gave four readings, and in each the two A runs differed by
     more than its 3% rule allows, so none counts. B/A was 1.011, 1.004, 1.045 and 1.003 for `gpuBusyMs` (the 1.045 from

@@ -1,0 +1,97 @@
+{
+	"_comment": [
+		"The GPU suites CI runs on a second Vulkan driver, Mesa's software driver lavapipe, and what is known of them there",
+		"(Tools/SecondGPU.py; Docs/DeveloperGuide.md, \"The second GPU driver\"). Suites: patterns, a suite of the engine joins",
+		"by its name. Excluded: suites or cases that do not run there, each group with its reason. KnownFailures: cases that",
+		"fail there, each group with its reason; one that passes fails the job until its line is removed. Unsteady: cases whose",
+		"outcome follows the machine's speed or other programs; they run, may pass or fail, and must not crash or hang."
+	],
+	"Driver": "llvmpipe",
+	"Suites": [
+		"GPU*"
+	],
+	"Excluded": [
+		{
+			"Reason": "They need a desktop, which the runner has not.",
+			"Suites": [
+				"GPU.Window*",
+				"GPU.Startup"
+			]
+		},
+		{
+			"Reason": "Global illumination traces for up to ten seconds a frame on a CPU: its suites take hours, its scenes' limit of 250 ms a frame fails, and what waits for it to settle outlasts the time a case has.",
+			"Suites": [
+				"GPU.SceneRenderer.GlobalIllumination*"
+			],
+			"Cases": [
+				"GPU.SceneRenderer.AreaLightCornell / Until area lights reach the GI, a GI scene counts a light surface's emission again (measured)",
+				"GPU.SceneRenderer.GPUDriven / The GI's voxels",
+				"GPU.Editor.Viewport / A capture with GI waits for it",
+				"GPU.Editor.Viewport / viewport.capture shows the lighting views with their statistics",
+				"GPU.Editor.Viewport / The first capture after play.start shows the scene's materials",
+				"GPU.Editor.Thumbnails / A project picture waits for GI to settle",
+				"GPU.Editor.Views / A Scene view hidden behind the Game tab lets its targets and GI go once it was hidden for a while"
+			]
+		},
+		{
+			"Reason": "They render hundreds of frames, which outlasts the time a case has on a CPU. The second one also fails there before that: a sun glint of no size pumps by exactly 0, a sized one by 0.0003.",
+			"Cases": [
+				"GPU.SceneRenderer.SSR / A strafe past a rough metal sheet and over a wet floor: the reflections do not flicker",
+				"GPU.SceneRenderer.SSR / Sized highlights shimmer no more than points in a strafe over wet ground"
+			]
+		},
+		{
+			"Reason": "It holds a bake's loads back for 400 frames of six views, which on a CPU last longer than the 120 s a bake waits.",
+			"Cases": [
+				"GPU.Editor.Lighting / lighting.bakeProbes waits by the clock, not a count of frames, for what a probe sees to load"
+			]
+		}
+	],
+	"KnownFailures": [
+		{
+			"Reason": "The driver rounds differently: single particles leave the CPU's twin by 0.00001 after 240 steps.",
+			"Cases": [
+				"GPU.VFX.Simulation / 240 steps write the same bits in any grouping, through bursts, deaths, wraps, collisions, re-creates and seeds"
+			]
+		},
+		{
+			"Reason": "The case divides by each pixel's spread over the jitter's phases, and on this driver a pixel with next to none differs from its mean; the edge's pixels keep their bound (0.004 of 0.05 on average).",
+			"Cases": [
+				"GPU.SceneRenderer.TAA / Under Sharp a still edge settles in eight frames, then stays near the mean and flickers at most half again as Original"
+			]
+		},
+		{
+			"Reason": "The strafe's 99th percentile of flicker is 0.0087 where the sun's shadows and the unshadowed light, the case's bound, are at 0.0083 on this driver.",
+			"Cases": [
+				"GPU.SceneRenderer.AreaShadows / Rect light shadows are still in a still view, follow a turn at once and do not shimmer in a slow strafe"
+			]
+		},
+		{
+			"Reason": "No driver matter: the case compares two floats computed in different ways for equality, and GCC's differ in the last bit.",
+			"Cases": [
+				"GPU.SceneRenderer.Camera / Orthographic views vignette as a 60 degree view"
+			]
+		}
+	],
+	"Unsteady": [
+		{
+			"Reason": "They watch steps that go by the clock and by when a read arrives, and one frame lasts a large part of them on a CPU.",
+			"Cases": [
+				"GPU.TextureStreaming / Raised levels fade in from what the texture showed before, over the fade-in time",
+				"GPU.TextureStreaming / Both needing more than the budget holds, the texture larger on screen comes first and the other gets the finest level that fits"
+			]
+		},
+		{
+			"Reason": "A capture renders 8 frames for its exposure to settle, and the driver may return the exposure's readback later than that.",
+			"Cases": [
+				"GPU.Editor.Viewport / Preview lighting shows the shape of a cube in a scene without lights"
+			]
+		},
+		{
+			"Reason": "It compares the device's memory in use, which here is the whole machine's, other programs included.",
+			"Cases": [
+				"GPU.Assets.Residency / Textures stay within their budget while the textures in use change"
+			]
+		}
+	]
+}
