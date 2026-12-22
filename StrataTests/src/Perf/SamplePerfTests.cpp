@@ -68,6 +68,9 @@ namespace
 	constexpr FirstPersonMetrics c_FirstPersonHigh1440 = { "PerfGPU.Samples.FirstPersonHigh1440.GPUBusyMedianMs",
 		"PerfGPU.Samples.FirstPersonHigh1440.GPUBusyP95Ms", "PerfGPU.Samples.FirstPersonHigh1440.FrameWorkMedianMs" };
 
+	// GPU.Shadows of a frame that draws the sun's cascades is about 4 ms, of one that keeps them 0 to 0.3 ms.
+	constexpr double c_KeptShadowsMs = 0.5;
+
 	// Starts of the game per attempt at most: a person's hand on the mouse ends the demo, and the run is started again.
 	constexpr uint32_t c_FirstPersonStarts = 3;
 
@@ -190,6 +193,7 @@ namespace
 			REQUIRE(run.ExitCode == 0);
 			REQUIRE_MESSAGE(run.Output.find(Tests::c_FirstPersonDemoPlayed) != std::string::npos, "no run of ", c_FirstPersonStarts, " played the demo to its end");
 			REQUIRE(run.Output.find("FirstPerson: Door opens") != std::string::npos);
+			REQUIRE_MESSAGE(Tests::FindUnexpectedMessages(run.Output).empty(), "the game logged warnings or errors: what it drew may be missing something");
 			// The size it drew at the end, whatever swapchains came before it.
 			const size_t swapchain = run.Output.rfind("Swapchain: ");
 			REQUIRE(swapchain != std::string::npos);
@@ -205,12 +209,17 @@ namespace
 			const size_t intervalColumn = RequireColumn(*table, "IntervalMs");
 			const size_t gpuColumn = RequireColumn(*table, "GPUBusyMs");
 			const size_t fieldColumn = RequireColumn(*table, "GPU.RadianceCascades");
+			const size_t shadowsColumn = RequireColumn(*table, "GPU.Shadows");
+			const size_t loadingColumn = RequireColumn(*table, "LoadingAssets");
 			std::vector<double> work;
 			std::vector<double> intervals;
 			std::vector<double> gpu;
 			std::vector<double> gpuIntervals;
 			std::vector<double> field;
+			std::vector<double> shadows;
 			double elapsedMs = 0.0;
+			double keptShadowsMs = 0.0;
+			size_t loadingFrames = 0;
 			for (auto row = table->Rows.rbegin(); row != table->Rows.rend() && elapsedMs < Tests::c_FirstPersonDemoSeconds * 1000.0; ++row)
 			{
 				const double interval = (*row)[intervalColumn];
@@ -221,16 +230,31 @@ namespace
 					gpu.push_back((*row)[gpuColumn]);
 					gpuIntervals.push_back(interval);
 					field.push_back((*row)[fieldColumn]);
+					shadows.push_back((*row)[shadowsColumn]);
+					if (shadows.back() < c_KeptShadowsMs)
+						keptShadowsMs += interval;
 				}
+				if ((*row)[loadingColumn] != 0.0)
+					loadingFrames++;
 				elapsedMs += interval;
 			}
+			// What loads is not drawn, or drawn with a fallback: a cheaper picture than the one measured.
+			REQUIRE_MESSAGE(loadingFrames == 0, loadingFrames, " of the demo's ", work.size(), " frames were drawn while assets loaded");
 			REQUIRE_MESSAGE(gpu.size() * 10 >= work.size() * 9, "only ", gpu.size(), " of the demo's ", work.size(), " frames have GPU times (was the game minimized?)");
 			REQUIRE((Percentile(field, 0.5) > 0.0) == globalIllumination);
+			// A walk moves the picture every frame, so for most of it the sun's shadows are drawn. Without the interpolation
+			// between fixed steps (--seconds, a project's Scene.Timing) most frames above 60 per second repeat the last one, and
+			// the measurement would pass with their cost: at 2560 x 1440 the cascades are then kept for 78% of the time, not for 8
+			// to 16%. At 3840 x 2160 with global illumination the frame rate is too near 60 to tell. This says nothing about what
+			// shadows may cost: a renderer that keeps more of them, or draws them under c_KeptShadowsMs, changes the check.
+			REQUIRE_MESSAGE(Tests::Perf::TimeWeightedPercentile(shadows, gpuIntervals, 0.5) >= c_KeptShadowsMs,
+				"the sun's shadows were kept for most of the walk: does the game interpolate between fixed steps?");
 			const double gpuMedian = Tests::Perf::TimeWeightedPercentile(gpu, gpuIntervals, 0.5);
 			const double gpuP95 = Tests::Perf::TimeWeightedPercentile(gpu, gpuIntervals, 0.95);
 			const double workMedian = Tests::Perf::TimeWeightedPercentile(work, intervals, 0.5);
 			MESSAGE("First Person Kit's demo at High, ", width, " x ", height, ", ", work.size(), " frames in ", elapsedMs / 1000.0, " s: GPU busy median ",
-				gpuMedian, " ms, 95th percentile ", gpuP95, " ms; work median ", workMedian, " ms");
+				gpuMedian, " ms, 95th percentile ", gpuP95, " ms; work median ", workMedian, " ms; the sun's shadows kept for ",
+				100.0 * keptShadowsMs / elapsedMs, "% of the time");
 			return Tests::Perf::MetricValues { { metrics.GPUMedian, gpuMedian }, { metrics.GPUP95, gpuP95 }, { metrics.WorkMedian, workMedian } };
 		});
 	}

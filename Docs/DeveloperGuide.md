@@ -1085,17 +1085,19 @@ exercised by it.
   display must have that size) and `.FirstPersonHigh1440.*` (as it ships, in a window of 2560 x 1440), each
   `GPUBusyMs` (median and 95th percentile) and `WorkMs` (median) over 6 s of the level's own demo, by the time the
   frames lasted, not by their number (`Perf::TimeWeightedPercentile`): without vsync the cheap frames that keep the
-  sun's cascades come 2.5 times as fast, and how long the cascades are kept differs from run to run.
-  `Tests::ExportFirstPersonDemo` (`Perf/FirstPersonDemo.h`) exports both games from a copy of the kit with a script of
-  the tests, `StrataTests/Perf/FirstPersonDemo/PerfDemo.cpp`: it starts the demo after 15 s in the level and ends the
-  game with it (in the first 10 s of a process each of the GPU's dearest stages runs up to twice as long for a few
-  tenths of a second, once: leave those out of what you measure; the global illumination's field also settles at one
-  of two speeds in each process, 5.2 or 6.4 ms: compare several runs of each build, interleaved). Measure moving
-  pictures this way, never with `--seconds` or `--frames`, which turn interpolation off: above 60 frames per second
-  most frames would show nothing new, and cached shadows look free. Input ends the demo; such a run does not count,
-  and the game starts again, at most three times in all. `Package.FirstPersonDemo` exports the same games and plays
-  one headless, in every configuration: a change of the kit's level (`Post Process`), its `FirstPerson::SetDemo` or
-  its `DemoTour` that breaks the measurement fails there.
+  sun's cascades come 2.5 times as fast, and how long the cascades are kept differs from run to run (the message gives
+  the share). `Tests::ExportFirstPersonDemo` (`Perf/FirstPersonDemo.h`) exports both games from a copy of the kit with
+  a script of the tests, `StrataTests/Perf/FirstPersonDemo/PerfDemo.cpp`: it starts the demo after 15 s in the level
+  and ends the game with it (in the first 10 s of a process each of the GPU's dearest stages runs up to twice as long
+  for a few tenths of a second, once: leave those out of what you measure; the global illumination's field also
+  settles at one of two speeds in each process, 5.2 or 6.4 ms: compare several runs of each build, interleaved). A run
+  fails when an asset was loading during the demo, when the game or the export logs a warning or an error, and when
+  the sun's shadows were kept for most of the walk. Measure moving pictures this way, never with `--seconds` or
+  `--frames`, which turn interpolation off: above 60 frames per second most frames would show nothing new, and cached
+  shadows look free. Input ends the demo; such a run does not count, and the game starts again, at most three times in
+  all. `Package.FirstPersonDemo` exports the same games and plays one headless, in every configuration: a change of
+  the kit's level (`Post Process`), its `FirstPerson::SetDemo` or its `DemoTour` that breaks the measurement fails
+  there.
 - `StrataEditor.Install` (`Editor/InstallEndToEnd.cmake`) installs the build into
   a fresh prefix, checks the layout (exactly the top-level entries a release holds), and makes a game with the installed
   editor alone: `project.create` from `basic3d`, `script.build` (whose cache must name the installation as

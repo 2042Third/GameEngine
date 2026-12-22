@@ -10,6 +10,7 @@
 
 #include <chrono>
 #include <utility>
+#include <vector>
 
 namespace Strata::Tests
 {
@@ -118,6 +119,14 @@ namespace Strata::Tests
 		{
 			error = (!run.Started ? run.Error : run.TimedOut ? std::string("the editor did not finish the export") : std::string("the editor failed the export"))
 				+ "\nEditor output:\n" + run.Output;
+			return std::nullopt;
+		}
+		// A fresh copy has never built its scripts: opening its scene says so.
+		if (const std::vector<std::string> messages = FindUnexpectedMessages(run.Output, { "The scripts of 'FirstPerson' are not built yet" }); !messages.empty())
+		{
+			error = "the export logged messages it should not:";
+			for (const std::string& message : messages)
+				error += "\n" + message;
 			return std::nullopt;
 		}
 		const std::filesystem::path game = FileSystem::FromUTF8("FirstPerson" + std::string(c_ExecutableSuffix));

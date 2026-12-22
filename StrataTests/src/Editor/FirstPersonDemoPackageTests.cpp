@@ -37,5 +37,6 @@ TEST_SUITE("Package.FirstPersonDemo")
 		CHECK(run.Output.find("FirstPerson: Door opens") != std::string::npos);
 		CHECK(run.Output.find(c_FirstPersonDemoPlayed) != std::string::npos);
 		CHECK(run.Output.find(c_FirstPersonDemoInterrupted) == std::string::npos);
+		CHECK_MESSAGE(FindUnexpectedMessages(run.Output).empty(), "the game logged warnings or errors");
 	}
 }

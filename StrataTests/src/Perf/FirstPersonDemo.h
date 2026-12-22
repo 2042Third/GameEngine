@@ -33,7 +33,8 @@ namespace Strata::Tests
 
 	// Copies the kit into a temporary directory, builds its scripts with the test's one (the real toolchain) in the
 	// StrataEditor next to the test executable (or the one STRATA_TEST_EDITOR_PATH names) and exports both games, which start
-	// fullscreen unless --resolution asks for a window. Takes a minute or two; nullopt with the reason when a step failed.
+	// fullscreen unless --resolution asks for a window. Takes a minute or two; nullopt with the reason when a step failed or
+	// the editor warned of anything but the copy's scripts not being built yet.
 	std::optional<FirstPersonDemoGames> ExportFirstPersonDemo(std::string& error);
 
 }
