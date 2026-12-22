@@ -922,7 +922,10 @@ namespace Strata
 		if (!m_Info.SupportsMultiDrawIndirect)
 			m_Info.MaxDrawIndirectCount = 1; // What the limit means without the feature, whatever the device reports
 		m_Info.SupportsDrawIndirectFirstInstance = enabled.features.drawIndirectFirstInstance == VK_TRUE;
-		m_Info.SupportsDrawIndirectCount = enabled12.drawIndirectCount == VK_TRUE;
+		// Mesa's software driver keeps the count buffer of the last vkCmdDrawIndexedIndirectCount for the plain indirect draws
+		// after it (lvp_execute.c: handle_draw_indirect never clears indirect_draw_count; Mesa 25.2.8, and its main branch in
+		// December 2026): blended surfaces and particles, drawn after the culled buckets, vanish. It draws without counts.
+		m_Info.SupportsDrawIndirectCount = enabled12.drawIndirectCount == VK_TRUE && m_DriverID != VK_DRIVER_ID_MESA_LLVMPIPE;
 		m_Info.SupportsSamplerMinMax = enabled12.samplerFilterMinmax == VK_TRUE;
 
 		VkPhysicalDeviceVulkan13Features enabled13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
