@@ -272,7 +272,7 @@ namespace Strata::RenderData
 		uint32_t LocalShadowInstances = 0;   // Instances drawn into local shadow views, summed over views
 		uint32_t LocalShadowDraws = 0;       // Records drawn into local shadow views
 		uint32_t VisibleAreaLights = 0;      // Of VisibleLights, the rect lights
-		uint32_t OccludedTrianglesLow = 0;   // Triangles of OccludedCasters in cascades the frame drew, the low and the high 32 bits
+		uint32_t OccludedTrianglesLow = 0;   // Of OccludedCasters in the cascades the frame drew (SceneRendererGPUStats::OccludedCasterTriangles), low and high 32 bits
 		uint32_t OccludedTrianglesHigh = 0;
 		uint32_t Reserved[2] = {};
 	};

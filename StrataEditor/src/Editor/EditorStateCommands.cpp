@@ -281,6 +281,7 @@ namespace Strata
 				{ "visibleProxies", stats.VisibleProxies },
 				{ "occludedProxies", stats.OccludedProxies },
 				{ "occludedCasters", stats.OccludedCasters },
+				{ "occludedCasterTriangles", stats.GPUDriven ? gpu.OccludedCasterTriangles : 0 },
 				{ "cachedCascades", std::popcount(stats.CachedCascadeMask) },
 				{ "localShadowRequested", stats.LocalShadowRequested },
 				{ "localShadowLights", stats.LocalShadowLights },
@@ -992,7 +993,7 @@ namespace Strata
 			"asset requests came from the GPU's visibility feedback of an earlier frame, not from the CPU walking the view), drawCommands (draw "
 			"calls the CPU recorded), draws (instanced draws of the view), opaqueDraws, shadowDraws, instances, shadowCasters, triangles, "
 			"visibleProxies, occludedProxies (in the frustum but hidden behind what the view draws: left out on the GPU-driven path), occludedCasters "
-			"(shadow casters hidden from the light behind other casters, per cascade: left out of those cascades on the GPU-driven path), cachedCascades "
+			"(shadow casters hidden from the light behind other casters, per cascade: left out of those cascades on the GPU-driven path), occludedCasterTriangles (theirs in the cascades drawn: they decide whether that culling goes on), cachedCascades "
 			"(shadow cascades kept from the previous frame: nothing reaching them changed), localShadowRequested (shadowed point, spot and "
 			"rect lights in view, which ask for a shadow), localShadowLights (those given one: Graphics Quality's MaxShadowedLocalLights and the atlas "
 			"decide), localShadowFading (those fading the shadow they lost out), localShadowViewsDrawn (their shadow views drawn: none while nothing reaching them changed), localShadowViewsPending, "

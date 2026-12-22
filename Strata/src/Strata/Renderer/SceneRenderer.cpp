@@ -2158,6 +2158,7 @@ namespace Strata
 		// The cascades' occlusion culling starts again: its history named the released layers.
 		m_ShadowOcclusionPays = false;
 		m_ShadowOcclusionRender = 0;
+		m_ShadowOcclusionWait = ShadowCascades::c_MinOcclusionWait;
 		m_ResetVisibility = true;
 	}
 
@@ -3893,6 +3894,7 @@ namespace Strata
 			m_CachedCascadeMask = frame.ShadowParams.w > 0.0f ? PrepareShadowCache(renderScene, camera) : 0u;
 			m_CullConstants.CachedCascades = m_CachedCascadeMask;
 			m_Stats.CachedCascadeMask = m_CachedCascadeMask;
+			SettleShadowOcclusion();
 			if (!UploadCullTables(commandList))
 			{
 				gpuTimer.End();

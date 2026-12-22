@@ -250,8 +250,9 @@ namespace Strata
 		// The shadow cascades are culled alike, each against a pyramid of its own first phase's shadow map (a quarter of
 		// the cascades' size each way): casters hidden from the light behind other casters are left out. That costs GPU time of
 		// its own, which grows with the cascades' texels, so it runs while it pays: while the latest frame that culled the
-		// cascades left out enough triangles for the texels it drew (ShadowOcclusionTexels), otherwise once every 16 frames to
-		// look again (SceneRendererStats::ShadowOcclusionCulled). It is off until a first look says so.
+		// cascades found enough triangles hidden for the maps' texels (ShadowOcclusionTexels), otherwise for a frame now and then
+		// to look again (every 16 to 128 frames: ShadowCascades::c_MinOcclusionWait; SceneRendererStats::ShadowOcclusionCulled). It
+		// is off until a first look says so.
 		bool OcclusionCulling = true;
 		// How many of the cascades' shadow map texels one triangle left out pays for (ShadowCascades::DoesOcclusionPay). Tests
 		// raise it to cull for a single hidden box.
@@ -625,7 +626,8 @@ namespace Strata
 		// The frame's requests came from the GPU's visibility feedback (SceneRendererSpecification::VisibilityFeedback); its
 		// VisibleProxies and CulledInstances then count only the proxies the CPU still looked at.
 		bool FeedbackRequests = false;
-		// The frame's cascades were occlusion culled (SceneRendererSpecification::OcclusionCulling, while it pays).
+		// The frame's cascades were occlusion culled (SceneRendererSpecification::OcclusionCulling, while it pays); never in a frame
+		// that kept every cascade.
 		bool ShadowOcclusionCulled = false;
 		uint32_t DrawCalls = 0;       // Draw calls of the forward passes (opaque and transparent)
 		uint32_t OpaqueDrawCalls = 0; // Of those, opaque batches: also the draw calls of the depth prepass
@@ -929,7 +931,9 @@ namespace Strata
 		uint32_t SizeCulledProxies = 0; // In the frustum, below RendererQualitySettings::MinProjectedPixels
 		uint32_t OccludedProxies = 0;  // In the frustum, hidden behind what the view draws (SceneRendererSpecification::OcclusionCulling)
 		uint32_t OccludedCasters = 0;  // In a cascade's box, hidden behind what the cascade draws (summed over cascades)
-		uint64_t OccludedCasterTriangles = 0; // Of those casters, in the cascades the frame drew (not those kept from the frame before)
+		// The triangles of those casters in the cascades the frame drew (not in those kept from the frame before), drawn by its first
+		// phase or not: what leaving them out saves the next frame.
+		uint64_t OccludedCasterTriangles = 0;
 		uint32_t SubTexelCasters = 0;
 		uint32_t SkinnedInstances = 0;
 		uint32_t Lights = 0;           // Point, spot and rect lights in the view (all of them: no SceneRendererSpecification::MaxLights)
@@ -2324,6 +2328,9 @@ namespace Strata
 		// Creates the cascades' depth pyramids once the shadow map exists (GPU-driven renderers); false when that failed.
 		bool EnsureShadowPyramid();
 		void RunShadowOcclusionPhase(nvrhi::ICommandList* commandList);
+		// Whether the frame culls its cascades by occlusion, once the ones it keeps are known (m_CachedCascadeMask) and before its
+		// culling's constants are uploaded: a frame that keeps them all does not, and is no look.
+		void SettleShadowOcclusion();
 		// The cascades the frame keeps from the previous one (SceneRendererSpecification::CacheShadowCascades), after the frame's
 		// uploads; the cache holds nothing until CommitShadowCache, once the frame's command list was executed.
 		uint32_t PrepareShadowCache(const RenderScene& renderScene, const SceneCamera& camera);
@@ -3207,8 +3214,8 @@ namespace Strata
 			uint64_t TablesVersion = 0;
 			uint32_t MeshSlots = 0;
 			uint32_t MaterialSlots = 0;
-			// The texels of the cascades the frame drew and culled by occlusion with history (its counters say whether that paid); 0
-			// for a frame that did not.
+			// The texels of the cascades' maps in a frame that culled them by occlusion with history (its counters say whether that
+			// paid); 0 for a frame that did not.
 			uint64_t ShadowOcclusionTexels = 0;
 		};
 		std::array<CounterReadback, c_GPURecordCount> m_CounterReadbacks;
@@ -3244,10 +3251,12 @@ namespace Strata
 		uint32_t m_ShadowPyramidLevels = 0;
 		std::array<nvrhi::BindingSetHandle, ShadowCascades::c_MapTextures> m_ShadowPyramidMapSets;
 		std::vector<nvrhi::BindingSetHandle> m_ShadowPyramidSets;
-		// Whether the latest frame whose counters arrived and that culled the cascades by occlusion left out enough triangles
-		// (false until one did), and the latest frame that culled them (RenderCount + 1 while rendering; 0: none yet).
+		// Whether the latest frame whose counters arrived and that culled the cascades by occlusion found enough triangles hidden
+		// (false until one did), the latest frame that culled them (RenderCount + 1 while rendering; 0: none yet), and the frames
+		// after it until the next look while it does not pay.
 		bool m_ShadowOcclusionPays = false;
 		uint64_t m_ShadowOcclusionRender = 0;
+		uint32_t m_ShadowOcclusionWait = ShadowCascades::c_MinOcclusionWait;
 		bool m_ShadowOcclusionMeasured = false; // The frame culls its cascades by occlusion, with history
 		// Shadow cascade caching (SceneRendererSpecification::CacheShadowCascades): what each cascade's layer was drawn for
 		// (the camera, the light and the cascade's square), what the casters were drawn with, the proxy log's version read, and

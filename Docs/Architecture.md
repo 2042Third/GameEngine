@@ -2556,10 +2556,11 @@ ReleaseFrameAssets               (when Render returns, however it ends) every re
   that were drawn into it in the previous frame (a visibility bit per cascade and parity, beside the view's), a depth
   pyramid per cascade follows (a layer each of one array texture; level 0 a quarter of the shadow map each way, each
   texel the farthest of 4x4 texels, about 5.6 MB for four 2048 cascades; level 0 is a dispatch per depth texture of the
-  cascades, of which there are two where one would reach 1 GiB: Docs/DeveloperGuide.md, "Sun shadows"), and the second phase tests every caster in the
-  cascade's box against it and draws those visible now that the first did not draw. The test is the caster's light view
-  box (the one the box and sub-texel tests use): its texel rectangle from the cascade's square and its nearest depth from
-  the cascade's orthographic depth range, the near plane's z coming from `CascadeFit.comp` (`CascadeData::Parameters.w`).
+  cascades, of which there are two where one would reach 1 GiB: Docs/DeveloperGuide.md, "Sun shadows"), and the second
+  phase tests every caster in the cascade's box against it and draws those visible now that the first did not draw. The
+  test is the caster's light view box (the one the box and sub-texel tests use): its texel rectangle from the cascade's
+  square and its nearest depth from the cascade's orthographic depth range, the near plane's z coming from
+  `CascadeFit.comp` (`CascadeData::Parameters.w`).
   The fit still sees every caster in the box, both phases', since it runs before the first phase draws. Casters reaching
   past the near plane (flattened onto it) are never hidden, and the shadow bias only moves depth away from the light, so
   what is left out could not have changed the map: the shadows are the same. The cascades' second phase has shadow buckets
@@ -2569,14 +2570,17 @@ ReleaseFrameAssets               (when Render returns, however it ends) every re
   caster hidden). `SceneRendererGPUStats::OccludedCasters` (`renderStats.occludedCasters`) counts the casters found hidden
   per cascade. The pass costs GPU time of its own (about 1 ms at 100,000 and 300,000 casters on the M2 Max, mostly the
   pyramids' wait for the first phase's shadow maps and the second pass over the proxies), so it runs while it pays: while
-  the triangles that the latest frame that ran it with history left out weigh more than the texels it drew, and otherwise
-  every 16th frame, to look again (`SceneRendererStats::ShadowOcclusionCulled`); it is off until the first look, a
-  renderer's second frame. The weights are the RTX 5090's (`ShadowCascades::DoesOcclusionPay`): the pass costs 0.05 to 0.08
-  ms and 0.86 ms per billion texels of the cascades it draws (0.34 ms for five of 8192), and a hidden triangle saves what
-  64 texels cost. The share of hidden casters, which decided before, says nothing of either: First Person paid 0.34 ms to
-  leave out 17 casters. Frames without it draw the cascades whole
-  and record what they drew as the next frame's history, so a look sees the whole picture; frames without history
-  (camera cuts, a renderer's first frame) do the same.
+  the triangles that the latest frame that ran it with history found hidden in the cascades it drew
+  (`SceneRendererGPUStats::OccludedCasterTriangles`) weigh more than the maps' texels, and otherwise for single frames, to
+  look again: 16 frames after the first look, then after twice as many each time a look did not pay, up to 128
+  (`SceneRendererStats::ShadowOcclusionCulled`). It is off until the first look, the first frame after a renderer's first
+  that draws a cascade: a frame that keeps them all has nothing to cull and is no look (`SettleShadowOcclusion`). The
+  weights are the RTX 5090's (`ShadowCascades::DoesOcclusionPay`): the pass costs 0.05 to 0.08 ms in the samples (more with
+  very many casters, which the rule leaves out) and 0.86 ms per billion texels of the maps, kept cascades' included, whose
+  pyramids are built as well (0.34 ms for five of 8192), and a hidden triangle saves what 64 texels cost. The share of
+  hidden casters, which decided before, says nothing of either: First Person paid 0.34 ms to leave out 17 casters. Frames
+  without it draw the cascades whole and record what they drew as the next frame's history, so a look sees the whole
+  picture; frames without history (camera cuts, a renderer's first frame) do the same.
 - **Camera-relative rendering** (Docs/DeveloperGuide.md, "Camera-relative space"). Scene shaders work with the camera at
   the origin: the frame's view matrices are rotation-only, vertex shaders subtract the camera's position from the
   instance's translation before anything is added to it (`TransformPositionRelative`), and lights, the clusters' bounds,

@@ -7100,9 +7100,10 @@ lights, Post Process and the sky), and never a resolution below the output's.
   caster in each cascade is drawn, found hidden, or both in the frame visibility changes). A caster a cascade did not draw
   the frame before (new in its square, or visible again) is drawn in the second phase, so its record can draw in both:
   up to `SceneRendererGPUStats::SecondPhaseShadowDraws` more draws than the CPU path's, for the same casters. Tests of
-  the culling itself render until `ShadowOcclusionCulled` (it pauses after a frame that hid too little) and set
-  `SceneRendererSpecification::ShadowOcclusionTexels` so that their few boxes pay. A pass that writes a cascade's depth
-  runs before its pyramid is built (`RunShadowOcclusionPhase`).
+  the culling itself render until `ShadowOcclusionCulled` (it pauses after a frame that hid too little, 16 to 128 frames
+  between looks, and frames that keep every cascade never cull) and set `SceneRendererSpecification::ShadowOcclusionTexels`
+  so that their few boxes pay. A pass that writes a cascade's depth runs before its pyramid is built
+  (`RunShadowOcclusionPhase`).
 - Shadow cascades are kept while nothing that reaches them changed (`SceneRendererSpecification::CacheShadowCascades`;
   Docs/Architecture.md, "Cascades kept from frame to frame"). Anything new that changes what casters are drawn with (their
   geometry, materials, textures or the shadow pass's inputs) changes a version `PrepareShadowCache` compares, or a still

@@ -12,7 +12,6 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 
 // The GPU-driven path (SceneRendererSpecification::GPUDriven): the render scene's GPU copy (RenderSceneGPU) is culled on the
@@ -44,10 +43,8 @@ namespace Strata
 		// Cull.comp tests, buckets and records every cascade the layout makes (Include/Culling.slang, ST_CULL_MAX_CASCADES).
 		static_assert(RenderData::c_CullMaxCascades == RenderData::c_MaxCascades);
 		// The cascades' occlusion culling costs GPU time (their pyramids, a second culling pass over the proxies, and the wait
-		// for the first phase's shadow maps) that only hidden triangles pay back: it runs while the latest frame that ran it left
-		// out enough of them (ShadowCascades::DoesOcclusionPay), and otherwise every c_ShadowOcclusionProbeFrames frames to look
-		// again.
-		constexpr uint64_t c_ShadowOcclusionProbeFrames = 16;
+		// for the first phase's shadow maps) that only hidden triangles pay back: it runs while the latest frame that ran it found
+		// enough of them hidden (ShadowCascades::DoesOcclusionPay), and otherwise looks again now and then (m_ShadowOcclusionWait).
 		// Shadow cascade caching follows the old bounds of at most this many proxies that changed (beyond, a change of one it
 		// does not follow redraws every cascade), and tests boxes against the cascades with a margin of this many texels.
 		constexpr size_t c_MaxShadowCacheBounds = 65536;
@@ -663,12 +660,11 @@ namespace Strata
 		// Without history (a camera cut, the first frame) the first phase would draw nothing: the cascades are drawn whole, and
 		// that records their history.
 		const bool shadowOcclusion = occlusion && m_CascadeCount > 0 && m_ShadowPyramid != nullptr && !m_ResetVisibility
-			&& (m_ShadowOcclusionPays || m_ShadowOcclusionRender == 0 || frame >= m_ShadowOcclusionRender + c_ShadowOcclusionProbeFrames);
-		m_Stats.ShadowOcclusionCulled = shadowOcclusion;
+			&& (m_ShadowOcclusionPays || m_ShadowOcclusionRender == 0 || frame >= m_ShadowOcclusionRender + m_ShadowOcclusionWait);
 		if (shadowOcclusion)
 		{
-			m_ShadowOcclusionRender = frame;
-			// The cascades' second-phase buckets: the same states for what their first phase did not draw.
+			// The cascades' second-phase buckets: the same states for what their first phase did not draw. Whether the frame does
+			// cull them is known once the cascades it keeps are (SettleShadowOcclusion).
 			for (uint32_t dense = viewBuckets; dense < firstPhaseBuckets; dense++)
 			{
 				const uint32_t bucket = m_CullBuckets[dense] + RenderData::c_CullShadowSecondPhase;
@@ -1228,8 +1224,9 @@ namespace Strata
 		readback.Readback->Record(commandList, m_CullCounterBuffer, 0, sizeof(RenderData::CullCounters));
 		readback.Render = m_RenderCount + 1;
 		readback.HasFeedback = false;
-		const uint32_t drawnCascades = static_cast<uint32_t>(std::popcount(((1u << m_CascadeCount) - 1u) & ~m_CachedCascadeMask));
-		readback.ShadowOcclusionTexels = m_ShadowOcclusionMeasured ? static_cast<uint64_t>(m_ShadowMapSize) * m_ShadowMapSize * drawnCascades : 0;
+		// Every cascade's texels, those of kept ones too: the pyramids are built for all (a kept cascade's casters are tested as
+		// well, so that its history is whole when it is drawn again).
+		readback.ShadowOcclusionTexels = m_ShadowOcclusionMeasured ? static_cast<uint64_t>(m_ShadowMapSize) * m_ShadowMapSize * m_CascadeCount : 0;
 		if (!feedback)
 			return;
 		// The feedback's copy: a readback whose earlier copy may still be under way is replaced only once it completed.
@@ -1459,17 +1456,30 @@ namespace Strata
 		m_ShadowCacheValid = (1u << m_CascadeCount) - 1u;
 	}
 
+	void SceneRenderer::SettleShadowOcclusion()
+	{
+		if (m_CullConstants.ShadowOcclusion == 0 || !m_GPUCullFrame)
+			return;
+		if (m_CachedCascadeMask == (1u << m_CascadeCount) - 1u)
+		{
+			// Every layer is kept: nothing to cull or to measure. The frame records every caster as drawn, as frames that draw the
+			// cascades whole do, and the next one that draws a cascade culls (or looks) in its place.
+			m_CullConstants.ShadowOcclusion = 0;
+			return;
+		}
+		m_Stats.ShadowOcclusionCulled = true;
+		if (!m_ShadowOcclusionPays && m_ShadowOcclusionRender != 0)
+			m_ShadowOcclusionWait = std::min(m_ShadowOcclusionWait * 2, ShadowCascades::c_MaxOcclusionWait);
+		m_ShadowOcclusionRender = m_RenderCount + 1;
+	}
+
 	void SceneRenderer::DrawGPUShadows(nvrhi::ICommandList* commandList)
 	{
 		const RenderData::CullConstants& constants = m_CullConstants;
 		const uint32_t cached = m_CachedCascadeMask;
 		const uint32_t allCascades = (1u << m_CascadeCount) - 1u;
 		if (cached == allCascades)
-		{
-			// Every layer is kept: no draws, and no occlusion culling of the cascades to measure.
-			m_ShadowOcclusionMeasured = false;
-			return;
-		}
+			return; // Every layer is kept: no draws (and no occlusion culling: SettleShadowOcclusion)
 		ClearShadowMapLayers(commandList, allCascades & ~cached);
 		DrawGPUShadowBuckets(commandList, constants.ViewBucketCount, constants.SecondPhaseShadowBuckets);
 		if (constants.ShadowOcclusion != 0)
@@ -1682,7 +1692,11 @@ namespace Strata
 		for (size_t lod = 0; lod < stats.InstancesPerLOD.size(); lod++)
 			stats.InstancesPerLOD[lod] = counters.InstancesPerLOD[lod];
 		if (newest->ShadowOcclusionTexels > 0)
+		{
 			m_ShadowOcclusionPays = ShadowCascades::DoesOcclusionPay(stats.OccludedCasterTriangles, newest->ShadowOcclusionTexels, m_Specification.ShadowOcclusionTexels);
+			if (m_ShadowOcclusionPays)
+				m_ShadowOcclusionWait = ShadowCascades::c_MinOcclusionWait;
+		}
 
 		// The frame's visibility feedback: the touched mesh slots' records, then the material slots' (each part's count in
 		// the header, at most its places).

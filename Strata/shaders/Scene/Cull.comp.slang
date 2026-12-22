@@ -645,7 +645,10 @@ void CullShadowSecondPhase(uint proxyIndex)
 	if (IsCounting())
 		SetCascadeVisibility(proxyIndex, visibleMask);
 	uint drawMask = visibleMask & ~previousMask & ~u_Cull.CachedCascades;
-	hiddenMask = IsCounting() ? hiddenMask & ~u_Cull.CachedCascades : 0u; // What leaving casters out saved the frame
+	// The triangles hidden in the cascades the frame draws, whether its first phase drew them (previousMask: in a look it drew
+	// every caster) or not: what leaving them out saves the next frame, which is what decides whether the culling goes on
+	// (ShadowCascades::DoesOcclusionPay). Without those the first phase drew, no look would ever find anything.
+	hiddenMask = IsCounting() ? hiddenMask & ~u_Cull.CachedCascades : 0u;
 	if ((drawMask | hiddenMask) == 0u)
 		return;
 	float3 center = (proxy.WorldMin + proxy.WorldMax) * 0.5;

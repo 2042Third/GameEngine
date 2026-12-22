@@ -138,6 +138,7 @@ TEST_SUITE("GPU.SceneRenderer.Quality")
 				CAPTURE(cascades);
 				SceneRendererSpecification specification = MakeSpecification(mode);
 				specification.Quality.ShadowCascades = cascades;
+				specification.CacheShadowCascades = false; // The second frame draws them again
 				SceneRenderer renderer(specification);
 				renderer.SetViewportSize(c_Size, c_Size);
 				CHECK(renderer.GetShadowMapLayer(0).Texture == nullptr); // Made by the first frame with a shadowed sun
@@ -145,6 +146,7 @@ TEST_SUITE("GPU.SceneRenderer.Quality")
 				ReadbackImage image;
 				for (int frame = 0; frame < 2; frame++)
 					image = RenderToImage(renderer, scene.SceneData, scene.Camera);
+				CHECK(renderer.GetStats().ShadowOcclusionCulled == renderer.IsGPUDriven());
 				CHECK(GetShadowMapLayers(renderer) == cascades);
 				CHECK(renderer.GetShadowMapLayer(0).Texture->getDesc().width == 2048);
 				scene.CheckShadow(image);

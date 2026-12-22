@@ -1,4 +1,7 @@
 #include "Renderer/SceneRendererTestUtils.h"
+#include "Strata/Renderer/LODSelection.h"
+#include "Strata/Renderer/Mesh.h"
+#include "Strata/Renderer/MeshFactory.h"
 
 #include <algorithm>
 #include <cmath>
@@ -6,6 +9,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -178,11 +182,12 @@ namespace
 		CHECK(culled.GetGPUStats().Overflow == 0);
 	}
 
-	// Renders frames as CheckSameShadows does until three in a row culled the cascades (at most 40): whether they did.
+	// Renders frames as CheckSameShadows does until three in a row culled the cascades: whether they did before the longest wait
+	// between two looks was over (ShadowCascades::c_MaxOcclusionWait).
 	bool RenderUntilCascadesCulled(GPUContext& gpu, SceneRenderer& culled, SceneRenderer& unculled, Scene& scene, const SceneCamera& camera)
 	{
 		uint32_t consecutive = 0;
-		for (int frame = 0; frame < 40 && consecutive < 3; frame++)
+		for (int frame = 0; frame < static_cast<int>(ShadowCascades::c_MaxOcclusionWait) + 4 && consecutive < 3; frame++)
 		{
 			CheckSameShadows(gpu, culled, unculled, scene, camera);
 			consecutive = culled.GetStats().ShadowOcclusionCulled ? consecutive + 1 : 0u;
@@ -368,52 +373,65 @@ TEST_SUITE("GPU.SceneRenderer.Occlusion")
 		SceneTestAssets assets;
 		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::CubeMesh));
 		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::PlaneMesh));
-		SlabScene scene(assets);
-		// Every frame draws the cascades (no layer kept from the previous frame), so each frame's culling is measured.
-		SceneRendererSpecification redrawn;
-		redrawn.CacheShadowCascades = false;
-		redrawn.ShadowOcclusionTexels = c_AnyTrianglePays;
-		SceneRenderer culled(redrawn);
-		culled.SetViewportSize(c_Size, c_Size);
-		SceneRendererSpecification everything = redrawn;
-		everything.OcclusionCulling = false;
-		SceneRenderer unculled(everything);
-		unculled.SetViewportSize(c_Size, c_Size);
-		const SceneCamera camera = SlabCamera();
+		// The four cascades in one depth texture, and in two of two layers, whose pyramids are built apart.
+		std::vector<uint32_t> occludedCasters;
+		for (const uint64_t byteLimit : { ShadowCascades::c_MapTextureByteLimit, uint64_t(1) })
+		{
+			CAPTURE(byteLimit);
+			SlabScene scene(assets);
+			// Every frame draws the cascades (no layer kept from the previous frame), so each frame's culling is measured.
+			SceneRendererSpecification redrawn;
+			redrawn.CacheShadowCascades = false;
+			redrawn.ShadowOcclusionTexels = c_AnyTrianglePays;
+			redrawn.ShadowMapByteLimit = byteLimit;
+			SceneRenderer culled(redrawn);
+			culled.SetViewportSize(c_Size, c_Size);
+			SceneRendererSpecification everything = redrawn;
+			everything.OcclusionCulling = false;
+			SceneRenderer unculled(everything);
+			unculled.SetViewportSize(c_Size, c_Size);
+			const SceneCamera camera = SlabCamera();
 
-		// The first frame has no history: the cascades are drawn whole, which records it. The second draws them all first and
-		// finds the box hidden; from the third on it is left out, with the same shadows.
-		CheckSameShadows(gpu, culled, unculled, scene.World, camera);
-		CHECK_FALSE(culled.GetStats().ShadowOcclusionCulled);
-		CHECK(culled.GetGPUStats().OccludedCasters == 0);
-		CHECK(culled.GetGPUStats().ShadowInstances == unculled.GetGPUStats().ShadowInstances);
-		CheckSameShadows(gpu, culled, unculled, scene.World, camera);
-		CHECK(culled.GetStats().ShadowOcclusionCulled);
-		CheckSameShadows(gpu, culled, unculled, scene.World, camera);
-		CHECK(culled.GetStats().ShadowOcclusionCulled);
-		const uint32_t occluded = culled.GetGPUStats().OccludedCasters;
-		CHECK(occluded >= 1);
-		CHECK(culled.GetGPUStats().ShadowInstances + occluded == unculled.GetGPUStats().ShadowInstances);
-		CHECK(AddGPUCounts(culled.GetStats(), culled.GetGPUStats()).OccludedCasters == occluded);
-		// Every caster the cascades draw now they drew the frame before: the first phase draws them all.
-		CHECK(culled.GetGPUStats().ShadowDraws > 0);
-		CHECK(culled.GetGPUStats().SecondPhaseShadowDraws == 0);
-		// The view's occlusion culling hides nothing here: the camera sees every mesh.
-		CHECK(culled.GetGPUStats().OccludedProxies == 0);
+			// The first frame has no history: the cascades are drawn whole, which records it. The second draws them all first and
+			// finds the box hidden; from the third on it is left out, with the same shadows.
+			CheckSameShadows(gpu, culled, unculled, scene.World, camera);
+			CHECK_FALSE(culled.GetStats().ShadowOcclusionCulled);
+			CHECK(culled.GetGPUStats().OccludedCasters == 0);
+			CHECK(culled.GetGPUStats().ShadowInstances == unculled.GetGPUStats().ShadowInstances);
+			CheckSameShadows(gpu, culled, unculled, scene.World, camera);
+			CHECK(culled.GetStats().ShadowOcclusionCulled);
+			CheckSameShadows(gpu, culled, unculled, scene.World, camera);
+			CHECK(culled.GetStats().ShadowOcclusionCulled);
+			const uint32_t occluded = culled.GetGPUStats().OccludedCasters;
+			CAPTURE(occluded);
+			// Once in each cascade that holds it, which the first does not (its sphere ends under 10 m from the camera, 14 m away):
+			// more than once reaches the third or the fourth, which are the second texture's.
+			CHECK(occluded > 1);
+			occludedCasters.push_back(occluded);
+			CHECK((culled.GetShadowMapLayer(3).Texture != culled.GetShadowMapLayer(0).Texture) == (byteLimit == 1));
+			CHECK(culled.GetGPUStats().ShadowInstances + occluded == unculled.GetGPUStats().ShadowInstances);
+			CHECK(AddGPUCounts(culled.GetStats(), culled.GetGPUStats()).OccludedCasters == occluded);
+			// Every caster the cascades draw now they drew the frame before: the first phase draws them all.
+			CHECK(culled.GetGPUStats().ShadowDraws > 0);
+			CHECK(culled.GetGPUStats().SecondPhaseShadowDraws == 0);
+			// The view's occlusion culling hides nothing here: the camera sees every mesh.
+			CHECK(culled.GetGPUStats().OccludedProxies == 0);
 
-		// The slab goes: the box's shadow is drawn in that same frame (the cascades' second phase finds it).
-		scene.Slab.SetActive(false);
-		CheckSameShadows(gpu, culled, unculled, scene.World, camera);
-		CHECK(culled.GetStats().ShadowOcclusionCulled);
-		CHECK(culled.GetGPUStats().OccludedCasters == 0);
-		CHECK(culled.GetGPUStats().SecondPhaseShadowDraws >= 1);
-		CHECK(culled.GetGPUStats().SecondPhaseShadowDraws < culled.GetGPUStats().ShadowDraws);
-		// Back, the box is hidden again once the culling looks again (it paused, finding nothing hidden).
-		scene.Slab.SetActive(true);
-		CHECK(RenderUntilCascadesCulled(gpu, culled, unculled, scene.World, camera));
-		CHECK(culled.GetGPUStats().OccludedCasters == occluded);
-		CHECK(culled.GetGPUStats().ShadowInstances + occluded == unculled.GetGPUStats().ShadowInstances);
-		gpu.GetDevice().WaitForIdle();
+			// The slab goes: the box's shadow is drawn in that same frame (the cascades' second phase finds it).
+			scene.Slab.SetActive(false);
+			CheckSameShadows(gpu, culled, unculled, scene.World, camera);
+			CHECK(culled.GetStats().ShadowOcclusionCulled);
+			CHECK(culled.GetGPUStats().OccludedCasters == 0);
+			CHECK(culled.GetGPUStats().SecondPhaseShadowDraws >= 1);
+			CHECK(culled.GetGPUStats().SecondPhaseShadowDraws < culled.GetGPUStats().ShadowDraws);
+			// Back, the box is hidden again once the culling looks again (it paused, finding nothing hidden).
+			scene.Slab.SetActive(true);
+			CHECK(RenderUntilCascadesCulled(gpu, culled, unculled, scene.World, camera));
+			CHECK(culled.GetGPUStats().OccludedCasters == occluded);
+			CHECK(culled.GetGPUStats().ShadowInstances + occluded == unculled.GetGPUStats().ShadowInstances);
+			gpu.GetDevice().WaitForIdle();
+		}
+		CHECK(occludedCasters[0] == occludedCasters[1]);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -440,18 +458,19 @@ TEST_SUITE("GPU.SceneRenderer.Occlusion")
 		const SceneCamera camera = SlabCamera();
 
 		// The second frame culls the cascades (the first has no history), to look whether that pays; as its counters show nothing
-		// hidden, only every 16th frame looks again.
-		CheckSameShadows(gpu, culled, unculled, scene.World, camera);
-		CheckSameShadows(gpu, culled, unculled, scene.World, camera);
-		CHECK(culled.GetStats().ShadowOcclusionCulled);
-		CHECK(culled.GetGPUStats().OccludedCasters == 0);
-		uint32_t culledFrames = 0;
-		for (int frame = 0; frame < 48; frame++)
+		// hidden, only single frames look again: after 16 frames, then after twice as many each time, up to 128.
+		std::vector<uint64_t> looks;
+		while (culled.GetRenderCount() < 380)
 		{
-			CheckSameShadows(gpu, culled, unculled, scene.World, camera);
-			culledFrames += culled.GetStats().ShadowOcclusionCulled ? 1u : 0u;
+			if (culled.GetRenderCount() < 50)
+				CheckSameShadows(gpu, culled, unculled, scene.World, camera);
+			else
+				Frame(gpu, culled, scene.World, camera);
+			CHECK(culled.GetGPUStats().OccludedCasters == 0);
+			if (culled.GetStats().ShadowOcclusionCulled)
+				looks.push_back(culled.GetRenderCount());
 		}
-		CHECK(culledFrames == 3);
+		CHECK(looks == std::vector<uint64_t> { 2, 18, 50, 114, 242, 370 });
 
 		// The slab comes: the next look finds the box hidden behind it (the frames that draw the cascades whole record their
 		// history), and from then on every frame culls the cascades.
@@ -459,6 +478,14 @@ TEST_SUITE("GPU.SceneRenderer.Occlusion")
 		CHECK(RenderUntilCascadesCulled(gpu, culled, unculled, scene.World, camera));
 		CHECK(culled.GetGPUStats().OccludedCasters >= 1);
 		CHECK(culled.GetGPUStats().ShadowInstances + culled.GetGPUStats().OccludedCasters == unculled.GetGPUStats().ShadowInstances);
+		// The slab goes again: the wait starts over at 16 frames once the culling stops.
+		scene.Slab.SetActive(false);
+		while (culled.GetStats().ShadowOcclusionCulled)
+			Frame(gpu, culled, scene.World, camera);
+		const uint64_t stopped = culled.GetRenderCount();
+		while (!culled.GetStats().ShadowOcclusionCulled && culled.GetRenderCount() < stopped + ShadowCascades::c_MaxOcclusionWait)
+			Frame(gpu, culled, scene.World, camera);
+		CHECK(culled.GetRenderCount() == stopped + ShadowCascades::c_MinOcclusionWait - 1); // 16 after the last frame that culled
 		gpu.GetDevice().WaitForIdle();
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
@@ -501,14 +528,167 @@ TEST_SUITE("GPU.SceneRenderer.Occlusion")
 			return culled;
 		};
 		// By default a box does not pay for four cascades: the first look (the second frame, the first with history), then one
-		// every 16 frames (frames 2, 18, 34 and 50).
-		CHECK(countCulled(SceneRendererSpecification().ShadowOcclusionTexels) == 4);
+		// after 16 and one after 32 frames (frames 2, 18 and 50).
+		CHECK(countCulled(SceneRendererSpecification().ShadowOcclusionTexels) == 3);
 		REQUIRE(hiddenTriangles > 0);
 		// The threshold: as many texels to a triangle as make the hidden ones pay for the drawn ones, and one less.
 		const uint64_t texels = ShadowCascades::c_OcclusionBaseTexels + uint64_t(4) * 2048 * 2048;
 		const uint32_t enough = static_cast<uint32_t>((texels + hiddenTriangles - 1) / hiddenTriangles);
 		CHECK(countCulled(enough) == 49);
-		CHECK(countCulled(enough - 1) == 4);
+		CHECK(countCulled(enough - 1) == 3);
+		gpu.GetDevice().WaitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("With cached cascades, a frame that keeps them all is no look, and kept cascades cost their pyramids but save nothing")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!DeviceDrawsGPUDriven())
+			return;
+		SceneTestAssets assets;
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::CubeMesh));
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::PlaneMesh));
+		SlabScene scene(assets);
+		// Far beyond the slab, in the last cascade's box alone: another box hidden under a slab, and a caster that moves.
+		AddMesh(scene.World, BuiltinAssets::CubeMesh, UUID::Null(), glm::vec3(12.0f, 6.0f, -50.0f), "Far Slab").GetComponent<TransformComponent>().Scale = glm::vec3(6.0f, 0.5f, 6.0f);
+		AddMesh(scene.World, BuiltinAssets::CubeMesh, UUID::Null(), glm::vec3(12.0f, 1.0f, -50.0f), "Far Box");
+		Entity mover = AddMesh(scene.World, BuiltinAssets::CubeMesh, UUID::Null(), glm::vec3(0.0f, 1.0f, -52.0f), "Mover");
+		const auto move = [&mover]()
+		{
+			mover.GetComponent<TransformComponent>().Translation.x += 0.5f;
+			mover.MarkModified<TransformComponent>();
+		};
+		SceneRendererSpecification everything;
+		everything.OcclusionCulling = false;
+		const uint32_t allCascades = (1u << everything.Quality.ShadowCascades) - 1u;
+		const uint32_t last = 1u << (everything.Quality.ShadowCascades - 1);
+
+		// Still frames keep every cascade and look at nothing; the first frame of a moving camera looks, and as the box is hidden,
+		// the next ones cull.
+		{
+			SceneRendererSpecification specification;
+			specification.ShadowOcclusionTexels = c_AnyTrianglePays;
+			SceneRenderer culled(specification);
+			culled.SetViewportSize(c_Size, c_Size);
+			SceneRenderer unculled(everything);
+			unculled.SetViewportSize(c_Size, c_Size);
+			SceneCamera camera = SlabCamera();
+			for (int frame = 0; frame < 4; frame++)
+			{
+				CAPTURE(frame);
+				CheckSameShadows(gpu, culled, unculled, scene.World, camera);
+				CHECK(culled.GetStats().CachedCascadeMask == (frame == 0 ? 0u : allCascades));
+				CHECK_FALSE(culled.GetStats().ShadowOcclusionCulled);
+			}
+			for (int frame = 0; frame < 4; frame++)
+			{
+				CAPTURE(frame);
+				camera.Position.z -= 0.01f;
+				camera.View = glm::lookAt(camera.Position, glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+				CheckSameShadows(gpu, culled, unculled, scene.World, camera);
+				CHECK(culled.GetStats().CachedCascadeMask == 0u);
+				CHECK(culled.GetStats().ShadowOcclusionCulled);
+				CHECK(culled.GetGPUStats().OccludedCasters >= 1);
+			}
+		}
+
+		// A still camera and a caster moving in the last cascade: of the boxes hidden in the cascades, only the far one's twelve
+		// triangles count. They have to pay for the maps of all four cascades, whose pyramids are all built, not for the one drawn.
+		const uint64_t texels = ShadowCascades::c_OcclusionBaseTexels + uint64_t(4) * 2048 * 2048;
+		const uint32_t enough = static_cast<uint32_t>((texels + 11) / 12);
+		for (const uint32_t texelsPerTriangle : { enough, enough - 1 })
+		{
+			CAPTURE(texelsPerTriangle);
+			SceneRendererSpecification specification;
+			specification.ShadowOcclusionTexels = texelsPerTriangle;
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Size, c_Size);
+			const SceneCamera camera = SlabCamera();
+			Frame(gpu, renderer, scene.World, camera);
+			// Its first move redraws every cascade (its old bounds were not followed before): the look, which pays.
+			move();
+			Frame(gpu, renderer, scene.World, camera);
+			CHECK(renderer.GetStats().CachedCascadeMask == 0u);
+			CHECK(renderer.GetStats().ShadowOcclusionCulled);
+			const uint32_t occluded = renderer.GetGPUStats().OccludedCasters;
+			CHECK(occluded > 1);
+			CHECK(renderer.GetGPUStats().OccludedCasterTriangles == 12u * occluded);
+			move();
+			Frame(gpu, renderer, scene.World, camera);
+			CHECK(renderer.GetStats().CachedCascadeMask == (allCascades & ~last));
+			CHECK(renderer.GetStats().ShadowOcclusionCulled);
+			CHECK(renderer.GetGPUStats().OccludedCasters == occluded);
+			CHECK(renderer.GetGPUStats().OccludedCasterTriangles == 12u);
+			move();
+			Frame(gpu, renderer, scene.World, camera);
+			CHECK(renderer.GetStats().CachedCascadeMask == (allCascades & ~last));
+			CHECK(renderer.GetStats().ShadowOcclusionCulled == (texelsPerTriangle == enough));
+		}
+		gpu.GetDevice().WaitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Hidden casters count the triangles of the level of detail they would draw, without their transparent submeshes")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!DeviceDrawsGPUDriven())
+			return;
+		SceneTestAssets assets;
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::CubeMesh));
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::PlaneMesh));
+		SlabScene scene(assets);
+		// In the box's place a sphere of three levels, all of it once more as a transparent submesh.
+		const Ref<Mesh> source = MeshFactory::CreateSphere(0.5f, 48, 24);
+		REQUIRE(source);
+		std::vector<uint32_t> indices = source->GetIndices();
+		const std::vector<MeshUtils::GeneratedLOD> levels = MeshUtils::GenerateLODs(source->GetPositions(), source->GetAttributes(), indices, 2);
+		REQUIRE(levels.size() == 2);
+		Submesh opaque = source->GetSubmeshes()[0];
+		opaque.LODs = { MeshLOD { 0, static_cast<uint32_t>(indices.size()) } };
+		for (const MeshUtils::GeneratedLOD& level : levels)
+		{
+			opaque.LODs.push_back(MeshLOD { static_cast<uint32_t>(indices.size()), static_cast<uint32_t>(level.Indices.size()) });
+			indices.insert(indices.end(), level.Indices.begin(), level.Indices.end());
+		}
+		MaterialProperties blended;
+		blended.AlphaMode = MaterialAlphaMode::Blend;
+		blended.BaseColor = glm::vec4(0.5f);
+		opaque.Material = assets.AddMaterial(MaterialProperties());
+		Submesh transparent = opaque;
+		transparent.Material = assets.AddMaterial(blended);
+		std::string error;
+		const Ref<Mesh> mesh = Mesh::Create(source->GetPositions(), source->GetAttributes(), std::move(indices), { opaque, transparent }, &error);
+		REQUIRE_MESSAGE(mesh, error);
+		scene.Box.GetComponent<MeshRendererComponent>().Mesh = assets.Add(mesh, "LODSphere");
+		scene.Box.GetComponent<MeshRendererComponent>().Material = UUID::Null(); // The submeshes' own
+		scene.Box.MarkModified<MeshRendererComponent>();
+
+		SceneRendererSpecification specification;
+		specification.CacheShadowCascades = false;
+		specification.ShadowOcclusionTexels = c_AnyTrianglePays;
+		specification.TextureStreaming = false;
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(c_Size, c_Size);
+		std::set<uint32_t> drawnLevels;
+		for (const float distance : { 1.5f, 6.0f, 14.0f })
+		{
+			CAPTURE(distance);
+			SceneCamera camera = SlabCamera();
+			camera.Position.z = distance;
+			camera.View = glm::lookAt(camera.Position, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+			for (int frame = 0; frame < 3; frame++)
+				Frame(gpu, renderer, scene.World, camera);
+			const float fraction = LODSelection::GetScreenFraction(camera, glm::vec3(0.0f, 1.0f, 0.0f), glm::length(mesh->GetBounds().GetExtents()));
+			const uint32_t level = LODSelection::SelectLOD(mesh->GetSubmeshes()[0], mesh->GetBounds(), fraction, renderer.GetLODCriteria());
+			CAPTURE(level);
+			drawnLevels.insert(level);
+			CHECK(renderer.GetStats().ShadowOcclusionCulled);
+			REQUIRE(renderer.GetGPUStats().OccludedCasters >= 1);
+			CHECK(renderer.GetGPUStats().OccludedCasterTriangles == static_cast<uint64_t>(mesh->GetSubmeshes()[0].LODs[level].IndexCount / 3) * renderer.GetGPUStats().OccludedCasters);
+		}
+		CHECK(drawnLevels.size() >= 2);
 		gpu.GetDevice().WaitForIdle();
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

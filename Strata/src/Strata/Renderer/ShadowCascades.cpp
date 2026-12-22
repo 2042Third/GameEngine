@@ -20,10 +20,10 @@ namespace Strata
 			return static_cast<uint32_t>(std::clamp<uint64_t>(fitting, half, cascadeCount));
 		}
 
-		bool DoesOcclusionPay(uint64_t hiddenTriangles, uint64_t drawnTexels, uint32_t texelsPerTriangle)
+		bool DoesOcclusionPay(uint64_t hiddenTriangles, uint64_t mapTexels, uint32_t texelsPerTriangle)
 		{
 			// In double: the product may pass 64 bits.
-			return static_cast<double>(hiddenTriangles) * texelsPerTriangle >= static_cast<double>(c_OcclusionBaseTexels + drawnTexels);
+			return static_cast<double>(hiddenTriangles) * texelsPerTriangle >= static_cast<double>(c_OcclusionBaseTexels + mapTexels);
 		}
 
 		ShadowMapPlace GetMapPlace(uint32_t cascade, uint32_t nearLayers)
