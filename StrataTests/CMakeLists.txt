@@ -406,6 +406,16 @@ else()
 endif()
 set_tests_properties(StrataTools.PerfLock PROPERTIES LABELS "tools" TIMEOUT 300)
 
+# The perf budgets' tool (Tools/PerfStability.py) proposes budgets by the guide's rules: they only go down, for counts too.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.PerfStability
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/PerfStability.py" --selftest)
+else()
+	add_test(NAME StrataTools.PerfStability
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.PerfStability" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.PerfStability PROPERTIES LABELS "tools" TIMEOUT 120)
+
 # The soak tool (Tools/Soak.py) samples a running program's memory, handles and perf log and reports what grows and whether
 # the device was lost: checked against stand-in programs that stay flat, leak and lose the device, and one that runs past
 # its timeout.
