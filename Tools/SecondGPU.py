@@ -20,6 +20,7 @@ why. The run fails (exit code 1) when
 
 - a case fails that is not a known failure,
 - a known failure passes: its entry is removed, so that the list stays what the driver really does,
+- an unsteady case crashes or hangs (one whose outcome follows how fast the machine is: it may pass or fail),
 - the list names a suite or a case that no longer exists,
 - --minutes ran out before every suite ran.
 
@@ -78,7 +79,8 @@ def case_key(suite, name):
 
 
 def load_list(path):
-    """The list: {'Driver', 'Suites', 'Excluded': [(suites, cases, reason)], 'KnownFailures': {case: reason}}."""
+    """The list: {'Driver', 'Suites', 'Excluded': [(suites, cases, reason)], 'KnownFailures': {case: reason},
+    'Unsteady': {case: reason}}."""
     try:
         with open(path, encoding='utf-8') as file:
             document = json.load(file)
@@ -86,7 +88,7 @@ def load_list(path):
         raise ListError('%s cannot be read: %s' % (path, error))
     if not isinstance(document, dict):
         raise ListError('%s is not a JSON object' % path)
-    unknown = set(document) - {'_comment', 'Driver', 'Suites', 'Excluded', 'KnownFailures'}
+    unknown = set(document) - {'_comment', 'Driver', 'Suites', 'Excluded', 'KnownFailures', 'Unsteady'}
     if unknown:
         raise ListError('%s has unknown members: %s' % (path, ', '.join(sorted(unknown))))
 
@@ -110,19 +112,20 @@ def load_list(path):
     for entry in groups('Excluded', ('Suites', 'Cases')):
         excluded.append((texts(entry.get('Suites', []), 'Suites of Excluded'), texts(entry.get('Cases', []), 'Cases of Excluded'),
                          entry['Reason']))
-    known = {}
-    for entry in groups('KnownFailures', ('Cases',)):
-        for case in texts(entry['Cases'], 'Cases of KnownFailures'):
-            if case in known:
-                raise ListError('%s: KnownFailures names "%s" twice' % (path, case))
-            known[case] = entry['Reason']
+    named = {'KnownFailures': {}, 'Unsteady': {}}
+    for member, cases in named.items():
+        for entry in groups(member, ('Cases',)):
+            for case in texts(entry['Cases'], 'Cases of ' + member):
+                if any(case in others for others in named.values()):
+                    raise ListError('%s: %s names "%s", which is named already' % (path, member, case))
+                cases[case] = entry['Reason']
     suites = texts(document.get('Suites'), 'Suites')
     if not suites:
         raise ListError('%s: Suites is empty' % path)
     driver = document.get('Driver', '')
     if not isinstance(driver, str):
         raise ListError('%s: Driver is not a name' % path)
-    return {'Driver': driver, 'Suites': suites, 'Excluded': excluded, 'KnownFailures': known}
+    return {'Driver': driver, 'Suites': suites, 'Excluded': excluded, **named}
 
 
 def matches(name, pattern):
@@ -163,7 +166,8 @@ class Plan:
             self.stale += ['Excluded: no suite matches "%s"' % pattern for pattern in patterns
                            if not any(matches(suite, pattern) for suite in names)]
             self.stale += ['Excluded: there is no case "%s"' % case for case in excluded_cases if case not in keys]
-        self.stale += ['KnownFailures: there is no case "%s"' % case for case in tests['KnownFailures'] if case not in keys]
+        for member in ('KnownFailures', 'Unsteady'):
+            self.stale += ['%s: there is no case "%s"' % (member, case) for case in tests[member] if case not in keys]
         self.stale += ['Suites: no suite matches "%s"' % pattern for pattern in tests['Suites']
                        if not any(matches(suite, pattern) for suite in names)]
         for suite, name in cases:
@@ -176,10 +180,11 @@ class Plan:
                 continue
             self.suites.setdefault(suite, []).append(name)
         for patterns, excluded_cases, _ in tests['Excluded']:
-            for case in tests['KnownFailures']:
-                suite = case.split(c_Separator, 1)[0]
-                if case in excluded_cases or any(matches(suite, pattern) for pattern in patterns):
-                    self.stale.append('KnownFailures: "%s" is also excluded' % case)
+            for member in ('KnownFailures', 'Unsteady'):
+                for case in tests[member]:
+                    suite = case.split(c_Separator, 1)[0]
+                    if case in excluded_cases or any(matches(suite, pattern) for pattern in patterns):
+                        self.stale.append('%s: "%s" is also excluded' % (member, case))
 
 
 def end_process(process):
@@ -207,7 +212,8 @@ class SuiteRun:
         self.log = os.path.join(directory, re.sub(r'[^A-Za-z0-9._-]', '_', suite) + '.log')
         self.case_seconds = case_seconds
         self.deadline = deadline
-        self.results = [{'suite': suite, 'case': name, 'result': 'not run', 'seconds': 0.0, 'failures': [], 'skipped': ''}
+        self.results = [{'suite': suite, 'case': name, 'result': 'not run', 'seconds': 0.0, 'failures': [], 'skipped': '',
+                         'ended': False}
                         for name in cases]
         self.problems = []
         self.errors = {}
@@ -307,6 +313,7 @@ class SuiteRun:
         if running:
             result = self.results[index]
             result['result'] = 'failed'
+            result['ended'] = True
             result['seconds'] = time.monotonic() - started
             result['failures'].append('ran longer than %d s and was ended' % self.case_seconds if ended == 'case'
                                       else 'ended the program (exit code %s): %s' % (process.returncode, last_lines[-c_MaxFailureCharacters:]))
@@ -323,10 +330,11 @@ class SuiteRun:
         return len(self.cases)
 
 
-def judge(plan, known, runs):
+def judge(plan, tests, runs):
     """What the results mean against the list."""
+    known, unsteady = tests['KnownFailures'], tests['Unsteady']
     results = [result for run in runs for result in run.results]
-    report = {'counts': {}, 'new': [], 'known': [], 'fixed': [], 'notRun': [], 'skipped': [], 'problems': list(plan.stale),
+    report = {'counts': {}, 'new': [], 'known': [], 'unsteady': [], 'fixed': [], 'notRun': [], 'skipped': [], 'problems': list(plan.stale),
               'results': results}
     errors = {}
     for run in runs:
@@ -344,7 +352,7 @@ def judge(plan, known, runs):
         key = case_key(result['suite'], result['case'])
         report['counts'][result['result']] = report['counts'].get(result['result'], 0) + 1
         if result['result'] == 'failed':
-            report['known' if key in known else 'new'].append(result)
+            report['known' if key in known else 'unsteady' if key in unsteady and not result['ended'] else 'new'].append(result)
         elif result['result'] == 'not run':
             report['notRun'].append(key)
         elif result['result'] == 'skipped':
@@ -354,12 +362,15 @@ def judge(plan, known, runs):
     return report
 
 
-def suite_line(run, known):
+def suite_line(run, tests):
     counts = {}
     for result in run.results:
         kind = result['result']
-        if kind == 'failed' and case_key(result['suite'], result['case']) in known:
+        key = case_key(result['suite'], result['case'])
+        if kind == 'failed' and key in tests['KnownFailures']:
             kind = 'known to fail'
+        elif kind == 'failed' and key in tests['Unsteady'] and not result['ended']:
+            kind = 'unsteady'
         counts[kind] = counts.get(kind, 0) + 1
     return '%s: %s in %.0f s' % (run.suite, ', '.join('%d %s' % (count, kind) for kind, count in sorted(counts.items())),
                                  sum(result['seconds'] for result in run.results))
@@ -377,10 +388,10 @@ def run_list(tests, tests_list, directory, only=None, jobs=2, case_seconds=300.0
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as executor:
         for done, future in enumerate(concurrent.futures.as_completed([executor.submit(run.run) for run in runs]), 1):
             if not quiet:
-                print('[%d/%d] %s' % (done, len(runs), suite_line(future.result(), tests_list['KnownFailures'])), flush=True)
+                print('[%d/%d] %s' % (done, len(runs), suite_line(future.result(), tests_list)), flush=True)
             else:
                 future.result()
-    report = judge(plan, tests_list['KnownFailures'], runs)
+    report = judge(plan, tests_list, runs)
     report['minutes'] = (time.monotonic() - began) / 60.0
     seconds = {run.suite: sum(result['seconds'] for result in run.results) for run in runs}
     report['slowest'] = ['%s %.0f s' % entry for entry in sorted(seconds.items(), key=lambda entry: -entry[1])[:c_SlowestCount]]
@@ -397,8 +408,9 @@ def describe_failure(result):
 
 def summarize(report):
     counts = report['counts']
-    return '%s: %d passed, %d failed (%d of them known), %d skipped, %d not run in %.0f minutes\nslowest: %s' % (
+    return '%s: %d passed, %d failed (%d of them known, %d unsteady), %d skipped, %d not run in %.0f minutes\nslowest: %s' % (
         'passed' if report['passed'] else 'FAILED', counts.get('passed', 0), counts.get('failed', 0), len(report['known']),
+        len(report['unsteady']),
         counts.get('skipped', 0), counts.get('not run', 0), report['minutes'], ', '.join(report['slowest']))
 
 
@@ -423,7 +435,7 @@ def annotate(kind, title, text):
         yield '::%s title=%s::%s' % (kind, name.replace('%', '%25').replace(':', '%3A').replace(',', '%2C'), escaped)
 
 
-def print_report(report, known):
+def print_report(report, tests):
     print(summarize(report))
     sections = [('error', 'Problems', report['problems']),
                 ('error', 'Known failures that pass now (remove them from the list)', report['fixed']),
@@ -431,12 +443,14 @@ def print_report(report, known):
                 ('error', 'Cases that did not run in time', report['notRun']),
                 ('notice', 'Skipped', report['skipped']),
                 ('notice', 'Errors logged most', report['errors'])]
-    reasons = {}
-    for result in report['known']:
-        key = case_key(result['suite'], result['case'])
-        reasons.setdefault(known[key], []).append(key)
-    sections.append(('notice', 'Known failures', ['%s\n%s' % (reason, '\n'.join('    ' + case for case in cases))
-                                                   for reason, cases in reasons.items()]))
+    for title, results, reason_of in (('Known failures', report['known'], tests['KnownFailures']),
+                                      ('Unsteady cases that failed', report['unsteady'], tests['Unsteady'])):
+        reasons = {}
+        for result in results:
+            key = case_key(result['suite'], result['case'])
+            reasons.setdefault(reason_of[key], []).append(key)
+        sections.append(('notice', title, ['%s\n%s' % (reason, '\n'.join('    ' + case for case in cases))
+                                           for reason, cases in reasons.items()]))
     for _, title, entries in sections:
         if entries:
             print('%s (%d):' % (title, len(entries)))
@@ -614,12 +628,18 @@ def selftest():
         check('ran longer than 5 s' in details['GPU.Crash / hangs'][0], 'hang: %s' % details['GPU.Crash / hangs'])
         check(os.path.isfile(os.path.join(directory, 'whole', 'report.json')) and os.path.isfile(os.path.join(directory, 'whole', 'GPU.Bad.log')),
               'report.json or a suite\'s log is missing')
-        check('FAILED: 8 passed, 4 failed (2 of them known), 1 skipped' in summarize(report), 'summary: %s' % summarize(report))
+        check('FAILED: 8 passed, 4 failed (2 of them known, 0 unsteady), 1 skipped' in summarize(report), 'summary: %s' % summarize(report))
 
         # What the list calls known fails and nothing else does: the run passes.
         settled = load({'KnownFailures': [{'Reason': 'r', 'Cases': ['GPU.Bad / fails as known', 'GPU.Bad / fails anew']}]})
         report = run_list(tests, settled, os.path.join(directory, 'settled'), only=['GPU.Good', 'GPU.Bad', 'GPU.Slow'], quiet=True)
         check(report['passed'] and report['counts'] == {'passed': 4, 'skipped': 1, 'failed': 2}, 'settled: %s' % report)
+
+        # An unsteady case may pass or fail, but not end the program.
+        unsteady = load({'KnownFailures': [], 'Unsteady': [{'Reason': 'r', 'Cases': ['GPU.Bad / fails as known', 'GPU.Bad / was known and passes', crash]}]})
+        report = run_list(tests, unsteady, os.path.join(directory, 'unsteady'), only=['GPU.Bad', 'GPU.Crash'], case_seconds=5.0, quiet=True)
+        check(names(report['unsteady']) == ['GPU.Bad / fails as known'] and not report['fixed'], 'unsteady: %s' % names(report['unsteady']))
+        check(names(report['new']) == ['GPU.Bad / fails anew', crash, 'GPU.Crash / hangs'], 'new with unsteady: %s' % names(report['new']))
 
         # Names nothing has any more.
         stale = load({'Excluded': [{'Reason': 'r', 'Suites': ['GPU.Gone'], 'Cases': ['GPU.Good / gone']}],
@@ -633,7 +653,8 @@ def selftest():
 
         for changes, words in (({'Suites': []}, 'Suites is empty'), ({'Known': []}, 'unknown members'),
                                ({'KnownFailures': [{'Cases': ['a']}]}, 'no Reason'), ({'Excluded': [{'Reason': 'r'}]}, 'must hold'),
-                               ({'KnownFailures': [{'Reason': 'r', 'Cases': ['a', 'a']}]}, 'twice')):
+                               ({'KnownFailures': [{'Reason': 'r', 'Cases': ['a', 'a']}]}, 'already'),
+                               ({'KnownFailures': [{'Reason': 'r', 'Cases': ['a']}], 'Unsteady': [{'Reason': 'r', 'Cases': ['a']}]}, 'already')):
             try:
                 load(changes)
                 check(False, 'a list with %s loads' % changes)
@@ -688,7 +709,7 @@ def main():
     except (ListError, OSError, subprocess.TimeoutExpired) as error:
         print('SecondGPU: %s' % error, file=sys.stderr)
         return c_ExitUsage
-    print_report(report, tests_list['KnownFailures'])
+    print_report(report, tests_list)
     return 0 if report['passed'] else 1
 
 

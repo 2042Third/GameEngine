@@ -325,7 +325,7 @@ jobs:
 
       # Its results are annotations; the driver compiles shaders and draws on the runner's four cores.
       - name: GPU suites
-        run: python3 -I Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out second-gpu --jobs 2 --minutes 40
+        run: python3 -I Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out second-gpu --jobs 4 --minutes 44
 
       - name: Annotate build failures
         if: failure() || cancelled()
