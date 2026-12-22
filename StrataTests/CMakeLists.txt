@@ -568,6 +568,12 @@ if(TARGET StrataEditor)
 			"-DEXPECTED_OUTPUT=Screenshot failed: Image is empty"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/ExpectFailure.cmake"
 		WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataEditor>")
+	# --no-ray-tracing makes the device as on a graphics card without ray tracing, which the log says.
+	add_test(NAME StrataEditor.NoRayTracing
+		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:StrataEditor>"
+			"-DARGUMENTS=--headless|--no-automation|--frames|3|--no-ray-tracing" "-DEXPECT=Ray tracing is switched off (--no-ray-tracing)"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
+	set_tests_properties(StrataEditor.NoRayTracing PROPERTIES LABELS "gpu" TIMEOUT 60)
 	# Without --frames a headless editor runs until editor.quit (here at the end of its script); a quit that does not
 	# close it runs into the timeout.
 	add_test(NAME StrataEditor.QuitScript
@@ -834,6 +840,12 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--quality|ultra" "-DEXPECT=Graphics quality: Ultra (--quality)"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataRuntime.Quality PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
+	# --no-ray-tracing makes the device as on a graphics card without ray tracing, which its log says.
+	add_test(NAME StrataRuntime.NoRayTracing
+		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/Build/SmokeGame${CMAKE_EXECUTABLE_SUFFIX}"
+			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--no-ray-tracing" "-DEXPECT=Ray tracing is switched off (--no-ray-tracing)"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
+	set_tests_properties(StrataRuntime.NoRayTracing PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
 	# In a window the perf log also times rendering and presenting, and its Renderer columns count the device's frames,
 	# submissions and swapchains while the frame pacing holds at most its two frames' queries (Tools/Soak.py reads them).
 	add_test(NAME StrataRuntime.PerfLogWindowed

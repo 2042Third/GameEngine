@@ -17,10 +17,14 @@ namespace Strata::Tests
 	// test process creates its Vulkan device once: tearing instances down and up again for every test is not a usage
 	// pattern of the engine, and some drivers and overlay layers handle that churn poorly. Validation is enabled (tests
 	// check GetNewErrorCount() at the end) unless the environment variable STRATA_TEST_GPU_VALIDATION is "0", which the
-	// perf tests' CTest sets (StrataTests.PerfGPU).
+	// perf tests' CTest sets (StrataTests.PerfGPU). The run's --no-ray-tracing makes the device without ray queries, as on a
+	// GPU that has none: the tests that need them say so and skip.
 	class GPUContext
 	{
 	public:
+		// Before the first context: whether the run's device has ray queries where the GPU does (it does by default).
+		static void SetRayTracing(bool enabled);
+
 		GPUContext();
 		// Waits for the GPU and releases deferred resources, so each test starts from an idle device.
 		~GPUContext();

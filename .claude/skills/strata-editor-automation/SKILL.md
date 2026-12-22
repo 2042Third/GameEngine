@@ -33,6 +33,7 @@ StrataCLI launch --headless --project <dir>   # existing project; no window, but
   `notifications/progress` when the call has a `progressToken`.
 
 - `--no-gpu`: no graphics device at all (any machine, CI). `--headless`: no window but rendering works.
+  `StrataEditor --no-ray-tracing` (started by hand) draws as on a graphics card without ray tracing.
   Without either, the editor opens its window (a human can watch).
 - Started by hand: `StrataEditor --no-gpu [--project <dir>]` (keep it running in the background). It serves
   automation by default; `--automation-port <n>` fixes the port (default: a free one), `--no-automation`

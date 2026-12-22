@@ -17,6 +17,7 @@ namespace Strata::Tests
 		{
 			Scope<GraphicsDevice> Device;
 			bool Initialized = false;
+			bool RayTracing = true;
 		};
 
 		SharedGPU& GetSharedGPU()
@@ -25,6 +26,11 @@ namespace Strata::Tests
 			return s_Shared;
 		}
 
+	}
+
+	void GPUContext::SetRayTracing(bool enabled)
+	{
+		GetSharedGPU().RayTracing = enabled;
 	}
 
 	GPUContext::GPUContext()
@@ -40,6 +46,7 @@ namespace Strata::Tests
 			// CTest (StrataTests.PerfGPU) sets STRATA_TEST_GPU_VALIDATION=0. Everything else validates.
 			const std::optional<std::string> validation = Platform::GetEnvVar("STRATA_TEST_GPU_VALIDATION");
 			specification.EnableValidation = !validation || *validation != "0";
+			specification.RayTracing = shared.RayTracing;
 			shared.Device = GraphicsDevice::Create(specification);
 			if (shared.Device && !Renderer::Init(*shared.Device))
 				shared.Device.reset();

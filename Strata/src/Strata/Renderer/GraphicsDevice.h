@@ -27,6 +27,9 @@ namespace Strata
 		Window* PresentationWindow = nullptr;
 		uint32_t MaxFramesInFlight = 2;
 		int32_t AdapterIndex = -1; // -1 selects the best adapter (discrete GPUs preferred)
+		// Ray queries where the GPU has them (GraphicsDeviceInfo::SupportsRayQuery). False creates the device as on a GPU
+		// without them: neither their extensions nor buffer device addresses (--no-ray-tracing).
+		bool RayTracing = true;
 	};
 
 	struct GraphicsDeviceInfo
@@ -65,6 +68,12 @@ namespace Strata
 		uint32_t MaxDrawIndirectCount = 1;
 		// Samplers that return the minimum or maximum of the texels they filter (samplerFilterMinmax).
 		bool SupportsSamplerMinMax = false;
+		// Vertex shaders may cut geometry at planes of their own (SV_ClipDistance: shaderClipDistance, enabled when present).
+		bool SupportsClipDistance = false;
+		// Shaders may trace rays (ray queries), and meshes get acceleration structures (AccelerationStructures). Never required:
+		// what traces has a way without, and says why with RayQueryUnavailable, a sentence for people (empty when supported).
+		bool SupportsRayQuery = false;
+		std::string RayQueryUnavailable;
 	};
 
 	// GPU timestamps the graphics queue writes (GraphicsDevice::CreateTimestampPool), read back without waiting. A timestamp

@@ -75,6 +75,7 @@ namespace Strata
 			{ "--screenshot", "<file.png>", "Save the last frame (with --frames or --quit-after-commands)" },
 			{ "--headless", nullptr, "Run without a window (rendering stays available for captures)" },
 			{ "--no-gpu", nullptr, "Run without a graphics device (implies --headless)" },
+			{ "--no-ray-tracing", nullptr, "Draw as on a graphics card without ray tracing" },
 			{ "--windowed", nullptr, "Open a 1600x900 window instead of a maximized one" },
 			{ "--window-size", "<width>x<height>", "Open a window of exactly this many pixels (at least 640x360) instead of a maximized one" },
 			{ "--ui-scale", "<factor>", "Draw the UI at this scale instead of the display's (1 is 100%)" },
@@ -400,7 +401,7 @@ namespace Strata
 		// The modules: the device (offscreen when headless, for captures and thumbnails), sound (mixed without a device when
 		// headless), the UI in a window, the project.
 		if (graphics)
-			specification.Modules.push_back(GraphicsModule::Factory());
+			specification.Modules.push_back(GraphicsModule::Factory({ .RayTracing = !commandLine.HasFlag("--no-ray-tracing") }));
 		specification.Modules.push_back(AudioModule::Factory({ .NullDevice = specification.Headless }));
 		if (!specification.Headless)
 		{

@@ -6,6 +6,7 @@
 #include "Platform/Vulkan/VulkanDeviceFault.h"
 #include "Platform/Vulkan/VulkanLoader.h"
 #include "Platform/Vulkan/VulkanPresentation.h"
+#include "Platform/Vulkan/VulkanRayTracingSupport.h"
 #include "Strata/Core/Window.h"
 
 #define VULKAN_HPP_DISPATCH_LOADER_DYNAMIC 1
@@ -297,8 +298,11 @@ namespace Strata
 				return false;
 
 			m_BarrierCommandList = m_NvrhiDevice->createCommandList();
-			ST_CORE_INFO("Graphics device: {} (Vulkan {}, driver {}){}{}", m_Info.AdapterName, m_Info.APIVersion, m_Info.DriverVersion,
-				m_Info.ValidationEnabled ? ", validation enabled" : "", m_Info.DeviceFaultReports ? ", device fault reports" : "");
+			ST_CORE_INFO("Graphics device: {} (Vulkan {}, driver {}){}{}{}", m_Info.AdapterName, m_Info.APIVersion, m_Info.DriverVersion,
+				m_Info.ValidationEnabled ? ", validation enabled" : "", m_Info.DeviceFaultReports ? ", device fault reports" : "",
+				m_Info.SupportsRayQuery ? ", ray tracing" : "");
+			if (!m_Info.SupportsRayQuery)
+				ST_CORE_INFO("Graphics device: {}", m_Info.RayQueryUnavailable);
 			return true;
 		}
 
@@ -873,7 +877,26 @@ namespace Strata
 			supportedFault.pNext = supported.pNext;
 			supported.pNext = &supportedFault;
 		}
+		VulkanRayTracingOffer rayTracing;
+		rayTracing.AccelerationStructureExtension = HasExtension(availableExtensions, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+		rayTracing.RayQueryExtension = HasExtension(availableExtensions, VK_KHR_RAY_QUERY_EXTENSION_NAME);
+		rayTracing.DeferredHostOperationsExtension = HasExtension(availableExtensions, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+		rayTracing.RayTracingPipelineExtension = HasExtension(availableExtensions, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
+		VkPhysicalDeviceAccelerationStructureFeaturesKHR supportedStructures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+		VkPhysicalDeviceRayQueryFeaturesKHR supportedRayQuery = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+		VkPhysicalDeviceRayTracingPipelineFeaturesKHR supportedRayPipeline = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR };
+		if (rayTracing.HasExtensions())
+		{
+			supportedStructures.pNext = supported.pNext;
+			supportedRayQuery.pNext = &supportedStructures;
+			supportedRayPipeline.pNext = &supportedRayQuery;
+			supported.pNext = &supportedRayPipeline;
+		}
 		dispatch.vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &supported);
+		rayTracing.AccelerationStructure = supportedStructures.accelerationStructure == VK_TRUE;
+		rayTracing.RayQuery = supportedRayQuery.rayQuery == VK_TRUE;
+		rayTracing.RayTracingPipeline = supportedRayPipeline.rayTracingPipeline == VK_TRUE;
+		rayTracing.BufferDeviceAddress = supported12.bufferDeviceAddress == VK_TRUE;
 
 		VkPhysicalDeviceFeatures2 enabled = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
 		const VkPhysicalDeviceFeatures& core = supported.features;
@@ -892,6 +915,8 @@ namespace Strata
 		enabled.features.shaderStorageImageWriteWithoutFormat = core.shaderStorageImageWriteWithoutFormat;
 		enabled.features.shaderStorageImageExtendedFormats = core.shaderStorageImageExtendedFormats;
 		enabled.features.shaderInt16 = core.shaderInt16;
+		enabled.features.shaderClipDistance = core.shaderClipDistance;
+		m_Info.SupportsClipDistance = enabled.features.shaderClipDistance == VK_TRUE;
 
 		VkPhysicalDeviceVulkan12Features enabled12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
 		enabled12.timelineSemaphore = VK_TRUE;
@@ -956,6 +981,27 @@ namespace Strata
 		else if (faultExtension)
 		{
 			m_DeviceFaultUnavailable = "the driver offers VK_EXT_device_fault without its deviceFault feature";
+		}
+		// Ray queries: all of it or nothing, so that a device without them is the same whatever it lacks.
+		VkPhysicalDeviceAccelerationStructureFeaturesKHR enabledStructures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+		VkPhysicalDeviceRayQueryFeaturesKHR enabledRayQuery = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+		VkPhysicalDeviceRayTracingPipelineFeaturesKHR enabledRayPipeline = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR };
+		m_Info.RayQueryUnavailable = GetRayQueryUnavailableReason(m_Specification.RayTracing, rayTracing);
+		m_Info.SupportsRayQuery = m_Info.RayQueryUnavailable.empty();
+		if (m_Info.SupportsRayQuery)
+		{
+			m_DeviceExtensions.emplace_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+			m_DeviceExtensions.emplace_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+			m_DeviceExtensions.emplace_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+			m_DeviceExtensions.emplace_back(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
+			enabledStructures.accelerationStructure = VK_TRUE;
+			enabledRayQuery.rayQuery = VK_TRUE;
+			enabledRayPipeline.rayTracingPipeline = VK_TRUE;
+			enabledStructures.pNext = enabled.pNext;
+			enabledRayQuery.pNext = &enabledStructures;
+			enabledRayPipeline.pNext = &enabledRayQuery;
+			enabled.pNext = &enabledRayPipeline;
+			enabled12.bufferDeviceAddress = VK_TRUE;
 		}
 
 		const float queuePriority = 1.0f;
@@ -1022,6 +1068,8 @@ namespace Strata
 		nvrhiDesc.numInstanceExtensions = instanceExtensionNames.size();
 		nvrhiDesc.deviceExtensions = extensionNames.data();
 		nvrhiDesc.numDeviceExtensions = extensionNames.size();
+		// Gives every buffer an address (what structures are built from), and its memory the flag for it.
+		nvrhiDesc.bufferDeviceAddressSupported = m_Info.SupportsRayQuery;
 		nvrhiDesc.descriptorBindingUniformBufferUpdateAfterBind = enabled12.descriptorBindingUniformBufferUpdateAfterBind == VK_TRUE;
 
 		// NVRHI uses vulkan.hpp with exceptions enabled; failures surface as vk::SystemError.
