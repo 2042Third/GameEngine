@@ -278,8 +278,7 @@ namespace Strata
 		std::unordered_set<std::string_view> listed;
 		for (const ModelOwnClip& clip : own)
 		{
-			if (!listed.insert(clip.Key).second)
-				continue;
+			listed.insert(clip.Key);
 			const auto found = entries.find(clip.Key);
 			if (found == entries.end())
 				list.push_back({ clip.Key, clip.Name, ModelClipOrigin::Model, nullptr });

@@ -1461,8 +1461,13 @@ TEST_SUITE("Asset.Gltf")
 		const ImportOutput external = RunImport(assets, "Arm.gltf", model);
 		REQUIRE_MESSAGE(external.Success, external.Error);
 		CHECK(external.Result.Warnings.empty());
-		REQUIRE(external.Result.Dependencies.size() == 1);
+		// And the clips beside it, which are not there: their appearing imports them.
+		REQUIRE(external.Result.Dependencies.size() == 2);
 		CHECK(external.Result.Dependencies[0].Path == (assets / "Arm Data.bin").lexically_normal());
+		CHECK(external.Result.Dependencies[0].Companion.empty());
+		CHECK(external.Result.Dependencies[1].Path == (assets / "Arm.gltf.stkeys").lexically_normal());
+		CHECK(external.Result.Dependencies[1].Companion == ".stkeys");
+		CHECK_FALSE(external.Result.Dependencies[1].Exists);
 		CheckSameImport(embedded, external);
 
 		// Every view compressed, the skin's influences, inverse bind matrices and the animations' keys included: decoded
@@ -1474,7 +1479,7 @@ TEST_SUITE("Asset.Gltf")
 		const ImportOutput decoded = RunImport(Tests::CreateTemporaryDirectory("GltfSkinCompressed"), "Arm.glb", compressed);
 		REQUIRE_MESSAGE(decoded.Success, decoded.Error);
 		CHECK(decoded.Result.Warnings.empty());
-		CHECK(decoded.Result.Dependencies.empty());
+		CHECK(std::all_of(decoded.Result.Dependencies.begin(), decoded.Result.Dependencies.end(), [](const ImportDependency& dependency) { return !dependency.Companion.empty(); }));
 		CheckSameImport(embedded, decoded);
 	}
 #endif

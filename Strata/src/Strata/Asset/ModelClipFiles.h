@@ -50,8 +50,8 @@ namespace Strata
 	// model's import reads it and merges it into the model's own clips (GltfImporter), and it moves, is copied and goes to
 	// the trash with the model (AssetImporter::GetCompanionExtensions). Without it the model has its own clips.
 	//
-	// The operations change the file in memory; EditorAssetManager::WriteCompanion stores it. `own` is always what
-	// GltfImporter::ReadClipNames finds in the model's file.
+	// The operations change the file in memory; EditorAssetManager::WriteCompanion stores it. `own` is always what the model's
+	// own file has (GltfImporter::FindOwnClips).
 	//
 	// Format, little-endian: the magic "STKY", the version, the size and CRC-32C of the index, the index as JSON (every field
 	// but the keys, whose offset, size and CRC-32C it holds), then the keys. Files are untrusted input: Deserialize
@@ -79,7 +79,7 @@ namespace Strata
 
 		const ModelClip* Find(std::string_view key) const;
 
-		// A clip the model has with this file: its own ones in their order, then the others in the file's.
+		// A clip the model has with this file: its own ones first, each at its place in `own`, then the others in the file's order.
 		struct ListedClip
 		{
 			std::string Key;

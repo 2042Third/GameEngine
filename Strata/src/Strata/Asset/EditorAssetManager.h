@@ -279,6 +279,40 @@ namespace Strata
 		// Thread-safe.
 		using ProjectFileReader = std::function<std::optional<std::vector<uint8_t>>(uint64_t offset, uint64_t maxBytes)>;
 		ProjectFileReader MakeProjectFileReader(const std::filesystem::path& absolutePath) const;
+	private:
+		// What background jobs share with the manager: the directories, the file lock, the wanted jobs and their results
+		// (EditorAssetManager.cpp). Jobs keep it alive and never touch the manager, which therefore never waits for them.
+		struct BackgroundWork;
+	public:
+		// A companion of a source asset (AssetImporter::GetCompanionExtensions): a file beside it that belongs to it and is no
+		// asset, such as the clips made for a model (ModelClipFile). Read and Write may run on any thread, also after the manager
+		// closed (they fail then); the main thread passes what Write did to ApplyCompanionWrite.
+		class CompanionFile
+		{
+		public:
+			// The file's bytes; nothing when there is no such file. False when it could not be read.
+			bool Read(std::optional<std::vector<uint8_t>>& outBytes, std::string* outError = nullptr) const;
+			// Replaces the file (atomically; nothing: removes it) while it still holds `expected` and its source is still beside it:
+			// another program or version control may have changed it. Fails without changing anything otherwise.
+			bool Write(const std::optional<std::vector<uint8_t>>& bytes, const std::optional<std::vector<uint8_t>>& expected, std::string* outError = nullptr) const;
+			const std::filesystem::path& GetPath() const { return m_Path; }
+			AssetHandle GetSource() const { return m_Source; }
+		private:
+			friend class EditorAssetManager;
+			Ref<BackgroundWork> m_Work;
+			AssetHandle m_Source = UUID::Null();
+			std::filesystem::path m_SourcePath;
+			std::filesystem::path m_Path;
+		};
+		// Nothing when the asset is no source of the project or its importer has no such companion.
+		std::optional<CompanionFile> GetCompanion(AssetHandle source, std::string_view extension) const;
+		// Imports the source in the background after a companion was written (only what comes from companions, when nothing else
+		// changed). The caller waits for the import (IsImportPending) and reports a failure.
+		void ApplyCompanionWrite(const CompanionFile& file);
+		// Write and ApplyCompanionWrite in one, on the main thread (undo steps, tests).
+		bool WriteCompanion(AssetHandle source, std::string_view extension, const std::optional<std::vector<uint8_t>>& bytes,
+			const std::optional<std::vector<uint8_t>>& expected, std::string* outError = nullptr);
+
 		// Thread-safe. Accepts absolute paths inside the asset directory.
 		AssetHandle FindAssetByAbsolutePath(const std::filesystem::path& path) const;
 		// Import state of a source asset (sub-assets report their parent's).
@@ -515,10 +549,6 @@ namespace Strata
 			AssetHandle Asset = UUID::Null();  // Of a search: the document
 		};
 
-		// What background jobs share with the manager: the directories, the file lock, the wanted jobs and their results
-		// (EditorAssetManager.cpp). Jobs keep it alive and never touch the manager, which therefore never waits for them.
-		struct BackgroundWork;
-
 		struct SourceAsset
 		{
 			AssetHandle Handle = UUID::Null();
@@ -570,6 +600,8 @@ namespace Strata
 			bool Success = false;
 			std::string Error;
 			std::vector<std::string> Warnings;
+			std::vector<std::string> CompanionWarnings; // See ImportResult
+			nlohmann::json CompanionDetails = nlohmann::json::object();
 			std::vector<ImportedSubAsset> SubAssets; // Data already written to the cache (Data is empty); with references and bounds
 			std::vector<std::string> Dependencies;   // Relative paths
 			std::vector<AssetHandle> References;     // What the asset itself references (see AssetDependencies)
@@ -609,6 +641,8 @@ namespace Strata
 		AssetHandle RegisterSourceFile(const std::filesystem::path& absolutePath, bool assignNewHandle = false);
 		void UnregisterSource(AssetHandle handle, bool deleteCache);
 		void SetDependencies(SourceAsset& source, std::vector<std::string> dependencies); // Requires m_SourceMutex
+		// After a source moved from `from` with its companions: they are its dependencies where they are now. Requires m_SourceMutex.
+		void MoveCompanionDependencies(SourceAsset& source, const std::string& from);
 		std::vector<AssetHandle> GetDependents(const std::filesystem::path& absolutePath) const;
 		bool WriteMetaFile(const SourceAsset& source) const;
 		ImportRequest MakeImportRequest(const SourceAsset& source) const;
@@ -711,6 +745,9 @@ namespace Strata
 		mutable std::mutex m_SourceMutex;
 		std::unordered_map<AssetHandle, SourceAsset> m_Sources;      // Top-level assets
 		std::unordered_map<std::string, AssetHandle> m_SourcesByPath; // Relative path -> handle
+		// The state (size and time) in which ApplyCompanionWrite found the companions it imported, by relative path: the file
+		// watcher's report of the same write is no news.
+		std::unordered_map<std::string, std::pair<uint64_t, int64_t>> m_AppliedCompanions;
 		std::unordered_map<std::string, std::vector<AssetHandle>> m_DependentsByPath; // Dependency key -> importing sources
 		uint32_t m_SourcesImporting = 0;                              // Sources with an ImportJob; guarded by m_SourceMutex
 

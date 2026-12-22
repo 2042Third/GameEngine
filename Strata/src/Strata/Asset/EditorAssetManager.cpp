@@ -361,6 +361,44 @@ namespace Strata
 				static_cast<unsigned>(date.day()), time.hours().count(), time.minutes().count(), time.seconds().count());
 		}
 
+		// A file that lies where a companion of a source would come to lie when the source goes from `from` to `to`: it would become
+		// the source's.
+		std::optional<std::filesystem::path> FindCompanionInTheWay(const AssetImporter& importer, const std::filesystem::path& from, const std::filesystem::path& to)
+		{
+			for (const std::string& extension : importer.GetCompanionExtensions())
+			{
+				const std::filesystem::path target = GetCompanionPath(to, extension);
+				if (FileSystem::Exists(target) && !FileSystem::IsSameFile(GetCompanionPath(from, extension), target))
+					return target;
+			}
+			return std::nullopt;
+		}
+
+		std::string DescribeCompanionInTheWay(const std::filesystem::path& companion, const std::string& path)
+		{
+			return fmt::format("'{}' is there already and would become part of '{}'; move or delete it first", FileSystem::ToUTF8(companion.filename()), path);
+		}
+
+		// Moves a source's companions beside its new place, all or none.
+		bool MoveCompanions(const AssetImporter& importer, const std::filesystem::path& from, const std::filesystem::path& to)
+		{
+			std::vector<std::string> moved;
+			for (const std::string& extension : importer.GetCompanionExtensions())
+			{
+				const std::filesystem::path companion = GetCompanionPath(from, extension);
+				if (!FileSystem::Exists(companion))
+					continue;
+				if (!FileSystem::Rename(companion, GetCompanionPath(to, extension)))
+				{
+					for (const std::string& back : moved)
+						FileSystem::Rename(GetCompanionPath(to, back), GetCompanionPath(from, back));
+					return false;
+				}
+				moved.push_back(extension);
+			}
+			return true;
+		}
+
 		constexpr const char* c_TrashAssetsFolder = "Assets";
 		constexpr const char* c_TrashCacheFolder = "Cache";
 		constexpr const char* c_TrashManifest = "Trashed.json";
@@ -444,9 +482,9 @@ namespace Strata
 				if (companions.empty())
 				{
 					// A name whose .meta is free too when the .meta comes along: a .meta left behind by a file deleted outside the
-					// editor would otherwise refuse the copy.
-					destination = keepMeta && FileSystem::IsRegularFile(GetMetaPath(file)) ? GetUniquePathWithMeta(targetDirectory / file.filename())
-						: FileSystem::GetUniquePath(targetDirectory / file.filename());
+					// editor would otherwise refuse the copy. So with the names of what belongs to such a file.
+					destination = GetUniquePathWithBeside(targetDirectory / file.filename(), keepMeta && FileSystem::IsRegularFile(GetMetaPath(file)),
+						importer->GetCompanionExtensions());
 				}
 				else
 				{
@@ -466,6 +504,12 @@ namespace Strata
 				// Its .meta beside the copy (a name made unique keeps it): registering it reads its handle and settings.
 				if (keepMeta && FileSystem::IsRegularFile(GetMetaPath(file)) && !Copy(GetMetaPath(file), GetMetaPath(destination), item))
 					return item;
+				for (const std::string& extension : importer->GetCompanionExtensions())
+				{
+					const std::filesystem::path beside = GetCompanionPath(file, extension);
+					if (FileSystem::IsRegularFile(beside) && !Copy(beside, GetCompanionPath(destination, extension), item))
+						return item;
+				}
 				item.Path = Relative(destination);
 				return item;
 			}
@@ -525,6 +569,12 @@ namespace Strata
 					if (!copyBelow(file) || (FileSystem::IsRegularFile(GetMetaPath(file)) && !copyBelow(GetMetaPath(file))))
 						return item;
 					const AssetImporter* importer = AssetImporterRegistry::FindByExtension(GetExtension(file));
+					for (const std::string& extension : importer->GetCompanionExtensions())
+					{
+						const std::filesystem::path beside = GetCompanionPath(file, extension);
+						if (FileSystem::IsRegularFile(beside) && !copyBelow(beside))
+							return item;
+					}
 					if (!importer->ReadsExternalFiles())
 						continue;
 					// What a model reads inside the folder comes along; what lies outside it does not (its import says so).
@@ -550,13 +600,18 @@ namespace Strata
 				return FileSystem::ToUTF8(FileSystem::GetRelativePath(absolute, m_AssetDirectory));
 			}
 
-			// `desired`, or "<stem> (n)<extension>" beside it, whose file and .meta file are both free.
-			static std::filesystem::path GetUniquePathWithMeta(const std::filesystem::path& desired)
+			// `desired`, or "<stem> (n)<extension>" beside it, whose file, companions and (with `meta`) .meta file are all free.
+			static std::filesystem::path GetUniquePathWithBeside(const std::filesystem::path& desired, bool meta, const std::vector<std::string>& companions)
 			{
+				const auto isTaken = [&](const std::filesystem::path& path)
+				{
+					return FileSystem::Exists(path) || (meta && FileSystem::Exists(GetMetaPath(path)))
+						|| std::any_of(companions.begin(), companions.end(), [&](const std::string& extension) { return FileSystem::Exists(GetCompanionPath(path, extension)); });
+				};
 				std::filesystem::path candidate = desired;
 				const std::string stem = FileSystem::ToUTF8(desired.stem());
 				const std::string extension = FileSystem::ToUTF8(desired.extension());
-				for (uint32_t index = 1; index < 100000 && (FileSystem::Exists(candidate) || FileSystem::Exists(GetMetaPath(candidate))); index++)
+				for (uint32_t index = 1; index < 100000 && isTaken(candidate); index++)
 					candidate = desired.parent_path() / FileSystem::FromUTF8(fmt::format("{} ({}){}", stem, index, extension));
 				return candidate;
 			}
@@ -1010,11 +1065,23 @@ namespace Strata
 			return Owner && Owner->IsHandleValid(handle);
 		}
 
+		// An import whose source is as it was, with a companion that is not.
+		struct KeptImport
+		{
+			ImportOutcome Outcome;
+			nlohmann::json Record;
+		};
+
 		// True when the cached import matches the source; fills the outcome (sub-assets, warnings) from the record. Reads under
 		// the shared file lock; a refreshed record is written under the exclusive one, unless `cancel` is set by then (the
 		// asset may be gone, with its record). Any thread.
-		bool LoadCurrentImport(const ImportRequest& request, ImportOutcome& outOutcome, const std::atomic<bool>* cancel = nullptr) const;
-		// Imports on the calling thread (any thread). Once `cancel` is set the importer stops at its next check and the
+		// `outKept`, when given: filled (and false returned) when nothing but companions of the source changed.
+		bool LoadCurrentImport(const ImportRequest& request, ImportOutcome& outOutcome, const std::atomic<bool>* cancel = nullptr,
+			std::optional<KeptImport>* outKept = nullptr) const;
+		// Runs the request's importer (ImportCompanions with `companions`): false with the error, whatever it throws.
+		static bool RunImporter(const ImportRequest& request, const ImportContext& context, bool companions, ImportResult& outResult, std::string& outError);
+		// Imports on the calling thread (any thread). When nothing but companions of the source changed since the last import, only
+		// what comes from them is made again and the rest is kept. Once `cancel` is set the importer stops at its next check and the
 		// outcome is Cancelled: nothing is written. Otherwise the cache files and the record are published together under the
 		// exclusive file lock, after a last look at `cancel`: whoever cancels an import before it changes files under that
 		// lock (a move, a delete) never finds anything the import read before.
@@ -1266,10 +1333,19 @@ namespace Strata
 				SourceAsset& moved = existing->second;
 				if (!FileSystem::Exists(ToAbsolute(moved.Path)))
 				{
+					// What belongs to it comes along where the program that moved it left it behind.
+					const std::string from = moved.Path;
+					if (!FindCompanionInTheWay(*importer, ToAbsolute(from), path))
+					{
+						std::unique_lock<std::shared_mutex> fileLock(m_Work->FileMutex);
+						if (!MoveCompanions(*importer, ToAbsolute(from), path))
+							ST_CORE_WARN("Could not move the files that belong to '{}' to its new place", relativePath);
+					}
 					m_SourcesByPath.erase(moved.Path);
 					RemoveFromFolderIndex(handle, moved.Path);
 					moved.Path = relativePath;
 					moved.PathGeneration++;
+					MoveCompanionDependencies(moved, from);
 					m_SourcesByPath[relativePath] = handle;
 					AddToFolderIndex(handle, relativePath);
 					m_Work->Records.SetPath(handle, relativePath);
@@ -1388,6 +1464,14 @@ namespace Strata
 			if (std::find(dependents.begin(), dependents.end(), source.Handle) == dependents.end())
 				dependents.push_back(source.Handle);
 		}
+	}
+
+	void EditorAssetManager::MoveCompanionDependencies(SourceAsset& source, const std::string& from)
+	{
+		std::vector<std::string> dependencies = source.Dependencies;
+		for (const std::string& extension : source.Importer->GetCompanionExtensions())
+			std::replace(dependencies.begin(), dependencies.end(), from + extension, source.Path + extension);
+		SetDependencies(source, std::move(dependencies));
 	}
 
 	std::vector<AssetHandle> EditorAssetManager::GetDependents(const std::filesystem::path& absolutePath) const
@@ -1993,7 +2077,8 @@ namespace Strata
 		return request;
 	}
 
-	bool EditorAssetManager::BackgroundWork::LoadCurrentImport(const ImportRequest& request, ImportOutcome& outOutcome, const std::atomic<bool>* cancel) const
+	bool EditorAssetManager::BackgroundWork::LoadCurrentImport(const ImportRequest& request, ImportOutcome& outOutcome, const std::atomic<bool>* cancel,
+		std::optional<KeptImport>* outKept) const
 	{
 		if (IsCancelled(cancel))
 			return false;
@@ -2024,31 +2109,43 @@ namespace Strata
 		// The file's own time (the record may hold none for a time too recent to vouch for): the file is current.
 		outcome.SourceTime = FileSystem::GetLastWriteTime(sourcePath).value_or(0);
 
+		bool companionsCurrent = true;
 		if (auto dependencies = record->find("Dependencies"); dependencies != record->end() && dependencies->is_array())
 		{
-			// Relative references resolve against the source's place: a moved model reads different files.
-			if (!dependencies->empty() && JsonUtils::GetString(*record, "Source") != request.Path)
-				return false;
 			for (nlohmann::json& dependency : *dependencies)
 			{
-				const std::string path = JsonUtils::GetString(dependency, "Path");
-				if (path.empty() || !dependency.is_object())
+				if (!dependency.is_object())
+					return false;
+				// A companion is beside the source wherever that is. Other relative references resolve against the source's place: a
+				// moved model reads different files.
+				const std::string companion = JsonUtils::GetString(dependency, "Companion");
+				const std::string path = companion.empty() ? JsonUtils::GetString(dependency, "Path") : request.Path + companion;
+				if (path.empty() || (companion.empty() && JsonUtils::GetString(*record, "Source") != request.Path))
 					return false;
 				const std::filesystem::path dependencyPath = ToAbsolute(path);
 				const bool exists = FileSystem::IsRegularFile(dependencyPath);
 				if (exists != JsonUtils::GetBool(dependency, "Exists", false) || (exists && !IsFileCurrent(dependencyPath, dependency, "Size", "Time", "Hash", recordChanged)))
-					return false;
+				{
+					if (companion.empty() || !outKept)
+						return false;
+					companionsCurrent = false;
+				}
 				outcome.Dependencies.push_back(path);
 			}
 		}
-		if (const nlohmann::json* warnings = JsonUtils::Find(*record, "Warnings"); warnings && warnings->is_array())
+		auto readWarnings = [&record](const char* key, std::vector<std::string>& outWarnings)
 		{
+			const nlohmann::json* warnings = JsonUtils::Find(*record, key);
+			if (!warnings || !warnings->is_array())
+				return;
 			for (const nlohmann::json& warning : *warnings)
 			{
 				if (warning.is_string())
-					outcome.Warnings.push_back(warning.get<std::string>());
+					outWarnings.push_back(warning.get<std::string>());
 			}
-		}
+		};
+		readWarnings("Warnings", outcome.Warnings);
+		readWarnings("CompanionWarnings", outcome.CompanionWarnings);
 
 		const std::optional<uint64_t> storedSize = FileSystem::IsRegularFile(GetCachePath(request.Handle)) ? FileSystem::GetFileSize(GetCachePath(request.Handle))
 			: std::nullopt;
@@ -2087,6 +2184,11 @@ namespace Strata
 
 		fileLock.unlock();
 
+		if (!companionsCurrent)
+		{
+			outKept->emplace(KeptImport { std::move(outcome), std::move(*record) });
+			return false;
+		}
 		if (recordChanged)
 		{
 			// Like an import's publication: under the exclusive lock, and not once the import is cancelled (its asset may be
@@ -2120,6 +2222,25 @@ namespace Strata
 		return hashes;
 	}
 
+	bool EditorAssetManager::BackgroundWork::RunImporter(const ImportRequest& request, const ImportContext& context, bool companions, ImportResult& outResult,
+		std::string& outError)
+	{
+		try
+		{
+			return companions ? request.Importer->ImportCompanions(context, outResult, &outError) : request.Importer->Import(context, outResult, &outError);
+		}
+		catch (const std::exception& exception)
+		{
+			outError = fmt::format("the importer failed: {}", exception.what());
+		}
+		catch (...)
+		{
+			outError = "the importer failed with an unknown exception";
+		}
+		outResult = ImportResult();
+		return false;
+	}
+
 	EditorAssetManager::ImportOutcome EditorAssetManager::BackgroundWork::RunImport(const ImportRequest& request, const std::atomic<bool>* cancel) const
 	{
 		ST_PROFILE_FUNCTION();
@@ -2139,13 +2260,27 @@ namespace Strata
 
 		ImportOutcome outcome;
 		outcome.Handle = request.Handle;
+		// The last import, when only companions changed since: what does not come from them is kept as it is.
+		std::optional<KeptImport> kept;
+		if (!request.Force && !request.Importer->GetCompanionExtensions().empty())
+		{
+			ImportOutcome current;
+			LoadCurrentImport(request, current, cancel, &kept);
+		}
 		// The file state before importing: a change during the import is then still detected as a modification.
 		std::optional<uint64_t> sourceHash;
+		if (!kept)
 		{
 			std::shared_lock<std::shared_mutex> fileLock(FileMutex);
 			outcome.SourceSize = FileSystem::GetFileSize(sourcePath).value_or(0);
 			outcome.SourceTime = FileSystem::GetLastWriteTime(sourcePath).value_or(0);
 			sourceHash = HashFile(sourcePath);
+		}
+
+		if (kept)
+		{
+			outcome.SourceSize = kept->Outcome.SourceSize;
+			outcome.SourceTime = kept->Outcome.SourceTime;
 		}
 
 		ImportContext context;
@@ -2159,21 +2294,13 @@ namespace Strata
 
 		ImportResult result;
 		std::string error;
-		try
+		outcome.Success = RunImporter(request, context, kept.has_value(), result, error);
+		if (!outcome.Success && kept && !IsCancelled(cancel))
 		{
-			outcome.Success = request.Importer->Import(context, result, &error);
-		}
-		catch (const std::exception& exception)
-		{
-			outcome.Success = false;
-			error = fmt::format("the importer failed: {}", exception.what());
-			result = ImportResult();
-		}
-		catch (...)
-		{
-			outcome.Success = false;
-			error = "the importer failed with an unknown exception";
-			result = ImportResult();
+			// The source is not what the last import read after all (it is being replaced): imported whole, by a call that starts over.
+			ImportRequest whole = request;
+			whole.Force = true;
+			return RunImport(whole, cancel);
 		}
 		// Whatever the importer returned: it may have failed because it was cancelled, or read a file that moved meanwhile.
 		if (IsCancelled(cancel))
@@ -2181,27 +2308,48 @@ namespace Strata
 		if (outcome.Success)
 		{
 			// What the stored forms reference: what the importer recorded, and what their documents show.
-			ScanReferences(request.Importer->GetType(), result.Data, result.References, result.Warnings, request.Path);
+			if (!kept)
+				ScanReferences(request.Importer->GetType(), result.Data, result.References, result.Warnings, request.Path);
 			for (ImportedSubAsset& subAsset : result.SubAssets)
-				ScanReferences(subAsset.Type, subAsset.Data, subAsset.References, result.Warnings, fmt::format("{} ({})", request.Path, subAsset.Key));
-			outcome.References = std::move(result.References);
-			outcome.Bounds = result.Bounds;
+			{
+				ScanReferences(subAsset.Type, subAsset.Data, subAsset.References, request.Importer->IsFromCompanions(subAsset.Key) ? result.CompanionWarnings
+					: result.Warnings, fmt::format("{} ({})", request.Path, subAsset.Key));
+			}
+			outcome.References = kept ? std::move(kept->Outcome.References) : std::move(result.References);
+			outcome.Bounds = kept ? kept->Outcome.Bounds : result.Bounds;
 		}
 		// Messages of third-party decoders can quote bytes of the file: logs, records and results get valid UTF-8.
-		outcome.Warnings = std::move(result.Warnings);
-		for (std::string& warning : outcome.Warnings)
-			warning = StringUtils::MakeValidUTF8(warning);
+		outcome.Warnings = kept ? std::move(kept->Outcome.Warnings) : std::move(result.Warnings);
+		outcome.CompanionWarnings = std::move(result.CompanionWarnings);
+		outcome.CompanionDetails = std::move(result.CompanionDetails);
+		for (std::vector<std::string>* warnings : { &outcome.Warnings, &outcome.CompanionWarnings })
+		{
+			for (std::string& warning : *warnings)
+				warning = StringUtils::MakeValidUTF8(warning);
+		}
 		error = StringUtils::MakeValidUTF8(error);
 
 		// Dependencies count for failed imports too: creating or fixing a missing file must retry the import.
 		nlohmann::json dependencies = nlohmann::json::array();
+		if (kept)
+		{
+			for (const nlohmann::json& dependency : kept->Record["Dependencies"])
+			{
+				if (!JsonUtils::GetString(dependency, "Companion").empty())
+					continue;
+				outcome.Dependencies.push_back(JsonUtils::GetString(dependency, "Path"));
+				dependencies.push_back(dependency);
+			}
+		}
 		for (const ImportDependency& dependency : result.Dependencies)
 		{
 			const std::string relativePath = ToRelative(dependency.Path);
-			if (relativePath.empty() || relativePath == request.Path)
+			if (relativePath.empty() || relativePath == request.Path || (kept && dependency.Companion.empty()))
 				continue;
 			dependencies.push_back({ { "Path", relativePath }, { "Exists", dependency.Exists }, { "Size", dependency.Size },
 				{ "Time", GetRecordableTime(dependency.Time) }, { "Hash", HashToString(dependency.Hash) } });
+			if (!dependency.Companion.empty())
+				dependencies.back()["Companion"] = dependency.Companion;
 			outcome.Dependencies.push_back(relativePath);
 		}
 
@@ -2248,17 +2396,30 @@ namespace Strata
 				std::vector<uint8_t>().swap(data); // Free the memory now: imports can be large
 				return written;
 			};
-			staged = stage(request.Handle, result.Data, outcome.StoredSize, outcome.StoredHash);
-			outcome.SubAssetStoredSizes.resize(result.SubAssets.size());
-			outcome.SubAssetStoredHashes.resize(result.SubAssets.size());
-			for (size_t index = 0; index < result.SubAssets.size(); index++)
+			if (kept)
 			{
-				ImportedSubAsset& subAsset = result.SubAssets[index];
-				// Frees every sub-asset's data
-				staged = stage(DeriveSubAssetHandle(request.Handle, subAsset.Key), subAsset.Data, outcome.SubAssetStoredSizes[index],
-					outcome.SubAssetStoredHashes[index]) && staged;
+				outcome.StoredSize = kept->Outcome.StoredSize;
+				outcome.StoredHash = kept->Outcome.StoredHash;
+				for (size_t index = 0; index < kept->Outcome.SubAssets.size(); index++)
+				{
+					if (request.Importer->IsFromCompanions(kept->Outcome.SubAssets[index].Key))
+						continue;
+					outcome.SubAssets.push_back(std::move(kept->Outcome.SubAssets[index]));
+					outcome.SubAssetStoredSizes.push_back(kept->Outcome.SubAssetStoredSizes[index]);
+					outcome.SubAssetStoredHashes.push_back(kept->Outcome.SubAssetStoredHashes[index]);
+				}
 			}
-			outcome.SubAssets = std::move(result.SubAssets);
+			else
+			{
+				staged = stage(request.Handle, result.Data, outcome.StoredSize, outcome.StoredHash);
+			}
+			for (ImportedSubAsset& subAsset : result.SubAssets)
+			{
+				// Frees every sub-asset's data
+				staged = stage(DeriveSubAssetHandle(request.Handle, subAsset.Key), subAsset.Data, outcome.SubAssetStoredSizes.emplace_back(),
+					outcome.SubAssetStoredHashes.emplace_back()) && staged;
+				outcome.SubAssets.push_back(std::move(subAsset));
+			}
 		}
 
 		std::unique_lock<std::shared_mutex> fileLock(FileMutex);
@@ -2291,11 +2452,16 @@ namespace Strata
 		record["ImporterVersion"] = request.Importer->GetVersion();
 		record["SettingsHash"] = HashToString(HashSettings(request.Settings));
 		record["SourceSize"] = outcome.SourceSize;
-		record["SourceTime"] = GetRecordableTime(outcome.SourceTime);
-		record["SourceHash"] = sourceHash ? HashToString(*sourceHash) : std::string();
+		record["SourceTime"] = kept ? kept->Record["SourceTime"] : nlohmann::json(GetRecordableTime(outcome.SourceTime));
+		record["SourceHash"] = kept ? JsonUtils::GetString(kept->Record, "SourceHash") : (sourceHash ? HashToString(*sourceHash) : std::string());
 		record["Success"] = outcome.Success;
 		record["Error"] = outcome.Error;
 		record["Warnings"] = outcome.Warnings;
+		if (!request.Importer->GetCompanionExtensions().empty())
+		{
+			record["CompanionWarnings"] = outcome.CompanionWarnings;
+			record["CompanionDetails"] = outcome.CompanionDetails;
+		}
 		record["References"] = ReferencesToJson(outcome.References);
 		record["Bounds"] = BoundsToJson(outcome.Bounds);
 		record["StoredHash"] = HashToString(outcome.StoredHash);
@@ -2335,6 +2501,8 @@ namespace Strata
 			awaited.insert(awaited.end(), source.Import.SubAssets.begin(), source.Import.SubAssets.end());
 			source.Import.Imported = true;
 			source.Import.Error = outcome.Error;
+			outcome.Warnings.insert(outcome.Warnings.end(), std::make_move_iterator(outcome.CompanionWarnings.begin()), std::make_move_iterator(outcome.CompanionWarnings.end()));
+			outcome.CompanionWarnings.clear();
 			source.Import.Warnings = outcome.Warnings;
 			source.SourceSize = outcome.SourceSize;
 			source.SourceTime = outcome.SourceTime;
@@ -3039,8 +3207,18 @@ namespace Strata
 
 			// Other files imports read (a model's external buffers and images) redo those imports. Imports whose cached
 			// result is still current (the file was only touched) are not redone.
-			for (AssetHandle dependent : GetDependents(path))
-				QueueImport(dependent);
+			bool applied = false;
+			if (const auto written = m_AppliedCompanions.find(ToRelative(path)); written != m_AppliedCompanions.end())
+			{
+				applied = written->second == std::pair<uint64_t, int64_t>(FileSystem::GetFileSize(path).value_or(0), FileSystem::GetLastWriteTime(path).value_or(0));
+				if (!applied)
+					m_AppliedCompanions.erase(written);
+			}
+			if (!applied)
+			{
+				for (AssetHandle dependent : GetDependents(path))
+					QueueImport(dependent);
+			}
 
 			if (!AssetImporterRegistry::FindByExtension(GetExtension(path)))
 				continue;
@@ -3217,6 +3395,86 @@ namespace Strata
 		};
 	}
 
+	bool EditorAssetManager::CompanionFile::Read(std::optional<std::vector<uint8_t>>& outBytes, std::string* outError) const
+	{
+		outBytes.reset();
+		std::shared_lock<std::shared_mutex> lock(m_Work->FileMutex);
+		if (!FileSystem::Exists(m_Path))
+			return true;
+		outBytes = FileSystem::ReadBytes(m_Path);
+		if (!outBytes && outError)
+			*outError = fmt::format("Could not read '{}'", FileSystem::ToUTF8(m_Path.filename()));
+		return outBytes.has_value();
+	}
+
+	bool EditorAssetManager::CompanionFile::Write(const std::optional<std::vector<uint8_t>>& bytes, const std::optional<std::vector<uint8_t>>& expected,
+		std::string* outError) const
+	{
+		auto fail = [outError](std::string message)
+		{
+			if (outError)
+				*outError = std::move(message);
+			return false;
+		};
+		const std::string name = FileSystem::ToUTF8(m_Path.filename());
+		{
+			std::scoped_lock<std::mutex> lock(m_Work->OwnerMutex);
+			if (!m_Work->Owner)
+				return fail("The project was closed");
+		}
+		// Exclusive: no import reads the file, and no move takes its source away, between the check and the write.
+		std::unique_lock<std::shared_mutex> lock(m_Work->FileMutex);
+		if (!FileSystem::IsRegularFile(m_SourcePath))
+			return fail(fmt::format("'{}' is no longer where it was", FileSystem::ToUTF8(m_SourcePath.filename())));
+		const std::optional<std::vector<uint8_t>> current = FileSystem::Exists(m_Path) ? FileSystem::ReadBytes(m_Path) : std::nullopt;
+		if (current != expected || (!current && FileSystem::Exists(m_Path)))
+			return fail(fmt::format("'{}' was changed meanwhile, by another program or version control; nothing was written", name));
+		if (bytes ? !FileSystem::WriteBytes(m_Path, *bytes) : (FileSystem::Exists(m_Path) && !FileSystem::Remove(m_Path)))
+			return fail(fmt::format("Could not write '{}'", name));
+		return true;
+	}
+
+	std::optional<EditorAssetManager::CompanionFile> EditorAssetManager::GetCompanion(AssetHandle source, std::string_view extension) const
+	{
+		std::scoped_lock<std::mutex> lock(m_SourceMutex);
+		const auto it = m_Sources.find(source);
+		if (it == m_Sources.end())
+			return std::nullopt;
+		const std::vector<std::string> extensions = it->second.Importer->GetCompanionExtensions();
+		if (std::find(extensions.begin(), extensions.end(), extension) == extensions.end())
+			return std::nullopt;
+		CompanionFile file;
+		file.m_Work = m_Work;
+		file.m_Source = source;
+		file.m_SourcePath = ToAbsolute(it->second.Path);
+		file.m_Path = GetCompanionPath(file.m_SourcePath, extension);
+		return file;
+	}
+
+	void EditorAssetManager::ApplyCompanionWrite(const CompanionFile& file)
+	{
+		m_AppliedCompanions[ToRelative(file.m_Path)] = { FileSystem::GetFileSize(file.m_Path).value_or(0), FileSystem::GetLastWriteTime(file.m_Path).value_or(0) };
+		std::string error;
+		if (!QueueBackgroundImport(file.m_Source, false, &error))
+			ST_CORE_WARN("'{}' was written but not imported: {}", FileSystem::ToUTF8(file.m_Path.filename()), error);
+	}
+
+	bool EditorAssetManager::WriteCompanion(AssetHandle source, std::string_view extension, const std::optional<std::vector<uint8_t>>& bytes,
+		const std::optional<std::vector<uint8_t>>& expected, std::string* outError)
+	{
+		const std::optional<CompanionFile> file = GetCompanion(source, extension);
+		if (!file)
+		{
+			if (outError)
+				*outError = "The asset is no file of the project that has one beside it";
+			return false;
+		}
+		if (!file->Write(bytes, expected, outError))
+			return false;
+		ApplyCompanionWrite(*file);
+		return true;
+	}
+
 	AssetHandle EditorAssetManager::FindAssetByAbsolutePath(const std::filesystem::path& path) const
 	{
 		const std::string relativePath = ToRelative(path.lexically_normal());
@@ -3239,15 +3497,23 @@ namespace Strata
 
 	uint64_t EditorAssetManager::GetContentStamp(AssetHandle handle) const
 	{
+		const AssetHandle asset = handle;
+		std::string subAssetKey;
 		if (std::optional<AssetMetadata> metadata = GetMetadata(handle); metadata && metadata->IsSubAsset())
+		{
 			handle = metadata->Parent;
+			subAssetKey = std::move(metadata->SubAssetKey);
+		}
 		std::scoped_lock<std::mutex> lock(m_SourceMutex);
 		auto it = m_Sources.find(handle);
 		if (it == m_Sources.end())
 			return 0;
 		const SourceAsset& source = it->second;
-		const std::string state = fmt::format("{}|{}|{}|{}|{}|{}", source.SourceSize, source.SourceTime, source.Importer ? source.Importer->GetVersion() : 0u,
+		std::string state = fmt::format("{}|{}|{}|{}|{}|{}", source.SourceSize, source.SourceTime, source.Importer ? source.Importer->GetVersion() : 0u,
 			source.Import.Imported, source.Import.Error.empty(), JsonUtils::Dump(source.Settings));
+		// What a companion makes changes while the source stays: its own contents tell.
+		if (const auto stored = source.StoredHashes.find(asset); stored != source.StoredHashes.end() && !subAssetKey.empty() && source.Importer->IsFromCompanions(subAssetKey))
+			state += fmt::format("|{}", stored->second);
 		const uint64_t stamp = Hash::FNV1a(state);
 		return stamp != 0 ? stamp : 1;
 	}
@@ -4242,6 +4508,8 @@ namespace Strata
 			return fail(fmt::format("'{}' already exists", destinationRelative));
 		if (AssetImporterRegistry::FindByExtension(GetExtension(destination)) != it->second.Importer)
 			return fail("Moving cannot change the file type");
+		if (const std::optional<std::filesystem::path> companion = FindCompanionInTheWay(*it->second.Importer, source, destination))
+			return fail(DescribeCompanionInTheWay(*companion, destinationRelative));
 
 		// An import of the asset reads the file at its old place: it is cancelled before the file moves, so it stores nothing
 		// it read there, and imports again once the move is done (at the old place if the move fails). Other imports go on.
@@ -4258,14 +4526,22 @@ namespace Strata
 				FileSystem::Rename(destination, source);
 				failure = fmt::format("Could not move the .meta file of '{}'", it->second.Path);
 			}
+			else if (!MoveCompanions(*it->second.Importer, source, destination))
+			{
+				FileSystem::Rename(GetMetaPath(destination), GetMetaPath(source));
+				FileSystem::Rename(destination, source);
+				failure = fmt::format("Could not move the files that belong to '{}'", it->second.Path);
+			}
 		}
 
 		if (failure.empty())
 		{
+			const std::string from = it->second.Path;
 			m_SourcesByPath.erase(it->second.Path);
 			RemoveFromFolderIndex(handle, it->second.Path);
 			it->second.Path = destinationRelative;
 			it->second.PathGeneration++;
+			MoveCompanionDependencies(it->second, from);
 			m_SourcesByPath[destinationRelative] = handle;
 			AddToFolderIndex(handle, destinationRelative);
 			m_Work->Records.SetPath(handle, destinationRelative);
@@ -4482,6 +4758,7 @@ namespace Strata
 	bool EditorAssetManager::DeleteAsset(AssetHandle handle, std::string* outError)
 	{
 		std::filesystem::path path;
+		const AssetImporter* importer = nullptr;
 		Ref<BackgroundJob> stopped;
 		{
 			std::scoped_lock<std::mutex> lock(m_SourceMutex);
@@ -4493,6 +4770,7 @@ namespace Strata
 				return false;
 			}
 			path = ToAbsolute(it->second.Path);
+			importer = it->second.Importer;
 			// Its import is cancelled before the files go, so it stores nothing afterwards (a running one would write cache
 			// files after they were deleted). Other imports go on.
 			stopped = StopImport(it->second);
@@ -4503,7 +4781,11 @@ namespace Strata
 			std::unique_lock<std::shared_mutex> fileLock(m_Work->FileMutex);
 			removed = !FileSystem::Exists(path) || FileSystem::Remove(path);
 			if (removed)
+			{
 				FileSystem::Remove(GetMetaPath(path));
+				for (const std::string& extension : importer->GetCompanionExtensions())
+					FileSystem::Remove(GetCompanionPath(path, extension));
+			}
 		}
 		if (!removed)
 		{
@@ -4860,14 +5142,26 @@ namespace Strata
 			}
 			for (auto& [handle, asset] : m_Sources)
 			{
-				if (IsInFolder(asset.Path, sourceRelative))
-					moved.push_back({ handle, ReplaceFolder(asset.Path, sourceRelative, destinationRelative), asset.Import.SubAssets, StopImport(asset), !asset.Dependencies.empty() });
+				if (!IsInFolder(asset.Path, sourceRelative))
+					continue;
+				// Its companions move with it and are found beside it.
+				const std::vector<std::string> companions = asset.Importer->GetCompanionExtensions();
+				const bool readsOthers = std::any_of(asset.Dependencies.begin(), asset.Dependencies.end(), [&](const std::string& dependency)
+				{
+					return std::none_of(companions.begin(), companions.end(), [&](const std::string& extension) { return dependency == asset.Path + extension; });
+				});
+				moved.push_back({ handle, ReplaceFolder(asset.Path, sourceRelative, destinationRelative), asset.Import.SubAssets, StopImport(asset), readsOthers });
 			}
 			const std::string sourceKey = GetDependencyKey(sourceRelative);
 			for (const auto& [key, handles] : m_DependentsByPath)
 			{
-				if (IsInFolder(key, sourceKey))
-					dependents.insert(dependents.end(), handles.begin(), handles.end());
+				if (!IsInFolder(key, sourceKey))
+					continue;
+				std::copy_if(handles.begin(), handles.end(), std::back_inserter(dependents), [&](AssetHandle handle)
+				{
+					const auto reader = m_Sources.find(handle);
+					return reader != m_Sources.end() && !IsInFolder(reader->second.Path, sourceRelative);
+				});
 			}
 
 			{
@@ -4883,8 +5177,9 @@ namespace Strata
 					SourceAsset& asset = m_Sources.at(entry.Handle);
 					m_SourcesByPath.erase(asset.Path);
 					RemoveFromFolderIndex(entry.Handle, asset.Path);
-					asset.Path = entry.To;
+					const std::string previousPath = std::exchange(asset.Path, entry.To);
 					asset.PathGeneration++;
+					MoveCompanionDependencies(asset, previousPath);
 					m_SourcesByPath[entry.To] = entry.Handle;
 					AddToFolderIndex(entry.Handle, entry.To);
 					m_Work->Records.SetPath(entry.Handle, entry.To);
@@ -5010,6 +5305,7 @@ namespace Strata
 				return fail(std::move(writing));
 		}
 		std::vector<AssetHandle> handles;
+		const AssetImporter* importer = nullptr; // Of a file
 		if (folder)
 		{
 			handles = GetAssetsBelowFolder(relative);
@@ -5021,6 +5317,7 @@ namespace Strata
 			if (it == m_SourcesByPath.end())
 				return fail(fmt::format("'{}' is no asset of the project", relative));
 			handles.push_back(it->second);
+			importer = m_Sources.at(it->second).Importer;
 		}
 
 		// A new folder of the trash, named after the time (made unique within a second).
@@ -5063,6 +5360,12 @@ namespace Strata
 			{
 				FileSystem::Rename(stored, absolute);
 				failure = fmt::format("Could not move the .meta file of '{}' to the trash", relative);
+			}
+			else if (importer && !MoveCompanions(*importer, absolute, stored))
+			{
+				FileSystem::Rename(GetMetaPath(stored), GetMetaPath(absolute));
+				FileSystem::Rename(stored, absolute);
+				failure = fmt::format("Could not move the files that belong to '{}' to the trash", relative);
 			}
 			else
 			{
@@ -5127,6 +5430,9 @@ namespace Strata
 			return fail(fmt::format("The trash no longer holds '{}' ({} is gone)", trashed.Path, FileSystem::ToUTF8(trashed.Entry)));
 		if (FileSystem::Exists(destination))
 			return fail(fmt::format("Something else is at '{}' now; move or delete it first", trashed.Path));
+		const AssetImporter* importer = trashed.Folder ? nullptr : AssetImporterRegistry::FindByExtension(GetExtension(destination));
+		if (const std::optional<std::filesystem::path> companion = importer ? FindCompanionInTheWay(*importer, stored, destination) : std::nullopt)
+			return fail(DescribeCompanionInTheWay(*companion, trashed.Path));
 
 		{
 			std::unique_lock<std::shared_mutex> fileLock(m_Work->FileMutex);
@@ -5136,6 +5442,12 @@ namespace Strata
 			{
 				FileSystem::Rename(destination, stored);
 				return fail(fmt::format("Could not move the .meta file of '{}' back from the trash", trashed.Path));
+			}
+			if (importer && !MoveCompanions(*importer, stored, destination))
+			{
+				FileSystem::Rename(GetMetaPath(destination), GetMetaPath(stored));
+				FileSystem::Rename(destination, stored);
+				return fail(fmt::format("Could not move the files that belong to '{}' back from the trash", trashed.Path));
 			}
 			// The cached imports come back with them, unless an import wrote new ones meanwhile; their records go into the store.
 			std::error_code error;
