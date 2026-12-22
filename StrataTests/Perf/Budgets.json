@@ -166,6 +166,8 @@
 	"PerfGPU.Renderer.GlobalIllumination4KYard.Opaque": { "Measured": 0.9952, "Budget": 1.312, "Unit": "ms" },
 	"PerfGPU.Renderer.GlobalIllumination4KYardUltra": { "Measured": 7.499, "Budget": 11.24, "Unit": "ms" },
 	"PerfGPU.Renderer.GlobalIllumination4KYardUltra.Opaque": { "Measured": 1.395, "Budget": 1.867, "Unit": "ms" },
+	"PerfGPU.Renderer.GlobalIlluminationLow4K": { "Measured": 1.196, "Budget": 1.495, "Unit": "ms" },
+	"PerfGPU.Renderer.GlobalIlluminationLow4K.Opaque": { "Measured": 1.709, "Budget": 2.136, "Unit": "ms" },
 	"PerfGPU.Renderer.GlobalIllumination4KMovers": { "Measured": 5.434, "Budget": 8.151, "Unit": "ms" },
 	"PerfGPU.Renderer.GlobalIllumination4KCellsStrafe": { "Measured": 5.409, "Budget": 8.113, "Unit": "ms" },
 	"PerfGPU.Renderer.Render100kCubes": { "Measured": 0.2152, "Budget": 0.2594, "Unit": "ms" },
