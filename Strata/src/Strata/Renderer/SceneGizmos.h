@@ -104,4 +104,10 @@ namespace Strata
 	// Scene::UpdateWorldTransforms first after editing the scene.
 	void DrawSceneGizmos(DebugDraw& debugDraw, const Scene& scene, const SceneGizmoSettings& settings = {});
 
+	// Whether an entity of the scene is in a list sorted by entity handle, as the settings' lists are.
+	bool IsListed(std::span<const Entity> listed, const Scene& scene, entt::entity entity);
+	// Whether a list is sorted as IsListed needs it. For checks of Debug builds: it walks the list, which holds all of a large
+	// selection, and costs a frame more than drawing its gizmos.
+	bool IsSortedByHandle(std::span<const Entity> listed);
+
 }

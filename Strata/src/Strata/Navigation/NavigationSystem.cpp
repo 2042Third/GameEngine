@@ -9,7 +9,7 @@ namespace Strata
 {
 
 	NavigationSystem::NavigationSystem(Scene& scene)
-		: m_Scene(scene)
+		: m_Scene(scene), m_AgentStorage(&scene.GetRegistry().storage<NavAgentComponent>())
 	{
 		m_Scene.RegisterService<INavigationQueries>(*this);
 		m_Scene.RegisterService<INavAgentControl>(*this);
@@ -28,8 +28,14 @@ namespace Strata
 
 	void NavigationSystem::OnFixedUpdate(float timestep)
 	{
-		if (!m_Crowd.HasWork(m_Scene))
+		// The crowd's agents of the last step may have left the scene with their components: it forgets them in its step.
+		if (m_AgentStorage->empty() && m_Crowd.GetAgentCount() == 0)
 			return;
+		StepAgents(timestep);
+	}
+
+	void NavigationSystem::StepAgents(float timestep)
+	{
 		GetQuery();
 		const Ref<const NavMeshQuery> query = m_Query.GetShared();
 		m_Crowd.Step(m_Scene, query, m_Query.GetGeneration(), timestep);
