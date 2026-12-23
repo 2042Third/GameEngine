@@ -336,8 +336,10 @@ namespace Strata
 			return renderable.IsValid() ? renderable : placeholders;
 		}
 
-		AABB GetContentBounds(Scene& scene, std::vector<AssetHandle>* outPendingMeshes)
+		AABB GetContentBounds(Scene& scene, std::vector<AssetHandle>* outPendingMeshes, bool* outHasSurroundings)
 		{
+			if (outHasSurroundings)
+				*outHasSurroundings = false;
 			std::vector<AABB> renderables;
 			const AABB placeholders = MeasureScene(scene, outPendingMeshes, ProxyVisibilityFilter {},
 				[&renderables](const AABB& bounds) { renderables.push_back(bounds); });
@@ -354,15 +356,22 @@ namespace Strata
 			size_t count = renderables.size();
 			while (count > 1)
 			{
-				// The largest and what is of its size go together: a sea over a ground, the tiles of a floor.
+				// The largest and what is of its size go together and are measured together: a sea over a ground, the tiles of one.
+				AABB group = renderables[count - 1];
 				size_t first = count - 1;
 				while (first > 0 && GetLongestSide(renderables[first - 1]) * 2.0f >= GetLongestSide(renderables[count - 1]))
-					first--;
-				const float size = GetLongestSide(renderables[first]);
-				if (first == 0 || size < c_SurroundingsSize || size <= c_SurroundingsFactor * GetLongestSide(united[first]))
+					group.Expand(renderables[--first]);
+				if (first == 0 || GetLongestSide(renderables[first]) < c_SurroundingsSize)
+					break;
+				const AABB& rest = united[first];
+				const float size = GetLongestSide(group);
+				const bool standsOnGroup = (rest.Min.y + rest.Max.y) * 0.5f > group.Max.y;
+				if (size <= c_SurroundingsFactor * GetLongestSide(rest) || (!standsOnGroup && size < c_LandscapeSize))
 					break;
 				count = first;
 			}
+			if (outHasSurroundings)
+				*outHasSurroundings = count < renderables.size();
 			return united[count];
 		}
 
