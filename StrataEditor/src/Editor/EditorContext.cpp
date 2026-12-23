@@ -2197,6 +2197,24 @@ namespace Strata
 
 	bool EditorContext::Undo(std::string* outError)
 	{
+		if (!CheckUndo(outError))
+			return false;
+		const bool undone = m_UndoStack.Undo(outError);
+		PruneSelection();
+		return undone;
+	}
+
+	bool EditorContext::DropLatestStep(std::string* outError)
+	{
+		if (!CheckUndo(outError))
+			return false;
+		const bool dropped = m_UndoStack.DropLatest(outError);
+		PruneSelection();
+		return dropped;
+	}
+
+	bool EditorContext::CheckUndo(std::string* outError) const
+	{
 		// Play runs a copy of the edited scene: a step of the edited scene waits until play stops, while an asset document's
 		// (a material's values) is the running game's too.
 		if (std::string waiting = DescribeWaitForPlay(false); !waiting.empty())
@@ -2206,11 +2224,7 @@ namespace Strata
 			return false;
 		}
 		// While a scene is being opened the edited scene, and its history, are read-only.
-		if (!CheckSceneEditable(outError))
-			return false;
-		const bool undone = m_UndoStack.Undo(outError);
-		PruneSelection();
-		return undone;
+		return CheckSceneEditable(outError);
 	}
 
 	bool EditorContext::Redo(std::string* outError)

@@ -63,6 +63,35 @@ namespace
 		editor.Frames(2);
 	}
 
+	// Presses the left button in an item's middle, moves the mouse 40 pixels to the right, presses Ctrl+Z and lets go.
+	void DragAndUndo(HarnessEditor& editor, std::string_view key)
+	{
+		const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(key);
+		REQUIRE_MESSAGE(item.has_value(), "No ", std::string(key), " in the last frame");
+		const std::string shown = item->Text;
+		const ImVec2 start = item->GetCenter();
+		editor.Harness.MoveMouse(start);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		for (int part = 1; part <= 4; part++)
+		{
+			editor.Harness.MoveMouse(ImVec2(start.x + 10.0f * static_cast<float>(part), start.y));
+			editor.Frames(1);
+		}
+		CHECK(UI::ItemProbe::Find(key)->Text != shown);
+		editor.Harness.SetKey(ImGuiMod_Ctrl, true);
+		editor.Harness.SetKey(ImGuiKey_Z, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Z, false);
+		editor.Harness.SetKey(ImGuiMod_Ctrl, false);
+		editor.Frames(1);
+		CHECK(UI::ItemProbe::Find(key)->Text == shown);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find(key)->Text == shown);
+	}
+
 	// Opens the Project Settings panel from the File menu.
 	void OpenProjectSettings(HarnessEditor& editor)
 	{
@@ -510,6 +539,11 @@ TEST_SUITE("Editor.UI.ProjectSettings")
 		CHECK(dragged == doctest::Approx(1.0 + c_Pixels * 0.01).epsilon(0.02));
 		CHECK(editor.Context().GetUndoStack().GetCount() == steps + 2);
 
+		// A drag that Ctrl+Z takes back runs nothing.
+		DragAndUndo(editor, "ProjectSettings.Test.Simple.Speed");
+		CHECK((*editor.Context().GetProject()->GetSettings().FindSection("Test.Simple"))["Speed"].get<double>() == dragged);
+		CHECK(editor.Context().GetUndoStack().GetCount() == steps + 2);
+
 		// Text runs it once, when the edit ends; a value the section refuses changes nothing.
 		REQUIRE(editor.ReplaceText("ProjectSettings.Test.Simple.Label", "Racing"));
 		Press(editor, ImGuiKey_Enter);
@@ -607,6 +641,12 @@ TEST_SUITE("Editor.UI.ProjectSettings")
 		click(key("Action.0.Kind.Vector2"));
 		CHECK(actions().GetAction(*actions().FindAction("Jump")).Kind == InputActionKind::Vector2);
 		CHECK(bindings("Gameplay/Jump").empty());
+		// Its dead zone is a slider, and a drag that Ctrl+Z takes back changes nothing.
+		const size_t beforeDrag = editor.Context().GetUndoStack().GetCount();
+		const float deadZone = actions().GetAction(*actions().FindAction("Jump")).DeadZone;
+		DragAndUndo(editor, key("Action.0.DeadZone"));
+		CHECK(actions().GetAction(*actions().FindAction("Jump")).DeadZone == deadZone);
+		CHECK(editor.Context().GetUndoStack().GetCount() == beforeDrag);
 		click(key("Action.0.AddBinding"));
 		click(key("AddBinding.Shape"));
 		click(key("AddBinding.Shape.2D"));

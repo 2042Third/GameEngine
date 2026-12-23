@@ -503,6 +503,8 @@ namespace Strata
 		Entity GetPrimarySelection() const;
 		// Drops selected entities that no longer exist in the active scene.
 		void PruneSelection();
+		// Whether an undo may change the scene now: not while a game must stop first or a scene is being opened.
+		bool CheckUndo(std::string* outError) const;
 
 		//////////////////////////////////////////////////////////////////////////
 		// Inspection
@@ -575,6 +577,8 @@ namespace Strata
 		// playing for a step that changes the edited scene (only steps that apply while playing, EditorAction::AppliesWhilePlaying,
 		// such as a material's values, are taken back and redone in play), or when the step fails (the reason in outError).
 		bool Undo(std::string* outError = nullptr);
+		// Undo that forgets the step (UndoStack::DropLatest), a drag that was cancelled: false in the same cases.
+		bool DropLatestStep(std::string* outError = nullptr);
 		bool Redo(std::string* outError = nullptr);
 		// Whether the play rule lets Undo and Redo apply a step now (the shortcuts, the Edit menu): there is one, and while playing
 		// it applies while playing. A scene being opened (CheckSceneEditable) still makes Undo and Redo refuse.

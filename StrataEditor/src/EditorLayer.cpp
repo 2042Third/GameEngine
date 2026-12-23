@@ -1484,10 +1484,10 @@ namespace Strata
 	{
 		// The step the drag recorded so far holds every edited entity's own value from before it. Fields that only preview their
 		// value while dragged have none, and get their starting value back from the field itself. A step recorded since by
-		// someone else (an agent) stays, and the field's value then goes back as an edit.
-		UndoStack& undo = m_Context.GetUndoStack();
-		if (m_FieldDragStep != 0 && undo.GetLatestSerial() == m_FieldDragStep)
-			undo.DropLatest();
+		// someone else (an agent) stays, and the field's value then goes back as an edit; so it does while the scene's steps
+		// cannot be undone (an agent started the game or opens a scene).
+		if (std::string error; m_FieldDragStep != 0 && m_Context.GetUndoStack().GetLatestSerial() == m_FieldDragStep && !m_Context.DropLatestStep(&error))
+			ST_WARN("The cancelled drag stays an undo step: {}", error);
 		m_FieldDragStep = 0;
 		UI::FieldDrag::Cancel();
 	}
@@ -1516,11 +1516,11 @@ namespace Strata
 			return;
 		const bool undo = KeymapInput::IsPressed(c_Undo, c_Global);
 		const bool redo = KeymapInput::IsPressed(c_Redo, c_Global);
-		// While the mouse holds a field's drag, undo takes back the drag and nothing else, as Escape does a view's operation; an
-		// earlier step undone under a drag (of a field, a node, a key of a curve) would go unnoticed, and the drag would write
-		// over it.
+		// While the mouse holds a field's drag, undo and Escape take back the drag and nothing else, as Escape does a view's
+		// operation; an earlier step undone under a drag (of a field, a node, a key of a curve) would go unnoticed, and the drag
+		// would write over it.
 		const bool dragging = ImGui::IsAnyItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
-		if (undo && UI::FieldDrag::IsActive())
+		if (UI::FieldDrag::IsActive() && (undo || UI::FieldDrag::IsEscapePressed()))
 			CancelFieldDrag();
 		// Undo and redo go through their commands, so the activity journal shows them and replays repeat them. While playing they
 		// take back and redo only the steps of assets (a material's values), which the running game shows (EditorContext::CanUndo);

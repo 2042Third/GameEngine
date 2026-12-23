@@ -4881,7 +4881,8 @@ editor, previewed in the Scene view while the scene is edited.
   shortcuts and the Edit menu, `CanUndoTo` the Activity panel's Undo to here; a shortcut pressed for a step that waits
   posts a toast with that reason, a greyed Edit menu item shows it on hover, and the play banners say that asset edits
   stay after Stop. Continuous edits merge
-  into one step (`EditorAction::MergeWith`); a merged step that ends where it started (`IsNoOp`) is dropped. Capturing
+  into one step (`EditorAction::MergeWith`); a merged step that ends where it started (`IsNoOp`) is dropped, and what could be redone
+  before it can be again. Capturing
   reads cached sibling positions and applying a step removes and places entities in batches (`Scene::DestroyEntities`,
   `Scene::PlaceEntities`), so edits of many entities in long sibling lists stay linear. Commands that act on several
   entities take `entities` (besides `entity` where one was taken before) and record one step: `entity.setParent {entities,
@@ -5471,8 +5472,10 @@ editor, previewed in the Scene view while the scene is edited.
   repeat that does nothing posts a "Nothing repeated" notification); Alt+G, Alt+R and Alt+S clear the
   selection's position, rotation and scale with one `component.set` each.
 - **Shortcuts:** `EditorLayer` handles the global ones (Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S, Ctrl+O,
-  Ctrl+P, Ctrl+B; `Route::Global`). Undo while the mouse drags a field cancels that drag and undoes nothing else
-  (`UI/FieldDrag.h`, `EditorLayer::CancelFieldDrag`): the step the drag recorded so far is dropped, not left to redo, and
+  Ctrl+P, Ctrl+B; `Route::Global`). Undo or Escape while the mouse drags a field cancels that drag and undoes nothing else
+  (`UI/FieldDrag.h`, `EditorLayer::CancelFieldDrag`): the step the drag recorded so far is dropped, not left to redo
+  (`EditorContext::DropLatestStep`), what could be redone before the drag can be again (`UndoStack` keeps the actions a
+  step cut off until the step can no longer merge), and
   the field gives back the value it started from as a `PropertyEditResult` with `Cancelled` (a view that commits when an
   edit is `Finished` commits nothing then). `DrawPropertyWidget` tracks its fields; a field drawn with ImGui itself calls
   `FieldDrag::TrackLastItem`. While the mouse holds any other item, undo and redo do nothing. Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered

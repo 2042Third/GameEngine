@@ -123,6 +123,14 @@ namespace
 			CHECK(undo.GetPosition() == history.size());
 			CHECK_FALSE(undo.CanRedo());
 		}
+
+		void PressKey(ImGuiKey key)
+		{
+			Harness.SetKey(key, true);
+			Frames(1);
+			Harness.SetKey(key, false);
+			Frames(2);
+		}
 	};
 
 }
@@ -166,6 +174,129 @@ TEST_SUITE("Editor.UI.FieldDrag")
 		const std::vector<std::string> history = editor.Context().GetUndoStack().GetHistory();
 		editor.BeginDrag("Inspector.Transform.Translation.X.Value", 0.0f);
 		editor.CancelAndRelease(history, [&]() { return editor.Get(crate) && editor.Transform(crate).Translation == glm::vec3(1.0f, 2.0f, 3.0f); });
+	}
+
+	TEST_CASE("A cancelled drag gives back what could be redone before it, and Redo waits for the end of a drag")
+	{
+		FieldDragEditor editor;
+		const UUID crate = editor.Create("Crate", { { "Transform", { { "Translation", { 1.0, 2.0, 3.0 } } } } });
+		editor.Run("component.set", { { "entity", UUIDToJson(crate) }, { "component", "Transform" }, { "values", { { "Translation", { 9.0, 2.0, 3.0 } } } } });
+		editor.Select({ crate });
+		UndoStack& undo = editor.Context().GetUndoStack();
+		undo.MarkSaved();
+		const std::vector<std::string> history = undo.GetHistory();
+		editor.PressChord(ImGuiKey_Z);
+		editor.Frames(3);
+		const auto isAtStart = [&]()
+		{
+			CHECK(editor.Transform(crate).Translation == glm::vec3(1.0f, 2.0f, 3.0f));
+			CHECK(undo.GetHistory() == history);
+			CHECK(undo.GetPosition() == history.size() - 1);
+			CHECK(undo.CanRedo());
+		};
+		isAtStart();
+
+		// Held where it was pressed: neither key applies a step under the drag.
+		editor.BeginDrag("Inspector.Transform.Translation.X.Value", 0.0f);
+		editor.PressChord(ImGuiKey_Y);
+		isAtStart();
+		editor.PressChord(ImGuiKey_Z);
+		isAtStart();
+		editor.Release();
+		isAtStart();
+		// Moved: the drag is a step, which cut off the redo until it is cancelled.
+		editor.BeginDrag("Inspector.Transform.Translation.X.Value", 100.0f);
+		CHECK_FALSE(undo.CanRedo());
+		editor.PressChord(ImGuiKey_Z);
+		isAtStart();
+		editor.Release();
+		isAtStart();
+		CHECK(editor.Context().IsSceneModified());
+		editor.PressChord(ImGuiKey_Y);
+		CHECK(editor.Transform(crate).Translation.x == 9.0f);
+		CHECK_FALSE(editor.Context().IsSceneModified());
+	}
+
+	TEST_CASE("A drag moved and brought back, or cancelled on a saved scene, leaves nothing to save")
+	{
+		FieldDragEditor editor;
+		const UUID crate = editor.Create("Crate", { { "Transform", { { "Translation", { 1.0, 2.0, 3.0 } } } } });
+		editor.Select({ crate });
+		editor.Context().GetUndoStack().MarkSaved();
+		const std::vector<std::string> history = editor.Context().GetUndoStack().GetHistory();
+		const auto isAtStart = [&]() { return editor.Transform(crate).Translation == glm::vec3(1.0f, 2.0f, 3.0f) && !editor.Context().IsSceneModified(); };
+		editor.BeginDrag("Inspector.Transform.Translation.X.Value", 100.0f);
+		CHECK(editor.Context().IsSceneModified());
+		editor.CancelAndRelease(history, isAtStart);
+		editor.BeginDrag("Inspector.Transform.Translation.X.Value", 100.0f);
+		editor.MoveBy(0.0f);
+		CHECK(isAtStart());
+		editor.CancelAndRelease(history, isAtStart);
+	}
+
+	TEST_CASE("Escape cancels a drag as Ctrl+Z does, and closes nothing the field is in")
+	{
+		FieldDragEditor editor;
+		const UUID lamp = editor.Create("Lamp", { { "PointLight", { { "Color", { 1.0, 0.5, 0.25 } } } } });
+		editor.Select({ lamp });
+		const std::vector<std::string> history = editor.Context().GetUndoStack().GetHistory();
+		editor.BeginDrag("Inspector.Transform.Translation.X.Value", 100.0f);
+		CHECK(editor.Transform(lamp).Translation.x > 0.5f);
+		editor.PressKey(ImGuiKey_Escape);
+		CHECK(editor.Transform(lamp).Translation.x == 0.0f);
+		editor.MoveBy(200.0f);
+		editor.Release();
+		CHECK(editor.Transform(lamp).Translation.x == 0.0f);
+		CHECK(editor.Context().GetUndoStack().GetHistory() == history);
+		CHECK_FALSE(editor.Context().GetUndoStack().CanRedo());
+		CHECK(static_cast<bool>(editor.Context().GetPrimarySelection()));
+
+		REQUIRE(editor.Click("Inspector.PointLight.Color.Swatch"));
+		editor.Frames(3);
+		editor.BeginDrag("Inspector.PointLight.Color.PickerArea", 20.0f);
+		CHECK(editor.Get(lamp).GetComponent<PointLightComponent>().Color != glm::vec3(1.0f, 0.5f, 0.25f));
+		editor.PressKey(ImGuiKey_Escape);
+		CHECK(editor.Get(lamp).GetComponent<PointLightComponent>().Color == glm::vec3(1.0f, 0.5f, 0.25f));
+		CHECK(UI::ItemProbe::Find("Inspector.PointLight.Color.PickerArea").has_value());
+		editor.Release();
+		CHECK(editor.Context().GetUndoStack().GetHistory() == history);
+		// The next Escape is the picker's.
+		editor.PressKey(ImGuiKey_Escape);
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.PointLight.Color.PickerArea").has_value());
+	}
+
+	TEST_CASE("A step an agent records during a drag stays when the drag is cancelled")
+	{
+		FieldDragEditor editor;
+		const UUID crate = editor.Create("Crate", { { "Transform", { { "Translation", { 1.0, 2.0, 3.0 } } } } });
+		editor.Select({ crate });
+		editor.BeginDrag("Inspector.Transform.Translation.X.Value", 100.0f);
+		const UUID other = editor.Create("Agent's Lamp", { { "PointLight", nlohmann::json::object() } });
+		editor.PressChord(ImGuiKey_Z);
+		CHECK(static_cast<bool>(editor.Get(other)));
+		CHECK(editor.Transform(crate).Translation == glm::vec3(1.0f, 2.0f, 3.0f));
+		editor.MoveBy(150.0f);
+		editor.Release();
+		CHECK(static_cast<bool>(editor.Get(other)));
+		CHECK(editor.Transform(crate).Translation == glm::vec3(1.0f, 2.0f, 3.0f));
+	}
+
+	TEST_CASE("The latest step is dropped only where Undo would undo it")
+	{
+		FieldDragEditor editor;
+		const UUID crate = editor.Create("Crate", nlohmann::json::object());
+		editor.Select({ crate });
+		const std::vector<std::string> history = editor.Context().GetUndoStack().GetHistory();
+		editor.Run("play.start");
+		std::string error;
+		CHECK_FALSE(editor.Context().DropLatestStep(&error));
+		CHECK_FALSE(error.empty());
+		CHECK(editor.Context().GetUndoStack().GetHistory() == history);
+		editor.Run("play.stop");
+		REQUIRE(editor.Context().DropLatestStep(&error));
+		CHECK_FALSE(static_cast<bool>(editor.Get(crate)));
+		CHECK_FALSE(static_cast<bool>(editor.Context().GetPrimarySelection()));
+		CHECK_FALSE(editor.Context().GetUndoStack().CanRedo());
 	}
 
 	TEST_CASE("Several entities get their own values back, those that differed too")

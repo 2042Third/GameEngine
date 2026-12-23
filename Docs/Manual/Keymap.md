@@ -33,8 +33,8 @@ preset, the selection's keys, such as Delete, also while the view has the keyboa
 while it has the keyboard (the tables' "Where"). A key takes exactly the modifiers shown (Shift+W is not W), except the
 camera's drags, the wheel and the keys that must work whatever else is held, such as X, Y and Z during a move, turn or
 scale: while one runs, its keys come first, so Ctrl+Z constrains it to Z (Ctrl snaps meanwhile) and the editor's own
-shortcuts (undo, save) wait until it ends. **Ctrl+Z while you drag a number, a slider or a color** cancels the drag: the
-value from before it comes back, and nothing else is undone.
+shortcuts (undo, save) wait until it ends. **Ctrl+Z or Esc while you drag a number, a slider or a color** cancels the
+drag: the value from before it comes back, and nothing else is undone.
 
 ## Move, rotate and scale as in Blender
 

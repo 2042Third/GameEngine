@@ -24,8 +24,15 @@ namespace Strata::UI
 
 	void FieldDrag::BeginFrame()
 	{
-		if (!IsActive())
+		if (IsActive())
+			ImGui::SetKeyOwner(ImGuiKey_Escape, s_Drag.Item);
+		else
 			s_Drag = {};
+	}
+
+	bool FieldDrag::IsEscapePressed()
+	{
+		return IsActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, ImGuiInputFlags_None, s_Drag.Item);
 	}
 
 	bool FieldDrag::IsActive()
@@ -39,6 +46,8 @@ namespace Strata::UI
 		if (!IsActive())
 			return;
 		s_Drag.Cancelled = true;
+		// The key that cancelled does nothing else, such as closing the popup the field is in.
+		ImGui::SetKeyOwner(ImGuiKey_Escape, s_Drag.Item, ImGuiInputFlags_LockUntilRelease);
 		ImGui::ClearActiveID();
 		// The field's owner hears of the cancel from Track; ImGui would report the end of an ordinary edit, now and next frame.
 		ImGui::GetCurrentContext()->DeactivatedItemData.ID = 0;
