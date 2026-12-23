@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <numeric>
 #include <span>
@@ -502,18 +503,32 @@ namespace Strata
 		m_UploadedReflectionProbes = count;
 	}
 
-	void SceneRenderer::UploadRooms(nvrhi::ICommandList* commandList, Scene& scene, const SceneCamera& camera, bool everyRay)
+	void SceneRenderer::SetRooms(Scene& scene, const SceneCamera& camera, bool everyRay, RenderData::FrameConstants& frame)
 	{
-		const Frustum frustum(camera.Projection * camera.View);
-		const RoomList::RoomsInView rooms = RoomList::Gather(scene, camera.Position, everyRay ? nullptr : &frustum);
-		m_Stats.Rooms = static_cast<uint32_t>(rooms.Rooms.size());
-		if (!rooms.SceneHasRooms && !m_RoomsUploaded)
-			return; // The buffer says so already
+		frame.SkyParams.z = 0.0f;
+		frame.SkyParams.w = 0.0f;
+		if (!(frame.FogParams.x > 0.0f) && !(frame.FogParams.z > 0.0f))
+			return;
+		const glm::mat4 viewProjection = camera.Projection * camera.View;
+		m_Rooms.Gather(scene, camera.Position, everyRay ? nullptr : &viewProjection);
+		m_Stats.Rooms = static_cast<uint32_t>(m_Rooms.GetRooms().size());
+		if (!m_Rooms.HasRooms())
+			return;
+		frame.SkyParams.z = 1.0f;
+		// An orthographic camera's rays start beside its position.
+		frame.SkyParams.w = camera.Orthographic ? 0.0f : m_Rooms.GetNearestDistance();
+	}
+
+	void SceneRenderer::UploadRooms(nvrhi::ICommandList* commandList, const RenderData::FrameConstants& frame)
+	{
+		const std::span<const RenderData::RoomData> rooms = m_Rooms.GetRooms();
 		RenderData::RoomBuffer list;
-		list.Counts = glm::uvec4(rooms.Rooms.size(), rooms.SceneHasRooms ? 1u : 0u, 0u, 0u);
-		std::copy(rooms.Rooms.begin(), rooms.Rooms.end(), list.Rooms);
-		commandList->writeBuffer(m_RoomBuffer, &list, sizeof(glm::uvec4) + rooms.Rooms.size() * sizeof(RenderData::RoomData));
-		m_RoomsUploaded = rooms.SceneHasRooms;
+		list.Counts = glm::uvec4(rooms.size(), 0u, 0u, 0u);
+		// Two pixels wider, for the frame's jitter and the pixels an edge crosses.
+		const glm::vec2 margin(2.0f * frame.ViewportSize.z, 2.0f * frame.ViewportSize.w);
+		list.ScreenBounds = m_Rooms.GetScreenBounds() + glm::vec4(-margin, margin);
+		std::copy(rooms.begin(), rooms.end(), list.Rooms);
+		commandList->writeBuffer(m_RoomBuffer, &list, offsetof(RenderData::RoomBuffer, Rooms) + rooms.size_bytes());
 	}
 
 	void SceneRenderer::ConvertReflectionProbes(nvrhi::ICommandList* commandList)

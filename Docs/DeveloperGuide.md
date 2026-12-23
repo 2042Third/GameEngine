@@ -9957,35 +9957,46 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 ### Rooms
 
 - A `ReflectionProbeComponent` with `Room` on keeps the outdoor air, the aerial perspective and the height fog, out of its
-  box: they count over the pieces of a view ray outside **the union** of the scene's rooms. `RoomList::Gather`
+  box: they count over the pieces of a view ray outside **the union** of the scene's rooms. `RoomList`
   (`Renderer/RoomList.h`) takes the boxes from the components (`ReflectionProbeBox`, the box the probes use), not from the
   frame's reflection probes: at most `RenderData::c_MaxRooms` (32) nearest the camera, whether or not a probe has a capture,
-  has it loaded or is among the frame's 16, so a room is clear in its first frame. `SceneRenderer::UploadRooms` writes them
-  camera-relative (`RenderData::RoomBuffer`, SRV 86) in frames with fog or haze (`SceneRendererStats::Rooms`).
+  has it loaded or is among the frame's 16, so a room is clear in its first frame. `SceneRenderer::SetRooms` gathers them in
+  frames with fog or haze and `UploadRooms` writes them camera-relative (`RenderData::RoomBuffer`, SRV 86;
+  `SceneRendererStats::Rooms`, `rooms` in `editor.perf` and `viewport.capture`). Past 32 the farthest listed room is left out
+  without a fade: its haze comes back at once.
 - **`ApplyOutdoorAir`** (`Include/OutdoorAir.slang`) is the one way a shader puts the outdoor air before what it draws:
-  `Scene/Forward.frag` (every surface), `VFX/ParticleLight.comp` and `Scene/Skybox.frag` (`ApplyOutdoorAirToSky`: only fog, the
-  sky holds its own air) call it, and so does every new pass that shades what a camera sees. `Include/Rooms.slang` walks the
-  outdoor pieces of a ray (`BeginOutdoorRay`, `NextOutdoorPiece`): intervals in the boxes by the slab test, their union by
-  repeatedly leaving the farthest room that begins before the piece; a ray wholly inside one room, as a camera in it sees,
-  ends at the first test. The union changes continuously with the camera, so
-  nothing jumps in a doorway, between rooms that overlap (fitted neighbors do) or as a ray crosses a whole room.
-- The fog's optical depth has a closed form per piece. The haze is read from its volume at both ends of each piece: with
-  `T` and `S` the transmittance and the light scattered from the camera to a point, a piece from `a` to `b` lets through
+  `Scene/Forward.frag` (every surface), `VFX/ParticleLight.comp` (`GetOutdoorAir` once, then `SeeThrough` for what it
+  scatters and what it lets through) and `Scene/Skybox.frag` (`ApplyOutdoorAirToSky`: only fog, the sky holds its own air)
+  call it, and so does every new pass that shades what a camera sees. `Include/Rooms.slang` walks the outdoor pieces of a ray
+  (`BeginOutdoorRay`, `NextOutdoorPiece`): intervals in the boxes by the slab test, their union by repeatedly leaving the
+  farthest room that begins before the piece; a ray wholly inside one room, as a camera in it sees, ends at the first test.
+  The union changes continuously with the camera, so nothing jumps in a doorway, between rooms that overlap (fitted neighbors
+  do) or as a ray crosses a whole room.
+- The fog's optical depth has a closed form per piece. The haze is read from its volume at both ends of each piece: with `T`
+  and `S` the transmittance and the light scattered from the camera to a point, a piece from `a` to `b` lets through
   `T(b) / T(a)` and adds `(S(b) - S(a)) / T(a)`. The volume holds nothing before its first slice's center (at most 8 m), so
   in scenes with rooms the haze ramps from none at the camera to that slice's (`SampleAirTo`), while a scene without a room
   keeps the plain lookup.
-- **A scene without an active room takes the old path, bit for bit** (`Counts.y`, whether the scene has a room at all, listed
-  or not: culling the list by the view must never change which path runs). Lists for rays from the camera leave out the
-  rooms outside its view; bakes (`SceneRenderOptions::ProbeCapture`) list every room, and so must a pass whose rays go
-  elsewhere: a mirrored view's, or a ray traced from a surface (`Gather` without a frustum).
+- **A scene without an active room takes the old path, bit for bit** (`FrameConstants::SkyParams.z`, whether the scene has a
+  room at all, listed or not: culling the list by the view must never change which path runs). Lists for rays from the camera
+  leave out the rooms outside its view; bakes (`SceneRenderOptions::ProbeCapture`) list every room, and so must a pass whose
+  rays go elsewhere: a mirrored view's, or a ray traced from a surface (`Gather` without the view's matrix). Particles are
+  lit at their centers with the view's list, so one whose center lies outside the view keeps the haze of a room that does
+  too.
+- **Cost:** a pixel tests every listed room when its ray passes the part of the image they cover
+  (`RoomList::GetScreenBounds`) and ends beyond the nearest of them (`SkyParams.w`): about 0.013 ms of `GPU.Opaque` a room in
+  view at 4K, 0.43 ms with 32, seen or behind walls. A ray through one room takes a path without loops. The First Person
+  kit's and the Showcase's views pay up to 0.03 ms; `PerfGPU.Renderer.Rooms4K` has eight rooms. Clustering them can wait
+  until a scene needs it.
 - Fit to Room and Room Probe turn `Room` on; a scene from before the field keeps its picture. `Editor/RoomHaze.h` finds the
   closed rooms that haze or fog still fills: active probes with `Room` off, 5 of whose 9 rays to each face of their box meet
   something inside it (54 rays at most, 9 under an open sky). `RoomHazeWatch` (`EditorContext::GetRoomHaze`) looks at one
   probe a frame after an edit, a toast names the first ones of a scene once a session, and the Problems panel and the
   Inspector offer Keep It Out (`lighting.keepHazeOut`). The First Person kit's rooms and the Showcase's hut have `Room` on.
-- `GPU.SceneRenderer.Rooms` holds the contract: a sealed room equals the same room in clear air within 1 code, fog equals
-  its sum along each ray outside the boxes, and walks into and through rooms change no frame more than a walk outdoors.
-  People's guide: Docs/Manual/Lighting.md, "Interiors".
+- `GPU.SceneRenderer.Rooms` holds the contract: a sealed room equals the same room in clear air within 1 code, fog equals its
+  sum along each ray outside the boxes, and walking into and through rooms never jumps: a step changes a frame as a step
+  outdoors does, beyond the target's rounding, and at most twice as much before a room whose side a ray leaves through (the
+  air before and behind it both shrink). People's guide: Docs/Manual/Lighting.md, "Interiors".
 
 ### Reflections
 

@@ -1170,6 +1170,33 @@ TEST_SUITE("GPU.VFX.Render")
 		const float share = std::exp(-density * 2.0f); // The 2 m before the room
 		CHECK(render(3.0f) == doctest::Approx(100.0f * share + (1.0f - share)).epsilon(0.01));
 		CHECK(render(6.0f) == doctest::Approx(100.0f).epsilon(0.01)); // The camera stands in the room too
+
+		// The atmosphere's haze stops at a room as the fog does: a black particle shows the light scattered before it.
+		const auto renderHaze = [&](bool haze, bool room)
+		{
+			ParticleScene particles(MakeEffect({ { "Texture", FormatHandle(white) }, { "Emission", 0.0 } }));
+			particles.Add(glm::vec3(0.0f), 2.0f, glm::vec4(1.0f));
+			ScopedSimulation simulation(particles.Simulation);
+			Scene& scene = particles.SceneData;
+			Entity sun = scene.CreateEntity("Sun");
+			sun.AddComponent<DirectionalLightComponent>().Intensity = 3000.0f;
+			SkyLightComponent& sky = scene.CreateEntity("Sky").AddComponent<SkyLightComponent>();
+			sky.Source = SkyLightSource::Atmosphere;
+			sky.AerialPerspective = haze;
+			sky.AerialPerspectiveScale = SkyLightComponent::c_MaxAerialPerspectiveScale;
+			if (room)
+			{
+				ReflectionProbeComponent& probe = scene.CreateEntity("Room").AddComponent<ReflectionProbeComponent>();
+				probe.Extents = glm::vec3(20.0f);
+				probe.Room = true;
+			}
+			SceneRenderer renderer(ExactSpecification());
+			renderer.SetViewportSize(c_Size, c_Size);
+			return RenderSettledHDR(renderer, scene, LookAt(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f))).At(c_Size / 2, c_Size / 2).b;
+		};
+		const float clear = renderHaze(false, false);
+		CHECK(renderHaze(true, false) > clear + 1.0e-3f);
+		CHECK(renderHaze(true, true) == doctest::Approx(clear).epsilon(0.001));
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

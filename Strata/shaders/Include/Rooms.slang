@@ -18,15 +18,18 @@ struct RoomData
 
 struct RoomBuffer
 {
-	uint4 RoomCounts; // x: rooms in the list, y: 1 when the scene has a room at all (the list may leave out those out of view)
+	uint4 RoomCounts; // x: rooms in the list (0 in a scene with rooms when all of them are out of view)
+	float4 ScreenBounds; // UVs of the image the rooms lie in, xy its top-left and zw its bottom-right
 	RoomData Rooms[ST_MAX_ROOMS];
 };
+// Written only in frames whose scene has a room and haze or fog (HasRooms, Include/OutdoorAir.slang).
 StructuredBuffer<RoomBuffer> u_Rooms : register(t86);
 
-// Whether the scene has a room at all: without one the air is everywhere, as it was before rooms existed.
-bool HasRooms()
+// Whether a ray from the camera through the image's UV may cross a room.
+bool IsInRoomsView(float2 uv)
 {
-	return u_Rooms[0].RoomCounts.y != 0u;
+	float4 bounds = u_Rooms[0].ScreenBounds;
+	return all(uv >= bounds.xy) && all(uv <= bounds.zw);
 }
 
 // Where a ray enters (x, not before its start) and leaves (y) a room, as distances along it; y <= x: it never does.
@@ -53,6 +56,7 @@ struct OutdoorRay
 	float End;        // Its length (meters)
 	float Position;   // How far along it the walk is
 	uint Rooms;       // The rooms it crosses that are not behind the walk yet, a bit each
+	float2 Span;      // Where it enters and leaves the last room BeginOutdoorRay found: the only one when Rooms has one bit
 };
 
 OutdoorRay BeginOutdoorRay(float3 start, float3 direction, float distance)
@@ -63,6 +67,7 @@ OutdoorRay BeginOutdoorRay(float3 start, float3 direction, float distance)
 	ray.End = distance;
 	ray.Position = 0.0;
 	ray.Rooms = 0u;
+	ray.Span = float2(0.0);
 	uint count = min(u_Rooms[0].RoomCounts.x, ST_MAX_ROOMS);
 	for (uint room = 0u; room < count; room++)
 	{
@@ -75,7 +80,10 @@ OutdoorRay BeginOutdoorRay(float3 start, float3 direction, float distance)
 			return ray;
 		}
 		if (span.y > span.x && span.x < distance)
+		{
 			ray.Rooms |= 1u << room;
+			ray.Span = span;
+		}
 	}
 	return ray;
 }

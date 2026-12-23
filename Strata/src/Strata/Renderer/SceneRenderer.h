@@ -15,6 +15,7 @@
 #include "Strata/Renderer/PostProcessMath.h"
 #include "Strata/Renderer/ProxyVisibility.h"
 #include "Strata/Renderer/RendererQuality.h"
+#include "Strata/Renderer/RoomList.h"
 #include "Strata/Renderer/SceneEffect.h"
 #include "Strata/Renderer/SceneOverlay.h"
 #include "Strata/Renderer/SceneRenderData.h"
@@ -1791,9 +1792,10 @@ namespace Strata
 		bool EnsureReflectionProbeResources();
 		// Writes the frame's probe list into the probe buffer (when it has probes, or the previous upload had some).
 		void UploadReflectionProbes(nvrhi::ICommandList* commandList);
-		// Writes the scene's rooms in view into the room buffer (when it has some, or the previous upload had), for a frame with
-		// haze or fog; every room, in view or not, with `everyRay` (rays that do not start at the camera, or a bake).
-		void UploadRooms(nvrhi::ICommandList* commandList, Scene& scene, const SceneCamera& camera, bool everyRay);
+		// Lists the scene's rooms in view for a frame with haze or fog (m_Rooms, FrameConstants::SkyParams); every room, in view or
+		// not, with `everyRay` (rays that do not start at the camera, or a bake). UploadRooms writes the list into the room buffer.
+		void SetRooms(Scene& scene, const SceneCamera& camera, bool everyRay, RenderData::FrameConstants& frame);
+		void UploadRooms(nvrhi::ICommandList* commandList, const RenderData::FrameConstants& frame);
 		// Converts the frame's captures into their slots (GPU.Reflections) of the cubes being filled (m_ReflectionProbesNext, else
 		// m_ReflectionProbes): each into a cube with its levels, prefiltered into the slot's levels, and integrated into the slot's
 		// irradiance cube.
@@ -2635,7 +2637,7 @@ namespace Strata
 		std::vector<RenderData::BoxWorldOffset> m_BoxWorldUploaded;
 		nvrhi::BufferHandle m_ReflectionProbeBuffer;  // RenderData::ReflectionProbeBuffer
 		nvrhi::BufferHandle m_RoomBuffer;             // RenderData::RoomBuffer
-		bool m_RoomsUploaded = false;                 // The room buffer says the scene has rooms
+		RoomList m_Rooms;                             // The frame's
 		// Reflection probes: the cube array and its slots (null without probes), the conversion's layout and pipeline (made with
 		// the first probe), the holds that keep captures whole until converted (by capture), the frame's list and conversions,
 		// and how many probes the latest upload listed. Gathers are counted on their own: a frame that fails after its gather

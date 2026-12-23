@@ -111,28 +111,31 @@ namespace
 		return ReadHDR(renderer.GetHDRTexture());
 	}
 
-	int GetLargestDifference(const ReadbackImage& a, const ReadbackImage& b)
+	// A room's box in the world, from its components.
+	struct RoomBox
 	{
-		REQUIRE(a.Pixels.size() == b.Pixels.size());
-		int largest = 0;
-		for (uint32_t y = 0; y < a.Height; y++)
-		{
-			for (uint32_t x = 0; x < a.Width; x++)
-			{
-				const glm::ivec4 difference = glm::abs(glm::ivec4(GetPixelRGBA8(a, x, y)) - glm::ivec4(GetPixelRGBA8(b, x, y)));
-				largest = std::max({ largest, difference.r, difference.g, difference.b });
-			}
-		}
-		return largest;
-	}
+		glm::dvec3 Center;
+		glm::dmat3 ToLocal;
+		glm::dvec3 Extents;
+	};
 
-	// Whether a world point lies in one of the scene's rooms, from their components.
-	bool IsInRoom(Scene& scene, const glm::dvec3& point)
+	std::vector<RoomBox> GetRoomBoxes(Scene& scene)
 	{
+		std::vector<RoomBox> boxes;
 		for (auto [entity, probe, transform] : scene.GetRegistry().view<ReflectionProbeComponent, TransformComponent>().each())
 		{
-			const glm::dvec3 local = glm::inverse(glm::dquat(transform.Rotation)) * (point - glm::dvec3(transform.Translation));
-			if (probe.Room && glm::all(glm::lessThanEqual(glm::abs(local), glm::dvec3(probe.Extents))))
+			if (probe.Room)
+				boxes.push_back({ glm::dvec3(transform.Translation), glm::mat3_cast(glm::inverse(glm::dquat(transform.Rotation))), glm::dvec3(probe.Extents) });
+		}
+		return boxes;
+	}
+
+	bool IsInRoom(const std::vector<RoomBox>& rooms, const glm::dvec3& point)
+	{
+		for (const RoomBox& room : rooms)
+		{
+			const glm::dvec3 local = room.ToLocal * (point - room.Center);
+			if (std::abs(local.x) <= room.Extents.x && std::abs(local.y) <= room.Extents.y && std::abs(local.z) <= room.Extents.z)
 				return true;
 		}
 		return false;
@@ -159,15 +162,15 @@ namespace
 
 	// The fog's optical depth over [StartDistance, distance] of a ray where it is in no room, summed in small steps: its
 	// definition, independent of the shaders' closed forms and of how they walk the ray.
-	double SumOutdoorDepth(Scene& scene, const HeightFogComponent& fog, const Ray& ray, double distance)
+	double SumOutdoorDepth(const std::vector<RoomBox>& rooms, const HeightFogComponent& fog, const Ray& ray, double distance)
 	{
-		constexpr int c_Steps = 8000;
+		constexpr int c_Steps = 2000; // About a centimeter each
 		const double step = (distance - fog.StartDistance) / c_Steps;
 		double depth = 0.0;
 		for (int index = 0; index < c_Steps && step > 0.0; index++)
 		{
 			const glm::dvec3 point = ray.Origin + ray.Direction * (fog.StartDistance + (index + 0.5) * step);
-			if (!IsInRoom(scene, point))
+			if (!IsInRoom(rooms, point))
 				depth += fog.Density * std::exp(-fog.HeightFalloff * (point.y - fog.BaseHeight)) * step;
 		}
 		return depth;
@@ -226,18 +229,18 @@ TEST_SUITE("GPU.SceneRenderer.Rooms")
 		const ReadbackImage clear = render(false, std::nullopt, false, rooms);
 		const ReadbackImage open = render(true, std::nullopt, false, rooms);
 		CHECK(rooms == 0);
-		CHECK(GetLargestDifference(open, clear) > 40); // The case has haze and fog to keep out
+		CHECK(MaxDifference(open, clear) > 40); // The case has haze and fog to keep out
 		const ReadbackImage off = render(true, false, false, rooms);
 		CHECK(rooms == 0);
 		CHECK(off.Pixels == open.Pixels);
 		const ReadbackImage on = render(true, true, false, rooms);
 		CHECK(rooms == 1);
-		CHECK(GetLargestDifference(on, clear) <= 1);
+		CHECK(MaxDifference(on, clear) <= 1);
 		// A bake sees the same clear room.
 		const ReadbackImage clearCapture = render(false, std::nullopt, true, rooms);
 		const ReadbackImage capture = render(true, true, true, rooms);
 		CHECK(rooms == 1);
-		CHECK(GetLargestDifference(capture, clearCapture) <= 1);
+		CHECK(MaxDifference(capture, clearCapture) <= 1);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -279,6 +282,7 @@ TEST_SUITE("GPU.SceneRenderer.Rooms")
 			const ReadbackImage image = RenderToImage(renderer, scene, camera);
 			CHECK(renderer.GetStats().HeightFog);
 			const bool walled = wall.IsActive();
+			const std::vector<RoomBox> rooms = GetRoomBoxes(scene);
 			int worst = 0;
 			roomsMatter = 0.0;
 			for (uint32_t y = 1; y < c_Pixels; y += 3)
@@ -291,20 +295,16 @@ TEST_SUITE("GPU.SceneRenderer.Rooms")
 					if (walled)
 					{
 						const double distance = (-20.0 - ray.Origin.z) / ray.Direction.z;
-						depth = SumOutdoorDepth(scene, fog, ray, distance);
-						SetRooms(scene, false);
-						whole = SumOutdoorDepth(scene, fog, ray, distance);
-						SetRooms(scene, true);
+						depth = SumOutdoorDepth(rooms, fog, ray, distance);
+						whole = SumOutdoorDepth({}, fog, ray, distance);
 					}
 					else
 					{
 						// Past the rooms (30 m) a rising ray leaves the fog after a finite depth, the others never do.
 						const double height = ray.Origin.y + ray.Direction.y * 30.0 - fog.BaseHeight;
 						const double rest = ray.Direction.y > 0.0 ? fog.Density * std::exp(-fog.HeightFalloff * height) / (fog.HeightFalloff * ray.Direction.y) : 1.0e30;
-						depth = SumOutdoorDepth(scene, fog, ray, 30.0) + rest;
-						SetRooms(scene, false);
-						whole = SumOutdoorDepth(scene, fog, ray, 30.0) + rest;
-						SetRooms(scene, true);
+						depth = SumOutdoorDepth(rooms, fog, ray, 30.0) + rest;
+						whole = SumOutdoorDepth({}, fog, ray, 30.0) + rest;
 					}
 					roomsMatter = std::max(roomsMatter, std::exp(-depth) - std::exp(-whole));
 					const double opacity = 1.0 - std::exp(-depth);
@@ -385,7 +385,86 @@ TEST_SUITE("GPU.SceneRenderer.Rooms")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("Walking into, through and past rooms never changes a frame by more than walking outdoors")
+	TEST_CASE("One renderer follows Room off, on and off again, and a bake lists the rooms its view leaves out")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		LoadAssets(assets);
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		AddHaze(scene);
+		AddFog(scene, 0.1f);
+		AddBackdrop(scene, assets, -20.0f, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+		AddRoom(scene, glm::vec3(0.0f), glm::vec3(10.0f));
+		AddRoom(scene, glm::vec3(0.0f, 0.0f, 40.0f), glm::vec3(10.0f)); // Behind the camera
+		SceneRenderer renderer(ExactSpecification());
+		const SceneCamera camera = LookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f), 1.0f, 60.0f);
+		SetRooms(scene, false);
+		Settle(gpu, renderer, scene, camera, {});
+		const ReadbackImage off = RenderToImage(renderer, scene, camera, {});
+		CHECK(renderer.GetStats().Rooms == 0);
+		SetRooms(scene, true);
+		const ReadbackImage on = RenderToImage(renderer, scene, camera, {});
+		CHECK(renderer.GetStats().Rooms == 1);
+		CHECK(MaxDifference(on, off) > 20);
+		// A frame without any air draws no room and leaves none behind.
+		SkyLightComponent& sky = scene.FindEntityByName("Sky").GetComponent<SkyLightComponent>();
+		sky.AerialPerspective = false;
+		scene.FindEntityByName("Fog").SetActive(false);
+		RenderToImage(renderer, scene, camera, {});
+		CHECK(renderer.GetStats().Rooms == 0);
+		sky.AerialPerspective = true;
+		scene.FindEntityByName("Fog").SetActive(true);
+		SetRooms(scene, false);
+		CHECK(RenderToImage(renderer, scene, camera, {}).Pixels == off.Pixels);
+		CHECK(renderer.GetStats().Rooms == 0);
+
+		// Of a bake every ray may go anywhere: both rooms.
+		SetRooms(scene, true);
+		SceneRenderOptions bake;
+		bake.ProbeCapture = true;
+		RenderToImage(renderer, scene, camera, bake);
+		CHECK(renderer.GetStats().Rooms == 2);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A room behind the camera changes the haze outdoors only over its first slice")
+	{
+		// The haze volume's first slice lies 7.8 m away (the far plane / 4096): up to it the haze of a scene with a room rises from
+		// none, where without one everything nearer has the slice's own.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		LoadAssets(assets);
+		const SceneCamera camera = WithFar(LookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f), 1.0f, 30.0f), 32000.0f);
+		const auto render = [&](float distance, bool haze, bool room)
+		{
+			Scene scene;
+			AddNeutralPostProcess(scene);
+			AddHaze(scene).AerialPerspective = haze;
+			AddBackdrop(scene, assets, -distance, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+			if (room)
+				AddRoom(scene, glm::vec3(0.0f, 0.0f, 40.0f), glm::vec3(10.0f));
+			SceneRenderer renderer(ExactSpecification());
+			return RenderHDR(gpu, renderer, scene, camera)[c_Pixels / 2 * c_Pixels + c_Pixels / 2].b;
+		};
+		for (const float distance : { 9.0f, 200.0f })
+		{
+			CAPTURE(distance);
+			const float without = render(distance, true, false);
+			REQUIRE(without > 0.0f);
+			CHECK(render(distance, true, true) == doctest::Approx(without).epsilon(0.002));
+		}
+		const float slice = render(2.0f, true, false);
+		const float ramped = render(2.0f, true, true);
+		CHECK(render(2.0f, false, true) == 0.0f);
+		CHECK(ramped > 0.0f);
+		CHECK(ramped < 0.5f * slice);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Walking into, through and past rooms, the air never jumps: a step changes it about as a step outdoors does")
 	{
 		// Haze or fog over a backdrop of one color: what changes from frame to frame is the air alone. The far plane puts the haze
 		// volume's first slice, below which it holds nothing, 7.8 m away: the walks are the haze's first meters.
@@ -395,21 +474,37 @@ TEST_SUITE("GPU.SceneRenderer.Rooms")
 		LoadAssets(assets);
 		constexpr float c_Far = 32000.0f;
 		constexpr float c_Step = 0.05f;
-		// The largest change of a pixel between two frames of a walk along the points, and of the whole walk.
-		const auto walk = [&](bool haze, const std::vector<glm::vec3>& points, const glm::vec3& look, auto&& addRooms, float& total)
+		const auto getLargestChange = [](const std::vector<glm::vec3>& a, const std::vector<glm::vec3>& b)
+		{
+			float largest = 0.0f;
+			for (size_t pixel = 0; pixel < a.size(); pixel++)
+			{
+				const glm::vec3 change = glm::abs(a[pixel] - b[pixel]);
+				largest = std::max({ largest, change.r, change.g, change.b });
+			}
+			return largest;
+		};
+		struct Walk
+		{
+			float Step = 0.0f;       // The largest change of a pixel between two frames
+			float Total = 0.0f;      // The largest change since the first
+			float Brightest = 0.0f;  // The largest value, which sets how finely the target rounds
+			uint32_t Rooms = 0;      // The most a frame listed
+			std::vector<glm::vec3> First;
+		};
+		const auto walk = [&](bool haze, const std::vector<glm::vec3>& points, const glm::vec3& look, auto&& addRooms)
 		{
 			Scene scene;
 			AddNeutralPostProcess(scene);
 			AddHaze(scene).AerialPerspective = haze;
 			if (!haze)
 				AddFog(scene, 0.03f);
-			AddBackdrop(scene, assets, -60.0f, glm::vec4(0.02f, 0.02f, 0.02f, 1.0f));
+			// Just behind the walk: the less air lies behind it, the smaller the values and the finer the target rounds them.
+			AddBackdrop(scene, assets, -12.0f, glm::vec4(0.02f, 0.02f, 0.02f, 1.0f));
 			addRooms(scene);
 			SceneRenderer renderer(ExactSpecification());
-			std::vector<glm::vec3> first;
+			Walk result;
 			std::vector<glm::vec3> previous;
-			float largest = 0.0f;
-			total = 0.0f;
 			for (size_t leg = 0; leg + 1 < points.size(); leg++)
 			{
 				const int steps = static_cast<int>(std::lround(glm::distance(points[leg], points[leg + 1]) / c_Step));
@@ -418,21 +513,16 @@ TEST_SUITE("GPU.SceneRenderer.Rooms")
 					const glm::vec3 position = glm::mix(points[leg], points[leg + 1], static_cast<float>(step) / static_cast<float>(steps));
 					const std::vector<glm::vec3> image = RenderHDR(gpu, renderer, scene, WithFar(LookAt(position, position + look), c_Far), previous.empty());
 					if (previous.empty())
-						first = image;
-					else
-					{
-						for (size_t pixel = 0; pixel < image.size(); pixel++)
-						{
-							const glm::vec3 change = glm::abs(image[pixel] - previous[pixel]);
-							largest = std::max({ largest, change.r, change.g, change.b });
-							const glm::vec3 since = glm::abs(image[pixel] - first[pixel]);
-							total = std::max({ total, since.r, since.g, since.b });
-						}
-					}
+						result.First = previous = image;
+					result.Rooms = std::max(result.Rooms, renderer.GetStats().Rooms);
+					result.Step = std::max(result.Step, getLargestChange(image, previous));
+					result.Total = std::max(result.Total, getLargestChange(image, result.First));
+					for (const glm::vec3& pixel : image)
+						result.Brightest = std::max({ result.Brightest, pixel.r, pixel.g, pixel.b });
 					previous = image;
 				}
 			}
-			return largest;
+			return result;
 		};
 		const auto none = [](Scene&) {};
 		const glm::vec3 ahead(0.0f, 0.0f, -1.0f);
@@ -442,33 +532,45 @@ TEST_SUITE("GPU.SceneRenderer.Rooms")
 		for (const bool haze : { false, true })
 		{
 			CAPTURE(haze);
-			float total = 0.0f;
-			const float outdoors = walk(haze, forward, ahead, none, total);
-			REQUIRE(outdoors > 0.0f);
-			// What a step may change: the outdoor walk's, and the half floats' rounding (their step from 0.25 to 0.5 nits).
-			const float limit = outdoors * 1.1f + 2.5e-4f;
-			CAPTURE(outdoors);
-			CAPTURE(limit);
+			const Walk outdoors = walk(haze, forward, ahead, none);
+			REQUIRE(outdoors.Step > 0.0f);
+			CHECK(outdoors.Rooms == 0);
 
 			// Into a room wider than the view, which every ray crosses whole before the camera steps in, and out of it again.
-			const float single = walk(haze, forward, ahead, [](Scene& scene) { AddRoom(scene, glm::vec3(0.0f, 0.0f, -5.0f), glm::vec3(40.0f, 40.0f, 3.0f)); }, total);
-			CHECK(single <= limit);
-			CHECK(total > 2.0f * limit); // The walk shows more than its steps may: a jump would not pass
+			const Walk single = walk(haze, forward, ahead, [](Scene& scene) { AddRoom(scene, glm::vec3(0.0f, 0.0f, -5.0f), glm::vec3(40.0f, 40.0f, 3.0f)); });
 			// Three rooms in a row that overlap in the walls between them.
-			const float row = walk(haze, forward, ahead, [](Scene& scene)
+			const Walk row = walk(haze, forward, ahead, [](Scene& scene)
 			{
 				AddRoom(scene, glm::vec3(0.0f, 0.0f, -3.0f), glm::vec3(2.0f, 1.5f, 1.2f));
 				AddRoom(scene, glm::vec3(0.0f, 0.0f, -5.0f), glm::vec3(2.0f, 1.5f, 1.2f));
 				AddRoom(scene, glm::vec3(0.0f, 0.0f, -7.0f), glm::vec3(2.0f, 1.5f, 1.2f));
-			}, total);
-			CHECK(row <= limit);
-			const float doorway = walk(haze, sideways, ahead, [](Scene& scene)
+			});
+			const Walk doorway = walk(haze, sideways, ahead, [](Scene& scene)
 			{
 				AddRoom(scene, glm::vec3(-2.0f, 0.0f, -5.0f), glm::vec3(2.1f, 1.5f, 2.0f));
 				AddRoom(scene, glm::vec3(2.0f, 0.0f, -5.0f), glm::vec3(2.1f, 1.5f, 2.0f));
-			}, total);
-			CHECK(doorway <= limit);
-			MESSAGE(std::string(haze ? "Haze" : "Fog"), ", largest change of a step: outdoors ", outdoors, ", one room ", single, ", three rooms ", row, ", a doorway ", doorway);
+			});
+			// What a step may change: the outdoor walk's, and one step of the target's half floats at the brightest value read.
+			const float brightest = std::max({ outdoors.Brightest, single.Brightest, row.Brightest, doorway.Brightest });
+			const float rounding = std::exp2(std::floor(std::log2(brightest)) - 10.0f);
+			const float limit = outdoors.Step + rounding;
+			// Before a room that a ray enters through the front and leaves through a side, a step takes its length from the air
+			// before the room and, the side staying as far from the camera, from the air behind it: twice what it takes outdoors.
+			const float frontLimit = 2.0f * outdoors.Step + rounding;
+			CAPTURE(outdoors.Step);
+			CAPTURE(limit);
+			CHECK(single.Step <= limit);
+			CHECK(row.Step <= frontLimit);
+			CHECK(doorway.Step <= limit);
+			// The rooms are there, and take out more than a step may change: a jump would not pass.
+			CHECK(single.Rooms == 1);
+			CHECK(row.Rooms == 3);
+			CHECK(doorway.Rooms == 2);
+			CHECK(single.Total > 2.0f * limit);
+			CHECK(getLargestChange(row.First, outdoors.First) > 2.0f * limit);
+			CHECK(getLargestChange(doorway.First, walk(haze, { sideways[0], sideways[0] + glm::vec3(c_Step, 0.0f, 0.0f) }, ahead, none).First) > 2.0f * limit);
+			MESSAGE(std::string(haze ? "Haze" : "Fog"), ", largest change of a step: outdoors ", outdoors.Step, ", one room ", single.Step, ", three rooms ", row.Step, ", a doorway ", doorway.Step,
+				", limit ", limit, ", brightest ", brightest);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

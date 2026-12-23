@@ -1,15 +1,45 @@
 #include "stpch.h"
 #include "Strata/Renderer/RoomList.h"
 
+#include "Strata/Math/Frustum.h"
 #include "Strata/Renderer/ReflectionProbeOrder.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Scene.h"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace Strata
 {
+
+	namespace
+	{
+
+		constexpr double c_NearestShare = 0.999;
+		constexpr float c_Everywhere = 1.0e30f; // UVs no pixel lies past
+		// A corner nearer the camera's plane than this has no place in the image (perspective; an orthographic view's w is 1).
+		constexpr double c_MinCornerW = 0.05;
+
+		// Adds a box's corners to the UVs `low` to `high`. False when one lies beside or behind the camera.
+		bool ProjectBox(const ReflectionProbeBox& box, const glm::dmat4& viewProjection, glm::vec2& low, glm::vec2& high)
+		{
+			for (int corner = 0; corner < 8; corner++)
+			{
+				glm::dvec3 point = box.Center;
+				for (int axis = 0; axis < 3; axis++)
+					point += glm::dvec3(box.Axes[axis]) * static_cast<double>((corner >> axis & 1) != 0 ? box.Extents[axis] : -box.Extents[axis]);
+				const glm::dvec4 clip = viewProjection * glm::dvec4(point, 1.0);
+				if (!(clip.w > c_MinCornerW))
+					return false;
+				const glm::vec2 uv(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
+				low = glm::min(low, uv);
+				high = glm::max(high, uv);
+			}
+			return true;
+		}
+
+	}
 
 	std::optional<ReflectionProbeBox> ReflectionProbeBox::Create(const ReflectionProbeComponent& probe, const glm::mat4& world)
 	{
@@ -28,54 +58,50 @@ namespace Strata
 		return box;
 	}
 
-	namespace RoomList
+	void RoomList::Gather(Scene& scene, const glm::vec3& cameraPosition, const glm::mat4* viewProjection)
 	{
-
-		RoomsInView Gather(Scene& scene, const glm::vec3& cameraPosition, const Frustum* view)
+		m_Candidates.clear();
+		m_Rooms.clear();
+		m_HasRooms = false;
+		const glm::dvec3 camera(cameraPosition);
+		const std::optional<Frustum> view = viewProjection ? std::optional<Frustum>(*viewProjection) : std::nullopt;
+		for (auto [entity, probe, world] : scene.GetRegistry().view<ReflectionProbeComponent, WorldTransformComponent>().each())
 		{
-			struct Candidate
-			{
-				ReflectionProbeBox Box;
-				double Distance = 0.0; // From the camera to the box (0 inside it)
-				entt::entity Entity = entt::null;
-			};
-			RoomsInView result;
-			std::vector<Candidate> candidates;
-			const glm::dvec3 camera(cameraPosition);
-			for (auto [entity, probe, world] : scene.GetRegistry().view<ReflectionProbeComponent, WorldTransformComponent>().each())
-			{
-				if (!probe.Room || !world.ActiveInHierarchy)
-					continue;
-				const std::optional<ReflectionProbeBox> box = ReflectionProbeBox::Create(probe, world.Matrix);
-				if (!box)
-					continue;
-				result.SceneHasRooms = true;
-				if (view && !view->IsSphereVisible(glm::vec3(box->Center), glm::length(box->Extents)))
-					continue;
-				candidates.push_back(Candidate { *box, ReflectionProbeOrder::DistanceToBox(camera, box->Center, box->Axes, box->Extents), entity });
-			}
-			std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b)
-			{
-				return a.Distance != b.Distance ? a.Distance < b.Distance : a.Entity < b.Entity;
-			});
-			if (candidates.size() > RenderData::c_MaxRooms)
-				candidates.resize(RenderData::c_MaxRooms);
-			result.Rooms.reserve(candidates.size());
-			for (const Candidate& candidate : candidates)
-			{
-				// A camera-relative point times a row: where it lies between the box's two faces along the row's axis, -1 to 1.
-				const glm::dvec3 center = candidate.Box.Center - camera;
-				RenderData::RoomData room;
-				for (int axis = 0; axis < 3; axis++)
-				{
-					const glm::dvec3 row = glm::dvec3(candidate.Box.Axes[axis]) / static_cast<double>(candidate.Box.Extents[axis]);
-					room.Rows[axis] = glm::vec4(glm::vec3(row), static_cast<float>(-glm::dot(row, center)));
-				}
-				result.Rooms.push_back(room);
-			}
-			return result;
+			if (!probe.Room || !world.ActiveInHierarchy)
+				continue;
+			const std::optional<ReflectionProbeBox> box = ReflectionProbeBox::Create(probe, world.Matrix);
+			if (!box)
+				continue;
+			m_HasRooms = true;
+			if (view && !view->IsSphereVisible(glm::vec3(box->Center), glm::length(box->Extents)))
+				continue;
+			m_Candidates.push_back(Candidate { *box, ReflectionProbeOrder::DistanceToBox(camera, box->Center, box->Axes, box->Extents), entity });
 		}
-
+		std::sort(m_Candidates.begin(), m_Candidates.end(), [](const Candidate& a, const Candidate& b)
+		{
+			return a.Distance != b.Distance ? a.Distance < b.Distance : a.Entity < b.Entity;
+		});
+		if (m_Candidates.size() > RenderData::c_MaxRooms)
+			m_Candidates.resize(RenderData::c_MaxRooms);
+		// A little nearer than it is: the shaders' distances are rounded.
+		m_NearestDistance = m_Candidates.empty() ? std::numeric_limits<float>::max() : static_cast<float>(m_Candidates.front().Distance * c_NearestShare);
+		glm::vec2 low(c_Everywhere);
+		glm::vec2 high(-c_Everywhere);
+		bool everywhere = !viewProjection;
+		for (const Candidate& candidate : m_Candidates)
+		{
+			everywhere = everywhere || !ProjectBox(candidate.Box, glm::dmat4(*viewProjection), low, high);
+			// A camera-relative point times a row: where it lies between the box's two faces along the row's axis, -1 to 1.
+			const glm::dvec3 center = candidate.Box.Center - camera;
+			RenderData::RoomData room;
+			for (int axis = 0; axis < 3; axis++)
+			{
+				const glm::dvec3 row = glm::dvec3(candidate.Box.Axes[axis]) / static_cast<double>(candidate.Box.Extents[axis]);
+				room.Rows[axis] = glm::vec4(glm::vec3(row), static_cast<float>(-glm::dot(row, center)));
+			}
+			m_Rooms.push_back(room);
+		}
+		m_ScreenBounds = everywhere ? glm::vec4(-c_Everywhere, -c_Everywhere, c_Everywhere, c_Everywhere) : glm::vec4(low, high);
 	}
 
 }

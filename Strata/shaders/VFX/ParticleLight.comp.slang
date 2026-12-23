@@ -81,9 +81,14 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 	values.Sun = float4(1.0);
 
 	float2 pixel = GetPixel(quad.Center);
-	float3 fogged = ApplyOutdoorAir(float3(0.0), quad.Center, pixel);
-	values.Inscattering = fogged;
-	values.Transmittance = max(ApplyOutdoorAir(float3(1.0), quad.Center, pixel) - fogged, 0.0);
+	values.Inscattering = float3(0.0);
+	values.Transmittance = float3(1.0);
+	if (HasHaze() || HasFog())
+	{
+		OutdoorAir air = GetOutdoorAir(quad.Center, pixel);
+		values.Inscattering = SeeThrough(float3(0.0), air);
+		values.Transmittance = max(SeeThrough(float3(1.0), air) - values.Inscattering, 0.0);
+	}
 
 	if (params.Renderer.Lighting == ST_PARTICLE_LIT)
 	{

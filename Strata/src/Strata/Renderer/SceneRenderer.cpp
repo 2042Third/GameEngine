@@ -773,8 +773,6 @@ namespace Strata
 		// No probe in the list until a frame has some.
 		const RenderData::ReflectionProbeBuffer noProbes = {};
 		m_CommandList->writeBuffer(m_ReflectionProbeBuffer, &noProbes, sizeof(noProbes));
-		const RenderData::RoomBuffer noRooms = {};
-		m_CommandList->writeBuffer(m_RoomBuffer, &noRooms, sizeof(noRooms));
 		DispatchIBL(m_CommandList, brdfPipeline, Renderer::GetWhiteTexture(), nvrhi::AllSubresources, nvrhi::TextureDimension::Texture2D, m_BRDFLut, 0,
 			nvrhi::TextureDimension::Texture2D, RenderData::IBLParameters { c_BRDFLutSize, 0, 0.0f, c_BRDFLutSamples }, 1);
 		m_CommandList->close();
@@ -3833,6 +3831,7 @@ namespace Strata
 		SetHeightFog(scene, camera, frame);
 		if (!SetAerialPerspective(camera, frame))
 			degraded = true; // Reported; the frame is drawn without the haze
+		SetRooms(scene, camera, options.ProbeCapture, frame);
 		// The texture table's changed entries (textures that streamed levels moved to other bindless slots) before anything
 		// samples them; a table that grew has a new buffer, which the binding sets follow.
 		TextureTable& textureTable = Renderer::GetTextureTable();
@@ -3879,8 +3878,8 @@ namespace Strata
 		if (!m_LocalShadowData.empty())
 			commandList->writeBuffer(m_LocalShadowBuffer, m_LocalShadowData.data(), m_LocalShadowData.size() * sizeof(RenderData::LocalShadowData));
 		UploadReflectionProbes(commandList);
-		if (frame.FogParams.x > 0.0f || frame.FogParams.z > 0.0f)
-			UploadRooms(commandList, scene, camera, options.ProbeCapture);
+		if (frame.SkyParams.z > 0.0f)
+			UploadRooms(commandList, frame);
 		if (!m_Lights.empty())
 		{
 			commandList->writeBuffer(m_LightBuffer, m_Lights.data(), m_Lights.size() * sizeof(RenderData::LightData));
