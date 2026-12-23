@@ -309,47 +309,14 @@ jobs:
           dpkg-query --show mesa-vulkan-drivers vulkan-validationlayers
           python3 -I Tools/SecondGPU.py device
 
-      # The Linux job's cache (the same preset, compiler and configuration), read only: this job keeps no entry of its own.
-      - name: Restore the Linux job's compiler cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}/compiler-cache
-          key: ccache-linux-release-${{ github.sha }}
-          restore-keys: ccache-linux-release-
-
       - name: Build
         shell: bash
         run: |
           set -o pipefail
+          SECONDS=0
           cmake --preset linux -DSTRATA_COMPILER_CACHE=ON 2>&1 | tee configure.log
           cmake --build --preset linux-release --target StrataTests --parallel 2>&1 | tee build.log
-          ccache --show-stats
-
-      - name: Diagnosis
-        if: always()
-        run: |
-          T=build/linux/bin/Release/StrataTests
-          python3 -I Tools/SecondGPU.py trace --tests $T > trace.txt 2>&1 || true
-          python3 -I Tools/SecondGPU.py names --tests $T > names.txt 2>&1 || true
-          python3 -I Tools/SecondGPU.py run --tests $T --out taa --jobs 4 --suite GPU.SceneRenderer.TAA --suite GPU.SceneRenderer.Camera --suite GPU.Renderer.Timers || true
-          grep -ah DIAG taa/GPU.SceneRenderer.TAA.log > diag.txt || true
-          python3 - <<'PY'
-          def note(t,x):
-              print('::notice title=%s::%s' % (t, x[:3900].replace('%','%25').replace('\r','').replace('\n','%0A')))
-          for f in ('trace.txt','names.txt','diag.txt'):
-              x=open(f).read()
-              note(f, x)
-              if len(x)>3900: note(f+' 2', x[3900:])
-          PY
-      - name: Long case
-        if: always()
-        run: |
-          timeout 2400 build/linux/bin/Release/StrataTests "--test-case=Sized highlights shimmer*" --no-intro > long.txt 2>&1 || echo "exit $?" >> long.txt
-          python3 - <<'PY'
-          import re
-          x='\n'.join(l for l in open('long.txt',errors='replace').read().split('\n') if re.search('Highlight strafe|ERROR|values:|CHECK|exit|test cases', l))
-          print('::notice title=long::%s' % x[:3900].replace('%','%25').replace('\r','').replace('\n','%0A'))
-          PY
+          echo "::notice title=cold::build took $SECONDS s, disk $(df -h . | tail -1)"
 
       - name: Annotate build failures
         if: failure() || cancelled()
