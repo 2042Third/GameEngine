@@ -79,6 +79,7 @@
 	"Perf.Editor.ImportFolder600MaxFrame": { "Measured": 5.649, "Budget": 8.473, "Unit": "ms" },
 	"Perf.Asset.FirstScan10k": { "Measured": 5567.0, "Budget": 8350.0, "Unit": "ms", "Target": 5000.0 },
 	"Perf.Asset.WarmScan10k": { "Measured": 303.7, "Budget": 455.5, "Unit": "ms" },
+	"Perf.Asset.ImportClipsBesideModel": { "Unit": "ms", "Provisional": true },
 	"PerfGPU.Editor.HoverPickFrame": { "Measured": 1.564, "Budget": 2.346, "Unit": "ms" },
 	"PerfGPU.Editor.QueryFrustum100kCubes": { "Measured": 2.791, "Budget": 4.186, "Unit": "ms" },
 	"PerfGPU.Editor.SnapVertex100kCubes": { "Measured": 0.1146, "Budget": 0.1719, "Unit": "ms" },

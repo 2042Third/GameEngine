@@ -1894,7 +1894,8 @@ registration (and the tests'), and any a module registers. They hold for every p
   of the last import, so the two paths must make the same bytes, warnings (`ImportResult::CompanionWarnings`) and details
   (`CompanionDetails`, for the editor) (`Asset.ModelClips` compares them; `Asset.ImportCompanions` counts which path ran).
   That path makes every companion sub-asset again and still reads the whole source file, so its time grows with the number
-  of clips and with the size of the model (measured: 48 more clips take 0.13 s, a 116 MB model 0.09 s). It asks the import
+  of clips and with the size of the model (measured: 48 more clips take 0.13 s, a 116 MB model 0.09 s;
+  `Perf.Asset.ImportClipsBesideModel`, provisional, watches it). It asks the import
   budget only for that (`EstimateCompanionImport`) and goes ahead of whole imports that wait for memory. The editor reads and writes a companion through
   `EditorAssetManager::GetCompanion` (any thread) and `ApplyCompanionWrite`, or `WriteCompanion` in one: a write names the
   bytes it expects to replace and fails when another program or version control changed them.
