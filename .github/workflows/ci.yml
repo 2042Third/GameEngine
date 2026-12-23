@@ -275,9 +275,9 @@ jobs:
   second-gpu:
     name: Second GPU driver
     runs-on: ubuntu-24.04
-    # About 40 minutes with the compiler cache. Without it (a changed compiler, option or header everything includes) the build
-    # alone takes 51, and a job cut off there would say nothing about the suites.
-    timeout-minutes: 105
+    # Without the compiler cache (a changed compiler, option or header everything includes) the build alone takes 51 minutes, and
+    # a job cut off there would say nothing about the suites, which have 70.
+    timeout-minutes: 130
     continue-on-error: true
     permissions:
       contents: read
@@ -325,9 +325,11 @@ jobs:
           cmake --build --preset linux-release --target StrataTests --parallel 2>&1 | tee build.log
           ccache --show-stats
 
-      # Its results are annotations; the driver compiles shaders and draws on the runner's four cores.
+      # Its results are annotations; the driver compiles shaders and draws on the runner's four cores, and its video memory is
+      # the runner's: four suites side by side ended the job with exit code 143 and no result (see "Test" above) once cases
+      # drew five sun cascades of 8192 texels, 1.3 GiB for each renderer.
       - name: GPU suites
-        run: python3 -I Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out second-gpu --jobs 4 --minutes 44
+        run: python3 -I Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out second-gpu --jobs 2 --minutes 70
 
       - name: Annotate build failures
         if: failure() || cancelled()
