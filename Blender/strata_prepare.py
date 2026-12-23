@@ -203,7 +203,10 @@ def add_legs(armature, actions, legs, size):
 
 
 def prepare(job):
-    model = strata_gltf.Model(job["source"])
+    try:
+        model = strata_gltf.Model(job["source"])
+    except strata_gltf.GltfError as error:
+        raise strata_blender.Refusal("The model cannot be read: %s." % str(error).rstrip(".")) from error
     if not model.joints:
         raise strata_blender.Refusal("The model has no bones: its animation moves whole objects, and there is nothing to pose.")
     rate, whole = strata_rules.find_rate([time for clip in model.clips for channel in clip.channels.values() for time in channel.times])
@@ -259,12 +262,12 @@ def prepare(job):
 
     armature.show_in_front = True
     armature.pose.use_auto_ik = bool(connected)
-    left_out_joints = []
+    # A clip's key can be another clip's name by now, so only the model's own clips are looked up by it, before there are others.
+    left_out_joints, kept_keys = [], {clip["key"] for clip in job.get("create", [])}
+    for replaced in [action for action in actions if action.name in kept_keys]:
+        actions.remove(replaced)
+        bpy.data.actions.remove(replaced)
     for clip in job.get("create", []):
-        replaced = bpy.data.actions.get(clip["key"])
-        if replaced in actions:
-            actions.remove(replaced)
-            bpy.data.actions.remove(replaced)
         action, missing = strata_blender.make_clip(armature, clip["name"], clip["numbers"])
         action[strata_blender.KEY_PROPERTY] = clip["key"]
         actions.append(action)

@@ -30,12 +30,19 @@ def select_armature(armature):
     while link:
         chain.append(link)
         link = link.parent
+    # People lock and hide a rig, or the collection it is in, and Blender then selects nothing. One of its own is neither; the file on disk
+    # stays as it is.
+    shown = bpy.data.collections.new("Strata")
+    scene.collection.children.link(shown)
     for link in chain:
-        if link.name not in view.objects:
-            scene.collection.objects.link(link)  # In a collection that is switched off; the file on disk stays as it is
-        link.hide_viewport = False
+        shown.objects.link(link)
+        link.hide_viewport = link.hide_select = False
+    view.update()
+    for link in chain:
         link.hide_set(False)
         link.select_set(True)
+        if not link.select_get():
+            raise RuntimeError("%s cannot be selected" % link.name)
     view.objects.active = armature
 
 
@@ -65,6 +72,8 @@ def export_clip(armature, action, target, rate):
             export_reset_pose_bones=True, export_frame_range=False, export_optimize_animation_keep_anim_armature=False,
             export_optimize_animation_size=True, export_yup=True, export_extras=False)
         exported = strata_gltf.Model(target)
+        if armature.name not in exported.names:
+            raise RuntimeError("Blender wrote %s without its rig" % action.name)
         if len(exported.clips) == 1 and abs(exported.clips[0].length - expected) < 0.25 / rate:
             return exported
         if not exported.clips or expected <= 0:

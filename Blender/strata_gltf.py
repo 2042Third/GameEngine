@@ -281,6 +281,8 @@ class Model:
         """The largest extent of the joints at rest: what lengths are judged against."""
         places = self.places()
         joints = self.joints or range(len(self.nodes))
+        if not joints:
+            return 1.0
         return max((max(places[j][c] for j in joints) - min(places[j][c] for j in joints) for c in range(3)), default=0.0) or 1.0
 
     def ancestors(self, node):

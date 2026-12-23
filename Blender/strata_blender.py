@@ -20,9 +20,13 @@ class Refusal(Exception):
     """The job cannot be done with this file, for a reason a person can act on."""
 
 
-def read_job():
+def job_path():
     """The job file named after "--"."""
-    with open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8") as file:
+    return sys.argv[sys.argv.index("--") + 1]
+
+
+def read_job():
+    with open(job_path(), encoding="utf-8") as file:
         return json.load(file)
 
 

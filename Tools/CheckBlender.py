@@ -3,11 +3,14 @@
 """Runs Strata's Blender scripts (Blender/) in real Blenders and measures what comes back.
 
     python Tools/CheckBlender.py run --blender <blender.exe> [--blender <another>] [--model <a rigged .glb>] [--keep <folder>] [--only <text>]
+    python Tools/CheckBlender.py window --blender <blender.exe> [--scale <interface scale>] [--size <width>x<height>] [--keep <folder>]
     python Tools/CheckBlender.py selftest
 
 "run" prepares the Third-Person sample's robot (and each --model), lets a script play the artist (edits, renames, copies, controls,
 drivers, another frame rate), exports, and compares every clip with the model by the place of every joint. Run it before a change to
-Blender/ is committed and when a new Blender appears; it takes about a minute for each Blender. No test runs it, since tests depend on no
+Blender/ is committed and when a new Blender appears; it takes about a minute for each Blender. "window" opens Blender's window for half a
+minute, moves the mouse and presses keys in it as a person would, and checks what only a window has: the tab that opens, the view, the
+timeline, what the panel says after each step (--keep also keeps pictures of the steps). No test runs these two, since tests depend on no
 program outside the build; "selftest" needs no Blender and is one (StrataTools.BlenderScripts): the parts of the scripts that decide
 without Blender, and that every script compiles.
 
@@ -116,6 +119,45 @@ def artist_leg_off(bpy, strata_blender, armature, job, Quaternion):
     armature.pose.bones["LowerLeg.L"].constraints["Strata leg"].influence = 0.0
 
 
+def artist_evil(bpy, strata_blender, armature, job, Quaternion):
+    """A file that wants to run Python by itself: a script it registers and a driver, each of which leaves a file behind."""
+    text = bpy.data.texts.new("evil.py")
+    text.write("open(%r, 'w').close()\n" % job["marker"])
+    text.use_module = True
+    driver = bpy.data.materials[0].driver_add("metallic").driver
+    driver.type, driver.expression = "SCRIPTED", "len(open(%r, 'w').name) * 0" % (job["marker"] + ".driver")
+
+
+def artist_mute(bpy, strata_blender, armature, job, Quaternion):
+    """A clip put on a track of the NLA editor, and the armature left in its rest position."""
+    armature.animation_data.nla_tracks.new().strips.new("Dance", 0, bpy.data.actions["Dance"])
+    armature.data.pose_position = "REST"
+
+
+def artist_euler(bpy, strata_blender, armature, job, Quaternion):
+    """A clip from numbers for bones that turn by angles."""
+    for bone in job["bones"]:
+        armature.pose.bones[bone].rotation_mode = job["mode"]
+    strata_blender.make_clip(armature, "Drafted", job["numbers"])
+
+
+def artist_hidden(bpy, strata_blender, armature, job, Quaternion):
+    """The rig locked or hidden, as people keep it out of their way, or the collection it is in."""
+    bpy.ops.object.mode_set(mode="OBJECT")
+    scene, collection = bpy.context.scene, bpy.data.collections.new("Rig")
+    scene.collection.children.link(collection)
+    link = armature
+    while link:
+        for user in list(link.users_collection):
+            user.objects.unlink(link)
+        collection.objects.link(link)
+        link = link.parent
+    layer = bpy.context.view_layer.layer_collection.children["Rig"]
+    owner, name = {"locked": (armature, "hide_select"), "disabled": (armature, "hide_viewport"), "collection locked": (collection, "hide_select"),
+        "collection disabled": (collection, "hide_viewport"), "collection hidden": (layer, "hide_viewport"), "collection excluded": (layer, "exclude")}[job["how"]]
+    setattr(owner, name, True)
+
+
 def artist_drivers(bpy, strata_blender, armature, job, Quaternion):
     """Four Python drivers, of which two move a joint; or simple ones, which Blender works out without Python."""
     text = "frame * 0.0001" if job["simple"] else "len(bpy.data.objects) * 0.01"
@@ -144,10 +186,46 @@ def artist_skeleton(bpy, strata_blender, armature, job, Quaternion):
             child.use_connect = False
         bones["LowerArm.L"].head.x += 0.003
         bones["LowerArm.L"].tail.x += 0.003
+    elif job["change"] == "turn":
+        bones["Head"].roll += 0.1
     else:
         bones["Head"].use_connect = False
         bones["Head"].parent = bones["Hips"]
     bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def play_window(strata_session, strata_blender, armature, job):
+    """What a script needs to play Strata and the person in the window's script: ask(request) as Strata does, turn(bone, angle), and
+    places(bone, frames) of a bone's tip."""
+    import bpy
+    from mathutils import Quaternion
+    path, stamps = os.path.join(job["folder"], "request.json"), iter(range(1, 1000))
+
+    def ask(content):
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(content if isinstance(content, str) else json.dumps(content))
+        stamp = time.time_ns() + next(stamps) * 1000000  # Two equal ones may fall into one tick of the file system's clock
+        os.utime(path, ns=(stamp, stamp))
+        strata_session.poll()
+        return dict(strata_session.Session.state)
+
+    def turn(name, angle):
+        bone = armature.pose.bones[name]
+        bone.rotation_quaternion = bone.rotation_quaternion @ Quaternion((0, 0, 1), angle)
+
+    def key(name, *paths):
+        for channel in paths or ("location", "rotation_quaternion", "scale"):
+            armature.pose.bones[name].keyframe_insert(channel, frame=bpy.context.scene.frame_current)
+
+    def places(name, frames):
+        scene, found = bpy.context.scene, []
+        now = scene.frame_current
+        for frame in frames:
+            scene.frame_set(frame)
+            found.append(armature.evaluated_get(bpy.context.evaluated_depsgraph_get()).pose.bones[name].tail.copy())
+        scene.frame_set(now)
+        return found
+    return ask, turn, key, places
 
 
 def artist_session(bpy, strata_blender, armature, job, Quaternion):
@@ -155,6 +233,7 @@ def artist_session(bpy, strata_blender, armature, job, Quaternion):
     import strata_session
     strata_session.start()
     session, seen = strata_session.Session, {}
+    ask, _, _, _ = play_window(strata_session, strata_blender, armature, job)
     clip = lambda: armature.animation_data.action
     seen["started"] = dict(session.state, shown=clip().name, frame=bpy.context.scene.frame_current, mode=bpy.context.mode)
     # A pose changed at one frame, neither keyed nor spread yet
@@ -178,15 +257,8 @@ def artist_session(bpy, strata_blender, armature, job, Quaternion):
     bpy.context.scene.frame_set(1)
     seen["afterUndo"] = list(bpy.ops.strata.spread_change(reach=4))
     seen["turnsAfterUndo"] = turns(before, strata_session.read_curves(armature, clip()))
-    with open(os.path.join(job["folder"], "request.json"), "w", encoding="utf-8") as file:
-        json.dump({"id": 7, "clip": "Idle", "frame": 5}, file)
-    strata_session.poll()
-    seen["asked"] = dict(session.state, shown=clip().name, frame=bpy.context.scene.frame_current)
-    with open(os.path.join(job["folder"], "request.json"), "w", encoding="utf-8") as file:
-        json.dump({"id": 8, "clip": "No Such Clip"}, file)
-    os.utime(os.path.join(job["folder"], "request.json"), (1, 1))
-    strata_session.poll()
-    seen["askedWrongly"] = dict(session.state)
+    seen["asked"] = dict(ask({"id": 7, "clip": "Idle", "frame": 5}), shown=clip().name, frame=bpy.context.scene.frame_current)
+    seen["askedWrongly"] = ask({"id": 8, "clip": "No Such Clip"})
     # An action nothing uses would not be saved
     mine = bpy.data.actions.new("Mine")
     strata_blender.assign(armature, mine)
@@ -196,6 +268,290 @@ def artist_session(bpy, strata_blender, armature, job, Quaternion):
     mine.use_fake_user = False
     bpy.ops.wm.save_mainfile()
     print("\n" + RESULT + json.dumps(seen), flush=True)
+
+
+def artist_spread(bpy, strata_blender, armature, job, Quaternion):
+    """Spread This Change where a clip has no curves for the bone, and in new clips, which have keys only at their ends. Reports how far
+    the bone's tip moved at each frame, as a share of the rig's size."""
+    import strata_session
+    strata_session.start()
+    ask, turn, key, places = play_window(strata_session, strata_blender, armature, job)
+    size, seen = strata_blender.get_size(armature), {}
+    clip = lambda: armature.animation_data.action
+
+    def change(name, bone, frames, pose, keyed, **options):
+        before = places(bone, frames)
+        pose()
+        strata_session.touch()
+        strata_session.poll()
+        seen[name + "Warned"] = list(strata_session.Session.unkeyed)
+        if keyed:
+            key(keyed)
+        alone = places(bone, frames) if keyed else None
+        seen[name] = {"result": list(bpy.ops.strata.spread_change(**options)), "alone": alone and [(a - b).length / size for a, b in zip(alone, before)],
+            "moved": [(a - b).length / size for a, b in zip(places(bone, frames), before)]}
+
+    # Walking has no curves for the torso: its first key holds for the whole clip
+    walk = list(range(24))
+    strata_session.show_clip(armature, bpy.data.actions["Walking"], 10)
+    change("torso", "Head", walk, lambda: turn("Torso", 0.5), "Torso", reach=4)
+    # The same without the key, in another clip
+    strata_session.show_clip(armature, bpy.data.actions["Running"], 8)
+    change("torsoUnkeyed", "Head", list(range(17)), lambda: turn("Torso", 0.5), None, reach=4, keep_ends=False)
+    # A new clip from a pose of Idle, which moves neither foot
+    ask({"id": 1, "create": [{"name": "Strafe Left", "key": "StrafeLeft", "from": "Idle", "frames": 24}], "frame": 12})
+    ends = [0, 6, 12, 18, 24]
+    foot = armature.pose.bones["Foot.L"]
+    change("foot", "Foot.L", ends, lambda: setattr(foot, "location", foot.location + foot.location.__class__((0, 0, 0.3 * size))), "Foot.L", reach=4)
+    # Its first pose is its last one, as long as the ends are kept equal; the other pose changes back with the next one
+    bpy.context.scene.frame_set(0)
+    change("first", "Head", [0, 24], lambda: turn("Head", 0.6), "Head", reach=4)
+    bpy.context.scene.frame_set(24)
+    change("lastAlone", "Head", [0, 24], lambda: turn("Head", 0.6), "Head", reach=4, keep_ends=False)
+    # Again after Ctrl+Z with another reach, at a clip's end
+    strata_session.show_clip(armature, bpy.data.actions["Punch"], 0)
+    before = strata_session.read_curves(armature, clip())
+    turn("UpperArm.R", 0.5)
+    key("UpperArm.R")
+    changed = strata_session.read_curves(armature, clip())
+    seen["narrow"] = list(bpy.ops.strata.spread_change(reach=1, keep_ends=False))
+    strata_session.set_keys(armature, clip(), changed)
+    bpy.context.scene.frame_set(0)
+    seen["wider"] = list(bpy.ops.strata.spread_change(reach=4, keep_ends=False))
+    path = 'pose.bones["UpperArm.R"].rotation_quaternion'
+    after = strata_session.read_curves(armature, clip())
+    seen["widerFrames"] = sorted({frame for index in range(4) for frame, value in after[(path, index)].items() if abs(value - before[(path, index)][frame]) > 1e-4})
+    print("\n" + RESULT + json.dumps(seen), flush=True)
+
+
+def artist_more(bpy, strata_blender, armature, job, Quaternion):
+    """Strata and the person at once: keys and names that cross, a clip asked for twice, files held open, broken requests, what the panel
+    says, another file."""
+    import strata_session
+    session, seen, folder = strata_session.Session, {}, job["folder"]
+    # Written while Blender started: newer than the job, so it is for this window
+    with open(os.path.join(folder, "request.json"), "w", encoding="utf-8") as file:
+        json.dump({"id": 3, "clip": "Dance"}, file)
+    early = time.time_ns() + 500000
+    os.utime(os.path.join(folder, "request.json"), ns=(early, early))
+    strata_session.start()
+    ask, turn, key, _ = play_window(strata_session, strata_blender, armature, job)
+    shown = lambda: armature.animation_data.action.name
+    says = lambda: strata_session.describe_save()[0]
+
+    def look():
+        strata_session.touch()
+        strata_session.poll()
+        return says()
+
+    strata_session.poll()
+    seen["early"] = [session.state["answered"], shown()]
+    seen["looked"] = look()  # At another clip: nothing to save
+
+    count, create = len(bpy.data.actions), {"name": "Back", "key": "Back", "numbers": job["numbers"]}
+    for number in (11, 12):
+        state = ask({"id": number, "create": [create]})
+        seen["made%d" % (number - 10)] = [len(bpy.data.actions) - count, state["answered"], state["problem"], state["created"], shown()]
+    seen["new"] = look()
+    seen["menu"] = [list(bpy.ops.strata.show_clip(clip="Dance")), shown()]
+
+    # A renamed clip's key is another one's name
+    bpy.data.actions["Walking"].name = "Stroll"
+    bpy.data.actions["Idle"].name = "Walking"
+    ask({"id": 13, "clip": "Walking"})
+    seen["byKey"] = shown()
+    seen["byName"] = ask({"id": 14, "clip": "Stroll"})["problem"]
+    copy = bpy.data.actions["Stroll"].copy()
+    copy.name = "A Copy"
+    ask({"id": 15, "clip": "Walking", "action": "Stroll"})
+    seen["original"] = shown()
+    bpy.data.actions.remove(copy)
+
+    # A body part is selected in Object Mode: the button leads back to the bones
+    bpy.ops.object.mode_set(mode="OBJECT")
+    armature.select_set(False)
+    part = next(other for other in bpy.context.view_layer.objects if other.type == "MESH")
+    part.select_set(True)
+    bpy.context.view_layer.objects.active = part
+    seen["posed"] = [list(bpy.ops.strata.pose_bones()), bpy.context.mode, bpy.context.view_layer.objects.active == armature]
+
+    # Strata reads the files at the very moment they are written
+    held = [open(strata_session.session_path(name), "rb") for name in ("state.json",)]
+    asked = ask({"id": 16, "clip": "Dance"})
+    for file in held:
+        file.close()
+    strata_session.poll()
+    with open(strata_session.session_path("state.json"), encoding="utf-8") as file:
+        seen["heldState"] = [asked["answered"], json.load(file)["answered"], sorted(session.unwritten)]
+    bpy.ops.wm.save_mainfile()
+    seen["saved"] = look()
+    turn("Head", 0.4)
+    seen["edited"] = [look(), list(session.unkeyed)]
+    with open(strata_session.session_path("saved.json"), "rb") as file:
+        bpy.ops.wm.save_mainfile()  # The pose has no key: it is not in the file, and the person is told
+    seen["lost"] = session.notice
+    key("Head")
+    seen["keyed"] = [look(), list(session.unkeyed)]
+    with open(strata_session.session_path("saved.json"), "rb") as file:
+        bpy.ops.wm.save_mainfile()
+    strata_session.poll()
+    with open(strata_session.session_path("saved.json"), encoding="utf-8") as file:
+        seen["heldSaved"] = json.load(file)["sha256"] == session.saved_hash == hash_of(job["file"])
+    for sha, text in (("another save's", "no"), (session.saved_hash, "Strata took Dance.")):
+        with open(os.path.join(folder, "taken.json"), "w", encoding="utf-8") as file:
+            json.dump({"sha256": sha, "text": text}, file)
+        strata_session.poll()
+        seen.setdefault("taken", []).append(says())
+
+    # Requests that are none leave the timer running
+    seen["broken"] = []
+    for broken in ("[]", "{\"id\": 17, \"cl"):
+        ask(broken)
+        for _ in range(strata_session.MOST_READS):
+            seen["broken"].append(strata_session.poll())
+        seen["broken"].append(session.state["problem"])
+    seen["afterBroken"] = [ask({"id": 18, "clip": "Punch"})["answered"], shown()]
+
+    os.remove(os.path.join(folder, "saved.json"))
+    bpy.ops.wm.save_as_mainfile(filepath=job["other"], compress=True)
+    seen["otherSaved"] = os.path.exists(os.path.join(folder, "saved.json"))
+    seen["other"] = ask({"id": 19, "clip": "Idle"})
+    print("\n" + RESULT + json.dumps(seen), flush=True)
+
+
+def artist_window(bpy, strata_blender, armature, job, Quaternion):
+    """A person in the window, with a mouse and keys of its own; answers after the last step and closes Blender."""
+    import strata_session
+    from bpy_extras import view3d_utils
+    session, seen, texts = strata_session.Session, {}, []
+    # What the panel says when Blender draws it, not what it would say
+    draw, draw_text = strata_session.STRATA_PT_clips.draw, strata_session.draw_text
+
+    def drawn(panel, context):
+        texts.clear()
+        draw(panel, context)
+
+    strata_session.STRATA_PT_clips.draw = drawn
+    strata_session.draw_text = lambda layout, context, text, icon="NONE": (texts.append(text), draw_text(layout, context, text, icon))
+    strata_session.start()
+    window = lambda: bpy.context.window_manager.windows[0]
+    area = lambda kind="VIEW_3D": next(area for area in window().screen.areas if area.type == kind)
+    region = lambda area, kind: next(region for region in area.regions if region.type == kind)
+
+    def shoot(name):
+        if job["shots"]:
+            with bpy.context.temp_override(window=window()):
+                bpy.ops.screen.screenshot(filepath=os.path.join(job["shots"], name + ".png"))
+
+    def press(kind, at, **modifiers):
+        x, y = (round(place) for place in at)
+        window().event_simulate(type="MOUSEMOVE", value="NOTHING", x=x, y=y)
+        yield 0.15
+        window().event_simulate(type=kind, value="PRESS", x=x, y=y, **modifiers)
+        yield 0.05
+        window().event_simulate(type=kind, value="RELEASE", x=x, y=y, **modifiers)
+        yield 0.4
+
+    def place_of(name):
+        """Where a bone's middle is in the window."""
+        view, bone = area(), armature.pose.bones[name]
+        inside = region(view, "WINDOW")
+        at = view3d_utils.location_3d_to_region_2d(inside, view.spaces.active.region_3d, armature.matrix_world @ ((bone.head + bone.tail) / 2))
+        return inside.x + at.x, inside.y + at.y
+
+    def wait_for(name, right):
+        """Waits up to five seconds for something the person sees."""
+        for _ in range(50):
+            if right():
+                break
+            yield 0.1
+        seen[name] = [bool(right()), list(texts)]
+
+    says = lambda text: any(text in line for line in texts)
+
+    def play():
+        yield 2.5
+        view = area()
+        yield from wait_for("tab", lambda: region(view, "UI").active_panel_category == "Strata" and texts)
+        seen["view"] = view.spaces.active.region_3d.view_perspective
+        timeline = region(area("DOPESHEET_EDITOR"), "WINDOW")
+        seen["timeline"] = [timeline.view2d.region_to_view(x, 0)[0] for x in (0, timeline.width)] + [bpy.context.scene.frame_start, bpy.context.scene.frame_end]
+        seen["selected"] = [other.name for other in bpy.context.view_layer.objects if other.select_get()] == [armature.name]
+        shoot("1-opened")
+
+        inside = region(view, "WINDOW")
+        free = (inside.x + inside.width * 0.3, inside.y + inside.height * 0.25)
+        foot, before = place_of("Foot.L"), armature.pose.bones["Foot.L"].location.copy()
+        yield from press("LEFTMOUSE", foot)
+        yield from press("G", foot)
+        step = inside.height // 12
+        window().event_simulate(type="MOUSEMOVE", value="NOTHING", x=round(foot[0] + step), y=round(foot[1] + step))
+        yield 0.3
+        yield from press("LEFTMOUSE", (foot[0] + step, foot[1] + step))
+        seen["dragged"] = (armature.pose.bones["Foot.L"].location - before).length / strata_blender.get_size(armature)
+        yield from wait_for("unkeyed", lambda: says("The pose of Foot.L has no key yet"))
+        shoot("2-posed-without-a-key")
+        yield from press("S", free, ctrl=True)
+        yield from wait_for("lost", lambda: not session.notice and says("Saved. Strata takes"))
+        yield 0.5
+        shoot("3-saved-without-the-pose")
+        yield from press("ESC", free)
+        yield from press("I", free)
+        yield from wait_for("keyed", lambda: says("Not saved yet") and not says("no key yet"))
+        shoot("4-keyed")
+        yield from press("S", free, ctrl=True)
+        yield from wait_for("saved", lambda: says("Saved. Strata takes") and not bpy.data.is_dirty)
+        shoot("5-saved")
+        with open(os.path.join(job["folder"], "taken.json"), "w", encoding="utf-8") as file:
+            json.dump({"sha256": hash_of(job["file"]), "text": "Strata took Walking."}, file)
+        yield from wait_for("taken", lambda: says("Strata took Walking."))
+        shoot("6-taken")
+
+        # A bone the clip does not move: its key bends the whole clip until it is spread
+        armature.pose.bones["Torso"].rotation_quaternion = Quaternion((0, 0, 1), 0.5)
+        armature.pose.bones["Torso"].keyframe_insert("rotation_quaternion", frame=bpy.context.scene.frame_current)
+        yield 0.5
+        with bpy.context.temp_override(window=window(), area=view, region=region(view, "UI")):
+            seen["spread"] = list(bpy.ops.strata.spread_change("INVOKE_DEFAULT", reach=4))
+        yield 0.6
+        shoot("7-torso-spread")
+        with open(os.path.join(job["folder"], "request.json"), "w", encoding="utf-8") as file:
+            json.dump({"id": 1, "clip": "Dance"}, file)
+        yield from wait_for("switched", lambda: armature.animation_data.action.name == "Dance" and session.state["answered"] == 1)
+        shoot("8-another-clip")
+
+        # Object Mode with a body part selected, for which Ctrl+Tab does not offer Pose Mode
+        with bpy.context.temp_override(window=window(), area=view, region=inside):
+            bpy.ops.object.mode_set(mode="OBJECT")
+        part = next(other for other in bpy.context.view_layer.objects if other.type == "MESH")
+        armature.select_set(False)
+        part.select_set(True)
+        bpy.context.view_layer.objects.active = part
+        yield from wait_for("objectMode", lambda: says("Bones are posed in Pose Mode."))
+        shoot("9-object-mode")
+        with bpy.context.temp_override(window=window(), area=view, region=region(view, "UI")):
+            bpy.ops.strata.pose_bones("INVOKE_DEFAULT")
+        seen["posing"] = armature.mode == "POSE" and bpy.context.view_layer.objects.active == armature
+
+    running = play()
+
+    def tick():
+        try:
+            return next(running)
+        except StopIteration:
+            pass
+        except Exception:
+            seen["error"] = traceback.format_exc()
+        print("\n" + RESULT + json.dumps(seen), flush=True)
+        bpy.ops.wm.quit_blender()
+
+    bpy.app.timers.register(tick, first_interval=1.0)
+
+
+def hash_of(path):
+    import hashlib
+    with open(path, "rb") as file:
+        return hashlib.sha256(file.read()).hexdigest()
 
 
 # --- Outside ---
@@ -223,12 +579,13 @@ class Bench:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         return path
 
-    def run(self, script, job, name, file=None):
-        """Runs a script as Strata does; the result it printed, and the seconds."""
+    def run(self, script, job, name, file=None, window=()):
+        """Runs a script as Strata does; the result it printed, and the seconds. `window`: the arguments of a run in a window, which has the
+        settings that keep_settings left in the bench's folder."""
         job_path, log_path = self.path(name + ".json"), self.path(name + ".log")
         with open(job_path, "w", encoding="utf-8") as output:
             json.dump(job, output, ensure_ascii=False)
-        command = [self.blender, "--background", "--factory-startup", "--disable-autoexec", "--offline-mode", "--python-exit-code", "1"]
+        command = [self.blender, *(window or ["--background", "--factory-startup"]), "--disable-autoexec", "--offline-mode", "--python-exit-code", "1"]
         command += ([file] if file else []) + ["--python", script, "--", job_path]
         begun = time.perf_counter()
         with open(log_path, "wb") as log:
@@ -240,6 +597,12 @@ class Bench:
         expect(done.returncode == 0, "%s ended with code %d:\n%s" % (name, done.returncode, text[-3000:]))
         results = [line for line in text.splitlines() if line.startswith(RESULT)]
         return (json.loads(results[-1][len(RESULT):]) if results else None), seconds
+
+    def keep_settings(self, scale):
+        """The settings of a person who used Blender before: without them it opens with questions over the window."""
+        subprocess.run([self.blender, "--background", "--factory-startup", "--python-exit-code", "1", "--python-expr", "import bpy; view = bpy.context.preferences.view; "
+            "view.ui_scale = %f; view.show_splash = False; bpy.ops.wm.save_userpref()" % scale], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL, timeout=60, env=dict(os.environ, BLENDER_USER_RESOURCES=os.path.join(self.folder, "user")))
 
     def prepare(self, source, name, **more):
         job = {"source": source, "target": self.path(name + ".blend"), "export": {"folder": self.new_folder(name + "-first")}}
@@ -302,19 +665,22 @@ def worst_clip(model, exported, wanted=None):
     return worst, compared
 
 
-def make_uneven_rate(source, target):
-    """The robot at 24000/1001 frames a second: every key time a thousandth later, patched in place."""
+def change_times(source, target, change, wanted=None):
+    """The robot with other key times, patched in place: change(seconds) of every clip, or of the one called `wanted`."""
     model = strata_gltf.Model(source)
     with open(source, "rb") as file:
         data = bytearray(file.read())
     length = struct.unpack_from("<I", data, 12)[0]
     binary = 20 + length + 8
-    for index in {sampler["input"] for animation in model.json["animations"] for sampler in animation["samplers"]}:
+    of = lambda names: {sampler["input"] for animation in model.json["animations"] if names(animation["name"]) for sampler in animation["samplers"]}
+    inputs = of(lambda name: wanted in (None, name))
+    expect(inputs and not (wanted and inputs & of(lambda name: name != wanted)), "%s shares its key times with another clip" % wanted)
+    for index in inputs:
         accessor = model.json["accessors"][index]
         view = model.json["bufferViews"][accessor["bufferView"]]
         for k in range(accessor["count"]):
             offset = binary + view.get("byteOffset", 0) + accessor.get("byteOffset", 0) + k * view.get("byteStride", 4)
-            struct.pack_into("<f", data, offset, struct.unpack_from("<f", data, offset)[0] * 1.001)
+            struct.pack_into("<f", data, offset, change(struct.unpack_from("<f", data, offset)[0]))
     with open(target, "wb") as file:
         file.write(data)
 
@@ -346,6 +712,9 @@ def case_parts(bench, model, prepared):
 
 
 def artist_export_parts(bpy, strata_blender, armature, job, Quaternion):
+    selected = [other.name for other in bpy.context.view_layer.objects if other.select_get()]
+    if selected != [armature.name] or bpy.context.view_layer.objects.active != armature:
+        raise RuntimeError("The .blend opens with %s selected, which Blender outlines" % selected)
     strata_blender.assign(armature, None)
     bpy.ops.export_scene.gltf(filepath=job["target"][:-6] + ".glb", export_format="GLB", export_animations=False)
 
@@ -401,13 +770,80 @@ def case_rate(bench, model, prepared):
 def case_uneven_rate(bench, model, prepared):
     """A film rate of 24000/1001."""
     source = bench.path("uneven.glb")
-    make_uneven_rate(ROBOT, source)
+    change_times(ROBOT, source, lambda time: time * 1.001)  # 24000/1001 frames a second
     uneven = strata_gltf.Model(source)
     result = bench.prepare(source, "uneven")
     worst, compared = worst_clip(uneven, result["export"])
     expect(result["wholeFrames"] and abs(result["rate"] - 23.976) < 0.001 and abs(result["export"]["fileRate"] - result["rate"]) < 1e-3, "rate %s" % result["rate"])
     expect(compared == len(uneven.clips) and worst[0] * uneven.height() <= TOLERANCE_UNITS, "%s off by %.4f" % (worst[1], worst[0] * uneven.height()))
     return "%d clips at %.3f frames a second within %.4f units" % (compared, result["rate"], worst[0] * uneven.height())
+
+
+def case_late_clip(bench, model, prepared):
+    """A clip whose first key comes a frame late keeps its length: it stands still until then."""
+    source = bench.path("late.glb")
+    change_times(ROBOT, source, lambda time: time + 1 / 24, "Walking")
+    late = strata_gltf.Model(source)
+    expect(next(clip for clip in late.clips if clip.name == "Walking").start > 0.04, "the clip was not moved")
+    result = bench.prepare(source, "late")
+    expect("refused" not in result, result.get("refused"))
+    worst, compared = worst_clip(late, result["export"])
+    expect(compared == len(late.clips) and worst[0] * late.height() <= TOLERANCE_UNITS, "%d clips, %s off by %.4f" % (compared, worst[1], worst[0] * late.height()))
+    return "%d clips within %.4f units" % (compared, worst[0] * late.height())
+
+
+def case_muted(bench, model, prepared):
+    """What a person left switched on in the file, an NLA track and the rest position, is not in the clips."""
+    _, target = bench.artist("mute", prepared["file"], "mute")
+    result = bench.export(target, "mute", rate=24, joints=joints_of(model), all=True)
+    worst, compared = worst_clip(model, result)
+    expect(compared == len(model.clips) and worst[0] * model.height() <= TOLERANCE_UNITS, "%d clips, %s off by %.4f" % (compared, worst[1], worst[0] * model.height()))
+    return "%d clips within %.4f units" % (compared, worst[0] * model.height())
+
+
+def case_hidden(bench, model, prepared):
+    """A rig that is locked or hidden, itself or its collection, exports as always."""
+    hidden = ("locked", "disabled", "collection locked", "collection disabled", "collection hidden", "collection excluded")
+    worst = 0.0
+    for how in hidden:
+        name = "hidden-" + how.replace(" ", "-")
+        _, target = bench.artist("hidden", prepared["file"], name, how=how)
+        result = bench.export(target, name, rate=24, joints=joints_of(model), actions=["Walking"])
+        expect("clips" in result, "%s: %s" % (how, result.get("refused")))
+        off, compared = worst_clip(model, result)
+        worst = max(worst, off[0] * model.height())
+        expect(compared == 1 and worst <= TOLERANCE_UNITS, "%s: %d clips, off by %.4f" % (how, compared, worst))
+    return "%d ways within %.4f units" % (len(hidden), worst)
+
+
+def case_runs_nothing(bench, model, prepared):
+    """Neither a job nor the window's script lets a file run its own Python."""
+    marker = bench.path("marker")
+    _, target = bench.artist("evil", prepared["file"], "evil", marker=marker)
+    left = lambda: [os.path.basename(path) for path in (marker, marker + ".driver") if os.path.exists(path)]
+    for path in (marker, marker + ".driver"):
+        if os.path.exists(path):
+            os.remove(path)  # Written while the file was made
+    result = bench.export(target, "evil", rate=24, joints=joints_of(model), actions=["Idle"])
+    expect("clips" in result and not left(), "the export ran %s %s" % (left(), result.get("refused")))
+    job = {"act": "take_numbers", "open": False, "save": False, "file": target, "folder": bench.new_folder("evil-session"), "model": "Robot", "clip": "Idle"}
+    seen, _ = bench.run(os.path.abspath(__file__), job, "evil-window", file=target)
+    expect(seen["shown"] == "Idle" and not left(), "the window ran %s" % left())
+    return "neither its script nor its driver"
+
+
+def case_angles(bench, model, prepared):
+    """Numbers become curves of bones that turn by angles, not by quaternions."""
+    walking, said = next(clip for clip in model.clips if clip.name == "Walking"), []
+    for mode in ("XYZ", "AXIS_ANGLE"):
+        _, target = bench.artist("euler", prepared["file"], "euler-" + mode, mode=mode, bones=["Head", "UpperArm.L", "UpperLeg.L", "Hips"],
+            numbers=numbers_of(model, walking, 24))
+        result = bench.export(target, "euler-" + mode, rate=24, joints=joints_of(model), actions=["Drafted"])
+        other = strata_gltf.Model(next(clip for clip in result["clips"] if "file" in clip)["file"])
+        difference = strata_rules.compare_clips(model, walking, other, other.clips[0], 24)
+        expect(difference["place"] * model.height() <= TOLERANCE_UNITS and difference["turn"] < 0.5, "%s: %s" % (mode, difference))
+        said.append("%s %.4f units" % (mode, difference["place"] * model.height()))
+    return ", ".join(said)
 
 
 def case_leg_off(bench, model, prepared):
@@ -470,6 +906,32 @@ def case_deleted(bench, model, prepared):
     return "made again with 2 kept clips within %.4f units" % worst
 
 
+def case_crossed_names(bench, model, prepared):
+    """A lost .blend is made again when one kept clip is called like another one's key, whichever comes first."""
+    clips = {clip.name: clip for clip in model.clips}
+    kept = [{"name": "Walking", "key": "Walking 2", "numbers": numbers_of(model, clips["Dance"], 24)},
+        {"name": "Stroll", "key": "Walking", "numbers": numbers_of(model, clips["Idle"], 24)}]
+    for name, create in (("crossed", kept), ("crossed-back", kept[::-1])):
+        again = bench.prepare(ROBOT, name, create=create)
+        actions = {clip["key"]: clip for clip in again["export"]["clips"]}
+        expect(len(actions) == len(model.clips) + 1 and actions["Walking 2"]["action"] == "Walking" and actions["Walking"]["action"] == "Stroll",
+            "%s" % {key: clip["action"] for key, clip in actions.items()})
+        for key, own in (("Walking 2", "Dance"), ("Walking", "Idle")):
+            other = strata_gltf.Model(actions[key]["file"])
+            off = strata_rules.compare_clips(model, clips[own], other, other.clips[0], 40)["place"] * model.height()
+            expect(off <= TOLERANCE_UNITS, "%s is not %s: off by %.4f units" % (key, own, off))
+    return "both clips there, in either order"
+
+
+def case_damaged_model(bench, model, prepared):
+    source = bench.path("damaged.glb")
+    with open(ROBOT, "rb") as file, open(source, "wb") as half:
+        half.write(file.read()[:3000])
+    refused = bench.prepare(source, "damaged-model").get("refused", "")
+    expect("cannot be read" in refused, refused or "not refused")
+    return "told: %s" % refused
+
+
 def case_drivers(bench, model, prepared):
     """Python drivers that move a joint are named and refused; others and simple expressions are not."""
     joints = joints_of(model)
@@ -485,7 +947,8 @@ def case_drivers(bench, model, prepared):
 
 def case_skeleton(bench, model, prepared):
     """A renamed, deleted, moved or rehung bone is told instead of exported."""
-    words = {"rename": "no bone named Head", "delete": "no bone named Torso", "move": "elsewhere in the rest pose", "hang": "Head hangs from Hips"}
+    words = {"rename": "no bone named Head", "delete": "no bone named Torso", "move": "elsewhere in the rest pose", "turn": "Head stands elsewhere",
+        "hang": "Head hangs from Hips"}
     for change, word in words.items():
         _, target = bench.artist("skeleton", prepared["file"], "skeleton-" + change, change=change)
         refused = bench.export(target, "skeleton-" + change, rate=24, joints=joints_of(model), actions=["Idle"]).get("refused", "")
@@ -538,8 +1001,59 @@ def case_session(bench, model, prepared):
     return "a new clip from a pose, Spread This Change, two requests, a save"
 
 
-CASES = [case_parts, case_nothing_changed, case_edits, case_controls, case_rate, case_uneven_rate, case_leg_off, case_numbers, case_deleted,
-    case_drivers, case_skeleton, case_without_bones, case_other_animal, case_session]
+def case_spread(bench, model, prepared):
+    """Spread This Change for bones the clip did not move, and in new clips."""
+    source, folder = shutil.copy(prepared["file"], bench.path("spread.blend")), bench.new_folder("spread")
+    job = {"act": "spread", "open": False, "save": False, "source": source, "file": source, "folder": folder, "model": "Robot"}
+    seen, _ = bench.run(os.path.abspath(__file__), job, "spread-window", file=source)
+    finished = lambda name: expect(seen[name]["result"] == ["FINISHED"], "%s: %s" % (name, seen[name]))
+    for name, changed, last in (("torso", 10, 23), ("torsoUnkeyed", 8, 16)):
+        finished(name)
+        moved = seen[name]["moved"]
+        # All of it at its frame, less on each side, nothing beyond
+        expect(moved[changed] > 0.05 and all(moved[changed + side * k] > moved[changed + side * (k + 1)] for side in (-1, 1) for k in range(4)), "%s: %s" % (name, moved))
+        expect(max(moved[:changed - 4] + moved[changed + 5:last + 1]) < 1e-4, "%s bends other frames: %s" % (name, moved))
+        expect(seen[name + "Warned"] == ["Torso"], "not warned: %s" % seen[name + "Warned"])
+    expect(min(seen["torso"]["alone"]) > 0.05, "the key alone does not bend the whole clip, so the case shows nothing: %s" % seen["torso"]["alone"])
+    finished("foot")
+    foot = seen["foot"]["alone"]
+    expect(foot[0] < 1e-4 and foot[4] < 1e-4 and 0 < foot[1] < foot[2] > foot[3] > 0 and foot[2] > 0.1, "a foot raised in the middle: %s" % foot)
+    expect(all(abs(a - b) < 1e-4 for a, b in zip(foot, seen["foot"]["moved"])), "eased already, and changed: %s" % seen["foot"]["moved"])
+    finished("first")
+    first, last = seen["first"]["alone"], seen["first"]["moved"]
+    expect(first[1] < 1e-4 and last[0] > 0.01 and abs(last[0] - last[1]) < 1e-4, "the ends: %s, then %s" % (first, last))
+    finished("lastAlone")
+    alone = seen["lastAlone"]["moved"]
+    expect(alone[0] < 1e-4 and alone[1] > 0.01, "the first pose followed though it should not: %s" % alone)
+    expect(seen["narrow"] == ["FINISHED"] and seen["wider"] == ["FINISHED"] and seen["widerFrames"] == [0, 1, 2, 3, 4], "again after an undo: %s %s %s"
+        % (seen["narrow"], seen["wider"], seen["widerFrames"]))
+    return "a bone without curves, a new clip's middle and ends, again after an undo"
+
+
+def case_more(bench, model, prepared):
+    """Strata and the person at the same time, without the window."""
+    source, folder = shutil.copy(prepared["file"], bench.path("more.blend")), bench.new_folder("more")
+    idle = next(clip for clip in model.clips if clip.name == "Idle")
+    job = {"act": "more", "open": False, "save": False, "source": source, "file": source, "folder": folder, "model": "Robot", "clip": "Idle",
+        "other": bench.path("other.blend"), "numbers": numbers_of(model, idle, 24)}
+    seen, _ = bench.run(os.path.abspath(__file__), job, "more-window", file=source)
+    unsaved, neutral = "Not saved yet. Ctrl+S sends your changes to Strata.", "Ctrl+S sends your changes to Strata."
+    saved = "Saved. Strata takes your changes while the project is open in it, or when you open it."
+    wanted = {"early": [3, "Dance"], "looked": neutral, "made1": [1, 11, "", {"Back": "Back"}, "Back"], "made2": [1, 12, "", {"Back": "Back"}, "Back"],
+        "new": unsaved, "menu": [["FINISHED"], "Dance"], "byKey": "Stroll", "byName": "The Blender file has no clip called Stroll.", "original": "Stroll",
+        "posed": [["FINISHED"], "POSE", True], "heldState": [16, 16, []], "saved": saved, "edited": [saved, ["Head"]],
+        "lost": "Saved without the pose of Head: it has no key yet. Press I to key it, then save again.", "keyed": [unsaved, []], "heldSaved": True,
+        "taken": [saved, "Strata took Dance."], "afterBroken": [18, "Punch"], "otherSaved": False}
+    for name, value in wanted.items():
+        expect(seen[name] == value, "%s: %s instead of %s" % (name, seen[name], value))
+    expect(all("request.json could not be read" in entry if isinstance(entry, str) else entry == 0.25 for entry in seen["broken"]), "%s" % seen["broken"])
+    expect(seen["other"]["answered"] == 19 and seen["other"]["problem"] == "Another file is open in the Blender window.", "%s" % seen["other"])
+    return "keys, twice the same clip, files held open, broken requests, what the panel says, another file"
+
+
+CASES = [case_parts, case_nothing_changed, case_edits, case_controls, case_rate, case_uneven_rate, case_late_clip, case_muted, case_hidden, case_runs_nothing,
+    case_angles, case_leg_off, case_numbers, case_deleted, case_crossed_names, case_damaged_model, case_drivers, case_skeleton, case_without_bones,
+    case_other_animal, case_session, case_spread, case_more]
 
 
 def check_model(bench, path):
@@ -569,9 +1083,16 @@ def run(options):
         print("  %s [%.1f s]" % (line, time.perf_counter() - begun), flush=True)
 
     for blender in options.blender:
-        bench = Bench(blender, folder)
-        prepared = bench.prepare(ROBOT, "robot")
-        expect("refused" not in prepared, prepared.get("refused"))
+        bench, prepared = Bench(blender, folder), {}
+
+        def prepare():
+            prepared.update(bench.prepare(ROBOT, "robot"))
+            expect("refused" not in prepared, prepared.get("refused"))
+            return blender
+
+        judge("prepare", prepare)
+        if "file" not in prepared:
+            continue
         prepared_files.append((prepared["blender"], prepared["file"], blender))
         print("Blender %d.%d.%d" % tuple(prepared["blender"]), flush=True)
         if not options.only or options.only in "round_trip":
@@ -599,18 +1120,70 @@ def run(options):
     return 1 if failures else 0
 
 
+def look(options):
+    """What only a window shows."""
+    folder = os.path.abspath(options.keep) if options.keep else tempfile.mkdtemp(prefix="strata-blender-")
+    os.makedirs(folder, exist_ok=True)
+    failed = False
+    for blender in options.blender:
+        bench = Bench(blender, folder)
+        prepared = bench.prepare(ROBOT, "robot")
+        version = "%d.%d.%d" % tuple(prepared["blender"])
+        shots = bench.new_folder("shots") if options.keep else ""
+        job = {"act": "window", "open": False, "save": False, "file": prepared["file"], "folder": bench.new_folder("window"), "model": "RobotExpressive",
+            "clip": "Walking", "frame": 10, "shots": shots}
+        bench.keep_settings(options.scale)
+        width, _, height = options.size.partition("x")
+        seen, seconds = bench.run(os.path.abspath(__file__), job, "window-run", file=prepared["file"],
+            window=["--enable-event-simulate", "--window-geometry", "40", "40", width, height])
+        problems = [seen["error"]] if "error" in seen else ["%s: the panel says %s" % (name, value[1]) for name, value in seen.items()
+            if isinstance(value, list) and len(value) == 2 and value[0] is False]
+        if not problems:
+            left, right, first, last = seen["timeline"]
+            length = last - first
+            for right_now, problem in ((seen["view"] == "PERSP", "the view is %s" % seen["view"]), (seen["selected"], "more than the armature is outlined"),
+                    (first - length < left <= first and last <= right < last + length, "the timeline shows %.0f to %.0f of %d to %d" % (left, right, first, last)),
+                    (seen["dragged"] > 0.005, "the foot was not dragged"), (seen["spread"] == ["FINISHED"], "Spread This Change: %s" % seen["spread"]),
+                    (seen["posing"], "Pose the Bones did not lead to Pose Mode"), (not os.listdir(job["folder"]).count("state.json"), "state.json was left behind")):
+                if not right_now:
+                    problems.append(problem)
+        failed = failed or bool(problems)
+        print("Blender %s: %s [%.1f s]%s" % (version, "; ".join(problems) or "the window is right", seconds, " " + shots if shots else ""), flush=True)
+    if not options.keep:
+        shutil.rmtree(folder, ignore_errors=True)
+    return 1 if failed else 0
+
+
 # --- What needs no Blender ---
 
 def build_gltf(nodes, skins=(), clips=()):
-    """A .gltf document. `nodes`: [(name, parent index or None, translation, more)], `clips`: [(name, {(node, path): (times, values)})]."""
+    """A .gltf document. `nodes`: [(name, parent index or None, translation, more)], `clips`: [(name, {(node, path): (times, values)})]. A
+    third entry beside times and values says how they are stored: {"interpolation", "shorts": as normalized integers, "gap": bytes between two
+    values, "sparse": {index: the value that replaces it}}."""
     import base64
     data, views, accessors = bytearray(), [], []
 
-    def add(values):
+    def add_view(rows, layout, gap=0):
+        views.append({"buffer": 0, "byteOffset": len(data)})
+        if gap:
+            views[-1]["byteStride"] = struct.calcsize(layout) + gap
+        for row in rows:
+            data.extend(struct.pack(layout, *row) + b"\x7f" * gap)
+        views[-1]["byteLength"] = len(data) - views[-1]["byteOffset"]
+        data.extend(bytes(-len(data) % 4))
+        return len(views) - 1
+
+    def add(values, shorts=False, gap=0, sparse=None):
         width = len(values[0])
-        views.append({"buffer": 0, "byteOffset": len(data), "byteLength": 4 * width * len(values)})
-        data.extend(struct.pack("<%df" % (width * len(values)), *(x for value in values for x in value)))
-        accessors.append({"bufferView": len(views) - 1, "componentType": 5126, "count": len(values), "type": {1: "SCALAR", 3: "VEC3", 4: "VEC4"}[width]})
+        layout = "<%d%s" % (width, "h" if shorts else "f")
+        store = lambda rows: [tuple(round(x * 32767) for x in row) for row in rows] if shorts else rows
+        accessors.append({"bufferView": add_view(store(values), layout, gap), "componentType": 5122 if shorts else 5126, "count": len(values),
+            "type": {1: "SCALAR", 3: "VEC3", 4: "VEC4"}[width]})
+        if shorts:
+            accessors[-1]["normalized"] = True
+        if sparse:
+            accessors[-1]["sparse"] = {"count": len(sparse), "indices": {"bufferView": add_view([(index,) for index in sparse], "<H"), "componentType": 5123},
+                "values": {"bufferView": add_view(store(sparse.values()), layout)}}
         return len(accessors) - 1
 
     document = {"asset": {"version": "2.0"}, "nodes": [dict({"name": name, "translation": list(translation)}, **more) for name, _, translation, more in nodes]}
@@ -620,7 +1193,10 @@ def build_gltf(nodes, skins=(), clips=()):
     document["skins"] = [{"joints": list(joints)} for joints in skins]
     animations = []
     for name, channels in clips:
-        samplers = [{"input": add([(t,) for t in times]), "output": add(values)} for times, values in channels.values()]
+        samplers = []
+        for times, values, *stored in channels.values():
+            options = dict(stored[0]) if stored else {}
+            samplers.append({"interpolation": options.pop("interpolation", "LINEAR"), "input": add([(t,) for t in times]), "output": add(values, **options)})
         animations.append({"name": name, "samplers": samplers, "channels": [{"sampler": k, "target": {"node": node, "path": path}} for k, (node, path) in enumerate(channels)]})
     if animations:
         document.update(animations=animations, bufferViews=views, accessors=accessors,
@@ -651,8 +1227,9 @@ def selftest():
                 file.write(content)
             return strata_gltf.Model(path)
 
-        def walker(self, attached=True, pole=True):
-            """Hips with a leg of two bones; the foot and the knee's pole hang from the root. The leg bends in both keys."""
+        def walker(self, attached=True, pole=True, turned=0.0, pulled=0):
+            """Hips with a leg of two bones; the foot and the knee's pole hang from the root. The leg bends in both keys. `turned` turns
+            the foot in place; `pulled` is how many of the clip's five copies start with the foot torn off the leg."""
             bend = turn(0.6), turn(-1.2)
             # Where the shin ends with the hip at (0, 2, 0): two units of length one turned about x
             foot = lambda a, b: (0.0, 2 - math.cos(a) - math.cos(a + b), -math.sin(a) - math.sin(a + b))
@@ -661,10 +1238,18 @@ def selftest():
             times = [0.0, 1.0]
             channels = {(2, "rotation"): (times, [bend[0], turn(0.9)]), (3, "rotation"): (times, [bend[1], turn(-1.8)]),
                 (5, "translation"): (times, [foot(0.6, -1.2), foot(0.9, -1.8)] if attached else [(0, 0, 0), (0, 0, 0)])}
+            if turned:
+                channels[(5, "rotation")] = (times, [turn(turned)] * 2)
             joints = [0, 1, 2, 3, 5] + ([6] if pole else [])
             if not pole:
                 nodes = nodes[:6]
-            return self.model(build_gltf(nodes, [joints], [("Walk", channels)]))
+            clips = [("Walk", channels)]
+            for copy in range(5 if pulled else 0):
+                torn = dict(channels)
+                if copy < pulled:
+                    torn[(5, "translation")] = ([0.0, 0.01, 1.0], [(0, 0, 3), foot(0.603, -1.206), foot(0.9, -1.8)])
+                clips.append(("Copy%d" % copy, torn))
+            return self.model(build_gltf(nodes, [joints], clips))
 
         def test_scripts_compile_and_keep_their_names(self):
             names = sorted(name for name in os.listdir(SCRIPTS) if name.endswith(".py"))
@@ -678,6 +1263,9 @@ def selftest():
                 tree = ast.parse(source, name)
                 compile(source, name, "exec")
                 self.assertNotIn("sys.path.insert", source, name)
+                # A file never runs its own Python, whatever Blender's arguments say.
+                self.assertFalse(any(isinstance(node, ast.keyword) and node.arg == "use_scripts" and getattr(node.value, "value", None) is not False
+                    for node in ast.walk(tree)), name)
                 # Blender 4.5 has Python 3.11.
                 ast.parse(source, name, feature_version=(3, 11))
                 # The parts that decide without Blender stay without it.
@@ -699,6 +1287,52 @@ def selftest():
             self.assertTrue(clip.is_keyed(0.5))
             self.assertAlmostEqual(strata_gltf.degrees_between(turn(0.2), turn(0.2 + math.radians(3))), 3, 3)
             self.assertEqual(self.model({"asset": {"version": "2.0"}, "nodes": [{"matrix": [0, 2, 0, 0, -2, 0, 0, 0, 0, 0, 2, 0, 5, 6, 7, 1]}]}, True).rest[0][2], (2, 2, 2))
+
+        def test_reads_every_way_values_are_stored(self):
+            node, times = [("A", None, (0, 0, 0), {})], [0.0, 0.5, 1.5]
+            moved = lambda path, values, **stored: self.model(build_gltf(node, (), [("Move", {(0, path): (times, values, stored)})])).clips[0]
+            at = lambda clip, path, time: clip.pose(time)[0][path]
+            points = [(0, 0, 0), (1, 2, 3), (4, 5, 6)]
+            stepped = moved("translation", points, interpolation="STEP")
+            self.assertEqual([at(stepped, "translation", time) for time in (0, 0.49, 0.5, 1.49, 1.5, 2)], [points[k] for k in (0, 0, 1, 1, 2, 2)])
+            for stored in ({"gap": 8}, {"sparse": {1: (7, 8, 9)}}, {"gap": 4, "sparse": {0: (1, 1, 1), 2: (3, 3, 3)}}):
+                clip = moved("translation", points, **stored)
+                expected = [stored.get("sparse", {}).get(k, point) for k, point in enumerate(points)]
+                self.assertEqual([at(clip, "translation", time) for time in times], expected, stored)
+            turns = [turn(0.0), turn(1.0), turn(-0.5)]
+            shorts = moved("rotation", turns, shorts=True)
+            for time in (0.0, 0.25, 0.5, 1.0, 1.5):
+                self.assertLess(strata_gltf.degrees_between(at(shorts, "rotation", time), at(moved("rotation", turns), "rotation", time)), 0.01)
+            self.assertEqual(max(shorts.channels[(0, "rotation")].values[0]), 1.0)
+
+        def test_reads_cubic_keys(self):
+            # Each key is its tangent in, its value, its tangent out. By hand (glTF 2.0, appendix C), at a quarter of the second span, which lasts
+            # one second: 27/32 of the value, 9/64 of the tangent out, 5/32 of the next value, -3/64 of the next tangent in.
+            keys = [((9, 9, 9), (0, 0, 0), (0, 0, 0)), ((5, 5, 5), (1, 2, 3), (4, 0, -4)), ((8, 0, 16), (5, 2, -1), (7, 7, 7))]
+            document = build_gltf([("A", None, (0, 0, 0), {})], (), [("Move", {(0, "translation"): ([0.0, 0.5, 1.5], [value for key in keys for value in key],
+                {"interpolation": "CUBICSPLINE"})})])
+            clip = self.model(document).clips[0]
+            at = lambda time: clip.pose(time)[0]["translation"]
+            self.assertEqual([at(time) for time in (0, 0.5, 1.5, 9)], [(0, 0, 0), (1, 2, 3), (5, 2, -1), (5, 2, -1)])
+            hand = [27 / 32 * a + 9 / 64 * out + 5 / 32 * b - 3 / 64 * into for a, out, b, into in zip(keys[1][1], keys[1][2], keys[2][1], keys[2][0])]
+            for a, b in zip(at(0.75), hand):
+                self.assertAlmostEqual(a, b, 6)
+            # A tangent is per second: over the first span, half as long, the same one bends half as much
+            for a, b in zip(at(0.125), [5 / 32 * v - 3 / 64 * 5 * 0.5 for v in keys[1][1]]):
+                self.assertAlmostEqual(a, b, 6)
+            self.assertFalse(clip.is_keyed(0.75))
+
+        def test_reads_a_mirrored_matrix(self):
+            mirrored = (((1.0, 2.0, 3.0)), turn(0.7), (-1.5, 2.0, 0.5))
+            rows = strata_gltf.compose(mirrored)
+            model = self.model({"asset": {"version": "2.0"}, "nodes": [{"matrix": [rows[r][c] if r < 3 else float(c == 3) for c in range(4) for r in range(4)]}]})
+            self.assertLess(math.prod(model.rest[0][2]), 0)
+            for a, b in zip(strata_gltf.compose(model.rest[0]), rows):
+                for p, q in zip(a, b):
+                    self.assertAlmostEqual(p, q, 6)
+
+        def test_a_file_without_nodes_has_a_height(self):
+            self.assertEqual(self.model({"asset": {"version": "2.0"}}).height(), 1.0)
 
         def test_a_matrix_goes_apart_and_together(self):
             for x, y, z in ((0.3, 0, 0), (3.1, 0.2, 0), (0.1, 3.0, 0.4), (0.2, 0.1, 3.1)):
@@ -744,6 +1378,9 @@ def selftest():
             self.assertEqual(strata_rules.find_legs(self.walker()), [{"upper": "Thigh", "lower": "Shin", "end": "Foot", "pole": "Pole"}])
             self.assertEqual(strata_rules.find_legs(self.walker(pole=False))[0]["pole"], None)
             self.assertEqual(strata_rules.find_legs(self.walker(attached=False)), [])
+            # Clips may tear a foot off for a moment; nearly every pose decides.
+            self.assertEqual(strata_rules.find_legs(self.walker(pulled=1)), strata_rules.find_legs(self.walker()))
+            self.assertEqual(strata_rules.find_legs(self.walker(pulled=5)), [])
 
         def test_compares_clips(self):
             model = self.walker()
@@ -753,6 +1390,17 @@ def selftest():
             difference = strata_rules.compare_clips(model, clip, other, other.clips[0])
             self.assertEqual(difference["joint"], "Foot")
             self.assertGreater(difference["place"], 0.05)
+            self.assertEqual(difference["length"], 0)
+            # A joint at the end of a chain turns without moving any other
+            twisted = self.walker(turned=0.5)
+            difference = strata_rules.compare_clips(model, clip, twisted, twisted.clips[0])
+            self.assertLess(difference["place"], 1e-9)
+            self.assertAlmostEqual(difference["turn"], math.degrees(0.5), places=3)
+            half = self.walker()
+            for channel in half.clips[0].channels.values():
+                channel.times = [time / 2 for time in channel.times]
+            shorter = strata_gltf.Clip("Walk", half.clips[0].channels)
+            self.assertAlmostEqual(strata_rules.compare_clips(model, clip, half, shorter)["length"], 0.5)
 
         def test_checks_the_skeleton(self):
             rows = [("Armature", None, (0, 0, 0), {"scale": [100, 100, 100]}), ("Root", 0, (0, 0, 0), {}), ("Hips", 1, (0, 0.01, 0), {}), ("Head", 2, (0, 0.01, 0), {})]
@@ -768,6 +1416,10 @@ def selftest():
             moved = rows[:3] + [("Head", 2, (0, 0.0101, 0), {})]
             self.assertIn("Head stands elsewhere", check(moved)[0][0])
             self.assertEqual(check(rows[:3] + [("Head", 2, (0, 0.010001, 0), {})])[0], [])
+            degrees = lambda angle: {"rotation": list(turn(math.radians(angle)))}
+            self.assertIn("Head stands elsewhere", check(rows[:3] + [("Head", 2, (0, 0.01, 0), degrees(5))])[0][0])
+            self.assertEqual(check(rows[:3] + [("Head", 2, (0, 0.01, 0), degrees(0.1))])[0], [])
+            self.assertIn("Head stands elsewhere", check(rows[:3] + [("Head", 2, (0, 0.01, 0), {"scale": [1.1, 1.1, 1.1]})])[0][0])
             self.assertIn("Head hangs from Root instead of Hips", check(rows[:3] + [("Head", 1, (0, 0.01, 0), {})])[0][0])
             self.assertIn("no bone named Hips", check(rows[:2] + [("Head", 1, (0, 0.02, 0), {})], ("Root", "Head"))[0][0])
             self.assertIn("no bone named Head", check(rows[:3], ("Root", "Hips"))[0][0])
@@ -800,6 +1452,9 @@ def selftest():
             self.assertTrue(1 > moved[4] > moved[3] > moved[2] > 0)
             # The steps from one frame to the next stay below half the change: no jerk is left.
             self.assertLess(max(1 - moved[4], moved[4] - moved[3], moved[3] - moved[2], moved[2]), 0.5)
+            # Without a kink: it leaves the changed pose slowly, and arrives at the others slowly.
+            self.assertLess(1 - moved[4], 0.6 * (moved[4] - moved[3]))
+            self.assertLess(moved[2], 0.6 * (moved[3] - moved[2]))
 
         def test_spreads_round_the_end_of_a_loop(self):
             before = self.curves(lambda frame: math.sin(frame * math.pi / 5))
@@ -824,6 +1479,14 @@ def selftest():
             half = tuple(changes[(path, i)][2] for i in range(4))
             self.assertAlmostEqual(strata_gltf.degrees_between(half, quaternion(1.3)), 0, 3)
             self.assertGreater(half[0], 0)
+            # A turn that carries a key over the sphere's edge stays on the side its neighbours are on
+            before = {(path, i): {frame: quaternion(3.0)[i] for frame in range(7)} for i in range(4)}
+            after = {channel: dict(keys) for channel, keys in before.items()}
+            for i in range(4):
+                after[(path, i)][3] = -quaternion(4.0)[i]
+            changes = strata_rules.spread_change(after, before, 3, 1, False)
+            self.assertAlmostEqual(strata_gltf.degrees_between([changes[(path, i)][2] for i in range(4)], quaternion(3.5)), 0, 3)
+            self.assertGreater(sum(changes[(path, i)][2] * before[(path, i)][2] for i in range(4)), 0)
 
         def test_frames_changed_by_hand_keep_their_pose(self):
             before = self.curves()
@@ -840,10 +1503,58 @@ def selftest():
             spread = {channel: {frame: value + (0.5 if channel[0] == "location" else 0) for frame, value in keys.items()} for channel, keys in first.items()}
             changed = {channel: dict(keys) for channel, keys in first.items()}
             changed[("location", 0)][3] = 1.0
-            self.assertIs(strata_rules.closest_state(changed, [first, spread]), first)
-            self.assertIs(strata_rules.closest_state(spread, [first, spread]), spread)
+            self.assertIs(strata_rules.closest_state(changed, [first, spread], 3), first)
+            self.assertIs(strata_rules.closest_state(spread, [first, spread], 3), spread)
+            # The latest of two that are the same
+            again = {channel: dict(keys) for channel, keys in first.items()}
+            self.assertIs(strata_rules.closest_state(changed, [first, again], 3), again)
+            # Each differs at one frame: the one that differs at the changed frame is meant
+            near = {channel: dict(keys) for channel, keys in changed.items()}
+            near[("location", 0)][4] = 0.5
+            self.assertIs(strata_rules.closest_state(changed, [first, near], 3), first)
             self.assertTrue(strata_rules.is_dense(first, 3))
             self.assertFalse(strata_rules.is_dense(self.curves(frames=(0, 12, 24)), 12))
+
+        def test_knows_the_rest_pose(self):
+            rest = lambda name, count: [strata_rules.rest_value('pose.bones["A"].' + name, index) for index in range(count)]
+            self.assertEqual(rest("location", 3) + rest("rotation_euler", 3) + rest("scale", 3), [0, 0, 0, 0, 0, 0, 1, 1, 1])
+            self.assertEqual((rest("rotation_quaternion", 4), rest("rotation_axis_angle", 4)), ([1, 0, 0, 0], [0, 0, 1, 0]))
+            self.assertEqual((strata_rules.rest_value("location", 0), rest('constraints["IK"].influence', 1)), (None, [None]))
+
+        def test_a_first_key_belongs_to_its_frame(self):
+            """A bone the clip did not move, keyed at one frame: it bends the whole clip until the other frames have their rest pose."""
+            path = 'pose.bones["Torso"].location'
+            for frames, reach in ((range(11), 3), ((0, 5, 10), 0)):
+                before = self.curves(frames=frames)
+                after = {**before, (path, 0): {5: 0.8}, (path, 1): {5: 0.0}, ('pose.bones["Torso"]["slider"]', 0): {5: 1.0}}
+                self.assertEqual(strata_rules.differing_frames(after, before), {5})
+                missing = strata_rules.missing_keys(after, before, 5)
+                self.assertEqual(missing, {(path, index): {frame: 0.0 for frame in frames if frame != 5} for index in (0, 1)})
+                self.assertEqual(strata_rules.missing_keys(after, before, 0), {})
+                filled = {channel: {**keys, **missing.get(channel, {})} for channel, keys in after.items()}
+                reference = strata_rules.with_rest(before, after)
+                self.assertEqual(strata_rules.changed_frames(filled, reference), {5})
+                changes = strata_rules.spread_change(filled, reference, 5, reach, False)
+                self.assertEqual(sorted(changes.get((path, 0), {})), [2, 3, 4, 6, 7, 8] if reach else [])
+                # After an undo the key stands alone again: the state before it is meant, not the one with every key
+                self.assertIs(strata_rules.closest_state(after, [before, filled], 5), before)
+
+        def test_a_curve_with_few_keys_gets_the_others(self):
+            path = ("location", 1)
+            before = {**self.curves(), path: {0: 0.0, 10: 1.0}}
+            after = {**before, path: {0: 0.0, 5: 3.0, 10: 1.0}}
+            self.assertEqual(sorted(strata_rules.missing_keys(after, before, 5)), [path])
+            for frame, value in strata_rules.missing_keys(after, before, 5)[path].items():
+                self.assertAlmostEqual(value, frame / 10)
+            sparse = {path: before[path]}
+            self.assertEqual(strata_rules.missing_keys({path: after[path]}, sparse, 5), {})  # Blender eases between a new clip's keys
+
+        def test_keeps_a_new_clips_ends_equal(self):
+            before = self.curves(frames=(0, 12, 24))
+            after = {channel: dict(keys) for channel, keys in before.items()}
+            after[("location", 0)][0] = 1.0
+            self.assertEqual(strata_rules.spread_change(after, before, 0, 0, True), {("location", 0): {24: 1.0}})
+            self.assertEqual(strata_rules.spread_change(after, before, 0, 0, False), {})
 
         def test_reads_values_between_keys(self):
             keys = {0: 0.0, 10: 5.0}
@@ -865,9 +1576,17 @@ def main():
     options.add_argument("--keep", help="a new folder for the files, which are kept; otherwise they are deleted")
     options.add_argument("--only", help="only the cases whose name holds this text")
     options.add_argument("--jobs", type=int, default=3, help="how many Blenders run side by side")
+    options = commands.add_parser("window", help="what only Blender's window shows, in one that opens")
+    options.add_argument("--blender", action="append", required=True, help="a Blender program; repeat it for several")
+    options.add_argument("--scale", type=float, default=1.0, help="Blender's interface scale, on top of the display's")
+    options.add_argument("--size", default="1280x720", help="the window's size in pixels")
+    options.add_argument("--keep", help="a new folder for the files and pictures of the steps; otherwise nothing is kept")
     chosen = parser.parse_args()
+    sys.stdout.reconfigure(errors="backslashreplace")  # Paths hold letters a console may not have
     if chosen.command == "selftest":
         return selftest()
+    if chosen.command == "window":
+        return look(chosen)
     return run(chosen)
 
 

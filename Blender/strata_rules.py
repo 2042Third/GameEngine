@@ -231,8 +231,28 @@ def value_at(keys, frame):
     return keys[before] + (keys[after] - keys[before]) * (frame - before) / (after - before)
 
 
+def rest_value(path, index):
+    """What a bone's channel holds in the rest pose; None for one that has no such value (a constraint's influence, a slider, the whole
+    object's place)."""
+    bone = split_bone_path(path)
+    return {"location": 0.0, "rotation_euler": 0.0, "scale": 1.0, "rotation_quaternion": float(index == 0),
+        "rotation_axis_angle": float(index == 2)}.get(bone[1]) if bone else None
+
+
+def with_rest(reference, curves):
+    """An earlier state, with the rest pose over the whole clip for each channel of `curves` that it lacks: a bone gets its first curves
+    when a person keys it, and it stood at rest until then."""
+    frames = sorted({frame for keys in reference.values() for frame in keys})
+    added = {}
+    for channel in curves:
+        rest = rest_value(*channel) if not reference.get(channel) else None
+        if rest is not None and frames:
+            added[channel] = dict.fromkeys(frames, rest)
+    return {**reference, **added}
+
+
 def changed_frames(curves, reference):
-    """The frames at which curves differ from an earlier state of them."""
+    """The keys, by their frames, at which curves differ from an earlier state of them."""
     frames = set()
     for channel, keys in curves.items():
         earlier = reference.get(channel)
@@ -242,11 +262,25 @@ def changed_frames(curves, reference):
     return frames
 
 
-def closest_state(curves, states):
-    """The earlier state that curves were changed from: the one that differs at the fewest frames, the latest of several. It also finds
-    its way back after an undo."""
-    best = min(range(len(states)), key=lambda k: (len(changed_frames(curves, states[k])), -k))
-    return states[best]
+def differing_frames(curves, state):
+    """The frames of the keys, of either state of a clip, at which the two play differently."""
+    frames = set()
+    for channel in curves.keys() | state.keys():
+        ours, theirs, rest = curves.get(channel), state.get(channel), rest_value(*channel)
+        if ours and theirs and ours != theirs:
+            frames.update(frame for frame in ours.keys() | theirs.keys() if abs(value_at(ours, frame) - value_at(theirs, frame)) > SAME)
+        elif not (ours and theirs) and rest is not None:
+            frames.update(frame for frame, value in (ours or theirs or {}).items() if abs(value - rest) > SAME)
+    return frames
+
+
+def closest_state(curves, states, frame):
+    """The earlier state that curves were changed from at `frame`: the one that differs at the fewest frames; of several one that differs
+    at `frame`, then the latest. It also finds its way back after an undo."""
+    def distance(k):
+        frames = differing_frames(curves, states[k])
+        return len(frames), frame not in frames, -k
+    return states[min(range(len(states)), key=distance)]
 
 
 def ends_match(curves, tolerance=1e-3):
@@ -259,6 +293,23 @@ def is_dense(curves, frame):
     return any(frame - 1 in keys or frame + 1 in keys for keys in curves.values())
 
 
+def missing_keys(curves, original, frame):
+    """The keys a change made at `frame` lacks to stay a change of that frame: {(path, index): {frame: value}} with the values of the
+    earlier state `original`. A bone's first key alone holds for the whole clip, so its other frames get the rest pose. In a clip with a
+    key on every frame the same goes for a curve with fewer."""
+    reference = with_rest(original, curves)
+    frames, dense = {f for keys in reference.values() for f in keys}, is_dense(original, frame)
+    paths = {channel[0] for channel, keys in curves.items() if reference.get(channel) and frame in keys
+        and abs(keys[frame] - value_at(reference[channel], frame)) > SAME}
+    missing = {}
+    for channel, keys in curves.items():
+        if channel[0] in paths and reference.get(channel) and (dense or not original.get(channel)):
+            added = {f: value_at(reference[channel], f) for f in frames - keys.keys()}
+            if added:
+                missing[channel] = added
+    return missing
+
+
 def _quaternion_product(a, b):
     """Of rotations as w x y z."""
     return (a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
@@ -268,7 +319,7 @@ def _quaternion_product(a, b):
 def spread_change(curves, reference, frame, reach, loops):
     """The keys that fade a change made at `frame` over `reach` frames each side: {(path, index): {frame: value}} of the keys to change.
     `reference` is the state before the change. Frames changed by hand keep their pose. With `loops` the change goes on round the clip's
-    end, so that the first and the last pose stay equal."""
+    end, so that the first and the last pose stay equal; a `reach` of 0 is that alone."""
     by_hand = changed_frames(curves, reference) - {frame}
     frames = [f for keys in curves.values() for f in keys]
     length = max(frames) - min(frames)
@@ -298,9 +349,8 @@ def spread_change(curves, reference, frame, reach, loops):
             if None in present:
                 continue
             if turn:
+                # On the side of the sphere the key was on: slerp turns at most half round from standing still.
                 values = _quaternion_product(normalize(present), slerp((1.0, 0.0, 0.0, 0.0), turn, weight))
-                if sum(a * b for a, b in zip(values, present)) < 0:
-                    values = [-v for v in values]
             else:
                 values = [value + (a - b) * weight for value, a, b in zip(present, after, before)]
             for index, value in zip(indices, values):
