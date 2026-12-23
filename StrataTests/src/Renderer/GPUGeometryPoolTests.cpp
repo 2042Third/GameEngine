@@ -296,7 +296,7 @@ TEST_SUITE("GPU.Renderer.GeometryPool")
 		GPUProfiler& gpuProfiler = Renderer::GetGPUProfiler();
 		if (!gpuProfiler.IsEnabled())
 		{
-			MESSAGE("The device writes no timestamps: nothing to check");
+			MESSAGE("skipped: no timestamps");
 			return;
 		}
 		FrameProfiler& profiler = FrameProfiler::Get();
