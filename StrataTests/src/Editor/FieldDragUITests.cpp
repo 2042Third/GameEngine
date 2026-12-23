@@ -8,6 +8,7 @@
 #include "UI/ItemProbe.h"
 
 #include <Strata/Asset/AssetManager.h>
+#include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Audio/AudioComponents.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/GameUI/GameUIComponents.h>
@@ -263,6 +264,21 @@ TEST_SUITE("Editor.UI.FieldDrag")
 		// The next Escape is the picker's.
 		editor.PressKey(ImGuiKey_Escape);
 		CHECK_FALSE(UI::ItemProbe::Find("Inspector.PointLight.Color.PickerArea").has_value());
+	}
+
+	TEST_CASE("A cancelled drag of a dimension, which applies when the drag ends, resizes nothing")
+	{
+		FieldDragEditor editor;
+		const UUID crate = editor.Create("Crate", { { "Transform", { { "Scale", { 2.0, 1.0, 1.0 } } } }, { "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } } });
+		editor.Select({ crate });
+		const std::string size = editor.Probe("Inspector.Dimensions.X.Value").Text;
+		const std::vector<std::string> history = editor.Context().GetUndoStack().GetHistory();
+		editor.BeginDrag("Inspector.Dimensions.X.Value", 100.0f);
+		CHECK(editor.Probe("Inspector.Dimensions.X.Value").Text != size);
+		editor.CancelAndRelease(history, [&]()
+		{
+			return editor.Transform(crate).Scale == glm::vec3(2.0f, 1.0f, 1.0f) && editor.Probe("Inspector.Dimensions.X.Value").Text == size;
+		});
 	}
 
 	TEST_CASE("A step an agent records during a drag stays when the drag is cancelled")

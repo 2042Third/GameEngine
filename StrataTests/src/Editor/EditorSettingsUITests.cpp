@@ -66,10 +66,14 @@ namespace
 	// Presses the left button in an item's middle, moves the mouse 40 pixels to the right, presses Ctrl+Z and lets go.
 	void DragAndUndo(HarnessEditor& editor, std::string_view key)
 	{
-		const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(key);
-		REQUIRE_MESSAGE(item.has_value(), "No ", std::string(key), " in the last frame");
-		const std::string shown = item->Text;
-		const ImVec2 start = item->GetCenter();
+		const auto find = [key]()
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(key);
+			REQUIRE_MESSAGE(item.has_value(), "No ", std::string(key), " in the last frame");
+			return *item;
+		};
+		const std::string shown = find().Text;
+		const ImVec2 start = find().GetCenter();
 		editor.Harness.MoveMouse(start);
 		editor.Frames(1);
 		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
@@ -79,17 +83,17 @@ namespace
 			editor.Harness.MoveMouse(ImVec2(start.x + 10.0f * static_cast<float>(part), start.y));
 			editor.Frames(1);
 		}
-		CHECK(UI::ItemProbe::Find(key)->Text != shown);
+		CHECK(find().Text != shown);
 		editor.Harness.SetKey(ImGuiMod_Ctrl, true);
 		editor.Harness.SetKey(ImGuiKey_Z, true);
 		editor.Frames(1);
 		editor.Harness.SetKey(ImGuiKey_Z, false);
 		editor.Harness.SetKey(ImGuiMod_Ctrl, false);
 		editor.Frames(1);
-		CHECK(UI::ItemProbe::Find(key)->Text == shown);
+		CHECK(find().Text == shown);
 		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
 		editor.Frames(2);
-		CHECK(UI::ItemProbe::Find(key)->Text == shown);
+		CHECK(find().Text == shown);
 	}
 
 	// Opens the Project Settings panel from the File menu.
