@@ -79,8 +79,8 @@ namespace Strata
 			"version, usable, problem: why it cannot be used, warning; null when none was found), source (environment: STRATA_BLENDER, user: "
 			"blender.setProgram, found: the newest one on this machine, none), userProgram, found (every Blender on this machine, usable ones "
 			"and the newest first), oldestVersion Strata works with, running ({name, seconds} of Strata's script that runs in Blender now, "
-			"null) and how many are waiting. The first call looks for them, which takes a moment (each one is asked for its version); search "
-			"looks again. Works without a project.",
+			"null) and waiting (how many wait behind it). The first call looks for them, which takes a moment (each one is asked for its "
+			"version); search looks again. Works without a project.",
 			ObjectSchema({ { "search", BoolSchema("Look again, for a Blender installed since (default false)") } }),
 			[](EditorContext& context, const nlohmann::json& parameters) -> EditorCommandResult
 			{
@@ -97,15 +97,15 @@ namespace Strata
 			}, EditorCommandKind::Query, EditorCommandResults::Session }));
 
 		registry.Register(MayDefer({ "blender.setProgram",
-			"Sets which Blender Strata uses, in the person's preferences (they hold for every project; no undo step): the path of blender.exe, "
-			"of Blender.app, or of the folder that holds it, or \"\" for the newest one found on this machine. The program is run once for its "
-			"version first: one that is not there, is no Blender or is older than blender.status's oldestVersion is refused and nothing changes. "
+			"Sets which Blender Strata uses, in the person's preferences (they hold for every project; no undo step): the whole path of "
+			"blender.exe, of Blender.app, or of the folder that holds it, or \"\" for the newest one found on this machine. The program is run "
+			"once for its version first: one that is not there, is no Blender or is older than blender.status's oldestVersion is refused and nothing changes. "
 			"STRATA_BLENDER wins over it. Works without a project. Returns what blender.status returns.",
 			ObjectSchema({ { "program", StringSchema("Blender's path, or \"\" for the newest one found") } }, { "program" }),
 			[](EditorContext& context, const nlohmann::json& parameters) -> EditorCommandResult
 			{
 				CommandArguments arguments(parameters);
-				const std::string program = arguments.GetString("program");
+				const std::string program = Blender::CleanProgram(arguments.GetString("program"));
 				if (!arguments.IsValid())
 					return arguments.Fail();
 				if (program.empty())
@@ -116,8 +116,14 @@ namespace Strata
 					context.GetBlenderPrograms().Search();
 					return AnswerAfterSearch();
 				}
+				const std::filesystem::path path = FileSystem::FromUTF8(program);
+				if (!Blender::IsLastingProgram(path))
+				{
+					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'program': '{}' is only part of a path: it holds for every "
+						"project, so name the whole path", program));
+				}
 				std::string problem;
-				const std::optional<std::filesystem::path> resolved = Blender::ResolveProgram(FileSystem::FromUTF8(program), &problem);
+				const std::optional<std::filesystem::path> resolved = Blender::ResolveProgram(path, &problem);
 				if (!resolved)
 					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'program': {}", problem));
 
@@ -127,9 +133,10 @@ namespace Strata
 					BlenderInstallation Result;
 				};
 				const Ref<Inspection> inspection = CreateRef<Inspection>();
-				JobSystem::SubmitIO([inspection, machine = context.GetBlenderPrograms().GetMachine(), file = *resolved]()
+				JobSystem::SubmitIO([inspection, machine = context.GetBlenderPrograms().GetMachine(), cancelled = context.GetBlenderPrograms().GetCancelled(),
+					file = *resolved]()
 				{
-					inspection->Result = machine->Inspect(file);
+					inspection->Result = machine->Inspect(file, *cancelled);
 					inspection->Done.store(true, std::memory_order_release);
 				});
 				return EditorCommandResult::Defer([inspection, program, set = false](EditorContext& pollContext) mutable -> std::optional<EditorCommandResult>

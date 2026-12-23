@@ -51,6 +51,7 @@
 #endif
 
 #if ST_TESTS_HAVE_EDITOR
+	#include "Editor/Blender/BlenderJob.h"
 	#include "Editor/EditorPreferences.h"
 	#include "Editor/GameIcon.h"
 	#include "Editor/WorldSaveMeasurement.h"
@@ -508,6 +509,36 @@ static int RunHelperMode(std::string_view mode, int argc, char** argv)
 		std::fflush(stdout);
 		return 0;
 	}
+#if ST_TESTS_HAVE_EDITOR
+	if (mode == "blender-job" && argc == 5)
+	{
+		// By hand, as Tools/CheckBlender.py is: runs a script of Blender/ (its job is the third argument, a JSON file) in a real Blender
+		// through the editor's job runner, and prints how it ended. --strata-test-helper=blender-job <blender> <script> <job.json>
+		Strata::BlenderJob job;
+		job.Name = "blender-job";
+		job.Program = Strata::FileSystem::FromUTF8(argv[2]);
+		job.Script = Strata::FileSystem::FromUTF8(argv[3]);
+		job.Parameters = nlohmann::json::parse(Strata::FileSystem::ReadText(Strata::FileSystem::FromUTF8(argv[4])).value_or(std::string()), nullptr, false);
+		if (!job.Parameters.is_object())
+			return 2;
+		std::optional<bool> succeeded;
+		job.OnFinished = [&succeeded](const Strata::BlenderJobResult& result)
+		{
+			succeeded = result.Outcome == Strata::BlenderJobOutcome::Succeeded;
+			std::printf("%s in %.2f s: %s\n%s\n", Strata::BlenderJobOutcomeToString(result.Outcome), result.Seconds, result.Message.c_str(),
+				result.Result.dump().c_str());
+		};
+		Strata::BlenderJobs jobs(Strata::Tests::CreateTemporaryDirectory("BlenderJobByHand"));
+		jobs.Submit(std::move(job));
+		while (!succeeded)
+		{
+			jobs.Update();
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		std::fflush(stdout);
+		return *succeeded ? 0 : 1;
+	}
+#endif
 	if (mode == "guarded-abort")
 	{
 		// Calls abort() inside a crash guard. Printing "contained" means the guard swallowed it.
@@ -1387,7 +1418,8 @@ static std::optional<int> RunAsFakeCMake(int argc, char** argv)
 // and run with a script's job (Blender::MakeBackgroundArguments) it does what the job's "fake" says: "succeed" writes a file into
 // the job's folder and answers with it, its arguments, its BLENDER_USER_RESOURCES and the job; "half" and "noFile" name a file that is
 // cut short or not there, "refuse" answers with a refusal, "noAnswer" with nothing, "fail" ends with a Python traceback, "hang" never
-// ends, and "wait" succeeds once the file "until" exists.
+// ends (its process id goes into the job's file "pid" and its folder into "pid.folder"), "flood" prints more than is kept and succeeds, and
+// "wait" succeeds once the file "until" exists. The version "hang" is one that is never told.
 static std::optional<int> RunAsFakeBlender(int argc, char** argv)
 {
 	const std::optional<std::string> version = Strata::Platform::GetEnvVar("STRATA_TEST_FAKE_BLENDER");
@@ -1395,6 +1427,8 @@ static std::optional<int> RunAsFakeBlender(int argc, char** argv)
 		return std::nullopt;
 	if (argc == 2 && std::string_view(argv[1]) == "--version")
 	{
+		if (*version == "hang")
+			std::this_thread::sleep_for(std::chrono::minutes(5));
 		std::printf("Color management: a line before the version\nBlender %s LTS\n\tbuild date: 2026-01-01\n", version->c_str());
 		std::fflush(stdout);
 		return 0;
@@ -1428,8 +1462,23 @@ static std::optional<int> RunAsFakeBlender(int argc, char** argv)
 	{
 		std::printf("Read blend: robot.blend\n");
 		std::fflush(stdout);
+		if (const std::string file = job.value("pid", std::string()); !file.empty())
+		{
+			// The process id last and ended by a line break: who reads it knows that all is written.
+			if (!Strata::FileSystem::WriteText(Strata::FileSystem::FromUTF8(file + ".folder"), job.value("folder", std::string()))
+				|| !Strata::FileSystem::WriteText(Strata::FileSystem::FromUTF8(file), std::to_string(Strata::Platform::GetProcessID()) + "\n"))
+			{
+				return 6;
+			}
+		}
 		std::this_thread::sleep_for(std::chrono::minutes(5));
 		return 0;
+	}
+	if (mode == "flood")
+	{
+		const std::string line(1023, '.');
+		for (int count = 0; count < 6 * 1024; count++)
+			std::printf("%s\n", line.c_str());
 	}
 	if (mode == "wait" && !Strata::Tests::WaitUntil([&job]()
 		{

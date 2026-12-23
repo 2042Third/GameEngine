@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Asset/AssetTestUtils.h"
 #include "Editor/Blender/BlenderJob.h"
 #include "Editor/Blender/BlenderProgram.h"
 #include "Editor/CommandTestUtils.h"
@@ -17,6 +18,7 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -50,7 +52,7 @@ namespace
 		return path;
 	}
 
-	BlenderInstallation InspectFile(const std::filesystem::path& program)
+	BlenderInstallation InspectFile(const std::filesystem::path& program, const std::atomic<bool>&)
 	{
 		BlenderInstallation installation;
 		installation.Program = program;
@@ -61,6 +63,8 @@ namespace
 			installation.Problem = "Strata needs Blender 4.5 or newer.";
 		return installation;
 	}
+
+	const std::atomic<bool> s_NotCancelled = false;
 
 	Ref<const BlenderMachine> MakeMachine(std::vector<std::filesystem::path> programs)
 	{
@@ -125,7 +129,7 @@ namespace
 			job.Key = key;
 			job.Program = Tests::GetTestExecutablePath();
 			job.Script = Script;
-			job.Parameters = { { "fake", fake }, { "until", FileSystem::ToUTF8(Directory / "go") } };
+			job.Parameters = { { "fake", fake }, { "until", FileSystem::ToUTF8(Directory / "go") }, { "pid", FileSystem::ToUTF8(Directory / "pid") } };
 			job.OnFinished = [this](const BlenderJobResult& result)
 			{
 				FinishedFile.clear();
@@ -134,6 +138,28 @@ namespace
 				Finished.push_back(result);
 			};
 			return job;
+		}
+
+		// The process of a job that hangs, once it runs; a second call waits for the next one.
+		uint32_t TakeProcess(bool running = true)
+		{
+			std::optional<std::string> text;
+			REQUIRE(Tests::WaitUntil([&]()
+			{
+				text = FileSystem::ReadText(Directory / "pid");
+				return text && !text->empty() && text->back() == '\n';
+			}, std::chrono::seconds(30)));
+			std::error_code error;
+			std::filesystem::remove(Directory / "pid", error);
+			const uint32_t process = static_cast<uint32_t>(std::stoul(*text));
+			if (running)
+				CHECK(Platform::IsProcessAlive(process));
+			return process;
+		}
+
+		static bool HasEnded(uint32_t process)
+		{
+			return Tests::WaitUntil([process]() { return !Platform::IsProcessAlive(process); }, std::chrono::seconds(30));
 		}
 
 		// Updates until `count` jobs finished.
@@ -212,6 +238,55 @@ TEST_SUITE("Editor.BlenderTools")
 		refuses(MakeProgram(root / "Batch" / "blender.cmd", "@echo off\n"), "batch file");
 	}
 
+	TEST_CASE("A bare name is a program in PATH, whatever the current directory holds")
+	{
+		const std::filesystem::path root = Tests::CreateTemporaryDirectory("BlenderInPath");
+		const std::filesystem::path program = MakeProgram(root / "bin" / c_ProgramName, "Blender 5.3.1");
+		// As the editor's own folder, which holds its scripts for Blender in one called Blender
+		std::error_code error;
+		std::filesystem::create_directories(root / "here" / "blender", error);
+		REQUIRE_FALSE(error);
+		Tests::ScopedEnvironmentVariable path("PATH", FileSystem::ToUTF8(root / "bin"));
+		struct ScopedCurrentPath
+		{
+			std::filesystem::path Previous = std::filesystem::current_path();
+
+			explicit ScopedCurrentPath(const std::filesystem::path& directory) { std::filesystem::current_path(directory); }
+			~ScopedCurrentPath()
+			{
+				std::error_code ignored;
+				std::filesystem::current_path(Previous, ignored);
+			}
+		};
+		const ScopedCurrentPath here(root / "here");
+		std::string problem;
+		const std::optional<std::filesystem::path> resolved = Blender::ResolveProgram("blender", &problem);
+		REQUIRE_MESSAGE(resolved.has_value(), problem);
+		CHECK(IsSameFile(*resolved, program));
+		// One in the current directory is not run for its name
+		MakeProgram(root / "here" / "blender" / c_ProgramName, "Blender 4.5.18 LTS");
+		CHECK(IsSameFile(Blender::ResolveProgram("blender").value_or("nothing"), program));
+	}
+
+	TEST_CASE("Text a person pastes is cleaned, and a path that depends on the current directory is not kept")
+	{
+		for (const char* text : { "C:/a b/blender.exe", "\"C:/a b/blender.exe\"", " 'C:/a b/blender.exe'\r\n", "\t\" C:/a b/blender.exe \"" })
+		{
+			CAPTURE(text);
+			CHECK(Blender::CleanProgram(text) == "C:/a b/blender.exe");
+		}
+		CHECK(Blender::CleanProgram("  \"\" ").empty());
+		CHECK(Blender::CleanProgram(" ").empty());
+		CHECK(Blender::CleanProgram("\"half") == "\"half");
+		CHECK(Blender::CleanProgram("\"") == "\"");
+
+		CHECK(Blender::IsLastingProgram(""));
+		CHECK(Blender::IsLastingProgram("blender"));
+		CHECK(Blender::IsLastingProgram(Tests::CreateTemporaryDirectory("BlenderWhole") / c_ProgramName));
+		CHECK_FALSE(Blender::IsLastingProgram("tools/blender"));
+		CHECK_FALSE(Blender::IsLastingProgram("./blender"));
+	}
+
 	TEST_CASE("A desktop entry names the program its Exec line starts")
 	{
 		CHECK(Blender::ParseDesktopEntryProgram("[Desktop Entry]\nName=Blender\nExec=/home/someone/blender-5.3.1/blender %f\n") == std::filesystem::path("/home/someone/blender-5.3.1/blender"));
@@ -231,7 +306,7 @@ TEST_SUITE("Editor.BlenderTools")
 		const std::filesystem::path newest = MakeProgram(root / "5.3" / c_ProgramName, "Blender 5.3.1");
 		const std::filesystem::path other = MakeProgram(root / "Other" / c_ProgramName, "a program that is no Blender");
 		const std::vector<BlenderInstallation> found = Blender::FindInstallations(
-			{ other, old, lts, root / "Missing" / c_ProgramName, newest, lts.parent_path(), newest.parent_path() / "." / c_ProgramName }, InspectFile);
+			{ other, old, lts, root / "Missing" / c_ProgramName, newest, lts.parent_path(), newest.parent_path() / "." / c_ProgramName }, InspectFile, s_NotCancelled);
 		REQUIRE(found.size() == 4);
 		CHECK(IsSameFile(found[0].Program, newest));
 		CHECK(IsSameFile(found[1].Program, lts));
@@ -240,16 +315,74 @@ TEST_SUITE("Editor.BlenderTools")
 		CHECK(IsSameFile(found[3].Program, other));
 
 		// One with a sandbox comes after those without, whatever its version.
-		const std::vector<BlenderInstallation> sandboxed = Blender::FindInstallations({ newest, lts }, [&newest](const std::filesystem::path& program)
+		const std::vector<BlenderInstallation> sandboxed = Blender::FindInstallations({ newest, lts }, [&newest](const std::filesystem::path& program,
+			const std::atomic<bool>& cancelled)
 		{
-			BlenderInstallation installation = InspectFile(program);
+			BlenderInstallation installation = InspectFile(program, cancelled);
 			if (IsSameFile(program, newest))
 				installation.Warning = "This Blender is a Snap.";
 			return installation;
-		});
+		}, s_NotCancelled);
 		REQUIRE(sandboxed.size() == 2);
 		CHECK(IsSameFile(sandboxed[0].Program, lts));
 
+		// Once nobody waits, no further program is run.
+		std::atomic<bool> cancelled = false;
+		size_t asked = 0;
+		Blender::FindInstallations({ newest, lts, old }, [&](const std::filesystem::path& program, const std::atomic<bool>& stop)
+		{
+			asked++;
+			cancelled = true;
+			return InspectFile(program, stop);
+		}, cancelled);
+		CHECK(asked == 1);
+	}
+
+	TEST_CASE("Installers' folders are looked at on every system")
+	{
+		const std::filesystem::path root = Tests::CreateTemporaryDirectory("BlenderSystems");
+		const std::filesystem::path home = root / "home";
+		const auto contains = [](const std::vector<std::filesystem::path>& places, const std::filesystem::path& place)
+		{
+			CHECK_MESSAGE(std::find(places.begin(), places.end(), place) != places.end(), FileSystem::ToUTF8(place));
+		};
+		const auto makeFolder = [](const std::filesystem::path& path)
+		{
+			std::error_code error;
+			std::filesystem::create_directories(path, error);
+			REQUIRE_FALSE(error);
+		};
+
+		makeFolder(root / "Program Files" / "Blender Foundation" / "Blender 4.5");
+		makeFolder(root / "Program Files" / "Blender Foundation" / "Blender 5.3");
+		makeFolder(root / "Program Files" / "Blender Foundation" / "Other");
+		const std::vector<std::filesystem::path> windows = Blender::GetInstallPlaces(BlenderSystem::Windows, { root / "Program Files", root / "Missing" }, std::nullopt);
+		CHECK(windows.size() == 4);
+		contains(windows, root / "Program Files" / "Blender Foundation" / "Blender 4.5" / "blender.exe");
+		contains(windows, root / "Program Files" / "Blender Foundation" / "Blender 5.3" / "blender.exe");
+		contains(windows, root / "Program Files" / "Steam" / "steamapps" / "common" / "Blender" / "blender.exe");
+
+		makeFolder(root / "Applications" / "Blender.app");
+		makeFolder(home / "Applications" / "Blender 5.3.app");
+		makeFolder(root / "Applications" / "Mail.app");
+		CHECK(Blender::GetInstallPlaces(BlenderSystem::MacOS, { root }, home)
+			== std::vector<std::filesystem::path> { root / "Applications" / "Blender.app", home / "Applications" / "Blender 5.3.app" });
+		CHECK(Blender::GetInstallPlaces(BlenderSystem::MacOS, { root }, std::nullopt).size() == 1);
+
+		makeFolder(root / "opt" / "blender-5.3.1");
+		makeFolder(home / ".local" / "share" / "applications");
+		makeFolder(root / "usr" / "share" / "applications");
+		REQUIRE(FileSystem::WriteText(home / ".local" / "share" / "applications" / "blender.desktop", "Exec=/home/someone/blender-5.3.1/blender %f\n"));
+		REQUIRE(FileSystem::WriteText(root / "usr" / "share" / "applications" / "blender.desktop", "Exec=blender %f\n"));
+		CHECK(Blender::GetInstallPlaces(BlenderSystem::Linux, { root }, home) == std::vector<std::filesystem::path> { "/home/someone/blender-5.3.1/blender",
+			root / "opt" / "blender-5.3.1" / "blender", root / "var" / "lib" / "flatpak" / "exports" / "bin" / "org.blender.Blender",
+			home / ".local" / "share" / "flatpak" / "exports" / "bin" / "org.blender.Blender", root / "snap" / "bin" / "blender" });
+
+		CHECK(Blender::DescribeSandbox("/snap/bin/blender").find("is a Snap") != std::string::npos);
+		CHECK(Blender::DescribeSandbox("/var/lib/snapd/snap/bin/blender").find("is a Snap") != std::string::npos);
+		CHECK(Blender::DescribeSandbox("/var/lib/flatpak/exports/bin/org.blender.Blender").find("is a Flatpak") != std::string::npos);
+		CHECK(Blender::DescribeSandbox("/home/someone/.local/share/flatpak/exports/bin/org.blender.Blender").find("is a Flatpak") != std::string::npos);
+		CHECK(Blender::DescribeSandbox("/opt/blender-5.3/blender").empty());
 	}
 
 	TEST_CASE("The usual places are the machine's, or those STRATA_BLENDER_PLACES names")
@@ -262,7 +395,7 @@ TEST_SUITE("Editor.BlenderTools")
 #endif
 		// The test process names one that is not there: no test runs the Blender that is installed.
 		CHECK(Blender::GetUsualPlaces().size() == 1);
-		CHECK(Blender::FindInstallations(Blender::GetUsualPlaces()).empty());
+		CHECK(Blender::FindInstallations(Blender::GetUsualPlaces(), InspectFile, s_NotCancelled).empty());
 		{
 			Tests::ScopedEnvironmentVariable places(Blender::c_PlacesVariable, FileSystem::ToUTF8(root / "a b") + separator + separator + FileSystem::ToUTF8(root / "c") + separator);
 			CHECK(Blender::GetUsualPlaces() == std::vector<std::filesystem::path> { root / "a b", root / "c" });
@@ -277,26 +410,71 @@ TEST_SUITE("Editor.BlenderTools")
 	{
 		{
 			Tests::ScopedEnvironmentVariable fake("STRATA_TEST_FAKE_BLENDER", "5.3.1");
-			const BlenderInstallation installation = Blender::Inspect(Tests::GetTestExecutablePath());
+			const BlenderInstallation installation = Blender::Inspect(Tests::GetTestExecutablePath(), s_NotCancelled);
 			CHECK(installation.IsUsable());
 			CHECK(installation.Version == BlenderVersion { 5, 3, 1 });
 			CHECK(installation.Problem.empty());
 		}
 		{
 			Tests::ScopedEnvironmentVariable fake("STRATA_TEST_FAKE_BLENDER", "4.4.3");
-			const BlenderInstallation installation = Blender::Inspect(Tests::GetTestExecutablePath());
+			const BlenderInstallation installation = Blender::Inspect(Tests::GetTestExecutablePath(), s_NotCancelled);
 			CHECK_FALSE(installation.IsUsable());
 			CHECK(installation.Version == BlenderVersion { 4, 4, 3 });
 			CHECK(installation.Problem == "Strata needs Blender 4.5 or newer.");
 		}
+		{
+			// One that never answers is ended at the limit, or as soon as nobody waits for it.
+			Tests::ScopedEnvironmentVariable fake("STRATA_TEST_FAKE_BLENDER", "hang");
+			const BlenderInstallation late = Blender::Inspect(Tests::GetTestExecutablePath(), s_NotCancelled, std::chrono::milliseconds(300));
+			CHECK_FALSE(late.IsUsable());
+			CHECK(late.Problem == "It did not tell its version within 0.3 seconds. Is it Blender?");
+			const auto begun = std::chrono::steady_clock::now();
+			const std::atomic<bool> cancelled = true;
+			CHECK_FALSE(Blender::Inspect(Tests::GetTestExecutablePath(), cancelled, std::chrono::minutes(4)).IsUsable());
+			CHECK(std::chrono::steady_clock::now() - begun < std::chrono::minutes(1));
+		}
 		// The test executable as itself prints doctest's version.
-		const BlenderInstallation other = Blender::Inspect(Tests::GetTestExecutablePath());
+		const BlenderInstallation other = Blender::Inspect(Tests::GetTestExecutablePath(), s_NotCancelled);
 		CHECK_FALSE(other.IsUsable());
 		CHECK_FALSE(other.Version.has_value());
 		CHECK(other.Problem.find("Is it Blender?") != std::string::npos);
-		const BlenderInstallation missing = Blender::Inspect(Tests::CreateTemporaryDirectory("NoBlender") / c_ProgramName);
+		const BlenderInstallation missing = Blender::Inspect(Tests::CreateTemporaryDirectory("NoBlender") / c_ProgramName, s_NotCancelled);
 		CHECK_FALSE(missing.IsUsable());
 		CHECK(missing.Problem.find("It does not start") != std::string::npos);
+	}
+
+	TEST_CASE("Closing the editor ends a search under way")
+	{
+		Tests::ScopedEnvironmentVariable noOverride(Blender::c_EnvironmentVariable, "");
+		const std::filesystem::path root = Tests::CreateTemporaryDirectory("BlenderClosing");
+		const std::vector<std::filesystem::path> programs = { MakeProgram(root / "a" / c_ProgramName, "Blender 5.3.1"),
+			MakeProgram(root / "b" / c_ProgramName, "Blender 5.3.1") };
+		// Shared with the job, which outlives the editor
+		struct Asked
+		{
+			std::atomic<int> Begun = 0;
+			std::atomic<int> Ended = 0;
+		};
+		const Ref<Asked> asked = CreateRef<Asked>();
+		Tests::ScopedJobSystem jobs(2, 1);
+		{
+			BlenderEditor editor(CreateRef<const BlenderMachine>(BlenderMachine { [programs]() { return programs; },
+				[asked](const std::filesystem::path& program, const std::atomic<bool>& cancelled)
+			{
+				asked->Begun++;
+				Tests::WaitUntil([&cancelled]() { return cancelled.load(); }, std::chrono::minutes(2));
+				if (cancelled)
+					asked->Ended++;
+				return InspectFile(program, cancelled);
+			} }));
+			editor.Context.GetBlenderPrograms().Search();
+			REQUIRE(Tests::WaitUntil([&asked]() { return asked->Begun == 1; }, std::chrono::seconds(30)));
+			CHECK(editor.Context.GetBlenderPrograms().IsSearching());
+		}
+		CHECK(Tests::WaitUntil([&asked]() { return asked->Ended == 1; }, std::chrono::seconds(30)));
+		// The search's job let go of the machine, and with it of this, at its end.
+		CHECK(Tests::WaitUntil([&asked]() { return asked.use_count() == 1; }, std::chrono::seconds(30)));
+		CHECK(asked->Begun == 1); // The other program was not asked any more
 	}
 
 	TEST_CASE("The environment wins over the person's Blender, which wins over the newest one found")
@@ -358,6 +536,17 @@ TEST_SUITE("Editor.BlenderTools")
 		CHECK(error.find("there is no program") != std::string::npos);
 		REQUIRE(programs.SetUserProgram(""));
 		CHECK(programs.GetSource() == BlenderSource::Found);
+
+		// Pasted from Windows Explorer, in quotes; and one that would be another program from another folder.
+		REQUIRE_MESSAGE(programs.SetUserProgram(" \"" + FileSystem::ToUTF8(lts) + "\"", &error), error);
+		CHECK(programs.GetUserProgram() == FileSystem::ToUTF8(lts));
+		CHECK_FALSE(programs.SetUserProgram("tools/blender", &error));
+		CHECK(error.find("only part of a path") != std::string::npos);
+		CHECK(programs.GetUserProgram() == FileSystem::ToUTF8(lts));
+		{
+			Tests::ScopedEnvironmentVariable quoted(Blender::c_EnvironmentVariable, "\"" + FileSystem::ToUTF8(newest) + "\"");
+			CHECK(IsSameFile(programs.GetProgram()->Program, newest));
+		}
 	}
 
 	TEST_CASE("The preference section takes a path or nothing")
@@ -366,9 +555,11 @@ TEST_SUITE("Editor.BlenderTools")
 		CHECK(section.Scope == SettingsScope::User);
 		CHECK(section.MakeDefault() == nlohmann::json { { "Program", "" } });
 		std::string error;
-		CHECK(section.Read({ { "Program", "C:/Blender/blender.exe" } }, 1, &error).has_value());
+		CHECK(section.Read({ { "Program", FileSystem::ToUTF8(Tests::CreateTemporaryDirectory("BlenderPreference") / c_ProgramName) } }, 1, &error).has_value());
+		CHECK(section.Read({ { "Program", "blender" } }, 1, &error).has_value());
 		for (const nlohmann::json& bad : { nlohmann::json(nullptr), nlohmann::json::object(), nlohmann::json { { "Program", 5 } }, nlohmann::json { { "Program", "a\nb" } },
-			nlohmann::json { { "Program", std::string("a\0b", 3) } }, nlohmann::json { { "Program", std::string(5000, 'x') } }, nlohmann::json { { "Program", "" }, { "Other", 1 } } })
+			nlohmann::json { { "Program", std::string("a\0b", 3) } }, nlohmann::json { { "Program", std::string(5000, 'x') } }, nlohmann::json { { "Program", "" }, { "Other", 1 } },
+			nlohmann::json { { "Program", "tools/blender" } } })
 		{
 			CAPTURE(bad.dump().substr(0, 60));
 			error.clear();
@@ -422,8 +613,13 @@ TEST_SUITE("Editor.BlenderTools")
 		refuse({ { "program", FileSystem::ToUTF8(old) } }, "is Blender 4.2.9: Strata needs Blender 4.5 or newer.");
 		refuse({ { "program", FileSystem::ToUTF8(other) } }, "Is it Blender?");
 		refuse({ { "program", FileSystem::ToUTF8(root / "Missing") } }, "there is no program");
+		refuse({ { "program", "tools/blender" } }, "only part of a path");
 		refuse(nlohmann::json::object(), "program");
 		refuse({ { "program", 5 } }, "program");
+
+		set = editor.Execute("blender.setProgram", { { "program", "\"" + FileSystem::ToUTF8(newest) + "\"" } });
+		REQUIRE_MESSAGE(set.Success, set.Error);
+		CHECK(set.Value["userProgram"] == FileSystem::ToUTF8(newest));
 
 		set = editor.Execute("blender.setProgram", { { "program", "" } });
 		REQUIRE_MESSAGE(set.Success, set.Error);
@@ -533,14 +729,35 @@ TEST_SUITE("Editor.BlenderTools")
 		expect(fake.MakeJob("half"), BlenderJobOutcome::Failed, "is not whole: 3 of 6 bytes");
 		expect(fake.MakeJob("noFile"), BlenderJobOutcome::Failed, "did not write");
 		BlenderJob hanging = fake.MakeJob("hang");
-		hanging.TimeLimit = std::chrono::milliseconds(300);
-		expect(std::move(hanging), BlenderJobOutcome::TimedOut, "did not finish within 0.3 seconds");
+		hanging.TimeLimit = std::chrono::seconds(2); // Time enough to write its process down
+		expect(std::move(hanging), BlenderJobOutcome::TimedOut, "did not finish within 2 seconds");
+		CHECK(FakeJobs::HasEnded(fake.TakeProcess(false)));
 		BlenderJob missing = fake.MakeJob("succeed");
 		missing.Program = fake.Directory / "no-blender";
 		expect(std::move(missing), BlenderJobOutcome::Failed, "Blender did not start");
 		BlenderJob scriptless = fake.MakeJob("succeed");
 		scriptless.Script = fake.Directory / "missing.py";
 		expect(std::move(scriptless), BlenderJobOutcome::Failed, "script for Blender is missing");
+
+		// A file where the folder of Blender's settings should be
+		REQUIRE(FileSystem::WriteText(fake.Directory / "file", ""));
+		BlenderJobs homeless(fake.Directory / "file");
+		homeless.Submit(fake.MakeJob("succeed"));
+		fake.Finished.clear();
+		homeless.Update();
+		REQUIRE(fake.Finished.size() == 1);
+		CHECK(fake.Finished[0].Outcome == BlenderJobOutcome::Failed);
+		CHECK(fake.Finished[0].Message.find("settings folder") != std::string::npos);
+	}
+
+	TEST_CASE("A job that prints without end is read by its end")
+	{
+		FakeJobs fake;
+		const BlenderJobResult result = fake.RunOne(fake.MakeJob("flood"));
+		INFO(result.Message);
+		CHECK(result.Outcome == BlenderJobOutcome::Succeeded);
+		CHECK(result.LogTail.find("Blender quit") != std::string::npos);
+		CHECK(result.LogTail.size() < 100 * 1024);
 	}
 
 	TEST_CASE("One job runs at a time, and a newer one takes the place of a waiting one about the same thing")
@@ -569,6 +786,20 @@ TEST_SUITE("Editor.BlenderTools")
 		for (size_t index = 1; index < fake.Finished.size(); index++)
 			CHECK(fake.Finished[index].Outcome == BlenderJobOutcome::Succeeded);
 
+		// Another script for the same thing is another job: a prepare and an export of one file both run.
+		fake.Finished.clear();
+		BlenderJob exporting = fake.MakeJob("succeed", "Robot.blend");
+		BlenderJob preparing = fake.MakeJob("succeed", "Robot.blend");
+		preparing.Script = fake.Script.parent_path() / "strata_prepare.py";
+		REQUIRE(FileSystem::WriteText(preparing.Script, "#\n"));
+		fake.Jobs.Submit(std::move(exporting));
+		fake.Jobs.Submit(std::move(preparing));
+		CHECK(fake.Finished.empty());
+		CHECK(fake.Jobs.GetWaitingCount() == 2);
+		fake.Finish(2);
+		for (const BlenderJobResult& result : fake.Finished)
+			CHECK(result.Outcome == BlenderJobOutcome::Succeeded);
+
 		// Jobs without a key are never replaced.
 		fake.Finished.clear();
 		fake.Jobs.Submit(fake.MakeJob("succeed"));
@@ -589,7 +820,9 @@ TEST_SUITE("Editor.BlenderTools")
 		REQUIRE(fake.Finished.size() == 1);
 		CHECK(fake.Finished[0].Outcome == BlenderJobOutcome::Cancelled);
 		CHECK(fake.Jobs.GetRunningID() == running);
+		const uint32_t process = fake.TakeProcess();
 		CHECK(fake.Jobs.Cancel(running));
+		CHECK(FakeJobs::HasEnded(process));
 		REQUIRE(fake.Finished.size() == 2);
 		CHECK(fake.Finished[1].Outcome == BlenderJobOutcome::Cancelled);
 		CHECK_FALSE(std::filesystem::exists(fake.Finished[1].Folder));
@@ -612,6 +845,26 @@ TEST_SUITE("Editor.BlenderTools")
 		CHECK(fake.Jobs.GetWaitingCount() == 1);
 		fake.Finish(3);
 		CHECK(fake.Finished[2].Outcome == BlenderJobOutcome::Succeeded);
+	}
+
+	TEST_CASE("Jobs that go away take their Blender and its folder along")
+	{
+		FakeJobs fake;
+		uint32_t process = 0;
+		std::filesystem::path folder;
+		{
+			BlenderJobs jobs(fake.UserResources);
+			BlenderJob job = fake.MakeJob("hang");
+			jobs.Submit(std::move(job));
+			jobs.Submit(fake.MakeJob("succeed"));
+			jobs.Update();
+			process = fake.TakeProcess();
+			folder = FileSystem::FromUTF8(FileSystem::ReadText(fake.Directory / "pid.folder").value_or(std::string()));
+			CHECK(std::filesystem::is_directory(folder));
+		}
+		CHECK(FakeJobs::HasEnded(process));
+		CHECK_FALSE(std::filesystem::exists(folder));
+		CHECK(fake.Finished.empty()); // Nobody is told: what would be is going away as well
 	}
 
 	TEST_CASE("Closing the project cancels its Blender jobs")
@@ -651,6 +904,10 @@ TEST_SUITE("Editor.BlenderTools")
 		CHECK(scripts == EditorContext::GetDefaultBlenderScriptsDirectory());
 		for (const char* file : { "strata_prepare.py", "strata_export.py", "strata_session.py", "strata_blender.py", "strata_gltf.py", "strata_rules.py", "README.md", "LICENSE" })
 			CHECK_MESSAGE(FileSystem::IsRegularFile(scripts / file), file);
+		// What the scripts and the editor agree on is written on both sides.
+		const std::string shared = FileSystem::ReadText(scripts / "strata_blender.py").value_or(std::string());
+		CHECK(shared.find(fmt::format("RESULT = \"{}\"", Blender::c_ResultPrefix)) != std::string::npos);
+		CHECK(shared.find(fmt::format("OLDEST_BLENDER = ({}, {})", Blender::c_OldestVersion.Major, Blender::c_OldestVersion.Minor)) != std::string::npos);
 
 		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("BlenderResources");
 		Tests::ScopedEnvironmentVariable session("STRATA_SESSION_DIR", FileSystem::ToUTF8(directory));

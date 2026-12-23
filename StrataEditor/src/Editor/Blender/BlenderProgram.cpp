@@ -17,6 +17,7 @@
 #include <atomic>
 #include <charconv>
 #include <chrono>
+#include <thread>
 #include <utility>
 
 namespace Strata
@@ -27,7 +28,6 @@ namespace Strata
 
 		constexpr const char* c_ProgramKey = "Program"; // The section's member
 		constexpr size_t c_MaxProgramLength = 4096;
-		constexpr std::chrono::seconds c_InspectLimit(20);
 #if defined(ST_PLATFORM_WINDOWS)
 		constexpr const char* c_ProgramName = "blender.exe";
 		constexpr char c_PathSeparator = ';';
@@ -57,24 +57,6 @@ namespace Strata
 			}
 			std::sort(folders.begin(), folders.end());
 			return folders;
-		}
-
-		// What a sandbox around the program means for Strata; empty for programs without one.
-		std::string DescribeSandbox(const std::filesystem::path& program)
-		{
-#if defined(ST_PLATFORM_LINUX)
-			const std::string path = FileSystem::ToUTF8(program);
-			const char* sandbox = path.find("/flatpak/") != std::string::npos || path.ends_with("org.blender.Blender") ? "Flatpak"
-				: path.starts_with("/snap/") || path.starts_with("/var/lib/snapd/snap/") ? "Snap" : nullptr;
-			if (sandbox)
-			{
-				return fmt::format("This Blender is a {}, whose sandbox may keep it from the project's files and Strata's scripts. The download from "
-					"blender.org has none.", sandbox);
-			}
-#else
-			(void)program;
-#endif
-			return {};
 		}
 
 	}
@@ -123,6 +105,11 @@ namespace Strata
 				if (path.size() > c_MaxProgramLength || path.find_first_of(std::string_view("\0\r\n", 3)) != std::string::npos)
 				{
 					Fail(outError, fmt::format("Program: a path has at most {} characters, and no line break or null character", c_MaxProgramLength));
+					return std::nullopt;
+				}
+				if (!IsLastingProgram(FileSystem::FromUTF8(path)))
+				{
+					Fail(outError, "Program: a whole path, a name that is looked up in PATH, or \"\"");
 					return std::nullopt;
 				}
 				return value;
@@ -177,7 +164,8 @@ namespace Strata
 			}
 			std::filesystem::path program = path;
 			std::error_code error;
-			if (std::filesystem::is_directory(program, error))
+			// A bare name is a program in PATH, though a folder of the current directory may be called so ("Blender" beside the editor is).
+			if (path.has_parent_path() && std::filesystem::is_directory(program, error))
 			{
 				const std::filesystem::path inside[] = { program / c_ProgramName, program / "Contents" / "MacOS" / "Blender",
 					program / "Blender.app" / "Contents" / "MacOS" / "Blender" };
@@ -208,6 +196,28 @@ namespace Strata
 					return beside;
 			}
 			return file;
+		}
+
+		std::string CleanProgram(std::string_view text)
+		{
+			constexpr std::string_view c_Spaces = " \t\r\n";
+			const auto trim = [&text, c_Spaces]()
+			{
+				const size_t first = text.find_first_not_of(c_Spaces);
+				text = first == std::string_view::npos ? std::string_view() : text.substr(first, text.find_last_not_of(c_Spaces) - first + 1);
+			};
+			trim();
+			if (text.size() >= 2 && (text.front() == '"' || text.front() == '\'') && text.back() == text.front())
+			{
+				text = text.substr(1, text.size() - 2);
+				trim();
+			}
+			return std::string(text);
+		}
+
+		bool IsLastingProgram(const std::filesystem::path& path)
+		{
+			return path.is_absolute() || !path.has_parent_path();
 		}
 
 		std::optional<std::filesystem::path> ParseDesktopEntryProgram(std::string_view entry)
@@ -244,6 +254,83 @@ namespace Strata
 			return std::nullopt;
 		}
 
+		std::string DescribeSandbox(const std::filesystem::path& program)
+		{
+			const std::string path = FileSystem::ToUTF8(program);
+			const char* sandbox = path.find("/flatpak/") != std::string::npos || path.ends_with("org.blender.Blender") ? "Flatpak"
+				: path.starts_with("/snap/") || path.starts_with("/var/lib/snapd/snap/") ? "Snap" : nullptr;
+			if (!sandbox)
+				return {};
+			return fmt::format("This Blender is a {}, whose sandbox may keep it from the project's files and Strata's scripts. The download from "
+				"blender.org has none.", sandbox);
+		}
+
+		std::vector<std::filesystem::path> GetInstallPlaces(BlenderSystem system, const std::vector<std::filesystem::path>& roots,
+			const std::optional<std::filesystem::path>& home)
+		{
+			std::vector<std::filesystem::path> places;
+			switch (system)
+			{
+				case BlenderSystem::Windows:
+				{
+					for (const std::filesystem::path& programs : roots)
+					{
+						for (const std::filesystem::path& installation : ListFolders(programs / "Blender Foundation", "blender"))
+							places.push_back(installation / "blender.exe");
+						places.push_back(programs / "Steam" / "steamapps" / "common" / "Blender" / "blender.exe");
+					}
+					break;
+				}
+				case BlenderSystem::MacOS:
+				{
+					std::vector<std::filesystem::path> above = roots;
+					if (home)
+						above.push_back(*home);
+					for (const std::filesystem::path& folder : above)
+					{
+						const std::vector<std::filesystem::path> applications = ListFolders(folder / "Applications", "blender");
+						places.insert(places.end(), applications.begin(), applications.end());
+					}
+					break;
+				}
+				case BlenderSystem::Linux:
+				{
+					std::vector<std::filesystem::path> data;
+					std::vector<std::filesystem::path> flatpaks;
+					if (home)
+						data.push_back(*home / ".local" / "share");
+					for (const std::filesystem::path& root : roots)
+					{
+						data.push_back(root / "usr" / "local" / "share");
+						data.push_back(root / "usr" / "share");
+						flatpaks.push_back(root / "var" / "lib" / "flatpak");
+					}
+					if (home)
+						flatpaks.push_back(*home / ".local" / "share" / "flatpak");
+					for (const std::filesystem::path& folder : data)
+					{
+						// Written by "blender --register" for a download unpacked anywhere.
+						if (const std::optional<std::string> entry = FileSystem::ReadText(folder / "applications" / "blender.desktop"))
+						{
+							if (const std::optional<std::filesystem::path> program = ParseDesktopEntryProgram(*entry))
+								places.push_back(*program);
+						}
+					}
+					for (const std::filesystem::path& root : roots)
+					{
+						for (const std::filesystem::path& installation : ListFolders(root / "opt", "blender"))
+							places.push_back(installation / "blender");
+					}
+					for (const std::filesystem::path& folder : flatpaks)
+						places.push_back(folder / "exports" / "bin" / "org.blender.Blender");
+					for (const std::filesystem::path& root : roots)
+						places.push_back(root / "snap" / "bin" / "blender");
+					break;
+				}
+			}
+			return places;
+		}
+
 		std::vector<std::filesystem::path> GetUsualPlaces()
 		{
 			std::vector<std::filesystem::path> places;
@@ -262,80 +349,76 @@ namespace Strata
 				places.push_back(*associated);
 			if (const std::optional<std::filesystem::path> inPath = Platform::FindProgram("blender"))
 				places.push_back(*inPath);
+			std::vector<std::filesystem::path> installed;
 #if defined(ST_PLATFORM_WINDOWS)
+			std::vector<std::filesystem::path> roots;
 			for (const char* variable : { "ProgramFiles", "ProgramW6432", "ProgramFiles(x86)" })
 			{
-				const std::optional<std::string> folder = Platform::GetEnvVar(variable);
-				if (!folder || folder->empty())
-					continue;
-				const std::filesystem::path programs = FileSystem::FromUTF8(*folder);
-				for (const std::filesystem::path& installation : ListFolders(programs / "Blender Foundation", "blender"))
-					places.push_back(installation / c_ProgramName);
-				places.push_back(programs / "Steam" / "steamapps" / "common" / "Blender" / c_ProgramName);
+				if (const std::optional<std::string> folder = Platform::GetEnvVar(variable); folder && !folder->empty())
+					roots.push_back(FileSystem::FromUTF8(*folder));
 			}
+			installed = GetInstallPlaces(BlenderSystem::Windows, roots, std::nullopt);
 #elif defined(ST_PLATFORM_MACOS)
-			std::vector<std::filesystem::path> folders = { "/Applications" };
-			if (const std::optional<std::filesystem::path> home = Platform::FindHomeDirectory())
-				folders.push_back(*home / "Applications");
-			for (const std::filesystem::path& folder : folders)
-			{
-				for (const std::filesystem::path& application : ListFolders(folder, "blender"))
-					places.push_back(application);
-			}
+			installed = GetInstallPlaces(BlenderSystem::MacOS, { "/" }, Platform::FindHomeDirectory());
 #else
-			std::vector<std::filesystem::path> data = { "/usr/local/share", "/usr/share" };
-			std::vector<std::filesystem::path> flatpaks = { "/var/lib/flatpak/exports/bin" };
-			if (const std::optional<std::filesystem::path> home = Platform::FindHomeDirectory())
-			{
-				data.insert(data.begin(), *home / ".local" / "share");
-				flatpaks.push_back(*home / ".local" / "share" / "flatpak" / "exports" / "bin");
-			}
-			for (const std::filesystem::path& folder : data)
-			{
-				// Written by "blender --register" for a download unpacked anywhere.
-				if (const std::optional<std::string> entry = FileSystem::ReadText(folder / "applications" / "blender.desktop"))
-				{
-					if (const std::optional<std::filesystem::path> program = ParseDesktopEntryProgram(*entry))
-						places.push_back(*program);
-				}
-			}
-			for (const std::filesystem::path& installation : ListFolders("/opt", "blender"))
-				places.push_back(installation / c_ProgramName);
-			for (const std::filesystem::path& folder : flatpaks)
-				places.push_back(folder / "org.blender.Blender");
-			places.push_back("/snap/bin/blender");
+			installed = GetInstallPlaces(BlenderSystem::Linux, { "/" }, Platform::FindHomeDirectory());
 #endif
+			places.insert(places.end(), installed.begin(), installed.end());
 			return places;
 		}
 
-		BlenderInstallation Inspect(const std::filesystem::path& program)
+		BlenderInstallation Inspect(const std::filesystem::path& program, const std::atomic<bool>& cancelled, std::chrono::milliseconds limit)
 		{
+			// How often a program that takes long is looked at, and how long its output may take after it ended.
+			constexpr std::chrono::milliseconds c_Step(25);
+			constexpr std::chrono::seconds c_OutputLimit(2);
+
 			BlenderInstallation installation;
 			installation.Program = program;
+#if defined(ST_PLATFORM_LINUX)
+			installation.Warning = DescribeSandbox(program);
+#endif
 			ProcessSpecification specification;
 			specification.Executable = program;
 			specification.Arguments = { "--version" };
 			specification.TerminateTree = true;
-			const Process::RunResult run = Process::Run(specification, c_InspectLimit);
-			if (!run.Started)
-				installation.Problem = fmt::format("It does not start: {}", run.Error);
-			else if (run.TimedOut)
-				installation.Problem = fmt::format("It did not tell its version within {} seconds. Is it Blender?", c_InspectLimit.count());
-			else if (installation.Version = ParseVersion(run.Output); !installation.Version)
+			Process process;
+			if (!process.Start(specification))
+			{
+				installation.Problem = fmt::format("It does not start: {}", process.GetLastError());
+				return installation;
+			}
+			const auto started = std::chrono::steady_clock::now();
+			std::optional<int> exitCode = process.Wait(c_Step);
+			while (!exitCode && !cancelled && std::chrono::steady_clock::now() - started < limit)
+				exitCode = process.Wait(c_Step);
+			if (!exitCode)
+			{
+				process.Terminate();
+				installation.Problem = cancelled ? std::string("It was not waited for.")
+					: fmt::format("It did not tell its version within {:g} seconds. Is it Blender?", std::chrono::duration<double>(limit).count());
+				return installation;
+			}
+			const auto ended = std::chrono::steady_clock::now();
+			while (!process.IsOutputFinished() && !cancelled && std::chrono::steady_clock::now() - ended < c_OutputLimit)
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			installation.Version = ParseVersion(process.TakeOutput());
+			if (!installation.Version)
 				installation.Problem = "It did not tell its version. Is it Blender?";
 			else if (*installation.Version < c_OldestVersion)
 				installation.Problem = fmt::format("Strata needs Blender {}.{} or newer.", c_OldestVersion.Major, c_OldestVersion.Minor);
-			installation.Warning = DescribeSandbox(program);
 			return installation;
 		}
 
-		std::vector<BlenderInstallation> FindInstallations(const std::vector<std::filesystem::path>& candidates,
-			const std::function<BlenderInstallation(const std::filesystem::path& program)>& inspect)
+		std::vector<BlenderInstallation> FindInstallations(const std::vector<std::filesystem::path>& candidates, const InspectFunction& inspect,
+			const std::atomic<bool>& cancelled)
 		{
 			std::vector<std::filesystem::path> seen;
 			std::vector<BlenderInstallation> found;
 			for (const std::filesystem::path& candidate : candidates)
 			{
+				if (cancelled)
+					break;
 				const std::optional<std::filesystem::path> program = ResolveProgram(candidate);
 				if (!program)
 					continue;
@@ -347,7 +430,7 @@ namespace Strata
 				if (std::find(seen.begin(), seen.end(), file) != seen.end())
 					continue;
 				seen.push_back(std::move(file));
-				found.push_back(inspect(*program));
+				found.push_back(inspect(*program, cancelled));
 			}
 			std::stable_sort(found.begin(), found.end(), [](const BlenderInstallation& a, const BlenderInstallation& b)
 			{
@@ -375,8 +458,10 @@ namespace Strata
 	{
 	}
 
-	// A search that still runs ends on its own; its result is dropped with its state.
-	BlenderPrograms::~BlenderPrograms() = default;
+	BlenderPrograms::~BlenderPrograms()
+	{
+		m_Cancelled->store(true);
+	}
 
 	void BlenderPrograms::Search()
 	{
@@ -384,14 +469,14 @@ namespace Strata
 			return; // Update searches again when the choice changed meanwhile
 		m_SearchedFor = GetNamedProgram();
 		m_Search = CreateRef<SearchState>();
-		JobSystem::SubmitIO([state = m_Search, machine = m_Machine, named = m_SearchedFor]()
+		JobSystem::SubmitIO([state = m_Search, machine = m_Machine, cancelled = m_CancelledView, named = m_SearchedFor]()
 		{
 			std::vector<std::filesystem::path> candidates;
 			if (!named.empty())
 				candidates.push_back(FileSystem::FromUTF8(named));
 			const std::vector<std::filesystem::path> usual = machine->GetPlaces();
 			candidates.insert(candidates.end(), usual.begin(), usual.end());
-			state->Found = Blender::FindInstallations(candidates, machine->Inspect);
+			state->Found = Blender::FindInstallations(candidates, machine->Inspect, *cancelled);
 			state->Done.store(true, std::memory_order_release);
 		});
 	}
@@ -411,14 +496,14 @@ namespace Strata
 
 	std::string BlenderPrograms::GetNamedProgram() const
 	{
-		if (std::optional<std::string> environment = Platform::GetEnvVar(Blender::c_EnvironmentVariable); environment && !environment->empty())
-			return *environment;
+		if (std::string environment = Blender::CleanProgram(Platform::GetEnvVar(Blender::c_EnvironmentVariable).value_or(std::string())); !environment.empty())
+			return environment;
 		return GetUserProgram();
 	}
 
 	BlenderSource BlenderPrograms::GetSource() const
 	{
-		if (const std::optional<std::string> environment = Platform::GetEnvVar(Blender::c_EnvironmentVariable); environment && !environment->empty())
+		if (!Blender::CleanProgram(Platform::GetEnvVar(Blender::c_EnvironmentVariable).value_or(std::string())).empty())
 			return BlenderSource::Environment;
 		if (!GetUserProgram().empty())
 			return BlenderSource::User;
@@ -464,9 +549,13 @@ namespace Strata
 	bool BlenderPrograms::SetUserProgram(const std::string& program, std::string* outError)
 	{
 		std::string error;
-		if (!program.empty() && !Blender::ResolveProgram(FileSystem::FromUTF8(program), &error))
+		const std::string named = Blender::CleanProgram(program);
+		const std::filesystem::path path = FileSystem::FromUTF8(named);
+		if (!Blender::IsLastingProgram(path))
+			return Fail(outError, fmt::format("Strata cannot use this Blender: '{}' is only part of a path", named));
+		if (!named.empty() && !Blender::ResolveProgram(path, &error))
 			return Fail(outError, fmt::format("Strata cannot use this Blender: {}", error));
-		if (!m_Preferences.Set(Blender::c_SettingsSection, { { c_ProgramKey, program } }, &error))
+		if (!m_Preferences.Set(Blender::c_SettingsSection, { { c_ProgramKey, named } }, &error))
 			return Fail(outError, fmt::format("The choice of Blender cannot be kept in the preferences: {}", error));
 		return true;
 	}

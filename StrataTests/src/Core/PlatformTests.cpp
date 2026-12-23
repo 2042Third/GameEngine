@@ -694,6 +694,10 @@ TEST_SUITE("Core.Platform")
 			CHECK(program->is_absolute());
 			CHECK(FileSystem::IsRegularFile(*program));
 		}
+		else
+		{
+			MESSAGE("No program opens .txt files here, so none was checked");
+		}
 	}
 
 	TEST_CASE("Process timeouts terminate the child")

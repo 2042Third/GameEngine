@@ -2,6 +2,8 @@
 
 #include <Strata/Core/Base.h>
 
+#include <atomic>
+#include <chrono>
 #include <compare>
 #include <cstdint>
 #include <filesystem>
@@ -49,6 +51,14 @@ namespace Strata
 
 	const char* BlenderSourceToString(BlenderSource source);
 
+	// Whose habits of installing programs Blender::GetInstallPlaces follows.
+	enum class BlenderSystem : uint8_t
+	{
+		Windows = 0,
+		MacOS,
+		Linux
+	};
+
 	// The person's Blender, which makes and changes animations of the project's characters (Blender/ holds the scripts it runs).
 	// It is always the person's program: named by STRATA_BLENDER, by their preference, or the newest found where installers put
 	// it. A project cannot name one, because a project may come from someone else and opening it must not choose what runs.
@@ -74,21 +84,39 @@ namespace Strata
 
 		// The program a path stands for: itself; blender.exe beside blender-launcher.exe (which starts it and ends, so nobody
 		// could wait for it); the program in a folder that holds one, such as an unpacked download or macOS's Blender.app.
-		// A bare name is looked up in PATH. Nothing, with the reason, when there is no such program or it is a batch file.
+		// A bare name is looked up in PATH, never among the folders and programs of the current directory. Nothing, with the
+		// reason, when there is no such program or it is a batch file.
 		std::optional<std::filesystem::path> ResolveProgram(const std::filesystem::path& path, std::string* outError = nullptr);
+		// What a person typed or pasted, without the spaces and the pair of quotes around it: Windows Explorer's Copy as Path
+		// puts quotes round every path.
+		std::string CleanProgram(std::string_view text);
+		// Whether a path names the same program wherever Strata starts: a whole one, or a bare name (looked up in PATH). A
+		// preference that names a program from the current directory would let the folder Strata starts in choose what runs.
+		bool IsLastingProgram(const std::filesystem::path& path);
 
 		// The program in a Linux desktop entry's Exec line; nothing for entries without an absolute path.
 		std::optional<std::filesystem::path> ParseDesktopEntryProgram(std::string_view entry);
+		// What a sandbox around the program means for Strata, by its path on Linux (Flatpak, Snap); empty for programs without one.
+		std::string DescribeSandbox(const std::filesystem::path& program);
+		// Where a system's installers put Blender below `roots`: Windows' "Program Files" folders; "/" on macOS and Linux, with the
+		// person's home directory. Reads the file system; not every path exists.
+		std::vector<std::filesystem::path> GetInstallPlaces(BlenderSystem system, const std::vector<std::filesystem::path>& roots,
+			const std::optional<std::filesystem::path>& home);
 		// Where Blender may be on this machine: the program registered for .blend files, the usual folders, PATH. Reads the
 		// file system; not every path exists. STRATA_BLENDER_PLACES replaces them all.
 		std::vector<std::filesystem::path> GetUsualPlaces();
 
-		// Asks a program for its version by running it, for at most 20 seconds. Never on the main thread.
-		BlenderInstallation Inspect(const std::filesystem::path& program);
+		// Asks a program for its version by running it, for at most `limit` and until `cancelled`; it is ended then. Never on the
+		// main thread.
+		BlenderInstallation Inspect(const std::filesystem::path& program, const std::atomic<bool>& cancelled,
+			std::chrono::milliseconds limit = std::chrono::seconds(20));
+		// How a program is asked for its version: Inspect, unless a test describes another machine. `cancelled` turns true when
+		// nobody waits for the answer any more (the editor closes).
+		using InspectFunction = std::function<BlenderInstallation(const std::filesystem::path& program, const std::atomic<bool>& cancelled)>;
 		// The Blenders among the candidates, each once and asked with `inspect`: usable ones first, those without a sandbox and
-		// the newest first. Never on the main thread.
-		std::vector<BlenderInstallation> FindInstallations(const std::vector<std::filesystem::path>& candidates,
-			const std::function<BlenderInstallation(const std::filesystem::path& program)>& inspect = Inspect);
+		// the newest first; no further ones are asked once it is cancelled. Never on the main thread.
+		std::vector<BlenderInstallation> FindInstallations(const std::vector<std::filesystem::path>& candidates, const InspectFunction& inspect,
+			const std::atomic<bool>& cancelled);
 
 	}
 
@@ -97,7 +125,7 @@ namespace Strata
 	struct BlenderMachine
 	{
 		std::function<std::vector<std::filesystem::path>()> GetPlaces = Blender::GetUsualPlaces;
-		std::function<BlenderInstallation(const std::filesystem::path& program)> Inspect = Blender::Inspect;
+		Blender::InspectFunction Inspect = [](const std::filesystem::path& program, const std::atomic<bool>& cancelled) { return Blender::Inspect(program, cancelled); };
 	};
 
 	// Which Blender the editor uses, and the search for the ones on this machine, which runs on an I/O job because it runs
@@ -107,6 +135,7 @@ namespace Strata
 	public:
 		// The person's choice is the preferences' Editor.Blender section; `preferences` outlives this. Without a machine: this one.
 		explicit BlenderPrograms(EditorPreferences& preferences, Ref<const BlenderMachine> machine = nullptr);
+		// A search that still runs ends soon, whatever a program does: quitting waits for it.
 		~BlenderPrograms();
 
 		BlenderPrograms(const BlenderPrograms&) = delete;
@@ -124,6 +153,8 @@ namespace Strata
 		// Changes with every finished search.
 		uint64_t GetVersion() const { return m_Version; }
 		const Ref<const BlenderMachine>& GetMachine() const { return m_Machine; }
+		// Turns true when this is destroyed: for jobs that ask a program (BlenderMachine::Inspect).
+		const Ref<const std::atomic<bool>>& GetCancelled() const { return m_CancelledView; }
 
 		// The one Strata uses, and why that one. A named program that cannot be used is still the one, with its Problem: another
 		// Blender in its place would surprise. Nothing for BlenderSource::None.
@@ -132,7 +163,8 @@ namespace Strata
 		// What the preference names (empty: the newest one found).
 		std::string GetUserProgram() const;
 		// Sets the preference (empty: the newest one found). `program` is what the person named: it must resolve
-		// (Blender::ResolveProgram). Whether it is a Blender Strata can use only running it tells: blender.setProgram asks first.
+		// (Blender::ResolveProgram) from everywhere (Blender::IsLastingProgram), and is kept clean (Blender::CleanProgram).
+		// Whether it is a Blender Strata can use only running it tells: blender.setProgram asks first.
 		bool SetUserProgram(const std::string& program, std::string* outError = nullptr);
 	private:
 		struct SearchState;
@@ -150,6 +182,8 @@ namespace Strata
 	private:
 		EditorPreferences& m_Preferences;
 		Ref<const BlenderMachine> m_Machine;
+		Ref<std::atomic<bool>> m_Cancelled = CreateRef<std::atomic<bool>>(false); // Shared with the jobs, which outlive this
+		Ref<const std::atomic<bool>> m_CancelledView = m_Cancelled;
 		Ref<SearchState> m_Search;
 		std::vector<BlenderInstallation> m_Found;
 		std::string m_SearchedFor; // GetNamedProgram when the last search began

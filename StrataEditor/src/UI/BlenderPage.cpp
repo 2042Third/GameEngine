@@ -19,8 +19,10 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Strata
@@ -42,6 +44,14 @@ namespace Strata
 			ImGui::PopTextWrapPos();
 			ImGui::PopStyleColor();
 			ImGui::PopFont();
+		}
+
+		// A problem of Blender::ResolveProgram as a sentence of its own: "There is no program '...'."
+		std::string MakeSentence(std::string problem)
+		{
+			if (!problem.empty() && problem.front() >= 'a' && problem.front() <= 'z')
+				problem.front() = static_cast<char>(problem.front() - 'a' + 'A');
+			return problem + ".";
 		}
 
 		std::string GetTitle(const BlenderInstallation& installation)
@@ -76,13 +86,17 @@ namespace Strata
 		DrawFound(context, width);
 
 		ImGui::Spacing();
+		// Choosing here would change nothing while the variable names one; DrawProgram says so.
+		const bool overridden = programs.GetSource() == BlenderSource::Environment;
 		const ImGuiStyle& style = ImGui::GetStyle();
 		const char* browseLabel = "Browse...";
 		const float buttons = UI::DialogButtonWidth(browseLabel) + UI::DialogButtonWidth("Apply") + 2.0f * style.ItemSpacing.x;
+		ImGui::BeginDisabled(overridden);
 		UI::TextField("Blender.Program", "Another Blender", m_Program, "Path of the program; empty for the newest one found", std::max(width - buttons, 1.0f));
+		ImGui::EndDisabled();
 		const bool submitted = ImGui::IsItemDeactivatedAfterEdit() && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
 		ImGui::SameLine();
-		if (UI::DialogButton("Blender.Browse", browseLabel, false, m_FilePicker))
+		if (UI::DialogButton("Blender.Browse", browseLabel, false, m_FilePicker && !overridden))
 		{
 #if defined(ST_PLATFORM_WINDOWS)
 			const std::vector<FileDialogFilter> filters = { { "Programs", "exe" } };
@@ -99,16 +113,17 @@ namespace Strata
 			}
 		}
 		ImGui::SameLine();
-		const bool changed = m_Program != programs.GetUserProgram();
+		const bool changed = !overridden && Blender::CleanProgram(m_Program) != programs.GetUserProgram();
 		if (UI::DialogButton("Blender.Apply", "Apply", true, changed && !m_Change->Pending) || (submitted && changed && !m_Change->Pending))
 			SetProgram(context, m_Program);
 
 		if (m_Change->Pending)
 			Caption("Asking it for its version...", colors.TextSecondary, width);
 		else if (!m_Change->Error.empty())
+		{
 			Caption(m_Change->Error, colors.Error, width);
-		if (programs.GetSource() == BlenderSource::Environment)
-			Caption(fmt::format("{} is set and wins over this setting.", Blender::c_EnvironmentVariable), colors.Warning, width);
+			UI::ItemProbe::Record("Blender.Error", true, 0, m_Change->Error);
+		}
 	}
 
 	void BlenderPage::DrawProgram(EditorPanelContext& context, float width)
@@ -116,11 +131,13 @@ namespace Strata
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		const BlenderPrograms& programs = context.Context.GetBlenderPrograms();
 		const std::optional<BlenderInstallation> program = programs.GetProgram();
+		const bool searching = programs.IsSearching() || !programs.HasSearched();
+		const bool overridden = programs.GetSource() == BlenderSource::Environment;
 		std::string title;
 		if (program && program->Version)
-			title = "Uses " + GetTitle(*program);
-		else if (programs.IsSearching() || !programs.HasSearched())
-			title = "Looking for Blender...";
+			title = program->IsUsable() ? "Uses " + GetTitle(*program) : GetTitle(*program) + " cannot be used";
+		else if (searching && (!program || program->Problem.empty()))
+			title = program ? "Asking Blender for its version..." : "Looking for Blender...";
 		else
 			title = program ? "This program cannot be used" : "No Blender was found";
 		UI::Heading(title);
@@ -143,19 +160,25 @@ namespace Strata
 			}
 			if (!program->Warning.empty())
 				Caption(program->Warning, colors.Warning, width);
+			if (overridden)
+			{
+				const std::string cause = fmt::format("The environment variable {} names this program. Remove it and restart Strata to choose one here.",
+					Blender::c_EnvironmentVariable);
+				Caption(cause, colors.Warning, width);
+				UI::ItemProbe::Record("Blender.Environment", true, 0, cause);
+			}
 		}
-		else if (programs.HasSearched() && !programs.IsSearching())
+		else if (!searching)
 		{
 			Caption(fmt::format("Blender is free. Strata needs version {}.{} or newer.", Blender::c_OldestVersion.Major, Blender::c_OldestVersion.Minor),
 				colors.TextSecondary, width);
 		}
-		if (!program || !program->IsUsable())
+		// Not while a good one may still be asked, nor where another would not be used.
+		const bool offered = !searching && !overridden && (!program || !program->IsUsable());
+		if (offered && UI::LinkButton("Blender.Download", "Download it from blender.org", nullptr, c_DownloadPage)
+			&& !Platform::OpenWithDefaultApplication(c_DownloadPage))
 		{
-			if (programs.HasSearched() && UI::LinkButton("Blender.Download", "Download it from blender.org", nullptr, c_DownloadPage)
-				&& !Platform::OpenWithDefaultApplication(c_DownloadPage))
-			{
-				ST_WARN("The system has no browser to open {} with", c_DownloadPage);
-			}
+			ST_WARN("The system has no browser to open {} with", c_DownloadPage);
 		}
 	}
 
@@ -166,11 +189,13 @@ namespace Strata
 		const std::vector<BlenderInstallation>& found = programs.GetFound();
 		const std::string userProgram = programs.GetUserProgram();
 
-		Caption(found.empty() ? "On this machine:" : "On this machine (click to use):", colors.TextSecondary, width);
+		const bool overridden = programs.GetSource() == BlenderSource::Environment;
+		Caption(found.empty() || overridden ? "On this machine:" : "On this machine (click to use):", colors.TextSecondary, width);
 		const float nameWidth = ImGui::GetFontSize() * c_NameWidthInFontSizes;
 		// One line of the list: a name, then a path or a word, shortened at its start where it is too long.
-		const auto drawRow = [&](std::string_view probe, const std::string& name, const std::string& detail, bool selected, bool usable, const std::string& tooltip)
+		const auto drawRow = [&](std::string_view probe, const std::string& name, const std::string& detail, bool selected, bool works, const std::string& tooltip)
 		{
+			const bool usable = works && !overridden;
 			ImGui::PushID(probe.data(), probe.data() + probe.size());
 			const ImVec2 start = ImGui::GetCursorScreenPos();
 			UI::PushSelectionColors(selected);
@@ -195,7 +220,7 @@ namespace Strata
 		};
 
 		std::optional<std::string> chosen;
-		if (!found.empty() && drawRow("Blender.Newest", "Newest", "the newest of these, also one you install later", userProgram.empty(), true,
+		if (!found.empty() && drawRow("Blender.Newest", "Newest", "the newest of these, also one you install later", userProgram.empty() && !overridden, true,
 			"Strata uses the newest Blender it finds on this machine"))
 		{
 			chosen = std::string();
@@ -206,7 +231,7 @@ namespace Strata
 			const BlenderInstallation& installation = found[index];
 			const std::string path = FileSystem::ToUTF8(installation.Program);
 			const std::string& note = installation.Problem.empty() ? installation.Warning : installation.Problem;
-			const bool selected = !userProgram.empty() && current && current->Program == installation.Program;
+			const bool selected = (overridden || !userProgram.empty()) && current && current->Program == installation.Program;
 			if (drawRow(UI::NumberedProbeKey("Blender.Found.", index), GetTitle(installation), path, selected, installation.IsUsable(), note.empty() ? path : path + "\n" + note))
 				chosen = path;
 		}
@@ -221,7 +246,21 @@ namespace Strata
 	void BlenderPage::SetProgram(EditorPanelContext& context, const std::string& program)
 	{
 		m_Change = CreateRef<Change>();
-		m_Change->Pending = context.Runner.Run(context.Context, context.Commands, "blender.setProgram", { { "program", program } },
+		// Checked here first: the command's refusals are written for its callers.
+		const std::string named = Blender::CleanProgram(program);
+		const std::filesystem::path path = FileSystem::FromUTF8(named);
+		std::string problem;
+		if (!Blender::IsLastingProgram(path))
+			problem = fmt::format("'{}' is only part of a path", named);
+		else if (!named.empty())
+			Blender::ResolveProgram(path, &problem);
+		if (!problem.empty())
+		{
+			m_Change->Error = MakeSentence(std::move(problem)) + (m_FilePicker ? " Pick Blender with Browse..., or name the folder it is in."
+				: " Name the program, or the folder it is in.");
+			return;
+		}
+		m_Change->Pending = context.Runner.Run(context.Context, context.Commands, "blender.setProgram", { { "program", named } },
 			[change = m_Change](const EditorCommandResult& result)
 		{
 			change->Pending = false;
