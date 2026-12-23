@@ -18,6 +18,9 @@ agent runs it, or you through StrataCLI). Nodes are named below by their type, a
 1. **Import the character** (a skinned `.glb` or `.gltf`). It brings a skeleton and its animations as clips, which the
    model's Asset tab lists. Drag the model into the scene: its root entity carries the Animator, and its meshes follow
    it.
+   To add an animation of your own to a character you did not make (the sample's robot, a downloaded one), see
+   [Importing.md](Importing.md#do-not-export-from-blender-over-a-model-you-did-not-make): exporting from Blender over
+   its file breaks the clips it has.
 2. **Set up the clips that need events or a phase.** Locomotion clips (walk, run, strafes) need their feet marked, so
    that blends keep them in step; clips that play sounds need their moments marked. See [Clips and their
    events](#clips-and-their-events).
