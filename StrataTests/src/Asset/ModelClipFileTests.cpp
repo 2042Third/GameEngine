@@ -121,6 +121,36 @@ TEST_SUITE("Asset.ModelClipFile")
 		CHECK(GetModelClipFilePath("Models/Robot.glb") == std::filesystem::path("Models/Robot.glb.stkeys"));
 	}
 
+	TEST_CASE("A new clip's key is found before anything is made, and a declined version is not taken")
+	{
+		ModelClipFile file = CreateFile();
+		const ModelClipFile before = file;
+		std::string error;
+		CHECK(file.FindKeyForNewClip("  Crouch ", GetOwnClips()) == "Crouch");
+		// The name went to another clip; the key stays with the one that had it first.
+		CHECK(file.FindKeyForNewClip("Idle", GetOwnClips()) != "Idle");
+		CHECK_FALSE(file.FindKeyForNewClip("Idle", GetOwnClips()).empty());
+		CHECK(file.FindKeyForNewClip("strafeleft", GetOwnClips(), &error).empty());
+		CHECK_FALSE(error.empty());
+		CHECK(file.FindKeyForNewClip("   ", GetOwnClips(), &error).empty());
+		CHECK(file == before);
+
+		// The model's own clip, one from Blender, and one the model does not have.
+		file.Decline("Idle", "Idle", "i1", GetOwnClips());
+		file.Decline("StrafeLeft", "StrafeLeft", "s2", GetOwnClips());
+		file.Decline("Jump", "Jump", "j1", GetOwnClips());
+		CHECK(GetNames(file) == GetNames(before));
+		const std::vector<ModelClipFile::Action> actions = { MakeAction("Idle", "i1", 5), MakeAction("StrafeLeft", "s2", 5), MakeAction("Walking", "w1", 1), MakeAction("Jump", "j1", 5) };
+		for (const ModelClipFile::ActionReport& report : Take(file, actions))
+			CHECK_MESSAGE(report.Result == (report.Key == "Walking" ? Result::Unchanged : Result::Declined), report.Key);
+		CHECK(GetNames(file) == GetNames(before));
+		CHECK(file.Find("StrafeLeft")->Keys == before.Find("StrafeLeft")->Keys);
+		// Changed again they are welcome.
+		for (const ModelClipFile::ActionReport& report : Take(file, { MakeAction("Idle", "i2", 6), MakeAction("StrafeLeft", "s3", 6), MakeAction("Walking", "w1", 1), MakeAction("Jump", "j2", 6) }))
+			CHECK_MESSAGE(report.Result == (report.Key == "Walking" ? Result::Unchanged : report.Key == "Jump" ? Result::Added : Result::Changed), report.Key);
+		CHECK(file.Find("StrafeLeft")->Keys == std::vector<uint8_t> { 6, 6, 6 });
+	}
+
 	TEST_CASE("A list of clips with a right checksum and wrong contents is refused with what is wrong")
 	{
 		const std::string unreadable = "its list of clips cannot be read";

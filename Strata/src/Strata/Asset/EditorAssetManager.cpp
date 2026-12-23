@@ -27,6 +27,7 @@
 #include <mutex>
 #include <shared_mutex>
 #include <system_error>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -3472,18 +3473,29 @@ namespace Strata
 			if (!m_Work->Owner)
 				return fail("The project was closed");
 		}
-		// Exclusive: no import reads the file, and no move takes its source away, between the check and the write.
-		std::unique_lock<std::shared_mutex> lock(m_Work->FileMutex);
-		if (!FileSystem::IsRegularFile(m_SourcePath))
-			return fail(fmt::format("'{}' is no longer where it was", FileSystem::ToUTF8(m_SourcePath.filename())));
-		const std::optional<std::vector<uint8_t>> current = FileSystem::Exists(m_Path) ? FileSystem::ReadBytes(m_Path) : std::nullopt;
-		if (current != expected || (!current && FileSystem::Exists(m_Path)))
-			return fail(fmt::format("'{}' was changed meanwhile, by another program or version control; nothing was written", name));
-		if (bytes ? !FileSystem::WriteBytes(m_Path, *bytes) : (FileSystem::Exists(m_Path) && !FileSystem::Remove(m_Path)))
-			return fail(fmt::format("Could not write '{}'", name));
-		m_WrittenSize = FileSystem::GetFileSize(m_Path).value_or(0);
-		m_WrittenTime = FileSystem::GetLastWriteTime(m_Path).value_or(0);
-		return true;
+		// On Windows a file that another program reads (a virus scanner, version control) cannot be replaced for that moment.
+		constexpr int c_Attempts = 15;
+		for (int attempt = 1;; attempt++)
+		{
+			{
+				// Exclusive: no import reads the file, and no move takes its source away, between the check and the write.
+				std::unique_lock<std::shared_mutex> lock(m_Work->FileMutex);
+				if (!FileSystem::IsRegularFile(m_SourcePath))
+					return fail(fmt::format("'{}' is no longer where it was", FileSystem::ToUTF8(m_SourcePath.filename())));
+				const std::optional<std::vector<uint8_t>> current = FileSystem::Exists(m_Path) ? FileSystem::ReadBytes(m_Path) : std::nullopt;
+				if (current != expected || (!current && FileSystem::Exists(m_Path)))
+					return fail(fmt::format("'{}' was changed meanwhile, by another program or version control; nothing was written", name));
+				if (bytes ? FileSystem::WriteBytes(m_Path, *bytes) : (!FileSystem::Exists(m_Path) || FileSystem::Remove(m_Path)))
+				{
+					m_WrittenSize = FileSystem::GetFileSize(m_Path).value_or(0);
+					m_WrittenTime = FileSystem::GetLastWriteTime(m_Path).value_or(0);
+					return true;
+				}
+			}
+			if (attempt == c_Attempts)
+				return fail(fmt::format("Could not write '{}'", name));
+			std::this_thread::sleep_for(std::chrono::milliseconds(20));
+		}
 	}
 
 	std::optional<EditorAssetManager::CompanionFile> EditorAssetManager::GetCompanion(AssetHandle source, std::string_view extension) const

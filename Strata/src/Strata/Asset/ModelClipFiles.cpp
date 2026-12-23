@@ -509,6 +509,25 @@ namespace Strata
 		return true;
 	}
 
+	std::string ModelClipFile::FindKeyForNewClip(const std::string& name, std::span<const ModelOwnClip> own, std::string* outError) const
+	{
+		const std::string trimmed = Trim(name);
+		return CheckName(*this, own, {}, trimmed, outError) ? MakeUniqueKey(*this, own, trimmed) : std::string();
+	}
+
+	void ModelClipFile::Decline(const std::string& key, const std::string& action, const std::string& fingerprint, std::span<const ModelOwnClip> own)
+	{
+		auto it = std::find_if(Clips.begin(), Clips.end(), [&key](const ModelClip& clip) { return clip.Key == key; });
+		if (it == Clips.end())
+		{
+			if (Clips.size() >= c_MaxClips)
+				return;
+			const ModelOwnClip* original = FindOwn(key, own);
+			it = Clips.insert(Clips.end(), original ? MakeOwnEntry(*original) : ModelClip { CleanText(key, c_MaxNameLength - c_NumberRoom), CleanName(action), CleanName(action) });
+		}
+		it->Declined = CleanText(fingerprint, c_MaxNameLength - c_NumberRoom);
+	}
+
 	std::string ModelClipFile::AddMirror(std::string_view key, const std::string& newName, std::span<const ModelOwnClip> own, std::string* outError)
 	{
 		const std::string name = Trim(newName);

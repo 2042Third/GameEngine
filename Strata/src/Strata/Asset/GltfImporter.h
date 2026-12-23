@@ -38,6 +38,7 @@ namespace Strata
 		GltfNodeSelection Selection = GltfNodeSelection::Imported;
 	};
 
+	class AnimationClip;
 	enum class ModelClipOrigin : uint8_t;
 	struct ModelOwnClip;
 
@@ -88,7 +89,8 @@ namespace Strata
 		// textures gray in their color channels stored as one channel. 13: KHR_materials_specular (the material's Specular).
 		// 14: IncludeNodes and ExcludeNodes. 15: skinned meshes' renderers receive no decals (MeshRendererComponent::ReceiveDecals).
 		// 16: clips beside the model (".stkeys"); cubic rotation keys on one side of the sphere.
-		uint32_t GetVersion() const override { return 16; }
+		// 17: the record names the Blender file of the clips beside the model, and whether the model has bones.
+		uint32_t GetVersion() const override { return 17; }
 		bool ReadsExternalFiles() const override { return true; }
 		// The URIs of the model's buffers and images that name files (data URIs and buffers in a .glb are no files); fails for
 		// URLs and absolute paths.
@@ -144,6 +146,13 @@ namespace Strata
 		static std::string FindMirrorSource(const nlohmann::json& importRecord, std::string_view subAssetKey);
 		// Whether that import gave the model with clips cameras or lights: such a model is worth placing without any mesh.
 		static bool HasCamerasOrLights(const nlohmann::json& importRecord);
+		// Whether the model's file has a skin, and so bones a person can pose; an animation without one moves whole objects.
+		static bool HasBones(const nlohmann::json& importRecord);
+		// The Blender file the clips beside the model come from, as its clip file names it (ModelClipFile::Blend); empty without one.
+		static std::string FindBlend(const nlohmann::json& importRecord);
+		// The clip of an action in the .glb that Blender's exporter made of it (ModelClip::Keys), in the file's own units; its channels
+		// name the file's nodes. Null, with the reason, when it holds none that can be used. Any thread.
+		static Ref<AnimationClip> ReadClip(std::span<const uint8_t> glb, const std::string& action, std::string* outError = nullptr);
 	};
 
 }

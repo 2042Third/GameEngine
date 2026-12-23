@@ -122,6 +122,12 @@ namespace Strata
 		// Gives a clip another name, without the blanks around it. False, with the reason, for unknown clips and for names that are
 		// empty, too long, hold control characters or that another clip has (upper and lower case count as the same).
 		bool Rename(std::string_view key, const std::string& newName, std::span<const ModelOwnClip> own, std::string* outError = nullptr);
+		// The key a new clip of this name gets, the name without the blanks around it where that is free. Empty, with the reason, for a
+		// name Rename would refuse.
+		std::string FindKeyForNewClip(const std::string& name, std::span<const ModelOwnClip> own, std::string* outError = nullptr) const;
+		// Remembers that a person does not want an action's version: TakeActions leaves the clip as it is until the action changes
+		// again. For a key the model has no clip of, that clip is not added until then.
+		void Decline(const std::string& key, const std::string& action, const std::string& fingerprint, std::span<const ModelOwnClip> own);
 		// Adds a clip that follows another one, left and right swapped. Returns its key; empty, with the reason, when the clip
 		// is unknown or itself a mirror, or the name cannot be used.
 		std::string AddMirror(std::string_view key, const std::string& newName, std::span<const ModelOwnClip> own, std::string* outError = nullptr);

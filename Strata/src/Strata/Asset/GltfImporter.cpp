@@ -429,6 +429,37 @@ namespace Strata
 #endif
 				return !m_Context.IsCancelled() || Fail(outError, "cancelled");
 			}
+
+#if ST_WITH_ANIMATION
+			// The clip in a .glb that Blender exported, its channels named after the file's nodes (GltfImporter::ReadClip).
+			Ref<AnimationClip> RunClip(std::span<const uint8_t> glb, const std::string& action, std::string* outError)
+			{
+				m_FileData.assign(glb.begin(), glb.end());
+				std::string reason;
+				if (!Parse(reason))
+				{
+					Fail(outError, reason);
+					return nullptr;
+				}
+				if (m_Data->animations_count == 0)
+				{
+					Fail(outError, "it has no animation");
+					return nullptr;
+				}
+				std::vector<JointIndex> nodeJoints(m_Data->nodes_count, c_NoJoint);
+				for (cgltf_size node = 0; node < m_Data->nodes_count && node < c_NoJoint; node++)
+				{
+					if (!m_Data->nodes[node].name)
+						continue;
+					nodeJoints[node] = static_cast<JointIndex>(m_JointNames.size());
+					m_JointNames.emplace_back(m_Data->nodes[node].name);
+				}
+				Ref<AnimationClip> clip = CreateClip(action, *m_Data, FindAction(action), nodeJoints);
+				if (!clip)
+					Fail(outError, m_Warnings->empty() ? std::string("its animation cannot be used") : m_Warnings->back());
+				return clip;
+			}
+#endif
 		private:
 			bool Load(std::string* outError)
 			{
@@ -1813,6 +1844,8 @@ namespace Strata
 				m_Warnings = &m_Result.CompanionWarnings;
 				// Read first, whatever the model is: the import depends on it from then on, also while there is none.
 				const ModelClipFile clipFile = ReadClipFile();
+				if (!clipFile.Blend.empty())
+					m_Result.CompanionDetails["Blend"] = StringUtils::MakeValidUTF8(clipFile.Blend);
 				if (m_NodeJoints.empty())
 				{
 					// No skeleton: nothing an animation could move was imported.
@@ -1826,6 +1859,7 @@ namespace Strata
 				for (const ModelOwnClip& clip : own)
 					ownClips.push_back({ { "Key", StringUtils::MakeValidUTF8(clip.Key) }, { "Name", StringUtils::MakeValidUTF8(clip.Name) } });
 				m_Result.CompanionDetails["OwnClips"] = std::move(ownClips);
+				m_Result.CompanionDetails["Bones"] = m_Data->skins_count > 0;
 				for (cgltf_size index = 0; index < m_Data->animations_count; index++)
 				{
 					const cgltf_animation& animation = m_Data->animations[index];
@@ -1953,11 +1987,7 @@ namespace Strata
 					if (joint != joints.end())
 						nodeJoints[node] = joint->second;
 				}
-				// Exporters may add other actions that move the same bones: the one asked for goes by its name.
-				const cgltf_animation* const first = keys.m_Data->animations;
-				const cgltf_animation* const end = first + keys.m_Data->animations_count;
-				const cgltf_animation* named = std::find_if(first, end, [&clip](const cgltf_animation& candidate) { return candidate.name && clip.Action == candidate.name; });
-				const cgltf_animation& animation = named != end ? *named : *first;
+				const cgltf_animation& animation = keys.FindAction(clip.Action);
 				std::vector<std::string> unknown;
 				for (cgltf_size channel = 0; channel < animation.channels_count; channel++)
 				{
@@ -1979,6 +2009,16 @@ namespace Strata
 					Warn(fmt::format("The clip '{}' from Blender moves {}, which are no joints of the model: left out", clip.Name, names));
 				}
 				return CreateClip(clip.Name, *keys.m_Data, animation, nodeJoints);
+			}
+
+			// The animation of an action, in a file that has one at least. Exporters may add other actions that move the same bones: the
+			// one asked for goes by its name.
+			const cgltf_animation& FindAction(const std::string& action) const
+			{
+				const cgltf_animation* const first = m_Data->animations;
+				const cgltf_animation* const end = first + m_Data->animations_count;
+				const cgltf_animation* const named = std::find_if(first, end, [&action](const cgltf_animation& candidate) { return candidate.name && action == candidate.name; });
+				return named != end ? *named : *first;
 			}
 
 			// Makes the mirrored clips of the list from the clips they follow.
@@ -2732,6 +2772,33 @@ namespace Strata
 		if (!mirrors || !mirrors->is_object() || !subAssetKey.starts_with(ModelClipFile::c_SubAssetPrefix))
 			return {};
 		return JsonUtils::GetString(*mirrors, std::string(subAssetKey.substr(ModelClipFile::c_SubAssetPrefix.size())));
+	}
+
+	bool GltfImporter::HasBones(const nlohmann::json& importRecord)
+	{
+		const nlohmann::json* details = JsonUtils::Find(importRecord, "CompanionDetails");
+		return details && details->is_object() && JsonUtils::GetBool(*details, "Bones", false);
+	}
+
+	std::string GltfImporter::FindBlend(const nlohmann::json& importRecord)
+	{
+		const nlohmann::json* details = JsonUtils::Find(importRecord, "CompanionDetails");
+		return details && details->is_object() ? JsonUtils::GetString(*details, "Blend") : std::string();
+	}
+
+	Ref<AnimationClip> GltfImporter::ReadClip(std::span<const uint8_t> glb, const std::string& action, std::string* outError)
+	{
+#if ST_WITH_ANIMATION
+		const ImportContext context;
+		ImportResult ignored;
+		return GltfImport(context, ignored).RunClip(glb, action, outError);
+#else
+		(void)glb;
+		(void)action;
+		if (outError)
+			*outError = "Strata was built without animation";
+		return nullptr;
+#endif
 	}
 
 	bool GltfImporter::HasCamerasOrLights(const nlohmann::json& importRecord)

@@ -30,6 +30,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -776,6 +777,24 @@ TEST_SUITE("Asset.ModelClips")
 		CHECK(GltfImporter::HasCamerasOrLights(project.Manager->GetImportRecord(project.Model).value()));
 	}
 
+	TEST_CASE("An import knows whether a model has bones to pose, and the Blender file its clips come from")
+	{
+		ScopedJobSystem jobs;
+		nlohmann::json document = Tests::CreateSkinnedArmDocument();
+		ArmProject project("ModelClipBones", ToBytes(document));
+		CHECK(GltfImporter::HasBones(project.Manager->GetImportRecord(project.Model).value()));
+		CHECK(GltfImporter::FindBlend(project.Manager->GetImportRecord(project.Model).value()).empty());
+		ModelClipFile file;
+		file.Blend = "Arm.blend";
+		project.WriteClips(file);
+		project.Refresh();
+		CHECK(GltfImporter::FindBlend(project.Manager->GetImportRecord(project.Model).value()) == "Arm.blend");
+		// Animated nodes without a skin are no bones, whether the file has a mesh or not.
+		project.Write("Arm.gltf", ToBytes(RemoveMesh(document)));
+		project.Refresh();
+		CHECK_FALSE(GltfImporter::HasBones(project.Manager->GetImportRecord(project.Model).value()));
+	}
+
 	TEST_CASE("Changing clips keeps the model's meshes, materials, textures and the model itself loaded, and only clips look changed")
 	{
 		ScopedJobSystem jobs;
@@ -1061,6 +1080,19 @@ TEST_SUITE("Asset.ModelClips")
 		std::optional<std::vector<uint8_t>> read;
 		REQUIRE(companion->Read(read));
 		CHECK(read == bytes);
+		// A program that reads the file for a moment, as virus scanners do, does not keep it from being written.
+		{
+			std::ifstream reader(companion->GetPath(), std::ios::binary);
+			REQUIRE(reader);
+			std::thread closes([&reader]()
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds(80));
+				reader.close();
+			});
+			const bool written = companion->Write(bytes, bytes, &error);
+			closes.join();
+			CHECK_MESSAGE(written, error);
+		}
 		// Another program's change is imported by the watcher.
 		file.Clips[0].Name = "Bow";
 		project.WriteClips(file);
