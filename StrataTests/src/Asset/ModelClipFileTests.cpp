@@ -257,6 +257,22 @@ TEST_SUITE("Asset.ModelClipFile")
 		CHECK(report[0].Result == Result::Unchanged);
 		CHECK(report[1].Result == Result::Unchanged);
 		CHECK(file.Clips.size() == 2);
+
+		// Repairing bytes that are no text makes them longer, and so does the number of a second clip with a long name. The keys
+		// such clips got come back in the actions and still find them.
+		ModelClipFile broken;
+		std::vector<ModelClipFile::Action> actions = { MakeAction(std::string(1000, '\xFF'), std::string(1000, '\xFE'), 1), MakeAction(name, "a", 2), MakeAction(name, "b", 3) };
+		Take(broken, actions);
+		REQUIRE(broken.Clips.size() == 3);
+		CHECK(ModelClipFile::Deserialize(broken.Serialize()) == broken);
+		for (size_t index = 0; index < actions.size(); index++)
+			actions[index].Key = broken.Clips[index].Key;
+		for (const ModelClipFile::ActionReport& entry : Take(broken, actions))
+			CHECK(entry.Result == Result::Unchanged);
+		CHECK(broken.Clips.size() == 3);
+		std::string error;
+		REQUIRE_MESSAGE(broken.Rename(broken.Clips[1].Key, std::string(ModelClipFile::c_MaxNameLength, 'm'), {}, &error), error);
+		CHECK(ModelClipFile::Deserialize(broken.Serialize()) == broken);
 	}
 }
 

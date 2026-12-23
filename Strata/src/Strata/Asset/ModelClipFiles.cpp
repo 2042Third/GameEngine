@@ -57,12 +57,24 @@ namespace Strata
 			return it != own.end() ? &*it : nullptr;
 		}
 
+		constexpr size_t c_NumberRoom = 16; // For a number after a text, or the repair of a character that a cut split
+
+		// Text as the file can hold it: valid UTF-8 of about `limit` bytes at most. Made valid first, because that can lengthen
+		// it, and again where the cut splits a character.
+		std::string CleanText(const std::string& text, size_t limit)
+		{
+			return StringUtils::MakeValidUTF8(StringUtils::MakeValidUTF8(text).substr(0, limit));
+		}
+
 		// `name`, or "name 2", "name 3"..., whichever `taken` does not hold.
 		std::string MakeUnique(const std::string& name, const std::unordered_set<std::string>& taken)
 		{
+			if (!taken.contains(name))
+				return name;
+			const std::string base = CleanText(name, ModelClipFile::c_MaxNameLength - 2 * c_NumberRoom);
 			std::string candidate = name;
 			for (uint32_t number = 2; taken.contains(candidate); number++)
-				candidate = fmt::format("{} {}", name, number);
+				candidate = fmt::format("{} {}", base, number);
 			return candidate;
 		}
 
@@ -88,10 +100,10 @@ namespace Strata
 			return MakeUnique(name, keys);
 		}
 
-		// Text of an action as a clip's name or key: valid UTF-8, not empty, within the limit (with room for a number).
+		// Text of an action as a clip's name: never empty, half the limit at most, so that numbers after it fit.
 		std::string CleanName(const std::string& text)
 		{
-			std::string name = StringUtils::MakeValidUTF8(std::string_view(text).substr(0, ModelClipFile::c_MaxNameLength / 2));
+			std::string name = CleanText(text, ModelClipFile::c_MaxNameLength / 2);
 			return name.empty() ? std::string("Clip") : name;
 		}
 
@@ -307,7 +319,8 @@ namespace Strata
 		std::vector<NamedAction> actions;
 		actions.reserve(reported.size());
 		for (const Action& action : reported)
-			actions.push_back({ CleanName(action.Name), action.Key.empty() ? std::string() : CleanName(action.Key), action.Fingerprint.substr(0, c_MaxNameLength), &action.Keys });
+			actions.push_back({ CleanName(action.Name), CleanText(action.Key, c_MaxNameLength - c_NumberRoom),
+				CleanText(action.Fingerprint, c_MaxNameLength - c_NumberRoom), &action.Keys });
 
 		// Every clip an action can belong to: the model's own ones too, whose names in the file are what Blender's import made
 		// of them. Entries that say nothing are dropped again at the end.
