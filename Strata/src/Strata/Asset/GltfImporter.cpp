@@ -23,7 +23,7 @@
 	#include "Strata/Animation/AnimationClip.h"
 	#include "Strata/Animation/AnimationComponents.h"
 	#include "Strata/Animation/ClipAnalysis.h"
-#include "Strata/Animation/ClipMirror.h"
+	#include "Strata/Animation/ClipMirror.h"
 	#include "Strata/Animation/Skeleton.h"
 #endif
 

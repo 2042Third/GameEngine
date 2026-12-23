@@ -5,6 +5,7 @@
 #include "Strata/Animation/ClipAnalysis.h"
 #include "Strata/Animation/Graph/SampledEvents.h"
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -106,16 +107,47 @@ TEST_SUITE("Animation.ClipAnalysis")
 		CHECK(glm::length(facts.GroundVelocity - glm::vec2(0.0f, 1.0f)) < 0.01f);
 	}
 
+	TEST_CASE("A planted foot that comes off the ground for a moment lands once, wherever the clip starts")
+	{
+		const Ref<Skeleton> skeleton = Tests::CreateWalkerSkeleton();
+		// The walk over the stances starts at the first moment a foot is up: with some of these starts that is the hop itself.
+		for (int start = 0; start < 20; start++)
+		{
+			CAPTURE(start);
+			const float landing = static_cast<float>(start) / 20.0f;
+			const ClipFacts facts = Analyze(*Tests::CreateGaitClip({ .Start = landing, .Hops = 0.04f }), *skeleton);
+			CHECK(facts.Feet.size() == 4);
+			for (const ClipFootMark& mark : facts.Feet)
+			{
+				if (mark.Phase != FootPhase::LeftFootDown)
+					continue;
+				const float apart = std::abs(mark.Time - landing);
+				CHECK(std::min(apart, 1.0f - apart) < 0.03f);
+			}
+		}
+	}
+
 	TEST_CASE("Clips whose feet do not step say why, and cancelling ends the measuring")
 	{
 		const Ref<Skeleton> skeleton = Tests::CreateWalkerSkeleton();
 		CHECK(FindReason(*Tests::CreateGaitClip({ .Lift = 0.0f }), *skeleton) == "A foot never lifts");
 		CHECK(FindReason(*Tests::CreateGaitClip({ .Velocity = glm::vec2(0.0f) }), *skeleton) == "The planted feet stay where they are: the clip covers no ground");
 		CHECK(FindReason(*Tests::CreateGaitClip({ .Apart = 0.0f }), *skeleton) == "Both feet land together");
+		CHECK(FindReason(*Tests::CreateGaitClip({ .RightTurns = 2 }), *skeleton) == "The feet do not take turns");
+		CHECK(FindReason(*Tests::CreateGaitClip({ .Against = true }), *skeleton) == "The planted feet slide different ways");
+		CHECK(FindReason(*Tests::CreateGaitClip({ .Duration = 0.96f, .Strides = 12, .Down = 0.02f, .Start = 0.0f, .KeysPerSecond = 1000.0f }), *skeleton)
+			== "The feet touch the ground for a moment only");
+		CHECK(FindReason(*Tests::CreateGaitClip({ .Duration = 20.0f, .Strides = static_cast<int>(AnimationClip::c_MaxFootMarks) / 4 + 1 }), *skeleton) == "The clip has too many steps");
+		CHECK(FindReason(*Tests::CreateGaitClip({ .Velocity = glm::vec2(0.84e38f, 0.0f), .Duration = 4.0f, .Travels = true }), *skeleton) == "The feet move out of all bounds");
 		const Ref<AnimationClip> still = AnimationClip::Create("Still", { Tests::MakeChannel("Foot.L", AnimationPath::Translation, AnimationInterpolation::Linear,
 			{ 0.0f }, { 0.2f, 0.1f, 0.0f }) });
 		CHECK(FindReason(*still, *skeleton) == "The clip is a single pose");
 		CHECK(FindReason(*Tests::CreateWaveClip(), *Tests::CreateArmSkeleton()) == "The model has no left and right joint named foot or ankle");
+		// Both feet end a little ahead of where they start.
+		const Ref<AnimationClip> open = AnimationClip::Create("Open", {
+			Tests::MakeChannel("Foot.L", AnimationPath::Translation, AnimationInterpolation::Linear, { 0.0f, 1.0f }, { 0.2f, 0.1f, 0.0f, 0.2f, 0.1f, 0.6f }),
+			Tests::MakeChannel("Foot.R", AnimationPath::Translation, AnimationInterpolation::Linear, { 0.0f, 1.0f }, { -0.2f, 0.1f, 0.0f, -0.2f, 0.4f, 0.0f }) });
+		CHECK(FindReason(*open, *skeleton) == "The clip does not loop: a foot ends elsewhere than it starts");
 
 		std::string reason;
 		CHECK_FALSE(ClipAnalysis(*skeleton).Analyze(*Tests::CreateGaitClip(), &reason, []() { return true; }));
@@ -154,8 +186,22 @@ TEST_SUITE("Animation.ClipAnalysis")
 		REQUIRE_MESSAGE(clip->SetFacts(facts, &error), error);
 		CHECK(clip->GetSyncTrack().GetEventCount() == 4);
 		CHECK(clip->GetSyncTrack().GetEvent(0).ID == MakeAnimationID("LeftFootDown"));
-		CHECK(ListEvents(*clip, 0.05f, 0.2f) == "LeftFootDown Footstep");
+		CHECK(ListEvents(*clip, 0.05f, 0.2f) == "LeftFootPassing LeftFootDown Footstep");
 		CHECK(ListEvents(*clip, 0.55f, 0.7f) == "RightFootPassing RightFootDown Footstep");
+		// At every moment the feet are in one phase, before the first mark in the one that began before the clip's end.
+		for (int hundredth = 0; hundredth < 99; hundredth++)
+		{
+			const float at = (static_cast<float>(hundredth) + 0.5f) / 100.0f;
+			CAPTURE(at);
+			FootPhase phase = facts.Feet.back().Phase;
+			for (const ClipFootMark& mark : facts.Feet)
+			{
+				if (mark.Time <= at * clip->GetDuration())
+					phase = mark.Phase;
+			}
+			CHECK(ListEvents(*clip, at, at).starts_with(FootPhaseToString(phase)));
+			CHECK(ListEvents(*clip, at, at).find(' ') == std::string::npos);
+		}
 
 		const std::vector<uint8_t> cooked = clip->Serialize();
 		CHECK(cooked[4] == 2);
@@ -171,6 +217,11 @@ TEST_SUITE("Animation.ClipAnalysis")
 		CHECK_FALSE(clip->SetFacts({ { { 0.5f, FootPhase::LeftFootDown }, { 0.5f, FootPhase::RightFootDown } }, glm::vec2(1.0f) }));
 		CHECK_FALSE(clip->SetFacts({ { { 1.0f, FootPhase::LeftFootDown } }, glm::vec2(1.0f) }));
 		CHECK_FALSE(clip->SetFacts({ { { 0.5f, FootPhase::None } }, glm::vec2(1.0f) }));
+		ClipFacts crowded;
+		for (size_t mark = 0; mark <= AnimationClip::c_MaxFootMarks; mark++)
+			crowded.Feet.push_back({ static_cast<float>(mark) / static_cast<float>(AnimationClip::c_MaxFootMarks + 2), FootPhase::LeftFootDown });
+		CHECK_FALSE(clip->SetFacts(crowded, &error));
+		CHECK(error.find("foot marks") != std::string::npos);
 		CHECK_FALSE(clip->SetFacts({ { { 0.5f, FootPhase::LeftFootDown } }, glm::vec2(NAN, 0.0f) }));
 		CHECK(*clip->GetFacts() == facts); // A refusal changes nothing
 	}
@@ -183,7 +234,7 @@ TEST_SUITE("Animation.ClipAnalysis")
 		AnimationClipSetupData data;
 		data.Clip = UUID(7);
 		const auto bind = [&]() { return AnimationClipSetup::Bind(*AnimationClipSetup::Create(data), clip); };
-		CHECK(ListEvents(*bind(), 0.05f, 0.2f) == "LeftFootDown Footstep");
+		CHECK(ListEvents(*bind(), 0.05f, 0.2f) == "LeftFootPassing LeftFootDown Footstep");
 		CHECK(bind()->GetSyncTrack() == clip->GetSyncTrack());
 
 		// Events of its own: none of the clip's, whose landings still keep it in step.
@@ -206,8 +257,23 @@ TEST_SUITE("Animation.ClipAnalysis")
 		REQUIRE(facts);
 		CHECK(ClipAnalysis::Measure(*clip, *skeleton) == facts);
 		CHECK(clip->GetFacts() == nullptr); // Only measured: it raises no events
-		CHECK_FALSE(ClipAnalysis::Measure(*clip, *Tests::CreateArmSkeleton()));
+		// Why there are none is remembered too.
+		const Ref<Skeleton> arm = Tests::CreateArmSkeleton();
+		for (int time = 0; time < 2; time++)
+		{
+			std::string reason;
+			CHECK_FALSE(ClipAnalysis::Measure(*clip, *arm, &reason));
+			CHECK(reason == "The model has no left and right joint named foot or ankle");
+		}
 		CHECK(ClipAnalysis::Measure(*clip, *skeleton) == facts);
+		// Skeletons that come and go (a model imported again) do not pile up: the first asked for goes first.
+		std::vector<Ref<Skeleton>> others;
+		for (int other = 0; other < 4; other++)
+			CHECK(ClipAnalysis::Measure(*clip, *others.emplace_back(Tests::CreateWalkerSkeleton())));
+		const Ref<const ClipFacts> again = ClipAnalysis::Measure(*clip, *skeleton);
+		REQUIRE(again);
+		CHECK(again != facts);
+		CHECK(*again == *facts);
 
 		ClipFacts stored = *facts;
 		stored.GroundVelocity = glm::vec2(0.0f, 5.0f);

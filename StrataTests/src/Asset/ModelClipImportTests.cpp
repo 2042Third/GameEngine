@@ -590,6 +590,11 @@ TEST_SUITE("Asset.ModelClips")
 		for (int key = 0; key <= 30; key++)
 			times.push_back(2.0f + static_cast<float>(key) / 30.0f);
 		document["animations"][0]["samplers"][0]["input"] = Tests::AddGltfAccessor(document, times, "SCALAR", 1);
+		// The wrist joins half a second after the elbow.
+		const size_t joining = Tests::AddGltfAccessor(document, { 2.5f, 3.0f }, "SCALAR", 1);
+		const size_t moves = Tests::AddGltfAccessor(document, { 0.0f, 0.5f, 0.0f, 0.0f, 0.75f, 0.0f }, "VEC3", 3);
+		document["animations"][0]["samplers"].push_back({ { "input", joining }, { "output", moves }, { "interpolation", "LINEAR" } });
+		document["animations"][0]["channels"].push_back({ { "sampler", 1 }, { "target", { { "node", 4 }, { "path", "translation" } } } });
 		ModelClipFile file;
 		file.Clips.push_back(CreateBlenderClip("Late", "Wave", ToBytes(document)));
 		project.WriteClips(file);
@@ -598,6 +603,8 @@ TEST_SUITE("Asset.ModelClips")
 		REQUIRE(late);
 		CHECK(late->GetTimes(late->GetChannels()[0]).front() == 0.0f);
 		CHECK(late->GetDuration() == doctest::Approx(duration));
+		REQUIRE(late->GetChannels().size() == 2);
+		CHECK(late->GetTimes(late->GetChannels()[1]).front() == doctest::Approx(0.5f));
 	}
 
 	TEST_CASE("Importing the clips alone leaves what importing the whole model makes")

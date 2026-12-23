@@ -48,7 +48,7 @@ namespace Strata::Tests
 		std::vector<float> left;
 		std::vector<float> right;
 		const int keys = static_cast<int>(std::lround(options.Duration * 30.0f));
-		for (int key = 0; key <= keys; key++)
+		for (int key = 0; key <= static_cast<int>(static_cast<float>(keys) * options.Cut); key++)
 		{
 			const float time = options.Duration * static_cast<float>(key) / static_cast<float>(keys);
 			times.push_back(time);

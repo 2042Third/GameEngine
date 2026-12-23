@@ -41,17 +41,21 @@ namespace Strata::Tests
 		float Apart = 0.5f;
 		float Lift = 0.2f;
 		bool Skims = false;   // The swinging foot comes down to the ground halfway
+		float Hops = 0.0f;    // For how much of the stride the planted foot comes off the ground, halfway through its stance
+		int RightTurns = 1;   // How often the right foot goes through its gait in a stride
+		bool Against = false; // The right foot goes the other way
 		bool Travels = false; // The root moves over the ground by Velocity instead of staying on the spot
 		float KeysPerSecond = 100.0f;
+		float Cut = 1.0f;     // The part of the clip that is there: cut short, it does not loop
 	};
 
 	// Where a foot of the gait is from where it stands at rest.
 	inline glm::vec3 GetGaitOffset(const GaitOptions& options, float time, bool isLeft)
 	{
-		const float stride = options.Duration / static_cast<float>(options.Strides);
+		const float stride = options.Duration / static_cast<float>(options.Strides * (isLeft ? 1 : options.RightTurns));
 		const float phase = time / stride - options.Start - (isLeft ? 0.0f : options.Apart);
 		const float through = phase - std::floor(phase); // 0 where the foot lands
-		const glm::vec2 reach = options.Velocity * options.Down * stride * 0.5f;
+		const glm::vec2 reach = options.Velocity * options.Down * stride * (options.Against && !isLeft ? -0.5f : 0.5f);
 		float ahead = 1.0f - 2.0f * through / options.Down;
 		float lift = 0.0f;
 		if (through > options.Down)
@@ -59,6 +63,10 @@ namespace Strata::Tests
 			const float swing = (through - options.Down) / (1.0f - options.Down);
 			ahead = 2.0f * swing - 1.0f;
 			lift = options.Lift * std::abs(std::sin(swing * (options.Skims ? 2.0f : 1.0f) * 3.14159265f));
+		}
+		else if (std::abs(through - options.Down * 0.5f) < options.Hops * 0.5f)
+		{
+			lift = options.Lift;
 		}
 		return glm::vec3(reach.x * ahead, lift, reach.y * ahead);
 	}

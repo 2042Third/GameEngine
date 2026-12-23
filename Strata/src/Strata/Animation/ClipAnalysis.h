@@ -39,8 +39,9 @@ namespace Strata
 		// Nothing, with the reason in one sentence, for a clip without steps, and once `isCancelled` returns true.
 		std::optional<ClipFacts> Analyze(const AnimationClip& clip, std::string* outReason = nullptr, const std::function<bool()>& isCancelled = {}) const;
 
-		// The clip's stored facts, else what Analyze finds, measured once per clip and skeleton and shared. Null: no steps. Any thread.
-		static Ref<const ClipFacts> Measure(const AnimationClip& clip, const Skeleton& skeleton);
+		// The clip's stored facts, else what Analyze finds, measured once per clip and skeleton and shared. Null, with Analyze's
+		// reason: no steps. Any thread.
+		static Ref<const ClipFacts> Measure(const AnimationClip& clip, const Skeleton& skeleton, std::string* outReason = nullptr);
 	private:
 		const Skeleton& m_Skeleton;
 		std::array<JointIndex, 2> m_Feet = { c_NoJoint, c_NoJoint }; // Left, right

@@ -88,6 +88,19 @@ namespace Strata
 				const float landed = (static_cast<float>(sample) - 1.0f + share) * interval;
 				stances.push_back(Stance { sample, 1, landed < 0.0f ? landed + interval * static_cast<float>(samples) : landed });
 			}
+			// The walk above starts at the first sample that is not down. When that is itself such a brief lift, the stance it
+			// lies in was met twice: at the end and at the start.
+			if (stances.size() > 1)
+			{
+				Stance& last = stances.back();
+				const Stance& first = stances.front();
+				const size_t gap = (first.First + samples - (last.First + last.Count) % samples) % samples;
+				if (static_cast<float>(gap) * interval < c_JoinedGap)
+				{
+					last.Count += gap + first.Count;
+					stances.erase(stances.begin());
+				}
+			}
 			const Stance longest = *std::max_element(stances.begin(), stances.end(), [](const Stance& a, const Stance& b) { return a.Count < b.Count; });
 			const auto slide = [&positions, samples](const Stance& stance)
 			{
@@ -333,9 +346,9 @@ namespace Strata
 		return facts;
 	}
 
-	Ref<const ClipFacts> ClipAnalysis::Measure(const AnimationClip& clip, const Skeleton& skeleton)
+	Ref<const ClipFacts> ClipAnalysis::Measure(const AnimationClip& clip, const Skeleton& skeleton, std::string* outReason)
 	{
-		return clip.GetMeasuredFacts(skeleton.GetId(), [&]() { return ClipAnalysis(skeleton).Analyze(clip); });
+		return clip.GetMeasuredFacts(skeleton.GetId(), [&](std::string& reason) { return ClipAnalysis(skeleton).Analyze(clip, &reason); }, outReason);
 	}
 
 }

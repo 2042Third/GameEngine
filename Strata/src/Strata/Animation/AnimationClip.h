@@ -13,7 +13,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 namespace Strata
@@ -147,8 +146,9 @@ namespace Strata
 		bool SetFacts(ClipFacts facts, std::string* outError = nullptr);
 		// The facts stored in the clip, or null.
 		const ClipFacts* GetFacts() const { return m_Facts.get(); }
-		// The stored facts, else what `measure` finds, called once per skeleton (Skeleton::GetId) and kept (ClipAnalysis::Measure).
-		Ref<const ClipFacts> GetMeasuredFacts(uint64_t skeletonId, const std::function<std::optional<ClipFacts>()>& measure) const;
+		// The stored facts, else what `measure` finds, called once per skeleton (Skeleton::GetId) and kept with the reason it gives
+		// for finding none (ClipAnalysis::Measure).
+		Ref<const ClipFacts> GetMeasuredFacts(uint64_t skeletonId, const std::function<std::optional<ClipFacts>(std::string&)>& measure, std::string* outReason = nullptr) const;
 
 		// AnimationClipSource: the clip itself, with the sync track and the events of its facts.
 		const AnimationClip* GetAnimationClip() const override { return this; }
@@ -173,10 +173,16 @@ namespace Strata
 		Ref<const ClipFacts> m_Facts;
 		AnimationClipEventList m_FactEvents; // The facts as events
 
-		// GetMeasuredFacts' answers, by skeleton: the last few.
+		// GetMeasuredFacts' answers: the last few.
+		struct MeasuredFacts
+		{
+			uint64_t SkeletonId = 0;
+			Ref<const ClipFacts> Facts;
+			std::string Reason; // For none
+		};
 		static constexpr size_t c_MaxMeasuredSkeletons = 4;
 		mutable std::mutex m_MeasuredMutex;
-		mutable std::vector<std::pair<uint64_t, Ref<const ClipFacts>>> m_Measured;
+		mutable std::vector<MeasuredFacts> m_Measured;
 	};
 
 }

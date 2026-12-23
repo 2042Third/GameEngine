@@ -181,6 +181,14 @@ namespace Strata
 		feet.Type = AnimationEventType::Foot;
 		feet.Kind = AnimationEventTrackKind::Duration;
 		feet.IsSyncTrack = true;
+		// The phase the clip starts in, which began before its end: its first sync event is the first mark, so that the clip
+		// keeps one per mark.
+		AnimationEventTrack before;
+		before.Name = "Feet Before";
+		before.Type = AnimationEventType::Foot;
+		before.Kind = AnimationEventTrackKind::Duration;
+		if (facts.Feet.front().Time > 0.0f)
+			before.Events.push_back(AnimationClipEvent { .Duration = facts.Feet.front().Time, .Foot = facts.Feet.back().Phase });
 		AnimationEventTrack footsteps;
 		footsteps.Name = "Footsteps";
 		for (size_t index = 0; index < facts.Feet.size(); index++)
@@ -199,26 +207,31 @@ namespace Strata
 				footsteps.Events.push_back(std::move(footstep));
 			}
 		}
-		const std::array<AnimationEventTrack, 2> tracks = { std::move(feet), std::move(footsteps) };
+		const std::array<AnimationEventTrack, 3> tracks = { std::move(before), std::move(feet), std::move(footsteps) };
 		m_FactEvents = AnimationClipEventList(tracks, m_Duration);
 		m_Facts = CreateRef<const ClipFacts>(std::move(facts));
 		return true;
 	}
 
-	Ref<const ClipFacts> AnimationClip::GetMeasuredFacts(uint64_t skeletonId, const std::function<std::optional<ClipFacts>()>& measure) const
+	Ref<const ClipFacts> AnimationClip::GetMeasuredFacts(uint64_t skeletonId, const std::function<std::optional<ClipFacts>(std::string&)>& measure, std::string* outReason) const
 	{
 		if (m_Facts)
 			return m_Facts;
 		std::scoped_lock lock(m_MeasuredMutex);
-		for (const auto& [measured, facts] : m_Measured)
+		auto measured = std::find_if(m_Measured.begin(), m_Measured.end(), [skeletonId](const MeasuredFacts& item) { return item.SkeletonId == skeletonId; });
+		if (measured == m_Measured.end())
 		{
-			if (measured == skeletonId)
-				return facts;
+			MeasuredFacts item;
+			item.SkeletonId = skeletonId;
+			if (std::optional<ClipFacts> facts = measure(item.Reason))
+				item.Facts = CreateRef<const ClipFacts>(std::move(*facts));
+			if (m_Measured.size() >= c_MaxMeasuredSkeletons)
+				m_Measured.erase(m_Measured.begin());
+			measured = m_Measured.insert(m_Measured.end(), std::move(item));
 		}
-		std::optional<ClipFacts> facts = measure();
-		if (m_Measured.size() >= c_MaxMeasuredSkeletons)
-			m_Measured.erase(m_Measured.begin());
-		return m_Measured.emplace_back(skeletonId, facts ? CreateRef<const ClipFacts>(std::move(*facts)) : nullptr).second;
+		if (outReason)
+			*outReason = measured->Reason;
+		return measured->Facts;
 	}
 
 	const char* AnimationPathToString(AnimationPath path)
