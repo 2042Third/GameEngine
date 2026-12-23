@@ -294,7 +294,7 @@ namespace Strata
 			bool Read(std::optional<std::vector<uint8_t>>& outBytes, std::string* outError = nullptr) const;
 			// Replaces the file (atomically; nothing: removes it) while it still holds `expected` and its source is still beside it:
 			// another program or version control may have changed it. Fails without changing anything otherwise.
-			bool Write(const std::optional<std::vector<uint8_t>>& bytes, const std::optional<std::vector<uint8_t>>& expected, std::string* outError = nullptr) const;
+			bool Write(const std::optional<std::vector<uint8_t>>& bytes, const std::optional<std::vector<uint8_t>>& expected, std::string* outError = nullptr);
 			const std::filesystem::path& GetPath() const { return m_Path; }
 			AssetHandle GetSource() const { return m_Source; }
 		private:
@@ -303,13 +303,15 @@ namespace Strata
 			AssetHandle m_Source = UUID::Null();
 			std::filesystem::path m_SourcePath;
 			std::filesystem::path m_Path;
+			uint64_t m_WrittenSize = 0; // Of what Write left, so that ApplyCompanionWrite touches no file
+			int64_t m_WrittenTime = 0;
 		};
 		// Nothing when the asset is no source of the project or its importer has no such companion.
 		std::optional<CompanionFile> GetCompanion(AssetHandle source, std::string_view extension) const;
 		// Imports the source in the background after a companion was written (only what comes from companions, when nothing else
-		// changed). The caller waits for the import (IsImportPending) and reports a failure.
+		// changed). The caller waits for the import (IsImportPending) and reports a failure. Main thread; touches no file.
 		void ApplyCompanionWrite(const CompanionFile& file);
-		// Write and ApplyCompanionWrite in one, on the main thread (undo steps, tests).
+		// Write and ApplyCompanionWrite in one, on the main thread (tools, tests).
 		bool WriteCompanion(AssetHandle source, std::string_view extension, const std::optional<std::vector<uint8_t>>& bytes,
 			const std::optional<std::vector<uint8_t>>& expected, std::string* outError = nullptr);
 

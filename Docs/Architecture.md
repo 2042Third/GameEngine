@@ -1531,7 +1531,8 @@ handles) are in DeveloperGuide.md, "Asset pipeline". The data flow:
   before it was applied (`SourceAsset::StoredUnapplied`) makes the next one reload everything. When nothing but a companion
   changed (a model's clips in `<model>.stkeys`; `AssetImporter::GetCompanionExtensions`), `LoadCurrentImport` hands back the
   last import and `RunImport` makes only the companions' sub-assets (`ImportCompanions`): saving a clip costs reading the
-  model's file and its animations, not its meshes and textures.
+  model's file and its animations, not its meshes and textures. Such an import is admitted with an estimate of its own, ahead
+  of whole imports that wait for the memory budget, and the startup scan keeps the last import's cache files until it is done.
 - **Searches of what documents reference** (`EditorAssetManager::QueueNativeReferences`). A document changed on disk
   (the watcher's report, `asset.reimport`) is searched on an I/O job once it has not changed for
   `c_ReferenceSearchDelay` (500 ms: a file written over seconds is searched once), and a newer search cancels the one

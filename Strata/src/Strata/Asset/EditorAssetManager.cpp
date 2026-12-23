@@ -374,9 +374,18 @@ namespace Strata
 			return std::nullopt;
 		}
 
+		// `path`: the source's, relative to the asset directory.
 		std::string DescribeCompanionInTheWay(const std::filesystem::path& companion, const std::string& path)
 		{
-			return fmt::format("'{}' is there already and would become part of '{}'; move or delete it first", FileSystem::ToUTF8(companion.filename()), path);
+			const size_t folder = path.rfind('/');
+			return fmt::format("'{}{}' is there already and would become part of '{}'; move or delete it first, in your file manager (the Content Browser does not show it)",
+				folder == std::string::npos ? std::string() : path.substr(0, folder + 1), FileSystem::ToUTF8(companion.filename()), path);
+		}
+
+		bool HasCompanions(const AssetImporter& importer, const std::filesystem::path& source)
+		{
+			const std::vector<std::string> extensions = importer.GetCompanionExtensions();
+			return std::any_of(extensions.begin(), extensions.end(), [&source](const std::string& extension) { return FileSystem::Exists(GetCompanionPath(source, extension)); });
 		}
 
 		// Moves a source's companions beside its new place, all or none.
@@ -826,15 +835,16 @@ namespace Strata
 
 		// Admits a background import to run on the calling thread at once when it fits and nothing waits before it;
 		// otherwise it waits in order (false) and the calling thread is free.
-		bool AdmitOrWait(const Ref<BackgroundJob>& job, const ImportRequest& request, uint64_t estimate)
+		// `companionsOnly`: a small import a person waits for (clips saved beside a model), which goes before the others.
+		bool AdmitOrWait(const Ref<BackgroundJob>& job, const ImportRequest& request, uint64_t estimate, bool companionsOnly)
 		{
 			std::scoped_lock<std::mutex> lock(AdmissionMutex);
-			if (WaitingImports.empty() && FitsLocked(estimate))
+			if ((WaitingImports.empty() || companionsOnly) && FitsLocked(estimate))
 			{
 				AdmitLocked(estimate, true);
 				return true;
 			}
-			WaitingImports.push_back(WaitingImport { job, request, estimate });
+			WaitingImports.insert(companionsOnly ? WaitingImports.begin() : WaitingImports.end(), WaitingImport { job, request, estimate });
 			return false;
 		}
 
@@ -943,6 +953,21 @@ namespace Strata
 			return request.Importer->EstimateImportMemory(source, request.Settings);
 		}
 
+		// The estimate of an import of the companions alone: it reads the source and them, and decodes no image.
+		uint64_t EstimateCompanionImport(const ImportRequest& request) const
+		{
+			const std::filesystem::path sourcePath = ToAbsolute(request.Path);
+			std::shared_lock<std::shared_mutex> fileLock(FileMutex);
+			uint64_t estimate = FileSystem::GetFileSize(sourcePath).value_or(0);
+			for (const std::string& extension : request.Importer->GetCompanionExtensions())
+			{
+				// As AssetImporter::EstimateImportMemory counts a file that is unpacked.
+				if (const std::filesystem::path companion = GetCompanionPath(sourcePath, extension); FileSystem::IsRegularFile(companion))
+					estimate += 4 * FileSystem::GetFileSize(companion).value_or(0);
+			}
+			return estimate;
+		}
+
 		// An import for code that waits for it (scans and imports that block: tools, tests), admitted like background ones.
 		ImportOutcome RunImportBlocking(const ImportRequest& request, const std::atomic<bool>* cancel = nullptr)
 		{
@@ -976,9 +1001,11 @@ namespace Strata
 				StartAdmitted(std::move(next));
 		}
 		void StartAdmitted(WaitingImport waiting);
+		struct ImportCheck;
 		// Runs an admitted import on the calling thread (counted as running) and ends its job, then starts what the release
-		// of its estimate admits.
-		static void RunAdmitted(const Ref<BackgroundWork>& work, const Ref<BackgroundJob>& job, const ImportRequest& request, uint64_t estimate);
+		// of its estimate admits. `check`: as RunImport takes it.
+		static void RunAdmitted(const Ref<BackgroundWork>& work, const Ref<BackgroundJob>& job, const ImportRequest& request, uint64_t estimate,
+			ImportCheck* check = nullptr);
 		// The work itself, for the jobs it starts.
 		std::weak_ptr<BackgroundWork> Self;
 
@@ -1071,6 +1098,12 @@ namespace Strata
 			ImportOutcome Outcome;
 			nlohmann::json Record;
 		};
+		// What LoadCurrentImport just found of an import that is not current: Kept, or nothing when the whole source is
+		// imported. An import that waited since asks again.
+		struct ImportCheck
+		{
+			std::optional<KeptImport> Kept;
+		};
 
 		// True when the cached import matches the source; fills the outcome (sub-assets, warnings) from the record. Reads under
 		// the shared file lock; a refreshed record is written under the exclusive one, unless `cancel` is set by then (the
@@ -1085,7 +1118,8 @@ namespace Strata
 		// outcome is Cancelled: nothing is written. Otherwise the cache files and the record are published together under the
 		// exclusive file lock, after a last look at `cancel`: whoever cancels an import before it changes files under that
 		// lock (a move, a delete) never finds anything the import read before.
-		ImportOutcome RunImport(const ImportRequest& request, const std::atomic<bool>* cancel = nullptr) const;
+		// `check`: what the caller found just now (consumed), so that the source is not hashed again for it; null: found here.
+		ImportOutcome RunImport(const ImportRequest& request, const std::atomic<bool>* cancel = nullptr, ImportCheck* check = nullptr) const;
 		// The content hashes of the stored forms an asset's last import left in the cache (its own and its sub-assets'), of those
 		// that are still there. Under the file lock, shared or exclusive: the record and the files it names change together.
 		std::unordered_map<AssetHandle, uint64_t> FindStoredHashesLocked(AssetHandle handle) const;
@@ -1335,7 +1369,8 @@ namespace Strata
 				{
 					// What belongs to it comes along where the program that moved it left it behind.
 					const std::string from = moved.Path;
-					if (!FindCompanionInTheWay(*importer, ToAbsolute(from), path))
+					// The exclusive lock waits for every import that is reading: only for what has something to move.
+					if (HasCompanions(*importer, ToAbsolute(from)) && !FindCompanionInTheWay(*importer, ToAbsolute(from), path))
 					{
 						std::unique_lock<std::shared_mutex> fileLock(m_Work->FileMutex);
 						if (!MoveCompanions(*importer, ToAbsolute(from), path))
@@ -1612,6 +1647,14 @@ namespace Strata
 			{
 				for (const ImportedSubAsset& subAsset : source.Current->SubAssets)
 					valid.insert(DeriveSubAssetHandle(source.Handle, subAsset.Key));
+			}
+			else
+			{
+				// What its last import stored: when only companions changed since, or a part, the rest is kept. The next scan removes
+				// what the import no longer makes.
+				std::shared_lock<std::shared_mutex> fileLock(work.FileMutex);
+				for (const auto& [handle, hash] : work.FindStoredHashesLocked(source.Handle))
+					valid.insert(handle);
 			}
 		}
 		work.RemoveUnusedCacheFiles(valid);
@@ -2241,7 +2284,8 @@ namespace Strata
 		return false;
 	}
 
-	EditorAssetManager::ImportOutcome EditorAssetManager::BackgroundWork::RunImport(const ImportRequest& request, const std::atomic<bool>* cancel) const
+	EditorAssetManager::ImportOutcome EditorAssetManager::BackgroundWork::RunImport(const ImportRequest& request, const std::atomic<bool>* cancel,
+		ImportCheck* check) const
 	{
 		ST_PROFILE_FUNCTION();
 		const std::filesystem::path sourcePath = ToAbsolute(request.Path);
@@ -2262,7 +2306,11 @@ namespace Strata
 		outcome.Handle = request.Handle;
 		// The last import, when only companions changed since: what does not come from them is kept as it is.
 		std::optional<KeptImport> kept;
-		if (!request.Force && !request.Importer->GetCompanionExtensions().empty())
+		if (check)
+		{
+			kept = std::move(check->Kept);
+		}
+		else if (!request.Force && !request.Importer->GetCompanionExtensions().empty())
 		{
 			ImportOutcome current;
 			LoadCurrentImport(request, current, cancel, &kept);
@@ -2646,12 +2694,12 @@ namespace Strata
 	}
 
 	void EditorAssetManager::BackgroundWork::RunAdmitted(const Ref<BackgroundWork>& work, const Ref<BackgroundJob>& job, const ImportRequest& request,
-		uint64_t estimate)
+		uint64_t estimate, ImportCheck* check)
 	{
 		ImportOutcome outcome;
 		try
 		{
-			outcome = work->RunImport(request, &job->Cancel);
+			outcome = work->RunImport(request, &job->Cancel, check);
 		}
 		catch (const std::exception& exception)
 		{
@@ -2704,12 +2752,14 @@ namespace Strata
 			ImportOutcome outcome;
 			try
 			{
-				if (request.Force || !work->LoadCurrentImport(request, outcome, &job->Cancel))
+				BackgroundWork::ImportCheck check;
+				if (request.Force || !work->LoadCurrentImport(request, outcome, &job->Cancel, &check.Kept))
 				{
 					// The import itself waits for room in the import memory budget, without holding this thread.
-					const uint64_t estimate = work->EstimateImport(request);
-					if (work->AdmitOrWait(job, request, estimate))
-						BackgroundWork::RunAdmitted(work, job, request, estimate);
+					const bool companionsOnly = check.Kept.has_value();
+					const uint64_t estimate = companionsOnly ? work->EstimateCompanionImport(request) : work->EstimateImport(request);
+					if (work->AdmitOrWait(job, request, estimate, companionsOnly))
+						BackgroundWork::RunAdmitted(work, job, request, estimate, &check);
 					return;
 				}
 			}
@@ -3408,7 +3458,7 @@ namespace Strata
 	}
 
 	bool EditorAssetManager::CompanionFile::Write(const std::optional<std::vector<uint8_t>>& bytes, const std::optional<std::vector<uint8_t>>& expected,
-		std::string* outError) const
+		std::string* outError)
 	{
 		auto fail = [outError](std::string message)
 		{
@@ -3431,6 +3481,8 @@ namespace Strata
 			return fail(fmt::format("'{}' was changed meanwhile, by another program or version control; nothing was written", name));
 		if (bytes ? !FileSystem::WriteBytes(m_Path, *bytes) : (FileSystem::Exists(m_Path) && !FileSystem::Remove(m_Path)))
 			return fail(fmt::format("Could not write '{}'", name));
+		m_WrittenSize = FileSystem::GetFileSize(m_Path).value_or(0);
+		m_WrittenTime = FileSystem::GetLastWriteTime(m_Path).value_or(0);
 		return true;
 	}
 
@@ -3453,7 +3505,7 @@ namespace Strata
 
 	void EditorAssetManager::ApplyCompanionWrite(const CompanionFile& file)
 	{
-		m_AppliedCompanions[ToRelative(file.m_Path)] = { FileSystem::GetFileSize(file.m_Path).value_or(0), FileSystem::GetLastWriteTime(file.m_Path).value_or(0) };
+		m_AppliedCompanions[ToRelative(file.m_Path)] = { file.m_WrittenSize, file.m_WrittenTime };
 		std::string error;
 		if (!QueueBackgroundImport(file.m_Source, false, &error))
 			ST_CORE_WARN("'{}' was written but not imported: {}", FileSystem::ToUTF8(file.m_Path.filename()), error);
@@ -3462,7 +3514,7 @@ namespace Strata
 	bool EditorAssetManager::WriteCompanion(AssetHandle source, std::string_view extension, const std::optional<std::vector<uint8_t>>& bytes,
 		const std::optional<std::vector<uint8_t>>& expected, std::string* outError)
 	{
-		const std::optional<CompanionFile> file = GetCompanion(source, extension);
+		std::optional<CompanionFile> file = GetCompanion(source, extension);
 		if (!file)
 		{
 			if (outError)
