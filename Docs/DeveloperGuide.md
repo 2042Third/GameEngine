@@ -1147,7 +1147,7 @@ exercised by it.
   display must have that size) and `.FirstPersonHigh1440.*` (as it ships, in a window of 2560 x 1440), each
   `GPUBusyMs` (median and 95th percentile) and `WorkMs` (median) over 6 s of the level's own demo, by the time the
   frames lasted, not by their number (`Perf::TimeWeightedPercentile`): without vsync the cheap frames that keep the
-  sun's cascades come 2.5 times as fast, and how long the cascades are kept differs from run to run (the message gives
+  sun's cascades come faster, and how long the cascades are kept differs from run to run (the message gives
   the share). `Tests::ExportFirstPersonDemo` (`Perf/FirstPersonDemo.h`) exports both games from a copy of the kit with
   a script of the tests, `StrataTests/Perf/FirstPersonDemo/PerfDemo.cpp`: it starts the demo after 15 s in the level
   and ends the game with it (in the first 10 s of a process each of the GPU's dearest stages runs up to twice as long
