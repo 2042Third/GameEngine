@@ -1,23 +1,36 @@
 #include <doctest/doctest.h>
 
+#include "Animation/AnimationTestUtils.h"
 #include "Animation/SkinnedGltf.h"
 #include "Strata/Animation/AnimationClip.h"
+#include "Strata/Animation/AnimationComponents.h"
+#include "Strata/Animation/AnimationController.h"
+#include "Strata/Animation/AnimationControllerUpgrade.h"
 #include "Strata/Animation/ClipMirror.h"
 #include "Strata/Animation/Skeleton.h"
+#include "Strata/Asset/AssetManager.h"
 #include "Strata/Asset/EditorAssetManager.h"
 #include "Strata/Asset/GltfImporter.h"
 #include "Strata/Asset/ModelClipFiles.h"
+#include "Strata/Core/Base64.h"
 #include "Strata/Core/FileSystem.h"
 #include "Strata/Core/JobSystem.h"
 #include "Strata/Core/JsonUtils.h"
 #include "Strata/Renderer/Mesh.h"
+#include "Strata/Scene/Entity.h"
+#include "Strata/Scene/Scene.h"
+#include "Strata/Scene/SceneServices.h"
 #include "TestHelpers.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <fstream>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -64,6 +77,54 @@ namespace
 		return ToBytes(document);
 	}
 
+	// Appends floats to a glTF document, in a buffer of their own; the accessor.
+	size_t AddAccessor(nlohmann::json& document, const std::vector<float>& values, const char* type, size_t components)
+	{
+		const std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(values.data()), values.size() * sizeof(float));
+		document["buffers"].push_back({ { "byteLength", bytes.size() }, { "uri", "data:application/octet-stream;base64," + Base64::Encode(bytes) } });
+		document["bufferViews"].push_back({ { "buffer", document["buffers"].size() - 1 }, { "byteLength", bytes.size() } });
+		nlohmann::json accessor = { { "bufferView", document["bufferViews"].size() - 1 }, { "componentType", 5126 }, { "count", values.size() / components }, { "type", type } };
+		if (components == 1)
+		{
+			accessor["min"] = { values.front() };
+			accessor["max"] = { values.back() };
+		}
+		document["accessors"].push_back(std::move(accessor));
+		return document["accessors"].size() - 1;
+	}
+
+	// The arm's document with its nodes in the opposite order: the same skeleton, other indices.
+	nlohmann::json ReverseNodes(nlohmann::json document)
+	{
+		const size_t count = document["nodes"].size();
+		const auto turn = [count](nlohmann::json& index) { index = count - 1 - index.get<size_t>(); };
+		std::reverse(document["nodes"].begin(), document["nodes"].end());
+		for (nlohmann::json& node : document["nodes"])
+		{
+			if (!node.contains("children"))
+				continue;
+			for (nlohmann::json& child : node["children"])
+				turn(child);
+		}
+		for (nlohmann::json& root : document["scenes"][0]["nodes"])
+			turn(root);
+		for (nlohmann::json& animation : document["animations"])
+		{
+			for (nlohmann::json& channel : animation["channels"])
+				turn(channel["target"]["node"]);
+		}
+		return document;
+	}
+
+	// The bones and animations of an arm without its mesh, as Blender's exporter writes clips alone.
+	nlohmann::json RemoveMesh(nlohmann::json document)
+	{
+		document.erase("meshes");
+		document.erase("skins");
+		document["nodes"][0] = { { "name", "Arm" } };
+		return document;
+	}
+
 	ModelClip CreateBlenderClip(const std::string& key, const std::string& name, std::vector<uint8_t> keys)
 	{
 		ModelClip clip;
@@ -84,10 +145,10 @@ namespace
 		Ref<EditorAssetManager> Manager;
 		AssetHandle Model = UUID::Null();
 
-		explicit ArmProject(const std::string& name)
+		explicit ArmProject(const std::string& name, const std::vector<uint8_t>& model = Tests::CreateSkinnedArmGltf())
 			: Root(Tests::CreateTemporaryDirectory(name)), Assets(Root / "Assets")
 		{
-			Write("Arm.gltf", Tests::CreateSkinnedArmGltf());
+			Write("Arm.gltf", model);
 			Open();
 		}
 
@@ -138,6 +199,11 @@ namespace
 			return clip->GetChannels()[0].Interpolation;
 		}
 
+		ModelClipOrigin GetOrigin(std::string_view key) const { return GltfImporter::FindClipOrigin(Manager->GetImportRecord(Model).value(), key); }
+
+		// What the model itself is stored as.
+		std::vector<uint8_t> ReadStoredModel() const { return FileSystem::ReadBytes(Root / ".strata" / "Cache" / (Model.ToString() + ".bin")).value(); }
+
 		AssetHandle Get(std::string_view key) const { return DeriveSubAssetHandle(Model, key); }
 
 		template<typename T>
@@ -155,10 +221,10 @@ namespace
 			Settle();
 		}
 
-		void QueueRefresh() const
+		void QueueRefresh(const nlohmann::json& settings = nlohmann::json::object()) const
 		{
 			std::string error;
-			REQUIRE_MESSAGE(Manager->SetImportSettingsInBackground(Model, nlohmann::json::object(), &error), error);
+			REQUIRE_MESSAGE(Manager->SetImportSettingsInBackground(Model, settings, &error), error);
 		}
 
 		// Lets reloads finish.
@@ -429,6 +495,132 @@ TEST_SUITE("Asset.ModelClips")
 		CHECK(read() == aloneStored);
 	}
 
+	TEST_CASE("What plays takes a clip's new keys where it is and keeps its state, its parameters and its events")
+	{
+		ScopedJobSystem jobs;
+		ArmProject project("ModelClipPlaying");
+		// Beside the model, one that stays as it is: what the changed one must keep doing.
+		project.Write("Reference.gltf", Tests::CreateSkinnedArmGltf());
+		project.Manager->Scan();
+		const AssetHandle reference = project.Manager->FindAssetByPath("Reference.gltf");
+		REQUIRE(reference.IsValid());
+		const auto createController = [&](AssetHandle model, const std::string& name)
+		{
+			AnimationControllerData data;
+			data.Parameters = { AnimationParameter { "Speed", AnimationParameterType::Float, 0.0f } };
+			data.States = { AnimationState { "Reaching", DeriveSubAssetHandle(model, "Animation/Reach"), 1.0f, true, {} },
+				AnimationState { "Waving", DeriveSubAssetHandle(model, "Animation/Wave"), 1.0f, true, {} } };
+			AnimationTransition transition;
+			transition.From = 0;
+			transition.To = 1;
+			transition.Conditions = { AnimationCondition { 0, AnimationConditionMode::Greater, 0.5f } };
+			transition.Duration = 0.1f;
+			data.Transitions = { transition };
+			nlohmann::json document = JsonUtils::Parse(AnimationControllerUpgrade::Upgrade(data, {}).Document).value();
+			Tests::AddStateGraphEvent(document, "Waving", "Stride");
+			project.Write(name, ToBytes(document));
+			project.Manager->Scan();
+			const AssetHandle controller = project.Manager->FindAssetByPath(name);
+			REQUIRE(project.Manager->LoadAssetSync(controller));
+			return controller;
+		};
+
+		struct ActiveManager
+		{
+			explicit ActiveManager(const Ref<AssetManagerBase>& manager) { AssetManager::SetActive(manager); }
+			~ActiveManager() { AssetManager::SetActive(nullptr); }
+		} active(project.Manager);
+		const Ref<Scene> scene = CreateRef<Scene>("Playing");
+		const auto createAnimator = [&](const std::string& name, AssetHandle model, AssetHandle controller)
+		{
+			Entity entity = scene->CreateEntity(name);
+			AnimatorComponent& animator = entity.AddComponent<AnimatorComponent>();
+			animator.Skeleton = DeriveSubAssetHandle(model, "Skeleton");
+			animator.Controller = controller;
+			animator.Clip = DeriveSubAssetHandle(model, "Animation/Wave");
+			return entity;
+		};
+		// Each kind of player: a graph, and an Animator with a clip alone.
+		const std::vector<std::pair<Entity, Entity>> players = {
+			{ createAnimator("Graph", project.Model, createController(project.Model, "Arm.stanimator")), createAnimator("Graph Reference", reference, createController(reference, "Reference.stanimator")) },
+			{ createAnimator("Clip", project.Model, UUID::Null()), createAnimator("Clip Reference", reference, UUID::Null()) } };
+		scene->OnRuntimeStart(SceneRuntimeMode::Play);
+		IAnimatorControl* control = scene->GetService<IAnimatorControl>();
+		IAnimationEventSource* events = scene->GetService<IAnimationEventSource>();
+		REQUIRE(control);
+		REQUIRE(events);
+		uint32_t strides = 0;
+		uint32_t referenceStrides = 0;
+		const AnimationEventListenerID listener = events->AddAnimationEventListener([&](const AnimationEventInfo& info)
+		{
+			if (info.Name == "Stride")
+				(info.AnimatorID == players[0].first.GetUUID() ? strides : referenceStrides)++;
+		});
+		const auto frame = [&]()
+		{
+			project.Manager->Update();
+			scene->OnUpdateRuntime(1.0f / 60.0f);
+		};
+		const auto getWrist = [&](Entity animator)
+		{
+			const std::optional<glm::mat4> transform = control->GetJointTransform(animator, "Wrist");
+			return transform ? glm::vec3((*transform)[3]) : glm::vec3(0.0f);
+		};
+		// Both are in Waving once everything is loaded.
+		CHECK(control->SetFloat(players[0].first, "Speed", 1.0f));
+		CHECK(control->SetFloat(players[0].second, "Speed", 1.0f));
+		REQUIRE(Tests::WaitUntil([&]()
+		{
+			frame();
+			return !project.Manager->HasPendingLoads() && std::all_of(players.begin(), players.end(), [&](const std::pair<Entity, Entity>& pair)
+			{
+				return control->GetNormalizedTime(pair.first) > 0.0f && control->GetNormalizedTime(pair.second) > 0.0f && !control->IsInTransition(pair.first);
+			}) && control->GetCurrentState(players[0].first) == "Waving";
+		}, std::chrono::milliseconds(15000)));
+		for (int index = 0; index < 20; index++)
+			frame();
+		// Loads may have let one start a few frames before the other: from here on the distance stays.
+		std::vector<float> ahead;
+		for (const auto& [changed, unchanged] : players)
+			ahead.push_back(control->GetNormalizedTime(changed) - control->GetNormalizedTime(unchanged));
+		const int64_t stridesAhead = static_cast<int64_t>(strides) - static_cast<int64_t>(referenceStrides);
+		REQUIRE(strides > 0);
+
+		// The elbow bent forward for the whole clip instead of waving sideways.
+		nlohmann::json document = RemoveMesh(Tests::CreateSkinnedArmDocument());
+		const float half = std::sqrt(0.5f);
+		const size_t times = AddAccessor(document, { 0.0f, 1.0f }, "SCALAR", 1);
+		const size_t values = AddAccessor(document, { half, 0, 0, half, half, 0, 0, half }, "VEC4", 4);
+		document["animations"][0]["samplers"][0] = { { "input", times }, { "output", values }, { "interpolation", "LINEAR" } };
+		ModelClipFile file;
+		file.Clips.push_back(CreateBlenderClip("Wave", "Wave", ToBytes(document)));
+		std::string error;
+		REQUIRE_MESSAGE(project.Manager->WriteCompanion(project.Model, ModelClipFile::c_Extension, file.Serialize(), std::nullopt, &error), error);
+		const auto isBentForward = [&](Entity animator) { return glm::length(getWrist(animator) - glm::vec3(0.0f, 1.0f, 1.0f)) < 1e-3f; };
+		uint32_t left = 0; // Frames in which something else than the pose changed
+		const auto check = [&]()
+		{
+			frame();
+			for (size_t index = 0; index < players.size(); index++)
+			{
+				const auto& [changed, unchanged] = players[index];
+				const float distance = control->GetNormalizedTime(changed) - control->GetNormalizedTime(unchanged) - ahead[index];
+				left += std::abs(distance) > 1e-3f || control->IsInTransition(changed) || control->GetCurrentState(changed) != control->GetCurrentState(unchanged) ? 1 : 0;
+			}
+			left += static_cast<int64_t>(strides) - static_cast<int64_t>(referenceStrides) != stridesAhead ? 1 : 0;
+		};
+		CHECK(Tests::WaitUntil([&]() { check(); return isBentForward(players[0].first) && isBentForward(players[1].first); }, std::chrono::milliseconds(15000)));
+		for (int index = 0; index < 90; index++)
+			check();
+		CHECK(left == 0);
+		CHECK(isBentForward(players[0].first));
+		CHECK(isBentForward(players[1].first));
+		CHECK(std::abs(getWrist(players[0].second).z) < 1e-3f);
+		CHECK(control->GetCurrentState(players[0].first) == "Waving");
+		events->RemoveAnimationEventListener(listener);
+		scene->OnRuntimeStop();
+	}
+
 	TEST_CASE("Clips that cannot be used leave the model its own and say why")
 	{
 		ScopedJobSystem jobs;
@@ -454,6 +646,10 @@ TEST_SUITE("Asset.ModelClips")
 		CHECK(project.HasWarning("The keys of the clip 'Reach' from Blender were not imported"));
 		CHECK(project.HasWarning("The keys of the clip 'Nod' from Blender were not imported"));
 		CHECK(project.HasWarning("mirrors 'Nod'"));
+		CHECK(project.HasWarning("The model's own clip plays as 'Reach' instead"));
+		// What people are told is what plays.
+		CHECK(project.GetOrigin("Animation/Wave") == ModelClipOrigin::Model);
+		CHECK(project.GetOrigin("Animation/Reach") == ModelClipOrigin::Model);
 
 		// Unreadable and newer files.
 		project.Write("Arm.gltf.stkeys", { 'n', 'o', 'n', 'e' });
@@ -466,6 +662,175 @@ TEST_SUITE("Asset.ModelClips")
 		project.Refresh();
 		CHECK(project.ListClips() == "Wave=Wave Reach=Reach");
 		CHECK(project.HasWarning("newer"));
+	}
+
+	TEST_CASE("Rotation keys that Blender's exporter negated play like the others, as the model's own clip and from a clip file")
+	{
+		ScopedJobSystem jobs;
+		const Tests::CubicTurn turn(true);
+		nlohmann::json document = Tests::CreateSkinnedArmDocument();
+		const size_t times = AddAccessor(document, turn.Times, "SCALAR", 1);
+		const size_t values = AddAccessor(document, turn.Values, "VEC4", 4);
+		document["animations"][0]["samplers"][0] = { { "input", times }, { "output", values }, { "interpolation", "CUBICSPLINE" } };
+		ArmProject project("ModelClipNegated", ToBytes(document));
+		ModelClipFile file;
+		file.Clips.push_back(CreateBlenderClip("Nod", "Wave", ToBytes(RemoveMesh(document))));
+		file.Clips.back().Name = "Nod";
+		project.WriteClips(file);
+		project.Refresh();
+		CHECK(project.Manager->GetImportInfo(project.Model).Warnings.empty());
+		const Ref<Skeleton> skeleton = project.Load<Skeleton>("Skeleton");
+		REQUIRE(skeleton);
+		for (const char* key : { "Animation/Wave", "Animation/Nod" })
+		{
+			CAPTURE(key);
+			const Ref<AnimationClip> clip = project.Load<AnimationClip>(key);
+			REQUIRE(clip);
+			REQUIRE(clip->GetChannels()[0].Interpolation == AnimationInterpolation::CubicSpline);
+			CHECK(Tests::CubicTurn::MeasureError(*clip, *skeleton, skeleton->FindJoint("Elbow")) < 1e-5f);
+		}
+	}
+
+	TEST_CASE("A clip's keys are found by the action's name and move joints by theirs, at the model's Scale")
+	{
+		ScopedJobSystem jobs;
+		ArmProject project("ModelClipNames");
+		project.QueueRefresh({ { "Scale", 2.0 } });
+		project.Manager->WaitForImports();
+		const Ref<AnimationClip> own = project.Load<AnimationClip>("Animation/Reach");
+		const Ref<Skeleton> skeleton = project.Load<Skeleton>("Skeleton");
+		REQUIRE(own);
+		REQUIRE(skeleton);
+		// The export holds Wave too, before the one asked for, and lists the bones the other way around.
+		ModelClipFile file;
+		file.Clips.push_back(CreateBlenderClip("Grab", "Reach", ToBytes(ReverseNodes(RemoveMesh(Tests::CreateSkinnedArmDocument())))));
+		project.WriteClips(file);
+		project.Refresh();
+		CHECK(project.Manager->GetImportInfo(project.Model).Warnings.empty());
+		REQUIRE(project.GetOrigin("Animation/Grab") == ModelClipOrigin::Blender);
+		const Ref<AnimationClip> clip = project.Load<AnimationClip>("Animation/Grab");
+		REQUIRE(clip);
+		REQUIRE(clip->GetChannels().size() == own->GetChannels().size());
+		std::vector<JointPose> expected = skeleton->GetRestPose();
+		std::vector<JointPose> actual = expected;
+		own->Sample(own->Bind(*skeleton), 1.3f, expected);
+		clip->Sample(clip->Bind(*skeleton), 1.3f, actual);
+		CHECK(expected[skeleton->FindJoint("Shoulder")].Translation.x == doctest::Approx(2.0f));
+		for (size_t joint = 0; joint < expected.size(); joint++)
+		{
+			CAPTURE(joint);
+			CHECK(glm::length(actual[joint].Translation - expected[joint].Translation) < 1e-5f);
+			CHECK(std::abs(glm::dot(actual[joint].Rotation, expected[joint].Rotation)) > 0.99999f);
+		}
+	}
+
+	TEST_CASE("The model plays its own first usable clip by default, whatever lies beside it")
+	{
+		ScopedJobSystem jobs;
+		// Wave's key times do not increase, so it cannot be used: the model alone starts with Reach.
+		nlohmann::json document = Tests::CreateSkinnedArmDocument();
+		const size_t times = AddAccessor(document, std::vector<float>(31, 0.0f), "SCALAR", 1);
+		document["animations"][0]["samplers"][0]["input"] = times;
+		ArmProject project("ModelClipDefault", ToBytes(document));
+		REQUIRE(project.ListClips() == "Reach=Reach");
+		const std::vector<uint8_t> alone = project.ReadStoredModel();
+		ModelClipFile file;
+		file.Clips.push_back(CreateBlenderClip("Wave", "Wave", CreateClipKeys("Wave")));
+		project.WriteClips(file);
+		project.Refresh();
+		CHECK(project.ListClips() == "Wave=Wave Reach=Reach");
+		CHECK(project.ReadStoredModel() == alone);
+		REQUIRE(project.Manager->ReimportAsset(project.Model));
+		CHECK(project.ListClips() == "Wave=Wave Reach=Reach");
+		CHECK(project.ReadStoredModel() == alone);
+	}
+
+	TEST_CASE("Clips beside a model that has no joints say why they do nothing")
+	{
+		ScopedJobSystem jobs;
+		nlohmann::json document = Tests::CreateSkinnedArmDocument();
+		document.erase("skins");
+		document.erase("animations");
+		document["nodes"][0].erase("skin");
+		ArmProject project("ModelClipStatic", ToBytes(document));
+		CHECK(project.Manager->GetImportInfo(project.Model).Warnings.empty());
+		ModelClipFile file;
+		file.Clips.push_back(CreateBlenderClip("Nod", "Nod", CreateClipKeys("Nod")));
+		project.WriteClips(file);
+		project.Refresh();
+		CHECK(project.ListClips().empty());
+		CHECK(project.HasWarning("the model has no joints"));
+	}
+
+	TEST_CASE("An import knows whether a file of clips also brings a camera or a light")
+	{
+		ScopedJobSystem jobs;
+		nlohmann::json document = RemoveMesh(Tests::CreateSkinnedArmDocument());
+		ArmProject project("ModelClipCamera", ToBytes(document));
+		REQUIRE(project.ListClips() == "Wave=Wave Reach=Reach");
+		CHECK_FALSE(GltfImporter::HasCamerasOrLights(project.Manager->GetImportRecord(project.Model).value()));
+		document["cameras"] = nlohmann::json::array({ { { "type", "perspective" }, { "perspective", { { "yfov", 0.8 }, { "znear", 0.1 } } } } });
+		document["nodes"][0]["camera"] = 0;
+		project.Write("Arm.gltf", ToBytes(document));
+		project.Refresh();
+		CHECK(GltfImporter::HasCamerasOrLights(project.Manager->GetImportRecord(project.Model).value()));
+	}
+
+	TEST_CASE("Changing clips keeps the model's meshes, materials, textures and the model itself loaded, and only clips look changed")
+	{
+		ScopedJobSystem jobs;
+		nlohmann::json document = Tests::CreateSkinnedArmDocument();
+		document["images"] = nlohmann::json::array({ { { "name", "Skin" }, { "uri", "data:image/png;base64," + Base64::Encode(Tests::CreateSolidPNG(4, 4, 200, 20, 20)) } } });
+		document["textures"] = nlohmann::json::array({ { { "source", 0 } } });
+		document["materials"] = nlohmann::json::array({ { { "name", "Skin" }, { "pbrMetallicRoughness", { { "baseColorTexture", { { "index", 0 } } } } } } });
+		document["meshes"][0]["primitives"][0]["material"] = 0;
+		const size_t vertices = document["accessors"][0]["count"].get<size_t>();
+		document["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"] = AddAccessor(document, std::vector<float>(vertices * 2, 0.5f), "VEC2", 2);
+		ArmProject project("ModelClipObjects", ToBytes(document));
+
+		std::vector<std::pair<AssetHandle, Ref<Asset>>> loaded = { { project.Model, project.Manager->LoadAssetSync(project.Model) } };
+		std::vector<AssetType> types;
+		for (const AssetHandle handle : project.Manager->GetImportInfo(project.Model).SubAssets)
+		{
+			loaded.emplace_back(handle, project.Manager->LoadAssetSync(handle));
+			types.push_back(project.Manager->GetAssetType(handle));
+		}
+		for (const AssetType type : { AssetType::Mesh, AssetType::Material, AssetType::Texture, AssetType::Skeleton, AssetType::AnimationClip })
+			REQUIRE(std::find(types.begin(), types.end(), type) != types.end());
+		std::vector<uint64_t> stamps;
+		for (const auto& [handle, asset] : loaded)
+		{
+			REQUIRE(asset);
+			stamps.push_back(project.Manager->GetContentStamp(handle));
+		}
+
+		ModelClipFile file;
+		file.Clips.push_back(CreateBlenderClip("Wave", "Wave", CreateClipKeys("Wave")));
+		project.WriteClips(file);
+		project.Refresh();
+		for (size_t index = 0; index < loaded.size(); index++)
+		{
+			const auto& [handle, asset] = loaded[index];
+			CAPTURE(project.Manager->GetMetadata(handle)->Name);
+			const bool changed = handle == project.Get("Animation/Wave");
+			CHECK((project.Manager->LoadAssetSync(handle) == asset) != changed);
+			CHECK((project.Manager->GetContentStamp(handle) == stamps[index]) != changed);
+		}
+	}
+
+	TEST_CASE("An asset that could not be loaded is loaded again after an import that stored the same")
+	{
+		ScopedJobSystem jobs;
+		ArmProject project("ModelClipSecondChance");
+		REQUIRE(FileSystem::Remove(project.Root / ".strata" / "Cache" / (project.Get("Mesh/0").ToString() + ".bin")));
+		CHECK_FALSE(project.Load<Mesh>("Mesh/0"));
+		REQUIRE(project.Manager->GetAssetState(project.Get("Mesh/0")) == AssetState::Failed);
+		nlohmann::json document = Tests::CreateSkinnedArmDocument();
+		document["animations"][0]["samplers"][0]["interpolation"] = "STEP";
+		project.Write("Arm.gltf", ToBytes(document));
+		project.Refresh();
+		CHECK(project.Manager->GetAssetState(project.Get("Mesh/0")) != AssetState::Failed);
+		CHECK(project.Load<Mesh>("Mesh/0"));
 	}
 
 	TEST_CASE("The clips go with their model when it moves, is copied, deleted and restored, without a new import")
@@ -561,6 +926,112 @@ TEST_SUITE("Asset.ModelClips")
 		CHECK(project.ListClips() == "Wave=Wave Reach=Reach Nod=Nod");
 	}
 
+	TEST_CASE("A folder takes the clips of its models to the trash and back, and another program can move both files")
+	{
+		ScopedJobSystem jobs;
+		ArmProject project("ModelClipFolders");
+		ModelClipFile file;
+		file.Clips.push_back(CreateBlenderClip("Nod", "Nod", CreateClipKeys("Nod")));
+		project.WriteClips(file);
+		project.Refresh();
+		const std::string clips = "Wave=Wave Reach=Reach Nod=Nod";
+		std::string error;
+		REQUIRE_MESSAGE(project.Manager->MoveAsset(project.Model, "Models/Arm.gltf", &error), error);
+		TrashedAssets trashed;
+		REQUIRE_MESSAGE(project.Manager->MoveToTrash("Models", trashed, &error), error);
+		CHECK_FALSE(FileSystem::Exists(project.Assets / "Models"));
+		REQUIRE_MESSAGE(project.Manager->RestoreFromTrash(trashed, &error), error);
+		CHECK(FileSystem::ReadBytes(project.Assets / "Models/Arm.gltf.stkeys") == file.Serialize());
+		CHECK(project.ListClips() == clips);
+
+		for (const char* extension : { "", ".meta", ".stkeys" })
+			REQUIRE(FileSystem::Rename(project.Assets / (std::string("Models/Arm.gltf") + extension), project.Assets / (std::string("Limb.gltf") + extension)));
+		project.Manager->Scan();
+		CHECK(project.Manager->GetMetadata(project.Model)->Path == "Limb.gltf");
+		CHECK(project.ListClips() == clips);
+		file.Clips[0].Name = "Bow";
+		project.WriteClips(file, "Limb.gltf.stkeys");
+		project.Refresh();
+		CHECK(project.ListClips() == "Wave=Wave Reach=Reach Nod=Bow");
+	}
+
+	TEST_CASE("A model that also reads a buffer file is imported again with its clips when their folder moves")
+	{
+		ScopedJobSystem jobs;
+		nlohmann::json document = Tests::CreateSkinnedArmDocument();
+		const std::string uri = document["buffers"][0]["uri"].get<std::string>();
+		const std::vector<uint8_t> buffer = Base64::Decode(std::string_view(uri).substr(uri.find(',') + 1)).value();
+		document["buffers"][0]["uri"] = "Arm.bin";
+		ArmProject project("ModelClipBuffer");
+		project.Write("Arm.bin", buffer);
+		project.Write("Here/Arm.bin", buffer);
+		project.Write("Arm.gltf", ToBytes(document));
+		ModelClipFile file;
+		file.Clips.push_back(CreateBlenderClip("Nod", "Nod", CreateClipKeys("Nod")));
+		project.WriteClips(file);
+		project.Refresh();
+		REQUIRE(project.ListClips() == "Wave=Wave Reach=Reach Nod=Nod");
+		std::string error;
+		REQUIRE_MESSAGE(project.Manager->MoveAsset(project.Model, "Here/Arm.gltf", &error), error);
+		project.Refresh();
+		REQUIRE_MESSAGE(project.Manager->MoveFolder("Here", "There", &error), error);
+		project.Manager->WaitForImports();
+		CHECK(FileSystem::Exists(project.Assets / "There/Arm.gltf.stkeys"));
+		CHECK(JsonUtils::GetString(project.Manager->GetImportRecord(project.Model).value(), "Source") == "There/Arm.gltf");
+		CHECK(project.Manager->GetImportInfo(project.Model).Error.empty());
+		CHECK(project.ListClips() == "Wave=Wave Reach=Reach Nod=Nod");
+	}
+
+#if defined(ST_PLATFORM_WINDOWS)
+	// Elsewhere a file that is open can be moved, and nothing else makes this one rename fail.
+	TEST_CASE("When the clips cannot be moved, the model stays where it is")
+	{
+		ScopedJobSystem jobs;
+		ArmProject project("ModelClipHeld");
+		ModelClipFile file;
+		file.Clips.push_back(CreateBlenderClip("Nod", "Nod", CreateClipKeys("Nod")));
+		project.WriteClips(file);
+		project.Refresh();
+		std::string error;
+		TrashedAssets trashed;
+		const auto isWhole = [&]()
+		{
+			return FileSystem::Exists(project.Assets / "Arm.gltf") && FileSystem::Exists(project.Assets / "Arm.gltf.meta") && FileSystem::Exists(project.Assets / "Arm.gltf.stkeys")
+				&& project.Manager->GetMetadata(project.Model).value_or(AssetMetadata()).Path == "Arm.gltf";
+		};
+		{
+			const std::ifstream held(project.Assets / "Arm.gltf.stkeys", std::ios::binary);
+			REQUIRE(held);
+			CHECK_FALSE(project.Manager->MoveAsset(project.Model, "Limb.gltf", &error));
+			CHECK_FALSE(error.empty());
+			CHECK(isWhole());
+			CHECK_FALSE(FileSystem::Exists(project.Assets / "Limb.gltf"));
+			CHECK_FALSE(FileSystem::Exists(project.Assets / "Limb.gltf.meta"));
+			CHECK_FALSE(project.Manager->MoveToTrash("Arm.gltf", trashed, &error));
+			CHECK(isWhole());
+		}
+		CHECK(project.ListClips() == "Wave=Wave Reach=Reach Nod=Nod");
+		REQUIRE_MESSAGE(project.Manager->MoveToTrash("Arm.gltf", trashed, &error), error);
+		std::filesystem::path inTrash;
+		for (const auto& entry : std::filesystem::recursive_directory_iterator(trashed.Entry))
+		{
+			if (entry.path().extension() == ".stkeys")
+				inTrash = entry.path();
+		}
+		REQUIRE_FALSE(inTrash.empty());
+		{
+			const std::ifstream held(inTrash, std::ios::binary);
+			REQUIRE(held);
+			CHECK_FALSE(project.Manager->RestoreFromTrash(trashed, &error));
+			CHECK_FALSE(FileSystem::Exists(project.Assets / "Arm.gltf"));
+			CHECK_FALSE(FileSystem::Exists(project.Assets / "Arm.gltf.meta"));
+		}
+		REQUIRE_MESSAGE(project.Manager->RestoreFromTrash(trashed, &error), error);
+		CHECK(isWhole());
+		CHECK(project.ListClips() == "Wave=Wave Reach=Reach Nod=Nod");
+	}
+#endif
+
 	TEST_CASE("Writing the clips checks what is there, imports once and is no news to the file watcher")
 	{
 		ScopedJobSystem jobs;
@@ -585,7 +1056,7 @@ TEST_SUITE("Asset.ModelClips")
 		// Not over what another program wrote; reading tells the difference between no file and none that can be read.
 		CHECK_FALSE(project.Manager->WriteCompanion(project.Model, ModelClipFile::c_Extension, std::nullopt, std::nullopt, &error));
 		CHECK(error.find("changed meanwhile") != std::string::npos);
-		const std::optional<EditorAssetManager::CompanionFile> companion = project.Manager->GetCompanion(project.Model, ModelClipFile::c_Extension);
+		std::optional<EditorAssetManager::CompanionFile> companion = project.Manager->GetCompanion(project.Model, ModelClipFile::c_Extension);
 		REQUIRE(companion);
 		std::optional<std::vector<uint8_t>> read;
 		REQUIRE(companion->Read(read));

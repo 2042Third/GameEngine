@@ -937,7 +937,10 @@ TEST_SUITE("Asset.Gltf")
 		REQUIRE(FileSystem::WriteBytes(assets / "Geometry.bin", padded));
 		const ImportOutput valid = RunImport(assets, "Model.gltf", model);
 		REQUIRE_MESSAGE(valid.Success, valid.Error);
-		REQUIRE(valid.Result.Dependencies.size() == 2);
+		// The buffer, the image, and the clips that could lie beside the model (they would be reported, not imported).
+		REQUIRE(valid.Result.Dependencies.size() == 3);
+		CHECK(valid.Result.Dependencies[2].Companion == ".stkeys");
+		CHECK_FALSE(valid.Result.Dependencies[2].Exists);
 		const ImportDependency& buffer = valid.Result.Dependencies[0];
 		CHECK(buffer.Path == (assets / "Geometry.bin").lexically_normal());
 		CHECK(buffer.Exists);

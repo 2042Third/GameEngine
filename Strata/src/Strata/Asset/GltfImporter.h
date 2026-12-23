@@ -137,8 +137,13 @@ namespace Strata
 		// The clips a model's own file has, whatever lies beside it, as its last import found them (EditorAssetManager::
 		// GetImportRecord). None for a model without a skeleton, which can have no clips.
 		static std::vector<ModelOwnClip> FindOwnClips(const nlohmann::json& importRecord);
-		// Where the clip of a sub-asset ("Animation/<key>") came from at that import; Model for what is no clip.
+		// Where the clip of a sub-asset ("Animation/<key>") came from at that import; Model for what is no clip, and for a clip
+		// whose keys from Blender could not be used, so that the model's own plays.
 		static ModelClipOrigin FindClipOrigin(const nlohmann::json& importRecord, std::string_view subAssetKey);
+		// The key of the clip a mirrored clip was made from; empty for every other one.
+		static std::string FindMirrorSource(const nlohmann::json& importRecord, std::string_view subAssetKey);
+		// Whether that import gave the model with clips cameras or lights: such a model is worth placing without any mesh.
+		static bool HasCamerasOrLights(const nlohmann::json& importRecord);
 	};
 
 }

@@ -353,6 +353,7 @@ namespace Strata
 			{
 				const ModelClipFile::ListedClip* Listed;
 				Ref<AnimationClip> Clip;
+				ModelClipOrigin Origin; // What it was made from: the model's own animation where Blender's keys could not be used
 			};
 #endif
 		public:
@@ -1809,9 +1810,17 @@ namespace Strata
 			// interpolation reproduces are reduced.
 			void ImportAnimations()
 			{
-				if (m_NodeJoints.empty())
-					return; // No skeleton: nothing an animation could move was imported
 				m_Warnings = &m_Result.CompanionWarnings;
+				// Read first, whatever the model is: the import depends on it from then on, also while there is none.
+				const ModelClipFile clipFile = ReadClipFile();
+				if (m_NodeJoints.empty())
+				{
+					// No skeleton: nothing an animation could move was imported.
+					if (std::any_of(clipFile.Clips.begin(), clipFile.Clips.end(), [](const ModelClip& clip) { return clip.Origin != ModelClipOrigin::Model; }))
+						Warn(fmt::format("The clips in '{}' were not imported: the model has no joints they could move", GetClipFileName()));
+					m_Warnings = &m_Result.Warnings;
+					return;
+				}
 				const std::vector<ModelOwnClip> own = ListClips(*m_Data);
 				nlohmann::json ownClips = nlohmann::json::array();
 				for (const ModelOwnClip& clip : own)
@@ -1824,7 +1833,12 @@ namespace Strata
 							[](const cgltf_animation_channel& channel) { return channel.target_path == cgltf_animation_path_type_weights; }))
 						m_SkippedFeatures.insert("morph target animation");
 				}
-				const ModelClipFile clipFile = ReadClipFile();
+				for (cgltf_size index = 0; index < m_Data->nodes_count; index++)
+				{
+					const cgltf_node& node = m_Data->nodes[index];
+					if (m_NodeSelection[index] == GltfNodeSelection::Imported && ((node.camera && m_Settings.ImportCameras) || (node.light && m_Settings.ImportLights)))
+						m_Result.CompanionDetails["CamerasOrLights"] = true;
+				}
 
 				const std::vector<ModelClipFile::ListedClip> list = clipFile.List(own);
 				std::vector<ImportedClip> clips;
@@ -1835,13 +1849,19 @@ namespace Strata
 					// The model's own clips come first, in the file's order.
 					const cgltf_animation* animation = index < own.size() ? &m_Data->animations[index] : nullptr;
 					Ref<AnimationClip> clip;
+					ModelClipOrigin origin = listed.Origin;
 					if (listed.Origin == ModelClipOrigin::Blender)
 						clip = ReadClipKeys(*listed.Entry);
 					if (!clip && animation && !m_Context.IsCancelled())
+					{
 						clip = CreateClip(listed.Name, *m_Data, *animation, m_NodeJoints);
+						origin = ModelClipOrigin::Model;
+						if (clip && listed.Origin == ModelClipOrigin::Blender)
+							Warn(fmt::format("The model's own clip plays as '{}' instead", listed.Name));
+					}
 					if (m_Context.IsCancelled())
 						return; // Run fails the import
-					clips.push_back({ &listed, std::move(clip) });
+					clips.push_back({ &listed, std::move(clip), origin });
 				}
 				MirrorClips(clips);
 
@@ -1849,7 +1869,7 @@ namespace Strata
 				for (size_t index = 0; index < own.size() && !m_DefaultClip.IsValid(); index++)
 				{
 					bool imports = clips[index].Clip != nullptr;
-					if (imports && list[index].Origin != ModelClipOrigin::Model)
+					if (imports && clips[index].Origin != ModelClipOrigin::Model)
 					{
 						std::vector<std::string> ignored;
 						m_Warnings = &ignored;
@@ -1861,6 +1881,7 @@ namespace Strata
 				}
 
 				nlohmann::json origins = nlohmann::json::object(); // Of the clips that are not the model's own
+				nlohmann::json mirrors = nlohmann::json::object(); // What the mirrored ones were made from
 				for (const ImportedClip& clip : clips)
 				{
 					if (!clip.Clip)
@@ -1871,10 +1892,14 @@ namespace Strata
 					subAsset.Type = AssetType::AnimationClip;
 					subAsset.Data = clip.Clip->Serialize();
 					m_Result.SubAssets.push_back(std::move(subAsset));
-					if (clip.Listed->Origin != ModelClipOrigin::Model)
-						origins[StringUtils::MakeValidUTF8(clip.Listed->Key)] = ModelClipOriginToString(clip.Listed->Origin);
+					if (clip.Origin != ModelClipOrigin::Model)
+						origins[StringUtils::MakeValidUTF8(clip.Listed->Key)] = ModelClipOriginToString(clip.Origin);
+					if (clip.Origin == ModelClipOrigin::Mirror)
+						mirrors[StringUtils::MakeValidUTF8(clip.Listed->Key)] = StringUtils::MakeValidUTF8(clip.Listed->Entry->MirrorOf);
 				}
 				m_Result.CompanionDetails["Origins"] = std::move(origins);
+				if (!mirrors.empty())
+					m_Result.CompanionDetails["Mirrors"] = std::move(mirrors);
 				m_Warnings = &m_Result.Warnings;
 			}
 
@@ -1882,22 +1907,26 @@ namespace Strata
 			ModelClipFile ReadClipFile()
 			{
 				const std::optional<std::vector<uint8_t>> bytes = ReadImportCompanion(m_Context, m_Result, std::string(ModelClipFile::c_Extension));
-				const std::string name = FileSystem::ToUTF8(GetModelClipFilePath(m_Context.SourcePath).filename());
 				std::string error;
-				std::vector<std::string> damaged;
-				std::optional<ModelClipFile> file = bytes ? ModelClipFile::Deserialize(*bytes, &error, &damaged) : std::nullopt;
+				std::optional<ModelClipFile> file = bytes ? ModelClipFile::Deserialize(*bytes, &error) : std::nullopt;
 				if (bytes && !file)
-					Warn(fmt::format("The clips in '{}' were not imported: {}", name, error));
-				for (const std::string& clip : damaged)
-					Warn(fmt::format("The keys of the clip '{}' in '{}' are damaged and were not imported", clip, name));
+				{
+					Warn(fmt::format("The clips in '{}' were not imported: {}. The model has only the clips of its own file until this one is back from version control, "
+						"or opened with the Strata that wrote it", GetClipFileName(), error));
+				}
 				return file ? std::move(*file) : ModelClipFile();
 			}
+
+			std::string GetClipFileName() const { return FileSystem::ToUTF8(GetModelClipFilePath(m_Context.SourcePath).filename()); }
 
 			// A clip from the keys Blender exported for it; null, with a warning, when they cannot be used.
 			Ref<AnimationClip> ReadClipKeys(const ModelClip& clip)
 			{
 				if (clip.Keys.empty())
-					return nullptr; // Damaged (ReadClipFile said so)
+				{
+					Warn(fmt::format("The keys of the clip '{}' in '{}' are damaged and were not imported: bring the file back from version control", clip.Name, GetClipFileName()));
+					return nullptr;
+				}
 				ImportResult ignored;
 				GltfImport keys(m_Context, ignored);
 				keys.m_FileData = clip.Keys;
@@ -1965,19 +1994,24 @@ namespace Strata
 					{
 						return other.Listed->Key == listed.Entry->MirrorOf && other.Listed->Origin != ModelClipOrigin::Mirror;
 					});
-					if (source == clips.end() || !source->Clip)
+					if (source == clips.end())
 					{
 						Warn(fmt::format("The clip '{}' mirrors '{}', which the model does not have; left out", listed.Name, listed.Entry->MirrorOf));
 						continue;
 					}
+					if (!source->Clip)
+					{
+						Warn(fmt::format("The clip '{}' is left out too, because it mirrors '{}'", listed.Name, source->Listed->Name));
+						continue;
+					}
 					if (!mirror)
 						mirror.emplace(*m_Skeleton, CollectInverseBind());
-					std::optional<std::vector<AnimationChannelData>> channels = mirror->Mirror(*source->Clip, [this]() { return m_Context.IsCancelled(); });
+					std::string error;
+					std::optional<std::vector<AnimationChannelData>> channels = mirror->Mirror(*source->Clip, [this]() { return m_Context.IsCancelled(); }, &error);
 					for (size_t index = 0; channels && index < channels->size(); index++)
 						AnimationClip::ReduceKeys((*channels)[index], [this]() { return m_Context.IsCancelled(); });
 					if (m_Context.IsCancelled())
 						return;
-					std::string error = "it moves no joint of the model";
 					clip.Clip = channels ? AnimationClip::Create(listed.Name, std::move(*channels), &error) : nullptr;
 					if (!clip.Clip)
 						Warn(fmt::format("The mirrored clip '{}' was not made: {}", listed.Name, error));
@@ -2689,6 +2723,21 @@ namespace Strata
 				return origin;
 		}
 		return ModelClipOrigin::Model;
+	}
+
+	std::string GltfImporter::FindMirrorSource(const nlohmann::json& importRecord, std::string_view subAssetKey)
+	{
+		const nlohmann::json* details = JsonUtils::Find(importRecord, "CompanionDetails");
+		const nlohmann::json* mirrors = details && details->is_object() ? JsonUtils::Find(*details, "Mirrors") : nullptr;
+		if (!mirrors || !mirrors->is_object() || !subAssetKey.starts_with(ModelClipFile::c_SubAssetPrefix))
+			return {};
+		return JsonUtils::GetString(*mirrors, std::string(subAssetKey.substr(ModelClipFile::c_SubAssetPrefix.size())));
+	}
+
+	bool GltfImporter::HasCamerasOrLights(const nlohmann::json& importRecord)
+	{
+		const nlohmann::json* details = JsonUtils::Find(importRecord, "CompanionDetails");
+		return details && details->is_object() && JsonUtils::GetBool(*details, "CamerasOrLights", false);
 	}
 
 	std::vector<ModelOwnClip> GltfImporter::FindOwnClips(const nlohmann::json& importRecord)
