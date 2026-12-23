@@ -968,7 +968,8 @@ python -I Tools/Soak.py --out soak --timeout 43 -- build/windows/bin/Release/Str
   `--build`); with `fail` it fails the build with an MSVC error and a warning in its output (diagnostics, the Problems
   panel), with `fail-configure` the configure step with a CMake error. `STRATA_TEST_FAKE_BLENDER=<version>` makes it stand
   in for Blender ([Blender](#blender)): it tells that version, and runs a job by the job's own `"fake"` (`succeed`, `half`,
-  `noFile`, `refuse`, `noAnswer`, `fail`, `hang`, `wait`). `print-environment NAME...` prints variables of its environment
+  `noFile`, `refuse`, `noAnswer`, `fail`, `hang`, `flood`, `wait`); `hang` as the version never tells one.
+  `print-environment NAME...` prints variables of its environment
   (`ProcessSpecification::Environment`).
 
 ### Feature test
@@ -6520,49 +6521,63 @@ that changed. This is the part that finds Blender and runs scripts in it.
 - **Whose program.** Blender is always the person's: `STRATA_BLENDER` wins over their preference (`Editor.Blender`,
   `{ "Program": path or "" }`), which wins over the newest one found (`BlenderPrograms::GetSource`). Projects cannot name
   one, as they cannot name the external editor. A named program that does not work stays the one, with its `Problem`:
-  another Blender in its place would surprise. The oldest is 4.5 LTS (`Blender::c_OldestVersion`: slots and layers of
-  actions).
-- **Finding it** (`Editor/Blender/BlenderProgram`). `Blender::GetUsualPlaces` looks at the program registered for `.blend`
-  files (`Platform::FindAssociatedProgram`, Windows), PATH, `Program Files/Blender Foundation` and Steam; `Blender*.app` in
-  the Applications folders; on Linux the desktop entry `blender --register` writes, `/opt/blender*`, Flatpak and Snap (last,
-  with a warning: their sandbox may not see the project or the scripts). `Blender::ResolveProgram` takes what a person
-  names: the program, the folder that holds it, `Blender.app`, or `blender-launcher.exe`, which stands for `blender.exe`
-  beside it (it ends at once, so nobody could wait for it). Each one is asked with `--version`, which runs it: the search is
-  an I/O job, and nothing is looked for before someone asks (`blender.status`, the Preferences page).
+  another Blender in its place would surprise. What a person types or pastes is cleaned first (`Blender::CleanProgram`:
+  Windows Explorer copies paths in quotes), and only a whole path or a bare name is kept (`Blender::IsLastingProgram`):
+  a relative path would let the folder Strata starts in choose what runs. The oldest is 4.5 LTS
+  (`Blender::c_OldestVersion`: slots and layers of actions).
+- **Finding it** (`Editor/Blender/BlenderProgram`). `Blender::GetUsualPlaces` looks at the program registered for
+  `.blend` files (`Platform::FindAssociatedProgram`, Windows), PATH, `Program Files/Blender Foundation` and Steam;
+  `Blender*.app` in the Applications folders; on Linux the desktop entry `blender --register` writes, `/opt/blender*`,
+  Flatpak and Snap (last, with a warning: their sandbox may not see the project or the scripts).
+  `Blender::ResolveProgram` takes what a person names: the program, the folder that holds it, `Blender.app`, or
+  `blender-launcher.exe`, which stands for `blender.exe` beside it (it ends at once, so nobody could wait for it); a
+  bare name is only looked up in PATH, never in the current directory. Each one is asked with `--version`, which runs
+  it, for 20 seconds at most: the search is an I/O job, and nothing is looked for before someone asks (`blender.status`,
+  the Preferences page). `~BlenderPrograms` cancels it, because quitting waits for running jobs. The installers' folders
+  of all three systems are one function over roots (`Blender::GetInstallPlaces`), so that every system's tests cover
+  them.
 - **Commands.** `blender.status {search?}` (Query, session results, deferred while it looks) and `blender.setProgram
   {program}` (Session, deferred: the program is asked for its version before it is kept, and one that is missing, too old
-  or no Blender changes nothing). Preferences > Blender (`UI/BlenderPage`) runs them.
-- **Jobs** (`Editor/Blender/BlenderJob`, on the pattern of `ScriptBuilder`). `BlenderJobs` runs one script at a time in a
-  Blender without a window: `--background --factory-startup --disable-autoexec --offline-mode --python-exit-code 1 --python
-  <script> -- <job.json>` (`Blender::MakeBackgroundArguments`), so the person's settings and add-ons, the network and what a
-  `.blend` would run by itself stay out of it; its settings go into a folder of Strata's (`BLENDER_USER_RESOURCES`,
-  `Blender::GetUserResourcesDirectory`). A job has a private folder for its files, which is gone after `OnFinished`: move or
-  read them there. It succeeds only when Blender ended with 0, the script answered (`STRATA-RESULT ` and JSON) and every
-  file the answer names (`"file"` beside `"bytes"`) is there and whole; Blender alone also ends with 0 when it never ran the
-  script. `{"refused": sentence}` is `Refused`, for the person to read. A waiting job is replaced by a newer one with the
-  same `Key` and script, 120 seconds are the limit, and closing the project cancels them all with every process they
-  started.
+  or no Blender changes nothing). Preferences > Blender (`UI/BlenderPage`) runs them. It resolves a path itself first, to
+  say what is wrong in a person's words, and while `STRATA_BLENDER` is set it says so and offers no choice.
+- **Jobs** (`Editor/Blender/BlenderJob`, on the pattern of `ScriptBuilder`). `BlenderJobs` runs one script at a time in
+  a Blender without a window: `--background --factory-startup --disable-autoexec --offline-mode --python-exit-code 1
+  --python <script> -- <job.json>` (`Blender::MakeBackgroundArguments`), so the person's settings and add-ons, the
+  network and what a `.blend` would run by itself stay out of it; its settings go into a folder of Strata's
+  (`BLENDER_USER_RESOURCES`, `Blender::GetUserResourcesDirectory`). A job has a private folder for its files, which is
+  gone after `OnFinished`: move or read them there. It succeeds only when Blender ended with 0, the script answered
+  (`STRATA-RESULT ` and JSON) and every file the answer names (`"file"` beside `"bytes"`) is there and whole; Blender
+  alone also ends with 0 when it never ran the script. `{"refused": sentence}` is `Refused`, for the person to read. A
+  waiting job is replaced by a newer one with the same `Key` and script, 120 seconds are the limit, and closing the
+  project cancels them all with every process they started.
 - **The scripts** (`Blender/`, copied beside the editor by the `StrataBlenderScripts` target;
-  `EditorContext::GetBlenderScriptsDirectory`) are under **GPL-3.0-or-later**, as Blender asks of scripts that use `bpy`:
-  the folder's `README.md` says so, `LICENSE` is the text, every file begins with its SPDX line and `ThirdPartyNotices.md`
-  has a section. Never copy code between them and the rest of Strata. `strata_prepare.py` makes the `.blend`,
-  `strata_export.py` writes the changed clips, `strata_session.py` runs in the person's window; each one's docstring is its
-  contract (job, answer, files). What a script can decide without Blender goes into `strata_rules.py` or `strata_gltf.py`,
-  which tests can run.
-- **Checking them.** `StrataTools.BlenderScripts` (`Tools/CheckBlender.py selftest`) needs no Blender. Before a change to
-  `Blender/` is committed, and when a new Blender appears, run `python Tools/CheckBlender.py run --blender <blender>
-  [--blender <another>]` with the oldest and the newest one: it prepares the Third-Person robot, edits it as a person would,
-  exports, and compares every joint of every clip (0.005 units at most), with a root that deforms nothing, a changed frame
-  rate, a lost `.blend`, drivers with scripts, a renamed bone and a newer file among its cases. About 20 seconds for each
-  Blender. No test runs it (tests depend on no program outside the build), and never on the person's own Blender: use a
-  portable download with `BLENDER_USER_RESOURCES` elsewhere, as the tool does.
-  The tool runs without a window, so a change to what `strata_session.py` draws is also looked at in one, at 100% and 150%:
-  the tab that opens, the button, the clip menu, a request, and what the panel says after Ctrl+S (Blender draws a sidebar
-  again only when asked, and knows its tabs only once it drew it).
-- **Tests:** `Editor.BlenderTools` (the search on machines made of files, jobs with the fake Blender), `Editor.UI.BlenderPage`.
-  The test process names a folder without a Blender in `STRATA_BLENDER_PLACES` (paths looked at in place of the machine's
-  usual places, separated as PATH's are), and so do scripted editors that must not run the installed one; tests that need
-  Blenders describe a machine (`BlenderMachine`, `EditorOptions::Blenders`).
+  `EditorContext::GetBlenderScriptsDirectory`) are under **GPL-3.0-or-later**, as Blender asks of scripts that use
+  `bpy`: the folder's `README.md` says so, `LICENSE` is the text, every file begins with its SPDX line and
+  `ThirdPartyNotices.md` has a section. Never copy code between them and the rest of Strata. `strata_prepare.py` makes
+  the `.blend`, `strata_export.py` writes the changed clips, `strata_session.py` runs in the person's window; each one's
+  docstring is its contract (job, answer, files). A clip is found by its permanent key first and by its name only when
+  no clip has that key: names are the person's to change, and one clip may be called as another one was. The files
+  between Strata and the window are written whole beside the target and moved over it; either program may hold a file
+  for a moment (on Windows a move onto an open file fails), so both try again instead of losing a save or an answer.
+  What a script can decide without Blender goes into `strata_rules.py` or `strata_gltf.py`, which tests can run.
+- **Checking them.** `StrataTools.BlenderScripts` (`Tools/CheckBlender.py selftest`) needs no Blender. Before a change
+  to `Blender/` is committed, and when a new Blender appears, run `python Tools/CheckBlender.py run --blender <blender>
+  [--blender <another>]` with the oldest and the newest one: it prepares the Third-Person robot, edits it as a person
+  would, exports, and compares every joint of every clip (0.005 units at most), with a root that deforms nothing, a
+  changed frame rate, a lost `.blend`, a locked or hidden rig, crossed names, a file that brings scripts, changed bones
+  and a newer file among its cases. About 30 seconds for each Blender (`--only <case>` runs one). No test runs it (tests
+  depend on no program outside the build), and never on the person's own Blender: use a portable download with
+  `BLENDER_USER_RESOURCES` elsewhere, as the tool does. What `strata_session.py` draws needs a window: `python
+  Tools/CheckBlender.py window --blender <blender> [--scale <x>] [--size <w>x<h>] [--keep <folder>]` (under the GPU
+  lock, 12 seconds) opens one, drags a foot with the mouse, saves, spreads and switches clips, and checks the tab, the
+  view, the timeline and what the panel drew after each step (Blender draws a sidebar again only when asked, and knows
+  its tabs only once it drew it). It leaves a picture of each step in the kept folder's `shots`: look at them at 100%
+  and at 150% (`--scale` multiplies the display's own). To run one script through the editor's job runner in a real
+  Blender: `StrataTests --strata-test-helper=blender-job <blender> <script> <job.json>`.
+- **Tests:** `Editor.BlenderTools` (the search on machines made of files, jobs with the fake Blender),
+  `Editor.UI.BlenderPage`. The test process names a folder without a Blender in `STRATA_BLENDER_PLACES` (paths looked at
+  in place of the machine's usual places, separated as PATH's are), and so do scripted editors that must not run the
+  installed one; tests that need Blenders describe a machine (`BlenderMachine`, `EditorOptions::Blenders`).
 
 ### Stepping a paused game
 

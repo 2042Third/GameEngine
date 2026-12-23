@@ -146,10 +146,12 @@ them back on the same page. **Close** or Escape closes the window.
   Problems panel, crash reports and New Script. See [Your code editor](Scripting.md#your-code-editor).
 - **Blender**: the Blender that Strata opens your characters in to change their animations. Strata looks for one when you
   open the page and uses the newest it finds, which needs to be 4.5 or newer; click another in the list to use that one.
-  If yours is somewhere else, name it under **Another Blender** (the program, Blender.app or the folder it is in) or pick it
-  with **Browse...**. **Search Again** looks for one you installed meanwhile. On Linux, prefer the download from
+  If yours is somewhere else, name it under **Another Blender** (the program, Blender.app or the folder it is in; a path copied
+  from the file manager works with its quotes) or pick it with **Browse...**. **Search Again** looks for one you installed
+  meanwhile. On Linux, prefer the download from
   [blender.org](https://www.blender.org/download/) to the Flatpak or Snap, which may not be allowed to read your project. The
-  environment variable `STRATA_BLENDER` wins over this setting.
+  environment variable `STRATA_BLENDER` wins over this setting: while it is set, the page shows the program it names, and you
+  choose here again once you removed it and restarted Strata.
 - **Interface**: the size of the editor's interface, as a percentage of the size Strata picks for your display
   (**Automatic**). It changes at once and holds when you move the window to another display. Starting the editor with
   `--ui-scale` overrides it for that session. It sizes the editor only, not the game you play in it.
