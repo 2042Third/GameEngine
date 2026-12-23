@@ -13,6 +13,7 @@
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Asset/ModelClipFiles.h>
 #include <Strata/Core/Crypto.h>
+#include <Strata/Core/FileReader.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JobSystem.h>
 #include <Strata/Core/JsonUtils.h>
@@ -106,26 +107,29 @@ namespace Strata
 			return size && time ? std::optional(BlenderFileStamp { *size, *time }) : std::nullopt;
 		}
 
-		// The SHA-256 of a file, copying it on the way when `copy` names a file; nothing when it cannot be read or written.
+		// The SHA-256 of a file, copying it on the way when `copy` names a file; nothing when it cannot be read or written. Through
+		// FileReader, which lets a save move the file away meanwhile: with a plain stream, Windows would fail the person's Ctrl+S.
 		inline std::optional<std::string> HashFile(const std::filesystem::path& path, const std::filesystem::path& copy = {})
 		{
-			std::ifstream input(path, std::ios::binary);
+			const Scope<FileReader> input = FileReader::Open(path);
 			std::ofstream output;
 			if (!copy.empty())
 				output.open(copy, std::ios::binary | std::ios::trunc);
 			if (!input || (!copy.empty() && !output))
 				return std::nullopt;
 			Sha256 hash;
-			std::vector<char> block(size_t(1) << 20);
-			while (input)
+			std::vector<uint8_t> block(size_t(1) << 20);
+			for (uint64_t offset = 0; offset < input->GetSize(); offset += block.size())
 			{
-				input.read(block.data(), static_cast<std::streamsize>(block.size()));
-				const std::streamsize count = input.gcount();
-				hash.Update(std::string_view(block.data(), static_cast<size_t>(count)));
-				if (!copy.empty() && !output.write(block.data(), count))
+				block.resize(static_cast<size_t>(std::min<uint64_t>(block.size(), input->GetSize() - offset)));
+				if (!input->ReadAt(offset, block))
+					return std::nullopt;
+				const char* text = reinterpret_cast<const char*>(block.data());
+				hash.Update(std::string_view(text, block.size()));
+				if (!copy.empty() && !output.write(text, static_cast<std::streamsize>(block.size())))
 					return std::nullopt;
 			}
-			if (!input.eof() || (!copy.empty() && !output.flush()))
+			if (!copy.empty() && !output.flush())
 				return std::nullopt;
 			const Sha256Digest digest = hash.Finalize();
 			return Crypto::ToHex(digest);

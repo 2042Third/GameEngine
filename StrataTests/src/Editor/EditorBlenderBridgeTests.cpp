@@ -7,6 +7,7 @@
 #include "TestHelpers.h"
 
 #include "Editor/Blender/BlenderBridge.h"
+#include "Editor/Blender/BlenderBridgeParts.h"
 #include "Editor/Blender/BlenderJob.h"
 #include "Editor/Blender/BlenderLink.h"
 #include "Editor/Blender/BlenderProgram.h"
@@ -20,6 +21,7 @@
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Asset/GltfImporter.h>
 #include <Strata/Asset/ModelClipFiles.h>
+#include <Strata/Core/Crypto.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Platform.h>
@@ -32,6 +34,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -565,6 +569,25 @@ TEST_SUITE("Editor.BlenderBridge")
 		CHECK(harness.ListClips() == "Wave (Model), Swing (Model), WaveRight (Mirror)");
 		harness.Save([](FakeBlend& blend) { blend.Set(FakeAction::Turn("WaveRight", 15.0f, "WaveRight")); }, { "WaveRight" });
 		CHECK(harness.Wait([&]() { return harness.ListClips() == "Wave (Model), Swing (Model), WaveRight (Blender)"; }));
+	}
+
+	TEST_CASE("Blender can save while Strata still reads the file")
+	{
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("BlenderSaveWhileRead");
+		const std::filesystem::path file = directory / "Character.blend";
+		const std::string text(size_t(32) << 20, 'x');
+		REQUIRE(FileSystem::WriteText(file, text));
+		std::optional<std::string> hash;
+		std::thread reads([&]() { hash = BlenderBridgeParts::HashFile(file, directory / "Copy.blend"); });
+		const bool started = Tests::WaitUntil([&]() { return FileSystem::GetFileSize(directory / "Copy.blend").value_or(0) > 0; }, std::chrono::seconds(30));
+		std::error_code error;
+		std::filesystem::rename(file, directory / "Character.blend1", error);
+		reads.join();
+		CHECK(started);
+		CHECK_MESSAGE(!error, error.message());
+		// What it read is the file it opened, whole.
+		CHECK(hash == Crypto::ToHex(Sha256::Hash(text)));
+		CHECK(FileSystem::ReadText(directory / "Copy.blend") == text);
 	}
 
 	TEST_CASE("A file of the person's own is linked after a look at it, and only named clips come in")

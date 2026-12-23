@@ -237,7 +237,19 @@ namespace Strata::Tests
 		nlohmann::json json = { { "rate", Rate }, { "wholeObject", WholeObject }, { "refuse", Refuse }, { "restsElsewhere", RestsElsewhere }, { "wait", Wait }, { "actions", nlohmann::json::array() } };
 		for (const FakeAction& action : Actions)
 			json["actions"].push_back({ { "name", action.Name }, { "key", action.Key }, { "fingerprint", action.Fingerprint }, { "clip", action.Clip } });
-		return FileSystem::WriteText(path, JsonUtils::Dump(json));
+		// As Blender saves: a new file beside it, then the old one becomes the backup and the new one takes its name.
+		std::filesystem::path written = path;
+		written += "@";
+		std::filesystem::path backup = path;
+		backup += "1";
+		if (!FileSystem::WriteText(written, JsonUtils::Dump(json)))
+			return false;
+		std::error_code error;
+		if (FileSystem::Exists(path))
+			std::filesystem::rename(path, backup, error);
+		if (!error)
+			std::filesystem::rename(written, path, error);
+		return !error;
 	}
 
 	FakeAction* FakeBlend::Find(std::string_view name)

@@ -200,7 +200,7 @@ namespace Strata
 				if (!work.Looked->Error.empty())
 					return Fail(context, model, work.Looked->Error);
 				const SyncWork::Files& files = work.Looked->Result;
-				if (files.Gone && !work.Automatic)
+				if (files.Gone && !work.Automatic && work.Attempts > 1) // Not for the moment in which Blender replaces it
 				{
 					return Fail(context, model, work.Links || model.State.Own
 						? fmt::format("'{}' is not there", FileSystem::ToUTF8(work.Blend))
