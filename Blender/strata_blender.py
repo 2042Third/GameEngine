@@ -352,6 +352,30 @@ def new_curve(bag, path, index, group):
     return curve
 
 
+def rest_as_model(armature, action, moved):
+    """In a file whose bones rest elsewhere than the model's joints (strata_rules.check_skeleton's `moved`), what an action does not key
+    would stand where the file's bones rest: it gets one key where the model's joint does. What it keys is measured from the bone above
+    and holds as it is."""
+    slot = find_slot(armature, action)
+    keyed = {(curve.data_path, curve.array_index) for curve in slot_curves(action, slot)}
+    bag = next(strip.channelbag(slot, ensure=True) for layer in action.layers for strip in layer.strips if strip.type == "KEYFRAME")
+    frame = whole_range(action)[0]
+    for joint, (rest, wanted) in moved.items():
+        bone = armature.pose.bones[joint]
+        location, rotation, scale = (to_matrix(rest).inverted() @ to_matrix(wanted)).decompose()
+        if bone.rotation_mode == "QUATERNION":
+            turn = "rotation_quaternion", rotation
+        elif bone.rotation_mode == "AXIS_ANGLE":
+            turn = "rotation_axis_angle", (rotation.angle, *rotation.axis)
+        else:
+            turn = "rotation_euler", rotation.to_euler(bone.rotation_mode)
+        for path, values in (("location", location), turn, ("scale", scale)):
+            path = 'pose.bones["%s"].%s' % (bpy.utils.escape_identifier(joint), path)
+            for index, value in enumerate(values):
+                if (path, index) not in keyed:
+                    new_curve(bag, path, index, joint).keyframe_points.insert(frame, value)
+
+
 def make_clip(armature, name, numbers):
     """Makes an action from numbers: {"rest": {joint: transform}, "frames": [[frame, {joint: transform}], ...], "cyclic"}, transforms as
     Strata has them, [translation, rotation, scale] from the joint's parent. The rest pose is Strata's, so the file's bones only carry how

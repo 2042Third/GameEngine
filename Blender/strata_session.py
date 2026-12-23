@@ -4,14 +4,16 @@ saving, tells Strata what was saved, and adds the Strata panel to the 3D view's 
 
 Job: {"file": the .blend, "model": the name people know, "folder": a folder of the person's own for the files below, "clip": the key of the
 clip to show (for an action without a key: its name), "action": the name Strata knows it by, which tells copies with one key apart,
-"frame", "create": [{"name", "key", and "numbers" (strata_blender.make_clip) or "from": the clip (as "clip" is) whose pose at "fromFrame"
-it starts and ends with, "frames": its length}]}.
+"frame": counted from the clip's first one, "rate": the frames a second the scene goes back to (absent: they stay), "create": [{"name",
+"key", and "numbers" (strata_blender.make_clip) or "from": the clip (as "clip" is) whose pose at "fromFrame" it starts and ends with,
+"frames": its length}]}.
 Files in "folder", each replaced in one step:
-  request.json  Strata -> Blender: {"id", "clip", "action", "frame", "create"}: show another clip in the open window. One older than the
-                job's file is an earlier window's and is left alone.
+  request.json  Strata -> Blender: {"id", "clip", "action", "frame", "rate", "create"}: show another clip in the open window. One older
+                than the job's file is an earlier window's and is left alone.
   state.json    Blender -> Strata: {"process", "file", "answered": the last request's id, "problem", "created": {key: action}, "leftOut"}.
                 Removed when the window closes.
-  saved.json    Blender -> Strata: {"file", "sha256", "size"} of the last save from this window. Only such a file is taken by itself.
+  saved.json    Blender -> Strata: {"file", "sha256", "size", "opened": the keys (or names) of the clips this window showed until then} of
+                the last save from this window. Only such a file is taken by itself, and only clips that were opened are replaced unasked.
   taken.json    Strata -> Blender: {"sha256": of the save it is about, "text": what became of it, a sentence for the panel, "problem": true
                 when that is bad news}.
 Either side may read a file while the other replaces it, which Windows refuses: the scripts try again."""
@@ -52,6 +54,7 @@ class Session:
     # Actions are known by their session_uid, which a rename and an undo keep.
     curves = {}          # {action: [its earlier states, the latest last]}
     shown = None         # The action on the armature
+    opened = set()       # Every action that was on it in this window
     standing = {}        # {(path, index): value} of the channels it has no curves for, where they were not at rest when it was shown
     touched = True       # Something changed since the timer looked at the pose and the clips
     unkeyed = []         # Bones whose pose is not in the clip
@@ -196,9 +199,10 @@ def show_clip(armature, action, frame=None):
     enter_pose_mode(armature)
     strata_blender.assign(armature, action)
     Session.shown, Session.standing = action.session_uid, {}
+    Session.opened.add(action.session_uid)
     scene.use_preview_range = False
     scene.frame_start, scene.frame_end = strata_blender.whole_range(action)
-    scene.frame_set(scene.frame_start if frame is None else round(frame))
+    scene.frame_set(min(scene.frame_start + round(frame or 0), scene.frame_end))
 
 
 def copy_pose(source, armature, name, from_frame, frames):
@@ -245,6 +249,8 @@ def serve(request):
     armature = strata_blender.find_armature(request.get("armature"))
     if armature is None:
         raise strata_blender.Refusal("The Blender file has no armature with bones.")
+    if request.get("rate"):
+        strata_blender.set_rate(bpy.context.scene, request["rate"])
     created, left_out = create_clips(armature, request.get("create", []))
     wanted = request.get("clip")
     action = find_clip(armature, wanted or "", request.get("action")) if wanted or request.get("action") else None
@@ -316,6 +322,7 @@ def read_unkeyed(armature, action, frame):
 
 def notice_shown_clip(armature, action):
     """Blender's own list of actions leaves bones the new clip does not key as the clip before had them: that is no pose of the person's."""
+    Session.opened.add(action.session_uid)
     if action.session_uid != Session.shown:
         Session.shown, Session.standing = action.session_uid, {}
         keyed = {(curve.data_path, curve.array_index) for curve in strata_blender.armature_curves(armature, action)}
@@ -623,11 +630,14 @@ def after_save(*_):
                 size += len(block)
         return content.hexdigest(), size
 
-    Session.saved_hash, size = patiently(read)
-    write_json("saved.json", {"file": bpy.data.filepath, "sha256": Session.saved_hash, "size": size})
-    note_saved_clips()
     armature = strata_blender.find_armature()
     action = shown_action(armature)
+    if action:
+        Session.opened.add(action.session_uid)
+    opened = [str(clip.get(strata_blender.KEY_PROPERTY, clip.name)) for clip in bpy.data.actions if clip.session_uid in Session.opened]
+    Session.saved_hash, size = patiently(read)
+    write_json("saved.json", {"file": bpy.data.filepath, "sha256": Session.saved_hash, "size": size, "opened": opened})
+    note_saved_clips()
     unkeyed = read_unkeyed(armature, action, bpy.context.scene.frame_current_final) if action else {}
     if unkeyed:
         bones = list(dict.fromkeys(strata_rules.split_bone_path(path)[0] for path, _ in unkeyed))
@@ -638,7 +648,7 @@ def after_save(*_):
 @persistent
 def after_load(*_):
     Session.curves.clear()
-    Session.shown, Session.unkeyed = None, []
+    Session.shown, Session.unkeyed, Session.opened = None, [], set()
     remember_new_clips()
     note_saved_clips()
 
