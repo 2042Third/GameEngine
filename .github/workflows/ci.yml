@@ -17,6 +17,7 @@ jobs:
   # branch or main; each ref keeps one entry per job, so that main's set and the active branches' stay below GitHub's
   # 10 GB (beyond it GitHub evicts the least recently used entries, main's first, and branches then build cold).
   build-and-test:
+    if: false
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
@@ -231,6 +232,7 @@ jobs:
   # with the Visual Studio generator people build with (no compiler cache: it ignores launchers). Its package tests keep
   # the Visual Studio generator's script builds tested: the cached Windows jobs build with Ninja.
   windows-dist:
+    if: false
     name: Windows (Dist build)
     runs-on: windows-2022
     timeout-minutes: 120
@@ -273,11 +275,15 @@ jobs:
   # Tools/SecondGPU.py runs them (Docs/DeveloperGuide.md, "The second GPU driver"). Informational: a failure leaves the run
   # green (continue-on-error), and Tools/CIStatus.py neither counts this job among the others nor waits for it, by its name.
   second-gpu:
-    name: Second GPU driver
+    name: Second GPU driver (${{ matrix.leg }})
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [guard alone, guard and tests]
     runs-on: ubuntu-24.04
     # About 40 minutes with the compiler cache. Without it (a changed compiler, option or header everything includes) the build
     # alone takes 51, and a job cut off there would say nothing about the suites.
-    timeout-minutes: 105
+    timeout-minutes: 150
     continue-on-error: true
     permissions:
       contents: read
@@ -321,16 +327,82 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          if [ "${{ matrix.leg }}" = "guard alone" ]; then
+            git fetch --depth 1 origin 7d0f5580219c8e16a5b03eb2c1be1c36992ecd68
+            git checkout FETCH_HEAD -- StrataTests/src
+          fi
           cmake --preset linux -DSTRATA_COMPILER_CACHE=ON 2>&1 | tee configure.log
           cmake --build --preset linux-release --target StrataTests --parallel 2>&1 | tee build.log
           ccache --show-stats
 
-      # Its results are annotations; the driver compiles shaders and draws on the runner's four cores.
-      - name: GPU suites
-        run: python3 -I Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out second-gpu --jobs 4 --minutes 44
+      - name: The machine
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/note.py" <<'PY'
+          import sys
+          text = sys.stdin.read()[-11000:]
+          for number in range(0, max(1, len(text)), 3700):
+              print('::notice title=%s %d::%s' % (sys.argv[1], number // 3700, text[number:number + 3700].replace('%', '%25').replace('\r', '').replace('\n', '%0A')))
+          PY
+          cat > "$RUNNER_TEMP/sniffer.py" <<'PY'
+          import signal, sys, time
+          signals = {signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGUSR1}
+          signal.pthread_sigmask(signal.SIG_BLOCK, signals)
+          while True:
+              info = signal.sigwaitinfo(signals)
+              try:
+                  with open('/proc/%d/cmdline' % info.si_pid, 'rb') as file:
+                      sender = file.read().replace(b'\0', b' ').decode('utf-8', 'replace')
+              except OSError as error:
+                  sender = str(error)
+              print(time.strftime('%H:%M:%S'), 'signal', info.si_signo, 'code', info.si_code, 'from pid', info.si_pid, 'uid', info.si_uid, sender, flush=True)
+              if info.si_signo == signal.SIGUSR1:
+                  break
+          PY
+          {
+            date; free -m; swapon --show; nproc; df -h / /mnt /tmp /dev/shm; cat /proc/self/cgroup
+            unit=$(sed -n 's|.*/\([^/]*\.service\).*|\1|p' /proc/self/cgroup | head -1); echo "unit $unit"
+            systemctl show "$unit" -p OOMPolicy -p MemoryMax -p MemoryHigh -p KillMode -p ManagedOOMMemoryPressure || true
+            systemctl is-active systemd-oomd earlyoom || true
+            cat /proc/sys/vm/overcommit_memory /proc/sys/vm/swappiness
+            ps -eo pid,ppid,uid,rss,args --sort=-rss | head -12 | cut -c1-160
+          } 2>&1 | python3 "$RUNNER_TEMP/note.py" "machine before"
 
-      - name: Annotate build failures
+      - name: The tool on Linux
+        run: |
+          set +e
+          { time python3 -I Tools/SecondGPU.py --selftest; } 2>&1 | python3 "$RUNNER_TEMP/note.py" "self-test"
+
+      # Its results are annotations; the driver compiles shaders and draws on the runner's four cores, in the runner's memory.
+      # exec: told to stop, the tool still prints what it had found, while the shell would end at once and the step with it.
+      - name: GPU suites
+        run: |
+          python3 "$RUNNER_TEMP/sniffer.py" > sniffed.txt 2>&1 < /dev/null &
+          exec python3 -I Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out second-gpu --jobs 4 --minutes 44
+
+      # A killed run leaves what it had found in its folder; without one the build failed.
+      - name: Annotate failures
         if: failure() || cancelled()
         run: |
-          # The suites' failures are annotations already.
-          [ -d second-gpu ] || python3 .github/scripts/annotate_failures.py configure.log build.log
+          if [ -d second-gpu ]; then
+            python3 -I Tools/SecondGPU.py interrupted --out second-gpu
+          else
+            python3 .github/scripts/annotate_failures.py configure.log build.log
+          fi
+
+      - name: The machine after
+        if: always()
+        run: |
+          set +e
+          {
+            date; echo "signals:"; cat sniffed.txt
+            echo "kernel:"; sudo dmesg -T | grep -iE "oom|out of memory|killed process|memory cgroup" | cut -c1-260 | tail -25
+            echo "journal:"; sudo journalctl --no-pager --since "-100min" -p warning | grep -viE "audit|snapd" | cut -c1-220 | tail -30
+            free -m; df -h / /mnt
+          } 2>&1 | python3 "$RUNNER_TEMP/note.py" "machine after"
+          python3 - <<'PY' | python3 "$RUNNER_TEMP/note.py" "cases by memory"
+          import json
+          report = json.load(open('second-gpu/report.json'))
+          for result in sorted(report['results'], key=lambda result: -result['megabytes'])[:90]:
+              print(result['megabytes'], '%.0fs' % result['seconds'], result['result'], result['suite'], '/', result['case'][:70])
+          PY

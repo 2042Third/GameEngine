@@ -211,6 +211,7 @@ namespace
 		std::vector<uint8_t> wasFull(field.Lamps.size(), 0);
 		for (uint32_t frame = 0; frame < frames; frame++)
 		{
+			gpu.ReleaseFinished(); // Hundreds of frames of three renderers
 			const SceneCamera camera = path(frame);
 			const ReadbackImage walked = RenderHDR(walker, field.SceneData, camera);
 			const SceneRendererStats& stats = walker.GetStats();
