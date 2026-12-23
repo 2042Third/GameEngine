@@ -1510,7 +1510,7 @@ setting is one registration, and no other code learns of it.
   commands are allowed while playing: the change is the project's, not the running copy's, so it stays after `play.stop`
   and reports neither a `warning` nor `RunningCopy`; its step is undone once play stops (while playing, Undo and Redo
   apply only the steps of the asset documents the running game reads as it plays: materials, effects, animation
-  controllers and clip setups).
+  controllers, clip setups and the clips beside models).
 - **Exported games.** The export copies the project's sections into the game's manifest (`.stgame` version 5,
   `"Settings"` in the project file's form), refusing to export while a section a registered module claims is invalid;
   sections no module of the build claims go as they are stored. `GameManifest` keeps them unvalidated (bounded at 1 MiB),
@@ -1986,6 +1986,32 @@ registration (and the tests'), and any a module registers. They hold for every p
   before a frame would be smaller than `TextureCooker::c_MinFlipbookCellTexels` (4) or of an odd size, so distant
   particles never blend the frames beside theirs. A grid that does not divide the image (after `MaxSize`) imports it as an
   ordinary image with a warning; frames whose odd size stops the mips early warn too. Importer version 8.
+- **Companions:** a file that belongs to a source and is no asset is a companion (`AssetImporter::GetCompanionExtensions`,
+  named by what follows the source's file name: a model's clips, `Robot.glb.stkeys`). It is no dependency like others: it
+  moves, is copied, deleted, trashed and restored with its source (also when another program moved the source and left it
+  behind), needs no new import when they move together, and what lies in its way at the destination refuses the move. An
+  import reads it with `ReadImportCompanion`, and only the sub-assets for which `IsFromCompanions` is true may depend on it:
+  when nothing but a companion changed, the manager calls `ImportCompanions`, which makes those alone, and keeps the rest
+  of the last import, so the two paths must make the same bytes, warnings (`ImportResult::CompanionWarnings`) and details
+  (`CompanionDetails`, for the editor) (`Asset.ModelClips` compares them; `Asset.ImportCompanions` counts which path ran).
+  That path makes every companion sub-asset again and still reads the whole source file, so its time grows with the number
+  of clips and with the size of the model (measured: 48 more clips take 0.13 s, a 116 MB model 0.09 s;
+  `Perf.Asset.ImportClipsBesideModel`, provisional, watches it). It asks the import
+  budget only for that (`EstimateCompanionImport`) and goes ahead of whole imports that wait for memory. The editor reads and writes a companion through
+  `EditorAssetManager::GetCompanion` (any thread) and `ApplyCompanionWrite`, or `WriteCompanion` in one: a write names the
+  bytes it expects to replace and fails when another program or version control changed them.
+- **A re-import reloads only what it changed.** Import records keep the content hash of every stored form (`StoredHash`):
+  a form that comes out the same is neither written nor reloaded, so a model whose clips changed keeps its meshes and
+  textures on the GPU. An import that is asked for (`ReimportAsset*`) writes and reloads everything. Importers must
+  therefore be deterministic: the same input makes the same bytes.
+- **Clips beside a model** (`Asset/ModelClipFiles.h`, `GltfImporter`): `<model file>.stkeys` holds what was made for a
+  model outside its own file: keys from Blender (a small `.glb` per clip), mirrored clips, names given in Strata, and which
+  versions were removed. It cannot be made again from the model, so it is committed with it. A clip has three names: `Key`
+  (its asset handle, never changes), `Name` (what people see) and `Action` (Blender's). Merge rules: Blender's keys replace
+  the model's clip of the same key, other clips are added after the model's own, joints match by name, and what cannot be
+  used is a warning while the model keeps its own clip; the animator's default clip is always one of the model's own file.
+  Change the rules in `ModelClipFile` (`TakeActions`, `Rename`, `Remove`, `AddMirror`), never in the importer or a command. A
+  change of the format extends `Asset.ModelClipFile.Sweep`; one of the merge bumps `GltfImporter::GetVersion`.
 - Importers (`Asset/AssetImporter.h`, built-ins in `Asset/AssetImporters.cpp`) turn source files into
   the stored form, cached per handle in `<project>/.strata/Cache` (derived data, never committed). A
   cached import is redone when the source content, the import settings, the importer's `GetVersion()`
@@ -2599,6 +2625,11 @@ and a whole character built through commands ([A character's graph: the Third-Pe
 robot](#a-characters-graph-the-third-person-robot)). The commands and the graph editor are in the Editor section's
 [Animation commands](#animation-commands). The rules every part keeps:
 
+- **Clips are made at import.** Cubic splines' rotation keys are put on one side of the sphere
+  (`AnimationClip::AlignRotationKeys`: exporters negate keys with their tangents, and the spline between would swing
+  around). Mirrored clips (`ClipMirror`) take each joint's partner by name (`.L`/`.R`, `Left`/`Right`) and its turn away
+  from the skin's bind pose or the rest pose, whichever is the more symmetric, never the joints' local rotations: the two
+  sides' bones have different axes. Only the import has the skins, so nothing mirrors at run time.
 - **Poses are not entities.** An `AnimatorComponent` (skeleton, controller or clip, speed, loop, play on start, root
   motion, culling mode) owns a pose in the system; meshes follow it through a `SkinComponent` naming the animator, other
   entities through an `AttachToJointComponent`. Never create entities per joint or write joint transforms into the
@@ -4968,7 +4999,8 @@ editor, previewed in the Scene view while the scene is edited.
   `EditorContext::CommitEdit` records the difference. Scene edits while playing are not recorded (they change the running
   copy); steps of the project's settings and of assets are recorded in play too. While playing, Undo and Redo apply only
   steps whose `EditorAction::AppliesWhilePlaying` holds: edits of the asset documents the running game reads as it plays
-  (`AssetDocumentAction` of a material, an effect, an animation controller or a clip setup), which it shows at once, so a
+  (`AssetDocumentAction` of a material, an effect, an animation controller or a clip setup) and of the clips beside a model
+  (`ModelClipAction`), which it shows at once, so a
   material tweaked in play is taken back in play; a step of the edited scene (or a group with one), of the project's
   settings, of asset files, of a world's document (its streaming read it at play start) or a prefab's waits until play
   stops, and the command says why (`EditorContext::DescribeWaitForPlay`). `EditorContext::CanUndo`/`CanRedo` gate the
@@ -5305,7 +5337,8 @@ editor, previewed in the Scene view while the scene is edited.
   read back without stalling, once the textures they draw streamed in the levels the render needs (a bounded wait,
   `MaxMipWaitFrames`) and their skinned meshes stand in their skeleton's rest pose (the scene's own `AnimationPreview`); PNG files in `<project>/.strata/Thumbnails`, keyed by the content stamps of the asset and
   its dependencies (`EditorAssetManager::GetContentStamp`), carry them across sessions. Bump `ThumbnailCache::c_Version`
-  when thumbnails would look different. The Asset tab shows a preview rendered at the pixels it covers
+  when thumbnails would look different. A model file of clips alone (`ModelClipEdit::CountClipsAlone`) keeps its type's
+  icon. The Asset tab shows a preview rendered at the pixels it covers
   (`RequestPreview`; the thumbnail stands in until it is ready), a model's summary and an audio clip's waveform with Play and Stop on a
   preview voice that belongs to no scene (`Editor/AudioPreview`).
 
@@ -5744,7 +5777,7 @@ editor, previewed in the Scene view while the scene is edited.
   `EditorCommandResult::RunningCopy`, which replays read): such changes apply
   to the running copy and are discarded by `play.stop`. Changes of the project's settings are the project's and stay, so
   they report neither ([Project settings](#project-settings)). So do edits of asset documents (`material.set`,
-  `vfx.set`, `clip.*`, `animgraph.*`): the running game shows them at once, they stay after `play.stop`, and their steps
+  `vfx.set`, `clip.*` (also `clip.rename` and `clip.remove`), `animgraph.*`): the running game shows them at once, they stay after `play.stop`, and their steps
   are undone and redone while playing ([Undo](#undo)). Commands whose only target is the running game set
   `RunningCopy` without the warning, which would only repeat what they are for: `scene.loadAdditive`,
   `scene.unloadAdditive` and, while playing, `script.add`, `script.remove` and `script.setField` (live scripts). Unknown or missing parameters are errors, and so are values out of
@@ -6597,6 +6630,21 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   it makes in fractions, `droppedEvents`). Tracks and events take the document's form; every edit is checked against
   the source clip's duration (events may not end after it) and is one undo step through `ClipSetupEdit::SetData`; edits
   answer as `clip.info` does, `addEvent` and `moveEvent` with the event's track and new index.
+- **Commands on a model's clips** (the same file, `Editor/ModelClipEdit`): `clip.rename {clip, name}` and `clip.remove
+  {clip}` change the file of clips beside the model (Asset pipeline, "Clips beside a model"), never the model. They go
+  through `ModelClipEdit::Run`: the file is read, edited and written on an I/O job, the edit is one undo step
+  (`ModelClipAction`, which holds only the clips that changed), and the command
+  answers once the clips are imported. A damaged file is refused, never written over. New commands on these clips use it.
+  `animation.info` on a model tells each clip's `origin` (Model, Blender, Mirror).
+  Commands, undo and redo all go through `ModelClipEditQueue`, which the `EditorContext` owns: one edit per model at a
+  time, counted among the saves in flight, finished before a project closes. Undo and redo therefore answer before the file
+  is written: when the clips were changed since (or the file cannot be written), nothing is written, the history has moved
+  on all the same, and a notification says why. What a command must know about the whole project
+  (nothing uses a clip that goes) is asked in its `Check`, on the main thread right before the edit.
+- **Files of clips alone** (`ModelClipEdit::CountClipsAlone`: clips and a skeleton, no mesh, camera or light) cannot be
+  placed: `asset.place`, `prefab.instantiate`, the Scene view's drop and the Content Browser's Add to Scene refuse with
+  `ModelClipEdit::DescribeUnplaceable`, and `asset.info` answers `animationsOnly` instead of bounds. A new way of placing
+  assets asks it too.
 
 ### Blender
 

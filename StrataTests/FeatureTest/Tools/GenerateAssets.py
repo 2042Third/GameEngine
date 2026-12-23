@@ -36,6 +36,8 @@ only files whose content changed on purpose; the .meta files keep the handles ei
                                    two animations, "Wave" (linear, baked at 30 keys per second) and "Swing" (linear root
                                    travel, a cubic spline turn, a step scale); its quaternions come from math.sin and
                                    math.cos, like Blip.wav's samples
+    Assets/Models/Arm.gltf.stkeys  the clips kept beside Arm.gltf (ModelClipFile): "Wave Left", which the import makes from
+                                   "Wave", left and right swapped
     Assets/Lighting/Feature/Warm.cube 17x17x17 3D color lookup (Cube LUT text): a warm grade that lifts the reds' mid-tones
                                    and lowers the blues', with a title, a comment and the default domain
 
@@ -585,6 +587,21 @@ def make_arm_gltf():
 # Warm.cube
 ################################################################################
 
+def crc32c(data):
+    checksum = 0xFFFFFFFF
+    for byte in data:
+        checksum ^= byte
+        for _ in range(8):
+            checksum = (checksum >> 1) ^ (0x82F63B78 if checksum & 1 else 0)
+    return checksum ^ 0xFFFFFFFF
+
+
+def make_arm_clips():
+    clip = {"Key": "Wave Left", "Name": "Wave Left", "Origin": "Mirror", "MirrorOf": "Wave"}
+    index = json.dumps({"Blend": "", "Clips": [clip], "FrameRate": 0.0}, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    return struct.pack("<4sIII", b"STKY", 1, len(index), crc32c(index)) + index
+
+
 def make_warm_cube():
     """A 17^3 lookup over display-encoded colors: each channel bent by c (1 - c), red up, green barely, blue down (the ends
     stay where they are, so black and white do not move)."""
@@ -610,6 +627,7 @@ def main():
     write_bytes("Fonts/FeatureBlocks.ttf", make_font())
     write_bytes("Models/Platform.gltf", make_platform_gltf())
     write_bytes("Models/Arm.gltf", make_arm_gltf())
+    write_bytes("Models/Arm.gltf.stkeys", make_arm_clips())
     write_bytes("Lighting/Feature/Warm.cube", make_warm_cube())
 
 

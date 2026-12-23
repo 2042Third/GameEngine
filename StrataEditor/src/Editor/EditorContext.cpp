@@ -11,6 +11,7 @@
 #include "Editor/ExternalEditor.h"
 #include "Editor/GameExport.h"
 #include "Editor/InputSequence.h"
+#include "Editor/ModelClipEdit.h"
 #include "Editor/PrefabEditMode.h"
 #include "Editor/ProjectSamples.h"
 #include "Editor/ProjectThumbnail.h"
@@ -153,7 +154,8 @@ namespace Strata
 		  m_ExternalEditor(CreateScope<ExternalEditorLauncher>(*m_Preferences)),
 		  m_BlenderPrograms(CreateScope<BlenderPrograms>(*m_Preferences, specification.Blenders)),
 		  m_BlenderJobs(CreateScope<BlenderJobs>(Blender::GetUserResourcesDirectory())),
-		  m_RecentProjects(specification.RecentProjectsFile, specification.RecentProjectsReadOnly), m_NavMesh(CreateScope<EditorNavMesh>())
+		  m_RecentProjects(specification.RecentProjectsFile, specification.RecentProjectsReadOnly), m_ModelClipEdits(CreateScope<ModelClipEditQueue>()),
+		  m_NavMesh(CreateScope<EditorNavMesh>())
 	{
 		ActivateBuiltinAssets();
 		if (specification.ToolchainEnvironment)
@@ -418,7 +420,7 @@ namespace Strata
 
 	bool EditorContext::HasSavesInFlight() const
 	{
-		return m_DocumentSaver.IsBusy() || (m_ProjectFileWriter && m_ProjectFileWriter->IsBusy()) || m_Preferences->IsWriting();
+		return m_DocumentSaver.IsBusy() || m_ModelClipEdits->IsBusy() || (m_ProjectFileWriter && m_ProjectFileWriter->IsBusy()) || m_Preferences->IsWriting();
 	}
 
 	bool EditorContext::HasUnwrittenPreferences() const
@@ -723,6 +725,7 @@ namespace Strata
 		// Saves in flight are written and published before anything of the project goes: closing never loses one. Through
 		// commands and the UI the project closes only once they ended, so this blocks only when the editor goes away.
 		m_DocumentSaver.FinishAll();
+		m_ModelClipEdits->FinishAll(*this);
 		// Recordings of the project's animators are of no other project.
 		m_AnimationDebugger.Clear();
 		// So is a write of the project file: the only path that may write it on the main thread (a write that has not started
@@ -2263,8 +2266,8 @@ namespace Strata
 		const EditorAction* step = redo ? m_UndoStack.GetRedoAction() : m_UndoStack.GetLatestAction();
 		if (!IsPlaying() || !step || step->AppliesWhilePlaying())
 			return {};
-		return fmt::format("{} of '{}' waits until play stops: while the game plays, only edits of materials, effects, animation controllers and clip "
-			"setups, which the game shows at once, are {}", redo ? "Redo" : "Undo", step->GetName(), redo ? "redone" : "undone");
+		return fmt::format("{} of '{}' waits until play stops: while the game plays, only edits of materials, effects, animation controllers, clip "
+			"setups and models' clips, which the game shows at once, are {}", redo ? "Redo" : "Undo", step->GetName(), redo ? "redone" : "undone");
 	}
 
 	bool EditorContext::CanUndoTo(size_t position) const
@@ -3019,6 +3022,7 @@ namespace Strata
 		}
 		// Saves written in the background are published (and their completions run) between frames.
 		m_DocumentSaver.Update();
+		m_ModelClipEdits->Update(*this);
 		if (m_ProjectFileWriter)
 			m_ProjectFileWriter->Update();
 		m_Preferences->Update();

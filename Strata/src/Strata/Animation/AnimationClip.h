@@ -98,6 +98,12 @@ namespace Strata
 		static bool ReduceKeys(AnimationChannelData& channel, const std::function<bool()>& isCancelled = {});
 		static constexpr size_t c_ReductionCancelInterval = 256;
 
+		// Puts the keys of a cubic spline's rotations on one side of the sphere: q and -q are the same rotation, but the spline
+		// between a key and a negated neighbour runs the long way round (linear channels take the shorter arc by themselves).
+		// Exporters negate single keys, and make a tangent from a spline handle they negated too: such a tangent points along the
+		// key instead of along the sphere, and is turned back. Other channels stay as they are.
+		static void AlignRotationKeys(AnimationChannelData& channel);
+
 		std::vector<uint8_t> Serialize() const;
 		static Ref<AnimationClip> Deserialize(std::span<const uint8_t> data, std::string* outError = nullptr);
 
@@ -108,6 +114,8 @@ namespace Strata
 		const std::vector<std::string>& GetTargetNames() const { return m_TargetNames; }
 		const std::vector<AnimationChannel>& GetChannels() const { return m_Channels; }
 		uint64_t GetKeyCount() const;
+		// The key times of one of the clip's channels, in seconds.
+		std::span<const float> GetTimes(const AnimationChannel& channel) const { return std::span<const float>(m_Times).subspan(channel.FirstTime, channel.KeyCount); }
 		// The rate its keys were sampled at (frames per second, for editors that count in the clip's frames), estimated from
 		// the shortest step between two keys of a channel (baked clips keep some neighbouring keys after reduction); 0 when
 		// that says nothing plausible: no channel with two keys, or a rate outside c_MinFrameRate to c_MaxFrameRate.

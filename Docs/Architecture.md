@@ -1526,6 +1526,13 @@ handles) are in DeveloperGuide.md, "Asset pipeline". The data flow:
   assets stored as-is reload at once and their references are searched again), and `IsImportPending` tells a deferred
   command (`asset.setImportSettings`, `asset.reimport`) when `Update` applied it; `SetImportSettings` and
   `ReimportAsset` import on the calling thread (tools, tests).
+- **What an import keeps.** A record holds the content hash of every stored form (`StoredHash`). `RunImport` writes only the
+  forms whose hash changed, and `ApplyImportOutcome` reloads only those; an import that stored its result and was replaced
+  before it was applied (`SourceAsset::StoredUnapplied`) makes the next one reload everything. When nothing but a companion
+  changed (a model's clips in `<model>.stkeys`; `AssetImporter::GetCompanionExtensions`), `LoadCurrentImport` hands back the
+  last import and `RunImport` makes only the companions' sub-assets (`ImportCompanions`): saving a clip costs reading the
+  model's file and its animations, not its meshes and textures. Such an import is admitted with an estimate of its own, ahead
+  of whole imports that wait for the memory budget, and the startup scan keeps the last import's cache files until it is done.
 - **Searches of what documents reference** (`EditorAssetManager::QueueNativeReferences`). A document changed on disk
   (the watcher's report, `asset.reimport`) is searched on an I/O job once it has not changed for
   `c_ReferenceSearchDelay` (500 ms: a file written over seconds is searched once), and a newer search cancels the one
@@ -1633,7 +1640,7 @@ handles) are in DeveloperGuide.md, "Asset pipeline". The data flow:
   import, import start or end and folder change, so a view rebuilds only then. File operations keep handles:
   `MoveFolder` renames a folder in one step (files that are no assets, such as a model's buffers, move with it) and
   registers its assets at their new paths like `MoveAsset`; models in it that read other files import again, as do models
-  outside it that read files in it. `MoveToTrash` moves an asset's file with its `.meta` and its cached import (or a folder
+  outside it that read files in it. Companions move with their source in all of these, without an import. `MoveToTrash` moves an asset's file with its `.meta` and its cached import (or a folder
   with everything in it and the cached imports of its assets) into a new folder of the trash directory
   (`EditorAssetManagerSpecification::TrashDirectory`, the editor's `<project>/.strata/Trash/<UTC time>`, described by a
   `Trashed.json`) after cancelling their imports, then unregisters them; `RestoreFromTrash` moves them back and registers
