@@ -326,6 +326,9 @@ namespace Strata
 				// text back onto it).
 				if (row.Kind == RowKind::Frame)
 					ImGui::Indent(ImGui::GetFontSize());
+				// A hint's text lines up with its button's.
+				if (row.Kind == RowKind::Hint)
+					ImGui::AlignTextToFramePadding();
 				ImGui::PushStyleColor(ImGuiCol_Text, GetColor(row.Kind, colors));
 				ImGui::TextUnformatted(GetIcon(row.Kind));
 				if (index < c_ProbedRows)
@@ -333,8 +336,7 @@ namespace Strata
 				ImGui::PopStyleColor();
 				ImGui::SameLine();
 				// An unlabeled row with the text drawn after it: messages may hold "##" (token pasting), which a label would cut.
-				ImGui::Selectable("##Row", false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap,
-					ImVec2(0.0f, row.Kind == RowKind::Hint ? ImGui::GetFrameHeight() : 0.0f));
+				ImGui::Selectable("##Row", false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap);
 				// The first rows only: the probe keeps a fixed set of keys.
 				if (index < c_ProbedRows)
 					UI::ItemProbe::Record(UI::NumberedProbeKey("Problems.Row.", index), !row.Source.empty(), 0, row.Text);
