@@ -71,8 +71,6 @@ namespace Strata
 			m_Program = programs.GetUserProgram();
 		}
 
-		Caption("Strata opens your characters in Blender and takes back the animations you save there.", colors.TextSecondary, width);
-		ImGui::Spacing();
 		DrawProgram(context, width);
 		ImGui::Spacing();
 		DrawFound(context, width);
@@ -197,8 +195,8 @@ namespace Strata
 		};
 
 		std::optional<std::string> chosen;
-		if (!found.empty() && drawRow("Blender.Newest", "Newest", "whichever is the newest here", userProgram.empty(), true,
-			"Strata uses the newest Blender on this machine, also one you install later"))
+		if (!found.empty() && drawRow("Blender.Newest", "Newest", "the newest of these, also one you install later", userProgram.empty(), true,
+			"Strata uses the newest Blender it finds on this machine"))
 		{
 			chosen = std::string();
 		}

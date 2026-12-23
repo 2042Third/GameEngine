@@ -100,14 +100,14 @@ namespace Strata
 			section.Id = c_SettingsSection;
 			section.Title = "Blender";
 			section.Category = "Tools";
-			section.Description = "The person's Blender, which makes and changes animations: Program is its path (blender.exe, Blender.app or the "
-				"folder that holds it), or \"\" for the newest one found on this machine (blender.status). Strata needs Blender 4.5 or newer. "
-				"STRATA_BLENDER wins over it, and projects cannot name one.";
+			section.Description = "The Blender that Strata opens your characters in, to change their animations and take back what you save there. "
+				"Blender 4.5 or newer works.";
 			section.Scope = SettingsScope::User;
 			section.Schema = {
 				{ "type", "object" },
 				{ "properties", { { c_ProgramKey, { { "type", "string" }, { "maxLength", c_MaxProgramLength },
-					{ "description", "Blender's path, or \"\" for the newest one found" } } } } },
+					{ "description", "Blender's path (blender.exe, Blender.app or the folder that holds it), or \"\" for the newest one found on this "
+						"machine (blender.status); STRATA_BLENDER wins over it" } } } } },
 				{ "required", { c_ProgramKey } },
 				{ "additionalProperties", false } };
 			section.MakeDefault = []() { return nlohmann::json { { c_ProgramKey, "" } }; };
