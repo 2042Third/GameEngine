@@ -1077,7 +1077,7 @@ exercised by it.
   It also starts the exported showcase (`STRATA_SHOWCASE_GAME`) at High and Ultra, windowed at 2560 x 1440 (a 4K window
   does not fit a 4K display with its caption, and the runtime has no exclusive fullscreen), and measures 70 s of the tour
   from the first frame drawn with nothing loading: `GPUBusyMs` (median and 95th percentile) and, at High, `WorkMs`
-  (`PerfGPU.Samples.ShowcaseHigh1440.*`, `.ShowcaseUltra1440.*`, provisional).
+  (`PerfGPU.Samples.ShowcaseHigh1440.*`, `.ShowcaseUltra1440.*`).
   `StrataEditor.Install` (`Editor/InstallEndToEnd.cmake`) installs the build into
   a fresh prefix, checks the layout (exactly the top-level entries a release holds), and makes a game with the installed
   editor alone: `project.create` from `basic3d`, `script.build` (whose cache must name the installation as
@@ -7541,7 +7541,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
   four at a time (5-16% slower in registers), the reduction beside the mask's passes (graphics and compute work on one
   queue do not overlap). The comparisons take level 0 by LOD (`SampleCmpLevelZero`): sampling the
   array with zero gradients made the evaluation cost 2.2-2.4 times as much. `PerfGPU.Renderer.ScreenShadows4K*` and
-  `ShadowRedraw4K*` (Medium's is provisional) measure it on 100,000 shadowed cubes.
+  `ShadowRedraw4K*` measure it on 100,000 shadowed cubes.
 - **Transparent surfaces** are not in the prepass: `Forward.frag`'s transparent and glass variants call
   `SampleDirectionalShadow`, the same filter per pixel, without the blur (and without contact shadows). A change to how
   the sun's shadow reaches surfaces changes both.
