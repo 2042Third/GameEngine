@@ -21,7 +21,6 @@ namespace Strata
 		constexpr float c_LongestStep = 1.0f / 30.0f;
 		constexpr float c_StepLead = 0.001f;      // How long before a step the value before it is sampled
 		constexpr float c_ShortestStep = 0.0002f; // Closer keys of different channels are one
-		constexpr size_t c_MaxSamples = 1u << 20;
 
 		bool IsSeparator(char character)
 		{
@@ -179,15 +178,22 @@ namespace Strata
 		}
 		if (above != c_NoJoint)
 		{
+			float size = 1.0e-6f;
+			for (const glm::mat4& transform : rest)
+				size = std::max(size, glm::length(glm::vec3(transform[3]) - glm::vec3(rest[0][3])));
 			auto measure = [&](const glm::mat4& frame)
 			{
-				float turned = 0.0f;
+				float apart = 0.0f;
 				for (size_t joint = 0; joint < joints; joint++)
 				{
-					if (const std::optional<glm::quat> rotation = bound[joint] ? GetRotation(frame * bind[joint]) : std::nullopt)
-						turned += 1.0f - std::abs(glm::dot(*rotation, restRotations[joint]));
+					if (!bound[joint])
+						continue;
+					const glm::mat4 transform = frame * bind[joint];
+					if (const std::optional<glm::quat> rotation = GetRotation(transform))
+						apart += 1.0f - std::abs(glm::dot(*rotation, restRotations[joint]));
+					apart += glm::length(glm::vec3(transform[3]) - glm::vec3(rest[joint][3])) / size;
 				}
-				return turned;
+				return apart;
 			};
 			if (measure(rest[above]) < measure(glm::mat4(1.0f)))
 			{
@@ -220,20 +226,37 @@ namespace Strata
 		}
 
 		m_Reference = restRotations;
+		m_ReferenceTranslations.resize(joints);
+		for (size_t joint = 0; joint < joints; joint++)
+			m_ReferenceTranslations[joint] = skeleton.GetRestPose()[joint].Translation;
 		if (m_UsesBindPose)
 		{
+			std::vector<glm::mat4> model = rest; // The reference pose
 			for (size_t joint = 0; joint < joints; joint++)
 			{
+				const JointIndex parent = parents[joint];
 				// A joint no skin binds (a node above the bones, a finger tip) stands to its parent as in the rest pose.
-				if (bound[joint])
-					m_Reference[joint] = GetRotation(bind[joint]).value_or(restRotations[joint]);
-				else if (parents[joint] != c_NoJoint)
-					m_Reference[joint] = AnimationMath::Normalize(m_Reference[parents[joint]] * skeleton.GetRestPose()[joint].Rotation);
+				if (!bound[joint])
+				{
+					if (parent != c_NoJoint)
+					{
+						m_Reference[joint] = AnimationMath::Normalize(m_Reference[parent] * skeleton.GetRestPose()[joint].Rotation);
+						model[joint] = model[parent] * glm::inverse(rest[parent]) * rest[joint];
+					}
+					continue;
+				}
+				m_Reference[joint] = GetRotation(bind[joint]).value_or(restRotations[joint]);
+				model[joint] = bind[joint];
+				// The first bone's place comes from the bind pose only where both poses are in the same units.
+				const float units = glm::length(glm::vec3(bind[joint][0])) / std::max(glm::length(glm::vec3(rest[joint][0])), 1.0e-20f);
+				const bool comparable = (parent != c_NoJoint && bound[parent]) || std::abs(units - 1.0f) < 0.1f;
+				if (comparable && (parent == c_NoJoint || std::abs(glm::determinant(model[parent])) > 1.0e-20f))
+					m_ReferenceTranslations[joint] = glm::vec3((parent == c_NoJoint ? model[joint] : glm::inverse(model[parent]) * model[joint])[3]);
 			}
 		}
 	}
 
-	std::vector<float> ClipMirror::CollectTimes(const AnimationClip& clip)
+	std::vector<float> ClipMirror::CollectTimes(const AnimationClip& clip, size_t limit)
 	{
 		std::vector<float> keys = { 0.0f };
 		for (const AnimationChannel& channel : clip.GetChannels())
@@ -253,9 +276,11 @@ namespace Strata
 			if (key - times.back() < c_ShortestStep && key < clip.GetDuration())
 				continue;
 			const float start = times.back();
-			const auto parts = static_cast<uint32_t>(std::ceil((key - start) / c_LongestStep - 0.01f));
-			if (times.size() + parts > c_MaxSamples)
+			// Compared as they are: a time of a damaged or strange file can be past what an integer holds.
+			const float count = std::ceil((key - start) / c_LongestStep - 0.01f);
+			if (!(static_cast<double>(times.size()) + static_cast<double>(count) <= static_cast<double>(limit)))
 				return {};
+			const auto parts = static_cast<uint32_t>(count);
 			for (uint32_t part = 1; part < parts; part++)
 				times.push_back(start + (key - start) * static_cast<float>(part) / static_cast<float>(parts));
 			if (key > times.back())
@@ -264,17 +289,27 @@ namespace Strata
 		return times;
 	}
 
-	std::optional<std::vector<AnimationChannelData>> ClipMirror::Mirror(const AnimationClip& clip, const std::function<bool()>& isCancelled) const
+	std::optional<std::vector<AnimationChannelData>> ClipMirror::Mirror(const AnimationClip& clip, const std::function<bool()>& isCancelled,
+		std::string* outError) const
 	{
-		const AnimationClipBinding binding = clip.Bind(m_Skeleton);
-		const std::vector<float> times = CollectTimes(clip);
-		if (binding.BoundChannels == 0 || times.empty())
+		auto fail = [outError](std::string message) -> std::optional<std::vector<AnimationChannelData>>
+		{
+			if (outError)
+				*outError = std::move(message);
 			return std::nullopt;
-
+		};
+		constexpr size_t c_Paths = 3;
 		const size_t joints = m_Skeleton.GetJointCount();
+		const AnimationClipBinding binding = clip.Bind(m_Skeleton);
+		if (binding.BoundChannels == 0)
+			return fail("it moves no joint of the model");
+		// Every joint can get a key per sample.
+		const std::vector<float> times = CollectTimes(clip, static_cast<size_t>(AnimationClip::c_MaxKeys / (joints * c_Paths)));
+		if (times.empty())
+			return fail(fmt::format("the clip is too long ({:.0f} s)", clip.GetDuration()));
+
 		const std::vector<JointIndex>& parents = m_Skeleton.GetParents();
 		const std::vector<JointPose>& rest = m_Skeleton.GetRestPose();
-		constexpr size_t c_Paths = 3;
 		struct Track
 		{
 			std::vector<float> Values;
@@ -309,8 +344,8 @@ namespace Strata
 
 				const glm::quat partnerFrame = parents[partner] == c_NoJoint ? identity : m_Reference[parents[partner]];
 				const glm::quat frame = parent == c_NoJoint ? identity : m_Reference[parent];
-				const glm::vec3 move = Reflect(partnerFrame * (pose[partner].Translation - rest[partner].Translation), m_SideAxis);
-				const glm::vec3 translation = rest[joint].Translation + glm::conjugate(frame) * move;
+				const glm::vec3 move = Reflect(partnerFrame * (pose[partner].Translation - m_ReferenceTranslations[partner]), m_SideAxis);
+				const glm::vec3 translation = m_ReferenceTranslations[joint] + glm::conjugate(frame) * move;
 
 				glm::vec3 scale = rest[joint].Scale;
 				for (int axis = 0; axis < 3; axis++)

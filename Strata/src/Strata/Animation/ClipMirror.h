@@ -22,8 +22,8 @@ namespace Strata
 	//
 	// Joints pair by name ("Foot.L" and "Foot.R", "LeftHand" and "RightHand"); a joint without a partner mirrors onto itself.
 	// Each joint takes its partner's turn away from a reference pose, reflected in the plane between the sides and put on the
-	// joint's own reference pose, and its partner's move from its place, reflected, on top of its own bone's offset: bones keep
-	// their lengths, and bones whose axes point differently on the two sides still come out as mirror images. The reference is
+	// joint's own reference pose, and its partner's move from its place in that pose, reflected, on top of its own place there:
+	// bones keep their lengths, and bones whose axes point differently on the two sides still come out as mirror images. The reference is
 	// the skin's bind pose (its inverse bind matrices) or the skeleton's rest pose, whichever is the more symmetric: artists bind
 	// a symmetric character, while the rest pose of a file is often the first frame of some clip.
 	class ClipMirror
@@ -33,8 +33,10 @@ namespace Strata
 		ClipMirror(const Skeleton& skeleton, std::span<const std::optional<glm::mat4>> inverseBind);
 
 		// The channels of the clip's mirror image: baked, with linear keys at the clip's own ones and at most 1/30 s apart. Nothing when
-		// `isCancelled` (asked per sample) returns true or the clip moves no joint of the skeleton.
-		std::optional<std::vector<AnimationChannelData>> Mirror(const AnimationClip& clip, const std::function<bool()>& isCancelled = {}) const;
+		// `isCancelled` (asked per sample) returns true, and with the reason when the clip moves no joint of the skeleton or its
+		// image would have more keys than a clip holds.
+		std::optional<std::vector<AnimationChannelData>> Mirror(const AnimationClip& clip, const std::function<bool()>& isCancelled = {},
+			std::string* outError = nullptr) const;
 
 		// Per joint, the joint of the other side; itself for one without.
 		const std::vector<JointIndex>& GetPartners() const { return m_Partners; }
@@ -44,12 +46,13 @@ namespace Strata
 
 		static std::vector<JointIndex> FindPartners(std::span<const std::string> names);
 	private:
-		// The baked times: at a step, the moment before it too.
-		static std::vector<float> CollectTimes(const AnimationClip& clip);
+		// The baked times: at a step, the moment before it too. None when they are more than `limit`.
+		static std::vector<float> CollectTimes(const AnimationClip& clip, size_t limit);
 	private:
 		const Skeleton& m_Skeleton;
 		std::vector<JointIndex> m_Partners;
 		std::vector<glm::quat> m_Reference; // Per joint, its rotation in model space in the reference pose
+		std::vector<glm::vec3> m_ReferenceTranslations; // Per joint, its translation relative to its parent in that pose
 		int m_SideAxis = 0;
 		bool m_UsesBindPose = false;
 	};
