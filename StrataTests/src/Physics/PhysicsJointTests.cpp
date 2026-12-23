@@ -1139,53 +1139,120 @@ TEST_SUITE("Physics.Joints")
 		Entity buffer = CreateStaticBox(scene, "Buffer", glm::vec3(0.8f, 2.0f, -5.0f), glm::vec3(0.1f, 0.5f, 0.5f));
 
 		scene.OnRuntimeStart();
+		IJointControl& joints = GetJoints(scene);
 		StepScene(scene, 10);
 		// Under way: nothing holds them.
 		PhysicsJointReading reading = ReadJoint(scene, blocked.Hinge);
+		PhysicsJointDrive drive = joints.GetJointDrive(blocked.Hinge);
 		CHECK(reading.Speed > 1.0f);
-		CHECK_FALSE(reading.HeldBy);
+		CHECK_FALSE(drive.HeldBy);
 		StepScene(scene, 290);
 
 		reading = ReadJoint(scene, blocked.Hinge);
+		drive = joints.GetJointDrive(blocked.Hinge);
 		CHECK(reading.Value > 30.0f);
 		CHECK(reading.Value < 60.0f);
-		REQUIRE(reading.Target.has_value());
-		CHECK(*reading.Target == doctest::Approx(80.0f)); // The spring's 120 within the limits
-		CHECK(reading.HeldBy == wall);
+		REQUIRE(drive.Target.has_value());
+		CHECK(*drive.Target == doctest::Approx(80.0f)); // The spring's 120 within the limits
+		CHECK(drive.HeldBy == wall);
 		reading = ReadJoint(scene, other.Hinge);
+		drive = joints.GetJointDrive(other.Hinge);
 		CHECK(reading.Value < -30.0f);
-		CHECK(*reading.Target == doctest::Approx(-70.0f));
-		CHECK(reading.HeldBy == block);
+		CHECK(*drive.Target == doctest::Approx(-70.0f));
+		CHECK(drive.HeldBy == block);
 		reading = ReadJoint(scene, free.Hinge);
+		drive = joints.GetJointDrive(free.Hinge);
 		CHECK(reading.Value == doctest::Approx(60.0f).epsilon(0.02));
-		CHECK_FALSE(reading.HeldBy);
+		CHECK_FALSE(drive.HeldBy);
 		reading = ReadJoint(scene, dragging.Hinge);
+		drive = joints.GetJointDrive(dragging.Hinge);
 		CHECK(reading.Value < 58.0f);
-		CHECK(reading.HeldBy == floor);
+		CHECK(drive.HeldBy == floor);
 		reading = ReadJoint(scene, grounded.Hinge);
+		drive = joints.GetJointDrive(grounded.Hinge);
 		CHECK(reading.Value > 40.0f);
 		CHECK(reading.Value < 60.0f);
-		CHECK(reading.HeldBy == corner);
+		CHECK(drive.HeldBy == corner);
 		reading = ReadJoint(scene, undriven.Hinge);
-		CHECK_FALSE(reading.Target.has_value());
-		CHECK_FALSE(reading.HeldBy);
+		drive = joints.GetJointDrive(undriven.Hinge);
+		CHECK_FALSE(drive.Target.has_value());
+		CHECK_FALSE(drive.HeldBy);
 		reading = ReadJoint(scene, rail);
+		drive = joints.GetJointDrive(rail);
 		CHECK(reading.Value == doctest::Approx(0.5f).epsilon(0.03));
-		CHECK(*reading.Target == doctest::Approx(1.0f));
-		CHECK(reading.HeldBy == buffer);
+		CHECK(*drive.Target == doctest::Approx(1.0f));
+		CHECK(drive.HeldBy == buffer);
 
 		// A motor without limits has no target and is held all the same; the wall gone, the door goes on and is free.
 		slider.UseLimits = false;
 		rail.MarkModified<SliderJointComponent>();
 		StepScene(scene, 30);
 		reading = ReadJoint(scene, rail);
-		CHECK_FALSE(reading.Target.has_value());
-		CHECK(reading.HeldBy == buffer);
+		drive = joints.GetJointDrive(rail);
+		CHECK_FALSE(drive.Target.has_value());
+		CHECK(drive.HeldBy == buffer);
 		scene.DestroyEntity(wall);
 		StepScene(scene, 240);
 		reading = ReadJoint(scene, blocked.Hinge);
+		drive = joints.GetJointDrive(blocked.Hinge);
 		CHECK(reading.Value == doctest::Approx(80.0f).epsilon(0.02));
-		CHECK_FALSE(reading.HeldBy);
+		CHECK_FALSE(drive.HeldBy);
+	}
+
+	TEST_CASE("What presses on the body a joint hangs from does not hold it, and a slow motor under way is not held")
+	{
+		Scene scene("Not held");
+		// Two lifts on the wall of a building, whose springs sag under their cars' weight: short of the target and at rest. A crate
+		// heavier than either stands on the building, which it cannot move. The second car also stands under a beam.
+		Entity building = CreateStaticBox(scene, "Building", glm::vec3(0.0f, 1.0f, 2.0f), glm::vec3(6.0f, 1.0f, 0.5f));
+		Entity crate = CreateDynamicBox(scene, "Crate", glm::vec3(0.0f, 2.25f, 2.0f), glm::vec3(0.25f));
+		crate.GetComponent<RigidBodyComponent>().Mass = 5000.0f;
+		const auto createLift = [&](const std::string& name, float x)
+		{
+			Entity car = CreateDynamicBox(scene, name, glm::vec3(x, 3.0f, 0.0f), glm::vec3(0.2f));
+			Entity rail = CreateJoint<SliderJointComponent>(scene, name + " Rail", glm::vec3(0.0f), car);
+			SliderJointComponent& slider = rail.GetComponent<SliderJointComponent>();
+			slider.BodyA = building.GetUUID();
+			slider.UseSpring = true;
+			slider.TargetPosition = 1.0f;
+			slider.SpringStiffness = 1.0f; // Sags by g / (2 pi)^2, about 0.25 m
+			slider.SpringDamping = 1.0f;
+			return rail;
+		};
+		Entity free = createLift("Free", -3.0f);
+		Entity stopped = createLift("Stopped", 3.0f);
+		Entity beam = CreateStaticBox(scene, "Beam", glm::vec3(3.0f, 3.6f, 0.0f), glm::vec3(0.5f, 0.1f, 0.5f));
+		// A door driven at half a degree a second, its lower edge on the floor: slower than what counts as rest for a spring.
+		Door slow = CreateDoor(scene);
+		slow.Body.GetTransform().Translation = glm::vec3(0.5f, 1.0f, -5.0f);
+		slow.Body.MarkModified<TransformComponent>();
+		HingeJointComponent& hinge = slow.Hinge.GetComponent<HingeJointComponent>();
+		hinge.UseMotor = true;
+		hinge.MotorSpeed = 0.5f;
+		hinge.MaxMotorTorque = 100000.0f;
+		CreateStaticBox(scene, "Floor", glm::vec3(0.0f, -0.4995f, -5.0f), glm::vec3(2.0f, 0.5f, 2.0f));
+
+		scene.OnRuntimeStart();
+		IJointControl& joints = GetJoints(scene);
+		// Looked at before the door falls asleep: so slow a body does after half a second. The floor slows it, but it is under way,
+		// at less than the degree a second that counts as rest for a spring.
+		StepScene(scene, 10);
+		const float before = ReadJoint(scene, slow.Hinge).Value;
+		StepScene(scene, 10);
+		PhysicsJointReading reading = ReadJoint(scene, slow.Hinge);
+		CHECK(reading.Value > before);
+		CHECK(reading.Speed > 0.25f);
+		CHECK(reading.Speed < 1.0f);
+		CHECK_FALSE(joints.GetJointDrive(slow.Hinge).HeldBy);
+		StepScene(scene, 280);
+		reading = ReadJoint(scene, free);
+		CHECK(reading.Value == doctest::Approx(0.75f).epsilon(0.05));
+		CHECK(*joints.GetJointDrive(free).Target == doctest::Approx(1.0f));
+		CHECK_FALSE(joints.GetJointDrive(free).HeldBy);
+		CHECK(ReadJoint(scene, stopped).Value < 0.4f);
+		CHECK(joints.GetJointDrive(stopped).HeldBy == beam);
+		// Nothing for what is no joint.
+		CHECK_FALSE(joints.GetJointDrive(crate).Target.has_value());
 	}
 
 	TEST_CASE("A distance spring with limits stays within its lengths")

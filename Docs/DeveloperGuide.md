@@ -3518,9 +3518,11 @@ connects first (`Enabled`, the bodies, `CollideConnected`), then its type's fiel
   (motor speeds and forces, targets, steering, a motor joint's velocities, a distance joint's length: a wheel that broke
   off stays off while the car's controller steers it) or a reactivation; a repair makes it at the joint entity's pose now.
 - **Reading and driving.** `IJointControl` (`Scene/SceneServices.h`, offered by `PhysicsSystem`) reads a joint's state,
-  bodies, coordinate along its axis, speed, force and torque, and of a driven hinge or slider the drive's target and what
-  it stands against short of it (`GetJointState`: `Target`, `HeldBy`, from the normal and friction impulses of the last step's contacts,
-  as torque about the axis or force along it; what presses comes before what only drags), and its frames in world space
+  bodies, coordinate along its axis, speed, force and torque (`GetJointState`), of a driven hinge or slider the drive's
+  target and what it stands against at rest short of it (`GetJointDrive`: `Target`, `HeldBy`, from the normal and friction
+  impulses of the last step's contacts on its dynamic bodies, as torque about the axis or force along it; what presses
+  comes before what only drags; it walks those contacts, so ask for a joint someone looks at, not for every joint each
+  step), and its frames in world space
   (`GetJointFrames`), breaks and repairs joints, and grabs bodies: `Grab` holds a dynamic body by a point with an
   entity-less kinematic body that moves to the target every box3d step (`MoveGrab`) and a motor joint to the point, as
   box3d's samples drag with the mouse (7.5 Hz, damping ratio 1, at most a hundred times the body's weight, angular friction
@@ -3578,7 +3580,7 @@ connects first (`Enabled`, the bodies, `CollideConnected`), then its type's fiel
   dynamic body), shared by the command and the menus, so a menu item is disabled for exactly what the command refuses;
   `properties` keys are matched as `component.set` matches them (any case) and never name the bodies.
   **`physics.jointState`** (Query, results follow the session) answers the setup of each joint and, while running,
-  `IJointControl::GetJointState`; **`physics.breakJoint`** and **`physics.repairJoint`** (Session) act on the running game
+  `IJointControl::GetJointState` and `GetJointDrive`; **`physics.breakJoint`** and **`physics.repairJoint`** (Session) act on the running game
   only. The UI calls them: `Panels/JointConnectMenu` draws "Connect with Joint" and "Connect as Joint Chain" in the Scene
   view's context menu and the Entity menu (selection order, the primary active, the toolbar's pivot: Cursor for Cursor,
   ActiveElement, else MedianPoint), then selects the joints with the move gizmo; `ViewportConnectMenuTool` opens it on

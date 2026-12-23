@@ -70,7 +70,8 @@ player warns that what it carries collides with it.
 `Prefabs/Door.stprefab` fits an opening 1.0 m wide and 2.1 m high, in walls up to 0.5 m thick with the door in their
 middle: its panel is 0.96 m wide, and its hinge sits 3 cm inside the edge so that the panel turns to 95 degrees
 without touching the jamb. Put it on the floor in the middle of the opening: its collider ends 2 cm above. A door that
-stops early touches something: with the game playing, its Hinge Joint in the Inspector names what holds it.
+stops early touches something: with the game playing, its Hinge Joint in the Inspector
+names what holds it, below the Break button; a click on that selects it.
 
 The menus' panels start hidden, so the scenes do not show them while you edit. To see and restyle one, open its prefab
 (or select it in a scene), tick **Active** on `Settings Panel` (or `Pause Panel`, `Main Panel`) in the Inspector, and

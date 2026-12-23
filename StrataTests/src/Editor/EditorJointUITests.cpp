@@ -354,7 +354,15 @@ TEST_SUITE("Editor.UI.Daily.Joints")
 		const UUID post = editor.Create("Hall South 2", { 4.4, 1.0, 1.2 }, nullptr);
 		editor.Run("play.start");
 		editor.Select(joint);
+		// While it is under way the line has its room already: it moves nothing when it comes and when it goes.
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.HingeJoint.Live.Held").has_value());
+		const auto measure = [&editor]()
+		{
+			return std::vector<float> { editor.Probe("Inspector.HingeJoint.Live.Break").Min.y, editor.Probe("Inspector.HingeJoint.UseLimits").Min.y };
+		};
+		const std::vector<float> places = measure();
 		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("Inspector.HingeJoint.Live.Held").has_value(); }));
+		CHECK(measure() == places);
 		const nlohmann::json running = editor.Run("physics.jointState", { { "entities", { UUIDToJson(joint) } } })["joints"][0]["running"];
 		CHECK(running["heldBy"] == UUIDToJson(post));
 		CHECK(running["target"].get<float>() == doctest::Approx(95.0f));
@@ -364,9 +372,38 @@ TEST_SUITE("Editor.UI.Daily.Joints")
 		editor.Frames(1);
 		CHECK(editor.Probe("Inspector.HingeJoint.Live.Held").Text == fmt::format("Held at {:.0f} of 95 degrees by 'Hall South 2'", value));
 
+		// Clicking it leads to what is in the way.
+		REQUIRE(editor.Click("Inspector.HingeJoint.Live.Held"));
+		editor.Frames(2);
+		CHECK(editor.Context().GetPrimarySelection().GetUUID() == post);
+		editor.Select(joint);
+
 		// The way free, the door opens and the line goes.
 		editor.Run("entity.delete", { { "entities", { UUIDToJson(post) } } });
 		REQUIRE(editor.FramesUntil([]() { return !UI::ItemProbe::Find("Inspector.HingeJoint.Live.Held").has_value(); }));
+		CHECK(measure() == places);
+		editor.Run("play.stop");
+	}
+
+	TEST_CASE("A door that is its hinge's Body A names what it stands against, never the frame it hangs in and touches")
+	{
+		JointEditor editor;
+		const UUID jamb = editor.Create("Jamb", { 6.05, 1.0, 0.0 }, "Static");
+		const UUID gate = editor.Create("Gate", { 5.0, 1.0, 0.0 }, "Dynamic");
+		editor.Run("component.set", { { "entity", UUIDToJson(jamb) }, { "component", "Transform" }, { "values", { { "Scale", { 0.12, 1.0, 0.12 } } } } });
+		const UUID joint = *UUIDFromJson(editor.Run("entity.create", { { "name", "Hinge" }, { "components", { { "Transform",
+			{ { "Translation", { 5.5, 1.0, 0.0 } } } }, { "HingeJoint", { { "BodyA", UUIDToJson(gate) }, { "BodyB", UUIDToJson(jamb) }, { "CollideConnected", true },
+			{ "UseSpring", true }, { "TargetAngle", -95.0 }, { "SpringStiffness", 1.5 }, { "SpringDamping", 1.0 } } } } } })["id"]);
+		const UUID post = editor.Create("Post", { 4.4, 1.0, 1.2 }, nullptr);
+		editor.Run("play.start");
+		editor.Select(joint);
+		nlohmann::json running;
+		REQUIRE(editor.FramesUntil([&]()
+		{
+			running = editor.Run("physics.jointState", { { "entities", { UUIDToJson(joint) } } })["joints"][0]["running"];
+			return !running["heldBy"].is_null();
+		}));
+		CHECK(running["heldBy"] == UUIDToJson(post));
 		editor.Run("play.stop");
 	}
 

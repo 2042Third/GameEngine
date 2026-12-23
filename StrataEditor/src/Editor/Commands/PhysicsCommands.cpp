@@ -110,6 +110,7 @@ namespace Strata
 				value["running"] = nullptr;
 				return value;
 			}
+			const PhysicsJointDrive drive = joints->GetJointDrive(joint);
 			value["running"] = {
 				{ "state", DescribeJointState(reading->State) },
 				{ "bodyA", OptionalId(reading->BodyA) },
@@ -118,8 +119,8 @@ namespace Strata
 				{ "speed", reading->Speed },
 				{ "force", ToJson(reading->Force) },
 				{ "torque", ToJson(reading->Torque) },
-				{ "target", reading->Target ? nlohmann::json(*reading->Target) : nlohmann::json(nullptr) },
-				{ "heldBy", OptionalId(reading->HeldBy) } };
+				{ "target", drive.Target ? nlohmann::json(*drive.Target) : nlohmann::json(nullptr) },
+				{ "heldBy", OptionalId(drive.HeldBy) } };
 			return value;
 		}
 

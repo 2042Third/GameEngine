@@ -285,11 +285,12 @@ While the game plays, the top of the Inspector shows the joint live:
   it changes.
 - The **Force** and **Torque** it holds, the values Break Force and Break Torque are compared with: watch them while
   the game plays to choose those limits. A joint that holds nothing (broken, waiting or disabled) shows a dash.
-- **Held at 48 of 95 degrees by 'Hall South 2'**: a hinge or slider whose spring or motor pushes it, at rest short of where
-  that takes it, names what it stands against (or drags on: a floor its lower edge touches). A door that opens only half way turns its edge into the wall it hangs in:
-  move the hinge in from the edge (a few centimeters, more for a thick door), as the First Person Kit's door has it.
 - **Break** breaks an active joint, as if it had to hold too much (scripts hear of it), and **Repair** makes a broken one
   again at the joint entity's pose now. Both change the running game only: Stop forgets them.
+- **Held at 48 of 95 degrees by 'Hall South 2'**, below the button, on a hinge or a slider: the door has stopped before it
+  reached the angle its spring or motor drives it to, and this is what it stands against, or what it drags on, such as the
+  floor. Click it to select that. A door that opens only half way often turns its own edge into the wall it hangs in: move
+  the hinge in from the edge (a few centimeters, more for a thick door), as the First Person Kit's door has it.
 
 ### Joints for agents
 

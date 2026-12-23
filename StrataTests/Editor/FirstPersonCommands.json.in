@@ -404,8 +404,8 @@
 
 	{"command": "scene.new", "parameters": {"name": "Doorway", "template": "basic3d"}},
 	{"command": "scene.saveAs", "parameters": {"path": "Scenes/Doorway.stscene"}},
-	{"command": "entity.create", "parameters": {"name": "Left Jamb", "components": {"Transform": {"Translation": [-1, 1.2, 0], "Scale": [1, 2.4, 0.3]}, "MeshRenderer": {}, "BoxCollider": {"HalfExtents": [0.5, 0.5, 0.5]}}}},
-	{"command": "entity.create", "parameters": {"name": "Right Jamb", "components": {"Transform": {"Translation": [1, 1.2, 0], "Scale": [1, 2.4, 0.3]}, "MeshRenderer": {}, "BoxCollider": {"HalfExtents": [0.5, 0.5, 0.5]}}}},
+	{"command": "entity.create", "parameters": {"name": "Left Jamb", "components": {"Transform": {"Translation": [-1, 1.2, 0], "Scale": [1, 2.4, 0.5]}, "MeshRenderer": {}, "BoxCollider": {"HalfExtents": [0.5, 0.5, 0.5]}}}},
+	{"command": "entity.create", "parameters": {"name": "Right Jamb", "components": {"Transform": {"Translation": [1, 1.2, 0], "Scale": [1, 2.4, 0.5]}, "MeshRenderer": {}, "BoxCollider": {"HalfExtents": [0.5, 0.5, 0.5]}}}},
 	{"command": "asset.place", "parameters": {"asset": "Prefabs/Door.stprefab", "point": [0, 0, 0]}, "bind": {"doorwayDoor": "/id"}},
 	{"command": "component.get", "parameters": {"entity": {"$ref": "doorwayDoor"}, "component": "Transform"}, "expect": {"/values/Translation/0": {"min": -0.001, "max": 0.001}, "/values/Translation/2": {"min": -0.001, "max": 0.001}}},
 	{"command": "script.setField", "parameters": {"entity": {"$ref": "doorwayDoor"}, "class": "Door", "field": "IsOpen", "value": true}},
