@@ -522,7 +522,9 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
   budgets too (the budget is the limit when it lies below 1.5 times the measurement). **Statistics:** check
   medians of enough samples (a measurement the machine slowed down that much is what confirmation is for), maxima only
   for metrics that are maxima by nature (peak memory, the worst frame of a sweep), and give the reason for each metric's
-  statistic in a comment. Budgets live in `StrataTests/Perf/Budgets.json`, whose `_comment` describes the format; a
+  statistic in a comment. **GPU times of a little work** need a graphics card that is busy: with nothing else to do its clocks
+  fall to a tenth within seconds, and the same work takes twice as long (`PerfGPU.RayTracing` draws a scene beside what it
+  times). Budgets live in `StrataTests/Perf/Budgets.json`, whose `_comment` describes the format; a
   metric without an entry fails its test before anything is measured, and **limits live there, never in a test's code**.
   An entry holds the value `Measured` on the reference machine (i7-13700K, RTX 5090, Windows 11, Release, a quiet
   machine), a `Budget` of at most 1.5 times that (the parser enforces it) and optionally a `Target`: a roadmap goal
@@ -10279,7 +10281,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 - What Vulkan does is behind `AccelerationStructureBackend` (`Platform/Vulkan/VulkanAccelerationStructures`), and the queue,
   the limits, the placement and the compaction are tested without a device over `Tests::FakeBackend`
   (`Renderer.AccelerationStructures`). `GPU.Renderer.AccelerationStructures` traces rays (`Debug/TraceRays.comp`,
-  `Renderer/RayTracingTestUtils.h`) and compares each hit with the CPU's.
+  `Renderer/RayTracingTestUtils.h`) and compares each hit with the CPU's; `PerfGPU.RayTracing`
+  (`src/Editor/RayTracingPerfTests.cpp`) holds the samples' memory and the time of a frame's builds beside the frames of their
+  scenes.
 - A new shader that traces rays gets a line in `StrataTests/src/Renderer/RayQueryShaders.h` and in `c_RayQueryEntries` of
   `.github/scripts/convert_shaders_to_metal.sh`, which the Mac job leaves out: MoltenVK offers no ray queries.
 - `renderStats.rayTracing` and the viewport's statistics say whether the card has ray tracing, or why not, and what the

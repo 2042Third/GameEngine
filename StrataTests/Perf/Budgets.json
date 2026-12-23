@@ -351,5 +351,9 @@
 	"Perf.Scene.InterpolatedFrame100k": { "Measured": 0.2726, "Budget": 0.4089, "Unit": "ms" },
 	"PerfGPU.Renderer.StepFrame32k": { "Measured": 4.898, "Budget": 7.346, "Unit": "ms" },
 	"PerfGPU.Renderer.InterpolatedFrame32k": { "Measured": 4.482, "Budget": 6.723, "Unit": "ms" },
-	"PerfGPU.Renderer.InterpolatedFrame32k.StepRatio": { "Measured": 0.9215, "Budget": 1.15, "Unit": "ratio" }
+	"PerfGPU.Renderer.InterpolatedFrame32k.StepRatio": { "Measured": 0.9215, "Budget": 1.15, "Unit": "ratio" },
+	"PerfGPU.RayTracing.ShowcaseStructuresMemory": { "Measured": 14.31, "Budget": 20.0, "Unit": "MB" },
+	"PerfGPU.RayTracing.ShowcaseStructuresMaxFrame": { "Measured": 0.826, "Budget": 1.239, "Unit": "ms" },
+	"PerfGPU.RayTracing.OpenWorldStructuresMemory": { "Measured": 4.31, "Budget": 6.465, "Unit": "MB" },
+	"PerfGPU.RayTracing.OpenWorldStructuresMaxFrame": { "Measured": 0.573, "Budget": 0.859, "Unit": "ms" }
 }
