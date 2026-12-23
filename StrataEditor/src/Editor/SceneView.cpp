@@ -306,6 +306,7 @@ namespace Strata
 			return; // The clicked image showed another scene
 		uint32_t id = 0;
 		std::memcpy(&id, image.Pixels.data(), sizeof(id));
+		ST_WARN("DIAG pick id {} after {} ms", id, std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - pick->Requested).count());
 		EditorViewport::ApplyPick(context, ResolvePick(context, *scene, *pick, id), pick->Mode);
 	}
 

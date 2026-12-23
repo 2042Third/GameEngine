@@ -17,6 +17,7 @@ jobs:
   # branch or main; each ref keeps one entry per job, so that main's set and the active branches' stay below GitHub's
   # 10 GB (beyond it GitHub evicts the least recently used entries, main's first, and branches then build cold).
   build-and-test:
+    if: false
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
@@ -231,6 +232,7 @@ jobs:
   # with the Visual Studio generator people build with (no compiler cache: it ignores launchers). Its package tests keep
   # the Visual Studio generator's script builds tested: the cached Windows jobs build with Ninja.
   windows-dist:
+    if: false
     name: Windows (Dist build)
     runs-on: windows-2022
     timeout-minutes: 120
@@ -273,7 +275,20 @@ jobs:
   # Tools/SecondGPU.py runs them (Docs/DeveloperGuide.md, "The second GPU driver"). Informational: a failure leaves the run
   # green (continue-on-error), and Tools/CIStatus.py neither counts this job among the others nor waits for it, by its name.
   second-gpu:
-    name: Second GPU driver
+    name: Second GPU driver (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: occlusion
+            suite: GPU.SceneRenderer.Occlusion
+            loops: 4
+          - name: viewport suite
+            suite: GPU.Editor.Viewport
+            loops: 4
+          - name: glass alone
+            suite: ''
+            loops: 8
     runs-on: ubuntu-24.04
     # About 40 minutes with the compiler cache. Without it (a changed compiler, option or header everything includes) the build
     # alone takes 51, and a job cut off there would say nothing about the suites.
@@ -325,17 +340,62 @@ jobs:
           cmake --build --preset linux-release --target StrataTests --parallel 2>&1 | tee build.log
           ccache --show-stats
 
-      # Its results are annotations; the driver compiles shaders and draws on the runner's four cores, in the runner's memory.
-      # exec: told to stop, the tool still prints what it had found, while the shell would end at once and the step with it.
-      - name: GPU suites
-        run: exec python3 -I Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out second-gpu --jobs 4 --minutes 44
-
-      # A killed run leaves what it had found in its folder; without one the build failed.
-      - name: Annotate failures
-        if: failure() || cancelled()
+      - name: Repeat
         run: |
-          if [ -d second-gpu ]; then
-            python3 -I Tools/SecondGPU.py interrupted --out second-gpu
-          else
-            python3 .github/scripts/annotate_failures.py configure.log build.log
-          fi
+          set +e
+          unset GITHUB_ACTIONS
+          until=$(($(date +%s) + 2100))
+          loop() {
+            n=0
+            while [ $(date +%s) -lt $until ]; do
+              n=$((n + 1))
+              if [ -n '${{ matrix.suite }}' ]; then
+                python3 -I Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out repeat/$1-$n --suite '${{ matrix.suite }}' --jobs 1 > /dev/null 2>&1
+              else
+                mkdir -p repeat/$1-$n
+                timeout 300 build/linux/bin/Release/StrataTests --test-suite=GPU.Editor.Viewport '--test-case=A click on glass*' > repeat/$1-$n/alone.log 2>&1
+                echo "exit $?" >> repeat/$1-$n/alone.log
+              fi
+            done
+          }
+          for l in $(seq ${{ matrix.loops }}); do loop $l & done
+          wait
+          python3 - <<'PY'
+          import collections, glob, json, os, re
+          runs, results, lines, shapes = 0, collections.Counter(), [], collections.Counter()
+          def diagnosis(text):
+              found = [line[line.index('DIAG'):] if 'DIAG' in line else line for line in text.splitlines() if 'DIAG' in line or 'timed out' in line]
+              return found
+          for folder in sorted(glob.glob('repeat/*')):
+              log = open(glob.glob(folder + '/*.log')[0], encoding='utf-8', errors='replace').read()
+              failures = []
+              if os.path.exists(folder + '/report.json'):
+                  report = json.load(open(folder + '/report.json'))
+                  if not report['complete']:
+                      continue
+                  for result in report['results']:
+                      results[result['case'][:90], result['result']] += 1
+                      if result['result'] == 'failed':
+                          failures.append('%s: %s: %s (%.0f s)' % (folder, result['case'][:60], ' | '.join(result['failures'])[:400], result['seconds']))
+                  part = log[log.index('A click on glass'):] if 'A click on glass' in log else ''
+                  end = part.find('[test case]', 20)
+                  part = part[:end if end > 0 else len(part)]
+              else:
+                  failed = 'exit 0' not in log
+                  results['glass', 'failed' if failed else 'passed'] += 1
+                  if failed:
+                      failures.append('%s: %s' % (folder, ' | '.join(line for line in log.splitlines() if 'ERROR' in line or 'values' in line)[:400]))
+                  part = log
+              runs += 1
+              diag = diagnosis(part)
+              glass_failed = any('glass' in f for f in failures) or (failures and 'alone.log' in ' '.join(os.listdir(folder)))
+              picks = [int(m.group(1)) for m in re.finditer(r'pick id \d+ after (\d+) ms', '\n'.join(diag))]
+              shapes['failed' if glass_failed else 'passed', max(picks) // 500 * 500 if picks else -1] += 1
+              lines += failures
+              if glass_failed or folder.endswith('1-1'):
+                  lines.append('  %s\n    %s' % (folder, '\n    '.join(diag[:3] + ['... %d' % len(diag)] + diag[-9:])))
+          text = '%d runs\n%s\nslowest pick in ms: %s\n%s' % (runs, '\n'.join('%d %s: %s' % (count, result, case) for (case, result), count in results.items()
+                                                      if result != 'passed' or 'cached cascades' in case or 'glass' in case), dict(shapes), '\n'.join(lines))
+          for number in range(0, min(len(text), 29000), 3700):
+              print('::notice title=repeated %d::%s' % (number // 3700, text[number:number + 3700].replace('%', '%25').replace('\r', '').replace('\n', '%0A')))
+          PY

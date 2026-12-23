@@ -4117,6 +4117,7 @@ namespace Strata
 			CopySceneColor(commandList);
 			commandList->endMarker();
 			m_Stats.SceneColorCopies = 1;
+			ST_CORE_WARN("DIAG copy render {} glass {} reflections {} opaque pending {}", m_RenderCount, m_GlassBatchCount, m_ReflectionCopyFrame, renderScene.GetPendingCount());
 			if (m_ReflectionCopyFrame)
 			{
 				m_ReflectionColorRender = m_RenderCount + 1;
