@@ -108,6 +108,8 @@ TEST_SUITE("CLI.McpToolsets")
 		// prefab.instantiate and entity.dropToGround; neither is in core.
 		CHECK(McpToolsets::GetGroupToolset("asset.place") == "scene");
 		CHECK(McpToolsets::GetGroupToolset("scene.raycast") == "scene");
+		// Blender makes and changes animations: its commands come with the animation ones.
+		CHECK(McpToolsets::GetGroupToolset("blender.status") == "animation");
 		const std::set<std::string> sceneCommands = toolsetCommands("scene");
 		for (const char* placing : { "scene.raycast", "asset.place", "prefab.instantiate", "entity.dropToGround" })
 			CHECK_MESSAGE(sceneCommands.contains(placing), placing);

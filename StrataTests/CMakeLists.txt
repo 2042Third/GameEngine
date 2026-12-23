@@ -162,6 +162,8 @@ if(TARGET StrataEditorUI)
 	add_dependencies(StrataTests StrataSamples)
 	# The effect presets' files too (vfx.create and vfx.addPreset read them where the editor finds them).
 	add_dependencies(StrataTests StrataPresets)
+	# And the scripts for Blender, which the editor looks for beside the program.
+	add_dependencies(StrataTests StrataBlenderScripts)
 endif()
 target_include_directories(StrataTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 # Its own precompiled header rather than one reused from the editor's libraries: reuse needs identical definitions, and
@@ -474,6 +476,18 @@ else()
 		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.ReferencePictures" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
 endif()
 set_tests_properties(StrataTools.ReferencePictures PROPERTIES LABELS "tools" TIMEOUT 120)
+
+# The scripts for Blender (Blender/): what they decide without Blender (reading models, rates, legs, names, differences, the
+# corrections of "Spread This Change"), and that every one of them compiles. Tools/CheckBlender.py run checks them in real
+# Blenders, by hand: no test depends on one.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.BlenderScripts
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/CheckBlender.py" selftest)
+else()
+	add_test(NAME StrataTools.BlenderScripts
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.BlenderScripts" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.BlenderScripts PROPERTIES LABELS "tools" TIMEOUT 120)
 
 # The Showcase's effects' textures (Tools/GenerateVFXTextures.py needs only Python and the source tree, so every build that
 # runs CTest checks them): the committed ones equal what it writes (by their pixels) and their import settings (.meta)

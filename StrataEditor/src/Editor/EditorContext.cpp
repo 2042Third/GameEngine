@@ -1,5 +1,7 @@
 #include "Editor/EditorContext.h"
 
+#include "Editor/Blender/BlenderJob.h"
+#include "Editor/Blender/BlenderProgram.h"
 #include "Editor/CommandJournal.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/Commands/ViewLayoutCommands.h"
@@ -149,6 +151,8 @@ namespace Strata
 		  m_Preferences(CreateScope<EditorPreferences>(GetSettingsRegistry(), specification.PreferencesFile, specification.EditorSettingsFile,
 			  [this](const std::string& error) { OnPreferencesWritten(error); })),
 		  m_ExternalEditor(CreateScope<ExternalEditorLauncher>(*m_Preferences)),
+		  m_BlenderPrograms(CreateScope<BlenderPrograms>(*m_Preferences, specification.Blenders)),
+		  m_BlenderJobs(CreateScope<BlenderJobs>(Blender::GetUserResourcesDirectory())),
 		  m_RecentProjects(specification.RecentProjectsFile, specification.RecentProjectsReadOnly), m_NavMesh(CreateScope<EditorNavMesh>())
 	{
 		ActivateBuiltinAssets();
@@ -779,6 +783,7 @@ namespace Strata
 		if (hadProject)
 			m_Viewport.ResetState();
 		CloseScriptEngine();
+		m_BlenderJobs->CancelAll();
 		// Before the asset manager: its reads use the manager.
 		m_Thumbnails.reset();
 		m_ProjectThumbnail->Cancel();
@@ -3017,6 +3022,8 @@ namespace Strata
 		if (m_ProjectFileWriter)
 			m_ProjectFileWriter->Update();
 		m_Preferences->Update();
+		m_BlenderPrograms->Update();
+		m_BlenderJobs->Update();
 		// The asset scan or the project's migration ended: what waited for them goes on (the start scene, the script usage scan).
 		UpdateProjectMigration(false);
 		FinishAssetScan();
@@ -3231,6 +3238,16 @@ namespace Strata
 	std::filesystem::path EditorContext::GetDefaultPresetsDirectory()
 	{
 		return Platform::GetExecutableDirectory() / "Presets";
+	}
+
+	std::filesystem::path EditorContext::GetBlenderScriptsDirectory() const
+	{
+		return m_Specification.BlenderScriptsDirectory.empty() ? GetDefaultBlenderScriptsDirectory() : m_Specification.BlenderScriptsDirectory;
+	}
+
+	std::filesystem::path EditorContext::GetDefaultBlenderScriptsDirectory()
+	{
+		return Platform::GetExecutableDirectory() / "Blender";
 	}
 
 	void EditorContext::SetStatusProvider(const std::string& section, StatusProvider provider, StatusProvider compactProvider)

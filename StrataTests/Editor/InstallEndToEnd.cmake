@@ -51,7 +51,7 @@ endif()
 
 # Exactly what a release holds at its top: anything else (a dependency's install rules, a stray file) would ship too.
 set(expected_entries
-	"Docs" "Presets" "README.md" "Samples" "Skills" "StrataCLI${EXECUTABLE_SUFFIX}" "StrataEditor${EXECUTABLE_SUFFIX}" "StrataInstall.json"
+	"Blender" "Docs" "Presets" "README.md" "Samples" "Skills" "StrataCLI${EXECUTABLE_SUFFIX}" "StrataEditor${EXECUTABLE_SUFFIX}" "StrataInstall.json"
 	"StrataRuntime${EXECUTABLE_SUFFIX}" "StrataScriptCore" "ThirdPartyNotices.md")
 list(SORT expected_entries)
 file(GLOB entries LIST_DIRECTORIES true RELATIVE "${prefix}" "${prefix}/*")
@@ -70,6 +70,8 @@ foreach(file
 		"Presets/VFX/Fire.stparticles" "Presets/VFX/Smoke.stparticles" "Presets/VFX/Sparks.stparticles" "Presets/VFX/Dust.stparticles"
 		"Presets/VFX/Flipbooks/Flame_mask.png" "Presets/VFX/Flipbooks/Flame_mask.png.meta" "Presets/VFX/Flipbooks/Smoke_mask.png"
 		"Presets/VFX/Flipbooks/Smoke_mask.png.meta" "Presets/VFX/Flipbooks/Smoke_nor_gl.png" "Presets/VFX/Flipbooks/Smoke_nor_gl.png.meta"
+		"Blender/strata_prepare.py" "Blender/strata_export.py" "Blender/strata_session.py" "Blender/strata_blender.py"
+		"Blender/strata_gltf.py" "Blender/strata_rules.py" "Blender/README.md" "Blender/LICENSE"
 		"Docs/Manual/Scripting.md"
 		"Skills/strata-editor-automation/SKILL.md" "Skills/strata-make-a-game/SKILL.md" "Skills/strata-scripting/SKILL.md")
 	if(NOT EXISTS "${prefix}/${file}")
@@ -80,6 +82,11 @@ file(GLOB_RECURSE sample_data LIST_DIRECTORIES true RELATIVE "${prefix}/Samples"
 list(FILTER sample_data INCLUDE REGEX "(^|/)\\.strata(/|$)")
 if(sample_data)
 	fail("the installation's samples carry local editor data: ${sample_data}")
+endif()
+file(GLOB_RECURSE compiled_scripts LIST_DIRECTORIES true RELATIVE "${prefix}/Blender" "${prefix}/Blender/*")
+list(FILTER compiled_scripts INCLUDE REGEX "(^|/)__pycache__(/|$)")
+if(compiled_scripts)
+	fail("the installation's scripts for Blender carry what Python compiled: ${compiled_scripts}")
 endif()
 file(READ "${prefix}/StrataInstall.json" marker)
 string(JSON marker_version ERROR_VARIABLE marker_error GET "${marker}" EngineVersion)

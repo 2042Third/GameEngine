@@ -46,6 +46,7 @@ namespace Strata
 		RegisterAssetCommands(*this);
 		RegisterProjectSettingsCommands(*this);
 		RegisterPreferencesCommands(*this);
+		RegisterBlenderCommands(*this);
 		RegisterKeymapCommands(*this);
 		RegisterInputActionsCommands(*this);
 		RegisterGraphicsCommands(*this);

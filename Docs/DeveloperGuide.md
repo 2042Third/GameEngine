@@ -106,6 +106,7 @@ stays under 40,000 characters (the test `Docs.AgentGuide` fails beyond). How the
   - [View commands](#view-commands)
   - [Materials](#materials)
   - [Animation commands](#animation-commands)
+  - [Blender](#blender)
   - [Stepping a paused game](#stepping-a-paused-game)
   - [Simulated input](#simulated-input)
   - [Game UI commands](#game-ui-commands)
@@ -148,6 +149,7 @@ modules:
 | `StrataRuntime/` | Runtime executable that plays exported games (`GameRuntime`, drawn by `GameRenderer`): it runs the `.stgame` manifest next to it, or `--game <file>`; `--version` prints the engine's version and the build's commit and exits 0 before any game is looked for; `--headless` runs without window and GPU at 60 frames per second (servers, CI); `--frames N` stops after N frames (a count that is not a positive whole number exits 3, so a mistyped check cannot run forever); `--seconds S` stops at the frame by which the game played S seconds of game time (`GameRuntime::GetPlayedSeconds`: the fixed steps of its scenes from its start on, not the loading scene's; refused like `--frames`; with both, the first reached ends the run), the length of a check whose outcome depends on how far the game got (a picture, a tour), which a count of frames is not: the frame rate differs by machine and configuration; both keep every fixed step (no time dilation, and a frame longer than the scene's most steps per update, `Scene::GetMaxFixedSteps`, plays only the time they simulate, `GameRuntimeOptions::KeepEveryFixedStep`, so the scene's clock and its scripts' frame time agree with the steps counted); `--screenshot out.png` with `--frames N` or `--seconds S` saves the last frame (and fails the run when it shows the missing-camera message, or a black frame because the start scene still loads: scenes load in the background, the manifest's optional `LoadingScene` plays meanwhile); `--asset-budget-mb <n>` sets the GPU texture budget of the game's assets; `--resolution <width>x<height>` renders in a window of exactly that many pixels whatever the display's scale (instead of the manifest's window, which scales with the display; implies `--windowed`); `--quality <low|medium|high|ultra>` draws the run at a Graphics Quality preset and saves nothing (Custom, unknown names and `--headless` exit 3; "Quality settings"); `--perf-log <csv>` writes a row per frame (frame time, frame profiler stages, job threads, asset streaming and mip streaming, the upload queue, the device's memory and its staging, the process's private memory and its peak, the GPU's stages and busy time of the same frame, then a world's streaming and physics columns (capacity, then the last step: `PhysicsStepMs`, `PhysicsLibraryMs`, awake and sleeping bodies, contacts, recycled contacts, the fastest body's speed; [Physics instruments](#physics-instruments)) and what the renderer
 drew: draw calls, instances, triangles, visible and occluded proxies, instance uploads), then what the renderer and its device hold and have counted (the `Renderer.*` columns of [Soak runs](#soak-runs)), also headless; `--save-directory <dir>` keeps the game's save files there instead of the player's data directory (tests); `--help` prints the options (`c_Arguments`), and an argument it does not understand or a bad value ends the run with the problem and the usage on stderr and exit code 3, as in the editor (`Core/CommandLineOptions`: `FindUnknownArgument`, `FormatUsage`, `c_UsageExitCode`). Patch packs the manifest lists (`PatchPacks`) are mounted over the game's pack. |
 | `Samples/` | Games made through the editor by an AI agent, as projects (`.stproj`, `Assets/` with `.meta` files, `Scripts/`): `Showcase` ([The showcase](#the-showcase)), and `ThirdPerson`, `OpenWorld`, `PhysicsPlayground`, `Tetris` and `FirstPerson` (played and exported by the CTests `StrataEditor.ThirdPerson`, `StrataEditor.OpenWorld`, `StrataEditor.PhysicsPlayground`, `StrataEditor.Tetris` and `StrataEditor.FirstPerson`), each with `README.md`, `CREDITS.md` and `Picture.png` ([Samples](#samples): how they are made, credited and kept within budgets). `Samples.json` lists them; the build copies them next to the executables (`StrataSamples`), where the launcher's Open Sample and `project.openSample` offer them as copies. Open one in place only to change the sample: `StrataEditor --project Samples/<Game>`. |
+| `Blender/` | The scripts the editor runs in the person's Blender, under GPL-3.0-or-later (its `README.md`, [Blender](#blender)). |
 | `Tools/` | Standard-library Python tools: generators whose outputs are committed (`GenerateBrandAssets.py` draws the strata mark into `StrataEditor/Resources/Brand/`: PNGs, raw RGBA for the window icon, the `.ico` of the executables; `GenerateIslandTerrain.py` makes the Open World sample's island: its terrain tiles and palette, and the command script that scatters its vegetation; `GenerateBlueNoise.py` writes the sun shadows' 64x64 blue-noise tile, `Strata/src/Strata/Renderer/BlueNoise.h`, and `--check` verifies the committed one; `FitFilmic.py` fits the Filmic tone curve into `FilmicConstants.slang` and `FilmicConstants.h` (`--rewrite` writes both from the committed constants), `GenerateWhiteBalance.py` writes the white balance's locus, `Renderer/WhiteBalanceLocus.inl`, and `GenerateAreaTable.py` the morphological anti-aliasing's area table, `Renderer/MorphologicalAreaTable.inl`: see [Post-processing](#post-processing); `ConvertLTCTable.py` writes the rect lights' tables of linearly transformed cosines, `Renderer/LTCTable.inl`, value for value from the fit published with Heitz, Dupuy, Hill and Neubelt's "Real-Time Polygonal-Light Shading with Linearly Transformed Cosines" (2016; [ltc_code](https://github.com/selfshadow/ltc_code)'s `fit/results/ltc.js`, a pinned file it checks by hash), and its `selftest` verifies the committed file: CTest `StrataTools.LTCTable`), `PerfStability.py` (runs the perf tests repeatedly and reports how stable every metric is, see [Testing](#testing)), `PerfLock.py` (runs a command under the GPU lock or a build slot in the user's temporary directory, so that the measurements of agents run by one user never overlap and at most four builds run, serving waiters in a fair queue, see [Perf tests](#perf-tests); the command gets its standard streams, on Windows also a windowed program such as the editor, which Windows would otherwise start without any; `--selftest`: CTest `StrataTools.PerfLock`), `Soak.py` (runs a game or the editor for a long session and reports what grows and whether the device was lost, see [Soak runs](#soak-runs); `--selftest`: CTest `StrataTools.Soak`), `PhysicsSweep.py` (the physics tuning sweep over the settle scenes and the Physics Playground, see [Settling and the sweep](#settling-and-the-sweep)), `CompatLint.py` (compiles changed files with GCC 14 and LLVM 16, the compilers closest to CI's, without precompiled headers, before a push: AGENTS.md, "CI before main"), `CIStatus.py` (the state of a commit's CI runs and the failure annotations its jobs left, readable without a job log), `SecondGPU.py` (runs the GPU suites on a second driver and compares what fails with a list, see [The second GPU driver](#the-second-gpu-driver); `--selftest`: CTest `StrataTools.SecondGPU`) and `LookDev.py` (pictures of fixed shots through headless editors and their comparison between builds, see [Look-dev harness](#look-dev-harness)). |
 | `Docs/` | Documentation of how the engine works, linked to the code: `README.md` (index), `Architecture.md` (targets and dependencies, modules, frame loop, threading, asset pipeline, streaming and residency, render scene, animation, scripting, editor, export and runtime), `Roadmap.md` (the pillars, the waves of workstreams and what each landed wave delivered; update its Status when a wave lands), `Manual/` (guides for people making games in the editor: `Scripting.md`), `Releases/` (the notes of each release, `<version>.md`, and the README of the release archives, `PackageReadme.md`). |
 | `.claude/skills/` | Task-specific skills for agents (build/test, adding components, script API, editor automation, making a game end to end: `strata-make-a-game`). |
@@ -365,7 +367,8 @@ holds it (`CMake/StrataPackaging.cmake`): the executables side by side, `StrataI
 build scripts with the installation's SDK and a toolchain it finds on the machine, see Scripting, "Building and loading
 scripts"), `README.md` (from `Docs/Releases/PackageReadme.md`), `ThirdPartyNotices.md`, `Samples/` (the sample games: about 14 MB of a
 compressed archive in wave 5, bounded by `Samples.Content`, see Samples), `Presets/` (the effect presets and their
-flipbooks the editor copies into projects, see VFX), the script SDK in
+flipbooks the editor copies into projects, see VFX), `Blender/` (the scripts the editor runs in the person's Blender,
+under their own license, see [Blender](#blender)), the script SDK in
 `StrataScriptCore/` (with glm's headers in `ThirdParty/glm`), `Docs/Manual/` and the skills for making games in
 `Skills/`. `cpack --config build/<preset>/CPackConfig.cmake -C Dist` packs it into
 `build/<preset>/Packages/Strata-<version>-<windows-x64|linux-x64|macos-arm64>.<zip|tar.gz>` (Linux executables
@@ -1014,7 +1017,11 @@ python -I Tools/Soak.py --out soak --timeout 43 -- build/windows/bin/Release/Str
   `STRATA_TEST_FAKE_CMAKE=succeed` it also stands in for CMake in script
   builds (`ScriptBuildSettings::CMake`), building nothing and printing the step it ran (`-- Fake CMake: -S` or
   `--build`); with `fail` it fails the build with an MSVC error and a warning in its output (diagnostics, the Problems
-  panel), with `fail-configure` the configure step with a CMake error.
+  panel), with `fail-configure` the configure step with a CMake error. `STRATA_TEST_FAKE_BLENDER=<version>` makes it stand
+  in for Blender ([Blender](#blender)): it tells that version, and runs a job by the job's own `"fake"` (`succeed`, `half`,
+  `noFile`, `refuse`, `noAnswer`, `fail`, `hang`, `flood`, `wait`); `hang` as the version never tells one.
+  `print-environment NAME...` prints variables of its environment
+  (`ProcessSpecification::Environment`).
 
 ### Feature test
 
@@ -1532,7 +1539,8 @@ plays, and the **Preferences** dialog ([Preferences](#preferences)).
   whole value, and Reset to Defaults (`reset: true`). A complex section needs a *custom page* (`UI::SettingsPage`), which
   the editor UI registers in the `EditorSettingsPageRegistry` (`EditorLayer::GetSettingsPages`) under the section's id;
   `Editor.UI.ProjectSettings` fails for a complex section of the process's registry without one, so a section and its
-  page land together: the External Editor's (`ExternalEditorPage`, `UI/ScriptDialogs`) and Collision Layers
+  page land together: the External Editor's (`ExternalEditorPage`, `UI/ScriptDialogs`), Blender's (`UI/BlenderPage`,
+  [Blender](#blender)) and Collision Layers
   (`CollisionLayersPage`, [Collision layers](#collision-layers)). A simple section may register a custom page too, which
   then replaces the generic one (`EditorSettingsPageRegistry::CreatePage` prefers a registered page): **Graphics Quality**
   (`UI/GraphicsQualityPage`, the section `Renderer.Quality`) shows the presets as five chips and one table, a row per
@@ -1859,7 +1867,7 @@ section; the composition root runs it first, and Input is a module every engine 
 
 The person's preferences are the registry's *user* sections (`SettingsScope::User`): the editor's own (the external
 editor, `Editor.ExternalEditor`, the interface, `Editor.Interface`, the frame rate, `Editor.FrameRate`, and the Scene view's
-navigation, `Editor.Navigation`), registered by `EditorPreferences::RegisterSections` in the editor's `Extra`
+navigation, `Editor.Navigation`, and the person's [Blender](#blender), `Editor.Blender`), registered by `EditorPreferences::RegisterSections` in the editor's `Extra`
 registration (and the tests'), and any a module registers. They hold for every project and never reach a game.
 
 - **The store.** `Editor/EditorPreferences` keeps them in `<user data>/Strata/Preferences.json`
@@ -1898,7 +1906,8 @@ registration (and the tests'), and any a module registers. They hold for every p
 - **The external editor.** `ExternalEditorLauncher` reads and writes its command through the store (the section's value
   `{ "Command": ... }`); `STRATA_EXTERNAL_EDITOR` still wins. The section checks the template's form only; whether its
   program is there depends on the machine and the PATH the editor started with, so `script.setExternalEditor` (and the
-  External Editor page) check that when the person sets one.
+  External Editor page) check that when the person sets one. The person's Blender is kept the same way
+  ([Blender](#blender)).
 - **The frame rate.** `Editor.FrameRate` (`Editor/EditorFrameRate`, a simple section on the generic page, version 1)
   holds `IdleAfterSeconds` (0-3600, default 0.5; 0 never idles), `IdleFrameRate` (60, 30, 20, 15, 10 or 5; default 30),
   `UnfocusedIdleFrameRate` (60, 30, 15, 10 or 5; default 10) and `ActiveFrameRate` (Unlimited or 240, 165, 144, 120, 90 or 60;
@@ -6589,6 +6598,72 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   the source clip's duration (events may not end after it) and is one undo step through `ClipSetupEdit::SetData`; edits
   answer as `clip.info` does, `addEvent` and `moveEvent` with the event's track and new index.
 
+### Blender
+
+People change animations in their own Blender: Strata makes a `.blend` of a model, opens it, and takes back the clips
+that changed. This is the part that finds Blender and runs scripts in it.
+
+- **Whose program.** Blender is always the person's: `STRATA_BLENDER` wins over their preference (`Editor.Blender`,
+  `{ "Program": path or "" }`), which wins over the newest one found (`BlenderPrograms::GetSource`). Projects cannot name
+  one, as they cannot name the external editor. A named program that does not work stays the one, with its `Problem`:
+  another Blender in its place would surprise. What a person types or pastes is cleaned first (`Blender::CleanProgram`:
+  Windows Explorer copies paths in quotes), and only a whole path or a bare name is kept (`Blender::IsLastingProgram`):
+  a relative path would let the folder Strata starts in choose what runs. The oldest is 4.5 LTS
+  (`Blender::c_OldestVersion`: slots and layers of actions).
+- **Finding it** (`Editor/Blender/BlenderProgram`). `Blender::GetUsualPlaces` looks at the program registered for
+  `.blend` files (`Platform::FindAssociatedProgram`, Windows), PATH, `Program Files/Blender Foundation` and Steam;
+  `Blender*.app` in the Applications folders; on Linux the desktop entry `blender --register` writes, `/opt/blender*`,
+  Flatpak and Snap (last, with a warning: their sandbox may not see the project or the scripts).
+  `Blender::ResolveProgram` takes what a person names: the program, the folder that holds it, `Blender.app`, or
+  `blender-launcher.exe`, which stands for `blender.exe` beside it (it ends at once, so nobody could wait for it); a
+  bare name is only looked up in PATH, never in the current directory. Each one is asked with `--version`, which runs
+  it, for 20 seconds at most: the search is an I/O job, and nothing is looked for before someone asks (`blender.status`,
+  the Preferences page). `~BlenderPrograms` cancels it, because quitting waits for running jobs. The installers' folders
+  of all three systems are one function over roots (`Blender::GetInstallPlaces`), so that every system's tests cover
+  them.
+- **Commands.** `blender.status {search?}` (Query, session results, deferred while it looks) and `blender.setProgram
+  {program}` (Session, deferred: the program is asked for its version before it is kept, and one that is missing, too old
+  or no Blender changes nothing). Preferences > Blender (`UI/BlenderPage`) runs them. It resolves a path itself first, to
+  say what is wrong in a person's words, and while `STRATA_BLENDER` is set it says so and offers no choice.
+- **Jobs** (`Editor/Blender/BlenderJob`, on the pattern of `ScriptBuilder`). `BlenderJobs` runs one script at a time in
+  a Blender without a window: `--background --factory-startup --disable-autoexec --offline-mode --python-exit-code 1
+  --python <script> -- <job.json>` (`Blender::MakeBackgroundArguments`), so the person's settings and add-ons, the
+  network and what a `.blend` would run by itself stay out of it; its settings go into a folder of Strata's
+  (`BLENDER_USER_RESOURCES`, `Blender::GetUserResourcesDirectory`). A job has a private folder for its files, which is
+  gone after `OnFinished`: move or read them there. It succeeds only when Blender ended with 0, the script answered
+  (`STRATA-RESULT ` and JSON) and every file the answer names (`"file"` beside `"bytes"`) is there and whole; Blender
+  alone also ends with 0 when it never ran the script. `{"refused": sentence}` is `Refused`, for the person to read. A
+  waiting job is replaced by a newer one with the same `Key` and script, 120 seconds are the limit, and closing the
+  project cancels them all with every process they started.
+- **The scripts** (`Blender/`, copied beside the editor by the `StrataBlenderScripts` target;
+  `EditorContext::GetBlenderScriptsDirectory`) are under **GPL-3.0-or-later**, as Blender asks of scripts that use
+  `bpy`: the folder's `README.md` says so, `LICENSE` is the text, every file begins with its SPDX line and
+  `ThirdPartyNotices.md` has a section. Never copy code between them and the rest of Strata. `strata_prepare.py` makes
+  the `.blend`, `strata_export.py` writes the changed clips, `strata_session.py` runs in the person's window; each one's
+  docstring is its contract (job, answer, files). A clip is found by its permanent key first and by its name only when
+  no clip has that key: names are the person's to change, and one clip may be called as another one was. The files
+  between Strata and the window are written whole beside the target and moved over it; either program may hold a file
+  for a moment (on Windows a move onto an open file fails), so both try again instead of losing a save or an answer.
+  What a script can decide without Blender goes into `strata_rules.py` or `strata_gltf.py`, which tests can run.
+- **Checking them.** `StrataTools.BlenderScripts` (`Tools/CheckBlender.py selftest`) needs no Blender. Before a change
+  to `Blender/` is committed, and when a new Blender appears, run `python Tools/CheckBlender.py run --blender <blender>
+  [--blender <another>]` with the oldest and the newest one: it prepares the Third-Person robot, edits it as a person
+  would, exports, and compares every joint of every clip (0.005 units at most), with a root that deforms nothing, a
+  changed frame rate, a lost `.blend`, a locked or hidden rig, crossed names, a file that brings scripts, changed bones
+  and a newer file among its cases. About 30 seconds for each Blender (`--only <case>` runs one). No test runs it (tests
+  depend on no program outside the build), and never on the person's own Blender: use a portable download with
+  `BLENDER_USER_RESOURCES` elsewhere, as the tool does. What `strata_session.py` draws needs a window: `python
+  Tools/CheckBlender.py window --blender <blender> [--scale <x>] [--size <w>x<h>] [--keep <folder>]` (under the GPU
+  lock, 12 seconds) opens one, drags a foot with the mouse, saves, spreads and switches clips, and checks the tab, the
+  view, the timeline and what the panel drew after each step (Blender draws a sidebar again only when asked, and knows
+  its tabs only once it drew it). It leaves a picture of each step in the kept folder's `shots`: look at them at 100%
+  and at 150% (`--scale` multiplies the display's own). To run one script through the editor's job runner in a real
+  Blender: `StrataTests --strata-test-helper=blender-job <blender> <script> <job.json>`.
+- **Tests:** `Editor.BlenderTools` (the search on machines made of files, jobs with the fake Blender),
+  `Editor.UI.BlenderPage`. The test process names a folder without a Blender in `STRATA_BLENDER_PLACES` (paths looked at
+  in place of the machine's usual places, separated as PATH's are), and so do scripted editors that must not run the
+  installed one; tests that need Blenders describe a machine (`BlenderMachine`, `EditorOptions::Blenders`).
+
 ### Stepping a paused game
 
 - Paused and stepped frames draw the simulated poses exactly: pausing and stepping empty the scene's interpolated set
@@ -10928,7 +11003,7 @@ described in `.claude/skills/strata-editor-automation/SKILL.md`.
   (`scene.`, `entity.`, `component.`, `prefab.`, `selection.`, `edit.`, `lighting.`, and `asset.place` by its exact name, so
   an agent placing props gets `scene.raycast`, `asset.place`, `prefab.instantiate` and `entity.dropToGround` together),
   `assets` (`asset.`, `material.`, `project.`),
-  `play` (`play.`, `input.`, `audio.`: game-ui's `input.click` and `input.type` too), `scripts`, `animation` (`animation.`, `animgraph.`), `vfx` (`vfx.`: particle effects), `viewport`
+  `play` (`play.`, `input.`, `audio.`: game-ui's `input.click` and `input.type` too), `scripts`, `animation` (`animation.`, `animgraph.`, `clip.`, `blender.`), `vfx` (`vfx.`: particle effects), `viewport`
   (`viewport.`, `camera.`), `streaming` (`asset.stats`, `asset.setBudget`), `perf` (`editor.perf`), `editor` (`editor.`,
   `log.`), `ui` (`ui.create`, `ui.layout`, `ui.hitTest`), `world` (`world.`, `physics.`) and `settings` (the project's
   settings: `project.settings`, `project.setSettings`, `project.setCollisionLayers`, `project.setGameInfo`, `project.rename`, `project.save`, the project's other
