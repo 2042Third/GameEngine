@@ -41,6 +41,13 @@ namespace Strata
 			return manager.GetAssetState(handle) == AssetState::Loading ? Arrival::Loading : Arrival::Failed;
 		}
 
+		// An entity's scale as graphs take it (AnimationSystem): the mean of its factors, 1 for one that is not positive and finite.
+		float GetUniformScale(const glm::mat4& world)
+		{
+			const float scale = (glm::length(glm::vec3(world[0])) + glm::length(glm::vec3(world[1])) + glm::length(glm::vec3(world[2]))) / 3.0f;
+			return std::isfinite(scale) && scale > 0.0f ? scale : 1.0f;
+		}
+
 		// The pose of an animator `time` seconds into a state of its controller (`state`), into a clip asked for by handle
 		// (`playedClip`, with `state` AnimatorInstance::c_ClipState), or into what it plays on start (neither): AnimatorInstance
 		// as the Animation system runs it, holding what it shows (no transitions). `clip` is the state's or the played clip.
@@ -717,6 +724,11 @@ namespace Strata
 			entry.Dirty = true;
 			entry.Restart = true;
 		}
+		if (const float scale = GetUniformScale(m_Scene.GetWorldTransform(entity)); std::abs(scale - entry.Scale) > 1.0e-4f * entry.Scale)
+		{
+			entry.Scale = scale;
+			entry.Dirty = true;
+		}
 		if (entry.State == Status::Failed && !entry.Dirty)
 			return;
 
@@ -939,7 +951,7 @@ namespace Strata
 					entry.Dirty = false;
 					return;
 				}
-				StepGraph(*live->Instance, deltaTime, live->Local);
+				StepGraph(*live->Instance, deltaTime, entry.Scale, live->Local);
 			}
 			KeepConsumedTriggers(*entry.Live->Instance, entry.Live->Applied);
 			local = &entry.Live->Local;
@@ -985,12 +997,12 @@ namespace Strata
 			? std::clamp(static_cast<uint32_t>(std::ceil(entry.Asked.Time / c_GraphStep)), 1u, c_MaxGraphSteps) : 0u;
 		const float step = steps > 0 ? entry.Asked.Time / static_cast<float>(steps) : 0.0f;
 		for (uint32_t update = 0; update < std::max(steps, 1u); update++)
-			StepGraph(instance, step, local);
+			StepGraph(instance, step, entry.Scale, local);
 	}
 
-	void AnimationPreview::StepGraph(AnimationGraphInstance& instance, float deltaTime, std::vector<JointPose>& local)
+	void AnimationPreview::StepGraph(AnimationGraphInstance& instance, float deltaTime, float scale, std::vector<JointPose>& local)
 	{
-		instance.Update(deltaTime);
+		instance.Update(deltaTime, AnimationTransform { .Scale = scale });
 		if (instance.ExecutePrePhysicsTasks(m_GraphPool, local) == PoseTaskStatus::PostPhysicsPending)
 			instance.ExecutePostPhysicsTasks(AnimationTransform(), local);
 		m_Stats.GraphUpdates++;

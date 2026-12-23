@@ -78,7 +78,7 @@ namespace Strata
 		m_UseElapsedTimeForTimedEvents = state.Properties.GetBool(StateMachineNode::c_UseElapsedTimeProperty);
 		m_ChildClip = dynamic_cast<const ClipReferenceNode*>(m_Child);
 		if (const ClipNode* clip = dynamic_cast<const ClipNode*>(m_Child))
-			m_ChildPlaysBackwards = clip->GetDefinition().GetFloat(ClipNode::c_SpeedProperty) < 0.0f;
+			m_ChildPlaysBackwards = clip->GetPlaybackSpeed() < 0.0f;
 
 		auto readEvents = [&state](uint32_t list, std::vector<NamedEvent>& outEvents)
 		{

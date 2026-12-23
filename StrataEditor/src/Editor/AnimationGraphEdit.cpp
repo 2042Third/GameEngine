@@ -1863,7 +1863,9 @@ namespace Strata
 			if (action == "setParameters")
 			{
 				return MakeObjectSchema({ { "parameters", { { "type", "array" }, { "items", { { "type", "object" } } },
-					{ "description", "Every parameter: [{\"Name\", \"Type\": \"Float\" | \"Bool\" | \"Trigger\" | \"ID\" | \"Vector\" | \"Target\", \"Default\", \"Group\"}]; "
+					{ "description", "Every parameter: [{\"Name\", \"Type\": \"Float\" | \"Bool\" | \"Trigger\" | \"ID\" | \"Vector\" | \"Target\", \"Default\", \"Group\", \"Fill\"}]; "
+						"Fill makes a Float fill itself with the character's motion while the game sets no value: \"ForwardSpeed\", \"SidewaysSpeed\" (right "
+						"positive) or \"Speed\", in metres per second; "
 						"properties must not name parameters that go (see clearUses)" } } },
 					{ "renamed", { { "type", "object" }, { "additionalProperties", { { "type", "string" } } },
 						{ "description", "Renamed parameters, {\"old name\": \"new name\"}: the properties naming an old name name the new one" } } },

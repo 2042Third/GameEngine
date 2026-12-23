@@ -3,6 +3,7 @@
 #include "Strata/Animation/AnimationClip.h"
 #include "Strata/Animation/AnimationController.h"
 #include "Strata/Animation/AnimatorInstance.h"
+#include "Strata/Animation/FacingWatch.h"
 #include "Strata/Animation/Graph/AnimationGraphBinding.h"
 #include "Strata/Animation/Graph/AnimationGraphDebug.h"
 #include "Strata/Animation/Graph/AnimationGraphDefinition.h"
@@ -220,6 +221,9 @@ namespace Strata
 		// The snapshot of the latest update of an animator debugged or recorded (null before its first update since, and while
 		// the animator is inactive or plays no graph).
 		const AnimationGraphSnapshot* FindGraphSnapshot(Entity animator) const;
+		// Whether an animator that plays the controller walked for a while without ever stepping aside or back (FacingWatch):
+		// its clips to the side cannot show. Known for graphs with parameters that fill themselves.
+		bool AlwaysFacesItsWay(AssetHandle controller) const;
 		// Snapshots what a graph animator's latest update left, now (between updates): for questions asked once. Task times
 		// are 0 unless the animator is debugged. False for animators without a running graph.
 		bool CaptureGraphSnapshot(Entity animator, AnimationGraphSnapshot& outSnapshot);
@@ -288,6 +292,16 @@ namespace Strata
 			std::string Name;
 			GraphParameterType Type = GraphParameterType::Float;
 			GraphParameterValue Value;
+			bool FromGame = true; // Else a parameter that fills itself had it (GraphPlayback::FromGame)
+		};
+
+		// Where an animator without a character controller above it was: its motion, for parameters that fill themselves.
+		struct MotionEstimate
+		{
+			glm::vec3 Position = glm::vec3(0.0f);
+			glm::vec3 Moved = glm::vec3(0.0f); // Since the latest value, in Elapsed seconds
+			float Elapsed = 0.0f;
+			bool HasPosition = false;
 		};
 
 		// An animator's running graph.
@@ -312,6 +326,11 @@ namespace Strata
 			bool PostPhysicsPending = false; // The latest update's tasks wait for OnLateUpdate
 			uint64_t PostPhysicsUpdate = 0;  // The update whose pose OnLateUpdate finished last
 			bool ScaleReported = false;      // A non-uniform scale was reported (once)
+			// Graphs with parameters that fill themselves: which ones the game set (per parameter; they keep what it set).
+			std::vector<uint8_t> FromGame;
+			MotionEstimate Motion;
+			FacingWatch Facing;       // Of how it moved since the graph started
+			float Unwatched = 0.0f;   // Seconds since Facing was told
 		};
 
 		// An animator's debugging (SetGraphDebugging, StartGraphRecording), made when asked for and dropped when neither is on.
@@ -519,6 +538,13 @@ namespace Strata
 			const SetStateMachineParameter& setStateMachineParameter);
 		// Casts the probes the record's graph asked for (main thread) and returns how many.
 		uint32_t CastProbes(AnimatorRecord& record, IPhysicsQueries* physics);
+		// The nearest of the entity and those above it that has a character controller; invalid without one.
+		Entity FindCharacter(Entity animator) const;
+		// Gives the parameters that fill themselves (GraphParameterFill) the character's motion, but for those the game set.
+		void FillGraphParameters(AnimatorRecord& record, float deltaTime);
+		// The velocity over the ground (world space): the character controller's, else how the entity moved. Nothing before it
+		// is known; a jump to another place is no motion.
+		std::optional<glm::vec3> FindGroundVelocity(Entity animator, MotionEstimate& motion, float deltaTime) const;
 		// The set of a record, or null.
 		const AssetSet* FindSet(const AnimatorRecord& record) const { return record.Set != c_NoSet ? &m_Sets[record.Set] : nullptr; }
 		// Which animators' attachments a PlaceAttachments call places: all whose pose is final (OnUpdate leaves those whose

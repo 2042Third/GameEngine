@@ -3,6 +3,7 @@
 #include "Animation/AnimationTestUtils.h"
 #include "Animation/GraphTestHarness.h"
 #include "Animation/TestGraphNodes.h"
+#include "Animation/WalkerTestUtils.h"
 #include "Asset/AssetTestUtils.h"
 #include "Strata/Animation/AnimationComponents.h"
 #include "Strata/Animation/AnimationController.h"
@@ -67,6 +68,16 @@ namespace
 		return GraphContentJson(Array({ NodeJson("Clip", "Clip", { { "Clip", HandleText(clip) }, { "GraphEvents", Array({ { { "EventID", "Footfall" } } }) } }),
 									NodeJson("Reverse", "BoolParameter", { { "Parameter", "Reverse" } }), NodeJson("Restart", "TriggerParameter", { { "Parameter", "Restart" } }) }),
 			Array({ LinkJson("Reverse", "Clip", "PlayInReverse"), LinkJson("Restart", "Clip", "ResetTime"), LinkJson("Clip", "$Result", "Pose") }), parameters);
+	}
+
+	// The clip graph with three parameters that fill themselves.
+	Json MotionGraphContent()
+	{
+		Json content = ClipGraphContent(AnimationTestAssets::Wave);
+		content["Parameters"] = Array({ { { "Name", "Side" }, { "Type", "Float" }, { "Fill", "SidewaysSpeed" } }, { { "Name", "Forward" }, { "Type", "Float" }, { "Fill", "ForwardSpeed" } },
+			{ { "Name", "Pace" }, { "Type", "Float" }, { "Fill", "Speed" } } });
+		content["Graph"] = GraphContentJson(Array({ NodeJson("Clip", "Clip", { { "Clip", HandleText(AnimationTestAssets::Wave) } }) }), Array({ LinkJson("Clip", "$Result", "Pose") }))["Graph"];
+		return content;
 	}
 
 	std::vector<uint8_t> StoreGraph(const Json& content)
@@ -447,7 +458,112 @@ TEST_SUITE("Animation.Graph.System")
 		CHECK_FALSE(scene.System()->FindGraphInstance(graph));
 	}
 
+	TEST_CASE("Parameters fill themselves with how an entity moves over the ground, until the game sets them")
+	{
+		GraphScene scene;
+		constexpr uint64_t c_MotionGraph = 0xA303;
+		scene.Manager->AddStored(c_MotionGraph, AssetType::AnimationController, StoreGraph(MotionGraphContent()), "Arm/Motion.stanimator");
+		REQUIRE(scene.Manager->LoadAssetSync(UUID(c_MotionGraph)));
+		Entity walker = scene.CreateAnimator("Walker", AnimationTestAssets::Wave, c_MotionGraph);
+		scene.Start();
+		const auto move = [&](const glm::vec3& velocity, int updates)
+		{
+			for (int update = 0; update < updates; update++)
+			{
+				walker.GetTransform().Translation += velocity * (1.0f / 60.0f);
+				walker.MarkModified<TransformComponent>();
+				scene.Update(1.0f / 60.0f);
+			}
+		};
+		const auto check = [&](float side, float forward, float speed)
+		{
+			const std::vector<AnimatorParameterValue> parameters = scene.System()->GetParameters(walker);
+			CHECK(FindParameter(parameters, "Side") == doctest::Approx(side).epsilon(0.01));
+			CHECK(FindParameter(parameters, "Forward") == doctest::Approx(forward).epsilon(0.01));
+			CHECK(FindParameter(parameters, "Pace") == doctest::Approx(speed).epsilon(0.01));
+		};
+		scene.Update(1.0f / 60.0f);
+		check(0.0f, 0.0f, 0.0f);
+		// Facing +z: its right is -x. Rising (a jump) is no walking.
+		move(glm::vec3(-1.5f, 3.0f, 2.0f), 12);
+		check(1.5f, 2.0f, 2.5f);
+		// Turned a quarter to the left it faces +x: the same way over the ground is now back and to its right.
+		walker.GetTransform().Rotation = glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 1.0f, 0.0f));
+		move(glm::vec3(-1.5f, 0.0f, 2.0f), 12);
+		check(2.0f, -1.5f, 2.5f);
+		// A jump to another place is no motion.
+		walker.GetTransform().Translation += glm::vec3(30.0f, 0.0f, 0.0f);
+		move(glm::vec3(0.0f), 1);
+		check(2.0f, -1.5f, 2.5f);
+		move(glm::vec3(0.0f), 12);
+		check(0.0f, 0.0f, 0.0f);
+
+		// What the game sets stays; the others go on by themselves, through a reload too.
+		CHECK(scene.Control().SetFloat(walker, "Side", 0.5f));
+		move(glm::vec3(1.0f, 0.0f, 0.0f), 12);
+		check(0.5f, 1.0f, 1.0f);
+		Json content = MotionGraphContent();
+		content["Parameters"].push_back({ { "Name", "Extra" }, { "Type", "Float" } });
+		scene.Manager->SetStoredData(UUID(c_MotionGraph), StoreGraph(content));
+		scene.Manager->ReloadAsset(UUID(c_MotionGraph));
+		REQUIRE(scene.Manager->WaitForPendingLoads());
+		move(glm::vec3(1.0f, 0.0f, 0.0f), 1);
+		REQUIRE(scene.System()->GetParameters(walker).size() == 4);
+		check(0.5f, 1.0f, 1.0f);
+		move(glm::vec3(2.0f, 0.0f, 0.0f), 12);
+		check(0.5f, 2.0f, 2.0f);
+	}
+
 #if ST_WITH_PHYSICS
+	TEST_CASE("Parameters fill themselves from the character controller above the animator, over the ground it rides")
+	{
+		GraphScene scene;
+		constexpr uint64_t c_MotionGraph = 0xA304;
+		scene.Manager->AddStored(c_MotionGraph, AssetType::AnimationController, StoreGraph(MotionGraphContent()), "Arm/RiderMotion.stanimator");
+		REQUIRE(scene.Manager->LoadAssetSync(UUID(c_MotionGraph)));
+		Scene& world = *scene.SceneRef;
+		Entity ground = world.CreateEntity("Ground");
+		ground.GetTransform().Translation = glm::vec3(0.0f, -0.5f, 0.0f);
+		ground.AddComponent<BoxColliderComponent>().HalfExtents = glm::vec3(50.0f, 0.5f, 50.0f);
+		RigidBodyComponent& body = ground.AddComponent<RigidBodyComponent>();
+		body.Type = RigidBodyType::Kinematic;
+		Entity walker = world.CreateEntity("Walker");
+		walker.GetTransform().Translation = glm::vec3(0.0f, 0.05f, 0.0f);
+		CharacterControllerComponent& controller = walker.AddComponent<CharacterControllerComponent>();
+		controller.Height = 1.8f;
+		controller.Radius = 0.3f;
+		// Its mesh faces the other way in the character, as the Third-Person robot's does.
+		Entity rider = scene.CreateAnimator("Rider", AnimationTestAssets::Wave, c_MotionGraph);
+		world.SetParent(rider, walker);
+		rider.GetTransform().Rotation = glm::angleAxis(glm::pi<float>(), glm::vec3(0.0f, 1.0f, 0.0f));
+		rider.GetTransform().Scale = glm::vec3(0.4f);
+		rider.MarkModified<TransformComponent>();
+		scene.Start();
+		ICharacterControl* characters = world.GetService<ICharacterControl>();
+		REQUIRE(characters);
+		const auto walk = [&](const glm::vec3& velocity, const glm::vec3& platform)
+		{
+			for (int update = 0; update < 60; update++)
+			{
+				ground.GetTransform().Translation += platform * (1.0f / 60.0f);
+				ground.MarkModified<TransformComponent>();
+				REQUIRE(characters->MoveCharacter(walker, velocity));
+				scene.Update(1.0f / 60.0f);
+			}
+			const std::vector<AnimatorParameterValue> parameters = scene.System()->GetParameters(rider);
+			return glm::vec2(FindParameter(parameters, "Side"), FindParameter(parameters, "Forward"));
+		};
+		// Metres per second in the world, whatever the mesh's scale.
+		const glm::vec2 forward = walk(glm::vec3(0.0f, 0.0f, -3.0f), glm::vec3(0.0f));
+		CHECK(glm::length(forward - glm::vec2(0.0f, 3.0f)) < 0.05f);
+		const glm::vec2 right = walk(glm::vec3(2.0f, 0.0f, 0.0f), glm::vec3(0.0f));
+		CHECK(glm::length(right - glm::vec2(2.0f, 0.0f)) < 0.05f);
+		// Standing on a platform that carries it, its feet stand still.
+		const glm::vec2 carried = walk(glm::vec3(0.0f), glm::vec3(1.5f, 0.0f, 0.0f));
+		CHECK(world.GetWorldTransform(walker)[3].x > 3.0f);
+		CHECK(glm::length(carried) < 0.1f);
+	}
+
 	TEST_CASE("Probes are cast after the physics step and the pose is published with them, none for unseen animators")
 	{
 		ScopedTestControllerLoader loader;
@@ -681,6 +797,42 @@ TEST_SUITE("Animation.Graph.Preview")
 		preview.Update();
 		CHECK(preview.GetStatus(rig, &error, &invalid) == AnimationPreview::Status::Failed);
 		CHECK(invalid);
+	}
+
+	TEST_CASE("A preview plays a clip that matches the ground at the pace of a character of the entity's size")
+	{
+		GraphScene assets;
+		constexpr uint64_t c_WalkerSkeleton = 0xA3A1;
+		constexpr uint64_t c_Gait = 0xA3A2;
+		constexpr uint64_t c_GaitGraph = 0xA3A3;
+		assets.Manager->AddStored(c_WalkerSkeleton, AssetType::Skeleton, CreateWalkerSkeleton()->Serialize(), "Walker/Skeleton");
+		assets.Manager->AddStored(c_Gait, AssetType::AnimationClip, CreateGaitClip()->Serialize(), "Walker/Gait");
+		assets.Manager->AddStored(c_GaitGraph, AssetType::AnimationController, StoreGraph(GraphContentJson(
+			Array({ NodeJson("Clip", "Clip", { { "Clip", HandleText(c_Gait) }, { "MatchGroundSpeed", 1.5 } }) }), Array({ LinkJson("Clip", "$Result", "Pose") }))), "Walker/Gait.stanimator");
+		for (const uint64_t handle : { c_WalkerSkeleton, c_Gait, c_GaitGraph })
+			REQUIRE(assets.Manager->LoadAssetSync(UUID(handle)));
+		Scene scene("Preview");
+		Entity rig = scene.CreateEntity("Rig");
+		AnimatorComponent& animator = rig.AddComponent<AnimatorComponent>();
+		animator.Skeleton = UUID(c_WalkerSkeleton);
+		animator.Controller = UUID(c_GaitGraph);
+		AnimationPreview preview(scene);
+		AnimationPreview::Request request;
+		request.Time = 0.16f;
+		REQUIRE(preview.Set(rig, request));
+		const auto getLift = [&]()
+		{
+			preview.Update();
+			REQUIRE(preview.GetStatus(rig) == AnimationPreview::Status::Posed);
+			SkeletonPose pose;
+			REQUIRE(preview.GetPose(rig.GetHandle(), pose));
+			return pose.Joints[4][3].y; // The right foot: it swings from 0.2 to 0.6 of the gait's one second
+		};
+		const auto expected = [](float time) { return 0.1f + GetGaitOffset({}, time, false).y; };
+		CHECK(getLift() == doctest::Approx(expected(0.24f)).epsilon(0.02));
+		rig.GetTransform().Scale = glm::vec3(0.5f);
+		rig.MarkModified<TransformComponent>();
+		CHECK(getLift() == doctest::Approx(expected(0.48f)).epsilon(0.02));
 	}
 
 	TEST_CASE("A live preview keeps its graph running, and parameter changes reach it without starting it over")
