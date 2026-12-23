@@ -1087,8 +1087,20 @@ Open items and deferrals later waves own:
     ([The second GPU driver](DeveloperGuide.md#the-second-gpu-driver), wave 11) runs the GPU suites on it. Most of the 24
     failures of wave 8's try were one bug of that driver, which the engine now goes around (a draw whose count the GPU
     writes leaves its count to the draws after it). What fails or does not run there is in `StrataTests/SecondGPU.json`
-    with its reasons: four cases fail, and global illumination, windows and two long reflection cases do not run. AMD's
-    and Intel's drivers have not run the engine.
+    with its reasons: 124 of the 891 cases do not run there (114 of them for global illumination, 7 for windows, two
+    long reflection strafes, a bake), four fail, and three follow the machine's speed. AMD's and Intel's drivers have not
+    run the engine. Open from it:
+    - Sharp's history clip amplifies rounding (`ClipHistoryToVariance` in `TAA.comp`). Between two colors of nearly one
+      luminance its box is almost flat along one axis, and a history a last bit outside it is pulled toward the mean: on
+      a driver that cuts half floats off where it stores them, as lavapipe does, still pixels beside such an edge stay up
+      to 2.5% off their color, steadily (0.584 for 0.600). NVIDIA's driver shows none of it; whether AMD's and Intel's
+      cut off or round is not known. The box widened by 1/512 of its bounds passes all of `GPU.SceneRenderer.TAA` on
+      lavapipe; it needs its pictures and tests on the development card before it lands.
+    - `viewport.capture` waits at most 8 frames for its exposure (`c_MaxCaptureExposureFrames`), which a slow device's
+      readbacks outlast: it then says `incomplete`. A limit by the clock would hold everywhere.
+    - "Sized highlights shimmer no more than points..." compares with a pumping of exactly 0 there and fails by 0.0003.
+    - No global illumination runs there: its scenes allow a frame 250 ms (`c_MaxGIFrameMilliseconds`, `GIScenes.cpp`). A
+      limit that asks for the device's type would let one short case join.
   - Slang's modules are not yet measured to cost what glslang's did. The lane's GPU-time gate (interleaved A/B captures of
     the 4K look-dev 84-set, glslang's modules against Slang's) gave four readings, and in each the two A runs differed by
     more than its 3% rule allows, so none counts. B/A was 1.011, 1.004, 1.045 and 1.003 for `gpuBusyMs` (the 1.045 from

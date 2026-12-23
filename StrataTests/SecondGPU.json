@@ -34,7 +34,7 @@
 			]
 		},
 		{
-			"Reason": "They render hundreds of frames, which outlasts the time a case has on a CPU. The second one also fails there before that: a sun glint of no size pumps by exactly 0, a sized one by 0.0003.",
+			"Reason": "They render hundreds of frames, which outlasts the time a case has on a CPU. The second one, run once without a limit, also fails one of its six comparisons: without anti-aliasing a sun glint of no size pumps by exactly 0 there and a sized one by 0.0003.",
 			"Cases": [
 				"GPU.SceneRenderer.SSR / A strafe past a rough metal sheet and over a wet floor: the reflections do not flicker",
 				"GPU.SceneRenderer.SSR / Sized highlights shimmer no more than points in a strafe over wet ground"
@@ -55,7 +55,7 @@
 			]
 		},
 		{
-			"Reason": "The case divides by each pixel's spread over the jitter's phases, and on this driver a pixel with next to none differs from its mean; the edge's pixels keep their bound (0.004 of 0.05 on average).",
+			"Reason": "The driver cuts half floats off where it stores them (lp_build_float_to_half) instead of rounding to the nearest. Both colors of the case have one luminance, so the box Sharp clips the history into is almost flat along one axis, and a last bit outside it pulls the 37 pixels beside the edge toward their neighborhood's mean: at most 0.584 for 0.600, steady. With the store rounded, or the box 1/512 wider, the case passes there (Docs/Roadmap.md, \"Second GPU driver\").",
 			"Cases": [
 				"GPU.SceneRenderer.TAA / Under Sharp a still edge settles in eight frames, then stays near the mean and flickers at most half again as Original"
 			]
@@ -67,9 +67,9 @@
 			]
 		},
 		{
-			"Reason": "No driver matter: the case compares two floats computed in different ways for equality, and GCC's differ in the last bit.",
+			"Reason": "viewport.capture renders at most 8 frames more for its exposure to settle (c_MaxCaptureExposureFrames), and a CPU returns the exposure's readbacks later than that: the capture says that it is incomplete (/preExposureSettled).",
 			"Cases": [
-				"GPU.SceneRenderer.Camera / Orthographic views vignette as a 60 degree view"
+				"GPU.Editor.Viewport / Preview lighting shows the shape of a cube in a scene without lights"
 			]
 		}
 	],
@@ -79,12 +79,6 @@
 			"Cases": [
 				"GPU.TextureStreaming / Raised levels fade in from what the texture showed before, over the fade-in time",
 				"GPU.TextureStreaming / Both needing more than the budget holds, the texture larger on screen comes first and the other gets the finest level that fits"
-			]
-		},
-		{
-			"Reason": "A capture renders 8 frames for its exposure to settle, and the driver may return the exposure's readback later than that.",
-			"Cases": [
-				"GPU.Editor.Viewport / Preview lighting shows the shape of a cube in a scene without lights"
 			]
 		},
 		{
