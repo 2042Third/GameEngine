@@ -4,7 +4,10 @@
 #include "Editor/EditorContext.h"
 #include "Perf/PerfUtils.h"
 #include "Perf/RendererPerfUtils.h"
+#include "Perf/SceneGenerators.h"
 #include "Renderer/GPUTestUtils.h"
+#include "Renderer/RayTracingTestUtils.h"
+#include "Renderer/SceneRendererTestUtils.h"
 #include "TestHelpers.h"
 
 #include <Strata/Asset/AssetManager.h>
@@ -16,6 +19,7 @@
 #include <Strata/Renderer/GPUProfiler.h>
 #include <Strata/Renderer/Mesh.h>
 #include <Strata/Renderer/MeshAccelerationStructures.h>
+#include <Strata/Renderer/MeshFactory.h>
 #include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Renderer/SceneRenderer.h>
@@ -76,11 +80,15 @@ namespace
 					continue;
 				collect();
 				Meshes.clear();
+				Failed = 0;
 				complete = !handles.empty();
 				for (const AssetHandle handle : handles)
 				{
 					if (assets->GetAssetState(handle) == AssetState::Failed)
+					{
+						Failed++;
 						continue;
+					}
 					const Ref<Mesh> mesh = assets->GetAsset<Mesh>(handle);
 					if (!mesh || !mesh->GetGeometry())
 						complete = false;
@@ -93,6 +101,7 @@ namespace
 		Scene& GetScene() { return *m_Context.GetActiveScene(); }
 
 		std::vector<Ref<Mesh>> Meshes;
+		size_t Failed = 0; // Meshes that did not load: missing from every measurement, which would only look better
 	private:
 		EditorContext m_Context { EditorContextSpecification { false } };
 		EditorCommandRegistry m_Commands;
@@ -102,16 +111,19 @@ namespace
 	{
 		AccelerationStructureStats Built;     // With every structure at its size as built
 		AccelerationStructureStats Compacted;
-		double LongestFrameMs = 0.0;          // The most GPU time a frame spent on builds and compactions
+		uint64_t PeakBytes = 0;               // The most all of the structures' memory took: blocks, free room and scratch memory
+		double LongestFrameMs = 0.0;          // The most GPU time a frame spent on builds and compactions (0 without timestamps)
+		double LongestFrameCPUMs = 0.0;       // The most the main thread did
+		uint32_t MostBuilds = 0;              // Of one frame
+		uint64_t MostTriangles = 0;
 		uint32_t Frames = 0;                  // From the first request until all of it is compacted
 	};
 
 	// Asks for the meshes' structures every frame, as a renderer does, from none until all of them are compacted, beside the
 	// frames that draw the sample's scene: a graphics card with nothing else to do slows its clocks down (to a tenth), and
 	// then the builds' time says nothing about a game's frame. A level whose error is at most `maxError` units is built.
-	StructureMeasurement MeasureStructures(GPUContext& gpu, SampleMeshes& sample, float maxError)
+	StructureMeasurement MeasureStructures(GPUContext& gpu, Scene& scene, const std::vector<Ref<Mesh>>& meshes, float maxError)
 	{
-		const std::vector<Ref<Mesh>>& meshes = sample.Meshes;
 		SceneRenderer renderer;
 		renderer.SetViewportSize(2560, 1440);
 		SceneCamera camera;
@@ -134,7 +146,7 @@ namespace
 				for (const Ref<Mesh>& mesh : meshes)
 					meshStructures.Request(mesh, MeshAccelerationStructures::ChooseLevel(*mesh, maxError));
 			}
-			REQUIRE(renderer.Render(sample.GetScene(), camera));
+			REQUIRE(renderer.Render(scene, camera));
 			gpu.GetDevice().EndFrame();
 			profiler.EndFrame(0.001);
 		};
@@ -157,12 +169,17 @@ namespace
 			if (stats.Compacted == 0)
 				result.Built = stats;
 			result.Compacted = stats;
+			result.PeakBytes = std::max(result.PeakBytes, stats.HeldBytes + stats.ScratchBytes);
+			result.MostBuilds = std::max(result.MostBuilds, stats.FrameBuilds);
+			result.MostTriangles = std::max(result.MostTriangles, stats.FrameTriangles);
 			if (stats.Waiting == 0 && stats.Structures > 0 && stats.Compacted == stats.Structures)
 				break;
 		}
 		CHECK(result.Compacted.Waiting == 0);
 		CHECK(result.Compacted.Failed == 0);
 		CHECK(result.Compacted.Compacted == result.Compacted.Structures);
+		// Every mesh has its structure: one without would make the memory and the time smaller.
+		CHECK(result.Compacted.Structures == meshes.size());
 		// The blocks the structures were built in go once they are empty for a while: fewer frames than the profiler keeps.
 		static_assert(2 * AccelerationStructures::c_IdleFrames + 200 < FrameProfiler::c_DefaultCapacity);
 		for (uint32_t index = 0; index < 2 * AccelerationStructures::c_IdleFrames; index++)
@@ -175,10 +192,13 @@ namespace
 		Renderer::GetGPUProfiler().Resolve(true);
 		profiler.EndFrame(0.0);
 		const FrameStageID stage = RendererGPUStages::Get().RayStructures;
+		const FrameStageID cpuStage = profiler.FindStage("Render.RayStructures");
+		REQUIRE(cpuStage != c_InvalidFrameStage);
 		uint32_t timed = 0;
 		for (uint32_t age = 0; age < profiler.GetRecordedFrameCount(); age++)
 		{
 			const FrameSample recorded = profiler.GetFrame(age);
+			result.LongestFrameCPUMs = std::max(result.LongestFrameCPUMs, static_cast<double>(recorded.StageMs[cpuStage]));
 			if (!recorded.HasGPU || recorded.GPUStageMs[stage] <= 0.0f)
 				continue;
 			timed++;
@@ -188,38 +208,64 @@ namespace
 		return result;
 	}
 
+	// The metrics of a measurement: `key` and what each holds, the memory only when asked for. A device without timestamps has
+	// no GPU time to check.
+	std::vector<std::string> GetKeys(const std::string& key, bool memory)
+	{
+		std::vector<std::string> keys = { key + "MaxFrameCPU" };
+		if (memory)
+			keys.insert(keys.end(), { key + "Memory", key + "PeakMemory" });
+		if (Perf::MeasuresGPU())
+			keys.push_back(key + "MaxFrame");
+		return keys;
+	}
+
+	Perf::MetricValues GetValues(const std::string& key, bool memory, const StructureMeasurement& measured)
+	{
+		Perf::MetricValues values = { { key + "MaxFrameCPU", measured.LongestFrameCPUMs } };
+		if (memory)
+		{
+			values[key + "Memory"] = static_cast<double>(measured.Compacted.StructureBytes) / c_BytesPerMiB;
+			values[key + "PeakMemory"] = static_cast<double>(measured.PeakBytes) / c_BytesPerMiB;
+		}
+		if (Renderer::GetGraphicsDevice().GetInfo().SupportsTimestamps)
+			values[key + "MaxFrame"] = measured.LongestFrameMs;
+		return values;
+	}
+
 	void Report(const std::string& name, size_t meshes, const StructureMeasurement& measured)
 	{
 		MESSAGE(name, ": ", meshes, " meshes, ", measured.Compacted.Structures, " structures, ", measured.Compacted.Triangles, " triangles in ", measured.Frames,
 			" frames; compacted ", static_cast<double>(measured.Compacted.StructureBytes) / c_BytesPerMiB, " MiB in blocks of ",
 			static_cast<double>(measured.Compacted.HeldBytes) / c_BytesPerMiB, " MiB (before any was compacted ", measured.Built.Structures, " took ",
 			static_cast<double>(measured.Built.StructureBytes) / c_BytesPerMiB, " MiB, scratch ", static_cast<double>(measured.Built.ScratchBytes) / c_BytesPerMiB,
-			" MiB); longest frame ", measured.LongestFrameMs, " ms on the GPU");
+			" MiB; at most ", static_cast<double>(measured.PeakBytes) / c_BytesPerMiB, " MiB in all); longest frame ", measured.LongestFrameMs, " ms on the GPU, ",
+			measured.LongestFrameCPUMs, " ms on the main thread; most in a frame ", measured.MostBuilds, " builds, ", measured.MostTriangles, " triangles");
 	}
 
 }
 
 TEST_SUITE("PerfGPU.RayTracing")
 {
+	// Of the memory, what the structures take once compacted (Memory) and the most of everything on the way there (PeakMemory);
+	// of the times, a frame's longest: the hitch of a scene that appears is its worst frame, whatever the others take.
 	TEST_CASE("The showcase's meshes get their structures within the memory and the time per frame they may take")
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
-		if (!gpu.GetDevice().GetInfo().SupportsRayQuery || !Perf::MeasuresGPU())
-		{
-			MESSAGE("skipped: no ray tracing");
+		if (!HasRayQueries(gpu))
 			return;
-		}
 		{
 			Perf::ScopedApplicationJobSystem jobs;
 			SampleMeshes sample("Showcase", false);
-			Perf::CheckBudgetsConfirmed({ "PerfGPU.RayTracing.ShowcaseStructuresMemory", "PerfGPU.RayTracing.ShowcaseStructuresMaxFrame" }, [&]
+			CHECK(sample.Failed == 0);
+			const std::string key = "PerfGPU.RayTracing.ShowcaseStructures";
+			Perf::CheckBudgetsConfirmed(GetKeys(key, true), [&]
 			{
 				// Full detail everywhere: the most the scene can take.
-				const StructureMeasurement measured = MeasureStructures(gpu, sample, 0.0f);
+				const StructureMeasurement measured = MeasureStructures(gpu, sample.GetScene(), sample.Meshes, 0.0f);
 				Report("Showcase, full detail", sample.Meshes.size(), measured);
-				return Perf::MetricValues { { "PerfGPU.RayTracing.ShowcaseStructuresMemory", static_cast<double>(measured.Compacted.StructureBytes) / c_BytesPerMiB },
-					{ "PerfGPU.RayTracing.ShowcaseStructuresMaxFrame", measured.LongestFrameMs } };
+				return GetValues(key, true, measured);
 			});
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
@@ -229,22 +275,55 @@ TEST_SUITE("PerfGPU.RayTracing")
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
-		if (!gpu.GetDevice().GetInfo().SupportsRayQuery || !Perf::MeasuresGPU())
-		{
-			MESSAGE("skipped: no ray tracing");
+		if (!HasRayQueries(gpu))
 			return;
-		}
 		{
 			Perf::ScopedApplicationJobSystem jobs;
 			SampleMeshes sample("OpenWorld", true);
-			Perf::CheckBudgetsConfirmed({ "PerfGPU.RayTracing.OpenWorldStructuresMemory", "PerfGPU.RayTracing.OpenWorldStructuresMaxFrame" }, [&]
+			CHECK(sample.Failed == 0);
+			const std::string key = "PerfGPU.RayTracing.OpenWorldStructures";
+			Perf::CheckBudgetsConfirmed(GetKeys(key, true), [&]
 			{
-				Report("Open World, full detail", sample.Meshes.size(), MeasureStructures(gpu, sample, 0.0f));
+				Report("Open World, full detail", sample.Meshes.size(), MeasureStructures(gpu, sample.GetScene(), sample.Meshes, 0.0f));
 				// The level rays meet: the coarsest within a centimeter of the full detail.
-				const StructureMeasurement measured = MeasureStructures(gpu, sample, 0.01f);
+				const StructureMeasurement measured = MeasureStructures(gpu, sample.GetScene(), sample.Meshes, 0.01f);
 				Report("Open World, levels within 1 cm", sample.Meshes.size(), measured);
-				return Perf::MetricValues { { "PerfGPU.RayTracing.OpenWorldStructuresMemory", static_cast<double>(measured.Compacted.StructureBytes) / c_BytesPerMiB },
-					{ "PerfGPU.RayTracing.OpenWorldStructuresMaxFrame", measured.LongestFrameMs } };
+				return GetValues(key, true, measured);
+			});
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A frame filled with builds to both of its limits takes no longer than it may")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		{
+			Perf::ScopedApplicationJobSystem jobs;
+			SceneTestAssets assets;
+			Scene scene("Full Frames");
+			Perf::AddCameraAndLight(scene);
+			Perf::CreateCubeGrid(scene, 10000);
+			// Three frames of as many structures as a frame builds, of all but its triangles.
+			constexpr uint32_t c_Segments = 100;
+			constexpr uint32_t c_Rings = static_cast<uint32_t>(AccelerationStructures::c_MaxTrianglesPerFrame / AccelerationStructures::c_MaxBuildsPerFrame / 2 / c_Segments) + 1;
+			std::vector<Ref<Mesh>> meshes;
+			for (uint32_t index = 0; index < 3 * AccelerationStructures::c_MaxBuildsPerFrame; index++)
+			{
+				// Sizes of their own, so that no two are alike.
+				meshes.push_back(MeshFactory::CreateSphere(0.5f + 0.01f * static_cast<float>(index), c_Segments, c_Rings));
+				assets.Add(meshes.back(), "Sphere");
+			}
+			const std::string key = "PerfGPU.RayTracing.FullFrameStructures";
+			Perf::CheckBudgetsConfirmed(GetKeys(key, false), [&]
+			{
+				const StructureMeasurement measured = MeasureStructures(gpu, scene, meshes, 0.0f);
+				Report("Full frames", meshes.size(), measured);
+				CHECK(measured.MostBuilds == AccelerationStructures::c_MaxBuildsPerFrame);
+				CHECK(measured.MostTriangles > AccelerationStructures::c_MaxTrianglesPerFrame * 95 / 100);
+				return GetValues(key, false, measured);
 			});
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);

@@ -143,7 +143,8 @@ namespace Strata
 	{
 	public:
 		static constexpr uint64_t c_BlockBytes = 16ull << 20;
-		static constexpr uint32_t c_MaxBuildsPerFrame = 64;
+		// The driver takes about 0.015 ms of the main thread to record a build, however few triangles it has (an RTX 5090).
+		static constexpr uint32_t c_MaxBuildsPerFrame = 32;
 		static constexpr uint64_t c_MaxTrianglesPerFrame = 1'000'000;
 		// Memory that nothing used for this many frames goes back to the device.
 		static constexpr uint32_t c_IdleFrames = 120;

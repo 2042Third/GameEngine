@@ -10266,7 +10266,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 - **Acceleration structures** (`Renderer/AccelerationStructures`, `Renderer::GetAccelerationStructures`; null without ray
   queries) belong to geometry, not to entities: a structure is requested with a function that writes its geometries (buffers,
   offsets, counts) when its turn to be built comes, because the geometry pool may move them while it waits. `Update`
-  (`Renderer::BeginFrame`, after the pool's moves) builds at most 64 structures and 1 million triangles a frame, or one larger structure alone, in a command list of its
+  (`Renderer::BeginFrame`, after the pool's moves) builds at most 32 structures (the driver takes about 0.015 ms of the main
+  thread for each, however small) and 1 million triangles a frame, or one larger structure alone, in a command list of its
   own timed as `GPU.RayStructures` (the main thread's part: `Render.RayStructures`). Structures live in shared 16 MiB
   blocks; the compacted size is polled, never waited for, and a later frame copies the structure to a place of that size
   (about a third). While a scene appears the structures take several times their final memory: as built, compacted and the
