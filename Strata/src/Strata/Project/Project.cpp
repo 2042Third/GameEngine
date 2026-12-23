@@ -196,7 +196,8 @@ namespace Strata
 			return fail(fmt::format("Could not create the project directories in '{}'", FileSystem::ToUTF8(projectDirectory)));
 
 		const std::filesystem::path gitIgnore = projectDirectory / ".gitignore";
-		if (!FileSystem::Exists(gitIgnore) && !FileSystem::WriteText(gitIgnore, "# Strata intermediate files (import cache, builds)\n/.strata/\n"))
+		if (!FileSystem::Exists(gitIgnore) && !FileSystem::WriteText(gitIgnore, "# Strata intermediate files (import cache, builds)\n/.strata/\n"
+			"# Backups Blender writes beside a .blend file it saves over\n*.blend[0-9]*\n"))
 			return fail(fmt::format("Could not write '{}'", FileSystem::ToUTF8(gitIgnore)));
 
 		std::string saveError;
