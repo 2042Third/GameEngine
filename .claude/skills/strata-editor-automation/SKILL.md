@@ -738,7 +738,8 @@ time: presenting, and the wait for the display's image at the back buffer's firs
 `ioBusyPercent`, `backgroundBusyPercent` (imports, exports), `running`, `queued`): `{"expect": {"/stages/Scene.Scripts/p95Ms": {"max": 2}}}` gates one stage.
 
 **Render statistics and GPU time**: `editor.perf` also has `gpu` (`frames` with GPU times, `latencyFrames`: they arrive
-2-3 frames late, `busy`, `stages` per GPU stage: `GPU.Uploads`, `GPU.Setup`, `GPU.Aerial` (the atmosphere's aerial
+2-3 frames late, `busy`, `stages` per GPU stage: `GPU.Uploads`, `GPU.RayStructures` (the ray tracing
+structures a frame builds), `GPU.Setup`, `GPU.Aerial` (the atmosphere's aerial
 perspective), `GPU.Cull`, `GPU.Shadows`, `GPU.Prepass`, `GPU.ScreenShadows` (the sun's shadow mask, its blur, contact
 shadows when a Custom quality draws them), `GPU.AO`, `GPU.RadianceCascades` (global illumination's voxels), `GPU.Reflections` (reflection probes' conversions, screen-space
 reflections), `GPU.Opaque` (with the sky), `GPU.Transparent`, `GPU.EffectsSimulate` (the particles'
@@ -776,7 +777,8 @@ whose level of detail is cross-fading is drawn twice for 16 frames, at both leve
 alike), `cachedCascades` (shadow cascades kept from the previous frame because nothing reaching them changed: a still view
 draws no shadows), `instancesPerLod`, `lights` (the GPU-driven path counts every point and spot light in view), `droppedLights` (the CPU path's lights beyond its 4,096), `materials`, `pendingAssets`, `extractMs`, `sortMs`,
 `proxyUpdates`, `instanceBytesUploaded`, `deferredInstanceBytes` (new mesh renderers still waiting for their upload to
-the GPU: drawn in a frame or two), `sceneMirrorMB` (GPU memory of the scenes' GPU copies: playing doubles the scene's) and `gpuMs` (the GPU's ms per stage of frame `gpuStatsFrame`). Gate it like the stages: `{"expect": {"/gpu/stages/GPU.Shadows/p50Ms": {"max": 2}}}`. On macOS a
+the GPU: drawn in a frame or two), `rayTracing` (`available`, else `unavailable` says why the graphics card cannot trace rays;
+`inUse`; the meshes' `structures`, how many are `compacted`, `waiting` or `failed`, their `triangles`, `memoryMB`, `heldMB` and `scratchMB`, and the latest frame's `builds`), `sceneMirrorMB` (GPU memory of the scenes' GPU copies: playing doubles the scene's) and `gpuMs` (the GPU's ms per stage of frame `gpuStatsFrame`). Gate it like the stages: `{"expect": {"/gpu/stages/GPU.Shadows/p50Ms": {"max": 2}}}`. On macOS a
 stage that begins inside a render pass shows its time in the stage before it (`GPU.Transparent` in `GPU.Opaque`). The
 person at the editor sees the same in the Performance panel (click the frame pill) and the streaming numbers of
 `asset.stats` in the Streaming panel (click the assets pill); `editor.showPanel {"panel": "Streaming"}` (or

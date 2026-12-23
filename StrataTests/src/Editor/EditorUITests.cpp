@@ -13,6 +13,7 @@
 #include "Panels/GameViewPanel.h"
 #include "Panels/StreamingPanel.h"
 #include "Panels/ViewportPanel.h"
+#include "Panels/ViewportToolbar.h"
 #include "Scripting/ScriptTestUtils.h"
 #include "TestHelpers.h"
 #include "UI/EditorFonts.h"
@@ -36,6 +37,7 @@
 #include <Strata/Network/EditorSession.h>
 #include <Strata/Network/RpcClient.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/AccelerationStructures.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
@@ -1460,6 +1462,19 @@ TEST_SUITE("Editor.UI")
 		CHECK(status["editor"]["frameRate"]["frameMilliseconds"].get<double>() == doctest::Approx(4.0));
 		// editor.wait reports the same measurement, recorded per frame from the host.
 		CHECK(editor.Context().GetLastFrameTime() == doctest::Approx(4.0));
+	}
+
+	TEST_CASE("The statistics' ray tracing line says why there is none, or what the structures take")
+	{
+		AccelerationStructureStats stats;
+		CHECK(ViewportToolbar::FormatRayTracing("Ray tracing is switched off (--no-ray-tracing)", false, stats) == "Ray tracing is switched off (--no-ray-tracing)");
+		CHECK(ViewportToolbar::FormatRayTracing("", false, stats) == "ray tracing ready, not used");
+		stats.Structures = 192;
+		stats.StructureBytes = 15'000'000;
+		CHECK(ViewportToolbar::FormatRayTracing("", true, stats) == "ray tracing: 192 meshes, 14.3 MB");
+		stats.Waiting = 64;
+		stats.Failed = 1;
+		CHECK(ViewportToolbar::FormatRayTracing("", true, stats) == "ray tracing: 192 meshes, 14.3 MB, 64 waiting, 1 failed");
 	}
 
 	TEST_CASE("The viewport's chips are in a toolbar above its image, never over what the game draws")

@@ -10282,6 +10282,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   `Renderer/RayTracingTestUtils.h`) and compares each hit with the CPU's.
 - A new shader that traces rays gets a line in `StrataTests/src/Renderer/RayQueryShaders.h` and in `c_RayQueryEntries` of
   `.github/scripts/convert_shaders_to_metal.sh`, which the Mac job leaves out: MoltenVK offers no ray queries.
+- `renderStats.rayTracing` and the viewport's statistics say whether the card has ray tracing, or why not, and what the
+  structures take.
 
 ### Streaming and uploads
 

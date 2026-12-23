@@ -345,7 +345,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 			"occludedProxies", "occludedCasters", "cachedCascades", "culledProxies", "instancesPerLod", "lights", "areaLights", "areaLightShading", "areaShadowMasks", "areaShadowTiles",
 			"droppedLights", "transientLights", "transientLightsDropped", "materials", "pendingAssets",
 			"extractMs", "sortMs", "proxyUpdates",
-			"instanceBytesUploaded", "deferredInstanceBytes", "geometryPool", "gpuMs", "gpuStatsFrame" })
+			"instanceBytesUploaded", "deferredInstanceBytes", "geometryPool", "rayTracing", "gpuMs", "gpuStatsFrame" })
 		{
 			CAPTURE(key);
 			CHECK(stats.contains(key));
@@ -368,6 +368,20 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(stats["geometryPool"]["usedMB"].get<double>() > 0.0);
 		CHECK(stats["geometryPool"]["capacityMB"].get<double>() >= stats["geometryPool"]["usedMB"].get<double>());
 		CHECK(stats["geometryPool"]["allocations"].get<uint32_t>() >= 1);
+		// Whether the device traces rays, or why not; what the frame drew needed no structures.
+		const nlohmann::json& rayTracing = stats["rayTracing"];
+		REQUIRE(rayTracing.is_object());
+		CHECK(rayTracing["available"] == Renderer::GetGraphicsDevice().GetInfo().SupportsRayQuery);
+		if (rayTracing["available"] == true)
+			CHECK(rayTracing["unavailable"].is_null());
+		else
+			CHECK(rayTracing["unavailable"] == Renderer::GetGraphicsDevice().GetInfo().RayQueryUnavailable);
+		for (const char* key : { "inUse", "structures", "compacted", "waiting", "failed", "triangles", "memoryMB", "heldMB", "scratchMB", "builds", "compactions",
+				"builtTriangles" })
+		{
+			CAPTURE(key);
+			CHECK(rayTracing.contains(key));
+		}
 		if (Renderer::GetGPUProfiler().IsEnabled())
 		{
 			// The captured frame's own GPU time.

@@ -108,8 +108,8 @@ Keys go to the view under the mouse (or to the active view when the mouse is ove
 it the active one, outlined in the accent color and its name shown in the accent: the toolbar's chips (grid, outlines,
 gizmos, debug view, quality, game camera) show and change the active view's settings. Each view's name opens its own
 menu, whose "This view shows" toggles (grid, selection outline, gizmos, stats) change that view without making it the
-active one. The gizmo, snapping and the Game view's size are the same for every
-view. The 2D canvas mode shows the first view alone and leaves the layout as it was for when you turn it off.
+active one. The stats also say whether your graphics card has ray tracing, or why not. The gizmo, snapping and the Game
+view's size are the same for every view. The 2D canvas mode shows the first view alone and leaves the layout as it was for when you turn it off.
 
 ## Selecting
 
