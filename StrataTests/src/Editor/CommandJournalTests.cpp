@@ -132,7 +132,7 @@ namespace
 		"asset.findReferences", "asset.info", "asset.list", "asset.modelNodes", "asset.stats", "asset.types",
 		"audio.state",
 		"camera.get",
-		"clip.info",
+		"clip.analyze", "clip.info",
 		"component.get", "component.list",
 		"edit.history",
 		"editor.activity", "editor.commands", "editor.perf", "editor.recentProjects", "editor.shortcuts", "editor.status", "editor.wait",
@@ -215,7 +215,7 @@ namespace
 	// project's assets are scanned in the background, the registry runs them once the scan ended. A command that moves to
 	// another file keeps its flag.
 	constexpr std::string_view c_AssetScanCommands[] = {
-		"animation.info", "animgraph.info", "asset.findReferences", "asset.info", "asset.list", "clip.info", "material.get", "prefab.status",
+		"animation.info", "animgraph.info", "asset.findReferences", "asset.info", "asset.list", "clip.analyze", "clip.info", "material.get", "prefab.status",
 		"project.export", "scene.recover", "scene.recoveryStatus", "vfx.get", "world.info",
 	};
 

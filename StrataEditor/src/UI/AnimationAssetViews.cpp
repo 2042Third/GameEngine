@@ -1,6 +1,7 @@
 #include "UI/AnimationAssetViews.h"
 
 #include "Editor/AssetEdit.h"
+#include "Editor/ClipMotion.h"
 #include "Editor/EditorContext.h"
 #include "UI/AnimationGraphEditor.h"
 #include "UI/EditorFonts.h"
@@ -11,9 +12,11 @@
 #include "UI/Widgets.h"
 
 #include <Strata/Animation/AnimationClip.h>
+#include <Strata/Animation/ClipAnalysis.h>
 #include <Strata/Animation/Graph/AnimationGraphDefinition.h>
 #include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
+#include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/StringUtils.h>
 
 #include <imgui.h>
@@ -213,7 +216,7 @@ namespace Strata
 		ImGui::EndChild();
 	}
 
-	void AnimationAssetViews::DrawClip(AssetHandle handle)
+	void AnimationAssetViews::DrawClip(EditorContext& context, AssetHandle handle)
 	{
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		const Ref<AnimationClip> clip = AssetManager::GetAsset<AnimationClip>(handle);
@@ -226,6 +229,19 @@ namespace Strata
 		ImGui::TextColored(colors.TextSecondary, "%.2f s \xC2\xB7 %zu channels \xC2\xB7 %llu keys \xC2\xB7 %zu joints", clip->GetDuration(), channels.size(),
 			static_cast<unsigned long long>(clip->GetKeyCount()), clip->GetTargetNames().size());
 		UI::ItemProbe::Record("AssetInspector.Clip.Summary", true, 0, fmt::format("{}", channels.size()));
+		// Measured once per clip and skeleton, a few milliseconds the first time.
+		const EditorAssetManager* assets = context.GetAssetManager();
+		const AssetHandle skeletonHandle = assets ? ClipMotion::FindSkeleton(*assets, handle) : UUID::Null();
+		if (const Ref<Skeleton> skeleton = skeletonHandle.IsValid() ? AssetManager::GetAsset<Skeleton>(skeletonHandle) : nullptr)
+		{
+			if (const Ref<const ClipFacts> facts = ClipAnalysis::Measure(*clip, *skeleton))
+			{
+				const std::string steps = fmt::format("Steps {}, covering {:.2f} of the model's units a second{}", ClipMotion::DescribeDirection(facts->GroundVelocity),
+					facts->GetGroundSpeed(), clip->GetFacts() ? "; its footsteps raise events" : "");
+				ImGui::TextWrapped("%s", steps.c_str());
+				UI::ItemProbe::Record("AssetInspector.Clip.Steps", true, 0, steps);
+			}
+		}
 		if (channels.empty())
 			return;
 

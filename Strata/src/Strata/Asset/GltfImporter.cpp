@@ -22,7 +22,8 @@
 #if ST_WITH_ANIMATION
 	#include "Strata/Animation/AnimationClip.h"
 	#include "Strata/Animation/AnimationComponents.h"
-	#include "Strata/Animation/ClipMirror.h"
+	#include "Strata/Animation/ClipAnalysis.h"
+#include "Strata/Animation/ClipMirror.h"
 	#include "Strata/Animation/Skeleton.h"
 #endif
 
@@ -1864,6 +1865,9 @@ namespace Strata
 					clips.push_back({ &listed, std::move(clip), origin });
 				}
 				MirrorClips(clips);
+				MeasureClips(clips);
+				if (m_Context.IsCancelled())
+					return;
 
 				// The animator plays the first clip of the model's own file, whatever lies beside it: the model never depends on it.
 				for (size_t index = 0; index < own.size() && !m_DefaultClip.IsValid(); index++)
@@ -1978,7 +1982,7 @@ namespace Strata
 						names += fmt::format(" and {} more", unknown.size() - c_MaxNamed);
 					Warn(fmt::format("The clip '{}' from Blender moves {}, which are no joints of the model: left out", clip.Name, names));
 				}
-				return CreateClip(clip.Name, *keys.m_Data, animation, nodeJoints);
+				return CreateClip(clip.Name, *keys.m_Data, animation, nodeJoints, true);
 			}
 
 			// Makes the mirrored clips of the list from the clips they follow.
@@ -2018,6 +2022,26 @@ namespace Strata
 				}
 			}
 
+			// Stores in the clips that are not the model's own what their feet do (ClipAnalysis), so that they keep step with others.
+			// The model's own stay as they are: a game that plays them would hear footsteps it never had.
+			void MeasureClips(std::vector<ImportedClip>& clips)
+			{
+				std::optional<ClipAnalysis> analysis;
+				for (ImportedClip& clip : clips)
+				{
+					if (!clip.Clip || clip.Origin == ModelClipOrigin::Model)
+						continue;
+					if (!analysis)
+						analysis.emplace(*m_Skeleton);
+					std::optional<ClipFacts> facts = analysis->Analyze(*clip.Clip, nullptr, [this]() { return m_Context.IsCancelled(); });
+					if (m_Context.IsCancelled())
+						return;
+					std::string error;
+					if (facts && !clip.Clip->SetFacts(std::move(*facts), &error))
+						Warn(fmt::format("The steps of the clip '{}' were not measured: {}", clip.Listed->Name, error));
+				}
+			}
+
 			// Per joint the inverse bind matrix of the first skin that binds it.
 			std::vector<std::optional<glm::mat4>> CollectInverseBind() const
 			{
@@ -2036,8 +2060,10 @@ namespace Strata
 			}
 
 			// The clip of an animation of `data` (the model's file, or a clip's keys), whose nodes move the joints `nodeJoints` names;
-			// null, with a warning, when nothing of it can be used, and once cancelled.
-			Ref<AnimationClip> CreateClip(const std::string& name, const cgltf_data& data, const cgltf_animation& animation, const std::vector<JointIndex>& nodeJoints)
+			// null, with a warning, when nothing of it can be used, and once cancelled. `fromStart`: the first key moves to 0 and the
+			// others with it (an action that starts at frame 1, or a hundred frames into the timeline).
+			Ref<AnimationClip> CreateClip(const std::string& name, const cgltf_data& data, const cgltf_animation& animation, const std::vector<JointIndex>& nodeJoints,
+				bool fromStart = false)
 			{
 				std::vector<AnimationChannelData> channels;
 				std::set<std::pair<JointIndex, int>> animated;
@@ -2067,6 +2093,17 @@ namespace Strata
 				{
 					Warn(fmt::format("Animation '{}' has no channel that moves a node; skipped", name));
 					return nullptr;
+				}
+				if (fromStart)
+				{
+					float start = channels.front().Times.front();
+					for (const AnimationChannelData& channel : channels)
+						start = std::min(start, channel.Times.front());
+					for (AnimationChannelData& channel : channels)
+					{
+						for (float& time : channel.Times)
+							time -= start;
+					}
 				}
 				std::string error;
 				Ref<AnimationClip> clip = AnimationClip::Create(name, std::move(channels), &error);

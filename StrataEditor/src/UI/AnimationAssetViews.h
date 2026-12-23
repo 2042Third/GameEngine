@@ -22,8 +22,8 @@ namespace Strata
 	public:
 		// The joint count, the root motion joint and the joints as a tree (indented by depth, only the rows in view drawn).
 		void DrawSkeleton(AssetHandle skeleton);
-		// Duration, keys and a row per channel (joint, path, interpolation, keys).
-		void DrawClip(AssetHandle clip);
+		// Duration, keys, what its feet do (ClipMotion) and a row per channel (joint, path, interpolation, keys).
+		void DrawClip(EditorContext& context, AssetHandle clip);
 		// The controller as editable tables. Every finished edit (a text committed, a drag released, a click) is written and
 		// recorded as one undo step (AssetEdit::SetControllerData); while a value is dragged or typed the tables show it
 		// without writing. Edits that would make the controller invalid are refused with the reason.

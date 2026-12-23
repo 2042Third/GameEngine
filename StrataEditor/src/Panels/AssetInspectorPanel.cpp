@@ -206,7 +206,7 @@ namespace Strata
 			}
 		}
 		if (metadata->Type == AssetType::AnimationClip && UI::SectionHeader("AssetInspector.ClipSection", (std::string(Icons::Film) + "  Clip").c_str()))
-			m_AnimationViews.DrawClip(handle);
+			m_AnimationViews.DrawClip(context, handle);
 		if (assets && importer)
 		{
 			if (metadata->IsSubAsset())
