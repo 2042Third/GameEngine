@@ -635,6 +635,18 @@ TEST_SUITE("Editor.BlenderBridge")
 		const nlohmann::json linked = harness.Run("blender.link", link);
 		REQUIRE(linked["waiting"].size() == 1);
 		CHECK(linked["waiting"][0]["name"] == "StrafeLeft");
+		// The same when Strata made a file before: the first export of that one, a hair off by its leg controls, says nothing here.
+		harness.Run("blender.link", { { "asset", c_Arm }, { "blend", "" } });
+		harness.Settle();
+		harness.Run("blender.edit", { { "asset", c_Arm }, { "open", false } });
+		const std::filesystem::path baselines = ModelClipEdit::GetLocalDirectory(*harness.Editor, harness.Model) / BlenderLinkState::c_BaselineFolder;
+		std::vector<std::filesystem::path> files;
+		for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(baselines))
+			files.push_back(entry.path());
+		REQUIRE(files.size() == 2);
+		for (const std::filesystem::path& file : files)
+			REQUIRE(FileSystem::WriteText(file, FakeAction::Turn("Wave", 5.0f).Clip));
+		CHECK(harness.Run("blender.link", link)["waiting"].size() == 1);
 		// Later looks take the file as it is, also after a restart.
 		harness.Open();
 		harness.Settle();

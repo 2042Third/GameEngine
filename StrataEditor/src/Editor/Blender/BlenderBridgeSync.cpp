@@ -498,7 +498,7 @@ namespace Strata
 			if (clip.File.empty() || entry.Result != ModelClipFile::ActionResult::Changed)
 				continue;
 			const ModelClip* present = clips.Find(clip.Key);
-			if ((!present || present->Origin == ModelClipOrigin::Model) && !model.State.FindBaseline(clip.Key))
+			if ((!present || present->Origin == ModelClipOrigin::Model) && (work.Links || !model.State.FindBaseline(clip.Key)))
 				work.OwnClips.emplace(clip.Key, nullptr);
 		}
 		work.At = SyncWork::Phase::Load;
@@ -513,7 +513,8 @@ namespace Strata
 			std::map<std::string, Ref<AnimationClip>> OwnClips;
 			ModelClipFile Present;
 		};
-		Input input { std::move(work.Clips), model.State.Baselines, work.OwnClips, work.Looked->Result.Clips };
+		// What Strata's own export of its file made says nothing about another file.
+		Input input { std::move(work.Clips), work.Links ? std::vector<BlenderLinkState::Baseline>() : model.State.Baselines, work.OwnClips, work.Looked->Result.Clips };
 		work.Compared = RunInBackground<std::vector<SyncWork::Clip>>([input = std::move(input), joints = work.Joints, scale = work.Scale, rate = work.Rate,
 			folder = model.Folder / BlenderLinkState::c_BaselineFolder](std::vector<SyncWork::Clip>& clips, std::string& error)
 		{
