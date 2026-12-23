@@ -325,31 +325,36 @@ jobs:
           cmake --build --preset linux-release --target StrataTests --parallel 2>&1 | tee build.log
           ccache --show-stats
 
-      - name: Diagnosis
-        if: always()
+      - name: Variants of the resolve
         run: |
-          T=build/linux/bin/Release/StrataTests
-          python3 -I Tools/SecondGPU.py trace --tests $T > trace.txt 2>&1 || true
-          python3 -I Tools/SecondGPU.py names --tests $T > names.txt 2>&1 || true
-          python3 -I Tools/SecondGPU.py run --tests $T --out taa --jobs 4 --suite GPU.SceneRenderer.TAA --suite GPU.SceneRenderer.Camera --suite GPU.Renderer.Timers || true
-          grep -ah DIAG taa/GPU.SceneRenderer.TAA.log > diag.txt || true
-          python3 - <<'PY'
-          def note(t,x):
-              print('::notice title=%s::%s' % (t, x[:3900].replace('%','%25').replace('\r','').replace('\n','%0A')))
-          for f in ('trace.txt','names.txt','diag.txt'):
-              x=open(f).read()
-              note(f, x)
-              if len(x)>3900: note(f+' 2', x[3900:])
+          S=Strata/shaders/PostProcess/TAA.comp.slang
+          cp $S original.slang
+          cat > variant.py <<'PY'
+          import sys
+          p='Strata/shaders/PostProcess/TAA.comp.slang'
+          s=open('original.slang').read()
+          if sys.argv[1]=='nearest':
+              a='float4(SanitizeHDR(result), GetViewDistance(uv, depth))'
+              assert s.count(a)==1
+              s=s.replace(a,'float4(asfloat(asuint(SanitizeHDR(result)) + 0x1000u), GetViewDistance(uv, depth))')
+          else:
+              a='float3 boxHigh = min(mean + u_Temporal.ClipWidth * deviation, high);'
+              assert s.count(a)==1
+              s=s.replace(a,a+' float3 rounding = max(abs(low), abs(high)) / 512.0; boxLow -= rounding; boxHigh += rounding;')
+          open(p,'w').write(s)
           PY
-      - name: Long case
-        if: always()
-        run: |
-          timeout 2400 build/linux/bin/Release/StrataTests "--test-case=Sized highlights shimmer*" --no-intro > long.txt 2>&1 || echo "exit $?" >> long.txt
-          python3 - <<'PY'
-          import re
-          x='\n'.join(l for l in open('long.txt',errors='replace').read().split('\n') if re.search('Highlight strafe|ERROR|values:|CHECK|exit|test cases', l))
-          print('::notice title=long::%s' % x[:3900].replace('%','%25').replace('\r','').replace('\n','%0A'))
+          for v in nearest tolerance; do
+            python3 variant.py $v
+            cmake --build --preset linux-release --target StrataTests --parallel > $v.build 2>&1 || tail -5 $v.build
+            python3 -I Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out $v --jobs 2 --suite GPU.SceneRenderer.TAA > $v.txt 2>&1 || true
+            grep -ah DIAG $v/GPU.SceneRenderer.TAA.log > $v.diag || true
+            V=$v python3 - <<'PY'
+          import os
+          v=os.environ['V']
+          x=open(v+'.diag').read()[:3000]+open(v+'.txt').read()[:800]
+          print('::notice title=%s::%s' % (v, x.replace('%','%25').replace('\r','').replace('\n','%0A')))
           PY
+          done
 
       - name: Annotate build failures
         if: failure() || cancelled()
