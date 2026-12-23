@@ -52,8 +52,12 @@ namespace Strata::Tests
 
 	GPUContext::~GPUContext()
 	{
-		if (!m_Device)
-			return;
+		if (m_Device)
+			ReleaseFinished();
+	}
+
+	void GPUContext::ReleaseFinished()
+	{
 		m_Device->WaitForIdle();
 		m_Device->GetDevice()->runGarbageCollection();
 		Renderer::GetDeferredReleases().Collect();

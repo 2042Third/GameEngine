@@ -483,6 +483,10 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
   ([Readback, the game renderer and tests](#readback-the-game-renderer-and-tests)); tests of whole-asset residency call
   `AssetManagerBase::SetPartialLoads(false)` ([Mip streaming](#mip-streaming)); tests of text with many distinct glyphs render
   until no glyph is pending ([Text and fonts](#text-and-fonts)).
+- A case that makes one renderer after another, or draws hundreds of frames, calls `GPUContext::ReleaseFinished` between
+  them. A submitted command buffer keeps all it used until it is recycled, which the engine does at every frame's end and
+  tests, which draw without frames, only where the case ends: sixteen renderers with shadow maps of 4096 and 8192 texels,
+  one after another, held 14 GB at once.
 - Global illumination's scenes (`Renderer/GIScenes.h`: the yard, its grass cards, the look-dev room and their strafes) and
   its voxel reference (`ReferenceVoxels`, `TriangleBoxOverlap`: the voxelizer's test on the CPU);
   `GPU.SceneRenderer.IndirectFlicker` measures today's indirect light on them with the flicker meter below.
