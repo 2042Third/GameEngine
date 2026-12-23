@@ -325,12 +325,17 @@ jobs:
           cmake --build --preset linux-release --target StrataTests --parallel 2>&1 | tee build.log
           ccache --show-stats
 
-      # Its results are annotations; the driver compiles shaders and draws on the runner's four cores.
+      # Its results are annotations; the driver compiles shaders and draws on the runner's four cores, in the runner's memory.
+      # exec: told to stop, the tool still prints what it had found, while the shell would end at once and the step with it.
       - name: GPU suites
-        run: python3 -I Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out second-gpu --jobs 4 --minutes 44
+        run: exec python3 -I Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out second-gpu --jobs 4 --minutes 44
 
-      - name: Annotate build failures
+      # A killed run leaves what it had found in its folder; without one the build failed.
+      - name: Annotate failures
         if: failure() || cancelled()
         run: |
-          # The suites' failures are annotations already.
-          [ -d second-gpu ] || python3 .github/scripts/annotate_failures.py configure.log build.log
+          if [ -d second-gpu ]; then
+            python3 -I Tools/SecondGPU.py interrupted --out second-gpu
+          else
+            python3 .github/scripts/annotate_failures.py configure.log build.log
+          fi

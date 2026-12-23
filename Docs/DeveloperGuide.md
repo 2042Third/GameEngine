@@ -528,6 +528,9 @@ that what works on that card alone shows early.
   annotations: `python3 Tools/CIStatus.py annotations <commit> --all`, which begin with the driver, its version, and
   whether it has ray queries and clip distances, and count what ran, failed and is excluded. Any machine with another
   driver can run it with a list of its own (`--list`).
+- **A run that is ended from outside** still says which suites had finished and which cases were running: told to stop
+  (SIGTERM, SIGINT), the tool reports what it has; killed, it leaves `report.json`, written anew every second, which the
+  job's next step prints (`Tools/SecondGPU.py interrupted`). Only a runner that is lost altogether says nothing.
 - **Cases a device cannot run** say `MESSAGE("skipped: <what it lacks>")`, for example `skipped: no ray tracing`, and
   are listed as skipped; their part that needs no such device still runs. (Most cases of the GPU-driven path, older than
   this rule, return without a word on a device without `drawIndirectFirstInstance` and count as passed there; lavapipe
