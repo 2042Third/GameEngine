@@ -6,12 +6,15 @@
 #include "FeatureTest/FeatureTestUtils.h"
 #include "TestHelpers.h"
 
+#include "Editor/ClipPlayback.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorNotifications.h"
 #include "Editor/ModelClipEdit.h"
 
 #include <Strata/Animation/AnimationClip.h>
+#include <Strata/Animation/AnimationComponents.h>
+#include <Strata/Animation/AnimationPreview.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Asset/ModelClipFiles.h>
@@ -20,7 +23,9 @@
 #include <Strata/Reflection/PropertyJson.h>
 
 #include <chrono>
+#include <cmath>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -228,6 +233,132 @@ TEST_SUITE("Editor.ClipFiles")
 		CHECK_FALSE(own.Success);
 		CHECK(own.ErrorKind == EditorCommandError::InvalidParameters);
 		CHECK(own.Error.find("model's own file") != std::string::npos);
+	}
+
+	TEST_CASE("clip.mirror adds a clip that follows another one, in one undo step")
+	{
+		ModelClipHarness harness;
+		const nlohmann::json result = harness.Run("clip.mirror", { { "clip", c_WaveClip }, { "name", "Wave Left" } });
+		CHECK(result["name"] == "Wave Left");
+		CHECK(result["origin"] == "Mirror");
+		CHECK(result["mirrorOf"] == c_WaveClip);
+		const AssetHandle mirrored = *UUIDFromJson(result["clip"]);
+		CHECK(AssetManager::LoadAssetSync<AnimationClip>(mirrored) != nullptr);
+		// Refused without a trace: a taken name, a mirror of a mirror.
+		const size_t steps = harness.Context.GetUndoStack().GetHistory().size();
+		const std::vector<uint8_t> bytes = FileSystem::ReadBytes(harness.Clips).value();
+		for (const nlohmann::json& parameters : { nlohmann::json { { "clip", c_WaveClip }, { "name", "wave left" } },
+			nlohmann::json { { "clip", result["clip"] }, { "name", "Again" } } })
+		{
+			CAPTURE(parameters.dump());
+			const EditorCommandResult refused = harness.Try("clip.mirror", parameters);
+			CHECK_FALSE(refused.Success);
+			CHECK(refused.ErrorKind == EditorCommandError::InvalidParameters);
+		}
+		CHECK(harness.Context.GetUndoStack().GetHistory().size() == steps);
+		CHECK(FileSystem::ReadBytes(harness.Clips).value() == bytes);
+		REQUIRE(harness.Undo());
+		CHECK_FALSE(harness.GetAssets().GetMetadata(mirrored));
+	}
+
+	TEST_CASE("blender.restore puts an earlier version back and declines the present one")
+	{
+		ModelClipHarness harness;
+		const AssetHandle strafe = harness.AddBlenderClip("Strafe");
+		const nlohmann::json parameters = { { "clip", UUIDToJson(strafe) } };
+		EditorCommandResult refused = harness.Try("blender.restore", parameters);
+		CHECK_FALSE(refused.Success);
+		CHECK_MESSAGE(refused.Error.find("No earlier version of Strafe") != std::string::npos, refused.Error);
+
+		// A save in Blender: the version it replaces is kept.
+		ModelClipEditQueue::Request save;
+		save.Model = harness.Model;
+		save.Edit = [](ModelClipFile& file, std::span<const ModelOwnClip>, std::string&)
+		{
+			ModelClip& clip = file.Clips[0];
+			clip.Fingerprint = "v2";
+			clip.Keys.push_back(' ');
+			return true;
+		};
+		harness.Context.GetModelClipEdits().Submit(harness.Context, std::move(save));
+		harness.Settle();
+		const std::vector<uint8_t> second = FileSystem::ReadBytes(harness.Clips).value();
+
+		CHECK(harness.Run("blender.restore", parameters)["name"] == "Strafe");
+		ModelClipFile file = ModelClipFile::Deserialize(FileSystem::ReadBytes(harness.Clips).value()).value();
+		CHECK(file.Clips[0].Fingerprint == "v1");
+		CHECK(file.Clips[0].Declined == "v2");
+		REQUIRE(harness.Undo());
+		CHECK(FileSystem::ReadBytes(harness.Clips).value() == second);
+
+		// Refused without a trace: more steps than there are versions, and a clip of the model's own.
+		refused = harness.Try("blender.restore", { { "clip", UUIDToJson(strafe) }, { "version", 5 } });
+		CHECK_FALSE(refused.Success);
+		CHECK_MESSAGE(refused.Error.find("Only 1 earlier version of Strafe is kept") != std::string::npos, refused.Error);
+		CHECK_FALSE(harness.Try("blender.restore", { { "clip", c_WaveClip } }).Success);
+		CHECK(FileSystem::ReadBytes(harness.Clips).value() == second);
+	}
+
+	TEST_CASE("clip.play plays a clip on the scene's character without changing the scene")
+	{
+		ModelClipHarness harness;
+		EditorContext& context = harness.Context;
+		const nlohmann::json play = { { "clip", c_WaveClip } };
+		context.NewScene();
+		const EditorCommandResult nobody = harness.Try("clip.play", play);
+		CHECK_FALSE(nobody.Success);
+		CHECK_MESSAGE(nobody.Error.find("no character to play") != std::string::npos, nobody.Error);
+
+		harness.Run("asset.place", { { "asset", "Models/Arm.gltf" }, { "point", { 0, 0, 0 } } });
+		context.ClearSelection();
+		const uint64_t steps = context.GetUndoStack().GetHistory().size();
+		const nlohmann::json shown = harness.Run("clip.play", play);
+		CHECK(shown["playing"] == true);
+		CHECK(shown["duration"].get<float>() == doctest::Approx(1.0f));
+		const ClipPlayback& playback = context.GetClipPlayback();
+		const Entity character = context.GetEditScene()->GetEntityByUUID(playback.GetEntity());
+		REQUIRE(character);
+		CHECK(character.HasComponent<AnimatorComponent>());
+		const auto readTime = [&context]() { const auto requests = context.GetAnimationPreview().GetRequests(); return requests.empty() ? -1.0f : requests[0].second.Time; };
+		// Over and over.
+		const float before = readTime();
+		for (int frame = 0; frame < 3; frame++)
+			context.Update(0.3f);
+		CHECK(readTime() == doctest::Approx(std::fmod(before + 0.9f, 1.0f)).epsilon(0.01));
+		context.Update(0.5f);
+		CHECK(readTime() < 1.0f);
+		CHECK(playback.IsPlaying());
+		CHECK(context.GetUndoStack().GetHistory().size() == steps);
+
+		// Someone else poses the character: theirs stays.
+		harness.Run("animation.preview", { { "entity", UUIDToJson(playback.GetEntity()) }, { "clip", c_WaveClip }, { "time", 0.25 } });
+		CHECK_FALSE(playback.IsPlaying());
+		CHECK(readTime() == doctest::Approx(0.25f));
+		// Stopping shows it again.
+		harness.Run("clip.play", play);
+		harness.Run("clip.play", { { "stop", true } });
+		CHECK_FALSE(playback.IsPlaying());
+		CHECK(readTime() == doctest::Approx(0.25f));
+
+		// The game ends it, and it does not start beside the game.
+		harness.Run("clip.play", play);
+		std::string error;
+		REQUIRE_MESSAGE(context.Play(&error), error);
+		context.Update(0.016f);
+		CHECK_FALSE(playback.IsPlaying());
+		CHECK_FALSE(harness.Try("clip.play", play).Success);
+		context.Stop();
+		// Refused: what is no clip, an entity without an animator, stop with a clip.
+		for (const nlohmann::json& parameters : { nlohmann::json { { "clip", "Models/Arm.gltf" } }, nlohmann::json { { "clip", c_WaveClip }, { "stop", true } },
+			nlohmann::json::object() })
+		{
+			CAPTURE(parameters.dump());
+			CHECK_FALSE(harness.Try("clip.play", parameters).Success);
+		}
+		harness.Run("clip.play", play);
+		context.NewScene();
+		context.Update(0.016f);
+		CHECK_FALSE(playback.IsPlaying());
 	}
 
 	TEST_CASE("Clips beside a model are never written over when they are damaged, and undo refuses what changed since")

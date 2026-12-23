@@ -26,7 +26,8 @@ namespace Strata
 	namespace
 	{
 
-		constexpr const char* c_ProgramKey = "Program"; // The section's member
+		constexpr const char* c_ProgramKey = "Program"; // The section's members
+		constexpr const char* c_TakeEverySaveKey = "TakeEverySave";
 		constexpr size_t c_MaxProgramLength = 4096;
 #if defined(ST_PLATFORM_WINDOWS)
 		constexpr const char* c_ProgramName = "blender.exe";
@@ -76,6 +77,17 @@ namespace Strata
 	namespace Blender
 	{
 
+		bool TakesEverySave(const EditorPreferences& preferences)
+		{
+			const nlohmann::json* value = preferences.FindSection(c_SettingsSection);
+			return !value || !value->is_object() || JsonUtils::GetBool(*value, c_TakeEverySaveKey, true);
+		}
+
+		nlohmann::json MakePreferences(const std::string& program, bool takesEverySave)
+		{
+			return { { c_ProgramKey, program }, { c_TakeEverySaveKey, takesEverySave } };
+		}
+
 		SettingsSection MakeSettingsSection()
 		{
 			SettingsSection section;
@@ -89,16 +101,20 @@ namespace Strata
 				{ "type", "object" },
 				{ "properties", { { c_ProgramKey, { { "type", "string" }, { "maxLength", c_MaxProgramLength },
 					{ "description", "Blender's path (blender.exe, Blender.app or the folder that holds it), or \"\" for the newest one found on this "
-						"machine (blender.status); STRATA_BLENDER wins over it" } } } } },
+						"machine (blender.status); STRATA_BLENDER wins over it" } } },
+					{ c_TakeEverySaveKey, { { "type", "boolean" }, { "description", "Whether every save in a Blender window that Strata opened reaches the "
+						"project by itself (default true); without it a save waits for Bring In (blender.sync)" } } } } },
 				{ "required", { c_ProgramKey } },
 				{ "additionalProperties", false } };
-			section.MakeDefault = []() { return nlohmann::json { { c_ProgramKey, "" } }; };
+			section.MakeDefault = []() { return nlohmann::json { { c_ProgramKey, "" }, { c_TakeEverySaveKey, true } }; };
 			section.Read = [](const nlohmann::json& value, uint32_t, std::string* outError) -> std::optional<nlohmann::json>
 			{
 				const nlohmann::json* program = value.is_object() ? JsonUtils::Find(value, c_ProgramKey) : nullptr;
-				if (!program || !program->is_string() || value.size() != 1)
+				// Absent from preferences written before there was the choice.
+				const nlohmann::json* takeEverySave = value.is_object() ? JsonUtils::Find(value, c_TakeEverySaveKey) : nullptr;
+				if (!program || !program->is_string() || (takeEverySave && !takeEverySave->is_boolean()) || value.size() != (takeEverySave ? 2 : 1))
 				{
-					Fail(outError, "the value must be { \"Program\": Blender's path or \"\" }");
+					Fail(outError, "the value must be { \"Program\": Blender's path or \"\", \"TakeEverySave\": true or false }");
 					return std::nullopt;
 				}
 				const std::string& path = program->get_ref<const std::string&>();
@@ -555,7 +571,7 @@ namespace Strata
 			return Fail(outError, fmt::format("Strata cannot use this Blender: '{}' is only part of a path", named));
 		if (!named.empty() && !Blender::ResolveProgram(path, &error))
 			return Fail(outError, fmt::format("Strata cannot use this Blender: {}", error));
-		if (!m_Preferences.Set(Blender::c_SettingsSection, { { c_ProgramKey, named } }, &error))
+		if (!m_Preferences.Set(Blender::c_SettingsSection, Blender::MakePreferences(named, Blender::TakesEverySave(m_Preferences)), &error))
 			return Fail(outError, fmt::format("The choice of Blender cannot be kept in the preferences: {}", error));
 		return true;
 	}

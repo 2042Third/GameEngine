@@ -1,7 +1,9 @@
 #include "Editor/EditorContext.h"
 
+#include "Editor/Blender/BlenderBridge.h"
 #include "Editor/Blender/BlenderJob.h"
 #include "Editor/Blender/BlenderProgram.h"
+#include "Editor/ClipPlayback.h"
 #include "Editor/CommandJournal.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/Commands/ViewLayoutCommands.h"
@@ -154,7 +156,9 @@ namespace Strata
 		  m_ExternalEditor(CreateScope<ExternalEditorLauncher>(*m_Preferences)),
 		  m_BlenderPrograms(CreateScope<BlenderPrograms>(*m_Preferences, specification.Blenders)),
 		  m_BlenderJobs(CreateScope<BlenderJobs>(Blender::GetUserResourcesDirectory())),
+		  m_BlenderBridge(CreateScope<BlenderBridge>()),
 		  m_RecentProjects(specification.RecentProjectsFile, specification.RecentProjectsReadOnly), m_ModelClipEdits(CreateScope<ModelClipEditQueue>()),
+		  m_ClipPlayback(CreateScope<ClipPlayback>()),
 		  m_NavMesh(CreateScope<EditorNavMesh>())
 	{
 		ActivateBuiltinAssets();
@@ -786,6 +790,7 @@ namespace Strata
 		if (hadProject)
 			m_Viewport.ResetState();
 		CloseScriptEngine();
+		m_BlenderBridge->Close();
 		m_BlenderJobs->CancelAll();
 		// Before the asset manager: its reads use the manager.
 		m_Thumbnails.reset();
@@ -3028,6 +3033,7 @@ namespace Strata
 		m_Preferences->Update();
 		m_BlenderPrograms->Update();
 		m_BlenderJobs->Update();
+		m_BlenderBridge->Update(*this);
 		// The asset scan or the project's migration ended: what waited for them goes on (the start scene, the script usage scan).
 		UpdateProjectMigration(false);
 		FinishAssetScan();
@@ -3087,6 +3093,7 @@ namespace Strata
 		if (m_AnimationPreview)
 		{
 			m_AnimationPreview->SetEditPose(m_Viewport.GetToolSettings().EditPose);
+			m_ClipPlayback->Update(*this, timestep);
 			m_AnimationPreview->Update(timestep);
 		}
 		// The animator the graph editor debugs is snapshotted from the running game's next update on.

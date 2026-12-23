@@ -1,13 +1,17 @@
 #include "Editor/ModelClipEdit.h"
 
 #include "Editor/AssetReferences.h"
+#include "Editor/CommandUtils.h"
 #include "Editor/EditorContext.h"
+#include "Editor/ModelClipHistory.h"
 
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Asset/GltfImporter.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JobSystem.h>
 #include <Strata/Core/Log.h>
+#include <Strata/Project/Project.h>
+#include <Strata/Reflection/PropertyJson.h>
 
 #include <algorithm>
 #include <exception>
@@ -237,6 +241,7 @@ namespace Strata
 			}
 			entry.Running = CreateRef<Job>();
 			entry.Running->Companion = std::move(companion);
+			entry.Running->History = ModelClipEdit::GetLocalDirectory(context, entry.Wanted.Model) / ModelClipHistory::c_Folder;
 			entry.Handle = JobSystem::SubmitIO([job = entry.Running, own = std::move(own), edit = std::move(entry.Wanted.Edit)]()
 			{
 				try
@@ -249,7 +254,12 @@ namespace Strata
 						if (!edit(after, own, job->Error))
 							job->InvalidRequest = true;
 						else if (ModelClipChange change = ModelClipChange::Find(before, after); !change.IsEmpty() && job->Companion->Write(WriteClips(after), bytes, &job->Error))
+						{
 							job->Change = std::move(change);
+							std::string error;
+							if (bytes && !ModelClipHistory(job->History).Add(*bytes, &error))
+								ST_WARN("The earlier version of '{}' was not kept: {}", FileSystem::ToUTF8(job->Companion->GetPath().filename()), error);
+						}
 					}
 				}
 				catch (const std::exception& exception)
@@ -336,6 +346,43 @@ namespace Strata
 		{
 			const std::optional<nlohmann::json> record = assets.GetImportRecord(model);
 			return record ? GltfImporter::FindOwnClips(*record) : std::vector<ModelOwnClip>();
+		}
+
+		Target ReadTarget(EditorContext& context, CommandArguments& arguments, std::string_view parameter)
+		{
+			Target target;
+			target.Clip = CommandUtils::ResolveAsset(context, arguments, std::string(parameter).c_str(), AssetType::AnimationClip);
+			if (!arguments.IsValid())
+				return target;
+			const EditorAssetManager* assets = context.GetAssetManager();
+			const std::optional<AssetMetadata> metadata = assets ? assets->GetMetadata(target.Clip) : std::nullopt;
+			if (!metadata || !metadata->IsSubAsset() || !metadata->SubAssetKey.starts_with(ModelClipFile::c_SubAssetPrefix)
+				|| !assets->GetCompanion(metadata->Parent, ModelClipFile::c_Extension))
+			{
+				arguments.SetError(fmt::format("Parameter '{}' must name a clip of a glTF model (animation.info lists a model's clips)", parameter));
+				return target;
+			}
+			target.Model = metadata->Parent;
+			target.Key = metadata->SubAssetKey.substr(ModelClipFile::c_SubAssetPrefix.size());
+			target.Name = metadata->Name;
+			target.Path = metadata->Path;
+			return target;
+		}
+
+		nlohmann::json DescribeTarget(const EditorContext& context, const Target& target)
+		{
+			const EditorAssetManager* assets = context.GetAssetManager();
+			const std::optional<AssetMetadata> metadata = assets->GetMetadata(target.Clip);
+			const std::optional<nlohmann::json> record = assets->GetImportRecord(target.Model);
+			return { { "clip", UUIDToJson(target.Clip) }, { "model", UUIDToJson(target.Model) }, { "path", target.Path }, { "key", target.Key },
+				{ "exists", metadata.has_value() }, { "name", metadata ? nlohmann::json(metadata->Name) : nlohmann::json(nullptr) },
+				{ "origin", metadata && record ? nlohmann::json(ModelClipOriginToString(GltfImporter::FindClipOrigin(*record, metadata->SubAssetKey))) : nlohmann::json(nullptr) } };
+		}
+
+		std::filesystem::path GetLocalDirectory(const EditorContext& context, AssetHandle model)
+		{
+			const Ref<Project>& project = context.GetProject();
+			return project ? project->GetIntermediateDirectory() / "Blender" / UUIDToJson(model).get<std::string>() : std::filesystem::path();
 		}
 
 		size_t CountClipsAlone(const EditorAssetManager& assets, AssetHandle model)

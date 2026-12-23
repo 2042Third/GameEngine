@@ -53,6 +53,7 @@
 #if ST_TESTS_HAVE_EDITOR
 	#include "Editor/Blender/BlenderJob.h"
 	#include "Editor/EditorPreferences.h"
+	#include "Editor/FakeBlender.h"
 	#include "Editor/GameIcon.h"
 	#include "Editor/WorldSaveMeasurement.h"
 #endif
@@ -1420,6 +1421,7 @@ static std::optional<int> RunAsFakeCMake(int argc, char** argv)
 // cut short or not there, "refuse" answers with a refusal, "noAnswer" with nothing, "fail" ends with a Python traceback, "hang" never
 // ends (its process id goes into the job's file "pid" and its folder into "pid.folder"), "flood" prints more than is kept and succeeds, and
 // "wait" succeeds once the file "until" exists. The version "hang" is one that is never told.
+// A job without a "fake" plays the script it is for, also in a window (FakeBlender.h).
 static std::optional<int> RunAsFakeBlender(int argc, char** argv)
 {
 	const std::optional<std::string> version = Strata::Platform::GetEnvVar("STRATA_TEST_FAKE_BLENDER");
@@ -1433,13 +1435,25 @@ static std::optional<int> RunAsFakeBlender(int argc, char** argv)
 		std::fflush(stdout);
 		return 0;
 	}
-	if (std::string_view(argv[1]) != "--background" || std::string_view(argv[argc - 2]) != "--")
+	const bool window = std::string_view(argv[1]) == "--disable-autoexec";
+	if ((std::string_view(argv[1]) != "--background" && !window) || std::string_view(argv[argc - 2]) != "--")
 		return std::nullopt;
 
 	const std::optional<std::string> text = Strata::FileSystem::ReadText(Strata::FileSystem::FromUTF8(argv[argc - 1]));
 	const nlohmann::json job = nlohmann::json::parse(text.value_or(std::string()), nullptr, false);
 	if (!job.is_object())
 		return 3;
+#if ST_TESTS_HAVE_EDITOR
+	if (!job.contains("fake"))
+	{
+		// Without a "fake", it plays the script it is given (FakeBlender.h).
+		for (int index = 1; index + 1 < argc; index++)
+		{
+			if (std::string_view(argv[index]) == "--python")
+				return Strata::Tests::RunFakeBlenderScript(Strata::FileSystem::ToUTF8(Strata::FileSystem::FromUTF8(argv[index + 1]).filename()), job).value_or(7);
+		}
+	}
+#endif
 	const std::string mode = job.value("fake", std::string());
 	const auto answer = [](const nlohmann::json& result)
 	{

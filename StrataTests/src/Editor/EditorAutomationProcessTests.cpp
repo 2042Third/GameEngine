@@ -3,6 +3,10 @@
 #include <doctest/doctest.h>
 
 #include "CLI/EditorLauncher.h"
+#include "Editor/Blender/BlenderLink.h"
+#include "Editor/Blender/BlenderProgram.h"
+#include "Editor/FakeBlender.h"
+#include "FeatureTest/FeatureTestUtils.h"
 #include "Network/NetworkTestHelpers.h"
 #include "Perf/WorldFixture.h"
 #include "TestHelpers.h"
@@ -12,6 +16,7 @@
 #include <Strata/Core/Process.h>
 #include <Strata/Network/EditorSession.h>
 #include <Strata/Network/JsonRpc.h>
+#include <Strata/Reflection/PropertyJson.h>
 
 #include <nlohmann/json.hpp>
 
@@ -697,6 +702,59 @@ TEST_SUITE("EndToEnd.EditorAutomation")
 
 TEST_SUITE("EndToEnd.Recovery")
 {
+	TEST_CASE("A save in Blender reaches a running editor, and an editor started later")
+	{
+		if (!HasBuiltExecutables())
+			return;
+		EndToEndEnvironment environment("EndToEndBlender");
+		// This executable stands in for Blender (FakeBlender.h).
+		const Tests::ScopedEnvironmentVariable program(Blender::c_EnvironmentVariable, FileSystem::ToUTF8(Tests::GetTestExecutablePath()));
+		const Tests::ScopedEnvironmentVariable fake("STRATA_TEST_FAKE_BLENDER", "5.3.1");
+		const std::filesystem::path project = Tests::CopyFeatureProject(environment.Root / "Game");
+		const std::filesystem::path models = project.parent_path() / "Assets" / "Models";
+		REQUIRE(FileSystem::Remove(models / "Arm.gltf.stkeys"));
+		const auto findOrigin = [](const std::string& name) -> std::string
+		{
+			for (const nlohmann::json& clip : CallUntilReachable("animation.info", { { "asset", "Models/Arm.gltf" } }, std::chrono::minutes(1)).value("clips", nlohmann::json::array()))
+			{
+				if (clip.value("name", "") == name)
+					return clip.value("origin", "");
+			}
+			return {};
+		};
+		std::filesystem::path folder;
+		const auto turn = [](const std::string& name, float degrees) { return [name, degrees](Tests::FakeBlend& blend) { blend.Set(Tests::FakeAction::Turn(name, degrees)); }; };
+		{
+			EditorProcess editor;
+			REQUIRE(editor.Start({ "--no-gpu", "--project", FileSystem::ToUTF8(project) }));
+			REQUIRE(editor.WaitForSession(environment.SessionDirectory).has_value());
+			const nlohmann::json made = CallUntilReachable("blender.newClip", { { "asset", "Models/Arm.gltf" }, { "name", "StrafeLeft" }, { "mirror", "StrafeRight" } }, std::chrono::minutes(2));
+			REQUIRE(made.value("made", false));
+			CHECK(made.value("opened", "") == "newWindow");
+			folder = BlenderWindow::GetFolder(project.parent_path(), UUIDFromJson(made["model"]).value());
+			Tests::SaveInFakeWindow(folder, models / "Arm.blend", turn("StrafeLeft", 30.0f), { "StrafeLeft" });
+			CHECK(Tests::WaitUntil([&]() { return findOrigin("StrafeRight") == "Mirror"; }, std::chrono::seconds(60)));
+			CHECK(findOrigin("StrafeLeft") == "Blender");
+			const nlohmann::json model = Call("blender.status", { { "asset", "Models/Arm.gltf" } })["model"];
+			REQUIRE(model["notes"].size() == 1);
+			CHECK(model["notes"][0]["id"] == "unused");
+			Call("editor.quit", { { "force", true } });
+			CHECK(editor.Wait() == 0);
+		}
+
+		// The window stays, and its next save waits for whoever opens the project next.
+		Tests::SaveInFakeWindow(folder, models / "Arm.blend", turn("Wave", 50.0f), { "StrafeLeft", "Wave" });
+		{
+			EditorProcess editor;
+			REQUIRE(editor.Start({ "--no-gpu", "--project", FileSystem::ToUTF8(project) }));
+			REQUIRE(editor.WaitForSession(environment.SessionDirectory).has_value());
+			CHECK(Tests::WaitUntil([&]() { return findOrigin("Wave") == "Blender"; }, std::chrono::seconds(60)));
+			Call("editor.quit", { { "force", true } });
+			CHECK(editor.Wait() == 0);
+		}
+		Tests::CloseFakeWindow(folder);
+	}
+
 	TEST_CASE("An editor killed with unsaved changes leaves them to the next editor, which recovers them")
 	{
 		if (!HasBuiltExecutables())

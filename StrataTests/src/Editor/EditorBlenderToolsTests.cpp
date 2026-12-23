@@ -540,6 +540,11 @@ TEST_SUITE("Editor.BlenderTools")
 		// Pasted from Windows Explorer, in quotes; and one that would be another program from another folder.
 		REQUIRE_MESSAGE(programs.SetUserProgram(" \"" + FileSystem::ToUTF8(lts) + "\"", &error), error);
 		CHECK(programs.GetUserProgram() == FileSystem::ToUTF8(lts));
+		// Whether saves are taken by themselves is a choice of its own, which another Blender leaves alone.
+		CHECK(Blender::TakesEverySave(editor.Context.GetPreferences()));
+		REQUIRE_MESSAGE(editor.Context.GetPreferences().Set(Blender::c_SettingsSection, Blender::MakePreferences(programs.GetUserProgram(), false), &error), error);
+		REQUIRE_MESSAGE(programs.SetUserProgram(FileSystem::ToUTF8(lts), &error), error);
+		CHECK_FALSE(Blender::TakesEverySave(editor.Context.GetPreferences()));
 		CHECK_FALSE(programs.SetUserProgram("tools/blender", &error));
 		CHECK(error.find("only part of a path") != std::string::npos);
 		CHECK(programs.GetUserProgram() == FileSystem::ToUTF8(lts));
@@ -553,7 +558,7 @@ TEST_SUITE("Editor.BlenderTools")
 	{
 		const SettingsSection section = Blender::MakeSettingsSection();
 		CHECK(section.Scope == SettingsScope::User);
-		CHECK(section.MakeDefault() == nlohmann::json { { "Program", "" } });
+		CHECK(section.MakeDefault() == nlohmann::json { { "Program", "" }, { "TakeEverySave", true } });
 		std::string error;
 		CHECK(section.Read({ { "Program", FileSystem::ToUTF8(Tests::CreateTemporaryDirectory("BlenderPreference") / c_ProgramName) } }, 1, &error).has_value());
 		CHECK(section.Read({ { "Program", "blender" } }, 1, &error).has_value());

@@ -93,6 +93,27 @@ TEST_SUITE("Editor.Notifications")
 		CHECK(notifications.IsEmpty());
 	}
 
+	TEST_CASE("A notification that waits for the person keeps its time while the editor is not in front")
+	{
+		EditorNotifications notifications;
+		EditorNotification taken = Make(NotificationLevel::Success, "StrafeLeft is in the project");
+		taken.WaitsForPerson = true;
+		const uint64_t waiting = notifications.Post(taken);
+		notifications.Post(Make(NotificationLevel::Info, "Saved"));
+		const auto start = std::chrono::steady_clock::now();
+		const auto step = EditorNotifications::c_InfoLifetime / 2;
+		// The person poses in Blender for a long while.
+		for (int index = 1; index <= 10; index++)
+			notifications.Expire(start + step * index, false);
+		REQUIRE(notifications.GetActive().size() == 1);
+		CHECK(notifications.GetActive()[0].Id == waiting);
+		// Back in the editor it stays as long as any other.
+		notifications.Expire(start + step * 11, true);
+		CHECK(notifications.GetActive().size() == 1);
+		notifications.Expire(start + step * 13, true);
+		CHECK(notifications.IsEmpty());
+	}
+
 	TEST_CASE("Replace shows a notification in the place of another, and posts it when that one is gone")
 	{
 		EditorNotifications notifications;

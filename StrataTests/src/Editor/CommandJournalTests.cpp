@@ -107,7 +107,8 @@ namespace
 		"animgraph.setTransition",
 		"asset.createFolder", "asset.delete", "asset.deleteFolder", "asset.import", "asset.move", "asset.moveFolder", "asset.place", "asset.reimport",
 		"asset.setImportSettings",
-		"clip.addEvent", "clip.create", "clip.moveEvent", "clip.remove", "clip.removeEvent", "clip.rename", "clip.setEvents", "clip.setOptions", "clip.setSyncTrack",
+		"blender.link", "blender.restore", "blender.sync",
+		"clip.addEvent", "clip.create", "clip.mirror", "clip.moveEvent", "clip.remove", "clip.removeEvent", "clip.rename", "clip.setEvents", "clip.setOptions", "clip.setSyncTrack",
 		"component.add", "component.remove", "component.set",
 		"edit.redo", "edit.undo",
 		"editor.batch",
@@ -158,7 +159,7 @@ namespace
 	constexpr std::string_view c_SessionCommands[] = {
 		"animation.preview", "animation.record", "animation.setParameter",
 		"asset.setBudget",
-		"blender.setProgram",
+		"blender.edit", "blender.newClip", "blender.setProgram", "clip.play",
 		"camera.focus", "camera.set",
 		"editor.activity.export", "editor.quit", "editor.removeRecentProject",
 		"graphics.resetPlayerOptions",
@@ -181,7 +182,7 @@ namespace
 	// Queries whose results show what the editor's session holds (EditorCommandResults::Session): replays never bind IDs
 	// from them.
 	constexpr std::string_view c_SessionResultCommands[] = {
-		"animation.debug", "asset.stats", "audio.state", "blender.status", "camera.get", "edit.history", "editor.activity", "editor.perf", "editor.recentProjects",
+		"animation.debug", "asset.stats", "audio.state", "blender.edit", "blender.newClip", "blender.status", "camera.get", "edit.history", "editor.activity", "editor.perf", "editor.recentProjects",
 		"editor.shortcuts", "editor.status", "input.state",
 		"log.read", "navigation.status", "physics.jointState", "physics.stats", "play.state", "preferences.get", "project.exportStatus", "scene.loadStatus", "scene.recoveryStatus", "script.status",
 		"selection.box", "selection.get", "selection.similar", "vfx.stats", "viewport.addRuler", "viewport.clearRulers", "viewport.getCursor", "viewport.getHidden",
@@ -194,8 +195,8 @@ namespace
 		"animation.preview",
 		"asset.delete", "asset.deleteFolder", "asset.findReferences", "asset.import", "asset.info", "asset.modelNodes", "asset.move", "asset.moveFolder",
 		"asset.place", "asset.reimport", "asset.setImportSettings",
-		"blender.setProgram", "blender.status",
-		"clip.remove", "clip.rename",
+		"blender.edit", "blender.link", "blender.newClip", "blender.restore", "blender.setProgram", "blender.status", "blender.sync",
+		"clip.mirror", "clip.play", "clip.remove", "clip.rename",
 		"editor.quit", "editor.wait",
 		"input.action", "input.click", "input.gamepadAxis", "input.gamepadButton", "input.key", "input.mouseButton", "input.mouseMove", "input.releaseAll",
 		"input.scroll", "input.sequence", "input.type",
@@ -218,7 +219,7 @@ namespace
 	// project's assets are scanned in the background, the registry runs them once the scan ended. A command that moves to
 	// another file keeps its flag.
 	constexpr std::string_view c_AssetScanCommands[] = {
-		"animation.info", "animgraph.info", "asset.findReferences", "asset.info", "asset.list", "clip.info", "material.get", "prefab.status",
+		"animation.info", "animgraph.info", "asset.findReferences", "asset.info", "asset.list", "blender.edit", "blender.newClip", "clip.info", "material.get", "prefab.status",
 		"project.export", "scene.recover", "scene.recoveryStatus", "vfx.get", "world.info",
 	};
 
