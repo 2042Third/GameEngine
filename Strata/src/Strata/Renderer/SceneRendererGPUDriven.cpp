@@ -1398,6 +1398,10 @@ namespace Strata
 		const uint64_t proxyVersion = renderScene.GetProxyVersion();
 		uint32_t dirty = 0;
 		m_ShadowCacheChanges.clear();
+		if (m_Specification.CacheShadowCascades && valid != 0 && !(content == m_ShadowCacheContent))
+			ST_CORE_WARN("DIAG cache content: render {} tables {}->{} pool {}->{} textures {}->{} maps {} visibility {}", m_RenderCount, m_ShadowCacheContent.TablesVersion,
+				content.TablesVersion, m_ShadowCacheContent.PoolContentVersion, content.PoolContentVersion, m_ShadowCacheContent.TextureUploadVersion,
+				content.TextureUploadVersion, content.ShadowMaps == m_ShadowCacheContent.ShadowMaps, content.Visibility == m_ShadowCacheContent.Visibility);
 		if (!m_Specification.CacheShadowCascades || valid == 0 || !(content == m_ShadowCacheContent))
 		{
 			// Nothing to keep: the changes so far need no following (old bounds start again from the next change).
