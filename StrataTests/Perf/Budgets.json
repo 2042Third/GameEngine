@@ -361,5 +361,9 @@
 	"PerfGPU.RayTracing.OpenWorldStructuresPeakMemory": { "Measured": 33.0, "Budget": 49.5, "Unit": "MB" },
 	"PerfGPU.RayTracing.OpenWorldStructuresMaxFrameCPU": { "Measured": 0.6767, "Budget": 1.015, "Unit": "ms" },
 	"PerfGPU.RayTracing.FullFrameStructuresMaxFrame": { "Measured": 0.955, "Budget": 1.432, "Unit": "ms" },
-	"PerfGPU.RayTracing.FullFrameStructuresMaxFrameCPU": { "Measured": 0.9367, "Budget": 1.405, "Unit": "ms" }
+	"PerfGPU.RayTracing.FullFrameStructuresMaxFrameCPU": { "Measured": 0.9367, "Budget": 1.405, "Unit": "ms" },
+	"PerfGPU.RayTracing.Scene100k.CPU": { "Measured": 0.0498, "Budget": 0.0747, "Unit": "ms" },
+	"PerfGPU.RayTracing.Scene100k.GPU": { "Measured": 0.2205, "Budget": 0.3307, "Unit": "ms" },
+	"PerfGPU.RayTracing.ShowcaseScene4K.CPU": { "Measured": 0.0535, "Budget": 0.0802, "Unit": "ms" },
+	"PerfGPU.RayTracing.ShowcaseScene4K.GPU": { "Measured": 0.1315, "Budget": 0.15, "Unit": "ms" }
 }

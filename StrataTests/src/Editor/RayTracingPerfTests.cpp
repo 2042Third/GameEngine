@@ -20,6 +20,7 @@
 #include <Strata/Renderer/Mesh.h>
 #include <Strata/Renderer/MeshAccelerationStructures.h>
 #include <Strata/Renderer/MeshFactory.h>
+#include <Strata/Renderer/RayTracingScene.h>
 #include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Renderer/SceneRenderer.h>
@@ -29,10 +30,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -243,6 +246,101 @@ namespace
 			measured.LongestFrameCPUMs, " ms on the main thread; most in a frame ", measured.MostBuilds, " builds, ", measured.MostTriangles, " triangles");
 	}
 
+	constexpr int c_RaySceneFrames = 300;
+
+	// The medians of a still view's frames: with the scene ready to trace, and of the same renderer after asking for no rays.
+	struct RaySceneMeasurement
+	{
+		double FrameMs = 0.0;       // SceneRenderer::Render's CPU time
+		double PlainFrameMs = 0.0;  // Without rays
+		double CPUMs = 0.0;         // Render.RayScene
+		double GPUMs = 0.0;         // GPU.RayScene (0 without timestamps)
+		RaySceneStats Stats;
+	};
+
+	double GetMedian(std::vector<float> values)
+	{
+		REQUIRE(!values.empty());
+		const auto middle = values.begin() + static_cast<std::ptrdiff_t>(values.size() / 2);
+		std::nth_element(values.begin(), middle, values.end());
+		return *middle;
+	}
+
+	RaySceneMeasurement MeasureRayScene(GPUContext& gpu, Scene& scene, const SceneCamera& camera, const glm::uvec2& viewport, const RaySceneSettings& settings)
+	{
+		SceneRenderer renderer(Perf::MeasuredRendererSpecification());
+		renderer.SetViewportSize(viewport.x, viewport.y);
+		SceneRenderOptions options;
+		options.RayTracing.Enabled = true;
+		options.RayTracing.Scene = settings;
+		// Until every mesh has its structure, everything around has been read once and what the scene streams in has arrived.
+		const auto start = std::chrono::steady_clock::now();
+		const auto settled = start + std::chrono::seconds(3);
+		while (std::chrono::steady_clock::now() < settled || !renderer.GetStats().RayTracingReady || renderer.GetStats().RayScene.MeshesWaiting > 0)
+		{
+			REQUIRE_MESSAGE(std::chrono::steady_clock::now() - start < std::chrono::minutes(1), "The scene is not ready to trace");
+			REQUIRE(gpu.GetDevice().BeginFrame());
+			Renderer::BeginFrame();
+			REQUIRE(renderer.Render(scene, camera, nullptr, options));
+			gpu.GetDevice().EndFrame();
+		}
+		RaySceneMeasurement result;
+		const FrameProfiler& profiler = FrameProfiler::Get();
+		result.FrameMs = Perf::MeasureFrames(gpu, 60, c_RaySceneFrames, [&] { REQUIRE(renderer.Render(scene, camera, nullptr, options)); }).CPU.MedianMs;
+		CHECK(renderer.GetStats().RayTracingReady);
+		result.Stats = renderer.GetStats().RayScene;
+		// An empty top level would cost next to nothing.
+		CHECK(result.Stats.Meshes > 0);
+		const FrameStageID stage = profiler.FindStage("Render.RayScene");
+		REQUIRE(stage != c_InvalidFrameStage);
+		std::vector<float> cpuTimes;
+		std::vector<float> gpuTimes;
+		for (uint32_t age = 0; age < std::min<uint32_t>(profiler.GetRecordedFrameCount(), c_RaySceneFrames); age++)
+		{
+			const FrameSample frame = profiler.GetFrame(age);
+			if (frame.StageMs[stage] > 0.0f) // The frame that only collects the GPU's times draws nothing
+				cpuTimes.push_back(frame.StageMs[stage]);
+			if (frame.HasGPU)
+				gpuTimes.push_back(frame.GPUStageMs[RendererGPUStages::Get().RayScene]);
+		}
+		result.CPUMs = GetMedian(std::move(cpuTimes));
+		if (gpu.GetDevice().GetInfo().SupportsTimestamps)
+			result.GPUMs = GetMedian(std::move(gpuTimes));
+		result.PlainFrameMs = Perf::MeasureFrames(gpu, 60, c_RaySceneFrames, [&] { REQUIRE(renderer.Render(scene, camera)); }).CPU.MedianMs;
+		CHECK_FALSE(renderer.GetRayTracingScene());
+		return result;
+	}
+
+	void MeasureRaySceneBudgets(GPUContext& gpu, Scene& scene, const SceneCamera& camera, const glm::uvec2& viewport, const RaySceneSettings& settings,
+		const std::string& key)
+	{
+		std::vector<std::string> keys = { key + ".CPU" };
+		if (Perf::MeasuresGPU())
+			keys.push_back(key + ".GPU");
+		Perf::CheckBudgetsConfirmed(keys, [&]
+		{
+			const RaySceneMeasurement measured = MeasureRayScene(gpu, scene, camera, viewport, settings);
+			MESSAGE(key, ": ", measured.Stats.Proxies, " proxies, ", measured.Stats.Meshes, " meshes, ", static_cast<double>(measured.Stats.Bytes) / c_BytesPerMiB,
+				" MiB; ", measured.CPUMs, " ms on the main thread (frame ", measured.FrameMs, " ms, without rays ", measured.PlainFrameMs, " ms), ", measured.GPUMs, " ms on the GPU");
+			Perf::MetricValues values = { { key + ".CPU", measured.CPUMs } };
+			if (gpu.GetDevice().GetInfo().SupportsTimestamps)
+				values[key + ".GPU"] = measured.GPUMs;
+			return values;
+		});
+	}
+
+	SceneCamera GetPerspectiveCamera(const glm::vec3& eye, const glm::vec3& target, float farPlane)
+	{
+		SceneCamera camera;
+		camera.Position = eye;
+		camera.View = glm::lookAt(eye, target, glm::vec3(0.0f, 1.0f, 0.0f));
+		camera.Near = 0.1f;
+		camera.Far = farPlane;
+		camera.VerticalFOV = glm::radians(60.0f);
+		camera.Projection = Math::PerspectiveReverseZ(camera.VerticalFOV, 16.0f / 9.0f, camera.Near, camera.Far);
+		return camera;
+	}
+
 }
 
 TEST_SUITE("PerfGPU.RayTracing")
@@ -325,6 +423,46 @@ TEST_SUITE("PerfGPU.RayTracing")
 				CHECK(measured.MostTriangles > AccelerationStructures::c_MaxTrianglesPerFrame * 95 / 100);
 				return GetValues(key, false, measured);
 			});
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	// The scene ready to trace (RayTracingScene) in a frame in which nothing moved: its records and instances are the GPU's
+	// work, so the main thread's does not grow with the scene.
+	TEST_CASE("A still scene of 100,000 instances is ready to trace for little of the main thread's time")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		{
+			Perf::ScopedApplicationJobSystem jobs;
+			SceneTestAssets assets;
+			Scene scene("Ray Cubes");
+			Perf::AddCameraAndLight(scene);
+			Perf::CreateCubeGrid(scene, 100'000);
+			// Every cube in the top level, however far.
+			RaySceneSettings settings;
+			settings.Reach = 0.0f;
+			settings.MinAngle = 0.0f;
+			MeasureRaySceneBudgets(gpu, scene, GetPerspectiveCamera(glm::vec3(0.0f, 380.0f, 310.0f), glm::vec3(0.0f), 3000.0f), glm::uvec2(1280, 720), settings,
+				"PerfGPU.RayTracing.Scene100k");
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The showcase is ready to trace within the time it may take at 4K")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		{
+			Perf::ScopedApplicationJobSystem jobs;
+			SampleMeshes sample("Showcase", false);
+			CHECK(sample.Failed == 0);
+			MeasureRaySceneBudgets(gpu, sample.GetScene(), GetPerspectiveCamera(glm::vec3(0.0f, 10.0f, 40.0f), glm::vec3(0.0f), 1000.0f), glm::uvec2(3840, 2160),
+				RaySceneSettings {}, "PerfGPU.RayTracing.ShowcaseScene4K");
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
