@@ -9,10 +9,9 @@ behind a C ABI (crash containment + hot reload).
 This file is the source of truth for how to work on Strata. Read it fully before changing code. How the parts fit
 together is described in [Docs/Architecture.md](Docs/Architecture.md).
 
-Claude Code loads this file into every session, so it holds the rules every change follows and, for each area, a
-digest of what must always or never be done there. The details are in [Docs/DeveloperGuide.md](Docs/DeveloperGuide.md):
-read the guide's section for the area you work on before changing it (each digest links it). How the two files share
-the work: checklist item 5.
+It holds the rules every change follows and, for each area, a digest of what must always or never be done there. The
+details are in [Docs/DeveloperGuide.md](Docs/DeveloperGuide.md): read its section for the area you work on before
+changing it (each digest links it). How the two files share the work: checklist item 5.
 
 ## Golden rules
 
@@ -40,11 +39,11 @@ the work: checklist item 5.
 | `StrataScriptCore/` | Script ABI (C header) and the header-only C++ SDK game scripts are written against. Script modules never link the engine. |
 | `StrataCLI/` | Command-line client for the editor automation API; also an MCP server (`StrataCLI mcp`). |
 | `StrataTests/` | doctest unit tests, test helpers, the feature test project, and the layer table (`Architecture/Layers.json`, `LayeringAllowlist.txt`). |
-| `Samples/` | Games an AI agent made through the editor (`Showcase`, `ThirdPerson`, `FirstPerson`, `OpenWorld`, `PhysicsPlayground`, `Tetris`), offered as copies by the launcher; open one in place only to change it ([details](Docs/DeveloperGuide.md#samples)). |
+| `Samples/` | Games an AI agent made through the editor, offered as copies by the launcher; open one in place only to change it ([details](Docs/DeveloperGuide.md#samples)). |
 | `CMake/` | CMake modules (configurations, compiler options, shader compilation, manifest, the build's git commit). |
 | `Tools/` | Standard-library Python tools: generators whose outputs are committed, perf, lint and CI helpers ([details](Docs/DeveloperGuide.md#repository-layout)). |
 | `Docs/` | `README.md` (index), `DeveloperGuide.md` (this file's details), `Architecture.md`, `Roadmap.md` (update its Status when a wave lands), `Manual/`, `Releases/` ([details](Docs/DeveloperGuide.md#repository-layout)). |
-| `.claude/skills/` | Skills for agents: build and test, components, scripting, editor automation, making a game (`strata-make-a-game`). |
+| `.claude/skills/` | Skills for agents ([list](Docs/DeveloperGuide.md#repository-layout)). |
 
 ## Building
 
@@ -64,21 +63,17 @@ git submodule update --init --recursive --depth 1
 Configurations: `Debug`, `Release` (optimized, asserts on), `Dist` (shipping; asserts compiled out).
 Binaries land in `build/<preset>/bin/<Config>/`.
 
-Sources are collected with `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)`. **After adding or removing source
-files, re-run the configure step** (`cmake --preset <preset>`).
+**After adding or removing source files, re-run the configure step** (`cmake --preset <preset>`).
 
-Requirements (CMake 3.25+, a C++20 compiler, a Vulkan 1.2+ driver, packages on Linux) and CMake options (precompiled
-headers, compiler cache, optional modules): [Building](Docs/DeveloperGuide.md#building). CI always builds with warnings
-as errors. `#if ST_WITH_<MODULE>` appears only in the composition root, the asset pipeline, the runtime and tests
-([Optional modules](Docs/DeveloperGuide.md#optional-modules)).
+Requirements and CMake options: [Building](Docs/DeveloperGuide.md#building). CI always builds with warnings as errors.
+`#if ST_WITH_<MODULE>` appears only in the composition root, the asset pipeline, the runtime and tests ([Optional modules](Docs/DeveloperGuide.md#optional-modules)).
 
 **Parallel agents:** each concurrently working agent must use its own build directory, e.g.
 `cmake --preset windows -B build/agent-<name>`, because two builds in one directory corrupt each other.
 
 **CI before main:** CI (`.github/workflows/ci.yml`, [jobs](Docs/DeveloperGuide.md#building)) runs on pushes to `main`,
-on pull requests and on pushes to branches named `ci/<name>`. Older compilers and other standard libraries reject code
-that the local ones accept, so push a branch that lands many changes (a wave's integration) as `ci/<name>` and wait for
-green CI before it moves `main`.
+on pull requests and on pushes to branches named `ci/<name>`. CI's compilers reject code the
+local ones accept, so push a branch that lands many changes as `ci/<name>` and wait for green CI before it moves `main`.
 
 **Windows subsystem:** the editor, the runtime and exported games are GUI-subsystem programs; fatal startup failures go
 through `Application::ReportFatalError` ([Windows subsystem](Docs/DeveloperGuide.md#windows-subsystem): console runs,
@@ -106,9 +101,9 @@ Every runner, suite and helper: [Testing](Docs/DeveloperGuide.md#testing).
   `CHECK(gpu.GetNewErrorCount() == 0)`; exact-pixel tests render with `Tests::ExactSpecification()` and
   `AddNeutralPostProcess` ([GPU tests](Docs/DeveloperGuide.md#gpu-tests): residency, text, drawn counts).
 - **Perf tests** (`Perf.*`, `PerfGPU.*`, label `perf`, Release and Dist; CI skips them): limits live only in
-  `StrataTests/Perf/Budgets.json`, measured on the reference machine (else `Provisional`); **budgets only go down** (at
-  most 1.5 times the measurement; commits that add or lower one state the measured values); there, run `-L perf` before
-  merging what can change performance, `Tools/PerfStability.py --runs 5` before merging changes to budgets or perf tests
+  `StrataTests/Perf/Budgets.json`, measured on the reference machine (else `Provisional`); **budgets only go down**
+  (commits that add or lower one state the measured values); on that machine, run `-L perf` before merging what can
+  change performance, `Tools/PerfStability.py --runs 5` before merging changes to budgets or perf tests
   ([Perf tests](Docs/DeveloperGuide.md#perf-tests)).
 - `EndToEnd*` suites start the built executables (no GPU) with private session directories, free ports and timeouts,
   and terminate what they started when they fail.
@@ -120,8 +115,7 @@ Every runner, suite and helper: [Testing](Docs/DeveloperGuide.md#testing).
 - The **feature test** (golden rule 6, `StrataTests/FeatureTest/`) fails when something registered goes unexercised, a
   feature script fails, or the run logs a warning or error it does not expect ([Feature
   test](Docs/DeveloperGuide.md#feature-test): what counts, how to extend it).
-- Package tests (label `package`) need CMake and a compiler, `StrataTools.*` tests Python 3; a change to a sample must
-  keep its `Editor/<Sample>Commands.json.in` passing.
+- A change to a sample must keep its `Editor/<Sample>Commands.json.in` passing.
 
 ## Code style (Hazel conventions)
 
@@ -149,34 +143,29 @@ Formatting (enforced by `.clang-format` and `.editorconfig`):
   its own header, then other engine headers, then third-party and standard headers.
 - Single-statement `if`/`for` bodies may omit braces when the statement fits on one line.
 
-Conventions:
+Conventions ([details](Docs/DeveloperGuide.md#code-style)):
 
 - `Ref<T>` / `CreateRef<T>()` (shared ownership) and `Scope<T>` / `CreateScope<T>()` (unique ownership).
 - Log with `ST_CORE_*` in engine code and `ST_*` in applications (`ST_CORE_INFO("Loaded {}", path)`). Messages are
-  fmt-formatted; glm types format directly; a background thread writes them
-  ([Code style](Docs/DeveloperGuide.md#code-style)).
+  fmt-formatted.
 - `ST_CORE_ASSERT(condition, "message {}", args)` for programmer errors (compiled out of Dist),
   `ST_CORE_VERIFY` for checks that must stay in shipping builds. Recoverable failures (I/O, bad data,
   user input) return errors (`bool`, `std::optional`, result structs) and log; they never assert.
 - Engine code does not throw. Exceptions from third-party libraries (e.g. nlohmann::json) are caught
   at the call site.
-- Strings are UTF-8 `std::string`. Convert at `std::filesystem` boundaries with
-  `FileSystem::FromUTF8` / `FileSystem::ToUTF8`. Never construct a `path` from a narrow string on
-  Windows without these helpers.
-- Never include `<Windows.h>` in headers. Platform code lives in `src/Platform/`. Avoid identifiers
-  that collide with Windows macros (`near`, `far`, `CopyFile`, `DeleteFile`, `GetObject`,
-  `CreateWindow`, `LoadImage`, `OPAQUE`, `TRANSPARENT`, `interface`, `small`). Never include X11
-  headers in engine code: X11 defines `None` as a macro, and Strata uses `None` in scoped enums (Hazel
-  style). Unscoped enums must not use `None` at all.
-- Files and directories only the current user may change (tokens, code the engine loads) go through
-  `Platform::EnsurePrivateDirectory`, `CreatePrivateDirectory`, `GetUserRuntimeDirectory`, `WritePrivateFile` and
-  `ReadTrustedFile`, which follow one contract (`Strata/Core/Platform.h`); never create them with default permissions.
+- Strings are UTF-8 `std::string`: convert to and from `std::filesystem::path` only with `FileSystem::FromUTF8` and
+  `FileSystem::ToUTF8`.
+- Never include `<Windows.h>` in headers. Platform code lives in `src/Platform/`. Never name anything like a Windows
+  macro (`near`, `far`, `CopyFile`, `small`...: the guide lists them), never include X11 headers in engine
+  code and never use `None` in unscoped enums.
+- Files and directories only the current user may change (tokens, code the engine loads) go through `Platform`'s private
+  file functions; never create them with default permissions.
 - Headers are self-contained and sources include what they use; precompiled headers hold only the standard library,
   vendor headers and the Core basics ([Precompiled headers](Docs/DeveloperGuide.md#precompiled-headers)).
 - Tag components (empty structs) carry no data: use `HasComponent`/`AddComponent`, never `GetComponent`.
 - Prefer clear, verbose code over clever abstractions; comment *why*, not *what*.
 - Profile hot paths with `ST_PROFILE_FUNCTION()` / `ST_PROFILE_SCOPE("Name")` (Tracy); a unit of the main thread's frame
-  work runs in a `ST_PROFILE_STAGE("Stage.Name")` scope ([Code style](Docs/DeveloperGuide.md#code-style)).
+  work runs in a `ST_PROFILE_STAGE("Stage.Name")` scope.
 
 ## Architecture rules
 
@@ -244,15 +233,14 @@ Details: [Asset pipeline](Docs/DeveloperGuide.md#asset-pipeline).
   ([Importers](Docs/DeveloperGuide.md#importers): what else they must do).
 - Nothing in the editor waits for a background import: imports are cancelled instead, and editor code re-imports in
   the background (the blocking forms are for tools and tests). Registering and applying touch no file on the main
-  thread: jobs prepare (`BeginScan`, outcomes carry cache sizes), `Update` inserts in time slices.
+  thread.
 - A new document type, or a stored form that references assets, records its references (`AssetDependencies::Scan` or
   `ImportResult::References`; each valid handle once, never itself: `NormalizeReferences`): pruned exports, delete
   checks and prefetches follow them ([References and bounds](Docs/DeveloperGuide.md#references-and-bounds)).
 - Scene, prefab and model documents stream: write them with `SceneDocumentWriter`, read them with `SceneDocumentReader`
   and an `EntitySink`, never through a DOM of a whole document (DOMs are for snapshots and small documents).
 - Loaders reject truncated or garbage bytes without crashing, and those of large documents ask
-  `AssetLoadData::IsCancelled` as they go; a pack format change extends the corruption tests of `AssetPackTests.cpp`, a
-  cooked scene format change those of `CookedSceneTests.cpp`.
+  `AssetLoadData::IsCancelled` as they go; a change of the pack or cooked scene format extends its corruption tests.
 - Texture sizes come from `GetMipByteSize`, never from bytes per pixel; cooked textures are read through
   `ParseCookedTexture`.
 - Hold `AssetHandle`s across frames, not `Ref`s, request what you use every frame,
@@ -314,7 +302,7 @@ Skeletons, clips, clip setups, controllers (graphs, and version 1 tables) and th
 - Graph node types register in `AnimationNodeRegistry` (a line in `RegisterAnimationGraphNodes`); nodes record pose tasks
   into fixed lists and never allocate per update; documents are validated, never asserted on
   ([Animation graphs](Docs/DeveloperGuide.md#animation-graphs)).
-- A graph's Clip node poses as a version 1 state does (shared `AnimationPlayhead`, `RootMotionMath`): change both
+- A graph's Clip node poses as a version 1 state does: change both
   players together.
 
 ## Worlds
@@ -381,7 +369,7 @@ reaches the application only through `EditorHost`. Every command family, panel a
   without a shell, and `script.open` opens only code, CMake and text files of the project or engine.
 - Commands never block a frame: one that waits returns `EditorCommandResult::Defer(poll)`, whose poll owns its data and
   allocates nothing per frame, and is registered with `MayDefer`. A command that answers from the whole asset registry sets
-  `WaitsForAssets` (it waits for a background scan, as Edit commands do).
+  `WaitsForAssets`.
 - Content is placed through `asset.place` (`EditorPlacement::Place`): the Scene view's drop and its ghost
   (`Editor/PlacementPreview`) use one request, and hovering writes nothing.
 - Tools count game time in fixed steps (`Scene::GetFixedStepCount`), never frames
@@ -456,7 +444,7 @@ The editor serves JSON-RPC 2.0 on loopback (`RpcServer`); `StrataCLI` is its cli
 
 - Commands are the API: every registered command is a method and an MCP tool of its group's toolset (`core` stays
   within 32 tools and 30 KiB: [MCP toolsets](Docs/DeveloperGuide.md#mcp-toolsets)), so a feature reaches agents by
-  registering a command; no RPC code is needed.
+  registering a command.
 - Loopback only, no server without a token; the token never crosses the wire and is never logged or printed; before
   authentication only the handshake is served, and the project's `.strata/EditorSession.json` is untrusted and never
   holds the port or token ([Security model](Docs/DeveloperGuide.md#security-model)).
@@ -493,8 +481,6 @@ Before every commit, review the complete diff (`git diff --staged`) and confirm:
 
 ## Working with third-party code
 
-Dependencies are pinned shallow submodules in `Strata/vendor/`, built by `Strata/vendor/CMakeLists.txt` without
-warnings as SYSTEM includes. An upgrade (the new tag, all tests, `ThirdPartyNotices.md`) is a commit of its own, as is a
-Slang bump (`CMake/StrataSlang.cmake` pins its archives by SHA-256). Committed copies, not submodules: the editor's
-fonts (release files) and ImGuizmo, modified (an upgrade re-applies `Strata/vendor/ImGuizmo/STRATA_CHANGES.md`)
-([Third-party code](Docs/DeveloperGuide.md#working-with-third-party-code)).
+Dependencies are pinned shallow submodules in `Strata/vendor/`; the editor's fonts and ImGuizmo (modified, with
+`STRATA_CHANGES.md`) are committed copies. An upgrade, Slang's too, is a commit of its own with all tests and
+`ThirdPartyNotices.md` ([Third-party code](Docs/DeveloperGuide.md#working-with-third-party-code)).
