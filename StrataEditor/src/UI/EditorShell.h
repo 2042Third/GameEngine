@@ -69,6 +69,8 @@ namespace Strata
 		virtual void ShowNewProjectDialog(const std::string& templateId) = 0;
 		// Asks where to copy a sample (project.samples) and opens the copy (project.openSample).
 		virtual void ShowOpenSampleDialog(const std::string& sampleId) = 0;
+		// Asks for the open project's new name (project.rename), saying what takes it and what does not (nothing without a project).
+		virtual void ShowRenameProjectDialog() = 0;
 		// Picks a project file with the system's file dialog and opens it.
 		virtual void ShowOpenProjectDialog() = 0;
 		virtual void ShowAboutDialog() = 0;

@@ -143,8 +143,34 @@ namespace Strata::UI
 			Banner(probe.c_str(), Icons::Info, text, GetThemeColors().TextSecondary);
 		}
 
-		// While the scene runs: the joint's state, its coordinate and speed, the force and torque it holds, and Break or Repair;
-		// the setup problem under them while physics does not simulate it.
+		// What keeps a driven joint from its target: "Held at 48 of 95 degrees by 'Hall South 2'", or without a target (a motor
+		// without limits) "Held at 48 degrees by ...".
+		std::string DescribeHeld(const PhysicsJointReading& reading, const PhysicsJointDrive& drive, PhysicsJointType type)
+		{
+			const bool hinge = type == PhysicsJointType::Hinge;
+			const auto number = [hinge](float value) { return hinge ? fmt::format("{:.0f}", value) : fmt::format("{:.2f}", value); };
+			return fmt::format("Held at {}{} {} by '{}'", number(reading.Value), drive.Target ? " of " + number(*drive.Target) : std::string(),
+				hinge ? "degrees" : "m", drive.HeldBy.GetName());
+		}
+
+		// A door that stops half way names the wall it stands against; a click selects that. The line comes and goes as the door
+		// does, so a joint whose drive has a target keeps its room under the buttons: the rows below stay in place.
+		void DrawJointHeld(EditorContext& context, const PhysicsJointReading& reading, const PhysicsJointDrive& drive, const std::string& probe)
+		{
+			if (!drive.HeldBy)
+			{
+				if (drive.Target)
+					ImGui::Dummy(ImVec2(0.0f, ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.y * 2.0f));
+				return;
+			}
+			Banner(probe.c_str(), Icons::TriangleAlert, DescribeHeld(reading, drive, reading.Type), GetThemeColors().Warning);
+			ItemTooltip("What it touches keeps the joint from where its spring or motor takes it. Click to select that");
+			if (ImGui::IsItemClicked())
+				context.Select(drive.HeldBy.GetUUID());
+		}
+
+		// While the scene runs: the joint's state, its coordinate and speed, the force and torque it holds, the setup problem
+		// while physics does not simulate it, Break or Repair, and what the joint stands against short of its drive's target.
 		void DrawJointLive(EditorContext& context, const EditorCommandRegistry& commands, Entity joint, const ComponentInfo& info,
 			const PhysicsJointSetup& setup)
 		{
@@ -209,6 +235,7 @@ namespace Strata::UI
 				ItemProbe::Record(probe + ".Break", true, 0, label);
 				if (breakJoint)
 					RunEditorCommand(context, commands, "physics.breakJoint", parameters);
+				DrawJointHeld(context, *reading, world->GetJointDrive(joint), probe + ".Held");
 			}
 		}
 

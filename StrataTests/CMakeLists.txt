@@ -707,6 +707,13 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DEXPECT_PATHS=${STRATA_EXPORT_TEST_DIR}/BuildIdentity/SmokeGame.png|${STRATA_EXPORT_TEST_DIR}/BuildIdentity/SmokeGame.stgame"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataRuntime.Identity PROPERTIES FIXTURES_REQUIRED StrataExportedGame)
+	# The fourth was exported after project.rename: its program and files have the new name, its title is the one it was given.
+	add_test(NAME StrataRuntime.Renamed
+		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/BuildRenamed/Renamed Smoke${CMAKE_EXECUTABLE_SUFFIX}"
+			"-DARGUMENTS=--headless|--frames|30" "-DEXPECT=Smoke Adventure 2.0.1 (Strata "
+			"-DEXPECT_PATHS=${STRATA_EXPORT_TEST_DIR}/BuildRenamed/Renamed Smoke.stgame|${STRATA_EXPORT_TEST_DIR}/BuildRenamed/Renamed Smoke.stpak"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
+	set_tests_properties(StrataRuntime.Renamed PROPERTIES FIXTURES_REQUIRED StrataExportedGame)
 	set_tests_properties(StrataRuntime.Smoke PROPERTIES FIXTURES_REQUIRED StrataExportedGame)
 	# The exported game's executable (the runtime, stamped with the game's version: PEResources) carries the strata mark as
 	# its icon when the game has none (StrataRuntime.rc.in), and the game's icon and version information when it has them,

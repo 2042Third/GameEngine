@@ -15,9 +15,14 @@ This guide is for people working in the editor; how the engine keeps them is in 
 **File > Project Settings...** opens a panel beside the Scene view. A list of pages on the left (type in its search field
 to find a page or a field), the selected page on the right:
 
-- **Game**: the scene the game starts with, and the scene it plays while that one loads in the exported game (a loading
-  screen). Pick each from the project's scenes. Below them, who the game is: its **Title** (shown in the exported game's
-  window bar and in its messages; empty uses the project's name), its **Version** (such as `1.0.0`: up to four numbers
+- **Game**, first its **Project Name**, with **Rename...**: the name is the project file's, the exported game's and the
+  one of the folder its players' saves, options and controls go into. When this computer has saves of the exported game
+  under the old name, the dialog says where they are: the renamed game starts without them, unless you rename that folder
+  too.
+- **Game**, below the name: the scene the game starts with, and the scene it plays while that one loads in the exported
+  game (a loading screen). Pick each from the project's scenes. Then who the game is: its **Title** (shown in the exported
+  game's window bar and in its messages; while it is empty the field shows the project's name in grey, which the game
+  uses), its **Version** (such as `1.0.0`: up to four numbers
   separated by dots), the **Company** that makes it and a **Copyright** line, and its **Icon**: a texture of the project
   made from a PNG, JPEG, TGA or BMP image, at least 256 x 256 pixels and square (a narrower image is centered on
   transparent pixels). A texture inside a model cannot be the icon: import its image as a texture of its own. The

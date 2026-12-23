@@ -53,6 +53,7 @@
 #include <algorithm>
 #include <unordered_set>
 #include <limits>
+#include <mutex>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -265,6 +266,56 @@ namespace Strata
 	// Project
 	////////////////////////////////////////////////////////////////////////////////
 
+	// Shared by the main thread and the write that runs (one at a time: SettingsFileWriter).
+	struct EditorContext::ProjectFileOnDisk
+	{
+		explicit ProjectFileOnDisk(std::filesystem::path file)
+			: m_Path(std::move(file))
+		{
+		}
+
+		std::filesystem::path Get() const
+		{
+			const std::scoped_lock lock(m_Mutex);
+			return m_Path;
+		}
+
+		// Whether the project's file may be called this: nothing is there, or the project's own file. Decided while no move is
+		// half done: the file's old name would read as another file's.
+		bool IsFree(const std::filesystem::path& file) const
+		{
+			const std::scoped_lock lock(m_Mutex);
+			return file == m_Path || !FileSystem::Exists(file) || FileSystem::IsSameFile(file, m_Path);
+		}
+
+		// Moves the file to its project's new name, so that its directory never holds two project files: at once when it is
+		// there already. Refuses to replace another file. A file that is gone (deleted outside the editor) leaves nothing to
+		// move: the write makes the new one.
+		bool MoveTo(const std::filesystem::path& file, std::string* outError)
+		{
+			const std::scoped_lock lock(m_Mutex);
+			if (m_Path == file)
+				return true;
+			if (FileSystem::Exists(file) && !FileSystem::IsSameFile(file, m_Path))
+			{
+				if (outError)
+					*outError = fmt::format("'{}' already exists", FileSystem::ToUTF8(file));
+				return false;
+			}
+			if (FileSystem::Exists(m_Path) && !FileSystem::Rename(m_Path, file))
+			{
+				if (outError)
+					*outError = fmt::format("Could not rename '{}' to '{}' (is it open in another program?)", FileSystem::ToUTF8(m_Path), FileSystem::ToUTF8(file.filename()));
+				return false;
+			}
+			m_Path = file;
+			return true;
+		}
+	private:
+		mutable std::mutex m_Mutex;
+		std::filesystem::path m_Path;
+	};
+
 	bool EditorContext::CreateProject(const std::filesystem::path& directory, const std::string& name, std::string_view templateId, std::string* outError)
 	{
 		if (!ProjectTemplates::Find(templateId))
@@ -311,7 +362,34 @@ namespace Strata
 			return;
 		// The snapshot: a copy of the project's small in-memory values, serialized and written on the writer's job.
 		Ref<const Project> snapshot = CreateRef<Project>(*m_Project);
-		m_ProjectFileWriter->Submit([snapshot](std::string* outError) { return snapshot->Save(outError); });
+		m_ProjectFileWriter->Submit([snapshot, onDisk = m_ProjectFileOnDisk](std::string* outError)
+		{
+			return onDisk->MoveTo(snapshot->GetProjectFile(), outError) && snapshot->Save(outError);
+		});
+	}
+
+	bool EditorContext::SetProjectIdentity(const ProjectIdentity& identity, std::string* outError)
+	{
+		if (!m_Project)
+		{
+			if (outError)
+				*outError = "No project is open";
+			return false;
+		}
+		if (!IsProjectFileFree(identity.File))
+		{
+			if (outError)
+				*outError = fmt::format("'{}' already exists", FileSystem::ToUTF8(identity.File));
+			return false;
+		}
+		m_Project->SetIdentity(identity);
+		SaveProjectFile();
+		return true;
+	}
+
+	bool EditorContext::IsProjectFileFree(const std::filesystem::path& projectFile) const
+	{
+		return !m_ProjectFileOnDisk || m_ProjectFileOnDisk->IsFree(projectFile);
 	}
 
 	SettingsFileState EditorContext::GetProjectFileState() const
@@ -357,6 +435,17 @@ namespace Strata
 
 	void EditorContext::OnProjectFileWritten(const std::string& error)
 	{
+		// A renamed project keeps its place in the recent projects, under its new name and file once the file is there: also when
+		// the write failed after it moved the file, which then holds the old name still.
+		const std::filesystem::path onDisk = m_ProjectFileOnDisk->Get();
+		const std::string name = error.empty() ? m_Project->GetConfig().Name : m_ListedProject.Name;
+		if (onDisk != m_ListedProject.File || name != m_ListedProject.Name)
+		{
+			m_RecentProjects.Remove(m_ListedProject.File);
+			m_RecentProjects.Add(name, onDisk);
+			m_ListedProject.Name = name;
+			m_ListedProject.File = onDisk;
+		}
 		if (error.empty())
 			return;
 		const std::string file = FileSystem::ToUTF8(m_Project->GetProjectFile().filename());
@@ -400,6 +489,8 @@ namespace Strata
 		// The blank scene CloseProject left took the layers and fixed rate of no project. It stays the edited scene when the
 		// project has no start scene or it cannot be opened, so it takes this project's now.
 		ApplyProjectLayers();
+		m_ProjectFileOnDisk = CreateRef<ProjectFileOnDisk>(m_Project->GetProjectFile());
+		m_ListedProject = m_Project->GetIdentity();
 		m_ProjectFileWriter = CreateScope<SettingsFileWriter>([this](const std::string& error) { OnProjectFileWritten(error); });
 
 		// The editor camera and viewport settings continue where they were when the project was last closed.
@@ -707,6 +798,7 @@ namespace Strata
 			if (Project::GetActive() == m_Project)
 				Project::SetActive(nullptr);
 			m_ProjectFileWriter.reset();
+			m_ProjectFileOnDisk.reset();
 			m_Project.reset();
 			m_ProjectGeneration++;
 			// The scene that stays takes the layers and fixed rate of no project.
@@ -2105,6 +2197,24 @@ namespace Strata
 
 	bool EditorContext::Undo(std::string* outError)
 	{
+		if (!CheckUndo(outError))
+			return false;
+		const bool undone = m_UndoStack.Undo(outError);
+		PruneSelection();
+		return undone;
+	}
+
+	bool EditorContext::DropLatestStep(std::string* outError)
+	{
+		if (!CheckUndo(outError))
+			return false;
+		const bool dropped = m_UndoStack.DropLatest(outError);
+		PruneSelection();
+		return dropped;
+	}
+
+	bool EditorContext::CheckUndo(std::string* outError) const
+	{
 		// Play runs a copy of the edited scene: a step of the edited scene waits until play stops, while an asset document's
 		// (a material's values) is the running game's too.
 		if (std::string waiting = DescribeWaitForPlay(false); !waiting.empty())
@@ -2114,11 +2224,7 @@ namespace Strata
 			return false;
 		}
 		// While a scene is being opened the edited scene, and its history, are read-only.
-		if (!CheckSceneEditable(outError))
-			return false;
-		const bool undone = m_UndoStack.Undo(outError);
-		PruneSelection();
-		return undone;
+		return CheckSceneEditable(outError);
 	}
 
 	bool EditorContext::Redo(std::string* outError)
@@ -3103,6 +3209,14 @@ namespace Strata
 	////////////////////////////////////////////////////////////////////////////////
 	// Editor services
 	////////////////////////////////////////////////////////////////////////////////
+
+	std::optional<std::filesystem::path> EditorContext::GetDefaultPlayerDataDirectory()
+	{
+		// The editor's own data directory is one of them; a game's would be created by asking for it.
+		if (const std::optional<std::filesystem::path> own = Platform::FindUserDataDirectory("Strata"))
+			return own->parent_path();
+		return std::nullopt;
+	}
 
 	std::filesystem::path EditorContext::GetSamplesDirectory() const
 	{

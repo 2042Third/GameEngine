@@ -554,17 +554,6 @@ namespace Strata
 				data.ShapeSlots[index] = ShapeSlot();
 		}
 
-		// The entity a shape belongs to as of now, or nullptr for a shape the world does not know (any more): events may name
-		// shapes destroyed since, whose slots may hold other shapes now.
-		const ShapeSlot* ResolveShape(const PhysicsWorldData& data, b3ShapeId shape)
-		{
-			const int64_t index = static_cast<int64_t>(shape.index1) - 1;
-			if (index < 0 || static_cast<size_t>(index) >= data.ShapeSlots.size())
-				return nullptr;
-			const ShapeSlot& slot = data.ShapeSlots[static_cast<size_t>(index)];
-			return slot.Used && slot.Generation == shape.generation ? &slot : nullptr;
-		}
-
 		// Lists a body as awake for the next step's synchronization (see PhysicsWorldData::AwakeBodies).
 		void MarkAwake(PhysicsWorldData& data, b3BodyId body)
 		{

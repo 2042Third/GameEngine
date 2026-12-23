@@ -3362,7 +3362,7 @@ is the `strata-scripting` skill. The layers:
   layout gains a panel that is open by default, which an older layout would show floating over the viewport: version 4
   docks the Problems panel with the Console). Over either, the
   layer draws the dialogs it owns: New Project and Open Sample (`UI/ProjectDialogs`: template cards from
-  `project.templates`, name and location fields, then `project.create` or `project.openSample`; the location they last
+  `project.templates`, name and location fields for both, then `project.create` or `project.openSample`; the location they last
   used is kept in imgui.ini, `StrataLauncher`, first `<home>/StrataProjects`), About Strata (`UI/AboutDialog`: build,
   GPU, startup time, and `ThirdPartyNotices.md` compiled in and shown through `UI/Markdown`), Export Game
   (`UI/ExportDialog`, see [Export and the runtime](#export-and-the-runtime)), Recover Unsaved Changes
@@ -3405,7 +3405,8 @@ is the `strata-scripting` skill. The layers:
   answer to the unsaved-changes question then: Copy as script leaves it out of their commands, and Re-run of a command
   that takes `force` asks again (`EditorShell::RequestDiscardChanges`). `EditorShell::ShowActivity(entry)`
   selects and reveals an entry (the viewport's agent chip, the toasts). The status bar's pills (play state, frame,
-  assets, automation, scripts, input holds, errors) choose between their full texts and compact ones
+  assets, automation, scripts, physics, input holds, errors) stand in this order, those that come and go for a moment
+  (loading, saving) after them, so that what a person reads never moves. All but these two choose between their full texts and compact ones
   (`EditorLayer::StatusPillText`) by the width the full texts took side by side in the previous frame, compact while
   that overflows the bar and full again once it fits with a margin of two font sizes, so a frame time's digits cannot
   make them flicker; `Editor.UI` checks that every pill shows within 1600x900 pixels at 150% (compact) and, with full
@@ -3455,7 +3456,7 @@ is the `strata-scripting` skill. The layers:
   `Materials/Ground.stmat`, and a static box collider whose top is the ground plane). Samples (`ProjectSamples`) are
   finished projects listed by `Samples.json` in a samples directory next to the executable, which the `StrataSamples` build target fills from the repository's `Samples/`
   (`CMake/StrataCopySamples.cmake`, without local `.strata` data); `project.openSample` copies one, again without its
-  `.strata`, into a new directory and opens the copy, so the shipped sample never changes; a sample's picture (the index's
+  `.strata`, into a new directory, names it as asked and opens the copy, so the shipped sample never changes; a sample's picture (the index's
   `Picture`) is its launcher card's image and the copy's first thumbnail. Opening a scene restores the editor camera it was last shown with (stored per
   scene handle in the viewport state) or frames what it renders (`SceneView::FrameScene`, `SceneBounds`; the layouts' other views center on the first, `EditorViewport::CenterOnFirstView`).
   `GetActiveScene` is the running copy while playing, else the edited scene. The **inspection target** says what the
@@ -3607,7 +3608,7 @@ is the `strata-scripting` skill. The layers:
   deferred, one frame after the swap so that its `frameTimes` include the frame that swapped the scene in;
   `GetSceneLoadStatus` (and `editor.status`'s `sceneLoad`, `scene.loadStatus`) report its progress, the viewport draws a
   card with it over the image (`ViewportPanel::DrawSceneLoadOverlay`: the step, reading the scene or loading what it uses,
-  and the share done) and the assets pill counts it. `OpenScene` and `WaitForSceneLoad` wait for the load (tools and
+  and the share done) and the status bar's loading pill counts it. `OpenScene` and `WaitForSceneLoad` wait for the load (tools and
   tests).
   A project's start scene opens the same way (`BeginOpenProject`, the status's `StartScene`): the project is open at once
   with an empty, read-only scene that the start scene replaces; `project.open` and `project.openSample` answer once it is in
@@ -4022,7 +4023,7 @@ is the `strata-scripting` skill. The layers:
   carry them (`RpcResponder::GetClient`) into the activity journal, and `editor.status` lists them under
   `automation.connectedClients` (`{"sections": ["automation"]}`: its default answer is compact). StrataCLI names itself "StrataCLI"; its MCP server forwards the MCP client's
   `clientInfo.name` from `initialize` (reconnecting to the same editor when the name changes). **Presence**: the person
-  sees who works with them. The automation pill reads "Agent connected · <name>" (several: "N agents connected"), its
+  sees who works with them. The automation pill reads "Agent connected · <name>" (several: "N agents · <name>"), its
   text made again only when `RpcServer::GetClientsVersion` changes and its tooltip (each client and when it connected)
   only while it shows. The journal keeps the latest finished automation command that changes something (the entry's
   `mutating`: kind Edit or an edit of the running copy; `GetLatestAutomationActivity`: command, client, outcome, the

@@ -50,6 +50,18 @@ namespace Strata
 		ProjectGameInfo Game; // The game's title, version, company, copyright and icon (exported games show them)
 	};
 
+	// What a project is called and what follows its name (Project::MakeIdentity). The name names the project file, the exported
+	// game and the directory its players' saves go into; the script module, which only the project's CMakeLists.txt and the
+	// engine name, keeps its name when the project gets another.
+	struct ProjectIdentity
+	{
+		std::string Name;
+		std::filesystem::path File; // The project file, absolute
+		std::string ScriptModuleName;
+
+		bool operator==(const ProjectIdentity& other) const = default;
+	};
+
 	// A game project: a directory holding the project file ("<Name>.stproj"), the asset directory, the script sources
 	// and the intermediate directory ".strata/" (import cache, script build output; never committed).
 	//
@@ -102,6 +114,14 @@ namespace Strata
 		// written by 0.5.0 or older: the editor migrates what those kept elsewhere (the scenes' collision layers) when it opens
 		// one, and saves it as the current version.
 		uint32_t GetFileVersion() const { return m_FileVersion; }
+
+		ProjectIdentity GetIdentity() const;
+		// The identity the project would have as `name` (IsValidName): <name>.stproj in the project's directory, and the script
+		// module it has.
+		ProjectIdentity MakeIdentity(const std::string& name) const;
+		// Renames the project in memory; Save writes the identity's file from now on. Whoever renames a project on disk moves
+		// its file, since a directory holds one project file.
+		void SetIdentity(const ProjectIdentity& identity);
 
 		const std::filesystem::path& GetProjectFile() const { return m_ProjectFile; }
 		std::filesystem::path GetProjectDirectory() const { return m_ProjectFile.parent_path(); }

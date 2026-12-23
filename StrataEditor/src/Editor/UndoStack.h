@@ -126,6 +126,10 @@ namespace Strata
 		// Reverts the latest applied action. When it cannot be reverted, it stays applied (the history keeps its position, so
 		// the step can be tried again once what blocks it is gone) and the reason goes to outError and the log.
 		bool Undo(std::string* outError = nullptr);
+		// Undo that forgets the step (and whatever was undone after it), so that Redo cannot bring it back: a drag that was
+		// cancelled. What could be redone before the step was recorded can be redone again, while the step may still merge
+		// (until BreakMerge). As Undo when it cannot be reverted.
+		bool DropLatest(std::string* outError = nullptr);
 		// Applies the next undone action again. When it cannot be applied, it and the actions after it are dropped (the world
 		// they were recorded in is gone) and the reason goes to outError and the log.
 		bool Redo(std::string* outError = nullptr);
@@ -167,7 +171,11 @@ namespace Strata
 		bool GoTo(size_t position);
 
 		// The next recorded action starts a new undo step even if it could merge (e.g. the mouse was released).
-		void BreakMerge() { m_MergeBroken = true; }
+		void BreakMerge()
+		{
+			m_MergeBroken = true;
+			m_CutRedo.reset();
+		}
 		// Makes the steps from the one with `firstSerial` to the latest one step, an EditorActionGroup named `name` with the
 		// latest step's serial (Shift+D: the duplicate and the move after it, as Blender's history has them). Nothing is applied
 		// or undone and observers hear nothing: the scene is as the steps left it. The states after the steps before the latest
@@ -249,10 +257,22 @@ namespace Strata
 			uint64_t Serial = 0;
 		};
 
+		// What the latest step cut off when it was recorded, the actions undone before it: they come back when the step turns out
+		// to change nothing or is dropped.
+		struct CutRedo
+		{
+			std::deque<Entry> Entries;
+			uint64_t Step = 0;                 // The serial of the step that cut them off
+			std::optional<size_t> SavedOffset; // Where the save point stood among them, from the position they start at
+		};
+
 		void Push(Scope<EditorAction> action);
+		// Appends the actions `cut` holds to the history, whose end is the state they start from.
+		void RestoreRedo(std::optional<CutRedo> cut);
 		void NotifyApplied(const EditorAction& action, bool undone, bool merged = false);
 	private:
 		std::deque<Entry> m_Entries;
+		std::optional<CutRedo> m_CutRedo;
 		size_t m_Position = 0;   // Number of applied actions (index of the next redo)
 		size_t m_Capacity;
 		bool m_MergeBroken = true;

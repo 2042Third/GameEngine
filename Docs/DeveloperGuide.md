@@ -1450,12 +1450,18 @@ setting is one registration, and no other code learns of it.
   game's identity (fields left out keep their values; `project.info` and `project.settings` report it as `game`): text of
   at most 128 characters without control characters, a version of one to four numbers up to 65535, and an icon that
   `GameIcon::FindSource` accepts from the asset's metadata alone (a texture of the project, not a sub-asset, whose source
-  is PNG, JPEG, TGA or BMP), else `InvalidParameters` naming the field. `project.open` and `project.openSample` report `settingsProblems`. While a
+  is PNG, JPEG, TGA or BMP), else `InvalidParameters` naming the field. `project.rename {name}` gives the project another
+  name (`Editor/ProjectRename.h`): the name in its file, the file's own name (`<name>.stproj`), and with them the exported
+  game's files and the folder its players' saves go into. The script module's name, which is internal, stays. The step
+  (`ProjectRenameAction`) sets a `ProjectIdentity`; the writer job moves the file and saves it, so there is always one
+  project file, and a name whose file exists already is refused. Saves the exported game left on this computer under the
+  old name (`FindSavesLeftBehind`, in `EditorContextSpecification::PlayerDataDirectory`; tests leave it empty) are
+  reported, never moved: they are the player's. `project.open` and `project.openSample` report `settingsProblems`. While a
   project is open the editor provides its sections as `IProjectSettings` (a provider the context owns for its life,
   forwarding to the open project's values).
 - **Changes are undo steps.** Every command that changes the project's settings (`project.setStartScene`,
-  `project.setExportSettings`, `project.setGameInfo`, `project.setSettings`, `project.setCollisionLayers`) records one
-  `ProjectSettingsAction` (`Editor/ProjectSettingsAction.h`,
+  `project.setExportSettings`, `project.setGameInfo`, `project.setSettings`, `project.setCollisionLayers`;
+  `project.rename` its own `ProjectRenameAction`) records one `ProjectSettingsAction` (`Editor/ProjectSettingsAction.h`,
   made with `ChangeProjectSettings` or `ChangeProjectSection`, which first refuse, on a copy, a change the project file
   could not be written with, such as one over its 1 MiB; a section's step keeps its stored entries,
   `ProjectSettingsValues::GetStoredEntry`, and puts them back with `RestoreStoredEntry`, also a value its section
@@ -1482,7 +1488,8 @@ right): the **Project Settings** panel (`Panels/ProjectSettingsPanel`, id `Proje
 beside the Scene view; File > Project Settings..., `editor.showPanel`), a panel so that it can stay open while the game
 plays, and the **Preferences** dialog ([Preferences](#preferences)).
 
-- **Pages.** The Project Settings window starts with the project's own fields: **Game** (the start scene,
+- **Pages.** The Project Settings window starts with the project's own fields: **Game** (the project's name with
+  **Rename...**, whose dialog warns about saves under the old name; the start scene,
   `project.setStartScene`, and the loading scene, `project.setExportSettings`, picked with the asset picker; the title,
   version, company and copyright, each running `project.setGameInfo` when its edit ends, and the icon, picked with the
   asset picker and shown as its thumbnail; the Export dialog sums them up with a link to the page) and
@@ -3563,7 +3570,11 @@ connects first (`Enabled`, the bodies, `CollideConnected`), then its type's fiel
   (motor speeds and forces, targets, steering, a motor joint's velocities, a distance joint's length: a wheel that broke
   off stays off while the car's controller steers it) or a reactivation; a repair makes it at the joint entity's pose now.
 - **Reading and driving.** `IJointControl` (`Scene/SceneServices.h`, offered by `PhysicsSystem`) reads a joint's state,
-  bodies, coordinate along its axis, speed, force and torque (`GetJointState`) and its frames in world space
+  bodies, coordinate along its axis, speed, force and torque (`GetJointState`), of a driven hinge or slider the drive's
+  target and what it stands against at rest short of it (`GetJointDrive`: `Target`, `HeldBy`, from the normal and friction
+  impulses of the last step's contacts on its dynamic bodies, as torque about the axis or force along it; what presses
+  comes before what only drags; it walks those contacts, so ask for a joint someone looks at, not for every joint each
+  step), and its frames in world space
   (`GetJointFrames`), breaks and repairs joints, and grabs bodies: `Grab` holds a dynamic body by a point with an
   entity-less kinematic body that moves to the target every box3d step (`MoveGrab`) and a motor joint to the point, as
   box3d's samples drag with the mouse (7.5 Hz, damping ratio 1, at most a hundred times the body's weight, angular friction
@@ -3621,7 +3632,7 @@ connects first (`Enabled`, the bodies, `CollideConnected`), then its type's fiel
   dynamic body), shared by the command and the menus, so a menu item is disabled for exactly what the command refuses;
   `properties` keys are matched as `component.set` matches them (any case) and never name the bodies.
   **`physics.jointState`** (Query, results follow the session) answers the setup of each joint and, while running,
-  `IJointControl::GetJointState`; **`physics.breakJoint`** and **`physics.repairJoint`** (Session) act on the running game
+  `IJointControl::GetJointState` and `GetJointDrive`; **`physics.breakJoint`** and **`physics.repairJoint`** (Session) act on the running game
   only. The UI calls them: `Panels/JointConnectMenu` draws "Connect with Joint" and "Connect as Joint Chain" in the Scene
   view's context menu and the Entity menu (selection order, the primary active, the toolbar's pivot: Cursor for Cursor,
   ActiveElement, else MedianPoint), then selects the joints with the move gizmo; `ViewportConnectMenuTool` opens it on
@@ -4632,8 +4643,7 @@ editor, previewed in the Scene view while the scene is edited.
     frame its window appears in), a failed automation start (`--no-automation` is shown as off), scripts that scenes use
     but are not built (click to build), failed or crashed (click to see the Problems panel), assets that failed to load or
     pools close to or over their budget (the assets pill,
-    `N ready · M streaming · <pool> X/Y MB` for the pool closest to its budget, `GetMostPressuredPool`, after
-    `K importing` while imports run (`editor.status` has the count as `assets.importing`), in Sulfur from
+    `N ready · M streaming · <pool> X/Y MB` for the pool closest to its budget, `GetMostPressuredPool`, in Sulfur from
     85% of it and Cinnabar beyond it or on failures; click to open the Streaming panel), bodies of the running game
     without collision (`N bodies without collision`, Cinnabar, only while its physics world is at its growth limit with
     bodies waiting; click to open the Streaming panel's Physics section, scrolled into view). The frame pill (`ms · FPS · J
@@ -4641,9 +4651,17 @@ editor, previewed in the Scene view while the scene is edited.
     numbers (the work time to 999.9 ms, the rate to 9999 FPS, the jobs to 999 in slots, see the Editor UI rules) and shows
     idle as a moon in place of its gauge (its tooltip's last line says which), so the pills after it never move as the
     rate goes between idle and full. The pills of other numbers that change while they show keep one width the same way:
-    the assets pill (the counts in slots as wide as the registered count, the memory in one as wide as the largest
-    budget, the pool's name and budget in slots as wide as the widest of theirs; the scan, scene open and import parts
-    before them come and go at their own widths), the saving pill's percent and the build's seconds. Where the pills'
+    the assets pill (the counts in slots as wide as the registered count, at least four digits, the memory in one as wide
+    as the largest budget, the pool's name and budget in slots as wide as the widest of theirs), the automation pill
+    (one width whoever is connected, as `StrataCLI call` connects for each command; a longer name than the usual ones is
+    shortened, the tooltip has it whole), the state pill (as wide as the widest state), the loading and saving pills'
+    percents and the build's seconds. **Nothing that stays moves when a pill comes or goes:** the pills that always
+    show (state, frame, assets, automation, scripts) come first, then those that show while something needs attention
+    (bodies without collision, held inputs, errors), and last what happens for a moment, the loading pill
+    (`DrawLoadingPill`, `Status.Loading`: the asset scan, a scene being opened, `K importing`, which `editor.status` has as
+    `assets.importing`) and the saving pill. These two take the room the others leave (`FitsStatusBar`: compact where the
+    full text does not fit) and do not count towards the others' compact texts; the key hints at the right end keep their
+    place too (below). `HarnessEditor::MeasureStatusPlaces` lets a test check all of it. Where the pills'
     full texts do not fit side by side (a window about 1,000 points wide with every stream's pill) they all show compact
     ones, until the full ones fit with a margin again (`EditorLayer::StatusPillText`: who is connected without the port,
     the class count without the module, how many controls are held, no memory or jobs; the tooltips keep the details): a
@@ -4651,7 +4669,7 @@ editor, previewed in the Scene view while the scene is edited.
     Panels collect what the status bar shows about them in `OnUpdate`, which runs while they are closed.
     Widgets drawn every frame write tooltips that take work (formatted statistics) only while they show
     (`UI::IsTooltipDue`). `editor.showPanel {panel, scripts?, search?}` (registered by
-    `EditorLayer`, like `editor.showDialog {dialog: "export" | "newProject" | "openSample" | "recovery" | "newScript" |
+    `EditorLayer`, like `editor.showDialog {dialog: "export" | "newProject" | "openSample" | "renameProject" | "recovery" | "newScript" |
     "preferences" | "externalEditor" | "shortcuts" | "about", section?}`, the commands of the window itself) opens a docked panel and
     brings it to the front, so agents can show the person what they look at (`scripts`: the Content Browser's Scripts
     root or its asset folders; `search`: the Hierarchy's search text, as if typed, e.g. a world's `l:Props`;
@@ -4834,7 +4852,7 @@ editor, previewed in the Scene view while the scene is edited.
   registry's, so it needs no `MayDefer` (and `editor.batch`, an Edit command, is deferred whole). Session queries
   (`editor.status`, `editor.wait`, `editor.perf`, `log.read`, `scene.loadStatus`) answer at once; `editor.status`'s
   `assets.scanning` reports `{phase, done, total}` (null when no scan runs). UI code that runs a command at once
-  (`RunEditorCommand`) refuses it meanwhile with `EditorCommandRegistry::DescribeAssetScanWait`'s reason; the assets pill
+  (`RunEditorCommand`) refuses it meanwhile with `EditorCommandRegistry::DescribeAssetScanWait`'s reason; the loading pill
   and the Content Browser show the scan (`FormatAssetScan`).
 
 ### No silent data loss
@@ -4915,7 +4933,8 @@ editor, previewed in the Scene view while the scene is edited.
   shortcuts and the Edit menu, `CanUndoTo` the Activity panel's Undo to here; a shortcut pressed for a step that waits
   posts a toast with that reason, a greyed Edit menu item shows it on hover, and the play banners say that asset edits
   stay after Stop. Continuous edits merge
-  into one step (`EditorAction::MergeWith`); a merged step that ends where it started (`IsNoOp`) is dropped. Capturing
+  into one step (`EditorAction::MergeWith`); a merged step that ends where it started (`IsNoOp`) is dropped, and what could be redone
+  before it can be again. Capturing
   reads cached sibling positions and applying a step removes and places entities in batches (`Scene::DestroyEntities`,
   `Scene::PlaceEntities`), so edits of many entities in long sibling lists stay linear. Commands that act on several
   entities take `entities` (besides `entity` where one was taken before) and record one step: `entity.setParent {entities,
@@ -5505,7 +5524,13 @@ editor, previewed in the Scene view while the scene is edited.
   repeat that does nothing posts a "Nothing repeated" notification); Alt+G, Alt+R and Alt+S clear the
   selection's position, rotation and scale with one `component.set` each.
 - **Shortcuts:** `EditorLayer` handles the global ones (Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S, Ctrl+O,
-  Ctrl+P, Ctrl+B; `Route::Global`). Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
+  Ctrl+P, Ctrl+B; `Route::Global`). Undo or Escape while the mouse drags a field cancels that drag and undoes nothing else
+  (`UI/FieldDrag.h`, `EditorLayer::CancelFieldDrag`): the step the drag recorded so far is dropped, not left to redo
+  (`EditorContext::DropLatestStep`), what could be redone before the drag can be again (`UndoStack` keeps the actions a
+  step cut off until the step can no longer merge), and
+  the field gives back the value it started from as a `PropertyEditResult` with `Cancelled` (a view that commits when an
+  edit is `Finished` commits nothing then). `DrawPropertyWidget` tracks its fields; a field drawn with ImGui itself calls
+  `FieldDrag::TrackLastItem`. While the mouse holds any other item, undo and redo do nothing. Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
   to `.stscene`, then `scene.open` through the runner once the question about unsaved changes is answered
   (`EditorLayer::OpenSceneFile`). Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2,
   End) are `Route::Focused` shortcuts of the Hierarchy and the Viewport (`UI/EditorActions.h`,
@@ -5559,7 +5584,8 @@ editor, previewed in the Scene view while the scene is edited.
   view, Hierarchy, Content Browser, timeline, animation graph, Performance), and `KeymapHints::Build` writes each chosen
   action's first chord in the active preset with a short label ("G/R/S Move/Rotate/Scale", "Alt+Left drag Orbit"),
   leaving out what the preset leaves unbound, so the line follows the preset. The line is cached per keymap version and
-  area; as many entries as fit after the pills show.
+  area; as many entries show as fit after the pills that stay and room for a scene load's pill, so the line keeps its
+  place and its entries while a loading or saving pill comes and goes (one longer than that covers the first entries).
 - `editor.status` summarizes the editor. Its default answer is compact (agents call it often; about 700 bytes on the
   feature project, at most 1.5 KiB): `engineVersion`, `project {open, name, path}`, `scene`, `play {state, paused,
   pendingSteps, running}`, `selection {count, primary}`, `undo {undo, redo}`, `errors` (`unread`: errors and criticals
@@ -5701,8 +5727,11 @@ editor, previewed in the Scene view while the scene is edited.
   the tools' parameters and their schema to it (`DescribeForCommand`, `ApplyCommandParameters`, `AddCommandSchema`);
   files from before per-scene cameras hold one `"Camera"`, given to the first scene that opens. `EditorContext::OpenScene`
   restores the scene's camera, or frames a scene shown for the first time (`SceneView::FrameScene` of view 1: along the
-  scene's primary camera, `EditorCamera::FitBounds` on what renders, `SceneBounds`), again once meshes that were still
-  loading arrive unless the camera moved. `ResolveViewportView` picks the camera: the scene's primary camera while
+  scene's primary camera, but never up from below and at a place (wider and deeper than tall, or standing in surroundings) at least 25 degrees down;
+  `EditorCamera::FitBounds` on `SceneBounds::GetContentBounds`: what renders without its surroundings, things of at least
+  50 m that, measured with others of their size, are more than 2.5 times as large as everything smaller together and that
+  the rest stands on, such as a level's ground or its tiles, or that are a landscape of 200 m or more; Frame All keeps
+  everything), again once meshes that were still loading arrive unless the camera moved. `ResolveViewportView` picks the camera: the scene's primary camera while
   playing (the editor camera with a notice when there is none), the editor camera when editing or simulating. Views of
   the editor camera outside play mode are *editor views* (`ViewportView::EditorView`): with `PreviewLighting` (on by
   default) a scene without any light (directional, point, spot or sky) gets a preview sun and procedural sky (a prefab in
@@ -5780,7 +5809,8 @@ editor, previewed in the Scene view while the scene is edited.
   file and checks the projects on an I/O thread (`RecentProjects::ReadFile`, `CheckProjects`), takes deleted projects
   off the list (`Forget`) and hides those out of reach (a disconnected drive or share). `project.samples` lists the
   samples next to the executable (`Editor/ProjectSamples`, `EditorContextSpecification::SamplesDirectory` in tests) and
-  `project.openSample {sample, directory}` copies one (without `.strata`) into a new or empty directory and opens the
+  `project.openSample {sample, directory, name?}` copies one (without `.strata`) into a new or empty directory, names the
+  copy (default: the directory's name; the sample's game title goes, so that the copy shows its own name) and opens the
   copy; `project.close` closes the project. An index entry's optional `Picture` (a PNG inside the sample's directory: no
   absolute path, no `..`) is `ProjectSample::Picture` and `project.samples`' `picture`; a picture that is not one leaves the
   sample offered without it, the log saying why. The launcher's sample cards show it (read on an I/O job like the recent
@@ -10851,7 +10881,7 @@ described in `.claude/skills/strata-editor-automation/SKILL.md`.
   `play` (`play.`, `input.`, `audio.`: game-ui's `input.click` and `input.type` too), `scripts`, `animation` (`animation.`, `animgraph.`), `vfx` (`vfx.`: particle effects), `viewport`
   (`viewport.`, `camera.`), `streaming` (`asset.stats`, `asset.setBudget`), `perf` (`editor.perf`), `editor` (`editor.`,
   `log.`), `ui` (`ui.create`, `ui.layout`, `ui.hitTest`), `world` (`world.`, `physics.`) and `settings` (the project's
-  settings: `project.settings`, `project.setSettings`, `project.setCollisionLayers`, `project.setGameInfo`, `project.save`, the project's other
+  settings: `project.settings`, `project.setSettings`, `project.setCollisionLayers`, `project.setGameInfo`, `project.rename`, `project.save`, the project's other
   commands staying in `assets`; the input actions, `inputActions.`;
   and the preferences, `preferences.`). Exact names win over
   prefixes; a group the table does not know gets a toolset named after it, but a new built-in group goes into the table

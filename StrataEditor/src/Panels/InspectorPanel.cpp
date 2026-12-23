@@ -1194,6 +1194,9 @@ namespace Strata
 			if (!set)
 				ST_WARN("{}.{}: {}", info.Name, property.Name, error);
 		}
+		// A cancelled drag's rotation shows the angles it showed before: the drag kept its own for the entity meanwhile.
+		if (result.Cancelled && property.Type == PropertyType::Quat && entities.size() == 1)
+			context.GetRotationHints().Record(entities.front().GetUUID(), info.Name, property.Name, result.EulerAngles);
 		if (result.Finished)
 		{
 			context.GetUndoStack().BreakMerge();
@@ -1558,6 +1561,7 @@ namespace Strata
 		const SceneSettings defaults;
 		bool changed = false;
 		bool finished = false;
+		bool cancelled = false;
 		// A row with an inactive reason shows its value disabled, as component properties with one do: changing it would change
 		// nothing now (its label says why).
 		auto draw = [&](const SceneSettingRow& row, PropertyValue value, const PropertyValue& fallback, std::string_view zeroLabel, std::string_view inactiveReason,
@@ -1577,6 +1581,7 @@ namespace Strata
 				apply(value);
 			changed |= result.Changed;
 			finished |= result.Finished;
+			cancelled |= result.Cancelled;
 		};
 		if (UI::SectionHeader("Inspector.Physics", GetPhysicsHeader(), ImGuiTreeNodeFlags_None, m_PhysicsSummary->Text))
 		{
@@ -1624,6 +1629,8 @@ namespace Strata
 		// A drag shows its value here and applies it once, when it ends: one scene.setSettings, one undo step.
 		if (changed)
 			m_SettingsDraft = shown;
+		if (cancelled)
+			m_SettingsDraft.reset();
 		if (finished && m_SettingsDraft)
 		{
 			const SceneSettings settings = *m_SettingsDraft;

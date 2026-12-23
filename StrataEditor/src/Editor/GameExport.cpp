@@ -37,8 +37,9 @@ namespace Strata
 			std::string result;
 			for (char character : name)
 			{
+				// Letters beyond ASCII (bytes of their UTF-8 form) stay: a game called "Caf\xC3\xA9" exports as that.
 				const unsigned char byte = static_cast<unsigned char>(character);
-				result += std::isalnum(byte) || character == ' ' || character == '-' || character == '_' ? character : '_';
+				result += byte >= 0x80 || std::isalnum(byte) || character == ' ' || character == '-' || character == '_' ? character : '_';
 			}
 			while (!result.empty() && (result.back() == ' ' || result.back() == '.'))
 				result.pop_back();
