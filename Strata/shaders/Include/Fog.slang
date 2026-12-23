@@ -8,7 +8,8 @@
 // at a height h above the base height is density * exp(-falloff * h); along a view ray it is integrated analytically from
 // the start distance on, so it costs a few instructions per pixel and no pass. Scene/Forward.frag fogs every surface it
 // shades (opaque and transparent), Scene/Skybox.frag the sky at an infinite distance. Rays that stay level or go down
-// never leave the fog: the sky there gets the maximum opacity.
+// never leave the fog: the sky there gets the maximum opacity. Both go through Include/OutdoorAir.slang, which leaves out the
+// parts of a ray inside the scene's rooms.
 
 // Stands for the optical depth of a ray that never leaves the fog: exp(-depth) is 0.
 static const float c_FogEndlessDepth = 1.0e30;
@@ -95,18 +96,24 @@ float3 ApplyHeightFog(float3 color, float3 relativePosition)
 	return BlendFog(color, direction, GetFogOpticalDepth(startHeight, direction.y * distanceInFog, distanceInFog));
 }
 
-// The sky's color along a view ray through the scene's fog, at an infinite distance (only when FogParams.x > 0): rays that
-// rise leave the fog after a finite depth, the others never do.
-float3 ApplyHeightFogToSky(float3 color, float3 start, float3 direction)
+// The fog's optical depth along a whole ray that starts `startHeight` above the base height, to the sky: rays that rise leave
+// the fog after a finite depth, the others never do.
+float GetEndlessFogOpticalDepth(float startHeight, float3 direction)
 {
 	float density = u_Frame.FogDensity.x;
 	float falloff = u_Frame.FogDensity.y;
-	float startHeight = u_Frame.FogDensity.z + start.y + direction.y * u_Frame.FogDensity.w;
 	float rate = falloff * direction.y;
 	float opticalDepth = density > 0.0 ? c_FogEndlessDepth : 0.0;
 	if (rate > 0.0)
 		opticalDepth = min(density * exp(min(-falloff * startHeight, 80.0)) / rate, c_FogEndlessDepth);
-	return BlendFog(color, direction, opticalDepth);
+	return opticalDepth;
+}
+
+// The sky's color along a view ray through the scene's fog, at an infinite distance (only when FogParams.x > 0).
+float3 ApplyHeightFogToSky(float3 color, float3 start, float3 direction)
+{
+	float startHeight = u_Frame.FogDensity.z + start.y + direction.y * u_Frame.FogDensity.w;
+	return BlendFog(color, direction, GetEndlessFogOpticalDepth(startHeight, direction));
 }
 
 #endif

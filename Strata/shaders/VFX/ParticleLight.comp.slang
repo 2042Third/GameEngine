@@ -6,8 +6,7 @@
 #define ST_LOCAL_SHADOW_SAMPLING
 #include "Include/LocalShadows.slang"
 #include "Include/Clusters.slang"
-#include "Include/Fog.slang"
-#include "Include/AerialPerspective.slang"
+#include "Include/OutdoorAir.slang"
 #define ST_REFLECTION_PROBE_SAMPLING
 #include "Include/ReflectionProbes.slang"
 // The rect lights' faces (u_LightShapes), which the scene set always binds.
@@ -18,7 +17,8 @@
 
 // The particles' lighting per view (VFX/ParticleRenderer.cpp, in GPU.Effects, after the compaction): one thread per drawn
 // particle writes its ParticleLighting. Every particle gets the fog between it and the camera (aerial perspective, then the
-// height fog over it, as Scene/Forward.frag fogs surfaces), evaluated once at its center: both are linear in the color, so
+// height fog over it, outside the scene's rooms only, as Scene/Forward.frag fogs surfaces: Include/OutdoorAir.slang), evaluated
+// once at its center: both are linear in the color, so
 // fog(c) = c * (fog(1) - fog(0)) + fog(0). Lit particles also get the ambient cube (the reflection probes' and the sky's
 // irradiance, or the constant ambient, joined with global illumination's field as the forward pass joins it where the frame
 // has one, times the emitter's AmbientScale; and the point, spot and rect lights of the cluster at its center, each with its
@@ -36,15 +36,6 @@ RWStructuredBuffer<ParticleLighting> u_LightingOut : register(u5, space2);
 
 static const float3 c_CubeFaces[6] = { float3(1.0, 0.0, 0.0), float3(-1.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), float3(0.0, -1.0, 0.0),
 	float3(0.0, 0.0, 1.0), float3(0.0, 0.0, -1.0) };
-
-float3 ApplyParticleFog(float3 color, float3 relativePosition, float2 pixel)
-{
-	if (u_Frame.FogParams.z > 0.0)
-		color = ApplyAerialPerspective(color, relativePosition, pixel);
-	if (u_Frame.FogParams.x > 0.0)
-		color = ApplyHeightFog(color, relativePosition);
-	return color;
-}
 
 // A camera-relative point's pixel (framebuffer coordinates), held inside the viewport.
 float2 GetPixel(float3 relativePosition)
@@ -90,9 +81,9 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 	values.Sun = float4(1.0);
 
 	float2 pixel = GetPixel(quad.Center);
-	float3 fogged = ApplyParticleFog(float3(0.0), quad.Center, pixel);
+	float3 fogged = ApplyOutdoorAir(float3(0.0), quad.Center, pixel);
 	values.Inscattering = fogged;
-	values.Transmittance = max(ApplyParticleFog(float3(1.0), quad.Center, pixel) - fogged, 0.0);
+	values.Transmittance = max(ApplyOutdoorAir(float3(1.0), quad.Center, pixel) - fogged, 0.0);
 
 	if (params.Renderer.Lighting == ST_PARTICLE_LIT)
 	{

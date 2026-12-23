@@ -7,6 +7,7 @@
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/RendererQuality.h"
+#include "Strata/Renderer/RoomList.h"
 #include "Strata/Renderer/ShaderLibrary.h"
 #include "Strata/Renderer/Texture.h"
 #include "Strata/Renderer/TextureStreamer.h"
@@ -55,11 +56,9 @@ namespace Strata
 			uint32_t Entity = 0;
 			AssetHandle Capture = 0;
 			int32_t Override = -1; // Its capture's index among the frame's ReflectionProbeCaptures, or -1: its own Capture
-			glm::dvec3 Center = glm::dvec3(0.0);
+			ReflectionProbeBox Box;
 			double Distance = 0.0; // From the camera to the box (0 inside it)
 			bool Held = false;     // A slot of the shown cubes holds its capture
-			glm::vec3 Axes[3] = {};
-			glm::vec3 Extents = glm::vec3(0.0f);
 			float BlendDistance = 0.0f;
 			float Intensity = 0.0f;
 			bool BoxProjection = true;
@@ -68,11 +67,6 @@ namespace Strata
 		ReflectionProbeOrder::Rank GetRank(const ProbeCandidate& candidate)
 		{
 			return ReflectionProbeOrder::Rank { candidate.Priority, candidate.Volume, candidate.Entity, candidate.Distance, candidate.Held };
-		}
-
-		bool IsFinite(const glm::vec3& value)
-		{
-			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
 		}
 
 		float FiniteAtLeast(float value, float minimum)
@@ -234,24 +228,15 @@ namespace Strata
 			candidate.Entity = static_cast<uint32_t>(entity);
 			candidate.Capture = replaced >= 0 ? captures[replaced].Key : probe.Capture;
 			candidate.Override = replaced;
-			// The box follows the entity: its axes are the world matrix's, its extents scaled with them.
-			bool valid = true;
-			for (int axis = 0; axis < 3; axis++)
-			{
-				const glm::vec3 column = glm::vec3(world.Matrix[axis]);
-				const float length = glm::length(column);
-				valid = valid && std::isfinite(length) && length > 1e-6f;
-				candidate.Axes[axis] = valid ? column / length : glm::vec3(0.0f);
-				candidate.Extents[axis] = FiniteAtLeast(probe.Extents[axis], ReflectionProbeComponent::c_MinExtent) * (valid ? length : 0.0f);
-			}
-			candidate.Center = glm::dvec3(glm::vec3(world.Matrix[3]));
-			if (!valid || !IsFinite(glm::vec3(world.Matrix[3])))
+			const std::optional<ReflectionProbeBox> box = ReflectionProbeBox::Create(probe, world.Matrix);
+			if (!box)
 				continue;
-			candidate.Volume = static_cast<double>(candidate.Extents.x) * candidate.Extents.y * candidate.Extents.z;
+			candidate.Box = *box;
+			candidate.Volume = static_cast<double>(box->Extents.x) * box->Extents.y * box->Extents.z;
 			candidate.BlendDistance = FiniteAtLeast(probe.BlendDistance, 0.0f);
 			candidate.Intensity = FiniteAtLeast(probe.Intensity, 0.0f);
 			candidate.BoxProjection = probe.BoxProjection;
-			if (!frustum.IsSphereVisible(glm::vec3(world.Matrix[3]), glm::length(candidate.Extents)))
+			if (!frustum.IsSphereVisible(glm::vec3(world.Matrix[3]), glm::length(box->Extents)))
 				continue;
 			candidates.push_back(candidate);
 		}
@@ -278,7 +263,7 @@ namespace Strata
 		const glm::dvec3 cameraPosition = glm::dvec3(camera.Position);
 		for (ProbeCandidate& candidate : candidates)
 		{
-			candidate.Distance = ReflectionProbeOrder::DistanceToBox(cameraPosition, candidate.Center, candidate.Axes, candidate.Extents);
+			candidate.Distance = ReflectionProbeOrder::DistanceToBox(cameraPosition, candidate.Box.Center, candidate.Box.Axes, candidate.Box.Extents);
 			candidate.Held = std::any_of(m_ReflectionProbes->Slots.begin(), m_ReflectionProbes->Slots.end(),
 				[&candidate](const ReflectionProbeSlot& slot) { return slot.Capture == candidate.Capture; });
 		}
@@ -406,10 +391,10 @@ namespace Strata
 		const auto emit = [&](const ProbeCandidate& candidate, uint32_t slot)
 		{
 			RenderData::ReflectionProbeData data;
-			data.CenterBlend = glm::vec4(glm::vec3(candidate.Center - cameraPosition), candidate.BlendDistance);
-			data.AxisX = glm::vec4(candidate.Axes[0], candidate.Extents.x);
-			data.AxisY = glm::vec4(candidate.Axes[1], candidate.Extents.y);
-			data.AxisZ = glm::vec4(candidate.Axes[2], candidate.Extents.z);
+			data.CenterBlend = glm::vec4(glm::vec3(candidate.Box.Center - cameraPosition), candidate.BlendDistance);
+			data.AxisX = glm::vec4(candidate.Box.Axes[0], candidate.Box.Extents.x);
+			data.AxisY = glm::vec4(candidate.Box.Axes[1], candidate.Box.Extents.y);
+			data.AxisZ = glm::vec4(candidate.Box.Axes[2], candidate.Box.Extents.z);
 			data.Parameters = glm::vec4(candidate.Intensity, candidate.BoxProjection ? 1.0f : 0.0f, static_cast<float>(slot), 0.0f);
 			m_ReflectionProbeList.push_back(data);
 		};
@@ -515,6 +500,20 @@ namespace Strata
 		std::copy(m_ReflectionProbeList.begin(), m_ReflectionProbeList.end(), list.Probes);
 		commandList->writeBuffer(m_ReflectionProbeBuffer, &list, sizeof(glm::uvec4) + count * sizeof(RenderData::ReflectionProbeData));
 		m_UploadedReflectionProbes = count;
+	}
+
+	void SceneRenderer::UploadRooms(nvrhi::ICommandList* commandList, Scene& scene, const SceneCamera& camera, bool everyRay)
+	{
+		const Frustum frustum(camera.Projection * camera.View);
+		const RoomList::RoomsInView rooms = RoomList::Gather(scene, camera.Position, everyRay ? nullptr : &frustum);
+		m_Stats.Rooms = static_cast<uint32_t>(rooms.Rooms.size());
+		if (!rooms.SceneHasRooms && !m_RoomsUploaded)
+			return; // The buffer says so already
+		RenderData::RoomBuffer list;
+		list.Counts = glm::uvec4(rooms.Rooms.size(), rooms.SceneHasRooms ? 1u : 0u, 0u, 0u);
+		std::copy(rooms.Rooms.begin(), rooms.Rooms.end(), list.Rooms);
+		commandList->writeBuffer(m_RoomBuffer, &list, sizeof(glm::uvec4) + rooms.Rooms.size() * sizeof(RenderData::RoomData));
+		m_RoomsUploaded = rooms.SceneHasRooms;
 	}
 
 	void SceneRenderer::ConvertReflectionProbes(nvrhi::ICommandList* commandList)

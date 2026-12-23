@@ -492,6 +492,22 @@ namespace Strata
 			ReflectionProbeData Probes[c_MaxReflectionProbes];
 		};
 		static_assert(sizeof(ReflectionProbeBuffer) == 16 + c_MaxReflectionProbes * 80);
+		// The scene's rooms (RoomList; Include/Rooms.slang): the boxes the outdoor haze and fog do not enter, the nearest to the
+		// camera when there are more.
+		constexpr uint32_t c_MaxRooms = 32;
+		// A camera-relative point (w 1) times a row: where it lies between the box's two faces along the row's axis, -1 to 1.
+		struct RoomData
+		{
+			glm::vec4 Rows[3];
+		};
+		static_assert(sizeof(RoomData) == 48);
+		// The room buffer (scene set SRV 86).
+		struct RoomBuffer
+		{
+			glm::uvec4 Counts; // x: rooms in the list, y: 1 when the scene has a room at all (the list leaves out those out of view)
+			RoomData Rooms[c_MaxRooms];
+		};
+		static_assert(sizeof(RoomBuffer) == 16 + c_MaxRooms * 48);
 		// IBL/ProbeIrradiance.comp: integrates a slot's capture (a level of its cube, SourceSize texels across) into the slot's
 		// irradiance cube (OutputSize texels across; the pass writes the slot's six layers of the irradiance cube array).
 		struct ProbeIrradianceParameters

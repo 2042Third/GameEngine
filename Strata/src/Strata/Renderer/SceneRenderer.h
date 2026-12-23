@@ -792,6 +792,8 @@ namespace Strata
 		uint32_t ReflectionProbes = 0;
 		uint32_t ReflectionProbeConversions = 0;
 		uint32_t ReflectionProbesPending = 0;
+		// The rooms the frame kept the haze and the fog out of (RoomList): 0 in a frame with neither.
+		uint32_t Rooms = 0;
 		// Whether the frame traced screen-space reflections (PostProcessComponent::ScreenSpaceReflections, scaled by
 		// RendererQualitySettings::Reflections): Checkerboard only with temporal anti-aliasing, from the second frame of its
 		// history on (they read the previous frame's resolved image); Spatial and SpatialHigh with or without it, from the
@@ -1789,6 +1791,9 @@ namespace Strata
 		bool EnsureReflectionProbeResources();
 		// Writes the frame's probe list into the probe buffer (when it has probes, or the previous upload had some).
 		void UploadReflectionProbes(nvrhi::ICommandList* commandList);
+		// Writes the scene's rooms in view into the room buffer (when it has some, or the previous upload had), for a frame with
+		// haze or fog; every room, in view or not, with `everyRay` (rays that do not start at the camera, or a bake).
+		void UploadRooms(nvrhi::ICommandList* commandList, Scene& scene, const SceneCamera& camera, bool everyRay);
 		// Converts the frame's captures into their slots (GPU.Reflections) of the cubes being filled (m_ReflectionProbesNext, else
 		// m_ReflectionProbes): each into a cube with its levels, prefiltered into the slot's levels, and integrated into the slot's
 		// irradiance cube.
@@ -2629,6 +2634,8 @@ namespace Strata
 		std::vector<RenderData::BoxWorldOffset> m_BoxWorldBuild;
 		std::vector<RenderData::BoxWorldOffset> m_BoxWorldUploaded;
 		nvrhi::BufferHandle m_ReflectionProbeBuffer;  // RenderData::ReflectionProbeBuffer
+		nvrhi::BufferHandle m_RoomBuffer;             // RenderData::RoomBuffer
+		bool m_RoomsUploaded = false;                 // The room buffer says the scene has rooms
 		// Reflection probes: the cube array and its slots (null without probes), the conversion's layout and pipeline (made with
 		// the first probe), the holds that keep captures whole until converted (by capture), the frame's list and conversions,
 		// and how many probes the latest upload listed. Gathers are counted on their own: a frame that fails after its gather
