@@ -1412,7 +1412,7 @@ setting is one registration, and no other code learns of it.
   commands are allowed while playing: the change is the project's, not the running copy's, so it stays after `play.stop`
   and reports neither a `warning` nor `RunningCopy`; its step is undone once play stops (while playing, Undo and Redo
   apply only the steps of the asset documents the running game reads as it plays: materials, effects, animation
-  controllers and clip setups).
+  controllers, clip setups and the clips beside models).
 - **Exported games.** The export copies the project's sections into the game's manifest (`.stgame` version 5,
   `"Settings"` in the project file's form), refusing to export while a section a registered module claims is invalid;
   sections no module of the build claims go as they are stored. `GameManifest` keeps them unvalidated (bounded at 1 MiB),
@@ -4886,7 +4886,8 @@ editor, previewed in the Scene view while the scene is edited.
   `EditorContext::CommitEdit` records the difference. Scene edits while playing are not recorded (they change the running
   copy); steps of the project's settings and of assets are recorded in play too. While playing, Undo and Redo apply only
   steps whose `EditorAction::AppliesWhilePlaying` holds: edits of the asset documents the running game reads as it plays
-  (`AssetDocumentAction` of a material, an effect, an animation controller or a clip setup), which it shows at once, so a
+  (`AssetDocumentAction` of a material, an effect, an animation controller or a clip setup) and of the clips beside a model
+  (`ModelClipAction`), which it shows at once, so a
   material tweaked in play is taken back in play; a step of the edited scene (or a group with one), of the project's
   settings, of asset files, of a world's document (its streaming read it at play start) or a prefab's waits until play
   stops, and the command says why (`EditorContext::DescribeWaitForPlay`). `EditorContext::CanUndo`/`CanRedo` gate the
@@ -5655,7 +5656,7 @@ editor, previewed in the Scene view while the scene is edited.
   `EditorCommandResult::RunningCopy`, which replays read): such changes apply
   to the running copy and are discarded by `play.stop`. Changes of the project's settings are the project's and stay, so
   they report neither ([Project settings](#project-settings)). So do edits of asset documents (`material.set`,
-  `vfx.set`, `clip.*`, `animgraph.*`): the running game shows them at once, they stay after `play.stop`, and their steps
+  `vfx.set`, `clip.*` (also `clip.rename` and `clip.remove`), `animgraph.*`): the running game shows them at once, they stay after `play.stop`, and their steps
   are undone and redone while playing ([Undo](#undo)). Commands whose only target is the running game set
   `RunningCopy` without the warning, which would only repeat what they are for: `scene.loadAdditive`,
   `scene.unloadAdditive` and, while playing, `script.add`, `script.remove` and `script.setField` (live scripts). Unknown or missing parameters are errors, and so are values out of
@@ -6507,9 +6508,14 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
 - **Commands on a model's clips** (the same file, `Editor/ModelClipEdit`): `clip.rename {clip, name}` and `clip.remove
   {clip}` change the file of clips beside the model (Asset pipeline, "Clips beside a model"), never the model. They go
   through `ModelClipEdit::Run`: the file is read, edited and written on an I/O job, the edit is one undo step
-  (`ModelClipAction`, which holds only the clips that changed and fails when they were changed since), and the command
+  (`ModelClipAction`, which holds only the clips that changed), and the command
   answers once the clips are imported. A damaged file is refused, never written over. New commands on these clips use it.
   `animation.info` on a model tells each clip's `origin` (Model, Blender, Mirror).
+  Commands, undo and redo all go through `ModelClipEditQueue`, which the `EditorContext` owns: one edit per model at a
+  time, counted among the saves in flight, finished before a project closes. Undo and redo therefore answer before the file
+  is written: when the clips were changed since (or the file cannot be written), nothing is written, the history has moved
+  on all the same, and a notification says why. What a command must know about the whole project
+  (nothing uses a clip that goes) is asked in its `Check`, on the main thread right before the edit.
 
 ### Stepping a paused game
 

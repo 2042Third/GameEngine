@@ -62,6 +62,7 @@ namespace Strata
 	class GameGraphicsService;
 	struct GameExportOptions;
 	class InputSequence;
+	class ModelClipEditQueue;
 	class ProjectThumbnail;
 	class SceneRecovery;
 	class SettingsFileWriter;
@@ -300,7 +301,7 @@ namespace Strata
 		bool SaveScene(std::string* outError = nullptr);
 		bool SaveSceneAs(const std::string& relativePath, std::string* outError = nullptr);
 		// Saves that have not ended (writing, waiting behind another or not published yet): the documents' (DocumentSaver), the
-		// project file's (SaveProjectFile) and the preferences file's.
+		// project file's (SaveProjectFile), the preferences file's and the clips' beside models (ModelClipEditQueue).
 		bool HasSavesInFlight() const;
 		// The save in flight that holds the edited scene as it is now (DocumentSaver::GetStatus tells how it ended; once it
 		// is published the scene is unmodified, unless edited meanwhile), or 0 without one.
@@ -309,6 +310,8 @@ namespace Strata
 		// The background saves of the project's documents: the edited scene's (above), and those of other editor parts.
 		DocumentSaver& GetDocumentSaver() { return m_DocumentSaver; }
 		const DocumentSaver& GetDocumentSaver() const { return m_DocumentSaver; }
+		// The edits of the clips kept beside models, written in the background like the saves.
+		ModelClipEditQueue& GetModelClipEdits() { return *m_ModelClipEdits; }
 		AssetHandle GetSceneHandle() const { return m_SceneHandle; }
 		bool IsSceneModified() const { return m_UndoStack.IsModified(); }
 
@@ -1125,6 +1128,7 @@ namespace Strata
 		// Declared after what its completions use (the undo stack, the recovery journal, the notifications); idle by the time
 		// the context goes (ReleaseProject finishes every save).
 		DocumentSaver m_DocumentSaver;
+		Scope<ModelClipEditQueue> m_ModelClipEdits; // Likewise
 		// The open project's file (SaveProjectFile); declared after the notifications its completion posts to, and finished by
 		// ReleaseProject before the project goes.
 		Scope<SettingsFileWriter> m_ProjectFileWriter;

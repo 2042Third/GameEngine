@@ -7,12 +7,10 @@
 #include <Strata/Asset/GltfImporter.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JobSystem.h>
+#include <Strata/Core/Log.h>
 
 #include <algorithm>
-#include <atomic>
-#include <cstdint>
-#include <memory>
-#include <unordered_set>
+#include <exception>
 #include <utility>
 
 namespace Strata
@@ -78,43 +76,68 @@ namespace Strata
 		{
 			const ModelClip& clip = before.Clips[index];
 			const ModelClip* now = after.Find(clip.Key);
-			if (!now || *now != clip)
-				change.Entries.push_back({ index, clip, now ? std::optional<ModelClip>(*now) : std::nullopt });
+			if (now && *now == clip)
+				continue;
+			Entry& entry = change.Entries.emplace_back(Entry { index, clip, now ? std::optional<ModelClip>(*now) : std::nullopt });
+			if (now && now->Keys == clip.Keys)
+			{
+				entry.SameKeys = true;
+				std::vector<uint8_t>().swap(entry.After->Keys);
+			}
 		}
 		for (size_t index = 0; index < after.Clips.size(); index++)
 		{
 			if (!before.Find(after.Clips[index].Key))
-				change.Entries.push_back({ index, std::nullopt, after.Clips[index] });
+				change.Entries.push_back(Entry { index, std::nullopt, after.Clips[index] });
 		}
 		return change;
 	}
 
+	std::optional<ModelClip> ModelClipChange::Entry::Get(bool after) const
+	{
+		std::optional<ModelClip> clip = after ? After : Before;
+		if (after && SameKeys)
+			clip->Keys = Before->Keys;
+		return clip;
+	}
+
 	bool ModelClipChange::Apply(ModelClipFile& file, bool undo, std::string* outError) const
 	{
+		struct Step
+		{
+			size_t Index;
+			std::string Key;
+			std::optional<ModelClip> To;
+			bool Present;
+		};
+		std::vector<Step> steps;
 		for (const Entry& entry : Entries)
 		{
-			const std::optional<ModelClip>& expected = undo ? entry.After : entry.Before;
-			const ModelClip* current = file.Find(expected ? expected->Key : (undo ? entry.Before : entry.After)->Key);
-			if (expected ? !current || *current != *expected : current != nullptr)
-				return Fail(outError, fmt::format("The clip '{}' was changed since", DescribeEntry(entry)));
+			const std::string& key = (entry.Before ? entry.Before : entry.After)->Key;
+			const ModelClip* current = file.Find(key);
+			const std::optional<ModelClip> from = entry.Get(undo);
+			std::optional<ModelClip> to = entry.Get(!undo);
+			auto matches = [current](const std::optional<ModelClip>& clip) { return clip ? current && *current == *clip : !current; };
+			if (matches(from))
+				steps.push_back({ entry.Index, key, std::move(to), current != nullptr });
+			else if (!matches(to))
+				return Fail(outError, fmt::format("The clip '{}' {}", DescribeEntry(entry), current ? "was changed since" : "is no longer there"));
 		}
 		// Removals first, then insertions in the order of their places: each finds the list it was taken from.
-		for (const Entry& entry : Entries)
+		for (Step& step : steps)
 		{
-			const std::optional<ModelClip>& from = undo ? entry.After : entry.Before;
-			const std::optional<ModelClip>& to = undo ? entry.Before : entry.After;
-			if (!from)
+			if (!step.Present)
 				continue;
-			const auto it = std::find_if(file.Clips.begin(), file.Clips.end(), [&from](const ModelClip& clip) { return clip.Key == from->Key; });
-			if (to)
-				*it = *to;
+			const auto it = std::find_if(file.Clips.begin(), file.Clips.end(), [&step](const ModelClip& clip) { return clip.Key == step.Key; });
+			if (step.To)
+				*it = std::move(*step.To);
 			else
 				file.Clips.erase(it);
 		}
-		for (const Entry& entry : Entries)
+		for (Step& step : steps)
 		{
-			if (const std::optional<ModelClip>& to = undo ? entry.Before : entry.After; to && !(undo ? entry.After : entry.Before))
-				file.Clips.insert(file.Clips.begin() + static_cast<std::ptrdiff_t>(std::min(entry.Index, file.Clips.size())), *to);
+			if (step.To && !step.Present)
+				file.Clips.insert(file.Clips.begin() + static_cast<std::ptrdiff_t>(std::min(step.Index, file.Clips.size())), std::move(*step.To));
 		}
 		// A link to a Blender file made since stays.
 		if (file.Blend == (undo ? BlendAfter : BlendBefore))
@@ -129,11 +152,11 @@ namespace Strata
 	////////////////////////////////////////////////////////////////////////////////
 
 	ModelClipAction::ModelClipAction(EditorContext& context, EditorAssetManager& assets, std::string name, AssetHandle model, ModelClipChange change)
-		: AssetFileAction(assets, std::move(name)), m_Context(context), m_Model(model), m_Change(std::move(change))
+		: AssetFileAction(assets, std::move(name)), m_Context(context), m_Model(model), m_Change(CreateRef<ModelClipChange>(std::move(change)))
 	{
 	}
 
-	bool ModelClipAction::Apply(bool undo, std::string* outError)
+	bool ModelClipAction::Submit(bool undo, std::string* outError)
 	{
 		EditorAssetManager* assets = GetAssets(outError);
 		if (!assets)
@@ -141,26 +164,165 @@ namespace Strata
 		const std::optional<EditorAssetManager::CompanionFile> companion = assets->GetCompanion(m_Model, ModelClipFile::c_Extension);
 		if (!companion)
 			return Fail(outError, "The model is no longer in the project");
-		std::optional<std::vector<uint8_t>> bytes;
-		ModelClipFile file;
-		if (!companion->Read(bytes, outError) || !ReadClips(bytes, FileSystem::ToUTF8(companion->GetPath().filename()), file, outError))
-			return false;
-
+		// Of the clips that change, those the model would no longer have.
 		const std::vector<ModelOwnClip> own = ModelClipEdit::GetOwnClips(*assets, m_Model);
-		std::vector<std::pair<std::string, std::string>> clips; // Keys and names, before
-		for (ModelClipFile::ListedClip& clip : file.List(own))
-			clips.emplace_back(std::move(clip.Key), std::move(clip.Name));
-		if (!m_Change.Apply(file, undo, outError))
-			return false;
-		const std::vector<ModelClipFile::ListedClip> after = file.List(own);
-		for (const auto& [key, name] : clips)
+		for (const ModelClipChange::Entry& entry : m_Change->Entries)
 		{
-			if (std::any_of(after.begin(), after.end(), [&key](const ModelClipFile::ListedClip& clip) { return clip.Key == key; }))
+			const std::optional<ModelClip>& from = undo ? entry.After : entry.Before;
+			const std::optional<ModelClip>& to = undo ? entry.Before : entry.After;
+			if (!from || from->Origin == ModelClipOrigin::Model || (to && to->Origin != ModelClipOrigin::Model) || ModelClipFile::IsOwn(from->Key, own))
 				continue;
-			if (const std::optional<EditorCommandResult> used = ModelClipEdit::CheckUnused(m_Context, m_Model, GetClipHandle(m_Model, key), name))
+			if (const std::optional<EditorCommandResult> used = ModelClipEdit::CheckUnused(m_Context, m_Model, GetClipHandle(m_Model, from->Key), from->Name))
 				return Fail(outError, used->Error);
 		}
-		return assets->WriteCompanion(m_Model, ModelClipFile::c_Extension, WriteClips(file), bytes, outError);
+
+		ModelClipEditQueue::Request request;
+		request.Model = m_Model;
+		request.AfterImport = false; // It asks nothing of the model's own clips
+		request.Edit = [change = m_Change, undo](ModelClipFile& file, std::span<const ModelOwnClip>, std::string& error) { return change->Apply(file, undo, &error); };
+		request.Finished = [model = m_Model, step = GetName(), undo, file = FileSystem::ToUTF8(companion->GetPath().filename())](EditorContext& context,
+			ModelClipEditQueue::Outcome outcome)
+		{
+			if (!outcome.Failure)
+				return;
+			const std::string message = fmt::format("{} of '{}' changed nothing: {}", undo ? "Undo" : "Redo", step, outcome.Failure->Error);
+			ST_ERROR("{}", message);
+			context.NotifySaveFailed(file, message, model);
+		};
+		m_Context.GetModelClipEdits().Submit(m_Context, std::move(request));
+		return true;
+	}
+
+	////////////////////////////////////////////////////////////////////////////////
+	// ModelClipEditQueue
+	////////////////////////////////////////////////////////////////////////////////
+
+	void ModelClipEditQueue::Submit(const EditorContext& context, Request request)
+	{
+		Scope<Entry> entry = CreateScope<Entry>();
+		entry->Wanted = std::move(request);
+		if (const EditorAssetManager* assets = context.GetAssetManager())
+			entry->Assets = std::const_pointer_cast<AssetManagerBase>(assets->shared_from_this());
+		m_Entries.push_back(std::move(entry));
+	}
+
+	std::optional<ModelClipEditQueue::Outcome> ModelClipEditQueue::Advance(EditorContext& context, Entry& entry)
+	{
+		auto fail = [](std::string error, EditorCommandError kind = EditorCommandError::Failed)
+		{
+			Outcome outcome;
+			outcome.Failure = EditorCommandResult::Fail(std::move(error), kind);
+			return outcome;
+		};
+		const Ref<AssetManagerBase> manager = entry.Assets.lock();
+		EditorAssetManager* assets = context.GetAssetManager();
+		if (!manager || manager.get() != assets)
+			return fail("The project was closed before the clip was changed", EditorCommandError::Cancelled);
+		if (!entry.Running)
+		{
+			if (entry.Wanted.AfterImport && assets->IsImportPending(entry.Wanted.Model))
+				return std::nullopt;
+			std::optional<EditorAssetManager::CompanionFile> companion = assets->GetCompanion(entry.Wanted.Model, ModelClipFile::c_Extension);
+			if (!companion)
+				return fail("The model is no longer in the project");
+			std::vector<ModelOwnClip> own = ModelClipEdit::GetOwnClips(*assets, entry.Wanted.Model);
+			if (entry.Wanted.Check)
+			{
+				if (std::optional<EditorCommandResult> refused = entry.Wanted.Check(context, own))
+				{
+					Outcome outcome;
+					outcome.Failure = std::move(refused);
+					return outcome;
+				}
+			}
+			entry.Running = CreateRef<Job>();
+			entry.Running->Companion = std::move(companion);
+			entry.Handle = JobSystem::SubmitIO([job = entry.Running, own = std::move(own), edit = std::move(entry.Wanted.Edit)]()
+			{
+				try
+				{
+					std::optional<std::vector<uint8_t>> bytes;
+					ModelClipFile before;
+					if (job->Companion->Read(bytes, &job->Error) && ReadClips(bytes, FileSystem::ToUTF8(job->Companion->GetPath().filename()), before, &job->Error))
+					{
+						ModelClipFile after = before;
+						if (!edit(after, own, job->Error))
+							job->InvalidRequest = true;
+						else if (ModelClipChange change = ModelClipChange::Find(before, after); !change.IsEmpty() && job->Companion->Write(WriteClips(after), bytes, &job->Error))
+							job->Change = std::move(change);
+					}
+				}
+				catch (const std::exception& exception)
+				{
+					// Out of memory: the edit ends all the same, and the clips are as they were (the file is replaced in one step, last).
+					job->Error = fmt::format("The clips could not be changed: {}", exception.what());
+				}
+				job->Done.store(true, std::memory_order_release);
+			});
+		}
+		Job& job = *entry.Running;
+		if (!job.Done.load(std::memory_order_acquire))
+			return std::nullopt;
+		if (!job.Error.empty())
+			return fail(job.Error, job.InvalidRequest ? EditorCommandError::InvalidParameters : EditorCommandError::Failed);
+		Outcome outcome;
+		outcome.Change = std::move(job.Change);
+		if (!outcome.Change.IsEmpty())
+			assets->ApplyCompanionWrite(*job.Companion);
+		return outcome;
+	}
+
+	void ModelClipEditQueue::Finish(EditorContext& context, size_t index, Outcome outcome)
+	{
+		// Out of the queue first: what is told may submit another edit.
+		const Scope<Entry> entry = std::move(m_Entries[index]);
+		m_Entries.erase(m_Entries.begin() + static_cast<std::ptrdiff_t>(index));
+		if (entry->Wanted.Finished)
+			entry->Wanted.Finished(context, std::move(outcome));
+	}
+
+	void ModelClipEditQueue::Update(EditorContext& context)
+	{
+		for (size_t index = 0; index < m_Entries.size();)
+		{
+			const auto position = m_Entries.begin() + static_cast<std::ptrdiff_t>(index);
+			const bool waits = std::any_of(m_Entries.begin(), position, [&](const Scope<Entry>& earlier) { return earlier->Wanted.Model == m_Entries[index]->Wanted.Model; });
+			std::optional<Outcome> outcome = waits ? std::nullopt : Advance(context, *m_Entries[index]);
+			if (outcome)
+				Finish(context, index, std::move(*outcome));
+			else
+				index++;
+		}
+	}
+
+	void ModelClipEditQueue::FinishAll(EditorContext& context)
+	{
+		while (!m_Entries.empty())
+		{
+			Entry& entry = *m_Entries.front();
+			std::optional<Outcome> outcome;
+			if (!entry.Running && entry.Wanted.AfterImport)
+			{
+				outcome.emplace();
+				outcome->Failure = EditorCommandResult::Fail("The project was closed before the clip was changed", EditorCommandError::Cancelled);
+			}
+			else
+			{
+				outcome = Advance(context, entry);
+				if (!outcome)
+				{
+					JobSystem::Wait(entry.Handle);
+					outcome = Advance(context, entry);
+				}
+			}
+			ST_CORE_VERIFY(outcome, "An edit of a model's clips did not end with its job");
+			Finish(context, 0, std::move(*outcome));
+		}
+	}
+
+	bool ModelClipEditQueue::IsBusy() const
+	{
+		return std::any_of(m_Entries.begin(), m_Entries.end(), [](const Scope<Entry>& entry) { return entry->Running || !entry->Wanted.AfterImport; });
 	}
 
 	////////////////////////////////////////////////////////////////////////////////
@@ -189,7 +351,20 @@ namespace Strata
 				else if (type != AssetType::Skeleton)
 					return 0;
 			}
+			if (clips > 0)
+			{
+				if (const std::optional<nlohmann::json> record = assets.GetImportRecord(model); record && GltfImporter::HasCamerasOrLights(*record))
+					return 0;
+			}
 			return clips;
+		}
+
+		std::optional<std::string> DescribeUnplaceable(const EditorAssetManager& assets, AssetHandle asset)
+		{
+			if (CountClipsAlone(assets, asset) == 0)
+				return std::nullopt;
+			const std::optional<AssetMetadata> metadata = assets.GetMetadata(asset);
+			return fmt::format("{} holds only animations: choose its clips in an Animator or an animation graph", metadata ? metadata->Name : std::string("The file"));
 		}
 
 		std::optional<EditorCommandResult> CheckUnused(EditorContext& context, AssetHandle model, AssetHandle clip, const std::string& name)
@@ -202,81 +377,51 @@ namespace Strata
 				AssetReferences::Describe(referencers)), { { "referencedBy", AssetReferences::ToJson(referencers) } });
 		}
 
-		EditorCommandResult Run(EditorContext& context, AssetHandle model, std::string stepName, Edit edit, std::function<nlohmann::json(EditorContext& context)> describe)
+		EditorCommandResult Run(EditorContext& context, AssetHandle model, std::string stepName, Edit edit, std::function<nlohmann::json(EditorContext& context)> describe,
+			std::function<std::optional<EditorCommandResult>(EditorContext& context, std::span<const ModelOwnClip> own)> check)
 		{
 			EditorAssetManager* assets = context.GetAssetManager();
 			if (!assets)
 				return EditorCommandResult::Fail("No project is open (project.open or project.create)");
 
-			enum class Stage : uint8_t { WaitForModel, Edit, Import };
-			// Written by the job, then Done; read by the poll afterwards.
-			struct EditJob
-			{
-				std::atomic<bool> Done = false;
-				std::optional<EditorAssetManager::CompanionFile> Companion;
-				ModelClipChange Change;
-				std::string Error;
-				bool InvalidRequest = false;
-			};
 			struct State
 			{
-				Stage Current = Stage::WaitForModel;
 				std::weak_ptr<AssetManagerBase> Assets;
-				std::string StepName;
-				ModelClipEdit::Edit Edit;
 				std::function<nlohmann::json(EditorContext& context)> Describe;
-				Ref<EditJob> Job;
+				bool Ended = false;
+				bool Changed = false;
+				std::optional<EditorCommandResult> Failure;
 			};
 			const Ref<State> state = CreateRef<State>();
 			state->Assets = assets->weak_from_this();
-			state->StepName = std::move(stepName);
-			state->Edit = std::move(edit);
 			state->Describe = std::move(describe);
+
+			ModelClipEditQueue::Request request;
+			request.Model = model;
+			request.Check = std::move(check);
+			request.Edit = std::move(edit);
+			request.Finished = [state, model, stepName = std::move(stepName)](EditorContext& context, ModelClipEditQueue::Outcome outcome)
+			{
+				state->Ended = true;
+				state->Failure = std::move(outcome.Failure);
+				state->Changed = !outcome.Change.IsEmpty();
+				if (state->Changed)
+					context.GetUndoStack().Record(CreateScope<ModelClipAction>(context, *context.GetAssetManager(), stepName, model, std::move(outcome.Change)));
+			};
+			context.GetModelClipEdits().Submit(context, std::move(request));
 			return EditorCommandResult::Defer([state, model](EditorContext& context) -> std::optional<EditorCommandResult>
 			{
+				if (!state->Ended)
+					return std::nullopt;
+				if (state->Failure)
+					return std::move(*state->Failure);
 				const Ref<AssetManagerBase> manager = state->Assets.lock();
-				EditorAssetManager* current = context.GetAssetManager();
+				const EditorAssetManager* current = context.GetAssetManager();
 				if (!manager || manager.get() != current)
-					return EditorCommandResult::Fail("The project was closed before the clip was changed", EditorCommandError::Cancelled);
-				if (state->Current != Stage::Edit && current->IsImportPending(model))
+					return EditorCommandResult::Fail("The clip was changed, but the project was closed before its model was imported", EditorCommandError::Cancelled);
+				if (state->Changed && current->IsImportPending(model))
 					return std::nullopt;
-				if (state->Current == Stage::WaitForModel)
-				{
-					state->Job = CreateRef<EditJob>();
-					state->Job->Companion = current->GetCompanion(model, ModelClipFile::c_Extension);
-					if (!state->Job->Companion)
-						return EditorCommandResult::Fail("The model is no longer in the project");
-					state->Current = Stage::Edit;
-					JobSystem::SubmitIO([job = state->Job, own = GetOwnClips(*current, model), edit = std::move(state->Edit)]()
-					{
-						std::optional<std::vector<uint8_t>> bytes;
-						ModelClipFile before;
-						if (job->Companion->Read(bytes, &job->Error) && ReadClips(bytes, FileSystem::ToUTF8(job->Companion->GetPath().filename()), before, &job->Error))
-						{
-							ModelClipFile after = before;
-							if (!edit(after, own, job->Error))
-								job->InvalidRequest = true;
-							else if (ModelClipChange change = ModelClipChange::Find(before, after); !change.IsEmpty() && job->Companion->Write(WriteClips(after), bytes, &job->Error))
-								job->Change = std::move(change);
-						}
-						job->Done.store(true, std::memory_order_release);
-					});
-					return std::nullopt;
-				}
-				if (state->Current == Stage::Edit)
-				{
-					if (!state->Job->Done.load(std::memory_order_acquire))
-						return std::nullopt;
-					if (!state->Job->Error.empty())
-						return EditorCommandResult::Fail(state->Job->Error, state->Job->InvalidRequest ? EditorCommandError::InvalidParameters : EditorCommandError::Failed);
-					if (state->Job->Change.IsEmpty())
-						return EditorCommandResult::Ok(state->Describe(context));
-					context.GetUndoStack().Record(CreateScope<ModelClipAction>(context, *current, state->StepName, model, std::move(state->Job->Change)));
-					current->ApplyCompanionWrite(*state->Job->Companion);
-					state->Current = Stage::Import;
-					return std::nullopt;
-				}
-				if (const AssetImportInfo info = current->GetImportInfo(model); !info.Error.empty())
+				if (const AssetImportInfo info = current->GetImportInfo(model); state->Changed && !info.Error.empty())
 					return EditorCommandResult::Fail(fmt::format("The clip was changed, but importing its model failed: {}", info.Error));
 				return EditorCommandResult::Ok(state->Describe(context));
 			});

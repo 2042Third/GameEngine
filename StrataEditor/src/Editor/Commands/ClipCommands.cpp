@@ -547,7 +547,8 @@ namespace Strata
 		registry.Register(MayDefer({ "clip.rename",
 			"Gives an animation clip of a glTF model another name, in one undo step. Its handle stays, so controllers, clip setups and scenes that "
 			"play it still do. The name is kept in the file beside the model (<model file>.stkeys, commit it with the model), never written into the "
-			"model. Fails for a name another clip of the model has. Reads and writes in the background and answers once the clips are imported. "
+			"model, without blanks around it. Fails for a name another clip of the model has (upper and lower case count as the same). Reads and "
+			"writes in the background and answers once the clips are imported, so editor.batch refuses it. "
 			"Returns {clip, model, path (the model's), key (what its handle comes from, never changes), exists, name, origin: Model (from the "
 			"model's own file), Blender (keys from a Blender file replace or add it) or Mirror}.",
 			ObjectSchema({ { "clip", AssetSchema("The animation clip (animation.info lists a model's clips), not a clip setup") },
@@ -578,14 +579,14 @@ namespace Strata
 				const ModelClipTarget target = ReadModelClip(context, arguments);
 				if (!arguments.IsValid())
 					return arguments.Fail();
-				if (!ModelClipFile::IsOwn(target.Key, ModelClipEdit::GetOwnClips(*context.GetAssetManager(), target.Model)))
-				{
-					if (std::optional<EditorCommandResult> used = ModelClipEdit::CheckUnused(context, target.Model, target.Clip, target.Name))
-						return std::move(*used);
-				}
 				return ModelClipEdit::Run(context, target.Model, fmt::format("Remove Clip {}", target.Name),
 					[key = target.Key](ModelClipFile& file, std::span<const ModelOwnClip> own, std::string& outError) { return file.Remove(key, own, &outError); },
-					[target](EditorContext& context) { return DescribeModelClip(context, target); });
+					[target](EditorContext& context) { return DescribeModelClip(context, target); },
+					// Asked right before the edit: another command may have used the clip while the model was imported.
+					[target](EditorContext& context, std::span<const ModelOwnClip> own) -> std::optional<EditorCommandResult>
+					{
+						return ModelClipFile::IsOwn(target.Key, own) ? std::nullopt : ModelClipEdit::CheckUnused(context, target.Model, target.Clip, target.Name);
+					});
 			}) }));
 
 		registry.Register({ "clip.info",
