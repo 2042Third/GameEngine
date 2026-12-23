@@ -373,9 +373,6 @@ TEST_SUITE("FeatureTest")
 		CHECK(glm::distance(position("Shoulder"), position("Elbow")) == doctest::Approx(0.5f).epsilon(1.0e-4));
 	}
 
-#endif
-
-#if ST_WITH_VFX
 	TEST_CASE("The clip kept beside the feature arm comes with it, the mirror image of the one it is made from")
 	{
 		FeatureProject project;
@@ -404,6 +401,9 @@ TEST_SUITE("FeatureTest")
 		CHECK(glm::length(mirrored - glm::vec3(-right.x, right.y, right.z)) < 0.01f);
 	}
 
+#endif
+
+#if ST_WITH_VFX
 	TEST_CASE("Every registered particle module and every value kind is used by an effect of the feature project")
 	{
 		LogCapture log;
