@@ -275,7 +275,9 @@ jobs:
   second-gpu:
     name: Second GPU driver
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # About 40 minutes with the compiler cache. Without it (a changed compiler, option or header everything includes) the build
+    # alone takes 51, and a job cut off there would say nothing about the suites.
+    timeout-minutes: 105
     continue-on-error: true
     permissions:
       contents: read
