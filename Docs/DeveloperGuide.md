@@ -483,6 +483,10 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
   ([Readback, the game renderer and tests](#readback-the-game-renderer-and-tests)); tests of whole-asset residency call
   `AssetManagerBase::SetPartialLoads(false)` ([Mip streaming](#mip-streaming)); tests of text with many distinct glyphs render
   until no glyph is pending ([Text and fonts](#text-and-fonts)).
+- A case that makes one renderer after another, or draws hundreds of frames, calls `GPUContext::ReleaseFinished` between
+  them. A submitted command buffer keeps all it used until it is recycled, which the engine does at every frame's end and
+  tests, which draw without frames, only where the case ends: sixteen renderers with shadow maps of 4096 and 8192 texels,
+  one after another, held 14 GB at once.
 - Global illumination's scenes (`Renderer/GIScenes.h`: the yard, its grass cards, the look-dev room and their strafes) and
   its voxel reference (`ReferenceVoxels`, `TriangleBoxOverlap`: the voxelizer's test on the CPU);
   `GPU.SceneRenderer.IndirectFlicker` measures today's indirect light on them with the flicker meter below.
@@ -524,6 +528,16 @@ that what works on that card alone shows early.
   annotations: `python3 Tools/CIStatus.py annotations <commit> --all`, which begin with the driver, its version, and
   whether it has ray queries and clip distances, and count what ran, failed and is excluded. Any machine with another
   driver can run it with a list of its own (`--list`).
+- **It draws in the runner's memory** (16 GB for four suites), and a runner that runs out of it is lost: the kernel ends a
+  program, systemd then stops everything the runner's service started (its `OOMPolicy` is `stop`, the step ends with exit
+  code 143), or the machine stalls until GitHub gives it up. So the tool looks at the memory twice a second. With less
+  than 2 GB left it ends the case whose process holds the most and runs it again after all others, alone; short alone too,
+  the case has failed. The annotation "Memory" names the cases that held the most and what ran when the least was left. A
+  case that shows up there usually holds the targets of renderers it is done with ([GPU tests](#gpu-tests),
+  `ReleaseFinished`).
+- **A run that is ended from outside** still says which suites had finished and which cases were running: told to stop
+  (SIGTERM, SIGINT), the tool reports what it has; killed, it leaves `report.json`, written anew every second, which the
+  job's next step prints (`Tools/SecondGPU.py interrupted`). Only a runner that is lost altogether says nothing.
 - **Cases a device cannot run** say `MESSAGE("skipped: <what it lacks>")`, for example `skipped: no ray tracing`, and
   are listed as skipped; their part that needs no such device still runs. (Most cases of the GPU-driven path, older than
   this rule, return without a word on a device without `drawIndirectFirstInstance` and count as passed there; lavapipe
