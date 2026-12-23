@@ -35,6 +35,7 @@ class Session:
     state = {}
     request_stamp = None
     looked = False       # The window was arranged
+    tab_tries = 20       # How often the Strata tab is still asked for: Blender knows a sidebar's tabs once it has drawn it
     curves = {}          # {action name: [its earlier states, the latest last]}
 
 
@@ -272,6 +273,7 @@ class STRATA_OT_show_clip(bpy.types.Operator):
         if armature is None or action is None:
             return {"CANCELLED"}
         show_clip(armature, action)
+        show_whole_clip()
         return {"FINISHED"}
 
 
@@ -352,6 +354,11 @@ def after_save(*_):
             digest.update(block)
             size += len(block)
     write_json("saved.json", {"file": bpy.data.filepath, "sha256": digest.hexdigest(), "size": size})
+    # The panel says whether the file is saved, and nothing else draws it again now.
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == "VIEW_3D":
+                area.tag_redraw()
 
 
 @persistent
@@ -379,7 +386,7 @@ def answer(request):
 
 
 def arrange_window():
-    """Once, after the window was drawn: the character fills the view, and the Strata tab is open."""
+    """Once, after the window was drawn: the character fills the view, and the sidebar is open."""
     context = window_context()
     if "area" not in context:
         return
@@ -392,12 +399,36 @@ def arrange_window():
             bpy.ops.view3d.view_orbit(angle=0.6, type="ORBITRIGHT")
             bpy.ops.view3d.view_orbit(angle=0.25, type="ORBITUP")
             bpy.ops.view3d.view_all(use_all_regions=False)
-    for region in context["area"].regions:
-        if region.type == "UI":
-            try:
-                region.active_panel_category = "Strata"
-            except (AttributeError, TypeError):
-                pass  # The sidebar shows its last tab; Strata's is beside it
+            space.region_3d.view_perspective = "PERSP"  # The front view above left it without
+    show_whole_clip()
+
+
+def show_whole_clip():
+    """The timelines show the clip from end to end, not Blender's first 250 frames."""
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            region = next((region for region in area.regions if region.type == "WINDOW"), None)
+            if area.type == "DOPESHEET_EDITOR" and region:
+                with bpy.context.temp_override(window=window, area=area, region=region):
+                    if bpy.ops.action.view_all.poll():
+                        bpy.ops.action.view_all()
+
+
+def open_tab():
+    """Shows the Strata tab, until it did once: then the sidebar is the person's."""
+    Session.tab_tries -= 1
+    context = window_context()
+    if "area" not in context:
+        return
+    region = next((region for region in context["area"].regions if region.type == "UI"), None)
+    try:
+        if region.active_panel_category != "Strata":
+            region.active_panel_category = "Strata"
+        if region.active_panel_category == "Strata":
+            Session.tab_tries = 0
+        region.tag_redraw()
+    except (AttributeError, TypeError):
+        pass  # Not drawn yet, or closed: the tab is beside the one it shows
 
 
 @persistent
@@ -408,6 +439,8 @@ def poll():
             if not Session.looked:
                 Session.looked = True
                 arrange_window()
+            elif Session.tab_tries > 0:
+                open_tab()
             remember_new_clips()
         path = session_path("request.json")
         stamp = os.stat(path).st_mtime_ns if os.path.exists(path) else None
@@ -418,6 +451,7 @@ def poll():
                     request = json.load(file)
                 if is_our_file():
                     answer(request)
+                    show_whole_clip()
                 else:
                     write_state(answered=request.get("id", 0), problem="Another file is open in the Blender window.", created={}, leftOut=[])
     except (OSError, ValueError) as error:

@@ -280,6 +280,9 @@ def prepare(job):
         strata_blender.assign(armature, actions[0])
         scene.frame_start, scene.frame_end = strata_blender.whole_range(actions[0])
         scene.frame_set(scene.frame_start)
+    # The import leaves every part selected, which outlines them all while the person poses.
+    for other in view.objects:
+        other.select_set(other == armature)
     bpy.ops.object.mode_set(mode="POSE")
     bpy.ops.wm.save_as_mainfile(filepath=job["target"], compress=True, check_existing=False)
     result = {"file": job["target"], "bytes": os.path.getsize(job["target"]), "rate": rate, "wholeFrames": whole, "clips": clips, "legs": kept,

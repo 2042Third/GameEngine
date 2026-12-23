@@ -6556,6 +6556,9 @@ that changed. This is the part that finds Blender and runs scripts in it.
   rate, a lost `.blend`, drivers with scripts, a renamed bone and a newer file among its cases. About 20 seconds for each
   Blender. No test runs it (tests depend on no program outside the build), and never on the person's own Blender: use a
   portable download with `BLENDER_USER_RESOURCES` elsewhere, as the tool does.
+  The tool runs without a window, so a change to what `strata_session.py` draws is also looked at in one, at 100% and 150%:
+  the tab that opens, the button, the clip menu, a request, and what the panel says after Ctrl+S (Blender draws a sidebar
+  again only when asked, and knows its tabs only once it drew it).
 - **Tests:** `Editor.BlenderTools` (the search on machines made of files, jobs with the fake Blender), `Editor.UI.BlenderPage`.
   The test process names a folder without a Blender in `STRATA_BLENDER_PLACES` (paths looked at in place of the machine's
   usual places, separated as PATH's are), and so do scripted editors that must not run the installed one; tests that need
