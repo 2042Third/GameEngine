@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <vector>
 
@@ -43,6 +44,15 @@ namespace Strata::Tests
 		uint32_t Number = 0;
 	};
 
+	// Whether the graphics driver offers all of what ray queries need, asked of the driver itself: the four extensions, their
+	// features and buffer device addresses.
+	bool DriverOffersRayQueries(GPUContext& gpu);
+
+	// What a test that traces starts with: whether the run's device has ray queries. Where it has none the test says "skipped: no
+	// ray tracing" and returns; a device that lacks them although the driver offers them and the run did not switch them off fails
+	// the test, so that a slip which turns ray tracing off cannot pass as a card without it.
+	bool HasRayQueries(GPUContext& gpu);
+
 	// Builds a top-level structure of the instances and traces the rays against it; waits for the GPU. Only on devices with ray
 	// queries; empty when something could not be made.
 	std::vector<TestHit> TraceOnGPU(GPUContext& gpu, std::span<const TestInstance> instances, std::span<const TestRay> rays);
@@ -56,5 +66,9 @@ namespace Strata::Tests
 
 	// Runs a frame of the device and the renderer as an application does, drawing nothing.
 	void RunEmptyFrame(GPUContext& gpu);
+
+	// Runs empty frames, the GPU waited for after each, until `condition` holds (asked before the first one, too); false when it
+	// does not within half a minute.
+	bool RunFramesUntil(GPUContext& gpu, const std::function<bool()>& condition);
 
 }

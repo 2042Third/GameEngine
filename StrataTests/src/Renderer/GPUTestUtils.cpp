@@ -33,6 +33,11 @@ namespace Strata::Tests
 		GetSharedGPU().RayTracing = enabled;
 	}
 
+	bool GPUContext::IsRayTracingWanted()
+	{
+		return GetSharedGPU().RayTracing;
+	}
+
 	GPUContext::GPUContext()
 	{
 		SharedGPU& shared = GetSharedGPU();

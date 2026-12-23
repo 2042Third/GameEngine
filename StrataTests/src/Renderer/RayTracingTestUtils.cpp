@@ -3,13 +3,18 @@
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/ShaderLibrary.h"
 
+#define VULKAN_HPP_DISPATCH_LOADER_DYNAMIC 1
+#include <vulkan/vulkan.hpp>
+
 #include <doctest/doctest.h>
 #include <nvrhi/nvrhi.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <random>
+#include <string_view>
 
 namespace Strata::Tests
 {
@@ -29,6 +34,47 @@ namespace Strata::Tests
 			return device->createBuffer(desc);
 		}
 
+	}
+
+	bool DriverOffersRayQueries(GPUContext& gpu)
+	{
+		const VkPhysicalDevice physicalDevice = gpu.GetNvrhiDevice()->getNativeObject(nvrhi::ObjectTypes::VK_PhysicalDevice);
+		REQUIRE(physicalDevice != VK_NULL_HANDLE);
+		const auto& dispatch = VULKAN_HPP_DEFAULT_DISPATCHER;
+		uint32_t count = 0;
+		REQUIRE(dispatch.vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &count, nullptr) == VK_SUCCESS);
+		std::vector<VkExtensionProperties> extensions(count);
+		REQUIRE(dispatch.vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &count, extensions.data()) == VK_SUCCESS);
+		for (const std::string_view name : { VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
+				VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME })
+		{
+			if (std::none_of(extensions.begin(), extensions.end(), [name](const VkExtensionProperties& extension) { return extension.extensionName == name; }))
+				return false;
+		}
+
+		VkPhysicalDeviceVulkan12Features features12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
+		VkPhysicalDeviceAccelerationStructureFeaturesKHR structures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+		VkPhysicalDeviceRayQueryFeaturesKHR rayQuery = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+		VkPhysicalDeviceRayTracingPipelineFeaturesKHR rayPipeline = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR };
+		VkPhysicalDeviceFeatures2 features = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+		features.pNext = &features12;
+		features12.pNext = &structures;
+		structures.pNext = &rayQuery;
+		rayQuery.pNext = &rayPipeline;
+		dispatch.vkGetPhysicalDeviceFeatures2(physicalDevice, &features);
+		return features12.bufferDeviceAddress == VK_TRUE && structures.accelerationStructure == VK_TRUE && rayQuery.rayQuery == VK_TRUE
+			&& rayPipeline.rayTracingPipeline == VK_TRUE;
+	}
+
+	bool HasRayQueries(GPUContext& gpu)
+	{
+		if (gpu.GetDevice().GetInfo().SupportsRayQuery)
+			return true;
+		CHECK_FALSE((GPUContext::IsRayTracingWanted() && DriverOffersRayQueries(gpu)));
+		CHECK(Renderer::GetAccelerationStructures() == nullptr);
+		CHECK(Renderer::GetMeshAccelerationStructures() == nullptr);
+		MESSAGE("skipped: no ray tracing");
+		return false;
 	}
 
 	std::vector<TestHit> TraceOnGPU(GPUContext& gpu, std::span<const TestInstance> instances, std::span<const TestRay> rays)
@@ -171,6 +217,19 @@ namespace Strata::Tests
 		REQUIRE(gpu.GetDevice().BeginFrame());
 		Renderer::BeginFrame();
 		gpu.GetDevice().EndFrame();
+	}
+
+	bool RunFramesUntil(GPUContext& gpu, const std::function<bool()>& condition)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		while (!condition())
+		{
+			if (std::chrono::steady_clock::now() > deadline)
+				return false;
+			gpu.GetDevice().WaitForIdle();
+			RunEmptyFrame(gpu);
+		}
+		return true;
 	}
 
 }

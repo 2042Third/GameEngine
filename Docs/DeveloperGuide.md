@@ -472,8 +472,8 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
   CPU path's own batches, draw lists or options (`GetOpaqueBatches`, `BatchAcrossMaterials`) set
   `SceneRendererSpecification::GPUDriven` to `Off`.
   `StrataTests --no-ray-tracing` makes the shared device without ray queries, as on a GPU that has none. Tests that need
-  them print `skipped: no ray tracing` there and return, and keep what they can check without the hardware in a test that
-  always runs ([Ray tracing](#ray-tracing)).
+  them print `skipped: no ray tracing` there and return (`Tests::HasRayQueries`), and keep what they can check without the
+  hardware in a test that always runs ([Ray tracing](#ray-tracing)).
   `GPU.Startup` needs a desktop rather than the device, like the label's other windowed tests: it starts the editor in a
   window with a Vulkan loader that finds no driver and reads what its error dialog says.
   `Platform.DockIcon` needs the window server too, and no device (no `GPUContext`): it has a CTest of its own on the Mac
@@ -10287,7 +10287,10 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 - A new shader that traces rays gets a line in `StrataTests/src/Renderer/RayQueryShaders.h` and in `c_RayQueryEntries` of
   `.github/scripts/convert_shaders_to_metal.sh`, which the Mac job leaves out: MoltenVK offers no ray queries.
 - `renderStats.rayTracing` and the viewport's statistics say whether the card has ray tracing, or why not, and what the
-  structures take.
+  structures take: one structure per mesh and level of detail that rays meet.
+- Tests that trace start with `Tests::HasRayQueries(gpu)`: it says "skipped: no ray tracing" on a card that has none, and
+  fails when the driver offers ray queries and the device lacks them without `--no-ray-tracing`. The CTest
+  `StrataTests.GPU.NoRayTracing` runs the renderer's and the viewport's suites on a device without them.
 
 ### Streaming and uploads
 

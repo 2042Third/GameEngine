@@ -390,16 +390,16 @@ namespace Strata
 
 	}
 
-	Scope<AccelerationStructureBackend> CreateVulkanAccelerationStructureBackend(nvrhi::IDevice* nvrhiDevice, VkPhysicalDevice physicalDevice, VkDevice device)
+	bool HasAccelerationStructureEntryPoints()
 	{
 		const auto& dispatch = VULKAN_HPP_DEFAULT_DISPATCHER;
-		if (!dispatch.vkCreateAccelerationStructureKHR || !dispatch.vkDestroyAccelerationStructureKHR || !dispatch.vkGetAccelerationStructureBuildSizesKHR
-			|| !dispatch.vkGetAccelerationStructureDeviceAddressKHR || !dispatch.vkCmdBuildAccelerationStructuresKHR || !dispatch.vkCmdCopyAccelerationStructureKHR
-			|| !dispatch.vkCmdWriteAccelerationStructuresPropertiesKHR)
-		{
-			ST_CORE_ERROR("The Vulkan loader gives no entry points for acceleration structures");
-			return nullptr;
-		}
+		return dispatch.vkCreateAccelerationStructureKHR && dispatch.vkDestroyAccelerationStructureKHR && dispatch.vkGetAccelerationStructureBuildSizesKHR
+			&& dispatch.vkGetAccelerationStructureDeviceAddressKHR && dispatch.vkCmdBuildAccelerationStructuresKHR && dispatch.vkCmdCopyAccelerationStructureKHR
+			&& dispatch.vkCmdWriteAccelerationStructuresPropertiesKHR;
+	}
+
+	Scope<AccelerationStructureBackend> CreateVulkanAccelerationStructureBackend(nvrhi::IDevice* nvrhiDevice, VkPhysicalDevice physicalDevice, VkDevice device)
+	{
 		return CreateScope<VulkanAccelerationStructureBackend>(nvrhiDevice, physicalDevice, device);
 	}
 

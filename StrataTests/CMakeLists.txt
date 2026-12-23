@@ -337,6 +337,12 @@ add_test(NAME StrataTests.GPU.GlobalIllumination
 	COMMAND StrataTests --test-suite=GPU.SceneRenderer.GlobalIllumination* --no-intro=true
 	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
 set_tests_properties(StrataTests.GPU.GlobalIllumination PROPERTIES LABELS "gpu")
+# The device as on a graphics card without ray tracing, which no machine these tests run on may be: what the renderer, the
+# structures and the statistics do there.
+add_test(NAME StrataTests.GPU.NoRayTracing
+	COMMAND StrataTests --test-suite=GPU.Renderer,GPU.Renderer.AccelerationStructures,GPU.Editor.Viewport --no-ray-tracing --no-intro=true
+	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
+set_tests_properties(StrataTests.GPU.NoRayTracing PROPERTIES LABELS "gpu")
 
 # The Dock icon (Platform.DockIcon) needs the window server but no GPU: a test of its own on the Mac, labelled gpu like the
 # other tests that need a display.
@@ -574,6 +580,12 @@ if(TARGET StrataEditor)
 			"-DARGUMENTS=--headless|--no-automation|--frames|3|--no-ray-tracing" "-DEXPECT=Ray tracing is switched off (--no-ray-tracing)"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataEditor.NoRayTracing PROPERTIES LABELS "gpu" TIMEOUT 60)
+	# Without it the editor asks for ray tracing: a card that has none says something else.
+	add_test(NAME StrataEditor.RayTracingByDefault
+		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:StrataEditor>"
+			"-DARGUMENTS=--headless|--no-automation|--frames|3" "-DEXPECT=Graphics device: " "-DREJECT=Ray tracing is switched off"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
+	set_tests_properties(StrataEditor.RayTracingByDefault PROPERTIES LABELS "gpu" TIMEOUT 60)
 	# Without --frames a headless editor runs until editor.quit (here at the end of its script); a quit that does not
 	# close it runs into the timeout.
 	add_test(NAME StrataEditor.QuitScript
@@ -835,9 +847,11 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DEXPECTED_OUTPUT=--quality needs a window"
 			-DEXPECTED_RESULT=3 -P "${CMAKE_CURRENT_SOURCE_DIR}/ExpectFailure.cmake")
 	set_tests_properties(StrataRuntime.QualityHeadless PROPERTIES FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
+	# This run also says that games ask for ray tracing without --no-ray-tracing (StrataRuntime.NoRayTracing).
 	add_test(NAME StrataRuntime.Quality
 		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/Build/SmokeGame${CMAKE_EXECUTABLE_SUFFIX}"
-			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--quality|ultra" "-DEXPECT=Graphics quality: Ultra (--quality)"
+			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--quality|ultra"
+			"-DEXPECT=Graphics quality: Ultra (--quality)|Graphics device: " "-DREJECT=Ray tracing is switched off"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataRuntime.Quality PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
 	# --no-ray-tracing makes the device as on a graphics card without ray tracing, which its log says.
@@ -918,6 +932,11 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 		COMMAND "${CMAKE_COMMAND}" "-DRUN_AND_EXPECT=${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpectTimeout.cmake")
 	set_tests_properties(StrataEditor.RunAndExpectTimeout PROPERTIES LABELS "feature" TIMEOUT 100)
+	# And its rejected texts (StrataEditor.RayTracingByDefault relies on them).
+	add_test(NAME StrataEditor.RunAndExpectReject
+		COMMAND "${CMAKE_COMMAND}" "-DRUN_AND_EXPECT=${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpectReject.cmake")
+	set_tests_properties(StrataEditor.RunAndExpectReject PROPERTIES LABELS "feature" TIMEOUT 60)
 
 	# The pictures the editor takes by command, of a copy of the feature project of its own (the run above changes its copy),
 	# in a window of a fixed size (--window-size): editor.screenshot of the window and of the Inspector, and viewport.capture

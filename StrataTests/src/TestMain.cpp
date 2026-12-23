@@ -57,6 +57,7 @@
 	#include "Editor/WorldSaveMeasurement.h"
 #endif
 
+#include <nvrhi/nvrhi.h>
 #include <stb_image.h>
 
 #include <algorithm>
@@ -358,8 +359,8 @@ static int RunHelperMode(std::string_view mode, int argc, char** argv)
 	if (mode == "create-graphics-device")
 	{
 		// [--validation] [--no-ray-tracing]: creates a headless graphics device as the GPU tests' does, with or without
-		// validation and ray queries, and says whether it could, with how many errors and whether it has ray queries (or why
-		// not).
+		// validation and ray queries, and says whether it could, whether its buffers have addresses, with how many errors, and
+		// whether it has ray queries (or why not).
 		Strata::GraphicsDeviceSpecification specification;
 		specification.ApplicationName = "StrataTests.Helper";
 		specification.Headless = true;
@@ -367,10 +368,16 @@ static int RunHelperMode(std::string_view mode, int argc, char** argv)
 		specification.RayTracing = !HasArgument(argc, argv, "--no-ray-tracing");
 		const Strata::Scope<Strata::GraphicsDevice> device = Strata::GraphicsDevice::Create(specification);
 		if (device)
-			std::printf("Graphics device created (errors: %u)\nRay queries: %s\n", device->GetErrorCount(),
+		{
+			const nvrhi::BufferHandle buffer = device->GetDevice()->createBuffer(nvrhi::BufferDesc().setByteSize(256).setCanHaveRawViews(true).setDebugName("AddressProbe"));
+			std::printf("Buffer addresses: %s\nGraphics device created (errors: %u)\nRay queries: %s\n",
+				!buffer ? "no buffer" : buffer->getGpuVirtualAddress() != 0 ? "yes" : "no", device->GetErrorCount(),
 				device->GetInfo().SupportsRayQuery ? "yes" : device->GetInfo().RayQueryUnavailable.c_str());
+		}
 		else
+		{
 			std::printf("No graphics device\n");
+		}
 		std::fflush(stdout);
 		return device ? 0 : 1;
 	}

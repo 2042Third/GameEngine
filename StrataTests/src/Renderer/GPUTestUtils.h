@@ -24,6 +24,7 @@ namespace Strata::Tests
 	public:
 		// Before the first context: whether the run's device has ray queries where the GPU does (it does by default).
 		static void SetRayTracing(bool enabled);
+		static bool IsRayTracingWanted();
 
 		GPUContext();
 		// Waits for the GPU and releases deferred resources, so each test starts from an idle device.

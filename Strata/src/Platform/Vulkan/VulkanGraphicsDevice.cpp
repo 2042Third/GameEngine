@@ -1044,6 +1044,12 @@ namespace Strata
 			m_Info.DeviceFaultReports = false;
 			m_DeviceFaultUnavailable = "the Vulkan loader gives no vkGetDeviceFaultInfoEXT";
 		}
+		if (m_Info.SupportsRayQuery && !HasAccelerationStructureEntryPoints())
+		{
+			// Likewise: nothing could build what rays are traced against.
+			m_Info.SupportsRayQuery = false;
+			m_Info.RayQueryUnavailable = "No ray tracing: the Vulkan loader gives no entry points for acceleration structures";
+		}
 		CheckBindlessTableSupport();
 
 		dispatch.vkGetDeviceQueue(m_Device, static_cast<uint32_t>(m_GraphicsFamily), 0, &m_GraphicsQueue);

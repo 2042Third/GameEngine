@@ -2,6 +2,7 @@
 
 #include "Renderer/GPUTestUtils.h"
 #include "Renderer/RayQueryShaders.h"
+#include "Renderer/RayTracingTestUtils.h"
 #include "Strata/Core/FileSystem.h"
 #include "Strata/Core/Process.h"
 #include "Strata/ImGui/ImGuiRenderer.h"
@@ -168,53 +169,26 @@ TEST_SUITE("GPU.Renderer")
 
 	TEST_CASE("The device has ray queries and clip distances exactly where the driver offers them, and says why it lacks ray queries")
 	{
-		// The driver's own list, asked here directly: the four extensions, their features and buffer device addresses.
 		Tests::GPUContext gpu;
 		REQUIRE(gpu.IsValid());
-		const VkPhysicalDevice physicalDevice = gpu.GetNvrhiDevice()->getNativeObject(nvrhi::ObjectTypes::VK_PhysicalDevice);
-		REQUIRE(physicalDevice != VK_NULL_HANDLE);
-		const auto& dispatch = VULKAN_HPP_DEFAULT_DISPATCHER;
-		uint32_t count = 0;
-		REQUIRE(dispatch.vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &count, nullptr) == VK_SUCCESS);
-		std::vector<VkExtensionProperties> extensions(count);
-		REQUIRE(dispatch.vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &count, extensions.data()) == VK_SUCCESS);
-		bool offered = true;
-		for (const std::string_view name : { VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
-				VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME })
-			offered = offered && std::any_of(extensions.begin(), extensions.end(), [name](const VkExtensionProperties& extension) { return extension.extensionName == name; });
-
-		VkPhysicalDeviceVulkan12Features features12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
-		VkPhysicalDeviceAccelerationStructureFeaturesKHR structures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
-		VkPhysicalDeviceRayQueryFeaturesKHR rayQuery = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
-		VkPhysicalDeviceRayTracingPipelineFeaturesKHR rayPipeline = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR };
-		VkPhysicalDeviceFeatures2 features = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
-		features.pNext = &features12;
-		if (offered)
-		{
-			features12.pNext = &structures;
-			structures.pNext = &rayQuery;
-			rayQuery.pNext = &rayPipeline;
-		}
-		dispatch.vkGetPhysicalDeviceFeatures2(physicalDevice, &features);
-		const bool usable = offered && features12.bufferDeviceAddress == VK_TRUE && structures.accelerationStructure == VK_TRUE && rayQuery.rayQuery == VK_TRUE
-			&& rayPipeline.rayTracingPipeline == VK_TRUE;
-
 		const GraphicsDeviceInfo& info = gpu.GetDevice().GetInfo();
-		MESSAGE("Ray queries offered: " << usable << ", used: " << info.SupportsRayQuery << "; clip distances: " << info.SupportsClipDistance);
-		// A run with --no-ray-tracing says that instead.
-		const bool switchedOff = info.RayQueryUnavailable.find("--no-ray-tracing") != std::string::npos;
-		CHECK(info.SupportsRayQuery == (usable && !switchedOff));
+		const bool offered = Tests::DriverOffersRayQueries(gpu);
+		MESSAGE("Ray queries offered: " << offered << ", used: " << info.SupportsRayQuery << "; clip distances: " << info.SupportsClipDistance);
+		// By what the run asked for, not by what the device says: a run with --no-ray-tracing alone may be without them.
+		CHECK(info.SupportsRayQuery == (offered && Tests::GPUContext::IsRayTracingWanted()));
+		CHECK((info.RayQueryUnavailable == "Ray tracing is switched off (--no-ray-tracing)") == !Tests::GPUContext::IsRayTracingWanted());
 		CHECK(info.RayQueryUnavailable.empty() == info.SupportsRayQuery);
 		// Buffer addresses come with the ray queries and never without: NVRHI's buffers have one only then.
 		nvrhi::BufferHandle buffer = gpu.GetNvrhiDevice()->createBuffer(nvrhi::BufferDesc().setByteSize(256).setCanHaveRawViews(true).setDebugName("AddressProbe"));
 		REQUIRE(buffer);
-		if (info.SupportsRayQuery)
-			CHECK(buffer->getGpuVirtualAddress() != 0);
-		CHECK(info.SupportsClipDistance == (features.features.shaderClipDistance == VK_TRUE));
+		CHECK((buffer->getGpuVirtualAddress() != 0) == info.SupportsRayQuery);
+		VkPhysicalDeviceFeatures features = {};
+		VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceFeatures(gpu.GetNvrhiDevice()->getNativeObject(nvrhi::ObjectTypes::VK_PhysicalDevice), &features);
+		CHECK(info.SupportsClipDistance == (features.shaderClipDistance == VK_TRUE));
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("--no-ray-tracing makes the device without ray queries, and without errors")
+	TEST_CASE("--no-ray-tracing makes the device without ray queries and buffer addresses, and without errors")
 	{
 		// In a process of its own: a second device in this one would hand the first one's Vulkan entry points over.
 		ProcessSpecification specification;
@@ -229,6 +203,7 @@ TEST_SUITE("GPU.Renderer")
 		CHECK(result.ExitCode == 0);
 		CHECK(result.Output.find("Graphics device created (errors: 0)") != std::string::npos);
 		CHECK(result.Output.find("Ray queries: Ray tracing is switched off (--no-ray-tracing)") != std::string::npos);
+		CHECK(result.Output.find("Buffer addresses: no") != std::string::npos);
 	}
 
 	TEST_CASE("A second graphics device can be created and destroyed")
