@@ -119,11 +119,12 @@ namespace Strata
 		// the rest are new clips. A rename in Blender renames the clip unless a person gave it another name in Strata.
 		std::vector<ActionReport> TakeActions(std::span<const Action> reported, std::span<const ModelOwnClip> own);
 
-		// Gives a clip another name. False, with the reason, for unknown clips and for names that are empty, too long or taken.
-		bool Rename(std::string_view key, const std::string& name, std::span<const ModelOwnClip> own, std::string* outError = nullptr);
+		// Gives a clip another name, without the blanks around it. False, with the reason, for unknown clips and for names that are
+		// empty, too long, hold control characters or that another clip has (upper and lower case count as the same).
+		bool Rename(std::string_view key, const std::string& newName, std::span<const ModelOwnClip> own, std::string* outError = nullptr);
 		// Adds a clip that follows another one, left and right swapped. Returns its key; empty, with the reason, when the clip
 		// is unknown or itself a mirror, or the name cannot be used.
-		std::string AddMirror(std::string_view key, const std::string& name, std::span<const ModelOwnClip> own, std::string* outError = nullptr);
+		std::string AddMirror(std::string_view key, const std::string& newName, std::span<const ModelOwnClip> own, std::string* outError = nullptr);
 		// Removes a clip that came from Blender or a mirror; its action's present version is declined, so that the next save
 		// does not bring it back. A clip the model's file has too is the model's again. False, with the reason, for unknown
 		// clips, those of the model's file, and those a mirror follows.

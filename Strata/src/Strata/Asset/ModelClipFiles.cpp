@@ -78,6 +78,11 @@ namespace Strata
 			return candidate;
 		}
 
+		bool IsControlCharacter(char character)
+		{
+			return static_cast<unsigned char>(character) < 0x20 || character == 0x7F;
+		}
+
 		// The names people see, but for one clip's.
 		std::unordered_set<std::string> GetShownNames(const ModelClipFile& file, std::span<const ModelOwnClip> own, std::string_view except)
 		{
@@ -100,10 +105,19 @@ namespace Strata
 			return MakeUnique(name, keys);
 		}
 
-		// Text of an action as a clip's name: never empty, half the limit at most, so that numbers after it fit.
+		// Without the blanks around it.
+		std::string Trim(const std::string& text)
+		{
+			const size_t first = text.find_first_not_of(' ');
+			return first == std::string::npos ? std::string() : text.substr(first, text.find_last_not_of(' ') - first + 1);
+		}
+
+		// Text of an action as a clip's name: one line, never empty, half the limit at most, so that numbers after it fit.
 		std::string CleanName(const std::string& text)
 		{
-			std::string name = CleanText(text, ModelClipFile::c_MaxNameLength / 2);
+			std::string name = text;
+			std::replace_if(name.begin(), name.end(), IsControlCharacter, ' ');
+			name = Trim(CleanText(Trim(name), ModelClipFile::c_MaxNameLength / 2));
 			return name.empty() ? std::string("Clip") : name;
 		}
 
@@ -112,7 +126,7 @@ namespace Strata
 			ModelClip clip;
 			clip.Key = own.Key;
 			clip.Name = own.Name;
-			clip.Action = own.Name;
+			clip.Action = CleanName(own.Name); // As TakeActions reads an action's name
 			return clip;
 		}
 
@@ -121,19 +135,25 @@ namespace Strata
 		{
 			const ModelOwnClip* original = FindOwn(clip.Key, own);
 			return original && clip.Origin == ModelClipOrigin::Model && clip.Declined.empty() && clip.Name == original->Name
-				&& (clip.Action.empty() || clip.Action == original->Name);
+				&& (clip.Action.empty() || clip.Action == CleanName(original->Name));
 		}
 
 		bool CheckName(const ModelClipFile& file, std::span<const ModelOwnClip> own, std::string_view key, const std::string& name, std::string* outError)
 		{
-			if (name.empty() || std::all_of(name.begin(), name.end(), [](char character) { return character == ' ' || character == '\t'; }))
+			if (name.empty())
 				return Fail(outError, "A clip needs a name");
+			if (std::any_of(name.begin(), name.end(), IsControlCharacter))
+				return Fail(outError, "A clip's name is one line, without tabs or other control characters");
 			if (name.size() > ModelClipFile::c_MaxNameLength)
 				return Fail(outError, fmt::format("The name is longer than {} bytes", ModelClipFile::c_MaxNameLength));
 			if (StringUtils::MakeValidUTF8(name) != name)
 				return Fail(outError, "The name is not valid UTF-8");
-			if (GetShownNames(file, own, key).contains(name))
-				return Fail(outError, fmt::format("The model already has a clip named '{}'", name));
+			for (const std::string& other : GetShownNames(file, own, key))
+			{
+				// In a list people cannot tell them apart.
+				if (StringUtils::EqualsIgnoreCase(other, name))
+					return Fail(outError, fmt::format("The model already has a clip named '{}'", other));
+			}
 			return true;
 		}
 
@@ -330,7 +350,7 @@ namespace Strata
 				Clips.push_back(MakeOwnEntry(clip));
 			else if (auto it = std::find_if(Clips.begin(), Clips.end(), [&clip](const ModelClip& entry) { return entry.Key == clip.Key; });
 				it != Clips.end() && it->Action.empty() && it->Origin == ModelClipOrigin::Model)
-				it->Action = clip.Name;
+				it->Action = CleanName(clip.Name);
 		}
 
 		constexpr size_t c_None = SIZE_MAX;
@@ -467,8 +487,9 @@ namespace Strata
 		return report;
 	}
 
-	bool ModelClipFile::Rename(std::string_view key, const std::string& name, std::span<const ModelOwnClip> own, std::string* outError)
+	bool ModelClipFile::Rename(std::string_view key, const std::string& newName, std::span<const ModelOwnClip> own, std::string* outError)
 	{
+		const std::string name = Trim(newName);
 		auto it = std::find_if(Clips.begin(), Clips.end(), [key](const ModelClip& clip) { return clip.Key == key; });
 		const ModelOwnClip* original = FindOwn(key, own);
 		if (it == Clips.end() ? !original : IsRemoved(*it, own))
@@ -488,14 +509,19 @@ namespace Strata
 		return true;
 	}
 
-	std::string ModelClipFile::AddMirror(std::string_view key, const std::string& name, std::span<const ModelOwnClip> own, std::string* outError)
+	std::string ModelClipFile::AddMirror(std::string_view key, const std::string& newName, std::span<const ModelOwnClip> own, std::string* outError)
 	{
+		const std::string name = Trim(newName);
 		const std::vector<ListedClip> list = List(own);
-		const auto source = std::find_if(list.begin(), list.end(), [key](const ListedClip& clip) { return clip.Key == key; });
+		const auto find = [&list](std::string_view wanted) { return std::find_if(list.begin(), list.end(), [wanted](const ListedClip& clip) { return clip.Key == wanted; }); };
+		const auto source = find(key);
 		if (source == list.end())
 			Fail(outError, fmt::format("The model has no clip '{}'", key));
 		else if (source->Origin == ModelClipOrigin::Mirror)
-			Fail(outError, fmt::format("'{}' is itself a mirrored clip: mirror '{}' instead", source->Name, source->Entry->MirrorOf));
+		{
+			const auto original = find(source->Entry->MirrorOf);
+			Fail(outError, fmt::format("'{}' is itself a mirrored clip: mirror '{}' instead", source->Name, original != list.end() ? original->Name : source->Entry->MirrorOf));
+		}
 		else if (Clips.size() >= c_MaxClips)
 			Fail(outError, fmt::format("A model keeps at most {} clips beside it", c_MaxClips));
 		else if (CheckName(*this, own, {}, name, outError))
@@ -518,7 +544,12 @@ namespace Strata
 		if (it == Clips.end() ? !isOwn : IsRemoved(*it, own))
 			return Fail(outError, fmt::format("The model has no clip '{}'", key));
 		if (it == Clips.end() || it->Origin == ModelClipOrigin::Model)
-			return Fail(outError, fmt::format("'{}' is in the model's own file: remove it there", it == Clips.end() ? std::string(key) : it->Name));
+		{
+			const std::string& there = FindOwn(key, own)->Name;
+			const std::string& name = it == Clips.end() ? there : it->Name;
+			return Fail(outError, fmt::format("'{}' belongs to the model's own file{} and stays. Clips you do not use do no harm", name,
+				name == there ? std::string() : fmt::format(" (there: '{}')", there)));
+		}
 		if (!isOwn)
 		{
 			for (const ModelClip& clip : Clips)

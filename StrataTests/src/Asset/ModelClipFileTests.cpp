@@ -1,10 +1,18 @@
 #include <doctest/doctest.h>
 
 #include "Strata/Asset/ModelClipFiles.h"
+#include "Strata/Core/Hash.h"
+#include "Strata/Core/JsonUtils.h"
 #include "TestHelpers.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -39,6 +47,29 @@ namespace
 		for (const ModelClipFile::ListedClip& clip : file.List(GetOwnClips()))
 			names.push_back(clip.Name);
 		return names;
+	}
+
+	// A clip file around any list of clips, with the checksum a file written by hand or merged by a tool would carry. The format
+	// is written out here, apart from ModelClipFile's own code.
+	std::vector<uint8_t> Frame(const std::string& index, const std::vector<uint8_t>& keys = {})
+	{
+		std::vector<uint8_t> bytes = { 'S', 'T', 'K', 'Y' };
+		auto add = [&bytes](uint32_t value)
+		{
+			for (int shift = 0; shift < 32; shift += 8)
+				bytes.push_back(static_cast<uint8_t>(value >> shift));
+		};
+		add(1);
+		add(static_cast<uint32_t>(index.size()));
+		add(Hash::CRC32C(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(index.data()), index.size())));
+		bytes.insert(bytes.end(), index.begin(), index.end());
+		bytes.insert(bytes.end(), keys.begin(), keys.end());
+		return bytes;
+	}
+
+	nlohmann::json MakeEntry(const std::string& key, const std::string& origin = "Model")
+	{
+		return { { "Key", key }, { "Name", key }, { "Origin", origin } };
 	}
 
 	std::vector<ModelClipFile::ActionReport> Take(ModelClipFile& file, const std::vector<ModelClipFile::Action>& actions)
@@ -88,6 +119,78 @@ TEST_SUITE("Asset.ModelClipFile")
 		CHECK_FALSE(ModelClipFile::Deserialize(newer, &error));
 		CHECK(error.find("newer version") != std::string::npos);
 		CHECK(GetModelClipFilePath("Models/Robot.glb") == std::filesystem::path("Models/Robot.glb.stkeys"));
+	}
+
+	TEST_CASE("A list of clips with a right checksum and wrong contents is refused with what is wrong")
+	{
+		const std::string unreadable = "its list of clips cannot be read";
+		const std::string lacking = "a clip in it lacks its key, name or origin";
+		nlohmann::json tooMany = nlohmann::json::array();
+		for (size_t index = 0; index <= ModelClipFile::c_MaxClips; index++)
+			tooMany.push_back(MakeEntry(std::to_string(index)));
+		nlohmann::json noKey = MakeEntry("A");
+		noKey.erase("Key");
+		nlohmann::json noName = MakeEntry("A");
+		noName["Name"] = 5;
+		nlohmann::json noOrigin = MakeEntry("A");
+		noOrigin.erase("Origin");
+		nlohmann::json longName = MakeEntry("A");
+		longName["Action"] = std::string(ModelClipFile::c_MaxNameLength + 1, 'x');
+		const auto list = [](nlohmann::json clips) { return JsonUtils::Dump({ { "Clips", std::move(clips) } }); };
+		const std::vector<std::pair<std::string, std::string>> cases = {
+			{ "", unreadable }, { "{\"Clips\": [", unreadable }, { "[]", unreadable }, { "{}", unreadable }, { list(nlohmann::json::object()), unreadable },
+			{ list(tooMany), unreadable }, { list({ 3 }), unreadable }, { list(nlohmann::json::array({ noKey })), lacking }, { list(nlohmann::json::array({ noName })), lacking },
+			{ list(nlohmann::json::array({ noOrigin })), lacking }, { list(nlohmann::json::array({ MakeEntry("A", "Maya") })), lacking },
+			{ list(nlohmann::json::array({ MakeEntry("A", "Mirror") })), lacking }, { list(nlohmann::json::array({ longName })), "a clip in it has a name that is too long" },
+			{ list(nlohmann::json::array({ MakeEntry("A"), MakeEntry("B"), MakeEntry("A") })), "it holds the clip 'A' twice" } };
+		for (const auto& [index, message] : cases)
+		{
+			CAPTURE(index.substr(0, 200));
+			std::string error;
+			CHECK_FALSE(ModelClipFile::Deserialize(Frame(index), &error));
+			CHECK(error == message);
+		}
+	}
+
+	TEST_CASE("Keys that do not lie in the file are damaged, and unknown fields and odd frame rates do no harm")
+	{
+		const std::vector<uint8_t> keys = { 1, 2, 3, 4 };
+		const uint32_t checksum = Hash::CRC32C(keys);
+		const auto load = [&](const nlohmann::json& stored, std::vector<std::string>& damaged)
+		{
+			nlohmann::json entry = MakeEntry("A", "Blender");
+			entry["Keys"] = stored;
+			std::string error;
+			std::optional<ModelClipFile> file = ModelClipFile::Deserialize(Frame(JsonUtils::Dump({ { "Clips", nlohmann::json::array({ entry }) } }), keys), &error, &damaged);
+			REQUIRE_MESSAGE(file, error);
+			REQUIRE(file->Clips.size() == 1);
+			return file->Clips[0].Keys;
+		};
+		std::vector<std::string> damaged;
+		CHECK(load({ { "Offset", 0 }, { "Size", 4 }, { "Checksum", checksum } }, damaged) == keys);
+		CHECK(damaged.empty());
+		// Offset and size near 2^64 add up to something small.
+		for (const nlohmann::json& stored : { nlohmann::json(7), nlohmann::json::object(), nlohmann::json { { "Offset", 0 }, { "Size", 5 }, { "Checksum", checksum } },
+			nlohmann::json { { "Offset", 5 }, { "Size", 1 }, { "Checksum", checksum } }, nlohmann::json { { "Offset", 4 }, { "Size", 0 }, { "Checksum", 0 } },
+			nlohmann::json { { "Offset", UINT64_MAX - 1 }, { "Size", 4 }, { "Checksum", checksum } }, nlohmann::json { { "Offset", 2 }, { "Size", UINT64_MAX }, { "Checksum", checksum } },
+			nlohmann::json { { "Offset", -1 }, { "Size", 4 }, { "Checksum", checksum } }, nlohmann::json { { "Offset", 0 }, { "Size", 4 }, { "Checksum", checksum + 1 } } })
+		{
+			CAPTURE(stored.dump());
+			damaged.clear();
+			CHECK(load(stored, damaged).empty());
+			CHECK(damaged == std::vector<std::string> { "A" });
+		}
+
+		nlohmann::json entry = MakeEntry("A");
+		entry["Later"] = { 1, 2 };
+		for (const nlohmann::json& rate : { nlohmann::json(-24), nlohmann::json("fast"), nlohmann::json(nullptr) })
+		{
+			CAPTURE(rate.dump());
+			const std::optional<ModelClipFile> file = ModelClipFile::Deserialize(Frame(JsonUtils::Dump({ { "Clips", nlohmann::json::array({ entry }) }, { "FrameRate", rate }, { "New", true } })));
+			REQUIRE(file);
+			CHECK(file->FrameRate == 0.0);
+			CHECK(file->Find("A"));
+		}
 	}
 
 	TEST_CASE("Actions replace and add clips, and what is gone from Blender stays")
@@ -219,6 +322,66 @@ TEST_SUITE("Asset.ModelClipFile")
 		CHECK_FALSE(file.GoBack(*file.Find("Idle")));
 	}
 
+	TEST_CASE("A renamed action beside its copy keeps its clip, by the version the clip has")
+	{
+		// Duplicated, then the original renamed: both carry the clip's key and neither its name.
+		ModelClipFile file = CreateFile();
+		std::vector<ModelClipFile::ActionReport> report = Take(file, { MakeAction("StrafeLeft.001", "c1", 7, "StrafeLeft"), MakeAction("SideStep", "s1", 0, "StrafeLeft") });
+		CHECK(report[0].Key == "StrafeLeft.001");
+		CHECK(report[0].Result == Result::Added);
+		CHECK(report[1].Key == "StrafeLeft");
+		CHECK(report[1].Result == Result::Unchanged);
+		CHECK(report[1].RenamedFrom == "StrafeLeft");
+		CHECK(file.Find("StrafeLeft")->Keys == std::vector<uint8_t> { 2, 2, 2 });
+	}
+
+	TEST_CASE("A full file takes no more clips and keeps the ones it has")
+	{
+		ModelClipFile file;
+		for (size_t index = 0; index < ModelClipFile::c_MaxClips; index++)
+		{
+			ModelClip& clip = file.Clips.emplace_back();
+			clip.Key = clip.Name = clip.Action = "Clip " + std::to_string(index);
+			clip.Origin = ModelClipOrigin::Blender;
+			clip.Fingerprint = "f";
+			clip.Keys = { 1 };
+		}
+		const ModelClipFile full = file;
+		std::string error;
+		CHECK_FALSE(file.Rename("Idle", "Standing", GetOwnClips(), &error));
+		CHECK_FALSE(error.empty());
+		error.clear();
+		CHECK(file.AddMirror("Clip 1", "Mirrored", GetOwnClips(), &error).empty());
+		CHECK_FALSE(error.empty());
+		const std::vector<ModelClipFile::ActionReport> report = Take(file, { MakeAction("New", "n", 2), MakeAction("Clip 5", "g", 3) });
+		CHECK(report[0].Key.empty());
+		CHECK(report[1].Result == Result::Changed);
+		CHECK(file.Clips.size() == ModelClipFile::c_MaxClips);
+		CHECK(file.Find("Clip 6")->Keys == full.Find("Clip 6")->Keys);
+		CHECK(ModelClipFile::Deserialize(file.Serialize()) == file);
+	}
+
+	TEST_CASE("Names lose the blanks around them and are one line that people can tell from the others")
+	{
+		ModelClipFile file;
+		std::string error;
+		REQUIRE(file.Rename("Idle", "  Standing still ", GetOwnClips()));
+		CHECK(file.Find("Idle")->Name == "Standing still");
+		CHECK_FALSE(file.Rename("Idle", " \t", GetOwnClips(), &error));
+		for (const std::string& name : { std::string("Two\nlines"), std::string("Tab\tbed"), std::string("Zero\0", 5), std::string("Del\x7F") })
+		{
+			CHECK_FALSE(file.Rename("Idle", name, GetOwnClips(), &error));
+			CHECK_MESSAGE(error.find("control characters") != std::string::npos, error);
+		}
+		CHECK_FALSE(file.Rename("Idle", "WALKING", GetOwnClips(), &error));
+		CHECK_MESSAGE(error.find("named 'Walking'") != std::string::npos, error);
+		// Its own name in other letters is no other clip's.
+		REQUIRE(file.Rename("Walking", "walking", GetOwnClips()));
+		CHECK(file.AddMirror("Walking", "standing STILL", GetOwnClips(), &error).empty());
+		// An action's name becomes a clip's name the same way.
+		CHECK(Take(file, { MakeAction(" Side\nstep ", "s", 1) })[0].Name == "Side step");
+	}
+
 	TEST_CASE("Names are checked, and an entry that says nothing is dropped")
 	{
 		ModelClipFile file;
@@ -305,6 +468,21 @@ TEST_SUITE("Asset.ModelClipFile.Sweep")
 				flipped[offset] ^= flip;
 				check(flipped);
 			}
+		}
+		// The same flips in the list of clips with the checksum made again: what a tool that writes these files wrongly leaves.
+		const size_t indexSize = bytes[8] | bytes[9] << 8 | bytes[10] << 16;
+		const std::string index(bytes.begin() + 16, bytes.begin() + 16 + static_cast<ptrdiff_t>(indexSize));
+		const std::vector<uint8_t> keys(bytes.begin() + 16 + static_cast<ptrdiff_t>(indexSize), bytes.end());
+		REQUIRE(Frame(index, keys) == bytes);
+		for (const size_t offset : Tests::SelectSweepOffsets(index.size(), {}, 0, 256))
+		{
+			for (const uint8_t flip : { uint8_t(0xFF), uint8_t(0x20), uint8_t(0x01) })
+			{
+				std::string flipped = index;
+				flipped[offset] = static_cast<char>(flipped[offset] ^ flip);
+				check(Frame(flipped, keys));
+			}
+			check(Frame(index.substr(0, offset), keys));
 		}
 		uint32_t state = 0x5EED;
 		for (uint32_t iteration = 0; iteration < Tests::SelectSweepIterations(200, 5000); iteration++)
