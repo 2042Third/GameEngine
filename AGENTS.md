@@ -99,7 +99,10 @@ Every runner, suite and helper: [Testing](Docs/DeveloperGuide.md#testing).
   tests](Docs/DeveloperGuide.md#unit-tests), [Shards, sweeps and locks](Docs/DeveloperGuide.md#shards-sweeps-and-locks)).
 - `GPU*` suites (label `gpu`) share one device through `Tests::GPUContext` (never create devices in tests) and end with
   `CHECK(gpu.GetNewErrorCount() == 0)`; exact-pixel tests render with `Tests::ExactSpecification()` and
-  `AddNeutralPostProcess` ([GPU tests](Docs/DeveloperGuide.md#gpu-tests): residency, text, drawn counts).
+  `AddNeutralPostProcess` ([GPU tests](Docs/DeveloperGuide.md#gpu-tests): residency, text, drawn counts). CI also runs
+  them on Mesa's software driver, which decides nothing: a renamed GPU case is renamed in `StrataTests/SecondGPU.json`, a
+  case the device cannot run says `skipped: <what it lacks>` ([Second GPU
+  driver](Docs/DeveloperGuide.md#the-second-gpu-driver)).
 - **Perf tests** (`Perf.*`, `PerfGPU.*`, label `perf`, Release and Dist; CI skips them): limits live only in
   `StrataTests/Perf/Budgets.json`, measured on the reference machine (else `Provisional`); **budgets only go down**
   (commits that add or lower one state the measured values); on that machine, run `-L perf` before merging what can
@@ -432,6 +435,7 @@ reaches the application only through `EditorHost`. Every command family, panel a
   positioned relative to the camera, subtracting in double ([Camera-relative space](Docs/DeveloperGuide.md#camera-relative-space)).
 - The sun's shadow reaches opaque surfaces through the screen-space mask and transparent ones through
   `SampleDirectionalShadow`: change both ([Sun shadows](Docs/DeveloperGuide.md#sun-shadows): fixed noise, view-only cascades).
+  Its maps are one or two textures (`SceneRenderer::GetShadowMapLayer`), as every large depth target stays below 1 GiB.
 - Point and spot shadows never blink: slots keep hysteresis, fades go by time, resizes sample the old tiles
   ([Local light shadows](Docs/DeveloperGuide.md#local-light-shadows)).
 - A new input of how casters are drawn changes a version the shadow caches compare. What is drawn and requested is
