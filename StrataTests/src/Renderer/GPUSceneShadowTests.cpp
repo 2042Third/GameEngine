@@ -57,7 +57,7 @@ namespace
 				Entity pillar = AddMesh(SceneData, BuiltinAssets::CubeMesh, material, glm::vec3(static_cast<float>(index % 2) * 4.0f - 2.0f, 1.0f, -distance), "Pillar");
 				pillar.GetComponent<TransformComponent>().Scale = glm::vec3(0.6f + distance * 0.02f, 2.0f + distance * 0.05f, 0.6f);
 			}
-			Mover = AddMesh(SceneData, BuiltinAssets::CubeMesh, material, glm::vec3(4.0f, 2.0f, -80.0f), "Mover");
+			Mover = AddMesh(SceneData, BuiltinAssets::CubeMesh, material, glm::vec3(4.0f, 2.0f, -115.0f), "Mover");
 			Mover.GetComponent<TransformComponent>().Scale = glm::vec3(4.0f);
 		}
 	};
@@ -421,69 +421,84 @@ TEST_SUITE("GPU.SceneRenderer.Shadows")
 		SceneTestAssets assets;
 		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::CubeMesh));
 		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::PlaneMesh));
-		CascadeCacheScene cacheScene(assets);
-		Scene& scene = cacheScene.SceneData;
-		SceneRendererSpecification specification;
-		specification.TextureStreaming = false;
-		SceneRenderer cached(specification);
-		specification.CacheShadowCascades = false;
-		SceneRenderer redrawn(specification);
-		constexpr uint32_t size = 128;
-		cached.SetViewportSize(size, size);
-		redrawn.SetViewportSize(size, size);
-		SceneCamera camera = LookAt(glm::vec3(0.0f, 4.0f, 6.0f), glm::vec3(0.0f, 1.0f, -20.0f));
-		camera.Projection = Math::PerspectiveReverseZ(glm::radians(60.0f), 1.0f, 0.1f, 500.0f);
-		camera.Far = 500.0f;
-		const uint32_t allCascades = (1u << specification.Quality.ShadowCascades) - 1u;
-
-		// A frame of each: the same image whatever the cached renderer kept; the cascades it kept.
-		ReadbackImage image;
-		const auto frame = [&]()
+		// Four cascades in one depth texture; five in two (three layers and two).
+		for (const uint32_t cascades : { 4u, 5u })
 		{
-			const ReadbackImage expected = RenderToImage(redrawn, scene, camera);
-			image = RenderToImage(cached, scene, camera);
-			CHECK(MaxDifference(expected, image) <= 1);
-			REQUIRE(cached.GetStats().GPUDriven);
-			return cached.GetStats().CachedCascadeMask;
-		};
-		const auto move = [](Entity entity, const glm::vec3& offset)
-		{
-			entity.GetComponent<TransformComponent>().Translation += offset;
-			entity.MarkModified<TransformComponent>();
-		};
+			CAPTURE(cascades);
+			const bool two = cascades == 5;
+			CascadeCacheScene cacheScene(assets);
+			Scene& scene = cacheScene.SceneData;
+			SceneRendererSpecification specification;
+			specification.TextureStreaming = false;
+			specification.Quality.ShadowCascades = cascades;
+			specification.ShadowMapByteLimit = two ? 1 : ShadowCascades::c_MapTextureByteLimit;
+			SceneRenderer cached(specification);
+			specification.CacheShadowCascades = false;
+			SceneRenderer redrawn(specification);
+			constexpr uint32_t size = 128;
+			cached.SetViewportSize(size, size);
+			redrawn.SetViewportSize(size, size);
+			SceneCamera camera = LookAt(glm::vec3(0.0f, 4.0f, 6.0f), glm::vec3(0.0f, 1.0f, -20.0f));
+			camera.Projection = Math::PerspectiveReverseZ(glm::radians(60.0f), 1.0f, 0.1f, 500.0f);
+			camera.Far = 500.0f;
+			const uint32_t allCascades = (1u << specification.Quality.ShadowCascades) - 1u;
 
-		CHECK(frame() == 0u);           // Nothing drawn yet
-		CHECK(frame() == allCascades);  // Nothing changed
-		// The box's first move: the cache did not follow it before, so its old bounds are not known and every cascade is
-		// redrawn. From then on only the cascades its old or new bounds reach are: the last one, not the first.
-		const uint32_t last = 1u << (specification.Quality.ShadowCascades - 1);
-		move(cacheScene.Mover, glm::vec3(2.0f, 0.0f, 0.0f));
-		CHECK(frame() == 0u);
-		const ReadbackImage before = image;
-		move(cacheScene.Mover, glm::vec3(3.0f, 0.0f, 0.0f));
-		const uint32_t kept = frame();
-		CHECK((kept & last) == 0u);
-		CHECK((kept & 1u) != 0u);
-		CHECK(MaxDifference(before, image) > 16); // The box and its shadow moved in view
-		move(cacheScene.Mover, glm::vec3(0.0f, 0.0f, 2.0f));
-		CHECK(frame() == kept);
-		CHECK(frame() == allCascades);
-		// The box goes: what its bounds reached is redrawn without it.
-		cacheScene.Mover.SetActive(false);
-		CHECK(frame() == kept);
-		CHECK(frame() == allCascades);
+			// A frame of each: the same image whatever the cached renderer kept; the cascades it kept.
+			ReadbackImage image;
+			const auto frame = [&]()
+			{
+				const ReadbackImage expected = RenderToImage(redrawn, scene, camera);
+				image = RenderToImage(cached, scene, camera);
+				CHECK(MaxDifference(expected, image) <= 1);
+				REQUIRE(cached.GetStats().GPUDriven);
+				return cached.GetStats().CachedCascadeMask;
+			};
+			const auto move = [](Entity entity, const glm::vec3& offset)
+			{
+				entity.GetComponent<TransformComponent>().Translation += offset;
+				entity.MarkModified<TransformComponent>();
+			};
 
-		// The camera moves, or the light turns: every cascade is drawn again.
-		camera = LookAt(glm::vec3(0.0f, 4.0f, 5.9f), glm::vec3(0.0f, 1.0f, -20.0f));
-		camera.Projection = Math::PerspectiveReverseZ(glm::radians(60.0f), 1.0f, 0.1f, 500.0f);
-		camera.Far = 500.0f;
-		CHECK(frame() == 0u);
-		CHECK(frame() == allCascades);
-		cacheScene.Sun.GetComponent<TransformComponent>().Rotation = Math::LookRotation(glm::normalize(glm::vec3(-0.45f, -1.0f, -0.4f)));
-		cacheScene.Sun.MarkModified<TransformComponent>();
-		CHECK(frame() == 0u);
-		CHECK(frame() == allCascades);
-		gpu.GetDevice().WaitForIdle();
+			CHECK(frame() == 0u);           // Nothing drawn yet
+			CHECK(frame() == allCascades);  // Nothing changed
+			// The box's first move: the cache did not follow it before, so its old bounds are not known and every cascade is
+			// redrawn. From then on only the cascades its old or new bounds reach are: the last one, not the first.
+			const uint32_t last = 1u << (specification.Quality.ShadowCascades - 1);
+			move(cacheScene.Mover, glm::vec3(2.0f, 0.0f, 0.0f));
+			CHECK(frame() == 0u);
+			const ReadbackImage before = image;
+			move(cacheScene.Mover, glm::vec3(3.0f, 0.0f, 0.0f));
+			const uint32_t kept = frame();
+			CHECK((kept & last) == 0u);
+			CHECK((kept & 1u) != 0u);
+			if (two)
+			{
+				// The second texture (the last two of five cascades) keeps one layer and draws the other.
+				REQUIRE(cached.GetShadowMapLayer(2).Texture != cached.GetShadowMapLayer(3).Texture);
+				CHECK(cached.GetShadowMapLayer(3).Texture == cached.GetShadowMapLayer(4).Texture);
+				CHECK((kept & (last >> 1)) != 0u);
+			}
+			CHECK(MaxDifference(before, image) > 16); // The box and its shadow moved in view
+			move(cacheScene.Mover, glm::vec3(0.0f, 0.0f, 2.0f));
+			CHECK(frame() == kept);
+			CHECK(frame() == allCascades);
+			// The box goes: what its bounds reached is redrawn without it.
+			cacheScene.Mover.SetActive(false);
+			CHECK(frame() == kept);
+			CHECK(frame() == allCascades);
+
+			// The camera moves, or the light turns: every cascade is drawn again.
+			camera = LookAt(glm::vec3(0.0f, 4.0f, 5.9f), glm::vec3(0.0f, 1.0f, -20.0f));
+			camera.Projection = Math::PerspectiveReverseZ(glm::radians(60.0f), 1.0f, 0.1f, 500.0f);
+			camera.Far = 500.0f;
+			CHECK(frame() == 0u);
+			CHECK(frame() == allCascades);
+			cacheScene.Sun.GetComponent<TransformComponent>().Rotation = Math::LookRotation(glm::normalize(glm::vec3(-0.45f, -1.0f, -0.4f)));
+			cacheScene.Sun.MarkModified<TransformComponent>();
+			CHECK(frame() == 0u);
+			CHECK(frame() == allCascades);
+			gpu.GetDevice().WaitForIdle();
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

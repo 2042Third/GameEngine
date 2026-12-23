@@ -50,6 +50,12 @@ bool IsCounting()
 
 // The workgroup's statistics, added to the frame's counters once per workgroup.
 groupshared uint s_Counters[ST_SHARED_COUNTERS];
+#ifdef ST_CULL_SHADOW
+// The triangles of the workgroup's casters hidden in the cascades (ST_COUNTER_OCCLUDED_TRIANGLES_LOW and _HIGH): each caster
+// adds at most c_MaxOccludedTriangles, so 64 of them fit 32 bits.
+groupshared uint s_OccludedTriangles;
+static const uint c_MaxOccludedTriangles = 1u << 25;
+#endif
 
 void Count(int counter)
 {
@@ -314,6 +320,22 @@ bool IsOccludedInCascade(uint cascade, float3 lightMin, float3 lightMax)
 	float farthest = min(min(u_ShadowPyramid.Load(int4(int3(a, layer), level)).r, u_ShadowPyramid.Load(int4(int3(b.x, a.y, layer), level)).r),
 		min(u_ShadowPyramid.Load(int4(int3(a.x, b.y, layer), level)).r, u_ShadowPyramid.Load(int4(int3(b, layer), level)).r));
 	return nearest < farthest;
+}
+
+// The triangles a caster would draw into a cascade: its opaque and alpha-masked instances' levels of detail.
+uint GetCasterTriangles(GPUProxy proxy, GeometryEntry entry, float fraction)
+{
+	uint triangles = 0u;
+	for (uint submesh = 0u; submesh < proxy.InstanceCount; submesh++)
+	{
+		uint materialSlot = u_CullInstances[proxy.FirstInstance + submesh].MaterialIndex;
+		uint material = materialSlot < u_Cull.MaterialSlotCount ? u_MaterialFlags[materialSlot] : 0u;
+		if ((material & ST_CULL_MATERIAL_AVAILABLE) == 0u || (material & ST_CULL_MATERIAL_TRANSPARENT) != 0u)
+			continue;
+		GeometrySubmesh geometrySubmesh = u_GeometrySubmeshes[entry.FirstSubmesh + submesh];
+		triangles = min(triangles + u_GeometryLODs[geometrySubmesh.FirstLOD + ChooseLOD(geometrySubmesh, fraction)].IndexCount / 3u, c_MaxOccludedTriangles);
+	}
+	return triangles;
 }
 
 // A caster's draws into the cascades of `cascadeMask` (opaque and alpha-masked instances: transparent surfaces cast no
@@ -595,6 +617,7 @@ void CullShadowSecondPhase(uint proxyIndex)
 {
 	GPUProxy proxy = u_Proxies[proxyIndex];
 	uint visibleMask = 0u;
+	uint hiddenMask = 0u;
 	uint mesh = 0u;
 	GeometryEntry entry = GeometryEntry(0u, 0u, 0u, 0u);
 	const uint drawable = ST_PROXY_ACTIVE | ST_PROXY_INDEXED | ST_PROXY_CAST_SHADOWS | ST_PROXY_MESH_BOUNDS;
@@ -610,7 +633,10 @@ void CullShadowSecondPhase(uint proxyIndex)
 			if ((cascadeMask & (1u << cascade)) == 0u)
 				continue;
 			if (IsOccludedInCascade(cascade, lightMin, lightMax))
+			{
 				Count(ST_COUNTER_OCCLUDED_CASTERS);
+				hiddenMask |= 1u << cascade;
+			}
 			else
 				visibleMask |= 1u << cascade;
 		}
@@ -619,11 +645,19 @@ void CullShadowSecondPhase(uint proxyIndex)
 	if (IsCounting())
 		SetCascadeVisibility(proxyIndex, visibleMask);
 	uint drawMask = visibleMask & ~previousMask & ~u_Cull.CachedCascades;
-	if (drawMask == 0u)
+	// The triangles hidden in the cascades the frame draws, whether its first phase drew them (previousMask: in a look it drew
+	// every caster) or not: what leaving them out saves the next frame, which is what decides whether the culling goes on
+	// (ShadowCascades::DoesOcclusionPay). Without those the first phase drew, no look would ever find anything.
+	hiddenMask = IsCounting() ? hiddenMask & ~u_Cull.CachedCascades : 0u;
+	if ((drawMask | hiddenMask) == 0u)
 		return;
 	float3 center = (proxy.WorldMin + proxy.WorldMax) * 0.5;
 	float3 extents = (proxy.WorldMax - proxy.WorldMin) * 0.5;
 	float fraction = GetScreenFraction(center, length(extents));
+	if (hiddenMask != 0u)
+		InterlockedAdd(s_OccludedTriangles, min(GetCasterTriangles(proxy, entry, fraction) * countbits(hiddenMask), c_MaxOccludedTriangles));
+	if (drawMask == 0u)
+		return;
 	bool skinnedArena = (mesh & ST_CULL_MESH_SKINNED_ARENA) != 0u;
 	uint geometry = skinnedArena ? ((proxy.Flags & ST_PROXY_SKINNED) != 0u ? ST_CULL_GEOMETRY_SKINNED : ST_CULL_GEOMETRY_SKINNED_ARENA) : ST_CULL_GEOMETRY_STATIC;
 	uint mirrored = (proxy.Flags & ST_PROXY_MIRRORED) != 0u ? 1u : 0u;
@@ -636,6 +670,10 @@ void st_Main()
 	uint lane = st_LocalInvocationIndex;
 	if (lane < uint(ST_SHARED_COUNTERS))
 		s_Counters[lane] = 0u;
+#ifdef ST_CULL_SHADOW
+	if (lane == 0u)
+		s_OccludedTriangles = 0u;
+#endif
 	GroupMemoryBarrierWithGroupSync();
 
 	uint proxyIndex = st_GlobalInvocationID.x;
@@ -656,6 +694,16 @@ void st_Main()
 	GroupMemoryBarrierWithGroupSync();
 	if (IsCounting() && lane < uint(ST_SHARED_COUNTERS) && s_Counters[lane] != 0u)
 		InterlockedAdd(u_Counters[lane], s_Counters[lane]);
+#ifdef ST_CULL_SHADOW
+	if (IsCounting() && lane == 0u && s_OccludedTriangles != 0u)
+	{
+		// 64 bits: the low word's carry goes to the high word.
+		uint previous;
+		InterlockedAdd(u_Counters[ST_COUNTER_OCCLUDED_TRIANGLES_LOW], s_OccludedTriangles, previous);
+		if (previous + s_OccludedTriangles < previous)
+			InterlockedAdd(u_Counters[ST_COUNTER_OCCLUDED_TRIANGLES_HIGH], 1u);
+	}
+#endif
 }
 
 // --- Entry point ---

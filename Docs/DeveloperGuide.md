@@ -7176,13 +7176,16 @@ lights, Post Process and the sky), and never a resolution below the output's.
   case of a box reaching the view's last row and column checks the footprint's clamp at a coarse level, and its window
   sweep a box in plain view.
 - The shadow cascades are occlusion culled alike, each against a pyramid of its own first-phase shadow map, with the same
-  switch, while it pays (`SceneRendererStats::ShadowOcclusionCulled` says whether a frame did). Tests that count shadow
+  switch, while it pays (`SceneRendererStats::ShadowOcclusionCulled` says whether a frame did): by the triangles it hides
+  against the maps' texels (`ShadowCascades::DoesOcclusionPay`), never by the share of casters. Tests that count shadow
   casters or shadow draws expect at most the CPU path's counts once `SceneRendererGPUStats::OccludedCasters` is not 0 (each
   caster in each cascade is drawn, found hidden, or both in the frame visibility changes). A caster a cascade did not draw
   the frame before (new in its square, or visible again) is drawn in the second phase, so its record can draw in both:
   up to `SceneRendererGPUStats::SecondPhaseShadowDraws` more draws than the CPU path's, for the same casters. Tests of
-  the culling itself render until `ShadowOcclusionCulled` (it pauses after a frame that hid nothing). A pass that writes a cascade's depth
-  runs before its pyramid is built (`RunShadowOcclusionPhase`).
+  the culling itself render until `ShadowOcclusionCulled` (it pauses after a frame that hid too little, 16 to 128 frames
+  between looks, and frames that keep every cascade never cull) and set `SceneRendererSpecification::ShadowOcclusionTexels`
+  so that their few boxes pay. A pass that writes a cascade's depth runs before its pyramid is built
+  (`RunShadowOcclusionPhase`).
 - Shadow cascades are kept while nothing that reaches them changed (`SceneRendererSpecification::CacheShadowCascades`;
   Docs/Architecture.md, "Cascades kept from frame to frame"). Anything new that changes what casters are drawn with (their
   geometry, materials, textures or the shadow pass's inputs) changes a version `PrepareShadowCache` compares, or a still
@@ -7409,11 +7412,11 @@ lights, Post Process and the sky), and never a resolution below the output's.
   light's place. The GPU counts the rect lights it packed (`CullCounters::VisibleAreaLights`, counter 27;
   `SceneRendererStats::AreaLights`, `editor.perf`'s `areaLights`; whether the frame drew with the forms that shade them:
   `AreaLightShading`, `areaLightShading`, "Area lights").
-- The cascades are one D32 array (`SceneRenderer::GetShadowMap`) of a layer per cascade the quality draws
-  (`RendererQualitySettings::ShadowCascades`; thumbnails draw one), made by the first frame with a shadowed sun and kept
-  across resizes; a zero viewport (a capture renderer between pictures, the editor's hidden Game view) releases it,
-  with the cascades' depth pyramids and cache, as it releases the render targets (a minimized window, whose frames are
-  skipped, keeps both).
+- The cascades are a layer each of one or two D32 arrays (`SceneRenderer::GetShadowMapLayer(cascade)`: "Sun shadows", "The
+  depth textures"), as many as the quality draws (`RendererQualitySettings::ShadowCascades`; thumbnails draw one), made by
+  the first frame with a shadowed sun and kept across resizes; a zero viewport (a capture renderer between pictures, the
+  editor's hidden Game view) releases it, with the cascades' depth pyramids and cache, as it releases the render targets
+  (a minimized window, whose frames are skipped, keeps both).
 - Shadows: cascade depth ranges are fitted to the casters toward the light (casters beyond
   `c_MaxShadowCasterDistance` are pancaked onto the near plane), on the GPU on both paths (`Scene/CascadeFit.comp` writes
   `u_Cascades`, which the shadow and forward shaders read: never put cascade projections back into `FrameConstants`; the
@@ -7472,12 +7475,24 @@ lights, Post Process and the sky), and never a resolution below the output's.
   leave after the range reads.
 - **The depth ranges** (`SceneRenderer::GetShadowRanges`): an R32_UINT array of a layer per cascade and three levels of
   cells of 4, 8 and 16 texels, each `(ceil(nearest * 65535) << 16) | floor(farthest * 65535)` (reversed-Z: nearest is the
-  largest), rounded outward. `Scene/ShadowRanges.comp` builds level 0 from the shadow map and its `Downsample` variant
-  the others, in `GPU.Shadows` right after the layers are drawn: every layer on the CPU path, the drawn ones on the
-  GPU-driven path (`LayerMask`), so a kept layer keeps its ranges: they belong to the cascade cache, made and released
-  with the shadow map (`CreateShadowRanges` in `EnsureShadowMap`, `ReleaseShadowMap`; a failure fails the map). Scene
-  slots: SRV 32 the ranges, 33 the blue-noise tile (the shadow pass's sets bind a dummy at 32). The filter changes how
-  shadows are read, not how casters are drawn: no cache key changed.
+  largest), rounded outward. `Scene/ShadowRanges.comp` builds level 0 from the shadow map (four gathers a cell: 16 loads
+  took 0.18 ms longer over five 8192 cascades) and its `Downsample` variant the others, in `GPU.Shadows` right after the
+  layers are drawn: every layer on the CPU path, the drawn ones on the GPU-driven path (`LayerMask`), so a kept layer keeps
+  its ranges: they belong to the cascade cache, made and released with the shadow maps (`CreateShadowRanges` in
+  `EnsureShadowMap`, `ReleaseShadowMap`; a failure fails the maps). Level 0 is a dispatch per depth texture (below), whose
+  binding set writes only its cascades' layers. Scene slots: SRV 32 the ranges, 33 the blue-noise tile (the shadow pass's
+  sets bind a dummy at 32). The filter changes how shadows are read, not how casters are drawn: no cache key changed.
+- **The depth textures** stay below 1 GiB each (`ShadowCascades::c_MapTextureByteLimit`): the cascades share one array while
+  it is smaller, else two (`ShadowCascades::GetNearMapLayers`: 3 + 2 layers of 8192). On the RTX 5090 (driver 621.01) a
+  D32 texture of 1 GiB or more is cleared, drawn and read at full memory bandwidth, as if its depth were not compressed:
+  five 8192 layers in one texture took 4.2 ms of `GPU.Shadows` in the First Person sample, in two 0.71 ms, with the same
+  pixels. Only the size matters, not the layers or the resolution, so **keep every new large depth target below 1 GiB**
+  too. Everything on the CPU that names a map (framebuffers, clears, tests) asks `SceneRenderer::GetShadowMapLayer(cascade)`
+  for its texture and layer; in shaders only `CompareShadowMap` chooses (`u_ShadowMap`, scene SRV 7, and `u_ShadowMapFar`,
+  SRV 85, from cascade `ShadowBias.w` on; one texture is bound to both). The two are one thing to what keeps them: made and
+  released together, compared together by the cascade cache's key and the binding sets (`GetBoundShadowMaps`), and when
+  either cannot be allocated both halve (`GPU.SceneRenderer.ShadowCascades` and `.Quality`, which set
+  `SceneRendererSpecification::ShadowMapByteLimit` and `MaxSecondShadowMapSize`).
 - **Biases** stay as they were: the rasterizer's slope bias, the light's 1-texel depth bias and 1.5-texel normal offset
   (texel-relative, so they follow the resolution) and the receiver plane bias; `GPU.SceneRenderer.Shadows` checks for
   acne at 1024, 2048 and 4096 texels with and without the light's biases, and `ShadowFilter` that contacts recede at
@@ -7579,11 +7594,13 @@ lights, Post Process and the sky), and never a resolution below the output's.
     0.7.0 where its fit had crowded a few receivers: the Physics Playground's and Third-Person's high editor views (0.57
     and 0.31 to 0.96, still under a pixel), the showcase's shot 5 past a door post 0.3 m away (0.88 to 1.48, p90 1.24 to
     2.09; four cascades: 2.28 and 9.93) and its macro shot of what lies within 0.5 m at 30 degrees (1.24 to 8.35; four
-    cascades: 15.3; no shadow edge shows in it). The cost is memory: five 8192 layers take 1.25 GiB, with about 106 MiB
-    of depth ranges beside; in time the 100,000-cube 4K perf case redraws every cascade in 2.81 ms at High (four
-    cascades: 2.49; 0.7.0's fit at 4096: 2.68; the near cascade's clear, depth ranges and casters cost the 0.32 ms) and
-    0.36 ms at Medium (1.80: the fit spread all four cascades over the grid; the spheres hold only its near part in the
-    first ones).
+    cascades: 15.3; no shadow edge shows in it). The cost is memory: five 8192 layers take 1.25 GiB (in two textures: "The
+    depth textures"), with about 106 MiB of depth ranges beside. In time the 100,000-cube 4K perf case redraws every
+    cascade in 1.21 ms at High and in 0.35 ms at Medium. At High one depth texture, with the ranges built by loads, took
+    2.60 ms (0.32 less with four cascades instead of five); at Medium 0.7.0's fit took 1.80 ms, since it spread all four
+    cascades over the grid, whose near part alone the first spheres hold. Compare `GPU.Prepass` before comparing two runs:
+    some runs of one build draw all geometry about 1.35 times slower, the prepass too (0.94 for 0.68 ms), and then take 1.60
+    and 0.49 ms here.
   - **Caching:** the cascade cache's keys hold the camera, the light and the boxes (`PrepareShadowCache`), so a moving camera
     draws its layers again (their squares moved, and the casters' levels of detail follow the camera) and a still one keeps
     them (TAA's jitter is in the projection, which the keys do not hold). Squares moving texel by texel keep the visibility
@@ -7606,7 +7623,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
   four at a time (5-16% slower in registers), the reduction beside the mask's passes (graphics and compute work on one
   queue do not overlap). The comparisons take level 0 by LOD (`SampleCmpLevelZero`): sampling the
   array with zero gradients made the evaluation cost 2.2-2.4 times as much. `PerfGPU.Renderer.ScreenShadows4K*` and
-  `ShadowRedraw4K*` (provisional) measure it on 100,000 shadowed cubes.
+  `ShadowRedraw4K*` measure it on 100,000 shadowed cubes.
 - **Transparent surfaces** are not in the prepass: `Forward.frag`'s transparent and glass variants call
   `SampleDirectionalShadow`, the same filter per pixel, without the blur (and without contact shadows). A change to how
   the sun's shadow reaches surfaces changes both.
