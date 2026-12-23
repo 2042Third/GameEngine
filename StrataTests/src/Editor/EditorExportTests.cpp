@@ -624,12 +624,27 @@ TEST_SUITE("Editor.Export")
 		EditorCommandRegistry commands;
 		RunCommandToCompletion(context, commands, "project.openSample",
 			{ { "sample", "Tetris" }, { "directory", FileSystem::ToUTF8(root / "Copy") }, { "name", "Falling Blocks" } });
-		// The files and the manifest of an export without the runtime.
+		// Any file stands in for the runtime (on Windows an executable, which the export stamps), with its notices beside it.
+		const std::filesystem::path runtime = root / "Runtime" / "FakeRuntime.bin";
+		REQUIRE(FileSystem::CreateDirectories(runtime.parent_path()));
+#if defined(ST_PLATFORM_WINDOWS)
+		REQUIRE(FileSystem::WriteBytes(runtime, Tests::BuildTestPEImage()));
+		const std::string extension = ".exe";
+#else
+		REQUIRE(FileSystem::WriteText(runtime, "runtime"));
+		const std::string extension;
+#endif
+		REQUIRE(FileSystem::WriteText(runtime.parent_path() / "ThirdPartyNotices.md", "notices"));
+		// The program, the files and the manifest of an export.
 		const auto check = [&](const std::string& name, const std::string& directory)
 		{
 			CAPTURE(name);
 			const nlohmann::json exported = RunCommandToCompletion(context, commands, "project.export",
-				{ { "directory", FileSystem::ToUTF8(root / directory) }, { "includeRuntime", false } });
+				{ { "directory", FileSystem::ToUTF8(root / directory) }, { "runtime", FileSystem::ToUTF8(runtime) } });
+			const std::filesystem::path executable = root / directory / FileSystem::FromUTF8(name + extension);
+			REQUIRE(exported["executable"].is_string());
+			CHECK(FileSystem::FromUTF8(exported["executable"].get<std::string>()) == executable);
+			CHECK(FileSystem::IsRegularFile(executable));
 			const std::optional<GameManifest> manifest = GameManifest::Load(root / directory / FileSystem::FromUTF8(name + ".stgame"), &error);
 			REQUIRE_MESSAGE(manifest, error);
 			CHECK(manifest->Name == name);

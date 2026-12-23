@@ -776,6 +776,37 @@ TEST_SUITE("Editor.ProjectSettings")
 		context.GetProjectFileWriter()->SetTestHook({});
 	}
 
+	TEST_CASE("The recent projects follow a file that was moved although its write failed, and a renamed project whose file is gone gets a new one")
+	{
+		SettingsHarness project("ProjectRenameUnwritten");
+		EditorContext& context = project.Context;
+		const std::filesystem::path directory = project.ProjectFile.parent_path();
+		const auto recent = [&]()
+		{
+			const nlohmann::json projects = project.Run("editor.recentProjects")["projects"];
+			REQUIRE(projects.size() == 1);
+			return FileSystem::ToUTF8(FileSystem::FromUTF8(projects[0]["path"].get<std::string>()).filename());
+		};
+		// A directory in the project file's place: it moves to the new name, where no file can then be written.
+		project.BlockProjectFile();
+		project.Run("project.rename", { { "name", "Star Quest" } });
+		REQUIRE(project.WaitForWrites());
+		CHECK(context.GetProjectFileState() == SettingsFileState::Unwritten);
+		REQUIRE(FileSystem::IsDirectory(directory / "Star Quest.stproj"));
+		std::error_code error;
+		std::filesystem::remove_all(directory / "Star Quest.stproj", error);
+		REQUIRE_FALSE(error);
+		// The list shows projects whose file is there: a file at the new name shows that the entry leads to it.
+		REQUIRE(FileSystem::WriteText(directory / "Star Quest.stproj", "a project"));
+		CHECK(recent() == "Star Quest.stproj");
+		REQUIRE(FileSystem::Remove(directory / "Star Quest.stproj"));
+		project.Run("project.rename", { { "name", "Lost And Found" } });
+		REQUIRE(project.WaitForWrites());
+		CHECK(context.GetProjectFileState() == SettingsFileState::Written);
+		CHECK(FileSystem::IsRegularFile(directory / "Lost And Found.stproj"));
+		CHECK(recent() == "Lost And Found.stproj");
+	}
+
 	TEST_CASE("project.rename reports the saves the old name's players keep")
 	{
 		const std::filesystem::path players = CreateTemporaryDirectory("ProjectRenamePlayers");
@@ -800,6 +831,27 @@ TEST_SUITE("Editor.ProjectSettings")
 		const nlohmann::json renamed = RunCommandToCompletion(context, commands, "project.rename", { { "name", "New Game" } });
 		CHECK(renamed["saves"]["count"] == 2);
 		CHECK(FileSystem::FromUTF8(renamed["saves"]["directory"].get<std::string>()) == saves);
+
+		// Only the case differs: where that is one directory, the game still finds its saves and nothing is reported.
+		RunCommandToCompletion(context, commands, "project.rename", { { "name", "Old Game" } });
+		const bool oneDirectory = FileSystem::IsSameFile(players / "Old Game", players / "OLD GAME");
+		CHECK(RunCommandToCompletion(context, commands, "project.rename", { { "name", "OLD GAME" } })["saves"].is_null() == oneDirectory);
+	}
+
+	TEST_CASE("The editor looks for a game's saves where the game keeps them")
+	{
+		const std::optional<std::filesystem::path> players = EditorContext::GetDefaultPlayerDataDirectory();
+		if (!players)
+		{
+			MESSAGE("The editor has no data directory yet, whose parent the games' lie in");
+			return;
+		}
+		const std::string name = "Strata Test: Rename";
+		const std::optional<std::filesystem::path> kept = SaveDirectory::ForGame(name)->GetSaveDirectory();
+		REQUIRE(kept);
+		CHECK(SaveDirectory::GetGameDirectory(*players, name) == *kept);
+		std::error_code ignored;
+		std::filesystem::remove(kept->parent_path(), ignored); // Asking created the game's directory
 	}
 
 	TEST_CASE("project.setGameInfo refuses a sub-asset texture and an icon source it cannot convert")

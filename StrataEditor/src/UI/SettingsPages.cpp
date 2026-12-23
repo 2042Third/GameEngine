@@ -259,6 +259,8 @@ namespace Strata
 						const std::string probe = fmt::format("ProjectSettings.Game.{}", field.Property.Name);
 						UI::PropertyLabel(field.Property.DisplayName, field.Property.Tooltip, probe);
 						options.ProbeKey = probe;
+						// Without a title the game shows the project's name.
+						options.TextHint = &field == &m_TextFields.front() ? std::string_view(config.Name) : std::string_view();
 						ImGui::PushID(static_cast<int>(index));
 						if (DrawPropertyWidget(field.Property, field.Value, scene, options).Finished)
 							edited = index;
@@ -475,8 +477,8 @@ namespace Strata
 		m_Entries.clear();
 		if (m_Kind == SettingsWindowKind::Project)
 		{
-			m_Entries.push_back({ c_GamePage, "Game", "Project", "The scene the game starts with, the one it plays while that loads, and the "
-				"game's title, version, company and icon.", {}, nullptr });
+			m_Entries.push_back({ c_GamePage, "Game", "Project", "The project's name, the scene the game starts with, the one it plays while that "
+				"loads, and the game's title, version, company and icon.", {}, nullptr });
 			m_Entries.push_back({ c_ExportPage, "Export", "Project", "What pruned exports keep although no scene uses it.", {}, nullptr });
 		}
 		const SettingsScope scope = m_Kind == SettingsWindowKind::Project ? SettingsScope::Project : SettingsScope::User;

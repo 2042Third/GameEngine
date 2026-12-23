@@ -101,13 +101,6 @@ namespace Strata
 			}
 		};
 
-		// Whether two paths name one file of the disk (false when either is missing).
-		bool IsSameFile(const std::filesystem::path& a, const std::filesystem::path& b)
-		{
-			std::error_code error;
-			return std::filesystem::equivalent(a, b, error) && !error;
-		}
-
 		std::optional<Sha256Digest> HashFile(const std::filesystem::path& path)
 		{
 			const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(path);
@@ -292,7 +285,7 @@ namespace Strata
 		bool IsFree(const std::filesystem::path& file) const
 		{
 			const std::scoped_lock lock(m_Mutex);
-			return !FileSystem::Exists(file) || IsSameFile(file, m_Path);
+			return file == m_Path || !FileSystem::Exists(file) || FileSystem::IsSameFile(file, m_Path);
 		}
 
 		// Moves the file to its project's new name, so that its directory never holds two project files: at once when it is
@@ -303,19 +296,16 @@ namespace Strata
 			const std::scoped_lock lock(m_Mutex);
 			if (m_Path == file)
 				return true;
-			if (FileSystem::Exists(file) && !IsSameFile(file, m_Path))
+			if (FileSystem::Exists(file) && !FileSystem::IsSameFile(file, m_Path))
 			{
 				if (outError)
 					*outError = fmt::format("'{}' already exists", FileSystem::ToUTF8(file));
 				return false;
 			}
-			std::error_code error;
-			if (FileSystem::Exists(m_Path))
-				std::filesystem::rename(m_Path, file, error);
-			if (error)
+			if (FileSystem::Exists(m_Path) && !FileSystem::Rename(m_Path, file))
 			{
 				if (outError)
-					*outError = fmt::format("Could not rename '{}' to '{}': {}", FileSystem::ToUTF8(m_Path), FileSystem::ToUTF8(file.filename()), error.message());
+					*outError = fmt::format("Could not rename '{}' to '{}' (is it open in another program?)", FileSystem::ToUTF8(m_Path), FileSystem::ToUTF8(file.filename()));
 				return false;
 			}
 			m_Path = file;
@@ -445,20 +435,19 @@ namespace Strata
 
 	void EditorContext::OnProjectFileWritten(const std::string& error)
 	{
-		if (error.empty())
+		// A renamed project keeps its place in the recent projects, under its new name and file once the file is there: also when
+		// the write failed after it moved the file, which then holds the old name still.
+		const std::filesystem::path onDisk = m_ProjectFileOnDisk->Get();
+		const std::string name = error.empty() ? m_Project->GetConfig().Name : m_ListedProject.Name;
+		if (onDisk != m_ListedProject.File || name != m_ListedProject.Name)
 		{
-			// A renamed project keeps its place in the recent projects, under its new name and file once the file is there.
-			const std::filesystem::path file = m_ProjectFileOnDisk->Get();
-			const std::string& name = m_Project->GetConfig().Name;
-			if (file != m_ListedProject.File || name != m_ListedProject.Name)
-			{
-				m_RecentProjects.Remove(m_ListedProject.File);
-				m_RecentProjects.Add(name, file);
-				m_ListedProject.Name = name;
-				m_ListedProject.File = file;
-			}
-			return;
+			m_RecentProjects.Remove(m_ListedProject.File);
+			m_RecentProjects.Add(name, onDisk);
+			m_ListedProject.Name = name;
+			m_ListedProject.File = onDisk;
 		}
+		if (error.empty())
+			return;
 		const std::string file = FileSystem::ToUTF8(m_Project->GetProjectFile().filename());
 		ST_ERROR("Writing the project file '{}' failed: {} (the change is kept in memory; the next change or project.save writes it again)", file,
 			error);

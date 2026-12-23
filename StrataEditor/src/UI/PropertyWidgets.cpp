@@ -1431,7 +1431,7 @@ namespace Strata
 				if (multiLine)
 					result.Changed = ImGui::InputTextMultiline("##Value", &shown, ImVec2(-FLT_MIN, ImGui::GetTextLineHeight() * 4.0f));
 				else
-					result.Changed = ImGui::InputTextWithHint("##Value", options.Mixed ? c_MixedText : "", &shown);
+					result.Changed = ImGui::InputTextWithHint("##Value", options.Mixed ? c_MixedText : std::string(options.TextHint).c_str(), &shown);
 				if (result.Changed)
 					text = shown;
 				result.Finished = ImGui::IsItemDeactivatedAfterEdit();
@@ -1446,6 +1446,8 @@ namespace Strata
 				}
 				if (!options.ProbeKey.empty())
 					UI::ItemProbe::Record(options.ProbeKey, true, 0, mixedHint ? std::string_view(c_MixedText) : std::string_view(shown));
+				if (!options.ProbeKey.empty() && !multiLine && !options.Mixed && shown.empty() && !options.TextHint.empty())
+					UI::ItemProbe::Record(std::string(options.ProbeKey) + ".Hint", true, 0, options.TextHint);
 				continuous = true;
 				break;
 			}

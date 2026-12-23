@@ -265,6 +265,14 @@ TEST_SUITE("Editor.Samples")
 		CHECK(ProjectSamples::GetDefaultName(listed, copy / "CON") == "Tetris");
 		CHECK(ProjectSamples::Copy(listed, copy.parent_path() / "Bad", "a/b", &error).empty());
 		CHECK_FALSE(FileSystem::Exists(copy.parent_path() / "Bad"));
+
+		// A name whose file the sample has already (its own, of another project): the copy fails and leaves nothing behind.
+		REQUIRE(FileSystem::CreateDirectories(samples / "Tetris" / "Taken.stproj"));
+		REQUIRE(FileSystem::WriteText(samples / "Tetris" / "Taken.stproj" / "File.txt", "in the way"));
+		error.clear();
+		CHECK(ProjectSamples::Copy(listed, copy.parent_path() / "Taken", "Taken", &error).empty());
+		CHECK_FALSE(error.empty());
+		CHECK_FALSE(FileSystem::Exists(copy.parent_path() / "Taken"));
 	}
 
 	TEST_CASE("project.openSample refuses what it cannot do and changes nothing")

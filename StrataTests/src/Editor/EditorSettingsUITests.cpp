@@ -272,7 +272,11 @@ TEST_SUITE("Editor.UI.ProjectSettings")
 		REQUIRE(editor.ReplaceText("RenameProject.Name", "Star Quest"));
 		editor.Frames(1);
 		REQUIRE(IsDrawn("RenameProject.Saves"));
-		CHECK(UI::ItemProbe::Find("RenameProject.Saves")->Text.find("1 save of \"Game\"") != std::string::npos);
+		// The folder's name as the game makes it, on lines of its own, and what to do about it.
+		const std::string saves = UI::ItemProbe::Find("RenameProject.Saves")->Text;
+		CHECK_MESSAGE(saves.find("exported as \"Game\" has 1 save") != std::string::npos, saves);
+		CHECK_MESSAGE(saves.find("rename that folder to \"Star Quest\"") != std::string::npos, saves);
+		CHECK_MESSAGE(saves.find("Saves") == std::string::npos, saves);
 		REQUIRE(editor.Click("RenameProject.Rename"));
 		editor.Frames(2);
 		CHECK_FALSE(editor.Layer->GetProjectDialogs().IsOpen());
@@ -288,6 +292,87 @@ TEST_SUITE("Editor.UI.ProjectSettings")
 		editor.Frames(1);
 		CHECK_FALSE(editor.Layer->GetProjectDialogs().IsOpen());
 		CHECK(editor.Context().GetProject()->GetConfig().Name == "Star Quest");
+	}
+
+	TEST_CASE("Rename Project takes a name typed at once, says why it cannot take one, and goes with its project")
+	{
+		HarnessEditor editor;
+		editor.Frames(1);
+		CreateProject(editor, "ProjectSettingsRenameKeyboard");
+		const std::filesystem::path directory = editor.Context().GetProject()->GetProjectDirectory();
+		REQUIRE(FileSystem::WriteText(directory / "Taken.stproj", "someone else's"));
+		const auto open = [&editor]()
+		{
+			editor.Run("editor.showDialog", { { "dialog", "renameProject" } });
+			editor.Frames(4);
+			REQUIRE(IsDrawn("RenameProject.Rename"));
+		};
+		const auto problem = [&editor](std::string_view name)
+		{
+			REQUIRE(editor.ReplaceText("RenameProject.Name", name));
+			editor.Frames(1);
+			CHECK_FALSE(UI::ItemProbe::Find("RenameProject.Rename")->Enabled);
+			REQUIRE(IsDrawn("RenameProject.Problem"));
+			return UI::ItemProbe::Find("RenameProject.Problem")->Text;
+		};
+		open();
+		// The name is selected: the first letter replaces it, and Enter renames.
+		editor.Harness.TypeText("Star Quest");
+		editor.Frames(1);
+		Press(editor, ImGuiKey_Enter);
+		CHECK_FALSE(editor.Layer->GetProjectDialogs().IsOpen());
+		CHECK(editor.Context().GetProject()->GetConfig().Name == "Star Quest");
+
+		open();
+		CHECK(problem("Taken").find("\"Taken.stproj\"") != std::string::npos);
+		CHECK(problem("a/b").starts_with("The name becomes file names"));
+		CHECK(FileSystem::ReadText(directory / "Taken.stproj") == "someone else's");
+		// An agent closes the project: the dialog goes, and none opens without one.
+		editor.Run("project.close");
+		editor.Frames(3);
+		CHECK_FALSE(editor.Layer->GetProjectDialogs().IsOpen());
+		CHECK_FALSE(editor.Layer->GetCommands().Execute(editor.Context(), "editor.showDialog", { { "dialog", "renameProject" } }).Success);
+	}
+
+	TEST_CASE("Without a title the Game page shows the name the game takes")
+	{
+		HarnessEditor editor;
+		editor.Frames(1);
+		CreateProject(editor, "ProjectSettingsTitleHint");
+		OpenProjectSettings(editor);
+		REQUIRE(UI::ItemProbe::Find("ProjectSettings.Game.Title.Hint").has_value());
+		CHECK(UI::ItemProbe::Find("ProjectSettings.Game.Title.Hint")->Text == "Game");
+		editor.Run("project.setGameInfo", { { "title", "Star Quest" } });
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("ProjectSettings.Game.Title.Hint").has_value());
+	}
+
+	TEST_CASE("The Export dialog suggests a folder named after the project, and keeps one the person chose")
+	{
+		HarnessEditor editor;
+		editor.Frames(1);
+		CreateProject(editor, "ExportFolder");
+		const std::filesystem::path parent = editor.Context().GetProject()->GetProjectDirectory().parent_path();
+		const auto directory = [&editor]()
+		{
+			REQUIRE(editor.Click("Toolbar.Export"));
+			editor.Frames(3);
+			const std::optional<UI::ItemProbe::Item> field = UI::ItemProbe::Find("Export.Directory");
+			REQUIRE(field);
+			REQUIRE(editor.Click("Export.Cancel"));
+			editor.Frames(2);
+			return FileSystem::FromUTF8(field->Text);
+		};
+		CHECK(directory() == parent / "Game Build");
+		editor.Run("project.rename", { { "name", "Star Quest" } });
+		CHECK(directory() == parent / "Star Quest Build");
+		REQUIRE(editor.Click("Toolbar.Export"));
+		editor.Frames(3);
+		REQUIRE(editor.ReplaceText("Export.Directory", FileSystem::ToUTF8(parent / "Mine")));
+		REQUIRE(editor.Click("Export.Cancel"));
+		editor.Frames(2);
+		editor.Run("project.rename", { { "name", "Other" } });
+		CHECK(directory() == parent / "Mine");
 	}
 
 	TEST_CASE("The Game page sets the icon through the asset picker")

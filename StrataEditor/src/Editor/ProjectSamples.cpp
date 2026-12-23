@@ -53,11 +53,9 @@ namespace Strata
 			if (identity.File != project->GetProjectFile())
 			{
 				// Moved rather than written anew beside the old one: a directory holds one project file.
-				std::error_code error;
-				std::filesystem::rename(project->GetProjectFile(), identity.File, error);
-				if (error)
+				if (!FileSystem::Rename(project->GetProjectFile(), identity.File))
 				{
-					outError = fmt::format("'{}' could not be renamed ({})", FileSystem::ToUTF8(project->GetProjectFile()), error.message());
+					outError = fmt::format("'{}' could not be renamed", FileSystem::ToUTF8(project->GetProjectFile()));
 					return {};
 				}
 			}

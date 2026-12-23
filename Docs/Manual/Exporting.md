@@ -17,8 +17,8 @@ explains how the engine does it.
 
 **File > Export Game...** (or the toolbar's **Export** button) opens the dialog:
 
-- **Directory**: the folder the game is written to, created if needed (**Browse...** picks one). It starts as `<project>
-  Build` beside the project's folder, and must lie outside the project, on a local drive.
+- **Directory**: the folder the game is written to, created if needed (**Browse...** picks one). It starts as
+  `<project's name> Build` beside the project's folder, and must lie outside the project, on a local drive.
 - The **window** the game opens, in pixels (1280 x 720 by default), and **Fullscreen** to start in fullscreen.
 - **Loading scene**: a scene the game shows while its start scene loads, such as a title card with a progress bar; None
   shows nothing but the window.

@@ -21,6 +21,7 @@
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/Log.h>
 #include <Strata/Core/Platform.h>
+#include <Strata/Core/SaveFiles.h>
 #include <Strata/Project/Project.h>
 
 #include <imgui.h>
@@ -45,7 +46,7 @@ namespace Strata
 		constexpr float c_SampleDialogWidthInFontSizes = 32.0f;
 		// Suggested names count up to here before giving up on a free one.
 		constexpr int c_MaxNameSuffix = 999;
-		constexpr const char* c_InvalidNameText = "The name becomes a folder and a file name: leave out <>:\"/\\|?*, spaces or a dot at the end, and names such as CON.";
+		constexpr const char* c_InvalidNameText = "leave out <>:\"/\\|?*, spaces or a dot at the end, and names such as CON.";
 
 		const char* GetTemplateIcon(std::string_view id)
 		{
@@ -97,11 +98,44 @@ namespace Strata
 			ImGui::PopFont();
 		}
 
+		// A path in the outcome's font as lines of at most `width` that end after its separators: ImGui breaks lines at spaces, and
+		// a word longer than a line anywhere.
+		std::string BreakPath(const std::filesystem::path& path, float width)
+		{
+			const std::string text = UI::DisplayPath(path);
+			UI::PushFont(UI::EditorFont::Regular, UI::TextSize::Caption);
+			std::string lines;
+			size_t line = 0;
+			size_t begin = 0;
+			while (begin < text.size())
+			{
+				const size_t separator = text.find_first_of("/\\", begin);
+				const size_t end = separator == std::string::npos ? text.size() : separator + 1;
+				if (begin > line && ImGui::CalcTextSize(text.data() + line, text.data() + end).x > width)
+				{
+					lines.append(text, line, begin - line).append("\n");
+					line = begin;
+				}
+				begin = end;
+			}
+			lines.append(text, line, std::string::npos);
+			ImGui::PopFont();
+			return lines;
+		}
+
 		// Cancel and the primary button at the right end of the dialog's width.
 		void PlaceDialogButtons(float width, const char* cancel, const char* confirm)
 		{
 			const float buttons = UI::DialogButtonWidth(cancel) + ImGui::GetStyle().ItemSpacing.x + UI::DialogButtonWidth(confirm);
 			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(width - buttons, 0.0f));
+		}
+
+		// The name is what a person types first: its field, drawn next, takes the keyboard with its text selected when the dialog
+		// appears.
+		void FocusNameField()
+		{
+			if (ImGui::IsWindowAppearing())
+				ImGui::SetKeyboardFocusHere();
 		}
 
 		// Runs a command that finishes at once; the error of a failure goes to outError.
@@ -313,6 +347,7 @@ namespace Strata
 		}
 		ImGui::Spacing();
 
+		FocusNameField();
 		UI::TextField("NewProject.Name", "Name", m_Name, "Project name", width);
 		bool submit = ImGui::IsItemDeactivated() && IsEnterPressed();
 		submit |= DrawLocationField(width);
@@ -396,6 +431,7 @@ namespace Strata
 		ImGui::Spacing();
 		ImGui::Spacing();
 
+		FocusNameField();
 		UI::TextField("OpenSample.Name", "Name", m_Name, "What your copy is called", width);
 		bool submit = ImGui::IsItemDeactivated() && IsEnterPressed();
 		submit |= DrawLocationField(width);
@@ -470,6 +506,7 @@ namespace Strata
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		const float width = ImGui::GetFontSize() * c_SampleDialogWidthInFontSizes;
 
+		FocusNameField();
 		UI::TextField("RenameProject.Name", "Name", m_Name, "Project name", width);
 		bool submit = ImGui::IsItemDeactivated() && IsEnterPressed();
 		// Null once the project went (it closes with the frame).
@@ -485,19 +522,25 @@ namespace Strata
 			if (m_Name.empty())
 				m_RenameProblem = "Enter a name.";
 			else if (!Project::IsValidName(m_Name))
-				m_RenameProblem = c_InvalidNameText;
+				m_RenameProblem = std::string("The name becomes file names: ") + c_InvalidNameText;
 			else if (!editor.IsProjectFileFree(identity.File))
 				m_RenameProblem = fmt::format("The project's folder already holds a \"{}\": choose another name.", FileSystem::ToUTF8(identity.File.filename()));
 			else if (const std::optional<PlayerSaves> saves = FindSavesLeftBehind(editor, current, m_Name))
-				m_RenameWarning = fmt::format("{} of \"{}\" on this machine {} in {}: the renamed game does not find {}.", saves->Count == 1 ? "1 save"
-					: fmt::format("{} saves", saves->Count), current, saves->Count == 1 ? "stays" : "stay", UI::DisplayPath(saves->Directory),
-					saves->Count == 1 ? "it" : "them");
+			{
+				m_RenameWarning = fmt::format("The game exported as \"{}\" has {} on this computer, beside its players' options and controls, in\n{}\n"
+					"The renamed game does not find them. To keep them, rename that folder to \"{}\" as well.", current,
+					saves->Count == 1 ? std::string("1 save") : fmt::format("{} saves", saves->Count), BreakPath(saves->Directory.parent_path(), width),
+					SaveFiles::MakeGameDirectoryName(m_Name));
+			}
 		}
 		ImGui::Spacing();
 		if (!m_Error.empty())
 			Outcome(m_Error, colors.Error, width);
 		else if (!m_RenameProblem.empty())
+		{
 			Outcome(m_RenameProblem, colors.Warning, width);
+			UI::ItemProbe::Record("RenameProject.Problem", true, ImGui::GetColorU32(colors.Warning), m_RenameProblem);
+		}
 		else
 			Outcome(fmt::format("Renames the project file; the game you export and the folder of its players' saves take the name too. The project's folder "
 				"and its script module keep theirs{}.", project && !project->GetConfig().Game.Title.empty()
@@ -570,7 +613,7 @@ namespace Strata
 		else if (folderName.empty())
 			problem = "Enter a name.";
 		else if (!Project::IsValidName(folderName))
-			problem = c_InvalidNameText;
+			problem = std::string("The name becomes a folder and a file name: ") + c_InvalidNameText;
 		else
 		{
 			target = location / FileSystem::FromUTF8(folderName);

@@ -52,7 +52,9 @@ beside it.
 In the launcher, Open Sample > First Person Kit makes a copy of it: type your game's name, which the project, the
 exported game and its saves folder get, and choose the folder it goes into (or `project.openSample {"sample":
 "FirstPerson", "directory": "<new folder>", "name": "<Game>"}`). Project Settings > Game > Rename... changes the name
-later. Press Play, which builds the scripts first. The game starts in the main menu; to start in the level, open
+later. The large title and the line under it that the main menu shows are texts of your own to write: the entities
+Title and Subtitle in `Prefabs/Menus/MainMenu.stprefab`; the exported game's icon is Project Settings > Game > Icon.
+Press Play, which builds the scripts first. The game starts in the main menu; to start in the level, open
 `Scenes/Level.stscene` and press Play.
 
 To start your own game from it, keep the scripts and drop `Prefabs/Player.stprefab` and the three menus of

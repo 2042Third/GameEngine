@@ -61,6 +61,9 @@ namespace Strata
 		// Asset and entity properties: what the field says, dimmed, while it is empty (default "None"), e.g. the asset used in its
 		// place or what an empty reference stands for (a joint's Body A: "World"); the entity list's first row says it too.
 		std::string_view NoneLabel;
+		// Single-line text: what the field says, dimmed, while it is empty, e.g. the name used in its place. Recorded as
+		// "<ProbeKey>.Hint" while it shows.
+		std::string_view TextHint;
 		// Asset and entity properties: room the caller keeps after the field's clear button for buttons of its own (UI units).
 		float TrailingWidth = 0.0f;
 		// Rotations: the Euler angles (degrees) to show for the value, which give it (the Inspector passes the angles last typed

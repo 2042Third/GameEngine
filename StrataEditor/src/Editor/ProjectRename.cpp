@@ -2,6 +2,7 @@
 
 #include "Editor/EditorContext.h"
 
+#include <Strata/Core/FileSystem.h>
 #include <Strata/Core/Log.h>
 #include <Strata/Core/SaveFiles.h>
 
@@ -60,6 +61,9 @@ namespace Strata
 			return std::nullopt;
 		PlayerSaves saves;
 		saves.Directory = SaveDirectory::GetGameDirectory(context.GetPlayerDataDirectory(), gameName);
+		// Where the file system ignores case, a change of case leaves the game its directory.
+		if (FileSystem::IsSameFile(saves.Directory, SaveDirectory::GetGameDirectory(context.GetPlayerDataDirectory(), newName)))
+			return std::nullopt;
 		saves.Count = SaveFiles::List(saves.Directory).size();
 		return saves.Count > 0 ? std::optional<PlayerSaves>(std::move(saves)) : std::nullopt;
 	}

@@ -663,6 +663,31 @@ TEST_SUITE("Editor.Launcher")
 		CHECK(off->Color == UI::ToColorU32(colors.TextSecondary));
 	}
 
+	TEST_CASE("New Project and Open Sample take a name typed at once: the field has the keyboard and its text is selected")
+	{
+		const std::filesystem::path location = CreateTemporaryDirectory("LauncherTypedName");
+		HarnessEditor editor({}, {}, MakeIniLocation(location));
+		editor.Frames(2);
+		const auto typeAndEnter = [&editor](std::string_view name)
+		{
+			editor.Frames(4);
+			editor.Harness.TypeText(name);
+			editor.Frames(1);
+			editor.Harness.SetKey(ImGuiKey_Enter, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(ImGuiKey_Enter, false);
+			editor.Frames(3);
+			REQUIRE(editor.Context().HasProject());
+			CHECK(editor.Context().GetProject()->GetConfig().Name == name);
+			editor.Run("project.close");
+			editor.Frames(2);
+		};
+		REQUIRE(editor.Click("Welcome.NewProject"));
+		typeAndEnter("Typed Game");
+		REQUIRE(editor.Click("Welcome.Sample.Tetris"));
+		typeAndEnter("Typed Copy");
+	}
+
 	TEST_CASE("The launcher's sections share one grid and one right edge, centered in the main area")
 	{
 		const std::filesystem::path root = CreateTemporaryDirectory("LauncherGrid");
