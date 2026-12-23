@@ -1822,31 +1822,34 @@ namespace Strata
 
 	void InspectorPanel::DrawRoomHaze(EditorPanelContext& panelContext, std::span<const Entity> entities)
 	{
-		// The Problems panel's hint, for the selected probes among its rooms.
 		const RoomHazeWatch& haze = panelContext.Context.GetRoomHaze();
 		std::vector<std::string> names;
-		nlohmann::json rooms = nlohmann::json::array();
+		std::vector<UUID> rooms;
 		for (const Entity entity : entities)
 		{
 			if (!haze.Contains(entity.GetUUID()))
 				continue;
 			names.push_back(entity.GetName());
-			rooms.push_back(UUIDToJson(entity.GetUUID()));
+			rooms.push_back(entity.GetUUID());
 		}
-		if (names.empty())
+		if (rooms.empty())
 			return;
 		const std::string text = RoomHaze::Describe(haze.GetAir(), names);
+		ImGui::TextColored(UI::GetThemeColors().Info, "%s", Icons::Haze);
+		ImGui::SameLine();
 		ImGui::PushTextWrapPos(0.0f);
-		ImGui::TextColored(UI::GetThemeColors().Warning, "%s", text.c_str());
+		ImGui::TextUnformatted(text.c_str());
 		ImGui::PopTextWrapPos();
 		UI::ItemProbe::Record("Inspector.ReflectionProbe.Haze", true, 0, text);
-		if (UI::ToolbarButton("Inspector.ReflectionProbe.KeepHazeOut", Icons::Haze, "Keep It Out", panelContext.Context.IsPlaying()
-			? "Stop playing to change the edited scene" : "Turn on Room: the haze and fog outside stop at the box's faces (one undo step). Bake afterwards"))
-			RunEditorCommand(panelContext.Context, panelContext.Commands, "lighting.keepHazeOut", { { "entities", rooms } });
+		const bool playing = panelContext.Context.IsPlaying();
+		if (UI::ToolbarButton("Inspector.ReflectionProbe.KeepHazeOut", Icons::Haze, "Keep It Out", playing ? "Stop playing to change the edited scene"
+			: "Turn on Room: the haze and fog outside stop at the box's faces (one undo step). Bake afterwards", UI::ButtonStyle { .Enabled = !playing, .Primary = true }))
+			EditorActions::KeepHazeOut(panelContext.Context, panelContext.Commands, rooms);
 	}
 
 	void InspectorPanel::DrawReflectionProbeBake(EditorPanelContext& panelContext, std::span<const Entity> entities)
 	{
+		DrawRoomHaze(panelContext, entities);
 		// Baking renders and writes from the edited scene: not while playing (lighting.bakeProbes refuses it too), nor while a bake
 		// of these probes runs (it refuses that too: its result would be overwritten). The running bake shows its progress.
 		const bool playing = panelContext.Context.IsPlaying();
@@ -1859,14 +1862,13 @@ namespace Strata
 		const char* busy = playing ? "Stop playing to bake: the bake renders the edited scene" : "Baking: wait until the bake finishes";
 		ImGui::BeginDisabled(playing || running.has_value());
 		const nlohmann::json probes = ToJson(entities);
-		DrawRoomHaze(panelContext, entities);
 		// Fit to Room fits one probe's box to the room around it (lighting.fitProbe), then bakes it until settled.
 		if (entities.size() == 1)
 		{
 			const char* fitTooltip = playing || running ? busy
 				: "Fit the box to the closed room the probe stands in (its faces at the far sides of the walls, the floor slab and the "
 				  "ceiling, the probe at the box's center, a blend within the walls; one undo step), then bake it until its light settles "
-				  "(one more)";
+				  "(one more). Turns on Room: outdoor haze and fog stay outside";
 			if (UI::ToolbarButton("Inspector.ReflectionProbe.Fit", Icons::ScanBox, "Fit to Room", fitTooltip)
 				&& !RunEditorCommand(panelContext.Context, panelContext.Commands, "lighting.fitProbe", { { "entity", probes.front() } }).is_null())
 			{

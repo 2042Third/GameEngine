@@ -1,10 +1,10 @@
 #include "Editor/RoomHaze.h"
 
-#include "Editor/SceneRaycast.h"
-
+#include <Strata/Core/JobSystem.h>
+#include <Strata/Core/Profiling.h>
 #include <Strata/Math/Ray.h>
+#include <Strata/Renderer/Mesh.h>
 #include <Strata/Renderer/RendererComponents.h>
-#include <Strata/Renderer/RoomList.h>
 #include <Strata/Renderer/SceneRenderer.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Scene.h>
@@ -15,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <optional>
+#include <unordered_set>
 #include <utility>
 
 namespace Strata
@@ -26,6 +27,7 @@ namespace Strata
 		// The points on each face the rays go to: a 3 x 3 grid at these shares of the face's half sizes.
 		constexpr float c_FacePoints[] = { -0.6f, 0.0f, 0.6f };
 		// A face is closed when at least this many of its 9 rays meet something: a wide doorway and a window beside it leave more.
+		constexpr uint32_t c_FaceRays = 9;
 		constexpr uint32_t c_ClosedRays = 5;
 		// A wall counts up to this far past the box, as a share of the way to its face and in meters: boxes drawn by hand end at
 		// the walls' inner surfaces.
@@ -38,8 +40,6 @@ namespace Strata
 			float Sign;
 		};
 		constexpr std::array<Face, 6> c_Faces = { Face { 1, 1.0f }, Face { 0, 1.0f }, Face { 0, -1.0f }, Face { 2, 1.0f }, Face { 2, -1.0f }, Face { 1, -1.0f } };
-		// Frames until meshes that were loading are looked at again.
-		constexpr uint32_t c_RetryFrames = 30;
 		// The names a line lists before it counts the rest.
 		constexpr size_t c_ListedNames = 3;
 
@@ -69,40 +69,93 @@ namespace Strata
 			return air;
 		}
 
-		Enclosure JudgeEnclosure(Scene& scene, Entity probe)
+		std::optional<Surroundings> GatherSurroundings(Scene& scene, Entity probe)
 		{
 			if (!probe || probe.GetScene() != &scene || !probe.HasComponent<ReflectionProbeComponent>())
-				return Enclosure::Open;
+				return std::nullopt;
 			const std::optional<ReflectionProbeBox> box = ReflectionProbeBox::Create(probe.GetComponent<ReflectionProbeComponent>(), scene.GetWorldTransform(probe));
 			if (!box)
-				return Enclosure::Open;
-			const glm::vec3 origin(box->Center);
-			const Entity ignore[] = { probe };
+				return std::nullopt;
+			// The probe and what it holds are no walls.
+			SceneQueryFilter filter;
+			filter.Exclude = [probe](Entity entity)
+			{
+				while (entity && entity != probe)
+					entity = entity.GetParent();
+				return static_cast<bool>(entity);
+			};
+			Surroundings surroundings;
+			surroundings.Box = *box;
+			surroundings.Surfaces = SceneQuery::CollectSurfaces(scene, glm::vec3(box->Center), glm::length(box->Extents) * c_ReachShare + c_ReachMeters, filter);
+			return surroundings;
+		}
+
+		Judgement JudgeEnclosure(const Surroundings& surroundings, const std::atomic<bool>* cancel)
+		{
+			ST_PROFILE_FUNCTION();
+			const ReflectionProbeBox& box = surroundings.Box;
+			// A few triangles that close the way are found before a dense mesh is asked.
+			std::vector<const SceneSurface*> surfaces;
+			for (const SceneSurface& surface : surroundings.Surfaces)
+			{
+				if (!surface.Missing)
+					surfaces.push_back(&surface);
+			}
+			const auto getCost = [](const SceneSurface* surface) { return surface->Triangles ? surface->Triangles->GetIndices().size() : size_t { 0 }; };
+			std::stable_sort(surfaces.begin(), surfaces.end(), [&getCost](const SceneSurface* a, const SceneSurface* b) { return getCost(a) < getCost(b); });
+
+			Judgement judgement;
 			bool loading = false;
 			for (const Face& face : c_Faces)
 			{
 				const int tangent = (face.Axis + 1) % 3;
 				const int bitangent = (face.Axis + 2) % 3;
 				uint32_t closed = 0;
-				for (const float u : c_FacePoints)
+				uint32_t undecided = 0; // Only the bounds of meshes still loading were met
+				// Until the face is told either way.
+				for (uint32_t index = 0; index < c_FaceRays && closed < c_ClosedRays && index - closed - undecided <= c_FaceRays - c_ClosedRays; index++)
 				{
-					for (const float v : c_FacePoints)
+					if (cancel && cancel->load(std::memory_order_relaxed))
+						return {};
+					const glm::vec3 toFace = box.Axes[face.Axis] * (face.Sign * box.Extents[face.Axis])
+						+ box.Axes[tangent] * (c_FacePoints[index / 3] * box.Extents[tangent]) + box.Axes[bitangent] * (c_FacePoints[index % 3] * box.Extents[bitangent]);
+					const Ray ray(glm::vec3(box.Center), toFace);
+					const float reach = glm::length(toFace) * c_ReachShare + c_ReachMeters;
+					judgement.Rays++;
+					bool met = false;
+					bool metLoading = false;
+					for (const SceneSurface* surface : surfaces)
 					{
-						const glm::vec3 toFace = box->Axes[face.Axis] * (face.Sign * box->Extents[face.Axis]) + box->Axes[tangent] * (u * box->Extents[tangent])
-							+ box->Axes[bitangent] * (v * box->Extents[bitangent]);
-						const float reach = glm::length(toFace) * c_ReachShare + c_ReachMeters;
-						const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, Ray(origin, toFace), reach, ignore);
-						if (!hit)
+						const std::optional<float> entry = IntersectRayAABB(ray, surface->Bounds);
+						if (!entry || *entry > reach)
 							continue;
-						closed++;
-						loading = loading || (!hit->OnTriangle && !hit->MeshMissing);
+						if (!surface->Triangles)
+							metLoading = true;
+						else if (SceneQuery::CastMesh(*surface->Triangles, surface->World, ray, reach))
+						{
+							met = true;
+							break;
+						}
 					}
+					if (met)
+						closed++;
+					else if (metLoading)
+						undecided++;
 				}
-				// What still loads stands in with its bounds, which only ever close more than its triangles: open is open.
-				if (closed < c_ClosedRays)
-					return Enclosure::Open;
+				if (closed >= c_ClosedRays)
+					continue;
+				if (closed + undecided < c_ClosedRays)
+					return { Enclosure::Open, judgement.Rays };
+				loading = true;
 			}
-			return loading ? Enclosure::Loading : Enclosure::Closed;
+			judgement.Result = loading ? Enclosure::Loading : Enclosure::Closed;
+			return judgement;
+		}
+
+		Enclosure JudgeEnclosure(Scene& scene, Entity probe)
+		{
+			const std::optional<Surroundings> surroundings = GatherSurroundings(scene, probe);
+			return surroundings ? JudgeEnclosure(*surroundings).Result : Enclosure::Open;
 		}
 
 		std::vector<Entity> FindHazyRooms(Scene& scene, bool& outLoading)
@@ -136,6 +189,9 @@ namespace Strata
 			const std::string subject = both ? "Outdoor haze and fog still fill" : (air.Haze ? "Outdoor haze still fills" : "Outdoor fog still fills");
 			if (rooms.size() == 1)
 				return fmt::format("{} {}", subject, rooms.front());
+			// Names tell the rooms apart, or they say nothing: Create > Room Probe called every one "Room Probe".
+			if (std::unordered_set<std::string>(rooms.begin(), rooms.end()).size() < rooms.size())
+				return fmt::format("{} {} rooms", subject, rooms.size());
 			std::string names;
 			for (size_t index = 0; index < std::min(rooms.size(), c_ListedNames); index++)
 				names += (index == 0 ? "" : ", ") + rooms[index];
@@ -146,75 +202,134 @@ namespace Strata
 
 	}
 
-	void RoomHazeWatch::Update(Scene& scene, uint64_t editVersion)
+	struct RoomHazeWatch::Judging
+	{
+		UUID Probe;
+		uint64_t Look = 0;
+		RoomHaze::Surroundings Around;
+		RoomHaze::Judgement Judged;
+		std::atomic<bool> Cancel = false;
+		JobHandle Job;
+	};
+
+	RoomHazeWatch::RoomHazeWatch() = default;
+
+	RoomHazeWatch::~RoomHazeWatch()
+	{
+		if (!m_Judging)
+			return;
+		m_Judging->Cancel.store(true, std::memory_order_relaxed);
+		m_Judging->Job.Wait();
+	}
+
+	void RoomHazeWatch::Update(const Ref<Scene>& scene, uint64_t editVersion, Timestep timestep)
 	{
 		SceneKey key;
-		key.Source = &scene;
 		key.EditVersion = editVersion;
-		key.Meshes = scene.GetRegistry().view<MeshRendererComponent>().size();
-		key.Probes = scene.GetRegistry().view<ReflectionProbeComponent>().size();
-		key.Air = RoomHaze::FindOutdoorAir(scene);
-		if (key != m_Key || m_Version == 0)
+		key.Meshes = scene->GetRegistry().view<MeshRendererComponent>().size();
+		key.Probes = scene->GetRegistry().view<ReflectionProbeComponent>().size();
+		key.Air = RoomHaze::FindOutdoorAir(*scene);
+		const bool otherScene = m_Scene.lock() != scene;
+		if (otherScene || key != m_Key)
 		{
+			// What is known of a scene says nothing about the next one; what an edit settles shows at once.
+			std::vector<UUID> probes = otherScene || key.Air.IsClear() ? std::vector<UUID>() : m_Probes;
+			std::erase_if(probes, [&scene](UUID id)
+			{
+				const Entity probe = scene->GetEntityByUUID(id);
+				return !probe || !probe.HasComponent<ReflectionProbeComponent>()
+					|| !IsCandidate(probe.GetComponent<ReflectionProbeComponent>(), probe.GetComponent<WorldTransformComponent>());
+			});
+			m_Scene = scene;
 			m_Key = key;
-			m_Version = std::max<uint64_t>(m_Version, 1);
 			m_Pending.clear();
 			m_Loading.clear();
 			m_Found.clear();
-			m_Looking = true;
-			if (!key.Air.IsClear())
-			{
-				for (auto [entity, probe, world] : scene.GetRegistry().view<ReflectionProbeComponent, WorldTransformComponent>().each())
-				{
-					if (IsCandidate(probe, world))
-						m_Pending.push_back(Entity(entity, &scene).GetUUID());
-				}
-				std::reverse(m_Pending.begin(), m_Pending.end());
-			}
+			if (m_Judging)
+				m_Judging->Cancel.store(true, std::memory_order_relaxed);
+			m_Looking = !key.Air.IsClear();
+			m_Rest = c_RestSeconds;
+			Show(*scene, std::move(probes));
 		}
-		if (m_Pending.empty() && !m_Loading.empty() && --m_FramesToRetry == 0)
-		{
-			m_Pending = std::exchange(m_Loading, {});
-			m_Looking = true;
-		}
-		if (!m_Looking)
+		if (!FinishJudging() || !m_Looking)
 			return;
-		if (!m_Pending.empty())
+		if (m_Rest > 0.0f)
+		{
+			m_Rest -= timestep.GetSeconds();
+			if (m_Rest > 0.0f)
+				return;
+			BeginLook(*scene);
+		}
+		while (!m_Pending.empty())
 		{
 			const UUID id = m_Pending.back();
 			m_Pending.pop_back();
-			const RoomHaze::Enclosure enclosure = RoomHaze::JudgeEnclosure(scene, scene.GetEntityByUUID(id));
-			if (enclosure == RoomHaze::Enclosure::Closed)
-				m_Found.push_back(id);
-			else if (enclosure == RoomHaze::Enclosure::Loading)
-				m_Loading.push_back(id);
-			if (!m_Pending.empty())
-				return;
+			std::optional<RoomHaze::Surroundings> around = RoomHaze::GatherSurroundings(*scene, scene->GetEntityByUUID(id));
+			if (!around)
+				continue; // No box
+			m_Judging = CreateScope<Judging>();
+			m_Judging->Probe = id;
+			m_Judging->Look = m_LookCount;
+			m_Judging->Around = std::move(*around);
+			m_Judging->Job = JobSystem::Submit([judging = m_Judging.get()]() { judging->Judged = RoomHaze::JudgeEnclosure(judging->Around, &judging->Cancel); },
+				JobPriority::Background);
+			return;
 		}
-		m_Looking = false;
-		m_FramesToRetry = c_RetryFrames;
-		if (m_Found != m_Probes || m_Key.Air != m_Air)
+		m_Looking = !m_Loading.empty();
+		m_Rest = m_Looking ? c_RestSeconds : 0.0f;
+		Show(*scene, m_Found);
+	}
+
+	void RoomHazeWatch::BeginLook(Scene& scene)
+	{
+		m_LookCount++;
+		if (!m_Loading.empty())
 		{
-			m_Probes = m_Found;
-			m_Air = m_Key.Air;
-			m_Version++;
+			m_Pending = std::exchange(m_Loading, {});
+			return;
 		}
+		for (auto [entity, probe, world] : scene.GetRegistry().view<ReflectionProbeComponent, WorldTransformComponent>().each())
+		{
+			if (IsCandidate(probe, world))
+				m_Pending.push_back(Entity(entity, &scene).GetUUID());
+		}
+	}
+
+	bool RoomHazeWatch::FinishJudging()
+	{
+		if (!m_Judging)
+			return true;
+		if (!m_Judging->Job.IsComplete())
+			return false;
+		const Scope<Judging> judging = std::move(m_Judging);
+		if (judging->Cancel.load(std::memory_order_relaxed) || judging->Look != m_LookCount)
+			return true; // Of the scene as it was
+		if (judging->Judged.Result == RoomHaze::Enclosure::Closed)
+			m_Found.push_back(judging->Probe);
+		else if (judging->Judged.Result == RoomHaze::Enclosure::Loading)
+			m_Loading.push_back(judging->Probe);
+		return true;
+	}
+
+	void RoomHazeWatch::Show(Scene& scene, std::vector<UUID> probes)
+	{
+		std::vector<std::string> names;
+		for (const UUID id : probes)
+		{
+			if (const Entity probe = scene.GetEntityByUUID(id))
+				names.push_back(probe.GetName());
+		}
+		std::string text = RoomHaze::Describe(m_Key.Air, names);
+		if (probes == m_Probes && text == m_Text)
+			return;
+		m_Probes = std::move(probes);
+		m_Text = std::move(text);
+		m_Version++;
 	}
 
 	bool RoomHazeWatch::Contains(UUID probe) const
 	{
 		return std::find(m_Probes.begin(), m_Probes.end(), probe) != m_Probes.end();
-	}
-
-	std::string RoomHazeWatch::Describe(Scene& scene) const
-	{
-		std::vector<std::string> names;
-		for (const UUID id : m_Probes)
-		{
-			if (const Entity probe = scene.GetEntityByUUID(id))
-				names.push_back(probe.GetName());
-		}
-		return RoomHaze::Describe(m_Air, names);
 	}
 
 }

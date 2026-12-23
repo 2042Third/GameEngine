@@ -2887,17 +2887,19 @@ namespace Strata
 		return *m_AnimationPreview;
 	}
 
-	void EditorContext::UpdateRoomHaze()
+	void EditorContext::UpdateRoomHaze(Timestep timestep)
 	{
-		m_RoomHaze->Update(*m_EditScene, m_UndoStack.GetVersion());
-		if (m_RoomHaze->GetProbes().empty() || m_RoomHazeTold.contains(m_SceneHandle))
+		m_RoomHaze->Update(m_EditScene, m_UndoStack.GetVersion(), timestep);
+		if (m_RoomHaze->IsLooking() || m_RoomHaze->GetProbes().empty() || m_RoomHazeToldScene.lock() == m_EditScene)
 			return;
-		m_RoomHazeTold.insert(m_SceneHandle);
+		m_RoomHazeToldScene = m_EditScene;
+		if (m_SceneHandle.IsValid() && !m_RoomHazeTold.insert(m_SceneHandle).second)
+			return;
 		EditorNotification notification;
-		notification.Title = m_RoomHaze->Describe(*m_EditScene);
+		notification.Title = m_RoomHaze->GetText();
 		notification.Message = "The Problems panel can keep it out";
 		notification.ShowProblems = true;
-		notification.Group = "RoomHaze";
+		notification.Group = c_RoomHazeGroup;
 		m_Notifications.Post(std::move(notification));
 	}
 
@@ -2975,7 +2977,7 @@ namespace Strata
 			m_EditScene->OnUpdateEditor(timestep, &budget);
 			// Not while a scene is being opened: it is about to replace this one.
 			if (!IsSceneLoading())
-				UpdateRoomHaze();
+				UpdateRoomHaze(timestep);
 			// The selected effects play where the scene is edited (the scene's own Effects system runs only in Play).
 			if (m_VFXPreview)
 			{

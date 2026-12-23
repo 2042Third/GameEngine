@@ -1,9 +1,17 @@
 #pragma once
 
+#include "Editor/SceneQuery.h"
+
+#include <Strata/Core/Base.h>
+#include <Strata/Core/Timestep.h>
 #include <Strata/Core/UUID.h>
+#include <Strata/Renderer/RoomList.h>
 #include <Strata/Scene/Entity.h>
 
+#include <atomic>
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -35,44 +43,78 @@ namespace Strata
 		{
 			Open = 0, // Outdoors, a courtyard, a porch, or no box
 			Closed,   // A room: every face of the box has a wall, a floor or a ceiling before most of it
-			Loading   // A mesh a ray met is still loading: ask again
+			Loading   // Only the meshes still loading decide it: ask again
 		};
 
-		// Whether the box of `probe` is a closed room: from the probe, most of the rays to a grid of points on each face meet
-		// something before they leave the box (a window, a doorway or an open door takes a few). At most 54 rays; an open sky
-		// ends it after 9. Main thread (SceneRaycast).
+		// A probe's box and what is drawn around it: what judging it needs, on any thread. Holds meshes: gather and release it on
+		// the main thread.
+		struct Surroundings
+		{
+			ReflectionProbeBox Box;
+			std::vector<SceneSurface> Surfaces;
+		};
+
+		// Null for no probe, or a box without a finite place and size. Main thread.
+		std::optional<Surroundings> GatherSurroundings(Scene& scene, Entity probe);
+
+		struct Judgement
+		{
+			Enclosure Result = Enclosure::Open;
+			uint32_t Rays = 0; // Cast to tell: 30 to 54 in a closed room, 5 under an open sky
+		};
+
+		// Whether the box is a closed room: from its center, most of the 9 rays to a grid of points on each face meet a drawn
+		// surface before they leave the box (a window, a doorway or an open door takes a few). A mesh that is missing, or failed to
+		// load, is no wall: nothing says where its surfaces are. Any thread; ends early, Open, once `cancel` is set.
+		Judgement JudgeEnclosure(const Surroundings& surroundings, const std::atomic<bool>* cancel = nullptr);
+		// Both at once, on the main thread.
 		Enclosure JudgeEnclosure(Scene& scene, Entity probe);
 
 		// The active probes of closed rooms with Room off, judged now, in no particular order; none in clear air. `outLoading`
 		// says whether a mesh around another one was still loading.
 		std::vector<Entity> FindHazyRooms(Scene& scene, bool& outLoading);
 
-		// "Outdoor haze still fills Room Probe", "Outdoor haze and fog still fill 3 rooms: Crypt, Hall, Vault" (empty without rooms).
+		// "Outdoor haze still fills Crypt", "Outdoor haze and fog still fill 3 rooms: Crypt, Hall, Vault"; rooms of one name are only
+		// counted ("... fill 4 rooms"). Empty without rooms.
 		std::string Describe(const OutdoorAir& air, const std::vector<std::string>& rooms);
 
 	}
 
-	// Keeps the edited scene's hazy rooms up to date for the editor's UI, a probe a frame after the scene changed, so that a
-	// large scene's rays never add up in one frame. Idle, it compares a few numbers.
+	// Keeps the edited scene's hazy rooms up to date for the editor's UI: once the edits rest, a look gathers what stands around
+	// one probe a frame and judges it on a background thread, since a ray through a dense mesh takes milliseconds. Idle, it
+	// compares a few numbers. Main thread.
 	class RoomHazeWatch
 	{
 	public:
+		// How long the scene stays unchanged before it is looked at (a drag changes it every frame), and between looks at meshes that
+		// are still loading.
+		static constexpr float c_RestSeconds = 0.5f;
+
+		RoomHazeWatch();
+		~RoomHazeWatch();
+		RoomHazeWatch(const RoomHazeWatch&) = delete;
+		RoomHazeWatch& operator=(const RoomHazeWatch&) = delete;
+
 		// Once a frame in edit mode, with the scene's world transforms up to date. `editVersion` changes with every edit
 		// (UndoStack::GetVersion).
-		void Update(Scene& scene, uint64_t editVersion);
+		void Update(const Ref<Scene>& scene, uint64_t editVersion, Timestep timestep);
 
-		// The probes FindHazyRooms names, as of the last complete look at the scene, in the order the scene holds them.
+		// The probes FindHazyRooms names, as of the last complete look at this scene, less those an edit has settled since (Room
+		// turned on, the probe deleted, the air cleared).
 		const std::vector<UUID>& GetProbes() const { return m_Probes; }
-		const RoomHaze::OutdoorAir& GetAir() const { return m_Air; }
+		const RoomHaze::OutdoorAir& GetAir() const { return m_Key.Air; }
 		bool Contains(UUID probe) const;
-		// Changes whenever the probes or the air do.
+		// RoomHaze::Describe for them, with their names now.
+		const std::string& GetText() const { return m_Text; }
+		// Changes whenever the probes or the text do.
 		uint64_t GetVersion() const { return m_Version; }
-		// Describe with the rooms' names in the scene now.
-		std::string Describe(Scene& scene) const;
+		// Whether the scene has changed since the last complete look: GetProbes may lack rooms, or name one that was opened.
+		bool IsLooking() const { return m_Looking; }
+		// How many looks have begun.
+		uint64_t GetLookCount() const { return m_LookCount; }
 	private:
 		struct SceneKey
 		{
-			const Scene* Source = nullptr;
 			uint64_t EditVersion = 0;
 			size_t Meshes = 0; // Cells that stream in bring walls without an edit
 			size_t Probes = 0;
@@ -80,16 +122,27 @@ namespace Strata
 
 			bool operator==(const SceneKey&) const = default;
 		};
+
+		// The probe being judged on a background thread, which reads it by address: it lives until its job is done.
+		struct Judging;
+
+		void BeginLook(Scene& scene);
+		// Takes the finished judgement in. False while it still runs.
+		bool FinishJudging();
+		void Show(Scene& scene, std::vector<UUID> probes);
 	private:
+		std::weak_ptr<Scene> m_Scene;
 		SceneKey m_Key;
-		std::vector<UUID> m_Pending; // Still to be judged for m_Key, the next one last
-		std::vector<UUID> m_Loading; // Judged Loading: asked again after a while
+		std::vector<UUID> m_Pending; // Still to be judged in this look, the next one last
+		std::vector<UUID> m_Loading; // Judged Loading: asked again after a rest
 		std::vector<UUID> m_Found;
-		uint32_t m_FramesToRetry = 0;
+		Scope<Judging> m_Judging;
+		float m_Rest = 0.0f; // Seconds until the next look begins
 		bool m_Looking = false;
+		uint64_t m_LookCount = 0;
 		std::vector<UUID> m_Probes;
-		RoomHaze::OutdoorAir m_Air;
-		uint64_t m_Version = 0;
+		std::string m_Text;
+		uint64_t m_Version = 1;
 	};
 
 }

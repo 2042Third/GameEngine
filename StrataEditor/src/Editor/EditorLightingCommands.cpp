@@ -1530,7 +1530,7 @@ namespace Strata
 			"before anything is made). A bake that fails leaves the fitted probe. Returns {entity, fit (as lighting.fitProbe's), bake (as "
 			"lighting.bakeProbes's, or null)}.",
 			ObjectSchema({ { "position", Vec3Schema("Where the probe stands, in the world [x, y, z]: inside the room, clear of its surfaces") },
-				{ "name", StringSchema("The entity's name (default 'Room Probe')") },
+				{ "name", StringSchema("The entity's name (default 'Room Probe', numbered as copies are when the scene has one: 'Room Probe (1)')") },
 				{ "bake", BoolSchema("Bake it until settled once fitted (default true)") } }, { "position" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
@@ -1541,6 +1541,7 @@ namespace Strata
 					return EditorCommandResult::Fail(std::move(error));
 				const Ref<Scene>& scene = context.GetEditScene();
 				CommandArguments arguments(parameters);
+				const bool named = parameters.contains("name");
 				const std::string name = arguments.GetString("name", "Room Probe");
 				const bool bake = arguments.GetBool("bake", true);
 				const auto positionIt = parameters.find("position");
@@ -1559,6 +1560,9 @@ namespace Strata
 				if (!probe)
 					return RollBackEdit(transaction, fmt::format("The scene is full: it holds at most {} entities", Scene::c_MaxEntities), EditorCommandError::Failed);
 				transaction.TrackCreated(probe.GetUUID());
+				// Rooms of their own names: a hint that lists them (RoomHaze::Describe) then says which it means.
+				if (!named)
+					SceneEdit::MakeNameUnique(*scene, probe);
 				probe.GetComponent<TransformComponent>().Translation = *position;
 				probe.MarkModified<TransformComponent>();
 				probe.AddComponent<ReflectionProbeComponent>();
@@ -1616,7 +1620,13 @@ namespace Strata
 				const Ref<Scene>& scene = context.GetEditScene();
 				CommandArguments arguments(parameters);
 				const bool given = parameters.contains("entities");
-				std::vector<Entity> probes = given ? arguments.GetEntities(*scene, "entities") : std::vector<Entity>();
+				std::vector<Entity> probes;
+				for (const Entity probe : given ? arguments.GetEntities(*scene, "entities") : std::vector<Entity>())
+				{
+					// Each once, however often it is named.
+					if (std::find(probes.begin(), probes.end(), probe) == probes.end())
+						probes.push_back(probe);
+				}
 				if (!arguments.IsValid())
 					return arguments.Fail();
 				for (const Entity probe : probes)

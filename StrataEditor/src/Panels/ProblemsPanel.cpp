@@ -217,11 +217,11 @@ namespace Strata
 
 		// Last what is no error: the scene works, its rooms only look wrong. A row for all of them, so that one press and one
 		// undo step are enough.
-		if (std::string haze = editor.GetEditScene() ? editor.GetRoomHaze().Describe(*editor.GetEditScene()) : std::string(); !haze.empty())
+		if (const std::string& haze = editor.GetRoomHaze().GetText(); !haze.empty())
 		{
 			Row row;
 			row.Kind = RowKind::Hint;
-			row.Text = std::move(haze);
+			row.Text = haze;
 			m_Rows.push_back(std::move(row));
 		}
 
@@ -309,13 +309,15 @@ namespace Strata
 		ImGui::TableSetupColumn("Line", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * c_LineColumnInFontSizes);
 		ImGui::TableHeadersRow();
 
-		ImGuiListClipper clipper;
-		clipper.Begin(static_cast<int>(m_Rows.size()));
+		// The hint, the last row, is a button high: the clipper counts with rows of one height, so it is drawn after them.
+		const int hints = !m_Rows.empty() && m_Rows.back().Kind == RowKind::Hint ? 1 : 0;
+		const int lines = static_cast<int>(m_Rows.size()) - hints;
+		const bool playing = context.Context.IsPlaying();
 		std::optional<size_t> open;
 		bool keepHazeOut = false;
-		while (clipper.Step())
+		const auto drawRows = [&](int begin, int end)
 		{
-			for (int line = clipper.DisplayStart; line < clipper.DisplayEnd; line++)
+			for (int line = begin; line < end; line++)
 			{
 				const size_t index = static_cast<size_t>(line);
 				const Row& row = m_Rows[index];
@@ -352,7 +354,8 @@ namespace Strata
 						ImGui::TextUnformatted(row.Text.c_str(), row.Text.c_str() + row.Text.size());
 						if (!where.empty())
 							ImGui::TextUnformatted(where.c_str(), where.c_str() + where.size());
-						ImGui::TextUnformatted(row.Kind == RowKind::Hint ? "Closed rooms with Room off on their reflection probes. Double-click to select them"
+						ImGui::TextUnformatted(row.Kind == RowKind::Hint ? "The haze and fog of the weather outside are drawn inside too: a closed room looks "
+							"foggy or washed out. Keep It Out turns on Room on its reflection probe. Double-click to select the probes"
 							: row.Source.empty() ? (row.File.empty() ? "No source file" : "The file is not on this machine")
 							: "Double-click to open it in the external editor");
 						UI::EndTooltip();
@@ -368,8 +371,9 @@ namespace Strata
 				ImGui::TableSetColumnIndex(1);
 				if (row.Kind == RowKind::Hint)
 				{
-					if (UI::ToolbarButton("Problems.KeepHazeOut", Icons::Haze, "Keep It Out",
-						"Turn on Room for these probes: the haze and fog outside stop at their boxes' faces (one undo step). Bake them again afterwards"))
+					if (UI::ToolbarButton("Problems.KeepHazeOut", Icons::Haze, "Keep It Out", playing ? "Stop playing to change the edited scene"
+						: "Turn on Room for these probes: the haze and fog outside stop at their boxes' faces (one undo step). Bake them again afterwards",
+						UI::ButtonStyle { .Enabled = !playing, .Primary = true }))
 						keepHazeOut = true;
 					continue;
 				}
@@ -388,12 +392,17 @@ namespace Strata
 				if (row.Line > 0)
 					ImGui::Text("%u", row.Line);
 			}
-		}
+		};
+		ImGuiListClipper clipper;
+		clipper.Begin(lines);
+		while (clipper.Step())
+			drawRows(clipper.DisplayStart, clipper.DisplayEnd);
+		drawRows(lines, lines + hints);
 		ImGui::EndTable();
 		// After the table: both change the rows.
 		const std::vector<UUID>& hazyRooms = context.Context.GetRoomHaze().GetProbes();
 		if (keepHazeOut)
-			RunEditorCommand(context.Context, context.Commands, "lighting.keepHazeOut", { { "entities", ToJson(hazyRooms) } });
+			EditorActions::KeepHazeOut(context.Context, context.Commands, hazyRooms);
 		else if (open && m_Rows[*open].Kind == RowKind::Hint)
 			RunEditorCommand(context.Context, context.Commands, "selection.set", { { "entities", ToJson(hazyRooms) } });
 		else if (open)

@@ -5581,9 +5581,10 @@ editor, previewed in the Scene view while the scene is edited.
   in a wall or touches a surface, when a face meets only slopes (a pitched roof), and while a mesh around it is loading
   (its bounds only). **`lighting.addRoomProbe`** (`MayDefer`) creates a "Room Probe" at `position`, fits it in the same
   undo step as its creation (nothing is made when the fit fails, and the error says where it tried and how to choose the
-  place) and then, unless `bake` is false, bakes it until settled (a second undo step); the Create menu's Room Probe
-  (Shift+A) runs it with `bake: false` a meter off the surface under the mouse, else above the 3D cursor, else off the
-  pivot's surface, selects it and then runs `lighting.bakeProbes {untilSettled}` through the runner.
+  place) and then, unless `bake` is false, bakes it until settled (a second undo step); without a `name` it takes the
+  next free "Room Probe (1)"; the Create menu's Room Probe (Shift+A) runs it with `bake: false` a meter off the surface
+  under the mouse, else above the 3D cursor, else off the pivot's surface, selects it and then runs
+  `lighting.bakeProbes {untilSettled}` through the runner.
 - **`lighting.keepHazeOut`** turns `Room` on for the closed rooms that have it off (`RoomHaze::FindHazyRooms`), or for the
   probes in `entities`, in one undo step (none when nothing changes); it fails while a mesh around a probe it judges is
   loading. It does not bake: the captures keep the haze's light until `lighting.bakeProbes` ("Rooms").
@@ -9990,9 +9991,13 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   until a scene needs it.
 - Fit to Room and Room Probe turn `Room` on; a scene from before the field keeps its picture. `Editor/RoomHaze.h` finds the
   closed rooms that haze or fog still fills: active probes with `Room` off, 5 of whose 9 rays to each face of their box meet
-  something inside it (54 rays at most, 9 under an open sky). `RoomHazeWatch` (`EditorContext::GetRoomHaze`) looks at one
-  probe a frame after an edit, a toast names the first ones of a scene once a session, and the Problems panel and the
-  Inspector offer Keep It Out (`lighting.keepHazeOut`). The First Person kit's rooms and the Showcase's hut have `Room` on.
+  a drawn mesh inside it (54 rays at most, 5 under an open sky; a mesh that is missing is no wall). `RoomHazeWatch`
+  (`EditorContext::GetRoomHaze`) looks once the edits have rested half a second: `RoomHaze::GatherSurroundings` takes what is
+  drawn around one probe a frame (`SceneQuery::CollectSurfaces`) and a background job casts the rays, since one ray through a
+  dense mesh takes milliseconds; what an edit settles (Room on, the probe gone, clear air) shows at once. A toast names a
+  scene's rooms once a session, after a complete look, and the Problems panel and the Inspector offer Keep It Out
+  (`EditorActions::KeepHazeOut`: `lighting.keepHazeOut`, then a toast with Bake for the probes that hold a picture). The
+  First Person kit's rooms and the Showcase's hut have `Room` on.
 - `GPU.SceneRenderer.Rooms` holds the contract: a sealed room equals the same room in clear air within 1 code, fog equals its
   sum along each ray outside the boxes, and walking into and through rooms never jumps: a step changes a frame as a step
   outdoors does, beyond the target's rounding, and at most twice as much before a room whose side a ray leaves through (the

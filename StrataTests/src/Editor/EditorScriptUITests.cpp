@@ -320,7 +320,10 @@ TEST_SUITE("Editor.UI.Scripts")
 		const auto isRoom = [&]() { return scene.GetEntityByUUID(probeID).GetComponent<ReflectionProbeComponent>().Room; };
 		editor.Context().ClearSelection();
 		editor.Layer->GetPanels().Focus(EditorPanels::c_Problems);
-		editor.Frames(60);
+		editor.Frames(2);
+		const RoomHazeWatch& watch = editor.Context().GetRoomHaze();
+		REQUIRE(editor.FramesUntil([&watch]() { return !watch.IsLooking(); }));
+		editor.Frames(1);
 		ProblemsPanel* problems = editor.Layer->GetPanels().Get<ProblemsPanel>(EditorPanels::c_Problems);
 		REQUIRE(problems);
 		REQUIRE(RoomHaze::FindOutdoorAir(scene).IsClear());
@@ -347,24 +350,42 @@ TEST_SUITE("Editor.UI.Scripts")
 		REQUIRE(UI::ItemProbe::Find("Inspector.ReflectionProbe.Haze"));
 		CHECK(UI::ItemProbe::Find("Inspector.ReflectionProbe.Haze")->Text == "Outdoor haze still fills Room Probe");
 
-		// The Inspector's button, one undo step.
+		// While playing neither button works on the edited scene.
+		editor.Run("play.start");
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("Problems.KeepHazeOut"));
+		CHECK_FALSE(UI::ItemProbe::Find("Problems.KeepHazeOut")->Enabled);
+		editor.Run("play.stop");
+		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("Problems.KeepHazeOut")->Enabled);
+
+		// The Inspector's button, one undo step. The probe has no picture to bake again: no toast asks for it.
 		const size_t steps = editor.Context().GetUndoStack().GetPosition();
 		REQUIRE(editor.Click("Inspector.ReflectionProbe.KeepHazeOut"));
-		editor.Frames(4);
+		REQUIRE(editor.FramesUntil([&]() { return problems->GetRows().empty(); }));
 		CHECK(isRoom());
 		CHECK(editor.Context().GetUndoStack().GetPosition() == steps + 1);
-		CHECK(problems->GetRows().empty());
+		CHECK(FindToast("Haze kept out of Room Probe").empty());
 		editor.Run("edit.undo");
-		editor.Frames(4);
 		CHECK_FALSE(isRoom());
-		REQUIRE(problems->GetRows().size() == 1);
+		REQUIRE(editor.FramesUntil([&]() { return problems->GetRows().size() == 1; }));
 
-		// The panel's, without a selection.
+		// The panel's, without a selection. This probe holds a picture, taken with the haze in it: a toast offers to bake it.
+		scene.GetEntityByUUID(probeID).GetComponent<ReflectionProbeComponent>().Capture = UUID(0x5EEDF00Dull);
 		editor.Context().ClearSelection();
 		editor.Frames(30);
 		REQUIRE(editor.Click("Problems.KeepHazeOut"));
-		editor.Frames(4);
+		REQUIRE(editor.FramesUntil([&]() { return problems->GetRows().empty(); }));
+		editor.Frames(2);
 		CHECK(isRoom());
+		const std::string toast = FindToast("Haze kept out of Room Probe");
+		REQUIRE_FALSE(toast.empty());
+		CHECK(FindToast("Outdoor haze still fills Room Probe").empty()); // Answered
+		// Its button runs the bake, which needs a GPU: here it says so, and the toast is done.
+		REQUIRE(editor.Click(toast + ".Bake"));
+		REQUIRE(editor.FramesUntil([&]() { return FindToast("Haze kept out of Room Probe").empty(); }));
+		const std::vector<std::string> toasts = GetToastTitles();
+		CHECK(std::any_of(toasts.begin(), toasts.end(), [](const std::string& title) { return title.find("GPU") != std::string::npos || title.find("ake") != std::string::npos; }));
 		CHECK(editor.Context().GetUndoStack().GetPosition() == steps + 1);
 		CHECK(problems->GetRows().empty());
 		CHECK_FALSE(editor.Context().GetPrimarySelection()); // The press chose nothing
