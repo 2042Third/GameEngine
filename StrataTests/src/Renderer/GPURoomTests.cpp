@@ -387,19 +387,22 @@ TEST_SUITE("GPU.SceneRenderer.Rooms")
 
 	TEST_CASE("Walking into, through and past rooms never changes a frame by more than walking outdoors")
 	{
-		// Haze and fog together, over a backdrop of one color: what changes from frame to frame is the air alone.
+		// Haze or fog over a backdrop of one color: what changes from frame to frame is the air alone. The far plane puts the haze
+		// volume's first slice, below which it holds nothing, 7.8 m away: the walks are the haze's first meters.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SceneTestAssets assets;
 		LoadAssets(assets);
+		constexpr float c_Far = 32000.0f;
 		constexpr float c_Step = 0.05f;
 		// The largest change of a pixel between two frames of a walk along the points, and of the whole walk.
-		const auto walk = [&](const std::vector<glm::vec3>& points, const glm::vec3& look, auto&& addRooms, float& total)
+		const auto walk = [&](bool haze, const std::vector<glm::vec3>& points, const glm::vec3& look, auto&& addRooms, float& total)
 		{
 			Scene scene;
 			AddNeutralPostProcess(scene);
-			AddHaze(scene);
-			AddFog(scene, 0.03f);
+			AddHaze(scene).AerialPerspective = haze;
+			if (!haze)
+				AddFog(scene, 0.03f);
 			AddBackdrop(scene, assets, -60.0f, glm::vec4(0.02f, 0.02f, 0.02f, 1.0f));
 			addRooms(scene);
 			SceneRenderer renderer(ExactSpecification());
@@ -413,7 +416,7 @@ TEST_SUITE("GPU.SceneRenderer.Rooms")
 				for (int step = 0; step < steps; step++)
 				{
 					const glm::vec3 position = glm::mix(points[leg], points[leg + 1], static_cast<float>(step) / static_cast<float>(steps));
-					const std::vector<glm::vec3> image = RenderHDR(gpu, renderer, scene, WithFar(LookAt(position, position + look), 1000.0f), previous.empty());
+					const std::vector<glm::vec3> image = RenderHDR(gpu, renderer, scene, WithFar(LookAt(position, position + look), c_Far), previous.empty());
 					if (previous.empty())
 						first = image;
 					else
@@ -434,33 +437,39 @@ TEST_SUITE("GPU.SceneRenderer.Rooms")
 		const auto none = [](Scene&) {};
 		const glm::vec3 ahead(0.0f, 0.0f, -1.0f);
 		const std::vector<glm::vec3> forward = { glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -10.0f) };
-		float total = 0.0f;
-		const float outdoors = walk(forward, ahead, none, total);
-		REQUIRE(outdoors > 0.0f);
-		// What a step may change: the outdoor walk's, and the half floats' rounding.
-		const float limit = outdoors * 1.1f + 1.0e-3f;
-		CAPTURE(outdoors);
-
-		// Into a room wider than the view, which every ray crosses whole before the camera steps in, and out of it again.
-		const float single = walk(forward, ahead, [](Scene& scene) { AddRoom(scene, glm::vec3(0.0f, 0.0f, -5.0f), glm::vec3(40.0f, 40.0f, 3.0f)); }, total);
-		CHECK(single <= limit);
-		CHECK(total > 4.0f * limit); // The walk shows more than its steps may
-		// Three rooms in a row that overlap in the walls between them.
-		const float row = walk(forward, ahead, [](Scene& scene)
-		{
-			AddRoom(scene, glm::vec3(0.0f, 0.0f, -3.0f), glm::vec3(2.0f, 1.5f, 1.2f));
-			AddRoom(scene, glm::vec3(0.0f, 0.0f, -5.0f), glm::vec3(2.0f, 1.5f, 1.2f));
-			AddRoom(scene, glm::vec3(0.0f, 0.0f, -7.0f), glm::vec3(2.0f, 1.5f, 1.2f));
-		}, total);
-		CHECK(row <= limit);
 		// Sideways through a doorway from one room into the next, looking along the wall between them.
 		const std::vector<glm::vec3> sideways = { glm::vec3(-2.0f, 0.0f, -5.0f), glm::vec3(2.0f, 0.0f, -5.0f) };
-		const float doorway = walk(sideways, ahead, [](Scene& scene)
+		for (const bool haze : { false, true })
 		{
-			AddRoom(scene, glm::vec3(-2.0f, 0.0f, -5.0f), glm::vec3(2.1f, 1.5f, 2.0f));
-			AddRoom(scene, glm::vec3(2.0f, 0.0f, -5.0f), glm::vec3(2.1f, 1.5f, 2.0f));
-		}, total);
-		CHECK(doorway <= limit);
+			CAPTURE(haze);
+			float total = 0.0f;
+			const float outdoors = walk(haze, forward, ahead, none, total);
+			REQUIRE(outdoors > 0.0f);
+			// What a step may change: the outdoor walk's, and the half floats' rounding (their step from 0.25 to 0.5 nits).
+			const float limit = outdoors * 1.1f + 2.5e-4f;
+			CAPTURE(outdoors);
+			CAPTURE(limit);
+
+			// Into a room wider than the view, which every ray crosses whole before the camera steps in, and out of it again.
+			const float single = walk(haze, forward, ahead, [](Scene& scene) { AddRoom(scene, glm::vec3(0.0f, 0.0f, -5.0f), glm::vec3(40.0f, 40.0f, 3.0f)); }, total);
+			CHECK(single <= limit);
+			CHECK(total > 2.0f * limit); // The walk shows more than its steps may: a jump would not pass
+			// Three rooms in a row that overlap in the walls between them.
+			const float row = walk(haze, forward, ahead, [](Scene& scene)
+			{
+				AddRoom(scene, glm::vec3(0.0f, 0.0f, -3.0f), glm::vec3(2.0f, 1.5f, 1.2f));
+				AddRoom(scene, glm::vec3(0.0f, 0.0f, -5.0f), glm::vec3(2.0f, 1.5f, 1.2f));
+				AddRoom(scene, glm::vec3(0.0f, 0.0f, -7.0f), glm::vec3(2.0f, 1.5f, 1.2f));
+			}, total);
+			CHECK(row <= limit);
+			const float doorway = walk(haze, sideways, ahead, [](Scene& scene)
+			{
+				AddRoom(scene, glm::vec3(-2.0f, 0.0f, -5.0f), glm::vec3(2.1f, 1.5f, 2.0f));
+				AddRoom(scene, glm::vec3(2.0f, 0.0f, -5.0f), glm::vec3(2.1f, 1.5f, 2.0f));
+			}, total);
+			CHECK(doorway <= limit);
+			MESSAGE(std::string(haze ? "Haze" : "Fog"), ", largest change of a step: outdoors ", outdoors, ", one room ", single, ", three rooms ", row, ", a doorway ", doorway);
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

@@ -9966,7 +9966,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   `Scene/Forward.frag` (every surface), `VFX/ParticleLight.comp` and `Scene/Skybox.frag` (`ApplyOutdoorAirToSky`: only fog, the
   sky holds its own air) call it, and so does every new pass that shades what a camera sees. `Include/Rooms.slang` walks the
   outdoor pieces of a ray (`BeginOutdoorRay`, `NextOutdoorPiece`): intervals in the boxes by the slab test, their union by
-  repeatedly leaving the farthest room that begins before the piece. The union changes continuously with the camera, so
+  repeatedly leaving the farthest room that begins before the piece; a ray wholly inside one room, as a camera in it sees,
+  ends at the first test. The union changes continuously with the camera, so
   nothing jumps in a doorway, between rooms that overlap (fitted neighbors do) or as a ray crosses a whole room.
 - The fog's optical depth has a closed form per piece. The haze is read from its volume at both ends of each piece: with
   `T` and `S` the transmittance and the light scattered from the camera to a point, a piece from `a` to `b` lets through

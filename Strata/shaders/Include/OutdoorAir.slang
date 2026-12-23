@@ -44,6 +44,18 @@ float3 ApplyOutdoorAir(float3 color, float3 relativePosition, float2 fragCoord)
 	float3 scattering = float3(0.0);
 	float fogDepth = 0.0;
 	OutdoorRay ray = BeginOutdoorRay(start, direction, dot(relativePosition - start, direction));
+	if (ray.Rooms == 0u)
+	{
+		// Most rays: all outdoors, or all in one room. What the walk below comes to for them, without its loops.
+		if (ray.Position >= ray.End)
+			return color;
+		if (hazed)
+		{
+			SampleAirTo(uv, ray.End, scattering, transmittance);
+			color = color * transmittance + scattering * u_Frame.EnvironmentParams.x;
+		}
+		return fogged ? BlendFog(color, direction, GetFogDepthOfPiece(start, direction, 0.0, ray.End)) : color;
+	}
 	float from;
 	float to;
 	while (NextOutdoorPiece(ray, from, to))

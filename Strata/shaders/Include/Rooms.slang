@@ -67,6 +67,13 @@ OutdoorRay BeginOutdoorRay(float3 start, float3 direction, float distance)
 	for (uint room = 0u; room < count; room++)
 	{
 		float2 span = GetRoomSpan(room, start, direction);
+		if (span.x <= 0.0 && span.y >= distance)
+		{
+			// All of it lies in this room, as what a camera in a room sees does: nothing to walk.
+			ray.Position = distance;
+			ray.Rooms = 0u;
+			return ray;
+		}
 		if (span.y > span.x && span.x < distance)
 			ray.Rooms |= 1u << room;
 	}
