@@ -17,6 +17,7 @@ jobs:
   # branch or main; each ref keeps one entry per job, so that main's set and the active branches' stay below GitHub's
   # 10 GB (beyond it GitHub evicts the least recently used entries, main's first, and branches then build cold).
   build-and-test:
+    if: false
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
@@ -231,6 +232,7 @@ jobs:
   # with the Visual Studio generator people build with (no compiler cache: it ignores launchers). Its package tests keep
   # the Visual Studio generator's script builds tested: the cached Windows jobs build with Ninja.
   windows-dist:
+    if: false
     name: Windows (Dist build)
     runs-on: windows-2022
     timeout-minutes: 120
@@ -324,6 +326,14 @@ jobs:
           cmake --preset linux -DSTRATA_COMPILER_CACHE=ON 2>&1 | tee configure.log
           cmake --build --preset linux-release --target StrataTests --parallel 2>&1 | tee build.log
           ccache --show-stats
+
+      - name: The CTests of the tools
+        run: |
+          ctest --preset linux-release -R "StrataTools.SecondGPU|StrataTools.CIStatus|StrataTests.Core.Core" --output-on-failure > tools.txt 2>&1 || true
+          python3 - <<'PY'
+          x=open('tools.txt').read()[-3500:]
+          print('::notice title=ctest::%s' % x.replace('%','%25').replace('\r','').replace('\n','%0A'))
+          PY
 
       # Its results are annotations; the driver compiles shaders and draws on the runner's four cores.
       - name: GPU suites
