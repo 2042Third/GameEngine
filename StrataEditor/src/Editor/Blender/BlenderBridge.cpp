@@ -82,6 +82,8 @@ namespace Strata
 			{
 				model.LinkText = std::move(link);
 				model.Relink = model.Loaded;
+				if (model.Relink)
+					m_NextPoll = now;
 			}
 			if (!assets.IsImportPending(handle))
 				FindLostClips(context, model);

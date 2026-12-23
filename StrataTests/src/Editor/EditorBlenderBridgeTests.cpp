@@ -607,8 +607,7 @@ TEST_SUITE("Editor.BlenderBridge")
 		harness.Settle();
 		CHECK(harness.GetBridge().GetBlendFile(harness.Model).empty());
 		CHECK(harness.Editor->GetUndoStack().Undo());
-		harness.Settle();
-		CHECK(harness.GetBridge().GetBlendFile(harness.Model) == own.lexically_normal());
+		CHECK(harness.Wait([&]() { return harness.GetBridge().GetBlendFile(harness.Model) == own.lexically_normal(); }));
 		CHECK(harness.GetBridge().IsOwnFile(harness.Model));
 	}
 
