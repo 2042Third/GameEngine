@@ -312,6 +312,9 @@ editor started with `--no-gpu` (use `--headless`):
   work with `--no-gpu`. `script.open {"file", "line"}` shows a source line to the
   person in their code editor (`script.setExternalEditor` sets which: its program must be a path or a name in PATH, and
   the answer's `program` says which file it starts).
+- The person's Blender (toolset `animation`): `blender.status` tells which one Strata uses, its version and the others on the
+  machine (`problem` says why one cannot be used; the first call looks for them), and `blender.setProgram {"program"}`
+  chooses one (`""`: the newest found). It is their preference: set it only when asked.
 
 ## 4. Conventions
 

@@ -3367,7 +3367,7 @@ is the `strata-scripting` skill. The layers:
   GPU, startup time, and `ThirdPartyNotices.md` compiled in and shown through `UI/Markdown`), Export Game
   (`UI/ExportDialog`, see [Export and the runtime](#export-and-the-runtime)), Recover Unsaved Changes
   (`UI/RecoveryDialog`), New Script (`UI/ScriptDialogs`), Preferences (`UI/PreferencesDialog`, whose External Editor page
-  is `UI/ScriptDialogs`' `ExternalEditorPage`) and the unsaved-changes question. Panels
+  is `UI/ScriptDialogs`' `ExternalEditorPage` and whose Blender page is `UI/BlenderPage`) and the unsaved-changes question. Panels
   reach them through `EditorPanelContext::Shell` (`UI/EditorShell.h`, implemented by `EditorLayer`), and agents through
   `editor.showDialog`.
   The question is the UI's half of a rule the commands enforce themselves: every command that replaces the edited scene

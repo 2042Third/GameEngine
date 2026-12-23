@@ -95,6 +95,8 @@ namespace Strata
 		std::optional<ScriptBuildSettings> ScriptBuild;
 		// Where those builds look for a toolchain when they find one (EditorContextSpecification::ToolchainEnvironment).
 		std::function<Scope<ScriptToolchainEnvironment>()> ToolchainEnvironment;
+		// Where Blenders are looked for (EditorContextSpecification::Blenders); null: on this machine.
+		Ref<const BlenderMachine> Blenders;
 	};
 
 	// Built-in panel ids (EditorPanelRegistry).
@@ -358,6 +360,7 @@ namespace Strata
 		EditorAutomation m_Automation;
 		// The animation graph editor's state, shared by its panels and the Scene view (bone mask colors).
 		Ref<AnimationGraphEditorState> m_AnimationGraph = CreateRef<AnimationGraphEditorState>();
+		bool m_FilePickerAvailable = false; // Whether the system's file picker may open (FileDialogs: a window, and it started)
 		// Declared before the panels that draw its pages.
 		EditorSettingsPageRegistry m_SettingsPages;
 		EditorPanelRegistry m_Panels;

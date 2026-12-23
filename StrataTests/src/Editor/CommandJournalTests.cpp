@@ -131,6 +131,7 @@ namespace
 		"animation.debug", "animation.info", "animgraph.info",
 		"asset.findReferences", "asset.info", "asset.list", "asset.modelNodes", "asset.stats", "asset.types",
 		"audio.state",
+		"blender.status",
 		"camera.get",
 		"clip.info",
 		"component.get", "component.list",
@@ -157,6 +158,7 @@ namespace
 	constexpr std::string_view c_SessionCommands[] = {
 		"animation.preview", "animation.record", "animation.setParameter",
 		"asset.setBudget",
+		"blender.setProgram",
 		"camera.focus", "camera.set",
 		"editor.activity.export", "editor.quit", "editor.removeRecentProject",
 		"graphics.resetPlayerOptions",
@@ -179,7 +181,7 @@ namespace
 	// Queries whose results show what the editor's session holds (EditorCommandResults::Session): replays never bind IDs
 	// from them.
 	constexpr std::string_view c_SessionResultCommands[] = {
-		"animation.debug", "asset.stats", "audio.state", "camera.get", "edit.history", "editor.activity", "editor.perf", "editor.recentProjects",
+		"animation.debug", "asset.stats", "audio.state", "blender.status", "camera.get", "edit.history", "editor.activity", "editor.perf", "editor.recentProjects",
 		"editor.shortcuts", "editor.status", "input.state",
 		"log.read", "navigation.status", "physics.jointState", "physics.stats", "play.state", "preferences.get", "project.exportStatus", "scene.loadStatus", "scene.recoveryStatus", "script.status",
 		"selection.box", "selection.get", "selection.similar", "vfx.stats", "viewport.addRuler", "viewport.clearRulers", "viewport.getCursor", "viewport.getHidden",
@@ -192,6 +194,7 @@ namespace
 		"animation.preview",
 		"asset.delete", "asset.deleteFolder", "asset.findReferences", "asset.import", "asset.info", "asset.modelNodes", "asset.move", "asset.moveFolder",
 		"asset.place", "asset.reimport", "asset.setImportSettings",
+		"blender.setProgram", "blender.status",
 		"editor.quit", "editor.wait",
 		"input.action", "input.click", "input.gamepadAxis", "input.gamepadButton", "input.key", "input.mouseButton", "input.mouseMove", "input.releaseAll",
 		"input.scroll", "input.sequence", "input.type",

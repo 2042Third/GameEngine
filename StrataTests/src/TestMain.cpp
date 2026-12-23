@@ -1383,6 +1383,74 @@ static std::optional<int> RunAsFakeCMake(int argc, char** argv)
 	return std::nullopt;
 }
 
+// With STRATA_TEST_FAKE_BLENDER=<version>, the test executable stands in for Blender: run with "--version" it tells that version,
+// and run with a script's job (Blender::MakeBackgroundArguments) it does what the job's "fake" says: "succeed" writes a file into
+// the job's folder and answers with it, its arguments, its BLENDER_USER_RESOURCES and the job; "half" and "noFile" name a file that is
+// cut short or not there, "refuse" answers with a refusal, "noAnswer" with nothing, "fail" ends with a Python traceback, "hang" never
+// ends, and "wait" succeeds once the file "until" exists.
+static std::optional<int> RunAsFakeBlender(int argc, char** argv)
+{
+	const std::optional<std::string> version = Strata::Platform::GetEnvVar("STRATA_TEST_FAKE_BLENDER");
+	if (!version || version->empty() || argc < 2)
+		return std::nullopt;
+	if (argc == 2 && std::string_view(argv[1]) == "--version")
+	{
+		std::printf("Color management: a line before the version\nBlender %s LTS\n\tbuild date: 2026-01-01\n", version->c_str());
+		std::fflush(stdout);
+		return 0;
+	}
+	if (std::string_view(argv[1]) != "--background" || std::string_view(argv[argc - 2]) != "--")
+		return std::nullopt;
+
+	const std::optional<std::string> text = Strata::FileSystem::ReadText(Strata::FileSystem::FromUTF8(argv[argc - 1]));
+	const nlohmann::json job = nlohmann::json::parse(text.value_or(std::string()), nullptr, false);
+	if (!job.is_object())
+		return 3;
+	const std::string mode = job.value("fake", std::string());
+	const auto answer = [](const nlohmann::json& result)
+	{
+		std::printf("Blender %s\nSTRATA-RESULT %s\nBlender quit\n", "fake", result.dump().c_str());
+		std::fflush(stdout);
+		return 0;
+	};
+	if (mode == "noAnswer")
+		return 0;
+	if (mode == "refuse")
+		return answer({ { "refused", "The file has no armature." } });
+	if (mode == "fail")
+	{
+		std::printf("Read blend: robot.blend\nTraceback (most recent call last):\n  File \"strata_export.py\", line 7, in <module>\n    run()\n"
+			"KeyError: 'Armature'\n\nBlender quit\n");
+		std::fflush(stdout);
+		return 1;
+	}
+	if (mode == "hang")
+	{
+		std::printf("Read blend: robot.blend\n");
+		std::fflush(stdout);
+		std::this_thread::sleep_for(std::chrono::minutes(5));
+		return 0;
+	}
+	if (mode == "wait" && !Strata::Tests::WaitUntil([&job]()
+		{
+			std::error_code error;
+			return std::filesystem::exists(Strata::FileSystem::FromUTF8(job.value("until", std::string())), error);
+		}, std::chrono::minutes(1)))
+	{
+		return 4;
+	}
+
+	const std::filesystem::path file = Strata::FileSystem::FromUTF8(job.value("folder", std::string())) / Strata::FileSystem::FromUTF8("Gehen \xC3\xBC" "ben.glb");
+	const std::string contents = "a clip";
+	if (mode != "noFile" && !Strata::FileSystem::WriteText(file, mode == "half" ? contents.substr(0, 3) : contents))
+		return 5;
+	nlohmann::json arguments = nlohmann::json::array();
+	for (int index = 1; index < argc; index++)
+		arguments.push_back(argv[index]);
+	return answer({ { "clips", { { { "file", Strata::FileSystem::ToUTF8(file) }, { "bytes", contents.size() } } } }, { "arguments", arguments },
+		{ "userResources", Strata::Platform::GetEnvVar("BLENDER_USER_RESOURCES").value_or(std::string()) }, { "job", job } });
+}
+
 int main(int argc, char** argv)
 {
 	// A console program, also in its helper modes: what goes wrong is printed, never shown in a dialog (applications the
@@ -1394,6 +1462,9 @@ int main(int argc, char** argv)
 	Strata::LogSpecification logSpecification;
 	logSpecification.Level = Strata::LogLevel::Warn;
 	Strata::Log::Init(logSpecification);
+
+	if (const std::optional<int> fakeBlender = RunAsFakeBlender(argc, argv))
+		return *fakeBlender;
 
 	constexpr std::string_view helperPrefix = "--strata-test-helper=";
 	const bool isHelper = argc > 1 && std::string_view(argv[1]).substr(0, helperPrefix.size()) == helperPrefix;
@@ -1436,6 +1507,8 @@ int main(int argc, char** argv)
 	Strata::Platform::SetEnvVar("STRATA_RECENT_PROJECTS", Strata::FileSystem::ToUTF8(runtimeDirectory / "RecentProjects.json"));
 	// Script builds of projects too deep for MSBuild go to the test's directory, never to the user's build directory.
 	Strata::Platform::SetEnvVar("STRATA_SCRIPT_BUILDS_DIR", Strata::FileSystem::ToUTF8(runtimeDirectory / "ScriptBuilds"));
+	// No editor here finds the Blender that is installed, which would run it.
+	Strata::Platform::SetEnvVar("STRATA_BLENDER_PLACES", Strata::FileSystem::ToUTF8(runtimeDirectory / "NoBlender"));
 
 	doctest::Context context(argc, argv);
 	const int result = context.run();
