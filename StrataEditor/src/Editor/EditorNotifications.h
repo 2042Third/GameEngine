@@ -36,6 +36,7 @@ namespace Strata
 		bool ShowProblems = false; // Show Problems: the Problems panel lists it (a script build's errors, a script crash's place)
 		bool ShowRecovery = false; // Recover...: the recovery dialog
 		AssetHandle Asset = UUID::Null(); // Show Asset: the asset it is about, in the Asset tab
+		AssetHandle Graph = UUID::Null(); // Show the Graph: an animation graph controller, in the Animation Graph panel
 		// Notifications of one group (when not empty) merge into one that shows the latest of them, e.g. one toast for the
 		// imports that fail while a project opens.
 		std::string Group;

@@ -150,14 +150,10 @@ namespace Strata
 			{
 				transform.Rotation = glm::normalize(rotation);
 				const glm::vec3 factors = glm::abs(scale);
-				const float uniform = (factors.x + factors.y + factors.z) / 3.0f;
-				if (IsFinite(factors) && std::isfinite(uniform) && uniform > 0.0f)
-				{
-					transform.Scale = uniform;
-					const float spread = std::max({ factors.x, factors.y, factors.z }) - std::min({ factors.x, factors.y, factors.z });
-					if (outNonUniform)
-						*outNonUniform = spread > c_NonUniformScaleTolerance * uniform;
-				}
+				transform.Scale = AnimationMath::GetUniformScale(factors);
+				const float spread = std::max({ factors.x, factors.y, factors.z }) - std::min({ factors.x, factors.y, factors.z });
+				if (outNonUniform)
+					*outNonUniform = IsFinite(factors) && spread > c_NonUniformScaleTolerance * transform.Scale;
 			}
 			if (!IsFinite(transform.Translation))
 				transform.Translation = glm::vec3(0.0f);
@@ -793,8 +789,9 @@ namespace Strata
 			const std::span<const AnimationParameterDefinition> parameters = old.GetDefinition().GetParameters();
 			for (size_t index = 0; index < parameters.size(); index++)
 			{
-				const bool filled = index < previous->FromGame.size() && parameters[index].Fill != GraphParameterFill::None && !previous->FromGame[index];
-				settings.push_back(GraphParameterSetting { parameters[index].Name, parameters[index].Type, old.GetParameters()[index], !filled });
+				const bool fromGame = previous->FromGame[index] != 0;
+				settings.push_back(GraphParameterSetting { parameters[index].Name, parameters[index].Type, old.GetParameters()[index], fromGame,
+					!fromGame && parameters[index].Fill != GraphParameterFill::None });
 			}
 		}
 		if (record.Extras)
@@ -834,8 +831,7 @@ namespace Strata
 		if (!instance.IsValid())
 			ST_CORE_WARN("Animator: the animation graph {} could not be made for its skeleton; the animator shows the rest pose", DescribeAsset(set.ControllerHandle));
 		const std::span<const AnimationParameterDefinition> parameters = set.Graph->GetParameters();
-		if (set.Graph->FillsParameters())
-			graph->FromGame.assign(parameters.size(), 0);
+		graph->FromGame.assign(parameters.size(), 0);
 		if (previous)
 		{
 			graph->Motion = previous->Motion;
@@ -847,10 +843,9 @@ namespace Strata
 			if (index < 0 || parameters[static_cast<size_t>(index)].Type != setting.Type)
 				continue;
 			// The value a parameter had by itself is the new one's only if that fills itself too.
-			if (!setting.FromGame && parameters[static_cast<size_t>(index)].Fill == GraphParameterFill::None)
+			if (setting.Filled && parameters[static_cast<size_t>(index)].Fill == GraphParameterFill::None)
 				continue;
-			if (static_cast<size_t>(index) < graph->FromGame.size())
-				graph->FromGame[static_cast<size_t>(index)] = setting.FromGame ? 1 : 0;
+			graph->FromGame[static_cast<size_t>(index)] = setting.FromGame ? 1 : 0;
 			switch (setting.Type)
 			{
 				case GraphParameterType::Float: instance.SetFloat(static_cast<uint32_t>(index), setting.Value.Float); break;
@@ -910,8 +905,7 @@ namespace Strata
 			if (current >= 0 && instance.GetDefinition().GetParameters()[static_cast<size_t>(current)].Type == type)
 			{
 				const uint32_t parameter = static_cast<uint32_t>(current);
-				if (parameter < record.Graph->FromGame.size())
-					record.Graph->FromGame[parameter] = 1;
+				record.Graph->FromGame[parameter] = 1;
 				switch (type)
 				{
 					case GraphParameterType::Float: return instance.SetFloat(parameter, value.Float);
@@ -1069,7 +1063,7 @@ namespace Strata
 					ST_CORE_WARN("Animator '{}': its animation graph takes the entity's non-uniform scale as the uniform scale {}",
 						name ? name->Name : std::string(), record.Graph->WorldTransform.Scale);
 				}
-				if (record.Active && !record.Graph->FromGame.empty())
+				if (record.Active && record.Graph->Instance && record.Graph->Instance->GetDefinition().FillsParameters())
 					FillGraphParameters(record, deltaTime);
 			}
 		}
@@ -1341,7 +1335,9 @@ namespace Strata
 		const glm::vec3 moved = position - motion.Position;
 		const bool hadPosition = std::exchange(motion.HasPosition, true);
 		motion.Position = position;
-		if (!hadPosition || !(deltaTime > 0.0f) || !(glm::length(moved) <= c_MaxFilledSpeed * std::max(deltaTime, c_MotionWindow)))
+		// One that is drawn where its fixed step put it moves by a whole step in one frame.
+		const float longest = std::max(deltaTime, m_Scene.GetFixedTimestep());
+		if (!hadPosition || !(deltaTime > 0.0f) || !(glm::length(moved) <= c_MaxFilledSpeed * longest))
 			return std::nullopt;
 		motion.Moved += moved;
 		motion.Elapsed += deltaTime;
@@ -1363,7 +1359,7 @@ namespace Strata
 		const glm::vec3 local = glm::conjugate(graph.WorldTransform.Rotation) * *velocity;
 		graph.Facing.Update(local, *velocity, std::exchange(graph.Unwatched, 0.0f));
 		const std::span<const AnimationParameterDefinition> parameters = graph.Instance->GetDefinition().GetParameters();
-		for (size_t index = 0; index < parameters.size() && index < graph.FromGame.size(); index++)
+		for (size_t index = 0; index < parameters.size(); index++)
 		{
 			if (parameters[index].Fill != GraphParameterFill::None && !graph.FromGame[index])
 				graph.Instance->SetFloat(static_cast<uint32_t>(index), ComputeGraphParameterFill(parameters[index].Fill, local));
@@ -2181,13 +2177,21 @@ namespace Strata
 		return debug && record->Active && record->Graph && debug->HasSnapshot ? &debug->Snapshot : nullptr;
 	}
 
-	bool AnimationSystem::AlwaysFacesItsWay(AssetHandle controller) const
+	std::vector<AssetHandle> AnimationSystem::FindAlwaysFacing() const
 	{
-		return std::any_of(m_Records.begin(), m_Records.end(), [&](const AnimatorRecord& record)
+		std::vector<AssetHandle> always;
+		std::vector<AssetHandle> strafed;
+		for (const AnimatorRecord& record : m_Records)
 		{
 			const AssetSet* set = record.Graph ? FindSet(record) : nullptr;
-			return set && set->ControllerHandle == controller && record.Graph->Facing.AlwaysFacesItsWay();
-		});
+			if (!set || (!record.Graph->Facing.HasStrafed() && !record.Graph->Facing.AlwaysFacesItsWay()))
+				continue;
+			std::vector<AssetHandle>& found = record.Graph->Facing.HasStrafed() ? strafed : always;
+			if (std::find(found.begin(), found.end(), set->ControllerHandle) == found.end())
+				found.push_back(set->ControllerHandle);
+		}
+		std::erase_if(always, [&strafed](AssetHandle controller) { return std::find(strafed.begin(), strafed.end(), controller) != strafed.end(); });
+		return always;
 	}
 
 	bool AnimationSystem::CaptureGraphSnapshot(Entity animator, AnimationGraphSnapshot& outSnapshot)

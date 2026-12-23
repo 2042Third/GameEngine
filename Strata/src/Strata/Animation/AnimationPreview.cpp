@@ -41,13 +41,6 @@ namespace Strata
 			return manager.GetAssetState(handle) == AssetState::Loading ? Arrival::Loading : Arrival::Failed;
 		}
 
-		// An entity's scale as graphs take it (AnimationSystem): the mean of its factors, 1 for one that is not positive and finite.
-		float GetUniformScale(const glm::mat4& world)
-		{
-			const float scale = (glm::length(glm::vec3(world[0])) + glm::length(glm::vec3(world[1])) + glm::length(glm::vec3(world[2]))) / 3.0f;
-			return std::isfinite(scale) && scale > 0.0f ? scale : 1.0f;
-		}
-
 		// The pose of an animator `time` seconds into a state of its controller (`state`), into a clip asked for by handle
 		// (`playedClip`, with `state` AnimatorInstance::c_ClipState), or into what it plays on start (neither): AnimatorInstance
 		// as the Animation system runs it, holding what it shows (no transitions). `clip` is the state's or the played clip.
@@ -724,7 +717,7 @@ namespace Strata
 			entry.Dirty = true;
 			entry.Restart = true;
 		}
-		if (const float scale = GetUniformScale(m_Scene.GetWorldTransform(entity)); std::abs(scale - entry.Scale) > 1.0e-4f * entry.Scale)
+		if (const float scale = AnimationMath::GetUniformScale(m_Scene.GetWorldTransform(entity)); std::abs(scale - entry.Scale) > 1.0e-4f * entry.Scale)
 		{
 			entry.Scale = scale;
 			entry.Dirty = true;
@@ -1002,9 +995,10 @@ namespace Strata
 
 	void AnimationPreview::StepGraph(AnimationGraphInstance& instance, float deltaTime, float scale, std::vector<JointPose>& local)
 	{
-		instance.Update(deltaTime, AnimationTransform { .Scale = scale });
+		const AnimationTransform world { .Scale = scale };
+		instance.Update(deltaTime, world);
 		if (instance.ExecutePrePhysicsTasks(m_GraphPool, local) == PoseTaskStatus::PostPhysicsPending)
-			instance.ExecutePostPhysicsTasks(AnimationTransform(), local);
+			instance.ExecutePostPhysicsTasks(world, local);
 		m_Stats.GraphUpdates++;
 	}
 

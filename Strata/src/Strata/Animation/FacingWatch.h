@@ -16,6 +16,8 @@ namespace Strata
 		// It walked for a few seconds, in clearly different directions, and always ahead: turning to a new direction takes it a
 		// moment, a longer stretch to the side or back is no turn.
 		bool AlwaysFacesItsWay() const;
+		// It moved to the side or back for longer than a turn takes.
+		bool HasStrafed() const { return m_Strafed; }
 	private:
 		glm::vec2 m_FirstWay = glm::vec2(0.0f); // Of the world: where it first walked
 		float m_Walked = 0.0f;                  // Seconds

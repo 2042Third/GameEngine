@@ -1,6 +1,7 @@
 #include "Panels/AnimationGraphPanel.h"
 
 #include "Editor/EditorContext.h"
+#include "Editor/MovementHint.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
 #include "UI/EditorShell.h"
@@ -140,15 +141,6 @@ namespace Strata
 			return document.Data && !document.Data->Graphs.empty() && document.Data->Graphs.front().Nodes.empty();
 		}
 
-		// The running game shows that a graph with steps to the side gets no chance to play them.
-		bool CannotShowSteppingAside(const EditorContext& editor, const AnimationGraphData& data, AssetHandle controller)
-		{
-			const bool steps = std::any_of(data.Parameters.begin(), data.Parameters.end(),
-				[](const AnimationGraphParameter& parameter) { return parameter.Fill == GraphParameterFill::SidewaysSpeed; });
-			const AnimationSystem* system = steps && editor.IsPlaying() ? editor.GetActiveScene()->GetSystem<AnimationSystem>() : nullptr;
-			return system && system->AlwaysFacesItsWay(controller);
-		}
-
 		bool PlaysController(const Entity& entity, AssetHandle controller)
 		{
 			return entity && entity.HasComponent<AnimatorComponent>() && entity.GetComponent<AnimatorComponent>().Controller == controller;
@@ -252,7 +244,7 @@ namespace Strata
 			UI::Banner("AnimationGraph.Problem", Icons::Info, "Connect a pose to Result", colors.Info);
 		else if (!problem.empty())
 			UI::Banner("AnimationGraph.Problem", Icons::TriangleAlert, fmt::format("The graph does not compile: {}", problem), colors.Warning);
-		if (CannotShowSteppingAside(context.Context, *resolved->Document.Data, m_State->GetController()))
+		if (context.Context.GetMovementHint().IsShown(m_State->GetController(), resolved->Controller->GetGraphData()))
 		{
 			UI::Banner("AnimationGraph.AlwaysTurns", Icons::Footprints, "The character always turns to where it walks, so its steps to the side and back can never show. "
 				"They show once its script moves it without turning it, for example while it aims", colors.Info);

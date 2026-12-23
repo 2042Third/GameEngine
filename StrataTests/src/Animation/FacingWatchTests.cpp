@@ -32,9 +32,11 @@ TEST_SUITE("Animation.FacingWatch")
 		CHECK_FALSE(turning.AlwaysFacesItsWay());
 		Walk(turning, c_Ahead, glm::vec3(0.0f, 0.0f, 3.0f), 1.5f);
 		CHECK(turning.AlwaysFacesItsWay());
+		CHECK_FALSE(turning.HasStrafed());
 		// Once it strafes, it can.
 		Walk(turning, c_Aside, glm::vec3(3.0f, 0.0f, 0.0f), 1.2f);
 		CHECK_FALSE(turning.AlwaysFacesItsWay());
+		CHECK(turning.HasStrafed());
 		Walk(turning, c_Ahead, glm::vec3(-3.0f, 0.0f, 0.0f), 10.0f);
 		CHECK_FALSE(turning.AlwaysFacesItsWay());
 

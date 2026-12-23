@@ -221,9 +221,9 @@ namespace Strata
 		// The snapshot of the latest update of an animator debugged or recorded (null before its first update since, and while
 		// the animator is inactive or plays no graph).
 		const AnimationGraphSnapshot* FindGraphSnapshot(Entity animator) const;
-		// Whether an animator that plays the controller walked for a while without ever stepping aside or back (FacingWatch):
-		// its clips to the side cannot show. Known for graphs with parameters that fill themselves.
-		bool AlwaysFacesItsWay(AssetHandle controller) const;
+		// The controllers whose clips to the side cannot show (FacingWatch): an animator that plays one walked for a while without
+		// ever stepping aside or back, and none that plays it did. Known for graphs with parameters that fill themselves.
+		std::vector<AssetHandle> FindAlwaysFacing() const;
 		// Snapshots what a graph animator's latest update left, now (between updates): for questions asked once. Task times
 		// are 0 unless the animator is debugged. False for animators without a running graph.
 		bool CaptureGraphSnapshot(Entity animator, AnimationGraphSnapshot& outSnapshot);
@@ -292,7 +292,8 @@ namespace Strata
 			std::string Name;
 			GraphParameterType Type = GraphParameterType::Float;
 			GraphParameterValue Value;
-			bool FromGame = true; // Else a parameter that fills itself had it (GraphPlayback::FromGame)
+			bool FromGame = true; // The game set it (GraphPlayback::FromGame), and
+			bool Filled = false;  // else whether the parameter filled itself with it
 		};
 
 		// Where an animator without a character controller above it was: its motion, for parameters that fill themselves.
@@ -326,7 +327,7 @@ namespace Strata
 			bool PostPhysicsPending = false; // The latest update's tasks wait for OnLateUpdate
 			uint64_t PostPhysicsUpdate = 0;  // The update whose pose OnLateUpdate finished last
 			bool ScaleReported = false;      // A non-uniform scale was reported (once)
-			// Graphs with parameters that fill themselves: which ones the game set (per parameter; they keep what it set).
+			// Which parameters the game set (one per parameter): those that fill themselves keep what it set.
 			std::vector<uint8_t> FromGame;
 			MotionEstimate Motion;
 			FacingWatch Facing;       // Of how it moved since the graph started

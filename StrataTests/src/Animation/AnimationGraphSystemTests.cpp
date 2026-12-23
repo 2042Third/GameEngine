@@ -10,6 +10,7 @@
 #include "Strata/Animation/AnimationPreview.h"
 #include "Strata/Animation/AnimationSystem.h"
 #include "Strata/Animation/Graph/AnimationGraphInstance.h"
+#include "Strata/Animation/Graph/ClipNode.h"
 #include "Strata/Asset/AssetManager.h"
 #include "Strata/Core/JsonUtils.h"
 #include "Strata/Core/Log.h"
@@ -26,10 +27,12 @@
 #include <glm/gtc/quaternion.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -491,10 +494,15 @@ TEST_SUITE("Animation.Graph.System")
 		walker.GetTransform().Rotation = glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 1.0f, 0.0f));
 		move(glm::vec3(-1.5f, 0.0f, 2.0f), 12);
 		check(2.0f, -1.5f, 2.5f);
-		// A jump to another place is no motion.
-		walker.GetTransform().Translation += glm::vec3(30.0f, 0.0f, 0.0f);
-		move(glm::vec3(0.0f), 1);
-		check(2.0f, -1.5f, 2.5f);
+		// A jump to another place is no motion, a step to the side by a script's teleport either.
+		for (const float jump : { 30.0f, 2.0f })
+		{
+			walker.GetTransform().Translation += glm::vec3(jump, 0.0f, 0.0f);
+			move(glm::vec3(0.0f), 1);
+			check(2.0f, -1.5f, 2.5f);
+			move(glm::vec3(-1.5f, 0.0f, 2.0f), 12);
+			check(2.0f, -1.5f, 2.5f);
+		}
 		move(glm::vec3(0.0f), 12);
 		check(0.0f, 0.0f, 0.0f);
 
@@ -512,6 +520,113 @@ TEST_SUITE("Animation.Graph.System")
 		check(0.5f, 1.0f, 1.0f);
 		move(glm::vec3(2.0f, 0.0f, 0.0f), 12);
 		check(0.5f, 2.0f, 2.0f);
+	}
+
+	TEST_CASE("Giving a parameter something to follow, or taking it away, reaches a game that runs")
+	{
+		GraphScene scene;
+		constexpr uint64_t c_MotionGraph = 0xA305;
+		const auto store = [&](const char* sideFill, const char* forwardFill)
+		{
+			Json content = MotionGraphContent();
+			for (const auto& [index, fill] : { std::pair(0, sideFill), std::pair(1, forwardFill) })
+			{
+				if (fill)
+					content["Parameters"][index]["Fill"] = fill;
+				else
+					content["Parameters"][index].erase("Fill");
+			}
+			return StoreGraph(content);
+		};
+		scene.Manager->AddStored(c_MotionGraph, AssetType::AnimationController, store(nullptr, nullptr), "Arm/Followed.stanimator");
+		REQUIRE(scene.Manager->LoadAssetSync(UUID(c_MotionGraph)));
+		Entity walker = scene.CreateAnimator("Walker", AnimationTestAssets::Wave, c_MotionGraph);
+		scene.Start();
+		const auto move = [&]()
+		{
+			for (int update = 0; update < 12; update++)
+			{
+				walker.GetTransform().Translation += glm::vec3(-1.0f, 0.0f, 2.0f) * (1.0f / 60.0f);
+				walker.MarkModified<TransformComponent>();
+				scene.Update(1.0f / 60.0f);
+			}
+			const std::vector<AnimatorParameterValue> parameters = scene.System()->GetParameters(walker);
+			return glm::vec2(FindParameter(parameters, "Side"), FindParameter(parameters, "Forward"));
+		};
+		const auto reload = [&](const char* sideFill, const char* forwardFill)
+		{
+			scene.Manager->SetStoredData(UUID(c_MotionGraph), store(sideFill, forwardFill));
+			scene.Manager->ReloadAsset(UUID(c_MotionGraph));
+			REQUIRE(scene.Manager->WaitForPendingLoads());
+		};
+		// The game sets one of them, before anything follows.
+		CHECK(scene.Control().SetFloat(walker, "Forward", 7.0f));
+		CHECK(move() == glm::vec2(0.0f, 7.0f));
+		reload("SidewaysSpeed", "ForwardSpeed");
+		CHECK(glm::length(move() - glm::vec2(1.0f, 7.0f)) < 0.02f);
+		// What a parameter took from the motion goes with what it followed; what the game set stays.
+		reload(nullptr, nullptr);
+		CHECK(move() == glm::vec2(0.0f, 7.0f));
+	}
+
+	TEST_CASE("A longer stride under a graph that plays slows its clip down, at the character's size")
+	{
+		GraphScene scene;
+		constexpr uint64_t c_WalkerSkeleton = 0xA3B1;
+		constexpr uint64_t c_Gait = 0xA3B2;
+		constexpr uint64_t c_GaitGraph = 0xA3B3;
+		scene.Manager->AddStored(c_WalkerSkeleton, AssetType::Skeleton, CreateWalkerSkeleton()->Serialize(), "Walker/Skeleton");
+		scene.Manager->AddStored(c_Gait, AssetType::AnimationClip, CreateGaitClip({ .Velocity = glm::vec2(0.0f, 1.0f) })->Serialize(), "Walker/Gait");
+		scene.Manager->AddStored(c_GaitGraph, AssetType::AnimationController, StoreGraph(GraphContentJson(
+			Array({ NodeJson("Clip", "Clip", { { "Clip", HandleText(c_Gait) }, { "MatchGroundSpeed", 3.0 } }) }), Array({ LinkJson("Clip", "$Result", "Pose") }))), "Walker/Gait.stanimator");
+		for (const uint64_t handle : { c_WalkerSkeleton, c_Gait, c_GaitGraph })
+			REQUIRE(scene.Manager->LoadAssetSync(UUID(handle)));
+		Entity walker = scene.CreateAnimator("Walker", 0, c_GaitGraph);
+		walker.GetComponent<AnimatorComponent>().Skeleton = UUID(c_WalkerSkeleton);
+		// Of factors that differ, a graph takes the mean.
+		walker.GetTransform().Scale = glm::vec3(1.0f, 2.5f, 1.0f);
+		scene.Start();
+		const auto getSpeed = [&]()
+		{
+			scene.Update(1.0f / 60.0f);
+			const AnimationGraphInstance* instance = scene.System()->FindGraphInstance(walker);
+			REQUIRE(instance);
+			return static_cast<const ClipNode*>(instance->GetNode(instance->GetDefinition().FindNode("Clip")))->GetPlaybackSpeed();
+		};
+		CHECK(getSpeed() == doctest::Approx(2.0f).epsilon(0.01));
+		scene.Manager->SetStoredData(UUID(c_Gait), CreateGaitClip({ .Velocity = glm::vec2(0.0f, 1.6f) })->Serialize());
+		scene.Manager->ReloadAsset(UUID(c_Gait));
+		REQUIRE(scene.Manager->WaitForPendingLoads());
+		CHECK(getSpeed() == doctest::Approx(1.25f).epsilon(0.01));
+	}
+
+	TEST_CASE("The controllers whose characters always face their way are told, unless one of them moves aside")
+	{
+		GraphScene scene;
+		constexpr uint64_t c_MotionGraph = 0xA306;
+		scene.Manager->AddStored(c_MotionGraph, AssetType::AnimationController, StoreGraph(MotionGraphContent()), "Arm/Facing.stanimator");
+		REQUIRE(scene.Manager->LoadAssetSync(UUID(c_MotionGraph)));
+		Entity turning = scene.CreateAnimator("Turning", AnimationTestAssets::Wave, c_MotionGraph);
+		Entity other = scene.CreateAnimator("Other", AnimationTestAssets::Wave, c_MotionGraph);
+		scene.Start();
+		const auto walk = [&](Entity walker, const glm::vec3& way, bool turns, float seconds)
+		{
+			if (turns)
+				walker.GetTransform().Rotation = glm::angleAxis(std::atan2(way.x, way.z), glm::vec3(0.0f, 1.0f, 0.0f));
+			for (float time = 0.0f; time < seconds; time += 1.0f / 60.0f)
+			{
+				walker.GetTransform().Translation += way * (2.0f / 60.0f);
+				walker.MarkModified<TransformComponent>();
+				scene.Update(1.0f / 60.0f);
+			}
+		};
+		walk(turning, glm::vec3(0.0f, 0.0f, 1.0f), true, 5.0f);
+		CHECK(scene.System()->FindAlwaysFacing().empty()); // Straight on says nothing yet
+		walk(turning, glm::vec3(1.0f, 0.0f, 0.0f), true, 1.0f);
+		CHECK(scene.System()->FindAlwaysFacing() == std::vector<AssetHandle> { UUID(c_MotionGraph) });
+		// The other one plays the same graph and does move aside: its steps show there.
+		walk(other, glm::vec3(1.0f, 0.0f, 0.0f), false, 1.5f);
+		CHECK(scene.System()->FindAlwaysFacing().empty());
 	}
 
 #if ST_WITH_PHYSICS
@@ -562,6 +677,40 @@ TEST_SUITE("Animation.Graph.System")
 		const glm::vec2 carried = walk(glm::vec3(0.0f), glm::vec3(1.5f, 0.0f, 0.0f));
 		CHECK(world.GetWorldTransform(walker)[3].x > 3.0f);
 		CHECK(glm::length(carried) < 0.1f);
+	}
+
+	TEST_CASE("A body that physics moves feeds its speed evenly at a frame rate above the fixed step's")
+	{
+		GraphScene scene;
+		constexpr uint64_t c_MotionGraph = 0xA307;
+		scene.Manager->AddStored(c_MotionGraph, AssetType::AnimationController, StoreGraph(MotionGraphContent()), "Arm/BodyMotion.stanimator");
+		REQUIRE(scene.Manager->LoadAssetSync(UUID(c_MotionGraph)));
+		Entity walker = scene.CreateAnimator("Walker", AnimationTestAssets::Wave, c_MotionGraph);
+		RigidBodyComponent& body = walker.AddComponent<RigidBodyComponent>();
+		body.Type = RigidBodyType::Dynamic;
+		body.GravityScale = 0.0f;
+		body.LinearDamping = 0.0f;
+		walker.AddComponent<BoxColliderComponent>();
+		scene.SceneRef->SetInterpolation(true); // As projects have it: drawn between the steps
+		scene.Start();
+		scene.Update(1.0f / 60.0f);
+		IBodyControl* bodies = scene.SceneRef->GetService<IBodyControl>();
+		REQUIRE(bodies);
+		REQUIRE(bodies->SetLinearVelocity(walker, glm::vec3(0.0f, 0.0f, 3.0f)));
+		float lowest = 100.0f;
+		float highest = 0.0f;
+		for (int frame = 0; frame < 288; frame++)
+		{
+			scene.Update(1.0f / 144.0f);
+			if (frame < 72)
+				continue;
+			const float speed = FindParameter(scene.System()->GetParameters(walker), "Forward");
+			lowest = std::min(lowest, speed);
+			highest = std::max(highest, speed);
+		}
+		MESSAGE("A body at 3 m/s reads ", lowest, " to ", highest);
+		CHECK(lowest > 2.95f);
+		CHECK(highest < 3.05f);
 	}
 
 	TEST_CASE("Probes are cast after the physics step and the pose is published with them, none for unseen animators")
@@ -831,6 +980,10 @@ TEST_SUITE("Animation.Graph.Preview")
 		const auto expected = [](float time) { return 0.1f + GetGaitOffset({}, time, false).y; };
 		CHECK(getLift() == doctest::Approx(expected(0.24f)).epsilon(0.02));
 		rig.GetTransform().Scale = glm::vec3(0.5f);
+		rig.MarkModified<TransformComponent>();
+		CHECK(getLift() == doctest::Approx(expected(0.48f)).epsilon(0.02));
+		// Of factors that differ, the mean, as in the running game.
+		rig.GetTransform().Scale = glm::vec3(0.25f, 0.5f, 0.75f);
 		rig.MarkModified<TransformComponent>();
 		CHECK(getLift() == doctest::Approx(expected(0.48f)).epsilon(0.02));
 	}

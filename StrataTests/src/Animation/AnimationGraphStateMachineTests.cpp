@@ -3,6 +3,7 @@
 #include "Animation/AnimationTestUtils.h"
 #include "Animation/CoreGraphTestNodes.h"
 #include "Animation/GraphTestHarness.h"
+#include "Animation/WalkerTestUtils.h"
 #include "Animation/TestGraphNodes.h"
 #include "Strata/Animation/AnimationClipSource.h"
 #include "Strata/Animation/AnimationController.h"
@@ -871,6 +872,23 @@ TEST_SUITE("Animation.Graph.StateMachine")
 			}
 			CHECK(fired == doctest::Approx(test.FiresAfter));
 		}
+		// A clip that matches the ground plays ahead whatever its Speed says, so it completes at its end: a second at twice its speed.
+		Json content = MachineContentJson("Step", Array({ ClipStateJson("Step", c_WalkHandle, Json::object(), { { "Loop", false }, { "Speed", -1.0 }, { "MatchGroundSpeed", 2.0 } }),
+			ClipStateJson("Idle", c_IdleHandle) }), Array({ TransitionJson("End", "Step", "Idle", { { "Duration", 0.0 } }, Array({ NodeJson("When", "StateCompletedCondition") }), "When") }));
+		const Ref<const AnimationGraphDefinition> definition = GraphTestHarness::Compile(content, GetCoreTestNodeRegistry());
+		const std::vector<Ref<Asset>> steps(definition->GetResources().size(), CreateGaitClip());
+		GraphTestHarness stepping(definition, CreateWalkerSkeleton(), steps);
+		float completed = -1.0f;
+		for (int step = 1; step <= 24 && completed < 0.0f; step++)
+		{
+			stepping.Update(0.05f);
+			const auto* machine = static_cast<const StateMachineNode*>(stepping.GetInstance().GetNode(definition->FindNode("Machine")));
+			REQUIRE(machine);
+			if (machine->GetActiveState() == 1)
+				completed = static_cast<float>(step) * 0.05f;
+		}
+		CHECK(completed == doctest::Approx(0.5f).epsilon(0.05));
+
 		// A condition reading a state outside every state machine is refused.
 		const std::string problem = GraphTestHarness::GetProblem(GraphContentJson(Array({ NodeJson("Pose", "ReferencePose"), NodeJson("Done", "StateCompletedCondition"),
 			NodeJson("Sink", "Test.ValueSink") }), Array({ LinkJson("Pose", "Sink", "Input"), LinkJson("Done", "Sink", "Bool"), LinkJson("Sink", "$Result", "Pose") })),
