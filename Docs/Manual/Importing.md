@@ -130,8 +130,7 @@ A clip you made on the damaged character is still in your `.blend`. To bring it 
 
 1. Open that file, select the armature, go to Pose Mode and select every bone (A, with the pointer over the 3D view):
    the Action Editor shows only the keys of selected bones, and what it does not show stays as it is.
-2. Choose the clip in the Action Editor and select every key (A, with the pointer over the Action Editor). Make the keys
-   linear (T, Linear): with curved keys Blender can export a bone turned the wrong way for a moment. Then move them so
+2. Choose the clip in the Action Editor and select every key (A, with the pointer over the Action Editor). Move them so
    that the first one is at frame 0 (G, `-1`, Enter for a clip that starts at frame 1).
 3. Export as in step 3 above with one more change: turn **Sampling Animations** off (under Animation). Then the clip
    holds only the bones you keyed, and they come out right. With it on, the clip also carries the wrong rest pose of all
