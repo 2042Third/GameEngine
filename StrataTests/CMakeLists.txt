@@ -440,6 +440,20 @@ else()
 endif()
 set_tests_properties(StrataTools.SecondGPU PROPERTIES LABELS "tools" TIMEOUT 120)
 
+# The two ends that stand-in leaves out, with StrataTests itself and no device: the tool reads what StrataTests prints of cases
+# with known results (src/Testing/SecondGPUTraceCases.cpp), and the job's list names only suites and cases there are, so that
+# whoever renames one renames it there. A build without some module or the editor lacks cases the list names.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.SecondGPUTrace
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/SecondGPU.py" trace --tests "$<TARGET_FILE:StrataTests>")
+	set_tests_properties(StrataTools.SecondGPUTrace PROPERTIES LABELS "tools" TIMEOUT 120)
+	if(STRATA_TESTS_HAVE_EVERY_MODULE AND STRATA_WITH_GLFW AND TARGET StrataEditorUI)
+		add_test(NAME StrataTools.SecondGPUList
+			COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/SecondGPU.py" names --tests "$<TARGET_FILE:StrataTests>")
+		set_tests_properties(StrataTools.SecondGPUList PROPERTIES LABELS "tools" TIMEOUT 120)
+	endif()
+endif()
+
 # The reader of CI's results (Tools/CIStatus.py) keeps that informational job apart from the jobs that decide.
 if(Python3_Interpreter_FOUND)
 	add_test(NAME StrataTools.CIStatus
