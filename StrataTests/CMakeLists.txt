@@ -1193,13 +1193,14 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DEXPECT=Command script finished (" -P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataEditor.ShowcaseRender PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataShowcaseExport)
 	# The tours' frames (Release and Dist, PerfGPU.Samples): the Open World at 1920 x 1080 and the showcase at 2560 x 1440,
-	# High and Ultra, each exported game started once per attempt, their metrics provisional while the reference machine is
-	# away (StrataTests/Perf/Budgets.json).
+	# High and Ultra, each exported game started once per attempt; and the First Person Kit's demo at High, at 3840 x 2160 with
+	# global illumination and at 2560 x 1440, whose games the tests export themselves (Perf/FirstPersonDemo.h). The timeout
+	# leaves room for that export's own 20 minutes and for every metric's three attempts, so the test reports what hung.
 	add_test(NAME StrataTests.PerfGPU.Samples
 		COMMAND StrataTests --test-suite=PerfGPU.Samples* --no-intro=true
 		CONFIGURATIONS Release Dist
 		WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
-	set_tests_properties(StrataTests.PerfGPU.Samples PROPERTIES LABELS "perf;gpu" RUN_SERIAL TRUE
+	set_tests_properties(StrataTests.PerfGPU.Samples PROPERTIES LABELS "perf;gpu" RUN_SERIAL TRUE TIMEOUT 3600
 		FIXTURES_REQUIRED "StrataOpenWorldExport;StrataShowcaseExport;StrataPerfResults"
 		ENVIRONMENT "STRATA_OPEN_WORLD_GAME=${STRATA_OPEN_WORLD_DIR}/Build/OpenWorld${CMAKE_EXECUTABLE_SUFFIX};STRATA_SHOWCASE_GAME=${CMAKE_CURRENT_BINARY_DIR}/Samples/Showcase/$<CONFIG>/Build/Showcase${CMAKE_EXECUTABLE_SUFFIX}")
 	# The Third-Person Adventure: the main menu's Play loads the course (Game::LoadScene); the robot walks where the camera looks

@@ -8,9 +8,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -132,6 +134,33 @@ TEST_SUITE("PerfLab")
 		CHECK(measurement.Iterations == 0);
 		CHECK(measurement.MedianMs == 0.0);
 		CHECK(measurement.MaxMs == 0.0);
+	}
+
+	TEST_CASE("TimeWeightedPercentile counts the time values lasted, not how many there are")
+	{
+		// One second: 100 cheap frames of 2 ms and 80 dear ones of 10 ms. By frames the median is a cheap one.
+		std::vector<double> values(100, 1.0);
+		std::vector<double> durations(100, 2.0);
+		values.insert(values.end(), 80, 9.0);
+		durations.insert(durations.end(), 80, 10.0);
+		CHECK(Tests::Perf::Summarize(values).MedianMs == 1.0);
+		CHECK(Tests::Perf::TimeWeightedPercentile(values, durations, 0.5) == 9.0);
+		CHECK(Tests::Perf::TimeWeightedPercentile(values, durations, 0.2) == 1.0); // 200 of the 1,000 ms
+		CHECK(Tests::Perf::TimeWeightedPercentile(values, durations, 0.21) == 9.0);
+
+		// Equal durations: the nearest rank, in any order.
+		const std::vector<double> five = { 5.0, 1.0, 4.0, 2.0, 3.0 };
+		const std::vector<double> equal(5, 1.0);
+		CHECK(Tests::Perf::TimeWeightedPercentile(five, equal, 0.5) == 3.0);
+		CHECK(Tests::Perf::TimeWeightedPercentile(five, equal, 0.95) == 5.0);
+		CHECK(Tests::Perf::TimeWeightedPercentile(five, equal, 0.0) == 1.0);
+		CHECK(Tests::Perf::TimeWeightedPercentile(five, equal, 1.0) == 5.0);
+
+		// Frames without a value (the last ones' GPU times) and without a length do not count.
+		const double missing = std::numeric_limits<double>::quiet_NaN();
+		CHECK(Tests::Perf::TimeWeightedPercentile(std::vector<double> { missing, 2.0, 7.0, 8.0 }, std::vector<double> { 100.0, 1.0, 0.0, missing }, 0.5) == 2.0);
+		CHECK(std::isnan(Tests::Perf::TimeWeightedPercentile({}, {}, 0.5)));
+		CHECK(std::isnan(Tests::Perf::TimeWeightedPercentile(std::vector<double> { missing }, std::vector<double> { 1.0 }, 0.5)));
 	}
 
 	TEST_CASE("The budget file follows the budget rules and Budget reads it")
