@@ -36,8 +36,7 @@
 		{
 			"Reason": "They render hundreds of frames, which outlasts the time a case has on a CPU. The second one also fails there before that: a sun glint of no size pumps by exactly 0, a sized one by 0.0003.",
 			"Cases": [
-				"GPU.SceneRenderer.SSR / A strafe past a rough metal sheet and over a wet floor: the reflections do not flicker",
-				"GPU.SceneRenderer.SSR / Sized highlights shimmer no more than points in a strafe over wet ground"
+				"GPU.SceneRenderer.SSR / A strafe past a rough metal sheet and over a wet floor: the reflections do not flicker"
 			]
 		},
 		{

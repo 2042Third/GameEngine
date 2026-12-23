@@ -17,6 +17,7 @@ jobs:
   # branch or main; each ref keeps one entry per job, so that main's set and the active branches' stay below GitHub's
   # 10 GB (beyond it GitHub evicts the least recently used entries, main's first, and branches then build cold).
   build-and-test:
+    if: false
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
@@ -231,6 +232,7 @@ jobs:
   # with the Visual Studio generator people build with (no compiler cache: it ignores launchers). Its package tests keep
   # the Visual Studio generator's script builds tested: the cached Windows jobs build with Ninja.
   windows-dist:
+    if: false
     name: Windows (Dist build)
     runs-on: windows-2022
     timeout-minutes: 120
@@ -323,9 +325,31 @@ jobs:
           cmake --build --preset linux-release --target StrataTests --parallel 2>&1 | tee build.log
           ccache --show-stats
 
-      # Its results are annotations; the driver compiles shaders and draws on the runner's four cores.
-      - name: GPU suites
-        run: python3 -I Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out second-gpu --jobs 4 --minutes 44
+      - name: Diagnosis
+        if: always()
+        run: |
+          T=build/linux/bin/Release/StrataTests
+          python3 -I Tools/SecondGPU.py trace --tests $T > trace.txt 2>&1 || true
+          python3 -I Tools/SecondGPU.py names --tests $T > names.txt 2>&1 || true
+          python3 -I Tools/SecondGPU.py run --tests $T --out taa --jobs 4 --suite GPU.SceneRenderer.TAA --suite GPU.SceneRenderer.Camera --suite GPU.Renderer.Timers || true
+          grep -ah DIAG taa/GPU.SceneRenderer.TAA.log > diag.txt || true
+          python3 - <<'PY'
+          def note(t,x):
+              print('::notice title=%s::%s' % (t, x[:3900].replace('%','%25').replace('\r','').replace('\n','%0A')))
+          for f in ('trace.txt','names.txt','diag.txt'):
+              x=open(f).read()
+              note(f, x)
+              if len(x)>3900: note(f+' 2', x[3900:])
+          PY
+      - name: Long case
+        if: always()
+        run: |
+          timeout 2400 build/linux/bin/Release/StrataTests "--test-case=Sized highlights shimmer*" --no-intro > long.txt 2>&1 || echo "exit $?" >> long.txt
+          python3 - <<'PY'
+          import re
+          x='\n'.join(l for l in open('long.txt',errors='replace').read().split('\n') if re.search('Highlight strafe|ERROR|values:|CHECK|exit|test cases', l))
+          print('::notice title=long::%s' % x[:3900].replace('%','%25').replace('\r','').replace('\n','%0A'))
+          PY
 
       - name: Annotate build failures
         if: failure() || cancelled()

@@ -1,11 +1,13 @@
 #include "Renderer/TAATestUtils.h"
 
 #include <glm/gtc/constants.hpp>
+#include <glm/gtc/packing.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <optional>
@@ -1318,12 +1320,20 @@ TEST_SUITE("GPU.SceneRenderer.TAA")
 			}
 			std::vector<glm::dvec3> sums(pixels, glm::dvec3(0.0));
 			std::vector<glm::dvec3> squares(pixels, glm::dvec3(0.0));
+			std::vector<std::vector<glm::vec3>> resolved;
+			std::vector<std::vector<glm::vec3>> laterCurrent;
+			if (checkConvergence)
+				resolved.push_back(ReadHDR(renderer.GetResolvedHDRTexture()));
 			FarthestPixel latest;
 			for (uint32_t frame = 0; frame < c_LaterFrames; frame++)
 			{
 				const std::vector<glm::vec3> shown = target.RenderColors(renderer, scene.Contents, scene.Camera);
 				if (checkConvergence)
-					keepFarthest(latest, ReadHDR(renderer.GetResolvedHDRTexture()), SceneRenderer::c_TemporalJitterPhases + 1 + frame);
+				{
+					resolved.push_back(ReadHDR(renderer.GetResolvedHDRTexture()));
+					laterCurrent.push_back(ReadHDR(renderer.GetHDRTexture()));
+					keepFarthest(latest, resolved.back(), SceneRenderer::c_TemporalJitterPhases + 1 + frame);
+				}
 				for (size_t pixel = 0; pixel < pixels; pixel++)
 				{
 					sums[pixel] += glm::dvec3(shown[pixel]);
@@ -1332,6 +1342,59 @@ TEST_SUITE("GPU.SceneRenderer.TAA")
 			}
 			if (checkConvergence)
 			{
+				ReadbackImage velocityImage;
+				REQUIRE(Renderer::ReadTexture(renderer.GetVelocityTexture(), velocityImage));
+				std::vector<glm::vec2> velocity(pixels);
+				size_t moving = 0;
+				float fastest = 0.0f;
+				for (size_t pixel = 0; pixel < pixels; pixel++)
+				{
+					uint32_t packed = 0;
+					std::memcpy(&packed, velocityImage.Pixels.data() + pixel * velocityImage.BytesPerPixel, 4);
+					velocity[pixel] = glm::unpackHalf2x16(packed);
+					moving += velocity[pixel] != glm::vec2(0.0f) ? 1 : 0;
+					fastest = std::max(fastest, glm::length(velocity[pixel]) * c_Size);
+				}
+				std::printf("DIAG velocity bytes %u: %zu pixels move, fastest %g pixels\n", velocityImage.BytesPerPixel, moving, fastest);
+				std::printf("DIAG eighth %s\n", describe([&] { FarthestPixel f; keepFarthest(f, resolved.front(), 8); return f; }()).c_str());
+				std::printf("DIAG latest %s\n", describe(latest).c_str());
+				size_t shownPixels = 0;
+				size_t wrong = 0;
+				std::string wrongPixels;
+				for (size_t pixel = 0; pixel < pixels; pixel++)
+				{
+					if (offset(resolved.back(), pixel) > 0.25f)
+					{
+						wrong++;
+						if (shownPixels++ < 60)
+							wrongPixels += fmt::format("({},{}) ", pixel % c_Size, pixel / c_Size);
+					}
+				}
+				std::printf("DIAG wrong in the last frame: %zu %s\n", wrong, wrongPixels.c_str());
+				const int px = static_cast<int>(latest.Pixel % c_Size);
+				const int py = static_cast<int>(latest.Pixel / c_Size);
+				for (int y = -1; y <= 1; y++)
+				{
+					for (int x = -1; x <= 1; x++)
+					{
+						const size_t at = static_cast<size_t>(std::clamp(py + y, 0, 63)) * c_Size + static_cast<size_t>(std::clamp(px + x, 0, 63));
+						std::string line = fmt::format("DIAG tap ({},{}) velocity ({:g},{:g}) spread {} phases x:", x, y, velocity[at].x, velocity[at].y, spread[at]);
+						for (const auto& phase : phases)
+							line += fmt::format(" {:.6g}", phase[at].x);
+						std::printf("%s\n", line.c_str());
+					}
+				}
+				std::string line = "DIAG resolved x from frame 8:";
+				for (const auto& image : resolved)
+					line += fmt::format(" {:.6g}", image[latest.Pixel].x);
+				line += " | z:";
+				for (const auto& image : resolved)
+					line += fmt::format(" {:.6g}", image[latest.Pixel].z);
+				line += " | current x:";
+				for (const auto& image : laterCurrent)
+					line += fmt::format(" {:.6g}", image[latest.Pixel].x);
+				std::printf("%s\n", line.c_str());
+				std::fflush(stdout);
 				INFO("frames 9-40, from the mean: at most " << describe(latest));
 				CHECK(latest.Offset <= 0.30f);
 			}
