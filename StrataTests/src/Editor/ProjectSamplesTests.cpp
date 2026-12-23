@@ -208,8 +208,7 @@ TEST_SUITE("Editor.Samples")
 		CHECK(harness.Context.GetEditScene()->FindEntityByName("Well"));
 		const nlohmann::json recent = harness.Run("editor.recentProjects")["projects"];
 		REQUIRE_FALSE(recent.empty());
-		std::error_code error;
-		CHECK(std::filesystem::equivalent(FileSystem::FromUTF8(recent[0]["path"].get<std::string>()), copy / "My Tetris.stproj", error));
+		CHECK(FileSystem::IsSameFile(FileSystem::FromUTF8(recent[0]["path"].get<std::string>()), copy / "My Tetris.stproj"));
 		CHECK(recent[0]["name"] == "My Tetris");
 
 		// The copy has the sample's files but not its local data; the sample is unchanged.
