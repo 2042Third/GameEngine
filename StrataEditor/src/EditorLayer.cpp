@@ -1,7 +1,9 @@
 #include "EditorLayer.h"
 
 #include "Editor/AnimationGraphNavigation.h"
+#include "Editor/Blender/BlenderBridge.h"
 #include "Editor/Blender/BlenderProgram.h"
+#include "Editor/ClipPlayback.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorInterface.h"
 #include "Editor/EditorKeymapActions.h"
@@ -1116,6 +1118,9 @@ namespace Strata
 		// The scene views' gizmo icons and joint markers grow with the interface.
 		m_Context.GetViewport().GetToolSettings().GizmoScale = m_Host->GetUIScale();
 		m_Context.Update(timestep);
+		// News for someone in another program waits until they come back.
+		if (!m_Host->IsWindowFocused())
+			m_Context.GetNotifications().Expire(std::chrono::steady_clock::now(), false);
 		// Between frames: the system's fonts for Chinese, Japanese and Korean text join the editor's once read.
 		if (!m_Options.Headless)
 			UI::EditorFonts::UpdateFallback();
@@ -1263,6 +1268,8 @@ namespace Strata
 		m_AboutDialog.Draw(GetEnvironment());
 		m_ExportDialog.Draw(panelContext);
 		m_NewScriptDialog.Draw(panelContext);
+		m_NewAnimationDialog.Draw(panelContext);
+		m_ClipNameDialog.Draw(panelContext);
 		m_PreferencesDialog.Draw(panelContext, m_SettingsPages);
 		m_KeymapWindow.Draw(panelContext);
 		m_ActionSearch.Draw(panelContext);
@@ -1378,6 +1385,12 @@ namespace Strata
 			return true;
 		// A live graph preview advances by the frame's time: at the idle rate it would play in a few frames a second.
 		if (const AnimationPreview* preview = m_Context.FindAnimationPreview(); preview && preview->IsAnimating())
+			return true;
+		// So would a clip that plays on the scene's character.
+		if (m_Context.GetClipPlayback().IsPlaying())
+			return true;
+		// A save in Blender passes through several steps, each a frame: at the unfocused rate it would take long to reach the game.
+		if (m_Context.GetBlenderBridge().IsBusy())
 			return true;
 		// A playing effect preview steps at the scene's rate: at the idle rate it would stutter.
 		if (const VFXPreview* preview = m_Context.FindVFXPreview(); preview && preview->IsAnimating() && !m_Context.IsPlaying())
@@ -1746,6 +1759,24 @@ namespace Strata
 	void EditorLayer::ShowAboutDialog()
 	{
 		m_AboutDialog.Open();
+	}
+
+	void EditorLayer::ShowNewAnimationDialog(AssetHandle model, AssetHandle from)
+	{
+		// Whether there is a Blender is known by the time it matters.
+		if (BlenderPrograms& programs = m_Context.GetBlenderPrograms(); !programs.HasSearched() && !programs.IsSearching())
+			programs.Search();
+		m_NewAnimationDialog.Open(model, from);
+	}
+
+	void EditorLayer::ShowClipNameDialog(AssetHandle clip, bool mirror)
+	{
+		m_ClipNameDialog.Open(clip, mirror);
+	}
+
+	void EditorLayer::RunCommand(std::string_view name, const nlohmann::json& parameters)
+	{
+		RunEditorCommandDeferred(m_CommandRunner, m_Context, m_Commands, name, parameters);
 	}
 
 	void EditorLayer::ShowNewScriptDialog()

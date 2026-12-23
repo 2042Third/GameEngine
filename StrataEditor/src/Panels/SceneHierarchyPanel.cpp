@@ -13,6 +13,7 @@
 #include "Editor/PrefabSync.h"
 #include "Editor/SceneCursor.h"
 #include "Editor/UndoStack.h"
+#include "UI/BlenderActions.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorShell.h"
 #include "UI/EditorFonts.h"
@@ -1460,6 +1461,16 @@ namespace Strata
 			run([&context, &commands]() { EditorActions::CreateEmptyChild(context, commands); });
 		ImGui::Separator();
 		DrawPrefabMenuItems(context, commands, scene, entity, schedule, probePrefix, shell);
+		if (const AssetHandle model = shell ? BlenderActions::FindModel(context, entity) : UUID::Null(); model.IsValid())
+		{
+			const bool animationOpen = ImGui::BeginMenu("Animation");
+			UI::ItemProbe::Record(fmt::format("{}.Animation", probePrefix));
+			if (animationOpen)
+			{
+				BlenderActions::DrawModelItems(context, *shell, model, fmt::format("{}.Animation", probePrefix));
+				ImGui::EndMenu();
+			}
+		}
 		ImGui::Separator();
 		// An emissive panel made a real light (lighting.makeAreaLight): a child Rect Light on its face, the panel tagged.
 		const bool makesLight = !playing && entity.HasComponent<MeshRendererComponent>();

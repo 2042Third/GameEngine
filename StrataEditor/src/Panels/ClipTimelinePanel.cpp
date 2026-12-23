@@ -4,6 +4,7 @@
 
 #include "Editor/ClipSetupEdit.h"
 #include "Editor/EditorContext.h"
+#include "UI/BlenderActions.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
 #include "UI/Icons.h"
@@ -399,6 +400,18 @@ namespace Strata
 			ImGui::OpenPopup("AddTrack");
 		}
 		DrawAddTrackPopup(panelContext, data);
+		if (panelContext.Shell && context.GetAssetManager() && BlenderActions::FindModel(*context.GetAssetManager(), data.Clip).IsValid())
+		{
+			// At the frame the playhead is on. A menu, since a mirrored clip leaves a choice.
+			ImGui::SameLine();
+			if (UI::ToolbarButton("ClipTimeline.Blender", Icons::Bone, "Blender", "Edit the clip in Blender at the playhead, or start a new one from its pose"))
+				ImGui::OpenPopup("ClipTimeline.BlenderMenu");
+			if (ImGui::BeginPopup("ClipTimeline.BlenderMenu"))
+			{
+				BlenderActions::DrawClipItems(context, *panelContext.Shell, data.Clip, "ClipTimeline.Menu", m_Timeline.GetPlayhead());
+				ImGui::EndPopup();
+			}
+		}
 
 		// The preview: the selected animator posed at the playhead.
 		const Entity primary = context.IsPlaying() ? Entity() : context.GetPrimarySelection();

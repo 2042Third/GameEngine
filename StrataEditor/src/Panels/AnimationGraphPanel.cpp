@@ -1,6 +1,7 @@
 #include "Panels/AnimationGraphPanel.h"
 
 #include "Editor/EditorContext.h"
+#include "UI/BlenderActions.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
 #include "UI/EditorShell.h"
@@ -8,6 +9,7 @@
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
+#include <Strata/Animation/AnimationClipSetup.h>
 #include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/AnimationController.h>
 #include <Strata/Animation/AnimationPreview.h>
@@ -245,7 +247,27 @@ namespace Strata
 			UI::Banner("AnimationGraph.Problem", Icons::TriangleAlert, fmt::format("The graph does not compile: {}", problem), colors.Warning);
 		if (IsRootGraphEmpty(resolved->Document))
 			DrawStartFromClips(context, resolved->Document);
+		// A Clip node's menu offers its clip, or that of the clip setup it names.
+		if (context.Shell)
+		{
+			m_View.GetCanvas().SetAssetMenu([&context](AssetHandle asset)
+			{
+				EditorAssetManager* assets = context.Context.GetAssetManager();
+				if (!assets)
+					return;
+				if (assets->GetAssetType(asset) == AssetType::AnimationClipSetup)
+				{
+					const Ref<AnimationClipSetup> setup = assets->GetAsset<AnimationClipSetup>(asset);
+					asset = setup ? setup->GetData().Clip : UUID::Null();
+				}
+				if (assets->GetAssetType(asset) != AssetType::AnimationClip)
+					return;
+				BlenderActions::DrawClipItems(context.Context, *context.Shell, asset, "AnimationGraph.Menu");
+				ImGui::Separator();
+			});
+		}
 		m_View.Draw(*m_State, resolved->Document);
+		m_View.GetCanvas().SetAssetMenu({});
 	}
 
 	const AnimationGraphPanel::StartClips& AnimationGraphPanel::GetStartClips(EditorPanelContext& context)

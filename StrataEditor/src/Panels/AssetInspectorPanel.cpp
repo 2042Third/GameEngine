@@ -1,5 +1,6 @@
 #include "Panels/AssetInspectorPanel.h"
 
+#include "Editor/Blender/BlenderBridge.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
@@ -9,6 +10,7 @@
 #include "Editor/ThumbnailCache.h"
 #include "Panels/AnimationGraphPanel.h"
 #include "Panels/ClipTimelinePanel.h"
+#include "UI/BlenderActions.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
 #include "UI/EditorShell.h"
@@ -162,18 +164,23 @@ namespace Strata
 		DrawActions(panelContext, *metadata, importer);
 		if (assets && importer)
 			DrawImportOutcome(*assets, *metadata);
+		if (assets && (metadata->Type == AssetType::Model || metadata->Type == AssetType::AnimationClip))
+			DrawBlender(panelContext, *assets, *metadata);
 		// Above the long import settings: a model a hundred times too large is the first thing to fix.
 		if (metadata->Type == AssetType::Model && assets && !metadata->IsSubAsset())
 		{
-			if (IsAnimationsOnly(*assets, *metadata))
+			if (IsAnimationsOnly(context, *assets, *metadata))
 			{
-				const ClipsView& clips = GetClips(*assets, *metadata);
+				const ClipsView& clips = GetClips(context, *assets, *metadata);
 				DrawAnimationsOnly(clips);
-				DrawClips(context, clips);
+				DrawClips(panelContext, clips);
 			}
 			else
 			{
 				DrawModelSize(panelContext, *assets, *metadata);
+				// Above them too: what a character can do is what a person comes for.
+				if (const ClipsView& clips = GetClips(context, *assets, *metadata); !clips.Rows.empty())
+					DrawClips(panelContext, clips);
 			}
 		}
 
@@ -197,7 +204,7 @@ namespace Strata
 		if (metadata->Type == AssetType::AnimationClip && assets && metadata->IsSubAsset())
 		{
 			// Above the long list of its keys: why a clip changed in the model still plays as it did.
-			if (const std::string& origin = GetClips(*assets, *metadata).Origin; !origin.empty())
+			if (const std::string& origin = GetClips(context, *assets, *metadata).Origin; !origin.empty())
 			{
 				ImGui::Spacing();
 				ImGui::TextWrapped("%s", origin.c_str());
@@ -225,14 +232,12 @@ namespace Strata
 		}
 		if (metadata->Type == AssetType::Texture)
 			DrawTexturePreview(handle);
-		else if (ThumbnailCache::HasThumbnail(metadata->Type) && metadata->Type != AssetType::Material && !(assets && IsAnimationsOnly(*assets, *metadata)))
+		else if (ThumbnailCache::HasThumbnail(metadata->Type) && metadata->Type != AssetType::Material && !(assets && IsAnimationsOnly(context, *assets, *metadata)))
 			DrawThumbnail(context, handle);
 		if (metadata->Type == AssetType::Model && assets)
 		{
-			const ClipsView& clips = GetClips(*assets, *metadata);
+			const ClipsView& clips = GetClips(context, *assets, *metadata);
 			DrawModelSummary(*assets, *metadata, clips);
-			if (clips.AnimationsOnly.empty() && !clips.Rows.empty())
-				DrawClips(context, clips);
 		}
 		if (metadata->Type == AssetType::AudioClip)
 			DrawAudioPreview(handle);
@@ -395,7 +400,7 @@ namespace Strata
 				panelContext.Shell->EditPrefab(metadata.Handle);
 		}
 		const bool placeable = metadata.Type == AssetType::Prefab
-			|| (metadata.Type == AssetType::Model && !(context.GetAssetManager() && IsAnimationsOnly(*context.GetAssetManager(), metadata)));
+			|| (metadata.Type == AssetType::Model && !(context.GetAssetManager() && IsAnimationsOnly(context, *context.GetAssetManager(), metadata)));
 		if (placeable)
 		{
 			next();
@@ -480,7 +485,7 @@ namespace Strata
 		if (!UI::SectionHeader("AssetInspector.ImportSettings", (std::string(Icons::Settings2) + "  Import Settings").c_str()))
 			return;
 		const bool importing = m_Apply->Running || assets.IsImportPending(metadata.Handle);
-		const bool animationsOnly = IsAnimationsOnly(assets, metadata);
+		const bool animationsOnly = IsAnimationsOnly(panelContext.Context, assets, metadata);
 		if (UI::BeginPropertyTable("Settings"))
 		{
 			ImGui::BeginDisabled(importing);
@@ -729,7 +734,7 @@ namespace Strata
 		UI::EndPropertyTable();
 	}
 
-	const AssetInspectorPanel::ClipsView& AssetInspectorPanel::GetClips(EditorAssetManager& assets, const AssetMetadata& metadata)
+	const AssetInspectorPanel::ClipsView& AssetInspectorPanel::GetClips(const EditorContext& context, EditorAssetManager& assets, const AssetMetadata& metadata)
 	{
 		ClipsView& view = m_Clips;
 		if (view.Handle == metadata.Handle && view.ChangeVersion == assets.GetChangeVersion())
@@ -740,6 +745,9 @@ namespace Strata
 		const AssetHandle model = metadata.IsSubAsset() ? metadata.Parent : metadata.Handle;
 		if (assets.GetAssetType(model) != AssetType::Model)
 			return view;
+		view.Animated = BlenderActions::FindModel(assets, metadata.Handle);
+		if (view.Animated.IsValid())
+			view.Unavailable = BlenderBridge::DescribeUnavailable(context, view.Animated);
 
 		const nlohmann::json record = assets.GetImportRecord(model).value_or(nlohmann::json());
 		std::vector<AssetMetadata> clips;
@@ -772,6 +780,7 @@ namespace Strata
 			else if (origin == ModelClipOrigin::Mirror)
 			{
 				view.Origin = fmt::format("Mirrored from {}, kept in {}", findMirrored(metadata), file);
+				view.Mirrored = true;
 			}
 			return view;
 		}
@@ -809,9 +818,9 @@ namespace Strata
 		return view;
 	}
 
-	bool AssetInspectorPanel::IsAnimationsOnly(EditorAssetManager& assets, const AssetMetadata& metadata)
+	bool AssetInspectorPanel::IsAnimationsOnly(const EditorContext& context, EditorAssetManager& assets, const AssetMetadata& metadata)
 	{
-		return metadata.Type == AssetType::Model && !metadata.IsSubAsset() && !GetClips(assets, metadata).AnimationsOnly.empty();
+		return metadata.Type == AssetType::Model && !metadata.IsSubAsset() && !GetClips(context, assets, metadata).AnimationsOnly.empty();
 	}
 
 	void AssetInspectorPanel::DrawAnimationsOnly(const ClipsView& clips)
@@ -826,13 +835,48 @@ namespace Strata
 		ImGui::Spacing();
 	}
 
-	void AssetInspectorPanel::DrawClips(EditorContext& context, const ClipsView& clips)
+	void AssetInspectorPanel::DrawBlender(EditorPanelContext& panelContext, EditorAssetManager& assets, const AssetMetadata& metadata)
 	{
+		EditorContext& context = panelContext.Context;
+		const ClipsView& view = GetClips(context, assets, metadata);
+		const AssetHandle model = view.Animated;
+		if (!model.IsValid() || !panelContext.Shell)
+			return;
+		BlenderActions::DrawButtons(context, *panelContext.Shell, metadata, view.Unavailable, view.Mirrored);
+		if (!metadata.IsSubAsset())
+		{
+			const std::filesystem::path blend = context.GetBlenderBridge().GetBlendFile(model);
+			if (!blend.empty())
+			{
+				const std::string path = FileSystem::ToUTF8(blend);
+				const std::string text = fmt::format("{}{}", FileSystem::ToUTF8(blend.filename()), context.GetBlenderBridge().IsWindowOpen(model) ? " (open in Blender)" : "");
+				if (UI::LinkButton("AssetInspector.BlenderFile", text, Icons::FileBox, path.c_str()))
+					BlenderActions::ShowInExplorer(path);
+			}
+		}
+		else
+		{
+			const std::vector<AssetHandle>& unused = context.GetBlenderBridge().GetUnusedClips(context, model);
+			if (std::find(unused.begin(), unused.end(), metadata.Handle) != unused.end())
+			{
+				ImGui::TextColored(UI::GetThemeColors().Success, "%s  New, not used yet", Icons::Film);
+				UI::ItemProbe::Record("AssetInspector.Clip.Unused", true, 0, metadata.Name);
+			}
+		}
+		ImGui::Spacing();
+		BlenderActions::DrawNotes(context, *panelContext.Shell, model, "AssetInspector.Note");
+	}
+
+	void AssetInspectorPanel::DrawClips(EditorPanelContext& panelContext, const ClipsView& clips)
+	{
+		EditorContext& context = panelContext.Context;
 		if (!UI::SectionHeader("AssetInspector.Clips", (std::string(Icons::Film) + "  Clips").c_str(), ImGuiTreeNodeFlags_DefaultOpen, clips.Count))
 			return;
 		const float rowHeight = ImGui::GetTextLineHeightWithSpacing();
 		const float height = rowHeight * static_cast<float>(std::min(clips.Rows.size(), c_MaxClipRows));
 		AssetHandle inspected = UUID::Null();
+		static const std::vector<AssetHandle> s_None;
+		const std::vector<AssetHandle>& unused = clips.Animated.IsValid() ? context.GetBlenderBridge().GetUnusedClips(context, clips.Animated) : s_None;
 		if (ImGui::BeginChild("AssetInspector.Clips.List", ImVec2(0.0f, height)))
 		{
 			ImGuiListClipper clipper;
@@ -846,13 +890,26 @@ namespace Strata
 					const float left = ImGui::GetCursorPosX();
 					if (ImGui::Selectable("##Clip"))
 						inspected = row.Clip;
-					UI::ItemProbe::Record("AssetInspector.Clips." + row.Name, true, 0, row.Origin);
+					const bool isNew = std::find(unused.begin(), unused.end(), row.Clip) != unused.end();
+					UI::ItemProbe::Record("AssetInspector.Clips." + row.Name, true, 0, isNew ? row.Origin + ", new, not used yet" : row.Origin);
+					if (panelContext.Shell && ImGui::BeginPopupContextItem("ClipMenu"))
+					{
+						BlenderActions::DrawClipItems(context, *panelContext.Shell, row.Clip, "AssetInspector.ClipMenu");
+						ImGui::Separator();
+						BlenderActions::DrawClipFileItems(context, *panelContext.Shell, row.Clip, "AssetInspector.ClipMenu");
+						ImGui::EndPopup();
+					}
 					ImGui::SameLine(left + ImGui::GetStyle().FramePadding.x);
 					ImGui::TextUnformatted(row.Name.c_str());
 					if (!row.Origin.empty())
 					{
 						ImGui::SameLine();
 						ImGui::TextColored(UI::GetThemeColors().TextSecondary, "%s", row.Origin.c_str());
+					}
+					if (isNew)
+					{
+						ImGui::SameLine();
+						ImGui::TextColored(UI::GetThemeColors().Success, "New, not used yet");
 					}
 					ImGui::PopID();
 				}
