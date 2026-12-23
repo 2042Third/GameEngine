@@ -4,9 +4,11 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <iterator>
 #include <map>
+#include <set>
 #include <span>
 #include <utility>
 #include <vector>
@@ -16,7 +18,7 @@ namespace Strata::Tests
 {
 
 	// What a test's stand-in for the graphics device was asked for, and what it answers. Structures take 100 bytes a triangle as
-	// built and 30 compacted.
+	// built and 30 compacted, and building them 10.
 	struct FakeDevice
 	{
 		struct Submission
@@ -35,6 +37,7 @@ namespace Strata::Tests
 		};
 
 		static constexpr uint64_t c_BuildBytesPerTriangle = 100;
+		static constexpr uint64_t c_ScratchBytesPerTriangle = 10;
 		uint64_t CompactedBytesPerTriangle = 30;
 		std::vector<Submission> Submissions;
 		std::map<uint64_t, Placed> Structures; // Alive, by address
@@ -43,7 +46,12 @@ namespace Strata::Tests
 		uint64_t NextAddress = 0x1000;
 		uint64_t ScratchBytes = 0;
 		uint64_t MemoryLimit = ~0ull; // Bytes of storages the device can have
+		uint32_t RefusedStorages = 0; // How often there was no memory for one
+		uint64_t ScratchLimit = ~0ull; // Bytes the builds of a submission may work in
+		uint32_t RefusedSubmissions = 0;
+		bool Builds = true;        // Whether the device can build what it is asked about
 		bool Submits = true;
+		bool SizesReadable = true; // Whether reading the compacted sizes works
 		bool OutlivedStorage = false; // A structure was still there when its storage went
 
 		uint64_t GetStorageBytes() const
@@ -82,15 +90,21 @@ namespace Strata::Tests
 		{
 		}
 
-		uint64_t GetBuildBytes(std::span<const AccelerationGeometry> geometries) override
+		BuildSizes GetBuildSizes(std::span<const AccelerationGeometry> geometries) override
 		{
-			return CountTriangles(geometries) * FakeDevice::c_BuildBytesPerTriangle;
+			if (!m_Device->Builds)
+				return {};
+			const uint64_t triangles = CountTriangles(geometries);
+			return { triangles * FakeDevice::c_BuildBytesPerTriangle, triangles * FakeDevice::c_ScratchBytesPerTriangle };
 		}
 
 		Scope<Storage> CreateStorage(uint64_t bytes) override
 		{
 			if (m_Device->GetStorageBytes() + bytes > m_Device->MemoryLimit)
+			{
+				m_Device->RefusedStorages++;
 				return nullptr;
+			}
 			const uint32_t number = m_Device->NextStorage++;
 			m_Device->Storages[number] = bytes;
 			return CreateScope<FakeStorage>(m_Device, number);
@@ -106,19 +120,32 @@ namespace Strata::Tests
 
 		uint64_t Submit(std::span<const Build> builds, std::span<const Compaction> compactions) override
 		{
-			if (!m_Device->Submits)
+			uint64_t scratchBytes = 0;
+			for (const Build& build : builds)
+			{
+				CHECK(build.ScratchBytes == CountTriangles(build.Geometries) * FakeDevice::c_ScratchBytesPerTriangle);
+				scratchBytes += build.ScratchBytes;
+			}
+			if (!m_Device->Submits || scratchBytes > m_Device->ScratchLimit)
+			{
+				m_Device->RefusedSubmissions++;
 				return 0;
+			}
 			FakeDevice::Submission& submission = m_Device->Submissions.emplace_back();
 			for (const Build& build : builds)
 			{
 				const uint64_t triangles = CountTriangles(build.Geometries);
+				// Into a place of its own that holds it.
+				const auto destination = m_Device->Structures.find(build.Destination->GetAddress());
+				REQUIRE(destination != m_Device->Structures.end());
+				CHECK(destination->second.Bytes == triangles * FakeDevice::c_BuildBytesPerTriangle);
+				CHECK(m_Built.insert(destination->first).second);
 				submission.Triangles.push_back(triangles);
 				submission.CompactedBytes.push_back(triangles * m_Device->CompactedBytesPerTriangle);
 			}
 			for (const Compaction& compaction : compactions)
 				submission.Compactions.emplace_back(compaction.Source->GetAddress(), compaction.Destination->GetAddress());
-			if (!builds.empty())
-				m_Device->ScratchBytes = 1000;
+			m_Device->ScratchBytes = std::max(m_Device->ScratchBytes, scratchBytes);
 			return m_Device->Submissions.size();
 		}
 
@@ -129,7 +156,7 @@ namespace Strata::Tests
 			if (!submission.Done)
 				return false;
 			submission.Read = true;
-			outBytes = submission.CompactedBytes;
+			outBytes = m_Device->SizesReadable ? submission.CompactedBytes : std::vector<uint64_t>();
 			return true;
 		}
 
@@ -180,6 +207,7 @@ namespace Strata::Tests
 		}
 	private:
 		Ref<FakeDevice> m_Device;
+		std::set<uint64_t> m_Built; // Addresses builds were written to
 	};
 
 }

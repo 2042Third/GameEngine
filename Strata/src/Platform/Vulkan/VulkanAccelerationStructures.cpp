@@ -139,18 +139,19 @@ namespace Strata
 					DestroyQueries(queries);
 			}
 
-			uint64_t GetBuildBytes(std::span<const AccelerationGeometry> geometries) override
+			BuildSizes GetBuildSizes(std::span<const AccelerationGeometry> geometries) override
 			{
 				uint64_t triangles = 0;
 				for (const AccelerationGeometry& geometry : geometries)
 				{
 					if (!geometry.Positions || !geometry.Indices)
-						return 0;
+						return {};
 					triangles += geometry.IndexCount / 3;
 				}
 				if (geometries.empty() || geometries.size() > m_MaxGeometries || triangles > m_MaxTriangles)
-					return 0;
-				return BuildInput(geometries).GetSizes(m_Device).accelerationStructureSize;
+					return {};
+				const VkAccelerationStructureBuildSizesInfoKHR sizes = BuildInput(geometries).GetSizes(m_Device);
+				return { sizes.accelerationStructureSize, sizes.buildScratchSize };
 			}
 
 			Scope<Storage> CreateStorage(uint64_t bytes) override
@@ -198,7 +199,7 @@ namespace Strata
 					VkAccelerationStructureBuildGeometryInfoKHR& info = infos.emplace_back(input.GetInfo());
 					info.dstAccelerationStructure = static_cast<VulkanStructure*>(build.Destination)->Get();
 					info.scratchData.deviceAddress = scratchBytes; // From the scratch memory's start, which is added below
-					scratchBytes += AlignUp(input.GetSizes(m_Device).buildScratchSize, m_ScratchAlignment);
+					scratchBytes += AlignUp(build.ScratchBytes, m_ScratchAlignment);
 					ranges.push_back(input.Ranges.data());
 					structures.push_back(info.dstAccelerationStructure);
 				}

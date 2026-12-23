@@ -10266,17 +10266,24 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 - **Acceleration structures** (`Renderer/AccelerationStructures`, `Renderer::GetAccelerationStructures`; null without ray
   queries) belong to geometry, not to entities: a structure is requested with a function that writes its geometries (buffers,
   offsets, counts) when its turn to be built comes, because the geometry pool may move them while it waits. `Update`
-  (`Renderer::BeginFrame`, after the pool's moves) builds at most 64 structures and 1 million triangles a frame, or one
-  larger structure alone, in a command list of its own timed as `GPU.RayStructures`. Structures live in shared 16 MiB
+  (`Renderer::BeginFrame`, after the pool's moves) builds at most 64 structures and 1 million triangles a frame, or one larger structure alone, in a command list of its
+  own timed as `GPU.RayStructures` (the main thread's part: `Render.RayStructures`). Structures live in shared 16 MiB
   blocks; the compacted size is polled, never waited for, and a later frame copies the structure to a place of that size
-  (about a third). Terrain and whatever else is not a mesh asks through the same `Request`.
+  (about a third). While a scene appears the structures take several times their final memory: as built, compacted and the
+  memory builds work in (`PerfGPU.RayTracing`'s `PeakMemory`). Terrain and whatever else is not a mesh asks through the same
+  `Request`.
+- **A shortage of memory passes.** A structure that finds none stays `Waiting`, a compaction that finds none leaves the
+  structure usable at its size as built, and both are tried again every `c_RetryFrames` frames, with one warning a shortage;
+  the device is not asked again for every structure that waits. Builds that find no memory to work in are tried with fewer at
+  a time. `Failed` is only what the device cannot build at all.
 - **An address holds for a frame.** Compaction moves structures in `Update`: write the instances of a top-level structure
   every frame from `GetAddress` (0: not built, leave the instance out). What went is released through
   `Renderer::ReleaseDeferred` after the frame that may have named it. Geometries carry no opaque flag: each instance says
   whether it is opaque (`InstanceFlags::ForceOpaque`) or its hits are looked at.
 - **Meshes** (`Renderer/MeshAccelerationStructures`, `Renderer::GetMeshAccelerationStructures`): `Request(mesh, level)` every
   frame, like an asset, returns the address, or 0 while it is not there; `ChooseLevel` is the coarsest level within an error
-  (unknown errors count as too large). A hit's geometry index is the submesh. A mesh's structures go with the mesh, and after
+  (unknown errors count as too large). Both once per mesh and level a frame, never per instance: they look the mesh up and walk
+  its levels. A hit's geometry index is the submesh. A mesh's structures go with the mesh, and after
   600 frames in which nothing asked. Skinned meshes have none here.
 - What Vulkan does is behind `AccelerationStructureBackend` (`Platform/Vulkan/VulkanAccelerationStructures`), and the queue,
   the limits, the placement and the compaction are tested without a device over `Tests::FakeBackend`

@@ -148,12 +148,31 @@ namespace Strata
 		return m_Stats;
 	}
 
-	void AccelerationStructures::Fail(Entry& entry, const char* reason)
+	void AccelerationStructures::Postpone(const char* reason)
 	{
-		ST_CORE_ERROR("Ray tracing: no structure for '{}': {}", entry.Name, reason);
-		entry.State = AccelerationStructureState::Failed;
-		entry.Source = nullptr;
-		entry.Structure = nullptr; // Never submitted: nothing on the GPU uses it
+		if (m_RetryFrames == 0)
+			m_RetryFrames = c_RetryFrames;
+		if (!std::exchange(m_ShortageReported, true))
+			ST_CORE_WARN("Ray tracing: {}; structures wait and are tried again every {} frames", reason, c_RetryFrames);
+	}
+
+	void AccelerationStructures::RetryPostponed()
+	{
+		if (m_RetryFrames == 0)
+		{
+			// Nothing was short since the last try, and all of what it had to place is placed.
+			if (m_Queue.empty() && m_Compactions.empty())
+				m_ShortageReported = false;
+			return;
+		}
+		if (--m_RetryFrames > 0)
+			return;
+		m_Queue.insert(m_Queue.begin(), m_PostponedBuilds.begin(), m_PostponedBuilds.end());
+		m_PostponedBuilds.clear();
+		m_Compactions.insert(m_Compactions.begin(), m_PostponedCompactions.begin(), m_PostponedCompactions.end());
+		m_PostponedCompactions.clear();
+		m_ShortBytes = ~0ull;
+		m_SubmitFailed = false;
 	}
 
 	nvrhi::RefCountPtr<AccelerationStructures::PlacedStructure> AccelerationStructures::Place(std::vector<Ref<Block>>& heap, uint64_t bytes)
@@ -174,12 +193,19 @@ namespace Strata
 		}
 		if (!block)
 		{
-			// A structure larger than a block gets one of its own size.
+			// A structure larger than a block gets one of its own size. What the device just had no memory for is not asked again
+			// for every structure that waits.
+			const uint64_t blockBytes = std::max(units * c_Unit, c_BlockBytes);
+			if (blockBytes >= m_ShortBytes)
+				return nullptr;
 			block = CreateRef<Block>();
-			block->Bytes = std::max(units * c_Unit, c_BlockBytes);
+			block->Bytes = blockBytes;
 			block->Memory = m_Backend->CreateStorage(block->Bytes);
 			if (!block->Memory)
+			{
+				m_ShortBytes = blockBytes;
 				return nullptr;
+			}
 			block->Allocator.Grow(static_cast<uint32_t>(ToUnits(block->Bytes)));
 			offset = block->Allocator.Allocate(static_cast<uint32_t>(units));
 			heap.push_back(block);
@@ -201,18 +227,24 @@ namespace Strata
 		{
 			const Submission submission = std::move(m_Submissions.front());
 			m_Submissions.pop_front();
-			for (size_t index = 0; index < std::min(sizes.size(), submission.Built.size()); index++)
+			for (size_t index = 0; index < submission.Built.size(); index++)
 			{
 				Entry* entry = Find(submission.Built[index]);
 				if (!entry || entry->State != AccelerationStructureState::Built)
 					continue;
-				// Both counted in whole units, as they are placed. A size of 0 or a larger one makes no sense: the structure stays.
+				// Both counted in whole units, as they are placed. A size of 0 (or none: it could not be read) or a larger one makes no
+				// sense: the structure stays as it is.
 				const uint64_t before = ToUnits(entry->Structure->GetBytes());
-				const uint64_t after = ToUnits(sizes[index]);
+				const uint64_t after = index < sizes.size() ? ToUnits(sizes[index]) : 0;
 				if (after == 0 || static_cast<double>(after) > static_cast<double>(before) * (1.0 - c_MinCompactionGain))
+				{
 					entry->State = AccelerationStructureState::Compacted;
+					m_StatsChanged = true;
+				}
 				else
+				{
 					m_Compactions.push_back({ submission.Built[index], sizes[index] });
+				}
 			}
 		}
 	}
@@ -230,30 +262,48 @@ namespace Strata
 		if (!m_Dropped.empty())
 			m_Release(std::exchange(m_Dropped, {}));
 
-		m_Compactions.clear();
-		ReadCompactedSizes();
+		if (!m_Submissions.empty())
+			ReadCompactedSizes();
+		RetryPostponed();
+		const bool building = !m_Queue.empty();
+		if (!m_SubmitFailed && (building || !m_Compactions.empty()))
+			Submit();
+		TrimMemory(building);
+	}
+
+	void AccelerationStructures::Submit()
+	{
 		std::vector<AccelerationStructureBackend::Compaction> compactions;
-		std::vector<std::pair<Entry*, nvrhi::RefCountPtr<PlacedStructure>>> compacted;
-		for (const PendingCompaction& pending : m_Compactions)
+		std::vector<std::pair<PendingCompaction, nvrhi::RefCountPtr<PlacedStructure>>> compacted;
+		while (!m_Compactions.empty() && compactions.size() < c_MaxBuildsPerFrame)
 		{
-			Entry& entry = *Find(pending.Handle);
-			entry.State = AccelerationStructureState::Compacted;
-			nvrhi::RefCountPtr<PlacedStructure> structure = Place(m_CompactHeap, pending.Bytes);
-			// Without memory for the smaller one the structure stays as it was built.
-			if (!structure)
+			const PendingCompaction pending = m_Compactions.front();
+			m_Compactions.pop_front();
+			const Entry* entry = Find(pending.Handle);
+			if (!entry || entry->State != AccelerationStructureState::Built)
 				continue;
-			compactions.push_back({ entry.Structure->Get(), structure->Get() });
-			compacted.emplace_back(&entry, std::move(structure));
+			nvrhi::RefCountPtr<PlacedStructure> structure = Place(m_CompactHeap, pending.Bytes);
+			if (!structure)
+			{
+				// It stays usable at its size as built until there is memory for the smaller one.
+				m_PostponedCompactions.push_back(pending);
+				Postpone("no GPU memory for compacted structures");
+				continue;
+			}
+			compactions.push_back({ entry->Structure->Get(), structure->Get() });
+			compacted.emplace_back(pending, std::move(structure));
 		}
 
-		// The builds whose turn it is. Each one's geometries stay where they are until the submission.
+		// The builds whose turn it is: a frame looks at no more than it may build, also when none finds memory. Each one's
+		// geometries stay where they are until the submission.
 		std::deque<std::vector<AccelerationGeometry>> geometries;
 		std::vector<AccelerationStructureBackend::Build> builds;
 		std::vector<AccelerationStructureHandle> built;
 		uint64_t triangles = 0;
-		while (!m_Queue.empty() && builds.size() < c_MaxBuildsPerFrame)
+		for (uint32_t looked = 0; !m_Queue.empty() && looked < m_BuildLimit;)
 		{
-			Entry* entry = Find(m_Queue.front());
+			const AccelerationStructureHandle handle = m_Queue.front();
+			Entry* entry = Find(handle);
 			if (!entry || entry->State != AccelerationStructureState::Waiting)
 			{
 				m_Queue.pop_front();
@@ -270,65 +320,96 @@ namespace Strata
 			{
 				entry->State = AccelerationStructureState::Empty;
 				entry->Source = nullptr;
+				m_StatsChanged = true;
 				m_Queue.pop_front();
 				continue;
 			}
 			// The next frame's, unless it would never fit: then it is a frame's only one.
 			if (!builds.empty() && triangles + count > c_MaxTrianglesPerFrame)
 				break;
-			const AccelerationStructureHandle handle = m_Queue.front();
+			looked++;
 			m_Queue.pop_front();
-			const uint64_t bytes = m_Backend->GetBuildBytes(pieces);
-			if (bytes == 0)
+			const AccelerationStructureBackend::BuildSizes sizes = m_Backend->GetBuildSizes(pieces);
+			if (sizes.StructureBytes == 0)
 			{
-				Fail(*entry, "the device cannot build it");
+				ST_CORE_ERROR("Ray tracing: no structure for '{}': the device cannot build it", entry->Name);
+				entry->State = AccelerationStructureState::Failed;
+				entry->Source = nullptr;
+				m_StatsChanged = true;
 				continue;
 			}
-			entry->Structure = Place(m_BuildHeap, bytes);
+			entry->Structure = Place(m_BuildHeap, sizes.StructureBytes);
 			if (!entry->Structure)
 			{
-				Fail(*entry, "no GPU memory for it");
+				m_PostponedBuilds.push_back(handle);
+				Postpone("no GPU memory for the structures");
 				continue;
 			}
 			entry->Triangles = count;
 			triangles += count;
-			builds.push_back({ pieces, entry->Structure->Get() });
+			builds.push_back({ pieces, entry->Structure->Get(), sizes.ScratchBytes });
 			built.push_back(handle);
 		}
+		if (builds.empty() && compactions.empty())
+			return;
 
-		if (!builds.empty() || !compactions.empty())
+		uint64_t number = m_Backend->Submit(builds, compactions);
+		if (number == 0 && !builds.empty())
 		{
-			const uint64_t number = m_Backend->Submit(builds, compactions);
+			// The builds as they were before: nothing on the GPU uses their places. Fewer of them need less memory to work in, and
+			// one that cannot be recorded alone lets the others pass.
 			for (const AccelerationStructureHandle handle : built)
-			{
-				Entry& entry = *Find(handle);
-				if (number == 0)
-				{
-					Fail(entry, "the device records no work");
-					continue;
-				}
-				entry.State = AccelerationStructureState::Built;
-				entry.Source = nullptr;
-			}
-			if (number != 0)
-			{
-				for (auto& [entry, structure] : compacted)
-					Release(std::exchange(entry->Structure, std::move(structure)));
-				// The copies read the first places: released after the submission they are part of.
-				if (!m_Dropped.empty())
-					m_Release(std::exchange(m_Dropped, {}));
-				if (!built.empty())
-					m_Submissions.push_back({ number, std::move(built) });
-				m_Stats.FrameBuilds = static_cast<uint32_t>(builds.size());
-				m_Stats.FrameCompactions = static_cast<uint32_t>(compactions.size());
-				m_Stats.FrameTriangles = triangles;
-				m_Stats.PeakFrameTriangles = std::max(m_Stats.PeakFrameTriangles, triangles);
-				m_Version++;
-			}
+				Find(handle)->Structure = nullptr;
+			if (built.size() > 1)
+				m_Queue.insert(m_Queue.begin(), built.begin(), built.end());
+			else
+				m_Queue.push_back(built.front());
+			m_BuildLimit = std::max(static_cast<uint32_t>(built.size() / 2), 1u);
+			m_SubmitFailed = true;
+			Postpone("builds could not be recorded");
+			builds.clear();
+			built.clear();
+			triangles = 0;
+			// Copies need no memory to work in, and give some back.
+			if (!compactions.empty())
+				number = m_Backend->Submit(builds, compactions);
 		}
-		// Structures that turned out to be empty, or to be small enough, changed without any work.
+		else if (!builds.empty())
+		{
+			m_BuildLimit = std::min(m_BuildLimit * 2, c_MaxBuildsPerFrame);
+		}
+		if (number == 0)
+		{
+			for (auto pending = compacted.rbegin(); pending != compacted.rend(); ++pending)
+				m_Compactions.push_front(pending->first);
+			m_SubmitFailed = true;
+			Postpone("copies could not be recorded");
+			return;
+		}
+
+		for (const AccelerationStructureHandle handle : built)
+		{
+			Entry& entry = *Find(handle);
+			entry.State = AccelerationStructureState::Built;
+			entry.Source = nullptr;
+		}
+		for (auto& [pending, structure] : compacted)
+		{
+			Entry& entry = *Find(pending.Handle);
+			Release(std::exchange(entry.Structure, std::move(structure)));
+			entry.State = AccelerationStructureState::Compacted;
+		}
+		// The copies read the first places: released after the submission they are part of.
+		if (!m_Dropped.empty())
+			m_Release(std::exchange(m_Dropped, {}));
+		m_Stats.FrameBuilds = static_cast<uint32_t>(builds.size());
+		m_Stats.FrameCompactions = static_cast<uint32_t>(compactions.size());
+		m_Stats.FrameTriangles = triangles;
+		m_Stats.PeakFrameTriangles = std::max(m_Stats.PeakFrameTriangles, triangles);
+		if (!built.empty())
+			m_Submissions.push_back({ number, std::move(built) });
 		m_StatsChanged = true;
-		TrimMemory(!builds.empty() || !m_Queue.empty());
+		m_Version++;
 	}
 
 	void AccelerationStructures::TrimMemory(bool worked)
@@ -349,6 +430,14 @@ namespace Strata
 
 	void AccelerationStructures::UpdateStats()
 	{
+		// The memory changes without the structures' doing, too (empty blocks go).
+		m_Stats.HeldBytes = 0;
+		for (const std::vector<Ref<Block>>* heap : { &m_BuildHeap, &m_CompactHeap })
+		{
+			for (const Ref<Block>& block : *heap)
+				m_Stats.HeldBytes += block->Bytes;
+		}
+		m_Stats.ScratchBytes = m_Backend->GetScratchBytes();
 		if (!std::exchange(m_StatsChanged, false))
 			return;
 		m_Stats.Structures = 0;
@@ -357,7 +446,6 @@ namespace Strata
 		m_Stats.Failed = 0;
 		m_Stats.Triangles = 0;
 		m_Stats.StructureBytes = 0;
-		m_Stats.HeldBytes = 0;
 		for (const Entry& entry : m_Entries)
 		{
 			switch (entry.State)
@@ -375,12 +463,6 @@ namespace Strata
 				case AccelerationStructureState::Empty: break;
 			}
 		}
-		for (const std::vector<Ref<Block>>* heap : { &m_BuildHeap, &m_CompactHeap })
-		{
-			for (const Ref<Block>& block : *heap)
-				m_Stats.HeldBytes += block->Bytes;
-		}
-		m_Stats.ScratchBytes = m_Backend->GetScratchBytes();
 	}
 
 }

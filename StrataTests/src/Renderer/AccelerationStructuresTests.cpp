@@ -126,8 +126,10 @@ TEST_SUITE("Renderer.AccelerationStructures")
 		std::vector<AccelerationStructureHandle> handles;
 		for (int index = 0; index < 100; index++)
 			handles.push_back(fixture.Request(3000)); // 300 KB each: 30 MB in two blocks
-		fixture.Structures.Update();
-		fixture.Structures.Update();
+		constexpr uint32_t c_Pace = 101 / AccelerationStructures::c_MaxBuildsPerFrame + 1; // Frames until all are built, or compacted
+		for (uint32_t frame = 0; frame < c_Pace; frame++)
+			fixture.Structures.Update();
+		CHECK(fixture.Structures.GetStats().Structures == 100);
 		CHECK(fixture.Device->Storages.size() == 2);
 		CHECK(fixture.Structures.GetStats().HeldBytes == 2 * AccelerationStructures::c_BlockBytes);
 		CHECK(fixture.Device->IsPlacementValid());
@@ -139,8 +141,13 @@ TEST_SUITE("Renderer.AccelerationStructures")
 		CHECK(fixture.Structures.GetStats().HeldBytes == 2 * AccelerationStructures::c_BlockBytes + 50'000'128);
 
 		// Compacted (9 MB and 15 MB: two blocks), the first places stand empty and go after a while, the scratch memory with them.
+		// A frame copies as many as it builds.
 		fixture.FinishGPU();
 		fixture.Structures.Update();
+		CHECK(fixture.Structures.GetStats().FrameCompactions == AccelerationStructures::c_MaxBuildsPerFrame);
+		CHECK(fixture.Structures.GetStats().Compacted == AccelerationStructures::c_MaxBuildsPerFrame);
+		for (uint32_t frame = 1; frame < c_Pace; frame++)
+			fixture.Structures.Update();
 		CHECK(fixture.Structures.GetStats().Compacted == 101);
 		fixture.FinishGPU();
 		CHECK(fixture.Device->ScratchBytes > 0);
@@ -214,7 +221,7 @@ TEST_SUITE("Renderer.AccelerationStructures")
 		CHECK(fixture.Structures.GetStats().Failed == 0);
 	}
 
-	TEST_CASE("Without memory or without a command list a structure fails, and the others go on")
+	TEST_CASE("What finds no memory waits, usable or not as it was, and is tried again until there is some")
 	{
 		Fixture fixture;
 		fixture.Device->MemoryLimit = AccelerationStructures::c_BlockBytes;
@@ -223,30 +230,205 @@ TEST_SUITE("Renderer.AccelerationStructures")
 		const AccelerationStructureHandle after = fixture.Request(2000);
 		fixture.Structures.Update();
 		CHECK(fixture.Structures.GetState(fits) == AccelerationStructureState::Built);
-		CHECK(fixture.Structures.GetState(tooLarge) == AccelerationStructureState::Failed);
+		CHECK(fixture.Structures.GetState(tooLarge) == AccelerationStructureState::Waiting);
 		CHECK(fixture.Structures.GetAddress(tooLarge) == 0);
 		CHECK(fixture.Structures.GetState(after) == AccelerationStructureState::Built);
-		CHECK(fixture.Structures.GetStats().Failed == 1);
+		CHECK(fixture.Structures.GetStats().Waiting == 1);
+		CHECK(fixture.Structures.GetStats().Failed == 0);
 
-		// No memory for the compacted ones: they stay as built, usable, and are not asked about again.
+		// No memory for the compacted ones either: they stay as built, usable.
 		const uint64_t address = fixture.Structures.GetAddress(fits);
 		fixture.FinishGPU();
-		fixture.Structures.Update();
-		fixture.Structures.Update();
+		for (uint32_t frame = 1; frame < AccelerationStructures::c_RetryFrames; frame++)
+			fixture.Structures.Update();
 		CHECK(fixture.Structures.GetAddress(fits) == address);
-		CHECK(fixture.Structures.GetState(fits) == AccelerationStructureState::Compacted);
+		CHECK(fixture.Structures.GetState(fits) == AccelerationStructureState::Built);
+		CHECK(fixture.Structures.GetState(tooLarge) == AccelerationStructureState::Waiting);
 		CHECK(fixture.Device->Submissions.size() == 1);
+		// The device was asked once for each size, not every frame.
+		CHECK(fixture.Device->RefusedStorages == 2);
 
+		fixture.Device->MemoryLimit = ~0ull;
+		fixture.Structures.Update();
+		CHECK(fixture.Structures.GetState(tooLarge) == AccelerationStructureState::Built);
+		CHECK(fixture.Structures.GetState(fits) == AccelerationStructureState::Compacted);
+		CHECK(fixture.Structures.GetAddress(fits) != address);
+		CHECK(fixture.Structures.GetState(after) == AccelerationStructureState::Compacted);
+		CHECK(fixture.Device->IsPlacementValid());
+	}
+
+	TEST_CASE("Many structures without memory ask the device for it once a try, not once each, and all are built in the end")
+	{
+		Fixture fixture;
+		fixture.Device->MemoryLimit = AccelerationStructures::c_BlockBytes;
+		std::vector<AccelerationStructureHandle> handles;
+		for (int index = 0; index < 200; index++)
+			handles.push_back(fixture.Request(3000)); // 300 KB each: 55 fit
+		uint32_t refused = 0;
+		for (uint32_t frame = 0; frame < 3 * AccelerationStructures::c_RetryFrames; frame++)
+		{
+			fixture.Structures.Update();
+			CHECK(fixture.Device->RefusedStorages <= refused + 1);
+			refused = fixture.Device->RefusedStorages;
+		}
+		CHECK(refused == 3);
+		CHECK(fixture.Structures.GetStats().Structures == 55);
+		CHECK(fixture.Structures.GetStats().Waiting == 145);
+		CHECK(fixture.Structures.GetStats().Failed == 0);
+
+		fixture.Device->MemoryLimit = ~0ull;
+		const size_t first = fixture.Device->Submissions.size();
+		constexpr uint32_t c_Pace = (145 + AccelerationStructures::c_MaxBuildsPerFrame - 1) / AccelerationStructures::c_MaxBuildsPerFrame;
+		for (uint32_t frame = 0; frame < AccelerationStructures::c_RetryFrames + c_Pace; frame++)
+			fixture.Structures.Update();
+		CHECK(fixture.Structures.GetStats().Structures == 200);
+		CHECK(fixture.Structures.GetStats().Waiting == 0);
+		CHECK(fixture.Device->Submissions.size() == first + c_Pace); // As many a frame as ever
+		CHECK(fixture.Device->IsPlacementValid());
+
+		// Removed while it waits for memory: forgotten.
+		fixture.Device->MemoryLimit = 0;
+		const AccelerationStructureHandle gone = fixture.Request(500'000);
+		fixture.Structures.Update();
+		CHECK(fixture.Structures.GetState(gone) == AccelerationStructureState::Waiting);
+		fixture.Structures.Remove(gone);
+		const size_t submissions = fixture.Device->Submissions.size();
+		fixture.Device->MemoryLimit = ~0ull;
+		for (uint32_t frame = 0; frame < AccelerationStructures::c_RetryFrames; frame++)
+			fixture.Structures.Update();
+		CHECK(fixture.Device->Submissions.size() == submissions);
+		CHECK(fixture.Structures.GetStats().Waiting == 0);
+	}
+
+	TEST_CASE("Builds that find no memory to work in are tried again with fewer at a time, and compaction goes on")
+	{
+		Fixture fixture;
+		const AccelerationStructureHandle early = fixture.Request(100);
+		fixture.Structures.Update();
+		const uint64_t address = fixture.Structures.GetAddress(early);
+		fixture.FinishGPU();
+
+		// A frame's builds are due, and a few more than half of them may work at once.
+		constexpr uint32_t c_Due = AccelerationStructures::c_MaxBuildsPerFrame;
+		fixture.Device->ScratchLimit = (c_Due / 2 + 4) * 1000 * FakeDevice::c_ScratchBytesPerTriangle;
+		std::vector<AccelerationStructureHandle> handles;
+		for (uint32_t index = 0; index < c_Due; index++)
+			handles.push_back(fixture.Request(1000));
+		fixture.Structures.Update();
+		CHECK(fixture.Device->RefusedSubmissions == 1);
+		CHECK(fixture.Structures.GetStats().Waiting == c_Due);
+		CHECK(fixture.Structures.GetAddress(handles[0]) == 0);
+		// The copy that was due in the same frame needs no such memory.
+		CHECK(fixture.Structures.GetState(early) == AccelerationStructureState::Compacted);
+		CHECK(fixture.Structures.GetAddress(early) != address);
+		CHECK(fixture.Device->Submissions.size() == 2);
+		// The places of the builds that never ran are free again.
+		CHECK(fixture.Structures.GetStats().Structures == 1);
+		fixture.FinishGPU();
+		CHECK(fixture.Device->Structures.size() == 1);
+
+		for (uint32_t frame = 1; frame < AccelerationStructures::c_RetryFrames; frame++)
+			fixture.Structures.Update();
+		CHECK(fixture.Device->RefusedSubmissions == 1);
+		CHECK(fixture.Structures.GetStats().Waiting == c_Due);
+		fixture.Structures.Update();
+		CHECK(fixture.Structures.GetState(handles[c_Due / 2 - 1]) == AccelerationStructureState::Built);
+		CHECK(fixture.Structures.GetState(handles[c_Due / 2]) == AccelerationStructureState::Waiting);
+		fixture.Structures.Update();
+		CHECK(fixture.Structures.GetStats().Waiting == 0);
+		CHECK(fixture.Device->RefusedSubmissions == 1);
+		CHECK(fixture.Device->IsPlacementValid());
+
+		// One that never fits lets the others pass.
+		const AccelerationStructureHandle huge = fixture.Request(3'000'000);
+		const AccelerationStructureHandle small = fixture.Request(10);
+		for (uint32_t frame = 0; frame < AccelerationStructures::c_RetryFrames + 1; frame++)
+			fixture.Structures.Update();
+		CHECK(fixture.Structures.GetState(small) == AccelerationStructureState::Built);
+		CHECK(fixture.Structures.GetState(huge) == AccelerationStructureState::Waiting);
+	}
+
+	TEST_CASE("When nothing can be recorded, structures keep their state and go on once something can")
+	{
+		Fixture fixture;
+		const AccelerationStructureHandle built = fixture.Request(1000);
+		fixture.Structures.Update();
+		const uint64_t address = fixture.Structures.GetAddress(built);
+		fixture.FinishGPU();
 		fixture.Device->Submits = false;
-		const AccelerationStructureHandle unrecorded = fixture.Request(10);
-		fixture.Structures.Update();
-		CHECK(fixture.Structures.GetState(unrecorded) == AccelerationStructureState::Failed);
-		CHECK(fixture.Structures.GetAddress(unrecorded) == 0);
-		CHECK(fixture.Device->Structures.size() == 2);
+		const AccelerationStructureHandle waiting = fixture.Request(10);
+		for (uint32_t frame = 0; frame < AccelerationStructures::c_RetryFrames; frame++)
+			fixture.Structures.Update();
+		// The compaction never ran: the structure stands where it was, and does not count as compacted.
+		CHECK(fixture.Structures.GetState(built) == AccelerationStructureState::Built);
+		CHECK(fixture.Structures.GetAddress(built) == address);
+		CHECK(fixture.Structures.GetStats().Compacted == 0);
+		CHECK(fixture.Structures.GetState(waiting) == AccelerationStructureState::Waiting);
+		CHECK(fixture.Device->Structures.size() == 1);
+		CHECK(fixture.Device->RefusedSubmissions == 2); // The builds' and the copies', in one frame
+
 		fixture.Device->Submits = true;
-		const AccelerationStructureHandle recovered = fixture.Request(10);
 		fixture.Structures.Update();
-		CHECK(fixture.Structures.GetState(recovered) == AccelerationStructureState::Built);
+		CHECK(fixture.Structures.GetState(built) == AccelerationStructureState::Compacted);
+		CHECK(fixture.Structures.GetAddress(built) != address);
+		CHECK(fixture.Structures.GetState(waiting) == AccelerationStructureState::Built);
+	}
+
+	TEST_CASE("What the device cannot build fails for good, and the others go on")
+	{
+		Fixture fixture;
+		fixture.Device->Builds = false;
+		const AccelerationStructureHandle failed = fixture.Request(1000);
+		fixture.Structures.Update();
+		CHECK(fixture.Structures.GetState(failed) == AccelerationStructureState::Failed);
+		CHECK(fixture.Structures.GetAddress(failed) == 0);
+		CHECK(fixture.Structures.GetStats().Failed == 1);
+		fixture.Device->Builds = true;
+		const AccelerationStructureHandle next = fixture.Request(10);
+		for (uint32_t frame = 0; frame < AccelerationStructures::c_RetryFrames + 1; frame++)
+			fixture.Structures.Update();
+		CHECK(fixture.Structures.GetState(failed) == AccelerationStructureState::Failed);
+		CHECK(fixture.Structures.GetState(next) == AccelerationStructureState::Built);
+	}
+
+	TEST_CASE("Structures whose compacted size cannot be read keep the size they have")
+	{
+		Fixture fixture;
+		fixture.Device->SizesReadable = false;
+		const AccelerationStructureHandle handle = fixture.Request(1000);
+		fixture.Structures.Update();
+		const uint64_t address = fixture.Structures.GetAddress(handle);
+		fixture.FinishGPU();
+		fixture.Structures.Update();
+		CHECK(fixture.Structures.GetState(handle) == AccelerationStructureState::Compacted);
+		CHECK(fixture.Structures.GetAddress(handle) == address);
+		CHECK(fixture.Structures.GetStats().Compacted == 1);
+		CHECK(fixture.Structures.GetStats().StructureBytes == 100'000);
+	}
+
+	TEST_CASE("The version changes with every address: built, compacted and removed")
+	{
+		Fixture fixture;
+		uint64_t version = fixture.Structures.GetVersion();
+		const auto changed = [&]()
+		{
+			const uint64_t before = std::exchange(version, fixture.Structures.GetVersion());
+			return before != version;
+		};
+		const AccelerationStructureHandle handle = fixture.Request(1000);
+		const AccelerationStructureHandle waiting = fixture.Structures.Request("Gone", [](std::vector<AccelerationGeometry>&) { return false; });
+		CHECK_FALSE(changed());
+		fixture.Structures.Update();
+		CHECK(changed());
+		fixture.Structures.Update();
+		CHECK_FALSE(changed());
+		fixture.FinishGPU();
+		fixture.Structures.Update();
+		CHECK(changed());
+		fixture.Structures.Remove(waiting); // Has no address
+		CHECK_FALSE(changed());
+		fixture.Structures.Remove(handle);
+		CHECK(changed());
 	}
 
 	TEST_CASE("A structure compaction hardly shrinks stays where it is")

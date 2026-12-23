@@ -14,11 +14,23 @@ namespace Strata
 	{
 	}
 
+	namespace
+	{
+
+		// The levels of the submesh that has the most.
+		uint32_t CountLevels(const Mesh& mesh)
+		{
+			size_t levels = 0;
+			for (const Submesh& submesh : mesh.GetSubmeshes())
+				levels = std::max(levels, submesh.LODs.size());
+			return static_cast<uint32_t>(levels);
+		}
+
+	}
+
 	uint32_t MeshAccelerationStructures::ChooseLevel(const Mesh& mesh, float maxError)
 	{
-		size_t levels = 0;
-		for (const Submesh& submesh : mesh.GetSubmeshes())
-			levels = std::max(levels, submesh.LODs.size());
+		const uint32_t levels = CountLevels(mesh);
 		uint32_t chosen = 0;
 		for (uint32_t level = 1; level < levels; level++)
 		{
@@ -64,6 +76,8 @@ namespace Strata
 		if (!mesh || mesh->IsSkinned() || !mesh->GetGeometry())
 			return 0;
 		m_RequestFrame = m_Frame;
+		// Every level beyond the last is the last one, and its structure.
+		level = std::min(level, std::max(CountLevels(*mesh), 1u) - 1);
 		const Key key { mesh.get(), level };
 		if (const auto found = m_Indices.find(key); found != m_Indices.end())
 		{

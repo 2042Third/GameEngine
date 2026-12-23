@@ -32,7 +32,8 @@ namespace Strata
 
 		// The structure of a level of detail (the last one a submesh has, for a submesh with fewer): what the instances of a
 		// top-level structure name it by, until the next frame. 0 while it is not built, or when there is nothing to trace: a mesh
-		// not uploaded yet, a skinned one, one without triangles.
+		// not uploaded yet, a skinned one, one without triangles. Once per mesh and level a frame, never per instance: it looks
+		// the mesh up, and ChooseLevel walks its submeshes and levels.
 		uint64_t Request(const Ref<Mesh>& mesh, uint32_t level);
 
 		// The coarsest level of detail within `maxError` of the full one, in the mesh's own units: the last level at which every

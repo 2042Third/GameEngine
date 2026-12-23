@@ -55,6 +55,14 @@ namespace Strata
 		{
 			std::span<const AccelerationGeometry> Geometries;
 			Structure* Destination = nullptr;
+			uint64_t ScratchBytes = 0; // As GetBuildSizes said
+		};
+
+		// The memory a build takes.
+		struct BuildSizes
+		{
+			uint64_t StructureBytes = 0; // The structure's, before compaction (0: the device cannot build it)
+			uint64_t ScratchBytes = 0;   // What the build works in
 		};
 
 		struct Compaction
@@ -68,17 +76,17 @@ namespace Strata
 
 		virtual ~AccelerationStructureBackend() = default;
 
-		// The bytes a structure of the geometries needs before compaction (0: the device cannot build it).
-		virtual uint64_t GetBuildBytes(std::span<const AccelerationGeometry> geometries) = 0;
+		virtual BuildSizes GetBuildSizes(std::span<const AccelerationGeometry> geometries) = 0;
 		// Null when the memory cannot be had.
 		virtual Scope<Storage> CreateStorage(uint64_t bytes) = 0;
 		virtual Scope<Structure> CreateStructure(Storage& storage, uint64_t offset, uint64_t bytes) = 0;
 		// Records the builds and the compactions (copies of structures built by earlier submissions into ones of their compacted
 		// sizes) into a command list of its own and executes it on the graphics queue: work submitted afterwards may trace them.
-		// Returns the number ReadCompactedSizes asks by; 0, with nothing done, when it cannot be recorded.
+		// Returns the number ReadCompactedSizes asks by; 0, with nothing done, when it cannot be recorded (no memory for the
+		// builds to work in, for one).
 		virtual uint64_t Submit(std::span<const Build> builds, std::span<const Compaction> compactions) = 0;
 		// The bytes each structure a submission built needs once compacted, in the order of its builds, when the GPU has run it;
-		// false, never waiting, before. A submission's sizes are read once.
+		// false, never waiting, before. A submission's sizes are read once; none are given when they cannot be read.
 		virtual bool ReadCompactedSizes(uint64_t submission, std::vector<uint64_t>& outBytes) = 0;
 		// The memory builds work in, kept from one submission to the next, and letting go of it while nothing builds.
 		virtual uint64_t GetScratchBytes() const = 0;
@@ -92,11 +100,11 @@ namespace Strata
 	enum class AccelerationStructureState : uint8_t
 	{
 		Invalid = 0, // No such handle
-		Waiting,     // For its turn to be built
+		Waiting,     // For its turn to be built, or for memory
 		Built,       // Usable, at its size before compaction
 		Compacted,   // Usable, at its final size
 		Empty,       // Its geometries hold no triangle (or are gone): nothing to trace
-		Failed       // It could not be built (logged)
+		Failed       // The device cannot build it (logged)
 	};
 
 	struct AccelerationStructureStats
@@ -118,10 +126,13 @@ namespace Strata
 
 	// The acceleration structures of the scene's geometry (bottom levels), which rays are traced against on devices with ray
 	// queries (Renderer::GetAccelerationStructures). A structure is asked for once (Request) and built in its turn: a frame
-	// builds at most c_MaxBuildsPerFrame structures and c_MaxTrianglesPerFrame triangles, or one larger structure alone, so
-	// that a scene's structures appear over frames instead of in one long one. Structures are placed in shared blocks of
-	// c_BlockBytes. The GPU tells what each really needs once it is built, and a later frame copies it to a place of that size
-	// (about a third), without anything ever waiting for the GPU.
+	// builds at most c_MaxBuildsPerFrame structures and c_MaxTrianglesPerFrame triangles, or one larger structure alone, and
+	// compacts at most as many structures, so that a scene's structures appear over frames instead of in one long one.
+	// Structures are placed in shared blocks of c_BlockBytes. The GPU tells what each really needs once it is built, and a
+	// later frame copies it to a place of that size (about a third), without anything ever waiting for the GPU.
+	//
+	// A shortage of GPU memory passes: what finds none stays as it is (waiting, or at its size as built) and is tried again
+	// every c_RetryFrames frames, with one warning a shortage. Meanwhile what fits into the blocks there are goes on.
 	//
 	// A structure's address changes when it is compacted, always in Update (Renderer::BeginFrame): whatever names structures by
 	// their addresses - the top-level structure - is written every frame from GetAddress. Structures that went, compacted ones'
@@ -136,6 +147,9 @@ namespace Strata
 		static constexpr uint64_t c_MaxTrianglesPerFrame = 1'000'000;
 		// Memory that nothing used for this many frames goes back to the device.
 		static constexpr uint32_t c_IdleFrames = 120;
+		// What found no memory, or could not be recorded, is tried again after this many frames: by then the memory nothing used
+		// when it ran short went back.
+		static constexpr uint32_t c_RetryFrames = c_IdleFrames + 30;
 		// A structure is moved to a place of its compacted size when that saves at least this share of it.
 		static constexpr double c_MinCompactionGain = 0.1;
 
@@ -165,7 +179,7 @@ namespace Strata
 
 		// The frame's builds and compactions (Renderer::BeginFrame, after the geometry pool moved what it moves).
 		void Update();
-		// Counted when asked for (statistics views and commands): it walks every structure.
+		// Counted when asked for (statistics views and commands): it walks every structure after a frame that changed any.
 		const AccelerationStructureStats& GetStats();
 	private:
 		// Memory of one kind of structures (as built, or compacted), in blocks. Shared with the structures placed in it, which
@@ -207,8 +221,13 @@ namespace Strata
 		// A structure of `bytes` in one of the heap's blocks (a new one when none has room); null when the device has no memory.
 		nvrhi::RefCountPtr<PlacedStructure> Place(std::vector<Ref<Block>>& heap, uint64_t bytes);
 		void ReadCompactedSizes();
+		// The frame's builds and compactions: gathers, places, submits and takes what was submitted over.
+		void Submit();
 		void Release(nvrhi::RefCountPtr<PlacedStructure>&& structure);
-		void Fail(Entry& entry, const char* reason);
+		// Starts the wait for the next try, and says so once a shortage.
+		void Postpone(const char* reason);
+		// Counts the wait down; at its end everything postponed is tried again, before what came later.
+		void RetryPostponed();
 		// Lets go of the blocks (and the scratch memory) nothing used for c_IdleFrames.
 		void TrimMemory(bool worked);
 		void UpdateStats();
@@ -222,10 +241,18 @@ namespace Strata
 		std::vector<uint32_t> m_FreeEntries;
 		std::deque<AccelerationStructureHandle> m_Queue; // Waiting, oldest first (removed ones are skipped)
 		std::deque<Submission> m_Submissions;            // Oldest first
-		std::vector<PendingCompaction> m_Compactions;    // For this Update
+		std::deque<PendingCompaction> m_Compactions;     // To be made, oldest first (removed structures' are skipped)
+		// What found no memory, until the next try.
+		std::vector<AccelerationStructureHandle> m_PostponedBuilds;
+		std::vector<PendingCompaction> m_PostponedCompactions;
+		uint32_t m_RetryFrames = 0;         // Until the next try (0: nothing is postponed)
+		uint64_t m_ShortBytes = ~0ull;      // The smallest block the device had no memory for since the last try
+		bool m_SubmitFailed = false;        // Nothing could be recorded: nothing is until the next try
+		bool m_ShortageReported = false;
+		uint32_t m_BuildLimit = c_MaxBuildsPerFrame; // Fewer after builds that could not be recorded, until some are
 		std::vector<nvrhi::ResourceHandle> m_Dropped;    // Since the last Update
 		uint32_t m_IdleFrames = 0;   // Updates without a build
-		bool m_StatsChanged = false; // The entries' share of the statistics is to be counted again
+		bool m_StatsChanged = false; // The structures' share of the statistics is to be counted again
 		uint64_t m_Version = 1;
 		AccelerationStructureStats m_Stats;
 	};
