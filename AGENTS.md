@@ -379,6 +379,8 @@ reaches the application only through `EditorHost`. Every command family, panel a
 - UI code takes colors only from theme tokens, sizes relative to the font, panels through `EditorPanelRegistry`, the
   editor's fonts and the widget kit ([Editor UI rules](Docs/DeveloperGuide.md#editor-ui-rules)); keys and drags only as
   keymap actions (`EditorKeymapActions.cpp`, read via `UI/KeymapInput`; [Shortcuts](Docs/DeveloperGuide.md#shortcuts-and-editor-status)).
+  A number field drawn with ImGui itself calls `UI::FieldDrag::TrackLastItem`, so that Undo and Escape cancel its drag; a
+  status bar pill that stays goes before those that come for a moment (loading, saving).
 - Never walk the scene or the asset directory per frame in UI code: draw cached views (`HierarchyView`,
   `AssetBrowserView`) rebuilt when versions change, and long lists through `ImGuiListClipper`.
 - Only `Editor/SceneRecovery` writes recovery files, scenes load through `SceneLoader` (never `LoadAssetSync`) and are
