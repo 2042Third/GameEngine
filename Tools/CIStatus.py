@@ -165,8 +165,12 @@ def selftest():
     with open(workflow, encoding='utf-8') as file:
         text = file.read()
     for name in c_InformationalJobs:
-        if '    name: %s\n' % name not in text:
-            failed.append('ci.yml has no job named "%s"' % name)
+        # The jobs are the keys two spaces in; without continue-on-error a failure of the job would fail the run.
+        jobs = [job for job in re.split(r'^  (?=[\w-]+:$)', text, flags=re.MULTILINE) if '\n    name: %s\n' % name in job]
+        if len(jobs) != 1:
+            failed.append('ci.yml has %d jobs named "%s"' % (len(jobs), name))
+        elif '\n    continue-on-error: true\n' not in jobs[0]:
+            failed.append('the job "%s" of ci.yml is informational but has no continue-on-error: true' % name)
     for failure in failed:
         print('FAIL: %s' % failure)
     print('CIStatus self-test: %s' % ('passed' if not failed else '%d failures' % len(failed)))
