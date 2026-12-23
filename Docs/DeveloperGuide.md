@@ -2689,7 +2689,8 @@ parameter nodes and `AnimationBlender` (files named in `ThirdPartyNotices.md`):
   bit for bit as a version 1 state playing it (`Animation.Graph.Clip` compares them), so never change one player's time,
   sampling or root motion without the other. Properties: `Loop`, `SampleRootMotion`, `Speed` (negative plays backwards;
   the duration is the clip's over `|Speed|`), `StartSyncEventOffset`, `MatchGroundSpeed` (metres per second, 0: off: the
-  clip plays as fast as its stride takes for that speed at the entity's uniform scale, `ClipNode::ComputeMatchedSpeed`,
+  clip plays as fast as its stride takes for that speed at the entity's uniform scale (`AnimationMath::GetUniformScale`,
+  the one rule for a character's size), `ClipNode::ComputeMatchedSpeed`,
   instead of at `Speed`, which then plays only clips without steps; a clip whose stride changes in Blender needs no new
   number; with it off nothing changes, bit for bit), the list `GraphEvents` (Generic graph events every
   update); optional Bool inputs `PlayInReverse` (mirrors the playhead, so the pose stays) and `ResetTime`, read in
@@ -2703,8 +2704,8 @@ parameter nodes and `AnimationBlender` (files named in `ThirdPartyNotices.md`):
   `AnimationSystem::FillGraphParameters` gives them the character's speed over the ground in its own space, metres per
   second whatever its scale: `ForwardSpeed` (+z), `SidewaysSpeed` (to its right, -x, positive) or `Speed`. The velocity is
   the character controller's above the animator less the ground's it stands on (a moving platform carries, it does not
-  walk), else how the entity is drawn to move, over 0.05 s; a jump to another place (over 50 m/s) is no motion. A value
-  the game or the debugger sets wins from then on, also over a reload. They change every frame, so ease them with
+  walk), else how the entity is drawn to move, over 0.05 s; a jump to another place (over 50 m/s within a frame or a
+  fixed step) is no motion. A value the game or the debugger sets wins from then on, also over a reload. They change every frame, so ease them with
   `Linear`: other curves start over at each change. The editor's preview fills none: there the preview values play.
 - **`ClipReferenceNode`** (`Graph/ClipReferenceNode.h`, Esoterica's `AnimationClipReferenceNode`) is the base of nodes
   that play one clip at a time (the Clip node, clip selectors): `HasClip`, `GetSource`, `GetClip`,
@@ -2940,7 +2941,7 @@ of Strata's own) build on the blend tasks above; each family registers from its 
   classes and `PoseNodeHelpers::IsClipReference` checks in `Prepare`). Each source sits at its clip's average root speed
   (`GetAverageLinearVelocity`), measured each time the node starts (after its sources started, so a clip selector has
   chosen), so its `Parameter` is the speed to move at.
-- **`Blend2D`** (`Graph/Blend2DNode.h`, `Graph/BlendSpace2D.h`): `X`, `Y` and 2 to 32 `Source` pins with per-pin `X` and
+- **`Blend2D`** (`Graph/Blend2DNode.h`, `Graph/BlendSpace2D.h`): `X`, `Y` and 1 to 32 `Source` pins (a new node has 2) with per-pin `X` and
   `Y`. `Prepare` triangulates the points once (`BlendSpace2D::Triangulate`: Bowyer-Watson in double precision with the
   hull's dents filled, so the triangles cover the convex hull; Esoterica's delabella is not used) and refuses no points,
   more than 32, coordinates that are not finite and points at one place (within 1e-5 of the extent). Points within 1e-4
@@ -3013,7 +3014,8 @@ do: when each lands and passes the other, which way the character goes and the g
 Blender and in mirrored ones (`AnimationClip::GetFacts`, cooked version 2), which then are their own sync track and raise
 `Footstep` events; the model's own clips store none, so games that existed hear no new steps (`ClipAnalysis::Measure`
 measures those on demand, once per clip and skeleton). A clip that does not loop, covers no ground or never lifts a foot
-has no steps, and the reason is one sentence for people. A change of what it measures bumps `GltfImporter::GetVersion`
+has no steps, and the reason is one sentence for people. Of a file that holds only animations nothing is stored: its nodes
+do not say how the character stands (`animgraph.useClip` measures such clips on the character's own skeleton). A change of what it measures bumps `GltfImporter::GetVersion`
 and is checked against the robot's hand-made setups (`Animation.ClipAnalysis`, `Asset.ModelClips`). A clip setup wins over
 what its clip carries.
 
@@ -6390,11 +6392,26 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   "Moving", state?}` (`Editor/AnimationGraphMovement`) puts clips that step where they belong: a state that blends clips
   by speed with idle at 0 becomes a `Blend2D` by two parameters that fill themselves (`Side`, `Forward`), Idle in the
   center, every clip where its feet go (within 15 degrees of an axis: on it) with `MatchGroundSpeed` at its distance and
-  `StartSyncEventOffset` at the foot phase the others start with. New clips go at the walk's pace (the slowest clip ahead), at most twice
-  and at least half their own at the character's scale (of an animator of the edited scene that plays the controller,
-  else what the graph's own numbers say); one within 0.5 m/s of another takes its place. A graph it does not understand
-  stays as it is and gets the clips in a state of their own (`added: false`, `notes`). In the editor it is the button
-  **Use for Movement** (`UI/UseForMovement`, one `UseForMovementButton` per place that shows such clips). `addNode {connect: {from, pin?} | {to, pin}}`
+  `StartSyncEventOffset` at the foot phase the others start with. The first clip of a direction joins at the walk's pace (the slowest clip ahead),
+  at most twice and at least half its own at the character's scale (of an animator of the edited scene that plays the
+  controller, else what the graph's own numbers say). One that steps the way others do (within 20 degrees) takes the
+  place of the one whose own pace is within a quarter of its own, else gets a place among them by its own pace. In a
+  blend that goes by direction already the other clips keep what a person set. Clips of another file are taken when the
+  character has at least half of the joints they move. A graph it does not understand stays as it is and gets the clips in
+  a state of their own with such a blend, which later clips join (`added: false`; `reached: false` while no transition
+  leads there); `notes` say what is left to do: directions without a clip, a stride that slides, lost events. The answer
+  has the `state` and each clip's `node`, for a link to them. In the editor it is the button
+  **Use for Movement** (`UI/UseForMovement`, one `UseForMovementButton` per place that shows such clips; disabled with the
+  reason for clips without steps).
+
+  Measured on the robot (walk 3, run 6.5, sides and back 2 m/s): on the axes the planted foot goes with the ground. With
+  two keys the character goes between two clips, and where the point is outside the hull the nearest edge plays. At 2 m/s
+  diagonally the lower foot slides 0.9 m/s ahead and 0.7 back; at 3 m/s, more than the sides can take, ahead and aside is
+  71% strafe and 29% run, whose feet are off the ground most of the time, and back and aside covers half the way. No clip
+  stands in for a missing diagonal: a diagonal clip takes its own place in the blend. With one side only, the other one
+  and back play Idle, which a note says.
+
+  `addNode {connect: {from, pin?} | {to, pin}}`
   links the node it makes in the same edit (one undo step): from an output into the new node's input (`pin`, else its
   first input of the type; a dynamic one is added), or from the new node's output into an input or result. Agents build
   graphs without positions, so an item added without `position` goes where it overlaps nothing, a gap around it
@@ -6511,9 +6528,11 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   which a new skeleton may take).
 - **The hint that a strafe can never show:** a character whose script always turns it to where it walks never moves aside,
   so clips to the side never play. `FacingWatch` (Animation) sees it in graphs with parameters that fill themselves: some
-  seconds of walking in clearly different directions, always ahead, with only short turns between. While the game plays the
-  Animation Graph panel says so (`AnimationSystem::AlwaysFacesItsWay`, probe `AnimationGraph.AlwaysTurns`) until the
-  character once moves aside for a second.
+  seconds of walking in clearly different directions, always ahead, with only short turns between
+  (`AnimationSystem::FindAlwaysFacing`: no animator of the controller once moved aside for a second).
+  `Editor/MovementHint` asks for it twice a second and keeps the answer after Stop, until the graph changes or the game
+  plays again: a toast once per play with **Show the Graph**, and the banner of the Animation Graph panel (probe
+  `AnimationGraph.AlwaysTurns`; only graphs whose blend has clips aside, `AnimationGraphMovement::StepsAside`).
 - **Debug mode** (Esoterica's graph debugger): while the game plays, the animator selected (or the last one selected) that
   plays the shown controller is debugged (`AnimationDebugger::SetTarget`, every frame from the graph panels) and
   `AnimationGraphEditorState::GetDebugView` holds the update shown: the live one, a recorded one under review

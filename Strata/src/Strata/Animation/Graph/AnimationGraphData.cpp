@@ -479,8 +479,8 @@ namespace Strata
 					return Fail(path, fmt::format("a {} node has no dynamic inputs", node.Type));
 				if (descriptor->DynamicInputs)
 				{
-					const nlohmann::json minimum = descriptor->DynamicInputs->Min;
-					if (!ReadDynamicInputs(dynamic ? *dynamic : minimum, *descriptor->DynamicInputs, node, path))
+					const nlohmann::json initial = descriptor->DynamicInputs->GetInitialCount();
+					if (!ReadDynamicInputs(dynamic ? *dynamic : initial, *descriptor->DynamicInputs, node, path))
 						return false;
 				}
 				const nlohmann::json* machine = JsonUtils::Find(object, "StateMachine");
@@ -1134,7 +1134,7 @@ namespace Strata
 			node.Properties.push_back(property.Default);
 		node.Lists.assign(descriptor->Lists.size(), AnimationGraphList());
 		if (descriptor->DynamicInputs)
-			SetDynamicInputCount(registry, node, descriptor->DynamicInputs->Min);
+			SetDynamicInputCount(registry, node, descriptor->DynamicInputs->GetInitialCount());
 		return node;
 	}
 

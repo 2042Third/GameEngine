@@ -501,7 +501,7 @@ namespace Strata
 
 		registry.Register({ "clip.setSyncTrack",
 			"Chooses the track of an animation clip setup whose events make its sync track (one sync event per event, from its start to the next "
-			"one's), or none (null: one sync event spanning the clip). fillGaps (duration tracks) first stretches every event of the track to the next "
+			"one's), or none (null: the clip's own steps when its import measured them, else one sync event spanning the clip). fillGaps (duration tracks) first stretches every event of the track to the next "
 			"one's start and the last to the clip's end, as foot phases tile a walk. One undo step. Returns the setup with the sync track it makes.",
 			ObjectSchema({ { "clip", AssetSchema("The animation clip setup (.stclip)") },
 				{ "track", { { "type", { "string", "null" } }, { "description", "The track's name, or null for no sync track" } } },

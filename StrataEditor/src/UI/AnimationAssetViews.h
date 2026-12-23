@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Editor/AnimationGraphMovement.h"
+
 #include <Strata/Animation/AnimationController.h>
 #include <Strata/Asset/AssetTypes.h>
 
@@ -61,6 +63,7 @@ namespace Strata
 		// The skeleton whose joint depths are cached.
 		std::weak_ptr<const Skeleton> m_DepthSkeleton;
 		std::vector<uint32_t> m_Depths;
+		AnimationGraphMovement::CharacterFinder m_Characters; // Who plays the clip shown
 
 		AssetHandle m_Controller = UUID::Null();
 		std::weak_ptr<const AnimationController> m_Source; // The loaded controller the pending edit started from

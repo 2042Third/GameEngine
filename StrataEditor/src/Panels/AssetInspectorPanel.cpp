@@ -1,5 +1,6 @@
 #include "Panels/AssetInspectorPanel.h"
 
+#include "Editor/ClipMotion.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
@@ -421,7 +422,9 @@ namespace Strata
 		if (metadata.Type == AssetType::AnimationClip && context.GetAssetManager())
 		{
 			next();
-			m_UseForMovement.Draw(panelContext, "AssetInspector.UseForMovement", std::span(&metadata.Handle, 1));
+			const std::optional<ClipMotion> motion = ClipMotion::Find(*context.GetAssetManager(), metadata.Handle);
+			m_UseForMovement.Draw(panelContext, "AssetInspector.UseForMovement", std::span(&metadata.Handle, 1), false,
+				motion && !motion->Facts ? motion->Reason : std::string());
 			next();
 			if (UI::ToolbarButton("AssetInspector.SetUpEvents", Icons::Clapperboard, "Set Up Events", "Make a clip setup (.stclip) of this clip beside its "
 				"file: its events, sync track and how animation graphs play it, edited in the Clip Timeline (clip.create)"))

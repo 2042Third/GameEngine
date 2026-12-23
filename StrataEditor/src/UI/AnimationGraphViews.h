@@ -3,6 +3,7 @@
 #pragma once
 
 #include "Editor/AnimationGraphEdit.h"
+#include "Editor/AnimationGraphMovement.h"
 #include "Editor/AnimationGraphValidation.h"
 #include "UI/AnimationGraphEditor.h"
 #include "UI/Widgets.h"
@@ -105,6 +106,7 @@ namespace Strata
 		std::vector<AcceptedAssetTypes> m_AcceptedAssetTypes;
 		const Skeleton* m_Skeleton = nullptr; // The joints offered, during Draw only
 		AssetHandle m_Controller = UUID::Null();
+		AnimationGraphMovement::CharacterFinder m_Characters; // Who plays it
 	};
 
 	// The Validation panel's contents (Esoterica's compilation log): what AnimationGraphValidation::Check finds, errors

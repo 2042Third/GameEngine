@@ -172,7 +172,9 @@ namespace Strata
 		AnimationDynamicPins sources;
 		sources.Prefix = "Source";
 		sources.Type = GraphValueType::Pose;
-		sources.Min = 2;
+		// One source plays alone: a character that has only one clip so far.
+		sources.Min = 1;
+		sources.Initial = 2;
 		sources.Max = BlendSpaceTriangulation::c_MaxPoints;
 		sources.Description = "A pose to blend, placed at its point (X, Y) of the blend space";
 		sources.Properties.push_back(AnimationNodeProperty::Float("X", 0.0f, 0.0f, 0.0f, "The source's point: first coordinate"));

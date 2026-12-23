@@ -86,7 +86,8 @@ happens, and the graph uses it once. Link parameter nodes (category Parameters: 
 value is needed.
 
 **Parameters that follow the character.** A Float can take its value from how the character moves: in the column
-**Follows** choose **Speed Forward**, **Speed to the Right** (negative to the left) or **Speed**, in metres per second. No
+**Follows** choose **Forward Speed**, **Side Speed** (to the right; negative to the left) or **Speed Any Way**, in metres
+per second. No
 script is needed, and turning, slopes and moving platforms are taken into account. As soon as a script sets such a
 parameter, the script's value counts. In the preview the character stands, so drag the value yourself.
 
@@ -126,11 +127,13 @@ A clip setup also says whether graphs may loop the clip and use its root motion 
 on the Clip Timeline's toolbar). In the graph, a `Clip` node plays either a clip or a clip setup; pick the setup to get
 its events.
 
-**Clips from Blender bring their steps along.** When a walk, run or strafe that repeats comes from Blender, Strata measures
+**Clips from Blender bring their steps along.** When a walk, run or strafe that repeats is kept beside its model, Strata measures
 when its feet land and how much ground they cover. Such a clip keeps in step with the others and raises a `Footstep`
 event at each landing without a setup, and so does its mirror image. The clip's Asset tab says what was found, for
-example "Steps left, covering 2.50 of the model's units a second", or why a clip has no steps (it does not repeat, covers
-no ground, or never lifts a foot). A setup you make for it wins.
+example "Steps left, covering 0.96 m a second at the size of 'Robot'", or why a clip has no steps (it does not repeat,
+covers no ground, or never lifts a foot). A setup you make for it wins. The clips a model file itself brings, and those of
+a file that holds only animations, move a character just as well but bring no events: use **Set Up Events** and mark where
+the feet land.
 
 The robot's walk and run each have a `Feet` sync track and a `Footsteps` track of `Footstep` moments, and its running
 jump a `Feet` track whose `LeftFootDown` is the landing.
@@ -186,14 +189,21 @@ the walk goes on with its feet where the jump left them. `Dance` plays while the
 Open the Asset tab of a clip that steps to the side (from Blender, or its mirror image) and press **Use for Movement**, with
 the character in the open scene. Strata puts the clip into the state of its graph that blends by speed: the blend goes by
 direction from then on, with Idle in the middle, walk and run ahead and the new clip on its side. Two parameters, `Side`
-and `Forward`, follow the character by themselves. It is one step to undo, and what you see walking ahead stays as it was.
-Do the same with the clip for the other side and with a walk back; a clip that goes the same way as one already there takes
-its place. In the **Parameters** panel turn on **Preview** and drag `Side` to look at it.
+and `Forward`, follow the character by themselves. It is one step to undo. Walking ahead looks as before, its pace now
+matched to the ground. Do the same with the clip for the other side and with a walk back: until then the character glides
+where a direction has no clip, and the popup says which. A clip that goes the same way at about the same pace as one already
+there takes its place; one with another pace, a jog between walk and run, joins them. Clips from a file of their own work
+too when they move the character's joints.
 
-A graph built in another way is not changed: the clips get a state of their own, **Moving**, and you add the transitions.
+To look at it, select the character, open **Parameters** (its **Preview** is on), bring the **Scene** tab to the front and
+drag `Side` in the Preview column to -2 for a step to the left. With two keys the character goes between two clips; for
+steps that fit exactly, add clips that go diagonally in the same way.
+
+A graph built in another way is not changed: the clips get a state of their own, **Moving**, which the next clips join, and
+you add the transitions to it.
 
 If the character's script always turns it to where it walks, it never moves to the side, and the strafe can never show.
-After a few seconds of play the Animation Graph panel says so. Let the script move the character without turning it, for
+After a few seconds of play a notification says so, and its **Show the Graph** leads there. Let the script move the character without turning it, for
 example while the player aims.
 
 **Match Ground Speed** (on a `Clip` node, in metres per second; 0 is off) plays the clip as fast as its own stride needs to

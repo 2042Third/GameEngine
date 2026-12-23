@@ -577,7 +577,7 @@ land, which way it steps and the ground it covers; `{"asset": <skeleton|clip|con
 animator, and while playing its current state, normalized time, blending and parameter values. To let a character
 strafe, `animgraph.useClip {"controller": "Animations/Hero.stanimator", "clips": [<left>, <right>, <back>], "as":
 "Moving"}` with the character in the open scene turns its blend by speed into one by direction (read `notes` in the
-answer). A controller is made and changed without writing JSON files:
+answer; `reached: false` means a new state that needs a transition). A controller is made and changed without writing JSON files:
 
 ```text
 animation.createController {"path": "Animations/Hero.stanimator",

@@ -3,12 +3,14 @@
 #include "Editor/ClipMotion.h"
 #include "Editor/EditorContext.h"
 
+#include <Strata/Animation/AnimationClip.h>
 #include <Strata/Animation/AnimationClipSetup.h>
 #include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/AnimationController.h>
 #include <Strata/Animation/Graph/ClipNode.h>
 #include <Strata/Animation/Graph/FloatNodes.h>
 #include <Strata/Animation/Graph/ParameterNodes.h>
+#include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Reflection/PropertyJson.h>
@@ -17,6 +19,7 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <utility>
 
@@ -35,7 +38,10 @@ namespace Strata
 		constexpr const char* c_StateMachine = "StateMachine";
 		constexpr float c_AxisDegrees = 15.0f;
 		constexpr float c_PaceRange = 2.0f;       // How much faster or slower than its own pace a clip is put to
-		constexpr float c_SamePlace = 0.5f;       // Metres per second: a clip nearer than this to another takes its place
+		constexpr float c_SameWayDegrees = 20.0f; // Clips that step this nearly the same way are of one direction: its walk, its run
+		constexpr float c_SamePace = 1.25f;       // Of one direction, the clip whose own pace is this near takes the other's place
+		constexpr float c_CoveredDegrees = 60.0f; // How far off a direction a clip may step and still play for it
+		constexpr float c_ToldChange = 0.05f;     // By which a clip that was there plays faster or slower than before
 		constexpr float c_ScaleDisagrees = 3.0f;  // A blend whose values are this far from metres per second is not in them
 		constexpr float c_FollowTime = 0.2f;      // Seconds the blend takes to a new motion, where the graph had no ease of its own
 
@@ -47,14 +53,19 @@ namespace Strata
 			return result;
 		}
 
-		AnimationGraphNode* FindNode(AnimationFlowGraph& graph, std::string_view id)
+		const AnimationGraphNode* FindNode(const AnimationFlowGraph& graph, std::string_view id)
 		{
 			const auto node = std::find_if(graph.Nodes.begin(), graph.Nodes.end(), [id](const AnimationGraphNode& item) { return item.Id == id; });
 			return node != graph.Nodes.end() ? &*node : nullptr;
 		}
 
+		AnimationGraphNode* FindNode(AnimationFlowGraph& graph, std::string_view id)
+		{
+			return const_cast<AnimationGraphNode*>(FindNode(std::as_const(graph), id));
+		}
+
 		// The node linked into an input or a result.
-		AnimationGraphNode* FindSource(AnimationFlowGraph& graph, std::string_view to, std::string_view pin)
+		const AnimationGraphNode* FindSource(const AnimationFlowGraph& graph, std::string_view to, std::string_view pin)
 		{
 			const auto link = std::find_if(graph.Links.begin(), graph.Links.end(), [&](const AnimationGraphLink& item) { return item.To == to && item.Pin == pin; });
 			return link != graph.Links.end() ? FindNode(graph, link->From) : nullptr;
@@ -73,7 +84,7 @@ namespace Strata
 		}
 
 		// The Float parameter a value comes from, through eases.
-		const AnimationGraphParameter* FindParameterBehind(const AnimationGraphData& data, AnimationFlowGraph& graph, AnimationGraphNode* node)
+		const AnimationGraphParameter* FindParameterBehind(const AnimationGraphData& data, const AnimationFlowGraph& graph, const AnimationGraphNode* node)
 		{
 			for (size_t step = 0; node && step < graph.Nodes.size(); step++)
 			{
@@ -97,7 +108,7 @@ namespace Strata
 			glm::vec2 Point = glm::vec2(0.0f);
 			float Speed = 1.0f; // The Clip node's
 			int32_t SyncOffset = 0;
-			std::string Replaces;     // The clip its node played until now
+			std::string Replaces; // The clip its node played until now
 		};
 
 		// The state whose blend the clips join.
@@ -125,6 +136,8 @@ namespace Strata
 				for (size_t index = 0; index < m_Request.Clips.size(); index++)
 				{
 					const Clip& clip = m_Request.Clips[index];
+					if (!clip.UnknownJoints.empty() && clip.UnknownJoints.size() * 2 > clip.JointCount)
+						return Refuse(fmt::format("'{}' is for another model: it moves {}, which the character does not have", clip.Name, ListNames(clip.UnknownJoints)));
 					if (!clip.Facts)
 						return Refuse(fmt::format("'{}' has no steps to move with. {}", clip.Name, clip.Reason));
 					if (std::any_of(m_Request.Clips.begin(), m_Request.Clips.begin() + static_cast<std::ptrdiff_t>(index), [&](const Clip& other) { return other.Asset == clip.Asset; }))
@@ -138,11 +151,11 @@ namespace Strata
 					if (!Join(*target))
 						return Refuse(m_Error);
 				}
-				else
+				else if (!AddState())
 				{
-					if (!AddState())
-						return Refuse(m_Error);
+					return Refuse(m_Error);
 				}
+				NoteJointsAndTurning();
 
 				EditResult result;
 				AnimationGraphProblem problem;
@@ -153,10 +166,8 @@ namespace Strata
 				for (size_t index = 0; index < m_Request.Clips.size(); index++)
 					names += (index == 0 ? "" : index + 1 < m_Request.Clips.size() ? ", " : " and ") + m_Request.Clips[index].Name;
 				result.Description = fmt::format("Use {} for movement", names);
-				result.Value = { { "state", m_State }, { "added", target.has_value() }, { "clips", std::move(m_Placed) },
-					{ "notes", std::move(m_Notes) } };
-				if (!m_Side.empty())
-					result.Value["parameters"] = { { "side", m_Side }, { "forward", m_Forward } };
+				result.Value = { { "state", m_State }, { "added", target.has_value() }, { "reached", IsReached() }, { "clips", std::move(m_Placed) },
+					{ "parameters", { { "side", m_Side }, { "forward", m_Forward } } }, { "notes", std::move(m_Notes) } };
 				result.Data = std::move(m_Data);
 				return result;
 			}
@@ -165,6 +176,64 @@ namespace Strata
 			{
 				m_Error = std::move(error);
 				return false;
+			}
+
+			// "A, B and 3 more".
+			static std::string ListNames(const std::vector<std::string>& names)
+			{
+				constexpr size_t c_Named = 3;
+				std::string list;
+				for (size_t index = 0; index < std::min(names.size(), c_Named); index++)
+					list += (index == 0 ? "" : index + 1 == names.size() ? " and " : ", ") + names[index];
+				return names.size() > c_Named ? fmt::format("{} and {} more", list, names.size() - c_Named) : list;
+			}
+
+			// Whether the state the clips are in plays: its machine starts in it or a transition leads there. (A blend outside any
+			// state machine is the graph's pose.)
+			bool IsReached() const
+			{
+				if (m_State.empty())
+					return true;
+				for (const AnimationStateMachine& machine : m_Data.StateMachines)
+				{
+					const auto state = std::find_if(machine.States.begin(), machine.States.end(), [this](const AnimationGraphState& item) { return item.Graph == m_StateGraph; });
+					if (state == machine.States.end())
+						continue;
+					const bool linked = std::any_of(m_Data.Graphs.begin(), m_Data.Graphs.end(), [&machine](const AnimationFlowGraph& graph)
+					{
+						return std::any_of(graph.Links.begin(), graph.Links.end(), [&machine](const AnimationGraphLink& link) { return link.From == machine.Node; });
+					});
+					return linked && (machine.EntryState == state->Id || std::any_of(machine.Transitions.begin(), machine.Transitions.end(),
+						[&state](const AnimationGraphTransition& transition) { return transition.To == state->Id; }));
+				}
+				return false;
+			}
+
+			// What holds for the clips asked for wherever they went.
+			void NoteJointsAndTurning()
+			{
+				std::vector<std::string> aside;
+				for (const Clip& clip : m_Request.Clips)
+				{
+					if (!clip.UnknownJoints.empty())
+						m_Notes.push_back(fmt::format("'{}' also moves {}, which the character does not have: that part of it does not show", clip.Name, ListNames(clip.UnknownJoints)));
+					if (!GoesAhead(AnimationGraphMovement::GetBlendPoint(clip.Facts->GroundVelocity, 1.0f)))
+						aside.push_back("'" + clip.Name + "'");
+				}
+				if (!aside.empty())
+				{
+					m_Notes.push_back(fmt::format("If the character's script always turns it to where it walks, {} never {}: it has to move without turning, for example "
+						"while it aims", ListNames(aside), aside.size() == 1 ? "shows" : "show"));
+				}
+			}
+
+			static bool GoesAhead(const glm::vec2& point) { return point.x == 0.0f && point.y > 0.0f; }
+
+			// Of two points of the blend, the cosine between their directions; -1 where one is the center.
+			static float CompareDirections(const glm::vec2& a, const glm::vec2& b)
+			{
+				const float lengths = glm::length(a) * glm::length(b);
+				return lengths > 0.0f ? glm::dot(a, b) / lengths : -1.0f;
 			}
 
 			// The state asked for, else the first understood one; none leaves the graph alone. False: the state asked for is not there.
@@ -197,8 +266,8 @@ namespace Strata
 
 			std::optional<Target> Understand(uint32_t graphIndex, const std::string& state)
 			{
-				AnimationFlowGraph& graph = m_Data.Graphs[graphIndex];
-				AnimationGraphNode* blend = FindSource(graph, AnimationGraphData::c_ResultNode, AnimationGraphData::c_RootResult);
+				const AnimationFlowGraph& graph = m_Data.Graphs[graphIndex];
+				const AnimationGraphNode* blend = FindSource(graph, AnimationGraphData::c_ResultNode, AnimationGraphData::c_RootResult);
 				if (!blend || (blend->Type != c_BlendBySpeed && blend->Type != c_BlendByDirection))
 					return std::nullopt;
 				Target target { graphIndex, state, blend->Id, blend->Type == c_BlendByDirection, {} };
@@ -220,7 +289,7 @@ namespace Strata
 				for (size_t index = 0; index < blend->DynamicInputProperties.size(); index++)
 				{
 					const std::vector<PropertyValue>& at = blend->DynamicInputProperties[index];
-					AnimationGraphNode* node = FindSource(graph, blend->Id, SourcePin(index));
+					const AnimationGraphNode* node = FindSource(graph, blend->Id, SourcePin(index));
 					if (!node || node->Type != ClipNode::c_TypeName)
 						return std::nullopt;
 					const std::optional<Clip> clip = m_Request.Measure ? m_Request.Measure(GetProperty<UUID>(node->Properties, ClipNode::c_ClipProperty, UUID::Null())) : std::nullopt;
@@ -265,6 +334,7 @@ namespace Strata
 			bool Join(Target& target)
 			{
 				m_State = target.State;
+				m_StateGraph = target.Graph;
 				float scale = m_Request.CharacterScale;
 				const float estimated = EstimateScale(target);
 				if (!target.ByDirection)
@@ -300,12 +370,11 @@ namespace Strata
 				m_Scale = scale;
 				// The walk's pace: that of the slowest clip ahead, else of the slowest. New clips move as fast where their stride allows it.
 				const Source* reference = nullptr;
-				const auto goesAhead = [](const Source& source) { return source.Point.x == 0.0f && source.Point.y > 0.0f; };
 				for (const Source& source : target.Sources)
 				{
 					if (!source.Used.Facts)
 						continue;
-					const bool closer = !reference || (goesAhead(source) != goesAhead(*reference) ? goesAhead(source) : glm::length(source.Point) < glm::length(reference->Point));
+					const bool closer = !reference || (GoesAhead(source.Point) != GoesAhead(reference->Point) ? GoesAhead(source.Point) : glm::length(source.Point) < glm::length(reference->Point));
 					if (closer)
 						reference = &source;
 				}
@@ -313,50 +382,140 @@ namespace Strata
 				const AnimationID first = GetFirstPhase(reference);
 				for (const Clip& clip : m_Request.Clips)
 				{
-					if (std::any_of(target.Sources.begin(), target.Sources.end(), [&clip](const Source& source) { return source.Used.Asset == clip.Asset; }))
-						return Fail(fmt::format("The state '{}' already moves with '{}'", target.State.empty() ? "of the graph" : target.State, clip.Name));
-				}
-				for (const Clip& clip : m_Request.Clips)
-				{
-					const float own = clip.Facts->GetGroundSpeed() * scale;
 					Source source;
 					source.Used = clip;
-					source.Point = AnimationGraphMovement::GetBlendPoint(clip.Facts->GroundVelocity, pace > 0.0f ? std::clamp(pace, own / c_PaceRange, own * c_PaceRange) : own);
 					source.SyncOffset = FindSyncOffset(clip, first);
-					Source* nearest = nullptr;
-					for (Source& other : target.Sources)
+					Source* replaced = nullptr;
+					if (!FindPlace(target, pace, source, replaced))
+						return false;
+					if (!replaced)
 					{
-						if (other.Used.Facts && glm::length(other.Point - source.Point) < c_SamePlace && (!nearest || glm::length(other.Point - source.Point) < glm::length(nearest->Point - source.Point)))
-							nearest = &other;
-					}
-					if (nearest)
-					{
-						if (IsAsked(*nearest))
-							return Fail(fmt::format("'{}' and '{}' step the same way: use one of them", nearest->Used.Name, clip.Name));
-						m_Notes.push_back(fmt::format("'{}' plays in place of '{}', which steps the same way", clip.Name, nearest->Used.Name));
-						source.Replaces = nearest->Used.Name;
-						source.Node = nearest->Node;
-						source.Point = nearest->Point;
-						*nearest = std::move(source);
+						target.Sources.push_back(std::move(source));
 						continue;
 					}
-					if (pace > own * c_PaceRange)
-					{
-						m_Notes.push_back(fmt::format("The stride of '{}' covers {:.2f} metres a second at twice its own pace: a character moving faster that way slides",
-							clip.Name, own * c_PaceRange));
-					}
-					target.Sources.push_back(std::move(source));
+					NoteReplacement(*replaced, clip);
+					source.Replaces = replaced->Used.Name;
+					source.Node = replaced->Node;
+					source.Point = replaced->Point;
+					*replaced = std::move(source);
 				}
 				const auto* blend = m_Registry.Find(c_BlendByDirection);
 				if (!blend || !blend->DynamicInputs || target.Sources.size() > blend->DynamicInputs->Max)
 					return Fail("The blend has no room for more clips");
 				for (const Source& source : target.Sources)
 				{
-					if (source.Used.Facts && source.Used.SyncEvents.size() % 4 != 0)
-						m_Notes.push_back(fmt::format("The sync track of '{}' marks {} events where the others mark the four phases of the feet: its feet do not keep step with theirs",
-							source.Used.Name, source.Used.SyncEvents.size()));
+					if (source.Used.Facts && (source.Used.SyncEvents.empty() || source.Used.SyncEvents.size() % 4 != 0))
+					{
+						m_Notes.push_back(fmt::format("The feet of '{}' do not keep step with the other clips: open it, Set Up Events, and mark there when its feet land and pass",
+							source.Used.Name));
+					}
 				}
+				NoteMissingDirections(target);
 				return true;
+			}
+
+			// Where a new clip goes: into the place of a clip that is the same one or steps the same way at nearly the same pace of its
+			// own (a run for a run), else to a place of its own. Among clips of its direction it plays at a rate like theirs, so that a
+			// jog lies between the walk and the run; the first of a direction goes at the walk's pace as far as its stride allows it.
+			bool FindPlace(Target& target, float pace, Source& source, Source*& outReplaced)
+			{
+				const Clip& clip = source.Used;
+				const float own = clip.Facts->GetGroundSpeed() * m_Scale;
+				const glm::vec2 way = AnimationGraphMovement::GetBlendPoint(clip.Facts->GroundVelocity, 1.0f);
+				const auto getOwnPace = [this](const Source& other) { return other.Used.Facts->GetGroundSpeed() * m_Scale; };
+				const Source* slower = nullptr;
+				const Source* faster = nullptr;
+				float nearest = c_SamePace;
+				for (Source& other : target.Sources)
+				{
+					if (!other.Used.Facts)
+						continue;
+					if (other.Used.Played == clip.Played)
+					{
+						// A clip setup of the clip that plays bare, or another setup of it, is what the person made to be used instead.
+						if (IsAsked(other) || clip.Asset == other.Used.Asset || clip.Setup.empty())
+						{
+							return Fail(fmt::format("{} already moves with '{}'{}", target.State.empty() ? std::string("The graph") : fmt::format("The state '{}'", target.State), other.Used.Name,
+								other.Used.Setup.empty() ? std::string() : fmt::format(" (through '{}')", other.Used.Setup)));
+						}
+						outReplaced = &other;
+						return true;
+					}
+					if (CompareDirections(AnimationGraphMovement::GetBlendPoint(other.Used.Facts->GroundVelocity, 1.0f), way) < std::cos(glm::radians(c_SameWayDegrees)))
+						continue;
+					const float otherPace = getOwnPace(other);
+					if (const float apart = std::max(own / otherPace, otherPace / own); apart < nearest)
+					{
+						nearest = apart;
+						outReplaced = &other;
+					}
+					if (otherPace < own && (!slower || otherPace > getOwnPace(*slower)))
+						slower = &other;
+					if (otherPace >= own && (!faster || otherPace < getOwnPace(*faster)))
+						faster = &other;
+				}
+				if (outReplaced)
+					return !IsAsked(*outReplaced) || Fail(fmt::format("'{}' and '{}' step the same way: use one of them", outReplaced->Used.Name, clip.Name));
+
+				float placed = pace > 0.0f ? std::clamp(pace, own / c_PaceRange, own * c_PaceRange) : own;
+				if (slower && faster)
+					placed = glm::mix(glm::length(slower->Point), glm::length(faster->Point), (own - getOwnPace(*slower)) / (getOwnPace(*faster) - getOwnPace(*slower)));
+				else if (slower || faster)
+					placed = own * glm::length((slower ? slower : faster)->Point) / getOwnPace(slower ? *slower : *faster);
+				else if (pace > own * c_PaceRange)
+				{
+					m_Notes.push_back(fmt::format("The stride of '{}' covers {:.2f} m a second at twice its own pace: a character that moves faster that way slides. Let it move "
+						"slower there, or make the stride longer", clip.Name, own * c_PaceRange));
+				}
+				source.Point = AnimationGraphMovement::GetBlendPoint(clip.Facts->GroundVelocity, placed);
+				return true;
+			}
+
+			// Says what a clip takes the place of, and what the character no longer raises.
+			void NoteReplacement(const Source& replaced, const Clip& clip)
+			{
+				if (replaced.Used.Played == clip.Played)
+					m_Notes.push_back(fmt::format("'{}' plays through its clip setup '{}' now", clip.Name, clip.Setup));
+				else
+					m_Notes.push_back(fmt::format("'{}' plays in place of '{}', which steps the same way at about the same pace", clip.Name, replaced.Used.Name));
+				std::vector<std::string> lost;
+				for (const std::string& event : replaced.Used.Events)
+				{
+					if (std::find(clip.Events.begin(), clip.Events.end(), event) == clip.Events.end())
+						lost.push_back(event);
+				}
+				if (!lost.empty())
+				{
+					m_Notes.push_back(fmt::format("'{}' does not raise {}, as '{}' did: sounds and scripts that wait for it stay silent until its own Set Up Events has it",
+						clip.Name, ListNames(lost), replaced.Used.Setup.empty() ? replaced.Used.Name : replaced.Used.Setup));
+				}
+			}
+
+			// A character that moves where no clip steps shows the nearest thing the blend has, mostly Idle.
+			void NoteMissingDirections(const Target& target)
+			{
+				struct Direction
+				{
+					glm::vec2 Way;
+					const char* Name;
+				};
+				constexpr std::array<Direction, 4> c_Directions = { Direction { glm::vec2(0.0f, 1.0f), "ahead" }, Direction { glm::vec2(-1.0f, 0.0f), "to the left" },
+					Direction { glm::vec2(1.0f, 0.0f), "to the right" }, Direction { glm::vec2(0.0f, -1.0f), "back" } };
+				std::vector<std::string> missing;
+				for (const Direction& direction : c_Directions)
+				{
+					const bool covered = std::any_of(target.Sources.begin(), target.Sources.end(), [&direction](const Source& source)
+					{
+						return source.Used.Facts && CompareDirections(source.Point, direction.Way) > std::cos(glm::radians(c_CoveredDegrees));
+					});
+					if (!covered)
+						missing.emplace_back(direction.Name);
+				}
+				if (!missing.empty())
+				{
+					m_Notes.push_back(fmt::format("Nothing steps {} yet, so the character glides there. Use a clip for it too (the mirror image of a clip will do for the other side)",
+						ListNames(missing)));
+				}
 			}
 
 			bool IsAsked(const Source& source) const
@@ -486,7 +645,7 @@ namespace Strata
 
 			// Writes a source into its Clip node, made when it has none (sampling root motion as the others do), and tells where a
 			// clip asked for went.
-			void WriteClip(AnimationFlowGraph& graph, Source& source, std::optional<bool> rootMotion)
+			void WriteClip(AnimationFlowGraph& graph, Source& source, std::optional<bool> rootMotion, bool matchOthers)
 			{
 				if (source.Node.empty())
 				{
@@ -498,6 +657,16 @@ namespace Strata
 				if (!source.Used.Facts)
 					return;
 				const float pace = glm::length(source.Point);
+				const float rate = ClipNode::ComputeMatchedSpeed(pace, source.Used.Facts->GetGroundSpeed(), m_Scale);
+				if (!IsAsked(source))
+				{
+					// What a blend by direction already says of its clips is the person's.
+					if (!matchOthers)
+						return;
+					const float before = std::abs(source.Speed);
+					if (std::abs(rate - before) > c_ToldChange * before)
+						m_Notes.push_back(fmt::format("'{}' plays at {:.2f} times its own speed now, not at {:.2f}, so that its feet match the ground", source.Used.Name, rate, before));
+				}
 				SetProperty(node, "MatchGroundSpeed", std::round(pace * 100.0f) / 100.0f);
 				if (!IsAsked(source))
 					return;
@@ -509,7 +678,7 @@ namespace Strata
 				nlohmann::json placed = { { "clip", UUIDToJson(source.Used.Asset) }, { "name", source.Used.Name }, { "node", source.Node },
 					{ "direction", ClipMotion::DescribeDirection(source.Used.Facts->GroundVelocity) }, { "side", FloatToJson(source.Point.x) },
 					{ "forward", FloatToJson(source.Point.y) },
-					{ "playingSpeed", FloatToJson(ClipNode::ComputeMatchedSpeed(pace, source.Used.Facts->GetGroundSpeed(), m_Scale)) } };
+					{ "playingSpeed", FloatToJson(rate) } };
 				if (!source.Replaces.empty())
 					placed["replaces"] = source.Replaces;
 				m_Placed.push_back(std::move(placed));
@@ -526,7 +695,7 @@ namespace Strata
 						rootMotion = GetProperty<bool>(FindNode(graph, source.Node)->Properties, ClipNode::c_SampleRootMotionProperty, true);
 				}
 				for (Source& source : target.Sources)
-					WriteClip(graph, source, rootMotion);
+					WriteClip(graph, source, rootMotion, !target.ByDirection);
 				AnimationGraphNode* blend = FindNode(graph, target.Blend);
 				AnimationGraphData::SetDynamicInputCount(m_Registry, *blend, static_cast<uint32_t>(target.Sources.size()));
 				std::erase_if(graph.Links, [&target](const AnimationGraphLink& link) { return link.To == target.Blend && link.Pin.starts_with("Source"); });
@@ -568,7 +737,7 @@ namespace Strata
 					}
 					else
 					{
-						m_Notes.push_back("The graph already has a pose: link the new state machine where the character moves");
+						m_Notes.push_back("The graph already has a pose: link the new state machine into it where the character moves");
 					}
 				}
 				AnimationStateMachine& machine = m_Data.StateMachines.front();
@@ -597,22 +766,15 @@ namespace Strata
 				const std::string stateId = state.Id;
 				machine.States.push_back(std::move(state));
 				if (!first)
-					m_Notes.push_back(fmt::format("The graph blends no clips by speed, so it stays as it is: the clips are in a state of their own, '{}'. Add transitions to it", m_State));
+					m_Notes.push_back(fmt::format("The graph blends no clips by speed, so it stays as it is and the clips are in a state of their own, '{}'", m_State));
 
 				Target target;
 				target.Graph = static_cast<uint32_t>(m_Data.Graphs.size() - 1);
 				target.State = m_State;
+				m_StateGraph = target.Graph;
 				if (!Place(target, m_Request.CharacterScale))
 					return false;
-				if (target.Sources.size() == 1)
-				{
-					// One clip needs no blend.
-					AnimationFlowGraph& flow = m_Data.Graphs[target.Graph];
-					WriteClip(flow, target.Sources.front(), std::nullopt);
-					flow.Links.push_back(AnimationGraphLink { target.Sources.front().Node, std::string(AnimationGraphData::c_ResultNode), std::string(AnimationGraphData::c_RootResult) });
-					Tidy(flow, target.Graph);
-					return true;
-				}
+				// A blend for a single clip too: the next one joins it.
 				target.Blend = AddNode(m_Data.Graphs[target.Graph], "Movement", c_BlendByDirection);
 				m_Side = GetFilledParameter(GraphParameterFill::SidewaysSpeed, "Side", {});
 				m_Forward = GetFilledParameter(GraphParameterFill::ForwardSpeed, "Forward", {});
@@ -629,7 +791,8 @@ namespace Strata
 			const Request& m_Request;
 			std::string m_Error;
 			float m_Scale = 1.0f; // The character's
-			std::string m_State;
+			std::string m_State;        // The name of the state the clips are in; "": none, the graph's own blend
+			uint32_t m_StateGraph = 0;  // Its graph
 			std::string m_Side;
 			std::string m_Forward;
 			nlohmann::json m_Placed = nlohmann::json::array();
@@ -646,6 +809,25 @@ namespace Strata
 			return MovementEdit(data, registry, request).Run();
 		}
 
+		bool StepsAside(const AnimationGraphData& data)
+		{
+			for (const AnimationFlowGraph& graph : data.Graphs)
+			{
+				for (const AnimationGraphNode& node : graph.Nodes)
+				{
+					if (node.Type != c_BlendByDirection)
+						continue;
+					const AnimationGraphParameter* side = FindParameterBehind(data, graph, FindSource(graph, node.Id, "X"));
+					if (!side || side->Fill != GraphParameterFill::SidewaysSpeed)
+						continue;
+					if (std::any_of(node.DynamicInputProperties.begin(), node.DynamicInputProperties.end(),
+						[](const std::vector<PropertyValue>& at) { return GetProperty<float>(at, 0, 0.0f) != 0.0f || GetProperty<float>(at, 1, 0.0f) < 0.0f; }))
+						return true;
+				}
+			}
+			return false;
+		}
+
 		Entity FindCharacter(Scene& scene, AssetHandle controller)
 		{
 			for (const entt::entity handle : scene.GetRegistry().view<AnimatorComponent>())
@@ -656,30 +838,66 @@ namespace Strata
 			return Entity();
 		}
 
-		float FindCharacterScale(Scene& scene, AssetHandle controller)
+		Entity CharacterFinder::Find(Scene& scene, AssetHandle asset, AssetHandle AnimatorComponent::* member)
 		{
-			const Entity character = FindCharacter(scene, controller);
-			return character ? std::cbrt(std::abs(glm::determinant(glm::mat3(scene.GetWorldTransform(character))))) : 0.0f;
+			if (!asset.IsValid())
+				return Entity();
+			entt::registry& registry = scene.GetRegistry();
+			const auto plays = [&](entt::entity handle)
+			{
+				const AnimatorComponent* animator = registry.valid(handle) ? registry.try_get<AnimatorComponent>(handle) : nullptr;
+				return animator && animator->*member == asset;
+			};
+			const bool same = m_Scene == &scene && m_Asset == asset && m_Member == member;
+			if (same && plays(m_Found))
+				return Entity(m_Found, &scene);
+			// Found none: again when entities came or went, else twice a second (an animator given the asset).
+			const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+			if (same && m_Found == entt::null && m_HierarchyVersion == scene.GetHierarchyVersion() && now < m_Next)
+				return Entity();
+			m_Scene = &scene;
+			m_Asset = asset;
+			m_Member = member;
+			m_HierarchyVersion = scene.GetHierarchyVersion();
+			m_Next = now + c_Interval;
+			const auto animators = registry.view<AnimatorComponent>();
+			const auto found = std::find_if(animators.begin(), animators.end(), plays);
+			m_Found = found != animators.end() ? *found : entt::entity(entt::null);
+			m_Searches++;
+			return m_Found != entt::null ? Entity(m_Found, &scene) : Entity();
 		}
 
 		std::vector<AssetHandle> FindControllers(const EditorContext& context, AssetHandle clip)
 		{
 			std::vector<AssetHandle> controllers;
+			std::vector<AssetHandle> others; // Of characters with another skeleton that has the clip's joints
 			const EditorAssetManager* assets = context.GetAssetManager();
 			const Ref<Scene>& scene = context.GetEditScene();
-			if (!assets || !scene)
+			const Ref<AnimationClip> played = assets && scene ? ClipMotion::LoadClip(*assets, clip) : nullptr;
+			if (!played)
 				return controllers;
 			const AssetHandle skeleton = ClipMotion::FindSkeleton(*assets, clip);
 			for (const entt::entity handle : scene->GetRegistry().view<AnimatorComponent>())
 			{
 				const AnimatorComponent& animator = scene->GetRegistry().get<AnimatorComponent>(handle);
-				if (!skeleton.IsValid() || animator.Skeleton != skeleton || assets->GetAssetType(animator.Controller) != AssetType::AnimationController
+				if (!animator.Skeleton.IsValid() || assets->GetAssetType(animator.Controller) != AssetType::AnimationController
 					|| std::find(controllers.begin(), controllers.end(), animator.Controller) != controllers.end())
 					continue;
 				const Ref<AnimationController> controller = AssetManager::LoadAssetSync<AnimationController>(animator.Controller);
-				if (controller && controller->IsGraph())
+				if (!controller || !controller->IsGraph())
+					continue;
+				if (animator.Skeleton == skeleton)
+				{
+					std::erase(others, animator.Controller);
 					controllers.push_back(animator.Controller);
+					continue;
+				}
+				const Ref<Skeleton> joints = std::find(others.begin(), others.end(), animator.Controller) == others.end()
+					? AssetManager::LoadAssetSync<Skeleton>(animator.Skeleton) : nullptr;
+				if (joints && ClipMotion::FindUnknownJoints(*played, *joints).size() * 2 <= played->GetTargetNames().size())
+					others.push_back(animator.Controller);
 			}
+			controllers.insert(controllers.end(), others.begin(), others.end());
 			return controllers;
 		}
 

@@ -2,12 +2,15 @@
 
 #include "Editor/AnimationGraphEdit.h"
 
+#include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/AnimationTypes.h>
 #include <Strata/Animation/ClipFacts.h>
 #include <Strata/Asset/AssetTypes.h>
 #include <Strata/Core/Base.h>
 #include <Strata/Scene/Entity.h>
 
+#include <chrono>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <span>
@@ -27,11 +30,17 @@ namespace Strata
 
 		struct Clip
 		{
-			AssetHandle Asset = UUID::Null(); // A clip or a clip setup, as a Clip node names it
-			std::string Name;
+			AssetHandle Asset = UUID::Null();  // A clip or a clip setup, as a Clip node names it
+			AssetHandle Played = UUID::Null(); // The clip itself: Asset, or what the setup plays
+			std::string Name;                  // The clip's
+			std::string Setup;                 // The clip setup's; "" for a bare clip
 			Ref<const ClipFacts> Facts; // Null: no steps
 			std::string Reason;         // Then why
 			std::vector<AnimationID> SyncEvents; // Of its sync track, in order
+			std::vector<std::string> Events;     // The names scripts hear while it plays, each once
+			// Of the joints it moves, how many there are and those the character does not have.
+			size_t JointCount = 0;
+			std::vector<std::string> UnknownJoints;
 		};
 
 		struct Request
@@ -46,19 +55,48 @@ namespace Strata
 		// A state understood is a Blend1D whose sources are Clip nodes, at most one of them (Idle) without steps and that one at 0,
 		// or a blend this edit made. The first becomes a Blend2D: Idle in the center, each other clip where its feet go
 		// (x: to the character's right, y: forward, metres per second) and with Match Ground Speed, by two parameters that fill
-		// themselves with the character's motion. The new clips join it at the walk's pace (the slowest clip ahead), but
-		// at most twice and at least half their own, or take the place of a clip that already goes there. Any other graph stays as it is: the
-		// clips get a state of their own ("Moving"), or without a state machine a new one, and Value says so in "notes".
+		// themselves with the character's motion. The first clip of a direction joins at the walk's pace (the slowest clip ahead),
+		// but at most twice and at least half its own. One that steps the way others do takes the place of the one whose own pace
+		// is within a quarter of its own, else it gets a place among them by its own pace: a jog between the walk and the run. In
+		// a blend by direction the other clips keep what the person set. Any other graph stays as it is: the clips get a state of
+		// their own ("Moving") with such a blend, which the next clips join, in the first state machine or a new one.
+		// Refused: clips without steps, for another model (most joints they move are not the character's), already there.
 		//
-		// Value: {state, added (false: a state of its own), clips: [{clip, name, node, direction, side, forward, playingSpeed,
-		// replaces?}], parameters?: {side, forward}, notes: [text]}.
+		// Value: {state, added (false: a state of its own), reached (false: no transition leads to the state), clips: [{clip,
+		// name, node, direction, side, forward, playingSpeed, replaces?}], parameters: {side, forward}, notes: [text for a
+		// person]}.
 		AnimationGraphEdit::Result Use(const AnimationGraphData& data, const AnimationNodeRegistry& registry, const Request& request);
 
-		// The first animator of a scene that plays the controller (invalid: none does), and its size (0).
+		// Whether a graph has clips to the side or back in a blend that follows the character's own motion.
+		bool StepsAside(const AnimationGraphData& data);
+
+		// The first animator of a scene that plays the controller (invalid: none does). Walks the scene's animators.
 		Entity FindCharacter(Scene& scene, AssetHandle controller);
-		float FindCharacterScale(Scene& scene, AssetHandle controller);
-		// The animation graphs that characters of the edited scene play with the skeleton of the clip's model, in the scene's
-		// order, each once: where a clip can be used.
+		// The same for views that ask every frame: it remembers whom it found and walks the animators again only when that one
+		// went, or while there is none, when entities came or went and twice a second. One per view.
+		class CharacterFinder
+		{
+		public:
+			Entity FindByController(Scene& scene, AssetHandle controller) { return Find(scene, controller, &AnimatorComponent::Controller); }
+			Entity FindBySkeleton(Scene& scene, AssetHandle skeleton) { return Find(scene, skeleton, &AnimatorComponent::Skeleton); }
+			// How often it walked the animators, for tests.
+			uint64_t GetSearchCount() const { return m_Searches; }
+		private:
+			static constexpr std::chrono::milliseconds c_Interval { 500 };
+
+			Entity Find(Scene& scene, AssetHandle asset, AssetHandle AnimatorComponent::* member);
+		private:
+			const Scene* m_Scene = nullptr; // Only compared
+			AssetHandle m_Asset = UUID::Null();
+			AssetHandle AnimatorComponent::* m_Member = nullptr;
+			entt::entity m_Found = entt::null;
+			uint64_t m_HierarchyVersion = 0;
+			std::chrono::steady_clock::time_point m_Next;
+			uint64_t m_Searches = 0;
+		};
+		// Where a clip can be used: the animation graphs that characters of the edited scene play, those with the skeleton of
+		// the clip's model first, then those whose skeleton has the joints the clip moves (clips name their joints: one from a
+		// file of its own plays too). Each once.
 		std::vector<AssetHandle> FindControllers(const EditorContext& context, AssetHandle clip);
 
 		// Where a clip that goes with `groundVelocity` (ClipFacts) sits at a pace: a direction within 15 degrees of an axis is on it.

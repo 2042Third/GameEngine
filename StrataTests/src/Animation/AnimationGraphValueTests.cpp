@@ -412,6 +412,11 @@ TEST_SUITE("Animation.Graph.Values")
 		const AnimationNodeDescriptor& descriptor = *AnimationNodeRegistry::GetProcessRegistry().Find("FloatEase");
 		CHECK_FALSE(InactiveReasonOf(descriptor, "StartValue", "UseStartValue", false).empty());
 		CHECK(InactiveReasonOf(descriptor, "StartValue", "UseStartValue", true).empty());
+
+		// A clip matched to the ground takes its rate from there.
+		const AnimationNodeDescriptor& clip = *AnimationNodeRegistry::GetProcessRegistry().Find("Clip");
+		CHECK(InactiveReasonOf(clip, "Speed", "MatchGroundSpeed", 0.0f).empty());
+		CHECK_FALSE(InactiveReasonOf(clip, "Speed", "MatchGroundSpeed", 1.4f).empty());
 	}
 
 	TEST_CASE("FloatSwitch outputs the chosen input or value, reading only the chosen input")

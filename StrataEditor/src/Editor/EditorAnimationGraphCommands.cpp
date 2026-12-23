@@ -9,13 +9,16 @@
 
 #include <Strata/Animation/AnimationClip.h>
 #include <Strata/Animation/AnimationClipSetup.h>
+#include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/AnimationController.h>
 #include <Strata/Animation/Graph/AnimationGraphData.h>
 #include <Strata/Animation/Graph/AnimationGraphDefinition.h>
 #include <Strata/Animation/Graph/AnimationNodeRegistry.h>
+#include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Scene/Scene.h>
 
 #include <spdlog/fmt/fmt.h>
 
@@ -244,22 +247,50 @@ namespace Strata
 			return CommitGraphEdit(context, handle, *controller, AnimationGraphEdit::Apply(*controller->GetGraphData(), registry, action, actionParameters));
 		}
 
-		// What a movement state's Clip node names, measured; nothing for what does not load.
-		std::optional<AnimationGraphMovement::Clip> MeasureClip(const EditorAssetManager& assets, AssetHandle handle, std::string* outError)
+		// What a movement state's Clip node names, measured on the character that plays it (null: on the clip's own skeleton);
+		// nothing for what does not load.
+		std::optional<AnimationGraphMovement::Clip> MeasureClip(const EditorAssetManager& assets, AssetHandle handle, const Skeleton* character, std::string* outError)
 		{
-			const std::optional<ClipMotion> motion = ClipMotion::Measure(assets, handle, outError);
-			if (!motion)
-				return std::nullopt;
-			AnimationGraphMovement::Clip clip { handle, motion->Name, motion->Facts, motion->Reason, {} };
-			const Ref<const AnimationClip> own = AssetManager::LoadAssetSync<AnimationClip>(motion->Clip);
+			const std::optional<ClipMotion> motion = ClipMotion::Measure(assets, handle, outError, character);
+			const Ref<const AnimationClip> own = motion ? AssetManager::LoadAssetSync<AnimationClip>(motion->Clip) : nullptr;
 			if (!own)
 				return std::nullopt;
+			AnimationGraphMovement::Clip clip;
+			clip.Asset = handle;
+			clip.Played = motion->Clip;
+			clip.Name = motion->Name;
+			clip.Facts = motion->Facts;
+			clip.Reason = motion->Reason;
+			clip.JointCount = own->GetTargetNames().size();
+			if (character)
+				clip.UnknownJoints = ClipMotion::FindUnknownJoints(*own, *character);
 			// A clip setup has a sync track once it is bound to its clip.
 			const Ref<AnimationClipSetup> setup = assets.GetAssetType(handle) == AssetType::AnimationClipSetup ? AssetManager::LoadAssetSync<AnimationClipSetup>(handle) : nullptr;
 			const Ref<const AnimationClipSetup> bound = setup ? setup->GetBound(own) : nullptr;
 			const SyncTrack& track = bound ? bound->GetSyncTrack() : own->GetSyncTrack();
 			for (int32_t event = 0; event < track.GetEventCount(); event++)
 				clip.SyncEvents.push_back(track.GetEventIDWithoutOffset(event));
+			// A setup without tracks raises the clip's own events.
+			if (setup)
+			{
+				const std::optional<AssetMetadata> metadata = assets.GetMetadata(handle);
+				clip.Setup = metadata ? metadata->Name : handle.ToString();
+			}
+			if (setup && !setup->GetTracks().empty())
+			{
+				for (const AnimationEventTrack& events : setup->GetTracks())
+				{
+					for (const AnimationClipEvent& event : events.Events)
+					{
+						if (events.Type == AnimationEventType::ID && std::find(clip.Events.begin(), clip.Events.end(), event.ID) == clip.Events.end())
+							clip.Events.push_back(event.ID);
+					}
+				}
+			}
+			else if (own->GetFacts())
+			{
+				clip.Events.emplace_back(AnimationClip::c_FootstepEvent);
+			}
 			return clip;
 		}
 
@@ -275,6 +306,17 @@ namespace Strata
 			if (!controller)
 				return *failure;
 			AnimationGraphMovement::Request request;
+			// The clips play on the character's skeleton: those of another file (animations without a mesh) name the same joints.
+			Ref<Skeleton> skeleton;
+			if (const Ref<Scene>& scene = context.GetEditScene())
+			{
+				if (const Entity character = AnimationGraphMovement::FindCharacter(*scene, handle))
+				{
+					request.CharacterScale = AnimationMath::GetUniformScale(scene->GetWorldTransform(character));
+					const AssetHandle joints = character.GetComponent<AnimatorComponent>().Skeleton;
+					skeleton = joints.IsValid() ? AssetManager::LoadAssetSync<Skeleton>(joints) : nullptr;
+				}
+			}
 			const std::string use = arguments.GetString("as");
 			request.State = arguments.GetString("state", "");
 			const nlohmann::json& clips = parameters.contains("clips") ? parameters["clips"] : nlohmann::json::array();
@@ -289,7 +331,7 @@ namespace Strata
 				if (type != AssetType::AnimationClip && type != AssetType::AnimationClipSetup)
 					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'clips' names a {}, not an animation clip or clip setup", AssetTypeToString(type)));
 				std::string error;
-				std::optional<AnimationGraphMovement::Clip> measured = MeasureClip(assets, clip, &error);
+				std::optional<AnimationGraphMovement::Clip> measured = MeasureClip(assets, clip, skeleton.get(), &error);
 				if (!measured)
 					return EditorCommandResult::Fail(error);
 				request.Clips.push_back(std::move(*measured));
@@ -298,9 +340,7 @@ namespace Strata
 				return arguments.Fail();
 			if (use != "Moving")
 				return EditorCommandResult::InvalidParameters(fmt::format("Clips cannot be used as \"{}\": as takes \"Moving\"", use));
-			if (const Ref<Scene>& scene = context.GetEditScene())
-				request.CharacterScale = AnimationGraphMovement::FindCharacterScale(*scene, handle);
-			request.Measure = [&assets](AssetHandle clip) { return MeasureClip(assets, clip, nullptr); };
+			request.Measure = [&assets, &skeleton](AssetHandle clip) { return MeasureClip(assets, clip, skeleton.get(), nullptr); };
 			return CommitGraphEdit(context, handle, *controller, AnimationGraphMovement::Use(*controller->GetGraphData(), AnimationNodeRegistry::GetProcessRegistry(), request));
 		}
 
@@ -367,11 +407,14 @@ namespace Strata
 			"Uses clips that step (from Blender or a model) in an animation graph, so that they play while the character moves their way. As \"Moving\" the state "
 			"that blends clips by speed becomes a blend by direction: Idle stays in the center, every other clip goes where its feet go (clip.analyze), its feet "
 			"match the ground at any stride (Clip nodes' MatchGroundSpeed) and all start on the same foot. Two parameters, Side and Forward, fill themselves "
-			"with the character's speed to its right and ahead (metres per second); a value the game sets wins. A clip takes the place of one that already "
-			"steps the same way. A graph without such a state stays as it is and gets the clips in a state of their own (added: false). The character's size is "
-			"read from an animator of the edited scene that plays the controller. One undo step. Returns {controller, state, added, clips: [{clip, name, node, "
-			"direction, side, forward, playingSpeed, replaces (the clip it took the place of)}], parameters: {side, forward} (the names), notes (what to know "
-			"about the result), compiles, problem, nodeCount}.",
+			"with the character's speed to its right and ahead (metres per second); a value the game sets wins. A clip that steps the same way as another at "
+			"nearly the same pace takes its place, and so does a clip setup of a clip that is there; one of another pace gets a place of its own. A graph "
+			"without such a state stays as it is and gets the clips in a state of their own (added: false), which later clips join. The nodes of the graph "
+			"changed are laid out anew unless it has comments. The clips must move the character's joints (clips of a file of their own do, when the joints "
+			"have the same names); its size and skeleton are read from an animator of the edited scene that plays the controller. One undo step. Returns "
+			"{controller, state, added, reached (false: no transition leads to the state yet), clips: [{clip, name, node, direction, side, forward, "
+			"playingSpeed, replaces (the clip it took the place of)}], parameters: {side, forward} (the names), notes (what to know about the result and "
+			"to do next), compiles, problem, nodeCount}.",
 			ObjectSchema({ { "controller", AssetSchema("The animation graph controller (version 2): handle or path") },
 				{ "clips", { { "type", "array" }, { "minItems", 1 }, { "items", AssetSchema("An animation clip that steps, or a clip setup of one") },
 					{ "description", "The clips to use, e.g. a step to the left and its mirror image" } } },
