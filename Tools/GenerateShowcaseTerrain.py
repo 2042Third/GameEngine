@@ -1954,7 +1954,8 @@ def layout_script(world):
             probe = "Probe.%s.%s" % (name, part)
             s.create(probe, stations_parent, {"Transform": transform(position, yaw_degrees),
                                               "ReflectionProbe": {"Extents": list(extents), "BlendDistance": blend,
-                                                                  "BoxProjection": box_projection, "Priority": priority, "Intensity": 1.0}})
+                                                                  "BoxProjection": box_projection, "Priority": priority, "Intensity": 1.0,
+                                                                  "Room": part == "Hut"}})  # No valley haze inside its walls
             if name != "Golden":
                 s.add("entity.setActive", {"entity": {"$ref": probe}, "active": False})
 

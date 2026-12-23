@@ -9981,8 +9981,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 - Fit to Room and Room Probe turn `Room` on; a scene from before the field keeps its picture. `Editor/RoomHaze.h` finds the
   closed rooms that haze or fog still fills: active probes with `Room` off, 5 of whose 9 rays to each face of their box meet
   something inside it (54 rays at most, 9 under an open sky). `RoomHazeWatch` (`EditorContext::GetRoomHaze`) looks at one
-  probe a frame after an edit, a toast names the first ones
-  of a scene once a session, and the Problems panel and the Inspector offer Keep It Out (`lighting.keepHazeOut`).
+  probe a frame after an edit, a toast names the first ones of a scene once a session, and the Problems panel and the
+  Inspector offer Keep It Out (`lighting.keepHazeOut`). The First Person kit's rooms and the Showcase's hut have `Room` on.
 - `GPU.SceneRenderer.Rooms` holds the contract: a sealed room equals the same room in clear air within 1 code, fog equals
   its sum along each ray outside the boxes, and walks into and through rooms change no frame more than a walk outdoors.
   People's guide: Docs/Manual/Lighting.md, "Interiors".
