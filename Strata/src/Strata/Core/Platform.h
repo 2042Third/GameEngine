@@ -228,6 +228,10 @@ namespace Strata
 		// their order (on Windows with each extension of PATHEXT unless it has one; on POSIX only executable files), never in
 		// the current directory. Nothing when no such file exists; outSearched gets the directories that were searched.
 		static std::optional<std::filesystem::path> FindProgram(std::string_view program, std::vector<std::filesystem::path>* outSearched = nullptr);
+		// The program the system opens files of an extension with (".blend"), as the person chose it or an installer registered
+		// it. Windows only (the shell's file associations): nothing elsewhere, where callers know the usual places, or when
+		// the program is not there.
+		static std::optional<std::filesystem::path> FindAssociatedProgram(std::string_view extension);
 
 		// Current and peak memory of this process (see ProcessMemoryInfo); nullopt if the system does not report it. (Not
 		// named GetProcessMemoryInfo: <psapi.h> defines that name as a macro.)

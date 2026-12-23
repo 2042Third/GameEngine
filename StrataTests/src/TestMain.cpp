@@ -497,6 +497,17 @@ static int RunHelperMode(std::string_view mode, int argc, char** argv)
 		std::fflush(stdout);
 		return 0;
 	}
+	if (mode == "print-environment")
+	{
+		// "NAME=value", or "NAME is not set", a line for each name.
+		for (int index = 2; index < argc; index++)
+		{
+			const std::optional<std::string> value = Strata::Platform::GetEnvVar(argv[index]);
+			std::printf("%s%s%s\n", argv[index], value ? "=" : " is not set", value.value_or(std::string()).c_str());
+		}
+		std::fflush(stdout);
+		return 0;
+	}
 	if (mode == "guarded-abort")
 	{
 		// Calls abort() inside a crash guard. Printing "contained" means the guard swallowed it.
