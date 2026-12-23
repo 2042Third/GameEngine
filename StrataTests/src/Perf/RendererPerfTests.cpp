@@ -1887,6 +1887,70 @@ TEST_SUITE("PerfGPU.Renderer")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("The outdoor air's cost around eight rooms on 100,000 cubes in a 4K view")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		Perf::ScopedApplicationJobSystem jobs;
+		SceneTestAssets assets;
+
+		// Aerial4K's scene with height fog and eight rooms (ReflectionProbeComponent::Room) that the view looks through, side by
+		// side with outdoor air between them: every pixel's box tests and walk along its ray (Include/OutdoorAir.slang), in
+		// GPU.Opaque.
+		constexpr size_t c_Count = 100'000;
+		constexpr uint32_t c_Rooms = 8;
+		constexpr uint32_t c_Width4K = 3840;
+		constexpr uint32_t c_Height4K = 2160;
+		const float side = static_cast<float>(std::ceil(std::sqrt(static_cast<double>(c_Count)))) * Perf::c_GridSpacing;
+		Scene scene("RoomCubes4K");
+		Perf::AddCameraAndLight(scene, 2.0f * side);
+		Perf::CreateCubeGrid(scene, c_Count);
+		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().Source = SkyLightSource::Atmosphere;
+		scene.CreateEntity("Height Fog").AddComponent<HeightFogComponent>();
+		for (auto [entity, light] : scene.GetRegistry().view<DirectionalLightComponent>().each())
+		{
+			light.Intensity = 100000.0f;
+			Entity(entity, &scene).MarkModified<DirectionalLightComponent>();
+		}
+		const float cell = side / 4.0f;
+		for (uint32_t index = 0; index < c_Rooms; index++)
+		{
+			Entity room = scene.CreateEntity("Room");
+			room.GetComponent<TransformComponent>().Translation = glm::vec3((static_cast<float>(index % 4) + 0.5f) * cell - side * 0.5f, 0.0f,
+				(static_cast<float>(index / 4) - 0.5f) * 2.0f * cell);
+			ReflectionProbeComponent& probe = room.AddComponent<ReflectionProbeComponent>();
+			probe.Extents = glm::vec3(cell * 0.4f, 20.0f, cell * 0.8f);
+			probe.Room = true;
+		}
+		SceneRenderer renderer(Perf::MeasuredRendererSpecification());
+		renderer.SetViewportSize(c_Width4K, c_Height4K);
+		const bool measuresGPU = Perf::MeasuresGPU();
+		std::vector<std::string> keys = { "PerfGPU.Renderer.Rooms4K" };
+		if (measuresGPU)
+		{
+			keys.push_back("PerfGPU.Renderer.Rooms4KGPU");
+			keys.push_back("PerfGPU.Renderer.Rooms4K.Opaque");
+		}
+		Perf::CheckBudgetsConfirmed(keys, [&]
+		{
+			const Perf::FrameMeasurement measurement = MeasureRender(gpu, renderer, scene, GridView(c_Count), "Outdoor air around rooms 4K");
+			CHECK(GetDrawnCounts(renderer).Instances == c_Count);
+			CHECK(renderer.GetStats().AerialPerspective);
+			CHECK(renderer.GetStats().HeightFog);
+			CHECK(renderer.GetStats().Rooms == c_Rooms);
+			Perf::MetricValues values { { "PerfGPU.Renderer.Rooms4K", measurement.CPU.MedianMs } };
+			if (measuresGPU)
+			{
+				values.emplace("PerfGPU.Renderer.Rooms4KGPU", Perf::MeasureGPU(measurement));
+				const double opaque = MedianGPUStageMs("GPU.Opaque");
+				CHECK(opaque > 0.0);
+				values.emplace("PerfGPU.Renderer.Rooms4K.Opaque", opaque);
+			}
+			return values;
+		});
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Spatial screen-space reflections' cost on 100,000 cubes in a 4K view")
 	{
 		GPUContext gpu;
