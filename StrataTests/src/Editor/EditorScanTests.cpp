@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 // A project's assets scanned in the background as the editor opens it (EditorContextSpecification::ImportInBackground):
 // the project is open at once, commands that need the whole registry wait for the scan, and the start scene opens after it.
@@ -163,6 +164,7 @@ TEST_SUITE("Editor.UI.Scan")
 		EditorOptions options;
 		options.ProjectPath = project.Directory;
 		std::optional<HarnessEditor> editor;
+		std::vector<std::string> scanning;
 		{
 			BackgroundGate gate;
 			editor.emplace(ImGuiHarness::Specification {}, options, std::string(), false, true);
@@ -170,12 +172,17 @@ TEST_SUITE("Editor.UI.Scan")
 			REQUIRE(editor->Context().IsScanningAssets());
 			CHECK(editor->GetPillText("Status.Loading").starts_with("Scanning "));
 			CHECK(UI::ItemProbe::Find("ContentBrowser.Scanning").has_value());
+			editor->HoverSceneView();
+			REQUIRE(editor->Context().IsScanningAssets());
+			scanning = editor->MeasureStatusPlaces();
 		}
 		// The scan and the start scene take more than the usual ten seconds in CI's Windows Debug build.
 		REQUIRE(editor->FramesUntil([&]() { return !editor->Context().IsWaitingForAssets(); }, std::chrono::minutes(2)));
 		editor->Frames(2);
 		CHECK_FALSE(UI::ItemProbe::Find("Status.Loading").has_value());
 		CHECK_FALSE(UI::ItemProbe::Find("ContentBrowser.Scanning").has_value());
+		// Neither the pill that went nor the assets counted since moved anything.
+		CHECK(editor->MeasureStatusPlaces() == scanning);
 		CHECK(editor->Context().GetSceneHandle() == project.Scene);
 	}
 }

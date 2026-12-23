@@ -246,7 +246,8 @@ namespace Strata
 		void DrawBuildControls();
 		void DrawStatusBar();
 		// The keys of FindKeymapHintArea at the status bar's right, as many entries as fit after the pills.
-		void DrawKeyHints();
+		// `pillsEnd`: where the pills that stay end (screen pixels); the loading and saving pills after it move no hint.
+		void DrawKeyHints(float pillsEnd);
 		// The status bar's pills of the frame time and of assets; clicking them opens the Performance and Streaming panels.
 		void DrawFramePill();
 		void DrawAssetsPill();
@@ -431,8 +432,9 @@ namespace Strata
 		// The automation pill's text, made again only when the connected clients change (EditorAutomation::GetClientsVersion).
 		std::string m_AutomationPillText;
 		std::string m_AutomationPillCompactText;
-		float m_AutomationPillWidth = 0.0f; // The widest either has been, in font sizes
+		float m_AutomationPillWidth = 0.0f; // The slots they are drawn in, whoever is connected
 		float m_AutomationPillCompactWidth = 0.0f;
+		float m_AutomationPillFontSize = 0.0f; // The texts and slots were made for
 		std::vector<RpcClientInfo> m_AutomationClients;
 		uint64_t m_AutomationPillVersion = UINT64_MAX;
 		uint16_t m_AutomationPillPort = 0;

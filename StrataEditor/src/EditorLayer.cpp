@@ -115,6 +115,8 @@ namespace Strata
 		// The percent of the saving and loading pills, and the seconds a script build has run (up to 999), in slots of their own.
 		constexpr std::string_view c_StatusPillPercent = "000";
 		constexpr std::string_view c_BuildPillSeconds = "000";
+		// The client name the automation pill has room for: the longest StrataCLI gives itself, as an MCP server.
+		constexpr std::string_view c_AutomationPillName = "StrataCLI mcp";
 
 		// The default layout, as fractions of the dock space: the viewport gets over 45% of a 3840 x 2054 window at 150%.
 		constexpr float c_HierarchyWidth = 0.15f;
@@ -2628,7 +2630,7 @@ namespace Strata
 		const SceneState state = m_Context.GetSceneState();
 		const bool paused = m_Context.IsPaused();
 		const char* stateIcon = paused ? Icons::Pause : (state == SceneState::Play ? Icons::Play : (state == SceneState::Simulate ? Icons::Atom : Icons::PencilRuler));
-		const char* stateText = paused ? "Paused" : (state == SceneState::Play ? "Playing" : (state == SceneState::Simulate ? "Simulating" : "Editing"));
+		const std::string_view stateText = paused ? "Paused" : (state == SceneState::Play ? "Playing" : (state == SceneState::Simulate ? "Simulating" : "Editing"));
 		const ImVec4& stateColor = paused ? colors.PlayState.Paused
 			: (state == SceneState::Play ? colors.PlayState.Play : (state == SceneState::Simulate ? colors.PlayState.Simulate : colors.PlayState.Edit));
 
@@ -2651,8 +2653,16 @@ namespace Strata
 		}
 		else
 		{
-			UI::Pill("Status.PlayState", stateIcon, StatusPillText(stateIcon, stateText), stateColor,
-				"The scene's state: changes made while it runs are discarded when it stops");
+			// In slots as wide as the widest state, so that Play moves no pill after it.
+			float iconWidth = 0.0f;
+			for (const char* icon : { Icons::Pause, Icons::Play, Icons::Atom, Icons::PencilRuler })
+				iconWidth = std::max(iconWidth, ImGui::CalcTextSize(icon).x);
+			float textWidth = 0.0f;
+			for (const char* text : { "Paused", "Playing", "Simulating", "Editing" })
+				textWidth = std::max(textWidth, ImGui::CalcTextSize(text).x);
+			const std::array<UI::TextSlot, 1> slots = { UI::TextSlot { stateText, textWidth } };
+			CountStatusPill(UI::CalcPillWidth(stateIcon, slots, iconWidth)); // It has no shorter text
+			UI::Pill("Status.PlayState", stateIcon, slots, stateColor, "The scene's state: changes made while it runs are discarded when it stops", iconWidth);
 		}
 
 		ImGui::SameLine();
@@ -2695,9 +2705,10 @@ namespace Strata
 		if (showConsole)
 			m_Panels.Focus(EditorPanels::c_Console);
 
+		const float pillsEnd = ImGui::GetItemRectMax().x;
 		DrawLoadingPill();
 		DrawSavingPill();
-		DrawKeyHints();
+		DrawKeyHints(pillsEnd);
 	}
 
 	bool EditorLayer::IsViewOperationRunning()
@@ -2783,14 +2794,16 @@ namespace Strata
 		return KeymapHintArea::None;
 	}
 
-	void EditorLayer::DrawKeyHints()
+	void EditorLayer::DrawKeyHints(float pillsEnd)
 	{
 		const KeymapHintArea area = FindKeymapHintArea();
 		const EditorKeymap& keymap = m_Context.GetKeymap();
 		const std::string& text = m_KeyHints.GetText(keymap, area);
 		if (text.empty())
 			return;
-		ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 4.0f);
+		const float gap = ImGui::GetStyle().ItemSpacing.x * 4.0f;
+		const float momentPillsEnd = ImGui::GetItemRectMax().x;
+		ImGui::SameLine(0.0f, gap);
 		const std::vector<size_t>& ends = m_KeyHints.GetEntryEnds(keymap, area);
 		if (area != m_KeyHintWidthsArea || keymap.GetVersion() != m_KeyHintWidthsVersion || ImGui::GetFontSize() != m_KeyHintWidthsFontSize
 			|| m_KeyHintWidths.size() != ends.size())
@@ -2802,25 +2815,45 @@ namespace Strata
 			m_KeyHintWidthsVersion = keymap.GetVersion();
 			m_KeyHintWidthsFontSize = ImGui::GetFontSize();
 		}
-		// As many entries as fit, at the right: in a narrow window the pills come first.
-		const float available = ImGui::GetContentRegionAvail().x;
-		size_t shown = 0;
-		float width = 0.0f;
-		for (size_t index = 0; index < ends.size(); index++)
+		// As many entries as fit at the right of the pills that stay and of a slot for those that come for a moment: which ones,
+		// and where, never follows a scan or a save. Where the slot leaves room for none (a narrow window), without it.
+		const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+		const std::array<UI::TextSlot, 3> loading = { UI::TextSlot { "Opening scene " }, UI::TextSlot { "", UI::CalcDigitsWidth(c_StatusPillPercent) },
+			UI::TextSlot { "%" } };
+		const float slot = ImGui::GetStyle().ItemSpacing.x + UI::CalcPillWidth(Icons::LoaderCircle, loading);
+		size_t count = 0;
+		for (const float room : { right - pillsEnd - gap - slot, right - pillsEnd - gap })
 		{
-			if (m_KeyHintWidths[index] > available)
+			while (count < ends.size() && m_KeyHintWidths[count] <= room)
+				count++;
+			if (count > 0)
 				break;
-			shown = ends[index];
-			width = m_KeyHintWidths[index];
 		}
-		if (shown == 0)
+		if (count == 0)
 			return;
-		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + available - width);
+		// A longer pill, or a second one, covers the entries it reaches: they are left out until it goes, and the others stay.
+		const float left = right - m_KeyHintWidths[count - 1];
+		size_t first = 0;
+		size_t begin = 0;
+		float visibleLeft = left;
+		while (first < count && visibleLeft < momentPillsEnd + gap)
+		{
+			begin = ends[first++] + std::string_view(KeymapHints::c_Separator).size();
+			if (first < count)
+				visibleLeft = left + ImGui::CalcTextSize(text.data(), text.data() + begin).x;
+		}
+		if (first == count)
+			return;
+		ImGui::SetCursorScreenPos(ImVec2(left, ImGui::GetCursorScreenPos().y));
 		ImGui::AlignTextToFramePadding();
 		ImGui::PushStyleColor(ImGuiCol_Text, UI::GetThemeColors().TextSecondary);
-		ImGui::TextUnformatted(text.data(), text.data() + shown);
+		const ImVec2 clipMin(visibleLeft, ImGui::GetWindowPos().y);
+		ImGui::PushClipRect(clipMin, ImVec2(right, clipMin.y + ImGui::GetWindowSize().y), true);
+		ImGui::TextUnformatted(text.data(), text.data() + ends[count - 1]);
+		ImGui::PopClipRect();
 		ImGui::PopStyleColor();
-		UI::ItemProbe::Record("Status.KeyHints", true, 0, std::string_view(text.data(), shown));
+		UI::ItemProbe::RecordRect("Status.KeyHints", ImVec2(visibleLeft, ImGui::GetItemRectMin().y), ImGui::GetItemRectMax(), true, 0,
+			std::string_view(text.data() + begin, ends[count - 1] - begin));
 	}
 
 	std::string_view EditorLayer::StatusPillText(const char* icon, std::string_view text, std::string_view compact)
@@ -3166,10 +3199,12 @@ namespace Strata
 		if (m_Automation.IsRunning())
 		{
 			// Who is connected, by the names clients gave (informational: never trusted).
-			if (m_AutomationPillVersion != m_Automation.GetClientsVersion() || m_AutomationPillPort != m_Automation.GetPort())
+			if (m_AutomationPillVersion != m_Automation.GetClientsVersion() || m_AutomationPillPort != m_Automation.GetPort()
+				|| m_AutomationPillFontSize != ImGui::GetFontSize())
 			{
 				m_AutomationPillVersion = m_Automation.GetClientsVersion();
 				m_AutomationPillPort = m_Automation.GetPort();
+				m_AutomationPillFontSize = ImGui::GetFontSize();
 				m_AutomationClients = m_Automation.GetClients();
 				const auto named = std::find_if(m_AutomationClients.begin(), m_AutomationClients.end(), [](const RpcClientInfo& client) { return !client.Name.empty(); });
 				const std::string name = named != m_AutomationClients.end() ? fmt::format("{}{}", c_Separator, named->Name) : std::string();
@@ -3186,16 +3221,21 @@ namespace Strata
 				}
 				else
 				{
-					m_AutomationPillText = fmt::format("{} agents connected{}", m_AutomationClients.size(), name);
+					m_AutomationPillText = fmt::format("{} agents{}", m_AutomationClients.size(), name);
 					m_AutomationPillCompactText = fmt::format("{} agents", m_AutomationClients.size());
 				}
+				// One width whoever is connected: a client that connects for each command (StrataCLI call) would move the pills
+				// after it twice a command. A longer name than the usual ones is shortened (the tooltip has it whole).
+				const std::string usual(c_AutomationPillName);
+				const auto measure = [](const std::string& pattern) { return UI::CalcDigitsWidth(pattern); };
+				m_AutomationPillWidth = std::max({ measure(fmt::format("port 00000{}no agent", c_Separator)),
+					measure(fmt::format("Agent connected{}{}", c_Separator, usual)), measure(fmt::format("0 agents{}{}", c_Separator, usual)) });
+				m_AutomationPillCompactWidth = std::max({ measure("No agent"), measure("0 agents"), measure(usual) });
+				m_AutomationPillText = UI::ElideEnd(m_AutomationPillText, m_AutomationPillWidth);
+				m_AutomationPillCompactText = UI::ElideEnd(m_AutomationPillCompactText, m_AutomationPillCompactWidth);
 			}
-			// In a slot as wide as the widest text it has had: a client that connects for each command (StrataCLI call) would move
-			// the pills after it twice a command.
-			m_AutomationPillWidth = std::max(m_AutomationPillWidth, ImGui::CalcTextSize(m_AutomationPillText.c_str()).x / ImGui::GetFontSize());
-			m_AutomationPillCompactWidth = std::max(m_AutomationPillCompactWidth, ImGui::CalcTextSize(m_AutomationPillCompactText.c_str()).x / ImGui::GetFontSize());
-			const std::array<UI::TextSlot, 1> text = { UI::TextSlot { m_AutomationPillText, m_AutomationPillWidth * ImGui::GetFontSize() } };
-			const std::array<UI::TextSlot, 1> compact = { UI::TextSlot { m_AutomationPillCompactText, m_AutomationPillCompactWidth * ImGui::GetFontSize() } };
+			const std::array<UI::TextSlot, 1> text = { UI::TextSlot { m_AutomationPillText, m_AutomationPillWidth } };
+			const std::array<UI::TextSlot, 1> compact = { UI::TextSlot { m_AutomationPillCompactText, m_AutomationPillCompactWidth } };
 			const bool showCompact = CountStatusPill(UI::CalcPillWidth(Icons::Bot, text));
 			UI::Pill("Status.Automation", Icons::Bot, showCompact ? compact : text, m_AutomationClients.empty() ? colors.TextSecondary : colors.Info);
 			if (UI::IsTooltipDue())

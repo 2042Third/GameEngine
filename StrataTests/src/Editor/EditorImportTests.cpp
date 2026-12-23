@@ -34,7 +34,6 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
@@ -631,20 +630,12 @@ TEST_SUITE("Editor.ImportSettings")
 			CHECK_FALSE(UI::ItemProbe::Find("Status.Loading").has_value());
 			CHECK(editor.GetPillText("Status.Assets").find(" MB") != std::string::npos);
 
-			const auto measurePlaces = []()
-			{
-				std::vector<float> places;
-				for (const char* pill : { "Status.PlayState", "Status.Frame", "Status.Assets", "Status.Automation", "Status.Scripts" })
-				{
-					CAPTURE(pill);
-					const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(pill);
-					REQUIRE(item.has_value());
-					places.push_back(item->Min.x);
-					places.push_back(item->Max.x);
-				}
-				return places;
-			};
-			const std::vector<float> places = measurePlaces();
+			// In the narrow window the import's pill takes the hints' place.
+			const bool hints = window == 0;
+			if (hints)
+				editor.HoverSceneView();
+			const std::vector<std::string> places = editor.MeasureStatusPlaces(hints);
+			const float end = UI::ItemProbe::Find("Status.Scripts")->Max.x;
 
 			// The import waits at the gate.
 			GatedImporter::SetGate(false);
@@ -654,15 +645,15 @@ TEST_SUITE("Editor.ImportSettings")
 			REQUIRE(Tests::WaitUntil([]() { return GatedImporter::IsWaiting(); }, std::chrono::seconds(20)));
 			editor.Frames(3);
 			CHECK(editor.GetPillText("Status.Loading") == "1 importing");
-			CHECK(measurePlaces() == places);
+			CHECK(editor.MeasureStatusPlaces(hints) == places);
 
 			GatedImporter::SetGate(true);
 			REQUIRE(editor.FramesUntil([&]() { return assets->GetPendingImportCount() == 0; }));
 			editor.Frames(3);
-			CHECK(measurePlaces() == places);
+			CHECK(editor.MeasureStatusPlaces(hints) == places);
 			CHECK_FALSE(UI::ItemProbe::Find("Status.Loading").has_value());
 			// The bar's margins and what it keeps before it shows full texts again.
-			width = std::ceil(places.back() + 4.0f * ImGui::GetFontSize());
+			width = std::ceil(end + 4.0f * ImGui::GetFontSize());
 		}
 	}
 

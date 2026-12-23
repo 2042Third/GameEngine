@@ -4023,7 +4023,7 @@ is the `strata-scripting` skill. The layers:
   carry them (`RpcResponder::GetClient`) into the activity journal, and `editor.status` lists them under
   `automation.connectedClients` (`{"sections": ["automation"]}`: its default answer is compact). StrataCLI names itself "StrataCLI"; its MCP server forwards the MCP client's
   `clientInfo.name` from `initialize` (reconnecting to the same editor when the name changes). **Presence**: the person
-  sees who works with them. The automation pill reads "Agent connected · <name>" (several: "N agents connected"), its
+  sees who works with them. The automation pill reads "Agent connected · <name>" (several: "N agents · <name>"), its
   text made again only when `RpcServer::GetClientsVersion` changes and its tooltip (each client and when it connected)
   only while it shows. The journal keeps the latest finished automation command that changes something (the entry's
   `mutating`: kind Edit or an edit of the running copy; `GetLatestAutomationActivity`: command, client, outcome, the

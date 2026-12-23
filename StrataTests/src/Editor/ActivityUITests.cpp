@@ -559,27 +559,40 @@ TEST_SUITE("Editor.UI.Activity")
 		editor.Frames(2);
 		const std::vector<EditorSessionInfo> found = EditorSession::FindSessions(sessions);
 		REQUIRE(found.size() == 1);
-		const auto findScripts = []()
+		// Measured before anyone connected, too: also the first command moves nothing.
+		editor.HoverSceneView();
+		const std::vector<std::string> places = editor.MeasureStatusPlaces();
+		CHECK(editor.GetPillText("Status.Automation").find("no agent") != std::string::npos);
+		const auto connect = [&](RpcClient& client, const std::string& name)
 		{
-			const std::optional<UI::ItemProbe::Item> pill = UI::ItemProbe::Find("Status.Scripts");
-			return pill ? pill->Min.x : -1.0f;
+			REQUIRE_MESSAGE(client.Connect(found[0].Address, found[0].Port, found[0].Token, std::chrono::milliseconds(5000), name), client.GetLastError());
 		};
-		std::optional<float> place;
-		for (int call = 0; call < 2; call++)
+		const auto waitForText = [&editor](const std::string& text)
 		{
+			REQUIRE(editor.FramesUntil([&]() { return editor.GetPillText("Status.Automation").find(text) != std::string::npos; }));
+			editor.Frames(2);
+		};
+		for (const char* name : { "StrataCLI", "StrataCLI mcp", "Claude Code" })
+		{
+			CAPTURE(name);
 			RpcClient client;
-			REQUIRE_MESSAGE(client.Connect(found[0].Address, found[0].Port, found[0].Token, std::chrono::milliseconds(5000), "StrataCLI"), client.GetLastError());
-			REQUIRE(editor.FramesUntil([&editor]() { return editor.GetPillText("Status.Automation") == "Agent connected \xC2\xB7 StrataCLI"; }));
-			editor.Frames(1);
-			if (!place)
-				place = findScripts();
-			CHECK(findScripts() == *place);
+			connect(client, name);
+			waitForText(std::string("Agent connected \xC2\xB7 ") + name);
+			CHECK(editor.MeasureStatusPlaces() == places);
 			client.Close();
-			REQUIRE(editor.FramesUntil([&editor]() { return editor.GetPillText("Status.Automation").find("no agent") != std::string::npos; }));
-			editor.Frames(1);
-			CHECK(findScripts() == *place);
+			waitForText("no agent");
+			CHECK(editor.MeasureStatusPlaces() == places);
 		}
-		CHECK(*place > 0.0f);
+		// Several count, and a name too long for the pill is shortened: the tooltip has it whole.
+		RpcClient first;
+		connect(first, "A client with a name far longer than the pill has room for");
+		waitForText("Agent connected \xC2\xB7 A client");
+		CHECK(editor.GetPillText("Status.Automation").find("room for") == std::string::npos);
+		CHECK(editor.MeasureStatusPlaces() == places);
+		RpcClient second;
+		connect(second, "StrataCLI");
+		waitForText("2 agents");
+		CHECK(editor.MeasureStatusPlaces() == places);
 	}
 
 	TEST_CASE("An agent shows in the automation pill, a viewport chip and an outline of what it changed")

@@ -247,6 +247,8 @@ TEST_SUITE("Editor.SceneLoad")
 		EditorContext& context = editor.Context();
 		const AssetHandle scene = context.GetSceneHandle();
 		REQUIRE(scene.IsValid());
+		editor.HoverSceneView();
+		const std::vector<std::string> places = editor.MeasureStatusPlaces();
 
 		// The frame in which the load starts draws the card; the next frame's update brings the scene in.
 		editor.FrameWith([&]()
@@ -261,6 +263,7 @@ TEST_SUITE("Editor.SceneLoad")
 		const std::optional<UI::ItemProbe::Item> pill = UI::ItemProbe::Find("Status.Loading");
 		REQUIRE(pill.has_value());
 		CHECK(pill->Text.find("Opening scene") == 0);
+		CHECK(editor.MeasureStatusPlaces() == places);
 		CHECK(ImGuiHarness::CountFallbackGlyphs(editor.FindPanelWindow(EditorPanels::c_Viewport)) == 0);
 		// The Hierarchy and the Inspector say that the scene shown is read-only (their contents are disabled).
 		for (const char* banner : { "Hierarchy.SceneLoadBanner", "Inspector.SceneLoadBanner" })
@@ -278,6 +281,7 @@ TEST_SUITE("Editor.SceneLoad")
 		const std::optional<UI::ItemProbe::Item> barAfter = UI::ItemProbe::Find("Viewport.SceneLoad");
 		CHECK((!barAfter || barAfter->Frame < ImGui::GetFrameCount()));
 		CHECK_FALSE(UI::ItemProbe::Find("Status.Loading").has_value());
+		CHECK(editor.MeasureStatusPlaces() == places);
 		const std::optional<UI::ItemProbe::Item> bannerAfter = UI::ItemProbe::Find("Hierarchy.SceneLoadBanner");
 		CHECK((!bannerAfter || bannerAfter->Frame < ImGui::GetFrameCount()));
 	}

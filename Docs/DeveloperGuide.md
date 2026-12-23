@@ -4601,13 +4601,15 @@ editor, previewed in the Scene view while the scene is edited.
     rate goes between idle and full. The pills of other numbers that change while they show keep one width the same way:
     the assets pill (the counts in slots as wide as the registered count, at least four digits, the memory in one as wide
     as the largest budget, the pool's name and budget in slots as wide as the widest of theirs), the automation pill
-    (as wide as the widest text it has had: `StrataCLI call` connects for each command), the loading and saving pills'
+    (one width whoever is connected, as `StrataCLI call` connects for each command; a longer name than the usual ones is
+    shortened, the tooltip has it whole), the state pill (as wide as the widest state), the loading and saving pills'
     percents and the build's seconds. **Nothing that stays moves when a pill comes or goes:** the pills that always
     show (state, frame, assets, automation, scripts) come first, then those that show while something needs attention
     (bodies without collision, held inputs, errors), and last what happens for a moment, the loading pill
     (`DrawLoadingPill`, `Status.Loading`: the asset scan, a scene being opened, `K importing`, which `editor.status` has as
     `assets.importing`) and the saving pill. These two take the room the others leave (`FitsStatusBar`: compact where the
-    full text does not fit) and do not count towards the others' compact texts. Where the pills'
+    full text does not fit) and do not count towards the others' compact texts; the key hints at the right end keep their
+    place too (below). `HarnessEditor::MeasureStatusPlaces` lets a test check all of it. Where the pills'
     full texts do not fit side by side (a window about 1,000 points wide with every stream's pill) they all show compact
     ones, until the full ones fit with a margin again (`EditorLayer::StatusPillText`: who is connected without the port,
     the class count without the module, how many controls are held, no memory or jobs; the tooltips keep the details): a
@@ -5527,7 +5529,8 @@ editor, previewed in the Scene view while the scene is edited.
   view, Hierarchy, Content Browser, timeline, animation graph, Performance), and `KeymapHints::Build` writes each chosen
   action's first chord in the active preset with a short label ("G/R/S Move/Rotate/Scale", "Alt+Left drag Orbit"),
   leaving out what the preset leaves unbound, so the line follows the preset. The line is cached per keymap version and
-  area; as many entries as fit after the pills show.
+  area; as many entries show as fit after the pills that stay and room for a scene load's pill, so the line keeps its
+  place and its entries while a loading or saving pill comes and goes (one longer than that covers the first entries).
 - `editor.status` summarizes the editor. Its default answer is compact (agents call it often; about 700 bytes on the
   feature project, at most 1.5 KiB): `engineVersion`, `project {open, name, path}`, `scene`, `play {state, paused,
   pendingSteps, running}`, `selection {count, primary}`, `undo {undo, redo}`, `errors` (`unread`: errors and criticals
