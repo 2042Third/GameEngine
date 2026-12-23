@@ -514,8 +514,9 @@ that what works on that card alone shows early.
   that passes, on a name that no longer exists and when its time runs out. An entry joins only with a reason that was
   looked into, never to make the job green. The names are checked by the jobs that decide, without a device: CTest
   `StrataTools.SecondGPUList` (`Tools/SecondGPU.py names`) fails until a renamed case is renamed in the list.
-- **It is slow**: a CPU draws, so a case has five minutes and the suites 44 altogether. Global illumination does not run
-  there (up to ten seconds a frame).
+- **It is slow**: a CPU draws, so a case has five minutes and the suites, which take 22 to 29, have 44 altogether. The job
+  ends in about 40 minutes, or in up to 95 when it finds no compiler cache to build from. Global illumination does not
+  run there (up to ten seconds a frame).
 - **The runner** is `Tools/SecondGPU.py` (CTest `StrataTools.SecondGPU` checks it): a process per suite, several side by
   side; a case that crashes or hangs costs that case, and the suite goes on after it. It reads what
   `STRATA_TEST_TRACE=results` makes StrataTests print (`TestCrashReporter.cpp`); CTest `StrataTools.SecondGPUTrace`
