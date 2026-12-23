@@ -10711,7 +10711,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 - Register a module's GPU stages when the module registers (`RegisterRendererModule` registers `RendererGPUStages`), so they
   exist before a perf log writes its header (`GPU.UI` by `RegisterGameUIModule`, `GPU.EffectsSimulate`, `GPU.Effects` and
   `GPU.EffectsDraw` by `RegisterVFXModule`), and so are the CPU stages its passes
-  time (`Render.UI`): a stage `ST_PROFILE_STAGE` first registers in a frame after the header gets no column; a stage of a
+  time (`Render.UI`, `Render.RayStructures`): a stage `ST_PROFILE_STAGE` first registers in a frame after the header gets no column; a stage of a
   program that only some programs have (`GPU.ImGui`) registers where it is first used.
 - An overlay pass (`ISceneOverlayPass`) times its draws with the renderer's timer, `SceneOverlayFrame::GPUTimer`:
   `Next(its stage)` before them and `Next` back to the stage the timer had after them, as `GameUIRenderer` does.

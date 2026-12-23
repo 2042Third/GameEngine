@@ -316,6 +316,7 @@ namespace Strata
 		// After the pool's moves: structures are built from where the geometry is now.
 		if (s_Data->RayStructures)
 		{
+			ST_PROFILE_STAGE("Render.RayStructures");
 			s_Data->MeshRayStructures->BeginFrame();
 			s_Data->RayStructures->Update();
 		}
