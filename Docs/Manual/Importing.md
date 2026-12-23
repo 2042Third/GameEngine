@@ -143,32 +143,35 @@ A clip you made on the damaged character is still in your `.blend`. To bring it 
 ## Animate a character in Blender
 
 Strata opens a character in your own Blender, ready to pose, and takes your changes back when you press Ctrl+S there. It
-works for any `.glb` or `.gltf` with bones, also one you downloaded. You need Blender 4.5 or newer (**File > Preferences... >
-Blender** shows the one Strata found, or lets you choose).
+works for any `.glb` or `.gltf` with bones, also one you downloaded. You need Blender 4.5 or newer (**File >
+Preferences... > Blender** shows the one Strata found, or lets you choose).
 
-**A new animation:** right-click the model in the Content Browser, or the character in the scene (**Animation**), and choose
-**New Animation...**. Say what it is for, which fills in a name, the pose it starts in and whether you also want the other
-side, mirrored. Press **Pose in Blender**. Blender opens on the new clip in Pose Mode. Pose, press **I** to key, and
-**Ctrl+S**. The dialog and the model's Asset tab then say **New, not used yet** with **Play**, until a graph, an Animator
-or a script uses the clip.
+**A new animation:** right-click the model in the Content Browser, or the character in the scene (**Animation**), and
+choose
+**New Animation...**. Say what it is for, which fills in a name, the pose it starts in and whether you also want the
+other side, mirrored. Press **Pose in Blender**. Blender opens on the new clip in Pose Mode. Pose, press **I** to key,
+and
+**Ctrl+S**. The dialog and the model's Asset tab then say **New, not used yet** with **Play**, until a graph, an
+Animator or a script uses the clip.
 
-**An existing animation:** right-click the clip in the Asset tab, the Content Browser or its node in an animation graph and
-choose **Edit in Blender**. From the Clip Timeline (**Blender**) it opens at the frame you are looking at. Every save changes the
-clip, also in a running game. **Go Back to the Version Before** in the clip's menu takes the last change back; Strata keeps
-the last ten.
+**An existing animation:** right-click the clip in the Asset tab, the Content Browser or its node in an animation graph
+and choose **Edit in Blender**. From the Clip Timeline (**Blender**) it opens at the frame you are looking at. Every
+save changes the clip, also in a running game. **Go Back to the Version Before** in the clip's menu takes the last
+change back; Strata keeps the last ten.
 
-The first time, Strata makes `<model>.blend` beside the model. It is yours from then on: Strata opens and reads it, and never
-writes over it. Commit it to version control if others should go on with it.
+The first time, Strata makes `<model>.blend` beside the model. It is yours from then on: Strata opens and reads it, and
+never writes over it. Commit it to version control if others should go on with it.
 
-**With your own file:** choose **Use My .blend...** in the same menu, also for one you made with Blender's File > Import. Its
-skeleton must be the model's; if it is not, Strata names the bones that differ. Nothing changes yet: the Asset tab lists the clips that differ, and **Bring In** takes them.
+**With your own file:** choose **Use My .blend...** in the same menu, also for one you made with Blender's File >
+Import. Its skeleton must be the model's; if it is not, Strata names the bones that differ. Nothing changes yet: the
+Asset tab lists the clips that differ, and **Bring In** takes them.
 
 What the Asset tab may say:
 
 - **The file changed:** something else than the window Strata opened wrote it. **Bring In** takes the changes.
 - **The file now runs at another frame rate:** say whether the clips keep their speed or play at the new one.
-- **... moves the whole object, not its bones:** the keys are on the armature, in Object Mode. Press Ctrl+Tab in Blender for
-  Pose Mode and pose the bones.
+- **... moves the whole object, not its bones:** the keys are on the armature, in Object Mode. Press Ctrl+Tab in Blender
+  for Pose Mode and pose the bones.
 
 To look at saves before they reach the project, turn off **Every save in Blender reaches the project** in **File >
 Preferences... > Blender**.
@@ -189,8 +192,8 @@ Right-click a clip in that list for:
 
 - **Rename...** gives it another name without touching the model, and whatever plays the clip still does.
 - **Add Mirrored Clip...** adds one with left and right swapped, which follows every change of the first.
-- **Remove** takes away a clip that the file added, unless something uses it. When the model has a clip of that name too, it
-  gives the model's own back.
+- **Remove** takes away a clip that the file added, unless something uses it. When the model has a clip of that name
+  too, it gives the model's own back.
 
 Each is one undo step (an agent's commands: `clip.rename`, `clip.mirror`, `clip.remove`).
 

@@ -576,12 +576,12 @@ joint (`AttachToJoint`). `animation.info {"asset": "Models/Hero.glb"}` lists the
 clips (handles, names, durations, origin; `clip.rename {clip, name}` names one without touching the model, `clip.remove`
 takes away one that `<model>.stkeys` beside the model added, or gives the model's own back; `origin` `Blender` or `Mirror`
 means that file made the clip, which plays instead of the model's own; `clip.mirror {clip, name}` adds one with left and
-right swapped, `clip.play {clip}` plays one on the character in edit mode); `{"asset": <skeleton|clip|controller>}` describes one; `{"entity": "<id>"}` an
-animator, and while playing its current state, normalized time, blending and parameter values. The person poses clips in
-their own Blender: `blender.newClip {asset, name, use, from, mirror}` and `blender.edit {asset, clip, frame}` open it (only
-when they are at the screen), and each save there reaches the project. `blender.status {asset}` lists what waits for a word in
-`model.notes`, with the commands that settle it (`blender.sync`, `blender.restore`); `blender.link` names a `.blend` of
-theirs. A controller is made
+right swapped, `clip.play {clip}` plays one on the character in edit mode); `{"asset": <skeleton|clip|controller>}`
+describes one; `{"entity": "<id>"}` an animator, and while playing its current state, normalized time, blending and
+parameter values. The person poses clips in their own Blender: `blender.newClip {asset, name, use, from, mirror}` and
+`blender.edit {asset, clip, frame}` open it (only when they are at the screen), and each save there reaches the project.
+`blender.status {asset}` lists what waits for a word in `model.notes`, with the commands that settle it (`blender.sync`,
+`blender.restore`); `blender.link` names a `.blend` of theirs. A controller is made
 and changed without writing JSON files:
 
 ```text
