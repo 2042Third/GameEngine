@@ -1471,10 +1471,10 @@ TEST_SUITE("Editor.UI")
 		CHECK(ViewportToolbar::FormatRayTracing("", false, stats) == "ray tracing ready, not used");
 		stats.Structures = 192;
 		stats.StructureBytes = 15'000'000;
-		CHECK(ViewportToolbar::FormatRayTracing("", true, stats) == "ray tracing: 192 meshes, 14.3 MB");
+		CHECK(ViewportToolbar::FormatRayTracing("", true, stats) == "ray tracing: 192 structures, 14.3 MB");
 		stats.Waiting = 64;
 		stats.Failed = 1;
-		CHECK(ViewportToolbar::FormatRayTracing("", true, stats) == "ray tracing: 192 meshes, 14.3 MB, 64 waiting, 1 failed");
+		CHECK(ViewportToolbar::FormatRayTracing("", true, stats) == "ray tracing: 192 structures, 14.3 MB, 64 waiting, 1 failed");
 	}
 
 	TEST_CASE("The viewport's chips are in a toolbar above its image, never over what the game draws")

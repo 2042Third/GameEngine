@@ -16,8 +16,10 @@
 #include "Panels/InspectorPanel.h"
 #include "Panels/ViewportGizmoTool.h"
 #include "Panels/ViewportPanel.h"
+#include "Panels/ViewportToolbar.h"
 #include "Renderer/GPUTestUtils.h"
 #include "Renderer/MeshTestUtils.h"
+#include "Renderer/RayTracingTestUtils.h"
 #include "Renderer/SceneRendererTestUtils.h"
 #include "TestHelpers.h"
 #include "UI/EditorPanelRegistry.h"
@@ -31,7 +33,10 @@
 #include <Strata/Core/JobSystem.h>
 #include <Strata/Core/Timestep.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/AccelerationStructures.h>
 #include <Strata/Renderer/ImageWriter.h>
+#include <Strata/Renderer/Mesh.h>
+#include <Strata/Renderer/MeshAccelerationStructures.h>
 #include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RendererComponents.h>
@@ -406,6 +411,43 @@ TEST_SUITE("GPU.Editor.Viewport")
 		REQUIRE(perf["renderStats"].is_object());
 		CHECK(perf["renderStats"]["instances"] == 1);
 		CHECK(perf.contains("gpu"));
+
+		// The statistics over the image end with ray tracing: why there is none, or that it is ready.
+		const auto hasLine = [&](const std::string& expected)
+		{
+			const std::vector<std::string> lines = ViewportToolbar::FormatStats(*viewport, *view, EditorFrameStats());
+			return std::find(lines.begin(), lines.end(), expected) != lines.end();
+		};
+		AccelerationStructures* structures = Renderer::GetAccelerationStructures();
+		if (!structures)
+		{
+			CHECK(hasLine(Renderer::GetGraphicsDevice().GetInfo().RayQueryUnavailable));
+			CHECK(gpu.GetNewErrorCount() == 0);
+			return;
+		}
+		// Once something asks for the cube's structure, the command and the line say what the structures take.
+		const Ref<Mesh> cube = harness.Context.GetActiveScene()->GetAssetManager()->GetAsset<Mesh>(BuiltinAssets::CubeMesh);
+		REQUIRE(cube);
+		REQUIRE(Tests::RunFramesUntil(gpu, [&]()
+		{
+			const uint64_t address = Renderer::GetMeshAccelerationStructures()->Request(cube, 0);
+			return address != 0 && structures->GetStats().Waiting == 0 && structures->GetStats().Compacted == structures->GetStats().Structures;
+		}));
+		const nlohmann::json used = harness.Run("editor.perf")["renderStats"]["rayTracing"];
+		INFO(used.dump(1));
+		const AccelerationStructureStats& expected = structures->GetStats();
+		REQUIRE(expected.Structures > 0);
+		CHECK(expected.HeldBytes > expected.StructureBytes);
+		CHECK(used["inUse"] == true);
+		CHECK(used["structures"] == expected.Structures);
+		CHECK(used["compacted"] == expected.Compacted);
+		CHECK(used["waiting"] == 0);
+		CHECK(used["failed"] == 0);
+		CHECK(used["triangles"] == expected.Triangles);
+		CHECK(used["memoryMB"].get<double>() == doctest::Approx(static_cast<double>(expected.StructureBytes) / (1024.0 * 1024.0)));
+		CHECK(used["heldMB"].get<double>() == doctest::Approx(static_cast<double>(expected.HeldBytes) / (1024.0 * 1024.0)));
+		CHECK(used["scratchMB"].get<double>() == doctest::Approx(static_cast<double>(expected.ScratchBytes) / (1024.0 * 1024.0)));
+		CHECK(hasLine(ViewportToolbar::FormatRayTracing("", true, expected)));
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

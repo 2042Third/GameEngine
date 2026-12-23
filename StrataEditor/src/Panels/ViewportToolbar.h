@@ -47,10 +47,12 @@ namespace Strata
 		void DrawTextBox(ImDrawList* drawList, const ImVec2& position, const std::vector<std::string>& lines, const ImVec4& color);
 		ImTextureID ToTextureID(nvrhi::ITexture* texture);
 		// The statistics' line about ray tracing: why there is none (GraphicsDeviceInfo::RayQueryUnavailable, empty with it), or what
-		// the meshes' structures take and how many wait to be built.
+		// the structures (one per mesh and level of detail that rays meet) take and how many wait to be built.
 		std::string FormatRayTracing(const std::string& unavailable, bool inUse, const AccelerationStructureStats& stats);
-		// The renderer's statistics over the image: frame time, draws, the render scene's proxies and uploads, asset requests,
-		// ray tracing.
+		// The renderer's statistics, a line each: frame time, draws, the render scene's proxies and uploads, asset requests, ray
+		// tracing.
+		std::vector<std::string> FormatStats(const ViewportRenderer& renderer, const ViewportView& view, const EditorFrameStats& frame);
+		// Those lines over the image.
 		void DrawStatsOverlay(ImDrawList* drawList, const ImVec2& position, const ViewportRenderer& renderer, const ViewportView& view,
 			const EditorFrameStats& frame);
 
