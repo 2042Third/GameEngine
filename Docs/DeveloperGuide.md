@@ -6711,7 +6711,8 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
    language, target switches only in `Include/Common.slang`, no GLSL left). `Renderer.ShaderModules` over the embedded
    modules: SPIR-V 1.5 with entry point `main` of the name's stage; only capabilities every accepted device enables (the
    allow-list grows only by a feature device selection requires; `StorageImageExtendedFormats` only per named entry with a
-   fallback for devices without `shaderStorageImageExtendedFormats`, and a hint names the known traps: `f32tof16`'s 16-bit
+   fallback for devices without `shaderStorageImageExtendedFormats`; ray queries only in the entries of
+   `Renderer/RayQueryShaders.h`; and a hint names the known traps: `f32tof16`'s 16-bit
    types, `Sample` in compute, storage images without a format, `SV_InstanceID`); the four `Scene/Mesh*.vert` entries
    keep their position invariant; no module binds two used variables to one slot; the six forward pixel shaders without
    `ST_FORWARD_FIELD` use none of global illumination's slots and each of their six twins reads the field (Rendering,
@@ -6728,7 +6729,8 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
    conversion refuses whatever compiled them (the bindless table's runtime array, which MoltenVK places in an argument
    buffer at run time): an entry leaves it once it converts, and only a new entry that reads the bindless table (the
    forward pass's `*Field.frag`, `*FieldNear.frag` and `*AreaLights.frag` variants and the prepass's `*LightSurfaces.frag`) joins it, with that reason. Their lines read `known failure:`, not errors, so that CI's annotations (the
-   first few error lines of a failed job's logs) name the job's real failures.
+   first few error lines of a failed job's logs) name the job's real failures. `c_RayQueryEntries` lists the entries it does
+   not convert at all, those that trace rays ([Ray tracing](#ray-tracing)).
 7. **A conversion slip.** The classes the conversion met: vector comparisons used as one bool, a multiplication across two
    lines, `texture()` in compute, a matrix column written alone, GLSL's `umulExtended` and the dispatch's size (the hand
    fixes), and the one that compiled and passed every GPU test: a `mul` of two vectors, which collapsed the local shadows'
@@ -7053,7 +7055,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   Freed ranges return once the GPU finished the work submitted before they were freed; geometry whose upload is in
   progress never moves. Uploads into the pool run on the graphics queue. A mesh counts its ranges (rounded to
   `c_VertexGranularity` and `c_IndexGranularity`) as `GpuBuffers`; the pool's free space is the renderer's
-  (`GeometryPoolStats`, `asset.stats`' and `renderStats`' `geometryPool`).
+  (`GeometryPoolStats`, `asset.stats`' and `renderStats`' `geometryPool`). On devices with ray queries the static positions
+  and the indices are also what acceleration structures are built from ([Ray tracing](#ray-tracing)).
 - The pool also keeps GPU culling's tables (`RenderData::GeometryEntry`, `GeometrySubmesh`, `GeometryLOD` in
   `Renderer/GPUSceneData.h`): per handle its offsets and submeshes, per submesh its levels, each level a draw record.
   A mesh sets its layout when it allocates (`GeometryPool::SetLayout`); frees and compaction rewrite the entries, and
@@ -10258,6 +10261,27 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   included. A device made for a test without it needs a process of its own (`--strata-test-helper=create-graphics-device
   --no-ray-tracing`): a second device takes the first one's Vulkan entry points over.
 - `SV_ClipDistance` (`shaderClipDistance`) is enabled where the device has it (`SupportsClipDistance`).
+- **Acceleration structures** (`Renderer/AccelerationStructures`, `Renderer::GetAccelerationStructures`; null without ray
+  queries) belong to geometry, not to entities: a structure is requested with a function that writes its geometries (buffers,
+  offsets, counts) when its turn to be built comes, because the geometry pool may move them while it waits. `Update`
+  (`Renderer::BeginFrame`, after the pool's moves) builds at most 64 structures and 1 million triangles a frame, or one
+  larger structure alone, in a command list of its own timed as `GPU.RayStructures`. Structures live in shared 16 MiB
+  blocks; the compacted size is polled, never waited for, and a later frame copies the structure to a place of that size
+  (about a third). Terrain and whatever else is not a mesh asks through the same `Request`.
+- **An address holds for a frame.** Compaction moves structures in `Update`: write the instances of a top-level structure
+  every frame from `GetAddress` (0: not built, leave the instance out). What went is released through
+  `Renderer::ReleaseDeferred` after the frame that may have named it. Geometries carry no opaque flag: each instance says
+  whether it is opaque (`InstanceFlags::ForceOpaque`) or its hits are looked at.
+- **Meshes** (`Renderer/MeshAccelerationStructures`, `Renderer::GetMeshAccelerationStructures`): `Request(mesh, level)` every
+  frame, like an asset, returns the address, or 0 while it is not there; `ChooseLevel` is the coarsest level within an error
+  (unknown errors count as too large). A hit's geometry index is the submesh. A mesh's structures go with the mesh, and after
+  600 frames in which nothing asked. Skinned meshes have none here.
+- What Vulkan does is behind `AccelerationStructureBackend` (`Platform/Vulkan/VulkanAccelerationStructures`), and the queue,
+  the limits, the placement and the compaction are tested without a device over `Tests::FakeBackend`
+  (`Renderer.AccelerationStructures`). `GPU.Renderer.AccelerationStructures` traces rays (`Debug/TraceRays.comp`,
+  `Renderer/RayTracingTestUtils.h`) and compares each hit with the CPU's.
+- A new shader that traces rays gets a line in `StrataTests/src/Renderer/RayQueryShaders.h` and in `c_RayQueryEntries` of
+  `.github/scripts/convert_shaders_to_metal.sh`, which the Mac job leaves out: MoltenVK offers no ray queries.
 
 ### Streaming and uploads
 

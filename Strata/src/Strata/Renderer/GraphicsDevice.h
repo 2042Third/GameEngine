@@ -12,6 +12,7 @@
 namespace Strata
 {
 
+	class AccelerationStructureBackend;
 	class Window;
 
 	struct GraphicsDeviceSpecification
@@ -214,6 +215,9 @@ namespace Strata
 		// A pool of `count` timestamps, all writable (reset). Null without timestamp support (SupportsTimestamps) or when the
 		// pool cannot be created (logged).
 		virtual Scope<GPUTimestampPool> CreateTimestampPool(uint32_t count) = 0;
+		// What builds acceleration structures on the device (AccelerationStructures). Null without ray queries
+		// (SupportsRayQuery).
+		virtual Scope<AccelerationStructureBackend> CreateAccelerationStructureBackend() = 0;
 
 		// What the device's frame pacing holds and has counted so far (soak runs: StrataRuntime --perf-log, Tools/Soak.py).
 		virtual GraphicsDeviceCounters GetCounters() const = 0;

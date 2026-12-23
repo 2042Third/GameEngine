@@ -1,0 +1,185 @@
+#pragma once
+
+#include "Strata/Renderer/AccelerationStructures.h"
+
+#include <doctest/doctest.h>
+
+#include <cstdint>
+#include <iterator>
+#include <map>
+#include <span>
+#include <utility>
+#include <vector>
+
+// A stand-in for the graphics device's side of the acceleration structures: what they do is tested without ray tracing.
+namespace Strata::Tests
+{
+
+	// What a test's stand-in for the graphics device was asked for, and what it answers. Structures take 100 bytes a triangle as
+	// built and 30 compacted.
+	struct FakeDevice
+	{
+		struct Submission
+		{
+			std::vector<uint64_t> Triangles;                            // Of each build
+			std::vector<std::pair<uint64_t, uint64_t>> Compactions;     // Addresses, from and to
+			std::vector<uint64_t> CompactedBytes;
+			bool Done = false; // The GPU has run it
+			bool Read = false;
+		};
+		struct Placed
+		{
+			uint32_t Storage = 0;
+			uint64_t Offset = 0;
+			uint64_t Bytes = 0;
+		};
+
+		static constexpr uint64_t c_BuildBytesPerTriangle = 100;
+		uint64_t CompactedBytesPerTriangle = 30;
+		std::vector<Submission> Submissions;
+		std::map<uint64_t, Placed> Structures; // Alive, by address
+		std::map<uint32_t, uint64_t> Storages; // Alive, their bytes by number
+		uint32_t NextStorage = 1;
+		uint64_t NextAddress = 0x1000;
+		uint64_t ScratchBytes = 0;
+		uint64_t MemoryLimit = ~0ull; // Bytes of storages the device can have
+		bool Submits = true;
+		bool OutlivedStorage = false; // A structure was still there when its storage went
+
+		uint64_t GetStorageBytes() const
+		{
+			uint64_t bytes = 0;
+			for (const std::pair<const uint32_t, uint64_t>& storage : Storages)
+				bytes += storage.second;
+			return bytes;
+		}
+
+		// No two structures share a byte, each starts aligned and lies within its storage.
+		bool IsPlacementValid() const
+		{
+			for (auto first = Structures.begin(); first != Structures.end(); ++first)
+			{
+				const Placed& a = first->second;
+				const auto storage = Storages.find(a.Storage);
+				if (storage == Storages.end() || a.Offset % AccelerationStructureBackend::c_StructureAlignment != 0 || a.Offset + a.Bytes > storage->second)
+					return false;
+				for (auto second = std::next(first); second != Structures.end(); ++second)
+				{
+					const Placed& b = second->second;
+					if (a.Storage == b.Storage && a.Offset < b.Offset + b.Bytes && b.Offset < a.Offset + a.Bytes)
+						return false;
+				}
+			}
+			return true;
+		}
+	};
+
+	class FakeBackend final : public AccelerationStructureBackend
+	{
+	public:
+		explicit FakeBackend(Ref<FakeDevice> device)
+			: m_Device(std::move(device))
+		{
+		}
+
+		uint64_t GetBuildBytes(std::span<const AccelerationGeometry> geometries) override
+		{
+			return CountTriangles(geometries) * FakeDevice::c_BuildBytesPerTriangle;
+		}
+
+		Scope<Storage> CreateStorage(uint64_t bytes) override
+		{
+			if (m_Device->GetStorageBytes() + bytes > m_Device->MemoryLimit)
+				return nullptr;
+			const uint32_t number = m_Device->NextStorage++;
+			m_Device->Storages[number] = bytes;
+			return CreateScope<FakeStorage>(m_Device, number);
+		}
+
+		Scope<Structure> CreateStructure(Storage& storage, uint64_t offset, uint64_t bytes) override
+		{
+			const uint64_t address = m_Device->NextAddress;
+			m_Device->NextAddress += 0x1000;
+			m_Device->Structures[address] = { static_cast<FakeStorage&>(storage).Number, offset, bytes };
+			return CreateScope<FakeStructure>(m_Device, address);
+		}
+
+		uint64_t Submit(std::span<const Build> builds, std::span<const Compaction> compactions) override
+		{
+			if (!m_Device->Submits)
+				return 0;
+			FakeDevice::Submission& submission = m_Device->Submissions.emplace_back();
+			for (const Build& build : builds)
+			{
+				const uint64_t triangles = CountTriangles(build.Geometries);
+				submission.Triangles.push_back(triangles);
+				submission.CompactedBytes.push_back(triangles * m_Device->CompactedBytesPerTriangle);
+			}
+			for (const Compaction& compaction : compactions)
+				submission.Compactions.emplace_back(compaction.Source->GetAddress(), compaction.Destination->GetAddress());
+			if (!builds.empty())
+				m_Device->ScratchBytes = 1000;
+			return m_Device->Submissions.size();
+		}
+
+		bool ReadCompactedSizes(uint64_t number, std::vector<uint64_t>& outBytes) override
+		{
+			FakeDevice::Submission& submission = m_Device->Submissions[number - 1];
+			CHECK_FALSE(submission.Read);
+			if (!submission.Done)
+				return false;
+			submission.Read = true;
+			outBytes = submission.CompactedBytes;
+			return true;
+		}
+
+		uint64_t GetScratchBytes() const override { return m_Device->ScratchBytes; }
+		void ReleaseScratch() override { m_Device->ScratchBytes = 0; }
+	private:
+		class FakeStorage final : public Storage
+		{
+		public:
+			FakeStorage(Ref<FakeDevice> device, uint32_t number)
+				: Number(number), m_Device(std::move(device))
+			{
+			}
+
+			~FakeStorage() override
+			{
+				for (const std::pair<const uint64_t, FakeDevice::Placed>& structure : m_Device->Structures)
+					m_Device->OutlivedStorage = m_Device->OutlivedStorage || structure.second.Storage == Number;
+				m_Device->Storages.erase(Number);
+			}
+
+			const uint32_t Number;
+		private:
+			Ref<FakeDevice> m_Device;
+		};
+
+		class FakeStructure final : public Structure
+		{
+		public:
+			FakeStructure(Ref<FakeDevice> device, uint64_t address)
+				: m_Device(std::move(device)), m_Address(address)
+			{
+			}
+
+			~FakeStructure() override { m_Device->Structures.erase(m_Address); }
+			uint64_t GetAddress() const override { return m_Address; }
+		private:
+			Ref<FakeDevice> m_Device;
+			uint64_t m_Address = 0;
+		};
+
+		static uint64_t CountTriangles(std::span<const AccelerationGeometry> geometries)
+		{
+			uint64_t triangles = 0;
+			for (const AccelerationGeometry& geometry : geometries)
+				triangles += geometry.IndexCount / 3;
+			return triangles;
+		}
+	private:
+		Ref<FakeDevice> m_Device;
+	};
+
+}

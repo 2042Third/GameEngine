@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "Renderer/GPUTestUtils.h"
+#include "Renderer/RayQueryShaders.h"
 #include "Strata/Core/FileSystem.h"
 #include "Strata/Core/Process.h"
 #include "Strata/ImGui/ImGuiRenderer.h"
@@ -612,9 +613,17 @@ TEST_SUITE("GPU.Renderer")
 		ShaderLibrary& library = Renderer::GetShaderLibrary();
 		const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 		size_t created = 0;
+		size_t skipped = 0;
 		for (const EmbeddedShader& shader : EmbeddedShaders::GetAll())
 		{
 			INFO(shader.Name);
+			// What traces rays never becomes a module on a device without ray queries.
+			if (Tests::IsRayQueryShader(shader.Name) && !gpu.GetDevice().GetInfo().SupportsRayQuery)
+			{
+				MESSAGE("skipped: no ray tracing: ", shader.Name);
+				skipped++;
+				continue;
+			}
 			const bool valid = library.Get(shader.Name) != nullptr;
 			CHECK(valid);
 			if (valid)
@@ -622,7 +631,7 @@ TEST_SUITE("GPU.Renderer")
 		}
 		const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 		MESSAGE(fmt::format("{} shader modules created in {:.1f} ms (those other tests created before are cached)", created, milliseconds));
-		CHECK(created == EmbeddedShaders::GetAll().size());
+		CHECK(created + skipped == EmbeddedShaders::GetAll().size());
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

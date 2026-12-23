@@ -1,6 +1,7 @@
 #include "stpch.h"
 #include "Strata/Renderer/GraphicsDevice.h"
 
+#include "Platform/Vulkan/VulkanAccelerationStructures.h"
 #include "Platform/Vulkan/VulkanBindlessSupport.h"
 #include "Platform/Vulkan/VulkanDebugMessages.h"
 #include "Platform/Vulkan/VulkanDeviceFault.h"
@@ -8,6 +9,7 @@
 #include "Platform/Vulkan/VulkanPresentation.h"
 #include "Platform/Vulkan/VulkanRayTracingSupport.h"
 #include "Strata/Core/Window.h"
+#include "Strata/Renderer/AccelerationStructures.h"
 
 #define VULKAN_HPP_DISPATCH_LOADER_DYNAMIC 1
 #include <vulkan/vulkan.hpp>
@@ -379,6 +381,7 @@ namespace Strata
 		void RecordQueueTransfer(nvrhi::ICommandList* commandList, const GPUQueueTransfer& transfer, bool acquire) override;
 		void RecordBufferToTextureCopies(nvrhi::ICommandList* commandList, std::span<const GPUBufferTextureCopy> copies) override;
 		Scope<GPUTimestampPool> CreateTimestampPool(uint32_t count) override;
+		Scope<AccelerationStructureBackend> CreateAccelerationStructureBackend() override;
 
 		GraphicsDeviceCounters GetCounters() const override
 		{
@@ -1536,6 +1539,13 @@ namespace Strata
 		// New queries are in an undefined state: every one is reset before its first write or read.
 		timestamps->ResetAll();
 		return timestamps;
+	}
+
+	Scope<AccelerationStructureBackend> VulkanGraphicsDevice::CreateAccelerationStructureBackend()
+	{
+		if (!m_Info.SupportsRayQuery || m_Device == VK_NULL_HANDLE)
+			return nullptr;
+		return CreateVulkanAccelerationStructureBackend(m_NvrhiDevice.Get(), m_PhysicalDevice, m_Device);
 	}
 
 	void VulkanGraphicsDevice::OnDeviceLost(const char* operation, bool deviceLost)

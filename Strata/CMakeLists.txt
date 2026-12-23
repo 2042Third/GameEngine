@@ -109,6 +109,7 @@ strata_add_shaders(Strata_Renderer
 		Debug/LODSelection.comp
 		Debug/ShadowViewStats.comp
 		Debug/BlueNoise.comp
+		Debug/TraceRays.comp
 		IBL/EquirectToCube.comp
 		IBL/ProceduralSky.comp
 		IBL/CubeDownsample.comp

@@ -2,8 +2,10 @@
 #include "Strata/Renderer/Renderer.h"
 
 #include "Strata/Core/Profiling.h"
+#include "Strata/Renderer/AccelerationStructures.h"
 #include "Strata/Renderer/AreaLights.h"
 #include "Strata/Renderer/BlueNoise.h"
+#include "Strata/Renderer/MeshAccelerationStructures.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
 #include "Strata/Renderer/Texture.h"
 #include "Strata/Renderer/TextureTable.h"
@@ -27,6 +29,8 @@ namespace Strata
 			Scope<DeferredReleaseQueue> DeferredReleases;
 			Scope<GPUProfiler> Profiler;
 			Ref<GeometryPool> Geometry;
+			Scope<AccelerationStructures> RayStructures; // Null on devices without ray queries
+			Scope<MeshAccelerationStructures> MeshRayStructures;
 			Scope<RenderSceneGPUCache> SceneGPUs;
 
 			nvrhi::SamplerHandle LinearClamp;
@@ -172,12 +176,19 @@ namespace Strata
 		if (specification.TransferQueueUploads && !s_Data->UploadQueue->SetTransferQueue(true))
 			ST_CORE_INFO("Renderer: the device has no dedicated transfer queue; uploads run on the graphics queue");
 		s_Data->DeferredReleases = CreateScope<DeferredReleaseQueue>(nvrhiDevice);
-		s_Data->Geometry = GeometryPool::Create(nvrhiDevice);
+		GeometryPool::Specification geometrySpecification;
+		geometrySpecification.AccelerationStructures = device.GetInfo().SupportsRayQuery;
+		s_Data->Geometry = GeometryPool::Create(nvrhiDevice, geometrySpecification);
 		if (!s_Data->Geometry)
 		{
 			ST_CORE_ERROR("Renderer: failed to create the geometry pool");
 			Shutdown();
 			return false;
+		}
+		if (Scope<AccelerationStructureBackend> backend = device.CreateAccelerationStructureBackend())
+		{
+			s_Data->RayStructures = CreateScope<AccelerationStructures>(std::move(backend));
+			s_Data->MeshRayStructures = CreateScope<MeshAccelerationStructures>(*s_Data->RayStructures, s_Data->Geometry);
 		}
 		s_Data->SceneGPUs = CreateScope<RenderSceneGPUCache>(nvrhiDevice);
 		s_Data->Profiler = CreateScope<GPUProfiler>(device);
@@ -262,6 +273,16 @@ namespace Strata
 		return s_Data ? s_Data->Geometry : nullptr;
 	}
 
+	AccelerationStructures* Renderer::GetAccelerationStructures()
+	{
+		return s_Data ? s_Data->RayStructures.get() : nullptr;
+	}
+
+	MeshAccelerationStructures* Renderer::GetMeshAccelerationStructures()
+	{
+		return s_Data ? s_Data->MeshRayStructures.get() : nullptr;
+	}
+
 	RenderSceneGPUCache& Renderer::GetRenderSceneGPUs()
 	{
 		ST_CORE_ASSERT(s_Data, "Renderer is not initialized");
@@ -292,6 +313,12 @@ namespace Strata
 
 		s_Data->Profiler->BeginFrame();
 		s_Data->Geometry->BeginFrame();
+		// After the pool's moves: structures are built from where the geometry is now.
+		if (s_Data->RayStructures)
+		{
+			s_Data->MeshRayStructures->BeginFrame();
+			s_Data->RayStructures->Update();
+		}
 		s_Data->SceneGPUs->BeginFrame();
 		s_Data->BindlessTextures->BeginFrame(s_Data->Device->GetFrameIndex());
 		s_Data->Textures->BeginFrame(s_Data->Device->GetFrameIndex());

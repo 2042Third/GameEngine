@@ -12,6 +12,7 @@
 #include "Perf/WorldFixture.h"
 #include "Reflection/ComponentSchema.h"
 #include "Renderer/GPUTestUtils.h"
+#include "Renderer/RayTracingPicture.h"
 #include "Runtime/PerfLogReader.h"
 #include "Strata/Asset/AssetImporter.h"
 #include "Strata/Core/Application.h"
@@ -815,6 +816,11 @@ static int RunHelperMode(std::string_view mode, int argc, char** argv)
 		return Strata::Tests::RunPhysicsSettleProcess(argc, argv);
 	}
 #endif
+	if (mode == "draw-picture")
+	{
+		// <file> [--no-ray-tracing]: draws a small scene and writes its pixels (Renderer/RayTracingPicture.h).
+		return Strata::Tests::RunDrawPictureProcess(argc, argv);
+	}
 	if (mode == "local-shadows-memory")
 	{
 		// <result file>: renders a TAA scene of 100,000 cubes under 16 shadowed point lights and writes the process's peak

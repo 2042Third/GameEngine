@@ -81,6 +81,23 @@ c_KnownFailures=(
 	VFX/Particle.frag
 )
 
+# The entries that trace rays (ray queries, VK_KHR_ray_query), which are left out: MoltenVK offers no ray queries, so no Mac
+# ever makes a module of them (GraphicsDeviceInfo::SupportsRayQuery is false there, and what traces has a way without).
+# Converting them would show nothing about what a Mac runs. The same names as StrataTests/src/Renderer/RayQueryShaders.h
+# (the test suite Renderer.ShaderModules compares them).
+c_RayQueryEntries=(
+	Debug/TraceRays.comp
+)
+
+IsRayQueryEntry()
+{
+	local entry
+	for entry in "${c_RayQueryEntries[@]+"${c_RayQueryEntries[@]}"}"; do
+		[ "$entry" = "$1" ] && return 0
+	done
+	return 1
+}
+
 IsKnownFailure()
 {
 	local entry
@@ -144,11 +161,17 @@ xcrun -sdk macosx metal --version 2>&1 | head -1
 
 total=0
 passed=0
+leftOut=0
 failedNames=()
 # Each "<name>|<source file>".
 passedEntries=()
 while IFS='|' read -r name source stage defines; do
 	[ -n "$name" ] || continue
+	if IsRayQueryEntry "$name"; then
+		echo "left out: $name: it traces rays, which MoltenVK does not offer"
+		leftOut=$((leftOut + 1))
+		continue
+	fi
 	total=$((total + 1))
 	id=$(printf '%s' "$name" | sed 's/[^A-Za-z0-9_]/_/g')
 	module="$dir/$name.spv"
@@ -182,7 +205,7 @@ while IFS='|' read -r name source stage defines; do
 	passedEntries+=("$name|$source")
 done < "$manifest"
 
-echo "$passed of $total embedded shaders convert to Metal ($converter) and compile (Metal 3.0)"
+echo "$passed of $total embedded shaders convert to Metal ($converter) and compile (Metal 3.0); $leftOut left out (ray queries)"
 
 problems=0
 for name in "${failedNames[@]+"${failedNames[@]}"}"; do
