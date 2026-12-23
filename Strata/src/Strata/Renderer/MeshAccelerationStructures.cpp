@@ -76,8 +76,7 @@ namespace Strata
 		if (!mesh || mesh->IsSkinned() || !mesh->GetGeometry())
 			return 0;
 		m_RequestFrame = m_Frame;
-		// Every level beyond the last is the last one, and its structure.
-		level = std::min(level, std::max(CountLevels(*mesh), 1u) - 1);
+		level = ClampLevel(*mesh, level);
 		const Key key { mesh.get(), level };
 		if (const auto found = m_Indices.find(key); found != m_Indices.end())
 		{
@@ -105,6 +104,22 @@ namespace Strata
 		m_Indices[key] = m_Entries.size();
 		m_Entries.push_back(std::move(entry));
 		return 0;
+	}
+
+	// Every level beyond the last is the last one, and its structure.
+	uint32_t MeshAccelerationStructures::ClampLevel(const Mesh& mesh, uint32_t level)
+	{
+		return std::min(level, std::max(CountLevels(mesh), 1u) - 1);
+	}
+
+	AccelerationStructureState MeshAccelerationStructures::GetState(const Ref<Mesh>& mesh, uint32_t level) const
+	{
+		if (!mesh)
+			return AccelerationStructureState::Invalid;
+		const auto found = m_Indices.find(Key { mesh.get(), ClampLevel(*mesh, level) });
+		if (found == m_Indices.end() || m_Entries[found->second].Source.lock() != mesh)
+			return AccelerationStructureState::Invalid;
+		return m_Structures.GetState(m_Entries[found->second].Structure);
 	}
 
 	void MeshAccelerationStructures::Erase(size_t index)

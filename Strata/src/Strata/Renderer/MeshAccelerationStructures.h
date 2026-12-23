@@ -35,6 +35,9 @@ namespace Strata
 		// not uploaded yet, a skinned one, one without triangles. Once per mesh and level a frame, never per instance: it looks
 		// the mesh up, and ChooseLevel walks its submeshes and levels.
 		uint64_t Request(const Ref<Mesh>& mesh, uint32_t level);
+		// How a requested structure stands, to tell what is on its way from what never comes (Failed, Empty): Invalid while
+		// nothing asked for it.
+		AccelerationStructureState GetState(const Ref<Mesh>& mesh, uint32_t level) const;
 
 		// The coarsest level of detail within `maxError` of the full one, in the mesh's own units: the last level at which every
 		// submesh's surface is known to depart from its full detail by no more (MeshLOD::Error). 0 when none is.
@@ -68,6 +71,7 @@ namespace Strata
 		};
 
 		void Erase(size_t index);
+		static uint32_t ClampLevel(const Mesh& mesh, uint32_t level);
 	private:
 		AccelerationStructures& m_Structures;
 		std::weak_ptr<GeometryPool> m_Pool;

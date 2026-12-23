@@ -14,6 +14,7 @@
 #include "Strata/Renderer/GPUSceneData.h"
 #include "Strata/Renderer/PostProcessMath.h"
 #include "Strata/Renderer/ProxyVisibility.h"
+#include "Strata/Renderer/RayTracingScene.h"
 #include "Strata/Renderer/RendererQuality.h"
 #include "Strata/Renderer/SceneEffect.h"
 #include "Strata/Renderer/SceneOverlay.h"
@@ -436,6 +437,18 @@ namespace Strata
 		AssetHandle Key;      // Names the capture in the renderer's cube slots: a new one for every new texture
 	};
 
+	// The rays a frame traces beyond what its settings ask for (SceneRenderOptions::RayTracing; SceneRendererRayTracing.cpp).
+	struct SceneRayTracingOptions
+	{
+		// The frame has the scene ready to trace (SceneRenderer::GetRayTracingScene) also when nothing of its own does. Without ray
+		// queries (GraphicsDeviceInfo::SupportsRayQuery) it is ignored.
+		bool Enabled = false;
+		RaySceneSettings Scene;
+		// Rays the frame traces for the caller, with Enabled: what each met and the light it sends back
+		// (SceneRenderer::GetRayQueryResults). For tests and tools; the span must stay valid during Render.
+		std::span<const RenderData::RayQueryInput> Queries;
+	};
+
 	// How a scene is shown, beyond its own data: mainly editor views. With the defaults a scene renders exactly as a game
 	// shows it.
 	struct SceneRenderOptions
@@ -596,11 +609,19 @@ namespace Strata
 		// HDROutput shade with the view but measure and replace nothing.
 		SceneLightingView LightingView = SceneLightingView::None;
 		LightingViewColors LightingColors;
+
+		SceneRayTracingOptions RayTracing;
 	};
 
 	struct SceneRendererStats
 	{
 		static constexpr size_t c_LODStatCount = 8;
+
+		// The frame has the scene ready to trace (SceneRenderer::GetRayTracingScene), and what it holds; RayTracingReady is
+		// RayTracingScene::IsReady.
+		bool RayTracing = false;
+		bool RayTracingReady = false;
+		RaySceneStats RayScene;
 
 		bool Rendered = false; // False when the last Render call drew nothing (see Render)
 		// The GPU culled and drew the opaque and alpha-masked instances and the shadows (SceneRendererSpecification::GPUDriven):
@@ -1277,6 +1298,11 @@ namespace Strata
 		std::span<const VisibleMaterialUse> GetVisibleMaterials() const { return m_VisibleMaterials; }
 		// Their loaded texture maps, one entry per material and map (what the renderer reports to the texture streamer).
 		std::span<const VisibleTextureUse> GetVisibleTextures() const { return m_VisibleTextures; }
+
+		// The scene as rays meet it, of the latest frame that traced; null after a frame that did not.
+		const RayTracingScene* GetRayTracingScene() const { return m_RayTracingScene.get(); }
+		// The latest frame's SceneRenderOptions::RayTracing::Queries: a RenderData::RayQueryResult each (null without queries).
+		nvrhi::IBuffer* GetRayQueryResults() const { return m_RayQueryResults; }
 		// What the last frame drew: its batches and draw lists, which hold the index of every drawn instance
 		// (RenderScene::GetInstances) in batch order: opaque batches, then transparent ones back to front; shadow batches
 		// cascade by cascade. The GPU-driven path builds its draws on the GPU: there the opaque and shadow batches are empty,
@@ -2320,6 +2346,15 @@ namespace Strata
 		bool RenderOverlays(nvrhi::ICommandList* commandList, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, bool drawText,
 			bool drawOverlayPasses);
 		// Prepares the effect passes of the frame (SceneEffect.h); true when one of them records work.
+		// Ray tracing (SceneRendererRayTracing.cpp). Whether anything in the frame traces, and how far and how finely: what traces adds
+		// what it needs here.
+		std::optional<RaySceneSettings> GetRayTracingSettings(const SceneRenderOptions& options) const;
+		// Records the scene as rays meet it, after the frame's uploads and before its passes, when something asked for it
+		// (m_RayTracingFrame), and the caller's queries; lets go of all of it otherwise.
+		void PrepareRayTracing(const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options, nvrhi::ICommandList* commandList,
+			GPUPassTimer& gpuTimer);
+		bool TraceRayQueries(nvrhi::ICommandList* commandList, std::span<const RenderData::RayQueryInput> queries);
+		void ReleaseRayTracing();
 		bool PrepareEffectPasses(Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, const RenderData::FrameConstants& frame,
 			nvrhi::ICommandList* commandList, GPUPassTimer& gpuTimer);
 		// Prepare of every overlay pass (SceneOverlayRegistry); whether any draws.
@@ -3428,6 +3463,14 @@ namespace Strata
 		// ...and the near probes, used this frame (GIFieldConstants::NearSize.w): the field forms' near twins (PipelineKey::NearProbes).
 		bool m_NearFieldFrame = false;
 		std::array<nvrhi::ITexture*, 12> m_BoundGITextures = {};
+		// Ray tracing (SceneRendererRayTracing.cpp): made by the first frame that traces, let go by the first that does not.
+		Scope<RayTracingScene> m_RayTracingScene;
+		nvrhi::BindingLayoutHandle m_RayQueryLayout;
+		nvrhi::ComputePipelineHandle m_RayQueryPipeline;
+		nvrhi::ComputePipelineHandle m_RayQueryFieldPipeline; // Of frames that join global illumination's field
+		nvrhi::BufferHandle m_RayQueryInputs;
+		nvrhi::BufferHandle m_RayQueryResults;
+		bool m_RayTracingFrame = false; // The frame has the scene ready to trace
 	};
 
 }

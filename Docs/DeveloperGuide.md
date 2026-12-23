@@ -10286,6 +10286,49 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   (unknown errors count as too large). Both once per mesh and level a frame, never per instance: they look the mesh up and walk
   its levels. A hit's geometry index is the submesh. A mesh's structures go with the mesh, and after
   600 frames in which nothing asked. Skinned meshes have none here.
+- **The scene as rays meet it** (`Renderer/RayTracingScene`, one per scene renderer; `SceneRendererRayTracing.cpp`): a top
+  level of the proxies around the camera, rebuilt every frame a renderer is asked for rays, with a record per submesh drawn
+  (material, colors, where its vertices lie). A frame asks through `SceneRenderer::GetRayTracingSettings`: a feature that
+  traces adds what it needs there (`RaySceneSettings`: the reach, the smallest angle, the level error, the textures' detail),
+  and everything of the frame shares the one scene. A frame that asks for no rays does nothing and holds nothing: the renderer
+  releases the scene in the first frame without. `SceneRendererStats::RayTracingReady` turns true once every mesh in reach
+  was met: until then rays pass through what is still on its way, and what traces keeps its way without rays. Meshes that
+  come later (`RayScene.MeshesWaiting`) do not take it back, and an earlier level of a mesh stands in for one being built.
+- **The GPU writes the instances and the records** (`RayTracing/BuildInstances.comp`), from the render scene's GPU copy, whose
+  own uploads follow the change logs. The main thread's part (`Render.RayScene`) must not grow with the scene: never walk the
+  proxies there. `RaySceneUsage` (which meshes and materials are in reach, how large, at which texture detail) reads the
+  proxies the change log names and a small share of the others a frame, and all of them only for another scene, after a log
+  overflow or when the camera jumped. A new fact of an instance goes into the render scene's copy, then into the pass.
+- **Positions at hits are relative to the camera**, like the raster passes', and the top level is built in that space: hits
+  10 km from the origin are as exact as the instances' placement.
+- **Which instances a ray meets** is its mask (`Include/RaySceneData.slang`): `ST_RAY_SOLID` (opaque and alpha tested),
+  `ST_RAY_TRANSPARENT`, `ST_RAY_SHADOW` (casts the sun's, point and spot lights' shadows), `ST_RAY_AREA_SHADOW` (rect lights'),
+  and `ST_RAY_WORLD` and `ST_RAY_WORLD_SHADOW` for the world's light: what the view's filter hides is still in the world.
+  Transparent surfaces never cast shadows. `ST_RAY_CULL_BACK_FACES` lets rays through the backs of single-sided materials, as
+  the raster passes do; shadow rays leave it off.
+- **Tracing** (`Include/RayTracing.slang`): `TraceClosest` and `TraceVisible` around one `RayQuery`. The caller gives the
+  most alpha tested candidates it looks at (later ones count as solid) or `ST_RAY_FORCE_OPAQUE`. A `RayCone` (its width and
+  spread) picks the textures' mips; start it with the pixel's angle. A ray that leaves a surface starts at `OffsetRayOrigin`
+  with the hit's `OriginOffset`, which follows the size of the numbers the triangle was made of, never a constant distance.
+  The bindings are space 2, in slots no other set has (NVRHI compares slots across sets): a pass that traces binds the frame's
+  set, the bindless table, `RayTracingScene::GetBindingSet` and its own set in space 3 from `t90`.
+- **Light at a hit** (`Include/RayHit.slang`): `GetHitSurface` (the material as `Forward.frag` reads it: textures, normal maps,
+  box projection, clear coat) and `ShadeHit`, the only place that lights a hit. Its `HitLighting` says what
+  is taken along: the sun and its shadow ray, how many lamps and how many of them with shadow rays, emission, the indirect
+  light (the sky and ambient, or with `ST_RAY_HIT_FIELD` the GI field) and probes' reflections. A caller that needs another
+  mix sets options; a new kind of light goes into `ShadeHit` for all. Its result is luminance before exposure, without fog,
+  decals or the screen's ambient occlusion: fog along the ray is the caller's. Change `Forward.frag`'s lighting together with
+  it: `GPU.SceneRenderer.RayTracing` compares both. A miss is `GetSkyRadiance`.
+- **The lamps of a point in the world** come from a light grid around the camera (`RayTracing/BuildLightGrid.comp`:
+  three levels of 16 x 8 x 16 cells of 4, 16 and 64 m, with each cell's 16 strongest lights), built when a light changed or
+  the camera's cell did; the raster passes' clusters know only the view. `FindRayLights` answers for any position;
+  outside the grid lamps are left out.
+- **Checking rays without a feature**: `SceneRayTracingOptions::Queries` traces up to a buffer of rays with the frame
+  (`Debug/ShadeRays.comp`) and `GetRayQueryResults` returns what each met and its light. `GPU.SceneRenderer.RayTracing`
+  compares them with `TriangleTracer.h` in the test rooms, also 10 km out, and with the image itself for the light; it prints a
+  hash of the hits, which two processes must share. `Renderer.RaySceneUsage` runs without a device. `PerfGPU.RayTracing`'s
+  `Scene100k` and `ShowcaseScene4K` hold a frame's cost.
+- Skinned meshes are not in the top level yet, so rays pass through characters.
 - What Vulkan does is behind `AccelerationStructureBackend` (`Platform/Vulkan/VulkanAccelerationStructures`), and the queue,
   the limits, the placement and the compaction are tested without a device over `Tests::FakeBackend`
   (`Renderer.AccelerationStructures`). `GPU.Renderer.AccelerationStructures` traces rays (`Debug/TraceRays.comp`,

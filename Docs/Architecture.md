@@ -890,6 +890,7 @@ entered several times in a frame adds up. Its cost is about 0.6 microseconds per
 | `Render.Extract` | `SceneRenderer::Render`'s `RenderScene::Sync` and `PrepareExtraction`, then `CullView` (or `ApplyFeedback`), `FindShadowCasters`, `ResolveAssets`, `GatherDraws`, `GatherShadowDraws` and `CollectLights` (`SceneRendererExtraction.cpp`) |
 | `Render.Submit` | the rest of `SceneRenderer::Render`: recording and submitting the command list, text |
 | `Render.RayStructures` | the ray tracing structures' part of `Renderer::BeginFrame`: which meshes went, and the frame's builds and compactions (`AccelerationStructures::Update`; devices with ray queries only) |
+| `Render.RayScene` | the main thread's part of the scene as rays meet it (`RayTracingScene::Update`), nested in `Render.Submit` (frames asked for rays only) |
 | `Render.UI` | the game UI pass (`GameUIRenderer`): its `Prepare` (layout, quads, uploads, glyphs) and `Draw` recording, nested in `Render.Submit` |
 | `Editor.UI` | `ImGuiModule::OnRenderUI`: the layers' `OnImGuiRender` and ImGui's drawing (the viewport's render nests in it) |
 | `Present` | `GraphicsDevice::EndFrame` (`GraphicsModule::OnEndFrame`), after the work time is measured (outside the frame time); and inside the frame, the back buffer's first submission (`Renderer::PrepareBackBuffer`), where a driver that hands the display's image out only at its first use waits for it (MoltenVK waits for its drawable there, within `Editor.UI`): `RunFrame` leaves the time of stages outside the work time out of it (`FrameProfiler::GetOutOfWorkSeconds`), so a frame paced by the display counts as capped, not CPU-bound |
@@ -945,6 +946,7 @@ The renderer's stages, registered by `RegisterRendererModule` (`RendererGPUStage
 | `GPU.Uploads` | the upload queue's graphics batches (`GPUUploadQueue::SubmitBatch`) |
 | `GPU.RayStructures` | the ray tracing structures a frame builds and compacts (`AccelerationStructures::Update`), in a command list of its own at the frame's begin (devices with ray queries, frames that build any) |
 | `GPU.Setup` | a scene renderer's environment maps, scene data uploads and light clusters |
+| `GPU.RayScene` | the ray scene's records and instances, its top-level structure and its light grid (`RayTracingScene::Update`), recorded after `GPU.Setup` (frames asked for rays only) |
 | `GPU.Aerial` | the atmosphere's aerial perspective volume, recorded after the light clusters (frames with an atmosphere sky only) |
 | `GPU.Cull` | culling dispatches and depth pyramids |
 | `GPU.Shadows`, `GPU.Prepass`, `GPU.AO`, `GPU.Opaque` (with the sky), `GPU.Transparent` | the scene passes |

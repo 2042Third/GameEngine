@@ -76,6 +76,7 @@ namespace Strata
 		// The GPU stages, before anything reads the frame profiler's stages (a perf log's columns).
 		RendererGPUStages::Get();
 		FrameProfiler::Get().RegisterStage("Render.RayStructures"); // Renderer::BeginFrame's
+		FrameProfiler::Get().RegisterStage("Render.RayScene");
 		// A copied scene (play start) gets a clone of the source's render scene, so its first frame builds no proxy.
 		Scene::RegisterContextCopier(&RenderScene::CopyIntoScene);
 		// The project's Graphics Quality, which programs apply to their renderers (RendererQuality::GetProjectQuality).
