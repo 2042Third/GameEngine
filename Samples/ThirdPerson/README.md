@@ -61,6 +61,10 @@ In the launcher, Open Sample > Third-Person Adventure makes a copy of it in a fo
 menu; after ten seconds without input it plays its demo (set `AttractDelaySeconds` on the menu's Game entity to 0 to turn
 that off). To start in the course, open `Scenes/Course.stscene` and press Play.
 
+To give the robot an animation of your own from Blender, export it to a file of its own, never over
+`RobotExpressive.glb`, which Blender did not make:
+[the steps](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Importing.md#do-not-export-from-blender-over-a-model-you-did-not-make).
+
 ## How it was made
 
 The project began as `project.create` with the basic3d template. `asset.import` brought in the robot, 20 Platformer Kit
