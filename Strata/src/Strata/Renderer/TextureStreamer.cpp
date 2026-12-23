@@ -164,10 +164,10 @@ namespace Strata
 			if (target.Level != c_NoLevel && seconds - target.HeldSeconds >= m_IdleDropSeconds)
 			{
 				target.Level = c_NoLevel;
-				// The levels go while the target exists. A frame that comes long after the one before (a program that was
-				// suspended, a slow device) leaves that time too: forgotten at once, the texture would keep them for good.
-				const bool late = seconds - target.LastNeededSeconds >= forgetSeconds;
-				target.ForgetSeconds = late ? seconds + m_IdleDropSeconds : target.LastNeededSeconds + forgetSeconds;
+				// The levels go while the target exists, a few textures a frame. A frame that comes long after the one before (a
+				// program that was suspended, a slow device) leaves that time too: forgotten sooner, a texture would keep them for
+				// good.
+				target.ForgetSeconds = std::max(target.LastNeededSeconds + forgetSeconds, seconds + m_IdleDropSeconds);
 			}
 			if (target.Level != previousLevel || neededBefore)
 				m_Changed.push_back(it->first);

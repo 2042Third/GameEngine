@@ -276,6 +276,18 @@ TEST_SUITE("Renderer.TextureStreamer")
 		CHECK(policy.Find(texture) != nullptr);
 		policy.Update(4, late + idle);
 		CHECK(policy.Find(texture) == nullptr);
+
+		// A frame just before the texture would be forgotten leaves them that time as well.
+		policy.AddNeed(texture, 1, 0.5f, false);
+		policy.Update(5, 1000.0);
+		const double almostForgotten = 1000.0 + TextureStreamingPolicy::c_ForgetFactor * idle - 0.1;
+		policy.Update(6, almostForgotten);
+		REQUIRE(policy.Find(texture));
+		CHECK(policy.Find(texture)->Level == TextureStreamingPolicy::c_NoLevel);
+		policy.Update(7, almostForgotten + idle - 0.1);
+		CHECK(policy.Find(texture) != nullptr);
+		policy.Update(8, almostForgotten + idle);
+		CHECK(policy.Find(texture) == nullptr);
 	}
 
 	TEST_CASE("Only targets that changed in a way that can call for another level are listed as changed")
