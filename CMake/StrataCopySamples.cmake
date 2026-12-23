@@ -4,11 +4,11 @@
 #   cmake -DSOURCE=<repository>/Samples -DDESTINATION=<bin>/Samples -P StrataCopySamples.cmake
 #
 # The StrataPresets target copies the editor's presets (<repository>/Presets, the effect presets and their flipbooks) the
-# same way, to <bin>/Presets.
+# same way, to <bin>/Presets, and StrataBlenderScripts the scripts for Blender (<repository>/Blender) to <bin>/Blender.
 #
 # The copy holds what the samples' checkout holds: local editor data (.strata, from opening a sample in place) is left
-# out. Only changed files are copied, and files no longer in the source are removed, so builds keep the copy in sync
-# without rewriting it.
+# out, and so is what Python compiled (__pycache__). Only changed files are copied, and files no longer in the source are
+# removed, so builds keep the copy in sync without rewriting it.
 
 # Script mode starts without the project's policies: CMake 3.x would read if(... IN_LIST ...) with the old meaning.
 cmake_minimum_required(VERSION 3.25)
@@ -18,7 +18,7 @@ if(NOT SOURCE OR NOT DESTINATION)
 endif()
 
 file(GLOB_RECURSE sourceFiles LIST_DIRECTORIES false RELATIVE "${SOURCE}" "${SOURCE}/*")
-list(FILTER sourceFiles EXCLUDE REGEX "(^|/)\\.strata(/|$)")
+list(FILTER sourceFiles EXCLUDE REGEX "(^|/)(\\.strata|__pycache__)(/|$)")
 foreach(file IN LISTS sourceFiles)
 	get_filename_component(directory "${DESTINATION}/${file}" DIRECTORY)
 	file(MAKE_DIRECTORY "${directory}")

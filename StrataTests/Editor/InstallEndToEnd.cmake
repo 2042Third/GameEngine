@@ -51,7 +51,7 @@ endif()
 
 # Exactly what a release holds at its top: anything else (a dependency's install rules, a stray file) would ship too.
 set(expected_entries
-	"Docs" "Presets" "README.md" "Samples" "Skills" "StrataCLI${EXECUTABLE_SUFFIX}" "StrataEditor${EXECUTABLE_SUFFIX}" "StrataInstall.json"
+	"Blender" "Docs" "Presets" "README.md" "Samples" "Skills" "StrataCLI${EXECUTABLE_SUFFIX}" "StrataEditor${EXECUTABLE_SUFFIX}" "StrataInstall.json"
 	"StrataRuntime${EXECUTABLE_SUFFIX}" "StrataScriptCore" "ThirdPartyNotices.md")
 list(SORT expected_entries)
 file(GLOB entries LIST_DIRECTORIES true RELATIVE "${prefix}" "${prefix}/*")
@@ -70,6 +70,8 @@ foreach(file
 		"Presets/VFX/Fire.stparticles" "Presets/VFX/Smoke.stparticles" "Presets/VFX/Sparks.stparticles" "Presets/VFX/Dust.stparticles"
 		"Presets/VFX/Flipbooks/Flame_mask.png" "Presets/VFX/Flipbooks/Flame_mask.png.meta" "Presets/VFX/Flipbooks/Smoke_mask.png"
 		"Presets/VFX/Flipbooks/Smoke_mask.png.meta" "Presets/VFX/Flipbooks/Smoke_nor_gl.png" "Presets/VFX/Flipbooks/Smoke_nor_gl.png.meta"
+		"Blender/strata_prepare.py" "Blender/strata_export.py" "Blender/strata_session.py" "Blender/strata_blender.py"
+		"Blender/strata_gltf.py" "Blender/strata_rules.py" "Blender/README.md" "Blender/LICENSE"
 		"Docs/Manual/Scripting.md"
 		"Skills/strata-editor-automation/SKILL.md" "Skills/strata-make-a-game/SKILL.md" "Skills/strata-scripting/SKILL.md")
 	if(NOT EXISTS "${prefix}/${file}")
