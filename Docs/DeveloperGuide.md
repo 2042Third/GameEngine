@@ -511,17 +511,22 @@ that what works on that card alone shows early.
   `Excluded` the suites and cases that do not run there, `KnownFailures` the cases that fail there and `Unsteady` those
   whose outcome follows the machine's speed (they may pass or fail, not crash or hang), in groups that each state a
   `Reason`. Cases are named `<suite> / <case>`. The job fails on a failure the list does not name, on a known failure
-  that passes, on a name that no longer exists (a renamed case is renamed in the list) and when its time runs out. An
-  entry joins only with a reason that was looked into, never to make the job green.
+  that passes, on a name that no longer exists and when its time runs out. An entry joins only with a reason that was
+  looked into, never to make the job green. The names are checked by the jobs that decide, without a device: CTest
+  `StrataTools.SecondGPUList` (`Tools/SecondGPU.py names`) fails until a renamed case is renamed in the list.
 - **It is slow**: a CPU draws, so a case has five minutes and the suites 44 altogether. Global illumination does not run
   there (up to ten seconds a frame).
 - **The runner** is `Tools/SecondGPU.py` (CTest `StrataTools.SecondGPU` checks it): a process per suite, several side by
   side; a case that crashes or hangs costs that case, and the suite goes on after it. It reads what
-  `STRATA_TEST_TRACE=results` makes StrataTests print (`TestCrashReporter.cpp`). Its results are annotations:
-  `python3 Tools/CIStatus.py annotations <commit> --all`, which begin with the driver, its version, and whether it has ray
-  queries and clip distances. Any machine with another driver can run it with a list of its own (`--list`).
+  `STRATA_TEST_TRACE=results` makes StrataTests print (`TestCrashReporter.cpp`); CTest `StrataTools.SecondGPUTrace`
+  checks that it reads the cases of `Testing.SecondGPUTrace` as they are, which every other run skips. Its results are
+  annotations: `python3 Tools/CIStatus.py annotations <commit> --all`, which begin with the driver, its version, and
+  whether it has ray queries and clip distances, and count what ran, failed and is excluded. Any machine with another
+  driver can run it with a list of its own (`--list`).
 - **Cases a device cannot run** say `MESSAGE("skipped: <what it lacks>")`, for example `skipped: no ray tracing`, and
-  are listed as skipped; their part that needs no such device still runs.
+  are listed as skipped; their part that needs no such device still runs. (Most cases of the GPU-driven path, older than
+  this rule, return without a word on a device without `drawIndirectFirstInstance` and count as passed there; lavapipe
+  has it.)
 
 ### Perf tests
 
