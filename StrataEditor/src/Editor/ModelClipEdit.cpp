@@ -176,6 +176,22 @@ namespace Strata
 			return record ? GltfImporter::FindOwnClips(*record) : std::vector<ModelOwnClip>();
 		}
 
+		size_t CountClipsAlone(const EditorAssetManager& assets, AssetHandle model)
+		{
+			size_t clips = 0;
+			if (assets.GetAssetType(model) != AssetType::Model)
+				return clips;
+			for (AssetHandle subAsset : assets.GetImportInfo(model).SubAssets)
+			{
+				const AssetType type = assets.GetAssetType(subAsset);
+				if (type == AssetType::AnimationClip)
+					clips++;
+				else if (type != AssetType::Skeleton)
+					return 0;
+			}
+			return clips;
+		}
+
 		std::optional<EditorCommandResult> CheckUnused(EditorContext& context, AssetHandle model, AssetHandle clip, const std::string& name)
 		{
 			const std::vector<AssetHandle> family = AssetReferences::WithSubAssets(context, { model });

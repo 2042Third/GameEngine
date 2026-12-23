@@ -151,7 +151,7 @@ takes a clip away that the file added, unless something uses it. Both are one un
 through StrataCLI).
 
 A file that holds only animations (Mixamo's **Without Skin**, clips exported alone) says "Animations only" in its Asset
-tab: it has nothing to place in a scene, and its clips play on any character whose bones have the same names.
+tab and has no picture: it has nothing to place in a scene, and its clips play on any character whose bones have the same names.
 
 ## Import settings
 

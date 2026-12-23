@@ -3218,7 +3218,7 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		REQUIRE(UI::ItemProbe::Find("AssetInspector.Model.AnimationsOnly"));
 		CHECK(UI::ItemProbe::Find("AssetInspector.Model.AnimationsOnly")->Text == "Animations only: 2 clips");
 		CHECK(UI::ItemProbe::Find("AssetInspector.Reimport"));
-		for (const char* probe : { "AssetInspector.AddToScene", "AssetInspector.Thumbnail", "AssetInspector.Import.Size", "AssetInspector.Model.Meshes", "AssetInspector.Model.SizeWarning" })
+		for (const char* probe : { "AssetInspector.AddToScene", "AssetInspector.Thumbnail", "AssetInspector.Import.Size", "AssetInspector.Model.Meshes", "AssetInspector.Model.SizeWarning", "AssetInspector.Parts.Message" })
 			CHECK_MESSAGE(!UI::ItemProbe::Find(probe), probe);
 
 		// A model with both keeps all of it.

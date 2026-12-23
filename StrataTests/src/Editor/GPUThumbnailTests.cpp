@@ -356,6 +356,48 @@ TEST_SUITE("GPU.Editor.Thumbnails")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A file of clips alone shows its type's icon instead of an empty picture, until it has a mesh")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const std::filesystem::path project = Tests::CopyFeatureProject(Tests::CreateTemporaryDirectory("GPUThumbnailClips") / "Project").parent_path();
+		const nlohmann::json whole = Tests::CreateSkinnedArmDocument();
+		nlohmann::json clips = whole;
+		clips.erase("meshes");
+		clips.erase("skins");
+		clips["nodes"][0] = { { "name", "Arm" } };
+		const std::filesystem::path file = project / "Assets" / "Models" / "Moves.gltf";
+		REQUIRE(FileSystem::WriteText(file, JsonUtils::Dump(clips)));
+		ThumbnailHarness harness(gpu, project);
+		const AssetHandle model = harness.Find("Models/Moves.gltf");
+
+		harness.RequestUntilIdle({ model });
+		CHECK(harness.Thumbnails().GetState(model) == ThumbnailState::Unavailable);
+		CHECK(harness.Thumbnails().Request(model) == nullptr);
+		CHECK(harness.Thumbnails().GetStats().ScenesRendered == 0);
+		CHECK(harness.Thumbnails().GetStats().Failed == 0);
+
+		// Exported again with its mesh it gets a picture, and without it the picture goes.
+		auto exportAgain = [&](const nlohmann::json& document, ThumbnailState expected)
+		{
+			REQUIRE(FileSystem::WriteText(file, JsonUtils::Dump(document)));
+			harness.Run("asset.reimport", { { "asset", UUIDToJson(model) } });
+			for (int frame = 0; frame < 2000 && harness.Thumbnails().GetState(model) != expected; frame++)
+			{
+				harness.Thumbnails().Request(model);
+				harness.Frame();
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+			harness.RequestUntilIdle({ model });
+			CHECK(harness.Thumbnails().GetState(model) == expected);
+			CHECK((harness.Thumbnails().Request(model) != nullptr) == (expected == ThumbnailState::Ready));
+		};
+		exportAgain(whole, ThumbnailState::Ready);
+		exportAgain(clips, ThumbnailState::Unavailable);
+		CHECK(harness.Thumbnails().GetStats().Failed == 0);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("The Asset tab's preview renders at the size it covers, before the thumbnails that wait, and again after a change")
 	{
 		Tests::GPUContext gpu;

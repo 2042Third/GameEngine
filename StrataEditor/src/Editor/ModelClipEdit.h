@@ -69,6 +69,9 @@ namespace Strata
 		// The clips of a model's own file (GltfImporter::FindOwnClips of its last import); none while it was never imported.
 		std::vector<ModelOwnClip> GetOwnClips(const EditorAssetManager& assets, AssetHandle model);
 
+		// How many clips a model file of clips alone has (exported without a mesh: nothing to draw or place); 0 for any other asset.
+		size_t CountClipsAlone(const EditorAssetManager& assets, AssetHandle model);
+
 		// A message naming what uses a clip that would go, with its referencers as asset.findReferences describes them; nothing when
 		// nothing outside the model does.
 		std::optional<EditorCommandResult> CheckUnused(EditorContext& context, AssetHandle model, AssetHandle clip, const std::string& name);

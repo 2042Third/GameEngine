@@ -4,6 +4,7 @@
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/ModelClipEdit.h"
 #include "Editor/ModelSize.h"
 #include "Editor/ThumbnailCache.h"
 #include "Panels/AnimationGraphPanel.h"
@@ -479,7 +480,7 @@ namespace Strata
 			ImGui::EndDisabled();
 			UI::EndPropertyTable();
 		}
-		if (metadata.Type == AssetType::Model && dynamic_cast<const GltfImporter*>(&importer))
+		if (metadata.Type == AssetType::Model && dynamic_cast<const GltfImporter*>(&importer) && !IsAnimationsOnly(context, assets, metadata))
 		{
 			ImGui::BeginDisabled(importing);
 			DrawModelParts(panelContext, assets, metadata);
@@ -713,15 +714,7 @@ namespace Strata
 		view.ChangeVersion = changeVersion;
 		view.ContentVersion = contentVersion;
 		view.Pending = measured.Pending;
-		size_t clips = 0;
-		size_t others = 0;
-		for (AssetHandle subAsset : assets.GetImportInfo(handle).SubAssets)
-		{
-			const AssetType type = assets.GetAssetType(subAsset);
-			clips += type == AssetType::AnimationClip ? 1 : 0;
-			others += type != AssetType::AnimationClip && type != AssetType::Skeleton ? 1 : 0;
-		}
-		if (clips > 0 && others == 0)
+		if (const size_t clips = ModelClipEdit::CountClipsAlone(assets, handle); clips > 0)
 			view.AnimationsOnly = fmt::format("Animations only: {} clip{}", clips, clips == 1 ? "" : "s");
 		if (measured.Pending)
 		{
