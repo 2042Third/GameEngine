@@ -115,6 +115,7 @@ namespace
 		"entity.setParent",
 		"inputActions.setAction", "inputActions.setMap",
 		"lighting.addRoomProbe", "lighting.applySkyPreset", "lighting.bakeProbes", "lighting.extractSun", "lighting.fitProbe",
+		"lighting.keepHazeOut",
 		"lighting.makeAreaLight",
 		"physics.connect",
 		"material.create", "material.set",

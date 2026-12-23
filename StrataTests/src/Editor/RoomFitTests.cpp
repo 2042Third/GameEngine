@@ -5,6 +5,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/RoomFit.h"
+#include "Editor/RoomHaze.h"
 #include "Scene/SceneLoaderTestUtils.h"
 #include "TestHelpers.h"
 
@@ -21,6 +22,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -558,6 +560,9 @@ TEST_SUITE("Editor.RoomFit")
 		CHECK(harness.Find(probe).GetName() == "Room Probe");
 		CHECK(added["fit"]["faces"].size() == 6);
 		CheckFaces(harness, probe, { -6.4f, 0.0f, -5.4f }, { 6.4f, 4.55f, 5.4f });
+		// A closed room keeps the outdoor haze and fog out.
+		CHECK(added["fit"]["room"] == true);
+		CHECK(harness.Find(probe).GetComponent<ReflectionProbeComponent>().Room);
 		harness.Run("edit.undo");
 		CHECK_FALSE(harness.Find(probe));
 
@@ -578,5 +583,164 @@ TEST_SUITE("Editor.RoomFit")
 		CHECK(noRenderer.Error.find("needs a GPU") != std::string::npos);
 		CHECK(harness.Context.GetUndoStack().GetPosition() == before);
 		CHECK(harness.GetScene().GetRegistry().view<IDComponent>().size() == entities);
+	}
+}
+
+TEST_SUITE("Editor.RoomHaze")
+{
+	namespace
+	{
+
+		void AddWeather(RoomHarness& harness, bool haze, bool fog)
+		{
+			Scene& scene = harness.GetScene();
+			for (const entt::entity entity : scene.GetRegistry().view<SkyLightComponent>())
+				scene.GetRegistry().get<SkyLightComponent>(entity).Source = SkyLightSource::Procedural;
+			if (haze)
+			{
+				Entity sky = scene.FindEntityByName("Sky") ? scene.FindEntityByName("Sky") : scene.CreateEntity("Sky");
+				sky.AddOrReplaceComponent<SkyLightComponent>().Source = SkyLightSource::Atmosphere;
+			}
+			if (fog)
+				scene.CreateEntity("Height Fog").AddComponent<HeightFogComponent>();
+		}
+
+		std::string AddBoxProbe(RoomHarness& harness, const std::string& name, const glm::vec3& position, const glm::vec3& extents)
+		{
+			return harness.Run("entity.create", { { "name", name }, { "components", {
+				{ "Transform", { { "Translation", { position.x, position.y, position.z } } } },
+				{ "ReflectionProbe", { { "Extents", { extents.x, extents.y, extents.z } } } } } } })["id"].get<std::string>();
+		}
+
+		// Frames of the editor until its watch has looked at the whole scene.
+		void Look(RoomHarness& harness)
+		{
+			for (int frame = 0; frame < 20; frame++)
+				harness.Context.Update(Timestep(1.0f / 60.0f));
+		}
+
+	}
+
+	TEST_CASE("A closed room is told from the open: windows and doorways leave it closed, a missing roof or wall does not")
+	{
+		RoomHarness harness("RoomHazeEnclosure");
+		BuildRuin(harness);
+		// A courtyard beside it: four walls and a floor under the sky; a porch: a floor, a roof and two walls.
+		harness.AddBox({ 20.0f, 0.0f, -5.0f }, { 30.0f, 4.0f, -4.6f });
+		harness.AddBox({ 20.0f, 0.0f, 4.6f }, { 30.0f, 4.0f, 5.0f });
+		harness.AddBox({ 20.0f, 0.0f, -5.0f }, { 20.4f, 4.0f, 5.0f });
+		harness.AddBox({ 29.6f, 0.0f, -5.0f }, { 30.0f, 4.0f, 5.0f });
+		harness.AddBox({ -30.0f, 3.0f, -5.0f }, { -20.0f, 3.4f, 5.0f });
+		harness.AddBox({ -30.0f, 0.0f, -5.0f }, { -20.0f, 3.0f, -4.6f });
+		harness.AddBox({ -30.0f, 0.0f, -5.0f }, { -29.6f, 3.0f, 5.0f });
+		Scene& scene = harness.GetScene();
+		const std::string fitted = AddBoxProbe(harness, "Fitted", { 0.0f, 2.275f, 0.0f }, { 6.4f, 2.275f, 5.4f });
+		// Drawn by hand to the inner surfaces, and a little short of them.
+		const std::string drawn = AddBoxProbe(harness, "Drawn", { 0.0f, 2.15f, 0.0f }, { 6.0f, 2.0f, 5.0f });
+		const std::string shorter = AddBoxProbe(harness, "Short", { 0.0f, 2.15f, 0.0f }, { 5.95f, 1.95f, 4.95f });
+		const std::string courtyard = AddBoxProbe(harness, "Courtyard", { 25.0f, 2.0f, 0.0f }, { 5.0f, 2.0f, 5.0f });
+		const std::string porch = AddBoxProbe(harness, "Porch", { -25.0f, 1.6f, 0.0f }, { 5.0f, 1.7f, 5.0f });
+		const std::string outdoors = AddBoxProbe(harness, "Outdoors", { 0.0f, 10.0f, 30.0f }, { 8.0f, 12.0f, 8.0f });
+		scene.UpdateWorldTransforms();
+		CHECK(RoomHaze::JudgeEnclosure(scene, harness.Find(fitted)) == RoomHaze::Enclosure::Closed);
+		CHECK(RoomHaze::JudgeEnclosure(scene, harness.Find(drawn)) == RoomHaze::Enclosure::Closed);
+		CHECK(RoomHaze::JudgeEnclosure(scene, harness.Find(shorter)) == RoomHaze::Enclosure::Closed);
+		CHECK(RoomHaze::JudgeEnclosure(scene, harness.Find(courtyard)) == RoomHaze::Enclosure::Open);
+		CHECK(RoomHaze::JudgeEnclosure(scene, harness.Find(porch)) == RoomHaze::Enclosure::Open);
+		CHECK(RoomHaze::JudgeEnclosure(scene, harness.Find(outdoors)) == RoomHaze::Enclosure::Open);
+		CHECK(RoomHaze::JudgeEnclosure(scene, Entity()) == RoomHaze::Enclosure::Open);
+	}
+
+	TEST_CASE("The hint names the closed rooms that haze or fog fills, and nothing in clear air or once kept out")
+	{
+		const RoomHaze::OutdoorAir haze { true, false };
+		CHECK(RoomHaze::Describe(haze, { "Room Probe" }) == "Outdoor haze still fills Room Probe");
+		CHECK(RoomHaze::Describe({ false, true }, { "Crypt", "Hall" }) == "Outdoor fog still fills 2 rooms: Crypt, Hall");
+		CHECK(RoomHaze::Describe({ true, true }, { "A", "B", "C", "D", "E" }) == "Outdoor haze and fog still fill 5 rooms: A, B, C and 2 more");
+		CHECK(RoomHaze::Describe(haze, {}).empty());
+		CHECK(RoomHaze::Describe({}, { "Room Probe" }).empty());
+
+		RoomHarness harness("RoomHazeWatch");
+		BuildRuin(harness);
+		const std::string room = AddBoxProbe(harness, "Room Probe", { 0.0f, 2.275f, 0.0f }, { 6.4f, 2.275f, 5.4f });
+		AddBoxProbe(harness, "Outdoors", { 0.0f, 10.0f, 30.0f }, { 8.0f, 12.0f, 8.0f });
+		AddWeather(harness, false, false);
+		Look(harness);
+		const RoomHazeWatch& watch = harness.Context.GetRoomHaze();
+		CHECK(watch.GetProbes().empty());
+		// The weather turns: the haze first, then fog as well.
+		AddWeather(harness, true, false);
+		Look(harness);
+		REQUIRE(watch.GetProbes().size() == 1);
+		CHECK(watch.Contains(*UUIDFromJson(room)));
+		CHECK(watch.Describe(harness.GetScene()) == "Outdoor haze still fills Room Probe");
+		// A toast leads to it, once a scene.
+		const auto countToasts = [&]()
+		{
+			const std::deque<EditorNotification>& active = harness.Context.GetNotifications().GetActive();
+			return std::count_if(active.begin(), active.end(), [](const EditorNotification& toast) { return toast.Group == "RoomHaze" && toast.ShowProblems && toast.Count == 1; });
+		};
+		CHECK(countToasts() == 1);
+		AddWeather(harness, true, true);
+		Look(harness);
+		CHECK(watch.Describe(harness.GetScene()) == "Outdoor haze and fog still fill Room Probe");
+		// Unchanged, the version stands still: what shows the rooms is not built again.
+		const uint64_t version = watch.GetVersion();
+		Look(harness);
+		CHECK(watch.GetVersion() == version);
+		// Opened by an edit, the room is none; undone, it is one again.
+		harness.Run("entity.delete", { { "entities", { UUIDToJson(harness.GetScene().FindEntityByName("Roof").GetUUID()) } } });
+		Look(harness);
+		CHECK(watch.GetProbes().empty());
+		harness.Run("edit.undo");
+		Look(harness);
+		CHECK(watch.GetProbes().size() == 1);
+		CHECK(countToasts() == 1);
+		harness.Run("lighting.keepHazeOut");
+		Look(harness);
+		CHECK(watch.GetProbes().empty());
+		CHECK(watch.GetVersion() > version);
+	}
+
+	TEST_CASE("lighting.keepHazeOut turns Room on for every closed room in one undo step, or for the probes it is given")
+	{
+		RoomHarness harness("RoomHazeCommand");
+		BuildRuin(harness);
+		AddWeather(harness, true, false);
+		const std::string first = AddBoxProbe(harness, "First", { 0.0f, 2.275f, 0.0f }, { 6.4f, 2.275f, 5.4f });
+		const std::string second = AddBoxProbe(harness, "Second", { 0.0f, 2.15f, 0.0f }, { 6.0f, 2.0f, 5.0f });
+		const std::string outdoors = AddBoxProbe(harness, "Outdoors", { 0.0f, 10.0f, 30.0f }, { 8.0f, 12.0f, 8.0f });
+		const auto isRoom = [&](const std::string& id) { return harness.Find(id).GetComponent<ReflectionProbeComponent>().Room; };
+		const size_t steps = harness.Context.GetUndoStack().GetPosition();
+		const nlohmann::json kept = harness.Run("lighting.keepHazeOut");
+		CHECK(kept["entities"].size() == 2);
+		CHECK(kept["outdoorAir"] == nlohmann::json { { "haze", true }, { "fog", false } });
+		CHECK(isRoom(first));
+		CHECK(isRoom(second));
+		CHECK_FALSE(isRoom(outdoors));
+		CHECK(harness.Context.GetUndoStack().GetPosition() == steps + 1);
+		// Nothing left to change: no step.
+		CHECK(harness.Run("lighting.keepHazeOut")["entities"].empty());
+		CHECK(harness.Context.GetUndoStack().GetPosition() == steps + 1);
+		harness.Run("edit.undo");
+		CHECK_FALSE(isRoom(first));
+		CHECK_FALSE(isRoom(second));
+		// Given probes, whatever they stand in.
+		CHECK(harness.Run("lighting.keepHazeOut", { { "entities", { second, outdoors } } })["entities"] == nlohmann::json::array({ second, outdoors }));
+		CHECK_FALSE(isRoom(first));
+		CHECK(isRoom(second));
+		CHECK(isRoom(outdoors));
+		harness.Run("edit.undo");
+
+		const std::string wall = harness.Run("entity.create", { { "name", "No Probe" } })["id"].get<std::string>();
+		const EditorCommandResult noProbe = harness.Try("lighting.keepHazeOut", { { "entities", { first, wall } } });
+		CHECK(noProbe.ErrorKind == EditorCommandError::InvalidParameters);
+		CHECK(noProbe.Error.find("'No Probe' has no ReflectionProbe component") != std::string::npos);
+		CHECK_FALSE(isRoom(first));
+		harness.Run("play.start");
+		const EditorCommandResult playing = harness.Try("lighting.keepHazeOut", nlohmann::json::object());
+		CHECK_FALSE(playing.Success);
+		CHECK(playing.Error.find("Stop playing first") != std::string::npos);
+		harness.Run("play.stop");
 	}
 }

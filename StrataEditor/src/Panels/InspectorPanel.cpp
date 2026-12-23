@@ -9,6 +9,7 @@
 #include "Editor/EditorWorld.h"
 #include "Editor/ProbeBake.h"
 #include "Editor/PropertyEdit.h"
+#include "Editor/RoomHaze.h"
 #include "Editor/SceneEdit.h"
 #include "Editor/ViewportRenderer.h"
 #include "Editor/ScriptEdit.h"
@@ -1819,6 +1820,31 @@ namespace Strata
 		}
 	}
 
+	void InspectorPanel::DrawRoomHaze(EditorPanelContext& panelContext, std::span<const Entity> entities)
+	{
+		// The Problems panel's hint, for the selected probes among its rooms.
+		const RoomHazeWatch& haze = panelContext.Context.GetRoomHaze();
+		std::vector<std::string> names;
+		nlohmann::json rooms = nlohmann::json::array();
+		for (const Entity entity : entities)
+		{
+			if (!haze.Contains(entity.GetUUID()))
+				continue;
+			names.push_back(entity.GetName());
+			rooms.push_back(UUIDToJson(entity.GetUUID()));
+		}
+		if (names.empty())
+			return;
+		const std::string text = RoomHaze::Describe(haze.GetAir(), names);
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextColored(UI::GetThemeColors().Warning, "%s", text.c_str());
+		ImGui::PopTextWrapPos();
+		UI::ItemProbe::Record("Inspector.ReflectionProbe.Haze", true, 0, text);
+		if (UI::ToolbarButton("Inspector.ReflectionProbe.KeepHazeOut", Icons::Haze, "Keep It Out", panelContext.Context.IsPlaying()
+			? "Stop playing to change the edited scene" : "Turn on Room: the haze and fog outside stop at the box's faces (one undo step). Bake afterwards"))
+			RunEditorCommand(panelContext.Context, panelContext.Commands, "lighting.keepHazeOut", { { "entities", rooms } });
+	}
+
 	void InspectorPanel::DrawReflectionProbeBake(EditorPanelContext& panelContext, std::span<const Entity> entities)
 	{
 		// Baking renders and writes from the edited scene: not while playing (lighting.bakeProbes refuses it too), nor while a bake
@@ -1833,6 +1859,7 @@ namespace Strata
 		const char* busy = playing ? "Stop playing to bake: the bake renders the edited scene" : "Baking: wait until the bake finishes";
 		ImGui::BeginDisabled(playing || running.has_value());
 		const nlohmann::json probes = ToJson(entities);
+		DrawRoomHaze(panelContext, entities);
 		// Fit to Room fits one probe's box to the room around it (lighting.fitProbe), then bakes it until settled.
 		if (entities.size() == 1)
 		{

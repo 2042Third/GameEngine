@@ -2,6 +2,7 @@
 
 #include "Editor/EditorPreferences.h"
 #include "Editor/HarnessEditor.h"
+#include "Editor/RoomHaze.h"
 #include "Editor/ScriptToolchain.h"
 #include "Editor/ImGuiHarness.h"
 #include "EditorLayer.h"
@@ -15,11 +16,15 @@
 #include "UI/ScriptDialogs.h"
 #include "UI/Theme.h"
 
+#include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/Log.h>
 #include <Strata/Core/Timestep.h>
+#include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
 #include <Strata/Scripting/ScriptingComponents.h>
 
 #include <imgui.h>
@@ -282,6 +287,87 @@ TEST_SUITE("Editor.UI.Scripts")
 		editor.Frames(2);
 		CHECK(problems->GetLastOpenError().empty());
 		CHECK(UI::ItemProbe::Find("Problems.OpenError")->Text.empty());
+	}
+
+	TEST_CASE("The Problems panel and the Inspector offer to keep outdoor haze out of a room, in one undo step")
+	{
+		HarnessEditor editor;
+		editor.Frames(1);
+		CreateProject(editor, "Hazy");
+		Scene& scene = *editor.Context().GetEditScene();
+		// A room 6 x 6 x 6 m inside under the atmosphere's haze, its probe as 0.10.0's Fit to Room left it.
+		for (int side = 0; side < 6; side++)
+		{
+			glm::vec3 position(100.0f, 0.0f, 0.0f);
+			glm::vec3 scale(6.8f);
+			position[side / 2] += side % 2 == 0 ? 3.2f : -3.2f;
+			scale[side / 2] = 0.4f;
+			Entity wall = scene.CreateEntity("Wall");
+			wall.GetComponent<TransformComponent>().Translation = position;
+			wall.GetComponent<TransformComponent>().Scale = scale;
+			wall.MarkModified<TransformComponent>();
+			wall.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+		}
+		// The template's weather goes.
+		for (const char* name : { "Sky", "Height Fog" })
+		{
+			if (Entity weather = scene.FindEntityByName(name))
+				weather.SetActive(false);
+		}
+		const std::string probe = editor.Run("entity.create", { { "name", "Room Probe" }, { "components", {
+			{ "Transform", { { "Translation", { 100, 0, 0 } } } }, { "ReflectionProbe", { { "Extents", { 3.4, 3.4, 3.4 } } } } } } })["id"].get<std::string>();
+		const UUID probeID = *UUIDFromJson(probe);
+		const auto isRoom = [&]() { return scene.GetEntityByUUID(probeID).GetComponent<ReflectionProbeComponent>().Room; };
+		editor.Context().ClearSelection();
+		editor.Layer->GetPanels().Focus(EditorPanels::c_Problems);
+		editor.Frames(60);
+		ProblemsPanel* problems = editor.Layer->GetPanels().Get<ProblemsPanel>(EditorPanels::c_Problems);
+		REQUIRE(problems);
+		REQUIRE(RoomHaze::FindOutdoorAir(scene).IsClear());
+		CHECK(problems->GetRows().empty()); // Clear air: nothing to say
+
+		editor.Run("entity.create", { { "name", "Hazy Sky" }, { "components", { { "SkyLight", { { "Source", "Atmosphere" } } } } } });
+		editor.Context().ClearSelection();
+		REQUIRE(editor.FramesUntil([&]() { return !problems->GetRows().empty(); }));
+		editor.Frames(2);
+		REQUIRE(problems->GetRows().size() == 1);
+		CHECK(problems->GetRows()[0].Kind == ProblemsPanel::RowKind::Hint);
+		CHECK(problems->GetRows()[0].Text == "Outdoor haze still fills Room Probe");
+		CHECK(problems->GetErrorCount() == 0);
+
+		// A double click on the line selects the probe, whose section says the same.
+		const std::optional<UI::ItemProbe::Item> row = UI::ItemProbe::Find("Problems.Text.0");
+		REQUIRE(row);
+		editor.Frames(30);
+		editor.ClickAt(row->GetCenter());
+		editor.ClickAt(row->GetCenter());
+		editor.Frames(2);
+		REQUIRE(editor.Context().GetPrimarySelection());
+		CHECK(editor.Context().GetPrimarySelection().GetUUID() == probeID);
+		REQUIRE(UI::ItemProbe::Find("Inspector.ReflectionProbe.Haze"));
+		CHECK(UI::ItemProbe::Find("Inspector.ReflectionProbe.Haze")->Text == "Outdoor haze still fills Room Probe");
+
+		// The Inspector's button, one undo step.
+		const size_t steps = editor.Context().GetUndoStack().GetPosition();
+		REQUIRE(editor.Click("Inspector.ReflectionProbe.KeepHazeOut"));
+		editor.Frames(4);
+		CHECK(isRoom());
+		CHECK(editor.Context().GetUndoStack().GetPosition() == steps + 1);
+		CHECK(problems->GetRows().empty());
+		editor.Run("edit.undo");
+		editor.Frames(4);
+		CHECK_FALSE(isRoom());
+		REQUIRE(problems->GetRows().size() == 1);
+
+		// The panel's, without a selection.
+		editor.Context().ClearSelection();
+		editor.Frames(30);
+		REQUIRE(editor.Click("Problems.KeepHazeOut"));
+		editor.Frames(4);
+		CHECK(isRoom());
+		CHECK(editor.Context().GetUndoStack().GetPosition() == steps + 1);
+		CHECK(problems->GetRows().empty());
+		CHECK_FALSE(editor.Context().GetPrimarySelection()); // The press chose nothing
 	}
 
 	TEST_CASE("Cancelling the build Play waits for is no failure: no error, no Problems panel, and the build reads as cancelled")

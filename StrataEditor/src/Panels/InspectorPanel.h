@@ -161,6 +161,7 @@ namespace Strata
 		void DrawFixedRateLink(EditorPanelContext& panelContext);
 		void DrawSky(EditorPanelContext& panelContext);
 		// The Bake button of reflection probes (lighting.bakeProbes for the selected ones).
+		void DrawRoomHaze(EditorPanelContext& context, std::span<const Entity> entities);
 		void DrawReflectionProbeBake(EditorPanelContext& panelContext, std::span<const Entity> entities);
 		// The Bake button of a NavMesh Surface (navigation.bake), its status line and the last bake's warnings.
 		void DrawNavMeshSurfaceBake(EditorPanelContext& panelContext, Entity entity);

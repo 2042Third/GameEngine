@@ -310,7 +310,7 @@ on an Apple M2 Max with MoltenVK 1.4.2 (Homebrew), where every test of the `gpu`
   two: indirect draws without a count from the GPU (culled draws get no instances), depth pyramids reduced without
   min/max samplers.
 - **Tight limits**: 31 storage buffers per shader stage and 32 KiB of compute shared memory, and 16 samplers per stage.
-  The scene set uses 13 storage buffers (the reflection probes' and the lights' shapes among them), 9 samplers and the
+  The scene set uses 14 storage buffers (the reflection probes', the rooms' and the lights' shapes among them), 9 samplers and the
   scene-color copy, the rect lights' table, the local shadow atlas's depth ranges, the area shadow masks and the rect lights'
   back faces as more sampled images (SRV 19, 56, 58, 59, 60), the GPU culling's layout 23
   storage buffers (the local shadow views' among them): a new binding counts against these.
@@ -4253,7 +4253,7 @@ the simulation, the renderer, the editor and scripts build on.
     luminance times its area toward its lit side; the sun's visibility toward the quad's four corners, sampled inside the
     drawn dot and at most `c_SunSampleReach` (0.35 m) from the center so that large smoke quads never reach past walls
     and roofs into the sun, through `SampleDirectionalShadow`, through wrapped diffuse and a Henyey-Greenstein lobe that
-    peaks when the camera looks toward the sun through the particle; height fog and aerial perspective at the particle).
+    peaks when the camera looks toward the sun through the particle; height fog and aerial perspective at the particle, outside the scene's rooms: "Rooms").
   - `DrawTranslucent` (stage `GPU.EffectsDraw`): one indirect draw of six vertices per particle, placed with the
     unjittered view-projection (particles look alike with TAA on and off), premultiplied (`One`, `InvSrcAlpha`): a `Blend`
     of 0 is alpha blending, 1 additive. The HDR target's alpha takes the coverage (`Zero`, `InvSrcAlpha`) as the blended
@@ -5065,7 +5065,9 @@ editor, previewed in the Scene view while the scene is edited.
   them, `CountScriptBuildErrors`; the error the failed build logs, `ScriptBuildResult::LoggedError`, is left out of the
   unread-errors pill, `EditorContext::IsAnnouncedLogEntry`) and "Scripts crashed" pills open it, the
   "Building to play" pill cancels the build (`EditorContext::CancelScriptBuild`), and a project whose scenes use no
-  script shows "Scripts unused" instead of asking for a build. The Console opens the
+  script shows "Scripts unused" instead of asking for a build. Its last row is a hint about the scene: the closed rooms
+  outdoor haze or fog still fills (`EditorContext::GetRoomHaze`, "Rooms"), with Keep It Out; a double click selects their
+  probes. The Console opens the
   source of messages that name one (`FindSourceReference`). People's guide: Docs/Manual/Scripting.md.
 
 ### Deferred commands and command scripts
@@ -5266,7 +5268,8 @@ editor, previewed in the Scene view while the scene is edited.
   many entities sub-scenes create per frame) and sky (with an "Extract Sun" button for environment-map skies, an "Add
   Height Fog" button while the scene has no height fog, and "Bake Reflection Probes" while it has probes; a probe's own
   section has Fit to Room (`lighting.fitProbe`, with one probe selected, then a bake until settled), Bake (until
-  settled) and Bake once, disabled with "Baking n of up to 8..." while a bake holds the probe, the bakes running
+  settled) and Bake once, disabled with "Baking n of up to 8..." while a bake holds the probe, and above them the Problems
+  panel's line with Keep It Out while outdoor haze fills its room, the bakes running
   `lighting.bakeProbes` through the runner; the Sky section's Bake Reflection Probes bakes until settled) with nothing
   selected, in sections that start
   closed with a summary on their headers (`UI::SectionHeader`'s summary: live widgets cost frame time while they are
@@ -5581,6 +5584,9 @@ editor, previewed in the Scene view while the scene is edited.
   place) and then, unless `bake` is false, bakes it until settled (a second undo step); the Create menu's Room Probe
   (Shift+A) runs it with `bake: false` a meter off the surface under the mouse, else above the 3D cursor, else off the
   pivot's surface, selects it and then runs `lighting.bakeProbes {untilSettled}` through the runner.
+- **`lighting.keepHazeOut`** turns `Room` on for the closed rooms that have it off (`RoomHaze::FindHazyRooms`), or for the
+  probes in `entities`, in one undo step (none when nothing changes); it fails while a mesh around a probe it judges is
+  loading. It does not bake: the captures keep the haze's light until `lighting.bakeProbes` ("Rooms").
 - **`lighting.extractSun`** (`Editor/EditorLightingCommands.cpp`, deferred: the sky's map is read on an I/O job and
   searched on a background thread, `HDRSun`) writes the sun of the sky's environment map into the scene's directional light (`light`,
   else the brightest active one, the renderer's, else a new "Sun"), in one undo step (none when the light already is that
@@ -9947,6 +9953,38 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     else, and a black 3D texture is bound): `SetHeightFog` writes only `.x` and `.y`, and `SetAerialPerspective` runs after
     it. The pass is recorded after the light clusters in `GPU.Aerial` (1,024 threads of 64 segments). Probe bakes apply it
     too: it is light the probe sees.
+
+### Rooms
+
+- A `ReflectionProbeComponent` with `Room` on keeps the outdoor air, the aerial perspective and the height fog, out of its
+  box: they count over the pieces of a view ray outside **the union** of the scene's rooms. `RoomList::Gather`
+  (`Renderer/RoomList.h`) takes the boxes from the components (`ReflectionProbeBox`, the box the probes use), not from the
+  frame's reflection probes: at most `RenderData::c_MaxRooms` (32) nearest the camera, whether or not a probe has a capture,
+  has it loaded or is among the frame's 16, so a room is clear in its first frame. `SceneRenderer::UploadRooms` writes them
+  camera-relative (`RenderData::RoomBuffer`, SRV 86) in frames with fog or haze (`SceneRendererStats::Rooms`).
+- **`ApplyOutdoorAir`** (`Include/OutdoorAir.slang`) is the one way a shader puts the outdoor air before what it draws:
+  `Scene/Forward.frag` (every surface), `VFX/ParticleLight.comp` and `Scene/Skybox.frag` (`ApplyOutdoorAirToSky`: only fog, the
+  sky holds its own air) call it, and so does every new pass that shades what a camera sees. `Include/Rooms.slang` walks the
+  outdoor pieces of a ray (`BeginOutdoorRay`, `NextOutdoorPiece`): intervals in the boxes by the slab test, their union by
+  repeatedly leaving the farthest room that begins before the piece. The union changes continuously with the camera, so
+  nothing jumps in a doorway, between rooms that overlap (fitted neighbors do) or as a ray crosses a whole room.
+- The fog's optical depth has a closed form per piece. The haze is read from its volume at both ends of each piece: with
+  `T` and `S` the transmittance and the light scattered from the camera to a point, a piece from `a` to `b` lets through
+  `T(b) / T(a)` and adds `(S(b) - S(a)) / T(a)`. The volume holds nothing before its first slice's center (at most 8 m), so
+  in scenes with rooms the haze ramps from none at the camera to that slice's (`SampleAirTo`), while a scene without a room
+  keeps the plain lookup.
+- **A scene without an active room takes the old path, bit for bit** (`Counts.y`, whether the scene has a room at all, listed
+  or not: culling the list by the view must never change which path runs). Lists for rays from the camera leave out the
+  rooms outside its view; bakes (`SceneRenderOptions::ProbeCapture`) list every room, and so must a pass whose rays go
+  elsewhere: a mirrored view's, or a ray traced from a surface (`Gather` without a frustum).
+- Fit to Room and Room Probe turn `Room` on; a scene from before the field keeps its picture. `Editor/RoomHaze.h` finds the
+  closed rooms that haze or fog still fills: active probes with `Room` off, 5 of whose 9 rays to each face of their box meet
+  something inside it (54 rays at most, 9 under an open sky). `RoomHazeWatch` (`EditorContext::GetRoomHaze`) looks at one
+  probe a frame after an edit, a toast names the first ones
+  of a scene once a session, and the Problems panel and the Inspector offer Keep It Out (`lighting.keepHazeOut`).
+- `GPU.SceneRenderer.Rooms` holds the contract: a sealed room equals the same room in clear air within 1 code, fog equals
+  its sum along each ray outside the boxes, and walks into and through rooms change no frame more than a walk outdoors.
+  People's guide: Docs/Manual/Lighting.md, "Interiors".
 
 ### Reflections
 
