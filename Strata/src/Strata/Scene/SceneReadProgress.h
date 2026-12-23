@@ -3,6 +3,7 @@
 #include "Strata/Asset/AssetTypes.h"
 
 #include <atomic>
+#include <functional>
 #include <optional>
 
 namespace Strata
@@ -37,6 +38,12 @@ namespace Strata
 		// The share of the scene asset's document read so far by the furthest of the reads of it under way, or nullopt while
 		// none is (not started yet, or finished).
 		static std::optional<float> Get(AssetHandle scene);
+
+		// Called on the reading thread after each report that moved a read on (Get returns the new share by then), while no
+		// lock is held; null for none. Tests hold a read at a known point with it, instead of racing the loading workers:
+		// the engine sets none.
+		using Observer = std::function<void(AssetHandle scene, float share)>;
+		static void SetObserver(Observer observer);
 	};
 
 }

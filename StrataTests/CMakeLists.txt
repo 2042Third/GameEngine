@@ -214,9 +214,9 @@ endif()
 set(STRATA_FEATURE_TEST_SUITES "FeatureTest,Editor.FeatureTest")
 
 # The suites without a CTest of their own run in shards, StrataTests.Core.<Shard> (label core; ctest -R StrataTests.Core
-# selects them all), so that ctest -j runs them side by side: CoreShards.json lists the shards and the suites that have
-# their own CTests, and Testing.Shards checks that every suite runs in exactly one. Suites ending in .Sweep run a sample of
-# their corruption sweep in their shard and all of it in StrataTests.Fuzz.
+# selects them all), so that ctest -j runs them side by side: CoreShards.json lists the shards, the suites that have their
+# own CTests and those only a tool runs (NamedRuns), and Testing.Shards checks that every suite is in exactly one. Suites
+# ending in .Sweep run a sample of their corruption sweep in their shard and all of it in StrataTests.Fuzz.
 set(STRATA_CORE_SHARDS_FILE "${CMAKE_CURRENT_SOURCE_DIR}/CoreShards.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${STRATA_CORE_SHARDS_FILE}")
 file(READ "${STRATA_CORE_SHARDS_FILE}" STRATA_CORE_SHARDS)
@@ -394,9 +394,10 @@ endif()
 set_tests_properties(StrataTools.LTCTable PROPERTIES LABELS "tools" TIMEOUT 120)
 
 # The perf lock (Tools/PerfLock.py) gives the commands it runs its standard streams and ends with their exit codes, also
-# a windowed program's on Windows (the editor and the runtime are ones), and serves its waiters and the build semaphore's
-# in a fair queue (arrival, priority, promotion, dead tickets, a fifth build), and never lets a command outlive its lock:
-# under private locks that wait for no measurement, with short times.
+# a windowed program's on Windows (the editor and the runtime are ones), runs builds below the normal CPU priority and
+# what is timed at it, serves its waiters and the build semaphore's in a fair queue (arrival, priority, promotion, dead
+# tickets, a fifth build), and never lets a command outlive its lock: under private locks that wait for no measurement,
+# with short times.
 if(Python3_Interpreter_FOUND)
 	add_test(NAME StrataTools.PerfLock
 		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/PerfLock.py" --selftest)
@@ -405,6 +406,16 @@ else()
 		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.PerfLock" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
 endif()
 set_tests_properties(StrataTools.PerfLock PROPERTIES LABELS "tools" TIMEOUT 300)
+
+# The perf budgets' tool (Tools/PerfStability.py) proposes budgets by the guide's rules: they only go down, for counts too.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.PerfStability
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/PerfStability.py" --selftest)
+else()
+	add_test(NAME StrataTools.PerfStability
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.PerfStability" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.PerfStability PROPERTIES LABELS "tools" TIMEOUT 120)
 
 # The soak tool (Tools/Soak.py) samples a running program's memory, handles and perf log and reports what grows and whether
 # the device was lost: checked against stand-in programs that stay flat, leak and lose the device, and one that runs past
@@ -438,6 +449,17 @@ else()
 		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.CIStatus" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
 endif()
 set_tests_properties(StrataTools.CIStatus PROPERTIES LABELS "tools" TIMEOUT 120)
+
+# The reference pictures' tool (Tools/ReferencePictures.py) runs the suite ReferencePictures, which no CTest does, with what its
+# options ask for, and says which sheets were made: checked against a stand-in for StrataTests.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.ReferencePictures
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/ReferencePictures.py" --selftest)
+else()
+	add_test(NAME StrataTools.ReferencePictures
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.ReferencePictures" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.ReferencePictures PROPERTIES LABELS "tools" TIMEOUT 120)
 
 # The Showcase's effects' textures (Tools/GenerateVFXTextures.py needs only Python and the source tree, so every build that
 # runs CTest checks them): the committed ones equal what it writes (by their pixels) and their import settings (.meta)

@@ -751,12 +751,15 @@ namespace Strata
 			section.Id = std::string(c_SectionId);
 			section.Title = "Graphics Quality";
 			section.Category = "Rendering";
-			section.Description = "The rendering quality of the project's games and of the editor's views and captures: the costly knobs every "
+			// The cascades' sizes come from what High resolves to, so that the text follows the row.
+			section.Description = fmt::format("The rendering quality of the project's games and of the editor's views and captures: the costly knobs every "
 				"renderer draws with, as a preset or as Custom values. Medium keeps Strata 0.6.0's costs (its sample counts and resolutions); "
-				"High, the default, adds more sun shadow filter taps, finer ambient occlusion, sharper sky reflections and "
-				"full-resolution screen-space reflections at every size and draws 4096-texel sun shadow cascades from 1440 output rows. Scenes keep their look on lights, Post Process and the sky; "
-				"no setting renders below the output's resolution. Set it with project.setSettings; players may change it in games that offer "
-				"graphics options, and StrataRuntime --quality for one run.";
+				"High, the default, adds more sun shadow filter taps, finer ambient occlusion, sharper sky reflections, "
+				"full-resolution screen-space reflections and {}-texel sun shadow cascades below {} output rows, {}-texel ones from {} rows. "
+				"Scenes keep their look on lights, Post Process and the sky; no setting renders below the output's resolution. Set it with "
+				"project.setSettings; players may change it in games that offer graphics options, and StrataRuntime --quality for one run.",
+				ResolveShadowMapSize(high.ShadowResolution, c_HighResolutionRows - 1), c_HighResolutionRows,
+				ResolveShadowMapSize(high.ShadowResolution, c_HighResolutionRows), c_HighResolutionRows);
 			section.Scope = SettingsScope::Project;
 			section.Version = c_SectionVersion;
 

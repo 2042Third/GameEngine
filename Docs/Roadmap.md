@@ -1238,14 +1238,21 @@ pages named):
   1.565 ms (1.525), `PerfGPU.Editor.EditFrameNested100k` 0.600 against 0.664, `PlayFrameNested100k` 0.626 against 0.660,
   `EditFrameNested1M` 0.409 against 0.377, `ExportFrameStress` 1.56 against 1.67 and `EditFrameWorldIdle` 0.92 against
   0.74 ms (noisy on both), and `PerfGPU.Renderer.EditFrameCubes100k` and `EditFrameCubes50kNarrow` (equal, about 1.0
-  times their budgets). Wave 10's own: `Perf.Scene.IdlePlayFrame1M` 1.16 times v0.9.0's (0.1012 against 0.0870 us,
-  budget 0.0939), `PerfGPU.Renderer.EditFrameCubes100kSelected` 1.39 times (1.005 against 0.722 ms, budget 0.694) and
-  `PerfGPU.Editor.PlayFrameNested1M` about 2 times in two of three pairs (0.728 against 0.369 ms, budget 0.313).
+  times their budgets). Wave 10's own, taken up after the release (wave 11's F0; interleaved Release runs, medians, v0.9.0
+  / 0.10.0 / fixed): `Perf.Scene.IdlePlayFrame1M` 0.0867 / 0.1016 / 0.0890 us (budget 0.0939: the steps of the new systems
+  set up work before they saw there was none; a later build measured 0.1006 against 0.0952, so the fixed one is at its
+  budget and in some runs over it) and
+  `PerfGPU.Renderer.EditFrameCubes100kSelected` 0.647 / 0.943 / 0.640 ms (budget 0.694: effect gizmos walked the selection
+  every frame; single runs of the fixed one 0.53 to 0.84). In Dist that walk's removal takes the frame from 0.874 to
+  0.664 ms; the released 0.10.0 package takes 1.610 there and the same 0.43 as the others without a selection. It was built
+  by an older compiler (MSVC 14.44 against 14.50), which is the likely rest of the difference: measure the next package.
+  `PerfGPU.Editor.PlayFrameNested1M`'s 2 times shows no cost of wave 10: one build alternates between about 0.35 and
+  0.60 ms, also within one run and with every stage growing alike, 0.10.0's package as well, and the release's 0.369 and
+  0.728 are such a pair. Its budget of 0.313 stays; a measurement that tells the two states apart is open.
 - Open: GI holds 233.3 MiB a view at High against its gate's 200 (a 6 x 6 depth tile with no cells at levels 2-3,
   about 194.8 MiB, was not built together), High's GI cost reads up to 88% of its budget; with GI off a fitted room's
   walls still read 1.9 (the ruin) and 4.0 (Room 1) times the tracer's light, from a cause before the probe's own step,
-  not yet measured; the Renderer.Quality section's description names 4096-texel sun cascades for High at 1440 rows,
-  where it draws 8192; the Smoke preset takes 0.45-0.51 ms against its 0.4; X4's single-key rebinding was cut.
+  not yet measured; the Smoke preset takes 0.45-0.51 ms against its 0.4; X4's single-key rebinding was cut.
   Ragdolls, terrain and foliage, multi-viewports, nested prefabs, exported-game automation and GI's hardware rays were
   left for later by the plan (the Later list).
 

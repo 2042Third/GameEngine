@@ -39,8 +39,6 @@ namespace Strata
 		NavAgentCrowd(const NavAgentCrowd&) = delete;
 		NavAgentCrowd& operator=(const NavAgentCrowd&) = delete;
 
-		// Whether the scene has agents, or had some at the last step (the one check a scene without agents costs).
-		bool HasWork(Scene& scene) const;
 		// One fixed step of `timestep` seconds on the scene's navigation mesh (null while there is none: agents wait);
 		// `generation` names the mesh (NavMeshQueryCache::GetGeneration): another one makes the crowd anew. The crowd keeps the
 		// mesh it was made on alive until then, so that nothing it reads (Warp, GetPath) is freed under it.

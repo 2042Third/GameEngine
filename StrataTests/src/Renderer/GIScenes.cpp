@@ -894,6 +894,17 @@ namespace Strata::Tests
 		return view;
 	}
 
+	void SetGlobalIllumination(Scene& scene, bool asked, float intensity)
+	{
+		auto view = scene.GetRegistry().view<PostProcessComponent>();
+		REQUIRE(view.size() == 1);
+		scene.GetRegistry().patch<PostProcessComponent>(view.front(), [&](PostProcessComponent& postProcess)
+		{
+			postProcess.GlobalIllumination = asked;
+			postProcess.GlobalIlluminationIntensity = intensity;
+		});
+	}
+
 	SceneCamera MeasureCamera(const glm::vec3& position, const glm::vec3& target, float verticalDegrees, glm::uvec2 size)
 	{
 		const float aspectRatio = static_cast<float>(size.x) / static_cast<float>(size.y);
