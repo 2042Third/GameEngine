@@ -126,6 +126,8 @@ namespace Strata
 			std::string Title;    // The name a tile shows (without the file's extension)
 			std::string ListName; // The list's name column: icon and file name
 			std::string TypeName;
+			std::string TypeTooltip; // Its type, and what it holds where that is less than usual
+			std::string Unplaceable; // Why a model cannot be added to the scene; empty: it can
 		};
 
 		void DrawToolbar(EditorPanelContext& context, EditorAssetManager& assets);
@@ -144,7 +146,7 @@ namespace Strata
 		// The interactions of an item just drawn (its selectable is the last item; `activated`: what it returned): selection,
 		// double-click, drag and drop, context menu, tooltip.
 		void HandleItem(EditorPanelContext& context, size_t index, bool activated);
-		void DrawItemMenu(EditorPanelContext& context, const AssetBrowserItem& item);
+		void DrawItemMenu(EditorPanelContext& context, const AssetBrowserItem& item, const ItemLabels& labels);
 		// A folder's context menu; `inTree` for the folder tree's (its Rename opens the name field over the tree's row).
 		void DrawFolderMenu(EditorPanelContext& context, const std::string& folder, bool inTree = false);
 		void DrawBackgroundMenu(EditorPanelContext& context);
@@ -183,7 +185,7 @@ namespace Strata
 		void CreateEffect(EditorPanelContext& context, EditorAssetManager& assets, std::string_view preset);
 		// Once the effect CreateEffect asked for is written: selects it and renames it in place, if its project is still open.
 		void FollowCreatedEffect(EditorPanelContext& context);
-		void RebuildLabels();
+		void RebuildLabels(const EditorAssetManager* assets);
 		// Once the folder rename the runner ran ended: the selection and the open folder follow a moved folder.
 		void FollowFolderRename();
 		// The item's tile title, cut with an ellipsis to the width (cached per width).

@@ -119,7 +119,7 @@ Register the server with your MCP client, e.g. `{"command": "<bin>/StrataCLI", "
 | Which commands and parameters exist? | `editor.commands` (or `list --json`): each with `kind`, `mayDefer` (answers frames later; `editor.batch` refuses it), `waitsForAssets` (waits for the asset scan) and `results` (`"content"` or `"session"`) |
 | Which files can be imported, by which importer? | `asset.types`: each asset type with `nativeExtension` (the engine's own documents) and `importers: [{name, version, extensions}]` |
 | Which components and properties (types, ranges, enum values)? | `component.list` |
-| Which assets exist? | `asset.list` (`type`, `path` filters), `asset.info` (meshes, models, prefabs: `bounds`, their size as placed) |
+| Which assets exist? | `asset.list` (`type`, `path` filters), `asset.info` (meshes, models, prefabs: `bounds`, their size as placed; a file of clips alone answers `animationsOnly`, their number, and cannot be placed) |
 | What uses an asset (before deleting it)? | `asset.findReferences` (`asset.delete` refuses while anything does) |
 | What does a material hold, which properties exist? | `material.get` (values, and each property's type, range, options) |
 | What state do the scripts hold (a score, a timer)? | `script.get` (live field values while playing) |
@@ -571,7 +571,8 @@ its root entity is the animator (`Animator` component: `Skeleton`, `Controller`,
 `ApplyRootMotion`, `CullingMode`), its skinned meshes follow it (`Skin`), and joints that carry rigid parts follow their
 joint (`AttachToJoint`). `animation.info {"asset": "Models/Hero.glb"}` lists the model's skeleton (joint names) and
 clips (handles, names, durations, origin; `clip.rename {clip, name}` names one without touching the model, `clip.remove`
-takes away one that `<model>.stkeys` beside the model added); `{"asset": <skeleton|clip|controller>}` describes one; `{"entity": "<id>"}` an
+takes away one that `<model>.stkeys` beside the model added, or gives the model's own back; `origin` `Blender` or `Mirror`
+means that file made the clip, which plays instead of the model's own); `{"asset": <skeleton|clip|controller>}` describes one; `{"entity": "<id>"}` an
 animator, and while playing its current state, normalized time, blending and parameter values. A controller is made
 and changed without writing JSON files:
 

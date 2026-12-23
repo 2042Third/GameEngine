@@ -6,6 +6,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/GameExport.h"
+#include "Editor/ModelClipEdit.h"
 #include "Editor/ModelSize.h"
 #include "Editor/PrefabLinks.h"
 #include "Editor/ProjectSamples.h"
@@ -795,7 +796,8 @@ namespace Strata
 			"(importSettingsProperties: type, range, options; what asset.setImportSettings accepts) and whether an import is running. Meshes, models "
 			"and prefabs add bounds: {min, max, size}, what they draw around their origin as an instance placed there (skinned characters in their "
 			"rest pose): use it to check a model's size before placing it. Models add warnings: a size whose longest side exceeds 50 m or is under "
-			"1 cm (a file authored in centimetres, or scaled down on export), with suggestedScale, the import Scale that fixes it. When meshes or "
+			"1 cm (a file authored in centimetres, or scaled down on export), with suggestedScale, the import Scale that fixes it. A model file that "
+			"holds only animations answers animationsOnly (how many clips) instead: it draws nothing and cannot be placed. When meshes or "
 			"skeletons it needs are not loaded, asset.info loads them and answers once they are in (at most about 300 frames; then boundsPending: "
 			"true); bounds: false answers at once without bounds.",
 			ObjectSchema({ { "asset", AssetSchema("Asset") }, { "bounds", BoolSchema("Add the bounds of meshes, models and prefabs (default true)") } },
@@ -863,6 +865,12 @@ namespace Strata
 							value["suggestedScale"] = *warning->SuggestedScale;
 					}
 				};
+				if (const size_t clips = ModelClipEdit::CountClipsAlone(*assets, handle); clips > 0)
+				{
+					// It draws nothing: its bounds would be those of an empty entity.
+					result["animationsOnly"] = clips;
+					return EditorCommandResult::Ok(std::move(result));
+				}
 				const bool model = type == AssetType::Model;
 				const AssetBounds::Result measured = context.GetAssetBounds().Measure(*assets, handle);
 				if (!measured.Pending)

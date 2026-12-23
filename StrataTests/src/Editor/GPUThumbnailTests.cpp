@@ -382,12 +382,12 @@ TEST_SUITE("GPU.Editor.Thumbnails")
 		{
 			REQUIRE(FileSystem::WriteText(file, JsonUtils::Dump(document)));
 			harness.Run("asset.reimport", { { "asset", UUIDToJson(model) } });
-			for (int frame = 0; frame < 2000 && harness.Thumbnails().GetState(model) != expected; frame++)
+			CHECK(Tests::WaitUntil([&]()
 			{
 				harness.Thumbnails().Request(model);
 				harness.Frame();
-				std::this_thread::sleep_for(std::chrono::milliseconds(1));
-			}
+				return harness.Thumbnails().GetState(model) == expected;
+			}, std::chrono::seconds(30)));
 			harness.RequestUntilIdle({ model });
 			CHECK(harness.Thumbnails().GetState(model) == expected);
 			CHECK((harness.Thumbnails().Request(model) != nullptr) == (expected == ThumbnailState::Ready));

@@ -6516,6 +6516,10 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   is written: when the clips were changed since (or the file cannot be written), nothing is written, the history has moved
   on all the same, and a notification says why. What a command must know about the whole project
   (nothing uses a clip that goes) is asked in its `Check`, on the main thread right before the edit.
+- **Files of clips alone** (`ModelClipEdit::CountClipsAlone`: clips and a skeleton, no mesh, camera or light) cannot be
+  placed: `asset.place`, `prefab.instantiate`, the Scene view's drop and the Content Browser's Add to Scene refuse with
+  `ModelClipEdit::DescribeUnplaceable`, and `asset.info` answers `animationsOnly` instead of bounds. A new way of placing
+  assets asks it too.
 
 ### Stepping a paused game
 

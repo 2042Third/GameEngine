@@ -3194,9 +3194,35 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		CHECK(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Model.Animations").has_value(); }));
 		REQUIRE(UI::ItemProbe::Find("AssetInspector.Model.Skeletons"));
 		CHECK(UI::ItemProbe::Find("AssetInspector.Model.Skeletons")->Text == std::to_string(skeletons));
-		CHECK(UI::ItemProbe::Find("AssetInspector.Model.Animations")->Text == std::to_string(animations));
+		// One of the arm's clips is made by the file beside it: the count says so, its row and its own tab say from what.
+		CHECK(UI::ItemProbe::Find("AssetInspector.Model.Animations")->Text == std::to_string(animations) + " (1 mirrored)");
 		// They are named, not counted among the other sub-assets.
 		CHECK(UI::ItemProbe::Find("AssetInspector.Model.Other").has_value() == (others > 0));
+		const nlohmann::json mirrored = editor.RunToCompletion("animation.info", { { "asset", UUIDToJson(model) } })["clips"];
+		const auto clip = std::find_if(mirrored.begin(), mirrored.end(), [](const nlohmann::json& entry) { return entry["origin"] == "Mirror"; });
+		REQUIRE(clip != mirrored.end());
+		const std::string row = "AssetInspector.Clips." + (*clip)["name"].get<std::string>();
+		// The list is below the model's import settings and its picture; the clips that are not the model's own come first.
+		const std::optional<UI::ItemProbe::Item> count = UI::ItemProbe::Find("AssetInspector.Model.Animations");
+		REQUIRE(count);
+		editor.Harness.MoveMouse(ImVec2((count->Min.x + count->Max.x) * 0.5f, ImGui::GetIO().DisplaySize.y * 0.6f));
+		CHECK(editor.FramesUntil([&]()
+		{
+			editor.Harness.ScrollMouse(-5.0f);
+			return UI::ItemProbe::Find(row).has_value();
+		}));
+		REQUIRE(UI::ItemProbe::Find(row));
+		CHECK_MESSAGE(UI::ItemProbe::Find(row)->Text.find("mirrors ") == 0, UI::ItemProbe::Find(row)->Text);
+		editor.Run("selection.set", { { "asset", (*clip)["asset"] } });
+		CHECK(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Clip.Origin").has_value(); }));
+		REQUIRE(UI::ItemProbe::Find("AssetInspector.Clip.Origin"));
+		const std::string origin = UI::ItemProbe::Find("AssetInspector.Clip.Origin")->Text;
+		CHECK_MESSAGE(origin.find("Mirrored from ") == 0, origin);
+		CHECK_MESSAGE(origin.find("kept in Arm.gltf.stkeys") != std::string::npos, origin);
+		// A clip of the model's own file says nothing of the kind.
+		editor.Run("selection.set", { { "asset", UUIDToJson(DeriveSubAssetHandle(model, "Animation/Wave")) } });
+		editor.Frames(6);
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Clip.Origin"));
 	}
 
 	TEST_CASE("A file of clips alone says so in the Asset tab, without a size, a preview or Add to Scene")
@@ -3220,6 +3246,34 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		CHECK(UI::ItemProbe::Find("AssetInspector.Reimport"));
 		for (const char* probe : { "AssetInspector.AddToScene", "AssetInspector.Thumbnail", "AssetInspector.Import.Size", "AssetInspector.Model.Meshes", "AssetInspector.Model.SizeWarning", "AssetInspector.Parts.Message" })
 			CHECK_MESSAGE(!UI::ItemProbe::Find(probe), probe);
+		// Of the import settings, those that change clips; and the clips by name, each a way to its own tab.
+		CHECK(UI::ItemProbe::Find("AssetInspector.Import.Scale"));
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Import.GenerateLODs"));
+		REQUIRE(UI::ItemProbe::Find("AssetInspector.Clips.Reach"));
+		REQUIRE(editor.Click("AssetInspector.Clips.Reach"));
+		CHECK(editor.FramesUntil([&]() { return editor.Context().GetInspectedAsset() == DeriveSubAssetHandle(clips, "Animation/Reach"); }));
+
+		// Its tile's menu offers no Add to Scene, and says why.
+		ContentBrowserPanel* browser = editor.Layer->GetPanels().Get<ContentBrowserPanel>(EditorPanels::c_ContentBrowser);
+		REQUIRE(browser);
+		editor.Layer->GetPanels().Focus(EditorPanels::c_ContentBrowser);
+		browser->SetCurrentDirectory("Models");
+		editor.Frames(4);
+		const std::optional<ContentBrowserPanel::ItemRect> tile = browser->FindItemRect(clips);
+		REQUIRE(tile);
+		editor.Harness.MoveMouse(ImVec2((tile->Min.x + tile->Max.x) * 0.5f, (tile->Min.y + tile->Max.y) * 0.5f));
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		CHECK(editor.FramesUntil([]() { return UI::ItemProbe::Find("ContentBrowser.Menu.AddToScene").has_value(); }));
+		REQUIRE(UI::ItemProbe::Find("ContentBrowser.Menu.AddToScene"));
+		CHECK_FALSE(UI::ItemProbe::Find("ContentBrowser.Menu.AddToScene")->Enabled);
+		CHECK(UI::ItemProbe::Find("ContentBrowser.Menu.AddToScene")->Text.find("holds only animations") != std::string::npos);
+		editor.Harness.SetKey(ImGuiKey_Escape, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Escape, false);
+		editor.Frames(2);
 
 		// A model with both keeps all of it.
 		editor.Run("selection.set", { { "asset", UUIDToJson(assets->FindAssetByPath("Models/Arm.gltf")) } });

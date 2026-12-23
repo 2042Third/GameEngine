@@ -382,6 +382,42 @@ TEST_SUITE("Editor.ClipFiles")
 		CHECK(ModelClipFile::Deserialize(FileSystem::ReadBytes(harness.Clips).value())->Clips[0].Name == "Greeting");
 	}
 
+	TEST_CASE("Files of clips alone cannot be placed, and asset.info says what they hold instead of a size")
+	{
+		ModelClipHarness harness;
+		nlohmann::json document = CreateSkinnedArmDocument();
+		document.erase("meshes");
+		document.erase("skins");
+		document["nodes"][0] = { { "name", "Arm" } };
+		const std::filesystem::path file = CreateTemporaryDirectory("EditorModelClipAlone") / "Moves.gltf";
+		REQUIRE(FileSystem::WriteText(file, JsonUtils::Dump(document)));
+		std::string error;
+		const AssetHandle clips = harness.GetAssets().ImportExternalFile(file, "Models", &error);
+		REQUIRE_MESSAGE(clips.IsValid(), error);
+		const size_t steps = harness.Context.GetUndoStack().GetHistory().size();
+		for (const auto& [command, parameters] : { std::pair<const char*, nlohmann::json> { "prefab.instantiate", { { "prefab", UUIDToJson(clips) } } },
+			{ "asset.place", { { "asset", UUIDToJson(clips) }, { "ray", { { "origin", { 0, 5, 0 } }, { "direction", { 0, -1, 0 } } } } } } })
+		{
+			CAPTURE(command);
+			const EditorCommandResult refused = harness.Try(command, parameters);
+			CHECK_FALSE(refused.Success);
+			CHECK_MESSAGE(refused.Error.find("Moves holds only animations") != std::string::npos, refused.Error);
+		}
+		CHECK(harness.Context.GetUndoStack().GetHistory().size() == steps);
+		const nlohmann::json info = harness.Run("asset.info", { { "asset", UUIDToJson(clips) } });
+		CHECK(info["animationsOnly"] == 2);
+		CHECK_FALSE(info.contains("bounds"));
+		CHECK_FALSE(harness.Run("asset.info", { { "asset", UUIDToJson(harness.Model) } }).contains("animationsOnly"));
+
+		// With a camera it is worth placing.
+		document["cameras"] = nlohmann::json::array({ { { "type", "perspective" }, { "perspective", { { "yfov", 0.8 }, { "znear", 0.1 } } } } });
+		document["nodes"][0]["camera"] = 0;
+		REQUIRE(FileSystem::WriteText(harness.Clips.parent_path() / "Moves.gltf", JsonUtils::Dump(document)));
+		REQUIRE(harness.GetAssets().ReimportAsset(clips));
+		CHECK_FALSE(harness.Run("asset.info", { { "asset", UUIDToJson(clips) } }).contains("animationsOnly"));
+		CHECK(harness.Try("prefab.instantiate", { { "prefab", UUIDToJson(clips) } }).Success);
+	}
+
 	TEST_CASE("A change of a clip file holds what differs and applies both ways, beside other changes")
 	{
 		ModelClipFile before;
