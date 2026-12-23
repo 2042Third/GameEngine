@@ -430,8 +430,8 @@ endif()
 set_tests_properties(StrataTools.Soak PROPERTIES LABELS "tools" TIMEOUT 120)
 
 # The tool of CI's second GPU driver job (Tools/SecondGPU.py) reads its list, goes on after a case that crashes or hangs,
-# says what it had found when it is ended from outside, and fails on new failures, on known ones that pass and on names nothing
-# has any more: against a stand-in for StrataTests.
+# runs a case again alone that takes the machine's memory, says what it had found when it is ended from outside, and fails on
+# new failures, on known ones that pass and on names nothing has any more: against a stand-in for StrataTests.
 if(Python3_Interpreter_FOUND)
 	add_test(NAME StrataTools.SecondGPU
 		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/SecondGPU.py" --selftest)

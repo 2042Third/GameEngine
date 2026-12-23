@@ -35,7 +35,9 @@ also annotations, which can be read without the job's log (Tools/CIStatus.py ann
 standard library is used.
 
 On Linux the report also says how much memory each case's process held at most, and how little the machine had left at
-the worst moment, with the cases that ran then: a software driver's textures are the machine's own memory.
+the worst moment, with the cases that ran then: a software driver's textures are the machine's own memory. When less than
+c_SpareMegabytes are left, the case whose process holds the most is ended and runs again after all others, alone; one that
+takes the machine's memory alone too has failed. Without that the kernel ends some program, and a hosted runner with it.
 
 A run that is told to stop (SIGTERM, SIGINT) ends its suites and reports what it had found, which suites had finished and
 which cases were running. report.json is written anew every few seconds meanwhile, so that a run that was killed without
@@ -83,6 +85,8 @@ c_LargestCount = 12
 # How often a waiting suite looks whether the run was told to stop, and how often the watch samples and writes.
 c_PollSeconds = 0.5
 c_WatchSeconds = 1.0
+# What the machine keeps free: about what the suites, side by side, take between two looks at the memory.
+c_SpareMegabytes = 2048
 # GitHub keeps 4096 bytes of an annotation's message and 10 annotations of a kind per step.
 c_MaxAnnotationBytes = 3900
 c_MaxAnnotations = 9
@@ -226,6 +230,15 @@ def read_kilobytes(path):
         return {}
 
 
+def read_machine():
+    """The machine's memory in MB; nothing where /proc does not tell."""
+    machine = read_kilobytes('/proc/meminfo')
+    if 'MemAvailable' not in machine:
+        return {}
+    return {'total': machine.get('MemTotal', 0) // 1024, 'available': machine['MemAvailable'] // 1024,
+            'swapUsed': (machine.get('SwapTotal', 0) - machine.get('SwapFree', 0)) // 1024}
+
+
 def reset_peak(process):
     """Has the kernel count a process's peak of memory (VmHWM) anew from here on. Where it cannot, the peak is that of
     the process so far."""
@@ -275,19 +288,32 @@ class SuiteRun:
         self.deadline = deadline
         self.ending = ending
         self.results = [{'suite': suite, 'case': name, 'result': 'not run', 'seconds': 0.0, 'megabytes': 0, 'failures': [],
-                         'skipped': '', 'ended': False}
+                         'skipped': '', 'ended': False, 'postponed': ''}
                         for name in cases]
         self.problems = []
         self.errors = {}
         self.lock = threading.Lock()  # Of errors, which the watch reads while the suite runs
         self.current = None  # (process, result, start) of the case that runs
         self.finished = False
+        self.short = None  # The result of the case to end for the memory it holds, and what the report says of it
+        self.postponed = []  # The indices of the cases that were ended for that and run again, alone
+        self.alone = False
 
     def run(self):
         with open(self.log, 'wb') as log:
             first = 0
             while first < len(self.cases) and time.monotonic() < self.deadline and not self.ending.reason:
-                first = self.run_from(first, log)
+                first = self.run_from(first, len(self.cases), log)
+        self.finished = all(result['result'] not in ('not run', 'running') for result in self.results)
+        return self
+
+    def run_postponed(self):
+        """Runs the cases again that were ended for the memory they held, each in a process of its own."""
+        self.alone = True
+        with open(self.log, 'ab') as log:
+            for index in self.postponed:
+                if time.monotonic() < self.deadline and not self.ending.reason:
+                    self.run_from(index, index + 1, log)
         self.finished = all(result['result'] not in ('not run', 'running') for result in self.results)
         return self
 
@@ -298,9 +324,9 @@ class SuiteRun:
             process, result, _ = current
             result['megabytes'] = max(result['megabytes'], read_kilobytes('/proc/%d/status' % process.pid).get('VmHWM', 0) // 1024)
 
-    def run_from(self, first, log):
-        """Runs the cases from the index on, in one process. Returns the index to go on with."""
-        command = self.tests + ['--test-suite=' + self.suite, '--first=%d' % (first + 1), '--last=%d' % len(self.cases),
+    def run_from(self, first, last, log):
+        """Runs the cases from the index first up to last, in one process. Returns the index to go on with."""
+        command = self.tests + ['--test-suite=' + self.suite, '--first=%d' % (first + 1), '--last=%d' % last,
                                 '--no-intro=true', '--no-breaks=true']
         if self.excluded:
             command.append('--test-case-exclude=' + ','.join(escape_filter(name) for name in self.excluded))
@@ -343,6 +369,9 @@ class SuiteRun:
             if self.ending.reason:
                 ended = 'time'
                 break
+            if running and self.short and self.short[0] is self.results[index]:
+                ended = 'memory'
+                break
             limit = min(started + allowed, self.deadline)
             try:
                 line = lines.get(timeout=min(c_PollSeconds, max(0.0, limit - time.monotonic())))
@@ -360,7 +389,7 @@ class SuiteRun:
             if event == 'test case':
                 if not text.startswith(self.suite + c_Separator):
                     continue
-                expected = traced_name(self.suite, self.cases[index + 1]) if index + 1 < len(self.cases) else 'the end'
+                expected = traced_name(self.suite, self.cases[index + 1]) if index + 1 < last else 'the end'
                 if text != expected:
                     self.problems.append('%s: "%s" ran where "%s" was expected: no result after it can be told apart' % (self.suite, text, expected))
                     ended = 'order'
@@ -403,7 +432,13 @@ class SuiteRun:
         if ended in ('time', 'order') or self.ending.reason:
             if running:
                 self.results[index]['seconds'] = time.monotonic() - started
-            return len(self.cases)
+            return last
+        if ended == 'memory' and not self.alone:
+            result = self.results[index]
+            result.update({'result': 'not run', 'postponed': self.short[1], 'failures': [], 'skipped': ''})
+            self.short = None
+            self.postponed.append(index)
+            return index + 1
         with lock:
             last_lines = ' | '.join(line for line in tail if line)
         if running:
@@ -412,19 +447,20 @@ class SuiteRun:
             result['ended'] = True
             result['seconds'] = time.monotonic() - started
             result['failures'].append('ran longer than %d s and was ended' % self.case_seconds if ended == 'case'
+                                      else 'was ended, though it ran alone: ' + self.short[1] if ended == 'memory'
                                       else 'ended the program (exit code %s): %s' % (process.returncode, last_lines[-c_MaxFailureCharacters:]))
             return index + 1
-        if index + 1 < len(self.cases):
+        if index + 1 < last:
             # No case ran when the program ended: a new process would end the same way when this one ran none at all.
             what = 'the program ended' if not ended else 'the program was ended after %d s' % allowed
             self.problems.append('%s: %s between two cases (exit code %s): %s'
                                  % (self.suite, what, process.returncode, last_lines[-c_MaxFailureCharacters:]))
-            return index + 1 if index >= first else len(self.cases)
-        failed = any(result['result'] == 'failed' for result in self.results[first:])
+            return index + 1 if index >= first else last
+        failed = any(result['result'] == 'failed' for result in self.results[first:last])
         if process.returncode != (1 if failed else 0):
             self.problems.append('%s: the program ended with exit code %s after its last case: %s'
                                  % (self.suite, process.returncode, last_lines[-c_MaxFailureCharacters:]))
-        return len(self.cases)
+        return last
 
 
 def judge(plan, tests, runs):
@@ -432,7 +468,9 @@ def judge(plan, tests, runs):
     known, unsteady = tests['KnownFailures'], tests['Unsteady']
     results = [result for run in runs for result in run.results]
     report = {'counts': {}, 'excluded': plan.excluded_count, 'new': [], 'known': [], 'unsteady': [], 'fixed': [], 'notRun': [], 'running': [],
-              'skipped': [], 'problems': list(plan.stale), 'finished': [suite_line(run, tests) for run in runs if run.finished],
+              'skipped': [], 'postponed': ['%s: %s' % (case_key(result['suite'], result['case']), result['postponed'])
+                                           for result in results if result['postponed']],
+              'problems': list(plan.stale), 'finished': [suite_line(run, tests) for run in runs if run.finished],
               'results': results}
     errors = {}
     for run in runs:
@@ -483,15 +521,18 @@ def suite_line(run, tests):
 
 
 class Watch:
-    """While a run goes on: samples the memory of the running cases and of the machine, and keeps report.json at what the
-    run has found so far, for whoever finds it after the run was killed."""
+    """While a run goes on: samples the memory of the running cases and of the machine, has the largest case ended when the
+    machine runs short, and keeps report.json at what the run has found so far, for whoever finds it after the run was
+    killed."""
 
-    def __init__(self, plan, tests_list, runs, directory, began):
+    def __init__(self, plan, tests_list, runs, directory, began, machine):
         self.plan = plan
         self.tests_list = tests_list
         self.runs = runs
         self.path = os.path.join(directory, 'report.json')
         self.began = began
+        self.machine = machine
+        self.shortened = None  # (run, current) of the case that was told to end for its memory: until it has, no other is
         self.memory = {}
         self.over = threading.Event()
         self.thread = threading.Thread(target=self.watch, daemon=True)
@@ -505,26 +546,41 @@ class Watch:
         self.thread.join()
 
     def watch(self):
+        written = float('-inf')
         while True:
             self.sample()
-            try:
-                self.write(self.report(complete=False))
-            except OSError:
-                pass  # The next one is due soon: Windows replaces no file that somebody reads, and a full disk may get room
-            if self.over.wait(c_WatchSeconds):
+            if time.monotonic() - written >= c_WatchSeconds:
+                try:
+                    self.write(self.report(complete=False))
+                except OSError:
+                    pass  # The next one is due soon: Windows replaces no file that somebody reads, and a full disk may get room
+                written = time.monotonic()
+            if self.over.wait(c_PollSeconds):
                 return
 
     def sample(self):
         for run in self.runs:
             run.measure()
-        machine = read_kilobytes('/proc/meminfo')
-        if 'MemAvailable' not in machine:
+        machine = self.machine()
+        if not machine:
             return
-        available = machine['MemAvailable'] // 1024
+        available = machine['available']
         if not self.memory or available < self.memory['leastAvailable']:
-            self.memory = {'total': machine.get('MemTotal', 0) // 1024, 'leastAvailable': available,
-                           'swapUsed': (machine.get('SwapTotal', 0) - machine.get('SwapFree', 0)) // 1024,
+            self.memory = {'total': machine['total'], 'leastAvailable': available, 'swapUsed': machine['swapUsed'],
                            'atMinute': (time.monotonic() - self.began) / 60.0, 'running': self.running()}
+        if self.shortened:
+            run, told = self.shortened
+            if run.current is told:
+                return
+            self.shortened = None
+        if available >= c_SpareMegabytes:
+            return
+        held = [(read_kilobytes('/proc/%d/status' % current[0].pid).get('VmRSS', 0) // 1024, run, current)
+                for run, current in [(run, run.current) for run in self.runs] if current]
+        if held:
+            megabytes, run, current = max(held, key=lambda entry: entry[0])
+            run.short = (current[1], 'its process held %d MB when the machine had %d MB left' % (megabytes, available))
+            self.shortened = (run, current)
 
     def running(self):
         lines = []
@@ -555,7 +611,8 @@ class Watch:
         os.replace(self.path + '.new', self.path)
 
 
-def run_list(tests, tests_list, directory, only=None, jobs=2, case_seconds=300.0, minutes=0.0, quiet=False, ending=None):
+def run_list(tests, tests_list, directory, only=None, jobs=2, case_seconds=300.0, minutes=0.0, quiet=False, ending=None,
+             machine=read_machine):
     os.makedirs(directory, exist_ok=True)
     ending = ending or Ending()
     began = time.monotonic()
@@ -565,12 +622,17 @@ def run_list(tests, tests_list, directory, only=None, jobs=2, case_seconds=300.0
             for suite, cases in plan.suites.items()]
     # The suites with the most cases first: a long one started last would run alone at the end.
     runs.sort(key=lambda run: -len(run.cases))
-    with Watch(plan, tests_list, runs, directory, began) as watch:
+    with Watch(plan, tests_list, runs, directory, began, machine) as watch:
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as executor:
             for done, future in enumerate(concurrent.futures.as_completed([executor.submit(run.run) for run in runs]), 1):
                 line = suite_line(future.result(), tests_list)
                 if not quiet:
                     print('[%d/%d] %s' % (done, len(runs), line), flush=True)
+        for run in runs:
+            if run.postponed:
+                line = suite_line(run.run_postponed(), tests_list)
+                if not quiet:
+                    print('[%d alone] %s' % (len(run.postponed), line), flush=True)
     report = watch.report(complete=True, problems=['the run was ended from outside by %s after %.1f minutes'
                                                    % (ending.reason, (time.monotonic() - began) / 60.0)] if ending.reason else ())
     watch.write(report)
@@ -644,6 +706,7 @@ def print_report(report, tests):
                 ('error', 'Cases that did not run', describe_not_run(report)),
                 # A run that got to its end names what is missing instead.
                 ('notice', 'Suites that had finished', report['finished'] if report['running'] or report['notRun'] else []),
+                ('notice', 'Ended for the memory they held, to run again alone after the others', report['postponed']),
                 ('notice', 'Memory', describe_memory(report)),
                 ('notice', 'Skipped', report['skipped']),
                 ('notice', 'Errors logged most', report['errors'])]
@@ -782,6 +845,7 @@ def fake_tests(arguments):
                 print('waits', flush=True)
         if name == 'holds much':
             held = bytearray(b'x' * (c_FakeMegabytes << 20))
+            time.sleep(5.0)  # Long enough for the watch to see it, also on a busy machine
             del held
         if name == 'traces rays':
             trace('skipped', 'no ray tracing')
@@ -1014,6 +1078,48 @@ def selftest():
             check(report['memory'].get('total', 0) > report['memory'].get('leastAvailable', 0) > 0, 'memory of the machine: %s' % report['memory'])
             check(report['largest'][0] == 'GPU.Memory / holds much %d MB' % held['holds much'] and len(describe_memory(report)) == 2,
                   'memory: %s' % report['largest'])
+
+        # A machine that runs short of memory: the case that holds it is ended and runs again after the others, alone. When it
+        # is short then too, the case has failed.
+        def make_machine(out, times):
+            """A machine that is short of memory once each time that the case runs which holds much, for its first so many runs."""
+            shortages = []
+
+            def read():
+                try:
+                    with open(os.path.join(out, 'report.json'), encoding='utf-8') as file:
+                        report = json.load(file)
+                except (OSError, ValueError):
+                    return {}
+                # The report is up to a second old: a run of the case counts once the one before was seen to have ended.
+                short = 'GPU.Memory / holds much' in report['running'] and len(report['postponed']) == len(shortages) < times
+                if short:
+                    shortages.append(report['minutes'])
+                return {'total': 9000, 'available': 10 if short else 8000, 'swapUsed': 0}
+
+            return read
+
+        for times, expected in ((1, {'passed': 4, 'skipped': 1}), (2, {'passed': 3, 'skipped': 1, 'failed': 1})):
+            out = os.path.join(directory, 'short%d' % times)
+            report = run_list(tests, whole, out, only=['GPU.Memory', 'GPU.Good'], jobs=1, quiet=True, machine=make_machine(out, times))
+            check(report['counts'] == expected and len(report['postponed']) == 1 and 'GPU.Memory / holds much: its process held' in report['postponed'][0]
+                  and 'the machine had 10 MB left' in report['postponed'][0], 'short of memory %d times: %s, %s' % (times, report['counts'], report['postponed']))
+            check(report['passed'] == (times == 1) and not report['problems'] and not report['running'], 'short of memory %d times: %s' % (times, report['problems']))
+            check(times == 1 or 'though it ran alone' in failures_of(report, 'GPU.Memory / holds much'), 'short of memory: %s' % failures_of(report, 'GPU.Memory / holds much'))
+
+        # While the case that was told to end has not, no other is; one that ended by itself just then does not stop the next.
+        process = subprocess.Popen(itself + ['--fake-tests'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        suite = SuiteRun(tests, 'GPU.Memory', ['first', 'second'], [], directory, 1.0, 0.0, Ending())
+        watch = Watch(None, None, [suite], directory, time.monotonic(), lambda: {'total': 1000, 'available': 10, 'swapUsed': 0})
+        told = []
+        for result in (suite.results[0], suite.results[0], suite.results[1]):
+            if not suite.current or suite.current[1] is not result:
+                suite.current = (process, result, 0.0)
+            suite.short = None
+            watch.sample()
+            told.append(suite.short[0]['case'] if suite.short else '')
+        process.wait(timeout=60)
+        check(told == ['first', '', 'second'], 'told to end for memory: %s' % told)
 
         # What the list calls known fails and nothing else does: the run passes.
         settled = load({'KnownFailures': [{'Reason': 'r', 'Cases': ['GPU.Bad / fails as known', 'GPU.Bad / fails anew']}]})
