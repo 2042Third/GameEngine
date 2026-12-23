@@ -85,6 +85,11 @@ A **trigger** stays set until the transition that tests it fires (or a clip it r
 happens, and the graph uses it once. Link parameter nodes (category Parameters: `FloatParameter` and so on) wherever their
 value is needed.
 
+**Parameters that follow the character.** A Float can take its value from how the character moves: in the column
+**Follows** choose **Speed Forward**, **Speed to the Right** (negative to the left) or **Speed**, in metres per second. No
+script is needed, and turning, slopes and moving platforms are taken into account. As soon as a script sets such a
+parameter, the script's value counts. In the preview the character stands, so drag the value yourself.
+
 The robot's parameters are `Speed` (Float), `Grounded` (Bool), `Jump`, `Wave` and `ThumbsUp` (Triggers) and `Dance`
 (Bool).
 
@@ -120,6 +125,12 @@ it swings forward past the other. Only the order and names must match between cl
 A clip setup also says whether graphs may loop the clip and use its root motion (the **Loop** and **Root Motion** chips
 on the Clip Timeline's toolbar). In the graph, a `Clip` node plays either a clip or a clip setup; pick the setup to get
 its events.
+
+**Clips from Blender bring their steps along.** When a walk, run or strafe that repeats comes from Blender, Strata measures
+when its feet land and how much ground they cover. Such a clip keeps in step with the others and raises a `Footstep`
+event at each landing without a setup, and so does its mirror image. The clip's Asset tab says what was found, for
+example "Steps left, covering 2.50 of the model's units a second", or why a clip has no steps (it does not repeat, covers
+no ground, or never lifts a foot). A setup you make for it wins.
 
 The robot's walk and run each have a `Feet` sync track and a `Footsteps` track of `Footstep` moments, and its running
 jump a `Feet` track whose `LeftFootDown` is the landing.
@@ -169,6 +180,25 @@ the walk goes on with its feet where the jump left them. `Dance` plays while the
 - `FloatEase` smooths a number before a blend reads it (the robot eases `Speed` over a quarter second), `SpeedScale`
   and `DurationScale` change how fast their input plays, and the selector nodes (`Selector`, `ParameterizedSelector`,
   `ClipSelector`) pick one of several inputs when they start (an idle variant chosen by a parameter).
+
+### Letting a character strafe
+
+Open the Asset tab of a clip that steps to the side (from Blender, or its mirror image) and press **Use for Movement**, with
+the character in the open scene. Strata puts the clip into the state of its graph that blends by speed: the blend goes by
+direction from then on, with Idle in the middle, walk and run ahead and the new clip on its side. Two parameters, `Side`
+and `Forward`, follow the character by themselves. It is one step to undo, and what you see walking ahead stays as it was.
+Do the same with the clip for the other side and with a walk back; a clip that goes the same way as one already there takes
+its place. In the **Parameters** panel turn on **Preview** and drag `Side` to look at it.
+
+A graph built in another way is not changed: the clips get a state of their own, **Moving**, and you add the transitions.
+
+If the character's script always turns it to where it walks, it never moves to the side, and the strafe can never show.
+After a few seconds of play the Animation Graph panel says so. Let the script move the character without turning it, for
+example while the player aims.
+
+**Match Ground Speed** (on a `Clip` node, in metres per second; 0 is off) plays the clip as fast as its own stride needs to
+cover that ground at the character's size, and the Properties panel says how fast that is. When you make the stride longer
+in Blender, the clip plays slower by itself and the feet still do not slide. Use for Movement sets it.
 
 A `Clip` node's **Speed** plays its clip faster or slower; the robot's walk and run play at 2 and 2.4 so that their feet
 roughly match the ground the controller covers. **Start Sync Event Offset** starts a clip at a later event of its sync
@@ -306,5 +336,6 @@ project's arm).
 - Not yet: ragdolls, aim and orientation warps, graphs that reference other graphs, float curves in clips, and
   retargeting clips between skeletons.
 - Foot sliding is matched by measurement, not removed: the ground speed a clip shows is its planted foot's speed in the
-  clip times the model's scale and the Clip node's **Speed**; set **Speed** so that it meets the character's. Clips whose
+  clip times the model's scale and the Clip node's **Speed**; **Match Ground Speed** sets the speed that meets it. Far from
+  a natural pace a clip looks hurried or slow: a strafe with a short stride suits slow aiming, not a run. Clips whose
   left and right steps differ still slide a little on one foot. Lock Feet removes sliding but needs root motion.

@@ -104,7 +104,7 @@ namespace
 		"animgraph.addComment", "animgraph.addNode", "animgraph.addState", "animgraph.addTransition", "animgraph.connect", "animgraph.create",
 		"animgraph.disconnect", "animgraph.layout", "animgraph.moveNodes", "animgraph.paste", "animgraph.removeNodes", "animgraph.renameBoneMask",
 		"animgraph.setBoneMask", "animgraph.setComment", "animgraph.setEntryState", "animgraph.setNodeProperties", "animgraph.setParameters",
-		"animgraph.setTransition",
+		"animgraph.setTransition", "animgraph.useClip",
 		"asset.createFolder", "asset.delete", "asset.deleteFolder", "asset.import", "asset.move", "asset.moveFolder", "asset.place", "asset.reimport",
 		"asset.setImportSettings",
 		"clip.addEvent", "clip.create", "clip.moveEvent", "clip.remove", "clip.removeEvent", "clip.rename", "clip.setEvents", "clip.setOptions", "clip.setSyncTrack",

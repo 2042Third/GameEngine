@@ -421,6 +421,8 @@ namespace Strata
 		if (metadata.Type == AssetType::AnimationClip && context.GetAssetManager())
 		{
 			next();
+			m_UseForMovement.Draw(panelContext, "AssetInspector.UseForMovement", std::span(&metadata.Handle, 1));
+			next();
 			if (UI::ToolbarButton("AssetInspector.SetUpEvents", Icons::Clapperboard, "Set Up Events", "Make a clip setup (.stclip) of this clip beside its "
 				"file: its events, sync track and how animation graphs play it, edited in the Clip Timeline (clip.create)"))
 			{

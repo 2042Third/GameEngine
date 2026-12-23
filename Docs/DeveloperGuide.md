@@ -2624,7 +2624,8 @@ keep their defaults):
 { "Strata": { "Format": "AnimationController", "Version": 2 },
   "AnimationController": {
     "Parameters": [ { "Name", "Type": "Float" | "Bool" | "Trigger" | "ID" | "Vector" | "Target",
-      "Default" (Float: number, Bool: bool, ID: string, Vector: [x, y, z]; none for Trigger and Target), "Group" } ],
+      "Default" (Float: number, Bool: bool, ID: string, Vector: [x, y, z]; none for Trigger and Target), "Group",
+      "Fill" (optional, Float only): "ForwardSpeed" | "SidewaysSpeed" | "Speed" } ],
     "BoneMasks": [ { "Name", "Default": weight of joints not listed, "Weights": [ { "Joint", "Weight": 0..1 or -1 (feather) } ] } ],
     "Graph": <graph> } }
 <graph> = { "Nodes": [ <node> ], "Links": [ { "From": node id, "To": node id or "$Result", "Pin": input or result name } ],
@@ -2687,7 +2688,10 @@ parameter nodes and `AnimationBlender` (files named in `ThirdPartyNotices.md`):
   (`AnimationPlayhead::AdvanceLooping`, `RootMotionMath`, shared by both): a graph playing one clip poses, moves and turns
   bit for bit as a version 1 state playing it (`Animation.Graph.Clip` compares them), so never change one player's time,
   sampling or root motion without the other. Properties: `Loop`, `SampleRootMotion`, `Speed` (negative plays backwards;
-  the duration is the clip's over `|Speed|`), `StartSyncEventOffset`, the list `GraphEvents` (Generic graph events every
+  the duration is the clip's over `|Speed|`), `StartSyncEventOffset`, `MatchGroundSpeed` (metres per second, 0: off: the
+  clip plays as fast as its stride takes for that speed at the entity's uniform scale, `ClipNode::ComputeMatchedSpeed`,
+  instead of at `Speed`, which then plays only clips without steps; a clip whose stride changes in Blender needs no new
+  number; with it off nothing changes, bit for bit), the list `GraphEvents` (Generic graph events every
   update); optional Bool inputs `PlayInReverse` (mirrors the playhead, so the pose stays) and `ResetTime`, read in
   unsynchronized updates only. A `TriggerParameter` linked straight to `ResetTime` is consumed when it restarts the clip
   (one `SetTrigger`, one restart); a Bool holds the clip at its start while true; a trigger reached through other value
@@ -2695,6 +2699,13 @@ parameter nodes and `AnimationBlender` (files named in `ThirdPartyNotices.md`):
   node's track. A clip of one pose goes 0 to 1 in its first update. Without a source (none named, missing, not a source)
   it registers nothing and says why (`GraphNode::DescribeProblem`, collected by `AnimationGraphInstance::GetProblems` when
   the instance is made and listed by `animation.info` as `problems`).
+- **Parameters that fill themselves** (`AnimationGraphParameter::Fill`, Floats only): while the game sets no value,
+  `AnimationSystem::FillGraphParameters` gives them the character's speed over the ground in its own space, metres per
+  second whatever its scale: `ForwardSpeed` (+z), `SidewaysSpeed` (to its right, -x, positive) or `Speed`. The velocity is
+  the character controller's above the animator less the ground's it stands on (a moving platform carries, it does not
+  walk), else how the entity is drawn to move, over 0.05 s; a jump to another place (over 50 m/s) is no motion. A value
+  the game or the debugger sets wins from then on, also over a reload. They change every frame, so ease them with
+  `Linear`: other curves start over at each change. The editor's preview fills none: there the preview values play.
 - **`ClipReferenceNode`** (`Graph/ClipReferenceNode.h`, Esoterica's `AnimationClipReferenceNode`) is the base of nodes
   that play one clip at a time (the Clip node, clip selectors): `HasClip`, `GetSource`, `GetClip`,
   `DisableRootMotionSampling`, `IsLooping` and `GetAverageLinearVelocity(context)` (the root's mean speed in the plane,
@@ -2996,7 +3007,17 @@ of Strata's own) build on the blend tasks above; each family registers from its 
 
 ### Animation clip setups
 
-Imported clips (glTF sub-assets) carry no events. A **clip setup** (`.stclip`, `AssetType::AnimationClipSetup`,
+**Clips from Blender carry their steps.** `ClipAnalysis` (Animation/ClipAnalysis.h) measures what the feet of a looping clip
+do: when each lands and passes the other, which way the character goes and the ground a planted foot covers
+(`ClipFacts`; x and z of the model's space, its units per second). The importer stores them in clips that came from
+Blender and in mirrored ones (`AnimationClip::GetFacts`, cooked version 2), which then are their own sync track and raise
+`Footstep` events; the model's own clips store none, so games that existed hear no new steps (`ClipAnalysis::Measure`
+measures those on demand, once per clip and skeleton). A clip that does not loop, covers no ground or never lifts a foot
+has no steps, and the reason is one sentence for people. A change of what it measures bumps `GltfImporter::GetVersion`
+and is checked against the robot's hand-made setups (`Animation.ClipAnalysis`, `Asset.ModelClips`). A clip setup wins over
+what its clip carries.
+
+Other imported clips (glTF sub-assets) carry no events. A **clip setup** (`.stclip`, `AssetType::AnimationClipSetup`,
 `Animation/AnimationClipSetup.h`) is Esoterica's clip descriptor without its resource compiler: it names an imported
 `AnimationClip` (its one reference, recorded by `AssetDependencies`), holds typed **event tracks** and says whether
 graphs may loop the clip and sample its root motion. Graphs play a setup in place of the bare clip; version 1
@@ -6365,7 +6386,15 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   results, the registry's node types, or with `nodeType` one of them, with their pins, properties and categories) and
   one command per edit of `Editor/AnimationGraphEdit`: `addNode`, `removeNodes`, `setNodeProperties`, `connect`,
   `disconnect`, `moveNodes`, `addState`, `addTransition`, `setTransition`, `setEntryState`, `setParameters`,
-  `setBoneMask`, `renameBoneMask`, `addComment`, `setComment` and `paste`. `addNode {connect: {from, pin?} | {to, pin}}`
+  `setBoneMask`, `renameBoneMask`, `addComment`, `setComment` and `paste`. `animgraph.useClip {controller, clips, as:
+  "Moving", state?}` (`Editor/AnimationGraphMovement`) puts clips that step where they belong: a state that blends clips
+  by speed with idle at 0 becomes a `Blend2D` by two parameters that fill themselves (`Side`, `Forward`), Idle in the
+  center, every clip where its feet go (within 15 degrees of an axis: on it) with `MatchGroundSpeed` at its distance and
+  `StartSyncEventOffset` at the foot phase the others start with. New clips go at the walk's pace (the slowest clip ahead), at most twice
+  and at least half their own at the character's scale (of an animator of the edited scene that plays the controller,
+  else what the graph's own numbers say); one within 0.5 m/s of another takes its place. A graph it does not understand
+  stays as it is and gets the clips in a state of their own (`added: false`, `notes`). In the editor it is the button
+  **Use for Movement** (`UI/UseForMovement`, one `UseForMovementButton` per place that shows such clips). `addNode {connect: {from, pin?} | {to, pin}}`
   links the node it makes in the same edit (one undo step): from an output into the new node's input (`pin`, else its
   first input of the type; a dynamic one is added), or from the new node's output into an input or result. Agents build
   graphs without positions, so an item added without `position` goes where it overlaps nothing, a gap around it
@@ -6455,7 +6484,7 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   Esoterica: parameters and bone masks with the Hierarchy, properties with the Inspector, validation and the debugger
   with the Console, so that no node holds more tabs than it shows) share that state and edit only through the animgraph
   commands, a drag of a value being one edit when it ends: `AnimationGraphParameters` (`setParameters`: add by type,
-  rename (with `renamed`), retype, default, group, delete, which lists the properties naming the parameter first and
+  rename (with `renamed`), retype, default, what a Float follows (`Fill`), group, delete, which lists the properties naming the parameter first and
   clears them with `clearUses` when the person confirms; the preview values are the editor's, kept by name and type
   across edits, never written: the graph editor's preview ([Graphs in the Animation
   system](#graphs-in-the-animation-system)) reads them with `GetPreviewValues` and `GetPreviewVersion`),
@@ -6480,6 +6509,11 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   the cached layout (at zoom 1 on its middle: `AnimationGraphCanvas::SetView`), and `AnimationGraph500NodesHoveredP95`
   the same with the mouse moving over it. Views hold the skeleton they built rows for weakly (never by its address,
   which a new skeleton may take).
+- **The hint that a strafe can never show:** a character whose script always turns it to where it walks never moves aside,
+  so clips to the side never play. `FacingWatch` (Animation) sees it in graphs with parameters that fill themselves: some
+  seconds of walking in clearly different directions, always ahead, with only short turns between. While the game plays the
+  Animation Graph panel says so (`AnimationSystem::AlwaysFacesItsWay`, probe `AnimationGraph.AlwaysTurns`) until the
+  character once moves aside for a second.
 - **Debug mode** (Esoterica's graph debugger): while the game plays, the animator selected (or the last one selected) that
   plays the shown controller is debugged (`AnimationDebugger::SetTarget`, every frame from the graph panels) and
   `AnimationGraphEditorState::GetDebugView` holds the update shown: the live one, a recorded one under review

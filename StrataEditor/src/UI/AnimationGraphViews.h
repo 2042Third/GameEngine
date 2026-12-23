@@ -40,6 +40,8 @@ namespace Strata
 		// Asks for setParameters with these parameters and the options given ("renamed", "clearUses").
 		void Request(std::vector<AnimationGraphParameter> parameters, nlohmann::json options = nlohmann::json::object());
 		void DrawDeleteQuestion(const AnimationGraphData& data);
+		// What a Float follows while the game sets no value (AnimationGraphParameter::Fill).
+		void DrawFill(const AnimationGraphData& data, size_t row, const std::string& key);
 	private:
 		UI::CommitTextField m_Text;
 		// The parameter whose deletion is asked about, and the properties that name it.
@@ -73,6 +75,8 @@ namespace Strata
 
 		void DrawSelection(AnimationGraphEditorState& state, const AnimationGraphDocument& document, Scene& scene);
 		void DrawNode(const AnimationGraphDocument& document, const AnimationGraphNode& node, Scene& scene);
+		// How fast a Clip node that matches the ground plays, for the character of the scene that plays the graph.
+		void DrawMatchedSpeed(const std::string& key, const AnimationGraphNode& node, Scene& scene);
 		void DrawState(const AnimationGraphDocument& document, const AnimationStateMachine& machine, const AnimationGraphState& state, Scene& scene);
 		void DrawTransition(const AnimationGraphDocument& document, const AnimationStateMachine& machine, const AnimationGraphTransition& transition, Scene& scene);
 		// Rows of properties; a finished change calls `commit` with {name: value}. Asset pickers take what the registry accepts
@@ -100,6 +104,7 @@ namespace Strata
 		std::optional<PendingEdit> m_Pending;
 		std::vector<AcceptedAssetTypes> m_AcceptedAssetTypes;
 		const Skeleton* m_Skeleton = nullptr; // The joints offered, during Draw only
+		AssetHandle m_Controller = UUID::Null();
 	};
 
 	// The Validation panel's contents (Esoterica's compilation log): what AnimationGraphValidation::Check finds, errors
