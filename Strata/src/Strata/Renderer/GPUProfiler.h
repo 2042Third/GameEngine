@@ -41,6 +41,9 @@ namespace Strata
 		// The decals' cluster lists (Scene/DecalClusters.comp), in frames with decals in view, from the dispatch to the next stage's
 		// start (registered last, so the stages before keep their ids)
 		FrameStageID Decals = c_InvalidFrameStage;
+		// The acceleration structures' builds and compactions (AccelerationStructures), in a command list of their own at the
+		// frame's start, in frames that build any (registered after the others for the same reason)
+		FrameStageID RayStructures = c_InvalidFrameStage;
 
 		static const RendererGPUStages& Get();
 	};
