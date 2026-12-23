@@ -887,7 +887,8 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 	# setEntryState, connect) on its own copy of the feature project, placed on a new entity and played: its state machine
 	# enters its entry state and takes the timed transition (animation.info's activeNodes). Then the character recipe of the
 	# strata-editor-automation skill on the arm: a clip setup with a Foot sync track, a Move Blend1D and a jump, a masked
-	# gesture layer whose any-state transition restarts its state, FootIK with knees, compiled and played in Move.
+	# gesture layer whose any-state transition restarts its state, FootIK with knees, compiled and played in Move. Last,
+	# a walker's two steps to the side put into a new graph (clip.analyze, animgraph.useClip) and played.
 	set(STRATA_ANIMATION_GRAPH_RUN_DIR "${CMAKE_CURRENT_BINARY_DIR}/AnimationGraphRun")
 	configure_file("${CMAKE_CURRENT_SOURCE_DIR}/Editor/AnimationGraphCommands.json.in" "${CMAKE_CURRENT_BINARY_DIR}/AnimationGraphCommands.json" @ONLY)
 	add_test(NAME StrataEditor.AnimationGraphCommands.Clean COMMAND "${CMAKE_COMMAND}" -E rm -rf "${STRATA_ANIMATION_GRAPH_RUN_DIR}")

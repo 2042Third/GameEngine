@@ -872,7 +872,8 @@ TEST_SUITE("Animation.Graph.StateMachine")
 			}
 			CHECK(fired == doctest::Approx(test.FiresAfter));
 		}
-		// A clip that matches the ground plays ahead whatever its Speed says, so it completes at its end: a second at twice its speed.
+		// A clip that matches the ground plays ahead whatever its Speed says, so the state's time goes on and it completes at its
+		// end: a second at twice its speed.
 		Json content = MachineContentJson("Step", Array({ ClipStateJson("Step", c_WalkHandle, Json::object(), { { "Loop", false }, { "Speed", -1.0 }, { "MatchGroundSpeed", 2.0 } }),
 			ClipStateJson("Idle", c_IdleHandle) }), Array({ TransitionJson("End", "Step", "Idle", { { "Duration", 0.0 } }, Array({ NodeJson("When", "StateCompletedCondition") }), "When") }));
 		const Ref<const AnimationGraphDefinition> definition = GraphTestHarness::Compile(content, GetCoreTestNodeRegistry());
@@ -886,6 +887,8 @@ TEST_SUITE("Animation.Graph.StateMachine")
 			REQUIRE(machine);
 			if (machine->GetActiveState() == 1)
 				completed = static_cast<float>(step) * 0.05f;
+			else
+				CHECK(machine->GetActiveStateNode()->GetNormalizedTime() == doctest::Approx(static_cast<double>(step) * 0.1).epsilon(0.01));
 		}
 		CHECK(completed == doctest::Approx(0.5f).epsilon(0.05));
 
