@@ -64,6 +64,7 @@ namespace Strata
 
 		// The fields (UTF-8), initialized from GameExportOptions.
 		std::string m_Directory;
+		std::string m_SuggestedDirectory; // What Open last suggested for it
 		int m_Width;
 		int m_Height;
 		bool m_Fullscreen;

@@ -114,10 +114,11 @@ namespace Strata
 		const Ref<Project>& project = context.Context.GetProject();
 		if (!project)
 			return;
-		if (m_Directory.empty())
+		// Beside the project and named after it, for as long as the person chooses no other folder.
+		if (m_Directory == m_SuggestedDirectory)
 		{
-			const std::filesystem::path projectDirectory = project->GetProjectDirectory();
-			m_Directory = UI::DisplayPath(projectDirectory.parent_path() / FileSystem::FromUTF8(FileSystem::ToUTF8(projectDirectory.filename()) + " Build"));
+			m_SuggestedDirectory = UI::DisplayPath(project->GetProjectDirectory().parent_path() / FileSystem::FromUTF8(project->GetConfig().Name + " Build"));
+			m_Directory = m_SuggestedDirectory;
 		}
 		// A finished export's outcome is shown until the dialog opens again.
 		if (!m_Exporting)

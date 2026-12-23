@@ -88,11 +88,15 @@ namespace Strata
 		// ProjectDialogs::GetDefaultLocation, the user's projects folder. Tests pass a temporary directory: what the user keeps
 		// in that folder must not change the names the dialogs suggest.
 		std::filesystem::path DefaultProjectLocation;
+		// Where games keep their players' data (EditorContextSpecification::PlayerDataDirectory): empty is not looked at.
+		std::filesystem::path PlayerDataDirectory;
 		// The toolchain script builds use instead of the engine's (EditorContextSpecification::ScriptBuild); UI tests build
 		// with a stand-in for CMake.
 		std::optional<ScriptBuildSettings> ScriptBuild;
 		// Where those builds look for a toolchain when they find one (EditorContextSpecification::ToolchainEnvironment).
 		std::function<Scope<ScriptToolchainEnvironment>()> ToolchainEnvironment;
+		// Where Blenders are looked for (EditorContextSpecification::Blenders); null: on this machine.
+		Ref<const BlenderMachine> Blenders;
 	};
 
 	// Built-in panel ids (EditorPanelRegistry).
@@ -200,6 +204,7 @@ namespace Strata
 		void DrawDiscardQuestion() override;
 		void ShowNewProjectDialog(const std::string& templateId) override;
 		void ShowOpenSampleDialog(const std::string& sampleId) override;
+		void ShowRenameProjectDialog() override;
 		void ShowOpenProjectDialog() override;
 		void ShowAboutDialog() override;
 		void ShowNewScriptDialog() override;
@@ -243,10 +248,16 @@ namespace Strata
 		void DrawBuildControls();
 		void DrawStatusBar();
 		// The keys of FindKeymapHintArea at the status bar's right, as many entries as fit after the pills.
-		void DrawKeyHints();
+		// `pillsEnd`: where the pills that stay end (screen pixels); the loading and saving pills after it move no hint.
+		void DrawKeyHints(float pillsEnd);
 		// The status bar's pills of the frame time and of assets; clicking them opens the Performance and Streaming panels.
 		void DrawFramePill();
 		void DrawAssetsPill();
+		// What loads for a while, after the pills that stay: the scan of the project's assets, a scene being opened, imports.
+		void DrawLoadingPill();
+		// Whether a pill this wide fits after what the status bar shows already: the pills that come and go take their compact
+		// form by it.
+		static bool FitsStatusBar(float width);
 		// "N bodies without collision" while the running game's physics world is at its growth limit with bodies waiting.
 		void DrawPhysicsPill();
 		// The status bar's pills of automation and scripts; true when the pill was clicked to show the Console.
@@ -275,6 +286,11 @@ namespace Strata
 		// while it waited.
 		void RunPendingReleaseAction();
 		void HandleShortcuts();
+		// After the panels drew: which undo step the field drag that is going on has recorded (`recordsBefore`: the stack's
+		// record count before they drew, so that steps commands record meanwhile are never taken for the drag's).
+		void TrackFieldDragStep(uint64_t recordsBefore);
+		// Undo during a field's drag: the value from before the drag, no undo step of it, and nothing else undone.
+		void CancelFieldDrag();
 		// Undo or Redo pressed while its step waits for play to stop: a toast that names the step and says why.
 		void NotifyWaitForPlay(bool redo);
 		void UpdateWindowTitle();
@@ -344,6 +360,7 @@ namespace Strata
 		EditorAutomation m_Automation;
 		// The animation graph editor's state, shared by its panels and the Scene view (bone mask colors).
 		Ref<AnimationGraphEditorState> m_AnimationGraph = CreateRef<AnimationGraphEditorState>();
+		bool m_FilePickerAvailable = false; // Whether the system's file picker may open (FileDialogs: a window, and it started)
 		// Declared before the panels that draw its pages.
 		EditorSettingsPageRegistry m_SettingsPages;
 		EditorPanelRegistry m_Panels;
@@ -371,7 +388,9 @@ namespace Strata
 		std::vector<std::shared_ptr<ScreenshotCapture>> m_ScreenshotsToRead; // Armed by their polls (editor.screenshot)
 		bool m_RecoveryDialogWasOpen = false; // Closed with an offer left: a toast says where to find it
 		float m_StatusBarHeight = 0.0f;       // Of the last frame, which the toasts stay above
+		uint64_t m_FieldDragStep = 0;         // The undo step the field drag that is going on recorded (its serial; 0: none)
 		bool m_StatusBarCompact = false;      // The pills show their compact texts (StatusPillText)
+		uint32_t m_LoadingPillImports = 0;    // The most imports pending since there were none, which the loading pill has room for
 		float m_StatusBarFullWidth = 0.0f;    // What the pills' full texts take side by side, summed as they are drawn
 
 		std::function<void()> m_PendingDiscardAction;
@@ -416,6 +435,9 @@ namespace Strata
 		// The automation pill's text, made again only when the connected clients change (EditorAutomation::GetClientsVersion).
 		std::string m_AutomationPillText;
 		std::string m_AutomationPillCompactText;
+		float m_AutomationPillWidth = 0.0f; // The slots they are drawn in, whoever is connected
+		float m_AutomationPillCompactWidth = 0.0f;
+		float m_AutomationPillFontSize = 0.0f; // The texts and slots were made for
 		std::vector<RpcClientInfo> m_AutomationClients;
 		uint64_t m_AutomationPillVersion = UINT64_MAX;
 		uint16_t m_AutomationPillPort = 0;

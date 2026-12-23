@@ -36,6 +36,10 @@ namespace Strata
 			const char* Name;
 		};
 
+		// How far the first look at a place (content that is wider and deeper than it is tall, or that stands in surroundings)
+		// looks down at least, in degrees.
+		constexpr float c_FirstLookDown = 25.0f;
+
 		constexpr std::array<LayoutInfo, 4> c_Layouts = { {
 			{ SceneLayout::Single, "single", "Single" },
 			{ SceneLayout::SideBySide, "sideBySide", "Side by Side" },
@@ -137,11 +141,13 @@ namespace Strata
 	bool SceneView::FrameScene(EditorContext& context, std::vector<AssetHandle>* outPendingMeshes)
 	{
 		Scene& scene = *context.GetActiveScene();
-		const AABB bounds = SceneBounds::GetSceneBounds(scene, outPendingMeshes);
+		bool hasSurroundings = false;
+		const AABB bounds = SceneBounds::GetContentBounds(scene, outPendingMeshes, &hasSurroundings);
 		if (!bounds.IsValid())
 			return false;
 		EditorCamera camera = m_Camera;
-		// The direction the game looks at the scene from is the one its author chose to show it; an axis view keeps its axis.
+		// The direction the game looks at the scene from is the one its author chose to show it, but never up from below, and a
+		// place from above: a player's level eye would look at the wall around it. An axis view keeps its axis.
 		if (camera.GetAxis() == SceneViewAxis::Free)
 		{
 			if (Entity primary = scene.GetPrimaryCameraEntity())
@@ -151,7 +157,11 @@ namespace Strata
 				if (length > 1e-6f && std::isfinite(length))
 				{
 					const glm::vec3 direction = forward / length;
-					camera.SetOrientation(glm::degrees(std::atan2(-direction.x, -direction.z)), glm::degrees(std::asin(std::clamp(direction.y, -1.0f, 1.0f))));
+					const glm::vec3 size = bounds.GetSize();
+					const bool isPlace = hasSurroundings || std::min(size.x, size.z) > size.y;
+					const float highest = isPlace ? -c_FirstLookDown : 0.0f;
+					const float pitch = std::min(glm::degrees(std::asin(std::clamp(direction.y, -1.0f, 1.0f))), highest);
+					camera.SetOrientation(glm::degrees(std::atan2(-direction.x, -direction.z)), pitch);
 				}
 			}
 		}

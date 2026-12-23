@@ -106,6 +106,7 @@ stays under 40,000 characters (the test `Docs.AgentGuide` fails beyond). How the
   - [View commands](#view-commands)
   - [Materials](#materials)
   - [Animation commands](#animation-commands)
+  - [Blender](#blender)
   - [Stepping a paused game](#stepping-a-paused-game)
   - [Simulated input](#simulated-input)
   - [Game UI commands](#game-ui-commands)
@@ -148,6 +149,7 @@ modules:
 | `StrataRuntime/` | Runtime executable that plays exported games (`GameRuntime`, drawn by `GameRenderer`): it runs the `.stgame` manifest next to it, or `--game <file>`; `--version` prints the engine's version and the build's commit and exits 0 before any game is looked for; `--headless` runs without window and GPU at 60 frames per second (servers, CI); `--frames N` stops after N frames (a count that is not a positive whole number exits 3, so a mistyped check cannot run forever); `--seconds S` stops at the frame by which the game played S seconds of game time (`GameRuntime::GetPlayedSeconds`: the fixed steps of its scenes from its start on, not the loading scene's; refused like `--frames`; with both, the first reached ends the run), the length of a check whose outcome depends on how far the game got (a picture, a tour), which a count of frames is not: the frame rate differs by machine and configuration; both keep every fixed step (no time dilation, and a frame longer than the scene's most steps per update, `Scene::GetMaxFixedSteps`, plays only the time they simulate, `GameRuntimeOptions::KeepEveryFixedStep`, so the scene's clock and its scripts' frame time agree with the steps counted); `--screenshot out.png` with `--frames N` or `--seconds S` saves the last frame (and fails the run when it shows the missing-camera message, or a black frame because the start scene still loads: scenes load in the background, the manifest's optional `LoadingScene` plays meanwhile); `--asset-budget-mb <n>` sets the GPU texture budget of the game's assets; `--resolution <width>x<height>` renders in a window of exactly that many pixels whatever the display's scale (instead of the manifest's window, which scales with the display; implies `--windowed`); `--quality <low|medium|high|ultra>` draws the run at a Graphics Quality preset and saves nothing (Custom, unknown names and `--headless` exit 3; "Quality settings"); `--perf-log <csv>` writes a row per frame (frame time, frame profiler stages, job threads, asset streaming and mip streaming, the upload queue, the device's memory and its staging, the process's private memory and its peak, the GPU's stages and busy time of the same frame, then a world's streaming and physics columns (capacity, then the last step: `PhysicsStepMs`, `PhysicsLibraryMs`, awake and sleeping bodies, contacts, recycled contacts, the fastest body's speed; [Physics instruments](#physics-instruments)) and what the renderer
 drew: draw calls, instances, triangles, visible and occluded proxies, instance uploads), then what the renderer and its device hold and have counted (the `Renderer.*` columns of [Soak runs](#soak-runs)), also headless; `--save-directory <dir>` keeps the game's save files there instead of the player's data directory (tests); `--help` prints the options (`c_Arguments`), and an argument it does not understand or a bad value ends the run with the problem and the usage on stderr and exit code 3, as in the editor (`Core/CommandLineOptions`: `FindUnknownArgument`, `FormatUsage`, `c_UsageExitCode`). Patch packs the manifest lists (`PatchPacks`) are mounted over the game's pack. |
 | `Samples/` | Games made through the editor by an AI agent, as projects (`.stproj`, `Assets/` with `.meta` files, `Scripts/`): `ThirdPerson`, `OpenWorld`, `PhysicsPlayground`, `Tetris` and `FirstPerson` (played and exported by the CTests `StrataEditor.ThirdPerson`, `StrataEditor.OpenWorld`, `StrataEditor.PhysicsPlayground`, `StrataEditor.Tetris` and `StrataEditor.FirstPerson`), each with `README.md`, `CREDITS.md` and `Picture.png` ([Samples](#samples): how they are made, credited and kept within budgets). `Samples.json` lists them; the build copies them next to the executables (`StrataSamples`), where the launcher's Open Sample and `project.openSample` offer them as copies. Open one in place only to change the sample: `StrataEditor --project Samples/<Game>`. |
+| `Blender/` | The scripts the editor runs in the person's Blender, under GPL-3.0-or-later (its `README.md`, [Blender](#blender)). |
 | `Tools/` | Standard-library Python tools: generators whose outputs are committed (`GenerateBrandAssets.py` draws the strata mark into `StrataEditor/Resources/Brand/`: PNGs, raw RGBA for the window icon, the `.ico` of the executables; `GenerateIslandTerrain.py` makes the Open World sample's island: its terrain tiles and palette, and the command script that scatters its vegetation; `GenerateBlueNoise.py` writes the sun shadows' 64x64 blue-noise tile, `Strata/src/Strata/Renderer/BlueNoise.h`, and `--check` verifies the committed one; `FitFilmic.py` fits the Filmic tone curve into `FilmicConstants.slang` and `FilmicConstants.h` (`--rewrite` writes both from the committed constants), `GenerateWhiteBalance.py` writes the white balance's locus, `Renderer/WhiteBalanceLocus.inl`, and `GenerateAreaTable.py` the morphological anti-aliasing's area table, `Renderer/MorphologicalAreaTable.inl`: see [Post-processing](#post-processing); `ConvertLTCTable.py` writes the rect lights' tables of linearly transformed cosines, `Renderer/LTCTable.inl`, value for value from the fit published with Heitz, Dupuy, Hill and Neubelt's "Real-Time Polygonal-Light Shading with Linearly Transformed Cosines" (2016; [ltc_code](https://github.com/selfshadow/ltc_code)'s `fit/results/ltc.js`, a pinned file it checks by hash), and its `selftest` verifies the committed file: CTest `StrataTools.LTCTable`), `PerfStability.py` (runs the perf tests repeatedly and reports how stable every metric is, see [Testing](#testing)), `PerfLock.py` (runs a command under the GPU lock or a build slot in the user's temporary directory, so that the measurements of agents run by one user never overlap and at most four builds run, serving waiters in a fair queue, see [Perf tests](#perf-tests); the command gets its standard streams, on Windows also a windowed program such as the editor, which Windows would otherwise start without any; `--selftest`: CTest `StrataTools.PerfLock`), `Soak.py` (runs a game or the editor for a long session and reports what grows and whether the device was lost, see [Soak runs](#soak-runs); `--selftest`: CTest `StrataTools.Soak`), `PhysicsSweep.py` (the physics tuning sweep over the settle scenes and the Physics Playground, see [Settling and the sweep](#settling-and-the-sweep)), `CompatLint.py` (compiles changed files with GCC 14 and LLVM 16, the compilers closest to CI's, without precompiled headers, before a push: AGENTS.md, "CI before main") and `CIStatus.py` (the state of a commit's CI runs and the failure annotations its jobs left, readable without a job log) and `LookDev.py` (pictures of fixed shots through headless editors and their comparison between builds, see [Look-dev harness](#look-dev-harness)). |
 | `Docs/` | Documentation of how the engine works, linked to the code: `README.md` (index), `Architecture.md` (targets and dependencies, modules, frame loop, threading, asset pipeline, streaming and residency, render scene, animation, scripting, editor, export and runtime), `Roadmap.md` (the pillars, the waves of workstreams and what each landed wave delivered; update its Status when a wave lands), `Manual/` (guides for people making games in the editor: `Scripting.md`), `Releases/` (the notes of each release, `<version>.md`, and the README of the release archives, `PackageReadme.md`). |
 | `.claude/skills/` | Task-specific skills for agents (build/test, adding components, script API, editor automation, making a game end to end: `strata-make-a-game`). |
@@ -363,7 +365,8 @@ holds it (`CMake/StrataPackaging.cmake`): the executables side by side, `StrataI
 build scripts with the installation's SDK and a toolchain it finds on the machine, see Scripting, "Building and loading
 scripts"), `README.md` (from `Docs/Releases/PackageReadme.md`), `ThirdPartyNotices.md`, `Samples/` (the sample games: about 14 MB of a
 compressed archive in wave 5, bounded by `Samples.Content`, see Samples), `Presets/` (the effect presets and their
-flipbooks the editor copies into projects, see VFX), the script SDK in
+flipbooks the editor copies into projects, see VFX), `Blender/` (the scripts the editor runs in the person's Blender,
+under their own license, see [Blender](#blender)), the script SDK in
 `StrataScriptCore/` (with glm's headers in `ThirdParty/glm`), `Docs/Manual/` and the skills for making games in
 `Skills/`. `cpack --config build/<preset>/CPackConfig.cmake -C Dist` packs it into
 `build/<preset>/Packages/Strata-<version>-<windows-x64|linux-x64|macos-arm64>.<zip|tar.gz>` (Linux executables
@@ -963,7 +966,11 @@ python -I Tools/Soak.py --out soak --timeout 43 -- build/windows/bin/Release/Str
   `STRATA_TEST_FAKE_CMAKE=succeed` it also stands in for CMake in script
   builds (`ScriptBuildSettings::CMake`), building nothing and printing the step it ran (`-- Fake CMake: -S` or
   `--build`); with `fail` it fails the build with an MSVC error and a warning in its output (diagnostics, the Problems
-  panel), with `fail-configure` the configure step with a CMake error.
+  panel), with `fail-configure` the configure step with a CMake error. `STRATA_TEST_FAKE_BLENDER=<version>` makes it stand
+  in for Blender ([Blender](#blender)): it tells that version, and runs a job by the job's own `"fake"` (`succeed`, `half`,
+  `noFile`, `refuse`, `noAnswer`, `fail`, `hang`, `flood`, `wait`); `hang` as the version never tells one.
+  `print-environment NAME...` prints variables of its environment
+  (`ProcessSpecification::Environment`).
 
 ### Feature test
 
@@ -1398,12 +1405,18 @@ setting is one registration, and no other code learns of it.
   game's identity (fields left out keep their values; `project.info` and `project.settings` report it as `game`): text of
   at most 128 characters without control characters, a version of one to four numbers up to 65535, and an icon that
   `GameIcon::FindSource` accepts from the asset's metadata alone (a texture of the project, not a sub-asset, whose source
-  is PNG, JPEG, TGA or BMP), else `InvalidParameters` naming the field. `project.open` and `project.openSample` report `settingsProblems`. While a
+  is PNG, JPEG, TGA or BMP), else `InvalidParameters` naming the field. `project.rename {name}` gives the project another
+  name (`Editor/ProjectRename.h`): the name in its file, the file's own name (`<name>.stproj`), and with them the exported
+  game's files and the folder its players' saves go into. The script module's name, which is internal, stays. The step
+  (`ProjectRenameAction`) sets a `ProjectIdentity`; the writer job moves the file and saves it, so there is always one
+  project file, and a name whose file exists already is refused. Saves the exported game left on this computer under the
+  old name (`FindSavesLeftBehind`, in `EditorContextSpecification::PlayerDataDirectory`; tests leave it empty) are
+  reported, never moved: they are the player's. `project.open` and `project.openSample` report `settingsProblems`. While a
   project is open the editor provides its sections as `IProjectSettings` (a provider the context owns for its life,
   forwarding to the open project's values).
 - **Changes are undo steps.** Every command that changes the project's settings (`project.setStartScene`,
-  `project.setExportSettings`, `project.setGameInfo`, `project.setSettings`, `project.setCollisionLayers`) records one
-  `ProjectSettingsAction` (`Editor/ProjectSettingsAction.h`,
+  `project.setExportSettings`, `project.setGameInfo`, `project.setSettings`, `project.setCollisionLayers`;
+  `project.rename` its own `ProjectRenameAction`) records one `ProjectSettingsAction` (`Editor/ProjectSettingsAction.h`,
   made with `ChangeProjectSettings` or `ChangeProjectSection`, which first refuse, on a copy, a change the project file
   could not be written with, such as one over its 1 MiB; a section's step keeps its stored entries,
   `ProjectSettingsValues::GetStoredEntry`, and puts them back with `RestoreStoredEntry`, also a value its section
@@ -1430,7 +1443,8 @@ right): the **Project Settings** panel (`Panels/ProjectSettingsPanel`, id `Proje
 beside the Scene view; File > Project Settings..., `editor.showPanel`), a panel so that it can stay open while the game
 plays, and the **Preferences** dialog ([Preferences](#preferences)).
 
-- **Pages.** The Project Settings window starts with the project's own fields: **Game** (the start scene,
+- **Pages.** The Project Settings window starts with the project's own fields: **Game** (the project's name with
+  **Rename...**, whose dialog warns about saves under the old name; the start scene,
   `project.setStartScene`, and the loading scene, `project.setExportSettings`, picked with the asset picker; the title,
   version, company and copyright, each running `project.setGameInfo` when its edit ends, and the icon, picked with the
   asset picker and shown as its thumbnail; the Export dialog sums them up with a link to the page) and
@@ -1440,7 +1454,8 @@ plays, and the **Preferences** dialog ([Preferences](#preferences)).
   whole value, and Reset to Defaults (`reset: true`). A complex section needs a *custom page* (`UI::SettingsPage`), which
   the editor UI registers in the `EditorSettingsPageRegistry` (`EditorLayer::GetSettingsPages`) under the section's id;
   `Editor.UI.ProjectSettings` fails for a complex section of the process's registry without one, so a section and its
-  page land together: the External Editor's (`ExternalEditorPage`, `UI/ScriptDialogs`) and Collision Layers
+  page land together: the External Editor's (`ExternalEditorPage`, `UI/ScriptDialogs`), Blender's (`UI/BlenderPage`,
+  [Blender](#blender)) and Collision Layers
   (`CollisionLayersPage`, [Collision layers](#collision-layers)). A simple section may register a custom page too, which
   then replaces the generic one (`EditorSettingsPageRegistry::CreatePage` prefers a registered page): **Graphics Quality**
   (`UI/GraphicsQualityPage`, the section `Renderer.Quality`) shows the presets as five chips and one table, a row per
@@ -1767,7 +1782,7 @@ section; the composition root runs it first, and Input is a module every engine 
 
 The person's preferences are the registry's *user* sections (`SettingsScope::User`): the editor's own (the external
 editor, `Editor.ExternalEditor`, the interface, `Editor.Interface`, the frame rate, `Editor.FrameRate`, and the Scene view's
-navigation, `Editor.Navigation`), registered by `EditorPreferences::RegisterSections` in the editor's `Extra`
+navigation, `Editor.Navigation`, and the person's [Blender](#blender), `Editor.Blender`), registered by `EditorPreferences::RegisterSections` in the editor's `Extra`
 registration (and the tests'), and any a module registers. They hold for every project and never reach a game.
 
 - **The store.** `Editor/EditorPreferences` keeps them in `<user data>/Strata/Preferences.json`
@@ -1806,7 +1821,8 @@ registration (and the tests'), and any a module registers. They hold for every p
 - **The external editor.** `ExternalEditorLauncher` reads and writes its command through the store (the section's value
   `{ "Command": ... }`); `STRATA_EXTERNAL_EDITOR` still wins. The section checks the template's form only; whether its
   program is there depends on the machine and the PATH the editor started with, so `script.setExternalEditor` (and the
-  External Editor page) check that when the person sets one.
+  External Editor page) check that when the person sets one. The person's Blender is kept the same way
+  ([Blender](#blender)).
 - **The frame rate.** `Editor.FrameRate` (`Editor/EditorFrameRate`, a simple section on the generic page, version 1)
   holds `IdleAfterSeconds` (0-3600, default 0.5; 0 never idles), `IdleFrameRate` (60, 30, 20, 15, 10 or 5; default 30),
   `UnfocusedIdleFrameRate` (60, 30, 15, 10 or 5; default 10) and `ActiveFrameRate` (Unlimited or 240, 165, 144, 120, 90 or 60;
@@ -3542,7 +3558,11 @@ connects first (`Enabled`, the bodies, `CollideConnected`), then its type's fiel
   (motor speeds and forces, targets, steering, a motor joint's velocities, a distance joint's length: a wheel that broke
   off stays off while the car's controller steers it) or a reactivation; a repair makes it at the joint entity's pose now.
 - **Reading and driving.** `IJointControl` (`Scene/SceneServices.h`, offered by `PhysicsSystem`) reads a joint's state,
-  bodies, coordinate along its axis, speed, force and torque (`GetJointState`) and its frames in world space
+  bodies, coordinate along its axis, speed, force and torque (`GetJointState`), of a driven hinge or slider the drive's
+  target and what it stands against at rest short of it (`GetJointDrive`: `Target`, `HeldBy`, from the normal and friction
+  impulses of the last step's contacts on its dynamic bodies, as torque about the axis or force along it; what presses
+  comes before what only drags; it walks those contacts, so ask for a joint someone looks at, not for every joint each
+  step), and its frames in world space
   (`GetJointFrames`), breaks and repairs joints, and grabs bodies: `Grab` holds a dynamic body by a point with an
   entity-less kinematic body that moves to the target every box3d step (`MoveGrab`) and a motor joint to the point, as
   box3d's samples drag with the mouse (7.5 Hz, damping ratio 1, at most a hundred times the body's weight, angular friction
@@ -3600,7 +3620,7 @@ connects first (`Enabled`, the bodies, `CollideConnected`), then its type's fiel
   dynamic body), shared by the command and the menus, so a menu item is disabled for exactly what the command refuses;
   `properties` keys are matched as `component.set` matches them (any case) and never name the bodies.
   **`physics.jointState`** (Query, results follow the session) answers the setup of each joint and, while running,
-  `IJointControl::GetJointState`; **`physics.breakJoint`** and **`physics.repairJoint`** (Session) act on the running game
+  `IJointControl::GetJointState` and `GetJointDrive`; **`physics.breakJoint`** and **`physics.repairJoint`** (Session) act on the running game
   only. The UI calls them: `Panels/JointConnectMenu` draws "Connect with Joint" and "Connect as Joint Chain" in the Scene
   view's context menu and the Entity menu (selection order, the primary active, the toolbar's pivot: Cursor for Cursor,
   ActiveElement, else MedianPoint), then selects the joints with the move gizmo; `ViewportConnectMenuTool` opens it on
@@ -4611,8 +4631,7 @@ editor, previewed in the Scene view while the scene is edited.
     frame its window appears in), a failed automation start (`--no-automation` is shown as off), scripts that scenes use
     but are not built (click to build), failed or crashed (click to see the Problems panel), assets that failed to load or
     pools close to or over their budget (the assets pill,
-    `N ready · M streaming · <pool> X/Y MB` for the pool closest to its budget, `GetMostPressuredPool`, after
-    `K importing` while imports run (`editor.status` has the count as `assets.importing`), in Sulfur from
+    `N ready · M streaming · <pool> X/Y MB` for the pool closest to its budget, `GetMostPressuredPool`, in Sulfur from
     85% of it and Cinnabar beyond it or on failures; click to open the Streaming panel), bodies of the running game
     without collision (`N bodies without collision`, Cinnabar, only while its physics world is at its growth limit with
     bodies waiting; click to open the Streaming panel's Physics section, scrolled into view). The frame pill (`ms · FPS · J
@@ -4620,9 +4639,17 @@ editor, previewed in the Scene view while the scene is edited.
     numbers (the work time to 999.9 ms, the rate to 9999 FPS, the jobs to 999 in slots, see the Editor UI rules) and shows
     idle as a moon in place of its gauge (its tooltip's last line says which), so the pills after it never move as the
     rate goes between idle and full. The pills of other numbers that change while they show keep one width the same way:
-    the assets pill (the counts in slots as wide as the registered count, the memory in one as wide as the largest
-    budget, the pool's name and budget in slots as wide as the widest of theirs; the scan, scene open and import parts
-    before them come and go at their own widths), the saving pill's percent and the build's seconds. Where the pills'
+    the assets pill (the counts in slots as wide as the registered count, at least four digits, the memory in one as wide
+    as the largest budget, the pool's name and budget in slots as wide as the widest of theirs), the automation pill
+    (one width whoever is connected, as `StrataCLI call` connects for each command; a longer name than the usual ones is
+    shortened, the tooltip has it whole), the state pill (as wide as the widest state), the loading and saving pills'
+    percents and the build's seconds. **Nothing that stays moves when a pill comes or goes:** the pills that always
+    show (state, frame, assets, automation, scripts) come first, then those that show while something needs attention
+    (bodies without collision, held inputs, errors), and last what happens for a moment, the loading pill
+    (`DrawLoadingPill`, `Status.Loading`: the asset scan, a scene being opened, `K importing`, which `editor.status` has as
+    `assets.importing`) and the saving pill. These two take the room the others leave (`FitsStatusBar`: compact where the
+    full text does not fit) and do not count towards the others' compact texts; the key hints at the right end keep their
+    place too (below). `HarnessEditor::MeasureStatusPlaces` lets a test check all of it. Where the pills'
     full texts do not fit side by side (a window about 1,000 points wide with every stream's pill) they all show compact
     ones, until the full ones fit with a margin again (`EditorLayer::StatusPillText`: who is connected without the port,
     the class count without the module, how many controls are held, no memory or jobs; the tooltips keep the details): a
@@ -4630,7 +4657,7 @@ editor, previewed in the Scene view while the scene is edited.
     Panels collect what the status bar shows about them in `OnUpdate`, which runs while they are closed.
     Widgets drawn every frame write tooltips that take work (formatted statistics) only while they show
     (`UI::IsTooltipDue`). `editor.showPanel {panel, scripts?, search?}` (registered by
-    `EditorLayer`, like `editor.showDialog {dialog: "export" | "newProject" | "openSample" | "recovery" | "newScript" |
+    `EditorLayer`, like `editor.showDialog {dialog: "export" | "newProject" | "openSample" | "renameProject" | "recovery" | "newScript" |
     "preferences" | "externalEditor" | "shortcuts" | "about", section?}`, the commands of the window itself) opens a docked panel and
     brings it to the front, so agents can show the person what they look at (`scripts`: the Content Browser's Scripts
     root or its asset folders; `search`: the Hierarchy's search text, as if typed, e.g. a world's `l:Props`;
@@ -4813,7 +4840,7 @@ editor, previewed in the Scene view while the scene is edited.
   registry's, so it needs no `MayDefer` (and `editor.batch`, an Edit command, is deferred whole). Session queries
   (`editor.status`, `editor.wait`, `editor.perf`, `log.read`, `scene.loadStatus`) answer at once; `editor.status`'s
   `assets.scanning` reports `{phase, done, total}` (null when no scan runs). UI code that runs a command at once
-  (`RunEditorCommand`) refuses it meanwhile with `EditorCommandRegistry::DescribeAssetScanWait`'s reason; the assets pill
+  (`RunEditorCommand`) refuses it meanwhile with `EditorCommandRegistry::DescribeAssetScanWait`'s reason; the loading pill
   and the Content Browser show the scan (`FormatAssetScan`).
 
 ### No silent data loss
@@ -4895,7 +4922,8 @@ editor, previewed in the Scene view while the scene is edited.
   shortcuts and the Edit menu, `CanUndoTo` the Activity panel's Undo to here; a shortcut pressed for a step that waits
   posts a toast with that reason, a greyed Edit menu item shows it on hover, and the play banners say that asset edits
   stay after Stop. Continuous edits merge
-  into one step (`EditorAction::MergeWith`); a merged step that ends where it started (`IsNoOp`) is dropped. Capturing
+  into one step (`EditorAction::MergeWith`); a merged step that ends where it started (`IsNoOp`) is dropped, and what could be redone
+  before it can be again. Capturing
   reads cached sibling positions and applying a step removes and places entities in batches (`Scene::DestroyEntities`,
   `Scene::PlaceEntities`), so edits of many entities in long sibling lists stay linear. Commands that act on several
   entities take `entities` (besides `entity` where one was taken before) and record one step: `entity.setParent {entities,
@@ -5486,7 +5514,13 @@ editor, previewed in the Scene view while the scene is edited.
   repeat that does nothing posts a "Nothing repeated" notification); Alt+G, Alt+R and Alt+S clear the
   selection's position, rotation and scale with one `component.set` each.
 - **Shortcuts:** `EditorLayer` handles the global ones (Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S, Ctrl+O,
-  Ctrl+P, Ctrl+B; `Route::Global`). Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
+  Ctrl+P, Ctrl+B; `Route::Global`). Undo or Escape while the mouse drags a field cancels that drag and undoes nothing else
+  (`UI/FieldDrag.h`, `EditorLayer::CancelFieldDrag`): the step the drag recorded so far is dropped, not left to redo
+  (`EditorContext::DropLatestStep`), what could be redone before the drag can be again (`UndoStack` keeps the actions a
+  step cut off until the step can no longer merge), and
+  the field gives back the value it started from as a `PropertyEditResult` with `Cancelled` (a view that commits when an
+  edit is `Finished` commits nothing then). `DrawPropertyWidget` tracks its fields; a field drawn with ImGui itself calls
+  `FieldDrag::TrackLastItem`. While the mouse holds any other item, undo and redo do nothing. Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
   to `.stscene`, then `scene.open` through the runner once the question about unsaved changes is answered
   (`EditorLayer::OpenSceneFile`). Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2,
   End) are `Route::Focused` shortcuts of the Hierarchy and the Viewport (`UI/EditorActions.h`,
@@ -5540,7 +5574,8 @@ editor, previewed in the Scene view while the scene is edited.
   view, Hierarchy, Content Browser, timeline, animation graph, Performance), and `KeymapHints::Build` writes each chosen
   action's first chord in the active preset with a short label ("G/R/S Move/Rotate/Scale", "Alt+Left drag Orbit"),
   leaving out what the preset leaves unbound, so the line follows the preset. The line is cached per keymap version and
-  area; as many entries as fit after the pills show.
+  area; as many entries show as fit after the pills that stay and room for a scene load's pill, so the line keeps its
+  place and its entries while a loading or saving pill comes and goes (one longer than that covers the first entries).
 - `editor.status` summarizes the editor. Its default answer is compact (agents call it often; about 700 bytes on the
   feature project, at most 1.5 KiB): `engineVersion`, `project {open, name, path}`, `scene`, `play {state, paused,
   pendingSteps, running}`, `selection {count, primary}`, `undo {undo, redo}`, `errors` (`unread`: errors and criticals
@@ -5682,8 +5717,11 @@ editor, previewed in the Scene view while the scene is edited.
   the tools' parameters and their schema to it (`DescribeForCommand`, `ApplyCommandParameters`, `AddCommandSchema`);
   files from before per-scene cameras hold one `"Camera"`, given to the first scene that opens. `EditorContext::OpenScene`
   restores the scene's camera, or frames a scene shown for the first time (`SceneView::FrameScene` of view 1: along the
-  scene's primary camera, `EditorCamera::FitBounds` on what renders, `SceneBounds`), again once meshes that were still
-  loading arrive unless the camera moved. `ResolveViewportView` picks the camera: the scene's primary camera while
+  scene's primary camera, but never up from below and at a place (wider and deeper than tall, or standing in surroundings) at least 25 degrees down;
+  `EditorCamera::FitBounds` on `SceneBounds::GetContentBounds`: what renders without its surroundings, things of at least
+  50 m that, measured with others of their size, are more than 2.5 times as large as everything smaller together and that
+  the rest stands on, such as a level's ground or its tiles, or that are a landscape of 200 m or more; Frame All keeps
+  everything), again once meshes that were still loading arrive unless the camera moved. `ResolveViewportView` picks the camera: the scene's primary camera while
   playing (the editor camera with a notice when there is none), the editor camera when editing or simulating. Views of
   the editor camera outside play mode are *editor views* (`ViewportView::EditorView`): with `PreviewLighting` (on by
   default) a scene without any light (directional, point, spot or sky) gets a preview sun and procedural sky (a prefab in
@@ -5761,7 +5799,8 @@ editor, previewed in the Scene view while the scene is edited.
   file and checks the projects on an I/O thread (`RecentProjects::ReadFile`, `CheckProjects`), takes deleted projects
   off the list (`Forget`) and hides those out of reach (a disconnected drive or share). `project.samples` lists the
   samples next to the executable (`Editor/ProjectSamples`, `EditorContextSpecification::SamplesDirectory` in tests) and
-  `project.openSample {sample, directory}` copies one (without `.strata`) into a new or empty directory and opens the
+  `project.openSample {sample, directory, name?}` copies one (without `.strata`) into a new or empty directory, names the
+  copy (default: the directory's name; the sample's game title goes, so that the copy shows its own name) and opens the
   copy; `project.close` closes the project. An index entry's optional `Picture` (a PNG inside the sample's directory: no
   absolute path, no `..`) is `ProjectSample::Picture` and `project.samples`' `picture`; a picture that is not one leaves the
   sample offered without it, the log saying why. The launcher's sample cards show it (read on an I/O job like the recent
@@ -6521,6 +6560,72 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   placed: `asset.place`, `prefab.instantiate`, the Scene view's drop and the Content Browser's Add to Scene refuse with
   `ModelClipEdit::DescribeUnplaceable`, and `asset.info` answers `animationsOnly` instead of bounds. A new way of placing
   assets asks it too.
+
+### Blender
+
+People change animations in their own Blender: Strata makes a `.blend` of a model, opens it, and takes back the clips
+that changed. This is the part that finds Blender and runs scripts in it.
+
+- **Whose program.** Blender is always the person's: `STRATA_BLENDER` wins over their preference (`Editor.Blender`,
+  `{ "Program": path or "" }`), which wins over the newest one found (`BlenderPrograms::GetSource`). Projects cannot name
+  one, as they cannot name the external editor. A named program that does not work stays the one, with its `Problem`:
+  another Blender in its place would surprise. What a person types or pastes is cleaned first (`Blender::CleanProgram`:
+  Windows Explorer copies paths in quotes), and only a whole path or a bare name is kept (`Blender::IsLastingProgram`):
+  a relative path would let the folder Strata starts in choose what runs. The oldest is 4.5 LTS
+  (`Blender::c_OldestVersion`: slots and layers of actions).
+- **Finding it** (`Editor/Blender/BlenderProgram`). `Blender::GetUsualPlaces` looks at the program registered for
+  `.blend` files (`Platform::FindAssociatedProgram`, Windows), PATH, `Program Files/Blender Foundation` and Steam;
+  `Blender*.app` in the Applications folders; on Linux the desktop entry `blender --register` writes, `/opt/blender*`,
+  Flatpak and Snap (last, with a warning: their sandbox may not see the project or the scripts).
+  `Blender::ResolveProgram` takes what a person names: the program, the folder that holds it, `Blender.app`, or
+  `blender-launcher.exe`, which stands for `blender.exe` beside it (it ends at once, so nobody could wait for it); a
+  bare name is only looked up in PATH, never in the current directory. Each one is asked with `--version`, which runs
+  it, for 20 seconds at most: the search is an I/O job, and nothing is looked for before someone asks (`blender.status`,
+  the Preferences page). `~BlenderPrograms` cancels it, because quitting waits for running jobs. The installers' folders
+  of all three systems are one function over roots (`Blender::GetInstallPlaces`), so that every system's tests cover
+  them.
+- **Commands.** `blender.status {search?}` (Query, session results, deferred while it looks) and `blender.setProgram
+  {program}` (Session, deferred: the program is asked for its version before it is kept, and one that is missing, too old
+  or no Blender changes nothing). Preferences > Blender (`UI/BlenderPage`) runs them. It resolves a path itself first, to
+  say what is wrong in a person's words, and while `STRATA_BLENDER` is set it says so and offers no choice.
+- **Jobs** (`Editor/Blender/BlenderJob`, on the pattern of `ScriptBuilder`). `BlenderJobs` runs one script at a time in
+  a Blender without a window: `--background --factory-startup --disable-autoexec --offline-mode --python-exit-code 1
+  --python <script> -- <job.json>` (`Blender::MakeBackgroundArguments`), so the person's settings and add-ons, the
+  network and what a `.blend` would run by itself stay out of it; its settings go into a folder of Strata's
+  (`BLENDER_USER_RESOURCES`, `Blender::GetUserResourcesDirectory`). A job has a private folder for its files, which is
+  gone after `OnFinished`: move or read them there. It succeeds only when Blender ended with 0, the script answered
+  (`STRATA-RESULT ` and JSON) and every file the answer names (`"file"` beside `"bytes"`) is there and whole; Blender
+  alone also ends with 0 when it never ran the script. `{"refused": sentence}` is `Refused`, for the person to read. A
+  waiting job is replaced by a newer one with the same `Key` and script, 120 seconds are the limit, and closing the
+  project cancels them all with every process they started.
+- **The scripts** (`Blender/`, copied beside the editor by the `StrataBlenderScripts` target;
+  `EditorContext::GetBlenderScriptsDirectory`) are under **GPL-3.0-or-later**, as Blender asks of scripts that use
+  `bpy`: the folder's `README.md` says so, `LICENSE` is the text, every file begins with its SPDX line and
+  `ThirdPartyNotices.md` has a section. Never copy code between them and the rest of Strata. `strata_prepare.py` makes
+  the `.blend`, `strata_export.py` writes the changed clips, `strata_session.py` runs in the person's window; each one's
+  docstring is its contract (job, answer, files). A clip is found by its permanent key first and by its name only when
+  no clip has that key: names are the person's to change, and one clip may be called as another one was. The files
+  between Strata and the window are written whole beside the target and moved over it; either program may hold a file
+  for a moment (on Windows a move onto an open file fails), so both try again instead of losing a save or an answer.
+  What a script can decide without Blender goes into `strata_rules.py` or `strata_gltf.py`, which tests can run.
+- **Checking them.** `StrataTools.BlenderScripts` (`Tools/CheckBlender.py selftest`) needs no Blender. Before a change
+  to `Blender/` is committed, and when a new Blender appears, run `python Tools/CheckBlender.py run --blender <blender>
+  [--blender <another>]` with the oldest and the newest one: it prepares the Third-Person robot, edits it as a person
+  would, exports, and compares every joint of every clip (0.005 units at most), with a root that deforms nothing, a
+  changed frame rate, a lost `.blend`, a locked or hidden rig, crossed names, a file that brings scripts, changed bones
+  and a newer file among its cases. About 30 seconds for each Blender (`--only <case>` runs one). No test runs it (tests
+  depend on no program outside the build), and never on the person's own Blender: use a portable download with
+  `BLENDER_USER_RESOURCES` elsewhere, as the tool does. What `strata_session.py` draws needs a window: `python
+  Tools/CheckBlender.py window --blender <blender> [--scale <x>] [--size <w>x<h>] [--keep <folder>]` (under the GPU
+  lock, 12 seconds) opens one, drags a foot with the mouse, saves, spreads and switches clips, and checks the tab, the
+  view, the timeline and what the panel drew after each step (Blender draws a sidebar again only when asked, and knows
+  its tabs only once it drew it). It leaves a picture of each step in the kept folder's `shots`: look at them at 100%
+  and at 150% (`--scale` multiplies the display's own). To run one script through the editor's job runner in a real
+  Blender: `StrataTests --strata-test-helper=blender-job <blender> <script> <job.json>`.
+- **Tests:** `Editor.BlenderTools` (the search on machines made of files, jobs with the fake Blender),
+  `Editor.UI.BlenderPage`. The test process names a folder without a Blender in `STRATA_BLENDER_PLACES` (paths looked at
+  in place of the machine's usual places, separated as PATH's are), and so do scripted editors that must not run the
+  installed one; tests that need Blenders describe a machine (`BlenderMachine`, `EditorOptions::Blenders`).
 
 ### Stepping a paused game
 
@@ -10823,10 +10928,10 @@ described in `.claude/skills/strata-editor-automation/SKILL.md`.
   (`scene.`, `entity.`, `component.`, `prefab.`, `selection.`, `edit.`, `lighting.`, and `asset.place` by its exact name, so
   an agent placing props gets `scene.raycast`, `asset.place`, `prefab.instantiate` and `entity.dropToGround` together),
   `assets` (`asset.`, `material.`, `project.`),
-  `play` (`play.`, `input.`, `audio.`: game-ui's `input.click` and `input.type` too), `scripts`, `animation` (`animation.`, `animgraph.`), `vfx` (`vfx.`: particle effects), `viewport`
+  `play` (`play.`, `input.`, `audio.`: game-ui's `input.click` and `input.type` too), `scripts`, `animation` (`animation.`, `animgraph.`, `clip.`, `blender.`), `vfx` (`vfx.`: particle effects), `viewport`
   (`viewport.`, `camera.`), `streaming` (`asset.stats`, `asset.setBudget`), `perf` (`editor.perf`), `editor` (`editor.`,
   `log.`), `ui` (`ui.create`, `ui.layout`, `ui.hitTest`), `world` (`world.`, `physics.`) and `settings` (the project's
-  settings: `project.settings`, `project.setSettings`, `project.setCollisionLayers`, `project.setGameInfo`, `project.save`, the project's other
+  settings: `project.settings`, `project.setSettings`, `project.setCollisionLayers`, `project.setGameInfo`, `project.rename`, `project.save`, the project's other
   commands staying in `assets`; the input actions, `inputActions.`;
   and the preferences, `preferences.`). Exact names win over
   prefixes; a group the table does not know gets a toolset named after it, but a new built-in group goes into the table

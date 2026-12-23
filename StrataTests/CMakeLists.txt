@@ -163,6 +163,8 @@ if(TARGET StrataEditorUI)
 	add_dependencies(StrataTests StrataSamples)
 	# The effect presets' files too (vfx.create and vfx.addPreset read them where the editor finds them).
 	add_dependencies(StrataTests StrataPresets)
+	# And the scripts for Blender, which the editor looks for beside the program.
+	add_dependencies(StrataTests StrataBlenderScripts)
 endif()
 target_include_directories(StrataTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 # Its own precompiled header rather than one reused from the editor's libraries: reuse needs identical definitions, and
@@ -418,6 +420,18 @@ else()
 		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.Soak" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
 endif()
 set_tests_properties(StrataTools.Soak PROPERTIES LABELS "tools" TIMEOUT 120)
+
+# The scripts for Blender (Blender/): what they decide without Blender (reading models, rates, legs, names, differences, the
+# corrections of "Spread This Change"), and that every one of them compiles. Tools/CheckBlender.py run checks them in real
+# Blenders, by hand: no test depends on one.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.BlenderScripts
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/CheckBlender.py" selftest)
+else()
+	add_test(NAME StrataTools.BlenderScripts
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.BlenderScripts" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.BlenderScripts PROPERTIES LABELS "tools" TIMEOUT 120)
 
 # The Showcase's effects' textures (Tools/GenerateVFXTextures.py needs only Python and the source tree, so every build that
 # runs CTest checks them): the committed ones equal what it writes (by their pixels) and their import settings (.meta)
@@ -686,6 +700,13 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DEXPECT_PATHS=${STRATA_EXPORT_TEST_DIR}/BuildIdentity/SmokeGame.png|${STRATA_EXPORT_TEST_DIR}/BuildIdentity/SmokeGame.stgame"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataRuntime.Identity PROPERTIES FIXTURES_REQUIRED StrataExportedGame)
+	# The fourth was exported after project.rename: its program and files have the new name, its title is the one it was given.
+	add_test(NAME StrataRuntime.Renamed
+		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/BuildRenamed/Renamed Smoke${CMAKE_EXECUTABLE_SUFFIX}"
+			"-DARGUMENTS=--headless|--frames|30" "-DEXPECT=Smoke Adventure 2.0.1 (Strata "
+			"-DEXPECT_PATHS=${STRATA_EXPORT_TEST_DIR}/BuildRenamed/Renamed Smoke.stgame|${STRATA_EXPORT_TEST_DIR}/BuildRenamed/Renamed Smoke.stpak"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
+	set_tests_properties(StrataRuntime.Renamed PROPERTIES FIXTURES_REQUIRED StrataExportedGame)
 	set_tests_properties(StrataRuntime.Smoke PROPERTIES FIXTURES_REQUIRED StrataExportedGame)
 	# The exported game's executable (the runtime, stamped with the game's version: PEResources) carries the strata mark as
 	# its icon when the game has none (StrataRuntime.rc.in), and the game's icon and version information when it has them,

@@ -42,6 +42,28 @@ namespace Strata
 			});
 		}
 
+		// Names the project of a fresh copy: its file, its name and the game's title, which follows the name. Returns the project
+		// file, or an empty path with the reason.
+		std::filesystem::path NameCopy(const std::filesystem::path& copiedFile, const std::string& name, std::string& outError)
+		{
+			Ref<Project> project = Project::Load(copiedFile, &outError);
+			if (!project)
+				return {};
+			const ProjectIdentity identity = project->MakeIdentity(name);
+			if (identity.File != project->GetProjectFile())
+			{
+				// Moved rather than written anew beside the old one: a directory holds one project file.
+				if (!FileSystem::Rename(project->GetProjectFile(), identity.File))
+				{
+					outError = fmt::format("'{}' could not be renamed", FileSystem::ToUTF8(project->GetProjectFile()));
+					return {};
+				}
+			}
+			project->SetIdentity(identity);
+			project->GetConfig().Game.Title.clear();
+			return project->Save(&outError) ? identity.File : std::filesystem::path();
+		}
+
 		// The sample's picture from the index's "Picture" value: a relative path inside the sample's directory (no root, no
 		// "..") naming a PNG file. Empty, with the reason, otherwise.
 		std::filesystem::path ResolvePicture(const nlohmann::json& value, const std::filesystem::path& sampleDirectory, std::string& outReason)
@@ -180,10 +202,24 @@ namespace Strata
 		return samples;
 	}
 
-	std::filesystem::path ProjectSamples::Copy(const ProjectSample& sample, const std::filesystem::path& destination, std::string* outError)
+	std::string ProjectSamples::GetDefaultName(const ProjectSample& sample, const std::filesystem::path& destination)
+	{
+		const std::filesystem::path directory = destination.lexically_normal();
+		// "Games/My Game/" ends with an empty file name.
+		const std::string name = FileSystem::ToUTF8(directory.has_filename() ? directory.filename() : directory.parent_path().filename());
+		return Project::IsValidName(name) ? name : FileSystem::ToUTF8(sample.ProjectFile.stem());
+	}
+
+	std::filesystem::path ProjectSamples::Copy(const ProjectSample& sample, const std::filesystem::path& destination, const std::string& name,
+		std::string* outError)
 	{
 		const std::filesystem::path source = sample.ProjectFile.parent_path();
 		std::error_code error;
+		if (!Project::IsValidName(name))
+		{
+			Fail(outError, fmt::format("'{}' is not a valid project name (it becomes a file name)", name));
+			return {};
+		}
 		if (destination.empty() || !destination.is_absolute())
 		{
 			Fail(outError, fmt::format("The directory for the copy must be an absolute path ('{}')", FileSystem::ToUTF8(destination)));
@@ -268,7 +304,11 @@ namespace Strata
 			if (!FileSystem::CreateDirectories(thumbnail.parent_path()) || !FileSystem::Copy(sample.Picture, thumbnail, true))
 				ST_WARN("The copy of the sample '{}' starts without its picture: '{}' could not be written", sample.Id, FileSystem::ToUTF8(thumbnail));
 		}
-		return destination / sample.ProjectFile.filename();
+		std::string nameError;
+		const std::filesystem::path projectFile = NameCopy(destination / sample.ProjectFile.filename(), name, nameError);
+		if (projectFile.empty())
+			return failCopy(fmt::format("The copy could not be named '{}': {}", name, nameError));
+		return projectFile;
 	}
 
 }

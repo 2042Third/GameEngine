@@ -43,10 +43,14 @@ namespace Strata
 		static std::optional<std::vector<ProjectSample>> List(const std::filesystem::path& directory, std::string* outError = nullptr);
 
 		// Copies the sample's project into `destination` (created; it may exist only as an empty directory), without its
-		// local editor data. The sample's picture becomes the copy's thumbnail (ProjectThumbnail::GetFile), so the launcher shows
+		// local editor data, as a project called `name` (Project::IsValidName): the copy's project file, the game it exports and
+		// that game's title and saves directory take the name, and only the script module keeps the sample's. The sample's picture becomes the copy's thumbnail (ProjectThumbnail::GetFile), so the launcher shows
 		// it before the copy's first save. Returns the copy's project file, or an empty path with the reason; a failed copy
 		// removes what it created.
-		static std::filesystem::path Copy(const ProjectSample& sample, const std::filesystem::path& destination, std::string* outError = nullptr);
+		static std::filesystem::path Copy(const ProjectSample& sample, const std::filesystem::path& destination, const std::string& name,
+			std::string* outError = nullptr);
+		// The name a copy in `destination` gets when nobody chose one: the directory's, or the sample's when that names no project.
+		static std::string GetDefaultName(const ProjectSample& sample, const std::filesystem::path& destination);
 	};
 
 }

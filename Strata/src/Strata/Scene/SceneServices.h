@@ -756,6 +756,18 @@ namespace Strata
 		glm::vec3 Torque = glm::vec3(0.0f); // The constraint's torque in newton-meters, in world space
 	};
 
+	// What drives an Active hinge or slider and what is in the drive's way (IJointControl::GetJointDrive), from the last step.
+	struct PhysicsJointDrive
+	{
+		// Where the drive takes the coordinate, in PhysicsJointReading::Value's unit and within the joint's limits: its spring's
+		// target, else the limit its motor turns it to. Empty without a drive, and for a motor without limits.
+		std::optional<float> Target;
+		// The entity whose collider keeps the joint at rest short of that (a wall a door stands against, the floor its edge drags
+		// on): of what touches the joint's dynamic bodies, the one acting hardest against the drive, what presses before what
+		// only drags. Invalid while it moves, has arrived or nothing it touches is in its way.
+		Entity HeldBy;
+	};
+
 	// A joint's two frames in world space as of now: frame A moves with body A (with the world: where the joint was placed) and
 	// frame B with body B; they coincide where the joint holds. Gizmos draw limits from frame A and the joint's pose from frame B.
 	struct PhysicsJointFrames
@@ -797,6 +809,9 @@ namespace Strata
 		virtual ~IJointControl() = default;
 
 		virtual std::optional<PhysicsJointReading> GetJointState(Entity joint) = 0;
+		// For a person or a tool that looks at one joint: while the joint is held it reads every contact of the joint's bodies.
+		// Empty for joints without a drive.
+		virtual PhysicsJointDrive GetJointDrive(Entity joint) = 0;
 		// The frames of a joint that is Active or Broken (a broken joint keeps the frames it broke at).
 		virtual std::optional<PhysicsJointFrames> GetJointFrames(Entity joint) = 0;
 		// Breaks an Active joint as if its threshold had been passed (its JointBreakEvent follows, after the next update).

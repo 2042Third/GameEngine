@@ -478,22 +478,28 @@ namespace Strata
 
 		registry.Register(MayDefer({ "project.openSample",
 			"Copies a sample project (project.samples) into a new directory and opens the copy, like project.open; the sample itself stays unchanged. "
+			"name is what the copy is called: its project file, the game it exports, that game's title and its saves directory "
+			"(default: the directory's name; change it later with project.rename); only the script module keeps the sample's name. "
 			"The copy leaves out local editor data (.strata): build its scripts with script.build before playing. Fails while the edited scene has "
 			"unsaved changes, or the open project's file unwritten settings, unless force is true (save first), before anything is copied; waits "
 			"for saves in flight (scene.save, asset edits such as material.set, the project file) first. It answers once the start scene is open, with project.open's fields "
-			"(projectFile, discardedChanges, discardedSettings, settingsProblems, the start scene's) and sample.",
+			"(projectFile, discardedChanges, discardedSettings, settingsProblems, the start scene's), sample and name.",
 			ObjectSchema({
 				{ "sample", StringSchema("The sample's id from project.samples, e.g. \"Tetris\"") },
 				{ "directory", StringSchema("Absolute directory for the copy: created, or an existing empty directory") },
+				{ "name", StringSchema("The copy's project name, a valid file name (default: the directory's name)") },
 				{ "force", ForceSchema() } }, { "sample", "directory" }),
 			AfterSaves([](EditorContext& context, const nlohmann::json& parameters)
 			{
 				CommandArguments arguments(parameters);
 				const std::string id = arguments.GetString("sample");
 				const std::string directory = arguments.GetString("directory");
+				std::string name = arguments.GetString("name", "");
 				const bool force = arguments.GetBool("force", false);
 				if (!arguments.IsValid())
 					return arguments.Fail();
+				if (parameters.contains("name") && !Project::IsValidName(name))
+					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'name': '{}' is not a valid project name (it becomes a file name)", name));
 				std::string error;
 				const std::optional<std::vector<ProjectSample>> samples = ProjectSamples::List(context.GetSamplesDirectory(), &error);
 				if (!samples)
@@ -510,12 +516,14 @@ namespace Strata
 					return std::move(*refused);
 				const bool discarded = context.HasUnsavedChanges();
 				const bool discardedSettings = context.HasUnwrittenProjectSettings();
-				const std::filesystem::path projectFile = ProjectSamples::Copy(*sample, FileSystem::FromUTF8(directory), &error);
+				if (name.empty())
+					name = ProjectSamples::GetDefaultName(*sample, FileSystem::FromUTF8(directory));
+				const std::filesystem::path projectFile = ProjectSamples::Copy(*sample, FileSystem::FromUTF8(directory), name, &error);
 				if (projectFile.empty())
 					return EditorCommandResult::Fail(error);
 				if (!context.BeginOpenProject(projectFile, &error))
 					return EditorCommandResult::Fail(fmt::format("The sample was copied to '{}' but could not be opened: {}", directory, error));
-				return FinishProjectOpen(context, { { "sample", sample->Id }, { "projectFile", FileSystem::ToUTF8(projectFile) },
+				return FinishProjectOpen(context, { { "sample", sample->Id }, { "name", name }, { "projectFile", FileSystem::ToUTF8(projectFile) },
 					{ "discardedChanges", discarded }, { "discardedSettings", discardedSettings } });
 			}), EditorCommandKind::Session }));
 

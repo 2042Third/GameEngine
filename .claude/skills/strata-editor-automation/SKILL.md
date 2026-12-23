@@ -112,7 +112,7 @@ Register the server with your MCP client, e.g. `{"command": "<bin>/StrataCLI", "
 | Are there unsaved changes a crashed (or discarding) editor left? | `scene.recoveryStatus` (entries with `id`, `sceneName`, `applicable`; the edited scene's `journal`), then `scene.recover {scene: <id or scene>, action: "apply" \| "discard"}` |
 | Which projects did the user (or an agent) open lately? | `editor.recentProjects` (name, project file path for `project.open`, `lastOpened`; editors run with `--commands` or `--frames` list what they opened without saving it); `editor.removeRecentProject {path}` takes one off |
 | What can a new project or scene start from? | `project.templates` (`empty`, `basic3d`) |
-| Is there a finished game to learn from? | `project.samples` (e.g. `Tetris`, each with its `picture`: a PNG path, or null); `project.openSample {sample, directory}` opens a copy in a new directory (the sample stays as shipped; `play.start` builds its scripts first) |
+| Is there a finished game to learn from? | `project.samples` (e.g. `Tetris`, each with its `picture`: a PNG path, or null); `project.openSample {sample, directory, name?}` opens a copy in a new directory, called `name` (default: the directory's name; the sample stays as shipped; `play.start` builds its scripts first) |
 | Did something fail that I have not seen? | `editor.status` `errors`: `unread` (errors logged since your last `log.read`), `scriptBuild {failed, errors}`, `scriptFault`, `importFailures`; then `log.read`, `script.status` or `asset.info` |
 | Does the person at the editor see the launcher or the editor? | `editor.status` (`editor.launcher`; `{"sections": ["editor"]}` adds `gpu` and `startupSeconds`) |
 | Did the game ask for fullscreen or a resolution, lock the cursor, where do its saves go? | `editor.status {"sections": ["game"]}` (`windowRequests`, recorded but not applied in play mode; `cursor`; `saveDirectory`, the project's `.strata/Saves`) |
@@ -312,6 +312,9 @@ editor started with `--no-gpu` (use `--headless`):
   work with `--no-gpu`. `script.open {"file", "line"}` shows a source line to the
   person in their code editor (`script.setExternalEditor` sets which: its program must be a path or a name in PATH, and
   the answer's `program` says which file it starts).
+- The person's Blender (toolset `animation`): `blender.status` tells which one Strata uses, its version and the others on the
+  machine (`problem` says why one cannot be used; the first call looks for them), and `blender.setProgram {"program"}`
+  chooses one (`""`: the newest found). It is their preference: set it only when asked.
 
 ## 4. Conventions
 
@@ -785,7 +788,7 @@ person at the editor sees the same in the Performance panel (click the frame pil
 (it fails while no project is open: the editor then shows its launcher instead of panels); `{"panel": "ContentBrowser",
 "scripts": true}` shows the browser's Scripts root, the script files you wrote with their classes; `{"panel":
 "ProjectSettings"}` the project's settings, page by page. `editor.showDialog {"dialog": "export" | "newProject" |
-"openSample" | "recovery" | "newScript" | "preferences" | "externalEditor" | "shortcuts" | "about"}` opens a dialog of the window the same
+"openSample" | "renameProject" | "recovery" | "newScript" | "preferences" | "externalEditor" | "shortcuts" | "about"}` opens a dialog of the window the same
 way ("recovery" lets the person choose what to recover or discard, instead of you choosing for them; "newScript" and
 "externalEditor" let them name a script class or pick the program that opens scripts; "preferences" takes a `section`).
 `editor.screenshot {path?, overwrite?, panel?}` takes a picture of the whole editor window as the person sees it (UI,
@@ -934,8 +937,10 @@ the engine's modules and the game register, with each section's `schema`, the `v
 `project.setSettings {"section": "<Module>.<Name>", "value": {...}}` (or `"reset": true`) replaces one section's value,
 which the section checks first (a bad field changes nothing and is named). `project.setGameInfo {"title", "version",
 "company", "copyright", "icon"}` sets what exported games show of themselves (fields left out stay; `icon`: a texture of
-the project made from a PNG, JPEG, TGA or BMP file of at least 256 x 256 pixels, not a texture inside a model; the
-project's name keeps naming the save folder). These changes, like the start scene and the export settings, are undo steps that leave the scene saved, work while playing (they stay after `play.stop`), go into
+the project made from a PNG, JPEG, TGA or BMP file of at least 256 x 256 pixels, not a texture inside a model).
+`project.rename {"name"}` renames the project: its file, the exported executable and the folder players' saves go into,
+which keep their old names otherwise; the script module keeps its name, and `saves` in the answer names a folder of
+saves under the old name on this computer, which the renamed game no longer reads. These changes, like the start scene and the export settings, are undo steps that leave the scene saved, work while playing (they stay after `play.stop`), go into
 exported games, and keep the assets they name from being deleted. The project file is written in the background:
 `project.save` answers once it is written. When a write fails, `editor.status`' `project.fileState` is `"unwritten"`
 (`project.info`'s `fileError` says why): fix the cause and run `project.save`, because closing or switching the project

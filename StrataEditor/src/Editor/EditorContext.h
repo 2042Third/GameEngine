@@ -57,6 +57,9 @@ namespace Strata
 	// Used by reference, pointer or owning pointer only: their headers stay out of every file that includes this one.
 	class CommandJournal;
 	class EditorPreferences;
+	class BlenderJobs;
+	class BlenderPrograms;
+	struct BlenderMachine;
 	class ExternalEditorLauncher;
 	class GameExport;
 	class GameGraphicsService;
@@ -120,9 +123,17 @@ namespace Strata
 		// Where project.samples and project.openSample find the samples (ProjectSamples); empty: next to the executable
 		// (ProjectSamples::GetDefaultDirectory).
 		std::filesystem::path SamplesDirectory;
+		// Where games keep their players' data on this machine, a directory per game (SaveFiles::MakeGameDirectoryName):
+		// project.rename says when the old name's players have saves there. The editor application passes the user's
+		// (GetDefaultPlayerDataDirectory). Empty: not looked at, as tests need. Read only, never written.
+		std::filesystem::path PlayerDataDirectory;
 		// Where the presets the editor copies into projects are (the effect presets' documents and flipbooks in VFX/: vfx.create,
 		// vfx.addPreset); empty: next to the executable (EditorContext::GetDefaultPresetsDirectory).
 		std::filesystem::path PresetsDirectory;
+		// Where Blenders are looked for and how they are asked (BlenderPrograms); null: on this machine. Tests describe another.
+		Ref<const BlenderMachine> Blenders;
+		// Strata's scripts for Blender; empty: next to the executable (EditorContext::GetDefaultBlenderScriptsDirectory).
+		std::filesystem::path BlenderScriptsDirectory;
 		// Running scenes slow down instead of catching up when their fixed steps cannot keep up with real time
 		// (Scene::SetTimeDilation). The editor turns it on for interactive and automation sessions; off by default, so that
 		// tests and scripted runs step deterministically.
@@ -217,6 +228,13 @@ namespace Strata
 		// that fails keeps the change in memory and is reported (a notification, the project's fileState in project.info and
 		// editor.status); the next change, or project.save, tries again. Nothing happens without a project.
 		void SaveProjectFile();
+		// Renames the open project (ProjectRename.h): what it is called now, at once, and its file with the next write, which
+		// moves the file on disk first; the recent projects follow once it is there. False with the reason, changing nothing,
+		// when another file has the new file's name.
+		bool SetProjectIdentity(const ProjectIdentity& identity, std::string* outError = nullptr);
+		// Whether the open project's file may be called this: nothing is there, or the project's own file (a name that differs
+		// only in case where the file system tells no difference).
+		bool IsProjectFileFree(const std::filesystem::path& projectFile) const;
 		// Where the project file stands (Written without a project) and, while it is Unwritten, why its last write failed.
 		SettingsFileState GetProjectFileState() const;
 		std::string GetProjectFileError() const;
@@ -495,6 +513,8 @@ namespace Strata
 		Entity GetPrimarySelection() const;
 		// Drops selected entities that no longer exist in the active scene.
 		void PruneSelection();
+		// Whether an undo may change the scene now: not while a game must stop first or a scene is being opened.
+		bool CheckUndo(std::string* outError) const;
 
 		//////////////////////////////////////////////////////////////////////////
 		// Inspection
@@ -567,6 +587,8 @@ namespace Strata
 		// playing for a step that changes the edited scene (only steps that apply while playing, EditorAction::AppliesWhilePlaying,
 		// such as a material's values, are taken back and redone in play), or when the step fails (the reason in outError).
 		bool Undo(std::string* outError = nullptr);
+		// Undo that forgets the step (UndoStack::DropLatest), a drag that was cancelled: false in the same cases.
+		bool DropLatestStep(std::string* outError = nullptr);
 		bool Redo(std::string* outError = nullptr);
 		// Whether the play rule lets Undo and Redo apply a step now (the shortcuts, the Edit menu): there is one, and while playing
 		// it applies while playing. A scene being opened (CheckSceneEditable) still makes Undo and Redo refuse.
@@ -677,6 +699,12 @@ namespace Strata
 		// The person's code editor (script.open, script.setExternalEditor), kept in the preferences.
 		ExternalEditorLauncher& GetExternalEditor() { return *m_ExternalEditor; }
 		const ExternalEditorLauncher& GetExternalEditor() const { return *m_ExternalEditor; }
+		// The person's Blender (blender.status, blender.setProgram), kept in the preferences, and the runs of Strata's scripts
+		// in it. Closing the project cancels them.
+		BlenderPrograms& GetBlenderPrograms() { return *m_BlenderPrograms; }
+		const BlenderPrograms& GetBlenderPrograms() const { return *m_BlenderPrograms; }
+		BlenderJobs& GetBlenderJobs() { return *m_BlenderJobs; }
+		const BlenderJobs& GetBlenderJobs() const { return *m_BlenderJobs; }
 		// Opens a source file at a line and column (0: unknown) in the external editor: a path relative to the project
 		// directory, or absolute inside the project or the engine (whose SDK headers diagnostics name). Only code, CMake and
 		// text files; an empty path opens the project's script directory. Fails (with the reason) for anything else or a
@@ -734,10 +762,18 @@ namespace Strata
 		RecentProjects& GetRecentProjects() { return m_RecentProjects; }
 		// The directory of the samples the editor offers (EditorContextSpecification::SamplesDirectory).
 		std::filesystem::path GetSamplesDirectory() const;
+		// EditorContextSpecification::PlayerDataDirectory (empty: none), and the user's: the directory of the per-user data of
+		// every application (Platform::FindUserDataDirectory's parent), nullopt when there is none.
+		const std::filesystem::path& GetPlayerDataDirectory() const { return m_Specification.PlayerDataDirectory; }
+		static std::optional<std::filesystem::path> GetDefaultPlayerDataDirectory();
 		// The directory of the presets the editor copies into projects (EditorContextSpecification::PresetsDirectory).
 		std::filesystem::path GetPresetsDirectory() const;
 		// "Presets" next to the executable, where builds copy the repository's Presets/ and installations hold it.
 		static std::filesystem::path GetDefaultPresetsDirectory();
+		// The directory of Strata's scripts for Blender (EditorContextSpecification::BlenderScriptsDirectory).
+		std::filesystem::path GetBlenderScriptsDirectory() const;
+		// "Blender" next to the executable, where builds copy the repository's Blender/ and installations hold it.
+		static std::filesystem::path GetDefaultBlenderScriptsDirectory();
 
 		// Asks the editor to close after the current frame (editor.quit); the application layer polls the request.
 		void RequestQuit() { m_QuitRequested = true; }
@@ -1071,6 +1107,8 @@ namespace Strata
 		// launcher that reads it.
 		Scope<EditorPreferences> m_Preferences;
 		Scope<ExternalEditorLauncher> m_ExternalEditor;
+		Scope<BlenderPrograms> m_BlenderPrograms;
+		Scope<BlenderJobs> m_BlenderJobs;
 		// The scan of the project's scene and prefab files for scripts (see DoScenesUseScripts), shared with its I/O job.
 		struct ScriptUsageScan
 		{
@@ -1132,6 +1170,11 @@ namespace Strata
 		// The open project's file (SaveProjectFile); declared after the notifications its completion posts to, and finished by
 		// ReleaseProject before the project goes.
 		Scope<SettingsFileWriter> m_ProjectFileWriter;
+		// Where the project file is on disk, which a rename leaves behind until its write moves the file.
+		struct ProjectFileOnDisk;
+		Ref<ProjectFileOnDisk> m_ProjectFileOnDisk;
+		// The project as the recent projects list it.
+		ProjectIdentity m_ListedProject;
 		Ref<WorldCookCache> m_WorldCookCache;
 		uint64_t m_WorldCookCacheGeneration = 0; // The project the cache belongs to (GetProjectGeneration)
 		// Declared after the undo stack and the edited scene, which it observes and streams into: it goes first.

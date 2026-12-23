@@ -433,6 +433,23 @@ namespace Strata
 		return (GetProjectDirectory() / FileSystem::FromUTF8(m_Config.Scripts.SourceDirectory)).lexically_normal();
 	}
 
+	ProjectIdentity Project::GetIdentity() const
+	{
+		return { m_Config.Name, m_ProjectFile, GetScriptModuleName() };
+	}
+
+	ProjectIdentity Project::MakeIdentity(const std::string& name) const
+	{
+		return { name, GetProjectDirectory() / FileSystem::FromUTF8(name + std::string(c_FileExtension)), GetScriptModuleName() };
+	}
+
+	void Project::SetIdentity(const ProjectIdentity& identity)
+	{
+		m_Config.Name = identity.Name;
+		m_Config.Scripts.ModuleName = identity.ScriptModuleName;
+		m_ProjectFile = identity.File;
+	}
+
 	std::string Project::GetScriptModuleName() const
 	{
 		return m_Config.Scripts.ModuleName.empty() ? MakeScriptModuleName(m_Config.Name) : m_Config.Scripts.ModuleName;
