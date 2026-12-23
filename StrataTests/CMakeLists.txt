@@ -429,6 +429,41 @@ else()
 endif()
 set_tests_properties(StrataTools.Soak PROPERTIES LABELS "tools" TIMEOUT 120)
 
+# The tool of CI's second GPU driver job (Tools/SecondGPU.py) reads its list, goes on after a case that crashes or hangs,
+# and fails on new failures, on known ones that pass and on names nothing has any more: against a stand-in for StrataTests.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.SecondGPU
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/SecondGPU.py" --selftest)
+else()
+	add_test(NAME StrataTools.SecondGPU
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.SecondGPU" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.SecondGPU PROPERTIES LABELS "tools" TIMEOUT 120)
+
+# The two ends that stand-in leaves out, with StrataTests itself and no device: the tool reads what StrataTests prints of cases
+# with known results (src/Testing/SecondGPUTraceCases.cpp), and the job's list names only suites and cases there are, so that
+# whoever renames one renames it there. A build without some module or the editor lacks cases the list names.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.SecondGPUTrace
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/SecondGPU.py" trace --tests "$<TARGET_FILE:StrataTests>")
+	set_tests_properties(StrataTools.SecondGPUTrace PROPERTIES LABELS "tools" TIMEOUT 120)
+	if(STRATA_TESTS_HAVE_EVERY_MODULE AND STRATA_WITH_GLFW AND TARGET StrataEditorUI)
+		add_test(NAME StrataTools.SecondGPUList
+			COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/SecondGPU.py" names --tests "$<TARGET_FILE:StrataTests>")
+		set_tests_properties(StrataTools.SecondGPUList PROPERTIES LABELS "tools" TIMEOUT 120)
+	endif()
+endif()
+
+# The reader of CI's results (Tools/CIStatus.py) keeps that informational job apart from the jobs that decide.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.CIStatus
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/CIStatus.py" selftest)
+else()
+	add_test(NAME StrataTools.CIStatus
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.CIStatus" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.CIStatus PROPERTIES LABELS "tools" TIMEOUT 120)
+
 # The reference pictures' tool (Tools/ReferencePictures.py) runs the suite ReferencePictures, which no CTest does, with what its
 # options ask for, and says which sheets were made: checked against a stand-in for StrataTests.
 if(Python3_Interpreter_FOUND)

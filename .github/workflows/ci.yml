@@ -267,3 +267,70 @@ jobs:
         run: |
           python=$(command -v python3 || command -v python)
           "$python" .github/scripts/annotate_failures.py configure.log build.log test.log
+
+  # The GPU suites on a driver that is not the development machine's: Mesa's software driver (lavapipe), the only Vulkan
+  # driver a hosted runner has. Which suites run and what is known to fail there, with reasons, is StrataTests/SecondGPU.json;
+  # Tools/SecondGPU.py runs them (Docs/DeveloperGuide.md, "The second GPU driver"). Informational: a failure leaves the run
+  # green (continue-on-error), and Tools/CIStatus.py neither counts this job among the others nor waits for it, by its name.
+  second-gpu:
+    name: Second GPU driver
+    runs-on: ubuntu-24.04
+    # About 40 minutes with the compiler cache. Without it (a changed compiler, option or header everything includes) the build
+    # alone takes 51, and a job cut off there would say nothing about the suites.
+    timeout-minutes: 105
+    continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      CCACHE_MAXSIZE: 250M
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache gcc-14 g++-14 xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols \
+            libgtk-3-dev libvulkan-dev pkg-config mesa-vulkan-drivers vulkan-validationlayers vulkan-tools
+          echo "CC=gcc-14" >> "$GITHUB_ENV"
+          echo "CXX=g++-14" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=${{ runner.temp }}/compiler-cache" >> "$GITHUB_ENV"
+          # The loader offers Mesa's hardware drivers too, which find no device here: name lavapipe's manifest.
+          icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+
+      # First, so that a runner image whose driver changed says so without a build.
+      - name: The driver and what it offers
+        run: |
+          dpkg-query --show mesa-vulkan-drivers vulkan-validationlayers
+          python3 -I Tools/SecondGPU.py device
+
+      # The Linux job's cache (the same preset, compiler and configuration), read only: this job keeps no entry of its own.
+      - name: Restore the Linux job's compiler cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/compiler-cache
+          key: ccache-linux-release-${{ github.sha }}
+          restore-keys: ccache-linux-release-
+
+      - name: Build
+        shell: bash
+        run: |
+          set -o pipefail
+          cmake --preset linux -DSTRATA_COMPILER_CACHE=ON 2>&1 | tee configure.log
+          cmake --build --preset linux-release --target StrataTests --parallel 2>&1 | tee build.log
+          ccache --show-stats
+
+      # Its results are annotations; the driver compiles shaders and draws on the runner's four cores.
+      - name: GPU suites
+        run: python3 -I Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out second-gpu --jobs 4 --minutes 44
+
+      - name: Annotate build failures
+        if: failure() || cancelled()
+        run: |
+          # The suites' failures are annotations already.
+          [ -d second-gpu ] || python3 .github/scripts/annotate_failures.py configure.log build.log

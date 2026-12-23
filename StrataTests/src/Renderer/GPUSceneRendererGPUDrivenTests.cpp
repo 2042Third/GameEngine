@@ -817,7 +817,7 @@ TEST_SUITE("GPU.SceneRenderer.GPUDriven")
 		REQUIRE(gpu.IsValid());
 		if (!DeviceDrawsGPUDriven())
 		{
-			MESSAGE("The device has no drawIndirectFirstInstance: the CPU path draws");
+			MESSAGE("skipped: no drawIndirectFirstInstance, the CPU path draws");
 			return;
 		}
 		CompareScenes(gpu, IndirectDrawMode::Auto);
@@ -1214,7 +1214,7 @@ TEST_SUITE("GPU.SceneRenderer.GPUDriven")
 			return;
 		if (!Renderer::GetGraphicsDevice().GetInfo().SupportsWireframe)
 		{
-			MESSAGE("The device has no non-solid fill mode: the wireframe view draws nothing");
+			MESSAGE("skipped: no non-solid fill mode, the wireframe view draws nothing");
 			return;
 		}
 		for (const TestScene& testScene : c_Scenes)
