@@ -2,6 +2,7 @@
 
 #include "Renderer/GIScenes.h"
 #include "Renderer/TriangleTracer.h"
+#include "Strata/Renderer/RendererQuality.h"
 #include "Strata/Renderer/SceneRenderer.h"
 
 #include <glm/glm.hpp>
@@ -109,9 +110,11 @@ namespace Strata::Tests
 		std::filesystem::path Directory; // STRATA_REFERENCE_PICTURES_DIR; empty: a private temporary folder
 		glm::uvec2 Size { 0 };           // STRATA_REFERENCE_PICTURES_SIZE, <width>x<height>; 0: each scene's own
 		uint32_t Paths = 0;              // STRATA_REFERENCE_PICTURES_PATHS; 0: each scene's own
+		GlobalIlluminationLevel Level = GlobalIlluminationLevel::High; // STRATA_REFERENCE_PICTURES_LEVEL, a level's name but Off
 	};
 	// The variables' values as settings (empty: not set); none when one is malformed.
-	std::optional<ReferencePictureSettings> ParseReferencePictureSettings(std::string_view directory, std::string_view size, std::string_view paths);
+	std::optional<ReferencePictureSettings> ParseReferencePictureSettings(std::string_view directory, std::string_view size, std::string_view paths,
+		std::string_view level);
 
 	// One scene's sheet.
 	struct ReferenceScene
@@ -120,22 +123,23 @@ namespace Strata::Tests
 		std::string Name;       // Of its files: <Name>.png, and its pictures alone in <Name>/
 		glm::uvec2 Size { 0 };  // Of a picture
 		uint32_t Paths = 0;     // Per pixel
+		GlobalIlluminationLevel Level = GlobalIlluminationLevel::High; // The renderer's GI beside the reference
 		std::string Title;
 		std::string CameraText; // Where the camera stands and looks
 		std::string Notes;      // What to know when looking at it
 		SceneCamera Camera;     // For an image of Size
 		float PreExposure = 1.0f / 8192.0f; // Of the renderer's HDR image: keeps the scene's light within its half floats
 	};
-	// A scene of the suite ReferencePictures with its size and paths, unless the environment asks for others; fails the test case
+	// A scene of the suite ReferencePictures with its size and paths and GI at High, unless the environment asks for others; fails the test case
 	// when the environment's settings are malformed.
 	ReferenceScene MakeReferenceScene(const std::string& name, const glm::uvec2& size, uint32_t paths);
 
 	struct ReferenceDifferences
 	{
-		DifferenceStatistics GIHigh;
+		DifferenceStatistics GI; // At ReferenceScene::Level
 		DifferenceStatistics GIOff;
 	};
-	// Traces the scene's reference, renders its gi view with GI at High (settled, as the GI's cases do) and its diffuse light without
+	// Traces the scene's reference, renders its gi view with GI at the scene's level (settled, as the GI's cases do) and its diffuse light without
 	// GI, and writes the sheet. Needs the caller's GPUContext; fails the test case when something cannot be made. Leaves the scene
 	// with its GI off.
 	ReferenceDifferences WriteReferencePictures(Scene& scene, const ReferenceScene& pictures);

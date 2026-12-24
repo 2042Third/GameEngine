@@ -9563,6 +9563,7 @@ probe-field levels and local lights follow.
     ```sh
     python -I Tools/ReferencePictures.py --output pictures                       # every scene, about an hour in Debug
     python -I Tools/ReferencePictures.py --output pictures --scenes Yard --size 1920x1080 --paths 1024   # with a Release build
+    python -I Tools/ReferencePictures.py --output pictures --level Low           # the engine's GI at Low (High by default)
     ```
 
     It runs the suite `ReferencePictures` of `StrataTests` (the build folder's first of Release, Dist and Debug that has the
@@ -9572,7 +9573,7 @@ probe-field levels and local lights follow.
     proportion to the pixels (480 x 270, the yard 960 x 540) and paths. Each sheet, `<scene>.png` (its pictures alone in
     `<scene>/`), shows at one exposure (white: the 98th percentile of the reference's brightest channels) the reference
     (every bounce at the first surface each pixel's ray meets, each pixel averaged with the 5 x 5 around it on the same
-    surface; the remaining noise is on the sheet), the gi view at High, settled, and the light without GI (the diffuse view
+    surface; the remaining noise is on the sheet), the gi view at High (or `--level`), settled, and the light without GI (the diffuse view
     over the albedo, the sun off); and a map for each of engine / reference: blue darker, white equal, red brighter, two
     stops either way, with the median |log2| and the share within 1.25 times. Gray stripes are the sky or nothing, amber
     ones a lamp's own face, purple ones pixels left out (counted on the sheet: the engine drew another surface at an edge,
