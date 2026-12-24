@@ -170,6 +170,10 @@ namespace Strata
 		m_MeshSlotsVersion = c_NeverCompared;
 		m_MaterialSlotsVersion = c_NeverCompared;
 		m_Stats.Meshes = 0;
+		m_Stats.TexturesWaiting = 0;
+		m_Stats.GlassMaterials = 0;
+		m_Stats.BlendedMaterials = 0;
+		m_Stats.CoatedMaterials = 0;
 	}
 
 	void RayTracingScene::MarkMeshesDirty(uint32_t first, uint32_t end)
@@ -177,6 +181,17 @@ namespace Strata
 		const bool dirty = m_DirtyMeshFirst < m_DirtyMeshEnd;
 		m_DirtyMeshFirst = dirty ? std::min(m_DirtyMeshFirst, first) : first;
 		m_DirtyMeshEnd = dirty ? std::max(m_DirtyMeshEnd, end) : end;
+	}
+
+	RaySceneSettings RaySceneSettings::Merge(const RaySceneSettings& first, const RaySceneSettings& second)
+	{
+		RaySceneSettings merged;
+		// 0 is no limit: the farthest reach.
+		merged.Reach = first.Reach > 0.0f && second.Reach > 0.0f ? std::max(first.Reach, second.Reach) : 0.0f;
+		merged.MinAngle = std::min(first.MinAngle, second.MinAngle);
+		merged.LevelError = std::min(first.LevelError, second.LevelError);
+		merged.TextureDetail = std::max(first.TextureDetail, second.TextureDetail);
+		return merged;
 	}
 
 	int32_t RayTracingScene::GetMeshLevel(uint32_t slot) const
@@ -322,6 +337,7 @@ namespace Strata
 		if (m_RayMeshes[slot] != entry)
 		{
 			m_RayMeshes[slot] = entry;
+			m_GeometryVersion++;
 			MarkMeshesDirty(slot, slot + 1);
 		}
 	}
@@ -523,11 +539,34 @@ namespace Strata
 		MaterialState& state = m_Materials[slot];
 		m_MaterialsWaiting -= state.Waiting ? 1 : 0;
 		m_TextureUsesChanged = m_TextureUsesChanged || !state.Textures.empty();
+		m_WaitingTexturesChanged = m_WaitingTexturesChanged || !state.WaitingTextures.empty();
+		CountMaterialKinds(state, -1);
 		MaterialState forgotten;
 		forgotten.Queued = state.Queued;
 		forgotten.Listed = state.Listed;
 		state = std::move(forgotten);
 		m_KeptMaterials[slot] = UUID::Null();
+	}
+
+	void RayTracingScene::CountMaterialKinds(const MaterialState& state, int32_t sign)
+	{
+		const uint32_t step = static_cast<uint32_t>(sign);
+		m_Stats.GlassMaterials += state.Glass ? step : 0u;
+		m_Stats.BlendedMaterials += state.Blended ? step : 0u;
+		m_Stats.CoatedMaterials += state.Coated ? step : 0u;
+	}
+
+	void RayTracingScene::CountWaitingTextures()
+	{
+		if (!m_WaitingTexturesChanged)
+			return;
+		m_WaitingTexturesChanged = false;
+		m_WaitingTextures.clear();
+		for (const uint32_t slot : m_WaitingMaterials)
+			m_WaitingTextures.insert(m_WaitingTextures.end(), m_Materials[slot].WaitingTextures.begin(), m_Materials[slot].WaitingTextures.end());
+		std::sort(m_WaitingTextures.begin(), m_WaitingTextures.end());
+		const auto distinct = std::unique(m_WaitingTextures.begin(), m_WaitingTextures.end());
+		m_Stats.TexturesWaiting = static_cast<uint32_t>(distinct - m_WaitingTextures.begin());
 	}
 
 	void RayTracingScene::LookUpMaterial(const Frame& frame, uint32_t slot)
@@ -546,10 +585,19 @@ namespace Strata
 		m_KeptMaterials[slot] = material ? handle : UUID::Null();
 		bool waiting = !material && IsComing(frame.Manager, handle);
 		std::vector<MaterialTexture> textures;
+		std::vector<AssetHandle> waitingTextures;
+		CountMaterialKinds(state, -1);
+		state.Glass = false;
+		state.Blended = false;
+		state.Coated = false;
 		if (material)
 		{
 			const MaterialProperties& properties = material->GetProperties();
-			const bool boxProjected = (frame.SceneGPU->GetMaterialFlags(slot) & RenderData::c_CullMaterialBoxProjected) != 0;
+			const uint32_t flags = frame.SceneGPU->GetMaterialFlags(slot);
+			const bool boxProjected = (flags & RenderData::c_CullMaterialBoxProjected) != 0;
+			state.Glass = (flags & RenderData::c_CullMaterialTransmissive) != 0;
+			state.Blended = !state.Glass && (flags & RenderData::c_CullMaterialTransparent) != 0;
+			state.Coated = properties.Clearcoat > 0.0f;
 			const float uvScale = std::max(std::abs(properties.UVTiling.x), std::abs(properties.UVTiling.y));
 			m_TextureUsesChanged = m_TextureUsesChanged || state.BoxProjected != boxProjected || state.UVScale != uvScale;
 			state.BoxProjected = boxProjected;
@@ -562,12 +610,16 @@ namespace Strata
 					continue;
 				if (const Ref<Texture> texture = frame.Assets->Resolve<Texture>(maps[index], AssetPriority::Low))
 					textures.push_back({ maps[index], std::max(texture->GetWidth(), texture->GetHeight()), texture->GetMipCount() });
-				else
-					waiting = waiting || IsComing(frame.Manager, maps[index]);
+				else if (IsComing(frame.Manager, maps[index]))
+					waitingTextures.push_back(maps[index]);
 			}
 		}
 		m_TextureUsesChanged = m_TextureUsesChanged || state.Textures != textures;
 		state.Textures = std::move(textures);
+		CountMaterialKinds(state, 1);
+		waiting = waiting || !waitingTextures.empty();
+		m_WaitingTexturesChanged = m_WaitingTexturesChanged || state.WaitingTextures != waitingTextures;
+		state.WaitingTextures = std::move(waitingTextures);
 		m_MaterialsWaiting += (waiting ? 1u : 0u) - (state.Waiting ? 1u : 0u);
 		state.Waiting = waiting;
 		if (waiting && !state.Listed)
@@ -671,6 +723,7 @@ namespace Strata
 			m_WaitingMaterials.pop_back();
 		}
 		m_Stats.MaterialsWaiting = m_MaterialsWaiting + static_cast<uint32_t>(m_MaterialQueue.size());
+		CountWaitingTextures();
 		BuildTextureUses(settings, frame.ViewportHeight);
 		frame.Textures->insert(frame.Textures->end(), m_TextureUses.begin(), m_TextureUses.end());
 	}

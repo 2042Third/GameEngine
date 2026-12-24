@@ -948,6 +948,7 @@ The renderer's stages, registered by `RegisterRendererModule` (`RendererGPUStage
 | `GPU.Setup` | a scene renderer's environment maps, scene data uploads and light clusters |
 | `GPU.RayScene` | the ray scene's records and instances, its top-level structure and its light grid (`RayTracingScene::Update`), recorded after `GPU.Setup` (frames asked for rays only) |
 | `GPU.RayQueries` | the rays a frame traces for its caller, with their shading (`SceneRenderOptions::RayTracing`'s `Queries`: tests and tools only) |
+| `GPU.PathTracing` | the path-traced view's samples and its picture's draw over the HDR image, recorded after the TAA resolve (`SceneRenderOptions::PathTracing`: the editor's view and captures only) |
 | `GPU.Aerial` | the atmosphere's aerial perspective volume, recorded after the light clusters (frames with an atmosphere sky only) |
 | `GPU.Cull` | culling dispatches and depth pyramids |
 | `GPU.Shadows`, `GPU.Prepass`, `GPU.AO`, `GPU.Opaque` (with the sky), `GPU.Transparent` | the scene passes |

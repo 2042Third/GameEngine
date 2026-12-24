@@ -7077,7 +7077,7 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
   the ambient occlusion (GTAO and its denoiser, their resources and targets), `SceneRendererLightingView.cpp` the lighting
   debug views, `SceneRendererGlass.cpp`, `SceneRendererScreenShadows.cpp` the sun's screen-space shadow mask (its
   evaluation, contact shadows and blur), `SceneRendererShadowView.cpp` the shadows debug view,
-  `SceneRendererGeometryViews.cpp` the wireframe and culled debug views,
+  `SceneRendererGeometryViews.cpp` the wireframe and culled debug views, `SceneRendererPathTracing.cpp` the path-traced view,
   `SceneRendererScreenReflections.cpp`, `SceneRendererReflectionProbes.cpp`, `SceneRendererAtmosphere.cpp`,
   `SceneRendererLocalShadows.cpp`, `SceneRendererExtraction.cpp` and `SceneRendererGPUDriven.cpp`. Their members stay
   declared in `SceneRenderer.h`, grouped under a comment naming their file. A feature's new pass goes into its file
@@ -10760,6 +10760,37 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 - Tests that trace start with `Tests::HasRayQueries(gpu)`: it says "skipped: no ray tracing" on a card that has none, and
   fails when the driver offers ray queries and the device lacks them without `--no-ray-tracing`. The CTest
   `StrataTests.GPU.NoRayTracing` runs the renderer's and the viewport's suites on a device without them.
+
+### The path-traced view
+
+An early view until it knows lamps: the scene's light by path tracing, a reference tool and never a game's picture, so its
+accumulation over frames breaks no rule (`SceneRenderOptions::PathTracing`; `Renderer/PathTracing.h` what it decides without a
+GPU, `SceneRendererPathTracing.cpp` its pass, `RayTracing/PathTrace.comp` and `ShowPathTrace.frag`; timed as `GPU.PathTracing`).
+The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "pathTraced", samples}` are its only users.
+
+- **What it leaves out is one table**, `PathTracing::c_Gaps`. What learns to trace one of its lines removes the line, its value in
+  `PathTracingGap` and its count in `SceneRenderer::CountPathTracingGaps`; the view's note, the capture's `notShown` and the
+  Manual's list ("The path-traced view", Lighting.md) follow it. Never leave something out without a line there.
+- **The normal frame runs underneath**: depth, entity IDs, overlays, picking and the exposure are its own (the exposure is metered
+  from the normal picture, so both show at the same one and grain does not pump it). The traced picture replaces the HDR
+  image after the temporal resolve, and tone mapping and the effects after it run as always; anti-aliasing is left out, since
+  every sample has a place of its own in the pixel.
+- **When it starts again**: `PathTracing::Inputs` holds everything the picture depends on, compared exactly. A new input of the
+  shader goes in there, or a stale picture stays (versions where there are any; the lights' version is left out until lamps
+  are traced). The camera's jitter and the pre-exposure are not in the samples.
+- **Samples are numbered**: a sample's number and its pixel are its only seed, and samples are added one at a time in their
+  order, so the picture of the first N does not depend on how the frames shared them, and two runs give the same bits once
+  the same meshes and textures are loaded. Never seed by the frame or the clock.
+- **How many a frame** (`PathTracing::Budget`): one, or what fits into `PathTracingOptions::FrameMilliseconds` by the GPU time
+  the latest measured sample took, at most double the frame before. The editor sets the time from its idle state
+  (`EditorLayer::UpdateFrameRate`): one sample while somebody works, 25 ms at rest, 5 ms behind another program.
+- **Rays**: it asks for a ray tracing scene without a reach or a smallest size, at full texture detail; who else traces in
+  the frame gets the finer of both (`RaySceneSettings::Merge`). Camera rays pass through the backs of single-sided surfaces, as the raster
+  passes do, bounces do not. The sun is sampled at each hit through `ShadeHit`; emission is met by paths alone. Do not count a
+  light twice when lamps join: a rect lamp's visible panel already shines.
+- **Closed, it holds nothing**: the first frame without it releases its image and, when nothing else traces, the ray scene.
+- `GPU.SceneRenderer.PathTracing` compares it with the white furnace, the Cornell box of the CPU's reference tracer and the frame's
+  own sunlight; `Renderer.PathTracing` tests the restarts, the numbering, the budget and the names without a device.
 
 ### Streaming and uploads
 

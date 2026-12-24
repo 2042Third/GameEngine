@@ -26,9 +26,15 @@ namespace Strata
 
 	std::optional<RaySceneSettings> SceneRenderer::GetRayTracingSettings(const SceneRenderOptions& options) const
 	{
-		if (!options.RayTracing.Enabled || !Renderer::GetGraphicsDevice().GetInfo().SupportsRayQuery)
+		if (!Renderer::GetGraphicsDevice().GetInfo().SupportsRayQuery)
 			return std::nullopt;
-		return options.RayTracing.Scene;
+		std::optional<RaySceneSettings> settings;
+		const auto add = [&settings](const RaySceneSettings& needed) { settings = settings ? RaySceneSettings::Merge(*settings, needed) : needed; };
+		if (options.RayTracing.Enabled)
+			add(options.RayTracing.Scene);
+		if (const std::optional<RaySceneSettings> pathTracing = GetPathTracingScene(options))
+			add(*pathTracing);
+		return settings;
 	}
 
 	void SceneRenderer::ReleaseRayTracing()
