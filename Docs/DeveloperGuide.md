@@ -10770,6 +10770,12 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   every frame from `GetAddress` (0: not built, leave the instance out). What went is released through
   `Renderer::ReleaseDeferred` after the frame that may have named it. Geometries carry no opaque flag: each instance says
   whether it is opaque (`InstanceFlags::ForceOpaque`) or its hits are looked at.
+- **Instances without a structure** (address 0) are valid Vulkan anywhere in a top level, but Mesa's software driver before
+  26.3.2 writes only as many instances as are active, counted from the first: with gaps between them the last ones are lost,
+  and rays miss those or follow what the memory held, which ends the program. Where
+  `GraphicsDeviceInfo::SupportsInactiveInstances` is false, `BuildInstances.comp` therefore fills the gaps with a stand-in: the
+  structure of any mesh met, tiny, beside the camera, under a mask no ray has (`ST_RAY_STAND_IN`, the eighth and last bit). A
+  mask of 0 is a gap to that driver too. Whatever else writes a top level's instances does the same or leaves no gaps.
 - **Meshes** (`Renderer/MeshAccelerationStructures`, `Renderer::GetMeshAccelerationStructures`): `Request(mesh, level)` every
   frame, like an asset, returns the address, or 0 while it is not there; `ChooseLevel` is the coarsest level within an error
   (unknown errors count as too large). Both once per mesh and level a frame, never per instance: they look the mesh up and walk

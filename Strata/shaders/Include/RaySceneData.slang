@@ -13,6 +13,11 @@
 #define ST_RAY_WORLD       16u // Every solid surface, also those the view hides: what the world's light bounces off
 #define ST_RAY_WORLD_SHADOW 32u // Those of them that cast shadows
 #define ST_RAY_WORLD_AREA_SHADOW 64u // ...and for rect lights, whose own faces cast none
+#define ST_RAY_STAND_IN    128u // No surface: what fills an instance rays meet nothing of (RayInstanceParameters::StandInMesh). In no ray's mask
+
+// Where those stand, relative to the camera, and how large: all at one place, so that a ray passes them with one box.
+#define ST_RAY_STAND_IN_PLACE float3(0.31, -0.87, 0.43)
+#define ST_RAY_STAND_IN_SCALE 1e-4
 
 // RayRecord::Flags above the mask's eight bits.
 #define ST_RAY_RECORD_MASK         0xFFu
