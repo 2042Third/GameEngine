@@ -7,7 +7,6 @@
 
 #include <glm/glm.hpp>
 
-#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -41,10 +40,12 @@ namespace
 				for (uint32_t x = 0; x < cells; x++)
 				{
 					const uint32_t corner = first + z * corners + x;
-					uint32_t triangles[] = { corner, corner + corners, corner + 1, corner + 1, corner + corners, corner + corners + 1 };
+					// The sides split their cells along different diagonals: in a corner cell, whose ends both have, one edge
+					// would else belong to four triangles.
 					if (lower)
-						std::reverse(std::begin(triangles), std::end(triangles));
-					indices.insert(indices.end(), std::begin(triangles), std::end(triangles));
+						indices.insert(indices.end(), { corner, corner + 1, corner + corners + 1, corner, corner + corners + 1, corner + corners });
+					else
+						indices.insert(indices.end(), { corner, corner + corners, corner + 1, corner + 1, corner + corners, corner + corners + 1 });
 				}
 			}
 		}
@@ -81,10 +82,10 @@ TEST_SUITE("Perf.Renderer")
 		});
 	}
 
-	TEST_CASE("Loading a closed mesh of a million triangles stays in milliseconds: its corners weld by their positions")
+	TEST_CASE("Loading a closed mesh of a million triangles takes a fraction of a second: its corners weld by their positions")
 	{
 		// Only a mesh that may be closed is welded, by a table of its positions: with whole coordinates a hash whose low bits
-		// they do not reach fills few of the table's buckets.
+		// they do not reach fills few of the table's buckets (this case then did not end within ten minutes).
 		const std::vector<uint8_t> cooked = CreateSlab(512)->Serialize();
 		Perf::CheckBudgetConfirmed("Perf.Renderer.LoadClosedSlab512", [&]
 		{
