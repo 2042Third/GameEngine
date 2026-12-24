@@ -10320,7 +10320,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 - **A room's light by place** (`ReflectionProbeComponent::RoomLight`, 0.11.0). An irradiance cube is the light of one
   point, the room's middle, and every wall took it. Against the triangle tracer, with bakes that had settled, the wall
   across from the puzzle room's window read 3.3 times its light (every wall facing the window got what the middle gets
-  from it), the ceiling and the window's own wall half; the ruin 2.6 and 0.5. Two more errors hid in the same measure: the
+  from it) and the ceiling 0.48; in the ruin the west wall read 3.65 and the floor 0.47. Two more errors hid in the same measure: the
   audit's three bakes, begun from the open sky's light, had not settled (the far walls read 2.02 and 4.21), and
   each bake shows the room lit by the one before, so an error in how light lands grows with every bounce.
   - *What is baked.* For a probe with `Room` and `BoxProjection` on, `lighting.bakeProbes` also makes a small texture
