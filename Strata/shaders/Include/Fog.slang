@@ -82,20 +82,6 @@ void GetFogRay(float3 relativePosition, out float3 start, out float3 direction)
 	direction = distance > 0.0 ? relativePosition / distance : u_Frame.CameraForward.xyz;
 }
 
-// A surface's shaded color at a camera-relative position seen through the scene's fog (only when FogParams.x > 0).
-float3 ApplyHeightFog(float3 color, float3 relativePosition)
-{
-	float3 start;
-	float3 direction;
-	GetFogRay(relativePosition, start, direction);
-	float startDistance = u_Frame.FogDensity.w;
-	float distanceInFog = dot(relativePosition - start, direction) - startDistance;
-	if (!(distanceInFog > 0.0))
-		return color;
-	float startHeight = u_Frame.FogDensity.z + start.y + direction.y * startDistance;
-	return BlendFog(color, direction, GetFogOpticalDepth(startHeight, direction.y * distanceInFog, distanceInFog));
-}
-
 // The fog's optical depth along a whole ray that starts `startHeight` above the base height, to the sky: rays that rise leave
 // the fog after a finite depth, the others never do.
 float GetEndlessFogOpticalDepth(float startHeight, float3 direction)
@@ -107,13 +93,6 @@ float GetEndlessFogOpticalDepth(float startHeight, float3 direction)
 	if (rate > 0.0)
 		opticalDepth = min(density * exp(min(-falloff * startHeight, 80.0)) / rate, c_FogEndlessDepth);
 	return opticalDepth;
-}
-
-// The sky's color along a view ray through the scene's fog, at an infinite distance (only when FogParams.x > 0).
-float3 ApplyHeightFogToSky(float3 color, float3 start, float3 direction)
-{
-	float startHeight = u_Frame.FogDensity.z + start.y + direction.y * u_Frame.FogDensity.w;
-	return BlendFog(color, direction, GetEndlessFogOpticalDepth(startHeight, direction));
 }
 
 #endif

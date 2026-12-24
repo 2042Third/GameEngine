@@ -9969,8 +9969,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   `Scene/Forward.frag` (every surface), `VFX/ParticleLight.comp` (`GetOutdoorAir` once, then `SeeThrough` for what it
   scatters and what it lets through) and `Scene/Skybox.frag` (`ApplyOutdoorAirToSky`: only fog, the sky holds its own air)
   call it, and so does every new pass that shades what a camera sees. `Include/Rooms.slang` walks the outdoor pieces of a ray
-  (`BeginOutdoorRay`, `NextOutdoorPiece`): intervals in the boxes by the slab test, their union by repeatedly leaving the
-  farthest room that begins before the piece; a ray wholly inside one room, as a camera in it sees, ends at the first test.
+  (`MakeOutdoorRay`, `FindRooms`, then `NextOutdoorPiece` until its end): intervals in the boxes by the slab test, their union
+  by repeatedly leaving the farthest room that begins before the piece; a ray wholly inside one room, as a camera in it sees,
+  ends at the first test.
   The union changes continuously with the camera, so nothing jumps in a doorway, between rooms that overlap (fitted neighbors
   do) or as a ray crosses a whole room.
 - The fog's optical depth has a closed form per piece. The haze is read from its volume at both ends of each piece: with `T`
@@ -9986,9 +9987,11 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   too.
 - **Cost:** a pixel tests every listed room when its ray passes the part of the image they cover
   (`RoomList::GetScreenBounds`) and ends beyond the nearest of them (`SkyParams.w`): about 0.013 ms of `GPU.Opaque` a room in
-  view at 4K, 0.43 ms with 32, seen or behind walls. A ray through one room takes a path without loops. The First Person
-  kit's and the Showcase's views pay up to 0.03 ms; `PerfGPU.Renderer.Rooms4K` has eight rooms. Clustering them can wait
-  until a scene needs it.
+  view at 4K, 0.43 ms with 32, seen or behind walls. A ray through one room keeps the span its search found and tests no box
+  again. The First Person kit's and the Showcase's views pay up to 0.03 ms; `PerfGPU.Renderer.Rooms4K` has eight rooms.
+  Clustering them can wait until a scene needs it. The search costs memory too: the driver of the reference machine takes
+  about 15 MB more for a process as soon as a forward shader holds a loop over the rooms, whatever the loop looks like and
+  whatever the preset (seen in `PerfGPU.Streaming.RuntimePeakPrivateMemoryAllInView`).
 - Fit to Room and Room Probe turn `Room` on; a scene from before the field keeps its picture. `Editor/RoomHaze.h` finds the
   closed rooms that haze or fog still fills: active probes with `Room` off, 5 of whose 9 rays to each face of their box meet
   a drawn mesh inside it (54 rays at most, 5 under an open sky; a mesh that is missing is no wall). `RoomHazeWatch`

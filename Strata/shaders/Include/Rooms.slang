@@ -3,7 +3,7 @@
 
 // The scene's rooms (ReflectionProbeComponent::Room, Renderer/RoomList.h; DeveloperGuide "Rooms"): boxes the outdoor haze and
 // fog do not enter. This file is the only place that decides which part of a ray is outdoors: what fades with distance through
-// outdoor air walks the pieces of its ray outside all rooms (BeginOutdoorRay, NextOutdoorPiece). The rooms' union counts, since
+// outdoor air walks the pieces of its ray outside all rooms (FindRooms, NextOutdoorPiece). The rooms' union counts, since
 // fitted neighbors overlap in the wall between them. Layouts mirror RenderData::RoomBuffer (SceneRenderData.h); keep them in sync.
 
 #define ST_MAX_ROOMS 32u
@@ -48,7 +48,7 @@ float2 GetRoomSpan(uint room, float3 start, float3 direction)
 	return float2(max(max(enter.x, max(enter.y, enter.z)), 0.0), min(leave.x, min(leave.y, leave.z)));
 }
 
-// A ray being walked through the air outside the rooms.
+// A ray being walked through the air outside the rooms, piece by piece until Position reaches End.
 struct OutdoorRay
 {
 	float3 Start;     // Camera-relative
@@ -56,10 +56,12 @@ struct OutdoorRay
 	float End;        // Its length (meters)
 	float Position;   // How far along it the walk is
 	uint Rooms;       // The rooms it crosses that are not behind the walk yet, a bit each
-	float2 Span;      // Where it enters and leaves the last room BeginOutdoorRay found: the only one when Rooms has one bit
+	bool Several;     // It crosses more than one room
+	float2 Span;      // Where it enters and leaves the only room it crosses
 };
 
-OutdoorRay BeginOutdoorRay(float3 start, float3 direction, float distance)
+// A ray that crosses no room, until FindRooms has looked.
+OutdoorRay MakeOutdoorRay(float3 start, float3 direction, float distance)
 {
 	OutdoorRay ray;
 	ray.Start = start;
@@ -67,34 +69,54 @@ OutdoorRay BeginOutdoorRay(float3 start, float3 direction, float distance)
 	ray.End = distance;
 	ray.Position = 0.0;
 	ray.Rooms = 0u;
+	ray.Several = false;
 	ray.Span = float2(0.0);
+	return ray;
+}
+
+// Finds the rooms a new ray crosses.
+void FindRooms(inout OutdoorRay ray)
+{
 	uint count = min(u_Rooms[0].RoomCounts.x, ST_MAX_ROOMS);
 	for (uint room = 0u; room < count; room++)
 	{
-		float2 span = GetRoomSpan(room, start, direction);
-		if (span.x <= 0.0 && span.y >= distance)
+		float2 span = GetRoomSpan(room, ray.Start, ray.Direction);
+		if (span.x <= 0.0 && span.y >= ray.End)
 		{
 			// All of it lies in this room, as what a camera in a room sees does: nothing to walk.
-			ray.Position = distance;
-			ray.Rooms = 0u;
-			return ray;
+			ray.Position = ray.End;
+			return;
 		}
-		if (span.y > span.x && span.x < distance)
+		if (span.y > span.x && span.x < ray.End)
 		{
+			ray.Several = ray.Rooms != 0u;
 			ray.Rooms |= 1u << room;
 			ray.Span = span;
 		}
 	}
-	return ray;
 }
 
-// The next piece of the ray outside every room, from `from` to `to`; false when there is none left. The pieces change
-// continuously with the ray and the rooms, so nothing jumps where a camera steps into a room or from one into the next.
-bool NextOutdoorPiece(inout OutdoorRay ray, out float from, out float to)
+// The next piece of the ray outside every room, from `from` to `to`; empty (from >= to) when there is none left. The pieces
+// change continuously with the ray and the rooms, so nothing jumps where a camera steps into a room or from one into the next.
+void NextOutdoorPiece(inout OutdoorRay ray, out float from, out float to)
 {
-	// On through the rooms that hold the position, each of which may lead into another (every turn drops one at least).
 	to = ray.End;
-	bool inside = ray.Rooms != 0u;
+	if (!ray.Several)
+	{
+		// Most rays: outdoors up to the one room and past it, or all the way when there is none.
+		if (ray.Rooms != 0u && ray.Span.x > ray.Position)
+			to = ray.Span.x;
+		else if (ray.Rooms != 0u)
+		{
+			ray.Position = max(ray.Position, ray.Span.y);
+			ray.Rooms = 0u;
+		}
+		from = ray.Position;
+		ray.Position = to;
+		return;
+	}
+	// On through the rooms that hold the position, each of which may lead into another (every turn drops one at least).
+	bool inside = true;
 	while (inside)
 	{
 		inside = false;
@@ -117,7 +139,6 @@ bool NextOutdoorPiece(inout OutdoorRay ray, out float from, out float to)
 	}
 	from = ray.Position;
 	ray.Position = to;
-	return from < to;
 }
 
 #endif
