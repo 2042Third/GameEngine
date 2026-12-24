@@ -10379,8 +10379,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   - Tests: `Editor.ProbeBake` (the closed form of a room with a bright window, turned too; the white furnace; the sky
     through an opening, dimmed; the sky scene), `GPU.SceneRenderer.ReflectionProbes` (the lookup against a known field; a
     dark corner; two rooms sharing a capture; the two textures streamed apart), `GPU.Editor.Lighting` (what a baked file holds
-    and how it changes the view, files, undo, trash), "Round things in the audit rooms take the light of where they stand"
-    (every visible point of a sphere in the rooms' corners against the tracer), `Samples` (the samples' baked rooms have theirs).
+    and how it changes the view, files, undo, trash), "The audit rooms with their fitted probes against the triangle tracer"
+    (walls, floors and ceilings, and every visible point of spheres in the corners), `Samples` (the samples' baked rooms have
+    theirs).
 - **Fit to Room** (`lighting.fitProbe`, `Editor/RoomFit.cpp`): from the probe's position, 49 rays toward each of its box's
   six faces (along the entity's axes, tilted up to 0.45 toward the face's edges, so a window, a doorway or a cupboard
   in the axis's way leaves the others to find the wall) meet the room's surfaces (`SceneRaycast`, both sides of
