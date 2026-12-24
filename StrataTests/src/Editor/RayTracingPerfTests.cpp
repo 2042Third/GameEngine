@@ -247,6 +247,7 @@ namespace
 	}
 
 	constexpr int c_RaySceneFrames = 300;
+	constexpr int c_RaySceneJumps = 30;
 
 	// The medians of a still view's frames: with the scene ready to trace, and of the same renderer after asking for no rays.
 	struct RaySceneMeasurement
@@ -255,6 +256,7 @@ namespace
 		double PlainFrameMs = 0.0;  // Without rays
 		double CPUMs = 0.0;         // Render.RayScene
 		double GPUMs = 0.0;         // GPU.RayScene (0 without timestamps)
+		double JumpCPUMs = 0.0;     // Render.RayScene of a frame whose camera jumped: every proxy is read
 		RaySceneStats Stats;
 	};
 
@@ -264,6 +266,22 @@ namespace
 		const auto middle = values.begin() + static_cast<std::ptrdiff_t>(values.size() / 2);
 		std::nth_element(values.begin(), middle, values.end());
 		return *middle;
+	}
+
+	// Render.RayScene of the frames MeasureFrames measured last.
+	double GetRaySceneCPUMs(int frames)
+	{
+		const FrameProfiler& profiler = FrameProfiler::Get();
+		const FrameStageID stage = profiler.FindStage("Render.RayScene");
+		REQUIRE(stage != c_InvalidFrameStage);
+		std::vector<float> times;
+		for (uint32_t age = 0; age < std::min(profiler.GetRecordedFrameCount(), static_cast<uint32_t>(frames)); age++)
+		{
+			const float time = profiler.GetFrame(age).StageMs[stage];
+			if (time > 0.0f) // The frame that only collects the GPU's times draws nothing
+				times.push_back(time);
+		}
+		return GetMedian(std::move(times));
 	}
 
 	RaySceneMeasurement MeasureRayScene(GPUContext& gpu, Scene& scene, const SceneCamera& camera, const glm::uvec2& viewport, const RaySceneSettings& settings)
@@ -291,21 +309,29 @@ namespace
 		result.Stats = renderer.GetStats().RayScene;
 		// An empty top level would cost next to nothing.
 		CHECK(result.Stats.Meshes > 0);
-		const FrameStageID stage = profiler.FindStage("Render.RayScene");
-		REQUIRE(stage != c_InvalidFrameStage);
-		std::vector<float> cpuTimes;
+		result.CPUMs = GetRaySceneCPUMs(c_RaySceneFrames);
 		std::vector<float> gpuTimes;
 		for (uint32_t age = 0; age < std::min<uint32_t>(profiler.GetRecordedFrameCount(), c_RaySceneFrames); age++)
 		{
 			const FrameSample frame = profiler.GetFrame(age);
-			if (frame.StageMs[stage] > 0.0f) // The frame that only collects the GPU's times draws nothing
-				cpuTimes.push_back(frame.StageMs[stage]);
 			if (frame.HasGPU)
 				gpuTimes.push_back(frame.GPUStageMs[RendererGPUStages::Get().RayScene]);
 		}
-		result.CPUMs = GetMedian(std::move(cpuTimes));
 		if (gpu.GetDevice().GetInfo().SupportsTimestamps)
 			result.GPUMs = GetMedian(std::move(gpuTimes));
+		// Back and forth by more than the margin of a reach that still holds everything.
+		SceneRenderOptions jumping = options;
+		jumping.RayTracing.Scene.Reach = 2000.0f;
+		SceneCamera jumped = camera;
+		bool away = false;
+		Perf::MeasureFrames(gpu, 0, c_RaySceneJumps, [&]
+		{
+			away = !away;
+			jumped.Position = camera.Position + glm::vec3(0.0f, away ? 600.0f : 0.0f, 0.0f);
+			REQUIRE(renderer.Render(scene, jumped, nullptr, jumping));
+			CHECK(renderer.GetStats().RayScene.ProxiesRead == renderer.GetStats().RayScene.Proxies);
+		});
+		result.JumpCPUMs = GetRaySceneCPUMs(c_RaySceneJumps);
 		result.PlainFrameMs = Perf::MeasureFrames(gpu, 60, c_RaySceneFrames, [&] { REQUIRE(renderer.Render(scene, camera)); }).CPU.MedianMs;
 		CHECK_FALSE(renderer.GetRayTracingScene());
 		return result;
@@ -321,7 +347,8 @@ namespace
 		{
 			const RaySceneMeasurement measured = MeasureRayScene(gpu, scene, camera, viewport, settings);
 			MESSAGE(key, ": ", measured.Stats.Proxies, " proxies, ", measured.Stats.Meshes, " meshes, ", static_cast<double>(measured.Stats.Bytes) / c_BytesPerMiB,
-				" MiB; ", measured.CPUMs, " ms on the main thread (frame ", measured.FrameMs, " ms, without rays ", measured.PlainFrameMs, " ms), ", measured.GPUMs, " ms on the GPU");
+				" MiB; ", measured.CPUMs, " ms on the main thread (frame ", measured.FrameMs, " ms, without rays ", measured.PlainFrameMs, " ms), ", measured.GPUMs, " ms on the GPU; ",
+				measured.JumpCPUMs, " ms on the main thread when the camera jumped");
 			Perf::MetricValues values = { { key + ".CPU", measured.CPUMs } };
 			if (gpu.GetDevice().GetInfo().SupportsTimestamps)
 				values[key + ".GPU"] = measured.GPUMs;

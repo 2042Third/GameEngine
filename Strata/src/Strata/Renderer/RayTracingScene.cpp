@@ -29,8 +29,8 @@ namespace Strata
 	{
 
 		// Slots a frame looks up again when nothing changed, which keeps their assets and structures in use: all of them within
-		// c_SlotCycleFrames.
-		constexpr uint32_t c_MinSlotsPerFrame = 16;
+		// c_SlotCycleFrames. Each costs a look into the asset manager per texture, so small scenes take their time too.
+		constexpr uint32_t c_MinSlotsPerFrame = 4;
 		constexpr uint32_t c_SlotCycleFrames = 64;
 		constexpr uint32_t c_LightGridWords = RenderData::c_RayLightLevels * RenderData::c_RayLightGridCells * RenderData::c_RayLightCellLights;
 		constexpr uint32_t c_InstanceGroupSize = 64;                   // RayTracing/BuildInstances.comp's numthreads
@@ -248,6 +248,8 @@ namespace Strata
 			if (m_TopLevel)
 				Renderer::ReleaseDeferred({ nvrhi::ResourceHandle(m_TopLevel.Get()) });
 			m_TopLevel = created;
+			// The driver is asked once, not by every frame's statistics.
+			m_TopLevelBytes = m_Device->getAccelStructMemoryRequirements(m_TopLevel).size;
 		}
 		return true;
 	}
@@ -596,7 +598,7 @@ namespace Strata
 			outError = "failed to create the ray tracing scene's binding set";
 			return false;
 		}
-		m_Stats.Bytes = m_Device->getAccelStructMemoryRequirements(m_TopLevel).size + m_Instances->getDesc().byteSize + m_Records->getDesc().byteSize
+		m_Stats.Bytes = m_TopLevelBytes + m_Instances->getDesc().byteSize + m_Records->getDesc().byteSize
 			+ m_LightGrid->getDesc().byteSize + m_RayMeshBuffer->getDesc().byteSize;
 		return true;
 	}

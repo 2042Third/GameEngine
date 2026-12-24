@@ -169,6 +169,7 @@ namespace Strata
 		nvrhi::BufferHandle m_LightGrid;
 		nvrhi::BufferHandle m_Constants;
 		nvrhi::rt::AccelStructHandle m_TopLevel;
+		uint64_t m_TopLevelBytes = 0;
 	};
 
 }

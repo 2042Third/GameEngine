@@ -10297,8 +10297,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 - **The GPU writes the instances and the records** (`RayTracing/BuildInstances.comp`), from the render scene's GPU copy, whose
   own uploads follow the change logs. The main thread's part (`Render.RayScene`) must not grow with the scene: never walk the
   proxies there. `RaySceneUsage` (which meshes and materials are in reach, how large, at which texture detail) reads the
-  proxies the change log names and a small share of the others a frame, and all of them only for another scene, after a log
-  overflow or when the camera jumped. A new fact of an instance goes into the render scene's copy, then into the pass.
+  proxies the change log names and a small share of the others a frame (at least 1,024, all within 128 frames), and all of
+  them (1.1 ms for 100,000 on the reference machine) only for another scene, after a log overflow or when the camera went
+  more than a quarter of the reach within a cycle. A new fact of an instance goes into the render scene's copy, then into the pass.
 - **Positions at hits are relative to the camera**, like the raster passes', and the top level is built in that space: hits
   10 km from the origin are as exact as the instances' placement.
 - **Which instances a ray meets** is its mask (`Include/RaySceneData.slang`): `ST_RAY_SOLID` (opaque and alpha tested),
