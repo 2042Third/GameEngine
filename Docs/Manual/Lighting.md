@@ -344,7 +344,9 @@ section's **Bake Reflection Probes** bakes every probe until settled (`lighting.
   the probe lights the walls', floor's and ceiling's surfaces fully, and turns on Box Projection and **Room**. It finds the walls
   past windows, doorways and furniture in the way. A wall made of a plane (no far side) gets the face just beyond it.
   Where the outside of a closed door looks black from the yard, move the box's face there to the middle of the door
-  (Extents and Translation) and bake again: the door's outside then takes the light of the yard.
+  (Extents and Translation) and bake again: the door's outside then takes the light of the yard. The light then changes there
+  on the doorway's sides too, in a line you can see while the door stands open, and through a gap around the closed door the
+  yard's light shows as a bright outline. A door that fills its opening, or a frame or door stop over the gap, hides both.
   It refuses where a direction meets nothing within 50 m ("Not a closed room": for a yard or a hall without a roof, add
   an Empty, give it a Reflection Probe with Add Component and size its box yourself), where it meets only steep slopes
   (a pitched roof: size the box yourself, or turn the probe to face them) and where the probe stands inside a wall or
