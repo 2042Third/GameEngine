@@ -10778,20 +10778,45 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   every sample has a place of its own in the pixel.
 - **When it starts again**: `PathTracing::Inputs` holds everything the picture depends on, compared exactly. A new input of the
   shader goes in there, or a stale picture stays (versions where there are any; the lights' version is left out until lamps
-  are traced). The camera's jitter and the pre-exposure are not in the samples.
+  are traced). The camera's jitter and the pre-exposure are not in the samples. Textures count by the level the rays read
+  (`RayTracingScene::FollowTextureLevels`): a level that goes because only another view had asked for it changes nothing.
+  Objects that still reach the GPU over several frames (`GetDeferredProxies`) start it again until the frame after the last.
 - **Samples are numbered**: a sample's number and its pixel are its only seed, and samples are added one at a time in their
   order, so the picture of the first N does not depend on how the frames shared them, and two runs give the same bits once
   the same meshes and textures are loaded. Never seed by the frame or the clock.
 - **How many a frame** (`PathTracing::Budget`): one, or what fits into `PathTracingOptions::FrameMilliseconds` by the GPU time
-  the latest measured sample took, at most double the frame before. The editor sets the time from its idle state
-  (`EditorLayer::UpdateFrameRate`): one sample while somebody works, 25 ms at rest, 5 ms behind another program.
-- **Rays**: it asks for a ray tracing scene without a reach or a smallest size, at full texture detail; who else traces in
-  the frame gets the finer of both (`RaySceneSettings::Merge`). Camera rays pass through the backs of single-sided surfaces, as the raster
-  passes do, bounces do not. The sun is sampled at each hit through `ShadeHit`; emission is met by paths alone. Do not count a
-  light twice when lamps join: a rect lamp's visible panel already shines.
+  the latest measured sample took, at most double the frame before. The editor sets the time from its last input
+  (`EditorLayer::UpdateFrameRate`): one sample while somebody works, 25 ms half a second later
+  (`EditorViewport::c_PathTracingRestSeconds`, whether or not the editor itself idles), 5 ms behind another program.
+- **Rays**: it asks for a ray tracing scene without a reach or a smallest size; who else traces in the frame gets the finer of
+  both (`RaySceneSettings::Merge`). Camera rays pass through the backs of single-sided surfaces, as the raster passes do,
+  bounces do not. What is hidden for editing is hidden from the camera alone: bounces and shadows meet the world's surfaces
+  (`ST_RAY_WORLD`). The sun is sampled at each hit through `ShadeHit`; emission is met by paths alone. Do not count a light twice
+  when lamps join: a rect lamp's visible panel already shines.
+- **Textures as sharp as the picture**: the samples lie all over a pixel, which filters already, so a camera ray's cone is a
+  quarter of a pixel wide (`c_PathPixelShare`, and four times the texture detail asked for with it) and samples textures along
+  the ellipse it cuts out of a surface (`RayCone::Anisotropic`), up to the first bounce. A cone as wide as the pixel blurred
+  them twice, and a round footprint most at flat angles.
+- **Two things are smoothed**, or single samples would stand out as bright dots for thousands more: a path that left a rough
+  surface meets the sun's highlight blurred (`GetSunAlpha`: at least an alpha of 0.36 n^(-1/6) at sample n, which goes to the exact
+  light), and the sky's map is averaged over a quarter of the lobe (`c_PathSkySpread`). The camera's own rays, and those mirrors
+  send on, meet both as they are.
+- **Glass lets light straight on**: what a pane neither reflects nor absorbs goes through it unbent, tinted where it goes in;
+  its back faces, blended surfaces and up to 32 panes are no bounces. Metal lets nothing through, whatever its transmission. As in
+  the frame, see-through surfaces cast no shadows of the sun.
+- **What differs on purpose** from the frame, and is no gap to close: occlusion maps are left out (they darken by hand what
+  the paths light), and a highlight on a surface whose triangle faces away from the sun is not there although its normal map
+  leans toward it. An alpha-masked surface is met by the first 64 candidates of a ray; deeper foliage counts as gone.
+- **When it cannot be made** (no memory for its image or its pipeline), the frame shows the normal picture,
+  `PathTracingStats::Failed` says so to the note and the capture, the log says it once, and it is tried again every 120 frames.
+- **Captures** (`viewport.capture`, `EditorViewportCommands.cpp`) wait for the scene, then for the samples: they give up after
+  120 frames in a row without another sample or 60 seconds of them, and return what there is, marked incomplete; without any
+  traced picture they fail, never handing out the normal one under its name.
 - **Closed, it holds nothing**: the first frame without it releases its image and, when nothing else traces, the ray scene.
-- `GPU.SceneRenderer.PathTracing` compares it with the white furnace, the Cornell box of the CPU's reference tracer and the frame's
-  own sunlight; `Renderer.PathTracing` tests the restarts, the numbering, the budget and the names without a device.
+- `GPU.SceneRenderer.PathTracing` compares it with the white furnace, the Cornell box of the CPU's reference tracer, the frame's
+  own sunlight and sky, a panel in a glossy floor by the CPU's GGX sum, the sun's penumbra, panes and a checkerboard at a
+  flat angle (`GPUPathTracedLightTests.cpp`; the pictures come from `PathTracingTestUtils.h`); `Renderer.PathTracing` tests the
+  restarts, the numbering, the budget and the names without a device.
 
 ### Streaming and uploads
 

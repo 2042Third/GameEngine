@@ -154,12 +154,14 @@ TEST_SUITE("Renderer.PathTracing")
 		set(PathTracingGap::Lamps, 4);
 		set(PathTracingGap::Characters, 2);
 		set(PathTracingGap::Fog, 1);
-		set(PathTracingGap::Glass, 3);
-		CHECK(PathTracing::DescribeMissing(missing) == "4 lamps, 2 characters, fog, glass");
+		set(PathTracingGap::Refraction, 3);
+		set(PathTracingGap::OcclusionMaps, 2);
+		CHECK(PathTracing::DescribeMissing(missing) == "4 lamps (their light is missing), 2 characters, fog, refraction in glass, occlusion maps (on purpose)");
 		set(PathTracingGap::Lamps, 1);
 		set(PathTracingGap::Characters, 1);
 		set(PathTracingGap::Fog, 0);
-		CHECK(PathTracing::DescribeMissing(missing) == "1 lamp, 1 character, glass");
+		set(PathTracingGap::OcclusionMaps, 0);
+		CHECK(PathTracing::DescribeMissing(missing) == "1 lamp (its light is missing), 1 character, refraction in glass");
 
 		// The table names every gap once, in the enumeration's order.
 		REQUIRE(PathTracing::c_Gaps.size() == static_cast<size_t>(PathTracingGap::Count));

@@ -2410,7 +2410,7 @@ namespace Strata
 		// frame does not ask.
 		bool RenderPathTracing(nvrhi::ICommandList* commandList, const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options,
 			const RenderData::FrameConstants& frame, const PostProcessComponent& postProcess, GPUPassTimer& gpuTimer);
-		bool EnsurePathTracingResources();
+		bool EnsurePathTracingResources(std::string& outError);
 		void CountPathTracingGaps(const RenderScene& renderScene, const RenderData::FrameConstants& frame);
 		void ReleasePathTracing(std::vector<nvrhi::ResourceHandle>& released);
 		// Prepares the effect passes of the frame (SceneEffect.h); true when one of them records work.
@@ -3544,6 +3544,7 @@ namespace Strata
 		nvrhi::BufferHandle m_RayQueryResults;
 		bool m_RayTracingFrame = false; // The frame has the scene ready to trace
 		uint32_t m_RayTracingPause = 0; // Frames without rays before a scene that could not be made is tried again
+		bool m_RayTracingFailed = false; // It could not be made the last time, which the log says once
 		// The path-traced view (SceneRendererPathTracing.cpp): its image and samples, made by the first frame that traces paths and
 		// let go by the first that does not; the pipelines are kept.
 		struct PathTracingState
@@ -3556,6 +3557,7 @@ namespace Strata
 			PathTracing::Progress Samples;
 			PathTracing::Budget FrameBudget;
 			uint64_t MeasuredRecord = 0; // The latest m_ResolvedGPURecord handed to FrameBudget
+			bool Arriving = false;       // The latest frame's scene had new objects still on their way to the GPU
 			std::vector<entt::entity> Animators; // Scratch of CountPathTracingGaps
 		};
 		Scope<PathTracingState> m_PathTracing;
@@ -3565,6 +3567,7 @@ namespace Strata
 		nvrhi::ShaderHandle m_PathShowPixelShader;
 		std::vector<std::pair<nvrhi::FramebufferInfo, nvrhi::GraphicsPipelineHandle>> m_PathShowPipelines;
 		uint32_t m_PathTracingPause = 0; // Frames without the view before an image that could not be made is tried again
+		bool m_PathTracingFailed = false; // It could not be made the last time, which the log says once
 	};
 
 }

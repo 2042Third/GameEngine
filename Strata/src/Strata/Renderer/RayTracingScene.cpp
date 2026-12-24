@@ -17,6 +17,7 @@
 #include "Strata/Renderer/ShaderLibrary.h"
 #include "Strata/Renderer/Texture.h"
 #include "Strata/Renderer/TextureStreamer.h"
+#include "Strata/Renderer/TextureTable.h"
 
 #include <algorithm>
 #include <cmath>
@@ -174,6 +175,7 @@ namespace Strata
 		m_Stats.GlassMaterials = 0;
 		m_Stats.BlendedMaterials = 0;
 		m_Stats.CoatedMaterials = 0;
+		m_Stats.OccludedMaterials = 0;
 	}
 
 	void RayTracingScene::MarkMeshesDirty(uint32_t first, uint32_t end)
@@ -554,6 +556,7 @@ namespace Strata
 		m_Stats.GlassMaterials += state.Glass ? step : 0u;
 		m_Stats.BlendedMaterials += state.Blended ? step : 0u;
 		m_Stats.CoatedMaterials += state.Coated ? step : 0u;
+		m_Stats.OccludedMaterials += state.Occluded ? step : 0u;
 	}
 
 	void RayTracingScene::CountWaitingTextures()
@@ -590,14 +593,18 @@ namespace Strata
 		state.Glass = false;
 		state.Blended = false;
 		state.Coated = false;
+		state.Occluded = false;
 		if (material)
 		{
 			const MaterialProperties& properties = material->GetProperties();
 			const uint32_t flags = frame.SceneGPU->GetMaterialFlags(slot);
 			const bool boxProjected = (flags & RenderData::c_CullMaterialBoxProjected) != 0;
-			state.Glass = (flags & RenderData::c_CullMaterialTransmissive) != 0;
-			state.Blended = !state.Glass && (flags & RenderData::c_CullMaterialTransparent) != 0;
+			const bool transmissive = (flags & RenderData::c_CullMaterialTransmissive) != 0;
+			// Metal lets no light through: a scanned lantern's brass that says it transmits is no glass.
+			state.Glass = transmissive && (properties.Metallic < 1.0f || properties.MetallicMap.IsValid());
+			state.Blended = !transmissive && (flags & RenderData::c_CullMaterialTransparent) != 0;
 			state.Coated = properties.Clearcoat > 0.0f;
+			state.Occluded = !properties.Unlit && properties.OcclusionMap.IsValid() && properties.OcclusionStrength > 0.0f;
 			const float uvScale = std::max(std::abs(properties.UVTiling.x), std::abs(properties.UVTiling.y));
 			m_TextureUsesChanged = m_TextureUsesChanged || state.BoxProjected != boxProjected || state.UVScale != uvScale;
 			state.BoxProjected = boxProjected;
@@ -679,6 +686,37 @@ namespace Strata
 		// Many materials name the same ones.
 		std::sort(m_KeptTextures.begin(), m_KeptTextures.end());
 		m_KeptTextures.erase(std::unique(m_KeptTextures.begin(), m_KeptTextures.end()), m_KeptTextures.end());
+
+		m_WantedLevels.clear();
+		for (const VisibleTextureUse& use : m_TextureUses)
+			m_WantedLevels.push_back({ .Texture = use.Texture, .Wanted = TextureStreamingPolicy::ComputeWantedLevel(use.Size, use.MipCount, use.UVScale, use.UVPixels) });
+		std::sort(m_WantedLevels.begin(), m_WantedLevels.end(),
+			[](const TextureLevel& a, const TextureLevel& b) { return a.Texture != b.Texture ? a.Texture < b.Texture : a.Wanted < b.Wanted; });
+		m_WantedLevels.erase(std::unique(m_WantedLevels.begin(), m_WantedLevels.end(), [](const TextureLevel& a, const TextureLevel& b) { return a.Texture == b.Texture; }),
+			m_WantedLevels.end());
+		m_WantedLevelsChanged = true;
+	}
+
+	uint64_t RayTracingScene::FollowTextureLevels(AssetResolveCache& assets)
+	{
+		const TextureTable& table = Renderer::GetTextureTable();
+		if (m_TextureTableVersion == table.GetUploadVersion() && !m_WantedLevelsChanged)
+			return m_TextureLevelsVersion;
+		m_TextureTableVersion = table.GetUploadVersion();
+		m_WantedLevelsChanged = false;
+		for (TextureLevel& level : m_WantedLevels)
+		{
+			const Ref<Texture> texture = assets.FindResident<Texture>(level.Texture);
+			level.TableIndex = texture ? texture->GetTableIndex() : 0u;
+			level.Level = texture ? std::max(static_cast<float>(texture->GetResidentLevel()) + table.GetMinLod(level.TableIndex), static_cast<float>(level.Wanted)) : -1.0f;
+		}
+		if (!std::equal(m_WantedLevels.begin(), m_WantedLevels.end(), m_ReadLevels.begin(), m_ReadLevels.end(),
+			[](const TextureLevel& a, const TextureLevel& b) { return a.IsReadAlike(b); }))
+		{
+			m_ReadLevels = m_WantedLevels;
+			m_TextureLevelsVersion++;
+		}
+		return m_TextureLevelsVersion;
 	}
 
 	void RayTracingScene::UpdateMaterials(const Frame& frame, const RaySceneSettings& settings)

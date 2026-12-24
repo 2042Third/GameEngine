@@ -137,6 +137,12 @@ namespace Strata
 			return std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
 		}
 
+		// Half the sun's disk as a tangent: how far its rays spread per unit of distance (DirectionalLightComponent::ShadowSoftness).
+		float GetSunTangent(float softness)
+		{
+			return std::tan(glm::radians(std::clamp(softness, 0.0f, 10.0f)) * 0.5f);
+		}
+
 	}
 
 	void SceneRenderer::PrepareExtraction(RenderScene& renderScene)
@@ -441,6 +447,8 @@ namespace Strata
 		frame.ShadowParams = glm::vec4(0.0f);
 		if (!m_ShadowLight.Enabled)
 			return;
+		// The sun's size, which its rays need in frames without cascades too.
+		frame.ShadowParams.x = GetSunTangent(m_ShadowLight.Softness);
 
 		// The frame's layout (LayOutShadowCascades), placed here once: the CPU's caster test, the GPU's culling
 		// (CullConstants::CascadeBoxes), the depth fit (GatherShadowDraws) and the cascade cache's keys all read m_Cascades, so
@@ -1189,9 +1197,8 @@ namespace Strata
 			fit.Depths[cascade] = glm::vec4(box.RelativeFarZ, box.RelativeSphereNearZ, box.WorldPerTexel, box.RelativeSphereNearZ);
 		}
 		const float mapSize = static_cast<float>(m_ShadowMapSize);
-		const float halfAngle = glm::radians(std::clamp(m_ShadowLight.Softness, 0.0f, 10.0f)) * 0.5f;
 		// The penumbra's half-width per unit of separation (Include/Shadows.slang filters at it), and the wide penumbrae's taps.
-		frame.ShadowParams = glm::vec4(std::tan(halfAngle), 1.0f / mapSize, m_ShadowLight.CascadeBlend, static_cast<float>(cascadeCount));
+		frame.ShadowParams = glm::vec4(GetSunTangent(m_ShadowLight.Softness), 1.0f / mapSize, m_ShadowLight.CascadeBlend, static_cast<float>(cascadeCount));
 		frame.ShadowBias = glm::vec4(m_ShadowLight.Bias, m_ShadowLight.NormalBias, static_cast<float>(m_Specification.Quality.ShadowFilterQuality), 0.0f);
 		if (!casterDraws)
 			return; // The GPU's culling draws the casters

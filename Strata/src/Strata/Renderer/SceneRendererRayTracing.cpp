@@ -63,6 +63,7 @@ namespace Strata
 			if (m_RayTracingScene)
 				ReleaseRayTracing();
 			m_RayTracingPause = 0;
+			m_RayTracingFailed = false;
 			return;
 		}
 		if (m_RayTracingPause > 0)
@@ -74,7 +75,9 @@ namespace Strata
 			m_RayTracingPrograms = RayTracingPrograms::Create(m_Device);
 		if (!m_RayTracingPrograms)
 		{
-			m_Errors.Report("failed to create the ray tracing scene's pipelines (see the previous error)");
+			if (!m_RayTracingFailed)
+				m_Errors.Report("failed to create the ray tracing scene's pipelines (see the previous error)");
+			m_RayTracingFailed = true;
 			m_RayTracingPause = c_RayTracingPauseFrames;
 			return;
 		}
@@ -100,12 +103,15 @@ namespace Strata
 		gpuTimer.Next(stage);
 		if (!m_RayTracingFrame)
 		{
-			// The frame is drawn without rays, and says why.
-			m_Errors.Report(error);
+			// The frame is drawn without rays, and the log says why: once, however often it is tried again.
+			if (!m_RayTracingFailed)
+				m_Errors.Report(error);
+			m_RayTracingFailed = true;
 			ReleaseRayTracing();
 			m_RayTracingPause = c_RayTracingPauseFrames;
 			return;
 		}
+		m_RayTracingFailed = false;
 		m_Stats.RayTracing = true;
 		m_Stats.RayTracingReady = m_RayTracingScene->IsReady();
 		m_Stats.RayScene = m_RayTracingScene->GetStats();

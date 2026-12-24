@@ -8,10 +8,11 @@
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
-#include "Strata/Renderer/TextureTable.h"
 
 #include <algorithm>
 #include <cmath>
+#include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -34,9 +35,15 @@ namespace Strata
 		constexpr uint32_t c_BackgroundEnvironment = 1;
 		constexpr uint32_t c_BackgroundAtmosphere = 2;
 
+		constexpr uint32_t c_PathSunShadow = 1; // ST_PATH_SUN_SHADOW
+
+		// How much of a pixel the camera's rays read of a texture each. The samples spread over the pixel, which filters already: a
+		// ray as wide as the pixel would blur it a second time. Four of them side by side cover it.
+		constexpr float c_PathPixelShare = 0.25f;
+
 		// What surfaces must be like for a picture to be compared with: nothing left out for its size or distance, nearly full detail,
-		// and the textures' levels the view itself would need.
-		constexpr RaySceneSettings c_PathRayScene { .Reach = 0.0f, .MinAngle = 0.0f, .LevelError = 0.002f, .TextureDetail = 1.0f };
+		// and the textures' levels the camera's rays read.
+		constexpr RaySceneSettings c_PathRayScene { .Reach = 0.0f, .MinAngle = 0.0f, .LevelError = 0.002f, .TextureDetail = 1.0f / c_PathPixelShare };
 
 		// Mirrors RayTracing/PathTrace.comp's push constants.
 		struct PathTraceParameters
@@ -49,8 +56,9 @@ namespace Strata
 			glm::vec3 ClearColor = glm::vec3(0.0f);
 			float ConeWidth = 0.0f;
 			float ConeSpread = 0.0f;
+			uint32_t Flags = 0;
 		};
-		static_assert(sizeof(PathTraceParameters) == 100);
+		static_assert(sizeof(PathTraceParameters) == 104);
 		static_assert(sizeof(PathTraceParameters) <= 128, "The push constants every Vulkan device has");
 
 	}
@@ -79,7 +87,7 @@ namespace Strata
 		m_PathTracing.reset();
 	}
 
-	bool SceneRenderer::EnsurePathTracingResources()
+	bool SceneRenderer::EnsurePathTracingResources(std::string& outError)
 	{
 		if (!m_PathTraceLayout)
 		{
@@ -101,12 +109,16 @@ namespace Strata
 			desc.bindingLayouts = { m_SceneBindingLayout, Renderer::GetBindlessTextures().GetLayout(), m_RayTracingPrograms->Layout, m_PathTraceLayout };
 			m_PathTracePipeline = m_Device->createComputePipeline(desc);
 			if (!m_PathTracePipeline)
+			{
+				outError = "failed to create the path-traced view's pipeline (see the previous error)";
 				return false;
+			}
 		}
 		if (m_PathTracing->Accumulation && m_PathTracing->Size == m_ViewportSize)
 			return true;
 
 		// A resize lets go of everything first (ReleaseRenderTargets), so there is nothing to replace here.
+		outError = fmt::format("failed to create the path-traced view's {}x{} image (see the previous error)", m_ViewportSize.x, m_ViewportSize.y);
 		nvrhi::TextureDesc desc;
 		desc.width = m_ViewportSize.x;
 		desc.height = m_ViewportSize.y;
@@ -129,6 +141,7 @@ namespace Strata
 			return false;
 		m_PathTracing->Accumulation = accumulation;
 		m_PathTracing->Size = m_ViewportSize;
+		outError.clear();
 		return true;
 	}
 
@@ -144,13 +157,17 @@ namespace Strata
 		const uint32_t transient = renderScene.GetLights().GetTransientCount();
 		set(PathTracingGap::Lamps, lamps > transient ? lamps - transient : 0u);
 
-		// A character is what one animator poses, however many meshes it wears; a skinned mesh without one stands alone.
+		// A character is what one animator poses, however many meshes it wears; a skinned mesh without one stands alone. Those switched
+		// off, or hidden from this view, are missing from the normal picture too.
 		std::vector<entt::entity>& animators = m_PathTracing->Animators;
 		animators.clear();
 		uint32_t alone = 0;
 		for (uint32_t skin = 0; skin < renderScene.GetSkinProxyCount(); skin++)
 		{
-			const entt::entity animator = renderScene.GetSkinAnimator(renderScene.GetSkinProxy(skin));
+			const uint32_t proxy = renderScene.GetSkinProxy(skin);
+			if ((renderScene.GetProxyFlags(proxy) & RenderProxyFlags::Active) == 0 || m_ProxyFilter.Excludes(renderScene.GetVisibilityBits(renderScene.GetEntity(proxy))))
+				continue;
+			const entt::entity animator = renderScene.GetSkinAnimator(proxy);
 			if (animator == entt::null)
 				alone++;
 			else
@@ -164,44 +181,57 @@ namespace Strata
 		set(PathTracingGap::Haze, frame.FogParams.z > 0.0f ? 1u : 0u);
 		set(PathTracingGap::Fog, frame.FogParams.x > 0.0f ? 1u : 0u);
 		const RaySceneStats& scene = m_RayTracingScene->GetStats();
-		set(PathTracingGap::Glass, scene.GlassMaterials);
+		set(PathTracingGap::Refraction, scene.GlassMaterials);
 		set(PathTracingGap::Blended, scene.BlendedMaterials);
 		set(PathTracingGap::Clearcoat, scene.CoatedMaterials);
-		set(PathTracingGap::Decals, renderScene.GetDecals().GetCount());
+		set(PathTracingGap::OcclusionMaps, scene.OccludedMaterials);
+		// A decal with every switch off changes nothing in the normal picture either.
+		const std::span<const RenderData::DecalData> decals = renderScene.GetDecals().GetData();
+		set(PathTracingGap::Decals, static_cast<uint32_t>(std::count_if(decals.begin(), decals.end(), RenderDecals::ChangesSurfaces)));
 		set(PathTracingGap::Particles, m_Stats.Effects.AliveParticles);
 	}
 
 	bool SceneRenderer::RenderPathTracing(nvrhi::ICommandList* commandList, const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options,
 		const RenderData::FrameConstants& frame, const PostProcessComponent& postProcess, GPUPassTimer& gpuTimer)
 	{
+		PathTracingStats& stats = m_Stats.PathTracing;
 		if (!GetPathTracingScene(options) || !m_RayTracingFrame)
 		{
+			// Without rays although the frame asked for them: the scene for them could not be made.
+			stats.Failed = GetPathTracingScene(options) && GetRayTracingSettings(options);
 			std::vector<nvrhi::ResourceHandle> released;
 			ReleasePathTracing(released);
 			if (!released.empty())
 				Renderer::ReleaseDeferred(std::move(released));
 			m_PathTracingPause = 0;
+			m_PathTracingFailed = false;
 			return false;
 		}
+		stats.MaxSamples = std::max(options.PathTracing.MaxSamples, 1u);
 		if (m_PathTracingPause > 0)
 		{
 			m_PathTracingPause--;
+			stats.Failed = true;
 			return false;
 		}
 		if (!m_PathTracing)
 			m_PathTracing = CreateScope<PathTracingState>();
-		if (!EnsurePathTracingResources())
+		std::string error;
+		if (!EnsurePathTracingResources(error))
 		{
-			// The normal picture is shown, and the frame says why.
-			m_Errors.Report(fmt::format("failed to create the path-traced view's {}x{} image (see the previous error)", m_ViewportSize.x, m_ViewportSize.y));
+			// The normal picture is shown, and the log says why: once, however often it is tried again.
+			if (!m_PathTracingFailed)
+				m_Errors.Report(error);
+			m_PathTracingFailed = true;
+			stats.Failed = true;
 			std::vector<nvrhi::ResourceHandle> released;
 			ReleasePathTracing(released);
 			Renderer::ReleaseDeferred(std::move(released));
 			m_PathTracingPause = c_PathTracingPauseFrames;
 			return false;
 		}
+		m_PathTracingFailed = false;
 		PathTracingState& state = *m_PathTracing;
-		PathTracingStats& stats = m_Stats.PathTracing;
 		stats.Bytes = static_cast<uint64_t>(state.Size.x) * state.Size.y * c_AccumulationTexelBytes;
 		CountPathTracingGaps(renderScene, frame);
 
@@ -211,9 +241,10 @@ namespace Strata
 			PostProcessMath::SRGBToLinear(camera.ClearColor.b));
 		if (frame.EnvironmentParams.w > 0.0f && frame.SkyParams.y > 0.0f)
 			parameters.Background = m_AtmosphereFrame ? c_BackgroundAtmosphere : c_BackgroundEnvironment;
-		// What a pixel spans: at every distance alike when orthographic, else a meter away.
-		const float pixel = 2.0f / (std::max(std::abs(camera.Projection[1][1]), 1e-6f) * static_cast<float>(m_ViewportSize.y));
+		// The share of what a pixel spans: at every distance alike when orthographic, else a meter away.
+		const float pixel = c_PathPixelShare * 2.0f / (std::max(std::abs(camera.Projection[1][1]), 1e-6f) * static_cast<float>(m_ViewportSize.y));
 		(camera.Orthographic ? parameters.ConeWidth : parameters.ConeSpread) = pixel;
+		parameters.Flags = m_ShadowLight.Enabled ? c_PathSunShadow : 0u;
 
 		PathTracing::Inputs inputs;
 		inputs.ViewProjection = frame.UnjitteredViewProjection;
@@ -223,8 +254,9 @@ namespace Strata
 		inputs.ProxyVersion = renderScene.GetProxyVersion();
 		inputs.InstanceVersion = renderScene.GetInstanceVersion();
 		inputs.VisibilityVersion = renderScene.GetVisibilityVersion();
+		inputs.Visibility = m_ProxyFilter;
 		inputs.TablesVersion = m_SceneGPU->GetTablesVersion();
-		inputs.TexturesVersion = Renderer::GetTextureTable().GetUploadVersion();
+		inputs.TexturesVersion = m_RayTracingScene->FollowTextureLevels(m_Assets);
 		inputs.GeometryVersion = m_RayTracingScene->GetGeometryVersion();
 		inputs.Environment = m_Environment;
 		inputs.SunDirection = frame.DirectionalLightDirection;
@@ -233,8 +265,12 @@ namespace Strata
 		inputs.EnvironmentParams = frame.EnvironmentParams;
 		inputs.Background = glm::vec4(parameters.ClearColor, static_cast<float>(parameters.Background));
 		inputs.Details = glm::vec4(frame.SkyParams.x, frame.ShadowParams.x, frame.ReflectionParams.w, frame.MaterialParams.x);
-		// The atmosphere's tables are written in place, in frames that say so.
-		state.Samples.Follow(inputs, m_Stats.AtmosphereSkyViewUpdates > 0 || m_Stats.AtmosphereTableUpdates > 0);
+		inputs.Flags = parameters.Flags;
+		// The atmosphere's tables are written in place, in frames that say so. New objects reach the GPU over several frames without a
+		// change of any version: the picture starts again until the frame after the last came.
+		const bool arriving = m_SceneGPU->GetDeferredProxies() > 0;
+		state.Samples.Follow(inputs, m_Stats.AtmosphereSkyViewUpdates > 0 || m_Stats.AtmosphereTableUpdates > 0 || arriving || state.Arriving);
+		state.Arriving = arriving;
 
 		if (m_ResolvedGPURecord != 0 && m_ResolvedGPURecord != state.MeasuredRecord)
 		{
@@ -248,7 +284,7 @@ namespace Strata
 
 		// Rays would pass through what is still on its way: the normal picture stands in.
 		const bool shown = m_RayTracingScene->IsReady() && !options.PathTracing.ShowNormal;
-		const uint32_t limit = std::max(options.PathTracing.MaxSamples, 1u);
+		const uint32_t limit = stats.MaxSamples;
 		uint32_t samples = 0;
 		if (shown)
 			samples = state.FrameBudget.Choose(options.PathTracing.FrameMilliseconds, limit - std::min(state.Samples.GetSamples(), limit));
