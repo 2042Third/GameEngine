@@ -1525,11 +1525,11 @@ namespace Strata
 			return;
 		const bool undo = KeymapInput::IsPressed(c_Undo, c_Global);
 		const bool redo = KeymapInput::IsPressed(c_Redo, c_Global);
-		// While the mouse holds a field's drag, undo and Escape take back the drag and nothing else, as Escape does a view's
-		// operation; an earlier step undone under a drag (of a field, a node, a key of a curve) would go unnoticed, and the drag
-		// would write over it.
+		// While the mouse holds a field's drag, undo, Escape and a right click take back the drag and nothing else, as Escape does
+		// a view's operation; an earlier step undone under a drag (of a field, a node, a key of a curve) would go unnoticed, and
+		// the drag would write over it.
 		const bool dragging = ImGui::IsAnyItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
-		if (UI::FieldDrag::IsActive() && (undo || UI::FieldDrag::IsEscapePressed()))
+		if (UI::FieldDrag::IsActive() && (undo || UI::FieldDrag::IsEscapePressed() || UI::FieldDrag::TakeRightClick()))
 			CancelFieldDrag();
 		// Undo and redo go through their commands, so the activity journal shows them and replays repeat them. While playing they
 		// take back and redo only the steps of assets (a material's values), which the running game shows (EditorContext::CanUndo);
