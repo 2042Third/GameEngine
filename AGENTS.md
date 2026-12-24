@@ -308,6 +308,8 @@ Skeletons, clips, clip setups, controllers (graphs, and version 1 tables) and th
 - Clips made outside a model's file (Blender's keys, mirrors, names) live beside it in `<model file>.stkeys`: change them
   through `ModelClipEdit::Run`, their rules only in `ModelClipFile` ("Clips beside a model" in [Asset
   pipeline](Docs/DeveloperGuide.md#asset-pipeline)).
+- A file a project names (a model's `.blend`) becomes a path only through `ModelClipFile::IsLink` and `ResolveLink` and is
+  shown only with `Platform::ShowInFileManager`, never opened: a project never chooses what runs.
 
 ## Worlds
 
