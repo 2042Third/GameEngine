@@ -10,6 +10,7 @@
 #include "TestHelpers.h"
 
 #include <Strata/Core/FileSystem.h>
+#include <Strata/Core/JobSystem.h>
 #include <Strata/Core/Platform.h>
 #include <Strata/Core/SettingsRegistry.h>
 #include <Strata/Core/Timestep.h>
@@ -22,6 +23,7 @@
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -850,6 +852,48 @@ TEST_SUITE("Editor.BlenderTools")
 		CHECK(fake.Jobs.GetWaitingCount() == 1);
 		fake.Finish(3);
 		CHECK(fake.Finished[2].Outcome == BlenderJobOutcome::Succeeded);
+	}
+
+	TEST_CASE("Starting Blender takes no time of a frame")
+	{
+		// Making the process takes 15 to 20 ms on Windows: a frame of a running game each time Blender saves.
+		FakeJobs fake;
+		Tests::ScopedJobSystem system(1, 1);
+		std::promise<void> release; // Goes before the job system does: a failed check lets the thread go as well
+		// The only I/O thread is busy: what Update did itself would be done, what it left to the thread waits.
+		std::promise<void> busy;
+		const JobHandle blocker = JobSystem::SubmitIO([&busy, released = release.get_future().share()]()
+		{
+			busy.set_value();
+			released.wait();
+		});
+		busy.get_future().wait();
+
+		BlenderJob scriptless = fake.MakeJob("succeed");
+		scriptless.Script = fake.Directory / "missing.py";
+		const uint64_t first = fake.Jobs.Submit(std::move(scriptless));
+		const uint64_t second = fake.Jobs.Submit(fake.MakeJob("hang"));
+		for (int frame = 0; frame < 3; frame++)
+			fake.Jobs.Update();
+		CHECK(fake.Finished.empty());
+		CHECK(fake.Jobs.GetRunningID() == first);
+		CHECK(fake.Jobs.GetWaitingCount() == 1);
+
+		// Cancelled before the thread came to it: started and ended here, or never started, but nothing of it stays.
+		CHECK(fake.Jobs.Cancel(first));
+		REQUIRE(fake.Finished.size() == 1);
+		CHECK(fake.Finished[0].Outcome == BlenderJobOutcome::Cancelled);
+		fake.Jobs.Update();
+		CHECK(fake.Jobs.GetRunningID() == second);
+		CHECK_FALSE(std::filesystem::exists(fake.Directory / "pid"));
+		CHECK(fake.Jobs.Cancel(second));
+		REQUIRE(fake.Finished.size() == 2);
+		CHECK_FALSE(fake.Finished[1].Folder.empty());
+		CHECK_FALSE(std::filesystem::exists(fake.Finished[1].Folder));
+
+		release.set_value();
+		JobSystem::Wait(blocker);
+		CHECK(fake.RunOne(fake.MakeJob("succeed")).Outcome == BlenderJobOutcome::Succeeded);
 	}
 
 	TEST_CASE("Jobs that go away take their Blender and its folder along")

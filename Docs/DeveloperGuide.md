@@ -6597,7 +6597,8 @@ that changed. The person's side is [Importing.md](Manual/Importing.md#animate-a-
   (`STRATA-RESULT ` and JSON) and every file the answer names (`"file"` beside `"bytes"`) is there and whole; Blender
   alone also ends with 0 when it never ran the script. `{"refused": sentence}` is `Refused`, for the person to read. A
   waiting job is replaced by a newer one with the same `Key` and script, 120 seconds are the limit, and closing the
-  project cancels them all with every process they started.
+  project cancels them all with every process they started. An I/O thread makes the folder and the process: on the main
+  thread that was a frame of about 15 ms in a running game at every save in Blender.
 - **The scripts** (`Blender/`, copied beside the editor by the `StrataBlenderScripts` target;
   `EditorContext::GetBlenderScriptsDirectory`) are under **GPL-3.0-or-later**, as Blender asks of scripts that use
   `bpy`: the folder's `README.md` says so, `LICENSE` is the text, every file begins with its SPDX line and
