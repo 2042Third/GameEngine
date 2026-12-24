@@ -33,11 +33,11 @@ With a new copy of the Third-Person sample. Its robot strafes already, with clip
    | --- | --- | --- |
    | 0 | as it is | as it is |
    | 6 | lifted, halfway out to the left | on the ground, halfway out to the right |
-   | 12 | on the ground, all the way out | on the ground, all the way out |
+   | 12 | on the ground, all the way out: the leg nearly straight | on the ground, all the way out |
    | 18 | on the ground, halfway back | lifted, halfway back |
    | 24 | as it is | as it is |
 
-   Press **I** to key each pose. The character steps on the spot: the game moves it, so a foot on the ground glides back
+   Dragged further than its leg reaches, a foot comes off it. Press **I** to key each pose. The character steps on the spot: the game moves it, so a foot on the ground glides back
    under the body as fast as the body goes on. For an even glide, select the feet's keys and choose **Key > Interpolation Mode >
    Linear** in the Dope Sheet. For a quicker step, scale the keys together there and set the scene's end frame to the last
    one.
@@ -52,8 +52,10 @@ Every later correction is posing and Ctrl+S, also while the game runs: the timin
 follow the new keys by themselves. A step back works the same way with **Moving: backward**.
 
 **If the feet slide**, the step covers less ground than the robot moves: Strata plays a clip at up to twice its own
-speed. Make the step longer or quicker, or lower **Strafe Speed** in the Inspector of the **Player** (its Third Person Player
-script).
+speed, and **Use for Movement** says how far that goes. The step of the table takes a second and covers about 1.3 m a second
+at twice its speed, and the aiming robot moves 1.9 m a second. So either key the poses at the frames 0, 4, 8, 12 and 16, with the last
+keys moved from frame 24 to 16, or lower **Strafe Speed** in the Inspector of the **Player** (its Third Person Player
+script) to 1.3. Lowering the hips (the bone `Body`) while the feet are apart lets them step wider, too.
 
 **To look at a direction without playing**, select the character, open **Parameters** beside its graph and drag `Side` in the
 Preview column with the Scene tab in front.
@@ -147,10 +149,16 @@ clip, and parts of its body can swap places
      wrong places. If you have not saved the scene since the damage, open it again without saving. If you have, delete the
      character and place the model again.
 3. **Bring your clip in.** Right-click the character, **Animation > Use My .blend...**, and choose the file you exported from.
-   The model's Asset tab then says that your clip **is in the Blender file and not in the model yet**: press **Bring In**.
-   Clips that differ because the damaged import was in the way are listed too: **Leave** those you did not change.
-4. **Use it:** **Use for Movement** in the same tab, as in step 5 [above](#make-the-robot-strafe). A graph state or clip setup that
-   played the clip from the damaged file finds it again by itself when it has the same name.
+   The model's Asset tab comes forward and says that your clip **is in the Blender file and not in the model yet**: press
+   **Bring In**. Clips that differ because the damaged import was in the way are listed too: **Leave** those you did not
+   change. A graph state or clip setup that played the clip from the damaged file finds it again by itself when it has the
+   same name.
+4. **Make the other side.** In the tab's list **Clips**, right-click your `StrafeLeft`, choose **Add Mirrored Clip...** and
+   press **Add**.
+5. **Use them.** **New, not used yet** in the same tab has **Use for Movement**, as in step 5
+   [above](#make-the-robot-strafe). A clip that a graph or a clip setup played before is not listed there: click it in
+   **Clips** and press **Use for Movement** in its own tab. In a copy of the sample made before 0.11.0, press
+   [**Update the Player Script**](#when-the-players-script-never-lets-it-strafe) in what it answers.
 
 From then on **Edit in Blender** opens that `.blend`, and Ctrl+S is all it takes. Do not export from it any more.
 

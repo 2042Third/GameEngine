@@ -61,7 +61,7 @@ namespace Strata
 		ImGui::PushID(id.c_str());
 		if (m_Strafe.Strafes && m_Strafe.HasAimAction)
 		{
-			const std::string text = fmt::format("Its script does that while Aim is held ({}): press Play, hold it and walk", m_Strafe.AimControls);
+			const std::string text = fmt::format("Press Play, hold Aim ({}) and walk", m_Strafe.AimControls);
 			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextUnformatted(text.c_str());
 			ImGui::PopTextWrapPos();

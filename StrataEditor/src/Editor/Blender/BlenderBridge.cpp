@@ -168,8 +168,8 @@ namespace Strata
 		if (!lost.empty())
 		{
 			// Whatever made the clips go, it was no command of the person here: those refuse while a clip is used.
-			Tell(context, model, NotificationLevel::Warning, fmt::format("The model's file no longer has {}, which {} uses. Bring the file back from version control, "
-				"or choose another clip there.", Blender::ListNames(lost), AssetReferences::Describe(users)));
+			Tell(context, model, NotificationLevel::Warning, fmt::format("The model's file no longer has {}, which {} uses. Bring the clip in from its Blender file "
+				"(Use My .blend...), bring the model's file back from version control, or choose another clip there.", Blender::ListNames(lost), AssetReferences::Describe(users)));
 		}
 	}
 

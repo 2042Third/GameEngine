@@ -116,8 +116,11 @@ namespace Strata::BlenderActions
 	void LinkOwnFile(EditorContext& context, EditorShell& shell, AssetHandle model)
 	{
 		const std::optional<std::filesystem::path> file = FileDialogs::OpenFile({ { "Blender File", "blend" } }, context.GetAssetManager()->GetAbsolutePath(model).parent_path());
-		if (file)
-			shell.RunCommand("blender.link", { { "asset", UUIDToJson(model) }, { "blend", FileSystem::ToUTF8(*file) } });
+		if (!file)
+			return;
+		// What the file has that the model does not is said, and brought in, there.
+		shell.ShowAsset(model);
+		shell.RunCommand("blender.link", { { "asset", UUIDToJson(model) }, { "blend", FileSystem::ToUTF8(*file) } });
 	}
 
 	void ShowInFolder(const std::filesystem::path& file)

@@ -274,7 +274,7 @@ TEST_SUITE("Editor.UI.AnimationGraph.Movement")
 		const std::optional<std::string> before = FileSystem::ReadText(code);
 		REQUIRE(editor.Click(popup + ".Strafe.Update"));
 		REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find(popup + ".Strafe.Ready").has_value(); }));
-		CHECK(ProbeText(popup + ".Strafe.Ready").find("while Aim is held") != std::string::npos);
+		CHECK(ProbeText(popup + ".Strafe.Ready").find("hold Aim") != std::string::npos);
 		CHECK_FALSE(UI::ItemProbe::Find(popup + ".Strafe.ShowLines").has_value());
 		CHECK(FileSystem::ReadText(code) != before);
 		editor.Run("edit.undo");

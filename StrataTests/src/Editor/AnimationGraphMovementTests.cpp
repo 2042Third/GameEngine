@@ -36,7 +36,7 @@ namespace
 	// The clips by handle: a velocity over the ground (x to the character's left, z ahead) in metres per second at scale 1.
 	enum Handle : uint64_t
 	{
-		Idle = 0xE1, Walk, Run, Left, Right, Back, Stroll, Jog, Sprint, OtherWalk, Diagonal, WalkSetup, LeftSetup, Short, Dance, Stranger, Unmarked
+		Idle = 0xE1, Walk, Run, Left, Right, Back, Stroll, Jog, Sprint, OtherWalk, Diagonal, WalkSetup, LeftSetup, Short, ShortRight, Dance, Stranger, Unmarked
 	};
 
 	class Clips
@@ -56,6 +56,7 @@ namespace
 			Add(OtherWalk, "OtherWalk", glm::vec2(0.05f, 1.7f));
 			Add(Diagonal, "Diagonal", glm::vec2(1.0f, 1.0f));
 			Add(Short, "Short", glm::vec2(0.5f, 0.0f));
+			Add(ShortRight, "ShortRight", glm::vec2(-0.5f, 0.0f));
 			Add(Dance, "Dance", glm::vec2(0.0f));
 			Add(Stranger, "Stranger", glm::vec2(0.0f, 1.0f));
 			Add(Unmarked, "Unmarked", glm::vec2(-1.0f, 0.0f));
@@ -303,6 +304,12 @@ TEST_SUITE("Editor.Animation.Movement")
 		const AnimationGraphEdit::Result slower = MustUse(*better.Data, clips.Ask({ Short }));
 		CheckPoint(GetPoints(*slower.Data), Short, glm::vec2(-1.0f, 0.0f));
 		CHECK(HasNote(slower.Value, "The stride of 'Short' covers 1.00 m a second at twice its own pace"));
+
+		// What holds for a clip and its mirror image is said once.
+		const AnimationGraphEdit::Result pair = MustUse(*better.Data, clips.Ask({ Short, ShortRight }));
+		CHECK(HasNote(pair.Value, "'Short' and 'ShortRight' play in place of 'Left' and 'Right', which step the same way"));
+		CHECK(HasNote(pair.Value, "The strides of 'Short' and 'ShortRight' cover 1.00 m a second at twice their own pace"));
+		CHECK_FALSE(HasNote(pair.Value, "The stride of"));
 
 		AnimationGraphMovement::Request request = clips.Ask({ Short });
 		request.Beside = true;

@@ -402,6 +402,7 @@ namespace Strata
 					source.Node = replaced->Node;
 					*replaced = std::move(source);
 				}
+				NotePlaces();
 				const auto* blend = m_Registry.Find(c_BlendByDirection);
 				if (!blend || !blend->DynamicInputs || target.Sources.size() > blend->DynamicInputs->Max)
 					return Fail("The blend has no room for more clips");
@@ -483,11 +484,28 @@ namespace Strata
 					placed = own * glm::length((slower ? slower : faster)->Point) / getOwnPace(slower ? *slower : *faster);
 				else if (pace > own * c_PaceRange)
 				{
-					m_Notes.push_back(fmt::format("The stride of '{}' covers {:.2f} m a second at twice its own pace: a character that moves faster that way slides. Let it move "
-						"slower there, or make the stride longer", clip.Name, own * c_PaceRange));
+					const auto alike = std::find_if(m_ShortStrides.begin(), m_ShortStrides.end(), [own](const ShortStride& other) { return std::abs(other.Pace - own) < 0.01f * own; });
+					ShortStride& stride = alike != m_ShortStrides.end() ? *alike : m_ShortStrides.emplace_back(ShortStride { {}, own });
+					stride.Clips.push_back(fmt::format("'{}'", clip.Name));
 				}
 				source.Point = AnimationGraphMovement::GetBlendPoint(clip.Facts->GroundVelocity, placed);
 				return true;
+			}
+
+			// What is alike for a clip and its mirror image, said once for both.
+			void NotePlaces()
+			{
+				if (!m_Replacing.empty())
+				{
+					const bool one = m_Replacing.size() == 1;
+					m_Notes.push_back(fmt::format("{} {} in place of {}, which {} the same way", ListNames(m_Replacing), one ? "plays" : "play", ListNames(m_Replaced), one ? "steps" : "step"));
+				}
+				for (const ShortStride& stride : m_ShortStrides)
+				{
+					const bool one = stride.Clips.size() == 1;
+					m_Notes.push_back(fmt::format("The {} of {} {} {:.2f} m a second at twice {} own pace: a character that moves faster that way slides. Let it move slower "
+						"there, or make the stride longer", one ? "stride" : "strides", ListNames(stride.Clips), one ? "covers" : "cover", stride.Pace * c_PaceRange, one ? "its" : "their"));
+				}
 			}
 
 			// Says what a clip takes the place of, and what the character no longer raises.
@@ -496,7 +514,10 @@ namespace Strata
 				if (replaced.Used.Played == clip.Played)
 					m_Notes.push_back(fmt::format("'{}' plays through its clip setup '{}' now", clip.Name, clip.Setup));
 				else
-					m_Notes.push_back(fmt::format("'{}' plays in place of '{}', which steps the same way", clip.Name, replaced.Used.Name));
+				{
+					m_Replacing.push_back(fmt::format("'{}'", clip.Name));
+					m_Replaced.push_back(fmt::format("'{}'", replaced.Used.Name));
+				}
 				std::vector<std::string> lost;
 				for (const std::string& event : replaced.Used.Events)
 				{
@@ -807,6 +828,13 @@ namespace Strata
 				return true;
 			}
 		private:
+			// Strides too short for the character's speed, by how fast they go at their own pace.
+			struct ShortStride
+			{
+				std::vector<std::string> Clips; // Quoted
+				float Pace = 0.0f;
+			};
+		private:
 			AnimationGraphData m_Data;
 			const AnimationNodeRegistry& m_Registry;
 			const Request& m_Request;
@@ -817,6 +845,9 @@ namespace Strata
 			std::string m_Side;
 			std::string m_Forward;
 			nlohmann::json m_Placed = nlohmann::json::array();
+			std::vector<std::string> m_Replacing; // The new clips, quoted
+			std::vector<std::string> m_Replaced;  // What each of them plays in place of
+			std::vector<ShortStride> m_ShortStrides;
 			nlohmann::json m_Notes = nlohmann::json::array();
 		};
 
