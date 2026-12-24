@@ -214,9 +214,10 @@ namespace Strata
 					return 0;
 
 				const auto& dispatch = VULKAN_HPP_DEFAULT_DISPATCHER;
+				GPUTimerRecord timed;
 				m_CommandList->open();
 				{
-					GPUPassTimer timer(m_CommandList.Get(), RendererGPUStages::Get().RayStructures);
+					GPUPassTimer timer(m_CommandList.Get(), RendererGPUStages::Get().RayStructures, &timed);
 					for (const Build& build : builds)
 					{
 						for (const AccelerationGeometry& geometry : build.Geometries)
@@ -263,6 +264,13 @@ namespace Strata
 				{
 					m_NvrhiDevice->setEventQuery(queries.Done, nvrhi::CommandQueue::Graphics);
 					m_Submissions.push_back({ number, static_cast<uint32_t>(builds.size()), std::move(queries) });
+					if (!timed.Intervals.empty())
+					{
+						// One whose timestamps were lost never comes.
+						if (m_TimedSubmissions.size() == c_MaxTimedSubmissions)
+							m_TimedSubmissions.pop_front();
+						m_TimedSubmissions.emplace_back(number, std::move(timed));
+					}
 				}
 				return number;
 			}
@@ -294,6 +302,23 @@ namespace Strata
 				m_IdleQueries.push_back(std::move(found->Sizes));
 				m_Submissions.erase(found);
 				return true;
+			}
+
+			std::optional<BuildTime> ReadBuildTime() override
+			{
+				// The oldest whose time is known: one lost in between holds up none after it.
+				for (auto timed = m_TimedSubmissions.begin(); timed != m_TimedSubmissions.end(); ++timed)
+				{
+					if (!Renderer::GetGPUProfiler().ReadRecord(timed->second, m_StageTimes))
+						continue;
+					BuildTime time;
+					time.Submission = timed->first;
+					for (const GPUStageTime& stage : m_StageTimes)
+						time.Milliseconds += stage.Milliseconds;
+					m_TimedSubmissions.erase(m_TimedSubmissions.begin(), timed + 1);
+					return time;
+				}
+				return std::nullopt;
 			}
 
 			uint64_t GetScratchBytes() const override { return m_Scratch ? m_Scratch->getDesc().byteSize : 0; }
@@ -385,6 +410,8 @@ namespace Strata
 			nvrhi::CommandListHandle m_CommandList;
 			nvrhi::BufferHandle m_Scratch;
 			std::deque<Submission> m_Submissions; // Whose sizes are not read yet, oldest first
+			std::deque<std::pair<uint64_t, GPUTimerRecord>> m_TimedSubmissions; // Whose time is not read yet, oldest first
+			std::vector<GPUStageTime> m_StageTimes; // Scratch of ReadBuildTime
 			std::vector<Queries> m_IdleQueries;
 			uint64_t m_NextSubmission = 1;
 		};

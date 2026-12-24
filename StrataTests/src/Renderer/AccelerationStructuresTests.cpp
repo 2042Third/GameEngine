@@ -88,6 +88,50 @@ TEST_SUITE("Renderer.AccelerationStructures")
 		CHECK(stats.Waiting == 0);
 	}
 
+	TEST_CASE("On a GPU that builds slowly a frame builds fewer triangles, by the time earlier frames took")
+	{
+		Fixture fixture;
+		constexpr uint64_t c_Most = AccelerationStructures::c_MaxTrianglesPerFrame;
+		CHECK(fixture.Structures.GetTriangleLimit() == c_Most);
+		const auto build = [&fixture](uint32_t structures, uint32_t triangles, float milliseconds)
+		{
+			for (uint32_t index = 0; index < structures; index++)
+				fixture.Request(triangles);
+			fixture.Structures.Update();
+			const uint64_t built = fixture.Structures.GetStats().FrameTriangles;
+			fixture.Device->BuildTimes.push_back({ fixture.Device->Submissions.size(), milliseconds });
+			return built;
+		};
+		// As fast as the machine the limit was chosen on: it stays.
+		CHECK(build(10, 100'000, 1.0f) == 1'000'000);
+		fixture.Structures.Update();
+		CHECK(fixture.Structures.GetTriangleLimit() == c_Most);
+		// Five milliseconds for a full frame: two fifths of the triangles take the two a frame may.
+		CHECK(build(10, 100'000, 5.0f) == 1'000'000);
+		CHECK(build(10, 100'000, 2.0f) == 400'000);
+		CHECK(fixture.Structures.GetTriangleLimit() == 400'000);
+		// Few triangles tell nothing about many: the time of starting their builds is most of it.
+		fixture.Structures.Update();
+		fixture.Structures.Update();
+		CHECK(build(1, 1'000, 1.0f) == 1'000);
+		fixture.Structures.Update();
+		CHECK(fixture.Structures.GetTriangleLimit() == 400'000);
+		// Fast again, the limit doubles at most, up to its largest.
+		CHECK(build(4, 100'000, 0.1f) == 400'000);
+		fixture.Structures.Update();
+		CHECK(fixture.Structures.GetTriangleLimit() == 800'000);
+		CHECK(build(8, 100'000, 0.1f) == 800'000);
+		fixture.Structures.Update();
+		CHECK(fixture.Structures.GetTriangleLimit() == c_Most);
+		// Never below the least, whatever a frame took, and a time that is none changes nothing.
+		CHECK(build(10, 100'000, 1000.0f) == 1'000'000);
+		fixture.Structures.Update();
+		CHECK(fixture.Structures.GetTriangleLimit() == AccelerationStructures::c_MinTrianglesPerFrame);
+		CHECK(build(1, 100'000, 0.0f) == 100'000);
+		fixture.Structures.Update();
+		CHECK(fixture.Structures.GetTriangleLimit() == AccelerationStructures::c_MinTrianglesPerFrame);
+	}
+
 	TEST_CASE("A frame builds at most its number of structures and of triangles, in the order they were asked for")
 	{
 		Fixture fixture;

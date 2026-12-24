@@ -6,8 +6,10 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <deque>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include <utility>
@@ -40,6 +42,7 @@ namespace Strata::Tests
 		static constexpr uint64_t c_ScratchBytesPerTriangle = 10;
 		uint64_t CompactedBytesPerTriangle = 30;
 		std::vector<Submission> Submissions;
+		std::deque<AccelerationStructureBackend::BuildTime> BuildTimes; // What ReadBuildTime gives next
 		std::map<uint64_t, Placed> Structures; // Alive, by address
 		std::map<uint32_t, uint64_t> Storages; // Alive, their bytes by number
 		uint32_t NextStorage = 1;
@@ -158,6 +161,15 @@ namespace Strata::Tests
 			submission.Read = true;
 			outBytes = m_Device->SizesReadable ? submission.CompactedBytes : std::vector<uint64_t>();
 			return true;
+		}
+
+		std::optional<BuildTime> ReadBuildTime() override
+		{
+			if (m_Device->BuildTimes.empty())
+				return std::nullopt;
+			const BuildTime time = m_Device->BuildTimes.front();
+			m_Device->BuildTimes.pop_front();
+			return time;
 		}
 
 		uint64_t GetScratchBytes() const override { return m_Device->ScratchBytes; }

@@ -9,8 +9,10 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Strata
@@ -88,6 +90,16 @@ namespace Strata
 		// The bytes each structure a submission built needs once compacted, in the order of its builds, when the GPU has run it;
 		// false, never waiting, before. A submission's sizes are read once; none are given when they cannot be read.
 		virtual bool ReadCompactedSizes(uint64_t submission, std::vector<uint64_t>& outBytes) = 0;
+		// The GPU time of the oldest submission with builds whose time is known and was not read yet, frames after it ran. Nothing
+		// where the device writes no timestamps.
+		struct BuildTime
+		{
+			uint64_t Submission = 0;
+			float Milliseconds = 0.0f;
+		};
+		virtual std::optional<BuildTime> ReadBuildTime() = 0;
+		// The submissions whose time may still come: older ones are given up.
+		static constexpr size_t c_MaxTimedSubmissions = 8;
 		// The memory builds work in, kept from one submission to the next, and letting go of it while nothing builds.
 		virtual uint64_t GetScratchBytes() const = 0;
 		virtual void ReleaseScratch() = 0;
@@ -146,6 +158,10 @@ namespace Strata
 		// The driver takes about 0.015 ms of the main thread to record a build, however few triangles it has (an RTX 5090).
 		static constexpr uint32_t c_MaxBuildsPerFrame = 32;
 		static constexpr uint64_t c_MaxTrianglesPerFrame = 1'000'000;
+		// A frame's builds take about a millisecond at that limit on an RTX 5090. Where the GPU's own time says they would take
+		// longer than this, a frame builds fewer triangles, never fewer than the least.
+		static constexpr float c_MaxFrameMilliseconds = 2.0f;
+		static constexpr uint64_t c_MinTrianglesPerFrame = 100'000;
 		// Memory that nothing used for this many frames goes back to the device.
 		static constexpr uint32_t c_IdleFrames = 120;
 		// What found no memory, or could not be recorded, is tried again after this many frames: by then the memory nothing used
@@ -177,6 +193,8 @@ namespace Strata
 		uint64_t GetAddress(AccelerationStructureHandle handle) const;
 		// Changes whenever a structure's address does: built, compacted or removed.
 		uint64_t GetVersion() const { return m_Version; }
+		// The triangles a frame may build (one larger structure alone still is).
+		uint64_t GetTriangleLimit() const { return m_TriangleLimit; }
 
 		// The frame's builds and compactions (Renderer::BeginFrame, after the geometry pool moved what it moves).
 		void Update();
@@ -222,6 +240,8 @@ namespace Strata
 		// A structure of `bytes` in one of the heap's blocks (a new one when none has room); null when the device has no memory.
 		nvrhi::RefCountPtr<PlacedStructure> Place(std::vector<Ref<Block>>& heap, uint64_t bytes);
 		void ReadCompactedSizes();
+		// Fits the frame's triangles to the time earlier ones took.
+		void ReadBuildTimes();
 		// The frame's builds and compactions: gathers, places, submits and takes what was submitted over.
 		void Submit();
 		void Release(nvrhi::RefCountPtr<PlacedStructure>&& structure);
@@ -250,6 +270,8 @@ namespace Strata
 		uint64_t m_ShortBytes = ~0ull;      // The smallest block the device had no memory for since the last try
 		bool m_SubmitFailed = false;        // Nothing could be recorded: nothing is until the next try
 		bool m_ShortageReported = false;
+		uint64_t m_TriangleLimit = c_MaxTrianglesPerFrame;
+		std::deque<std::pair<uint64_t, uint64_t>> m_Timed; // Submissions whose GPU time is to come, and their triangles
 		uint32_t m_BuildLimit = c_MaxBuildsPerFrame; // Fewer after builds that could not be recorded, until some are
 		std::vector<nvrhi::ResourceHandle> m_Dropped;    // Since the last Update
 		uint32_t m_IdleFrames = 0;   // Updates without a build
