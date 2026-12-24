@@ -260,7 +260,7 @@ namespace Strata
 			m_TileTitles.assign(m_Labels.size(), std::string());
 		}
 		if (m_TileTitles[index].empty())
-			m_TileTitles[index] = UI::ElideEnd(m_Labels[index].Title, width);
+			m_TileTitles[index] = UI::ElideMiddle(m_Labels[index].Title, width);
 		return m_TileTitles[index];
 	}
 
@@ -1212,7 +1212,8 @@ namespace Strata
 							m_View.SetAssetExpanded(item.Handle, !item.Expanded);
 					}
 
-					// The title under the picture, cut to the tile's width.
+					// The title under the picture, both its ends in the tile's width: the clips of a character differ at the end
+					// ("Walking_A_Left", "Walking_A_Right").
 					const std::string& title = GetTileTitle(index, tileSize.x - style.ItemInnerSpacing.x * 2.0f);
 					const float titleWidth = ImGui::CalcTextSize(title.c_str()).x;
 					drawList->AddText(ImVec2(min.x + (tileSize.x - titleWidth) * 0.5f, max.y - titleHeight - style.ItemInnerSpacing.y),

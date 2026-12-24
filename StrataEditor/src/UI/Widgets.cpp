@@ -1368,6 +1368,39 @@ namespace Strata::UI
 		return std::string(text.substr(0, low)) + std::string(ellipsis);
 	}
 
+	std::string ElideMiddle(std::string_view text, float maxWidth)
+	{
+		if (ImGui::CalcTextSize(text.data(), text.data() + text.size()).x <= maxWidth)
+			return std::string(text);
+		constexpr std::string_view ellipsis = "\xE2\x80\xA6";
+		std::vector<size_t> starts; // Of the characters, and the end
+		for (size_t position = 0; position < text.size(); position++)
+		{
+			if ((static_cast<unsigned char>(text[position]) & 0xC0) != 0x80)
+				starts.push_back(position);
+		}
+		const size_t count = starts.size();
+		starts.push_back(text.size());
+		// `kept` characters: the first half of them (one more when odd) and the last. The width only grows with their number.
+		auto shorten = [&](size_t kept)
+		{
+			const size_t head = kept - kept / 2;
+			const size_t tail = kept / 2;
+			return std::string(text.substr(0, starts[head])) + std::string(ellipsis) + std::string(text.substr(starts[count - tail]));
+		};
+		size_t low = 0;      // Fits (the ellipsis alone)
+		size_t high = count; // Does not fit
+		while (high - low > 1)
+		{
+			const size_t middle = low + (high - low) / 2;
+			if (ImGui::CalcTextSize(shorten(middle).c_str()).x <= maxWidth)
+				low = middle;
+			else
+				high = middle;
+		}
+		return shorten(low);
+	}
+
 	float DialogButtonWidth(const char* label)
 	{
 		return std::max(ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f, ImGui::GetFontSize() * c_DialogButtonWidthInFontSizes);

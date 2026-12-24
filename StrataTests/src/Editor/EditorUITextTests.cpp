@@ -236,4 +236,45 @@ TEST_SUITE("Editor.UI.Text")
 			CHECK(UI::ElideEnd(name, 0.0f) == "\xE2\x80\xA6");
 		});
 	}
+
+	TEST_CASE("Names of a series are shortened in their middle, so that both ends tell them apart")
+	{
+		ImGuiHarness harness;
+		harness.Frame([]()
+		{
+			const std::string left = "Walking_A_InPlace_Left";
+			const std::string right = "Walking_A_InPlace_Right";
+			const float full = ImGui::CalcTextSize(left.c_str()).x;
+			CHECK(UI::ElideMiddle(left, full + 1.0f) == left);
+			const float limit = full * 0.65f;
+			for (const std::string& name : { left, right })
+			{
+				const std::string shortened = UI::ElideMiddle(name, limit);
+				CAPTURE(shortened);
+				CHECK(ImGui::CalcTextSize(shortened.c_str()).x <= limit);
+				const size_t ellipsis = shortened.find("\xE2\x80\xA6");
+				REQUIRE(ellipsis != std::string::npos);
+				const std::string head = shortened.substr(0, ellipsis);
+				const std::string tail = shortened.substr(ellipsis + 3);
+				CHECK(name.starts_with(head));
+				CHECK(name.ends_with(tail));
+				CHECK(head.size() - tail.size() <= 1);
+				CHECK(tail.size() >= 5);
+				// As much of it as fits: a character more does not.
+				const std::string longer = head.size() == tail.size() ? name.substr(0, head.size() + 1) + "\xE2\x80\xA6" + tail
+					: head + "\xE2\x80\xA6" + name.substr(name.size() - tail.size() - 1);
+				CHECK(ImGui::CalcTextSize(longer.c_str()).x > limit);
+			}
+			CHECK(UI::ElideMiddle(left, limit) != UI::ElideMiddle(right, limit));
+			// Multibyte characters are never cut, and nothing that fits leaves the ellipsis alone.
+			const std::string accents = "\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9";
+			for (float share = 0.1f; share < 1.0f; share += 0.1f)
+			{
+				const std::string cut = UI::ElideMiddle(accents, ImGui::CalcTextSize(accents.c_str()).x * share);
+				CHECK((cut.find("\xE2\x80\xA6") % 2 == 0 && (cut.size() - 3) % 2 == 0));
+			}
+			CHECK(UI::ElideMiddle(left, 0.0f) == "\xE2\x80\xA6");
+			CHECK(UI::ElideMiddle("", 0.0f).empty());
+		});
+	}
 }
