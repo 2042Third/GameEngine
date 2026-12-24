@@ -518,7 +518,7 @@ that what works on that card alone shows early.
   that passes, on a name that no longer exists and when its time runs out. An entry joins only with a reason that was
   looked into, never to make the job green. The names are checked by the jobs that decide, without a device: CTest
   `StrataTools.SecondGPUList` (`Tools/SecondGPU.py names`) fails until a renamed case is renamed in the list.
-- **It is slow**: a CPU draws, so a case has five minutes and the suites, which take 22 to 29, have 44 altogether. The job
+- **It is slow**: a CPU draws, so a case has five minutes and the suites, which take 22 to 31, have 44 altogether. The job
   ends in about 40 minutes, or in up to 95 when it finds no compiler cache to build from. Global illumination does not
   run there (up to ten seconds a frame).
 - **The runner** is `Tools/SecondGPU.py` (CTest `StrataTools.SecondGPU` checks it): a process per suite, several side by
@@ -528,11 +528,11 @@ that what works on that card alone shows early.
   annotations: `python3 Tools/CIStatus.py annotations <commit> --all`, which begin with the driver, its version, and
   whether it has ray queries and clip distances, and count what ran, failed and is excluded. Any machine with another
   driver can run it with a list of its own (`--list`).
-- **It draws in the runner's memory** (16 GB for four suites), and a runner that runs out of it is lost: the kernel ends a
-  program, systemd then stops everything the runner's service started (its `OOMPolicy` is `stop`, the step ends with exit
-  code 143), or the machine stalls until GitHub gives it up. So the tool looks at the memory twice a second. With less
-  than 2 GB left it ends the case whose process holds the most and runs it again after all others, alone; short alone too,
-  the case has failed. The annotation "Memory" names the cases that held the most and what ran when the least was left. A
+- **It draws in the runner's memory** (16 GB for four suites), and a runner that runs out of it is lost: the step ends with
+  exit code 143 (probably systemd, which stops all of the runner's service once the kernel ends one of its programs: its
+  `OOMPolicy` is `stop`), or GitHub gives the machine up. So the tool looks at the memory twice a second. With less than
+  2 GB left it ends the case whose process holds the most and runs it again after all others, alone; short alone too, the
+  case has failed. The annotation "Memory" names the cases that held the most and what ran when the least was left. A
   case that shows up there often holds the targets of renderers it is done with ([GPU tests](#gpu-tests),
   `ReleaseFinished`).
 - **A run that is ended from outside** still says which suites had finished and which cases were running: told to stop
