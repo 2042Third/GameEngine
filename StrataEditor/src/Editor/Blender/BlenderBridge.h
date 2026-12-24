@@ -153,6 +153,8 @@ namespace Strata
 		// Reads the link the model's last import found, if it is another one. Whether what is known is about the file the project names
 		// now: not while an edit of the clips' file or an import may still change that.
 		bool FollowImport(EditorContext& context, Model& model);
+		// {key: name} of the clips the model's last import made; nullopt when it failed.
+		static std::optional<std::map<std::string, std::string>> GetImportedClips(const EditorAssetManager& assets, AssetHandle model);
 		// Clips an import of a model's file lost while something uses them.
 		void FindLostClips(EditorContext& context, Model& model);
 		void UpdatePoll(EditorContext& context);
