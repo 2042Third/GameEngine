@@ -504,7 +504,8 @@ namespace Strata::Tests
 		// The states graph, whose states its script forced (AnimationStateFeatures).
 		REQUIRE(animation->FindGraphInstance(RequireEntity(scene, "States Rig")) != nullptr);
 		// The walker goes to its right at a metre a second (MovementFeatures): Side filled itself, Forward has what the script set,
-		// and the step to the right plays as fast as its stride (a unit a second, at half size) takes.
+		// and the step to the right plays as fast as its stride (a unit a second, at half size) takes. That stride is the mirror image of
+		// the StepLeft kept beside the model, not of the model's own, which covers half as much.
 		const AnimationGraphInstance* walkerGraph = animation->FindGraphInstance(RequireEntity(scene, "Walker Rig"));
 		REQUIRE(walkerGraph != nullptr);
 		const int32_t side = walkerGraph->FindParameter("Side");
@@ -516,6 +517,10 @@ namespace Strata::Tests
 		const ClipNode* step = static_cast<const ClipNode*>(walkerGraph->GetNode(walkerGraph->GetDefinition().FindNode("StepRightClip")));
 		REQUIRE(step != nullptr);
 		CHECK(step->GetPlaybackSpeed() == doctest::Approx(2.0f).epsilon(0.02));
+		// The step back is a clip the model does not have.
+		const ClipNode* back = static_cast<const ClipNode*>(walkerGraph->GetNode(walkerGraph->GetDefinition().FindNode("StepBackClip")));
+		REQUIRE(back != nullptr);
+		CHECK(back->HasClip());
 		CHECK(animation->GetStats().Graphs == 5);
 	}
 

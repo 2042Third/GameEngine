@@ -131,7 +131,7 @@
 			"/activeNodes/0": { "equals": "FeetOnGround" } } },
 	{ "command": "play.stop" },
 	{ "command": "animation.info", "parameters": { "asset": "Models/Walker.gltf" },
-		"bind": { "walkerSkeleton": "/skeletons/0/asset", "stepLeft": "/clips/0/asset", "stepRight": "/clips/1/asset" } },
+		"bind": { "walkerSkeleton": "/skeletons/0/asset", "stepLeft": "/clips/1/asset", "stepRight": "/clips/2/asset" } },
 	{ "command": "clip.analyze", "parameters": { "clip": { "$ref": "stepRight" } },
 		"expect": { "/name": { "equals": "StepRight" }, "/direction": { "equals": "right" } } },
 	{ "command": "animgraph.create", "parameters": { "path": "Animations/WalkerGraph.stanimator" }, "bind": { "walker": "/controller" } },
