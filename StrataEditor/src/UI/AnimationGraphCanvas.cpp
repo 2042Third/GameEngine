@@ -1347,7 +1347,7 @@ namespace Strata
 				{
 					connect = { { "from", m_MenuLinkNode } };
 					const std::optional<std::string> pin = AnimationGraphEdit::FindCompatibleInput(descriptor, m_MenuLinkType);
-					const uint32_t inputs = descriptor.DynamicInputs ? std::max(descriptor.DynamicInputs->Min, 1u) : 0;
+					const uint32_t inputs = descriptor.DynamicInputs ? std::max(descriptor.DynamicInputs->GetInitialCount(), 1u) : 0;
 					const std::optional<AnimationNodeDescriptor::ResolvedPin> resolved = pin ? descriptor.FindInput(*pin, inputs) : std::nullopt;
 					position.y -= c_TitleHeight + c_RowHeight * (static_cast<float>(resolved ? resolved->Index : 0) + 0.5f);
 				}
@@ -1355,7 +1355,7 @@ namespace Strata
 				{
 					connect = { { "to", m_MenuLinkNode }, { "pin", m_MenuLinkPin } };
 					float labels = 0.0f;
-					const uint32_t inputs = descriptor.DynamicInputs ? descriptor.DynamicInputs->Min : 0;
+					const uint32_t inputs = descriptor.DynamicInputs ? descriptor.DynamicInputs->GetInitialCount() : 0;
 					for (uint32_t input = 0; input < descriptor.GetInputCount(inputs); input++)
 					{
 						const std::string name = descriptor.GetInputName(input);

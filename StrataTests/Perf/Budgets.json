@@ -190,6 +190,8 @@
 	"Perf.Animation.Evaluate1000": { "Measured": 0.3684, "Budget": 0.5526, "Unit": "ms" },
 	"Perf.Animation.CulledAnimators10k": { "Measured": 0.1778, "Budget": 0.2082, "Unit": "ms" },
 	"Perf.Animation.Graph1000": { "Measured": 0.3025, "Budget": 0.4537, "Unit": "ms" },
+	"Perf.Animation.GraphFill1000": { "Unit": "ms", "Provisional": true },
+	"Perf.Asset.FindClipSteps": { "Unit": "ms", "Provisional": true },
 	"Perf.Animation.FootIK100": { "Measured": 0.1713, "Budget": 0.2569, "Unit": "ms" },
 	"PerfGPU.Renderer.Skinned1000": { "Measured": 0.7554, "Budget": 0.9567, "Unit": "ms" },
 	"PerfGPU.Renderer.Render100kCubesGPU": { "Measured": 1.436, "Budget": 2.154, "Unit": "ms" },

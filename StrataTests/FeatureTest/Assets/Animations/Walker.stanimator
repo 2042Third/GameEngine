@@ -1,0 +1,234 @@
+{
+	"AnimationController": {
+		"BoneMasks": [],
+		"Graph": {
+			"Comments": [],
+			"Links": [
+				{
+					"From": "Movement",
+					"Pin": "Pose",
+					"To": "$Result"
+				}
+			],
+			"Nodes": [
+				{
+					"Id": "Movement",
+					"Name": "",
+					"Position": [
+						0,
+						0
+					],
+					"Properties": {
+						"GlobalTransitionsFirst": false
+					},
+					"StateMachine": {
+						"EntryState": "Moving",
+						"States": [
+							{
+								"Graph": {
+									"Comments": [],
+									"Links": [
+										{
+											"From": "SideValue",
+											"Pin": "Input",
+											"To": "SideEase"
+										},
+										{
+											"From": "SideEase",
+											"Pin": "X",
+											"To": "Movement2"
+										},
+										{
+											"From": "ForwardValue",
+											"Pin": "Input",
+											"To": "ForwardEase"
+										},
+										{
+											"From": "ForwardEase",
+											"Pin": "Y",
+											"To": "Movement2"
+										},
+										{
+											"From": "Movement2",
+											"Pin": "Pose",
+											"To": "$Result"
+										},
+										{
+											"From": "StepLeftClip",
+											"Pin": "Source0",
+											"To": "Movement2"
+										},
+										{
+											"From": "StepRightClip",
+											"Pin": "Source1",
+											"To": "Movement2"
+										}
+									],
+									"Nodes": [
+										{
+											"DynamicInputs": [
+												{
+													"X": -1.0,
+													"Y": 0
+												},
+												{
+													"X": 1.0,
+													"Y": 0
+												}
+											],
+											"Id": "Movement2",
+											"Name": "",
+											"Position": [
+												-200,
+												10
+											],
+											"Properties": {
+												"AllowLooping": true
+											},
+											"Type": "Blend2D"
+										},
+										{
+											"Id": "SideValue",
+											"Name": "",
+											"Position": [
+												-696,
+												-4.5
+											],
+											"Properties": {
+												"Parameter": "Side"
+											},
+											"Type": "FloatParameter"
+										},
+										{
+											"Id": "SideEase",
+											"Name": "",
+											"Position": [
+												-443.5,
+												-113.5
+											],
+											"Properties": {
+												"EaseTime": 0.2,
+												"Easing": "Linear",
+												"StartValue": 0,
+												"UseStartValue": false
+											},
+											"Type": "FloatEase"
+										},
+										{
+											"Id": "ForwardValue",
+											"Name": "",
+											"Position": [
+												-696,
+												84.5
+											],
+											"Properties": {
+												"Parameter": "Forward"
+											},
+											"Type": "FloatParameter"
+										},
+										{
+											"Id": "ForwardEase",
+											"Name": "",
+											"Position": [
+												-443.5,
+												-24.5
+											],
+											"Properties": {
+												"EaseTime": 0.2,
+												"Easing": "Linear",
+												"StartValue": 0,
+												"UseStartValue": false
+											},
+											"Type": "FloatEase"
+										},
+										{
+											"Id": "StepLeftClip",
+											"Name": "StepLeft",
+											"Position": [
+												-443.5,
+												64.5
+											],
+											"Properties": {
+												"Clip": "CEF7F592719F836D",
+												"GraphEvents": [],
+												"Loop": true,
+												"MatchGroundSpeed": 1.0,
+												"SampleRootMotion": true,
+												"Speed": 1,
+												"StartSyncEventOffset": 0
+											},
+											"Type": "Clip"
+										},
+										{
+											"Id": "StepRightClip",
+											"Name": "StepRight",
+											"Position": [
+												-443.5,
+												173.5
+											],
+											"Properties": {
+												"Clip": "3B054A3BC5055450",
+												"GraphEvents": [],
+												"Loop": true,
+												"MatchGroundSpeed": 1.0,
+												"SampleRootMotion": true,
+												"Speed": 1,
+												"StartSyncEventOffset": 2
+											},
+											"Type": "Clip"
+										}
+									],
+									"ResultPosition": [
+										0,
+										0
+									]
+								},
+								"Id": "Moving",
+								"Name": "Moving",
+								"Position": [
+									0,
+									0
+								],
+								"Properties": {
+									"EntryEvents": [],
+									"ExecuteEvents": [],
+									"ExitEvents": [],
+									"IsOffState": false,
+									"TimedElapsedEvents": [],
+									"TimedRemainingEvents": [],
+									"UseElapsedTimeForTimedEvents": false
+								}
+							}
+						],
+						"Transitions": []
+					},
+					"Type": "StateMachine"
+				}
+			],
+			"ResultPosition": [
+				320,
+				0
+			]
+		},
+		"Parameters": [
+			{
+				"Default": 0,
+				"Fill": "SidewaysSpeed",
+				"Group": "",
+				"Name": "Side",
+				"Type": "Float"
+			},
+			{
+				"Default": 0,
+				"Fill": "ForwardSpeed",
+				"Group": "",
+				"Name": "Forward",
+				"Type": "Float"
+			}
+		]
+	},
+	"Strata": {
+		"Format": "AnimationController",
+		"Version": 2
+	}
+}

@@ -1,6 +1,7 @@
 #include "Panels/AnimationGraphPanel.h"
 
 #include "Editor/EditorContext.h"
+#include "Editor/MovementHint.h"
 #include "UI/BlenderActions.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
@@ -245,6 +246,11 @@ namespace Strata
 			UI::Banner("AnimationGraph.Problem", Icons::Info, "Connect a pose to Result", colors.Info);
 		else if (!problem.empty())
 			UI::Banner("AnimationGraph.Problem", Icons::TriangleAlert, fmt::format("The graph does not compile: {}", problem), colors.Warning);
+		if (context.Context.GetMovementHint().IsShown(m_State->GetController(), resolved->Controller->GetGraphData()))
+		{
+			UI::Banner("AnimationGraph.AlwaysTurns", Icons::Footprints, "The character always turns to where it walks, so its steps to the side and back can never show. "
+				"They show once its script moves it without turning it, for example while it aims", colors.Info);
+		}
 		if (IsRootGraphEmpty(resolved->Document))
 			DrawStartFromClips(context, resolved->Document);
 		// A Clip node's menu offers its clip, or that of the clip setup it names.

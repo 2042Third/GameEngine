@@ -221,6 +221,7 @@ namespace Strata
 		void ShowActivity(uint64_t entry) override;
 		void ShowRecoveryDialog() override;
 		void ShowAsset(AssetHandle asset) override;
+		void ShowAnimationGraph(AssetHandle controller, const std::string& item) override;
 		void RequestCreatePrefab(std::vector<UUID> entities, std::string path, std::function<void(AssetHandle)> created) override;
 		void EditPrefab(AssetHandle prefab) override;
 		void LeavePrefabEdit(std::function<void()> then = {}) override;
@@ -229,6 +230,8 @@ namespace Strata
 		EditorEnvironment GetEnvironment() const override;
 		EditorAutomationState GetAutomationState() const override;
 	private:
+		// Shows a controller's graph there with items selected, the first centered; false when it cannot be inspected.
+		bool ShowGraphLocation(AssetHandle controller, const AnimationGraphNavigation::Location& location, const std::vector<std::string>& select);
 		void StartAutomation();
 		void RegisterBuiltinPanels();
 		// editor.showPanel: commands of the editor's window, which only the UI knows.

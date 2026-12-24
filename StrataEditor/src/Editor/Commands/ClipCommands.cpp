@@ -1,4 +1,5 @@
 // Derived from Esoterica (MIT, c99a946): Code/EngineTools/Timeline/Timeline.cpp (filling gaps between duration items)
+#include "Editor/ClipMotion.h"
 #include "Editor/ClipPlayback.h"
 #include "Editor/ClipSetupEdit.h"
 #include "Editor/CommandUtils.h"
@@ -6,6 +7,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/ModelClipEdit.h"
 
+#include <Strata/Animation/AnimationClip.h>
 #include <Strata/Animation/AnimationClipSetup.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
@@ -458,7 +460,7 @@ namespace Strata
 
 		registry.Register({ "clip.setSyncTrack",
 			"Chooses the track of an animation clip setup whose events make its sync track (one sync event per event, from its start to the next "
-			"one's), or none (null: one sync event spanning the clip). fillGaps (duration tracks) first stretches every event of the track to the next "
+			"one's), or none (null: the clip's own steps when its import measured them, else one sync event spanning the clip). fillGaps (duration tracks) first stretches every event of the track to the next "
 			"one's start and the last to the clip's end, as foot phases tile a walk. One undo step. Returns the setup with the sync track it makes.",
 			ObjectSchema({ { "clip", AssetSchema("The animation clip setup (.stclip)") },
 				{ "track", { { "type", { "string", "null" } }, { "description", "The track's name, or null for no sync track" } } },
@@ -629,6 +631,47 @@ namespace Strata
 						{ "duration", playback.GetDuration() } });
 				});
 			}, EditorCommandKind::Session }));
+
+		registry.Register({ "clip.analyze",
+			"Measures what the feet of an animation clip do, as clips from Blender are measured when they are imported: when they land and pass, which "
+			"way the character steps and how fast it has to move for its planted feet not to slide. Changes nothing. Returns {clip, name, duration, "
+			"steps (false with the reason for a clip that does not loop, stands still or never lifts a foot), feet: [{time (seconds), phase: LeftFootDown, "
+			"RightFootPassing, RightFootDown or LeftFootPassing}], direction (\"forward\", \"left\", \"back and right\"...), groundVelocity: [x, z] and "
+			"groundSpeed (units of the model per second at the clip's own speed: multiply by the character's scale; a model faces +z, its left is "
+			"+x), stored (true when the clip itself carries the steps: graphs keep it in step and hear its footsteps without a clip setup)}.",
+			ObjectSchema({ { "clip", AssetSchema("An animation clip of a model (animation.info lists them), or a clip setup (its clip is measured)") } }, { "clip" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				if (!context.GetAssetManager())
+					return EditorCommandResult::Fail("No project is open (project.open or project.create)");
+				CommandArguments arguments(parameters);
+				const AssetHandle handle = ResolveAsset(context, arguments, "clip", AssetType::None);
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				const AssetType type = context.GetAssetManager()->GetAssetType(handle);
+				if (type != AssetType::AnimationClip && type != AssetType::AnimationClipSetup)
+					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'clip' names a {}, not an animation clip or clip setup", AssetTypeToString(type)));
+				std::string error;
+				const std::optional<ClipMotion> motion = ClipMotion::Measure(*context.GetAssetManager(), handle, &error);
+				if (!motion)
+					return EditorCommandResult::Fail(error);
+				nlohmann::json value = { { "clip", UUIDToJson(motion->Clip) }, { "name", motion->Name }, { "duration", motion->Duration }, { "steps", motion->Facts != nullptr } };
+				if (!motion->Facts)
+				{
+					value["reason"] = motion->Reason;
+					return EditorCommandResult::Ok(std::move(value));
+				}
+				nlohmann::json feet = nlohmann::json::array();
+				for (const ClipFootMark& mark : motion->Facts->Feet)
+					feet.push_back({ { "time", mark.Time }, { "phase", FootPhaseToString(mark.Phase) } });
+				value["feet"] = std::move(feet);
+				value["direction"] = ClipMotion::DescribeDirection(motion->Facts->GroundVelocity);
+				value["groundVelocity"] = { motion->Facts->GroundVelocity.x, motion->Facts->GroundVelocity.y };
+				value["groundSpeed"] = motion->Facts->GetGroundSpeed();
+				const Ref<AnimationClip> clip = AssetManager::LoadAssetSync<AnimationClip>(motion->Clip);
+				value["stored"] = clip && clip->GetFacts() != nullptr;
+				return EditorCommandResult::Ok(std::move(value));
+			}, EditorCommandKind::Query, EditorCommandResults::Content, true });
 
 		registry.Register({ "clip.info",
 			"Describes an animation clip setup: its content (source clip, loop, rootMotion, tracks with their events in seconds), the source clip's "

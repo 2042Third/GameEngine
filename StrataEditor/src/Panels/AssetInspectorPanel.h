@@ -3,6 +3,7 @@
 #include "Editor/AudioPreview.h"
 #include "Editor/ModelSize.h"
 #include "UI/AnimationAssetViews.h"
+#include "UI/UseForMovement.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/MaterialEditor.h"
 #include "UI/ParticleSystemEditor.h"
@@ -122,6 +123,7 @@ namespace Strata
 		MaterialEditor m_MaterialEditor;
 		ParticleSystemEditor m_EffectEditor;
 		AnimationAssetViews m_AnimationViews;
+		UseForMovementButton m_UseForMovement;
 		AudioPreview m_AudioPreview;
 		AssetHandle m_Shown = UUID::Null(); // The asset drawn last: the preview voice stops when another one is inspected
 

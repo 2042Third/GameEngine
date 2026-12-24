@@ -15,12 +15,16 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace Strata
 {
 
 	namespace
 	{
+
+		// A smaller number is drawn as 0: the speeds of a character are never quite 0 to its side.
+		constexpr float c_DrawnAsZero = 0.0005f;
 
 		const char* StageToString(PoseTaskStage stage)
 		{
@@ -119,7 +123,7 @@ namespace Strata
 		{
 			case GraphValueType::Bool: return Write(buffer, value.Bool ? "true" : "false");
 			case GraphValueType::ID: return value.ID == c_NoAnimationID ? Write(buffer, "none") : Format(buffer, "#{:08X}", static_cast<uint32_t>(value.ID >> 32));
-			case GraphValueType::Float: return Format(buffer, "{:.3g}", value.Float);
+			case GraphValueType::Float: return Format(buffer, "{:.3g}", std::abs(value.Float) < c_DrawnAsZero ? 0.0f : value.Float);
 			case GraphValueType::Vector: return Format(buffer, "({:.2g}, {:.2g}, {:.2g})", value.Vector.x, value.Vector.y, value.Vector.z);
 			case GraphValueType::Target:
 			{

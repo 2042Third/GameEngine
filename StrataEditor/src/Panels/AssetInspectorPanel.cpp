@@ -1,6 +1,7 @@
 #include "Panels/AssetInspectorPanel.h"
 
 #include "Editor/Blender/BlenderBridge.h"
+#include "Editor/ClipMotion.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
@@ -213,7 +214,7 @@ namespace Strata
 			}
 		}
 		if (metadata->Type == AssetType::AnimationClip && UI::SectionHeader("AssetInspector.ClipSection", (std::string(Icons::Film) + "  Clip").c_str()))
-			m_AnimationViews.DrawClip(handle);
+			m_AnimationViews.DrawClip(context, handle);
 		if (assets && importer)
 		{
 			if (metadata->IsSubAsset())
@@ -425,6 +426,10 @@ namespace Strata
 		}
 		if (metadata.Type == AssetType::AnimationClip && context.GetAssetManager())
 		{
+			next();
+			const std::optional<ClipMotion> motion = ClipMotion::Find(*context.GetAssetManager(), metadata.Handle);
+			m_UseForMovement.Draw(panelContext, "AssetInspector.UseForMovement", std::span(&metadata.Handle, 1), false,
+				motion && !motion->Facts ? motion->Reason : std::string());
 			next();
 			if (UI::ToolbarButton("AssetInspector.SetUpEvents", Icons::Clapperboard, "Set Up Events", "Make a clip setup (.stclip) of this clip beside its "
 				"file: its events, sync track and how animation graphs play it, edited in the Clip Timeline (clip.create)"))
