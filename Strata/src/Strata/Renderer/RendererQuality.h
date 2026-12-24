@@ -83,6 +83,9 @@ namespace Strata
 	{
 		uint32_t Slices = 2;
 		uint32_t StepsPerSide = 6;
+		// The samples far from their pixel read coarser levels of the depth (Effects/AODepthMips.comp): High and Ultra. Low and
+		// Medium keep Strata 0.6.0's reads.
+		bool DepthLevels = false;
 	};
 
 	// How point and spot lights' shadow edges are filtered (RendererQualitySettings::LocalShadowSoftness): Fixed, Strata 0.6.0's

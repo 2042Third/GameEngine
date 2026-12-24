@@ -69,6 +69,7 @@ version, license, Strata's files, what was derived) and its license's full text 
 | [Esoterica](https://github.com/BobbyAnguelov/Esoterica) | c99a946 | MIT | `Strata/src/Strata/Math/FloatCurve.h`, `FloatCurve.cpp` | The particle effects' curves: piecewise cubic Hermite segments with free or locked tangents, their evaluation, editing and sorting (`Code/Base/Math/FloatCurve.*`) and the Hermite spline (`Code/Base/Math/Curves.h`, `CubicHermite::GetPoint`) |
 | [Esoterica](https://github.com/BobbyAnguelov/Esoterica) | c99a946 | MIT | `StrataEditor/src/UI/CurveEditor.h`, `CurveEditor.cpp` | The effect editor's curve editor, ported onto Strata's theme, font-relative sizes and keymap: the canvas with its grid and legend, framing the curve, panning and zooming around the mouse (time or values alone with a modifier), point handles dragged within the view, in and out tangent handles locked to their half of the point (slopes from the handle's direction), free and locked tangents, the point and canvas context menus (`Code/Base/Imgui/ImguiCurveEditor.h`, `ImguiCurveEditor.cpp`) |
 | [FidelityFX Parallel Sort](https://github.com/GPUOpen-Effects/FidelityFX-ParallelSort) | 0c539948 | MIT | `Strata/shaders/VFX/Sort.comp.slang`, `Strata/src/Strata/VFX/ParticleSort.h`, `ParticleSort.cpp` | The particles' depth sort: the stable 4-bit radix sort's kernels (count, reduce, scan, scan-add, scatter), their table sizes and the indirect setup, ported from `ffx-parallelsort/FFX_ParallelSort.h` and `sample/src/Common/shaders/ParallelSortCS.hlsl` with group-shared scans in place of wave intrinsics |
+| [XeGTAO](https://github.com/GameTechDev/XeGTAO) | a5b1686c | MIT | `Strata/shaders/Effects/AODepthMips.comp.slang`, `GTAO.comp.slang` | The levels of the depth that ambient occlusion's far samples read: the average of the depths near the farthest of four, faded over the effect's radius, and several levels written by one dispatch through group-shared memory (`Source/Rendering/Shaders/XeGTAO.hlsli`, `XeGTAO_DepthMIPFilter` and `XeGTAO_PrefilterDepths16x16`; averaging device depths and keeping background are Strata's), and the level chosen by the logarithm of a sample's distance on screen less an offset (`XeGTAO_MainPass`) |
 
 radiance-cascades-lab:
 
@@ -184,6 +185,32 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+```
+
+XeGTAO:
+
+```
+MIT License
+
+Copyright (C) 2016-2021, Intel Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ## Sample assets

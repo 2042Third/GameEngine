@@ -628,7 +628,7 @@ namespace Strata
 		};
 		static_assert(sizeof(AerialPerspectiveParameters) == 64);
 
-		// Effects/GTAO.comp's and Effects/AODenoise.comp's push constants.
+		// Effects/GTAO.comp's, Effects/AODepthMips.comp's and Effects/AODenoise.comp's push constants.
 		struct AOParameters
 		{
 			float Radius;            // Meters (PostProcessComponent::AmbientOcclusionRadius, clamped to [0.01, 10])
@@ -647,6 +647,23 @@ namespace Strata
 		constexpr float c_AOMinRadiusFraction = 0.003f;
 		constexpr float c_AOMaxRadiusFraction = 0.12f;
 		constexpr float c_AOMinRadiusPixels = 1.5f;
+		// The levels of the depth GTAO's samples read at High and Ultra (Effects/AODepthMips.comp: the full depth and three coarser
+		// ones), and the pixels each way a group of its dispatch covers, to whole multiples of which its size is rounded up.
+		constexpr uint32_t c_AODepthLevels = 4;
+		constexpr uint32_t c_AODepthGroupSize = 16;
+		// The size of the levels' texture for a viewport, and its bytes (R32F).
+		constexpr glm::uvec2 GetAODepthSize(glm::uvec2 viewport)
+		{
+			return (viewport + (c_AODepthGroupSize - 1)) / c_AODepthGroupSize * c_AODepthGroupSize;
+		}
+		constexpr uint64_t GetAODepthBytes(glm::uvec2 viewport)
+		{
+			const glm::uvec2 size = GetAODepthSize(viewport);
+			uint64_t texels = 0;
+			for (uint32_t level = 0; level < c_AODepthLevels; level++)
+				texels += static_cast<uint64_t>(size.x >> level) * (size.y >> level);
+			return texels * 4;
+		}
 
 		// Effects/ScreenSpaceReflections.comp: the trace of a frame's screen-space reflections.
 		struct ScreenReflectionParameters

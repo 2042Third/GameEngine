@@ -868,6 +868,12 @@ TEST_SUITE("Renderer.Quality")
 		const uint64_t halfCopy1080 = 960ull * 540 + 480 * 270 + 240 * 135 + 120 * 67 + 60 * 33 + 30 * 16;
 		CHECK(MemoryBytes(ultra, { 1920, 1080 }, "Reflections") == 1920ull * 1080 * 28 + halfCopy1080 * 4);
 		CHECK(MemoryBytes(RendererQuality::GetPreset(RendererQualityPreset::Low), { 3840, 2160 }, "Reflections") == 0);
+		// Ambient occlusion, for a scene that asks for it: the depth's levels High's and Ultra's far samples read, R32F, of the
+		// output's size rounded up to 16 pixels and three halvings of it; none below.
+		CHECK(MemoryBytes(high, { 3840, 2160 }, "AmbientOcclusionQuality") == (3840ull * 2160 + 1920 * 1080 + 960 * 540 + 480 * 270) * 4);
+		CHECK(MemoryBytes(ultra, { 1920, 1080 }, "AmbientOcclusionQuality") == (1920ull * 1088 + 960 * 544 + 480 * 272 + 240 * 136) * 4);
+		CHECK(MemoryBytes(medium, { 3840, 2160 }, "AmbientOcclusionQuality") == 0);
+		CHECK(MemoryBytes(RendererQuality::GetPreset(RendererQualityPreset::Low), { 3840, 2160 }, "AmbientOcclusionQuality") == 0);
 		// Reflection probes, for a view that shows one: 16 slots of six levels and the scratch cube's whole chain, RGBA16F.
 		CHECK(MemoryBytes(medium, { 3840, 2160 }, "ReflectionProbeResolution") == 17821680);
 		CHECK(MemoryBytes(high, { 1920, 1080 }, "ReflectionProbeResolution") == 71286768);
@@ -893,7 +899,7 @@ TEST_SUITE("Renderer.Quality")
 			CAPTURE(std::string(row.Field));
 			CHECK((row.MemoryBytes != nullptr) == (row.Field == "ShadowResolution" || row.Field == "LocalShadowAtlasSize" || row.Field == "EnvironmentResolution"
 				|| row.Field == "Reflections" || row.Field == "MotionBlurQuality" || row.Field == "ReflectionProbeResolution"
-				|| row.Field == "GlobalIllumination"));
+				|| row.Field == "GlobalIllumination" || row.Field == "AmbientOcclusionQuality"));
 		}
 	}
 }

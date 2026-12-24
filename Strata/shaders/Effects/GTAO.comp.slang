@@ -6,10 +6,16 @@
 // prepass depth and normals. Each pixel integrates a few slices turned by a fixed 4x4 pattern (never by the frame: nothing
 // needs a history), which AODenoise.comp resolves. A thin occluder's raised horizon relaxes back toward the samples behind
 // it, so poles and plates do not draw dark halos on the walls behind them. With ST_AO_HALF (registered as
-// Effects/GTAOHalf.comp) it writes a half-precision target.
+// Effects/GTAOHalf.comp) it writes a half-precision target. With ST_AO_DEPTH_MIPS (Effects/GTAODepthMips.comp and
+// GTAODepthMipsHalf.comp, High and Ultra) the same samples read the depth from Effects/AODepthMips.comp's levels, coarser
+// the farther they lie from the pixel; Low and Medium keep the full depth and 0.6.0's instructions. The levels by distance are
+// XeGTAO's idea (MIT, GameTechDev/XeGTAO a5b1686c).
 
 Texture2D<float4> u_Depth : register(t8);
 Texture2D<float4> u_Normals : register(t9);
+#ifdef ST_AO_DEPTH_MIPS
+Texture2D<float4> u_DepthLevels : register(t10); // Level n: 2^n x 2^n pixels a texel
+#endif
 #ifdef ST_AO_HALF
 [vk::image_format("r16f")] RWTexture2D<float4> o_AmbientOcclusion : register(u0);
 #else
@@ -37,6 +43,47 @@ float3 ViewPositionFromDepth(float2 uv, float depth)
 	float4 view = mul(u_Frame.InverseProjection, float4(UVToNDC(uv), depth, 1.0));
 	return view.xyz / view.w;
 }
+
+#ifdef ST_AO_DEPTH_MIPS
+
+static const int c_LastDepthLevel = 3; // RenderData::c_AODepthLevels - 1
+// A sample's texel is at most this fraction of its distance from the pixel: level 1 begins 40 pixels away, 2 at 80, 3 at 160,
+// so of the largest radius (259 pixels at 2160 rows) the first two fifths of High's and Ultra's steps keep the full depth,
+// and with it the creases and thin things near a pixel. Twice the fraction would save another twelfth of the time, and thin
+// things' occlusion would flicker up to twice as much in motion.
+static const float c_TexelsPerPixelAway = 1.0 / 20.0;
+
+// The pixel's part of UpdateHorizon, the same for all of its samples (st_Main sets it).
+static float3 s_Position; // In view space
+static float3 s_View;     // Toward the viewer
+static float s_WeightScale;
+static float s_WeightOffset;
+static int2 s_Size; // The viewport's, in pixels
+// The inverse projection without its zeros: view position = float3(pixels * xy + zw, depth * x + y) / (depth * z + w)
+static float4 s_PixelToView;
+static float4 s_DepthToView;
+
+// The horizon after the sample at `samplePixel`, read from the depth's level `level`: what the loop in st_Main does for a
+// sample without ST_AO_DEPTH_MIPS, there with the reasons.
+float UpdateHorizon(float horizonCos, float lowHorizonCos, int2 samplePixel, int level)
+{
+	if (any((samplePixel < int2(0))) || any((samplePixel >= s_Size)))
+		return horizonCos;
+	int2 texel = samplePixel >> level;
+	float sampleDepth = u_DepthLevels.Load(int3(texel, level)).r;
+	if (sampleDepth <= 0.0)
+		return horizonCos;
+	float2 texelCenter = (float2(texel) + 0.5) * float(1 << level); // In pixels
+	float3 delta = float3(texelCenter * s_PixelToView.xy + s_PixelToView.zw, sampleDepth * s_DepthToView.x + s_DepthToView.y)
+		/ (sampleDepth * s_DepthToView.z + s_DepthToView.w) - s_Position;
+	float squaredDistance = max(dot(delta, delta), 1e-10);
+	float inverseDistance = rsqrt(squaredDistance);
+	float weight = clamp(s_WeightOffset - squaredDistance * inverseDistance * s_WeightScale, 0.0, 1.0);
+	float sampleCos = lerp(lowHorizonCos, dot(delta, s_View) * inverseDistance, weight);
+	return sampleCos > horizonCos ? sampleCos : max(lerp(horizonCos, sampleCos, u_AO.ThinOccluderDecay), lowHorizonCos);
+}
+
+#endif
 
 void st_Main()
 {
@@ -74,6 +121,17 @@ void st_Main()
 	float falloffStart = radius * 0.6;
 	// Samples closer than this many pixels would read the pixel itself.
 	float minStep = 1.3 / radiusPixels;
+#ifdef ST_AO_DEPTH_MIPS
+	s_Position = position;
+	s_View = view;
+	s_WeightScale = 1.0 / max(radius - falloffStart, 1e-4);
+	s_WeightOffset = radius * s_WeightScale;
+	s_Size = size;
+	float4x4 toView = u_Frame.InverseProjection;
+	s_PixelToView = float4(2.0 * u_Frame.ViewportSize.z * toView[0][0], -2.0 * u_Frame.ViewportSize.w * toView[1][1],
+		toView[0][3] - toView[0][0], toView[1][3] + toView[1][1]);
+	s_DepthToView = float4(toView[2][2], toView[2][3], toView[3][2], toView[3][3]);
+#endif
 	float visibility = 0.0;
 	for (uint slice = 0u; slice < u_AO.SliceCount; slice++)
 	{
@@ -98,6 +156,19 @@ void st_Main()
 		// Horizons start at the edge of the hemisphere around the normal (nothing occludes).
 		float2 lowHorizonCos = float2(cos(n + 0.5 * PI), cos(n - 0.5 * PI));
 		float2 horizonCos = lowHorizonCos;
+#ifdef ST_AO_DEPTH_MIPS
+		float stepScale = 1.0 / float(u_AO.StepsPerSide);
+		for (uint step = 0u; step < u_AO.StepsPerSide; step++)
+		{
+			// Both sides' samples of a step lie equally far from the pixel, on one level.
+			float t = (float(step) + jitter) * stepScale;
+			float fraction = t * t + minStep; // Of the radius: denser samples near the pixel
+			int2 offset = int2(round(screenOffset * fraction));
+			int level = clamp(int(floor(log2(radiusPixels * fraction * c_TexelsPerPixelAway))), 0, c_LastDepthLevel);
+			horizonCos.x = UpdateHorizon(horizonCos.x, lowHorizonCos.x, pixel + offset, level);
+			horizonCos.y = UpdateHorizon(horizonCos.y, lowHorizonCos.y, pixel - offset, level);
+		}
+#else
 		for (int side = 0; side < 2; side++)
 		{
 			float sideSign = side == 0 ? 1.0 : -1.0;
@@ -126,6 +197,7 @@ void st_Main()
 					: max(lerp(horizonCos[side], sampleCos, u_AO.ThinOccluderDecay), lowHorizonCos[side]);
 			}
 		}
+#endif
 
 		// Horizon angles relative to the view vector, clamped to the hemisphere around the normal.
 		float h0 = n + clamp(-acos(horizonCos.y) - n, -0.5 * PI, 0.5 * PI);

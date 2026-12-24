@@ -115,6 +115,13 @@ namespace Strata
 				+ cubeTexels(size, RenderData::GetReflectionProbeMipChain(size))) * 8;
 		}
 
+		uint64_t AmbientOcclusionBytes(const RendererQualitySettings& settings, glm::uvec2 output)
+		{
+			// The levels of the depth that High's and Ultra's samples read, in a scene whose Post Process asks for the occlusion
+			// (SceneRenderer::EnsureAmbientOcclusionDepth). The two occlusion targets are the same at every quality and not counted.
+			return RendererQuality::GetAmbientOcclusionSamples(settings.AmbientOcclusionQuality).DepthLevels ? RenderData::GetAODepthBytes(output) : 0;
+		}
+
 		uint64_t ReflectionsBytes(const RendererQualitySettings& settings, glm::uvec2 output)
 		{
 			// For a scene whose Post Process asks for screen-space reflections (SceneRendererScreenReflections.cpp): Checkerboard's
@@ -182,7 +189,7 @@ namespace Strata
 			{ "MinProjectedPixels", true, "GPU.Opaque", nullptr },
 			{ "ShadowFilterQuality", true, "GPU.ScreenShadows", nullptr }, // The filter runs in the mask's pass; taps allocate nothing
 			{ "ContactShadows", true, "GPU.ScreenShadows", nullptr },      // Marches through the mask's own two targets
-			{ "AmbientOcclusionQuality", true, "GPU.AO", nullptr },        // More samples into the same targets
+			{ "AmbientOcclusionQuality", true, "GPU.AO", &AmbientOcclusionBytes },
 			{ "EnvironmentResolution", true, "", &EnvironmentBytes },      // Filtered only when the sky changes: no stage of its own
 			{ "Reflections", true, "GPU.Reflections", &ReflectionsBytes },
 			{ "MotionBlurQuality", true, "GPU.MotionBlur", &MotionBlurBytes },
@@ -233,8 +240,8 @@ namespace Strata
 			AmbientOcclusionSamples Samples;
 		};
 		constexpr AmbientOcclusionName c_AmbientOcclusionNames[] = { { AmbientOcclusionLevel::Low, "Low", { 1, 4 } },
-			{ AmbientOcclusionLevel::Medium, "Medium", { 2, 6 } }, { AmbientOcclusionLevel::High, "High", { 3, 8 } },
-			{ AmbientOcclusionLevel::Ultra, "Ultra", { 4, 12 } } };
+			{ AmbientOcclusionLevel::Medium, "Medium", { 2, 6 } }, { AmbientOcclusionLevel::High, "High", { 3, 8, true } },
+			{ AmbientOcclusionLevel::Ultra, "Ultra", { 4, 12, true } } };
 		struct ReflectionsName
 		{
 			ReflectionsQuality Quality;

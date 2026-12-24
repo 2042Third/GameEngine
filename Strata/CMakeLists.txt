@@ -118,6 +118,7 @@ strata_add_shaders(Strata_Renderer
 		IBL/ProbeIrradiance.comp
 		IBL/RoomLight.comp
 		IBL/BRDFLut.comp
+		Effects/AODepthMips.comp
 		Effects/GTAO.comp
 		Effects/AODenoise.comp
 		Effects/ScreenSpaceReflections.comp
@@ -259,6 +260,8 @@ strata_add_shaders(Strata_Renderer
 		"Effects/ScreenShadowsBlur.frag|Effects/AreaShadowsBlur.frag|ST_AREA_SHADOW_BLUR"
 		"Effects/LocalScreenShadows.frag|Effects/LocalScreenShadowsUpsample.frag|ST_LOCAL_SHADOW_MASK_UPSAMPLE"
 		"Effects/GTAO.comp|Effects/GTAOHalf.comp|ST_AO_HALF"
+		"Effects/GTAO.comp|Effects/GTAODepthMips.comp|ST_AO_DEPTH_MIPS"
+		"Effects/GTAO.comp|Effects/GTAODepthMipsHalf.comp|ST_AO_DEPTH_MIPS,ST_AO_HALF"
 		"Scene/Skybox.frag|Scene/SkyboxAtmosphere.frag|ST_ATMOSPHERE"
 		"Effects/AODenoise.comp|Effects/AODenoiseHalf.comp|ST_AO_HALF"
 		"Effects/SceneColorCopy.comp|Effects/SceneColorCopyFallback.comp|ST_SCENE_COLOR_FALLBACK"

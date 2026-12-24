@@ -6999,7 +6999,7 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
   `SceneRendererPost.cpp` the post-processing from the HDR image to the display (depth of field and motion blur;
   `RenderPostHDR`: exposure, bloom and lens flares; `RenderPostDisplay`: tone mapping, then FXAA or the morphological
   anti-aliasing; their resources, targets and passes), `SceneRendererAmbientOcclusion.cpp`
-  the ambient occlusion (GTAO and its denoiser, their resources and targets), `SceneRendererLightingView.cpp` the lighting
+  the ambient occlusion (the depth's levels, GTAO and its denoiser, their resources and targets), `SceneRendererLightingView.cpp` the lighting
   debug views, `SceneRendererGlass.cpp`, `SceneRendererScreenShadows.cpp` the sun's screen-space shadow mask (its
   evaluation, contact shadows and blur), `SceneRendererShadowView.cpp` the shadows debug view,
   `SceneRendererGeometryViews.cpp` the wireframe and culled debug views,
@@ -7058,6 +7058,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | `AntiAliasing`, `MotionBlur`, `DepthOfField`, `FilmGrain`, `ChromaticAberration` (players' rows, under every preset: they only turn off what a scene uses) | Scene | Scene | Scene | Scene |
 | Cascades' memory per view (D32) | 12 MiB | 64 MiB | 320 MiB, 1.25 GiB from 1440 rows | 1.25 GiB |
 | Atlas memory per view (with its depth ranges in scenes with rect lights or, at High and Ultra, sized point and spot lights: +5.6 and +22 MiB; soft and rect lights' masks: 8.3 MB a layer at 2160 rows, with two half-resolution targets for soft lights, 8.3 MB, and 33 MB of full-resolution scratch for rect lights) | 16 MiB | 64 MiB | 64 MiB | 256 MiB |
+| Ambient occlusion's depth levels per view (scenes that ask for it; "Ambient occlusion") | none | none | 11 MiB, 42 MiB at 2160 rows | 11 MiB, 42 MiB at 2160 rows |
 | Prefiltered sky per set of maps (RGBA16F, six levels; the atmosphere keeps two sets) | 4 MiB | 4 MiB | 16 MiB | 16 MiB |
 | Screen-space reflections' targets per view (scenes that ask for them; "Reflections") | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
@@ -7092,7 +7093,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   that traces makes the new mode's; a new `GlobalIllumination` releases the GI (`ReleaseGlobalIllumination`), whose next
   frame that wants it starts the clipmap over. Rows that turn the motion blur off (`MotionBlurQuality` Off, the players'
   `MotionBlur` Off) release its targets and sets (`ReleaseMotionBlurTargets`), and the players' `DepthOfField` Off the
-  depth of field's (`ReleaseDepthOfFieldTargets`, with the motion blur's gather of its output), so the memory the rows'
+  depth of field's (`ReleaseDepthOfFieldTargets`, with the motion blur's gather of its output), and an
+  `AmbientOcclusionQuality` of Low or Medium the depth's levels (`ReleaseAmbientOcclusionDepth`), so the memory the rows'
   estimates no longer count is free at once; the next frame that blurs or focuses makes them again. It returns whether
   the cascades, the atlas, the environment or the reflections changed, and then restarts the temporal history. Callers
   apply the quality right after `SetViewportSize` in a frame, so Auto resolves for its rows; equal knobs cost one comparison. An allocation that fails halves the cascades (down to 1024) or the atlas (down to 2048),
@@ -7615,7 +7617,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
   black after tone mapping). Instances with a mirroring transform (negative determinant) use
   pipelines with clockwise front faces and flip their tangent handedness (`c_InstanceMirrored`). The ambient occlusion
   targets are R16F where the device stores the extended storage image formats
-  (`GraphicsDeviceInfo::SupportsExtendedStorageFormats`, the `*Half.comp` variants of `GTAO` and `AODenoise`), else R32F.
+  (`GraphicsDeviceInfo::SupportsExtendedStorageFormats`, the `*Half.comp` variants of `GTAO`, `GTAODepthMips` and `AODenoise`), else R32F.
 - Fragment shaders take every derivative (`fwidth`, `ddx`/`ddy`, `Sample`/`SampleBias`/`SampleCmp` without an explicit
   level, helpers such as `SDFCoverage`) before their first `discard` or `clip`: a discard that differs per pixel ends its invocation, which leaves the
   derivatives of the rest of its 2x2 quad undefined (Mesa drops the lane; MoltenVK keeps it, so the Mac shows nothing).
@@ -8450,9 +8452,28 @@ lights, Post Process and the sky), and never a resolution below the output's.
   `Effects/GTAO.comp` integrates the cosine-weighted visibility over the quality row's slices and steps per side
   (`RendererQualitySettings::AmbientOcclusionQuality`, `RendererQuality::GetAmbientOcclusionSamples`: Low 1 x 4, Medium 2 x 6
   as 0.6.0, High 3 x 8, Ultra 4 x 12; `SceneRendererStats::AmbientOcclusionSamples` reports slices x steps x 2;
-  `SetQuality` changes only the push constants) into the raw target, then `Effects/AODenoise.comp` writes the target the
+  `SetQuality` changes only the push constants and the depth's levels, below) into the raw target, then `Effects/AODenoise.comp` writes the target the
   forward pass reads (scene SRV 11). Both targets are of the viewport's size, R16F where stored (else R32F): 2 x 16.6 MiB
   at 3840x2160, made with the render targets.
+- **The depth's levels** (High and Ultra, `AmbientOcclusionSamples::DepthLevels`): a pixel's far samples lie far apart in
+  the depth texture (the radius reaches 259 pixels at 2160 rows), where neighbors miss the texture cache. So
+  `Effects/AODepthMips.comp` (from XeGTAO, `ThirdPartyNotices.md`) first writes the depth and three coarser levels of it in
+  one dispatch, and `GTAODepthMips.comp` (`GTAO.comp` with `ST_AO_DEPTH_MIPS`) reads the level whose texel is at most a
+  twentieth of the sample's distance: level 1 from 40 pixels, 2 from 80, 3 from 160. A texel averages what lies near the
+  farthest of the 2x2 below it, in device depth, which is linear across the screen: flat ground stays exactly flat at any
+  slant, an edge's texel belongs to the surface behind, and one over background is background. The samples are the same,
+  never fewer. `GPU.AO` in the First Person sample at 3840x2160 falls from 1.24-1.33 to 0.94-0.97 ms at High and from 1.89-2.04
+  to 1.44-1.48 at Ultra (RTX 5090; from 1.81 and 3.15 to 1.01 and 1.46 where the driver has not yet replaced the full
+  depth's pipeline by the faster one it compiles in the background: a run may change from one to the other in the middle of
+  a still view, so compare several processes), at 1080 rows by a quarter, and in the Open World by 5 to 10%. The occlusion
+  stays within 0.003 RMS of the full depth's (0.016 in grass), a third or less of what High and Ultra themselves miss
+  against 16 x 48 samples. **The twentieth is a measured limit:** a tenth saves another
+  twelfth of the time, but thin things' occlusion flickers up to twice as much in motion without TAA
+  (`GPU.SceneRenderer.AmbientOcclusion` holds a fence and thin poles to the full depth's flicker). Low and Medium read the
+  full depth with Strata 0.6.0's instructions, bit for bit. The levels (R32F, the viewport rounded up to 16 pixels) are made
+  by the first frame that needs them and released by `SetQuality`; when they cannot be made the frame says so once and reads
+  the full depth, as `SceneRendererSpecification::AmbientOcclusionDepthLevels` false does for tests. Change a sample's
+  mathematics in both of `GTAO.comp`'s loops.
 - **No history:** GTAO's slice rotation and step offset come from a fixed 4x4 pattern (the 4x4 ordered-dither order
   `IsLODFadeDrawn` uses, two orders of it), never from the frame, so every 4x4 block of pixels holds the 16 rotations once.
   `AODenoise` (16x16 groups over a 24x24 group-shared tile of occlusion, linear depth and normal) resolves the pattern with
