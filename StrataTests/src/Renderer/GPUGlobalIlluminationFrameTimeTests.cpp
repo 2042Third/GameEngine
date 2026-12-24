@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <limits>
+#include <map>
 #include <optional>
 #include <thread>
 
@@ -40,22 +42,38 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationFrameTime")
 			MESSAGE("skipped: the system's count of a process's GPU time, or GPU timestamps");
 			return;
 		}
-		// Other programs' work only lengthens a frame's timestamps: the shortest frame, as often as there were frames, is
-		// at most what this process used.
+		// Other programs' work only lengthens a stage's timestamps: a stage's shortest time, as often as it ran, is at most what
+		// this process used for it. Stage by stage, since beside other GPU suites no whole frame need be free of their work.
 		constexpr uint32_t c_Frames = 60;
-		double shortest = std::numeric_limits<double>::max();
+		struct StageTimes
+		{
+			double Shortest = std::numeric_limits<double>::max();
+			uint32_t Count = 0;
+		};
+		std::map<uint32_t, StageTimes> stages;
+		double shortestFrame = std::numeric_limits<double>::max();
 		for (uint32_t frame = 0; frame < c_Frames; frame++)
 		{
 			REQUIRE(RenderGIFrame(renderer, scene, camera, {}));
-			shortest = std::min(shortest, static_cast<double>(renderer.GetGPUStats().BusyMs));
+			const SceneRendererGPUStats& stats = renderer.GetGPUStats();
+			shortestFrame = std::min(shortestFrame, static_cast<double>(stats.BusyMs));
+			for (const GPUStageTime& stage : stats.StageMs)
+			{
+				StageTimes& times = stages[stage.Stage];
+				times.Shortest = std::min(times.Shortest, static_cast<double>(stage.Milliseconds));
+				times.Count++;
+			}
 		}
-		REQUIRE(shortest > 0.0);
+		double ownMs = 0.0;
+		for (const auto& [stage, times] : stages)
+			ownMs += times.Shortest * times.Count;
+		REQUIRE(ownMs > 0.0);
 		std::this_thread::sleep_for(std::chrono::milliseconds(500)); // As RenderGIFrame waits for the count
 		const std::optional<double> after = ReadProcessGPUMilliseconds();
 		REQUIRE(after.has_value());
-		CAPTURE(shortest);
-		CAPTURE(*after - *before);
-		CHECK(*after - *before >= 0.8 * shortest * c_Frames);
+		MESSAGE("this process used " << *after - *before << " ms in " << c_Frames << " frames; its stages' shortest times make " << ownMs
+			<< " ms, the shortest frame " << shortestFrame << " ms");
+		CHECK(*after - *before >= 0.8 * ownMs);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }
