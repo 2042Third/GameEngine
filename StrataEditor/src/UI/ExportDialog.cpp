@@ -103,7 +103,8 @@ namespace Strata
 		const GameExportOptions defaults;
 		m_Width = static_cast<int>(defaults.WindowWidth);
 		m_Height = static_cast<int>(defaults.WindowHeight);
-		m_Fullscreen = defaults.Fullscreen;
+		// People play games in fullscreen; the command keeps a window, which tests and agents look at.
+		m_Fullscreen = true;
 		m_IncludeRuntime = defaults.IncludeRuntime;
 		m_IncludeScriptSymbols = defaults.IncludeScriptSymbols;
 		m_Prune = defaults.Prune;
@@ -123,8 +124,9 @@ namespace Strata
 		// A finished export's outcome is shown until the dialog opens again.
 		if (!m_Exporting)
 			m_Finished = false;
-		// The file system may have changed while the dialog was closed.
+		// The file system and the project may have changed while the dialog was closed.
 		m_CheckedDirectory.reset();
+		m_SavingsCounted = false;
 		m_OpenRequested = true;
 	}
 
@@ -299,7 +301,8 @@ namespace Strata
 		ImGui::SameLine();
 		ImGui::TextUnformatted("window");
 		ImGui::SameLine(0.0f, style.ItemSpacing.x * 3.0f);
-		Option("Export.Fullscreen", "Fullscreen", &m_Fullscreen, "Start the game in fullscreen (its players can still pass --windowed)");
+		Option("Export.Fullscreen", "Fullscreen", &m_Fullscreen, "Start the game in fullscreen, as players expect (they can still pass --windowed); off, it "
+			"opens a window of this size");
 		ImGui::Spacing();
 
 		// What plays while the start scene loads.
@@ -318,6 +321,9 @@ namespace Strata
 		Option("Export.Prune", "Leave out unused assets", &m_Prune,
 			"Pack only what the scenes use, and what the project's Export.AlwaysInclude names: scripts that load assets by path need them listed there "
 			"(project.setExportSettings)");
+		UpdateSavings(context);
+		Caption(m_Savings, m_SavingsAreProblem ? colors.Warning : colors.TextSecondary, width);
+		UI::ItemProbe::Record("Export.Savings", true, 0, m_Savings);
 		ImGui::Spacing();
 
 		const std::string& problem = GetDirectoryProblem(context);
@@ -329,6 +335,37 @@ namespace Strata
 			Caption(fmt::format("Writes the game to {}: an asset pack ordered by first use{}, the scripts the editor runs, a manifest{}. The editor keeps "
 				"running while it works.", m_Directory, m_Prune ? " (only the assets in use)" : "", m_IncludeRuntime ? " and the runtime" : ""),
 				colors.TextSecondary, width);
+	}
+
+	void ExportDialog::UpdateSavings(EditorPanelContext& context)
+	{
+		const EditorAssetManager* assets = context.Context.GetAssetManager();
+		if (m_SavingsCounted || !assets)
+			return;
+		m_SavingsAreProblem = false;
+		// A scene whose references were not searched yet would make what it uses look unused.
+		if (assets->HasPendingImports() || assets->HasPendingReferenceSearches())
+		{
+			m_Savings = "What this saves shows once the project's assets are imported.";
+			return;
+		}
+		m_SavingsCounted = true;
+		std::string problem;
+		const std::optional<GameExportSavings> savings = FindExportSavings(context.Context, &problem);
+		if (!savings)
+		{
+			m_Savings = std::move(problem);
+			m_SavingsAreProblem = true;
+		}
+		else if (savings->UnusedAssets == 0)
+		{
+			m_Savings = "Saves nothing now: the scenes use every asset.";
+		}
+		else
+		{
+			m_Savings = fmt::format("Saves about {} of {}: {} of {} assets are used by no scene.", DescribeSize(savings->UnusedBytes), DescribeSize(savings->Bytes),
+				savings->UnusedAssets, savings->Assets);
+		}
 	}
 
 	void ExportDialog::DrawIdentity(EditorPanelContext& context, float width)
@@ -428,7 +465,10 @@ namespace Strata
 		ImGui::EndCombo();
 		// A project setting, saved in the project file like project.setExportSettings saves it for agents.
 		if (picked)
+		{
 			RunEditorCommand(editor, context.Commands, "project.setExportSettings", { { "loadingScene", *picked } });
+			m_SavingsCounted = false; // The loading scene's assets are in use
+		}
 	}
 
 	void ExportDialog::DrawProgress(EditorPanelContext& context, float width)

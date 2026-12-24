@@ -80,7 +80,7 @@ TEST_SUITE("Editor.ExportDialog")
 		CHECK_FALSE(editor.Layer->GetExportDialog().IsOpen());
 	}
 
-	TEST_CASE("The Export dialog's fields start as project.export's defaults")
+	TEST_CASE("The Export dialog's fields start as project.export's defaults, except that a person's game starts in fullscreen")
 	{
 		HarnessEditor editor;
 		const std::filesystem::path directory = CreateTemporaryDirectory("EditorExportDialogDefaults");
@@ -102,10 +102,54 @@ TEST_SUITE("Editor.ExportDialog")
 		auto checked = [](bool value) { return std::string(value ? "Checked" : "Unchecked"); };
 		CHECK(shown("Export.IncludeScriptSymbols") == checked(defaults.IncludeScriptSymbols));
 		CHECK(shown("Export.IncludeRuntime") == checked(defaults.IncludeRuntime));
-		CHECK(shown("Export.Fullscreen") == checked(defaults.Fullscreen));
+		CHECK(shown("Export.Fullscreen") == checked(true));
 		CHECK(shown("Export.Prune") == checked(defaults.Prune));
 		CHECK(shown("Export.Width") == std::to_string(defaults.WindowWidth));
 		CHECK(shown("Export.Height") == std::to_string(defaults.WindowHeight));
+	}
+
+	TEST_CASE("The Export dialog says what leaving out the unused assets saves, counting once each time it opens")
+	{
+		HarnessEditor editor;
+		const std::filesystem::path directory = CreateTemporaryDirectory("EditorExportDialogSavings");
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(directory / "Game") }, { "name", "Savings Game" } });
+		editor.Run("scene.saveAs", { { "path", "Scenes/Main.stscene" } });
+		editor.Run("project.setStartScene", { { "scene", "Scenes/Main.stscene" } });
+		const EditorAssetManager& assets = *editor.Context().GetAssetManager();
+		auto shown = []()
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find("Export.Savings");
+			return item ? item->Text : std::string();
+		};
+		auto open = [&]()
+		{
+			editor.Frames(3);
+			REQUIRE(editor.Click("Toolbar.Export"));
+			REQUIRE(editor.FramesUntil([&]() { return !shown().empty() && shown().find("imported") == std::string::npos; }));
+		};
+		open();
+		CHECK(shown() == "Saves nothing now: the scenes use every asset.");
+		REQUIRE(editor.Click("Export.Cancel"));
+		editor.Frames(2);
+
+		// Another scene is no waste; a sound no scene plays is.
+		REQUIRE(FileSystem::WriteBytes(directory / "Unused.wav", CreateSineWav(1.0f)));
+		editor.RunToCompletion("asset.import", { { "file", FileSystem::ToUTF8(directory / "Unused.wav") } });
+		REQUIRE(editor.FramesUntil([&]() { return assets.FindAssetByPath("Unused.wav").IsValid() && !assets.HasPendingImports(); }));
+		const uint64_t plans = assets.GetPackPlanCount();
+		open();
+		CHECK(shown().starts_with("Saves about "));
+		CHECK(shown().ends_with(": 1 of 2 assets are used by no scene."));
+		editor.Frames(5);
+		CHECK(assets.GetPackPlanCount() == plans + 1);
+
+		// As the pruned export finds it.
+		const std::optional<GameExportSavings> savings = FindExportSavings(editor.Context());
+		REQUIRE(savings);
+		CHECK(savings->UnusedAssets == 1);
+		CHECK(savings->Assets == 2);
+		CHECK(savings->UnusedBytes > 0);
+		CHECK(savings->UnusedBytes < savings->Bytes);
 	}
 
 	TEST_CASE("The Export dialog sets the project's loading scene among its other scenes")
