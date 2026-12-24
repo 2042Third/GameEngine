@@ -11401,7 +11401,7 @@ highlights it makes), so what stands in a shadow has the sky's light and the loc
 where the last sun passes beside the bus (the checks' rule 7); at 32 the bus's shadow lay over the hut's front, the fire
 and the fuel tank's near end, which came out near black. A change to a station's sun or to what stands in the yard runs
 `check` before anything is baked.
-Each has two reflection probe entities, `Probe.<Dawn, Golden or Dusk>.<Yard or Hut>`, never two probes baked three times
+Each has two baked reflection probe entities, `Probe.<Dawn, Golden or Dusk>.<Yard or Hut>`, never two probes baked three times
 (a bake trashes the capture an earlier bake made for that entity). `bake` sets each station with only its own probes
 active and bakes them eight times (`BAKE_PASSES`), Golden last, the saved station. A bake draws the probes' present
 captures, the baked probe's own too, so every pass adds a bounce and a few passes leave captures that depend on those the
@@ -11409,11 +11409,16 @@ project held: two passes begun from the sample's earlier captures left the dusk 
 leaves about 0.16 of the difference in the hut; after eight, bakes begun from different captures agree to 0.01% in every
 64 x 64 block's mean, so one run reproduces the committed captures (`selftest` holds the script to the probes' table:
 `check_bake`). Rebake after any change the probes see, only through `bake`, and never in a session that does not save
-(the old captures would be trashed under the saved scene). The hut's box is its interior up to the underside of the roof,
-leaning with it, so nothing outside takes the dark interior's light and no wall's top or rafter the yard's; its capture is
-taken in the back corner away from the sun's patches (from the middle the hut came
-out only 0.3 EV below the yard), so `bake` moves the probe there and back, and the probe projects no box (`BoxProjection`
-off: its capture is not at the box's center).
+(the old captures would be trashed under the saved scene). The hut's interior takes two boxes that show one capture. The
+upright one ends at the walls' outer faces and fades across their thickness, so nothing outside takes the dark interior's
+light and the cut faces of its doorway turn from one light to the other without a line. Its child, `Probe.<station>.HutRoof`
+(`SHARED_PROBES`), covers the space from above the door's head to within the roof's sheets with a blend of 2 cm and leans with
+the roof: without it the walls' tops and the rafters took the yard's light. One box for both, leaning and with the short
+blend, drew a hard line down the middle of the doorway's faces. The capture is taken in the back corner away from the sun's
+patches (from the middle the hut came out only 0.3 EV below the yard), so `bake` moves the upright probe there, with a box
+that holds the whole interior, and back, then gives its child the capture; neither projects a box (`BoxProjection` off: the
+capture is not taken at the box's center). `selftest` also holds the committed scene's probes to the tables
+(`check_scene_probes`).
 The director switches stations with `SetActive`, holding the old probes on for a second with the new ones' priority raised,
 so a box never falls to the sky while its capture converts; `Assets::GetLoadProgress` in `OnCreate` keeps all six loaded.
 

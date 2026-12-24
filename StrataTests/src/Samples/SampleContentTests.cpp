@@ -140,6 +140,7 @@ TEST_SUITE("Samples.Content")
 			expected.push_back({ "Showcase/Assets/Scenes/Outpost.stscene", std::string("Probe.") + station + ".Yard", false });
 		}
 		std::map<std::string, nlohmann::json> scenes;
+			expected.push_back({ "Showcase/Assets/Scenes/Outpost.stscene", std::string("Probe.") + station + ".HutRoof", true }); // Under its roof
 		for (const ProbeRoom& probe : expected)
 		{
 			INFO(probe.Scene, ": ", probe.Name);

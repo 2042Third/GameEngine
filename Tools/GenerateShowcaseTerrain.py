@@ -1590,30 +1590,48 @@ def hut_point(local):
     return (x, local[1], z)
 
 
-# The probes (the showcase spec's D10): (part, position, pitch and yaw, half extents, blend distance, priority, box
-# projection, bake), where bake is None (baked where it stands) or the position and half extents it is baked with.
-# The hut's box is its interior, up to the underside of the roof's sheets, so nothing inside takes the yard's light (a band
-# along the walls' tops and the rafters did while the box ended at 2.45 m with 0.2 m of blend), and nothing outside (the
-# lean-to, the ground around the hut, the sheets' top) takes the dark interior's. The roof rises 0.3 m over the hut's 4.4 m
-# from the back wall to the door wall (GenerateShowcaseProps.py, HUT_HEIGHT), so the box leans back with it: its top lies
-# within the sheets' 3 cm (their underside 0.15 m above the roof's plane, the box's top 0.173 m, 2 cm of blend), and its
-# front and back faces, leaning 0.09 m either way of their middle, stay within the walls' 0.2 m. Its bottom lies under the
-# floor. Its capture is taken in the back corner
-# away from the door's and the window's sun beams (hut-local (1.9, 0.7, -1.3)): taken in the middle, it faces the low
-# sun's patch on the back wall, and the dark corner D15 measures came out only 0.3 EV below the yard. So the bake puts the
-# probe there, with a box about it that still holds the interior (every pass after the first sees the interior lit by
-# the capture of the pass before: BAKE_PASSES), then back. A probe whose capture was taken off its box's center projects no box: the capture is looked up as a distant
-# environment, which the rough plaster and planks inside cannot tell apart.
-HUT_PROBE_BOX = ((0.0, 1.26, 0.0), (2.58, 1.36, 2.11))
-HUT_PROBE_PITCH = round(-math.degrees(math.atan2(0.3, 4.4)), 3)
-HUT_PROBE_BLEND = 0.02
+# The probes (the showcase spec's D10): (part, position, yaw, half extents, blend distance, priority, box projection,
+# bake), where bake is None (baked where it stands) or how it stands while it is baked: the position, the pitch, the half
+# extents and the blend distance.
+# The hut's interior takes two boxes that show one capture. The upright one (Hut) holds the walls' faces, from under the
+# floor to just under the roof's top where it is lowest (2.48 m at the back wall): its outer faces are the walls', and it
+# fades across their 0.2 m, so the cut faces of the doorway turn from the room's light to the yard's over the wall's
+# thickness, and nothing outside (the lean-to, the ground around the hut) takes the dark interior's. Its top fades in the
+# same 0.2 m, under the roof's sheets: alone, it left a pale band of the yard's light along the walls' tops and on the
+# rafters. The other (HutRoof, the upright one's child, so a station switches both) covers that space, from above the door's head (2.1 m)
+# to within the sheets' 3 cm, with a blend of 2 cm. The roof rises 0.3 m over the hut's 4.4 m from the back wall to the door wall
+# (GenerateShowcaseProps.py, HUT_HEIGHT), so this box leans back with it; its front and back faces stay within the walls,
+# and its bottom, 1.90 m up at the back wall and 2.20 m at the door wall, lies where the upright box still holds full
+# weight (below 2.25 m), so where one ends the other goes on with the same light.
+# The capture is taken in the back corner away from the door's and the window's sun beams (hut-local (1.9, 0.7, -1.3)):
+# taken in the middle, it faces the low sun's patch on the back wall, and the dark corner D15 measures came out only 0.3
+# EV below the yard. So the bake puts the upright probe there, leaning, with a box about it that holds the interior up to
+# the sheets (every pass after the first sees the interior lit by the capture of the pass before: BAKE_PASSES), then back,
+# and gives the roof's the capture. A probe whose capture was taken off its box's center projects no box: the capture is
+# looked up as a distant environment, which the rough plaster and planks inside cannot tell apart.
+HUT_PROBE_BOX = ((0.0, 1.15, 0.0), (2.6, 1.3, 2.2))
+HUT_PROBE_BLEND = 0.2
+HUT_ROOF_LEAN = math.atan2(0.3, 4.4)
+HUT_ROOF_PITCH = round(-math.degrees(HUT_ROOF_LEAN), 3)
+HUT_ROOF_BLEND = 0.02
+# Along the leaning frame's up from the hut's middle at 1.26 m: from 0.79 m to 1.36 m, within the sheets.
+HUT_ROOF_RANGE = (0.79, 1.36)
+HUT_ROOF_EXTENTS = (2.58, round((HUT_ROOF_RANGE[1] - HUT_ROOF_RANGE[0]) * 0.5, 4), 2.11)
+HUT_ROOF_RISE = (HUT_ROOF_RANGE[0] + HUT_ROOF_RANGE[1]) * 0.5
+# In the upright probe's frame, whose child it is.
+HUT_ROOF_POSITION = (0.0, 1.26 - HUT_PROBE_BOX[0][1] + HUT_ROOF_RISE * math.cos(HUT_ROOF_LEAN), -HUT_ROOF_RISE * math.sin(HUT_ROOF_LEAN))
 HUT_PROBE_CAPTURE = (1.9, 0.7, -1.3)
-# The lean moves the capture up to 0.1 m more from the box's middle, along its own axes.
-HUT_PROBE_BAKE_EXTENTS = tuple(HUT_PROBE_BOX[1][k] + abs(HUT_PROBE_CAPTURE[k] - HUT_PROBE_BOX[0][k]) + 0.1 for k in range(3))
+HUT_PROBE_BAKE_EXTENTS = (4.58, 2.02, 3.51)
 PROBES = (
-    ("Yard", (2.0, 1.6, 4.0), (0.0, 0), (34.0, 14.0, 34.0), 8.0, 0, True, None),
-    ("Hut", hut_point(HUT_PROBE_BOX[0]), (HUT_PROBE_PITCH, HUT["yaw"]), HUT_PROBE_BOX[1], HUT_PROBE_BLEND, 2, False,
-     (hut_point(HUT_PROBE_CAPTURE), HUT_PROBE_BAKE_EXTENTS)),
+    ("Yard", (2.0, 1.6, 4.0), 0, (34.0, 14.0, 34.0), 8.0, 0, True, None),
+    ("Hut", hut_point(HUT_PROBE_BOX[0]), HUT["yaw"], HUT_PROBE_BOX[1], HUT_PROBE_BLEND, 2, False,
+     (hut_point(HUT_PROBE_CAPTURE), HUT_ROOF_PITCH, HUT_PROBE_BAKE_EXTENTS, HUT_ROOF_BLEND)),
+)
+# The probes that show another's capture, never baked themselves: (part, whose, the values of its Transform in that probe's
+# frame and of its ReflectionProbe).
+SHARED_PROBES = (
+    ("HutRoof", "Hut", {"Translation": [round(value, 4) for value in HUT_ROOF_POSITION], "Rotation": [HUT_ROOF_PITCH, 0.0, 0.0]},
+     {"Extents": list(HUT_ROOF_EXTENTS), "BlendDistance": HUT_ROOF_BLEND, "BoxProjection": False, "Priority": 3, "Intensity": 1.0, "Room": True}),
 )
 # The local lights: their candela at dusk and their source radius (m: the flames' size, which widens only their highlights;
 # the Manual's fire pit 0.2-0.3, lantern 0.03-0.06), and the glowing embers and wicks, which only burn at dusk.
@@ -1957,14 +1975,16 @@ def layout_script(world):
     # The six probes: Golden's on (the saved station), the others off.
     stations_parent = s.create("Stations")
     for name, *_ in STATIONS:
-        for part, position, turn, extents, blend, priority, box_projection, _ in PROBES:
+        for part, position, yaw_degrees, extents, blend, priority, box_projection, _ in PROBES:
             probe = "Probe.%s.%s" % (name, part)
-            s.create(probe, stations_parent, {"Transform": transform(position, turn[1], pitch=turn[0]),
+            s.create(probe, stations_parent, {"Transform": transform(position, yaw_degrees),
                                               "ReflectionProbe": {"Extents": list(extents), "BlendDistance": blend,
                                                                   "BoxProjection": box_projection, "Priority": priority, "Intensity": 1.0,
                                                                   "Room": part == "Hut"}})  # No valley haze inside its walls
             if name != "Golden":
                 s.add("entity.setActive", {"entity": {"$ref": probe}, "active": False})
+        for part, whose, placed, values in SHARED_PROBES:
+            s.create("Probe.%s.%s" % (name, part), {"$ref": "Probe.%s.%s" % (name, whose)}, {"Transform": placed, "ReflectionProbe": values})
 
     # The tour's markers, the bookmark of the rock macro and the measurement views.
     tour = s.create("Tour")
@@ -2138,38 +2158,47 @@ BAKE_ORDER = ("Dawn", "Dusk", "Golden")
 BAKE_PASSES = 8
 
 
-def probe_rotation(turn):
-    """A probe's rotation of the table (pitch, yaw) as the scene's commands take it, in degrees."""
-    return [round(turn[0], 3), round(turn[1], 3), 0.0]
-
-
 def bake_script():
     """The probes' bake (D10): each station's edit-mode steps with only its own probes on, then lighting.bakeProbes of its
     two BAKE_PASSES times (until the captures no longer depend on those the project held), the saved station last so the
     saved scene is its. A probe baked elsewhere (the hut's) is moved to its bake position and box first and back to its
     own after; its rotation, box and blend are set with them, so the script also brings a scene laid out with other values to the
-    table's."""
+    table's. The probes that show another's capture (SHARED_PROBES) hold none during the bakes, so nothing of an earlier bake lights them
+    and its files go to the trash, and get the last bake's after them."""
     steps = [{"command": "scene.open", "parameters": {"scene": SCENE}}]
     for name in BAKE_ORDER:
         steps += station_steps(name, True)
-        probes = [{"$ref": "station_Probe.%s.%s" % (name, part[0])} for part in PROBES]
-        moved = [part for part in PROBES if part[7] is not None]
-        for part, position, turn, extents, blend, priority, box_projection, bake in moved:
-            entity = {"$ref": "station_Probe.%s.%s" % (name, part)}
-            steps.append({"command": "component.set", "parameters": {"entity": entity, "component": "Transform",
-                                                                     "values": {"Translation": rounded(bake[0]), "Rotation": probe_rotation(turn)}}})
-            steps.append({"command": "component.set", "parameters": {"entity": entity, "component": "ReflectionProbe",
-                                                                     "values": {"Extents": rounded(bake[1])}}})
-        for _ in range(BAKE_PASSES):
-            steps.append({"command": "lighting.bakeProbes", "parameters": {"entities": probes}})
-        for part, position, turn, extents, blend, priority, box_projection, bake in moved:
-            entity = {"$ref": "station_Probe.%s.%s" % (name, part)}
-            steps.append({"command": "component.set", "parameters": {"entity": entity, "component": "Transform",
-                                                                     "values": {"Translation": rounded(position), "Rotation": probe_rotation(turn)}}})
-            steps.append({"command": "component.set", "parameters": {"entity": entity, "component": "ReflectionProbe",
-                                                                     "values": {"Extents": rounded(extents), "BlendDistance": blend,
-                                                                                "BoxProjection": box_projection}}})
+        steps += bake_steps(name)
     steps.append({"command": "scene.save"})
+    return steps
+
+
+def bake_steps(name):
+    """A station's bakes in bake_script, after its station_steps."""
+    def set_values(part, component, values):
+        return {"command": "component.set", "parameters": {"entity": probe_reference(name, part), "component": component, "values": values}}
+
+    steps = []
+    probes = [probe_reference(name, part[0]) for part in PROBES]
+    moved = [part for part in PROBES if part[7] is not None]
+    for part, *_ in SHARED_PROBES:
+        entity = "Probe.%s.%s" % (name, part)
+        steps.append({"command": "entity.find", "parameters": {"name": entity}, "bind": {"station_" + bind_name(entity): "/entities/0"}})
+        steps.append(set_values(part, "ReflectionProbe", {"Capture": None}))
+    for part, _, yaw_degrees, _, _, _, _, (position, pitch, extents, blend) in moved:
+        steps.append(set_values(part, "Transform", transform(position, yaw_degrees, pitch=pitch)))
+        steps.append(set_values(part, "ReflectionProbe", {"Extents": rounded(extents), "BlendDistance": blend}))
+    for _ in range(BAKE_PASSES):
+        steps.append({"command": "lighting.bakeProbes", "parameters": {"entities": probes}})
+    if SHARED_PROBES:
+        steps[-1]["bind"] = {"baked_" + name: ""}
+    for part, position, yaw_degrees, extents, blend, priority, box_projection, _ in moved:
+        steps.append(set_values(part, "Transform", transform(position, yaw_degrees)))
+        steps.append(set_values(part, "ReflectionProbe", {"Extents": rounded(extents), "BlendDistance": blend, "BoxProjection": box_projection}))
+    for part, whose, placed, values in SHARED_PROBES:
+        index = [entry[0] for entry in PROBES].index(whose)
+        steps.append(set_values(part, "Transform", placed))
+        steps.append(set_values(part, "ReflectionProbe", dict(values, Capture={"$ref": "baked_" + name, "pointer": "/probes/%d/capture" % index})))
     return steps
 
 
@@ -2345,11 +2374,13 @@ def probe_reference(station_name, part):
 
 
 def check_bake(steps=None):
-    """The bake's script (steps; bake_script's when None) against the probes' table: it opens the scene; every station is
+    """The bake's script (steps; bake_script's when None) against the probes' tables: it opens the scene; every station is
     baked once, the saved one last; a station's bakes follow its steps with nothing between but component.set steps of its
-    probes, and are BAKE_PASSES bakes of exactly its probes, each standing where the table bakes it, with the box it is
-    baked with; when another station's steps or the save follow, a probe that was moved is back at the table's place, box,
-    blend and projection; and the script ends with its one scene.save. Returns the failures."""
+    probes (and the finds of those that share a capture), and are BAKE_PASSES bakes of exactly PROBES, each standing where
+    the table bakes it, with the box and blend it is baked with, while those that share a capture hold none; when another
+    station's steps or the save follow, a probe that was moved is back at the table's place, box, blend and projection, and
+    one that shares a capture has its table's values and the last bake's capture; and the script ends with its one
+    scene.save. Returns the failures."""
     failures = []
     if steps is None:
         steps = bake_script()
@@ -2361,22 +2392,27 @@ def check_bake(steps=None):
     def same(first, second):
         return json.dumps(first, sort_keys=True) == json.dumps(second, sort_keys=True)
 
-    def close(name, placed, passes):
+    def compare(name, part, placed, wanted, when):
+        stands = {field: placed.get((part, field)) for field in wanted}
+        if not same(stands, wanted):
+            failures.append("Probe.%s.%s is %s with %s set, not %s (null: as the scene has it)"
+                            % (name, part, when, json.dumps(stands, sort_keys=True), json.dumps(wanted, sort_keys=True)))
+
+    def close(name, placed, passes, binding):
         """A station's bakes are over (another station's steps or the save follow): how many there were, and where its
-        moved probes were left."""
+        probes were left."""
         if passes != BAKE_PASSES:
             failures.append("%s's probes are baked %d times, not %d" % (name, passes, BAKE_PASSES))
-        for part, position, turn, extents, blend, priority, box_projection, bake in PROBES:
-            if bake is None:
-                continue
-            wanted = {"Translation": rounded(position), "Rotation": probe_rotation(turn), "Extents": rounded(extents), "BlendDistance": blend,
-                      "BoxProjection": box_projection}
-            left = {field: placed.get((part, field)) for field in wanted}
-            if not same(left, wanted):
-                failures.append("Probe.%s.%s is left with %s after its bakes, not the table's %s"
-                                % (name, part, json.dumps(left, sort_keys=True), json.dumps(wanted, sort_keys=True)))
+        for part, position, yaw_degrees, extents, blend, priority, box_projection, bake in PROBES:
+            if bake is not None:
+                compare(name, part, placed, {"Translation": rounded(position), "Rotation": [0.0, round(yaw_degrees, 3), 0.0], "Extents": rounded(extents),
+                                             "BlendDistance": blend, "BoxProjection": box_projection}, "left after its bakes")
+        for part, whose, where, values in SHARED_PROBES:
+            index = [entry[0] for entry in PROBES].index(whose)
+            compare(name, part, placed, dict(where, **dict(values, Capture={"$ref": binding, "pointer": "/probes/%d/capture" % index})), "left after the bakes")
 
     station = None  # The station whose steps came last
+    binding = None  # What its last bake's result is bound to
     placed = {}     # What the script set on that station's probes since: (part, field) -> value
     passes = 0      # That station's bakes so far
     order = []
@@ -2387,8 +2423,8 @@ def check_bake(steps=None):
         name = station_block_at(steps, index, blocks)
         if name is not None:
             if station is not None:
-                close(station, placed, passes)
-            station, placed, passes = name, {}, 0
+                close(station, placed, passes, binding)
+            station, placed, passes, binding = name, {}, 0, None
             order.append(name)
             index += len(blocks[name])
             continue
@@ -2398,32 +2434,37 @@ def check_bake(steps=None):
         if command == "scene.save":
             saves += 1
             if station is not None:
-                close(station, placed, passes)
-            station, placed, passes = None, {}, 0
+                close(station, placed, passes, binding)
+            station, placed, passes, binding = None, {}, 0, None
             continue
-        parts = [] if station is None else [part[0] for part in PROBES if same(parameters.get("entity"), probe_reference(station, part[0]))]
+        parts = [] if station is None else [part[0] for part in PROBES + SHARED_PROBES if same(parameters.get("entity"), probe_reference(station, part[0]))]
         if (command == "component.set" and parts and sorted(parameters) == ["component", "entity", "values"]
                 and parameters["component"] in ("Transform", "ReflectionProbe") and isinstance(parameters["values"], dict)):
             for field, value in parameters["values"].items():
                 placed[(parts[0], field)] = value
             continue
+        if station is not None and any(same(step, {"command": "entity.find", "parameters": {"name": "Probe.%s.%s" % (station, part[0])},
+                                                   "bind": {probe_reference(station, part[0])["$ref"]: "/entities/0"}}) for part in SHARED_PROBES):
+            continue
         if command == "lighting.bakeProbes" and station is not None:
             passes += 1
+            bound = step.get("bind", {})
+            binding = next(iter(bound)) if len(bound) == 1 and "" in bound.values() else None
             wanted = {"entities": [probe_reference(station, part[0]) for part in PROBES]}
             if not same(parameters, wanted):
                 failures.append("a bake at %s has the parameters %s, not %s" % (station, json.dumps(parameters, sort_keys=True), json.dumps(wanted, sort_keys=True)))
-            for part, position, turn, extents, blend, priority, box_projection, bake in PROBES:
-                stands = {field: placed.get((part, field)) for field in ("Translation", "Rotation", "Extents")}
-                wanted = {"Translation": None, "Rotation": None, "Extents": None}
+            for part, _, yaw_degrees, _, _, _, _, bake in PROBES:
+                wanted = {"Translation": None, "Rotation": None, "Extents": None, "BlendDistance": None}
                 if bake is not None:
-                    wanted = {"Translation": rounded(bake[0]), "Rotation": probe_rotation(turn), "Extents": rounded(bake[1])}
-                if not same(stands, wanted):
-                    failures.append("Probe.%s.%s is baked with %s set, not %s (null: as the scene has it)"
-                                    % (station, part, json.dumps(stands, sort_keys=True), json.dumps(wanted, sort_keys=True)))
+                    wanted = {"Translation": rounded(bake[0]), "Rotation": [bake[1], round(yaw_degrees, 3), 0.0], "Extents": rounded(bake[2]), "BlendDistance": bake[3]}
+                compare(station, part, placed, wanted, "baked")
+            for part, *_ in SHARED_PROBES:
+                if (part, "Capture") not in placed or placed[(part, "Capture")] is not None:
+                    failures.append("Probe.%s.%s may hold an earlier bake's capture while the probes are baked" % (station, part))
             continue
         foreign.append("step %d (%s)" % (index, command))
     if station is not None:
-        close(station, placed, passes)
+        close(station, placed, passes, binding)
     if foreign:
         failures.append("the bake script holds what is no part of a station's bake: %s%s" % (", ".join(foreign[:3]), " and more" if len(foreign) > 3 else ""))
     if sorted(order) != sorted(blocks):
@@ -2442,11 +2483,18 @@ def bake_mutations():
     starts = [index for index in range(len(base)) if station_block_at(base, index, blocks) is not None]
     first_end = starts[0] + len(blocks[station_block_at(base, starts[0], blocks)])
     bakes = [index for index in range(first_end, starts[1]) if base[index]["command"] == "lighting.bakeProbes"]
-    # The first station's steps for the probes it moves: to the bake's place and box before the bakes, back after them.
-    before = [index for index in range(first_end, bakes[0]) if base[index]["command"] == "component.set"]
-    after = [index for index in range(bakes[-1] + 1, starts[1]) if base[index]["command"] == "component.set"]
-    unmoved = [part[0] for part in PROBES if part[7] is None]
     first_name = station_block_at(base, starts[0], blocks)
+    shared = [probe_reference(first_name, part[0]) for part in SHARED_PROBES]
+
+    def sets(first, last, of_shared):
+        return [index for index in range(first, last) if base[index]["command"] == "component.set" and (base[index]["parameters"]["entity"] in shared) == of_shared]
+
+    # The first station's steps for the probes it moves: to the bake's place and box before the bakes, back after them; and
+    # for those that share a capture: none before the bakes, their values with the last bake's after them.
+    before, after = sets(first_end, bakes[0], False), sets(bakes[-1] + 1, starts[1], False)
+    shared_before, shared_after = sets(first_end, bakes[0], True), sets(bakes[-1] + 1, starts[1], True)
+    last_bake = max(index for index in range(len(base)) if base[index]["command"] == "lighting.bakeProbes")
+    unmoved = [part[0] for part in PROBES if part[7] is None]
     mutations = []
 
     def mutate(what, change):
@@ -2461,7 +2509,7 @@ def bake_mutations():
     mutate("a pass more", lambda steps: steps.insert(bakes[0], copy.deepcopy(steps[bakes[0]])))
     mutate("a bake of one probe only", lambda steps: steps[bakes[1]]["parameters"]["entities"].pop())
     mutate("a bake of another station's probes",
-           lambda steps: steps[bakes[0]]["parameters"].__setitem__("entities", copy.deepcopy(steps[len(steps) - 2 - len(after)]["parameters"]["entities"])))
+           lambda steps: steps[bakes[0]]["parameters"].__setitem__("entities", copy.deepcopy(steps[last_bake]["parameters"]["entities"])))
     mutate("a bake with a parameter of its own", lambda steps: steps[bakes[-1]]["parameters"].__setitem__("resolution", 256))
     mutate("a probe baked where it stands, not where the table bakes it", lambda steps: steps.pop(before[0]))
     mutate("a probe baked with its own box, not the bake's", lambda steps: steps.pop(before[1]))
@@ -2471,6 +2519,11 @@ def bake_mutations():
     mutate("a probe left with the bake's box", lambda steps: steps.pop(after[-1]))
     mutate("a probe left with another blend distance", set_value(after[-1], "BlendDistance", base[after[-1]]["parameters"]["values"]["BlendDistance"] + 0.1))
     mutate("a probe left with its box projection turned", set_value(after[-1], "BoxProjection", not base[after[-1]]["parameters"]["values"]["BoxProjection"]))
+    mutate("a shared capture's probe that keeps an earlier bake's", lambda steps: steps.pop(shared_before[0]))
+    mutate("a shared capture's probe left without the bake's", lambda steps: steps.pop(shared_after[-1]))
+    mutate("a shared capture's probe given another probe's", set_value(shared_after[-1], "Capture", {"$ref": "baked_" + first_name, "pointer": "/probes/0/capture"}))
+    mutate("a shared capture's probe given another station's", set_value(shared_after[-1], "Capture", {"$ref": "baked_" + SAVED_STATION, "pointer": "/probes/1/capture"}))
+    mutate("a shared capture's probe left with another box", set_value(shared_after[-1], "Extents", [2.58, 1.36, 2.11]))
     if unmoved:
         mutate("a probe moved that the table bakes where it stands",
                lambda steps: steps.insert(bakes[0], {"command": "component.set", "parameters": {
@@ -2484,6 +2537,70 @@ def bake_mutations():
     mutate("a scene that is not opened", lambda steps: steps.pop(0))
     mutate("a save before the end", lambda steps: steps.insert(starts[1], {"command": "scene.save"}))
     mutate("no save", lambda steps: steps.pop())
+    return mutations
+
+
+def check_scene_probes(scene):
+    """The committed scene's probes (its document, parsed) against the tables, which the bake's script leaves them with:
+    a change of a table without a bake, or a merge that takes another side of a probe's line, shows here. Returns the
+    failures."""
+    failures = []
+    entities = scene["Scene"]["Entities"]
+    names = {entity["Components"].get("Name", {}).get("Name"): entity for entity in entities}
+
+    def quaternion(degrees):
+        half = [math.radians(angle) * 0.5 for angle in degrees]
+        (sx, sy), (cx, cy) = (math.sin(half[0]), math.sin(half[1])), (math.cos(half[0]), math.cos(half[1]))
+        return [cy * sx, sy * cx, -sy * sx, cy * cx]  # The yaw after the pitch
+
+    def near(first, second):
+        return len(first) == len(second) and all(abs(a - b) <= 1e-3 for a, b in zip(first, second))
+
+    def check(name, parent, place, degrees, values, capture=None):
+        entity = names.get(name)
+        if entity is None:
+            failures.append("%s is not in the scene" % name)
+            return
+        place_set, probe = entity["Components"]["Transform"], entity["Components"]["ReflectionProbe"]
+        if entity.get("Parent") != names[parent]["ID"]:
+            failures.append("%s is not a child of %s" % (name, parent))
+        if not near(place_set["Translation"], place) or not near(place_set["Rotation"], quaternion(degrees)) or not near(place_set["Scale"], [1.0, 1.0, 1.0]):
+            failures.append("%s stands at %s, not where the table puts it" % (name, json.dumps(place_set, sort_keys=True)))
+        for field, value in values.items():
+            stored = probe[field]
+            if not (near(stored, value) if isinstance(value, (list, tuple)) else type(stored) is bool and stored == value if isinstance(value, bool)
+                    else abs(stored - value) <= 1e-4):
+                failures.append("%s has the %s %s, not the table's %s" % (name, field, stored, value))
+        if capture is not None and probe["Capture"] != capture:
+            failures.append("%s shows the capture %s, not %s" % (name, probe["Capture"], capture))
+
+    for station_name, *_ in STATIONS:
+        for part, position, yaw_degrees, extents, blend, priority, box_projection, _ in PROBES:
+            check("Probe.%s.%s" % (station_name, part), "Stations", rounded(position), (0.0, yaw_degrees),
+                  {"Extents": extents, "BlendDistance": blend, "BoxProjection": box_projection, "Priority": priority, "Intensity": 1.0, "Room": part == "Hut"})
+        for part, whose, placed, values in SHARED_PROBES:
+            owner = "Probe.%s.%s" % (station_name, whose)
+            check("Probe.%s.%s" % (station_name, part), owner, placed["Translation"], placed["Rotation"], values,
+                  names[owner]["Components"]["ReflectionProbe"]["Capture"] if owner in names else None)
+    return failures
+
+
+def scene_probe_mutations(scene):
+    """The scene with one probe's value wrong at a time, each of which check_scene_probes must report: (what, scene)."""
+    mutations = []
+
+    def mutate(what, name, component, field, value):
+        changed = copy.deepcopy(scene)
+        for entity in changed["Scene"]["Entities"]:
+            if entity["Components"].get("Name", {}).get("Name") == name:
+                entity["Components"][component][field] = value
+        mutations.append((what, changed))
+
+    mutate("the hut's box of another bake", "Probe.Dusk.Hut", "ReflectionProbe", "Extents", [2.58, 1.36, 2.11])
+    mutate("a hut that leans", "Probe.Dawn.Hut", "Transform", "Rotation", [-0.0314, 0.3825, 0.013, 0.9233])
+    mutate("a blend of 2 cm across the doorway", "Probe.Golden.Hut", "ReflectionProbe", "BlendDistance", 0.02)
+    mutate("a yard that keeps the haze out", "Probe.Golden.Yard", "ReflectionProbe", "Room", True)
+    mutate("the roof's space with another station's capture", "Probe.Dawn.HutRoof", "ReflectionProbe", "Capture", "0000000000000001")
     return mutations
 
 
@@ -2925,6 +3042,15 @@ def command_selftest(arguments):
                                "each station's probes baked %d times where the table bakes them, %s last; %d wrong scripts caught"
                                % (BAKE_PASSES, SAVED_STATION, len(mutations))))
     failures += bake_failures
+    with open(os.path.join(arguments.sample, "Assets", *SCENE.split("/")), encoding="utf-8") as file:
+        scene = json.load(file)
+    scene_failures = check_scene_probes(scene)
+    mutations = scene_probe_mutations(scene)
+    for what, changed in mutations:
+        if not check_scene_probes(changed):
+            scene_failures.append("the check of the scene's probes passes %s" % what)
+    print("%s: %s" % (os.path.basename(SCENE), "; ".join(scene_failures) if scene_failures else "its probes are the tables'; %d wrong scenes caught" % len(mutations)))
+    failures += scene_failures
     picture_failures = check_pictures(world, shots_file)
     mutations = picture_mutations(world)
     for what, steps in mutations:
