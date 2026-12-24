@@ -1441,7 +1441,7 @@ namespace Strata::UI
 		return pressed;
 	}
 
-	void Legend(const char* id, const ImVec2& bottomLeft, std::span<const LegendLine> lines, std::string_view note)
+	void Legend(const char* id, const ImVec2& bottomLeft, std::span<const LegendLine> lines, std::string_view note, float wrapWidth)
 	{
 		const ImGuiStyle& style = ImGui::GetStyle();
 		const ThemeColors& colors = GetThemeColors();
@@ -1456,10 +1456,12 @@ namespace Strata::UI
 		}
 		// Two spaces between the widest label and the widest count.
 		const float columnGap = ImGui::CalcTextSize("  ").x;
-		const float noteWidth = ImGui::CalcTextSize(note.data(), note.data() + note.size()).x;
-		const float width = std::max(swatch + style.ItemInnerSpacing.x + labelWidth + columnGap + countWidth, noteWidth);
-		const float lineCount = static_cast<float>(lines.size()) + (note.empty() ? 0.0f : 1.0f);
-		const ImVec2 size(width + style.FramePadding.x * 2.0f, lineHeight * lineCount + style.FramePadding.y * 2.0f);
+		const ImVec2 noteSize = ImGui::CalcTextSize(note.data(), note.data() + note.size(), false, wrapWidth > 0.0f ? wrapWidth : -1.0f);
+		// A legend of a note alone has no columns.
+		const float linesWidth = lines.empty() ? 0.0f : swatch + style.ItemInnerSpacing.x + labelWidth + columnGap + countWidth;
+		const float width = std::max(linesWidth, noteSize.x);
+		const float noteHeight = note.empty() ? 0.0f : noteSize.y + style.ItemSpacing.y;
+		const ImVec2 size(width + style.FramePadding.x * 2.0f, lineHeight * static_cast<float>(lines.size()) + noteHeight + style.FramePadding.y * 2.0f);
 		const ImVec2 min(bottomLeft.x, bottomLeft.y - size.y);
 
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
@@ -1483,7 +1485,11 @@ namespace Strata::UI
 			y += lineHeight;
 		}
 		if (!note.empty())
-			AddText(drawList, ImVec2(swatchX, y), colors.TextSecondary, note);
+		{
+			const ImVec2 noteMin(swatchX, y);
+			drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), noteMin, ToDrawColor(colors.TextSecondary), note.data(), note.data() + note.size(), wrapWidth);
+			ItemProbe::RecordRect(std::string(id) + ".Note", noteMin, ImVec2(noteMin.x + noteSize.x, noteMin.y + noteSize.y), true, 0, std::string(note));
+		}
 	}
 
 	void TextureImage(ImDrawList* drawList, ImTextureID texture, const TextureSpecification& specification, const ImVec2& min, const ImVec2& max)

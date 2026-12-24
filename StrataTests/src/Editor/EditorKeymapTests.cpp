@@ -353,6 +353,7 @@ TEST_SUITE("Editor.Keymap")
 			{ "selection.hide", "H" }, { "selection.hideUnselected", "Shift+H" }, { "selection.reveal", "Alt+H" }, { "selection.selectLinked", "" },
 			{ "viewport.gizmoNone", "Q" }, { "viewport.gizmoMove", "W" }, { "viewport.gizmoRotate", "E" }, { "viewport.gizmoScale", "R" },
 			{ "viewport.frameSelection", "F, KPDecimal" }, { "viewport.frameAll", "Home" }, { "viewport.gameCamera", "F8, KP0" },
+			{ "viewport.flipPathTraced", "F9" },
 			{ "viewport.viewFront", "KP1" }, { "viewport.viewBack", "Ctrl+KP1" }, { "viewport.viewRight", "KP3" }, { "viewport.viewLeft", "Ctrl+KP3" },
 			{ "viewport.viewTop", "KP7" }, { "viewport.viewBottom", "Ctrl+KP7" }, { "viewport.toggleProjection", "KP5" },
 			{ "viewport.orbitStepLeft", "KP4" }, { "viewport.orbitStepRight", "KP6" }, { "viewport.orbitStepUp", "KP8" },

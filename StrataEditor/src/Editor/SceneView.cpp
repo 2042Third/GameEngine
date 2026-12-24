@@ -112,6 +112,20 @@ namespace Strata
 		return static_cast<float>(m_Size.x) / static_cast<float>(m_Size.y);
 	}
 
+	void SceneView::FlipPathTraced()
+	{
+		if (m_Settings.DebugView == ViewportDebugView::PathTraced)
+			m_ShowNormalPicture = !m_ShowNormalPicture;
+		else
+			SetDebugView(ViewportDebugView::PathTraced);
+	}
+
+	void SceneView::SetDebugView(ViewportDebugView view)
+	{
+		m_Settings.DebugView = view;
+		m_ShowNormalPicture = false;
+	}
+
 	ViewportRenderer* SceneView::GetRenderer()
 	{
 		if (!m_Renderer && Renderer::IsInitialized())

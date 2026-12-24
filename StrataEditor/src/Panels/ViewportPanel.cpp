@@ -572,6 +572,8 @@ namespace Strata
 		// The canvas mode draws the game UI, without the editor's overlays, in the letterboxed area.
 		ViewportSettings renderSettings = settings;
 		renderSettings.ShowGameUI = renderSettings.ShowGameUI || canvas;
+		if (renderer)
+			renderer->SetPathTracing({ .ShowNormal = sceneView.ShowsNormalPicture() });
 		// The editor camera at the view's own quality setting (the project's by default, Medium for views 2 to 4), the scene's
 		// camera at the game's (the project's, with the players' options while playing).
 		const bool rendered = renderer && view && renderer->Render(context, size, *view, renderSettings, view->EditorOverlays && !canvas,
@@ -834,7 +836,7 @@ namespace Strata
 		UI::ToggleChip("Viewport.CanvasMode", Icons::Frame, "2D", &viewport.GetView(1).GetSettings().CanvasMode,
 			"Show the selection's UI canvas in 2D at its reference aspect ratio, to place and size its elements with handles");
 		ImGui::SameLine();
-		DrawDebugViewChip(settings);
+		DrawDebugViewChip(viewport.GetActiveView());
 		ImGui::SameLine();
 		DrawQualityChip(panelContext, settings, sceneCamera);
 		ImGui::SameLine();
@@ -1045,8 +1047,9 @@ namespace Strata
 		UI::ToggleChip("Viewport.Stats", Icons::Gauge, "Stats", &settings.ShowStats, "Frame time, draw calls and loading assets");
 	}
 
-	void ViewportPanel::DrawDebugViewChip(ViewportSettings& settings)
+	void ViewportPanel::DrawDebugViewChip(SceneView& sceneView)
 	{
+		const ViewportSettings& settings = sceneView.GetSettings();
 		// Lit while a debug view colors the image; a click opens the choice rather than toggling.
 		const bool active = settings.DebugView != ViewportDebugView::None;
 		bool clicked = active;
@@ -1090,13 +1093,15 @@ namespace Strata
 			label = "Culled";
 		else if (settings.DebugView == ViewportDebugView::Wireframe)
 			label = "Wireframe";
+		else if (settings.DebugView == ViewportDebugView::PathTraced)
+			label = "Path Traced";
 		if (UI::ToggleChip("Viewport.DebugView", Icons::Layers, label, &clicked,
 			"Debug views: color the scene by streaming state (meshes, materials and textures still loading or failed), by the level of detail "
 			"meshes are drawn at, by the mip levels textures lack against what the view needs, by how each pixel moved since the previous frame, "
 			"or by how many screen pixels a texel of the sun's shadow cascades spans; or show its light: surfaces shaded white, ambient "
 			"occlusion, indirect light alone, luminance in EV100 bands, or albedo; or the GI's voxels, light, sky share and probes; or the "
 			"specular or diffuse light alone, or the lights each pixel's light cluster lists; or box what culling left out, or draw the "
-			"triangles' edges"))
+			"triangles' edges; or trace the light's paths, a reference to compare the picture with"))
 		{
 			ImGui::OpenPopup("DebugView");
 		}
@@ -1127,8 +1132,25 @@ namespace Strata
 		for (const auto& [view, name] : views)
 		{
 			if (ImGui::MenuItem(name, nullptr, settings.DebugView == view))
-				settings.DebugView = view;
+				sceneView.SetDebugView(view);
 		}
+		ImGui::Separator();
+		// A reference picture rather than a debug view; without ray tracing the items say why they are gray.
+		const std::string unavailable = GetPathTracedViewUnavailable();
+		const bool pathTraced = settings.DebugView == ViewportDebugView::PathTraced;
+		if (ImGui::MenuItem("Path Traced: the light as it should be (early view)", nullptr, pathTraced, unavailable.empty()))
+			sceneView.SetDebugView(ViewportDebugView::PathTraced);
+		UI::ItemTooltip(unavailable.empty() ? std::string("Follows light paths from the camera through the scene: grainy at once, clean within "
+			"seconds while nothing moves. It names what of the scene it leaves out so far") : unavailable);
+		UI::ItemProbe::Record("Viewport.DebugView.PathTraced", unavailable.empty());
+		if (ImGui::MenuItem("Flip to the normal picture", KeymapInput::GetShortcutText(KeymapActions::c_FlipPathTraced), pathTraced && sceneView.ShowsNormalPicture(),
+			pathTraced && unavailable.empty()))
+		{
+			sceneView.FlipPathTraced();
+		}
+		UI::ItemTooltip("Shows the normal picture in place of the path-traced one, whose samples are kept, and back: what differs is what the "
+			"normal picture gets wrong");
+		UI::ItemProbe::Record("Viewport.DebugView.Flip", pathTraced && unavailable.empty());
 		ImGui::EndPopup();
 	}
 
@@ -1295,12 +1317,18 @@ namespace Strata
 			note = GetProbeLegendNote(renderer->GetSceneRenderer().GetGPUStats(), renderer->GetSceneRenderer().GetGlobalIlluminationLayout());
 		else if (GetLightingView(settings.DebugView) != SceneLightingView::None)
 			note = GetLightingLegendNote(settings.DebugView, lighting); // The sun to sky ratio on flat ground (a clear day's is 6 to 10)
+		else if (settings.DebugView == ViewportDebugView::PathTraced)
+		{
+			note = GetPathTracedLegendNote(renderer->GetSceneRenderer().GetStats(), renderer->CountTexturesBelowWanted(), sceneView.ShowsNormalPicture(),
+				KeymapInput::GetShortcutText(KeymapActions::c_FlipPathTraced), GetPathTracedViewUnavailable());
+		}
 
 		// At the image's bottom left.
 		UI::PushFont(UI::EditorFont::Mono, UI::TextSize::Caption);
 		const ImGuiStyle& style = ImGui::GetStyle();
 		const char* id = GetSlotId(c_LegendProbes, sub.Slot);
-		UI::Legend(id, ImVec2(sub.Image.Min.x + style.ItemSpacing.x, sub.Image.Min.y + sub.Image.Size.y - style.ItemSpacing.y), lines, note);
+		UI::Legend(id, ImVec2(sub.Image.Min.x + style.ItemSpacing.x, sub.Image.Min.y + sub.Image.Size.y - style.ItemSpacing.y), lines, note,
+			std::max(sub.Image.Size.x - (style.ItemSpacing.x + style.FramePadding.x) * 2.0f, ImGui::GetFontSize()));
 		ImGui::PopFont();
 	}
 
@@ -1366,6 +1394,8 @@ namespace Strata
 			view.Focus(context, {});
 		if (KeymapInput::IsPressed(c_GameCamera))
 			settings.PilotGameCamera = !settings.PilotGameCamera;
+		if (KeymapInput::IsPressed(c_FlipPathTraced))
+			FlipPathTraced(context, view);
 		if (KeymapInput::IsPressed(c_LocalView))
 			EditorActions::ToggleLocalView(context, panelContext.Commands, target->Slot);
 		if (KeymapInput::IsPressed(c_SelectThrough))
@@ -1440,6 +1470,22 @@ namespace Strata
 			else if (viewport.GetLayout() != SceneLayout::Single)
 				RunEditorCommand(context, panelContext.Commands, "viewport.setLayout", { { "maximized", target->Slot } });
 		}
+	}
+
+	void ViewportPanel::FlipPathTraced(EditorContext& context, SceneView& view)
+	{
+		const std::string unavailable = GetPathTracedViewUnavailable();
+		if (unavailable.empty())
+		{
+			view.FlipPathTraced();
+			return;
+		}
+		// The key did something the person can see: say why the view did not open.
+		EditorNotification notification;
+		notification.Title = "No path-traced view";
+		notification.Message = unavailable;
+		notification.Group = KeymapActions::c_FlipPathTraced;
+		context.GetNotifications().Post(std::move(notification));
 	}
 
 	void ViewportPanel::FrameSelection(EditorContext& context, SceneView& view)

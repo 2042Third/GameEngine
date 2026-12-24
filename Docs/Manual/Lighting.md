@@ -547,6 +547,30 @@ averaged again from there; a sun that keeps moving trails a little behind.
 
   Use it for interiors and look at them with the **GI** debug view.
 
+## The path-traced view (early)
+
+**Path Traced**, in the list the viewport's **debug view** chip opens, shows the scene lit by light paths followed from
+the camera through the world, bounce after bounce (up to 32). It is a reference to judge the normal picture by, not a way
+to play a game, and games never contain it.
+
+- The picture is grainy at once and clears while nothing moves: one sample of every pixel a frame while you work, as many
+  as fit into 25 milliseconds a frame half a second after you stop. The note in the view's corner counts them; at 16,384
+  the picture is finished and costs nothing more.
+- It starts again when the camera or anything in the scene moves or changes, and when a texture arrives sharper. The
+  note says what it still waits for ("Waiting for 3 textures").
+- **F9** opens the view, then flips between it and the normal picture (also **Flip to the normal picture** in the chip's
+  list). The samples are kept meanwhile, so flip back and forth and look at what changes. The exposure is the normal
+  picture's in both.
+- It needs a graphics card with ray tracing; without one the entry is gray and its tooltip says why.
+- It holds 16 bytes of graphics memory for every pixel (127 MiB at 4K), besides what rays need of the scene, and lets go
+  of all of it when you choose another view.
+
+**This is an early view.** It does not show everything yet, and it names what your scene has that it leaves out: "Not
+shown yet: 4 lamps, 2 characters, fog, glass". So far these are point, spot and rect lights (the glowing face of a rect
+light does shine), characters, the sun's disk in the sky (its light is there), haze and height fog, glass and other
+see-through surfaces, clear coat, decals and particles. A room lit only by lamps is therefore dark in it, apart from what
+its glowing surfaces give. Compare only what the note does not name.
+
 ## Debug views
 
 The **debug view** chip on the viewport's toolbar has views that show the scene's light instead of its image, each

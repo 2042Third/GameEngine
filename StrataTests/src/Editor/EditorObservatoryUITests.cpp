@@ -1293,6 +1293,29 @@ TEST_SUITE("Editor.UI")
 		}
 		for (size_t index = 0; index < lines.size(); index++)
 			CHECK(UI::ItemProbe::Find("Test.Legend.Count" + std::to_string(index))->Min.x > labelsEnd);
+		const float lineHeight = UI::ItemProbe::Find("Test.Legend.Label1")->Min.y - UI::ItemProbe::Find("Test.Legend.Label0")->Min.y;
+		const std::optional<UI::ItemProbe::Item> single = UI::ItemProbe::Find("Test.Legend.Note");
+		REQUIRE(single);
+		CHECK(single->Text == "2 boxes: meshes not there yet");
+		CHECK(single->Min.y - UI::ItemProbe::Find("Test.Legend.Label2")->Min.y == doctest::Approx(lineHeight));
+
+		// A note of several lines, the long one wrapped to the width given: all of it stands above the same corner.
+		const float wrapWidth = 200.0f;
+		harness.Frame([&]()
+		{
+			ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+			ImGui::SetNextWindowSize(ImVec2(600.0f, 400.0f));
+			ImGui::Begin("Legend", nullptr, ImGuiWindowFlags_NoSavedSettings);
+			UI::PushFont(UI::EditorFont::Mono, UI::TextSize::Caption);
+			UI::Legend("Test.Note", ImVec2(10.0f, 390.0f), {}, "512 samples\nNot shown yet: 4 lamps, 2 characters, fog, glass, decals", wrapWidth);
+			ImGui::PopFont();
+			ImGui::End();
+		});
+		const std::optional<UI::ItemProbe::Item> note = UI::ItemProbe::Find("Test.Note.Note");
+		REQUIRE(note);
+		CHECK(note->Max.x - note->Min.x <= wrapWidth);
+		CHECK(note->Max.y - note->Min.y > (single->Max.y - single->Min.y) * 2.5f);
+		CHECK(note->Max.y < 390.0f);
 		CHECK(ImGuiHarness::CountFallbackGlyphs(ImGui::FindWindowByName("Legend")) == 0);
 	}
 }

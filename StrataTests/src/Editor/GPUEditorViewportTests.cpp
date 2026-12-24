@@ -2115,6 +2115,130 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("viewport.capture traces the path-traced view's samples to the end, the same twice, and names what it leaves out")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		ViewportGPUHarness harness;
+		harness.DeviceFrames = &gpu;
+		harness.AddScene();
+		harness.Run("entity.create", { { "name", "Lamp" }, { "components", { { "PointLight", { { "Range", 3.0 } } },
+			{ "Transform", { { "Translation", { 0.8, 0.0, 1.2 } } } } } } });
+		const nlohmann::json parameters = { { "width", 96 }, { "height", 64 }, { "overlays", false }, { "debugView", "pathTraced" }, { "samples", 48 } };
+		if (!Tests::HasRayQueries(gpu))
+		{
+			// Asked for, it fails and says why; a view that has it saved shows the normal picture.
+			const std::string reason = GetPathTracedViewUnavailable();
+			CHECK(reason.find("ray tracing") != std::string::npos);
+			CHECK(harness.RunFrames("viewport.capture", parameters).Error == reason);
+			CHECK(harness.RunFrames("viewport.setSettings", { { "debugView", "pathTraced" } }).Error == reason);
+			harness.Context.GetViewport().GetSettings().DebugView = ViewportDebugView::PathTraced;
+			nlohmann::json result;
+			harness.Capture({ { "width", 96 }, { "height", 64 } }, &result);
+			CHECK(result["debugView"]["view"] == "none");
+			CHECK(gpu.GetNewErrorCount() == 0);
+			return;
+		}
+		nlohmann::json result;
+		const DecodedImage first = harness.Capture(parameters, &result);
+		CHECK(result["debugView"]["view"] == "pathTraced");
+		const nlohmann::json& path = result["debugView"]["pathTracing"];
+		CHECK(path["samples"] == 48);
+		CHECK(path["requestedSamples"] == 48);
+		CHECK(path["waitingMeshes"] == 0);
+		CHECK(path["waitingTextures"] == 0);
+		CHECK(path["notShown"] == "1 lamp");
+		CHECK(result["complete"] == true);
+		CHECK(result["incomplete"] == nlohmann::json::array());
+		// The lit cube over the dark background.
+		CHECK(first.At(48, 32).r > 100);
+		CHECK(first.At(1, 1).r < 40);
+		// Taken again, whatever its frames' budgets were, to the bit; and it differs from the normal picture by its grain at most
+		// where only the sun lights (the lamp, which it leaves out, brightens the normal one).
+		const DecodedImage second = harness.Capture(parameters);
+		CHECK(second.Pixels == first.Pixels);
+		// The capture's renderer let its memory go.
+		const Ref<ViewportRenderer> renderer = harness.Context.GetViewport().GetPathTracedCaptureRenderer({});
+		REQUIRE(renderer);
+		CHECK(renderer->GetSize() == glm::uvec2(0));
+		CHECK_FALSE(renderer->GetSceneRenderer().GetRayTracingScene());
+		// While one capture holds it, another gets a renderer of its own.
+		CHECK(harness.Context.GetViewport().GetPathTracedCaptureRenderer({}) != renderer);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Two path-traced captures at once each finish their own picture")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!Tests::HasRayQueries(gpu))
+			return;
+		ViewportGPUHarness harness;
+		harness.DeviceFrames = &gpu;
+		harness.AddScene();
+		std::vector<EditorCommandResult> results;
+		const auto start = [&](const nlohmann::json& target)
+		{
+			harness.Runner.Run(harness.Context, harness.Commands, "viewport.capture", { { "width", 64 }, { "height", 64 }, { "overlays", false },
+				{ "debugView", "pathTraced" }, { "samples", 256 }, { "position", { 0, 0, 4 } }, { "target", target } },
+				[&results](const EditorCommandResult& result) { results.push_back(result); });
+		};
+		start({ 0, 0, 0 });
+		start({ 1, 0, 0 });
+		for (int frame = 0; results.size() < 2 && frame < 20000; frame++)
+		{
+			REQUIRE(gpu.GetDevice().BeginFrame());
+			Renderer::BeginFrame();
+			harness.Context.Update(Timestep(1.0f / 60.0f));
+			harness.Runner.Update(harness.Context);
+			gpu.GetDevice().EndFrame();
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		REQUIRE(results.size() == 2);
+		for (const EditorCommandResult& result : results)
+		{
+			INFO(result.Error);
+			REQUIRE(result.Success);
+			CHECK(result.Value["debugView"]["pathTracing"]["samples"] == 256);
+			CHECK(result.Value["complete"] == true);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A path-traced capture of a scene that never rests ends with the samples it has and says so")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!Tests::HasRayQueries(gpu))
+			return;
+		ViewportGPUHarness harness;
+		harness.DeviceFrames = &gpu;
+		harness.AddScene();
+		std::optional<EditorCommandResult> completed;
+		harness.Runner.Run(harness.Context, harness.Commands, "viewport.capture", { { "width", 64 }, { "height", 64 }, { "debugView", "pathTraced" },
+			{ "samples", 16384 } }, [&completed](const EditorCommandResult& result) { completed = result; });
+		Entity cube = harness.Context.GetActiveScene()->FindEntityByName("Cube");
+		REQUIRE(cube);
+		for (int frame = 0; !completed && frame < 20000; frame++)
+		{
+			cube.GetComponent<TransformComponent>().Translation.x = static_cast<float>(frame % 100) * 0.001f;
+			cube.MarkModified<TransformComponent>();
+			REQUIRE(gpu.GetDevice().BeginFrame());
+			Renderer::BeginFrame();
+			harness.Context.Update(Timestep(1.0f / 60.0f));
+			harness.Runner.Update(harness.Context);
+			gpu.GetDevice().EndFrame();
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		REQUIRE(completed);
+		INFO(completed->Error);
+		REQUIRE(completed->Success);
+		CHECK(completed->Value["debugView"]["pathTracing"]["samples"].get<uint32_t>() < 16384);
+		CHECK(completed->Value["complete"] == false);
+		CHECK(completed->Value["incomplete"].dump().find("/debugView/pathTracing/samples") != std::string::npos);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A capture of a scene with sixteen shadowed point lights shows every light's shadow in its first complete frame")
 	{
 		Tests::GPUContext gpu;

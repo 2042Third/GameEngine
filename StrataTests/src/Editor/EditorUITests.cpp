@@ -783,6 +783,25 @@ TEST_SUITE("Editor.UI")
 		CHECK(editor.Layer->IsIdle());
 	}
 
+	TEST_CASE("The path-traced view takes a sample a frame while somebody works, more at rest, less behind another program")
+	{
+		HarnessEditor editor;
+		const EditorViewport& viewport = editor.Context().GetViewport();
+		editor.Frames(2);
+		CHECK(viewport.GetPathTracingMilliseconds() == 0.0f);
+		editor.Frames(1, 1.0f);
+		REQUIRE(editor.Layer->IsIdle());
+		CHECK(viewport.GetPathTracingMilliseconds() == EditorViewport::c_RestingPathTracingMilliseconds);
+		editor.Harness.MoveMouse(ImVec2(400.0f, 300.0f));
+		editor.Frames(1);
+		CHECK(viewport.GetPathTracingMilliseconds() == 0.0f);
+		editor.Host->WindowFocused = false;
+		editor.Frames(2, 1.0f);
+		REQUIRE(editor.Layer->IsIdle());
+		CHECK(viewport.GetPathTracingMilliseconds() == EditorViewport::c_UnfocusedPathTracingMilliseconds);
+		editor.Host->WindowFocused = true;
+	}
+
 	TEST_CASE("Idle after 0 never idles, and lifts an idle cap at once")
 	{
 		HarnessEditor editor;
@@ -1820,6 +1839,39 @@ TEST_SUITE("Editor.UI")
 		// Clicking the chip offers the views instead of toggling.
 		REQUIRE(editor.Click("Viewport.DebugView"));
 		CHECK(editor.Context().GetViewport().GetSettings().DebugView == ViewportDebugView::Mip);
+
+		// The path-traced view, and the entry that flips it to the normal picture, which waits for it.
+		REQUIRE(UI::ItemProbe::Find("Viewport.DebugView.Flip").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.DebugView.Flip")->Enabled);
+		REQUIRE(editor.Click("Viewport.DebugView.PathTraced"));
+		editor.Frames(1);
+		const SceneView& view = editor.Context().GetViewport().GetActiveView();
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
+		CHECK(UI::ItemProbe::Find("Viewport.DebugView")->Text == "Path Traced");
+		REQUIRE(editor.Click("Viewport.DebugView"));
+		REQUIRE(editor.Click("Viewport.DebugView.Flip"));
+		CHECK(view.ShowsNormalPicture());
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
+		// F9 over the view flips it back, and opens the view from any other.
+		editor.Frames(1);
+		const std::optional<UI::ItemProbe::Item> image = UI::ItemProbe::Find("Viewport.Image");
+		REQUIRE(image);
+		editor.Harness.MoveMouse(ImVec2((image->Min.x + image->Max.x) * 0.5f, (image->Min.y + image->Max.y) * 0.5f));
+		editor.Frames(2);
+		const auto tap = [&editor]()
+		{
+			editor.Harness.SetKey(ImGuiKey_F9, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(ImGuiKey_F9, false);
+			editor.Frames(1);
+		};
+		tap();
+		CHECK_FALSE(view.ShowsNormalPicture());
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
+		editor.Run("viewport.setSettings", { { "debugView", "none" } });
+		tap();
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
+		CHECK_FALSE(view.ShowsNormalPicture());
 	}
 
 	TEST_CASE("Simulate, Pause and Step on the toolbar")

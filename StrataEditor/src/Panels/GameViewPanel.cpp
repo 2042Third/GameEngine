@@ -122,7 +122,11 @@ namespace Strata
 		if (view)
 		{
 			// As the game draws: at the game's quality (the project's, with the players' options while playing).
-			rendered = renderer && renderer->Render(context, renderSize, *view, settings, false, context.GetGameQuality());
+			// The path-traced view is the Scene view's, which also says what it leaves out.
+			ViewportSettings renderSettings = settings;
+			if (renderSettings.DebugView == ViewportDebugView::PathTraced)
+				renderSettings.DebugView = ViewportDebugView::None;
+			rendered = renderer && renderer->Render(context, renderSize, *view, renderSettings, false, context.GetGameQuality());
 			if (rendered)
 				drawList->AddImage(ViewportToolbar::ToTextureID(renderer->GetOutputTexture()), imageMin, imageMax);
 			else

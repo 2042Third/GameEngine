@@ -1403,6 +1403,7 @@ namespace Strata
 		if (!IsThrottlingEnabled())
 		{
 			m_Idle = false;
+			m_Context.GetViewport().SetPathTracingMilliseconds(0.0f);
 			return;
 		}
 		// Idle after 0 never idles. This is a branch of its own, not a reason to turn throttling off: the early return above
@@ -1417,6 +1418,11 @@ namespace Strata
 		else if (!uncapped)
 			cap = m_FrameRatePolicy.ActiveFrameRate;
 		m_Host->SetMaxFrameRate(cap);
+		// The path-traced view takes the time nobody uses: a sample a frame while somebody works.
+		float pathTracing = 0.0f;
+		if (m_Idle)
+			pathTracing = m_Host->IsWindowFocused() ? EditorViewport::c_RestingPathTracingMilliseconds : EditorViewport::c_UnfocusedPathTracingMilliseconds;
+		m_Context.GetViewport().SetPathTracingMilliseconds(pathTracing);
 	}
 
 	double EditorLayer::GetAverageFrameRate() const

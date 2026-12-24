@@ -4,9 +4,12 @@
 
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Math/Frustum.h>
+#include <Strata/Renderer/GraphicsDevice.h>
 #include <Strata/Renderer/LODSelection.h>
 #include <Strata/Renderer/Material.h>
 #include <Strata/Renderer/Mesh.h>
+#include <Strata/Renderer/PathTracing.h>
+#include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/VoxelClipmap.h>
 #include <Strata/Scene/Entity.h>
@@ -55,6 +58,7 @@ namespace Strata
 			case ViewportDebugView::Clusters:  return "clusters";
 			case ViewportDebugView::Culled:    return "culled";
 			case ViewportDebugView::Wireframe: return "wireframe";
+			case ViewportDebugView::PathTraced: return "pathTraced";
 			case ViewportDebugView::None:      break;
 		}
 		return "none";
@@ -66,7 +70,8 @@ namespace Strata
 			ViewportDebugView::Motion, ViewportDebugView::Shadows, ViewportDebugView::Lighting, ViewportDebugView::AmbientOcclusion,
 			ViewportDebugView::Indirect, ViewportDebugView::Luminance, ViewportDebugView::Albedo, ViewportDebugView::Voxels,
 			ViewportDebugView::GlobalIllumination, ViewportDebugView::OpenShare, ViewportDebugView::Probes, ViewportDebugView::Specular,
-			ViewportDebugView::Diffuse, ViewportDebugView::Clusters, ViewportDebugView::Culled, ViewportDebugView::Wireframe })
+			ViewportDebugView::Diffuse, ViewportDebugView::Clusters, ViewportDebugView::Culled, ViewportDebugView::Wireframe,
+			ViewportDebugView::PathTraced })
 		{
 			if (name == ViewportDebugViewToString(view))
 				return view;
@@ -97,7 +102,8 @@ namespace Strata
 			case ViewportDebugView::Motion:
 			case ViewportDebugView::Shadows:
 			case ViewportDebugView::Culled:
-			case ViewportDebugView::Wireframe:        break;
+			case ViewportDebugView::Wireframe:
+			case ViewportDebugView::PathTraced:       break;
 		}
 		return SceneLightingView::None;
 	}
@@ -163,6 +169,56 @@ namespace Strata
 		if (!stats.HasGICounters)
 			return fmt::format("probes {}; {}", grid.x * grid.y * grid.z, field);
 		return fmt::format("probes {}, dead {} (red); {}", stats.GILiveProbes + stats.GIDeadProbes, stats.GIDeadProbes, field);
+	}
+
+	uint32_t CountPathTracedWaitingTextures(const SceneRendererStats& stats, uint32_t coarseTextures)
+	{
+		return stats.RayScene.TexturesWaiting + coarseTextures;
+	}
+
+	std::string GetPathTracedViewUnavailable(const GraphicsDeviceInfo& device)
+	{
+		if (device.SupportsRayQuery)
+			return std::string();
+		return fmt::format("The path-traced view needs a GPU with ray tracing. {}", device.RayQueryUnavailable);
+	}
+
+	std::string GetPathTracedViewUnavailable()
+	{
+		return Renderer::IsInitialized() ? GetPathTracedViewUnavailable(Renderer::GetGraphicsDevice().GetInfo()) : std::string();
+	}
+
+	std::string GetPathTracedLegendNote(const SceneRendererStats& stats, uint32_t coarseTextures, bool showNormal, const char* flipKey,
+		std::string_view unavailable)
+	{
+		if (!unavailable.empty())
+			return fmt::format("{}\nThis is the normal picture.", unavailable);
+		const PathTracingStats& path = stats.PathTracing;
+		std::string note;
+		if (showNormal)
+		{
+			note = flipKey ? fmt::format("The normal picture: {} flips back to {} samples", flipKey, path.Samples)
+				: fmt::format("The normal picture; {} samples are kept", path.Samples);
+		}
+		else if (!path.Shown)
+			note = "Preparing the scene for rays: this is the normal picture";
+		else
+			note = fmt::format("Path traced: {} sample{}{}", path.Samples, path.Samples == 1 ? "" : "s", path.Finished ? ", finished" : "");
+		const uint32_t textures = CountPathTracedWaitingTextures(stats, coarseTextures);
+		const uint32_t meshes = stats.RayScene.MeshesWaiting;
+		if (textures > 0 || meshes > 0)
+		{
+			std::string waiting;
+			if (textures > 0)
+				waiting = fmt::format("{} texture{}", textures, textures == 1 ? "" : "s");
+			if (meshes > 0)
+				waiting += fmt::format("{}{} mesh{}", waiting.empty() ? "" : " and ", meshes, meshes == 1 ? "" : "es");
+			note += fmt::format("\nWaiting for {}", waiting);
+		}
+		if (const std::string missing = PathTracing::DescribeMissing(path.Missing); !missing.empty())
+			note += fmt::format("\nNot shown yet: {}", missing);
+		note += "\nAn early view: it learns more of the scene's light step by step";
+		return note;
 	}
 
 	std::string GetLightingLegendNote(ViewportDebugView view, const std::optional<LightingViewStats>& stats)

@@ -75,6 +75,7 @@ namespace Strata
 			{ KeymapActions::c_FrameSelection, "view selected focus zoom to selection" },
 			{ KeymapActions::c_FrameAll, "view all home zoom to all" },
 			{ KeymapActions::c_GameCamera, "camera view look through" },
+			{ KeymapActions::c_FlipPathTraced, "rendered shading cycles ray tracing reference compare" },
 			{ KeymapActions::c_ModalMove, "grab translate" },
 			{ KeymapActions::c_ModalRotate, "turn" },
 			{ KeymapActions::c_ModalScale, "resize size" },
