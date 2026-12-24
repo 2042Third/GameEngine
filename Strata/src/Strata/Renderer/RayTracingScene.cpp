@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <utility>
 
 namespace Strata
@@ -28,15 +29,21 @@ namespace Strata
 	namespace
 	{
 
-		// Slots a frame looks up again when nothing changed, which keeps their assets and structures in use: all of them within
-		// c_SlotCycleFrames. Each costs a look into the asset manager per texture, so small scenes take their time too.
-		constexpr uint32_t c_MinSlotsPerFrame = 4;
-		constexpr uint32_t c_SlotCycleFrames = 64;
+		// Every mesh's structures are asked for again within this many frames, whatever changed: MeshAccelerationStructures lets go of
+		// those nothing asked for.
+		constexpr uint32_t c_RequestCycleFrames = 256;
+		static_assert(c_RequestCycleFrames * 2 < MeshAccelerationStructures::c_UnusedFrames);
+		// The share of the view's height hits' textures claim to cover (TextureStreamingPolicy::RankRaise multiplies it by at most a
+		// dozen missing levels): less than a pixel of the view at 4K, so whatever it draws comes first, while they keep their order
+		// among themselves.
+		constexpr float c_TextureCoverage = 1.0f / 65536.0f;
 		constexpr uint32_t c_LightGridWords = RenderData::c_RayLightLevels * RenderData::c_RayLightGridCells * RenderData::c_RayLightCellLights;
+		constexpr size_t c_KeepBlock = 256;                            // Slots kept loaded by one call (KeepAssets)
 		constexpr uint32_t c_InstanceGroupSize = 64;                   // RayTracing/BuildInstances.comp's numthreads
 		constexpr uint32_t c_LightGridGroupSize = 4;                   // RayTracing/BuildLightGrid.comp's, each way
 		constexpr uint32_t c_InstanceNumbers = 1u << 24;               // What an instance's own number can name
 		constexpr auto c_TopLevelFlags = nvrhi::rt::AccelStructBuildFlags::PreferFastTrace;
+		constexpr uint64_t c_NeverCompared = ~0ull;                    // No version of anything
 
 		// The fewest texture coordinate units per unit of the mesh along any of its surfaces: those show their texels largest.
 		// Meshes without texture coordinates have none (0): their textures are of one color.
@@ -55,11 +62,21 @@ namespace Strata
 			return density;
 		}
 
+		// Whether an asset that is not loaded is on its way: a failed one never comes, and one the manager does not know (deleted)
+		// stays unloaded for ever.
+		bool IsComing(const AssetManagerBase* manager, AssetHandle handle)
+		{
+			if (!manager)
+				return false;
+			const AssetState state = manager->GetAssetState(handle);
+			return state == AssetState::Loading || (state == AssetState::Unloaded && manager->IsHandleValid(handle));
+		}
+
 	}
 
-	RayTracingScene::RayTracingScene(nvrhi::IDevice* device, std::string name)
-		: m_Device(device), m_Name(std::move(name))
+	Ref<const RayTracingPrograms> RayTracingPrograms::Create(nvrhi::IDevice* device)
 	{
+		const Ref<RayTracingPrograms> programs = CreateRef<RayTracingPrograms>();
 		using Item = nvrhi::BindingLayoutItem;
 		nvrhi::BindingLayoutDesc layout;
 		layout.visibility = nvrhi::ShaderType::Compute;
@@ -73,15 +90,15 @@ namespace Strata
 			Item::StructuredBuffer_SRV(86), // Light grid
 			Item::ConstantBuffer(4)
 		};
-		m_Layout = m_Device->createBindingLayout(layout);
+		programs->Layout = device->createBindingLayout(layout);
 
-		const auto createPipeline = [this](const char* shader, nvrhi::IBindingLayout* bindingLayout)
+		const auto createPipeline = [device](const char* shader, nvrhi::IBindingLayout* bindingLayout)
 		{
 			nvrhi::ComputePipelineDesc desc;
 			desc.CS = Renderer::GetShaderLibrary().Get(shader);
 			ST_CORE_VERIFY(desc.CS, "RayTracingScene: shader {} is missing", shader);
 			desc.bindingLayouts = { bindingLayout };
-			return m_Device->createComputePipeline(desc);
+			return device->createComputePipeline(desc);
 		};
 		nvrhi::BindingLayoutDesc instances;
 		instances.visibility = nvrhi::ShaderType::Compute;
@@ -90,14 +107,23 @@ namespace Strata
 		instances.bindings.push_back(Item::StructuredBuffer_UAV(0));
 		instances.bindings.push_back(Item::StructuredBuffer_UAV(1));
 		instances.bindings.push_back(Item::PushConstants(0, sizeof(RenderData::RayInstanceParameters)));
-		m_InstanceLayout = m_Device->createBindingLayout(instances);
-		m_InstancePipeline = createPipeline("RayTracing/BuildInstances.comp", m_InstanceLayout);
+		programs->InstanceLayout = device->createBindingLayout(instances);
+		programs->InstancePipeline = createPipeline("RayTracing/BuildInstances.comp", programs->InstanceLayout);
 
 		nvrhi::BindingLayoutDesc lights;
 		lights.visibility = nvrhi::ShaderType::Compute;
 		lights.bindings = { Item::StructuredBuffer_SRV(0), Item::StructuredBuffer_UAV(0), Item::PushConstants(0, sizeof(RenderData::RayLightGridParameters)) };
-		m_LightGridLayout = m_Device->createBindingLayout(lights);
-		m_LightGridPipeline = createPipeline("RayTracing/BuildLightGrid.comp", m_LightGridLayout);
+		programs->LightGridLayout = device->createBindingLayout(lights);
+		programs->LightGridPipeline = createPipeline("RayTracing/BuildLightGrid.comp", programs->LightGridLayout);
+		if (!programs->Layout || !programs->InstancePipeline || !programs->LightGridPipeline)
+			return nullptr;
+		return programs;
+	}
+
+	RayTracingScene::RayTracingScene(nvrhi::IDevice* device, Ref<const RayTracingPrograms> programs, std::string name)
+		: m_Device(device), m_Name(std::move(name)), m_Programs(std::move(programs))
+	{
+		ST_CORE_ASSERT(m_Programs, "RayTracingScene needs its programs");
 	}
 
 	RayTracingScene::~RayTracingScene()
@@ -129,13 +155,28 @@ namespace Strata
 		m_Meshes.clear();
 		m_UVDensities.clear();
 		m_Materials.clear();
+		m_MeshQueue.clear();
+		m_WaitingMeshes.clear();
+		m_MaterialQueue.clear();
+		m_WaitingMaterials.clear();
+		m_KeptMeshes.clear();
+		m_KeptMaterials.clear();
+		m_TextureUsesChanged = true;
 		// The buffer's entries are of the scene before: every one is written again.
 		m_RayMeshes.clear();
-		m_DirtyMeshFirst = 0;
-		m_DirtyMeshEnd = ~0u;
 		m_LevelsMet = 0;
+		m_MeshesWaiting = 0;
+		m_MaterialsWaiting = 0;
+		m_MeshSlotsVersion = c_NeverCompared;
+		m_MaterialSlotsVersion = c_NeverCompared;
 		m_Stats.Meshes = 0;
-		m_Stats.MeshesWaiting = 0;
+	}
+
+	void RayTracingScene::MarkMeshesDirty(uint32_t first, uint32_t end)
+	{
+		const bool dirty = m_DirtyMeshFirst < m_DirtyMeshEnd;
+		m_DirtyMeshFirst = dirty ? std::min(m_DirtyMeshFirst, first) : first;
+		m_DirtyMeshEnd = dirty ? std::max(m_DirtyMeshEnd, end) : end;
 	}
 
 	int32_t RayTracingScene::GetMeshLevel(uint32_t slot) const
@@ -254,89 +295,154 @@ namespace Strata
 		return true;
 	}
 
-	void RayTracingScene::UpdateMesh(const Frame& frame, const RaySceneSettings& settings, MeshAccelerationStructures& structures, uint32_t slot)
+	void RayTracingScene::SetMet(uint32_t slot, uint64_t address, uint32_t level, bool waiting)
 	{
 		MeshState& state = m_Meshes[slot];
-		const bool wasWaiting = state.Waiting;
-		const bool wasMet = state.Met;
-		const bool wasReduced = state.Met && state.MetLevel > 0;
-		RenderData::RayMesh met;
-		state.Waiting = false;
-		state.Met = false;
+		const bool met = address != 0;
+		m_Stats.Meshes += (met ? 1u : 0u) - (state.Met ? 1u : 0u);
+		m_LevelsMet += (met && level > 0 ? 1u : 0u) - (state.Met && state.MetLevel > 0 ? 1u : 0u);
+		m_MeshesWaiting += (waiting ? 1u : 0u) - (state.Waiting ? 1u : 0u);
+		state.Met = met;
+		state.MetLevel = met ? level : 0;
+		state.Waiting = waiting;
+		if (waiting && !state.Listed)
+		{
+			state.Listed = true;
+			m_WaitingMeshes.push_back(slot);
+		}
 
+		RenderData::RayMesh entry;
+		if (met)
+		{
+			entry.AddressLow = static_cast<uint32_t>(address);
+			entry.AddressHigh = static_cast<uint32_t>(address >> 32);
+			entry.Geometry = state.Geometry;
+			entry.Level = level;
+		}
+		if (m_RayMeshes[slot] != entry)
+		{
+			m_RayMeshes[slot] = entry;
+			MarkMeshesDirty(slot, slot + 1);
+		}
+	}
+
+	void RayTracingScene::ForgetMesh(uint32_t slot)
+	{
+		SetMet(slot, 0, 0, false);
+		MeshState& state = m_Meshes[slot];
+		// It stays in the lists it is in, which find nothing to do.
+		MeshState forgotten;
+		forgotten.Queued = state.Queued;
+		forgotten.Listed = state.Listed;
+		state = forgotten;
+		m_KeptMeshes[slot] = UUID::Null();
+		m_UVDensities[slot] = 0.0f;
+	}
+
+	void RayTracingScene::MeetMesh(const AccelerationStructures& built, uint32_t slot)
+	{
+		MeshState& state = m_Meshes[slot];
+		if (state.Structure == c_InvalidAccelerationStructure)
+			return;
+		const AccelerationStructureState structure = built.GetState(state.Structure);
+		// One that went (Invalid) is asked for again when the waiting mesh's turn comes.
+		const bool waiting = structure == AccelerationStructureState::Waiting || structure == AccelerationStructureState::Invalid;
+		if (const uint64_t address = built.GetAddress(state.Structure); address != 0)
+		{
+			state.StandIn = c_InvalidAccelerationStructure;
+			SetMet(slot, address, state.Level, waiting);
+			return;
+		}
+		// The level met so far stands in while the new one is built, and for one that cannot be.
+		SetMet(slot, built.GetAddress(state.StandIn), state.StandInLevel, waiting);
+	}
+
+	void RayTracingScene::LookUpMesh(const Frame& frame, const RaySceneSettings& settings, MeshAccelerationStructures& structures, uint32_t slot)
+	{
+		MeshState& state = m_Meshes[slot];
 		const AssetHandle handle = frame.Scene->GetMeshHandle(slot);
-		if (state.Mesh != handle)
-		{
-			state = MeshState {};
-			state.Mesh = handle;
-			m_UVDensities[slot] = 0.0f;
-		}
 		const float scale = m_Usage.GetMeshScale(slot);
-		if (handle.IsValid() && scale > 0.0f)
+		if (!handle.IsValid() || !(scale > 0.0f))
 		{
-			m_Stats.MeshesChecked++;
-			const Ref<Mesh> mesh = frame.Assets->Resolve<Mesh>(handle, AssetPriority::Low);
-			if (!mesh)
-			{
-				// Unloaded: just asked for, or a mesh nobody knows, which no manager ever loads.
-				const AssetState assetState = AssetManager::GetAssetState(handle);
-				state.Waiting = assetState == AssetState::Loading || (assetState == AssetState::Unloaded && AssetManager::IsHandleValid(handle));
-				state.Geometry = 0;
-			}
-			else if (!mesh->GetGeometry())
-			{
-				state.Waiting = true; // Not uploaded yet
-				state.Geometry = 0;
-			}
-			else if (!mesh->IsSkinned())
-			{
-				const bool replaced = state.Geometry != mesh->GetGeometryHandle();
-				if (replaced || state.Scale != scale || m_MeshLevelError != settings.LevelError)
-				{
-					state.Level = MeshAccelerationStructures::ChooseLevel(*mesh, settings.LevelError / scale);
-					state.Scale = scale;
-				}
-				if (replaced)
-				{
-					state.Geometry = mesh->GetGeometryHandle();
-					state.MetLevel = state.Level;
-					m_UVDensities[slot] = GetUVDensity(*mesh);
-				}
-				uint64_t address = structures.Request(mesh, state.Level);
-				if (address != 0)
-				{
-					state.MetLevel = state.Level;
-				}
-				else
-				{
-					const AccelerationStructureState structureState = structures.GetState(mesh, state.Level);
-					state.Waiting = structureState == AccelerationStructureState::Waiting || structureState == AccelerationStructureState::Invalid;
-					// The level met so far stands in while the new one is built.
-					if (state.MetLevel != state.Level)
-						address = structures.Request(mesh, state.MetLevel);
-				}
-				if (address != 0)
-				{
-					state.Met = true;
-					met.AddressLow = static_cast<uint32_t>(address);
-					met.AddressHigh = static_cast<uint32_t>(address >> 32);
-					met.Geometry = state.Geometry;
-					met.Level = state.MetLevel;
-				}
-			}
+			ForgetMesh(slot);
+			return;
 		}
+		m_Stats.MeshesChecked++;
+		const uint64_t version = frame.SceneGPU->GetMeshSlotVersion(slot);
+		if (state.Mesh != handle || state.Version != version)
+			ForgetMesh(slot);
+		state.Mesh = handle;
+		state.Version = version;
+		const Ref<Mesh> mesh = frame.Assets->Resolve<Mesh>(handle, AssetPriority::Low);
+		m_KeptMeshes[slot] = mesh ? handle : UUID::Null();
+		// Its level is chosen for these, also when there is nothing to choose from: they are what the slot is compared with.
+		const bool chosen = state.Geometry != 0 && state.Scale == scale && state.LevelError == settings.LevelError;
+		state.Scale = scale;
+		state.LevelError = settings.LevelError;
+		if (!mesh || !mesh->GetGeometry() || mesh->IsSkinned())
+		{
+			// Not uploaded yet, or not in the ray tracing scene at all.
+			SetMet(slot, 0, 0, mesh ? !mesh->GetGeometry() : IsComing(frame.Manager, handle));
+			return;
+		}
+		if (state.Geometry != mesh->GetGeometryHandle())
+		{
+			state.Geometry = mesh->GetGeometryHandle();
+			m_UVDensities[slot] = GetUVDensity(*mesh);
+		}
+		if (!chosen)
+		{
+			const uint32_t level = MeshAccelerationStructures::ChooseLevel(*mesh, settings.LevelError / scale);
+			if (level != state.Level && state.Met)
+			{
+				state.StandIn = state.MetLevel == state.Level ? state.Structure : state.StandIn;
+				state.StandInLevel = state.MetLevel;
+			}
+			state.Level = level;
+		}
+		structures.Request(mesh, state.Level, &state.Structure);
+		if (state.StandIn != c_InvalidAccelerationStructure)
+			structures.Request(mesh, state.StandInLevel, &state.StandIn);
+		MeetMesh(*Renderer::GetAccelerationStructures(), slot);
+	}
 
-		m_Stats.MeshesWaiting += (state.Waiting ? 1u : 0u) - (wasWaiting ? 1u : 0u);
-		m_Stats.Meshes += (state.Met ? 1u : 0u) - (wasMet ? 1u : 0u);
-		m_LevelsMet += (state.Met && state.MetLevel > 0 ? 1u : 0u) - (wasReduced ? 1u : 0u);
-		RenderData::RayMesh& entry = m_RayMeshes[slot];
-		if (entry.AddressLow != met.AddressLow || entry.AddressHigh != met.AddressHigh || entry.Geometry != met.Geometry || entry.Level != met.Level)
+	void RayTracingScene::FindChangedMeshes(const Frame& frame, const RaySceneSettings& settings)
+	{
+		const uint32_t slots = std::min(static_cast<uint32_t>(m_Meshes.size()), frame.Scene->GetMeshSlotCapacity());
+		for (uint32_t slot = 0; slot < slots; slot++)
 		{
-			entry = met;
-			const bool dirty = m_DirtyMeshFirst < m_DirtyMeshEnd;
-			m_DirtyMeshFirst = dirty ? std::min(m_DirtyMeshFirst, slot) : slot;
-			m_DirtyMeshEnd = dirty ? std::max(m_DirtyMeshEnd, slot + 1) : slot + 1;
+			MeshState& state = m_Meshes[slot];
+			const float scale = m_Usage.GetMeshScale(slot);
+			const AssetHandle handle = frame.Scene->GetMeshHandle(slot);
+			const bool needed = scale > 0.0f && handle.IsValid();
+			// Another mesh, or the mesh as another object: rays must not meet the one before with its records.
+			const bool replaced = state.Mesh.IsValid() && (state.Mesh != handle || state.Version != frame.SceneGPU->GetMeshSlotVersion(slot));
+			if (replaced || (!needed && state.Mesh.IsValid()))
+				ForgetMesh(slot);
+			if (needed && !state.Queued && (!state.Mesh.IsValid() || state.Scale != scale || state.LevelError != settings.LevelError))
+			{
+				state.Queued = true;
+				m_MeshQueue.push_back(slot);
+			}
 		}
+	}
+
+	void RayTracingScene::FollowCopy(const Frame& frame)
+	{
+		const uint32_t slots = std::min(static_cast<uint32_t>(m_Meshes.size()), frame.Scene->GetMeshSlotCapacity());
+		for (uint32_t slot = 0; slot < slots; slot++)
+		{
+			MeshState& state = m_Meshes[slot];
+			// The table's entry of a mesh of the static arena is its geometry.
+			if (state.Mesh.IsValid() && state.Mesh == frame.Scene->GetMeshHandle(slot) && state.Geometry == frame.SceneGPU->GetMeshTableEntry(slot))
+				state.Version = frame.SceneGPU->GetMeshSlotVersion(slot);
+			else
+				state.Version = c_NeverCompared;
+		}
+		for (MaterialState& state : m_Materials)
+			state.Version = c_NeverCompared;
+		m_MeshSlotsVersion = c_NeverCompared;
+		m_MaterialSlotsVersion = c_NeverCompared;
 	}
 
 	void RayTracingScene::UpdateMeshes(nvrhi::ICommandList* commandList, const Frame& frame, const RaySceneSettings& settings)
@@ -347,25 +453,62 @@ namespace Strata
 		m_Stats.MeshesChecked = 0;
 		if (structures && built)
 		{
-			// Structures come and move, meshes load, slots change hands, scales change: every slot is looked up again. Between that, a
-			// share of them, which keeps their meshes and structures in use.
-			const bool all = m_MeshStructuresVersion != built->GetVersion() || m_MeshTablesVersion != frame.SceneGPU->GetTablesVersion()
-				|| m_MeshSlotsVersion != frame.Scene->GetSlotsVersion() || m_MeshUsageVersion != m_Usage.GetMeshVersion() || m_MeshLevelError != settings.LevelError
-				|| m_Stats.MeshesWaiting > 0;
-			const uint32_t share = all ? slots : std::min(slots, std::max(c_MinSlotsPerFrame, slots / c_SlotCycleFrames + 1));
-			for (uint32_t index = 0; index < share; index++)
+			structures->MarkInUse();
+			// Structures were built, moved or went: every address is read again at once, which looks nothing up.
+			if (m_StructuresVersion != built->GetVersion())
+			{
+				m_StructuresVersion = built->GetVersion();
+				for (uint32_t slot = 0; slot < slots; slot++)
+					MeetMesh(*built, slot);
+			}
+			if (m_MeshSlotsVersion != frame.SceneGPU->GetMeshSlotsVersion() || m_MeshUsageVersion != m_Usage.GetMeshVersion() || m_LevelError != settings.LevelError)
+			{
+				m_MeshSlotsVersion = frame.SceneGPU->GetMeshSlotsVersion();
+				m_MeshUsageVersion = m_Usage.GetMeshVersion();
+				m_LevelError = settings.LevelError;
+				FindChangedMeshes(frame, settings);
+			}
+			uint32_t lookups = c_MaxMeshLookups;
+			for (; lookups > 0 && !m_MeshQueue.empty(); lookups--)
+			{
+				const uint32_t slot = m_MeshQueue.front();
+				m_MeshQueue.pop_front();
+				m_Meshes[slot].Queued = false;
+				LookUpMesh(frame, settings, *structures, slot);
+			}
+			// Assets that arrive change their slots, and structures that are built the version above; what fails, or finds no memory,
+			// says nothing.
+			for (size_t turns = std::min<size_t>(lookups, m_WaitingMeshes.size()); turns > 0; turns--)
+			{
+				if (m_NextWaitingMesh >= m_WaitingMeshes.size())
+					m_NextWaitingMesh = 0;
+				const uint32_t slot = m_WaitingMeshes[m_NextWaitingMesh];
+				if (m_Meshes[slot].Waiting)
+				{
+					if (built->GetState(m_Meshes[slot].Structure) == AccelerationStructureState::Invalid)
+						LookUpMesh(frame, settings, *structures, slot);
+					else
+						MeetMesh(*built, slot);
+				}
+				if (m_Meshes[slot].Waiting)
+				{
+					m_NextWaitingMesh++;
+					continue;
+				}
+				m_Meshes[slot].Listed = false;
+				m_WaitingMeshes[m_NextWaitingMesh] = m_WaitingMeshes.back();
+				m_WaitingMeshes.pop_back();
+			}
+			for (uint32_t turns = std::min(slots, slots / c_RequestCycleFrames + 1); turns > 0; turns--)
 			{
 				if (m_NextMesh >= slots)
 					m_NextMesh = 0;
-				UpdateMesh(frame, settings, *structures, m_NextMesh++);
+				if (m_Meshes[m_NextMesh].Geometry != 0)
+					LookUpMesh(frame, settings, *structures, m_NextMesh);
+				m_NextMesh++;
 			}
-			m_MeshStructuresVersion = built->GetVersion();
-			m_MeshTablesVersion = frame.SceneGPU->GetTablesVersion();
-			m_MeshSlotsVersion = frame.Scene->GetSlotsVersion();
-			m_MeshUsageVersion = m_Usage.GetMeshVersion();
-			m_MeshLevelError = settings.LevelError;
 		}
-		m_DirtyMeshEnd = std::min(m_DirtyMeshEnd, static_cast<uint32_t>(m_RayMeshes.size()));
+		m_Stats.MeshesWaiting = m_MeshesWaiting + static_cast<uint32_t>(m_MeshQueue.size());
 		if (m_DirtyMeshFirst < m_DirtyMeshEnd)
 		{
 			commandList->writeBuffer(m_RayMeshBuffer, m_RayMeshes.data() + m_DirtyMeshFirst, (m_DirtyMeshEnd - m_DirtyMeshFirst) * sizeof(RenderData::RayMesh),
@@ -375,65 +518,179 @@ namespace Strata
 		}
 	}
 
-	void RayTracingScene::UpdateMaterials(const Frame& frame, const RaySceneSettings& settings, float unitPixels)
+	void RayTracingScene::ForgetMaterial(uint32_t slot)
 	{
-		const uint32_t slots = std::min(m_Usage.GetMaterialSlotCount(), frame.Scene->GetMaterialSlotCapacity());
-		if (slots > m_Materials.size())
-			m_Materials.resize(slots);
-		m_Stats.MaterialsChecked = 0;
-		if (slots == 0)
-			return;
-		// The materials whose turn it is, [first, first + share) around the end, and those not loaded with their textures yet.
-		const uint32_t share = std::min(slots, std::max(c_MinSlotsPerFrame, slots / c_SlotCycleFrames + 1));
-		const uint32_t first = m_NextMaterial < slots ? m_NextMaterial : 0;
-		m_NextMaterial = (first + share) % slots;
-		for (uint32_t slot = 0; slot < slots; slot++)
+		MaterialState& state = m_Materials[slot];
+		m_MaterialsWaiting -= state.Waiting ? 1 : 0;
+		m_TextureUsesChanged = m_TextureUsesChanged || !state.Textures.empty();
+		MaterialState forgotten;
+		forgotten.Queued = state.Queued;
+		forgotten.Listed = state.Listed;
+		state = std::move(forgotten);
+		m_KeptMaterials[slot] = UUID::Null();
+	}
+
+	void RayTracingScene::LookUpMaterial(const Frame& frame, uint32_t slot)
+	{
+		MaterialState& state = m_Materials[slot];
+		const AssetHandle handle = frame.Scene->GetMaterialHandle(slot);
+		if (!handle.IsValid() || !(m_Usage.GetMaterial(slot).UVPixels > 0.0f))
 		{
-			const RaySceneUsage::Material use = m_Usage.GetMaterial(slot);
-			if (use.UVPixels <= 0.0f)
-				continue;
-			MaterialState& state = m_Materials[slot];
-			const AssetHandle handle = frame.Scene->GetMaterialHandle(slot);
-			if (state.Material != handle)
-				state = MaterialState { handle, false };
-			if (state.Resolved && (slot + slots - first) % slots >= share)
-				continue;
-			state.Resolved = true;
-			if (!handle.IsValid())
-				continue;
-			m_Stats.MaterialsChecked++;
-			const Ref<Material> material = frame.Assets->Resolve<Material>(handle, AssetPriority::Low);
-			if (!material)
-			{
-				state.Resolved = AssetManager::GetAssetState(handle) == AssetState::Failed;
-				continue;
-			}
+			ForgetMaterial(slot);
+			return;
+		}
+		m_Stats.MaterialsChecked++;
+		state.Material = handle;
+		state.Version = frame.SceneGPU->GetMaterialSlotVersion(slot);
+		const Ref<Material> material = frame.Assets->Resolve<Material>(handle, AssetPriority::Low);
+		m_KeptMaterials[slot] = material ? handle : UUID::Null();
+		bool waiting = !material && IsComing(frame.Manager, handle);
+		std::vector<MaterialTexture> textures;
+		if (material)
+		{
 			const MaterialProperties& properties = material->GetProperties();
-			const bool box = (frame.SceneGPU->GetMaterialFlags(slot) & RenderData::c_CullMaterialBoxProjected) != 0;
-			const float uvPixels = (box ? use.WorldPixels : use.UVPixels) * settings.TextureDetail;
+			const bool boxProjected = (frame.SceneGPU->GetMaterialFlags(slot) & RenderData::c_CullMaterialBoxProjected) != 0;
+			const float uvScale = std::max(std::abs(properties.UVTiling.x), std::abs(properties.UVTiling.y));
+			m_TextureUsesChanged = m_TextureUsesChanged || state.BoxProjected != boxProjected || state.UVScale != uvScale;
+			state.BoxProjected = boxProjected;
+			state.UVScale = uvScale;
 			const std::array<AssetHandle, MaterialGPU::c_TextureMapCount> maps = MaterialGPU::GetTextureMaps(properties);
 			for (size_t index = 0; index < maps.size(); index++)
 			{
 				// A packed map several slots name is one texture.
 				if (!maps[index].IsValid() || std::find(maps.begin(), maps.begin() + index, maps[index]) != maps.begin() + index)
 					continue;
-				const Ref<Texture> texture = frame.Assets->Resolve<Texture>(maps[index], AssetPriority::Low);
-				if (!texture)
-				{
-					state.Resolved = state.Resolved && AssetManager::GetAssetState(maps[index]) == AssetState::Failed;
-					continue;
-				}
-				VisibleTextureUse visible;
-				visible.Texture = maps[index];
-				visible.Size = std::max(texture->GetWidth(), texture->GetHeight());
-				visible.MipCount = texture->GetMipCount();
-				// Its rank among the levels to read: behind what the view shows as large.
-				visible.PixelSize = std::min(use.WorldPixels, unitPixels) * settings.TextureDetail;
-				visible.UVScale = std::max(std::abs(properties.UVTiling.x), std::abs(properties.UVTiling.y));
-				visible.UVPixels = uvPixels;
-				frame.Textures->push_back(visible);
+				if (const Ref<Texture> texture = frame.Assets->Resolve<Texture>(maps[index], AssetPriority::Low))
+					textures.push_back({ maps[index], std::max(texture->GetWidth(), texture->GetHeight()), texture->GetMipCount() });
+				else
+					waiting = waiting || IsComing(frame.Manager, maps[index]);
 			}
 		}
+		m_TextureUsesChanged = m_TextureUsesChanged || state.Textures != textures;
+		state.Textures = std::move(textures);
+		m_MaterialsWaiting += (waiting ? 1u : 0u) - (state.Waiting ? 1u : 0u);
+		state.Waiting = waiting;
+		if (waiting && !state.Listed)
+		{
+			state.Listed = true;
+			m_WaitingMaterials.push_back(slot);
+		}
+	}
+
+	void RayTracingScene::FindChangedMaterials(const Frame& frame)
+	{
+		const uint32_t slots = std::min(static_cast<uint32_t>(m_Materials.size()), frame.Scene->GetMaterialSlotCapacity());
+		for (uint32_t slot = 0; slot < slots; slot++)
+		{
+			MaterialState& state = m_Materials[slot];
+			const AssetHandle handle = frame.Scene->GetMaterialHandle(slot);
+			const bool needed = m_Usage.GetMaterial(slot).UVPixels > 0.0f && handle.IsValid();
+			if (state.Material.IsValid() && (!needed || state.Material != handle))
+				ForgetMaterial(slot);
+			if (needed && !state.Queued && (!state.Material.IsValid() || state.Version != frame.SceneGPU->GetMaterialSlotVersion(slot)))
+			{
+				state.Queued = true;
+				m_MaterialQueue.push_back(slot);
+			}
+		}
+	}
+
+	void RayTracingScene::BuildTextureUses(const RaySceneSettings& settings, float viewportHeight)
+	{
+		if (!m_TextureUsesChanged && m_TextureUsesDetail == settings.TextureDetail && m_TextureUsesHeight == viewportHeight)
+			return;
+		m_TextureUsesChanged = false;
+		m_TextureUsesDetail = settings.TextureDetail;
+		m_TextureUsesHeight = viewportHeight;
+		m_TextureUses.clear();
+		m_KeptTextures.clear();
+		m_KeepNewTextures = true;
+		for (uint32_t slot = 0; slot < m_Materials.size(); slot++)
+		{
+			const MaterialState& state = m_Materials[slot];
+			if (state.Textures.empty())
+				continue;
+			const RaySceneUsage::Material use = m_Usage.GetMaterial(slot);
+			for (const MaterialTexture& texture : state.Textures)
+			{
+				VisibleTextureUse visible;
+				visible.Texture = texture.Texture;
+				visible.Size = texture.Size;
+				visible.MipCount = texture.MipCount;
+				visible.PixelSize = std::min(use.WorldPixels, viewportHeight) * c_TextureCoverage;
+				visible.UVScale = state.UVScale;
+				visible.UVPixels = (state.BoxProjected ? use.WorldPixels : use.UVPixels) * settings.TextureDetail;
+				m_TextureUses.push_back(visible);
+				m_KeptTextures.push_back(texture.Texture);
+			}
+		}
+		// Many materials name the same ones.
+		std::sort(m_KeptTextures.begin(), m_KeptTextures.end());
+		m_KeptTextures.erase(std::unique(m_KeptTextures.begin(), m_KeptTextures.end()), m_KeptTextures.end());
+	}
+
+	void RayTracingScene::UpdateMaterials(const Frame& frame, const RaySceneSettings& settings)
+	{
+		const uint32_t slots = std::min(m_Usage.GetMaterialSlotCount(), frame.Scene->GetMaterialSlotCapacity());
+		if (slots > m_Materials.size())
+		{
+			m_Materials.resize(slots);
+			m_KeptMaterials.resize(slots, UUID::Null());
+		}
+		m_Stats.MaterialsChecked = 0;
+		if (m_MaterialSlotsVersion != frame.SceneGPU->GetMaterialSlotsVersion() || m_MaterialUsageVersion != m_Usage.GetMaterialVersion())
+		{
+			m_TextureUsesChanged = m_TextureUsesChanged || m_MaterialUsageVersion != m_Usage.GetMaterialVersion();
+			m_MaterialSlotsVersion = frame.SceneGPU->GetMaterialSlotsVersion();
+			m_MaterialUsageVersion = m_Usage.GetMaterialVersion();
+			FindChangedMaterials(frame);
+		}
+		uint32_t lookups = c_MaxMaterialLookups;
+		for (; lookups > 0 && !m_MaterialQueue.empty(); lookups--)
+		{
+			const uint32_t slot = m_MaterialQueue.front();
+			m_MaterialQueue.pop_front();
+			m_Materials[slot].Queued = false;
+			LookUpMaterial(frame, slot);
+		}
+		// What arrives changes its slots; what fails says nothing.
+		for (size_t turns = std::min<size_t>(lookups, m_WaitingMaterials.size()); turns > 0; turns--)
+		{
+			if (m_NextWaitingMaterial >= m_WaitingMaterials.size())
+				m_NextWaitingMaterial = 0;
+			const uint32_t slot = m_WaitingMaterials[m_NextWaitingMaterial];
+			if (m_Materials[slot].Waiting)
+				LookUpMaterial(frame, slot);
+			if (m_Materials[slot].Waiting)
+			{
+				m_NextWaitingMaterial++;
+				continue;
+			}
+			m_Materials[slot].Listed = false;
+			m_WaitingMaterials[m_NextWaitingMaterial] = m_WaitingMaterials.back();
+			m_WaitingMaterials.pop_back();
+		}
+		m_Stats.MaterialsWaiting = m_MaterialsWaiting + static_cast<uint32_t>(m_MaterialQueue.size());
+		BuildTextureUses(settings, frame.ViewportHeight);
+		frame.Textures->insert(frame.Textures->end(), m_TextureUses.begin(), m_TextureUses.end());
+	}
+
+	void RayTracingScene::KeepAssets(const Frame& frame)
+	{
+		if (!frame.Manager)
+			return;
+		// Residency takes what was not asked for within the frames in flight and two more as not in use: half a frame, in blocks that
+		// stay where they are when slots are added, is often enough, also for a view drawn every other frame.
+		m_KeepOdd = !m_KeepOdd;
+		for (const std::vector<AssetHandle>* kept : { &m_KeptMeshes, &m_KeptMaterials })
+		{
+			const std::span<const AssetHandle> handles = *kept;
+			for (size_t first = m_KeepOdd ? c_KeepBlock : 0; first < handles.size(); first += 2 * c_KeepBlock)
+				frame.Manager->KeepLoadedAssets(handles.subspan(first, std::min(c_KeepBlock, handles.size() - first)));
+		}
+		if (m_KeepOdd || m_KeepNewTextures)
+			frame.Manager->KeepLoadedAssets(m_KeptTextures);
+		m_KeepNewTextures = false;
 	}
 
 	bool RayTracingScene::UpdateLights(nvrhi::ICommandList* commandList, const Frame& frame)
@@ -456,10 +713,10 @@ namespace Strata
 		nvrhi::BindingSetDesc desc;
 		desc.bindings = { nvrhi::BindingSetItem::StructuredBuffer_SRV(0, records), nvrhi::BindingSetItem::StructuredBuffer_UAV(0, m_LightGrid),
 			nvrhi::BindingSetItem::PushConstants(0, sizeof(RenderData::RayLightGridParameters)) };
-		if (!EnsureBindingSet(m_LightGridSet, desc, m_LightGridLayout))
+		if (!EnsureBindingSet(m_LightGridSet, desc, m_Programs->LightGridLayout))
 			return false;
 		nvrhi::ComputeState state;
-		state.pipeline = m_LightGridPipeline;
+		state.pipeline = m_Programs->LightGridPipeline;
 		state.bindings = { m_LightGridSet };
 		commandList->setComputeState(state);
 		commandList->setPushConstants(&place, sizeof(place));
@@ -477,6 +734,7 @@ namespace Strata
 	{
 		ST_PROFILE_FUNCTION();
 		const RenderScene& scene = *frame.Scene;
+		bool copied = m_SceneGPU != frame.SceneGPU;
 		if (m_SceneId != scene.GetId())
 		{
 			if (m_SceneId != 0 && scene.GetCloneSource() == m_SceneId)
@@ -484,14 +742,23 @@ namespace Strata
 			else
 				ResetScene();
 			m_SceneId = scene.GetId();
-			m_MeshSlotsVersion = 0; // The slots are looked up again
+			copied = true;
 		}
 		const size_t slots = std::max<size_t>(scene.GetMeshSlotCapacity(), 1);
 		if (slots < m_Meshes.size())
 			ResetScene();
-		m_Meshes.resize(slots);
-		m_RayMeshes.resize(slots);
-		m_UVDensities.resize(slots, 0.0f);
+		if (slots > m_Meshes.size())
+		{
+			// The buffer holds anything where it was never written, also what looks like a mesh of another scene.
+			MarkMeshesDirty(static_cast<uint32_t>(m_Meshes.size()), static_cast<uint32_t>(slots));
+			m_Meshes.resize(slots);
+			m_RayMeshes.resize(slots);
+			m_UVDensities.resize(slots, 0.0f);
+			m_KeptMeshes.resize(slots, UUID::Null());
+		}
+		if (copied)
+			FollowCopy(frame);
+		m_SceneGPU = frame.SceneGPU;
 
 		const TextureStreamingPolicy::ViewScale scale = TextureStreamingPolicy::GetViewScale(*frame.Camera, frame.ViewportHeight);
 		RaySceneView view;
@@ -508,13 +775,11 @@ namespace Strata
 		if (!EnsureBuffers(frame, outError))
 			return false;
 		if (rayMeshes != m_RayMeshBuffer)
-		{
-			m_DirtyMeshFirst = 0;
-			m_DirtyMeshEnd = static_cast<uint32_t>(m_RayMeshes.size());
-		}
+			MarkMeshesDirty(0, static_cast<uint32_t>(m_RayMeshes.size()));
 		UpdateMeshes(commandList, frame, settings);
-		UpdateMaterials(frame, settings, frame.ViewportHeight);
-		m_Ready = m_Ready || (m_Stats.MeshesWaiting == 0 && frame.SceneGPU->GetDeferredProxies() == 0);
+		UpdateMaterials(frame, settings);
+		KeepAssets(frame);
+		m_Ready = m_Ready || (m_Usage.IsComplete() && m_Stats.MeshesWaiting == 0 && frame.SceneGPU->GetDeferredProxies() == 0);
 
 		// The geometry pool's tables say where the records' triangles are; the GPU-driven path records them later in the frame.
 		const Ref<GeometryPool> pool = Renderer::GetGeometryPool();
@@ -543,7 +808,7 @@ namespace Strata
 				Item::StructuredBuffer_UAV(1, m_Records),
 				Item::PushConstants(0, sizeof(RenderData::RayInstanceParameters))
 			};
-			if (!EnsureBindingSet(m_InstanceSet, desc, m_InstanceLayout))
+			if (!EnsureBindingSet(m_InstanceSet, desc, m_Programs->InstanceLayout))
 			{
 				outError = "failed to create the binding set of the ray tracing instances";
 				return false;
@@ -558,12 +823,19 @@ namespace Strata
 			parameters.MinAngle = settings.MinAngle;
 			parameters.InstanceCapacity = static_cast<uint32_t>(std::min<uint64_t>(frame.SceneGPU->GetInstanceCapacity(), c_InstanceNumbers));
 			nvrhi::ComputeState state;
-			state.pipeline = m_InstancePipeline;
+			state.pipeline = m_Programs->InstancePipeline;
 			state.bindings = { m_InstanceSet };
 			commandList->setComputeState(state);
 			commandList->setPushConstants(&parameters, sizeof(parameters));
 			commandList->dispatch((proxies + c_InstanceGroupSize - 1) / c_InstanceGroupSize);
 		}
+		// NVRHI says why a build failed in its messages only, and rays would go on meeting the frame before's structure: more instances
+		// than it was made for cannot be, and the driver's answer to a shortage of memory to build in stays NVRHI's.
+		ST_CORE_VERIFY(proxies <= m_TopLevel->getDesc().topLevelMaxInstances, "The top level is made for {} instances, not {}",
+			m_TopLevel->getDesc().topLevelMaxInstances, proxies);
+		// Builds read their instances as shaders read buffers (the Vulkan specification's "Acceleration Structure Building"), and
+		// NVRHI's state for what builds read holds the access to structures alone: both, in the one barrier the build places.
+		commandList->setBufferState(m_Instances, nvrhi::ResourceStates::ShaderResource);
 		commandList->buildTopLevelAccelStructFromBuffer(m_TopLevel, m_Instances, 0, proxies, c_TopLevelFlags);
 
 		if (!UpdateLights(commandList, frame))
@@ -593,7 +865,7 @@ namespace Strata
 			Item::StructuredBuffer_SRV(86, m_LightGrid),
 			Item::ConstantBuffer(4, m_Constants)
 		};
-		if (!EnsureBindingSet(m_BindingSet, desc, m_Layout))
+		if (!EnsureBindingSet(m_BindingSet, desc, m_Programs->Layout))
 		{
 			outError = "failed to create the ray tracing scene's binding set";
 			return false;

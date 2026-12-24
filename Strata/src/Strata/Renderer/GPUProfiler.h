@@ -47,6 +47,8 @@ namespace Strata
 		// The ray tracing scene (RayTracingScene): the top level's instances and records, its build and the light grid, in frames
 		// that trace
 		FrameStageID RayScene = c_InvalidFrameStage;
+		// The rays a frame traces for its caller (SceneRenderOptions::RayTracing's Queries), shading included
+		FrameStageID RayQueries = c_InvalidFrameStage;
 
 		static const RendererGPUStages& Get();
 	};

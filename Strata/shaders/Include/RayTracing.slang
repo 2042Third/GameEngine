@@ -4,9 +4,9 @@
 // Tracing rays through the scene (Docs/DeveloperGuide.md, "Ray tracing"; Strata/Renderer/RayTracingScene.h): what is bound, the
 // two ways to trace (TraceClosest, TraceVisible) and where a ray that leaves a surface starts. What stands at a hit and how it is
 // lit is Include/RayHit.slang's. Compute shaders with ray queries only (each is listed in RayQueryShaders.h), with the scene set
-// at 0, the bindless textures at 1 and RayTracingScene's set at 2 (its layout and set: RayTracingScene::GetBindingLayout,
-// GetBindingSet); what a pass needs itself goes into set 3, in slots no other set uses (NVRHI compares
-// slots across sets): t90 and up, u0 and up, its push constants b5 or above.
+// at 0, the bindless textures at 1 and the ray tracing scene's at 2 (RayTracingPrograms::Layout, RayTracingScene::GetBindingSet);
+// what a pass needs itself goes into set 3, in slots no other set uses (NVRHI compares slots across sets): t90 and up, u0 and up,
+// its push constants b5 or above.
 //
 // Everything is relative to the camera, as in every scene shader: positions, the structures, the lights.
 
@@ -224,14 +224,6 @@ bool TraceVisible(float3 origin, float3 direction, float minDistance, float maxD
 float3 OffsetRayOrigin(float3 position, float3 geometricNormal, float offset, float3 direction)
 {
 	return position + geometricNormal * (dot(geometricNormal, direction) >= 0.0 ? offset : -offset);
-}
-
-// How far off a drawn pixel's surface its rays start: the point comes from the depth buffer (a few parts in a million of its
-// distance) and from the level of detail the view drew, within a pixel of the full one, while rays meet the ray tracing scene's.
-// `pixelAngle`: the angle a pixel is seen under.
-float GetPixelRayOffset(float viewDistance, float pixelAngle)
-{
-	return viewDistance * (4e-6 + pixelAngle) + u_RayScene.Reach.y;
 }
 
 #endif

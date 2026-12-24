@@ -2,7 +2,8 @@
 
 // Diagnostic shader (SceneRenderOptions::RayTracing's Queries): traces a list of rays through the frame's scene and returns what each
 // met and the light it sends back, for tests and tools. RenderData::RayQueryInput and RayQueryResult are its layouts.
-// Debug/ShadeRaysField.comp (ST_RAY_HIT_FIELD) reads global illumination's field, in frames that join it.
+// Debug/ShadeRaysField.comp (ST_RAY_HIT_FIELD) reads global illumination's field, in frames that join it, and
+// Debug/ShadeRaysFieldNear.comp (ST_GI_FIELD_NEAR_PROBES with it) its near probes too, in frames that have them.
 
 struct RayQueryInput
 {
@@ -17,6 +18,12 @@ struct RayQueryInput
 	uint LightFlags;
 	uint MaxLamps;
 	uint ShadowedLamps;
+	uint ShadowMask;
+	float2 SunSample;
+	float2 LampSample;
+	uint ShadowFlags;
+	uint ShadowCandidates;
+	float ShadowSpread;
 	uint Padding;
 };
 #define ST_RAY_QUERY_ANY_HIT 4u
@@ -37,7 +44,7 @@ struct RayQueryResult
 	float Metallic;
 	float OriginOffset;
 	uint FrontFace;
-	uint2 Padding;
+	float2 Barycentrics;
 };
 
 struct ShadeRaysParameters
@@ -83,7 +90,15 @@ void main(uint3 globalID : SV_DispatchThreadID)
 		result.Metallic = surface.Metallic;
 		result.OriginOffset = surface.OriginOffset;
 		result.FrontFace = hit.FrontFace ? 1u : 0u;
-		result.Radiance = ShadeHit(surface, MakeHitLighting(query.LightFlags, query.MaxLamps, query.ShadowedLamps));
+		result.Barycentrics = hit.Barycentrics;
+		HitLighting lighting = MakeHitLighting(query.LightFlags, query.MaxLamps, query.ShadowedLamps);
+		lighting.ShadowMask = query.ShadowMask;
+		lighting.ShadowFlags = query.ShadowFlags;
+		lighting.MaxCandidates = query.ShadowCandidates;
+		lighting.ShadowSpread = query.ShadowSpread;
+		lighting.SunSample = query.SunSample;
+		lighting.LampSample = query.LampSample;
+		result.Radiance = ShadeHit(surface, lighting);
 	}
 	else
 	{

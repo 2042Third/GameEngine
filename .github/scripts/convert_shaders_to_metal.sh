@@ -89,6 +89,7 @@ c_RayQueryEntries=(
 	Debug/TraceRays.comp
 	Debug/ShadeRays.comp
 	Debug/ShadeRaysField.comp
+	Debug/ShadeRaysFieldNear.comp
 )
 
 IsRayQueryEntry()

@@ -71,12 +71,15 @@ namespace Strata
 		return true;
 	}
 
-	uint64_t MeshAccelerationStructures::Request(const Ref<Mesh>& mesh, uint32_t level)
+	uint64_t MeshAccelerationStructures::Request(const Ref<Mesh>& mesh, uint32_t level, AccelerationStructureHandle* outStructure)
 	{
+		if (outStructure)
+			*outStructure = c_InvalidAccelerationStructure;
 		if (!mesh || mesh->IsSkinned() || !mesh->GetGeometry())
 			return 0;
 		m_RequestFrame = m_Frame;
-		level = ClampLevel(*mesh, level);
+		// Every level beyond the last is the last one, and its structure.
+		level = std::min(level, std::max(CountLevels(*mesh), 1u) - 1);
 		const Key key { mesh.get(), level };
 		if (const auto found = m_Indices.find(key); found != m_Indices.end())
 		{
@@ -84,6 +87,8 @@ namespace Strata
 			if (entry.Source.lock() == mesh)
 			{
 				entry.LastRequest = m_Frame;
+				if (outStructure)
+					*outStructure = entry.Structure;
 				return m_Structures.GetAddress(entry.Structure);
 			}
 			Erase(found->second);
@@ -101,25 +106,11 @@ namespace Strata
 			const Ref<GeometryPool> geometry = pool.lock();
 			return locked && geometry && Describe(*locked, level, *geometry, outGeometries);
 		});
+		if (outStructure)
+			*outStructure = entry.Structure;
 		m_Indices[key] = m_Entries.size();
 		m_Entries.push_back(std::move(entry));
 		return 0;
-	}
-
-	// Every level beyond the last is the last one, and its structure.
-	uint32_t MeshAccelerationStructures::ClampLevel(const Mesh& mesh, uint32_t level)
-	{
-		return std::min(level, std::max(CountLevels(mesh), 1u) - 1);
-	}
-
-	AccelerationStructureState MeshAccelerationStructures::GetState(const Ref<Mesh>& mesh, uint32_t level) const
-	{
-		if (!mesh)
-			return AccelerationStructureState::Invalid;
-		const auto found = m_Indices.find(Key { mesh.get(), ClampLevel(*mesh, level) });
-		if (found == m_Indices.end() || m_Entries[found->second].Source.lock() != mesh)
-			return AccelerationStructureState::Invalid;
-		return m_Structures.GetState(m_Entries[found->second].Structure);
 	}
 
 	void MeshAccelerationStructures::Erase(size_t index)

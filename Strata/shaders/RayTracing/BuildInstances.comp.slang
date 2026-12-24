@@ -136,13 +136,10 @@ void main(uint3 globalID : SV_DispatchThreadID)
 				uint visibility = u_ProxyVisibility[index];
 				bool hidden = (visibility & u_Parameters.ExcludeBits) != 0u || (visibility & u_Parameters.RequireBits) != u_Parameters.RequireBits;
 				bool casts = (proxy.Flags & ST_PROXY_CAST_SHADOWS) != 0u;
-				uint solidMask = ST_RAY_WORLD | (casts ? ST_RAY_WORLD_SHADOW : 0u);
+				bool castsArea = casts && (proxy.Flags & ST_PROXY_LIGHT_SURFACE) == 0u;
+				uint solidMask = ST_RAY_WORLD | (casts ? ST_RAY_WORLD_SHADOW : 0u) | (castsArea ? ST_RAY_WORLD_AREA_SHADOW : 0u);
 				if (!hidden)
-				{
-					solidMask |= ST_RAY_SOLID;
-					if (casts)
-						solidMask |= ST_RAY_SHADOW | ((proxy.Flags & ST_PROXY_LIGHT_SURFACE) == 0u ? ST_RAY_AREA_SHADOW : 0u);
-				}
+					solidMask |= ST_RAY_SOLID | (casts ? ST_RAY_SHADOW : 0u) | (castsArea ? ST_RAY_AREA_SHADOW : 0u);
 				uint transparentMask = hidden ? 0u : ST_RAY_TRANSPARENT;
 
 				uint anyFlags = 0u;

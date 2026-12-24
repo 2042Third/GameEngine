@@ -18,6 +18,9 @@ namespace Strata
 	{
 
 		constexpr uint32_t c_RayQueryGroupSize = 64; // Debug/ShadeRays.comp's numthreads
+		// After a failure (memory, most likely) the frames go on without rays for a while: making the whole scene again every frame
+		// would cost the most exactly when there is the least.
+		constexpr uint32_t c_RayTracingPauseFrames = 120;
 
 	}
 
@@ -53,6 +56,20 @@ namespace Strata
 		{
 			if (m_RayTracingScene)
 				ReleaseRayTracing();
+			m_RayTracingPause = 0;
+			return;
+		}
+		if (m_RayTracingPause > 0)
+		{
+			m_RayTracingPause--;
+			return;
+		}
+		if (!m_RayTracingPrograms)
+			m_RayTracingPrograms = RayTracingPrograms::Create(m_Device);
+		if (!m_RayTracingPrograms)
+		{
+			m_Errors.Report("failed to create the ray tracing scene's pipelines (see the previous error)");
+			m_RayTracingPause = c_RayTracingPauseFrames;
 			return;
 		}
 
@@ -61,10 +78,11 @@ namespace Strata
 		gpuTimer.Next(RendererGPUStages::Get().RayScene);
 		commandList->beginMarker("RayScene");
 		if (!m_RayTracingScene)
-			m_RayTracingScene = CreateScope<RayTracingScene>(m_Device, m_Specification.DebugName);
+			m_RayTracingScene = CreateScope<RayTracingScene>(m_Device, m_RayTracingPrograms, m_Specification.DebugName);
 		RayTracingScene::Frame frame;
 		frame.Scene = &renderScene;
 		frame.SceneGPU = m_SceneGPU;
+		frame.Manager = m_Assets.GetManager();
 		frame.Assets = &m_Assets;
 		frame.Camera = &camera;
 		frame.ViewportHeight = static_cast<float>(m_ViewportSize.y);
@@ -79,12 +97,19 @@ namespace Strata
 			// The frame is drawn without rays, and says why.
 			m_Errors.Report(error);
 			ReleaseRayTracing();
+			m_RayTracingPause = c_RayTracingPauseFrames;
 			return;
 		}
 		m_Stats.RayTracing = true;
 		m_Stats.RayTracingReady = m_RayTracingScene->IsReady();
 		m_Stats.RayScene = m_RayTracingScene->GetStats();
-		if (options.RayTracing.Queries.empty() || !TraceRayQueries(commandList, options.RayTracing.Queries))
+		bool traced = false;
+		if (!options.RayTracing.Queries.empty())
+		{
+			traced = TraceRayQueries(commandList, options.RayTracing.Queries, gpuTimer);
+			gpuTimer.Next(stage);
+		}
+		if (!traced)
 		{
 			if (m_RayQueryResults)
 				Renderer::ReleaseDeferred({ nvrhi::ResourceHandle(m_RayQueryResults.Get()) });
@@ -92,7 +117,7 @@ namespace Strata
 		}
 	}
 
-	bool SceneRenderer::TraceRayQueries(nvrhi::ICommandList* commandList, std::span<const RenderData::RayQueryInput> queries)
+	bool SceneRenderer::TraceRayQueries(nvrhi::ICommandList* commandList, std::span<const RenderData::RayQueryInput> queries, GPUPassTimer& gpuTimer)
 	{
 		if (!m_RayQueryLayout)
 		{
@@ -102,14 +127,14 @@ namespace Strata
 				nvrhi::BindingLayoutItem::PushConstants(5, sizeof(uint32_t)) };
 			m_RayQueryLayout = m_Device->createBindingLayout(layout);
 		}
-		nvrhi::ComputePipelineHandle& pipeline = m_FieldFrame ? m_RayQueryFieldPipeline : m_RayQueryPipeline;
+		nvrhi::ComputePipelineHandle& pipeline = m_NearFieldFrame ? m_RayQueryNearFieldPipeline : m_FieldFrame ? m_RayQueryFieldPipeline : m_RayQueryPipeline;
 		if (!pipeline)
 		{
-			const char* shader = m_FieldFrame ? "Debug/ShadeRaysField.comp" : "Debug/ShadeRays.comp";
+			const char* shader = m_NearFieldFrame ? "Debug/ShadeRaysFieldNear.comp" : m_FieldFrame ? "Debug/ShadeRaysField.comp" : "Debug/ShadeRays.comp";
 			nvrhi::ComputePipelineDesc desc;
 			desc.CS = Renderer::GetShaderLibrary().Get(shader);
 			ST_CORE_VERIFY(desc.CS, "SceneRenderer: shader {} is missing", shader);
-			desc.bindingLayouts = { m_SceneBindingLayout, Renderer::GetBindlessTextures().GetLayout(), m_RayTracingScene->GetBindingLayout(), m_RayQueryLayout };
+			desc.bindingLayouts = { m_SceneBindingLayout, Renderer::GetBindlessTextures().GetLayout(), m_RayTracingPrograms->Layout, m_RayQueryLayout };
 			pipeline = m_Device->createComputePipeline(desc);
 		}
 		bool recreated = false;
@@ -125,6 +150,7 @@ namespace Strata
 		if (!set)
 			return false;
 		commandList->writeBuffer(m_RayQueryInputs, queries.data(), queries.size_bytes());
+		gpuTimer.Next(RendererGPUStages::Get().RayQueries); // The rays alone, not their upload
 		nvrhi::ComputeState state;
 		state.pipeline = pipeline;
 		state.bindings = { m_SceneBindingSet, Renderer::GetBindlessTextures().GetTable(), m_RayTracingScene->GetBindingSet(), set };

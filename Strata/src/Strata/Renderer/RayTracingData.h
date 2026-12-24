@@ -16,6 +16,7 @@ namespace Strata::RenderData
 	constexpr uint32_t c_RayAreaShadow = 1u << 3;  // ...and for rect lights, whose own faces (light surfaces) cast none
 	constexpr uint32_t c_RayWorld = 1u << 4;       // Every solid surface, also those the view hides: what the world's light bounces off
 	constexpr uint32_t c_RayWorldShadow = 1u << 5; // Those of them that cast shadows
+	constexpr uint32_t c_RayWorldAreaShadow = 1u << 6; // ...and for rect lights, whose own faces cast none
 
 	// RayRecord::Flags above the mask's eight bits.
 	constexpr uint32_t c_RayRecordMask = 0xFFu;
@@ -42,6 +43,8 @@ namespace Strata::RenderData
 		uint32_t AddressHigh = 0;
 		uint32_t Geometry = 0; // The GeometryHandle the structure is of: another in the scene's mesh table is a mesh loaded since
 		uint32_t Level = 0;
+
+		bool operator==(const RayMesh&) const = default;
 	};
 	static_assert(sizeof(RayMesh) == 16);
 
@@ -102,12 +105,18 @@ namespace Strata::RenderData
 		uint32_t Flags = 0;         // c_RayQuery*
 		uint32_t MaxCandidates = 4; // Alpha tests before a masked surface counts as solid
 		float ConeSpread = 0.0f;    // How much a ray's footprint widens per meter
-		uint32_t LightFlags = 0;    // c_HitLight*
+		uint32_t LightFlags = 0;    // c_HitLight*, and what else Include/RayHit.slang's HitLighting holds
 		uint32_t MaxLamps = 0;
 		uint32_t ShadowedLamps = 0;
+		uint32_t ShadowMask = c_RayShadow;
+		glm::vec2 SunSample = glm::vec2(0.0f);
+		glm::vec2 LampSample = glm::vec2(0.0f);
+		uint32_t ShadowFlags = 0;       // c_RayQueryForceOpaque or 0
+		uint32_t ShadowCandidates = 4;
+		float ShadowSpread = 0.0f;
 		uint32_t Padding = 0;
 	};
-	static_assert(sizeof(RayQueryInput) == 64);
+	static_assert(sizeof(RayQueryInput) == 96);
 
 	constexpr uint32_t c_RayQueryCullBackFaces = 1u << 0;  // Meet single-sided surfaces from their front only, as the view does (ST_RAY_CULL_BACK_FACES)
 	constexpr uint32_t c_RayQueryForceOpaque = 1u << 1;    // Alpha-masked surfaces stop rays whole (ST_RAY_FORCE_OPAQUE)
@@ -136,7 +145,7 @@ namespace Strata::RenderData
 		float Metallic = 0.0f;
 		float OriginOffset = 0.0f;            // How far off the surface a ray leaving it starts (meters)
 		uint32_t FrontFace = 0;
-		uint32_t Padding[2] = {};
+		glm::vec2 Barycentrics = glm::vec2(0.0f); // Of the triangle's second and third vertex
 
 		bool IsHit() const { return Distance >= 0.0f; }
 	};

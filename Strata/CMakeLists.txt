@@ -237,6 +237,7 @@ strata_add_shaders(Strata_Renderer
 		"Scene/Forward.frag|Scene/ForwardFieldNearDecals.frag|ST_FORWARD_FIELD,ST_FORWARD_FIELD_NEAR,ST_DECALS"
 		"Scene/Forward.frag|Scene/ForwardAreaLightsFieldNearDecals.frag|ST_AREA_LIGHTS,ST_FORWARD_FIELD,ST_FORWARD_FIELD_NEAR,ST_DECALS"
 		"Debug/ShadeRays.comp|Debug/ShadeRaysField.comp|ST_RAY_HIT_FIELD"
+		"Debug/ShadeRays.comp|Debug/ShadeRaysFieldNear.comp|ST_RAY_HIT_FIELD,ST_GI_FIELD_NEAR_PROBES"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassNoEntityIDs.frag|ST_NO_ENTITY_IDS"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassVelocity.frag|ST_VELOCITY"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassNoEntityIDsVelocity.frag|ST_NO_ENTITY_IDS,ST_VELOCITY"

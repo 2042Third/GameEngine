@@ -2352,7 +2352,7 @@ namespace Strata
 		// (m_RayTracingFrame), and the caller's queries; lets go of all of it otherwise.
 		void PrepareRayTracing(const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options, nvrhi::ICommandList* commandList,
 			GPUPassTimer& gpuTimer);
-		bool TraceRayQueries(nvrhi::ICommandList* commandList, std::span<const RenderData::RayQueryInput> queries);
+		bool TraceRayQueries(nvrhi::ICommandList* commandList, std::span<const RenderData::RayQueryInput> queries, GPUPassTimer& gpuTimer);
 		void ReleaseRayTracing();
 		// Prepares the effect passes of the frame (SceneEffect.h); true when one of them records work.
 		bool PrepareEffectPasses(Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, const RenderData::FrameConstants& frame,
@@ -3465,12 +3465,16 @@ namespace Strata
 		std::array<nvrhi::ITexture*, 12> m_BoundGITextures = {};
 		// Ray tracing (SceneRendererRayTracing.cpp): made by the first frame that traces, let go by the first that does not.
 		Scope<RayTracingScene> m_RayTracingScene;
+		// Kept until the renderer goes: every pipeline that traces is made with its layout.
+		Ref<const RayTracingPrograms> m_RayTracingPrograms;
 		nvrhi::BindingLayoutHandle m_RayQueryLayout;
 		nvrhi::ComputePipelineHandle m_RayQueryPipeline;
 		nvrhi::ComputePipelineHandle m_RayQueryFieldPipeline; // Of frames that join global illumination's field
+		nvrhi::ComputePipelineHandle m_RayQueryNearFieldPipeline; // ...and read its near probes
 		nvrhi::BufferHandle m_RayQueryInputs;
 		nvrhi::BufferHandle m_RayQueryResults;
 		bool m_RayTracingFrame = false; // The frame has the scene ready to trace
+		uint32_t m_RayTracingPause = 0; // Frames without rays before a scene that could not be made is tried again
 	};
 
 }

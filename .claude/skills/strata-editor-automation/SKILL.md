@@ -741,7 +741,7 @@ time: presenting, and the wait for the display's image at the back buffer's firs
 
 **Render statistics and GPU time**: `editor.perf` also has `gpu` (`frames` with GPU times, `latencyFrames`: they arrive
 2-3 frames late, `busy`, `stages` per GPU stage: `GPU.Uploads`, `GPU.RayStructures` (the ray tracing
-structures a frame builds), `GPU.Setup`, `GPU.RayScene` (the scene as rays meet it, in frames that trace rays), `GPU.Aerial` (the atmosphere's aerial
+structures a frame builds), `GPU.Setup`, `GPU.RayScene` (the scene as rays meet it, in frames that trace rays), `GPU.RayQueries` (rays traced for tests), `GPU.Aerial` (the atmosphere's aerial
 perspective), `GPU.Cull`, `GPU.Shadows`, `GPU.Prepass`, `GPU.ScreenShadows` (the sun's shadow mask, its blur, contact
 shadows when a Custom quality draws them), `GPU.AO`, `GPU.RadianceCascades` (global illumination's voxels), `GPU.Reflections` (reflection probes' conversions, screen-space
 reflections), `GPU.Opaque` (with the sky), `GPU.Transparent`, `GPU.EffectsSimulate` (the particles'

@@ -9,7 +9,9 @@
 // ST_RAY_HIT_FIELD (defined before the include) compiles the gather of global illumination's field in, for frames that join it;
 // ST_GI_FIELD_NEAR_PROBES with it the near probes'. Without it hits take the reflection probes' and the sky's diffuse light.
 //
-// What a hit does not have: ambient occlusion of the screen, decals, and fog, which lies along the ray and is its caller's.
+// What a hit does not have: ambient occlusion of the screen, decals, and fog, which lies along the ray and is its caller's. Nor does
+// it know a reflection probe's capture, in which the forward pass draws no light surfaces' emission and no highlights
+// (Scene/Forward.frag.slang's CaptureSwitches): nothing that traces runs in one.
 
 #include "Include/AmbientOcclusionFit.slang"
 #include "Include/PBR.slang"
@@ -172,9 +174,10 @@ struct HitLighting
 	uint Flags;         // ST_HIT_LIGHT_*
 	uint MaxLamps;      // The most point, spot and rect lights: those strongest at the hit (at most ST_RAY_LIGHT_CELL_LIGHTS)
 	uint ShadowedLamps; // How many of them get a shadow ray, strongest first; the others light through walls
-	uint ShadowMask;    // What stops the sun's, point and spot lights' rays: ST_RAY_SHADOW, or ST_RAY_WORLD_SHADOW for the world's light
+	uint ShadowMask;    // What stops the lights' rays: ST_RAY_SHADOW, or ST_RAY_WORLD_SHADOW for the world's light (rect lights' use the area bit beside it)
 	uint ShadowFlags;   // ST_RAY_FORCE_OPAQUE or 0
 	uint MaxCandidates; // TraceVisible's
+	float ShadowSpread; // How much a shadow ray's cone widens per meter: 0 reads masks at their finest level, wider ones cheaper and softer
 	float2 SunSample;   // Where on the sun's disk (in the unit disk; 0: its center) its ray goes, for soft shadows over many rays
 	float2 LampSample;  // Where on a lamp: in the unit disk for a sized point or spot light, in [-1, 1] each way on a rect light's face
 };
@@ -188,13 +191,12 @@ HitLighting MakeHitLighting(uint flags, uint maxLamps, uint shadowedLamps)
 	lighting.ShadowMask = ST_RAY_SHADOW;
 	lighting.ShadowFlags = 0u;
 	lighting.MaxCandidates = 4u;
+	lighting.ShadowSpread = 0.0;
 	lighting.SunSample = float2(0.0, 0.0);
 	lighting.LampSample = float2(0.0, 0.0);
 	return lighting;
 }
 
-// Shadow rays see a mask at its finest: their own cone starts at nothing.
-static const float c_RayShadowSpread = 0.0;
 // Shadow rays of lights without a far end stop here.
 static const float c_RaySunDistance = 10000.0;
 
@@ -298,7 +300,7 @@ float3 ShadeHit(HitSurface hit, HitLighting lighting)
 	}
 	float specularWeight = (lighting.Flags & ST_HIT_LIGHT_SPECULAR) != 0u ? 1.0 : 0.0;
 	float diffuseWeight = 1.0 - hit.Transmission;
-	RayCone shadowCone = MakeRayCone(0.0, c_RayShadowSpread);
+	RayCone shadowCone = MakeRayCone(0.0, lighting.ShadowSpread);
 	float3 color = float3(0.0);
 
 	if ((lighting.Flags & ST_HIT_LIGHT_SUN) != 0u && u_Frame.DirectionalLightDirection.w > 0.0)
@@ -368,6 +370,8 @@ float3 ShadeHit(HitSurface hit, HitLighting lighting)
 				// A rect light's own panel lies on its face: light surfaces stop none of its rays.
 				if (shadowMask == ST_RAY_SHADOW)
 					shadowMask = ST_RAY_AREA_SHADOW;
+				else if (shadowMask == ST_RAY_WORLD_SHADOW)
+					shadowMask = ST_RAY_WORLD_AREA_SHADOW;
 			}
 			else
 			{

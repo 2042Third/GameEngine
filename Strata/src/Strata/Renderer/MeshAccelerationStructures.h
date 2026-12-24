@@ -33,11 +33,12 @@ namespace Strata
 		// The structure of a level of detail (the last one a submesh has, for a submesh with fewer): what the instances of a
 		// top-level structure name it by, until the next frame. 0 while it is not built, or when there is nothing to trace: a mesh
 		// not uploaded yet, a skinned one, one without triangles. Once per mesh and level a frame, never per instance: it looks
-		// the mesh up, and ChooseLevel walks its submeshes and levels.
-		uint64_t Request(const Ref<Mesh>& mesh, uint32_t level);
-		// How a requested structure stands, to tell what is on its way from what never comes (Failed, Empty): Invalid while
-		// nothing asked for it.
-		AccelerationStructureState GetState(const Ref<Mesh>& mesh, uint32_t level) const;
+		// the mesh up, and ChooseLevel walks its submeshes and levels. `outStructure`: the structure itself (invalid when there is
+		// nothing to trace), whose address and state AccelerationStructures tells without a look-up. Who keeps it calls
+		// MarkInUse every frame and still requests it well within c_UnusedFrames.
+		uint64_t Request(const Ref<Mesh>& mesh, uint32_t level, AccelerationStructureHandle* outStructure = nullptr);
+		// The frame uses structures requested earlier (IsInUse).
+		void MarkInUse() { m_RequestFrame = m_Frame; }
 
 		// The coarsest level of detail within `maxError` of the full one, in the mesh's own units: the last level at which every
 		// submesh's surface is known to depart from its full detail by no more (MeshLOD::Error). 0 when none is.
@@ -47,7 +48,7 @@ namespace Strata
 
 		// Lets go of what is no longer needed (Renderer::BeginFrame, before AccelerationStructures::Update).
 		void BeginFrame();
-		// Whether anything asked for a structure in this frame or the one before.
+		// Whether anything used structures (Request, MarkInUse) in this frame or the one before.
 		bool IsInUse() const { return m_RequestFrame != 0 && m_Frame - m_RequestFrame <= 1; }
 		size_t GetCount() const { return m_Entries.size(); }
 	private:
@@ -71,7 +72,6 @@ namespace Strata
 		};
 
 		void Erase(size_t index);
-		static uint32_t ClampLevel(const Mesh& mesh, uint32_t level);
 	private:
 		AccelerationStructures& m_Structures;
 		std::weak_ptr<GeometryPool> m_Pool;

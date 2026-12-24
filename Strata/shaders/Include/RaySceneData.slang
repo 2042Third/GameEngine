@@ -12,6 +12,7 @@
 #define ST_RAY_AREA_SHADOW 8u  // ...and for rect lights, whose own faces (light surfaces) cast none
 #define ST_RAY_WORLD       16u // Every solid surface, also those the view hides: what the world's light bounces off
 #define ST_RAY_WORLD_SHADOW 32u // Those of them that cast shadows
+#define ST_RAY_WORLD_AREA_SHADOW 64u // ...and for rect lights, whose own faces cast none
 
 // RayRecord::Flags above the mask's eight bits.
 #define ST_RAY_RECORD_MASK         0xFFu
