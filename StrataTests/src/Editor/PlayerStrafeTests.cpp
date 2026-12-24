@@ -2,6 +2,7 @@
 
 #include "Animation/RobotGaitKeys.h"
 #include "Editor/CommandTestUtils.h"
+#include "Editor/SampleImports.h"
 #include "TestHelpers.h"
 
 #include "Editor/EditorCommands.h"
@@ -10,6 +11,7 @@
 
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/FileSystem.h>
+#include <Strata/Core/JsonUtils.h>
 #include <Strata/Input/InputActionSet.h>
 #include <Strata/Project/Project.h>
 
@@ -65,6 +67,17 @@ namespace
 		EditorCommandRegistry Commands;
 		std::filesystem::path Project;
 
+		// Takes a map away from the project's input actions (before it is opened).
+		void RemoveMap(std::string_view name)
+		{
+			const std::filesystem::path path = Project / "ThirdPerson.stproj";
+			std::optional<nlohmann::json> document = JsonUtils::Parse(Read(path));
+			REQUIRE(document);
+			nlohmann::json& maps = document->at("Settings").at("Input.Actions").at("Value").at("Maps");
+			REQUIRE(std::erase_if(maps.get_ref<nlohmann::json::array_t&>(), [name](const nlohmann::json& map) { return map.at("Name") == name; }) == 1);
+			REQUIRE(FileSystem::WriteText(path, JsonUtils::Dump(*document, 1, '\t')));
+		}
+
 		explicit PlayerHarness(bool older = true)
 		{
 			std::string error;
@@ -76,7 +89,9 @@ namespace
 
 		void Open()
 		{
+			SampleImports::Give(Project);
 			Run("project.open", { { "path", FileSystem::ToUTF8(Project) } });
+			SampleImports::Keep(Project);
 			Run("scene.open", { { "scene", "Scenes/Course.stscene" } });
 		}
 
@@ -159,6 +174,75 @@ TEST_SUITE("Editor.ClipMovement.Player")
 		CHECK(harness.GetAim().size() == 2);
 	}
 
+	TEST_CASE("Updating the player adds the map Gameplay where the project has none, and keeps the bindings of an Aim it has")
+	{
+		PlayerHarness mapless;
+		mapless.RemoveMap("Gameplay");
+		mapless.Open();
+		CHECK(mapless.Strafe()["hasAimMap"] == false);
+		mapless.Run("script.updatePlayer");
+		CHECK(mapless.GetAim() == nlohmann::json(PlayerStrafe::GetAimControls()));
+		mapless.Run("edit.undo");
+		CHECK(mapless.GetAim().is_null());
+		CHECK(mapless.Strafe()["hasAimMap"] == false);
+
+		PlayerHarness bound;
+		bound.Open();
+		bound.Run("inputActions.setAction", { { "action", PlayerStrafe::c_AimAction }, { "kind", "Button" }, { "bindings", { "Key/Q" } } });
+		bound.Run("script.updatePlayer");
+		CHECK(bound.GetAim() == nlohmann::json({ "Key/Q" }));
+		CHECK(bound.Strafe()["controls"] == "Key/Q");
+		// Bound to nothing: it is there, and nothing holds it.
+		bound.Run("inputActions.setAction", { { "action", PlayerStrafe::c_AimAction }, { "kind", "Button" }, { "bindings", nlohmann::json::array() } });
+		const PlayerStrafe unbound = PlayerStrafe::Find(bound.Context, UUID::Null());
+		CHECK(unbound.HasAimAction);
+		CHECK(unbound.AimControls.empty());
+		CHECK(unbound.AimNames.empty());
+	}
+
+	TEST_CASE("The player's files are replaced together or not at all")
+	{
+		PlayerHarness harness;
+		harness.Open();
+		const std::filesystem::path code = harness.GetScript("ThirdPersonPlayer.cpp");
+		const std::string header = Read(harness.GetScript("ThirdPersonPlayer.h"));
+		const std::string text = Read(code);
+		std::error_code error;
+		std::filesystem::permissions(code, std::filesystem::perms::owner_write | std::filesystem::perms::group_write | std::filesystem::perms::others_write,
+			std::filesystem::perm_options::remove, error);
+		REQUIRE_FALSE(error);
+		// Some systems replace a read-only file: there is nothing to refuse there.
+		if (!FileSystem::WriteText(code, text))
+		{
+			const EditorCommandResult refused = harness.Try("script.updatePlayer");
+			CHECK_FALSE(refused.Success);
+			CHECK(refused.Error.find("could not be written") != std::string::npos);
+			CHECK(Read(harness.GetScript("ThirdPersonPlayer.h")) == header);
+			CHECK(Read(code) == text);
+			CHECK(harness.GetAim().is_null());
+			CHECK_FALSE(harness.Context.GetUndoStack().CanUndo());
+		}
+		std::filesystem::permissions(code, std::filesystem::perms::owner_write, std::filesystem::perm_options::add, error);
+		harness.Run("script.updatePlayer");
+		CHECK(Read(code) != text);
+	}
+
+	TEST_CASE("Controls are told in people's words")
+	{
+		const auto describe = [](const char* text)
+		{
+			const std::optional<InputBinding> binding = InputBinding::Parse(text);
+			REQUIRE_MESSAGE(binding, text);
+			return PlayerStrafe::DescribeBinding(*binding);
+		};
+		CHECK(describe("Mouse/Right") == "the right mouse button");
+		CHECK(describe("Gamepad/LeftTrigger+") == "the left trigger");
+		CHECK(describe("Gamepad/LeftBumper") == "the left bumper");
+		CHECK(describe("Gamepad/RightX+") == "the right stick");
+		CHECK(describe("Key/Q") == "the key Q");
+		CHECK(describe("Key/LeftShift") == "the key Left Shift");
+	}
+
 	TEST_CASE("A player somebody changed stays as it is, and one with other line endings is still the sample's")
 	{
 		PlayerHarness harness;
@@ -198,12 +282,20 @@ TEST_SUITE("Editor.ClipMovement.Player")
 		CHECK(strafe["hasAimAction"] == true);
 		CHECK(strafe["canUpdate"] == false);
 		CHECK(harness.GetAim() == nlohmann::json(PlayerStrafe::GetAimControls()));
+		// As fast as the sample's steps reach; the graph is found by the character's Animator or named.
+		CHECK(strafe["reach"].get<float>() == doctest::Approx(1.92f).epsilon(0.01));
+		CHECK(harness.Run("script.strafe")["reach"].is_null());
 
 		const std::string compiled = ReadLF(FileSystem::FromUTF8(STRATA_SOURCE_DIR) / "StrataTests" / "Scripts" / "API" / "CharacterScripts.cpp");
 		CHECK(compiled.find(PlayerStrafe::c_Lines) != std::string::npos);
 		// The Manual prints them too.
 		const std::string manual = ReadLF(FileSystem::FromUTF8(STRATA_SOURCE_DIR) / "Docs" / "Manual" / "AnimateInBlender.md");
 		CHECK(manual.find(PlayerStrafe::c_Lines) != std::string::npos);
+
+		// In the main menu the same robot dances: its script turns nothing, and the player is still the one of the course.
+		harness.Run("scene.open", { { "scene", "Scenes/MainMenu.stscene" }, { "force", true } });
+		CHECK(harness.Strafe()["strafes"] == true);
+		CHECK(harness.Strafe()["class"] == "ThirdPersonPlayer");
 
 		// A scene without the character, and a project without the class: nothing is known of its script.
 		harness.Run("scene.new", { { "force", true } });

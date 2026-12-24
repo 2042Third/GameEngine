@@ -186,12 +186,13 @@ the walk goes on with its feet where the jump left them. `Dance` plays while the
 
 ### Letting a character strafe
 
-Open the Asset tab of a clip that steps to the side (from Blender, or its mirror image) and press **Use for Movement**, with
-the character in the open scene. Strata puts the clip into the state of its graph that blends by speed: the blend goes by
+Open the Asset tab of a clip that steps to the side (from Blender, or its mirror image) and press **Use for Movement**, or choose
+it in the clip's menu, with the character in the open scene. Strata puts the clip into the state of its graph that blends by speed: the blend goes by
 direction from then on, with Idle in the middle, walk and run ahead and the new clip on its side. Two parameters, `Side`
 and `Forward`, follow the character by themselves. It is one step to undo. Walking ahead looks as before, its pace now
 matched to the ground. Do the same with the clip for the other side and with a walk back: until then the character glides
-where a direction has no clip, and the popup says which. A clip that goes the same way at about the same pace as one already
+where a direction has no clip, and the answer says which. The mirror image of the clip goes along by itself while nothing steps to
+the other side; where another clip does, the answer offers it. A clip that goes the same way at about the same pace as one already
 there takes its place; one with another pace, a jog between walk and run, joins them. To the side and back a new clip takes the
 place of the one there whatever its pace. Clips from a file of their own work too when they move the character's joints.
 The whole way from a new clip in Blender to a robot that strafes is in [AnimateInBlender.md](AnimateInBlender.md).

@@ -3385,7 +3385,8 @@ that runs in CI (`StrataTests/Editor/AnimationGraphCommands.json.in`, test `Stra
   0.15 and `BlendOutTime` 0.1 s, so it lets go in the air and takes hold on landing. `LockFeet` is off: the script moves
   the controller at its own speed, not by root motion, and locked feet would be dragged.
 - **Scripts** (`Samples/ThirdPerson/Scripts`): `ThirdPersonPlayer` turns the robot to where it walks, or, while `Gameplay/Aim`
-  is held (`FaceCameraWhileAiming`), to where the camera looks and moves it at most at `StrafeSpeed`, which is what strafing takes;
+  is held (`FaceCameraWhileAiming`), to where the camera looks and moves it at most at `StrafeSpeed`, which is what strafing takes
+  (standing, it turns only once the camera looks more than 60 degrees aside: its feet would slide around at every glance);
   it sets `Speed` and `Grounded` every update, sets `Jump`
   when it jumps, `Wave` and `ThumbsUp` on the input actions `Gameplay/Wave` and `Gameplay/ThumbsUp` while grounded (also
   while walking or running; the field `Gestures` counts them) and holds `Dance` from the `Gameplay/Dance` action while
@@ -6069,7 +6070,8 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   custom, the game's request; `viewport.setSettings {gameView: {mode, width, height}}`) letterboxes aspect ratios in the
   panel and renders fixed sizes at their pixels, scaled to fit; `viewport.capture {camera: "scene"}` takes that size.
   Play from the UI brings the Game view's tab forward (and the keyboard: the game gets its input), Stop the Scene view's
-  back. Without a primary camera the Game view says so as an exported game does. Both share
+  back. Without a primary camera the Game view says so as an exported game does. What the game asked of its window stands at the
+  top for eight seconds after each request and each start of play. Both share
   `Panels/ViewportToolbar` (the toolbar strip, the play state's border, text boxes, the stats overlay).
 - **Scene view** (`Panels/ViewportPanel`): renders into a texture of the panel's pixel size and takes input only
   while hovered or focused: Alt + left drag orbits, middle drag pans, the wheel dollies, right drag flies (WASD, Q/E
@@ -6455,11 +6457,17 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   blend that goes by direction already the other clips keep what a person set. Clips of another file are taken when the
   character has at least half of the joints they move. A graph it does not understand stays as it is and gets the clips in
   a state of their own with such a blend, which later clips join (`added: false`; `reached: false` while no transition
-  leads there); `notes` say what is left to do: directions without a clip, a stride that slides, lost events. The answer
-  has the `state` and each clip's `node`, for a link to them. In the editor it is the button
-  **Use for Movement** (`UI/UseForMovement`, one `UseForMovementButton` per place that shows such clips; disabled with the
-  reason for clips without steps): in the clip's menu and page, in the **New, not used yet** note and in the New Animation dialog once
-  the clip arrived (`FindStepping`: those of the listed clips that step).
+  leads there); `notes` say what is left to do: directions without a clip, a stride that slides, lost events. `details` say
+  what else changed (clips replaced, paces, setups), and `script`, only for clips that go aside, when the game shows them: it reads the
+  character's script (`PlayerStrafe`). The answer has the `state` and each clip's `node`, for a link to them.
+
+  In the editor it is **Use for Movement**: in the clip's menu and page, in the **New, not used yet** note and in the New Animation
+  dialog once the clip arrived (`UseForMovement::DrawButton` and `FindStepping`, those of the listed clips that step; disabled with the
+  reason for clips without steps). All of them open one dialog of the shell (`UseForMovementDialog`, `EditorShell::ShowUseForMovement`),
+  which asks for the graph when several could take the clips, and says in this order when each clip plays, what is left to do, what the
+  script lacks (`StrafeHelp`) and, folded away, the details; its main button is **Play the Game** once nothing is missing. The other side
+  of a mirrored pair goes along while nothing in the graph steps that way (`AnimationGraphMovement::StepsToward`), and is offered where
+  another clip does.
 
   Measured on the robot (walk 3, run 6.5, sides and back 2 m/s): on the axes the planted foot goes with the ground. With
   two keys the character goes between two clips, and where the point is outside the hull the nearest edge plays. At 2 m/s
@@ -6599,7 +6607,11 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   the released files it replaces** and keep what the graph gives and takes the same (`Speed`, `Grounded`, the triggers), or
   copies break. A script somebody changed is never touched: **Show Me the Lines** (`script.strafe`) shows
   `PlayerStrafe::c_Lines`, which the test class `StrafeLines` holds letter for letter and the Manual prints
-  (`Editor.ClipMovement.Player` compares all three).
+  (`Editor.ClipMovement.Player` compares all three), and says how fast the character may go aside with the graph's clips
+  (`AnimationGraphMovement::FindAsideReach`; `reach`), which the lines cannot do: every script moves its character in its own way.
+  Where no script of the edited scene's character turns it (the robot that dances in the sample's main menu), the sample's player
+  counts by its name. A running game gets an update at once: `StrafeHelp` builds the scripts (`script.build`) and says whether they are
+  being built, did not build (**Build Again**, **Show Problems**) or are in the game, and offers **Build It Now** for lines somebody pasted.
 - **Debug mode** (Esoterica's graph debugger): while the game plays, the animator selected (or the last one selected) that
   plays the shown controller is debugged (`AnimationDebugger::SetTarget`, every frame from the graph panels) and
   `AnimationGraphEditorState::GetDebugView` holds the update shown: the live one, a recorded one under review
@@ -6694,7 +6706,8 @@ that changed. The person's side is [AnimateInBlender.md](Manual/AnimateInBlender
   to `Blender/` is committed, and when a new Blender appears, run `python Tools/CheckBlender.py run --blender <blender>
   [--blender <another>]` with the oldest and the newest one: it prepares the Third-Person robot, edits it as a person
   would, exports, and compares every joint of every clip (0.005 units at most), with a root that deforms nothing, a
-  changed frame rate, a lost `.blend`, a locked or hidden rig, crossed names, a file that brings scripts, changed bones
+  changed frame rate, a lost `.blend`, the clips the sample ships beside the robot, a locked or hidden rig, crossed names, a file
+  that brings scripts, changed bones
   and a newer file among its cases. About 30 seconds for each Blender (`--only <case>` runs one). No test runs it (tests
   depend on no program outside the build), and never on the person's own Blender: use a portable download with
   `BLENDER_USER_RESOURCES` elsewhere, as the tool does. What `strata_session.py` draws needs a window: `python
@@ -6749,7 +6762,8 @@ that changed. The person's side is [AnimateInBlender.md](Manual/AnimateInBlender
   are deferred, answer when it is done, and refuse before anything is made. `blender.edit {open: false}` makes the file
   without a window, for agents. `blender.edit` and `blender.newClip` are Session commands although they make the
   `.blend` and note its link: they open a program for the person, which a replay of the journal must never do, and what
-  they write is made from the model and its clips. `clip.play {show}` also points the Scene view at the character; the
+  they write is made from the model and its clips. A new clip for a use that moves the character has 16 frames, two thirds of a second
+  (`NewClip::GetLength`; other clips 24): a slower step covers too little ground at twice its speed. `clip.play {show}` also points the Scene view at the character; the
   Scene view draws what plays with its Stop, and Escape there ends it (`viewport.cancelOperation`).
 - **Menus.** `UI/BlenderActions` draws the same items everywhere (Content Browser, Asset tab, Clip Timeline, a Clip
   node, a character in the scene) and `UI/NewAnimationDialog` asks what a clip is for (kept: `BlenderBridge::GetUse`). A

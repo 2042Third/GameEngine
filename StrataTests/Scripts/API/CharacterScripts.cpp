@@ -149,11 +149,15 @@ public:
 	void OnUpdate(float) override
 	{
 		GetTransform().SetWorldRotation(glm::angleAxis(glm::radians(45.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
-	// While Aim is held the character faces where the camera looks, so it steps to the side and back.
-	if (Strata::Input::IsActionDown("Gameplay/Aim"))
+	// While Aim is held the character turns to where the camera looks, so it steps to the side and back.
+	static float s_Aim = 0.0f; // How far it has turned there, 0 to 1: a sixth of a second each way
+	const bool aims = Strata::Input::IsActionDown("Gameplay/Aim");
+	s_Aim = glm::clamp(s_Aim + (aims ? 6.0f : -6.0f) * Strata::Time::GetDeltaTime(), 0.0f, 1.0f);
+	if (s_Aim > 0.0f)
 	{
 		const glm::vec3 view = Strata::Scene::GetPrimaryCamera().GetTransform().GetForward();
-		GetTransform().SetWorldRotation(glm::angleAxis(glm::atan(-view.x, -view.z), glm::vec3(0.0f, 1.0f, 0.0f)));
+		const glm::quat ahead = glm::angleAxis(glm::atan(-view.x, -view.z), glm::vec3(0.0f, 1.0f, 0.0f));
+		GetTransform().SetWorldRotation(glm::slerp(GetTransform().GetWorldRotation(), ahead, s_Aim));
 	}
 	}
 };

@@ -66,12 +66,23 @@ namespace Strata
 		// Refused: clips without steps, for another model (most joints they move are not the character's), already there.
 		//
 		// Value: {state, added (false: a state of its own), reached (false: no transition leads to the state), clips: [{clip,
-		// name, node, direction, side, forward, playingSpeed, replaces?}], parameters: {side, forward}, notes: [text for a
-		// person]}.
+		// name, node, direction, side, forward, playingSpeed, replaces?}], parameters: {side, forward}, notes: [what a person
+		// should know or do], details: [what else changed], script: what the character's script must do for them}.
 		AnimationGraphEdit::Result Use(const AnimationGraphData& data, const AnimationNodeRegistry& registry, const Request& request);
 
-		// Whether a graph has clips to the side or back in a blend that follows the character's own motion.
+		// The clips a graph blends by the character's own motion, but for the one in the center.
+		struct Step
+		{
+			AssetHandle Clip = UUID::Null(); // A clip or a clip setup; null for another pose
+			glm::vec2 Point = glm::vec2(0.0f); // To the character's right and ahead, metres per second
+		};
+		std::vector<Step> FindSteps(const AnimationGraphData& data);
+		// Whether some of them go to the side or back.
 		bool StepsAside(const AnimationGraphData& data);
+		// How fast the character may move aside without its feet sliding: the slowest of those; 0 without any.
+		float FindAsideReach(const AnimationGraphData& data);
+		// Whether one of them goes this way already, as a new clip there would.
+		bool StepsToward(const AnimationGraphData& data, const glm::vec2& way);
 
 		// The first animator of a scene that plays the controller (invalid: none does). Walks the scene's animators.
 		Entity FindCharacter(Scene& scene, AssetHandle controller);

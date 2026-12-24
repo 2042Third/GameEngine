@@ -1,10 +1,10 @@
 #include "UI/BlenderActions.h"
 
 #include "Editor/Blender/BlenderBridge.h"
+#include "Editor/ClipMotion.h"
 #include "Editor/ClipPlayback.h"
 #include "Editor/EditorContext.h"
 #include "Editor/ModelClipEdit.h"
-#include "UI/EditorPanelRegistry.h"
 #include "UI/EditorShell.h"
 #include "UI/FileDialogs.h"
 #include "UI/Icons.h"
@@ -197,6 +197,13 @@ namespace Strata::BlenderActions
 			if (own.empty())
 				UI::ItemTooltip(fmt::format("{} will no longer follow {}", metadata->Name, sourceMetadata ? sourceMetadata->Name : key));
 		}
+		if (metadata->Type == AssetType::AnimationClip)
+		{
+			// Always there, so that the menu does not grow under the mouse once the clip is loaded.
+			const std::optional<ClipMotion> motion = ClipMotion::Find(*assets, clip);
+			if (Item(probe, "UseForMovement", "Use for Movement", !motion ? "The clip still loads" : motion->Facts ? "" : UseForMovement::GetTooltip(motion->Reason), UseForMovement::GetTooltip({})))
+				shell.ShowUseForMovement({ clip });
+		}
 		if (Item(probe, "NewAnimation", seconds ? "New Animation from This Pose..." : "New Animation from Its First Pose...", unavailable))
 			shell.ShowNewAnimationDialog(model, clip, seconds.value_or(0.0f));
 	}
@@ -299,10 +306,8 @@ namespace Strata::BlenderActions
 		}
 	}
 
-	std::string DrawNotes(EditorPanelContext& panelContext, AssetHandle model, std::string_view probe, bool unused, UseForMovementButton* movement)
+	std::string DrawNotes(EditorContext& context, EditorShell& shell, AssetHandle model, std::string_view probe, bool unused)
 	{
-		EditorContext& context = panelContext.Context;
-		EditorShell& shell = *panelContext.Shell;
 		const std::vector<BlenderNote>& notes = context.GetBlenderBridge().GetNotes(context, model);
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		// A copy of what is chosen: running it changes the notes.
@@ -323,16 +328,16 @@ namespace Strata::BlenderActions
 			ImGui::PopTextWrapPos();
 			UI::ItemProbe::Record(fmt::format("{}.{}", probe, note.ID), true, 0, note.Text);
 			bool first = true;
-			UseForMovementButton::Stepping stepping;
-			if (movement && note.ID == "unused")
-				stepping = UseForMovementButton::FindStepping(context, model, context.GetBlenderBridge().GetUnusedClips(context, model));
+			UseForMovement::Stepping stepping;
+			if (note.ID == "unused")
+				stepping = UseForMovement::FindStepping(context, model, context.GetBlenderBridge().GetUnusedClips(context, model));
 			const bool canMove = !stepping.Clips.empty();
 			if (canMove || !stepping.Reason.empty())
 			{
 				const std::string id = fmt::format("{}.{}.use", probe, note.ID);
 				if (UI::DialogButton(id.c_str(), "Use for Movement", canMove, canMove))
 					used = stepping.Clips;
-				UI::ItemTooltip(UseForMovementButton::GetTooltip(stepping.Reason));
+				UI::ItemTooltip(UseForMovement::GetTooltip(stepping.Reason));
 				first = false;
 			}
 			for (const BlenderNote::Button& button : note.Buttons)
@@ -362,10 +367,7 @@ namespace Strata::BlenderActions
 		if (toggled.IsValid())
 			TogglePlay(context, shell, toggled);
 		if (!used.empty())
-			movement->Start(panelContext, used);
-		// Also when the note is gone, as it is once the clips are used.
-		if (movement)
-			movement->DrawPopup(panelContext, fmt::format("{}.unused.use", probe));
+			shell.ShowUseForMovement(std::move(used));
 		if (!chosen)
 			return {};
 		shell.RunCommand(chosen->Command, chosen->Parameters);

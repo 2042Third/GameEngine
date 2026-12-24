@@ -428,7 +428,7 @@ namespace Strata
 		{
 			next();
 			const std::optional<ClipMotion> motion = ClipMotion::Find(*context.GetAssetManager(), metadata.Handle);
-			m_UseForMovement.Draw(panelContext, "AssetInspector.UseForMovement", std::span(&metadata.Handle, 1), false,
+			UseForMovement::DrawButton(panelContext, "AssetInspector.UseForMovement", std::span(&metadata.Handle, 1),
 				motion && !motion->Facts ? motion->Reason : std::string());
 			next();
 			if (UI::ToolbarButton("AssetInspector.SetUpEvents", Icons::Clapperboard, "Set Up Events", "Make a clip setup (.stclip) of this clip beside its "
@@ -870,7 +870,7 @@ namespace Strata
 		}
 		ImGui::Spacing();
 		// A clip's own tab says above that nothing uses it yet, and plays it.
-		BlenderActions::DrawNotes(panelContext, model, "AssetInspector.Note", !metadata.IsSubAsset(), &m_UseUnused);
+		BlenderActions::DrawNotes(context, *panelContext.Shell, model, "AssetInspector.Note", !metadata.IsSubAsset());
 	}
 
 	void AssetInspectorPanel::DrawClips(EditorPanelContext& panelContext, const ClipsView& clips)

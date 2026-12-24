@@ -146,7 +146,7 @@ namespace
 
 TEST_SUITE("Scripting.InputActions")
 {
-	TEST_CASE("The lines for a script whose character always turns face it where the camera looks while Aim is held")
+	TEST_CASE("The lines for a script whose character always turns let it turn to where the camera looks while Aim is held, and back")
 	{
 		ScriptActionsProject project;
 		ScopedScriptEngine engine(GetTestScriptModule(STRATA_TEST_SCRIPTS_API));
@@ -166,8 +166,26 @@ TEST_SUITE("Scripting.InputActions")
 		Input::BeginFrame();
 		Input::ProcessMouseButton(Mouse::ButtonRight, true);
 		InputActions::Update();
-		scene.OnUpdateRuntime(1.0f / 60.0f);
-		CHECK(glm::length(getForward() - glm::vec3(1.0f, 0.0f, 0.0f)) < 1.0e-3f);
+		// Never in one step: the way is 135 degrees, and it takes a sixth of a second, ten updates.
+		glm::vec3 last = getForward();
+		const auto turn = [&]()
+		{
+			scene.OnUpdateRuntime(1.0f / 60.0f);
+			const glm::vec3 now = getForward();
+			const float turned = glm::degrees(std::acos(std::clamp(glm::dot(last, now), -1.0f, 1.0f)));
+			last = now;
+			return turned;
+		};
+		for (int update = 0; update < 11; update++)
+			CHECK(turn() < 20.0f);
+		CHECK(glm::length(last - glm::vec3(1.0f, 0.0f, 0.0f)) < 1.0e-3f);
+		CHECK(turn() < 0.5f);
+		Input::BeginFrame();
+		Input::ProcessMouseButton(Mouse::ButtonRight, false);
+		InputActions::Update();
+		for (int update = 0; update < 11; update++)
+			CHECK(turn() < 20.0f);
+		CHECK(glm::length(last - glm::vec3(-side, 0.0f, -side)) < 1.0e-3f);
 		scene.OnRuntimeStop();
 	}
 

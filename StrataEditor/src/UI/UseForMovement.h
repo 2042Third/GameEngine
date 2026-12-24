@@ -4,6 +4,7 @@
 
 #include <Strata/Asset/AssetTypes.h>
 
+#include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
@@ -15,21 +16,13 @@ namespace Strata
 	class EditorContext;
 	struct EditorPanelContext;
 
-	// The button "Use for Movement" of clips that step (animgraph.useClip with as: "Moving"), for every place that shows such
-	// clips. A click puts them into the graph that a character of the edited scene with the clips' skeleton plays (asks
-	// which when several graphs do) and then says where they went and what to do next; for clips to the side and back also how the
-	// character's script comes to use them (StrafeHelp). One object per place. Probe keys: `key`, with ".Controller.<name>" (the
-	// choices), ".Result" (what it did or why it cannot), ".ShowGraph" and ".Strafe" (StrafeHelp's).
-	class UseForMovementButton
+	// "Use for Movement" for clips that step (animgraph.useClip with as: "Moving"): the button of every place that shows such
+	// clips, whose click opens the one dialog there is for it (EditorShell::ShowUseForMovement).
+	namespace UseForMovement
 	{
-	public:
-		// `disabled` (when not empty): why the clips cannot be used, in the tooltip of the button then drawn disabled.
-		void Draw(EditorPanelContext& context, std::string_view key, std::span<const AssetHandle> clips, bool primary = false, std::string_view disabled = {});
 
-		// Its two halves, for places whose button looks otherwise or goes once the clips are used: what a click does, and what it
-		// then says, drawn every frame in the button's window. DrawPopup is true when the person went on to the graph.
-		void Start(EditorPanelContext& context, std::span<const AssetHandle> clips);
-		bool DrawPopup(EditorPanelContext& context, std::string_view key);
+		// `disabled` (when not empty): why the clips cannot be used, in the tooltip of the button then drawn disabled.
+		void DrawButton(EditorPanelContext& context, std::string_view key, std::span<const AssetHandle> clips, std::string_view disabled = {});
 
 		// Those of a model's clips that can move a character. Without any, but one that New Animation made for it: why that one cannot.
 		struct Stepping
@@ -37,18 +30,48 @@ namespace Strata
 			std::vector<AssetHandle> Clips;
 			std::string Reason;
 		};
-		static Stepping FindStepping(EditorContext& context, AssetHandle model, std::span<const AssetHandle> clips);
-		static std::string GetTooltip(std::string_view disabled);
+		Stepping FindStepping(EditorContext& context, AssetHandle model, std::span<const AssetHandle> clips);
+		std::string GetTooltip(std::string_view disabled);
+
+	}
+
+	// Puts clips that step into the graph that a character of the edited scene with their skeleton plays (asks which when several
+	// graphs do), then says what that changed, what is still missing and what to do next: for clips to the side and back what the
+	// character's script needs (StrafeHelp), else Play the Game. The mirror image of a clip goes along while nothing in the graph
+	// steps its way; while something else does, a button offers it. Probe keys: "UseForMovement" with ".Controller.<name>" (the
+	// choices), ".Result" (what it did or why it cannot), ".Note.<n>", ".Details" (the header, with their text), ".OtherSide",
+	// ".Strafe" (StrafeHelp's), ".Undo", ".Close", ".ShowGraph" and ".Play".
+	class UseForMovementDialog
+	{
+	public:
+		void Open(std::vector<AssetHandle> clips);
+		void Draw(EditorPanelContext& context);
+		bool IsOpen() const { return m_Open || m_OpenRequested; }
+
+		static constexpr const char* c_Popup = "Use for Movement##UseForMovementDialog";
 	private:
-		void Use(EditorPanelContext& context, AssetHandle controller, std::span<const AssetHandle> clips);
+		// Finds the graphs that can take the clips, and uses them when there is one.
+		void Start(EditorPanelContext& context);
+		// False when it failed, which a toast tells.
+		bool Use(EditorPanelContext& context, AssetHandle controller);
+		// The mirror images of the clips asked for that go along, and the one to offer.
+		void AddOtherSides(EditorPanelContext& context, AssetHandle controller);
+		void DrawChoice(EditorPanelContext& context);
+		void DrawResult(EditorPanelContext& context, float width);
 	private:
+		bool m_Open = false;
+		bool m_OpenRequested = false;
+		std::vector<AssetHandle> m_Clips;   // Asked for
 		std::vector<AssetHandle> m_Choices; // The graphs asked about
 		AssetHandle m_Used = UUID::Null();  // The graph the clips went into
 		std::string m_Node;                 // The first one's node there
-		std::vector<std::string> m_Lines;   // What the popup says
-		std::vector<AssetHandle> m_Clips;   // Asked for
-		bool m_OpenRequested = false;
+		std::string m_Result;               // Where they went, or why they cannot; empty: the person still chooses
+		std::vector<std::string> m_Notes;   // What is missing or slides
+		std::vector<std::string> m_Details;
+		AssetHandle m_OtherSide = UUID::Null(); // A mirror image that something else steps in place of
+		std::string m_OtherSideName;
 		bool m_Aside = false;               // Some step to the side or back
+		bool m_Plays = false;               // The graph compiles and plays the clips' state
 		StrafeHelp m_StrafeHelp;
 	};
 

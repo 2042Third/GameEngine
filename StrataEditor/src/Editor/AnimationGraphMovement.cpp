@@ -100,6 +100,13 @@ namespace Strata
 			return nullptr;
 		}
 
+		// Of two points of a blend by direction, the cosine between their directions; -1 where one is the center.
+		float CompareDirections(const glm::vec2& a, const glm::vec2& b)
+		{
+			const float lengths = glm::length(a) * glm::length(b);
+			return lengths > 0.0f ? glm::dot(a, b) / lengths : -1.0f;
+		}
+
 		// One source of the blend being made.
 		struct Source
 		{
@@ -167,7 +174,9 @@ namespace Strata
 					names += (index == 0 ? "" : index + 1 < m_Request.Clips.size() ? ", " : " and ") + m_Request.Clips[index].Name;
 				result.Description = fmt::format("Use {} for movement", names);
 				result.Value = { { "state", m_State }, { "added", target.has_value() }, { "reached", IsReached() }, { "clips", std::move(m_Placed) },
-					{ "parameters", { { "side", m_Side }, { "forward", m_Forward } } }, { "notes", std::move(m_Notes) } };
+					{ "parameters", { { "side", m_Side }, { "forward", m_Forward } } }, { "notes", std::move(m_Notes) }, { "details", std::move(m_Details) } };
+				if (!m_Script.empty())
+					result.Value["script"] = m_Script;
 				result.Data = std::move(m_Data);
 				return result;
 			}
@@ -222,23 +231,16 @@ namespace Strata
 				}
 				if (!aside.empty() && m_Request.Strafes)
 				{
-					m_Notes.push_back(fmt::format("In the game {} {} while Aim is held (Gameplay/Aim)", ListNames(aside), aside.size() == 1 ? "shows" : "show"));
+					m_Script = fmt::format("In the game {} {} while Aim is held (Gameplay/Aim)", ListNames(aside), aside.size() == 1 ? "shows" : "show");
 				}
 				else if (!aside.empty())
 				{
-					m_Notes.push_back(fmt::format("If the character's script always turns it to where it walks, {} never {}: it has to move without turning, for example "
-						"while it aims", ListNames(aside), aside.size() == 1 ? "shows" : "show"));
+					m_Script = fmt::format("If the character's script always turns it to where it walks, {} never {}: it has to move without turning, for example "
+						"while it aims", ListNames(aside), aside.size() == 1 ? "shows" : "show");
 				}
 			}
 
 			static bool GoesAhead(const glm::vec2& point) { return point.x == 0.0f && point.y > 0.0f; }
-
-			// Of two points of the blend, the cosine between their directions; -1 where one is the center.
-			static float CompareDirections(const glm::vec2& a, const glm::vec2& b)
-			{
-				const float lengths = glm::length(a) * glm::length(b);
-				return lengths > 0.0f ? glm::dot(a, b) / lengths : -1.0f;
-			}
 
 			// The state asked for, else the first understood one; none leaves the graph alone. False: the state asked for is not there.
 			bool FindTarget(std::optional<Target>& outTarget)
@@ -351,7 +353,7 @@ namespace Strata
 								inMetres ? source.Point.y : source.Used.Facts->GetGroundSpeed() * std::abs(source.Speed) * scale);
 					}
 					if (!inMetres)
-						m_Notes.push_back("The blend's values were not metres per second: its clips now sit at the speeds their feet cover");
+						m_Details.push_back("The blend's values were not metres per second: its clips now sit at the speeds their feet cover");
 				}
 				if (!(scale > 0.0f))
 					scale = estimated;
@@ -498,7 +500,7 @@ namespace Strata
 				if (!m_Replacing.empty())
 				{
 					const bool one = m_Replacing.size() == 1;
-					m_Notes.push_back(fmt::format("{} {} in place of {}, which {} the same way", ListNames(m_Replacing), one ? "plays" : "play", ListNames(m_Replaced), one ? "steps" : "step"));
+					m_Details.push_back(fmt::format("{} {} in place of {}, which {} the same way", ListNames(m_Replacing), one ? "plays" : "play", ListNames(m_Replaced), one ? "steps" : "step"));
 				}
 				for (const ShortStride& stride : m_ShortStrides)
 				{
@@ -512,7 +514,7 @@ namespace Strata
 			void NoteReplacement(const Source& replaced, const Clip& clip)
 			{
 				if (replaced.Used.Played == clip.Played)
-					m_Notes.push_back(fmt::format("'{}' plays through its clip setup '{}' now", clip.Name, clip.Setup));
+					m_Details.push_back(fmt::format("'{}' plays through its clip setup '{}' now", clip.Name, clip.Setup));
 				else
 				{
 					m_Replacing.push_back(fmt::format("'{}'", clip.Name));
@@ -706,7 +708,7 @@ namespace Strata
 						return;
 					const float before = std::abs(source.Speed);
 					if (std::abs(rate - before) > c_ToldChange * before)
-						m_Notes.push_back(fmt::format("'{}' plays at {:.2f} times its own speed now, not at {:.2f}, so that its feet match the ground", source.Used.Name, rate, before));
+						m_Details.push_back(fmt::format("'{}' plays at {:.2f} times its own speed now, not at {:.2f}, so that its feet match the ground", source.Used.Name, rate, before));
 				}
 				SetProperty(node, "MatchGroundSpeed", std::round(pace * 100.0f) / 100.0f);
 				if (!IsAsked(source))
@@ -848,7 +850,9 @@ namespace Strata
 			std::vector<std::string> m_Replacing; // The new clips, quoted
 			std::vector<std::string> m_Replaced;  // What each of them plays in place of
 			std::vector<ShortStride> m_ShortStrides;
-			nlohmann::json m_Notes = nlohmann::json::array();
+			nlohmann::json m_Notes = nlohmann::json::array();   // What the person should know or do
+			nlohmann::json m_Details = nlohmann::json::array(); // What else changed
+			std::string m_Script; // What the character's script must do for the clips; "": nothing
 		};
 
 	}
@@ -861,8 +865,9 @@ namespace Strata
 			return MovementEdit(data, registry, request).Run();
 		}
 
-		bool StepsAside(const AnimationGraphData& data)
+		std::vector<Step> FindSteps(const AnimationGraphData& data)
 		{
+			std::vector<Step> steps;
 			for (const AnimationFlowGraph& graph : data.Graphs)
 			{
 				for (const AnimationGraphNode& node : graph.Nodes)
@@ -872,12 +877,40 @@ namespace Strata
 					const AnimationGraphParameter* side = FindParameterBehind(data, graph, FindSource(graph, node.Id, "X"));
 					if (!side || side->Fill != GraphParameterFill::SidewaysSpeed)
 						continue;
-					if (std::any_of(node.DynamicInputProperties.begin(), node.DynamicInputProperties.end(),
-						[](const std::vector<PropertyValue>& at) { return GetProperty<float>(at, 0, 0.0f) != 0.0f || GetProperty<float>(at, 1, 0.0f) < 0.0f; }))
-						return true;
+					for (size_t index = 0; index < node.DynamicInputProperties.size(); index++)
+					{
+						const std::vector<PropertyValue>& at = node.DynamicInputProperties[index];
+						const glm::vec2 point(GetProperty<float>(at, 0, 0.0f), GetProperty<float>(at, 1, 0.0f));
+						const AnimationGraphNode* clip = FindSource(graph, node.Id, SourcePin(index));
+						if (point != glm::vec2(0.0f))
+							steps.push_back({ clip && clip->Type == ClipNode::c_TypeName ? GetProperty<UUID>(clip->Properties, ClipNode::c_ClipProperty, UUID::Null()) : UUID::Null(), point });
+					}
 				}
 			}
-			return false;
+			return steps;
+		}
+
+		bool StepsAside(const AnimationGraphData& data)
+		{
+			return FindAsideReach(data) > 0.0f;
+		}
+
+		float FindAsideReach(const AnimationGraphData& data)
+		{
+			float reach = 0.0f;
+			for (const Step& step : FindSteps(data))
+			{
+				const float pace = glm::length(step.Point);
+				if ((step.Point.x != 0.0f || step.Point.y < 0.0f) && (reach == 0.0f || pace < reach))
+					reach = pace;
+			}
+			return reach;
+		}
+
+		bool StepsToward(const AnimationGraphData& data, const glm::vec2& way)
+		{
+			const std::vector<Step> steps = FindSteps(data);
+			return std::any_of(steps.begin(), steps.end(), [&way](const Step& step) { return CompareDirections(step.Point, way) >= std::cos(glm::radians(c_SameWayDegrees)); });
 		}
 
 		Entity FindCharacter(Scene& scene, AssetHandle controller)

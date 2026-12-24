@@ -6,11 +6,17 @@
 #include "Editor/ScriptSources.h"
 #include "Editor/UndoStack.h"
 
+#include <Strata/Animation/AnimationController.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/Hash.h>
+#include <Strata/Core/StringUtils.h>
+#include <Strata/Input/GamepadCodes.h>
 #include <Strata/Input/InputActionSet.h>
+#include <Strata/Input/KeyCodes.h>
+#include <Strata/Input/MouseCodes.h>
 #include <Strata/Project/Project.h>
+#include <Strata/Reflection/Property.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
 #include <Strata/Scripting/ScriptingComponents.h>
@@ -170,37 +176,85 @@ namespace Strata
 		{
 			result.HasAimAction = true;
 			for (const InputBinding& binding : actions.GetAction(*aim).Bindings)
+			{
 				result.AimControls += (result.AimControls.empty() ? "" : ", ") + binding.ToString();
-			if (result.AimControls.empty())
-				result.AimControls = "nothing is bound to it: Project Settings, Input";
+				result.AimNames += (result.AimNames.empty() ? "" : " or ") + DescribeBinding(binding);
+			}
 		}
 
+		const Ref<AnimationController> graph = controller.IsValid() && context.GetAssetManager() ? context.GetAssetManager()->GetAsset<AnimationController>(controller) : nullptr;
+		if (graph && graph->GetGraphData())
+			result.Reach = AnimationGraphMovement::FindAsideReach(*graph->GetGraphData());
+
 		const std::filesystem::path scripts = project.GetScriptSourceDirectory();
-		std::vector<std::string> classes = FindScriptClasses(context, controller);
-		if (classes.empty())
-			classes.push_back(c_PlayerClass);
+		const std::vector<std::string> classes = FindScriptClasses(context, controller);
 		const ScriptSourceListing listing = ListScriptSources(scripts);
 		bool turns = false; // The file found so far turns something
-		for (const std::string& name : classes)
+		const auto look = [&](const std::string& name)
 		{
 			const auto source = std::find_if(listing.Files.begin(), listing.Files.end(),
 				[&name](const ScriptSourceFile& file) { return std::find(file.Classes.begin(), file.Classes.end(), name) != file.Classes.end(); });
 			const std::filesystem::path file = source != listing.Files.end() ? scripts / FileSystem::FromUTF8(source->Path) : std::filesystem::path();
 			const std::optional<std::string> text = file.empty() ? std::nullopt : FileSystem::ReadText(file);
 			if (!text)
-				continue;
+				return;
 			result.Strafes |= text->find(fmt::format("\"{}\"", c_AimAction)) != std::string::npos;
 			const uint32_t line = FindTurningLine(*text);
 			if (!result.File.empty() && (turns || line == 1))
-				continue;
+				return;
 			turns = line != 1;
 			result.File = FileSystem::ToUTF8(file.lexically_relative(project.GetProjectDirectory()));
 			result.Class = name;
 			result.Line = line;
+		};
+		for (const std::string& name : classes)
+			look(name);
+		// No script of the edited scene's character turns it, as in the sample's main menu, whose robot dances: the player that moves
+		// the same character in another scene is known by its name.
+		bool isSamplePlayer = std::find(classes.begin(), classes.end(), c_PlayerClass) != classes.end();
+		if (!isSamplePlayer && !turns && !result.Strafes)
+		{
+			look(c_PlayerClass);
+			isSamplePlayer = true;
 		}
-		result.CanUpdate = !result.Strafes && std::find(classes.begin(), classes.end(), c_PlayerClass) != classes.end() && IsReleasedPlayer(scripts)
+		result.CanUpdate = !result.Strafes && isSamplePlayer && IsReleasedPlayer(scripts)
 			&& std::all_of(c_PlayerFiles.begin(), c_PlayerFiles.end(), [&context](const char* file) { return FileSystem::Exists(GetSampleFile(context, file)); });
 		return result;
+	}
+
+	std::string PlayerStrafe::DescribeBinding(const InputBinding& binding)
+	{
+		const std::string text = binding.ToString();
+		if (binding.Type != InputBinding::Shape::Control)
+			return text;
+		const InputControl& control = binding.Controls[0];
+		const std::string name = Utils::PascalCaseToDisplayName(std::string_view(text).substr(text.find('/') + 1));
+		switch (control.Type)
+		{
+			case InputControlType::Key:
+				return fmt::format("the key {}", control.Code >= Key::D0 && control.Code <= Key::D9 ? std::to_string(control.Code - Key::D0) : name);
+			case InputControlType::MouseButton:
+				return control.Code <= Mouse::ButtonMiddle ? fmt::format("the {} mouse button", StringUtils::ToLower(name)) : fmt::format("mouse button {}", control.Code + 1);
+			case InputControlType::GamepadButton:
+				if (control.Code == static_cast<uint16_t>(GamepadButton::LeftBumper) || control.Code == static_cast<uint16_t>(GamepadButton::RightBumper))
+					return fmt::format("the {}", StringUtils::ToLower(name));
+				return fmt::format("{} on the gamepad", name);
+			case InputControlType::GamepadHalfAxis:
+				switch (static_cast<GamepadAxis>(control.Code))
+				{
+					case GamepadAxis::LeftTrigger: return "the left trigger";
+					case GamepadAxis::RightTrigger: return "the right trigger";
+					case GamepadAxis::LeftX:
+					case GamepadAxis::LeftY: return "the left stick";
+					case GamepadAxis::RightX:
+					case GamepadAxis::RightY: return "the right stick";
+				}
+				return text;
+			case InputControlType::GamepadAxis:
+			case InputControlType::GamepadStick:
+				return text; // No Button action takes them
+		}
+		return text;
 	}
 
 	bool PlayerStrafe::Update(EditorContext& context, std::string* outError)

@@ -207,10 +207,14 @@ namespace
 		return points;
 	}
 
-	bool HasNote(const Json& value, const std::string& text)
+	bool HasText(const Json& texts, const std::string& text)
 	{
-		return std::any_of(value["notes"].begin(), value["notes"].end(), [&text](const Json& note) { return note.get<std::string>().find(text) != std::string::npos; });
+		return std::any_of(texts.begin(), texts.end(), [&text](const Json& note) { return note.get<std::string>().find(text) != std::string::npos; });
 	}
+
+	// What the person should know or do, and what else changed.
+	bool HasNote(const Json& value, const std::string& text) { return HasText(value["notes"], text); }
+	bool HasDetail(const Json& value, const std::string& text) { return HasText(value["details"], text); }
 
 	const std::vector<Placed> c_Locomotion = { { Idle, 0.0f }, { Walk, 1.5f }, { Run, 4.0f } };
 
@@ -242,10 +246,22 @@ TEST_SUITE("Editor.Animation.Movement")
 		CheckPoint(points, Left, glm::vec2(-1.5f, 0.0f));
 		CheckPoint(points, Short, glm::vec2(-0.5f * 1.5f / 1.2f, 0.0f)); // At the rate of the other
 		CHECK(HasNote(result.Value, "Nothing steps to the right and back yet"));
-		CHECK(HasNote(result.Value, "always turns it to where it walks, 'Left' and 'Short' never show"));
+		CHECK(result.Value["script"].get<std::string>().find("always turns it to where it walks, 'Left' and 'Short' never show") != std::string::npos);
 		CHECK(result.Value["reached"] == true);
 		CHECK(AnimationGraphMovement::StepsAside(*result.Data));
 		CHECK_FALSE(AnimationGraphMovement::StepsAside(graph));
+		// The slowest of them says how fast the character may go aside, and nothing steps where no clip does.
+		CHECK(AnimationGraphMovement::FindAsideReach(*result.Data) == doctest::Approx(0.5f * 1.5f / 1.2f).epsilon(0.01)); // Kept in hundredths
+		CHECK(AnimationGraphMovement::FindAsideReach(graph) == 0.0f);
+		CHECK(AnimationGraphMovement::FindSteps(*result.Data).size() == 4); // All but Idle
+		CHECK(AnimationGraphMovement::StepsToward(*result.Data, glm::vec2(-1.0f, 0.1f)));
+		CHECK_FALSE(AnimationGraphMovement::StepsToward(*result.Data, glm::vec2(1.0f, 0.0f)));
+
+		// A script that does its part, and clips that need none of it.
+		AnimationGraphMovement::Request strafing = clips.Ask({ Left });
+		strafing.Strafes = true;
+		CHECK(MustUse(graph, strafing).Value["script"] == "In the game 'Left' shows while Aim is held (Gameplay/Aim)");
+		CHECK_FALSE(MustUse(graph, clips.Ask({ OtherWalk })).Value.contains("script"));
 
 		// The first of its direction with too short a stride for the walk's pace.
 		const AnimationGraphEdit::Result slow = MustUse(graph, clips.Ask({ Short, Right, Back }));
@@ -272,7 +288,7 @@ TEST_SUITE("Editor.Animation.Movement")
 		CHECK_FALSE(replaced.contains(Walk));
 		CheckPoint(replaced, OtherWalk, glm::vec2(0.0f, 3.0f));
 		CHECK(other.Value["clips"][0]["replaces"] == "Walk");
-		CHECK(HasNote(other.Value, "'OtherWalk' plays in place of 'Walk'"));
+		CHECK(HasDetail(other.Value, "'OtherWalk' plays in place of 'Walk'"));
 		CHECK_FALSE(HasNote(other.Value, "does not raise"));
 
 		// A diagonal clip is a direction of its own.
@@ -299,7 +315,7 @@ TEST_SUITE("Editor.Animation.Movement")
 		CheckPoint(points, Left, glm::vec2(-1.5f, 0.0f));
 		CheckPoint(points, Right, glm::vec2(1.5f, 0.0f));
 		CHECK(better.Value["clips"][0]["replaces"] == "Short");
-		CHECK(HasNote(better.Value, "'Left' plays in place of 'Short'"));
+		CHECK(HasDetail(better.Value, "'Left' plays in place of 'Short'"));
 		// The other way round it goes no further than twice its pace, and says so.
 		const AnimationGraphEdit::Result slower = MustUse(*better.Data, clips.Ask({ Short }));
 		CheckPoint(GetPoints(*slower.Data), Short, glm::vec2(-1.0f, 0.0f));
@@ -307,7 +323,7 @@ TEST_SUITE("Editor.Animation.Movement")
 
 		// What holds for a clip and its mirror image is said once.
 		const AnimationGraphEdit::Result pair = MustUse(*better.Data, clips.Ask({ Short, ShortRight }));
-		CHECK(HasNote(pair.Value, "'Short' and 'ShortRight' play in place of 'Left' and 'Right', which step the same way"));
+		CHECK(HasDetail(pair.Value, "'Short' and 'ShortRight' play in place of 'Left' and 'Right', which step the same way"));
 		CHECK(HasNote(pair.Value, "The strides of 'Short' and 'ShortRight' cover 1.00 m a second at twice their own pace"));
 		CHECK_FALSE(HasNote(pair.Value, "The stride of"));
 
@@ -327,7 +343,7 @@ TEST_SUITE("Editor.Animation.Movement")
 		const std::map<uint64_t, glm::vec2> points = GetPoints(*result.Data);
 		CHECK(points.size() == 3);
 		CheckPoint(points, WalkSetup, glm::vec2(0.0f, 1.5f));
-		CHECK(HasNote(result.Value, "'Walk' plays through its clip setup 'WalkSetup' now"));
+		CHECK(HasDetail(result.Value, "'Walk' plays through its clip setup 'WalkSetup' now"));
 
 		const AnimationGraphData setup = MakeMachine("Move", Json::array({ StateJson("Move", BlendJson({ { Idle, 0.0f }, { WalkSetup, 1.5f }, { Run, 4.0f } })) }));
 		CHECK(Use(setup, clips.Ask({ Walk })).Error == "The state 'Move' already moves with 'Walk' (through 'WalkSetup')");
@@ -341,7 +357,7 @@ TEST_SUITE("Editor.Animation.Movement")
 		// The usual hand-made form: 0 stands, 0.5 walks, 1 runs. A character half as tall covers half the ground.
 		const AnimationGraphData unit = MakeMachine("Move", Json::array({ StateJson("Move", BlendJson({ { Idle, 0.0f }, { Walk, 0.2f }, { Run, 0.5f } })) }));
 		const AnimationGraphEdit::Result result = MustUse(unit, clips.Ask({ Left }, 2.0f));
-		CHECK(HasNote(result.Value, "were not metres per second"));
+		CHECK(HasDetail(result.Value, "were not metres per second"));
 		CheckPoint(GetPoints(*result.Data), Walk, glm::vec2(0.0f, 3.0f));
 		CheckPoint(GetPoints(*result.Data), Run, glm::vec2(0.0f, 8.0f));
 		CheckPoint(GetPoints(*result.Data), Left, glm::vec2(-3.0f, 0.0f));
@@ -439,8 +455,8 @@ TEST_SUITE("Editor.Animation.Movement")
 
 		// A rate set by hand that its stride does not bear out changes when the blend becomes one by direction, and that is told.
 		const AnimationGraphEdit::Result faster = MustUse(MakeMachine("Move", Json::array({ StateJson("Move", BlendJson({ { Idle, 0.0f }, { Walk, 1.5f }, { Run, 4.4f } })) })), clips.Ask({ Left }));
-		CHECK(HasNote(faster.Value, "'Run' plays at 1.10 times its own speed now, not at 1.00"));
-		CHECK_FALSE(HasNote(faster.Value, "'Walk' plays at"));
+		CHECK(HasDetail(faster.Value, "'Run' plays at 1.10 times its own speed now, not at 1.00"));
+		CHECK_FALSE(HasDetail(faster.Value, "'Walk' plays at"));
 	}
 
 	TEST_CASE("Clips that cannot be used are refused with the reason")

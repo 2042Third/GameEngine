@@ -48,7 +48,8 @@
 		{ "Name": "EditorMigration", "Suites": [ "Editor.ProjectMigration" ] },
 		{ "Name": "EditorWorlds", "Suites": [ "Editor.Validation", "Editor.World*", "Editor.Saves" ] },
 		{ "Name": "EditorAnimation", "Suites": [ "Editor.Animation*", "Editor.GameFlow" ] },
-		{ "Name": "EditorClips", "Suites": [ "Editor.Clip*" ] },
+		{ "Name": "EditorClips", "Suites": [ "Editor.Clip*" ], "Exclude": [ "Editor.ClipMovement*" ] },
+		{ "Name": "EditorClipMovement", "Suites": [ "Editor.ClipMovement*" ] },
 		{ "Name": "EditorCommands", "Suites": [ "Editor.Commands", "Editor.Input*", "Editor.Prefab*", "Editor.ProjectSettings", "Editor.Import*", "Editor.Viewport" ] },
 		{
 			"Name": "Editor",

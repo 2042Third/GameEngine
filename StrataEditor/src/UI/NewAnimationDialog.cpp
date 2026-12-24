@@ -10,6 +10,7 @@
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/Theme.h"
+#include "UI/UseForMovement.h"
 #include "UI/Widgets.h"
 
 #include <Strata/Asset/EditorAssetManager.h>
@@ -258,7 +259,9 @@ namespace Strata
 			ImGui::EndCombo();
 		}
 		UI::ItemProbe::Record("NewAnimation.Pose", true, 0, m_Poses[m_Pose].Name);
-		Caption("It lasts one second. In Blender the last key ends it: move the last keys in the Dope Sheet to make it longer or shorter.", colors.TextSecondary, width);
+		Caption(fmt::format("It lasts {}. In Blender the last key ends it: move the last keys in the Dope Sheet to make it longer or shorter.",
+			m_Use && BlenderBridge::NewClip::IsStep(c_Uses[*m_Use].ID) ? "two thirds of a second, quick enough to keep up with a walk to the side" : "one second"),
+			colors.TextSecondary, width, "NewAnimation.Length");
 		ImGui::Spacing();
 		const char* side = m_Use ? c_Uses[*m_Use].Side : nullptr;
 		ImGui::Checkbox(side ? fmt::format("Also the {} side, mirrored", side).c_str() : "Also a mirrored one", &m_Mirror);
@@ -369,7 +372,7 @@ namespace Strata
 		{
 			ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
 			// That nothing uses the clip yet is said once the dialog is closed; here it has its own Play.
-			if (BlenderActions::DrawNotes(context, m_Model, "NewAnimation.Note", false) == "leave" && m_Phase == Phase::Posing)
+			if (BlenderActions::DrawNotes(context.Context, *context.Shell, m_Model, "NewAnimation.Note", false) == "leave" && m_Phase == Phase::Posing)
 				ImGui::CloseCurrentPopup();
 			ImGui::PopTextWrapPos();
 		}
@@ -386,14 +389,17 @@ namespace Strata
 				if (unused == clip || (m_Mirror && metadata && metadata->Name == m_MirrorName))
 					made.push_back(unused);
 			}
-			const UseForMovementButton::Stepping stepping = UseForMovementButton::FindStepping(context.Context, m_Model, made);
+			const UseForMovement::Stepping stepping = UseForMovement::FindStepping(context.Context, m_Model, made);
 			const bool canMove = !stepping.Clips.empty();
 			if (canMove || !stepping.Reason.empty())
 			{
 				PlaceButtons(width, { "Use for Movement", play.c_str(), "Close" });
 				if (UI::DialogButton("NewAnimation.UseForMovement", "Use for Movement", canMove, canMove))
-					m_UseForMovement.Start(context, stepping.Clips);
-				UI::ItemTooltip(UseForMovementButton::GetTooltip(stepping.Reason));
+				{
+					context.Shell->ShowUseForMovement(stepping.Clips);
+					ImGui::CloseCurrentPopup();
+				}
+				UI::ItemTooltip(UseForMovement::GetTooltip(stepping.Reason));
 				ImGui::SameLine();
 			}
 			else
@@ -406,8 +412,6 @@ namespace Strata
 			UI::ItemTooltip(context.Context.IsPlaying() ? "Stop the game first" : "Play it on the character in the Scene view, and close this");
 			ImGui::SameLine();
 		}
-		if (m_UseForMovement.DrawPopup(context, "NewAnimation.UseForMovement"))
-			ImGui::CloseCurrentPopup();
 		if (UI::DialogButton("NewAnimation.Close", "Close", false)
 			|| (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)))
 		{

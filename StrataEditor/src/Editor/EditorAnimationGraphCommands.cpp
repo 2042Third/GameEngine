@@ -418,8 +418,9 @@ namespace Strata
 			"changed are laid out anew unless it has comments. The clips must move the character's joints (clips of a file of their own do, when the joints "
 			"have the same names); its size and skeleton are read from an animator of the edited scene that plays the controller. One undo step. Returns "
 			"{controller, state, added, reached (false: no transition leads to the state yet), clips: [{clip, name, node, direction, side, forward, "
-			"playingSpeed, replaces (the clip it took the place of)}], parameters: {side, forward} (the names), notes (what to know about the result and "
-			"to do next), compiles, problem, nodeCount}.",
+			"playingSpeed, replaces (the clip it took the place of)}], parameters: {side, forward} (the names), notes (what is missing or slides, and "
+			"what to do about it), details (what else changed), script (for clips to the side and back: what the character's script must do so that they "
+			"show; script.strafe tells whether it does), compiles, problem, nodeCount}.",
 			ObjectSchema({ { "controller", AssetSchema("The animation graph controller (version 2): handle or path") },
 				{ "clips", { { "type", "array" }, { "minItems", 1 }, { "items", AssetSchema("An animation clip that steps, or a clip setup of one") },
 					{ "description", "The clips to use, e.g. a step to the left and its mirror image" } } },

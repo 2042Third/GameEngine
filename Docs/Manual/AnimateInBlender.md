@@ -26,39 +26,44 @@ With a new copy of the Third-Person sample. Its robot strafes already, with clip
    As **What is it for?** choose **Moving: step left**. That fills in the name `StrafeLeft`, the pose it starts in, and a
    mirrored clip `StrafeRight` for the other side. Press **Pose in Blender**.
 3. **Pose it.** Blender opens on the robot, in Pose Mode, on the new clip. Its first and last pose are the same already, so
-   it repeats. Drag a foot and the leg follows. A step to the left, in five poses (the clip has 24 frames; the robot's left is
-   on your right when it faces you):
+   it repeats. Drag a foot and the leg follows. A step to the left, in five poses (the robot's left is on your right when it
+   faces you):
 
    | Frame | Left foot | Right foot |
    | --- | --- | --- |
    | 0 | as it is | as it is |
-   | 6 | lifted, halfway out to the left | on the ground, halfway out to the right |
-   | 12 | on the ground, all the way out: the leg nearly straight | on the ground, all the way out |
-   | 18 | on the ground, halfway back | lifted, halfway back |
-   | 24 | as it is | as it is |
+   | 4 | lifted, halfway out to the left | on the ground, halfway out to the right |
+   | 8 | on the ground, all the way out: the leg nearly straight | on the ground, all the way out |
+   | 12 | on the ground, halfway back | lifted, halfway back |
+   | 16 | as it is | as it is |
 
-   Dragged further than its leg reaches, a foot comes off it. Press **I** to key each pose. The character steps on the spot: the game moves it, so a foot on the ground glides back
-   under the body as fast as the body goes on. For an even glide, select the feet's keys and choose **Key > Interpolation Mode >
-   Linear** in the Dope Sheet. For a quicker step, scale the keys together there and set the scene's end frame to the last
-   one.
+   Press **I** to key each pose. Dragged further than its leg reaches, a foot comes off it. The clip has 16 frames, two thirds of a
+   second: a slower step falls behind the robot, which walks 1.9 m a second while it aims. The character steps on the spot, as the
+   game moves it, so a foot on the ground glides back under the body as fast as the body goes on. For an even glide, turn the
+   Timeline into a Dope Sheet (Shift+F12 with the pointer over it), select the feet's keys and choose **Key > Interpolation Mode >
+   Linear**.
 4. **Ctrl+S.** Strata's dialog says that `StrafeLeft` is in the project. **Play StrafeLeft** plays it on the robot in the
    Scene view, if you want to look first.
-5. **Use it.** Press **Use for Movement** in the dialog (it is also in the robot's Asset tab, under **New, not used yet**).
-   Strata reads off the feet which way the clip goes and puts both sides into the robot's animation graph, in place of the
-   sample's. It says where they went, and what is missing.
-6. **Play.** Hold the **right mouse button** and walk with A and D. The robot faces where the camera looks and strafes.
+5. **Use it.** Press **Use for Movement** in the dialog (it is also in the robot's Asset tab, under **New, not used yet**, and in
+   the clip's own menu). Strata reads off the feet which way the clip goes and puts both sides into the robot's animation
+   graph, in place of the sample's. It says when each plays, and what is missing.
+6. **Play.** Press **Play the Game** in that answer. Hold the **right mouse button** and walk with A and D. The robot faces where
+   the camera looks and strafes.
 
 Every later correction is posing and Ctrl+S, also while the game runs: the timing of the steps and the playing speed
 follow the new keys by themselves. A step back works the same way with **Moving: backward**.
 
 **If the feet slide**, the step covers less ground than the robot moves: Strata plays a clip at up to twice its own
-speed, and **Use for Movement** says how far that goes. The step of the table takes a second and covers about 1.3 m a second
-at twice its speed, and the aiming robot moves 1.9 m a second. So either key the poses at the frames 0, 4, 8, 12 and 16, with the last
-keys moved from frame 24 to 16, or lower **Strafe Speed** in the Inspector of the **Player** (its Third Person Player
-script) to 1.3. Lowering the hips (the bone `Body`) while the feet are apart lets them step wider, too.
+speed, and **Use for Movement** says how many metres a second that makes. There are three ways out:
 
-**To look at a direction without playing**, select the character, open **Parameters** beside its graph and drag `Side` in the
-Preview column with the Scene tab in front.
+- **A wider step:** lower the hips (the bone `Body`) while the feet are apart.
+- **A quicker step:** in the Dope Sheet, go to frame 0, select all keys and scale them together (**S**; it works from the frame you are
+  at). Then set the scene's end frame to the last key.
+- **A slower character:** for the sample, **Strafe Speed** in the Inspector of the **Player** (its Third Person Player script).
+  Another script says it where it moves the character, in the speed it gives `Move`.
+
+**To look at a direction without playing**, press **Show the Graph** in the answer (or **Edit Graph** in the graph's Asset tab),
+select the character, open the graph's **Parameters** and drag `Side` in the Preview column with the Scene tab in front.
 
 ## When the player's script never lets it strafe
 
@@ -67,21 +72,28 @@ Copies of the sample made before 0.11.0 have such a script, and so have many gam
 to do about it, and so does the Animation Graph panel once it has seen the character in the running game:
 
 - **Update the Player Script** appears while nobody has changed the sample's script. One click gives the project the
-  sample's player of today and the input action **Aim**. Undo takes it back, and the old files also go to the project's trash
-  (`.strata/Trash`).
+  sample's player of today and the input action **Aim**. A game that is running gets the new script a moment later, once it is
+  built. Undo takes it back, and the old files also go to the project's trash (`.strata/Trash`).
 - **Show Me the Lines** is for a script you changed or wrote. It shows the lines below with **Copy**, **Open the Script**, which
   opens your code editor where the script turns the character, and **Add the Aim Action**.
 
 Paste the lines at the end of `OnUpdate`, after the script has turned the character:
 
 ```cpp
-	// While Aim is held the character faces where the camera looks, so it steps to the side and back.
-	if (Strata::Input::IsActionDown("Gameplay/Aim"))
+	// While Aim is held the character turns to where the camera looks, so it steps to the side and back.
+	static float s_Aim = 0.0f; // How far it has turned there, 0 to 1: a sixth of a second each way
+	const bool aims = Strata::Input::IsActionDown("Gameplay/Aim");
+	s_Aim = glm::clamp(s_Aim + (aims ? 6.0f : -6.0f) * Strata::Time::GetDeltaTime(), 0.0f, 1.0f);
+	if (s_Aim > 0.0f)
 	{
 		const glm::vec3 view = Strata::Scene::GetPrimaryCamera().GetTransform().GetForward();
-		GetTransform().SetWorldRotation(glm::angleAxis(glm::atan(-view.x, -view.z), glm::vec3(0.0f, 1.0f, 0.0f)));
+		const glm::quat ahead = glm::angleAxis(glm::atan(-view.x, -view.z), glm::vec3(0.0f, 1.0f, 0.0f));
+		GetTransform().SetWorldRotation(glm::slerp(GetTransform().GetWorldRotation(), ahead, s_Aim));
 	}
 ```
+
+While it aims, let the character move no faster than its steps reach, or its feet slide: the dialog says how fast that is with
+your clips. It is the speed your script gives `Move`, and the lines cannot change it.
 
 **Play** builds the script. **Aim** is on the right mouse button and the gamepad's left trigger; other controls are in **Project
 Settings > Input Actions**. How clips and directions work together is in
@@ -94,7 +106,7 @@ Animation...**. Give it a name, or say what it is for, which fills one in and of
 one side. Choose the pose it starts in and press **Pose in Blender**. Blender opens on the new clip in Pose Mode. Pose, press
 **I** to key, and **Ctrl+S**.
 
-The clip lasts one second: move its last keys in the Dope Sheet to make it longer or shorter. The dialog then has a **Play**
+The clip lasts a second, or two thirds of one for a step: move its last keys in the Dope Sheet to make it longer or shorter. The dialog then has a **Play**
 button for it, and the model's Asset tab says **New, not used yet** until a scene, a graph or another asset uses the clip.
 **New Animation from This Pose...** in the Clip Timeline's **Blender** menu starts it in the pose at the playhead.
 
@@ -155,9 +167,8 @@ clip, and parts of its body can swap places
    same name.
 4. **Make the other side.** In the tab's list **Clips**, right-click your `StrafeLeft`, choose **Add Mirrored Clip...** and
    press **Add**.
-5. **Use them.** **New, not used yet** in the same tab has **Use for Movement**, as in step 5
-   [above](#make-the-robot-strafe). A clip that a graph or a clip setup played before is not listed there: click it in
-   **Clips** and press **Use for Movement** in its own tab. In a copy of the sample made before 0.11.0, press
+5. **Use them.** In the same list, right-click either of the two and choose **Use for Movement**: the other side goes along, as
+   in step 5 [above](#make-the-robot-strafe). In a copy of the sample made before 0.11.0, press
    [**Update the Player Script**](#when-the-players-script-never-lets-it-strafe) in what it answers.
 
 From then on **Edit in Blender** opens that `.blend`, and Ctrl+S is all it takes. Do not export from it any more.

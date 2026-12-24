@@ -1,7 +1,5 @@
 #pragma once
 
-#include "UI/UseForMovement.h"
-
 #include <Strata/Asset/AssetTypes.h>
 #include <Strata/Core/Base.h>
 #include <Strata/Core/UUID.h>
@@ -19,7 +17,7 @@ namespace Strata
 
 	// New Animation...: what the clip is for (it need not say) fills in its name and whether a mirrored one comes with it, then Pose
 	// in Blender (blender.newClip). It stays open while the person poses, and shows the clip once a save brought it, with Use for
-	// Movement for one that steps, and with Play, which closes it: the character plays behind it.
+	// Movement for one that steps (whose dialog takes its place) and with Play, which closes it: the character plays behind it.
 	class NewAnimationDialog
 	{
 	public:
@@ -79,7 +77,6 @@ namespace Strata
 		std::string m_FilledMirrorName;
 		Phase m_Phase = Phase::Form;
 		Ref<Answer> m_Answer;
-		UseForMovementButton m_UseForMovement;
 	};
 
 	// Asks for the name of a clip: its new one (clip.rename), or that of a mirrored one (clip.mirror).

@@ -7,6 +7,9 @@
 #include "Editor/ScriptProject.h"
 #include "Editor/ScriptSources.h"
 
+#include <Strata/Animation/AnimationController.h>
+#include <Strata/Asset/AssetManager.h>
+#include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/Log.h>
 #include <Strata/Core/StringUtils.h>
@@ -566,7 +569,8 @@ namespace Strata
 			"character of the edited scene that plays the controller, and on what is above it. Returns strafes (a script of it reads the action), "
 			"file (relative to the project; null when none was found), class and line (where the script turns the character), canUpdate (the file is "
 			"the Third-Person sample's player of an earlier release, unchanged: script.updatePlayer), hasAimMap and hasAimAction (inputActions.setAction "
-			"adds it) and lines (C++ for the end of the script's OnUpdate).",
+			"adds it), controls (its bindings), reach (how fast the character may move aside without its feet sliding, metres per second, by the "
+			"clips in the graph; null when it is not known) and lines (C++ for the end of the script's OnUpdate).",
 			ObjectSchema({ { "controller", AssetSchema("The animation graph controller the character plays: handle or path. Default: the sample's player script") } }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
@@ -576,11 +580,14 @@ namespace Strata
 				const AssetHandle controller = arguments.Has("controller") ? ResolveAsset(context, arguments, "controller", AssetType::AnimationController) : UUID::Null();
 				if (!arguments.IsValid())
 					return arguments.Fail();
+				if (controller.IsValid() && !AssetManager::LoadAssetSync<AnimationController>(controller))
+					return EditorCommandResult::Fail(fmt::format("Loading the controller failed: {}", context.GetAssetManager()->GetAssetError(controller)));
 				const PlayerStrafe strafe = PlayerStrafe::Find(context, controller);
 				const bool found = !strafe.File.empty();
 				return EditorCommandResult::Ok({ { "strafes", strafe.Strafes }, { "file", found ? nlohmann::json(strafe.File) : nlohmann::json(nullptr) },
 					{ "class", found ? nlohmann::json(strafe.Class) : nlohmann::json(nullptr) }, { "line", strafe.Line }, { "canUpdate", strafe.CanUpdate },
-					{ "hasAimMap", strafe.HasAimMap }, { "hasAimAction", strafe.HasAimAction }, { "lines", PlayerStrafe::c_Lines } });
+					{ "hasAimMap", strafe.HasAimMap }, { "hasAimAction", strafe.HasAimAction }, { "controls", strafe.AimControls },
+					{ "reach", strafe.Reach > 0.0f ? FloatToJson(strafe.Reach) : nlohmann::json(nullptr) }, { "lines", PlayerStrafe::c_Lines } });
 			}, EditorCommandKind::Query });
 
 		registry.Register({ "script.updatePlayer",

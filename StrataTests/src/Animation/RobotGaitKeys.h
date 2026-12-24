@@ -117,7 +117,20 @@ namespace Strata::Tests
 		REQUIRE(FileSystem::WriteText(project, JsonUtils::Dump(*document, 1, '\t')));
 	}
 
-	// Puts clips beside the robot of a copy of the Third-Person sample.
+	// Adds clips to those the sample's robot has beside it.
+	inline void AddRobotClips(const std::filesystem::path& sample, std::vector<ModelClip> clips)
+	{
+		const std::filesystem::path path = sample / "Assets" / "Models" / "Robot" / "RobotExpressive.glb.stkeys";
+		const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(path);
+		REQUIRE(bytes);
+		std::optional<ModelClipFile> file = ModelClipFile::Deserialize(*bytes);
+		REQUIRE(file);
+		for (ModelClip& clip : clips)
+			file->Clips.push_back(std::move(clip));
+		REQUIRE(FileSystem::WriteBytes(path, file->Serialize()));
+	}
+
+	// Puts clips beside the robot of a copy of the Third-Person sample, in place of all it has there.
 	inline void WriteRobotClips(const std::filesystem::path& sample, std::vector<ModelClip> clips)
 	{
 		ModelClipFile file;

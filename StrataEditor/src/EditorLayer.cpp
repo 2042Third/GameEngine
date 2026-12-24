@@ -1255,6 +1255,7 @@ namespace Strata
 		m_NewScriptDialog.Draw(panelContext);
 		m_NewAnimationDialog.Draw(panelContext);
 		m_ClipNameDialog.Draw(panelContext);
+		m_UseForMovementDialog.Draw(panelContext);
 		m_PreferencesDialog.Draw(panelContext, m_SettingsPages);
 		m_KeymapWindow.Draw(panelContext);
 		m_ActionSearch.Draw(panelContext);
@@ -1757,6 +1758,11 @@ namespace Strata
 	void EditorLayer::ShowClipNameDialog(AssetHandle clip, bool mirror)
 	{
 		m_ClipNameDialog.Open(clip, mirror);
+	}
+
+	void EditorLayer::ShowUseForMovement(std::vector<AssetHandle> clips)
+	{
+		m_UseForMovementDialog.Open(std::move(clips));
 	}
 
 	void EditorLayer::RunCommand(std::string_view name, const nlohmann::json& parameters)

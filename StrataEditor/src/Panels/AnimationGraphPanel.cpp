@@ -252,6 +252,11 @@ namespace Strata
 				"They show once its script moves it without turning it, for example while it aims", colors.Info);
 			m_StrafeHelp.Draw(context, "AnimationGraph.Strafe", m_State->GetController());
 		}
+		else if (m_StrafeHelp.IsFollowing(m_State->GetController()))
+		{
+			// The hint goes as the new script is loaded; what the person then does is still to say.
+			m_StrafeHelp.Draw(context, "AnimationGraph.Strafe", m_State->GetController());
+		}
 		if (IsRootGraphEmpty(resolved->Document))
 			DrawStartFromClips(context, resolved->Document);
 		// A Clip node's menu offers its clip, or that of the clip setup it names.

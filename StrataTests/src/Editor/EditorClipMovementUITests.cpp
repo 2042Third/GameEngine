@@ -2,6 +2,8 @@
 
 #include "Animation/RobotGaitKeys.h"
 #include "Editor/HarnessEditor.h"
+#include "Editor/SampleImports.h"
+#include "Scripting/ScriptTestUtils.h"
 #include "TestHelpers.h"
 
 #include "Editor/AnimationGraphNavigation.h"
@@ -17,6 +19,8 @@
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/FileSystem.h>
+#include <Strata/Core/JsonUtils.h>
+#include <Strata/Project/Project.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
@@ -29,6 +33,8 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -58,14 +64,25 @@ namespace
 		editor.Frames(3);
 	}
 
-	std::filesystem::path MakeProject()
+	// `today`: the sample as it is; else one made with 0.10.0.
+	std::filesystem::path MakeProject(bool today = false)
 	{
 		std::string error;
 		const std::filesystem::path project = CopySampleProject("ThirdPerson", &error);
 		REQUIRE_MESSAGE(!project.empty(), error);
-		MakeOlderThirdPerson(project);
-		WriteRobotClips(project, { CreateRobotGait("StrafeLeft", { .Velocity = glm::vec2(2.5f, 0.0f), .Lift = 0.4f }), CreateMirroredClip("StrafeRight", "StrafeLeft"),
-			CreateRobotGait("Unfinished", { .Velocity = glm::vec2(2.5f, 0.0f), .Lift = 0.4f, .Cut = 0.7f }) });
+		std::vector<ModelClip> clips = { CreateRobotGait("StrafeLeft", { .Velocity = glm::vec2(2.5f, 0.0f), .Lift = 0.4f }), CreateMirroredClip("StrafeRight", "StrafeLeft"),
+			CreateRobotGait("Unfinished", { .Velocity = glm::vec2(2.5f, 0.0f), .Lift = 0.4f, .Cut = 0.7f }) };
+		if (today)
+		{
+			clips.push_back(CreateRobotGait("Stride", { .Velocity = glm::vec2(0.0f, 3.9f), .Lift = 0.4f }));
+			AddRobotClips(project, std::move(clips));
+		}
+		else
+		{
+			MakeOlderThirdPerson(project);
+			WriteRobotClips(project, std::move(clips));
+		}
+		SampleImports::Give(project);
 		return project;
 	}
 
@@ -74,6 +91,7 @@ namespace
 		editor.Run("scene.open", { { "scene", "Scenes/Course.stscene" } });
 		REQUIRE(editor.FramesUntil([&]() { return !editor.Context().IsSceneLoading(); }));
 		LoadAllAssets(*editor.Context().GetAssetManager());
+		SampleImports::Keep(editor.Context().GetProject()->GetProjectDirectory());
 	}
 
 	// Shows a clip of the robot in the Asset tab, once it says what the clip's feet do.
@@ -102,11 +120,17 @@ TEST_SUITE("Editor.UI.AnimationGraph.Movement")
 		// In metres, at the size of the scene's robot (2.5 of its units at a scale of 0.4).
 		CHECK(ProbeText("AssetInspector.Clip.Steps").find("Steps left, covering 1.00 m a second at the size of '") != std::string::npos);
 		REQUIRE(editor.Click("AssetInspector.UseForMovement"));
-		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.UseForMovement.Result").has_value(); }));
-		CHECK(ProbeText("AssetInspector.UseForMovement.Result").find("StrafeLeft plays while the character moves left, at 2.00 times its own speed") != std::string::npos);
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.Result").has_value(); }));
+		// One side asked for its other: the mirror image comes along where nothing steps that way yet.
+		CHECK(ProbeText("UseForMovement.Result") == "StrafeLeft plays while the character moves left and StrafeRight while it moves right.");
+		CHECK_FALSE(UI::ItemProbe::Find("UseForMovement.OtherSide").has_value());
+		CHECK(ProbeText("UseForMovement.Details").find("StrafeLeft plays at 2.00 times its own speed") != std::string::npos);
+		CHECK(ProbeText("UseForMovement.Details").find("They are part of the state 'Move' now") != std::string::npos);
+		CHECK(ProbeText("UseForMovement.Undo") == "Undo takes it back.");
 		CHECK(editor.Context().GetUndoStack().CanUndo());
-		REQUIRE(editor.Click("AssetInspector.UseForMovement.ShowGraph"));
+		REQUIRE(editor.Click("UseForMovement.ShowGraph"));
 		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AnimationGraph.Show.AnimationGraphProperties").has_value(); }));
+		CHECK_FALSE(UI::ItemProbe::Find("UseForMovement.Result").has_value());
 		CHECK(editor.Context().GetInspectedAsset() == graph);
 		// Where the clip is: its node selected in the state's graph.
 		AnimationGraphPanel* shown = editor.Layer->GetPanels().Get<AnimationGraphPanel>(EditorPanels::c_AnimationGraph);
@@ -211,8 +235,8 @@ TEST_SUITE("Editor.UI.AnimationGraph.Movement")
 		for (int way = 0; !isHinted() && std::chrono::steady_clock::now() < deadline; way++)
 			walk(0.5f, way % 8 < 4 ? -ahead : ahead, way % 8 < 4 ? -ahead : ahead);
 		CHECK(isHinted());
-		// With what to do about it: lines only, as the test took the sample's player off the character.
-		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.Strafe.Update").has_value());
+		// With what to do about it. The test took the sample's player off the character: it is known by its name.
+		CHECK(UI::ItemProbe::Find("AnimationGraph.Strafe.Update").has_value());
 		CHECK(UI::ItemProbe::Find("AnimationGraph.Strafe.ShowLines").has_value());
 		const uint64_t toast = findToast();
 		CHECK(toast != 0);
@@ -246,15 +270,14 @@ TEST_SUITE("Editor.UI.AnimationGraph.Movement")
 		CHECK(ProbeText("AssetInspector.Note.unused").find("StrafeLeft") != std::string::npos);
 		editor.Frames(3);
 		REQUIRE(editor.Click("AssetInspector.Note.unused.use"));
-		const std::string popup = "AssetInspector.Note.unused.use";
+		const std::string popup = "UseForMovement";
 		REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find(popup + ".Result").has_value(); }));
 		// Both sides at once, and not the clip that does not repeat.
-		CHECK(ProbeText(popup + ".Result").find("StrafeLeft plays while the character moves left") != std::string::npos);
-		CHECK(ProbeText(popup + ".Result").find("StrafeRight plays while the character moves right") != std::string::npos);
-		CHECK(ProbeText(popup + ".Result").find("Unfinished") == std::string::npos);
-		// The note has only that one now, which nothing said is a step, and the popup stays.
-		REQUIRE(editor.FramesUntil([&]() { return !UI::ItemProbe::Find(popup).has_value(); }));
+		CHECK(ProbeText(popup + ".Result") == "StrafeLeft plays while the character moves left and StrafeRight while it moves right.");
+		// The note's button is for the others now, and the dialog stays.
+		REQUIRE(editor.FramesUntil([]() { return ProbeText("AssetInspector.Note.unused").find("StrafeLeft") == std::string::npos; }));
 		CHECK(UI::ItemProbe::Find(popup + ".Result").has_value());
+		CHECK(ProbeText(popup + ".Strafe.Why").find("always turns the robot to where it walks") != std::string::npos);
 
 		// The lines first, as for a script somebody changed.
 		REQUIRE(UI::ItemProbe::Find(popup + ".Strafe.Update").has_value());
@@ -264,9 +287,11 @@ TEST_SUITE("Editor.UI.AnimationGraph.Movement")
 		CHECK(ProbeText(popup + ".Strafe.Where").find("at the end of OnUpdate in Scripts/ThirdPersonPlayer.cpp (the class ThirdPersonPlayer)") != std::string::npos);
 		REQUIRE(editor.Click(popup + ".Strafe.Copy"));
 		CHECK(std::string(ImGui::GetClipboardText()) == std::string(PlayerStrafe::c_Lines));
+		// The lines cannot hold the character back: how fast its new steps reach is told.
+		CHECK(ProbeText(popup + ".Strafe.Reach").find("2.0 m a second with these clips") != std::string::npos);
 		REQUIRE(editor.Click(popup + ".Strafe.AddAim"));
 		REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find(popup + ".Strafe.HasAim").has_value(); }));
-		CHECK(ProbeText(popup + ".Strafe.HasAim").find("Mouse/Right, Gamepad/LeftTrigger+") != std::string::npos);
+		CHECK(ProbeText(popup + ".Strafe.HasAim").find("the right mouse button or the left trigger") != std::string::npos);
 		REQUIRE(editor.Click(popup + ".Strafe.Close"));
 		REQUIRE(editor.FramesUntil([&]() { return !UI::ItemProbe::Find(popup + ".Strafe.Copy").has_value(); }));
 
@@ -274,12 +299,15 @@ TEST_SUITE("Editor.UI.AnimationGraph.Movement")
 		const std::optional<std::string> before = FileSystem::ReadText(code);
 		REQUIRE(editor.Click(popup + ".Strafe.Update"));
 		REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find(popup + ".Strafe.Ready").has_value(); }));
-		CHECK(ProbeText(popup + ".Strafe.Ready").find("hold Aim") != std::string::npos);
+		CHECK(ProbeText(popup + ".Strafe.Ready") == "In the game, hold the right mouse button or the left trigger (Aim) and walk to the side or back.");
+		CHECK(UI::ItemProbe::Find(popup + ".Strafe.Updated").has_value());
+		CHECK(ProbeText(popup + ".Undo") == "Undo takes the script back first, then the clips.");
 		CHECK_FALSE(UI::ItemProbe::Find(popup + ".Strafe.ShowLines").has_value());
 		CHECK(FileSystem::ReadText(code) != before);
 		editor.Run("edit.undo");
 		CHECK(FileSystem::ReadText(code) == before);
 		REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find(popup + ".Strafe.Update").has_value(); }));
+		CHECK_FALSE(UI::ItemProbe::Find(popup + ".Strafe.Updated").has_value());
 		// The graph is a click away.
 		REQUIRE(editor.Click(popup + ".ShowGraph"));
 		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AnimationGraph.Show.AnimationGraphProperties").has_value(); }));
@@ -296,9 +324,9 @@ TEST_SUITE("Editor.UI.AnimationGraph.Movement")
 		Inspect(editor, "StrafeLeft");
 		CHECK(ProbeText("AssetInspector.Clip.Steps").find("Steps left, covering 2.50 of the model's units a second") != std::string::npos);
 		REQUIRE(editor.Click("AssetInspector.UseForMovement"));
-		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.UseForMovement.Result").has_value(); }));
-		CHECK(ProbeText("AssetInspector.UseForMovement.Result").find("No character in the scene") != std::string::npos);
-		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.UseForMovement.ShowGraph").has_value());
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.Result").has_value(); }));
+		CHECK(ProbeText("UseForMovement.Result").find("No character in the scene") != std::string::npos);
+		CHECK_FALSE(UI::ItemProbe::Find("UseForMovement.ShowGraph").has_value());
 		ClosePopup(editor);
 
 		// A clip that cannot move anything: the reason stands in the tab and the button takes no click.
@@ -317,23 +345,154 @@ TEST_SUITE("Editor.UI.AnimationGraph.Movement")
 		const auto choose = [&]()
 		{
 			REQUIRE(editor.Click("AssetInspector.UseForMovement"));
-			REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.UseForMovement.Controller.Second").has_value(); }));
-			CHECK(UI::ItemProbe::Find("AssetInspector.UseForMovement.Controller.Robot").has_value());
-			REQUIRE(editor.Click("AssetInspector.UseForMovement.Controller.Second"));
+			REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.Controller.Second").has_value(); }));
+			CHECK(UI::ItemProbe::Find("UseForMovement.Controller.Robot").has_value());
+			REQUIRE(editor.Click("UseForMovement.Controller.Second"));
 			editor.Frames(3);
 		};
 		choose();
-		CHECK(ProbeText("AssetInspector.UseForMovement.Result").find("It is part of the state 'Moving' now") != std::string::npos);
+		CHECK(ProbeText("UseForMovement.Details").find("They are part of the state 'Moving' now") != std::string::npos);
 		CHECK(getDocument("Animations/Robot.stanimator") == first);
 		const nlohmann::json second = getDocument("Animations/Second.stanimator");
 		CHECK(second["Graph"]["Nodes"].size() == 1);
-		ClosePopup(editor);
-		// The same clip again: a toast says why not, the popup goes.
+		REQUIRE(editor.Click("UseForMovement.Close"));
+		editor.Frames(3);
+		CHECK_FALSE(UI::ItemProbe::Find("UseForMovement.Result").has_value());
+		// The same clip again: a toast says why not, the dialog goes.
 		editor.Context().GetNotifications().Clear();
 		choose();
-		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.UseForMovement.Result").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("UseForMovement.Result").has_value());
 		REQUIRE(editor.Context().GetNotifications().GetActive().size() == 1);
 		CHECK(editor.Context().GetNotifications().GetActive()[0].Message.find("already moves with 'StrafeLeft'") != std::string::npos);
 		CHECK(getDocument("Animations/Second.stanimator") == second);
+	}
+
+	TEST_CASE("One side of today's sample replaced: the other keeps the sample's step until Use StrafeRight Too, and a step ahead asks nothing of the script")
+	{
+		EditorOptions options;
+		options.ProjectPath = MakeProject(true);
+		HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f }, options);
+		OpenCourse(editor);
+		Inspect(editor, "StrafeLeft");
+		REQUIRE(editor.Click("AssetInspector.UseForMovement"));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.OtherSide").has_value(); }));
+		CHECK(ProbeText("UseForMovement.Result") == "StrafeLeft plays while the character moves left, in place of StepLeft.");
+		CHECK_FALSE(UI::ItemProbe::Find("UseForMovement.Note.0").has_value());
+		// The sample's player strafes: nothing is asked but to hold the button.
+		CHECK(ProbeText("UseForMovement.Strafe.Ready").find("hold the right mouse button") != std::string::npos);
+		editor.Frames(3);
+		REQUIRE(editor.Click("UseForMovement.OtherSide"));
+		REQUIRE(editor.FramesUntil([]() { return !UI::ItemProbe::Find("UseForMovement.OtherSide").has_value(); }));
+		CHECK(ProbeText("UseForMovement.Result") == "StrafeRight plays while the character moves right, in place of StepRight.");
+		REQUIRE(editor.Click("UseForMovement.Close"));
+		editor.Frames(3);
+
+		// Ahead: any script moves a character so.
+		Inspect(editor, "Stride");
+		REQUIRE(editor.Click("AssetInspector.UseForMovement"));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.Result").has_value(); }));
+		CHECK(ProbeText("UseForMovement.Result") == "Stride plays while the character moves forward, in place of Walking.");
+		for (const char* probe : { ".Why", ".Ready", ".Update", ".ShowLines", ".AddAim" })
+			CHECK_FALSE(UI::ItemProbe::Find(std::string("UseForMovement.Strafe") + probe).has_value());
+		// And the game is a click away.
+		editor.Frames(3);
+		REQUIRE(editor.Click("UseForMovement.Play"));
+		REQUIRE(editor.FramesUntil([&]() { return editor.Context().IsPlaying() || editor.Context().GetScriptBuilder().IsRunning(); }));
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("UseForMovement.Result").has_value());
+		editor.Context().CancelScriptBuild();
+		editor.Context().Stop();
+	}
+
+	TEST_CASE("Lines somebody pasted into a changed script are noticed, and the action Aim they read is added at a click, its map with it")
+	{
+		for (const bool hasMap : { true, false })
+		{
+			CAPTURE(hasMap);
+			EditorOptions options;
+			options.ProjectPath = MakeProject();
+			const std::filesystem::path code = options.ProjectPath / "Scripts" / "ThirdPersonPlayer.cpp";
+			const std::string changed = *FileSystem::ReadText(code) + "// A change of my own\n";
+			REQUIRE(FileSystem::WriteText(code, changed));
+			if (!hasMap)
+			{
+				const std::filesystem::path project = options.ProjectPath / "ThirdPerson.stproj";
+				std::optional<nlohmann::json> document = JsonUtils::Parse(*FileSystem::ReadText(project));
+				REQUIRE(document);
+				nlohmann::json& maps = document->at("Settings").at("Input.Actions").at("Value").at("Maps");
+				REQUIRE(std::erase_if(maps.get_ref<nlohmann::json::array_t&>(), [](const nlohmann::json& map) { return map.at("Name") == "Gameplay"; }) == 1);
+				REQUIRE(FileSystem::WriteText(project, JsonUtils::Dump(*document, 1, '\t')));
+			}
+			HarnessEditor editor({ ImVec2(1600.0f, 1200.0f), 1.0f }, options);
+			OpenCourse(editor);
+			Inspect(editor, "StrafeLeft");
+			REQUIRE(editor.Click("AssetInspector.UseForMovement"));
+			REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.Strafe.ShowLines").has_value(); }));
+			CHECK_FALSE(UI::ItemProbe::Find("UseForMovement.Strafe.Update").has_value());
+			editor.Frames(3);
+			REQUIRE(editor.Click("UseForMovement.Strafe.ShowLines"));
+			REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.Strafe.Copy").has_value(); }));
+			editor.Frames(3);
+			REQUIRE(editor.Click("UseForMovement.Strafe.Close"));
+			REQUIRE(editor.FramesUntil([]() { return !UI::ItemProbe::Find("UseForMovement.Strafe.Copy").has_value(); }));
+
+			// In another program, which tells the editor nothing. The person comes back with the mouse.
+			REQUIRE(FileSystem::WriteText(code, changed + "/*\n" + std::string(PlayerStrafe::c_Lines) + "*/\n"));
+			const std::optional<UI::ItemProbe::Item> result = UI::ItemProbe::Find("UseForMovement.Result");
+			REQUIRE(result);
+			editor.Harness.MoveMouse(result->GetCenter());
+			REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.Strafe.AddAim").has_value(); }, std::chrono::seconds(30)));
+			CHECK(ProbeText("UseForMovement.Strafe.Why").find("reads the input action Aim (Gameplay/Aim)") != std::string::npos);
+			editor.Frames(3);
+			REQUIRE(editor.Click("UseForMovement.Strafe.AddAim"));
+			REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.Strafe.Ready").has_value(); }));
+			CHECK(ProbeText("UseForMovement.Strafe.Ready").find("hold the right mouse button or the left trigger (Aim)") != std::string::npos);
+			CHECK_FALSE(UI::ItemProbe::Find("UseForMovement.Strafe.Updated").has_value()); // Nobody updated anything
+		}
+	}
+
+	TEST_CASE("The script updated while the game runs is built for it, and the graph's panel says when the game has it, or why not")
+	{
+		EditorOptions options;
+		options.ProjectPath = MakeProject();
+		ScriptBuildSettings build = ScriptBuildSettings::GetEngineDefaults();
+		build.CMake = GetTestExecutablePath();
+		options.ScriptBuild = build;
+		const std::filesystem::path module = [&]()
+		{
+			const Ref<Project> project = Project::Load(options.ProjectPath / "ThirdPerson.stproj");
+			REQUIRE(project);
+			return project->GetScriptModulePath();
+		}();
+		// A module stands in for the project's built one: which classes it has plays no part here.
+		REQUIRE(FileSystem::CreateDirectories(module.parent_path()));
+		REQUIRE(FileSystem::Copy(GetTestScriptModule(STRATA_TEST_SCRIPTS_API), module));
+		HarnessEditor editor({ ImVec2(1600.0f, 1200.0f), 1.0f }, options);
+		OpenCourse(editor);
+		editor.Run("play.start", { { "build", false } });
+		Inspect(editor, "StrafeLeft");
+		REQUIRE(editor.Click("AssetInspector.UseForMovement"));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.Strafe.Update").has_value(); }));
+		CHECK_FALSE(UI::ItemProbe::Find("UseForMovement.Play").has_value()); // It plays
+		editor.Frames(3);
+
+		// The build fails first: the game keeps its old script, and the person is told so.
+		{
+			ScopedEnvironmentVariable fakeCMake("STRATA_TEST_FAKE_CMAKE", "fail");
+			REQUIRE(editor.Click("UseForMovement.Strafe.Update"));
+			REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.Strafe.Building").has_value(); }));
+			REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.Strafe.BuildFailed").has_value(); }, std::chrono::seconds(60)));
+			CHECK_FALSE(UI::ItemProbe::Find("UseForMovement.Strafe.Ready").has_value());
+			CHECK(UI::ItemProbe::Find("UseForMovement.Strafe.Problems").has_value());
+		}
+		{
+			ScopedEnvironmentVariable fakeCMake("STRATA_TEST_FAKE_CMAKE", "succeed");
+			editor.Frames(3);
+			REQUIRE(editor.Click("UseForMovement.Strafe.Build"));
+			REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.Strafe.Ready").has_value(); }, std::chrono::seconds(60)));
+			CHECK(ProbeText("UseForMovement.Strafe.Ready").find("The running game has it: hold the right mouse button") != std::string::npos);
+		}
+		CHECK(editor.Context().IsPlaying());
+		editor.Run("play.stop");
 	}
 }
