@@ -167,6 +167,22 @@ TEST_SUITE("GPU.Renderer")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("The device reports its type and its largest device-local heap")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const GraphicsDeviceInfo& info = gpu.GetDevice().GetInfo();
+		MESSAGE(info.AdapterName << ": type " << static_cast<int>(info.Type) << ", largest heap " << info.LargestVideoMemoryHeap << " bytes, all " << info.DedicatedVideoMemory);
+		VkPhysicalDevice physicalDevice = gpu.GetNvrhiDevice()->getNativeObject(nvrhi::ObjectTypes::VK_PhysicalDevice);
+		VkPhysicalDeviceProperties properties = {};
+		VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceProperties(physicalDevice, &properties);
+		CHECK((info.Type == GraphicsDeviceType::Discrete) == (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU));
+		CHECK((info.Type == GraphicsDeviceType::Integrated) == (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU));
+		CHECK(info.LargestVideoMemoryHeap > 0);
+		CHECK(info.LargestVideoMemoryHeap <= info.DedicatedVideoMemory);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("The device has ray queries and clip distances exactly where the driver offers them, and says why it lacks ray queries")
 	{
 		Tests::GPUContext gpu;

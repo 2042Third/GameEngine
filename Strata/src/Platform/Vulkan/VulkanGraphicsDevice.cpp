@@ -5,6 +5,7 @@
 #include "Platform/Vulkan/VulkanBindlessSupport.h"
 #include "Platform/Vulkan/VulkanDebugMessages.h"
 #include "Platform/Vulkan/VulkanDeviceFault.h"
+#include "Platform/Vulkan/VulkanDeviceKind.h"
 #include "Platform/Vulkan/VulkanLoader.h"
 #include "Platform/Vulkan/VulkanPresentation.h"
 #include "Platform/Vulkan/VulkanRayTracingSupport.h"
@@ -776,14 +777,9 @@ namespace Strata
 
 			VkPhysicalDeviceMemoryProperties memoryProperties;
 			dispatch.vkGetPhysicalDeviceMemoryProperties(physicalDevice, &memoryProperties);
-			uint64_t dedicatedMemory = 0;
-			for (uint32_t heap = 0; heap < memoryProperties.memoryHeapCount; heap++)
-			{
-				if (memoryProperties.memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
-					dedicatedMemory += memoryProperties.memoryHeaps[heap].size;
-			}
+			const DeviceLocalMemory memory = GetDeviceLocalMemory(memoryProperties);
 
-			int64_t score = static_cast<int64_t>(dedicatedMemory >> 20);
+			int64_t score = static_cast<int64_t>(memory.Total >> 20);
 			if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
 				score += 1'000'000;
 			else if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
@@ -797,8 +793,9 @@ namespace Strata
 			m_GraphicsFamily = graphicsFamily;
 			m_Info.AdapterName = properties.deviceName;
 			m_Info.DriverVersion = FormatDriverVersion(properties.vendorID, properties.driverVersion);
-			m_Info.DedicatedVideoMemory = dedicatedMemory;
-			m_Info.IsDiscreteGPU = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+			m_Info.Type = GetGraphicsDeviceType(properties.deviceType);
+			m_Info.DedicatedVideoMemory = memory.Total;
+			m_Info.LargestVideoMemoryHeap = memory.LargestHeap;
 			m_Info.SupportsBCCompression = features.features.textureCompressionBC == VK_TRUE;
 			m_Info.SupportsWireframe = features.features.fillModeNonSolid == VK_TRUE;
 			m_Info.SupportsExtendedStorageFormats = features.features.shaderStorageImageExtendedFormats == VK_TRUE;

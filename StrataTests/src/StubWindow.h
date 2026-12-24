@@ -57,6 +57,7 @@ namespace Strata::Tests
 		uint32_t GetHeight() const override { return Height; }
 		glm::uvec2 GetFramebufferSize() const override { return Framebuffer; }
 		float GetContentScale() const override { return ContentScale; }
+		glm::uvec2 GetDisplayResolution() const override { return Display; }
 		void SetEventCallback(const EventCallbackFn& callback) override { m_EventCallback = callback; }
 		void SetVSync(bool enabled) override;
 		bool IsVSync() const override { return VSync; }
@@ -83,6 +84,7 @@ namespace Strata::Tests
 		uint32_t Height = 720;
 		glm::uvec2 Framebuffer = glm::uvec2(1280, 720);
 		float ContentScale = 1.0f;
+		glm::uvec2 Display = glm::uvec2(1920, 1080);
 		bool Minimized = false;
 		bool Focused = true;
 		bool VSync = true;

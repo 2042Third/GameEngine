@@ -45,6 +45,10 @@ TEST_SUITE("GPU.Window")
 			const Scope<Window> window = Window::Create(specification);
 			REQUIRE(window);
 
+			// The display's pixels, whatever the window's size.
+			CHECK(window->GetDisplayResolution().x > window->GetFramebufferSize().x);
+			CHECK(window->GetDisplayResolution().y > window->GetFramebufferSize().y);
+
 			CHECK(window->GetCursorMode() == CursorMode::Normal);
 			window->SetCursorMode(CursorMode::Hidden);
 			CHECK(window->GetCursorMode() == CursorMode::Hidden);
