@@ -650,7 +650,7 @@ if(TARGET StrataEditor)
 	# --no-ray-tracing makes the device as on a graphics card without ray tracing, which the log says.
 	add_test(NAME StrataEditor.NoRayTracing
 		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:StrataEditor>"
-			"-DARGUMENTS=--headless|--no-automation|--frames|3|--no-ray-tracing" "-DEXPECT=Ray tracing is switched off (--no-ray-tracing)"
+			"-DARGUMENTS=--headless|--no-automation|--frames|3|--no-ray-tracing" "-DEXPECT=Ray tracing is switched off: start without --no-ray-tracing"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataEditor.NoRayTracing PROPERTIES LABELS "gpu" TIMEOUT 60)
 	# Without it the editor asks for ray tracing: a card that has none says something else.
@@ -937,7 +937,7 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 	# --no-ray-tracing makes the device as on a graphics card without ray tracing, which its log says.
 	add_test(NAME StrataRuntime.NoRayTracing
 		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/Build/SmokeGame${CMAKE_EXECUTABLE_SUFFIX}"
-			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--no-ray-tracing" "-DEXPECT=Ray tracing is switched off (--no-ray-tracing)"
+			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--no-ray-tracing" "-DEXPECT=Ray tracing is switched off: start without --no-ray-tracing"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataRuntime.NoRayTracing PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
 	# In a window the perf log also times rendering and presenting, and its Renderer columns count the device's frames,
