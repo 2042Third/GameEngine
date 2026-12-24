@@ -459,7 +459,7 @@ namespace Strata
 				if (request.Create)
 				{
 					const NewClip& wanted = *request.Create;
-					frames = wanted.Frames > 0 ? wanted.Frames : static_cast<uint32_t>(std::max(1.0, std::round(rate)));
+					frames = wanted.Frames > 0 ? wanted.Frames : static_cast<uint32_t>(std::max(1.0, std::round(rate * NewClip::GetLength(wanted.Use))));
 					nlohmann::json create = { { "name", work.NewKey }, { "key", work.NewKey }, { "frames", frames } };
 					if (!work.SendsNumbers)
 						create.update({ { "from", wanted.From }, { "fromFrame", std::round(wanted.Seconds * rate) } });

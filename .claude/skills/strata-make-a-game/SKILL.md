@@ -567,10 +567,12 @@ is each one's regression:
   procedural sky's colors; a camera tour; the export's loading scene with a progress bar.
 - **ThirdPerson**: a character controller whose child is a skinned model (scaled from `asset.info` bounds, turned 180
   degrees: glTF faces +Z) with an animation graph made through commands (upgraded from its first version 1 controller,
-  then `clip.*` and `animgraph.*`: idle, walk and run in a synchronized `Blend1D` over the eased speed, standing and
+  then `clip.*` and `animgraph.*`: idle, walk, run and steps to the sides and back in a synchronized `Blend2D` by the
+  direction it moves in, made from a `Blend1D` by one `animgraph.useClip`; standing and
   running jumps, the running one landing in step, waves and thumbs up on an upper-body layer while it moves, `FootIK`
   with knees for its IK-control feet, `Footstep` events from clip setups reaching scripts on the animator's entity);
-  camera-relative movement with coyote time; a follow camera whose arm a raycast shortens; triggers that collect
+  camera-relative movement with coyote time, facing the camera's way while the action `Aim` is held (a character that
+  always turns to where it walks never strafes); a follow camera whose arm a raycast shortens; triggers that collect
   and launch; a crate the controller pushes; a main menu scene that loads the course (`Game::LoadScene`, the scene as an
   asset field so pruned exports keep it); settings in a save file applied with `Audio::SetMasterVolume`,
   `Game::SetWindowMode` and `Game::SetVSync`, and a Graphics row (Low to Ultra toggles in one group: `Graphics::SetPreset`,

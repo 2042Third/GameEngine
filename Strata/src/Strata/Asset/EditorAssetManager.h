@@ -434,6 +434,9 @@ namespace Strata
 		// moving nothing, without a trash directory, for paths outside the asset directory, the asset directory itself, what
 		// is neither an asset file nor a folder, and while a background save writes a document there.
 		bool MoveToTrash(const std::string& relativePath, TrashedAssets& outTrashed, std::string* outError = nullptr);
+		// Copies files that are no assets (scripts) into a folder of a new trash folder, before they are written over or deleted, so
+		// that the person can still take them back by hand for as long as the trash keeps things.
+		bool KeepInTrash(const std::string& folder, const std::vector<std::filesystem::path>& files, std::string* outError = nullptr);
 		// Puts what MoveToTrash moved back where it was and registers its assets with their handles (imports cached with them
 		// are current again, so nothing is imported anew), then removes the trash folder. Fails, restoring nothing, when
 		// something else is at that place now or the trash folder is gone.

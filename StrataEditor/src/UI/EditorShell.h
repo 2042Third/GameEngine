@@ -117,6 +117,11 @@ namespace Strata
 		virtual void ShowNewAnimationDialog(AssetHandle model, AssetHandle from, float seconds) = 0;
 		// Asks for a clip's new name, or for that of a mirrored clip beside it (ClipNameDialog).
 		virtual void ShowClipNameDialog(AssetHandle clip, bool mirror) = 0;
+		// Use for Movement: puts clips that step into the graph of the character in the scene and says what to do next
+		// (UseForMovementDialog).
+		virtual void ShowUseForMovement(std::vector<AssetHandle> clips) = 0;
+		// Starts the game as Play in the toolbar does: builds the scripts first when they need it, and shows the Game view.
+		virtual void PlayGame() = 0;
 		// Runs a command for the person from a place that has no runner, such as a shared menu; it may answer frames later. A failure
 		// shows as a toast.
 		virtual void RunCommand(std::string_view name, const nlohmann::json& parameters) = 0;

@@ -428,7 +428,7 @@ namespace Strata
 		{
 			next();
 			const std::optional<ClipMotion> motion = ClipMotion::Find(*context.GetAssetManager(), metadata.Handle);
-			m_UseForMovement.Draw(panelContext, "AssetInspector.UseForMovement", std::span(&metadata.Handle, 1), false,
+			UseForMovement::DrawButton(panelContext, "AssetInspector.UseForMovement", std::span(&metadata.Handle, 1),
 				motion && !motion->Facts ? motion->Reason : std::string());
 			next();
 			if (UI::ToolbarButton("AssetInspector.SetUpEvents", Icons::Clapperboard, "Set Up Events", "Make a clip setup (.stclip) of this clip beside its "

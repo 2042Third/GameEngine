@@ -22,6 +22,7 @@
 #include "UI/RecoveryDialog.h"
 #include "UI/ScriptDialogs.h"
 #include "UI/SettingsPages.h"
+#include "UI/UseForMovement.h"
 
 #include <Strata/Core/Base.h>
 #include <Strata/Core/Layer.h>
@@ -211,6 +212,8 @@ namespace Strata
 		void ShowNewScriptDialog() override;
 		void ShowNewAnimationDialog(AssetHandle model, AssetHandle from, float seconds) override;
 		void ShowClipNameDialog(AssetHandle clip, bool mirror) override;
+		void ShowUseForMovement(std::vector<AssetHandle> clips) override;
+		void PlayGame() override { StartPlay(); }
 		void RunCommand(std::string_view name, const nlohmann::json& parameters) override;
 		void PlayClip(AssetHandle clip) override;
 		void ShowPreferencesDialog(const std::string& section) override;
@@ -380,6 +383,7 @@ namespace Strata
 		NewScriptDialog m_NewScriptDialog;
 		NewAnimationDialog m_NewAnimationDialog;
 		ClipNameDialog m_ClipNameDialog;
+		UseForMovementDialog m_UseForMovementDialog;
 		PreferencesDialog m_PreferencesDialog;
 		KeymapWindow m_KeymapWindow;
 		ActionSearch m_ActionSearch;

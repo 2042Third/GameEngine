@@ -373,6 +373,15 @@ TEST_SUITE("Asset.ModelClips")
 			REQUIRE(bytes);
 			REQUIRE(FileSystem::WriteBytes(FileSystem::FromUTF8(FileSystem::ToUTF8(model) + extension), *bytes));
 		}
+		// The clips it ships carry the mark of their version: a new Blender file made of them is told from an edit by it.
+		const std::optional<std::vector<uint8_t>> shipped = FileSystem::ReadBytes(sample / "Assets" / "Models" / "Robot" / "RobotExpressive.glb.stkeys");
+		REQUIRE(shipped);
+		const std::optional<ModelClipFile> steps = ModelClipFile::Deserialize(*shipped, &error);
+		REQUIRE_MESSAGE(steps, error);
+		CHECK(steps->Clips.size() == 3);
+		for (const ModelClip& clip : steps->Clips)
+			CHECK_MESSAGE((clip.Origin == ModelClipOrigin::Blender) != clip.Fingerprint.empty(), clip.Name);
+
 		const Ref<EditorAssetManager> manager = CreateRef<EditorAssetManager>(specification);
 		manager->Scan();
 		const AssetHandle robot = manager->FindAssetByPath("Robot.glb");

@@ -6,6 +6,7 @@
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/PlayerStrafe.h"
 
 #include <Strata/Animation/AnimationClip.h>
 #include <Strata/Animation/AnimationClipSetup.h>
@@ -319,6 +320,7 @@ namespace Strata
 			}
 			const std::string use = arguments.GetString("as");
 			request.State = arguments.GetString("state", "");
+			request.Beside = arguments.GetBool("beside", false);
 			const nlohmann::json& clips = parameters.contains("clips") ? parameters["clips"] : nlohmann::json::array();
 			for (size_t index = 0; clips.is_array() && index < clips.size(); index++)
 			{
@@ -340,6 +342,8 @@ namespace Strata
 				return arguments.Fail();
 			if (use != "Moving")
 				return EditorCommandResult::InvalidParameters(fmt::format("Clips cannot be used as \"{}\": as takes \"Moving\"", use));
+			const PlayerStrafe strafe = PlayerStrafe::Find(context, handle);
+			request.Strafes = strafe.Strafes && strafe.HasAimAction;
 			request.Measure = [&assets, &skeleton](AssetHandle clip) { return MeasureClip(assets, clip, skeleton.get(), nullptr); };
 			return CommitGraphEdit(context, handle, *controller, AnimationGraphMovement::Use(*controller->GetGraphData(), AnimationNodeRegistry::GetProcessRegistry(), request));
 		}
@@ -408,16 +412,20 @@ namespace Strata
 			"that blends clips by speed becomes a blend by direction: Idle stays in the center, every other clip goes where its feet go (clip.analyze), its feet "
 			"match the ground at any stride (Clip nodes' MatchGroundSpeed) and all start on the same foot. Two parameters, Side and Forward, fill themselves "
 			"with the character's speed to its right and ahead (metres per second); a value the game sets wins. A clip that steps the same way as another at "
-			"nearly the same pace takes its place, and so does a clip setup of a clip that is there; one of another pace gets a place of its own. A graph "
+			"nearly the same pace takes its place, and so does a clip setup of a clip that is there; one of another pace gets a place of its own. To the "
+			"side and back a new clip takes the place of the one that steps there at any pace, unless beside is true. A graph "
 			"without such a state stays as it is and gets the clips in a state of their own (added: false), which later clips join. The nodes of the graph "
 			"changed are laid out anew unless it has comments. The clips must move the character's joints (clips of a file of their own do, when the joints "
 			"have the same names); its size and skeleton are read from an animator of the edited scene that plays the controller. One undo step. Returns "
 			"{controller, state, added, reached (false: no transition leads to the state yet), clips: [{clip, name, node, direction, side, forward, "
-			"playingSpeed, replaces (the clip it took the place of)}], parameters: {side, forward} (the names), notes (what to know about the result and "
-			"to do next), compiles, problem, nodeCount}.",
+			"playingSpeed, replaces (the clip it took the place of)}], parameters: {side, forward} (the names), notes (what is missing or slides, and "
+			"what to do about it), details (what else changed), script (for clips to the side and back: what the character's script must do so that they "
+			"show; script.strafe tells whether it does), compiles, problem, nodeCount}.",
 			ObjectSchema({ { "controller", AssetSchema("The animation graph controller (version 2): handle or path") },
 				{ "clips", { { "type", "array" }, { "minItems", 1 }, { "items", AssetSchema("An animation clip that steps, or a clip setup of one") },
 					{ "description", "The clips to use, e.g. a step to the left and its mirror image" } } },
+				{ "beside", BoolSchema("A clip to the side or back is added beside the one that steps that way already at another pace, instead of taking its place "
+					"(default false)") },
 				{ "as", { { "type", "string" }, { "enum", { "Moving" } }, { "description", "What the clips are for. Moving: they play while the character moves their way" } } },
 				{ "state", StringSchema("The state (id or name) whose blend takes them; default: the first that blends clips by speed or direction") } },
 				{ "controller", "clips", "as" }),

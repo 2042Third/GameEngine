@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Animation/RobotGaitKeys.h"
 #include "Animation/SkinnedGltf.h"
 #include "Asset/AssetTestUtils.h"
 #include "Editor/FakeBlender.h"
@@ -70,6 +71,16 @@ namespace
 		moves.erase("skins");
 		moves["nodes"][0] = { { "name", "Arm" } };
 		REQUIRE(FileSystem::WriteText(models / "Moves.gltf", JsonUtils::Dump(moves)));
+		// The figure that walks as a character: its joints are a rig's bones, and there is something to see.
+		std::optional<nlohmann::json> walker = JsonUtils::Parse(FileSystem::ReadText(models / "Walker.gltf").value_or(std::string()));
+		REQUIRE(walker);
+		(*walker)["skins"] = nlohmann::json::array({ { { "joints", { 0, 1, 2, 3, 4 } } } });
+		const size_t triangle = AddGltfAccessor(*walker, { 0.0f, 0.0f, 0.0f, 0.2f, 0.0f, 0.0f, 0.0f, 0.2f, 0.0f }, "VEC3", 3);
+		(*walker)["accessors"][triangle]["min"] = { 0.0f, 0.0f, 0.0f };
+		(*walker)["accessors"][triangle]["max"] = { 0.2f, 0.2f, 0.0f };
+		(*walker)["meshes"] = nlohmann::json::array({ { { "primitives", nlohmann::json::array({ { { "attributes", { { "POSITION", triangle } } } } }) } } });
+		(*walker)["nodes"][1]["mesh"] = 0;
+		REQUIRE(FileSystem::WriteText(models / "Walker.gltf", JsonUtils::Dump(*walker)));
 		options.Blenders = MakeFakeBlenderMachine(hasBlender);
 		return options;
 	}
@@ -81,13 +92,14 @@ namespace
 		ScopedEnvironmentVariable Fake { "STRATA_TEST_FAKE_BLENDER", "5.3.1" };
 		ScopedEnvironmentVariable Session { "STRATA_SESSION_DIR", FileSystem::ToUTF8(Directory / "Session") };
 		HarnessEditor Editor;
+		std::string Name; // Of the model's file
 		AssetHandle Model = UUID::Null();
 
-		explicit BlenderEditor(bool hasBlender = true, const ImGuiHarness::Specification& specification = { ImVec2(1600.0f, 1400.0f), 1.0f })
-			: Editor(specification, MakeOptions(Directory, hasBlender))
+		explicit BlenderEditor(bool hasBlender = true, const ImGuiHarness::Specification& specification = { ImVec2(1600.0f, 1400.0f), 1.0f }, const char* model = "Arm")
+			: Editor(specification, MakeOptions(Directory, hasBlender)), Name(model)
 		{
 			Editor.Frames(3);
-			Model = Editor.Context().GetAssetManager()->FindAssetByPath("Models/Arm.gltf");
+			Model = Editor.Context().GetAssetManager()->FindAssetByPath(std::string("Models/") + model + ".gltf");
 			REQUIRE(Model.IsValid());
 		}
 
@@ -95,7 +107,7 @@ namespace
 
 		EditorAssetManager& Assets() { return *Editor.Context().GetAssetManager(); }
 		std::filesystem::path GetFolder() { return BlenderWindow::GetFolder(Editor.Context().GetProject()->GetProjectDirectory(), Model); }
-		std::filesystem::path GetBlend() { return Assets().GetAbsolutePath(Model).parent_path() / "Arm.blend"; }
+		std::filesystem::path GetBlend() { return Assets().GetAbsolutePath(Model).parent_path() / (Name + ".blend"); }
 		AssetHandle GetClip(std::string_view key) const { return DeriveSubAssetHandle(Model, std::string(ModelClipFile::c_SubAssetPrefix) + std::string(key)); }
 
 		void Save(const std::function<void(FakeBlend& blend)>& change, const std::vector<std::string>& opened) { SaveInFakeWindow(GetFolder(), GetBlend(), change, opened); }
@@ -211,6 +223,9 @@ TEST_SUITE("Editor.UI.BlenderActions")
 		REQUIRE(blender.WaitFor("NewAnimation.Arrived"));
 		CHECK(GetText("NewAnimation.Arrived") == "Sidestep");
 		CHECK_FALSE(UI::ItemProbe::Find("NewAnimation.Note.unused"));
+		// It was to be a step, and an arm has no feet to step with: the button says why it cannot.
+		REQUIRE(blender.WaitFor("NewAnimation.UseForMovement"));
+		CHECK_FALSE(IsEnabled("NewAnimation.UseForMovement"));
 		// Play shows it: the dialog goes, and the Scene view says what plays and ends it.
 		REQUIRE(editor.Click("NewAnimation.Play"));
 		REQUIRE(blender.WaitUntilGone("NewAnimation.Arrived"));
@@ -244,6 +259,56 @@ TEST_SUITE("Editor.UI.BlenderActions")
 		editor.RunToCompletion("animation.createController", { { "path", "Animations/Uses.stanimator" }, { "states", nlohmann::json::array({
 			{ { "Name", "Right" }, { "Clip", UUIDToJson(blender.GetClip("Sidestep")) } }, { { "Name", "Left" }, { "Clip", UUIDToJson(blender.GetClip("StrafeLeft")) } } }) } });
 		CHECK(blender.WaitUntilGone("AssetInspector.Note.unused"));
+	}
+
+	TEST_CASE("A step posed for a character with feet goes into its graph from the dialog, the other side with it")
+	{
+		BlenderEditor blender(true, { ImVec2(1600.0f, 1400.0f), 1.0f }, "Walker");
+		HarnessEditor& editor = blender.Editor;
+		// The walker's own step as Blender would export it, under the name the dialog gives.
+		std::optional<nlohmann::json> step = JsonUtils::Parse(FileSystem::ReadText(blender.Assets().GetAbsolutePath(blender.Model)).value_or(std::string()));
+		REQUIRE(step);
+		step->erase("skins");
+		step->erase("meshes");
+		(*step)["nodes"][1].erase("mesh");
+		const FakeAction posed { "StrafeLeft", {}, "Posed", JsonUtils::Dump(*step) };
+
+		// Every clip that steps has it in its menu, whoever made it.
+		blender.Inspect(blender.Model);
+		REQUIRE(blender.WaitFor("AssetInspector.Clips.StepLeft"));
+		blender.RightClick("AssetInspector.Clips.StepLeft");
+		REQUIRE(blender.Wait([]() { return IsEnabled("AssetInspector.ClipMenu.UseForMovement"); }));
+		blender.Press(ImGuiKey_Escape);
+
+		blender.RightClickInBrowser(blender.Model);
+		REQUIRE(editor.Click("ContentBrowser.Menu.NewAnimation"));
+		REQUIRE(blender.WaitFor("NewAnimation.PoseInBlender"));
+		CHECK(GetText("NewAnimation.Length").find("It lasts one second") != std::string::npos);
+		REQUIRE(editor.Click("NewAnimation.Use"));
+		REQUIRE(editor.Click("NewAnimation.Use.stepLeft"));
+		editor.Frames(2);
+		// Shorter than any other clip, as fast as people walk.
+		CHECK(GetText("NewAnimation.Length").find("two thirds of a second") != std::string::npos);
+		REQUIRE(editor.Click("NewAnimation.PoseInBlender"));
+		REQUIRE(blender.WaitFor("NewAnimation.Posing"));
+		blender.Save([&posed](FakeBlend& blend) { blend.Set(posed); }, { "StrafeLeft" });
+		REQUIRE(blender.WaitFor("NewAnimation.UseForMovement"));
+		REQUIRE(blender.Wait([]() { return IsEnabled("NewAnimation.UseForMovement"); }));
+		editor.Frames(3);
+		REQUIRE(editor.Click("NewAnimation.UseForMovement"));
+		REQUIRE(blender.WaitFor("UseForMovement.Result"));
+		// One dialog at a time.
+		editor.Frames(3);
+		CHECK_FALSE(UI::ItemProbe::Find("NewAnimation.Close"));
+		CHECK(GetText("UseForMovement.Result").find("StrafeLeft plays while the character moves left and StrafeRight while it moves right") != std::string::npos);
+		const std::string document = editor.Run("animgraph.info", { { "controller", "Animations/Walker.stanimator" } })["document"].dump();
+		for (const char* clip : { "StrafeLeft", "StrafeRight" })
+			CHECK(document.find(blender.GetClip(clip).ToString()) != std::string::npos);
+		editor.Frames(3);
+		REQUIRE(editor.Click("UseForMovement.ShowGraph"));
+		REQUIRE(blender.WaitFor("AnimationGraph.Show.AnimationGraphProperties"));
+		CHECK_FALSE(UI::ItemProbe::Find("UseForMovement.Result"));
+		CHECK_FALSE(UI::ItemProbe::Find("NewAnimation.Close"));
 	}
 
 	TEST_CASE("A Blender that is closed before the first save says so in the dialog, and a clip's pose starts the next one")
@@ -292,6 +357,9 @@ TEST_SUITE("Editor.UI.BlenderActions")
 		REQUIRE(blender.Wait([&]() { return GetText("AssetInspector.Clips.Wave").find("from Blender") != std::string::npos; }));
 
 		blender.RightClick("AssetInspector.Clips.Wave");
+		// Nothing steps in it: the menu says why it moves nobody.
+		REQUIRE(blender.Wait([]() { return GetText("AssetInspector.ClipMenu.UseForMovement").find("It cannot move a character.") == 0; }));
+		CHECK_FALSE(IsEnabled("AssetInspector.ClipMenu.UseForMovement"));
 		CHECK(IsEnabled("AssetInspector.ClipMenu.Play"));
 		REQUIRE(editor.Click("AssetInspector.ClipMenu.Mirror"));
 		REQUIRE(blender.WaitFor("ClipName.Confirm"));
