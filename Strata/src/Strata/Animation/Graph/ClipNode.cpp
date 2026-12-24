@@ -3,6 +3,7 @@
 #include "Strata/Animation/Graph/ClipNode.h"
 
 #include "Strata/Animation/AnimationPlayhead.h"
+#include "Strata/Animation/ClipAnalysis.h"
 #include "Strata/Animation/Graph/AnimationGraphDefinition.h"
 #include "Strata/Animation/Graph/AnimationNodeRegistry.h"
 #include "Strata/Animation/Graph/ParameterNodes.h"
@@ -68,6 +69,15 @@ namespace Strata
 			const int32_t offset = node.GetInt(c_StartSyncEventOffsetProperty);
 			if (offset != 0)
 				m_OffsetSyncTrack = CreateScope<SyncTrack>(SyncTrack::FromEvents(m_Source->GetSyncTrack().GetEvents(), offset));
+			if (const float groundSpeed = node.GetFloat(c_MatchGroundSpeedProperty); groundSpeed > 0.0f)
+			{
+				if (const Ref<const ClipFacts> facts = ClipAnalysis::Measure(*m_Clip, instantiation.AnimatedSkeleton); facts && facts->GetGroundSpeed() > 0.0f)
+				{
+					m_MatchedSpeed = groundSpeed;
+					m_ClipGroundSpeed = facts->GetGroundSpeed();
+					m_Speed = 1.0f; // Until it is initialized, in the entity's world
+				}
+			}
 		}
 
 		if (c_GraphEventsList < node.Lists.size())
@@ -115,6 +125,29 @@ namespace Strata
 		return fmt::format("its clip {:016X} has no keyframes (a clip setup whose clip is not bound): it plays nothing", static_cast<uint64_t>(m_ClipHandle));
 	}
 
+	float ClipNode::ComputeMatchedSpeed(float groundSpeed, float clipGroundSpeed, float scale)
+	{
+		constexpr float c_SlowestMatch = 0.01f;
+		constexpr float c_FastestMatch = 100.0f; // Speed's own limit
+		const float speed = groundSpeed / (clipGroundSpeed * scale);
+		return std::isfinite(speed) ? std::clamp(speed, c_SlowestMatch, c_FastestMatch) : 1.0f;
+	}
+
+	void ClipNode::MatchGroundSpeed(const GraphContext& context)
+	{
+		if (!(m_MatchedSpeed > 0.0f) || context.WorldTransform.Scale == m_MatchedScale)
+			return;
+		m_MatchedScale = context.WorldTransform.Scale;
+		m_Speed = ComputeMatchedSpeed(m_MatchedSpeed, m_ClipGroundSpeed, m_MatchedScale);
+		m_Duration = ComputePlayingDuration();
+	}
+
+	float ClipNode::ComputePlayingDuration() const
+	{
+		const float speed = std::abs(m_Speed);
+		return speed > 0.0f ? GetClipDuration() / speed : GetClipDuration();
+	}
+
 	void ClipNode::InitializePoseInternal(GraphContext& context, const SyncTrackTime& initialTime)
 	{
 		PoseNode::InitializePoseInternal(context, initialTime);
@@ -130,8 +163,8 @@ namespace Strata
 		if (!m_Clip)
 			return;
 		const float duration = m_Clip->GetDuration();
-		const float speed = std::abs(m_Speed);
-		m_Duration = speed > 0.0f ? duration / speed : duration;
+		MatchGroundSpeed(context);
+		m_Duration = ComputePlayingDuration();
 		const float start = GetSyncTrack().GetPercentageThrough(initialTime);
 		m_CurrentTime = std::isfinite(start) ? std::clamp(start, 0.0f, 1.0f) : 0.0f;
 		m_PreviousTime = m_CurrentTime;
@@ -159,6 +192,7 @@ namespace Strata
 			return result;
 		}
 		MarkNodeActive(context);
+		MatchGroundSpeed(context);
 		m_HasLooped = false;
 		const float duration = m_Clip->GetDuration();
 		float previousProgress = m_Progress;
@@ -354,8 +388,15 @@ namespace Strata
 			"Whether the clip's root motion moves the animator (while it applies root motion); else the pose keeps it, as it does for a clip setup "
 			"without root motion"));
 		descriptor.Properties.push_back(AnimationNodeProperty::Float("Speed", 1.0f, -100.0f, 100.0f, "Playback rate (negative: backwards)"));
+		descriptor.Properties.back().InactiveReason = [](const AnimationNodePropertyView& node)
+		{
+			return node.Get<float>("MatchGroundSpeed", 0.0f) > 0.0f ? std::string("MatchGroundSpeed sets the rate; Speed plays only a clip without steps") : std::string();
+		};
 		descriptor.Properties.push_back(AnimationNodeProperty::Int("StartSyncEventOffset", 0, -64, 64,
 			"Which sync event of the clip counts as its first when it is synchronized with others"));
+		descriptor.Properties.push_back(AnimationNodeProperty::Float("MatchGroundSpeed", 0.0f, 0.0f, 100.0f,
+			"Metres per second the feet should cover: the clip plays as fast as that takes for its own stride and the character's size, instead of at "
+			"Speed. 0: off"));
 		AnimationNodeListDescriptor graphEvents;
 		graphEvents.Name = "GraphEvents";
 		graphEvents.Description = "Graph events the node emits every update it plays";

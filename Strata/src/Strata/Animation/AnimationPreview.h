@@ -209,6 +209,7 @@ namespace Strata
 			AssetHandle ComponentClip = UUID::Null();
 			bool Loop = true;
 			bool RootMotion = false;
+			float Scale = 1.0f; // The entity's in the world: graphs play at the pace of a character of its size
 			std::vector<std::weak_ptr<const Asset>> Objects;
 			std::vector<glm::mat4> Pose;
 			uint64_t Version = 0;
@@ -267,7 +268,7 @@ namespace Strata
 		// Plays a new (valid) instance from its start for the request's time in c_GraphStep steps, with the request's values.
 		void PlayGraphFromStart(AnimationGraphInstance& instance, const Entry& entry, std::vector<JointPose>& local);
 		// Updates the instance by `deltaTime` and runs both task stages into `local` (probes miss).
-		void StepGraph(AnimationGraphInstance& instance, float deltaTime, std::vector<JointPose>& local);
+		void StepGraph(AnimationGraphInstance& instance, float deltaTime, float scale, std::vector<JointPose>& local);
 		void Fail(Entry& entry, std::string error, bool requestInvalid = false);
 		// Where an attachment is drawn: its animator's world transform times its joint's pose, while the animator is posed.
 		std::optional<glm::mat4> GetAttachmentWorld(Entity entity, const AttachToJointComponent& attachment) const;

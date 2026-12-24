@@ -1531,6 +1531,13 @@ handles) are in DeveloperGuide.md, "Asset pipeline". The data flow:
   assets stored as-is reload at once and their references are searched again), and `IsImportPending` tells a deferred
   command (`asset.setImportSettings`, `asset.reimport`) when `Update` applied it; `SetImportSettings` and
   `ReimportAsset` import on the calling thread (tools, tests).
+- **What an import keeps.** A record holds the content hash of every stored form (`StoredHash`). `RunImport` writes only the
+  forms whose hash changed, and `ApplyImportOutcome` reloads only those; an import that stored its result and was replaced
+  before it was applied (`SourceAsset::StoredUnapplied`) makes the next one reload everything. When nothing but a companion
+  changed (a model's clips in `<model>.stkeys`; `AssetImporter::GetCompanionExtensions`), `LoadCurrentImport` hands back the
+  last import and `RunImport` makes only the companions' sub-assets (`ImportCompanions`): saving a clip costs reading the
+  model's file and its animations, not its meshes and textures. Such an import is admitted with an estimate of its own, ahead
+  of whole imports that wait for the memory budget, and the startup scan keeps the last import's cache files until it is done.
 - **Searches of what documents reference** (`EditorAssetManager::QueueNativeReferences`). A document changed on disk
   (the watcher's report, `asset.reimport`) is searched on an I/O job once it has not changed for
   `c_ReferenceSearchDelay` (500 ms: a file written over seconds is searched once), and a newer search cancels the one
@@ -1638,7 +1645,7 @@ handles) are in DeveloperGuide.md, "Asset pipeline". The data flow:
   import, import start or end and folder change, so a view rebuilds only then. File operations keep handles:
   `MoveFolder` renames a folder in one step (files that are no assets, such as a model's buffers, move with it) and
   registers its assets at their new paths like `MoveAsset`; models in it that read other files import again, as do models
-  outside it that read files in it. `MoveToTrash` moves an asset's file with its `.meta` and its cached import (or a folder
+  outside it that read files in it. Companions move with their source in all of these, without an import. `MoveToTrash` moves an asset's file with its `.meta` and its cached import (or a folder
   with everything in it and the cached imports of its assets) into a new folder of the trash directory
   (`EditorAssetManagerSpecification::TrashDirectory`, the editor's `<project>/.strata/Trash/<UTC time>`, described by a
   `Trashed.json`) after cancelling their imports, then unregisters them; `RestoreFromTrash` moves them back and registers
@@ -2560,10 +2567,12 @@ ReleaseFrameAssets               (when Render returns, however it ends) every re
   `RunShadowOcclusionPhase`). Each cascade is culled in two phases too, around its shadow map: the first draws the casters
   that were drawn into it in the previous frame (a visibility bit per cascade and parity, beside the view's), a depth
   pyramid per cascade follows (a layer each of one array texture; level 0 a quarter of the shadow map each way, each
-  texel the farthest of 4x4 texels, about 5.6 MB for four 2048 cascades), and the second phase tests every caster in the
-  cascade's box against it and draws those visible now that the first did not draw. The test is the caster's light view
-  box (the one the box and sub-texel tests use): its texel rectangle from the cascade's square and its nearest depth from
-  the cascade's orthographic depth range, the near plane's z coming from `CascadeFit.comp` (`CascadeData::Parameters.w`).
+  texel the farthest of 4x4 texels, about 5.6 MB for four 2048 cascades; level 0 is a dispatch per depth texture of the
+  cascades, of which there are two where one would reach 1 GiB: Docs/DeveloperGuide.md, "Sun shadows"), and the second
+  phase tests every caster in the cascade's box against it and draws those visible now that the first did not draw. The
+  test is the caster's light view box (the one the box and sub-texel tests use): its texel rectangle from the cascade's
+  square and its nearest depth from the cascade's orthographic depth range, the near plane's z coming from
+  `CascadeFit.comp` (`CascadeData::Parameters.w`).
   The fit still sees every caster in the box, both phases', since it runs before the first phase draws. Casters reaching
   past the near plane (flattened onto it) are never hidden, and the shadow bias only moves depth away from the light, so
   what is left out could not have changed the map: the shadows are the same. The cascades' second phase has shadow buckets
@@ -2573,10 +2582,17 @@ ReleaseFrameAssets               (when Render returns, however it ends) every re
   caster hidden). `SceneRendererGPUStats::OccludedCasters` (`renderStats.occludedCasters`) counts the casters found hidden
   per cascade. The pass costs GPU time of its own (about 1 ms at 100,000 and 300,000 casters on the M2 Max, mostly the
   pyramids' wait for the first phase's shadow maps and the second pass over the proxies), so it runs while it pays: while
-  the latest frame that ran it with history found at least a sixteenth of the cascades' casters hidden, and otherwise
-  every 16th frame, to look again (`SceneRendererStats::ShadowOcclusionCulled`). Frames without it draw the cascades whole
-  and record what they drew as the next frame's history, so a look sees the whole picture; frames without history
-  (camera cuts, a renderer's first frame) do the same.
+  the triangles that the latest frame that ran it with history found hidden in the cascades it drew
+  (`SceneRendererGPUStats::OccludedCasterTriangles`) weigh more than the maps' texels, and otherwise for single frames, to
+  look again: 16 frames after the first look, then after twice as many each time a look did not pay, up to 128
+  (`SceneRendererStats::ShadowOcclusionCulled`). It is off until the first look, the first frame after a renderer's first
+  that draws a cascade: a frame that keeps them all has nothing to cull and is no look (`SettleShadowOcclusion`). The
+  weights are the RTX 5090's (`ShadowCascades::DoesOcclusionPay`): the pass costs 0.05 to 0.08 ms in the samples (more with
+  very many casters, which the rule leaves out) and 0.86 ms per billion texels of the maps, kept cascades' included, whose
+  pyramids are built as well (0.34 ms for five of 8192), and a hidden triangle saves what 64 texels cost. The share of
+  hidden casters, which decided before, says nothing of either: First Person paid 0.34 ms to leave out 17 casters. Frames
+  without it draw the cascades whole and record what they drew as the next frame's history, so a look sees the whole
+  picture; frames without history (camera cuts, a renderer's first frame) do the same.
 - **Camera-relative rendering** (Docs/DeveloperGuide.md, "Camera-relative space"). Scene shaders work with the camera at
   the origin: the frame's view matrices are rotation-only, vertex shaders subtract the camera's position from the
   instance's translation before anything is added to it (`TransformPositionRelative`), and lights, the clusters' bounds,
@@ -3367,12 +3383,12 @@ is the `strata-scripting` skill. The layers:
   layout gains a panel that is open by default, which an older layout would show floating over the viewport: version 4
   docks the Problems panel with the Console). Over either, the
   layer draws the dialogs it owns: New Project and Open Sample (`UI/ProjectDialogs`: template cards from
-  `project.templates`, name and location fields, then `project.create` or `project.openSample`; the location they last
+  `project.templates`, name and location fields for both, then `project.create` or `project.openSample`; the location they last
   used is kept in imgui.ini, `StrataLauncher`, first `<home>/StrataProjects`), About Strata (`UI/AboutDialog`: build,
   GPU, startup time, and `ThirdPartyNotices.md` compiled in and shown through `UI/Markdown`), Export Game
   (`UI/ExportDialog`, see [Export and the runtime](#export-and-the-runtime)), Recover Unsaved Changes
   (`UI/RecoveryDialog`), New Script (`UI/ScriptDialogs`), Preferences (`UI/PreferencesDialog`, whose External Editor page
-  is `UI/ScriptDialogs`' `ExternalEditorPage`) and the unsaved-changes question. Panels
+  is `UI/ScriptDialogs`' `ExternalEditorPage` and whose Blender page is `UI/BlenderPage`) and the unsaved-changes question. Panels
   reach them through `EditorPanelContext::Shell` (`UI/EditorShell.h`, implemented by `EditorLayer`), and agents through
   `editor.showDialog`.
   The question is the UI's half of a rule the commands enforce themselves: every command that replaces the edited scene
@@ -3410,7 +3426,8 @@ is the `strata-scripting` skill. The layers:
   answer to the unsaved-changes question then: Copy as script leaves it out of their commands, and Re-run of a command
   that takes `force` asks again (`EditorShell::RequestDiscardChanges`). `EditorShell::ShowActivity(entry)`
   selects and reveals an entry (the viewport's agent chip, the toasts). The status bar's pills (play state, frame,
-  assets, automation, scripts, input holds, errors) choose between their full texts and compact ones
+  assets, automation, scripts, physics, input holds, errors) stand in this order, those that come and go for a moment
+  (loading, saving) after them, so that what a person reads never moves. All but these two choose between their full texts and compact ones
   (`EditorLayer::StatusPillText`) by the width the full texts took side by side in the previous frame, compact while
   that overflows the bar and full again once it fits with a margin of two font sizes, so a frame time's digits cannot
   make them flicker; `Editor.UI` checks that every pill shows within 1600x900 pixels at 150% (compact) and, with full
@@ -3460,7 +3477,7 @@ is the `strata-scripting` skill. The layers:
   `Materials/Ground.stmat`, and a static box collider whose top is the ground plane). Samples (`ProjectSamples`) are
   finished projects listed by `Samples.json` in a samples directory next to the executable, which the `StrataSamples` build target fills from the repository's `Samples/`
   (`CMake/StrataCopySamples.cmake`, without local `.strata` data); `project.openSample` copies one, again without its
-  `.strata`, into a new directory and opens the copy, so the shipped sample never changes; a sample's picture (the index's
+  `.strata`, into a new directory, names it as asked and opens the copy, so the shipped sample never changes; a sample's picture (the index's
   `Picture`) is its launcher card's image and the copy's first thumbnail. Opening a scene restores the editor camera it was last shown with (stored per
   scene handle in the viewport state) or frames what it renders (`SceneView::FrameScene`, `SceneBounds`; the layouts' other views center on the first, `EditorViewport::CenterOnFirstView`).
   `GetActiveScene` is the running copy while playing, else the edited scene. The **inspection target** says what the
@@ -3612,7 +3629,7 @@ is the `strata-scripting` skill. The layers:
   deferred, one frame after the swap so that its `frameTimes` include the frame that swapped the scene in;
   `GetSceneLoadStatus` (and `editor.status`'s `sceneLoad`, `scene.loadStatus`) report its progress, the viewport draws a
   card with it over the image (`ViewportPanel::DrawSceneLoadOverlay`: the step, reading the scene or loading what it uses,
-  and the share done) and the assets pill counts it. `OpenScene` and `WaitForSceneLoad` wait for the load (tools and
+  and the share done) and the status bar's loading pill counts it. `OpenScene` and `WaitForSceneLoad` wait for the load (tools and
   tests).
   A project's start scene opens the same way (`BeginOpenProject`, the status's `StartScene`): the project is open at once
   with an empty, read-only scene that the start scene replaces; `project.open` and `project.openSample` answer once it is in
@@ -4027,7 +4044,7 @@ is the `strata-scripting` skill. The layers:
   carry them (`RpcResponder::GetClient`) into the activity journal, and `editor.status` lists them under
   `automation.connectedClients` (`{"sections": ["automation"]}`: its default answer is compact). StrataCLI names itself "StrataCLI"; its MCP server forwards the MCP client's
   `clientInfo.name` from `initialize` (reconnecting to the same editor when the name changes). **Presence**: the person
-  sees who works with them. The automation pill reads "Agent connected · <name>" (several: "N agents connected"), its
+  sees who works with them. The automation pill reads "Agent connected · <name>" (several: "N agents · <name>"), its
   text made again only when `RpcServer::GetClientsVersion` changes and its tooltip (each client and when it connected)
   only while it shows. The journal keeps the latest finished automation command that changes something (the entry's
   `mutating`: kind Edit or an edit of the running copy; `GetLatestAutomationActivity`: command, client, outcome, the

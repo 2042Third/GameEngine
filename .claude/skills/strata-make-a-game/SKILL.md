@@ -54,15 +54,16 @@ on it) and "Post Process". Keep what fits your game and change or delete the res
 ### Starting from the First Person kit
 
 For a first-person game, offer to start from `Samples/FirstPerson` instead of an empty project:
-`project.openSample {"sample": "FirstPerson", "directory": "<absolute>"}` copies it (`project.samples` lists the
-samples). It brings what every such game writes first, tested by `StrataEditor.FirstPerson`: the player
+`project.openSample {"sample": "FirstPerson", "directory": "<absolute>", "name": "<Game>"}` copies it (`project.samples`
+lists the samples) as a project called `name`: its file, the exported game and its saves folder carry it
+(`project.rename` changes it later). It brings what every such game writes first, tested by `StrataEditor.FirstPerson`: the player
 (`Prefabs/Player.stprefab`, `Scripts/FirstPersonPlayer.cpp`: walk, run, jump, mouse and gamepad look, Interact through a
 raycast with a prompt naming the bound control, carrying and throwing with `Physics::Grab` on the "Held" collision layer,
 respawn), a hinged `Door` and a `Lever` that unlocks it (`physics.connect` hinges; set a lever's `Door` field per
 instance), and the main, pause and settings menus as prefabs (`Prefabs/Menus/`: graphics preset, volume, sensitivities,
 inverted look, rebinding that keeps the gamepad bindings). Keep the project's Gameplay input actions and collision layers
 (the scripts read `Gameplay/Move`, `Look`, `Jump`, `Run`, `Interact`, `Throw`, `Respawn`, `Pause` and the layers Player
-and Held), rename the project and game (`project.setGameInfo`), replace `Scenes/Level.stscene` with your level (the Player
+and Held), title the game (`project.setGameInfo`; without a title it shows the project's name), replace `Scenes/Level.stscene` with your level (the Player
 and menu prefabs dropped in: the pause and main menus find the settings menu by its name, "Settings Menu"), and point the
 main menu's `FirstScene` and the pause menu's `MainMenuScene` at your scenes (set the main menu's `AttractDelaySeconds` to
 0, or give your level a `DemoTour` of its own: the kit's demo walks the kit's level). Its `README.md` maps every file to what it

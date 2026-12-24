@@ -216,9 +216,15 @@ namespace Strata
 		}
 		if (!m_Note.empty())
 		{
+			// Beside the buttons where it fits, else below them, wrapped.
 			ImGui::SameLine();
-			ImGui::AlignTextToFramePadding();
-			ImGui::TextColored(colors.TextSecondary, "%s", m_Note.c_str());
+			if (ImGui::CalcTextSize(m_Note.c_str()).x > ImGui::GetContentRegionAvail().x)
+				ImGui::NewLine();
+			else
+				ImGui::AlignTextToFramePadding();
+			ImGui::PushStyleColor(ImGuiCol_Text, colors.TextSecondary);
+			ImGui::TextWrapped("%s", m_Note.c_str());
+			ImGui::PopStyleColor();
 			UI::ItemProbe::Record("AnimationGraph.Preview.Note", true, 0, m_Note);
 		}
 	}

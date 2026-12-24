@@ -1,0 +1,473 @@
+#include <doctest/doctest.h>
+
+#include "Animation/SkinnedGltf.h"
+#include "Asset/AssetTestUtils.h"
+#include "Editor/CommandTestUtils.h"
+#include "FeatureTest/FeatureTestUtils.h"
+#include "TestHelpers.h"
+
+#include "Editor/EditorCommands.h"
+#include "Editor/EditorContext.h"
+#include "Editor/EditorNotifications.h"
+#include "Editor/ModelClipEdit.h"
+
+#include <Strata/Animation/AnimationClip.h>
+#include <Strata/Asset/AssetManager.h>
+#include <Strata/Asset/EditorAssetManager.h>
+#include <Strata/Asset/ModelClipFiles.h>
+#include <Strata/Core/FileSystem.h>
+#include <Strata/Core/JsonUtils.h>
+#include <Strata/Reflection/PropertyJson.h>
+
+#include <chrono>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace Strata;
+using namespace Strata::Tests;
+
+namespace
+{
+
+	// The feature project's arm (Models/Arm.gltf) and its Wave clip.
+	constexpr const char* c_WaveClip = "149C5DE55254DA1F";
+
+	struct ModelClipHarness
+	{
+		ScopedJobSystem Jobs { 2, 1 }; // The clips are read and written on its I/O thread
+		EditorContext Context { EditorContextSpecification { false } };
+		EditorCommandRegistry Commands;
+		std::filesystem::path ProjectFile;
+		std::filesystem::path Clips; // The file beside the arm
+		AssetHandle Model = UUID::Null();
+
+		ModelClipHarness()
+		{
+			ProjectFile = CopyFeatureProject(CreateTemporaryDirectory("EditorModelClip") / "Project");
+			// The arm starts with the clips of its own file only.
+			Clips = ProjectFile.parent_path() / "Assets" / "Models" / "Arm.gltf.stkeys";
+			REQUIRE(FileSystem::Remove(Clips));
+			Run("project.open", { { "path", FileSystem::ToUTF8(ProjectFile) } });
+			Model = GetAssets().FindAssetByPath("Models/Arm.gltf");
+			REQUIRE(Model.IsValid());
+		}
+
+		EditorAssetManager& GetAssets() { return *Context.GetAssetManager(); }
+
+		nlohmann::json Run(std::string_view name, const nlohmann::json& parameters = nlohmann::json::object())
+		{
+			return RunCommandToCompletion(Context, Commands, name, parameters);
+		}
+
+		EditorCommandResult Try(std::string_view name, const nlohmann::json& parameters)
+		{
+			return CompleteCommand(Context, Commands.Execute(Context, name, parameters));
+		}
+
+		void Settle()
+		{
+			CHECK(WaitUntil([&]() { Context.Update(0.016f); return !Context.HasSavesInFlight() && !GetAssets().IsImportPending(Model); }, std::chrono::milliseconds(15000)));
+		}
+
+		// Adds a clip from Blender (the arm's Wave under another name) to the file beside the arm; its asset.
+		AssetHandle AddBlenderClip(const std::string& name)
+		{
+			nlohmann::json document = CreateSkinnedArmDocument();
+			document.erase("meshes");
+			document.erase("skins");
+			document["nodes"][0] = { { "name", "Arm" } };
+			document["animations"] = nlohmann::json::array({ document["animations"][0] });
+			const std::string text = JsonUtils::Dump(document);
+			const std::optional<EditorAssetManager::CompanionFile> companion = GetAssets().GetCompanion(Model, ModelClipFile::c_Extension);
+			std::optional<std::vector<uint8_t>> bytes;
+			REQUIRE(companion);
+			REQUIRE(companion->Read(bytes));
+			ModelClipFile file = bytes ? ModelClipFile::Deserialize(*bytes).value() : ModelClipFile();
+			ModelClip& clip = file.Clips.emplace_back();
+			clip.Key = name;
+			clip.Name = name;
+			clip.Action = name;
+			clip.Origin = ModelClipOrigin::Blender;
+			clip.Fingerprint = "v1";
+			clip.Keys.assign(text.begin(), text.end());
+			std::string error;
+			REQUIRE_MESSAGE(GetAssets().WriteCompanion(Model, ModelClipFile::c_Extension, file.Serialize(), bytes, &error), error);
+			Settle();
+			return DeriveSubAssetHandle(Model, "Animation/" + name);
+		}
+
+		// The messages of the notifications about saves that failed.
+		std::vector<std::string> GetSaveFailures()
+		{
+			std::vector<std::string> messages;
+			for (const EditorNotification& notification : Context.GetNotifications().GetActive())
+			{
+				if (notification.Title.find("failed") != std::string::npos)
+					messages.push_back(notification.Message);
+			}
+			return messages;
+		}
+
+		std::string GetName(AssetHandle clip)
+		{
+			const std::optional<AssetMetadata> metadata = GetAssets().GetMetadata(clip);
+			return metadata ? metadata->Name : std::string();
+		}
+
+		bool Undo()
+		{
+			const bool undone = Context.GetUndoStack().Undo();
+			Settle();
+			return undone;
+		}
+
+		bool Redo()
+		{
+			const bool redone = Context.GetUndoStack().Redo();
+			Settle();
+			return redone;
+		}
+	};
+
+	ModelClip MakeClip(const std::string& key, const std::string& name)
+	{
+		ModelClip clip;
+		clip.Key = key;
+		clip.Name = name;
+		clip.Origin = ModelClipOrigin::Blender;
+		clip.Keys = { 1 };
+		return clip;
+	}
+
+}
+
+TEST_SUITE("Editor.ClipFiles")
+{
+	TEST_CASE("clip.rename names a clip beside its model, keeps its handle and undoes in one step")
+	{
+		ModelClipHarness harness;
+		const AssetHandle wave = *UUIDFromJson(nlohmann::json(c_WaveClip));
+		const std::string original = harness.GetName(wave);
+		const size_t history = harness.Context.GetUndoStack().GetHistory().size();
+		const nlohmann::json result = harness.Run("clip.rename", { { "clip", c_WaveClip }, { "name", "Greeting" } });
+		CHECK(result["name"] == "Greeting");
+		CHECK(result["key"] == original);
+		CHECK(result["exists"] == true);
+		CHECK(result["origin"] == "Model");
+		CHECK(result["path"] == "Models/Arm.gltf");
+		CHECK(FileSystem::Exists(harness.Clips));
+		CHECK(harness.GetName(wave) == "Greeting");
+		CHECK(AssetManager::LoadAssetSync<AnimationClip>(wave)->GetName() == "Greeting");
+		CHECK(harness.Context.GetUndoStack().GetHistory().size() == history + 1);
+		CHECK_FALSE(harness.Context.IsSceneModified());
+
+		REQUIRE(harness.Undo());
+		CHECK(harness.GetName(wave) == original);
+		// Nothing left to say about the model's clips: no file.
+		CHECK_FALSE(FileSystem::Exists(harness.Clips));
+		REQUIRE(harness.Redo());
+		CHECK(harness.GetName(wave) == "Greeting");
+
+		// The same name again is no step. Refused: names that are taken or empty, and what is no model's clip.
+		const size_t steps = harness.Context.GetUndoStack().GetHistory().size();
+		harness.Run("clip.rename", { { "clip", c_WaveClip }, { "name", "Greeting" } });
+		const nlohmann::json clips = harness.Run("animation.info", { { "asset", "Models/Arm.gltf" } })["clips"];
+		REQUIRE(clips.size() >= 2);
+		CHECK(clips[0]["origin"] == "Model");
+		const std::string other = clips[clips[0]["name"] == "Greeting" ? 1 : 0]["name"].get<std::string>();
+		for (const nlohmann::json& parameters : { nlohmann::json { { "clip", c_WaveClip }, { "name", other } }, nlohmann::json { { "clip", c_WaveClip }, { "name", "" } },
+			nlohmann::json { { "clip", "Models/Arm.gltf" }, { "name", "A" } }, nlohmann::json { { "clip", c_WaveClip } } })
+		{
+			CAPTURE(parameters.dump());
+			const EditorCommandResult refused = harness.Try("clip.rename", parameters);
+			CHECK_FALSE(refused.Success);
+			CHECK(refused.ErrorKind == EditorCommandError::InvalidParameters);
+		}
+		CHECK(harness.Context.GetUndoStack().GetHistory().size() == steps);
+		CHECK(harness.GetName(wave) == "Greeting");
+	}
+
+	TEST_CASE("clip.remove takes a clip from Blender away unless something uses it, and undo brings it back")
+	{
+		ModelClipHarness harness;
+		const AssetHandle strafe = harness.AddBlenderClip("Strafe");
+		REQUIRE(harness.GetName(strafe) == "Strafe");
+		const nlohmann::json parameters = { { "clip", UUIDToJson(strafe) } };
+
+		// Used by a clip setup.
+		harness.Run("clip.create", { { "path", "Strafe.stclip" }, { "source", UUIDToJson(strafe) } });
+		const EditorCommandResult used = harness.Try("clip.remove", parameters);
+		CHECK_FALSE(used.Success);
+		CHECK_MESSAGE(used.Error.find("'Strafe' is used by") != std::string::npos, used.Error);
+		CHECK(used.ErrorData.contains("referencedBy"));
+		CHECK(harness.GetName(strafe) == "Strafe");
+		harness.Run("asset.delete", { { "asset", "Strafe.stclip" } });
+
+		const nlohmann::json result = harness.Run("clip.remove", parameters);
+		CHECK(result["exists"] == false);
+		CHECK(result["name"].is_null());
+		CHECK_FALSE(harness.GetAssets().GetMetadata(strafe));
+		// Its version is declined.
+		const std::optional<ModelClipFile> file = ModelClipFile::Deserialize(FileSystem::ReadBytes(harness.Clips).value());
+		REQUIRE(file);
+		REQUIRE(file->Clips.size() == 1);
+		CHECK(file->Clips[0].Declined == "v1");
+		CHECK(file->Clips[0].Keys.empty());
+
+		REQUIRE(harness.Undo());
+		CHECK(harness.GetName(strafe) == "Strafe");
+		CHECK(AssetManager::LoadAssetSync<AnimationClip>(strafe) != nullptr);
+		// Redo checks again what uses it.
+		harness.Run("clip.create", { { "path", "Strafe2.stclip" }, { "source", UUIDToJson(strafe) } });
+		CHECK_FALSE(harness.Context.GetUndoStack().Redo());
+
+		// Clips of the model's own file stay.
+		const EditorCommandResult own = harness.Try("clip.remove", { { "clip", c_WaveClip } });
+		CHECK_FALSE(own.Success);
+		CHECK(own.ErrorKind == EditorCommandError::InvalidParameters);
+		CHECK(own.Error.find("model's own file") != std::string::npos);
+	}
+
+	TEST_CASE("Clips beside a model are never written over when they are damaged, and undo refuses what changed since")
+	{
+		ModelClipHarness harness;
+		const AssetHandle strafe = harness.AddBlenderClip("Strafe");
+		harness.Run("clip.rename", { { "clip", UUIDToJson(strafe) }, { "name", "Sidestep" } });
+		std::vector<uint8_t> bytes = FileSystem::ReadBytes(harness.Clips).value();
+
+		// Another change of the same clip, by version control: undoing the rename would lose it. The file is read in the background,
+		// so undo itself succeeds and a notification says why nothing changed.
+		ModelClipFile file = ModelClipFile::Deserialize(bytes).value();
+		file.Clips[0].Fingerprint = "v2";
+		REQUIRE(FileSystem::WriteBytes(harness.Clips, file.Serialize()));
+		REQUIRE(harness.Undo());
+		CHECK(FileSystem::ReadBytes(harness.Clips).value() == file.Serialize());
+		REQUIRE(harness.GetSaveFailures().size() == 1);
+		CHECK_MESSAGE(harness.GetSaveFailures()[0].find("'Sidestep' was changed since") != std::string::npos, harness.GetSaveFailures()[0]);
+		// The history went on; with the file as it was, redo finds nothing to do and undo works again.
+		REQUIRE(FileSystem::WriteBytes(harness.Clips, bytes));
+		REQUIRE(harness.Redo());
+		CHECK(FileSystem::ReadBytes(harness.Clips).value() == bytes);
+		REQUIRE(harness.Undo());
+		CHECK(harness.GetName(strafe) == "Strafe");
+		REQUIRE(harness.Redo());
+		REQUIRE(FileSystem::ReadBytes(harness.Clips).value() == bytes);
+
+		// A damaged file.
+		bytes.back() ^= 0xFF;
+		REQUIRE(FileSystem::WriteBytes(harness.Clips, bytes));
+		const EditorCommandResult result = harness.Try("clip.rename", { { "clip", c_WaveClip }, { "name", "Greeting" } });
+		CHECK_FALSE(result.Success);
+		CHECK(result.ErrorKind == EditorCommandError::Failed);
+		CHECK_MESSAGE(result.Error.find("damaged") != std::string::npos, result.Error);
+		CHECK(FileSystem::ReadBytes(harness.Clips).value() == bytes);
+	}
+
+	TEST_CASE("Undo and redo of a clip's change touch no file on the main thread, and answer before the file is written")
+	{
+		ModelClipHarness harness;
+		harness.Run("clip.rename", { { "clip", c_WaveClip }, { "name", "Greeting" } });
+		const AssetHandle wave = *UUIDFromJson(nlohmann::json(c_WaveClip));
+		for (const bool undo : { true, false })
+		{
+			CAPTURE(undo);
+			const uint64_t operations = FileSystem::GetThreadOperationCount();
+			CHECK((undo ? harness.Context.GetUndoStack().Undo() : harness.Context.GetUndoStack().Redo()));
+			CHECK(FileSystem::GetThreadOperationCount() == operations);
+			// What replaces the scene or quits waits for it, as for a save.
+			CHECK(harness.Context.HasSavesInFlight());
+			CHECK(WaitUntil([&]() { harness.Context.Update(0.016f); return !harness.Context.HasSavesInFlight(); }, std::chrono::seconds(15)));
+			CHECK(FileSystem::GetThreadOperationCount() == operations);
+			harness.Settle();
+			CHECK((harness.GetName(wave) == "Greeting") == !undo);
+		}
+	}
+
+	TEST_CASE("Undone and redone at once, and edited twice at once, a model's clips end where the last step leaves them")
+	{
+		ModelClipHarness harness;
+		const AssetHandle strafe = harness.AddBlenderClip("Strafe");
+		harness.Run("clip.rename", { { "clip", UUIDToJson(strafe) }, { "name", "Sidestep" } });
+		harness.Run("clip.rename", { { "clip", c_WaveClip }, { "name", "Greeting" } });
+		// Without waiting for any of them.
+		UndoStack& history = harness.Context.GetUndoStack();
+		REQUIRE(history.Undo());
+		REQUIRE(history.Undo());
+		REQUIRE(history.Redo());
+		harness.Settle();
+		CHECK(harness.GetSaveFailures().empty());
+		CHECK(harness.GetName(strafe) == "Sidestep");
+		CHECK(harness.GetName(*UUIDFromJson(nlohmann::json(c_WaveClip))) == "Wave");
+
+		EditorCommandResult first = harness.Commands.Execute(harness.Context, "clip.rename", { { "clip", UUIDToJson(strafe) }, { "name", "One" } });
+		EditorCommandResult second = harness.Commands.Execute(harness.Context, "clip.rename", { { "clip", c_WaveClip }, { "name", "Two" } });
+		first = CompleteCommand(harness.Context, std::move(first));
+		second = CompleteCommand(harness.Context, std::move(second));
+		CHECK_MESSAGE(first.Success, first.Error);
+		CHECK_MESSAGE(second.Success, second.Error);
+		CHECK(harness.GetName(strafe) == "One");
+		CHECK(harness.GetName(*UUIDFromJson(nlohmann::json(c_WaveClip))) == "Two");
+	}
+
+	TEST_CASE("clip.remove gives the model its own clip back while something uses it, and refuses what a mirror follows")
+	{
+		ModelClipHarness harness;
+		const AssetHandle wave = harness.AddBlenderClip("Wave");
+		REQUIRE(wave == *UUIDFromJson(nlohmann::json(c_WaveClip)));
+		const auto getOrigin = [&]() { return harness.Run("clip.rename", { { "clip", c_WaveClip }, { "name", "Wave" } })["origin"]; };
+		REQUIRE(getOrigin() == "Blender");
+		harness.Run("clip.create", { { "path", "Wave.stclip" }, { "source", c_WaveClip } });
+		const nlohmann::json result = harness.Run("clip.remove", { { "clip", c_WaveClip } });
+		CHECK(result["exists"] == true);
+		CHECK(result["origin"] == "Model");
+		REQUIRE(harness.Undo());
+		CHECK(getOrigin() == "Blender");
+
+		// A mirrored clip of Strafe, written beside the model as the editor would.
+		const AssetHandle strafe = harness.AddBlenderClip("Strafe");
+		std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(harness.Clips);
+		ModelClipFile file = ModelClipFile::Deserialize(bytes.value()).value();
+		REQUIRE_FALSE(file.AddMirror("Strafe", "Strafe Right", {}).empty());
+		REQUIRE(harness.GetAssets().WriteCompanion(harness.Model, ModelClipFile::c_Extension, file.Serialize(), bytes));
+		harness.Settle();
+		const size_t steps = harness.Context.GetUndoStack().GetHistory().size();
+		const EditorCommandResult refused = harness.Try("clip.remove", { { "clip", UUIDToJson(strafe) } });
+		CHECK_FALSE(refused.Success);
+		CHECK(refused.ErrorKind == EditorCommandError::InvalidParameters);
+		CHECK_MESSAGE(refused.Error.find("Strafe Right") != std::string::npos, refused.Error);
+		CHECK(harness.Context.GetUndoStack().GetHistory().size() == steps);
+		CHECK(harness.GetName(strafe) == "Strafe");
+	}
+
+	TEST_CASE("While the game plays a model's clips are renamed, removed and brought back")
+	{
+		ModelClipHarness harness;
+		const AssetHandle strafe = harness.AddBlenderClip("Strafe");
+		harness.Run("play.start");
+		REQUIRE(harness.Context.IsPlaying());
+		harness.Run("clip.rename", { { "clip", UUIDToJson(strafe) }, { "name", "Sidestep" } });
+		CHECK(harness.GetName(strafe) == "Sidestep");
+		harness.Run("clip.remove", { { "clip", UUIDToJson(strafe) } });
+		CHECK_FALSE(harness.GetAssets().GetMetadata(strafe));
+		harness.Run("edit.undo");
+		harness.Settle();
+		CHECK(harness.GetName(strafe) == "Sidestep");
+		harness.Run("edit.undo");
+		harness.Settle();
+		CHECK(harness.GetName(strafe) == "Strafe");
+		CHECK(harness.Context.IsPlaying());
+		harness.Run("play.stop");
+	}
+
+	TEST_CASE("Closing the project ends a clip command that waits, and finishes an undo that was asked for")
+	{
+		ModelClipHarness harness;
+		harness.Run("clip.rename", { { "clip", c_WaveClip }, { "name", "Greeting" } });
+		// The command waits for the model's import, which nothing applies before the project closes.
+		REQUIRE(harness.GetAssets().ReimportAssetInBackground(harness.Model));
+		EditorCommandResult waiting = harness.Commands.Execute(harness.Context, "clip.rename", { { "clip", c_WaveClip }, { "name", "Late" } });
+		REQUIRE(waiting.IsPending());
+		harness.Context.CloseProject();
+		waiting = CompleteCommand(harness.Context, std::move(waiting));
+		CHECK_FALSE(waiting.Success);
+		CHECK(waiting.ErrorKind == EditorCommandError::Cancelled);
+		CHECK(ModelClipFile::Deserialize(FileSystem::ReadBytes(harness.Clips).value())->Clips[0].Name == "Greeting");
+
+		harness.Run("project.open", { { "path", FileSystem::ToUTF8(harness.ProjectFile) } });
+		harness.Run("clip.rename", { { "clip", c_WaveClip }, { "name", "Again" } });
+		REQUIRE(harness.Context.GetUndoStack().Undo());
+		harness.Context.CloseProject();
+		CHECK(ModelClipFile::Deserialize(FileSystem::ReadBytes(harness.Clips).value())->Clips[0].Name == "Greeting");
+	}
+
+	TEST_CASE("Files of clips alone cannot be placed, and asset.info says what they hold instead of a size")
+	{
+		ModelClipHarness harness;
+		nlohmann::json document = CreateSkinnedArmDocument();
+		document.erase("meshes");
+		document.erase("skins");
+		document["nodes"][0] = { { "name", "Arm" } };
+		const std::filesystem::path file = CreateTemporaryDirectory("EditorModelClipAlone") / "Moves.gltf";
+		REQUIRE(FileSystem::WriteText(file, JsonUtils::Dump(document)));
+		std::string error;
+		const AssetHandle clips = harness.GetAssets().ImportExternalFile(file, "Models", &error);
+		REQUIRE_MESSAGE(clips.IsValid(), error);
+		const size_t steps = harness.Context.GetUndoStack().GetHistory().size();
+		for (const auto& [command, parameters] : { std::pair<const char*, nlohmann::json> { "prefab.instantiate", { { "prefab", UUIDToJson(clips) } } },
+			{ "asset.place", { { "asset", UUIDToJson(clips) }, { "ray", { { "origin", { 0, 5, 0 } }, { "direction", { 0, -1, 0 } } } } } } })
+		{
+			CAPTURE(command);
+			const EditorCommandResult refused = harness.Try(command, parameters);
+			CHECK_FALSE(refused.Success);
+			CHECK_MESSAGE(refused.Error.find("Moves holds only animations") != std::string::npos, refused.Error);
+		}
+		CHECK(harness.Context.GetUndoStack().GetHistory().size() == steps);
+		const nlohmann::json info = harness.Run("asset.info", { { "asset", UUIDToJson(clips) } });
+		CHECK(info["animationsOnly"] == 2);
+		CHECK_FALSE(info.contains("bounds"));
+		CHECK_FALSE(harness.Run("asset.info", { { "asset", UUIDToJson(harness.Model) } }).contains("animationsOnly"));
+
+		// With a camera it is worth placing.
+		document["cameras"] = nlohmann::json::array({ { { "type", "perspective" }, { "perspective", { { "yfov", 0.8 }, { "znear", 0.1 } } } } });
+		document["nodes"][0]["camera"] = 0;
+		REQUIRE(FileSystem::WriteText(harness.Clips.parent_path() / "Moves.gltf", JsonUtils::Dump(document)));
+		REQUIRE(harness.GetAssets().ReimportAsset(clips));
+		CHECK_FALSE(harness.Run("asset.info", { { "asset", UUIDToJson(clips) } }).contains("animationsOnly"));
+		CHECK(harness.Try("prefab.instantiate", { { "prefab", UUIDToJson(clips) } }).Success);
+	}
+
+	TEST_CASE("A change of a clip file holds what differs and applies both ways, beside other changes")
+	{
+		ModelClipFile before;
+		before.Blend = "Robot.blend";
+		before.Clips = { MakeClip("A", "A"), MakeClip("B", "B"), MakeClip("C", "C") };
+		ModelClipFile after = before;
+		after.FrameRate = 30.0;
+		after.Clips.erase(after.Clips.begin());
+		after.Clips[0].Name = "Bee";
+		after.Clips.push_back(MakeClip("D", "D"));
+		const ModelClipChange change = ModelClipChange::Find(before, after);
+		CHECK(change.Entries.size() == 3);
+		CHECK_FALSE(change.IsEmpty());
+		CHECK(ModelClipChange::Find(before, before).IsEmpty());
+		std::string error;
+		ModelClipFile file = after;
+		REQUIRE_MESSAGE(change.Apply(file, true, &error), error);
+		CHECK(file == before);
+		REQUIRE_MESSAGE(change.Apply(file, false, &error), error);
+		CHECK(file == after);
+
+		// Another clip's change stays; a change of one of these is a conflict, and nothing is applied.
+		file.Clips[1].Name = "Sea";
+		REQUIRE(change.Apply(file, true, &error));
+		CHECK(file.Find("C")->Name == "Sea");
+		CHECK(file.Find("A"));
+		file = after;
+		file.Clips[2].Name = "Dee";
+		const ModelClipFile changed = file;
+		CHECK_FALSE(change.Apply(file, true, &error));
+		CHECK(error.find("'D' was changed since") != std::string::npos);
+		CHECK(file == changed);
+		file.Clips.erase(file.Clips.begin());
+		CHECK_FALSE(change.Apply(file, true, &error));
+		CHECK_MESSAGE(error.find("is no longer there") != std::string::npos, error);
+		// What is as it should become stays: an undo that could not be written leaves its redo nothing to do.
+		file = after;
+		CHECK(change.Apply(file, false, &error));
+		CHECK(file == after);
+
+		// A rename holds the keys once.
+		ModelClipFile renamed = before;
+		renamed.Clips[0].Name = "Ay";
+		const ModelClipChange rename = ModelClipChange::Find(before, renamed);
+		REQUIRE(rename.Entries.size() == 1);
+		CHECK(rename.Entries[0].SameKeys);
+		CHECK(rename.Entries[0].After->Keys.empty());
+		CHECK(rename.Entries[0].Get(true) == renamed.Clips[0]);
+		file = before;
+		REQUIRE(rename.Apply(file, false, &error));
+		CHECK(file == renamed);
+	}
+}

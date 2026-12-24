@@ -6,6 +6,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorNotifications.h"
+#include "Editor/ModelClipEdit.h"
 #include "Editor/ParticleSystemEdit.h"
 #include "Editor/ThumbnailCache.h"
 #include "Panels/AnimationGraphPanel.h"
@@ -209,7 +210,7 @@ namespace Strata
 		return found;
 	}
 
-	void ContentBrowserPanel::RebuildLabels()
+	void ContentBrowserPanel::RebuildLabels(const EditorAssetManager* assets)
 	{
 		m_Labels.clear();
 		m_Labels.reserve(m_View.GetItems().size());
@@ -227,6 +228,15 @@ namespace Strata
 				labels.Icon = UI::GetAssetTypeIcon(item.Type);
 				labels.Title = item.Kind == AssetBrowserItemKind::SubAsset ? item.Name : GetStem(item.Name);
 				labels.TypeName = UI::GetAssetTypeDisplayName(item.Type);
+				labels.TypeTooltip = labels.TypeName;
+				const size_t clips = assets && item.Type == AssetType::Model && item.Kind == AssetBrowserItemKind::Asset ? ModelClipEdit::CountClipsAlone(*assets, item.Handle) : 0;
+				if (clips > 0)
+				{
+					labels.Icon = Icons::Film;
+					labels.TypeName = "Animations";
+					labels.TypeTooltip = fmt::format("Model, animations only: {} clip{}", clips, clips == 1 ? "" : "s");
+					labels.Unplaceable = ModelClipEdit::DescribeUnplaceable(*assets, item.Handle).value_or(std::string());
+				}
 			}
 			labels.ListName = fmt::format("{}  {}", labels.Icon, item.Name);
 			m_Labels.push_back(std::move(labels));
@@ -677,7 +687,7 @@ namespace Strata
 			m_ShowingScripts = m_ShowingScripts && m_ScriptsProjectGeneration == m_ViewProjectGeneration;
 		}
 		if (m_View.Update(assets))
-			RebuildLabels();
+			RebuildLabels(assets);
 		FollowFolderRename();
 
 		// An item pressed in an earlier frame shows in the Asset tab once the button is up, unless the press began a drag.
@@ -1266,7 +1276,7 @@ namespace Strata
 				{
 					ImGui::SameLine();
 					if (UI::IconButton("Expand", item.Expanded ? Icons::ChevronDown : Icons::ChevronRight,
-						item.Expanded ? "Hide the meshes, materials and textures" : "Show the meshes, materials and textures it brings"))
+						item.Expanded ? "Hide what it brings" : "Show what it brings (meshes, materials, textures, animations)"))
 						m_View.SetAssetExpanded(item.Handle, !item.Expanded);
 				}
 				const std::optional<ImRect> shown = GetShownPart(min, max);
@@ -1316,7 +1326,7 @@ namespace Strata
 
 		if (UI::IsTooltipDue())
 		{
-			std::string tooltip = item.Kind == AssetBrowserItemKind::Folder ? item.Path : fmt::format("{}\n{}", item.Path, labels.TypeName);
+			std::string tooltip = item.Kind == AssetBrowserItemKind::Folder ? item.Path : fmt::format("{}\n{}", item.Path, labels.TypeTooltip);
 			if (item.Kind == AssetBrowserItemKind::SubAsset)
 				tooltip = fmt::format("{} ({})\nimported with {}", item.Name, labels.TypeName, item.Path);
 			if (item.Importing)
@@ -1333,12 +1343,12 @@ namespace Strata
 			if (item.Kind == AssetBrowserItemKind::Folder)
 				DrawFolderMenu(panelContext, item.Path);
 			else
-				DrawItemMenu(panelContext, item);
+				DrawItemMenu(panelContext, item, labels);
 			ImGui::EndPopup();
 		}
 	}
 
-	void ContentBrowserPanel::DrawItemMenu(EditorPanelContext& panelContext, const AssetBrowserItem& item)
+	void ContentBrowserPanel::DrawItemMenu(EditorPanelContext& panelContext, const AssetBrowserItem& item, const ItemLabels& labels)
 	{
 		EditorContext& context = panelContext.Context;
 		const EditorCommandRegistry& commands = panelContext.Commands;
@@ -1357,10 +1367,11 @@ namespace Strata
 		// The prefab edited cannot hold instances (prefabs do not nest yet).
 		if (item.Type == AssetType::Prefab || item.Type == AssetType::Model)
 		{
-			const bool added = ImGui::MenuItem("Add to Scene", nullptr, false, !context.IsEditingPrefab());
-			UI::ItemProbe::Record("ContentBrowser.Menu.AddToScene", !context.IsEditingPrefab());
-			if (context.IsEditingPrefab() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
-				UI::Tooltip("Prefabs do not nest yet: the prefab edited cannot hold an instance. Go back to the scene (Back in the Hierarchy) to add it there");
+			const bool placeable = labels.Unplaceable.empty() && !context.IsEditingPrefab();
+			const bool added = ImGui::MenuItem("Add to Scene", nullptr, false, placeable);
+			UI::ItemProbe::Record("ContentBrowser.Menu.AddToScene", placeable, 0, labels.Unplaceable);
+			if (!placeable && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+				UI::Tooltip(!labels.Unplaceable.empty() ? labels.Unplaceable.c_str() : "Prefabs do not nest yet: the prefab edited cannot hold an instance. Go back to the scene (Back in the Hierarchy) to add it there");
 			if (added)
 				EditorActions::InstantiatePrefab(context, commands, item.Handle);
 		}

@@ -11,13 +11,19 @@
 #include "Renderer/SceneRendererTestUtils.h"
 #include "Strata/Animation/AnimationComponents.h"
 #include "Strata/Animation/AnimationSystem.h"
+#include "Strata/Animation/ClipAnalysis.h"
 #include "Strata/Asset/AssetManager.h"
 #include "Strata/Asset/BuiltinAssets.h"
+#include "Strata/Asset/EditorAssetManager.h"
+#include "Strata/Asset/GltfImporter.h"
+#include "Strata/Asset/ModelClipFiles.h"
+#include "Strata/Core/FileSystem.h"
 #include "Strata/Core/JsonUtils.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/SceneRenderer.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Scene.h"
+#include "TestHelpers.h"
 
 #if ST_WITH_PHYSICS
 	#include "Strata/Physics/PhysicsComponents.h"
@@ -27,7 +33,11 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 // The animation system's frame (Perf: Release and Dist) with the job system as applications start it, and the renderer's
@@ -48,6 +58,7 @@ namespace
 	constexpr uint64_t c_GraphHandle = 0xB202;
 	constexpr uint64_t c_LegsHandle = 0xB003;
 	constexpr uint64_t c_FootIKHandle = 0xB203;
+	constexpr uint64_t c_FillingGraphHandle = 0xB204;
 
 	// A chain of 60 joints, 0.1 apart.
 	Ref<Skeleton> CreateLongSkeleton()
@@ -121,7 +132,7 @@ namespace
 	// An animation graph (version 2) of value nodes feeding a clip: Sway, played backwards while Speed is below 0 and the
 	// Hold flag is not set (FloatCompare, Not, And), restarted while Speed reaches 10 (never). Its parameters are compared
 	// every update: a graph's fixed costs over the clip's sampling.
-	std::vector<uint8_t> StoreValueGraph()
+	std::vector<uint8_t> StoreValueGraph(bool fills = false)
 	{
 		using Json = nlohmann::json;
 		Json nodes = Json::array();
@@ -143,6 +154,8 @@ namespace
 		links.push_back(LinkJson("Clip", "$Result", "Pose"));
 		Json parameters = Json::array();
 		parameters.push_back({ { "Name", "Speed" }, { "Type", "Float" }, { "Default", 1.0 } });
+		if (fills)
+			parameters.back()["Fill"] = "Speed";
 		parameters.push_back({ { "Name", "Hold" }, { "Type", "Bool" } });
 		const std::string text = JsonUtils::Dump(GraphControllerJson(GraphContentJson(std::move(nodes), std::move(links), std::move(parameters))));
 		return std::vector<uint8_t>(text.begin(), text.end());
@@ -180,9 +193,10 @@ namespace
 			m_Manager->AddStored(c_NodHandle, AssetType::AnimationClip, CreateWholeBodyClip(glm::vec3(1.0f, 0.0f, 0.0f), "Nod")->Serialize(), "Perf/Nod");
 			m_Manager->AddStored(c_ControllerHandle, AssetType::AnimationController, StoreController(*CreateCrossFadeController()), "Perf/CrossFade.stanimator");
 			m_Manager->AddStored(c_GraphHandle, AssetType::AnimationController, StoreValueGraph(), "Perf/Values.stanimator");
+			m_Manager->AddStored(c_FillingGraphHandle, AssetType::AnimationController, StoreValueGraph(true), "Perf/FillingValues.stanimator");
 			m_Manager->AddStored(c_LegsHandle, AssetType::Skeleton, CreateLegsSkeleton()->Serialize(), "Perf/Legs");
 			m_Manager->AddStored(c_FootIKHandle, AssetType::AnimationController, StoreFootIKGraph(), "Perf/FootIK.stanimator");
-			for (const uint64_t handle : { c_SkeletonHandle, c_SwayHandle, c_NodHandle, c_ControllerHandle, c_GraphHandle, c_LegsHandle, c_FootIKHandle })
+			for (const uint64_t handle : { c_SkeletonHandle, c_SwayHandle, c_NodHandle, c_ControllerHandle, c_GraphHandle, c_FillingGraphHandle, c_LegsHandle, c_FootIKHandle })
 				REQUIRE(m_Manager->LoadAssetSync(UUID(handle)));
 		}
 
@@ -212,6 +226,29 @@ namespace
 		}
 	}
 
+	void MeasureGraphs(const char* metric, uint64_t graph)
+	{
+		Perf::ScopedApplicationJobSystem jobs;
+		PerfAnimationAssets assets;
+		Scene scene("Graphs");
+		CreateAnimators(scene, 1'000, AnimatorCullingMode::AlwaysAnimate, graph);
+		scene.OnRuntimeStart();
+		AnimationSystem* system = scene.GetSystem<AnimationSystem>();
+		REQUIRE(system);
+		for (int frame = 0; frame < 40; frame++)
+			scene.OnUpdateRuntime(1.0f / 60.0f);
+		Perf::CheckBudgetConfirmed(metric, [&]
+		{
+			const Perf::Measurement frame = Perf::Measure(metric, 10, 60, [&]
+			{
+				scene.OnUpdateRuntime(1.0f / 60.0f);
+			});
+			CHECK(system->GetStats().Graphs == 1'000);
+			CHECK(system->GetStats().Evaluated == 1'000);
+			return frame.MedianMs;
+		});
+		scene.OnRuntimeStop();
+	}
 }
 
 TEST_SUITE("Perf.Animation")
@@ -247,26 +284,12 @@ TEST_SUITE("Perf.Animation")
 
 	TEST_CASE("A frame of 1,000 animators of 60 joints, each running an animation graph of value nodes and a clip")
 	{
-		Perf::ScopedApplicationJobSystem jobs;
-		PerfAnimationAssets assets;
-		Scene scene("Graphs");
-		CreateAnimators(scene, 1'000, AnimatorCullingMode::AlwaysAnimate, c_GraphHandle);
-		scene.OnRuntimeStart();
-		AnimationSystem* system = scene.GetSystem<AnimationSystem>();
-		REQUIRE(system);
-		for (int frame = 0; frame < 40; frame++)
-			scene.OnUpdateRuntime(1.0f / 60.0f);
-		Perf::CheckBudgetConfirmed("Perf.Animation.Graph1000", [&]
-		{
-			const Perf::Measurement frame = Perf::Measure("Perf.Animation.Graph1000", 10, 60, [&]
-			{
-				scene.OnUpdateRuntime(1.0f / 60.0f);
-			});
-			CHECK(system->GetStats().Graphs == 1'000);
-			CHECK(system->GetStats().Evaluated == 1'000);
-			return frame.MedianMs;
-		});
-		scene.OnRuntimeStop();
+		MeasureGraphs("Perf.Animation.Graph1000", c_GraphHandle);
+	}
+
+	TEST_CASE("The same with a parameter that follows the animator's motion")
+	{
+		MeasureGraphs("Perf.Animation.GraphFill1000", c_FillingGraphHandle);
 	}
 
 #if ST_WITH_PHYSICS
@@ -338,6 +361,69 @@ TEST_SUITE("Perf.Animation")
 			return frame.MedianMs;
 		});
 		scene.OnRuntimeStop();
+	}
+}
+
+TEST_SUITE("Perf.Asset")
+{
+	TEST_CASE("The clips beside a model are imported again, without the model")
+	{
+		// What a clip saved beside the sample's robot costs until it is applied, without the file watcher's delay: every clip
+		// is made again, here its 14 own ones and 42 mirrored ones (baked, the costly kind).
+		const Perf::ScopedApplicationJobSystem jobs;
+		const std::filesystem::path root = CreateTemporaryDirectory("PerfModelClips");
+		std::string error;
+		const std::filesystem::path sample = CopySampleProject("ThirdPerson", &error);
+		REQUIRE_MESSAGE(!sample.empty(), error);
+		EditorAssetManagerSpecification specification;
+		specification.AssetDirectory = root / "Assets";
+		specification.CacheDirectory = root / "Cache";
+		specification.WatchFiles = false;
+		const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(sample / "Assets/Models/Robot/RobotExpressive.glb");
+		REQUIRE(bytes);
+		REQUIRE(FileSystem::WriteBytes(specification.AssetDirectory / "Robot.glb", *bytes));
+		EditorAssetManager manager(specification);
+		manager.Scan();
+		const AssetHandle robot = manager.FindAssetByPath("Robot.glb");
+		REQUIRE(robot.IsValid());
+		const std::vector<ModelOwnClip> own = GltfImporter::FindOwnClips(manager.GetImportRecord(robot).value());
+		REQUIRE(own.size() == 14);
+		ModelClipFile file;
+		for (uint32_t copy = 0; copy < 3; copy++)
+		{
+			for (const ModelOwnClip& clip : own)
+				REQUIRE_FALSE(file.AddMirror(clip.Key, clip.Name + " Mirrored " + std::to_string(copy), own).empty());
+		}
+		std::optional<std::vector<uint8_t>> written;
+		bool renamed = false;
+		// The median: single imports wait for the disk now and then.
+		Perf::CheckBudgetConfirmed("Perf.Asset.ImportClipsBesideModel", [&]
+		{
+			const Perf::Measurement import = Perf::Measure("Perf.Asset.ImportClipsBesideModel", 2, 15, [&]
+			{
+				renamed = !renamed;
+				file.Clips.front().Name = renamed ? "Renamed" : "Mirrored";
+				std::vector<uint8_t> next = file.Serialize();
+				REQUIRE(manager.WriteCompanion(robot, ModelClipFile::c_Extension, next, written));
+				written = std::move(next);
+				manager.WaitForImports();
+			});
+			return import.MedianMs;
+		});
+		CHECK(manager.GetMetadata(DeriveSubAssetHandle(robot, std::string(ModelClipFile::c_SubAssetPrefix) + file.Clips.front().Key))->Name == file.Clips.front().Name);
+
+		// Finding the steps of one of the model's own clips, which a graph that matches it to the ground and the Asset tab do on the
+		// main thread the first time they need them.
+		const Ref<Skeleton> skeleton = std::static_pointer_cast<Skeleton>(manager.LoadAssetSync(DeriveSubAssetHandle(robot, "Skeleton")));
+		const Ref<AnimationClip> walking = std::static_pointer_cast<AnimationClip>(manager.LoadAssetSync(DeriveSubAssetHandle(robot, "Animation/Walking")));
+		REQUIRE(skeleton);
+		REQUIRE(walking);
+		bool found = true;
+		Perf::CheckBudgetConfirmed("Perf.Asset.FindClipSteps", [&]
+		{
+			return Perf::Measure("Perf.Asset.FindClipSteps", 2, 30, [&] { found = found && ClipAnalysis(*skeleton).Analyze(*walking).has_value(); }).MedianMs;
+		});
+		CHECK(found);
 	}
 }
 

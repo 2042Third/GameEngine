@@ -153,17 +153,23 @@ namespace Strata::UI
 			};
 			bool showActivity = false;
 			bool showAsset = false;
+			bool showGraph = false;
 			bool showProblems = false;
 			bool showConsole = false;
+			bool bake = false;
 			bool recover = false;
 			if (notification.JournalEntry != 0)
 				showActivity = action(key + ".Activity", "Show in Activity");
 			if (notification.Asset.IsValid())
 				showAsset = action(key + ".Asset", "Show Asset");
+			if (notification.Graph.IsValid())
+				showGraph = action(key + ".Graph", "Show the Graph");
 			if (notification.ShowProblems)
 				showProblems = action(key + ".Problems", "Show Problems");
 			if (notification.ShowConsole)
 				showConsole = action(key + ".Console", "Show in Console");
+			if (!notification.BakeProbes.empty())
+				bake = action(key + ".Bake", "Bake");
 			if (notification.ShowRecovery)
 				recover = action(key + ".Recover", "Recover...");
 			ImGui::Dummy(ImVec2(innerWidth, 0.0f));
@@ -190,13 +196,17 @@ namespace Strata::UI
 				shell.ShowActivity(notification.JournalEntry);
 			if (showAsset)
 				shell.ShowAsset(notification.Asset);
+			if (showGraph)
+				shell.ShowAnimationGraph(notification.Graph);
 			if (showProblems)
 				shell.ShowPanel(problemsPanel);
 			if (showConsole)
 				shell.ShowPanel(consolePanel);
+			if (bake)
+				shell.BakeProbes(notification.BakeProbes);
 			if (recover)
 				shell.ShowRecoveryDialog();
-			if (close || showActivity || showAsset || showProblems || showConsole || recover)
+			if (close || showActivity || showAsset || showGraph || showProblems || showConsole || bake || recover)
 				notifications.Dismiss(notification.Id);
 		}
 		ImGui::End();

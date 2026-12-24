@@ -113,14 +113,14 @@ Register the server with your MCP client, e.g. `{"command": "<bin>/StrataCLI", "
 | Are there unsaved changes a crashed (or discarding) editor left? | `scene.recoveryStatus` (entries with `id`, `sceneName`, `applicable`; the edited scene's `journal`), then `scene.recover {scene: <id or scene>, action: "apply" \| "discard"}` |
 | Which projects did the user (or an agent) open lately? | `editor.recentProjects` (name, project file path for `project.open`, `lastOpened`; editors run with `--commands` or `--frames` list what they opened without saving it); `editor.removeRecentProject {path}` takes one off |
 | What can a new project or scene start from? | `project.templates` (`empty`, `basic3d`) |
-| Is there a finished game to learn from? | `project.samples` (e.g. `Tetris`, each with its `picture`: a PNG path, or null); `project.openSample {sample, directory}` opens a copy in a new directory (the sample stays as shipped; `play.start` builds its scripts first) |
+| Is there a finished game to learn from? | `project.samples` (e.g. `Tetris`, each with its `picture`: a PNG path, or null); `project.openSample {sample, directory, name?}` opens a copy in a new directory, called `name` (default: the directory's name; the sample stays as shipped; `play.start` builds its scripts first) |
 | Did something fail that I have not seen? | `editor.status` `errors`: `unread` (errors logged since your last `log.read`), `scriptBuild {failed, errors}`, `scriptFault`, `importFailures`; then `log.read`, `script.status` or `asset.info` |
 | Does the person at the editor see the launcher or the editor? | `editor.status` (`editor.launcher`; `{"sections": ["editor"]}` adds `gpu` and `startupSeconds`) |
 | Did the game ask for fullscreen or a resolution, lock the cursor, where do its saves go? | `editor.status {"sections": ["game"]}` (`windowRequests`, recorded but not applied in play mode; `cursor`; `saveDirectory`, the project's `.strata/Saves`) |
 | Which commands and parameters exist? | `editor.commands` (or `list --json`): each with `kind`, `mayDefer` (answers frames later; `editor.batch` refuses it), `waitsForAssets` (waits for the asset scan) and `results` (`"content"` or `"session"`) |
 | Which files can be imported, by which importer? | `asset.types`: each asset type with `nativeExtension` (the engine's own documents) and `importers: [{name, version, extensions}]` |
 | Which components and properties (types, ranges, enum values)? | `component.list` |
-| Which assets exist? | `asset.list` (`type`, `path` filters), `asset.info` (meshes, models, prefabs: `bounds`, their size as placed) |
+| Which assets exist? | `asset.list` (`type`, `path` filters), `asset.info` (meshes, models, prefabs: `bounds`, their size as placed; a file of clips alone answers `animationsOnly`, their number, and cannot be placed) |
 | What uses an asset (before deleting it)? | `asset.findReferences` (`asset.delete` refuses while anything does) |
 | What does a material hold, which properties exist? | `material.get` (values, and each property's type, range, options) |
 | What state do the scripts hold (a score, a timer)? | `script.get` (live field values while playing) |
@@ -313,6 +313,9 @@ editor started with `--no-gpu` (use `--headless`):
   work with `--no-gpu`. `script.open {"file", "line"}` shows a source line to the
   person in their code editor (`script.setExternalEditor` sets which: its program must be a path or a name in PATH, and
   the answer's `program` says which file it starts).
+- The person's Blender (toolset `animation`): `blender.status` tells which one Strata uses, its version and the others on the
+  machine (`problem` says why one cannot be used; the first call looks for them), and `blender.setProgram {"program"}`
+  chooses one (`""`: the newest found). It is their preference: set it only when asked.
 
 ## 4. Conventions
 
@@ -399,7 +402,10 @@ section has Extract Sun for both). `lighting.bakeProbes` bakes reflection probes
 result means eight bakes did not settle them). Every room needs a reflection probe, else
 the sky lights it as though it stood outdoors: `lighting.addRoomProbe {"position": [x, y, z]}` (a point in the room)
 makes one fitted to the room's walls, floor and ceiling and bakes it until settled; `lighting.fitProbe {"entity"}`
-fits an existing one. An emissive
+fits an existing one. Both turn on the probe's `Room`: the sky's aerial perspective and the height fog stay outside its box,
+so set it too on a probe of a closed room you sized by hand. Rooms of older scenes that look foggy have it off:
+`lighting.keepHazeOut` turns it on for every closed room (or `{"entities": [...]}`; one undo step), then bake them again.
+An emissive
 panel (a box or plane with an emissive material) lights the room only through GI until it is made a light:
 `lighting.makeAreaLight {"entity": <id>, "side"?: "auto" | "+X" | ... | "-Z", "twoSided"?, "castShadows"?, "offset"?}`
 adds a child Rect Light on its face with its luminance and size and tags the panel `LightSurface` (one undo step;
@@ -571,9 +577,14 @@ wait for the textures they name to load (to know which are grayscale), so `edito
 its root entity is the animator (`Animator` component: `Skeleton`, `Controller`, `Clip`, `Speed`, `Loop`, `PlayOnStart`,
 `ApplyRootMotion`, `CullingMode`), its skinned meshes follow it (`Skin`), and joints that carry rigid parts follow their
 joint (`AttachToJoint`). `animation.info {"asset": "Models/Hero.glb"}` lists the model's skeleton (joint names) and
-clips (handles, names, durations); `{"asset": <skeleton|clip|controller>}` describes one; `{"entity": "<id>"}` an
-animator, and while playing its current state, normalized time, blending and parameter values. A controller is made
-and changed without writing JSON files:
+clips (handles, names, durations, origin; `clip.rename {clip, name}` names one without touching the model, `clip.remove`
+takes away one that `<model>.stkeys` beside the model added, or gives the model's own back; `origin` `Blender` or `Mirror`
+means that file made the clip, which plays instead of the model's own); `clip.analyze {clip}` tells when a clip's feet
+land, which way it steps and the ground it covers; `{"asset": <skeleton|clip|controller>}` describes one; `{"entity": "<id>"}` an
+animator, and while playing its current state, normalized time, blending and parameter values. To let a character
+strafe, `animgraph.useClip {"controller": "Animations/Hero.stanimator", "clips": [<left>, <right>, <back>], "as":
+"Moving"}` with the character in the open scene turns its blend by speed into one by direction (read `notes` in the
+answer; `reached: false` means a new state that needs a transition). A controller is made and changed without writing JSON files:
 
 ```text
 animation.createController {"path": "Animations/Hero.stanimator",
@@ -776,7 +787,7 @@ whose level of detail is cross-fading is drawn twice for 16 frames, at both leve
 `shadowCasters`, `triangles`, `visibleProxies`, `culledProxies`, `sizeCulledProxies` (in view but below half a pixel),
 `occludedProxies` (in the frustum but hidden behind what the view draws: the GPU-driven path leaves them out),
 `occludedCasters` (shadow casters hidden from the light behind other casters, counted per cascade: left out of those cascades
-alike), `cachedCascades` (shadow cascades kept from the previous frame because nothing reaching them changed: a still view
+alike), `occludedCasterTriangles` (theirs in the cascades drawn: they decide whether that culling goes on), `cachedCascades` (shadow cascades kept from the previous frame because nothing reaching them changed: a still view
 draws no shadows), `instancesPerLod`, `lights` (the GPU-driven path counts every point and spot light in view), `droppedLights` (the CPU path's lights beyond its 4,096), `materials`, `pendingAssets`, `extractMs`, `sortMs`,
 `proxyUpdates`, `instanceBytesUploaded`, `deferredInstanceBytes` (new mesh renderers still waiting for their upload to
 the GPU: drawn in a frame or two), `rayTracing` (`available`, else `unavailable` says why the graphics card cannot trace rays;
@@ -788,7 +799,7 @@ person at the editor sees the same in the Performance panel (click the frame pil
 (it fails while no project is open: the editor then shows its launcher instead of panels); `{"panel": "ContentBrowser",
 "scripts": true}` shows the browser's Scripts root, the script files you wrote with their classes; `{"panel":
 "ProjectSettings"}` the project's settings, page by page. `editor.showDialog {"dialog": "export" | "newProject" |
-"openSample" | "recovery" | "newScript" | "preferences" | "externalEditor" | "shortcuts" | "about"}` opens a dialog of the window the same
+"openSample" | "renameProject" | "recovery" | "newScript" | "preferences" | "externalEditor" | "shortcuts" | "about"}` opens a dialog of the window the same
 way ("recovery" lets the person choose what to recover or discard, instead of you choosing for them; "newScript" and
 "externalEditor" let them name a script class or pick the program that opens scripts; "preferences" takes a `section`).
 `editor.screenshot {path?, overwrite?, panel?}` takes a picture of the whole editor window as the person sees it (UI,
@@ -937,8 +948,10 @@ the engine's modules and the game register, with each section's `schema`, the `v
 `project.setSettings {"section": "<Module>.<Name>", "value": {...}}` (or `"reset": true`) replaces one section's value,
 which the section checks first (a bad field changes nothing and is named). `project.setGameInfo {"title", "version",
 "company", "copyright", "icon"}` sets what exported games show of themselves (fields left out stay; `icon`: a texture of
-the project made from a PNG, JPEG, TGA or BMP file of at least 256 x 256 pixels, not a texture inside a model; the
-project's name keeps naming the save folder). These changes, like the start scene and the export settings, are undo steps that leave the scene saved, work while playing (they stay after `play.stop`), go into
+the project made from a PNG, JPEG, TGA or BMP file of at least 256 x 256 pixels, not a texture inside a model).
+`project.rename {"name"}` renames the project: its file, the exported executable and the folder players' saves go into,
+which keep their old names otherwise; the script module keeps its name, and `saves` in the answer names a folder of
+saves under the old name on this computer, which the renamed game no longer reads. These changes, like the start scene and the export settings, are undo steps that leave the scene saved, work while playing (they stay after `play.stop`), go into
 exported games, and keep the assets they name from being deleted. The project file is written in the background:
 `project.save` answers once it is written. When a write fails, `editor.status`' `project.fileState` is `"unwritten"`
 (`project.info`'s `fileError` says why): fix the cause and run `project.save`, because closing or switching the project

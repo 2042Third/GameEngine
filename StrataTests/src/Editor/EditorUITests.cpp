@@ -946,7 +946,7 @@ TEST_SUITE("Editor.UI")
 		CHECK(CheckPillsSideBySide({ "Status.PlayState", "Status.Frame", "Status.Assets", "Status.Automation", "Status.Scripts", "Status.Errors" })
 			<= display.x);
 		CHECK(editor.GetPillText("Status.Frame").find("job") != std::string::npos);
-		CHECK(editor.GetPillText("Status.Automation") == "2 agents connected \xC2\xB7 Claude Code");
+		CHECK(editor.GetPillText("Status.Automation") == "2 agents \xC2\xB7 Claude Code");
 		CHECK(editor.GetPillText("Status.Scripts").starts_with(engine->GetModuleName() + " \xC2\xB7 "));
 		editor.Run("play.stop");
 	}
@@ -967,7 +967,7 @@ TEST_SUITE("Editor.UI")
 			ShowEveryStatusPill(editor, sessions, first, second);
 
 			CHECK(CheckPillsSideBySide(c_EveryStatusPill) <= window.DisplaySize.x);
-			CHECK(editor.GetPillText("Status.Automation") == "2 agents connected \xC2\xB7 Claude Code");
+			CHECK(editor.GetPillText("Status.Automation") == "2 agents \xC2\xB7 Claude Code");
 			CHECK(editor.GetPillText("Status.InputHolds") == "Holds W, LeftShift, Mouse Left");
 			CHECK(editor.GetPillText("Status.Scripts").starts_with(editor.Context().GetScriptEngine()->GetModuleName()));
 			editor.Run("play.stop");

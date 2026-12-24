@@ -611,6 +611,59 @@ TEST_SUITE("Editor.Export")
 		CHECK(topLeft[3] == 255);
 	}
 
+	TEST_CASE("A sample's copy, renamed and exported, is the game it was called")
+	{
+		const std::filesystem::path root = CreateTemporaryDirectory("EditorExportNamedCopy");
+		std::string error;
+		REQUIRE_MESSAGE(CopySamples(root / "Samples", { "Tetris" }, &error), error);
+		EditorContextSpecification specification;
+		specification.WatchAssetFiles = false;
+		specification.HotReloadScripts = false;
+		specification.SamplesDirectory = root / "Samples";
+		EditorContext context(specification);
+		EditorCommandRegistry commands;
+		RunCommandToCompletion(context, commands, "project.openSample",
+			{ { "sample", "Tetris" }, { "directory", FileSystem::ToUTF8(root / "Copy") }, { "name", "Falling Blocks" } });
+		// Any file stands in for the runtime (on Windows an executable, which the export stamps), with its notices beside it.
+		const std::filesystem::path runtime = root / "Runtime" / "FakeRuntime.bin";
+		REQUIRE(FileSystem::CreateDirectories(runtime.parent_path()));
+#if defined(ST_PLATFORM_WINDOWS)
+		REQUIRE(FileSystem::WriteBytes(runtime, Tests::BuildTestPEImage()));
+		const std::string extension = ".exe";
+#else
+		REQUIRE(FileSystem::WriteText(runtime, "runtime"));
+		const std::string extension;
+#endif
+		REQUIRE(FileSystem::WriteText(runtime.parent_path() / "ThirdPartyNotices.md", "notices"));
+		// The program, the files and the manifest of an export.
+		const auto check = [&](const std::string& name, const std::string& directory)
+		{
+			CAPTURE(name);
+			const nlohmann::json exported = RunCommandToCompletion(context, commands, "project.export",
+				{ { "directory", FileSystem::ToUTF8(root / directory) }, { "runtime", FileSystem::ToUTF8(runtime) } });
+			const std::filesystem::path executable = root / directory / FileSystem::FromUTF8(name + extension);
+			REQUIRE(exported["executable"].is_string());
+			CHECK(FileSystem::FromUTF8(exported["executable"].get<std::string>()) == executable);
+			CHECK(FileSystem::IsRegularFile(executable));
+			const std::optional<GameManifest> manifest = GameManifest::Load(root / directory / FileSystem::FromUTF8(name + ".stgame"), &error);
+			REQUIRE_MESSAGE(manifest, error);
+			CHECK(manifest->Name == name);
+			CHECK(manifest->GetDisplayTitle() == name);
+			CHECK(manifest->AssetPack == name + ".stpak");
+			CHECK(FileSystem::Exists(root / directory / FileSystem::FromUTF8(name + ".stpak")));
+		};
+		// The sample's scene attaches scripts, whose module an export needs built: a plain one takes its place.
+		RunCommandToCompletion(context, commands, "scene.new", { { "template", "basic3d" }, { "force", true } });
+		RunCommandToCompletion(context, commands, "scene.saveAs", { { "path", "Scenes/Plain.stscene" } });
+		RunCommandToCompletion(context, commands, "project.setStartScene", { { "scene", "Scenes/Plain.stscene" } });
+		RunCommandToCompletion(context, commands, "asset.delete", { { "asset", "Scenes/Main.stscene" } });
+		check("Falling Blocks", "First");
+		// Letters beyond ASCII are part of what was typed.
+		RunCommandToCompletion(context, commands, "project.rename", { { "name", "Bl\xC3\xB6""cke" } });
+		check("Bl\xC3\xB6""cke", "Second");
+		context.CloseProject();
+	}
+
 	TEST_CASE("On Linux hosts the export writes the desktop entry")
 	{
 		ExportHarness harness("EditorExportDesktopEntry");

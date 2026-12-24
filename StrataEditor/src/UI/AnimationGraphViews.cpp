@@ -2,16 +2,23 @@
 // (control parameter editor with preview values, property grid, compilation log)
 #include "UI/AnimationGraphViews.h"
 
+#include "Editor/AnimationGraphMovement.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/PropertyWidgets.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
+#include <Strata/Animation/AnimationClip.h>
+#include <Strata/Animation/AnimationClipSetup.h>
+#include <Strata/Animation/AnimationComponents.h>
+#include <Strata/Animation/ClipAnalysis.h>
+#include <Strata/Animation/Graph/ClipNode.h>
 #include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Core/Profiling.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Scene/Scene.h>
 
 #include <imgui.h>
 #include <spdlog/fmt/fmt.h>
@@ -48,6 +55,18 @@ namespace Strata
 			return nullptr;
 		}
 
+		const char* GetFillLabel(GraphParameterFill fill)
+		{
+			switch (fill)
+			{
+				case GraphParameterFill::None: return "The Game";
+				case GraphParameterFill::ForwardSpeed: return "Forward Speed";
+				case GraphParameterFill::SidewaysSpeed: return "Side Speed";
+				case GraphParameterFill::Speed: return "Speed Any Way";
+			}
+			return "The Game";
+		}
+
 		PropertyValue GetParameterDefault(const AnimationGraphParameter& parameter)
 		{
 			switch (parameter.Type)
@@ -78,6 +97,8 @@ namespace Strata
 		nlohmann::json ParameterToJson(const AnimationGraphParameter& parameter)
 		{
 			nlohmann::json item = { { "Name", parameter.Name }, { "Type", GraphParameterTypeToString(parameter.Type) }, { "Group", parameter.Group } };
+			if (parameter.Fill != GraphParameterFill::None)
+				item["Fill"] = GraphParameterFillToString(parameter.Fill);
 			switch (parameter.Type)
 			{
 				case GraphParameterType::Float: item["Default"] = FloatToJson(parameter.DefaultFloat); break;
@@ -203,6 +224,38 @@ namespace Strata
 		ImGui::EndPopup();
 	}
 
+	void AnimationGraphParametersView::DrawFill(const AnimationGraphData& data, size_t row, const std::string& key)
+	{
+		const AnimationGraphParameter& parameter = data.Parameters[row];
+		if (parameter.Type != GraphParameterType::Float)
+		{
+			ImGui::TextDisabled("The Game");
+			return;
+		}
+		ImGui::SetNextItemWidth(-FLT_MIN);
+		const bool open = ImGui::BeginCombo("##Fill", GetFillLabel(parameter.Fill));
+		UI::ItemProbe::Record(key);
+		if (open)
+		{
+			for (const GraphParameterFill fill : { GraphParameterFill::None, GraphParameterFill::ForwardSpeed, GraphParameterFill::SidewaysSpeed, GraphParameterFill::Speed })
+			{
+				if (ImGui::Selectable(GetFillLabel(fill), fill == parameter.Fill) && fill != parameter.Fill)
+				{
+					std::vector<AnimationGraphParameter> parameters = data.Parameters;
+					parameters[row].Fill = fill;
+					Request(std::move(parameters));
+				}
+				UI::ItemProbe::Record(fmt::format("{}.{}", key, GraphParameterFillToString(fill)));
+			}
+			ImGui::EndCombo();
+		}
+		else
+		{
+			UI::ItemTooltip("Where its value comes from: the game, or how the character moves over the ground until the game sets it, in "
+				"metres per second (to its right and ahead above 0, to its left and back below). The preview uses the value in the Preview column");
+		}
+	}
+
 	void AnimationGraphParametersView::Draw(AnimationGraphEditorState& state, const AnimationGraphDocument& document, Scene& scene)
 	{
 		ST_PROFILE_FUNCTION();
@@ -241,20 +294,29 @@ namespace Strata
 			ImGui::EndPopup();
 		}
 		ImGui::SameLine();
-		ImGui::TextColored(colors.TextSecondary, "%zu parameters; the preview values are the editor's, not the document's", data.Parameters.size());
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextColored(colors.TextSecondary, data.Parameters.size() == 1 ? "%zu parameter" : "%zu parameters", data.Parameters.size());
+		UI::ItemTooltip("The values in the Preview column are the editor's: the game and the graph's file never see them");
 
+		// In a narrow dock the table scrolls sideways beside the names instead of squeezing its columns; the preview values, which
+		// one drags while looking at the character, come first.
+		const float readableWidth = ImGui::GetFontSize() * 50.0f;
+		const bool narrow = ImGui::GetContentRegionAvail().x < readableWidth;
+		const ImGuiTableFlags tableFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV
+			| (narrow ? ImGuiTableFlags_ScrollX : ImGuiTableFlags_None);
 		if (data.Parameters.empty())
 		{
 			UI::CenteredText("AnimationGraph.Parameters.Empty", "No parameters: Add makes one", colors.TextSecondary);
 		}
-		else if (ImGui::BeginTable("##Parameters", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV))
+		else if (ImGui::BeginTable("##Parameters", 7, tableFlags, ImVec2(0.0f, 0.0f), narrow ? readableWidth : 0.0f))
 		{
-			ImGui::TableSetupScrollFreeze(0, 1);
+			ImGui::TableSetupScrollFreeze(narrow ? 1 : 0, 1);
 			ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 2.0f);
-			ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-			ImGui::TableSetupColumn("Default", ImGuiTableColumnFlags_WidthStretch, 2.0f);
-			ImGui::TableSetupColumn("Group", ImGuiTableColumnFlags_WidthStretch, 1.0f);
 			ImGui::TableSetupColumn("Preview", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+			ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch, 1.3f);
+			ImGui::TableSetupColumn("Default", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+			ImGui::TableSetupColumn("Follows", ImGuiTableColumnFlags_WidthStretch, 2.4f);
+			ImGui::TableSetupColumn("Group", ImGuiTableColumnFlags_WidthStretch, 1.2f);
 			ImGui::TableSetupColumn("##Delete", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
 			ImGui::TableHeadersRow();
 			ImGuiListClipper clipper;
@@ -279,6 +341,33 @@ namespace Strata
 					}
 
 					ImGui::TableNextColumn();
+					if (AnimationGraphPreviewValue* preview = state.FindPreviewValue(parameter.Name))
+					{
+						if (preview->Type == GraphParameterType::Trigger)
+						{
+							// Set until the preview consumes it, as a game's trigger.
+							if (UI::ActionButton((key + ".Preview").c_str(), Icons::Zap, preview->Bool ? "Set" : "Fire", "Sets the trigger for the preview"))
+							{
+								preview->Bool = true;
+								state.MarkPreviewChanged();
+							}
+						}
+						else if (const PropertyInfo* info = GetParameterValueInfo(preview->Type == GraphParameterType::Target ? GraphParameterType::Vector : preview->Type))
+						{
+							PropertyValue value = PreviewToValue(*preview);
+							// Its own id: the default above is drawn by the same widget, for a property of the same name.
+							ImGui::PushID("Preview");
+							const bool changed = DrawPropertyWidget(*info, value, scene, { .ProbeKey = key + ".Preview" }).Changed;
+							ImGui::PopID();
+							if (changed)
+							{
+								ValueToPreview(value, *preview);
+								state.MarkPreviewChanged();
+							}
+						}
+					}
+
+					ImGui::TableNextColumn();
 					ImGui::SetNextItemWidth(-FLT_MIN);
 					if (ImGui::BeginCombo("##Type", GraphParameterTypeToString(parameter.Type)))
 					{
@@ -288,7 +377,7 @@ namespace Strata
 							{
 								std::vector<AnimationGraphParameter> parameters = data.Parameters;
 								AnimationGraphParameter& changed = parameters[static_cast<size_t>(row)];
-								changed = AnimationGraphParameter { changed.Name, type, 0.0f, false, {}, glm::vec3(0.0f), changed.Group };
+								changed = AnimationGraphParameter { changed.Name, type, 0.0f, false, {}, glm::vec3(0.0f), changed.Group, type == GraphParameterType::Float ? changed.Fill : GraphParameterFill::None };
 								Request(std::move(parameters));
 							}
 						}
@@ -326,38 +415,14 @@ namespace Strata
 					}
 
 					ImGui::TableNextColumn();
+					DrawFill(data, static_cast<size_t>(row), key + ".Fill");
+
+					ImGui::TableNextColumn();
 					if (m_Text.Draw((key + ".Group").c_str(), parameter.Group, text))
 					{
 						std::vector<AnimationGraphParameter> parameters = data.Parameters;
 						parameters[static_cast<size_t>(row)].Group = text;
 						Request(std::move(parameters));
-					}
-
-					ImGui::TableNextColumn();
-					if (AnimationGraphPreviewValue* preview = state.FindPreviewValue(parameter.Name))
-					{
-						if (preview->Type == GraphParameterType::Trigger)
-						{
-							// Set until the preview consumes it, as a game's trigger.
-							if (UI::ActionButton((key + ".Preview").c_str(), Icons::Zap, preview->Bool ? "Set" : "Fire", "Sets the trigger for the preview"))
-							{
-								preview->Bool = true;
-								state.MarkPreviewChanged();
-							}
-						}
-						else if (const PropertyInfo* info = GetParameterValueInfo(preview->Type == GraphParameterType::Target ? GraphParameterType::Vector : preview->Type))
-						{
-							PropertyValue value = PreviewToValue(*preview);
-							// Its own id: the default above is drawn by the same widget, for a property of the same name.
-							ImGui::PushID("Preview");
-							const bool changed = DrawPropertyWidget(*info, value, scene, { .ProbeKey = key + ".Preview" }).Changed;
-							ImGui::PopID();
-							if (changed)
-							{
-								ValueToPreview(value, *preview);
-								state.MarkPreviewChanged();
-							}
-						}
 					}
 
 					ImGui::TableNextColumn();
@@ -568,6 +633,8 @@ namespace Strata
 
 		auto commit = [this, &node](nlohmann::json properties) { Request("setNodeProperties", { { "node", node.Id }, { "properties", std::move(properties) } }); };
 		DrawPropertyRows(key, descriptor->Properties, node.Properties, data, *document.Registry, scene, commit);
+		if (node.Type == ClipNode::c_TypeName)
+			DrawMatchedSpeed(key, node, scene);
 		DrawLists(key, descriptor->Lists, node.Lists, data, *document.Registry, scene, commit);
 
 		if (descriptor->DynamicInputs)
@@ -612,6 +679,44 @@ namespace Strata
 				}
 			}
 		}
+	}
+
+	void AnimationGraphPropertiesView::DrawMatchedSpeed(const std::string& key, const AnimationGraphNode& node, Scene& scene)
+	{
+		const float groundSpeed = std::get<float>(node.Properties[ClipNode::c_MatchGroundSpeedProperty]);
+		const AssetHandle handle = std::get<UUID>(node.Properties[ClipNode::c_ClipProperty]);
+		AssetManagerBase* manager = scene.GetAssetManager();
+		if (!(groundSpeed > 0.0f) || !handle.IsValid() || !manager)
+			return;
+		const Entity character = m_Characters.FindByController(scene, m_Controller);
+		const Ref<Skeleton> skeleton = character ? manager->GetAsset<Skeleton>(character.GetComponent<AnimatorComponent>().Skeleton) : nullptr;
+		const Skeleton* measured = skeleton ? skeleton.get() : m_Skeleton;
+		if (!measured)
+			return;
+		// Null while it loads.
+		Ref<AnimationClip> clip;
+		if (manager->GetAssetType(handle) == AssetType::AnimationClipSetup)
+		{
+			if (const Ref<AnimationClipSetup> setup = manager->GetAsset<AnimationClipSetup>(handle))
+				clip = manager->GetAsset<AnimationClip>(setup->GetClip());
+		}
+		else
+		{
+			clip = manager->GetAsset<AnimationClip>(handle);
+		}
+		if (!clip)
+			return;
+		std::string text = "The clip has no steps to match: it plays at Speed";
+		if (const Ref<const ClipFacts> facts = ClipAnalysis::Measure(*clip, *measured))
+		{
+			const float scale = character ? AnimationMath::GetUniformScale(scene.GetWorldTransform(character)) : 1.0f;
+			text = fmt::format("Plays at {:.2f} times the clip's own speed{}", ClipNode::ComputeMatchedSpeed(groundSpeed, facts->GetGroundSpeed(), scale),
+				character ? fmt::format(" on the scene's character (scale {:.2f})", scale) : std::string(" on a character of scale 1"));
+		}
+		ImGui::PushStyleColor(ImGuiCol_Text, UI::GetThemeColors().TextSecondary);
+		ImGui::TextWrapped("%s", text.c_str());
+		ImGui::PopStyleColor();
+		UI::ItemProbe::Record(key + ".MatchedSpeed", true, 0, text);
 	}
 
 	void AnimationGraphPropertiesView::DrawState(const AnimationGraphDocument& document, const AnimationStateMachine& machine, const AnimationGraphState& state, Scene& scene)
@@ -692,6 +797,7 @@ namespace Strata
 		// The skeleton lives for this frame only: the view keeps no asset between frames (the manager may let it go, or a
 		// reimport replace it).
 		m_Skeleton = skeleton.get();
+		m_Controller = state.GetController();
 		DrawSelection(state, document, scene);
 		m_Skeleton = nullptr;
 	}

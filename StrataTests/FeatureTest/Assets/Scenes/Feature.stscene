@@ -2774,6 +2774,50 @@
 				"Components": {
 					"Animator": {
 						"ApplyRootMotion": false,
+						"Clip": "0000000000000000",
+						"Controller": "F7A000000000A17F",
+						"CullingMode": "AlwaysAnimate",
+						"Loop": true,
+						"PlayOnStart": false,
+						"Skeleton": "F27972971AE4E744",
+						"Speed": 1
+					},
+					"Name": {
+						"Name": "Walker Rig"
+					},
+					"Script": {
+						"Scripts": [
+							{
+								"Class": "MovementFeatures",
+								"Fields": {}
+							}
+						]
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							0.5,
+							0.5,
+							0.5
+						],
+						"Translation": [
+							-6,
+							0,
+							9
+						]
+					}
+				},
+				"ID": "F7E000000000A17F"
+			},
+			{
+				"Components": {
+					"Animator": {
+						"ApplyRootMotion": false,
 						"Clip": "149C5DE55254DA1F",
 						"Controller": "F7A0000000C1A001",
 						"CullingMode": "AlwaysAnimate",
@@ -7498,6 +7542,40 @@
 					}
 				},
 				"ID": "F7E00000000D4E06"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Room Without Haze"
+					},
+					"ReflectionProbe": {
+						"Extents": [
+							3,
+							2,
+							3
+						],
+						"Room": true
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							0,
+							2,
+							-14
+						]
+					}
+				},
+				"ID": "F7E00000000E6001"
 			}
 		],
 		"Name": "Feature",

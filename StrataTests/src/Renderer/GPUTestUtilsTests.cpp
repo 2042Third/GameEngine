@@ -55,4 +55,33 @@ TEST_SUITE("GPU.TestUtils")
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
+
+	TEST_CASE("ReleaseFinished lets go of what submitted work and deferred releases held")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		nvrhi::IDevice* device = gpu.GetNvrhiDevice();
+
+		nvrhi::BufferDesc bufferDesc;
+		bufferDesc.byteSize = 16;
+		bufferDesc.debugName = "ReleaseFinishedBuffer";
+		bufferDesc.initialState = nvrhi::ResourceStates::CopyDest;
+		bufferDesc.keepInitialState = true;
+		nvrhi::BufferHandle buffer = device->createBuffer(bufferDesc);
+		REQUIRE(buffer);
+		nvrhi::CommandListHandle commandList = device->createCommandList();
+		REQUIRE(commandList);
+		const uint32_t values[4] = { 1, 2, 3, 4 };
+		commandList->open();
+		commandList->writeBuffer(buffer, values, sizeof(values));
+		commandList->close();
+		device->executeCommandList(commandList);
+		// Waiting alone recycles nothing: the command buffer and the queue hold the buffer.
+		gpu.GetDevice().WaitForIdle();
+		Renderer::ReleaseDeferred({ nvrhi::ResourceHandle(buffer.Get()) });
+		CHECK(GetReferenceCount(buffer) > 2);
+		gpu.ReleaseFinished();
+		CHECK(GetReferenceCount(buffer) == 1);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
 }

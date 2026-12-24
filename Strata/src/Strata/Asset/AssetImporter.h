@@ -40,6 +40,9 @@ namespace Strata
 		uint64_t Size = 0; // c_Unreadable when the file exists but could not be read
 		int64_t Time = 0;
 		uint64_t Hash = 0; // Of the bytes read
+		// The extension after the source's name ("Robot.glb" + ".stkeys") of a file that belongs to the source and moves with it
+		// (AssetImporter::GetCompanionExtensions); empty for other files.
+		std::string Companion;
 
 		static constexpr uint64_t c_Unreadable = UINT64_MAX;
 	};
@@ -52,6 +55,9 @@ namespace Strata
 		std::vector<AssetHandle> References;
 		std::optional<AABB> Bounds;
 		std::vector<std::string> Warnings;
+		std::vector<std::string> CompanionWarnings; // About what ImportCompanions makes: made anew by it, unlike Warnings
+		// What the importer notes about them for the editor, kept in the import record (GltfImporter::FindOwnClips).
+		nlohmann::json CompanionDetails = nlohmann::json::object();
 		std::vector<ImportDependency> Dependencies; // Filled by ReadImportDependency
 	};
 
@@ -127,6 +133,16 @@ namespace Strata
 		virtual bool FindExternalFiles(std::span<const uint8_t> data, std::vector<std::string>& outRelativePaths, std::string* outError) const;
 
 		virtual bool Import(const ImportContext& context, ImportResult& result, std::string* outError) const = 0;
+
+		// Files that belong to a source of this type and are no assets, by what follows its whole file name (".stkeys":
+		// "Robot.glb.stkeys"). They move, are copied, deleted and restored with it. An import reads them with ReadImportCompanion,
+		// and only sub-assets for which IsFromCompanions is true may depend on them.
+		virtual std::vector<std::string> GetCompanionExtensions() const { return {}; }
+		// Whether a sub-asset can come from the companions: ImportCompanions makes all of those again.
+		virtual bool IsFromCompanions(std::string_view) const { return false; }
+		// Makes only the sub-assets of IsFromCompanions, exactly as Import makes them, with CompanionWarnings and the companions
+		// among the dependencies: what an import does when nothing but a companion changed. The rest of the result is ignored.
+		virtual bool ImportCompanions(const ImportContext& context, ImportResult& result, std::string* outError) const;
 
 		// About the memory an import of the source takes at its peak, in bytes, from its first bytes, its size and its
 		// settings, and what else of it or of the files it names the estimate reads (ReadEstimateBytes; reading a file's
@@ -211,5 +227,10 @@ namespace Strata
 	// dependencies, also when it is missing. Only regular files inside the asset directory, also after resolving
 	// symbolic links, are read (through ImportContext::ReadFile); returns null for anything else.
 	std::optional<std::vector<uint8_t>> ReadImportDependency(const ImportContext& context, ImportResult& result, const std::filesystem::path& path);
+	// Reads a companion of the source (AssetImporter::GetCompanionExtensions) and records it like a dependency, also when it is
+	// missing, as it mostly is.
+	std::optional<std::vector<uint8_t>> ReadImportCompanion(const ImportContext& context, ImportResult& result, const std::string& extension);
+	// "Robot.glb", ".stkeys" -> "Robot.glb.stkeys".
+	std::filesystem::path GetCompanionPath(const std::filesystem::path& sourcePath, std::string_view extension);
 
 }

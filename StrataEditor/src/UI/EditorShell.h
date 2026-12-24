@@ -69,6 +69,8 @@ namespace Strata
 		virtual void ShowNewProjectDialog(const std::string& templateId) = 0;
 		// Asks where to copy a sample (project.samples) and opens the copy (project.openSample).
 		virtual void ShowOpenSampleDialog(const std::string& sampleId) = 0;
+		// Asks for the open project's new name (project.rename), saying what takes it and what does not (nothing without a project).
+		virtual void ShowRenameProjectDialog() = 0;
 		// Picks a project file with the system's file dialog and opens it.
 		virtual void ShowOpenProjectDialog() = 0;
 		virtual void ShowAboutDialog() = 0;
@@ -90,8 +92,13 @@ namespace Strata
 		virtual void ShowActivity(uint64_t entry) = 0;
 		// The Recover Unsaved Changes dialog (RecoveryDialog).
 		virtual void ShowRecoveryDialog() = 0;
+		// Bakes reflection probes until settled (lighting.bakeProbes, over frames), as the Inspector's Bake does.
+		virtual void BakeProbes(const std::vector<UUID>& probes) = 0;
 		// An asset in the Asset tab, which comes forward, and in the Content Browser (e.g. a toast's Show Asset).
 		virtual void ShowAsset(AssetHandle asset) = 0;
+		// An animation graph controller in the Animation Graph panel, which comes forward: where one of its items is (a node,
+		// state, transition or comment), selected and centered, else its root graph.
+		virtual void ShowAnimationGraph(AssetHandle controller, const std::string& item = {}) = 0;
 		// Makes a prefab of entities at `path` (prefab.create, they become its instance): at once, or once the person answered
 		// the question when instances of other prefabs among them would stop following theirs (CreatePrefabDialog). `created`
 		// gets the new prefab.

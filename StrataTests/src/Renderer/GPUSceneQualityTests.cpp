@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <vector>
 
 using namespace Strata;
@@ -57,11 +58,21 @@ namespace
 		return specification;
 	}
 
+	// The cascades the renderer holds maps for, over its one or two depth textures (each with a layer per cascade it holds).
 	uint32_t GetShadowMapLayers(const SceneRenderer& renderer)
 	{
-		nvrhi::ITexture* shadowMap = renderer.GetShadowMap();
-		REQUIRE(shadowMap);
-		return shadowMap->getDesc().arraySize;
+		uint32_t cascades = 0;
+		std::map<nvrhi::ITexture*, uint32_t> textures;
+		while (nvrhi::ITexture* shadowMap = renderer.GetShadowMapLayer(cascades).Texture)
+		{
+			CHECK(renderer.GetShadowMapLayer(cascades).Layer == textures[shadowMap]);
+			textures[shadowMap]++;
+			cascades++;
+		}
+		REQUIRE(cascades > 0);
+		for (const auto& [shadowMap, layers] : textures)
+			CHECK(shadowMap->getDesc().arraySize == layers);
+		return cascades;
 	}
 
 	// The references held on a resource, ours included (NVRHI's AddRef and Release return the count they leave).
@@ -73,8 +84,10 @@ namespace
 
 	uint32_t GetShadowMapWidth(const SceneRenderer& renderer)
 	{
-		nvrhi::ITexture* shadowMap = renderer.GetShadowMap();
+		nvrhi::ITexture* shadowMap = renderer.GetShadowMapLayer(0).Texture;
 		REQUIRE(shadowMap);
+		for (uint32_t cascade = 1; nvrhi::ITexture* other = renderer.GetShadowMapLayer(cascade).Texture; cascade++)
+			CHECK(other->getDesc().width == shadowMap->getDesc().width);
 		return shadowMap->getDesc().width;
 	}
 
@@ -125,15 +138,17 @@ TEST_SUITE("GPU.SceneRenderer.Quality")
 				CAPTURE(cascades);
 				SceneRendererSpecification specification = MakeSpecification(mode);
 				specification.Quality.ShadowCascades = cascades;
+				specification.CacheShadowCascades = false; // The second frame draws them again
 				SceneRenderer renderer(specification);
 				renderer.SetViewportSize(c_Size, c_Size);
-				CHECK(renderer.GetShadowMap() == nullptr); // Made by the first frame with a shadowed sun
+				CHECK(renderer.GetShadowMapLayer(0).Texture == nullptr); // Made by the first frame with a shadowed sun
 				// Two frames: the GPU-driven path's second culls the cascades against their pyramids (a layer each).
 				ReadbackImage image;
 				for (int frame = 0; frame < 2; frame++)
 					image = RenderToImage(renderer, scene.SceneData, scene.Camera);
+				CHECK(renderer.GetStats().ShadowOcclusionCulled == renderer.IsGPUDriven());
 				CHECK(GetShadowMapLayers(renderer) == cascades);
-				CHECK(renderer.GetShadowMap()->getDesc().width == 2048);
+				CHECK(renderer.GetShadowMapLayer(0).Texture->getDesc().width == 2048);
 				scene.CheckShadow(image);
 			}
 		}
@@ -142,7 +157,7 @@ TEST_SUITE("GPU.SceneRenderer.Quality")
 		thumbnails.SetViewportSize(c_Size, c_Size);
 		scene.CheckShadow(RenderToImage(thumbnails, scene.SceneData, scene.Camera));
 		CHECK(GetShadowMapLayers(thumbnails) == 1);
-		CHECK(thumbnails.GetShadowMap()->getDesc().width == 1024);
+		CHECK(thumbnails.GetShadowMapLayer(0).Texture->getDesc().width == 1024);
 		gpu.GetDevice().WaitForIdle();
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
@@ -157,38 +172,50 @@ TEST_SUITE("GPU.SceneRenderer.Quality")
 		QualityScene scene;
 		for (const GPUDrivenMode mode : { GPUDrivenMode::Off, GPUDrivenMode::Auto })
 		{
-			CAPTURE(static_cast<int>(mode));
-			SceneRenderer renderer(MakeSpecification(mode));
-			renderer.SetViewportSize(c_Size, c_Size);
-			ReadbackImage first;
-			for (int frame = 0; frame < 2; frame++)
-				first = RenderToImage(renderer, scene.SceneData, scene.Camera);
-			REQUIRE(renderer.GetShadowMap());
+			// The four cascades in one depth texture, and in two (the limit keeps three 2048 layers out of one).
+			for (const uint64_t byteLimit : { ShadowCascades::c_MapTextureByteLimit, uint64_t(2048) * 2048 * 4 * 3 })
+			{
+				CAPTURE(static_cast<int>(mode));
+				CAPTURE(byteLimit);
+				SceneRendererSpecification specification = MakeSpecification(mode);
+				specification.ShadowMapByteLimit = byteLimit;
+				SceneRenderer renderer(specification);
+				renderer.SetViewportSize(c_Size, c_Size);
+				ReadbackImage first;
+				for (int frame = 0; frame < 2; frame++)
+					first = RenderToImage(renderer, scene.SceneData, scene.Camera);
+				REQUIRE(renderer.GetShadowMapLayer(0).Texture);
 
-			// A resize keeps them (only the viewport's targets follow its size).
-			nvrhi::ITexture* kept = renderer.GetShadowMap();
-			renderer.SetViewportSize(c_Size / 2, c_Size / 2);
-			CHECK(renderer.GetShadowMap() == kept);
+				// A resize keeps them (only the viewport's targets follow its size).
+				nvrhi::ITexture* kept = renderer.GetShadowMapLayer(0).Texture;
+				renderer.SetViewportSize(c_Size / 2, c_Size / 2);
+				CHECK(renderer.GetShadowMapLayer(0).Texture == kept);
 
-			// Released altogether (a capture renderer between pictures, the editor's hidden Game view): the cascades go too, and
-			// nothing the renderer keeps holds them once the GPU is done with them (the GPU-driven path's binding sets read them,
-			// as the CPU path's do), and the next frame makes them again and draws the same picture.
-			nvrhi::TextureHandle released = renderer.GetShadowMap();
-			renderer.SetViewportSize(0, 0);
-			CHECK(renderer.GetShadowMap() == nullptr);
-			gpu.GetDevice().WaitForIdle();
-			gpu.GetNvrhiDevice()->runGarbageCollection();
-			Renderer::GetDeferredReleases().Collect();
-			CHECK(GetReferenceCount(released) == 1); // Ours alone
-			released = nullptr;
-			renderer.SetViewportSize(c_Size, c_Size);
-			ReadbackImage again;
-			for (int frame = 0; frame < 2; frame++)
-				again = RenderToImage(renderer, scene.SceneData, scene.Camera);
-			REQUIRE(renderer.GetShadowMap());
-			CHECK(GetShadowMapLayers(renderer) == 4);
-			scene.CheckShadow(again);
-			CHECK(MaxDifference(first, again) == 0);
+				// Released altogether (a capture renderer between pictures, the editor's hidden Game view): the cascades go too, and
+				// nothing the renderer keeps holds them once the GPU is done with them (the GPU-driven path's binding sets read them,
+				// as the CPU path's do), and the next frame makes them again and draws the same picture.
+				nvrhi::TextureHandle released = renderer.GetShadowMapLayer(0).Texture;
+				nvrhi::TextureHandle releasedLast = renderer.GetShadowMapLayer(3).Texture;
+				CHECK((released != releasedLast) == (byteLimit != ShadowCascades::c_MapTextureByteLimit));
+				renderer.SetViewportSize(0, 0);
+				CHECK(renderer.GetShadowMapLayer(0).Texture == nullptr);
+				gpu.GetDevice().WaitForIdle();
+				gpu.GetNvrhiDevice()->runGarbageCollection();
+				Renderer::GetDeferredReleases().Collect();
+				// Ours alone: one each, or two on the one texture.
+				CHECK(GetReferenceCount(released) == (released == releasedLast ? 2 : 1));
+				CHECK(GetReferenceCount(releasedLast) == (released == releasedLast ? 2 : 1));
+				released = nullptr;
+				releasedLast = nullptr;
+				renderer.SetViewportSize(c_Size, c_Size);
+				ReadbackImage again;
+				for (int frame = 0; frame < 2; frame++)
+					again = RenderToImage(renderer, scene.SceneData, scene.Camera);
+				REQUIRE(renderer.GetShadowMapLayer(0).Texture);
+				CHECK(GetShadowMapLayers(renderer) == 4);
+				scene.CheckShadow(again);
+				CHECK(MaxDifference(first, again) == 0);
+			}
 		}
 		gpu.GetDevice().WaitForIdle();
 		CHECK(gpu.GetNewErrorCount() == 0);
@@ -211,13 +238,13 @@ TEST_SUITE("GPU.SceneRenderer.Quality")
 			SceneRenderer renderer(specification);
 			renderer.SetViewportSize(c_Size, c_Size);
 			RenderFrames(renderer, scene, 2);
-			nvrhi::ITexture* shadowMap = renderer.GetShadowMap();
+			nvrhi::ITexture* shadowMap = renderer.GetShadowMapLayer(0).Texture;
 			nvrhi::ITexture* atlas = renderer.GetLocalShadowAtlas();
 			REQUIRE(shadowMap);
 			REQUIRE(atlas);
 			const auto checkKept = [&]()
 			{
-				CHECK(renderer.GetShadowMap() == shadowMap);
+				CHECK(renderer.GetShadowMapLayer(0).Texture == shadowMap);
 				CHECK(renderer.GetLocalShadowAtlas() == atlas);
 			};
 
@@ -253,7 +280,7 @@ TEST_SUITE("GPU.SceneRenderer.Quality")
 			// Fewer cascades: a new array of their layers, the atlas kept.
 			quality.ShadowCascades = 2;
 			CHECK(renderer.SetQuality(quality));
-			CHECK(renderer.GetShadowMap() == nullptr);
+			CHECK(renderer.GetShadowMapLayer(0).Texture == nullptr);
 			CHECK(renderer.GetLocalShadowAtlas() == atlas);
 			scene.CheckShadow(RenderFrames(renderer, scene, 1));
 			CHECK(GetShadowMapLayers(renderer) == 2);
@@ -268,17 +295,17 @@ TEST_SUITE("GPU.SceneRenderer.Quality")
 			CHECK(GetShadowMapWidth(renderer) == 4096);
 			CHECK(GetShadowMapLayers(renderer) == 2);
 			CHECK(renderer.GetLocalShadowAtlas() == atlas);
-			shadowMap = renderer.GetShadowMap();
+			shadowMap = renderer.GetShadowMapLayer(0).Texture;
 
 			// A smaller atlas: a new atlas, the cascades kept.
 			quality.LocalShadowAtlasSize = 2048;
 			CHECK(renderer.SetQuality(quality));
 			CHECK(renderer.GetLocalShadowAtlas() == nullptr);
-			CHECK(renderer.GetShadowMap() == shadowMap);
+			CHECK(renderer.GetShadowMapLayer(0).Texture == shadowMap);
 			scene.CheckShadow(RenderFrames(renderer, scene, 1));
 			REQUIRE(renderer.GetLocalShadowAtlas());
 			CHECK(renderer.GetLocalShadowAtlas()->getDesc().width == 2048);
-			CHECK(renderer.GetShadowMap() == shadowMap);
+			CHECK(renderer.GetShadowMapLayer(0).Texture == shadowMap);
 			atlas = renderer.GetLocalShadowAtlas();
 
 			// A tile cap draws the views again in the same atlas.
@@ -404,8 +431,56 @@ TEST_SUITE("GPU.SceneRenderer.Quality")
 			CHECK(render(RendererQuality::c_HighResolutionRows - 1) == 2048);
 			// A zero viewport releases them; the rows of the next size decide again.
 			renderer.SetViewportSize(0, 0);
-			CHECK(renderer.GetShadowMap() == nullptr);
+			CHECK(renderer.GetShadowMapLayer(0).Texture == nullptr);
 			CHECK(render(RendererQuality::c_HighResolutionRows) == 4096);
+		}
+		gpu.GetDevice().WaitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Both of the cascades' depth textures halve when the second cannot be made")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::CubeMesh));
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::PlaneMesh));
+		QualityScene scene;
+		for (const GPUDrivenMode mode : { GPUDrivenMode::Off, GPUDrivenMode::Auto })
+		{
+			CAPTURE(static_cast<int>(mode));
+			SceneRendererSpecification specification = MakeSpecification(mode);
+			specification.Quality.ShadowCascades = 5;
+			specification.Quality.ShadowResolution = ShadowMapResolution::Size4096;
+			// Three layers to a texture at 4096 and at 2048, as 8192 has by default.
+			specification.ShadowMapByteLimit = 1;
+			specification.MaxSecondShadowMapSize = 2048;
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Size, c_Size);
+			ReadbackImage image;
+			for (int frame = 0; frame < 2; frame++)
+				image = RenderToImage(renderer, scene.SceneData, scene.Camera);
+			CHECK(GetShadowMapWidth(renderer) == 2048); // Of every cascade
+			CHECK(GetShadowMapLayers(renderer) == 5);
+			CHECK(renderer.GetShadowMapLayer(2).Texture == renderer.GetShadowMapLayer(0).Texture);
+			CHECK(renderer.GetShadowMapLayer(3).Texture != renderer.GetShadowMapLayer(0).Texture);
+			scene.CheckShadow(image);
+			// The picture of a renderer that asked for the half in the first place.
+			specification.Quality.ShadowResolution = ShadowMapResolution::Size2048;
+			SceneRenderer half(specification);
+			half.SetViewportSize(c_Size, c_Size);
+			ReadbackImage halfImage;
+			for (int frame = 0; frame < 2; frame++)
+				halfImage = RenderToImage(half, scene.SceneData, scene.Camera);
+			CHECK(MaxDifference(image, halfImage) == 0);
+
+			// No size the second can be made in: no shadows, and no texture kept.
+			specification.MaxSecondShadowMapSize = 1;
+			SceneRenderer without(specification);
+			without.SetViewportSize(c_Size, c_Size);
+			REQUIRE(without.Render(scene.SceneData, scene.Camera));
+			CHECK(without.GetShadowMapLayer(0).Texture == nullptr);
+			CHECK(without.GetShadowMapLayer(3).Texture == nullptr);
 		}
 		gpu.GetDevice().WaitForIdle();
 		CHECK(gpu.GetNewErrorCount() == 0);
@@ -443,7 +518,7 @@ TEST_SUITE("GPU.SceneRenderer.Quality")
 			RendererQualitySettings quality = renderer.GetQuality();
 			quality.ShadowResolution = ShadowMapResolution::Size4096;
 			CHECK_FALSE(renderer.SetQuality(quality));
-			CHECK(renderer.GetShadowMap() != nullptr);
+			CHECK(renderer.GetShadowMapLayer(0).Texture != nullptr);
 			quality.ShadowResolution = ShadowMapResolution::Size1024;
 			CHECK(renderer.SetQuality(quality));
 			CHECK(renderer.GetShadowMapSize() == 1024);

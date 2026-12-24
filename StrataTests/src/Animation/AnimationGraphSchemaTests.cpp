@@ -272,6 +272,8 @@ TEST_SUITE("Animation.Graph.Schema")
 		auto withParameters = [&](Json parameters) { return WithMembers(root, { { "Parameters", std::move(parameters) } }); };
 		CheckProblem(withParameters(Array({ { { "Name", "Jump" }, { "Type", "Trigger" }, { "Default", false } } })), "Parameters/Jump", "a trigger has no \"Default\"");
 		CheckProblem(withParameters(Array({ { { "Name", "Mood" }, { "Type", "Colour" } } })), "Parameters/Mood", "\"Colour\" is no parameter type");
+		CheckProblem(withParameters(Array({ { { "Name", "Side" }, { "Type", "Float" }, { "Fill", "Upwards" } } })), "Parameters/Side", "\"Upwards\" is nothing");
+		CheckProblem(withParameters(Array({ { { "Name", "Side" }, { "Type", "Bool" }, { "Fill", "SidewaysSpeed" } } })), "Parameters/Side", "only a Float parameter");
 		CheckProblem(withParameters(Array({ { { "Name", "Speed" }, { "Type", "Float" } }, { { "Name", "Speed" }, { "Type", "Bool" } } })), "Parameters/Speed",
 			"the parameter name is used twice");
 		CheckProblem(withParameters(Array({ { { "Name", "Speed" }, { "Type", "Float" }, { "Default", "fast" } } })), "Parameters/Speed", "\"Default\" must be a number");

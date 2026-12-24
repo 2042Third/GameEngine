@@ -233,12 +233,16 @@ TEST_SUITE("Editor.Animation")
 		REQUIRE(model["skeletons"].size() == 1);
 		CHECK(model["skeletons"][0]["jointCount"] == 5);
 		CHECK(model["skeletons"][0]["rootMotionJoint"] == "Shoulder");
-		REQUIRE(model["clips"].size() == 2);
+		// The model's own clips and the one kept beside it.
+		REQUIRE(model["clips"].size() == 3);
 		std::vector<std::string> names;
 		for (const nlohmann::json& clip : model["clips"])
+		{
 			names.push_back(clip["name"].get<std::string>());
+			CHECK(clip["origin"] == (names.back() == "Wave Left" ? "Mirror" : "Model"));
+		}
 		std::sort(names.begin(), names.end());
-		CHECK(names == std::vector<std::string> { "Swing", "Wave" });
+		CHECK(names == std::vector<std::string> { "Swing", "Wave", "Wave Left" });
 
 		const nlohmann::json skeleton = harness.Run("animation.info", { { "asset", c_ArmSkeleton } });
 		REQUIRE(skeleton["joints"].size() == 5);

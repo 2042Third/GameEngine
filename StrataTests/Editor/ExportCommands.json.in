@@ -20,5 +20,8 @@
 		"parameters": { "title": "Smoke Adventure", "version": "2.0.1", "company": "Strata Tests", "copyright": "(c) 2026 Strata Tests", "icon": "Textures/Checker.png" },
 		"expect": { "/game/title": { "equals": "Smoke Adventure" }, "/game/version": { "equals": "2.0.1" } } },
 	{ "command": "project.export", "parameters": { "directory": "@STRATA_EXPORT_TEST_DIR@/BuildIdentity" },
-		"expect": { "/warnings": { "equals": [ "The game's icon is 64 x 64 pixels, so its 256 x 256 image is enlarged and may look blurred: use an image of at least 256 x 256 pixels" ] } } }
+		"expect": { "/warnings": { "equals": [ "The game's icon is 64 x 64 pixels, so its 256 x 256 image is enlarged and may look blurred: use an image of at least 256 x 256 pixels" ] } } },
+	{ "command": "project.rename", "parameters": { "name": "Renamed Smoke" },
+		"expect": { "/name": { "equals": "Renamed Smoke" }, "/previousName": { "equals": "SmokeGame" }, "/saves": { "equals": null } } },
+	{ "command": "project.export", "parameters": { "directory": "@STRATA_EXPORT_TEST_DIR@/BuildRenamed" } }
 ]

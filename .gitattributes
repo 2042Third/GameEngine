@@ -30,3 +30,4 @@
 *.stmesh binary
 *.sttex binary
 *.stnavmesh binary
+*.stkeys binary

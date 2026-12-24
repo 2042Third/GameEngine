@@ -272,7 +272,9 @@ namespace Strata::RenderData
 		uint32_t LocalShadowInstances = 0;   // Instances drawn into local shadow views, summed over views
 		uint32_t LocalShadowDraws = 0;       // Records drawn into local shadow views
 		uint32_t VisibleAreaLights = 0;      // Of VisibleLights, the rect lights
-		uint32_t Reserved[4] = {};
+		uint32_t OccludedTrianglesLow = 0;   // Of OccludedCasters in the cascades the frame drew (SceneRendererGPUStats::OccludedCasterTriangles), low and high 32 bits
+		uint32_t OccludedTrianglesHigh = 0;
+		uint32_t Reserved[2] = {};
 	};
 	static_assert(sizeof(CullCounters) == 128);
 	// Include/Lights.slang's ST_COUNTER_VISIBLE_LIGHTS and ST_COUNTER_DRAWN_LIGHTS.
@@ -284,5 +286,7 @@ namespace Strata::RenderData
 	static_assert(offsetof(CullCounters, LocalShadowInstances) == 25 * sizeof(uint32_t) && offsetof(CullCounters, LocalShadowDraws) == 26 * sizeof(uint32_t));
 	// Include/Lights.slang's ST_COUNTER_VISIBLE_AREA_LIGHTS.
 	static_assert(offsetof(CullCounters, VisibleAreaLights) == 27 * sizeof(uint32_t));
+	// Include/Culling.slang's ST_COUNTER_OCCLUDED_TRIANGLES_LOW and ST_COUNTER_OCCLUDED_TRIANGLES_HIGH.
+	static_assert(offsetof(CullCounters, OccludedTrianglesLow) == 28 * sizeof(uint32_t) && offsetof(CullCounters, OccludedTrianglesHigh) == 29 * sizeof(uint32_t));
 
 }

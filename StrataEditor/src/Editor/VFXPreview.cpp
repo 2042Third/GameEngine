@@ -4,6 +4,7 @@
 #include <Strata/Core/Log.h>
 #include <Strata/Math/Math.h>
 #include <Strata/Renderer/DebugDraw.h>
+#include <Strata/Renderer/SceneGizmos.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
 #include <Strata/VFX/EffectsSystem.h>
@@ -605,17 +606,18 @@ namespace Strata
 
 	void VFXPreview::DrawGizmos(DebugDraw& debugDraw, const Scene& scene, std::span<const Entity> entities, bool bounds)
 	{
+#ifdef ST_DEBUG
+		ST_CORE_ASSERT(IsSortedByHandle(entities), "The entities whose effects' gizmos are drawn must be sorted by entity handle");
+#endif
 		AssetManagerBase* assets = scene.GetAssetManager();
 		if (!assets)
 			return;
 		const uint32_t shapeColor = DebugDraw::PackColor(c_ShapeColor);
-		for (const Entity& entity : entities)
+		const auto drawEffect = [&](const Entity& entity, const ParticleSystemComponent& component)
 		{
-			if (!entity || !entity.HasComponent<ParticleSystemComponent>())
-				continue;
-			const Ref<ParticleSystemAsset> asset = assets->PeekLoadedAsset<ParticleSystemAsset>(entity.GetComponent<ParticleSystemComponent>().Effect);
+			const Ref<ParticleSystemAsset> asset = assets->PeekLoadedAsset<ParticleSystemAsset>(component.Effect);
 			if (!asset)
-				continue;
+				return;
 			const glm::mat4 world = scene.GetWorldTransform(entity);
 			const std::vector<ParticleGPU::GPUEmitterParams>& params = asset->GetEmitterParams();
 			const std::vector<ParticleEmitterSpawn>& spawns = asset->GetEmitterSpawns();
@@ -634,6 +636,24 @@ namespace Strata
 				const ParticleSystemData& data = asset->GetData();
 				debugDraw.Box(world * glm::translate(glm::mat4(1.0f), data.BoundsCenter), data.BoundsExtents, c_BoundsColor);
 			}
+		};
+
+		// From whichever side is smaller, as colliders are (DrawSceneGizmos): this runs every frame, and a selected group may
+		// hold most of a large scene.
+		const auto effects = scene.GetRegistry().view<ParticleSystemComponent>();
+		if (effects.size() < entities.size())
+		{
+			for (const entt::entity handle : effects)
+			{
+				if (IsListed(entities, scene, handle))
+					drawEffect(Entity(handle, const_cast<Scene*>(&scene)), effects.get<ParticleSystemComponent>(handle));
+			}
+			return;
+		}
+		for (const Entity& entity : entities)
+		{
+			if (entity && entity.HasComponent<ParticleSystemComponent>())
+				drawEffect(entity, entity.GetComponent<ParticleSystemComponent>());
 		}
 	}
 
