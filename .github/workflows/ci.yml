@@ -368,17 +368,23 @@ jobs:
               print('not shown:', [name for name, _ in pieces[9:]])
           PY
           bash legs.sh stock
-          python3 show.py stock-
+          python3 show.py stock-holes stock-ready
 
+      # The suite in one process, as the job ran it, and the case alone in memory that malloc filled with 0x7f.
       - name: Where the crash is
         run: |
           set +e
+          root=$PWD
           cd build/linux/bin/Release
-          gdb -batch -ex 'handle SIGSEGV stop nopass' -ex run -ex 'p $_siginfo._sifields._sigfault.si_addr' -ex 'bt 6' -ex 'x/2i $pc' \
-            -ex 'info registers' -ex 'p/x $ymm0.v4_int64' -ex 'p/x $ymm1.v4_int64' -ex 'p/x $ymm2.v4_int64' -ex 'p/x $ymm3.v4_int64' \
-            --args ./StrataTests --test-suite=GPU.SceneRenderer.RayTracing --test-case='Rays meet what their mask names*' > ../../../../../logs/gdb.txt 2>&1
-          cd ../../../../..
-          TAIL=48 python3 show.py gdb
+          commands=(-batch -ex 'handle SIGSEGV stop nopass' -ex run -ex 'p $_siginfo._sifields._sigfault.si_addr' -ex 'bt 4' -ex 'x/2i $pc' -ex 'info registers' \
+            -ex 'p/x $ymm0.v4_int64' -ex 'p/x $ymm1.v4_int64' -ex 'p/x $ymm2.v4_int64' -ex 'p/x $ymm3.v4_int64' -ex 'p/x $ymm4.v4_int64' -ex 'p/x $ymm5.v4_int64')
+          timeout 900 gdb "${commands[@]}" --args ./StrataTests --test-suite=GPU.SceneRenderer.RayTracing --test-case-exclude="Throwaway*,Hits read global*" > "$root/logs/gdbsuite.txt" 2>&1
+          MALLOC_PERTURB_=128 timeout 300 gdb "${commands[@]}" --args ./StrataTests --test-suite=GPU.SceneRenderer.RayTracing --test-case='Rays meet what their mask names*' > "$root/logs/gdbfilled.txt" 2>&1
+          cd "$root"
+          grep -v '^\[New Thread\|^\[Thread\|^\[Switching' logs/gdbsuite.txt | tail -75 > logs/crashsuite.txt
+          grep -v '^\[New Thread\|^\[Thread\|^\[Switching' logs/gdbfilled.txt | tail -75 > logs/crashfilled.txt
+          TAIL=75 python3 show.py crashsuite crashfilled
+          true
 
       # The runner's own packages' source and options, but for what is no part of the Vulkan driver.
       - name: Build the runner's driver from its source
@@ -405,6 +411,7 @@ jobs:
         run: TAIL=25 python3 show.py mesa
 
       - name: The cases on the driver built as it is
+        if: always()
         run: |
           set +e
           export VK_DRIVER_FILES=$PWD/lvp-built.json VK_ICD_FILENAMES=$PWD/lvp-built.json
@@ -414,13 +421,15 @@ jobs:
           TAIL=4 python3 show.py device
 
       - name: ...and with fresh memory poisoned
+        if: always()
         run: |
           set +e
-          export VK_DRIVER_FILES=$PWD/lvp-built.json VK_ICD_FILENAMES=$PWD/lvp-built.json LVP_POISON_MEMORY=true
+          export VK_DRIVER_FILES=$PWD/lvp-built.json VK_ICD_FILENAMES=$PWD/lvp-built.json MALLOC_PERTURB_=128
           bash legs.sh poisoned
           python3 show.py poisoned-
 
       - name: The cases on the driver with Mesa's fix
+        if: always()
         run: |
           set +e
           export VK_DRIVER_FILES=$PWD/lvp-built.json VK_ICD_FILENAMES=$PWD/lvp-built.json
@@ -433,8 +442,9 @@ jobs:
           TAIL=4 python3 show.py patch
 
       - name: ...and with fresh memory poisoned too
+        if: always()
         run: |
           set +e
-          export VK_DRIVER_FILES=$PWD/lvp-built.json VK_ICD_FILENAMES=$PWD/lvp-built.json LVP_POISON_MEMORY=true
+          export VK_DRIVER_FILES=$PWD/lvp-built.json VK_ICD_FILENAMES=$PWD/lvp-built.json MALLOC_PERTURB_=128
           bash legs.sh fixpoisoned
           python3 show.py fixpoisoned-
