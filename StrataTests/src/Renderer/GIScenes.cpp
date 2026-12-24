@@ -1,5 +1,6 @@
 #include "Renderer/GIScenes.h"
 
+#include "Renderer/ProcessGPUTime.h"
 #include "Strata/Asset/BuiltinAssets.h"
 #include "Strata/Math/Math.h"
 #include "Strata/Renderer/GPUProfiler.h"
@@ -13,11 +14,13 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
 #include <map>
 #include <random>
+#include <thread>
 #include <tuple>
 #include <utility>
 
@@ -489,6 +492,7 @@ namespace Strata::Tests
 			probe.Extents = 0.5f * (room.BoxMaximum - room.BoxMinimum);
 			probe.BlendDistance = room.BlendDistance;
 			probe.BoxProjection = true;
+			probe.Room = true; // As Fit to Room sets it
 			return entity;
 		}
 
@@ -792,6 +796,7 @@ namespace Strata::Tests
 	{
 		GPUProfiler& profiler = Renderer::GetGPUProfiler();
 		profiler.BeginFrame();
+		const std::optional<double> usedBefore = ReadProcessGPUMilliseconds();
 		if (!renderer.Render(scene, camera, nullptr, options))
 			return false;
 		if (!profiler.IsEnabled())
@@ -805,8 +810,14 @@ namespace Strata::Tests
 			if (stage.Stage == RendererGPUStages::Get().RadianceCascades)
 				stageMs += stage.Milliseconds;
 		}
-		INFO("frame " << renderer.GetRenderCount() << " of its renderer: GPU.RadianceCascades " << stageMs << " ms, the frame " << gpu.BusyMs << " ms");
-		CHECK(stageMs <= c_MaxGIFrameMilliseconds);
+		// The stage's timestamps hold whatever other programs ran on the GPU between them (suites side by side in ctest), so a
+		// stage over the limit is judged with the GPU time this process itself used since before the frame, which holds the
+		// whole stage: work of the engine's that holds the GPU too long is over the limit in both.
+		const double ownMs = JudgeStageMilliseconds(stageMs, c_MaxGIFrameMilliseconds, usedBefore, ReadProcessGPUMilliseconds,
+			[](std::chrono::milliseconds time) { std::this_thread::sleep_for(time); });
+		INFO("frame " << renderer.GetRenderCount() << " of its renderer: GPU.RadianceCascades " << stageMs << " ms, the frame " << gpu.BusyMs
+			<< " ms, at most " << ownMs << " ms of the stage this process's own");
+		CHECK(ownMs <= c_MaxGIFrameMilliseconds);
 		return true;
 	}
 

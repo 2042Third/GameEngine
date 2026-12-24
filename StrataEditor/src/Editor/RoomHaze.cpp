@@ -1,5 +1,7 @@
 #include "Editor/RoomHaze.h"
 
+#include "Editor/ProbeBake.h"
+
 #include <Strata/Core/JobSystem.h>
 #include <Strata/Core/Profiling.h>
 #include <Strata/Math/Ray.h>
@@ -46,6 +48,12 @@ namespace Strata
 		bool IsCandidate(const ReflectionProbeComponent& probe, const WorldTransformComponent& world)
 		{
 			return !probe.Room && world.ActiveInHierarchy;
+		}
+
+		// What the watch looks at: in clear air only what lacks its light by place, so that most scenes have nothing to judge.
+		bool IsWatched(const ReflectionProbeComponent& probe, const WorldTransformComponent& world, const RoomHaze::OutdoorAir& air)
+		{
+			return IsCandidate(probe, world) && (!air.IsClear() || ProbeBake::IsLitByMiddle(probe));
 		}
 
 	}
@@ -233,13 +241,16 @@ namespace Strata
 		if (otherScene || key != m_Key)
 		{
 			// What is known of a scene says nothing about the next one; what an edit settles shows at once.
-			std::vector<UUID> probes = otherScene || key.Air.IsClear() ? std::vector<UUID>() : m_Probes;
-			std::erase_if(probes, [&scene](UUID id)
+			std::vector<UUID> closed = otherScene ? std::vector<UUID>() : m_Closed;
+			std::erase_if(closed, [&scene, &key](UUID id)
 			{
 				const Entity probe = scene->GetEntityByUUID(id);
 				return !probe || !probe.HasComponent<ReflectionProbeComponent>()
-					|| !IsCandidate(probe.GetComponent<ReflectionProbeComponent>(), probe.GetComponent<WorldTransformComponent>());
+					|| !IsWatched(probe.GetComponent<ReflectionProbeComponent>(), probe.GetComponent<WorldTransformComponent>(), key.Air);
 			});
+			bool watched = false;
+			for (auto [entity, probe, world] : scene->GetRegistry().view<ReflectionProbeComponent, WorldTransformComponent>().each())
+				watched = watched || IsWatched(probe, world, key.Air);
 			m_Scene = scene;
 			m_Key = key;
 			m_Pending.clear();
@@ -247,9 +258,9 @@ namespace Strata
 			m_Found.clear();
 			if (m_Judging)
 				m_Judging->Cancel.store(true, std::memory_order_relaxed);
-			m_Looking = !key.Air.IsClear();
+			m_Looking = watched || !key.Air.IsClear();
 			m_Rest = c_RestSeconds;
-			Show(*scene, std::move(probes));
+			Show(*scene, std::move(closed));
 		}
 		if (!FinishJudging() || !m_Looking)
 			return;
@@ -290,7 +301,7 @@ namespace Strata
 		}
 		for (auto [entity, probe, world] : scene.GetRegistry().view<ReflectionProbeComponent, WorldTransformComponent>().each())
 		{
-			if (IsCandidate(probe, world))
+			if (IsWatched(probe, world, m_Key.Air))
 				m_Pending.push_back(Entity(entity, &scene).GetUUID());
 		}
 	}
@@ -311,8 +322,10 @@ namespace Strata
 		return true;
 	}
 
-	void RoomHazeWatch::Show(Scene& scene, std::vector<UUID> probes)
+	void RoomHazeWatch::Show(Scene& scene, std::vector<UUID> closed)
 	{
+		m_Closed = std::move(closed);
+		std::vector<UUID> probes = m_Key.Air.IsClear() ? std::vector<UUID>() : m_Closed;
 		std::vector<std::string> names;
 		for (const UUID id : probes)
 		{
@@ -325,6 +338,11 @@ namespace Strata
 		m_Probes = std::move(probes);
 		m_Text = std::move(text);
 		m_Version++;
+	}
+
+	bool RoomHazeWatch::IsClosedRoom(UUID probe) const
+	{
+		return std::find(m_Closed.begin(), m_Closed.end(), probe) != m_Closed.end();
 	}
 
 	bool RoomHazeWatch::Contains(UUID probe) const

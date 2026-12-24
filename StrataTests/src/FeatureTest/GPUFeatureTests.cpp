@@ -119,9 +119,10 @@ TEST_SUITE("GPU.FeatureTest")
 		CHECK(stats.LocalShadowSoftMasks >= 1);
 		CHECK(stats.EnvironmentLighting); // The sky light's HDR environment map
 		CHECK(stats.HeightFog);           // The Fog entity's
-		CHECK(stats.ReflectionProbes == 1); // The Probe entity's, its capture converted
+		CHECK(stats.ReflectionProbes == 2); // The Probe entity's and the Room Lit By Place's, converted
 		CHECK(stats.ReflectionProbesPending == 0);
-		CHECK(stats.Rooms == 1); // The Room Without Haze, a probe without a capture (so none of the probes above)
+		CHECK(stats.RoomLights == 1); // The Room Lit By Place's RoomLight
+		CHECK(stats.Rooms == 2); // It and the Room Without Haze, a probe without a capture (so none of the probes above)
 		CHECK(stats.ScreenSpaceReflections); // The TAA Post Process's, traced from the history's second frame on
 		CHECK(stats.SceneColorCopies == 1);  // For the Glass Pane (FeatureGlass.stmat's transmission)
 		CHECK(GetLightCounts(renderer).Lights >= 2); // The sun, plus the point and spot lights in view (the GPU's count on its path)

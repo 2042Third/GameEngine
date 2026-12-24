@@ -18,6 +18,7 @@
 #include <cstring>
 #include <functional>
 #include <initializer_list>
+#include <limits>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -166,6 +167,39 @@ namespace
 		{
 			for (uint32_t x = c_Size / 2 - 1; x <= c_Size / 2 + 1; x++)
 				sum += glm::vec3(ReadHalfTexel(image, x, y));
+		}
+		return sum / 9.0f;
+	}
+
+	// A light that changes along the box and with the direction, linear in the place so that the grid holds it exactly.
+	glm::vec3 SlopedRoomLight(const glm::vec3& place, uint32_t axis)
+	{
+		const float base = 1.0f + 0.1f * static_cast<float>(axis);
+		return glm::vec3(base * (1.0f + 0.5f * place.x - 0.2f * place.y + 0.1f * place.z));
+	}
+
+	// The diffuse view's light in the middle of a matte cube's face 20 cm across, its center at `point` and facing `normal`, seen
+	// head-on from 40 cm (a 3 x 3 mean).
+	float MeasureFaceAt(SceneRenderer& renderer, Scene& scene, Entity cube, const glm::vec3& point, const glm::vec3& normal)
+	{
+		constexpr float c_CubeSize = 0.2f;
+		SceneRenderOptions options;
+		options.LightingView = SceneLightingView::Diffuse;
+		options.HDROutput = true;
+		options.PreExposure = 1.0f;
+		TransformComponent& transform = cube.GetComponent<TransformComponent>();
+		transform.Translation = point - normal * (0.5f * c_CubeSize);
+		transform.Rotation = RotationFromZ(normal);
+		transform.Scale = glm::vec3(c_CubeSize);
+		cube.MarkModified<TransformComponent>();
+		REQUIRE(renderer.Render(scene, LookAt(point + normal * 0.4f, point), nullptr, options));
+		ReadbackImage image;
+		REQUIRE(Strata::Renderer::ReadTexture(renderer.GetHDRTexture(), image));
+		float sum = 0.0f;
+		for (uint32_t y = c_Size / 2 - 1; y <= c_Size / 2 + 1; y++)
+		{
+			for (uint32_t x = c_Size / 2 - 1; x <= c_Size / 2 + 1; x++)
+				sum += ReadHalfTexel(image, x, y).g;
 		}
 		return sum / 9.0f;
 	}
@@ -637,6 +671,206 @@ TEST_SUITE("GPU.SceneRenderer.ReflectionProbes")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A room's probe lights each wall by where it stands, not as the room's middle")
+	{
+		// The capture is taken in the room's middle: its irradiance alone gives every wall the light of the middle, the wall across
+		// from a window several times its own (DeveloperGuide "Reflections", A room's light by place). With Room, box projection
+		// and a baked light a surface gets its place's light, and of what the capture knows better about the middle the share that
+		// still holds there, squared; without any of them the middle's alone, as before.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		MaterialProperties matte;
+		matte.BaseColor = glm::vec4(1.0f);
+		matte.Roughness = 1.0f;
+		const AssetHandle material = assets.AddMaterial(matte);
+		const AssetHandle capture = AddCapture(assets, glm::vec3(1.0f));
+		const AssetHandle light = assets.Add(CreateRoomLight(SlopedRoomLight), "RoomLight");
+		const glm::vec3 extents(4.0f, 1.5f, 3.0f);
+		struct Surface
+		{
+			glm::vec3 Point;
+			glm::vec3 Normal;
+		};
+		const Surface surfaces[] = {
+			{ { -3.9f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f } },
+			{ { 3.9f, 0.4f, 2.0f }, { -1.0f, 0.0f, 0.0f } },
+			{ { 2.5f, 0.2f, 2.9f }, { 0.0f, 0.0f, -1.0f } },
+			{ { -2.5f, 0.2f, -2.9f }, { 0.0f, 0.0f, 1.0f } },
+			{ { -3.0f, -1.4f, 0.0f }, { 0.0f, 1.0f, 0.0f } },
+			{ { 3.0f, 1.4f, 0.0f }, { 0.0f, -1.0f, 0.0f } },
+			{ { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f } }, // The middle, where nothing changes
+			{ { 2.0f, 0.0f, -0.5f }, glm::normalize(glm::vec3(1.0f, 0.4f, -0.5f)) }
+		};
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_Size, c_Size);
+		for (const float yaw : { 0.0f, 35.0f })
+		{
+			const glm::quat turn = glm::angleAxis(glm::radians(yaw), glm::vec3(0.0f, 1.0f, 0.0f));
+			Scene scene;
+			AddNeutralPostProcess(scene);
+			const glm::vec3 place(2.0f, 0.5f, -1.0f);
+			Entity probe = AddProbe(scene, capture, place, extents);
+			probe.GetComponent<TransformComponent>().Rotation = turn;
+			probe.MarkModified<TransformComponent>();
+			probe.GetComponent<ReflectionProbeComponent>().RoomLight = light;
+			Entity cube = AddMesh(scene, BuiltinAssets::CubeMesh, material, glm::vec3(0.0f), "Cube");
+			for (const Surface& surface : surfaces)
+			{
+				const glm::vec3 point = place + turn * surface.Point;
+				const glm::vec3 normal = turn * surface.Normal;
+				CAPTURE(yaw);
+				CAPTURE(surface.Point);
+				CAPTURE(surface.Normal);
+				ReflectionProbeComponent& component = probe.GetComponent<ReflectionProbeComponent>();
+				component.Room = false;
+				component.BoxProjection = true;
+				const float middle = MeasureFaceAt(renderer, scene, cube, point, normal);
+				REQUIRE(middle > 0.1f);
+				component.Room = true;
+				component.BoxProjection = false;
+				CHECK(MeasureFaceAt(renderer, scene, cube, point, normal) == doctest::Approx(middle).epsilon(0.001).scale(0.0));
+				component.BoxProjection = true;
+				const float lit = MeasureFaceAt(renderer, scene, cube, point, normal) / middle;
+				CHECK(renderer.GetStats().ReflectionProbes == 1);
+				float placeLight = 0.0f;
+				float center = 0.0f;
+				// Beyond the outermost points of the grid, half a cell from the faces, the light stays theirs.
+				const glm::vec3 last = 1.0f - 1.0f / glm::vec3(RenderData::c_RoomLightGrid);
+				const glm::vec3 inside = glm::clamp(surface.Point / extents, -last, last);
+				for (int axis = 0; axis < 3; axis++)
+				{
+					const uint32_t side = static_cast<uint32_t>(axis) * 2 + (surface.Normal[axis] < 0.0f ? 1u : 0u);
+					placeLight += surface.Normal[axis] * surface.Normal[axis] * SlopedRoomLight(inside, side).g;
+					center += surface.Normal[axis] * surface.Normal[axis] * SlopedRoomLight(glm::vec3(0.0f), side).g;
+				}
+				const float shared = std::min(placeLight / center, 1.0f);
+				const float expected = placeLight + (1.0f - center) * shared * shared; // The capture's light is 1 every way
+				CHECK(lit == doctest::Approx(expected).epsilon(0.015).scale(0.0));
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A dark corner's surfaces keep their place's light whatever the middle takes more, and a broken light stays in range")
+	{
+		// The middle of a room with a window takes light a corner beside the window never sees, and more of it than the six
+		// directions of its light by place tell (a surface turned between them). Taken off a corner's light whole, that difference
+		// was larger than the light there: characters and props in dark corners had black sides (LK-2's visual review).
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		MaterialProperties matte;
+		matte.BaseColor = glm::vec4(1.0f);
+		matte.Roughness = 1.0f;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		Entity probe = AddProbe(scene, AddCapture(assets, glm::vec3(0.2f)), glm::vec3(0.0f), glm::vec3(4.0f, 1.5f, 3.0f));
+		ReflectionProbeComponent& component = probe.GetComponent<ReflectionProbeComponent>();
+		component.Room = true;
+		Entity cube = AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(matte), glm::vec3(0.0f), "Cube");
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_Size, c_Size);
+		const glm::vec3 corner(-3.5f, 0.0f, -2.5f);
+		const glm::vec3 between = glm::normalize(glm::vec3(1.0f, 0.5f, -1.0f));
+		const float middle = MeasureFaceAt(renderer, scene, cube, corner, between) / 0.2f; // Of a light of 1: the capture's is 0.2 every way
+		REQUIRE(middle > 0.1f);
+
+		// The six directions give the middle 1 where the capture gives 0.2: 0.8 more than there is. The corner's 0.1 of it stays.
+		component.RoomLight = assets.Add(CreateRoomLight([](const glm::vec3& place, uint32_t) { return glm::vec3(glm::length(place) > 0.0f ? 0.1f : 1.0f); }), "Dark");
+		CHECK(MeasureFaceAt(renderer, scene, cube, corner, between) / middle == doctest::Approx(0.1f - 0.8f * 0.01f).epsilon(0.02).scale(0.0));
+		CHECK(renderer.GetStats().RoomLights == 1);
+
+		// A file made elsewhere: what is no number is dark, what is past the HDR range ends at it. A half holds no more than 65504,
+		// so infinity stands for it.
+		component.RoomLight = assets.Add(CreateRoomLight([](const glm::vec3& place, uint32_t)
+			{ return glm::vec3(glm::length(place) > 0.0f ? std::numeric_limits<float>::quiet_NaN() : 1.0f); }), "NaN");
+		CHECK(MeasureFaceAt(renderer, scene, cube, corner, between) == doctest::Approx(0.0f).epsilon(0.001));
+		component.RoomLight = assets.Add(CreateRoomLight([](const glm::vec3& place, uint32_t)
+			{ return glm::vec3(glm::length(place) > 0.0f ? std::numeric_limits<float>::infinity() : 1.0f); }), "Infinity");
+		const float bright = MeasureFaceAt(renderer, scene, cube, corner, between);
+		CHECK(std::isfinite(bright));
+		CHECK(bright > 1000.0f);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Rooms that share a capture keep their own light by place, and one that is no light by place is left out")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		MaterialProperties matte;
+		matte.BaseColor = glm::vec4(1.0f);
+		matte.Roughness = 1.0f;
+		const AssetHandle capture = AddCapture(assets, glm::vec3(1.0f));
+		const auto addUniform = [&assets](float more)
+		{
+			return assets.Add(CreateRoomLight([more](const glm::vec3& place, uint32_t) { return glm::vec3(1.0f + (glm::length(place) > 0.0f ? more : 0.0f)); }), "RoomLight");
+		};
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		const glm::vec3 extents(4.0f, 1.5f, 3.0f);
+		Entity probe = AddProbe(scene, capture, glm::vec3(0.0f), extents);
+		probe.GetComponent<ReflectionProbeComponent>().Room = true;
+		Entity cube = AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(matte), glm::vec3(0.0f), "Cube");
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_Size, c_Size);
+		const auto measure = [&]() { return MeasureFaceAt(renderer, scene, cube, glm::vec3(-3.5f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f)); };
+		const float middle = measure(); // No light baked: the middle's
+		CHECK(renderer.GetStats().ReflectionProbeConversions == 1);
+		REQUIRE(middle > 0.1f);
+
+		// The light comes with its own conversion, once.
+		probe.GetComponent<ReflectionProbeComponent>().RoomLight = addUniform(1.0f);
+		CHECK(measure() / middle == doctest::Approx(2.0f).epsilon(0.005));
+		CHECK(renderer.GetStats().ReflectionProbeConversions == 1);
+		CHECK(measure() / middle == doctest::Approx(2.0f).epsilon(0.005));
+		CHECK(renderer.GetStats().ReflectionProbeConversions == 0);
+
+		// A second room over the first with the same capture and another light: a slot each.
+		Entity second = AddProbe(scene, capture, glm::vec3(0.0f), extents, 0.0f, 1);
+		second.GetComponent<ReflectionProbeComponent>().Room = true;
+		second.GetComponent<ReflectionProbeComponent>().RoomLight = addUniform(-0.5f);
+		CHECK(measure() / middle == doctest::Approx(0.5f).epsilon(0.005));
+		CHECK(renderer.GetStats().ReflectionProbes == 2);
+		CHECK(renderer.GetStats().ReflectionProbeConversions == 1);
+		second.GetComponent<ReflectionProbeComponent>().Priority = -1;
+		CHECK(measure() / middle == doctest::Approx(2.0f).epsilon(0.005));
+		CHECK(renderer.GetStats().ReflectionProbeConversions == 0);
+		scene.DestroyEntity(second);
+
+		// A texture of another size (a file of something else) and one that does not exist: the middle's light, nothing pending.
+		for (const AssetHandle wrong : { capture, AssetHandle(0xDEAD) })
+		{
+			probe.GetComponent<ReflectionProbeComponent>().RoomLight = wrong;
+			CHECK(measure() / middle == doctest::Approx(1.0f).epsilon(0.002));
+			CHECK(renderer.GetStats().ReflectionProbes == 1);
+			CHECK(renderer.GetStats().RoomLights == 0);
+			CHECK(renderer.GetStats().ReflectionProbesPending == 0);
+		}
+
+		// A bake's memory textures replace both.
+		const Ref<Texture> given = CreateCapture([](const glm::vec3&) { return glm::vec3(1.0f); }, 64);
+		assets.Add(given, "Given");
+		const Ref<Texture> givenLight = CreateRoomLight([](const glm::vec3& place, uint32_t) { return glm::vec3(1.0f + 0.5f * glm::length(place)); });
+		assets.Add(givenLight, "Given light");
+		probe.GetComponent<ReflectionProbeComponent>().RoomLight = addUniform(1.0f);
+		for (const bool lit : { true, false })
+		{
+			const std::vector<ReflectionProbeCaptureOverride> captures = { { probe, given, AssetHandle(), lit ? givenLight : nullptr } };
+			SceneRenderOptions options;
+			options.LightingView = SceneLightingView::Diffuse;
+			options.HDROutput = true;
+			options.PreExposure = 1.0f;
+			options.ReflectionProbeCaptures = captures;
+			REQUIRE(renderer.Render(scene, LookAt(glm::vec3(-3.1f, 0.0f, 0.0f), glm::vec3(-3.5f, 0.0f, 0.0f)), nullptr, options));
+			ReadbackImage image;
+			REQUIRE(Strata::Renderer::ReadTexture(renderer.GetHDRTexture(), image));
+			CHECK(ReadHalfTexel(image, c_Size / 2, c_Size / 2).g / middle == doctest::Approx(lit ? 1.0f + 0.5f * 3.5f / 4.0f : 1.0f).epsilon(0.02));
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A probe's irradiance turns without creases through a window's terminator")
 	{
 		// Bilinear filtering of the irradiance cube changed its slope at every texel's center, so smooth curved surfaces
@@ -880,7 +1114,16 @@ TEST_SUITE("GPU.SceneRenderer.ReflectionProbes")
 		for (int index = 0; index < 3; index++)
 		{
 			centers[index] = glm::vec3(static_cast<float>(index) * 1.5f - 1.5f, 0.0f, 0.0f);
-			AddProbe(scene, AddCapture(assets, glm::vec3(0.2f * static_cast<float>(index + 1))), centers[index], glm::vec3(0.6f));
+			// The second is a room whose middle, and so its capture, has 0.5 and every other place the 0.4 its ball reads: with
+			// its light by place lost on the way it would read 2.5.
+			const float middle = index == 1 ? 0.5f : 0.2f * static_cast<float>(index + 1);
+			Entity probe = AddProbe(scene, AddCapture(assets, glm::vec3(middle)), centers[index], glm::vec3(0.6f));
+			if (index == 1)
+			{
+				ReflectionProbeComponent& room = probe.GetComponent<ReflectionProbeComponent>();
+				room.Room = true;
+				room.RoomLight = assets.Add(CreateRoomLight([](const glm::vec3& place, uint32_t) { return glm::vec3(glm::length(place) > 0.0f ? 0.4f : 0.5f); }), "RoomLight");
+			}
 			Entity ball = AddMesh(scene, BuiltinAssets::SphereMesh, material, centers[index], "Ball");
 			ball.GetComponent<TransformComponent>().Scale = glm::vec3(0.5f);
 			ball.GetComponent<MeshRendererComponent>().CastShadows = false;
@@ -1200,6 +1443,112 @@ TEST_SUITE("GPU.SceneRenderer.ReflectionProbes")
 		CHECK(framesPending > 0); // Its capture had to stream in whole again first
 		CHECK(conversions == 1);
 		CHECK(renderer.GetStats().ReflectionProbesPending == 0);
+
+		AssetManager::SetActive(nullptr);
+		scene.reset();
+		manager.reset();
+		gpu.GetDevice().WaitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A room is lit once its capture and its light by place are whole, and keeps both when they drop and at a new resolution")
+	{
+		// The two textures stream apart. Shown by its capture alone while the light by place still loads, a room would change its
+		// walls' light as a level opens; and a slot that lost its light on the way to a new resolution would leave the box to the sky.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		constexpr AssetHandle c_CaptureHandle = AssetHandle(0xA3103);
+		constexpr AssetHandle c_LightHandle = AssetHandle(0xA3104);
+		const std::filesystem::path pack = WriteStreamingPack({
+			StreamingPackAsset { c_CaptureHandle, AssetType::Texture, "Lighting/Probe.hdr", CookEnvironmentMap(512, 256) },
+			StreamingPackAsset { c_LightHandle, AssetType::Texture, "Lighting/Probe light.hdr",
+				CookEnvironmentMap(RenderData::c_RoomLightWidth, RenderData::c_RoomLightHeight) } });
+		std::string error;
+		Ref<RuntimeAssetManager> manager = RuntimeAssetManager::Create(pack, &error);
+		REQUIRE_MESSAGE(manager, error);
+		TextureStreamer* streamer = TextureStreamer::Find(*manager);
+		REQUIRE(streamer);
+		streamer->SetIdleDropSeconds(3600.0); // Nothing drops before the case asks for it
+		Scope<Scene> scene = CreateScope<Scene>("Room");
+		AddNeutralPostProcess(*scene);
+		Entity probe = AddProbe(*scene, c_CaptureHandle, glm::vec3(0.0f), glm::vec3(5.0f));
+		AddMesh(*scene, BuiltinAssets::SphereMesh, BuiltinAssets::DefaultMaterial, glm::vec3(0.0f), "Ball");
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 3.0f), glm::vec3(0.0f));
+		const auto runUntil = [&](SceneRenderer& renderer, const auto& isDone, const auto& checkFrame)
+		{
+			// By the clock: slow machines take many frames to read the levels on I/O jobs.
+			const auto start = std::chrono::steady_clock::now();
+			do
+			{
+				RunFrame(gpu, manager, renderer, *scene, camera);
+				checkFrame();
+			} while (!isDone() && std::chrono::steady_clock::now() - start < std::chrono::seconds(60));
+			return isDone();
+		};
+
+		// The capture arrives first: whole for a renderer that draws the probe without a room's light.
+		{
+			SceneRenderer first;
+			first.SetViewportSize(c_Size, c_Size);
+			REQUIRE(runUntil(first, [&first] { return first.GetStats().ReflectionProbes == 1; }, [] {}));
+		}
+		const Ref<Texture> capture = std::dynamic_pointer_cast<Texture>(manager->PeekLoadedAsset(c_CaptureHandle));
+		REQUIRE(capture);
+		REQUIRE(capture->GetResidentLevel() == 0);
+		REQUIRE_FALSE(manager->PeekLoadedAsset(c_LightHandle));
+
+		SceneRenderer renderer;
+		renderer.SetViewportSize(c_Size, c_Size);
+		probe.GetComponent<ReflectionProbeComponent>().Room = true;
+		probe.GetComponent<ReflectionProbeComponent>().RoomLight = c_LightHandle;
+		uint32_t framesWaiting = 0;
+		uint32_t conversions = 0;
+		REQUIRE(runUntil(renderer, [&conversions] { return conversions > 0; }, [&]
+		{
+			conversions += renderer.GetStats().ReflectionProbeConversions;
+			if (conversions > 0)
+				return;
+			framesWaiting++;
+			CHECK(renderer.GetStats().ReflectionProbes == 0);
+			CHECK(renderer.GetStats().ReflectionProbesPending == 1);
+		}));
+		REQUIRE(conversions == 1);
+		CHECK(framesWaiting > 0);
+		CHECK(renderer.GetStats().ReflectionProbes == 1);
+		CHECK(renderer.GetStats().RoomLights == 1);
+		const Ref<Texture> light = std::dynamic_pointer_cast<Texture>(manager->PeekLoadedAsset(c_LightHandle));
+		REQUIRE(light);
+		REQUIRE(light->GetTailLevel() > 0);
+		CHECK(light->GetResidentLevel() == 0);
+
+		// Both drop to their tails; the slot keeps lighting the room.
+		streamer->SetIdleDropSeconds(0.2);
+		uint32_t framesOtherwise = 0;
+		const auto count = [&]
+		{
+			const SceneRendererStats& stats = renderer.GetStats();
+			conversions += stats.ReflectionProbeConversions;
+			framesOtherwise += stats.ReflectionProbes == 1 && stats.RoomLights == 1 ? 0u : 1u;
+		};
+		conversions = 0;
+		CHECK(runUntil(renderer, [&]
+			{ return capture->GetResidentLevel() == capture->GetTailLevel() && light->GetResidentLevel() == light->GetTailLevel(); }, count));
+		CHECK(conversions == 0);
+		CHECK(framesOtherwise == 0);
+
+		// A new resolution: every frame until the cubes of 256 take over, and after, shades the room with both.
+		RendererQualitySettings high = renderer.GetQuality();
+		high.ReflectionProbeResolution = 256;
+		CHECK_FALSE(renderer.SetQuality(high));
+		CHECK(runUntil(renderer, [&]
+			{ return renderer.GetReflectionProbeArray() && renderer.GetReflectionProbeArray()->getDesc().width == 256; }, count));
+		CHECK(conversions == 1);
+		CHECK(framesOtherwise == 0);
+		conversions = 0;
+		RunFrame(gpu, manager, renderer, *scene, camera);
+		count();
+		CHECK(conversions == 0);
+		CHECK(framesOtherwise == 0);
 
 		AssetManager::SetActive(nullptr);
 		scene.reset();

@@ -327,7 +327,7 @@ on an Apple M2 Max with MoltenVK 1.4.2 (Homebrew), where every test of the `gpu`
 - **Tight limits**: 31 storage buffers per shader stage and 32 KiB of compute shared memory, and 16 samplers per stage.
   The scene set uses 14 storage buffers (the reflection probes', the rooms' and the lights' shapes among them), 9 samplers and the
   scene-color copy, the rect lights' table, the local shadow atlas's depth ranges, the area shadow masks and the rect lights'
-  back faces as more sampled images (SRV 19, 56, 58, 59, 60), the GPU culling's layout 23
+  back faces and the rooms' light by place as more sampled images (SRV 19, 56, 58, 59, 60, 87), the GPU culling's layout 23
   storage buffers (the local shadow views' among them): a new binding counts against these.
 - **Bindless tables**: the descriptor set support query rejects any set beyond `maxPerSetDescriptors` (1,212), also
   update-after-bind sets within the update-after-bind limits (a million sampled images), and MoltenVK samples every slot
@@ -506,7 +506,11 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
   one after another, held 14 GB at once.
 - Global illumination's scenes (`Renderer/GIScenes.h`: the yard, its grass cards, the look-dev room and their strafes) and
   its voxel reference (`ReferenceVoxels`, `TriangleBoxOverlap`: the voxelizer's test on the CPU);
-  `GPU.SceneRenderer.IndirectFlicker` measures today's indirect light on them with the flicker meter below.
+  `GPU.SceneRenderer.IndirectFlicker` measures today's indirect light on them with the flicker meter below. Their frames go
+  through `Tests::RenderGIFrame`, which fails when one frame's `GPU.RadianceCascades` holds the GPU over 250 ms. A stage's
+  timestamps also hold what other programs ran between them (`ctest -j`: one read 30.4 ms for 5.1 ms of its own), so a
+  stage over the limit is judged by the GPU time this process used, once that count stands still (`Renderer/ProcessGPUTime.h`:
+  Windows counts it per process; elsewhere, or when it cannot be read, the timestamps decide as before).
 - Flicker in motion has one meter (`Renderer/FlickerMetrics.h`, suite `Renderer.FlickerMetrics`): a sequence's frames
   are read back with their prepass depth and normals (`ReadFlickerFrame` the HDR target of a renderer with `HDROutput`,
   `ReadDisplayFlickerFrame` the 8-bit output decoded from sRGB, as the person sees it after FXAA or TAA), and
@@ -5485,7 +5489,7 @@ editor, previewed in the Scene view while the scene is edited.
   many entities sub-scenes create per frame) and sky (with an "Extract Sun" button for environment-map skies, an "Add
   Height Fog" button while the scene has no height fog, and "Bake Reflection Probes" while it has probes; a probe's own
   section has Fit to Room (`lighting.fitProbe`, with one probe selected, then a bake until settled), Bake (until
-  settled) and Bake once, disabled with "Baking n of up to 8..." while a bake holds the probe, and above them the Problems
+  settled) and Bake once, disabled with "Baking n of up to 12..." while a bake holds the probe, and above them the Problems
   panel's line with Keep It Out while outdoor haze fills its room, the bakes running
   `lighting.bakeProbes` through the runner; the Sky section's Bake Reflection Probes bakes until settled) with nothing
   selected, in sections that start
@@ -7232,7 +7236,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | Prefiltered sky per set of maps (RGBA16F, six levels; the atmosphere keeps two sets) | 4 MiB | 4 MiB | 16 MiB | 16 MiB |
 | Screen-space reflections' targets per view (scenes that ask for them; "Reflections") | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
-| Reflection probes per view (16 slots, scenes with probes) | 17 MiB | 17 MiB | 68 MiB | 68 MiB |
+| Reflection probes per view (16 slots, scenes with probes; 1.7 MiB of it the rooms' light by place) | 19 MiB | 19 MiB | 70 MiB | 70 MiB |
 | Global illumination per view (scenes that ask for it; Low's layout 38.7 MiB) | none | none | 233.3 MiB | 300.2 MiB |
 
 - **Medium is Strata 0.6.0's costs** and `SceneRendererSpecification`'s default, so tests and tools keep their meaning;
@@ -9628,22 +9632,22 @@ probe-field levels and local lights follow.
     west wall's outside reads 0.76 (median), the north wall's inside through the doorway 2.25 (the outside's light leaks
     through the one voxel of level 1).
   - **The audit rooms** (`BuildRuin`, `BuildPuzzleRoom`: the action audit's ruin and the puzzle audit's Room 1, each with
-    the box Fit to Room fits, baked three times as `lighting.bakeProbes` does; `StrataTests/src/Editor/GPUAuditRoomTests.cpp`,
+    the box Fit to Room fits, baked until settled as `lighting.bakeProbes` does; `StrataTests/src/Editor/GPUAuditRoomTests.cpp`,
     "The audit rooms with their fitted probes against the triangle tracer"): the field, GI on and GI off (the diffuse view
     over the albedo, sunlit points left out) against the tracer's every-bounce reference from 3.5 and 11.5 m. The walls'
-    medians from 3.5 m: the ruin 0.35 with GI on and 2.02 with GI off, Room 1 0.23 and 4.21; from 11.5 m the far wall lies
-    beyond High's field and GI on is the probe's light (2.10 and 4.59). The probe baked without GI is one and two stops too
-    bright: gate line 9 cannot hold by GI work alone. The floor in the field (the gi view) from 3.5 m reads 0.33 in the
+    medians from 3.5 m: the ruin 0.34 with GI on and 1.06 with GI off, Room 1 0.22 and 1.18; from 11.5 m the far wall lies
+    beyond High's field and GI on is the probe's light (1.09 and 1.21). Until 0.11.0 the probe read 2.02 and 4.21 there, one
+    and two stops too bright ("Reflections", A room's light by place). The floor in the field (the gi view) from 3.5 m reads 0.33 in the
     ruin and 0.24 in Room 1, as their walls do (bounded at 0.29 and 0.21); with GI on 0.34 and 0.24 (bounded at 0.30
     and 0.21; GI-0's and GI-1's logs both read 0.34 for the ruin, the 0.32 of GI-0's report was no logged value). The case also prints the reference's light
     where the ruin's skeleton and the knight stand (GI-1's measures).
   - **The ruin's characters** (`GPUAuditRoomTests.cpp`, "The ruin's characters' places against the triangle tracer, at
     rest and moving, and their specular with GI on and off"; wave 10, GI-1): a gray sphere (0.4 m, roughness 0.35) where
     the knight stood in the action audit's shot 11 and one where Skeleton (2) stands, each from a camera in the ruin,
-    their sides out of the sun against the tracer: GI on 0.35 and 0.27 (the field 0.36 and 0.28, GI off 0.88 and 1.75);
+    their sides out of the sun against the tracer: GI on 0.35 and 0.27 (the field 0.36 and 0.28, GI off 0.93 and 0.99);
     moving (oscillating a centimetre a frame, so in the dynamic layer as an oriented box, as a walking character is; the
     audit's characters are skinned, which it does not measure) 0.32 and 0.27; their specular is the same with GI on and
-    off (30.3 and 19.1 nits). The plan's half of the reference is not met by the gather: the merge reads the ruin's sky
+    off (25.2 and 9.8 nits). The plan's half of the reference is not met by the gather: the merge reads the ruin's sky
     through its openings at about a fifth of the tracer's (GI-2's step), and the never-black floor leaves it as it was.
     The sample's own ruin (KnightsRuin, in the editor, from inside its doorway, GI on): its floor reads a median of 30
     of 255 in the gi view with the scene's screen-space occlusion, 30 without it and 27 with the walls' material instead
@@ -10488,6 +10492,71 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   sweep through its terminator (each within 5%, second differences within the integral's largest), the furnace against
   the sky's irradiance map (2%), and that each slot's irradiance shades its own probe's surfaces (three slots, before and
   after a resolution change). 10.7 million terms for each of a texel's five directions a conversion; 13.5 KiB a slot.
+- **A room's light by place** (`ReflectionProbeComponent::RoomLight`, 0.11.0). An irradiance cube is the light of one
+  point, the room's middle, and every wall took it. Against the triangle tracer, with bakes that had settled, the wall
+  across from the puzzle room's window read 3.3 times its light (every wall facing the window got what the middle gets
+  from it) and the ceiling 0.48; in the ruin the west wall read 3.65 and the floor 0.47. Two more errors hid in the same measure: the
+  audit's three bakes, begun from the open sky's light, had not settled (the far walls read 2.02 and 4.21), and
+  each bake shows the room lit by the one before, so an error in how light lands grows with every bounce.
+  - *What is baked.* For a probe with `Room` and `BoxProjection` on, `lighting.bakeProbes` also makes a small texture
+    (`<probe id> light.hdr`, 96 x 136): the irradiance over pi at 16 x 8 x 16 points across the box, facing each of the six
+    ways along its axes, and once more at its center (`RenderData::c_RoomLightGrid`; the layout is in
+    `IBL/RoomLight.comp.slang`). `ProbeBake::ComputeRoomLight` sums it on the job workers from the bake's own views: 32 x 32
+    patches a view, each a piece of the box's face it leaves through, lighting a point by its area, the cosine at both ends
+    and the inverse square of the distance.
+  - *The sky by direction.* A patch where the views show the sky (depth 0) is an opening, not a glowing pane: through a
+    window the floor beside it sees the upper sky, the ceiling the ground outside, a far wall the horizon. As a pane with
+    the brightness the middle sees there (the horizon's, the brightest), the light of the puzzle room's floor read 1.70
+    times the reference, its ceiling 2.03 and the window's wall 2.46. So the bake also renders the scene's sky alone from the
+    probe (`ProbeBake::CreateSkyScene`: its skies, directional lights and fogs) and looks it up from each point through the
+    patch, dimmed as the views show it dimmed (glass, haze). Below the horizon it takes at least what open ground of
+    albedo 0.2 sends back: the atmosphere draws no ground. What stands outside and is seen from the probe
+    is light on its patch, as the room's own surfaces are. So is a neighbor room seen through a doorway, but the sky seen
+    past it is looked up for every point as though the doorway showed it everywhere: the inner room's walls can take a faint
+    horizon that is not theirs.
+  - *What the grid cannot hold.* Detail finer than a sixteenth of the box (an eighth of its height): the ceiling beside the
+    windows of a 24 m hall shows soft scallops.
+  - *How it is drawn.* The conversion copies the points, and the center's six values in a row of their own, into a 3D texture
+    (`IBL/RoomLight.comp`, SRV 87, 108 KiB a slot). `GetRoomLight` blends the light of the normal's three axes by their
+    squares, at the surface's place (P) and at the center (C), and takes the irradiance cube's light E, which is exact there
+    for every direction:
+
+    `P + (E - C) * min(P / C, 1)^2`, each color by itself.
+
+    On walls, floors and ceilings E and C agree, so they get P. Between the axes the six directions tell too little: a
+    surface that turns away from a window still gets part of the axis that window grazes. E - C is what they are off by at
+    the center, and that holds less the darker a place is against the middle, so it fades with the light. Added whole, as
+    first built, it took away more light than there was: round things in dark corners went black on one side, one color
+    after the other. A model of the kit's room (its bake's files, a sphere at ten places) gave the share of the sphere's surface
+    more than two times off the light its place really gets: 14 to 49% added whole, 0 to 12% scaled by P / C, 0 to 12% by the six
+    directions alone, and at most 3% squared but for the place on the window's wall (10%, where the six alone read 12%).
+  - *What it leaves as it was.* A probe without the texture (open ground, a room baked before 0.11.0, box projection off as the
+    Showcase's hut) takes the old path. A slot is the pair of capture and room light, converted together once both are
+    whole. A texture of another size, or one that fails to load, is left out with one warning, and
+    `SceneRendererStats::RoomLights` (`editor.perf`'s `roomLights`) counts the probes drawn with theirs. It costs 0.024 ms of
+    the GPU's frame with 100,000 cubes under 16 room probes at 1080p (1.531 against 1.507 ms:
+    `PerfGPU.Renderer.RoomLights16GPU` beside `ReflectionProbes16GPU`), six lookups a pixel and probe.
+  - *What it reaches* ("The audit rooms with their fitted probes against the triangle tracer", GI off, medians): the ruin's
+    walls 1.06 to 1.16, floor 1.01 to 1.10, ceiling 0.95 to 1.03; Room 1's walls 1.18 to 1.22, floor 1.15 to 1.17, ceiling
+    1.10, the window's own wall 1.44 (the faintest, lit only by the others). A character standing in the ruin 0.95 and 0.90
+    (0.88 and 1.75 before). The test holds walls and floors within 1.4, each room's faces and its walls' p90 to 1.1 times
+    the measure, and every side of spheres in the middle and the corners: medians 0.82 to 1.21, no color under 0.4. The side a
+    sphere beside a window turns to the dark corner is the exception: 1.56 times the reference in the ruin, 3.2 in Room 1 (more
+    before: its p95 was 8.8, now 5.3). The six directions cannot tell that it looks away from the window its axes graze.
+    Reflections still come from the middle's picture.
+  - *Why in the bake.* A first version computed the grid on the GPU from the capture alone. It cannot tell a window from a
+    lamp, so it had only the glowing pane, and Room 1 stayed outside 1.4.
+  - *Rooms baked before.* The Inspector shows "Baked before 0.11: bake again" for a room with a capture and no room light
+    (`ProbeBake::LacksRoomLight`). Rooms that 0.10 fitted have `Room` off, and a bake makes no room light without it: for
+    those the line says "turn on Room and bake again". Only the walls around such a probe tell it from one outdoors, so
+    `RoomHazeWatch` looks at baked probes without a room light (`ProbeBake::IsLitByMiddle`) in clear air too
+    (`IsClosedRoom`), without a haze hint; where the haze fills the room, the haze's line asks for the same.
+  - Tests: `Editor.ProbeBake` (the closed form of a room with a bright window, turned too; the white furnace; the sky
+    through an opening, dimmed; the sky scene), `GPU.SceneRenderer.ReflectionProbes` (the lookup against a known field; a
+    dark corner; two rooms sharing a capture; the two textures streamed apart), `GPU.Editor.Lighting` (what a baked file holds
+    and how it changes the view, files, undo, trash), "The audit rooms with their fitted probes against the triangle tracer"
+    (walls, floors and ceilings, and every visible point of spheres in the corners), `Samples` (the samples' baked rooms have
+    theirs).
 - **Fit to Room** (`lighting.fitProbe`, `Editor/RoomFit.cpp`): from the probe's position, 49 rays toward each of its box's
   six faces (along the entity's axes, tilted up to 0.45 toward the face's edges, so a window, a doorway or a cupboard
   in the axis's way leaves the others to find the wall) meet the room's surfaces (`SceneRaycast`, both sides of
@@ -10517,7 +10586,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   settling, an RGBA16F texture with its levels (`ProbeBake::CreateMemoryCapture`; the cube conversion reads level 1 at
   Medium). The next bake uploads them through the renderer's queue in budgeted steps and renders its views with them in
   place of the probes' captures (`SceneRenderOptions::ReflectionProbeCaptures`, `ReflectionProbeCaptureOverride`; the
-  first bake's are one shared black texture, `ProbeBake::CreateBlackCapture`). `ProbeBake::CompareCaptures` takes each
+  first bake's are one shared black texture, `ProbeBake::CreateBlackCapture`, without a room light; the later ones bring
+  their bake's, `ProbeBake::CreateMemoryRoomLight`). `ProbeBake::CompareCaptures` takes each
   block's change relative to its own brightness (at least 1% of the picture's mean: near-black blocks' noise counts
   little), weighted by solid angle, so a room changing past a bright window still counts; `ProbeBake::JudgeSettling`
   stops once every probe changed by less than 1% from the second bake on, or gives up after 8 rendered bakes with a
@@ -10593,11 +10663,13 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   1024x512 equirectangular image divided by the pre-exposure (`ProbeBake::AssembleEquirect`) and encodes it
   (`ImageWriter::EncodeHDR`) on jobs, writes it to `.strata/Bake/<bake>/<probe id>.hdr` on an I/O job, and imports the
   files as `Assets/Lighting/<scene>/<probe id>.hdr` through `EditorAssetManager::ImportExternal` (" (n)" when a name is
-  taken; names are the entities' IDs since names are unique only among siblings). Once imported, one undo step
-  (`EditorActionGroup`): an `AssetCreateAction` per file, the probes' `Capture` in a `SceneEditTransaction`, and an
-  `AssetTrashAction` for each earlier capture that a bake made for that probe (its ID's name in that folder) and nothing
+  taken; names are the entities' IDs since names are unique only among siblings). A room's views are also read back with
+  their depths, beside the sky's alone from a second renderer, and its light by place (above) is written and imported as
+  `<probe id> light.hdr`; a probe that is no room gets none and lets go of one it had. Once imported, one undo step
+  (`EditorActionGroup`): an `AssetCreateAction` per file, the probes' `Capture` and `RoomLight` in a `SceneEditTransaction`, and an
+  `AssetTrashAction` for each earlier file that a bake made for that probe (its ID's name in that folder) and nothing
   else uses (the open scene counts as it is in memory, `AssetReferences::IgnoreSavedOpenScene`: its saved file naming the
-  earlier capture until the next save keeps nothing, also on redo); any other texture a `Capture` named stays untouched.
+  earlier capture until the next save keeps nothing, also on redo); any other texture a `Capture` or `RoomLight` named stays untouched.
   The staging folder goes with the command, also on failure, on an I/O job after the job writing it and the import's
   copy reading it (`ProbeBake::RemoveStaging`: a bake cancelled while it writes or copies would otherwise remove the folder
   beside them on the other I/O thread); a bake that ends while its import copies (cancelled by the runner, `CancelAll`)
@@ -10731,6 +10803,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   where rejected candidates cost.
 - Bindings: scene-set SRV 9 is the cube array and SRV 53 the irradiance cube array (each a one-slot black cube array,
   `Renderer::GetBlackCubeArrayTexture`, without probes in view; the device's `imageCubeArray` is required, "Building"),
+  SRV 87 the rooms' light by place (a 3D texture, `Renderer::GetBlack3DTexture` without probes in view)
   and SRV 10 the probe buffer (`RenderData::ReflectionProbeBuffer`, 1.3 KB made with the renderer: the frame's list with
   camera-relative centers, written by the CPU only when it has probes or the previous upload had some). Compute passes
   with layouts of their own reuse register numbers of the scene layout (t53 is `GI/VoxelInject`'s `u_GIEmission`): a
@@ -11571,7 +11644,7 @@ highlights it makes), so what stands in a shadow has the sky's light and the loc
 where the last sun passes beside the bus (the checks' rule 7); at 32 the bus's shadow lay over the hut's front, the fire
 and the fuel tank's near end, which came out near black. A change to a station's sun or to what stands in the yard runs
 `check` before anything is baked.
-Each has two reflection probe entities, `Probe.<Dawn, Golden or Dusk>.<Yard or Hut>`, never two probes baked three times
+Each has two baked reflection probe entities, `Probe.<Dawn, Golden or Dusk>.<Yard or Hut>`, never two probes baked three times
 (a bake trashes the capture an earlier bake made for that entity). `bake` sets each station with only its own probes
 active and bakes them eight times (`BAKE_PASSES`), Golden last, the saved station. A bake draws the probes' present
 captures, the baked probe's own too, so every pass adds a bounce and a few passes leave captures that depend on those the
@@ -11579,10 +11652,16 @@ project held: two passes begun from the sample's earlier captures left the dusk 
 leaves about 0.16 of the difference in the hut; after eight, bakes begun from different captures agree to 0.01% in every
 64 x 64 block's mean, so one run reproduces the committed captures (`selftest` holds the script to the probes' table:
 `check_bake`). Rebake after any change the probes see, only through `bake`, and never in a session that does not save
-(the old captures would be trashed under the saved scene). The hut's box is its interior, so nothing outside takes the
-dark interior's light; its capture is taken in the back corner away from the sun's patches (from the middle the hut came
-out only 0.3 EV below the yard), so `bake` moves the probe there and back, and the probe projects no box (`BoxProjection`
-off: its capture is not at the box's center).
+(the old captures would be trashed under the saved scene). The hut's interior takes two boxes that show one capture. The
+upright one ends at the walls' outer faces and fades across their thickness, so nothing outside takes the dark interior's
+light and the cut faces of its doorway turn from one light to the other without a line. Its child, `Probe.<station>.HutRoof`
+(`SHARED_PROBES`), covers the space from above the door's head to within the roof's sheets with a blend of 2 cm and leans with
+the roof: without it the walls' tops and the rafters took the yard's light. One box for both, leaning and with the short
+blend, drew a hard line down the middle of the doorway's faces. The capture is taken in the back corner away from the sun's
+patches (from the middle the hut came out only 0.3 EV below the yard), so `bake` moves the upright probe there, with a box
+that holds the whole interior, and back, then gives its child the capture; neither projects a box (`BoxProjection` off: the
+capture is not taken at the box's center). `selftest` also holds the committed scene's probes to the tables
+(`check_scene_probes`).
 The director switches stations with `SetActive`, holding the old probes on for a second with the new ones' priority raised,
 so a box never falls to the sky while its capture converts; `Assets::GetLoadProgress` in `OnCreate` keeps all six loaded.
 

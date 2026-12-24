@@ -80,9 +80,10 @@ namespace Strata
 
 	}
 
-	// Keeps the edited scene's hazy rooms up to date for the editor's UI: once the edits rest, a look gathers what stands around
-	// one probe a frame and judges it on a background thread, since a ray through a dense mesh takes milliseconds. Idle, it
-	// compares a few numbers. Main thread.
+	// Keeps the edited scene's closed rooms with Room off up to date for the editor's UI: those the outdoor haze fills, and, in
+	// clear air too, those whose bake has no light by place (ProbeBake::IsLitByMiddle). Once the edits rest, a look gathers what
+	// stands around one probe a frame and judges it on a background thread, since a ray through a dense mesh takes milliseconds.
+	// Idle, it compares a few numbers. Main thread.
 	class RoomHazeWatch
 	{
 	public:
@@ -104,6 +105,9 @@ namespace Strata
 		const std::vector<UUID>& GetProbes() const { return m_Probes; }
 		const RoomHaze::OutdoorAir& GetAir() const { return m_Key.Air; }
 		bool Contains(UUID probe) const;
+		// Whether the last look found the probe in a closed room with Room off, whatever the weather. In clear air it looks only at
+		// probes whose bake has no light by place, which need Room for one.
+		bool IsClosedRoom(UUID probe) const;
 		// RoomHaze::Describe for them, with their names now.
 		const std::string& GetText() const { return m_Text; }
 		// Changes whenever the probes or the text do.
@@ -129,7 +133,7 @@ namespace Strata
 		void BeginLook(Scene& scene);
 		// Takes the finished judgement in. False while it still runs.
 		bool FinishJudging();
-		void Show(Scene& scene, std::vector<UUID> probes);
+		void Show(Scene& scene, std::vector<UUID> closed);
 	private:
 		std::weak_ptr<Scene> m_Scene;
 		SceneKey m_Key;
@@ -140,7 +144,8 @@ namespace Strata
 		float m_Rest = 0.0f; // Seconds until the next look begins
 		bool m_Looking = false;
 		uint64_t m_LookCount = 0;
-		std::vector<UUID> m_Probes;
+		std::vector<UUID> m_Closed; // Every one found
+		std::vector<UUID> m_Probes; // Those the haze fills: all of them, or none in clear air
 		std::string m_Text;
 		uint64_t m_Version = 1;
 	};

@@ -4,13 +4,8 @@
 #include "Strata/Renderer/DeferredReleaseQueue.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/Texture.h"
-#include "Strata/Renderer/TextureFormat.h"
 
-#include <glm/gtc/packing.hpp>
-
-#include <array>
-#include <cstddef>
-#include <cstring>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -20,82 +15,82 @@ namespace Strata::Tests
 	namespace
 	{
 
-		// An equirectangular capture (RGBA16F with its levels, as the reflection probe tests make them) of linear RGB floats.
-		Ref<Texture> CreateCapture(const std::vector<float>& rgb, uint32_t width, uint32_t height)
+		// A view of a probe of the audit rooms, once nothing it shows is pending: its light and, asked for, its depth.
+		void RenderView(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, float preExposure, std::vector<float>& radiance, std::vector<float>* depth)
 		{
-			REQUIRE(rgb.size() == static_cast<size_t>(width) * height * 3);
-			TextureMip level0;
-			level0.Width = width;
-			level0.Height = height;
-			level0.Data.resize(static_cast<size_t>(width) * height * 8);
-			for (size_t texel = 0; texel < static_cast<size_t>(width) * height; texel++)
-			{
-				const uint16_t value[4] = { glm::packHalf1x16(rgb[texel * 3]), glm::packHalf1x16(rgb[texel * 3 + 1]), glm::packHalf1x16(rgb[texel * 3 + 2]),
-					glm::packHalf1x16(1.0f) };
-				std::memcpy(level0.Data.data() + texel * sizeof(value), value, sizeof(value));
-			}
-			std::vector<TextureMip> mips = { level0 };
-			REQUIRE(TextureUtils::GenerateMips(mips, TextureFormat::RGBA16F, false));
-			TextureSpecification specification;
-			specification.Format = TextureFormat::RGBA16F;
-			specification.Wrap = TextureWrap::Clamp;
-			specification.DebugName = "AuditProbeCapture";
-			Ref<Texture> texture = Texture::Create(specification, std::move(mips));
-			REQUIRE(texture);
-			return texture;
-		}
-
-	}
-
-	void BakeProbe(Scene& scene, SceneTestAssets& assets, Entity probe, uint32_t bakes)
-	{
-		const glm::vec3 position = glm::vec3(scene.GetWorldTransform(probe)[3]);
-		const float preExposure = ProbeBake::ChoosePreExposure(scene);
-		for (uint32_t bake = 0; bake < bakes; bake++)
-		{
-			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(SceneRendererSpecification::ForBake());
-			renderer->SetViewportSize(ProbeBake::c_FaceSize, ProbeBake::c_FaceSize);
 			SceneRenderOptions options;
 			options.HDROutput = true;
 			options.PreExposure = preExposure;
 			options.ProbeCapture = true;
-			std::array<std::vector<float>, 6> faces;
-			for (uint32_t face = 0; face < 6; face++)
+			bool complete = false;
+			for (uint32_t frame = 0; frame < 8 && !complete; frame++)
 			{
-				const SceneCamera camera = ProbeBake::GetFaceCamera(position, face);
-				bool complete = false;
-				for (uint32_t frame = 0; frame < 8 && !complete; frame++)
+				REQUIRE(renderer.Render(scene, camera, nullptr, options));
+				const SceneRendererStats& stats = renderer.GetStats();
+				complete = stats.PendingAssets == 0 && stats.DeferredProxies == 0 && stats.LocalShadowViewsPending == 0 && stats.ReflectionProbesPending == 0;
+			}
+			REQUIRE(complete);
+			ReadbackImage image;
+			REQUIRE(Renderer::ReadTexture(renderer.GetHDRTexture(), image));
+			std::optional<std::vector<float>> values = ProbeBake::UnpackRadiance(image);
+			REQUIRE(values);
+			radiance = std::move(*values);
+			if (!depth)
+				return;
+			REQUIRE(Renderer::ReadTexture(renderer.GetDepthTexture(), image));
+			values = ProbeBake::UnpackDepth(image);
+			REQUIRE(values);
+			*depth = std::move(*values);
+		}
+
+	}
+
+	AuditBake BakeProbe(Scene& scene, SceneTestAssets& assets, Entity probe)
+	{
+		const glm::vec3 position = glm::vec3(scene.GetWorldTransform(probe)[3]);
+		const float preExposure = ProbeBake::ChoosePreExposure(scene);
+		const std::optional<ReflectionProbeBox> room = ProbeBake::GetRoomBox(scene, probe);
+		const auto show = [&](const Ref<Texture>& capture, const Ref<Texture>& roomLight)
+		{
+			REQUIRE(capture);
+			ReflectionProbeComponent& component = probe.GetComponent<ReflectionProbeComponent>();
+			component.Capture = assets.Add(capture, "Capture");
+			component.RoomLight = roomLight ? assets.Add(roomLight, "RoomLight") : AssetHandle(0);
+			scene.GetRegistry().patch<ReflectionProbeComponent>(probe);
+		};
+		show(ProbeBake::CreateBlackCapture(), nullptr);
+		const Ref<Scene> skyScene = ProbeBake::CreateSkyScene(scene);
+		AuditBake bake;
+		std::vector<float> previous;
+		ProbeBake::SettleState state = ProbeBake::SettleState::Continue;
+		while (state == ProbeBake::SettleState::Continue)
+		{
+			ProbeBake::RoomViews views;
+			for (const bool sky : { false, true })
+			{
+				if (sky && !room)
+					continue;
+				SceneRenderer renderer(SceneRendererSpecification::ForBake());
+				renderer.SetViewportSize(ProbeBake::c_FaceSize, ProbeBake::c_FaceSize);
+				for (uint32_t face = 0; face < 6; face++)
 				{
-					REQUIRE(renderer->Render(scene, camera, nullptr, options));
-					const SceneRendererStats& stats = renderer->GetStats();
-					complete = stats.PendingAssets == 0 && stats.DeferredProxies == 0 && stats.LocalShadowViewsPending == 0 && stats.ReflectionProbesPending == 0;
-				}
-				REQUIRE(complete);
-				ReadbackImage image;
-				REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
-				REQUIRE(image.Format == nvrhi::Format::RGBA16_FLOAT);
-				REQUIRE(image.Width == ProbeBake::c_FaceSize);
-				REQUIRE(image.Height == ProbeBake::c_FaceSize);
-				faces[face].resize(static_cast<size_t>(image.Width) * image.Height * 3);
-				for (uint32_t y = 0; y < image.Height; y++)
-				{
-					for (uint32_t x = 0; x < image.Width; x++)
-					{
-						const glm::vec4 texel = ReadHalfTexel(image, x, y);
-						const size_t index = (static_cast<size_t>(y) * image.Width + x) * 3;
-						faces[face][index] = texel.r;
-						faces[face][index + 1] = texel.g;
-						faces[face][index + 2] = texel.b;
-					}
+					RenderView(renderer, sky ? *skyScene : scene, ProbeBake::GetFaceCamera(position, face), preExposure,
+						sky ? views.Sky[face] : views.Radiance[face], sky ? nullptr : &views.Depth[face]);
 				}
 			}
-			renderer.reset();
 			Renderer::GetDeferredReleases().Collect();
-			const std::vector<float> equirect = ProbeBake::AssembleEquirect(faces, 1.0f / preExposure);
-			const AssetHandle capture = assets.Add(CreateCapture(equirect, ProbeBake::c_CaptureWidth, ProbeBake::c_CaptureHeight), "Capture");
-			probe.GetComponent<ReflectionProbeComponent>().Capture = capture;
-			scene.GetRegistry().patch<ReflectionProbeComponent>(probe);
+			const std::vector<float> equirect = ProbeBake::AssembleEquirect(views.Radiance, 1.0f / preExposure);
+			show(ProbeBake::CreateMemoryCapture(equirect), room ? ProbeBake::CreateMemoryRoomLight(ProbeBake::ComputeRoomLight(views, *room, 1.0f / preExposure))
+				: nullptr);
+			std::vector<float> summary = ProbeBake::SummarizeLuminance(equirect);
+			bake.Bakes++;
+			if (!previous.empty())
+				bake.Changes.push_back(ProbeBake::CompareCaptures(previous, summary));
+			previous = std::move(summary);
+			state = ProbeBake::JudgeSettling(bake.Changes, bake.Bakes);
 		}
+		CHECK(state == ProbeBake::SettleState::Settled);
+		return bake;
 	}
 
 }
