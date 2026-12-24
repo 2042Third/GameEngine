@@ -151,6 +151,20 @@ namespace Strata
 		return true;
 	}
 
+	bool GeometryPool::HasRoomFor(GeometryArena arena, uint32_t vertices, uint32_t indices)
+	{
+		const RangeAllocator& vertexRanges = m_Arenas[static_cast<size_t>(arena)].Allocator;
+		const auto fits = [&]()
+		{
+			return vertexRanges.GetLargestFree() >= RoundUp(vertices, c_VertexGranularity)
+				&& m_Indices.Allocator.GetLargestFree() >= RoundUp(indices, c_IndexGranularity);
+		};
+		if (fits())
+			return true;
+		CollectFrees();
+		return fits();
+	}
+
 	GeometryPool::AllocateResult GeometryPool::Allocate(GeometryArena arena, uint32_t vertices, uint32_t indices, uint64_t uploadBatch)
 	{
 		VertexArena& vertexArena = m_Arenas[static_cast<size_t>(arena)];

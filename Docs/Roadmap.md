@@ -1267,6 +1267,14 @@ pages named):
   not yet measured; the Smoke preset takes 0.45-0.51 ms against its 0.4; X4's single-key rebinding was cut.
   Ragdolls, terrain and foliage, multi-viewports, nested prefabs, exported-game automation and GI's hardware rays were
   left for later by the plan (the Later list).
+- Fixed in wave 11: `PerfGPU.Streaming.FramesToSettle` reads 4 to 5 (budget 6). The stress world's terrain took 0.7 to 1 s
+  to load on its worker, nearly all of it in finding out whether it is a closed mesh.
+- **Open, before the next release:** three private memory budgets that wave 11's main misses. The largest part found is the
+  device with ray tracing, about 76 MB of which 13 MB are on the graphics card, set aside by the driver when acceleration structures
+  and ray queries are switched on, whether or not anything is traced (`--no-ray-tracing` leaves it out). Whether games ask
+  for it at every start, or only when a scene uses it, is to be decided; then measure again:
+  `PerfGPU.Streaming.RuntimePeakPrivateMemoryAllInView` 658 to 668 MB (budget 550), `PerfGPU.Streaming.RuntimePeakPrivateMemory` 652 to 670
+  (650) and `PerfGPU.Streaming.Mips.PeakPrivateMemory` 600 to 608 (550). `PeakPrivateMemoryAllResident` is at 648 of 650.
 
 ## Waves
 

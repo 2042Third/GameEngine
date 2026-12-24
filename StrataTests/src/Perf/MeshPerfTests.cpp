@@ -5,12 +5,60 @@
 #include "Strata/Renderer/Mesh.h"
 #include "Strata/Renderer/MeshFactory.h"
 
+#include <glm/glm.hpp>
+
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 using namespace Strata;
 using namespace Strata::Tests;
+
+namespace
+{
+
+	// A closed slab with a grid of whole units on both sides: twice the terrain's vertices and triangles. The lower side
+	// meets the upper one along the border, where both have vertices of their own.
+	Ref<Mesh> CreateSlab(uint32_t cells)
+	{
+		const uint32_t corners = cells + 1;
+		std::vector<glm::vec3> positions;
+		std::vector<uint32_t> indices;
+		for (const bool lower : { false, true })
+		{
+			const uint32_t first = static_cast<uint32_t>(positions.size());
+			for (uint32_t z = 0; z < corners; z++)
+			{
+				for (uint32_t x = 0; x < corners; x++)
+				{
+					const bool border = x == 0 || z == 0 || x == cells || z == cells;
+					positions.emplace_back(static_cast<float>(x), lower && !border ? -1.0f : 0.0f, static_cast<float>(z));
+				}
+			}
+			for (uint32_t z = 0; z < cells; z++)
+			{
+				for (uint32_t x = 0; x < cells; x++)
+				{
+					const uint32_t corner = first + z * corners + x;
+					uint32_t triangles[] = { corner, corner + corners, corner + 1, corner + 1, corner + corners, corner + corners + 1 };
+					if (lower)
+						std::reverse(std::begin(triangles), std::end(triangles));
+					indices.insert(indices.end(), std::begin(triangles), std::end(triangles));
+				}
+			}
+		}
+		const std::vector<MeshVertexAttributes> attributes(positions.size());
+		Submesh submesh;
+		submesh.VertexCount = static_cast<uint32_t>(positions.size());
+		submesh.LODs.push_back(MeshLOD { 0, static_cast<uint32_t>(indices.size()) });
+		std::string error;
+		const Ref<Mesh> slab = Mesh::Create(positions, attributes, indices, { submesh }, &error);
+		REQUIRE_MESSAGE(slab, error);
+		return slab;
+	}
+
+}
 
 TEST_SUITE("Perf.Renderer")
 {
@@ -29,6 +77,23 @@ TEST_SUITE("Perf.Renderer")
 				const Ref<Mesh> loaded = Mesh::Deserialize(cooked, &error);
 				REQUIRE_MESSAGE(loaded, error);
 				REQUIRE_FALSE(loaded->IsClosed());
+			}).MedianMs;
+		});
+	}
+
+	TEST_CASE("Loading a closed mesh of a million triangles stays in milliseconds: its corners weld by their positions")
+	{
+		// Only a mesh that may be closed is welded, by a table of its positions: with whole coordinates a hash whose low bits
+		// they do not reach fills few of the table's buckets.
+		const std::vector<uint8_t> cooked = CreateSlab(512)->Serialize();
+		Perf::CheckBudgetConfirmed("Perf.Renderer.LoadClosedSlab512", [&]
+		{
+			return Perf::Measure("Perf.Renderer.LoadClosedSlab512", 1, 10, [&]
+			{
+				std::string error;
+				const Ref<Mesh> loaded = Mesh::Deserialize(cooked, &error);
+				REQUIRE_MESSAGE(loaded, error);
+				REQUIRE(loaded->IsClosed());
 			}).MedianMs;
 		});
 	}

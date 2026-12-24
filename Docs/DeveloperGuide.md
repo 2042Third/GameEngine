@@ -748,7 +748,8 @@ that what works on that card alone shows early.
   (`WriteStressTopDownScene`: the world with its camera looking down on all of it), 300 frames with its own budgets,
   every texture at the level its view needs at the end (`MipsBelowWanted` 0), none evicted or loading.
   Private memory on Windows counts the process's device memory too (`DeviceMB` in the perf log): of the 621 to 640 MB this run
-  peaked at by hand on 2026-12-24 (in three of 33 runs more, up to 684), 320 MB were on the graphics card. A device with ray tracing costs about 76 MB of it (13 MB on the
+  peaked at by hand on 2026-12-24 (in three of 33 runs more, up to 684), 320 MB were on the graphics card. The test itself reads
+  658 to 668 for the same run, about 30 MB more, for a reason not found: compare a test with a test. A device with ray tracing costs about 76 MB of it (13 MB on the
   card, the rest set aside by the driver when acceleration structures and ray queries are switched on, before anything is
   traced; leaving out the ray tracing pipelines NVRHI asks for changes nothing): with `--no-ray-tracing` it peaks at 551 to
   558 MB.
@@ -7443,7 +7444,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   a stable `GeometryHandle`; `Mesh::GetGeometry` (main thread) says where its geometry is now. Read mesh geometry only
   through the pool, and every frame: compaction moves it (`GeometryPool::BeginFrame`, within `c_MaxDefragBytesPerFrame`
   when an arena's scattered free space exceeds a quarter of it), and growth recreates the buffers (by a GPU copy; at
-  once when an allocation does not fit and the open upload batch has not written into them, else at the next frame).
+  once when an allocation does not fit and the open upload batch has not written into them, else at the next frame). Growing
+  counts as the frame's upload time, and a mesh that needs it waits for the next frame when others uploaded before it in this one.
   Freed ranges return once the GPU finished the work submitted before they were freed; geometry whose upload is in
   progress never moves. Uploads into the pool run on the graphics queue. A mesh counts its ranges (rounded to
   `c_VertexGranularity` and `c_IndexGranularity`) as `GpuBuffers`; the pool's free space is the renderer's
@@ -8738,7 +8740,8 @@ probe-field levels and local lights follow.
   through the field.
 - **Closed meshes and the fill** (`MeshUtils::IsClosed`, `Mesh::IsClosed`): positions welded by exact equality, every
   directed edge of the full-detail levels meets exactly one opposite edge. It runs at every load of a mesh, so a sum over the
-  edges finds the open ones first (`Perf.Renderer.LoadTerrain512`); only the rest are welded and sorted. A closed mesh whose every submesh is opaque as
+  edges finds the open ones first (`Perf.Renderer.LoadTerrain512`); only the rest are welded and sorted
+  (`Perf.Renderer.LoadClosedSlab512`). A closed mesh whose every submesh is opaque as
   drawn adds winding steps along +y columns (+1 entering, -1 leaving, at the first voxel whose center is above the
   crossing; crossings below a region add at its first layer, so closed meshes below a region join its batch as fill-only
   items), and `VoxelFill` marks every voxel whose sum is not 0 and that no triangle marked as interior (occupancy 1, no

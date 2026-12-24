@@ -344,11 +344,18 @@ namespace Strata
 		const uint32_t vertexCount = static_cast<uint32_t>(m_Positions.size());
 		const uint32_t indexCount = static_cast<uint32_t>(m_Indices.size());
 		Ref<GeometryPool> pool = m_Pool.lock();
+		float callMs = 0.0f; // Of the call's upload time
 		if (m_Geometry == c_InvalidGeometry)
 		{
+			const auto allocationStart = std::chrono::steady_clock::now();
 			pool = Renderer::GetGeometryPool();
 			if (!pool)
 				return AssetFinalizeResult::Failed;
+			// A pool without room makes new buffers and copies into them, about 0.7 ms for the stress world's terrain (263,169
+			// vertices): after another asset's uploads it is the next frame's work, or both would add up in one.
+			const bool uploadedBefore = !context.FirstOfFrame && context.UploadMs && *context.UploadMs > 0.0f;
+			if (context.MayWait && uploadedBefore && !pool->HasRoomFor(GetArena(), vertexCount, indexCount))
+				return AssetFinalizeResult::Pending;
 			const GeometryPool::AllocateResult allocation = pool->Allocate(GetArena(), vertexCount, indexCount, queue.GetOpenBatch());
 			if (allocation.Handle == c_InvalidGeometry)
 			{
@@ -378,6 +385,10 @@ namespace Strata
 				ST_CORE_ERROR("Mesh: its {} submeshes do not fit the geometry pool's tables", m_Submeshes.size());
 				return AssetFinalizeResult::Failed;
 			}
+			// Growing is upload work too: the steps below, and the frame's later calls, get what it left of the time.
+			callMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - allocationStart).count();
+			if (context.UploadMs)
+				*context.UploadMs += callMs;
 		}
 		const GeometryAllocation* geometry = pool ? pool->Find(m_Geometry) : nullptr;
 		if (!geometry)
@@ -402,7 +413,6 @@ namespace Strata
 		} };
 		const uint64_t totalBytes = positionBytes + attributeBytes + skinBytes + indexBytes;
 		uint64_t callBytes = 0;
-		float callMs = 0.0f;
 		std::array<GPUBufferRegion, 4> regions;
 		while (m_UploadOffset < totalBytes)
 		{
