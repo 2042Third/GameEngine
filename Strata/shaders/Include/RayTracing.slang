@@ -27,8 +27,8 @@ StructuredBuffer<RayRecord> u_RayRecords : register(t81, space2);
 ByteAddressBuffer u_RayPositions : register(t82, space2);  // The geometry pool's: 12 bytes a vertex
 ByteAddressBuffer u_RayAttributes : register(t83, space2); // 36 bytes a vertex: normal, tangent, texture coordinates
 ByteAddressBuffer u_RayIndices : register(t84, space2);
-StructuredBuffer<LightRecord> u_RayLightRecords : register(t85, space2);
-StructuredBuffer<uint> u_RayLightGrid : register(t86, space2);
+StructuredBuffer<LightRecord> u_RayLightRecords : register(t87, space2);
+StructuredBuffer<uint> u_RayLightGrid : register(t88, space2);
 ConstantBuffer<RaySceneConstants> u_RayScene : register(b4, space2);
 
 #define ST_RAY_POSITION_STRIDE  12u
