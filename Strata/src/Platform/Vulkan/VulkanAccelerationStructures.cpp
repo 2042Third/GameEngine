@@ -92,24 +92,66 @@ namespace Strata
 				}
 			}
 
-			VkAccelerationStructureBuildGeometryInfoKHR GetInfo() const
+			// Of a structure that is compacted once, or of a dynamic one, which is refitted instead.
+			VkAccelerationStructureBuildGeometryInfoKHR GetInfo(bool dynamic) const
 			{
 				VkAccelerationStructureBuildGeometryInfoKHR info = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
 				info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-				info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
+				info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
+					| (dynamic ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR : VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR);
 				info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
 				info.geometryCount = static_cast<uint32_t>(Geometries.size());
 				info.pGeometries = Geometries.data();
 				return info;
 			}
 
-			VkAccelerationStructureBuildSizesInfoKHR GetSizes(VkDevice device) const
+			VkAccelerationStructureBuildSizesInfoKHR GetSizes(VkDevice device, bool dynamic) const
 			{
-				const VkAccelerationStructureBuildGeometryInfoKHR info = GetInfo();
+				const VkAccelerationStructureBuildGeometryInfoKHR info = GetInfo(dynamic);
 				VkAccelerationStructureBuildSizesInfoKHR sizes = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
 				VULKAN_HPP_DEFAULT_DISPATCHER.vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info,
 					TriangleCounts.data(), &sizes);
 				return sizes;
+			}
+		};
+
+		// The builds of one command as Vulkan takes them, side by side in the scratch memory.
+		struct BuildBatch
+		{
+			std::vector<BuildInput> Inputs; // What the infos and ranges point into
+			std::vector<VkAccelerationStructureBuildGeometryInfoKHR> Infos;
+			std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> Ranges;
+			std::vector<VkAccelerationStructureKHR> Structures;
+			uint64_t ScratchBytes = 0;
+
+			BuildBatch(std::span<const AccelerationStructureBackend::Build> builds, bool dynamic, uint64_t scratchAlignment)
+			{
+				Inputs.reserve(builds.size());
+				Infos.reserve(builds.size());
+				Ranges.reserve(builds.size());
+				Structures.reserve(builds.size());
+				for (const AccelerationStructureBackend::Build& build : builds)
+				{
+					const BuildInput& input = Inputs.emplace_back(build.Geometries);
+					VkAccelerationStructureBuildGeometryInfoKHR& info = Infos.emplace_back(input.GetInfo(dynamic));
+					info.dstAccelerationStructure = static_cast<VulkanStructure*>(build.Destination)->Get();
+					if (build.Refit)
+					{
+						info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR;
+						info.srcAccelerationStructure = info.dstAccelerationStructure;
+					}
+					info.scratchData.deviceAddress = ScratchBytes; // From the scratch memory's start, which Record adds
+					ScratchBytes += AlignUp(build.ScratchBytes, scratchAlignment);
+					Ranges.push_back(input.Ranges.data());
+					Structures.push_back(info.dstAccelerationStructure);
+				}
+			}
+
+			void Record(VkCommandBuffer commands, uint64_t scratchAddress)
+			{
+				for (VkAccelerationStructureBuildGeometryInfoKHR& info : Infos)
+					info.scratchData.deviceAddress += scratchAddress;
+				VULKAN_HPP_DEFAULT_DISPATCHER.vkCmdBuildAccelerationStructuresKHR(commands, static_cast<uint32_t>(Infos.size()), Infos.data(), Ranges.data());
 			}
 		};
 
@@ -139,7 +181,7 @@ namespace Strata
 					DestroyQueries(queries);
 			}
 
-			BuildSizes GetBuildSizes(std::span<const AccelerationGeometry> geometries) override
+			BuildSizes GetBuildSizes(std::span<const AccelerationGeometry> geometries, bool dynamic) override
 			{
 				uint64_t triangles = 0;
 				for (const AccelerationGeometry& geometry : geometries)
@@ -150,8 +192,8 @@ namespace Strata
 				}
 				if (geometries.empty() || geometries.size() > m_MaxGeometries || triangles > m_MaxTriangles)
 					return {};
-				const VkAccelerationStructureBuildSizesInfoKHR sizes = BuildInput(geometries).GetSizes(m_Device);
-				return { sizes.accelerationStructureSize, sizes.buildScratchSize };
+				const VkAccelerationStructureBuildSizesInfoKHR sizes = BuildInput(geometries).GetSizes(m_Device, dynamic);
+				return { sizes.accelerationStructureSize, sizes.buildScratchSize, sizes.updateScratchSize };
 			}
 
 			Scope<Storage> CreateStorage(uint64_t bytes) override
@@ -187,23 +229,9 @@ namespace Strata
 			{
 				if (builds.empty() && compactions.empty())
 					return 0;
-				std::vector<BuildInput> inputs;
-				inputs.reserve(builds.size());
-				std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos;
-				std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> ranges;
-				std::vector<VkAccelerationStructureKHR> structures;
-				uint64_t scratchBytes = 0;
-				for (const Build& build : builds)
-				{
-					const BuildInput& input = inputs.emplace_back(build.Geometries);
-					VkAccelerationStructureBuildGeometryInfoKHR& info = infos.emplace_back(input.GetInfo());
-					info.dstAccelerationStructure = static_cast<VulkanStructure*>(build.Destination)->Get();
-					info.scratchData.deviceAddress = scratchBytes; // From the scratch memory's start, which is added below
-					scratchBytes += AlignUp(build.ScratchBytes, m_ScratchAlignment);
-					ranges.push_back(input.Ranges.data());
-					structures.push_back(info.dstAccelerationStructure);
-				}
-				if (!builds.empty() && !EnsureScratch(scratchBytes))
+				BuildBatch batch(builds, false, m_ScratchAlignment);
+				const std::vector<VkAccelerationStructureKHR>& structures = batch.Structures;
+				if (!builds.empty() && !EnsureScratch(batch.ScratchBytes))
 					return 0;
 				if (!m_CommandList)
 					m_CommandList = m_NvrhiDevice->createCommandList(nvrhi::CommandListParameters().setEnableImmediateExecution(false));
@@ -217,15 +245,7 @@ namespace Strata
 				m_CommandList->open();
 				{
 					GPUPassTimer timer(m_CommandList.Get(), RendererGPUStages::Get().RayStructures);
-					for (const Build& build : builds)
-					{
-						for (const AccelerationGeometry& geometry : build.Geometries)
-						{
-							m_CommandList->setBufferState(geometry.Positions, nvrhi::ResourceStates::AccelStructBuildInput);
-							m_CommandList->setBufferState(geometry.Indices, nvrhi::ResourceStates::AccelStructBuildInput);
-						}
-					}
-					m_CommandList->commitBarriers();
+					PrepareGeometry(m_CommandList, builds);
 					const VkCommandBuffer commands = m_CommandList->getNativeObject(nvrhi::ObjectTypes::VK_CommandBuffer);
 					// After everything submitted before: the geometry's uploads, earlier builds in the same scratch memory, and frames
 					// that trace what is placed where structures were.
@@ -241,10 +261,7 @@ namespace Strata
 					}
 					if (!builds.empty())
 					{
-						const uint64_t scratch = AlignUp(m_Scratch->getGpuVirtualAddress(), m_ScratchAlignment);
-						for (VkAccelerationStructureBuildGeometryInfoKHR& info : infos)
-							info.scratchData.deviceAddress += scratch;
-						dispatch.vkCmdBuildAccelerationStructuresKHR(commands, static_cast<uint32_t>(infos.size()), infos.data(), ranges.data());
+						batch.Record(commands, GetScratchAddress());
 						RecordBarrier(commands, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
 							VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
 						dispatch.vkCmdResetQueryPool(commands, queries.Pool, 0, static_cast<uint32_t>(structures.size()));
@@ -265,6 +282,25 @@ namespace Strata
 					m_Submissions.push_back({ number, static_cast<uint32_t>(builds.size()), std::move(queries) });
 				}
 				return number;
+			}
+
+			bool Record(nvrhi::ICommandList* commandList, std::span<const Build> builds) override
+			{
+				if (builds.empty())
+					return true;
+				BuildBatch batch(builds, true, m_ScratchAlignment);
+				if (!EnsureScratch(batch.ScratchBytes))
+					return false;
+				PrepareGeometry(commandList, builds);
+				const VkCommandBuffer commands = commandList->getNativeObject(nvrhi::ObjectTypes::VK_CommandBuffer);
+				// The builds of earlier submissions used the same scratch memory, and their frames may still trace what is refitted
+				// where it stands.
+				RecordBarrier(commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+					VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
+				batch.Record(commands, GetScratchAddress());
+				RecordBarrier(commands, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+					VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+				return true;
 			}
 
 			bool ReadCompactedSizes(uint64_t submission, std::vector<uint64_t>& outBytes) override
@@ -327,6 +363,22 @@ namespace Strata
 				barrier.dstAccessMask = to;
 				VULKAN_HPP_DEFAULT_DISPATCHER.vkCmdPipelineBarrier(commands, fromStages, toStages, 0, 1, &barrier, 0, nullptr, 0, nullptr);
 			}
+
+			// Every write to the geometry the command list knows of ends before builds read it.
+			static void PrepareGeometry(nvrhi::ICommandList* commandList, std::span<const Build> builds)
+			{
+				for (const Build& build : builds)
+				{
+					for (const AccelerationGeometry& geometry : build.Geometries)
+					{
+						commandList->setBufferState(geometry.Positions, nvrhi::ResourceStates::AccelStructBuildInput);
+						commandList->setBufferState(geometry.Indices, nvrhi::ResourceStates::AccelStructBuildInput);
+					}
+				}
+				commandList->commitBarriers();
+			}
+
+			uint64_t GetScratchAddress() const { return AlignUp(m_Scratch->getGpuVirtualAddress(), m_ScratchAlignment); }
 
 			bool EnsureScratch(uint64_t bytes)
 			{

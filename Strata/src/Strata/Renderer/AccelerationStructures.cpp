@@ -81,10 +81,8 @@ namespace Strata
 		return entry.State != AccelerationStructureState::Invalid && entry.Generation == GetGeneration(handle) ? &entry : nullptr;
 	}
 
-	AccelerationStructureHandle AccelerationStructures::Request(std::string name, GeometrySource source)
+	AccelerationStructureHandle AccelerationStructures::AddEntry(std::string name)
 	{
-		if (!source)
-			return c_InvalidAccelerationStructure;
 		uint32_t slot = 0;
 		if (!m_FreeEntries.empty())
 		{
@@ -98,13 +96,126 @@ namespace Strata
 		}
 		Entry& entry = m_Entries[slot - 1];
 		entry.Name = std::move(name);
-		entry.Source = std::move(source);
 		entry.State = AccelerationStructureState::Waiting;
-		entry.Triangles = 0;
 		m_StatsChanged = true;
-		const AccelerationStructureHandle handle = (static_cast<uint64_t>(entry.Generation) << 32) | slot;
+		return (static_cast<uint64_t>(entry.Generation) << 32) | slot;
+	}
+
+	AccelerationStructureHandle AccelerationStructures::Request(std::string name, GeometrySource source)
+	{
+		if (!source)
+			return c_InvalidAccelerationStructure;
+		const AccelerationStructureHandle handle = AddEntry(std::move(name));
+		Find(handle)->Source = std::move(source);
 		m_Queue.push_back(handle);
 		return handle;
+	}
+
+	AccelerationStructureHandle AccelerationStructures::AddDynamic(std::string name)
+	{
+		const AccelerationStructureHandle handle = AddEntry(std::move(name));
+		Find(handle)->Dynamic = true;
+		return handle;
+	}
+
+	void AccelerationStructures::RecordDynamic(nvrhi::ICommandList* commandList, std::span<DynamicBuild> builds)
+	{
+		ST_PROFILE_FUNCTION();
+		// What the frame's lists hold, and the structures it goes to: the entries take them over once everything is recorded.
+		struct Pending
+		{
+			DynamicBuild* Of = nullptr;
+			nvrhi::RefCountPtr<PlacedStructure> Structure; // Null: where it is
+			uint64_t Triangles = 0;
+			uint64_t RefitScratchBytes = 0;
+		};
+		std::vector<Pending> pending;
+		std::vector<AccelerationStructureBackend::Build> recorded;
+		pending.reserve(builds.size());
+		recorded.reserve(builds.size());
+		m_DynamicShort = m_DynamicRefused;
+		for (DynamicBuild& build : builds)
+		{
+			build.Done = false;
+			if (m_DynamicRefused)
+				continue;
+			Entry* entry = Find(build.Structure);
+			if (!entry || !entry->Dynamic || entry->State == AccelerationStructureState::Failed)
+				continue;
+			uint64_t triangles = 0;
+			for (const AccelerationGeometry& geometry : build.Geometries)
+				triangles += geometry.IndexCount / 3;
+			if (triangles == 0)
+				continue;
+			build.Refit = build.Refit && entry->Structure && std::equal(build.Geometries.begin(), build.Geometries.end(), entry->IndexCounts.begin(),
+				entry->IndexCounts.end(), [](const AccelerationGeometry& geometry, uint32_t indices) { return geometry.IndexCount == indices; });
+			Pending work;
+			work.Of = &build;
+			work.Triangles = triangles;
+			if (build.Refit)
+			{
+				recorded.push_back({ build.Geometries, entry->Structure->Get(), entry->RefitScratchBytes, true });
+				pending.push_back(std::move(work));
+				continue;
+			}
+			const AccelerationStructureBackend::BuildSizes sizes = m_Backend->GetBuildSizes(build.Geometries, true);
+			if (sizes.StructureBytes == 0)
+			{
+				ST_CORE_ERROR("Ray tracing: no structure for '{}': the device cannot build it", entry->Name);
+				if (entry->Structure)
+					Release(std::move(entry->Structure));
+				entry->State = AccelerationStructureState::Failed;
+				m_StatsChanged = true;
+				continue;
+			}
+			if (!entry->Structure || entry->Structure->GetBytes() < sizes.StructureBytes)
+			{
+				work.Structure = Place(m_DynamicHeap, sizes.StructureBytes);
+				if (!work.Structure)
+				{
+					m_DynamicShort = true;
+					Postpone("no GPU memory for the structures of what moves");
+					continue;
+				}
+			}
+			work.RefitScratchBytes = sizes.RefitScratchBytes;
+			recorded.push_back({ build.Geometries, work.Structure ? work.Structure->Get() : entry->Structure->Get(), sizes.ScratchBytes, false });
+			pending.push_back(std::move(work));
+		}
+		if (recorded.empty())
+			return;
+		m_DynamicWork = true;
+		if (!m_Backend->Record(commandList, recorded))
+		{
+			// The structures of before stand; new places go at once, as nothing was recorded that names them.
+			m_DynamicShort = true;
+			m_DynamicRefused = true;
+			Postpone("no GPU memory for the structures of what moves to be built in");
+			return;
+		}
+		for (Pending& work : pending)
+		{
+			work.Of->Done = true;
+			if (work.Of->Refit)
+			{
+				m_Stats.FrameRefits++;
+				continue;
+			}
+			Entry& entry = *Find(work.Of->Structure);
+			// Frames before may still trace the one it had.
+			if (work.Structure && entry.Structure)
+				Release(std::move(entry.Structure));
+			if (work.Structure)
+				entry.Structure = std::move(work.Structure);
+			entry.State = AccelerationStructureState::Compacted;
+			entry.Triangles = work.Triangles;
+			entry.RefitScratchBytes = work.RefitScratchBytes;
+			entry.IndexCounts.clear();
+			for (const AccelerationGeometry& geometry : work.Of->Geometries)
+				entry.IndexCounts.push_back(geometry.IndexCount);
+			m_Stats.FrameDynamicBuilds++;
+			m_StatsChanged = true;
+		}
 	}
 
 	void AccelerationStructures::Remove(AccelerationStructureHandle handle)
@@ -115,8 +226,10 @@ namespace Strata
 		if (entry->Structure)
 		{
 			Release(std::move(entry->Structure));
-			m_Version++;
+			m_Version += entry->Dynamic ? 0 : 1;
 		}
+		// Whoever still waits says so again.
+		m_DynamicShort = m_DynamicShort && !entry->Dynamic;
 		m_StatsChanged = true;
 		const uint32_t generation = entry->Generation + 1;
 		*entry = Entry();
@@ -161,7 +274,7 @@ namespace Strata
 		if (m_RetryFrames == 0)
 		{
 			// Nothing was short since the last try, and all of what it had to place is placed.
-			if (m_Queue.empty() && m_Compactions.empty())
+			if (m_Queue.empty() && m_Compactions.empty() && !m_DynamicShort)
 				m_ShortageReported = false;
 			return;
 		}
@@ -173,6 +286,7 @@ namespace Strata
 		m_PostponedCompactions.clear();
 		m_ShortBytes = ~0ull;
 		m_SubmitFailed = false;
+		m_DynamicRefused = false;
 	}
 
 	nvrhi::RefCountPtr<AccelerationStructures::PlacedStructure> AccelerationStructures::Place(std::vector<Ref<Block>>& heap, uint64_t bytes)
@@ -258,6 +372,8 @@ namespace Strata
 		m_Stats.FrameBuilds = 0;
 		m_Stats.FrameCompactions = 0;
 		m_Stats.FrameTriangles = 0;
+		m_Stats.FrameDynamicBuilds = 0;
+		m_Stats.FrameRefits = 0;
 
 		// The frame before is submitted: what it may have named can go once the GPU finished it.
 		if (!m_Dropped.empty())
@@ -269,7 +385,7 @@ namespace Strata
 		const bool building = !m_Queue.empty();
 		if (!m_SubmitFailed && (building || !m_Compactions.empty()))
 			Submit();
-		TrimMemory(building);
+		TrimMemory(std::exchange(m_DynamicWork, false) || building);
 	}
 
 	void AccelerationStructures::Submit()
@@ -418,7 +534,7 @@ namespace Strata
 		m_IdleFrames = worked ? 0 : m_IdleFrames + 1;
 		if (m_IdleFrames == c_IdleFrames)
 			m_Backend->ReleaseScratch();
-		for (std::vector<Ref<Block>>* heap : { &m_BuildHeap, &m_CompactHeap })
+		for (std::vector<Ref<Block>>* heap : { &m_BuildHeap, &m_CompactHeap, &m_DynamicHeap })
 		{
 			// An empty block's structures are gone, so the GPU is done with its memory.
 			std::erase_if(*heap, [](const Ref<Block>& block)
@@ -433,7 +549,7 @@ namespace Strata
 	{
 		// The memory changes without the structures' doing, too (empty blocks go).
 		m_Stats.HeldBytes = 0;
-		for (const std::vector<Ref<Block>>* heap : { &m_BuildHeap, &m_CompactHeap })
+		for (const std::vector<Ref<Block>>* heap : { &m_BuildHeap, &m_CompactHeap, &m_DynamicHeap })
 		{
 			for (const Ref<Block>& block : *heap)
 				m_Stats.HeldBytes += block->Bytes;
@@ -447,6 +563,7 @@ namespace Strata
 		m_Stats.Failed = 0;
 		m_Stats.Triangles = 0;
 		m_Stats.StructureBytes = 0;
+		m_Stats.Dynamic = 0;
 		for (const Entry& entry : m_Entries)
 		{
 			switch (entry.State)
@@ -455,6 +572,7 @@ namespace Strata
 				case AccelerationStructureState::Compacted:
 					m_Stats.Structures++;
 					m_Stats.Compacted += entry.State == AccelerationStructureState::Compacted ? 1 : 0;
+					m_Stats.Dynamic += entry.Dynamic ? 1 : 0;
 					m_Stats.Triangles += entry.Triangles;
 					m_Stats.StructureBytes += entry.Structure->GetBytes();
 					break;

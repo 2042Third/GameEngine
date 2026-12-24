@@ -32,6 +32,30 @@ namespace
 			});
 		}
 
+		struct Work
+		{
+			AccelerationStructureHandle Structure = c_InvalidAccelerationStructure;
+			uint32_t Triangles = 0;
+			bool Refit = false;
+		};
+
+		// Records a frame's work for what moves; whether each was done.
+		std::vector<bool> Record(const std::vector<Work>& works)
+		{
+			std::vector<AccelerationGeometry> geometries(works.size());
+			std::vector<AccelerationStructures::DynamicBuild> builds;
+			for (size_t index = 0; index < works.size(); index++)
+			{
+				geometries[index].IndexCount = works[index].Triangles * 3;
+				builds.push_back({ works[index].Structure, { &geometries[index], 1 }, works[index].Refit });
+			}
+			Structures.RecordDynamic(nullptr, builds);
+			std::vector<bool> done;
+			for (const AccelerationStructures::DynamicBuild& build : builds)
+				done.push_back(build.Done);
+			return done;
+		}
+
 		void FinishGPU()
 		{
 			for (FakeDevice::Submission& submission : Device->Submissions)
@@ -461,5 +485,163 @@ TEST_SUITE("Renderer.AccelerationStructures")
 		CHECK(fixture.Structures.GetState(handle) == AccelerationStructureState::Compacted);
 		CHECK(fixture.Structures.GetAddress(handle) == address);
 		CHECK(fixture.Device->Submissions.size() == 1);
+	}
+
+	TEST_CASE("What moves is built and refitted in its owner's command list, at one address, and is never compacted")
+	{
+		Fixture fixture;
+		const AccelerationStructureHandle handle = fixture.Structures.AddDynamic("Character");
+		CHECK(fixture.Structures.GetState(handle) == AccelerationStructureState::Waiting);
+		CHECK(fixture.Structures.GetAddress(handle) == 0);
+		fixture.Structures.Update();
+		CHECK(fixture.Device->Submissions.empty()); // Only its owner builds it
+		CHECK(fixture.Structures.GetState(handle) == AccelerationStructureState::Waiting);
+
+		const uint64_t version = fixture.Structures.GetVersion();
+		// Nothing to refit yet: a build.
+		CHECK(fixture.Record({ { handle, 1000, true } }) == std::vector<bool> { true });
+		CHECK(fixture.Structures.GetState(handle) == AccelerationStructureState::Compacted);
+		const uint64_t address = fixture.Structures.GetAddress(handle);
+		CHECK(address != 0);
+		CHECK(fixture.Structures.GetStats().FrameDynamicBuilds == 1);
+		CHECK(fixture.Structures.GetStats().FrameRefits == 0);
+		CHECK(fixture.Structures.GetStats().Dynamic == 1);
+		CHECK(fixture.Structures.GetStats().Structures == 1);
+		CHECK(fixture.Structures.GetStats().Triangles == 1000);
+		CHECK(fixture.Structures.GetStats().StructureBytes == 1000 * FakeDevice::c_DynamicBytesPerTriangle);
+
+		for (int frame = 0; frame < 5; frame++)
+		{
+			fixture.FinishGPU();
+			fixture.Structures.Update();
+			CHECK(fixture.Record({ { handle, 1000, true } }) == std::vector<bool> { true });
+			CHECK(fixture.Structures.GetStats().FrameRefits == 1);
+			CHECK(fixture.Structures.GetStats().FrameDynamicBuilds == 0);
+		}
+		// Built anew where it is, and again with fewer triangles.
+		CHECK(fixture.Record({ { handle, 1000, false } }) == std::vector<bool> { true });
+		CHECK(fixture.Record({ { handle, 400, false } }) == std::vector<bool> { true });
+		CHECK(fixture.Structures.GetAddress(handle) == address);
+		CHECK(fixture.Structures.GetStats().Triangles == 400);
+		REQUIRE(fixture.Device->Records.size() == 8);
+		CHECK_FALSE(fixture.Device->Records[0][0].Refit);
+		CHECK(fixture.Device->Records[1][0].Refit);
+		CHECK_FALSE(fixture.Device->Records[6][0].Refit);
+		// Other triangles than it was built of cannot be refitted.
+		CHECK(fixture.Record({ { handle, 500, true } }) == std::vector<bool> { true });
+		CHECK_FALSE(fixture.Device->Records[8][0].Refit);
+		CHECK(fixture.Structures.GetVersion() == version); // Its owner reads its address every frame
+
+		// More of them than its place holds: another place, and the one the GPU may still trace is held.
+		CHECK(fixture.Record({ { handle, 2000, true } }) == std::vector<bool> { true });
+		CHECK(fixture.Structures.GetAddress(handle) != address);
+		CHECK(fixture.Device->Structures.contains(address));
+		fixture.Structures.Update();
+		CHECK(fixture.Device->Structures.contains(address));
+		fixture.FinishGPU();
+		CHECK_FALSE(fixture.Device->Structures.contains(address));
+		CHECK(fixture.Device->Submissions.empty());
+
+		const uint64_t last = fixture.Structures.GetAddress(handle);
+		fixture.Structures.Remove(handle);
+		CHECK(fixture.Structures.GetState(handle) == AccelerationStructureState::Invalid);
+		CHECK(fixture.Structures.GetStats().Dynamic == 0);
+		CHECK(fixture.Device->Structures.contains(last)); // The frame's list may name it
+		fixture.Structures.Update();
+		fixture.FinishGPU();
+		CHECK(fixture.Device->Structures.empty());
+		CHECK(fixture.Record({ { handle, 1000, false } }) == std::vector<bool> { false });
+		for (uint32_t frame = 0; frame <= AccelerationStructures::c_IdleFrames + 1; frame++)
+			fixture.Structures.Update();
+		CHECK(fixture.Device->Storages.empty());
+		CHECK_FALSE(fixture.Device->OutlivedStorage);
+	}
+
+	TEST_CASE("Structures of what moves and of what stands do not disturb each other, and only the first kind is recorded")
+	{
+		Fixture fixture;
+		const AccelerationStructureHandle still = fixture.Request(1000);
+		const AccelerationStructureHandle moving = fixture.Structures.AddDynamic("Character");
+		CHECK(fixture.Record({ { still, 1000, false }, { moving, 100, false }, { c_InvalidAccelerationStructure, 100, false } })
+			== std::vector<bool> { false, true, false });
+		fixture.Structures.Update();
+		REQUIRE(fixture.Device->Submissions.size() == 1);
+		CHECK(fixture.Device->Submissions[0].Triangles == std::vector<uint64_t> { 1000 });
+		fixture.FinishGPU();
+		fixture.Structures.Update();
+		CHECK(fixture.Structures.GetStats().Compacted == 2);
+		CHECK(fixture.Structures.GetStats().Triangles == 1100);
+		CHECK(fixture.Device->IsPlacementValid());
+		// Nothing without triangles is recorded, and what was there stands.
+		const size_t records = fixture.Device->Records.size();
+		CHECK(fixture.Record({ { moving, 0, false } }) == std::vector<bool> { false });
+		CHECK(fixture.Record({}).empty());
+		CHECK(fixture.Device->Records.size() == records);
+		CHECK(fixture.Structures.GetAddress(moving) != 0);
+	}
+
+	TEST_CASE("What moves and finds no memory stays as it was, and is there once there is some")
+	{
+		Fixture fixture;
+		fixture.Device->MemoryLimit = AccelerationStructures::c_BlockBytes;
+		const AccelerationStructureHandle first = fixture.Structures.AddDynamic("First");
+		const AccelerationStructureHandle second = fixture.Structures.AddDynamic("Second");
+		CHECK(fixture.Record({ { first, 100'000, false }, { second, 100'000, false } }) == std::vector<bool> { true, false });
+		CHECK(fixture.Structures.GetState(second) == AccelerationStructureState::Waiting);
+		// Asked again every frame, the device is not; the first goes on.
+		const uint32_t refused = fixture.Device->RefusedStorages;
+		for (uint32_t frame = 0; frame < AccelerationStructures::c_RetryFrames - 1; frame++)
+		{
+			fixture.Structures.Update();
+			CHECK(fixture.Record({ { first, 100'000, true }, { second, 100'000, false } }) == std::vector<bool> { true, false });
+		}
+		CHECK(fixture.Device->RefusedStorages == refused);
+		// A character that should grow keeps the structure it has.
+		const uint64_t address = fixture.Structures.GetAddress(first);
+		CHECK(fixture.Record({ { first, 300'000, false } }) == std::vector<bool> { false });
+		CHECK(fixture.Structures.GetAddress(first) == address);
+		CHECK(fixture.Structures.GetStats().Triangles == 100'000);
+		fixture.Device->MemoryLimit = ~0ull;
+		fixture.Structures.Update();
+		CHECK(fixture.Record({ { first, 100'000, true }, { second, 100'000, false } }) == std::vector<bool> { true, true });
+		CHECK(fixture.Device->IsPlacementValid());
+	}
+
+	TEST_CASE("Without memory to refit in nothing is recorded, and structures of before stand until the next try")
+	{
+		Fixture fixture;
+		const AccelerationStructureHandle handle = fixture.Structures.AddDynamic("Character");
+		const AccelerationStructureHandle late = fixture.Structures.AddDynamic("Late");
+		CHECK(fixture.Record({ { handle, 1000, false } }) == std::vector<bool> { true });
+		fixture.Device->ScratchLimit = 1;
+		fixture.Structures.Update();
+		const size_t placed = fixture.Device->Structures.size();
+		CHECK(fixture.Record({ { handle, 1000, true }, { late, 1000, false } }) == std::vector<bool> { false, false });
+		CHECK(fixture.Structures.GetAddress(handle) != 0);
+		CHECK(fixture.Structures.GetState(late) == AccelerationStructureState::Waiting);
+		CHECK(fixture.Structures.GetAddress(late) == 0);
+		CHECK(fixture.Device->RefusedSubmissions == 1);
+		CHECK(fixture.Record({ { handle, 1000, true } }) == std::vector<bool> { false });
+		CHECK(fixture.Device->RefusedSubmissions == 1);
+		fixture.Structures.Update();
+		fixture.FinishGPU();
+		CHECK(fixture.Device->Structures.size() == placed);
+		fixture.Device->ScratchLimit = ~0ull;
+		for (uint32_t frame = 0; frame < AccelerationStructures::c_RetryFrames; frame++)
+			fixture.Structures.Update();
+		CHECK(fixture.Record({ { handle, 1000, true }, { late, 1000, false } }) == std::vector<bool> { true, true });
+	}
+
+	TEST_CASE("What the device cannot build of what moves fails for good")
+	{
+		Fixture fixture;
+		const AccelerationStructureHandle handle = fixture.Structures.AddDynamic("Character");
+		fixture.Device->Builds = false;
+		CHECK(fixture.Record({ { handle, 1000, false } }) == std::vector<bool> { false });
+		CHECK(fixture.Structures.GetState(handle) == AccelerationStructureState::Failed);
+		CHECK(fixture.Structures.GetStats().Failed == 1);
+		fixture.Device->Builds = true;
+		CHECK(fixture.Record({ { handle, 1000, false } }) == std::vector<bool> { false });
+		CHECK(fixture.Device->Records.empty());
 	}
 }
