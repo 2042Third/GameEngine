@@ -584,9 +584,11 @@ namespace Strata
 			"Plays an animation clip over and over on a character of the edited scene, without a clip setup, a selection or a graph, and without changing "
 			"the scene: on `entity`, or on the selected or first animator with the clip's skeleton. It goes on until another clip plays, clip.play with "
 			"stop, a change of the scene that is open, or play.start. Fails while the game plays, and when the scene has no such character (add the "
-			"clip's model to it). Answers once the pose shows. Returns {playing, clip, entity, duration}.",
+			"clip's model to it). show also points the Scene view at the character when it is outside of it or tiny. Answers once the pose shows. "
+			"Returns {playing, clip, entity, duration}.",
 			ObjectSchema({ { "clip", AssetSchema("The animation clip to play, not a clip setup; not with stop") },
 				{ "entity", EntitySchema("An entity with an Animator component (default: the selected or first one the clip fits)") },
+				{ "show", BoolSchema("Point the active Scene view at the character unless it shows it well already (default false)") },
 				{ "stop", BoolSchema("End the clip that plays instead (default false)") } }),
 			[](EditorContext& context, const nlohmann::json& parameters) -> EditorCommandResult
 			{
@@ -608,18 +610,21 @@ namespace Strata
 					return arguments.Fail();
 				const AssetHandle clip = ResolveAsset(context, arguments, "clip", AssetType::AnimationClip);
 				const Entity entity = arguments.FindEntity(*context.GetEditScene(), "entity");
+				const bool show = arguments.GetBool("show", false);
 				if (!arguments.IsValid())
 					return arguments.Fail();
 				std::string error;
 				if (!context.GetClipPlayback().Play(context, clip, entity, &error))
 					return EditorCommandResult::Fail(error);
-				return EditorCommandResult::Defer([clip](EditorContext& context) -> std::optional<EditorCommandResult>
+				return EditorCommandResult::Defer([clip, show](EditorContext& context) -> std::optional<EditorCommandResult>
 				{
 					const ClipPlayback& playback = context.GetClipPlayback();
 					if (playback.GetClip() != clip)
 						return EditorCommandResult::Fail(playback.GetError().empty() ? std::string("The clip was stopped before it showed") : playback.GetError());
 					if (!playback.IsShown())
 						return std::nullopt;
+					if (show)
+						context.GetViewport().GetActiveView().Reveal(context, context.GetActiveScene()->GetEntityByUUID(playback.GetEntity()));
 					return EditorCommandResult::Ok({ { "playing", true }, { "clip", UUIDToJson(clip) }, { "entity", UUIDToJson(playback.GetEntity()) },
 						{ "duration", playback.GetDuration() } });
 				});

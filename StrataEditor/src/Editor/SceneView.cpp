@@ -21,6 +21,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 namespace Strata
@@ -136,6 +137,31 @@ namespace Strata
 		const AABB bounds = entities.empty() ? SceneBounds::GetSceneBounds(scene, nullptr, context.GetViewport().GetVisibility().GetViewFilter(m_Slot))
 			: SceneBounds::GetEntitiesBounds(scene, entities);
 		return m_Camera.Focus(bounds, GetAspectRatio());
+	}
+
+	void SceneView::Reveal(EditorContext& context, Entity entity)
+	{
+		constexpr float c_SmallestShown = 0.15f; // Of the view, along its larger side there
+		const AABB bounds = SceneBounds::GetEntitiesBounds(*context.GetActiveScene(), std::span<const Entity>(&entity, 1));
+		if (!bounds.IsValid())
+			return;
+		const glm::mat4 viewProjection = m_Camera.GetProjectionMatrix(GetAspectRatio()) * m_Camera.GetViewMatrix();
+		const glm::vec4 middle = viewProjection * glm::vec4((bounds.Min + bounds.Max) * 0.5f, 1.0f);
+		bool shown = middle.w > 0.0f && std::abs(middle.x) <= middle.w && std::abs(middle.y) <= middle.w;
+		glm::vec2 low(std::numeric_limits<float>::max());
+		glm::vec2 high(std::numeric_limits<float>::lowest());
+		for (int corner = 0; corner < 8 && shown; corner++)
+		{
+			const glm::vec4 point = viewProjection * glm::vec4((corner & 1) ? bounds.Max.x : bounds.Min.x, (corner & 2) ? bounds.Max.y : bounds.Min.y,
+				(corner & 4) ? bounds.Max.z : bounds.Min.z, 1.0f);
+			if (point.w <= 0.0f)
+				return; // The camera stands beside it: near enough
+			low = glm::min(low, glm::vec2(point) / point.w);
+			high = glm::max(high, glm::vec2(point) / point.w);
+		}
+		// The view is two wide and two high there.
+		if (!shown || std::max(high.x - low.x, high.y - low.y) < c_SmallestShown * 2.0f)
+			Focus(context, std::span<const Entity>(&entity, 1));
 	}
 
 	bool SceneView::FrameScene(EditorContext& context, std::vector<AssetHandle>* outPendingMeshes)

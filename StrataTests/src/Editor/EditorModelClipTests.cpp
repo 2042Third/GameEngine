@@ -21,6 +21,10 @@
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
+
+#include <glm/glm.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -348,9 +352,33 @@ TEST_SUITE("Editor.ClipFiles")
 		CHECK_FALSE(playback.IsPlaying());
 		CHECK_FALSE(harness.Try("clip.play", play).Success);
 		context.Stop();
+		// On one character of several.
+		const std::string floor = harness.Run("entity.create", { { "name", "Floor" } })["id"].get<std::string>();
+		harness.Run("asset.place", { { "asset", "Models/Arm.gltf" }, { "point", { 300, 0, 0 } } });
+		UUID second = UUID::Null();
+		for (const entt::entity handle : context.GetEditScene()->GetRegistry().view<AnimatorComponent>())
+		{
+			if (const UUID id = Entity(handle, context.GetEditScene().get()).GetUUID(); id != character.GetUUID())
+				second = id;
+		}
+		REQUIRE(second.IsValid());
+		context.ClearSelection();
+		CHECK(harness.Run("clip.play", { { "clip", c_WaveClip }, { "entity", UUIDToJson(second) } })["entity"] == UUIDToJson(second));
+		// The Scene view turns to it only when asked.
+		const glm::vec3 elsewhere = context.GetViewport().GetActiveView().GetCamera().GetPosition();
+		harness.Run("clip.play", { { "clip", c_WaveClip }, { "entity", UUIDToJson(second) } });
+		CHECK(context.GetViewport().GetActiveView().GetCamera().GetPosition() == elsewhere);
+		harness.Run("clip.play", { { "clip", c_WaveClip }, { "entity", UUIDToJson(second) }, { "show", true } });
+		const glm::vec3 there = context.GetViewport().GetActiveView().GetCamera().GetPosition();
+		CHECK(glm::distance(there, glm::vec3(300.0f, 0.0f, 0.0f)) < 30.0f);
+		// It stays when it shows the character well already.
+		harness.Run("clip.play", { { "clip", c_WaveClip }, { "entity", UUIDToJson(second) }, { "show", true } });
+		CHECK(context.GetViewport().GetActiveView().GetCamera().GetPosition() == there);
+		harness.Run("clip.play", { { "stop", true } });
+
 		// Refused: what is no clip, an entity without an animator, stop with a clip.
 		for (const nlohmann::json& parameters : { nlohmann::json { { "clip", "Models/Arm.gltf" } }, nlohmann::json { { "clip", c_WaveClip }, { "stop", true } },
-			nlohmann::json::object() })
+			nlohmann::json { { "clip", c_WaveClip }, { "entity", floor } }, nlohmann::json::object() })
 		{
 			CAPTURE(parameters.dump());
 			CHECK_FALSE(harness.Try("clip.play", parameters).Success);
