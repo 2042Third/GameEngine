@@ -134,6 +134,54 @@ TEST_SUITE("Renderer.AccelerationStructures")
 		CHECK(fixture.Structures.GetTriangleLimit() == AccelerationStructures::c_MinTrianglesPerFrame);
 	}
 
+	TEST_CASE("Many small structures that take too long bring the limit down too")
+	{
+		// 320,000 triangles of a million a frame may take: a third of the limit, and twice the time.
+		Fixture fixture;
+		for (uint32_t index = 0; index < 32; index++)
+			fixture.Request(10'000);
+		fixture.Structures.Update();
+		fixture.Device->BuildTimes.push_back({ fixture.Device->Submissions.size(), 4.0f });
+		fixture.Structures.Update();
+		CHECK(fixture.Structures.GetTriangleLimit() == 160'000);
+	}
+
+	TEST_CASE("A build's time belongs to its own submission, however late the times come, and none at all leaves the limit")
+	{
+		Fixture fixture;
+		constexpr uint64_t c_Most = AccelerationStructures::c_MaxTrianglesPerFrame;
+		const auto submit = [&fixture](uint32_t structures)
+		{
+			for (uint32_t index = 0; index < structures; index++)
+				fixture.Request(100'000);
+			fixture.Structures.Update();
+			return static_cast<uint64_t>(fixture.Device->Submissions.size());
+		};
+		// The times of the first two are lost. The third's 400,000 triangles took 4 ms, so 200,000 take the 2 ms a frame may: with
+		// the first's million it would be 500,000.
+		submit(10);
+		submit(8);
+		const uint64_t third = submit(4);
+		fixture.Device->BuildTimes.push_back({ third, 4.0f });
+		fixture.Structures.Update();
+		CHECK(fixture.Structures.GetTriangleLimit() == 200'000);
+		// A time that comes after a later one's, or of a submission nobody knows, is nobody's.
+		fixture.Device->BuildTimes.push_back({ third - 1, 100.0f });
+		fixture.Device->BuildTimes.push_back({ third + 100, 100.0f });
+		submit(2);
+		fixture.Structures.Update();
+		CHECK(fixture.Structures.GetTriangleLimit() == 200'000);
+		// Ten submissions whose times never come, more than are remembered; then one of 200,000 triangles that took half a
+		// millisecond: twice the limit, the most a time raises it by.
+		for (uint32_t frame = 0; frame < 10; frame++)
+			submit(2);
+		CHECK(fixture.Structures.GetTriangleLimit() == 200'000);
+		fixture.Device->BuildTimes.push_back({ submit(2), 0.5f });
+		fixture.Structures.Update();
+		CHECK(fixture.Structures.GetTriangleLimit() == 400'000);
+		CHECK(fixture.Structures.GetTriangleLimit() <= c_Most);
+	}
+
 	TEST_CASE("A frame builds at most its number of structures and of triangles, in the order they were asked for")
 	{
 		Fixture fixture;

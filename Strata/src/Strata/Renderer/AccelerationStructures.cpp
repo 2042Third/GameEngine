@@ -285,8 +285,9 @@ namespace Strata
 			const uint64_t triangles = m_Timed.front().second;
 			m_Timed.pop_front();
 			m_Stats.BuildMilliseconds = time->Milliseconds;
-			// Few triangles say little: their time is mostly that of starting the builds.
-			if (triangles < m_TriangleLimit / 2 || !(time->Milliseconds > 0.0f))
+			// Few triangles that took little say little: their time is mostly that of starting the builds. Few that took too long are
+			// what the limit is for, at 32 small meshes a frame as much as at one large one.
+			if (!(time->Milliseconds > 0.0f) || (triangles < m_TriangleLimit / 2 && time->Milliseconds <= c_MaxFrameMilliseconds))
 				continue;
 			const double fitting = static_cast<double>(triangles) * c_MaxFrameMilliseconds / time->Milliseconds;
 			// Down at once, up in steps: one frame the GPU ran fast says less than one that hitched.
