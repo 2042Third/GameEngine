@@ -1323,11 +1323,14 @@ namespace Strata
 				KeymapInput::GetShortcutText(KeymapActions::c_FlipPathTraced), GetPathTracedViewUnavailable());
 		}
 
-		// At the image's bottom left.
+		// At the image's bottom left, above a tool's bar there (the tools draw first).
+		float bottom = sub.Image.Min.y + sub.Image.Size.y;
+		for (const Scope<ViewportTool>& tool : sub.Tools)
+			bottom = std::min(bottom, tool->GetCornerBarTop().value_or(bottom));
 		UI::PushFont(UI::EditorFont::Mono, UI::TextSize::Caption);
 		const ImGuiStyle& style = ImGui::GetStyle();
 		const char* id = GetSlotId(c_LegendProbes, sub.Slot);
-		UI::Legend(id, ImVec2(sub.Image.Min.x + style.ItemSpacing.x, sub.Image.Min.y + sub.Image.Size.y - style.ItemSpacing.y), lines, note,
+		UI::Legend(id, ImVec2(sub.Image.Min.x + style.ItemSpacing.x, bottom - style.ItemSpacing.y), lines, note,
 			std::max(sub.Image.Size.x - (style.ItemSpacing.x + style.FramePadding.x) * 2.0f, ImGui::GetFontSize()));
 		ImGui::PopFont();
 	}

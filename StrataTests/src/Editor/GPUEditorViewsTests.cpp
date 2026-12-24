@@ -836,6 +836,38 @@ TEST_SUITE("GPU.Editor.Views")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A debug view's legend stands above the effects' bar in the same corner")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		{
+			ViewsEditor rig(gpu, "GPUViewsLegendBar");
+			const EditorCommandResult set = rig.RunFrames("viewport.setSettings", { { "debugView", "albedo" } });
+			REQUIRE_MESSAGE(set.Success, set.Error);
+			const auto find = [](const char* id) { return UI::ItemProbe::Find(id); };
+			REQUIRE(rig.FramesUntil([&]() { return find("Viewport.Legend.Note").has_value(); }));
+			const float corner = find("Viewport.Legend.Note")->Max.y;
+
+			const EditorCommandResult added = rig.RunFrames("vfx.addPreset", { { "preset", "Sparks" } });
+			REQUIRE_MESSAGE(added.Success, added.Error);
+			REQUIRE(rig.FramesUntil([&]() { return find("Viewport.VFX.Pause").has_value(); }));
+			rig.Frames(1);
+			REQUIRE(find("Viewport.VFX.Pause"));
+			REQUIRE(find("Viewport.Legend.Note"));
+			CHECK(find("Viewport.Legend.Note")->Max.y < find("Viewport.VFX.Pause")->Min.y);
+			CHECK(find("Viewport.Legend.Note")->Max.y < corner);
+
+			// Without the bar the legend is back in the corner.
+			REQUIRE(rig.RunFrames("edit.undo", nlohmann::json::object()).Success);
+			REQUIRE(rig.FramesUntil([&]() { return !find("Viewport.VFX.Pause").has_value() && !find("Viewport.VFX.Play").has_value(); }));
+			rig.Frames(1);
+			REQUIRE(find("Viewport.Legend.Note"));
+			CHECK(find("Viewport.Legend.Note")->Max.y == doctest::Approx(corner));
+		}
+		gpu.GetDevice().WaitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Hidden for editing, a texture drops its levels once idle, and revealed it streams them back within a moment")
 	{
 		GPUContext gpu;
