@@ -87,8 +87,14 @@ namespace Strata
 			std::string Use;    // Kept for whoever builds the clip into a graph (GetUse)
 			std::string From;   // The clip whose pose it starts and ends with (a key); empty: the rest pose
 			double Seconds = 0.0; // Where in that clip the pose is
-			uint32_t Frames = 0; // 0: a second
+			uint32_t Frames = 0; // 0: as long as suits the use (GetLength)
 			std::string Mirror; // Also the mirrored clip, by this name; empty: none
+
+			// Seconds a new clip lasts when nobody says: a step two thirds, so that a character's ordinary stride keeps up with a
+			// walk to the side at no more than twice its speed; anything else a second.
+			static double GetLength(std::string_view use) { return IsStep(use) ? 2.0 / 3.0 : 1.0; }
+			// Whether a use moves the character: stepLeft, stepRight, forward or backward.
+			static bool IsStep(std::string_view use) { return use == "stepLeft" || use == "stepRight" || use == "forward" || use == "backward"; }
 		};
 		struct EditRequest
 		{

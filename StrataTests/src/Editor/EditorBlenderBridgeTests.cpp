@@ -463,7 +463,7 @@ TEST_SUITE("Editor.BlenderBridge")
 		CHECK(asked["create"][0]["from"] == "Wave");
 		CHECK(asked["create"][0]["fromFrame"] == 0);
 		CHECK_FALSE(asked["create"][0].contains("numbers"));
-		CHECK(asked["create"][0]["frames"] == 24);
+		CHECK(asked["create"][0]["frames"] == 16); // A step: two thirds of a second
 		// Not saved yet: the project has nothing of it.
 		CHECK(harness.ListClips() == "Wave (Model), Swing (Model)");
 		harness.Save([](FakeBlend& blend) { blend.Set(FakeAction::Turn("StrafeLeft", 20.0f, "StrafeLeft")); }, { "StrafeLeft" });
@@ -1199,6 +1199,13 @@ TEST_SUITE("Editor.BlenderBridge")
 		BridgeHarness harness;
 		harness.Run("blender.newClip", { { "asset", c_Arm }, { "name", "Kick" }, { "from", "Wave" }, { "time", 0.25 }, { "use", "once" }, { "frames", 30 } });
 		CHECK(ReadAsked(harness.GetFolder()).value()["create"][0]["frames"] == 30);
+		// Without a length: a second, and for a step two thirds of one, as fast as people walk.
+		for (const auto& [use, frames] : { std::pair("stepLeft", 16), std::pair("backward", 16), std::pair("loop", 24) })
+		{
+			harness.Run("blender.newClip", { { "asset", c_Arm }, { "name", std::string("New ") + use }, { "from", "Wave" }, { "time", 0.25 }, { "use", use } });
+			const nlohmann::json created = ReadAsked(harness.GetFolder()).value()["create"];
+			CHECK_MESSAGE(created.back()["frames"].get<int>() == frames, created.dump().substr(0, 300));
+		}
 		CHECK(harness.FindNote("unsaved.Kick") == nullptr);
 		harness.CloseWindow();
 		REQUIRE(harness.Wait([&]() { return harness.FindNote("unsaved.Kick") != nullptr; }));
