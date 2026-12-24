@@ -16,6 +16,7 @@
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/SceneRenderer.h"
+#include "Strata/Renderer/TextureStreamer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -638,6 +639,49 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 		// A new one of a mesh whose structure is there.
 		Entity second = AddMesh(scene, mesh, UUID::Null(), glm::vec3(0.0f, 0.0f, -10.0f), "Second");
 		CHECK(trace(settings).EntityID == static_cast<uint32_t>(static_cast<entt::entity>(second)) + 1);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The textures of what rays can meet behind the camera are asked for, coarser than the view would")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		const std::vector<uint8_t> pixels(size_t(64) * 64 * 4, uint8_t(200));
+		MaterialProperties properties;
+		properties.BaseColorMap = assets.AddTexture(64, 64, pixels, TextureFormat::RGBA8);
+		// 5 m behind the camera, facing it.
+		Entity quad = AddMesh(scene, BuiltinAssets::QuadMesh, assets.AddMaterial(properties), glm::vec3(0.0f, 0.0f, 5.0f), "Quad");
+		quad.GetComponent<TransformComponent>().Rotation = glm::quat(glm::radians(glm::vec3(0.0f, 180.0f, 0.0f)));
+		SceneRenderer renderer(SmallSpecification());
+		renderer.SetViewportSize(c_RaySize, c_RaySize);
+		// The most pixels a unit of its coordinates is asked to have by a cycle's frames; below 0 without a request.
+		const auto findUse = [&](const glm::vec3& direction, const SceneRenderOptions& options)
+		{
+			float uvPixels = -1.0f;
+			for (uint32_t frame = 0; frame < 8; frame++)
+			{
+				RunEmptyFrame(gpu);
+				REQUIRE(renderer.Render(scene, LookAt(glm::vec3(0.0f), direction), nullptr, options));
+				for (const VisibleTextureUse& use : renderer.GetVisibleTextures())
+				{
+					if (use.Texture == properties.BaseColorMap)
+						uvPixels = std::max(uvPixels, use.UVPixels);
+				}
+			}
+			return uvPixels;
+		};
+		const glm::vec3 away(0.0f, 0.0f, -1.0f);
+		CHECK(findUse(away, {}) < 0.0f);
+		const float seen = findUse(-away, {});
+		CHECK(seen > 0.0f);
+		const float met = findUse(away, RayOptions());
+		CHECK(met > 0.0f);
+		CHECK(met < seen);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

@@ -2345,7 +2345,6 @@ namespace Strata
 		// Draws the overlays into the output texture (which must hold the finished image); false when GPU resources failed.
 		bool RenderOverlays(nvrhi::ICommandList* commandList, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, bool drawText,
 			bool drawOverlayPasses);
-		// Prepares the effect passes of the frame (SceneEffect.h); true when one of them records work.
 		// Ray tracing (SceneRendererRayTracing.cpp). Whether anything in the frame traces, and how far and how finely: what traces adds
 		// what it needs here.
 		std::optional<RaySceneSettings> GetRayTracingSettings(const SceneRenderOptions& options) const;
@@ -2355,6 +2354,7 @@ namespace Strata
 			GPUPassTimer& gpuTimer);
 		bool TraceRayQueries(nvrhi::ICommandList* commandList, std::span<const RenderData::RayQueryInput> queries);
 		void ReleaseRayTracing();
+		// Prepares the effect passes of the frame (SceneEffect.h); true when one of them records work.
 		bool PrepareEffectPasses(Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, const RenderData::FrameConstants& frame,
 			nvrhi::ICommandList* commandList, GPUPassTimer& gpuTimer);
 		// Prepare of every overlay pass (SceneOverlayRegistry); whether any draws.
