@@ -12,7 +12,8 @@
 #   Presets/                                 the effect presets and their flipbooks the editor copies into projects
 #   Blender/                                 the scripts the editor runs in the person's Blender (GPL-3.0-or-later)
 #   StrataScriptCore/                        CMake/ (the package), Include/, Source/, ThirdParty/glm/
-#   Docs/Manual/                             guides for people making games
+#   Manual/                                  the guides for people making games as pages for a browser (index.html)
+#   Docs/Manual/                             the same guides as Markdown
 #   Skills/                                  the agent skills for making games with the editor
 #
 # `cpack` packs it as Strata-<version>-<platform>.zip on Windows and .tar.gz on Linux and macOS, with the folder of that
@@ -87,9 +88,11 @@ install(DIRECTORY "${PROJECT_SOURCE_DIR}/Strata/vendor/glm/glm" DESTINATION Stra
 	FILES_MATCHING PATTERN "*.hpp" PATTERN "*.inl" PATTERN "*.h")
 install(FILES "${PROJECT_SOURCE_DIR}/Strata/vendor/glm/copying.txt" DESTINATION StrataScriptCore/ThirdParty/glm)
 
-# The manual for people making games (new scripts point to Docs/Manual/Scripting.md "in the Strata engine's folder") and the
-# skills an AI agent uses to make games with the editor.
-install(DIRECTORY "${PROJECT_SOURCE_DIR}/Docs/Manual/" DESTINATION Docs/Manual)
+# The manual for people making games, as the pages Help > Manual opens and as Markdown whose links work in a release
+# (StrataManual.cmake; new scripts point to Docs/Manual/Scripting.md "in the Strata engine's folder"), and the skills an AI
+# agent uses to make games with the editor.
+install(DIRECTORY "$<TARGET_FILE_DIR:StrataEditor>/Manual/" DESTINATION Manual)
+install(DIRECTORY "${STRATA_MANUAL_PACKAGE_DIR}/Docs/Manual/" DESTINATION Docs/Manual)
 foreach(skill IN ITEMS strata-editor-automation strata-make-a-game strata-scripting)
 	install(FILES "${PROJECT_SOURCE_DIR}/.claude/skills/${skill}/SKILL.md" DESTINATION "Skills/${skill}")
 endforeach()
