@@ -10820,7 +10820,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   Transparent surfaces never cast shadows. `ST_RAY_CULL_BACK_FACES` lets rays through the backs of single-sided materials, as
   the raster passes do; shadow rays leave it off.
 - **Tracing** (`Include/RayTracing.slang`): `TraceClosest` and `TraceVisible` around one `RayQuery`. The caller gives the
-  most alpha tested candidates it looks at (later ones count as solid) or `ST_RAY_FORCE_OPAQUE`. A `RayCone` (its width and
+  most alpha tested candidates it looks at (later ones count as solid) or `ST_RAY_FORCE_OPAQUE`. That is a bound of the cost,
+  not a count of surfaces: Vulkan lets a driver show a triangle twice, and both triangles of an edge the ray meets. A test
+  that counts candidates aims its rays beside the triangles' edges. A `RayCone` (its width and
   spread) picks the textures' mips; start it with the pixel's angle. A ray that leaves a surface starts at `OffsetRayOrigin`
   with the hit's `OriginOffset`, which follows the size of the numbers the triangle was made of, never a constant distance.
   The bindings are space 2, in slots no other set has (NVRHI compares slots across sets): a pass that traces binds the frame's
