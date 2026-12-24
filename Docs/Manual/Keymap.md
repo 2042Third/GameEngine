@@ -10,7 +10,7 @@ Every shortcut, camera drag and selection click of the editor comes from its key
 
 The launcher asks which one your hands know the first time (Blender, or Unity and Godot for Strata). Change it any time
 under **File > Preferences... > Keymap**, which also lists the active keys and would show any conflict. **Help >
-Keyboard Shortcuts** lists every action with its keys and a search field. While you work, the right of the status bar
+Keyboard Shortcuts** lists every action with its keys and a search field, and **F1** opens this Manual. While you work, the right of the status bar
 shows the keys of the panel under the pointer (in the quad view, of the view under it: a view that cannot turn pans
 where the others orbit), and those of a move, turn, scale or resize while one runs.
 
@@ -123,6 +123,7 @@ purpose: its other keys do that work.
 | Bake Navigation | Everywhere | unbound |
 | Build Scripts | Everywhere | Ctrl+B |
 | Search Actions | Everywhere | Ctrl+Shift+P, F3 |
+| Open the Manual | Everywhere | F1 |
 | Delete | Scene view and Hierarchy | Delete |
 | Duplicate | Scene view and Hierarchy | Ctrl+D |
 | Copy | Scene view and Hierarchy | Ctrl+C |
@@ -260,6 +261,7 @@ purpose: its other keys do that work.
 | Bake Navigation | Everywhere | unbound |
 | Build Scripts | Everywhere | Ctrl+B |
 | Search Actions | Everywhere | F3 |
+| Open the Manual | Everywhere | F1 |
 | Delete | Scene view and Hierarchy | Delete, X |
 | Duplicate | Scene view and Hierarchy | Ctrl+D |
 | Copy | Scene view and Hierarchy | Ctrl+C |

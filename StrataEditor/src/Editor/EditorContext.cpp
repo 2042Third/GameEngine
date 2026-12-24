@@ -3299,6 +3299,16 @@ namespace Strata
 		return Platform::GetExecutableDirectory() / "Blender";
 	}
 
+	std::filesystem::path EditorContext::GetManualDirectory() const
+	{
+		return m_Specification.ManualDirectory.empty() ? GetDefaultManualDirectory() : m_Specification.ManualDirectory;
+	}
+
+	std::filesystem::path EditorContext::GetDefaultManualDirectory()
+	{
+		return Platform::GetExecutableDirectory() / "Manual";
+	}
+
 	void EditorContext::SetStatusProvider(const std::string& section, StatusProvider provider, StatusProvider compactProvider)
 	{
 		if (provider)

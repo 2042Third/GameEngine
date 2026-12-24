@@ -125,6 +125,8 @@ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src" FILES ${STRATA_TEST_SOURCES}
 target_link_libraries(StrataTests PRIVATE Strata StrataTooling StrataScriptCore doctest stb)
 # Renderer.ShaderTool and Renderer.ShaderModules read SPIR-V with the shader tool's code (CMake/StrataShaderTool).
 target_link_libraries(StrataTests PRIVATE StrataShaderToolCore)
+# Docs.Manual tests what makes the Manual's pages (CMake/StrataManualTool).
+target_link_libraries(StrataTests PRIVATE StrataManualToolCore)
 # Renderer.DeviceFault builds the Vulkan structs VK_EXT_device_fault reports, and GPU.Renderer reads the device's extension
 # list through the engine's Vulkan dispatcher.
 target_link_libraries(StrataTests PRIVATE Vulkan::Headers)
@@ -165,6 +167,8 @@ if(TARGET StrataEditorUI)
 	add_dependencies(StrataTests StrataPresets)
 	# And the scripts for Blender, which the editor looks for beside the program.
 	add_dependencies(StrataTests StrataBlenderScripts)
+	# And the Manual's pages, which Help > Manual opens and Docs.Manual checks.
+	add_dependencies(StrataTests StrataManual)
 endif()
 target_include_directories(StrataTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 # Its own precompiled header rather than one reused from the editor's libraries: reuse needs identical definitions, and
@@ -1100,6 +1104,7 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 				"-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/InstallEndToEnd/$<CONFIG>"
 				"-DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/Editor/ScriptProject/Greeter.cpp"
 				"-DVERSION=${PROJECT_VERSION}"
+				"-DMANUAL_TOOL=$<TARGET_FILE:StrataManualTool>"
 				"-DEXECUTABLE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
 				"-DMODULE_SUFFIX=${STRATA_SCRIPT_MODULE_SUFFIX}"
 				-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/InstallEndToEnd.cmake")

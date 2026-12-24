@@ -1216,6 +1216,9 @@ namespace Strata
 		EditorPanelContext panelContext = MakePanelContext();
 		if (IsLauncherShown())
 		{
+			// The one shortcut that needs no project: the Manual starts with making one.
+			if (!ImGui::GetTopMostPopupModal() && KeymapInput::IsPressed(KeymapActions::c_OpenManual, KeymapInput::Route::Global))
+				OpenManual();
 			DrawLauncher(panelContext);
 		}
 		else
@@ -1572,6 +1575,8 @@ namespace Strata
 			BuildScripts();
 		if (KeymapInput::IsPressed(c_SearchActions, c_Global))
 			OpenActionSearch();
+		if (KeymapInput::IsPressed(c_OpenManual, c_Global))
+			OpenManual();
 	}
 
 	void EditorLayer::OpenActionSearch()
@@ -1739,6 +1744,15 @@ namespace Strata
 			{ { "path", FileSystem::ToUTF8(projectFile) }, { "force", true } });
 		if (!error.empty())
 			ReportError(fmt::format("Could not open {}: {}", UI::DisplayPath(projectFile), error));
+	}
+
+	void EditorLayer::OpenManual()
+	{
+		const std::filesystem::path page = m_Context.GetManualDirectory() / "index.html";
+		if (!FileSystem::IsRegularFile(page))
+			ReportError(fmt::format("The Manual is not where it belongs, beside the editor ({}): unpack Strata again", UI::DisplayPath(page)));
+		else if (!m_Host->OpenWithDefaultApplication(page))
+			ReportError(fmt::format("No browser opened the Manual: open {} in one", UI::DisplayPath(page)));
 	}
 
 	void EditorLayer::ShowAboutDialog()
@@ -2279,19 +2293,7 @@ namespace Strata
 
 		if (launcher)
 		{
-			const bool helpMenu = ImGui::BeginMenu("Help");
-			UI::ItemProbe::Record("Menu.Help");
-			if (helpMenu)
-			{
-				if (ImGui::MenuItem("Keyboard Shortcuts"))
-					m_KeymapWindow.Open();
-				UI::ItemProbe::Record("Menu.Help.KeyboardShortcuts");
-				if (ImGui::MenuItem("About Strata"))
-					ShowAboutDialog();
-				if (m_Options.ShowImGuiDemo)
-					ImGui::MenuItem("ImGui Demo", nullptr, &m_ShowImGuiDemo);
-				ImGui::EndMenu();
-			}
+			DrawHelpMenu();
 			ImGui::EndMenuBar();
 			return;
 		}
@@ -2435,10 +2437,20 @@ namespace Strata
 			ImGui::EndMenu();
 		}
 
+		DrawHelpMenu();
+		ImGui::EndMenuBar();
+	}
+
+	void EditorLayer::DrawHelpMenu()
+	{
 		const bool helpMenu = ImGui::BeginMenu("Help");
 		UI::ItemProbe::Record("Menu.Help");
 		if (helpMenu)
 		{
+			if (ImGui::MenuItem("Manual", KeymapInput::GetShortcutText(KeymapActions::c_OpenManual)))
+				OpenManual();
+			UI::ItemTooltip("The guides to every part of the editor, in your browser: a first hour, the words the editor uses, and a search");
+			UI::ItemProbe::Record("Menu.Help.Manual");
 			if (ImGui::MenuItem("Keyboard Shortcuts"))
 				m_KeymapWindow.Open();
 			UI::ItemProbe::Record("Menu.Help.KeyboardShortcuts");
@@ -2449,8 +2461,6 @@ namespace Strata
 				ImGui::MenuItem("ImGui Demo", nullptr, &m_ShowImGuiDemo);
 			ImGui::EndMenu();
 		}
-
-		ImGui::EndMenuBar();
 	}
 
 	void EditorLayer::DrawRecentMenu()

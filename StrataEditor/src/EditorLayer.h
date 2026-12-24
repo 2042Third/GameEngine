@@ -208,6 +208,8 @@ namespace Strata
 		void ShowRenameProjectDialog() override;
 		void ShowOpenProjectDialog() override;
 		void ShowAboutDialog() override;
+		// Help > Manual (F1): the Manual's first page in the person's browser (EditorContext::GetManualDirectory).
+		void OpenManual();
 		void ShowNewScriptDialog() override;
 		void ShowNewAnimationDialog(AssetHandle model, AssetHandle from, float seconds) override;
 		void ShowClipNameDialog(AssetHandle clip, bool mirror) override;
@@ -245,6 +247,7 @@ namespace Strata
 		void BuildDefaultLayout(unsigned int dockspaceId);
 		void DrawMenuBar();
 		// File > Open Recent: the recent projects (RecentProjects) the launcher lists.
+		void DrawHelpMenu();
 		void DrawRecentMenu();
 		void DrawSampleMenu();
 		void DrawToolbar();

@@ -30,6 +30,7 @@ What to read first, by what you add or change:
   - [macOS and MoltenVK](#macos-and-moltenvk)
   - [Windows subsystem](#windows-subsystem)
   - [Packages](#packages)
+  - [The Manual](#the-manual)
   - [Releases](#releases)
 - [Testing](#testing)
   - [Unit tests](#unit-tests)
@@ -380,12 +381,35 @@ scripts"), `README.md` (from `Docs/Releases/PackageReadme.md`), `ThirdPartyNotic
 compressed archive in wave 5, bounded by `Samples.Content`, see Samples), `Presets/` (the effect presets and their
 flipbooks the editor copies into projects, see VFX), `Blender/` (the scripts the editor runs in the person's Blender,
 under their own license, see [Blender](#blender)), the script SDK in
-`StrataScriptCore/` (with glm's headers in `ThirdParty/glm`), `Docs/Manual/` and the skills for making games in
-`Skills/`. `cpack --config build/<preset>/CPackConfig.cmake -C Dist` packs it into
+`StrataScriptCore/` (with glm's headers in `ThirdParty/glm`), the Manual as pages in `Manual/` and as Markdown in
+`Docs/Manual/` ([The Manual](#the-manual)), and the skills for making games in `Skills/`. `cpack --config build/<preset>/CPackConfig.cmake -C Dist` packs it into
 `build/<preset>/Packages/Strata-<version>-<windows-x64|linux-x64|macos-arm64>.<zip|tar.gz>` (Linux executables
 stripped of their symbol tables, as Windows packages hold no PDBs; the release workflow annotates every package with its
 size and largest files). A file that releases must
 ship gets an install rule there and an entry in the layout `StrataEditor.Install` checks (Testing).
+
+### The Manual
+
+`Docs/Manual/*.md` are the guides for people making games. Every build turns them into HTML with `StrataManualTool`
+(`CMake/StrataManualTool`, standard library only, its target and output folders in `CMake/StrataManual.cmake`): a page per
+guide in `Manual/` beside the editor, which **Help > Manual** (`help.openManual`, F1 in both presets) opens in the browser
+(`EditorLayer::OpenManual`, `EditorContext::GetManualDirectory`), with a list of the guides, a table of contents and a search
+that needs no server (`Manual.js` over `ManualIndex.js`, the text of every section).
+
+- **A new guide** gets a line under a `### Group` of `Docs/Manual/README.md`, the first page: the pages' list of guides comes
+  from there (one it leaves out comes last, under "More", and `Docs.Manual` fails). Its first heading is its title in the
+  list and wherever a link shows its file name.
+- **Links** are written as they work in the repository (`Settings.md#preferences`, `../DeveloperGuide.md#navigation`,
+  `../../.claude/skills/strata-scripting/SKILL.md`). The tool rewrites them: guides and the three shipped skills link to each
+  other, any other file of the repository is read on the web at the release's tag (`blob/v<version>/`). A link to a file
+  or heading that does not exist fails the build. The Markdown guides ship too (`Docs/Manual/`), their links rewritten the
+  same way.
+- **The Markdown** the pages know: headings, paragraphs, lists (nested, numbered), tables, fenced code, quotes, rules, bold,
+  italic, code, links and bare `https://` addresses; a comment on a line of its own is left out. A picture or a comment inside
+  a line fails the build: teach `ManualPages.cpp` first.
+- **Tests:** `Docs.Manual` (the conversion, the repository's guides, the pages beside the tests), `Editor.UI.Manual` (the menu
+  and F1), and `StrataEditor.Install`, which runs `StrataManualTool check` over an installation: every link of the shipped
+  pages, guides and skills leads somewhere.
 
 ### Releases
 
@@ -5691,7 +5715,7 @@ editor, previewed in the Scene view while the scene is edited.
   held inverts snapping for the gizmo, the canvas mode and placement (`viewport.snapInvert`); Escape or a right press
   cancels a gizmo drag (`viewport.cancelOperation`). The Game view leaves on Shift+F1 with any modifiers (a player
   holding a game key on Ctrl can still leave); timelines play on Space and step on the arrows; the Content Browser goes
-  up on Backspace and deletes and renames on Delete and F2; the animation graph's canvases delete, copy and paste on
+  up on Backspace and deletes and renames on Delete and F2; F1 opens the Manual; the animation graph's canvases delete, copy and paste on
   Delete, Ctrl+C and Ctrl+V; the Performance panel pauses on Space.
 - **Action search:** Blender's F3 (`editor.searchActions`, Global: F3 in both presets, Strata's Ctrl+Shift+P first; also
   Edit > Search Actions...; `UI/ActionSearch`, drawn by `EditorLayer`) is a modal search field at the top of the window

@@ -21,6 +21,8 @@ namespace Strata
 		// The action search (UI/ActionSearch): any action, panel or Preferences page by name, as Blender's F3
 		constexpr const char* c_SearchActions = "editor.searchActions";
 		constexpr const char* c_BakeNavigation = "navigation.bake";
+		// The Manual's pages in the browser (Help > Manual), as Blender's F1 opens its own
+		constexpr const char* c_OpenManual = "help.openManual";
 
 		// The selection (the Scene view and the Hierarchy: EditorActions::HandleSelectionShortcuts)
 		constexpr const char* c_Delete = "selection.delete";

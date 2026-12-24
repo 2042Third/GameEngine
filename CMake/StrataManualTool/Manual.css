@@ -1,0 +1,322 @@
+/* The Manual's pages, in the editor's colors (StrataEditor/src/UI/Theme.cpp, Bedrock); light where the system asks for it. */
+
+:root {
+	--page: #15181c;
+	--bar: #0e1013;
+	--raised: #1d2126;
+	--line: #323840;
+	--text: #e8e4dc;
+	--quiet: #9ba1a9;
+	--accent: #e08a2e;
+	--link: #f2b872;
+	--mark: #6b3a22;
+}
+
+@media (prefers-color-scheme: light) {
+	:root {
+		--page: #fbfaf8;
+		--bar: #efece6;
+		--raised: #f1eee8;
+		--line: #d8d3c9;
+		--text: #23262b;
+		--quiet: #5e656d;
+		--accent: #b9562b;
+		--link: #994016;
+		--mark: #f7d9ae;
+	}
+}
+
+* {
+	box-sizing: border-box;
+}
+
+html {
+	scroll-padding-top: 4.5rem;
+}
+
+body {
+	margin: 0;
+	background: var(--page);
+	color: var(--text);
+	font: 16px/1.6 Inter, "Segoe UI", system-ui, -apple-system, "Noto Sans", sans-serif;
+}
+
+a {
+	color: var(--link);
+	text-decoration: none;
+}
+
+a:hover {
+	text-decoration: underline;
+}
+
+header {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	display: flex;
+	align-items: center;
+	gap: 1.5rem;
+	padding: 0.6rem 1.25rem;
+	background: var(--bar);
+	border-bottom: 1px solid var(--line);
+}
+
+.brand {
+	color: var(--text);
+	font-weight: 600;
+}
+
+.brand span {
+	color: var(--accent);
+}
+
+.version {
+	margin-left: auto;
+	color: var(--quiet);
+	font-size: 0.85rem;
+}
+
+.search {
+	position: relative;
+	flex: 1;
+	max-width: 34rem;
+}
+
+.search input {
+	width: 100%;
+	padding: 0.4rem 0.75rem;
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	background: var(--page);
+	color: var(--text);
+	font: inherit;
+}
+
+.search input:focus {
+	outline: 1px solid var(--accent);
+	border-color: var(--accent);
+}
+
+#results {
+	position: absolute;
+	top: calc(100% + 0.35rem);
+	left: 0;
+	right: 0;
+	max-height: 70vh;
+	overflow-y: auto;
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	background: var(--raised);
+	box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+}
+
+#results a,
+#results p {
+	display: block;
+	margin: 0;
+	padding: 0.5rem 0.75rem;
+	color: var(--text);
+}
+
+#results a + a {
+	border-top: 1px solid var(--line);
+}
+
+#results a:hover,
+#results a.selected {
+	background: var(--line);
+	text-decoration: none;
+}
+
+#results small {
+	display: block;
+	color: var(--quiet);
+}
+
+mark {
+	background: var(--mark);
+	color: inherit;
+}
+
+.columns {
+	display: grid;
+	grid-template-columns: 15rem minmax(0, 48rem) 15rem;
+	justify-content: center;
+	gap: 2.5rem;
+	padding: 0 1.25rem;
+}
+
+nav {
+	position: sticky;
+	top: 3.4rem;
+	align-self: start;
+	max-height: calc(100vh - 3.4rem);
+	overflow-y: auto;
+	padding: 1.5rem 0;
+	font-size: 0.9rem;
+}
+
+nav h2 {
+	margin: 1.1rem 0 0.25rem;
+	color: var(--quiet);
+	font-size: 0.75rem;
+	font-weight: 600;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+}
+
+nav a {
+	display: block;
+	padding: 0.15rem 0.6rem;
+	border-left: 2px solid transparent;
+	color: var(--text);
+}
+
+nav a.current {
+	border-left-color: var(--accent);
+	background: var(--raised);
+	color: var(--link);
+}
+
+nav a.level3 {
+	padding-left: 1.4rem;
+	color: var(--quiet);
+}
+
+.contents h2 {
+	margin-top: 0;
+	padding-left: 0.6rem;
+}
+
+main {
+	min-width: 0;
+	padding: 1rem 0 6rem;
+}
+
+h1 {
+	margin: 0.5rem 0 1rem;
+	font-size: 2rem;
+	line-height: 1.25;
+}
+
+main h2 {
+	margin: 2.5rem 0 0.75rem;
+	padding-bottom: 0.3rem;
+	border-bottom: 1px solid var(--line);
+	font-size: 1.4rem;
+	line-height: 1.3;
+}
+
+main h3 {
+	margin: 1.75rem 0 0.5rem;
+	font-size: 1.1rem;
+}
+
+li {
+	margin: 0.3rem 0;
+}
+
+code {
+	padding: 0.1em 0.3em;
+	border-radius: 3px;
+	background: var(--raised);
+	font: 0.88em/1.5 "JetBrains Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
+	overflow-wrap: anywhere;
+}
+
+pre {
+	overflow-x: auto;
+	padding: 0.8rem 1rem;
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	background: var(--bar);
+	tab-size: 4;
+}
+
+pre code {
+	padding: 0;
+	background: none;
+	overflow-wrap: normal;
+}
+
+.table {
+	overflow-x: auto;
+	margin: 1rem 0;
+}
+
+table {
+	border-collapse: collapse;
+	font-size: 0.92rem;
+}
+
+th,
+td {
+	padding: 0.4rem 0.75rem;
+	border: 1px solid var(--line);
+	text-align: left;
+	vertical-align: top;
+}
+
+th {
+	background: var(--raised);
+}
+
+.right {
+	text-align: right;
+}
+
+.center {
+	text-align: center;
+}
+
+blockquote,
+.note {
+	margin: 1rem 0;
+	padding: 0.5rem 1rem;
+	border-left: 3px solid var(--accent);
+	background: var(--raised);
+}
+
+@media (max-width: 1200px) {
+	.columns {
+		grid-template-columns: 14rem minmax(0, 48rem);
+	}
+
+	.contents {
+		display: none;
+	}
+}
+
+@media (max-width: 800px) {
+	header {
+		flex-wrap: wrap;
+		gap: 0.5rem 1rem;
+	}
+
+	.search {
+		order: 3;
+		flex-basis: 100%;
+	}
+
+	.columns {
+		display: block;
+	}
+
+	nav {
+		position: static;
+		max-height: none;
+		columns: 2;
+	}
+}
+
+@media print {
+	header,
+	nav {
+		display: none;
+	}
+
+	.columns {
+		display: block;
+	}
+}

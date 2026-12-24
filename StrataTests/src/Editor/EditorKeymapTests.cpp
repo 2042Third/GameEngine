@@ -346,7 +346,7 @@ TEST_SUITE("Editor.Keymap")
 		const std::map<std::string, std::string> strata = {
 			{ "editor.play", "Ctrl+P" }, { "edit.undo", "Ctrl+Z" }, { "edit.redo", "Ctrl+Y, Ctrl+Shift+Z" }, { "file.saveScene", "Ctrl+S" },
 			{ "file.saveSceneAs", "Ctrl+Shift+S" }, { "file.openScene", "Ctrl+O" }, { "navigation.bake", "" }, { "scripts.build", "Ctrl+B" },
-			{ "editor.searchActions", "Ctrl+Shift+P, F3" },
+			{ "editor.searchActions", "Ctrl+Shift+P, F3" }, { "help.openManual", "F1" },
 			{ "selection.delete", "Delete" }, { "selection.duplicate", "Ctrl+D" }, { "selection.copy", "Ctrl+C" }, { "selection.cut", "Ctrl+X" },
 			{ "selection.paste", "Ctrl+V" }, { "selection.selectAll", "Ctrl+A" }, { "selection.dropToGround", "End" }, { "selection.rename", "F2" },
 			{ "selection.deselectAll", "Escape" }, { "selection.parentToActive", "" }, { "selection.clearParent", "" },
