@@ -28,6 +28,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <functional>
@@ -35,6 +36,7 @@
 #include <random>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -314,6 +316,40 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("Throwaway: instances without a structure before and behind others")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		const Ref<Mesh> quad = MeshFactory::CreateQuad(1.0f);
+		const AssetHandle mesh = assets.Add(quad, "Quad");
+		(void)mesh;
+		uint64_t address = 0;
+		REQUIRE(RunFramesUntil(gpu, [&]()
+		{
+			address = Renderer::GetMeshAccelerationStructures()->Request(quad, 0);
+			return address != 0;
+		}));
+		for (const std::string_view order : { "Q", "Q.", ".Q", "QQ.", "Q.Q", ".QQ", "..QQ", "Q..Q", "...Q" })
+		{
+			std::vector<TestInstance> instances;
+			std::vector<TestRay> rays;
+			for (size_t index = 0; index < order.size(); index++)
+			{
+				instances.push_back({ order[index] == 'Q' ? address : 0, glm::vec3(static_cast<float>(index) * 2.0f, 0.0f, -5.0f), static_cast<uint32_t>(index) });
+				rays.push_back({ glm::vec3(static_cast<float>(index) * 2.0f + 0.25f, 0.1f, 0.0f), 0.0f, glm::vec3(0.0f, 0.0f, -1.0f), 100.0f });
+			}
+			std::string met;
+			for (const TestHit& hit : TraceOnGPU(gpu, instances, rays))
+				met += hit.IsHit() ? 'Q' : '.';
+			std::printf("DIAG order %s met %s\n", std::string(order).c_str(), met.c_str());
+			std::fflush(stdout);
+			CHECK(met == order);
+		}
+	}
+
 	TEST_CASE("Rays meet what their mask names: hidden, unshadowed, transparent, masked and light surfaces")
 	{
 		GPUContext gpu;
@@ -366,9 +402,34 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 				ray.Flags = flags;
 				rays.push_back(ray);
 			}
+			// Throwaway: the frame's structure as it stands before any ray of the frame that traces.
+			REQUIRE(RunFramesUntil(gpu, [&]()
+			{
+				REQUIRE(renderer.Render(scene, camera, nullptr, options));
+				return renderer.GetStats().RayTracingReady && renderer.GetStats().RayScene.MeshesWaiting == 0 && renderer.GetStats().RayScene.MaterialsWaiting == 0;
+			}));
+			static int dumps = 0;
+			if (dumps++ < 2)
+			{
+				gpu.GetDevice().WaitForIdle();
+				const RayTracingScene* rayScene = renderer.GetRayTracingScene();
+				const uint32_t proxies = RenderScene::Get(scene).GetProxyCapacity();
+				const std::vector<uint8_t> written = ReadBufferRange(gpu, rayScene->GetInstanceBuffer(), 0, proxies * sizeof(nvrhi::rt::InstanceDesc));
+				for (uint32_t proxy = 0; proxy < proxies; proxy++)
+				{
+					uint32_t words[4];
+					std::memcpy(words, written.data() + proxy * 64 + 48, sizeof(words));
+					float x = 0.0f;
+					std::memcpy(&x, written.data() + proxy * 64 + 12, sizeof(x));
+					std::printf("DIAG   instance %u: x %g, structure %08x%08x, number and mask %08x\n", proxy, x, words[3], words[2], words[0]);
+				}
+				DumpTopLevel("masks", rayScene->GetTopLevel()->getDeviceAddress(), proxies);
+			}
 			std::string met;
 			for (const RenderData::RayQueryResult& result : Trace(gpu, renderer, scene, camera, rays, options))
 				met += result.IsHit() ? '1' : '0';
+			std::printf("DIAG mask %u met %s\n", mask, met.c_str());
+			std::fflush(stdout);
 			return met;
 		};
 		// In the order of the kinds. The masked quad's right half, from its front.
@@ -714,6 +775,13 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 		CHECK_FALSE(TraceNow(gpu, renderer, *first, camera, { &ray, 1 }, options)[0].IsHit());
 		CHECK_FALSE(renderer.GetStats().RayTracingReady);
 		CHECK(renderer.GetStats().RayScene.MeshesWaiting > 0);
+		REQUIRE(RunFramesUntil(gpu, [&]()
+		{
+			REQUIRE(renderer.Render(*first, camera, nullptr, options));
+			return renderer.GetStats().RayTracingReady && renderer.GetStats().RayScene.MeshesWaiting == 0 && renderer.GetStats().RayScene.MaterialsWaiting == 0;
+		}));
+		gpu.GetDevice().WaitForIdle();
+		DumpTopLevel("ready", renderer.GetRayTracingScene()->GetTopLevel()->getDeviceAddress(), RenderScene::Get(*first).GetProxyCapacity());
 		CHECK(Trace(gpu, renderer, *first, camera, { &ray, 1 }, options)[0].IsHit());
 		CHECK(renderer.GetStats().RayTracingReady);
 

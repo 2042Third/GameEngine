@@ -17,6 +17,7 @@ jobs:
   # branch or main; each ref keeps one entry per job, so that main's set and the active branches' stay below GitHub's
   # 10 GB (beyond it GitHub evicts the least recently used entries, main's first, and branches then build cold).
   build-and-test:
+    if: false
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
@@ -231,6 +232,7 @@ jobs:
   # with the Visual Studio generator people build with (no compiler cache: it ignores launchers). Its package tests keep
   # the Visual Studio generator's script builds tested: the cached Windows jobs build with Ninja.
   windows-dist:
+    if: false
     name: Windows (Dist build)
     runs-on: windows-2022
     timeout-minutes: 120
@@ -273,7 +275,7 @@ jobs:
   # Tools/SecondGPU.py runs them (Docs/DeveloperGuide.md, "The second GPU driver"). Informational: a failure leaves the run
   # green (continue-on-error), and Tools/CIStatus.py neither counts this job among the others nor waits for it, by its name.
   second-gpu:
-    name: Second GPU driver
+    name: Second GPU driver (rays)
     runs-on: ubuntu-24.04
     # About 40 minutes with the compiler cache. Without it (a changed compiler, option or header everything includes) the build
     # alone takes 51, and a job cut off there would say nothing about the suites.
@@ -325,17 +327,114 @@ jobs:
           cmake --build --preset linux-release --target StrataTests --parallel 2>&1 | tee build.log
           ccache --show-stats
 
-      # Its results are annotations; the driver compiles shaders and draws on the runner's four cores, in the runner's memory.
-      # exec: told to stop, the tool still prints what it had found, while the shell would end at once and the step with it.
-      - name: GPU suites
-        run: exec python3 -I Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out second-gpu --jobs 4 --minutes 44
-
-      # A killed run leaves what it had found in its folder; without one the build failed.
-      - name: Annotate failures
-        if: failure() || cancelled()
+      # Throwaway: what follows never lands.
+      - name: The cases on the runner's driver
         run: |
-          if [ -d second-gpu ]; then
-            python3 -I Tools/SecondGPU.py interrupted --out second-gpu
-          else
-            python3 .github/scripts/annotate_failures.py configure.log build.log
-          fi
+          set +e
+          sudo apt-get install -y gdb > /dev/null
+          mkdir -p logs
+          cat > legs.sh <<'SH'
+          # legs.sh <name>: each case in a process of its own, on the driver VK_DRIVER_FILES names.
+          root=$PWD
+          run() { (cd build/linux/bin/Release && ./StrataTests --test-suite=GPU.SceneRenderer.RayTracing --test-case="$2" > "$root/logs/$1.txt" 2>&1; echo "exit code $?" >> "$root/logs/$1.txt"); }
+          run "$1-plain" "Throwaway*"
+          run "$1-masks" "Rays meet what their mask names*"
+          run "$1-ready" "The scene is ready once*"
+          run "$1-holes" "Rays go as far as they are told*"
+          SH
+          cat > show.py <<'PY'
+          # show.py <leg>...: what the cases of the legs said, as at most nine annotations of 3,900 bytes.
+          import glob, os, sys
+          words = ('DIAG', 'ERROR', 'values', ' is ', 'exit code', 'test cases', 'SIGSEGV', '$1 =', '$2 =', '$3 =', '$4 =', '$5 =', '=>')
+          pieces = []
+          for leg in sys.argv[1:]:
+              for path in sorted(glob.glob('logs/' + leg + '*.txt')):
+                  name = os.path.basename(path)[:-4]
+                  text = open(path, encoding='utf-8', errors='replace').read().splitlines()
+                  lines = text[-int(os.environ.get('TAIL', '0')):] if 'TAIL' in os.environ else [line for line in text if any(word in line for word in words)]
+                  piece = ''
+                  part = 1
+                  for line in lines:
+                      line = line[:200]
+                      if len(piece.encode()) + len(line.encode()) > 3800:
+                          pieces.append((name + ' ' + str(part), piece))
+                          piece = ''
+                          part += 1
+                      piece += line + '\n'
+                  pieces.append((name + ' ' + str(part), piece))
+          for name, piece in pieces[:9]:
+              print('::notice title=' + name + '::' + piece.replace('%', '%25').replace('\r', '').replace('\n', '%0A'))
+          if len(pieces) > 9:
+              print('not shown:', [name for name, _ in pieces[9:]])
+          PY
+          bash legs.sh stock
+          python3 show.py stock-
+
+      - name: Where the crash is
+        run: |
+          set +e
+          cd build/linux/bin/Release
+          gdb -batch -ex 'handle SIGSEGV stop nopass' -ex run -ex 'p $_siginfo._sifields._sigfault.si_addr' -ex 'bt 6' -ex 'x/2i $pc' \
+            -ex 'info registers' -ex 'p/x $ymm0.v4_int64' -ex 'p/x $ymm1.v4_int64' -ex 'p/x $ymm2.v4_int64' -ex 'p/x $ymm3.v4_int64' \
+            --args ./StrataTests --test-suite=GPU.SceneRenderer.RayTracing --test-case='Rays meet what their mask names*' > ../../../../../logs/gdb.txt 2>&1
+          cd ../../../../..
+          TAIL=48 python3 show.py gdb
+
+      # The runner's own packages' source and options, but for what is no part of the Vulkan driver.
+      - name: Build the runner's driver from its source
+        run: |
+          set -o pipefail
+          sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get update > /dev/null
+          (sudo apt-get build-dep -y mesa && mkdir -p mesa-source && cd mesa-source && apt-get source mesa) > logs/mesa-get.txt 2>&1
+          root=$PWD
+          cd mesa-source/mesa-*/
+          pwd
+          unset CC CXX
+          export PATH=/usr/lib/llvm-20/bin:$PATH
+          meson setup build -Dbuildtype=release -Dplatforms=x11,wayland -Dvulkan-drivers=swrast -Dgallium-drivers=llvmpipe -Dllvm=enabled \
+            -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dvideo-codecs= -Dvulkan-layers= \
+            -Dgallium-va=disabled -Dgallium-rusticl=false -Dvalgrind=disabled -Dlibunwind=disabled -Dbuild-tests=false > "$root/logs/mesa-setup.txt" 2>&1
+          ninja -C build > "$root/logs/mesa-build.txt" 2>&1
+          library=$(find "$PWD/build" -name libvulkan_lvp.so | head -1)
+          printf '{"ICD": {"api_version": "1.4.318", "library_path": "%s"}, "file_format_version": "1.0.0"}' "$library" > "$root/lvp-built.json"
+          grep -n 'i < header->active_leaf_count' src/gallium/frontends/lavapipe/lvp_acceleration_structure.c
+
+      - name: Why the driver did not build
+        if: failure()
+        run: TAIL=25 python3 show.py mesa
+
+      - name: The cases on the driver built as it is
+        run: |
+          set +e
+          export VK_DRIVER_FILES=$PWD/lvp-built.json VK_ICD_FILENAMES=$PWD/lvp-built.json
+          vulkaninfo --summary 2>/dev/null | grep -i 'driverInfo\|deviceName' > logs/device.txt
+          bash legs.sh built
+          python3 show.py built-
+          TAIL=4 python3 show.py device
+
+      - name: ...and with fresh memory poisoned
+        run: |
+          set +e
+          export VK_DRIVER_FILES=$PWD/lvp-built.json VK_ICD_FILENAMES=$PWD/lvp-built.json LVP_POISON_MEMORY=true
+          bash legs.sh poisoned
+          python3 show.py poisoned-
+
+      - name: The cases on the driver with Mesa's fix
+        run: |
+          set +e
+          export VK_DRIVER_FILES=$PWD/lvp-built.json VK_ICD_FILENAMES=$PWD/lvp-built.json
+          root=$PWD
+          (cd mesa-source/mesa-*/ && export PATH=/usr/lib/llvm-20/bin:$PATH \
+            && sed -i 's/i < header->active_leaf_count/i < leaf_count/' src/gallium/frontends/lavapipe/lvp_acceleration_structure.c \
+            && grep -n 'i < leaf_count' src/gallium/frontends/lavapipe/lvp_acceleration_structure.c && ninja -C build) 2>&1 | tail -4 > logs/patch.txt
+          bash legs.sh fixed
+          python3 show.py fixed-
+          TAIL=4 python3 show.py patch
+
+      - name: ...and with fresh memory poisoned too
+        run: |
+          set +e
+          export VK_DRIVER_FILES=$PWD/lvp-built.json VK_ICD_FILENAMES=$PWD/lvp-built.json LVP_POISON_MEMORY=true
+          bash legs.sh fixpoisoned
+          python3 show.py fixpoisoned-

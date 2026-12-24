@@ -64,6 +64,9 @@ namespace Strata::Tests
 	// wide; the same ones for a seed.
 	std::vector<TestRay> MakeInwardRays(size_t count, const glm::vec3& center, float radius, uint32_t seed);
 
+	// Throwaway: the instance leaves of a top level as lavapipe wrote them (its addresses are the process's own pointers).
+	void DumpTopLevel(const char* what, uint64_t address, uint32_t leaves);
+
 	// Runs a frame of the device and the renderer as an application does, drawing nothing.
 	void RunEmptyFrame(GPUContext& gpu);
 

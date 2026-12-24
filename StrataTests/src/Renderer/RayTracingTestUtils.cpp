@@ -12,8 +12,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <random>
+#include <string>
 #include <string_view>
 
 namespace Strata::Tests
@@ -146,6 +148,8 @@ namespace Strata::Tests
 		commandList->close();
 		if (!gpu.ExecuteAndWait(commandList))
 			return {};
+		if (instances.size() <= 8)
+			DumpTopLevel("plain", top->getDeviceAddress(), static_cast<uint32_t>(instances.size()));
 		const std::vector<uint8_t> bytes = ReadBufferRange(gpu, hitBuffer, 0, hitDesc.byteSize);
 		if (bytes.size() != hitDesc.byteSize)
 			return {};
@@ -210,6 +214,41 @@ namespace Strata::Tests
 			ray.MaxDistance = 2.0f * radius;
 		}
 		return rays;
+	}
+
+	void DumpTopLevel(const char* what, uint64_t address, uint32_t leaves)
+	{
+		// lvp_acceleration_structure.h of Mesa 25.2.8: a header of 40 bytes (bounds 24, serialization size, instance count, offset of
+		// the leaves, padding), box nodes of 56 bytes (two boxes, two children), instance leaves of 120 bytes.
+		const uint8_t* bytes = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(address));
+		uint32_t header[10];
+		std::memcpy(header, bytes, sizeof(header));
+		std::printf("DIAG %s: top level %llx, %u instances, leaves at %u (%u internal nodes)\n", what, static_cast<unsigned long long>(address), header[7], header[8],
+			(header[8] - 40) / 56);
+		std::vector<bool> named(leaves, false);
+		std::string children;
+		for (uint32_t node = 0; node < (header[8] - 40) / 56; node++)
+		{
+			uint32_t child[2];
+			std::memcpy(child, bytes + 40 + node * 56 + 48, sizeof(child));
+			for (const uint32_t id : child)
+			{
+				if (id == 0xFFFFFFFFu || (id & 3u) != 2u)
+					continue;
+				const uint32_t leaf = ((id & ~3u) - header[8]) / 120;
+				children += " " + std::to_string(leaf);
+				if (leaf < leaves)
+					named[leaf] = true;
+			}
+		}
+		std::printf("DIAG   leaves its boxes name:%s\n", children.c_str());
+		for (uint32_t leaf = 0; leaf < leaves; leaf++)
+		{
+			uint32_t words[4];
+			std::memcpy(words, bytes + header[8] + leaf * 120, sizeof(words));
+			std::printf("DIAG   leaf %u%s: structure %08x%08x, number and mask %08x, flags %08x\n", leaf, named[leaf] ? " (named)" : "", words[1], words[0], words[2], words[3]);
+		}
+		std::fflush(stdout);
 	}
 
 	void RunEmptyFrame(GPUContext& gpu)

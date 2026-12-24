@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -450,6 +451,19 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 			makeRay(5.01f, 0.0f, 9.9f, 4, c_Any), makeRay(5.01f, 0.0f, 10.1f, 4, c_Any), makeRay(0.01f, 0.0f, 100.0f, 6, 0), makeRay(0.01f, 0.0f, 100.0f, 5, 0),
 			makeRay(0.01f, 0.0f, 9.5f, 5, c_Any), makeRay(0.01f, 0.0f, 9.5f, 6, c_Any) };
 		const std::vector<RenderData::RayQueryResult> hits = Trace(gpu, renderer, scene, camera, rays);
+		// Throwaway: how many candidates six quads are, on their diagonal and off it.
+		for (const float x : { 0.01f, 0.03f })
+		{
+			std::vector<RenderData::RayQueryInput> counting;
+			for (uint32_t candidates = 1; candidates <= 14; candidates++)
+				counting.push_back(makeRay(x, 0.0f, 100.0f, candidates, 0));
+			const std::vector<RenderData::RayQueryResult> counted = Trace(gpu, renderer, scene, camera, counting);
+			std::printf("DIAG ray at (%g, 0.01), hit distance by candidates allowed:", x);
+			for (uint32_t index = 0; index < counted.size(); index++)
+				std::printf(" %u:%g", index + 1, counted[index].Distance);
+			std::printf("\n");
+			std::fflush(stdout);
+		}
 		CHECK(hits[0].Distance == doctest::Approx(10.0f));
 		CHECK_FALSE(hits[1].IsHit());
 		CHECK_FALSE(hits[2].IsHit());
