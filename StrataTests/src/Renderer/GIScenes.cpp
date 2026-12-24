@@ -812,19 +812,12 @@ namespace Strata::Tests
 		}
 		// The stage's timestamps hold whatever other programs ran on the GPU between them (suites side by side in ctest), so a
 		// stage over the limit is judged with the GPU time this process itself used since before the frame, which holds the
-		// whole stage: work of the engine's that holds the GPU too long is over the limit in both. The system's count follows
-		// the work by up to a few frames, so it is read once the finished frame's work has long been counted.
-		std::optional<double> usedMs;
-		if (stageMs > c_MaxGIFrameMilliseconds && usedBefore)
-		{
-			std::this_thread::sleep_for(std::chrono::milliseconds(500));
-			const std::optional<double> usedAfter = ReadProcessGPUMilliseconds();
-			if (usedAfter)
-				usedMs = *usedAfter - *usedBefore;
-		}
+		// whole stage: work of the engine's that holds the GPU too long is over the limit in both.
+		const double ownMs = JudgeStageMilliseconds(stageMs, c_MaxGIFrameMilliseconds, usedBefore, ReadProcessGPUMilliseconds,
+			[](std::chrono::milliseconds time) { std::this_thread::sleep_for(time); });
 		INFO("frame " << renderer.GetRenderCount() << " of its renderer: GPU.RadianceCascades " << stageMs << " ms, the frame " << gpu.BusyMs
-			<< " ms, this process's GPU time " << usedMs.value_or(-1.0) << " ms (-1: not asked or not known)");
-		CHECK(GetOwnStageMilliseconds(stageMs, usedMs) <= c_MaxGIFrameMilliseconds);
+			<< " ms, at most " << ownMs << " ms of the stage this process's own");
+		CHECK(ownMs <= c_MaxGIFrameMilliseconds);
 		return true;
 	}
 

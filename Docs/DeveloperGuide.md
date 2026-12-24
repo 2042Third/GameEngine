@@ -494,8 +494,8 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
   `GPU.SceneRenderer.IndirectFlicker` measures today's indirect light on them with the flicker meter below. Their frames go
   through `Tests::RenderGIFrame`, which fails when one frame's `GPU.RadianceCascades` holds the GPU over 250 ms. A stage's
   timestamps also hold what other programs ran between them (`ctest -j`: one read 30.4 ms for 5.1 ms of its own), so a
-  stage over the limit is judged by the GPU time this process used (`Renderer/ProcessGPUTime.h`: Windows counts it per
-  process; elsewhere, or when it cannot be read, the timestamps decide as before).
+  stage over the limit is judged by the GPU time this process used, once that count stands still (`Renderer/ProcessGPUTime.h`:
+  Windows counts it per process; elsewhere, or when it cannot be read, the timestamps decide as before).
 - Flicker in motion has one meter (`Renderer/FlickerMetrics.h`, suite `Renderer.FlickerMetrics`): a sequence's frames
   are read back with their prepass depth and normals (`ReadFlickerFrame` the HDR target of a renderer with `HDROutput`,
   `ReadDisplayFlickerFrame` the 8-bit output decoded from sRGB, as the person sees it after FXAA or TAA), and

@@ -1,6 +1,7 @@
 #include "Renderer/ProcessGPUTime.h"
 
 #include <algorithm>
+#include <cmath>
 
 // MinGW ships no d3dkmthk.h.
 #if defined(ST_PLATFORM_WINDOWS) && __has_include(<d3dkmthk.h>)
@@ -93,6 +94,28 @@ namespace Strata::Tests
 	double GetOwnStageMilliseconds(double stageMs, std::optional<double> usedMs)
 	{
 		return usedMs && *usedMs > 0.0 ? std::min(stageMs, *usedMs) : stageMs;
+	}
+
+	double JudgeStageMilliseconds(double stageMs, double limitMs, std::optional<double> usedBefore, const std::function<std::optional<double>()>& readUsed,
+		const std::function<void(std::chrono::milliseconds)>& wait)
+	{
+		if (stageMs <= limitMs || !usedBefore)
+			return stageMs;
+		constexpr std::chrono::milliseconds c_FirstWait(500);
+		constexpr std::chrono::milliseconds c_Wait(100);
+		constexpr int c_MaxReads = 46; // Five seconds together
+		constexpr double c_SameMs = 0.001; // The count is in units of 0.0001 ms
+		wait(c_FirstWait);
+		std::optional<double> last = readUsed();
+		for (int read = 1; read < c_MaxReads && last; read++)
+		{
+			wait(c_Wait);
+			const std::optional<double> used = readUsed();
+			if (used && std::abs(*used - *last) < c_SameMs)
+				return GetOwnStageMilliseconds(stageMs, *used - *usedBefore);
+			last = used;
+		}
+		return stageMs;
 	}
 
 }
