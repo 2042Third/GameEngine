@@ -7,6 +7,9 @@
 #include "UI/Theme.h"
 
 #include <Strata/Core/FrameProfiler.h>
+#include <Strata/Renderer/AccelerationStructures.h>
+#include <Strata/Renderer/MeshAccelerationStructures.h>
+#include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/SceneRenderer.h>
 
 #include <nvrhi/nvrhi.h>
@@ -88,8 +91,21 @@ namespace Strata::ViewportToolbar
 		return static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(texture));
 	}
 
-	void DrawStatsOverlay(ImDrawList* drawList, const ImVec2& position, const ViewportRenderer& renderer, const ViewportView& view,
-		const EditorFrameStats& frame)
+	std::string FormatRayTracing(const std::string& unavailable, bool inUse, const AccelerationStructureStats& stats)
+	{
+		if (!unavailable.empty())
+			return unavailable;
+		if (!inUse)
+			return "ray tracing ready, not used";
+		std::string line = fmt::format("ray tracing: {} structures, {:.1f} MB", stats.Structures, static_cast<double>(stats.StructureBytes) / (1024.0 * 1024.0));
+		if (stats.Waiting > 0)
+			line += fmt::format(", {} waiting", stats.Waiting);
+		if (stats.Failed > 0)
+			line += fmt::format(", {} failed", stats.Failed);
+		return line;
+	}
+
+	std::vector<std::string> FormatStats(const ViewportRenderer& renderer, const ViewportView& view, const EditorFrameStats& frame)
 	{
 		const glm::uvec2 size = renderer.GetSize();
 		// The GPU's time of the latest frame it is known for (2-3 frames late): the total and the three largest stages.
@@ -126,8 +142,12 @@ namespace Strata::ViewportToolbar
 		if (stats.LocalShadowFading > 0)
 			localShadowLine += fmt::format(", {} fading", stats.LocalShadowFading);
 		localShadowLine += fmt::format("; {} views drawn, {} waiting", stats.LocalShadowViewsDrawn, stats.LocalShadowViewsPending);
+		AccelerationStructures* rayStructures = Renderer::GetAccelerationStructures();
+		const MeshAccelerationStructures* meshRayStructures = Renderer::GetMeshAccelerationStructures();
+		const std::string rayTracingLine = FormatRayTracing(Renderer::GetGraphicsDevice().GetInfo().RayQueryUnavailable,
+			meshRayStructures && meshRayStructures->IsInUse(), rayStructures ? rayStructures->GetStats() : AccelerationStructureStats());
 		// The frame's own time: while the editor idles, its frame rate is capped, which says nothing about what frames cost.
-		const std::vector<std::string> lines = {
+		return {
 			fmt::format("{:.2f} ms ({:.0f} FPS{})", frame.WorkMilliseconds, frame.FramesPerSecond, frame.Idle ? ", idle" : ""),
 			fmt::format("{} x {} pixels", size.x, size.y),
 			gpuLine,
@@ -142,8 +162,15 @@ namespace Strata::ViewportToolbar
 				static_cast<double>(stats.MaterialBytesUploaded) / 1024.0),
 			fmt::format("{} assets requested{}, {} prefetched, {} loading", stats.RequestsByVisibility, stats.FeedbackRequests ? " (GPU feedback)" : "",
 				stats.PrefetchRequests, stats.PendingAssets),
+			rayTracingLine,
 			view.FromScene ? std::string("Scene camera") : std::string("Editor camera")
 		};
+	}
+
+	void DrawStatsOverlay(ImDrawList* drawList, const ImVec2& position, const ViewportRenderer& renderer, const ViewportView& view,
+		const EditorFrameStats& frame)
+	{
+		const std::vector<std::string> lines = FormatStats(renderer, view, frame);
 		// Numbers read best in the monospaced font.
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		UI::PushFont(UI::EditorFont::Mono, UI::TextSize::Caption);

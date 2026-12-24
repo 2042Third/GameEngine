@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Perf/FirstPersonDemo.h"
 #include "Perf/PerfUtils.h"
 #include "Runtime/PerfLogReader.h"
 #include "TestHelpers.h"
@@ -8,11 +9,14 @@
 #include <Strata/Core/Platform.h>
 #include <Strata/Core/Process.h>
 
+#include <spdlog/fmt/fmt.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace Strata;
@@ -48,6 +52,28 @@ namespace
 		"PerfGPU.Samples.ShowcaseHigh1440.FrameWorkMedianMs" };
 	constexpr ShowcaseMetrics c_ShowcaseUltra = { "PerfGPU.Samples.ShowcaseUltra1440.GPUBusyMedianMs", "PerfGPU.Samples.ShowcaseUltra1440.GPUBusyP95Ms",
 		nullptr };
+
+	// The First Person Kit's demo at High: the frames people play, at the sizes they play them. Over the demo's seconds the
+	// median of the GPU's busy time (the frame's cost), its 95th percentile (what the walk's worst views cost) and the median
+	// of the main thread's work, each by the time the frames lasted (Perf::TimeWeightedPercentile): while the sun's cascades
+	// are kept a frame is so cheap that 2.5 times as many fit into a second, and for how long they are kept differs by run.
+	struct FirstPersonMetrics
+	{
+		const char* GPUMedian;
+		const char* GPUP95;
+		const char* WorkMedian;
+	};
+	constexpr FirstPersonMetrics c_FirstPersonHighGI4K = { "PerfGPU.Samples.FirstPersonHighGI4K.GPUBusyMedianMs",
+		"PerfGPU.Samples.FirstPersonHighGI4K.GPUBusyP95Ms", "PerfGPU.Samples.FirstPersonHighGI4K.FrameWorkMedianMs" };
+	constexpr FirstPersonMetrics c_FirstPersonHigh1440 = { "PerfGPU.Samples.FirstPersonHigh1440.GPUBusyMedianMs",
+		"PerfGPU.Samples.FirstPersonHigh1440.GPUBusyP95Ms", "PerfGPU.Samples.FirstPersonHigh1440.FrameWorkMedianMs" };
+
+	// GPU.Shadows of a frame that draws the sun's cascades is 0.4 to 0.9 ms (their depth in two textures below 1 GiB), of one
+	// that keeps them 0 to 0.3 ms.
+	constexpr double c_KeptShadowsMs = 0.35;
+
+	// Starts of the game per attempt at most: a person's hand on the mouse ends the demo, and the run is started again.
+	constexpr uint32_t c_FirstPersonStarts = 3;
 
 	// The value at `fraction` (0.5 the median, 0.95 the 95th percentile) of the finite values, nearest rank.
 	double Percentile(std::vector<double> values, double fraction)
@@ -125,10 +151,120 @@ namespace
 		});
 	}
 
+	// The First Person Kit's exports, made by the first case that asks and shared by the cases of this process.
+	const Tests::FirstPersonDemoGames& RequireFirstPersonDemo()
+	{
+		static std::optional<Tests::FirstPersonDemoGames> s_Games;
+		if (!s_Games)
+		{
+			std::string error;
+			s_Games = Tests::ExportFirstPersonDemo(error);
+			REQUIRE_MESSAGE(s_Games, error);
+		}
+		return *s_Games;
+	}
+
+	// The kit's exported game through its level's demo at High, in `width` x `height` pixels: in a window of that size
+	// (`windowed`) or fullscreen, which the display's size must then be. Started once per attempt; the last
+	// c_FirstPersonDemoSeconds of its perf log are the demo (the test's script ends the game with it). `globalIllumination`
+	// says whether the game must have spent GPU time on it.
+	void MeasureFirstPersonDemo(const std::filesystem::path& game, bool globalIllumination, uint32_t width, uint32_t height, bool windowed,
+		const FirstPersonMetrics& metrics)
+	{
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("PerfFirstPerson");
+		Tests::Perf::CheckBudgetsConfirmed({ metrics.GPUMedian, metrics.GPUP95, metrics.WorkMedian }, [&]
+		{
+			const std::filesystem::path perfLog = directory / "Demo.csv";
+			ProcessSpecification process;
+			process.Executable = game;
+			process.Arguments = { "--quality", "high", "--perf-log", FileSystem::ToUTF8(perfLog), "--save-directory", FileSystem::ToUTF8(directory / "Saves") };
+			if (windowed)
+				process.Arguments.insert(process.Arguments.end(), { "--resolution", fmt::format("{}x{}", width, height) });
+			Process::RunResult run;
+			for (uint32_t start = 0; start < c_FirstPersonStarts; start++)
+			{
+				run = Process::Run(process, std::chrono::minutes(2));
+				if (run.Output.find(Tests::c_FirstPersonDemoInterrupted) == std::string::npos)
+					break;
+				MESSAGE("The demo ended early (someone touched the keyboard, the mouse or a gamepad, or it gave up a step): the run does not count");
+			}
+			INFO("Game output:\n", run.Output);
+			REQUIRE_MESSAGE(run.Started, run.Error);
+			REQUIRE_FALSE(run.TimedOut);
+			REQUIRE(run.ExitCode == 0);
+			REQUIRE_MESSAGE(run.Output.find(Tests::c_FirstPersonDemoPlayed) != std::string::npos, "no run of ", c_FirstPersonStarts, " played the demo to its end");
+			REQUIRE(run.Output.find("FirstPerson: Door opens") != std::string::npos);
+			REQUIRE_MESSAGE(Tests::FindUnexpectedMessages(run.Output).empty(), "the game logged warnings or errors: what it drew may be missing something");
+			// The size it drew at the end, whatever swapchains came before it.
+			const size_t swapchain = run.Output.rfind("Swapchain: ");
+			REQUIRE(swapchain != std::string::npos);
+			REQUIRE_MESSAGE(std::string_view(run.Output).substr(swapchain).starts_with(fmt::format("Swapchain: {} x {},", width, height)),
+				"the game drew another size than ", width, " x ", height, (windowed ? "" : ": the primary display must have it"));
+
+			std::string error;
+			const std::optional<Tests::PerfLogTable> table = Tests::ReadPerfLog(perfLog, error);
+			REQUIRE_MESSAGE(table, error);
+			REQUIRE_MESSAGE(!table->Rows.empty(), "the perf log has no rows");
+			REQUIRE_MESSAGE(Tests::ValidatePerfLog(*table, table->Rows.size(), error), error);
+			const size_t workColumn = RequireColumn(*table, "WorkMs");
+			const size_t intervalColumn = RequireColumn(*table, "IntervalMs");
+			const size_t gpuColumn = RequireColumn(*table, "GPUBusyMs");
+			const size_t fieldColumn = RequireColumn(*table, "GPU.RadianceCascades");
+			const size_t shadowsColumn = RequireColumn(*table, "GPU.Shadows");
+			const size_t loadingColumn = RequireColumn(*table, "LoadingAssets");
+			std::vector<double> work;
+			std::vector<double> intervals;
+			std::vector<double> gpu;
+			std::vector<double> gpuIntervals;
+			std::vector<double> field;
+			std::vector<double> shadows;
+			double elapsedMs = 0.0;
+			double keptShadowsMs = 0.0;
+			size_t loadingFrames = 0;
+			for (auto row = table->Rows.rbegin(); row != table->Rows.rend() && elapsedMs < Tests::c_FirstPersonDemoSeconds * 1000.0; ++row)
+			{
+				const double interval = (*row)[intervalColumn];
+				work.push_back((*row)[workColumn]);
+				intervals.push_back(interval);
+				if (std::isfinite((*row)[gpuColumn])) // The last frames end before their GPU times arrive
+				{
+					gpu.push_back((*row)[gpuColumn]);
+					gpuIntervals.push_back(interval);
+					field.push_back((*row)[fieldColumn]);
+					shadows.push_back((*row)[shadowsColumn]);
+					if (shadows.back() < c_KeptShadowsMs)
+						keptShadowsMs += interval;
+				}
+				if ((*row)[loadingColumn] != 0.0)
+					loadingFrames++;
+				elapsedMs += interval;
+			}
+			// What loads is not drawn, or drawn with a fallback: a cheaper picture than the one measured.
+			REQUIRE_MESSAGE(loadingFrames == 0, loadingFrames, " of the demo's ", work.size(), " frames were drawn while assets loaded");
+			REQUIRE_MESSAGE(gpu.size() * 10 >= work.size() * 9, "only ", gpu.size(), " of the demo's ", work.size(), " frames have GPU times (was the game minimized?)");
+			REQUIRE((Percentile(field, 0.5) > 0.0) == globalIllumination);
+			// A walk moves the picture every frame, so for most of it the sun's shadows are drawn. Without the interpolation
+			// between fixed steps (--seconds, a project's Scene.Timing) most frames above 60 per second repeat the last one, and
+			// the measurement would pass with their cost: at 2560 x 1440 the cascades are then kept for 78% of the time, not for 8
+			// to 16%. At 3840 x 2160 with global illumination the frame rate is too near 60 to tell. This says nothing about what
+			// shadows may cost: a renderer that keeps more of them, or draws them under c_KeptShadowsMs, changes the check.
+			REQUIRE_MESSAGE(Tests::Perf::TimeWeightedPercentile(shadows, gpuIntervals, 0.5) >= c_KeptShadowsMs,
+				"the sun's shadows were kept for most of the walk: does the game interpolate between fixed steps?");
+			const double gpuMedian = Tests::Perf::TimeWeightedPercentile(gpu, gpuIntervals, 0.5);
+			const double gpuP95 = Tests::Perf::TimeWeightedPercentile(gpu, gpuIntervals, 0.95);
+			const double workMedian = Tests::Perf::TimeWeightedPercentile(work, intervals, 0.5);
+			MESSAGE("First Person Kit's demo at High, ", width, " x ", height, ", ", work.size(), " frames in ", elapsedMs / 1000.0, " s: GPU busy median ",
+				gpuMedian, " ms, 95th percentile ", gpuP95, " ms; work median ", workMedian, " ms; the sun's shadows kept for ",
+				100.0 * keptShadowsMs / elapsedMs, "% of the time");
+			return Tests::Perf::MetricValues { { metrics.GPUMedian, gpuMedian }, { metrics.GPUP95, gpuP95 }, { metrics.WorkMedian, workMedian } };
+		});
+	}
+
 }
 
 // The sample projects' own measurements: the exported games the sample CTests leave (StrataEditor.OpenWorld exports the
-// Open World), started here once per attempt, so that a result over its budget is measured again before it fails.
+// Open World) and the First Person Kit's demo, which these tests export themselves, started here once per attempt, so that
+// a result over its budget is measured again before it fails.
 TEST_SUITE("PerfGPU.Samples")
 {
 	TEST_CASE("The Open World's tour: the frames' work and the GPU's time")
@@ -198,5 +334,25 @@ TEST_SUITE("PerfGPU.Samples")
 	TEST_CASE("The showcase's tour at Ultra: the GPU's time")
 	{
 		MeasureShowcaseTour("ultra", c_ShowcaseUltra);
+	}
+
+	TEST_CASE("The First Person Kit's demo at High with global illumination at 3840x2160: the GPU's time and the frames' work")
+	{
+		// The dearest frame of a game played with the default preset: most of it is the global illumination's field, the sun's
+		// shadows, the ambient occlusion and the opaque pass with the field's gather. Fullscreen: a window of 3840 x 2160
+		// does not fit a display of that size. Measured on the reference machine, 2026-12-23, the medians of three runs:
+		// 11.16 ms (10.73 to 11.47), the 95th percentile 12.94 ms (11.61 to 13.00), the main thread's work 1.02 ms (its budget
+		// is of 1.07 ms, measured before). The runs differ because the field settles at one of two speeds in each process, 5.2
+		// or 6.4 ms (the driver's choice, it seems): judge a change by several runs of both builds, interleaved. The budgets
+		// of the GPU's times lie 10% above the measurement instead of the usual half, which shows a rise of about 1.1 ms; half
+		// as much again would hide the ambient occlusion's whole cost, or the sun's shadows drawn several times.
+		MeasureFirstPersonDemo(RequireFirstPersonDemo().GameGlobalIllumination, true, 3840, 2160, false, c_FirstPersonHighGI4K);
+	}
+
+	TEST_CASE("The First Person Kit's demo at High at 2560x1440: the GPU's time and the frames' work")
+	{
+		// The kit as it ships, at the first height whose sun shadows are 8192 texels wide at High. Measured like the case
+		// above: 2.25 ms (2.25 to 2.26), the 95th percentile 2.50 ms (2.49 to 2.51), the main thread's work 0.43 ms.
+		MeasureFirstPersonDemo(RequireFirstPersonDemo().Game, false, 2560, 1440, true, c_FirstPersonHigh1440);
 	}
 }

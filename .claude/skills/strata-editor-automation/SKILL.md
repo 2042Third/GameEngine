@@ -33,6 +33,7 @@ StrataCLI launch --headless --project <dir>   # existing project; no window, but
   `notifications/progress` when the call has a `progressToken`.
 
 - `--no-gpu`: no graphics device at all (any machine, CI). `--headless`: no window but rendering works.
+  `StrataEditor --no-ray-tracing` (started by hand) draws as on a graphics card without ray tracing.
   Without either, the editor opens its window (a human can watch).
 - Started by hand: `StrataEditor --no-gpu [--project <dir>]` (keep it running in the background). It serves
   automation by default; `--automation-port <n>` fixes the port (default: a free one), `--no-automation`
@@ -112,14 +113,14 @@ Register the server with your MCP client, e.g. `{"command": "<bin>/StrataCLI", "
 | Are there unsaved changes a crashed (or discarding) editor left? | `scene.recoveryStatus` (entries with `id`, `sceneName`, `applicable`; the edited scene's `journal`), then `scene.recover {scene: <id or scene>, action: "apply" \| "discard"}` |
 | Which projects did the user (or an agent) open lately? | `editor.recentProjects` (name, project file path for `project.open`, `lastOpened`; editors run with `--commands` or `--frames` list what they opened without saving it); `editor.removeRecentProject {path}` takes one off |
 | What can a new project or scene start from? | `project.templates` (`empty`, `basic3d`) |
-| Is there a finished game to learn from? | `project.samples` (e.g. `Tetris`, each with its `picture`: a PNG path, or null); `project.openSample {sample, directory}` opens a copy in a new directory (the sample stays as shipped; `play.start` builds its scripts first) |
+| Is there a finished game to learn from? | `project.samples` (e.g. `Tetris`, each with its `picture`: a PNG path, or null); `project.openSample {sample, directory, name?}` opens a copy in a new directory, called `name` (default: the directory's name; the sample stays as shipped; `play.start` builds its scripts first) |
 | Did something fail that I have not seen? | `editor.status` `errors`: `unread` (errors logged since your last `log.read`), `scriptBuild {failed, errors}`, `scriptFault`, `importFailures`; then `log.read`, `script.status` or `asset.info` |
 | Does the person at the editor see the launcher or the editor? | `editor.status` (`editor.launcher`; `{"sections": ["editor"]}` adds `gpu` and `startupSeconds`) |
 | Did the game ask for fullscreen or a resolution, lock the cursor, where do its saves go? | `editor.status {"sections": ["game"]}` (`windowRequests`, recorded but not applied in play mode; `cursor`; `saveDirectory`, the project's `.strata/Saves`) |
 | Which commands and parameters exist? | `editor.commands` (or `list --json`): each with `kind`, `mayDefer` (answers frames later; `editor.batch` refuses it), `waitsForAssets` (waits for the asset scan) and `results` (`"content"` or `"session"`) |
 | Which files can be imported, by which importer? | `asset.types`: each asset type with `nativeExtension` (the engine's own documents) and `importers: [{name, version, extensions}]` |
 | Which components and properties (types, ranges, enum values)? | `component.list` |
-| Which assets exist? | `asset.list` (`type`, `path` filters), `asset.info` (meshes, models, prefabs: `bounds`, their size as placed) |
+| Which assets exist? | `asset.list` (`type`, `path` filters), `asset.info` (meshes, models, prefabs: `bounds`, their size as placed; a file of clips alone answers `animationsOnly`, their number, and cannot be placed) |
 | What uses an asset (before deleting it)? | `asset.findReferences` (`asset.delete` refuses while anything does) |
 | What does a material hold, which properties exist? | `material.get` (values, and each property's type, range, options) |
 | What state do the scripts hold (a score, a timer)? | `script.get` (live field values while playing) |
@@ -312,6 +313,9 @@ editor started with `--no-gpu` (use `--headless`):
   work with `--no-gpu`. `script.open {"file", "line"}` shows a source line to the
   person in their code editor (`script.setExternalEditor` sets which: its program must be a path or a name in PATH, and
   the answer's `program` says which file it starts).
+- The person's Blender (toolset `animation`): `blender.status` tells which one Strata uses, its version and the others on the
+  machine (`problem` says why one cannot be used; the first call looks for them), and `blender.setProgram {"program"}`
+  chooses one (`""`: the newest found). It is their preference: set it only when asked.
 
 ## 4. Conventions
 
@@ -573,7 +577,9 @@ wait for the textures they name to load (to know which are grayscale), so `edito
 its root entity is the animator (`Animator` component: `Skeleton`, `Controller`, `Clip`, `Speed`, `Loop`, `PlayOnStart`,
 `ApplyRootMotion`, `CullingMode`), its skinned meshes follow it (`Skin`), and joints that carry rigid parts follow their
 joint (`AttachToJoint`). `animation.info {"asset": "Models/Hero.glb"}` lists the model's skeleton (joint names) and
-clips (handles, names, durations); `{"asset": <skeleton|clip|controller>}` describes one; `{"entity": "<id>"}` an
+clips (handles, names, durations, origin; `clip.rename {clip, name}` names one without touching the model, `clip.remove`
+takes away one that `<model>.stkeys` beside the model added, or gives the model's own back; `origin` `Blender` or `Mirror`
+means that file made the clip, which plays instead of the model's own); `{"asset": <skeleton|clip|controller>}` describes one; `{"entity": "<id>"}` an
 animator, and while playing its current state, normalized time, blending and parameter values. A controller is made
 and changed without writing JSON files:
 
@@ -734,13 +740,15 @@ with a window, not `--no-gpu`, to include rendering). A command script can gate 
 to read its frames; `interval` is the time between frames, which shows a frame-rate cap), per stage of the main thread (self times in ms:
 `Input`, `Assets.Update`, `Assets.Finalize` (GPU uploads of arriving assets), `Scene.Load` (swapping in a scene that
 finished loading, creating sub-scenes' entities), `Scene.UI` (the game UI's input), `Scene.Scripts`, `Scene.Animation` (animators: poses, root motion,
-attachments, events), `Scene.Physics`, `Scene.Audio`, `Scene.Transforms`, `Render.Extract`, `Render.Submit`, `Render.UI` (the game UI pass), `Editor.UI`,
+attachments, events), `Scene.Physics`, `Scene.Audio`, `Scene.Transforms`, `Render.Extract`, `Render.Submit`, `Render.UI` (the game UI pass),
+`Render.RayStructures` (the ray tracing structures a frame builds), `Editor.UI`,
 `Editor.Commands` (the work of the commands that ran in the frame, yours included), and `Present` outside the frame
 time: presenting, and the wait for the display's image at the back buffer's first use), with `stageSum` (at most the frame), `untimed` (the rest of each frame) and `jobs` (`workerBusyPercent`,
 `ioBusyPercent`, `backgroundBusyPercent` (imports, exports), `running`, `queued`): `{"expect": {"/stages/Scene.Scripts/p95Ms": {"max": 2}}}` gates one stage.
 
 **Render statistics and GPU time**: `editor.perf` also has `gpu` (`frames` with GPU times, `latencyFrames`: they arrive
-2-3 frames late, `busy`, `stages` per GPU stage: `GPU.Uploads`, `GPU.Setup`, `GPU.Aerial` (the atmosphere's aerial
+2-3 frames late, `busy`, `stages` per GPU stage: `GPU.Uploads`, `GPU.RayStructures` (the ray tracing
+structures a frame builds), `GPU.Setup`, `GPU.Aerial` (the atmosphere's aerial
 perspective), `GPU.Cull`, `GPU.Shadows`, `GPU.Prepass`, `GPU.ScreenShadows` (the sun's shadow mask, its blur, contact
 shadows when a Custom quality draws them), `GPU.AO`, `GPU.RadianceCascades` (global illumination's voxels), `GPU.Reflections` (reflection probes' conversions, screen-space
 reflections), `GPU.Opaque` (with the sky), `GPU.Transparent`, `GPU.EffectsSimulate` (the particles'
@@ -778,7 +786,8 @@ whose level of detail is cross-fading is drawn twice for 16 frames, at both leve
 alike), `occludedCasterTriangles` (theirs in the cascades drawn: they decide whether that culling goes on), `cachedCascades` (shadow cascades kept from the previous frame because nothing reaching them changed: a still view
 draws no shadows), `instancesPerLod`, `lights` (the GPU-driven path counts every point and spot light in view), `droppedLights` (the CPU path's lights beyond its 4,096), `materials`, `pendingAssets`, `extractMs`, `sortMs`,
 `proxyUpdates`, `instanceBytesUploaded`, `deferredInstanceBytes` (new mesh renderers still waiting for their upload to
-the GPU: drawn in a frame or two), `sceneMirrorMB` (GPU memory of the scenes' GPU copies: playing doubles the scene's) and `gpuMs` (the GPU's ms per stage of frame `gpuStatsFrame`). Gate it like the stages: `{"expect": {"/gpu/stages/GPU.Shadows/p50Ms": {"max": 2}}}`. On macOS a
+the GPU: drawn in a frame or two), `rayTracing` (`available`, else `unavailable` says why the graphics card cannot trace rays;
+`inUse`; the meshes' `structures`, how many are `compacted`, `waiting` or `failed`, their `triangles`, `memoryMB`, `heldMB` and `scratchMB`, and the latest frame's `builds`), `sceneMirrorMB` (GPU memory of the scenes' GPU copies: playing doubles the scene's) and `gpuMs` (the GPU's ms per stage of frame `gpuStatsFrame`). Gate it like the stages: `{"expect": {"/gpu/stages/GPU.Shadows/p50Ms": {"max": 2}}}`. On macOS a
 stage that begins inside a render pass shows its time in the stage before it (`GPU.Transparent` in `GPU.Opaque`). The
 person at the editor sees the same in the Performance panel (click the frame pill) and the streaming numbers of
 `asset.stats` in the Streaming panel (click the assets pill); `editor.showPanel {"panel": "Streaming"}` (or
@@ -786,7 +795,7 @@ person at the editor sees the same in the Performance panel (click the frame pil
 (it fails while no project is open: the editor then shows its launcher instead of panels); `{"panel": "ContentBrowser",
 "scripts": true}` shows the browser's Scripts root, the script files you wrote with their classes; `{"panel":
 "ProjectSettings"}` the project's settings, page by page. `editor.showDialog {"dialog": "export" | "newProject" |
-"openSample" | "recovery" | "newScript" | "preferences" | "externalEditor" | "shortcuts" | "about"}` opens a dialog of the window the same
+"openSample" | "renameProject" | "recovery" | "newScript" | "preferences" | "externalEditor" | "shortcuts" | "about"}` opens a dialog of the window the same
 way ("recovery" lets the person choose what to recover or discard, instead of you choosing for them; "newScript" and
 "externalEditor" let them name a script class or pick the program that opens scripts; "preferences" takes a `section`).
 `editor.screenshot {path?, overwrite?, panel?}` takes a picture of the whole editor window as the person sees it (UI,
@@ -935,8 +944,10 @@ the engine's modules and the game register, with each section's `schema`, the `v
 `project.setSettings {"section": "<Module>.<Name>", "value": {...}}` (or `"reset": true`) replaces one section's value,
 which the section checks first (a bad field changes nothing and is named). `project.setGameInfo {"title", "version",
 "company", "copyright", "icon"}` sets what exported games show of themselves (fields left out stay; `icon`: a texture of
-the project made from a PNG, JPEG, TGA or BMP file of at least 256 x 256 pixels, not a texture inside a model; the
-project's name keeps naming the save folder). These changes, like the start scene and the export settings, are undo steps that leave the scene saved, work while playing (they stay after `play.stop`), go into
+the project made from a PNG, JPEG, TGA or BMP file of at least 256 x 256 pixels, not a texture inside a model).
+`project.rename {"name"}` renames the project: its file, the exported executable and the folder players' saves go into,
+which keep their old names otherwise; the script module keeps its name, and `saves` in the answer names a folder of
+saves under the old name on this computer, which the renamed game no longer reads. These changes, like the start scene and the export settings, are undo steps that leave the scene saved, work while playing (they stay after `play.stop`), go into
 exported games, and keep the assets they name from being deleted. The project file is written in the background:
 `project.save` answers once it is written. When a write fails, `editor.status`' `project.fileState` is `"unwritten"`
 (`project.info`'s `fileError` says why): fix the cause and run `project.save`, because closing or switching the project

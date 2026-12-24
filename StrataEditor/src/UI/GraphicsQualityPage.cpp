@@ -499,7 +499,7 @@ namespace Strata
 				UI::ItemProbe::Record(data.Prefix + "CustomTooltip", true, 0, data.CustomTooltip);
 			}
 			// A drag or a text edit shows its value as it goes and runs the command once, when it ends.
-			if (result.Finished)
+			if (result.Finished && !result.Cancelled)
 				edited = index;
 			ImGui::PopID();
 		}
@@ -560,7 +560,7 @@ namespace Strata
 				ImGui::PushID(static_cast<int>(index));
 				const PropertyEditResult result = DrawPropertyWidget(row.Property, row.Value, *context.Context.GetActiveScene(), options);
 				ImGui::PopID();
-				if (result.Finished)
+				if (result.Finished && !result.Cancelled)
 					edited = index;
 			}
 			UI::EndPropertyTable();

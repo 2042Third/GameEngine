@@ -26,6 +26,7 @@
 #include <Strata/Scene/SceneSerializer.h>
 
 #include <chrono>
+#include <cmath>
 #include <set>
 #include <string>
 #include <thread>
@@ -974,6 +975,10 @@ TEST_SUITE("Editor.UI.Saves")
 		const std::string sceneName = editor.Context().GetEditScene()->GetName();
 		// Idle: no pill.
 		CHECK_FALSE(UI::ItemProbe::Find("Status.Saving").has_value());
+		// Places without the hints' text: the pill of a long scene name may cover the first of them.
+		editor.HoverSceneView();
+		const std::vector<std::string> places = editor.MeasureStatusPlaces(false);
+		const UI::ItemProbe::Item hints = UI::ItemProbe::Find("Status.KeyHints").value();
 		{
 			BackgroundGate gate;
 			// File > Save starts the save through the command runner.
@@ -985,6 +990,13 @@ TEST_SUITE("Editor.UI.Saves")
 			const std::string pill = editor.GetPillText("Status.Saving");
 			CHECK(pill.find("Saving '" + sceneName + "'") != std::string::npos);
 			CHECK(pill.find('%') != std::string::npos);
+			editor.HoverSceneView();
+			CHECK(editor.MeasureStatusPlaces(false) == places);
+			const std::optional<UI::ItemProbe::Item> hintsNow = UI::ItemProbe::Find("Status.KeyHints");
+			REQUIRE(hintsNow);
+			CHECK(hintsNow->Max.x == hints.Max.x);
+			CHECK(hints.Text.ends_with(hintsNow->Text));
+			CHECK(hintsNow->Min.x >= UI::ItemProbe::Find("Status.Saving")->Max.x);
 
 			// File > New Scene waits for it in the saving dialog; Cancel closes the dialog and gives up the new scene, never the
 			// save.
@@ -1012,6 +1024,51 @@ TEST_SUITE("Editor.UI.Saves")
 		CHECK_FALSE(editor.Context().HasSavesInFlight());
 		editor.Frames(1);
 		CHECK_FALSE(UI::ItemProbe::Find("Status.Saving").has_value());
+		editor.HoverSceneView();
+		CHECK(editor.MeasureStatusPlaces(false) == places);
+		CHECK(UI::ItemProbe::Find("Status.KeyHints")->Min.x == hints.Min.x);
+	}
+
+	TEST_CASE("In a narrow window the loading and saving pills say less instead of moving or shortening the pills that stay")
+	{
+		GatedJobSystem jobs;
+		// The window that is a little too narrow for the pill of a scene load with its full text beside the others.
+		float width = 0.0f;
+		{
+			HarnessEditor wide({ ImVec2(1600.0f, 900.0f), 1.0f }, WithFeatureProject("SaveNarrowMeasured"));
+			wide.Frames(3);
+			wide.FrameWith([&]() { REQUIRE(wide.Context().BeginOpenScene(wide.Context().GetSceneHandle())); });
+			const std::optional<UI::ItemProbe::Item> pill = UI::ItemProbe::Find("Status.Loading");
+			REQUIRE(pill.has_value());
+			REQUIRE(pill->Text.starts_with("Opening scene "));
+			width = std::floor(pill->Max.x + ImGui::GetStyle().WindowPadding.x - 4.0f);
+			REQUIRE(wide.FramesUntil([&]() { return !wide.Context().IsSceneLoading(); }));
+		}
+		HarnessEditor editor({ ImVec2(width, 700.0f), 1.0f }, WithFeatureProject("SaveNarrow"));
+		editor.Frames(3);
+		editor.Run("entity.create", { { "name", "Unsaved" } });
+		editor.Frames(2);
+		const std::vector<std::string> places = editor.MeasureStatusPlaces(false);
+		{
+			BackgroundGate gate;
+			editor.Run("scene.save", { { "wait", false } });
+			editor.Frames(1);
+			REQUIRE(editor.Context().HasSavesInFlight());
+			const std::string saving = editor.GetPillText("Status.Saving");
+			CHECK_MESSAGE(saving.starts_with("Saving "), saving);
+			CHECK_MESSAGE(saving.find(editor.Context().GetEditScene()->GetName()) == std::string::npos, saving);
+			CHECK_MESSAGE(saving.ends_with("%"), saving);
+			CHECK(editor.MeasureStatusPlaces(false) == places);
+			CHECK(UI::ItemProbe::Find("Status.Saving")->Max.x <= width);
+		}
+		REQUIRE(editor.FramesUntil([&]() { return !editor.Context().HasSavesInFlight(); }));
+
+		editor.FrameWith([&]() { REQUIRE(editor.Context().BeginOpenScene(editor.Context().GetSceneHandle())); });
+		const std::string opening = editor.GetPillText("Status.Loading");
+		CHECK_MESSAGE(opening.starts_with("Opening "), opening);
+		CHECK_MESSAGE(opening.find("scene") == std::string::npos, opening);
+		CHECK(editor.MeasureStatusPlaces(false) == places);
+		REQUIRE(editor.FramesUntil([&]() { return !editor.Context().IsSceneLoading(); }));
 	}
 
 	TEST_CASE("Closing the window while a save writes shows the saving dialog, also when the scene is unmodified meanwhile")

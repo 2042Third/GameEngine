@@ -8,6 +8,7 @@
 
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/Log.h>
+#include <Strata/Project/Project.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -115,10 +116,19 @@ namespace
 		return files;
 	}
 
-	// Checks that two directories hold the same files (ListFiles), naming the ones only one of them has.
-	void CheckSameFiles(const std::filesystem::path& expected, const std::filesystem::path& actual)
+	// Checks that two directories hold the same files (ListFiles), naming the ones only one of them has. `projectFile`: what
+	// the project file of `expected` is called in `actual`, when that is a copy with a name of its own.
+	void CheckSameFiles(const std::filesystem::path& expected, const std::filesystem::path& actual, const std::string& projectFile = {})
 	{
-		const std::vector<std::string> expectedFiles = ListFiles(expected);
+		std::vector<std::string> expectedFiles = ListFiles(expected);
+		if (!projectFile.empty())
+		{
+			std::string error;
+			const std::filesystem::path original = Project::FindProjectFile(expected, &error);
+			REQUIRE_MESSAGE(!original.empty(), error);
+			std::replace(expectedFiles.begin(), expectedFiles.end(), FileSystem::ToUTF8(original.filename()), projectFile);
+			std::sort(expectedFiles.begin(), expectedFiles.end());
+		}
 		const std::vector<std::string> actualFiles = ListFiles(actual);
 		std::vector<std::string> missing;
 		std::vector<std::string> extra;
@@ -188,16 +198,18 @@ TEST_SUITE("Editor.Samples")
 		const nlohmann::json opened = Tests::RunCommandToCompletion(harness.Context, harness.Commands, "project.openSample",
 			{ { "sample", "Tetris" }, { "directory", FileSystem::ToUTF8(copy) } });
 		CHECK(opened["sample"] == "Tetris");
-		CHECK(FileSystem::FromUTF8(opened["projectFile"].get<std::string>()) == copy / "Tetris.stproj");
+		// Called what its directory is called, as nobody said otherwise.
+		CHECK(opened["name"] == "My Tetris");
+		CHECK(FileSystem::FromUTF8(opened["projectFile"].get<std::string>()) == copy / "My Tetris.stproj");
 		REQUIRE(harness.Context.HasProject());
-		CHECK(harness.Context.GetProject()->GetProjectFile() == copy / "Tetris.stproj");
+		CHECK(harness.Context.GetProject()->GetProjectFile() == copy / "My Tetris.stproj");
 		// It opened like any project: its start scene is up, and it is the most recent project.
 		CHECK(harness.Context.GetSceneHandle() == harness.Context.GetProject()->GetConfig().StartScene);
 		CHECK(harness.Context.GetEditScene()->FindEntityByName("Well"));
 		const nlohmann::json recent = harness.Run("editor.recentProjects")["projects"];
 		REQUIRE_FALSE(recent.empty());
-		std::error_code error;
-		CHECK(std::filesystem::equivalent(FileSystem::FromUTF8(recent[0]["path"].get<std::string>()), copy / "Tetris.stproj", error));
+		CHECK(FileSystem::IsSameFile(FileSystem::FromUTF8(recent[0]["path"].get<std::string>()), copy / "My Tetris.stproj"));
+		CHECK(recent[0]["name"] == "My Tetris");
 
 		// The copy has the sample's files but not its local data; the sample is unchanged.
 		CHECK(FileSystem::IsRegularFile(copy / "Scripts" / "TetrisGame.cpp"));
@@ -206,10 +218,60 @@ TEST_SUITE("Editor.Samples")
 		CHECK(CountFiles(samples) == sampleFiles);
 		// Every other file: the sample's local data and the copy's own do not count.
 		REQUIRE(FileSystem::IsRegularFile(samples / "Tetris" / ".strata" / "Marker.txt"));
-		CheckSameFiles(samples / "Tetris", copy);
+		CheckSameFiles(samples / "Tetris", copy, "My Tetris.stproj");
 		// The copy starts with the sample's picture as its own, so the launcher's card of the copy shows it before a save.
 		CHECK(FileSystem::ReadBytes(copy / ".strata" / "Thumbnail.png") == FileSystem::ReadBytes(samples / "Tetris" / "Picture.png"));
 		harness.Context.CloseProject();
+	}
+
+	TEST_CASE("A copy of a sample is called what was asked for, in every place players and developers see a name")
+	{
+		const std::filesystem::path samples = CopySamples("SamplesNamed");
+		SamplesHarness harness(samples);
+		std::string error;
+		const Ref<Project> sample = Project::Load(samples / "Tetris" / "Tetris.stproj", &error);
+		REQUIRE_MESSAGE(sample, error);
+		REQUIRE_FALSE(sample->GetConfig().Game.Title.empty());
+
+		const std::filesystem::path copy = Tests::CreateTemporaryDirectory("SamplesNamedCopy") / "Folder";
+		const nlohmann::json opened = Tests::RunCommandToCompletion(harness.Context, harness.Commands, "project.openSample",
+			{ { "sample", "Tetris" }, { "directory", FileSystem::ToUTF8(copy) }, { "name", "Falling Blocks" } });
+		CHECK(opened["name"] == "Falling Blocks");
+		CHECK(FileSystem::FromUTF8(opened["projectFile"].get<std::string>()) == copy / "Falling Blocks.stproj");
+		CHECK_FALSE(FileSystem::Exists(copy / "Tetris.stproj"));
+		const ProjectConfig& config = harness.Context.GetProject()->GetConfig();
+		CHECK(config.Name == "Falling Blocks");
+		// The title follows the name; what the sample says of itself otherwise stays.
+		CHECK(config.Game.Title.empty());
+		CHECK(config.Game.Version == sample->GetConfig().Game.Version);
+		CHECK(config.StartScene == sample->GetConfig().StartScene);
+		// Its CMakeLists.txt names the script module.
+		CHECK(config.Scripts.ModuleName == sample->GetScriptModuleName());
+		harness.Context.CloseProject();
+
+		// Only the case differs: one file on some disks, two names on others.
+		const std::filesystem::path lower = Tests::CreateTemporaryDirectory("SamplesNamedLower") / "Copy";
+		Tests::RunCommandToCompletion(harness.Context, harness.Commands, "project.openSample",
+			{ { "sample", "Tetris" }, { "directory", FileSystem::ToUTF8(lower) }, { "name", "tetris" } });
+		CHECK(harness.Context.GetProject()->GetConfig().Name == "tetris");
+		CHECK(Project::FindProjectFile(lower, &error) == lower / "tetris.stproj");
+		harness.Context.CloseProject();
+
+		// A directory whose name no project can have leaves the sample's name.
+		const ProjectSample listed = ProjectSamples::List(samples)->front();
+		CHECK(ProjectSamples::GetDefaultName(listed, copy) == "Folder");
+		CHECK(ProjectSamples::GetDefaultName(listed, FileSystem::FromUTF8(FileSystem::ToUTF8(copy) + "/")) == "Folder");
+		CHECK(ProjectSamples::GetDefaultName(listed, copy / "CON") == "Tetris");
+		CHECK(ProjectSamples::Copy(listed, copy.parent_path() / "Bad", "a/b", &error).empty());
+		CHECK_FALSE(FileSystem::Exists(copy.parent_path() / "Bad"));
+
+		// A name whose file the sample has already (its own, of another project): the copy fails and leaves nothing behind.
+		REQUIRE(FileSystem::CreateDirectories(samples / "Tetris" / "Taken.stproj"));
+		REQUIRE(FileSystem::WriteText(samples / "Tetris" / "Taken.stproj" / "File.txt", "in the way"));
+		error.clear();
+		CHECK(ProjectSamples::Copy(listed, copy.parent_path() / "Taken", "Taken", &error).empty());
+		CHECK_FALSE(error.empty());
+		CHECK_FALSE(FileSystem::Exists(copy.parent_path() / "Taken"));
 	}
 
 	TEST_CASE("project.openSample refuses what it cannot do and changes nothing")
@@ -223,6 +285,15 @@ TEST_SUITE("Editor.Samples")
 		CHECK(result.ErrorKind == EditorCommandError::InvalidParameters);
 		CHECK(result.Error.find("Tetris") != std::string::npos);
 		CHECK_FALSE(FileSystem::Exists(root / "Pong"));
+
+		// Names no project can have.
+		for (const char* name : { "", "a/b", "Game.", "CON" })
+		{
+			CAPTURE(name);
+			result = harness.Execute("project.openSample", { { "sample", "Tetris" }, { "directory", FileSystem::ToUTF8(root / "Named") }, { "name", name } });
+			CHECK(result.ErrorKind == EditorCommandError::InvalidParameters);
+			CHECK_FALSE(FileSystem::Exists(root / "Named"));
+		}
 
 		// A directory with something in it.
 		REQUIRE(FileSystem::WriteText(root / "Taken" / "Notes.txt", "mine"));

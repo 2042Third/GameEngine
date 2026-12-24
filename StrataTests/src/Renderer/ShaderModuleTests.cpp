@@ -1,6 +1,8 @@
 #include <doctest/doctest.h>
 
+#include "Renderer/RayQueryShaders.h"
 #include "SpirvModule.h"
+#include "Strata/Core/FileSystem.h"
 #include "Strata/Renderer/EmbeddedShaders.h"
 #include "Strata/Renderer/SceneRenderData.h"
 #include "Strata/Renderer/SceneVertexLayouts.h"
@@ -9,10 +11,13 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -135,6 +140,10 @@ namespace
 		                              // pre-existing gap recorded in Docs/Roadmap.md's open items
 	};
 
+	// What the shaders that trace rays declare (Tests::c_RayQueryEntries), and no other.
+	constexpr uint32_t c_RayQueryKHR = 4472;
+	constexpr std::string_view c_RayQueryExtension = "SPV_KHR_ray_query";
+
 	// The extensions any embedded shader may declare.
 	constexpr std::string_view c_AllowedExtensions[] = {
 		"SPV_KHR_storage_buffer_storage_class", // Core since SPIR-V 1.3
@@ -158,6 +167,9 @@ namespace
 			case c_StorageImageExtendedFormats:
 				return "an extended storage format needs a fallback for devices without shaderStorageImageExtendedFormats "
 					"(SupportsExtendedStorageFormats), then a line here";
+			case c_RayQueryKHR:
+				return "a shader that traces rays needs a way without for devices without ray queries (SupportsRayQuery), then a line in "
+					"RayQueryShaders.h and in convert_shaders_to_metal.sh";
 			default:
 				return "only a capability every accepted device enables may be added to the allow-list";
 		}
@@ -410,12 +422,13 @@ TEST_SUITE("Renderer.ShaderModules")
 			bool extendedFormatsAllowed = false;
 			for (std::string_view entry : c_ExtendedFormatEntries)
 				extendedFormatsAllowed = extendedFormatsAllowed || entry == shader.Name;
+			const bool rayQueryAllowed = Tests::IsRayQueryShader(shader.Name);
 			for (const SpirvInstruction& instruction : shader.Instructions)
 			{
 				if (instruction.Opcode == Spirv::c_OpCapability && !instruction.Operands.empty())
 				{
 					const uint32_t capability = instruction.Operands[0];
-					bool allowed = capability == c_StorageImageExtendedFormats && extendedFormatsAllowed;
+					bool allowed = (capability == c_StorageImageExtendedFormats && extendedFormatsAllowed) || (capability == c_RayQueryKHR && rayQueryAllowed);
 					for (const AllowedCapability& entry : c_AllowedCapabilities)
 						allowed = allowed || entry.Capability == capability;
 					if (!allowed)
@@ -425,7 +438,7 @@ TEST_SUITE("Renderer.ShaderModules")
 				{
 					size_t words = 0;
 					const std::string extension = Spirv::ReadLiteralString(instruction.Operands, 0, words);
-					bool allowed = false;
+					bool allowed = extension == c_RayQueryExtension && rayQueryAllowed;
 					for (std::string_view entry : c_AllowedExtensions)
 						allowed = allowed || entry == extension;
 					if (!allowed)
@@ -464,6 +477,39 @@ TEST_SUITE("Renderer.ShaderModules")
 		CHECK(pushBlocks > 10);
 		CHECK(uniformBlocks > 10);
 		CHECK(temporalBlocks == 1);
+	}
+
+	TEST_CASE("The shaders that trace rays are the ones listed, and the Mac job leaves out exactly those")
+	{
+		std::vector<std::string> tracing;
+		for (const ParsedShader& shader : ParseEmbeddedShaders())
+		{
+			const bool traces = std::any_of(shader.Instructions.begin(), shader.Instructions.end(), [](const SpirvInstruction& instruction)
+			{
+				return instruction.Opcode == Spirv::c_OpCapability && !instruction.Operands.empty() && instruction.Operands[0] == c_RayQueryKHR;
+			});
+			if (traces)
+				tracing.emplace_back(shader.Name);
+		}
+		std::vector<std::string> listed(std::begin(Tests::c_RayQueryEntries), std::end(Tests::c_RayQueryEntries));
+		std::sort(tracing.begin(), tracing.end());
+		std::sort(listed.begin(), listed.end());
+		CHECK(tracing == listed);
+
+		const std::filesystem::path script = FileSystem::FromUTF8(STRATA_SOURCE_DIR) / ".github/scripts/convert_shaders_to_metal.sh";
+		const std::optional<std::string> text = FileSystem::ReadText(script);
+		REQUIRE(text);
+		const std::string_view opening = "\nc_RayQueryEntries=(\n";
+		const size_t begin = text->find(opening);
+		REQUIRE(begin != std::string::npos);
+		const size_t end = text->find("\n)", begin);
+		REQUIRE(end != std::string::npos);
+		std::istringstream entries(text->substr(begin + opening.size(), end - begin - opening.size()));
+		std::vector<std::string> leftOut;
+		for (std::string entry; entries >> entry;)
+			leftOut.push_back(entry);
+		std::sort(leftOut.begin(), leftOut.end());
+		CHECK(leftOut == listed);
 	}
 
 	TEST_CASE("The depth prepass's vertex shaders keep their position invariant")

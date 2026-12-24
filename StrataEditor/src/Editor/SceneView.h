@@ -177,7 +177,7 @@ namespace Strata
 		bool Focus(EditorContext& context, std::span<const Entity> entities);
 		// The view's first look at the active scene: a free view looks along the scene's primary camera (keeping its
 		// orientation when there is none), an axis view keeps its axis; both fit the scene's renderable content
-		// (EditorCamera::FitBounds). outPendingMeshes receives meshes that were still loading (placeholder boxes stood in for
+		// (EditorCamera::FitBounds) but for surroundings far larger than the rest (SceneBounds::GetContentBounds). outPendingMeshes receives meshes that were still loading (placeholder boxes stood in for
 		// them). False (camera unchanged) for a scene without active entities.
 		bool FrameScene(EditorContext& context, std::vector<AssetHandle>* outPendingMeshes = nullptr);
 

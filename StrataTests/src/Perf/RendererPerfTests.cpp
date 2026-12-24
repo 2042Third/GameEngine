@@ -178,7 +178,7 @@ namespace
 	// Global illumination asked at High (experimental) at 3840x2160 with the camera still and the GI settled, in the sun room (its
 	// sunlit patch and window) or the yard: the medians of GPU.RadianceCascades (the voxels' light, the probe cascades and the field) as `key`
 	// and of GPU.Opaque (the forward pass with the field's gather) as `key`.Opaque, on devices that write timestamps. `level`
-	// replaces the preset's global illumination (Ultra: High's and the near probes).
+	// replaces the preset's global illumination (Ultra: High's and the near probes; Low: its smaller field of larger voxels).
 	void MeasureGlobalIllumination4K(const std::string& key, bool yard, GlobalIlluminationLevel level = GlobalIlluminationLevel::High)
 	{
 		GPUContext gpu;
@@ -1019,6 +1019,14 @@ TEST_SUITE("PerfGPU.Renderer")
 		// yard 8.09 ms; main's binary 2026-12-15: 6.61 and 6.94 ms).
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoomUltra", false, GlobalIlluminationLevel::Ultra);
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KYardUltra", true, GlobalIlluminationLevel::Ultra);
+	}
+
+	TEST_CASE("Low global illumination's cost at 3840x2160")
+	{
+		// The High preset with Low's global illumination in the sun room: the layout graphics cards get that High's is too dear
+		// for. Measured on the reference machine, 2026-12-22, the medians of five runs: 1.20 ms, a quarter of High's 5.01, and
+		// the forward pass 1.71 ms against High's 1.26.
+		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIlluminationLow4K", false, GlobalIlluminationLevel::Low);
 	}
 
 	TEST_CASE("Global illumination's bounces' cost at 3840x2160")

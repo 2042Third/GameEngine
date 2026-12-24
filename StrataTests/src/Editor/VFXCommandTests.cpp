@@ -1002,6 +1002,21 @@ TEST_SUITE("Editor.VFX.Preview")
 		DebugDraw none;
 		VFXPreview::DrawGizmos(none, scene, std::span<const Entity>(&plain, 1), true);
 		CHECK(none.IsEmpty());
+
+		// A selected group larger than the scene's effects (which are searched in it then) draws the effects it holds, and only
+		// those.
+		std::vector<Entity> group = { plain };
+		for (int index = 0; index < 8; index++)
+			group.push_back(scene.CreateEntity("Member"));
+		const auto byHandle = [](const Entity& a, const Entity& b) { return a.GetHandle() < b.GetHandle(); };
+		std::sort(group.begin(), group.end(), byHandle);
+		DebugDraw without;
+		VFXPreview::DrawGizmos(without, scene, group, true);
+		CHECK(without.IsEmpty());
+		group.insert(std::upper_bound(group.begin(), group.end(), entity, byHandle), entity);
+		DebugDraw with;
+		VFXPreview::DrawGizmos(with, scene, group, true);
+		CHECK(with.GetLineCount() == withBounds.GetLineCount());
 	}
 }
 

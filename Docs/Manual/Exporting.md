@@ -17,8 +17,8 @@ explains how the engine does it.
 
 **File > Export Game...** (or the toolbar's **Export** button) opens the dialog:
 
-- **Directory**: the folder the game is written to, created if needed (**Browse...** picks one). It starts as `<project>
-  Build` beside the project's folder, and must lie outside the project, on a local drive.
+- **Directory**: the folder the game is written to, created if needed (**Browse...** picks one). It starts as
+  `<project's name> Build` beside the project's folder, and must lie outside the project, on a local drive.
 - The **window** the game opens, in pixels (1280 x 720 by default), and **Fullscreen** to start in fullscreen.
 - **Loading scene**: a scene the game shows while its start scene loads, such as a title card with a progress bar; None
   shows nothing but the window.
@@ -39,7 +39,7 @@ Folder** opens the game's folder. What fails is said in the dialog, with the rea
 
 ## What the folder holds
 
-The files are named after the project (here `MyGame`):
+The files are named after the project (here `MyGame`; **File > Project Settings... > Game > Rename...** changes the name):
 
 | File | What it is |
 | --- | --- |
@@ -67,6 +67,7 @@ Options on the command line, for players and for testing (`MyGame --help` lists 
 | `--windowed` | a window even when the game asks for fullscreen |
 | `--resolution 1920x1080` | a window of exactly these pixels |
 | `--quality low` (`medium`, `high`, `ultra`) | draws at that Graphics Quality preset for this run ([Graphics.md](Graphics.md)) |
+| `--no-ray-tracing` | draws as on a graphics card without ray tracing, to compare or to rule it out |
 | `--headless` | runs without a window or graphics, 60 frames a second, as a server would; it plays no sound |
 | `--frames 600`, `--seconds 10` | stops after that many frames, or seconds of game time |
 | `--screenshot shot.png` | with `--frames` or `--seconds`: saves the last frame |
@@ -102,7 +103,7 @@ The exported game keeps its save files, the players' controls and their graphics
 folder. Playing in the editor uses the project's own `.strata/Saves` folder instead. So testing in the editor never
 touches a player's saves, and the exported game on your own computer starts without the saves of your editor sessions.
 The folder's name is the project's name, not the game's title: changing the title or the company keeps the players'
-saves. [Saving.md](Saving.md) explains what goes into these folders.
+saves, renaming the project does not: the game then starts without the saves made under the old name. [Saving.md](Saving.md) explains what goes into these folders.
 
 ## Exporting again
 

@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <set>
 #include <utility>
 
@@ -118,6 +119,32 @@ namespace Strata::Tests::Perf
 		const size_t rank = (count * 95 + 99) / 100;
 		measurement.P95Ms = sorted[rank - 1];
 		return measurement;
+	}
+
+	double TimeWeightedPercentile(std::span<const double> valuesMs, std::span<const double> durationsMs, double fraction)
+	{
+		REQUIRE(valuesMs.size() == durationsMs.size());
+		std::vector<std::pair<double, double>> samples;
+		samples.reserve(valuesMs.size());
+		double total = 0.0;
+		for (size_t index = 0; index < valuesMs.size(); index++)
+		{
+			if (!std::isfinite(valuesMs[index]) || !std::isfinite(durationsMs[index]) || durationsMs[index] <= 0.0)
+				continue;
+			samples.emplace_back(valuesMs[index], durationsMs[index]);
+			total += durationsMs[index];
+		}
+		if (samples.empty())
+			return std::numeric_limits<double>::quiet_NaN();
+		std::sort(samples.begin(), samples.end());
+		double covered = 0.0;
+		for (const auto& [value, duration] : samples)
+		{
+			covered += duration;
+			if (covered >= total * fraction)
+				return value;
+		}
+		return samples.back().first; // The sum in sorted order may round below the total
 	}
 
 	Measurement Measure(std::string_view name, uint32_t warmup, uint32_t iterations, const std::function<void()>& function)

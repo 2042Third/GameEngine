@@ -4,6 +4,7 @@
 #include "Editor/EditorContext.h"
 #include "UI/BindingCapture.h"
 #include "UI/EditorFonts.h"
+#include "UI/FieldDrag.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/PropertyWidgets.h"
@@ -412,11 +413,17 @@ namespace Strata
 				{
 					const std::string zoneKey = ProbeKey(prefix + "DeadZone");
 					UI::PropertyLabel("Dead zone", "Values within it read 0; the rest is rescaled to reach 1 (round for sticks)", zoneKey);
-					float zone = m_EditKey == zoneKey ? m_EditDeadZone : action.DeadZone;
+					const float shownZone = m_EditKey == zoneKey ? m_EditDeadZone : action.DeadZone;
+					float zone = shownZone;
 					ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
 					ImGui::SliderFloat("##DeadZone", &zone, 0.0f, static_cast<float>(InputActionSet::c_MaxDeadZone), "%.2f", ImGuiSliderFlags_AlwaysClamp);
 					UI::ItemProbe::Record(zoneKey, true, 0, fmt::format("{:.2f}", zone));
-					if (ImGui::IsItemActive())
+					if (UI::FieldDrag::TrackLastItem(shownZone))
+					{
+						// The drag was taken back: the action's zone shows again.
+						m_EditKey.clear();
+					}
+					else if (ImGui::IsItemActive())
 					{
 						m_EditKey = zoneKey;
 						m_EditDeadZone = zone;

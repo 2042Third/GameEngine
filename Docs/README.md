@@ -45,7 +45,8 @@ Guides for people making games in the editor:
 - [Manual/Audio.md](Manual/Audio.md): sound: importing clips (formats, decompressed or streamed), the Audio Source and
   its 3D falloff, the listener, music, one-shots from scripts and the players' volume.
 - [Manual/Importing.md](Manual/Importing.md): bringing glTF models in, units and axes (exporting from Blender), the size
-  warning and its Scale buttons, exporting a model again while the editor runs, and import settings.
+  warning and its Scale buttons, exporting a model again while the editor runs (and when not to: adding animations to a
+  character you did not make), and import settings.
 - [Manual/Prefabs.md](Manual/Prefabs.md): making prefabs, placing instances, overrides (the prefab bar, the marks,
   Apply and Revert), how prefab changes reach instances, and unpacking.
 - [Manual/GameView.md](Manual/GameView.md): playing and testing in the editor: the Scene and Game views, resolutions,

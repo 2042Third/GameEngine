@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <unordered_map>
+#include <utility>
 
 namespace Strata
 {
@@ -61,9 +62,16 @@ namespace Strata
 		}
 		m_RecordCount++;
 		m_Version++;
-		// Recording after undoing discards the undone actions; a save point among them becomes unreachable.
+		// Recording after undoing discards the undone actions; a save point among them becomes unreachable. They are kept for as
+		// long as the new step may turn out to be none (CutRedo).
+		std::optional<CutRedo> cut;
 		if (m_Position < m_Entries.size())
 		{
+			cut.emplace();
+			for (size_t index = m_Position; index < m_Entries.size(); index++)
+				cut->Entries.push_back(std::move(m_Entries[index]));
+			if (m_SavedPosition != c_NoSavePoint && m_SavedPosition > m_Position)
+				cut->SavedOffset = m_SavedPosition - m_Position;
 			m_Entries.erase(m_Entries.begin() + static_cast<std::ptrdiff_t>(m_Position), m_Entries.end());
 			if (m_SavedPosition != c_NoSavePoint && m_SavedPosition > m_Position)
 				m_SavedPosition = c_NoSavePoint;
@@ -83,10 +91,14 @@ namespace Strata
 				m_Entries.pop_back();
 				m_Position--;
 				m_MergeBroken = true;
+				RestoreRedo(std::exchange(m_CutRedo, std::nullopt));
 			}
 			return;
 		}
 
+		if (cut)
+			cut->Step = m_NextSerial;
+		m_CutRedo = std::move(cut);
 		m_LastRecordedSerial = m_NextSerial;
 		m_Entries.push_back({ std::move(action), m_NextSerial++ });
 		m_Position = m_Entries.size();
@@ -106,6 +118,16 @@ namespace Strata
 			else if (m_SavedPosition != c_NoSavePoint)
 				m_SavedPosition--;
 		}
+	}
+
+	void UndoStack::RestoreRedo(std::optional<CutRedo> cut)
+	{
+		if (!cut || m_Position != m_Entries.size())
+			return;
+		for (Entry& entry : cut->Entries)
+			m_Entries.push_back(std::move(entry));
+		if (cut->SavedOffset && m_SavedPosition == c_NoSavePoint)
+			m_SavedPosition = m_Position + *cut->SavedOffset;
 	}
 
 	bool UndoStack::BeginGroup(std::string name)
@@ -131,7 +153,7 @@ namespace Strata
 		observers.swap(m_Observers);
 		Push(std::move(group));
 		m_Observers.swap(observers);
-		m_MergeBroken = true;
+		BreakMerge();
 		return true;
 	}
 
@@ -183,8 +205,20 @@ namespace Strata
 		}
 		m_Version++;
 		m_Position--;
-		m_MergeBroken = true;
+		BreakMerge();
 		NotifyApplied(*m_Entries[m_Position].Action, true);
+		return true;
+	}
+
+	bool UndoStack::DropLatest(std::string* outError)
+	{
+		std::optional<CutRedo> cut = m_CutRedo && m_CutRedo->Step == GetLatestSerial() ? std::exchange(m_CutRedo, std::nullopt) : std::nullopt;
+		if (!Undo(outError))
+			return false;
+		m_Entries.erase(m_Entries.begin() + static_cast<std::ptrdiff_t>(m_Position), m_Entries.end());
+		if (m_SavedPosition != c_NoSavePoint && m_SavedPosition > m_Position)
+			m_SavedPosition = c_NoSavePoint;
+		RestoreRedo(std::move(cut));
 		return true;
 	}
 
@@ -265,7 +299,7 @@ namespace Strata
 		if (m_SavedPosition != c_NoSavePoint && m_SavedPosition > *first)
 			m_SavedPosition = m_SavedPosition == m_Position ? *first + 1 : c_NoSavePoint;
 		m_Position = m_Entries.size();
-		m_MergeBroken = true;
+		BreakMerge();
 		m_Version++;
 		return true;
 	}
@@ -304,7 +338,7 @@ namespace Strata
 	void UndoStack::MarkSaved()
 	{
 		m_SavedPosition = m_Position;
-		m_MergeBroken = true;
+		BreakMerge();
 		m_Version++;
 	}
 
@@ -318,6 +352,9 @@ namespace Strata
 		if (point.Generation != m_Generation)
 			return;
 		m_Version++;
+		// What was on disk among the actions a drag cut off is not any more.
+		if (m_CutRedo)
+			m_CutRedo->SavedOffset.reset();
 		if (point.Serial == 0)
 		{
 			// The state before every action: still the front of the history unless a scene change was trimmed off it since.
@@ -351,7 +388,7 @@ namespace Strata
 		m_Entries.clear();
 		m_Position = 0;
 		m_SavedPosition = 0;
-		m_MergeBroken = true;
+		BreakMerge();
 		m_Version++;
 		m_Generation++;
 		m_SceneTrims = 0;

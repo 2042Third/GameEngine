@@ -76,8 +76,9 @@ endif()
 set(STRATA_TESTS_OF_PHYSICS "src/Physics/" "src/Perf/PhysicsPerfTests.cpp" "src/Perf/WorldPerfTests.cpp" "src/Scripting/ScriptPhysicsTests.cpp"
 	"src/Scripting/ScriptCollisionTests.cpp" "src/Scripting/ScriptJointTests.cpp" "src/Navigation/NavigationAgentTests.cpp")
 set(STRATA_TESTS_OF_AUDIO "src/Audio/" "src/Core/ApplicationAudioTests.cpp" "src/Scripting/ScriptAudioTests.cpp")
-set(STRATA_TESTS_OF_ANIMATION "src/Animation/" "src/Asset/GltfSkinImportTests.cpp" "src/Perf/AnimationPerfTests.cpp"
-	"src/Renderer/GPUAnimationTests.cpp" "src/Renderer/RenderSceneSkinTests.cpp" "src/Scripting/ScriptAnimationTests.cpp")
+set(STRATA_TESTS_OF_ANIMATION "src/Animation/" "src/Asset/GltfSkinImportTests.cpp" "src/Asset/ModelClipImportTests.cpp"
+	"src/Perf/AnimationPerfTests.cpp" "src/Renderer/GPUAnimationTests.cpp" "src/Renderer/RenderSceneSkinTests.cpp"
+	"src/Scripting/ScriptAnimationTests.cpp")
 set(STRATA_TESTS_OF_VFX "src/VFX/" "src/Scripting/ScriptEffectsTests.cpp")
 set(STRATA_TESTS_OF_NAVIGATION "src/Navigation/" "src/Perf/NavigationPerfTests.cpp" "src/Scripting/ScriptNavigationTests.cpp")
 # The window backend's (STRATA_WITH_GLFW): tests of real windows. A backend, not a module: the feature test needs no window.
@@ -162,6 +163,8 @@ if(TARGET StrataEditorUI)
 	add_dependencies(StrataTests StrataSamples)
 	# The effect presets' files too (vfx.create and vfx.addPreset read them where the editor finds them).
 	add_dependencies(StrataTests StrataPresets)
+	# And the scripts for Blender, which the editor looks for beside the program.
+	add_dependencies(StrataTests StrataBlenderScripts)
 endif()
 target_include_directories(StrataTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 # Its own precompiled header rather than one reused from the editor's libraries: reuse needs identical definitions, and
@@ -214,9 +217,9 @@ endif()
 set(STRATA_FEATURE_TEST_SUITES "FeatureTest,Editor.FeatureTest")
 
 # The suites without a CTest of their own run in shards, StrataTests.Core.<Shard> (label core; ctest -R StrataTests.Core
-# selects them all), so that ctest -j runs them side by side: CoreShards.json lists the shards and the suites that have
-# their own CTests, and Testing.Shards checks that every suite runs in exactly one. Suites ending in .Sweep run a sample of
-# their corruption sweep in their shard and all of it in StrataTests.Fuzz.
+# selects them all), so that ctest -j runs them side by side: CoreShards.json lists the shards, the suites that have their
+# own CTests and those only a tool runs (NamedRuns), and Testing.Shards checks that every suite is in exactly one. Suites
+# ending in .Sweep run a sample of their corruption sweep in their shard and all of it in StrataTests.Fuzz.
 set(STRATA_CORE_SHARDS_FILE "${CMAKE_CURRENT_SOURCE_DIR}/CoreShards.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${STRATA_CORE_SHARDS_FILE}")
 file(READ "${STRATA_CORE_SHARDS_FILE}" STRATA_CORE_SHARDS)
@@ -337,6 +340,12 @@ add_test(NAME StrataTests.GPU.GlobalIllumination
 	COMMAND StrataTests --test-suite=GPU.SceneRenderer.GlobalIllumination* --no-intro=true
 	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
 set_tests_properties(StrataTests.GPU.GlobalIllumination PROPERTIES LABELS "gpu")
+# The device as on a graphics card without ray tracing, which no machine these tests run on may be: what the renderer, the
+# structures and the statistics do there.
+add_test(NAME StrataTests.GPU.NoRayTracing
+	COMMAND StrataTests --test-suite=GPU.Renderer,GPU.Renderer.AccelerationStructures,GPU.Editor.Viewport --no-ray-tracing --no-intro=true
+	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
+set_tests_properties(StrataTests.GPU.NoRayTracing PROPERTIES LABELS "gpu")
 
 # The Dock icon (Platform.DockIcon) needs the window server but no GPU: a test of its own on the Mac, labelled gpu like the
 # other tests that need a display.
@@ -394,9 +403,10 @@ endif()
 set_tests_properties(StrataTools.LTCTable PROPERTIES LABELS "tools" TIMEOUT 120)
 
 # The perf lock (Tools/PerfLock.py) gives the commands it runs its standard streams and ends with their exit codes, also
-# a windowed program's on Windows (the editor and the runtime are ones), and serves its waiters and the build semaphore's
-# in a fair queue (arrival, priority, promotion, dead tickets, a fifth build), and never lets a command outlive its lock:
-# under private locks that wait for no measurement, with short times.
+# a windowed program's on Windows (the editor and the runtime are ones), runs builds below the normal CPU priority and
+# what is timed at it, serves its waiters and the build semaphore's in a fair queue (arrival, priority, promotion, dead
+# tickets, a fifth build), and never lets a command outlive its lock: under private locks that wait for no measurement,
+# with short times.
 if(Python3_Interpreter_FOUND)
 	add_test(NAME StrataTools.PerfLock
 		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/PerfLock.py" --selftest)
@@ -405,6 +415,16 @@ else()
 		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.PerfLock" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
 endif()
 set_tests_properties(StrataTools.PerfLock PROPERTIES LABELS "tools" TIMEOUT 300)
+
+# The perf budgets' tool (Tools/PerfStability.py) proposes budgets by the guide's rules: they only go down, for counts too.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.PerfStability
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/PerfStability.py" --selftest)
+else()
+	add_test(NAME StrataTools.PerfStability
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.PerfStability" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.PerfStability PROPERTIES LABELS "tools" TIMEOUT 120)
 
 # The soak tool (Tools/Soak.py) samples a running program's memory, handles and perf log and reports what grows and whether
 # the device was lost: checked against stand-in programs that stay flat, leak and lose the device, and one that runs past
@@ -417,6 +437,64 @@ else()
 		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.Soak" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
 endif()
 set_tests_properties(StrataTools.Soak PROPERTIES LABELS "tools" TIMEOUT 120)
+
+# The tool of CI's second GPU driver job (Tools/SecondGPU.py) reads its list, goes on after a case that crashes or hangs,
+# and fails on new failures, on known ones that pass and on names nothing has any more: against a stand-in for StrataTests.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.SecondGPU
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/SecondGPU.py" --selftest)
+else()
+	add_test(NAME StrataTools.SecondGPU
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.SecondGPU" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.SecondGPU PROPERTIES LABELS "tools" TIMEOUT 120)
+
+# The two ends that stand-in leaves out, with StrataTests itself and no device: the tool reads what StrataTests prints of cases
+# with known results (src/Testing/SecondGPUTraceCases.cpp), and the job's list names only suites and cases there are, so that
+# whoever renames one renames it there. A build without some module or the editor lacks cases the list names.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.SecondGPUTrace
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/SecondGPU.py" trace --tests "$<TARGET_FILE:StrataTests>")
+	set_tests_properties(StrataTools.SecondGPUTrace PROPERTIES LABELS "tools" TIMEOUT 120)
+	if(STRATA_TESTS_HAVE_EVERY_MODULE AND STRATA_WITH_GLFW AND TARGET StrataEditorUI)
+		add_test(NAME StrataTools.SecondGPUList
+			COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/SecondGPU.py" names --tests "$<TARGET_FILE:StrataTests>")
+		set_tests_properties(StrataTools.SecondGPUList PROPERTIES LABELS "tools" TIMEOUT 120)
+	endif()
+endif()
+
+# The reader of CI's results (Tools/CIStatus.py) keeps that informational job apart from the jobs that decide.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.CIStatus
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/CIStatus.py" selftest)
+else()
+	add_test(NAME StrataTools.CIStatus
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.CIStatus" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.CIStatus PROPERTIES LABELS "tools" TIMEOUT 120)
+
+# The reference pictures' tool (Tools/ReferencePictures.py) runs the suite ReferencePictures, which no CTest does, with what its
+# options ask for, and says which sheets were made: checked against a stand-in for StrataTests.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.ReferencePictures
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/ReferencePictures.py" --selftest)
+else()
+	add_test(NAME StrataTools.ReferencePictures
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.ReferencePictures" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.ReferencePictures PROPERTIES LABELS "tools" TIMEOUT 120)
+
+# The scripts for Blender (Blender/): what they decide without Blender (reading models, rates, legs, names, differences, the
+# corrections of "Spread This Change"), and that every one of them compiles. Tools/CheckBlender.py run checks them in real
+# Blenders, by hand: no test depends on one.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.BlenderScripts
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/CheckBlender.py" selftest)
+else()
+	add_test(NAME StrataTools.BlenderScripts
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.BlenderScripts" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.BlenderScripts PROPERTIES LABELS "tools" TIMEOUT 120)
 
 # The Showcase's effects' textures (Tools/GenerateVFXTextures.py needs only Python and the source tree, so every build that
 # runs CTest checks them): the committed ones equal what it writes (by their pixels) and their import settings (.meta)
@@ -568,6 +646,18 @@ if(TARGET StrataEditor)
 			"-DEXPECTED_OUTPUT=Screenshot failed: Image is empty"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/ExpectFailure.cmake"
 		WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataEditor>")
+	# --no-ray-tracing makes the device as on a graphics card without ray tracing, which the log says.
+	add_test(NAME StrataEditor.NoRayTracing
+		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:StrataEditor>"
+			"-DARGUMENTS=--headless|--no-automation|--frames|3|--no-ray-tracing" "-DEXPECT=Ray tracing is switched off (--no-ray-tracing)"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
+	set_tests_properties(StrataEditor.NoRayTracing PROPERTIES LABELS "gpu" TIMEOUT 60)
+	# Without it the editor asks for ray tracing: a card that has none says something else.
+	add_test(NAME StrataEditor.RayTracingByDefault
+		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:StrataEditor>"
+			"-DARGUMENTS=--headless|--no-automation|--frames|3" "-DEXPECT=Graphics device: " "-DREJECT=Ray tracing is switched off"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
+	set_tests_properties(StrataEditor.RayTracingByDefault PROPERTIES LABELS "gpu" TIMEOUT 60)
 	# Without --frames a headless editor runs until editor.quit (here at the end of its script); a quit that does not
 	# close it runs into the timeout.
 	add_test(NAME StrataEditor.QuitScript
@@ -685,6 +775,13 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DEXPECT_PATHS=${STRATA_EXPORT_TEST_DIR}/BuildIdentity/SmokeGame.png|${STRATA_EXPORT_TEST_DIR}/BuildIdentity/SmokeGame.stgame"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataRuntime.Identity PROPERTIES FIXTURES_REQUIRED StrataExportedGame)
+	# The fourth was exported after project.rename: its program and files have the new name, its title is the one it was given.
+	add_test(NAME StrataRuntime.Renamed
+		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/BuildRenamed/Renamed Smoke${CMAKE_EXECUTABLE_SUFFIX}"
+			"-DARGUMENTS=--headless|--frames|30" "-DEXPECT=Smoke Adventure 2.0.1 (Strata "
+			"-DEXPECT_PATHS=${STRATA_EXPORT_TEST_DIR}/BuildRenamed/Renamed Smoke.stgame|${STRATA_EXPORT_TEST_DIR}/BuildRenamed/Renamed Smoke.stpak"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
+	set_tests_properties(StrataRuntime.Renamed PROPERTIES FIXTURES_REQUIRED StrataExportedGame)
 	set_tests_properties(StrataRuntime.Smoke PROPERTIES FIXTURES_REQUIRED StrataExportedGame)
 	# The exported game's executable (the runtime, stamped with the game's version: PEResources) carries the strata mark as
 	# its icon when the game has none (StrataRuntime.rc.in), and the game's icon and version information when it has them,
@@ -829,11 +926,19 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DEXPECTED_OUTPUT=--quality needs a window"
 			-DEXPECTED_RESULT=3 -P "${CMAKE_CURRENT_SOURCE_DIR}/ExpectFailure.cmake")
 	set_tests_properties(StrataRuntime.QualityHeadless PROPERTIES FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
+	# This run also says that games ask for ray tracing without --no-ray-tracing (StrataRuntime.NoRayTracing).
 	add_test(NAME StrataRuntime.Quality
 		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/Build/SmokeGame${CMAKE_EXECUTABLE_SUFFIX}"
-			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--quality|ultra" "-DEXPECT=Graphics quality: Ultra (--quality)"
+			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--quality|ultra"
+			"-DEXPECT=Graphics quality: Ultra (--quality)|Graphics device: " "-DREJECT=Ray tracing is switched off"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataRuntime.Quality PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
+	# --no-ray-tracing makes the device as on a graphics card without ray tracing, which its log says.
+	add_test(NAME StrataRuntime.NoRayTracing
+		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/Build/SmokeGame${CMAKE_EXECUTABLE_SUFFIX}"
+			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--no-ray-tracing" "-DEXPECT=Ray tracing is switched off (--no-ray-tracing)"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
+	set_tests_properties(StrataRuntime.NoRayTracing PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
 	# In a window the perf log also times rendering and presenting, and its Renderer columns count the device's frames,
 	# submissions and swapchains while the frame pacing holds at most its two frames' queries (Tools/Soak.py reads them).
 	add_test(NAME StrataRuntime.PerfLogWindowed
@@ -906,6 +1011,11 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 		COMMAND "${CMAKE_COMMAND}" "-DRUN_AND_EXPECT=${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpectTimeout.cmake")
 	set_tests_properties(StrataEditor.RunAndExpectTimeout PROPERTIES LABELS "feature" TIMEOUT 100)
+	# And its rejected texts (StrataEditor.RayTracingByDefault relies on them).
+	add_test(NAME StrataEditor.RunAndExpectReject
+		COMMAND "${CMAKE_COMMAND}" "-DRUN_AND_EXPECT=${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpectReject.cmake")
+	set_tests_properties(StrataEditor.RunAndExpectReject PROPERTIES LABELS "feature" TIMEOUT 60)
 
 	# The pictures the editor takes by command, of a copy of the feature project of its own (the run above changes its copy),
 	# in a window of a fixed size (--window-size): editor.screenshot of the window and of the Inspector, and viewport.capture
@@ -1171,13 +1281,14 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DEXPECT=Command script finished (" -P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataEditor.ShowcaseRender PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataShowcaseExport)
 	# The tours' frames (Release and Dist, PerfGPU.Samples): the Open World at 1920 x 1080 and the showcase at 2560 x 1440,
-	# High and Ultra, each exported game started once per attempt, their metrics provisional while the reference machine is
-	# away (StrataTests/Perf/Budgets.json).
+	# High and Ultra, each exported game started once per attempt; and the First Person Kit's demo at High, at 3840 x 2160 with
+	# global illumination and at 2560 x 1440, whose games the tests export themselves (Perf/FirstPersonDemo.h). The timeout
+	# leaves room for that export's own 20 minutes and for every metric's three attempts, so the test reports what hung.
 	add_test(NAME StrataTests.PerfGPU.Samples
 		COMMAND StrataTests --test-suite=PerfGPU.Samples* --no-intro=true
 		CONFIGURATIONS Release Dist
 		WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
-	set_tests_properties(StrataTests.PerfGPU.Samples PROPERTIES LABELS "perf;gpu" RUN_SERIAL TRUE
+	set_tests_properties(StrataTests.PerfGPU.Samples PROPERTIES LABELS "perf;gpu" RUN_SERIAL TRUE TIMEOUT 3600
 		FIXTURES_REQUIRED "StrataOpenWorldExport;StrataShowcaseExport;StrataPerfResults"
 		ENVIRONMENT "STRATA_OPEN_WORLD_GAME=${STRATA_OPEN_WORLD_DIR}/Build/OpenWorld${CMAKE_EXECUTABLE_SUFFIX};STRATA_SHOWCASE_GAME=${CMAKE_CURRENT_BINARY_DIR}/Samples/Showcase/$<CONFIG>/Build/Showcase${CMAKE_EXECUTABLE_SUFFIX}")
 	# The Third-Person Adventure: the main menu's Play loads the course (Game::LoadScene); the robot walks where the camera looks

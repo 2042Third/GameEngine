@@ -33,6 +33,7 @@ namespace Strata
 		deviceSpecification.ApplicationName = name;
 		deviceSpecification.Headless = m_Window == nullptr;
 		deviceSpecification.PresentationWindow = m_Window;
+		deviceSpecification.RayTracing = m_Specification.RayTracing;
 #if defined(ST_DEBUG)
 		deviceSpecification.EnableValidation = m_Specification.Validation.value_or(true);
 #else

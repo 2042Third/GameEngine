@@ -1,5 +1,7 @@
 #include "Editor/EditorContext.h"
 
+#include "Editor/Blender/BlenderJob.h"
+#include "Editor/Blender/BlenderProgram.h"
 #include "Editor/CommandJournal.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/Commands/ViewLayoutCommands.h"
@@ -9,6 +11,7 @@
 #include "Editor/ExternalEditor.h"
 #include "Editor/GameExport.h"
 #include "Editor/InputSequence.h"
+#include "Editor/ModelClipEdit.h"
 #include "Editor/PrefabEditMode.h"
 #include "Editor/ProjectSamples.h"
 #include "Editor/ProjectThumbnail.h"
@@ -54,6 +57,7 @@
 #include <algorithm>
 #include <unordered_set>
 #include <limits>
+#include <mutex>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -149,8 +153,10 @@ namespace Strata
 		  m_Preferences(CreateScope<EditorPreferences>(GetSettingsRegistry(), specification.PreferencesFile, specification.EditorSettingsFile,
 			  [this](const std::string& error) { OnPreferencesWritten(error); })),
 		  m_ExternalEditor(CreateScope<ExternalEditorLauncher>(*m_Preferences)),
-		  m_RecentProjects(specification.RecentProjectsFile, specification.RecentProjectsReadOnly), m_NavMesh(CreateScope<EditorNavMesh>()),
-		  m_RoomHaze(CreateScope<RoomHazeWatch>())
+		  m_BlenderPrograms(CreateScope<BlenderPrograms>(*m_Preferences, specification.Blenders)),
+		  m_BlenderJobs(CreateScope<BlenderJobs>(Blender::GetUserResourcesDirectory())),
+		  m_RecentProjects(specification.RecentProjectsFile, specification.RecentProjectsReadOnly), m_ModelClipEdits(CreateScope<ModelClipEditQueue>()),
+		  m_NavMesh(CreateScope<EditorNavMesh>()), m_RoomHaze(CreateScope<RoomHazeWatch>())
 	{
 		ActivateBuiltinAssets();
 		if (specification.ToolchainEnvironment)
@@ -267,6 +273,56 @@ namespace Strata
 	// Project
 	////////////////////////////////////////////////////////////////////////////////
 
+	// Shared by the main thread and the write that runs (one at a time: SettingsFileWriter).
+	struct EditorContext::ProjectFileOnDisk
+	{
+		explicit ProjectFileOnDisk(std::filesystem::path file)
+			: m_Path(std::move(file))
+		{
+		}
+
+		std::filesystem::path Get() const
+		{
+			const std::scoped_lock lock(m_Mutex);
+			return m_Path;
+		}
+
+		// Whether the project's file may be called this: nothing is there, or the project's own file. Decided while no move is
+		// half done: the file's old name would read as another file's.
+		bool IsFree(const std::filesystem::path& file) const
+		{
+			const std::scoped_lock lock(m_Mutex);
+			return file == m_Path || !FileSystem::Exists(file) || FileSystem::IsSameFile(file, m_Path);
+		}
+
+		// Moves the file to its project's new name, so that its directory never holds two project files: at once when it is
+		// there already. Refuses to replace another file. A file that is gone (deleted outside the editor) leaves nothing to
+		// move: the write makes the new one.
+		bool MoveTo(const std::filesystem::path& file, std::string* outError)
+		{
+			const std::scoped_lock lock(m_Mutex);
+			if (m_Path == file)
+				return true;
+			if (FileSystem::Exists(file) && !FileSystem::IsSameFile(file, m_Path))
+			{
+				if (outError)
+					*outError = fmt::format("'{}' already exists", FileSystem::ToUTF8(file));
+				return false;
+			}
+			if (FileSystem::Exists(m_Path) && !FileSystem::Rename(m_Path, file))
+			{
+				if (outError)
+					*outError = fmt::format("Could not rename '{}' to '{}' (is it open in another program?)", FileSystem::ToUTF8(m_Path), FileSystem::ToUTF8(file.filename()));
+				return false;
+			}
+			m_Path = file;
+			return true;
+		}
+	private:
+		mutable std::mutex m_Mutex;
+		std::filesystem::path m_Path;
+	};
+
 	bool EditorContext::CreateProject(const std::filesystem::path& directory, const std::string& name, std::string_view templateId, std::string* outError)
 	{
 		if (!ProjectTemplates::Find(templateId))
@@ -313,7 +369,34 @@ namespace Strata
 			return;
 		// The snapshot: a copy of the project's small in-memory values, serialized and written on the writer's job.
 		Ref<const Project> snapshot = CreateRef<Project>(*m_Project);
-		m_ProjectFileWriter->Submit([snapshot](std::string* outError) { return snapshot->Save(outError); });
+		m_ProjectFileWriter->Submit([snapshot, onDisk = m_ProjectFileOnDisk](std::string* outError)
+		{
+			return onDisk->MoveTo(snapshot->GetProjectFile(), outError) && snapshot->Save(outError);
+		});
+	}
+
+	bool EditorContext::SetProjectIdentity(const ProjectIdentity& identity, std::string* outError)
+	{
+		if (!m_Project)
+		{
+			if (outError)
+				*outError = "No project is open";
+			return false;
+		}
+		if (!IsProjectFileFree(identity.File))
+		{
+			if (outError)
+				*outError = fmt::format("'{}' already exists", FileSystem::ToUTF8(identity.File));
+			return false;
+		}
+		m_Project->SetIdentity(identity);
+		SaveProjectFile();
+		return true;
+	}
+
+	bool EditorContext::IsProjectFileFree(const std::filesystem::path& projectFile) const
+	{
+		return !m_ProjectFileOnDisk || m_ProjectFileOnDisk->IsFree(projectFile);
 	}
 
 	SettingsFileState EditorContext::GetProjectFileState() const
@@ -338,7 +421,7 @@ namespace Strata
 
 	bool EditorContext::HasSavesInFlight() const
 	{
-		return m_DocumentSaver.IsBusy() || (m_ProjectFileWriter && m_ProjectFileWriter->IsBusy()) || m_Preferences->IsWriting();
+		return m_DocumentSaver.IsBusy() || m_ModelClipEdits->IsBusy() || (m_ProjectFileWriter && m_ProjectFileWriter->IsBusy()) || m_Preferences->IsWriting();
 	}
 
 	bool EditorContext::HasUnwrittenPreferences() const
@@ -359,6 +442,17 @@ namespace Strata
 
 	void EditorContext::OnProjectFileWritten(const std::string& error)
 	{
+		// A renamed project keeps its place in the recent projects, under its new name and file once the file is there: also when
+		// the write failed after it moved the file, which then holds the old name still.
+		const std::filesystem::path onDisk = m_ProjectFileOnDisk->Get();
+		const std::string name = error.empty() ? m_Project->GetConfig().Name : m_ListedProject.Name;
+		if (onDisk != m_ListedProject.File || name != m_ListedProject.Name)
+		{
+			m_RecentProjects.Remove(m_ListedProject.File);
+			m_RecentProjects.Add(name, onDisk);
+			m_ListedProject.Name = name;
+			m_ListedProject.File = onDisk;
+		}
 		if (error.empty())
 			return;
 		const std::string file = FileSystem::ToUTF8(m_Project->GetProjectFile().filename());
@@ -402,6 +496,8 @@ namespace Strata
 		// The blank scene CloseProject left took the layers and fixed rate of no project. It stays the edited scene when the
 		// project has no start scene or it cannot be opened, so it takes this project's now.
 		ApplyProjectLayers();
+		m_ProjectFileOnDisk = CreateRef<ProjectFileOnDisk>(m_Project->GetProjectFile());
+		m_ListedProject = m_Project->GetIdentity();
 		m_ProjectFileWriter = CreateScope<SettingsFileWriter>([this](const std::string& error) { OnProjectFileWritten(error); });
 
 		// The editor camera and viewport settings continue where they were when the project was last closed.
@@ -630,6 +726,7 @@ namespace Strata
 		// Saves in flight are written and published before anything of the project goes: closing never loses one. Through
 		// commands and the UI the project closes only once they ended, so this blocks only when the editor goes away.
 		m_DocumentSaver.FinishAll();
+		m_ModelClipEdits->FinishAll(*this);
 		// Recordings of the project's animators are of no other project.
 		m_AnimationDebugger.Clear();
 		// So is a write of the project file: the only path that may write it on the main thread (a write that has not started
@@ -690,6 +787,7 @@ namespace Strata
 		if (hadProject)
 			m_Viewport.ResetState();
 		CloseScriptEngine();
+		m_BlenderJobs->CancelAll();
 		// Before the asset manager: its reads use the manager.
 		m_Thumbnails.reset();
 		m_ProjectThumbnail->Cancel();
@@ -709,6 +807,7 @@ namespace Strata
 			if (Project::GetActive() == m_Project)
 				Project::SetActive(nullptr);
 			m_ProjectFileWriter.reset();
+			m_ProjectFileOnDisk.reset();
 			m_Project.reset();
 			m_ProjectGeneration++;
 			// The scene that stays takes the layers and fixed rate of no project.
@@ -2107,6 +2206,24 @@ namespace Strata
 
 	bool EditorContext::Undo(std::string* outError)
 	{
+		if (!CheckUndo(outError))
+			return false;
+		const bool undone = m_UndoStack.Undo(outError);
+		PruneSelection();
+		return undone;
+	}
+
+	bool EditorContext::DropLatestStep(std::string* outError)
+	{
+		if (!CheckUndo(outError))
+			return false;
+		const bool dropped = m_UndoStack.DropLatest(outError);
+		PruneSelection();
+		return dropped;
+	}
+
+	bool EditorContext::CheckUndo(std::string* outError) const
+	{
 		// Play runs a copy of the edited scene: a step of the edited scene waits until play stops, while an asset document's
 		// (a material's values) is the running game's too.
 		if (std::string waiting = DescribeWaitForPlay(false); !waiting.empty())
@@ -2116,11 +2233,7 @@ namespace Strata
 			return false;
 		}
 		// While a scene is being opened the edited scene, and its history, are read-only.
-		if (!CheckSceneEditable(outError))
-			return false;
-		const bool undone = m_UndoStack.Undo(outError);
-		PruneSelection();
-		return undone;
+		return CheckSceneEditable(outError);
 	}
 
 	bool EditorContext::Redo(std::string* outError)
@@ -2154,8 +2267,8 @@ namespace Strata
 		const EditorAction* step = redo ? m_UndoStack.GetRedoAction() : m_UndoStack.GetLatestAction();
 		if (!IsPlaying() || !step || step->AppliesWhilePlaying())
 			return {};
-		return fmt::format("{} of '{}' waits until play stops: while the game plays, only edits of materials, effects, animation controllers and clip "
-			"setups, which the game shows at once, are {}", redo ? "Redo" : "Undo", step->GetName(), redo ? "redone" : "undone");
+		return fmt::format("{} of '{}' waits until play stops: while the game plays, only edits of materials, effects, animation controllers, clip "
+			"setups and models' clips, which the game shows at once, are {}", redo ? "Redo" : "Undo", step->GetName(), redo ? "redone" : "undone");
 	}
 
 	bool EditorContext::CanUndoTo(size_t position) const
@@ -2926,9 +3039,12 @@ namespace Strata
 		}
 		// Saves written in the background are published (and their completions run) between frames.
 		m_DocumentSaver.Update();
+		m_ModelClipEdits->Update(*this);
 		if (m_ProjectFileWriter)
 			m_ProjectFileWriter->Update();
 		m_Preferences->Update();
+		m_BlenderPrograms->Update();
+		m_BlenderJobs->Update();
 		// The asset scan or the project's migration ended: what waited for them goes on (the start scene, the script usage scan).
 		UpdateProjectMigration(false);
 		FinishAssetScan();
@@ -3125,6 +3241,14 @@ namespace Strata
 	// Editor services
 	////////////////////////////////////////////////////////////////////////////////
 
+	std::optional<std::filesystem::path> EditorContext::GetDefaultPlayerDataDirectory()
+	{
+		// The editor's own data directory is one of them; a game's would be created by asking for it.
+		if (const std::optional<std::filesystem::path> own = Platform::FindUserDataDirectory("Strata"))
+			return own->parent_path();
+		return std::nullopt;
+	}
+
 	std::filesystem::path EditorContext::GetSamplesDirectory() const
 	{
 		return m_Specification.SamplesDirectory.empty() ? ProjectSamples::GetDefaultDirectory() : m_Specification.SamplesDirectory;
@@ -3138,6 +3262,16 @@ namespace Strata
 	std::filesystem::path EditorContext::GetDefaultPresetsDirectory()
 	{
 		return Platform::GetExecutableDirectory() / "Presets";
+	}
+
+	std::filesystem::path EditorContext::GetBlenderScriptsDirectory() const
+	{
+		return m_Specification.BlenderScriptsDirectory.empty() ? GetDefaultBlenderScriptsDirectory() : m_Specification.BlenderScriptsDirectory;
+	}
+
+	std::filesystem::path EditorContext::GetDefaultBlenderScriptsDirectory()
+	{
+		return Platform::GetExecutableDirectory() / "Blender";
 	}
 
 	void EditorContext::SetStatusProvider(const std::string& section, StatusProvider provider, StatusProvider compactProvider)

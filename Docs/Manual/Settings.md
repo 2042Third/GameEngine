@@ -15,9 +15,14 @@ This guide is for people working in the editor; how the engine keeps them is in 
 **File > Project Settings...** opens a panel beside the Scene view. A list of pages on the left (type in its search field
 to find a page or a field), the selected page on the right:
 
-- **Game**: the scene the game starts with, and the scene it plays while that one loads in the exported game (a loading
-  screen). Pick each from the project's scenes. Below them, who the game is: its **Title** (shown in the exported game's
-  window bar and in its messages; empty uses the project's name), its **Version** (such as `1.0.0`: up to four numbers
+- **Game**, first its **Project Name**, with **Rename...**: the name is the project file's, the exported game's and the
+  one of the folder its players' saves, options and controls go into. When this computer has saves of the exported game
+  under the old name, the dialog says where they are: the renamed game starts without them, unless you rename that folder
+  too.
+- **Game**, below the name: the scene the game starts with, and the scene it plays while that one loads in the exported
+  game (a loading screen). Pick each from the project's scenes. Then who the game is: its **Title** (shown in the exported
+  game's window bar and in its messages; while it is empty the field shows the project's name in grey, which the game
+  uses), its **Version** (such as `1.0.0`: up to four numbers
   separated by dots), the **Company** that makes it and a **Copyright** line, and its **Icon**: a texture of the project
   made from a PNG, JPEG, TGA or BMP image, at least 256 x 256 pixels and square (a narrower image is centered on
   transparent pixels). A texture inside a model cannot be the icon: import its image as a texture of its own. The
@@ -139,6 +144,14 @@ them back on the same page. **Close** or Escape closes the window.
 
 - **External Editor** (also **Scripts > External Editor...**): the program that opens your script files, from the
   Problems panel, crash reports and New Script. See [Your code editor](Scripting.md#your-code-editor).
+- **Blender**: the Blender that Strata opens your characters in to change their animations. Strata looks for one when you
+  open the page and uses the newest it finds, which needs to be 4.5 or newer; click another in the list to use that one.
+  If yours is somewhere else, name it under **Another Blender** (the program, Blender.app or the folder it is in; a path copied
+  from the file manager works with its quotes) or pick it with **Browse...**. **Search Again** looks for one you installed
+  meanwhile. On Linux, prefer the download from
+  [blender.org](https://www.blender.org/download/) to the Flatpak or Snap, which may not be allowed to read your project. The
+  environment variable `STRATA_BLENDER` wins over this setting: while it is set, the page shows the program it names, and you
+  choose here again once you removed it and restarted Strata.
 - **Interface**: the size of the editor's interface, as a percentage of the size Strata picks for your display
   (**Automatic**). It changes at once and holds when you move the window to another display. Starting the editor with
   `--ui-scale` overrides it for that session. It sizes the editor only, not the game you play in it.
