@@ -2964,7 +2964,11 @@ of Strata's own) build on the blend tasks above; each family registers from its 
   of the extent of one line make no triangles and blend along the line. `CalculateWeights` gives the barycentric weights
   of the triangle holding the point (one source within 1e-4 of a vertex) or, outside, those of its projection onto the
   nearest hull edge; `BlendSpaceWeights` chains them as two blends (`Weight01`, `Weight12`; the shares sum to 1). The
-  three sources are synchronized through the blend of their tracks. A source without a pose stands as the rest (or zero)
+  three sources are synchronized through the blend of their tracks. `KeepStepPace` (Strata's, off by default; `animgraph.useClip` turns it on)
+  leaves sources without sync markers out of that: an idle plays at its own speed, and the duration is the steps' alone. Without it
+  the idle's whole cycle is stretched over one step of the others, as in Esoterica and in `Blend1D`: at 1.9 m/s of the robot's walk of 3
+  its legs nearly stop and it glides (1.7 m/s of slide measured; with it the steps, shortened by the blend, cover the ground).
+  A source without a pose stands as the rest (or zero)
   pose as in `Blend1D`, so the pose and the events keep the same shares (Esoterica's gives the other source the pose's
   share but not the events').
 - **`Layer` and `LayerBlend`** (`Graph/LayerNodes.h`): a `Layer` node (output type Layer) is one layer: `Input`, the
