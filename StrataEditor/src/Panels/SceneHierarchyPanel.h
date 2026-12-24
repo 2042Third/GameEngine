@@ -24,6 +24,13 @@ namespace Strata
 	class Entity;
 	class Scene;
 
+	namespace UI
+	{
+
+		class MenuFilter;
+
+	}
+
 	// The active scene's entities as a tree, drawn from the rows of a HierarchyView, so a frame draws only the rows in
 	// view (ImGuiListClipper) however large the scene is. Every change goes through editor commands, so it is undoable and
 	// identical to what automation can do.
@@ -58,8 +65,9 @@ namespace Strata
 		// entity rests on `at` (the surface under the mouse: the Scene view's Shift+A), else on the 3D cursor while it shows,
 		// else on the surface under the view's pivot. At the top level, Room Probe (after the lights) adds a reflection probe a
 		// meter off that surface, fitted to the room and baked until settled (lighting.addRoomProbe, through `runner`).
+		// With a `filter` that has a text, only the items it matches, in one list without submenus.
 		static void DrawCreateMenu(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, UUID parent,
-			const MenuSchedule& schedule = {}, const std::optional<EditorPlacement::Surface>& at = std::nullopt);
+			const MenuSchedule& schedule = {}, const std::optional<EditorPlacement::Surface>& at = std::nullopt, UI::MenuFilter* filter = nullptr);
 
 		// What only the Hierarchy offers in the entity menu: renaming in place and expanding a row's subtree (empty: the
 		// items are left out).

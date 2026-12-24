@@ -36,6 +36,13 @@ scale: while one runs, its keys come first, so Ctrl+Z constrains it to Z (Ctrl s
 shortcuts (undo, save) wait until it ends. **Ctrl+Z, Esc or a right click while you drag a number, a slider or a
 color** cancels the drag: the value from before it comes back, and nothing else is undone.
 
+## Add something by name (Shift+A)
+
+With the pointer over the Scene view, **Shift+A** opens the menu of everything you can add. Start typing and it lists what
+the text names, from its submenus too: "cu" leaves the Cube and the plain mesh, "fire" the effect, "sun" (Blender's name)
+the Directional Light. **Enter** adds the highlighted one where the pointer was, **Up** and **Down** pick another,
+**Backspace** takes a letter back and **Esc** closes the menu.
+
 ## Move, rotate and scale as in Blender
 
 With the Blender preset and the pointer over the Scene view, press **G** (move), **R** (rotate) or **S** (scale): the

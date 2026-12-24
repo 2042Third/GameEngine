@@ -2,6 +2,7 @@
 
 #include "Editor/EditorPlacement.h"
 #include "Panels/ViewportTool.h"
+#include "UI/MenuFilter.h"
 
 #include <optional>
 
@@ -43,7 +44,8 @@ namespace Strata
 	};
 
 	// Shift+A over the view (KeymapActions::c_AddMenu) opens the Create menu at the mouse, recorded as "Create.<Preset>" as every Create menu:
-	// the new entity rests on the surface under the mouse.
+	// the new entity rests on the surface under the mouse. Typing leaves the items the text names (UI::MenuFilter, recorded as
+	// "ViewportAddMenu.Filter").
 	class ViewportAddMenuTool : public ViewportTool
 	{
 	public:
@@ -54,6 +56,7 @@ namespace Strata
 	private:
 		bool m_Open = false;
 		std::optional<EditorPlacement::Surface> m_Surface;
+		UI::MenuFilter m_Filter;
 	};
 
 }
