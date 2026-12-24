@@ -36,7 +36,8 @@ namespace Strata
 	{
 		Project = StrataScriptGraphicsOptionSource_Project,
 		Player = StrataScriptGraphicsOptionSource_Player,
-		CommandLine = StrataScriptGraphicsOptionSource_CommandLine
+		CommandLine = StrataScriptGraphicsOptionSource_CommandLine,
+		Recommended = StrataScriptGraphicsOptionSource_Recommended // Chosen for the player's graphics card (since 0.11.0)
 	};
 
 	// A graphics option as an options menu shows it.
@@ -70,7 +71,8 @@ namespace Strata
 	}
 
 	// The players' graphics options (a game's options menu): the rows of Project Settings > Graphics Quality by name. The
-	// value in effect is the project's, the player's choices over it, and the command line's preset over both
+	// value in effect is the project's (in an exported game whose project keeps the default preset, High: the one recommended for
+	// the player's graphics card), the player's choices over it, and the command line's preset over both
 	// (StrataRuntime --quality); renderers follow it from the next frame (a change of shadow resolution rebuilds the shadow
 	// maps once). Setting a row that follows the preset (a cost, such as "ShadowCascades") while the preset is not Custom
 	// switches it to Custom, starting from the look in effect; the players' own rows ("AntiAliasing", "MotionBlur",
@@ -101,7 +103,8 @@ namespace Strata
 		// "Low" ... "Custom" (the Preset option's choice names); "" for a value out of range.
 		static std::string_view GetPresetName(QualityPreset preset);
 
-		// Removes the player's choice of an option, or of every option (empty): the project's values apply again.
+		// Removes the player's choice of an option, or of every option (empty): the project's or the recommended values
+		// apply again.
 		static bool Reset(std::string_view option = {});
 		// Writes the player's choices for the next run; false when the game has nowhere to keep them.
 		static bool Save();

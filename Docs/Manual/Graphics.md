@@ -106,6 +106,47 @@ what each one costs:
   and motion blur's targets and global illumination only while a scene uses them.
 - The page also shows how long the Scene view's shadows and meshes take on the GPU now, so you can see a change's cost.
 
+## What a player starts with
+
+Players should not have to find the options menu before your game runs well. While the project's preset is **High**, the
+default, an exported game looks at the player's computer each time it starts and draws with what suits it:
+
+| The player's graphics card | Preset | Global illumination, in scenes that use it |
+| --- | --- | --- |
+| Part of the processor (integrated), or less than 5.5 GiB of its own memory | Low | Off |
+| 5.5 to 9.5 GiB (sold with 6 and 8 GB) | High on displays up to 1440 rows, Medium above | Off |
+| 9.5 to 15 GiB (sold with 10 and 12 GB) | High | Off |
+| 15 GiB or more (sold with 16 GB and more) | High | High |
+
+- **It is an estimate**, meant for 60 frames per second in games about as large as the samples. The engine was measured on
+  one graphics card, an NVIDIA RTX 5090; the other rows come from how much slower the common cards are said to be. Play
+  your game on the computers you sell it for, and choose a preset yourself where the table is wrong for it. Apple's
+  computers count as integrated and start with Low, although their faster ones could do more.
+- **It never chooses Ultra**, and never changes a choice: a preset a player chose in the game's options stays theirs, also
+  with a new graphics card, and so does any other quality you set for the project (Low, Medium, Ultra, or Custom, also
+  Custom with High's values: choose that when every player should start with High).
+- **It is not saved.** The same computer gets the same answer at every start; a new graphics card or a larger display may
+  get another. The game's log names it: `Recommended graphics quality: Medium, global illumination at most Off (for a
+  graphics card with 8.0 GiB and a display of 2160 rows)`.
+- **Scripts** see it as the option's source, `GraphicsOptionSource::Recommended`; the First Person kit's settings menu shows
+  it as **Recommended**, beside Low to Ultra. `Graphics::Reset("Preset")` returns to it.
+- The editor's views, play mode and pictures, `--quality`, and runs that end by themselves (`--frames`, `--seconds`) never
+  use it: they draw the project's quality on every computer.
+
+### The four settings that matter most
+
+When your game runs too slowly, or looks worse than it could, start with these four. The times are GPU time per frame of
+the First Person kit and the Showcase on an RTX 5090; expect about four to seven times as much on the cards most people
+have.
+
+1. **Global illumination**, in scenes that use it: about 5.5 ms at any size and 1.5 ms more at 3840 x 2160 at High, more
+   than everything else together. Low takes about 1.3 ms, but leaves rooms much too dark.
+2. **Ambient occlusion samples**: 1.1 ms at Medium, 1.8 at High and 3.0 at Ultra at 3840 x 2160, less on smaller
+   displays.
+3. **Screen-space reflections**, in scenes that use them: 1.1 ms at High at 3840 x 2160 in the Showcase.
+4. **Sun shadow resolution** (with the number of cascades): 0.5 to 0.7 ms at High at 3840 x 2160 while the camera moves,
+   and the largest use of memory: 320 MiB below 1440 rows and 1.25 GiB from there.
+
 ## Where quality is chosen
 
 - **The project** (the page above, or `project.setSettings {"section": "Renderer.Quality", "value": {"Preset": "Low"}}`):
@@ -144,12 +185,13 @@ void OnUIValueChanged(Entity widget, float value) override
 
 `Graphics::GetPreset()` shows what is in effect, `Graphics::Options()` lists every setting with its title, description
 and choices, `Graphics::Set("ShadowCascades", 3)` changes one (the preset becomes Custom, starting from what was in
-effect), and `Graphics::Reset()` goes back to the project's quality. The choices last for the session until
+effect), and `Graphics::Reset()` goes back to the project's quality, or to the one
+[recommended for the player's computer](#what-a-player-starts-with). The choices last for the session until
 `Graphics::Save()` writes them to `GraphicsOptions.json` beside the game's save files (in the editor: the project's
 `.strata/Saves` folder); the game reads them when it starts. A player's preset replaces the project's: while a saved
 choice exists, changing the project's preset does not show when you play in the editor. The Graphics Quality page says so
 and offers **Reset Player Options** (`graphics.resetPlayerOptions`), which deletes the file. The Third-Person Adventure's
-settings menu has a Graphics row made this way.
+settings menu has a Graphics row made this way, and the First Person kit's one with Recommended first.
 
 ## Why there is no render scale
 

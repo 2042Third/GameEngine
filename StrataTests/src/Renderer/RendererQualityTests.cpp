@@ -358,6 +358,22 @@ TEST_SUITE("Renderer.Quality")
 		CHECK_MESSAGE(section.Validate(custom, RendererQuality::c_SectionVersion, &error).has_value(), error);
 	}
 
+	TEST_CASE("A value in effect gives every row its own value under a named preset too, and a preset's value its preset")
+	{
+		for (const nlohmann::json& value : RendererQuality::GetPresetValues())
+			CHECK(RendererQuality::FromEffectiveValue(value) == RendererQuality::FromSectionValue(&value));
+		nlohmann::json lowered = RendererQuality::GetPresetValues()[static_cast<size_t>(RendererQualityPreset::High)];
+		lowered["GlobalIllumination"] = "Low";
+		lowered["MotionBlur"] = "Off";
+		RendererQualitySettings expected = RendererQuality::GetPreset(RendererQualityPreset::High);
+		expected.GlobalIllumination = GlobalIlluminationLevel::Low;
+		expected.MotionBlur = SceneEffectChoice::Off;
+		CHECK(RendererQuality::FromEffectiveValue(lowered) == expected);
+		// Rows that are missing or unreadable keep the preset's.
+		CHECK(RendererQuality::FromEffectiveValue({ { "Preset", "Low" }, { "ShadowCascades", "many" } }) == RendererQuality::GetPreset(RendererQualityPreset::Low));
+		CHECK(RendererQuality::FromEffectiveValue(nullptr) == RendererQuality::GetPreset(RendererQualityPreset::High));
+	}
+
 	TEST_CASE("Presets ignore the fields, Custom uses them")
 	{
 		const nlohmann::json low = { { "Preset", "Low" }, { "ShadowCascades", 1 } };

@@ -90,7 +90,8 @@ to find a page or a field), the selected page on the right:
   cascades, four point and spot lights with shadows, coarser levels of detail, lighter ambient occlusion, no
   screen-space reflections and no motion blur: for older or integrated GPUs), **Medium** (Strata 0.6.0's shadow map
   sizes and sample counts, screen-space reflections at half resolution, only with TAA), **High**
-  (the default: smoother wide sun penumbrae at every size, sharper sun shadows with a fifth cascade near the camera,
+  (the default, with which an exported game starts each player at what suits their graphics card:
+  [Graphics.md](Graphics.md#what-a-player-starts-with); smoother wide sun penumbrae at every size, sharper sun shadows with a fifth cascade near the camera,
   320 MiB of shadow maps per view instead of 64 below 1440 rows and 1.25 GiB from them, denser ambient occlusion,
   sharper reflections of the sky, 512 texels per face instead of 256, and screen-space reflections traced on every
   pixel with any anti-aliasing,

@@ -512,6 +512,14 @@ TEST_SUITE("GPU.Runtime.GameRenderer")
 			CHECK(renderer.GetSceneRenderer().GetShadowMapSize() == 1024);
 			CHECK(renderer.GetStats().Quality.ShadowCascades == 3);
 			CHECK(logged("Graphics quality: Low (--quality)") == 1);
+			// Without either, what the player's machine is recommended, named so.
+			graphics.SetCommandLinePreset(std::nullopt);
+			REQUIRE(graphics.ResetOptions(""));
+			REQUIRE_MESSAGE(values.Set(RendererQuality::c_SectionId, { { "Preset", "High" } }, registry, &error), error);
+			graphics.SetPlayerHardware(PlayerHardware { GraphicsDeviceType::Integrated, 8ull << 30, 1080 });
+			REQUIRE(renderer.Render(scene, target.Framebuffer, size));
+			CHECK(renderer.GetSceneRenderer().GetShadowMapSize() == 1024);
+			CHECK(logged("Graphics quality: Low (recommended for this graphics card)") == 1);
 			// An override still wins over all.
 			renderer.SetQualityOverride(RendererQuality::GetPreset(RendererQualityPreset::Medium));
 			REQUIRE(renderer.Render(scene, target.Framebuffer, size));

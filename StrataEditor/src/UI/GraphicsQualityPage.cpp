@@ -60,7 +60,8 @@ namespace Strata
 
 		constexpr const char* c_Caption = "Every renderer of the project follows this: the editor's views (unless a view chooses its own quality), "
 			"captures and the exported game. Players can change it in the game's options (Graphics). Medium has Strata 0.6.0's costs; High is "
-			"the default. Nothing here lowers the rendering resolution.";
+			"the default: with it, an exported game starts each player with what suits their graphics card (Low, Medium or High). Any other "
+			"choice is what every player starts with. Nothing here lowers the rendering resolution.";
 		constexpr const char* c_MemoryCaption = "Shadow maps, atlas, the sky's reflection map and the screen-space reflections' and motion blur's "
 			"targets of one view. Each renderer holds its own: the editor's Scene and Game views and its captures, the exported game one. Shadow "
 			"maps exist only while a light casts shadows, the sky's map only with a sky (two under the atmosphere), the reflections' and motion "
@@ -384,7 +385,7 @@ namespace Strata
 			const std::string key = data.Prefix + "Preset." + c_ColumnNames[column];
 			const char* tooltip = preset == RendererQualityPreset::Custom ? "Custom: the values of the table's Custom column"
 				: preset == RendererQualityPreset::Medium ? "Medium: Strata 0.6.0's costs"
-				: preset == RendererQualityPreset::High ? "High: the default" : "";
+				: preset == RendererQualityPreset::High ? "High: the default. Exported games start with what suits the player's graphics card" : "";
 			if (UI::ToggleChip(key.c_str(), c_ColumnIcons[column], c_ColumnNames[column], &chosen, *tooltip ? tooltip : nullptr)
 				&& data.Preset != preset)
 			{

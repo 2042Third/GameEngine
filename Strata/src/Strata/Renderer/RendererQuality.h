@@ -212,7 +212,7 @@ namespace Strata
 	namespace RendererQuality
 	{
 		constexpr std::string_view c_SectionId = "Renderer.Quality";
-		constexpr uint32_t c_SectionVersion = 9; // Each landing of a row adds one (Docs/DeveloperGuide.md, "Quality settings")
+		constexpr uint32_t c_SectionVersion = 10; // One step a release that changes rows (Docs/DeveloperGuide.md, "Quality settings")
 		constexpr uint32_t c_HighResolutionRows = 1440;
 		constexpr uint32_t c_MaxShadowMapSize = 8192; // The most texels each way of a cascade (SceneRenderer applies it)
 
@@ -264,6 +264,9 @@ namespace Strata
 		// The settings a validated value of the section stands for (null: the section's default, High): a preset's values,
 		// or the fields' with Preset Custom.
 		RendererQualitySettings FromSectionValue(const nlohmann::json* value);
+		// The settings of a value in effect (IGameGraphics::GetEffectiveValue: every row spelled out): every row's own value,
+		// also under a named preset, whose label they keep. A recommended quality may lower a preset's row (RecommendedQuality).
+		RendererQualitySettings FromEffectiveValue(const nlohmann::json& value);
 		// A value of the section for these settings: their Preset and every field (a preset's own fields hold its values).
 		nlohmann::json ToSectionValue(const RendererQualitySettings& settings);
 		// The project's quality: the section read through IProjectSettings, kept until its version changes (a project that

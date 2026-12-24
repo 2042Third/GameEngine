@@ -196,6 +196,8 @@ namespace Strata
 		nlohmann::json ProjectValue = nlohmann::json::object(); // Validated, at the section's version
 		nlohmann::json Player = nlohmann::json::object();
 		std::optional<RendererQualityPreset> CommandLine;
+		std::optional<PlayerHardware> Hardware;
+		std::optional<RecommendedQuality> Recommended; // For Hardware
 
 		nlohmann::json Effective = nlohmann::json::object();
 		std::vector<GameGraphicsSource> Sources; // Per field of the section
@@ -211,12 +213,51 @@ namespace Strata
 			return row && row->FollowsPreset;
 		}
 
-		// The project's and the player's values validated and spelled out, without the command line: what a player's change
-		// starts from.
+		// Whether the recommended quality stands in for the project's: the project left the preset at the section's default.
+		bool IsRecommendedForProject() const
+		{
+			if (!Recommended)
+				return false;
+			const nlohmann::json defaults = Model.Section->GetDefault();
+			const nlohmann::json* chosen = JsonUtils::Find(ProjectValue, "Preset");
+			const nlohmann::json* standard = JsonUtils::Find(defaults, "Preset");
+			return standard && (!chosen || *chosen == *standard);
+		}
+
+		// The recommended preset and its rows over a spelled out value; the rows the presets leave alone stay.
+		void ApplyRecommended(nlohmann::json& value) const
+		{
+			value["Preset"] = RendererQuality::PresetToString(Recommended->Preset);
+			value = RendererQuality::Normalize(value, Model);
+			nlohmann::json* illumination = value.contains("GlobalIllumination") ? &value["GlobalIllumination"] : nullptr;
+			if (!illumination || !illumination->is_string())
+				return;
+			const std::optional<GlobalIlluminationLevel> level = RendererQuality::GlobalIlluminationLevelFromString(illumination->get_ref<const std::string&>());
+			if (level && *level > Recommended->GlobalIllumination)
+				*illumination = RendererQuality::GlobalIlluminationLevelToString(Recommended->GlobalIllumination);
+		}
+
+		// The quality of a player who chose nothing, spelled out: the recommended one, or the project's.
+		nlohmann::json GetUnchosen() const
+		{
+			nlohmann::json value = RendererQuality::Normalize(ProjectValue, Model);
+			if (IsRecommendedForProject())
+				ApplyRecommended(value);
+			return value;
+		}
+
+		// Whether the recommended quality is what the player's choices start from: they chose no preset (Custom is one).
+		bool IsRecommendedInUse() const { return !Player.contains("Preset") && IsRecommendedForProject(); }
+
+		// The project's (or recommended) and the player's values validated and spelled out, without the command line: what a
+		// player's change starts from.
 		nlohmann::json GetBase() const
 		{
 			std::optional<nlohmann::json> valid = Model.Section->Validate(Merge(ProjectValue, Player), Model.Section->Version);
-			return RendererQuality::Normalize(valid ? *valid : ProjectValue, Model);
+			nlohmann::json base = RendererQuality::Normalize(valid ? *valid : ProjectValue, Model);
+			if (IsRecommendedInUse())
+				ApplyRecommended(base);
+			return base;
 		}
 
 		// The player's choices of the rows the presets leave alone.
@@ -254,6 +295,7 @@ namespace Strata
 				}
 			}
 			const bool playerPreset = Player.contains("Preset");
+			const bool recommended = IsRecommendedInUse();
 			const nlohmann::json* basePreset = JsonUtils::Find(base, "Preset");
 			const bool custom = basePreset && *basePreset == RendererQuality::PresetToString(RendererQualityPreset::Custom);
 			std::vector<GameGraphicsSource> sources;
@@ -271,6 +313,8 @@ namespace Strata
 					sources.push_back(GameGraphicsSource::CommandLine);
 				else if (player)
 					sources.push_back(GameGraphicsSource::Player);
+				else if (recommended && follows)
+					sources.push_back(GameGraphicsSource::Recommended);
 				else
 					sources.push_back(GameGraphicsSource::Project);
 			}
@@ -390,6 +434,16 @@ namespace Strata
 		return m_Data->CommandLine;
 	}
 
+	void GameGraphicsService::SetPlayerHardware(const std::optional<PlayerHardware>& hardware)
+	{
+		Data& data = *m_Data;
+		data.Refresh();
+		data.Hardware = hardware;
+		data.Recommended = hardware ? std::optional<RecommendedQuality>(RecommendedQuality::Choose(*hardware)) : std::nullopt;
+		if (data.Model.Section)
+			data.Recompute(false);
+	}
+
 	void GameGraphicsService::LoadPlayerOptions()
 	{
 		Data& data = *m_Data;
@@ -402,6 +456,8 @@ namespace Strata
 			ST_CORE_WARN("{}", problem);
 		data.Player = options ? std::move(*options) : nlohmann::json::object();
 		data.Recompute(true);
+		if (data.Hardware && !data.CommandLine && data.IsRecommendedInUse())
+			ST_CORE_INFO("Recommended graphics quality: {}", DescribeRecommendation(*data.Recommended, *data.Hardware));
 	}
 
 	void GameGraphicsService::ResetSession()
@@ -456,7 +512,7 @@ namespace Strata
 		data.Refresh();
 		if (!data.EngineModel || data.QualityVersion == data.Version)
 			return data.Quality;
-		data.Quality = RendererQuality::FromSectionValue(&data.Effective);
+		data.Quality = RendererQuality::FromEffectiveValue(data.Effective);
 		data.QualityVersion = data.Version;
 		return data.Quality;
 	}
@@ -604,7 +660,7 @@ namespace Strata
 			}
 			if (field->Name == "Preset")
 			{
-				// The preset and the rows it decides: the project's quality applies again.
+				// The preset and the rows it decides: the project's (or the recommended) quality applies again.
 				player.erase("Preset");
 				for (const RendererQuality::RowTraits& row : data.Model.Rows)
 				{
@@ -615,8 +671,8 @@ namespace Strata
 			else if (data.FollowsPreset(*field) && player.contains("Preset")
 				&& player["Preset"] == RendererQuality::PresetToString(RendererQualityPreset::Custom))
 			{
-				// Under the player's Custom every row is the player's: this one takes what the project would use for it.
-				player[field->Name] = RendererQuality::Normalize(data.ProjectValue, data.Model)[field->Name];
+				// Under the player's Custom every row is the player's: this one takes what the game would use for it.
+				player[field->Name] = data.GetUnchosen()[field->Name];
 			}
 			else
 			{

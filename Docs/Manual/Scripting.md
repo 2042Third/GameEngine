@@ -202,13 +202,15 @@ Graphics::Set("ShadowResolution", "2048");             // A choice by its name, 
 const std::optional<QualityPreset> preset = Graphics::GetPreset();
 for (const GraphicsOption& option : Graphics::Options()) // Name, Title, Description, Type, Min, Max, Choices, Source
 	Log::Info(option.Title, ": ", option.Description);
-Graphics::Reset();                                     // Back to the project's quality
+Graphics::Reset();                                     // Back to the project's quality, or the recommended one
 Graphics::Save();                                      // Kept for the next run
 ```
 
 Changes apply from the next frame (a change of shadow resolution rebuilds the shadow maps once, so do it in a menu, not
 during play). `Save` writes them to the engine's file beside the save files; the game reads it when it starts, and
-`<Game> --quality` overrides it for one run (an option's `Source` then says `CommandLine`). Options a later engine adds
+`<Game> --quality` overrides it for one run (an option's `Source` then says `CommandLine`). `Source`
+says `Recommended` for an exported game's preset that nobody chose
+([What a player starts with](Graphics.md#what-a-player-starts-with)). Options a later engine adds
 appear in `Options()` without new code: read and set them by name.
 
 ## Following moving things

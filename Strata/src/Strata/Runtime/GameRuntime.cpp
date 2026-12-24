@@ -120,11 +120,12 @@ namespace Strata
 		InputActions::ResetSession();
 		InputActions::LoadBindings();
 		// The graphics options the players chose in an earlier session over the manifest's Graphics Quality (a version-4
-		// manifest has none: the section's default), and the command line's preset over both: from the first script call and
-		// the first frame on.
+		// manifest has none: the section's default; where it leaves the preset at that, what suits the player's machine), and the
+		// command line's preset over both: from the first script call and the first frame on.
 		runtime->m_Graphics = CreateScope<GameGraphicsService>(runtime->m_Manifest.Settings ? &*runtime->m_Manifest.Settings : nullptr,
 			runtime->m_Saves.get(), options.Settings);
 		runtime->m_Graphics->SetCommandLinePreset(options.Quality);
+		runtime->m_Graphics->SetPlayerHardware(options.Hardware);
 		runtime->m_Graphics->LoadPlayerOptions();
 		runtime->m_GraphicsProvider = CreateScope<EngineServices::ScopedProvider<IGameGraphics>>(*runtime->m_Graphics);
 

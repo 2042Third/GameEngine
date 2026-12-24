@@ -14,6 +14,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -101,6 +102,13 @@ namespace
 			CHECK(service.GetSource(field.Name) == (followsPreset ? expected : GameGraphicsSource::Project));
 		}
 	}
+
+	// Made-up machines: Low, High without global illumination, Medium, and High as it is.
+	constexpr uint64_t c_GiB = 1ull << 30;
+	constexpr PlayerHardware c_Laptop { GraphicsDeviceType::Integrated, 16 * c_GiB, 1080 };
+	constexpr PlayerHardware c_Ordinary { GraphicsDeviceType::Discrete, 8 * c_GiB, 1080 };
+	constexpr PlayerHardware c_OrdinaryAt4K { GraphicsDeviceType::Discrete, 8 * c_GiB, 2160 };
+	constexpr PlayerHardware c_Large { GraphicsDeviceType::Discrete, 24 * c_GiB, 2160 };
 
 	std::string ExpectedFile(std::string_view options)
 	{
@@ -536,6 +544,157 @@ TEST_SUITE("Runtime.GameGraphics")
 		CHECK(service.GetSource("ShadowCascades") == GameGraphicsSource::Player);
 		CHECK(service.GetSource("ShadowResolution") == GameGraphicsSource::Project);
 		CHECK(service.GetSource("Preset") == GameGraphicsSource::Project);
+	}
+
+	TEST_CASE("A player who chose nothing gets what suits their graphics card, from a source of its own")
+	{
+		GraphicsProject project("GameGraphicsRecommended");
+		GameGraphicsService service(&project.Values, &project.Saves, &project.Registry);
+		service.SetPlayerHardware(c_Laptop);
+		CHECK(service.GetEffectiveValue() == PresetValue(RendererQualityPreset::Low));
+		CHECK(service.GetQuality().HasSameKnobs(RendererQuality::GetPreset(RendererQualityPreset::Low)));
+		CheckSources(service, project.GetSection(), GameGraphicsSource::Recommended);
+		CHECK(service.GetPlayerOptions().empty()); // Never the player's choice
+
+		// Another machine, another answer; the same machine always the same, and no new version for it.
+		service.SetPlayerHardware(c_OrdinaryAt4K);
+		CHECK(service.GetEffectiveValue() == PresetValue(RendererQualityPreset::Medium));
+		const uint64_t version = service.GetVersion();
+		service.SetPlayerHardware(c_OrdinaryAt4K);
+		CHECK(service.GetVersion() == version);
+		service.SetPlayerHardware(c_Large);
+		CHECK(service.GetEffectiveValue() == PresetValue(RendererQualityPreset::High));
+		CheckSources(service, project.GetSection(), GameGraphicsSource::Recommended);
+
+		// A card in between: High, its label and every row, but the global illumination it cannot carry.
+		service.SetPlayerHardware(c_Ordinary);
+		nlohmann::json expected = PresetValue(RendererQualityPreset::High);
+		expected["GlobalIllumination"] = "Off";
+		CHECK(service.GetEffectiveValue() == expected);
+		CHECK(service.GetQuality().Preset == RendererQualityPreset::High);
+		CHECK(service.GetQuality().GlobalIllumination == GlobalIlluminationLevel::Off);
+		RendererQualitySettings high = RendererQuality::GetPreset(RendererQualityPreset::High);
+		high.GlobalIllumination = GlobalIlluminationLevel::Off;
+		CHECK(service.GetQuality().HasSameKnobs(high));
+
+		// Without the machine (the editor, --quality, runs that end by themselves) the project's quality.
+		service.SetPlayerHardware(std::nullopt);
+		CHECK(service.GetEffectiveValue() == PresetValue(RendererQualityPreset::High));
+		CheckSources(service, project.GetSection(), GameGraphicsSource::Project);
+	}
+
+	TEST_CASE("The project's own choice stands on every graphics card, and the command line's over the recommended")
+	{
+		GraphicsProject project("GameGraphicsRecommendedProject");
+		GameGraphicsService service(&project.Values, &project.Saves, &project.Registry);
+		service.SetPlayerHardware(c_Laptop);
+		for (const char* preset : { "Low", "Medium", "Ultra", "Custom" })
+		{
+			CAPTURE(preset);
+			project.Set({ { "Preset", preset } });
+			CHECK(service.GetEffectiveValue() == project.GetProjectEffective());
+			CheckSources(service, project.GetSection(), GameGraphicsSource::Project);
+		}
+		// At the default again, stored with a row the presets leave alone: that row stays the project's.
+		project.Set({ { "Preset", "High" }, { "FilmGrain", "Off" } });
+		CHECK(service.GetEffectiveValue()["Preset"] == "Low");
+		CHECK(service.GetEffectiveValue()["FilmGrain"] == "Off");
+		CHECK(service.GetSource("FilmGrain") == GameGraphicsSource::Project);
+		CheckSources(service, project.GetSection(), GameGraphicsSource::Recommended);
+
+		service.SetCommandLinePreset(RendererQualityPreset::Ultra);
+		CHECK(service.GetEffectiveValue()["GlobalIllumination"] == PresetValue(RendererQualityPreset::Ultra)["GlobalIllumination"]);
+		CheckSources(service, project.GetSection(), GameGraphicsSource::CommandLine);
+	}
+
+	TEST_CASE("A player's choice is never changed, over restarts and by a new graphics card")
+	{
+		GraphicsProject project("GameGraphicsRecommendedPlayer");
+		{
+			GameGraphicsService service(&project.Values, &project.Saves, &project.Registry);
+			service.SetPlayerHardware(c_Laptop);
+			REQUIRE(service.SetOption("Preset", "High"));
+			CHECK(service.GetEffectiveValue() == PresetValue(RendererQualityPreset::High)); // High whole, as they asked
+			CheckSources(service, project.GetSection(), GameGraphicsSource::Player);
+			REQUIRE(service.SaveOptions());
+			CHECK(FileSystem::ReadText(project.GetFile()) == ExpectedFile("{\n\t\t\"Preset\": \"High\"\n\t},"));
+		}
+		for (const PlayerHardware& hardware : { c_Laptop, c_Ordinary, c_OrdinaryAt4K, c_Large })
+		{
+			GameGraphicsService service(&project.Values, &project.Saves, &project.Registry);
+			service.SetPlayerHardware(hardware);
+			service.LoadPlayerOptions();
+			CHECK(service.GetEffectiveValue() == PresetValue(RendererQualityPreset::High));
+			CHECK(service.GetSource("Preset") == GameGraphicsSource::Player);
+		}
+	}
+
+	TEST_CASE("A player who chose only a row of their own keeps the recommended preset under it")
+	{
+		GraphicsProject project("GameGraphicsRecommendedComfort");
+		{
+			GameGraphicsService service(&project.Values, &project.Saves, &project.Registry);
+			service.SetPlayerHardware(c_Laptop);
+			REQUIRE(service.SetOption("MotionBlur", "Off"));
+			REQUIRE(service.SaveOptions());
+			CHECK(service.GetPlayerOptions() == nlohmann::json { { "MotionBlur", "Off" } });
+		}
+		// Another card later: its own preset, and still their row.
+		GameGraphicsService service(&project.Values, &project.Saves, &project.Registry);
+		service.SetPlayerHardware(c_OrdinaryAt4K);
+		service.LoadPlayerOptions();
+		CHECK(service.GetEffectiveValue()["Preset"] == "Medium");
+		CHECK(service.GetEffectiveValue()["MotionBlur"] == "Off");
+		CHECK(service.GetSource("MotionBlur") == GameGraphicsSource::Player);
+		CHECK(service.GetSource("ShadowCascades") == GameGraphicsSource::Recommended);
+	}
+
+	TEST_CASE("Custom starts from the recommended look, and a reset returns to it")
+	{
+		GraphicsProject project("GameGraphicsRecommendedCustom");
+		GameGraphicsService service(&project.Values, &project.Saves, &project.Registry);
+		service.SetPlayerHardware(c_Ordinary);
+		REQUIRE(service.SetOption("ShadowCascades", 2));
+		CHECK(service.GetEffectiveValue()["Preset"] == "Custom");
+		CHECK(service.GetEffectiveValue()["GlobalIllumination"] == "Off"); // As drawn before, not High's
+		CHECK(service.GetEffectiveValue()["ShadowResolution"] == PresetValue(RendererQualityPreset::High)["ShadowResolution"]);
+		// One row back: the recommended quality's value for it, also after the player chose another.
+		REQUIRE(service.SetOption("GlobalIllumination", "Low"));
+		REQUIRE(service.ResetOptions("GlobalIllumination"));
+		CHECK(service.GetEffectiveValue()["GlobalIllumination"] == "Off");
+		REQUIRE(service.ResetOptions("ShadowCascades"));
+		CHECK(service.GetEffectiveValue()["ShadowCascades"] == 5);
+		CHECK(service.GetSource("ShadowCascades") == GameGraphicsSource::Player);
+		// The preset: the recommendation again.
+		REQUIRE(service.ResetOptions("Preset"));
+		CHECK(service.GetPlayerOptions().empty());
+		CHECK(service.GetEffectiveValue()["Preset"] == "High");
+		CheckSources(service, project.GetSection(), GameGraphicsSource::Recommended);
+	}
+
+	TEST_CASE("The start of a game logs the recommendation where it is in effect, and only there")
+	{
+		GraphicsProject project("GameGraphicsRecommendedLog");
+		const Tests::ScopedLogLevel infoLog(LogLevel::Info);
+		const auto countAtStart = [&](const std::optional<PlayerHardware>& hardware, std::optional<RendererQualityPreset> commandLine)
+		{
+			GameGraphicsService service(&project.Values, &project.Saves, &project.Registry);
+			service.SetCommandLinePreset(commandLine);
+			service.SetPlayerHardware(hardware);
+			const Tests::LogCapture log;
+			service.LoadPlayerOptions();
+			size_t count = 0;
+			for (const LogEntry& entry : log.GetEntries())
+				count += entry.Message.starts_with("Recommended graphics quality: Medium, global illumination at most Off (for a graphics card with 8.0 GiB") ? 1 : 0;
+			return count;
+		};
+		CHECK(countAtStart(c_OrdinaryAt4K, std::nullopt) == 1);
+		CHECK(countAtStart(std::nullopt, std::nullopt) == 0);
+		CHECK(countAtStart(c_OrdinaryAt4K, RendererQualityPreset::Low) == 0);
+		GameGraphicsService service(&project.Values, &project.Saves, &project.Registry);
+		REQUIRE(service.SetOption("Preset", "Low"));
+		REQUIRE(service.SaveOptions());
+		CHECK(countAtStart(c_OrdinaryAt4K, std::nullopt) == 0);
 	}
 
 	TEST_CASE("Without a save directory Save fails with the reason and the choices stay")
