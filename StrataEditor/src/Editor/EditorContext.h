@@ -57,11 +57,15 @@ namespace Strata
 	// Used by reference, pointer or owning pointer only: their headers stay out of every file that includes this one.
 	class CommandJournal;
 	class EditorPreferences;
+	class BlenderJobs;
+	class BlenderPrograms;
+	struct BlenderMachine;
 	class ExternalEditorLauncher;
 	class GameExport;
 	class GameGraphicsService;
 	struct GameExportOptions;
 	class InputSequence;
+	class ModelClipEditQueue;
 	class ProjectThumbnail;
 	class SceneRecovery;
 	class SettingsFileWriter;
@@ -126,6 +130,10 @@ namespace Strata
 		// Where the presets the editor copies into projects are (the effect presets' documents and flipbooks in VFX/: vfx.create,
 		// vfx.addPreset); empty: next to the executable (EditorContext::GetDefaultPresetsDirectory).
 		std::filesystem::path PresetsDirectory;
+		// Where Blenders are looked for and how they are asked (BlenderPrograms); null: on this machine. Tests describe another.
+		Ref<const BlenderMachine> Blenders;
+		// Strata's scripts for Blender; empty: next to the executable (EditorContext::GetDefaultBlenderScriptsDirectory).
+		std::filesystem::path BlenderScriptsDirectory;
 		// Running scenes slow down instead of catching up when their fixed steps cannot keep up with real time
 		// (Scene::SetTimeDilation). The editor turns it on for interactive and automation sessions; off by default, so that
 		// tests and scripted runs step deterministically.
@@ -311,7 +319,7 @@ namespace Strata
 		bool SaveScene(std::string* outError = nullptr);
 		bool SaveSceneAs(const std::string& relativePath, std::string* outError = nullptr);
 		// Saves that have not ended (writing, waiting behind another or not published yet): the documents' (DocumentSaver), the
-		// project file's (SaveProjectFile) and the preferences file's.
+		// project file's (SaveProjectFile), the preferences file's and the clips' beside models (ModelClipEditQueue).
 		bool HasSavesInFlight() const;
 		// The save in flight that holds the edited scene as it is now (DocumentSaver::GetStatus tells how it ended; once it
 		// is published the scene is unmodified, unless edited meanwhile), or 0 without one.
@@ -320,6 +328,8 @@ namespace Strata
 		// The background saves of the project's documents: the edited scene's (above), and those of other editor parts.
 		DocumentSaver& GetDocumentSaver() { return m_DocumentSaver; }
 		const DocumentSaver& GetDocumentSaver() const { return m_DocumentSaver; }
+		// The edits of the clips kept beside models, written in the background like the saves.
+		ModelClipEditQueue& GetModelClipEdits() { return *m_ModelClipEdits; }
 		AssetHandle GetSceneHandle() const { return m_SceneHandle; }
 		bool IsSceneModified() const { return m_UndoStack.IsModified(); }
 
@@ -689,6 +699,12 @@ namespace Strata
 		// The person's code editor (script.open, script.setExternalEditor), kept in the preferences.
 		ExternalEditorLauncher& GetExternalEditor() { return *m_ExternalEditor; }
 		const ExternalEditorLauncher& GetExternalEditor() const { return *m_ExternalEditor; }
+		// The person's Blender (blender.status, blender.setProgram), kept in the preferences, and the runs of Strata's scripts
+		// in it. Closing the project cancels them.
+		BlenderPrograms& GetBlenderPrograms() { return *m_BlenderPrograms; }
+		const BlenderPrograms& GetBlenderPrograms() const { return *m_BlenderPrograms; }
+		BlenderJobs& GetBlenderJobs() { return *m_BlenderJobs; }
+		const BlenderJobs& GetBlenderJobs() const { return *m_BlenderJobs; }
 		// Opens a source file at a line and column (0: unknown) in the external editor: a path relative to the project
 		// directory, or absolute inside the project or the engine (whose SDK headers diagnostics name). Only code, CMake and
 		// text files; an empty path opens the project's script directory. Fails (with the reason) for anything else or a
@@ -754,6 +770,10 @@ namespace Strata
 		std::filesystem::path GetPresetsDirectory() const;
 		// "Presets" next to the executable, where builds copy the repository's Presets/ and installations hold it.
 		static std::filesystem::path GetDefaultPresetsDirectory();
+		// The directory of Strata's scripts for Blender (EditorContextSpecification::BlenderScriptsDirectory).
+		std::filesystem::path GetBlenderScriptsDirectory() const;
+		// "Blender" next to the executable, where builds copy the repository's Blender/ and installations hold it.
+		static std::filesystem::path GetDefaultBlenderScriptsDirectory();
 
 		// Asks the editor to close after the current frame (editor.quit); the application layer polls the request.
 		void RequestQuit() { m_QuitRequested = true; }
@@ -1087,6 +1107,8 @@ namespace Strata
 		// launcher that reads it.
 		Scope<EditorPreferences> m_Preferences;
 		Scope<ExternalEditorLauncher> m_ExternalEditor;
+		Scope<BlenderPrograms> m_BlenderPrograms;
+		Scope<BlenderJobs> m_BlenderJobs;
 		// The scan of the project's scene and prefab files for scripts (see DoScenesUseScripts), shared with its I/O job.
 		struct ScriptUsageScan
 		{
@@ -1144,6 +1166,7 @@ namespace Strata
 		// Declared after what its completions use (the undo stack, the recovery journal, the notifications); idle by the time
 		// the context goes (ReleaseProject finishes every save).
 		DocumentSaver m_DocumentSaver;
+		Scope<ModelClipEditQueue> m_ModelClipEdits; // Likewise
 		// The open project's file (SaveProjectFile); declared after the notifications its completion posts to, and finished by
 		// ReleaseProject before the project goes.
 		Scope<SettingsFileWriter> m_ProjectFileWriter;

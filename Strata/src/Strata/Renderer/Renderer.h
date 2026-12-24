@@ -18,6 +18,8 @@
 namespace Strata
 {
 
+	class AccelerationStructures;
+	class MeshAccelerationStructures;
 	class RenderSceneGPUCache;
 	class TextureTable;
 
@@ -63,6 +65,10 @@ namespace Strata
 		static GPUUploadQueue& GetUploadQueue();
 		// Every mesh's GPU geometry (null without a renderer). Meshes keep a weak reference: the pool goes with the renderer.
 		static Ref<GeometryPool> GetGeometryPool();
+		// What rays are traced against (null without a renderer, or on a device without ray queries: GraphicsDeviceInfo::
+		// SupportsRayQuery): the structures of any geometry, and those of meshes, which come from the geometry pool.
+		static AccelerationStructures* GetAccelerationStructures();
+		static MeshAccelerationStructures* GetMeshAccelerationStructures();
 		// GPU time per stage of the frame (timestamps; a no-op without timestamp support): passes are timed with GPUPassTimer.
 		static GPUProfiler& GetGPUProfiler();
 		// The profiler, or null without a renderer (any time, also while the renderer initializes).
@@ -78,7 +84,8 @@ namespace Strata
 
 		// Called by the application after the graphics device began a frame: hands the GPU times of completed frames to the
 		// frame profiler (GPUProfiler::BeginFrame), returns the geometry pool's freed ranges and grows or compacts it
-		// (GeometryPool::BeginFrame), releases the GPU copies of render scenes that went (RenderSceneGPUCache::BeginFrame),
+		// (GeometryPool::BeginFrame), builds and compacts the acceleration structures whose turn it is (AccelerationStructures::
+		// Update), releases the GPU copies of render scenes that went (RenderSceneGPUCache::BeginFrame),
 		// recycles bindless slots and staging memory, rolls the upload queue's frame and drops deferred releases the GPU is
 		// done with.
 		static void BeginFrame();

@@ -50,7 +50,7 @@ if(STRATA_ENABLE_TRACY)
 	strata_layer_link(Core PUBLIC Tracy::TracyClient)
 endif()
 if(WIN32)
-	strata_layer_link(Core PRIVATE shell32 ole32 bcrypt dbghelp)
+	strata_layer_link(Core PRIVATE shell32 shlwapi ole32 bcrypt dbghelp)
 	strata_layer_link(Network PRIVATE ws2_32)
 elseif(APPLE)
 	strata_layer_link(Core PRIVATE "-framework CoreFoundation")
@@ -109,6 +109,7 @@ strata_add_shaders(Strata_Renderer
 		Debug/LODSelection.comp
 		Debug/ShadowViewStats.comp
 		Debug/BlueNoise.comp
+		Debug/TraceRays.comp
 		IBL/EquirectToCube.comp
 		IBL/ProceduralSky.comp
 		IBL/CubeDownsample.comp

@@ -40,6 +40,7 @@ changing it (each digest links it). How the two files share the work: checklist 
 | `StrataCLI/` | Command-line client for the editor automation API; also an MCP server (`StrataCLI mcp`). |
 | `StrataTests/` | doctest unit tests, test helpers, the feature test project, and the layer table (`Architecture/Layers.json`, `LayeringAllowlist.txt`). |
 | `Samples/` | Games an AI agent made through the editor, offered as copies by the launcher; open one in place only to change it ([details](Docs/DeveloperGuide.md#samples)). |
+| `Blender/` | Scripts the editor runs in the person's Blender, under GPL-3.0-or-later: never copy code between them and the rest of Strata ([Blender](Docs/DeveloperGuide.md#blender)). |
 | `CMake/` | CMake modules (configurations, compiler options, shader compilation, manifest, the build's git commit). |
 | `Tools/` | Standard-library Python tools: generators whose outputs are committed, perf, lint and CI helpers ([details](Docs/DeveloperGuide.md#repository-layout)). |
 | `Docs/` | `README.md` (index), `DeveloperGuide.md` (this file's details), `Architecture.md`, `Roadmap.md` (update its Status when a wave lands), `Manual/`, `Releases/` ([details](Docs/DeveloperGuide.md#repository-layout)). |
@@ -307,6 +308,9 @@ Skeletons, clips, clip setups, controllers (graphs, and version 1 tables) and th
   ([Animation graphs](Docs/DeveloperGuide.md#animation-graphs)).
 - A graph's Clip node poses as a version 1 state does: change both
   players together.
+- Clips made outside a model's file (Blender's keys, mirrors, names) live beside it in `<model file>.stkeys`: change them
+  through `ModelClipEdit::Run`, their rules only in `ModelClipFile` ("Clips beside a model" in [Asset
+  pipeline](Docs/DeveloperGuide.md#asset-pipeline)).
 
 ## Worlds
 
@@ -419,6 +423,9 @@ reaches the application only through `EditorHost`. Every command family, panel a
 - Screen-space reflections march fixed steps, keep only validated crossings, fade only where rays leave the screen; F0
   comes from the IOR (1.5 stays 0.04); a light's size widens its highlight and its shadows' penumbrae, never its diffuse
   light ([Reflections](Docs/DeveloperGuide.md#reflections)).
+- Rays: shaders trace with ray queries where `GraphicsDeviceInfo::SupportsRayQuery`, and what traces has a way without;
+  structures are requested every frame and their addresses hold for one ([Ray
+  tracing](Docs/DeveloperGuide.md#ray-tracing)).
 - Temporal effects jitter only the frame's camera copy and keep history per renderer; single images settle or turn TAA
   off.
 - Font files are untrusted input: extend `Renderer/FontValidation.h`, with crafted-font tests, before calling another

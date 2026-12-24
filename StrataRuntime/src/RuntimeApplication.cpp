@@ -354,6 +354,7 @@ namespace Strata
 			{ "--save-directory", "<folder>", "Keep the game's save files in this folder (default: the player's data)" },
 			{ "--quality", "<low|medium|high|ultra>", "Draw with this Graphics Quality preset for this run (default: the project's, with "
 				"the players' saved options over it); nothing is saved" },
+			{ "--no-ray-tracing", nullptr, "Draw as on a graphics card without ray tracing" },
 			{ "--version", nullptr, "Print the engine's version and the build's commit and exit" },
 			{ "--help", nullptr, "Print this help and exit" } };
 
@@ -495,7 +496,7 @@ namespace Strata
 		}
 		else
 		{
-			specification.Modules.push_back(GraphicsModule::Factory());
+			specification.Modules.push_back(GraphicsModule::Factory({ .RayTracing = !commandLine.HasFlag("--no-ray-tracing") }));
 		}
 #if ST_WITH_AUDIO
 		specification.Modules.push_back(AudioModule::Factory({ .NullDevice = specification.Headless }));

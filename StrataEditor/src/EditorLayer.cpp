@@ -1,6 +1,7 @@
 #include "EditorLayer.h"
 
 #include "Editor/AnimationGraphNavigation.h"
+#include "Editor/Blender/BlenderProgram.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorInterface.h"
 #include "Editor/EditorKeymapActions.h"
@@ -35,6 +36,7 @@
 #include "Panels/ViewportResizeTool.h"
 #include "Panels/WelcomePanel.h"
 #include "UI/BindingCapture.h"
+#include "UI/BlenderPage.h"
 #include "UI/CollisionLayersPage.h"
 #include "UI/InputActionsPage.h"
 #include "UI/EditorActions.h"
@@ -238,6 +240,7 @@ namespace Strata
 			if (options.ScriptBuild)
 				specification.ScriptBuild = *options.ScriptBuild;
 			specification.ToolchainEnvironment = options.ToolchainEnvironment;
+			specification.Blenders = options.Blenders;
 			return specification;
 		}
 
@@ -274,6 +277,10 @@ namespace Strata
 		m_SettingsPages.Register(ExternalEditor::c_SettingsSection, [](EditorContext& context, const SettingsSection&, SettingsWindowKind)
 		{
 			return CreateScope<ExternalEditorPage>(context);
+		});
+		m_SettingsPages.Register(Blender::c_SettingsSection, [this](EditorContext& context, const SettingsSection&, SettingsWindowKind)
+		{
+			return CreateScope<BlenderPage>(context, m_FilePickerAvailable);
 		});
 		m_SettingsPages.Register(ProjectCollisionLayers::c_SectionId, [](EditorContext&, const SettingsSection&, SettingsWindowKind)
 		{
@@ -740,6 +747,7 @@ namespace Strata
 			const bool folderPicker = FileDialogs::Init();
 			m_ProjectDialogs.SetFolderPickerAvailable(folderPicker);
 			m_ExportDialog.SetFolderPickerAvailable(folderPicker);
+			m_FilePickerAvailable = folderPicker;
 		}
 		if (ImGui::GetCurrentContext())
 		{

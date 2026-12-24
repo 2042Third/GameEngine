@@ -43,6 +43,14 @@ The engine embeds the font [Roboto Medium](https://fonts.google.com/specimen/Rob
 compiled in from the copy that Dear ImGui distributes (`Strata/vendor/imgui/misc/fonts/Roboto-Medium.ttf`) and ships in
 every game.
 
+## Scripts under another license
+
+The scripts Strata runs inside the person's Blender, in `Blender/` beside the editor (and `Tools/CheckBlender.py` in the
+repository, which checks them), are Strata's own work under the GNU General Public License, version 3 or later
+(`GPL-3.0-or-later`), as Blender asks of scripts that use its Python interface. Their folder holds the license's text
+(`Blender/LICENSE`) and their source. The rest of Strata starts Blender as a separate program and exchanges files with it;
+exported games hold none of these scripts.
+
 ## Code derived from other projects
 
 Code that Strata copied, ported or adapted from open-source projects that are not submodules, each under its permissive

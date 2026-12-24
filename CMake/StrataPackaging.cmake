@@ -2,7 +2,7 @@
 #
 # An installation is one folder: the executables side by side (exported games copy StrataRuntime from beside the editor,
 # the launcher offers the samples beside it), the script SDK game projects build against, the samples, the effect
-# presets, the people's manual, the agent skills and a marker that tells the editor it runs from an installation
+# presets, the scripts for Blender, the people's manual, the agent skills and a marker that tells the editor it runs from an installation
 # (StrataInstall.json: script builds then use this folder's SDK and find a toolchain on the machine,
 # StrataEditor/src/Editor/ScriptToolchain.h):
 #
@@ -10,6 +10,7 @@
 #   StrataInstall.json, README.md, ThirdPartyNotices.md
 #   Samples/                                 Samples.json and the sample projects
 #   Presets/                                 the effect presets and their flipbooks the editor copies into projects
+#   Blender/                                 the scripts the editor runs in the person's Blender (GPL-3.0-or-later)
 #   StrataScriptCore/                        CMake/ (the package), Include/, Source/, ThirdParty/glm/
 #   Docs/Manual/                             guides for people making games
 #   Skills/                                  the agent skills for making games with the editor
@@ -71,6 +72,9 @@ install(DIRECTORY "${PROJECT_SOURCE_DIR}/Samples/" DESTINATION Samples PATTERN "
 
 # The presets the editor copies into projects (the effect presets with their flipbooks), where it looks for them: beside it.
 install(DIRECTORY "${PROJECT_SOURCE_DIR}/Presets/" DESTINATION Presets)
+
+# The scripts the editor runs in the person's Blender, with their license, beside it.
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/Blender/" DESTINATION Blender PATTERN "__pycache__" EXCLUDE)
 
 # The script SDK: what StrataScriptCoreConfig.cmake and the scripts it builds read. glm, the only library scripts see, comes
 # along with its license (its headers only).

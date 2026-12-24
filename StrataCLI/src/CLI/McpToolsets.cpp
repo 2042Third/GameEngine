@@ -48,6 +48,7 @@ namespace Strata::CLI::McpToolsets
 			{ "play.", "play" }, { "input.", "play" }, { "audio.", "play" },
 			{ "script.", "scripts" },
 			{ "animation.", "animation" }, { "animgraph.", "animation" }, { "clip.", "animation" },
+			{ "blender.", "animation" },
 			{ "vfx.", "vfx" },
 			{ "viewport.", "viewport" }, { "camera.", "viewport" },
 			{ "editor.", "editor" }, { "log.", "editor" },
@@ -61,7 +62,8 @@ namespace Strata::CLI::McpToolsets
 			{ "assets", "Assets, materials, imports, projects and exports" },
 			{ "play", "Play mode, stepping, simulated input and sound" },
 			{ "scripts", "Script classes, builds, fields and the external code editor" },
-			{ "animation", "Animation controllers, graphs, clip setups (events, sync tracks), previews and the graph debugger (live parameters, recordings)" },
+			{ "animation", "Animation controllers, graphs, clip setups (events, sync tracks), previews, the graph debugger (live parameters, "
+				"recordings) and the Blender that makes animations" },
 			{ "vfx", "Particle effects: their emitters, modules, parameters, previews and statistics" },
 			{ "viewport", "The editor camera, view settings and captures" },
 			{ "streaming", "Asset residency statistics and budgets" },

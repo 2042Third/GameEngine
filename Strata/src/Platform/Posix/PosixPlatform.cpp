@@ -609,6 +609,11 @@ namespace Strata
 		return std::nullopt;
 	}
 
+	std::optional<std::filesystem::path> Platform::FindAssociatedProgram(std::string_view)
+	{
+		return std::nullopt;
+	}
+
 	std::optional<uint64_t> Platform::GetPhysicalMemorySize()
 	{
 		const long pages = sysconf(_SC_PHYS_PAGES);

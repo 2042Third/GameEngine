@@ -64,7 +64,8 @@ and `asset.setImportSettings {"asset", "settings": {"ExcludeNodes": "1H_Sword_Of
 Keep working on the model in your tool and export it again over the file in the project's `Assets` folder (the model's
 Asset tab shows its path under its name). The editor notices the changed file, imports it again in the background, and
 every instance in the open scene shows the new version. The scene does not become unsaved: it stores where its
-instances are, not the model's contents.
+instances are, not the model's contents. One thing stays as it was: a clip that has a version in the file beside the model
+([Clips kept beside a model](#clips-kept-beside-a-model)).
 
 **Do this only with the tool, and the file, the model was made from** (your own `.blend`, for a model you made in
 Blender). A model you downloaded, or one that came with a sample, was usually written by another program: importing it
@@ -129,8 +130,7 @@ A clip you made on the damaged character is still in your `.blend`. To bring it 
 
 1. Open that file, select the armature, go to Pose Mode and select every bone (A, with the pointer over the 3D view):
    the Action Editor shows only the keys of selected bones, and what it does not show stays as it is.
-2. Choose the clip in the Action Editor and select every key (A, with the pointer over the Action Editor). Make the keys
-   linear (T, Linear): with curved keys Blender can export a bone turned the wrong way for a moment. Then move them so
+2. Choose the clip in the Action Editor and select every key (A, with the pointer over the Action Editor). Move them so
    that the first one is at frame 0 (G, `-1`, Enter for a clip that starts at frame 1).
 3. Export as in step 3 above with one more change: turn **Sampling Animations** off (under Animation). Then the clip
    holds only the bones you keyed, and they come out right. With it on, the clip also carries the wrong rest pose of all
@@ -138,6 +138,31 @@ A clip you made on the damaged character is still in your `.blend`. To bring it 
    with would bring the wrong rest pose back.
 4. Save it under a new name and save the `.blend`, as in step 4 above. Where a clip setup or a graph played the old
    clip, pick the one from the new file.
+
+## Clips kept beside a model
+
+A file named after a model with `.stkeys` added (`RobotExpressive.glb.stkeys`) holds the clips and clip names made for it
+outside its own file. Commit it to version control with the model: it cannot be made again from the model. Moving,
+renaming, deleting and restoring the model in the editor takes it along; when you copy a model with another program, copy
+both files. The Content Browser does not show the file: it belongs to the model.
+
+**A clip in this file plays instead of the model's own clip of that name, also after you export the model again.** The
+model's Asset tab says where its clips come from: the Animations row counts them ("16 (2 from Blender, 1 mirrored)"), and
+the list under **Clips** has those first, each marked; click a clip for its own tab, which names the file. If you change a clip in the
+model and still see the old one, look there.
+
+- `clip.rename` gives a clip another name without touching the model, and whatever plays the clip still does.
+- `clip.remove` takes away a clip that the file added, unless something uses it. When the model has a clip of that name
+  too, it gives the model's own back.
+
+An agent runs both commands, or you through StrataCLI. Each is one undo step.
+
+Deleting the `.stkeys` file removes the clips it added, and what plays them stops. Clips it had replaced or renamed are
+the model's own again.
+
+A file that holds only animations (Mixamo's **Without Skin**, clips exported alone) says "Animations only" in its Asset
+tab, lists its clips there and has a film strip instead of a picture. It has nothing to place in a scene: choose its clips in
+an Animator or an animation graph. They play on any character whose bones have the same names.
 
 ## Import settings
 

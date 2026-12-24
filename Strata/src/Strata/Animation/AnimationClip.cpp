@@ -6,6 +6,8 @@
 #include "Strata/Core/BinaryStream.h"
 #include "Strata/Core/Hash.h"
 
+#include <glm/gtc/type_ptr.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
@@ -324,6 +326,38 @@ namespace Strata
 		channel.Times.resize(written);
 		channel.Values.resize(written * components);
 		return true;
+	}
+
+	void AnimationClip::AlignRotationKeys(AnimationChannelData& channel)
+	{
+		const uint32_t stride = GetKeyStride(AnimationPath::Rotation, AnimationInterpolation::CubicSpline);
+		if (channel.Path != AnimationPath::Rotation || channel.Interpolation != AnimationInterpolation::CubicSpline
+			|| channel.Values.size() != channel.Times.size() * stride)
+			return;
+		for (size_t key = 0; key < channel.Times.size(); key++)
+		{
+			float* values = channel.Values.data() + key * stride;
+			const glm::vec4 rotation = glm::normalize(glm::make_vec4(values + 4));
+			if (!std::isfinite(rotation.x))
+				continue; // A zero quaternion: Create makes it the identity
+			// A handle h of the key q gives the tangent c * (h - q), whose part along q is the smaller one. Negated, it gives
+			// c * (-h - q): nearly all along q, and its part along the sphere is the true one's opposite.
+			for (float* tangentValues : { values, values + 8 })
+			{
+				const glm::vec4 tangent = glm::make_vec4(tangentValues);
+				const float along = glm::dot(tangent, rotation);
+				const glm::vec4 across = tangent - rotation * along;
+				if (std::abs(along) <= glm::length(across))
+					continue;
+				for (int component = 0; component < 4; component++)
+					tangentValues[component] = -across[component];
+			}
+			if (key > 0 && glm::dot(glm::make_vec4(values + 4), glm::make_vec4(values + 4 - stride)) < 0.0f)
+			{
+				for (uint32_t index = 0; index < stride; index++)
+					values[index] = -values[index];
+			}
+		}
 	}
 
 	std::vector<uint8_t> AnimationClip::Serialize() const

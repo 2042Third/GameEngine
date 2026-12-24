@@ -13,11 +13,16 @@
 #include "Strata/Animation/AnimationSystem.h"
 #include "Strata/Asset/AssetManager.h"
 #include "Strata/Asset/BuiltinAssets.h"
+#include "Strata/Asset/EditorAssetManager.h"
+#include "Strata/Asset/GltfImporter.h"
+#include "Strata/Asset/ModelClipFiles.h"
+#include "Strata/Core/FileSystem.h"
 #include "Strata/Core/JsonUtils.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/SceneRenderer.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Scene.h"
+#include "TestHelpers.h"
 
 #if ST_WITH_PHYSICS
 	#include "Strata/Physics/PhysicsComponents.h"
@@ -27,7 +32,11 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 // The animation system's frame (Perf: Release and Dist) with the job system as applications start it, and the renderer's
@@ -338,6 +347,56 @@ TEST_SUITE("Perf.Animation")
 			return frame.MedianMs;
 		});
 		scene.OnRuntimeStop();
+	}
+}
+
+TEST_SUITE("Perf.Asset")
+{
+	TEST_CASE("The clips beside a model are imported again, without the model")
+	{
+		// What a clip saved beside the sample's robot costs until it is applied, without the file watcher's delay: every clip
+		// is made again, here its 14 own ones and 42 mirrored ones (baked, the costly kind).
+		const Perf::ScopedApplicationJobSystem jobs;
+		const std::filesystem::path root = CreateTemporaryDirectory("PerfModelClips");
+		std::string error;
+		const std::filesystem::path sample = CopySampleProject("ThirdPerson", &error);
+		REQUIRE_MESSAGE(!sample.empty(), error);
+		EditorAssetManagerSpecification specification;
+		specification.AssetDirectory = root / "Assets";
+		specification.CacheDirectory = root / "Cache";
+		specification.WatchFiles = false;
+		const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(sample / "Assets/Models/Robot/RobotExpressive.glb");
+		REQUIRE(bytes);
+		REQUIRE(FileSystem::WriteBytes(specification.AssetDirectory / "Robot.glb", *bytes));
+		EditorAssetManager manager(specification);
+		manager.Scan();
+		const AssetHandle robot = manager.FindAssetByPath("Robot.glb");
+		REQUIRE(robot.IsValid());
+		const std::vector<ModelOwnClip> own = GltfImporter::FindOwnClips(manager.GetImportRecord(robot).value());
+		REQUIRE(own.size() == 14);
+		ModelClipFile file;
+		for (uint32_t copy = 0; copy < 3; copy++)
+		{
+			for (const ModelOwnClip& clip : own)
+				REQUIRE_FALSE(file.AddMirror(clip.Key, clip.Name + " Mirrored " + std::to_string(copy), own).empty());
+		}
+		std::optional<std::vector<uint8_t>> written;
+		bool renamed = false;
+		// The median: single imports wait for the disk now and then.
+		Perf::CheckBudgetConfirmed("Perf.Asset.ImportClipsBesideModel", [&]
+		{
+			const Perf::Measurement import = Perf::Measure("Perf.Asset.ImportClipsBesideModel", 2, 15, [&]
+			{
+				renamed = !renamed;
+				file.Clips.front().Name = renamed ? "Renamed" : "Mirrored";
+				std::vector<uint8_t> next = file.Serialize();
+				REQUIRE(manager.WriteCompanion(robot, ModelClipFile::c_Extension, next, written));
+				written = std::move(next);
+				manager.WaitForImports();
+			});
+			return import.MedianMs;
+		});
+		CHECK(manager.GetMetadata(DeriveSubAssetHandle(robot, std::string(ModelClipFile::c_SubAssetPrefix) + file.Clips.front().Key))->Name == file.Clips.front().Name);
 	}
 }
 
