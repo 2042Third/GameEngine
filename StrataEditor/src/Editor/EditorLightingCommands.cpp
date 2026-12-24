@@ -5,6 +5,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/ProbeBake.h"
 #include "Editor/RoomFit.h"
+#include "Editor/RoomHaze.h"
 #include "Editor/SceneEdit.h"
 #include "Editor/UndoStack.h"
 
@@ -698,7 +699,8 @@ namespace Strata
 		}
 
 		// Writes a fit into the probe, tracked by the caller's transaction: it moves to the box's center (its rotation and scale
-		// kept), its Extents become the box's half sizes before its world scale, BlendDistance the fit's, BoxProjection on.
+		// kept), its Extents become the box's half sizes before its world scale, BlendDistance the fit's, BoxProjection and Room on: a fit
+		// succeeds in closed rooms only.
 		void ApplyRoomFit(Scene& scene, Entity probe, const RoomFit::BoxFit& box)
 		{
 			const glm::mat4 world = scene.GetWorldTransform(probe);
@@ -707,6 +709,7 @@ namespace Strata
 			component.Extents = glm::max(box.HalfSize / scale, glm::vec3(ReflectionProbeComponent::c_MinExtent));
 			component.BlendDistance = box.BlendDistance;
 			component.BoxProjection = true;
+			component.Room = true;
 			probe.MarkModified<ReflectionProbeComponent>();
 			if (!probe.GetParent())
 			{
@@ -732,6 +735,7 @@ namespace Strata
 			}
 			return { { "entity", UUIDToJson(probe.GetUUID()) }, { "center", { box.Center.x, box.Center.y, box.Center.z } },
 				{ "extents", { component.Extents.x, component.Extents.y, component.Extents.z } }, { "blendDistance", component.BlendDistance },
+				{ "room", component.Room },
 				{ "faces", std::move(faces) } };
 		}
 
@@ -1485,12 +1489,13 @@ namespace Strata
 			"what stands in a wall's thickness (a door, a doorway's jambs) takes the room's light and two rooms fitted through a doorway "
 			"overlap; a face whose wall has no far side lies the blend beyond it. The probe moves to the box's center (keeping its "
 			"rotation), BlendDistance becomes 80% of half the thinnest of the walls, the floor slab and the ceiling (at least 0.01 m), so the "
-			"room's surfaces keep the probe's full weight, and BoxProjection turns on. One undo step. Bake it afterwards "
+			"room's surfaces keep the probe's full weight, and BoxProjection and Room (no outdoor haze and fog inside the box) turn on. One undo "
+			"step. Bake it afterwards "
 			"(lighting.bakeProbes {entities, untilSettled: true}). Fails, "
 			"changing nothing, when a face finds nothing within 50 m (not a closed room) or only surfaces sloped 26 to 60 degrees from it "
 			"(a pitched roof: size such a box by hand), when the probe stands inside a solid or within 5 cm of a surface, or while a mesh "
 			"around it is still loading; refused while playing. Returns {entity, center, extents (the component's, before the "
-			"entity's scale), blendDistance, faces: [{face (+X, -X, +Y, -Y, +Z, -Z of the probe's axes), distance (meters from where the probe "
+			"entity's scale), blendDistance, room (true), faces: [{face (+X, -X, +Y, -Y, +Z, -Z of the probe's axes), distance (meters from where the probe "
 			"stood to the surface), thickness, rays}]}.",
 			ObjectSchema({ { "entity", EntitySchema("The probe: an entity with a ReflectionProbe component, standing in the room") } }, { "entity" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
@@ -1525,7 +1530,7 @@ namespace Strata
 			"before anything is made). A bake that fails leaves the fitted probe. Returns {entity, fit (as lighting.fitProbe's), bake (as "
 			"lighting.bakeProbes's, or null)}.",
 			ObjectSchema({ { "position", Vec3Schema("Where the probe stands, in the world [x, y, z]: inside the room, clear of its surfaces") },
-				{ "name", StringSchema("The entity's name (default 'Room Probe')") },
+				{ "name", StringSchema("The entity's name (default 'Room Probe', numbered as copies are when the scene has one: 'Room Probe (1)')") },
 				{ "bake", BoolSchema("Bake it until settled once fitted (default true)") } }, { "position" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
@@ -1536,6 +1541,7 @@ namespace Strata
 					return EditorCommandResult::Fail(std::move(error));
 				const Ref<Scene>& scene = context.GetEditScene();
 				CommandArguments arguments(parameters);
+				const bool named = parameters.contains("name");
 				const std::string name = arguments.GetString("name", "Room Probe");
 				const bool bake = arguments.GetBool("bake", true);
 				const auto positionIt = parameters.find("position");
@@ -1554,6 +1560,9 @@ namespace Strata
 				if (!probe)
 					return RollBackEdit(transaction, fmt::format("The scene is full: it holds at most {} entities", Scene::c_MaxEntities), EditorCommandError::Failed);
 				transaction.TrackCreated(probe.GetUUID());
+				// Rooms of their own names: a hint that lists them (RoomHaze::Describe) then says which it means.
+				if (!named)
+					SceneEdit::MakeNameUnique(*scene, probe);
 				probe.GetComponent<TransformComponent>().Translation = *position;
 				probe.MarkModified<TransformComponent>();
 				probe.AddComponent<ReflectionProbeComponent>();
@@ -1590,6 +1599,67 @@ namespace Strata
 					return EditorCommandResult::Ok(std::move(done));
 				});
 			} }));
+
+		registry.Register({ "lighting.keepHazeOut",
+			"Keep It Out: turns on Room for reflection probes, which keeps the outdoor haze (the sky light's Aerial Perspective) and the Height "
+			"Fog out of their boxes, so a closed room is as clear as its own air while the view through its windows stays hazy. Without "
+			"entities: every active probe with Room off whose box is a closed room, judged by rays to its walls, floor and ceiling (the rooms "
+			"the Problems panel names; probes outdoors, in courtyards and porches are left alone). With entities: those probes, whatever they "
+			"stand in. One undo step; no step when nothing changes. Rooms made by lighting.fitProbe and lighting.addRoomProbe have it already. "
+			"A capture baked before still holds the haze's light: bake them again (lighting.bakeProbes {entities, untilSettled: true}). Fails "
+			"while a mesh around a probe it judges is still loading; refused while playing. Returns {entities: [the probes changed], "
+			"outdoorAir: {haze, fog} (what the scene has to keep out)}.",
+			ObjectSchema({ { "entities", EntityArraySchema("The probes: entities with a ReflectionProbe component (default: every closed room with Room off)") } }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				if (context.IsPlaying())
+					return EditorCommandResult::Fail("Stop playing first: lighting.keepHazeOut changes the edited scene");
+				std::string error;
+				if (!context.CheckSceneEditable(&error))
+					return EditorCommandResult::Fail(std::move(error));
+				const Ref<Scene>& scene = context.GetEditScene();
+				CommandArguments arguments(parameters);
+				const bool given = parameters.contains("entities");
+				std::vector<Entity> probes;
+				for (const Entity probe : given ? arguments.GetEntities(*scene, "entities") : std::vector<Entity>())
+				{
+					// Each once, however often it is named.
+					if (std::find(probes.begin(), probes.end(), probe) == probes.end())
+						probes.push_back(probe);
+				}
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				for (const Entity probe : probes)
+				{
+					if (!probe.HasComponent<ReflectionProbeComponent>())
+						return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'entities': '{}' has no ReflectionProbe component", probe.GetName()));
+				}
+				const RoomHaze::OutdoorAir air = RoomHaze::FindOutdoorAir(*scene);
+				if (!given)
+				{
+					scene->UpdateWorldTransforms();
+					bool loading = false;
+					probes = RoomHaze::FindHazyRooms(*scene, loading);
+					if (loading)
+						return EditorCommandResult::Fail("A mesh around a probe is still loading: try again once it loaded (editor.wait), or pass entities");
+				}
+				std::erase_if(probes, [](Entity probe) { return probe.GetComponent<ReflectionProbeComponent>().Room; });
+				nlohmann::json changed = nlohmann::json::array();
+				for (const Entity probe : probes)
+					changed.push_back(UUIDToJson(probe.GetUUID()));
+				nlohmann::json value = { { "entities", std::move(changed) }, { "outdoorAir", { { "haze", air.Haze }, { "fog", air.Fog } } } };
+				if (probes.empty())
+					return EditorCommandResult::Ok(std::move(value));
+				SceneEditTransaction transaction(*scene, probes.size() == 1 ? fmt::format("Keep Haze Out of {}", SceneEdit::QuoteName(probes.front().GetName()))
+					: fmt::format("Keep Haze Out of {} Rooms", probes.size()), {});
+				for (Entity probe : probes)
+				{
+					transaction.Track(probe.GetUUID());
+					probe.GetComponent<ReflectionProbeComponent>().Room = true;
+					probe.MarkModified<ReflectionProbeComponent>();
+				}
+				return FinishEdit(context, transaction, std::move(value));
+			} });
 
 		registry.Register({ "lighting.applySkyPreset",
 			"Lights the scene with a sun and sky preset: Clear (the physical atmosphere, a 120,000 lux sun 40 degrees up: sunny, deep blue "

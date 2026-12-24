@@ -402,7 +402,10 @@ section has Extract Sun for both). `lighting.bakeProbes` bakes reflection probes
 result means eight bakes did not settle them). Every room needs a reflection probe, else
 the sky lights it as though it stood outdoors: `lighting.addRoomProbe {"position": [x, y, z]}` (a point in the room)
 makes one fitted to the room's walls, floor and ceiling and bakes it until settled; `lighting.fitProbe {"entity"}`
-fits an existing one. An emissive
+fits an existing one. Both turn on the probe's `Room`: the sky's aerial perspective and the height fog stay outside its box,
+so set it too on a probe of a closed room you sized by hand. Rooms of older scenes that look foggy have it off:
+`lighting.keepHazeOut` turns it on for every closed room (or `{"entities": [...]}`; one undo step), then bake them again.
+An emissive
 panel (a box or plane with an emissive material) lights the room only through GI until it is made a light:
 `lighting.makeAreaLight {"entity": <id>, "side"?: "auto" | "+X" | ... | "-Z", "twoSided"?, "castShadows"?, "offset"?}`
 adds a child Rect Light on its face with its luminance and size and tags the panel `LightSurface` (one undo step;

@@ -180,6 +180,7 @@ scene, or offers **Add Procedural Sky** when there is none (the scene is then li
     **Aerial Perspective Scale** multiplies the distances the air is measured over: 1 is Earth's air, in which a few
     hundred meters barely haze; worlds smaller than real ones show the depth of larger ones with a higher scale (4 makes a
     1 km view look like 4 km; the Open World sample uses 6). Turn it off to keep the look of scenes made before 0.7.0.
+    Closed rooms stay clear with a [Room Probe](#interiors).
 
 **Show Background** draws the sky behind the scene (otherwise the background is the clear color) and **Background
 Blur** softens it (the atmosphere's background is always sharp).
@@ -191,7 +192,7 @@ Blur** softens it (the atmosphere's background is always sharp).
 keeps it away from the camera and **Max Opacity** caps it, so the sky at the horizon shows through. With **Color From
 Sky** the fog takes the sky's light, so it meets the horizon without a seam; **Sun Scattering** makes it glow toward the
 sun (with the atmosphere, fog takes the sky's color at the horizon in each direction, brighter toward the sun). The first
-active height fog in a scene applies.
+active height fog in a scene applies. Closed rooms stay clear with a [Room Probe](#interiors).
 
 ## Shadows
 
@@ -340,13 +341,32 @@ section's **Bake Reflection Probes** bakes every probe until settled (`lighting.
 - **Fit to Room** sends rays from the probe toward its box's six faces and puts each face just short of the far side of
   the wall it meets (the bottom face at the floor slab's underside, the top face at the ceiling's top), so a door set in
   the wall's thickness, and a doorway's sides, take the room's light. It then sets a blend distance small enough that
-  the probe lights the walls', floor's and ceiling's surfaces fully, and turns on Box Projection. It finds the walls
+  the probe lights the walls', floor's and ceiling's surfaces fully, and turns on Box Projection and **Room**. It finds the walls
   past windows, doorways and furniture in the way. A wall made of a plane (no far side) gets the face just beyond it.
   It refuses where a direction meets nothing within 50 m ("Not a closed room": for a yard or a hall without a roof, add
   an Empty, give it a Reflection Probe with Add Component and size its box yourself), where it meets only steep slopes
   (a pitched roof: size the box yourself, or turn the probe to face them) and where the probe stands inside a wall or
   against a surface. The box follows the probe's rotation: turn the probe with the room first. Fit and Room Probe are
   one step you can undo; the bake is another.
+- **Room keeps the weather outside.** The haze of the sky's **Aerial Perspective** and the **Height Fog** fill the air
+  between the camera and whatever it sees, walls or not: without Room, a dark crypt under a hazy sky looks as though it
+  were full of fog. A probe with Room on is a room with its own, clear air: haze and fog count only along the part of the
+  view outside the box, so the room shows its own light, the landscape through its window stays hazy, and nothing
+  jumps as you walk through the door. It works from the moment you turn it on, also before the probe is baked. At most 32
+  rooms are kept clear at a time, the nearest to the camera; farther ones show the haze again. Rooms that touch or overlap
+  count as one space.
+  - The box must reach into the walls, the floor and the ceiling: a strip of the room outside it, along the ceiling for
+    instance, stays hazy. Fit to Room makes it so.
+  - Room Probe and Fit to Room turn it on. Turn it on yourself for a closed room whose box you sized by hand, and leave
+    it off for a probe outdoors, in a yard or on a porch, or in a room you want full of fog.
+  - Rooms made before 0.11.0 have it off, so your scene keeps its look until you decide. When haze or fog fills such a
+    room, the **Problems** panel says so ("Outdoor haze still fills Room Probe") with a button, **Keep It Out**, that
+    turns Room on for all of them in one step you can undo; a toast points there when you open such a scene, and the
+    probe's Inspector section shows the same line. If the fog in there is what you want, leave the line be: nothing else
+    asks. Agents use `lighting.keepHazeOut`.
+  - The probe's picture was taken with the haze in it, so bake the room again afterwards (**Bake**, also on the toast that
+    follows Keep It Out). In a project made
+    with 0.10.0, bake once more after you have updated to 0.11.0: its other changes to interior light reach the pictures then too.
 - **Bake until settled** starts the probe's picture from black and bakes again, each bake adding the light that bounces
   once more around the room, until no part of the picture changes by 1% or more, at most eight times; pale rooms take
   the most. The bakes in between stay in memory: the view keeps the probe's earlier light until the last bake is done,

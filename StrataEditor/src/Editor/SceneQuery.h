@@ -2,6 +2,8 @@
 
 #include "Editor/SceneRaycast.h"
 
+#include <Strata/Core/Base.h>
+#include <Strata/Math/AABB.h>
 #include <Strata/Math/Ray.h>
 #include <Strata/Scene/Entity.h>
 
@@ -94,6 +96,16 @@ namespace Strata
 		bool operator==(const SceneQueryState&) const = default;
 	};
 
+	// A mesh a scene draws, as rays on any thread meet it (SceneQuery::CollectSurfaces, CastMesh). Holds its mesh: let it go on
+	// the main thread.
+	struct SceneSurface
+	{
+		Ref<const Mesh> Triangles; // Null while it is loading, or Missing: its bounds stand in
+		glm::mat4 World = glm::mat4(1.0f);
+		AABB Bounds;               // In the world
+		bool Missing = false;      // It never will have triangles (SceneRayHit::MeshMissing)
+	};
+
 	namespace SceneQuery
 	{
 
@@ -134,7 +146,11 @@ namespace Strata
 		// wall costs a bounded number of rays.
 		constexpr uint32_t c_MaxOcclusionTests = 32;
 
-		// The nearest triangle of a mesh placed at `world` that the ray hits nearer than `limit` (HitEntity left empty).
+		// The drawn meshes whose bounds come within `radius` of a point, for rays cast elsewhere: a ray that starts there and is no
+		// longer than that meets what the scene draws in one of them.
+		std::vector<SceneSurface> CollectSurfaces(Scene& scene, const glm::vec3& center, float radius, const SceneQueryFilter& filter = {});
+
+		// The nearest triangle of a mesh placed at `world` that the ray hits nearer than `limit` (HitEntity left empty). Any thread.
 		std::optional<SceneRayHit> CastMesh(const Mesh& mesh, const glm::mat4& world, const Ray& ray, float limit);
 
 	}

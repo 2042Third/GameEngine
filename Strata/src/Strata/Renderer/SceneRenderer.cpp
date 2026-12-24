@@ -455,6 +455,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(67),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(68),
 			nvrhi::BindingLayoutItem::Texture_SRV(85), // The sun shadow cascades' second depth texture (Include/Shadows.slang; its first is 7)
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(86), // The scene's rooms (RenderData::RoomBuffer, Include/Rooms.slang)
 			nvrhi::BindingLayoutItem::Sampler(0).setSize(RenderData::c_SamplerCount),
 			nvrhi::BindingLayoutItem::Sampler(8),
 			nvrhi::BindingLayoutItem::Sampler(9),
@@ -553,6 +554,12 @@ namespace Strata
 			.setInitialState(nvrhi::ResourceStates::ShaderResource)
 			.setKeepInitialState(true)
 			.setDebugName(m_Specification.DebugName + ".ReflectionProbes"));
+		m_RoomBuffer = m_Device->createBuffer(nvrhi::BufferDesc()
+			.setByteSize(sizeof(RenderData::RoomBuffer))
+			.setStructStride(sizeof(glm::vec4))
+			.setInitialState(nvrhi::ResourceStates::ShaderResource)
+			.setKeepInitialState(true)
+			.setDebugName(m_Specification.DebugName + ".Rooms"));
 
 		m_FrameConstantBuffer = m_Device->createBuffer(nvrhi::BufferDesc()
 			.setByteSize(sizeof(RenderData::FrameConstants))
@@ -683,7 +690,7 @@ namespace Strata
 			[](const nvrhi::InputLayoutHandle& layout) { return layout != nullptr; });
 		ST_CORE_VERIFY(inputLayoutsCreated && m_SceneBindingLayout && m_FrameConstantBuffer && m_GIFieldConstantBuffer && m_CommandList && m_ShadowPushBindingSet
 			&& m_PointClampSampler && m_LinearClampSampler && m_EquirectSampler && m_ShadowCompareSampler && m_DummyShadowMap && m_DummyShadowRanges && m_DummyLocalShadowAtlas
-			&& m_DummyLocalShadowRanges && m_DummyAreaShadowMasks && m_LocalShadowBuffer && m_ReflectionProbeBuffer && m_ClusterBuffer
+			&& m_DummyLocalShadowRanges && m_DummyAreaShadowMasks && m_LocalShadowBuffer && m_ReflectionProbeBuffer && m_RoomBuffer && m_ClusterBuffer
 			&& m_ClusterBindingLayout && m_ClusterPipeline
 			&& m_TemporalBindingLayout && m_TemporalPipeline, "SceneRenderer: failed to create GPU resources");
 		CreateIBLResources();
@@ -1230,6 +1237,7 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(8, boundAtlas),
 				nvrhi::BindingSetItem::Texture_SRV(9, probeArray, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::TextureCubeArray),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(10, m_ReflectionProbeBuffer),
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(86, m_RoomBuffer),
 				nvrhi::BindingSetItem::Texture_SRV(53, probeIrradiance, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::TextureCubeArray),
 				nvrhi::BindingSetItem::Texture_SRV(11, m_AOTexture),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(12, m_ClusterBuffer),
@@ -3823,6 +3831,7 @@ namespace Strata
 		SetHeightFog(scene, camera, frame);
 		if (!SetAerialPerspective(camera, frame))
 			degraded = true; // Reported; the frame is drawn without the haze
+		SetRooms(scene, camera, options.ProbeCapture, frame);
 		// The texture table's changed entries (textures that streamed levels moved to other bindless slots) before anything
 		// samples them; a table that grew has a new buffer, which the binding sets follow.
 		TextureTable& textureTable = Renderer::GetTextureTable();
@@ -3869,6 +3878,8 @@ namespace Strata
 		if (!m_LocalShadowData.empty())
 			commandList->writeBuffer(m_LocalShadowBuffer, m_LocalShadowData.data(), m_LocalShadowData.size() * sizeof(RenderData::LocalShadowData));
 		UploadReflectionProbes(commandList);
+		if (frame.SkyParams.z > 0.0f)
+			UploadRooms(commandList, frame);
 		if (!m_Lights.empty())
 		{
 			commandList->writeBuffer(m_LightBuffer, m_Lights.data(), m_Lights.size() * sizeof(RenderData::LightData));

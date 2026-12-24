@@ -215,6 +215,7 @@ namespace Strata
 		void ShowPanel(std::string_view panel) override;
 		void ShowActivity(uint64_t entry) override;
 		void ShowRecoveryDialog() override;
+		void BakeProbes(const std::vector<UUID>& probes) override;
 		void ShowAsset(AssetHandle asset) override;
 		void ShowAnimationGraph(AssetHandle controller, const std::string& item) override;
 		void RequestCreatePrefab(std::vector<UUID> entities, std::string path, std::function<void(AssetHandle)> created) override;

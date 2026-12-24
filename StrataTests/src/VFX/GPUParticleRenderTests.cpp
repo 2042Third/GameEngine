@@ -1135,6 +1135,71 @@ TEST_SUITE("GPU.VFX.Render")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("Fog hides a particle only over the way outside the scene's rooms, as it hides surfaces")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		const AssetHandle white = assets.AddSolidTexture({ 255, 255, 255, 255 }, TextureFormat::RGBA8);
+		// 5 m from the camera in fog that lets half through on the way; the light it scatters is its color, 1 nit.
+		const float density = std::log(2.0f) / 5.0f;
+		const auto render = [&](float roomDepth)
+		{
+			ParticleScene particles(MakeEffect({ { "Texture", FormatHandle(white) }, { "Emission", 100.0 } }));
+			particles.Add(glm::vec3(0.0f), 2.0f, glm::vec4(1.0f));
+			ScopedSimulation simulation(particles.Simulation);
+			HeightFogComponent& fog = particles.SceneData.CreateEntity("Fog").AddComponent<HeightFogComponent>();
+			fog.Density = density;
+			fog.HeightFalloff = HeightFogComponent::c_MinHeightFalloff;
+			fog.ColorFromSky = false;
+			fog.SunScattering = 0.0f;
+			fog.Color = glm::vec3(1.0f);
+			if (roomDepth > 0.0f)
+			{
+				// Around the particle, reaching `roomDepth` from it toward the camera.
+				Entity room = particles.SceneData.CreateEntity("Room");
+				ReflectionProbeComponent& probe = room.AddComponent<ReflectionProbeComponent>();
+				probe.Extents = glm::vec3(20.0f, 20.0f, roomDepth);
+				probe.Room = true;
+			}
+			SceneRenderer renderer(ExactSpecification());
+			renderer.SetViewportSize(c_Size, c_Size);
+			return RenderSettledHDR(renderer, particles.SceneData, LookAt(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f))).At(c_Size / 2, c_Size / 2).r;
+		};
+		CHECK(render(0.0f) == doctest::Approx(50.5f).epsilon(0.01));
+		const float share = std::exp(-density * 2.0f); // The 2 m before the room
+		CHECK(render(3.0f) == doctest::Approx(100.0f * share + (1.0f - share)).epsilon(0.01));
+		CHECK(render(6.0f) == doctest::Approx(100.0f).epsilon(0.01)); // The camera stands in the room too
+
+		// The atmosphere's haze stops at a room as the fog does: a black particle shows the light scattered before it.
+		const auto renderHaze = [&](bool haze, bool room)
+		{
+			ParticleScene particles(MakeEffect({ { "Texture", FormatHandle(white) }, { "Emission", 0.0 } }));
+			particles.Add(glm::vec3(0.0f), 2.0f, glm::vec4(1.0f));
+			ScopedSimulation simulation(particles.Simulation);
+			Scene& scene = particles.SceneData;
+			Entity sun = scene.CreateEntity("Sun");
+			sun.AddComponent<DirectionalLightComponent>().Intensity = 3000.0f;
+			SkyLightComponent& sky = scene.CreateEntity("Sky").AddComponent<SkyLightComponent>();
+			sky.Source = SkyLightSource::Atmosphere;
+			sky.AerialPerspective = haze;
+			sky.AerialPerspectiveScale = SkyLightComponent::c_MaxAerialPerspectiveScale;
+			if (room)
+			{
+				ReflectionProbeComponent& probe = scene.CreateEntity("Room").AddComponent<ReflectionProbeComponent>();
+				probe.Extents = glm::vec3(20.0f);
+				probe.Room = true;
+			}
+			SceneRenderer renderer(ExactSpecification());
+			renderer.SetViewportSize(c_Size, c_Size);
+			return RenderSettledHDR(renderer, scene, LookAt(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f))).At(c_Size / 2, c_Size / 2).b;
+		};
+		const float clear = renderHaze(false, false);
+		CHECK(renderHaze(true, false) > clear + 1.0e-3f);
+		CHECK(renderHaze(true, true) == doctest::Approx(clear).epsilon(0.001));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Missing textures draw soft dots")
 	{
 		GPUContext gpu;

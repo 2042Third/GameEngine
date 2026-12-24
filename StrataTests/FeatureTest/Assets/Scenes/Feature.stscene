@@ -7542,6 +7542,40 @@
 					}
 				},
 				"ID": "F7E00000000D4E06"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Room Without Haze"
+					},
+					"ReflectionProbe": {
+						"Extents": [
+							3,
+							2,
+							3
+						],
+						"Room": true
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							0,
+							2,
+							-14
+						]
+					}
+				},
+				"ID": "F7E00000000E6001"
 			}
 		],
 		"Name": "Feature",
