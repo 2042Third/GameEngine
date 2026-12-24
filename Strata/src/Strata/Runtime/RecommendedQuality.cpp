@@ -1,7 +1,11 @@
 #include "stpch.h"
 #include "Strata/Runtime/RecommendedQuality.h"
 
+#include "Strata/Core/Window.h"
+
 #include <spdlog/fmt/fmt.h>
+
+#include <algorithm>
 
 namespace Strata
 {
@@ -24,6 +28,14 @@ namespace Strata
 
 	}
 
+	std::optional<PlayerHardware> FindPlayerHardware(const GraphicsDeviceInfo& device, const Window& window, bool endsByItself, bool hasQuality)
+	{
+		if (endsByItself || hasQuality)
+			return std::nullopt;
+		// The largest heap, not their sum, and the display's rows, whatever size the window has now.
+		return PlayerHardware { device.Type, device.LargestVideoMemoryHeap, std::max(window.GetDisplayResolution().y, window.GetFramebufferSize().y) };
+	}
+
 	RecommendedQuality RecommendedQuality::Choose(const PlayerHardware& hardware)
 	{
 		// Integrated GPUs report the computer's memory, which says nothing about their speed.
@@ -39,8 +51,9 @@ namespace Strata
 
 	std::string DescribeRecommendation(const RecommendedQuality& quality, const PlayerHardware& hardware)
 	{
-		return fmt::format("{}, global illumination at most {} (for {} with {:.1f} GiB and a display of {} rows)",
-			RendererQuality::PresetToString(quality.Preset), RendererQuality::GlobalIlluminationLevelToString(quality.GlobalIllumination),
+		const char* illumination = quality.GlobalIllumination == GlobalIlluminationLevel::Off ? "without global illumination"
+			: "with global illumination in scenes that use it";
+		return fmt::format("{}, {} (for {} with {:.1f} GiB and a display of {} rows)", RendererQuality::PresetToString(quality.Preset), illumination,
 			DescribeDevice(hardware.Type), static_cast<double>(hardware.VideoMemory) / static_cast<double>(1ull << 30), hardware.DisplayRows);
 	}
 

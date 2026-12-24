@@ -41,6 +41,9 @@ namespace Strata
 		std::string Write(const nlohmann::json& options, const SettingsSection& section);
 	}
 
+	// Whose choice a source is, in words that follow a value: "High, the player's".
+	const char* DescribeGraphicsSource(GameGraphicsSource source);
+
 	// IGameGraphics for a program that runs a game: GameRuntime and EditorContext own one. `project` is the program's
 	// project settings (null: none, the section's default applies) and `saves` where its game keeps save files (null:
 	// nowhere, SaveOptions fails); both must outlive the service. The value in effect is pulled from them when asked (an
@@ -69,7 +72,7 @@ namespace Strata
 		// card gets its own. Exported games set it; the editor, a run with --quality and runs that end by themselves do not.
 		void SetPlayerHardware(const std::optional<PlayerHardware>& hardware);
 		// Replaces the player's choices with those of GraphicsOptions.json in the save directory: a file that is no options
-		// file is ignored with one warning (the project's quality applies), members it can no longer use are dropped with one
+		// file is ignored with one warning (the game's own quality applies), members it can no longer use are dropped with one
 		// warning. Without a save directory or a file the player has no choices.
 		void LoadPlayerOptions();
 		// The session ends (play stops in the editor): the player's choices are forgotten; the file stays.

@@ -72,6 +72,18 @@ namespace Strata
 
 	}
 
+	const char* DescribeGraphicsSource(GameGraphicsSource source)
+	{
+		switch (source)
+		{
+			case GameGraphicsSource::Project: return "the project's";
+			case GameGraphicsSource::Player: return "the player's";
+			case GameGraphicsSource::CommandLine: return "the command line's";
+			case GameGraphicsSource::Recommended: return "recommended for the graphics card";
+		}
+		return "the project's";
+	}
+
 	////////////////////////////////////////////////////////////////////////////////
 	// GraphicsOptionsFile
 	////////////////////////////////////////////////////////////////////////////////
@@ -352,7 +364,7 @@ namespace Strata
 				}
 				Player = std::move(kept);
 				playerChanged = true;
-				ST_CORE_WARN("The players' graphics options set what the game no longer offers ({} dropped; the project's values apply there): {}",
+				ST_CORE_WARN("The players' graphics options set what the game no longer offers ({} dropped; the game's own values apply there): {}",
 					dropped.size(), dropped.empty() ? std::string() : dropped.front());
 			}
 			Recompute(playerChanged);
@@ -382,12 +394,12 @@ namespace Strata
 			if (!bytes || !GraphicsOptionsFile::Read(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()), *Model.Section,
 				projectValue, options, &dropped, &error))
 			{
-				problem = fmt::format("The players' graphics options '{}' are ignored ({}): the project's quality applies", path, error);
+				problem = fmt::format("The players' graphics options '{}' are ignored ({}): the game's own quality applies", path, error);
 				return nlohmann::json::object();
 			}
 			if (!dropped.empty())
 			{
-				problem = fmt::format("The players' graphics options '{}' set what the game no longer offers ({} dropped; the project's values apply "
+				problem = fmt::format("The players' graphics options '{}' set what the game no longer offers ({} dropped; the game's own values apply "
 					"there): {}", path, dropped.size(), dropped.front());
 			}
 			return options;

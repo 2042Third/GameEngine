@@ -934,10 +934,13 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DEXPECT=Graphics quality: Ultra (--quality)|Graphics device: " "-DREJECT=Ray tracing is switched off"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataRuntime.Quality PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
-	# --no-ray-tracing makes the device as on a graphics card without ray tracing, which its log says.
+	# --no-ray-tracing makes the device as on a graphics card without ray tracing, which its log says. A run that ends by
+	# itself draws the project's quality on every machine, never the one recommended for this one.
 	add_test(NAME StrataRuntime.NoRayTracing
 		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/Build/SmokeGame${CMAKE_EXECUTABLE_SUFFIX}"
-			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--no-ray-tracing" "-DEXPECT=Ray tracing is switched off (--no-ray-tracing)"
+			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--no-ray-tracing"
+			"-DEXPECT=Ray tracing is switched off (--no-ray-tracing)|(the project's)"
+			"-DREJECT=Recommended graphics quality|recommended for this graphics card"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataRuntime.NoRayTracing PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
 	# In a window the perf log also times rendering and presenting, and its Renderer columns count the device's frames,

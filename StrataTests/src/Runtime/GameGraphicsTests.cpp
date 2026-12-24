@@ -19,6 +19,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -368,7 +369,7 @@ TEST_SUITE("Runtime.GameGraphics")
 		CHECK(again.DeleteSavedOptions());
 	}
 
-	TEST_CASE("A file that is no options file is ignored with one warning and the project's quality applies")
+	TEST_CASE("A file that is no options file is ignored with one warning and the game's own quality applies")
 	{
 		GraphicsProject project("GameGraphicsBadFiles");
 		project.Set({ { "Preset", "Medium" } });
@@ -629,6 +630,42 @@ TEST_SUITE("Runtime.GameGraphics")
 		}
 	}
 
+	TEST_CASE("A player's Custom stays as they left it on every graphics card")
+	{
+		// It starts from what was drawn: without global illumination on the ordinary card, with it on the large one.
+		const std::pair<PlayerHardware, const char*> starts[] = { { c_Ordinary, "Off" }, { c_Large, "High" } };
+		for (const auto& [first, illumination] : starts)
+		{
+			CAPTURE(illumination);
+			GraphicsProject project("GameGraphicsRecommendedPlayersCustom");
+			nlohmann::json chosen;
+			{
+				GameGraphicsService service(&project.Values, &project.Saves, &project.Registry);
+				service.SetPlayerHardware(first);
+				REQUIRE(service.SetOption("ShadowCascades", 2));
+				REQUIRE(service.SaveOptions());
+				chosen = service.GetEffectiveValue();
+				CHECK(chosen["Preset"] == "Custom");
+				CHECK(chosen["GlobalIllumination"] == illumination);
+			}
+			for (const PlayerHardware& hardware : { c_Laptop, c_Ordinary, c_OrdinaryAt4K, c_Large })
+			{
+				GameGraphicsService service(&project.Values, &project.Saves, &project.Registry);
+				service.SetPlayerHardware(hardware);
+				service.LoadPlayerOptions();
+				CHECK(service.GetEffectiveValue() == chosen);
+			}
+		}
+	}
+
+	TEST_CASE("A source is named by whose choice it is")
+	{
+		CHECK(std::string_view(DescribeGraphicsSource(GameGraphicsSource::Project)) == "the project's");
+		CHECK(std::string_view(DescribeGraphicsSource(GameGraphicsSource::Player)) == "the player's");
+		CHECK(std::string_view(DescribeGraphicsSource(GameGraphicsSource::CommandLine)) == "the command line's");
+		CHECK(std::string_view(DescribeGraphicsSource(GameGraphicsSource::Recommended)) == "recommended for the graphics card");
+	}
+
 	TEST_CASE("A player who chose only a row of their own keeps the recommended preset under it")
 	{
 		GraphicsProject project("GameGraphicsRecommendedComfort");
@@ -685,7 +722,7 @@ TEST_SUITE("Runtime.GameGraphics")
 			service.LoadPlayerOptions();
 			size_t count = 0;
 			for (const LogEntry& entry : log.GetEntries())
-				count += entry.Message.starts_with("Recommended graphics quality: Medium, global illumination at most Off (for a graphics card with 8.0 GiB") ? 1 : 0;
+				count += entry.Message.starts_with("Recommended graphics quality: Medium, without global illumination (for a graphics card with 8.0 GiB") ? 1 : 0;
 			return count;
 		};
 		CHECK(countAtStart(c_OrdinaryAt4K, std::nullopt) == 1);

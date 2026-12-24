@@ -527,6 +527,14 @@ TEST_SUITE("GPU.Runtime.GameRenderer")
 			renderer.SetQualityOverride(std::nullopt);
 			REQUIRE(renderer.RenderEmpty(target.Framebuffer, size));
 			CHECK(renderer.GetQuality().HasSameKnobs(RendererQuality::GetPreset(RendererQualityPreset::Low)));
+			// An ordinary graphics card: High, but without the global illumination it cannot carry (an empty frame has no cascades).
+			graphics.SetPlayerHardware(PlayerHardware { GraphicsDeviceType::Discrete, 8ull << 30, 1080 });
+			REQUIRE(renderer.RenderEmpty(target.Framebuffer, size));
+			RendererQualitySettings high = RendererQuality::GetPreset(RendererQualityPreset::High);
+			high.GlobalIllumination = GlobalIlluminationLevel::Off;
+			CHECK(renderer.GetQuality().Preset == RendererQualityPreset::High);
+			CHECK(renderer.GetQuality().GlobalIllumination == GlobalIlluminationLevel::Off);
+			CHECK(renderer.GetQuality().HasSameKnobs(high));
 		}
 		// No provider: the project's (none here: Medium, the tests' and tools' default).
 		REQUIRE(renderer.Render(scene, target.Framebuffer, size));

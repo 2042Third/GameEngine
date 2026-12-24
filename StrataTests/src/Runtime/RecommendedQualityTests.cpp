@@ -1,8 +1,11 @@
 #include <doctest/doctest.h>
 
+#include "StubWindow.h"
+#include "Strata/Core/SettingsRegistry.h"
 #include "Strata/Runtime/RecommendedQuality.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 using namespace Strata;
@@ -60,6 +63,48 @@ TEST_SUITE("Runtime.RecommendedQuality")
 		}
 	}
 
+	TEST_CASE("The limits are where the Manual's table has them")
+	{
+		using enum RendererQualityPreset;
+		using Level = GlobalIlluminationLevel;
+		constexpr uint64_t c_Medium = 11 * c_GiB / 2; // 5.5 GiB
+		constexpr uint64_t c_High = 19 * c_GiB / 2;   // 9.5 GiB
+		constexpr uint64_t c_Illumination = 15 * c_GiB;
+		CHECK(Choose(c_Medium - 1, 1440) == RecommendedQuality { Low, Level::Off });
+		CHECK(Choose(c_Medium, 1440) == RecommendedQuality { High, Level::Off });
+		CHECK(Choose(c_Medium, 1441) == RecommendedQuality { Medium, Level::Off });
+		CHECK(Choose(c_High - 1, 1440) == RecommendedQuality { High, Level::Off });
+		CHECK(Choose(c_High - 1, 1441) == RecommendedQuality { Medium, Level::Off });
+		CHECK(Choose(c_High, 1441) == RecommendedQuality { High, Level::Off });
+		CHECK(Choose(c_Illumination - 1, 1441) == RecommendedQuality { High, Level::Off });
+		CHECK(Choose(c_Illumination, 1441) == RecommendedQuality { High, Level::High });
+		// The project settings say the last one in words.
+		CHECK(RendererQuality::MakeSection().Description.find("only cards with 15 GiB of memory or more start with global illumination") != std::string::npos);
+	}
+
+	TEST_CASE("A game asks for the machine's largest heap and the display's rows, and runs that must not depend on it do not")
+	{
+		GraphicsDeviceInfo device;
+		device.Type = GraphicsDeviceType::Discrete;
+		device.DedicatedVideoMemory = 8 * c_GiB + (256ull << 20);
+		device.LargestVideoMemoryHeap = 8 * c_GiB;
+		Tests::StubWindow window; // 1280 x 720 on a display of 1920 x 1080
+		std::optional<PlayerHardware> hardware = FindPlayerHardware(device, window, false, false);
+		REQUIRE(hardware);
+		CHECK(hardware->Type == GraphicsDeviceType::Discrete);
+		CHECK(hardware->VideoMemory == 8 * c_GiB);
+		CHECK(hardware->DisplayRows == 1080);
+		// A window that draws more rows than its display has.
+		window.Framebuffer = glm::uvec2(3840, 2160);
+		hardware = FindPlayerHardware(device, window, false, false);
+		REQUIRE(hardware);
+		CHECK(hardware->DisplayRows == 2160);
+		// --frames or --seconds, --quality, and both.
+		CHECK_FALSE(FindPlayerHardware(device, window, true, false));
+		CHECK_FALSE(FindPlayerHardware(device, window, false, true));
+		CHECK_FALSE(FindPlayerHardware(device, window, true, true));
+	}
+
 	TEST_CASE("Integrated GPUs and processors that draw start with Low, however much of the computer's memory they report")
 	{
 		for (const GraphicsDeviceType type : { GraphicsDeviceType::Integrated, GraphicsDeviceType::Software })
@@ -95,6 +140,9 @@ TEST_SUITE("Runtime.RecommendedQuality")
 	{
 		const PlayerHardware hardware { GraphicsDeviceType::Discrete, 6442450944ull, 1440 };
 		CHECK(DescribeRecommendation(RecommendedQuality::Choose(hardware), hardware)
-			== "High, global illumination at most Off (for a graphics card with 6.0 GiB and a display of 1440 rows)");
+			== "High, without global illumination (for a graphics card with 6.0 GiB and a display of 1440 rows)");
+		const PlayerHardware large { GraphicsDeviceType::Discrete, 24 * c_GiB, 2160 };
+		CHECK(DescribeRecommendation(RecommendedQuality::Choose(large), large)
+			== "High, with global illumination in scenes that use it (for a graphics card with 24.0 GiB and a display of 2160 rows)");
 	}
 }

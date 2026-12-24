@@ -4,10 +4,13 @@
 #include "Strata/Renderer/RendererQuality.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace Strata
 {
+
+	class Window;
 
 	// What a game's first quality is chosen by.
 	struct PlayerHardware
@@ -16,6 +19,11 @@ namespace Strata
 		uint64_t VideoMemory = 0; // GraphicsDeviceInfo::LargestVideoMemoryHeap
 		uint32_t DisplayRows = 0; // The most rows the game may draw: the display's, whatever its window has now
 	};
+
+	// The machine of a game that draws in this window, for a program that lets the machine choose (StrataRuntime). None for a run
+	// that ends by itself (--frames, --seconds: checks and pictures) and one with a quality of its own (--quality): they draw
+	// the same on every machine.
+	std::optional<PlayerHardware> FindPlayerHardware(const GraphicsDeviceInfo& device, const Window& window, bool endsByItself, bool hasQuality);
 
 	// The Graphics Quality an exported game starts with on a player's machine while neither the project nor the player chose one
 	// (GameGraphicsService::SetPlayerHardware). A rule over the kind of device, its memory and the display, without a list of

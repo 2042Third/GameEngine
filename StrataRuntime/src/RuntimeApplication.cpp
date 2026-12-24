@@ -88,14 +88,11 @@ namespace Strata
 			// they start, so the frame that shows one does not build them all.
 			const bool renders = Application::Get().GetWindow() && Renderer::IsInitialized();
 			runtimeOptions.PrepareRenderScenes = renders;
-			// Players who chose no quality start with what suits their machine. Runs that end by themselves and runs with
-			// --quality draw the same on every machine.
-			if (renders && !endsByItself && !m_Options.Quality)
+			// Players who chose no quality start with what suits their machine.
+			if (renders)
 			{
-				const GraphicsDeviceInfo& device = Renderer::GetGraphicsDevice().GetInfo();
-				const Window& window = *Application::Get().GetWindow();
-				runtimeOptions.Hardware = PlayerHardware { device.Type, device.LargestVideoMemoryHeap,
-					std::max(window.GetDisplayResolution().y, window.GetFramebufferSize().y) };
+				runtimeOptions.Hardware = FindPlayerHardware(Renderer::GetGraphicsDevice().GetInfo(), *Application::Get().GetWindow(), endsByItself,
+					m_Options.Quality.has_value());
 			}
 			// What the fixed steps move is drawn between their poses where frames show the wall clock: not in runs that end
 			// by themselves (their last frame must not depend on the machine) nor in headless ones, which draw nothing.

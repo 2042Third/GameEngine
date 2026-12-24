@@ -7,6 +7,10 @@
 #include "Strata/Runtime/GameWindowService.h"
 #include "TestHelpers.h"
 
+#if defined(ST_PLATFORM_WINDOWS)
+	#include <Windows.h>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <iterator>
@@ -33,6 +37,30 @@ namespace
 // A window needs a display, which runs of the gpu label have (like the editor's windowed smoke tests).
 TEST_SUITE("GPU.Window")
 {
+	TEST_CASE("A window tells its display's resolution in pixels, whatever size it has itself")
+	{
+		WindowSpecification specification;
+		specification.Title = "Strata display test";
+		specification.Width = 320;
+		specification.Height = 200;
+		specification.Visible = false;
+		const Scope<Window> window = Window::Create(specification);
+		REQUIRE(window);
+		const glm::uvec2 display = window->GetDisplayResolution();
+		CHECK(display.x > window->GetFramebufferSize().x);
+		CHECK(display.y > window->GetFramebufferSize().y);
+#if defined(ST_PLATFORM_WINDOWS)
+		// The primary display's mode, which counts pixels at any scale of the desktop.
+		DEVMODEW mode = {};
+		mode.dmSize = sizeof(mode);
+		REQUIRE(EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode));
+		CHECK(display == glm::uvec2(mode.dmPelsWidth, mode.dmPelsHeight));
+#endif
+		// Another size of the window changes nothing.
+		window->SetResolution(640, 360);
+		CHECK(window->GetDisplayResolution() == display);
+	}
+
 	TEST_CASE("Windows give ImGui's platform layer cursor shapes, keys as the layout names them and their handle")
 	{
 		const uint64_t logStart = Log::GetBuffer().GetLatestSequence();
@@ -44,10 +72,6 @@ TEST_SUITE("GPU.Window")
 			specification.Visible = false;
 			const Scope<Window> window = Window::Create(specification);
 			REQUIRE(window);
-
-			// The display's pixels, whatever the window's size.
-			CHECK(window->GetDisplayResolution().x > window->GetFramebufferSize().x);
-			CHECK(window->GetDisplayResolution().y > window->GetFramebufferSize().y);
 
 			CHECK(window->GetCursorMode() == CursorMode::Normal);
 			window->SetCursorMode(CursorMode::Hidden);

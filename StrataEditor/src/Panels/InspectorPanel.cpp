@@ -1739,7 +1739,7 @@ namespace Strata
 					break;
 				case SunShadowLine::Kind::Game:
 					line.Text = fmt::format("Shadow maps: {} x {} through the scene's camera ({}, {}; the project: {})", line.Cascades, line.Size, drawnName,
-						line.GameSource == static_cast<int32_t>(GameGraphicsSource::Player) ? "the player's" : "the command line's", projectName);
+						DescribeGraphicsSource(static_cast<GameGraphicsSource>(line.GameSource)), projectName);
 					break;
 			}
 			m_SunShadowLine = std::move(line);
