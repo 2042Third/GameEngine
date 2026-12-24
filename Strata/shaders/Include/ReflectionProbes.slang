@@ -42,7 +42,7 @@ TextureCubeArray<float4> u_ReflectionProbeIrradiance : register(t53);
 // The rooms' baked light by place (IBL/RoomLight.comp): per slot the irradiance over pi at a grid of points across the probe's
 // box, for the six directions along the box's axes, and in one more row along Y the box's center's. The directions lie side by
 // side along the width (+X, -X, +Y, -Y, +Z, -Z), the slots behind each other along the depth.
-Texture3D<float4> u_RoomLight : register(t87);
+Texture3D<float4> u_RoomLight : register(t89); // t87 and t88 are the ray scene's (Include/RayTracing.slang)
 #define ST_ROOM_LIGHT_GRID float3(16.0, 8.0, 16.0) // RenderData::c_RoomLightGrid
 
 // One bilinear tap of a slot's irradiance cube at a point of a face's texel grid (texel centers at integers, the face's
