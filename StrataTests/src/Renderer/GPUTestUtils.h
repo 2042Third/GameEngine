@@ -45,6 +45,12 @@ namespace Strata::Tests
 		// submit repeatedly (perf tests above all) go through this. False if the device was lost.
 		bool ExecuteAndWait(nvrhi::ICommandList* commandList);
 
+		// Waits for the GPU and lets go of what only its finished work still held, as the engine does every frame: tests render
+		// without frames, and a submitted command buffer keeps all it used alive until it is recycled. A case that makes one
+		// renderer after another calls this between them, or it holds the targets and shadow maps of all of them until its end
+		// (14 GB in one case, which on a software driver is the machine's memory).
+		void ReleaseFinished();
+
 		// Destroys the shared device (end of the test run).
 		static void ShutdownShared();
 	private:

@@ -1,4 +1,5 @@
 #include "Renderer/SceneRendererTestUtils.h"
+#include "Strata/Renderer/GeometryPool.h"
 #include "Strata/Renderer/LODSelection.h"
 #include "Strata/Renderer/Mesh.h"
 #include "Strata/Renderer/MeshFactory.h"
@@ -549,6 +550,11 @@ TEST_SUITE("GPU.SceneRenderer.Occlusion")
 		SceneTestAssets assets;
 		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::CubeMesh));
 		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::PlaneMesh));
+		// The meshes of the cases before leave the geometry pool once the GPU is done with the work submitted since, and that
+		// redraws every cascade: now, not between the frames below.
+		gpu.GetDevice().WaitForIdle();
+		Renderer::GetGeometryPool()->BeginFrame();
+		REQUIRE(Renderer::GetGeometryPool()->GetStats().PendingFrees == 0);
 		SlabScene scene(assets);
 		// Far beyond the slab, in the last cascade's box alone: another box hidden under a slab, and a caster that moves.
 		AddMesh(scene.World, BuiltinAssets::CubeMesh, UUID::Null(), glm::vec3(12.0f, 6.0f, -50.0f), "Far Slab").GetComponent<TransformComponent>().Scale = glm::vec3(6.0f, 0.5f, 6.0f);

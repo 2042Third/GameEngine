@@ -71,6 +71,13 @@
 			"Cases": [
 				"GPU.Editor.Viewport / Preview lighting shows the shape of a cube in a scene without lights"
 			]
+		},
+		{
+			"Reason": "The driver compacts no ray tracing structure: asked for the compacted size it answers the whole size (handle_write_acceleration_structures_properties in Mesa's lvp_execute.c), so the engine leaves each where it was built (AccelerationStructures::c_MinCompactionGain). One case wants a smaller one at another address. The other times the frame that builds and the one that compacts: without the second it waits until the structure goes unused, after 600 frames, when the profiler no longer holds the first.",
+			"Cases": [
+				"GPU.Renderer.AccelerationStructures / Rays meet a mesh's triangles as the CPU finds them, as built and compacted, and after the geometry moved",
+				"GPU.Renderer.AccelerationStructures / A frame's builds are timed once, as a stage of their own, on the GPU and on the main thread"
+			]
 		}
 	],
 	"Unsteady": [
@@ -85,6 +92,12 @@
 			"Reason": "It compares the device's memory in use, which here is the whole machine's, other programs included.",
 			"Cases": [
 				"GPU.Assets.Residency / Textures stay within their budget while the textures in use change"
+			]
+		},
+		{
+			"Reason": "It needs the GPU still at work on one frame when the next is recorded. With the suite alone on the runner the driver was done with each frame by then in 96 of 96 runs (one set of buffers where the case wants two); beside three other suites the case has passed.",
+			"Cases": [
+				"GPU.Renderer / ImGui frames the GPU has not drawn yet keep their own vertices"
 			]
 		}
 	]

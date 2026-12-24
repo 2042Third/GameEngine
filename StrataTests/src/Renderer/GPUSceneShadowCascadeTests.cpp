@@ -430,6 +430,7 @@ TEST_SUITE("GPU.SceneRenderer.ShadowCascades")
 					bool refused = false;
 					const auto render = [&](uint64_t byteLimit, bool two)
 					{
+						gpu.ReleaseFinished(); // The renderer before, whose maps take up to 1.25 GiB
 						SceneRendererSpecification specification = CascadeSpecification(mode, cascades);
 						specification.Quality.ShadowResolution = resolution;
 						specification.ShadowMapByteLimit = byteLimit;

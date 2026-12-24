@@ -745,6 +745,7 @@ namespace
 		{
 			const std::string name = testScene.Name;
 			CAPTURE(name);
+			gpu.ReleaseFinished(); // The two renderers of the scene before
 			SceneTestAssets assets;
 			for (const AssetHandle mesh : { BuiltinAssets::CubeMesh, BuiltinAssets::SphereMesh, BuiltinAssets::PlaneMesh, BuiltinAssets::QuadMesh,
 				BuiltinAssets::CylinderMesh, BuiltinAssets::ConeMesh, BuiltinAssets::TorusMesh, BuiltinAssets::CapsuleMesh, BuiltinAssets::DefaultMaterial })

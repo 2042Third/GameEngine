@@ -439,7 +439,8 @@ endif()
 set_tests_properties(StrataTools.Soak PROPERTIES LABELS "tools" TIMEOUT 120)
 
 # The tool of CI's second GPU driver job (Tools/SecondGPU.py) reads its list, goes on after a case that crashes or hangs,
-# and fails on new failures, on known ones that pass and on names nothing has any more: against a stand-in for StrataTests.
+# runs a case again alone that takes the machine's memory, says what it had found when it is ended from outside, and fails on
+# new failures, on known ones that pass and on names nothing has any more: against a stand-in for StrataTests.
 if(Python3_Interpreter_FOUND)
 	add_test(NAME StrataTools.SecondGPU
 		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/SecondGPU.py" --selftest)
@@ -447,7 +448,7 @@ else()
 	add_test(NAME StrataTools.SecondGPU
 		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.SecondGPU" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
 endif()
-set_tests_properties(StrataTools.SecondGPU PROPERTIES LABELS "tools" TIMEOUT 120)
+set_tests_properties(StrataTools.SecondGPU PROPERTIES LABELS "tools" TIMEOUT 240)
 
 # The two ends that stand-in leaves out, with StrataTests itself and no device: the tool reads what StrataTests prints of cases
 # with known results (src/Testing/SecondGPUTraceCases.cpp), and the job's list names only suites and cases there are, so that

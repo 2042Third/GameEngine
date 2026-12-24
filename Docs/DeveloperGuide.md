@@ -500,6 +500,10 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
   ([Readback, the game renderer and tests](#readback-the-game-renderer-and-tests)); tests of whole-asset residency call
   `AssetManagerBase::SetPartialLoads(false)` ([Mip streaming](#mip-streaming)); tests of text with many distinct glyphs render
   until no glyph is pending ([Text and fonts](#text-and-fonts)).
+- A case that makes one renderer after another, or draws hundreds of frames, calls `GPUContext::ReleaseFinished` between
+  them. A submitted command buffer keeps all it used until it is recycled, which the engine does at every frame's end and
+  tests, which draw without frames, only where the case ends: sixteen renderers with shadow maps of 4096 and 8192 texels,
+  one after another, held 14 GB at once.
 - Global illumination's scenes (`Renderer/GIScenes.h`: the yard, its grass cards, the look-dev room and their strafes) and
   its voxel reference (`ReferenceVoxels`, `TriangleBoxOverlap`: the voxelizer's test on the CPU);
   `GPU.SceneRenderer.IndirectFlicker` measures today's indirect light on them with the flicker meter below.
@@ -531,9 +535,9 @@ that what works on that card alone shows early.
   that passes, on a name that no longer exists and when its time runs out. An entry joins only with a reason that was
   looked into, never to make the job green. The names are checked by the jobs that decide, without a device: CTest
   `StrataTools.SecondGPUList` (`Tools/SecondGPU.py names`) fails until a renamed case is renamed in the list.
-- **It is slow**: a CPU draws, so a case has five minutes and the suites have 70 altogether (four side by side took 22 to
-  29). Two run side by side: the driver's video memory is the runner's 16 GB, and a job that runs out ends with exit
-  code 143 and no result. Global illumination does not run there (up to ten seconds a frame).
+- **It is slow**: a CPU draws, so a case has five minutes and the suites, which take 22 to 31, have 44 altogether. The job
+  ends in about 40 minutes, or in up to 95 when it finds no compiler cache to build from. Global illumination does not
+  run there (up to ten seconds a frame).
 - **The runner** is `Tools/SecondGPU.py` (CTest `StrataTools.SecondGPU` checks it): a process per suite, several side by
   side; a case that crashes or hangs costs that case, and the suite goes on after it. It reads what
   `STRATA_TEST_TRACE=results` makes StrataTests print (`TestCrashReporter.cpp`); CTest `StrataTools.SecondGPUTrace`
@@ -541,6 +545,16 @@ that what works on that card alone shows early.
   annotations: `python3 Tools/CIStatus.py annotations <commit> --all`, which begin with the driver, its version, and
   whether it has ray queries and clip distances, and count what ran, failed and is excluded. Any machine with another
   driver can run it with a list of its own (`--list`).
+- **It draws in the runner's memory** (16 GB for four suites), and a runner that runs out of it is lost: the step ends with
+  exit code 143 (probably systemd, which stops all of the runner's service once the kernel ends one of its programs: its
+  `OOMPolicy` is `stop`), or GitHub gives the machine up. So the tool looks at the memory twice a second. With less than
+  2 GB left it ends the case whose process holds the most and runs it again after all others, alone; short alone too, the
+  case has failed. The annotation "Memory" names the cases that held the most and what ran when the least was left. A
+  case that shows up there often holds the targets of renderers it is done with ([GPU tests](#gpu-tests),
+  `ReleaseFinished`).
+- **A run that is ended from outside** still says which suites had finished and which cases were running: told to stop
+  (SIGTERM, SIGINT), the tool reports what it has; killed, it leaves `report.json`, written anew every second, which the
+  job's next step prints (`Tools/SecondGPU.py interrupted`). Only a runner that is lost altogether says nothing.
 - **Cases a device cannot run** say `MESSAGE("skipped: <what it lacks>")`, for example `skipped: no ray tracing`, and
   are listed as skipped; their part that needs no such device still runs. (Most cases of the GPU-driven path, older than
   this rule, return without a word on a device without `drawIndirectFirstInstance` and count as passed there; lavapipe
