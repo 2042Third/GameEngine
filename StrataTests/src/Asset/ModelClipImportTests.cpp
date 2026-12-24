@@ -1082,10 +1082,15 @@ TEST_SUITE("Asset.ModelClips")
 		project.Refresh();
 		const std::vector<uint8_t> original = FileSystem::ReadBytes(project.Assets / "Arm.gltf.stkeys").value();
 		std::string error;
+		// A move imports the model again in the background, and Windows replaces no file that the import is reading.
+		const auto settle = [&]()
+		{
+			REQUIRE(Tests::WaitUntil([&]() { project.Manager->Update(); return !project.Manager->HasPendingImports(); }, std::chrono::milliseconds(15000)));
+		};
 		// What the import knows, and the file beside the model at that place.
 		const auto readLink = [&](const std::string& path)
 		{
-			REQUIRE(Tests::WaitUntil([&]() { project.Manager->Update(); return !project.Manager->HasPendingImports(); }, std::chrono::milliseconds(15000)));
+			settle();
 			const std::string link = GltfImporter::FindBlend(project.Manager->GetImportRecord(project.Model).value());
 			CHECK(ModelClipFile::Deserialize(FileSystem::ReadBytes(project.Assets / (path + ".stkeys")).value()).value().Blend == link);
 			CHECK(project.ListClips() == "Wave=Wave Reach=Reach Nod=Nod");
@@ -1101,6 +1106,7 @@ TEST_SUITE("Asset.ModelClips")
 		moveFolder("Heroes", "Characters/New/Heroes");
 		CHECK(readLink("Characters/New/Heroes/Big/Arm.gltf") == "../../../../Arm.blend");
 		moveFolder("Characters/New/Heroes", "Heroes");
+		settle();
 		REQUIRE(FileSystem::Rename(project.Assets / "Arm.blend", project.Assets / "Heroes" / "Arm.blend"));
 		file.Blend = "../Arm.blend";
 		project.WriteClips(file, "Heroes/Big/Arm.gltf.stkeys");
@@ -1108,6 +1114,7 @@ TEST_SUITE("Asset.ModelClips")
 		moveFolder("Heroes", "Things");
 		CHECK(readLink("Things/Big/Arm.gltf") == "../Arm.blend");
 		moveFolder("Things", "Heroes");
+		settle();
 		// Back where it was, byte for byte: undoing a move leaves nothing changed.
 		REQUIRE(FileSystem::Rename(project.Assets / "Heroes" / "Arm.blend", project.Assets / "Arm.blend"));
 		file.Blend = "../../Arm.blend";
