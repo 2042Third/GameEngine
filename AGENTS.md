@@ -303,6 +303,8 @@ Skeletons, clips, clip setups, controllers (graphs, and version 1 tables) and th
   ([Animation graphs](Docs/DeveloperGuide.md#animation-graphs)).
 - A graph's Clip node poses as a version 1 state does: change both
   players together.
+- Clips are matched to the ground with `MatchGroundSpeed`, never by a hand-set Speed, and parameters that fill themselves
+  keep what the game set ([Clips, parameters and blends](Docs/DeveloperGuide.md#clips-parameters-and-blends)).
 - Clips made outside a model's file (Blender's keys, mirrors, names) live beside it in `<model file>.stkeys`: change them
   through `ModelClipEdit::Run`, their rules only in `ModelClipFile` ("Clips beside a model" in [Asset
   pipeline](Docs/DeveloperGuide.md#asset-pipeline)).
@@ -436,6 +438,9 @@ reaches the application only through `EditorHost`. Every command family, panel a
 - The sun's shadow reaches opaque surfaces through the screen-space mask and transparent ones through
   `SampleDirectionalShadow`: change both ([Sun shadows](Docs/DeveloperGuide.md#sun-shadows): fixed noise, view-only cascades).
   Every large depth target stays below 1 GiB.
+- Outdoor air (haze, height fog) reaches a shader only through `ApplyOutdoorAir` or `GetOutdoorAir`
+  (`Include/OutdoorAir.slang`), which stop it at rooms; a pass whose rays do not start at the camera gathers every room
+  ([Rooms](Docs/DeveloperGuide.md#rooms)).
 - Point and spot shadows never blink: slots keep hysteresis, fades go by time, resizes sample the old tiles
   ([Local light shadows](Docs/DeveloperGuide.md#local-light-shadows)).
 - A new input of how casters are drawn changes a version the shadow caches compare. What is drawn and requested is
