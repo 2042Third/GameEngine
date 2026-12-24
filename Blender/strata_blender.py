@@ -48,7 +48,10 @@ def open_file(path):
     try:
         bpy.ops.wm.open_mainfile(filepath=path, use_scripts=False, load_ui=False)
     except RuntimeError as error:
-        raise Refusal("Blender %d.%d cannot open the file: %s" % (*bpy.app.version[:2], str(error).strip())) from error
+        # What Blender says ("Error: File format is not supported in file '<path>'") goes to the log: the path is that of Strata's copy.
+        print(str(error).strip(), flush=True)
+        raise Refusal("Blender %d.%d cannot open the file: it is damaged, or no Blender file. Save it again in Blender, or bring back an earlier version "
+            "(Blender keeps the one before as .blend1)." % bpy.app.version[:2]) from error
     if tuple(bpy.data.version[:2]) > bpy.app.version[:2]:
         raise Refusal("The file was saved by Blender %d.%d, and Strata uses Blender %d.%d. Choose the newer one in Preferences > Blender."
             % (*bpy.data.version[:2], *bpy.app.version[:2]))

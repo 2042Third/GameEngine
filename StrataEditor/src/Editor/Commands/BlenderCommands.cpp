@@ -127,6 +127,18 @@ namespace Strata
 			return byKey;
 		}
 
+		// A frame or time in a clip, when it is given; sets the arguments' error for what is none.
+		std::optional<double> ReadPlace(CommandArguments& arguments, const nlohmann::json& parameters, const char* name)
+		{
+			if (!arguments.Has(name))
+				return std::nullopt;
+			const nlohmann::json* value = JsonUtils::Find(parameters, name);
+			if (value && value->is_number() && std::isfinite(value->get<double>()) && value->get<double>() >= 0.0)
+				return value->get<double>();
+			arguments.SetError(fmt::format("Parameter '{}' must be a number, 0 or more", name));
+			return std::nullopt;
+		}
+
 		// Runs the handler once the model it is about was imported: while a project opens for the first time, its models are not yet.
 		EditorCommandHandler AfterModelImport(EditorCommandHandler handler)
 		{
@@ -174,6 +186,10 @@ namespace Strata
 
 	}
 
+	// blender.edit and blender.newClip are Session commands though they make the .blend and note its link and frame rate beside the
+	// model: they open a program for the person, which a replay of the journal must never do, and what they write says nothing new
+	// about the clips (it is made from the model and its clips, and made again whenever it is not there). Clips change only through
+	// blender.sync, blender.restore, blender.link and the saves the bridge takes.
 	void RegisterBlenderCommands(EditorCommandRegistry& registry)
 	{
 		registry.Register(MayDefer({ "blender.restore",
@@ -238,15 +254,7 @@ namespace Strata
 				if (const std::string clip = arguments.GetString("clip", ""); !clip.empty() && arguments.IsValid())
 					request.Clip = FindClipKey(context, arguments, request.Model, clip, "clip");
 				for (const auto& [name, target] : { std::pair("frame", &request.Frame), std::pair("time", &request.Seconds) })
-				{
-					if (!arguments.Has(name))
-						continue;
-					const nlohmann::json* value = JsonUtils::Find(parameters, name);
-					if (value && value->is_number() && std::isfinite(value->get<double>()) && value->get<double>() >= 0.0)
-						*target = value->get<double>();
-					else
-						arguments.SetError(fmt::format("Parameter '{}' must be a number, 0 or more", name));
-				}
+					*target = ReadPlace(arguments, parameters, name);
 				if (request.Frame && request.Seconds)
 					arguments.SetError("Give frame or time, not both");
 				if ((request.Frame || request.Seconds) && request.Clip.empty())
@@ -264,6 +272,7 @@ namespace Strata
 			ObjectSchema({ { "asset", asset }, { "name", StringSchema("The clip's name, one the model does not have yet, e.g. StrafeLeft") },
 				{ "use", EnumSchema("What it is for (kept with the clip for the graph)", { "stepLeft", "stepRight", "forward", "backward", "loop", "once" }) },
 				{ "from", StringSchema("The clip whose first pose it starts and ends with, by its name, key or handle (default: the skeleton's rest pose)") },
+				{ "time", NumberSchema("The pose of from at this time in seconds, instead of its first one") },
 				{ "mirror", StringSchema("Also make the mirrored clip, by this name, e.g. StrafeRight: it follows every change") },
 				{ "frames", IntegerSchema("Its length in frames (default: a second)", 1, 10000) } }, { "asset", "name" }),
 			AfterModelImport([](EditorContext& context, const nlohmann::json& parameters)
@@ -278,6 +287,12 @@ namespace Strata
 				create.Frames = static_cast<uint32_t>(arguments.GetInt("frames", 0, 1, 10000));
 				if (const std::string from = arguments.GetString("from", ""); !from.empty() && arguments.IsValid())
 					create.From = FindClipKey(context, arguments, request.Model, from, "from");
+				if (const std::optional<double> seconds = ReadPlace(arguments, parameters, "time"))
+				{
+					create.Seconds = *seconds;
+					if (create.From.empty())
+						arguments.SetError("time needs from, the clip it is a time of");
+				}
 				if (!arguments.IsValid())
 					return arguments.Fail();
 				request.Create = std::move(create);
@@ -288,8 +303,9 @@ namespace Strata
 			"Makes a .blend of the person's own the Blender file of a model (\"\": none any more), in one undo step. Blender reads it first: a file "
 			"whose skeleton is not the model's is refused, with the bones that differ. Strata never writes the file and takes nothing yet: clips that "
 			"are new or differ from the model's are listed in waiting; blender.sync with their names brings them in. Later saves from a window that "
-			"blender.edit opened reach the project by themselves. The link is relative, so it holds on every machine; one to another drive only on "
-			"this one. Returns { model, blend, own, windowOpen, changed, problem, waiting [{clip, name, new, small, degrees}], wholeObject, missing }.",
+			"blender.edit opened reach the project by themselves. The link is relative, so it holds on every machine; one to another drive, or by way of the top of the "
+			"project's, only on this one, and is no undo step. Returns { model, blend, own, windowOpen, changed, problem, waiting [{clip, name, new, small, degrees}], "
+			"wholeObject, missing, undoable }.",
 			ObjectSchema({ { "asset", asset }, { "blend", StringSchema("The file's whole path, or one relative to the model's folder; \"\" to unlink") } }, { "asset", "blend" }),
 			AfterModelImport([](EditorContext& context, const nlohmann::json& parameters)
 			{
@@ -307,13 +323,14 @@ namespace Strata
 		registry.Register(MayDefer({ "blender.sync",
 			"Brings in what changed in a model's Blender file. Saves from a window blender.edit opened are taken without it; it is for files that were "
 			"changed otherwise, and for clips that wait. Without more it takes new clips and a single changed one; when several of the model's clips "
-			"would be replaced they are listed in waiting, for you to name in clips ([\"*\"]: all). leave keeps clips as they are until they change in "
-			"Blender again. When the file runs at another frame rate than the clips it fails until rate says what to do. No undo step, as a save in "
+			"would be replaced they are listed in waiting, for you to name in clips ([\"*\"]: all). leave settles what the file has otherwise: waiting "
+			"clips stay as they are until they change in Blender again, missing ones stay, and nothing more is said of actions of wholeObject and of clips "
+			"blender.newClip asked for that no save brought. When the file runs at another frame rate than the clips it fails until rate says what to do. No undo step, as a save in "
 			"Blender is none: blender.restore puts an earlier version back. A clip whose action is gone from the file is kept. Returns { model, blend, "
 			"own, windowOpen, changed, problem, waiting [{clip, name, new, small, degrees}], wholeObject (actions that move the object, not its bones), "
 			"missing } and, after taking, added, changed, renamed, problems and text.",
 			ObjectSchema({ { "asset", asset }, { "clips", StringListSchema("Clips to take, by name or key as waiting lists them; [\"*\"] for every one that changed") },
-				{ "leave", StringListSchema("Waiting clips to leave as they are") },
+				{ "leave", StringListSchema("Names or keys from waiting, missing or wholeObject to leave as they are") },
 				{ "rate", EnumSchema("When the file's frame rate changed: keep the clips' speed, or use the file's new one", { "keep", "use" }) } }, { "asset" }),
 			AfterModelImport([](EditorContext& context, const nlohmann::json& parameters)
 			{

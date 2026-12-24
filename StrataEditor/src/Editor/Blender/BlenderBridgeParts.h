@@ -35,6 +35,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -135,6 +136,21 @@ namespace Strata
 			return Crypto::ToHex(digest);
 		}
 
+		// What the clips' file calls a .blend: its path from the model's folder. Spelled as the folders are on the disk, where that names
+		// the same file from the folder (one reached through a link may not); empty: on another drive, or below the top of this one only.
+		inline std::string MakeLink(const std::filesystem::path& blend, const std::filesystem::path& folder)
+		{
+			std::error_code error;
+			const std::filesystem::path spelled = std::filesystem::relative(blend, folder, error);
+			for (const std::filesystem::path& relative : { error ? std::filesystem::path() : spelled, blend.lexically_normal().lexically_relative(folder.lexically_normal()) })
+			{
+				const std::string link = FileSystem::ToUTF8(relative);
+				if (const std::filesystem::path file = ModelClipFile::ResolveLink(link, folder); !file.empty() && FileSystem::IsSameFile(file, blend))
+					return link;
+			}
+			return {};
+		}
+
 		inline bool ReadClipFile(const EditorAssetManager::CompanionFile& companion, ModelClipFile& outFile, std::string& outError)
 		{
 			std::optional<std::vector<uint8_t>> bytes;
@@ -210,9 +226,25 @@ namespace Strata
 			return skeleton ? ClipPoses::MakeJoints(*skeleton, scale) : nlohmann::json::array();
 		}
 
-		inline std::string DescribeWholeObject(const std::vector<std::string>& actions)
+		inline std::string DescribeWholeObject(const std::vector<BlenderActionVersion>& actions)
 		{
-			return fmt::format("{} {} the whole object, not its bones. Press Ctrl+Tab for Pose Mode.", Blender::ListNames(actions), actions.size() == 1 ? "moves" : "move");
+			std::vector<std::string> names;
+			for (const BlenderActionVersion& action : actions)
+				names.push_back(action.Action);
+			const std::string listed = Blender::ListNames(names);
+			return fmt::format("{} {} the whole object, not its bones. In Blender, press Ctrl+Tab for Pose Mode, pose the bones there, and delete {}.", listed,
+				names.size() == 1 ? "moves" : "move", listed);
+		}
+
+		inline bool Contains(const std::vector<std::string>& texts, std::string_view text)
+		{
+			return std::find(texts.begin(), texts.end(), text) != texts.end();
+		}
+
+		// Whether a file is there and as it was hashed: only then it is still the one Strata made.
+		inline bool IsUnchanged(const std::filesystem::path& path, const std::string& sha256)
+		{
+			return !sha256.empty() && HashFile(path) == sha256;
 		}
 
 	}
@@ -255,16 +287,20 @@ namespace Strata
 		std::vector<ModelOwnClip> Own;
 		Ref<Background<Files>> Looked;
 		Ref<Skeleton> Joints;
-		AssetHandle PoseClip = UUID::Null(); // Whose numbers go to the window
+		bool SendsNumbers = false; // The window gets the new action's poses as numbers; else it copies them from an action of the file
+		AssetHandle PoseClip = UUID::Null(); // Whose numbers; null: the rest pose's
 		Ref<AnimationClip> Pose;
 		Ref<Background<nlohmann::json>> Numbers;
 		Ref<std::optional<BlenderJobResult>> Prepared;
 		std::string PreparedName;
 		Ref<Background<Placed>> PlacedFile;
+		BlenderLinkState NewState; // The model's, once the clips' file names the file
+		std::string Link;
 		Ref<std::optional<ModelClipEditQueue::Outcome>> Linked;
 		Ref<Background<bool>> Sent;
 		std::string NewKey;
 		std::string Action;
+		uint64_t Notification = 0; // "Opening Walking in Blender..."
 		int64_t RequestID = 0;
 		bool Made = false; // The file
 		bool Launched = false;
@@ -291,6 +327,7 @@ namespace Strata
 			BlenderFileStamp Stamp;
 			std::optional<BlenderWindow::Saved> Saved;
 			ModelClipFile Clips;
+			std::string Link; // To the file, from the model's folder (MakeLink). For a file to link
 		};
 		// An action of the export that means something to the model.
 		struct Clip
@@ -332,6 +369,10 @@ namespace Strata
 		std::vector<std::string> Opened;
 		bool FromWindow = false;
 		Ref<std::optional<BlenderJobResult>> Exported;
+		// The model's, once the clips' file says the same, with what it is about.
+		std::optional<BlenderLinkState> NewState;
+		std::optional<std::filesystem::path> NewBlend; // Set by a link
+		std::string NewLink;
 		std::vector<ModelOwnClip> Own;
 		Ref<Skeleton> Joints;
 		float Scale = 1.0f;
@@ -340,9 +381,10 @@ namespace Strata
 		std::optional<double> LinkRate;
 		std::vector<Clip> Clips;
 		std::vector<std::string> Missing;
-		std::vector<std::string> WholeObject;
+		std::vector<BlenderActionVersion> WholeObject;
 		std::string RestsElsewhere; // Which bones, when the file rests elsewhere than the model
 		std::vector<std::string> NewlyWaiting;
+		std::vector<std::string> NewlySmall; // Of them, those that differ only a little
 		bool NewlyWholeObject = false;
 		std::map<std::string, Ref<AnimationClip>> OwnClips; // By key; null: it cannot be loaded
 		Ref<Background<std::vector<Clip>>> Compared;
@@ -356,14 +398,17 @@ namespace Strata
 		std::filesystem::path Default; // The file Strata makes
 		std::filesystem::path Folder;  // On this machine, of the project
 		std::filesystem::path Private; // Of the person, for the window
-		std::string LinkText;          // ModelClipFile::Blend as the last import found it
+		std::string LinkText;          // ModelClipFile::Blend as the last import, or this editor, left it
 		bool Loaded = false;           // The state was read
-		bool Relink = false;           // The link changed since
+		bool Relink = false;           // The link, or the model's folder, changed since
+		uint64_t LinkVersion = 0;      // Changes with every link: a look that began before says nothing
 		BlenderLinkState State;
 		std::filesystem::path Blend;   // Empty: none
 		BlenderWindow::State Window;
 		Clock::time_point WindowSeen; // When it was last open: a save just before it closed is its own
 		std::optional<BlenderFileStamp> Stamp;
+		std::optional<Clock::time_point> GoneSince; // No file there: Blender replaces it when it saves, so not for a moment
+		int64_t LastRequest = 0;       // To the window
 		Process Program;               // The window this editor opened
 		Scope<EditWork> Editing;
 		Ref<SyncWork> Syncing;
@@ -371,43 +416,51 @@ namespace Strata
 		std::deque<std::pair<SyncRequest, Ref<BlenderTask>>> NextSyncs;
 		uint64_t Notification = 0;
 		std::map<std::string, std::string> Clips; // {key: name} of the last import
-		std::map<std::string, std::string> Lost;  // Clips an import lost while something uses them
 
 		// Notes, and what they were made of.
 		std::vector<BlenderNote> Notes;
-		std::vector<AssetHandle> Unused;
+		std::vector<AssetHandle> Made;   // Clips from Blender and mirrored ones that no asset uses, the newest first
+		std::vector<AssetHandle> Unused; // Of them, those the scene does not use either
 		bool Dirty = true;
 		uint64_t AssetsVersion = 0;
-		uint64_t SceneVersion = 0;
-		const Scene* NotesScene = nullptr;
+		std::weak_ptr<const Scene> UsesScene; // What Unused was looked up in
+		uint64_t UsesVersion = 0;
 		Clock::time_point NextNotes;
 
 		bool IsLinked() const { return !Blend.empty(); }
+		bool IsOwn() const { return IsLinked() && State.Own; }
+		// What is known is about the file the model has now.
+		bool IsReady() const { return Loaded && !Relink; }
+	};
+
+	struct BlenderBridge::PollItem
+	{
+		AssetHandle Handle = UUID::Null();
+		std::filesystem::path Folder;
+		std::filesystem::path Private;
+		std::filesystem::path Default;
+		std::string LinkText;
+		uint64_t LinkVersion = 0;
+		bool Load = false;   // The state
+		bool Follow = false; // The link
+		std::filesystem::path Blend; // Unless Follow
+		// Answers.
+		std::optional<BlenderLinkState> State;
+		bool Own = false; // The link names another file than the one Strata makes
+		std::optional<BlenderFileStamp> Stamp;
+		BlenderWindow::State Window;
 	};
 
 	struct BlenderBridge::Poll
 	{
-		struct Item
-		{
-			AssetHandle Handle = UUID::Null();
-			std::filesystem::path Folder;
-			std::filesystem::path Private;
-			std::filesystem::path ModelFolder;
-			std::string LinkText;
-			bool Load = false;
-			std::filesystem::path Blend; // Unless Load
-			// Answers.
-			std::optional<BlenderLinkState> State;
-			std::optional<BlenderFileStamp> Stamp;
-			BlenderWindow::State Window;
-		};
-
-		std::vector<Item> Items;
+		std::vector<PollItem> Items;
 		std::atomic<bool> Done = false;
 	};
 
 	struct BlenderBridge::WriteJob
 	{
+		Write Content;
+		bool Written = false; // Read once Done
 		std::atomic<bool> Done = false;
 		JobHandle Handle;
 	};

@@ -21,10 +21,12 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Notifications (EditorNotifications) and their toasts (UI/Notifications).
@@ -297,6 +299,29 @@ TEST_SUITE("Editor.Notifications")
 
 TEST_SUITE("Editor.UI.Notifications")
 {
+	TEST_CASE("A toast that waits for the person is still there when they come back from another program")
+	{
+		HarnessEditor editor({}, WithFeatureProject("NotificationFocus"));
+		editor.Frames(3);
+		EditorNotifications& notifications = editor.Context().GetNotifications();
+		notifications.Clear();
+		editor.Host->WindowFocused = false;
+		EditorNotification taken = Make(NotificationLevel::Info, "Wave changed.");
+		taken.WaitsForPerson = true;
+		notifications.Post(taken);
+		notifications.Post(Make(NotificationLevel::Info, "Saved"));
+		const auto shows = [&notifications](std::string_view title)
+		{
+			return std::any_of(notifications.GetActive().begin(), notifications.GetActive().end(), [title](const EditorNotification& notification) { return notification.Title == title; });
+		};
+		// The other one's time runs out as always.
+		REQUIRE(editor.FramesUntil([&]() { return !shows("Saved"); }, std::chrono::seconds(30)));
+		CHECK(shows("Wave changed."));
+		editor.Host->WindowFocused = true;
+		editor.Frames(3);
+		CHECK(shows("Wave changed."));
+	}
+
 	TEST_CASE("A failing UI command shows a toast and a Console entry; the toast leads to the Activity panel")
 	{
 		HarnessEditor editor({}, WithFeatureProject("NotificationToasts"));

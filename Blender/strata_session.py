@@ -2,15 +2,15 @@
 """Runs in the person's own Blender window, which Strata opened on a .blend: shows a clip at a frame, makes new clips, keeps every clip on
 saving, tells Strata what was saved, and adds the Strata panel to the 3D view's sidebar.
 
-Job: {"file": the .blend, "model": the name people know, "folder": a folder of the person's own for the files below, "clip": the key of the
+Job: {"id": as a request's, "file": the .blend, "model": the name people know, "folder": a folder of the person's own for the files below, "clip": the key of the
 clip to show (for an action without a key: its name), "action": the name Strata knows it by, which tells copies with one key apart,
 "frame": counted from the clip's first one, "rate": the frames a second the scene goes back to (absent: they stay), "create": [{"name",
-"key", and "numbers" (strata_blender.make_clip) or "from": the clip (as "clip" is) whose pose at "fromFrame" it starts and ends with,
-"frames": its length}]}.
+"key", and "numbers" (strata_blender.make_clip) or "from": the clip (as "clip" is) whose pose at "fromFrame" (counted from its first
+one, absent: that one) it starts and ends with, "frames": its length}]}.
 Files in "folder", each replaced in one step:
   request.json  Strata -> Blender: {"id", "clip", "action", "frame", "rate", "create"}: show another clip in the open window. One older
                 than the job's file is an earlier window's and is left alone.
-  state.json    Blender -> Strata: {"process", "file", "answered": the last request's id, "problem", "created": {key: action}, "leftOut"}.
+  state.json    Blender -> Strata: {"process", "file", "answered": the last request's or the job's id, "problem", "created": {key: action}, "leftOut"}.
                 Removed when the window closes.
   saved.json    Blender -> Strata: {"file", "sha256", "size", "opened": the keys (or names) of the clips this window showed until then} of
                 the last save from this window. Only such a file is taken by itself, and only clips that were opened are replaced unasked.
@@ -237,7 +237,8 @@ def create_clips(armature, wanted):
                 source = find_clip(armature, clip["from"])
                 if source is None:
                     raise strata_blender.Refusal("The Blender file has no clip called %s to start from." % clip["from"])
-                action = copy_pose(source, armature, clip["name"], clip.get("fromFrame", strata_blender.whole_range(source)[0]), max(1, round(clip["frames"])))
+                first, last = strata_blender.whole_range(source)
+                action = copy_pose(source, armature, clip["name"], min(first + clip.get("fromFrame", 0), last), max(1, round(clip["frames"])))
             action[strata_blender.KEY_PROPERTY] = key
             remember(armature, action)
         created[key] = action.name
@@ -809,7 +810,7 @@ def start():
     note_saved_clips()
     atexit.register(close)
     Session.state = {"process": os.getpid(), "file": Session.job["file"]}
-    answer(dict(Session.job, id=0))
+    answer(Session.job)
     bpy.app.timers.register(poll, first_interval=POLL_SECONDS, persistent=True)
 
 

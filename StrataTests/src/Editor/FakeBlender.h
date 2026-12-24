@@ -26,7 +26,8 @@ namespace Strata::Tests
 		std::string Fingerprint;
 		std::string Clip; // A glTF file whose animation it is
 
-		// The arm's elbow turns by `degrees` and back; a key on every frame.
+		// The arm's elbow turns by `degrees` and back; a key on every frame. `seconds` at 24 frames a second: an export at another rate
+		// plays the same frames.
 		static FakeAction Turn(const std::string& name, float degrees, const std::string& key = {}, float seconds = 1.0f);
 	};
 
@@ -34,7 +35,7 @@ namespace Strata::Tests
 	{
 		double Rate = 24.0;
 		std::vector<FakeAction> Actions;
-		std::vector<std::string> WholeObject;
+		std::vector<std::string> WholeObject; // "Slide", or "Slide=2" for its second version
 		std::string RestsElsewhere; // Its bones rest elsewhere than the model's joints: refused unless the job takes that
 		std::string Refuse; // What its export is refused for: another skeleton
 		std::string Wait;   // A file its export waits for

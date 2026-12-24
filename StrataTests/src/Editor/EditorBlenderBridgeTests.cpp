@@ -17,6 +17,8 @@
 #include "Editor/EditorPreferences.h"
 #include "Editor/ModelClipEdit.h"
 
+#include <Strata/Animation/AnimationClip.h>
+#include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Asset/GltfImporter.h>
@@ -26,11 +28,20 @@
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Platform.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
+#include <Strata/Scene/SceneServices.h>
+
+#include <glm/glm.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -111,7 +122,8 @@ namespace
 			return WaitUntil([&]() { Editor->Update(0.016f); return condition(); }, std::chrono::milliseconds(20000));
 		}
 
-		// Long enough for a change on disk to be seen, and until everything it set off is done.
+		// Until the bridge looked at the file as it is on the disk now, and everything that set off is done. Without a file nothing
+		// tells that it looked: then for longer than it takes between two looks.
 		void Settle()
 		{
 			const auto start = std::chrono::steady_clock::now();
@@ -119,8 +131,48 @@ namespace
 			{
 				if (GetBridge().IsBusy() || Editor->HasSavesInFlight() || GetAssets().IsImportPending(Model))
 					return false;
-				return std::chrono::steady_clock::now() - start > std::chrono::milliseconds(1500);
+				const std::filesystem::path blend = GetBridge().GetBlendFile(Model);
+				const std::optional<BlenderFileStamp> stamp = blend.empty() ? std::nullopt : BlenderBridgeParts::GetStamp(blend);
+				return stamp ? ReadState().Seen == *stamp : std::chrono::steady_clock::now() - start > std::chrono::milliseconds(1500);
 			}));
+		}
+
+		// What this machine remembers of the model's file.
+		BlenderLinkState ReadState() const
+		{
+			const std::optional<std::string> text = FileSystem::ReadText(ModelClipEdit::GetLocalDirectory(*Editor, Model) / BlenderLinkState::c_FileName);
+			const std::optional<nlohmann::json> json = text ? JsonUtils::Parse(*text) : std::nullopt;
+			return json ? BlenderLinkState::FromJson(*json) : BlenderLinkState();
+		}
+
+		AssetHandle GetClip(const std::string& key) const { return DeriveSubAssetHandle(Model, "Animation/" + key); }
+
+		// How long a clip from Blender is, by its keys beside the model.
+		float GetLength(const std::string& key) const
+		{
+			const ModelClipFile file = ReadClips();
+			const ModelClip* clip = file.Find(key);
+			const Ref<AnimationClip> read = clip && !clip->Keys.empty() ? GltfImporter::ReadClip(clip->Keys, key) : nullptr;
+			return read ? read->GetDuration() : 0.0f;
+		}
+
+		// Blender is closed by the person.
+		void CloseWindow()
+		{
+			CloseFakeWindow(GetFolder());
+			REQUIRE(Wait([&]() { return !GetBridge().IsWindowOpen(Model); }));
+		}
+
+		// An action of the .blend by the clip it carries; empty: none does.
+		std::string FindAction(const std::string& key) const
+		{
+			const std::optional<FakeBlend> blend = FakeBlend::Read(Blend);
+			for (const FakeAction& action : blend ? blend->Actions : std::vector<FakeAction>())
+			{
+				if (action.Key == key)
+					return action.Name;
+			}
+			return {};
 		}
 
 		// Ctrl+S in the window: the file, then the word that it was this window (strata_session.py). `opened`: the clips it showed.
@@ -212,18 +264,22 @@ TEST_SUITE("Editor.BlenderBridge")
 		state.OtherRest = true;
 		state.Sha256 = "ab12";
 		state.Seen = { 123456789012ull, -5 };
-		state.Baselines = { { { "Idle", "Idle", "i1" }, "Idle.glb" } };
+		state.Link = "../Art/Robot.blend";
+		state.Baselines = { { { "Idle", "Idle", "i1" }, "Idle.glb", {} }, { { "Turn", "Turn", "t1" }, "Turn.glb", "t0" } };
 		state.Same = { { "Walking", "Walking", "w1" } };
-		state.Planned = { { "StrafeLeft", "StrafeLeft", "StrafeRight", "stepLeft" } };
+		state.Planned = { { "StrafeLeft", "StrafeLeft", "StrafeRight", "stepLeft", "Idle", 0.5, 48, true } };
 		state.Uses = { { "StrafeLeft", "stepLeft" } };
+		state.Lost = { { "Bow", "Take a Bow" } };
 		state.KeptRate = 30.0;
 		state.WarnedAboutScript = true;
 		state.Changed = true;
 		state.ChangedInWindow = true;
 		state.AskedRate = 29.97;
 		state.Waiting = { { { "Jump", "Jump", "j1" }, "Jump", true, false, 0.0f }, { { "Idle", "Idle", "i2" }, "Idle", false, true, 0.5f } };
-		state.WholeObject = { "Spin" };
+		state.WholeObject = { { {}, "Spin", "s1" } };
 		state.Missing = { "Walking" };
+		state.WholeObjectLeft = { { {}, "Lift", "l1" } };
+		state.MissingLeft = { "Run" };
 		state.Problem = "Blender ended by itself.";
 		const nlohmann::json json = state.ToJson();
 		CHECK(BlenderLinkState::FromJson(json) == state);
@@ -232,11 +288,13 @@ TEST_SUITE("Editor.BlenderBridge")
 		CHECK_FALSE(state.FindBaseline("Walking"));
 
 		// The project may come from someone else.
-		for (const char* file : { "../Idle.glb", "..\\Idle.glb", "C:Idle.glb", "/Idle.glb", "" })
+		for (const char* file : { "../Idle.glb", "..\\Idle.glb", "C:Idle.glb", "/Idle.glb", "NUL", "con.glb", "" })
 		{
 			nlohmann::json changed = json;
 			changed["Baselines"][0]["File"] = file;
-			CHECK_MESSAGE(BlenderLinkState::FromJson(changed).Baselines.empty(), file);
+			const BlenderLinkState read = BlenderLinkState::FromJson(changed);
+			CHECK_MESSAGE(!read.FindBaseline("Idle"), file);
+			CHECK(read.FindBaseline("Turn"));
 		}
 		// Every value of another type: what can be read stays, and nothing throws.
 		for (const auto& [key, value] : json.items())
@@ -257,10 +315,26 @@ TEST_SUITE("Editor.BlenderBridge")
 		const std::vector<std::string> wanted = { "Jump", "Walking" };
 		CHECK(state.MakeKnown(clips, {}).size() == 5);
 		CHECK(state.MakeKnown(clips, wanted).size() == 3);
+		// A baseline holds for the version it was made of.
+		ModelClip& turn = clips.Clips.emplace_back();
+		turn.Key = turn.Action = "Turn";
+		turn.Origin = ModelClipOrigin::Blender;
+		turn.Fingerprint = "t0";
+		CHECK(state.MakeKnown(clips, {}).size() == 6);
+		turn.Fingerprint = "t2";
+		CHECK(state.MakeKnown(clips, {}).size() == 5);
+		CHECK(BlenderLinkState::IsPresent(*state.FindBaseline("Idle"), clips));
+		CHECK_FALSE(BlenderLinkState::IsPresent(*state.FindBaseline("Turn"), clips));
+
 		state.ClearReport();
 		CHECK_FALSE(state.Changed);
 		CHECK(state.Problem.empty());
 		CHECK(state.Waiting.size() == 2);
+		// Another file: what is about the clips stays, what is about the file does not.
+		const BlenderLinkState other = state.StartOver("C:/Art/Other.blend", "Other.blend");
+		CHECK(other.Uses == state.Uses);
+		CHECK(other.Lost == state.Lost);
+		CHECK((other.Baselines.empty() && other.Waiting.empty() && other.Missing.empty() && other.Sha256.empty() && !other.Own));
 
 		const std::vector<std::string> names = { "Idle", "Walking", "Run", "Jump", "Wave" };
 		CHECK(Blender::ListNames(std::span(names).first(1)) == "Idle");
@@ -301,6 +375,7 @@ TEST_SUITE("Editor.BlenderBridge")
 		CHECK(FileSystem::ReadText(harness.Blend) == file);
 		harness.Settle();
 		CHECK(harness.GetBridge().GetNotes(*harness.Editor, harness.Model).empty());
+		CHECK(harness.GetMessages() == std::vector<std::string> { "Blender shows Swing" });
 	}
 
 	TEST_CASE("A save in the window reaches the project by itself, also two in a row and one made while the project was closed")
@@ -314,8 +389,12 @@ TEST_SUITE("Editor.BlenderBridge")
 		// A save is no undo step: the clip's earlier versions are blender.restore's.
 		CHECK(harness.Editor->GetUndoStack().GetHistory().size() == steps);
 		CHECK(harness.GetMessages() == std::vector<std::string> { "Wave changed." });
-		const std::optional<nlohmann::json> taken = JsonUtils::Parse(FileSystem::ReadText(harness.GetFolder() / "taken.json").value_or(std::string()));
-		REQUIRE(taken);
+		std::optional<nlohmann::json> taken;
+		REQUIRE(harness.Wait([&]()
+		{
+			taken = JsonUtils::Parse(FileSystem::ReadText(harness.GetFolder() / "taken.json").value_or(std::string()));
+			return taken.has_value();
+		}));
 		CHECK((*taken)["text"] == "Wave changed.");
 		CHECK((*taken)["problem"] == false);
 
@@ -380,8 +459,10 @@ TEST_SUITE("Editor.BlenderBridge")
 		const nlohmann::json asked = ReadAsked(harness.GetFolder()).value();
 		CHECK(asked["clip"] == "StrafeLeft");
 		REQUIRE(asked["create"].size() == 1);
-		// The pose goes as numbers: the file Strata made holds the clip on its leg controls.
-		CHECK(asked["create"][0].contains("numbers"));
+		// The window copies the pose from the clip's action, which holds it on the file's leg controls; also in a file just made.
+		CHECK(asked["create"][0]["from"] == "Wave");
+		CHECK(asked["create"][0]["fromFrame"] == 0);
+		CHECK_FALSE(asked["create"][0].contains("numbers"));
 		CHECK(asked["create"][0]["frames"] == 24);
 		// Not saved yet: the project has nothing of it.
 		CHECK(harness.ListClips() == "Wave (Model), Swing (Model)");
@@ -469,7 +550,7 @@ TEST_SUITE("Editor.BlenderBridge")
 		harness.Settle();
 		REQUIRE(harness.FindNote("replaces"));
 		REQUIRE(harness.FindNote("wholeObject"));
-		CHECK(harness.FindNote("wholeObject")->Text == "Slide moves the whole object, not its bones. Press Ctrl+Tab for Pose Mode.");
+		CHECK(harness.FindNote("wholeObject")->Text == "Slide moves the whole object, not its bones. In Blender, press Ctrl+Tab for Pose Mode, pose the bones there, and delete Slide.");
 		// The same motion under another fingerprint: a rig that changed.
 		const std::string fingerprint = harness.GetFingerprint("Wave");
 		harness.Save([](FakeBlend& blend) { blend.Find("Wave")->Fingerprint = "the rig changed"; blend.WholeObject.clear(); blend.Actions.erase(blend.Actions.begin() + 2); }, { "Wave" });
@@ -541,6 +622,9 @@ TEST_SUITE("Editor.BlenderBridge")
 			CHECK(harness.FindNote("rate") == nullptr);
 			CHECK(harness.ReadClips().Find("Wave"));
 			CHECK(harness.ReadClips().FrameRate == doctest::Approx(keep ? 24.0 : 30.0));
+			// 24 frames: as long as they were, or as long as they last in Blender now; then every clip of the file has the new speed.
+			CHECK(harness.GetLength("Wave") == doctest::Approx(keep ? 1.0f : 0.8f));
+			CHECK(harness.ListClips() == (keep ? "Wave (Blender), Swing (Model)" : "Wave (Blender), Swing (Blender)"));
 			if (keep)
 			{
 				// The open window goes back, and the answer holds for the next save.
@@ -549,6 +633,7 @@ TEST_SUITE("Editor.BlenderBridge")
 			const FakeAction next = FakeAction::Turn("Wave", 50.0f);
 			harness.Save([&next](FakeBlend& blend) { blend.Set(next); }, { "Wave" });
 			CHECK(harness.WaitForVersion("Wave", next));
+			CHECK(harness.GetLength("Wave") == doctest::Approx(keep ? 1.0f : 0.8f));
 		}
 	}
 
@@ -566,6 +651,21 @@ TEST_SUITE("Editor.BlenderBridge")
 		CHECK(asked["clip"] == "WaveRight");
 		REQUIRE(asked["create"].size() == 1);
 		CHECK(asked["create"][0]["numbers"]["frames"].size() > 10);
+		// The file has no action for a mirrored clip whose pose could be copied: that one goes as numbers, and so does the rest pose.
+		for (const bool fromMirror : { true, false })
+		{
+			CAPTURE(fromMirror);
+			nlohmann::json wanted = { { "asset", c_Arm }, { "name", fromMirror ? "Nod" : "Bow" }, { "frames", 30 } };
+			if (fromMirror)
+				wanted.update({ { "from", "WaveRight" }, { "time", 0.5 } });
+			harness.Run("blender.newClip", wanted);
+			const nlohmann::json frames = ReadAsked(harness.GetFolder()).value()["create"][0]["numbers"]["frames"];
+			REQUIRE(frames.size() == 2);
+			CHECK(frames[1][0] == 30);
+			for (const nlohmann::json& frame : frames)
+				CHECK(std::abs(frame[1]["Elbow"][1][2].get<float>()) == doctest::Approx(fromMirror ? std::sin(glm::radians(45.0f)) : 0.0f).epsilon(0.01)); // Wave half way: 90 degrees
+		}
+		harness.Run("blender.edit", { { "asset", c_Arm }, { "clip", "WaveRight" }, { "detach", true } });
 		CHECK(harness.ListClips() == "Wave (Model), Swing (Model), WaveRight (Mirror)");
 		harness.Save([](FakeBlend& blend) { blend.Set(FakeAction::Turn("WaveRight", 15.0f, "WaveRight")); }, { "WaveRight" });
 		CHECK(harness.Wait([&]() { return harness.ListClips() == "Wave (Model), Swing (Model), WaveRight (Blender)"; }));
@@ -575,15 +675,18 @@ TEST_SUITE("Editor.BlenderBridge")
 	{
 		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("BlenderSaveWhileRead");
 		const std::filesystem::path file = directory / "Character.blend";
-		const std::string text(size_t(32) << 20, 'x');
+		const std::string text(size_t(64) << 20, 'x');
 		REQUIRE(FileSystem::WriteText(file, text));
 		std::optional<std::string> hash;
-		std::thread reads([&]() { hash = BlenderBridgeParts::HashFile(file, directory / "Copy.blend"); });
+		std::atomic<bool> done = false;
+		std::thread reads([&]() { hash = BlenderBridgeParts::HashFile(file, directory / "Copy.blend"); done = true; });
 		const bool started = Tests::WaitUntil([&]() { return FileSystem::GetFileSize(directory / "Copy.blend").value_or(0) > 0; }, std::chrono::seconds(30));
 		std::error_code error;
 		std::filesystem::rename(file, directory / "Character.blend1", error);
+		const bool wasReading = !done;
 		reads.join();
 		CHECK(started);
+		CHECK_MESSAGE(wasReading, "The file was read before it was moved: it proves nothing");
 		CHECK_MESSAGE(!error, error.message());
 		// What it read is the file it opened, whole.
 		CHECK(hash == Crypto::ToHex(Sha256::Hash(text)));
@@ -625,6 +728,20 @@ TEST_SUITE("Editor.BlenderBridge")
 		// A new clip there starts from an action of the file.
 		CHECK_FALSE(harness.Try("blender.newClip", { { "asset", c_Arm }, { "name", "Strafe" } }).Success);
 
+		// From the bones of one of the file's actions; an action for a mirrored clip only the person can make.
+		harness.Run("clip.mirror", { { "clip", UUIDToJson(harness.GetClip("Kick")) }, { "name", "KickRight" } });
+		const EditorCommandResult mirrored = harness.Try("blender.edit", { { "asset", c_Arm }, { "clip", "KickRight" }, { "detach", true } });
+		CHECK_FALSE(mirrored.Success);
+		CHECK_MESSAGE(mirrored.Error.find("your own Blender file has no action for it") != std::string::npos, mirrored.Error);
+		harness.Run("blender.newClip", { { "asset", c_Arm }, { "name", "Strafe" }, { "from", "Kick" }, { "time", 0.5 } });
+		const nlohmann::json asked = ReadAsked(harness.GetFolder()).value();
+		CHECK(asked["clip"] == "Strafe");
+		CHECK(asked["create"][0]["from"] == "Kick");
+		CHECK(asked["create"][0]["fromFrame"] == 12);
+		CHECK_FALSE(asked["create"][0].contains("numbers"));
+		harness.CloseWindow();
+		CHECK(FileSystem::ReadText(own) == bytes);
+
 		// Undo takes the link back; unlinking is a step of its own.
 		harness.Run("blender.link", { { "asset", c_Arm }, { "blend", "" } });
 		harness.Settle();
@@ -632,6 +749,70 @@ TEST_SUITE("Editor.BlenderBridge")
 		CHECK(harness.Editor->GetUndoStack().Undo());
 		CHECK(harness.Wait([&]() { return harness.GetBridge().GetBlendFile(harness.Model) == own.lexically_normal(); }));
 		CHECK(harness.GetBridge().IsOwnFile(harness.Model));
+
+		// Only the person can bring it back.
+		REQUIRE(FileSystem::Remove(own));
+		REQUIRE(harness.Wait([&]() { return harness.FindNote("gone") != nullptr; }));
+		CHECK(harness.FindNote("gone")->Buttons.empty());
+		CHECK(harness.FindNote("gone")->Text.find("Use My .blend") != std::string::npos);
+		const EditorCommandResult gone = harness.Try("blender.edit", { { "asset", c_Arm } });
+		CHECK_FALSE(gone.Success);
+		CHECK_MESSAGE(gone.Error.find("is not there. Bring it back") != std::string::npos, gone.Error);
+		CHECK_FALSE(FileSystem::Exists(harness.Blend));
+	}
+
+	TEST_CASE("A link that is undone or replaced at once leads nowhere, and Edit in Blender makes the character's own file again")
+	{
+		for (const bool waits : { true, false })
+		{
+			for (const bool undoes : { true, false })
+			{
+				CAPTURE(waits);
+				CAPTURE(undoes);
+				BridgeHarness harness;
+				const std::filesystem::path own = harness.Directory / "Mine.blend";
+				FakeBlend blend;
+				blend.Actions.push_back(FakeAction::Turn("Wave", 40.0f));
+				REQUIRE(blend.Write(own));
+				harness.Run("blender.link", { { "asset", c_Arm }, { "blend", FileSystem::ToUTF8(own) } });
+				if (waits)
+					harness.Settle();
+				if (undoes)
+					REQUIRE(harness.Editor->GetUndoStack().Undo());
+				else
+					harness.Run("blender.link", { { "asset", c_Arm }, { "blend", "" } });
+				if (waits)
+				{
+					// An undone link is read from the import that follows it.
+					CHECK(harness.Wait([&]() { return harness.GetBridge().GetBlendFile(harness.Model).empty(); }));
+					harness.Settle();
+					CHECK_FALSE(harness.GetBridge().IsOwnFile(harness.Model));
+					harness.Open();
+				}
+				const nlohmann::json made = harness.Run("blender.edit", { { "asset", c_Arm }, { "open", false } });
+				CHECK(made["made"] == true);
+				CHECK(made["blend"] == FileSystem::ToUTF8(harness.Blend));
+				CHECK_FALSE(harness.GetBridge().IsOwnFile(harness.Model));
+				CHECK(FakeBlend::Read(own)->Actions.size() == 1);
+			}
+		}
+	}
+
+	TEST_CASE("A command right after an undone link looks at the file the project names now")
+	{
+		BridgeHarness harness;
+		const std::filesystem::path own = harness.Directory / "Mine.blend";
+		FakeBlend blend;
+		blend.Actions.push_back(FakeAction::Turn("Kick", 40.0f));
+		REQUIRE(blend.Write(own));
+		harness.Run("blender.link", { { "asset", c_Arm }, { "blend", FileSystem::ToUTF8(own) } });
+		harness.Run("blender.link", { { "asset", c_Arm }, { "blend", "" } });
+		harness.Settle();
+		REQUIRE(harness.Editor->GetUndoStack().Undo());
+		// Without a frame between: the undo is not even written yet.
+		const nlohmann::json taken = harness.Run("blender.sync", { { "asset", c_Arm }, { "clips", { "*" } } });
+		CHECK(taken["added"] == nlohmann::json { "Kick" });
+		CHECK(taken["blend"] == FileSystem::ToUTF8(own));
 	}
 
 	TEST_CASE("A file whose bones rest elsewhere is linked when a clip of the model shows that it is the same character")
@@ -675,6 +856,523 @@ TEST_SUITE("Editor.BlenderBridge")
 		CHECK(harness.Run("blender.sync", { { "asset", c_Arm }, { "clips", { "StrafeLeft" } } })["added"] == nlohmann::json { "StrafeLeft" });
 	}
 
+	TEST_CASE("What an earlier process left says nothing of a window")
+	{
+		BridgeHarness harness;
+		harness.Run("blender.edit", { { "asset", c_Arm }, { "open", false } });
+		const std::filesystem::path folder = harness.GetFolder();
+		// The process of that number runs, but it is another one than wrote the file.
+		std::string error;
+		REQUIRE_MESSAGE(BlenderWindow::Write(folder, "state.json", { { "process", Platform::GetProcessID() }, { "file", FileSystem::ToUTF8(harness.Blend) },
+			{ "answered", 9000000000000000 }, { "problem", "" } }, &error), error);
+		CHECK(BlenderWindow::ReadState(folder, harness.Blend).Open);
+		std::filesystem::last_write_time(folder / "state.json", std::filesystem::file_time_type::clock::now() - std::chrono::hours(48));
+		CHECK_FALSE(BlenderWindow::ReadState(folder, harness.Blend).Open);
+		CHECK(harness.Run("blender.edit", { { "asset", c_Arm }, { "clip", "Wave" } })["opened"] == "newWindow");
+		CHECK(ReadAsked(folder).value()["clip"] == "Wave");
+	}
+
+	TEST_CASE("Clips that cannot be written leave everything as it was, to be tried again")
+	{
+		BridgeHarness harness;
+		// The clips beside a model are written only while the model is there.
+		const std::filesystem::path model = harness.Clips.parent_path() / "Arm.gltf";
+		const std::filesystem::path away = harness.Directory / "Arm.gltf";
+		const auto failsWithoutModel = [&](const char* command, const nlohmann::json& parameters)
+		{
+			REQUIRE(FileSystem::Rename(model, away));
+			const EditorCommandResult result = harness.Try(command, parameters);
+			REQUIRE(FileSystem::Rename(away, model));
+			CHECK_FALSE(result.Success);
+			CHECK_MESSAGE(result.Error.find("is no longer where it was") != std::string::npos, result.Error);
+		};
+		// The new file is there, and its link cannot be written.
+		EditorCommandResult pending = harness.Commands.Execute(*harness.Editor, "blender.edit", { { "asset", c_Arm }, { "open", false } });
+		REQUIRE(harness.Wait([&]() { return FileSystem::Exists(harness.Blend); }));
+		REQUIRE(FileSystem::Rename(model, away));
+		const EditorCommandResult unlinked = CompleteCommand(*harness.Editor, std::move(pending));
+		REQUIRE(FileSystem::Rename(away, model));
+		CHECK_FALSE(unlinked.Success);
+		CHECK(harness.Wait([&]() { return !FileSystem::Exists(harness.Blend); }));
+		CHECK(harness.GetBridge().GetBlendFile(harness.Model).empty());
+		CHECK(harness.Run("blender.edit", { { "asset", c_Arm }, { "open", false } })["made"] == true);
+
+		harness.SaveElsewhere([](FakeBlend& blend) { blend.Set(FakeAction::Turn("Wave", 40.0f)); });
+		harness.Settle();
+		failsWithoutModel("blender.sync", { { "asset", c_Arm } });
+		REQUIRE(harness.FindNote("changed"));
+		CHECK(harness.Press("changed", "bringIn")["changed"] == nlohmann::json { "Wave" });
+
+		harness.SaveElsewhere([](FakeBlend& blend) { blend.Set(FakeAction::Turn("Wave", 50.0f)); blend.Set(FakeAction::Turn("Swing", 50.0f)); });
+		harness.Settle();
+		CHECK(harness.Press("changed", "bringIn")["waiting"].size() == 2);
+		failsWithoutModel("blender.sync", { { "asset", c_Arm }, { "leave", { "Wave" } } });
+		CHECK(harness.Run("blender.status", { { "asset", c_Arm } })["model"]["waiting"].size() == 2);
+		harness.Run("blender.sync", { { "asset", c_Arm }, { "leave", { "Wave" } } });
+		CHECK(harness.Run("blender.status", { { "asset", c_Arm } })["model"]["waiting"].size() == 1);
+
+		const std::filesystem::path own = harness.Directory / "Mine.blend";
+		FakeBlend blend;
+		blend.Actions.push_back(FakeAction::Turn("Kick", 40.0f));
+		REQUIRE(blend.Write(own));
+		failsWithoutModel("blender.link", { { "asset", c_Arm }, { "blend", FileSystem::ToUTF8(own) } });
+		CHECK(harness.GetBridge().GetBlendFile(harness.Model) == harness.Blend);
+		CHECK_FALSE(harness.GetBridge().IsOwnFile(harness.Model));
+		CHECK(harness.Run("blender.status", { { "asset", c_Arm } })["model"]["waiting"].size() == 1);
+		CHECK(harness.Run("blender.link", { { "asset", c_Arm }, { "blend", FileSystem::ToUTF8(own) } })["own"] == true);
+	}
+
+	TEST_CASE("What is known of a Blender file holds when the project moves or its folders are spelled otherwise")
+	{
+		BridgeHarness harness;
+		harness.Run("blender.edit", { { "asset", c_Arm }, { "open", false } });
+		harness.SaveElsewhere([](FakeBlend& blend) { blend.Set(FakeAction::Turn("Wave", 40.0f)); });
+		harness.Settle();
+		harness.Press("changed", "bringIn");
+		harness.Settle();
+		const BlenderLinkState before = harness.ReadState();
+		REQUIRE_FALSE(before.Sha256.empty());
+		REQUIRE(before.Baselines.size() == 2);
+		const auto moveProject = [&harness](const char* name)
+		{
+			harness.Editor.reset();
+			const std::filesystem::path project = harness.Directory / name;
+			REQUIRE(FileSystem::Rename(harness.ProjectFile.parent_path(), project));
+			harness.ProjectFile = project / harness.ProjectFile.filename();
+			harness.Clips = project / "Assets" / "Models" / "Arm.gltf.stkeys";
+			harness.Blend = project / "Assets" / "Models" / "Arm.blend";
+			harness.Open();
+			harness.Settle();
+		};
+		std::vector<const char*> names = { "Elsewhere" };
+#if defined(ST_PLATFORM_WINDOWS)
+		names.push_back("ELSEWHERE");
+#endif
+		for (const char* name : names)
+		{
+			CAPTURE(name);
+			moveProject(name);
+			CHECK(harness.GetBridge().GetBlendFile(harness.Model) == harness.Blend);
+			const BlenderLinkState now = harness.ReadState();
+			CHECK(now.Blend == FileSystem::ToUTF8(harness.Blend));
+			CHECK(now.Sha256 == before.Sha256);
+			CHECK(now.Baselines == before.Baselines);
+			CHECK(harness.FindNote("changed") == nullptr);
+		}
+#if defined(ST_PLATFORM_WINDOWS)
+		// A link is written as the folders are called, however the person spells them.
+		const std::filesystem::path own = harness.Directory / "Work" / "Character.blend";
+		REQUIRE(FileSystem::CreateDirectories(own.parent_path()));
+		FakeBlend blend;
+		blend.Actions.push_back(FakeAction::Turn("Kick", 40.0f));
+		REQUIRE(blend.Write(own));
+		harness.Run("blender.link", { { "asset", c_Arm }, { "blend", FileSystem::ToUTF8(harness.Directory / "WORK" / "character.blend") } });
+		CHECK(harness.ReadClips().Blend == "../../../Work/Character.blend");
+#endif
+	}
+
+	TEST_CASE("A model that moves keeps its Blender file, where it is, and undo and a folder's move do too")
+	{
+		for (const bool isOwn : { false, true })
+		{
+			CAPTURE(isOwn);
+			BridgeHarness harness;
+			std::filesystem::path blend = harness.Blend;
+			if (isOwn)
+			{
+				blend = harness.Directory / "Mine.blend";
+				FakeBlend file;
+				file.Actions.push_back(FakeAction::Turn("Kick", 40.0f));
+				REQUIRE(file.Write(blend));
+				harness.Run("blender.link", { { "asset", c_Arm }, { "blend", FileSystem::ToUTF8(blend) } });
+			}
+			else
+				harness.Run("blender.edit", { { "asset", c_Arm }, { "open", false } });
+			harness.Settle();
+			const std::string sha256 = harness.ReadState().Sha256;
+			const std::filesystem::path assets = harness.ProjectFile.parent_path() / "Assets";
+			const auto isThere = [&](const std::string& folder)
+			{
+				harness.Clips = assets / FileSystem::FromUTF8(folder) / "Arm.gltf.stkeys";
+				harness.Settle();
+				CHECK(harness.GetBridge().GetBlendFile(harness.Model) == blend);
+				CHECK((harness.Clips.parent_path() / FileSystem::FromUTF8(harness.ReadClips().Blend)).lexically_normal() == blend.lexically_normal());
+				CHECK(harness.ReadState().Sha256 == sha256);
+				const nlohmann::json edited = harness.Run("blender.edit", { { "asset", UUIDToJson(harness.Model) }, { "open", false } });
+				CHECK(edited["made"] == false);
+				CHECK(edited["blend"] == FileSystem::ToUTF8(blend));
+			};
+			harness.Run("asset.move", { { "asset", c_Arm }, { "path", "Heroes/Big/Arm.gltf" } });
+			isThere("Heroes/Big");
+			harness.Run("asset.moveFolder", { { "path", "Heroes" }, { "to", "Characters" } });
+			isThere("Characters/Big");
+			REQUIRE(harness.Editor->GetUndoStack().Undo());
+			isThere("Heroes/Big");
+			REQUIRE(harness.Editor->GetUndoStack().Undo());
+			isThere("Models");
+			// Its clips still come from there.
+			harness.SaveElsewhere([](FakeBlend& file) { file.Set(FakeAction::Turn("Bow", 40.0f)); }, blend);
+			harness.Settle();
+			const nlohmann::json taken = harness.Run("blender.sync", { { "asset", c_Arm }, { "clips", { "*" } } });
+			CHECK(std::find(taken["added"].begin(), taken["added"].end(), "Bow") != taken["added"].end());
+		}
+	}
+
+	TEST_CASE("A cloned project starts nothing by itself and takes what the person asks for")
+	{
+		BridgeHarness harness;
+		harness.Run("blender.edit", { { "asset", c_Arm }, { "open", false } });
+		harness.SaveElsewhere([](FakeBlend& blend) { blend.Set(FakeAction::Turn("Wave", 40.0f)); });
+		harness.Settle();
+		harness.Press("changed", "bringIn");
+		harness.Editor.reset();
+		REQUIRE(FileSystem::Remove(harness.ProjectFile.parent_path() / ".strata" / "Blender"));
+		harness.Open();
+		harness.Settle();
+		CHECK(harness.GetBridge().GetBlendFile(harness.Model) == harness.Blend);
+		CHECK(harness.Editor->GetBlenderJobs().GetRunningID() == 0);
+		CHECK(harness.GetMessages().empty());
+		CHECK(harness.FindNote("changed") == nullptr);
+		harness.SaveElsewhere([](FakeBlend& blend) { blend.Set(FakeAction::Turn("Wave", 60.0f)); });
+		harness.Settle();
+		CHECK(harness.ListClips() == "Wave (Blender), Swing (Model)");
+		CHECK(harness.Press("changed", "bringIn")["changed"] == nlohmann::json { "Wave" });
+	}
+
+	TEST_CASE("A project's text cannot make Strata look at a Blender file on another machine, drive or device")
+	{
+		BridgeHarness harness;
+		// The file is there each time: only its name keeps it out.
+		const std::filesystem::path other = harness.Directory / "Mine.blend";
+		FakeBlend blend;
+		blend.Actions.push_back(FakeAction::Turn("Kick", 40.0f));
+		REQUIRE(blend.Write(other));
+		std::string climbs;
+		for (const std::filesystem::path& part : harness.Clips.parent_path().relative_path())
+			climbs += part.empty() ? "" : "../";
+		const std::string whole = FileSystem::ToUTF8(other);
+		for (const std::string& link : { whole, climbs + FileSystem::ToUTF8(other.relative_path()), std::string("//localhost/share/Mine.blend"), std::string("NUL.blend") })
+		{
+			CAPTURE(link);
+			harness.Editor.reset();
+			ModelClipFile clips;
+			clips.Blend = link;
+			REQUIRE(FileSystem::WriteBytes(harness.Clips, clips.Serialize()));
+			harness.Open(true, true);
+			harness.Settle();
+			CHECK(harness.GetBridge().GetBlendFile(harness.Model).empty());
+			CHECK(harness.Run("blender.status", { { "asset", c_Arm } })["model"]["blend"].is_null());
+			CHECK(harness.Editor->GetBlenderJobs().GetRunningID() == 0);
+		}
+		// Edit in Blender makes the character's own file, and the link names that one from then on.
+		CHECK(harness.Run("blender.edit", { { "asset", c_Arm }, { "open", false } })["blend"] == FileSystem::ToUTF8(harness.Blend));
+		CHECK(harness.ReadClips().Blend == "Arm.blend");
+	}
+
+	TEST_CASE("A file the project cannot name is known on this machine, until another is linked")
+	{
+		BridgeHarness harness;
+		const std::filesystem::path own = harness.Directory / "Mine.blend";
+		FakeBlend blend;
+		blend.Actions.push_back(FakeAction::Turn("Kick", 40.0f));
+		REQUIRE(blend.Write(own));
+		std::string error;
+		REQUIRE_MESSAGE(BlenderWindow::Write(harness.GetFolder(), "link.json", { { "blend", FileSystem::ToUTF8(own) } }, &error), error);
+		harness.Open();
+		harness.Settle();
+		CHECK(harness.GetBridge().GetBlendFile(harness.Model) == own);
+		CHECK(harness.GetBridge().IsOwnFile(harness.Model));
+		CHECK(harness.Run("blender.sync", { { "asset", c_Arm }, { "clips", { "*" } } })["added"] == nlohmann::json { "Kick" });
+		CHECK(harness.ReadClips().Blend.empty());
+		const nlohmann::json unlinked = harness.Run("blender.link", { { "asset", c_Arm }, { "blend", "" } });
+		CHECK(unlinked["undoable"] == false);
+		CHECK(BlenderWindow::ReadElsewhere(harness.GetFolder()).empty());
+		harness.Open();
+		harness.Settle();
+		CHECK(harness.GetBridge().GetBlendFile(harness.Model).empty());
+	}
+
+	TEST_CASE("A small edit is taken from the file Strata made, and named without one to compare it with")
+	{
+		{
+			BridgeHarness harness;
+			// The model's own Wave turns the elbow by 90 degrees and back: by a hair more it is the same, by half a degree it is an edit.
+			harness.Run("blender.edit", { { "asset", c_Arm }, { "clip", "Wave" } });
+			harness.Save([](FakeBlend& blend) { blend.Set(FakeAction::Turn("Wave", 90.01f)); }, { "Wave" });
+			harness.Settle();
+			CHECK(harness.ListClips() == "Wave (Model), Swing (Model)");
+			const FakeAction edited = FakeAction::Turn("Wave", 90.4f);
+			harness.Save([&edited](FakeBlend& blend) { blend.Set(edited); }, { "Wave" });
+			CHECK(harness.WaitForVersion("Wave", edited));
+			harness.Settle();
+			// So does the next one, against the version from Blender.
+			const FakeAction again = FakeAction::Turn("Wave", 90.8f);
+			harness.Save([&again](FakeBlend& blend) { blend.Set(again); }, { "Wave" });
+			CHECK(harness.WaitForVersion("Wave", again));
+		}
+
+		BridgeHarness linked;
+		const std::filesystem::path own = linked.Directory / "Mine.blend";
+		FakeBlend blend;
+		blend.Actions.push_back(FakeAction::Turn("Wave", 90.4f));
+		REQUIRE(blend.Write(own));
+		const nlohmann::json link = linked.Run("blender.link", { { "asset", c_Arm }, { "blend", FileSystem::ToUTF8(own) } });
+		REQUIRE(link["waiting"].size() == 1);
+		CHECK(link["waiting"][0]["small"] == true);
+		CHECK(link["waiting"][0]["degrees"].get<float>() == doctest::Approx(0.4f).epsilon(0.1));
+		REQUIRE(linked.FindNote("small"));
+		CHECK(linked.FindNote("small")->Text.starts_with("Wave differs a little in the Blender file"));
+		CHECK(linked.FindNote("replaces") == nullptr);
+		CHECK(linked.Press("small", "bringIn")["changed"] == nlohmann::json { "Wave" });
+		CHECK(linked.ListClips() == "Wave (Blender), Swing (Model)");
+	}
+
+	TEST_CASE("What is known of a Blender file is written once whoever reads the file lets go of it")
+	{
+		BridgeHarness harness;
+		harness.Run("blender.edit", { { "asset", c_Arm }, { "clip", "Wave" } });
+		harness.Settle();
+		const std::string before = harness.ReadState().Sha256;
+		{
+			// As a virus scanner does; Windows then refuses to replace the file.
+			const std::ifstream reader(ModelClipEdit::GetLocalDirectory(*harness.Editor, harness.Model) / BlenderLinkState::c_FileName, std::ios::binary);
+			REQUIRE(reader);
+			harness.Save([](FakeBlend& blend) { blend.Set(FakeAction::Turn("Wave", 40.0f)); }, { "Wave" });
+			REQUIRE(harness.Wait([&]() { return harness.ListClips() == "Wave (Blender), Swing (Model)" && !harness.GetBridge().IsBusy(); }));
+			const auto start = std::chrono::steady_clock::now();
+			harness.Wait([&start]() { return std::chrono::steady_clock::now() - start > std::chrono::milliseconds(300); });
+		}
+		harness.Settle();
+		CHECK(harness.ReadState().Sha256 != before);
+	}
+
+	TEST_CASE("A lost Blender file is made again from the model and its clips, and nothing in it counts as changed")
+	{
+		BridgeHarness harness;
+		const std::filesystem::path model = harness.Clips.parent_path() / "Arm.gltf";
+		const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(model);
+		harness.Run("blender.newClip", { { "asset", c_Arm }, { "name", "StrafeLeft" }, { "mirror", "StrafeRight" } });
+		harness.Save([](FakeBlend& blend)
+		{
+			blend.Set(FakeAction::Turn("StrafeLeft", 20.0f, "StrafeLeft"));
+			blend.Set(FakeAction::Turn("Wave", 40.0f));
+		}, { "StrafeLeft", "Wave" });
+		const std::string clips = "Wave (Blender), Swing (Model), StrafeLeft (Blender), StrafeRight (Mirror)";
+		REQUIRE(harness.Wait([&]() { return harness.ListClips() == clips; }));
+		harness.Settle();
+		harness.CloseWindow();
+		const std::optional<std::vector<uint8_t>> kept = FileSystem::ReadBytes(harness.Clips);
+		REQUIRE(FileSystem::Remove(harness.Blend));
+		REQUIRE(harness.Wait([&]() { return harness.FindNote("gone") != nullptr; }));
+		const EditorCommandResult gone = harness.Try("blender.sync", { { "asset", c_Arm } });
+		CHECK_FALSE(gone.Success);
+		CHECK_MESSAGE(gone.Error.find("'Arm.blend' is gone") != std::string::npos, gone.Error);
+		CHECK(harness.Press("gone", "make")["made"] == true);
+		CHECK(harness.FindNote("gone") == nullptr);
+		CHECK(harness.FindAction("StrafeLeft") == "StrafeLeft");
+		CHECK(harness.FindAction("Wave") == "Wave");
+		CHECK(harness.FindAction("StrafeRight").empty());
+		CHECK(FileSystem::ReadBytes(harness.Clips) == kept);
+
+		// The leg controls of the new file moved every clip a little; the person changed one.
+		const FakeAction changed = FakeAction::Turn("Swing", 40.0f);
+		harness.Run("blender.edit", { { "asset", c_Arm }, { "clip", "Swing" } });
+		harness.Save([&changed](FakeBlend& blend)
+		{
+			blend.Set(changed);
+			for (const char* name : { "Wave", "StrafeLeft" })
+				blend.Find(name)->Fingerprint += " and touched";
+		}, { "Swing" });
+		CHECK(harness.WaitForVersion("Swing", changed));
+		harness.Settle();
+		CHECK(harness.GetMessages() == std::vector<std::string> { "Swing changed." });
+		CHECK(harness.Run("blender.status", { { "asset", c_Arm } })["model"]["waiting"].empty());
+		// And one of the clips that were made again is taken when it changes.
+		const FakeAction wave = FakeAction::Turn("Wave", 60.0f);
+		harness.Save([&wave](FakeBlend& blend) { blend.Set(wave); }, { "Wave" });
+		CHECK(harness.WaitForVersion("Wave", wave));
+		CHECK(FileSystem::ReadBytes(model) == bytes); // The model's own file is only ever read
+	}
+
+	TEST_CASE("A window that was closed or cannot show the clip says so, and the next Edit opens another")
+	{
+		BridgeHarness harness;
+		harness.Run("blender.newClip", { { "asset", c_Arm }, { "name", "Kick" }, { "from", "Wave" }, { "time", 0.25 }, { "use", "once" }, { "frames", 30 } });
+		CHECK(ReadAsked(harness.GetFolder()).value()["create"][0]["frames"] == 30);
+		CHECK(harness.FindNote("unsaved.Kick") == nullptr);
+		harness.CloseWindow();
+		REQUIRE(harness.Wait([&]() { return harness.FindNote("unsaved.Kick") != nullptr; }));
+		CHECK(harness.FindNote("unsaved.Kick")->Text == "Blender was closed before Kick was saved");
+		// Also after a restart. It starts as it was asked for.
+		harness.Open();
+		REQUIRE(harness.Wait([&]() { return harness.FindNote("unsaved.Kick") != nullptr; }));
+		CHECK(harness.FindNote("unsaved.Kick")->Buttons.front().Parameters
+			== nlohmann::json { { "asset", UUIDToJson(harness.Model) }, { "name", "Kick" }, { "from", "Wave" }, { "time", 0.25 }, { "use", "once" }, { "frames", 30 } });
+		CHECK(harness.Press("unsaved.Kick", "again")["opened"] == "newWindow");
+		CHECK(harness.FindNote("unsaved.Kick") == nullptr);
+		CHECK(ReadAsked(harness.GetFolder()).value()["clip"] == "Kick");
+		harness.CloseWindow();
+		REQUIRE(harness.Wait([&]() { return harness.FindNote("unsaved.Kick") != nullptr; }));
+		harness.Press("unsaved.Kick", "leave");
+		CHECK(harness.FindNote("unsaved.Kick") == nullptr);
+
+		// An action the person deleted.
+		CHECK(harness.Run("blender.edit", { { "asset", c_Arm }, { "clip", "Wave" } })["opened"] == "newWindow");
+		harness.SaveElsewhere([](FakeBlend& blend) { std::erase_if(blend.Actions, [](const FakeAction& action) { return action.Name == "Swing"; }); });
+		const EditorCommandResult none = harness.Try("blender.edit", { { "asset", c_Arm }, { "clip", "Swing" } });
+		CHECK_FALSE(none.Success);
+		CHECK(none.Error == "The Blender file has no clip called Swing.");
+		CHECK(harness.Run("blender.edit", { { "asset", c_Arm }, { "clip", "Wave" } })["opened"] == "openWindow");
+	}
+
+	TEST_CASE("What is gone from the Blender file or moves no bones is settled by a button and stays settled")
+	{
+		BridgeHarness harness;
+		harness.Run("blender.edit", { { "asset", c_Arm }, { "clip", "Wave" } });
+		harness.Save([](FakeBlend& blend)
+		{
+			blend.Set(FakeAction::Turn("Kick", 40.0f));
+			blend.Set(FakeAction::Turn("Bow", 40.0f));
+			blend.WholeObject = { "Slide" };
+		}, { "Kick", "Bow" });
+		REQUIRE(harness.Wait([&]() { return harness.ListClips() == "Wave (Model), Swing (Model), Kick (Blender), Bow (Blender)"; }));
+		harness.Settle();
+		harness.Press("wholeObject", "leave");
+		CHECK(harness.FindNote("wholeObject") == nullptr);
+
+		harness.Save([](FakeBlend& blend) { std::erase_if(blend.Actions, [](const FakeAction& action) { return action.Name == "Kick" || action.Name == "Bow"; }); }, {});
+		harness.Settle();
+		CHECK(harness.FindNote("wholeObject") == nullptr);
+		REQUIRE(harness.FindNote("missing"));
+		CHECK(harness.FindNote("missing")->Text == "Kick and Bow are no longer in the Blender file; Strata keeps them");
+		// By the names the clips have now.
+		harness.Run("clip.rename", { { "clip", UUIDToJson(harness.GetClip("Kick")) }, { "name", "High Kick" } });
+		REQUIRE(harness.Wait([&]() { const BlenderNote* note = harness.FindNote("missing"); return note && note->Text.starts_with("High Kick and Bow"); }));
+		harness.Press("missing", "remove.Bow");
+		REQUIRE(harness.Wait([&]() { const BlenderNote* note = harness.FindNote("missing"); return note && note->Text == "High Kick is no longer in the Blender file; Strata keeps it"; }));
+		harness.Press("missing", "keep");
+		CHECK(harness.FindNote("missing") == nullptr);
+		CHECK(harness.ListClips() == "Wave (Model), Swing (Model), High Kick (Blender)");
+
+		harness.Save([](FakeBlend& blend) { blend.WholeObject = { "Slide=2" }; blend.Set(FakeAction::Turn("Wave", 40.0f)); }, { "Wave" });
+		harness.Settle();
+		CHECK(harness.FindNote("missing") == nullptr);
+		CHECK(harness.FindNote("wholeObject")); // Another motion than the one that was left
+	}
+
+	TEST_CASE("A save that renames a clip, whose mirrored clip has no name, or that Strata cannot take says so")
+	{
+		BridgeHarness harness;
+		harness.Run("blender.newClip", { { "asset", c_Arm }, { "name", "StrafeLeft" }, { "mirror", "StrafeRight" } });
+		// The name goes to another clip while the person poses.
+		harness.Run("clip.mirror", { { "clip", UUIDToJson(harness.GetClip("Wave")) }, { "name", "StrafeRight" } });
+		harness.Save([](FakeBlend& blend) { blend.Set(FakeAction::Turn("StrafeLeft", 20.0f, "StrafeLeft")); }, { "StrafeLeft" });
+		REQUIRE(harness.Wait([&]() { return harness.ListClips() == "Wave (Model), Swing (Model), StrafeRight (Mirror), StrafeLeft (Blender)"; }));
+		harness.Settle();
+		REQUIRE(harness.GetMessages().size() == 1);
+		CHECK_MESSAGE(harness.GetMessages()[0].starts_with("StrafeLeft is new. The mirrored clip StrafeRight was not made: "), harness.GetMessages()[0]);
+
+		harness.Save([](FakeBlend& blend) { blend.Find("StrafeLeft")->Name = "Sidestep"; }, { "Sidestep" });
+		REQUIRE(harness.Wait([&]() { return harness.ListClips() == "Wave (Model), Swing (Model), StrafeRight (Mirror), Sidestep (Blender)"; }));
+		harness.Settle();
+		CHECK(harness.GetMessages() == std::vector<std::string> { "StrafeLeft is now Sidestep." });
+
+		const FakeAction next = FakeAction::Turn("Wave", 40.0f);
+		harness.Save([&next](FakeBlend& blend) { blend.Refuse = "The skeleton in the Blender file is not the model's: Elbow is missing."; blend.Set(next); }, { "Wave" });
+		REQUIRE(harness.Wait([&]() { return harness.FindNote("changed") != nullptr; }));
+		CHECK(harness.FindNote("changed")->Level == NotificationLevel::Warning);
+		CHECK(harness.FindNote("changed")->Text.find("Elbow is missing") != std::string::npos);
+		CHECK(harness.FindNote("changed")->Buttons.front().Label == "Try Again");
+		CHECK(harness.GetMessages()[0].find("Elbow is missing") != std::string::npos);
+		// The person asks, and it is still so: the note stays.
+		CHECK_FALSE(harness.Try("blender.sync", { { "asset", c_Arm } }).Success);
+		REQUIRE(harness.FindNote("changed"));
+		harness.Save([](FakeBlend& blend) { blend.Refuse.clear(); }, { "Wave" });
+		CHECK(harness.WaitForVersion("Wave", next));
+		harness.Settle();
+		CHECK(harness.FindNote("changed") == nullptr);
+	}
+
+	TEST_CASE("Clips that went from the model's file while something uses them are named, also after a restart, until nothing does")
+	{
+		BridgeHarness harness;
+		harness.Run("blender.edit", { { "asset", c_Arm }, { "clip", "Wave" } });
+		harness.Save([](FakeBlend& blend) { blend.Set(FakeAction::Turn("Kick", 40.0f)); }, { "Kick" });
+		REQUIRE(harness.Wait([&]() { return harness.ListClips() == "Wave (Model), Swing (Model), Kick (Blender)"; }));
+		harness.Settle();
+		const nlohmann::json controller = harness.Run("animation.createController", { { "path", "Animations/Uses.stanimator" },
+			{ "states", nlohmann::json::array({ { { "Name", "Kick" }, { "Clip", UUIDToJson(harness.GetClip("Kick")) } } }) } });
+		harness.CloseWindow();
+		// Version control brings back the model without it.
+		REQUIRE(FileSystem::Remove(harness.Clips));
+		harness.Run("asset.reimport", { { "asset", c_Arm } });
+		REQUIRE(harness.Wait([&]() { return harness.FindNote("lost") != nullptr; }));
+		CHECK(harness.FindNote("lost")->Text == "The model's file no longer has Kick, which something still uses");
+		harness.Settle();
+		harness.Open();
+		REQUIRE(harness.Wait([&]() { return harness.FindNote("lost") != nullptr; }));
+		harness.Run("asset.delete", { { "asset", controller["asset"] } });
+		CHECK(harness.Wait([&]() { return harness.FindNote("lost") == nullptr; }));
+	}
+
+	TEST_CASE("A save reaches the running game, which goes on with the clip where it was and loads nothing else again")
+	{
+		BridgeHarness harness;
+		harness.Editor->NewScene();
+		harness.Run("asset.place", { { "asset", c_Arm }, { "point", { 0, 0, 0 } } });
+		Entity character;
+		for (const entt::entity handle : harness.Editor->GetEditScene()->GetRegistry().view<AnimatorComponent>())
+			character = Entity(handle, harness.Editor->GetEditScene().get());
+		REQUIRE(character);
+		harness.Run("component.set", { { "entity", UUIDToJson(character.GetUUID()) }, { "component", "Animator" }, { "values", { { "Clip", UUIDToJson(harness.GetClip("Wave")) } } } });
+		harness.Run("blender.edit", { { "asset", c_Arm }, { "clip", "Wave" } });
+		harness.Run("play.start");
+		const Ref<Scene> game = harness.Editor->GetActiveScene();
+		IAnimatorControl* control = game->GetService<IAnimatorControl>();
+		REQUIRE(control);
+		const Entity player = game->GetEntityByUUID(character.GetUUID());
+		REQUIRE(player);
+		// Where the wrist is when the elbow is turned the furthest, half way through: half a unit from the elbow, to the left of +Y.
+		const auto reaches = [&](float degrees)
+		{
+			const float time = control->GetNormalizedTime(player);
+			const std::optional<glm::mat4> wrist = control->GetJointTransform(player, "Wrist");
+			const std::optional<glm::mat4> elbow = control->GetJointTransform(player, "Elbow");
+			if (!wrist || !elbow || std::abs(time - std::floor(time) - 0.5f) > 0.03f)
+				return false;
+			return glm::distance(glm::vec3((*wrist)[3] - (*elbow)[3]), glm::vec3(-std::sin(glm::radians(degrees)), std::cos(glm::radians(degrees)), 0.0f) * 0.5f) < 0.05f;
+		};
+		REQUIRE(harness.Wait([&]() { return reaches(90.0f); }));
+		std::map<AssetHandle, Ref<Asset>> loaded;
+		for (AssetHandle subAsset : harness.GetAssets().GetImportInfo(harness.Model).SubAssets)
+		{
+			if (const Ref<Asset> asset = harness.GetAssets().PeekLoadedAsset(subAsset))
+				loaded[subAsset] = asset;
+		}
+		REQUIRE(loaded.contains(harness.GetClip("Wave")));
+		REQUIRE(loaded.size() > 2); // The mesh and the skeleton
+		float last = control->GetNormalizedTime(player);
+		bool goesOn = true;
+		const FakeAction changed = FakeAction::Turn("Wave", 20.0f);
+		harness.Save([&changed](FakeBlend& blend) { blend.Set(changed); }, { "Wave" });
+		CHECK(harness.Wait([&]()
+		{
+			const float time = control->GetNormalizedTime(player);
+			goesOn &= time >= last;
+			last = time;
+			return reaches(20.0f);
+		}));
+		CHECK(goesOn);
+		CHECK(harness.Editor->IsPlaying());
+		CHECK(harness.Editor->GetActiveScene() == game);
+		for (const auto& [handle, asset] : loaded)
+		{
+			CAPTURE(harness.GetAssets().GetMetadata(handle)->Name);
+			CHECK((harness.GetAssets().PeekLoadedAsset(handle) != asset) == (handle == harness.GetClip("Wave")));
+		}
+		harness.Run("play.stop");
+	}
+
 	TEST_CASE("What cannot be edited in Blender says why, and nothing is left behind")
 	{
 		{
@@ -707,9 +1405,10 @@ TEST_SUITE("Editor.BlenderBridge")
 		harness.Run("blender.edit", { { "asset", c_Arm }, { "clip", "Wave" } });
 		harness.Save([](FakeBlend& blend) { blend.Set(FakeAction::Turn("Wave", 40.0f)); }, { "Wave" });
 		REQUIRE(harness.Wait([&]() { return harness.FindNote("changed") != nullptr; }));
-		CHECK(harness.GetMessages().empty());
+		CHECK(harness.GetMessages() == std::vector<std::string> { "Blender shows Wave" }); // Nothing about the save: it is the person's own choice
 		harness.Press("changed", "bringIn");
 		CHECK(harness.ListClips() == "Wave (Blender), Swing (Model)");
+		CHECK(harness.GetMessages() == std::vector<std::string> { "Wave changed." });
 
 		harness.Save([&harness](FakeBlend& blend) { blend.Wait = FileSystem::ToUTF8(harness.Directory / "never"); blend.Set(FakeAction::Turn("Wave", 50.0f)); }, { "Wave" });
 		EditorCommandResult pending = harness.Commands.Execute(*harness.Editor, "blender.sync", { { "asset", c_Arm } });

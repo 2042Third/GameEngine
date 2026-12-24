@@ -335,6 +335,59 @@ namespace Strata
 		return std::any_of(m_Entries.begin(), m_Entries.end(), [](const Scope<Entry>& entry) { return entry->Running || !entry->Wanted.AfterImport; });
 	}
 
+	bool ModelClipEditQueue::HasEdits(AssetHandle model) const
+	{
+		return std::any_of(m_Entries.begin(), m_Entries.end(), [model](const Scope<Entry>& entry) { return entry->Wanted.Model == model; });
+	}
+
+	const std::vector<std::string>* ModelClipEditQueue::FindRestorable(const EditorContext& context, AssetHandle model)
+	{
+		const EditorAssetManager* assets = context.GetAssetManager();
+		if (!assets)
+			return nullptr;
+		if (m_RestorableModel != model)
+		{
+			m_RestorableModel = model;
+			m_RestorableVersion = 0;
+			m_Restorable.reset();
+			m_NextRestorable.reset();
+		}
+		if (m_NextRestorable && m_NextRestorable->Done.load(std::memory_order_acquire))
+			m_Restorable = std::move(m_NextRestorable);
+		if (!m_NextRestorable && (!m_Restorable || m_RestorableVersion != assets->GetChangeVersion()))
+		{
+			std::optional<EditorAssetManager::CompanionFile> companion = assets->GetCompanion(model, ModelClipFile::c_Extension);
+			if (!companion)
+				return nullptr;
+			m_RestorableVersion = assets->GetChangeVersion();
+			m_NextRestorable = CreateRef<Restorable>();
+			JobSystem::SubmitIO([result = m_NextRestorable, companion = std::move(*companion), folder = ModelClipEdit::GetLocalDirectory(context, model) / ModelClipHistory::c_Folder]()
+			{
+				try
+				{
+					// A file that cannot be read is told by whoever changes it: here it has no clips.
+					std::optional<std::vector<uint8_t>> bytes;
+					ModelClipFile file;
+					if (companion.Read(bytes) && ReadClips(bytes, FileSystem::ToUTF8(companion.GetPath().filename()), file, nullptr))
+					{
+						const ModelClipHistory history(folder);
+						for (const ModelClip& clip : file.Clips)
+						{
+							if (clip.Origin == ModelClipOrigin::Blender && !history.FindEarlier(clip).empty())
+								result->Keys.push_back(clip.Key);
+						}
+					}
+				}
+				catch (const std::exception& exception)
+				{
+					ST_WARN("The earlier versions of a model's clips could not be read: {}", exception.what());
+				}
+				result->Done.store(true, std::memory_order_release);
+			});
+		}
+		return m_Restorable ? &m_Restorable->Keys : nullptr;
+	}
+
 	////////////////////////////////////////////////////////////////////////////////
 	// ModelClipEdit
 	////////////////////////////////////////////////////////////////////////////////

@@ -723,6 +723,12 @@ TEST_SUITE("EndToEnd.Recovery")
 			return {};
 		};
 		std::filesystem::path folder;
+		// However the test ends, the window does not stay.
+		struct ClosesWindow
+		{
+			const std::filesystem::path& Folder;
+			~ClosesWindow() { Tests::CloseFakeWindow(Folder); }
+		} closes { folder };
 		const auto turn = [](const std::string& name, float degrees) { return [name, degrees](Tests::FakeBlend& blend) { blend.Set(Tests::FakeAction::Turn(name, degrees)); }; };
 		{
 			EditorProcess editor;
@@ -752,7 +758,6 @@ TEST_SUITE("EndToEnd.Recovery")
 			Call("editor.quit", { { "force", true } });
 			CHECK(editor.Wait() == 0);
 		}
-		Tests::CloseFakeWindow(folder);
 	}
 
 	TEST_CASE("An editor killed with unsaved changes leaves them to the next editor, which recovers them")

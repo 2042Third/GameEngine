@@ -22,6 +22,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <map>
 #include <set>
 #include <system_error>
 #include <thread>
@@ -56,10 +58,59 @@ namespace Strata::Tests
 			return list && list->is_array() ? *list : nlohmann::json::array();
 		}
 
+		// A clip of 24 frames a second as an export at another rate writes it: the same frames at other times.
+		std::string PlayAt(const std::string& clip, double rate)
+		{
+			std::optional<nlohmann::json> document = rate != 24.0 ? JsonUtils::Parse(clip) : std::nullopt;
+			if (!document)
+				return clip;
+			std::set<size_t> times; // The accessors
+			for (const nlohmann::json& animation : List(*document, "animations"))
+			{
+				for (const nlohmann::json& sampler : List(animation, "samplers"))
+					times.insert(sampler.value("input", size_t(0)));
+			}
+			constexpr std::string_view c_Prefix = "data:application/octet-stream;base64,";
+			std::map<size_t, std::vector<uint8_t>> buffers;
+			for (size_t index : times)
+			{
+				nlohmann::json& accessor = (*document)["accessors"][index];
+				const nlohmann::json& view = (*document)["bufferViews"][accessor["bufferView"].get<size_t>()];
+				const size_t buffer = view["buffer"].get<size_t>();
+				if (!buffers.contains(buffer))
+					buffers[buffer] = Base64::Decode((*document)["buffers"][buffer]["uri"].get<std::string>().substr(c_Prefix.size())).value();
+				const size_t offset = view.value("byteOffset", size_t(0)) + accessor.value("byteOffset", size_t(0));
+				for (size_t key = 0; key < accessor["count"].get<size_t>(); key++)
+				{
+					float time = 0.0f;
+					std::memcpy(&time, buffers[buffer].data() + offset + key * sizeof(float), sizeof(float));
+					time = static_cast<float>(time * 24.0 / rate);
+					std::memcpy(buffers[buffer].data() + offset + key * sizeof(float), &time, sizeof(float));
+				}
+				for (const char* limit : { "min", "max" })
+				{
+					if (accessor.contains(limit))
+						accessor[limit][0] = static_cast<float>(accessor[limit][0].get<double>() * 24.0 / rate);
+				}
+			}
+			for (const auto& [index, bytes] : buffers)
+				(*document)["buffers"][index]["uri"] = std::string(c_Prefix) + Base64::Encode(bytes);
+			return JsonUtils::Dump(*document);
+		}
+
 		// strata_export.py; `reason`: why it refuses.
 		nlohmann::json Export(const FakeBlend& blend, const nlohmann::json& job, std::string& reason)
 		{
 			const nlohmann::json* wantedRate = JsonUtils::Find(job, "rate");
+			const double rate = wantedRate && wantedRate->is_number() ? wantedRate->get<double>() : blend.Rate;
+			if (List(job, "joints").empty())
+			{
+				reason = "The job does not say which bones the model has."; // Else a rig's own would come along
+				return nullptr;
+			}
+			nlohmann::json wholeObject = nlohmann::json::array();
+			for (const std::string& action : blend.WholeObject)
+				wholeObject.push_back({ { "action", action.substr(0, action.find('=')) }, { "fingerprint", action } });
 			nlohmann::json clips = nlohmann::json::array();
 			const bool all = JsonUtils::GetBool(job, "all", false);
 			for (size_t index = 0; index < blend.Actions.size(); index++)
@@ -85,14 +136,15 @@ namespace Strata::Tests
 						return nullptr;
 					}
 					const std::filesystem::path file = GetPath(job, "folder") / fmt::format("{}.glb", index);
-					FileSystem::WriteText(file, action.Clip);
+					const std::string written = PlayAt(action.Clip, rate);
+					FileSystem::WriteText(file, written);
 					clip["file"] = FileSystem::ToUTF8(file);
-					clip["bytes"] = action.Clip.size();
+					clip["bytes"] = written.size();
 				}
 				clips.push_back(std::move(clip));
 			}
-			return { { "rate", wantedRate && wantedRate->is_number() ? wantedRate->get<double>() : blend.Rate }, { "fileRate", blend.Rate }, { "savedBy", { 5, 3, 1 } },
-				{ "clips", std::move(clips) }, { "wholeObject", blend.WholeObject }, { "restsElsewhere", blend.RestsElsewhere }, { "leftOut", nlohmann::json::array() } };
+			return { { "rate", rate }, { "fileRate", blend.Rate }, { "savedBy", { 5, 3, 1 } },
+				{ "clips", std::move(clips) }, { "wholeObject", std::move(wholeObject) }, { "restsElsewhere", blend.RestsElsewhere }, { "leftOut", nlohmann::json::array() } };
 		}
 
 		int RunExport(const nlohmann::json& job)
@@ -132,7 +184,7 @@ namespace Strata::Tests
 			nlohmann::json result = { { "file", JsonUtils::GetString(job, "target") }, { "rate", blend.Rate }, { "leftOut", nlohmann::json::array() } };
 			if (const nlohmann::json* exported = JsonUtils::Find(job, "export"))
 				result["export"] = Export(blend, *exported, reason);
-			return Answer(result);
+			return Answer(reason.empty() ? result : nlohmann::json { { "refused", reason } });
 		}
 
 		// The window: it shows what it is asked, and never saves by itself. The tests save for it.
@@ -159,6 +211,7 @@ namespace Strata::Tests
 				WriteSoon(stateFile, { { "process", Platform::GetProcessID() }, { "file", JsonUtils::GetString(job, "file") },
 					{ "answered", id && id->is_number_unsigned() ? id->get<uint64_t>() : 0 }, { "problem", problem }, { "created", created } });
 			};
+			FileSystem::Remove(folder / "quit"); // Meant for an earlier window
 			serve(job);
 			// An earlier window's request is not for this one.
 			std::string last = FileSystem::ReadText(folder / "request.json").value_or(std::string());

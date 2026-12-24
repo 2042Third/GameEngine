@@ -25,7 +25,12 @@ namespace Strata
 		constexpr std::chrono::milliseconds c_PollWithWindow { 200 };
 		constexpr std::chrono::milliseconds c_PollWithoutWindow { 1000 };
 		constexpr std::chrono::milliseconds c_PollWhileWaiting { 50 };
+		// A state that cannot be written: Windows replaces no file another program reads at that moment (a virus scanner, a search index).
+		constexpr std::chrono::milliseconds c_WriteAgainAfter { 100 };
+		constexpr uint32_t c_MostWriteAttempts = 50;
 		constexpr size_t c_ModelsPerFrame = 32; // Whose import records are read
+		constexpr std::chrono::seconds c_GoneAfter { 2 };
+		constexpr size_t c_MostNoteButtons = 3; // For single clips
 
 	}
 
@@ -48,9 +53,15 @@ namespace Strata
 			model->Folder = ModelClipEdit::GetLocalDirectory(context, handle);
 			model->Private = BlenderWindow::GetFolder(context.GetProject()->GetProjectDirectory(), handle);
 		}
-		// It may have moved.
+		// It may have moved, and a link is relative to it.
 		std::filesystem::path path = context.GetAssetManager()->GetAbsolutePath(handle);
-		model->Default = path.replace_extension(".blend");
+		path.replace_extension(".blend");
+		if (path != model->Default)
+		{
+			model->Default = std::move(path);
+			if (model->Loaded)
+				Follow(*model, model->LinkText);
+		}
 		return *model;
 	}
 
@@ -68,31 +79,63 @@ namespace Strata
 				if (!metadata.IsSubAsset())
 					m_ToLookAt.push_back(metadata.Handle);
 			}
-			std::erase_if(m_Models, [&assets](const auto& entry) { return !assets.IsHandleValid(entry.first) && !entry.second->Editing && !entry.second->Syncing; });
+			std::erase_if(m_Models, [&assets](const auto& entry)
+			{
+				Model& model = *entry.second;
+				if (assets.IsHandleValid(entry.first) || model.Editing || model.Syncing)
+					return false;
+				CancelAll(model, "The model is no longer in the project");
+				return true;
+			});
 		}
-		for (size_t count = 0; count < c_ModelsPerFrame && !m_ToLookAt.empty(); count++)
+		for (size_t count = std::min(c_ModelsPerFrame, m_ToLookAt.size()); count > 0; count--)
 		{
 			const AssetHandle handle = m_ToLookAt.front();
 			m_ToLookAt.pop_front();
+			if (!assets.IsHandleValid(handle))
+				continue;
+			if (assets.IsImportPending(handle) && m_Models.contains(handle))
+			{
+				m_ToLookAt.push_back(handle); // What the last import says no longer holds
+				continue;
+			}
 			const std::optional<nlohmann::json> record = assets.GetImportRecord(handle);
 			if (!record || (!GltfImporter::HasBones(*record) && !m_Models.contains(handle)))
 				continue;
 			Model& model = Ensure(context, handle);
 			if (std::string link = GltfImporter::FindBlend(*record); link != model.LinkText)
-			{
-				model.LinkText = std::move(link);
-				model.Relink = model.Loaded;
-				if (model.Relink)
-					m_NextPoll = now;
-			}
+				Follow(model, std::move(link));
 			if (!assets.IsImportPending(handle))
 				FindLostClips(context, model);
 			model.Dirty = true;
 		}
 	}
 
+	void BlenderBridge::Follow(Model& model, std::string link)
+	{
+		model.LinkText = std::move(link);
+		model.LinkVersion++;
+		model.Relink = true;
+		m_NextPoll = Clock::now();
+	}
+
+	bool BlenderBridge::FollowImport(EditorContext& context, Model& model)
+	{
+		const EditorAssetManager& assets = *context.GetAssetManager();
+		if (context.GetModelClipEdits().HasEdits(model.Handle) || assets.IsImportPending(model.Handle))
+			return false;
+		if (const std::optional<nlohmann::json> record = assets.GetImportRecord(model.Handle))
+		{
+			if (std::string link = GltfImporter::FindBlend(*record); link != model.LinkText)
+				Follow(model, std::move(link));
+		}
+		return model.IsReady();
+	}
+
 	void BlenderBridge::FindLostClips(EditorContext& context, Model& model)
 	{
+		if (!model.Loaded)
+			return; // Looked at again then: the state holds what was lost before
 		const EditorAssetManager& assets = *context.GetAssetManager();
 		std::map<std::string, std::string> clips;
 		const AssetImportInfo info = assets.GetImportInfo(model.Handle);
@@ -104,21 +147,24 @@ namespace Strata
 			if (metadata && metadata->Type == AssetType::AnimationClip && metadata->SubAssetKey.starts_with(ModelClipFile::c_SubAssetPrefix))
 				clips.emplace(metadata->SubAssetKey.substr(ModelClipFile::c_SubAssetPrefix.size()), metadata->Name);
 		}
+		const auto findUsers = [&](const std::string& key) { return AssetReferences::Find(context, { GetClipHandle(model.Handle, key) }, { model.Handle }); };
+		const size_t known = std::erase_if(model.State.Lost, [&](const auto& entry) { return clips.contains(entry.first) || findUsers(entry.first).empty(); });
 		std::vector<std::string> lost;
 		std::vector<AssetReferencer> users;
 		for (const auto& [key, name] : model.Clips)
 		{
-			if (clips.contains(key) || model.Lost.contains(key))
+			if (clips.contains(key) || std::any_of(model.State.Lost.begin(), model.State.Lost.end(), [&key](const auto& entry) { return entry.first == key; }))
 				continue;
-			std::vector<AssetReferencer> referencers = AssetReferences::Find(context, { GetClipHandle(model.Handle, key) }, { model.Handle });
+			std::vector<AssetReferencer> referencers = findUsers(key);
 			if (referencers.empty())
 				continue;
-			model.Lost.emplace(key, name);
+			model.State.Lost.emplace_back(key, name);
 			lost.push_back(name);
 			users.insert(users.end(), referencers.begin(), referencers.end());
 		}
-		std::erase_if(model.Lost, [&clips](const auto& entry) { return clips.contains(entry.first); });
 		model.Clips = std::move(clips);
+		if (known > 0 || !lost.empty())
+			SaveState(model);
 		if (!lost.empty())
 		{
 			// Whatever made the clips go, it was no command of the person here: those refuse while a clip is used.
@@ -148,19 +194,29 @@ namespace Strata
 		bool waiting = false;
 		for (const auto& [handle, model] : m_Models)
 		{
-			if (model->Loaded && !model->IsLinked() && !model->Relink)
+			// A model that moved finds its file only by the link its next import reads: until then its folder and its link do not
+			// belong together.
+			if (model->Loaded && !model->IsReady())
+			{
+				if (context.GetAssetManager()->IsImportPending(handle))
+					continue;
+				FollowImport(context, *model);
+			}
+			const bool follows = !model->IsReady();
+			if (!follows && !model->IsLinked())
 				continue;
 			window |= model->Window.Open || model->Syncing;
-			waiting |= model->Editing != nullptr || !model->Loaded;
-			Poll::Item& item = poll->Items.emplace_back();
+			waiting |= model->Editing != nullptr || follows;
+			PollItem& item = poll->Items.emplace_back();
 			item.Handle = handle;
 			item.Folder = model->Folder;
 			item.Private = model->Private;
-			item.ModelFolder = model->Default.parent_path();
+			item.Default = model->Default;
 			item.LinkText = model->LinkText;
-			item.Load = !model->Loaded || model->Relink;
+			item.LinkVersion = model->LinkVersion;
+			item.Load = !model->Loaded;
+			item.Follow = follows;
 			item.Blend = model->Blend;
-			model->Relink = false;
 		}
 		m_NextPoll = now + (waiting ? c_PollWhileWaiting : window ? c_PollWithWindow : c_PollWithoutWindow);
 		if (poll->Items.empty())
@@ -168,7 +224,7 @@ namespace Strata
 		m_Poll = poll;
 		JobSystem::SubmitIO([poll]()
 		{
-			for (Poll::Item& item : poll->Items)
+			for (PollItem& item : poll->Items)
 			{
 				try
 				{
@@ -177,11 +233,20 @@ namespace Strata
 						const std::optional<std::string> text = FileSystem::ReadText(item.Folder / BlenderLinkState::c_FileName);
 						const std::optional<nlohmann::json> json = text ? JsonUtils::Parse(*text) : std::nullopt;
 						item.State = json ? BlenderLinkState::FromJson(*json) : BlenderLinkState();
+					}
+					if (item.Follow)
+					{
 						item.Blend.clear();
 						if (!item.LinkText.empty())
-							item.Blend = (item.ModelFolder / FileSystem::FromUTF8(item.LinkText)).lexically_normal();
+						{
+							item.Blend = ModelClipFile::ResolveLink(item.LinkText, item.Default.parent_path());
+							if (item.Blend.empty())
+								ST_WARN("The Blender file '{}' that the clips of '{}' name is not looked at: it shares no folder with the model", item.LinkText, FileSystem::ToUTF8(item.Default.stem()));
+						}
 						else if (!item.Private.empty())
 							item.Blend = FileSystem::FromUTF8(BlenderWindow::ReadElsewhere(item.Private));
+						// "models/robot.blend" can be the same file, or a link to it.
+						item.Own = !item.Blend.empty() && item.Blend != item.Default && !FileSystem::IsSameFile(item.Blend, item.Default);
 					}
 					if (item.Blend.empty())
 						continue;
@@ -200,48 +265,37 @@ namespace Strata
 
 	void BlenderBridge::ApplyPoll(EditorContext& context)
 	{
-		for (Poll::Item& item : m_Poll->Items)
+		for (PollItem& item : m_Poll->Items)
 		{
 			Model* model = Find(item.Handle);
 			// Linked anew meanwhile: the next look tells.
-			if (!model || (!item.Load && item.Blend != model->Blend))
+			if (!model || item.LinkVersion != model->LinkVersion)
 				continue;
-			if (item.Load)
+			if (item.Follow)
 			{
-				if (item.LinkText != model->LinkText)
-				{
-					model->Relink = true;
-					continue;
-				}
-				// A link this editor makes sets the state itself, before the import that names it.
-				if (!model->Loaded || item.Blend != model->Blend)
-				{
+				if (model->Editing || model->Syncing)
+					continue; // It ends with a state of its own, or gives way
+				if (item.Load)
 					model->State = std::move(*item.State);
-					model->Blend = item.Blend;
-					const std::string blend = FileSystem::ToUTF8(model->Blend);
-					if (model->State.Blend != blend)
-					{
-						// Another file than the state is about (a clone, an undone link): nothing is known about it but how it is now.
-						model->State = BlenderLinkState();
-						model->State.Blend = blend;
-						model->State.Own = model->Blend != model->Default;
-						if (item.Stamp)
-							model->State.Seen = *item.Stamp;
-						if (model->IsLinked())
-							SaveState(*model);
-					}
-				}
+				ApplyLink(*model, item);
+				if (item.Load)
+					m_ToLookAt.push_back(model->Handle); // FindLostClips
 				model->Loaded = true;
+				model->Relink = false;
 				model->Dirty = true;
 			}
-			if (model->Window.Open != item.Window.Open)
+			if (model->Window.Open != item.Window.Open || model->Stamp.has_value() != item.Stamp.has_value())
 				model->Dirty = true;
 			model->Stamp = item.Stamp;
+			if (!model->IsLinked() || model->Stamp)
+				model->GoneSince.reset();
+			else if (!model->GoneSince)
+				model->GoneSince = Clock::now();
 			model->Window = std::move(item.Window);
 			if (model->Window.Open)
 				model->WindowSeen = Clock::now();
 			if (model->Stamp && *model->Stamp != model->State.Seen && !model->Syncing && !model->Editing && model->NextSyncs.empty() && model->NextEdits.empty()
-				&& !context.GetAssetManager()->IsImportPending(model->Handle))
+				&& !context.GetAssetManager()->IsImportPending(model->Handle) && !context.GetModelClipEdits().HasEdits(model->Handle))
 			{
 				SyncRequest request;
 				request.Model = model->Handle;
@@ -250,18 +304,44 @@ namespace Strata
 		}
 	}
 
+	void BlenderBridge::ApplyLink(Model& model, const PollItem& item)
+	{
+		model.Blend = item.Blend;
+		const std::string blend = FileSystem::ToUTF8(model.Blend);
+		// The same file by its place (the model moved, and its link with it) or by its link (the whole project moved, or its folders
+		// are spelled another way now). Else nothing is known about it but how it is now: a clone, an undone link.
+		const bool known = model.IsLinked() && !model.State.Blend.empty() && (model.State.Blend == blend || (!item.LinkText.empty() && model.State.Link == item.LinkText));
+		if (known && model.State.Blend == blend && model.State.Link == item.LinkText)
+			return;
+		if (known)
+		{
+			model.State.Blend = blend;
+			model.State.Link = item.LinkText;
+		}
+		else
+		{
+			if (!model.IsLinked() && model.State.Blend.empty())
+				return;
+			model.State = model.State.StartOver(blend, item.LinkText);
+			model.State.Own = item.Own;
+			if (item.Stamp)
+				model.State.Seen = *item.Stamp;
+		}
+		SaveState(model);
+	}
+
 	//////////////////////////////////////////////////////////////////////////
 	// What the person sees of it
 	//////////////////////////////////////////////////////////////////////////
 
-	void BlenderBridge::Tell(EditorContext& context, Model& model, NotificationLevel level, std::string text)
+	void BlenderBridge::Tell(EditorContext& context, Model& model, NotificationLevel level, std::string text, bool away)
 	{
 		EditorNotification notification;
 		notification.Level = level;
 		notification.Title = GetModelName(*context.GetAssetManager(), model.Handle);
 		notification.Message = std::move(text);
 		notification.Asset = model.Handle;
-		notification.WaitsForPerson = true; // They are in Blender
+		notification.WaitsForPerson = away;
 		model.Notification = context.GetNotifications().Replace(model.Notification, std::move(notification));
 		model.Dirty = true;
 	}
@@ -285,12 +365,23 @@ namespace Strata
 		else if (model.Syncing)
 			notes.push_back({ "working", NotificationLevel::Info, fmt::format("Looking at what changed in {}...", file), {} });
 
-		if (!model.Lost.empty())
+		if (!state.Lost.empty())
 		{
 			std::vector<std::string> names;
-			for (const auto& [key, name] : model.Lost)
+			for (const auto& [key, name] : state.Lost)
 				names.push_back(name);
 			notes.push_back({ "lost", NotificationLevel::Warning, fmt::format("The model's file no longer has {}, which something still uses", Blender::ListNames(names)), {} });
+		}
+		const bool idle = !model.Syncing && !model.Editing;
+		if (idle && model.GoneSince && Clock::now() - *model.GoneSince >= c_GoneAfter)
+		{
+			if (state.Own)
+				notes.push_back({ "gone", NotificationLevel::Warning, fmt::format("{} is not there any more. Bring it back, or choose another file (Use My .blend...)", file), {} });
+			else
+			{
+				notes.push_back({ "gone", NotificationLevel::Info, fmt::format("{} is gone. The clips stay, and Strata can make the file again", file), {
+					{ "make", "Make It Again", "From the model and the clips you made", "blender.edit", sync({ { "open", false } }), true } } });
+			}
 		}
 		if (model.IsLinked() && state.AskedRate && !model.Syncing)
 		{
@@ -302,8 +393,30 @@ namespace Strata
 		else if (model.IsLinked() && state.Changed && !model.Syncing)
 		{
 			notes.push_back({ "changed", state.Problem.empty() ? NotificationLevel::Info : NotificationLevel::Warning,
-				state.Problem.empty() ? fmt::format("Changes in {}", file) : state.Problem,
+				state.Problem.empty() ? fmt::format("Changes in {} that are not here yet", file) : state.Problem,
 				{ { "bringIn", state.Problem.empty() ? "Bring In" : "Try Again", "Take the clips that changed in the Blender file", "blender.sync", sync(nlohmann::json::object()), true } } });
+		}
+		// Asked for, and Blender closed without a save that has it.
+		if (idle && model.IsLinked() && model.Stamp == state.Seen && !model.Window.Open)
+		{
+			for (const BlenderPlannedClip& clip : state.Planned)
+			{
+				if (clip.Saved)
+					continue;
+				nlohmann::json again = sync({ { "name", clip.Name } });
+				for (const auto& [name, value] : { std::pair("use", &clip.Use), std::pair("from", &clip.From), std::pair("mirror", &clip.Mirror) })
+				{
+					if (!value->empty())
+						again[name] = *value;
+				}
+				if (clip.Seconds > 0.0 && !clip.From.empty())
+					again["time"] = clip.Seconds;
+				if (clip.Frames > 0)
+					again["frames"] = clip.Frames;
+				notes.push_back({ fmt::format("unsaved.{}", clip.Key), NotificationLevel::Info, fmt::format("Blender was closed before {} was saved", clip.Name), {
+					{ "again", "Open Blender Again", fmt::format("Start {} once more", clip.Name), "blender.newClip", again, true },
+					{ "leave", "Forget It", "", "blender.sync", sync({ { "leave", { clip.Key } } }) } } });
+			}
 		}
 		auto addWaiting = [&](const char* id, const char* one, const char* many, auto&& belongs)
 		{
@@ -325,50 +438,61 @@ namespace Strata
 		addWaiting("newInFile", "is in the Blender file and not in the model yet", "are in the Blender file and not in the model yet", [](const BlenderWaitingClip& clip) { return clip.New; });
 		addWaiting("replaces", "differs in the Blender file and was not open there. Replace it?", "differ in the Blender file and were not open there. Replace them?",
 			[](const BlenderWaitingClip& clip) { return !clip.New && !clip.Small; });
-		addWaiting("small", "differs a little in the Blender file, no more than its leg controls do", "differ a little in the Blender file, no more than its leg controls do",
+		addWaiting("small", "differs a little in the Blender file, no more than a trip through Blender can do by itself", "differ a little in the Blender file, no more than a trip through Blender can do by itself",
 			[](const BlenderWaitingClip& clip) { return !clip.New && clip.Small; });
-		if (!state.WholeObject.empty())
-			notes.push_back({ "wholeObject", NotificationLevel::Warning, DescribeWholeObject(state.WholeObject), {} });
-		if (!state.Missing.empty())
+		if (!state.WholeObject.empty() && !model.Syncing)
 		{
-			notes.push_back({ "missing", NotificationLevel::Info, fmt::format("{} {} no longer in the Blender file; Strata keeps {}", Blender::ListNames(state.Missing),
-				state.Missing.size() == 1 ? "is" : "are", state.Missing.size() == 1 ? "it" : "them"), {} });
+			nlohmann::json names = nlohmann::json::array();
+			for (const BlenderActionVersion& action : state.WholeObject)
+				names.push_back(action.Action);
+			notes.push_back({ "wholeObject", NotificationLevel::Warning, DescribeWholeObject(state.WholeObject), {
+				{ "leave", "Leave", "Say nothing of it until it changes in Blender", "blender.sync", sync({ { "leave", names } }) } } });
 		}
-
-		// Clips made for the game that nothing plays yet.
-		std::vector<AssetHandle> made;
-		if (const std::optional<nlohmann::json> record = assets.GetImportRecord(model.Handle))
+		std::vector<std::pair<std::string, std::string>> missing; // {key, name}, without what the model has no more either
+		for (const std::string& key : state.Missing)
 		{
-			for (AssetHandle subAsset : assets.GetImportInfo(model.Handle).SubAssets)
-			{
-				const std::optional<AssetMetadata> metadata = assets.GetMetadata(subAsset);
-				if (!metadata || metadata->Type != AssetType::AnimationClip || GltfImporter::FindClipOrigin(*record, metadata->SubAssetKey) == ModelClipOrigin::Model)
-					continue;
-				const std::vector<ModelOwnClip> own = GltfImporter::FindOwnClips(*record);
-				const std::string_view key = std::string_view(metadata->SubAssetKey).substr(ModelClipFile::c_SubAssetPrefix.size());
-				const std::vector<AssetHandle> referencers = assets.GetReferencers(subAsset);
-				const bool used = std::any_of(referencers.begin(), referencers.end(), [&](AssetHandle referencer)
-				{
-					const std::optional<AssetMetadata> user = assets.GetMetadata(referencer);
-					return referencer != model.Handle && (!user || user->Parent != model.Handle);
-				});
-				if (!used && !ModelClipFile::IsOwn(key, own))
-					made.push_back(subAsset);
-			}
+			if (const auto clip = model.Clips.find(key); clip != model.Clips.end())
+				missing.push_back(*clip);
 		}
-		if (const Ref<Scene>& scene = context.GetEditScene(); scene && !made.empty())
-		{
-			const std::unordered_set<AssetHandle> wanted(made.begin(), made.end());
-			for (const SceneEntityReference& reference : AssetReferences::FindInScene(*scene, wanted))
-				std::erase(made, reference.Asset);
-		}
-		if (!made.empty())
+		if (!missing.empty() && !model.Syncing)
 		{
 			std::vector<std::string> names;
-			for (AssetHandle clip : made)
-				names.push_back(assets.GetMetadata(clip)->Name);
-			notes.push_back({ "unused", NotificationLevel::Success, fmt::format("New, not used yet: {}", Blender::ListNames(names)), {
-				{ "play", "Play", fmt::format("Play {} on the character in the Scene view", names.front()), "clip.play", { { "clip", UUIDToJson(made.front()) } }, true } } });
+			nlohmann::json keys = nlohmann::json::array();
+			std::vector<BlenderNote::Button> buttons;
+			for (const auto& [key, name] : missing)
+			{
+				names.push_back(name);
+				keys.push_back(key);
+				if (buttons.size() < c_MostNoteButtons)
+				{
+					buttons.push_back({ fmt::format("remove.{}", key), fmt::format("Remove {}", name), "Remove the clip from the model too", "clip.remove",
+						{ { "clip", UUIDToJson(GetClipHandle(model.Handle, key)) } } });
+				}
+			}
+			buttons.push_back({ "keep", "Keep", "The clip stays, and is as it was", "blender.sync", sync({ { "leave", keys } }), true });
+			if (missing.size() > 1)
+				buttons.back() = { "keep", "Keep All", "The clips stay, and are as they were", "blender.sync", sync({ { "leave", keys } }), true };
+			notes.push_back({ "missing", NotificationLevel::Info, fmt::format("{} {} no longer in the Blender file; Strata keeps {}", Blender::ListNames(names),
+				names.size() == 1 ? "is" : "are", names.size() == 1 ? "it" : "them"), std::move(buttons) });
+		}
+
+		if (!model.Unused.empty())
+		{
+			std::vector<std::string> names;
+			std::vector<BlenderNote::Button> buttons;
+			for (AssetHandle clip : model.Unused)
+			{
+				const std::optional<AssetMetadata> metadata = assets.GetMetadata(clip);
+				if (!metadata)
+					continue;
+				names.push_back(metadata->Name);
+				if (buttons.size() < c_MostNoteButtons)
+				{
+					buttons.push_back({ fmt::format("play.{}", metadata->SubAssetKey.substr(ModelClipFile::c_SubAssetPrefix.size())), fmt::format("Play {}", metadata->Name),
+						"Play it on the character in the Scene view", "clip.play", { { "clip", UUIDToJson(clip) } }, buttons.empty() });
+				}
+			}
+			notes.push_back({ "unused", NotificationLevel::Success, fmt::format("New, not used yet: {}", Blender::ListNames(names)), std::move(buttons) });
 		}
 
 		const auto same = [](const BlenderNote& first, const BlenderNote& second)
@@ -379,10 +503,58 @@ namespace Strata
 					return a.ID == b.ID && a.Label == b.Label && a.Parameters == b.Parameters;
 				});
 		};
-		if (!std::equal(notes.begin(), notes.end(), model.Notes.begin(), model.Notes.end(), same) || made != model.Unused)
+		if (!std::equal(notes.begin(), notes.end(), model.Notes.begin(), model.Notes.end(), same))
 			m_Version++;
 		model.Notes = std::move(notes);
-		model.Unused = std::move(made);
+	}
+
+	void BlenderBridge::FindMadeClips(const EditorAssetManager& assets, Model& model)
+	{
+		model.Made.clear();
+		const std::optional<nlohmann::json> record = assets.GetImportRecord(model.Handle);
+		if (!record)
+			return;
+		const std::vector<ModelOwnClip> own = GltfImporter::FindOwnClips(*record);
+		// The newest are the last in the file, a mirrored one after the clip it follows: so they stay when the list is turned round.
+		size_t group = 0;
+		for (AssetHandle subAsset : assets.GetImportInfo(model.Handle).SubAssets)
+		{
+			const std::optional<AssetMetadata> metadata = assets.GetMetadata(subAsset);
+			if (!metadata || metadata->Type != AssetType::AnimationClip || !metadata->SubAssetKey.starts_with(ModelClipFile::c_SubAssetPrefix))
+				continue;
+			const ModelClipOrigin origin = GltfImporter::FindClipOrigin(*record, metadata->SubAssetKey);
+			if (origin == ModelClipOrigin::Model || ModelClipFile::IsOwn(std::string_view(metadata->SubAssetKey).substr(ModelClipFile::c_SubAssetPrefix.size()), own))
+				continue;
+			const std::vector<AssetHandle> referencers = assets.GetReferencers(subAsset);
+			const bool used = std::any_of(referencers.begin(), referencers.end(), [&](AssetHandle referencer)
+			{
+				const std::optional<AssetMetadata> user = assets.GetMetadata(referencer);
+				return referencer != model.Handle && (!user || user->Parent != model.Handle);
+			});
+			if (origin != ModelClipOrigin::Mirror)
+				group = 0;
+			if (used)
+				continue;
+			model.Made.insert(model.Made.begin() + static_cast<std::ptrdiff_t>(group), subAsset);
+			group++;
+		}
+	}
+
+	void BlenderBridge::FindUnusedClips(EditorContext& context, Model& model)
+	{
+		std::vector<AssetHandle> unused = model.Made;
+		const Ref<Scene>& scene = context.GetEditScene();
+		model.UsesScene = scene;
+		model.UsesVersion = context.GetUndoStack().GetVersion();
+		if (scene && !unused.empty())
+		{
+			const std::unordered_set<AssetHandle> wanted(unused.begin(), unused.end());
+			for (const SceneEntityReference& reference : AssetReferences::FindInScene(*scene, wanted))
+				std::erase(unused, reference.Asset);
+		}
+		if (unused != model.Unused)
+			m_Version++;
+		model.Unused = std::move(unused);
 	}
 
 	const std::vector<BlenderNote>& BlenderBridge::GetNotes(EditorContext& context, AssetHandle handle)
@@ -391,14 +563,21 @@ namespace Strata
 		Model* model = Find(handle);
 		if (!model || !context.GetAssetManager())
 			return s_None;
-		// What uses a clip changes with any edit of the scene, which has no version for that: looked up again now and then.
+		// Now and then also by the clock: a file that is gone is told after a while.
 		const Clock::time_point now = Clock::now();
 		const uint64_t version = context.GetAssetManager()->GetChangeVersion();
-		if (model->Dirty || version != model->AssetsVersion || now >= model->NextNotes)
+		const bool assetsChanged = version != model->AssetsVersion || (model->Dirty && !context.GetAssetManager()->IsImportPending(handle));
+		// The scene is walked only after an edit of it, or when another one is open.
+		const bool usesChanged = assetsChanged || model->UsesVersion != context.GetUndoStack().GetVersion() || model->UsesScene.lock() != context.GetEditScene();
+		if (model->Dirty || usesChanged || now >= model->NextNotes)
 		{
 			model->Dirty = false;
 			model->AssetsVersion = version;
 			model->NextNotes = now + std::chrono::seconds(1);
+			if (assetsChanged)
+				FindMadeClips(*context.GetAssetManager(), *model);
+			if (usesChanged)
+				FindUnusedClips(context, *model);
 			RebuildNotes(context, *model);
 		}
 		return model->Notes;
@@ -414,13 +593,16 @@ namespace Strata
 
 	nlohmann::json BlenderBridge::DescribeModel(const Model& model)
 	{
+		nlohmann::json wholeObject = nlohmann::json::array();
+		for (const BlenderActionVersion& action : model.State.WholeObject)
+			wholeObject.push_back(action.Action);
 		nlohmann::json waiting = nlohmann::json::array();
 		for (const BlenderWaitingClip& clip : model.State.Waiting)
 			waiting.push_back({ { "clip", clip.Version.Key }, { "name", clip.Name }, { "new", clip.New }, { "small", clip.Small }, { "degrees", clip.Degrees } });
 		return { { "model", UUIDToJson(model.Handle) }, { "blend", model.IsLinked() ? nlohmann::json(FileSystem::ToUTF8(model.Blend)) : nlohmann::json(nullptr) },
-			{ "own", model.IsLinked() && model.State.Own }, { "windowOpen", model.Window.Open }, { "changed", model.State.Changed },
+			{ "own", model.IsOwn() }, { "windowOpen", model.Window.Open }, { "changed", model.State.Changed },
 			{ "problem", model.State.Problem.empty() ? nlohmann::json(nullptr) : nlohmann::json(model.State.Problem) }, { "waiting", std::move(waiting) },
-			{ "wholeObject", model.State.WholeObject }, { "missing", model.State.Missing } };
+			{ "wholeObject", std::move(wholeObject) }, { "missing", model.State.Missing } };
 	}
 
 	nlohmann::json BlenderBridge::Describe(EditorContext& context, AssetHandle handle)
@@ -450,7 +632,7 @@ namespace Strata
 	bool BlenderBridge::IsOwnFile(AssetHandle handle) const
 	{
 		const Model* model = Find(handle);
-		return model && model->IsLinked() && model->State.Own;
+		return model && model->IsOwn();
 	}
 
 	bool BlenderBridge::IsWindowOpen(AssetHandle handle) const
@@ -493,14 +675,28 @@ namespace Strata
 					JobSystem::Wait(m_WriteJob->Handle);
 				else if (!m_WriteJob->Done.load(std::memory_order_acquire))
 					return;
-				m_WriteJob.reset();
+				const Ref<WriteJob> job = std::move(m_WriteJob);
+				if (job->Written)
+					continue;
+				Write& write = job->Content;
+				if (std::any_of(m_Writes.begin(), m_Writes.end(), [&write](const Write& newer) { return newer.Path == write.Path; }))
+					continue;
+				if (++write.Attempts < c_MostWriteAttempts)
+				{
+					m_Writes.push_back(std::move(write));
+					m_NextWrite = Clock::now() + c_WriteAgainAfter;
+				}
+				else
+					ST_WARN("'{}' cannot be written: what Strata knows about a Blender file is lost with the project's closing", FileSystem::ToUTF8(write.Path));
 				continue;
 			}
+			if (!wait && Clock::now() < m_NextWrite)
+				return;
 			m_WriteJob = CreateRef<WriteJob>();
-			m_WriteJob->Handle = JobSystem::SubmitIO([job = m_WriteJob.get(), keep = m_WriteJob, write = std::move(m_Writes.front())]()
+			m_WriteJob->Content = std::move(m_Writes.front());
+			m_WriteJob->Handle = JobSystem::SubmitIO([job = m_WriteJob]()
 			{
-				if (!FileSystem::WriteText(write.Path, write.Text))
-					ST_WARN("'{}' cannot be written: what Strata knows about a Blender file is lost with the project's closing", FileSystem::ToUTF8(write.Path));
+				job->Written = FileSystem::WriteText(job->Content.Path, job->Content.Text);
 				job->Done.store(true, std::memory_order_release);
 			});
 			m_Writes.pop_front();
@@ -524,20 +720,23 @@ namespace Strata
 		UpdateWrites(false);
 	}
 
+	void BlenderBridge::CancelAll(Model& model, const char* reason)
+	{
+		const auto cancel = [reason](const Ref<BlenderTask>& task) { Finish(task, EditorCommandResult::Fail(reason, EditorCommandError::Cancelled)); };
+		if (model.Editing)
+			cancel(model.Editing->Task);
+		if (model.Syncing)
+			cancel(model.Syncing->Task);
+		for (const Scope<EditWork>& work : model.NextEdits)
+			cancel(work->Task);
+		for (const auto& [request, task] : model.NextSyncs)
+			cancel(task);
+	}
+
 	void BlenderBridge::Close()
 	{
-		const auto cancel = [](const Ref<BlenderTask>& task) { Finish(task, EditorCommandResult::Fail("The project closed", EditorCommandError::Cancelled)); };
 		for (const auto& [handle, model] : m_Models)
-		{
-			if (model->Editing)
-				cancel(model->Editing->Task);
-			if (model->Syncing)
-				cancel(model->Syncing->Task);
-			for (const Scope<EditWork>& work : model->NextEdits)
-				cancel(work->Task);
-			for (const auto& [request, task] : model->NextSyncs)
-				cancel(task);
-		}
+			CancelAll(*model, "The project closed");
 		UpdateWrites(true);
 		m_Models.clear();
 		m_ToLookAt.clear();

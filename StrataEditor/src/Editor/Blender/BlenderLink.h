@@ -41,7 +41,7 @@ namespace Strata
 		BlenderActionVersion Version;
 		std::string Name;
 		bool New = false;     // The model has no such clip yet
-		bool Small = false;   // It differs by no more than the leg controls do, and nothing tells whether the person did it
+		bool Small = false;   // It differs by no more than an export and an import do, and nothing tells whether the person did it
 		float Degrees = 0.0f; // By how much, for a small one
 
 		bool operator==(const BlenderWaitingClip&) const = default;
@@ -54,6 +54,11 @@ namespace Strata
 		std::string Name;
 		std::string Mirror; // The name of the mirrored clip that comes with it; empty: none
 		std::string Use;    // blender.newClip's `use`
+		// How it was asked for, to ask for it again when Blender closed without a save.
+		std::string From;
+		double Seconds = 0.0;
+		uint32_t Frames = 0;
+		bool Saved = false; // The file has it; the clip waits for the person's word
 
 		bool operator==(const BlenderPlannedClip&) const = default;
 	};
@@ -70,11 +75,13 @@ namespace Strata
 		{
 			BlenderActionVersion Version;
 			std::string File; // In c_BaselineFolder
+			std::string Of;   // The fingerprint of the version from Blender it was made of; empty: of the model's own clip
 
 			bool operator==(const Baseline&) const = default;
 		};
 
 		std::string Blend; // The file all this is about, a whole path
+		std::string Link;  // What the clips' file calls it (ModelClipFile::Blend): the same when the whole project moved
 		bool Own = false;  // The person's own file, which was linked; not one Strata made
 		bool OtherRest = false; // Its bones rest elsewhere than the model's joints: only what its clips key holds
 		std::string Sha256; // Of the last version that was settled
@@ -83,6 +90,7 @@ namespace Strata
 		std::vector<BlenderActionVersion> Same; // Versions whose motion turned out to be what Strata has
 		std::vector<BlenderPlannedClip> Planned;
 		std::vector<std::pair<std::string, std::string>> Uses; // {clip key: use} of the clips New Animation brought
+		std::vector<std::pair<std::string, std::string>> Lost; // {clip key: name} of clips an import lost while something uses them
 		std::optional<double> KeptRate; // The file's frame rate for which the clips keep their speed
 		bool WarnedAboutScript = false; // About new actions Blender drops from a file saved without Strata's script
 
@@ -91,8 +99,11 @@ namespace Strata
 		bool ChangedInWindow = false;     // From a window Strata opened: the person turned taking every save off
 		std::optional<double> AskedRate;  // The file runs at this rate now, and the clips keep their speed or not
 		std::vector<BlenderWaitingClip> Waiting;
-		std::vector<std::string> WholeObject; // Actions that move the object and not its bones
+		std::vector<BlenderActionVersion> WholeObject; // Actions that move the object and not its bones; they belong to no clip
 		std::vector<std::string> Missing;     // Keys of clips from Blender whose action is gone
+		// Of these two, what the person leaves as it is: until the action changes, or is there again.
+		std::vector<BlenderActionVersion> WholeObjectLeft;
+		std::vector<std::string> MissingLeft;
 		std::string Problem;                  // Why the last look failed, a sentence
 
 		bool operator==(const BlenderLinkState&) const = default;
@@ -102,11 +113,15 @@ namespace Strata
 		static BlenderLinkState FromJson(const nlohmann::json& json);
 
 		const Baseline* FindBaseline(std::string_view key) const;
+		// Whether the clip is still the version a baseline was made of.
+		static bool IsPresent(const Baseline& baseline, const ModelClipFile& file);
 		// The "known" list of strata_export.py: the versions nothing has to be exported for. `wanted`: keys of clips the person asked
 		// for, which are exported though they wait or were declined.
 		nlohmann::json MakeKnown(const ModelClipFile& file, std::span<const std::string> wanted) const;
 		// Forgets the last look but for the clips that wait: another look takes its place.
 		void ClearReport();
+		// The state of another file, of which nothing is known yet: what is about the model's clips and not about their file stays.
+		BlenderLinkState StartOver(std::string blend, std::string link) const;
 	};
 
 	// The files Strata and the script in the person's window (Blender/strata_session.py) leave for each other, in a private folder:
@@ -122,7 +137,8 @@ namespace Strata
 		struct State
 		{
 			bool Open = false;     // The window's process runs, and it shows the file
-			int64_t Answered = -1; // The last request it answered; 0: the job
+			uint32_t Process = 0;  // While it is open
+			int64_t Answered = -1; // The last request, or job, it answered
 			std::string Problem;   // What went wrong with it
 		};
 		State ReadState(const std::filesystem::path& folder, const std::filesystem::path& blend);
@@ -135,7 +151,7 @@ namespace Strata
 		};
 		std::optional<Saved> ReadSaved(const std::filesystem::path& folder, const std::filesystem::path& blend);
 
-		// A file on another drive than the project, which the clips' file cannot name.
+		// A file the clips' file cannot name (ModelClipFile::ResolveLink): on another drive than the project, for one.
 		std::string ReadElsewhere(const std::filesystem::path& folder);
 
 		// Writes a file for the window ("job.json", "request.json", "taken.json", "link.json").

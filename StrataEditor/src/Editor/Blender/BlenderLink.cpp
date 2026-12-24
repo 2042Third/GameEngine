@@ -9,6 +9,7 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <system_error>
 
@@ -19,6 +20,8 @@ namespace Strata
 	{
 
 		constexpr size_t c_MaxSessionFile = size_t(4) << 20;
+		// How much later than a file its writer may seem to have started: file systems keep times to two seconds at worst.
+		constexpr double c_ClockSlack = 10.0;
 
 		std::string GetText(const nlohmann::json& object, std::string_view key)
 		{
@@ -51,6 +54,35 @@ namespace Strata
 				if (entry.is_object())
 					read(entry);
 			}
+		}
+
+		nlohmann::json PairsToJson(const std::vector<std::pair<std::string, std::string>>& pairs, const char* second)
+		{
+			nlohmann::json list = nlohmann::json::array();
+			for (const auto& [key, value] : pairs)
+				list.push_back({ { "Key", key }, { second, value } });
+			return list;
+		}
+
+		std::vector<std::pair<std::string, std::string>> GetPairs(const nlohmann::json& object, std::string_view key, std::string_view second)
+		{
+			std::vector<std::pair<std::string, std::string>> pairs;
+			ForEachObject(object, key, [&](const nlohmann::json& entry) { pairs.emplace_back(GetText(entry, "Key"), GetText(entry, second)); });
+			return pairs;
+		}
+
+		// Whether the process that runs under an id now can have written a file: ids are given again, and a window that was killed
+		// leaves its file behind.
+		bool CanHaveWritten(uint32_t process, const std::filesystem::path& path)
+		{
+			if (process == 0 || !Platform::IsProcessAlive(process))
+				return false;
+			std::error_code error;
+			const std::filesystem::file_time_type written = std::filesystem::last_write_time(path, error);
+			const std::optional<double> age = Platform::GetProcessAge(process);
+			if (error || !age)
+				return true; // Nothing speaks against it
+			return *age + c_ClockSlack >= std::chrono::duration<double>(std::filesystem::file_time_type::clock::now() - written).count();
 		}
 
 		std::vector<std::string> GetTexts(const nlohmann::json& object, std::string_view key)
@@ -94,26 +126,31 @@ namespace Strata
 
 	nlohmann::json BlenderLinkState::ToJson() const
 	{
-		nlohmann::json json = { { "Version", 1 }, { "Blend", Blend }, { "Own", Own }, { "SHA256", Sha256 }, { "Size", Seen.Size }, { "Time", Seen.Time },
-			{ "OtherRest", OtherRest }, { "WarnedAboutScript", WarnedAboutScript }, { "Changed", Changed }, { "ChangedInWindow", ChangedInWindow }, { "WholeObject", WholeObject },
-			{ "Missing", Missing }, { "Problem", Problem } };
+		nlohmann::json json = { { "Version", 1 }, { "Blend", Blend }, { "Link", Link }, { "Own", Own }, { "SHA256", Sha256 }, { "Size", Seen.Size }, { "Time", Seen.Time },
+			{ "OtherRest", OtherRest }, { "WarnedAboutScript", WarnedAboutScript }, { "Changed", Changed }, { "ChangedInWindow", ChangedInWindow }, { "Missing", Missing },
+			{ "MissingLeft", MissingLeft }, { "Problem", Problem }, { "Uses", PairsToJson(Uses, "Use") }, { "Lost", PairsToJson(Lost, "Name") } };
 		if (KeptRate)
 			json["KeptRate"] = *KeptRate;
 		if (AskedRate)
 			json["AskedRate"] = *AskedRate;
-		for (const char* list : { "Baselines", "Same", "Planned", "Uses", "Waiting" })
+		for (const char* list : { "Baselines", "Same", "Planned", "Waiting", "WholeObject", "WholeObjectLeft" })
 			json[list] = nlohmann::json::array();
 		for (const Baseline& baseline : Baselines)
 		{
 			json["Baselines"].push_back(Strata::ToJson(baseline.Version));
-			json["Baselines"].back()["File"] = baseline.File;
+			json["Baselines"].back().update({ { "File", baseline.File }, { "Of", baseline.Of } });
 		}
 		for (const BlenderActionVersion& version : Same)
 			json["Same"].push_back(Strata::ToJson(version));
+		for (const BlenderActionVersion& version : WholeObject)
+			json["WholeObject"].push_back(Strata::ToJson(version));
+		for (const BlenderActionVersion& version : WholeObjectLeft)
+			json["WholeObjectLeft"].push_back(Strata::ToJson(version));
 		for (const BlenderPlannedClip& clip : Planned)
-			json["Planned"].push_back({ { "Key", clip.Key }, { "Name", clip.Name }, { "Mirror", clip.Mirror }, { "Use", clip.Use } });
-		for (const auto& [key, use] : Uses)
-			json["Uses"].push_back({ { "Key", key }, { "Use", use } });
+		{
+			json["Planned"].push_back({ { "Key", clip.Key }, { "Name", clip.Name }, { "Mirror", clip.Mirror }, { "Use", clip.Use }, { "From", clip.From },
+				{ "Seconds", clip.Seconds }, { "Frames", clip.Frames }, { "Saved", clip.Saved } });
+		}
 		for (const BlenderWaitingClip& clip : Waiting)
 		{
 			nlohmann::json entry = Strata::ToJson(clip.Version);
@@ -129,6 +166,7 @@ namespace Strata
 		if (!json.is_object())
 			return state;
 		state.Blend = GetText(json, "Blend");
+		state.Link = GetText(json, "Link");
 		state.Own = JsonUtils::GetBool(json, "Own", false);
 		state.Sha256 = GetText(json, "SHA256");
 		state.Seen.Size = GetCount(json, "Size");
@@ -136,17 +174,23 @@ namespace Strata
 			state.Seen.Time = time->get<int64_t>();
 		ForEachObject(json, "Baselines", [&state](const nlohmann::json& entry)
 		{
-			Baseline baseline { ReadVersion(entry), GetText(entry, "File") };
+			Baseline baseline { ReadVersion(entry), GetText(entry, "File"), GetText(entry, "Of") };
 			// The project may come from someone else: a name leads nowhere but into the folder.
-			if (!baseline.File.empty() && baseline.File.find_first_of("/\\:") == std::string::npos && baseline.File.find("..") == std::string::npos)
+			if (!baseline.File.empty() && baseline.File.find_first_of("/\\:") == std::string::npos && baseline.File.find("..") == std::string::npos
+				&& !FileSystem::IsReservedDeviceName(baseline.File))
+			{
 				state.Baselines.push_back(std::move(baseline));
+			}
 		});
-		ForEachObject(json, "Same", [&state](const nlohmann::json& entry) { state.Same.push_back(ReadVersion(entry)); });
+		for (const auto& [name, list] : { std::pair("Same", &state.Same), std::pair("WholeObject", &state.WholeObject), std::pair("WholeObjectLeft", &state.WholeObjectLeft) })
+			ForEachObject(json, name, [versions = list](const nlohmann::json& entry) { versions->push_back(ReadVersion(entry)); });
 		ForEachObject(json, "Planned", [&state](const nlohmann::json& entry)
 		{
-			state.Planned.push_back({ GetText(entry, "Key"), GetText(entry, "Name"), GetText(entry, "Mirror"), GetText(entry, "Use") });
+			state.Planned.push_back({ GetText(entry, "Key"), GetText(entry, "Name"), GetText(entry, "Mirror"), GetText(entry, "Use"), GetText(entry, "From"),
+				GetRate(entry, "Seconds").value_or(0.0), static_cast<uint32_t>(std::min<uint64_t>(GetCount(entry, "Frames"), UINT32_MAX)), JsonUtils::GetBool(entry, "Saved", false) });
 		});
-		ForEachObject(json, "Uses", [&state](const nlohmann::json& entry) { state.Uses.emplace_back(GetText(entry, "Key"), GetText(entry, "Use")); });
+		state.Uses = GetPairs(json, "Uses", "Use");
+		state.Lost = GetPairs(json, "Lost", "Name");
 		ForEachObject(json, "Waiting", [&state](const nlohmann::json& entry)
 		{
 			state.Waiting.push_back({ ReadVersion(entry), GetText(entry, "Name"), JsonUtils::GetBool(entry, "New", false), JsonUtils::GetBool(entry, "Small", false),
@@ -158,8 +202,8 @@ namespace Strata
 		state.WarnedAboutScript = JsonUtils::GetBool(json, "WarnedAboutScript", false);
 		state.Changed = JsonUtils::GetBool(json, "Changed", false);
 		state.ChangedInWindow = JsonUtils::GetBool(json, "ChangedInWindow", false);
-		state.WholeObject = GetTexts(json, "WholeObject");
 		state.Missing = GetTexts(json, "Missing");
+		state.MissingLeft = GetTexts(json, "MissingLeft");
 		state.Problem = GetText(json, "Problem");
 		return state;
 	}
@@ -189,8 +233,7 @@ namespace Strata
 		for (const Baseline& baseline : Baselines)
 		{
 			// Once a clip has other keys, the first version is a change like any other.
-			const ModelClip* clip = file.Find(baseline.Version.Key);
-			if (!clip || clip->Origin == ModelClipOrigin::Model)
+			if (IsPresent(baseline, file))
 				add(baseline.Version.Key, baseline.Version.Action, baseline.Version.Fingerprint);
 		}
 		for (const BlenderActionVersion& version : Same)
@@ -201,6 +244,24 @@ namespace Strata
 				add(clip.Version.Key, clip.Version.Action, clip.Version.Fingerprint);
 		}
 		return known;
+	}
+
+	bool BlenderLinkState::IsPresent(const Baseline& baseline, const ModelClipFile& file)
+	{
+		const ModelClip* clip = file.Find(baseline.Version.Key);
+		if (!clip || clip->Origin == ModelClipOrigin::Model)
+			return baseline.Of.empty();
+		return clip->Origin == ModelClipOrigin::Blender && !baseline.Of.empty() && clip->Fingerprint == baseline.Of;
+	}
+
+	BlenderLinkState BlenderLinkState::StartOver(std::string blend, std::string link) const
+	{
+		BlenderLinkState state;
+		state.Blend = std::move(blend);
+		state.Link = std::move(link);
+		state.Uses = Uses;
+		state.Lost = Lost;
+		return state;
 	}
 
 	void BlenderLinkState::ClearReport()
@@ -235,11 +296,13 @@ namespace Strata
 		State ReadState(const std::filesystem::path& folder, const std::filesystem::path& blend)
 		{
 			State state;
-			const std::optional<nlohmann::json> content = ReadObject(folder / "state.json");
+			const std::filesystem::path path = folder / "state.json";
+			const std::optional<nlohmann::json> content = ReadObject(path);
 			if (!content || !IsAbout(*content, blend))
 				return state;
 			const uint64_t process = GetCount(*content, "process");
-			state.Open = process != 0 && process <= UINT32_MAX && Platform::IsProcessAlive(static_cast<uint32_t>(process));
+			state.Open = process <= UINT32_MAX && CanHaveWritten(static_cast<uint32_t>(process), path);
+			state.Process = state.Open ? static_cast<uint32_t>(process) : 0;
 			if (JsonUtils::Find(*content, "answered"))
 				state.Answered = static_cast<int64_t>(std::min<uint64_t>(GetCount(*content, "answered"), INT64_MAX));
 			state.Problem = GetText(*content, "problem");

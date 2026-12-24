@@ -8,7 +8,6 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
-#include <system_error>
 #include <utility>
 
 namespace Strata
@@ -24,27 +23,26 @@ namespace Strata
 		constexpr float c_SmallDistance = 0.005f;
 		constexpr float c_SmallDegrees = 1.0f;
 
-		bool Contains(const std::vector<std::string>& texts, std::string_view text)
-		{
-			return std::find(texts.begin(), texts.end(), text) != texts.end();
-		}
-
 		double GetNumber(const nlohmann::json& object, std::string_view key, double fallback)
 		{
 			const nlohmann::json* value = object.is_object() ? JsonUtils::Find(object, key) : nullptr;
 			return value && value->is_number() && std::isfinite(value->get<double>()) && value->get<double>() > 0.0 ? value->get<double>() : fallback;
 		}
 
-		std::vector<std::string> GetTextList(const nlohmann::json& object, std::string_view key)
+		// The export's actions that move the object, without those the person leaves as they are.
+		std::vector<BlenderActionVersion> ReadWholeObject(const nlohmann::json& answer, const std::vector<BlenderActionVersion>& left)
 		{
-			std::vector<std::string> texts;
-			const nlohmann::json* list = object.is_object() ? JsonUtils::Find(object, key) : nullptr;
-			for (const nlohmann::json& text : list && list->is_array() ? *list : nlohmann::json::array())
+			std::vector<BlenderActionVersion> actions;
+			const nlohmann::json* list = answer.is_object() ? JsonUtils::Find(answer, "wholeObject") : nullptr;
+			for (const nlohmann::json& entry : list && list->is_array() ? *list : nlohmann::json::array())
 			{
-				if (text.is_string())
-					texts.push_back(text.get<std::string>());
+				if (!entry.is_object())
+					continue;
+				BlenderActionVersion action { {}, JsonUtils::GetString(entry, "action"), JsonUtils::GetString(entry, "fingerprint") };
+				if (std::find(left.begin(), left.end(), action) == left.end())
+					actions.push_back(std::move(action));
 			}
-			return texts;
+			return actions;
 		}
 
 		bool IsSameRate(double first, double second)
@@ -58,18 +56,29 @@ namespace Strata
 			return found != file.Clips.end() ? &*found : nullptr;
 		}
 
-		// A clip that waits, by its key or name.
-		const BlenderWaitingClip* FindWaiting(const BlenderLinkState& state, std::string_view clip)
+		// The key of a clip by its key or its name, among those the model has, those that wait and those planned. A name can be another
+		// clip's key, so keys come first. Empty: there is none.
+		std::string FindKey(const std::vector<ModelClipFile::ListedClip>& list, const BlenderLinkState& state, std::string_view clip)
 		{
 			for (const bool byKey : { true, false })
 			{
+				for (const ModelClipFile::ListedClip& listed : list)
+				{
+					if ((byKey ? listed.Key : listed.Name) == clip)
+						return listed.Key;
+				}
 				for (const BlenderWaitingClip& waiting : state.Waiting)
 				{
 					if ((byKey ? waiting.Version.Key : waiting.Name) == clip)
-						return &waiting;
+						return waiting.Version.Key;
+				}
+				for (const BlenderPlannedClip& planned : state.Planned)
+				{
+					if ((byKey ? planned.Key : planned.Name) == clip)
+						return planned.Key;
 				}
 			}
-			return nullptr;
+			return {};
 		}
 
 		// "stepLeft" for the mirror of a clip that is for "stepRight".
@@ -136,6 +145,7 @@ namespace Strata
 		work.Attempts++;
 		work.Source = copies ? work.Folder / "Copy.blend" : work.Blend;
 		work.Looked = RunInBackground<SyncWork::Files>([blend = work.Blend, folder = work.Folder, copy = copies ? work.Source : std::filesystem::path(), window = model.Private,
+			modelFolder = work.Links ? model.Default.parent_path() : std::filesystem::path(),
 			companion = context.GetAssetManager()->GetCompanion(model.Handle, ModelClipFile::c_Extension)](SyncWork::Files& files, std::string& error)
 		{
 			if (!companion)
@@ -165,6 +175,8 @@ namespace Strata
 			files.Moving = !hash || !after || *after != *before;
 			files.Stamp = after.value_or(*before);
 			files.Sha256 = hash.value_or(std::string());
+			if (!modelFolder.empty())
+				files.Link = MakeLink(blend, modelFolder);
 		});
 	}
 
@@ -172,7 +184,8 @@ namespace Strata
 	{
 		if (!model.Syncing)
 		{
-			if (model.NextSyncs.empty() || !model.Loaded || model.Editing || !model.NextEdits.empty())
+			// What was undone or changed a moment ago comes first: it may link another file, or none.
+			if (model.NextSyncs.empty() || model.Editing || !model.NextEdits.empty() || !FollowImport(context, model))
 				return;
 			auto [request, task] = std::move(model.NextSyncs.front());
 			model.NextSyncs.pop_front();
@@ -198,8 +211,18 @@ namespace Strata
 				if (!work.Looked->IsDone())
 					return;
 				if (!work.Looked->Error.empty())
-					return Fail(context, model, work.Looked->Error);
+					return Fail(context, model, work.Looked->Error, Failure::File);
 				const SyncWork::Files& files = work.Looked->Result;
+				if (files.Clips.Blend != model.LinkText)
+				{
+					// Another program changed the clips' file: its link first. The watch comes back to a save.
+					Follow(model, files.Clips.Blend);
+					if (!work.Automatic)
+						model.NextSyncs.emplace_front(std::move(work.Request), std::move(work.Task));
+					model.Syncing.reset();
+					model.Dirty = true;
+					return;
+				}
 				if (files.Gone && !work.Automatic && work.Attempts > 1) // Not for the moment in which Blender replaces it
 				{
 					return Fail(context, model, work.Links || model.State.Own
@@ -211,7 +234,7 @@ namespace Strata
 					// The watch comes back to it; whoever waits for an answer gets one in the end.
 					constexpr uint32_t c_MostAttempts = 40;
 					if (work.Attempts >= c_MostAttempts)
-						return Fail(context, model, fmt::format("'{}' cannot be read: another program holds it", FileSystem::ToUTF8(work.Blend)));
+						return Fail(context, model, fmt::format("'{}' cannot be read: another program holds it", FileSystem::ToUTF8(work.Blend)), Failure::File);
 					if (Clock::now() >= work.NextAttempt)
 					{
 						work.NextAttempt = Clock::now() + std::chrono::milliseconds(250);
@@ -253,7 +276,11 @@ namespace Strata
 				{
 					const bool takesSaves = Blender::TakesEverySave(context.GetPreferences());
 					if (files.Sha256 == model.State.Sha256)
+					{
+						if (model.State.Changed)
+							model.State.ClearReport(); // Nothing is left to bring in
 						return EndSync(model, nullptr); // Written again as it was
+					}
 					if (!work.FromWindow || !takesSaves)
 					{
 						const bool warns = !work.FromWindow && !model.State.WarnedAboutScript;
@@ -282,7 +309,7 @@ namespace Strata
 					return Fail(context, model, error);
 				const AssetHandle skeleton = DeriveSubAssetHandle(model.Handle, "Skeleton");
 				if (assets.GetAssetType(skeleton) != AssetType::Skeleton || assets.GetAssetState(skeleton) == AssetState::Failed)
-					return Fail(context, model, "The model's skeleton cannot be loaded");
+					return Fail(context, model, "The model's skeleton cannot be loaded", Failure::File);
 				work.Joints = AssetManager::GetAsset<Skeleton>(skeleton);
 				if (!work.Joints)
 					return;
@@ -297,7 +324,7 @@ namespace Strata
 					return;
 				const BlenderJobResult& result = **work.Exported;
 				if (result.Outcome != BlenderJobOutcome::Succeeded)
-					return Fail(context, model, DescribeOutcome(result), result.Outcome == BlenderJobOutcome::Cancelled);
+					return Fail(context, model, DescribeOutcome(result), result.Outcome == BlenderJobOutcome::Cancelled ? Failure::Cancelled : Failure::File);
 				ReadExport(context, model, work);
 				return;
 			}
@@ -320,7 +347,7 @@ namespace Strata
 				if (!work.Compared->IsDone())
 					return;
 				if (!work.Compared->Error.empty())
-					return Fail(context, model, work.Compared->Error);
+					return Fail(context, model, work.Compared->Error, Failure::File);
 				Decide(context, model, work);
 				return;
 			}
@@ -330,25 +357,47 @@ namespace Strata
 					return;
 				ModelClipEditQueue::Outcome& outcome = **work.Written;
 				if (outcome.Failure)
-					return Fail(context, model, outcome.Failure->Error, outcome.Failure->ErrorKind == EditorCommandError::Cancelled);
+					return Fail(context, model, outcome.Failure->Error, outcome.Failure->ErrorKind == EditorCommandError::Cancelled ? Failure::Cancelled : Failure::File);
+				Commit(model, work);
 				if (!outcome.Change.IsEmpty() && assets.IsImportPending(model.Handle))
 					return;
 				if (const AssetImportInfo info = assets.GetImportInfo(model.Handle); !outcome.Change.IsEmpty() && !info.Error.empty())
-					return Fail(context, model, fmt::format("The clips were taken, but importing the model failed: {}", info.Error));
+					return Fail(context, model, fmt::format("The clips were taken, but importing the model failed: {}", info.Error), Failure::File);
 				FinishTake(context, model, work);
 				return;
 			}
 		}
 	}
 
-	void BlenderBridge::Fail(EditorContext& context, Model& model, std::string error, bool cancelled)
+	void BlenderBridge::Commit(Model& model, SyncWork& work)
 	{
-		SyncWork& work = *model.Syncing;
-		if (work.Task)
-			Finish(work.Task, EditorCommandResult::Fail(error, cancelled ? EditorCommandError::Cancelled : EditorCommandError::Failed));
-		if (cancelled || !work.Automatic)
+		if (!work.NewState)
+			return; // Done
+		model.State = std::move(*work.NewState);
+		work.NewState.reset();
+		if (work.NewBlend)
 		{
-			// Nothing changed: what the person asked for says why itself.
+			model.Blend = *work.NewBlend;
+			model.Stamp = work.Looked ? std::optional(work.Looked->Result.Stamp) : std::nullopt;
+			model.GoneSince.reset();
+			model.Window = {}; // Of the file before
+			model.LinkText = work.NewLink;
+			model.LinkVersion++;
+			model.Relink = false;
+		}
+		SaveState(model);
+	}
+
+	void BlenderBridge::Fail(EditorContext& context, Model& model, std::string error, Failure failure)
+	{
+		const Ref<SyncWork> keep = model.Syncing;
+		SyncWork& work = *keep;
+		// The command says why itself; the note stays once its toast is gone.
+		if (work.Task)
+			Finish(work.Task, EditorCommandResult::Fail(error, failure == Failure::Cancelled ? EditorCommandError::Cancelled : EditorCommandError::Failed));
+		const bool looks = !work.Request.Link && work.Request.Leave.empty();
+		if (failure == Failure::Cancelled || !looks || (!work.Automatic && failure == Failure::Refused))
+		{
 			model.Syncing.reset();
 			model.Dirty = true;
 			return;
@@ -357,20 +406,24 @@ namespace Strata
 		model.State.Changed = true;
 		model.State.ChangedInWindow = work.FromWindow;
 		model.State.Problem = error;
-		Tell(context, model, NotificationLevel::Warning, error);
+		if (work.Automatic)
+			Tell(context, model, NotificationLevel::Warning, error);
 		EndSync(model, &error);
 	}
 
 	void BlenderBridge::EndSync(Model& model, const std::string* text)
 	{
 		const Ref<SyncWork> work = model.Syncing;
-		const SyncWork::Files files = work->Looked ? work->Looked->Result : SyncWork::Files();
-		if (work->Looked)
-			model.State.Seen = files.Gone ? model.Stamp.value_or(BlenderFileStamp()) : files.Stamp;
-		if (text && work->FromWindow && !model.Private.empty())
+		// A job that failed may not have come as far as the file.
+		const bool looked = work->Looked && work->Looked->IsDone() && work->Looked->Error.empty();
+		if (looked)
+			model.State.Seen = work->Looked->Result.Gone ? model.Stamp.value_or(BlenderFileStamp()) : work->Looked->Result.Stamp;
+		else if (work->Automatic)
+			model.State.Seen = model.Stamp.value_or(model.State.Seen); // Not again until the file changes, or the person asks
+		if (text && looked && work->FromWindow && !model.Private.empty())
 		{
 			// The window's panel says what became of the save.
-			const nlohmann::json taken = { { "sha256", files.Sha256 }, { "text", *text }, { "problem", !model.State.Problem.empty() } };
+			const nlohmann::json taken = { { "sha256", work->Looked->Result.Sha256 }, { "text", *text }, { "problem", !model.State.Problem.empty() } };
 			JobSystem::SubmitIO([folder = model.Private, taken]()
 			{
 				std::string error;
@@ -386,16 +439,13 @@ namespace Strata
 	void BlenderBridge::Export(EditorContext& context, Model& model, SyncWork& work)
 	{
 		const ModelClipFile& clips = work.Looked->Result.Clips;
+		const std::vector<ModelClipFile::ListedClip> list = clips.List(work.Own);
 		for (std::string& clip : work.Request.Clips)
 		{
-			const std::vector<ModelClipFile::ListedClip> list = clips.List(work.Own);
-			const auto listed = std::find_if(list.begin(), list.end(), [&clip](const ModelClipFile::ListedClip& entry) { return entry.Name == clip; });
-			if (listed != list.end())
-				clip = listed->Key;
-			else if (!FindWaiting(model.State, clip) && std::none_of(list.begin(), list.end(), [&clip](const auto& entry) { return entry.Key == clip; }))
+			const std::string key = FindKey(list, model.State, clip);
+			if (key.empty())
 				return Fail(context, model, fmt::format("There is no clip '{}' in the model, nor one that waits", clip));
-			else if (const BlenderWaitingClip* waiting = FindWaiting(model.State, clip))
-				clip = waiting->Version.Key;
+			clip = key;
 		}
 		const SyncRequest& request = work.Request;
 		const bool newSpeed = request.KeepSpeed && !*request.KeepSpeed;
@@ -432,7 +482,7 @@ namespace Strata
 		const ModelClipFile& clips = work.Looked->Result.Clips;
 		work.Rate = GetNumber(answer, "rate", c_DefaultRate);
 		work.FileRate = GetNumber(answer, "fileRate", work.Rate);
-		work.WholeObject = GetTextList(answer, "wholeObject");
+		work.WholeObject = ReadWholeObject(answer, model.State.WholeObjectLeft);
 		work.RestsElsewhere = JsonUtils::GetString(answer, "restsElsewhere");
 		const bool hasClips = std::any_of(clips.Clips.begin(), clips.Clips.end(), [](const ModelClip& clip) { return !clip.Keys.empty(); });
 		const bool ratesDiffer = clips.FrameRate > 0.0 && !IsSameRate(work.FileRate, clips.FrameRate);
@@ -444,20 +494,22 @@ namespace Strata
 			model.State.Changed = true;
 			model.State.ChangedInWindow = work.FromWindow;
 			model.State.AskedRate = work.FileRate;
-			const std::string text = fmt::format("The file now runs at {} frames a second instead of {}; all clips would play {}. Choose in Strata.",
+			const std::string text = fmt::format("The file now runs at {} frames a second instead of {}; all clips would play {}.",
 				Blender::ToString(work.FileRate), Blender::ToString(clips.FrameRate), work.FileRate > clips.FrameRate ? "faster" : "slower");
 			if (work.Automatic)
-				Tell(context, model, NotificationLevel::Warning, text);
+				Tell(context, model, NotificationLevel::Warning, fmt::format("{} Choose in its Asset tab.", text));
 			Finish(work.Task, EditorCommandResult::Fail(fmt::format("{} Nothing was taken: say rate keep or use", text)));
-			EndSync(model, &text);
+			const std::string inBlender = fmt::format("{} Choose in Strata.", text);
+			EndSync(model, &inBlender);
 			return;
 		}
 		if (work.Links && !hasClips)
 			work.LinkRate = work.FileRate;
-		if (!ratesDiffer)
-			model.State.KeptRate.reset();
+		work.NewState = work.Links ? model.State.StartOver({}, {}) : model.State;
+		if (!ratesDiffer || work.Links)
+			work.NewState->KeptRate.reset();
 		else if (work.Request.KeepSpeed)
-			model.State.KeptRate = *work.Request.KeepSpeed ? std::optional(work.FileRate) : std::nullopt;
+			work.NewState->KeptRate = *work.Request.KeepSpeed ? std::optional(work.FileRate) : std::nullopt;
 
 		// Which clip each action belongs to, tried on a copy without the keys.
 		ModelClipFile trial = clips;
@@ -498,7 +550,8 @@ namespace Strata
 			if (clip.File.empty() || entry.Result != ModelClipFile::ActionResult::Changed)
 				continue;
 			const ModelClip* present = clips.Find(clip.Key);
-			if ((!present || present->Origin == ModelClipOrigin::Model) && (work.Links || !model.State.FindBaseline(clip.Key)))
+			const BlenderLinkState::Baseline* baseline = work.Links ? nullptr : model.State.FindBaseline(clip.Key);
+			if ((!present || present->Origin == ModelClipOrigin::Model) && (!baseline || !BlenderLinkState::IsPresent(*baseline, clips)))
 				work.OwnClips.emplace(clip.Key, nullptr);
 		}
 		work.At = SyncWork::Phase::Load;
@@ -509,12 +562,16 @@ namespace Strata
 		struct Input
 		{
 			std::vector<SyncWork::Clip> Clips;
+			// What Strata's own export of its file made says nothing about another file.
 			std::vector<BlenderLinkState::Baseline> Baselines;
+			// Whether this machine took a version of this file before: then a clip's version from Blender came from it. A clip from another
+			// file (a clone whose Blender file was made anew) went through other leg controls.
+			bool SameFile = false;
 			std::map<std::string, Ref<AnimationClip>> OwnClips;
 			ModelClipFile Present;
 		};
-		// What Strata's own export of its file made says nothing about another file.
-		Input input { std::move(work.Clips), work.Links ? std::vector<BlenderLinkState::Baseline>() : model.State.Baselines, work.OwnClips, work.Looked->Result.Clips };
+		Input input { std::move(work.Clips), work.Links ? std::vector<BlenderLinkState::Baseline>() : model.State.Baselines, !work.Links && !model.State.Sha256.empty(),
+			work.OwnClips, work.Looked->Result.Clips };
 		work.Compared = RunInBackground<std::vector<SyncWork::Clip>>([input = std::move(input), joints = work.Joints, scale = work.Scale, rate = work.Rate,
 			folder = model.Folder / BlenderLinkState::c_BaselineFolder](std::vector<SyncWork::Clip>& clips, std::string& error)
 		{
@@ -540,21 +597,27 @@ namespace Strata
 				if (clip.Result != ModelClipFile::ActionResult::Changed)
 					continue;
 
-				// With the clip's last version from Blender, or with what Strata's own first export made of the model's clip: to the
-				// hair. Else with the model's clip, which the leg controls of a prepared file never leave quite as it was.
+				// With the clip's last version from Blender, or with what Strata's own first export made of the clip the file got: to the
+				// hair. Else with the clip as it is here, which the leg controls of a prepared file never leave quite as it was.
 				Ref<AnimationClip> before;
 				float beforeScale = 1.0f;
 				bool exact = true;
 				const ModelClip* present = input.Present.Find(clip.Key);
-				if (present && present->Origin == ModelClipOrigin::Blender)
+				const auto baseline = std::find_if(input.Baselines.begin(), input.Baselines.end(), [&](const auto& entry)
+				{
+					return entry.Version.Key == clip.Key && BlenderLinkState::IsPresent(entry, input.Present);
+				});
+				const std::optional<std::vector<uint8_t>> file = baseline != input.Baselines.end() ? FileSystem::ReadBytes(folder / FileSystem::FromUTF8(baseline->File)) : std::nullopt;
+				if (file)
+					before = GltfImporter::ReadClip(*file, baseline->Version.Action);
+				else if (present && present->Origin == ModelClipOrigin::Blender)
+				{
 					before = GltfImporter::ReadClip(present->Keys, present->Action);
+					exact = input.SameFile;
+				}
 				else if (!present || present->Origin == ModelClipOrigin::Model)
 				{
-					const auto baseline = std::find_if(input.Baselines.begin(), input.Baselines.end(), [&clip](const auto& entry) { return entry.Version.Key == clip.Key; });
-					const std::optional<std::vector<uint8_t>> file = baseline != input.Baselines.end() ? FileSystem::ReadBytes(folder / FileSystem::FromUTF8(baseline->File)) : std::nullopt;
-					if (file)
-						before = GltfImporter::ReadClip(*file, baseline->Version.Action);
-					else if (const auto own = input.OwnClips.find(clip.Key); own != input.OwnClips.end())
+					if (const auto own = input.OwnClips.find(clip.Key); own != input.OwnClips.end())
 					{
 						before = own->second;
 						beforeScale = scale;
@@ -579,6 +642,7 @@ namespace Strata
 		const SyncRequest& request = work.Request;
 		std::vector<BlenderWaitingClip> waiting;
 		std::vector<SyncWork::Clip>& clips = work.Compared->Result;
+		BlenderLinkState& state = *work.NewState; // The model's once the clips are written: a failure leaves everything to try again
 		const bool everything = request.All || request.KeepSpeed == false;
 		const auto isNamed = [&request](const SyncWork::Clip& clip) { return Contains(request.Clips, clip.Key); };
 		const auto isOpened = [&work](const SyncWork::Clip& clip)
@@ -590,7 +654,7 @@ namespace Strata
 		if (work.Links && !work.RestsElsewhere.empty() && std::none_of(clips.begin(), clips.end(), [](const SyncWork::Clip& clip) { return clip.Same || clip.Small; }))
 		{
 			return Fail(context, model, fmt::format("The skeleton in the Blender file is not the model's: {}, and none of the model's clips is in it as it was.",
-				work.RestsElsewhere));
+				work.RestsElsewhere), Failure::File);
 		}
 		// Replacing clips of a save the person did not see happen is asked about, unless it is the one thing that changed.
 		size_t replaced = 0;
@@ -615,10 +679,10 @@ namespace Strata
 				continue;
 			if (clip.Same)
 			{
-				if (std::find(model.State.Same.begin(), model.State.Same.end(), version) == model.State.Same.end())
+				if (std::find(state.Same.begin(), state.Same.end(), version) == state.Same.end())
 				{
-					std::erase_if(model.State.Same, [&version](const BlenderActionVersion& other) { return other.Key == version.Key; });
-					model.State.Same.push_back(version);
+					std::erase_if(state.Same, [&version](const BlenderActionVersion& other) { return other.Key == version.Key; });
+					state.Same.push_back(version);
 				}
 				continue;
 			}
@@ -637,32 +701,25 @@ namespace Strata
 			if (clip.Taken)
 				continue;
 			waiting.push_back({ version, clip.Name, added, clip.Small, clip.Degrees });
-			work.NewlyWaiting.push_back(clip.Name);
+			(clip.Small ? work.NewlySmall : work.NewlyWaiting).push_back(clip.Name);
 		}
 
-		work.NewlyWholeObject = !work.WholeObject.empty() && work.WholeObject != model.State.WholeObject;
-		if (!work.Links)
+		work.NewlyWholeObject = !work.WholeObject.empty() && work.WholeObject != state.WholeObject;
+		state.ClearReport();
+		state.Sha256 = work.Looked->Result.Sha256;
+		if (work.Links)
 		{
-			model.State.ClearReport();
-			model.State.Sha256 = work.Looked->Result.Sha256;
+			state.Own = true;
+			state.OtherRest = !work.RestsElsewhere.empty();
 		}
-		else
-		{
-			// The new file's own state: nothing of another one holds for it.
-			model.State = BlenderLinkState();
-			model.State.Blend = FileSystem::ToUTF8(work.Blend);
-			model.State.Own = true;
-			model.State.OtherRest = !work.RestsElsewhere.empty();
-			model.State.Sha256 = work.Looked->Result.Sha256;
-			for (const SyncWork::Clip& clip : clips)
-			{
-				if (clip.Same)
-					model.State.Same.push_back({ clip.Key, clip.Action.Name, clip.Action.Fingerprint });
-			}
-		}
-		model.State.Waiting = std::move(waiting);
-		model.State.WholeObject = work.WholeObject;
-		model.State.Missing = work.Missing;
+		for (BlenderPlannedClip& planned : state.Planned)
+			planned.Saved = std::any_of(clips.begin(), clips.end(), [&planned](const SyncWork::Clip& clip) { return clip.Action.Key == planned.Key || clip.Key == planned.Key; });
+		state.Waiting = std::move(waiting);
+		state.WholeObject = work.WholeObject;
+		// One that is there again is told anew when it goes another time.
+		std::erase_if(state.MissingLeft, [&work](const std::string& key) { return !Contains(work.Missing, key); });
+		std::erase_if(work.Missing, [&state](const std::string& key) { return Contains(state.MissingLeft, key); });
+		state.Missing = work.Missing;
 
 		if (work.Links)
 		{
@@ -700,16 +757,21 @@ namespace Strata
 					taken->Renamed.push_back(fmt::format("{} is now {}", entry.RenamedFrom, entry.Name));
 				if (!clips[index].Taken)
 					continue;
-				if (entry.Result == ModelClipFile::ActionResult::Added)
-					taken->Added.push_back(entry.Name);
-				else if (entry.Result == ModelClipFile::ActionResult::Changed)
-					taken->Changed.push_back(entry.Name);
 				const auto plan = std::find_if(planned.begin(), planned.end(), [&](const BlenderPlannedClip& clip) { return clip.Key == clips[index].Action.Key || clip.Key == entry.Key; });
-				if (plan == planned.end() || entry.Key.empty())
+				const bool isPlanned = plan != planned.end() && !entry.Key.empty();
+				std::string name = entry.Name;
+				if (ModelClip* clip = isPlanned ? FindClip(file, entry.Key) : nullptr; clip && clip->Name != plan->Name && clip->Action == plan->Key)
+				{
+					if (file.Rename(entry.Key, plan->Name, own)) // An unusable name leaves the action's
+						name = plan->Name;
+				}
+				if (entry.Result == ModelClipFile::ActionResult::Added)
+					taken->Added.push_back(name);
+				else if (entry.Result == ModelClipFile::ActionResult::Changed)
+					taken->Changed.push_back(name);
+				if (!isPlanned)
 					continue;
 				taken->Keys.emplace_back(plan->Key, entry.Key);
-				if (ModelClip* clip = FindClip(file, entry.Key); clip && clip->Name != plan->Name && clip->Action == plan->Key)
-					file.Rename(entry.Key, plan->Name, own); // An unusable name leaves the action's
 				if (plan->Mirror.empty())
 					continue;
 				std::string reason;
@@ -736,7 +798,10 @@ namespace Strata
 	{
 		if (work.Request.Link)
 		{
-			Finish(work.Task, EditorCommandResult::Ok(DescribeModel(model)));
+			// A path this machine keeps (link.json) stands in no project file, so there is nothing for an undo step to change.
+			nlohmann::json result = DescribeModel(model);
+			result["undoable"] = !(*work.Written)->Change.IsEmpty();
+			Finish(work.Task, EditorCommandResult::Ok(std::move(result)));
 			return EndSync(model, nullptr);
 		}
 		const SyncWork::TakenClips none;
@@ -783,10 +848,19 @@ namespace Strata
 			level = NotificationLevel::Warning;
 			add(DescribeWholeObject(model.State.WholeObject));
 		}
+		// As every clip does that went through a prepared file's leg controls: worth a line, not a warning.
+		if (!work.NewlySmall.empty())
+		{
+			add(fmt::format("{} {} a little, no more than a trip through Blender can do by itself, and {} for you.", Blender::ListNames(work.NewlySmall),
+				work.NewlySmall.size() == 1 ? "differs" : "differ", work.NewlySmall.size() == 1 ? "waits" : "wait"));
+		}
 		if (text.empty())
-			text = "Nothing changed in the clips.";
-		if (work.Automatic && (took || level == NotificationLevel::Warning))
-			Tell(context, model, level, text);
+			text = fmt::format("Nothing changed in {}.", GetFileName(work.Blend));
+		if (!took && level == NotificationLevel::Success)
+			level = NotificationLevel::Info;
+		// Who asked gets an answer, whatever it is; a save that changed nothing here is no news.
+		if (work.Task ? work.Request.Leave.empty() : took || level == NotificationLevel::Warning)
+			Tell(context, model, level, text, work.Automatic);
 		if (work.Task)
 		{
 			nlohmann::json result = DescribeModel(model);
@@ -802,9 +876,16 @@ namespace Strata
 		EndSync(model, &text);
 	}
 
-	void BlenderBridge::SetWindowRate(const Model& model, double rate)
+	int64_t BlenderBridge::MakeRequestID(Model& model)
 	{
-		const int64_t id = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+		const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+		model.LastRequest = std::max({ now, model.LastRequest + 1, model.Window.Answered + 1 });
+		return model.LastRequest;
+	}
+
+	void BlenderBridge::SetWindowRate(Model& model, double rate)
+	{
+		const int64_t id = MakeRequestID(model);
 		JobSystem::SubmitIO([folder = model.Private, request = nlohmann::json { { "id", id }, { "rate", rate } }]()
 		{
 			std::string error;
@@ -815,20 +896,42 @@ namespace Strata
 
 	void BlenderBridge::Leave(EditorContext& context, Model& model, SyncWork& work)
 	{
-		for (std::string& clip : work.Request.Leave)
-		{
-			const BlenderWaitingClip* waiting = FindWaiting(model.State, clip);
-			if (!waiting)
-				return Fail(context, model, fmt::format("No clip '{}' waits", clip));
-			clip = waiting->Version.Key;
-		}
+		work.NewState = model.State;
+		BlenderLinkState& state = *work.NewState;
+		// The names the notes show; the model's clips are not read for this.
+		std::vector<ModelClipFile::ListedClip> list;
+		for (const auto& [key, name] : model.Clips)
+			list.push_back({ key, name });
 		std::vector<BlenderActionVersion> declined;
-		for (const BlenderWaitingClip& clip : model.State.Waiting)
+		for (const std::string& name : work.Request.Leave)
 		{
-			if (Contains(work.Request.Leave, clip.Version.Key))
+			const std::string key = FindKey(list, state, name);
+			size_t found = std::erase_if(state.Waiting, [&](const BlenderWaitingClip& clip)
+			{
+				if (clip.Version.Key != key)
+					return false;
 				declined.push_back(clip.Version);
+				return true;
+			});
+			if (std::erase(state.Missing, key) > 0)
+			{
+				state.MissingLeft.push_back(key);
+				found++;
+			}
+			found += std::erase_if(state.WholeObject, [&](const BlenderActionVersion& action)
+			{
+				if (action.Action != name)
+					return false;
+				std::erase_if(state.WholeObjectLeft, [&action](const BlenderActionVersion& earlier) { return earlier.Action == action.Action; });
+				state.WholeObjectLeft.push_back(action);
+				return true;
+			});
+			// A planned clip that waits as well stays planned: brought in later, it gets its name and its mirrored one.
+			if (found == 0)
+				found = std::erase_if(state.Planned, [&key](const BlenderPlannedClip& clip) { return clip.Key == key; });
+			if (found == 0)
+				return Fail(context, model, fmt::format("Nothing called '{}' waits", name));
 		}
-		std::erase_if(model.State.Waiting, [&work](const BlenderWaitingClip& clip) { return Contains(work.Request.Leave, clip.Version.Key); });
 		ModelClipEditQueue::Request request;
 		request.Model = model.Handle;
 		request.Edit = [declined = std::move(declined)](ModelClipFile& file, std::span<const ModelOwnClip> own, std::string&)
@@ -845,43 +948,58 @@ namespace Strata
 
 	void BlenderBridge::Link(EditorContext& context, Model& model, SyncWork& work, const std::filesystem::path& blend)
 	{
-		std::error_code error;
-		const std::filesystem::path relative = blend.empty() ? std::filesystem::path() : std::filesystem::relative(blend, model.Default.parent_path(), error);
-		const std::string link = error || relative.is_absolute() ? std::string() : FileSystem::ToUTF8(relative.generic_wstring());
-		// The clips' file goes with the project; a path to another drive would lead nowhere on another machine, so this one keeps it.
+		// The clips' file goes with the project; a path to another drive, or by way of the top of this one, would lead nowhere on another
+		// machine, so this one keeps it.
+		const std::string link = blend.empty() ? std::string() : work.Looked->Result.Link;
 		const std::string elsewhere = link.empty() ? FileSystem::ToUTF8(blend) : std::string();
 		if (!elsewhere.empty() && model.Private.empty())
-			return Fail(context, model, "The file is on another drive than the project, and this system has no folder of your own to remember that in");
+			return Fail(context, model, "The file shares no folder with the project, and this system has no folder of your own to remember it in");
 		if (blend.empty())
-			model.State = BlenderLinkState();
-		model.Blend = blend;
-		model.Stamp = work.Looked ? std::optional(work.Looked->Result.Stamp) : std::nullopt;
+			work.NewState = model.State.StartOver({}, {});
+		// The path the link is read as from now on.
+		work.NewBlend = link.empty() ? blend : ModelClipFile::ResolveLink(link, model.Default.parent_path());
+		work.NewLink = link;
+		work.NewState->Blend = FileSystem::ToUTF8(*work.NewBlend);
+		work.NewState->Link = link;
+		const Ref<std::optional<std::string>> before = CreateRef<std::optional<std::string>>(); // The one that stood in link.json
 		ModelClipEditQueue::Request request;
 		request.Model = model.Handle;
-		request.Edit = [link, rate = work.LinkRate](ModelClipFile& file, std::span<const ModelOwnClip>, std::string&)
+		// One the project can name takes precedence: the other stays known, for undoing this.
+		request.Edit = [link, elsewhere, before, writes = !model.Private.empty() && link.empty(), folder = model.Private, rate = work.LinkRate](ModelClipFile& file,
+			std::span<const ModelOwnClip>, std::string& error)
 		{
+			if (writes)
+			{
+				std::string earlier = BlenderWindow::ReadElsewhere(folder);
+				if (earlier != elsewhere)
+				{
+					if (!BlenderWindow::Write(folder, "link.json", { { "blend", elsewhere } }, &error))
+						return false;
+					*before = std::move(earlier);
+				}
+			}
 			file.Blend = link;
 			if (rate)
 				file.FrameRate = *rate;
 			return true;
 		};
 		work.Written = CreateRef<std::optional<ModelClipEditQueue::Outcome>>();
-		request.Finished = [written = work.Written, handle = model.Handle, name = blend.empty() ? std::string("Unlink the Blender File")
+		request.Finished = [written = work.Written, before, folder = model.Private, handle = model.Handle, name = blend.empty() ? std::string("Unlink the Blender File")
 			: fmt::format("Use {}", GetFileName(blend))](EditorContext& context, ModelClipEditQueue::Outcome outcome)
 		{
 			if (!outcome.Failure && !outcome.Change.IsEmpty())
 				context.GetUndoStack().Record(CreateScope<ModelClipAction>(context, *context.GetAssetManager(), name, handle, outcome.Change));
+			if (outcome.Failure && *before)
+			{
+				JobSystem::SubmitIO([folder, earlier = **before]()
+				{
+					std::string error;
+					if (!BlenderWindow::Write(folder, "link.json", { { "blend", earlier } }, &error))
+						ST_WARN("The link to a Blender file outside of the project's drive was not put back: {}", error);
+				});
+			}
 			*written = std::move(outcome);
 		};
-		if (!model.Private.empty())
-		{
-			JobSystem::SubmitIO([folder = model.Private, elsewhere]()
-			{
-				std::string error;
-				if ((!elsewhere.empty() || FileSystem::Exists(folder / "link.json")) && !BlenderWindow::Write(folder, "link.json", { { "blend", elsewhere } }, &error))
-					ST_WARN("The link to a Blender file on another drive was not kept: {}", error);
-			});
-		}
 		context.GetModelClipEdits().Submit(context, std::move(request));
 		work.At = SyncWork::Phase::Take;
 	}

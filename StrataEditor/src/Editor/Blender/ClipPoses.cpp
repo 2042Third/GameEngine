@@ -116,7 +116,8 @@ namespace Strata
 			std::vector<glm::mat4> secondPlaces(skeleton.GetJointCount());
 			const float size = GetSize(skeleton, GetRest(skeleton, skeletonScale), firstPlaces);
 			const double duration = std::max(first.Clip.GetDuration(), second.Clip.GetDuration());
-			const uint32_t steps = std::min(static_cast<uint32_t>(std::lround(duration * rate * 2.0)), c_MaxFrames * 2);
+			// Limited first: a damaged file may tell any length.
+			const uint32_t steps = static_cast<uint32_t>(std::lround(std::clamp(duration * rate * 2.0, 0.0, c_MaxFrames * 2.0)));
 			for (uint32_t step = 0; step <= steps; step++)
 			{
 				const float time = static_cast<float>(step / (rate * 2.0));

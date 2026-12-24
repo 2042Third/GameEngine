@@ -7,7 +7,7 @@ Job: {"source": the .blend, "folder": where the clips go, "rate": the frames a s
 "otherRest": also a file whose bones rest elsewhere than the model's joints, as one that Blender's importer made with Guess Original Bind
 Pose on: what a clip does not key then stands where the model's joints rest}.
 Result: {"rate", "fileRate", "savedBy", "clips": [{"action", "key", "fingerprint", "cyclic", "frames", "changed", "file", "bytes"}] ("file"
-and "bytes" of the exported ones), "wholeObject": actions that move the armature and none of its bones, "leftOut": joints Blender
+and "bytes" of the exported ones), "wholeObject": [{"action", "fingerprint"}] of actions that move the armature and none of its bones, "leftOut": joints Blender
 keeps as objects, which a clip cannot carry, "restsElsewhere": the bones that rest elsewhere, in words, "" without any}."""
 import os
 import sys
@@ -142,7 +142,8 @@ def export(job):
             checked = True
         clip["bytes"] = os.path.getsize(clip["file"])
     return {"rate": rate, "fileRate": file_rate, "savedBy": list(bpy.data.version), "clips": clips,
-        "wholeObject": [action.name for action in strata_blender.object_actions(armature)], "leftOut": left_out,
+        "wholeObject": [{"action": action.name, "fingerprint": reach.fingerprint(action, rig)} for action in strata_blender.object_actions(armature)],
+        "leftOut": left_out,
         "restsElsewhere": strata_rules.describe_moved(moved) if moved else ""}
 
 

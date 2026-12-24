@@ -114,6 +114,11 @@ namespace Strata
 		void FinishAll(EditorContext& context);
 		// Whether an edit is on its way to the disk.
 		bool IsBusy() const;
+		// Whether an edit of a model's clips is under way or waits: what its file says is about to change.
+		bool HasEdits(AssetHandle model) const;
+		// The keys of a model's clips from Blender of which an earlier version is kept on this machine (blender.restore), for menus
+		// that offer it; read in the background, again after every change of the assets. Null while nothing is known.
+		const std::vector<std::string>* FindRestorable(const EditorContext& context, AssetHandle model);
 	private:
 		// Written by the job, then Done; read afterwards.
 		struct Job
@@ -124,6 +129,12 @@ namespace Strata
 			std::filesystem::path History; // Where the version it replaces is kept
 			std::string Error;
 			bool InvalidRequest = false;
+		};
+		// Read by a job, then Done.
+		struct Restorable
+		{
+			std::atomic<bool> Done = false;
+			std::vector<std::string> Keys;
 		};
 		struct Entry
 		{
@@ -138,6 +149,10 @@ namespace Strata
 		void Finish(EditorContext& context, size_t index, Outcome outcome);
 	private:
 		std::vector<Scope<Entry>> m_Entries; // In the order they were submitted
+		AssetHandle m_RestorableModel = UUID::Null(); // Whom both are about
+		uint64_t m_RestorableVersion = 0;             // EditorAssetManager::GetChangeVersion of the newer one
+		Ref<Restorable> m_Restorable;                 // Known
+		Ref<Restorable> m_NextRestorable;             // Being read
 	};
 
 	namespace ModelClipEdit

@@ -738,7 +738,7 @@ def case_edits(bench, model, prepared):
     result = bench.export(target, "edits", known=known_of(prepared["export"]), rate=prepared["rate"], joints=joints_of(model))
     changed = {clip["action"]: clip["key"] for clip in result["clips"] if "file" in clip}
     expect(changed == {"Stroll": "Walking", "Idle Tired": "Idle", "Nod": ""}, "changed: %s" % changed)
-    expect(result["wholeObject"] == ["Slide"], "whole object: %s" % result["wholeObject"])
+    expect([(entry["action"], len(entry["fingerprint"])) for entry in result["wholeObject"]] == [("Slide", 32)], "whole object: %s" % result["wholeObject"])
     nod = next(clip for clip in result["clips"] if clip["action"] == "Nod")
     length = strata_gltf.Model(nod["file"]).clips[0].length
     expect(abs(length - 0.5) < 0.001, "Nod is %.3f s long" % length)

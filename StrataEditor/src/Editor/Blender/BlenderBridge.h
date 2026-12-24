@@ -25,6 +25,7 @@
 namespace Strata
 {
 
+	class EditorAssetManager;
 	class EditorContext;
 
 	// Something about a model's clips that the person can settle, or should know, until it is settled: a line of the model's Asset
@@ -84,7 +85,8 @@ namespace Strata
 		{
 			std::string Name;
 			std::string Use;    // Kept for whoever builds the clip into a graph (GetUse)
-			std::string From;   // The clip whose first pose it starts and ends with (a key); empty: the rest pose
+			std::string From;   // The clip whose pose it starts and ends with (a key); empty: the rest pose
+			double Seconds = 0.0; // Where in that clip the pose is
 			uint32_t Frames = 0; // 0: a second
 			std::string Mirror; // Also the mirrored clip, by this name; empty: none
 		};
@@ -106,7 +108,9 @@ namespace Strata
 			AssetHandle Model = UUID::Null();
 			std::vector<std::string> Clips; // Keys of clips to take whatever else holds them back
 			bool All = false;               // Every clip that changed
-			std::vector<std::string> Leave; // Keys of waiting clips the person does not want
+			// What the person does not want: keys of waiting clips, of clips that are gone from the file, of planned ones, and names of
+			// actions that move the whole object.
+			std::vector<std::string> Leave;
 			std::optional<bool> KeepSpeed;  // The answer to the frame rate's question
 			// A file to link: nothing is taken of it yet. Empty text: no file any more.
 			std::optional<std::string> Link;
@@ -132,14 +136,29 @@ namespace Strata
 		struct EditWork;
 		struct SyncWork;
 		struct Poll;
+		struct PollItem;
+		enum class Failure : uint8_t
+		{
+			Refused = 0, // The request cannot be done: whoever asked is told why
+			Cancelled,
+			File         // The file could not be looked at or taken: the model's notes say so until it could
+		};
 
 		Model* Find(AssetHandle model) const;
 		Model& Ensure(const EditorContext& context, AssetHandle model);
 		void Discover(EditorContext& context);
+		static void CancelAll(Model& model, const char* reason);
+		// Once the import that is under way ended, the link is read again: the file, and what is known about it.
+		void Follow(Model& model, std::string link);
+		// Reads the link the model's last import found, if it is another one. Whether what is known is about the file the project names
+		// now: not while an edit of the clips' file or an import may still change that.
+		bool FollowImport(EditorContext& context, Model& model);
 		// Clips an import of a model's file lost while something uses them.
 		void FindLostClips(EditorContext& context, Model& model);
 		void UpdatePoll(EditorContext& context);
 		void ApplyPoll(EditorContext& context);
+		// The file a link names, and what is known about it.
+		void ApplyLink(Model& model, const PollItem& item);
 		void UpdateEdit(EditorContext& context, Model& model);
 
 		// Taking a save, or a look at a file to link: a step after another, each when the one before it is done.
@@ -154,21 +173,30 @@ namespace Strata
 		void FinishTake(EditorContext& context, Model& model, SyncWork& work);
 		void Link(EditorContext& context, Model& model, SyncWork& work, const std::filesystem::path& blend);
 		void Leave(EditorContext& context, Model& model, SyncWork& work);
-		void Fail(EditorContext& context, Model& model, std::string error, bool cancelled = false);
+		// What a look found becomes the model's state: only once the clips' file says the same.
+		void Commit(Model& model, SyncWork& work);
+		void Fail(EditorContext& context, Model& model, std::string error, Failure failure = Failure::Refused);
 		// `text`: what the open window is told of its save.
 		void EndSync(Model& model, const std::string* text);
-		void SetWindowRate(const Model& model, double rate);
+		void SetWindowRate(Model& model, double rate);
+		// Tells requests to one window apart, also over the editor's restarts.
+		static int64_t MakeRequestID(Model& model);
 
 		static nlohmann::json DescribeModel(const Model& model);
-		void Tell(EditorContext& context, Model& model, NotificationLevel level, std::string text);
+		// `away`: the person may be in Blender, so that it shows until they are back.
+		void Tell(EditorContext& context, Model& model, NotificationLevel level, std::string text, bool away = true);
 		void SaveState(const Model& model);
 		void UpdateWrites(bool wait);
 		void RebuildNotes(EditorContext& context, Model& model);
+		// The model's clips from Blender, and mirrored ones, that no other asset (Model::Made), and then nothing in the scene, uses.
+		void FindMadeClips(const EditorAssetManager& assets, Model& model);
+		void FindUnusedClips(EditorContext& context, Model& model);
 	private:
 		struct Write
 		{
 			std::filesystem::path Path;
 			std::string Text;
+			uint32_t Attempts = 0; // That failed
 		};
 		struct WriteJob;
 
@@ -180,6 +208,7 @@ namespace Strata
 		std::chrono::steady_clock::time_point m_NextPoll;
 		std::deque<Write> m_Writes;
 		Ref<WriteJob> m_WriteJob;
+		std::chrono::steady_clock::time_point m_NextWrite;
 		uint64_t m_Version = 1;
 	};
 
