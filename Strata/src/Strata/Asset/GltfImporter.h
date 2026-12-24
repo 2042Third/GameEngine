@@ -89,8 +89,8 @@ namespace Strata
 		// textures gray in their color channels stored as one channel. 13: KHR_materials_specular (the material's Specular).
 		// 14: IncludeNodes and ExcludeNodes. 15: skinned meshes' renderers receive no decals (MeshRendererComponent::ReceiveDecals).
 		// 16: clips beside the model (".stkeys"); cubic rotation keys on one side of the sphere.
-		// 17: the record names the Blender file of the clips beside the model, and whether the model has bones.
-		uint32_t GetVersion() const override { return 17; }
+		// 19: the record names the Blender file of the clips beside the model, and whether the model has bones.
+		uint32_t GetVersion() const override { return 19; }
 		bool ReadsExternalFiles() const override { return true; }
 		// The URIs of the model's buffers and images that name files (data URIs and buffers in a .glb are no files); fails for
 		// URLs and absolute paths.
@@ -104,6 +104,10 @@ namespace Strata
 		std::vector<std::string> GetCompanionExtensions() const override;
 		bool IsFromCompanions(std::string_view subAssetKey) const override;
 		bool ImportCompanions(const ImportContext& context, ImportResult& result, std::string* outError) const override;
+		// The link to the Blender file (ModelClipFile::Blend) goes on naming the file it named: that one is the person's, may be open
+		// in Blender, and stays where it is when only the model moves.
+		std::optional<std::vector<uint8_t>> MoveCompanion(std::string_view extension, std::span<const uint8_t> bytes, const std::filesystem::path& from,
+			const std::filesystem::path& to, const std::function<std::filesystem::path(const std::filesystem::path&)>& findMoved) const override;
 		// From the document (a .glb's JSON chunk, a .gltf; read past the head up to c_MaxEstimatedDocumentBytes): its buffers,
 		// twice (read and converted), and its images, embedded or files beside it, by their headers as textures count
 		// (TextureImporter::EstimateImageMemory); four times the source's size when the document cannot be read, or more.

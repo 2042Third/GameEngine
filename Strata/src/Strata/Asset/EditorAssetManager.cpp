@@ -409,6 +409,35 @@ namespace Strata
 			return true;
 		}
 
+		// Where a file is after a move, by its place before.
+		using FindMovedFile = std::function<std::filesystem::path(const std::filesystem::path& before)>;
+
+		// Once a source and its companions moved: writes the companions that name files relative to the source for its new place
+		// (AssetImporter::MoveCompanion). False when one cannot be written: all are as they were then.
+		bool RewriteCompanions(const AssetImporter& importer, const std::filesystem::path& from, const std::filesystem::path& to, const FindMovedFile& findMoved,
+			std::vector<std::filesystem::path>& outWritten)
+		{
+			std::vector<std::pair<std::filesystem::path, std::vector<uint8_t>>> before;
+			for (const std::string& extension : importer.GetCompanionExtensions())
+			{
+				const std::filesystem::path companion = GetCompanionPath(to, extension);
+				std::optional<std::vector<uint8_t>> bytes = FileSystem::Exists(companion) ? FileSystem::ReadBytes(companion) : std::nullopt;
+				const std::optional<std::vector<uint8_t>> moved = bytes ? importer.MoveCompanion(extension, *bytes, from, to, findMoved) : std::nullopt;
+				if (!moved)
+					continue;
+				if (!FileSystem::WriteBytes(companion, *moved))
+				{
+					for (const auto& [path, contents] : before)
+						FileSystem::WriteBytes(path, contents);
+					outWritten.clear();
+					return false;
+				}
+				before.emplace_back(companion, std::move(*bytes));
+				outWritten.push_back(companion);
+			}
+			return true;
+		}
+
 		constexpr const char* c_TrashAssetsFolder = "Assets";
 		constexpr const char* c_TrashCacheFolder = "Cache";
 		constexpr const char* c_TrashManifest = "Trashed.json";
@@ -1374,7 +1403,14 @@ namespace Strata
 					if (HasCompanions(*importer, ToAbsolute(from)) && !FindCompanionInTheWay(*importer, ToAbsolute(from), path))
 					{
 						std::unique_lock<std::shared_mutex> fileLock(m_Work->FileMutex);
-						if (!MoveCompanions(*importer, ToAbsolute(from), path))
+						// Another program may have moved what they name too, or not; the caller imports the file, which reads them.
+						const FindMovedFile findMoved = [&path, folder = ToAbsolute(from).parent_path()](const std::filesystem::path& before)
+						{
+							const std::filesystem::path beside = (path.parent_path() / before.lexically_relative(folder)).lexically_normal();
+							return FileSystem::Exists(beside) ? beside : before;
+						};
+						std::vector<std::filesystem::path> written;
+						if (!MoveCompanions(*importer, ToAbsolute(from), path) || !RewriteCompanions(*importer, ToAbsolute(from), path, findMoved, written))
 							ST_CORE_WARN("Could not move the files that belong to '{}' to its new place", relativePath);
 					}
 					m_SourcesByPath.erase(moved.Path);
@@ -3515,6 +3551,11 @@ namespace Strata
 		return file;
 	}
 
+	void EditorAssetManager::MarkCompanionApplied(const std::filesystem::path& path)
+	{
+		m_AppliedCompanions[ToRelative(path)] = { FileSystem::GetFileSize(path).value_or(0), FileSystem::GetLastWriteTime(path).value_or(0) };
+	}
+
 	void EditorAssetManager::ApplyCompanionWrite(const CompanionFile& file)
 	{
 		m_AppliedCompanions[ToRelative(file.m_Path)] = { file.m_WrittenSize, file.m_WrittenTime };
@@ -4578,6 +4619,7 @@ namespace Strata
 		// An import of the asset reads the file at its old place: it is cancelled before the file moves, so it stores nothing
 		// it read there, and imports again once the move is done (at the old place if the move fails). Other imports go on.
 		const Ref<BackgroundJob> stopped = StopImport(it->second);
+		std::vector<std::filesystem::path> written; // Companions that name files from the new place
 		std::string failure;
 		{
 			std::unique_lock<std::shared_mutex> fileLock(m_Work->FileMutex);
@@ -4595,6 +4637,13 @@ namespace Strata
 				FileSystem::Rename(GetMetaPath(destination), GetMetaPath(source));
 				FileSystem::Rename(destination, source);
 				failure = fmt::format("Could not move the files that belong to '{}'", it->second.Path);
+			}
+			else if (!RewriteCompanions(*it->second.Importer, source, destination, [](const std::filesystem::path& before) { return before; }, written))
+			{
+				MoveCompanions(*it->second.Importer, destination, source);
+				FileSystem::Rename(GetMetaPath(destination), GetMetaPath(source));
+				FileSystem::Rename(destination, source);
+				failure = fmt::format("Could not write the files that belong to '{}'", it->second.Path);
 			}
 		}
 
@@ -4616,8 +4665,10 @@ namespace Strata
 		const std::vector<AssetHandle> subAssets = it->second.Import.SubAssets;
 		lock.unlock();
 
-		if (stopped)
-			QueueImport(handle, stopped->Force);
+		for (const std::filesystem::path& companion : written)
+			MarkCompanionApplied(companion);
+		if (stopped || !written.empty())
+			QueueImport(handle, stopped && stopped->Force);
 		if (!failure.empty())
 			return fail(std::move(failure));
 
@@ -5192,6 +5243,7 @@ namespace Strata
 			std::vector<AssetHandle> SubAssets;
 			Ref<BackgroundJob> Stopped; // Its import, cancelled before the move: it runs again at the new place
 			bool ReadsOtherFiles = false; // Its import read files beside it, which it now finds at other paths
+			std::vector<std::filesystem::path> Written; // Its companions that name files from the new place
 		};
 		std::vector<MovedSource> moved;
 		std::vector<AssetHandle> dependents; // Imports of assets outside the folder that read files in it
@@ -5233,6 +5285,18 @@ namespace Strata
 				std::unique_lock<std::shared_mutex> fileLock(m_Work->FileMutex);
 				if (!FileSystem::CreateDirectories(destination.parent_path()) || !FileSystem::Rename(source, destination))
 					failure = fmt::format("Could not move '{}' to '{}'", sourceRelative, destinationRelative);
+				// What lay in the folder moved with it.
+				const FindMovedFile findMoved = [this, &sourceRelative, &destinationRelative](const std::filesystem::path& before)
+				{
+					const std::string relative = ToRelative(before);
+					return IsInFolder(relative, sourceRelative) ? ToAbsolute(ReplaceFolder(relative, sourceRelative, destinationRelative)) : before;
+				};
+				for (MovedSource& entry : moved)
+				{
+					const SourceAsset& asset = m_Sources.at(entry.Handle);
+					if (failure.empty() && !RewriteCompanions(*asset.Importer, ToAbsolute(asset.Path), ToAbsolute(entry.To), findMoved, entry.Written))
+						ST_CORE_ERROR("What belongs to '{}' could not be written for its new place: the files it names from there are no longer found", entry.To);
+				}
 			}
 			if (failure.empty())
 			{
@@ -5292,9 +5356,11 @@ namespace Strata
 					UpdateAssetMetadata(*metadata);
 				}
 			}
+			for (const std::filesystem::path& companion : entry.Written)
+				MarkCompanionApplied(companion);
 			// A model's record names the files it read by their old paths: imported again, it records the new ones (and its
 			// cached result stays loaded meanwhile).
-			if (entry.ReadsOtherFiles && !entry.Stopped)
+			if ((entry.ReadsOtherFiles && !entry.Stopped) || !entry.Written.empty())
 				QueueImport(entry.Handle);
 		}
 		for (AssetHandle dependent : dependents)

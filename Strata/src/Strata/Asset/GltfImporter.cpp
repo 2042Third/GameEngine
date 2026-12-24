@@ -1845,7 +1845,7 @@ namespace Strata
 				// Read first, whatever the model is: the import depends on it from then on, also while there is none.
 				const ModelClipFile clipFile = ReadClipFile();
 				if (!clipFile.Blend.empty())
-					m_Result.CompanionDetails["Blend"] = StringUtils::MakeValidUTF8(clipFile.Blend);
+					m_Result.CompanionDetails["Blend"] = clipFile.Blend;
 				if (m_NodeJoints.empty())
 				{
 					// No skeleton: nothing an animation could move was imported.
@@ -2745,6 +2745,27 @@ namespace Strata
 		return subAssetKey.starts_with(ModelClipFile::c_SubAssetPrefix);
 	}
 
+	std::optional<std::vector<uint8_t>> GltfImporter::MoveCompanion(std::string_view extension, std::span<const uint8_t> bytes, const std::filesystem::path& from,
+		const std::filesystem::path& to, const std::function<std::filesystem::path(const std::filesystem::path&)>& findMoved) const
+	{
+		if (extension != ModelClipFile::c_Extension)
+			return std::nullopt;
+		std::vector<std::string> damaged;
+		std::optional<ModelClipFile> file = ModelClipFile::Deserialize(bytes, nullptr, &damaged);
+		// Written again, clips whose keys are damaged would lose them for good.
+		if (!file || file->Blend.empty() || !damaged.empty())
+			return std::nullopt;
+		const std::filesystem::path before = ModelClipFile::ResolveLink(file->Blend, from.parent_path());
+		if (before.empty())
+			return std::nullopt;
+		const std::filesystem::path folder = to.parent_path().lexically_normal();
+		const std::string link = FileSystem::ToUTF8(findMoved(before).lexically_relative(folder));
+		if (link == file->Blend || ModelClipFile::ResolveLink(link, folder).empty())
+			return std::nullopt;
+		file->Blend = link;
+		return file->Serialize();
+	}
+
 	bool GltfImporter::ImportCompanions(const ImportContext& context, ImportResult& result, std::string* outError) const
 	{
 		return GltfImport(context, result).RunClips(outError);
@@ -2783,7 +2804,8 @@ namespace Strata
 	std::string GltfImporter::FindBlend(const nlohmann::json& importRecord)
 	{
 		const nlohmann::json* details = JsonUtils::Find(importRecord, "CompanionDetails");
-		return details && details->is_object() ? JsonUtils::GetString(*details, "Blend") : std::string();
+		std::string link = details && details->is_object() ? JsonUtils::GetString(*details, "Blend") : std::string();
+		return ModelClipFile::IsLink(link) ? link : std::string(); // The record lies in the project's folder
 	}
 
 	Ref<AnimationClip> GltfImporter::ReadClip(std::span<const uint8_t> glb, const std::string& action, std::string* outError)

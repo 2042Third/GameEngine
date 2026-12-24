@@ -574,6 +574,35 @@ namespace Strata
 		return true;
 	}
 
+	bool Platform::ShowInFileManager(const std::filesystem::path& path)
+	{
+		std::error_code error;
+		const std::filesystem::path absolute = std::filesystem::absolute(path, error).lexically_normal();
+		const std::filesystem::path folder = absolute.parent_path();
+		if (error || !std::filesystem::is_directory(folder, error))
+			return false;
+#if defined(ST_PLATFORM_MACOS)
+		// Reveals the item in the Finder. Without -R, a folder that is an application would start.
+		const std::string shown = FileSystem::ToUTF8(std::filesystem::exists(absolute, error) ? absolute : folder);
+		const pid_t pid = fork();
+		if (pid < 0)
+			return false;
+		if (pid == 0)
+		{
+			execlp("open", "open", "-R", shown.c_str(), static_cast<char*>(nullptr));
+			_exit(127);
+		}
+		return true;
+#else
+		return OpenWithDefaultApplication(FileSystem::ToUTF8(folder));
+#endif
+	}
+
+	bool Platform::BringProcessToFront(uint32_t)
+	{
+		return false;
+	}
+
 	std::optional<std::filesystem::path> Platform::FindProgram(std::string_view program, std::vector<std::filesystem::path>* outSearched)
 	{
 		if (outSearched)
@@ -718,11 +747,11 @@ namespace Strata
 #endif
 	}
 
-	std::optional<double> Platform::GetProcessUptime()
+	std::optional<double> Platform::GetProcessAge(uint32_t processId)
 	{
 #if defined(ST_PLATFORM_MACOS)
 		// The start time is wall-clock time (microseconds since the epoch).
-		const std::optional<uint64_t> start = GetProcessStartTime(GetProcessID());
+		const std::optional<uint64_t> start = GetProcessStartTime(processId);
 		timespec now = {};
 		if (!start || clock_gettime(CLOCK_REALTIME, &now) != 0)
 			return std::nullopt;
@@ -730,7 +759,7 @@ namespace Strata
 		const double started = static_cast<double>(*start) * 1e-6;
 #else
 		// The start time is in clock ticks since boot, which CLOCK_BOOTTIME also counts from.
-		const std::optional<uint64_t> start = GetProcessStartTime(GetProcessID());
+		const std::optional<uint64_t> start = GetProcessStartTime(processId);
 		const long ticksPerSecond = sysconf(_SC_CLK_TCK);
 		timespec now = {};
 		if (!start || ticksPerSecond <= 0 || clock_gettime(CLOCK_BOOTTIME, &now) != 0)
@@ -741,6 +770,11 @@ namespace Strata
 		if (current < started)
 			return std::nullopt;
 		return current - started;
+	}
+
+	std::optional<double> Platform::GetProcessUptime()
+	{
+		return GetProcessAge(GetProcessID());
 	}
 
 	bool Platform::GenerateSecureRandom(std::span<uint8_t> buffer)

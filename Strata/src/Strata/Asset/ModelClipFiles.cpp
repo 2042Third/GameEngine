@@ -241,6 +241,11 @@ namespace Strata
 
 		ModelClipFile file;
 		file.Blend = JsonUtils::GetString(*index, "Blend");
+		if (!file.Blend.empty() && !IsLink(file.Blend))
+		{
+			ST_CORE_WARN("A clip file names a Blender file that is no relative path to a .blend; it is ignored");
+			file.Blend.clear();
+		}
 		if (const nlohmann::json* rate = JsonUtils::Find(*index, "FrameRate"); rate && rate->is_number())
 			file.FrameRate = rate->get<double>();
 		if (!std::isfinite(file.FrameRate) || file.FrameRate < 0.0)
@@ -288,6 +293,37 @@ namespace Strata
 	////////////////////////////////////////////////////////////////////////////////
 	// Clips
 	////////////////////////////////////////////////////////////////////////////////
+
+	bool ModelClipFile::IsLink(std::string_view text)
+	{
+		constexpr std::string_view c_BlendExtension = ".blend";
+		if (text.empty() || text.size() > c_MaxLinkLength || text.front() == '/' || text.find_first_of("\\:") != std::string_view::npos)
+			return false;
+		if (std::any_of(text.begin(), text.end(), IsControlCharacter) || StringUtils::MakeValidUTF8(text) != text)
+			return false;
+		for (size_t start = 0; start < text.size();)
+		{
+			const size_t end = std::min(text.find('/', start), text.size());
+			if (FileSystem::IsReservedDeviceName(text.substr(start, end - start)))
+				return false;
+			start = end + 1;
+		}
+		const std::string_view name = text.substr(text.rfind('/') + 1); // All of it without a '/': npos + 1 is 0
+		return name.size() > c_BlendExtension.size() && StringUtils::EqualsIgnoreCase(name.substr(name.size() - c_BlendExtension.size()), c_BlendExtension);
+	}
+
+	std::filesystem::path ModelClipFile::ResolveLink(std::string_view link, const std::filesystem::path& folder)
+	{
+		if (!IsLink(link))
+			return {};
+		const std::filesystem::path relative = FileSystem::FromUTF8(link).lexically_normal();
+		const std::filesystem::path base = FileSystem::RemoveTrailingSeparators(folder.lexically_normal());
+		const std::filesystem::path below = base.relative_path();
+		const auto climbs = std::count(relative.begin(), relative.end(), std::filesystem::path(".."));
+		if (climbs > 0 && climbs >= std::distance(below.begin(), below.end()))
+			return {};
+		return (base / relative).lexically_normal();
+	}
 
 	const ModelClip* ModelClipFile::Find(std::string_view key) const
 	{

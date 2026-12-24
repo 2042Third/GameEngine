@@ -226,6 +226,13 @@ TEST_SUITE("Core.Platform")
 		REQUIRE(sleeperStart.has_value());
 		CHECK(sleeperStart != ownStart);
 		CHECK(Platform::GetProcessStartTime(sleeperId) == sleeperStart);
+		// The one that was started later is the younger one.
+		CHECK_FALSE(Platform::GetProcessAge(0).has_value());
+		const std::optional<double> sleeperAge = Platform::GetProcessAge(sleeperId);
+		const std::optional<double> ownAge = Platform::GetProcessAge(Platform::GetProcessID());
+		REQUIRE(sleeperAge.has_value());
+		REQUIRE(ownAge.has_value());
+		CHECK(*sleeperAge < *ownAge);
 		REQUIRE(sleeper.Terminate());
 
 		// Once a process has exited, its instance is gone. On Windows the Process object's handle keeps the id from
@@ -245,6 +252,17 @@ TEST_SUITE("Core.Platform")
 		REQUIRE(exited.Wait(std::chrono::milliseconds(10000)).has_value());
 		CHECK(exitedStart.has_value());
 		CHECK(instanceGone(exited.GetProcessID(), exitedStart));
+	}
+
+	TEST_CASE("The file manager shows nothing for a path whose folder is a file, and starts nothing")
+	{
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("ShowInFileManager");
+		REQUIRE(FileSystem::WriteText(directory / "Run.bat", "@echo ran> \"%~dp0Ran.txt\"\n"));
+		CHECK_FALSE(Platform::ShowInFileManager(directory / "Run.bat" / "Hero.blend"));
+		CHECK_FALSE(Platform::ShowInFileManager(directory / "Nowhere" / "Hero.blend"));
+		CHECK_FALSE(Platform::ShowInFileManager({}));
+		CHECK_FALSE(Tests::WaitUntil([&]() { return FileSystem::Exists(directory / "Ran.txt"); }, std::chrono::milliseconds(500)));
+		CHECK_FALSE(Platform::BringProcessToFront(0));
 	}
 
 	TEST_CASE("Small files are read through a single handle")

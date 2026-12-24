@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Strata/Asset/GltfImporter.h"
 #include "Strata/Asset/ModelClipFiles.h"
 #include "Strata/Core/Hash.h"
 #include "Strata/Core/JsonUtils.h"
@@ -9,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
@@ -119,6 +121,55 @@ TEST_SUITE("Asset.ModelClipFile")
 		CHECK_FALSE(ModelClipFile::Deserialize(newer, &error));
 		CHECK(error.find("newer version") != std::string::npos);
 		CHECK(GetModelClipFilePath("Models/Robot.glb") == std::filesystem::path("Models/Robot.glb.stkeys"));
+	}
+
+	TEST_CASE("A clip file names a Blender file by a relative path and nothing else")
+	{
+		for (const char* link : { "Robot.blend", "Work/Robot.blend", "../../Art/Robot v2.blend", "Robot \xC3\xA4.BLEND", "a/.b/Robot.blend" })
+			CHECK_MESSAGE(ModelClipFile::IsLink(link), link);
+		CHECK_FALSE(ModelClipFile::IsLink("Robot\xC3.blend"));
+		const std::string tooLong = std::string(ModelClipFile::c_MaxLinkLength, 'a') + ".blend";
+		for (const std::string& wrong : { std::string(), std::string("/Art/Robot.blend"), std::string("C:/Art/Robot.blend"), std::string("C:Robot.blend"),
+			std::string("//host/share/Robot.blend"), std::string("\\\\host\\share\\Robot.blend"), std::string("..\\Robot.blend"), std::string("Run.bat"),
+			std::string("Robot.blend/Run.bat"), std::string(".blend"), std::string("Work/.blend"), std::string("Work/"), std::string("Robot.blend "),
+			std::string("https://host/Robot.blend"), std::string("Robot\n.blend"), std::string("NUL.blend"), std::string("com1.blend"),
+			std::string("Work/CON/Robot.blend"), std::string("Work/aux .x.blend"), tooLong })
+		{
+			CAPTURE(wrong);
+			CHECK_FALSE(ModelClipFile::IsLink(wrong));
+			ModelClipFile file;
+			file.Blend = wrong;
+			file.FrameRate = 24.0;
+			const std::optional<ModelClipFile> read = ModelClipFile::Deserialize(file.Serialize());
+			REQUIRE(read);
+			CHECK(read->Blend.empty());
+			CHECK(read->FrameRate == 24.0);
+			// Nor from an import's record, which lies in the project's folder.
+			CHECK(GltfImporter::FindBlend({ { "CompanionDetails", { { "Blend", wrong } } } }).empty());
+			CHECK(ModelClipFile::ResolveLink(wrong, "Games/Hero/Models").empty());
+		}
+		CHECK(GltfImporter::FindBlend({ { "CompanionDetails", { { "Blend", "Work/Robot.blend" } } } }) == "Work/Robot.blend");
+	}
+
+	TEST_CASE("A link to a Blender file leads up to a folder it shares with the model, never to the top of the drive")
+	{
+#if defined(ST_PLATFORM_WINDOWS)
+		const std::filesystem::path root = "C:/";
+#else
+		const std::filesystem::path root = "/";
+#endif
+		const std::filesystem::path models = root / "Games" / "Hero" / "Models";
+		CHECK(ModelClipFile::ResolveLink("Robot.blend", models) == (models / "Robot.blend").lexically_normal());
+		CHECK(ModelClipFile::ResolveLink("../../Art/Robot.blend", models) == (root / "Games/Art/Robot.blend").lexically_normal());
+		CHECK(ModelClipFile::ResolveLink("../../Art/Robot.blend", models / "") == (root / "Games/Art/Robot.blend").lexically_normal());
+		CHECK(ModelClipFile::ResolveLink("a/../../Robot.blend", models) == (root / "Games/Hero/Robot.blend").lexically_normal());
+		CHECK(ModelClipFile::ResolveLink("Robot.blend", root) == (root / "Robot.blend").lexically_normal());
+		// Where some systems mount any machine that is named.
+		for (const char* link : { "../../../net/host/Robot.blend", "../../../../../../net/host/Robot.blend", "x/../../../../net/host/Robot.blend", "../../../Robot.blend" })
+			CHECK_MESSAGE(ModelClipFile::ResolveLink(link, models).empty(), link);
+#if defined(ST_PLATFORM_WINDOWS)
+		CHECK(ModelClipFile::ResolveLink("../../other/Robot.blend", "//host/share/Models").empty());
+#endif
 	}
 
 	TEST_CASE("A new clip's key is found before anything is made, and a declined version is not taken")
