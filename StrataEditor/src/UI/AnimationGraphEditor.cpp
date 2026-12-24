@@ -15,6 +15,7 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace Strata
 {
@@ -126,14 +127,47 @@ namespace Strata
 			}
 			else if (UI::LinkButton(key.c_str(), m_Crumbs[index].Label))
 			{
-				// Up to a level, with the machine node, state or transition the person came out of selected, as Blender keeps a
-				// group node selected after Tab leads out of it: its properties stay shown, and the view stays as it was.
-				const AnimationGraphNavigation::Location& below = m_Crumbs[index + 1].Where;
-				std::string cameFrom = below.IsStateMachine() ? below.Machine : below.Graph;
-				state.SetLocation(m_Crumbs[index].Where);
-				state.SetSelection({ std::move(cameFrom) });
+				LeadUpTo(state, index);
 			}
 		}
+	}
+
+	void AnimationGraphView::ShowLevel(AnimationGraphEditorState& state, AnimationGraphNavigation::Location location)
+	{
+		state.SetLocation(std::move(location));
+		m_FocusCanvas = true;
+	}
+
+	void AnimationGraphView::LeadUpTo(AnimationGraphEditorState& state, size_t crumb)
+	{
+		// As Blender keeps a group node selected after Tab leads out of it: its properties stay shown, and the view stays as it was.
+		const AnimationGraphNavigation::Location& below = m_Crumbs[crumb + 1].Where;
+		std::string cameFrom = below.IsStateMachine() ? below.Machine : below.Graph;
+		ShowLevel(state, m_Crumbs[crumb].Where);
+		state.SetSelection({ std::move(cameFrom) });
+	}
+
+	void AnimationGraphView::HandleLevelKeys(AnimationGraphEditorState& state, const AnimationGraphData& data)
+	{
+		const bool machine = state.GetLocation().IsStateMachine();
+		if (!(machine ? m_Machine.TakesKeys() : m_Canvas.TakesKeys()) || ImGui::GetIO().WantTextInput)
+			return;
+		KeymapInput::ClaimKeys(KeymapActions::c_GraphUpLevel);
+		KeymapInput::ClaimKeys(KeymapActions::c_GraphEnterOrLeave);
+		const bool toggle = KeymapInput::IsPressed(KeymapActions::c_GraphEnterOrLeave);
+		if (toggle && state.GetSelection().size() == 1)
+		{
+			// The selected machine node's states, or the selected state's or transition's graph.
+			const std::string& selected = state.GetSelection().front();
+			const AnimationGraphNavigation::Location into = machine ? AnimationGraphNavigation::Location { selected, {} } : AnimationGraphNavigation::Location { {}, selected };
+			if (AnimationGraphNavigation::Exists(data, into))
+			{
+				ShowLevel(state, into);
+				return;
+			}
+		}
+		if ((toggle || KeymapInput::IsPressed(KeymapActions::c_GraphUpLevel)) && m_Crumbs.size() > 1)
+			LeadUpTo(state, m_Crumbs.size() - 2);
 	}
 
 	void AnimationGraphView::Draw(AnimationGraphEditorState& state, const AnimationGraphDocument& document, const ImVec2& size)
@@ -165,6 +199,8 @@ namespace Strata
 
 		const std::string center = state.TakeCenterRequest();
 		std::string open;
+		if (std::exchange(m_FocusCanvas, false))
+			ImGui::SetNextWindowFocus();
 		if (state.GetLocation().IsStateMachine())
 		{
 			const std::optional<uint32_t> machine = AnimationGraphEdit::FindStateMachine(data, state.GetLocation().Machine);
@@ -182,7 +218,7 @@ namespace Strata
 				state.SetSelection(m_Machine.GetSelection());
 			open = m_Machine.TakeOpenRequest();
 			if (!open.empty())
-				state.SetLocation({ open, {} });
+				ShowLevel(state, { open, {} });
 		}
 		else
 		{
@@ -201,8 +237,10 @@ namespace Strata
 				state.SetSelection(m_Canvas.GetSelection());
 			open = m_Canvas.TakeOpenRequest();
 			if (!open.empty())
-				state.SetLocation({ {}, open });
+				ShowLevel(state, { {}, open });
 		}
+		if (open.empty())
+			HandleLevelKeys(state, data);
 	}
 
 	bool IsAwaitingRootPose(const AnimationGraphData& data)

@@ -135,6 +135,10 @@ namespace Strata
 		constexpr const char* c_GraphPaste = "graph.paste";
 		constexpr const char* c_GraphFrameAll = "graph.frameAll";
 		constexpr const char* c_GraphAddNode = "graph.addNode";
+		// Up to the graph that holds the one shown, as its breadcrumb; and Blender's Tab on a node group: into the selected state
+		// machine, state or transition, else up
+		constexpr const char* c_GraphUpLevel = "graph.upLevel";
+		constexpr const char* c_GraphEnterOrLeave = "graph.enterOrLeave";
 
 		// The curve and gradient editors (UI/CurveEditor, UI/GradientEditor): read while the mouse is over their canvas
 		constexpr const char* c_CurveDelete = "curve.delete";

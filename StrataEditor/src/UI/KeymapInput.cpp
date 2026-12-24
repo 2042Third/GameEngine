@@ -178,6 +178,18 @@ namespace Strata::KeymapInput
 		return s_Triggered;
 	}
 
+	void ClaimKeys(std::string_view action)
+	{
+		const KeyModifier held = GetHeldModifiers();
+		for (const KeyChord& chord : GetKeymap().GetChords(action))
+		{
+			if (chord.Kind != KeyChordKind::Key || !chord.Accepts(held))
+				continue;
+			if (const ImGuiKey key = ImGuiPlatform::ToImGuiKey(chord.Key); key != ImGuiKey_None)
+				ImGui::SetKeyOwner(key, ImGui::GetID("KeymapInput.ClaimKeys"));
+		}
+	}
+
 	ListTyping ReadListTyping()
 	{
 		const ImGuiIO& io = ImGui::GetIO();

@@ -50,6 +50,10 @@ namespace Strata::KeymapInput
 	// The action triggered for this frame that no reader took yet; empty when there is none.
 	std::string_view GetTriggered();
 
+	// For a reader that takes keys ImGui's keyboard navigation uses too (Tab, the arrows): while it is asked every frame, the
+	// navigation leaves the action's keys alone when the modifiers held are the chord's. IsPressed reads them as ever.
+	void ClaimKeys(std::string_view action);
+
 	// What a person types this frame at a list that filters itself without a text field (UI/MenuFilter): the keys ImGui's text
 	// fields give a person, which are no actions of the keymap. The caller checks that the list has the keyboard.
 	struct ListTyping

@@ -10,6 +10,7 @@
 #include "TestHelpers.h"
 
 #include "Editor/AnimationGraphEdit.h"
+#include "Editor/EditorKeymap.h"
 #include "Panels/AnimationGraphPanel.h"
 #include "UI/AnimationBoneMaskView.h"
 #include "UI/AnimationGraphEditor.h"
@@ -17,6 +18,7 @@
 #include "UI/AnimationStateMachineCanvas.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 
 #include <Strata/Animation/AnimationController.h>
@@ -429,6 +431,87 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		editor.Frames(2);
 		CHECK(editor.State.GetLocation() == AnimationGraphNavigation::Location {});
 		CHECK(ProbeText("AnimationGraph.Crumb.0") == "Graph");
+	}
+
+	TEST_CASE("Alt+Up leads up a level, and with Blender's keys Tab leads into the selected machine or state and out again")
+	{
+		AnimationGraphData document = MakeMachineDocument();
+		Apply(document, "addNode", { { "type", "Test.Clock" }, { "id", "Clock" }, { "position", { -400, 200 } } });
+		GraphEditorHarness editor(std::move(document));
+		using Location = AnimationGraphNavigation::Location;
+		const AnimationGraphCanvas& canvas = editor.View.GetCanvas();
+		auto press = [&editor](ImGuiKey key, bool alt = false)
+		{
+			if (alt)
+			{
+				editor.Harness.SetKey(ImGuiMod_Alt, true);
+				editor.Harness.SetKey(ImGuiKey_LeftAlt, true);
+				editor.Frames(1);
+			}
+			editor.Harness.SetKey(key, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(key, false);
+			editor.Frames(1);
+			if (alt)
+			{
+				editor.Harness.SetKey(ImGuiKey_LeftAlt, false);
+				editor.Harness.SetKey(ImGuiMod_Alt, false);
+			}
+			editor.Frames(2);
+		};
+
+		// Strata's keys: Alt+Up level by level, each time with what was left selected; at the root it does nothing. Tab enters
+		// nothing there.
+		editor.DoubleClick(editor.NodeAt("Locomotion"));
+		editor.DoubleClick(editor.StateAt("Run"));
+		REQUIRE(editor.State.GetLocation() == Location { "Run", {} });
+		press(ImGuiKey_UpArrow, true);
+		CHECK(editor.State.GetLocation() == Location { {}, "Locomotion" });
+		CHECK(editor.State.GetSelection() == std::vector<std::string> { "Run" });
+		press(ImGuiKey_Tab);
+		CHECK(editor.State.GetLocation() == Location { {}, "Locomotion" });
+		press(ImGuiKey_UpArrow, true);
+		CHECK(editor.State.GetLocation() == Location {});
+		CHECK(editor.State.GetSelection() == std::vector<std::string> { "Locomotion" });
+		press(ImGuiKey_UpArrow, true);
+		CHECK(editor.State.GetLocation() == Location {});
+		CHECK(editor.State.GetSelection() == std::vector<std::string> { "Locomotion" });
+
+		EditorKeymap keymap = EditorKeymap::CreateDefault();
+		REQUIRE(keymap.SetPreset(EditorKeymap::c_BlenderPreset));
+		// Given back however the case ends: the keymap is gone then.
+		struct KeymapGuard
+		{
+			~KeymapGuard() { KeymapInput::SetKeymap(nullptr); }
+		};
+		const KeymapGuard guard;
+		KeymapInput::SetKeymap(&keymap);
+		// The machine node is still selected: in, into a state picked with a click, and out by Tab alone (a state's graph with
+		// nothing selected in it).
+		press(ImGuiKey_Tab);
+		CHECK(editor.State.GetLocation() == Location { {}, "Locomotion" });
+		editor.Click(editor.StateAt("Run"));
+		REQUIRE(editor.State.GetSelection() == std::vector<std::string> { "Run" });
+		press(ImGuiKey_Tab);
+		CHECK(editor.State.GetLocation() == Location { "Run", {} });
+		press(ImGuiKey_Tab);
+		CHECK(editor.State.GetLocation() == Location { {}, "Locomotion" });
+		CHECK(editor.State.GetSelection() == std::vector<std::string> { "Run" });
+		// The state it came out of is selected, so the next Tab goes back in; an empty selection leads out.
+		press(ImGuiKey_Tab);
+		CHECK(editor.State.GetLocation() == Location { "Run", {} });
+		press(ImGuiKey_Tab);
+		editor.ClickEmpty(editor.View.GetStateMachineCanvas().GetCanvasMax());
+		REQUIRE(editor.State.GetSelection().empty());
+		press(ImGuiKey_Tab);
+		CHECK(editor.State.GetLocation() == Location {});
+		// A node without a level of its own, at the root: nothing to enter or leave.
+		editor.Click(editor.NodeAt("Clock"));
+		REQUIRE(editor.State.GetSelection() == std::vector<std::string> { "Clock" });
+		press(ImGuiKey_Tab);
+		CHECK(editor.State.GetLocation() == Location {});
+		CHECK(canvas.TakesKeys());
+		CHECK(editor.Edits.empty());
 	}
 
 	TEST_CASE("A machine node opened with a double click stays where it was when the Graph breadcrumb leads back, selected, in the root's view")

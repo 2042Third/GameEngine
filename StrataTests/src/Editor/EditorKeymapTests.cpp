@@ -379,6 +379,7 @@ TEST_SUITE("Editor.Keymap")
 			{ "timeline.play", "Space" }, { "timeline.previousFrame", "Left" }, { "timeline.nextFrame", "Right" }, { "timeline.delete", "Delete" },
 			{ "contentBrowser.parentFolder", "Backspace" }, { "contentBrowser.delete", "Delete" }, { "contentBrowser.rename", "F2" },
 			{ "graph.delete", "Delete" }, { "graph.copy", "Ctrl+C" }, { "graph.paste", "Ctrl+V" }, { "graph.frameAll", "F" }, { "graph.addNode", "Shift+A" },
+			{ "graph.upLevel", "Alt+Up" }, { "graph.enterOrLeave", "" },
 			{ "curve.delete", "Delete" }, { "curve.frameAll", "F" }, { "curve.addPoint", "Ctrl+LeftClick" }, { "curve.pan", "Any+MiddleDrag" },
 			{ "curve.zoom", "Wheel" }, { "curve.zoomHorizontal", "Ctrl+Wheel" }, { "curve.zoomVertical", "Alt+Wheel" },
 			{ "performance.pause", "Space" }, { "inspector.copyValue", "Ctrl+C" }, { "inspector.pasteValue", "Ctrl+V" },
@@ -386,7 +387,7 @@ TEST_SUITE("Editor.Keymap")
 		// Blender's where they differ: Play on F5 (its Ctrl+P parents), Redo shown as Ctrl+Shift+Z, Shift+click toggles, X deletes,
 		// A selects all, the middle button navigates (Alt+left emulates it), G/R/S transform at once instead of picking gizmos
 		// (Shift+Space's tool menu picks them), Shift+D duplicates and grabs, Shift+R repeats that, Alt+G/R/S clear, Shift+Tab toggles
-		// snapping, Tab enters and leaves prefab edit mode, Alt+A
+		// snapping, Tab enters and leaves prefab edit mode and the levels of an animation graph, Alt+A
 		// deselects, Ctrl+P and Alt+P parent and clear the parent, Shift+L selects the linked, B starts a box, Alt+Z selects through,
 		// Alt+click lists what is under the mouse, Shift+G selects the similar, F3 alone searches actions and R during a rotation
 		// turns it into the trackball; in the curve editors X deletes and Home frames, as its Graph Editor.
@@ -395,7 +396,7 @@ TEST_SUITE("Editor.Keymap")
 			{ "viewport.selectToggle", "Shift+LeftClick" }, { "selection.delete", "Delete, X" },
 			{ "selection.selectAll", "A" }, { "viewport.gizmoNone", "" }, { "viewport.gizmoMove", "" }, { "viewport.gizmoRotate", "" },
 			{ "viewport.gizmoScale", "" }, { "viewport.orbit", "Any+MiddleDrag, Any+Alt+LeftDrag" }, { "viewport.pan", "Shift+MiddleDrag" },
-			{ "viewport.zoomDrag", "Ctrl+MiddleDrag" }, { "viewport.toggleSnap", "Shift+Tab" }, { "viewport.togglePrefabEdit", "Tab" }, { "viewport.toolMenu", "Shift+Space" }, { "viewport.pivotMenu", "Period" },
+			{ "viewport.zoomDrag", "Ctrl+MiddleDrag" }, { "viewport.toggleSnap", "Shift+Tab" }, { "viewport.togglePrefabEdit", "Tab" }, { "graph.enterOrLeave", "Tab" }, { "viewport.toolMenu", "Shift+Space" }, { "viewport.pivotMenu", "Period" },
 			{ "viewport.modalMove", "G" }, { "viewport.modalRotate", "R" }, { "viewport.modalScale", "S" }, { "viewport.duplicateMove", "Shift+D" },
 			{ "viewport.repeatLast", "Shift+R" }, { "viewport.clearTranslation", "Alt+G" }, { "viewport.clearRotation", "Alt+R" }, { "viewport.clearScale", "Alt+S" },
 			{ "selection.deselectAll", "Alt+A" }, { "selection.parentToActive", "Ctrl+P" }, { "selection.clearParent", "Alt+P" },
@@ -405,7 +406,7 @@ TEST_SUITE("Editor.Keymap")
 		// The actions a preset leaves without chords, on purpose: what the preset does instead is in the comments above. Any
 		// other action is bound in both presets.
 		const std::map<std::string, std::vector<std::string>> unbound = {
-			{ EditorKeymap::c_StrataPreset, { "navigation.bake", "selection.clearParent", "selection.parentToActive", "selection.selectLinked",
+			{ EditorKeymap::c_StrataPreset, { "graph.enterOrLeave", "navigation.bake", "selection.clearParent", "selection.parentToActive", "selection.selectLinked",
 				"transform.trackball", "viewport.boxSelectKey", "viewport.clearRotation", "viewport.clearScale", "viewport.clearTranslation",
 				"viewport.connectMenu", "viewport.duplicateMove", "viewport.measureTool", "viewport.modalMove", "viewport.modalRotate",
 				"viewport.modalScale", "viewport.pivotMenu", "viewport.repeatLast", "viewport.selectMenu", "viewport.selectSimilar",

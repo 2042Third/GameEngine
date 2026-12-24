@@ -5721,7 +5721,8 @@ editor, previewed in the Scene view while the scene is edited.
   cancels a gizmo drag (`viewport.cancelOperation`). The Game view leaves on Shift+F1 with any modifiers (a player
   holding a game key on Ctrl can still leave); timelines play on Space and step on the arrows; the Content Browser goes
   up on Backspace and deletes and renames on Delete and F2; F1 opens the Manual; the animation graph's canvases delete, copy and paste on
-  Delete, Ctrl+C and Ctrl+V; the Performance panel pauses on Space.
+  Delete, Ctrl+C and Ctrl+V and go up a level on Alt+Up (Blender's Tab enters and leaves); the Performance panel pauses
+  on Space.
 - **Action search:** Blender's F3 (`editor.searchActions`, Global: F3 in both presets, Strata's Ctrl+Shift+P first; also
   Edit > Search Actions...; `UI/ActionSearch`, drawn by `EditorLayer`) is a modal search field at the top of the window
   over every keymap action, every docked panel of `EditorPanelRegistry` and every user section of the settings registry,
@@ -6696,7 +6697,9 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   release, so the node or state pressed by the double click that opened a level stays put when the breadcrumbs lead
   back (it followed the mouse to the breadcrumb before 0.10.0). A breadcrumb that leads up selects the machine node,
   state or transition whose level was left (as Blender keeps a group node selected after Tab leads out of it), without
-  centering the view on it.
+  centering the view on it; so do Alt+Up (`graph.upLevel`) and Blender's Tab (`graph.enterOrLeave`, which first goes into the
+  one item selected, when it has a level of its own). However a person changes the level, its canvas takes the
+  keyboard, and `KeymapInput::ClaimKeys` keeps ImGui's keyboard navigation from moving on these keys.
 - **The graph editor's other panels** (closed until opened from the Graph panel's toolbar; docked around the graph as in
   Esoterica: parameters and bone masks with the Hierarchy, properties with the Inspector, validation and the debugger
   with the Console, so that no node holds more tabs than it shows) share that state and edit only through the animgraph

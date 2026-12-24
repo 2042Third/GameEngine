@@ -241,6 +241,8 @@ purpose: its other keys do that work.
 | Paste | Animation graph | Ctrl+V |
 | Frame All | Animation graph | F |
 | Add Node | Animation graph | Shift+A |
+| Up a Level | Animation graph | Alt+Up arrow |
+| Enter or Leave | Animation graph | unbound |
 | Delete Point or Stop | Curve and gradient editors | Delete |
 | Frame All | Curve and gradient editors | F |
 | Add Point or Stop | Curve and gradient editors | Ctrl+Left click |
@@ -379,6 +381,8 @@ purpose: its other keys do that work.
 | Paste | Animation graph | Ctrl+V |
 | Frame All | Animation graph | F |
 | Add Node | Animation graph | Shift+A |
+| Up a Level | Animation graph | Alt+Up arrow |
+| Enter or Leave | Animation graph | Tab |
 | Delete Point or Stop | Curve and gradient editors | X, Delete |
 | Frame All | Curve and gradient editors | Home, F |
 | Add Point or Stop | Curve and gradient editors | Ctrl+Left click |
