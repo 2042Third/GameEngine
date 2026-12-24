@@ -37,7 +37,11 @@ namespace
 		if (IsGraphicsChosen())
 			return text;
 		// In the editor, and in a game that ships a preset of its own, the project's.
-		return text + (GetGraphicsSource() == GraphicsOptionSource::Recommended ? ", recommended for this computer" : ", the game's own");
+		if (GetGraphicsSource() != GraphicsOptionSource::Recommended)
+			return text + ", this game's default";
+		// Many computers get High without its global illumination, which a player who chooses High themselves then gets.
+		const bool reduced = Graphics::GetPreset() == QualityPreset::High && Graphics::Get<std::string>("GlobalIllumination") == "Off";
+		return text + (reduced ? " without global illumination" : "") + ", recommended for this computer";
 	}
 
 	Entity FindLabel(Entity button)
@@ -307,12 +311,21 @@ void SettingsMenu::ShowGraphics()
 	const bool recommended = GraphicsRecommended.IsValid() && !IsGraphicsChosen();
 	if (GraphicsRecommended.IsValid())
 		GraphicsRecommended.GetUI().SetValue(recommended ? 1.0f : 0.0f);
+	ShowGraphicsDefault();
 	const std::optional<QualityPreset> preset = Graphics::GetPreset();
 	for (const Entity toggle : { GraphicsLow, GraphicsMedium, GraphicsHigh, GraphicsUltra })
 	{
 		if (toggle.IsValid())
 			toggle.GetUI().SetValue(!recommended && preset && GetGraphicsPreset(toggle) == preset ? 1.0f : 0.0f);
 	}
+}
+
+void SettingsMenu::ShowGraphicsDefault()
+{
+	// Only without a choice of the player's the engine says which of the two it is; until then the name stays.
+	const Entity label = GraphicsRecommended.IsValid() && !IsGraphicsChosen() ? FindLabel(GraphicsRecommended) : Entity();
+	if (label.IsValid())
+		label.GetUI().SetText(GetGraphicsSource() == GraphicsOptionSource::Recommended ? "Recommended" : "Default");
 }
 
 void SettingsMenu::ShowSliderValues()
@@ -386,6 +399,7 @@ void SettingsMenu::SaveGraphics()
 	if (Graphics::Save())
 		GraphicsSaves++;
 	FirstPerson::PlayInterfaceSound(ToggleSound);
+	ShowGraphicsDefault();
 	SetStatus(DescribeGraphics());
 }
 

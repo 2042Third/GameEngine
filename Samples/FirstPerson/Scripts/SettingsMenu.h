@@ -6,9 +6,9 @@
 #include <string>
 #include <string_view>
 
-// The settings menu, on the root of the "Settings Menu" prefab (its widgets send it their events): the Graphics row
-// (Recommended, what the game chose for this computer, or Low, Medium, High, Ultra: one toggle group, the players'
-// Graphics Quality preset), master volume, mouse and gamepad look
+// The settings menu, on the root of the "Settings Menu" prefab (its widgets send it their events): the Graphics rows
+// (Recommended, what the game chose for this computer, or Default, the project's quality, where it chose nothing; under it
+// Low, Medium, High, Ultra: one toggle group, the players' Graphics Quality preset), master volume, mouse and gamepad look
 // sensitivity (each slider beside its value), invert look, and rebinding Jump, Run, Interact and Throw on the keyboard
 // and mouse ("press a key"; their gamepad bindings stay), with a reset. A rebinding is cancelled by Esc, the gamepad's B
 // or Start, or nothing pressed for CaptureSeconds, and refuses a control another Gameplay action uses (naming it). Every
@@ -68,6 +68,7 @@ public:
 private:
 	void ShowValues();
 	void ShowGraphics();
+	void ShowGraphicsDefault(); // The name of the choice that is none: Recommended or Default
 	void ShowSliderValues();
 	void ShowBinding(Strata::Entity button, std::string_view action);
 	void StartCapture(Strata::Entity button, std::string_view action);
