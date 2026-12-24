@@ -747,6 +747,11 @@ that what works on that card alone shows early.
   streaming's limit): the game started in the stress project's `TopDown` scene
   (`WriteStressTopDownScene`: the world with its camera looking down on all of it), 300 frames with its own budgets,
   every texture at the level its view needs at the end (`MipsBelowWanted` 0), none evicted or loading.
+  Private memory on Windows counts the process's device memory too (`DeviceMB` in the perf log): of the 621 to 640 MB this run
+  peaked at by hand on 2026-12-24 (in three of 33 runs more, up to 684), 320 MB were on the graphics card. A device with ray tracing costs about 76 MB of it (13 MB on the
+  card, the rest set aside by the driver when acceleration structures and ray queries are switched on, before anything is
+  traced; leaving out the ray tracing pipelines NVRHI asks for changes nothing): with `--no-ray-tracing` it peaks at 551 to
+  558 MB.
   `Perf.Jobs` (`Perf/JobsPerfTests.cpp`, empty jobs under the application's job system) measures the job system's own
   costs, each a median in microseconds: `SubmitWait` (one `Submit` and `Wait` from the main thread, in batches of 1,000),
   `SubmitMany` (per job of 100,000 submitted, then `WaitAll`), `ParallelForOverhead` (per `ParallelFor` over workers x 64
@@ -8732,7 +8737,8 @@ probe-field levels and local lights follow.
   (the `area-lights` stream's stage 4): a GI scene counts such a panel's light twice, once per pixel from its light and once
   through the field.
 - **Closed meshes and the fill** (`MeshUtils::IsClosed`, `Mesh::IsClosed`): positions welded by exact equality, every
-  directed edge of the full-detail levels meets exactly one opposite edge. A closed mesh whose every submesh is opaque as
+  directed edge of the full-detail levels meets exactly one opposite edge. It runs at every load of a mesh, so a sum over the
+  edges finds the open ones first (`Perf.Renderer.LoadTerrain512`); only the rest are welded and sorted. A closed mesh whose every submesh is opaque as
   drawn adds winding steps along +y columns (+1 entering, -1 leaving, at the first voxel whose center is above the
   crossing; crossings below a region add at its first layer, so closed meshes below a region join its batch as fill-only
   items), and `VoxelFill` marks every voxel whose sum is not 0 and that no triangle marked as interior (occupancy 1, no
