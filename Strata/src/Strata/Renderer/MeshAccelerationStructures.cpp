@@ -52,13 +52,20 @@ namespace Strata
 	bool MeshAccelerationStructures::Describe(const Mesh& mesh, uint32_t level, const GeometryPool& pool, std::vector<AccelerationGeometry>& outGeometries)
 	{
 		const GeometryAllocation* allocation = mesh.GetGeometry();
-		if (!allocation || allocation->Arena != GeometryArena::Static)
+		return allocation && allocation->Arena == GeometryArena::Static && DescribeAt(mesh, level, pool, allocation->FirstVertex, outGeometries);
+	}
+
+	bool MeshAccelerationStructures::DescribeAt(const Mesh& mesh, uint32_t level, const GeometryPool& pool, uint32_t firstVertex,
+		std::vector<AccelerationGeometry>& outGeometries)
+	{
+		const GeometryAllocation* allocation = mesh.GetGeometry();
+		if (!allocation)
 			return false;
 		for (const Submesh& submesh : mesh.GetSubmeshes())
 		{
 			AccelerationGeometry& geometry = outGeometries.emplace_back();
 			geometry.Positions = pool.GetPositionBuffer(GeometryArena::Static);
-			geometry.PositionOffset = (static_cast<uint64_t>(allocation->FirstVertex) + submesh.BaseVertex) * GeometryPool::c_PositionStride;
+			geometry.PositionOffset = (static_cast<uint64_t>(firstVertex) + submesh.BaseVertex) * GeometryPool::c_PositionStride;
 			geometry.VertexCount = submesh.VertexCount;
 			geometry.Indices = pool.GetIndexBuffer();
 			// A submesh without triangles stays, so that the geometries' indices are the submeshes'.

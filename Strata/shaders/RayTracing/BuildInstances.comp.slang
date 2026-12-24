@@ -33,7 +33,6 @@ struct GPUProxy
 #define ST_PROXY_ACTIVE        1u
 #define ST_PROXY_CAST_SHADOWS  2u
 #define ST_PROXY_INDEXED       8u
-#define ST_PROXY_SKINNED       64u
 #define ST_PROXY_LIGHT_SURFACE 128u
 // RenderData::c_CullMaterial*
 #define ST_MATERIAL_FLAG_AVAILABLE    1u
@@ -49,6 +48,20 @@ struct RayMesh
 	uint Geometry;
 	uint Level;
 };
+
+// RenderData::RayCharacter
+struct RayCharacter
+{
+	uint Proxy;
+	uint AddressLow;
+	uint AddressHigh;
+	uint Geometry;
+	uint FirstVertex;
+	uint Level;
+	uint2 Reserved;
+};
+// RenderData::c_CullMeshSkinnedArena, of a mesh table entry
+#define ST_MESH_SKINNED_ARENA 0x80000000u
 
 // VkAccelerationStructureInstanceKHR (nvrhi::rt::InstanceDesc)
 struct TopLevelInstance
@@ -74,7 +87,8 @@ struct RayInstanceParameters
 	uint RequireBits;
 	float MinAngle;
 	uint InstanceCapacity;
-	uint2 Padding;
+	uint CharacterCount;
+	uint Padding;
 };
 [[vk::push_constant]] ConstantBuffer<RayInstanceParameters> u_Parameters;
 
@@ -87,6 +101,7 @@ StructuredBuffer<GeometryEntry> u_GeometryEntries : register(t5);
 StructuredBuffer<GeometrySubmesh> u_GeometrySubmeshes : register(t6);
 StructuredBuffer<GeometryLOD> u_GeometryLODs : register(t7);
 StructuredBuffer<RayMesh> u_RayMeshes : register(t8);
+StructuredBuffer<RayCharacter> u_Characters : register(t9); // By ascending proxy
 RWStructuredBuffer<TopLevelInstance> o_Instances : register(u0);
 RWStructuredBuffer<RayRecord> o_Records : register(u1);
 
@@ -100,6 +115,42 @@ bool IsInReach(GPUProxy proxy)
 	if (u_Parameters.Reach > 0.0 && nearest > u_Parameters.Reach)
 		return false;
 	return !(length(extents) < u_Parameters.MinAngle * nearest);
+}
+
+// What rays meet of a proxy, and what its records' indices count from (without its submeshes' own first vertices); false: nothing.
+bool FindMet(uint index, uint meshSlot, out RayMesh mesh, out uint firstVertex)
+{
+	mesh = u_RayMeshes[meshSlot];
+	firstVertex = 0u;
+	uint geometry = u_MeshTable[meshSlot];
+	if ((geometry & ST_MESH_SKINNED_ARENA) != 0u)
+	{
+		geometry &= ~ST_MESH_SKINNED_ARENA;
+		uint first = 0u;
+		uint end = u_Parameters.CharacterCount;
+		while (first < end)
+		{
+			uint middle = (first + end) / 2u;
+			if (u_Characters[middle].Proxy < index)
+				first = middle + 1u;
+			else
+				end = middle;
+		}
+		if (first >= u_Parameters.CharacterCount || u_Characters[first].Proxy != index)
+			return false;
+		RayCharacter character = u_Characters[first];
+		mesh.AddressLow = character.AddressLow;
+		mesh.AddressHigh = character.AddressHigh;
+		mesh.Geometry = character.Geometry;
+		mesh.Level = character.Level;
+		firstVertex = character.FirstVertex;
+	}
+	else
+	{
+		firstVertex = u_GeometryEntries[geometry].FirstVertex;
+	}
+	// The structure must be of the mesh the scene holds now.
+	return (mesh.AddressLow | mesh.AddressHigh) != 0u && geometry == mesh.Geometry;
 }
 
 [numthreads(64, 1, 1)]
@@ -119,17 +170,17 @@ void main(uint3 globalID : SV_DispatchThreadID)
 
 	GPUProxy proxy = u_Proxies[index];
 	const uint wanted = ST_PROXY_ACTIVE | ST_PROXY_INDEXED;
-	bool met = (proxy.Flags & wanted) == wanted && (proxy.Flags & ST_PROXY_SKINNED) == 0u && proxy.InstanceCount > 0u && proxy.MeshSlot < u_Parameters.MeshCount
+	bool met = (proxy.Flags & wanted) == wanted && proxy.InstanceCount > 0u && proxy.MeshSlot < u_Parameters.MeshCount
 		&& proxy.FirstInstance <= ST_INSTANCE_MAX_NUMBER && proxy.FirstInstance + proxy.InstanceCount <= u_Parameters.InstanceCapacity;
 	if (met)
 	{
-		RayMesh mesh = u_RayMeshes[proxy.MeshSlot];
-		uint geometry = u_MeshTable[proxy.MeshSlot];
-		// The structure must be of the mesh the scene holds now, and that of as many submeshes as the proxy has instances.
-		met = (mesh.AddressLow | mesh.AddressHigh) != 0u && geometry == mesh.Geometry && IsInReach(proxy);
+		RayMesh mesh;
+		uint firstVertex;
+		met = FindMet(index, proxy.MeshSlot, mesh, firstVertex) && IsInReach(proxy);
 		if (met)
 		{
-			GeometryEntry entry = u_GeometryEntries[geometry];
+			GeometryEntry entry = u_GeometryEntries[mesh.Geometry];
+			// As many submeshes as the proxy has instances
 			met = entry.SubmeshCount == proxy.InstanceCount;
 			if (met)
 			{
@@ -158,7 +209,7 @@ void main(uint3 globalID : SV_DispatchThreadID)
 					{
 						GeometryLOD lod = u_GeometryLODs[source.FirstLOD + min(mesh.Level, source.LODCount - 1u)];
 						record.FirstIndex = entry.FirstIndex + lod.IndexOffset;
-						record.FirstVertex = entry.FirstVertex + lod.BaseVertex;
+						record.FirstVertex = firstVertex + lod.BaseVertex;
 						bool transparent = (material & ST_MATERIAL_FLAG_TRANSPARENT) != 0u;
 						record.Flags = transparent ? transparentMask : solidMask;
 						if ((material & ST_MATERIAL_FLAG_ALPHA_MASK) != 0u && !transparent)

@@ -274,6 +274,8 @@ namespace Strata
 		std::span<const uint32_t> GetMeshesWithoutBounds() const { return m_MeshesWithoutBounds; }
 		// The mesh's proxies in the spatial index (active, drawable): while there are none, nothing needs the mesh.
 		uint32_t GetIndexedUserCount(uint32_t slot) const { return m_Meshes[slot].IndexedUsers; }
+		// Every proxy that shows the mesh, in no particular order.
+		std::span<const uint32_t> GetMeshUsers(uint32_t slot) const { return m_Meshes[slot].Users; }
 		// Learns (or updates) the layout of a mesh from a loaded object: the bounds and instance slots of every proxy that
 		// uses it follow. Returns the number of proxies updated. `sourceRevision` is the asset manager's revision of the
 		// source the object was read from (AssetSourceRevisions::Loaded); a sync that finds the mesh not loaded keeps the

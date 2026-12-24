@@ -96,7 +96,10 @@ namespace Strata::ViewportToolbar
 			return unavailable;
 		if (!inUse)
 			return "ray tracing ready, not used";
-		std::string line = fmt::format("ray tracing: {} structures, {:.1f} MB", stats.Structures, static_cast<double>(stats.StructureBytes) / (1024.0 * 1024.0));
+		std::string line = fmt::format("ray tracing: {} structures", stats.Structures);
+		if (stats.Dynamic > 0)
+			line += fmt::format(" ({} of characters)", stats.Dynamic);
+		line += fmt::format(", {:.1f} MB", static_cast<double>(stats.StructureBytes) / (1024.0 * 1024.0));
 		if (stats.Waiting > 0)
 			line += fmt::format(", {} waiting", stats.Waiting);
 		if (stats.Failed > 0)

@@ -947,6 +947,7 @@ The renderer's stages, registered by `RegisterRendererModule` (`RendererGPUStage
 | `GPU.RayStructures` | the ray tracing structures a frame builds and compacts (`AccelerationStructures::Update`), in a command list of its own at the frame's begin (devices with ray queries, frames that build any) |
 | `GPU.Setup` | a scene renderer's environment maps, scene data uploads and light clusters |
 | `GPU.RayScene` | the ray scene's records and instances, its top-level structure and its light grid (`RayTracingScene::Update`), recorded after `GPU.Setup` (frames asked for rays only) |
+| `GPU.RayCharacters` | the skinned meshes rays meet: their vertices posed by a compute shader, their structures refitted and built (`RayTracingCharacters`); only in frames in which one moved |
 | `GPU.RayQueries` | the rays a frame traces for its caller, with their shading (`SceneRenderOptions::RayTracing`'s `Queries`: tests and tools only) |
 | `GPU.Aerial` | the atmosphere's aerial perspective volume, recorded after the light clusters (frames with an atmosphere sky only) |
 | `GPU.Cull` | culling dispatches and depth pyramids |

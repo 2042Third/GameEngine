@@ -48,6 +48,22 @@ namespace Strata::RenderData
 	};
 	static_assert(sizeof(RayMesh) == 16);
 
+	// What rays meet of a skinned proxy (RayTracingCharacters), by ascending proxy: a structure and posed vertices of its own.
+	// Skinned proxies without one are passed through.
+	struct RayCharacter
+	{
+		uint32_t Proxy = 0;
+		uint32_t AddressLow = 0;
+		uint32_t AddressHigh = 0;
+		uint32_t Geometry = 0;    // The GeometryHandle of its mesh in the skinned arena, as RayMesh::Geometry
+		uint32_t FirstVertex = 0; // Its posed vertices in the static arena
+		uint32_t Level = 0;
+		uint32_t Reserved[2] = {};
+
+		bool operator==(const RayCharacter&) const = default;
+	};
+	static_assert(sizeof(RayCharacter) == 32);
+
 	// RayTracing/BuildInstances.comp's push constants.
 	struct RayInstanceParameters
 	{
@@ -59,7 +75,8 @@ namespace Strata::RenderData
 		uint32_t RequireBits = 0;
 		float MinAngle = 0.0f;        // Proxies whose bounding sphere is seen under a smaller radius (radians) are left out (0: none are)
 		uint32_t InstanceCapacity = 0; // Of the scene's instances and the records
-		uint32_t Padding[2] = {};
+		uint32_t CharacterCount = 0;   // Entries of the ray characters
+		uint32_t Padding = 0;
 	};
 	static_assert(sizeof(RayInstanceParameters) == 48);
 

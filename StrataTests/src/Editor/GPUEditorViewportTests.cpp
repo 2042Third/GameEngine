@@ -381,7 +381,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 			CHECK(rayTracing["unavailable"].is_null());
 		else
 			CHECK(rayTracing["unavailable"] == Renderer::GetGraphicsDevice().GetInfo().RayQueryUnavailable);
-		for (const char* key : { "inUse", "structures", "compacted", "waiting", "failed", "triangles", "memoryMB", "heldMB", "scratchMB", "builds", "compactions",
+		for (const char* key : { "inUse", "structures", "compacted", "characters", "waiting", "failed", "triangles", "memoryMB", "heldMB", "scratchMB", "builds", "compactions",
 				"builtTriangles" })
 		{
 			CAPTURE(key);
@@ -441,6 +441,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(used["inUse"] == true);
 		CHECK(used["structures"] == expected.Structures);
 		CHECK(used["compacted"] == expected.Compacted);
+		CHECK(used["characters"] == expected.Dynamic);
 		CHECK(used["waiting"] == 0);
 		CHECK(used["failed"] == 0);
 		CHECK(used["triangles"] == expected.Triangles);

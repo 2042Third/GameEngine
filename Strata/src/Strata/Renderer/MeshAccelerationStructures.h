@@ -20,7 +20,7 @@ namespace Strata
 	// (Renderer::GetMeshAccelerationStructures): each submesh is a geometry of its mesh's structure, in the mesh's order, so a
 	// hit's geometry index is its submesh. Like assets, structures are asked for every frame: what nothing asked for in
 	// c_UnusedFrames frames goes, and so does a mesh's when the mesh goes. Skinned meshes have none here: their triangles
-	// follow a pose. Main thread only.
+	// follow a pose, an instance's own (RayTracingCharacters). Main thread only.
 	class MeshAccelerationStructures
 	{
 	public:
@@ -43,6 +43,9 @@ namespace Strata
 		static uint32_t ChooseLevel(const Mesh& mesh, float maxError);
 		// The geometries of a level where the pool holds the mesh now; false while the mesh is not uploaded, or for a skinned one.
 		static bool Describe(const Mesh& mesh, uint32_t level, const GeometryPool& pool, std::vector<AccelerationGeometry>& outGeometries);
+		// The same of a mesh whose vertices lie in the static arena from `firstVertex` on instead of at its own place (a skinned
+		// one's, posed there); false while the mesh is not uploaded.
+		static bool DescribeAt(const Mesh& mesh, uint32_t level, const GeometryPool& pool, uint32_t firstVertex, std::vector<AccelerationGeometry>& outGeometries);
 
 		// Lets go of what is no longer needed (Renderer::BeginFrame, before AccelerationStructures::Update).
 		void BeginFrame();
