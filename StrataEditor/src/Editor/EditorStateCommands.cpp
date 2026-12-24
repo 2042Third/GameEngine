@@ -1013,6 +1013,7 @@ namespace Strata
 			"GPU.Opaque (with the sky), GPU.Transparent, GPU.EffectsSimulate (the particles' simulation), GPU.Effects (particles: sorting, lighting), GPU.EffectsDraw (the particles' draw), "
 			"GPU.TAA (motion vectors' history and temporal anti-aliasing), GPU.MotionBlur, GPU.DepthOfField, GPU.Post, "
 			"GPU.Overlays, GPU.Decals (the decals' cluster lists, in frames with decals in view), GPU.RayStructures (the ray tracing structures a frame builds), "
+			"GPU.RayScene (the scene as rays meet it, in frames that trace), GPU.RayQueries (rays traced for tests and tools), "
 			"GPU.UI (the game UI), GPU.ImGui) and boundBy: gpu when the GPU's median busy time takes at least 90% of the median frame interval and exceeds "
 			"the CPU's frame time, cpu when the CPU's does, capped when neither does (vsync or a frame-rate cap sets the pace), unknown without GPU "
 			"times. renderStats is the viewport's latest frame (null while it renders none): quality (the Graphics Quality it drew with, as "

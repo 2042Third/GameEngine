@@ -87,6 +87,9 @@ c_KnownFailures=(
 # (the test suite Renderer.ShaderModules compares them).
 c_RayQueryEntries=(
 	Debug/TraceRays.comp
+	Debug/ShadeRays.comp
+	Debug/ShadeRaysField.comp
+	Debug/ShadeRaysFieldNear.comp
 )
 
 IsRayQueryEntry()

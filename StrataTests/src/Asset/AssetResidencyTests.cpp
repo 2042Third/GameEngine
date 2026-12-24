@@ -398,6 +398,34 @@ TEST_SUITE("Asset.Residency")
 		CHECK(manager->GetStats().GetAssetCalls == calls + 4);
 	}
 
+	TEST_CASE("Assets kept every frame are never evicted, whichever others are gone, and count as no look-up")
+	{
+		ScopedFakeLoader loader;
+		Ref<FakeAssetManager> manager = CreateManager(MakeBudgets(AssetResidencyBudgets::c_Unlimited, 1 * c_MB, AssetResidencyBudgets::c_Unlimited));
+		const uint32_t grace = manager->GetEvictionGraceFrames();
+		std::vector<AssetHandle> textures;
+		for (uint64_t index = 0; index < 4; index++)
+			textures.push_back(manager->Add(0x23000 + index, MakeUsage(0, 1 * c_MB)));
+		LoadAll(*manager, textures);
+		const uint64_t calls = manager->GetStats().GetAssetCalls;
+		// A null handle, one nobody knows and one that is not loaded among them change nothing for the others, and load nothing.
+		manager->UnloadAsset(textures[1]);
+		const std::vector<AssetHandle> kept = { UUID::Null(), textures[0], AssetHandle(0xBAD), textures[1], textures[3] };
+		for (uint32_t frame = 0; frame <= grace * 2 + 1; frame++)
+		{
+			manager->KeepLoadedAssets(kept);
+			manager->Update();
+		}
+		CHECK(manager->GetAssetState(textures[0]) == AssetState::Ready);
+		CHECK(manager->GetAssetState(textures[1]) == AssetState::Unloaded);
+		CHECK(manager->GetAssetState(textures[2]) == AssetState::Unloaded);
+		CHECK(manager->GetAssetState(textures[3]) == AssetState::Ready);
+		CHECK(manager->GetStats().GetAssetCalls == calls);
+		for (uint32_t frame = 0; frame <= grace + 1; frame++)
+			manager->Update();
+		CHECK(manager->GetAssetState(textures[0]) == AssetState::Unloaded);
+	}
+
 	TEST_CASE("Assets touched together keep their place in the eviction order like assets requested one by one")
 	{
 		ScopedFakeLoader loader;

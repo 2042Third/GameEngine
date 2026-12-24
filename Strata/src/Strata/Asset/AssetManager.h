@@ -329,6 +329,10 @@ namespace Strata
 		// AssetResolveCache::Replay). Returns false, changing nothing, when one is not ready, was replaced, or waits for a
 		// request (dependencies deferred while it was only prefetched): the caller then asks for them one by one.
 		bool TouchLoadedAssets(std::span<const AssetHandle> handles, std::span<const std::weak_ptr<Asset>> expected);
+		// Counts each of `handles` that is loaded as used in this frame (residency's recency order), under one lock of the
+		// manager: for a caller that found them loaded before (GetAsset) and goes on using them without looking at them again.
+		// Null handles and assets that are not loaded are passed over: that one went is a content change (GetContentChanges).
+		void KeepLoadedAssets(std::span<const AssetHandle> handles);
 		// The loaded object (the previous version during a reload), or null, without requesting anything: no load starts and
 		// the asset does not count as used (residency's recency order and GetAssetCalls stay as they are). For tools that
 		// observe streaming without changing it, such as the editor's debug views; code that draws or plays an asset requests

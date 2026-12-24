@@ -3891,6 +3891,7 @@ namespace Strata
 			commandList->writeBuffer(m_DecalBuffer, m_FrameDecals.data(), m_FrameDecals.size() * sizeof(RenderData::DecalData));
 			commandList->writeBuffer(m_DecalBoundsBuffer, m_FrameDecalBounds.data(), m_FrameDecalBounds.size() * sizeof(RenderData::DecalBounds));
 		}
+		PrepareRayTracing(renderScene, camera, options, commandList, gpuTimer);
 		// The effect passes cull and upload with the frame's constants and binding sets (SceneEffect.h); a renderer without
 		// passes, or whose passes have nothing to do, records nothing more.
 		// Probe captures call none: effects are never baked into a probe.

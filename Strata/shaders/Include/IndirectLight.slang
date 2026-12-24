@@ -3,8 +3,9 @@
 
 // The forward pass's indirect light (Scene/Forward.frag.slang's ShadeLitSurface; Docs/DeveloperGuide.md, "Lighting"): the
 // inputs both gathers read, filled once per pixel (GetIndirectInputs in Forward.frag.slang), the diffuse gather, the specular
-// gather and the compose step that keeps Strata 0.7.0's four forms bit for bit. Included by Scene/Forward.frag.slang only,
-// after Include/PBR.slang and Include/ReflectionProbes.slang with ST_REFLECTION_PROBE_SAMPLING.
+// gather and the compose step that keeps Strata 0.7.0's four forms bit for bit. Included by Scene/Forward.frag.slang and, for the
+// surfaces rays hit, Include/RayHit.slang (its ShadeHit fills the inputs), after Include/PBR.slang and
+// Include/ReflectionProbes.slang with ST_REFLECTION_PROBE_SAMPLING.
 
 // The forms of the base's indirect light, by what lights the pixel.
 #define ST_INDIRECT_PROBES  0u // Reflection probes; the sky's share (or the constant ambient's) fills what they leave

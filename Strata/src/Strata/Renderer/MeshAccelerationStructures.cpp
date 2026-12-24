@@ -71,8 +71,10 @@ namespace Strata
 		return true;
 	}
 
-	uint64_t MeshAccelerationStructures::Request(const Ref<Mesh>& mesh, uint32_t level)
+	uint64_t MeshAccelerationStructures::Request(const Ref<Mesh>& mesh, uint32_t level, AccelerationStructureHandle* outStructure)
 	{
+		if (outStructure)
+			*outStructure = c_InvalidAccelerationStructure;
 		if (!mesh || mesh->IsSkinned() || !mesh->GetGeometry())
 			return 0;
 		m_RequestFrame = m_Frame;
@@ -85,6 +87,8 @@ namespace Strata
 			if (entry.Source.lock() == mesh)
 			{
 				entry.LastRequest = m_Frame;
+				if (outStructure)
+					*outStructure = entry.Structure;
 				return m_Structures.GetAddress(entry.Structure);
 			}
 			Erase(found->second);
@@ -102,6 +106,8 @@ namespace Strata
 			const Ref<GeometryPool> geometry = pool.lock();
 			return locked && geometry && Describe(*locked, level, *geometry, outGeometries);
 		});
+		if (outStructure)
+			*outStructure = entry.Structure;
 		m_Indices[key] = m_Entries.size();
 		m_Entries.push_back(std::move(entry));
 		return 0;
