@@ -4,11 +4,13 @@
 #include "Editor/ClipPlayback.h"
 #include "Editor/EditorContext.h"
 #include "Editor/ModelClipEdit.h"
+#include "UI/EditorPanelRegistry.h"
 #include "UI/EditorShell.h"
 #include "UI/FileDialogs.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/Theme.h"
+#include "UI/UseForMovement.h"
 #include "UI/Widgets.h"
 
 #include <Strata/Animation/AnimationComponents.h>
@@ -294,13 +296,16 @@ namespace Strata::BlenderActions
 		}
 	}
 
-	std::string DrawNotes(EditorContext& context, EditorShell& shell, AssetHandle model, std::string_view probe, bool unused)
+	std::string DrawNotes(EditorPanelContext& panelContext, AssetHandle model, std::string_view probe, bool unused, UseForMovementButton* movement)
 	{
+		EditorContext& context = panelContext.Context;
+		EditorShell& shell = *panelContext.Shell;
 		const std::vector<BlenderNote>& notes = context.GetBlenderBridge().GetNotes(context, model);
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		// A copy of what is chosen: running it changes the notes.
 		std::optional<BlenderNote::Button> chosen;
 		AssetHandle toggled = UUID::Null(); // A clip to play or stop
+		std::vector<AssetHandle> used;      // Clips to move with
 		for (const BlenderNote& note : notes)
 		{
 			if (!unused && note.ID == "unused")
@@ -315,6 +320,18 @@ namespace Strata::BlenderActions
 			ImGui::PopTextWrapPos();
 			UI::ItemProbe::Record(fmt::format("{}.{}", probe, note.ID), true, 0, note.Text);
 			bool first = true;
+			UseForMovementButton::Stepping stepping;
+			if (movement && note.ID == "unused")
+				stepping = UseForMovementButton::FindStepping(context, model, context.GetBlenderBridge().GetUnusedClips(context, model));
+			const bool canMove = !stepping.Clips.empty();
+			if (canMove || !stepping.Reason.empty())
+			{
+				const std::string id = fmt::format("{}.{}.use", probe, note.ID);
+				if (UI::DialogButton(id.c_str(), "Use for Movement", canMove, canMove))
+					used = stepping.Clips;
+				UI::ItemTooltip(UseForMovementButton::GetTooltip(stepping.Reason));
+				first = false;
+			}
 			for (const BlenderNote::Button& button : note.Buttons)
 			{
 				if (!first)
@@ -326,7 +343,7 @@ namespace Strata::BlenderActions
 				{
 					const AssetHandle clip = UUIDFromJson(button.Parameters.value("clip", nlohmann::json())).value_or(UUID::Null());
 					const std::string label = IsPlaying(context, clip) ? fmt::format("Stop{}", button.Label.substr(std::min(button.Label.find(' '), button.Label.size()))) : button.Label;
-					if (UI::DialogButton(id.c_str(), label.c_str(), button.Primary, !context.IsPlaying()))
+					if (UI::DialogButton(id.c_str(), label.c_str(), button.Primary && !canMove, !context.IsPlaying()))
 						toggled = clip;
 					UI::ItemTooltip(context.IsPlaying() ? "Stop the game first" : button.Tooltip);
 					continue;
@@ -341,6 +358,11 @@ namespace Strata::BlenderActions
 		}
 		if (toggled.IsValid())
 			TogglePlay(context, shell, toggled);
+		if (!used.empty())
+			movement->Start(panelContext, used);
+		// Also when the note is gone, as it is once the clips are used.
+		if (movement)
+			movement->DrawPopup(panelContext, fmt::format("{}.unused.use", probe));
 		if (!chosen)
 			return {};
 		shell.RunCommand(chosen->Command, chosen->Parameters);

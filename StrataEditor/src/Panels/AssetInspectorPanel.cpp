@@ -870,7 +870,7 @@ namespace Strata
 		}
 		ImGui::Spacing();
 		// A clip's own tab says above that nothing uses it yet, and plays it.
-		BlenderActions::DrawNotes(context, *panelContext.Shell, model, "AssetInspector.Note", !metadata.IsSubAsset());
+		BlenderActions::DrawNotes(panelContext, model, "AssetInspector.Note", !metadata.IsSubAsset(), &m_UseUnused);
 	}
 
 	void AssetInspectorPanel::DrawClips(EditorPanelContext& panelContext, const ClipsView& clips)

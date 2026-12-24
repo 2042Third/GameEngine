@@ -250,6 +250,7 @@ namespace Strata
 		{
 			UI::Banner("AnimationGraph.AlwaysTurns", Icons::Footprints, "The character always turns to where it walks, so its steps to the side and back can never show. "
 				"They show once its script moves it without turning it, for example while it aims", colors.Info);
+			m_StrafeHelp.Draw(context, "AnimationGraph.Strafe", m_State->GetController());
 		}
 		if (IsRootGraphEmpty(resolved->Document))
 			DrawStartFromClips(context, resolved->Document);

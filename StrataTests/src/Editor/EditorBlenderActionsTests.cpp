@@ -211,6 +211,9 @@ TEST_SUITE("Editor.UI.BlenderActions")
 		REQUIRE(blender.WaitFor("NewAnimation.Arrived"));
 		CHECK(GetText("NewAnimation.Arrived") == "Sidestep");
 		CHECK_FALSE(UI::ItemProbe::Find("NewAnimation.Note.unused"));
+		// It was to be a step, and an arm has no feet to step with: the button says why it cannot.
+		REQUIRE(blender.WaitFor("NewAnimation.UseForMovement"));
+		CHECK_FALSE(IsEnabled("NewAnimation.UseForMovement"));
 		// Play shows it: the dialog goes, and the Scene view says what plays and ends it.
 		REQUIRE(editor.Click("NewAnimation.Play"));
 		REQUIRE(blender.WaitUntilGone("NewAnimation.Arrived"));

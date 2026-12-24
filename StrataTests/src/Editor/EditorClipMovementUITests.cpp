@@ -6,6 +6,7 @@
 
 #include "Editor/AnimationGraphNavigation.h"
 #include "Editor/EditorNotifications.h"
+#include "Editor/PlayerStrafe.h"
 #include "Panels/AnimationGraphPanel.h"
 #include "UI/ItemProbe.h"
 
@@ -15,6 +16,7 @@
 #include <Strata/Animation/Graph/AnimationGraphData.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
+#include <Strata/Core/FileSystem.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
@@ -61,6 +63,7 @@ namespace
 		std::string error;
 		const std::filesystem::path project = CopySampleProject("ThirdPerson", &error);
 		REQUIRE_MESSAGE(!project.empty(), error);
+		MakeOlderThirdPerson(project);
 		WriteRobotClips(project, { CreateRobotGait("StrafeLeft", { .Velocity = glm::vec2(2.5f, 0.0f), .Lift = 0.4f }), CreateMirroredClip("StrafeRight", "StrafeLeft"),
 			CreateRobotGait("Unfinished", { .Velocity = glm::vec2(2.5f, 0.0f), .Lift = 0.4f, .Cut = 0.7f }) });
 		return project;
@@ -208,6 +211,9 @@ TEST_SUITE("Editor.UI.AnimationGraph.Movement")
 		for (int way = 0; !isHinted() && std::chrono::steady_clock::now() < deadline; way++)
 			walk(0.5f, way % 8 < 4 ? -ahead : ahead, way % 8 < 4 ? -ahead : ahead);
 		CHECK(isHinted());
+		// With what to do about it: lines only, as the test took the sample's player off the character.
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.Strafe.Update").has_value());
+		CHECK(UI::ItemProbe::Find("AnimationGraph.Strafe.ShowLines").has_value());
 		const uint64_t toast = findToast();
 		CHECK(toast != 0);
 		// It stays after the game, whose mouse the person needs back first, and leads to the graph.
@@ -224,6 +230,59 @@ TEST_SUITE("Editor.UI.AnimationGraph.Movement")
 		editor.Run("animgraph.setNodeProperties", { { "controller", graph.ToString() }, { "node", "WalkClip" }, { "properties", { { "MatchGroundSpeed", 2.9 } } } });
 		editor.Frames(3);
 		CHECK_FALSE(isHinted());
+	}
+
+	TEST_CASE("The robot's tab uses its new clips, and says what a player that always turns needs: today's script, or lines and the action Aim")
+	{
+		EditorOptions options;
+		options.ProjectPath = MakeProject();
+		const std::filesystem::path code = options.ProjectPath / "Scripts" / "ThirdPersonPlayer.cpp";
+		HarnessEditor editor({ ImVec2(1600.0f, 1200.0f), 1.0f }, options);
+		OpenCourse(editor);
+		const AssetHandle robot = editor.Context().GetAssetManager()->FindAssetByPath("Models/Robot/RobotExpressive.glb");
+		REQUIRE(editor.Context().SetInspectedAsset(robot));
+		editor.Layer->GetPanels().Focus(EditorPanels::c_AssetInspector);
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Note.unused.use").has_value(); }));
+		CHECK(ProbeText("AssetInspector.Note.unused").find("StrafeLeft") != std::string::npos);
+		editor.Frames(3);
+		REQUIRE(editor.Click("AssetInspector.Note.unused.use"));
+		const std::string popup = "AssetInspector.Note.unused.use";
+		REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find(popup + ".Result").has_value(); }));
+		// Both sides at once, and not the clip that does not repeat.
+		CHECK(ProbeText(popup + ".Result").find("StrafeLeft plays while the character moves left") != std::string::npos);
+		CHECK(ProbeText(popup + ".Result").find("StrafeRight plays while the character moves right") != std::string::npos);
+		CHECK(ProbeText(popup + ".Result").find("Unfinished") == std::string::npos);
+		// The note has only that one now, which nothing said is a step, and the popup stays.
+		REQUIRE(editor.FramesUntil([&]() { return !UI::ItemProbe::Find(popup).has_value(); }));
+		CHECK(UI::ItemProbe::Find(popup + ".Result").has_value());
+
+		// The lines first, as for a script somebody changed.
+		REQUIRE(UI::ItemProbe::Find(popup + ".Strafe.Update").has_value());
+		REQUIRE(editor.Click(popup + ".Strafe.ShowLines"));
+		REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find(popup + ".Strafe.Copy").has_value(); }));
+		editor.Frames(3);
+		CHECK(ProbeText(popup + ".Strafe.Where").find("at the end of OnUpdate in Scripts/ThirdPersonPlayer.cpp (the class ThirdPersonPlayer)") != std::string::npos);
+		REQUIRE(editor.Click(popup + ".Strafe.Copy"));
+		CHECK(std::string(ImGui::GetClipboardText()) == std::string(PlayerStrafe::c_Lines));
+		REQUIRE(editor.Click(popup + ".Strafe.AddAim"));
+		REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find(popup + ".Strafe.HasAim").has_value(); }));
+		CHECK(ProbeText(popup + ".Strafe.HasAim").find("Mouse/Right, Gamepad/LeftTrigger+") != std::string::npos);
+		REQUIRE(editor.Click(popup + ".Strafe.Close"));
+		REQUIRE(editor.FramesUntil([&]() { return !UI::ItemProbe::Find(popup + ".Strafe.Copy").has_value(); }));
+
+		// One click for the sample's own.
+		const std::optional<std::string> before = FileSystem::ReadText(code);
+		REQUIRE(editor.Click(popup + ".Strafe.Update"));
+		REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find(popup + ".Strafe.Ready").has_value(); }));
+		CHECK(ProbeText(popup + ".Strafe.Ready").find("while Aim is held") != std::string::npos);
+		CHECK_FALSE(UI::ItemProbe::Find(popup + ".Strafe.ShowLines").has_value());
+		CHECK(FileSystem::ReadText(code) != before);
+		editor.Run("edit.undo");
+		CHECK(FileSystem::ReadText(code) == before);
+		REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find(popup + ".Strafe.Update").has_value(); }));
+		// The graph is a click away.
+		REQUIRE(editor.Click(popup + ".ShowGraph"));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AnimationGraph.Show.AnimationGraphProperties").has_value(); }));
 	}
 
 	TEST_CASE("Use for Movement tells why it cannot, asks which graph when several could take the clip, and refuses it twice")

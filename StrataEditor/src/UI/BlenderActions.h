@@ -15,6 +15,8 @@ namespace Strata
 	class EditorContext;
 	class EditorShell;
 	class Entity;
+	class UseForMovementButton;
+	struct EditorPanelContext;
 	struct AssetMetadata;
 
 	// What the editor offers for a character's clips and Blender, the same in every menu: the Content Browser, the Asset tab, the
@@ -38,9 +40,10 @@ namespace Strata
 		// `unavailable`: BlenderBridge::DescribeUnavailable, `mirrored`: whether the clip follows another one; the tab keeps both.
 		void DrawButtons(EditorContext& context, EditorShell& shell, const AssetMetadata& asset, const std::string& unavailable, bool mirrored);
 		// A model's notes (BlenderBridge::GetNotes), a line each with its buttons, recorded as "<probe>.<id>[.<button>]". `unused`: with
-		// the one about clips nothing uses yet, which a place that is about one clip says for itself. Returns the id of the button that
-		// was chosen, empty for none.
-		std::string DrawNotes(EditorContext& context, EditorShell& shell, AssetHandle model, std::string_view probe, bool unused = true);
+		// the one about clips nothing uses yet, which a place that is about one clip says for itself; `movement` adds Use for Movement to
+		// it ("<probe>.unused.use") while some of them step, and says what it did. Returns the id of the button that was chosen, empty
+		// for none.
+		std::string DrawNotes(EditorPanelContext& context, AssetHandle model, std::string_view probe, bool unused = true, UseForMovementButton* movement = nullptr);
 		// Whether the clip plays on the character in the scene now (clip.play).
 		bool IsPlaying(const EditorContext& context, AssetHandle clip);
 		// Plays the clip, or stops it when it plays.

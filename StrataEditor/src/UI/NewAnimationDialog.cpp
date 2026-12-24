@@ -369,7 +369,7 @@ namespace Strata
 		{
 			ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
 			// That nothing uses the clip yet is said once the dialog is closed; here it has its own Play.
-			if (BlenderActions::DrawNotes(context.Context, *context.Shell, m_Model, "NewAnimation.Note", false) == "leave" && m_Phase == Phase::Posing)
+			if (BlenderActions::DrawNotes(context, m_Model, "NewAnimation.Note", false) == "leave" && m_Phase == Phase::Posing)
 				ImGui::CloseCurrentPopup();
 			ImGui::PopTextWrapPos();
 		}
@@ -378,8 +378,27 @@ namespace Strata
 			PlaceButtons(width, { "Close" });
 		else
 		{
-			PlaceButtons(width, { play.c_str(), "Close" });
-			if (UI::DialogButton("NewAnimation.Play", play.c_str(), true, !context.Context.IsPlaying()))
+			// The clip and its mirrored one, until something uses them.
+			std::vector<AssetHandle> made;
+			for (const AssetHandle unused : context.Context.GetBlenderBridge().GetUnusedClips(context.Context, m_Model))
+			{
+				const std::optional<AssetMetadata> metadata = assets.GetMetadata(unused);
+				if (unused == clip || (m_Mirror && metadata && metadata->Name == m_MirrorName))
+					made.push_back(unused);
+			}
+			const UseForMovementButton::Stepping stepping = UseForMovementButton::FindStepping(context.Context, m_Model, made);
+			const bool canMove = !stepping.Clips.empty();
+			if (canMove || !stepping.Reason.empty())
+			{
+				PlaceButtons(width, { "Use for Movement", play.c_str(), "Close" });
+				if (UI::DialogButton("NewAnimation.UseForMovement", "Use for Movement", canMove, canMove))
+					m_UseForMovement.Start(context, stepping.Clips);
+				UI::ItemTooltip(UseForMovementButton::GetTooltip(stepping.Reason));
+				ImGui::SameLine();
+			}
+			else
+				PlaceButtons(width, { play.c_str(), "Close" });
+			if (UI::DialogButton("NewAnimation.Play", play.c_str(), !canMove, !context.Context.IsPlaying()))
 			{
 				context.Shell->PlayClip(clip);
 				ImGui::CloseCurrentPopup();
@@ -387,6 +406,8 @@ namespace Strata
 			UI::ItemTooltip(context.Context.IsPlaying() ? "Stop the game first" : "Play it on the character in the Scene view, and close this");
 			ImGui::SameLine();
 		}
+		if (m_UseForMovement.DrawPopup(context, "NewAnimation.UseForMovement"))
+			ImGui::CloseCurrentPopup();
 		if (UI::DialogButton("NewAnimation.Close", "Close", false)
 			|| (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)))
 		{
