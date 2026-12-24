@@ -378,6 +378,21 @@ namespace Strata
 		return true;
 	}
 
+	void AssetManagerBase::KeepLoadedAssets(std::span<const AssetHandle> handles)
+	{
+		if (handles.empty())
+			return;
+		std::scoped_lock<std::mutex> lock(m_Mutex);
+		for (const AssetHandle handle : handles)
+		{
+			if (!handle.IsValid())
+				continue;
+			const auto it = m_Entries.find(handle);
+			if (it != m_Entries.end() && it->second.Loaded)
+				TouchLocked(it->second);
+		}
+	}
+
 	Ref<Asset> AssetManagerBase::PeekLoadedAsset(AssetHandle handle) const
 	{
 		std::scoped_lock<std::mutex> lock(m_Mutex);
