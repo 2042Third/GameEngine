@@ -117,8 +117,8 @@ namespace Strata
 		};
 		struct Run;
 
-		// Writes the job's file and starts Blender; false, with the reason, when it cannot.
-		bool Start(Run& run, std::string* outError);
+		// On an I/O thread: writes the job's file and starts Blender, or says in the run why it cannot.
+		static void Start(Run& run, const std::filesystem::path& userResources);
 		void CollectOutput();
 		BlenderJobResult MakeResult(BlenderJobOutcome outcome, std::string message);
 		void Finish(BlenderJobResult result);

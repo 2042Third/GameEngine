@@ -48,7 +48,10 @@ def open_file(path):
     try:
         bpy.ops.wm.open_mainfile(filepath=path, use_scripts=False, load_ui=False)
     except RuntimeError as error:
-        raise Refusal("Blender %d.%d cannot open the file: %s" % (*bpy.app.version[:2], str(error).strip())) from error
+        # What Blender says ("Error: File format is not supported in file '<path>'") goes to the log: the path is that of Strata's copy.
+        print(str(error).strip(), flush=True)
+        raise Refusal("Blender %d.%d cannot open the file: it is damaged, or no Blender file. Save it again in Blender, or bring back an earlier version "
+            "(Blender keeps the one before as .blend1)." % bpy.app.version[:2]) from error
     if tuple(bpy.data.version[:2]) > bpy.app.version[:2]:
         raise Refusal("The file was saved by Blender %d.%d, and Strata uses Blender %d.%d. Choose the newer one in Preferences > Blender."
             % (*bpy.data.version[:2], *bpy.app.version[:2]))
@@ -350,6 +353,30 @@ def new_curve(bag, path, index, group):
     curve = bag.fcurves.new(path, index=index)
     curve.group = bag.groups.get(group) or bag.groups.new(group)
     return curve
+
+
+def rest_as_model(armature, action, moved):
+    """In a file whose bones rest elsewhere than the model's joints (strata_rules.check_skeleton's `moved`), what an action does not key
+    would stand where the file's bones rest: it gets one key where the model's joint does. What it keys is measured from the bone above
+    and holds as it is."""
+    slot = find_slot(armature, action)
+    keyed = {(curve.data_path, curve.array_index) for curve in slot_curves(action, slot)}
+    bag = next(strip.channelbag(slot, ensure=True) for layer in action.layers for strip in layer.strips if strip.type == "KEYFRAME")
+    frame = whole_range(action)[0]
+    for joint, (rest, wanted) in moved.items():
+        bone = armature.pose.bones[joint]
+        location, rotation, scale = (to_matrix(rest).inverted() @ to_matrix(wanted)).decompose()
+        if bone.rotation_mode == "QUATERNION":
+            turn = "rotation_quaternion", rotation
+        elif bone.rotation_mode == "AXIS_ANGLE":
+            turn = "rotation_axis_angle", (rotation.angle, *rotation.axis)
+        else:
+            turn = "rotation_euler", rotation.to_euler(bone.rotation_mode)
+        for path, values in (("location", location), turn, ("scale", scale)):
+            path = 'pose.bones["%s"].%s' % (bpy.utils.escape_identifier(joint), path)
+            for index, value in enumerate(values):
+                if (path, index) not in keyed:
+                    new_curve(bag, path, index, joint).keyframe_points.insert(frame, value)
 
 
 def make_clip(armature, name, numbers):

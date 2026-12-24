@@ -3,10 +3,12 @@
 
 Job: {"source": the .blend, "folder": where the clips go, "rate": the frames a second Strata recorded (absent: the file's own),
 "joints": [{"name", "parent", "translation", "rotation", "scale"}] of the model's skeleton (absent: every bone that deforms),
-"known": [{"key", "action", "fingerprint"}] of the clips Strata has, "actions": only these (absent: all), "all": also unchanged ones}.
+"known": [{"key", "action", "fingerprint"}] of the clips Strata has, "actions": only these (absent: all), "all": also unchanged ones,
+"otherRest": also a file whose bones rest elsewhere than the model's joints, as one that Blender's importer made with Guess Original Bind
+Pose on: what a clip does not key then stands where the model's joints rest}.
 Result: {"rate", "fileRate", "savedBy", "clips": [{"action", "key", "fingerprint", "cyclic", "frames", "changed", "file", "bytes"}] ("file"
-and "bytes" of the exported ones), "wholeObject": actions that move the armature and none of its bones, "leftOut": joints Blender
-keeps as objects, which a clip cannot carry}."""
+and "bytes" of the exported ones), "wholeObject": [{"action", "fingerprint"}] of actions that move the armature and none of its bones, "leftOut": joints Blender
+keeps as objects, which a clip cannot carry, "restsElsewhere": the bones that rest elsewhere, in words, "" without any}."""
 import os
 import sys
 
@@ -58,7 +60,8 @@ def refuse_scripted_drivers(reach):
             % strata_rules.listed(described))
 
 
-def export_clip(armature, action, target, rate):
+def export_clip(armature, action, target, rate, whole=False):
+    """`whole`: also what stands still. Blender leaves out channels that stay at the file's own rest."""
     scene = bpy.context.scene
     strata_blender.assign(armature, action)
     first, last = strata_blender.whole_range(action)
@@ -70,7 +73,7 @@ def export_clip(armature, action, target, rate):
         bpy.ops.export_scene.gltf(filepath=target, export_format="GLB", use_selection=True, export_animation_mode="ACTIONS",
             export_anim_single_armature=False, export_force_sampling=True, export_anim_slide_to_zero=True, export_def_bones=True,
             export_reset_pose_bones=True, export_frame_range=False, export_optimize_animation_keep_anim_armature=False,
-            export_optimize_animation_size=True, export_yup=True, export_extras=False)
+            export_optimize_animation_size=not whole, export_yup=True, export_extras=False)
         exported = strata_gltf.Model(target)
         if armature.name not in exported.names:
             raise RuntimeError("Blender wrote %s without its rig" % action.name)
@@ -117,22 +120,31 @@ def export(job):
         "cyclic": bool(action.use_cyclic), "frames": list(strata_blender.whole_range(action))} for action in actions]
     unchanged = strata_rules.find_unchanged(clips, job.get("known", []))
     select_armature(armature)
-    left_out, checked = [], False
+    left_out, moved, checked = [], {}, False
     objects = {other.name: other.parent_bone if other.parent == armature and other.parent_type == "BONE" else "" for other in bpy.data.objects}
     for number, (action, clip) in enumerate(zip(actions, clips)):
         clip["changed"] = clip["action"] not in unchanged
         if not (clip["changed"] or job.get("all")) or clip["action"] not in job.get("actions", [clip["action"]]):
             continue
         clip["file"] = os.path.join(job["folder"], "%d.glb" % number)
-        exported = export_clip(armature, action, clip["file"], rate)
-        clip["bytes"] = os.path.getsize(clip["file"])
+        if checked and moved:
+            strata_blender.rest_as_model(armature, action, moved)
+        exported = export_clip(armature, action, clip["file"], rate, bool(moved))
         if joints is not None and not checked:
-            problems, left_out = strata_rules.check_skeleton(joints, exported, set(deforming), objects)
+            problems, left_out, moved = strata_rules.check_skeleton(joints, exported, set(deforming), objects)
+            if moved and not job.get("otherRest"):
+                problems.append(strata_rules.describe_moved(moved))
             if problems:
-                raise strata_blender.Refusal("The skeleton in the Blender file is not the model's any more: %s." % "; ".join(problems))
+                raise strata_blender.Refusal("The skeleton in the Blender file is not the model's: %s." % "; ".join(problems))
+            if moved:
+                strata_blender.rest_as_model(armature, action, moved)
+                export_clip(armature, action, clip["file"], rate, True)
             checked = True
+        clip["bytes"] = os.path.getsize(clip["file"])
     return {"rate": rate, "fileRate": file_rate, "savedBy": list(bpy.data.version), "clips": clips,
-        "wholeObject": [action.name for action in strata_blender.object_actions(armature)], "leftOut": left_out}
+        "wholeObject": [{"action": action.name, "fingerprint": reach.fingerprint(action, rig)} for action in strata_blender.object_actions(armature)],
+        "leftOut": left_out,
+        "restsElsewhere": strata_rules.describe_moved(moved) if moved else ""}
 
 
 if __name__ == "__main__":

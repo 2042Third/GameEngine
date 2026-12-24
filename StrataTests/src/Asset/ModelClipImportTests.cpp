@@ -33,6 +33,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -918,6 +919,24 @@ TEST_SUITE("Asset.ModelClips")
 		CHECK(GltfImporter::HasCamerasOrLights(project.Manager->GetImportRecord(project.Model).value()));
 	}
 
+	TEST_CASE("An import knows whether a model has bones to pose, and the Blender file its clips come from")
+	{
+		ScopedJobSystem jobs;
+		nlohmann::json document = Tests::CreateSkinnedArmDocument();
+		ArmProject project("ModelClipBones", ToBytes(document));
+		CHECK(GltfImporter::HasBones(project.Manager->GetImportRecord(project.Model).value()));
+		CHECK(GltfImporter::FindBlend(project.Manager->GetImportRecord(project.Model).value()).empty());
+		ModelClipFile file;
+		file.Blend = "Arm.blend";
+		project.WriteClips(file);
+		project.Refresh();
+		CHECK(GltfImporter::FindBlend(project.Manager->GetImportRecord(project.Model).value()) == "Arm.blend");
+		// Animated nodes without a skin are no bones, whether the file has a mesh or not.
+		project.Write("Arm.gltf", ToBytes(RemoveMesh(document)));
+		project.Refresh();
+		CHECK_FALSE(GltfImporter::HasBones(project.Manager->GetImportRecord(project.Model).value()));
+	}
+
 	TEST_CASE("Changing clips keeps the model's meshes, materials, textures and the model itself loaded, and only clips look changed")
 	{
 		ScopedJobSystem jobs;
@@ -1049,6 +1068,79 @@ TEST_SUITE("Asset.ModelClips")
 
 		REQUIRE(project.Manager->DeleteAsset(copy, &error));
 		CHECK_FALSE(FileSystem::Exists(project.Assets / "Copies/Limb (1).gltf.stkeys"));
+	}
+
+	TEST_CASE("The link to a Blender file goes on naming the same file when the model or its folder moves")
+	{
+		ScopedJobSystem jobs;
+		ArmProject project("ModelClipLinkMoves");
+		ModelClipFile file;
+		file.Blend = "Arm.blend";
+		file.Clips.push_back(CreateBlenderClip("Nod", "Nod", CreateClipKeys("Nod")));
+		project.WriteClips(file);
+		project.Write("Arm.blend", { 1 });
+		project.Refresh();
+		const std::vector<uint8_t> original = FileSystem::ReadBytes(project.Assets / "Arm.gltf.stkeys").value();
+		std::string error;
+		// What the import knows, and the file beside the model at that place.
+		const auto readLink = [&](const std::string& path)
+		{
+			REQUIRE(Tests::WaitUntil([&]() { project.Manager->Update(); return !project.Manager->HasPendingImports(); }, std::chrono::milliseconds(15000)));
+			const std::string link = GltfImporter::FindBlend(project.Manager->GetImportRecord(project.Model).value());
+			CHECK(ModelClipFile::Deserialize(FileSystem::ReadBytes(project.Assets / (path + ".stkeys")).value()).value().Blend == link);
+			CHECK(project.ListClips() == "Wave=Wave Reach=Reach Nod=Nod");
+			return link;
+		};
+		const auto move = [&](const std::string& to) { REQUIRE_MESSAGE(project.Manager->MoveAsset(project.Model, to, &error), error); };
+		const auto moveFolder = [&](const std::string& from, const std::string& to) { REQUIRE_MESSAGE(project.Manager->MoveFolder(from, to, &error), error); };
+		move("Limb.gltf");
+		CHECK(readLink("Limb.gltf") == "Arm.blend");
+		move("Heroes/Big/Arm.gltf");
+		CHECK(readLink("Heroes/Big/Arm.gltf") == "../../Arm.blend");
+		// Its folder moves without the file, then with it.
+		moveFolder("Heroes", "Characters/New/Heroes");
+		CHECK(readLink("Characters/New/Heroes/Big/Arm.gltf") == "../../../../Arm.blend");
+		moveFolder("Characters/New/Heroes", "Heroes");
+		REQUIRE(FileSystem::Rename(project.Assets / "Arm.blend", project.Assets / "Heroes" / "Arm.blend"));
+		file.Blend = "../Arm.blend";
+		project.WriteClips(file, "Heroes/Big/Arm.gltf.stkeys");
+		project.Refresh();
+		moveFolder("Heroes", "Things");
+		CHECK(readLink("Things/Big/Arm.gltf") == "../Arm.blend");
+		moveFolder("Things", "Heroes");
+		// Back where it was, byte for byte: undoing a move leaves nothing changed.
+		REQUIRE(FileSystem::Rename(project.Assets / "Heroes" / "Arm.blend", project.Assets / "Arm.blend"));
+		file.Blend = "../../Arm.blend";
+		project.WriteClips(file, "Heroes/Big/Arm.gltf.stkeys");
+		project.Refresh();
+		move("Arm.gltf");
+		CHECK(readLink("Arm.gltf") == "Arm.blend");
+		CHECK(FileSystem::ReadBytes(project.Assets / "Arm.gltf.stkeys") == original);
+
+		// Another program moves the model alone, then both files.
+		const auto moveOutside = [&](const std::string& from, const std::string& to)
+		{
+			REQUIRE(FileSystem::CreateDirectories((project.Assets / to).parent_path()));
+			for (const char* extension : { "", ".meta" })
+				REQUIRE(FileSystem::Rename(project.Assets / (from + extension), project.Assets / (to + extension)));
+		};
+		moveOutside("Arm.gltf", "One/Arm.gltf");
+		project.Manager->Scan();
+		project.Refresh();
+		CHECK(readLink("One/Arm.gltf") == "../Arm.blend");
+		moveOutside("One/Arm.gltf", "Two/Deep/Arm.gltf");
+		REQUIRE(FileSystem::Rename(project.Assets / "Arm.blend", project.Assets / "Two" / "Arm.blend"));
+		project.Manager->Scan();
+		project.Refresh();
+		CHECK(readLink("Two/Deep/Arm.gltf") == "../Arm.blend");
+
+		// Damaged keys would be lost by writing the file again: it stays as it is.
+		std::vector<uint8_t> damaged = FileSystem::ReadBytes(project.Assets / "Two/Deep/Arm.gltf.stkeys").value();
+		damaged.back() ^= 0xFF;
+		project.Write("Two/Deep/Arm.gltf.stkeys", damaged);
+		project.Refresh();
+		move("Arm.gltf");
+		CHECK(FileSystem::ReadBytes(project.Assets / "Arm.gltf.stkeys") == damaged);
 	}
 
 	TEST_CASE("A model moved outside the editor takes its clips along")
@@ -1203,6 +1295,32 @@ TEST_SUITE("Asset.ModelClips")
 		std::optional<std::vector<uint8_t>> read;
 		REQUIRE(companion->Read(read));
 		CHECK(read == bytes);
+		// A program that reads the file for a moment, as virus scanners do, does not keep it from being written.
+		{
+			std::ifstream reader(companion->GetPath(), std::ios::binary);
+			REQUIRE(reader);
+			std::thread closes([&reader]()
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds(80));
+				reader.close();
+			});
+			const bool written = companion->Write(bytes, bytes, &error);
+			closes.join();
+			CHECK_MESSAGE(written, error);
+		}
+#if defined(ST_PLATFORM_WINDOWS)
+		// One that never lets go does, and the file stays as it was. (Elsewhere a file that is read can be replaced.)
+		{
+			std::ifstream reader(companion->GetPath(), std::ios::binary);
+			REQUIRE(reader);
+			std::vector<uint8_t> other = bytes;
+			other.push_back('\n');
+			CHECK_FALSE(companion->Write(other, bytes, &error));
+			CHECK_MESSAGE(error.find("Could not write 'Arm.gltf.stkeys'") != std::string::npos, error);
+		}
+		REQUIRE(companion->Read(read));
+		CHECK(read == bytes);
+#endif
 		// Another program's change is imported by the watcher.
 		file.Clips[0].Name = "Bow";
 		project.WriteClips(file);

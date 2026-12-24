@@ -143,6 +143,10 @@ namespace Strata
 		// Makes only the sub-assets of IsFromCompanions, exactly as Import makes them, with CompanionWarnings and the companions
 		// among the dependencies: what an import does when nothing but a companion changed. The rest of the result is ignored.
 		virtual bool ImportCompanions(const ImportContext& context, ImportResult& result, std::string* outError) const;
+		// The contents of a companion whose source moves from one place to another (whole paths), where they name files relative to
+		// the source; nothing: they stay as they are. `findMoved`: where a file is after the move, by its place before.
+		virtual std::optional<std::vector<uint8_t>> MoveCompanion(std::string_view extension, std::span<const uint8_t> bytes, const std::filesystem::path& from,
+			const std::filesystem::path& to, const std::function<std::filesystem::path(const std::filesystem::path&)>& findMoved) const;
 
 		// About the memory an import of the source takes at its peak, in bytes, from its first bytes, its size and its
 		// settings, and what else of it or of the files it names the estimate reads (ReadEstimateBytes; reading a file's

@@ -329,13 +329,15 @@ namespace Strata
 			const AnimationNodeDescriptor* descriptor = registry.Find(graphNode.Type);
 			node.Title = !graphNode.Name.empty() ? graphNode.Name : descriptor ? descriptor->DisplayName : graphNode.Type;
 			node.BaseTitle = node.Title;
-			for (size_t property = 0; descriptor && graphNode.Name.empty() && property < descriptor->Properties.size() && property < graphNode.Properties.size();
+			for (size_t property = 0; descriptor && property < descriptor->Properties.size() && property < graphNode.Properties.size();
 				 property++)
 			{
 				const UUID* asset = std::get_if<UUID>(&graphNode.Properties[property]);
 				if (descriptor->Properties[property].Info.Type != PropertyType::Asset || !asset || !asset->IsValid())
 					continue;
-				node.TitleAsset = *asset;
+				node.Asset = *asset;
+				if (graphNode.Name.empty())
+					node.TitleAsset = *asset;
 				break;
 			}
 			if (descriptor)
@@ -1188,6 +1190,8 @@ namespace Strata
 			ImGui::TextDisabled("%s", node.IsComment ? "Comment" : node.Title.c_str());
 			UI::ItemProbe::Record("AnimationGraph.Menu.Header", true, 0, node.Id);
 			ImGui::Separator();
+			if (m_AssetMenu && node.Asset.IsValid())
+				m_AssetMenu(node.Asset);
 			if (node.HasDynamicInputs)
 			{
 				const AnimationNodeDescriptor* descriptor = registry.Find(node.Type);

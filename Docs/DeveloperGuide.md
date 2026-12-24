@@ -6741,15 +6741,15 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
 ### Blender
 
 People change animations in their own Blender: Strata makes a `.blend` of a model, opens it, and takes back the clips
-that changed. This is the part that finds Blender and runs scripts in it.
+that changed. The person's side is [Importing.md](Manual/Importing.md#animate-a-character-in-blender).
 
 - **Whose program.** Blender is always the person's: `STRATA_BLENDER` wins over their preference (`Editor.Blender`,
-  `{ "Program": path or "" }`), which wins over the newest one found (`BlenderPrograms::GetSource`). Projects cannot name
-  one, as they cannot name the external editor. A named program that does not work stays the one, with its `Problem`:
-  another Blender in its place would surprise. What a person types or pastes is cleaned first (`Blender::CleanProgram`:
-  Windows Explorer copies paths in quotes), and only a whole path or a bare name is kept (`Blender::IsLastingProgram`):
-  a relative path would let the folder Strata starts in choose what runs. The oldest is 4.5 LTS
-  (`Blender::c_OldestVersion`: slots and layers of actions).
+  `{ "Program": path or "", "TakeEverySave": bool }`), which wins over the newest one found
+  (`BlenderPrograms::GetSource`). Projects cannot name one, as they cannot name the external editor. A named program
+  that does not work stays the one, with its `Problem`: another Blender in its place would surprise. What a person types
+  or pastes is cleaned first (`Blender::CleanProgram`: Windows Explorer copies paths in quotes), and only a whole path
+  or a bare name is kept (`Blender::IsLastingProgram`): a relative path would let the folder Strata starts in choose
+  what runs. The oldest is 4.5 LTS (`Blender::c_OldestVersion`: slots and layers of actions).
 - **Finding it** (`Editor/Blender/BlenderProgram`). `Blender::GetUsualPlaces` looks at the program registered for
   `.blend` files (`Platform::FindAssociatedProgram`, Windows), PATH, `Program Files/Blender Foundation` and Steam;
   `Blender*.app` in the Applications folders; on Linux the desktop entry `blender --register` writes, `/opt/blender*`,
@@ -6774,7 +6774,8 @@ that changed. This is the part that finds Blender and runs scripts in it.
   (`STRATA-RESULT ` and JSON) and every file the answer names (`"file"` beside `"bytes"`) is there and whole; Blender
   alone also ends with 0 when it never ran the script. `{"refused": sentence}` is `Refused`, for the person to read. A
   waiting job is replaced by a newer one with the same `Key` and script, 120 seconds are the limit, and closing the
-  project cancels them all with every process they started.
+  project cancels them all with every process they started. An I/O thread makes the folder and the process: on the main
+  thread that was a frame of about 15 ms in a running game at every save in Blender.
 - **The scripts** (`Blender/`, copied beside the editor by the `StrataBlenderScripts` target;
   `EditorContext::GetBlenderScriptsDirectory`) are under **GPL-3.0-or-later**, as Blender asks of scripts that use
   `bpy`: the folder's `README.md` says so, `LICENSE` is the text, every file begins with its SPDX line and
@@ -6799,10 +6800,63 @@ that changed. This is the part that finds Blender and runs scripts in it.
   its tabs only once it drew it). It leaves a picture of each step in the kept folder's `shots`: look at them at 100%
   and at 150% (`--scale` multiplies the display's own). To run one script through the editor's job runner in a real
   Blender: `StrataTests --strata-test-helper=blender-job <blender> <script> <job.json>`.
+- **The bridge** (`Editor/Blender/BlenderBridge`, owned by `EditorContext`; main thread, all file work in I/O jobs) is
+  the way between a model and its `.blend`. `Edit` makes `<model>.blend` once (`strata_prepare.py`), names it in the
+  clips' file (`ModelClipFile::Blend`), opens the person's Blender with `strata_session.py`, or asks the window that is
+  open for a clip and frame. `Sync` looks at the file: it exports a copy (`strata_export.py`, only versions not known
+  yet: `BlenderLinkState::MakeKnown`), compares poses (`ClipPoses::Compare`), and writes the clips that changed through
+  `ModelClipEdit`, which imports them alone. Strata never writes a `.blend` that exists, and never trusts one:
+  - *The link* is text of the project, which may come from someone else, and Strata looks at the file as soon as the
+    project opens. So it is a relative path to a `.blend` without drive, host or device name (`ModelClipFile::IsLink`),
+    becomes a path only through `ModelClipFile::ResolveLink`, which refuses one that climbs to the top of the drive, and
+    is shown only with `Platform::ShowInFileManager`, never opened: `OpenWithDefaultApplication` would run a program a
+    project names. A file of the person's that no such link reaches (another drive) is named in the window's folder, on
+    this machine only, so linking it is no undo step.
+  - *By itself* it takes only a save whose SHA-256 the window it opened reported (`BlenderWindow::ReadSaved`, in the
+    person's private session folder), and only clips that window showed. A file from version control, another Blender or
+    a downloaded project waits for **Bring In**, and a `.blend` nobody linked starts nothing.
+  - Clips the window never showed, a changed frame rate, differences as small as the leg controls make, and versions the
+    person removed or went back from (`ModelClip::Declined`) are named, never applied.
+  - A linked file whose bones rest elsewhere (Blender's importer moves them by default: Guess Original Bind Pose) is
+    exported with `otherRest`: what a clip does not key stands where the model's joints rest. It is linked only when a
+    clip of the model is in it as it was, which shows that it is this character.
+  - Saves count while the editor is minimized or busy, and while the project is closed: the linked files' size and time
+    are looked at five times a second with a window, once a second without, and at project open. A save during a look
+    starts another. The window's word may come after the file: `c_WaitForWord`.
+  - What this machine knows of a file (`BlenderLinkState`) and a clip's last ten versions (`ModelClipHistory`) are in
+    `.strata/Blender/<handle>`: losing them only makes Strata ask more. Their text is untrusted, like the project's.
+  - That state belongs to the link's text, not to a path: it holds when the project is moved, cloned or spelled
+    otherwise, and it is replaced only once the clips' file was written (`Commit`), so a job that fails can run again.
+    An undone or replaced link is followed at once (`Follow`), and tasks in flight for the old one are dropped.
+  - A `.blend` stays where it is when its model moves: `GltfImporter::MoveCompanion` rewrites the relative link, for
+    `asset.move`, folder moves and their undo.
+  - A window is open only while its process lives *and* is as old as its `state.json` (`Platform::GetProcessAge`):
+    process numbers are used again.
+- **Notes.** What waits for the person is a `BlenderNote` with the commands that settle it (`GetNotes`, rebuilt when
+  something changed): lines of the model's Asset tab, `blender.status {asset}` and the New Animation dialog, until it is
+  settled. Their ids, for tests and other code: `working`, `lost`, `gone` (`make`), `rate` (`keep`, `use`), `changed`
+  (`bringIn`), `unsaved.<key>` (`again`, `leave`), `newInFile`, `replaces` and `small` (`bringIn`, `leave`),
+  `wholeObject` (`leave`), `missing` (`remove.<key>`, `keep`), `unused` (`play.<key>`, three at most). What is left
+  (`blender.sync {leave}`) stays silent until that version changes in Blender. "New, not used yet" (`GetUnusedClips`)
+  ends only when a scene or an asset uses the clip. A toast is one per character, replaced by the next, and its time
+  runs only while the editor is in front (`EditorNotification::WaitsForPerson`).
+- **Its commands:** `blender.edit`, `blender.newClip` (Session), `blender.link` (Edit, an undo step), `blender.sync`
+  (Edit without a step: a clip's versions are `blender.restore`'s), `blender.restore`, `clip.mirror`, `clip.play`. They
+  are deferred, answer when it is done, and refuse before anything is made. `blender.edit {open: false}` makes the file
+  without a window, for agents. `blender.edit` and `blender.newClip` are Session commands although they make the
+  `.blend` and note its link: they open a program for the person, which a replay of the journal must never do, and what
+  they write is made from the model and its clips. `clip.play {show}` also points the Scene view at the character; the
+  Scene view draws what plays with its Stop, and Escape there ends it (`viewport.cancelOperation`).
+- **Menus.** `UI/BlenderActions` draws the same items everywhere (Content Browser, Asset tab, Clip Timeline, a Clip
+  node, a character in the scene) and `UI/NewAnimationDialog` asks what a clip is for (kept: `BlenderBridge::GetUse`). A
+  model that cannot be posed keeps its items, greyed, with `BlenderBridge::DescribeUnavailable` as the reason.
 - **Tests:** `Editor.BlenderTools` (the search on machines made of files, jobs with the fake Blender),
-  `Editor.UI.BlenderPage`. The test process names a folder without a Blender in `STRATA_BLENDER_PLACES` (paths looked at
-  in place of the machine's usual places, separated as PATH's are), and so do scripted editors that must not run the
-  installed one; tests that need Blenders describe a machine (`BlenderMachine`, `EditorOptions::Blenders`).
+  `Editor.BlenderBridge` and `Editor.UI.BlenderActions` (the ways of a save, menus and dialogs; `Editor/FakeBlender`
+  plays the scripts' contracts on files that are JSON: `ChangeFakeBlend`, `SaveInFakeWindow`),
+  `EndToEnd.Recovery` (the built editor), `Editor.UI.BlenderPage`. The test process names a folder without a
+  Blender in `STRATA_BLENDER_PLACES` (paths looked at in place of the machine's usual places, separated as PATH's are),
+  and so do scripted editors that must not run the installed one; tests that need Blenders describe a machine
+  (`BlenderMachine`, `EditorOptions::Blenders`).
 
 ### Stepping a paused game
 

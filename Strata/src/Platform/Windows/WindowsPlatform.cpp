@@ -450,6 +450,63 @@ namespace Strata
 		return reinterpret_cast<INT_PTR>(result) > 32;
 	}
 
+	bool Platform::ShowInFileManager(const std::filesystem::path& path)
+	{
+		std::error_code error;
+		const std::filesystem::path absolute = std::filesystem::absolute(path, error).lexically_normal();
+		if (error || !std::filesystem::is_directory(absolute.parent_path(), error))
+			return false;
+		// SHOpenFolderAndSelectItems only ever opens the item's folder. A file that is gone leaves the folder to show.
+		const std::filesystem::path shown = std::filesystem::exists(absolute, error) ? absolute : absolute.parent_path();
+		const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+		bool opened = false;
+		if (PIDLIST_ABSOLUTE item = ILCreateFromPathW(shown.c_str()))
+		{
+			opened = SUCCEEDED(SHOpenFolderAndSelectItems(item, 0, nullptr, 0));
+			ILFree(item);
+		}
+		if (SUCCEEDED(initialized))
+			CoUninitialize();
+		return opened;
+	}
+
+	bool Platform::BringProcessToFront(uint32_t processId)
+	{
+		struct Search
+		{
+			DWORD Process = 0;
+			HWND Window = nullptr;
+			int64_t Area = 0;
+		} search;
+		search.Process = static_cast<DWORD>(processId);
+		EnumWindows([](HWND window, LPARAM parameter) -> BOOL
+		{
+			Search& found = *reinterpret_cast<Search*>(parameter);
+			DWORD owner = 0;
+			GetWindowThreadProcessId(window, &owner);
+			if (owner != found.Process || !IsWindowVisible(window) || GetWindow(window, GW_OWNER))
+				return TRUE;
+			// A minimized window is as large as it will be again.
+			WINDOWPLACEMENT placement = {};
+			placement.length = sizeof(placement);
+			if (!GetWindowPlacement(window, &placement))
+				return TRUE;
+			const RECT& area = placement.rcNormalPosition;
+			const int64_t size = static_cast<int64_t>(area.right - area.left) * (area.bottom - area.top);
+			if (size > found.Area)
+			{
+				found.Window = window;
+				found.Area = size;
+			}
+			return TRUE;
+		}, reinterpret_cast<LPARAM>(&search));
+		if (!search.Window)
+			return false;
+		if (IsIconic(search.Window))
+			ShowWindow(search.Window, SW_RESTORE);
+		return SetForegroundWindow(search.Window) != FALSE;
+	}
+
 	std::optional<std::filesystem::path> Platform::FindProgram(std::string_view program, std::vector<std::filesystem::path>* outSearched)
 	{
 		if (outSearched)
@@ -597,22 +654,23 @@ namespace Strata
 		return (static_cast<uint64_t>(creation.dwHighDateTime) << 32) | creation.dwLowDateTime;
 	}
 
-	std::optional<double> Platform::GetProcessUptime()
+	std::optional<double> Platform::GetProcessAge(uint32_t processId)
 	{
-		FILETIME creation = {};
-		FILETIME exit = {};
-		FILETIME kernel = {};
-		FILETIME user = {};
-		if (!GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user))
+		const std::optional<uint64_t> created = GetProcessStartTime(processId);
+		if (!created)
 			return std::nullopt;
 		// Both in 100 ns intervals of the system time.
 		FILETIME now = {};
 		GetSystemTimePreciseAsFileTime(&now);
-		const uint64_t created = (static_cast<uint64_t>(creation.dwHighDateTime) << 32) | creation.dwLowDateTime;
 		const uint64_t current = (static_cast<uint64_t>(now.dwHighDateTime) << 32) | now.dwLowDateTime;
-		if (current < created)
+		if (current < *created)
 			return std::nullopt;
-		return static_cast<double>(current - created) * 1e-7;
+		return static_cast<double>(current - *created) * 1e-7;
+	}
+
+	std::optional<double> Platform::GetProcessUptime()
+	{
+		return GetProcessAge(GetProcessID());
 	}
 
 	bool Platform::GenerateSecureRandom(std::span<uint8_t> buffer)

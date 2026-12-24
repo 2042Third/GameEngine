@@ -645,6 +645,8 @@ namespace Strata
 		void SetDependencies(SourceAsset& source, std::vector<std::string> dependencies); // Requires m_SourceMutex
 		// After a source moved from `from` with its companions: they are its dependencies where they are now. Requires m_SourceMutex.
 		void MoveCompanionDependencies(SourceAsset& source, const std::string& from);
+		// The manager wrote a companion itself: see m_AppliedCompanions. Main thread.
+		void MarkCompanionApplied(const std::filesystem::path& path);
 		std::vector<AssetHandle> GetDependents(const std::filesystem::path& absolutePath) const;
 		bool WriteMetaFile(const SourceAsset& source) const;
 		ImportRequest MakeImportRequest(const SourceAsset& source) const;
@@ -747,8 +749,8 @@ namespace Strata
 		mutable std::mutex m_SourceMutex;
 		std::unordered_map<AssetHandle, SourceAsset> m_Sources;      // Top-level assets
 		std::unordered_map<std::string, AssetHandle> m_SourcesByPath; // Relative path -> handle
-		// The state (size and time) in which ApplyCompanionWrite found the companions it imported, by relative path: the file
-		// watcher's report of the same write is no news.
+		// The state (size and time) in which ApplyCompanionWrite or a move left the companions it imported, by relative path: the
+		// file watcher's report of the same write is no news.
 		std::unordered_map<std::string, std::pair<uint64_t, int64_t>> m_AppliedCompanions;
 		std::unordered_map<std::string, std::vector<AssetHandle>> m_DependentsByPath; // Dependency key -> importing sources
 		uint32_t m_SourcesImporting = 0;                              // Sources with an ImportJob; guarded by m_SourceMutex

@@ -96,14 +96,19 @@ namespace Strata
 			std::string Count; // "16 (2 from Blender, 1 mirrored)"
 			std::vector<Row> Rows;
 			std::string Origin; // Of a clip kept beside its model: where it comes from and which file keeps it
+			AssetHandle Animated = UUID::Null(); // The model, when it has bones or clips (BlenderActions::FindModel)
+			std::string Unavailable;             // Why it cannot be edited in Blender (BlenderBridge::DescribeUnavailable)
+			bool Mirrored = false;               // A clip that follows another one
 		};
-		const ClipsView& GetClips(EditorAssetManager& assets, const AssetMetadata& metadata);
+		const ClipsView& GetClips(const EditorContext& context, EditorAssetManager& assets, const AssetMetadata& metadata);
 		// Whether a model's file holds only animations: it has no size, no preview and nothing to add to a scene.
-		bool IsAnimationsOnly(EditorAssetManager& assets, const AssetMetadata& metadata);
+		bool IsAnimationsOnly(const EditorContext& context, EditorAssetManager& assets, const AssetMetadata& metadata);
 		// What a file of clips alone is for, in place of the size of a model that draws something.
 		void DrawAnimationsOnly(const ClipsView& clips);
 		// A model's clips by name, each a link to the clip.
-		void DrawClips(EditorContext& context, const ClipsView& clips);
+		void DrawClips(EditorPanelContext& panelContext, const ClipsView& clips);
+		// What Blender offers a character, or a clip of one: buttons, and the notes that wait for the person (BlenderBridge).
+		void DrawBlender(EditorPanelContext& panelContext, EditorAssetManager& assets, const AssetMetadata& metadata);
 		const ModelSizeView& GetModelSize(EditorContext& context, EditorAssetManager& assets, AssetHandle handle);
 		// The row under Scale in a model's import settings: its size at the edited Scale (what Apply would make of it).
 		void DrawImportedSize(EditorContext& context, EditorAssetManager& assets, const AssetMetadata& metadata);
