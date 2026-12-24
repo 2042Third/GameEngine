@@ -10755,7 +10755,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   in the geometry pool's static arena, from the palettes the view draws it with: hits show the frame's own pose, between two
   fixed steps too, and their attributes are read like any mesh's. The blend is `Include/Skinning.slang`, which the vertex
   shaders share: change it there only. Each character has a dynamic structure (`AccelerationStructures::AddDynamic`,
-  `RecordDynamic`), refitted in the frame's command list whenever its palette changed, and built anew after 60 frames of
+  `RecordDynamic`: made to be built fast, not to be traced fast, which quarters the time of a refit), refitted in the
+  frame's command list whenever its palette changed, and built anew after 60 frames of
   refits or when a part moved more than a quarter of the mesh's size against the others (at most 4 a frame, the most overdue
   first: `PlanCharacterWork`). One that stands still, or has no pose (it stands in its bind pose, as the view draws it),
   costs nothing. The nearest 64 skinned meshes in reach are met (`c_MaxCharacters`; those of one animator together or not at

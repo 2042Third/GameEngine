@@ -5,6 +5,7 @@
 #include "Perf/PerfUtils.h"
 #include "Perf/RendererPerfUtils.h"
 #include "Perf/SceneGenerators.h"
+#include "Renderer/CharacterSceneTestUtils.h"
 #include "Renderer/GPUTestUtils.h"
 #include "Renderer/RaySceneTestUtils.h"
 #include "Renderer/RayTracingTestUtils.h"
@@ -21,6 +22,7 @@
 #include <Strata/Renderer/Mesh.h>
 #include <Strata/Renderer/MeshAccelerationStructures.h>
 #include <Strata/Renderer/MeshFactory.h>
+#include <Strata/Renderer/RayTracingCharacters.h>
 #include <Strata/Renderer/RayTracingData.h>
 #include <Strata/Renderer/RayTracingScene.h>
 #include <Strata/Renderer/Renderer.h>
@@ -318,7 +320,7 @@ namespace
 			profiler.EndFrame(0.001);
 			longest = std::max(longest, static_cast<double>(profiler.GetFrame(0).StageMs[stage]));
 			const SceneRendererStats& stats = renderer.GetStats();
-			ready = stats.RayTracingReady && stats.RayScene.MeshesWaiting == 0 && stats.RayScene.MaterialsWaiting == 0;
+			ready = stats.RayTracingReady && stats.RayScene.MeshesWaiting == 0 && stats.RayScene.MaterialsWaiting == 0 && stats.RayScene.Characters.Waiting == 0;
 		}
 		return longest;
 	}
@@ -573,6 +575,70 @@ TEST_SUITE("PerfGPU.RayTracing")
 				const double settled = GetStageMs("Render.RayScene", c_RaySceneFrames);
 				MESSAGE(key, ": ", settled, " ms on the main thread, at most ", longest, " ms while the structures were built");
 				return Perf::MetricValues { { key + ".CPU", settled }, { key + ".MaxFrameCPU", longest } };
+			});
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	// As many characters as rays meet, each posed anew in every frame: skinned, and refitted or built anew.
+	TEST_CASE("Sixty-four walking characters of 10,000 triangles are posed for rays within the time they may take")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		{
+			Perf::ScopedApplicationJobSystem jobs;
+			SceneTestAssets assets;
+			constexpr uint32_t c_Joints = 40;
+			constexpr float c_JointLength = 0.045f;
+			CharacterScene scene(assets, SkinSource(CreateSkinnedTube({ .Joints = c_Joints, .RingsPerJoint = 5, .Sides = 25, .JointLength = c_JointLength, .Radius = 0.15f })));
+			CHECK(scene.GetSource().Skinned->GetIndices().size() / 3 == 10'000);
+			Perf::AddCameraAndLight(scene.Contents);
+			for (uint32_t index = 0; index < RayTracingCharacters::c_MaxCharacters; index++)
+				scene.Add(glm::vec3(static_cast<float>(index % 8) * 1.5f - 5.25f, 0.0f, static_cast<float>(index / 8) * -1.5f));
+			const auto pose = [&](float time)
+			{
+				for (size_t index = 0; index < scene.Characters.size(); index++)
+					scene.SetPose(scene.Characters[index], SwayingChain(c_Joints, time + static_cast<float>(index), c_JointLength, 0.1f));
+			};
+			pose(0.0f);
+			SceneRenderOptions options;
+			options.RayTracing.Enabled = true;
+			const SceneCamera camera = GetPerspectiveCamera(glm::vec3(0.0f, 4.0f, 9.0f), glm::vec3(0.0f, 0.5f, -5.0f), 1000.0f);
+			const std::string key = "PerfGPU.RayTracing.Characters";
+			std::vector<std::string> keys = { key + ".CPU", key + ".Memory" };
+			if (Perf::MeasuresGPU())
+				keys.push_back(key + ".GPU");
+			Perf::CheckBudgetsConfirmed(keys, [&]
+			{
+				SceneRenderer renderer(Perf::MeasuredRendererSpecification());
+				renderer.SetViewportSize(1920, 1080);
+				SettleRayScene(gpu, renderer, scene.Contents, camera, options, std::chrono::seconds(2));
+				float time = 0.0f;
+				uint32_t builds = 0;
+				Perf::MeasureFrames(gpu, 60, c_RaySceneFrames, [&]
+				{
+					time += 1.0f / 60.0f;
+					pose(time);
+					REQUIRE(renderer.Render(scene.Contents, camera, nullptr, options));
+					CHECK(renderer.GetStats().RayScene.Characters.Skinned == RayTracingCharacters::c_MaxCharacters);
+					builds += renderer.GetStats().RayScene.Characters.Builds;
+				});
+				const RayCharacterStats& stats = renderer.GetStats().RayScene.Characters;
+				CHECK(stats.Characters == RayTracingCharacters::c_MaxCharacters);
+				CHECK(stats.Triangles == uint64_t(10'000) * RayTracingCharacters::c_MaxCharacters);
+				const double cpu = GetStageMs("Render.RayScene", c_RaySceneFrames);
+				const double gpuTime = GetStageMs("GPU.RayCharacters", c_RaySceneFrames);
+				const AccelerationStructureStats& structures = Renderer::GetAccelerationStructures()->GetStats();
+				const double memory = static_cast<double>(stats.VertexBytes + structures.StructureBytes) / c_BytesPerMiB;
+				MESSAGE(key, ": ", gpuTime, " ms on the GPU, the ray scene ", cpu, " ms on the main thread, ", builds, " built anew in ", c_RaySceneFrames + 60, " frames; vertices ",
+					static_cast<double>(stats.VertexBytes) / c_BytesPerMiB, " MiB, structures ", static_cast<double>(structures.StructureBytes) / c_BytesPerMiB, " MiB in ",
+					static_cast<double>(structures.HeldBytes) / c_BytesPerMiB, " MiB, scratch ", static_cast<double>(structures.ScratchBytes) / c_BytesPerMiB, " MiB");
+				Perf::MetricValues values = { { key + ".CPU", cpu }, { key + ".Memory", memory } };
+				if (gpu.GetDevice().GetInfo().SupportsTimestamps)
+					values[key + ".GPU"] = gpuTime;
+				return values;
 			});
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
