@@ -91,17 +91,21 @@ namespace Strata
 		return context.GetUndoStack().Execute(CreateScope<ProjectSettingsAction>(context, std::move(name), std::move(before), std::move(after)), outError);
 	}
 
+	Scope<EditorAction> CreateProjectSectionAction(EditorContext& context, std::string name, std::string section, nlohmann::json after, std::string* outError)
+	{
+		Project changed = *context.GetProject();
+		nlohmann::json before = changed.GetSettings().GetStoredEntry(section);
+		if (!changed.GetSettings().RestoreStoredEntry(section, after, context.GetSettingsRegistry(), outError) || !changed.MakeFileText(outError))
+			return nullptr;
+		return CreateScope<ProjectSettingsAction>(context, std::move(name), std::move(section), std::move(before), std::move(after));
+	}
+
 	bool ChangeProjectSection(EditorContext& context, std::string name, std::string section, nlohmann::json after, std::string* outError)
 	{
-		const Project& project = *context.GetProject();
-		nlohmann::json before = project.GetSettings().GetStoredEntry(section);
-		if (before == after)
+		if (context.GetProject()->GetSettings().GetStoredEntry(section) == after)
 			return true;
-		Project changed = project;
-		if (!changed.GetSettings().RestoreStoredEntry(section, after, context.GetSettingsRegistry(), outError) || !changed.MakeFileText(outError))
-			return false;
-		return context.GetUndoStack().Execute(CreateScope<ProjectSettingsAction>(context, std::move(name), std::move(section), std::move(before), std::move(after)),
-			outError);
+		Scope<EditorAction> action = CreateProjectSectionAction(context, std::move(name), std::move(section), std::move(after), outError);
+		return action && context.GetUndoStack().Execute(std::move(action), outError);
 	}
 
 }

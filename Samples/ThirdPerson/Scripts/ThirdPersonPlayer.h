@@ -7,13 +7,14 @@
 
 // The player, on the "Player" entity (a CharacterController whose child "Robot" is the animated model), driven by the
 // project's input actions (the Gameplay map of its settings): it walks where the camera looks (Move: WASD, the arrow
-// keys or the left stick), runs while Run (Shift, the right bumper) is held, jumps (Jump: Space, gamepad A) with a
+// keys or the left stick), runs while Run (Shift, the right bumper) is held, faces where the camera looks and steps to
+// the side and back while Aim (the right mouse button, the left trigger) is held, jumps (Jump: Space, gamepad A) with a
 // short coyote time after leaving a ledge, waves (Wave: 1) and gives a thumbs up (ThumbsUp: 3) on the ground, also while it
 // walks or runs (an upper-body layer of the robot's graph), dances (Dance: 2) while it stands until it moves, and lands
 // with a sound. Its animation graph reads Speed, Grounded (which also turns the feet's IK on), Jump, Dance, Wave and
-// ThumbsUp. It goes back to its last checkpoint ("Checkpoint1", "Checkpoint2"... markers it reached) when it falls off the
-// islands or with Respawn (R). In the attract mode it walks itself along the "AttractPoint1", "AttractPoint2"...
-// markers.
+// ThumbsUp; it finds out by itself which way the player moves. It goes back to its last checkpoint ("Checkpoint1",
+// "Checkpoint2"... markers it reached) when it falls off the islands or with Respawn (R). In the attract mode it walks
+// itself along the "AttractPoint1", "AttractPoint2"... markers.
 class ThirdPersonPlayer : public Strata::Script
 {
 public:
@@ -23,6 +24,8 @@ public:
 	float JumpSpeed = 5.5f;          // m/s up: about 1.5 m high
 	float CoyoteSeconds = 0.15f;     // A jump still counts this long after walking off a ledge
 	float TurnSpeed = 720.0f;        // Degrees per second the body turns toward where it walks
+	bool FaceCameraWhileAiming = true; // While Aim is held it faces where the camera looks and strafes
+	float StrafeSpeed = 1.9f;        // m/s while it aims
 	float FallHeight = -15.0f;       // Below this height it is back at its last checkpoint
 	float AttractSpeed = 3.0f;       // How fast the attract mode walks
 	Strata::Entity Robot;            // The model with the Animator

@@ -24,6 +24,7 @@
 #include <cmath>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -46,11 +47,18 @@ namespace
 		EditorCommandRegistry Commands;
 		std::filesystem::path Project;
 
-		RobotHarness()
+		// `today`: the sample as it is, with its own steps to the side and back.
+		explicit RobotHarness(bool today = false)
 		{
 			std::string error;
 			Project = CopySampleProject("ThirdPerson", &error);
 			REQUIRE_MESSAGE(!Project.empty(), error);
+			if (today)
+			{
+				Run("project.open", { { "path", FileSystem::ToUTF8(Project) } });
+				return;
+			}
+			MakeOlderThirdPerson(Project);
 			WriteRobotClips(Project, { CreateRobotGait("StrafeLeft", { .Velocity = glm::vec2(2.5f, 0.05f), .Start = 0.3f, .Lift = 0.4f }),
 				CreateMirroredClip("StrafeRight", "StrafeLeft"), CreateRobotGait("Back", { .Velocity = glm::vec2(0.0f, -2.5f), .Lift = 0.4f }),
 				CreateRobotGait("Stride", { .Velocity = glm::vec2(0.0f, 3.9f), .Lift = 0.4f }) });
@@ -132,6 +140,53 @@ namespace
 			}
 		}
 		return nullptr;
+	}
+
+	bool HasParameter(const nlohmann::json& document, std::string_view name)
+	{
+		const nlohmann::json& parameters = document["Parameters"];
+		return std::any_of(parameters.begin(), parameters.end(), [name](const nlohmann::json& parameter) { return parameter["Name"] == name; });
+	}
+
+	// How fast the lower foot goes over the ground below a robot that moves this way (side to its right), on average.
+	float MeasureSlide(RobotHarness& harness, const nlohmann::json& document, float side, float forward)
+	{
+		GraphTestHarness graph = harness.Play(document);
+		graph.SetFloat("Speed", glm::length(glm::vec2(side, forward)));
+		if (HasParameter(document, "Side"))
+		{
+			graph.SetFloat("Side", side);
+			graph.SetFloat("Forward", forward);
+		}
+		constexpr float c_Step = 1.0f / 120.0f;
+		const std::vector<JointIndex> feet = { graph.GetSkeleton().FindJoint("Foot.L"), graph.GetSkeleton().FindJoint("Foot.R") };
+		REQUIRE(feet[0] != c_NoJoint);
+		REQUIRE(feet[1] != c_NoJoint);
+		std::vector<glm::mat4> model(graph.GetSkeleton().GetJointCount());
+		const auto place = [&](JointIndex foot)
+		{
+			graph.GetSkeleton().ComputeModelTransforms(graph.GetPose(), model);
+			return glm::vec3(model[foot][3]) * 0.4f;
+		};
+		for (float time = 0.0f; time < 1.0f; time += c_Step) // Into the state, and the eases
+			graph.Update(c_Step);
+		glm::vec2 covered(0.0f);
+		float seconds = 0.0f;
+		glm::vec3 last[2] = { place(feet[0]), place(feet[1]) };
+		for (float time = 0.0f; time < 2.0f; time += c_Step)
+		{
+			graph.Update(c_Step);
+			const glm::vec3 now[2] = { place(feet[0]), place(feet[1]) };
+			const size_t planted = now[0].y < now[1].y ? 0 : 1;
+			covered += glm::vec2(now[planted].x - last[planted].x, now[planted].z - last[planted].z);
+			seconds += c_Step;
+			last[0] = now[0];
+			last[1] = now[1];
+		}
+		// The foot goes back under the body as fast as the body goes on.
+		const glm::vec2 slide = covered / seconds + glm::vec2(-side, forward);
+		MESSAGE("Slide at ", side, " aside and ", forward, " ahead: ", glm::length(slide), " m/s; the foot covers ", -covered.x / seconds, " and ", covered.y / seconds);
+		return glm::length(slide);
 	}
 
 }
@@ -227,7 +282,12 @@ TEST_SUITE("Editor.ClipMovement")
 		RobotHarness harness;
 		const nlohmann::json original = harness.GetDocument();
 		harness.UseForMoving({ harness.FindClip("StrafeLeft"), harness.FindClip("StrafeRight"), harness.FindClip("Back") });
-		const nlohmann::json converted = harness.GetDocument();
+		// As the Blend1D did, the idle takes part in the steps' cycle here, and slows them (the next test has it as it is made).
+		nlohmann::json converted = harness.GetDocument();
+		nlohmann::json* blended = const_cast<nlohmann::json*>(FindNode(converted, "MoveBlend"));
+		REQUIRE(blended);
+		CHECK((*blended)["Properties"]["KeepStepPace"] == true);
+		(*blended)["Properties"]["KeepStepPace"] = false;
 		// The walk now plays at the rate its stride asks for, not at the hand-set one: apart from that nothing changed.
 		nlohmann::json adjusted = original;
 		for (const char* id : { "WalkClip", "RunClip" })
@@ -318,51 +378,22 @@ TEST_SUITE("Editor.ClipMovement")
 		const nlohmann::json before = harness.GetDocument();
 		harness.UseForMoving({ harness.FindClip("StrafeLeft"), harness.FindClip("StrafeRight"), harness.FindClip("Back") });
 		const nlohmann::json after = harness.GetDocument();
-		// How fast the lower foot goes over the ground below a robot that moves this way (side to its right), on average.
-		const auto measureSlide = [&](const nlohmann::json& document, float side, float forward)
-		{
-			GraphTestHarness graph = harness.Play(document);
-			graph.SetFloat("Speed", glm::length(glm::vec2(side, forward)));
-			if (&document == &after)
-			{
-				graph.SetFloat("Side", side);
-				graph.SetFloat("Forward", forward);
-			}
-			constexpr float c_Step = 1.0f / 120.0f;
-			const std::vector<JointIndex> feet = { graph.GetSkeleton().FindJoint("Foot.L"), graph.GetSkeleton().FindJoint("Foot.R") };
-			REQUIRE(feet[0] != c_NoJoint);
-			REQUIRE(feet[1] != c_NoJoint);
-			std::vector<glm::mat4> model(graph.GetSkeleton().GetJointCount());
-			const auto place = [&](JointIndex foot)
-			{
-				graph.GetSkeleton().ComputeModelTransforms(graph.GetPose(), model);
-				return glm::vec3(model[foot][3]) * 0.4f;
-			};
-			for (float time = 0.0f; time < 1.0f; time += c_Step) // Into the state, and the eases
-				graph.Update(c_Step);
-			glm::vec2 covered(0.0f);
-			float seconds = 0.0f;
-			glm::vec3 last[2] = { place(feet[0]), place(feet[1]) };
-			for (float time = 0.0f; time < 2.0f; time += c_Step)
-			{
-				graph.Update(c_Step);
-				const glm::vec3 now[2] = { place(feet[0]), place(feet[1]) };
-				const size_t planted = now[0].y < now[1].y ? 0 : 1;
-				covered += glm::vec2(now[planted].x - last[planted].x, now[planted].z - last[planted].z);
-				seconds += c_Step;
-				last[0] = now[0];
-				last[1] = now[1];
-			}
-			// The foot goes back under the body as fast as the body goes on.
-			const glm::vec2 slide = covered / seconds + glm::vec2(-side, forward);
-			MESSAGE("Slide at ", side, " aside and ", forward, " ahead: ", glm::length(slide), " m/s; the foot covers ", -covered.x / seconds, " and ", covered.y / seconds);
-			return glm::length(slide);
-		};
+		const auto measureSlide = [&harness](const nlohmann::json& document, float side, float forward) { return MeasureSlide(harness, document, side, forward); };
 		// No worse than the speed set by hand before. (A run has no planted foot most of the time.)
 		CHECK(measureSlide(after, 0.0f, 3.0f) < measureSlide(before, 0.0f, 3.0f) + 0.02f);
 		CHECK(measureSlide(after, -2.0f, 0.0f) < 0.2f);
 		CHECK(measureSlide(after, 2.0f, 0.0f) < 0.2f);
 		CHECK(measureSlide(after, 0.0f, -2.0f) < 0.2f);
+		// Slower than a clip's place it blends with Idle, whose slow cycle does not hold the steps up: the shorter steps cover the
+		// ground, where the blend by speed nearly stopped the legs and slid.
+		for (const float share : { 0.4f, 0.7f })
+		{
+			CAPTURE(share);
+			CHECK(measureSlide(before, 0.0f, 3.0f * share) > 2.0f * share);
+			CHECK(measureSlide(after, 0.0f, 3.0f * share) < 0.75f * share); // The walk itself: 0.68 at 3 m/s
+			CHECK(measureSlide(after, -2.0f * share, 0.0f) < 0.3f);
+			CHECK(measureSlide(after, 0.0f, -2.0f * share) < 0.3f);
+		}
 		// Between two of them their clips blend, never Idle: no pose of a standing robot while it moves.
 		const float unit = std::sqrt(0.5f);
 		for (const float speed : { 2.0f, 3.0f })
@@ -395,6 +426,32 @@ TEST_SUITE("Editor.ClipMovement")
 						CHECK(weights[source] < 1.0e-3f);
 				}
 			}
+		}
+	}
+
+	TEST_CASE("The sample's robot steps to the side and back over the ground, at the speed its player aims with and slower")
+	{
+		RobotHarness harness(true);
+		const nlohmann::json document = harness.GetDocument();
+		REQUIRE(HasParameter(document, "Side"));
+		CHECK((*FindNode(document, "MoveBlend"))["Properties"]["KeepStepPace"] == true);
+		// ThirdPersonPlayer::StrafeSpeed.
+		constexpr float c_StrafeSpeed = 1.9f;
+		for (const float speed : { c_StrafeSpeed, c_StrafeSpeed * 0.5f })
+		{
+			CAPTURE(speed);
+			// As the walk's do, which they were made from: the average takes in the moments a foot lands and leaves.
+			for (const glm::vec2 way : { glm::vec2(-1.0f, 0.0f), glm::vec2(1.0f, 0.0f), glm::vec2(0.0f, -1.0f), glm::vec2(0.0f, 1.0f) })
+				CHECK(MeasureSlide(harness, document, way.x * speed, way.y * speed) < 0.25f * speed);
+		}
+		// Its steps sound, as the walk's do.
+		for (const char* setup : { "StepLeft", "StepRight", "StepBack" })
+		{
+			const nlohmann::json clip = harness.Run("clip.analyze", { { "clip", std::string("Animations/Robot.") + setup + ".stclip" } });
+			CHECK(clip["steps"] == true);
+			const std::optional<std::string> content = FileSystem::ReadText(harness.Project / "Assets" / "Animations" / (std::string("Robot.") + setup + ".stclip"));
+			REQUIRE(content);
+			CHECK(content->find("Footstep") != std::string::npos);
 		}
 	}
 

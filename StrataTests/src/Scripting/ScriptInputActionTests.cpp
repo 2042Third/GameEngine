@@ -15,6 +15,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <initializer_list>
 #include <optional>
@@ -41,7 +42,8 @@ namespace
 					{ { "Name", "Jump" }, { "Kind", "Button" }, { "Bindings", { "Key/Space", "Gamepad/A" } } },
 					{ { "Name", "Steer" }, { "Kind", "Axis" }, { "Bindings", { "1D:Key/A,Key/D" } } },
 					{ { "Name", "Move" }, { "Kind", "Vector2" }, { "Bindings", { "2D:Key/W,Key/S,Key/A,Key/D", "Gamepad/LeftStick" } } },
-					{ { "Name", "Left" }, { "Bindings", { "Key/Q" } } } }) } },
+					{ { "Name", "Left" }, { "Bindings", { "Key/Q" } } },
+					{ { "Name", "Aim" }, { "Bindings", { "Mouse/Right" } } } }) } },
 				{ { "Name", "Vehicle" }, { "Enabled", false }, { "Actions", nlohmann::json::array({
 					{ { "Name", "Horn" }, { "Bindings", { "Key/H" } } } }) } } }) } };
 			std::string error;
@@ -144,6 +146,31 @@ namespace
 
 TEST_SUITE("Scripting.InputActions")
 {
+	TEST_CASE("The lines for a script whose character always turns face it where the camera looks while Aim is held")
+	{
+		ScriptActionsProject project;
+		ScopedScriptEngine engine(GetTestScriptModule(STRATA_TEST_SCRIPTS_API));
+		Scene scene;
+		Entity character = scene.CreateEntity("Character");
+		AddScriptEntry(character, "StrafeLines");
+		Entity camera = scene.CreateEntity("Camera");
+		camera.AddComponent<CameraComponent>().Primary = true;
+		// To the right and down: only the way over the ground counts.
+		camera.GetComponent<TransformComponent>().Rotation = glm::angleAxis(glm::radians(-90.0f), glm::vec3(0.0f, 1.0f, 0.0f)) * glm::angleAxis(glm::radians(-30.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+		camera.MarkModified<TransformComponent>();
+		scene.OnRuntimeStart();
+		const auto getForward = [&]() { return glm::vec3(scene.GetWorldTransform(character) * glm::vec4(0.0f, 0.0f, -1.0f, 0.0f)); };
+		const float side = std::sqrt(0.5f);
+		Step(scene);
+		CHECK(glm::length(getForward() - glm::vec3(-side, 0.0f, -side)) < 1.0e-3f);
+		Input::BeginFrame();
+		Input::ProcessMouseButton(Mouse::ButtonRight, true);
+		InputActions::Update();
+		scene.OnUpdateRuntime(1.0f / 60.0f);
+		CHECK(glm::length(getForward() - glm::vec3(1.0f, 0.0f, 0.0f)) < 1.0e-3f);
+		scene.OnRuntimeStop();
+	}
+
 	TEST_CASE("Scripts read actions through every host function")
 	{
 		ScriptActionsProject project;

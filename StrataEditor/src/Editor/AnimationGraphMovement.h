@@ -47,6 +47,8 @@ namespace Strata
 		{
 			std::vector<Clip> Clips;
 			std::string State;            // Id or name; "": the first state that blends by speed or direction, entry states before others
+			bool Strafes = false;         // The character's script moves it aside without turning it, while the player aims (PlayerStrafe)
+			bool Beside = false;          // A clip to the side or back leaves the one that steps that way already, at another pace
 			float CharacterScale = 0.0f;  // Of the entity that plays the graph; 0: not known, read off the graph's own speeds
 			// What the graph's Clip nodes name; nothing for what does not load.
 			std::function<std::optional<Clip>(AssetHandle)> Measure;
@@ -57,7 +59,8 @@ namespace Strata
 		// (x: to the character's right, y: forward, metres per second) and with Match Ground Speed, by two parameters that fill
 		// themselves with the character's motion. The first clip of a direction joins at the walk's pace (the slowest clip ahead),
 		// but at most twice and at least half its own. One that steps the way others do takes the place of the one whose own pace
-		// is within a quarter of its own, else it gets a place among them by its own pace: a jog between the walk and the run. In
+		// is within a quarter of its own, else it gets a place among them by its own pace: a jog between the walk and the run. To
+		// the side and back, where one clip steps already, a new one takes its place at any pace (Request::Beside keeps both). In
 		// a blend by direction the other clips keep what the person set. Any other graph stays as it is: the clips get a state of
 		// their own ("Moving") with such a blend, which the next clips join, in the first state machine or a new one.
 		// Refused: clips without steps, for another model (most joints they move are not the character's), already there.

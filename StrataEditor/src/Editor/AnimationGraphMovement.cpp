@@ -220,7 +220,11 @@ namespace Strata
 					if (!GoesAhead(AnimationGraphMovement::GetBlendPoint(clip.Facts->GroundVelocity, 1.0f)))
 						aside.push_back("'" + clip.Name + "'");
 				}
-				if (!aside.empty())
+				if (!aside.empty() && m_Request.Strafes)
+				{
+					m_Notes.push_back(fmt::format("In the game {} {} while Aim is held (Gameplay/Aim)", ListNames(aside), aside.size() == 1 ? "shows" : "show"));
+				}
+				else if (!aside.empty())
 				{
 					m_Notes.push_back(fmt::format("If the character's script always turns it to where it walks, {} never {}: it has to move without turning, for example "
 						"while it aims", ListNames(aside), aside.size() == 1 ? "shows" : "show"));
@@ -396,7 +400,6 @@ namespace Strata
 					NoteReplacement(*replaced, clip);
 					source.Replaces = replaced->Used.Name;
 					source.Node = replaced->Node;
-					source.Point = replaced->Point;
 					*replaced = std::move(source);
 				}
 				const auto* blend = m_Registry.Find(c_BlendByDirection);
@@ -417,6 +420,7 @@ namespace Strata
 			// Where a new clip goes: into the place of a clip that is the same one or steps the same way at nearly the same pace of its
 			// own (a run for a run), else to a place of its own. Among clips of its direction it plays at a rate like theirs, so that a
 			// jog lies between the walk and the run; the first of a direction goes at the walk's pace as far as its stride allows it.
+			// To the side and back a character has one step, not a walk and a run: there a new clip is a better one, at any pace.
 			bool FindPlace(Target& target, float pace, Source& source, Source*& outReplaced)
 			{
 				const Clip& clip = source.Used;
@@ -425,6 +429,8 @@ namespace Strata
 				const auto getOwnPace = [this](const Source& other) { return other.Used.Facts->GetGroundSpeed() * m_Scale; };
 				const Source* slower = nullptr;
 				const Source* faster = nullptr;
+				Source* sameWay = nullptr;
+				size_t sameWayCount = 0;
 				float nearest = c_SamePace;
 				for (Source& other : target.Sources)
 				{
@@ -439,10 +445,13 @@ namespace Strata
 								other.Used.Setup.empty() ? std::string() : fmt::format(" (through '{}')", other.Used.Setup)));
 						}
 						outReplaced = &other;
+						source.Point = other.Point;
 						return true;
 					}
 					if (CompareDirections(AnimationGraphMovement::GetBlendPoint(other.Used.Facts->GroundVelocity, 1.0f), way) < std::cos(glm::radians(c_SameWayDegrees)))
 						continue;
+					sameWay = &other;
+					sameWayCount++;
 					const float otherPace = getOwnPace(other);
 					if (const float apart = std::max(own / otherPace, otherPace / own); apart < nearest)
 					{
@@ -455,7 +464,17 @@ namespace Strata
 						faster = &other;
 				}
 				if (outReplaced)
+				{
+					source.Point = outReplaced->Point;
 					return !IsAsked(*outReplaced) || Fail(fmt::format("'{}' and '{}' step the same way: use one of them", outReplaced->Used.Name, clip.Name));
+				}
+				if (sameWayCount == 1 && !GoesAhead(way) && !m_Request.Beside && !IsAsked(*sameWay))
+				{
+					// Its own stride says where it goes, as if it were the first.
+					outReplaced = sameWay;
+					slower = nullptr;
+					faster = nullptr;
+				}
 
 				float placed = pace > 0.0f ? std::clamp(pace, own / c_PaceRange, own * c_PaceRange) : own;
 				if (slower && faster)
@@ -477,7 +496,7 @@ namespace Strata
 				if (replaced.Used.Played == clip.Played)
 					m_Notes.push_back(fmt::format("'{}' plays through its clip setup '{}' now", clip.Name, clip.Setup));
 				else
-					m_Notes.push_back(fmt::format("'{}' plays in place of '{}', which steps the same way at about the same pace", clip.Name, replaced.Used.Name));
+					m_Notes.push_back(fmt::format("'{}' plays in place of '{}', which steps the same way", clip.Name, replaced.Used.Name));
 				std::vector<std::string> lost;
 				for (const std::string& event : replaced.Used.Events)
 				{
@@ -638,6 +657,7 @@ namespace Strata
 					made->Position = blend->Position;
 					*blend = std::move(*made);
 					SetProperty(blend, "AllowLooping", loops);
+					SetProperty(blend, "KeepStepPace", true);
 				}
 				LinkMotion(graph, m_Side, target.Blend, "X", easeTime);
 				LinkMotion(graph, m_Forward, target.Blend, "Y", easeTime);
@@ -776,6 +796,7 @@ namespace Strata
 					return false;
 				// A blend for a single clip too: the next one joins it.
 				target.Blend = AddNode(m_Data.Graphs[target.Graph], "Movement", c_BlendByDirection);
+				SetProperty(FindNode(m_Data.Graphs[target.Graph], target.Blend), "KeepStepPace", true);
 				m_Side = GetFilledParameter(GraphParameterFill::SidewaysSpeed, "Side", {});
 				m_Forward = GetFilledParameter(GraphParameterFill::ForwardSpeed, "Forward", {});
 				AnimationFlowGraph& flow = m_Data.Graphs[target.Graph];

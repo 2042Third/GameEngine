@@ -2,6 +2,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/ExternalEditor.h"
+#include "Editor/PlayerStrafe.h"
 #include "Editor/ScriptEdit.h"
 #include "Editor/ScriptProject.h"
 #include "Editor/ScriptSources.h"
@@ -558,6 +559,45 @@ namespace Strata
 					return EditorCommandResult::Fail(error);
 				return EditorCommandResult::Ok({ { "file", file }, { "line", line }, { "column", column }, { "openedWith", how } });
 			}, EditorCommandKind::Session });
+
+		registry.Register({ "script.strafe",
+			"What the game's player needs so that it moves to the side and back without turning, and clips that step there show (animgraph.useClip): a "
+			"script that turns it by something else than its way, here while the input action Gameplay/Aim is held. Looks at the scripts on the "
+			"character of the edited scene that plays the controller, and on what is above it. Returns strafes (a script of it reads the action), "
+			"file (relative to the project; null when none was found), class and line (where the script turns the character), canUpdate (the file is "
+			"the Third-Person sample's player of an earlier release, unchanged: script.updatePlayer), hasAimMap and hasAimAction (inputActions.setAction "
+			"adds it) and lines (C++ for the end of the script's OnUpdate).",
+			ObjectSchema({ { "controller", AssetSchema("The animation graph controller the character plays: handle or path. Default: the sample's player script") } }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				if (!context.HasProject())
+					return EditorCommandResult::Fail("No project is open (project.open or project.create)");
+				CommandArguments arguments(parameters);
+				const AssetHandle controller = arguments.Has("controller") ? ResolveAsset(context, arguments, "controller", AssetType::AnimationController) : UUID::Null();
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				const PlayerStrafe strafe = PlayerStrafe::Find(context, controller);
+				const bool found = !strafe.File.empty();
+				return EditorCommandResult::Ok({ { "strafes", strafe.Strafes }, { "file", found ? nlohmann::json(strafe.File) : nlohmann::json(nullptr) },
+					{ "class", found ? nlohmann::json(strafe.Class) : nlohmann::json(nullptr) }, { "line", strafe.Line }, { "canUpdate", strafe.CanUpdate },
+					{ "hasAimMap", strafe.HasAimMap }, { "hasAimAction", strafe.HasAimAction }, { "lines", PlayerStrafe::c_Lines } });
+			}, EditorCommandKind::Query });
+
+		registry.Register({ "script.updatePlayer",
+			"Gives a project made from the Third-Person sample before its player strafed the sample's player script of today (ThirdPersonPlayer.h and "
+			".cpp) and the input action Gameplay/Aim (the right mouse button, the left trigger). Only when the files are, line endings aside, those a "
+			"release came with (script.strafe: canUpdate); a script somebody changed is refused and stays. One undo step; the old files also go to "
+			"the project's trash. play.start builds the scripts. Returns files (relative to the project).",
+			ObjectSchema({}),
+			[](EditorContext& context, const nlohmann::json&)
+			{
+				const std::string directory = context.HasProject() ? FileSystem::ToUTF8(context.GetProject()->GetScriptSourceDirectory().lexically_relative(context.GetProject()->GetProjectDirectory()))
+					: std::string();
+				std::string error;
+				if (!PlayerStrafe::Update(context, &error))
+					return EditorCommandResult::Fail(error);
+				return EditorCommandResult::Ok({ { "files", { directory + "/ThirdPersonPlayer.h", directory + "/ThirdPersonPlayer.cpp" } } });
+			} });
 
 		registry.Register({ "script.setExternalEditor",
 			"Sets the person's code editor, which script.open, the Problems panel and crash reports use: a command template such as "

@@ -586,7 +586,10 @@ which stays where it is when the model moves. `clip.play {clip, show: true}` let
 `clip.analyze {clip}` tells when a clip's feet land, which way it steps and the ground it covers. To let a character
 strafe, `animgraph.useClip {"controller": "Animations/Hero.stanimator", "clips": [<left>, <right>, <back>], "as":
 "Moving"}` with the character in the open scene turns its blend by speed into one by direction (read `notes` in the
-answer; `reached: false` means a new state that needs a transition). A controller is made and changed without writing
+answer; `reached: false` means a new state that needs a transition). To the sides and back a new clip replaces the one there
+(`beside: true` keeps both). A strafe also needs a script that moves the character without turning it: `script.strafe
+{controller?}` tells whether its script does and gives the lines to paste (they read the input action `Gameplay/Aim`), and
+`script.updatePlayer` gives a copy of the Third-Person sample whose player nobody changed today's one. A controller is made and changed without writing
 JSON files:
 
 ```text

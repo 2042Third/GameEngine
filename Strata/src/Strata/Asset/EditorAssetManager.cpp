@@ -362,6 +362,15 @@ namespace Strata
 				static_cast<unsigned>(date.day()), time.hours().count(), time.minutes().count(), time.seconds().count());
 		}
 
+		// A new folder of the trash, named after the time (made unique within a second).
+		std::filesystem::path FindFreeTrashEntry(const std::filesystem::path& trash, const std::string& timestamp)
+		{
+			std::filesystem::path entry = trash / FileSystem::FromUTF8(timestamp);
+			for (uint32_t attempt = 1; FileSystem::Exists(entry); attempt++)
+				entry = trash / FileSystem::FromUTF8(fmt::format("{}-{}", timestamp, attempt));
+			return entry;
+		}
+
 		// A file that lies where a companion of a source would come to lie when the source goes from `from` to `to`: it would become
 		// the source's.
 		std::optional<std::filesystem::path> FindCompanionInTheWay(const AssetImporter& importer, const std::filesystem::path& from, const std::filesystem::path& to)
@@ -5450,11 +5459,8 @@ namespace Strata
 			importer = m_Sources.at(it->second).Importer;
 		}
 
-		// A new folder of the trash, named after the time (made unique within a second).
 		const std::string timestamp = MakeTrashTimestamp();
-		std::filesystem::path entry = m_Specification.TrashDirectory / FileSystem::FromUTF8(timestamp);
-		for (uint32_t attempt = 1; FileSystem::Exists(entry); attempt++)
-			entry = m_Specification.TrashDirectory / FileSystem::FromUTF8(fmt::format("{}-{}", timestamp, attempt));
+		const std::filesystem::path entry = FindFreeTrashEntry(m_Specification.TrashDirectory, timestamp);
 		const std::filesystem::path stored = entry / c_TrashAssetsFolder / FileSystem::FromUTF8(relative);
 		const std::filesystem::path cache = entry / c_TrashCacheFolder;
 		if (!FileSystem::CreateDirectories(stored.parent_path()) || !FileSystem::CreateDirectories(cache))
@@ -5542,6 +5548,36 @@ namespace Strata
 		ST_CORE_INFO("Moved '{}' to the trash ({})", relative, FileSystem::ToUTF8(entry));
 
 		outTrashed = TrashedAssets { relative, folder, entry, std::move(handles) };
+		return true;
+	}
+
+	bool EditorAssetManager::KeepInTrash(const std::string& folder, const std::vector<std::filesystem::path>& files, std::string* outError)
+	{
+		if (m_Specification.TrashDirectory.empty())
+		{
+			if (outError)
+				*outError = "The project has no trash folder";
+			return false;
+		}
+		const std::string timestamp = MakeTrashTimestamp();
+		const std::filesystem::path entry = FindFreeTrashEntry(m_Specification.TrashDirectory, timestamp);
+		const std::filesystem::path kept = entry / FileSystem::FromUTF8(folder);
+		// The manifest is what the cleanup of the trash goes by.
+		const nlohmann::json manifest = { { "Format", "Trashed" }, { "Version", 1 }, { "Path", folder }, { "Folder", true }, { "Handles", nlohmann::json::array() }, { "Time", timestamp } };
+		bool written = FileSystem::CreateDirectories(kept) && FileSystem::WriteText(entry / c_TrashManifest, JsonUtils::Dump(manifest, 1, '\t'));
+		for (const std::filesystem::path& file : files)
+		{
+			std::error_code error;
+			written = written && std::filesystem::copy_file(file, kept / file.filename(), error);
+		}
+		if (!written)
+		{
+			FileSystem::Remove(entry);
+			if (outError)
+				*outError = fmt::format("The trash folder '{}' could not be written", FileSystem::ToUTF8(entry));
+			return false;
+		}
+		ST_CORE_INFO("Kept {} files in the trash ({})", files.size(), FileSystem::ToUTF8(entry));
 		return true;
 	}
 

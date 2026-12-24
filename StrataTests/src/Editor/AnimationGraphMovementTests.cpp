@@ -285,6 +285,33 @@ TEST_SUITE("Editor.Animation.Movement")
 		CHECK(Use(graph, clips.Ask({ Left, OtherWalk })).Error == "'Left' and 'OtherWalk' step the same way: use one of them");
 	}
 
+	TEST_CASE("To the side and back a clip of any pace takes the place of the one that steps there, unless both are to stay")
+	{
+		Clips clips;
+		const AnimationGraphData graph = MakeMachine("Move", Json::array({ StateJson("Move", BlendJson(c_Locomotion)) }));
+		const AnimationGraphData sides = *MustUse(graph, clips.Ask({ Short, Right })).Data;
+		// Its own stride says where it goes, not the place of the clip before.
+		const AnimationGraphEdit::Result better = MustUse(sides, clips.Ask({ Left }));
+		const std::map<uint64_t, glm::vec2> points = GetPoints(*better.Data);
+		CHECK(points.size() == 5);
+		CHECK_FALSE(points.contains(Short));
+		CheckPoint(points, Left, glm::vec2(-1.5f, 0.0f));
+		CheckPoint(points, Right, glm::vec2(1.5f, 0.0f));
+		CHECK(better.Value["clips"][0]["replaces"] == "Short");
+		CHECK(HasNote(better.Value, "'Left' plays in place of 'Short'"));
+		// The other way round it goes no further than twice its pace, and says so.
+		const AnimationGraphEdit::Result slower = MustUse(*better.Data, clips.Ask({ Short }));
+		CheckPoint(GetPoints(*slower.Data), Short, glm::vec2(-1.0f, 0.0f));
+		CHECK(HasNote(slower.Value, "The stride of 'Short' covers 1.00 m a second at twice its own pace"));
+
+		AnimationGraphMovement::Request request = clips.Ask({ Short });
+		request.Beside = true;
+		const std::map<uint64_t, glm::vec2> both = GetPoints(*MustUse(*better.Data, request).Data);
+		CHECK(both.size() == 6);
+		CheckPoint(both, Left, glm::vec2(-1.5f, 0.0f));
+		CHECK(both.contains(Short));
+	}
+
 	TEST_CASE("A clip setup takes the place of its clip, a bare clip not that of its setup, and lost events are told")
 	{
 		Clips clips;

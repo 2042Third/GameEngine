@@ -3341,7 +3341,8 @@ that runs in CI (`StrataTests/Editor/AnimationGraphCommands.json.in`, test `Stra
   step. A later pass replaced the shared `UpperBody` mask with a mask per gesture (`setBoneMask`, `BoneMask` nodes into
   the states' `LayerBoneMask`) and the gestures' transitions between states with any-state ones (`removeNodes`,
   `addTransition {anyState}`, `setTransition`).
-- **Parameters:** `Speed` (Float, the ground speed in m/s), `Grounded` (Bool, default true), `Jump`, `Wave` and
+- **Parameters:** `Speed` (Float, the ground speed in m/s), `Side` and `Forward` (Floats that fill themselves from the
+  character's motion, `AnimationParameterSource`), `Grounded` (Bool, default true), `Jump`, `Wave` and
   `ThumbsUp` (Triggers), `Dance` (Bool). Bone masks `WaveArm` (`Head`, `Shoulder.R`, the right arm and fingers) and
   `ThumbsUpArm` (`Head`, the right arm and fingers, `LowerArm.L`), weight 0 by default: a gesture takes only the joints
   its clip moves, since a joint the clip does not animate plays its rest pose and would pull the walking arm and torso
@@ -3350,9 +3351,15 @@ that runs in CI (`StrataTests/Editor/AnimationGraphCommands.json.in`, test `Stra
   (`Layer`, Overlay, no mask of its own: each gesture state gives its `LayerBoneMask`) is the `Gestures` machine, under
   a `FootIK` whose Enable is a `BoolParameter` of `Grounded`.
 - **Locomotion** (the machine `IAnimatorControl` and `animation.info` report: the Base comes before the layer). State
-  `Move` plays a `Blend1D` of three Clip nodes, Idle (0), Walking (3) and Running (6.5), over a `FloatEase` of `Speed`
-  (`EaseTime` 0.25 s, `InOutSine`), so walking and running blend by speed and their feet stay in step: the Blend1D moves
-  both clips through the blend of their `Feet` tracks. The Walking and Running Clips play at `Speed` 2 and 2.4 (the
+  `Move` plays a `Blend2D` by direction over `Side` and `Forward`: Idle in the center, Walking (3) and Running (6.5) ahead,
+  `StepLeft`, `StepRight` and `StepBack` around it, through their clip setups (`Robot.StepLeft.stclip`..., which
+  also raise `Footstep`), all in step through their `Feet` tracks and with `MatchGroundSpeed`. It was a `Blend1D` over a `FloatEase` of `Speed`
+  until one `animgraph.useClip {controller, clips: [the three], as: "Moving"}` turned it. The three clips are ordinary clips beside the
+  model (`RobotExpressive.glb.stkeys`; `StepRight` is a mirror clip), made from its Walking by turning and shortening the
+  feet's path and solving the legs, so the `.glb` stays the file its author published. A clip that ships in such a file is what
+  Blender made of it (saved once from a prepared `.blend`) and has a `Fingerprint`: without one, the first save of everyone's new
+  `.blend` asks whether to replace it. Their names leave those the New
+  Animation dialog proposes (`StrafeLeft`...) free. Walking and Running play at `Speed` 2 and 2.4 before the matching (the
   robot's clips are slow for the controller's 3 and 6.5 m/s), and Running's `StartSyncEventOffset` is 1 so that its
   cycle starts on the same foot as Walking's. `Jump` and `WalkJump` are entered from any state when the `Jump` trigger
   is set, with `Speed` below or above 0.1 (`ParameterConditions`), `OffsetTimeInSeconds` 0.12 and 0.1 s in (past the
@@ -3377,7 +3384,9 @@ that runs in CI (`StrataTests/Editor/AnimationGraphCommands.json.in`, test `Stra
   are IK controls, [Animation IK](#animation-ik)): `MaxStepDown` 1, `MaxPelvisDrop` 0.6, `PelvisSpeed` 2, `BlendInTime`
   0.15 and `BlendOutTime` 0.1 s, so it lets go in the air and takes hold on landing. `LockFeet` is off: the script moves
   the controller at its own speed, not by root motion, and locked feet would be dragged.
-- **Scripts** (`Samples/ThirdPerson/Scripts`): `ThirdPersonPlayer` sets `Speed` and `Grounded` every update, sets `Jump`
+- **Scripts** (`Samples/ThirdPerson/Scripts`): `ThirdPersonPlayer` turns the robot to where it walks, or, while `Gameplay/Aim`
+  is held (`FaceCameraWhileAiming`), to where the camera looks and moves it at most at `StrafeSpeed`, which is what strafing takes;
+  it sets `Speed` and `Grounded` every update, sets `Jump`
   when it jumps, `Wave` and `ThumbsUp` on the input actions `Gameplay/Wave` and `Gameplay/ThumbsUp` while grounded (also
   while walking or running; the field `Gestures` counts them) and holds `Dance` from the `Gameplay/Dance` action while
   standing until a move or a jump clears it; its field `AnimatorState` is the index of `GetCurrentState()` in
@@ -5121,6 +5130,8 @@ editor, previewed in the Scene view while the scene is edited.
   directory, whether scenes use scripts, why Play would build first, the external editor), `script.build {wait}`
   (deferred; fails with the first compiler errors), `script.reload`, `script.load {path}`, `script.init {example}`,
   `script.create {class, path?, template?: behaviour | empty, fields?, open?}` (a new class in the script directory),
+  `script.strafe {controller?}` and `script.updatePlayer` (whether the character's script lets it strafe, the lines that do, and the
+  sample's player of today for a copy whose player nobody changed: [Animation commands](#animation-commands)),
   `script.list` (the script directory's code and CMake files with the classes each registers: `Editor/ScriptSources`,
   `ListScriptSources`, without hidden folders and build trees), `script.open {file?, line?, column?}` (the external
   editor at a line: code, CMake and text files of the project or the engine only; without file the script directory),
@@ -6438,14 +6449,17 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   `StartSyncEventOffset` at the foot phase the others start with. The first clip of a direction joins at the walk's pace (the slowest clip ahead),
   at most twice and at least half its own at the character's scale (of an animator of the edited scene that plays the
   controller, else what the graph's own numbers say). One that steps the way others do (within 20 degrees) takes the
-  place of the one whose own pace is within a quarter of its own, else gets a place among them by its own pace. In a
+  place of the one whose own pace is within a quarter of its own, else gets a place among them by its own pace. To the
+  sides and back a new clip takes the place of the only one there whatever its pace, since a character has one speed there and a person who
+  makes such a clip means that one (`beside: true` keeps both). In a
   blend that goes by direction already the other clips keep what a person set. Clips of another file are taken when the
   character has at least half of the joints they move. A graph it does not understand stays as it is and gets the clips in
   a state of their own with such a blend, which later clips join (`added: false`; `reached: false` while no transition
   leads there); `notes` say what is left to do: directions without a clip, a stride that slides, lost events. The answer
   has the `state` and each clip's `node`, for a link to them. In the editor it is the button
   **Use for Movement** (`UI/UseForMovement`, one `UseForMovementButton` per place that shows such clips; disabled with the
-  reason for clips without steps).
+  reason for clips without steps): in the clip's menu and page, in the **New, not used yet** note and in the New Animation dialog once
+  the clip arrived (`FindStepping`: those of the listed clips that step).
 
   Measured on the robot (walk 3, run 6.5, sides and back 2 m/s): on the axes the planted foot goes with the ground. With
   two keys the character goes between two clips, and where the point is outside the hull the nearest edge plays. At 2 m/s
@@ -6576,6 +6590,16 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   `Editor/MovementHint` asks for it twice a second and keeps the answer after Stop, until the graph changes or the game
   plays again: a toast once per play with **Show the Graph**, and the banner of the Animation Graph panel (probe
   `AnimationGraph.AlwaysTurns`; only graphs whose blend has clips aside, `AnimationGraphMovement::StepsAside`).
+- **What to do about it** (`Editor/PlayerStrafe`, drawn by `UI/StrafeHelp` under the banner and in Use for Movement's answer):
+  `PlayerStrafe::Find` finds the script on the character that moves it, by reading the project's sources, and tells whether it
+  strafes already (it reads the action `Gameplay/Aim`). **Update the Player Script** (`script.updatePlayer`) is offered only while both
+  files of the Third-Person sample's player are byte for byte (line endings aside) those a release shipped
+  (`c_ReleasedPlayers`, FNV-1a hashes), and puts the installed sample's in their place with the action Aim, in one undo step,
+  the old ones also in the trash (`EditorAssetManager::KeepInTrash`). **When the sample's player changes, add the hashes of
+  the released files it replaces** and keep what the graph gives and takes the same (`Speed`, `Grounded`, the triggers), or
+  copies break. A script somebody changed is never touched: **Show Me the Lines** (`script.strafe`) shows
+  `PlayerStrafe::c_Lines`, which the test class `StrafeLines` holds letter for letter and the Manual prints
+  (`Editor.ClipMovement.Player` compares all three).
 - **Debug mode** (Esoterica's graph debugger): while the game plays, the animator selected (or the last one selected) that
   plays the shown controller is debugged (`AnimationDebugger::SetTarget`, every frame from the graph panels) and
   `AnimationGraphEditorState::GetDebugView` holds the update shown: the live one, a recorded one under review
@@ -6621,7 +6645,7 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
 ### Blender
 
 People change animations in their own Blender: Strata makes a `.blend` of a model, opens it, and takes back the clips
-that changed. The person's side is [Importing.md](Manual/Importing.md#animate-a-character-in-blender).
+that changed. The person's side is [AnimateInBlender.md](Manual/AnimateInBlender.md).
 
 - **Whose program.** Blender is always the person's: `STRATA_BLENDER` wins over their preference (`Editor.Blender`,
   `{ "Program": path or "", "TakeEverySave": bool }`), which wins over the newest one found

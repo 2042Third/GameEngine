@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Animation/WalkerTestUtils.h"
+#include "TestHelpers.h"
 
 #include <Strata/Asset/ModelClipFiles.h>
 #include <Strata/Core/Base64.h>
@@ -13,8 +14,10 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Strata::Tests
@@ -89,6 +92,29 @@ namespace Strata::Tests
 		clip.Origin = ModelClipOrigin::Mirror;
 		clip.MirrorOf = source;
 		return clip;
+	}
+
+	// Turns a copy of the Third-Person sample into one made with 0.10.0, whose robot does not strafe: its graph blends by speed,
+	// no clips lie beside its model, its player always turns to where it walks and the project has no action Aim.
+	inline void MakeOlderThirdPerson(const std::filesystem::path& sample)
+	{
+		const std::filesystem::path older = FileSystem::FromUTF8(STRATA_SOURCE_DIR) / "StrataTests" / "Editor" / "Fixtures" / "ThirdPerson-0.10.0";
+		for (const auto& [name, place] : { std::pair("Robot.stanimator", "Assets/Animations"), std::pair("ThirdPersonPlayer.h", "Scripts"), std::pair("ThirdPersonPlayer.cpp", "Scripts") })
+		{
+			const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(older / name);
+			REQUIRE(bytes);
+			REQUIRE(FileSystem::WriteBytes(sample / FileSystem::FromUTF8(place) / name, *bytes));
+		}
+		REQUIRE(FileSystem::Remove(sample / "Assets" / "Models" / "Robot" / "RobotExpressive.glb.stkeys"));
+		const std::filesystem::path project = sample / "ThirdPerson.stproj";
+		const std::optional<std::string> text = FileSystem::ReadText(project);
+		std::optional<nlohmann::json> document = text ? JsonUtils::Parse(*text) : std::nullopt;
+		REQUIRE(document);
+		size_t removed = 0;
+		for (nlohmann::json& map : document->at("Settings").at("Input.Actions").at("Value").at("Maps"))
+			removed += std::erase_if(map.at("Actions").get_ref<nlohmann::json::array_t&>(), [](const nlohmann::json& action) { return action.at("Name") == "Aim"; });
+		REQUIRE(removed == 1);
+		REQUIRE(FileSystem::WriteText(project, JsonUtils::Dump(*document, 1, '\t')));
 	}
 
 	// Puts clips beside the robot of a copy of the Third-Person sample.

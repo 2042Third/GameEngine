@@ -141,6 +141,27 @@ ST_SCRIPT_CLASS(CharacterMisuse)
 	ST_SCRIPT_FIELD(Done);
 }
 
+// The lines the editor gives for a script whose character always turns to where it walks (PlayerStrafe::c_Lines, which
+// Editor.ClipMovement.Player compares with these), after such a turn.
+class StrafeLines : public Script
+{
+public:
+	void OnUpdate(float) override
+	{
+		GetTransform().SetWorldRotation(glm::angleAxis(glm::radians(45.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+	// While Aim is held the character faces where the camera looks, so it steps to the side and back.
+	if (Strata::Input::IsActionDown("Gameplay/Aim"))
+	{
+		const glm::vec3 view = Strata::Scene::GetPrimaryCamera().GetTransform().GetForward();
+		GetTransform().SetWorldRotation(glm::angleAxis(glm::atan(-view.x, -view.z), glm::vec3(0.0f, 1.0f, 0.0f)));
+	}
+	}
+};
+
+ST_SCRIPT_CLASS(StrafeLines)
+{
+}
+
 // Walks its entity's character controller toward -Z while W is down and jumps when Space is pressed (Editor.Input's
 // input.sequence tests): input read in OnUpdate, as games read it.
 class KeyboardWalker : public Script
