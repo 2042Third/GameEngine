@@ -733,7 +733,7 @@ namespace Strata
 			const std::optional<uint32_t> graph = AnimationGraphEdit::FindGraph(edit.Data, owner);
 			if (!graph)
 				return nlohmann::json::array({ 0.0, 0.0 });
-			uint32_t dynamicInputs = descriptor.DynamicInputs ? descriptor.DynamicInputs->Min : 0;
+			uint32_t dynamicInputs = descriptor.DynamicInputs ? descriptor.DynamicInputs->GetInitialCount() : 0;
 			if (const auto value = node.find("DynamicInputs"); value != node.end())
 			{
 				if (value->is_number_unsigned())
@@ -861,7 +861,7 @@ namespace Strata
 					else
 						return edit.Fail(fmt::format("A {} node has no input that takes the output of '{}'", type, from));
 					// A dynamic input linked into: the node has it (one, unless dynamicInputs says how many).
-					const uint32_t inputs = descriptor->DynamicInputs ? descriptor->DynamicInputs->Min : 0;
+					const uint32_t inputs = descriptor->DynamicInputs ? descriptor->DynamicInputs->GetInitialCount() : 0;
 					if (!edit.Has("dynamicInputs") && !descriptor->FindInput(pin, inputs) && descriptor->FindInput(pin, 1))
 						node["DynamicInputs"] = 1;
 					link = { { "from", from }, { "to", id }, { "pin", std::move(pin) } };
@@ -1863,7 +1863,9 @@ namespace Strata
 			if (action == "setParameters")
 			{
 				return MakeObjectSchema({ { "parameters", { { "type", "array" }, { "items", { { "type", "object" } } },
-					{ "description", "Every parameter: [{\"Name\", \"Type\": \"Float\" | \"Bool\" | \"Trigger\" | \"ID\" | \"Vector\" | \"Target\", \"Default\", \"Group\"}]; "
+					{ "description", "Every parameter: [{\"Name\", \"Type\": \"Float\" | \"Bool\" | \"Trigger\" | \"ID\" | \"Vector\" | \"Target\", \"Default\", \"Group\", \"Fill\"}]; "
+						"Fill makes a Float fill itself with the character's motion while the game sets no value: \"ForwardSpeed\", \"SidewaysSpeed\" (right "
+						"positive) or \"Speed\", in metres per second; "
 						"properties must not name parameters that go (see clearUses)" } } },
 					{ "renamed", { { "type", "object" }, { "additionalProperties", { { "type", "string" } } },
 						{ "description", "Renamed parameters, {\"old name\": \"new name\"}: the properties naming an old name name the new one" } } },

@@ -1,11 +1,14 @@
 #include <doctest/doctest.h>
 
 #include "Animation/AnimationTestUtils.h"
+#include "Animation/RobotGaitKeys.h"
 #include "Animation/SkinnedGltf.h"
 #include "Strata/Animation/AnimationClip.h"
+#include "Strata/Animation/AnimationClipSetup.h"
 #include "Strata/Animation/AnimationComponents.h"
 #include "Strata/Animation/AnimationController.h"
 #include "Strata/Animation/AnimationControllerUpgrade.h"
+#include "Strata/Animation/ClipAnalysis.h"
 #include "Strata/Animation/ClipMirror.h"
 #include "Strata/Animation/Skeleton.h"
 #include "Strata/Asset/AssetManager.h"
@@ -30,6 +33,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -75,22 +79,6 @@ namespace
 		document["nodes"][0] = { { "name", "Arm" } };
 		document["nodes"][3]["name"] = bone;
 		return ToBytes(document);
-	}
-
-	// Appends floats to a glTF document, in a buffer of their own; the accessor.
-	size_t AddAccessor(nlohmann::json& document, const std::vector<float>& values, const char* type, size_t components)
-	{
-		const std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(values.data()), values.size() * sizeof(float));
-		document["buffers"].push_back({ { "byteLength", bytes.size() }, { "uri", "data:application/octet-stream;base64," + Base64::Encode(bytes) } });
-		document["bufferViews"].push_back({ { "buffer", document["buffers"].size() - 1 }, { "byteLength", bytes.size() } });
-		nlohmann::json accessor = { { "bufferView", document["bufferViews"].size() - 1 }, { "componentType", 5126 }, { "count", values.size() / components }, { "type", type } };
-		if (components == 1)
-		{
-			accessor["min"] = { values.front() };
-			accessor["max"] = { values.back() };
-		}
-		document["accessors"].push_back(std::move(accessor));
-		return document["accessors"].size() - 1;
 	}
 
 	// The arm's document with its nodes in the opposite order: the same skeleton, other indices.
@@ -465,6 +453,160 @@ TEST_SUITE("Asset.ModelClips")
 		CHECK(rest < 0.13f);
 	}
 
+	TEST_CASE("Clips from Blender and mirrored ones know the robot's steps, as its hand-made setups do, and its own clips stay silent")
+	{
+		ScopedJobSystem jobs;
+		const std::filesystem::path root = Tests::CreateTemporaryDirectory("ModelClipSteps");
+		std::string error;
+		const std::filesystem::path sample = Tests::CopySampleProject("ThirdPerson", &error);
+		REQUIRE_MESSAGE(!sample.empty(), error);
+		EditorAssetManagerSpecification specification;
+		specification.AssetDirectory = root / "Assets";
+		specification.CacheDirectory = root / "Cache";
+		specification.WatchFiles = false;
+		const std::filesystem::path model = specification.AssetDirectory / "Robot.glb";
+		const std::optional<std::vector<uint8_t>> robotBytes = FileSystem::ReadBytes(sample / "Assets" / "Models" / "Robot" / "RobotExpressive.glb");
+		REQUIRE(robotBytes);
+		REQUIRE(FileSystem::WriteBytes(model, *robotBytes));
+
+		// Beside the model: its walk as if it came from Blender, and the mirror images of its walk, its run and its wave.
+		ModelClipFile file;
+		file.Clips.push_back(CreateBlenderClip("Walk Again", "Walk Again", *robotBytes));
+		file.Clips.back().Action = "Walking";
+		for (const std::string source : { "Walking", "Running", "Wave" })
+		{
+			file.Clips.push_back(Tests::CreateMirroredClip(source + " Mirrored", source));
+		}
+		REQUIRE(FileSystem::WriteBytes(FileSystem::FromUTF8(FileSystem::ToUTF8(model) + ".stkeys"), file.Serialize()));
+		const Ref<EditorAssetManager> manager = CreateRef<EditorAssetManager>(specification);
+		manager->Scan();
+		const AssetHandle robot = manager->FindAssetByPath("Robot.glb");
+		REQUIRE(robot.IsValid());
+		const auto load = [&](const std::string& key) { return manager->LoadAssetSync(DeriveSubAssetHandle(robot, key)); };
+		const auto loadClip = [&](const std::string& name)
+		{
+			const Ref<AnimationClip> clip = std::dynamic_pointer_cast<AnimationClip>(load("Animation/" + name));
+			REQUIRE_MESSAGE(clip, name);
+			return clip;
+		};
+		const Ref<Skeleton> skeleton = std::dynamic_pointer_cast<Skeleton>(load("Skeleton"));
+		REQUIRE(skeleton);
+		const ClipAnalysis analysis(*skeleton);
+		CHECK(skeleton->GetJointName(analysis.GetLeftFoot()) == "Foot.L");
+		CHECK(skeleton->GetJointName(analysis.GetRightFoot()) == "Foot.R");
+
+		std::string stepping;
+		for (AssetHandle handle : manager->GetImportInfo(robot).SubAssets)
+		{
+			const std::optional<AssetMetadata> metadata = manager->GetMetadata(handle);
+			REQUIRE(metadata);
+			if (metadata->Type != AssetType::AnimationClip || GltfImporter::FindClipOrigin(manager->GetImportRecord(robot).value(), metadata->SubAssetKey) != ModelClipOrigin::Model)
+				continue;
+			const Ref<AnimationClip> clip = std::dynamic_pointer_cast<AnimationClip>(manager->LoadAssetSync(handle));
+			REQUIRE(clip);
+			CHECK(clip->GetFacts() == nullptr); // An existing game hears nothing new
+			CHECK(clip->GetSyncTrack().GetEventCount() == 1);
+			std::string reason;
+			if (analysis.Analyze(*clip, &reason))
+				stepping += (stepping.empty() ? "" : " ") + metadata->Name;
+			else
+				MESSAGE(metadata->Name, ": ", reason);
+		}
+		CHECK(stepping == "Running Walking");
+
+		// What the sample's setups mark by hand, around the loop: the footstep sounds, the landings, which lie a little later, and
+		// the walk's passing moments (the run's are marked by another rule, where the knees pass).
+		using Hand = std::tuple<std::string, std::string, bool>;
+		for (const auto& [name, document, passing] : { Hand("Walking", "Robot.Walk.stclip", true), Hand("Running", "Robot.Run.stclip", false) })
+		{
+			CAPTURE(name);
+			const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(sample / "Assets" / "Animations" / document);
+			REQUIRE(bytes);
+			const Ref<AnimationClipSetup> setup = AnimationClipSetup::Deserialize(*bytes, &error);
+			REQUIRE_MESSAGE(setup, error);
+			const Ref<AnimationClip> clip = loadClip(name);
+			const std::optional<ClipFacts> facts = analysis.Analyze(*clip);
+			REQUIRE(facts);
+			REQUIRE(facts->Feet.size() == 4);
+			for (const AnimationClipEvent& event : setup->GetData().FindSyncTrack()->Events)
+			{
+				if (!passing && (event.Foot == FootPhase::LeftFootPassing || event.Foot == FootPhase::RightFootPassing))
+					continue;
+				const auto mark = std::find_if(facts->Feet.begin(), facts->Feet.end(), [&event](const ClipFootMark& other) { return other.Phase == event.Foot; });
+				REQUIRE(mark != facts->Feet.end());
+				const float apart = std::abs(mark->Time - event.StartTime);
+				const std::string phase = FootPhaseToString(event.Foot);
+				CAPTURE(phase);
+				MESSAGE(name, " ", phase, ": measured ", mark->Time, ", by hand ", event.StartTime);
+				CHECK(std::min(apart, clip->GetDuration() - apart) < 0.085f);
+			}
+			const auto footsteps = std::find_if(setup->GetData().Tracks.begin(), setup->GetData().Tracks.end(), [](const AnimationEventTrack& track) { return track.Name == "Footsteps"; });
+			REQUIRE(footsteps != setup->GetData().Tracks.end());
+			REQUIRE(footsteps->Events.size() == 2);
+			for (const AnimationClipEvent& footstep : footsteps->Events)
+			{
+				float nearest = clip->GetDuration();
+				for (const ClipFootMark& mark : facts->Feet)
+				{
+					const float apart = std::abs(mark.Time - footstep.StartTime);
+					if (mark.Phase == FootPhase::LeftFootDown || mark.Phase == FootPhase::RightFootDown)
+						nearest = std::min({ nearest, apart, clip->GetDuration() - apart });
+				}
+				CHECK(nearest < 0.045f);
+			}
+			// It faces +z, at about 3.7 and 6.4 of its 4.4 unit tall figure's units per second.
+			CHECK(std::abs(facts->GroundVelocity.x) < 0.1f * facts->GroundVelocity.y);
+			MESSAGE(name, " covers ", facts->GetGroundSpeed(), " units per second");
+
+			// The mirror image lands the other foot at the same time and goes the same way on the other side.
+			const ClipFacts* mirrored = loadClip(name + " Mirrored")->GetFacts();
+			REQUIRE(mirrored);
+			CHECK(glm::length(mirrored->GroundVelocity - glm::vec2(-facts->GroundVelocity.x, facts->GroundVelocity.y)) < 0.02f * facts->GetGroundSpeed());
+			for (const ClipFootMark& mark : facts->Feet)
+			{
+				const FootPhase other = static_cast<FootPhase>((static_cast<int>(mark.Phase) + 2) % 4);
+				const auto image = std::find_if(mirrored->Feet.begin(), mirrored->Feet.end(), [other](const ClipFootMark& candidate) { return candidate.Phase == other; });
+				REQUIRE(image != mirrored->Feet.end());
+				CHECK(std::abs(image->Time - mark.Time) < 0.03f);
+			}
+		}
+
+		const Ref<AnimationClip> again = loadClip("Walk Again");
+		REQUIRE(again->GetFacts());
+		CHECK(*again->GetFacts() == *analysis.Analyze(*loadClip("Walking")));
+		CHECK(again->GetSyncTrack().GetEventCount() == 4);
+		CHECK(loadClip("Wave Mirrored")->GetFacts() == nullptr);
+	}
+
+	TEST_CASE("A clip from Blender starts at 0 wherever its action lies on the timeline")
+	{
+		ScopedJobSystem jobs;
+		ArmProject project("ModelClipStart");
+		const float duration = project.Load<AnimationClip>("Animation/Wave")->GetDuration();
+		const std::vector<uint8_t> keys = CreateClipKeys("Wave", 0, "Elbow", false);
+		nlohmann::json document = JsonUtils::Parse(std::string_view(reinterpret_cast<const char*>(keys.data()), keys.size())).value();
+		// Its 31 keys two seconds later.
+		std::vector<float> times;
+		for (int key = 0; key <= 30; key++)
+			times.push_back(2.0f + static_cast<float>(key) / 30.0f);
+		document["animations"][0]["samplers"][0]["input"] = Tests::AddGltfAccessor(document, times, "SCALAR", 1);
+		// The wrist joins half a second after the elbow.
+		const size_t joining = Tests::AddGltfAccessor(document, { 2.5f, 3.0f }, "SCALAR", 1);
+		const size_t moves = Tests::AddGltfAccessor(document, { 0.0f, 0.5f, 0.0f, 0.0f, 0.75f, 0.0f }, "VEC3", 3);
+		document["animations"][0]["samplers"].push_back({ { "input", joining }, { "output", moves }, { "interpolation", "LINEAR" } });
+		document["animations"][0]["channels"].push_back({ { "sampler", 1 }, { "target", { { "node", 4 }, { "path", "translation" } } } });
+		ModelClipFile file;
+		file.Clips.push_back(CreateBlenderClip("Late", "Wave", ToBytes(document)));
+		project.WriteClips(file);
+		project.Refresh();
+		const Ref<AnimationClip> late = project.Load<AnimationClip>("Animation/Late");
+		REQUIRE(late);
+		CHECK(late->GetTimes(late->GetChannels()[0]).front() == 0.0f);
+		CHECK(late->GetDuration() == doctest::Approx(duration));
+		REQUIRE(late->GetChannels().size() == 2);
+		CHECK(late->GetTimes(late->GetChannels()[1]).front() == doctest::Approx(0.5f));
+	}
+
 	TEST_CASE("Importing the clips alone leaves what importing the whole model makes")
 	{
 		ScopedJobSystem jobs;
@@ -589,8 +731,8 @@ TEST_SUITE("Asset.ModelClips")
 		// The elbow bent forward for the whole clip instead of waving sideways.
 		nlohmann::json document = RemoveMesh(Tests::CreateSkinnedArmDocument());
 		const float half = std::sqrt(0.5f);
-		const size_t times = AddAccessor(document, { 0.0f, 1.0f }, "SCALAR", 1);
-		const size_t values = AddAccessor(document, { half, 0, 0, half, half, 0, 0, half }, "VEC4", 4);
+		const size_t times = Tests::AddGltfAccessor(document, { 0.0f, 1.0f }, "SCALAR", 1);
+		const size_t values = Tests::AddGltfAccessor(document, { half, 0, 0, half, half, 0, 0, half }, "VEC4", 4);
 		document["animations"][0]["samplers"][0] = { { "input", times }, { "output", values }, { "interpolation", "LINEAR" } };
 		ModelClipFile file;
 		file.Clips.push_back(CreateBlenderClip("Wave", "Wave", ToBytes(document)));
@@ -669,8 +811,8 @@ TEST_SUITE("Asset.ModelClips")
 		ScopedJobSystem jobs;
 		const Tests::CubicTurn turn(true);
 		nlohmann::json document = Tests::CreateSkinnedArmDocument();
-		const size_t times = AddAccessor(document, turn.Times, "SCALAR", 1);
-		const size_t values = AddAccessor(document, turn.Values, "VEC4", 4);
+		const size_t times = Tests::AddGltfAccessor(document, turn.Times, "SCALAR", 1);
+		const size_t values = Tests::AddGltfAccessor(document, turn.Values, "VEC4", 4);
 		document["animations"][0]["samplers"][0] = { { "input", times }, { "output", values }, { "interpolation", "CUBICSPLINE" } };
 		ArmProject project("ModelClipNegated", ToBytes(document));
 		ModelClipFile file;
@@ -729,7 +871,7 @@ TEST_SUITE("Asset.ModelClips")
 		ScopedJobSystem jobs;
 		// Wave's key times do not increase, so it cannot be used: the model alone starts with Reach.
 		nlohmann::json document = Tests::CreateSkinnedArmDocument();
-		const size_t times = AddAccessor(document, std::vector<float>(31, 0.0f), "SCALAR", 1);
+		const size_t times = Tests::AddGltfAccessor(document, std::vector<float>(31, 0.0f), "SCALAR", 1);
 		document["animations"][0]["samplers"][0]["input"] = times;
 		ArmProject project("ModelClipDefault", ToBytes(document));
 		REQUIRE(project.ListClips() == "Reach=Reach");
@@ -785,7 +927,7 @@ TEST_SUITE("Asset.ModelClips")
 		document["materials"] = nlohmann::json::array({ { { "name", "Skin" }, { "pbrMetallicRoughness", { { "baseColorTexture", { { "index", 0 } } } } } } });
 		document["meshes"][0]["primitives"][0]["material"] = 0;
 		const size_t vertices = document["accessors"][0]["count"].get<size_t>();
-		document["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"] = AddAccessor(document, std::vector<float>(vertices * 2, 0.5f), "VEC2", 2);
+		document["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"] = Tests::AddGltfAccessor(document, std::vector<float>(vertices * 2, 0.5f), "VEC2", 2);
 		ArmProject project("ModelClipObjects", ToBytes(document));
 
 		std::vector<std::pair<AssetHandle, Ref<Asset>>> loaded = { { project.Model, project.Manager->LoadAssetSync(project.Model) } };

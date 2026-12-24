@@ -54,6 +54,21 @@ namespace Strata
 	constexpr uint32_t GraphParameterTypeBit(GraphParameterType type) { return 1u << static_cast<uint32_t>(type); }
 	constexpr uint32_t c_AnyGraphParameterType = 0x3F;
 
+	// What a Float parameter fills itself with while the game sets nothing: how the character moves, in metres per second as
+	// the animator's entity faces (a model faces +z, its left is +x), over the ground it stands on.
+	enum class GraphParameterFill : uint8_t
+	{
+		None = 0,
+		ForwardSpeed,  // Negative: backwards
+		SidewaysSpeed, // To the character's right; negative: left
+		Speed          // Over the ground, whichever way
+	};
+
+	const char* GraphParameterFillToString(GraphParameterFill fill);
+	std::optional<GraphParameterFill> GraphParameterFillFromString(std::string_view text);
+	// The value for a velocity (metres per second, in the entity's own axes).
+	float ComputeGraphParameterFill(GraphParameterFill fill, const glm::vec3& velocity);
+
 	// A translation, rotation and uniform scale (Esoterica's Transform): the graph's world transforms (the animator's entity,
 	// whose scale scales the model space poses are in) and root motion deltas (whose scale stays 1). With a scale of 1 every
 	// function gives what a rigid transform gives, bit for bit.

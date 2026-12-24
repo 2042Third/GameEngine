@@ -88,7 +88,8 @@ namespace Strata
 		// textures gray in their color channels stored as one channel. 13: KHR_materials_specular (the material's Specular).
 		// 14: IncludeNodes and ExcludeNodes. 15: skinned meshes' renderers receive no decals (MeshRendererComponent::ReceiveDecals).
 		// 16: clips beside the model (".stkeys"); cubic rotation keys on one side of the sphere.
-		uint32_t GetVersion() const override { return 16; }
+		// 18: clips beside the model start at 0 and know what their feet do (cooked clips version 2).
+		uint32_t GetVersion() const override { return 18; }
 		bool ReadsExternalFiles() const override { return true; }
 		// The URIs of the model's buffers and images that name files (data URIs and buffers in a .glb are no files); fails for
 		// URLs and absolute paths.

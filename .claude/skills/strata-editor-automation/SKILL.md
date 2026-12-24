@@ -576,9 +576,12 @@ its root entity is the animator (`Animator` component: `Skeleton`, `Controller`,
 joint (`AttachToJoint`). `animation.info {"asset": "Models/Hero.glb"}` lists the model's skeleton (joint names) and
 clips (handles, names, durations, origin; `clip.rename {clip, name}` names one without touching the model, `clip.remove`
 takes away one that `<model>.stkeys` beside the model added, or gives the model's own back; `origin` `Blender` or `Mirror`
-means that file made the clip, which plays instead of the model's own); `{"asset": <skeleton|clip|controller>}` describes one; `{"entity": "<id>"}` an
-animator, and while playing its current state, normalized time, blending and parameter values. A controller is made
-and changed without writing JSON files:
+means that file made the clip, which plays instead of the model's own); `clip.analyze {clip}` tells when a clip's feet
+land, which way it steps and the ground it covers; `{"asset": <skeleton|clip|controller>}` describes one; `{"entity": "<id>"}` an
+animator, and while playing its current state, normalized time, blending and parameter values. To let a character
+strafe, `animgraph.useClip {"controller": "Animations/Hero.stanimator", "clips": [<left>, <right>, <back>], "as":
+"Moving"}` with the character in the open scene turns its blend by speed into one by direction (read `notes` in the
+answer; `reached: false` means a new state that needs a transition). A controller is made and changed without writing JSON files:
 
 ```text
 animation.createController {"path": "Animations/Hero.stanimator",

@@ -153,6 +153,7 @@ namespace Strata::UI
 			};
 			bool showActivity = false;
 			bool showAsset = false;
+			bool showGraph = false;
 			bool showProblems = false;
 			bool showConsole = false;
 			bool recover = false;
@@ -160,6 +161,8 @@ namespace Strata::UI
 				showActivity = action(key + ".Activity", "Show in Activity");
 			if (notification.Asset.IsValid())
 				showAsset = action(key + ".Asset", "Show Asset");
+			if (notification.Graph.IsValid())
+				showGraph = action(key + ".Graph", "Show the Graph");
 			if (notification.ShowProblems)
 				showProblems = action(key + ".Problems", "Show Problems");
 			if (notification.ShowConsole)
@@ -190,13 +193,15 @@ namespace Strata::UI
 				shell.ShowActivity(notification.JournalEntry);
 			if (showAsset)
 				shell.ShowAsset(notification.Asset);
+			if (showGraph)
+				shell.ShowAnimationGraph(notification.Graph);
 			if (showProblems)
 				shell.ShowPanel(problemsPanel);
 			if (showConsole)
 				shell.ShowPanel(consolePanel);
 			if (recover)
 				shell.ShowRecoveryDialog();
-			if (close || showActivity || showAsset || showProblems || showConsole || recover)
+			if (close || showActivity || showAsset || showGraph || showProblems || showConsole || recover)
 				notifications.Dismiss(notification.Id);
 		}
 		ImGui::End();

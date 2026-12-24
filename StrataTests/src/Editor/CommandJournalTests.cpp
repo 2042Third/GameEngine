@@ -104,7 +104,7 @@ namespace
 		"animgraph.addComment", "animgraph.addNode", "animgraph.addState", "animgraph.addTransition", "animgraph.connect", "animgraph.create",
 		"animgraph.disconnect", "animgraph.layout", "animgraph.moveNodes", "animgraph.paste", "animgraph.removeNodes", "animgraph.renameBoneMask",
 		"animgraph.setBoneMask", "animgraph.setComment", "animgraph.setEntryState", "animgraph.setNodeProperties", "animgraph.setParameters",
-		"animgraph.setTransition",
+		"animgraph.setTransition", "animgraph.useClip",
 		"asset.createFolder", "asset.delete", "asset.deleteFolder", "asset.import", "asset.move", "asset.moveFolder", "asset.place", "asset.reimport",
 		"asset.setImportSettings",
 		"clip.addEvent", "clip.create", "clip.moveEvent", "clip.remove", "clip.removeEvent", "clip.rename", "clip.setEvents", "clip.setOptions", "clip.setSyncTrack",
@@ -133,7 +133,7 @@ namespace
 		"audio.state",
 		"blender.status",
 		"camera.get",
-		"clip.info",
+		"clip.analyze", "clip.info",
 		"component.get", "component.list",
 		"edit.history",
 		"editor.activity", "editor.commands", "editor.perf", "editor.recentProjects", "editor.shortcuts", "editor.status", "editor.wait",
@@ -218,7 +218,7 @@ namespace
 	// project's assets are scanned in the background, the registry runs them once the scan ended. A command that moves to
 	// another file keeps its flag.
 	constexpr std::string_view c_AssetScanCommands[] = {
-		"animation.info", "animgraph.info", "asset.findReferences", "asset.info", "asset.list", "clip.info", "material.get", "prefab.status",
+		"animation.info", "animgraph.info", "asset.findReferences", "asset.info", "asset.list", "clip.analyze", "clip.info", "material.get", "prefab.status",
 		"project.export", "scene.recover", "scene.recoveryStatus", "vfx.get", "world.info",
 	};
 

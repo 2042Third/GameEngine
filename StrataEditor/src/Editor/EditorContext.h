@@ -7,6 +7,7 @@
 #include "Editor/EditorGameWindow.h"
 #include "Editor/EditorKeymap.h"
 #include "Editor/EditorViewport.h"
+#include "Editor/MovementHint.h"
 #include "Editor/PrefabSync.h"
 #include "Editor/ProjectMigration.h"
 #include "Editor/ProjectTemplates.h"
@@ -386,6 +387,8 @@ namespace Strata
 		// The animation graph debugger: the animator the graph editor debugs while the game runs, and the recordings of
 		// animators' updates (animation.record), kept for review until the project closes. Update keeps it current.
 		AnimationDebugger& GetAnimationDebugger() { return m_AnimationDebugger; }
+		// Why the running game never shows a graph's steps to the side. Update keeps it current.
+		MovementHint& GetMovementHint() { return m_MovementHint; }
 		// The scene edits apply to: the running copy while playing, otherwise the edited scene.
 		const Ref<Scene>& GetActiveScene() const { return m_RuntimeScene ? m_RuntimeScene : m_EditScene; }
 
@@ -970,6 +973,7 @@ namespace Strata
 		Scope<VFXPreview> m_VFXPreview;             // Likewise
 		AssetBounds m_AssetBounds;
 		AnimationDebugger m_AnimationDebugger;
+		MovementHint m_MovementHint;
 		uint64_t m_PlaySession = 0;
 		uint64_t m_ReplacedFixedSteps = 0; // Fixed steps of the scenes a game switch replaced in this play session
 		uint64_t m_FrozenInputFrames = 0;  // Frames of this play session the game updated at time scale 0 without a fixed step
