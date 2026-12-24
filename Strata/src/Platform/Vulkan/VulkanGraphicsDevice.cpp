@@ -1008,6 +1008,10 @@ namespace Strata
 			enabledRayPipeline.pNext = &enabledRayQuery;
 			enabled.pNext = &enabledRayPipeline;
 			enabled12.bufferDeviceAddress = VK_TRUE;
+			// Mesa's software driver before 26.3.2 writes as many of a top level's instances as are active, counted from the first
+			// (lvp_acceleration_structure.c: lvp_encode_as, https://gitlab.freedesktop.org/mesa/mesa/-/issues/16833). Each one without
+			// a structure costs an active one behind it: that one stays what the memory held, and rays miss it or follow its garbage.
+			m_Info.SupportsInactiveInstances = m_DriverID != VK_DRIVER_ID_MESA_LLVMPIPE;
 		}
 
 		const float queuePriority = 1.0f;

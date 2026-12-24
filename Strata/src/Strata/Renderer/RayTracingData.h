@@ -17,6 +17,11 @@ namespace Strata::RenderData
 	constexpr uint32_t c_RayWorld = 1u << 4;       // Every solid surface, also those the view hides: what the world's light bounces off
 	constexpr uint32_t c_RayWorldShadow = 1u << 5; // Those of them that cast shadows
 	constexpr uint32_t c_RayWorldAreaShadow = 1u << 6; // ...and for rect lights, whose own faces cast none
+	constexpr uint32_t c_RayStandIn = 1u << 7; // No surface: what fills an instance rays meet nothing of (RayInstanceParameters::StandInMesh). In no ray's mask
+
+	// Where those stand, relative to the camera, and how large.
+	constexpr glm::vec3 c_RayStandInPlace = glm::vec3(0.31f, -0.87f, 0.43f);
+	constexpr float c_RayStandInScale = 1e-4f;
 
 	// RayRecord::Flags above the mask's eight bits.
 	constexpr uint32_t c_RayRecordMask = 0xFFu;
@@ -59,7 +64,9 @@ namespace Strata::RenderData
 		uint32_t RequireBits = 0;
 		float MinAngle = 0.0f;        // Proxies whose bounding sphere is seen under a smaller radius (radians) are left out (0: none are)
 		uint32_t InstanceCapacity = 0; // Of the scene's instances and the records
-		uint32_t Padding[2] = {};
+		// The mesh slot whose structure fills the instances rays meet nothing of. None (from MeshCount on): they have no structure.
+		uint32_t StandInMesh = ~0u;
+		uint32_t Padding = 0;
 	};
 	static_assert(sizeof(RayInstanceParameters) == 48);
 

@@ -5,7 +5,8 @@
 // The ray tracing scene's top-level instances and records (RayTracingScene), written by the GPU every frame from the scene's GPU
 // copy (RenderSceneGPU), which follows the scene's change logs: the main thread writes nothing per entity. One instance per proxy
 // at the proxy's own place, so a frame's structure is the same however the work was scheduled; what rays meet nothing of keeps an
-// instance without a structure. Needs no ray tracing itself.
+// instance without a structure, or on a driver that cannot have those (GraphicsDeviceInfo::SupportsInactiveInstances) a stand-in.
+// Needs no ray tracing itself.
 
 // RenderData::InstanceData (Include/Scene.slang)
 struct SceneInstance
@@ -74,7 +75,8 @@ struct RayInstanceParameters
 	uint RequireBits;
 	float MinAngle;
 	uint InstanceCapacity;
-	uint2 Padding;
+	uint StandInMesh;
+	uint Padding;
 };
 [[vk::push_constant]] ConstantBuffer<RayInstanceParameters> u_Parameters;
 
@@ -116,6 +118,16 @@ void main(uint3 globalID : SV_DispatchThreadID)
 	output.OffsetAndFlags = 0u;
 	output.AddressLow = 0u;
 	output.AddressHigh = 0u;
+	if (u_Parameters.StandInMesh < u_Parameters.MeshCount)
+	{
+		RayMesh standIn = u_RayMeshes[u_Parameters.StandInMesh];
+		for (uint row = 0u; row < 3u; row++)
+			output.Rows[row] = float4(output.Rows[row].xyz * ST_RAY_STAND_IN_SCALE, ST_RAY_STAND_IN_PLACE[row]);
+		output.NumberAndMask = ST_RAY_STAND_IN << 24u;
+		output.OffsetAndFlags = ST_INSTANCE_FORCE_OPAQUE << 24u;
+		output.AddressLow = standIn.AddressLow;
+		output.AddressHigh = standIn.AddressHigh;
+	}
 
 	GPUProxy proxy = u_Proxies[index];
 	const uint wanted = ST_PROXY_ACTIVE | ST_PROXY_INDEXED;

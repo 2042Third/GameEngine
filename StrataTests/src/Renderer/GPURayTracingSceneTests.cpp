@@ -31,6 +31,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <random>
 #include <span>
@@ -403,6 +404,60 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 		const RenderData::RayQueryInput ray = MakeQuery(glm::vec3(static_cast<float>(TwoSided) * 2.0f, 0.1f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
 		const std::vector<RenderData::RayQueryResult> named = Trace(gpu, renderer, scene, camera, { &ray, 1 }, options);
 		CHECK(named[0].EntityID == static_cast<uint32_t>(static_cast<entt::entity>(quads[TwoSided])) + 1);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Proxies rays meet nothing of take nothing from the others, wherever they stand among them")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		// More than a group of RayTracing/BuildInstances.comp writes.
+		constexpr uint32_t c_Quads = 150;
+		std::vector<Entity> quads;
+		std::vector<RenderData::RayQueryInput> rays;
+		for (uint32_t index = 0; index < c_Quads; index++)
+		{
+			const glm::vec3 position(static_cast<float>(index % 15) * 2.0f - 14.0f, static_cast<float>(index / 15) * 2.0f + 2.0f, -10.0f);
+			quads.push_back(AddMesh(scene, BuiltinAssets::QuadMesh, UUID::Null(), position, "Quad"));
+			rays.push_back(MakeQuery(position + glm::vec3(0.25f, 0.1f, 5.0f), glm::vec3(0.0f, 0.0f, -1.0f)));
+		}
+		// At what stands in for the others on a driver that must have a structure in every instance: a quad of a tenth of a
+		// millimeter that no ray's mask names.
+		const glm::vec3 standIn = RenderData::c_RayStandInPlace + glm::vec3(0.25f, 0.1f, 0.0f) * RenderData::c_RayStandInScale;
+		rays.push_back(MakeQuery(standIn + glm::vec3(0.0f, 0.0f, 0.5f), glm::vec3(0.0f, 0.0f, -1.0f), RenderData::c_RayStandIn - 1));
+		rays.push_back(MakeQuery(standIn + glm::vec3(0.0f, 0.0f, 0.5f), glm::vec3(0.0f, 0.0f, -1.0f), RenderData::c_RayStandIn));
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_RayImageSize, c_RayImageSize);
+		const SceneCamera camera = LookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+		(void)Trace(gpu, renderer, scene, camera, rays);
+		// All there; the first, the last and most between them gone, then the first half, the last half and all.
+		bool (*const choices[])(uint32_t) = { [](uint32_t) { return true; }, [](uint32_t index) { return index % 5 == 2; }, [](uint32_t index) { return index >= c_Quads / 2; },
+			[](uint32_t index) { return index < c_Quads / 2; }, [](uint32_t) { return false; } };
+		for (size_t choice = 0; choice < std::size(choices); choice++)
+		{
+			CAPTURE(choice);
+			for (uint32_t index = 0; index < c_Quads; index++)
+				quads[index].SetActive(choices[choice](index));
+			const std::vector<RenderData::RayQueryResult> hits = TraceNow(gpu, renderer, scene, camera, rays);
+			uint32_t active = 0;
+			uint32_t wrong = 0;
+			for (uint32_t index = 0; index < c_Quads; index++)
+			{
+				const bool isActive = choices[choice](index);
+				active += isActive ? 1 : 0;
+				const uint32_t expected = isActive ? static_cast<uint32_t>(static_cast<entt::entity>(quads[index])) + 1 : 0;
+				wrong += hits[index].IsHit() != isActive || hits[index].EntityID != expected ? 1 : 0;
+			}
+			CHECK(wrong == 0);
+			CHECK_FALSE(hits[c_Quads].IsHit());
+			if (active > 0 && active < c_Quads)
+				CHECK(hits[c_Quads + 1].IsHit() == !gpu.GetDevice().GetInfo().SupportsInactiveInstances);
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

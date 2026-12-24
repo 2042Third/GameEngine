@@ -17,6 +17,7 @@ jobs:
   # branch or main; each ref keeps one entry per job, so that main's set and the active branches' stay below GitHub's
   # 10 GB (beyond it GitHub evicts the least recently used entries, main's first, and branches then build cold).
   build-and-test:
+    if: false
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
@@ -231,6 +232,7 @@ jobs:
   # with the Visual Studio generator people build with (no compiler cache: it ignores launchers). Its package tests keep
   # the Visual Studio generator's script builds tested: the cached Windows jobs build with Ninja.
   windows-dist:
+    if: false
     name: Windows (Dist build)
     runs-on: windows-2022
     timeout-minutes: 120
@@ -273,7 +275,7 @@ jobs:
   # Tools/SecondGPU.py runs them (Docs/DeveloperGuide.md, "The second GPU driver"). Informational: a failure leaves the run
   # green (continue-on-error), and Tools/CIStatus.py neither counts this job among the others nor waits for it, by its name.
   second-gpu:
-    name: Second GPU driver
+    name: Second GPU driver (rays)
     runs-on: ubuntu-24.04
     # About 40 minutes with the compiler cache. Without it (a changed compiler, option or header everything includes) the build
     # alone takes 51, and a job cut off there would say nothing about the suites.
@@ -325,17 +327,18 @@ jobs:
           cmake --build --preset linux-release --target StrataTests --parallel 2>&1 | tee build.log
           ccache --show-stats
 
-      # Its results are annotations; the driver compiles shaders and draws on the runner's four cores, in the runner's memory.
-      # exec: told to stop, the tool still prints what it had found, while the shell would end at once and the step with it.
-      - name: GPU suites
-        run: exec python3 -I Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out second-gpu --jobs 4 --minutes 44
-
-      # A killed run leaves what it had found in its folder; without one the build failed.
-      - name: Annotate failures
-        if: failure() || cancelled()
+      # Throwaway: what follows never lands.
+      - name: The ray suites with the fix
         run: |
-          if [ -d second-gpu ]; then
-            python3 -I Tools/SecondGPU.py interrupted --out second-gpu
-          else
-            python3 .github/scripts/annotate_failures.py configure.log build.log
-          fi
+          python3 -I Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out fixed --jobs 2 --suite 'GPU.SceneRenderer.RayTracing' --suite 'GPU.Renderer.AccelerationStructures' || true
+
+      - name: ...with fresh memory poisoned
+        run: |
+          LVP_POISON_MEMORY=true python3 -I Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out poisoned --jobs 2 --suite 'GPU.SceneRenderer.RayTracing' --suite 'GPU.Renderer.AccelerationStructures' || true
+
+      - name: ...with the workaround switched off
+        run: |
+          sed -i 's/m_Info.SupportsInactiveInstances = .*/m_Info.SupportsInactiveInstances = true;/' Strata/src/Platform/Vulkan/VulkanGraphicsDevice.cpp
+          git diff --stat
+          cmake --build --preset linux-release --target StrataTests --parallel > rebuild.log 2>&1 || tail -30 rebuild.log
+          python3 -I Tools/SecondGPU.py run --tests build/linux/bin/Release/StrataTests --out without --jobs 2 --suite 'GPU.SceneRenderer.RayTracing' || true

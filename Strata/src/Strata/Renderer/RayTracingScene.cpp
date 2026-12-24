@@ -822,6 +822,12 @@ namespace Strata
 			parameters.RequireBits = frame.Filter->Require;
 			parameters.MinAngle = settings.MinAngle;
 			parameters.InstanceCapacity = static_cast<uint32_t>(std::min<uint64_t>(frame.SceneGPU->GetInstanceCapacity(), c_InstanceNumbers));
+			if (!Renderer::GetGraphicsDevice().GetInfo().SupportsInactiveInstances)
+			{
+				// Any mesh met will do; without one no instance has a structure, and none is lost.
+				const auto met = std::find_if(m_RayMeshes.begin(), m_RayMeshes.end(), [](const RenderData::RayMesh& mesh) { return (mesh.AddressLow | mesh.AddressHigh) != 0; });
+				parameters.StandInMesh = static_cast<uint32_t>(met - m_RayMeshes.begin());
+			}
 			nvrhi::ComputeState state;
 			state.pipeline = m_Programs->InstancePipeline;
 			state.bindings = { m_InstanceSet };
