@@ -1575,6 +1575,8 @@ plays, and the **Preferences** dialog ([Preferences](#preferences)).
   running the section's command (`project.setSettings` for a project section, `preferences.set` for a user one) with the
   whole value, and Reset to Defaults (`reset: true`). A complex section needs a *custom page* (`UI::SettingsPage`), which
   the editor UI registers in the `EditorSettingsPageRegistry` (`EditorLayer::GetSettingsPages`) under the section's id;
+  a page with an introduction of its own (`SettingsPage::HasIntroduction`: Graphics Quality) hides the section's
+  description, which tools read;
   `Editor.UI.ProjectSettings` fails for a complex section of the process's registry without one, so a section and its
   page land together: the External Editor's (`ExternalEditorPage`, `UI/ScriptDialogs`), Blender's (`UI/BlenderPage`,
   [Blender](#blender)) and Collision Layers
@@ -1589,7 +1591,7 @@ plays, and the **Preferences** dialog ([Preferences](#preferences)).
   GPU times of the rows' stages (formatted again at most twice a second); the rows that do not follow the preset under
   "Players' choices". Choosing a named preset keeps the rows' stored values, so Custom's tuning comes back with Custom.
   The page and its probes (`ProjectSettings.Renderer.Quality.` `Preset.<Preset>`, `Header.<Preset>`, `Row.<Field>`,
-  `Cell.<Field>.<Preset>`, `Custom.<Field>`, `CustomTooltip`, `Choice.<Field>`, `Memory1080.<Preset>`,
+  `Players` (under the chips: what the players of an exported game start with), `Cell.<Field>.<Preset>`, `Custom.<Field>`, `CustomTooltip`, `Choice.<Field>`, `Memory1080.<Preset>`,
   `Memory2160.<Preset>`, `GPU`, `Problem`, `Reset`) read the option model, so a row another change adds appears without
   UI work. The generic page and it share the field-to-widget conversions of `UI/SettingsFieldProperty`.
   `EditorShell::ShowProjectSettings(page)` brings the panel forward at a page (the Inspector's link to the collision
@@ -1866,7 +1868,7 @@ section; the composition root runs it first, and Input is a module every engine 
   banner and "Player" pills for them with "Reset Player Options": `graphics.resetPlayerOptions` (Session, `settings`
   toolset) deletes `GraphicsOptions.json` and, while playing, drops the running game's choices, returning the options
   reset. `editor.status`' `game.graphics` reports the preset and value in effect, each field's source (`project`,
-  `player`, `commandLine`), the players' options, the file and its problem.
+  `player`, `commandLine`; `recommended` only in exported games), the players' options, the file and its problem.
 - **Simulated actions** (`SimulateAction`, `ReleaseAllSimulated`, `ClearSimulated`): held down from the next input frame,
   whatever the bindings, with a value (Button: 1); for tools that play the game.
 - **Capture** (`BeginCapture(InputCaptureDevices)`, `TakeCapturedBinding`, `CancelCapture`): listens for the next control
@@ -7315,8 +7317,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   buffer's when that has more). It knows no card by name, measures nothing and is never saved: it is chosen again at each
   start, before the first script call, so the same machine always gets the same one, another card its own, and
   `GraphicsOptions.json` holds only what the player chose. `StrataRuntime` passes the machine
-  (`GameRuntimeOptions::Hardware`) in windowed runs without `--quality`, `--frames` and `--seconds`; the editor, headless
-  runs, tests and perf runs never have one, so what they draw does not depend on where they run.
+  (`GameRuntimeOptions::Hardware`, from `FindPlayerHardware`) in windowed runs without `--quality`, `--frames` and `--seconds`;
+  the editor, headless runs, tests and perf runs never have one, so what they draw does not depend on where they run.
   - Limits: Low for integrated and software devices or under 5.5 GiB; 5.5 to 9.5 GiB High up to 1440 rows, Medium above;
     High from 9.5 GiB; never Ultra, and no value that traces rays. They lie below the 6, 10 and 16 GB cards are sold with
     (an RTX 3060 Laptop reports 6,442,450,944 bytes, an RTX 2070 8,534,777,856, an RTX 5090 33,750,515,712: at most 1.8%
@@ -7325,12 +7327,26 @@ lights, Post Process and the sky), and never a resolution below the output's.
     effect then keeps the label High with that row changed, so renderers read it with
     `RendererQuality::FromEffectiveValue` (every row's own value) and never with `FromSectionValue`, which takes a named
     preset's rows from the preset. A player who chooses High themselves gets High whole.
-  - Low's GI layout was judged for those cards (`Tools/ReferencePictures.py --level Low`) and is not used: rooms go
-    dark. Against the path tracer's light, the median pixel of the sun room has 0.10 of it (High 0.87), most of its window
-    wall and floor go near black and the light beside the window ends in a line. The yard has 0.81 (High 0.89), the audits'
-    ruin 0.36 and Room 1 0.37, both blotched and with nearly black corners. It stays a Custom choice.
+  - Low's GI layout was judged for those cards (`Tools/ReferencePictures.py --level Low`) and is not used, because it looks
+    broken, not because it is farther from the truth than none. The median pixel's distance from the path tracer's light, in
+    stops (|log2|, smaller is better):
+
+    | | High | Low | Off |
+    | --- | --- | --- | --- |
+    | Sun room | 0.23 | 3.31 | 13.29 (black) |
+    | Yard | 0.19 | 0.33 | 0.37 |
+    | Ruin | 1.53 | 1.48 | 0.75 |
+    | Puzzle Room 1 | 2.15 | 1.45 | 2.05 |
+
+    At Low the sun room has a tenth of its light, most of its window wall and floor go near black and the light beside the
+    window ends in a line; the ruin and Room 1 are blotched with nearly black corners; and it leaks: in the First Person kit's
+    room hard-edged white wedges stand at the foot of the walls and in a ceiling corner. High has none of these, and Off with a
+    baked Room Probe is flat but whole. Low without its leaks would be a better start for these cards than Off, at about 1.2 ms
+    on the RTX 5090 against High's 5.1 to 5.4. It stays a Custom choice.
   - **An estimate:** only an RTX 5090 was measured; other cards are placed by published comparisons of their speed and
-    memory bandwidth (four to seven times its frame times for an RTX 4060, RTX 3060 or RX 7600).
+    memory bandwidth (four to seven times its frame times for an RTX 4060, RTX 3060 or RX 7600). Memory alone cannot tell a
+    slower card sold with 16 GB, which gets GI at High and will not hold 60 frames per second with it: only a timed pass at the
+    first start could (left for later).
 - **The players' file** (`GraphicsOptionsFile`, only `GameGraphicsService` reads, writes and deletes it):
   `<IGameSaves directory>/GraphicsOptions.json`, `{"Options": {"Preset": "Low"}, "Section": {"Id": "Renderer.Quality",
   "Version": n}, "Strata": {"Format": "GraphicsOptions", "Version": 1}}`, tab-indented, written atomically by

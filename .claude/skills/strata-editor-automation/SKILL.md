@@ -975,7 +975,7 @@ replace the project's at every play start, so `setAction`'s bindings do not reac
 `inputActions.resetPlayerBindings {}` deletes that file (and, while playing, gives the game the project's bindings back).
 **Graphics quality** (toolset `settings`) is the project's section `Renderer.Quality` (`project.setSettings`, above:
 `{"Preset": "Low" | "Medium" | "High" | "Ultra"}`, or `"Custom"` with its fields). At "High", the default, an exported game
-starts each player with what suits their graphics card (Low, Medium or High); every other value is what all players start with. Graphics options a game's options menu
+starts each player with what suits their graphics card (Low, Medium or High; global illumination only from 15 GiB of graphics memory); every other value is what all players start with. Graphics options a game's options menu
 saved while playing (`Graphics::Save`, into `.strata/Saves/GraphicsOptions.json`) replace the project's at every play
 start: `editor.status {"sections": ["game"]}` reports them as `game.graphics` (`effective` values, `sources` per field:
 "project", "player" or "commandLine", `playerOptions`, `playerFile`, `playerFileProblem`), and

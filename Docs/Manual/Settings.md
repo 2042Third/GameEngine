@@ -90,8 +90,7 @@ to find a page or a field), the selected page on the right:
   cascades, four point and spot lights with shadows, coarser levels of detail, lighter ambient occlusion, no
   screen-space reflections and no motion blur: for older or integrated GPUs), **Medium** (Strata 0.6.0's shadow map
   sizes and sample counts, screen-space reflections at half resolution, only with TAA), **High**
-  (the default, with which an exported game starts each player at what suits their graphics card:
-  [Graphics.md](Graphics.md#what-a-player-starts-with); smoother wide sun penumbrae at every size, sharper sun shadows with a fifth cascade near the camera,
+  (the default: smoother wide sun penumbrae at every size, sharper sun shadows with a fifth cascade near the camera,
   320 MiB of shadow maps per view instead of 64 below 1440 rows and 1.25 GiB from them, denser ambient occlusion,
   sharper reflections of the sky, 512 texels per face instead of 256, and screen-space reflections traced on every
   pixel with any anti-aliasing,
@@ -109,6 +108,8 @@ to find a page or a field), the selected page on the right:
   **Players' choices**: **Anti-aliasing** (Scene: the Post Process's method; or Off, FXAA, TAA, Morphological),
   **Motion blur** (Scene: as the Post Process says; Off: never), **Depth of field** (Scene: as the camera's lens says;
   Off: everything in focus), **Film grain** and **Chromatic aberration** (Scene: as the Post Process says; Off: never).
+  While the preset is High, an exported game starts each player with what suits their graphics card
+  ([What a player starts with](Graphics.md#what-a-player-starts-with)); every other choice is what all players start with.
   No setting draws below the screen's resolution, and a scene's own settings (its lights, Post Process and sky) are never
   changed: a preset only decides how finely they are drawn, and what costs too much at Low (screen-space reflections,
   motion blur) is left out.
