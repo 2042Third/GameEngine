@@ -68,6 +68,7 @@ private:
 	glm::vec3 m_LastPosition = glm::vec3(0.0f);
 	glm::vec2 m_LastForward = glm::vec2(0.0f, -1.0f);
 	float m_Yaw = 0.0f;              // Degrees, 0: facing -Z
+	bool m_TurnsToView = false;      // While it stands and aims: the view is far enough to its side
 	float m_AirSeconds = 0.0f;       // Since it last stood on the ground
 	float m_JumpCooldown = 0.0f;     // Seconds before another jump (the controller leaves the ground a step after Jump)
 	bool m_Jumping = false;
