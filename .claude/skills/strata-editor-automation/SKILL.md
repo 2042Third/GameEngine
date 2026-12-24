@@ -580,8 +580,9 @@ right swapped, `clip.play {clip}` plays one on the character in edit mode); `{"a
 describes one; `{"entity": "<id>"}` an animator, and while playing its current state, normalized time, blending and
 parameter values. The person poses clips in their own Blender: `blender.newClip {asset, name, use, from, mirror}` and
 `blender.edit {asset, clip, frame}` open it (only when they are at the screen), and each save there reaches the project.
-`blender.status {asset}` lists what waits for a word in `model.notes`, with the commands that settle it (`blender.sync`,
-`blender.restore`); `blender.link` names a `.blend` of theirs. A controller is made
+`blender.status {asset}` lists what waits for a word in `model.notes`, with the commands that settle it (`blender.sync`
+with `clips` to take or `leave` to keep things as they are, `blender.restore`); `blender.link` names a `.blend` of theirs,
+which stays where it is when the model moves. `clip.play {clip, show: true}` lets the person see a clip on the character. A controller is made
 and changed without writing JSON files:
 
 ```text

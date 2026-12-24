@@ -127,7 +127,10 @@ in the scene. Select it and look at the top of the Inspector:
   wrong places. If you have not saved the scene since the damage, open it again without saving. If you have, delete the
   character and place the model again.
 
-A clip you made on the damaged character is still in your `.blend`. To bring it in:
+A clip you made on the damaged character is still in your `.blend`. Once the original model is back, choose **Use My
+.blend...** in the model's menu and name that file: Strata lists the clips that differ, and **Bring In** takes yours.
+
+Without a Blender that Strata can use (4.5 or newer), export the clip by hand:
 
 1. Open that file, select the armature, go to Pose Mode and select every bone (A, with the pointer over the 3D view):
    the Action Editor shows only the keys of selected bones, and what it does not show stays as it is.
@@ -147,20 +150,29 @@ works for any `.glb` or `.gltf` with bones, also one you downloaded. You need Bl
 Preferences... > Blender** shows the one Strata found, or lets you choose).
 
 **A new animation:** right-click the model in the Content Browser, or the character in the scene (**Animation**), and
-choose
-**New Animation...**. Say what it is for, which fills in a name, the pose it starts in and whether you also want the
-other side, mirrored. Press **Pose in Blender**. Blender opens on the new clip in Pose Mode. Pose, press **I** to key,
-and
-**Ctrl+S**. The dialog and the model's Asset tab then say **New, not used yet** with **Play**, until a graph, an
-Animator or a script uses the clip.
+choose **New Animation...**. Give it a name, or say what it is for, which fills one in and offers the other side,
+mirrored, for a step to one side. Choose the pose it starts in and press **Pose in Blender**. Blender opens on the new
+clip in Pose Mode. Pose, press **I** to key, and **Ctrl+S**. The clip lasts one second: move its last keys in the Dope
+Sheet to make it longer or shorter. The dialog then has a **Play** button for it, and the model's Asset tab says **New,
+not used yet** until a scene, a graph or another asset uses the clip.
+
+**Play** moves the character in the scene with the clip (place the model in the scene first) and turns the Scene view to
+it when it is out of sight. The view says **Playing** and the clip's name: **Stop** there, or Escape in the view, ends
+it.
 
 **An existing animation:** right-click the clip in the Asset tab, the Content Browser or its node in an animation graph
 and choose **Edit in Blender**. From the Clip Timeline (**Blender**) it opens at the frame you are looking at. Every
 save changes the clip, also in a running game. **Go Back to the Version Before** in the clip's menu takes the last
-change back; Strata keeps the last ten.
+change back; Strata keeps the last ten. Clips you add in that Blender window yourself come along with your save.
+A clip from a file has a key on every frame, so a pose changed on one frame alone jerks: after the change press **Spread
+This Change** in the **Strata** tab of Blender's sidebar, which fades it over the frames beside it.
+
+**The start of a new clip from a pose:** **New Animation from This Pose...** in the Clip Timeline's **Blender** menu
+starts it in the pose at the playhead.
 
 The first time, Strata makes `<model>.blend` beside the model. It is yours from then on: Strata opens and reads it, and
-never writes over it. Commit it to version control if others should go on with it.
+never writes over it. Commit it to version control if others should go on with it. When you move the model in Strata, the
+`.blend` stays where it is and the model still finds it.
 
 **With your own file:** choose **Use My .blend...** in the same menu, also for one you made with Blender's File >
 Import. Its skeleton must be the model's; if it is not, Strata names the bones that differ. Nothing changes yet: the
@@ -168,10 +180,21 @@ Asset tab lists the clips that differ, and **Bring In** takes them.
 
 What the Asset tab may say:
 
-- **The file changed:** something else than the window Strata opened wrote it. **Bring In** takes the changes.
+- **Changes in X.blend that are not here yet:** something else than the window Strata opened wrote it. **Bring In** takes
+  the changes. When Strata could not take a save, the line says why, with **Try Again**.
+- **... is in the Blender file and not in the model yet:** a clip from another window or program. **Bring In** adds it,
+  **Leave** keeps it out until it changes in Blender again.
+- **... differs in the Blender file and was not open there:** the save would replace a clip of yours. **Bring In** or
+  **Leave**.
+- **... differs a little in the Blender file:** by so little that the trip through Blender may have done it. **Leave** it
+  unless you made a small change yourself.
 - **The file now runs at another frame rate:** say whether the clips keep their speed or play at the new one.
 - **... moves the whole object, not its bones:** the keys are on the armature, in Object Mode. Press Ctrl+Tab in Blender
-  for Pose Mode and pose the bones.
+  for Pose Mode, pose the bones and delete that action.
+- **... is no longer in the Blender file; Strata keeps it:** remove the clip here too, or keep it.
+- **Blender was closed before ... was saved:** open it again, or forget the clip.
+- **X.blend is gone:** the clips stay. **Make It Again** writes a new file from the model and your clips. If you moved the
+  file, choose **Use My .blend...** and then **Bring In** what differs.
 
 To look at saves before they reach the project, turn off **Every save in Blender reaches the project** in **File >
 Preferences... > Blender**.
