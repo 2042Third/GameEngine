@@ -250,6 +250,14 @@ TEST_SUITE("Editor.UI.AnimationGraph.Movement")
 		REQUIRE(editor.Click("Toast.0.Graph"));
 		REQUIRE(editor.FramesUntil(isHinted));
 		CHECK(findToast() == 0);
+		// Once the script is today's, what the game showed before is not said again beside it.
+		editor.Frames(3);
+		REQUIRE(editor.Click("AnimationGraph.Strafe.Update"));
+		REQUIRE(editor.FramesUntil([&]() { return !isHinted(); }));
+		CHECK(UI::ItemProbe::Find("AnimationGraph.Strafe.Ready").has_value());
+		CHECK(UI::ItemProbe::Find("AnimationGraph.Strafe.Updated").has_value());
+		editor.Run("edit.undo");
+		CHECK(editor.FramesUntil(isHinted));
 		// Another graph than the one that played: it tells nothing about that.
 		editor.Run("animgraph.setNodeProperties", { { "controller", graph.ToString() }, { "node", "WalkClip" }, { "properties", { { "MatchGroundSpeed", 2.9 } } } });
 		editor.Frames(3);

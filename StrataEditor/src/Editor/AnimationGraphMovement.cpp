@@ -544,19 +544,22 @@ namespace Strata
 				constexpr std::array<Direction, 4> c_Directions = { Direction { glm::vec2(0.0f, 1.0f), "ahead" }, Direction { glm::vec2(-1.0f, 0.0f), "to the left" },
 					Direction { glm::vec2(1.0f, 0.0f), "to the right" }, Direction { glm::vec2(0.0f, -1.0f), "back" } };
 				std::vector<std::string> missing;
+				int32_t sides = 0; // Of them
 				for (const Direction& direction : c_Directions)
 				{
 					const bool covered = std::any_of(target.Sources.begin(), target.Sources.end(), [&direction](const Source& source)
 					{
 						return source.Used.Facts && CompareDirections(source.Point, direction.Way) > std::cos(glm::radians(c_CoveredDegrees));
 					});
-					if (!covered)
-						missing.emplace_back(direction.Name);
+					if (covered)
+						continue;
+					missing.emplace_back(direction.Name);
+					sides += direction.Way.x != 0.0f ? 1 : 0;
 				}
 				if (!missing.empty())
 				{
-					m_Notes.push_back(fmt::format("Nothing steps {} yet, so the character glides there. Use a clip for it too (the mirror image of a clip will do for the other side)",
-						ListNames(missing)));
+					m_Notes.push_back(fmt::format("Nothing steps {} yet, so the character glides there. Use a clip for it too{}", ListNames(missing),
+						sides == 1 ? " (for the other side the mirror image of a clip will do)" : ""));
 				}
 			}
 

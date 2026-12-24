@@ -246,6 +246,7 @@ TEST_SUITE("Editor.Animation.Movement")
 		CheckPoint(points, Left, glm::vec2(-1.5f, 0.0f));
 		CheckPoint(points, Short, glm::vec2(-0.5f * 1.5f / 1.2f, 0.0f)); // At the rate of the other
 		CHECK(HasNote(result.Value, "Nothing steps to the right and back yet"));
+		CHECK(HasNote(result.Value, "(for the other side the mirror image of a clip will do)"));
 		CHECK(result.Value["script"].get<std::string>().find("always turns it to where it walks, 'Left' and 'Short' never show") != std::string::npos);
 		CHECK(result.Value["reached"] == true);
 		CHECK(AnimationGraphMovement::StepsAside(*result.Data));
