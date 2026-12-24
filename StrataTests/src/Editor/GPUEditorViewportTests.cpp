@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <doctest/doctest.h>
 
 #include "Editor/CommandTestUtils.h"
@@ -1141,7 +1142,8 @@ TEST_SUITE("GPU.Editor.Viewport")
 			render();
 			// A pick is dropped when its readback takes over five seconds (SceneView::c_PickTimeout), and a driver that compiles
 			// the glass shaders on the CPU can take that long for the frame alone.
-			gpu.GetDevice().WaitForIdle();
+			if (!std::getenv("DIAG_NO_SETTLE"))
+				gpu.GetDevice().WaitForIdle();
 			REQUIRE(viewport.GetView(1).RequestPick(glm::uvec2(32, 32), size, ViewportPickMode::Replace));
 			for (int frame = 0; frame < 5000 && viewport.IsPickPending(); frame++)
 			{
