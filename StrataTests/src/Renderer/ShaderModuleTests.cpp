@@ -1,17 +1,23 @@
 #include <doctest/doctest.h>
 
+#include "Renderer/RayQueryShaders.h"
 #include "SpirvModule.h"
+#include "Strata/Core/FileSystem.h"
 #include "Strata/Renderer/EmbeddedShaders.h"
+#include "Strata/Renderer/SceneRenderData.h"
 #include "Strata/Renderer/SceneVertexLayouts.h"
 
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -134,6 +140,10 @@ namespace
 		                              // pre-existing gap recorded in Docs/Roadmap.md's open items
 	};
 
+	// What the shaders that trace rays declare (Tests::c_RayQueryEntries), and no other.
+	constexpr uint32_t c_RayQueryKHR = 4472;
+	constexpr std::string_view c_RayQueryExtension = "SPV_KHR_ray_query";
+
 	// The extensions any embedded shader may declare.
 	constexpr std::string_view c_AllowedExtensions[] = {
 		"SPV_KHR_storage_buffer_storage_class", // Core since SPIR-V 1.3
@@ -157,6 +167,9 @@ namespace
 			case c_StorageImageExtendedFormats:
 				return "an extended storage format needs a fallback for devices without shaderStorageImageExtendedFormats "
 					"(SupportsExtendedStorageFormats), then a line here";
+			case c_RayQueryKHR:
+				return "a shader that traces rays needs a way without for devices without ray queries (SupportsRayQuery), then a line in "
+					"RayQueryShaders.h and in convert_shaders_to_metal.sh";
 			default:
 				return "only a capability every accepted device enables may be added to the allow-list";
 		}
@@ -201,7 +214,16 @@ namespace
 	constexpr uint16_t c_OpTypeFloat = 22;
 	constexpr uint16_t c_OpTypeVector = 23;
 	constexpr uint16_t c_OpTypePointer = 32;
+	constexpr uint16_t c_OpTypeMatrix = 24;
+	constexpr uint16_t c_OpTypeArray = 28;
+	constexpr uint16_t c_OpTypeStruct = 30;
+	constexpr uint16_t c_OpConstant = 43;
 	constexpr uint32_t c_StorageClassInput = 1;
+	constexpr uint32_t c_StorageClassUniform = 2;
+	constexpr uint32_t c_StorageClassPushConstant = 9;
+	constexpr uint32_t c_DecorationArrayStride = 6;
+	constexpr uint32_t c_DecorationMatrixStride = 7;
+	constexpr uint32_t c_DecorationOffset = 35;
 
 	// The shape a vertex input has in the shader: its components and whether they are integers.
 	struct ShaderInputType
@@ -280,6 +302,81 @@ namespace
 		}
 		return inputs;
 	}
+
+	// The blocks of a module's push constants and constant buffers, measured by its layout decorations.
+	class BlockLayouts
+	{
+	public:
+		explicit BlockLayouts(const ParsedShader& shader)
+		{
+			for (const SpirvInstruction& instruction : shader.Instructions)
+			{
+				const std::span<const uint32_t> operands = instruction.Operands;
+				if (instruction.Opcode == Spirv::c_OpDecorate && operands.size() >= 3 && operands[1] == c_DecorationArrayStride)
+					m_ArrayStrides[operands[0]] = operands[2];
+				else if (instruction.Opcode == Spirv::c_OpMemberDecorate && operands.size() >= 4 && operands[2] == c_DecorationOffset)
+					m_Offsets[{ operands[0], operands[1] }] = operands[3];
+				else if (instruction.Opcode == Spirv::c_OpMemberDecorate && operands.size() >= 4 && operands[2] == c_DecorationMatrixStride)
+					m_MatrixStrides[{ operands[0], operands[1] }] = operands[3];
+				else if (instruction.Opcode == c_OpConstant && operands.size() >= 3)
+					m_Constants[operands[1]] = operands[2];
+				else if ((instruction.Opcode == c_OpTypeInt || instruction.Opcode == c_OpTypeFloat) && operands.size() >= 2)
+					m_Sizes[operands[0]] = operands[1] / 8;
+				else if (instruction.Opcode == c_OpTypeVector && operands.size() >= 3)
+					m_Sizes[operands[0]] = m_Sizes[operands[1]] * operands[2];
+				else if (instruction.Opcode == c_OpTypeMatrix && operands.size() >= 3)
+					m_MatrixColumns[operands[0]] = operands[2];
+				else if (instruction.Opcode == c_OpTypeArray && operands.size() >= 3)
+					m_Sizes[operands[0]] = m_ArrayStrides[operands[0]] * m_Constants[operands[2]];
+				else if (instruction.Opcode == c_OpTypeStruct && !operands.empty())
+				{
+					// SPIR-V declares the members' types, and every decoration, before the structure.
+					m_Members[operands[0]] = std::vector<uint32_t>(operands.begin() + 1, operands.end());
+					for (uint32_t member = 0; member + 1 < operands.size(); member++)
+						m_Sizes[operands[0]] = std::max(m_Sizes[operands[0]], GetMemberEnd(operands[0], member));
+				}
+				else if (instruction.Opcode == c_OpTypePointer && operands.size() >= 3 && (operands[1] == c_StorageClassUniform || operands[1] == c_StorageClassPushConstant)
+					&& m_Members.contains(operands[2]))
+					Blocks.emplace_back(operands[2], operands[1]);
+			}
+		}
+
+		// Whether the bytes of the block's members lie side by side: where one starts past the end of the one before it, returns
+		// that member (else nothing).
+		std::optional<uint32_t> FindGap(uint32_t block) const
+		{
+			const std::vector<uint32_t>& members = m_Members.at(block);
+			for (uint32_t member = 1; member < members.size(); member++)
+			{
+				if (m_Offsets.contains({ block, member }) && m_Offsets.at({ block, member }) > GetMemberEnd(block, member - 1))
+					return member;
+			}
+			return std::nullopt;
+		}
+
+		// The bytes from the block's start to the end of its last member.
+		uint32_t GetSize(uint32_t block) const { return m_Sizes.at(block); }
+
+		std::vector<std::pair<uint32_t, uint32_t>> Blocks; // The structures and their storage classes
+	private:
+		uint32_t GetMemberEnd(uint32_t block, uint32_t member) const
+		{
+			const uint32_t type = m_Members.at(block)[member];
+			const std::pair<uint32_t, uint32_t> key(block, member);
+			const uint32_t offset = m_Offsets.contains(key) ? m_Offsets.at(key) : 0u;
+			if (m_MatrixColumns.contains(type) && m_MatrixStrides.contains(key))
+				return offset + m_MatrixColumns.at(type) * m_MatrixStrides.at(key);
+			return offset + (m_Sizes.contains(type) ? m_Sizes.at(type) : 0u);
+		}
+
+		std::map<uint32_t, uint32_t> m_Sizes; // Scalars, vectors, arrays and structures
+		std::map<uint32_t, uint32_t> m_MatrixColumns;
+		std::map<uint32_t, uint32_t> m_ArrayStrides;
+		std::map<uint32_t, uint32_t> m_Constants;
+		std::map<uint32_t, std::vector<uint32_t>> m_Members;
+		std::map<std::pair<uint32_t, uint32_t>, uint32_t> m_Offsets;
+		std::map<std::pair<uint32_t, uint32_t>, uint32_t> m_MatrixStrides;
+	};
 }
 
 TEST_SUITE("Renderer.ShaderModules")
@@ -325,12 +422,13 @@ TEST_SUITE("Renderer.ShaderModules")
 			bool extendedFormatsAllowed = false;
 			for (std::string_view entry : c_ExtendedFormatEntries)
 				extendedFormatsAllowed = extendedFormatsAllowed || entry == shader.Name;
+			const bool rayQueryAllowed = Tests::IsRayQueryShader(shader.Name);
 			for (const SpirvInstruction& instruction : shader.Instructions)
 			{
 				if (instruction.Opcode == Spirv::c_OpCapability && !instruction.Operands.empty())
 				{
 					const uint32_t capability = instruction.Operands[0];
-					bool allowed = capability == c_StorageImageExtendedFormats && extendedFormatsAllowed;
+					bool allowed = (capability == c_StorageImageExtendedFormats && extendedFormatsAllowed) || (capability == c_RayQueryKHR && rayQueryAllowed);
 					for (const AllowedCapability& entry : c_AllowedCapabilities)
 						allowed = allowed || entry.Capability == capability;
 					if (!allowed)
@@ -340,7 +438,7 @@ TEST_SUITE("Renderer.ShaderModules")
 				{
 					size_t words = 0;
 					const std::string extension = Spirv::ReadLiteralString(instruction.Operands, 0, words);
-					bool allowed = false;
+					bool allowed = extension == c_RayQueryExtension && rayQueryAllowed;
 					for (std::string_view entry : c_AllowedExtensions)
 						allowed = allowed || entry == extension;
 					if (!allowed)
@@ -348,6 +446,70 @@ TEST_SUITE("Renderer.ShaderModules")
 				}
 			}
 		}
+	}
+
+	TEST_CASE("Push constants and constant buffers have no gaps between their members")
+	{
+		// The engine mirrors each block as a C++ struct of 4-byte members, whose bytes lie side by side. SPIR-V aligns a vector of
+		// three or four to 16 bytes: after an odd number of scalars it starts later than its C++ twin, and the block ends past what
+		// the engine declares and sets (TAA's parameters ended at byte 92 of 80, which the Khronos validation layer reports).
+		// Explicit scalars in place of the vector close the gap. What this does not see: a block that ends past the engine's without
+		// a gap (a member only the shader has), except TAA's, and gaps inside a nested structure the shader has no pointer to.
+		size_t pushBlocks = 0;
+		size_t uniformBlocks = 0;
+		size_t temporalBlocks = 0;
+		for (const ParsedShader& shader : ParseEmbeddedShaders())
+		{
+			const BlockLayouts layouts(shader);
+			for (const auto& [block, storageClass] : layouts.Blocks)
+			{
+				(storageClass == c_StorageClassPushConstant ? pushBlocks : uniformBlocks)++;
+				if (const std::optional<uint32_t> member = layouts.FindGap(block))
+					FAIL_CHECK(fmt::format("{}: member {} of a {} does not follow the one before it", shader.Name, *member,
+						storageClass == c_StorageClassPushConstant ? "push constant block" : "constant buffer"));
+				if (shader.Name == "PostProcess/TAA.comp" && storageClass == c_StorageClassPushConstant)
+				{
+					temporalBlocks++;
+					CHECK(layouts.GetSize(block) == sizeof(RenderData::TemporalParameters));
+				}
+			}
+		}
+		CHECK(pushBlocks > 10);
+		CHECK(uniformBlocks > 10);
+		CHECK(temporalBlocks == 1);
+	}
+
+	TEST_CASE("The shaders that trace rays are the ones listed, and the Mac job leaves out exactly those")
+	{
+		std::vector<std::string> tracing;
+		for (const ParsedShader& shader : ParseEmbeddedShaders())
+		{
+			const bool traces = std::any_of(shader.Instructions.begin(), shader.Instructions.end(), [](const SpirvInstruction& instruction)
+			{
+				return instruction.Opcode == Spirv::c_OpCapability && !instruction.Operands.empty() && instruction.Operands[0] == c_RayQueryKHR;
+			});
+			if (traces)
+				tracing.emplace_back(shader.Name);
+		}
+		std::vector<std::string> listed(std::begin(Tests::c_RayQueryEntries), std::end(Tests::c_RayQueryEntries));
+		std::sort(tracing.begin(), tracing.end());
+		std::sort(listed.begin(), listed.end());
+		CHECK(tracing == listed);
+
+		const std::filesystem::path script = FileSystem::FromUTF8(STRATA_SOURCE_DIR) / ".github/scripts/convert_shaders_to_metal.sh";
+		const std::optional<std::string> text = FileSystem::ReadText(script);
+		REQUIRE(text);
+		const std::string_view opening = "\nc_RayQueryEntries=(\n";
+		const size_t begin = text->find(opening);
+		REQUIRE(begin != std::string::npos);
+		const size_t end = text->find("\n)", begin);
+		REQUIRE(end != std::string::npos);
+		std::istringstream entries(text->substr(begin + opening.size(), end - begin - opening.size()));
+		std::vector<std::string> leftOut;
+		for (std::string entry; entries >> entry;)
+			leftOut.push_back(entry);
+		std::sort(leftOut.begin(), leftOut.end());
+		CHECK(leftOut == listed);
 	}
 
 	TEST_CASE("The depth prepass's vertex shaders keep their position invariant")

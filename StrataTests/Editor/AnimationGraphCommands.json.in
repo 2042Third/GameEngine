@@ -130,5 +130,22 @@
 		"expect": { "/graph": { "equals": true }, "/state": { "equals": "Move" }, "/problems": { "equals": [] }, "/parameters/Speed": { "equals": 2.0 },
 			"/activeNodes/0": { "equals": "FeetOnGround" } } },
 	{ "command": "play.stop" },
+	{ "command": "animation.info", "parameters": { "asset": "Models/Walker.gltf" },
+		"bind": { "walkerSkeleton": "/skeletons/0/asset", "stepLeft": "/clips/0/asset", "stepRight": "/clips/1/asset" } },
+	{ "command": "clip.analyze", "parameters": { "clip": { "$ref": "stepRight" } },
+		"expect": { "/name": { "equals": "StepRight" }, "/direction": { "equals": "right" } } },
+	{ "command": "animgraph.create", "parameters": { "path": "Animations/WalkerGraph.stanimator" }, "bind": { "walker": "/controller" } },
+	{ "command": "entity.create", "parameters": { "name": "Command Walker", "components": {
+		"Animator": { "Controller": { "$ref": "walker" }, "Skeleton": { "$ref": "walkerSkeleton" }, "CullingMode": "AlwaysAnimate" },
+		"Transform": { "Translation": [ -6, 0, 12 ] } } }, "bind": { "commandWalker": "/id" } },
+	{ "command": "animgraph.useClip", "parameters": { "controller": { "$ref": "walker" }, "clips": [ { "$ref": "stepLeft" }, { "$ref": "stepRight" } ], "as": "Moving" },
+		"expect": { "/compiles": { "equals": true }, "/reached": { "equals": true }, "/clips/0/direction": { "equals": "left" }, "/clips/1/direction": { "equals": "right" },
+			"/parameters/side": { "equals": "Side" } } },
+	{ "command": "play.start" },
+	{ "command": "play.pause", "parameters": { "paused": true } },
+	{ "command": "play.step", "parameters": { "steps": 6 } },
+	{ "command": "animation.info", "parameters": { "entity": { "$ref": "commandWalker" } },
+		"expect": { "/state": { "equals": "Moving" }, "/problems": { "equals": [] }, "/parameters/Side": { "equals": 0.0 } } },
+	{ "command": "play.stop" },
 	{ "command": "scene.save" }
 ]

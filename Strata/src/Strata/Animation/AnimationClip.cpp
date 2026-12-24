@@ -9,7 +9,9 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -44,6 +46,20 @@ namespace Strata
 			uint32_t FirstValue;
 		};
 		static_assert(sizeof(CookedChannel) == 20);
+
+		struct CookedFacts
+		{
+			glm::vec2 GroundVelocity;
+			uint32_t MarkCount;
+		};
+		static_assert(sizeof(CookedFacts) == 12);
+
+		struct CookedFootMark
+		{
+			float Time;
+			uint32_t Phase;
+		};
+		static_assert(sizeof(CookedFootMark) == 8);
 
 		// Keys whose value deviates from the interpolation of their kept neighbours by less than this are dropped (a hundred
 		// thousandth of a unit for translations and scales at unit size; about 0.01 degrees for rotations, measured as the
@@ -131,12 +147,91 @@ namespace Strata
 
 	const SyncTrack& AnimationClip::GetSyncTrack() const
 	{
-		return SyncTrack::GetDefault();
+		return m_Facts ? m_FactEvents.GetSyncTrack() : SyncTrack::GetDefault();
 	}
 
-	void AnimationClip::SampleEvents(const AnimationClipEventQuery&, SampledEventBuffer&) const
+	void AnimationClip::SampleEvents(const AnimationClipEventQuery& query, SampledEventBuffer& events) const
 	{
-		// Imported clips carry no events (clip documents add them).
+		m_FactEvents.Sample(query, events);
+	}
+
+	bool AnimationClip::SetFacts(ClipFacts facts, std::string* outError)
+	{
+		auto fail = [outError](std::string message)
+		{
+			if (outError)
+				*outError = std::move(message);
+			return false;
+		};
+		if (facts.Feet.empty() || facts.Feet.size() > c_MaxFootMarks)
+			return fail(fmt::format("A clip has 1 to {} foot marks ({} given)", c_MaxFootMarks, facts.Feet.size()));
+		if (!std::isfinite(facts.GroundVelocity.x) || !std::isfinite(facts.GroundVelocity.y))
+			return fail("The ground velocity is not finite");
+		for (size_t index = 0; index < facts.Feet.size(); index++)
+		{
+			const ClipFootMark& mark = facts.Feet[index];
+			if (!(mark.Time >= 0.0f && mark.Time < m_Duration) || (index > 0 && !(mark.Time > facts.Feet[index - 1].Time)))
+				return fail("The foot marks are not in time order within the clip");
+			if (static_cast<uint32_t>(mark.Phase) >= static_cast<uint32_t>(FootPhase::None))
+				return fail("A foot mark has no phase");
+		}
+
+		AnimationEventTrack feet;
+		feet.Name = "Feet";
+		feet.Type = AnimationEventType::Foot;
+		feet.Kind = AnimationEventTrackKind::Duration;
+		feet.IsSyncTrack = true;
+		// The phase the clip starts in, which began before its end: its first sync event is the first mark, so that the clip
+		// keeps one per mark.
+		AnimationEventTrack before;
+		before.Name = "Feet Before";
+		before.Type = AnimationEventType::Foot;
+		before.Kind = AnimationEventTrackKind::Duration;
+		if (facts.Feet.front().Time > 0.0f)
+			before.Events.push_back(AnimationClipEvent { .Duration = facts.Feet.front().Time, .Foot = facts.Feet.back().Phase });
+		AnimationEventTrack footsteps;
+		footsteps.Name = "Footsteps";
+		for (size_t index = 0; index < facts.Feet.size(); index++)
+		{
+			const ClipFootMark& mark = facts.Feet[index];
+			AnimationClipEvent phase;
+			phase.StartTime = mark.Time;
+			phase.Duration = (index + 1 < facts.Feet.size() ? facts.Feet[index + 1].Time : m_Duration) - mark.Time;
+			phase.Foot = mark.Phase;
+			feet.Events.push_back(phase);
+			if (mark.Phase == FootPhase::LeftFootDown || mark.Phase == FootPhase::RightFootDown)
+			{
+				AnimationClipEvent footstep;
+				footstep.StartTime = mark.Time;
+				footstep.ID = c_FootstepEvent;
+				footsteps.Events.push_back(std::move(footstep));
+			}
+		}
+		const std::array<AnimationEventTrack, 3> tracks = { std::move(before), std::move(feet), std::move(footsteps) };
+		m_FactEvents = AnimationClipEventList(tracks, m_Duration);
+		m_Facts = CreateRef<const ClipFacts>(std::move(facts));
+		return true;
+	}
+
+	Ref<const ClipFacts> AnimationClip::GetMeasuredFacts(uint64_t skeletonId, const std::function<std::optional<ClipFacts>(std::string&)>& measure, std::string* outReason) const
+	{
+		if (m_Facts)
+			return m_Facts;
+		std::scoped_lock lock(m_MeasuredMutex);
+		auto measured = std::find_if(m_Measured.begin(), m_Measured.end(), [skeletonId](const MeasuredFacts& item) { return item.SkeletonId == skeletonId; });
+		if (measured == m_Measured.end())
+		{
+			MeasuredFacts item;
+			item.SkeletonId = skeletonId;
+			if (std::optional<ClipFacts> facts = measure(item.Reason))
+				item.Facts = CreateRef<const ClipFacts>(std::move(*facts));
+			if (m_Measured.size() >= c_MaxMeasuredSkeletons)
+				m_Measured.erase(m_Measured.begin());
+			measured = m_Measured.insert(m_Measured.end(), std::move(item));
+		}
+		if (outReason)
+			*outReason = measured->Reason;
+		return measured->Facts;
 	}
 
 	const char* AnimationPathToString(AnimationPath path)
@@ -365,7 +460,7 @@ namespace Strata
 		BinaryWriter writer;
 		CookedClipHeader header = {};
 		header.Magic = c_ClipMagic;
-		header.Version = c_CookedVersion;
+		header.Version = m_Facts ? c_CookedVersion : 1;
 		header.ChannelCount = static_cast<uint32_t>(m_Channels.size());
 		header.TargetCount = static_cast<uint32_t>(m_TargetNames.size());
 		header.TimeCount = m_Times.size();
@@ -382,6 +477,12 @@ namespace Strata
 		}
 		writer.WriteBytes(m_Times.data(), m_Times.size() * sizeof(float));
 		writer.WriteBytes(m_Values.data(), m_Values.size() * sizeof(float));
+		if (m_Facts)
+		{
+			writer.Write(CookedFacts { m_Facts->GroundVelocity, static_cast<uint32_t>(m_Facts->Feet.size()) });
+			for (const ClipFootMark& mark : m_Facts->Feet)
+				writer.Write(CookedFootMark { mark.Time, static_cast<uint32_t>(mark.Phase) });
+		}
 		return writer.TakeData();
 	}
 
@@ -398,7 +499,7 @@ namespace Strata
 		const CookedClipHeader header = reader.Read<CookedClipHeader>();
 		if (!reader.IsValid() || header.Magic != c_ClipMagic)
 			return fail("Not a cooked Strata animation clip");
-		if (header.Version != c_CookedVersion)
+		if (header.Version == 0 || header.Version > c_CookedVersion)
 			return fail(fmt::format("Unsupported cooked animation clip version {}", header.Version));
 		// Every count is bounded by the format's limits and by the bytes that are left, before anything is allocated.
 		if (header.ChannelCount == 0 || header.ChannelCount > c_MaxChannels || header.TargetCount == 0 || header.TargetCount > header.ChannelCount
@@ -436,6 +537,22 @@ namespace Strata
 		reader.ReadBytes(clip->m_Values.data(), clip->m_Values.size() * sizeof(float));
 		if (!reader.IsValid())
 			return fail("Cooked animation clip is truncated");
+		std::optional<ClipFacts> facts;
+		if (header.Version >= 2)
+		{
+			const CookedFacts cooked = reader.Read<CookedFacts>();
+			if (!reader.IsValid() || cooked.MarkCount > c_MaxFootMarks)
+				return fail("Cooked animation clip facts are corrupt");
+			facts.emplace();
+			facts->GroundVelocity = cooked.GroundVelocity;
+			for (uint32_t index = 0; index < cooked.MarkCount; index++)
+			{
+				const CookedFootMark mark = reader.Read<CookedFootMark>();
+				if (!reader.IsValid() || mark.Phase >= static_cast<uint32_t>(FootPhase::None))
+					return fail("Cooked animation clip foot marks are corrupt");
+				facts->Feet.push_back(ClipFootMark { mark.Time, static_cast<FootPhase>(mark.Phase) });
+			}
+		}
 		if (reader.GetRemaining() != 0)
 			return fail("Cooked animation clip has trailing data");
 		if (!ValidValues(clip->m_Values))
@@ -461,6 +578,8 @@ namespace Strata
 		if (duration != header.Duration)
 			return fail("Cooked animation clip duration does not match its keys");
 		clip->m_Duration = duration;
+		if (std::string reason; facts && !clip->SetFacts(std::move(*facts), &reason))
+			return fail("Cooked animation clip facts are corrupt: " + reason);
 		return clip;
 	}
 
@@ -470,6 +589,8 @@ namespace Strata
 		usage.Cpu = sizeof(AnimationClip) + m_Name.capacity() + m_Channels.size() * sizeof(AnimationChannel) + (m_Times.size() + m_Values.size()) * sizeof(float);
 		for (const std::string& target : m_TargetNames)
 			usage.Cpu += sizeof(std::string) + target.capacity();
+		if (m_Facts)
+			usage.Cpu += sizeof(ClipFacts) + m_Facts->Feet.capacity() * sizeof(ClipFootMark) + m_FactEvents.GetMemoryUsage();
 		return usage;
 	}
 

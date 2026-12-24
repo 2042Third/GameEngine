@@ -450,23 +450,8 @@ namespace Strata
 					return EditorCommandResult::Fail("This editor runs without a window: it has no panels to show");
 				if (IsLauncherShown())
 					return EditorCommandResult::Fail("No project is open: the editor shows its launcher instead of the panels. Open or create a project first.");
-				if (!context.SetInspectedAsset(handle))
+				if (!ShowGraphLocation(handle, *location, select))
 					return EditorCommandResult::Fail("The controller cannot be inspected now");
-				// The panels follow the inspector: they follow it to this controller now, not again later.
-				m_AnimationGraph->SetFollowedInspection(handle);
-				m_AnimationGraph->SetController(handle);
-				if (select.empty())
-					m_AnimationGraph->SetLocation(*location);
-				else
-				{
-					m_AnimationGraph->Navigate({ *location, select[0] });
-					m_AnimationGraph->SetSelection(select);
-				}
-				m_Panels.Focus(EditorPanels::c_AnimationGraph);
-				// The Graph Properties panel shows what is selected: its tab comes to the front (the Asset tab, which inspects the
-				// controller now, often shares its dock).
-				if (!select.empty())
-					m_Panels.ShowTab(AnimationGraphPanels::c_Properties);
 				nlohmann::json result = { { "controller", UUIDToJson(handle) }, { "selected", select } };
 				if (location->IsStateMachine())
 					result["machine"] = location->Machine;
@@ -1950,6 +1935,14 @@ namespace Strata
 		m_RecoveryDialog.Open();
 	}
 
+	void EditorLayer::BakeProbes(const std::vector<UUID>& probes)
+	{
+		nlohmann::json entities = nlohmann::json::array();
+		for (const UUID probe : probes)
+			entities.push_back(UUIDToJson(probe));
+		RunEditorCommandDeferred(m_CommandRunner, m_Context, m_Commands, "lighting.bakeProbes", { { "entities", std::move(entities) }, { "untilSettled", true } });
+	}
+
 	void EditorLayer::ShowActivity(uint64_t entry)
 	{
 		if (ActivityPanel* activity = m_Panels.Get<ActivityPanel>(EditorPanels::c_Activity))
@@ -1965,6 +1958,40 @@ namespace Strata
 			return;
 		if (ContentBrowserPanel* contentBrowser = m_Panels.Get<ContentBrowserPanel>(EditorPanels::c_ContentBrowser))
 			contentBrowser->RevealAsset(m_Context, asset);
+	}
+
+	bool EditorLayer::ShowGraphLocation(AssetHandle controller, const AnimationGraphNavigation::Location& location, const std::vector<std::string>& select)
+	{
+		if (!m_Context.SetInspectedAsset(controller))
+			return false;
+		// The panels follow the inspector: they follow it to this controller now, not again later.
+		m_AnimationGraph->SetFollowedInspection(controller);
+		m_AnimationGraph->SetController(controller);
+		if (select.empty())
+			m_AnimationGraph->SetLocation(location);
+		else
+		{
+			m_AnimationGraph->Navigate({ location, select[0] });
+			m_AnimationGraph->SetSelection(select);
+		}
+		m_Panels.Focus(EditorPanels::c_AnimationGraph);
+		// The Graph Properties panel shows what is selected: its tab comes to the front (the Asset tab, which inspects the
+		// controller now, often shares its dock).
+		if (!select.empty())
+			m_Panels.ShowTab(AnimationGraphPanels::c_Properties);
+		return true;
+	}
+
+	void EditorLayer::ShowAnimationGraph(AssetHandle controller, const std::string& item)
+	{
+		// Loaded when a view offers it; one that is not yet shows from its root graph.
+		const Ref<AnimationController> loaded = AssetManager::GetAsset<AnimationController>(controller);
+		const std::optional<AnimationGraphNavigation::Target> target = loaded && loaded->IsGraph() && !item.empty()
+			? AnimationGraphNavigation::FindItem(*loaded->GetGraphData(), item) : std::nullopt;
+		if (target)
+			ShowGraphLocation(controller, target->Where, { target->Item });
+		else
+			ShowGraphLocation(controller, {}, {});
 	}
 
 	void EditorLayer::EditPrefab(AssetHandle prefab)

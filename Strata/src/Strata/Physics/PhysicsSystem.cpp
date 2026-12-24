@@ -169,6 +169,8 @@ namespace Strata
 	void PhysicsSystem::OnUpdate(Timestep)
 	{
 		ApplyPendingChanges();
+		if (!m_World)
+			return;
 		DispatchCollisionEvents();
 		DispatchJointBreakEvents();
 	}

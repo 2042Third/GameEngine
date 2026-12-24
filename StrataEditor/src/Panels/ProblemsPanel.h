@@ -10,11 +10,13 @@
 namespace Strata
 {
 
-	// The project's script problems: the last script build's diagnostics (errors and warnings with their file, line,
+	// The project's problems. Of its scripts: the last script build's diagnostics (errors and warnings with their file, line,
 	// column and message) and the crash that stopped play mode (where it happened, then its stack). A double click opens an
 	// entry's source in the external editor (EditorContext::OpenScriptSource). The status bar's "Build failed" and
 	// "Scripts crashed" pills open the panel, and so does a play whose build failed (EditorContext::RequestProblemsPanel).
-	// The rows are rebuilt only when the build or the crash changed; an idle frame compares two numbers.
+	// Of the scene, in edit mode: a hint that outdoor haze still fills rooms, whose button keeps it out (lighting.keepHazeOut)
+	// and whose double click selects their probes.
+	// The rows are rebuilt only when the build, the crash or the rooms changed; an idle frame compares three numbers.
 	class ProblemsPanel : public EditorPanel
 	{
 	public:
@@ -23,7 +25,8 @@ namespace Strata
 			Error = 0,
 			Warning,
 			Crash,
-			Frame // A frame of the crash's stack
+			Frame, // A frame of the crash's stack
+			Hint   // Rooms the outdoor haze still fills (EditorContext::GetRoomHaze), with Keep It Out
 		};
 
 		struct Row
@@ -58,6 +61,7 @@ namespace Strata
 		// What the rows were built from.
 		uint64_t m_BuildID = UINT64_MAX;
 		std::string m_FaultKey;
+		uint64_t m_HazeVersion = 0; // RoomHazeWatch::GetVersion
 		bool m_Built = false;
 		// The File column's texts, cut at their start to the column's width (their file names stay visible), computed again
 		// only when the rows or the width change.

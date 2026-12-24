@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -118,6 +119,50 @@ TEST_SUITE("Samples.Content")
 		}
 		for (const std::string& total : Tests::CheckSamplesTotals(directories, {}, classes))
 			FAIL_CHECK(total);
+	}
+
+	TEST_CASE("The samples' closed rooms keep the outdoor haze out")
+	{
+		// ReflectionProbeComponent::Room of the probes with these names; the hut's yard lies under the sky.
+		struct ProbeRoom
+		{
+			std::string Scene;
+			std::string Name;
+			bool Room;
+		};
+		std::vector<ProbeRoom> expected = {
+			{ "FirstPerson/Assets/Scenes/Level.stscene", "Room Probe", true },
+			{ "FirstPerson/Assets/Scenes/MainMenu.stscene", "Room Probe", true },
+		};
+		for (const char* station : { "Dawn", "Golden", "Dusk" })
+		{
+			expected.push_back({ "Showcase/Assets/Scenes/Outpost.stscene", std::string("Probe.") + station + ".Hut", true });
+			expected.push_back({ "Showcase/Assets/Scenes/Outpost.stscene", std::string("Probe.") + station + ".Yard", false });
+		}
+		std::map<std::string, nlohmann::json> scenes;
+		for (const ProbeRoom& probe : expected)
+		{
+			INFO(probe.Scene, ": ", probe.Name);
+			if (!scenes.contains(probe.Scene))
+			{
+				const std::optional<std::string> text = FileSystem::ReadText(GetSamplesDirectory() / probe.Scene);
+				REQUIRE(text);
+				const std::optional<nlohmann::json> scene = JsonUtils::Parse(*text);
+				REQUIRE(scene);
+				scenes[probe.Scene] = *scene;
+			}
+			int found = 0;
+			for (const nlohmann::json& entity : scenes[probe.Scene]["Scene"]["Entities"])
+			{
+				const nlohmann::json& components = entity["Components"];
+				if (components.value("/Name/Name"_json_pointer, std::string()) != probe.Name)
+					continue;
+				found++;
+				REQUIRE(components.contains("ReflectionProbe"));
+				CHECK(components["ReflectionProbe"].value("Room", false) == probe.Room);
+			}
+			CHECK(found == 1);
+		}
 	}
 
 	TEST_CASE("A showcase sample may hold 80 MB of source assets and others 25 MB")

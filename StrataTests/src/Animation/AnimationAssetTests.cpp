@@ -166,9 +166,13 @@ TEST_SUITE("Animation.Assets")
 		channels.push_back(Tests::MakeChannel("Shoulder", AnimationPath::Translation, AnimationInterpolation::Linear, { 0.0f, 0.25f, 1.0f }, { 0, 0, 0, 1, 0, 0, 2, 0, 0 }));
 		Ref<AnimationClip> clip = AnimationClip::Create("Corrupt", channels);
 		REQUIRE(clip);
-		const std::vector<uint8_t> cooked = clip->Serialize();
 		Ref<Skeleton> skeleton = Tests::CreateArmSkeleton();
-		CheckCorruptionRejected(cooked, [&](std::span<const uint8_t> data)
+		// Without facts (version 1), then with them (version 2).
+		std::vector<std::vector<uint8_t>> stored = { clip->Serialize() };
+		REQUIRE(clip->SetFacts({ { { 0.1f, FootPhase::LeftFootDown }, { 0.5f, FootPhase::RightFootDown } }, glm::vec2(0.0f, 1.0f) }));
+		stored.push_back(clip->Serialize());
+		REQUIRE(stored[1].size() > stored[0].size());
+		const auto load = [&](std::span<const uint8_t> data)
 		{
 			Ref<AnimationClip> loaded = AnimationClip::Deserialize(data);
 			if (loaded)
@@ -182,7 +186,9 @@ TEST_SUITE("Animation.Assets")
 					CHECK(QuatLength(joint.Rotation) == doctest::Approx(1.0f).epsilon(1e-5));
 			}
 			return loaded != nullptr;
-		});
+		};
+		for (const std::vector<uint8_t>& cooked : stored)
+			CheckCorruptionRejected(cooked, load);
 	}
 
 	TEST_CASE("Controllers validate, round trip as documents and list their clips")

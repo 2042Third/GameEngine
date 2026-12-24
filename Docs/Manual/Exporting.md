@@ -67,6 +67,7 @@ Options on the command line, for players and for testing (`MyGame --help` lists 
 | `--windowed` | a window even when the game asks for fullscreen |
 | `--resolution 1920x1080` | a window of exactly these pixels |
 | `--quality low` (`medium`, `high`, `ultra`) | draws at that Graphics Quality preset for this run ([Graphics.md](Graphics.md)) |
+| `--no-ray-tracing` | draws as on a graphics card without ray tracing, to compare or to rule it out |
 | `--headless` | runs without a window or graphics, 60 frames a second, as a server would; it plays no sound |
 | `--frames 600`, `--seconds 10` | stops after that many frames, or seconds of game time |
 | `--screenshot shot.png` | with `--frames` or `--seconds`: saves the last frame |

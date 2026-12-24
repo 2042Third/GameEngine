@@ -7,6 +7,7 @@
 #include "Editor/EditorGameWindow.h"
 #include "Editor/EditorKeymap.h"
 #include "Editor/EditorViewport.h"
+#include "Editor/MovementHint.h"
 #include "Editor/PrefabSync.h"
 #include "Editor/ProjectMigration.h"
 #include "Editor/ProjectTemplates.h"
@@ -83,6 +84,7 @@ namespace Strata
 	class EditorWorld;
 	class VFXPreview;
 	class EditorNavMesh;
+	class RoomHazeWatch;
 
 	enum class SceneState : uint8_t
 	{
@@ -391,6 +393,8 @@ namespace Strata
 		// The animation graph debugger: the animator the graph editor debugs while the game runs, and the recordings of
 		// animators' updates (animation.record), kept for review until the project closes. Update keeps it current.
 		AnimationDebugger& GetAnimationDebugger() { return m_AnimationDebugger; }
+		// Why the running game never shows a graph's steps to the side. Update keeps it current.
+		MovementHint& GetMovementHint() { return m_MovementHint; }
 		// The scene edits apply to: the running copy while playing, otherwise the edited scene.
 		const Ref<Scene>& GetActiveScene() const { return m_RuntimeScene ? m_RuntimeScene : m_EditScene; }
 
@@ -554,6 +558,9 @@ namespace Strata
 		EditorWorld* GetWorld() const { return m_World.get(); }
 		// The navigation mesh of the scene shown, the Navigation overlay and the last bakes (navigation.* commands).
 		EditorNavMesh& GetNavMesh() { return *m_NavMesh; }
+		// The edited scene's closed rooms that outdoor haze or fog still fills, for the Problems panel and the Inspector (as they
+		// were when it began, while playing).
+		const RoomHazeWatch& GetRoomHaze() const { return *m_RoomHaze; }
 		// Whether the save whose first request has this ID (BeginSaveScene) is the world's latest save, still writing (its World
 		// document follows its cells).
 		bool IsWorldSaveWriting(uint64_t save) const { return save != 0 && m_WorldSave.Request == save && !m_WorldSave.Ended; }
@@ -890,6 +897,8 @@ namespace Strata
 		TemplateAssets GetTemplateAssets(std::string_view templateId);
 		// Frames the scene again once the meshes that were loading when it was first framed have loaded (OpenScene).
 		void UpdatePendingFrame();
+		// Looks for rooms outdoor haze still fills; the first ones of a scene get a toast that leads to the Problems panel.
+		void UpdateRoomHaze(Timestep timestep);
 		// The edited scene's animation preview, with rest poses (m_EditScene must be the scene it serves).
 		void CreateAnimationPreview();
 		// Scenes moved (asset.move, renames): the recovery journal follows the edited scene to its new place, and recovery
@@ -978,6 +987,7 @@ namespace Strata
 		Scope<VFXPreview> m_VFXPreview;             // Likewise
 		AssetBounds m_AssetBounds;
 		AnimationDebugger m_AnimationDebugger;
+		MovementHint m_MovementHint;
 		uint64_t m_PlaySession = 0;
 		uint64_t m_ReplacedFixedSteps = 0; // Fixed steps of the scenes a game switch replaced in this play session
 		uint64_t m_FrozenInputFrames = 0;  // Frames of this play session the game updated at time scale 0 without a fixed step
@@ -1190,6 +1200,10 @@ namespace Strata
 		// Declared after the undo stack and the edited scene, which it observes and streams into: it goes first.
 		Scope<EditorWorld> m_World;
 		Scope<EditorNavMesh> m_NavMesh;
+		Scope<RoomHazeWatch> m_RoomHaze;
+		// The scenes whose hazy rooms a toast named in this session, and the last of them (a scene without a file has no handle).
+		std::unordered_set<AssetHandle> m_RoomHazeTold;
+		std::weak_ptr<Scene> m_RoomHazeToldScene;
 		// The latest save of the world: its first request, whether it ended (with its World document) and what it wrote.
 		struct WorldSaveState
 		{

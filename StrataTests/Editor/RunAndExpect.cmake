@@ -1,19 +1,21 @@
 # Runs a program and checks its outcome: the exit code must be 0, the output (stdout and stderr) must contain every
-# expected text, every expected path must exist afterwards, and with MIN_SECONDS the run must have taken at least that
-# many seconds (whole seconds of the clock, so leave a second of margin). With TIMEOUT_SECONDS the program is stopped and
-# the run fails once it has run that many seconds of the clock: the bound of a run that waits for a condition (an editor's
-# command script with --quit-after-commands), never a count of frames, which the slowest machines CI runs on do not reach
-# in time.
+# expected text and none of the rejected ones, every expected path must exist afterwards, and with MIN_SECONDS the run must
+# have taken at least that many seconds (whole seconds of the clock, so leave a second of margin). With TIMEOUT_SECONDS the
+# program is stopped and the run fails once it has run that many seconds of the clock: the bound of a run that waits for a
+# condition (an editor's command script with --quit-after-commands), never a count of frames, which the slowest machines CI
+# runs on do not reach in time.
 #
 # cmake -DPROGRAM=<executable> [-DARGUMENTS=<arg>|<arg>|...] [-DEXPECT=<text>|<text>|...] [-DEXPECT_PATHS=<path>|...]
-#       [-DWORKING_DIRECTORY=<dir>] [-DMIN_SECONDS=<seconds>] [-DTIMEOUT_SECONDS=<seconds>] -P RunAndExpect.cmake
-# Arguments, expected texts and paths are separated by '|'.
+#       [-DREJECT=<text>|<text>|...] [-DWORKING_DIRECTORY=<dir>] [-DMIN_SECONDS=<seconds>] [-DTIMEOUT_SECONDS=<seconds>]
+#       -P RunAndExpect.cmake
+# Arguments, expected and rejected texts and paths are separated by '|'.
 
 if(NOT DEFINED PROGRAM OR PROGRAM STREQUAL "")
 	message(FATAL_ERROR "RunAndExpect: PROGRAM is required")
 endif()
 string(REPLACE "|" ";" arguments "${ARGUMENTS}")
 string(REPLACE "|" ";" expectations "${EXPECT}")
+string(REPLACE "|" ";" rejections "${REJECT}")
 string(REPLACE "|" ";" expectedPaths "${EXPECT_PATHS}")
 if(NOT WORKING_DIRECTORY)
 	get_filename_component(WORKING_DIRECTORY "${PROGRAM}" DIRECTORY)
@@ -50,6 +52,12 @@ foreach(expected IN LISTS expectations)
 	string(FIND "${output}" "${expected}" position)
 	if(position EQUAL -1)
 		message(FATAL_ERROR "RunAndExpect: '${PROGRAM}' did not print '${expected}'")
+	endif()
+endforeach()
+foreach(rejected IN LISTS rejections)
+	string(FIND "${output}" "${rejected}" position)
+	if(NOT position EQUAL -1)
+		message(FATAL_ERROR "RunAndExpect: '${PROGRAM}' printed '${rejected}'")
 	endif()
 endforeach()
 foreach(expectedPath IN LISTS expectedPaths)

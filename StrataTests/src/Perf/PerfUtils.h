@@ -81,6 +81,12 @@ namespace Strata::Tests::Perf
 	// two middle ones. No samples give a measurement of zero iterations.
 	Measurement Summarize(std::span<const double> samplesMs);
 
+	// The value that the measured time spent `fraction` (0 to 1; 0.5: the median) at or below: `valuesMs` weighted by the
+	// time `durationsMs` each of them lasted, for frames of unequal length. Counted by frames instead, the cheap frames of a
+	// run without vsync weigh more the cheaper they are, since more of them fit into a second. Entries whose value or duration
+	// is not finite, or whose duration is not positive, are left out; NaN when none is left (which no budget check accepts).
+	double TimeWeightedPercentile(std::span<const double> valuesMs, std::span<const double> durationsMs, double fraction);
+
 	// Calls function `warmup` times untimed (caches, lazy initialization, allocator pools), then `iterations` times, each
 	// call timed with a steady clock, and prints the statistics under `name`. Fails the test if iterations is zero.
 	Measurement Measure(std::string_view name, uint32_t warmup, uint32_t iterations, const std::function<void()>& function);

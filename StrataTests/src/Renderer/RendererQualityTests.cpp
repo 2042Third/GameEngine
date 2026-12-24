@@ -659,6 +659,28 @@ TEST_SUITE("Renderer.Quality")
 		}
 	}
 
+	TEST_CASE("The texts name the sun shadow sizes that the presets and choices resolve to")
+	{
+		using RendererQuality::ResolveShadowMapSize;
+		constexpr uint32_t c_Rows = RendererQuality::c_HighResolutionRows;
+		const SettingsSection section = RendererQuality::MakeSection();
+		const ShadowMapResolution high = RendererQuality::GetPreset(RendererQualityPreset::High).ShadowResolution;
+		const std::string expected = std::to_string(ResolveShadowMapSize(high, c_Rows - 1)) + "-texel sun shadow cascades below " + std::to_string(c_Rows)
+			+ " output rows, " + std::to_string(ResolveShadowMapSize(high, c_Rows)) + "-texel ones from " + std::to_string(c_Rows) + " rows";
+		INFO(section.Description);
+		CHECK(section.Description.find(expected) != std::string::npos);
+
+		const auto field = std::find_if(section.Fields.begin(), section.Fields.end(), [](const SettingsField& entry) { return entry.Name == "ShadowResolution"; });
+		REQUIRE(field != section.Fields.end());
+		INFO(field->Description);
+		const std::string autoSizes = "Auto: " + std::to_string(ResolveShadowMapSize(ShadowMapResolution::Auto, c_Rows - 1)) + " below " + std::to_string(c_Rows)
+			+ " output rows, " + std::to_string(ResolveShadowMapSize(ShadowMapResolution::Auto, c_Rows)) + " from " + std::to_string(c_Rows);
+		const std::string autoFineSizes = "AutoFine: " + std::to_string(ResolveShadowMapSize(ShadowMapResolution::AutoFine, c_Rows - 1)) + " and "
+			+ std::to_string(ResolveShadowMapSize(ShadowMapResolution::AutoFine, c_Rows));
+		CHECK(field->Description.find(autoSizes) != std::string::npos);
+		CHECK(field->Description.find(autoFineSizes) != std::string::npos);
+	}
+
 	TEST_CASE("Presets round-trip through Custom")
 	{
 		// Every named preset can be written as Custom fields (what AutoFine exists for), and a switch to Custom keeps its look.

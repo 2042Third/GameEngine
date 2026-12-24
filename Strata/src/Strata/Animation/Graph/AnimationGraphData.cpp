@@ -193,7 +193,7 @@ namespace Strata
 			bool ReadParameter(const nlohmann::json& item, size_t index)
 			{
 				std::string path = fmt::format("Parameters/{}", index);
-				if (!CheckMembers(item, { "Name", "Type", "Default", "Group" }, path, "A parameter"))
+				if (!CheckMembers(item, { "Name", "Type", "Default", "Group", "Fill" }, path, "A parameter"))
 					return false;
 				AnimationGraphParameter parameter;
 				if (!ReadString(item, "Name", true, parameter.Name, path))
@@ -209,6 +209,13 @@ namespace Strata
 				parameter.Type = *parsed;
 				if (!ReadString(item, "Group", false, parameter.Group, path))
 					return false;
+				std::string fill = GraphParameterFillToString(GraphParameterFill::None);
+				if (!ReadString(item, "Fill", false, fill, path))
+					return false;
+				const std::optional<GraphParameterFill> parsedFill = GraphParameterFillFromString(fill);
+				if (!parsedFill)
+					return Fail(path, fmt::format("\"{}\" is nothing a parameter fills itself with (None, ForwardSpeed, SidewaysSpeed or Speed)", fill));
+				parameter.Fill = *parsedFill;
 				if (const nlohmann::json* value = JsonUtils::Find(item, "Default"))
 				{
 					switch (parameter.Type)
@@ -472,8 +479,8 @@ namespace Strata
 					return Fail(path, fmt::format("a {} node has no dynamic inputs", node.Type));
 				if (descriptor->DynamicInputs)
 				{
-					const nlohmann::json minimum = descriptor->DynamicInputs->Min;
-					if (!ReadDynamicInputs(dynamic ? *dynamic : minimum, *descriptor->DynamicInputs, node, path))
+					const nlohmann::json initial = descriptor->DynamicInputs->GetInitialCount();
+					if (!ReadDynamicInputs(dynamic ? *dynamic : initial, *descriptor->DynamicInputs, node, path))
 						return false;
 				}
 				const nlohmann::json* machine = JsonUtils::Find(object, "StateMachine");
@@ -635,6 +642,10 @@ namespace Strata
 						return Fail(path, "the parameter name is used twice");
 					if (static_cast<uint32_t>(parameter.Type) > static_cast<uint32_t>(GraphParameterType::Target))
 						return Fail(path, "the parameter has no valid type");
+					if (static_cast<uint32_t>(parameter.Fill) > static_cast<uint32_t>(GraphParameterFill::Speed))
+						return Fail(path, "the parameter has no valid \"Fill\"");
+					if (parameter.Fill != GraphParameterFill::None && parameter.Type != GraphParameterType::Float)
+						return Fail(path, "only a Float parameter fills itself with the character's motion");
 					if (!std::isfinite(parameter.DefaultFloat) || !std::isfinite(parameter.DefaultVector.x) || !std::isfinite(parameter.DefaultVector.y)
 						|| !std::isfinite(parameter.DefaultVector.z))
 						return Fail(path, "the default must be finite");
@@ -1084,6 +1095,9 @@ namespace Strata
 				case GraphParameterType::Trigger:
 				case GraphParameterType::Target: break;
 			}
+			// Only where it is set: documents without it stay as they were.
+			if (parameter.Fill != GraphParameterFill::None)
+				item["Fill"] = GraphParameterFillToString(parameter.Fill);
 			parameters.push_back(std::move(item));
 		}
 		nlohmann::json masks = nlohmann::json::array();
@@ -1120,7 +1134,7 @@ namespace Strata
 			node.Properties.push_back(property.Default);
 		node.Lists.assign(descriptor->Lists.size(), AnimationGraphList());
 		if (descriptor->DynamicInputs)
-			SetDynamicInputCount(registry, node, descriptor->DynamicInputs->Min);
+			SetDynamicInputCount(registry, node, descriptor->DynamicInputs->GetInitialCount());
 		return node;
 	}
 

@@ -5,6 +5,7 @@
 #include "Strata/Asset/BuiltinAssets.h"
 #include "Strata/Asset/MeshGeometry.h"
 #include "Strata/Core/EngineServices.h"
+#include "Strata/Core/FrameProfiler.h"
 #include "Strata/Core/SettingsRegistry.h"
 #include "Strata/Renderer/BlockoutMaterial.h"
 #include "Strata/Renderer/ColorLookup.h"
@@ -74,6 +75,7 @@ namespace Strata
 		EngineServices::Register<IAssetGraphics>(RendererAssetGraphics::Get());
 		// The GPU stages, before anything reads the frame profiler's stages (a perf log's columns).
 		RendererGPUStages::Get();
+		FrameProfiler::Get().RegisterStage("Render.RayStructures"); // Renderer::BeginFrame's
 		// A copied scene (play start) gets a clone of the source's render scene, so its first frame builds no proxy.
 		Scene::RegisterContextCopier(&RenderScene::CopyIntoScene);
 		// The project's Graphics Quality, which programs apply to their renderers (RendererQuality::GetProjectQuality).

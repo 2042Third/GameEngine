@@ -4,6 +4,7 @@
 #include "Strata/Animation/AnimationSystem.h"
 #include "Strata/Animation/Graph/AnimationGraphDefinition.h"
 #include "Strata/Animation/Graph/AnimationGraphInstance.h"
+#include "Strata/Animation/Graph/ClipNode.h"
 #include "Strata/Core/FileSystem.h"
 #include "Strata/GameUI/GameUIScene.h"
 #include "Strata/Input/Input.h"
@@ -502,7 +503,20 @@ namespace Strata::Tests
 		CHECK(GetField<int32_t>(system, RequireEntity(scene, "Clip Rig"), "ClipEventFeatures", "Steps") >= 2);
 		// The states graph, whose states its script forced (AnimationStateFeatures).
 		REQUIRE(animation->FindGraphInstance(RequireEntity(scene, "States Rig")) != nullptr);
-		CHECK(animation->GetStats().Graphs == 4);
+		// The walker goes to its right at a metre a second (MovementFeatures): Side filled itself, Forward has what the script set,
+		// and the step to the right plays as fast as its stride (a unit a second, at half size) takes.
+		const AnimationGraphInstance* walkerGraph = animation->FindGraphInstance(RequireEntity(scene, "Walker Rig"));
+		REQUIRE(walkerGraph != nullptr);
+		const int32_t side = walkerGraph->FindParameter("Side");
+		const int32_t forward = walkerGraph->FindParameter("Forward");
+		REQUIRE(side >= 0);
+		REQUIRE(forward >= 0);
+		CHECK(walkerGraph->GetParameters()[static_cast<size_t>(side)].Float == doctest::Approx(1.0f).epsilon(0.02));
+		CHECK(walkerGraph->GetParameters()[static_cast<size_t>(forward)].Float == 0.25f);
+		const ClipNode* step = static_cast<const ClipNode*>(walkerGraph->GetNode(walkerGraph->GetDefinition().FindNode("StepRightClip")));
+		REQUIRE(step != nullptr);
+		CHECK(step->GetPlaybackSpeed() == doctest::Approx(2.0f).epsilon(0.02));
+		CHECK(animation->GetStats().Graphs == 5);
 	}
 
 	int32_t PlayFeatureQuitFrame(Scene& scene, ScriptEngine& engine, const std::function<void()>& advanceFrame)

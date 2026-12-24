@@ -1,12 +1,15 @@
 #include "stpch.h"
 #include "Strata/Renderer/GraphicsDevice.h"
 
+#include "Platform/Vulkan/VulkanAccelerationStructures.h"
 #include "Platform/Vulkan/VulkanBindlessSupport.h"
 #include "Platform/Vulkan/VulkanDebugMessages.h"
 #include "Platform/Vulkan/VulkanDeviceFault.h"
 #include "Platform/Vulkan/VulkanLoader.h"
 #include "Platform/Vulkan/VulkanPresentation.h"
+#include "Platform/Vulkan/VulkanRayTracingSupport.h"
 #include "Strata/Core/Window.h"
+#include "Strata/Renderer/AccelerationStructures.h"
 
 #define VULKAN_HPP_DISPATCH_LOADER_DYNAMIC 1
 #include <vulkan/vulkan.hpp>
@@ -297,8 +300,11 @@ namespace Strata
 				return false;
 
 			m_BarrierCommandList = m_NvrhiDevice->createCommandList();
-			ST_CORE_INFO("Graphics device: {} (Vulkan {}, driver {}){}{}", m_Info.AdapterName, m_Info.APIVersion, m_Info.DriverVersion,
-				m_Info.ValidationEnabled ? ", validation enabled" : "", m_Info.DeviceFaultReports ? ", device fault reports" : "");
+			ST_CORE_INFO("Graphics device: {} (Vulkan {}, driver {}){}{}{}", m_Info.AdapterName, m_Info.APIVersion, m_Info.DriverVersion,
+				m_Info.ValidationEnabled ? ", validation enabled" : "", m_Info.DeviceFaultReports ? ", device fault reports" : "",
+				m_Info.SupportsRayQuery ? ", ray tracing" : "");
+			if (!m_Info.SupportsRayQuery)
+				ST_CORE_INFO("Graphics device: {}", m_Info.RayQueryUnavailable);
 			return true;
 		}
 
@@ -375,6 +381,7 @@ namespace Strata
 		void RecordQueueTransfer(nvrhi::ICommandList* commandList, const GPUQueueTransfer& transfer, bool acquire) override;
 		void RecordBufferToTextureCopies(nvrhi::ICommandList* commandList, std::span<const GPUBufferTextureCopy> copies) override;
 		Scope<GPUTimestampPool> CreateTimestampPool(uint32_t count) override;
+		Scope<AccelerationStructureBackend> CreateAccelerationStructureBackend() override;
 
 		GraphicsDeviceCounters GetCounters() const override
 		{
@@ -873,7 +880,26 @@ namespace Strata
 			supportedFault.pNext = supported.pNext;
 			supported.pNext = &supportedFault;
 		}
+		VulkanRayTracingOffer rayTracing;
+		rayTracing.AccelerationStructureExtension = HasExtension(availableExtensions, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+		rayTracing.RayQueryExtension = HasExtension(availableExtensions, VK_KHR_RAY_QUERY_EXTENSION_NAME);
+		rayTracing.DeferredHostOperationsExtension = HasExtension(availableExtensions, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+		rayTracing.RayTracingPipelineExtension = HasExtension(availableExtensions, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
+		VkPhysicalDeviceAccelerationStructureFeaturesKHR supportedStructures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+		VkPhysicalDeviceRayQueryFeaturesKHR supportedRayQuery = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+		VkPhysicalDeviceRayTracingPipelineFeaturesKHR supportedRayPipeline = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR };
+		if (rayTracing.HasExtensions())
+		{
+			supportedStructures.pNext = supported.pNext;
+			supportedRayQuery.pNext = &supportedStructures;
+			supportedRayPipeline.pNext = &supportedRayQuery;
+			supported.pNext = &supportedRayPipeline;
+		}
 		dispatch.vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &supported);
+		rayTracing.AccelerationStructure = supportedStructures.accelerationStructure == VK_TRUE;
+		rayTracing.RayQuery = supportedRayQuery.rayQuery == VK_TRUE;
+		rayTracing.RayTracingPipeline = supportedRayPipeline.rayTracingPipeline == VK_TRUE;
+		rayTracing.BufferDeviceAddress = supported12.bufferDeviceAddress == VK_TRUE;
 
 		VkPhysicalDeviceFeatures2 enabled = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
 		const VkPhysicalDeviceFeatures& core = supported.features;
@@ -892,6 +918,8 @@ namespace Strata
 		enabled.features.shaderStorageImageWriteWithoutFormat = core.shaderStorageImageWriteWithoutFormat;
 		enabled.features.shaderStorageImageExtendedFormats = core.shaderStorageImageExtendedFormats;
 		enabled.features.shaderInt16 = core.shaderInt16;
+		enabled.features.shaderClipDistance = core.shaderClipDistance;
+		m_Info.SupportsClipDistance = enabled.features.shaderClipDistance == VK_TRUE;
 
 		VkPhysicalDeviceVulkan12Features enabled12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
 		enabled12.timelineSemaphore = VK_TRUE;
@@ -922,7 +950,10 @@ namespace Strata
 		if (!m_Info.SupportsMultiDrawIndirect)
 			m_Info.MaxDrawIndirectCount = 1; // What the limit means without the feature, whatever the device reports
 		m_Info.SupportsDrawIndirectFirstInstance = enabled.features.drawIndirectFirstInstance == VK_TRUE;
-		m_Info.SupportsDrawIndirectCount = enabled12.drawIndirectCount == VK_TRUE;
+		// Mesa's software driver keeps the count buffer of the last vkCmdDrawIndexedIndirectCount for the plain indirect draws
+		// after it (lvp_execute.c: handle_draw_indirect never clears indirect_draw_count; Mesa 25.2.8, and its main branch in
+		// December 2026): blended surfaces and particles, drawn after the culled buckets, vanish. It draws without counts.
+		m_Info.SupportsDrawIndirectCount = enabled12.drawIndirectCount == VK_TRUE && m_DriverID != VK_DRIVER_ID_MESA_LLVMPIPE;
 		m_Info.SupportsSamplerMinMax = enabled12.samplerFilterMinmax == VK_TRUE;
 
 		VkPhysicalDeviceVulkan13Features enabled13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
@@ -956,6 +987,27 @@ namespace Strata
 		else if (faultExtension)
 		{
 			m_DeviceFaultUnavailable = "the driver offers VK_EXT_device_fault without its deviceFault feature";
+		}
+		// Ray queries: all of it or nothing, so that a device without them is the same whatever it lacks.
+		VkPhysicalDeviceAccelerationStructureFeaturesKHR enabledStructures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+		VkPhysicalDeviceRayQueryFeaturesKHR enabledRayQuery = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+		VkPhysicalDeviceRayTracingPipelineFeaturesKHR enabledRayPipeline = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR };
+		m_Info.RayQueryUnavailable = GetRayQueryUnavailableReason(m_Specification.RayTracing, rayTracing);
+		m_Info.SupportsRayQuery = m_Info.RayQueryUnavailable.empty();
+		if (m_Info.SupportsRayQuery)
+		{
+			m_DeviceExtensions.emplace_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+			m_DeviceExtensions.emplace_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+			m_DeviceExtensions.emplace_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+			m_DeviceExtensions.emplace_back(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
+			enabledStructures.accelerationStructure = VK_TRUE;
+			enabledRayQuery.rayQuery = VK_TRUE;
+			enabledRayPipeline.rayTracingPipeline = VK_TRUE;
+			enabledStructures.pNext = enabled.pNext;
+			enabledRayQuery.pNext = &enabledStructures;
+			enabledRayPipeline.pNext = &enabledRayQuery;
+			enabled.pNext = &enabledRayPipeline;
+			enabled12.bufferDeviceAddress = VK_TRUE;
 		}
 
 		const float queuePriority = 1.0f;
@@ -995,6 +1047,12 @@ namespace Strata
 			m_Info.DeviceFaultReports = false;
 			m_DeviceFaultUnavailable = "the Vulkan loader gives no vkGetDeviceFaultInfoEXT";
 		}
+		if (m_Info.SupportsRayQuery && !HasAccelerationStructureEntryPoints())
+		{
+			// Likewise: nothing could build what rays are traced against.
+			m_Info.SupportsRayQuery = false;
+			m_Info.RayQueryUnavailable = "No ray tracing: the Vulkan loader gives no entry points for acceleration structures";
+		}
 		CheckBindlessTableSupport();
 
 		dispatch.vkGetDeviceQueue(m_Device, static_cast<uint32_t>(m_GraphicsFamily), 0, &m_GraphicsQueue);
@@ -1022,6 +1080,8 @@ namespace Strata
 		nvrhiDesc.numInstanceExtensions = instanceExtensionNames.size();
 		nvrhiDesc.deviceExtensions = extensionNames.data();
 		nvrhiDesc.numDeviceExtensions = extensionNames.size();
+		// Gives every buffer an address (what structures are built from), and its memory the flag for it.
+		nvrhiDesc.bufferDeviceAddressSupported = m_Info.SupportsRayQuery;
 		nvrhiDesc.descriptorBindingUniformBufferUpdateAfterBind = enabled12.descriptorBindingUniformBufferUpdateAfterBind == VK_TRUE;
 
 		// NVRHI uses vulkan.hpp with exceptions enabled; failures surface as vk::SystemError.
@@ -1488,6 +1548,13 @@ namespace Strata
 		// New queries are in an undefined state: every one is reset before its first write or read.
 		timestamps->ResetAll();
 		return timestamps;
+	}
+
+	Scope<AccelerationStructureBackend> VulkanGraphicsDevice::CreateAccelerationStructureBackend()
+	{
+		if (!m_Info.SupportsRayQuery || m_Device == VK_NULL_HANDLE)
+			return nullptr;
+		return CreateVulkanAccelerationStructureBackend(m_NvrhiDevice.Get(), m_PhysicalDevice, m_Device);
 	}
 
 	void VulkanGraphicsDevice::OnDeviceLost(const char* operation, bool deviceLost)

@@ -25,6 +25,8 @@ namespace Strata
 		std::optional<bool> Validation;
 		// Asset uploads run on the device's dedicated transfer queue where it has one (RendererSpecification).
 		bool TransferQueueUploads = false;
+		// Ray queries where the GPU has them (GraphicsDeviceSpecification::RayTracing; the programs' --no-ray-tracing).
+		bool RayTracing = true;
 	};
 
 	// The engine module of the graphics device and the Renderer: it creates the device (with a swapchain for the program's

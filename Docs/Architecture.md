@@ -889,6 +889,7 @@ entered several times in a frame adds up. Its cost is about 0.6 microseconds per
 | `Scene.Transforms` | `Scene::UpdateWorldTransforms` when something is dirty, and in Debug builds the paced check of the scene's caches after an update (`Scene::CheckCachesAfterUpdate`: on the updates that check, about 10 microseconds per entity) |
 | `Render.Extract` | `SceneRenderer::Render`'s `RenderScene::Sync` and `PrepareExtraction`, then `CullView` (or `ApplyFeedback`), `FindShadowCasters`, `ResolveAssets`, `GatherDraws`, `GatherShadowDraws` and `CollectLights` (`SceneRendererExtraction.cpp`) |
 | `Render.Submit` | the rest of `SceneRenderer::Render`: recording and submitting the command list, text |
+| `Render.RayStructures` | the ray tracing structures' part of `Renderer::BeginFrame`: which meshes went, and the frame's builds and compactions (`AccelerationStructures::Update`; devices with ray queries only) |
 | `Render.UI` | the game UI pass (`GameUIRenderer`): its `Prepare` (layout, quads, uploads, glyphs) and `Draw` recording, nested in `Render.Submit` |
 | `Editor.UI` | `ImGuiModule::OnRenderUI`: the layers' `OnImGuiRender` and ImGui's drawing (the viewport's render nests in it) |
 | `Present` | `GraphicsDevice::EndFrame` (`GraphicsModule::OnEndFrame`), after the work time is measured (outside the frame time); and inside the frame, the back buffer's first submission (`Renderer::PrepareBackBuffer`), where a driver that hands the display's image out only at its first use waits for it (MoltenVK waits for its drawable there, within `Editor.UI`): `RunFrame` leaves the time of stages outside the work time out of it (`FrameProfiler::GetOutOfWorkSeconds`), so a frame paced by the display counts as capped, not CPU-bound |
@@ -942,6 +943,7 @@ The renderer's stages, registered by `RegisterRendererModule` (`RendererGPUStage
 | Stage | Where |
 | --- | --- |
 | `GPU.Uploads` | the upload queue's graphics batches (`GPUUploadQueue::SubmitBatch`) |
+| `GPU.RayStructures` | the ray tracing structures a frame builds and compacts (`AccelerationStructures::Update`), in a command list of its own at the frame's begin (devices with ray queries, frames that build any) |
 | `GPU.Setup` | a scene renderer's environment maps, scene data uploads and light clusters |
 | `GPU.Aerial` | the atmosphere's aerial perspective volume, recorded after the light clusters (frames with an atmosphere sky only) |
 | `GPU.Cull` | culling dispatches and depth pyramids |
@@ -2562,10 +2564,12 @@ ReleaseFrameAssets               (when Render returns, however it ends) every re
   `RunShadowOcclusionPhase`). Each cascade is culled in two phases too, around its shadow map: the first draws the casters
   that were drawn into it in the previous frame (a visibility bit per cascade and parity, beside the view's), a depth
   pyramid per cascade follows (a layer each of one array texture; level 0 a quarter of the shadow map each way, each
-  texel the farthest of 4x4 texels, about 5.6 MB for four 2048 cascades), and the second phase tests every caster in the
-  cascade's box against it and draws those visible now that the first did not draw. The test is the caster's light view
-  box (the one the box and sub-texel tests use): its texel rectangle from the cascade's square and its nearest depth from
-  the cascade's orthographic depth range, the near plane's z coming from `CascadeFit.comp` (`CascadeData::Parameters.w`).
+  texel the farthest of 4x4 texels, about 5.6 MB for four 2048 cascades; level 0 is a dispatch per depth texture of the
+  cascades, of which there are two where one would reach 1 GiB: Docs/DeveloperGuide.md, "Sun shadows"), and the second
+  phase tests every caster in the cascade's box against it and draws those visible now that the first did not draw. The
+  test is the caster's light view box (the one the box and sub-texel tests use): its texel rectangle from the cascade's
+  square and its nearest depth from the cascade's orthographic depth range, the near plane's z coming from
+  `CascadeFit.comp` (`CascadeData::Parameters.w`).
   The fit still sees every caster in the box, both phases', since it runs before the first phase draws. Casters reaching
   past the near plane (flattened onto it) are never hidden, and the shadow bias only moves depth away from the light, so
   what is left out could not have changed the map: the shadows are the same. The cascades' second phase has shadow buckets
@@ -2575,10 +2579,17 @@ ReleaseFrameAssets               (when Render returns, however it ends) every re
   caster hidden). `SceneRendererGPUStats::OccludedCasters` (`renderStats.occludedCasters`) counts the casters found hidden
   per cascade. The pass costs GPU time of its own (about 1 ms at 100,000 and 300,000 casters on the M2 Max, mostly the
   pyramids' wait for the first phase's shadow maps and the second pass over the proxies), so it runs while it pays: while
-  the latest frame that ran it with history found at least a sixteenth of the cascades' casters hidden, and otherwise
-  every 16th frame, to look again (`SceneRendererStats::ShadowOcclusionCulled`). Frames without it draw the cascades whole
-  and record what they drew as the next frame's history, so a look sees the whole picture; frames without history
-  (camera cuts, a renderer's first frame) do the same.
+  the triangles that the latest frame that ran it with history found hidden in the cascades it drew
+  (`SceneRendererGPUStats::OccludedCasterTriangles`) weigh more than the maps' texels, and otherwise for single frames, to
+  look again: 16 frames after the first look, then after twice as many each time a look did not pay, up to 128
+  (`SceneRendererStats::ShadowOcclusionCulled`). It is off until the first look, the first frame after a renderer's first
+  that draws a cascade: a frame that keeps them all has nothing to cull and is no look (`SettleShadowOcclusion`). The
+  weights are the RTX 5090's (`ShadowCascades::DoesOcclusionPay`): the pass costs 0.05 to 0.08 ms in the samples (more with
+  very many casters, which the rule leaves out) and 0.86 ms per billion texels of the maps, kept cascades' included, whose
+  pyramids are built as well (0.34 ms for five of 8192), and a hidden triangle saves what 64 texels cost. The share of
+  hidden casters, which decided before, says nothing of either: First Person paid 0.34 ms to leave out 17 casters. Frames
+  without it draw the cascades whole and record what they drew as the next frame's history, so a look sees the whole
+  picture; frames without history (camera cuts, a renderer's first frame) do the same.
 - **Camera-relative rendering** (Docs/DeveloperGuide.md, "Camera-relative space"). Scene shaders work with the camera at
   the origin: the frame's view matrices are rotation-only, vertex shaders subtract the camera's position from the
   instance's translation before anything is added to it (`TransformPositionRelative`), and lights, the clusters' bounds,

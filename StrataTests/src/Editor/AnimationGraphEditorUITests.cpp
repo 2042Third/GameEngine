@@ -1090,6 +1090,8 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		editor.ClickAt(UI::ItemProbe::Find(show)->GetCenter());
 		REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find("AnimationGraph.Parameters.Add").has_value(); }));
 		CHECK(editor.Layer->GetPanels().IsOpen(AnimationGraphPanels::c_Parameters));
+		// The panel takes its dock's width after its first frame, and the preview's note above the button wraps at it.
+		editor.Frames(3);
 
 		const size_t history = editor.Context().GetUndoStack().GetHistory().size();
 		const size_t parameters = AssetManager::GetAsset<AnimationController>(c_ArmGraph)->GetGraphData()->Parameters.size();

@@ -17,6 +17,7 @@
 #include "Editor/PrefabEditMode.h"
 #include "Editor/ProjectSamples.h"
 #include "Editor/ProjectThumbnail.h"
+#include "Editor/RoomHaze.h"
 #include "Editor/SceneRecovery.h"
 #include "Editor/SettingsFileWriter.h"
 #include "Editor/ScriptProject.h"
@@ -159,7 +160,7 @@ namespace Strata
 		  m_BlenderBridge(CreateScope<BlenderBridge>()),
 		  m_RecentProjects(specification.RecentProjectsFile, specification.RecentProjectsReadOnly), m_ModelClipEdits(CreateScope<ModelClipEditQueue>()),
 		  m_ClipPlayback(CreateScope<ClipPlayback>()),
-		  m_NavMesh(CreateScope<EditorNavMesh>())
+		  m_NavMesh(CreateScope<EditorNavMesh>()), m_RoomHaze(CreateScope<RoomHazeWatch>())
 	{
 		ActivateBuiltinAssets();
 		if (specification.ToolchainEnvironment)
@@ -732,6 +733,7 @@ namespace Strata
 		m_ModelClipEdits->FinishAll(*this);
 		// Recordings of the project's animators are of no other project.
 		m_AnimationDebugger.Clear();
+		m_MovementHint.Clear();
 		// So is a write of the project file: the only path that may write it on the main thread (a write that has not started
 		// runs here), reached by commands only once nothing was in flight, otherwise only when the editor goes away.
 		if (m_ProjectFileWriter)
@@ -3004,6 +3006,22 @@ namespace Strata
 		return *m_AnimationPreview;
 	}
 
+	void EditorContext::UpdateRoomHaze(Timestep timestep)
+	{
+		m_RoomHaze->Update(m_EditScene, m_UndoStack.GetVersion(), timestep);
+		if (m_RoomHaze->IsLooking() || m_RoomHaze->GetProbes().empty() || m_RoomHazeToldScene.lock() == m_EditScene)
+			return;
+		m_RoomHazeToldScene = m_EditScene;
+		if (m_SceneHandle.IsValid() && !m_RoomHazeTold.insert(m_SceneHandle).second)
+			return;
+		EditorNotification notification;
+		notification.Title = m_RoomHaze->GetText();
+		notification.Message = "The Problems panel can keep it out";
+		notification.ShowProblems = true;
+		notification.Group = c_RoomHazeGroup;
+		m_Notifications.Post(std::move(notification));
+	}
+
 	void EditorContext::Update(Timestep timestep)
 	{
 		// Script modules are only replaced here, outside scene updates.
@@ -3080,6 +3098,9 @@ namespace Strata
 				m_World->Update(camera.GetPosition(), camera.GetForward(), m_Selection, m_SelectionVersion);
 			}
 			m_EditScene->OnUpdateEditor(timestep, &budget);
+			// Not while a scene is being opened: it is about to replace this one.
+			if (!IsSceneLoading())
+				UpdateRoomHaze(timestep);
 			// The selected effects play where the scene is edited (the scene's own Effects system runs only in Play).
 			if (m_VFXPreview)
 			{
@@ -3098,6 +3119,7 @@ namespace Strata
 		}
 		// The animator the graph editor debugs is snapshotted from the running game's next update on.
 		m_AnimationDebugger.Update(m_RuntimeScene.get());
+		m_MovementHint.Update(*this);
 		// After the game's update and before the next input frame: taps whose frames passed let go, and input frames stop
 		// while the game is paused (a step was used up, or play mode stopped).
 		// An input sequence counts the step the game ran and gives the next one its events (taps it made end below).

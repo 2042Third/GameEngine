@@ -19,6 +19,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -94,6 +95,22 @@ namespace
 
 TEST_SUITE("Editor.Animation.Debug")
 {
+	TEST_CASE("A number too small to matter is written as 0")
+	{
+		std::array<char, 32> text {};
+		const auto format = [&text](float number)
+		{
+			GraphParameterValue value;
+			value.Float = number;
+			return std::string(FormatGraphValue(GraphValueType::Float, value, text));
+		};
+		CHECK(format(7.15e-8f) == "0");
+		CHECK(format(-3.7e-16f) == "0");
+		CHECK(format(0.0f) == "0");
+		CHECK(format(0.002f) == "0.002");
+		CHECK(format(-1.92f) == "-1.92");
+	}
+
 	TEST_CASE("The debugger's commands have complete schemas, kinds and descriptions")
 	{
 		EditorCommandRegistry registry;

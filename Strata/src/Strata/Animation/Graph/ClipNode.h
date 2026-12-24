@@ -31,6 +31,10 @@ namespace Strata
 	// through the node's sync track (the source's, with StartSyncEventOffset applied). A clip of a single pose (duration 0)
 	// goes from 0 to 1 in its first update and stays at 1.
 	//
+	// MatchGroundSpeed (above 0; metres per second) takes the place of Speed: the clip plays as fast as its planted feet have to
+	// slide for a character of the animator's size that moves this fast, whatever stride the clip has (ClipAnalysis measures
+	// it; a clip without steps plays at Speed). The rate follows the clip and the entity's scale.
+	//
 	// Inputs (optional Bool): PlayInReverse plays the clip from its end towards its start while true (switching keeps the
 	// pose: the playhead is mirrored); ResetTime restarts the clip while true. Both are read in unsynchronized updates
 	// only, as Esoterica's. A TriggerParameter linked straight to ResetTime is consumed when it restarts the clip, so one
@@ -56,6 +60,7 @@ namespace Strata
 		static constexpr uint32_t c_SampleRootMotionProperty = 2;
 		static constexpr uint32_t c_SpeedProperty = 3;
 		static constexpr uint32_t c_StartSyncEventOffsetProperty = 4;
+		static constexpr uint32_t c_MatchGroundSpeedProperty = 5;
 		static constexpr uint32_t c_PlayInReverseInput = 0;
 		static constexpr uint32_t c_ResetTimeInput = 1;
 		static constexpr uint32_t c_GraphEventsList = 0;
@@ -73,6 +78,11 @@ namespace Strata
 		// Measured once per node, on the first call (RootMotionMath::ComputeAverageLinearVelocity).
 		float GetAverageLinearVelocity(const GraphContext& context) const override;
 		bool IsSamplingRootMotion() const { return m_SampleRootMotion; }
+		// How fast the clip plays: Speed, or what MatchGroundSpeed makes of it (as of the latest update).
+		float GetPlaybackSpeed() const { return m_Speed; }
+		// The rate at which a clip whose feet cover `clipGroundSpeed` (ClipFacts, units of the model per second) covers
+		// `groundSpeed` metres per second on a character of `scale`, within what Speed allows; 1 when the clip covers no ground.
+		static float ComputeMatchedSpeed(float groundSpeed, float clipGroundSpeed, float scale);
 		// The time in the clip (seconds) the last update sampled.
 		float GetClipTime() const { return SampleTimeOf(m_Progress); }
 		// Whether the last update crossed the clip's loop boundary.
@@ -95,6 +105,8 @@ namespace Strata
 		// towards the clip's start in the clip's time.
 		PoseNodeResult CalculateResult(GraphContext& context, float previousProgress, int64_t crossings, bool backwards);
 		void SampleNodeEvents(GraphContext& context, int64_t crossings, bool backwards, PoseNodeResult& result);
+		void MatchGroundSpeed(const GraphContext& context);
+		float ComputePlayingDuration() const;
 	private:
 		const AnimationClipSource* m_Source = nullptr;
 		AssetHandle m_ClipHandle = UUID::Null(); // What the Clip property names (for DescribeProblem)
@@ -107,6 +119,9 @@ namespace Strata
 		const TriggerParameterNode* m_ResetTrigger = nullptr; // m_ResetTimeNode when it is a trigger (consumed when it acts)
 		std::vector<AnimationID> m_GraphEventIDs;
 		float m_Speed = 1.0f;
+		float m_MatchedSpeed = 0.0f;    // MatchGroundSpeed; 0: off, or the clip has no steps
+		float m_ClipGroundSpeed = 0.0f; // While it is on
+		float m_MatchedScale = 0.0f;    // The entity's scale m_Speed was worked out for
 		bool m_Loop = true;
 		bool m_SampleRootMotionSetting = true;
 

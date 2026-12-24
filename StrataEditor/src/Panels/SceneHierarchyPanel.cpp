@@ -506,7 +506,7 @@ namespace Strata
 				{
 					UI::Tooltip(context.IsPlaying() ? "Stop playing to add a Room Probe: it bakes the edited scene"
 						: "A reflection probe that lights the room it stands in: fitted to the walls, floor and ceiling, then baked until "
-						  "its light settles");
+						  "its light settles. It is a Room: outdoor haze and fog stay outside");
 				}
 				if (chosen)
 				{

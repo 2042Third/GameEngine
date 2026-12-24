@@ -11,6 +11,7 @@
 
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -140,6 +141,10 @@ namespace Strata
 		// viewport.localView of view `slot` (numpad /): the selection alone, framed; in local view already, or with nothing
 		// selected, everything again.
 		void ToggleLocalView(EditorContext& context, const EditorCommandRegistry& commands, uint32_t slot);
+
+		// lighting.keepHazeOut of the rooms the haze hint names (RoomHaze). A toast then offers to bake those that hold a picture,
+		// taken with the haze in it.
+		void KeepHazeOut(EditorContext& context, const EditorCommandRegistry& commands, std::span<const UUID> probes);
 
 		constexpr const char* c_PropertyValueFormat = "PropertyValue";
 
