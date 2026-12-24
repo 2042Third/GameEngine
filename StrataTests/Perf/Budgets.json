@@ -383,5 +383,6 @@
 	"PerfGPU.RayTracing.ShowcaseRays.ScatteredSun": { "Measured": 0.3359, "Budget": 0.435, "Unit": "ms" },
 	"PerfGPU.RayTracing.ShowcaseRays.ScatteredLamps": { "Measured": 0.4087, "Budget": 0.53, "Unit": "ms" },
 	"PerfGPU.RayTracing.ShowcasePathTraced4K.Sample": { "Unit": "ms", "Provisional": true },
-	"PerfGPU.RayTracing.ShowcasePathTraced4K.CPU": { "Unit": "ms", "Provisional": true }
+	"PerfGPU.RayTracing.ShowcasePathTraced4K.CPU": { "Unit": "ms", "Provisional": true },
+	"PerfGPU.RayTracing.ShowcasePathTraced4K.Closed": { "Unit": "ms", "Provisional": true }
 }
