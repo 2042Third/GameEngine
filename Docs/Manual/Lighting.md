@@ -330,7 +330,7 @@ reflection probe fitted to the room gives it the light that really reaches it, t
 
 **One Room Probe per room, then Bake until settled.** In the Scene view, point the mouse at the room's floor and choose
 **Shift+A > Room Probe**: the editor places a reflection probe a meter off the surface under the mouse, fits its box to
-the room, selects it and bakes it until its light settles (the probe's Inspector section shows "Baking 2 of up to 8..."
+the room, selects it and bakes it until its light settles (the probe's Inspector section shows "Baking 2 of up to 12..."
 meanwhile). From the Hierarchy's Create menu the probe goes a meter above the 3D cursor (Shift+right-click on the floor
 puts it there), or without a 3D cursor a meter off the surface the view looks at. Agents use `lighting.addRoomProbe`.
 For a probe you already have, its section of the Inspector has **Fit to Room** (which fits and then bakes until
@@ -375,9 +375,9 @@ section's **Bake Reflection Probes** bakes every probe until settled (`lighting.
   off, and **Box Projection** on: **Fit to Room** turns both on and bakes. A room that has them on without a Room Light says
   "Baked before 0.11: bake again" in its Inspector section. Bake again, too, when you move or resize the box.
 - **Bake until settled** starts the probe's picture from black and bakes again, each bake adding the light that bounces
-  once more around the room, until no part of the picture changes by 1% or more, at most eight times; pale rooms take
+  once more around the room, until no part of the picture changes by 1% or more, at most twelve times; pale rooms take
   the most. The bakes in between stay in memory: the view keeps the probe's earlier light until the last bake is done,
-  only the last is written into the project, and undo takes the whole bake back. When eight bakes still change the
+  only the last is written into the project, and undo takes the whole bake back. When twelve bakes still change the
   picture, the editor says so in a warning: the room's surfaces reflect almost all the light (the default material is
   pure white), so give them real materials and bake again. A single bake of a new probe would show the room lit by the
   sky, as though outdoors.

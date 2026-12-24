@@ -487,7 +487,7 @@ TEST_SUITE("Editor.ProbeBake")
 		CHECK(ProbeBake::CompareCaptures(dark, noisy) < 1.0e-3f);
 	}
 
-	TEST_CASE("A bake until settled stops below 1% from the second bake on, and gives up after eight")
+	TEST_CASE("A bake until settled stops below 1% from the second bake on, and gives up after twelve")
 	{
 		using ProbeBake::SettleState;
 		CHECK(ProbeBake::JudgeSettling({}, 1) == SettleState::Continue);
@@ -498,9 +498,9 @@ TEST_SUITE("Editor.ProbeBake")
 		// An outdoor probe barely changes from its first bake: two bakes.
 		const std::vector<float> outdoors = { 0.002f };
 		CHECK(ProbeBake::JudgeSettling(outdoors, 2) == SettleState::Settled);
-		// Still 1% or more after eight bakes: it gives up (the result carries a warning), never a ninth.
-		const std::vector<float> pale = { 0.46f, 0.3f, 0.23f, 0.18f, 0.15f, 0.13f, 0.11f };
-		CHECK(ProbeBake::JudgeSettling(std::span<const float>(pale.data(), 6), 7) == SettleState::Continue);
+		// Still 1% or more after twelve bakes: it gives up (the result carries a warning), never a thirteenth.
+		const std::vector<float> pale = { 0.46f, 0.3f, 0.23f, 0.18f, 0.15f, 0.13f, 0.11f, 0.09f, 0.08f, 0.07f, 0.06f };
+		CHECK(ProbeBake::JudgeSettling(std::span<const float>(pale.data(), 10), 11) == SettleState::Continue);
 		CHECK(ProbeBake::JudgeSettling(pale, ProbeBake::c_MaxSettleBakes) == SettleState::GaveUp);
 		const std::vector<float> exactly = { 0.01f };
 		CHECK(ProbeBake::JudgeSettling(exactly, 2) == SettleState::Continue);

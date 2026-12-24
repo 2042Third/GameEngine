@@ -5424,7 +5424,7 @@ editor, previewed in the Scene view while the scene is edited.
   many entities sub-scenes create per frame) and sky (with an "Extract Sun" button for environment-map skies, an "Add
   Height Fog" button while the scene has no height fog, and "Bake Reflection Probes" while it has probes; a probe's own
   section has Fit to Room (`lighting.fitProbe`, with one probe selected, then a bake until settled), Bake (until
-  settled) and Bake once, disabled with "Baking n of up to 8..." while a bake holds the probe, and above them the Problems
+  settled) and Bake once, disabled with "Baking n of up to 12..." while a bake holds the probe, and above them the Problems
   panel's line with Keep It Out while outdoor haze fills its room, the bakes running
   `lighting.bakeProbes` through the runner; the Sky section's Bake Reflection Probes bakes until settled) with nothing
   selected, in sections that start

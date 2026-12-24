@@ -198,8 +198,8 @@ namespace Strata::ProbeBake
 		CopyActive<DirectionalLightComponent>(scene, *sky);
 		CopyActive<HeightFogComponent>(scene, *sky);
 		// Nothing casts a shadow there.
-		for (auto [entity, light] : sky->GetRegistry().view<DirectionalLightComponent>().each())
-			light.CastShadows = false;
+		for (const entt::entity light : sky->GetRegistry().view<DirectionalLightComponent>())
+			sky->GetRegistry().patch<DirectionalLightComponent>(light, [](DirectionalLightComponent& component) { component.CastShadows = false; });
 		sky->UpdateWorldTransforms();
 		return sky;
 	}

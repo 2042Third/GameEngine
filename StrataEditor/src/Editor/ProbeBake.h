@@ -101,7 +101,7 @@ namespace Strata
 		// A bake until settled stops once no probe's capture changed by c_SettledChange from the bake before (at least two
 		// bakes), or after c_MaxSettleBakes rendered bakes without settling.
 		constexpr float c_SettledChange = 0.01f;
-		constexpr uint32_t c_MaxSettleBakes = 8;
+		constexpr uint32_t c_MaxSettleBakes = 12; // The audits' concrete room takes eight; paler rooms need more
 		enum class SettleState : uint8_t
 		{
 			Continue = 0,

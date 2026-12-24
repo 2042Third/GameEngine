@@ -1900,8 +1900,8 @@ namespace Strata
 		}
 		// Bake: until the light settles, what a room needs; Bake once: a single bake, which adds one bounce.
 		const char* settleTooltip = playing || running ? busy
-			: "Bake again and again, each bake lighting the next, until the capture changes by less than 1% (three to seven bakes for a "
-			  "fitted room, at most eight): the light of the room settles. Only the last bake is written; one undo step";
+			: "Bake again and again, each bake lighting the next, until the capture changes by less than 1% (three to eight bakes for a "
+			  "fitted room, twelve at most): the light of the room settles. Only the last bake is written; one undo step";
 		if (UI::ToolbarButton("Inspector.ReflectionProbe.Bake", Icons::Aperture, "Bake", settleTooltip))
 		{
 			RunEditorCommandDeferred(panelContext.Runner, panelContext.Context, panelContext.Commands, "lighting.bakeProbes",

@@ -555,10 +555,15 @@ namespace Strata
 			{
 				const BakeProbe& probe = state.Probes[index];
 				nlohmann::json entry = { { "entity", UUIDToJson(probe.Entity) }, { "name", probe.Name }, { "capture", UUIDToJson(probe.Capture) },
-					{ "path", probe.Path }, { "roomLight", nullptr }, { "complete", probe.Complete }, { "previous", nullptr }, { "trashed", false } };
+					{ "path", probe.Path }, { "roomLight", nullptr }, { "complete", probe.Complete }, { "previous", nullptr }, { "trashed", false },
+					{ "previousRoomLight", nullptr }, { "roomLightTrashed", false } };
 				if (probe.RoomLight.IsValid())
 					entry["roomLight"] = { { "asset", UUIDToJson(probe.RoomLight) }, { "path", probe.RoomLightPath } };
-				TrashEarlierBake(context, assets, *step, state.TargetDirectory, probe.Entity, previousLights[index], c_RoomLightSuffix);
+				if (previousLights[index].IsValid() && assets.GetMetadata(previousLights[index]))
+				{
+					entry["previousRoomLight"] = UUIDToJson(previousLights[index]);
+					entry["roomLightTrashed"] = TrashEarlierBake(context, assets, *step, state.TargetDirectory, probe.Entity, previousLights[index], c_RoomLightSuffix);
+				}
 				if (previous[index].IsValid() && assets.GetMetadata(previous[index]))
 				{
 					entry["previous"] = UUIDToJson(previous[index]);
@@ -672,7 +677,7 @@ namespace Strata
 		// does not depend on what the probes showed before: a probe without a capture, or one baked before its box was fitted to
 		// the walls, shows the room lit by the open sky, several stops too bright, and that excess fades only by the walls' albedo
 		// per bake (a white room kept 88% of it from bake to bake). From black, each bake leaves the light short by about the
-		// albedo times the shortfall before: three to seven bakes for rooms of stone or plaster.
+		// albedo times the shortfall before: three to eight bakes for rooms of stone or plaster.
 		struct MemoryCapture
 		{
 			Ref<Texture> Capture;
@@ -1532,13 +1537,14 @@ namespace Strata
 			"saved file still names them); any other texture Capture or RoomLight named stays. One undo "
 			"step for the files and the captures. With untilSettled it bakes again and again, each bake showing the probes with the captures "
 			"of the bake before (black for the first), until no probe's capture changes by 1% or more from the bake before (each part of "
-			"the picture compared with its own brightness; at least two bakes, at most eight; a fitted room settles in three to seven), so "
+			"the picture compared with its own brightness; at least two bakes, at most twelve; a fitted room settles in three to eight, paler ones later), so "
 			"the light settles from below whatever the probes showed before. Only the last bake's captures are written into the project, in "
 			"one undo step; the earlier ones stay in memory, so a bake that fails or is cancelled changes nothing. Use it after Fit to Room "
 			"(lighting.fitProbe). Answers once the textures are imported (a few frames a bake; the editor keeps running). Needs a GPU; "
 			"refused while playing (it renders and writes from the edited scene) and for a probe a running bake holds. Returns {directory, "
 			"probes: [{entity, name, capture, path, roomLight (null, or {asset, path}), complete (false when something it sees was still loading after two minutes), previous "
-			"(the capture before, or null), trashed}]}, with untilSettled also bakes (how many), settled (false: eight bakes still changed "
+			"(the capture before, or null), trashed (whether its file went to the trash), previousRoomLight and roomLightTrashed (the same for the "
+			"RoomLight before: a bake with Room or BoxProjection off clears RoomLight)}]}, with untilSettled also bakes (how many), settled (false: twelve bakes still changed "
 			"the captures, with a warning) and changes (from the second bake on, the largest change of a capture from the bake before, "
 			"0.01 being 1%).",
 			ObjectSchema({ { "entities", EntityArraySchema("Probes to bake (entities with a ReflectionProbe component); default: every active "
