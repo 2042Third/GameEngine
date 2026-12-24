@@ -290,8 +290,9 @@ namespace Strata::UI
 
 	// A legend drawn over an image (no item, so it takes no input): per line a color swatch, a label and a count, the counts
 	// right-aligned in a column of their own so they line up whatever the labels' lengths, then an optional note (its
-	// lines as they are, longer ones than `wrapWidth` wrapped; 0 wraps none), on the overlay surface with its bottom-left corner at `bottomLeft`, in the current font. The probe records each line's label
-	// and count as "<id>.Label<n>" and "<id>.Count<n>" (n from 0; keep legends to a few lines), and the note as "<id>.Note".
+	// lines as they are, longer ones than `wrapWidth` wrapped; 0 wraps none), on the overlay surface with its bottom-left
+	// corner at `bottomLeft`, in the current font. The probe records each line's label and count as "<id>.Label<n>" and
+	// "<id>.Count<n>" (n from 0; keep legends to a few lines), and the note as "<id>.Note".
 	struct LegendLine
 	{
 		ImVec4 Color;

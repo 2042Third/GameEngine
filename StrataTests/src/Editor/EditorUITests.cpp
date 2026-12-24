@@ -787,8 +787,19 @@ TEST_SUITE("Editor.UI")
 	{
 		HarnessEditor editor;
 		const EditorViewport& viewport = editor.Context().GetViewport();
+		SetFrameRatePreferences(editor, { { "IdleAfterSeconds", 1.0 } });
 		editor.Frames(2);
 		CHECK(viewport.GetPathTracingMilliseconds() == 0.0f);
+		editor.Frames(1, 1.0f); // The first second counts as an agent's
+		editor.Harness.MoveMouse(ImVec2(300.0f, 300.0f));
+		editor.Frames(1);
+		CHECK(viewport.GetPathTracingMilliseconds() == 0.0f);
+		// At rest half a second after the last input, before the editor idles.
+		editor.Frames(1, 0.4f);
+		CHECK(viewport.GetPathTracingMilliseconds() == 0.0f);
+		editor.Frames(1, 0.3f);
+		CHECK_FALSE(editor.Layer->IsIdle());
+		CHECK(viewport.GetPathTracingMilliseconds() == EditorViewport::c_RestingPathTracingMilliseconds);
 		editor.Frames(1, 1.0f);
 		REQUIRE(editor.Layer->IsIdle());
 		CHECK(viewport.GetPathTracingMilliseconds() == EditorViewport::c_RestingPathTracingMilliseconds);
@@ -800,6 +811,16 @@ TEST_SUITE("Editor.UI")
 		REQUIRE(editor.Layer->IsIdle());
 		CHECK(viewport.GetPathTracingMilliseconds() == EditorViewport::c_UnfocusedPathTracingMilliseconds);
 		editor.Host->WindowFocused = true;
+
+		// An editor that never idles still has somebody who works in it or not.
+		SetFrameRatePreferences(editor, { { "IdleAfterSeconds", 0.0 } });
+		editor.Frames(1);
+		editor.Frames(2, 1.0f);
+		CHECK_FALSE(editor.Layer->IsIdle());
+		CHECK(viewport.GetPathTracingMilliseconds() == EditorViewport::c_RestingPathTracingMilliseconds);
+		editor.Harness.MoveMouse(ImVec2(500.0f, 300.0f));
+		editor.Frames(1);
+		CHECK(viewport.GetPathTracingMilliseconds() == 0.0f);
 	}
 
 	TEST_CASE("Idle after 0 never idles, and lifts an idle cap at once")

@@ -1095,19 +1095,7 @@ namespace Strata
 			label = "Wireframe";
 		else if (settings.DebugView == ViewportDebugView::PathTraced)
 			label = "Path Traced";
-		if (UI::ToggleChip("Viewport.DebugView", Icons::Layers, label, &clicked,
-			"Debug views: color the scene by streaming state (meshes, materials and textures still loading or failed), by the level of detail "
-			"meshes are drawn at, by the mip levels textures lack against what the view needs, by how each pixel moved since the previous frame, "
-			"or by how many screen pixels a texel of the sun's shadow cascades spans; or show its light: surfaces shaded white, ambient "
-			"occlusion, indirect light alone, luminance in EV100 bands, or albedo; or the GI's voxels, light, sky share and probes; or the "
-			"specular or diffuse light alone, or the lights each pixel's light cluster lists; or box what culling left out, or draw the "
-			"triangles' edges; or trace the light's paths, a reference to compare the picture with"))
-		{
-			ImGui::OpenPopup("DebugView");
-		}
-		if (!ImGui::BeginPopup("DebugView"))
-			return;
-		const std::pair<ViewportDebugView, const char*> views[] = {
+		static constexpr std::pair<ViewportDebugView, const char*> c_Views[] = {
 			{ ViewportDebugView::None, "Lit (no debug view)" },
 			{ ViewportDebugView::Streaming, "Streaming: loading and failed assets" },
 			{ ViewportDebugView::LOD, "LOD: level of detail drawn" },
@@ -1129,7 +1117,27 @@ namespace Strata
 			{ ViewportDebugView::Culled, "Culled: boxes of what culling left out" },
 			{ ViewportDebugView::Wireframe, "Wireframe: the edges of the triangles drawn" }
 		};
-		for (const auto& [view, name] : views)
+		static constexpr const char* c_PathTracedItem = "Path Traced: light followed ray by ray (early view)";
+		// The chosen view first, in its item's words.
+		std::string tooltip;
+		if (active)
+		{
+			const auto* chosen = std::find_if(std::begin(c_Views), std::end(c_Views), [&settings](const auto& view) { return view.first == settings.DebugView; });
+			tooltip = fmt::format("{}\n\n", chosen != std::end(c_Views) ? chosen->second : c_PathTracedItem);
+		}
+		tooltip += "Debug views: color the scene by streaming state (meshes, materials and textures still loading or failed), by the level of detail "
+			"meshes are drawn at, by the mip levels textures lack against what the view needs, by how each pixel moved since the previous frame, "
+			"or by how many screen pixels a texel of the sun's shadow cascades spans; or show its light: surfaces shaded white, ambient "
+			"occlusion, indirect light alone, luminance in EV100 bands, or albedo; or the GI's voxels, light, sky share and probes; or the "
+			"specular or diffuse light alone, or the lights each pixel's light cluster lists; or box what culling left out, or draw the "
+			"triangles' edges; or trace the light's paths, a reference to compare the picture with";
+		if (UI::ToggleChip("Viewport.DebugView", Icons::Layers, label, &clicked, tooltip.c_str()))
+		{
+			ImGui::OpenPopup("DebugView");
+		}
+		if (!ImGui::BeginPopup("DebugView"))
+			return;
+		for (const auto& [view, name] : c_Views)
 		{
 			if (ImGui::MenuItem(name, nullptr, settings.DebugView == view))
 				sceneView.SetDebugView(view);
@@ -1138,18 +1146,19 @@ namespace Strata
 		// A reference picture rather than a debug view; without ray tracing the items say why they are gray.
 		const std::string unavailable = GetPathTracedViewUnavailable();
 		const bool pathTraced = settings.DebugView == ViewportDebugView::PathTraced;
-		if (ImGui::MenuItem("Path Traced: the light as it should be (early view)", nullptr, pathTraced, unavailable.empty()))
+		if (ImGui::MenuItem(c_PathTracedItem, nullptr, pathTraced, unavailable.empty()))
 			sceneView.SetDebugView(ViewportDebugView::PathTraced);
-		UI::ItemTooltip(unavailable.empty() ? std::string("Follows light paths from the camera through the scene: grainy at once, clean within "
-			"seconds while nothing moves. It names what of the scene it leaves out so far") : unavailable);
+		UI::ItemTooltip(unavailable.empty() ? std::string("Follows light paths from the camera through the scene: grainy at once, then clearing "
+			"while nothing moves, within seconds outdoors, in minutes in a room that small glowing surfaces light. It names what of the scene it "
+			"leaves out so far. Choose Lit to close it") : unavailable);
 		UI::ItemProbe::Record("Viewport.DebugView.PathTraced", unavailable.empty());
 		if (ImGui::MenuItem("Flip to the normal picture", KeymapInput::GetShortcutText(KeymapActions::c_FlipPathTraced), pathTraced && sceneView.ShowsNormalPicture(),
 			pathTraced && unavailable.empty()))
 		{
 			sceneView.FlipPathTraced();
 		}
-		UI::ItemTooltip("Shows the normal picture in place of the path-traced one, whose samples are kept, and back: what differs is what the "
-			"normal picture gets wrong");
+		UI::ItemTooltip("Shows the normal picture and back; the samples are kept. Compare only what the note in the view's corner does not list as "
+			"missing. Choose Lit to close the view");
 		UI::ItemProbe::Record("Viewport.DebugView.Flip", pathTraced && unavailable.empty());
 		ImGui::EndPopup();
 	}

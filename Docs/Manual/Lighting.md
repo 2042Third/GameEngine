@@ -554,22 +554,32 @@ the camera through the world, bounce after bounce (up to 32). It is a reference 
 to play a game, and games never contain it.
 
 - The picture is grainy at once and clears while nothing moves: one sample of every pixel a frame while you work, as many
-  as fit into 25 milliseconds a frame half a second after you stop. The note in the view's corner counts them; at 16,384
-  the picture is finished and costs nothing more.
+  as fit into 25 milliseconds a frame half a second after you stop. Outdoors that is seconds; a room lit by small glowing
+  surfaces takes minutes. The note in the view's corner counts them ("Path traced: 469 of 16,384 samples"); at 16,384 the
+  picture is finished and costs nothing more.
 - It starts again when the camera or anything in the scene moves or changes, and when a texture arrives sharper. The
   note says what it still waits for ("Waiting for 3 textures").
 - **F9** opens the view, then flips between it and the normal picture (also **Flip to the normal picture** in the chip's
   list). The samples are kept meanwhile, so flip back and forth and look at what changes. The exposure is the normal
-  picture's in both.
+  picture's in both. Choose **Lit** in the chip's list to close the view.
 - It needs a graphics card with ray tracing; without one the entry is gray and its tooltip says why.
 - It holds 16 bytes of graphics memory for every pixel (127 MiB at 4K), besides what rays need of the scene, and lets go
   of all of it when you choose another view.
 
 **This is an early view.** It does not show everything yet, and it names what your scene has that it leaves out: "Not
-shown yet: 4 lamps, 2 characters, fog, glass". So far these are point, spot and rect lights (the glowing face of a rect
-light does shine), characters, the sun's disk in the sky (its light is there), haze and height fog, glass and other
-see-through surfaces, clear coat, decals and particles. A room lit only by lamps is therefore dark in it, apart from what
-its glowing surfaces give. Compare only what the note does not name.
+shown yet: 4 lamps (their light is missing), 2 characters, fog". Waiting does not bring these; a later version of Strata
+does. A room lit only by lamps is therefore dark in it, apart from what its glowing surfaces give. So far it leaves out:
+
+- point, spot and rect lights (the glowing face of a rect light does shine);
+- characters;
+- the sun's disk in the sky (its light is there), haze and height fog;
+- refraction in glass: glass reflects and tints, and lets you see straight through it;
+- other see-through surfaces, clear coat, decals and particles;
+- occlusion maps, on purpose: they darken corners by hand, which the paths do by themselves.
+
+Compare only what the note does not name. Two more differences are the normal picture's own approximations at work: a bumpy
+surface that faces away from the sun shows no highlight in the traced picture, and what you hide for editing leaves the
+view but keeps lighting the rest.
 
 ## Debug views
 

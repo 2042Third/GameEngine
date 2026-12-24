@@ -78,12 +78,13 @@ namespace Strata
 		constexpr uint32_t c_MaxCaptureGIFrames = RenderData::c_GIMaxSettleFrames + 16;
 		// A path-traced capture: the samples it takes by default (grain still shows, the light is right), the most, the GPU time a
 		// frame may spend on them, the frames it waits for the meshes and textures rays meet, and the frames without progress
-		// (the scene changes and the picture starts again) after which it takes the picture as it is.
+		// (the scene changes and the picture starts again) or the time after which it takes the picture as it is.
 		constexpr uint32_t c_DefaultCapturePathSamples = 256;
 		constexpr int64_t c_MaxCapturePathSamples = PathTracingOptions::c_DefaultMaxSamples;
 		constexpr float c_CapturePathMilliseconds = 25.0f;
 		constexpr uint32_t c_MaxCaptureRaySceneFrames = 300;
 		constexpr uint32_t c_MaxCapturePathStalls = 120;
+		constexpr std::chrono::seconds c_MaxCapturePathTime(60);
 		// Polls a finished capture waits for its frame's GPU times (they are resolved 1-3 frames after the GPU finished it).
 		constexpr uint32_t c_MaxCaptureGPUStatsPolls = 8;
 		// The most frames one live capture records (viewport.capture {live, frames}).
@@ -458,8 +459,9 @@ namespace Strata
 			uint32_t GIFrames = 0;        // Renders repeated while global illumination settled
 			uint32_t RaySceneFrames = 0;  // Renders repeated while what rays meet was loading (the path-traced view)
 			uint32_t PathFrames = 0;      // Renders repeated while its samples were taken
-			uint32_t PathStalls = 0;      // Those of them that added none to the most there were
-			uint32_t MostPathSamples = 0;
+			uint32_t PathStalls = 0;      // Those of them that had no more than the frame before: nothing was added, or it started again
+			uint32_t PathSamples = 0;     // The latest frame's
+			std::optional<std::chrono::steady_clock::time_point> PathStart; // When the first of them were taken
 			// A GI view's debugView.globalIllumination, described with the captured frame (the renderer lets the GI go with its targets).
 			nlohmann::json GlobalIllumination;
 			bool Rendered = false;       // A first frame was rendered (it started the exposure again)
@@ -892,10 +894,22 @@ namespace Strata
 				|| exposurePending || giPending || raysPending;
 			if (pathTraced && !contentPending)
 			{
-				progress.PathStalls += stats.PathTracing.Samples > progress.MostPathSamples ? 0 : 1;
-				progress.MostPathSamples = std::max(progress.MostPathSamples, stats.PathTracing.Samples);
+				progress.PathStalls += stats.PathTracing.Samples > progress.PathSamples ? 0 : 1;
+				progress.PathSamples = stats.PathTracing.Samples;
+				if (!progress.PathStart)
+					progress.PathStart = std::chrono::steady_clock::now();
 			}
-			const bool samplesPending = pathTraced && !contentPending && !stats.PathTracing.Finished && progress.PathStalls < c_MaxCapturePathStalls;
+			const bool samplesPending = pathTraced && !contentPending && !stats.PathTracing.Finished && progress.PathStalls < c_MaxCapturePathStalls
+				&& std::chrono::steady_clock::now() - *progress.PathStart < c_MaxCapturePathTime;
+			// Never the normal picture under the path-traced one's name.
+			if (pathTraced && (stats.PathTracing.Failed || (!contentPending && !samplesPending && !stats.PathTracing.Shown)))
+			{
+				renderer->ReleaseTargets();
+				return EditorCommandResult::Fail(stats.PathTracing.Failed
+					? std::string("The path-traced picture could not be made, most likely for want of GPU memory (see the log); a smaller picture needs less")
+					: fmt::format("The scene did not get ready for rays in time ({} meshes and {} materials are still on their way): try again once it has loaded",
+						rays.MeshesWaiting, rays.MaterialsWaiting));
+			}
 			// Temporal anti-aliasing: the mean of the jitter's phases of the complete view, as the viewport shows a still view once it
 			// settled. A frame still incomplete starts the history again (the capture's targets are released after each picture,
 			// so each one starts it anyway), so the picture blends complete frames only.
@@ -1431,10 +1445,11 @@ namespace Strata
 			"image), median/p10/p90PixelsPerTexel, aboveFourShare (of covered receivers), cascades: [{index, near, far, texelSize, screenShare, "
 			"median/p10/p90PixelsPerTexel, aboveFourShare}]}; with a lighting view debugView.lighting holds what it measured (EV100 percentiles, "
 			"albedo shares, sunToSkyRatio). debugView \"pathTraced\" traces the scene's light paths instead, a reference to judge the picture by: "
-			"it waits for samples samples of every pixel (default 256: some grain; 4096 is clean) and for the meshes and textures rays meet, "
+			"it waits for samples samples of every pixel (default 256: some grain; 4096 is usually clean, a room lit by small glowing surfaces "
+			"needs more) and for the meshes and textures rays meet, "
 			"needs a GPU with ray tracing, and debugView.pathTracing says {samples, requestedSamples, maxBounces, waitingMeshes, waitingTextures, "
-			"notShown: what this scene has that the view leaves out so far, e.g. \"4 lamps, 2 characters, fog\"; compare only what it does not "
-			"name}; pause a running game first, as every change starts it again. renderStats is what the "
+			"notShown: what this scene has that the view leaves out so far, e.g. \"4 lamps (their light is missing), 2 characters, fog\"; compare "
+			"only what it does not name}; pause a running game first, as every change starts it again. renderStats is what the "
 			"captured frame drew, as editor.perf's renderStats (draws, instances, shadow casters, triangles, proxies, lights, timings), with gpuMs: "
 			"the GPU's milliseconds per stage of the captured frame (empty, with gpuStatsFrame null, where the GPU writes no timestamps). quality "
 			"draws the picture at a preset (default: the view's); renderStats.quality says what it drew with. "
@@ -1478,7 +1493,8 @@ namespace Strata
 					"\"pathTraced\" the path-traced reference (samples; see the command's description); "
 					"\"none\" not at all (default: the viewport's debug view)") },
 				{ "samples", IntegerSchema("debugView \"pathTraced\": the samples of every pixel the picture averages (default 256); a 1280x720 "
-					"picture takes thousands a second on a fast GPU", 1, c_MaxCapturePathSamples) },
+					"picture takes thousands a second on a fast GPU, a 4K one hundreds: many samples of a large picture take longer than clients wait by "
+					"default (StrataCLI: --timeout). After 60 seconds of samples it returns the picture it has", 1, c_MaxCapturePathSamples) },
 				{ "quality", QualitySchema("The quality the picture is drawn at (default: the quality of the view it shows: the Scene view's for the "
 					"editor camera and cameras of the capture's own, the game's for the scene's camera: the project's, with the players' options "
 					"while playing)") },

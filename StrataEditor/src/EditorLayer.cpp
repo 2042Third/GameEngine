@@ -1352,10 +1352,9 @@ namespace Strata
 			m_LastInputTime = m_Host->GetTime();
 	}
 
-	bool EditorLayer::IsBusy(double now) const
+	bool EditorLayer::IsBusy(double now, double restSeconds) const
 	{
-		if (now - m_LastInputTime < m_FrameRatePolicy.IdleAfterSeconds
-			|| now - m_LastAutomationTime < std::max(c_AutomationActivitySeconds, m_FrameRatePolicy.IdleAfterSeconds))
+		if (now - m_LastInputTime < restSeconds || now - m_LastAutomationTime < std::max(c_AutomationActivitySeconds, restSeconds))
 		{
 			return true;
 		}
@@ -1411,7 +1410,7 @@ namespace Strata
 		// Pending steps, commands and automation requests run uncapped, idle or not: UpdateSteppingFrameRate's lift (cap 0
 		// while steps are pending) must not be overwritten by an active or idle cap.
 		const bool uncapped = RunsUncapped();
-		m_Idle = m_FrameRatePolicy.IdleAfterSeconds > 0.0 && !uncapped && !IsBusy(m_Host->GetTime());
+		m_Idle = m_FrameRatePolicy.IdleAfterSeconds > 0.0 && !uncapped && !IsBusy(m_Host->GetTime(), m_FrameRatePolicy.IdleAfterSeconds);
 		uint32_t cap = 0;
 		if (m_Idle)
 			cap = m_Host->IsWindowFocused() ? m_FrameRatePolicy.IdleFrameRate : m_FrameRatePolicy.UnfocusedIdleFrameRate;
@@ -1420,7 +1419,7 @@ namespace Strata
 		m_Host->SetMaxFrameRate(cap);
 		// The path-traced view takes the time nobody uses: a sample a frame while somebody works.
 		float pathTracing = 0.0f;
-		if (m_Idle)
+		if (!uncapped && !IsBusy(m_Host->GetTime(), EditorViewport::c_PathTracingRestSeconds))
 			pathTracing = m_Host->IsWindowFocused() ? EditorViewport::c_RestingPathTracingMilliseconds : EditorViewport::c_UnfocusedPathTracingMilliseconds;
 		m_Context.GetViewport().SetPathTracingMilliseconds(pathTracing);
 	}

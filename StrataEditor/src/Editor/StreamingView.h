@@ -156,9 +156,9 @@ namespace Strata
 	std::string GetProbeLegendNote(const SceneRendererGPUStats& stats, const GlobalIlluminationLayout* layout);
 
 	// The note over the path-traced view, a line each: how far its picture is, what it waits for, what this scene has that it leaves
-	// out (PathTracing::DescribeMissing) and that it is an early view. `coarseTextures`: ViewportRenderer::CountTexturesBelowWanted.
-	// `showNormal`: the view is flipped to the normal picture, which `flipKey` (null without one) flips back. `unavailable`:
-	// GetPathTracedViewUnavailable, which is then all the note says.
+	// out (PathTracing::DescribeMissing) and that waiting does not bring it. `coarseTextures`: ViewportRenderer::CountTexturesBelowWanted.
+	// `showNormal`: the view is flipped to the normal picture, which `flipKey` (null without one) flips to and back. `unavailable`:
+	// GetPathTracedViewUnavailable, which is then all the note says, as is a picture that could not be made.
 	std::string GetPathTracedLegendNote(const SceneRendererStats& stats, uint32_t coarseTextures, bool showNormal, const char* flipKey,
 		std::string_view unavailable);
 	// The textures the path-traced view still waits for: those of materials rays can meet that are loading, and `coarseTextures`.

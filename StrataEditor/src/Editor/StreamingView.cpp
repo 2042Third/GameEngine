@@ -20,12 +20,22 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 namespace Strata
 {
 
 	namespace
 	{
+
+		// "16,384", as the Manual writes it.
+		std::string FormatSamples(uint32_t samples)
+		{
+			std::string text = std::to_string(samples);
+			for (size_t position = text.size(); position > 3; position -= 3)
+				text.insert(position - 3, 1, ',');
+			return text;
+		}
 
 		// The opaque color of a tint, for lines (which have no surface to blend over).
 		glm::vec4 Opaque(const glm::vec4& color)
@@ -180,7 +190,7 @@ namespace Strata
 	{
 		if (device.SupportsRayQuery)
 			return std::string();
-		return fmt::format("The path-traced view needs a GPU with ray tracing. {}", device.RayQueryUnavailable);
+		return fmt::format("The path-traced view needs ray tracing. {}", device.RayQueryUnavailable);
 	}
 
 	std::string GetPathTracedViewUnavailable()
@@ -194,16 +204,25 @@ namespace Strata
 		if (!unavailable.empty())
 			return fmt::format("{}\nThis is the normal picture.", unavailable);
 		const PathTracingStats& path = stats.PathTracing;
+		if (path.Failed)
+			return "The path-traced picture could not be made, most likely for want of graphics memory (the log says more).\nThis is the normal picture.";
 		std::string note;
 		if (showNormal)
 		{
-			note = flipKey ? fmt::format("The normal picture: {} flips back to {} samples", flipKey, path.Samples)
-				: fmt::format("The normal picture; {} samples are kept", path.Samples);
+			note = flipKey ? fmt::format("The normal picture: {} flips back to {} samples", flipKey, FormatSamples(path.Samples))
+				: fmt::format("The normal picture; {} samples are kept", FormatSamples(path.Samples));
 		}
 		else if (!path.Shown)
+		{
 			note = "Preparing the scene for rays: this is the normal picture";
+		}
 		else
-			note = fmt::format("Path traced: {} sample{}{}", path.Samples, path.Samples == 1 ? "" : "s", path.Finished ? ", finished" : "");
+		{
+			note = path.Finished ? fmt::format("Path traced: {} samples, finished", FormatSamples(path.Samples))
+				: fmt::format("Path traced: {} of {} samples", FormatSamples(path.Samples), FormatSamples(path.MaxSamples));
+			if (flipKey)
+				note += fmt::format(" ({}: normal picture)", flipKey);
+		}
 		const uint32_t textures = CountPathTracedWaitingTextures(stats, coarseTextures);
 		const uint32_t meshes = stats.RayScene.MeshesWaiting;
 		if (textures > 0 || meshes > 0)
@@ -215,10 +234,12 @@ namespace Strata
 				waiting += fmt::format("{}{} mesh{}", waiting.empty() ? "" : " and ", meshes, meshes == 1 ? "" : "es");
 			note += fmt::format("\nWaiting for {}", waiting);
 		}
-		if (const std::string missing = PathTracing::DescribeMissing(path.Missing); !missing.empty())
-			note += fmt::format("\nNot shown yet: {}", missing);
-		note += "\nAn early view: it learns more of the scene's light step by step";
-		return note;
+		const std::string missing = PathTracing::DescribeMissing(path.Missing);
+		if (showNormal)
+			return missing.empty() ? note : fmt::format("{}\nThe path-traced one lacks: {}", note, missing);
+		if (missing.empty())
+			return note + "\nAn early version of this view";
+		return fmt::format("{}\nNot shown yet: {}\nAn early version: a later Strata shows more of these, more samples do not", note, missing);
 	}
 
 	std::string GetLightingLegendNote(ViewportDebugView view, const std::optional<LightingViewStats>& stats)

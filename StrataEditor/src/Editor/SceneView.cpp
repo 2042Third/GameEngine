@@ -383,6 +383,7 @@ namespace Strata
 		}
 		m_Camera = camera;
 		m_Settings = settings;
+		m_ShowNormalPicture = false;
 		m_SceneCameras = std::move(sceneCameras);
 		m_UnassignedCamera.reset();
 		m_PreparedLayout = prepared;
@@ -394,6 +395,7 @@ namespace Strata
 	{
 		m_Camera = camera;
 		m_Settings = settings;
+		m_ShowNormalPicture = false;
 		m_SceneCameras = std::move(sceneCameras);
 		m_UnassignedCamera = std::move(unassignedCamera);
 	}
@@ -404,6 +406,7 @@ namespace Strata
 		m_SceneCameras.clear();
 		m_UnassignedCamera.reset();
 		m_Settings = ViewportSettings();
+		m_ShowNormalPicture = false;
 		// The extra views cost what Medium costs unless the person raises them (their cascades, probes and no GI).
 		if (m_Slot != 1)
 			m_Settings.Quality = ViewportQuality::Medium;

@@ -228,7 +228,9 @@ namespace Strata
 		const glm::uvec2& GetGameViewSize() const { return m_GameViewSize; }
 
 		// The GPU time a frame of a path-traced view may spend on its samples (PathTracingOptions::FrameMilliseconds; 0: one
-		// sample), which the editor's frame loop sets by whether anybody works in it.
+		// sample), which the editor's frame loop sets by whether anybody works in it: more once nobody did for
+		// c_PathTracingRestSeconds, whether or not the editor itself idles by then.
+		static constexpr double c_PathTracingRestSeconds = 0.5;
 		static constexpr float c_RestingPathTracingMilliseconds = 25.0f;
 		// While another program has the focus, which may want the GPU.
 		static constexpr float c_UnfocusedPathTracingMilliseconds = 5.0f;

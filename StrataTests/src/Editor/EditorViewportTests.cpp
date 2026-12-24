@@ -1352,38 +1352,49 @@ TEST_SUITE("Editor.Viewport")
 
 	TEST_CASE("The path-traced view's note names its samples, what it waits for and what of the scene it leaves out")
 	{
-		const std::string early = "\nAn early view: it learns more of the scene's light step by step";
+		const std::string early = "\nAn early version of this view";
+		const std::string waitingIsNoUse = "\nAn early version: a later Strata shows more of these, more samples do not";
 		SceneRendererStats stats;
 		CHECK(GetPathTracedLegendNote(stats, 0, false, "F9", {}) == "Preparing the scene for rays: this is the normal picture" + early);
 		stats.PathTracing.Shown = true;
 		stats.PathTracing.Samples = 1;
-		CHECK(GetPathTracedLegendNote(stats, 0, false, "F9", {}) == "Path traced: 1 sample" + early);
+		stats.PathTracing.MaxSamples = 16'384;
+		CHECK(GetPathTracedLegendNote(stats, 0, false, "F9", {}) == "Path traced: 1 of 16,384 samples (F9: normal picture)" + early);
+		CHECK(GetPathTracedLegendNote(stats, 0, false, nullptr, {}) == "Path traced: 1 of 16,384 samples" + early);
 		// The textures rays wait for, and those that are there but coarser than the view wants.
 		stats.PathTracing.Samples = 512;
 		stats.RayScene.TexturesWaiting = 1;
-		CHECK(GetPathTracedLegendNote(stats, 2, false, "F9", {}) == "Path traced: 512 samples\nWaiting for 3 textures" + early);
+		CHECK(GetPathTracedLegendNote(stats, 2, false, nullptr, {}) == "Path traced: 512 of 16,384 samples\nWaiting for 3 textures" + early);
 		stats.RayScene.MeshesWaiting = 1;
-		CHECK(GetPathTracedLegendNote(stats, 0, false, "F9", {}) == "Path traced: 512 samples\nWaiting for 1 texture and 1 mesh" + early);
+		CHECK(GetPathTracedLegendNote(stats, 0, false, nullptr, {}) == "Path traced: 512 of 16,384 samples\nWaiting for 1 texture and 1 mesh" + early);
 		stats.RayScene = {};
 		stats.RayScene.MeshesWaiting = 2;
-		CHECK(GetPathTracedLegendNote(stats, 0, false, "F9", {}) == "Path traced: 512 samples\nWaiting for 2 meshes" + early);
+		CHECK(GetPathTracedLegendNote(stats, 0, false, nullptr, {}) == "Path traced: 512 of 16,384 samples\nWaiting for 2 meshes" + early);
 		stats.RayScene = {};
 		stats.PathTracing.Finished = true;
+		stats.PathTracing.Samples = 16'384;
 		stats.PathTracing.Missing[static_cast<size_t>(PathTracingGap::Lamps)] = 4;
 		stats.PathTracing.Missing[static_cast<size_t>(PathTracingGap::Characters)] = 2;
 		stats.PathTracing.Missing[static_cast<size_t>(PathTracingGap::Fog)] = 1;
-		CHECK(GetPathTracedLegendNote(stats, 0, false, "F9", {}) == "Path traced: 512 samples, finished\nNot shown yet: 4 lamps, 2 characters, fog" + early);
+		CHECK(GetPathTracedLegendNote(stats, 0, false, "F9", {}) == "Path traced: 16,384 samples, finished (F9: normal picture)\n"
+			"Not shown yet: 4 lamps (their light is missing), 2 characters, fog" + waitingIsNoUse);
 		// Flipped to the normal picture, with and without a key that flips back.
-		stats.PathTracing.Missing = {};
 		stats.PathTracing.Shown = false;
-		CHECK(GetPathTracedLegendNote(stats, 0, true, "F9", {}) == "The normal picture: F9 flips back to 512 samples" + early);
-		CHECK(GetPathTracedLegendNote(stats, 0, true, nullptr, {}) == "The normal picture; 512 samples are kept" + early);
+		CHECK(GetPathTracedLegendNote(stats, 0, true, "F9", {}) == "The normal picture: F9 flips back to 16,384 samples\n"
+			"The path-traced one lacks: 4 lamps (their light is missing), 2 characters, fog");
+		stats.PathTracing.Missing = {};
+		stats.PathTracing.Samples = 512;
+		CHECK(GetPathTracedLegendNote(stats, 0, true, nullptr, {}) == "The normal picture; 512 samples are kept");
+		// A picture that could not be made says so, whatever else is known.
+		stats.PathTracing.Failed = true;
+		CHECK(GetPathTracedLegendNote(stats, 3, false, "F9", {}) == "The path-traced picture could not be made, most likely for want of graphics memory "
+			"(the log says more).\nThis is the normal picture.");
 
 		// A device without ray tracing: why, and nothing else.
 		GraphicsDeviceInfo device;
 		device.RayQueryUnavailable = "No ray tracing: turned off";
 		const std::string unavailable = GetPathTracedViewUnavailable(device);
-		CHECK(unavailable == "The path-traced view needs a GPU with ray tracing. No ray tracing: turned off");
+		CHECK(unavailable == "The path-traced view needs ray tracing. No ray tracing: turned off");
 		CHECK(GetPathTracedLegendNote(stats, 3, false, "F9", unavailable) == unavailable + "\nThis is the normal picture.");
 		device.SupportsRayQuery = true;
 		CHECK(GetPathTracedViewUnavailable(device).empty());
@@ -1406,6 +1417,21 @@ TEST_SUITE("Editor.Viewport")
 		CHECK_FALSE(view.ShowsNormalPicture());
 		view.FlipPathTraced();
 		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
+		CHECK_FALSE(view.ShowsNormalPicture());
+
+		// So does a view whose state another project or a layout brings.
+		const nlohmann::json saved = view.ToJson();
+		view.FlipPathTraced();
+		REQUIRE(view.ShowsNormalPicture());
+		REQUIRE(view.FromJson(saved));
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
+		CHECK_FALSE(view.ShowsNormalPicture());
+		view.FlipPathTraced();
+		view.SetState(EditorCamera(), ViewportSettings(view.GetSettings()), {}, std::nullopt);
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
+		CHECK_FALSE(view.ShowsNormalPicture());
+		view.FlipPathTraced();
+		view.ResetState();
 		CHECK_FALSE(view.ShowsNormalPicture());
 	}
 
