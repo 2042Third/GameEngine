@@ -265,7 +265,13 @@ TEST_SUITE("GPU.Renderer.AccelerationStructures")
 		Renderer::GetMeshAccelerationStructures()->Request(sphere, 0);
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 		while (structures.GetVersion() < version + 2 && std::chrono::steady_clock::now() < deadline)
+		{
+			const uint64_t before = structures.GetVersion();
 			frame();
+			if (structures.GetVersion() != before)
+				ST_CORE_WARN("DIAG version {} after {} frames: {} structures, {} builds and {} compactions in the frame", structures.GetVersion() - version,
+					profiler.GetTotalFrameCount(), structures.GetStats().Structures, structures.GetStats().FrameBuilds, structures.GetStats().FrameCompactions);
+		}
 		REQUIRE(structures.GetVersion() == version + 2);
 		constexpr uint32_t c_IdleFrames = 4;
 		for (uint32_t index = 0; index < c_IdleFrames; index++)

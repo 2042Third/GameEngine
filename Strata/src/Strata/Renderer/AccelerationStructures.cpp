@@ -236,6 +236,7 @@ namespace Strata
 				// sense: the structure stays as it is.
 				const uint64_t before = ToUnits(entry->Structure->GetBytes());
 				const uint64_t after = index < sizes.size() ? ToUnits(sizes[index]) : 0;
+				ST_CORE_WARN("DIAG structure of {} bytes, compacted size answered {}", entry->Structure->GetBytes(), index < sizes.size() ? sizes[index] : 0);
 				if (after == 0 || static_cast<double>(after) > static_cast<double>(before) * (1.0 - c_MinCompactionGain))
 				{
 					entry->State = AccelerationStructureState::Compacted;
