@@ -11382,8 +11382,9 @@ project held: two passes begun from the sample's earlier captures left the dusk 
 leaves about 0.16 of the difference in the hut; after eight, bakes begun from different captures agree to 0.01% in every
 64 x 64 block's mean, so one run reproduces the committed captures (`selftest` holds the script to the probes' table:
 `check_bake`). Rebake after any change the probes see, only through `bake`, and never in a session that does not save
-(the old captures would be trashed under the saved scene). The hut's box is its interior, so nothing outside takes the
-dark interior's light; its capture is taken in the back corner away from the sun's patches (from the middle the hut came
+(the old captures would be trashed under the saved scene). The hut's box is its interior up to the underside of the roof,
+leaning with it, so nothing outside takes the dark interior's light and no wall's top or rafter the yard's; its capture is
+taken in the back corner away from the sun's patches (from the middle the hut came
 out only 0.3 EV below the yard), so `bake` moves the probe there and back, and the probe projects no box (`BoxProjection`
 off: its capture is not at the box's center).
 The director switches stations with `SetActive`, holding the old probes on for a second with the new ones' priority raised,
