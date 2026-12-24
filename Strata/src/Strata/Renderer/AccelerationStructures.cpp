@@ -284,6 +284,7 @@ namespace Strata
 				continue;
 			const uint64_t triangles = m_Timed.front().second;
 			m_Timed.pop_front();
+			m_Stats.BuildMilliseconds = time->Milliseconds;
 			// Few triangles say little: their time is mostly that of starting the builds.
 			if (triangles < m_TriangleLimit / 2 || !(time->Milliseconds > 0.0f))
 				continue;

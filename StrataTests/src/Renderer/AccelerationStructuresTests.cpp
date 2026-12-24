@@ -104,7 +104,9 @@ TEST_SUITE("Renderer.AccelerationStructures")
 		};
 		// As fast as the machine the limit was chosen on: it stays.
 		CHECK(build(10, 100'000, 1.0f) == 1'000'000);
+		CHECK(fixture.Structures.GetStats().BuildMilliseconds == 0.0f);
 		fixture.Structures.Update();
+		CHECK(fixture.Structures.GetStats().BuildMilliseconds == 1.0f);
 		CHECK(fixture.Structures.GetTriangleLimit() == c_Most);
 		// Five milliseconds for a full frame: two fifths of the triangles take the two a frame may.
 		CHECK(build(10, 100'000, 5.0f) == 1'000'000);

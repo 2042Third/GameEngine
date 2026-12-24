@@ -134,6 +134,8 @@ namespace Strata
 		uint32_t FrameCompactions = 0;
 		uint64_t FrameTriangles = 0;
 		uint64_t PeakFrameTriangles = 0;
+		// What the GPU took for the latest builds whose time is known (0 before the first, and on a device without timestamps).
+		float BuildMilliseconds = 0.0f;
 	};
 
 	// The acceleration structures of the scene's geometry (bottom levels), which rays are traced against on devices with ray
