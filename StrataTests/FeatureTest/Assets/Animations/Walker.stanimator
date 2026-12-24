@@ -67,6 +67,11 @@
 											"From": "StepBackClip",
 											"Pin": "Source2",
 											"To": "Movement2"
+										},
+										{
+											"From": "Standing",
+											"Pin": "Source3",
+											"To": "Movement2"
 										}
 									],
 									"Nodes": [
@@ -83,6 +88,10 @@
 												{
 													"X": 0,
 													"Y": -1
+												},
+												{
+													"X": 0,
+													"Y": 0
 												}
 											],
 											"Id": "Movement2",
@@ -204,6 +213,16 @@
 												"StartSyncEventOffset": 0
 											},
 											"Type": "Clip"
+										},
+										{
+											"Id": "Standing",
+											"Name": "Standing",
+											"Position": [
+												-443.5,
+												337
+											],
+											"Properties": {},
+											"Type": "ReferencePose"
 										}
 									],
 									"ResultPosition": [
