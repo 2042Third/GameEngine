@@ -33,14 +33,27 @@ namespace Strata
 		bool RayTracing = true;
 	};
 
+	// What kind of device draws, as the driver says.
+	enum class GraphicsDeviceType : uint8_t
+	{
+		Unknown = 0,
+		Integrated, // Part of the processor, with its memory
+		Discrete,   // A graphics card
+		Virtual,    // A share of a graphics card in a virtual machine
+		Software    // No GPU: the processor draws
+	};
+
 	struct GraphicsDeviceInfo
 	{
 		std::string API = "Vulkan";
 		std::string APIVersion;
 		std::string AdapterName;
 		std::string DriverVersion;
-		uint64_t DedicatedVideoMemory = 0;
-		bool IsDiscreteGPU = false;
+		GraphicsDeviceType Type = GraphicsDeviceType::Unknown;
+		uint64_t DedicatedVideoMemory = 0; // Every device-local heap together, also the parts of one memory a driver lists twice
+		// The largest device-local heap: the memory a graphics card is sold with, or a little less. What a choice by the
+		// card's size goes by.
+		uint64_t LargestVideoMemoryHeap = 0;
 		bool SupportsBCCompression = false;
 		bool SupportsWireframe = false;
 		// Storage images of the extended formats (r16f, r8...; shaderStorageImageExtendedFormats), enabled when present.

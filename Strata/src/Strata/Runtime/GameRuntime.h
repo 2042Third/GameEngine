@@ -9,6 +9,7 @@
 #include "Strata/Project/GameManifest.h"
 #include "Strata/Renderer/RendererQuality.h"
 #include "Strata/Runtime/FramePerfLog.h"
+#include "Strata/Runtime/RecommendedQuality.h"
 #include "Strata/Scene/Scene.h"
 #include "Strata/Scene/SceneLoader.h"
 #include "Strata/Scripting/ScriptEngine.h"
@@ -57,6 +58,9 @@ namespace Strata
 		const SettingsRegistry* Settings = nullptr;
 		// StrataRuntime --quality: the session's Graphics Quality preset over the project's and the player's (never saved).
 		std::optional<RendererQualityPreset> Quality;
+		// The player's machine, for the quality recommended to those who chose none (GameGraphicsService::SetPlayerHardware):
+		// StrataRuntime with a window. None by default, so that tools and tests draw the project's quality on every machine.
+		std::optional<PlayerHardware> Hardware;
 	};
 
 	// Runs an exported game: opens its asset pack (the active asset manager while the runtime lives), loads its script

@@ -175,6 +175,10 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 		CHECK(ColorOf(PageKey("Cell.ShadowCascades.High")) == AccentMuted());
 		CHECK(ColorOf(PageKey("Cell.ShadowCascades.Low")) == 0);
 		CHECK(ColorOf(PageKey("Header.Ultra")) == 0);
+		// The page introduces itself, and says under the presets what players start with: not all of High on every machine.
+		CHECK_FALSE(IsDrawn("ProjectSettings.Description"));
+		CHECK(TextOf(PageKey("Players")).find("what suits their graphics card") != std::string::npos);
+		CHECK(TextOf(PageKey("Players")).find("15 GiB of memory or more start with global illumination") != std::string::npos);
 		// The automatic resolutions name the sizes they resolve to.
 		CHECK(TextOf(PageKey("Cell.ShadowResolution.Low")) == "1024");
 		CHECK(TextOf(PageKey("Cell.ShadowResolution.High")) == "Auto fine (4096 / 8192)");

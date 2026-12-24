@@ -26,6 +26,7 @@
 	#include <Strata/Audio/AudioModule.h>
 #endif
 
+#include <algorithm>
 #include <cstdio>
 #include <optional>
 #include <string>
@@ -57,7 +58,7 @@ namespace Strata
 		std::optional<uint64_t> TextureBudget; // --asset-budget-mb: the GPU texture budget of the game's assets, in bytes
 		std::filesystem::path PerfLogPath;     // --perf-log: a CSV row per frame (FramePerfLog)
 		std::filesystem::path SaveDirectory;   // --save-directory: where the game keeps its save files (empty: the player's data)
-		std::optional<RendererQualityPreset> Quality; // --quality: the Graphics Quality preset of this run (none: the project's)
+		std::optional<RendererQualityPreset> Quality; // --quality: the Graphics Quality preset of this run (none: the project's or the recommended)
 	};
 
 	// Runs the game of a manifest and, with a window, renders it every frame. Startup failures end the process with exit
@@ -87,6 +88,12 @@ namespace Strata
 			// they start, so the frame that shows one does not build them all.
 			const bool renders = Application::Get().GetWindow() && Renderer::IsInitialized();
 			runtimeOptions.PrepareRenderScenes = renders;
+			// Players who chose no quality start with what suits their machine.
+			if (renders)
+			{
+				runtimeOptions.Hardware = FindPlayerHardware(Renderer::GetGraphicsDevice().GetInfo(), *Application::Get().GetWindow(), endsByItself,
+					m_Options.Quality.has_value());
+			}
 			// What the fixed steps move is drawn between their poses where frames show the wall clock: not in runs that end
 			// by themselves (their last frame must not depend on the machine) nor in headless ones, which draw nothing.
 			runtimeOptions.Interpolation = !endsByItself && renders;
@@ -352,8 +359,8 @@ namespace Strata
 			{ "--asset-budget-mb", "<megabytes>", "The GPU texture budget of the game's assets" },
 			{ "--perf-log", "<file.csv>", "Write a row of frame timings per frame" },
 			{ "--save-directory", "<folder>", "Keep the game's save files in this folder (default: the player's data)" },
-			{ "--quality", "<low|medium|high|ultra>", "Draw with this Graphics Quality preset for this run (default: the project's, with "
-				"the players' saved options over it); nothing is saved" },
+			{ "--quality", "<low|medium|high|ultra>", "Draw with this Graphics Quality preset for this run (default: the project's, or "
+				"the one that suits the graphics card where the project keeps High, with the players' saved options over it); nothing is saved" },
 			{ "--no-ray-tracing", nullptr, "Draw as on a graphics card without ray tracing" },
 			{ "--version", nullptr, "Print the engine's version and the build's commit and exit" },
 			{ "--help", nullptr, "Print this help and exit" } };

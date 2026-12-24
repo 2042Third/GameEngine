@@ -119,6 +119,8 @@ namespace Strata
 		// wrote into its buffers (NoteUploadWrite), grows at once (a command list executed ahead of the batch's); otherwise
 		// it grows at the next BeginFrame (Retry).
 		AllocateResult Allocate(GeometryArena arena, uint32_t vertices, uint32_t indices, uint64_t uploadBatch);
+		// Whether Allocate would find ranges without growing the pool (it takes back the freed ranges the GPU is done with).
+		bool HasRoomFor(GeometryArena arena, uint32_t vertices, uint32_t indices);
 		// An upload batch (GPUUploadQueue::GetOpenBatch) records copies into the pool's buffers: the pool does not grow under it.
 		void NoteUploadWrite(uint64_t uploadBatch) { m_LastWriteBatch = uploadBatch; }
 		// Frees a handle's ranges once the GPU finished the work submitted so far. Any thread (a mesh's last reference may go

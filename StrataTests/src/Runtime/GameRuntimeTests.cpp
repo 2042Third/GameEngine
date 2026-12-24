@@ -46,6 +46,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -991,6 +992,34 @@ TEST_SUITE("Runtime.Game")
 		}
 		// The players' file is as it was.
 		CHECK(FileSystem::ReadText(file) == saved);
+	}
+
+	TEST_CASE("GameRuntimeOptions::Hardware starts players who chose nothing with the recommended quality, before the first script call")
+	{
+		SettingsRegistry registry;
+		REQUIRE(registry.Register(RendererQuality::MakeSection()));
+		GameRuntimeOptions options;
+		options.Settings = &registry;
+		options.SaveFilesDirectory = CreateTemporaryDirectory("RuntimeRecommendedSaves");
+		const std::filesystem::path directory = CreateTemporaryDirectory("RuntimeRecommended");
+		const std::filesystem::path manifest = WriteGame(directory, { { 0x1010, MakeScene("Start", 1) } }, UUID(0x1010));
+		std::string error;
+		const auto start = [&]() -> std::pair<std::string, GameGraphicsSource>
+		{
+			Scope<GameRuntime> game = GameRuntime::Create(manifest, &error, options);
+			REQUIRE_MESSAGE(game, error);
+			GameGraphicsService& graphics = game->GetGraphics();
+			return { graphics.GetEffectiveValue()["Preset"].get<std::string>(), graphics.GetSource("Preset").value_or(GameGraphicsSource::CommandLine) };
+		};
+		using Start = std::pair<std::string, GameGraphicsSource>;
+		CHECK(start() == Start { "High", GameGraphicsSource::Project });
+		options.Hardware = PlayerHardware { GraphicsDeviceType::Integrated, 8ull << 30, 1080 };
+		CHECK(start() == Start { "Low", GameGraphicsSource::Recommended });
+		CHECK(start() == Start { "Low", GameGraphicsSource::Recommended });
+		// Nothing was written: another machine is asked again.
+		CHECK_FALSE(FileSystem::Exists(options.SaveFilesDirectory / GraphicsOptionsFile::c_FileName));
+		options.Hardware = PlayerHardware { GraphicsDeviceType::Discrete, 8ull << 30, 2160 };
+		CHECK(start() == Start { "Medium", GameGraphicsSource::Recommended });
 	}
 
 	TEST_CASE("The window title is the game's title")

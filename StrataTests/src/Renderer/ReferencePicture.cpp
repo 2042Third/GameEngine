@@ -313,7 +313,8 @@ namespace Strata::Tests
 		return picture;
 	}
 
-	std::optional<ReferencePictureSettings> ParseReferencePictureSettings(std::string_view directory, std::string_view size, std::string_view paths)
+	std::optional<ReferencePictureSettings> ParseReferencePictureSettings(std::string_view directory, std::string_view size, std::string_view paths,
+		std::string_view level)
 	{
 		ReferencePictureSettings settings;
 		settings.Directory = FileSystem::FromUTF8(std::string(directory));
@@ -335,6 +336,13 @@ namespace Strata::Tests
 				return std::nullopt;
 			settings.Paths = *count;
 		}
+		if (!level.empty())
+		{
+			const std::optional<GlobalIlluminationLevel> asked = RendererQuality::GlobalIlluminationLevelFromString(level);
+			if (!asked || *asked == GlobalIlluminationLevel::Off)
+				return std::nullopt;
+			settings.Level = *asked;
+		}
 		return settings;
 	}
 
@@ -343,14 +351,16 @@ namespace Strata::Tests
 		const std::string directory = Platform::GetEnvVar("STRATA_REFERENCE_PICTURES_DIR").value_or("");
 		const std::string askedSize = Platform::GetEnvVar("STRATA_REFERENCE_PICTURES_SIZE").value_or("");
 		const std::string askedPaths = Platform::GetEnvVar("STRATA_REFERENCE_PICTURES_PATHS").value_or("");
-		const std::optional<ReferencePictureSettings> settings = ParseReferencePictureSettings(directory, askedSize, askedPaths);
-		REQUIRE_MESSAGE(settings.has_value(), "malformed: STRATA_REFERENCE_PICTURES_SIZE \"" << askedSize << "\" (<width>x<height>) or "
-			"STRATA_REFERENCE_PICTURES_PATHS \"" << askedPaths << "\" (a count)");
+		const std::string askedLevel = Platform::GetEnvVar("STRATA_REFERENCE_PICTURES_LEVEL").value_or("");
+		const std::optional<ReferencePictureSettings> settings = ParseReferencePictureSettings(directory, askedSize, askedPaths, askedLevel);
+		REQUIRE_MESSAGE(settings.has_value(), "malformed: STRATA_REFERENCE_PICTURES_SIZE \"" << askedSize << "\" (<width>x<height>), "
+			"STRATA_REFERENCE_PICTURES_PATHS \"" << askedPaths << "\" (a count) or STRATA_REFERENCE_PICTURES_LEVEL \"" << askedLevel << "\" (Low, High or Ultra)");
 		ReferenceScene pictures;
 		pictures.Name = name;
 		pictures.Directory = settings->Directory.empty() ? CreateTemporaryDirectory("ReferencePictures") : settings->Directory;
 		pictures.Size = settings->Size != glm::uvec2(0) ? settings->Size : size;
 		pictures.Paths = settings->Paths > 0 ? settings->Paths : paths;
+		pictures.Level = settings->Level;
 		return pictures;
 	}
 
@@ -413,7 +423,7 @@ namespace Strata::Tests
 		MeasuredView RenderView(Scene& scene, const ReferenceScene& pictures, SceneLightingView lightingView)
 		{
 			SceneRendererSpecification specification = ExactSpecification();
-			specification.Quality.GlobalIllumination = GlobalIlluminationLevel::High;
+			specification.Quality.GlobalIllumination = pictures.Level;
 			specification.GlobalIllumination.VoxelizeTrianglesOnCut = 0; // The first frame is complete
 			specification.GlobalIllumination.BounceGain = 1.0f;          // Every bounce
 			SceneRenderOptions options;
@@ -495,6 +505,8 @@ namespace Strata::Tests
 		const PictureDifference withoutDifference = ComparePictures(surfaces, withoutGI, reference.Values);
 		const size_t leftOut = static_cast<size_t>(measurable) - fieldDifference.Statistics.Count;
 
+		const std::string level = RendererQuality::GlobalIlluminationLevelToString(pictures.Level);
+
 		// The sheet: the reference, the renderer and their difference in a row; the notes and the same without GI below.
 		constexpr uint32_t c_Margin = 20;
 		constexpr uint32_t c_Gap = 12;
@@ -520,8 +532,8 @@ namespace Strata::Tests
 		};
 		drawPicture(0, 0, "Reference (path traced)", fmt::format("Every bounce, {} paths a pixel, {:.0f} s; {}", reference.Paths,
 			reference.Seconds, DescribeExposure(surfaces, reference.Values, white)), referencePixels);
-		drawPicture(1, 0, "Engine, GI at High", "The gi debug view, settled; " + DescribeExposure(surfaces, field, white), fieldPixels);
-		drawPicture(2, 0, "Difference, GI at High", Describe(fieldDifference.Statistics), fieldDifference.Pixels);
+		drawPicture(1, 0, "Engine, GI at " + level, "The gi debug view, settled; " + DescribeExposure(surfaces, field, white), fieldPixels);
+		drawPicture(2, 0, "Difference, GI at " + level, Describe(fieldDifference.Statistics), fieldDifference.Pixels);
 		drawPicture(1, 1, "Engine, GI off", "Its ambient, sky or baked probe light; " + DescribeExposure(surfaces, withoutGI, white), withoutPixels);
 		drawPicture(2, 1, "Difference, GI off", Describe(withoutDifference.Statistics), withoutDifference.Pixels);
 		const glm::ivec2 notes = getCell(0, 1);
@@ -542,8 +554,8 @@ namespace Strata::Tests
 			INFO(saveError);
 			REQUIRE(saved);
 		};
-		const std::pair<const char*, const std::vector<glm::u8vec3>*> alone[] = { { "Reference.png", &referencePixels }, { "GIHigh.png", &fieldPixels },
-			{ "GIHighDifference.png", &fieldDifference.Pixels }, { "GIOff.png", &withoutPixels }, { "GIOffDifference.png", &withoutDifference.Pixels } };
+		const std::pair<std::string, const std::vector<glm::u8vec3>*> alone[] = { { "Reference.png", &referencePixels }, { "GI" + level + ".png", &fieldPixels },
+			{ "GI" + level + "Difference.png", &fieldDifference.Pixels }, { "GIOff.png", &withoutPixels }, { "GIOffDifference.png", &withoutDifference.Pixels } };
 		for (const auto& [name, pixels] : alone)
 		{
 			PictureCanvas image(pictures.Size, c_SheetColor);
@@ -553,7 +565,7 @@ namespace Strata::Tests
 		const std::filesystem::path sheet = pictures.Directory / (pictures.Name + ".png");
 		save(canvas, sheet);
 		MESSAGE(FileSystem::ToUTF8(sheet) << ": " << pictures.Size.x << " x " << pictures.Size.y << ", " << tracer->GetTriangleCount() << " triangles, "
-			<< reference.Paths << " paths a pixel in " << reference.Seconds << " s, noise " << reference.Noise << ", white " << white << " nits\n  GI at High: "
+			<< reference.Paths << " paths a pixel in " << reference.Seconds << " s, noise " << reference.Noise << ", white " << white << " nits\n  GI at " << level << ": "
 			<< Describe(fieldDifference.Statistics) << " (" << fieldDifference.Statistics.Count << " pixels compared, " << leftOut << " left out, "
 			<< 100.0f * GetClippedShare(surfaces, reference.Values, white) << "% of the reference clipped)\n  GI off: " << Describe(withoutDifference.Statistics));
 		return { fieldDifference.Statistics, withoutDifference.Statistics };

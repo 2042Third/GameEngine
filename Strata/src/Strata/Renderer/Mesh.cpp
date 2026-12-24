@@ -2,6 +2,7 @@
 #include "Strata/Renderer/Mesh.h"
 
 #include "Strata/Core/BinaryStream.h"
+#include "Strata/Core/Hash.h"
 #include "Strata/Renderer/GPUUploadQueue.h"
 #include "Strata/Renderer/Renderer.h"
 
@@ -343,11 +344,18 @@ namespace Strata
 		const uint32_t vertexCount = static_cast<uint32_t>(m_Positions.size());
 		const uint32_t indexCount = static_cast<uint32_t>(m_Indices.size());
 		Ref<GeometryPool> pool = m_Pool.lock();
+		float callMs = 0.0f; // Of the call's upload time
 		if (m_Geometry == c_InvalidGeometry)
 		{
+			const auto allocationStart = std::chrono::steady_clock::now();
 			pool = Renderer::GetGeometryPool();
 			if (!pool)
 				return AssetFinalizeResult::Failed;
+			// A pool without room makes new buffers and copies into them, about 0.7 ms for the stress world's terrain (263,169
+			// vertices): after another asset's uploads it is the next frame's work, or both would add up in one.
+			const bool uploadedBefore = !context.FirstOfFrame && context.UploadMs && *context.UploadMs > 0.0f;
+			if (context.MayWait && uploadedBefore && !pool->HasRoomFor(GetArena(), vertexCount, indexCount))
+				return AssetFinalizeResult::Pending;
 			const GeometryPool::AllocateResult allocation = pool->Allocate(GetArena(), vertexCount, indexCount, queue.GetOpenBatch());
 			if (allocation.Handle == c_InvalidGeometry)
 			{
@@ -377,6 +385,10 @@ namespace Strata
 				ST_CORE_ERROR("Mesh: its {} submeshes do not fit the geometry pool's tables", m_Submeshes.size());
 				return AssetFinalizeResult::Failed;
 			}
+			// Growing is upload work too: the steps below, and the frame's later calls, get what it left of the time.
+			callMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - allocationStart).count();
+			if (context.UploadMs)
+				*context.UploadMs += callMs;
 		}
 		const GeometryAllocation* geometry = pool ? pool->Find(m_Geometry) : nullptr;
 		if (!geometry)
@@ -401,7 +413,6 @@ namespace Strata
 		} };
 		const uint64_t totalBytes = positionBytes + attributeBytes + skinBytes + indexBytes;
 		uint64_t callBytes = 0;
-		float callMs = 0.0f;
 		std::array<GPUBufferRegion, 4> regions;
 		while (m_UploadOffset < totalBytes)
 		{
@@ -791,19 +802,49 @@ namespace Strata
 					uint64_t hash = 1469598103934665603ull;
 					for (uint32_t bits : key.Bits)
 						hash = (hash ^ bits) * 1099511628211ull;
-					return static_cast<size_t>(hash);
+					// Round coordinates end in zero bits, and so would their hashes, whose low bits choose the bucket.
+					return static_cast<size_t>(hash ^ (hash >> 32));
 				}
 			};
-			std::unordered_map<PositionKey, uint32_t, PositionHash> welded;
-			welded.reserve(positions.size());
-			std::vector<uint32_t> weldedIndex(positions.size());
-			for (size_t vertex = 0; vertex < positions.size(); vertex++)
+			const auto makeKey = [positions](size_t vertex)
 			{
 				PositionKey key;
 				for (int axis = 0; axis < 3; axis++)
 					key.Bits[axis] = std::bit_cast<uint32_t>(positions[vertex][axis] + 0.0f);
-				weldedIndex[vertex] = welded.try_emplace(key, static_cast<uint32_t>(welded.size())).first->second;
+				return key;
+			};
+
+			// Most large meshes are open (terrain, buildings), and this runs at every load: a sum finds them without welding. Each
+			// directed edge adds a number made from its ends and takes away its opposite's, so on a closed surface everything
+			// cancels, also what triangles without area add. A sum that is not 0 means open for sure; 0 decides nothing.
+			std::vector<uint64_t> cornerNumbers(positions.size());
+			for (size_t vertex = 0; vertex < positions.size(); vertex++)
+				cornerNumbers[vertex] = PositionHash()(makeKey(vertex));
+			uint64_t edgeSum = 0;
+			for (const Submesh& submesh : submeshes)
+			{
+				if (submesh.LODs.empty())
+					continue;
+				const MeshLOD& detail = submesh.LODs.front();
+				for (uint32_t index = detail.IndexOffset; index + 2 < detail.IndexOffset + detail.IndexCount; index += 3)
+				{
+					const uint64_t a = cornerNumbers[submesh.BaseVertex + indices[index]];
+					const uint64_t b = cornerNumbers[submesh.BaseVertex + indices[index + 1]];
+					const uint64_t c = cornerNumbers[submesh.BaseVertex + indices[index + 2]];
+					edgeSum += Hash::Combine(a, b) - Hash::Combine(b, a);
+					edgeSum += Hash::Combine(b, c) - Hash::Combine(c, b);
+					edgeSum += Hash::Combine(c, a) - Hash::Combine(a, c);
+				}
 			}
+			if (edgeSum != 0)
+				return false;
+			std::vector<uint64_t>().swap(cornerNumbers);
+
+			std::unordered_map<PositionKey, uint32_t, PositionHash> welded;
+			welded.reserve(positions.size());
+			std::vector<uint32_t> weldedIndex(positions.size());
+			for (size_t vertex = 0; vertex < positions.size(); vertex++)
+				weldedIndex[vertex] = welded.try_emplace(makeKey(vertex), static_cast<uint32_t>(welded.size())).first->second;
 
 			// Directed edges (from, to) as 64-bit keys, sorted: a closed surface has each once and its opposite once.
 			std::vector<uint64_t> edges;

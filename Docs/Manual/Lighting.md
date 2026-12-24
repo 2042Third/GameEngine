@@ -512,6 +512,9 @@ averaged again from there; a sun that keeps moving trails a little behind.
 - **Global Illumination Intensity** (1): how much of the traced light shades surfaces; 1 as traced.
 - It runs at the **Graphics Quality**'s Global illumination level: High at High and Ultra, none at Low and Medium (see
   Graphics). Without it, the image is exactly what it was before.
+- **Most players of an exported game start without it**: while the project's preset is High, the default, only graphics cards
+  with 15 GiB or more get it ([What a player starts with](Graphics.md#what-a-player-starts-with)). Give every closed room a
+  baked Room Probe as well, and look at your scene without it before you give the game away.
 - **Walls:** the voxels are 10 cm at High and 20 cm at Low. A wall thinner than two of them, 20 cm at High and 40 cm at
   Low, is lit from both sides at once: give rooms walls at least that thick, so that they stay lit from inside only.
 - **The first frames after a cut:** when the camera jumps (a cut, a teleport, a scene just opened), the voxels around the

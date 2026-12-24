@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Platform/Vulkan/VulkanDeviceKind.h"
 #include "Renderer/GPUTestUtils.h"
 #include "Renderer/RayQueryShaders.h"
 #include "Renderer/RayTracingTestUtils.h"
@@ -164,6 +165,26 @@ TEST_SUITE("GPU.Renderer")
 		}
 		MESSAGE("VK_EXT_device_fault offered: " << offered << ", usable: " << supported);
 		CHECK(gpu.GetDevice().GetInfo().DeviceFaultReports == supported);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The device reports its type and its largest device-local heap")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const GraphicsDeviceInfo& info = gpu.GetDevice().GetInfo();
+		MESSAGE(info.AdapterName << ": type " << static_cast<int>(info.Type) << ", largest heap " << info.LargestVideoMemoryHeap << " bytes, all " << info.DedicatedVideoMemory);
+		VkPhysicalDevice physicalDevice = gpu.GetNvrhiDevice()->getNativeObject(nvrhi::ObjectTypes::VK_PhysicalDevice);
+		VkPhysicalDeviceProperties properties = {};
+		VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceProperties(physicalDevice, &properties);
+		CHECK((info.Type == GraphicsDeviceType::Discrete) == (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU));
+		CHECK((info.Type == GraphicsDeviceType::Integrated) == (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU));
+		VkPhysicalDeviceMemoryProperties memoryProperties = {};
+		VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceMemoryProperties(physicalDevice, &memoryProperties);
+		const DeviceLocalMemory memory = GetDeviceLocalMemory(memoryProperties);
+		CHECK(info.LargestVideoMemoryHeap > 0);
+		CHECK(info.LargestVideoMemoryHeap == memory.LargestHeap);
+		CHECK(info.DedicatedVideoMemory == memory.Total);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

@@ -592,7 +592,11 @@ namespace Strata
 		const float width = ImGui::GetContentRegionAvail().x;
 		UI::Heading(entry->Title);
 		UI::ItemProbe::Record(fmt::format("{}.Title", GetProbePrefix(m_Kind)), true, 0, entry->Title);
-		Caption(entry->Description, colors.TextSecondary, width);
+		if (!m_Page || !m_Page->HasIntroduction())
+		{
+			Caption(entry->Description, colors.TextSecondary, width);
+			UI::ItemProbe::Record(fmt::format("{}.Description", GetProbePrefix(m_Kind)), true, 0, entry->Description);
+		}
 		ImGui::Spacing();
 		if (m_Kind == SettingsWindowKind::Project && !context.Context.HasProject())
 		{

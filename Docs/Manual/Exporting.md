@@ -12,6 +12,9 @@ explains how the engine does it.
   ([Settings.md](Settings.md#project-settings)), and there the game's **Title**, **Version** and **Icon** if you like.
 - Let the scripts **build**: the export takes the script module the editor runs, and refuses while a build runs or when
   the module changed since it was loaded.
+- **Players may see less than the editor shows you**: while the project's Graphics Quality is High, the default, the game
+  starts each player with what suits their graphics card, and most of them without global illumination. See
+  [What a player starts with](Graphics.md#what-a-player-starts-with), also for how to look at it yourself.
 
 ## The Export Game dialog
 

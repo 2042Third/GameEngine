@@ -181,25 +181,32 @@ TEST_SUITE("Renderer.ReferencePicture")
 
 	TEST_CASE("A run's settings: each scene's own unless asked, and nothing malformed passes")
 	{
-		const std::optional<ReferencePictureSettings> defaults = ParseReferencePictureSettings("", "", "");
+		const std::optional<ReferencePictureSettings> defaults = ParseReferencePictureSettings("", "", "", "");
 		REQUIRE(defaults.has_value());
 		CHECK(defaults->Directory.empty());
 		CHECK(defaults->Size == glm::uvec2(0));
 		CHECK(defaults->Paths == 0);
-		const std::optional<ReferencePictureSettings> asked = ParseReferencePictureSettings("pictures", "960x540", "2048");
+		CHECK(defaults->Level == GlobalIlluminationLevel::High);
+		const std::optional<ReferencePictureSettings> asked = ParseReferencePictureSettings("pictures", "960x540", "2048", "Low");
 		REQUIRE(asked.has_value());
 		CHECK(asked->Directory == std::filesystem::path("pictures"));
 		CHECK(asked->Size == glm::uvec2(960, 540));
 		CHECK(asked->Paths == 2048);
+		CHECK(asked->Level == GlobalIlluminationLevel::Low);
 		for (const char* size : { "960", "960x", "x540", "0x540", "960x540x2", "-1x540", "960 x 540" })
 		{
 			CAPTURE(size);
-			CHECK_FALSE(ParseReferencePictureSettings("", size, "").has_value());
+			CHECK_FALSE(ParseReferencePictureSettings("", size, "", "").has_value());
 		}
 		for (const char* paths : { "0", "-5", "many", "12.5" })
 		{
 			CAPTURE(paths);
-			CHECK_FALSE(ParseReferencePictureSettings("", "", paths).has_value());
+			CHECK_FALSE(ParseReferencePictureSettings("", "", paths, "").has_value());
+		}
+		for (const char* level : { "Off", "Medium", "1" })
+		{
+			CAPTURE(level);
+			CHECK_FALSE(ParseReferencePictureSettings("", "", "", level).has_value());
 		}
 	}
 
@@ -419,10 +426,10 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 		pictures.PreExposure = 1.0f / 256.0f;
 		pictures.Camera = MeasureCamera({ 0.0f, 1.5f, 0.0f }, { 0.0f, 0.0f, -2.0f }, 50.0f, pictures.Size);
 		const ReferenceDifferences differences = WriteReferencePictures(scene, pictures);
-		CHECK(differences.GIHigh.Count == 48 * 27);
-		CHECK(differences.GIHigh.MedianRatio > 0.94f); // 1.01
-		CHECK(differences.GIHigh.MedianRatio < 1.06f);
-		CHECK(differences.GIHigh.Within125 > 0.99f);
+		CHECK(differences.GI.Count == 48 * 27);
+		CHECK(differences.GI.MedianRatio > 0.94f); // 1.01
+		CHECK(differences.GI.MedianRatio < 1.06f);
+		CHECK(differences.GI.Within125 > 0.99f);
 		CHECK(differences.GIOff.Count == 48 * 27);
 		CHECK(differences.GIOff.MedianRatio > 0.94f); // 1.04
 		CHECK(differences.GIOff.MedianRatio < 1.06f);
@@ -446,10 +453,10 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 		pictures.Paths = 64;
 		pictures.Camera = CornellCamera(48.0f / 27.0f);
 		const ReferenceDifferences differences = WriteReferencePictures(scene, pictures);
-		CHECK(differences.GIHigh.Count > 1200);
-		CHECK(differences.GIHigh.Count < 48 * 27); // The panel is no light arriving on a surface
-		CHECK(differences.GIHigh.MedianRatio > 0.75f);
-		CHECK(differences.GIHigh.MedianRatio < 1.33f);
+		CHECK(differences.GI.Count > 1200);
+		CHECK(differences.GI.Count < 48 * 27); // The panel is no light arriving on a surface
+		CHECK(differences.GI.MedianRatio > 0.75f);
+		CHECK(differences.GI.MedianRatio < 1.33f);
 		CHECK(differences.GIOff.MedianRatio < 0.01f);
 		CheckPictureFiles(pictures);
 		CHECK(gpu.GetNewErrorCount() == 0);

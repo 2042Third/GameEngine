@@ -271,7 +271,9 @@ extern "C"
 	{
 		StrataScriptGraphicsOptionSource_Project = 0,    /* The project's Graphics Quality settings */
 		StrataScriptGraphicsOptionSource_Player = 1,     /* The player's choice: GraphicsSetOption, or saved by an earlier session */
-		StrataScriptGraphicsOptionSource_CommandLine = 2 /* The program's command line fixes it for this session */
+		StrataScriptGraphicsOptionSource_CommandLine = 2, /* The program's command line fixes it for this session */
+		StrataScriptGraphicsOptionSource_Recommended = 3 /* Chosen for the player's graphics card: neither project nor player chose
+		                                                    a preset (engines since 0.11.0, exported games only) */
 	} StrataScriptGraphicsOptionSource;
 
 	/*
@@ -816,8 +818,9 @@ extern "C"
 		 * players' choice of rendering quality, a game's options menu. The options are the fields of the project's Graphics
 		 * Quality settings (the section Renderer.Quality) by name, ignoring case: "Preset" (Low, Medium, High, Ultra,
 		 * Custom) first, then a row per costly setting, so options a later engine adds reach scripts without new
-		 * functions. The value in effect is the project's, the player's choices over it, and over both the preset the
-		 * program's command line fixes for the session (StrataRuntime --quality); renderers follow it from the next frame
+		 * functions. The value in effect is the project's (since 0.11.0, in an exported game whose project leaves the preset
+		 * at its default: the one recommended for the player's graphics card), the player's choices over it, and over both the
+		 * preset the program's command line fixes for the session (StrataRuntime --quality); renderers follow it from the next frame
 		 * (a change of shadow resolution rebuilds the shadow maps once). Setting a row that follows the preset while Preset
 		 * is not Custom switches it to Custom, starting from the look in effect; the players' own rows, which every preset
 		 * leaves alone (AntiAliasing, MotionBlur, DepthOfField, FilmGrain, ChromaticAberration in 0.7.0; a later engine may
@@ -832,8 +835,8 @@ extern "C"
 		 * takes Bool for Bool, Int for Int, Float or Int for Float, and String (a choice's name, ignoring case) for a
 		 * Choice, never a number (choices are named; their order may change between engine versions, and "2048" is a
 		 * name); it refuses, changing nothing, other types and values out of range. GraphicsResetOptions
-		 * removes the player's choice of an option, or of every option for an empty name (Preset: the project's quality
-		 * applies again). Every function fails (0, false) when the program running the game has no graphics options.
+		 * removes the player's choice of an option, or of every option for an empty name (Preset: the project's or the
+		 * recommended quality applies again). Every function fails (0, false) when the program running the game has no graphics options.
 		 */
 		uint32_t (*GraphicsGetOptionCount)(StrataScriptContext* context);
 		bool (*GraphicsDescribeOption)(StrataScriptContext* context, uint32_t index, StrataScriptGraphicsOptionInfo* outInfo);

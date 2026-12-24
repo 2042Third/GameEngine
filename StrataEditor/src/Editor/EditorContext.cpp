@@ -1918,6 +1918,23 @@ namespace Strata
 		return true;
 	}
 
+	namespace
+	{
+
+		const char* ToStatusName(GameGraphicsSource source)
+		{
+			switch (source)
+			{
+				case GameGraphicsSource::Project: return "project";
+				case GameGraphicsSource::Player: return "player";
+				case GameGraphicsSource::CommandLine: return "commandLine";
+				case GameGraphicsSource::Recommended: return "recommended";
+			}
+			return "project";
+		}
+
+	}
+
 	nlohmann::json EditorContext::DescribeGameGraphics()
 	{
 		GameGraphicsService& graphics = *m_GameGraphics;
@@ -1928,8 +1945,7 @@ namespace Strata
 		nlohmann::json sources = nlohmann::json::object();
 		for (const SettingsField& field : section->Fields)
 		{
-			const GameGraphicsSource source = graphics.GetSource(field.Name).value_or(GameGraphicsSource::Project);
-			sources[field.Name] = source == GameGraphicsSource::Player ? "player" : source == GameGraphicsSource::CommandLine ? "commandLine" : "project";
+			sources[field.Name] = ToStatusName(graphics.GetSource(field.Name).value_or(GameGraphicsSource::Project));
 		}
 		const std::optional<std::filesystem::path> file = graphics.GetOptionsFile();
 		const nlohmann::json& playerOptions = GetPlayerGraphicsOptions();

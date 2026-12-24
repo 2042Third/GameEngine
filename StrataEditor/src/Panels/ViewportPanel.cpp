@@ -1161,10 +1161,8 @@ namespace Strata
 				"options.", name);
 			if (sceneCamera)
 			{
-				const char* source = key.GameSource == static_cast<int32_t>(GameGraphicsSource::Player) ? "the player's choice"
-					: key.GameSource == static_cast<int32_t>(GameGraphicsSource::CommandLine) ? "the command line's" : "the project's";
 				m_QualityTooltip = fmt::format("Through the scene's camera the view draws as the Game view does, at the game's quality ({}, {}). {}",
-					RendererQuality::PresetToString(key.Game), source, m_QualityTooltip);
+					RendererQuality::PresetToString(key.Game), DescribeGraphicsSource(static_cast<GameGraphicsSource>(key.GameSource)), m_QualityTooltip);
 			}
 			// What the quality holds in this view at its size: the cost of raising a view's quality (four views at High in a GI
 			// scene hold about 2.4 GiB).

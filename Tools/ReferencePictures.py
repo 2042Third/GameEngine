@@ -4,10 +4,11 @@
     python Tools/ReferencePictures.py --output pictures                       # every scene, from the build folder
     python Tools/ReferencePictures.py --output pictures --scenes Ruin Yard
     python Tools/ReferencePictures.py --output pictures --scenes Yard --size 1920x1080 --paths 1024      # a Release build's work
+    python Tools/ReferencePictures.py --output pictures --level Low                                     # GI at another level
     python Tools/ReferencePictures.py --output pictures --tests build/linux/bin/Debug/StrataTests
 
 Each sheet (<scene>.png; its pictures alone are in <scene>/) shows the reference (StrataTests' TriangleTracer, every bounce),
-the engine's gi debug view at High, its light without GI, and maps of how far the two are from the reference
+the engine's gi debug view at High (or --level), its light without GI, and maps of how far the two are from the reference
 (Docs/DeveloperGuide.md, "Global illumination": Measures and references). The scenes are the test cases of StrataTests' suite
 ReferencePictures, which no CTest runs: tracing takes minutes a scene in a Debug build, in proportion to the pixels and the
 paths, on up to 16 threads, at a priority below the desktop's. Without --tests it takes the build folder's StrataTests that has
@@ -27,6 +28,7 @@ import time
 c_ExitUsage = 2
 c_Suite = 'ReferencePictures'
 c_Scenes = ['CornellBox', 'SunRoom', 'Yard', 'Ruin', 'PuzzleRoom']
+c_Levels = ['Low', 'High', 'Ultra']
 c_Configurations = ['Release', 'Dist', 'Debug']
 c_RepositoryDirectory = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -80,12 +82,13 @@ def get_debug_minutes(path, size, paths):
     return round(work / 100000 / 60), round(work / 25000 / 60)
 
 
-def run_scene(command, scene, output, size, paths):
+def run_scene(command, scene, output, size, paths, level=None):
     """Runs a scene's case; None when its sheet was made, else what went wrong."""
     environment = dict(os.environ)
     environment['STRATA_REFERENCE_PICTURES_DIR'] = output
     environment['STRATA_REFERENCE_PICTURES_SIZE'] = size or ''
     environment['STRATA_REFERENCE_PICTURES_PATHS'] = str(paths) if paths else ''
+    environment['STRATA_REFERENCE_PICTURES_LEVEL'] = level or ''
     sheet = os.path.join(output, scene + '.png')
     before = os.stat(sheet).st_mtime_ns if os.path.isfile(sheet) else None
     options = {'creationflags': subprocess.BELOW_NORMAL_PRIORITY_CLASS} if os.name == 'nt' else {'preexec_fn': lambda: os.nice(5)}
@@ -101,7 +104,7 @@ def run_scene(command, scene, output, size, paths):
     return None
 
 
-def make_pictures(command, scenes, output, size, paths):
+def make_pictures(command, scenes, output, size, paths, level=None):
     """The scenes that failed."""
     output = os.path.abspath(output)
     os.makedirs(output, exist_ok=True)
@@ -109,7 +112,7 @@ def make_pictures(command, scenes, output, size, paths):
     for index, scene in enumerate(scenes):
         start = time.monotonic()
         print('%s (%d of %d): rendering, then tracing for minutes...' % (scene, index + 1, len(scenes)), flush=True)
-        problem = run_scene(command, scene, output, size, paths)
+        problem = run_scene(command, scene, output, size, paths, level)
         sheet = os.path.join(output, scene + '.png')
         print('%s: %s (%.0f s)' % (scene, 'FAILED, ' + problem if problem else sheet, time.monotonic() - start), flush=True)
         if problem:
@@ -131,7 +134,8 @@ def fake_tests(arguments):
         return 3
     if scene != 'Ruin':
         with open(os.path.join(os.environ['STRATA_REFERENCE_PICTURES_DIR'], scene + '.png'), 'w', encoding='utf-8') as file:
-            file.write('|'.join(arguments + [os.environ['STRATA_REFERENCE_PICTURES_SIZE'], os.environ['STRATA_REFERENCE_PICTURES_PATHS']]))
+            settings = [os.environ['STRATA_REFERENCE_PICTURES_' + name] for name in ('SIZE', 'PATHS', 'LEVEL')]
+            file.write('|'.join(arguments + settings))
     return 0
 
 
@@ -145,11 +149,11 @@ def selftest():
     command = [sys.executable, '-I', os.path.abspath(__file__), '--fake-tests']
     with tempfile.TemporaryDirectory(prefix='StrataReferencePictures') as directory:
         output = os.path.join(directory, 'pictures')
-        failed = make_pictures(command, c_Scenes, output, '32x18', 64)
+        failed = make_pictures(command, c_Scenes, output, '32x18', 64, 'Low')
         check(failed == ['Yard', 'Ruin'], 'a failed run and a missing sheet are not the failures reported: %s' % failed)
         with open(os.path.join(output, 'SunRoom.png'), encoding='utf-8') as file:
             text = file.read()
-        check(text == '--test-suite=ReferencePictures|--test-case=SunRoom|--no-intro=true|32x18|64', 'the run asked for %s' % text)
+        check(text == '--test-suite=ReferencePictures|--test-case=SunRoom|--no-intro=true|32x18|64|Low', 'the run asked for %s' % text)
         # A sheet left by an earlier run does not stand for one this run did not make.
         with open(os.path.join(output, 'Ruin.png'), 'w', encoding='utf-8') as file:
             file.write('old')
@@ -184,7 +188,7 @@ def selftest():
         read = set(re.findall(r'GetEnvVar\("(STRATA_REFERENCE_PICTURES_\w+)"\)', file.read()))
     with open(os.path.abspath(__file__), encoding='utf-8') as file:
         written = set(re.findall(r"environment\['(STRATA_REFERENCE_PICTURES_\w+)'\] =", file.read()))
-    check(read == written and len(read) == 3, 'StrataTests reads the settings %s, the tool writes %s' % (sorted(read), sorted(written)))
+    check(read == written and len(read) == 4, 'StrataTests reads the settings %s, the tool writes %s' % (sorted(read), sorted(written)))
     for failure in failures:
         print('FAILED: ' + failure)
     print('ReferencePictures self-test: ' + ('failed' if failures else 'passed'))
@@ -197,6 +201,7 @@ def main():
     parser.add_argument('--scenes', nargs='+', choices=c_Scenes, default=c_Scenes, metavar='SCENE', help='Of %s; all by default' % ', '.join(c_Scenes))
     parser.add_argument('--size', help="A picture's size, <width>x<height> (each scene's own by default)")
     parser.add_argument('--paths', type=int, help="Paths a pixel (each scene's own by default)")
+    parser.add_argument('--level', choices=c_Levels, help="The engine's Global illumination level (High by default)")
     parser.add_argument('--tests', help="The StrataTests to run (by default this repository's build folder's, the first of Release, Dist and Debug that has the pictures)")
     parser.add_argument('--selftest', action='store_true', help='Check the tool against a stand-in for StrataTests')
     arguments = parser.parse_args()
@@ -220,7 +225,7 @@ def main():
     minutes = get_debug_minutes(command[-1], arguments.size, arguments.paths)
     if minutes:
         print('ReferencePictures: a Debug build traces this for %d to %d minutes a scene: an optimized one is much faster' % minutes, flush=True)
-    return 1 if make_pictures(command, arguments.scenes, arguments.output, arguments.size, arguments.paths) else 0
+    return 1 if make_pictures(command, arguments.scenes, arguments.output, arguments.size, arguments.paths, arguments.level) else 0
 
 
 if __name__ == '__main__':

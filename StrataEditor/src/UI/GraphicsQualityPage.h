@@ -25,7 +25,7 @@ namespace Strata
 	// next session starts with) a banner says what they set, the rows they set carry a "Player" pill, and a button resets
 	// them (graphics.resetPlayerOptions). Probe keys, under "ProjectSettings.<section id>.": Preset.<Low|Medium|High|Ultra|
 	// Custom>, Header.<Preset>, Row.<Field>, Row.<Field>.Player (Row.Preset.Player beside the chips), Cell.<Field>.<Preset>
-	// (the chosen column's record AccentMuted), Custom.<Field>, CustomTooltip (while a Custom cell's tooltip shows: where an
+	// (the chosen column's record AccentMuted), Players (under the chips: what players start with), Custom.<Field>, CustomTooltip (while a Custom cell's tooltip shows: where an
 	// edit starts), Choice.<Field>, Memory1080.<Preset>, Memory2160.<Preset>, GPU, PlayerOptions, PlayerOptions.Reset,
 	// Problem, Reset.
 	class GraphicsQualityPage final : public SettingsPage
@@ -41,6 +41,7 @@ namespace Strata
 		GraphicsQualityPage(const GraphicsQualityPage&) = delete;
 		GraphicsQualityPage& operator=(const GraphicsQualityPage&) = delete;
 
+		bool HasIntroduction() const override; // The engine's section: shorter than its description, which tools read
 		void Draw(EditorPanelContext& context, float width) override;
 	private:
 		// Reads the section again when the project's settings version changed, and formats what the page shows then.
