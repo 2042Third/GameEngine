@@ -86,8 +86,8 @@ namespace Strata
 			Item::RawBuffer_SRV(82),        // Positions
 			Item::RawBuffer_SRV(83),        // Attributes
 			Item::RawBuffer_SRV(84),        // Indices
-			Item::StructuredBuffer_SRV(85), // Light records
-			Item::StructuredBuffer_SRV(86), // Light grid
+			Item::StructuredBuffer_SRV(87), // Light records
+			Item::StructuredBuffer_SRV(88), // Light grid
 			Item::ConstantBuffer(4)
 		};
 		programs->Layout = device->createBindingLayout(layout);
@@ -861,8 +861,8 @@ namespace Strata
 			Item::RawBuffer_SRV(83, pool->GetAttributeBuffer(GeometryArena::Static)),
 			Item::RawBuffer_SRV(84, pool->GetIndexBuffer()),
 			// Without lights nothing reads the records (Reach.z): any buffer of theirs will do.
-			Item::StructuredBuffer_SRV(85, m_LightGridBuilt ? frame.SceneGPU->GetLightRecordBuffer() : m_LightGrid.Get()),
-			Item::StructuredBuffer_SRV(86, m_LightGrid),
+			Item::StructuredBuffer_SRV(87, m_LightGridBuilt ? frame.SceneGPU->GetLightRecordBuffer() : m_LightGrid.Get()),
+			Item::StructuredBuffer_SRV(88, m_LightGrid),
 			Item::ConstantBuffer(4, m_Constants)
 		};
 		if (!EnsureBindingSet(m_BindingSet, desc, m_Programs->Layout))
