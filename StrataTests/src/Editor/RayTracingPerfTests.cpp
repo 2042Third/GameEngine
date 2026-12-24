@@ -674,4 +674,59 @@ TEST_SUITE("PerfGPU.RayTracing")
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
+
+	// A sample of the path-traced view (SceneRenderOptions::PathTracing) in 4K: what decides how many of them the editor gives a frame.
+	// The first sample of a camera that moves costs as much as any other.
+	TEST_CASE("A sample of the path-traced view in 4K costs what it may, and the closed view nothing")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		if (!Perf::MeasuresGPU())
+			return;
+		{
+			Perf::ScopedApplicationJobSystem jobs;
+			SampleMeshes sample("Showcase", false);
+			CHECK(sample.Failed == 0);
+			Entity from = sample.GetScene().FindEntityByName("Shot6.From");
+			Entity look = sample.GetScene().FindEntityByName("Shot6.Look");
+			REQUIRE(from);
+			REQUIRE(look);
+			const SceneCamera camera = GetPerspectiveCamera(glm::vec3(sample.GetScene().GetWorldTransform(from)[3]), glm::vec3(sample.GetScene().GetWorldTransform(look)[3]), 1000.0f);
+			const std::string key = "PerfGPU.RayTracing.ShowcasePathTraced4K";
+			Perf::CheckBudgetsConfirmed({ key + ".Sample", key + ".CPU" }, [&]
+			{
+				SceneRenderer renderer(Perf::MeasuredRendererSpecification());
+				renderer.SetViewportSize(3840, 2160);
+				constexpr int c_PathFrames = 60;
+				// The closed view first and last: the same renderer, before it traced and after.
+				const auto measureClosed = [&]
+				{
+					const double milliseconds = Perf::MeasureFrames(gpu, 30, c_PathFrames, [&] { REQUIRE(renderer.Render(sample.GetScene(), camera)); }).CPU.MedianMs;
+					CHECK(renderer.GetStats().PathTracing.Bytes == 0);
+					CHECK_FALSE(renderer.GetRayTracingScene());
+					return milliseconds;
+				};
+				Perf::MeasureFrames(gpu, 0, 600, [&] { REQUIRE(renderer.Render(sample.GetScene(), camera)); }); // Textures stream in
+				const double closedBefore = measureClosed();
+				SceneRenderOptions options;
+				options.PathTracing.Enabled = true;
+				SettleRayScene(gpu, renderer, sample.GetScene(), camera, options, std::chrono::seconds(3));
+				const double open = Perf::MeasureFrames(gpu, 30, c_PathFrames, [&]
+				{
+					REQUIRE(renderer.Render(sample.GetScene(), camera, nullptr, options));
+					CHECK(renderer.GetStats().PathTracing.SamplesAdded == 1);
+				}).CPU.MedianMs;
+				const double sampleMs = GetStageMs("GPU.PathTracing", c_PathFrames);
+				const uint64_t bytes = renderer.GetStats().PathTracing.Bytes;
+				CHECK(bytes == uint64_t(3840) * 2160 * 16);
+				const double closedAfter = measureClosed();
+				MESSAGE(key, ": ", sampleMs, " ms a sample on the GPU, ", static_cast<double>(bytes) / c_BytesPerMiB, " MiB; the main thread's frame ", open,
+					" ms open, ", closedAfter, " ms once closed, ", closedBefore, " ms where it never was open");
+				return Perf::MetricValues { { key + ".Sample", sampleMs }, { key + ".CPU", std::max(open - closedAfter, 0.0) } };
+			});
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
 }
