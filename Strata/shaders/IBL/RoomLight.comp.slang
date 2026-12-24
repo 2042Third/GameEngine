@@ -4,8 +4,8 @@
 // ProbeBake::ComputeRoomLight writes its layout) into its slot of the renderer's volume (Include/ReflectionProbes.slang). The
 // image holds irradiance over pi: a grid of points across the probe's box for the six directions along the box's axes, side by
 // side along the width (+X, -X, +Y, -Y, +Z, -Z), the layers along the box's Z under each other, and a last layer that holds
-// the box's center in every texel. The volume holds each point's difference from the center, which the probe's irradiance cube
-// gives for every direction.
+// the box's center in every texel. The volume holds the points as they are, and the center's in one more row along Y
+// (GetRoomLight takes the irradiance cube's light apart with it).
 
 Texture2D<float4> u_Baked : register(t0);
 [vk::image_format("rgba16f")] RWTexture3D<float4> o_Light : register(u0);
@@ -27,13 +27,12 @@ void st_Main()
 {
 	int3 grid = int3(u_Parameters.GridSlot.xyz);
 	int3 texel = int3(st_GlobalInvocationID);
-	float3 center = LoadLight(int2(texel.x, grid.z * grid.y));
-	float3 light = LoadLight(int2(texel.x, texel.z * grid.y + texel.y));
-	o_Light[int3(texel.xy, int(u_Parameters.GridSlot.w) * grid.z + texel.z)] = float4(light - center, 1.0);
+	int row = texel.y < grid.y ? texel.z * grid.y + texel.y : grid.z * grid.y;
+	o_Light[int3(texel.xy, int(u_Parameters.GridSlot.w) * grid.z + texel.z)] = float4(LoadLight(int2(texel.x, row)), 1.0);
 }
 
 // --- Entry point ---
-[numthreads(8, 8, 4)]
+[numthreads(8, 3, 4)]
 void main(uint3 globalID : SV_DispatchThreadID, uint3 localID : SV_GroupThreadID, uint3 groupID : SV_GroupID, uint localIndex : SV_GroupIndex)
 {
 	st_GlobalInvocationID = globalID;

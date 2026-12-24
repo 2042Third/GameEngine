@@ -40,6 +40,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -794,6 +795,7 @@ namespace Strata
 		uint32_t ReflectionProbes = 0;
 		uint32_t ReflectionProbeConversions = 0;
 		uint32_t ReflectionProbesPending = 0;
+		uint32_t RoomLights = 0; // Of ReflectionProbes, the rooms lit by place (ReflectionProbeComponent::RoomLight)
 		// The rooms the frame kept the haze and the fog out of (RoomList): 0 in a frame with neither.
 		uint32_t Rooms = 0;
 		// Whether the frame traced screen-space reflections (PostProcessComponent::ScreenSpaceReflections, scaled by
@@ -2664,6 +2666,7 @@ namespace Strata
 			uint64_t Frame = 0;
 		};
 		std::unordered_map<AssetHandle, ReflectionProbeHold> m_ReflectionProbeHolds;
+		std::unordered_set<AssetHandle> m_WarnedRoomLights; // The RoomLight assets that are none, each logged once
 		std::vector<RenderData::ReflectionProbeData> m_ReflectionProbeList;
 		std::vector<ReflectionProbeConversion> m_ReflectionProbeConversions;
 		// The cubes at a new ReflectionProbeResolution while they are filled (null otherwise): made by the first gather with a

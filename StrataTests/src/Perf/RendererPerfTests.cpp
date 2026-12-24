@@ -1139,7 +1139,7 @@ TEST_SUITE("PerfGPU.Renderer")
 		renderer.SetViewportSize(c_Width, c_Height);
 		const SceneCamera camera = GridView(c_Count);
 		const bool measuresGPU = Perf::MeasuresGPU();
-		const auto measure = [&](const std::string& key, const char* name)
+		const auto measure = [&](const std::string& key, const char* name, uint32_t roomLights)
 		{
 			// The first frame asks for the captures; then a conversion or two a frame.
 			REQUIRE(renderer.Render(scene, camera));
@@ -1154,6 +1154,7 @@ TEST_SUITE("PerfGPU.Renderer")
 				const Perf::FrameMeasurement measurement = MeasureRender(gpu, renderer, scene, camera, name);
 				CHECK(GetDrawnCounts(renderer).Instances == c_Count);
 				CHECK(renderer.GetStats().ReflectionProbes == c_ProbesPerSide * c_ProbesPerSide);
+				CHECK(renderer.GetStats().RoomLights == roomLights);
 				CHECK(renderer.GetStats().ReflectionProbeConversions == 0);
 				Perf::MetricValues values { { key, measurement.CPU.MedianMs } };
 				if (measuresGPU)
@@ -1161,15 +1162,15 @@ TEST_SUITE("PerfGPU.Renderer")
 				return values;
 			});
 		};
-		measure("PerfGPU.Renderer.ReflectionProbes16", "100k cubes under 16 reflection probes");
-		// The same probes as rooms lit by place (ReflectionProbeComponent::RoomLight): three more lookups a probe and pixel.
+		measure("PerfGPU.Renderer.ReflectionProbes16", "100k cubes under 16 reflection probes", 0);
+		// The same probes as rooms lit by place (ReflectionProbeComponent::RoomLight): six more lookups a probe and pixel.
 		const AssetHandle roomLight = assets.Add(CreateRoomLight([](const glm::vec3& place, uint32_t) { return glm::vec3(1.0f + 0.3f * place.x); }), "RoomLight");
 		for (auto [entity, component] : scene.GetRegistry().view<ReflectionProbeComponent>().each())
 		{
 			component.Room = true;
 			component.RoomLight = roomLight;
 		}
-		measure("PerfGPU.Renderer.RoomLights16", "100k cubes in 16 rooms lit by place");
+		measure("PerfGPU.Renderer.RoomLights16", "100k cubes in 16 rooms lit by place", c_ProbesPerSide * c_ProbesPerSide);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

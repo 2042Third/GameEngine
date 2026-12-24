@@ -479,8 +479,9 @@ namespace Strata
 		// A room probe's light by place (ReflectionProbeComponent::RoomLight; Include/ReflectionProbes.slang's GetRoomLight): the
 		// points across its box, along the box's axes, and the directions each holds light for. A room is lower than it is wide.
 		// The renderer's volume holds the slots of c_MaxReflectionProbes behind each other along its depth: 256 texels, what
-		// every device allows. 96 KiB a slot.
+		// every device allows. One more row along Y holds the box's center's light. 108 KiB a slot.
 		constexpr glm::uvec3 c_RoomLightGrid = glm::uvec3(16, 8, 16);
+		constexpr uint32_t c_RoomLightRows = c_RoomLightGrid.y + 1;
 		constexpr uint32_t c_RoomLightAxes = 6;
 		// The baked texture: the axes side by side, the layers along the box's Z under each other, then the center's layer.
 		constexpr uint32_t c_RoomLightWidth = c_RoomLightGrid.x * c_RoomLightAxes;

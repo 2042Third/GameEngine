@@ -3,6 +3,7 @@
 
 #include "Strata/Asset/AssetManager.h"
 #include "Strata/Core/Assert.h"
+#include "Strata/Core/Log.h"
 #include "Strata/Renderer/ReflectionProbeOrder.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
@@ -19,7 +20,9 @@
 #include <cstddef>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <span>
+#include <string>
 
 // Reflection probes (ReflectionProbeComponent; DeveloperGuide "Reflections"). Each frame the renderer gathers the probes in
 // view, keeps SceneRendererSpecification::MaxReflectionProbes of them (ReflectionProbeOrder: the boxes holding the camera, then
@@ -205,7 +208,7 @@ namespace Strata
 		nvrhi::TextureHandle irradiance = scratch ? m_Device->createTexture(irradianceDesc) : nullptr;
 		nvrhi::TextureDesc roomLightDesc = arrayDesc;
 		roomLightDesc.width = RenderData::c_RoomLightWidth;
-		roomLightDesc.height = RenderData::c_RoomLightGrid.y;
+		roomLightDesc.height = RenderData::c_RoomLightRows;
 		roomLightDesc.depth = RenderData::c_RoomLightGrid.z * slots;
 		roomLightDesc.arraySize = 1;
 		roomLightDesc.mipLevels = 1;
@@ -312,8 +315,9 @@ namespace Strata
 		for (ProbeCandidate& candidate : candidates)
 		{
 			candidate.Distance = ReflectionProbeOrder::DistanceToBox(cameraPosition, candidate.Box.Center, candidate.Box.Axes, candidate.Box.Extents);
-			candidate.Held = std::any_of(m_ReflectionProbes->Slots.begin(), m_ReflectionProbes->Slots.end(),
-				[&candidate](const ReflectionProbeSlot& slot) { return slot.Capture == candidate.Capture && slot.RoomLight == candidate.RoomLight; });
+			// A slot without a light by place counts for a probe with one: its light may have been left out (below).
+			candidate.Held = std::any_of(m_ReflectionProbes->Slots.begin(), m_ReflectionProbes->Slots.end(), [&candidate](const ReflectionProbeSlot& slot)
+				{ return slot.Capture == candidate.Capture && (slot.RoomLight == candidate.RoomLight || !slot.RoomLight.IsValid()); });
 		}
 		if (candidates.size() > maxProbes)
 		{
@@ -373,12 +377,20 @@ namespace Strata
 				continue;
 			roomLights[index] = candidate.Override >= 0 ? captures[candidate.Override].RoomLight
 				: m_Assets.Resolve<Texture>(candidate.RoomLight, AssetPriority::High);
-			// One that never loads, or a texture that is none, leaves the capture's light alone.
+			// One that never loads, or a texture that is none, leaves the capture's light alone, and says so once: nothing else would.
 			const bool coming = !roomLights[index] && manager && manager->GetAssetState(candidate.RoomLight) == AssetState::Loading;
 			const bool fits = roomLights[index] && roomLights[index]->GetWidth() == RenderData::c_RoomLightWidth
 				&& roomLights[index]->GetHeight() == RenderData::c_RoomLightHeight;
 			if (!coming && !fits)
 			{
+				if (candidate.Override < 0 && m_WarnedRoomLights.insert(candidate.RoomLight).second)
+				{
+					const std::optional<AssetMetadata> metadata = manager ? manager->GetMetadata(candidate.RoomLight) : std::nullopt;
+					const std::string name = metadata && !metadata->Path.empty() ? fmt::format("'{}'", metadata->Path) : fmt::format("asset {}", candidate.RoomLight.ToString());
+					ST_CORE_WARN("{}: {} is no room's light by place ({}); the room is lit by its middle. Bake its reflection probe again", m_Specification.DebugName, name,
+						roomLights[index] ? fmt::format("{} x {} texels, not {} x {}", roomLights[index]->GetWidth(), roomLights[index]->GetHeight(), RenderData::c_RoomLightWidth,
+							RenderData::c_RoomLightHeight) : std::string("it could not be loaded"));
+				}
 				roomLights[index] = nullptr;
 				candidate.RoomLight = 0;
 			}
@@ -561,6 +573,8 @@ namespace Strata
 		// them: their levels may drop to their tail.
 		ReleaseStaleReflectionProbeHolds();
 		m_Stats.ReflectionProbes = static_cast<uint32_t>(m_ReflectionProbeList.size());
+		m_Stats.RoomLights = static_cast<uint32_t>(std::count_if(m_ReflectionProbeList.begin(), m_ReflectionProbeList.end(),
+			[](const RenderData::ReflectionProbeData& data) { return data.Parameters.w > 0.5f; }));
 		m_Stats.ReflectionProbeConversions = static_cast<uint32_t>(m_ReflectionProbeConversions.size());
 		return resources;
 	}
@@ -678,8 +692,9 @@ namespace Strata
 			RenderData::RoomLightParameters roomParameters;
 			roomParameters.GridSlot = glm::uvec4(RenderData::c_RoomLightGrid, conversion.Slot);
 			commandList->setPushConstants(&roomParameters, sizeof(roomParameters));
-			// IBL/RoomLight.comp's groups of 8 x 8 x 4 points.
-			commandList->dispatch(RenderData::c_RoomLightWidth / 8, RenderData::c_RoomLightGrid.y / 8, RenderData::c_RoomLightGrid.z / 4);
+			// IBL/RoomLight.comp's groups of 8 x 3 x 4 points.
+			static_assert(RenderData::c_RoomLightWidth % 8 == 0 && RenderData::c_RoomLightRows % 3 == 0 && RenderData::c_RoomLightGrid.z % 4 == 0);
+			commandList->dispatch(RenderData::c_RoomLightWidth / 8, RenderData::c_RoomLightRows / 3, RenderData::c_RoomLightGrid.z / 4);
 		}
 		m_ReflectionProbeConversions.clear(); // The command list keeps the captures' GPU textures until it ran
 	}

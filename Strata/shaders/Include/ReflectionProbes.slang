@@ -39,8 +39,8 @@ TextureCubeArray<float4> u_ReflectionProbeCubes : register(t9);
 // number (GI/VoxelInject's u_GIEmission), so a shader that includes this file binds nothing else at t53.
 TextureCubeArray<float4> u_ReflectionProbeIrradiance : register(t53);
 
-// The rooms' baked light by place (IBL/RoomLight.comp): per slot a grid of points across the probe's box, each holding how much the
-// irradiance over pi there differs from the center's, for the six directions along the box's axes. The directions lie side by
+// The rooms' baked light by place (IBL/RoomLight.comp): per slot the irradiance over pi at a grid of points across the probe's
+// box, for the six directions along the box's axes, and in one more row along Y the box's center's. The directions lie side by
 // side along the width (+X, -X, +Y, -Y, +Z, -Z), the slots behind each other along the depth.
 Texture3D<float4> u_RoomLight : register(t87);
 #define ST_ROOM_LIGHT_GRID float3(16.0, 8.0, 16.0) // RenderData::c_RoomLightGrid
@@ -110,10 +110,14 @@ float3 EvaluateProbeIrradiance(uint slot, float3 normal)
 	return max(irradiance, float3(0.0));
 }
 
-// What a surface at `local` (the box's frame) facing `normal` receives more or less than one at the box's center. A direction
-// between the axes takes its three axes' differences by its squared components, which add up to 1, so the difference turns
-// smoothly and is each axis's own on the surfaces that face it: walls, floors and ceilings.
-float3 GetRoomLight(ReflectionProbeData probe, float3 local, float3 normal)
+// The irradiance over pi a surface at `local` (the box's frame) facing `normal` receives, where `middle` is what one facing
+// that way receives at the box's center (the irradiance cube's, exact for every direction). A direction between the axes takes its
+// three axes' light by its squared components, which add up to 1, so it turns smoothly and is each axis's own on the surfaces that
+// face it: walls, floors and ceilings. That blend knows six directions only, and gives a surface turned away from a window light
+// that grazes an axis; what the cube knows better at the center is added in the share that still holds here, squared: none of it is
+// left in a corner much darker than the middle. (Added whole it took more than there was: round things in dark corners went
+// black, a color at a time.) Never negative: the cube is at least 0, and the share at most the place's light over the center's.
+float3 GetRoomLight(ReflectionProbeData probe, float3 local, float3 normal, float3 middle)
 {
 	uint width, height, depth;
 	u_RoomLight.GetDimensions(width, height, depth);
@@ -125,13 +129,17 @@ float3 GetRoomLight(ReflectionProbeData probe, float3 local, float3 normal)
 	float3 size = float3(float(width), float(height), float(depth));
 	float slotDepth = floor(probe.Parameters.z + 0.5) * grid.z;
 	float3 light = float3(0.0);
+	float3 center = float3(0.0);
 	for (uint axis = 0u; axis < 3u; axis++)
 	{
 		float direction = float(axis * 2u) + (facing[axis] < 0.0 ? 1.0 : 0.0);
+		float weight = facing[axis] * facing[axis];
 		float3 texel = float3(direction * grid.x + cell.x, cell.y, slotDepth + cell.z);
-		light += u_RoomLight.SampleLevel(u_LinearClampSampler, texel / size, 0.0).rgb * (facing[axis] * facing[axis]);
+		light += u_RoomLight.SampleLevel(u_LinearClampSampler, texel / size, 0.0).rgb * weight;
+		center += u_RoomLight.Load(int4(int(direction * grid.x), int(grid.y), int(slotDepth), 0)).rgb * weight;
 	}
-	return light;
+	float3 share = min(light / max(center, float3(1e-6)), float3(1.0));
+	return max(light + (middle - center) * share * share, float3(0.0));
 }
 
 // A camera-relative position in the box's own frame (meters along its axes, from its center).
@@ -201,7 +209,7 @@ ProbeLight EvaluateReflectionProbes(float3 relativePosition, float3 normal, floa
 		float3 radiance = u_ReflectionProbeCubes.SampleLevel(u_LinearClampSampler, float4(lookup, slot), roughness * (ST_REFLECTION_PROBE_MIPS - 1.0)).rgb;
 		float3 irradiance = EvaluateProbeIrradiance(uint(slot + 0.5), normal);
 		if (probe.Parameters.w > 0.5)
-			irradiance = max(irradiance + GetRoomLight(probe, local, normal), float3(0.0));
+			irradiance = GetRoomLight(probe, local, normal, irradiance);
 		light.Irradiance += irradiance * probe.Parameters.x * share;
 		light.Radiance += radiance * probe.Parameters.x * share;
 		light.Weight += share;

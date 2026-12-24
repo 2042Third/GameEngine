@@ -319,6 +319,7 @@ namespace Strata
 				{ "localShadowCasters", stats.LocalShadowCasters },
 				{ "reflectionProbes", stats.ReflectionProbes },
 				{ "reflectionProbesPending", stats.ReflectionProbesPending },
+				{ "roomLights", stats.RoomLights },
 				{ "rooms", stats.Rooms },
 				{ "culledProxies", stats.CulledInstances },
 				{ "instancesPerLod", std::move(lods) },
@@ -1030,7 +1031,8 @@ namespace Strata
 			"rect lights in view, which ask for a shadow), localShadowLights (those given one: Graphics Quality's MaxShadowedLocalLights and the atlas "
 			"decide), localShadowFading (those fading the shadow they lost out), localShadowViewsDrawn (their shadow views drawn: none while nothing reaching them changed), localShadowViewsPending, "
 			"localShadowCasters, reflectionProbes (reflection probes the view shaded with), reflectionProbesPending (in view, their capture "
-			"still loading or waiting to be converted), rooms (the rooms, reflection probes with Room on, tested for every pixel to keep the haze and "
+			"still loading or waiting to be converted), roomLights (of reflectionProbes, the rooms whose walls each take their own light, from a baked "
+			"RoomLight), rooms (the rooms, reflection probes with Room on, tested for every pixel to keep the haze and "
 			"fog out: at most 32, 0 in clear air), culledProxies, "
 			"sizeCulledProxies (in view but below a pixel), instancesPerLod, lights, areaLights (of lights, the rect lights), areaLightShading (the forward passes used "
 			"the shaders that shade rect lights, a little costlier: the scene has a rect light, lit or not, in view or not), areaShadowMasks (the shadowed rect lights whose shadows opaque surfaces took from "

@@ -5,11 +5,14 @@
 #include "Strata/Renderer/DeferredReleaseQueue.h"
 #include "Strata/Renderer/Renderer.h"
 
+#include <glm/gtc/constants.hpp>
 #include <spdlog/fmt/fmt.h>
+#include <spdlog/fmt/ranges.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -20,8 +23,9 @@ using namespace Strata::Tests;
 // The rooms of wave 10's game-making audits (GIScenes' BuildRuin and BuildPuzzleRoom), each with the probe Fit to Room fits and
 // baked as lighting.bakeProbes bakes it, against the triangle tracer (Docs/DeveloperGuide.md, "Global illumination": Measures
 // and references): the field alone (the gi view), and the diffuse light the lit image takes with GI on and with GI off (the
-// probe's), from 3.5 m and from 11.5 m. The bounds hold what 0.9.0 measures (gate line 9, research/gi-wave10.md section 6, is
-// wave 10's goal: every wall within one stop of the reference and of GI off, floors at least half). Here, in the editor's tests,
+// probe's), from 3.5 m and from 11.5 m. The bounds with GI on hold what 0.9.0 measures (gate line 9, research/gi-wave10.md
+// section 6, is wave 10's goal: every wall within one stop of the reference and of GI off, floors at least half), those with GI
+// off what 0.11's light by place does. Here, in the editor's tests,
 // because the bake is the editor's (ProbeBake); the suite is the GI reference cases' (GPU.SceneRenderer.GlobalIlluminationReference),
 // so a run of that suite links the editor's core and bakes probes.
 
@@ -125,7 +129,7 @@ namespace
 		const std::vector<AuditPoint> points = GetAuditPoints(*tracer, room);
 		REQUIRE(points.size() >= 100);
 		REQUIRE(room.Probe);
-		const uint32_t bakes = BakeProbe(scene, assets, room.Probe);
+		const AuditBake bake = BakeProbe(scene, assets, room.Probe);
 
 		const SceneCamera cameras[2] = { MeasureCamera(room.NearCamera, room.CameraTarget, 70.0f, c_AuditSize),
 			MeasureCamera(room.FarCamera, room.CameraTarget, 70.0f, c_AuditSize) };
@@ -168,8 +172,8 @@ namespace
 		const std::vector<glm::vec3> references = tracer->TraceAll(traced, TriangleTracer::c_EveryBounce, c_AuditPaths, 1);
 
 		AuditMeasure measure;
-		measure.Text = fmt::format("{}: {} points of {} triangles, {} shown, the probe baked {} times", roomName, points.size(), tracer->GetTriangleCount(),
-			shown.size(), bakes);
+		measure.Text = fmt::format("{}: {} points of {} triangles, {} shown, the probe baked {} times (changes {:.4f})", roomName, points.size(), tracer->GetTriangleCount(),
+			shown.size(), bake.Bakes, fmt::join(bake.Changes, ", "));
 		const char* faceNames[] = { "north wall", "south wall", "west wall", "east wall", "floor", "ceiling" };
 		for (uint32_t light = 0; light < 3; light++)
 		{
@@ -359,6 +363,118 @@ namespace
 		return measure;
 	}
 
+	// The probe's diffuse light (GI off) on every side of a gray sphere at `center` that shows from `cameraPosition`, against the
+	// tracer with every bounce: a round thing shows every normal, not only the six a room's light by place is baked for.
+	struct SphereMeasure
+	{
+		size_t Count = 0;
+		float P5 = 0.0f; // Of the points' luminance over the reference's
+		float Median = 0.0f;
+		float P95 = 0.0f;
+		float MinChannel = 0.0f; // The least of any channel over the reference's
+		std::string Text;
+	};
+
+	SphereMeasure MeasureSphere(Scene& scene, const TriangleTracer& tracer, const std::string& name, const glm::vec3& center, const glm::vec3& cameraPosition)
+	{
+		// Points spread evenly over the sphere (a Fibonacci spiral), those within 75 degrees of the camera's side that the sun does
+		// not reach.
+		constexpr int c_Points = 160;
+		constexpr uint32_t c_Paths = 1024; // A quarter of the walls': each of a dozen views is judged by its points together
+		const glm::vec3 toCamera = glm::normalize(cameraPosition - center);
+		std::vector<TracePoint> points;
+		for (int index = 0; index < c_Points; index++)
+		{
+			const float y = 1.0f - 2.0f * (static_cast<float>(index) + 0.5f) / static_cast<float>(c_Points);
+			const float angle = glm::pi<float>() * (3.0f - std::sqrt(5.0f)) * static_cast<float>(index);
+			const float across = std::sqrt(1.0f - y * y);
+			const glm::vec3 normal(across * std::cos(angle), y, across * std::sin(angle));
+			const TracePoint point { center + c_CharacterRadius * normal, normal };
+			if (glm::dot(normal, toCamera) >= std::cos(glm::radians(75.0f)) && !tracer.IsSunlit(point))
+				points.push_back(point);
+		}
+		const std::vector<glm::vec3> references = tracer.TraceAll(points, TriangleTracer::c_EveryBounce, c_Paths, 11);
+		SetGlobalIllumination(scene, false);
+		SceneRenderOptions options;
+		options.LightingView = SceneLightingView::Diffuse;
+		options.HDROutput = true;
+		options.PreExposure = c_AuditPreExposure;
+		const SceneCamera camera = MeasureCamera(cameraPosition, center, 50.0f, c_AuditSize);
+		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(AuditSpecification());
+		renderer->SetViewportSize(c_AuditSize.x, c_AuditSize.y);
+		const MeasuredView view = RenderMeasuredView(*renderer, scene, camera, options, RenderData::c_GIMaxSettleFrames + 4);
+		CHECK(renderer->GetStats().RoomLights == 1);
+		renderer.reset();
+		Renderer::GetDeferredReleases().Collect();
+		std::vector<float> ratios;
+		SphereMeasure measure;
+		measure.MinChannel = std::numeric_limits<float>::max();
+		for (size_t index = 0; index < points.size(); index++)
+		{
+			const std::optional<glm::vec3> value = view.Read(points[index].Point, points[index].Normal);
+			if (!value || !(glm::min(glm::min(references[index].r, references[index].g), references[index].b) > 0.0f))
+				continue;
+			const glm::vec3 light = *value / (c_DiffuseShare * c_CharacterAlbedo);
+			const glm::vec3 channels = light / references[index];
+			measure.MinChannel = std::min({ measure.MinChannel, channels.r, channels.g, channels.b });
+			ratios.push_back(Luminance(light) / Luminance(references[index]));
+		}
+		measure.Count = ratios.size();
+		REQUIRE(measure.Count >= 30);
+		std::sort(ratios.begin(), ratios.end());
+		measure.P5 = ratios[ratios.size() / 20];
+		measure.Median = ratios[ratios.size() / 2];
+		measure.P95 = ratios[ratios.size() * 19 / 20];
+		measure.Text = fmt::format("\n{} ({:.1f}, {:.1f}, {:.1f}), {} points: p5 {:.3f}, median {:.3f}, p95 {:.3f}, the least channel {:.3f}", name, center.x, center.y,
+			center.z, measure.Count, measure.P5, measure.Median, measure.P95, measure.MinChannel);
+		return measure;
+	}
+
+	struct SpherePlace
+	{
+		const char* Name = "";
+		glm::vec3 Center;
+		float MaxP95 = 2.3f;
+	};
+
+	// Round things take the light of where they stand on every side. A room's walls face along its box's axes, the only directions
+	// its light by place is baked for; everything round faces between them. What the probe's capture knows about those, exact at
+	// the room's middle, was once added whole: in corners much darker than the middle it took more light than there was, and spheres
+	// and characters had black sides with colored edges (a channel at 0 on up to half a sphere, while its median was right). So
+	// every point the camera sees of a sphere at each place is held, from the room's side and from the corner's. The room's probe is
+	// baked, without the spheres. The bounds are at about 1.1 times the measures; beside a window, on the sphere's side toward the
+	// dark corner, the six directions tell too little (the window grazes the wall's direction, and a normal turned away from it gets
+	// part of that): the bounds there say so.
+	std::string CheckSpheres(Scene& scene, SceneTestAssets& assets, const AuditRoom& room, const std::vector<SpherePlace>& places)
+	{
+		constexpr float c_MinChannel = 0.36f;
+		constexpr float c_MinP5 = 0.54f;
+		for (const SpherePlace& place : places)
+			AddCharacter(scene, assets, place.Center);
+		std::string error;
+		const std::optional<TriangleTracer> tracer = TriangleTracer::Build(scene, &error);
+		INFO(error);
+		REQUIRE(tracer.has_value());
+		std::string text = "\nspheres, the probe's light over the tracer's:";
+		const glm::vec3 middle = 0.5f * (room.Minimum + room.Maximum);
+		for (const SpherePlace& place : places)
+		{
+			for (const float side : { 1.0f, -1.0f })
+			{
+				// 1.1 m from the sphere's center, a little above it: toward the room's middle, then toward the corner.
+				const glm::vec3 inward = glm::normalize(glm::vec3(middle.x - place.Center.x, 0.0f, middle.z - place.Center.z));
+				const SphereMeasure measure = MeasureSphere(scene, *tracer, fmt::format("{}, from the {}", place.Name, side > 0.0f ? "room" : "corner"),
+					place.Center, place.Center + 1.05f * side * inward + glm::vec3(0.0f, 0.3f, 0.0f));
+				text += measure.Text;
+				CAPTURE(measure.Text);
+				CHECK(measure.MinChannel >= c_MinChannel);
+				CHECK(measure.P5 >= c_MinP5);
+				CHECK(measure.P95 <= place.MaxP95);
+			}
+		}
+		return text;
+	}
+
 	// The diffuse light with GI on (as MeasureCharacter's GIOn) of `character`, a sphere at `center`, while it moves: settled at rest,
 	// then stepped c_CharacterStep along x and back every frame of c_CharacterFrameSeconds for c_CharacterMovingFrames frames, so
 	// it stays in the dynamic layer (as an oriented box, its static voxels faded out) with its probes' histories short; read in the
@@ -428,8 +544,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 		// light. The bounds hold those values. The floor in the field alone (the gi view) from 3.5 m reads 0.33 in the ruin and
 		// 0.24 in Room 1, as the walls do; bounded at about 0.9 of it.
 		// The probe alone (GI off) lights the walls and the floor within 1.4 times the reference (0.11's goal; measured 1.06 to
-		// 1.21), and each face by itself within 1.6 (0.95 to 1.16 in the ruin, 1.10 to 1.44 in Room 1, the window's own wall
-		// last). Until 0.11 the whole room took the light of its middle, from bakes that had not settled: the far walls read 2.02
+		// 1.22). Each face by itself (0.95 to 1.16 in the ruin, 1.10 to 1.44 in Room 1, the window's own wall last) and the
+		// walls' p90 (1.23 and 1.69) are bounded at about 1.1 times the measure. Until 0.11 the whole room took the light of its middle, from bakes that had not settled: the far walls read 2.02
 		// and 4.21; settled, the wall across from Room 1's window read 3.3 and its ceiling 0.5 (DeveloperGuide "Reflections", A
 		// room's light by place).
 		struct Bounds
@@ -437,6 +553,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 			float MinNearWalls;    // GI on from 3.5 m: the walls' median ratio at least
 			float MinNearFloor;    // and the floor's
 			float MinFieldFloor;   // The field from 3.5 m (the gi view): the floor's median at least
+			float MaxProbeFace;    // GI off: every face's median within this many times the reference
+			float MaxProbeWallP90; // and 90% of the walls' points under
 		};
 		const auto check = [](const AuditMeasure& measure, const Bounds& bounds)
 		{
@@ -454,7 +572,6 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 			CHECK(fieldFloor.Count >= 20);
 			CHECK(fieldFloor.Median >= bounds.MinFieldFloor);
 			constexpr float c_MaxProbeRatio = 1.4f;
-			constexpr float c_MaxProbeFaceRatio = 1.6f;
 			CHECK(farWalls.Median <= c_MaxProbeRatio);
 			for (uint32_t camera = 0; camera < 2; camera++)
 			{
@@ -466,13 +583,14 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 					CHECK(probe.Median <= c_MaxProbeRatio);
 					CHECK(probe.Median >= 1.0f / c_MaxProbeRatio);
 				}
+				CHECK(GetRatioStatistics(measure.Walls[off][camera]).P90 <= bounds.MaxProbeWallP90);
 			}
 			CHECK(measure.ProbeFaces.size() >= 7); // From 11.5 m every face but the wall behind the camera
 			for (size_t face = 0; face < measure.ProbeFaces.size(); face++)
 			{
 				CAPTURE(measure.ProbeFaces[face]);
-				CHECK(measure.ProbeFaceMedians[face] <= c_MaxProbeFaceRatio);
-				CHECK(measure.ProbeFaceMedians[face] >= 1.0f / c_MaxProbeFaceRatio);
+				CHECK(measure.ProbeFaceMedians[face] <= bounds.MaxProbeFace);
+				CHECK(measure.ProbeFaceMedians[face] >= 1.0f / bounds.MaxProbeFace);
 			}
 		};
 		GPUContext gpu;
@@ -490,7 +608,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 			// GI-1's measures of the characters (the plan): the reference where they stand, for the field's irradiance there.
 			text += DescribeReferenceAt(*tracer, "a skeleton inside the ruin (Skeleton (2))", { -3.0f, 1.0f, -22.0f });
 			text += DescribeReferenceAt(*tracer, "the knight at its start, outside", { 0.0f, 1.0f, 8.0f });
-			check(measure, { 0.30f, 0.30f, 0.29f });
+			check(measure, { 0.30f, 0.30f, 0.29f, 1.28f, 1.35f });
+			text += CheckSpheres(scene, assets, room, { { "the ruin's north-west corner", { -4.5f, 1.2f, -24.5f } },
+				{ "its north-east corner, beside the window", { 4.5f, 1.2f, -24.5f }, 3.4f }, { "near its middle", { 1.0f, 1.2f, -21.5f } } });
 		}
 		{
 			SceneTestAssets assets;
@@ -498,7 +618,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 			const AuditRoom room = BuildPuzzleRoom(scene, assets);
 			const AuditMeasure measure = MeasureAuditRoom(scene, assets, room, "\nthe puzzle's Room 1");
 			text += measure.Text;
-			check(measure, { 0.20f, 0.21f, 0.21f });
+			check(measure, { 0.20f, 0.21f, 0.21f, 1.58f, 1.86f });
+			text += CheckSpheres(scene, assets, room, { { "Room 1's south-west corner", { -4.9f, 1.2f, 4.9f } },
+				{ "its north-east corner, beside the window", { 4.9f, 1.2f, -4.9f }, 5.9f }, { "under its ceiling in the north-west", { -4.9f, 3.4f, -4.9f } } });
 		}
 		MESSAGE(text);
 		CHECK(gpu.GetNewErrorCount() == 0);
@@ -513,8 +635,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 		// through its doorway and window at a fifth of the tracer's (research/gi-wave10.md, P2: the merge's parallax; wave 10's
 		// bent merge took the characters to 0.75 and 0.54 and was not kept: Docs/DeveloperGuide.md, "Global illumination", The
 		// bent merge, tried and not kept); the never-black floor leaves it as it was.
-		// Measured (medians against the tracer): the knight's place 0.36 in the field, 0.35 with GI on and 0.93 with GI off; the
-		// skeleton's 0.28, 0.27 and 0.99. The field's are bounded at about 0.9 of its own measure.
+		// Measured (medians against the tracer): the knight's place 0.36 in the field, 0.35 with GI on and 0.95 with GI off; the
+		// skeleton's 0.28, 0.27 and 0.90. The field's are bounded at about 0.9 of its own measure.
 		// Moving (MeasureMovingCharacter: the sphere in the dynamic layer, an oriented box, as a walking character is; the
 		// audit's are skinned, which this does not measure): the knight's place 0.32 and the skeleton's 0.27 with GI on, so the
 		// movers' boxes add 0.03 of the reference to "characters dark" at the knight's place and none at the skeleton's (GI-3's

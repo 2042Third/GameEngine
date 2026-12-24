@@ -7061,7 +7061,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | Prefiltered sky per set of maps (RGBA16F, six levels; the atmosphere keeps two sets) | 4 MiB | 4 MiB | 16 MiB | 16 MiB |
 | Screen-space reflections' targets per view (scenes that ask for them; "Reflections") | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
-| Reflection probes per view (16 slots, scenes with probes; 1.5 MiB of it the rooms' light by place) | 19 MiB | 19 MiB | 70 MiB | 70 MiB |
+| Reflection probes per view (16 slots, scenes with probes; 1.7 MiB of it the rooms' light by place) | 19 MiB | 19 MiB | 70 MiB | 70 MiB |
 | Global illumination per view (scenes that ask for it; Low's layout 38.7 MiB) | none | none | 233.3 MiB | 300.2 MiB |
 
 - **Medium is Strata 0.6.0's costs** and `SceneRendererSpecification`'s default, so tests and tools keep their meaning;
@@ -10336,24 +10336,47 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     probe (`ProbeBake::CreateSkyScene`: its skies, directional lights and fogs) and looks it up from each point through the
     patch, dimmed as the views show it dimmed (glass, haze). Below the horizon it takes at least what open ground of
     albedo 0.2 sends back: the atmosphere draws no ground. What stands outside and is seen from the probe
-    is light on its patch, as the room's own surfaces are.
-  - *How it is drawn.* The conversion writes each point's difference from the center into a 3D texture (`IBL/RoomLight.comp`,
-    SRV 87, 96 KiB a slot); the forward pass adds it to the irradiance cube's light at the surface's place, its normal's
-    three axes weighted by their squares (`GetRoomLight`: three trilinear lookups). The middle's light keeps the
-    cube's angular detail, and a probe without the texture (open ground, a room baked before 0.11.0, box projection off as
-    the Showcase's hut) renders to the bit as before. A slot is the pair of capture and room light; a texture of another
-    size, or one that fails to load, is left out. It costs 0.024 ms of the GPU's frame with 100,000 cubes under 16 room
-    probes at 1080p (1.685 against 1.661 ms: `PerfGPU.Renderer.RoomLights16GPU` beside `ReflectionProbes16GPU`).
+    is light on its patch, as the room's own surfaces are. So is a neighbor room seen through a doorway, but the sky seen
+    past it is looked up for every point as though the doorway showed it everywhere: the inner room's walls can take a faint
+    horizon that is not theirs.
+  - *What the grid cannot hold.* Detail finer than a sixteenth of the box (an eighth of its height): the ceiling beside the
+    windows of a 24 m hall shows soft scallops.
+  - *How it is drawn.* The conversion copies the points, and the center's six values in a row of their own, into a 3D texture
+    (`IBL/RoomLight.comp`, SRV 87, 108 KiB a slot). `GetRoomLight` blends the light of the normal's three axes by their
+    squares, at the surface's place (P) and at the center (C), and takes the irradiance cube's light E, which is exact there
+    for every direction:
+
+    `P + (E - C) * min(P / C, 1)^2`, each color by itself.
+
+    On walls, floors and ceilings E and C agree, so they get P. Between the axes the six directions tell too little: a
+    surface that turns away from a window still gets part of the axis that window grazes. E - C is what they are off by at
+    the center, and that holds less the darker a place is against the middle, so it fades with the light. Added whole, as
+    first built, it took away more light than there was: round things in dark corners went black on one side, one color
+    after the other. A model of the kit's room (its bake's files, a sphere at ten places) gave the share of the sphere's surface
+    more than two times off the light its place really gets: 14 to 49% added whole, 0 to 12% scaled by P / C, 0 to 12% by the six
+    directions alone, and at most 3% squared but for the place on the window's wall (10%, where the six alone read 12%).
+  - *What it leaves as it was.* A probe without the texture (open ground, a room baked before 0.11.0, box projection off as the
+    Showcase's hut) takes the old path. A slot is the pair of capture and room light, converted together once both are
+    whole. A texture of another size, or one that fails to load, is left out with one warning, and
+    `SceneRendererStats::RoomLights` (`editor.perf`'s `roomLights`) counts the probes drawn with theirs. It costs 0.024 ms of
+    the GPU's frame with 100,000 cubes under 16 room probes at 1080p (1.531 against 1.507 ms:
+    `PerfGPU.Renderer.RoomLights16GPU` beside `ReflectionProbes16GPU`), six lookups a pixel and probe.
   - *What it reaches* ("The audit rooms with their fitted probes against the triangle tracer", GI off, medians): the ruin's
-    walls 1.06 to 1.16, floor 1.01 to 1.10, ceiling 0.95 to 1.03; Room 1's walls 1.18 to 1.21, floor 1.15 to 1.17, ceiling
-    1.10, the window's own wall 1.44 (the faintest, lit only by the others). A character standing in the ruin 0.93 and 0.99
-    (0.88 and 1.75 before). The test holds walls and floors within 1.4. Reflections still come from the middle's picture.
+    walls 1.06 to 1.16, floor 1.01 to 1.10, ceiling 0.95 to 1.03; Room 1's walls 1.18 to 1.22, floor 1.15 to 1.17, ceiling
+    1.10, the window's own wall 1.44 (the faintest, lit only by the others). A character standing in the ruin 0.95 and 0.90
+    (0.88 and 1.75 before). The test holds walls and floors within 1.4, each room's faces and its walls' p90 to 1.1 times
+    the measure, and every side of spheres in the middle and the corners: medians 0.82 to 1.21, no color under 0.4. The side a
+    sphere beside a window turns to the dark corner is the exception: 1.56 times the reference in the ruin, 3.2 in Room 1 (more
+    before: its p95 was 8.8, now 5.3). The six directions cannot tell that it looks away from the window its axes graze.
+    Reflections still come from the middle's picture.
   - *Why in the bake.* A first version computed the grid on the GPU from the capture alone. It cannot tell a window from a
     lamp, so it had only the glowing pane, and Room 1 stayed outside 1.4. The Inspector shows "Baked before 0.11: bake
     again" for a room with a capture and no room light (`ProbeBake::LacksRoomLight`).
   - Tests: `Editor.ProbeBake` (the closed form of a room with a bright window, turned too; the white furnace; the sky
-    through an opening, dimmed; the sky scene), `GPU.SceneRenderer.ReflectionProbes` (the lookup against a known field; two
-    rooms sharing a capture), `GPU.Editor.Lighting` (files, undo, trash).
+    through an opening, dimmed; the sky scene), `GPU.SceneRenderer.ReflectionProbes` (the lookup against a known field; a
+    dark corner; two rooms sharing a capture; the two textures streamed apart), `GPU.Editor.Lighting` (what a baked file holds
+    and how it changes the view, files, undo, trash), "Round things in the audit rooms take the light of where they stand"
+    (every visible point of a sphere in the rooms' corners against the tracer), `Samples` (the samples' baked rooms have theirs).
 - **Fit to Room** (`lighting.fitProbe`, `Editor/RoomFit.cpp`): from the probe's position, 49 rays toward each of its box's
   six faces (along the entity's axes, tilted up to 0.45 toward the face's edges, so a window, a doorway or a cupboard
   in the axis's way leaves the others to find the wall) meet the room's surfaces (`SceneRaycast`, both sides of

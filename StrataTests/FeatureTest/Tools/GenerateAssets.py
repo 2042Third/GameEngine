@@ -23,6 +23,9 @@ only files whose content changed on purpose; the .meta files keep the handles ei
                                    of 900 nits (lighting.extractSun makes it a light; its .meta's RemoveSun paints it out)
     Assets/Lighting/Feature/Probe.hdr 32x16 Radiance HDR capture of a room (a reflection probe's, as lighting.bakeProbes
                                    writes them: warm walls, a bright window toward +X, a dark floor)
+    Assets/Lighting/Feature/RoomLight.hdr 96x136 Radiance HDR light by place of a room (a reflection probe's RoomLight, as
+                                   lighting.bakeProbes writes them): each of the six directions has its own light, more
+                                   toward the box's +Z and its top
     Assets/Audio/Blip.wav          0.1 s mono 16-bit PCM tone
     Assets/Fonts/FeatureBlocks.ttf TrueType font: every printable ASCII character is a solid block
     Assets/Models/Platform.gltf    glTF 2.0 model: a 4 x 0.5 x 4 platform with a pyramid "Beacon" child node and a
@@ -168,6 +171,25 @@ def make_probe_hdr():
             pixels.extend(to_rgbe(color))
     header = f"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {height} +X {width}\n".encode("ascii")
     return header + bytes(pixels)
+
+
+def make_room_light_hdr():
+    # The layout of RenderData::c_RoomLightGrid (IBL/RoomLight.comp.slang): 16 x 8 x 16 points across the box, the directions
+    # +X, -X, +Y, -Y, +Z and -Z side by side, the layers along Z under each other, and 8 rows more with the box's center.
+    grid = (16, 8, 16)
+    directions = ((1.2, 1.1, 0.9), (0.4, 0.35, 0.3), (0.7, 0.7, 0.7), (0.3, 0.28, 0.25), (0.6, 0.5, 0.4), (0.4, 0.5, 0.6))
+    width, height = grid[0] * len(directions), grid[1] * (grid[2] + 1)
+    data = bytearray(f"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {height} +X {width}\n".encode("ascii"))
+    for row in range(height):
+        layer, level = divmod(row, grid[1])
+        share = 1.0 if layer == grid[2] else (0.5 + (layer + 0.5) / grid[2]) * (0.75 + 0.5 * (level + 0.5) / grid[1])
+        texels = [to_rgbe(tuple(channel * share for channel in color)) for color in directions]
+        # A run-length scanline: its marker and width, then each channel in runs, one a direction.
+        data.extend((2, 2, width >> 8, width & 255))
+        for channel in range(4):
+            for texel in texels:
+                data.extend((128 + grid[0], texel[channel]))
+    return bytes(data)
 
 
 ################################################################################
@@ -623,6 +645,7 @@ def main():
     write_bytes("Textures/Packed_mask.png", make_packed_mask_png())
     write_bytes("Textures/Sky.hdr", make_sky_hdr())
     write_bytes("Lighting/Feature/Probe.hdr", make_probe_hdr())
+    write_bytes("Lighting/Feature/RoomLight.hdr", make_room_light_hdr())
     write_bytes("Audio/Blip.wav", make_blip_wav())
     write_bytes("Fonts/FeatureBlocks.ttf", make_font())
     write_bytes("Models/Platform.gltf", make_platform_gltf())

@@ -45,7 +45,7 @@ namespace Strata::Tests
 
 	}
 
-	uint32_t BakeProbe(Scene& scene, SceneTestAssets& assets, Entity probe)
+	AuditBake BakeProbe(Scene& scene, SceneTestAssets& assets, Entity probe)
 	{
 		const glm::vec3 position = glm::vec3(scene.GetWorldTransform(probe)[3]);
 		const float preExposure = ProbeBake::ChoosePreExposure(scene);
@@ -60,9 +60,8 @@ namespace Strata::Tests
 		};
 		show(ProbeBake::CreateBlackCapture(), nullptr);
 		const Ref<Scene> skyScene = ProbeBake::CreateSkyScene(scene);
-		std::vector<float> changes;
+		AuditBake bake;
 		std::vector<float> previous;
-		uint32_t bakes = 0;
 		ProbeBake::SettleState state = ProbeBake::SettleState::Continue;
 		while (state == ProbeBake::SettleState::Continue)
 		{
@@ -84,14 +83,14 @@ namespace Strata::Tests
 			show(ProbeBake::CreateMemoryCapture(equirect), room ? ProbeBake::CreateMemoryRoomLight(ProbeBake::ComputeRoomLight(views, *room, 1.0f / preExposure))
 				: nullptr);
 			std::vector<float> summary = ProbeBake::SummarizeLuminance(equirect);
-			bakes++;
+			bake.Bakes++;
 			if (!previous.empty())
-				changes.push_back(ProbeBake::CompareCaptures(previous, summary));
+				bake.Changes.push_back(ProbeBake::CompareCaptures(previous, summary));
 			previous = std::move(summary);
-			state = ProbeBake::JudgeSettling(changes, bakes);
+			state = ProbeBake::JudgeSettling(bake.Changes, bake.Bakes);
 		}
 		CHECK(state == ProbeBake::SettleState::Settled);
-		return bakes;
+		return bake;
 	}
 
 }
