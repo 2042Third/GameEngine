@@ -370,7 +370,7 @@ jobs:
           bash legs.sh stock
           python3 show.py stock-holes stock-ready
 
-      # The suite in one process, as the job ran it, and the case alone in memory that malloc filled with 0x7f.
+      # The suite in one process, as the job ran it.
       - name: Where the crash is
         run: |
           set +e
@@ -379,11 +379,9 @@ jobs:
           commands=(-batch -ex 'handle SIGSEGV stop nopass' -ex run -ex 'p $_siginfo._sifields._sigfault.si_addr' -ex 'bt 4' -ex 'x/2i $pc' -ex 'info registers' \
             -ex 'p/x $ymm0.v4_int64' -ex 'p/x $ymm1.v4_int64' -ex 'p/x $ymm2.v4_int64' -ex 'p/x $ymm3.v4_int64' -ex 'p/x $ymm4.v4_int64' -ex 'p/x $ymm5.v4_int64')
           timeout 900 gdb "${commands[@]}" --args ./StrataTests --test-suite=GPU.SceneRenderer.RayTracing --test-case-exclude="Throwaway*,Hits read global*" > "$root/logs/gdbsuite.txt" 2>&1
-          MALLOC_PERTURB_=128 timeout 300 gdb "${commands[@]}" --args ./StrataTests --test-suite=GPU.SceneRenderer.RayTracing --test-case='Rays meet what their mask names*' > "$root/logs/gdbfilled.txt" 2>&1
           cd "$root"
           grep -v '^\[New Thread\|^\[Thread\|^\[Switching' logs/gdbsuite.txt | tail -75 > logs/crashsuite.txt
-          grep -v '^\[New Thread\|^\[Thread\|^\[Switching' logs/gdbfilled.txt | tail -75 > logs/crashfilled.txt
-          TAIL=75 python3 show.py crashsuite crashfilled
+          TAIL=75 python3 show.py crashsuite
           true
 
       # The runner's own packages' source and options, but for what is no part of the Vulkan driver.
@@ -397,6 +395,8 @@ jobs:
           cd mesa-source/mesa-*/
           pwd
           unset CC CXX
+          grep -c 'UINT8_MAX / 2 + 1, pAllocateInfo' src/gallium/frontends/lavapipe/lvp_device.c
+          sed -i 's|UINT8_MAX / 2 + 1, pAllocateInfo|UINT8_MAX / 2, pAllocateInfo|' src/gallium/frontends/lavapipe/lvp_device.c
           export PATH=/usr/lib/llvm-20/bin:$PATH
           meson setup build -Dbuildtype=release -Dplatforms=x11,wayland -Dvulkan-drivers=swrast -Dgallium-drivers=llvmpipe -Dllvm=enabled \
             -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dvideo-codecs= -Dvulkan-layers= \
@@ -424,9 +424,17 @@ jobs:
         if: always()
         run: |
           set +e
-          export VK_DRIVER_FILES=$PWD/lvp-built.json VK_ICD_FILENAMES=$PWD/lvp-built.json MALLOC_PERTURB_=128
+          export VK_DRIVER_FILES=$PWD/lvp-built.json VK_ICD_FILENAMES=$PWD/lvp-built.json LVP_POISON_MEMORY=true
           bash legs.sh poisoned
           python3 show.py poisoned-
+          root=$PWD
+          cd build/linux/bin/Release
+          timeout 300 gdb -batch -ex 'handle SIGSEGV stop nopass' -ex run -ex 'p $_siginfo._sifields._sigfault.si_addr' -ex 'bt 4' -ex 'x/2i $pc' -ex 'info registers' \
+            --args ./StrataTests --test-suite=GPU.SceneRenderer.RayTracing --test-case='Rays meet what their mask names*' > "$root/logs/gdbpoison.txt" 2>&1
+          cd "$root"
+          grep -v '^\[New Thread\|^\[Thread\|^\[Switching' logs/gdbpoison.txt | tail -45 > logs/crashpoison.txt
+          TAIL=45 python3 show.py crashpoison
+          true
 
       - name: The cases on the driver with Mesa's fix
         if: always()
@@ -445,6 +453,6 @@ jobs:
         if: always()
         run: |
           set +e
-          export VK_DRIVER_FILES=$PWD/lvp-built.json VK_ICD_FILENAMES=$PWD/lvp-built.json MALLOC_PERTURB_=128
+          export VK_DRIVER_FILES=$PWD/lvp-built.json VK_ICD_FILENAMES=$PWD/lvp-built.json LVP_POISON_MEMORY=true
           bash legs.sh fixpoisoned
           python3 show.py fixpoisoned-
