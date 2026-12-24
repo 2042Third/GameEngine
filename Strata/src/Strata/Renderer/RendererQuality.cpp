@@ -802,7 +802,7 @@ namespace Strata
 				"Scenes keep their look on lights, Post Process and the sky; no setting renders below the output's resolution. Set it with "
 				"project.setSettings; players may change it in games that offer graphics options, and StrataRuntime --quality for one run. "
 				"While the preset is High, the default, exported games start with the preset that suits the player's graphics card (Low, "
-				"Medium or High); any other choice, also Custom with High's values, is what every player starts with.",
+				"Medium or High), and only cards with 15 GiB of memory or more start with global illumination; any other choice, also Custom with High's values, is what every player starts with.",
 				ResolveShadowMapSize(high.ShadowResolution, c_HighResolutionRows - 1), c_HighResolutionRows,
 				ResolveShadowMapSize(high.ShadowResolution, c_HighResolutionRows), c_HighResolutionRows);
 			section.Scope = SettingsScope::Project;
@@ -883,7 +883,7 @@ namespace Strata
 				{ "128", "256" }, std::to_string(high.ReflectionProbeResolution)));
 			section.Fields.push_back(EnumField("GlobalIllumination", "Global illumination", "Experimental. Bounce light and sky occlusion "
 				"traced in the world around the camera, for scenes that turn it on: sunlit floors light the walls and colored surfaces tint "
-				"their neighbors. Low traces a coarser, shorter field for about 39 MiB of GPU memory per view, High a finer one for about 233 "
+				"their neighbors. Low traces a coarser, shorter field for about 39 MiB of GPU memory per view (rooms are much darker than at High), High a finer one for about 233 "
 				"MiB and several milliseconds of GPU time at 3840x2160, Ultra (no preset's) adds probes twice as fine within about 5 m of the "
 				"camera, from 3 m below it to 1.6 m above (slightly fewer blotches on near floors and walls, deeper contact shadows) for "
 				"about 67 MiB and 2.9 ms more; Off draws none.", EnumOptions(c_GlobalIlluminationNames),

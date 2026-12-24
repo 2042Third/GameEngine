@@ -19,6 +19,7 @@
 #include <Strata/Project/Project.h>
 #include <Strata/Reflection/Property.h>
 #include <Strata/Renderer/SceneRenderer.h>
+#include <Strata/Runtime/RecommendedQuality.h>
 
 #include <imgui.h>
 #include <nlohmann/json.hpp>
@@ -59,9 +60,8 @@ namespace Strata
 		constexpr glm::uvec2 c_Output2160 = { 3840, 2160 };
 
 		constexpr const char* c_Caption = "Every renderer of the project follows this: the editor's views (unless a view chooses its own quality), "
-			"captures and the exported game. Players can change it in the game's options (Graphics). Medium has Strata 0.6.0's costs; High is "
-			"the default: with it, an exported game starts each player with what suits their graphics card (Low, Medium or High). Any other "
-			"choice is what every player starts with. Nothing here lowers the rendering resolution.";
+			"captures and the exported game. Players can change it in the game's options (Graphics). Medium has Strata 0.6.0's costs. Nothing "
+			"here lowers the rendering resolution.";
 		constexpr const char* c_MemoryCaption = "Shadow maps, atlas, the sky's reflection map and the screen-space reflections' and motion blur's "
 			"targets of one view. Each renderer holds its own: the editor's Scene and Game views and its captures, the exported game one. Shadow "
 			"maps exist only while a light casts shadows, the sky's map only with a sky (two under the atmosphere), the reflections' and motion "
@@ -174,6 +174,7 @@ namespace Strata
 		nlohmann::json PlayerOptions = nlohmann::json::object();
 		bool PlayerPlaying = false;
 		std::string PlayerText;
+		std::string StartText; // What the players of an exported game start with (the engine's section only)
 
 		std::string GPULine;
 		double GPULineTime = -std::numeric_limits<double>::infinity();
@@ -229,6 +230,15 @@ namespace Strata
 		if (const nlohmann::json* preset = JsonUtils::Find(data.Value, "Preset"); preset && preset->is_string())
 			data.Preset = RendererQuality::PresetFromString(preset->get_ref<const std::string&>()).value_or(RendererQualityPreset::High);
 		const bool custom = data.Preset == RendererQualityPreset::Custom;
+		// Said here because the maker's own computer hides it: with a large graphics card their export looks as the editor does.
+		constexpr uint64_t c_IlluminationGiB = RecommendedQuality::c_IlluminationMemory >> 30;
+		if (data.EngineModel)
+		{
+			data.StartText = data.Preset != RendererQualityPreset::High
+				? fmt::format("Every player of an exported game starts with {}, whatever their graphics card.", RendererQuality::PresetToString(data.Preset))
+				: fmt::format("High is the default: an exported game starts each player with what suits their graphics card (Low, Medium or High), and "
+					"only cards with {} GiB of memory or more start with global illumination. If your scenes use it, look at them without it too.", c_IlluminationGiB);
+		}
 		data.CustomValue = custom ? RendererQuality::Normalize(data.Value, data.Model) : RendererQuality::MakeCustomStart(data.Value, data.Model);
 		data.CustomTooltip.clear();
 		if (!custom)
@@ -259,6 +269,11 @@ namespace Strata
 			const nlohmann::json* member = JsonUtils::Find(data.CustomValue, name);
 			row.Value = UI::FieldToPropertyValue(*row.Field, row.Property, member ? *member : row.Field->Default);
 			row.Tooltip = row.Field->Description;
+			if (data.EngineModel && name == "GlobalIllumination")
+			{
+				row.Tooltip += fmt::format("\n\nWhile the project keeps High, players start with it only on graphics cards with {} GiB of memory or more.",
+					c_IlluminationGiB);
+			}
 			for (std::string& tooltip : row.CellTooltips)
 				tooltip.clear();
 			if (data.EngineModel && row.Traits->MemoryBytes)
@@ -293,6 +308,11 @@ namespace Strata
 		}
 	}
 
+	bool GraphicsQualityPage::HasIntroduction() const
+	{
+		return m_Data->EngineModel;
+	}
+
 	void GraphicsQualityPage::Draw(EditorPanelContext& context, float width)
 	{
 		Data& data = *m_Data;
@@ -310,6 +330,11 @@ namespace Strata
 		DrawPlayerOptions(context);
 		ImGui::Spacing();
 		DrawPresets(context);
+		if (!data.StartText.empty())
+		{
+			Caption(data.StartText, colors.TextSecondary, width);
+			UI::ItemProbe::Record(data.Prefix + "Players", true, 0, data.StartText);
+		}
 		ImGui::Spacing();
 		DrawTable(context, width);
 		if (data.EngineModel)
