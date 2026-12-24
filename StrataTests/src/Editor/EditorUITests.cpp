@@ -2293,6 +2293,9 @@ TEST_SUITE("Editor.UI")
 		editor.Frames(2);
 		CHECK(viewport->GetRenderSize() == glm::uvec2(1920, 1080));
 		CHECK(UI::ItemProbe::Find("GameView.Resolution")->Text == "Game's 1920 x 1080");
+		// It lies over the game's own UI: read once, it goes.
+		REQUIRE(editor.FramesUntil([&]() { return viewport->GetShownGameWindowNotice().empty(); }, std::chrono::seconds(60)));
+		CHECK(editor.Context().IsPlaying());
 
 		REQUIRE(editor.Click("Toolbar.Stop"));
 		editor.Frames(1);
