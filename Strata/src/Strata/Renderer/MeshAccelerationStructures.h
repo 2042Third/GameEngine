@@ -35,10 +35,8 @@ namespace Strata
 		// not uploaded yet, a skinned one, one without triangles. Once per mesh and level a frame, never per instance: it looks
 		// the mesh up, and ChooseLevel walks its submeshes and levels. `outStructure`: the structure itself (invalid when there is
 		// nothing to trace), whose address and state AccelerationStructures tells without a look-up. Who keeps it calls
-		// MarkInUse every frame and still requests it well within c_UnusedFrames.
+		// AccelerationStructures::MarkInUse every frame and still requests it well within c_UnusedFrames.
 		uint64_t Request(const Ref<Mesh>& mesh, uint32_t level, AccelerationStructureHandle* outStructure = nullptr);
-		// The frame uses structures requested earlier (IsInUse).
-		void MarkInUse() { m_RequestFrame = m_Frame; }
 
 		// The coarsest level of detail within `maxError` of the full one, in the mesh's own units: the last level at which every
 		// submesh's surface is known to depart from its full detail by no more (MeshLOD::Error). 0 when none is.
@@ -48,8 +46,6 @@ namespace Strata
 
 		// Lets go of what is no longer needed (Renderer::BeginFrame, before AccelerationStructures::Update).
 		void BeginFrame();
-		// Whether anything used structures (Request, MarkInUse) in this frame or the one before.
-		bool IsInUse() const { return m_RequestFrame != 0 && m_Frame - m_RequestFrame <= 1; }
 		size_t GetCount() const { return m_Entries.size(); }
 	private:
 		struct Key
@@ -79,7 +75,6 @@ namespace Strata
 		std::unordered_map<Key, size_t, KeyHash> m_Indices; // Into m_Entries
 		size_t m_NextChecked = 0;
 		uint64_t m_Frame = 1;
-		uint64_t m_RequestFrame = 0;
 	};
 
 }

@@ -448,12 +448,12 @@ namespace Strata
 	void RayTracingScene::UpdateMeshes(nvrhi::ICommandList* commandList, const Frame& frame, const RaySceneSettings& settings)
 	{
 		MeshAccelerationStructures* structures = Renderer::GetMeshAccelerationStructures();
-		const AccelerationStructures* built = Renderer::GetAccelerationStructures();
+		AccelerationStructures* built = Renderer::GetAccelerationStructures();
 		const uint32_t slots = std::min(static_cast<uint32_t>(m_Meshes.size()), frame.Scene->GetMeshSlotCapacity());
 		m_Stats.MeshesChecked = 0;
 		if (structures && built)
 		{
-			structures->MarkInUse();
+			built->MarkInUse();
 			// Structures were built, moved or went: every address is read again at once, which looks nothing up.
 			if (m_StructuresVersion != built->GetVersion())
 			{

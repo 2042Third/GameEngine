@@ -8,7 +8,6 @@
 
 #include <Strata/Core/FrameProfiler.h>
 #include <Strata/Renderer/AccelerationStructures.h>
-#include <Strata/Renderer/MeshAccelerationStructures.h>
 #include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/SceneRenderer.h>
 
@@ -143,9 +142,8 @@ namespace Strata::ViewportToolbar
 			localShadowLine += fmt::format(", {} fading", stats.LocalShadowFading);
 		localShadowLine += fmt::format("; {} views drawn, {} waiting", stats.LocalShadowViewsDrawn, stats.LocalShadowViewsPending);
 		AccelerationStructures* rayStructures = Renderer::GetAccelerationStructures();
-		const MeshAccelerationStructures* meshRayStructures = Renderer::GetMeshAccelerationStructures();
 		const std::string rayTracingLine = FormatRayTracing(Renderer::GetGraphicsDevice().GetInfo().RayQueryUnavailable,
-			meshRayStructures && meshRayStructures->IsInUse(), rayStructures ? rayStructures->GetStats() : AccelerationStructureStats());
+			rayStructures && rayStructures->IsInUse(), rayStructures ? rayStructures->GetStats() : AccelerationStructureStats());
 		// The frame's own time: while the editor idles, its frame rate is capped, which says nothing about what frames cost.
 		return {
 			fmt::format("{:.2f} ms ({:.0f} FPS{})", frame.WorkMilliseconds, frame.FramesPerSecond, frame.Idle ? ", idle" : ""),

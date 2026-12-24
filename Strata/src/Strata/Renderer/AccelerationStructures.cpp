@@ -251,6 +251,7 @@ namespace Strata
 
 	void AccelerationStructures::Update()
 	{
+		m_Frame++;
 		if (m_Entries.empty())
 			return;
 		ST_PROFILE_FUNCTION();

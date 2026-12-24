@@ -10,7 +10,6 @@
 #include "Editor/ViewportRenderer.h"
 
 #include <Strata/Renderer/AccelerationStructures.h>
-#include <Strata/Renderer/MeshAccelerationStructures.h>
 #include <Strata/Renderer/RenderSceneGPU.h>
 #include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RendererQuality.h>
@@ -227,13 +226,12 @@ namespace Strata
 				return nullptr;
 			const GraphicsDeviceInfo& info = Renderer::GetGraphicsDevice().GetInfo();
 			AccelerationStructures* structures = Renderer::GetAccelerationStructures();
-			const MeshAccelerationStructures* meshes = Renderer::GetMeshAccelerationStructures();
 			const AccelerationStructureStats stats = structures ? structures->GetStats() : AccelerationStructureStats();
 			constexpr double c_BytesPerMB = 1024.0 * 1024.0;
 			return {
 				{ "available", structures != nullptr },
 				{ "unavailable", structures ? nlohmann::json(nullptr) : nlohmann::json(info.RayQueryUnavailable) },
-				{ "inUse", meshes && meshes->IsInUse() },
+				{ "inUse", structures && structures->IsInUse() },
 				{ "structures", stats.Structures },
 				{ "compacted", stats.Compacted },
 				{ "waiting", stats.Waiting },

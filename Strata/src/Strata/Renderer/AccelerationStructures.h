@@ -178,6 +178,11 @@ namespace Strata
 		// Changes whenever a structure's address does: built, compacted or removed.
 		uint64_t GetVersion() const { return m_Version; }
 
+		// The frame uses structures: whoever asks for them, or traces them, says so every frame.
+		void MarkInUse() { m_UseFrame = m_Frame; }
+		// Whether anything did in this frame or the one before.
+		bool IsInUse() const { return m_UseFrame != 0 && m_Frame - m_UseFrame <= 1; }
+
 		// The frame's builds and compactions (Renderer::BeginFrame, after the geometry pool moved what it moves).
 		void Update();
 		// Counted when asked for (statistics views and commands): it walks every structure after a frame that changed any.
@@ -255,6 +260,8 @@ namespace Strata
 		uint32_t m_IdleFrames = 0;   // Updates without a build
 		bool m_StatsChanged = false; // The structures' share of the statistics is to be counted again
 		uint64_t m_Version = 1;
+		uint64_t m_Frame = 1;    // Counts the Updates
+		uint64_t m_UseFrame = 0; // Of the latest MarkInUse
 		AccelerationStructureStats m_Stats;
 	};
 

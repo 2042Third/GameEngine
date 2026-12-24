@@ -207,6 +207,24 @@ TEST_SUITE("Renderer.AccelerationStructures")
 		CHECK(fixture.Structures.GetState(c_InvalidAccelerationStructure) == AccelerationStructureState::Invalid);
 	}
 
+	TEST_CASE("The structures are in use for the frame that says so and the next one, whether there are any or not")
+	{
+		Fixture fixture;
+		CHECK_FALSE(fixture.Structures.IsInUse());
+		for (const bool any : { false, true })
+		{
+			CAPTURE(any);
+			if (any)
+				fixture.Request(10);
+			fixture.Structures.MarkInUse();
+			CHECK(fixture.Structures.IsInUse());
+			fixture.Structures.Update();
+			CHECK(fixture.Structures.IsInUse());
+			fixture.Structures.Update();
+			CHECK_FALSE(fixture.Structures.IsInUse());
+		}
+	}
+
 	TEST_CASE("Geometry without triangles, or gone when its turn comes, makes no structure and no error")
 	{
 		Fixture fixture;

@@ -77,7 +77,7 @@ namespace Strata
 			*outStructure = c_InvalidAccelerationStructure;
 		if (!mesh || mesh->IsSkinned() || !mesh->GetGeometry())
 			return 0;
-		m_RequestFrame = m_Frame;
+		m_Structures.MarkInUse();
 		// Every level beyond the last is the last one, and its structure.
 		level = std::min(level, std::max(CountLevels(*mesh), 1u) - 1);
 		const Key key { mesh.get(), level };
