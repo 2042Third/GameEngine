@@ -113,6 +113,7 @@ strata_add_shaders(Strata_Renderer
 		Debug/ShadeRays.comp
 		RayTracing/BuildInstances.comp
 		RayTracing/BuildLightGrid.comp
+		RayTracing/SkinVertices.comp
 		IBL/EquirectToCube.comp
 		IBL/ProceduralSky.comp
 		IBL/CubeDownsample.comp
