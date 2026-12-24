@@ -404,7 +404,7 @@ namespace Strata
 		{
 			// At the frame the playhead is on. A menu, since a mirrored clip leaves a choice.
 			ImGui::SameLine();
-			if (UI::ToolbarButton("ClipTimeline.Blender", Icons::Bone, "Blender", "Edit the clip in Blender at the playhead, or start a new one from its pose"))
+			if (UI::ToolbarButton("ClipTimeline.Blender", Icons::Bone, "Blender", "Edit the clip in Blender at the playhead, or start a new one from the pose there"))
 				ImGui::OpenPopup("ClipTimeline.BlenderMenu");
 			if (ImGui::BeginPopup("ClipTimeline.BlenderMenu"))
 			{

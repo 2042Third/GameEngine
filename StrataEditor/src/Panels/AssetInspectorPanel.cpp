@@ -851,7 +851,7 @@ namespace Strata
 				const std::string path = FileSystem::ToUTF8(blend);
 				const std::string text = fmt::format("{}{}", FileSystem::ToUTF8(blend.filename()), context.GetBlenderBridge().IsWindowOpen(model) ? " (open in Blender)" : "");
 				if (UI::LinkButton("AssetInspector.BlenderFile", text, Icons::FileBox, path.c_str()))
-					BlenderActions::ShowInExplorer(path);
+					BlenderActions::ShowInFolder(blend);
 			}
 		}
 		else
@@ -864,7 +864,8 @@ namespace Strata
 			}
 		}
 		ImGui::Spacing();
-		BlenderActions::DrawNotes(context, *panelContext.Shell, model, "AssetInspector.Note");
+		// A clip's own tab says above that nothing uses it yet, and plays it.
+		BlenderActions::DrawNotes(context, *panelContext.Shell, model, "AssetInspector.Note", !metadata.IsSubAsset());
 	}
 
 	void AssetInspectorPanel::DrawClips(EditorPanelContext& panelContext, const ClipsView& clips)

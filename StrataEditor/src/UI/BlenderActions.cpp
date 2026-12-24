@@ -3,6 +3,7 @@
 #include "Editor/Blender/BlenderBridge.h"
 #include "Editor/ClipPlayback.h"
 #include "Editor/EditorContext.h"
+#include "Editor/ModelClipEdit.h"
 #include "UI/EditorShell.h"
 #include "UI/FileDialogs.h"
 #include "UI/Icons.h"
@@ -24,6 +25,9 @@
 #include <imgui.h>
 #include <spdlog/fmt/fmt.h>
 
+#include <algorithm>
+#include <cstddef>
+#include <utility>
 #include <vector>
 
 namespace Strata::BlenderActions
@@ -32,14 +36,16 @@ namespace Strata::BlenderActions
 	namespace
 	{
 
-		// A menu item, recorded for UI tests, whose tooltip says why it cannot be chosen.
-		bool Item(std::string_view probe, const char* name, const std::string& label, const std::string& unavailable = {})
+		// A menu item, recorded for UI tests, whose tooltip says why it cannot be chosen, else what it does.
+		bool Item(std::string_view probe, const char* name, const std::string& label, const std::string& unavailable = {}, std::string_view tooltip = {})
 		{
 			const bool enabled = unavailable.empty();
 			const bool chosen = ImGui::MenuItem(label.c_str(), nullptr, false, enabled);
 			UI::ItemProbe::Record(fmt::format("{}.{}", probe, name), enabled, 0, unavailable);
 			if (!enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
 				UI::Tooltip(unavailable);
+			else if (enabled && !tooltip.empty())
+				UI::ItemTooltip(tooltip);
 			return chosen;
 		}
 
@@ -112,10 +118,23 @@ namespace Strata::BlenderActions
 			shell.RunCommand("blender.link", { { "asset", UUIDToJson(model) }, { "blend", FileSystem::ToUTF8(*file) } });
 	}
 
-	void ShowInExplorer(const std::string& path)
+	void ShowInFolder(const std::filesystem::path& file)
 	{
-		if (!Platform::OpenWithDefaultApplication(FileSystem::ToUTF8(FileSystem::FromUTF8(path).parent_path())))
-			ST_ERROR("The folder of '{}' cannot be shown", path);
+		if (!Platform::ShowInFileManager(file))
+			ST_ERROR("The folder of '{}' cannot be shown", FileSystem::ToUTF8(file));
+	}
+
+	bool IsPlaying(const EditorContext& context, AssetHandle clip)
+	{
+		return clip.IsValid() && context.GetClipPlayback().GetClip() == clip;
+	}
+
+	void TogglePlay(EditorContext& context, EditorShell& shell, AssetHandle clip)
+	{
+		if (IsPlaying(context, clip))
+			shell.RunCommand("clip.play", { { "stop", true } });
+		else
+			shell.PlayClip(clip);
 	}
 
 	void DrawModelItems(EditorContext& context, EditorShell& shell, AssetHandle model, std::string_view probe)
@@ -123,16 +142,20 @@ namespace Strata::BlenderActions
 		const std::string unavailable = BlenderBridge::DescribeUnavailable(context, model);
 		const BlenderBridge& bridge = context.GetBlenderBridge();
 		const std::filesystem::path blend = bridge.GetBlendFile(model);
-		if (Item(probe, "EditInBlender", "Edit in Blender", unavailable))
+		if (Item(probe, "EditInBlender", "Edit in Blender", unavailable, "Opens the character in Blender, on the clip its file shows. A clip's own menu opens that clip"))
 			Edit(shell, model);
 		if (Item(probe, "NewAnimation", "New Animation...", unavailable))
-			shell.ShowNewAnimationDialog(model, UUID::Null());
-		if (!blend.empty() && Item(probe, "BringIn", "Bring In Changes", unavailable))
+			shell.ShowNewAnimationDialog(model, UUID::Null(), 0.0f);
+		if (!blend.empty() && Item(probe, "BringIn", "Bring In Changes", unavailable, "Takes what changed in the Blender file. What needs an answer is asked in the Asset tab"))
+		{
 			shell.RunCommand("blender.sync", { { "asset", UUIDToJson(model) } });
+			if (context.GetInspectedAsset() != model)
+				shell.ShowAsset(model);
+		}
 		if (Item(probe, "UseOwnFile", "Use My .blend...", unavailable))
 			LinkOwnFile(context, shell, model);
-		if (!blend.empty() && Item(probe, "ShowBlend", "Show Blender File in Explorer"))
-			ShowInExplorer(FileSystem::ToUTF8(blend));
+		if (!blend.empty() && Item(probe, "ShowBlend", "Show Blender File in Folder"))
+			ShowInFolder(blend);
 	}
 
 	void DrawClipItems(EditorContext& context, EditorShell& shell, AssetHandle clip, std::string_view probe, std::optional<float> seconds)
@@ -141,10 +164,8 @@ namespace Strata::BlenderActions
 		const std::optional<AssetMetadata> metadata = assets ? assets->GetMetadata(clip) : std::nullopt;
 		if (!metadata)
 			return;
-		const nlohmann::json parameters = { { "clip", UUIDToJson(clip) } };
-		const bool playing = context.GetClipPlayback().IsPlaying() && context.GetClipPlayback().GetClip() == clip;
-		if (playing ? Item(probe, "Stop", "Stop") : Item(probe, "Play", "Play", context.IsPlaying() ? "Stop the game first" : ""))
-			shell.RunCommand("clip.play", playing ? nlohmann::json { { "stop", true } } : parameters);
+		if (IsPlaying(context, clip) ? Item(probe, "Stop", "Stop") : Item(probe, "Play", "Play", context.IsPlaying() ? "Stop the game first" : ""))
+			TogglePlay(context, shell, clip);
 		const AssetHandle model = FindModel(*assets, clip);
 		if (!model.IsValid())
 			return;
@@ -171,8 +192,8 @@ namespace Strata::BlenderActions
 			if (own.empty())
 				UI::ItemTooltip(fmt::format("{} will no longer follow {}", metadata->Name, sourceMetadata ? sourceMetadata->Name : key));
 		}
-		if (Item(probe, "NewAnimation", "New Animation from Its Pose...", unavailable))
-			shell.ShowNewAnimationDialog(model, clip);
+		if (Item(probe, "NewAnimation", seconds ? "New Animation from This Pose..." : "New Animation from Its First Pose...", unavailable))
+			shell.ShowNewAnimationDialog(model, clip, seconds.value_or(0.0f));
 	}
 
 	void DrawClipFileItems(EditorContext& context, EditorShell& shell, AssetHandle clip, std::string_view probe)
@@ -182,18 +203,42 @@ namespace Strata::BlenderActions
 		if (!metadata || !FindModel(*assets, clip).IsValid())
 			return;
 		const nlohmann::json parameters = { { "clip", UUIDToJson(clip) } };
-		const ModelClipOrigin origin = GetOrigin(*assets, *metadata);
+		const std::optional<nlohmann::json> record = assets->GetImportRecord(metadata->Parent);
+		if (!record)
+			return;
+		const ModelClipOrigin origin = GltfImporter::FindClipOrigin(*record, metadata->SubAssetKey);
+		const std::string key = metadata->SubAssetKey.substr(ModelClipFile::c_SubAssetPrefix.size());
 		if (Item(probe, "Rename", "Rename..."))
 			shell.ShowClipNameDialog(clip, false);
 		if (Item(probe, "Mirror", "Add Mirrored Clip...", origin == ModelClipOrigin::Mirror ? "It is a mirrored clip itself" : ""))
 			shell.ShowClipNameDialog(clip, true);
-		if (origin == ModelClipOrigin::Blender && Item(probe, "GoBack", "Go Back to the Version Before"))
-			shell.RunCommand("blender.restore", parameters);
-		if (Item(probe, "Remove", origin == ModelClipOrigin::Blender ? "Remove the Version from Blender" : "Remove",
-			origin == ModelClipOrigin::Model ? "It is in the model's own file" : ""))
+		const bool isOwn = ModelClipFile::IsOwn(key, GltfImporter::FindOwnClips(*record));
+		if (origin == ModelClipOrigin::Blender)
 		{
-			shell.RunCommand("clip.remove", parameters);
+			// Before the first version from Blender comes the model's own.
+			const std::vector<std::string>* restorable = context.GetModelClipEdits().FindRestorable(context, metadata->Parent);
+			const bool none = !isOwn && restorable && std::find(restorable->begin(), restorable->end(), key) == restorable->end();
+			if (Item(probe, "GoBack", "Go Back to the Version Before", none ? fmt::format("No earlier version of {} is kept on this machine", metadata->Name) : ""))
+				shell.RunCommand("blender.restore", parameters);
 		}
+		if (isOwn && origin != ModelClipOrigin::Model)
+		{
+			if (Item(probe, "Remove", "Go Back to the Model's Own Clip", {}, "Lets go of the version from Blender"))
+				shell.RunCommand("clip.remove", parameters);
+			return;
+		}
+		std::string kept = origin == ModelClipOrigin::Model ? "It is in the model's own file" : "";
+		for (AssetHandle other : origin == ModelClipOrigin::Blender ? assets->GetImportInfo(metadata->Parent).SubAssets : std::vector<AssetHandle>())
+		{
+			const std::optional<AssetMetadata> mirrored = assets->GetMetadata(other);
+			if (mirrored && mirrored->Type == AssetType::AnimationClip && GltfImporter::FindClipOrigin(*record, mirrored->SubAssetKey) == ModelClipOrigin::Mirror
+				&& GltfImporter::FindMirrorSource(*record, mirrored->SubAssetKey) == key)
+			{
+				kept = fmt::format("{} is mirrored from it: remove that one first", mirrored->Name);
+			}
+		}
+		if (Item(probe, "Remove", "Remove", kept))
+			shell.RunCommand("clip.remove", parameters);
 	}
 
 	void DrawButtons(EditorContext& context, EditorShell& shell, const AssetMetadata& asset, const std::string& unavailable, bool mirrored)
@@ -203,22 +248,22 @@ namespace Strata::BlenderActions
 		style.Enabled = unavailable.empty();
 		if (asset.IsSubAsset())
 		{
-			const ClipPlayback& playback = context.GetClipPlayback();
-			const bool playing = playback.IsPlaying() && playback.GetClip() == asset.Handle;
+			const bool playing = IsPlaying(context, asset.Handle);
 			UI::ButtonStyle play;
 			play.Enabled = !context.IsPlaying();
 			play.Active = playing;
 			if (UI::ToolbarButton("AssetInspector.PlayClip", playing ? Icons::Square : Icons::Play, playing ? "Stop" : "Play",
-				context.IsPlaying() ? "Stop the game first" : "Play the clip on the character in the scene", play))
+				context.IsPlaying() ? "Stop the game first" : playing ? "The character stands as before again" : "Play the clip on the character in the scene", play))
 			{
-				shell.RunCommand("clip.play", playing ? nlohmann::json { { "stop", true } } : nlohmann::json { { "clip", UUIDToJson(asset.Handle) } });
+				TogglePlay(context, shell, asset.Handle);
 			}
 			ImGui::SameLine();
 		}
 		if (!mirrored)
 		{
 			if (UI::ToolbarButton("AssetInspector.EditInBlender", Icons::Bone, "Edit in Blender", unavailable.empty()
-				? "Open it in Blender in Pose Mode. Every save there comes back here" : unavailable.c_str(), style))
+				? (asset.IsSubAsset() ? "Open the clip in Blender, in Pose Mode. Every save there comes back here"
+					: "Open the character in Blender in Pose Mode, on the clip its file shows. Every save there comes back here") : unavailable.c_str(), style))
 			{
 				Edit(shell, asset.Handle);
 			}
@@ -229,7 +274,7 @@ namespace Strata::BlenderActions
 			if (UI::ToolbarButton("AssetInspector.NewAnimation", Icons::Plus, "New Animation...", unavailable.empty()
 				? "Add a clip of your own, posed in Blender" : unavailable.c_str(), style))
 			{
-				shell.ShowNewAnimationDialog(model, UUID::Null());
+				shell.ShowNewAnimationDialog(model, UUID::Null(), 0.0f);
 			}
 			ImGui::SameLine();
 		}
@@ -249,14 +294,17 @@ namespace Strata::BlenderActions
 		}
 	}
 
-	void DrawNotes(EditorContext& context, EditorShell& shell, AssetHandle model, std::string_view probe)
+	std::string DrawNotes(EditorContext& context, EditorShell& shell, AssetHandle model, std::string_view probe, bool unused)
 	{
 		const std::vector<BlenderNote>& notes = context.GetBlenderBridge().GetNotes(context, model);
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		// A copy of what is chosen: running it changes the notes.
 		std::optional<BlenderNote::Button> chosen;
+		AssetHandle toggled = UUID::Null(); // A clip to play or stop
 		for (const BlenderNote& note : notes)
 		{
+			if (!unused && note.ID == "unused")
+				continue;
 			ImGui::PushID(note.ID.c_str());
 			const bool warning = note.Level == NotificationLevel::Warning || note.Level == NotificationLevel::Error;
 			const char* icon = note.ID == "working" ? Icons::RefreshCw : warning ? Icons::TriangleAlert : note.Level == NotificationLevel::Success ? Icons::Film : Icons::Info;
@@ -272,7 +320,18 @@ namespace Strata::BlenderActions
 				if (!first)
 					ImGui::SameLine();
 				first = false;
-				if (UI::DialogButton(fmt::format("{}.{}.{}", probe, note.ID, button.ID).c_str(), button.Label.c_str(), button.Primary))
+				const std::string id = fmt::format("{}.{}.{}", probe, note.ID, button.ID);
+				// The button that plays a clip also ends it.
+				if (button.Command == "clip.play")
+				{
+					const AssetHandle clip = UUIDFromJson(button.Parameters.value("clip", nlohmann::json())).value_or(UUID::Null());
+					const std::string label = IsPlaying(context, clip) ? fmt::format("Stop{}", button.Label.substr(std::min(button.Label.find(' '), button.Label.size()))) : button.Label;
+					if (UI::DialogButton(id.c_str(), label.c_str(), button.Primary, !context.IsPlaying()))
+						toggled = clip;
+					UI::ItemTooltip(context.IsPlaying() ? "Stop the game first" : button.Tooltip);
+					continue;
+				}
+				if (UI::DialogButton(id.c_str(), button.Label.c_str(), button.Primary))
 					chosen = button;
 				if (!button.Tooltip.empty())
 					UI::ItemTooltip(button.Tooltip);
@@ -280,8 +339,12 @@ namespace Strata::BlenderActions
 			ImGui::PopID();
 			ImGui::Spacing();
 		}
-		if (chosen)
-			shell.RunCommand(chosen->Command, chosen->Parameters);
+		if (toggled.IsValid())
+			TogglePlay(context, shell, toggled);
+		if (!chosen)
+			return {};
+		shell.RunCommand(chosen->Command, chosen->Parameters);
+		return chosen->ID;
 	}
 
 }

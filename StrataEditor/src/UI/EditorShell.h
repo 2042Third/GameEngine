@@ -105,13 +105,17 @@ namespace Strata
 		// RequestDiscardChanges); `then` runs once the parked scene is back. Nothing outside the mode.
 		virtual void LeavePrefabEdit(std::function<void()> then = {}) = 0;
 
-		// New Animation... for a character's model (NewAnimationDialog); `from`: the clip whose pose it starts in, or null.
-		virtual void ShowNewAnimationDialog(AssetHandle model, AssetHandle from) = 0;
+		// New Animation... for a character's model (NewAnimationDialog); `from`: the clip whose pose it starts in, or null; `seconds`:
+		// where in that clip (0: its first pose).
+		virtual void ShowNewAnimationDialog(AssetHandle model, AssetHandle from, float seconds) = 0;
 		// Asks for a clip's new name, or for that of a mirrored clip beside it (ClipNameDialog).
 		virtual void ShowClipNameDialog(AssetHandle clip, bool mirror) = 0;
 		// Runs a command for the person from a place that has no runner, such as a shared menu; it may answer frames later. A failure
 		// shows as a toast.
 		virtual void RunCommand(std::string_view name, const nlohmann::json& parameters) = 0;
+		// Plays a clip on the character in the Scene view, which comes to the front and turns to the character when it does not show
+		// it well (clip.play).
+		virtual void PlayClip(AssetHandle clip) = 0;
 
 		virtual EditorEnvironment GetEnvironment() const = 0;
 		virtual EditorAutomationState GetAutomationState() const = 0;

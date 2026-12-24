@@ -1761,12 +1761,12 @@ namespace Strata
 		m_AboutDialog.Open();
 	}
 
-	void EditorLayer::ShowNewAnimationDialog(AssetHandle model, AssetHandle from)
+	void EditorLayer::ShowNewAnimationDialog(AssetHandle model, AssetHandle from, float seconds)
 	{
 		// Whether there is a Blender is known by the time it matters.
 		if (BlenderPrograms& programs = m_Context.GetBlenderPrograms(); !programs.HasSearched() && !programs.IsSearching())
 			programs.Search();
-		m_NewAnimationDialog.Open(model, from);
+		m_NewAnimationDialog.Open(model, from, seconds);
 	}
 
 	void EditorLayer::ShowClipNameDialog(AssetHandle clip, bool mirror)
@@ -1777,6 +1777,12 @@ namespace Strata
 	void EditorLayer::RunCommand(std::string_view name, const nlohmann::json& parameters)
 	{
 		RunEditorCommandDeferred(m_CommandRunner, m_Context, m_Commands, name, parameters);
+	}
+
+	void EditorLayer::PlayClip(AssetHandle clip)
+	{
+		ShowPanel(EditorPanels::c_Viewport);
+		RunCommand("clip.play", { { "clip", UUIDToJson(clip) }, { "show", true } });
 	}
 
 	void EditorLayer::ShowNewScriptDialog()

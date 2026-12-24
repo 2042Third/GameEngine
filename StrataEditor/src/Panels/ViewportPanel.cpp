@@ -1,6 +1,7 @@
 #include "Panels/ViewportPanel.h"
 
 #include "Editor/AssetBounds.h"
+#include "Editor/ClipPlayback.h"
 #include "Editor/CommandJournal.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
@@ -548,7 +549,7 @@ namespace Strata
 				sub.Click.reset();
 				sub.Box.reset();
 			}
-			if (takesKeys && !claims.Keys)
+			if (takesKeys && !claims.Keys && !StopClip(panelContext))
 				HandleShortcuts(panelContext, &sub);
 			if (!sub.Piloting)
 				UpdateCamera(context, sub, imagePress && !claims.Mouse);
@@ -648,6 +649,8 @@ namespace Strata
 		}
 		if (view)
 			DrawOverlays(context, sub, *view, panelContext.Frame, overlayTop);
+		if (view && sub.ShowsHints && !canvas)
+			DrawPlayingClip(panelContext, sub, view->Notice.empty() ? imageMin.y + margin : imageMin.y + margin * 2.0f + ImGui::GetFrameHeightWithSpacing());
 		ImGui::PopClipRect();
 		if (outlined)
 		{
@@ -1963,6 +1966,46 @@ namespace Strata
 		if (sceneView.GetSettings().ShowStats && renderer)
 			ViewportToolbar::DrawStatsOverlay(drawList, ImVec2(imageMin.x + margin, top), *renderer, view, frame);
 		DrawBoneMask(context, sub, view);
+	}
+
+	void ViewportPanel::DrawPlayingClip(EditorPanelContext& panelContext, SubView& sub, float top)
+	{
+		EditorContext& context = panelContext.Context;
+		const AssetHandle clip = context.GetClipPlayback().GetClip();
+		const std::optional<AssetMetadata> metadata = clip.IsValid() && context.GetAssetManager() ? context.GetAssetManager()->GetMetadata(clip) : std::nullopt;
+		if (!metadata || !panelContext.Shell)
+			return;
+		const std::string text = fmt::format("Playing {}", metadata->Name);
+		const ImGuiStyle& style = ImGui::GetStyle();
+		const ImVec2 padding = style.FramePadding;
+		const ImVec2 size(ImGui::CalcTextSize(text.c_str()).x + padding.x * 2.0f + style.ItemSpacing.x + UI::GetToolbarButtonWidth(Icons::Square, "Stop"),
+			ImGui::GetFrameHeight());
+		const ImVec2 position(std::max(sub.Image.Min.x + (sub.Image.Size.x - size.x) * 0.5f, sub.Image.Min.x), top);
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		ImDrawList* drawList = ImGui::GetWindowDrawList();
+		drawList->AddRectFilled(position, ImVec2(position.x + size.x, position.y + size.y), ImGui::GetColorU32(colors.Overlay), style.FrameRounding);
+		drawList->AddText(ImVec2(position.x + padding.x, position.y + padding.y), ImGui::GetColorU32(colors.Text), text.c_str());
+		ImGui::SetCursorScreenPos(ImVec2(position.x + size.x - UI::GetToolbarButtonWidth(Icons::Square, "Stop"), position.y));
+		if (UI::ToolbarButton("Viewport.StopClip", Icons::Square, "Stop",
+			KeymapInput::WithShortcut("The character stands as before again", KeymapActions::c_CancelOperation)))
+		{
+			panelContext.Shell->RunCommand("clip.play", { { "stop", true } });
+		}
+		// Never a pick of what is behind it.
+		if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+			sub.Click.reset();
+		UI::ItemProbe::Record("Viewport.PlayingClip", true, 0, metadata->Name);
+	}
+
+	bool ViewportPanel::StopClip(EditorPanelContext& panelContext)
+	{
+		// A clip that plays on a character goes on until it is cancelled, as a tool's operation does.
+		if (!panelContext.Context.GetClipPlayback().IsPlaying() || !panelContext.Shell || ImGui::GetIO().WantTextInput || IsToolActive()
+			|| ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)
+			|| !KeymapInput::IsPressed(KeymapActions::c_CancelOperation, KeymapInput::Route::Direct, false, KeymapInput::Device::Keyboard))
+			return false;
+		panelContext.Shell->RunCommand("clip.play", { { "stop", true } });
+		return true;
 	}
 
 	void ViewportPanel::DrawBoneMask(EditorContext& context, const SubView& sub, const ViewportView& view)

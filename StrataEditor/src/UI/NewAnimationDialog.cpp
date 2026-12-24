@@ -24,6 +24,7 @@
 #include <array>
 #include <initializer_list>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 namespace Strata
@@ -33,6 +34,7 @@ namespace Strata
 	{
 
 		constexpr float c_WidthInFontSizes = 30.0f;
+		constexpr float c_LeastSeconds = 0.005f; // Before that it is the clip's first pose
 
 		// What a clip is for, and what that fills in.
 		struct Use
@@ -40,17 +42,19 @@ namespace Strata
 			const char* ID; // blender.newClip's `use`
 			const char* Label;
 			const char* Name;
-			const char* MirrorName; // Null: a mirrored one is not offered by itself
+			const char* Side; // The mirrored one's; null: a mirrored one is not offered by itself
 			const char* Hint;
 		};
 		constexpr std::array<Use, 6> c_Uses = { {
-			{ "stepLeft", "Moving: step left", "StrafeLeft", "StrafeRight", "Steps to the left on the spot. The mirrored clip steps to the right." },
-			{ "stepRight", "Moving: step right", "StrafeRight", "StrafeLeft", "Steps to the right on the spot. The mirrored clip steps to the left." },
+			{ "stepLeft", "Moving: step left", "StrafeLeft", "right", "Steps to the left on the spot. The mirrored clip steps to the right." },
+			{ "stepRight", "Moving: step right", "StrafeRight", "left", "Steps to the right on the spot. The mirrored clip steps to the left." },
 			{ "backward", "Moving: backward", "WalkBackward", nullptr, "Walks backward on the spot." },
 			{ "forward", "Moving: forward", "WalkForward", nullptr, "Walks forward on the spot." },
 			{ "loop", "A pose that goes on: standing, sitting", "Stand", nullptr, "Plays over and over." },
 			{ "once", "Once: a jump, a hit, a wave", "Action", nullptr, "Plays once and returns to the pose it starts in." }
 		} };
+
+		constexpr size_t c_Once = c_Uses.size() - 1;
 
 		void Caption(const std::string& text, const ImVec4& color, float width, const char* probe = nullptr)
 		{
@@ -83,6 +87,17 @@ namespace Strata
 			return std::any_of(names.begin(), names.end(), [&name](const std::string& other) { return StringUtils::EqualsIgnoreCase(other, name); });
 		}
 
+		// StrafeLeft's is StrafeRight.
+		std::string GetMirrorName(const std::string& name)
+		{
+			for (const auto& [from, to] : { std::pair("Left", "Right"), std::pair("Right", "Left"), std::pair("left", "right"), std::pair("right", "left") })
+			{
+				if (const size_t at = name.find(from); at != std::string::npos)
+					return std::string(name).replace(at, std::string_view(from).size(), to);
+			}
+			return name + "Mirrored";
+		}
+
 		std::string MakeUnique(const std::vector<std::string>& names, const std::string& name)
 		{
 			std::string unique = name;
@@ -93,11 +108,15 @@ namespace Strata
 
 	}
 
-	void NewAnimationDialog::Open(AssetHandle model, AssetHandle from)
+	void NewAnimationDialog::Open(AssetHandle model, AssetHandle from, float seconds)
 	{
 		*this = NewAnimationDialog();
 		m_Model = model;
 		m_From = from;
+		m_Seconds = from.IsValid() ? seconds : 0.0f;
+		// What starts in the pose of a clip most likely plays out of it and back.
+		if (from.IsValid())
+			m_Use = c_Once;
 		m_OpenRequested = true;
 	}
 
@@ -109,6 +128,7 @@ namespace Strata
 		else
 			m_AssetsVersion = version;
 		const AssetHandle chosen = m_Pose < m_Poses.size() ? m_Poses[m_Pose].Clip : m_From;
+		const float seconds = m_Pose < m_Poses.size() ? m_Poses[m_Pose].Seconds : m_Seconds;
 		const bool first = m_Poses.empty();
 		m_OwnFile = context.Context.GetBlenderBridge().IsOwnFile(m_Model);
 		const std::optional<AssetMetadata> model = assets.GetMetadata(m_Model);
@@ -120,16 +140,19 @@ namespace Strata
 			const std::optional<AssetMetadata> clip = assets.GetMetadata(subAsset);
 			if (!clip || clip->Type != AssetType::AnimationClip)
 				continue;
-			m_Poses.push_back({ subAsset, clip->Name });
+			if (subAsset == m_From && m_Seconds >= c_LeastSeconds)
+				m_Poses.push_back({ subAsset, m_Seconds, fmt::format("{}, at {:.2f} s", clip->Name, m_Seconds) });
+			m_Poses.push_back({ subAsset, 0.0f, clip->Name });
 			m_Names.push_back(clip->Name);
 		}
 		// Only an action of the file can start a clip in a file of the person's own (blender.newClip).
 		if (!m_OwnFile || m_Poses.empty())
-			m_Poses.push_back({ UUID::Null(), "The skeleton's rest pose" });
+			m_Poses.push_back({ UUID::Null(), 0.0f, "The skeleton's rest pose" });
 		m_Pose = 0;
 		for (size_t index = 0; index < m_Poses.size(); index++)
 		{
-			if (chosen.IsValid() ? m_Poses[index].Clip == chosen : first ? StringUtils::EqualsIgnoreCase(m_Poses[index].Name, "Idle") : m_Poses[index].Clip == chosen)
+			const Pose& pose = m_Poses[index];
+			if (chosen.IsValid() || !first ? pose.Clip == chosen && (pose.Seconds > 0.0f) == (seconds >= c_LeastSeconds) : StringUtils::EqualsIgnoreCase(pose.Name, "Idle"))
 				m_Pose = index;
 		}
 		if (first)
@@ -147,14 +170,19 @@ namespace Strata
 
 	void NewAnimationDialog::FillIn()
 	{
-		const Use& use = c_Uses[m_Use];
+		if (!m_Use)
+			return;
+		const Use& use = c_Uses[*m_Use];
 		if (m_Name == m_FilledName)
 			m_Name = m_FilledName = MakeUnique(m_Names, use.Name);
 		if (m_MirrorName == m_FilledMirrorName)
-		{
-			m_Mirror = use.MirrorName != nullptr;
-			m_MirrorName = m_FilledMirrorName = MakeUnique(m_Names, use.MirrorName ? std::string(use.MirrorName) : m_Name + "Mirrored");
-		}
+			m_Mirror = use.Side != nullptr;
+	}
+
+	void NewAnimationDialog::FollowName()
+	{
+		if (m_MirrorName == m_FilledMirrorName)
+			m_MirrorName = m_FilledMirrorName = m_Name.empty() ? std::string() : MakeUnique(m_Names, GetMirrorName(m_Name));
 	}
 
 	void NewAnimationDialog::Draw(EditorPanelContext& context)
@@ -194,7 +222,8 @@ namespace Strata
 
 		ImGui::TextUnformatted("What is it for?");
 		ImGui::SetNextItemWidth(width);
-		if (ImGui::BeginCombo("##NewAnimation.Use", c_Uses[m_Use].Label))
+		const char* use = m_Use ? c_Uses[*m_Use].Label : "Choose...";
+		if (ImGui::BeginCombo("##NewAnimation.Use", use))
 		{
 			for (size_t index = 0; index < c_Uses.size(); index++)
 			{
@@ -207,14 +236,14 @@ namespace Strata
 			}
 			ImGui::EndCombo();
 		}
-		UI::ItemProbe::Record("NewAnimation.Use", true, 0, c_Uses[m_Use].Label);
-		Caption(c_Uses[m_Use].Hint, colors.TextSecondary, width);
+		UI::ItemProbe::Record("NewAnimation.Use", true, 0, use);
+		Caption(m_Use ? c_Uses[*m_Use].Hint : "It fills in the rest, and tells Strata where the clip belongs. You can leave it out.", colors.TextSecondary, width);
 		ImGui::Spacing();
 
 		UI::TextField("NewAnimation.Name", "Name", m_Name, "StrafeLeft", width);
 		const bool submitted = ImGui::IsItemDeactivatedAfterEdit() && IsEnterPressed();
 		ImGui::Spacing();
-		ImGui::TextUnformatted("Starts and ends in the first pose of");
+		ImGui::TextUnformatted(m_Poses[m_Pose].Seconds > 0.0f ? "Starts and ends in the pose of" : m_Poses[m_Pose].Clip.IsValid() ? "Starts and ends in the first pose of" : "Starts and ends in");
 		ImGui::SetNextItemWidth(width);
 		if (ImGui::BeginCombo("##NewAnimation.Pose", m_Poses[m_Pose].Name.c_str()))
 		{
@@ -229,11 +258,13 @@ namespace Strata
 			ImGui::EndCombo();
 		}
 		UI::ItemProbe::Record("NewAnimation.Pose", true, 0, m_Poses[m_Pose].Name);
+		Caption("It lasts one second. In Blender the last key ends it: move the last keys in the Dope Sheet to make it longer or shorter.", colors.TextSecondary, width);
 		ImGui::Spacing();
-		const bool right = std::string_view(c_Uses[m_Use].ID) == "stepRight";
-		ImGui::Checkbox(c_Uses[m_Use].MirrorName ? (right ? "Also the left side, mirrored" : "Also the right side, mirrored") : "Also a mirrored one", &m_Mirror);
+		const char* side = m_Use ? c_Uses[*m_Use].Side : nullptr;
+		ImGui::Checkbox(side ? fmt::format("Also the {} side, mirrored", side).c_str() : "Also a mirrored one", &m_Mirror);
 		UI::ItemProbe::Record("NewAnimation.Mirror", true, 0, m_Mirror ? "Checked" : "Unchecked");
 		UI::ItemTooltip("A clip of its own that follows every change, left and right swapped");
+		FollowName();
 		if (m_Mirror)
 			UI::TextField("NewAnimation.MirrorName", "Its name", m_MirrorName, "StrafeRight", width);
 
@@ -255,7 +286,8 @@ namespace Strata
 				context.Shell->ShowPreferencesDialog(Blender::c_SettingsSection);
 		}
 		else if (!problem.empty())
-			Caption(problem, colors.Warning, width, "NewAnimation.Problem");
+			// Before anything was typed it is what comes next, no mistake.
+			Caption(problem, m_Name.empty() ? colors.TextSecondary : colors.Warning, width, "NewAnimation.Problem");
 		if (m_Answer && !m_Answer->Error.empty())
 			Caption(m_Answer->Error, colors.Error, width, "NewAnimation.Error");
 
@@ -270,9 +302,13 @@ namespace Strata
 		const bool ready = problem.empty() && !noBlender;
 		if (UI::DialogButton("NewAnimation.PoseInBlender", "Pose in Blender", true, ready) || (submitted && ready))
 		{
-			nlohmann::json parameters = { { "asset", UUIDToJson(m_Model) }, { "name", m_Name }, { "use", c_Uses[m_Use].ID } };
+			nlohmann::json parameters = { { "asset", UUIDToJson(m_Model) }, { "name", m_Name } };
+			if (m_Use)
+				parameters["use"] = c_Uses[*m_Use].ID;
 			if (m_Poses[m_Pose].Clip.IsValid())
 				parameters["from"] = UUIDToJson(m_Poses[m_Pose].Clip);
+			if (m_Poses[m_Pose].Seconds > 0.0f)
+				parameters["time"] = m_Poses[m_Pose].Seconds;
 			if (m_Mirror)
 				parameters["mirror"] = m_MirrorName;
 			const Ref<Answer> answer = CreateRef<Answer>();
@@ -300,12 +336,21 @@ namespace Strata
 			m_Phase = Phase::Arrived;
 
 		const std::vector<BlenderNote>& notes = context.Context.GetBlenderBridge().GetNotes(context.Context, m_Model);
+		std::string arrived; // The clip's name
+		const auto find = [&notes](const std::string& id) { return std::find_if(notes.begin(), notes.end(), [&id](const BlenderNote& note) { return note.ID == id; }); };
 		if (m_Phase == Phase::Arrived)
 		{
 			const std::optional<AssetMetadata> metadata = assets.GetMetadata(clip);
-			UI::Heading(fmt::format("{}  {} is in the project", Icons::Film, metadata ? metadata->Name : m_Name));
-			UI::ItemProbe::Record("NewAnimation.Arrived", true, 0, metadata ? metadata->Name : m_Name);
+			arrived = metadata ? metadata->Name : m_Name;
+			UI::Heading(fmt::format("{}  {} is in the project", Icons::Film, arrived));
+			UI::ItemProbe::Record("NewAnimation.Arrived", true, 0, arrived);
 			Caption("Every further save in Blender changes it, also in a running game.", colors.TextSecondary, width);
+		}
+		else if (m_Phase == Phase::Posing && (find("unsaved." + m_Answer->Clip) != notes.end() || find("working") != notes.end()))
+		{
+			// Blender was closed, starts again or gave Strata a save to look at: the note below says it.
+			UI::Heading(fmt::format("{} is not here yet", m_Name));
+			UI::ItemProbe::Record("NewAnimation.Waiting", true, 0, m_Name);
 		}
 		else if (m_Phase == Phase::Posing)
 		{
@@ -315,7 +360,7 @@ namespace Strata
 		}
 		else
 		{
-			const auto working = std::find_if(notes.begin(), notes.end(), [](const BlenderNote& note) { return note.ID == "working"; });
+			const auto working = find("working");
 			UI::Heading(working != notes.end() ? working->Text : std::string("Opening Blender..."));
 			Caption("The first time it makes the character's Blender file, which takes a moment.", colors.TextSecondary, width, "NewAnimation.Opening");
 		}
@@ -323,10 +368,25 @@ namespace Strata
 		if (m_Phase != Phase::Opening)
 		{
 			ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
-			BlenderActions::DrawNotes(context.Context, *context.Shell, m_Model, "NewAnimation.Note");
+			// That nothing uses the clip yet is said once the dialog is closed; here it has its own Play.
+			if (BlenderActions::DrawNotes(context.Context, *context.Shell, m_Model, "NewAnimation.Note", false) == "leave" && m_Phase == Phase::Posing)
+				ImGui::CloseCurrentPopup();
 			ImGui::PopTextWrapPos();
 		}
-		PlaceButtons(width, { "Close" });
+		const std::string play = m_Phase == Phase::Arrived ? fmt::format("Play {}", arrived) : std::string();
+		if (play.empty())
+			PlaceButtons(width, { "Close" });
+		else
+		{
+			PlaceButtons(width, { play.c_str(), "Close" });
+			if (UI::DialogButton("NewAnimation.Play", play.c_str(), true, !context.Context.IsPlaying()))
+			{
+				context.Shell->PlayClip(clip);
+				ImGui::CloseCurrentPopup();
+			}
+			UI::ItemTooltip(context.Context.IsPlaying() ? "Stop the game first" : "Play it on the character in the Scene view, and close this");
+			ImGui::SameLine();
+		}
 		if (UI::DialogButton("NewAnimation.Close", "Close", false)
 			|| (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)))
 		{
@@ -372,19 +432,7 @@ namespace Strata
 		const bool editing = ImGui::IsAnyItemActive();
 		if (ImGui::IsWindowAppearing())
 		{
-			m_Name = clip->Name;
-			if (m_Mirror)
-			{
-				// StrafeLeft's is StrafeRight.
-				const size_t left = m_Name.find("Left");
-				const size_t right = m_Name.find("Right");
-				if (left != std::string::npos)
-					m_Name.replace(left, 4, "Right");
-				else if (right != std::string::npos)
-					m_Name.replace(right, 5, "Left");
-				else
-					m_Name += "Mirrored";
-			}
+			m_Name = m_Mirror ? GetMirrorName(clip->Name) : clip->Name;
 			ImGui::SetKeyboardFocusHere();
 		}
 		UI::TextField("ClipName.Name", m_Mirror ? fmt::format("Name of the mirrored {}", clip->Name) : fmt::format("New name of {}", clip->Name), m_Name, "StrafeRight", width);

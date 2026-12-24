@@ -209,9 +209,10 @@ namespace Strata
 		void ShowOpenProjectDialog() override;
 		void ShowAboutDialog() override;
 		void ShowNewScriptDialog() override;
-		void ShowNewAnimationDialog(AssetHandle model, AssetHandle from) override;
+		void ShowNewAnimationDialog(AssetHandle model, AssetHandle from, float seconds) override;
 		void ShowClipNameDialog(AssetHandle clip, bool mirror) override;
 		void RunCommand(std::string_view name, const nlohmann::json& parameters) override;
+		void PlayClip(AssetHandle clip) override;
 		void ShowPreferencesDialog(const std::string& section) override;
 		void ShowProjectSettings(const std::string& page) override;
 		void DismissLauncher() override;

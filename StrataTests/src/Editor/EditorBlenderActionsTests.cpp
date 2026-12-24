@@ -15,6 +15,7 @@
 #include "Panels/AnimationGraphPanel.h"
 #include "Panels/ClipTimelinePanel.h"
 #include "Panels/ContentBrowserPanel.h"
+#include "Panels/SceneHierarchyPanel.h"
 #include "UI/ItemProbe.h"
 
 #include <Strata/Animation/AnimationClipSetup.h>
@@ -172,8 +173,16 @@ TEST_SUITE("Editor.UI.BlenderActions")
 		REQUIRE(editor.Click("ContentBrowser.Menu.NewAnimation"));
 		REQUIRE(blender.WaitFor("NewAnimation.PoseInBlender"));
 
+		// Nothing is assumed: it needs a name, and what it is for can be left out.
+		CHECK(GetText("NewAnimation.Use") == "Choose...");
+		CHECK(GetText("NewAnimation.Name").empty());
+		CHECK(GetText("NewAnimation.Problem") == "The clip needs a name");
+		CHECK_FALSE(IsEnabled("NewAnimation.PoseInBlender"));
 		// What it is for fills in the rest, but never over what was typed.
-		CHECK(GetText("NewAnimation.Use") == "Moving: step left");
+		REQUIRE(editor.Click("NewAnimation.Use"));
+		REQUIRE(editor.Click("NewAnimation.Use.stepLeft"));
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("NewAnimation.Problem"));
 		CHECK(GetText("NewAnimation.Name") == "StrafeLeft");
 		CHECK(GetText("NewAnimation.MirrorName") == "StrafeRight");
 		CHECK(GetText("NewAnimation.Mirror") == "Checked");
@@ -192,7 +201,8 @@ TEST_SUITE("Editor.UI.BlenderActions")
 		REQUIRE(editor.Click("NewAnimation.Use.stepRight"));
 		editor.Frames(2);
 		CHECK(GetText("NewAnimation.Name") == "Sidestep");
-		CHECK(GetText("NewAnimation.MirrorName") == "StrafeLeft");
+		CHECK(GetText("NewAnimation.MirrorName") == "SidestepMirrored"); // The name follows the typed one until it is typed itself
+		REQUIRE(editor.ReplaceText("NewAnimation.MirrorName", "StrafeLeft"));
 
 		REQUIRE(editor.Click("NewAnimation.PoseInBlender"));
 		REQUIRE(blender.WaitFor("NewAnimation.Posing"));
@@ -200,24 +210,73 @@ TEST_SUITE("Editor.UI.BlenderActions")
 		blender.Save([](FakeBlend& blend) { blend.Set(FakeAction::Turn("Sidestep", 40.0f)); }, { "Sidestep" });
 		REQUIRE(blender.WaitFor("NewAnimation.Arrived"));
 		CHECK(GetText("NewAnimation.Arrived") == "Sidestep");
-		REQUIRE(blender.WaitFor("NewAnimation.Note.unused"));
-		CHECK(GetText("NewAnimation.Note.unused").find("Sidestep") != std::string::npos);
-		CHECK(GetText("NewAnimation.Note.unused").find("StrafeLeft") != std::string::npos);
-		REQUIRE(editor.Click("NewAnimation.Note.unused.play"));
-		CHECK(blender.Wait([&]() { return editor.Context().GetClipPlayback().IsPlaying(); }));
-		CHECK(editor.Context().GetClipPlayback().GetClip() == blender.GetClip("Sidestep"));
-		REQUIRE(editor.Click("NewAnimation.Close"));
+		CHECK_FALSE(UI::ItemProbe::Find("NewAnimation.Note.unused"));
+		// Play shows it: the dialog goes, and the Scene view says what plays and ends it.
+		REQUIRE(editor.Click("NewAnimation.Play"));
 		REQUIRE(blender.WaitUntilGone("NewAnimation.Arrived"));
+		REQUIRE(blender.WaitFor("Viewport.PlayingClip"));
+		CHECK(GetText("Viewport.PlayingClip") == "Sidestep");
+		CHECK(editor.Context().GetClipPlayback().GetClip() == blender.GetClip("Sidestep"));
+		REQUIRE(editor.Click("Viewport.StopClip"));
+		CHECK(blender.WaitUntilGone("Viewport.PlayingClip"));
+		CHECK_FALSE(editor.Context().GetClipPlayback().IsPlaying());
 
 		// The Asset tab says it until something uses the clip.
 		blender.Inspect(blender.Model);
-		CHECK(UI::ItemProbe::Find("AssetInspector.Note.unused"));
+		REQUIRE(UI::ItemProbe::Find("AssetInspector.Note.unused"));
+		CHECK(GetText("AssetInspector.Note.unused").find("Sidestep") != std::string::npos);
+		CHECK(GetText("AssetInspector.Note.unused").find("StrafeLeft") != std::string::npos);
+		REQUIRE(editor.Click("AssetInspector.Note.unused.play.StrafeLeft"));
+		REQUIRE(blender.WaitFor("Viewport.PlayingClip"));
+		CHECK(GetText("Viewport.PlayingClip") == "StrafeLeft");
+		// Escape in the Scene view ends it, and only then lets go of the selection.
+		const UUID character = editor.Context().GetClipPlayback().GetEntity();
+		editor.Context().Select(character);
+		editor.Layer->GetPanels().Focus(EditorPanels::c_Viewport);
+		editor.Frames(3);
+		blender.Press(ImGuiKey_Escape);
+		CHECK(blender.WaitUntilGone("Viewport.PlayingClip"));
+		CHECK(editor.Context().GetPrimarySelection());
+		blender.Inspect(blender.Model);
 		CHECK(GetText("AssetInspector.Clips.Sidestep").find("new, not used yet") != std::string::npos);
 		CHECK(GetText("AssetInspector.Clips.Wave").find("not used") == std::string::npos);
 		CHECK(UI::ItemProbe::Find("AssetInspector.BlenderFile"));
 		editor.RunToCompletion("animation.createController", { { "path", "Animations/Uses.stanimator" }, { "states", nlohmann::json::array({
 			{ { "Name", "Right" }, { "Clip", UUIDToJson(blender.GetClip("Sidestep")) } }, { { "Name", "Left" }, { "Clip", UUIDToJson(blender.GetClip("StrafeLeft")) } } }) } });
 		CHECK(blender.WaitUntilGone("AssetInspector.Note.unused"));
+	}
+
+	TEST_CASE("A Blender that is closed before the first save says so in the dialog, and a clip's pose starts the next one")
+	{
+		BlenderEditor blender;
+		HarnessEditor& editor = blender.Editor;
+		editor.Layer->ShowNewAnimationDialog(blender.Model, blender.GetClip("Wave"), 0.5f);
+		REQUIRE(blender.WaitFor("NewAnimation.PoseInBlender"));
+		CHECK(GetText("NewAnimation.Use") == "Once: a jump, a hit, a wave");
+		CHECK(GetText("NewAnimation.Pose") == "Wave, at 0.50 s");
+		REQUIRE(editor.ReplaceText("NewAnimation.Name", "Nod"));
+		editor.Frames(2);
+		REQUIRE(editor.Click("NewAnimation.PoseInBlender"));
+		REQUIRE(blender.WaitFor("NewAnimation.Posing"));
+		const nlohmann::json asked = ReadAsked(blender.GetFolder()).value();
+		CHECK(asked["clip"] == "Nod");
+		CHECK(asked["create"][0]["key"] == "Nod");
+		CHECK(asked["create"][0]["frames"] == 24);
+		CHECK(asked["create"][0]["from"] == "Wave");
+		CHECK(asked["create"][0]["fromFrame"] == 12); // Half a second at the file's 24 frames
+		CloseFakeWindow(blender.GetFolder());
+		REQUIRE(blender.WaitFor("NewAnimation.Note.unsaved.Nod"));
+		CHECK(UI::ItemProbe::Find("NewAnimation.Waiting"));
+		REQUIRE(editor.Click("NewAnimation.Note.unsaved.Nod.again"));
+		REQUIRE(blender.WaitUntilGone("NewAnimation.Note.unsaved.Nod"));
+		REQUIRE(blender.WaitFor("NewAnimation.Posing"));
+		REQUIRE(blender.Wait([&]() { return ReadAsked(blender.GetFolder()).has_value() && !editor.Context().GetBlenderBridge().IsBusy(); }));
+		CloseFakeWindow(blender.GetFolder());
+		REQUIRE(blender.WaitFor("NewAnimation.Note.unsaved.Nod"));
+		// Given up: the dialog has nothing more to wait for.
+		REQUIRE(editor.Click("NewAnimation.Note.unsaved.Nod.leave"));
+		CHECK(blender.WaitUntilGone("NewAnimation.Close"));
+		CHECK(blender.GetClipName("Nod") == "(none)");
 	}
 
 	TEST_CASE("The Asset tab edits, mirrors, renames, goes back to and removes clips")
@@ -246,6 +305,23 @@ TEST_SUITE("Editor.UI.BlenderActions")
 		REQUIRE(blender.WaitUntilGone("ClipName.Confirm"));
 		REQUIRE(blender.WaitFor("AssetInspector.Clips.WaveLeft"));
 
+		// What a mirrored clip follows cannot go, and says so instead of failing.
+		blender.RightClick("AssetInspector.Clips.Wave");
+		REQUIRE(UI::ItemProbe::Find("AssetInspector.ClipMenu.Remove"));
+		CHECK(IsEnabled("AssetInspector.ClipMenu.Remove")); // Back to the model's own Wave, which the mirrored one follows then
+		CHECK(IsEnabled("AssetInspector.ClipMenu.GoBack"));
+		blender.Press(ImGuiKey_Escape);
+		blender.Save([](FakeBlend& blend) { blend.Set(FakeAction::Turn("Kick", 40.0f)); }, { "Wave", "Kick" });
+		REQUIRE(blender.WaitFor("AssetInspector.Clips.Kick"));
+		REQUIRE(editor.RunToCompletion("clip.mirror", { { "clip", UUIDToJson(blender.GetClip("Kick")) }, { "name", "KickRight" } }).is_object());
+		REQUIRE(blender.WaitFor("AssetInspector.Clips.KickRight"));
+		blender.RightClick("AssetInspector.Clips.Kick");
+		CHECK_FALSE(IsEnabled("AssetInspector.ClipMenu.Remove"));
+		CHECK(GetText("AssetInspector.ClipMenu.Remove") == "KickRight is mirrored from it: remove that one first");
+		REQUIRE(blender.Wait([]() { return !IsEnabled("AssetInspector.ClipMenu.GoBack"); }));
+		CHECK(GetText("AssetInspector.ClipMenu.GoBack") == "No earlier version of Kick is kept on this machine");
+		blender.Press(ImGuiKey_Escape);
+
 		// A mirrored clip follows another one: that one is offered, and one of its own apart from it.
 		blender.RightClick("AssetInspector.Clips.WaveLeft");
 		CHECK(IsEnabled("AssetInspector.ClipMenu.EditInBlender"));
@@ -272,10 +348,73 @@ TEST_SUITE("Editor.UI.BlenderActions")
 		REQUIRE(blender.Wait([&]() { return editor.Context().GetClipPlayback().IsPlaying(); }));
 		REQUIRE(editor.Click("AssetInspector.PlayClip"));
 		REQUIRE(blender.Wait([&]() { return !editor.Context().GetClipPlayback().IsPlaying(); }));
+		CHECK(GetText("AssetInspector.Clip.Origin").find("From Blender") != std::string::npos);
 		REQUIRE(editor.Click("AssetInspector.MoreAnimation"));
 		REQUIRE(editor.Click("AssetInspector.Menu.GoBack"));
-		CHECK(blender.Wait([&]() { return !FileSystem::Exists(blender.Assets().GetAbsolutePath(blender.Model).string() + ".stkeys")
-			|| GetText("AssetInspector.Clip.Origin") == "(not drawn)"; }));
+		CHECK(blender.WaitUntilGone("AssetInspector.Clip.Origin"));
+		CHECK(blender.GetClipName("Wave") == "Wave");
+	}
+
+	TEST_CASE("The notes' buttons and the Hierarchy's Animation menu do what they say")
+	{
+		BlenderEditor blender;
+		HarnessEditor& editor = blender.Editor;
+		editor.RunToCompletion("blender.edit", { { "asset", UUIDToJson(blender.Model) }, { "open", false } });
+		const nlohmann::json placed = editor.RunToCompletion("asset.place", { { "asset", UUIDToJson(blender.Model) }, { "point", { 0, 0, 0 } } });
+		// A save of another program waits.
+		ChangeFakeBlend(blender.GetBlend(), [](FakeBlend& blend) { blend.Set(FakeAction::Turn("Wave", 40.0f)); });
+		blender.Inspect(blender.Model);
+		REQUIRE(blender.WaitFor("AssetInspector.Note.changed"));
+		editor.Context().SetInspectedAsset(UUID::Null());
+
+		// The character in the scene leads to its model: Bring In takes it and shows the Asset tab.
+		editor.Layer->GetPanels().Focus(EditorPanels::c_Hierarchy);
+		SceneHierarchyPanel* hierarchy = editor.Layer->GetPanels().Get<SceneHierarchyPanel>(EditorPanels::c_Hierarchy);
+		REQUIRE(hierarchy);
+		const Entity character = editor.Context().GetActiveScene()->GetEntityByUUID(UUIDFromJson(placed["id"]).value());
+		REQUIRE(character);
+		// Selected elsewhere, it is scrolled into the Hierarchy's view.
+		editor.RunToCompletion("selection.set", { { "entities", { placed["id"] } } });
+		editor.Frames(3);
+		const std::optional<SceneHierarchyPanel::RowRect> row = hierarchy->FindRowRect(character.GetUUID());
+		REQUIRE(row);
+		blender.RightClick(ImVec2((row->Min.x + row->Max.x) * 0.5f, (row->Min.y + row->Max.y) * 0.5f));
+		REQUIRE(editor.Click("Hierarchy.Animation"));
+		editor.Frames(2);
+		CHECK(IsEnabled("Hierarchy.Animation.EditInBlender"));
+		CHECK(IsEnabled("Hierarchy.Animation.ShowBlend"));
+		REQUIRE(editor.Click("Hierarchy.Animation.BringIn"));
+		REQUIRE(blender.Wait([&]() { return GetText("AssetInspector.Clips.Wave").find("from Blender") != std::string::npos; }));
+		CHECK(editor.Context().GetInspectedAsset() == blender.Model);
+		CHECK(blender.WaitUntilGone("AssetInspector.Note.changed"));
+
+		// Left alone.
+		ChangeFakeBlend(blender.GetBlend(), [](FakeBlend& blend) { blend.Set(FakeAction::Turn("Swing", 60.0f)); blend.WholeObject = { "Slide" }; });
+		REQUIRE(blender.WaitFor("AssetInspector.Note.changed"));
+		REQUIRE(editor.Click("AssetInspector.Note.changed.bringIn"));
+		REQUIRE(blender.WaitFor("AssetInspector.Note.wholeObject"));
+		REQUIRE(editor.Click("AssetInspector.Note.wholeObject.leave"));
+		CHECK(blender.WaitUntilGone("AssetInspector.Note.wholeObject"));
+	}
+
+	TEST_CASE("Showing the Blender file a project names never runs what the project put in its place")
+	{
+		BlenderEditor blender;
+		HarnessEditor& editor = blender.Editor;
+		const std::filesystem::path models = blender.GetBlend().parent_path();
+		REQUIRE(FileSystem::WriteText(models / "Run.bat", "@echo ran> \"%~dp0Ran.txt\"\n"));
+		ModelClipFile clips;
+		clips.Blend = "Run.bat/Hero.blend"; // A relative path to a .blend, whose folder is a program
+		REQUIRE(FileSystem::WriteBytes(models / "Arm.gltf.stkeys", clips.Serialize()));
+		editor.RunToCompletion("asset.reimport", { { "asset", UUIDToJson(blender.Model) } });
+		blender.Inspect(blender.Model);
+		REQUIRE(blender.WaitFor("AssetInspector.BlenderFile"));
+		REQUIRE(editor.Click("AssetInspector.BlenderFile"));
+		blender.RightClickInBrowser(blender.Model);
+		REQUIRE(editor.Click("ContentBrowser.Menu.ShowBlend"));
+		const auto start = std::chrono::steady_clock::now();
+		REQUIRE(editor.FramesUntil([&]() { return std::chrono::steady_clock::now() - start > std::chrono::seconds(1); }, std::chrono::seconds(30)));
+		CHECK_FALSE(FileSystem::Exists(models / "Ran.txt"));
 	}
 
 	TEST_CASE("A model without bones says why it cannot be posed, and without a Blender the dialog says what to do")
@@ -315,22 +454,41 @@ TEST_SUITE("Editor.UI.BlenderActions")
 		editor.Context().SetInspectedAsset(UUIDFromJson(setup["asset"]).value());
 		editor.Layer->GetPanels().Focus(EditorPanels::c_ClipTimeline);
 		REQUIRE(blender.WaitFor("ClipTimeline.Blender"));
+		ClipTimelinePanel* timeline = editor.Layer->GetPanels().Get<ClipTimelinePanel>(EditorPanels::c_ClipTimeline);
+		REQUIRE(timeline);
 		editor.Frames(3);
+		const std::optional<UI::ItemProbe::Item> ruler = UI::ItemProbe::Find("ClipTimeline.Ruler");
+		REQUIRE(ruler);
+		editor.ClickAt(ImVec2(timeline->GetTimeline().GetTimeX(0.5f), ruler->GetCenter().y));
+		editor.Frames(3);
+		REQUIRE(timeline->GetTimeline().GetPlayhead() == doctest::Approx(0.5f).epsilon(0.02));
 		REQUIRE(editor.Click("ClipTimeline.Blender"));
 		editor.Frames(1);
 		CHECK(IsEnabled("ClipTimeline.Menu.Play"));
-		REQUIRE(UI::ItemProbe::Find("ClipTimeline.Menu.EditInBlender"));
-		blender.Press(ImGuiKey_Escape);
+		REQUIRE(editor.Click("ClipTimeline.Menu.EditInBlender"));
+		REQUIRE(blender.Wait([&]() { return ReadAsked(blender.GetFolder()).has_value() && !editor.Context().GetBlenderBridge().IsBusy(); }));
+		CHECK(ReadAsked(blender.GetFolder()).value()["clip"] == "Wave");
+		CHECK(ReadAsked(blender.GetFolder()).value()["frame"] == 12); // Half a second at the file's 24 frames
 
 		const AssetHandle graph = blender.Assets().FindAssetByPath("Animations/ArmGraph.stanimator");
 		const Ref<AnimationController> controller = blender.Assets().GetAsset<AnimationController>(graph);
 		REQUIRE((controller && controller->IsGraph()));
 		std::string node;
+		AssetHandle clip = UUID::Null();
 		for (const AnimationGraphNode& candidate : controller->GetGraphData()->Graphs[0].Nodes)
 		{
-			if (candidate.Type == "Clip")
-				node = candidate.Id;
+			if (candidate.Type != "Clip")
+				continue;
+			node = candidate.Id;
+			for (const PropertyValue& value : candidate.Properties)
+			{
+				if (const AssetHandle* handle = std::get_if<AssetHandle>(&value))
+					clip = *handle;
+			}
 		}
+		const std::optional<AssetMetadata> metadata = blender.Assets().GetMetadata(clip);
+		REQUIRE((metadata && metadata->IsSubAsset()));
+		const std::string key = metadata->SubAssetKey.substr(ModelClipFile::c_SubAssetPrefix.size());
 		REQUIRE_FALSE(node.empty());
 		editor.Context().SetInspectedAsset(graph);
 		editor.Layer->GetPanels().Focus(AnimationGraphPanels::c_Graph);
@@ -342,7 +500,10 @@ TEST_SUITE("Editor.UI.BlenderActions")
 		blender.RightClick(ImVec2((rect.first.x + rect.second.x) * 0.5f, rect.first.y + ImGui::GetFontSize() * 0.5f));
 		CHECK(GetText("AnimationGraph.Menu.Header") == node);
 		CHECK(IsEnabled("AnimationGraph.Menu.Play"));
+		const int64_t before = ReadAsked(blender.GetFolder()).value().value("id", int64_t(0));
 		REQUIRE(editor.Click("AnimationGraph.Menu.EditInBlender"));
-		REQUIRE(blender.Wait([&]() { return FileSystem::Exists(BlenderWindow::GetDirectory()) && !editor.Context().GetBlenderBridge().IsBusy(); }));
+		const std::filesystem::path folder = blender.GetFolder();
+		REQUIRE(blender.Wait([&]() { return ReadAsked(folder).value_or(nlohmann::json::object()).value("id", int64_t(0)) > before && !editor.Context().GetBlenderBridge().IsBusy(); }));
+		CHECK(ReadAsked(blender.GetFolder()).value()["clip"] == key);
 	}
 }
