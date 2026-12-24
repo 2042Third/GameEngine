@@ -327,7 +327,7 @@ on an Apple M2 Max with MoltenVK 1.4.2 (Homebrew), where every test of the `gpu`
 - **Tight limits**: 31 storage buffers per shader stage and 32 KiB of compute shared memory, and 16 samplers per stage.
   The scene set uses 14 storage buffers (the reflection probes', the rooms' and the lights' shapes among them), 9 samplers and the
   scene-color copy, the rect lights' table, the local shadow atlas's depth ranges, the area shadow masks and the rect lights'
-  back faces and the rooms' light by place as more sampled images (SRV 19, 56, 58, 59, 60, 87), the GPU culling's layout 23
+  back faces and the rooms' light by place as more sampled images (SRV 19, 56, 58, 59, 60, 89), the GPU culling's layout 23
   storage buffers (the local shadow views' among them): a new binding counts against these.
 - **Bindless tables**: the descriptor set support query rejects any set beyond `maxPerSetDescriptors` (1,212), also
   update-after-bind sets within the update-after-bind limits (a million sampled images), and MoltenVK samples every slot
@@ -10570,7 +10570,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   - *What the grid cannot hold.* Detail finer than a sixteenth of the box (an eighth of its height): the ceiling beside the
     windows of a 24 m hall shows soft scallops.
   - *How it is drawn.* The conversion copies the points, and the center's six values in a row of their own, into a 3D texture
-    (`IBL/RoomLight.comp`, SRV 87, 108 KiB a slot). `GetRoomLight` blends the light of the normal's three axes by their
+    (`IBL/RoomLight.comp`, SRV 89, 108 KiB a slot). `GetRoomLight` blends the light of the normal's three axes by their
     squares, at the surface's place (P) and at the center (C), and takes the irradiance cube's light E, which is exact there
     for every direction:
 
@@ -10856,7 +10856,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   where rejected candidates cost.
 - Bindings: scene-set SRV 9 is the cube array and SRV 53 the irradiance cube array (each a one-slot black cube array,
   `Renderer::GetBlackCubeArrayTexture`, without probes in view; the device's `imageCubeArray` is required, "Building"),
-  SRV 87 the rooms' light by place (a 3D texture, `Renderer::GetBlack3DTexture` without probes in view)
+  SRV 89 the rooms' light by place (a 3D texture, `Renderer::GetBlack3DTexture` without probes in view)
   and SRV 10 the probe buffer (`RenderData::ReflectionProbeBuffer`, 1.3 KB made with the renderer: the frame's list with
   camera-relative centers, written by the CPU only when it has probes or the previous upload had some). Compute passes
   with layouts of their own reuse register numbers of the scene layout (t53 is `GI/VoxelInject`'s `u_GIEmission`): a
