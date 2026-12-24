@@ -110,6 +110,13 @@ namespace
 			return Run("component.get", { { "entity", entity }, { "component", "ReflectionProbe" } })["values"]["Capture"].get<std::string>();
 		}
 
+		// The probe's room light by place, or empty without one.
+		std::string GetRoomLight(const std::string& entity)
+		{
+			const nlohmann::json value = Run("component.get", { { "entity", entity }, { "component", "ReflectionProbe" } })["values"]["RoomLight"];
+			return value.is_string() ? value.get<std::string>() : std::string();
+		}
+
 		// The files under a folder of the project (recursively; 0 when it does not exist): what bakes write and trash.
 		size_t CountFiles(const std::filesystem::path& folder) const
 		{
@@ -1041,7 +1048,13 @@ TEST_SUITE("GPU.Editor.Lighting")
 		CHECK(harness.GetCapture(probe) == baked);
 		CHECK(harness.GetCapture(outdoors) == bakedOutdoors);
 		CHECK(harness.Context.GetUndoStack().GetPosition() == steps + 2);
-		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == 4); // Two captures and their .meta files
+		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == 6); // Two captures, the room's light, and their .meta files
+		// The room's light by place comes with its capture; the probe outdoors has none.
+		const std::string light = harness.GetRoomLight(probe);
+		CHECK(FindProbe(bake, probe)["roomLight"]["asset"] == light);
+		CHECK(FindProbe(bake, probe)["roomLight"]["path"] == "Lighting/Room/" + probe + " light.hdr");
+		CHECK(FindProbe(bake, outdoors)["roomLight"].is_null());
+		CHECK(harness.GetRoomLight(outdoors) != light);
 		CHECK(harness.CountFiles(harness.GetTrash()) == trashed);
 		const float fitted = MeasureRoomWalls(harness);
 		CAPTURE(open);
@@ -1055,8 +1068,26 @@ TEST_SUITE("GPU.Editor.Lighting")
 		const float again = MeasureRoomWalls(harness);
 		CAPTURE(again);
 		CHECK(std::abs(again - fitted) < 0.05f);
+		// The earlier bake's two files went to the trash together, and come back together.
+		const std::string anotherLight = harness.GetRoomLight(probe);
+		CHECK(anotherLight != light);
+		CHECK(FindProbe(more, probe)["roomLight"]["asset"] == anotherLight);
+		CHECK(FindProbe(more, probe)["trashed"] == true);
+		CHECK_FALSE(FileSystem::Exists(harness.GetAssetPath("Lighting/Room/" + probe + " light.hdr")));
+		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == 6);
 		harness.Run("edit.undo");
 		CHECK(harness.GetCapture(probe) == baked);
+		CHECK(harness.GetRoomLight(probe) == light);
+		CHECK(FileSystem::Exists(harness.GetAssetPath("Lighting/Room/" + probe + " light.hdr")));
+		// No room any more: a bake leaves it no light by place, the earlier bake's goes with its capture.
+		harness.Run("component.set", { { "entity", probe }, { "component", "ReflectionProbe" }, { "values", { { "Room", false } } } });
+		const nlohmann::json unroomed = harness.Bake({ { "entities", { probe } } });
+		CHECK(FindProbe(unroomed, probe)["roomLight"].is_null());
+		CHECK(harness.GetRoomLight(probe) != light);
+		CHECK_FALSE(FileSystem::Exists(harness.GetAssetPath("Lighting/Room/" + probe + " light.hdr")));
+		harness.Run("edit.undo");
+		harness.Run("edit.undo");
+		CHECK(harness.GetRoomLight(probe) == light);
 
 		// Undo takes the session back at once (the probes as before it, the files gone), then the fit; redo brings them back.
 		harness.Run("edit.undo");
@@ -1066,7 +1097,8 @@ TEST_SUITE("GPU.Editor.Lighting")
 		harness.Run("edit.redo");
 		CHECK(harness.GetCapture(probe) == baked);
 		CHECK(harness.GetCapture(outdoors) == bakedOutdoors);
-		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == 4);
+		CHECK(harness.GetRoomLight(probe) == light);
+		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == 6);
 		harness.Run("edit.undo");
 		harness.Run("edit.undo");
 		CHECK(harness.Context.GetUndoStack().GetPosition() == steps);

@@ -116,6 +116,7 @@ strata_add_shaders(Strata_Renderer
 		IBL/Irradiance.comp
 		IBL/Prefilter.comp
 		IBL/ProbeIrradiance.comp
+		IBL/RoomLight.comp
 		IBL/BRDFLut.comp
 		Effects/GTAO.comp
 		Effects/AODenoise.comp

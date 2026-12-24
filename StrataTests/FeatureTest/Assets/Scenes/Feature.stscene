@@ -7505,12 +7505,14 @@
 						"Name": "Room Without Haze"
 					},
 					"ReflectionProbe": {
+						"Capture": "F7A000000000000F",
 						"Extents": [
 							3,
 							2,
 							3
 						],
-						"Room": true
+						"Room": true,
+						"RoomLight": "F7A00000000E6002"
 					},
 					"Transform": {
 						"Rotation": [

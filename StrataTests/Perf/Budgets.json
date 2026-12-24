@@ -292,6 +292,8 @@
 	"PerfGPU.Renderer.AtmosphereSunMovingMaxFrameHighGPU": { "Unit": "ms", "Provisional": true, "Target": 2.159 },
 	"PerfGPU.Renderer.ReflectionProbes16": { "Measured": 0.2612, "Budget": 0.3918, "Unit": "ms" },
 	"PerfGPU.Renderer.ReflectionProbes16GPU": { "Measured": 1.453, "Budget": 2.179, "Unit": "ms" },
+	"PerfGPU.Renderer.RoomLights16": { "Unit": "ms", "Provisional": true },
+	"PerfGPU.Renderer.RoomLights16GPU": { "Unit": "ms", "Provisional": true },
 	"PerfGPU.Renderer.SSR": { "Measured": 0.2483, "Budget": 0.3072, "Unit": "ms" },
 	"PerfGPU.Renderer.SSRGPU": { "Measured": 1.529, "Budget": 2.293, "Unit": "ms" },
 	"PerfGPU.Renderer.Post4K": { "Measured": 0.2439, "Budget": 0.25, "Unit": "ms" },

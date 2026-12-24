@@ -112,6 +112,8 @@ namespace
 		std::vector<float> All[3][2];
 		std::vector<float> Walls[3][2];
 		std::vector<float> Floor[3][2];
+		std::vector<std::string> ProbeFaces; // The faces shown with GI off, from either place, and their medians
+		std::vector<float> ProbeFaceMedians;
 	};
 
 	AuditMeasure MeasureAuditRoom(Scene& scene, SceneTestAssets& assets, const AuditRoom& room, const std::string& roomName)
@@ -123,7 +125,7 @@ namespace
 		const std::vector<AuditPoint> points = GetAuditPoints(*tracer, room);
 		REQUIRE(points.size() >= 100);
 		REQUIRE(room.Probe);
-		BakeProbe(scene, assets, room.Probe, c_AuditBakes);
+		const uint32_t bakes = BakeProbe(scene, assets, room.Probe);
 
 		const SceneCamera cameras[2] = { MeasureCamera(room.NearCamera, room.CameraTarget, 70.0f, c_AuditSize),
 			MeasureCamera(room.FarCamera, room.CameraTarget, 70.0f, c_AuditSize) };
@@ -167,7 +169,7 @@ namespace
 
 		AuditMeasure measure;
 		measure.Text = fmt::format("{}: {} points of {} triangles, {} shown, the probe baked {} times", roomName, points.size(), tracer->GetTriangleCount(),
-			shown.size(), c_AuditBakes);
+			shown.size(), bakes);
 		const char* faceNames[] = { "north wall", "south wall", "west wall", "east wall", "floor", "ceiling" };
 		for (uint32_t light = 0; light < 3; light++)
 		{
@@ -201,8 +203,15 @@ namespace
 				measure.Text += fmt::format("\n{}, from {} m:", c_AuditLightNames[light], camera == 0 ? "3.5" : "11.5");
 				for (size_t face = 0; face < 6; face++)
 				{
-					if (!byFace[face].empty())
-						measure.Text += "\n  " + FormatRatioStatistics(faceNames[face], GetRatioStatistics(byFace[face]));
+					if (byFace[face].empty())
+						continue;
+					const RatioStatistics statistics = GetRatioStatistics(byFace[face]);
+					measure.Text += "\n  " + FormatRatioStatistics(faceNames[face], statistics);
+					if (light == static_cast<uint32_t>(AuditLight::GIOff))
+					{
+						measure.ProbeFaces.push_back(fmt::format("{} from {} m", faceNames[face], camera == 0 ? "3.5" : "11.5"));
+						measure.ProbeFaceMedians.push_back(statistics.Median);
+					}
 				}
 				measure.Text += "\n  " + FormatRatioStatistics("walls", GetRatioStatistics(measure.Walls[light][camera]));
 			}
@@ -414,18 +423,20 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 	TEST_CASE("The audit rooms with their fitted probes against the triangle tracer")
 	{
 		// Each room's walls (the far one from 3.5 m; it, and the side walls beyond, from 11.5 m) and floor, in the three lights.
-		// 0.9.0 measures the field at a third (the ruin) and a fifth (Room 1) of the reference from 3.5 m, and the probe baked
-		// without GI at twice and four times it; from 11.5 m the far wall lies beyond High's field (7.5 m at full weight and a 2 m
-		// fade around the camera), so GI on there is the probe's light. The bounds hold those values (gate line 9 asks within one
-		// stop of the reference and of GI off). The floor in the field alone (the gi view) from 3.5 m reads 0.33 in the ruin and
+		// 0.9.0 measures the field at a third (the ruin) and a fifth (Room 1) of the reference from 3.5 m; from 11.5 m the far
+		// wall lies beyond High's field (7.5 m at full weight and a 2 m fade around the camera), so GI on there is the probe's
+		// light. The bounds hold those values. The floor in the field alone (the gi view) from 3.5 m reads 0.33 in the ruin and
 		// 0.24 in Room 1, as the walls do; bounded at about 0.9 of it.
+		// The probe alone (GI off) lights the walls and the floor within 1.4 times the reference (0.11's goal; measured 1.06 to
+		// 1.21), and each face by itself within 1.6 (0.95 to 1.16 in the ruin, 1.10 to 1.44 in Room 1, the window's own wall
+		// last). Until 0.11 the whole room took the light of its middle, from bakes that had not settled: the far walls read 2.02
+		// and 4.21; settled, the wall across from Room 1's window read 3.3 and its ceiling 0.5 (DeveloperGuide "Reflections", A
+		// room's light by place).
 		struct Bounds
 		{
 			float MinNearWalls;    // GI on from 3.5 m: the walls' median ratio at least
 			float MinNearFloor;    // and the floor's
 			float MinFieldFloor;   // The field from 3.5 m (the gi view): the floor's median at least
-			float MaxFarWalls;     // GI on from 11.5 m: the walls' median at most
-			float ProbeWalls[2];   // GI off from 3.5 m: the walls' median within
 		};
 		const auto check = [](const AuditMeasure& measure, const Bounds& bounds)
 		{
@@ -435,7 +446,6 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 			const RatioStatistics nearFloor = GetRatioStatistics(measure.Floor[on][0]);
 			const RatioStatistics fieldFloor = GetRatioStatistics(measure.Floor[static_cast<uint32_t>(AuditLight::Field)][0]);
 			const RatioStatistics farWalls = GetRatioStatistics(measure.Walls[on][1]);
-			const RatioStatistics probeWalls = GetRatioStatistics(measure.Walls[off][0]);
 			CHECK(nearWalls.Count >= 100);
 			CHECK(nearFloor.Count >= 20);
 			CHECK(farWalls.Count >= 100);
@@ -443,9 +453,27 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 			CHECK(nearFloor.Median >= bounds.MinNearFloor);
 			CHECK(fieldFloor.Count >= 20);
 			CHECK(fieldFloor.Median >= bounds.MinFieldFloor);
-			CHECK(farWalls.Median <= bounds.MaxFarWalls);
-			CHECK(probeWalls.Median >= bounds.ProbeWalls[0]);
-			CHECK(probeWalls.Median <= bounds.ProbeWalls[1]);
+			constexpr float c_MaxProbeRatio = 1.4f;
+			constexpr float c_MaxProbeFaceRatio = 1.6f;
+			CHECK(farWalls.Median <= c_MaxProbeRatio);
+			for (uint32_t camera = 0; camera < 2; camera++)
+			{
+				CAPTURE(camera);
+				for (const std::vector<float>* surfaces : { &measure.Walls[off][camera], &measure.Floor[off][camera] })
+				{
+					const RatioStatistics probe = GetRatioStatistics(*surfaces);
+					CHECK(probe.Count >= 20);
+					CHECK(probe.Median <= c_MaxProbeRatio);
+					CHECK(probe.Median >= 1.0f / c_MaxProbeRatio);
+				}
+			}
+			CHECK(measure.ProbeFaces.size() >= 7); // From 11.5 m every face but the wall behind the camera
+			for (size_t face = 0; face < measure.ProbeFaces.size(); face++)
+			{
+				CAPTURE(measure.ProbeFaces[face]);
+				CHECK(measure.ProbeFaceMedians[face] <= c_MaxProbeFaceRatio);
+				CHECK(measure.ProbeFaceMedians[face] >= 1.0f / c_MaxProbeFaceRatio);
+			}
 		};
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
@@ -462,7 +490,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 			// GI-1's measures of the characters (the plan): the reference where they stand, for the field's irradiance there.
 			text += DescribeReferenceAt(*tracer, "a skeleton inside the ruin (Skeleton (2))", { -3.0f, 1.0f, -22.0f });
 			text += DescribeReferenceAt(*tracer, "the knight at its start, outside", { 0.0f, 1.0f, 8.0f });
-			check(measure, { 0.30f, 0.30f, 0.29f, 2.3f, { 1.75f, 2.15f } });
+			check(measure, { 0.30f, 0.30f, 0.29f });
 		}
 		{
 			SceneTestAssets assets;
@@ -470,7 +498,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 			const AuditRoom room = BuildPuzzleRoom(scene, assets);
 			const AuditMeasure measure = MeasureAuditRoom(scene, assets, room, "\nthe puzzle's Room 1");
 			text += measure.Text;
-			check(measure, { 0.20f, 0.21f, 0.21f, 5.0f, { 3.65f, 4.45f } });
+			check(measure, { 0.20f, 0.21f, 0.21f });
 		}
 		MESSAGE(text);
 		CHECK(gpu.GetNewErrorCount() == 0);
@@ -485,14 +513,14 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 		// through its doorway and window at a fifth of the tracer's (research/gi-wave10.md, P2: the merge's parallax; wave 10's
 		// bent merge took the characters to 0.75 and 0.54 and was not kept: Docs/DeveloperGuide.md, "Global illumination", The
 		// bent merge, tried and not kept); the never-black floor leaves it as it was.
-		// Measured (medians against the tracer): the knight's place 0.36 in the field, 0.35 with GI on and 0.88 with GI off; the
-		// skeleton's 0.28, 0.27 and 1.75. Each is bounded at about 0.9 of its own measure.
+		// Measured (medians against the tracer): the knight's place 0.36 in the field, 0.35 with GI on and 0.93 with GI off; the
+		// skeleton's 0.28, 0.27 and 0.99. The field's are bounded at about 0.9 of its own measure.
 		// Moving (MeasureMovingCharacter: the sphere in the dynamic layer, an oriented box, as a walking character is; the
 		// audit's are skinned, which this does not measure): the knight's place 0.32 and the skeleton's 0.27 with GI on, so the
 		// movers' boxes add 0.03 of the reference to "characters dark" at the knight's place and none at the skeleton's (GI-3's
 		// movers' shapes); bounded at about 0.9 of the measure.
 		// The specular: GI changes none today (the forward join keeps the specular light, Scene/Forward.frag.slang), so GI on
-		// over GI off is 1.00 at both places (30.3 and 19.1 nits) by design: c_MaxSpecularChange guards later joins (a stop is
+		// over GI off is 1.00 at both places (25.2 and 9.8 nits) by design: c_MaxSpecularChange guards later joins (a stop is
 		// the plan's line; a few percent shows a change long before it).
 		constexpr float c_MinKnight = 0.31f;
 		constexpr float c_MinSkeleton = 0.24f;
@@ -511,7 +539,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 		const Entity knightEntity = AddCharacter(scene, assets, knight);
 		const Entity skeletonEntity = AddCharacter(scene, assets, skeleton);
 		REQUIRE(room.Probe);
-		BakeProbe(scene, assets, room.Probe, c_AuditBakes);
+		BakeProbe(scene, assets, room.Probe);
 		std::string error;
 		const std::optional<TriangleTracer> tracer = TriangleTracer::Build(scene, &error);
 		INFO(error);

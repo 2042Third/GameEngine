@@ -343,6 +343,8 @@ section's **Bake Reflection Probes** bakes every probe until settled (`lighting.
   the wall's thickness, and a doorway's sides, take the room's light. It then sets a blend distance small enough that
   the probe lights the walls', floor's and ceiling's surfaces fully, and turns on Box Projection and **Room**. It finds the walls
   past windows, doorways and furniture in the way. A wall made of a plane (no far side) gets the face just beyond it.
+  Where the outside of a closed door looks black from the yard, move the box's face there to the middle of the door
+  (Extents and Translation) and bake again: the door's outside then takes the light of the yard.
   It refuses where a direction meets nothing within 50 m ("Not a closed room": for a yard or a hall without a roof, add
   an Empty, give it a Reflection Probe with Add Component and size its box yourself), where it meets only steep slopes
   (a pitched roof: size the box yourself, or turn the probe to face them) and where the probe stands inside a wall or
@@ -365,8 +367,13 @@ section's **Bake Reflection Probes** bakes every probe until settled (`lighting.
     probe's Inspector section shows the same line. If the fog in there is what you want, leave the line be: nothing else
     asks. Agents use `lighting.keepHazeOut`.
   - The probe's picture was taken with the haze in it, so bake the room again afterwards (**Bake**, also on the toast that
-    follows Keep It Out). In a project made
-    with 0.10.0, bake once more after you have updated to 0.11.0: its other changes to interior light reach the pictures then too.
+    follows Keep It Out).
+- **Bake rooms made before 0.11.0 again.** Until 0.11.0 every wall of a room took the light of its middle, so the wall
+  across from a window was up to three times too bright and the ceiling too dark. A bake now also works out how much light
+  each place of the room gets, and keeps it in the probe's **Room Light** (a small texture beside the picture, `<probe>
+  light.hdr`). A room baked earlier looks as it did until then. Room Light needs **Room**, which rooms from 0.10.0 have
+  off, and **Box Projection** on: **Fit to Room** turns both on and bakes. A room that has them on without a Room Light says
+  "Baked before 0.11: bake again" in its Inspector section. Bake again, too, when you move or resize the box.
 - **Bake until settled** starts the probe's picture from black and bakes again, each bake adding the light that bounces
   once more around the room, until no part of the picture changes by 1% or more, at most eight times; pale rooms take
   the most. The bakes in between stay in memory: the view keeps the probe's earlier light until the last bake is done,
@@ -379,9 +386,10 @@ section's **Bake Reflection Probes** bakes every probe until settled (`lighting.
   room with a large opening is brighter than a closed one, as it is in life.
 - **Two rooms through a doorway**: each Room Probe's box reaches to the far side of the wall between them, so the boxes
   overlap across the wall's thickness and the doorway changes from one room's light to the other's within it.
-- **One probe lights a room as it is seen from the room's middle**: from everywhere in the room, the light comes from the
-  picture the probe took there. In a long room or an L-shaped one, or a room whose one end is lit by a window and the
-  other not, Fit to Room fits each probe to the whole room (the walls most of its rays meet), so give each part its own
+- **One probe suits a room you can see all of from its middle.** Each place of the box gets its own light, but only from
+  what the probe sees from where it stands: an alcove behind a corner, the far leg of an L-shaped room or the room behind a
+  thick pillar gets light as if the corner were not there, and reflections show the picture from the middle everywhere. For
+  such rooms, and very long ones, give each part its own
   probe and size the boxes by hand: each box covers its part and reaches about a meter into the next, with a Blend
   Distance of about half a meter, so the light changes over that meter where they overlap (the smaller box wins there).
 - **Lamps show a pool of light** where their light outshines the room's light from the probe: a lamp's light falls off

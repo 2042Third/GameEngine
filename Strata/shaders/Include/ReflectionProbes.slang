@@ -17,7 +17,7 @@ struct ReflectionProbeData
 	float4 AxisX;       // The box's unit axes in world space, w: its half extent along each (meters)
 	float4 AxisY;
 	float4 AxisZ;
-	float4 Parameters;  // x: intensity, y: 1 for box-projected lookups, z: its slot of the cube array
+	float4 Parameters;  // x: intensity, y: 1 for box-projected lookups, z: its slot of the cube array, w: 1 for a room lit by place
 };
 
 struct ReflectionProbeBuffer
@@ -38,6 +38,12 @@ TextureCubeArray<float4> u_ReflectionProbeCubes : register(t9);
 // force; sampled through u_LinearClampSampler. t53 is the scene layout's: compute passes with layouts of their own reuse the
 // number (GI/VoxelInject's u_GIEmission), so a shader that includes this file binds nothing else at t53.
 TextureCubeArray<float4> u_ReflectionProbeIrradiance : register(t53);
+
+// The rooms' baked light by place (IBL/RoomLight.comp): per slot a grid of points across the probe's box, each holding how much the
+// irradiance over pi there differs from the center's, for the six directions along the box's axes. The directions lie side by
+// side along the width (+X, -X, +Y, -Y, +Z, -Z), the slots behind each other along the depth.
+Texture3D<float4> u_RoomLight : register(t87);
+#define ST_ROOM_LIGHT_GRID float3(16.0, 8.0, 16.0) // RenderData::c_RoomLightGrid
 
 // One bilinear tap of a slot's irradiance cube at a point of a face's texel grid (texel centers at integers, the face's
 // plane extended past its edges: the cube's seamless filter takes the tap to the neighboring face there).
@@ -102,6 +108,30 @@ float3 EvaluateProbeIrradiance(uint slot, float3 normal)
 		+ SampleProbeIrradianceTexel(layer, major, axisU, axisV, float2(tap0.x, tap1.y), size) * (weight0.x * weight1.y)
 		+ SampleProbeIrradianceTexel(layer, major, axisU, axisV, float2(tap1.x, tap1.y), size) * (weight1.x * weight1.y);
 	return max(irradiance, float3(0.0));
+}
+
+// What a surface at `local` (the box's frame) facing `normal` receives more or less than one at the box's center. A direction
+// between the axes takes its three axes' differences by its squared components, which add up to 1, so the difference turns
+// smoothly and is each axis's own on the surfaces that face it: walls, floors and ceilings.
+float3 GetRoomLight(ReflectionProbeData probe, float3 local, float3 normal)
+{
+	uint width, height, depth;
+	u_RoomLight.GetDimensions(width, height, depth);
+	float3 grid = ST_ROOM_LIGHT_GRID;
+	float3 extents = float3(probe.AxisX.w, probe.AxisY.w, probe.AxisZ.w);
+	// Never past the outermost points' centers: the next texel is another direction's or another slot's.
+	float3 cell = clamp((local / extents * 0.5 + 0.5) * grid, float3(0.5), grid - 0.5);
+	float3 facing = float3(dot(normal, probe.AxisX.xyz), dot(normal, probe.AxisY.xyz), dot(normal, probe.AxisZ.xyz));
+	float3 size = float3(float(width), float(height), float(depth));
+	float slotDepth = floor(probe.Parameters.z + 0.5) * grid.z;
+	float3 light = float3(0.0);
+	for (uint axis = 0u; axis < 3u; axis++)
+	{
+		float direction = float(axis * 2u) + (facing[axis] < 0.0 ? 1.0 : 0.0);
+		float3 texel = float3(direction * grid.x + cell.x, cell.y, slotDepth + cell.z);
+		light += u_RoomLight.SampleLevel(u_LinearClampSampler, texel / size, 0.0).rgb * (facing[axis] * facing[axis]);
+	}
+	return light;
 }
 
 // A camera-relative position in the box's own frame (meters along its axes, from its center).
@@ -170,6 +200,8 @@ ProbeLight EvaluateReflectionProbes(float3 relativePosition, float3 normal, floa
 		float3 lookup = GetProbeLookup(probe, local, reflected);
 		float3 radiance = u_ReflectionProbeCubes.SampleLevel(u_LinearClampSampler, float4(lookup, slot), roughness * (ST_REFLECTION_PROBE_MIPS - 1.0)).rgb;
 		float3 irradiance = EvaluateProbeIrradiance(uint(slot + 0.5), normal);
+		if (probe.Parameters.w > 0.5)
+			irradiance = max(irradiance + GetRoomLight(probe, local, normal), float3(0.0));
 		light.Irradiance += irradiance * probe.Parameters.x * share;
 		light.Radiance += radiance * probe.Parameters.x * share;
 		light.Weight += share;

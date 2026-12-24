@@ -1138,24 +1138,38 @@ TEST_SUITE("PerfGPU.Renderer")
 		SceneRenderer renderer(Perf::MeasuredRendererSpecification());
 		renderer.SetViewportSize(c_Width, c_Height);
 		const SceneCamera camera = GridView(c_Count);
-		for (int frame = 0; frame < 32 && renderer.GetStats().ReflectionProbes < c_ProbesPerSide * c_ProbesPerSide; frame++)
-			REQUIRE(renderer.Render(scene, camera));
-		REQUIRE(renderer.GetStats().ReflectionProbes == c_ProbesPerSide * c_ProbesPerSide);
 		const bool measuresGPU = Perf::MeasuresGPU();
-		std::vector<std::string> keys = { "PerfGPU.Renderer.ReflectionProbes16" };
-		if (measuresGPU)
-			keys.push_back("PerfGPU.Renderer.ReflectionProbes16GPU");
-		Perf::CheckBudgetsConfirmed(keys, [&]
+		const auto measure = [&](const std::string& key, const char* name)
 		{
-			const Perf::FrameMeasurement measurement = MeasureRender(gpu, renderer, scene, camera, "100k cubes under 16 reflection probes");
-			CHECK(GetDrawnCounts(renderer).Instances == c_Count);
-			CHECK(renderer.GetStats().ReflectionProbes == c_ProbesPerSide * c_ProbesPerSide);
-			CHECK(renderer.GetStats().ReflectionProbeConversions == 0);
-			Perf::MetricValues values { { "PerfGPU.Renderer.ReflectionProbes16", measurement.CPU.MedianMs } };
+			// The first frame asks for the captures; then a conversion or two a frame.
+			REQUIRE(renderer.Render(scene, camera));
+			for (int frame = 0; frame < 32 && renderer.GetStats().ReflectionProbes < c_ProbesPerSide * c_ProbesPerSide; frame++)
+				REQUIRE(renderer.Render(scene, camera));
+			REQUIRE(renderer.GetStats().ReflectionProbes == c_ProbesPerSide * c_ProbesPerSide);
+			std::vector<std::string> keys = { key };
 			if (measuresGPU)
-				values.emplace("PerfGPU.Renderer.ReflectionProbes16GPU", Perf::MeasureGPU(measurement));
-			return values;
-		});
+				keys.push_back(key + "GPU");
+			Perf::CheckBudgetsConfirmed(keys, [&]
+			{
+				const Perf::FrameMeasurement measurement = MeasureRender(gpu, renderer, scene, camera, name);
+				CHECK(GetDrawnCounts(renderer).Instances == c_Count);
+				CHECK(renderer.GetStats().ReflectionProbes == c_ProbesPerSide * c_ProbesPerSide);
+				CHECK(renderer.GetStats().ReflectionProbeConversions == 0);
+				Perf::MetricValues values { { key, measurement.CPU.MedianMs } };
+				if (measuresGPU)
+					values.emplace(key + "GPU", Perf::MeasureGPU(measurement));
+				return values;
+			});
+		};
+		measure("PerfGPU.Renderer.ReflectionProbes16", "100k cubes under 16 reflection probes");
+		// The same probes as rooms lit by place (ReflectionProbeComponent::RoomLight): three more lookups a probe and pixel.
+		const AssetHandle roomLight = assets.Add(CreateRoomLight([](const glm::vec3& place, uint32_t) { return glm::vec3(1.0f + 0.3f * place.x); }), "RoomLight");
+		for (auto [entity, component] : scene.GetRegistry().view<ReflectionProbeComponent>().each())
+		{
+			component.Room = true;
+			component.RoomLight = roomLight;
+		}
+		measure("PerfGPU.Renderer.RoomLights16", "100k cubes in 16 rooms lit by place");
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -1193,6 +1207,7 @@ TEST_SUITE("PerfGPU.Renderer")
 			specification.Wrap = TextureWrap::Clamp;
 			return Texture::Create(specification, std::move(mips));
 		};
+		const AssetHandle roomLight = assets.Add(CreateRoomLight([](const glm::vec3& place, uint32_t) { return glm::vec3(1.0f + 0.3f * place.x); }), "RoomLight");
 		Scene scene("ProbeConversions");
 		Perf::AddCameraAndLight(scene);
 		for (int index = 0; index < c_Probes; index++)
@@ -1202,6 +1217,9 @@ TEST_SUITE("PerfGPU.Renderer")
 			ReflectionProbeComponent& component = probe.AddComponent<ReflectionProbeComponent>();
 			component.Capture = assets.Add(createCapture(0.2f + 0.1f * static_cast<float>(index)), "Capture");
 			component.Extents = glm::vec3(1.4f);
+			// A room's light by place is converted with its capture: the costlier kind of conversion.
+			component.Room = true;
+			component.RoomLight = roomLight;
 		}
 		const SceneCamera camera = LookAt(glm::vec3(0.0f, 2.0f, 14.0f), glm::vec3(0.0f), static_cast<float>(c_Width) / static_cast<float>(c_Height));
 		const bool measuresGPU = Perf::MeasuresGPU();

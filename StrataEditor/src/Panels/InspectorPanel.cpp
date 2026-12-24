@@ -1866,6 +1866,20 @@ namespace Strata
 			if (!running)
 				running = ProbeBake::FindRunningBake(entity.GetUUID());
 		}
+		const bool stale = std::any_of(entities.begin(), entities.end(),
+			[](Entity entity) { return ProbeBake::LacksRoomLight(entity.GetComponent<ReflectionProbeComponent>()); });
+		if (stale && !running)
+		{
+			const char* text = "Baked before 0.11: bake again";
+			ImGui::TextColored(UI::GetThemeColors().Info, "%s", Icons::Aperture);
+			ImGui::SameLine();
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextUnformatted(text);
+			ImGui::PopTextWrapPos();
+			UI::ItemTooltip("This bake has no Room Light (it was made before 0.11, or before Room and Box Projection were on), so every wall is "
+				"lit like the room's middle. Bake gives each wall the light of where it stands");
+			UI::ItemProbe::Record("Inspector.ReflectionProbe.Stale", true, 0, text);
+		}
 		const char* busy = playing ? "Stop playing to bake: the bake renders the edited scene" : "Baking: wait until the bake finishes";
 		ImGui::BeginDisabled(playing || running.has_value());
 		const nlohmann::json probes = ToJson(entities);

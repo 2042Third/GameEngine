@@ -1404,8 +1404,20 @@
 					"Min": 0.0,
 					"Name": "Room",
 					"Speed": 0.0,
-					"Tooltip": "Keeps outdoor haze and fog out: the sky's Aerial Perspective and the Height Fog stop at the box's faces, so a closed room is as clear as its own air, and through its windows the view outside stays hazy. Works without a bake; bake again after changing it, so that the capture has no haze either. Fit to Room turns it on; leave it off for a probe that stands outdoors",
+					"Tooltip": "Keeps outdoor haze and fog out: the sky's Aerial Perspective and the Height Fog stop at the box's faces, so a closed room is as clear as its own air, and through its windows the view outside stays hazy. Works without a bake; bake again after changing it, so that the capture has no haze either and each wall takes its own light (Room Light). Fit to Room turns it on; leave it off for a probe that stands outdoors",
 					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 6,
+					"DisplayName": "Room Light",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "RoomLight",
+					"Speed": 0.0,
+					"Tooltip": "The room's light by place: how much light each part of the box gets, so that the wall across from a window is not lit like the room's middle. Bake writes one for a probe with Room and Box Projection on",
+					"Type": "Asset"
 				}
 			]
 		},

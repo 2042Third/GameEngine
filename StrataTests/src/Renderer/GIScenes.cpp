@@ -492,6 +492,7 @@ namespace Strata::Tests
 			probe.Extents = 0.5f * (room.BoxMaximum - room.BoxMinimum);
 			probe.BlendDistance = room.BlendDistance;
 			probe.BoxProjection = true;
+			probe.Room = true; // As Fit to Room sets it
 			return entity;
 		}
 

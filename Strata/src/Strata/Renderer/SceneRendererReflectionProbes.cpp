@@ -27,7 +27,8 @@
 // smaller box). A capture (an equirectangular HDR texture asset) is requested
 // through the frame's resolve cache, held whole in the texture streamer until it is converted (TextureStreamer::Hold: nothing
 // draws it, so nothing else would raise its levels), then converted on the GPU into a slot: a cube with its levels, filtered
-// into the slot's prefiltered levels as the sky's environment is, and integrated into the slot's irradiance cube. The
+// into the slot's prefiltered levels as the sky's environment is, and integrated into the slot's irradiance cube; a room
+// probe's baked light by place (ReflectionProbeComponent::RoomLight) goes with its capture into the same slot. The
 // slot keeps it while the scene shows (the probe cache: a third cache besides the environment's and the glyph atlases' that
 // keeps what assets became across frames), so the texture drops to its mip tail again.
 
@@ -63,6 +64,7 @@ namespace Strata
 			float BlendDistance = 0.0f;
 			float Intensity = 0.0f;
 			bool BoxProjection = true;
+			AssetHandle RoomLight = 0; // A closed room's light by place, which lights its box's surfaces where they are; 0: none
 		};
 
 		ReflectionProbeOrder::Rank GetRank(const ProbeCandidate& candidate)
@@ -87,6 +89,11 @@ namespace Strata
 		return m_ReflectionProbes ? m_ReflectionProbes->Irradiance.Get() : Renderer::GetBlackCubeArrayTexture();
 	}
 
+	nvrhi::ITexture* SceneRenderer::GetBoundRoomLight() const
+	{
+		return m_ReflectionProbes ? m_ReflectionProbes->RoomLight.Get() : Renderer::GetBlack3DTexture();
+	}
+
 	void SceneRenderer::ReleaseReflectionProbeState(std::optional<ReflectionProbeState>& state)
 	{
 		if (!state)
@@ -96,6 +103,7 @@ namespace Strata
 		released.emplace_back(state->Array.Get());
 		released.emplace_back(state->Scratch.Get());
 		released.emplace_back(state->Irradiance.Get());
+		released.emplace_back(state->RoomLight.Get());
 		Renderer::ReleaseDeferred(std::move(released));
 		state.reset();
 	}
@@ -150,6 +158,26 @@ namespace Strata
 				return false;
 			}
 		}
+		if (!m_RoomLightPipeline)
+		{
+			nvrhi::BindingLayoutDesc layoutDesc;
+			layoutDesc.visibility = nvrhi::ShaderType::Compute;
+			layoutDesc.bindings = {
+				nvrhi::BindingLayoutItem::Texture_SRV(0),
+				nvrhi::BindingLayoutItem::Texture_UAV(0),
+				nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::RoomLightParameters))
+			};
+			m_RoomLightLayout = m_Device->createBindingLayout(layoutDesc);
+			nvrhi::ComputePipelineDesc desc;
+			desc.CS = Renderer::GetShaderLibrary().Get("IBL/RoomLight.comp");
+			desc.bindingLayouts = { m_RoomLightLayout };
+			m_RoomLightPipeline = desc.CS && m_RoomLightLayout ? m_Device->createComputePipeline(desc) : nullptr;
+			if (!m_RoomLightPipeline)
+			{
+				m_Errors.Report("failed to create the room probes' light pipeline; the scene is lit without its probes");
+				return false;
+			}
+		}
 
 		nvrhi::TextureDesc arrayDesc;
 		arrayDesc.width = size;
@@ -175,7 +203,16 @@ namespace Strata
 		nvrhi::TextureHandle array = m_Device->createTexture(arrayDesc);
 		nvrhi::TextureHandle scratch = array ? m_Device->createTexture(scratchDesc) : nullptr;
 		nvrhi::TextureHandle irradiance = scratch ? m_Device->createTexture(irradianceDesc) : nullptr;
-		if (!array || !scratch || !irradiance)
+		nvrhi::TextureDesc roomLightDesc = arrayDesc;
+		roomLightDesc.width = RenderData::c_RoomLightWidth;
+		roomLightDesc.height = RenderData::c_RoomLightGrid.y;
+		roomLightDesc.depth = RenderData::c_RoomLightGrid.z * slots;
+		roomLightDesc.arraySize = 1;
+		roomLightDesc.mipLevels = 1;
+		roomLightDesc.dimension = nvrhi::TextureDimension::Texture3D;
+		roomLightDesc.debugName = m_Specification.DebugName + ".RoomLight";
+		nvrhi::TextureHandle roomLight = irradiance ? m_Device->createTexture(roomLightDesc) : nullptr;
+		if (!array || !scratch || !irradiance || !roomLight)
 		{
 			if (hasSlots(m_ReflectionProbes))
 				m_Errors.Report(fmt::format("failed to create the cube array of {} reflection probes at {} texels; the probes keep their cubes of {}", slots, size,
@@ -188,12 +225,18 @@ namespace Strata
 		state.Array = std::move(array);
 		state.Scratch = std::move(scratch);
 		state.Irradiance = std::move(irradiance);
+		state.RoomLight = std::move(roomLight);
 		state.Slots.resize(slots);
 		if (hasSlots(m_ReflectionProbes))
 		{
 			// A new resolution: the shown cubes keep shading while these are filled, each capture in the slot it has there.
 			for (uint32_t index = 0; index < slots; index++)
-				state.Slots[index] = ReflectionProbeSlot { m_ReflectionProbes->Slots[index].Capture, {}, m_ReflectionProbes->Slots[index].LastUsed };
+			{
+				const ReflectionProbeSlot& shown = m_ReflectionProbes->Slots[index];
+				state.Slots[index].Capture = shown.Capture;
+				state.Slots[index].RoomLight = shown.RoomLight;
+				state.Slots[index].LastUsed = shown.LastUsed;
+			}
 			m_ReflectionProbesNext = std::move(state);
 			return true;
 		}
@@ -237,6 +280,10 @@ namespace Strata
 			candidate.BlendDistance = FiniteAtLeast(probe.BlendDistance, 0.0f);
 			candidate.Intensity = FiniteAtLeast(probe.Intensity, 0.0f);
 			candidate.BoxProjection = probe.BoxProjection;
+			// The light by place is a closed room's, its box the walls': in the open (a yard, a street) a probe lights every place
+			// alike. It goes with the bake's capture: the bake that replaces one replaces both.
+			if (probe.Room && probe.BoxProjection)
+				candidate.RoomLight = replaced < 0 ? probe.RoomLight : captures[replaced].RoomLight ? captures[replaced].Key : AssetHandle(0);
 			if (!frustum.IsSphereVisible(glm::vec3(world.Matrix[3]), glm::length(box->Extents)))
 				continue;
 			candidates.push_back(candidate);
@@ -266,7 +313,7 @@ namespace Strata
 		{
 			candidate.Distance = ReflectionProbeOrder::DistanceToBox(cameraPosition, candidate.Box.Center, candidate.Box.Axes, candidate.Box.Extents);
 			candidate.Held = std::any_of(m_ReflectionProbes->Slots.begin(), m_ReflectionProbes->Slots.end(),
-				[&candidate](const ReflectionProbeSlot& slot) { return slot.Capture == candidate.Capture; });
+				[&candidate](const ReflectionProbeSlot& slot) { return slot.Capture == candidate.Capture && slot.RoomLight == candidate.RoomLight; });
 		}
 		if (candidates.size() > maxProbes)
 		{
@@ -300,39 +347,54 @@ namespace Strata
 		const Ref<AssetManagerBase>& manager = AssetManager::GetActive();
 		TextureStreamer* streamer = manager ? TextureStreamer::Find(*manager) : nullptr;
 		uint32_t conversionsLeft = m_Specification.SpreadLightingUpdates ? c_ReflectionProbeConversionsPerFrame : std::numeric_limits<uint32_t>::max();
-		// The slot holding a capture in a set of cubes, or c_NoSlot; and whether that slot was converted from the texture.
-		const auto findSlot = [](const ReflectionProbeState& state, AssetHandle capture)
+		// The slot holding a probe's capture, with its light by place, in a set of cubes, or c_NoSlot; and whether that slot was
+		// converted from the textures.
+		const auto findSlot = [](const ReflectionProbeState& state, const ProbeCandidate& candidate)
 		{
 			for (uint32_t index = 0; index < static_cast<uint32_t>(state.Slots.size()); index++)
 			{
-				if (state.Slots[index].Capture == capture)
+				if (state.Slots[index].Capture == candidate.Capture && state.Slots[index].RoomLight == candidate.RoomLight)
 					return index;
 			}
 			return c_NoSlot;
 		};
-		const auto holdsConverted = [&findSlot](const ReflectionProbeState& state, AssetHandle capture, const Ref<Texture>& texture)
+		const auto isConverted = [](const ReflectionProbeSlot& slot, const Ref<Texture>& texture, const Ref<Texture>& roomLight)
 		{
-			const uint32_t slot = findSlot(state, capture);
-			return texture && slot != c_NoSlot && state.Slots[slot].Source.lock() == texture;
+			return texture && slot.Source.lock() == texture && slot.RoomLightSource.lock() == roomLight;
 		};
 		std::array<Ref<Texture>, RenderData::c_MaxReflectionProbes> textures;
+		std::array<Ref<Texture>, RenderData::c_MaxReflectionProbes> roomLights;
 		for (const size_t index : placed)
 		{
-			const ProbeCandidate& candidate = candidates[index];
+			ProbeCandidate& candidate = candidates[index];
 			textures[index] = candidate.Override >= 0 ? captures[candidate.Override].Capture
 				: m_Assets.Resolve<Texture>(candidate.Capture, AssetPriority::High);
+			if (!candidate.RoomLight.IsValid())
+				continue;
+			roomLights[index] = candidate.Override >= 0 ? captures[candidate.Override].RoomLight
+				: m_Assets.Resolve<Texture>(candidate.RoomLight, AssetPriority::High);
+			// One that never loads, or a texture that is none, leaves the capture's light alone.
+			const bool coming = !roomLights[index] && manager && manager->GetAssetState(candidate.RoomLight) == AssetState::Loading;
+			const bool fits = roomLights[index] && roomLights[index]->GetWidth() == RenderData::c_RoomLightWidth
+				&& roomLights[index]->GetHeight() == RenderData::c_RoomLightHeight;
+			if (!coming && !fits)
+			{
+				roomLights[index] = nullptr;
+				candidate.RoomLight = 0;
+			}
 		}
 
 		// A capture's slot in a set of cubes: the one holding it, else a free one, else the least recently used one this gather
 		// does not use.
-		const auto acquireSlot = [gather](ReflectionProbeState& cubes, AssetHandle capture)
+		const auto acquireSlot = [&](ReflectionProbeState& cubes, const ProbeCandidate& candidate)
 		{
+			const uint32_t held = findSlot(cubes, candidate);
+			if (held != c_NoSlot)
+				return held;
 			uint32_t replaceable = c_NoSlot;
 			for (uint32_t index = 0; index < static_cast<uint32_t>(cubes.Slots.size()); index++)
 			{
 				const ReflectionProbeSlot& candidateSlot = cubes.Slots[index];
-				if (candidateSlot.Capture == capture)
-					return index;
 				if (candidateSlot.LastUsed == gather)
 					continue;
 				if (replaceable == c_NoSlot || !candidateSlot.Capture.IsValid()
@@ -341,7 +403,9 @@ namespace Strata
 			}
 			// At most as many probes as slots are kept, so a slot this gather does not use is left.
 			ST_CORE_ASSERT(replaceable != c_NoSlot, "No reflection probe slot left");
-			cubes.Slots[replaceable] = ReflectionProbeSlot { capture, {}, 0 };
+			cubes.Slots[replaceable] = ReflectionProbeSlot {};
+			cubes.Slots[replaceable].Capture = candidate.Capture;
+			cubes.Slots[replaceable].RoomLight = candidate.RoomLight;
 			return replaceable;
 		};
 		// The holds of captures still waiting, renewed for this frame.
@@ -359,27 +423,37 @@ namespace Strata
 
 		// Holds a capture whole until it is converted, counted as pending for the frame's resolve cache while levels are missing
 		// (a capture the frame was given is no asset: it is uploaded whole by whoever made it).
-		const auto holdWhole = [&](const ProbeCandidate& candidate, const Ref<Texture>& texture)
+		const auto holdWhole = [&](size_t index)
 		{
+			const ProbeCandidate& candidate = candidates[index];
 			if (candidate.Override >= 0)
 				return;
 			hold(candidate.Capture);
-			if (texture && texture->GetResidentLevel() > 0)
+			if (textures[index] && textures[index]->GetResidentLevel() > 0)
 				m_Assets.CountPending(candidate.Capture);
+			if (!candidate.RoomLight.IsValid())
+				return;
+			hold(candidate.RoomLight);
+			if (roomLights[index] && roomLights[index]->GetResidentLevel() > 0)
+				m_Assets.CountPending(candidate.RoomLight);
 		};
+		const auto isWhole = [](const Ref<Texture>& texture) { return texture && texture->GetGPUTexture() && texture->GetResidentLevel() == 0; };
 		// Whether a set of cubes' slot holds the capture converted, or the frame converts it: the conversion reads the whole
 		// capture, so one not loaded with every level, or beyond the frame's conversions, waits.
-		const auto convert = [&](const ReflectionProbeState& cubes, uint32_t slot, const Ref<Texture>& texture)
+		const auto convert = [&](const ReflectionProbeState& cubes, uint32_t slot, size_t index)
 		{
-			if (texture && cubes.Slots[slot].Source.lock() == texture)
+			const Ref<Texture>& texture = textures[index];
+			const Ref<Texture>& roomLight = roomLights[index];
+			const bool lit = candidates[index].RoomLight.IsValid();
+			if ((!lit || roomLight) && isConverted(cubes.Slots[slot], texture, roomLight))
 				return true;
 			if (std::any_of(m_ReflectionProbeConversions.begin(), m_ReflectionProbeConversions.end(),
 				[slot](const ReflectionProbeConversion& conversion) { return conversion.Slot == slot; }))
 				return true;
-			if (!texture || !texture->GetGPUTexture() || texture->GetResidentLevel() > 0 || conversionsLeft == 0)
+			if (!isWhole(texture) || (lit && !isWhole(roomLight)) || conversionsLeft == 0)
 				return false;
 			conversionsLeft--;
-			m_ReflectionProbeConversions.push_back(ReflectionProbeConversion { slot, texture });
+			m_ReflectionProbeConversions.push_back(ReflectionProbeConversion { slot, texture, roomLight });
 			return true;
 		};
 		// The slot each kept probe shades from this frame (c_NoSlot: it waits), listed in the shading order once all are placed.
@@ -396,7 +470,8 @@ namespace Strata
 			data.AxisX = glm::vec4(candidate.Box.Axes[0], candidate.Box.Extents.x);
 			data.AxisY = glm::vec4(candidate.Box.Axes[1], candidate.Box.Extents.y);
 			data.AxisZ = glm::vec4(candidate.Box.Axes[2], candidate.Box.Extents.z);
-			data.Parameters = glm::vec4(candidate.Intensity, candidate.BoxProjection ? 1.0f : 0.0f, static_cast<float>(slot), 0.0f);
+			data.Parameters = glm::vec4(candidate.Intensity, candidate.BoxProjection ? 1.0f : 0.0f, static_cast<float>(slot),
+				candidate.RoomLight.IsValid() ? 1.0f : 0.0f);
 			m_ReflectionProbeList.push_back(data);
 		};
 		// A probe in view outside a change of resolution: shaded from its slot once converted (or in this frame), else the sky
@@ -404,15 +479,15 @@ namespace Strata
 		const auto place = [&](size_t index)
 		{
 			ReflectionProbeState& cubes = *m_ReflectionProbes;
-			const uint32_t slot = acquireSlot(cubes, candidates[index].Capture);
+			const uint32_t slot = acquireSlot(cubes, candidates[index]);
 			cubes.Slots[slot].LastUsed = gather;
-			if (convert(cubes, slot, textures[index]))
+			if (convert(cubes, slot, index))
 			{
 				list(index, slot);
 			}
 			else
 			{
-				holdWhole(candidates[index], textures[index]);
+				holdWhole(index);
 				m_Stats.ReflectionProbesPending++;
 			}
 		};
@@ -438,19 +513,19 @@ namespace Strata
 				continue;
 			}
 			ReflectionProbeState& shown = *m_ReflectionProbes;
-			if (!holdsConverted(shown, candidate.Capture, texture))
+			const uint32_t slot = findSlot(shown, candidate);
+			if (slot == c_NoSlot || !isConverted(shown.Slots[slot], texture, roomLights[index]))
 			{
 				waiting.push_back(index);
 				continue;
 			}
-			const uint32_t slot = findSlot(shown, candidate.Capture);
 			ReflectionProbeSlot& newSlot = m_ReflectionProbesNext->Slots[slot];
 			ST_CORE_ASSERT(newSlot.Capture == candidate.Capture, "The cubes being filled lost the shown cubes' slots");
 			shown.Slots[slot].LastUsed = gather;
 			newSlot.LastUsed = gather;
-			if (!convert(*m_ReflectionProbesNext, slot, texture))
+			if (!convert(*m_ReflectionProbesNext, slot, index))
 			{
-				holdWhole(candidate, texture);
+				holdWhole(index);
 				filled = false;
 			}
 			list(index, slot);
@@ -473,7 +548,7 @@ namespace Strata
 				[](uint32_t slot) { return slot != c_NoSlot; }));
 			for (size_t index : waiting)
 			{
-				holdWhole(candidates[index], textures[index]);
+				holdWhole(index);
 				m_Stats.ReflectionProbesPending++;
 			}
 		}
@@ -585,6 +660,26 @@ namespace Strata
 			commandList->dispatch(RenderData::c_ReflectionProbeIrradianceSize, RenderData::c_ReflectionProbeIrradianceSize, 6);
 			// The slot holds the capture from now on (a frame that fails before this converts it again).
 			state.Slots[conversion.Slot].Source = conversion.Source;
+			state.Slots[conversion.Slot].RoomLightSource = conversion.RoomLight;
+			if (!conversion.RoomLight)
+				continue;
+			// The room's light by place, into the slot's part of the volume.
+			nvrhi::BindingSetDesc roomSetDesc;
+			roomSetDesc.bindings = {
+				nvrhi::BindingSetItem::Texture_SRV(0, conversion.RoomLight->GetGPUTexture()),
+				nvrhi::BindingSetItem::Texture_UAV(0, state.RoomLight),
+				nvrhi::BindingSetItem::PushConstants(0, sizeof(RenderData::RoomLightParameters))
+			};
+			nvrhi::BindingSetHandle roomSet = m_Device->createBindingSet(roomSetDesc, m_RoomLightLayout);
+			ST_CORE_VERIFY(roomSet, "SceneRenderer: failed to create a room light binding set");
+			computeState.pipeline = m_RoomLightPipeline;
+			computeState.bindings = { roomSet };
+			commandList->setComputeState(computeState);
+			RenderData::RoomLightParameters roomParameters;
+			roomParameters.GridSlot = glm::uvec4(RenderData::c_RoomLightGrid, conversion.Slot);
+			commandList->setPushConstants(&roomParameters, sizeof(roomParameters));
+			// IBL/RoomLight.comp's groups of 8 x 8 x 4 points.
+			commandList->dispatch(RenderData::c_RoomLightWidth / 8, RenderData::c_RoomLightGrid.y / 8, RenderData::c_RoomLightGrid.z / 4);
 		}
 		m_ReflectionProbeConversions.clear(); // The command list keeps the captures' GPU textures until it ran
 	}

@@ -25,6 +25,7 @@
 #include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Renderer/RendererUploadContext.h>
+#include <Strata/Renderer/SceneRenderData.h>
 #include <Strata/Renderer/SceneRenderer.h>
 #include <Strata/Renderer/SkyPresets.h>
 #include <Strata/Renderer/Texture.h>
@@ -33,7 +34,6 @@
 #include <Strata/Scene/Scene.h>
 
 #include <glm/gtc/constants.hpp>
-#include <glm/gtc/packing.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <nlohmann/json.hpp>
 
@@ -41,7 +41,6 @@
 #include <array>
 #include <chrono>
 #include <cmath>
-#include <cstring>
 #include <memory>
 #include <optional>
 #include <string>
@@ -49,10 +48,11 @@
 #include <unordered_set>
 #include <vector>
 
-// lighting.bakeProbes: reflection probes' captures rendered from the edited scene (ProbeBake.h), written as HDR textures of
-// the project and set as the probes' Capture, in one undo step. lighting.extractSun: the sun of the sky's environment map
-// (Asset/HDRSun.h) written as the scene's directional light, in one undo step. lighting.makeAreaLight: an emissive panel made
-// a light (a child Rect Light on its face, the panel tagged LightSurface), in one undo step.
+// lighting.bakeProbes: reflection probes' captures rendered from the edited scene (ProbeBake.h), with the light by place of
+// those that are rooms, written as HDR textures of the project and set as the probes' Capture and RoomLight, in one undo
+// step. lighting.extractSun: the sun of the sky's environment map (Asset/HDRSun.h) written as the scene's directional light,
+// in one undo step. lighting.makeAreaLight: an emissive panel made a light (a child Rect Light on its face, the panel tagged
+// LightSurface), in one undo step.
 
 namespace Strata
 {
@@ -78,6 +78,13 @@ namespace Strata
 			Ref<Texture> Memory;           // A bake until settled's capture as a texture, while more bakes may follow (not yet uploaded)
 			std::vector<uint8_t> Bytes;
 			std::filesystem::path Staging; // The file the import copies from
+			// A room's too: its views' depths and those of the open sky, and its light by place (ProbeBake::ComputeRoomLight).
+			std::array<ReadbackImage, 6> Depths;
+			std::array<ReadbackImage, 6> SkyFaces;
+			std::vector<float> RoomLight;
+			Ref<Texture> RoomLightMemory;
+			std::vector<uint8_t> RoomLightBytes;
+			std::filesystem::path RoomLightStaging;
 			std::vector<float> Luminance;  // ProbeBake::SummarizeLuminance of the capture: what a bake until settled compares
 			std::string Error;
 		};
@@ -89,10 +96,15 @@ namespace Strata
 			glm::vec3 Position = glm::vec3(0.0f);
 			bool Complete = true; // Its views waited for nothing after c_MaxBakeWait
 			std::array<Scope<TextureReadback>, 6> Readbacks;
+			std::optional<ReflectionProbeBox> RoomBox; // A room's: it gets a light by place (ProbeBake::GetRoomBox)
+			std::array<Scope<TextureReadback>, 6> DepthReadbacks; // A room's
+			std::array<Scope<TextureReadback>, 6> SkyReadbacks;   // A room's
 			Ref<BakeFile> File;
 			JobHandle Job; // Assembling its capture, then encoding it
 			AssetHandle Capture = 0; // The imported texture
 			std::string Path;
+			AssetHandle RoomLight = 0; // The imported light by place, or none
+			std::string RoomLightPath;
 		};
 
 		enum class BakeStage : uint8_t
@@ -113,6 +125,9 @@ namespace Strata
 			std::string TargetDirectory; // "Lighting/<scene>"
 			std::filesystem::path StagingDirectory;
 			Scope<SceneRenderer> Renderer;
+			// With a room among the probes: the scene's sky alone (ProbeBake::CreateSkyScene) and the renderer of its views.
+			Ref<Scene> SkyScene;
+			Scope<SceneRenderer> SkyRenderer;
 			float PreExposure = 1.0f;
 			glm::vec4 ClearColor = glm::vec4(0.0f);
 			std::vector<BakeProbe> Probes;
@@ -131,18 +146,28 @@ namespace Strata
 			BakeState() = default;
 			BakeState(const BakeState&) = delete;
 			BakeState& operator=(const BakeState&) = delete;
-			// Whatever ends the bake: its renderer and its staging files go with it (ReleaseBake).
+			// Whatever ends the bake: its renderers and its staging files go with it (ReleaseBake).
 			~BakeState();
 		};
 
-		// Lets go of the bake's renderer (its targets once the GPU is done with them) and of its staging files, on an I/O job after
+		// Every view is on its way back, or the bake ended: the targets go once the GPU is done with them.
+		void ReleaseRenderers(BakeState& state)
+		{
+			for (Scope<SceneRenderer>* renderer : { &state.Renderer, &state.SkyRenderer })
+			{
+				if (*renderer)
+					(*renderer)->SetViewportSize(0, 0);
+				renderer->reset();
+			}
+			state.SkyScene = nullptr;
+		}
+
+		// Lets go of the bake's renderers and of its staging files, on an I/O job after
 		// the job writing them (a bake cancelled while it writes) and the import's copy reading them. A bake that ends while its
 		// import copies cancels it, so nothing of it reaches the project.
 		void ReleaseBake(BakeState& state)
 		{
-			if (state.Renderer)
-				state.Renderer->SetViewportSize(0, 0);
-			state.Renderer.reset();
+			ReleaseRenderers(state);
 			JobHandle reader;
 			if (state.Import)
 			{
@@ -182,10 +207,14 @@ namespace Strata
 			return "Lighting/" + (name.empty() ? std::string("Scene") : name);
 		}
 
-		// Whether `path` is a capture an earlier bake made for the probe: "<directory>/<id>.hdr" or "<directory>/<id> (n).hdr".
-		bool IsBakedCaptureOf(const std::string& path, const std::string& directory, const UUID& probe)
+		// What the file of a room's light by place is called after the probe's id, beside the capture's.
+		constexpr const char* c_RoomLightSuffix = " light";
+
+		// Whether `path` is a file an earlier bake made for the probe: "<directory>/<id><suffix>.hdr" or "<directory>/<id><suffix>
+		// (n).hdr", with no suffix for a capture and c_RoomLightSuffix for a room's light by place.
+		bool IsBakedFileOf(const std::string& path, const std::string& directory, const UUID& probe, const char* suffix)
 		{
-			const std::string prefix = directory + "/" + probe.ToString();
+			const std::string prefix = directory + "/" + probe.ToString() + suffix;
 			if (!path.starts_with(prefix) || !path.ends_with(".hdr"))
 				return false;
 			const std::string rest = path.substr(prefix.size(), path.size() - prefix.size() - 4);
@@ -209,23 +238,45 @@ namespace Strata
 			bool done = true;
 			for (const ReflectionProbeCaptureOverride& capture : state.Captures)
 			{
-				if (capture.Capture->GetGPUTexture() && capture.Capture->GetResidentLevel() == 0)
-					continue;
-				AssetFinalizeContext finalize { &upload, nullptr };
-				finalize.UploadBudget = c_AssetUploadStepBytes;
-				upload.Begin();
-				const AssetFinalizeResult result = capture.Capture->FinalizeOnMainThread(finalize);
-				upload.Submit();
-				if (result == AssetFinalizeResult::Failed)
-					return EditorCommandResult::Fail("Uploading the captures of the bake before failed (the log says why)");
-				done = done && result == AssetFinalizeResult::Done;
+				for (const Ref<Texture>& texture : { capture.Capture, capture.RoomLight })
+				{
+					if (!texture || (texture->GetGPUTexture() && texture->GetResidentLevel() == 0))
+						continue;
+					AssetFinalizeContext finalize { &upload, nullptr };
+					finalize.UploadBudget = c_AssetUploadStepBytes;
+					upload.Begin();
+					const AssetFinalizeResult result = texture->FinalizeOnMainThread(finalize);
+					upload.Submit();
+					if (result == AssetFinalizeResult::Failed)
+						return EditorCommandResult::Fail("Uploading the captures of the bake before failed (the log says why)");
+					done = done && result == AssetFinalizeResult::Done;
+				}
 			}
 			if (done)
 				state.Stage = BakeStage::Render;
 			return std::nullopt;
 		}
 
-		// The six views of the next probe: complete, or rendered again on the next frame while what they show loads.
+		// One view of a probe, on its way back; `complete` becomes false when it still waits for what it shows.
+		std::optional<EditorCommandResult> RenderView(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options,
+			const std::string& name, Scope<TextureReadback>& color, Scope<TextureReadback>* depth, bool& complete)
+		{
+			if (!renderer.Render(scene, camera, nullptr, options))
+				return EditorCommandResult::Fail(fmt::format("Rendering what '{}' sees failed (the log says why)", name));
+			const SceneRendererStats& stats = renderer.GetStats();
+			complete = complete && stats.PendingAssets == 0 && stats.DeferredProxies == 0 && stats.LocalShadowViewsPending == 0
+				&& stats.ReflectionProbesPending == 0 && stats.StalePoses == 0;
+			std::string error;
+			color = TextureReadback::Create(renderer.GetHDRTexture(), {}, &error);
+			if (color && depth)
+				*depth = TextureReadback::Create(renderer.GetDepthTexture(), {}, &error);
+			if (!color || (depth && !*depth))
+				return EditorCommandResult::Fail(fmt::format("Reading what '{}' sees back failed: {}", name, error));
+			return std::nullopt;
+		}
+
+		// The six views of the next probe (a room's with their depths, and the sky's): complete, or rendered again on the next
+		// frame while what they show loads.
 		std::optional<EditorCommandResult> RenderNextProbe(BakeState& state, Scene& scene)
 		{
 			BakeProbe& probe = state.Probes[state.NextProbe];
@@ -239,35 +290,71 @@ namespace Strata
 			{
 				SceneCamera camera = ProbeBake::GetFaceCamera(probe.Position, face);
 				camera.ClearColor = state.ClearColor;
-				if (!state.Renderer->Render(scene, camera, nullptr, options))
-					return EditorCommandResult::Fail(fmt::format("Rendering what '{}' sees failed (the log says why)", probe.Name));
-				const SceneRendererStats& stats = state.Renderer->GetStats();
-				complete = complete && stats.PendingAssets == 0 && stats.DeferredProxies == 0 && stats.LocalShadowViewsPending == 0
-					&& stats.ReflectionProbesPending == 0 && stats.StalePoses == 0;
-				std::string error;
-				probe.Readbacks[face] = TextureReadback::Create(state.Renderer->GetHDRTexture(), {}, &error);
-				if (!probe.Readbacks[face])
-					return EditorCommandResult::Fail(fmt::format("Reading what '{}' sees back failed: {}", probe.Name, error));
+				Scope<TextureReadback>* depth = probe.RoomBox ? &probe.DepthReadbacks[face] : nullptr;
+				if (std::optional<EditorCommandResult> failure = RenderView(*state.Renderer, scene, camera, options, probe.Name, probe.Readbacks[face], depth, complete))
+					return failure;
+				if (!probe.RoomBox)
+					continue;
+				SceneRenderOptions skyOptions = options;
+				skyOptions.ReflectionProbeCaptures = {};
+				if (std::optional<EditorCommandResult> failure = RenderView(*state.SkyRenderer, *state.SkyScene, camera, skyOptions, probe.Name,
+					probe.SkyReadbacks[face], nullptr, complete))
+					return failure;
 			}
 			if (!complete && std::chrono::steady_clock::now() < state.WaitDeadline)
 			{
 				probe.Readbacks = {};
+				probe.DepthReadbacks = {};
+				probe.SkyReadbacks = {};
 				return std::nullopt;
 			}
 			probe.Complete = complete;
 			if (++state.NextProbe == state.Probes.size())
 			{
-				// Every view is on its way back: the renderer is done.
-				state.Renderer->SetViewportSize(0, 0);
-				state.Renderer.reset();
+				ReleaseRenderers(state);
 				state.Stage = BakeStage::Assemble;
 				state.Submitted = std::chrono::steady_clock::now();
 			}
 			return std::nullopt;
 		}
 
-		// The readbacks, then each probe's image assembled on a job (ProbeBake::AssembleEquirect), with its summary and, in a bake
-		// until settled, as a texture the next bake can show.
+		// The bytes of a probe's views (and a room's depths and skies) into its images, on a job; a failure in File.Error.
+		void AssembleCapture(BakeFile& file, const std::optional<ReflectionProbeBox>& room, float scale, bool memory)
+		{
+			ProbeBake::RoomViews views;
+			for (uint32_t face = 0; face < 6; face++)
+			{
+				std::optional<std::vector<float>> radiance = ProbeBake::UnpackRadiance(file.Faces[face]);
+				std::optional<std::vector<float>> depth = room ? ProbeBake::UnpackDepth(file.Depths[face]) : std::vector<float>();
+				std::optional<std::vector<float>> sky = room ? ProbeBake::UnpackRadiance(file.SkyFaces[face]) : std::vector<float>();
+				if (!radiance || !depth || !sky)
+				{
+					file.Error = "a view came back in another format or size";
+					return;
+				}
+				views.Radiance[face] = std::move(*radiance);
+				views.Depth[face] = std::move(*depth);
+				views.Sky[face] = std::move(*sky);
+				file.Faces[face] = {};
+				file.Depths[face] = {};
+				file.SkyFaces[face] = {};
+			}
+			file.Image = ProbeBake::AssembleEquirect(views.Radiance, scale);
+			file.Luminance = ProbeBake::SummarizeLuminance(file.Image);
+			if (room)
+				file.RoomLight = ProbeBake::ComputeRoomLight(views, *room, scale);
+			if (!memory)
+				return;
+			std::string error;
+			file.Memory = ProbeBake::CreateMemoryCapture(file.Image, &error);
+			if (file.Memory && room)
+				file.RoomLightMemory = ProbeBake::CreateMemoryRoomLight(file.RoomLight, &error);
+			if (!file.Memory || (room && !file.RoomLightMemory))
+				file.Error = error;
+		}
+
+		// The readbacks, then each probe's images assembled on a job (AssembleCapture): its capture with its summary and, in a
+		// bake until settled, as a texture the next bake can show; a room's light by place the same way.
 		std::optional<EditorCommandResult> AssembleCaptures(BakeState& state)
 		{
 			bool done = true;
@@ -280,8 +367,11 @@ namespace Strata
 				}
 				done = false;
 				bool ready = true;
-				for (const Scope<TextureReadback>& readback : probe.Readbacks)
-					ready = ready && readback->IsReady();
+				for (uint32_t face = 0; face < 6; face++)
+				{
+					ready = ready && probe.Readbacks[face]->IsReady()
+						&& (!probe.RoomBox || (probe.DepthReadbacks[face]->IsReady() && probe.SkyReadbacks[face]->IsReady()));
+				}
 				if (!ready)
 				{
 					if (std::chrono::steady_clock::now() - state.Submitted > c_BakeReadbackTimeout)
@@ -291,43 +381,16 @@ namespace Strata
 				Ref<BakeFile> file = CreateRef<BakeFile>();
 				for (uint32_t face = 0; face < 6; face++)
 				{
-					if (!probe.Readbacks[face]->GetResult(file->Faces[face]))
+					if (!probe.Readbacks[face]->GetResult(file->Faces[face]) || (probe.RoomBox && (!probe.DepthReadbacks[face]->GetResult(file->Depths[face])
+						|| !probe.SkyReadbacks[face]->GetResult(file->SkyFaces[face]))))
 						return EditorCommandResult::Fail(fmt::format("Reading what '{}' sees back failed: the staging memory could not be mapped", probe.Name));
 				}
 				probe.Readbacks = {};
+				probe.DepthReadbacks = {};
+				probe.SkyReadbacks = {};
 				probe.File = file;
 				const float scale = 1.0f / state.PreExposure;
-				probe.Job = JobSystem::Submit([file, scale, memory = state.Settling]()
-				{
-					std::array<std::vector<float>, 6> faces;
-					for (uint32_t face = 0; face < 6; face++)
-					{
-						const ReadbackImage& image = file->Faces[face];
-						if (image.Format != nvrhi::Format::RGBA16_FLOAT || image.Width != ProbeBake::c_FaceSize || image.Height != ProbeBake::c_FaceSize)
-						{
-							file->Error = "a view came back in another format or size";
-							return;
-						}
-						faces[face].resize(static_cast<size_t>(image.Width) * image.Height * 3);
-						for (size_t texel = 0; texel < static_cast<size_t>(image.Width) * image.Height; texel++)
-						{
-							uint16_t half[4];
-							std::memcpy(half, image.Pixels.data() + texel * sizeof(half), sizeof(half));
-							for (int channel = 0; channel < 3; channel++)
-								faces[face][texel * 3 + channel] = glm::unpackHalf1x16(half[channel]);
-						}
-						file->Faces[face] = {};
-					}
-					file->Image = ProbeBake::AssembleEquirect(faces, scale);
-					file->Luminance = ProbeBake::SummarizeLuminance(file->Image);
-					if (memory)
-					{
-						std::string error;
-						file->Memory = ProbeBake::CreateMemoryCapture(file->Image, &error);
-						if (!file->Memory)
-							file->Error = error;
-					}
-				});
+				probe.Job = JobSystem::Submit([file, room = probe.RoomBox, scale, memory = state.Settling]() { AssembleCapture(*file, room, scale, memory); });
 			}
 			if (!done)
 				return std::nullopt;
@@ -346,9 +409,22 @@ namespace Strata
 			for (BakeProbe& probe : state.Probes)
 			{
 				probe.File->Memory = nullptr;
+				probe.File->RoomLightMemory = nullptr;
 				probe.Job = JobSystem::Submit([file = probe.File]()
 				{
 					std::string error;
+					if (!file->RoomLight.empty())
+					{
+						std::optional<std::vector<uint8_t>> light = ImageWriter::EncodeHDR(RenderData::c_RoomLightWidth, RenderData::c_RoomLightHeight,
+							file->RoomLight, &error);
+						if (!light)
+						{
+							file->Error = error;
+							return;
+						}
+						file->RoomLightBytes = std::move(*light);
+						file->RoomLight = {};
+					}
 					std::optional<std::vector<uint8_t>> bytes = ImageWriter::EncodeHDR(ProbeBake::c_CaptureWidth, ProbeBake::c_CaptureHeight, file->Image, &error);
 					if (!bytes)
 						file->Error = error;
@@ -377,6 +453,8 @@ namespace Strata
 			for (BakeProbe& probe : state.Probes)
 			{
 				probe.File->Staging = state.StagingDirectory / FileSystem::FromUTF8(probe.Entity.ToString() + ".hdr");
+				if (!probe.File->RoomLightBytes.empty())
+					probe.File->RoomLightStaging = state.StagingDirectory / FileSystem::FromUTF8(probe.Entity.ToString() + c_RoomLightSuffix + ".hdr");
 				files.push_back(probe.File);
 			}
 			state.WriteJob = JobSystem::SubmitIO([files, directory = state.StagingDirectory]()
@@ -391,7 +469,10 @@ namespace Strata
 				{
 					if (!FileSystem::WriteBytes(file->Staging, file->Bytes))
 						file->Error = fmt::format("'{}' could not be written", FileSystem::ToUTF8(file->Staging));
+					if (!file->RoomLightStaging.empty() && !FileSystem::WriteBytes(file->RoomLightStaging, file->RoomLightBytes))
+						file->Error = fmt::format("'{}' could not be written", FileSystem::ToUTF8(file->RoomLightStaging));
 					file->Bytes = {};
+					file->RoomLightBytes = {};
 				}
 			});
 			state.Stage = BakeStage::Write;
@@ -412,16 +493,46 @@ namespace Strata
 			}
 		}
 
-		// The new captures become the probes' Capture, the files earlier bakes made for them go to the trash when nothing else
-		// uses them: one undo step (a bake until settled's too: only its last bake reaches the project).
+		// Moves a file an earlier bake made for the probe (IsBakedFileOf) to the trash, as a part of the undo step, once nothing
+		// uses it any more: the open scene counts as it is in memory, which names the new file now (its saved file names the
+		// earlier one until its next save). Any other texture the probe named stays as it is. Whether it went.
+		bool TrashEarlierBake(EditorContext& context, EditorAssetManager& assets, EditorActionGroup& step, const std::string& directory, const UUID& probe,
+			AssetHandle old, const char* suffix)
+		{
+			const std::optional<AssetMetadata> metadata = old.IsValid() ? assets.GetMetadata(old) : std::nullopt;
+			if (!metadata || !IsBakedFileOf(metadata->Path, directory, probe, suffix))
+				return false;
+			std::vector<AssetReferencer> users = AssetReferences::Find(context, AssetReferences::WithSubAssets(context, { old }), {});
+			AssetReferences::IgnoreSavedOpenScene(users);
+			if (!users.empty())
+				return false;
+			TrashedAssets trashed;
+			std::string error;
+			if (!assets.MoveToTrash(metadata->Path, trashed, &error))
+			{
+				ST_WARN("lighting.bakeProbes: the previous '{}' stays: {}", metadata->Path, error);
+				return false;
+			}
+			step.Add(CreateScope<AssetTrashAction>(context, assets, fmt::format("Delete {}", metadata->Path), trashed, false, true));
+			return true;
+		}
+
+		// The new textures become the probes' Capture and RoomLight (none for a probe that is no room: the light by place would
+		// be the earlier box's), the files earlier bakes made for them go to the trash when nothing else uses them: one undo step
+		// (a bake until settled's too: only its last bake reaches the project).
 		EditorCommandResult ApplyBake(EditorContext& context, BakeState& state, Scene& scene, EditorAssetManager& assets)
 		{
 			Scope<EditorActionGroup> step = CreateScope<EditorActionGroup>("Bake Reflection Probes");
 			for (const BakeProbe& probe : state.Probes)
+			{
 				step->Add(CreateScope<AssetCreateAction>(assets, fmt::format("Create {}", probe.Path), probe.Capture, probe.Path));
+				if (probe.RoomLight.IsValid())
+					step->Add(CreateScope<AssetCreateAction>(assets, fmt::format("Create {}", probe.RoomLightPath), probe.RoomLight, probe.RoomLightPath));
+			}
 
 			SceneEditTransaction transaction(scene, "Bake Reflection Probes", {});
 			std::vector<AssetHandle> previous(state.Probes.size(), UUID::Null());
+			std::vector<AssetHandle> previousLights(state.Probes.size(), UUID::Null());
 			for (size_t index = 0; index < state.Probes.size(); index++)
 			{
 				const BakeProbe& probe = state.Probes[index];
@@ -432,6 +543,8 @@ namespace Strata
 				ReflectionProbeComponent& component = entity.GetComponent<ReflectionProbeComponent>();
 				previous[index] = component.Capture;
 				component.Capture = probe.Capture;
+				previousLights[index] = component.RoomLight;
+				component.RoomLight = probe.RoomLight;
 				entity.MarkModified<ReflectionProbeComponent>();
 			}
 			context.UpdatePrefabOverrides(transaction);
@@ -442,36 +555,14 @@ namespace Strata
 			{
 				const BakeProbe& probe = state.Probes[index];
 				nlohmann::json entry = { { "entity", UUIDToJson(probe.Entity) }, { "name", probe.Name }, { "capture", UUIDToJson(probe.Capture) },
-					{ "path", probe.Path }, { "complete", probe.Complete }, { "previous", nullptr }, { "trashed", false } };
-				const AssetHandle old = previous[index];
-				const std::optional<AssetMetadata> oldMetadata = old.IsValid() ? assets.GetMetadata(old) : std::nullopt;
-				if (oldMetadata)
+					{ "path", probe.Path }, { "roomLight", nullptr }, { "complete", probe.Complete }, { "previous", nullptr }, { "trashed", false } };
+				if (probe.RoomLight.IsValid())
+					entry["roomLight"] = { { "asset", UUIDToJson(probe.RoomLight) }, { "path", probe.RoomLightPath } };
+				TrashEarlierBake(context, assets, *step, state.TargetDirectory, probe.Entity, previousLights[index], c_RoomLightSuffix);
+				if (previous[index].IsValid() && assets.GetMetadata(previous[index]))
 				{
-					entry["previous"] = UUIDToJson(old);
-					// Only a file an earlier bake made for this probe, and only once nothing uses it any more: the open scene counts
-					// as it is in memory, which names the new capture now (its saved file names the earlier one until its next save);
-					// any other texture the probe named stays as it is.
-					std::vector<AssetReferencer> users;
-					const bool baked = IsBakedCaptureOf(oldMetadata->Path, state.TargetDirectory, probe.Entity);
-					if (baked)
-					{
-						users = AssetReferences::Find(context, AssetReferences::WithSubAssets(context, { old }), {});
-						AssetReferences::IgnoreSavedOpenScene(users);
-					}
-					if (baked && users.empty())
-					{
-						TrashedAssets trashed;
-						std::string error;
-						if (assets.MoveToTrash(oldMetadata->Path, trashed, &error))
-						{
-							step->Add(CreateScope<AssetTrashAction>(context, assets, fmt::format("Delete {}", oldMetadata->Path), trashed, false, true));
-							entry["trashed"] = true;
-						}
-						else
-						{
-							ST_WARN("lighting.bakeProbes: the previous capture '{}' stays: {}", oldMetadata->Path, error);
-						}
-					}
+					entry["previous"] = UUIDToJson(previous[index]);
+					entry["trashed"] = TrashEarlierBake(context, assets, *step, state.TargetDirectory, probe.Entity, previous[index], "");
 				}
 				probes.push_back(std::move(entry));
 			}
@@ -517,6 +608,8 @@ namespace Strata
 						if (!probe.File->Error.empty())
 							return EditorCommandResult::Fail(fmt::format("Writing the capture of '{}' failed: {}", probe.Name, probe.File->Error));
 						request.Files.push_back(probe.File->Staging);
+						if (!probe.File->RoomLightStaging.empty())
+							request.Files.push_back(probe.File->RoomLightStaging);
 					}
 					request.TargetDirectory = state.TargetDirectory;
 					std::string error;
@@ -536,10 +629,25 @@ namespace Strata
 						return EditorCommandResult::Fail(fmt::format("Importing the captures failed: {}", state.Import->GetError()));
 					const std::vector<ExternalImportItem>& items = state.Import->GetItems();
 					std::string failure;
-					for (size_t index = 0; index < items.size() && failure.empty(); index++)
+					// The items follow the request's files: each probe's capture, then a room's light by place.
+					size_t next = 0;
+					for (BakeProbe& probe : state.Probes)
 					{
-						if (!items[index].Error.empty() || items[index].Assets.empty())
-							failure = fmt::format("Importing the capture of '{}' failed: {}", state.Probes[index].Name, items[index].Error);
+						for (const bool roomLight : { false, true })
+						{
+							if (roomLight && probe.File->RoomLightStaging.empty())
+								continue;
+							const ExternalImportItem* item = next < items.size() ? &items[next] : nullptr;
+							next++;
+							if (!item || !item->Error.empty() || item->Assets.empty())
+							{
+								if (failure.empty())
+									failure = fmt::format("Importing the capture of '{}' failed: {}", probe.Name, item ? item->Error : std::string("it is missing"));
+								continue;
+							}
+							(roomLight ? probe.RoomLight : probe.Capture) = item->Assets.front();
+							(roomLight ? probe.RoomLightPath : probe.Path) = item->Path;
+						}
 					}
 					std::string editable;
 					if (failure.empty() && (!sameScene || context.IsPlaying() || !context.CheckSceneEditable(&editable)))
@@ -551,11 +659,6 @@ namespace Strata
 					{
 						DiscardImported(*assets, *state.Import);
 						return EditorCommandResult::Fail(failure);
-					}
-					for (size_t index = 0; index < items.size(); index++)
-					{
-						state.Probes[index].Capture = items[index].Assets.front();
-						state.Probes[index].Path = items[index].Path;
 					}
 					return ApplyBake(context, state, *scene, *assets);
 				}
@@ -574,6 +677,7 @@ namespace Strata
 		{
 			Ref<Texture> Capture;
 			AssetHandle Key; // ReflectionProbeCaptureOverride::Key: new for each texture
+			Ref<Texture> RoomLight; // A room's light by place; null for the first bake's black capture, and for other probes
 		};
 
 		// lighting.bakeProbes on its way: one bake, or bakes until settled, each a BakeState started when the one before ended.
@@ -607,6 +711,7 @@ namespace Strata
 			// The background where nothing is drawn and no sky shows: the scene camera's, as the game shows it.
 			const Entity camera = scene->GetPrimaryCameraEntity();
 			state->ClearColor = camera ? SceneCamera::FromEntity(*scene, camera, 1.0f).ClearColor : SceneCamera().ClearColor;
+			bool rooms = false;
 			for (const Entity entity : entities)
 			{
 				BakeProbe probe;
@@ -615,17 +720,25 @@ namespace Strata
 				// Where the probe stands now: the cached matrix follows only with the frame's update, and a command
 				// of this frame may have moved the probe (a script that moves it and bakes it baked the old place).
 				probe.Position = glm::vec3(scene->GetWorldTransform(entity)[3]);
+				probe.RoomBox = ProbeBake::GetRoomBox(*scene, entity);
+				rooms = rooms || probe.RoomBox;
 				state->Probes.push_back(std::move(probe));
 				if (session.UntilSettled)
 				{
 					const auto latest = session.Captures.find(entity.GetUUID());
 					const MemoryCapture capture = latest != session.Captures.end() ? latest->second
-						: MemoryCapture { ProbeBake::CreateBlackCapture(), AssetHandle() };
-					state->Captures.push_back(ReflectionProbeCaptureOverride { entity, capture.Capture, capture.Key });
+						: MemoryCapture { ProbeBake::CreateBlackCapture(), AssetHandle(), nullptr };
+					state->Captures.push_back(ReflectionProbeCaptureOverride { entity, capture.Capture, capture.Key, capture.RoomLight });
 				}
 			}
 			state->Renderer = CreateScope<SceneRenderer>(SceneRendererSpecification::ForBake());
 			state->Renderer->SetViewportSize(ProbeBake::c_FaceSize, ProbeBake::c_FaceSize);
+			if (rooms)
+			{
+				state->SkyScene = ProbeBake::CreateSkyScene(*scene);
+				state->SkyRenderer = CreateScope<SceneRenderer>(SceneRendererSpecification::ForBake());
+				state->SkyRenderer->SetViewportSize(ProbeBake::c_FaceSize, ProbeBake::c_FaceSize);
+			}
 			return state;
 		}
 
@@ -781,7 +894,7 @@ namespace Strata
 			}
 			// The captures light the next bake from memory; the finished bake's renderer and staging go with it.
 			for (const BakeProbe& probe : session.Bake->Probes)
-				session.Captures[probe.Entity] = MemoryCapture { probe.File->Memory, AssetHandle() };
+				session.Captures[probe.Entity] = MemoryCapture { probe.File->Memory, AssetHandle(), probe.File->RoomLightMemory };
 			session.Bake.reset();
 			if (std::optional<EditorCommandResult> failure = StartNextBake(context, session))
 				return failure;
@@ -1412,9 +1525,11 @@ namespace Strata
 		registry.Register(MayDefer({ "lighting.bakeProbes",
 			"Bakes reflection probes: renders what each one sees from where it stands now (the edited scene as it is: lights, sky, fog and "
 			"the probes' current captures, its own included, so every further bake adds a bounce) into a new equirectangular HDR texture, "
-			"Assets/Lighting/<scene>/<probe id>.hdr (' (n)' added when the name is taken), and sets the probe's Capture to it. The capture "
-			"an earlier bake made for the probe goes to the trash once nothing else uses it (the open scene as it is in memory, even while its "
-			"saved file still names it); any other texture Capture named stays. One undo "
+			"Assets/Lighting/<scene>/<probe id>.hdr (' (n)' added when the name is taken), and sets the probe's Capture to it. A probe with "
+			"Room and BoxProjection on also gets its room's light by place, <probe id> light.hdr, set as its RoomLight: each wall is lit for "
+			"where it stands instead of every wall like the room's middle; bake again after moving or resizing the box. The files "
+			"an earlier bake made for the probe go to the trash once nothing else uses them (the open scene as it is in memory, even while its "
+			"saved file still names them); any other texture Capture or RoomLight named stays. One undo "
 			"step for the files and the captures. With untilSettled it bakes again and again, each bake showing the probes with the captures "
 			"of the bake before (black for the first), until no probe's capture changes by 1% or more from the bake before (each part of "
 			"the picture compared with its own brightness; at least two bakes, at most eight; a fitted room settles in three to seven), so "
@@ -1422,7 +1537,7 @@ namespace Strata
 			"one undo step; the earlier ones stay in memory, so a bake that fails or is cancelled changes nothing. Use it after Fit to Room "
 			"(lighting.fitProbe). Answers once the textures are imported (a few frames a bake; the editor keeps running). Needs a GPU; "
 			"refused while playing (it renders and writes from the edited scene) and for a probe a running bake holds. Returns {directory, "
-			"probes: [{entity, name, capture, path, complete (false when something it sees was still loading after two minutes), previous "
+			"probes: [{entity, name, capture, path, roomLight (null, or {asset, path}), complete (false when something it sees was still loading after two minutes), previous "
 			"(the capture before, or null), trashed}]}, with untilSettled also bakes (how many), settled (false: eight bakes still changed "
 			"the captures, with a warning) and changes (from the second bake on, the largest change of a capture from the bake before, "
 			"0.01 being 1%).",
