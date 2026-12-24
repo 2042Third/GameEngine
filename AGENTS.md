@@ -11,7 +11,8 @@ together is described in [Docs/Architecture.md](Docs/Architecture.md).
 
 It holds the rules every change follows and, for each area, a digest of what must always or never be done there. The
 details are in [Docs/DeveloperGuide.md](Docs/DeveloperGuide.md): read its section for the area you work on before
-changing it (each digest links it). How the two files share the work: checklist item 5.
+changing it (each digest links it; the guide begins with what to read for a component, an asset type, a command...).
+How the two files share the work: checklist item 5.
 
 ## Golden rules
 
@@ -35,7 +36,7 @@ changing it (each digest links it). How the two files share the work: checklist 
 | --- | --- |
 | `Strata/` | The engine: a static library per layer. `src/Strata/<Module>/` holds the engine modules, `src/Platform/<OS or backend>/` the platform implementations, `shaders/` the Slang sources, `vendor/` the pinned third-party submodules. |
 | `StrataEditor/` | The editor: `src/Editor/` its core without UI (`StrataEditorCore`), `src/UI/`, `src/Panels/` and `EditorLayer` its ImGui interface (`StrataEditorUI`) ([details](Docs/DeveloperGuide.md#repository-layout)). |
-| `StrataRuntime/` | Runtime executable that plays exported games (`GameRuntime`): the `.stgame` manifest next to it, or `--game <file>` ([options](Docs/DeveloperGuide.md#repository-layout)). |
+| `StrataRuntime/` | Runtime executable that plays exported games (`GameRuntime`) ([options](Docs/DeveloperGuide.md#repository-layout)). |
 | `StrataScriptCore/` | Script ABI (C header) and the header-only C++ SDK game scripts are written against. Script modules never link the engine. |
 | `StrataCLI/` | Command-line client for the editor automation API; also an MCP server (`StrataCLI mcp`). |
 | `StrataTests/` | doctest unit tests, test helpers, the feature test project, and the layer table (`Architecture/Layers.json`, `LayeringAllowlist.txt`). |
@@ -100,15 +101,13 @@ Every runner, suite and helper: [Testing](Docs/DeveloperGuide.md#testing).
   tests](Docs/DeveloperGuide.md#unit-tests), [Shards, sweeps and locks](Docs/DeveloperGuide.md#shards-sweeps-and-locks)).
 - `GPU*` suites (label `gpu`) share one device through `Tests::GPUContext` (never create devices in tests) and end with
   `CHECK(gpu.GetNewErrorCount() == 0)`; exact-pixel tests render with `Tests::ExactSpecification()` and
-  `AddNeutralPostProcess` ([GPU tests](Docs/DeveloperGuide.md#gpu-tests): residency, text, drawn counts). CI also runs
-  them on Mesa's software driver, which decides nothing: a renamed GPU case is renamed in `StrataTests/SecondGPU.json`, a
-  case the device cannot run says `skipped: <what it lacks>` ([Second GPU
-  driver](Docs/DeveloperGuide.md#the-second-gpu-driver)).
+  `AddNeutralPostProcess` ([GPU tests](Docs/DeveloperGuide.md#gpu-tests): residency, text, drawn counts). A renamed GPU
+  case is renamed in `StrataTests/SecondGPU.json` too, and a case the device cannot run says `skipped: <what it lacks>`
+  ([Second GPU driver](Docs/DeveloperGuide.md#the-second-gpu-driver)).
 - **Perf tests** (`Perf.*`, `PerfGPU.*`, label `perf`, Release and Dist; CI skips them): limits live only in
-  `StrataTests/Perf/Budgets.json`, measured on the reference machine (else `Provisional`); **budgets only go down**
-  (commits that add or lower one state the measured values); on that machine, run `-L perf` before merging what can
-  change performance, `Tools/PerfStability.py --runs 5` before merging changes to budgets or perf tests
-  ([Perf tests](Docs/DeveloperGuide.md#perf-tests)).
+  `StrataTests/Perf/Budgets.json`, measured on the reference machine (else `Provisional`); **budgets only go down**;
+  on that machine, run `-L perf` before merging what can change performance ([Perf
+  tests](Docs/DeveloperGuide.md#perf-tests): also what a change to budgets or perf tests needs).
 - `EndToEnd*` suites start the built executables (no GPU) with private session directories, free ports and timeouts,
   and terminate what they started when they fail.
 - Tests follow the transform contract, keep files in `Tests::CreateTemporaryDirectory()`, copy samples
@@ -172,9 +171,6 @@ Conventions ([details](Docs/DeveloperGuide.md#code-style)):
   work runs in a `ST_PROFILE_STAGE("Stage.Name")` scope.
 
 ## Architecture rules
-
-The threading model, frame loop and pipelines these rules protect are described in
-[Docs/Architecture.md](Docs/Architecture.md).
 
 - **Threading:** the main thread owns the scene, input, scripts and rendering submission; background work goes through
   `JobSystem`, and results return through `Application::SubmitToMainThread` or polled queues, never callbacks that touch
@@ -273,9 +269,8 @@ Game logic is C++ script classes in a module built against `StrataScriptCore` on
 - Save files go through `IGameSaves` and the players' bindings only through `InputActions`; gameplay and UI read
   rebindable controls as input actions; in-process game loops provide the game's services
   ([Gameplay API](Docs/DeveloperGuide.md#gameplay-api)).
-- SDK helpers named like engine classes (`Random`, `Timer`) are tested only inside a script module.
-- Players' graphics options go through `IGameGraphics` (in-process game loops provide it), only `GameGraphicsService`
-  touches `GraphicsOptions.json`, and every quality row has a traits line
+- Players' graphics options go through `IGameGraphics`, only `GameGraphicsService` touches `GraphicsOptions.json`, and
+  every quality row has a traits line
   ([Quality settings](Docs/DeveloperGuide.md#quality-settings)).
 
 ## Audio
@@ -321,8 +316,8 @@ A world is a persistent scene whose `WorldComponent` names a World asset; its ce
 - Cell membership changes only through `Scene::SetSubSceneOf` and `EditorWorld`; only `EditorWorld` writes cell
   documents, through the `DocumentSaver`. Worlds stay within 20 km of the origin (`WorldData::c_SupportedExtent`).
 - Scenes that will run load with `SceneLoadOptions::PrepareSystems`; loading work draws from the frame's `SceneWorkBudget`.
-- Physics never leaves a body without collision below its growth limit: box3d grows while bodies are created; only at
-  the limit do bodies wait, never polled.
+- Physics never leaves a body without collision below its growth limit ([World
+  partition](Docs/DeveloperGuide.md#world-partition)).
 
 ## Navigation
 
@@ -360,9 +355,8 @@ reaches the application only through `EditorHost`. Every command family, panel a
   record one undo step per successful mutation ([Command conventions](Docs/DeveloperGuide.md#command-conventions)).
 - Files commands write for clients go through `CommandUtils::ResolveOutputPath`
   ([Output paths](Docs/DeveloperGuide.md#output-paths)).
-- A command that replaces the edited scene starts with `CommandUtils::CheckUnsavedChanges` (fails unless `force`, also
-  on unwritten settings files it would release); UI code passes `force` only once the person answered
-  `EditorShell::RequestDiscardChanges` or its release and quit forms, for the changes asked about.
+- A command that replaces the edited scene starts with `CommandUtils::CheckUnsavedChanges`; UI code passes
+  `force` only once the person answered `EditorShell`'s question, for the changes asked about.
 - Saves never serialize on the main thread (`Editor/DocumentSaver`, `SettingsFileWriter`); commands that replace the
   scene, close the project or quit wrap their handler in `CommandUtils::AfterSaves`
   ([No silent data loss](Docs/DeveloperGuide.md#no-silent-data-loss)).
@@ -386,8 +380,7 @@ reaches the application only through `EditorHost`. Every command family, panel a
 - UI code takes colors only from theme tokens, sizes relative to the font, panels through `EditorPanelRegistry`, the
   editor's fonts and the widget kit ([Editor UI rules](Docs/DeveloperGuide.md#editor-ui-rules)); keys and drags only as
   keymap actions (`EditorKeymapActions.cpp`, read via `UI/KeymapInput`; [Shortcuts](Docs/DeveloperGuide.md#shortcuts-and-editor-status)).
-  A number field drawn with ImGui itself calls `UI::FieldDrag::TrackLastItem`, so that Undo and Escape cancel its drag; a
-  status bar pill that stays goes before those that come for a moment (loading, saving).
+  A number field drawn with ImGui itself calls `UI::FieldDrag::TrackLastItem`.
 - Never walk the scene or the asset directory per frame in UI code: draw cached views (`HierarchyView`,
   `AssetBrowserView`) rebuilt when versions change, and long lists through `ImGuiListClipper`.
 - Only `Editor/SceneRecovery` writes recovery files, scenes load through `SceneLoader` (never `LoadAssetSync`) and are
@@ -417,11 +410,11 @@ reaches the application only through `EditorHost`. Every command family, panel a
   white-furnace test ([Lighting](Docs/DeveloperGuide.md#lighting)).
 - `AreaLights::Shade` is the rect lights' shading contract: change it with `Include/AreaLights.slang` and
   `GPU.SceneRenderer.AreaLights` ([Area lights](Docs/DeveloperGuide.md#area-lights)).
-- Global illumination (experimental) traces world data only, never the screen; a frame without it (not asked, the row Off,
-  pending) keeps the indirect light's old expression, bit for bit; its rays turn by the renderer's frame count, never the
-  clock ([GI](Docs/DeveloperGuide.md#global-illumination)).
+- Global illumination (experimental) traces world data only, never the screen; a frame without it keeps the indirect
+  light's old expression, bit for bit; its rays turn by the renderer's frame count, never the clock
+  ([GI](Docs/DeveloperGuide.md#global-illumination)).
 - Screen-space reflections march fixed steps, keep only validated crossings, fade only where rays leave the screen; F0
-  comes from the IOR (1.5 stays 0.04); a light's size widens its highlight and its shadows' penumbrae, never its diffuse
+  comes from the IOR; a light's size widens its highlight and its shadows' penumbrae, never its diffuse
   light ([Reflections](Docs/DeveloperGuide.md#reflections)).
 - Rays: shaders trace with ray queries where `GraphicsDeviceInfo::SupportsRayQuery`, and what traces has a way without;
   structures are requested every frame and their addresses hold for one ([Ray
@@ -442,7 +435,7 @@ reaches the application only through `EditorHost`. Every command family, panel a
   positioned relative to the camera, subtracting in double ([Camera-relative space](Docs/DeveloperGuide.md#camera-relative-space)).
 - The sun's shadow reaches opaque surfaces through the screen-space mask and transparent ones through
   `SampleDirectionalShadow`: change both ([Sun shadows](Docs/DeveloperGuide.md#sun-shadows): fixed noise, view-only cascades).
-  Its maps are one or two textures (`SceneRenderer::GetShadowMapLayer`), as every large depth target stays below 1 GiB.
+  Every large depth target stays below 1 GiB.
 - Point and spot shadows never blink: slots keep hysteresis, fades go by time, resizes sample the old tiles
   ([Local light shadows](Docs/DeveloperGuide.md#local-light-shadows)).
 - A new input of how casters are drawn changes a version the shadow caches compare. What is drawn and requested is
@@ -462,17 +455,6 @@ The editor serves JSON-RPC 2.0 on loopback (`RpcServer`); `StrataCLI` is its cli
   authentication only the handshake is served, and the project's `.strata/EditorSession.json` is untrusted and never
   holds the port or token ([Security model](Docs/DeveloperGuide.md#security-model)).
 - UI code that runs a command passes `CommandOrigin { CommandSource::UI }` for the activity journal.
-
-## Where the details are
-
-| Adding or changing | Read first |
-| --- | --- |
-| A component | skill `strata-add-component`; [Feature test](Docs/DeveloperGuide.md#feature-test) |
-| An asset type | [Asset pipeline](Docs/DeveloperGuide.md#asset-pipeline): Adding an asset type, References and bounds, sub-assets |
-| Streaming or residency | [Asset pipeline](Docs/DeveloperGuide.md#asset-pipeline): Residency, Mip streaming; Architecture.md, "Streaming and residency" |
-| An editor command | [Editor](Docs/DeveloperGuide.md#editor): Command conventions, Undo, Edits while playing, Deferred commands, No silent data loss, Output paths |
-| A panel or other UI | [Editor](Docs/DeveloperGuide.md#editor): Editor UI rules, Shortcuts and editor status |
-| A shader or the renderer | "Shaders" above; [Rendering](Docs/DeveloperGuide.md#rendering): Render scene, Batching, Skinned meshes, Streaming and uploads |
 
 ## Pre-commit review checklist
 

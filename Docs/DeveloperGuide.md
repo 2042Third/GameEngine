@@ -10,6 +10,17 @@ steps, code style, architecture rules and third-party rules) are only there. Det
 stays under 40,000 characters (the test `Docs.AgentGuide` fails beyond). How the parts fit together is described in
 [Architecture.md](Architecture.md).
 
+What to read first, by what you add or change:
+
+| Adding or changing | Read first |
+| --- | --- |
+| A component | skill `strata-add-component`; [Feature test](#feature-test) |
+| An asset type | [Asset pipeline](#asset-pipeline): Adding an asset type, References and bounds, sub-assets |
+| Streaming or residency | [Asset pipeline](#asset-pipeline): Residency, Mip streaming; Architecture.md, "Streaming and residency" |
+| An editor command | [Editor](#editor): Command conventions, Undo, Edits while playing, Deferred commands, No silent data loss, Output paths |
+| A panel or other UI | [Editor](#editor): Editor UI rules, Shortcuts and editor status |
+| A shader or the renderer | [Rendering](#rendering): Shaders, Render scene, Batching, Skinned meshes, Streaming and uploads |
+
 ## Contents
 
 - [Repository layout](#repository-layout)
@@ -604,7 +615,8 @@ that what works on that card alone shows early.
   `TestMain.cpp`), measured `PerfGPU.Renderer`'s CPU metrics at 0.93 to 1.07 of each other (geometric mean 1.000). A
   CPU ratio above an A/B's rule is a regression when it holds against such a moved build of the same sources too and
   the metrics that share the changed path rise with it; GPU times move by a fraction of that. **Stability:**
-  `Tools/PerfStability.py --runs 5` runs `-L perf` five times and reports per metric the
+  `Tools/PerfStability.py --runs 5` (on the reference machine before merging a change to budgets or perf tests) runs
+  `-L perf` five times and reports per metric the
   minimum, median and maximum, the pass rate and how often it needed confirmation, and per run how busy the machine
   was, the attempts of every confirmed metric and the canary `Perf.Harness.Sort200k` against its reference. **Load or
   regression:** a check's attempts follow each other within about a minute, so other work that lasts longer (a build)
