@@ -10370,8 +10370,12 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     before: its p95 was 8.8, now 5.3). The six directions cannot tell that it looks away from the window its axes graze.
     Reflections still come from the middle's picture.
   - *Why in the bake.* A first version computed the grid on the GPU from the capture alone. It cannot tell a window from a
-    lamp, so it had only the glowing pane, and Room 1 stayed outside 1.4. The Inspector shows "Baked before 0.11: bake
-    again" for a room with a capture and no room light (`ProbeBake::LacksRoomLight`).
+    lamp, so it had only the glowing pane, and Room 1 stayed outside 1.4.
+  - *Rooms baked before.* The Inspector shows "Baked before 0.11: bake again" for a room with a capture and no room light
+    (`ProbeBake::LacksRoomLight`). Rooms that 0.10 fitted have `Room` off, and a bake makes no room light without it: for
+    those the line says "turn on Room and bake again". Only the walls around such a probe tell it from one outdoors, so
+    `RoomHazeWatch` looks at baked probes without a room light (`ProbeBake::IsLitByMiddle`) in clear air too
+    (`IsClosedRoom`), without a haze hint; where the haze fills the room, the haze's line asks for the same.
   - Tests: `Editor.ProbeBake` (the closed form of a room with a bright window, turned too; the white furnace; the sky
     through an opening, dimmed; the sky scene), `GPU.SceneRenderer.ReflectionProbes` (the lookup against a known field; a
     dark corner; two rooms sharing a capture; the two textures streamed apart), `GPU.Editor.Lighting` (what a baked file holds

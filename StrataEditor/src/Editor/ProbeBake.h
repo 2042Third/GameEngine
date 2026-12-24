@@ -59,6 +59,10 @@ namespace Strata
 		// any other probe, whose bake makes no RoomLight.
 		std::optional<ReflectionProbeBox> GetRoomBox(Scene& scene, Entity probe);
 
+		// Whether a baked box has no light by place, so that everything in it takes the light of its middle: right outdoors, wrong in
+		// a closed room. The bakes of 0.10 made such rooms, with Room off (a field of 0.11): RoomHazeWatch tells which are closed.
+		bool IsLitByMiddle(const ReflectionProbeComponent& probe);
+
 		// Whether a baked room lacks its light by place: baked before 0.11 (whose bakes made none), or before Room or BoxProjection
 		// was turned on. Every wall then takes the light of the room's middle until it is baked again.
 		bool LacksRoomLight(const ReflectionProbeComponent& probe);

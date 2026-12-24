@@ -212,9 +212,14 @@ namespace Strata::ProbeBake
 		return ReflectionProbeBox::Create(component, scene.GetWorldTransform(probe));
 	}
 
+	bool IsLitByMiddle(const ReflectionProbeComponent& probe)
+	{
+		return probe.BoxProjection && probe.Capture.IsValid() && !probe.RoomLight.IsValid();
+	}
+
 	bool LacksRoomLight(const ReflectionProbeComponent& probe)
 	{
-		return probe.Room && probe.BoxProjection && probe.Capture.IsValid() && !probe.RoomLight.IsValid();
+		return probe.Room && IsLitByMiddle(probe);
 	}
 
 	namespace

@@ -372,8 +372,9 @@ section's **Bake Reflection Probes** bakes every probe until settled (`lighting.
   across from a window was up to three times too bright and the ceiling too dark. A bake now also works out how much light
   each place of the room gets, and keeps it in the probe's **Room Light** (a small texture beside the picture, `<probe>
   light.hdr`). A room baked earlier looks as it did until then. Room Light needs **Room**, which rooms from 0.10.0 have
-  off, and **Box Projection** on: **Fit to Room** turns both on and bakes. A room that has them on without a Room Light says
-  "Baked before 0.11: bake again" in its Inspector section. Bake again, too, when you move or resize the box.
+  off, and **Box Projection** on: **Fit to Room** turns both on and bakes. The Inspector section of such a room says
+  "Baked before 0.11: turn on Room and bake again", or only "bake again" once Room is on; where haze or fog fills the room,
+  Keep It Out turns Room on first. Bake again, too, when you move or resize the box.
 - **Bake until settled** starts the probe's picture from black and bakes again, each bake adding the light that bounces
   once more around the room, until no part of the picture changes by 1% or more, at most twelve times; pale rooms take
   the most. The bakes in between stay in memory: the view keeps the probe's earlier light until the last bake is done,

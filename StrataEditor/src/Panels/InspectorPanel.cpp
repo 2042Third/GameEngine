@@ -1866,17 +1866,29 @@ namespace Strata
 			if (!running)
 				running = ProbeBake::FindRunningBake(entity.GetUUID());
 		}
-		const bool stale = std::any_of(entities.begin(), entities.end(),
-			[](Entity entity) { return ProbeBake::LacksRoomLight(entity.GetComponent<ReflectionProbeComponent>()); });
-		if (stale && !running)
+		// A room 0.10 fitted and baked has Room off, and a bake gives no light by place without it: the line names Room then.
+		// Where the haze still fills it, the hint above turns Room on first.
+		const RoomHazeWatch& rooms = panelContext.Context.GetRoomHaze();
+		bool stale = false;
+		bool needsRoom = false;
+		for (const Entity entity : entities)
 		{
-			const char* text = "Baked before 0.11: bake again";
+			const ReflectionProbeComponent& probe = entity.GetComponent<ReflectionProbeComponent>();
+			const UUID id = entity.GetUUID();
+			stale = stale || ProbeBake::LacksRoomLight(probe);
+			needsRoom = needsRoom || (!probe.Room && ProbeBake::IsLitByMiddle(probe) && rooms.IsClosedRoom(id) && !rooms.Contains(id));
+		}
+		if ((stale || needsRoom) && !running)
+		{
+			const char* text = needsRoom ? "Baked before 0.11: turn on Room and bake again" : "Baked before 0.11: bake again";
 			ImGui::TextColored(UI::GetThemeColors().Info, "%s", Icons::Aperture);
 			ImGui::SameLine();
 			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextUnformatted(text);
 			ImGui::PopTextWrapPos();
-			UI::ItemTooltip("This bake has no Room Light (it was made before 0.11, or before Room and Box Projection were on), so every wall is "
+			UI::ItemTooltip(needsRoom ? "This closed room has no Room Light, so every wall is lit like the room's middle. With Room on, Bake "
+				"gives each wall the light of where it stands. Fit to Room does both"
+				: "This bake has no Room Light (it was made before 0.11, or before Room and Box Projection were on), so every wall is "
 				"lit like the room's middle. Bake gives each wall the light of where it stands");
 			UI::ItemProbe::Record("Inspector.ReflectionProbe.Stale", true, 0, text);
 		}
