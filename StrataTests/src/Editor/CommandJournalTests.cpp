@@ -104,10 +104,10 @@ namespace
 		"animgraph.addComment", "animgraph.addNode", "animgraph.addState", "animgraph.addTransition", "animgraph.connect", "animgraph.create",
 		"animgraph.disconnect", "animgraph.layout", "animgraph.moveNodes", "animgraph.paste", "animgraph.removeNodes", "animgraph.renameBoneMask",
 		"animgraph.setBoneMask", "animgraph.setComment", "animgraph.setEntryState", "animgraph.setNodeProperties", "animgraph.setParameters",
-		"animgraph.setTransition",
+		"animgraph.setTransition", "animgraph.useClip",
 		"asset.createFolder", "asset.delete", "asset.deleteFolder", "asset.import", "asset.move", "asset.moveFolder", "asset.place", "asset.reimport",
 		"asset.setImportSettings",
-		"clip.addEvent", "clip.create", "clip.moveEvent", "clip.removeEvent", "clip.setEvents", "clip.setOptions", "clip.setSyncTrack",
+		"clip.addEvent", "clip.create", "clip.moveEvent", "clip.remove", "clip.removeEvent", "clip.rename", "clip.setEvents", "clip.setOptions", "clip.setSyncTrack",
 		"component.add", "component.remove", "component.set",
 		"edit.redo", "edit.undo",
 		"editor.batch",
@@ -115,12 +115,13 @@ namespace
 		"entity.setParent",
 		"inputActions.setAction", "inputActions.setMap",
 		"lighting.addRoomProbe", "lighting.applySkyPreset", "lighting.bakeProbes", "lighting.extractSun", "lighting.fitProbe",
+		"lighting.keepHazeOut",
 		"lighting.makeAreaLight",
 		"physics.connect",
 		"material.create", "material.set",
 		"navigation.bake", "navigation.clear",
 		"prefab.apply", "prefab.create", "prefab.edit", "prefab.endEdit", "prefab.instantiate", "prefab.revert", "prefab.unpack",
-		"project.save", "project.setCollisionLayers", "project.setExportSettings", "project.setGameInfo", "project.setSettings", "project.setStartScene",
+		"project.rename", "project.save", "project.setCollisionLayers", "project.setExportSettings", "project.setGameInfo", "project.setSettings", "project.setStartScene",
 		"scene.loadAdditive", "scene.new", "scene.open", "scene.save", "scene.saveAs", "scene.setSettings", "scene.unloadAdditive",
 		"script.add", "script.build", "script.create", "script.init", "script.load", "script.reload", "script.remove", "script.setField",
 		"ui.create",
@@ -131,8 +132,9 @@ namespace
 		"animation.debug", "animation.info", "animgraph.info",
 		"asset.findReferences", "asset.info", "asset.list", "asset.modelNodes", "asset.stats", "asset.types",
 		"audio.state",
+		"blender.status",
 		"camera.get",
-		"clip.info",
+		"clip.analyze", "clip.info",
 		"component.get", "component.list",
 		"edit.history",
 		"editor.activity", "editor.commands", "editor.perf", "editor.recentProjects", "editor.shortcuts", "editor.status", "editor.wait",
@@ -157,6 +159,7 @@ namespace
 	constexpr std::string_view c_SessionCommands[] = {
 		"animation.preview", "animation.record", "animation.setParameter",
 		"asset.setBudget",
+		"blender.setProgram",
 		"camera.focus", "camera.set",
 		"editor.activity.export", "editor.quit", "editor.removeRecentProject",
 		"graphics.resetPlayerOptions",
@@ -179,7 +182,7 @@ namespace
 	// Queries whose results show what the editor's session holds (EditorCommandResults::Session): replays never bind IDs
 	// from them.
 	constexpr std::string_view c_SessionResultCommands[] = {
-		"animation.debug", "asset.stats", "audio.state", "camera.get", "edit.history", "editor.activity", "editor.perf", "editor.recentProjects",
+		"animation.debug", "asset.stats", "audio.state", "blender.status", "camera.get", "edit.history", "editor.activity", "editor.perf", "editor.recentProjects",
 		"editor.shortcuts", "editor.status", "input.state",
 		"log.read", "navigation.status", "physics.jointState", "physics.stats", "play.state", "preferences.get", "project.exportStatus", "scene.loadStatus", "scene.recoveryStatus", "script.status",
 		"selection.box", "selection.get", "selection.similar", "vfx.stats", "viewport.addRuler", "viewport.clearRulers", "viewport.getCursor", "viewport.getHidden",
@@ -192,6 +195,8 @@ namespace
 		"animation.preview",
 		"asset.delete", "asset.deleteFolder", "asset.findReferences", "asset.import", "asset.info", "asset.modelNodes", "asset.move", "asset.moveFolder",
 		"asset.place", "asset.reimport", "asset.setImportSettings",
+		"blender.setProgram", "blender.status",
+		"clip.remove", "clip.rename",
 		"editor.quit", "editor.wait",
 		"input.action", "input.click", "input.gamepadAxis", "input.gamepadButton", "input.key", "input.mouseButton", "input.mouseMove", "input.releaseAll",
 		"input.scroll", "input.sequence", "input.type",
@@ -214,7 +219,7 @@ namespace
 	// project's assets are scanned in the background, the registry runs them once the scan ended. A command that moves to
 	// another file keeps its flag.
 	constexpr std::string_view c_AssetScanCommands[] = {
-		"animation.info", "animgraph.info", "asset.findReferences", "asset.info", "asset.list", "clip.info", "material.get", "prefab.status",
+		"animation.info", "animgraph.info", "asset.findReferences", "asset.info", "asset.list", "clip.analyze", "clip.info", "material.get", "prefab.status",
 		"project.export", "scene.recover", "scene.recoveryStatus", "vfx.get", "world.info",
 	};
 

@@ -15,6 +15,7 @@
 #include <psapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 
 #include <algorithm>
 #include <atomic>
@@ -512,6 +513,27 @@ namespace Strata
 			}
 		}
 		return std::nullopt;
+	}
+
+	std::optional<std::filesystem::path> Platform::FindAssociatedProgram(std::string_view extension)
+	{
+		const std::wstring association = WindowsUtils::Utf8ToWide(std::string(extension));
+		if (association.size() < 2 || association.front() != L'.')
+			return std::nullopt;
+		// "Unknown" (the dialog that asks what to open a file with) is no program for it.
+		constexpr ASSOCF c_Flags = ASSOCF_NOTRUNCATE | ASSOCF_INIT_IGNOREUNKNOWN;
+		DWORD length = 0;
+		if (AssocQueryStringW(c_Flags, ASSOCSTR_EXECUTABLE, association.c_str(), nullptr, nullptr, &length) != S_FALSE || length < 2)
+			return std::nullopt;
+		std::wstring program(length, L'\0');
+		if (FAILED(AssocQueryStringW(c_Flags, ASSOCSTR_EXECUTABLE, association.c_str(), nullptr, program.data(), &length)) || length < 2)
+			return std::nullopt;
+		program.resize(length - 1); // The length counts the null character
+		std::filesystem::path path(program);
+		std::error_code error;
+		if (!path.is_absolute() || !std::filesystem::is_regular_file(path, error))
+			return std::nullopt;
+		return path;
 	}
 
 	std::optional<uint64_t> Platform::GetPhysicalMemorySize()

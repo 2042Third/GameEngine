@@ -160,6 +160,8 @@ namespace Strata
 		// The fixed rate the scene runs at, the project's or its own, and a link to the project's Timing page.
 		void DrawFixedRateLink(EditorPanelContext& panelContext);
 		void DrawSky(EditorPanelContext& panelContext);
+		// The Problems panel's hint, with Keep It Out, for the selected probes whose rooms outdoor haze still fills (RoomHaze).
+		void DrawRoomHaze(EditorPanelContext& panelContext, std::span<const Entity> entities);
 		// The Bake button of reflection probes (lighting.bakeProbes for the selected ones).
 		void DrawReflectionProbeBake(EditorPanelContext& panelContext, std::span<const Entity> entities);
 		// The Bake button of a NavMesh Surface (navigation.bake), its status line and the last bake's warnings.

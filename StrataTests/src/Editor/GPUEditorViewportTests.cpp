@@ -347,7 +347,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		const nlohmann::json& stats = result["renderStats"];
 		INFO(stats.dump(1));
 		for (const char* key : { "gpuDriven", "gpuCulled", "drawCommands", "draws", "opaqueDraws", "shadowDraws", "instances", "shadowCasters", "triangles", "visibleProxies",
-			"occludedProxies", "occludedCasters", "cachedCascades", "culledProxies", "instancesPerLod", "lights", "areaLights", "areaLightShading", "areaShadowMasks", "areaShadowTiles",
+			"occludedProxies", "occludedCasters", "occludedCasterTriangles", "cachedCascades", "culledProxies", "instancesPerLod", "lights", "areaLights", "areaLightShading", "areaShadowMasks", "areaShadowTiles",
 			"droppedLights", "transientLights", "transientLightsDropped", "materials", "pendingAssets",
 			"extractMs", "sortMs", "proxyUpdates",
 			"instanceBytesUploaded", "deferredInstanceBytes", "geometryPool", "rayTracing", "gpuMs", "gpuStatsFrame" })
@@ -1139,6 +1139,9 @@ TEST_SUITE("GPU.Editor.Viewport")
 			settingsComponent.AntiAliasingMethod = AntiAliasingMode::TAA;
 			context.ClearSelection();
 			render();
+			// A pick is dropped when its readback takes over five seconds (SceneView::c_PickTimeout), and a driver that compiles
+			// the glass shaders on the CPU can take that long for the frame alone.
+			gpu.GetDevice().WaitForIdle();
 			REQUIRE(viewport.GetView(1).RequestPick(glm::uvec2(32, 32), size, ViewportPickMode::Replace));
 			for (int frame = 0; frame < 5000 && viewport.IsPickPending(); frame++)
 			{

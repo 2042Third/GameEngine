@@ -3,6 +3,7 @@
 #include "Editor/AudioPreview.h"
 #include "Editor/ModelSize.h"
 #include "UI/AnimationAssetViews.h"
+#include "UI/UseForMovement.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/MaterialEditor.h"
 #include "UI/ParticleSystemEditor.h"
@@ -38,7 +39,7 @@ namespace Strata
 	//   asset.setImportSettings through the command runner (the import runs in the background and the panel shows it),
 	//   Revert discards the draft;
 	// - a texture's image; the thumbnail of a material, mesh, model or prefab, large; a model's summary (meshes, triangles,
-	//   materials, levels of detail, sub-assets); an audio clip's duration and waveform, with Play and Stop on a preview voice;
+	//   materials, levels of detail, sub-assets) and its clips, each saying where it comes from; an audio clip's duration and waveform, with Play and Stop on a preview voice;
 	// - the asset's state and stored size;
 	// - why its last import failed, and its warnings, under the actions.
 	class AssetInspectorPanel : public EditorPanel
@@ -47,6 +48,8 @@ namespace Strata
 		void OnImGuiRender(EditorPanelContext& context) override;
 		void OnHidden(EditorPanelContext& context) override;
 	private:
+		struct ClipsView;
+
 		void DrawHeader(const AssetMetadata& metadata);
 		void DrawActions(EditorPanelContext& context, const AssetMetadata& metadata, const AssetImporter* importer);
 		// Why the asset's last import failed, and its warnings, under the actions: what a person fixing it (sent here by an
@@ -56,7 +59,7 @@ namespace Strata
 		void DrawTexturePreview(AssetHandle handle);
 		void DrawThumbnail(EditorContext& context, AssetHandle handle);
 		// A model's sub-assets and triangles.
-		void DrawModelSummary(EditorAssetManager& assets, const AssetMetadata& metadata);
+		void DrawModelSummary(EditorAssetManager& assets, const AssetMetadata& metadata, const ClipsView& clips);
 		// A model's size and, where it looks like a mistake of units (ModelSize), the warning and a button that imports it again
 		// with the Scale that fixes it (asset.setImportSettings).
 		void DrawModelSize(EditorPanelContext& panelContext, EditorAssetManager& assets, const AssetMetadata& metadata);
@@ -75,6 +78,32 @@ namespace Strata
 			std::string ButtonLabel;
 			std::string ButtonTooltip;
 		};
+		// The clips of the inspected model, or where the inspected clip comes from: made again only when the asset manager's
+		// change version moves.
+		struct ClipsView
+		{
+			struct Row
+			{
+				AssetHandle Clip = UUID::Null();
+				std::string Name;
+				std::string Origin; // "from Blender", "mirrors StrafeLeft"; empty for the model's own
+			};
+
+			AssetHandle Handle = UUID::Null();
+			uint64_t ChangeVersion = 0;
+			// "Animations only: 15 clips" of a file without meshes (Mixamo's "without skin", clips exported alone); empty for others.
+			std::string AnimationsOnly;
+			std::string Count; // "16 (2 from Blender, 1 mirrored)"
+			std::vector<Row> Rows;
+			std::string Origin; // Of a clip kept beside its model: where it comes from and which file keeps it
+		};
+		const ClipsView& GetClips(EditorAssetManager& assets, const AssetMetadata& metadata);
+		// Whether a model's file holds only animations: it has no size, no preview and nothing to add to a scene.
+		bool IsAnimationsOnly(EditorAssetManager& assets, const AssetMetadata& metadata);
+		// What a file of clips alone is for, in place of the size of a model that draws something.
+		void DrawAnimationsOnly(const ClipsView& clips);
+		// A model's clips by name, each a link to the clip.
+		void DrawClips(EditorContext& context, const ClipsView& clips);
 		const ModelSizeView& GetModelSize(EditorContext& context, EditorAssetManager& assets, AssetHandle handle);
 		// The row under Scale in a model's import settings: its size at the edited Scale (what Apply would make of it).
 		void DrawImportedSize(EditorContext& context, EditorAssetManager& assets, const AssetMetadata& metadata);
@@ -89,6 +118,7 @@ namespace Strata
 		MaterialEditor m_MaterialEditor;
 		ParticleSystemEditor m_EffectEditor;
 		AnimationAssetViews m_AnimationViews;
+		UseForMovementButton m_UseForMovement;
 		AudioPreview m_AudioPreview;
 		AssetHandle m_Shown = UUID::Null(); // The asset drawn last: the preview voice stops when another one is inspected
 
@@ -108,6 +138,7 @@ namespace Strata
 		};
 		Ref<ApplyState> m_Apply = CreateRef<ApplyState>();
 		ModelSizeView m_ModelSize;
+		ClipsView m_Clips;
 		// The size row's text, formatted again only when the size or the Scales change.
 		struct ImportedSizeText
 		{

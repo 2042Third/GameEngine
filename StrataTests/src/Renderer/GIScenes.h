@@ -194,6 +194,8 @@ namespace Strata::Tests
 	// `maxFrames`, failing the case when it does not) and reads the HDR image and the positions. `options` must ask for HDR output
 	// at a fixed pre-exposure.
 	MeasuredView RenderMeasuredView(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, uint32_t maxFrames);
+	// Asks for global illumination in the scene's Post Process (AddNeutralPostProcess's), at an intensity.
+	void SetGlobalIllumination(Scene& scene, bool asked, float intensity = 1.0f);
 	// A camera from `position` toward `target`, `verticalDegrees` high, for an image of `size`, near 0.05 m.
 	SceneCamera MeasureCamera(const glm::vec3& position, const glm::vec3& target, float verticalDegrees, glm::uvec2 size);
 

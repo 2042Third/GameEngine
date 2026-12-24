@@ -49,9 +49,13 @@ beside it.
 
 ## Open it
 
-In the launcher, Open Sample > First Person Kit makes a copy of it in a folder you choose (or
-`project.openSample {"sample": "FirstPerson"}`); press Play, which builds the scripts first. The game starts in the main
-menu; to start in the level, open `Scenes/Level.stscene` and press Play.
+In the launcher, Open Sample > First Person Kit makes a copy of it: type your game's name, which the project, the
+exported game and its saves folder get, and choose the folder it goes into (or `project.openSample {"sample":
+"FirstPerson", "directory": "<new folder>", "name": "<Game>"}`). Project Settings > Game > Rename... changes the name
+later. The large title and the line under it that the main menu shows are texts of your own to write: the entities
+Title and Subtitle in `Prefabs/Menus/MainMenu.stprefab`; the exported game's icon is Project Settings > Game > Icon.
+Press Play, which builds the scripts first. The game starts in the main menu; to start in the level, open
+`Scenes/Level.stscene` and press Play.
 
 To start your own game from it, keep the scripts and drop `Prefabs/Player.stprefab` and the three menus of
 `Prefabs/Menus/` into your scenes: the pause menu's `MainMenuScene` and the main menu's `FirstScene` name the scenes
@@ -64,6 +68,12 @@ shows and hears the player's eye with the player camera's settings (field of vie
 scene's camera instead, untick **Take Over View** on the Player's First Person Player script in the Inspector. Turn the
 player with the rotation gizmo to choose where it looks at the start. The project's "Held" collision layer must stay: without it the
 player warns that what it carries collides with it.
+
+`Prefabs/Door.stprefab` fits an opening 1.0 m wide and 2.1 m high, in walls up to 0.5 m thick with the door in their
+middle: its panel is 0.96 m wide, and its hinge sits 3 cm inside the edge so that the panel turns to 95 degrees
+without touching the jamb. Put it on the floor in the middle of the opening: its collider ends 2 cm above. A door that
+stops early touches something: with the game playing, its Hinge Joint in the Inspector
+names what holds it, below the Break button; a click on that selects it.
 
 The menus' panels start hidden, so the scenes do not show them while you edit. To see and restyle one, open its prefab
 (or select it in a scene), tick **Active** on `Settings Panel` (or `Pause Panel`, `Main Panel`) in the Inspector, and

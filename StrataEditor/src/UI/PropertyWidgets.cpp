@@ -2,6 +2,7 @@
 
 #include "Editor/NumericExpression.h"
 #include "UI/EditorFonts.h"
+#include "UI/FieldDrag.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/Theme.h"
@@ -1274,10 +1275,49 @@ namespace Strata
 
 	}
 
+	namespace
+	{
+
+		// The Euler angles the rotation field that is dragged showed when its drag began (FieldDrag keeps the rotation alone).
+		glm::vec3 s_DragStartAngles = glm::vec3(0.0f);
+
+		// The edit that puts the value from before a cancelled drag back: `before` is the value the widget was given this frame.
+		PropertyEditResult MakeCancelledEdit(const PropertyValue& before, const PropertyValue& start)
+		{
+			PropertyEditResult result;
+			result.Finished = true;
+			result.Cancelled = true;
+			result.Changed = before != start;
+			// Several entities keep their other components.
+			const auto compare = [&result](const auto& from, const auto& to)
+			{
+				for (int component = 0; component < from.length(); component++)
+					result.ChangedComponents[static_cast<size_t>(component)] = from[component] != to[component];
+			};
+			if (const glm::vec2* vec2 = std::get_if<glm::vec2>(&start))
+				compare(std::get<glm::vec2>(before), *vec2);
+			else if (const glm::vec3* vec3 = std::get_if<glm::vec3>(&start))
+				compare(std::get<glm::vec3>(before), *vec3);
+			else if (const glm::vec4* vec4 = std::get_if<glm::vec4>(&start))
+				compare(std::get<glm::vec4>(before), *vec4);
+			else if (std::holds_alternative<glm::quat>(start))
+			{
+				result.EulerAnglesBefore = Math::QuatToEulerDegrees(std::get<glm::quat>(before));
+				result.EulerAngles = s_DragStartAngles;
+			}
+			return result;
+		}
+
+	}
+
 	PropertyEditResult DrawPropertyWidget(const PropertyInfo& property, PropertyValue& value, Scene& scene, const PropertyWidgetOptions& options)
 	{
 		PropertyEditResult result;
+		// Texts are not dragged (and not copied every frame).
+		const PropertyValue before = std::holds_alternative<std::string>(value) ? PropertyValue() : value;
+		const ImGuiID activeBefore = UI::FieldDrag::GetDrawnActiveItem();
 		ImGui::PushID(property.Name.c_str());
+		const ImGuiID owner = ImGui::GetID("");
 		bool continuous = false;
 		switch (property.Type)
 		{
@@ -1391,7 +1431,7 @@ namespace Strata
 				if (multiLine)
 					result.Changed = ImGui::InputTextMultiline("##Value", &shown, ImVec2(-FLT_MIN, ImGui::GetTextLineHeight() * 4.0f));
 				else
-					result.Changed = ImGui::InputTextWithHint("##Value", options.Mixed ? c_MixedText : "", &shown);
+					result.Changed = ImGui::InputTextWithHint("##Value", options.Mixed ? c_MixedText : std::string(options.TextHint).c_str(), &shown);
 				if (result.Changed)
 					text = shown;
 				result.Finished = ImGui::IsItemDeactivatedAfterEdit();
@@ -1406,6 +1446,8 @@ namespace Strata
 				}
 				if (!options.ProbeKey.empty())
 					UI::ItemProbe::Record(options.ProbeKey, true, 0, mixedHint ? std::string_view(c_MixedText) : std::string_view(shown));
+				if (!options.ProbeKey.empty() && !multiLine && !options.Mixed && shown.empty() && !options.TextHint.empty())
+					UI::ItemProbe::Record(std::string(options.ProbeKey) + ".Hint", true, 0, options.TextHint);
 				continuous = true;
 				break;
 			}
@@ -1440,6 +1482,16 @@ namespace Strata
 		if (result.Changed && !continuous)
 			result.Finished = true;
 		ImGui::PopID();
+		if (property.Type == PropertyType::String)
+			return result;
+		const bool wasDragged = UI::FieldDrag::IsHeldBy(owner);
+		if (const std::optional<PropertyValue> start = UI::FieldDrag::Track(owner, before, activeBefore); start && start->index() == before.index())
+		{
+			value = *start;
+			return MakeCancelledEdit(before, *start);
+		}
+		if (!wasDragged && UI::FieldDrag::IsHeldBy(owner))
+			s_DragStartAngles = result.EulerAnglesBefore;
 		return result;
 	}
 

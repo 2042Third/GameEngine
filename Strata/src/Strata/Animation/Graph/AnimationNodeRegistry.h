@@ -93,6 +93,9 @@ namespace Strata
 		std::string Description;
 		bool Required = true;
 		std::vector<AnimationNodePropertyDescriptor> Properties;
+		uint32_t Initial = 0; // How many a new node has; 0: Min
+
+		uint32_t GetInitialCount() const { return Initial > 0 ? Initial : Min; }
 
 		std::string GetPinName(uint32_t index) const { return Prefix + std::to_string(index); }
 	};

@@ -409,6 +409,108 @@ TEST_SUITE("Editor.Undo")
 		CHECK(value == 5);
 	}
 
+	TEST_CASE("DropLatest undoes the latest step for good")
+	{
+		UndoStack stack;
+		int value = 0;
+		CHECK_FALSE(stack.DropLatest());
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 1)));
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 10)));
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 100)));
+		REQUIRE(stack.Undo());
+		// The redo history goes with it: it began from the dropped step.
+		REQUIRE(stack.DropLatest());
+		CHECK(value == 1);
+		CHECK(stack.GetHistory() == std::vector<std::string> { "Add 1" });
+		CHECK_FALSE(stack.CanRedo());
+		// A save point after the dropped step cannot be reached any more.
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 5)));
+		stack.MarkSaved();
+		REQUIRE(stack.DropLatest());
+		CHECK(stack.IsModified());
+		// The next edit starts a step of its own.
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 2, true)));
+		CHECK(stack.GetCount() == 2);
+
+		// A step that cannot be undone stays.
+		auto blocked = CreateScope<AddAction>(value, 3);
+		blocked->SetUndoFails(true);
+		REQUIRE(stack.Execute(std::move(blocked)));
+		std::string error;
+		CHECK_FALSE(stack.DropLatest(&error));
+		CHECK_FALSE(error.empty());
+		CHECK(stack.GetCount() == 3);
+	}
+
+	TEST_CASE("A step that is dropped or changes nothing in the end brings back what could be redone before it")
+	{
+		UndoStack stack;
+		int value = 0;
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 1)));
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 10)));
+		stack.MarkSaved();
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 100)));
+		const std::vector<std::string> history = stack.GetHistory();
+		const auto isBack = [&]()
+		{
+			CHECK(value == 1);
+			CHECK(stack.GetHistory() == history);
+			CHECK(stack.GetPosition() == 1);
+			CHECK(stack.CanRedo());
+			CHECK(stack.IsModified());
+		};
+		REQUIRE(stack.Undo());
+		REQUIRE(stack.Undo());
+
+		// A drag that is cancelled.
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 2, true)));
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 3, true)));
+		CHECK_FALSE(stack.CanRedo());
+		REQUIRE(stack.DropLatest());
+		isBack();
+		// One that ends where it started.
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 2, true)));
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, -2, true)));
+		isBack();
+		// The save point among them is reached again.
+		REQUIRE(stack.Redo());
+		CHECK(value == 11);
+		CHECK_FALSE(stack.IsModified());
+		REQUIRE(stack.Undo());
+
+		// Once the edit is over, dropping its step brings back nothing: it was an edit like any other.
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 2, true)));
+		stack.BreakMerge();
+		REQUIRE(stack.DropLatest());
+		CHECK(value == 1);
+		CHECK_FALSE(stack.CanRedo());
+		CHECK(stack.GetCount() == 1);
+	}
+
+	TEST_CASE("Dropping a step after the save point leads back to the saved state")
+	{
+		UndoStack stack;
+		int value = 0;
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 1)));
+		stack.MarkSaved();
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 2, true)));
+		CHECK(stack.IsModified());
+		REQUIRE(stack.DropLatest());
+		CHECK_FALSE(stack.IsModified());
+
+		// A save while the dragged step is the latest: what was saved among the undone steps is on disk no more.
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 10)));
+		stack.MarkSaved();
+		REQUIRE(stack.Undo());
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 5, true)));
+		stack.MarkSaved(stack.GetSavePoint());
+		REQUIRE(stack.DropLatest());
+		CHECK(stack.IsModified());
+		REQUIRE(stack.CanRedo());
+		REQUIRE(stack.Redo());
+		CHECK(stack.IsModified());
+	}
+
 	TEST_CASE("The save point tracks modifications")
 	{
 		int value = 0;

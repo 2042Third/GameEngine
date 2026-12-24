@@ -5,6 +5,7 @@
 // Code/EngineTools/Animation/ResourceCompilers/ResourceCompiler_AnimationClip.cpp (ProcessEventsData)
 #pragma once
 
+#include "Strata/Animation/AnimationClipEventList.h"
 #include "Strata/Animation/AnimationClipSource.h"
 #include "Strata/Animation/AnimationEventTypes.h"
 #include "Strata/Animation/SyncTrack.h"
@@ -32,43 +33,8 @@ namespace Strata
 	const char* TransitionRuleToString(TransitionRule rule);
 	std::optional<TransitionRule> TransitionRuleFromString(std::string_view text);
 
-	// Whether a track's events are moments (immediate: a footstep sound) or spans (duration: a foot phase, a window where
-	// transitions are allowed). Esoterica's Timeline::ItemType: ID tracks may be either, Foot and Transition tracks hold
-	// spans.
-	enum class AnimationEventTrackKind : uint8_t
-	{
-		Immediate = 0,
-		Duration
-	};
-
 	const char* AnimationEventTrackKindToString(AnimationEventTrackKind kind);
 	std::optional<AnimationEventTrackKind> AnimationEventTrackKindFromString(std::string_view text);
-
-	// An event of a clip as authored, in seconds of the source clip.
-	struct AnimationClipEvent
-	{
-		float StartTime = 0.0f; // Seconds from the clip's start
-		float Duration = 0.0f;  // Seconds; 0 in immediate tracks, above 0 in duration tracks
-		// ID events: the id (required). Transition events: an optional marker id. Foot events: none.
-		std::string ID;
-		FootPhase Foot = FootPhase::LeftFootDown;               // Foot events
-		TransitionRule Rule = TransitionRule::AllowTransition; // Transition events
-
-		bool operator==(const AnimationClipEvent&) const = default;
-	};
-
-	// A track of events of one type and kind. The sync track (at most one per clip) makes the clip's sync track: one sync
-	// event per event, starting at its start and lasting until the next one's (Esoterica's compiler).
-	struct AnimationEventTrack
-	{
-		std::string Name; // Unique in the clip: commands and the timeline name tracks by it
-		AnimationEventType Type = AnimationEventType::ID;
-		AnimationEventTrackKind Kind = AnimationEventTrackKind::Immediate;
-		bool IsSyncTrack = false;
-		std::vector<AnimationClipEvent> Events; // Sorted by start time (Create sorts them, keeping the order of equal starts)
-
-		bool operator==(const AnimationEventTrack&) const = default;
-	};
 
 	// Everything a clip setup holds, as plain data (commands, the timeline and tests build it; Create validates it).
 	struct AnimationClipSetupData
@@ -88,24 +54,6 @@ namespace Strata
 	};
 
 	class AnimationClip;
-
-	// An event of a bound clip setup (AnimationClipSetup::Bind) on its clip: start and end as fractions of the clip (equal
-	// for immediate events), its length in seconds, its id (the ID event's id, the foot phase's name, the transition
-	// marker's optional id) and type.
-	struct AnimationClipSourceEvent
-	{
-		float StartTime = 0.0f; // Fraction of the clip
-		float EndTime = 0.0f;   // Fraction of the clip (StartTime for immediate events)
-		float Duration = 0.0f;  // Seconds (0 for immediate events)
-		AnimationID ID = c_NoAnimationID;
-		std::string_view Name; // Text the bound setup keeps (one string per event)
-		AnimationEventType Type = AnimationEventType::ID;
-		FootPhase Foot = FootPhase::None;
-		TransitionRule Rule = TransitionRule::AllowTransition;
-		uint16_t Track = 0; // Index of its track in the setup
-
-		bool IsDurationEvent() const { return EndTime > StartTime; }
-	};
 
 	// The setup of an imported animation clip for animation graphs: Esoterica's clip descriptor and, bound to its loaded
 	// clip, its compiled clip. It names the source clip (a glTF sub-asset, which carries no events), holds typed event
@@ -130,8 +78,9 @@ namespace Strata
 	// times into fractions of the loaded clip, sorted by start (Esoterica's compiler): events starting past the clip's
 	// end are left out (and counted), those ending past it end at it (the clip may have been re-imported shorter since
 	// the events were authored). Its sync track has a marker at each start of the sync track's events, with the event's
-	// id (SyncTrack::FromMarkers); without one it is the default track of one event. A bound setup is immutable: jobs
-	// read it on any thread, and sampling never allocates.
+	// id (SyncTrack::FromMarkers); without one it is the clip's own. A setup without tracks plays the clip's own events too
+	// (AnimationClip::GetFacts); its first track takes their place. A bound setup is immutable: jobs read it on any thread,
+	// and sampling never allocates.
 	class AnimationClipSetup : public Asset, public AnimationClipSource
 	{
 	public:
@@ -188,10 +137,10 @@ namespace Strata
 		// The bound form (empty while unbound).
 		bool IsBound() const { return m_Clip != nullptr; }
 		const Ref<const AnimationClip>& GetBoundClip() const { return m_Clip; }
-		float GetDuration() const { return m_Duration; } // Seconds of the bound clip
-		std::span<const AnimationClipSourceEvent> GetEvents() const { return m_Events; }
+		float GetDuration() const { return m_Events.GetDuration(); } // Seconds of the bound clip
+		std::span<const AnimationClipSourceEvent> GetEvents() const { return m_Events.GetEvents(); }
 		// The events Bind left out because they start after the clip ends.
-		uint32_t GetDroppedEventCount() const { return m_DroppedEvents; }
+		uint32_t GetDroppedEventCount() const { return m_Events.GetDroppedEventCount(); }
 
 		// AnimationClipSource: the bound clip (null while unbound), the sync track and the events of one stretch of
 		// playback, as AnimationClipSource::SampleEvents says. Two of Esoterica's edges differ: a stretch that does not move
@@ -207,23 +156,12 @@ namespace Strata
 		void SampleEvents(const AnimationClipEventQuery& query, SampledEventBuffer& events) const override;
 	private:
 		AnimationClipSetup() = default;
-
-		// An event's start and end in playing time (mirrored in reverse).
-		static float GetPlayStart(const AnimationClipSourceEvent& event, bool reverse) { return reverse ? 1.0f - event.EndTime : event.StartTime; }
-		static float GetPlayEnd(const AnimationClipSourceEvent& event, bool reverse) { return reverse ? 1.0f - event.StartTime : event.EndTime; }
-		// The index in m_Events of the event playing time meets `order`th (by start forward, by end in reverse).
-		uint32_t GetPlayIndex(size_t order, bool reverse) const { return reverse ? m_ReverseOrder[order] : static_cast<uint32_t>(order); }
 	private:
 		AnimationClipSetupData m_Data;
 
 		// The bound form.
 		Ref<const AnimationClip> m_Clip;
-		float m_Duration = 0.0f;
-		std::vector<AnimationClipSourceEvent> m_Events; // By start time
-		std::vector<std::string> m_EventNames;          // Per event: what its Name views
-		std::vector<uint32_t> m_ReverseOrder;           // Event indices by end time, latest first
-		SyncTrack m_SyncTrack;
-		uint32_t m_DroppedEvents = 0;
+		AnimationClipEventList m_Events;
 
 		// GetBound's shared bound form.
 		mutable std::mutex m_BoundMutex;

@@ -73,7 +73,7 @@ TEST_SUITE("GPU.Renderer.Timers")
 		REQUIRE(gpu.IsValid());
 		if (!gpu.GetDevice().GetInfo().SupportsTimestamps)
 		{
-			MESSAGE("The device writes no timestamps: nothing to check");
+			MESSAGE("skipped: no timestamps");
 			return;
 		}
 		nvrhi::IDevice* device = gpu.GetNvrhiDevice();
@@ -151,7 +151,7 @@ TEST_SUITE("GPU.Renderer.Timers")
 		GPUProfiler& gpuProfiler = Renderer::GetGPUProfiler();
 		if (!gpuProfiler.IsEnabled())
 		{
-			MESSAGE("The device writes no timestamps: nothing to check");
+			MESSAGE("skipped: no timestamps");
 			return;
 		}
 		FrameProfiler& profiler = FrameProfiler::Get();
@@ -263,7 +263,7 @@ TEST_SUITE("GPU.Renderer.Timers")
 		REQUIRE(gpu.IsValid());
 		if (!gpu.GetDevice().GetInfo().SupportsTimestamps)
 		{
-			MESSAGE("The device writes no timestamps: nothing to check");
+			MESSAGE("skipped: no timestamps");
 			return;
 		}
 		// A profiler of its own, driven frame by frame, so the frame's slot is known.
@@ -347,7 +347,7 @@ TEST_SUITE("GPU.Renderer.Timers")
 		REQUIRE(gpu.IsValid());
 		if (!gpu.GetDevice().GetInfo().SupportsTimestamps)
 		{
-			MESSAGE("The device writes no timestamps: nothing to check");
+			MESSAGE("skipped: no timestamps");
 			return;
 		}
 		FrameProfilerSpecification specification;

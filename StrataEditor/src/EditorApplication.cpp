@@ -375,6 +375,8 @@ namespace Strata
 		// The person's preferences, such as the code editor for script sources; 0.5.0's settings file is only imported from.
 		options.PreferencesFile = EditorPreferences::GetDefaultFile().value_or(std::filesystem::path());
 		options.EditorSettingsFile = ExternalEditor::GetDefaultSettingsFile().value_or(std::filesystem::path());
+		// Only read: project.rename says when players of the old name have saves on this machine.
+		options.PlayerDataDirectory = EditorContext::GetDefaultPlayerDataDirectory().value_or(std::filesystem::path());
 
 		// Automation (StrataCLI, MCP): on by default, on a free loopback port unless --automation-port picks one. The values
 		// of the options were checked before anything started (CheckValues).

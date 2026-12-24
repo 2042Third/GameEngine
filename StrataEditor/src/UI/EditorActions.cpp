@@ -27,6 +27,7 @@
 #include <Strata/Core/StringUtils.h>
 #include <Strata/Reflection/ComponentRegistry.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/PrefabInstances.h>
 #include <Strata/Scene/Scene.h>
@@ -34,6 +35,7 @@
 
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <optional>
@@ -632,6 +634,45 @@ namespace Strata
 				ParentToActive(context, commands);
 			if (item("Clear Parent", KeymapActions::c_ClearParent, "Menu.Edit.ClearParent", selected && editable && SelectionHasParent(context)))
 				ClearParent(context, commands);
+		}
+
+		void KeepHazeOut(EditorContext& context, const EditorCommandRegistry& commands, std::span<const UUID> probes)
+		{
+			nlohmann::json entities = nlohmann::json::array();
+			for (const UUID probe : probes)
+				entities.push_back(UUIDToJson(probe));
+			const nlohmann::json result = RunEditorCommand(context, commands, "lighting.keepHazeOut", { { "entities", std::move(entities) } });
+			if (result.is_null())
+				return;
+			std::vector<std::string> names;
+			std::vector<UUID> baked;
+			for (const nlohmann::json& id : result["entities"])
+			{
+				const Entity probe = context.GetEditScene()->GetEntityByUUID(UUIDFromJson(id).value_or(UUID::Null()));
+				if (!probe || !probe.GetComponent<ReflectionProbeComponent>().Capture.IsValid())
+					continue;
+				names.push_back(probe.GetName());
+				baked.push_back(probe.GetUUID());
+			}
+			EditorNotifications& notifications = context.GetNotifications();
+			// The hint's own toast is answered.
+			std::vector<uint64_t> answered;
+			for (const EditorNotification& toast : notifications.GetActive())
+			{
+				if (toast.Group == c_RoomHazeGroup)
+					answered.push_back(toast.Id);
+			}
+			for (const uint64_t id : answered)
+				notifications.Dismiss(id);
+			if (baked.empty())
+				return;
+			EditorNotification notification;
+			notification.Level = NotificationLevel::Success;
+			notification.Title = baked.size() == 1 ? fmt::format("Haze kept out of {}", names.front()) : fmt::format("Haze kept out of {} rooms", baked.size());
+			notification.Message = baked.size() == 1 ? "Its probe still holds the haze: bake it again" : "Their probes still hold the haze: bake them again";
+			notification.BakeProbes = std::move(baked);
+			notification.Group = c_RoomHazeGroup;
+			notifications.Post(std::move(notification));
 		}
 
 		void CopyPropertyValue(const PropertyInfo& property, const PropertyValue& value)

@@ -68,8 +68,9 @@ namespace
 	constexpr FirstPersonMetrics c_FirstPersonHigh1440 = { "PerfGPU.Samples.FirstPersonHigh1440.GPUBusyMedianMs",
 		"PerfGPU.Samples.FirstPersonHigh1440.GPUBusyP95Ms", "PerfGPU.Samples.FirstPersonHigh1440.FrameWorkMedianMs" };
 
-	// GPU.Shadows of a frame that draws the sun's cascades is about 4 ms, of one that keeps them 0 to 0.3 ms.
-	constexpr double c_KeptShadowsMs = 0.5;
+	// GPU.Shadows of a frame that draws the sun's cascades is 0.4 to 0.9 ms (their depth in two textures below 1 GiB), of one
+	// that keeps them 0 to 0.3 ms.
+	constexpr double c_KeptShadowsMs = 0.35;
 
 	// Starts of the game per attempt at most: a person's hand on the mouse ends the demo, and the run is started again.
 	constexpr uint32_t c_FirstPersonStarts = 3;
@@ -339,19 +340,19 @@ TEST_SUITE("PerfGPU.Samples")
 	{
 		// The dearest frame of a game played with the default preset: most of it is the global illumination's field, the sun's
 		// shadows, the ambient occlusion and the opaque pass with the field's gather. Fullscreen: a window of 3840 x 2160
-		// does not fit a display of that size. Measured on the reference machine while nothing else ran, 2026-12-22, the
-		// medians of eight runs: 14.30 ms (13.32 to 14.62), the 95th percentile 16.19 ms (14.62 to 16.72), the main thread's
-		// work 1.07 ms. The runs differ because the field settles at one of two speeds in each process, 5.2 or 6.4 ms (the
-		// driver's choice, it seems): judge a change by several runs of both builds, interleaved. The budgets of the GPU's times
-		// lie 10% above the measurement instead of the usual half: that shows a rise of about 1.4 ms, the ambient occlusion's
-		// whole cost, where half as much again would hide the sun's shadows drawn twice.
+		// does not fit a display of that size. Measured on the reference machine, 2026-12-23, the medians of three runs:
+		// 11.16 ms (10.73 to 11.47), the 95th percentile 12.94 ms (11.61 to 13.00), the main thread's work 1.02 ms (its budget
+		// is of 1.07 ms, measured before). The runs differ because the field settles at one of two speeds in each process, 5.2
+		// or 6.4 ms (the driver's choice, it seems): judge a change by several runs of both builds, interleaved. The budgets
+		// of the GPU's times lie 10% above the measurement instead of the usual half, which shows a rise of about 1.1 ms; half
+		// as much again would hide the ambient occlusion's whole cost, or the sun's shadows drawn several times.
 		MeasureFirstPersonDemo(RequireFirstPersonDemo().GameGlobalIllumination, true, 3840, 2160, false, c_FirstPersonHighGI4K);
 	}
 
 	TEST_CASE("The First Person Kit's demo at High at 2560x1440: the GPU's time and the frames' work")
 	{
 		// The kit as it ships, at the first height whose sun shadows are 8192 texels wide at High. Measured like the case
-		// above: 5.48 ms (5.45 to 5.56), the 95th percentile 6.06 ms (6.02 to 6.09), the main thread's work 0.72 ms.
+		// above: 2.25 ms (2.25 to 2.26), the 95th percentile 2.50 ms (2.49 to 2.51), the main thread's work 0.43 ms.
 		MeasureFirstPersonDemo(RequireFirstPersonDemo().Game, false, 2560, 1440, true, c_FirstPersonHigh1440);
 	}
 }

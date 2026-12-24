@@ -17,8 +17,7 @@
 #include "Include/AreaShadows.slang"
 #endif
 #include "Include/Clusters.slang"
-#include "Include/Fog.slang"
-#include "Include/AerialPerspective.slang"
+#include "Include/OutdoorAir.slang"
 #include "Include/AmbientOcclusionFit.slang"
 #ifdef ST_FORWARD_FIELD
 #ifdef ST_FORWARD_FIELD_NEAR
@@ -650,13 +649,11 @@ void st_Main()
 	}
 
 	// Every variant hazes and fogs alike, so a transparent surface looks like an opaque one at its depth: the air's haze
-	// first (aerial perspective), then the height fog, nearer the camera, over it. The value views show the surface's own
-	// values.
+	// first (aerial perspective), then the height fog, nearer the camera, over it, both only over the ray's pieces outside the
+	// scene's rooms (Include/OutdoorAir.slang). The value views show the surface's own values.
 	bool fogged = !valueView && !IsLightKindView(lightingView);
-	if (u_Frame.FogParams.z > 0.0 && fogged)
-		color = ApplyAerialPerspective(color, v_RelativePosition, st_FragCoord.xy);
-	if (u_Frame.FogParams.x > 0.0 && fogged)
-		color = ApplyHeightFog(color, v_RelativePosition);
+	if (fogged)
+		color = ApplyOutdoorAir(color, v_RelativePosition, st_FragCoord.xy);
 #ifdef ST_FORWARD_GLASS
 	if (fogged)
 		color += transmitted;

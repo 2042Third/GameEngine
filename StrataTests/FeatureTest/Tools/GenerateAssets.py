@@ -36,6 +36,11 @@ only files whose content changed on purpose; the .meta files keep the handles ei
                                    two animations, "Wave" (linear, baked at 30 keys per second) and "Swing" (linear root
                                    travel, a cubic spline turn, a step scale); its quaternions come from math.sin and
                                    math.cos, like Blip.wav's samples
+    Assets/Models/Arm.gltf.stkeys  the clips kept beside Arm.gltf (ModelClipFile): "Wave Left", which the import makes from
+                                   "Wave", left and right swapped
+    Assets/Models/Walker.gltf      glTF 2.0 model without a mesh: five joints that walk (Root, Hips, Head, Foot.L, Foot.R) and
+                                   the animation "StepLeft", which steps to its left on the spot
+    Assets/Models/Walker.gltf.stkeys "StepRight", its mirror image
     Assets/Lighting/Feature/Warm.cube 17x17x17 3D color lookup (Cube LUT text): a warm grade that lifts the reds' mid-tones
                                    and lowers the blues', with a title, a comment and the default domain
 
@@ -585,6 +590,87 @@ def make_arm_gltf():
 # Warm.cube
 ################################################################################
 
+def crc32c(data):
+    checksum = 0xFFFFFFFF
+    for byte in data:
+        checksum ^= byte
+        for _ in range(8):
+            checksum = (checksum >> 1) ^ (0x82F63B78 if checksum & 1 else 0)
+    return checksum ^ 0xFFFFFFFF
+
+
+def make_arm_clips():
+    clip = {"Key": "Wave Left", "Name": "Wave Left", "Origin": "Mirror", "MirrorOf": "Wave"}
+    return make_clip_file([clip])
+
+
+def make_clip_file(clips):
+    index = json.dumps({"Blend": "", "Clips": clips, "FrameRate": 0.0}, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    return struct.pack("<4sIII", b"STKY", 1, len(index), crc32c(index)) + index
+
+
+################################################################################
+# Walker.gltf
+################################################################################
+
+def make_walker_gltf():
+    """The least that walks, without a mesh: a root that carries hips, a head and two feet, facing +Z. StepLeft steps to its
+    left (+X) on the spot, a unit per second: each foot is down for 0.6 of the stride and swings for the rest."""
+    velocity, down, lift = 1.0, 0.6, 0.2
+    buffer = bytearray()
+    buffer_views = []
+    accessors = []
+
+    def add(values, kind, bounds=None):
+        data = b"".join(struct.pack("<f", value) for value in values)
+        buffer_views.append({"buffer": 0, "byteOffset": len(buffer), "byteLength": len(data)})
+        buffer.extend(data)
+        accessor = {"bufferView": len(buffer_views) - 1, "componentType": 5126, "count": len(values) // (3 if kind == "VEC3" else 1), "type": kind}
+        if bounds:
+            accessor["min"], accessor["max"] = bounds
+        accessors.append(accessor)
+        return len(accessors) - 1
+
+    times = [key / 60.0 for key in range(61)]
+    time_accessor = add(times, "SCALAR", ([0.0], [1.0]))
+    channels, samplers = [], []
+    for foot, (node, rest, lands) in enumerate(((3, 0.2, 0.1), (4, -0.2, 0.6))):
+        values = []
+        for time in times:
+            through = (time - lands) % 1.0
+            ahead, height = 1.0 - 2.0 * through / down, 0.0
+            if through > down:
+                swing = (through - down) / (1.0 - down)
+                ahead, height = 2.0 * swing - 1.0, lift * math.sin(swing * math.pi)
+            values.extend((rest + velocity * down * 0.5 * ahead, 0.1 + height, 0.0))
+        samplers.append({"input": time_accessor, "output": add(values, "VEC3"), "interpolation": "LINEAR"})
+        channels.append({"sampler": foot, "target": {"node": node, "path": "translation"}})
+    document = {
+        "asset": {"version": "2.0", "generator": "Strata FeatureTest GenerateAssets.py"},
+        "scene": 0,
+        "scenes": [{"name": "Walker", "nodes": [0]}],
+        "nodes": [
+            {"name": "Root", "children": [1, 3, 4]},
+            {"name": "Hips", "translation": [0.0, 1.0, 0.0], "children": [2]},
+            {"name": "Head", "translation": [0.0, 0.8, 0.0]},
+            {"name": "Foot.L", "translation": [0.2, 0.1, 0.0]},
+            {"name": "Foot.R", "translation": [-0.2, 0.1, 0.0]},
+        ],
+        "animations": [{"name": "StepLeft", "samplers": samplers, "channels": channels}],
+        "accessors": accessors,
+        "bufferViews": buffer_views,
+        "buffers": [{
+            "byteLength": len(buffer),
+            "uri": "data:application/octet-stream;base64," + base64.b64encode(bytes(buffer)).decode("ascii"),
+        }],
+    }
+    return (json.dumps(document, indent="\t") + "\n").encode("utf-8")
+
+
+def make_walker_clips():
+    return make_clip_file([{"Key": "StepRight", "Name": "StepRight", "Origin": "Mirror", "MirrorOf": "StepLeft"}])
+
+
 def make_warm_cube():
     """A 17^3 lookup over display-encoded colors: each channel bent by c (1 - c), red up, green barely, blue down (the ends
     stay where they are, so black and white do not move)."""
@@ -610,6 +696,9 @@ def main():
     write_bytes("Fonts/FeatureBlocks.ttf", make_font())
     write_bytes("Models/Platform.gltf", make_platform_gltf())
     write_bytes("Models/Arm.gltf", make_arm_gltf())
+    write_bytes("Models/Arm.gltf.stkeys", make_arm_clips())
+    write_bytes("Models/Walker.gltf", make_walker_gltf())
+    write_bytes("Models/Walker.gltf.stkeys", make_walker_clips())
     write_bytes("Lighting/Feature/Warm.cube", make_warm_cube())
 
 

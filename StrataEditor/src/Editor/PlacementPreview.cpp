@@ -4,6 +4,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/EditorVisibility.h"
+#include "Editor/ModelClipEdit.h"
 #include "Editor/SceneBounds.h"
 #include "Editor/SceneRaycast.h"
 
@@ -125,6 +126,13 @@ namespace Strata
 		{
 			m_Kind = Kind::Refused;
 			SetLabel(fmt::format("Cannot place a {} here", AssetTypeToString(type)), LabelStyle::Warning);
+			return;
+		}
+
+		if (const std::optional<std::string> unplaceable = ModelClipEdit::DescribeUnplaceable(*assets, pointer.Asset))
+		{
+			m_Kind = Kind::Refused;
+			SetLabel(*unplaceable, LabelStyle::Warning);
 			return;
 		}
 

@@ -4,6 +4,8 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/RoomHaze.h"
+#include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
@@ -13,11 +15,15 @@
 
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/Log.h>
+#include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Scene/Scene.h>
 
 #include <imgui.h>
+#include <nlohmann/json.hpp>
 
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 namespace Strata
 {
@@ -91,18 +97,40 @@ namespace Strata
 				case ProblemsPanel::RowKind::Warning: return Icons::TriangleAlert;
 				case ProblemsPanel::RowKind::Crash:   return Icons::Bug;
 				case ProblemsPanel::RowKind::Frame:   return Icons::CornerDownRight;
+				case ProblemsPanel::RowKind::Hint:    return Icons::Haze;
 			}
 			return Icons::CircleAlert;
+		}
+
+		const ImVec4& GetColor(ProblemsPanel::RowKind kind, const UI::ThemeColors& colors)
+		{
+			switch (kind)
+			{
+				case ProblemsPanel::RowKind::Error:
+				case ProblemsPanel::RowKind::Crash:   return colors.Error;
+				case ProblemsPanel::RowKind::Warning: return colors.Warning;
+				case ProblemsPanel::RowKind::Frame:   return colors.TextSecondary;
+				case ProblemsPanel::RowKind::Hint:    return colors.Info;
+			}
+			return colors.Error;
+		}
+
+		nlohmann::json ToJson(const std::vector<UUID>& entities)
+		{
+			nlohmann::json array = nlohmann::json::array();
+			for (const UUID entity : entities)
+				array.push_back(UUIDToJson(entity));
+			return array;
 		}
 
 	}
 
 	void ProblemsPanel::OnUpdate(EditorPanelContext& context)
 	{
-		// Idle: one number and an empty string compared (a string of a few fields while a crash is shown).
+		// Idle: two numbers and an empty string compared (a string of a few fields while a crash is shown).
 		const uint64_t buildID = context.Context.GetScriptBuilder().GetLastResult().ID;
 		const std::optional<ScriptFault>& fault = context.Context.GetLastScriptFault();
-		if (m_Built && buildID == m_BuildID && (fault.has_value() == !m_FaultKey.empty()) && (!fault || MakeFaultKey(fault) == m_FaultKey))
+		if (m_Built && buildID == m_BuildID && context.Context.GetRoomHaze().GetVersion() == m_HazeVersion && (fault.has_value() == !m_FaultKey.empty()) && (!fault || MakeFaultKey(fault) == m_FaultKey))
 			return;
 		Rebuild(context);
 	}
@@ -115,6 +143,7 @@ namespace Strata
 		m_Built = true;
 		m_BuildID = build.ID;
 		m_FaultKey = MakeFaultKey(fault);
+		m_HazeVersion = editor.GetRoomHaze().GetVersion();
 		m_Rows.clear();
 		m_FileTexts.clear();
 		m_FileTextsWidth = -1.0f;
@@ -183,6 +212,16 @@ namespace Strata
 			row.Source = ResolveSource(editor, row.File, build.BuildDirectory);
 			row.ShownFile = MakeShownFile(editor, row.File, row.Source);
 			(row.Kind == RowKind::Warning ? m_WarningCount : m_ErrorCount)++;
+			m_Rows.push_back(std::move(row));
+		}
+
+		// Last what is no error: the scene works, its rooms only look wrong. A row for all of them, so that one press and one
+		// undo step are enough.
+		if (const std::string& haze = editor.GetRoomHaze().GetText(); !haze.empty())
+		{
+			Row row;
+			row.Kind = RowKind::Hint;
+			row.Text = haze;
 			m_Rows.push_back(std::move(row));
 		}
 
@@ -270,12 +309,15 @@ namespace Strata
 		ImGui::TableSetupColumn("Line", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * c_LineColumnInFontSizes);
 		ImGui::TableHeadersRow();
 
-		ImGuiListClipper clipper;
-		clipper.Begin(static_cast<int>(m_Rows.size()));
+		// The hint, the last row, is a button high: the clipper counts with rows of one height, so it is drawn after them.
+		const int hints = !m_Rows.empty() && m_Rows.back().Kind == RowKind::Hint ? 1 : 0;
+		const int lines = static_cast<int>(m_Rows.size()) - hints;
+		const bool playing = context.Context.IsPlaying();
 		std::optional<size_t> open;
-		while (clipper.Step())
+		bool keepHazeOut = false;
+		const auto drawRows = [&](int begin, int end)
 		{
-			for (int line = clipper.DisplayStart; line < clipper.DisplayEnd; line++)
+			for (int line = begin; line < end; line++)
 			{
 				const size_t index = static_cast<size_t>(line);
 				const Row& row = m_Rows[index];
@@ -286,15 +328,17 @@ namespace Strata
 				// text back onto it).
 				if (row.Kind == RowKind::Frame)
 					ImGui::Indent(ImGui::GetFontSize());
-				const ImVec4& color = row.Kind == RowKind::Warning ? colors.Warning : (row.Kind == RowKind::Frame ? colors.TextSecondary : colors.Error);
-				ImGui::PushStyleColor(ImGuiCol_Text, color);
+				// A hint's text lines up with its button's.
+				if (row.Kind == RowKind::Hint)
+					ImGui::AlignTextToFramePadding();
+				ImGui::PushStyleColor(ImGuiCol_Text, GetColor(row.Kind, colors));
 				ImGui::TextUnformatted(GetIcon(row.Kind));
 				if (index < c_ProbedRows)
 					UI::ItemProbe::Record(UI::NumberedProbeKey("Problems.Icon.", index));
 				ImGui::PopStyleColor();
 				ImGui::SameLine();
 				// An unlabeled row with the text drawn after it: messages may hold "##" (token pasting), which a label would cut.
-				ImGui::Selectable("##Row", false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick);
+				ImGui::Selectable("##Row", false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap);
 				// The first rows only: the probe keeps a fixed set of keys.
 				if (index < c_ProbedRows)
 					UI::ItemProbe::Record(UI::NumberedProbeKey("Problems.Row.", index), !row.Source.empty(), 0, row.Text);
@@ -310,7 +354,9 @@ namespace Strata
 						ImGui::TextUnformatted(row.Text.c_str(), row.Text.c_str() + row.Text.size());
 						if (!where.empty())
 							ImGui::TextUnformatted(where.c_str(), where.c_str() + where.size());
-						ImGui::TextUnformatted(row.Source.empty() ? (row.File.empty() ? "No source file" : "The file is not on this machine")
+						ImGui::TextUnformatted(row.Kind == RowKind::Hint ? "The haze and fog of the weather outside are drawn inside too: a closed room looks "
+							"foggy or washed out. Keep It Out turns on Room on its reflection probe. Double-click to select the probes"
+							: row.Source.empty() ? (row.File.empty() ? "No source file" : "The file is not on this machine")
 							: "Double-click to open it in the external editor");
 						UI::EndTooltip();
 					}
@@ -323,6 +369,14 @@ namespace Strata
 					ImGui::Unindent(ImGui::GetFontSize());
 				ImGui::PopID();
 				ImGui::TableSetColumnIndex(1);
+				if (row.Kind == RowKind::Hint)
+				{
+					if (UI::ToolbarButton("Problems.KeepHazeOut", Icons::Haze, "Keep It Out", playing ? "Stop playing to change the edited scene"
+						: "Turn on Room for these probes: the haze and fog outside stop at their boxes' faces (one undo step). Bake them again afterwards",
+						UI::ButtonStyle { .Enabled = !playing, .Primary = true }))
+						keepHazeOut = true;
+					continue;
+				}
 				const float fileWidth = ImGui::GetContentRegionAvail().x;
 				if (fileWidth != m_FileTextsWidth || m_FileTexts.size() != m_Rows.size())
 				{
@@ -338,9 +392,20 @@ namespace Strata
 				if (row.Line > 0)
 					ImGui::Text("%u", row.Line);
 			}
-		}
+		};
+		ImGuiListClipper clipper;
+		clipper.Begin(lines);
+		while (clipper.Step())
+			drawRows(clipper.DisplayStart, clipper.DisplayEnd);
+		drawRows(lines, lines + hints);
 		ImGui::EndTable();
-		if (open)
+		// After the table: both change the rows.
+		const std::vector<UUID>& hazyRooms = context.Context.GetRoomHaze().GetProbes();
+		if (keepHazeOut)
+			EditorActions::KeepHazeOut(context.Context, context.Commands, hazyRooms);
+		else if (open && m_Rows[*open].Kind == RowKind::Hint)
+			RunEditorCommand(context.Context, context.Commands, "selection.set", { { "entities", ToJson(hazyRooms) } });
+		else if (open)
 			OpenRow(context, *open);
 	}
 
