@@ -2109,12 +2109,15 @@ registration (and the tests'), and any a module registers. They hold for every p
   - `GltfImporter`'s `CheckStrayMeshes`: at most three meshes at the top of a file with a skinned mesh, which no skin, joint or
     animation reaches (the start scene's cube).
 - **Clips beside a model** (`Asset/ModelClipFiles.h`, `GltfImporter`): `<model file>.stkeys` holds what was made for a
-  model outside its own file: keys from Blender (a small `.glb` per clip), mirrored clips, names given in Strata, and which
-  versions were removed. It cannot be made again from the model, so it is committed with it. A clip has three names: `Key`
+  model outside its own file: keys from Blender (a small `.glb` per clip), mirrored clips, drafts (a walk that goes another way, with
+  its settings), names given in Strata, and which versions were removed. It cannot be made again from the model, so it is committed with it. A clip has three names: `Key`
   (its asset handle, never changes), `Name` (what people see) and `Action` (Blender's). Merge rules: Blender's keys replace
   the model's clip of the same key, other clips are added after the model's own, joints match by name, and what cannot be
   used is a warning while the model keeps its own clip; the animator's default clip is always one of the model's own file.
-  Change the rules in `ModelClipFile` (`TakeActions`, `Rename`, `Remove`, `AddMirror`), never in the importer or a command. A
+  Change the rules in `ModelClipFile` (`TakeActions`, `Rename`, `Remove`, `AddMirror`, `AddDraft`, `SetDraft`), never in the importer or a command.
+  Mirrored clips and drafts have no keys: every import makes them of the clip they follow (drafts first, of the model's or Blender's
+  clips only; a mirrored clip may follow a draft). A file is written as version 2 only while it holds a draft, so that an older Strata still
+  reads the others. A
   change of the format extends `Asset.ModelClipFile.Sweep`; one of the merge bumps `GltfImporter::GetVersion`.
 - Importers (`Asset/AssetImporter.h`, built-ins in `Asset/AssetImporters.cpp`) turn source files into
   the stored form, cached per handle in `<project>/.strata/Cache` (derived data, never committed). A
@@ -2127,7 +2130,8 @@ registration (and the tests'), and any a module registers. They hold for every p
   a power of two), matching the keys of `GetDefaultSettings`; the asset inspector draws them and
   `asset.setImportSettings` validates against them (`NormalizeImportSettings`), so a new setting is one entry there. A
   setting that other settings can leave without effect says so in `GetInactiveReason` (the inspector then shows it
-  disabled, with the reason).
+  disabled, with the reason). A `.meta` without a setting reads as the default, so one that would change what the assets of
+  existing projects do is off there and on in `GetNewFileSettings`, what a file without a `.meta` gets (`ClipSteps`).
   Editors re-import in the background (`EditorAssetManager::SetImportSettingsInBackground`, `ReimportAssetInBackground`,
   `IsImportPending`); the blocking forms are for tools and tests. The editor also opens projects with their imports in the
   background (`Scan(ScanImports::InBackground)`, `EditorContextSpecification::ImportInBackground`; tests and scripted runs
@@ -2738,6 +2742,13 @@ robot](#a-characters-graph-the-third-person-robot)). The commands and the graph 
   around). Mirrored clips (`ClipMirror`) take each joint's partner by name (`.L`/`.R`, `Left`/`Right`) and its turn away
   from the skin's bind pose or the rest pose, whichever is the more symmetric, never the joints' local rotations: the two
   sides' bones have different axes. Only the import has the skins, so nothing mirrors at run time.
+- **Drafts** (`ClipDerivation`, settings `ClipDraftSettings`) take a walk another way: the ankles' path over the ground is turned about
+  the point between the feet and shortened by the stride, a foot that would cross the other is held a little to its own side, the
+  toes' roll goes the way the foot does, and each leg is solved again with its own bones and bend. What the feet turn into the way
+  goes to the body and the knees by a part, and arms and body keep the walk's timing. Legs are found from the feet up (`ClipAnalysis`' feet): a
+  thigh and a shin above the foot, or, for feet that hang from the root as rigs with leg controls export them, the two joints whose
+  end stays where the foot is, with the joints that aim the knees. It fails with a sentence, which `clip.derive` answers and the import warns with.
+  Measured on the robot's walk (`Asset.ModelClips`): a strafe covers 0.65 of the walk's speed and its feet never cross.
 - **Poses are not entities.** An `AnimatorComponent` (skeleton, controller or clip, speed, loop, play on start, root
   motion, culling mode) owns a pose in the system; meshes follow it through a `SkinComponent` naming the animator, other
   entities through an `AttachToJointComponent`. Never create entities per joint or write joint transforms into the
@@ -3225,8 +3236,10 @@ of Strata's own) build on the blend tasks above; each family registers from its 
 do: when each lands and passes the other, which way the character goes and the ground a planted foot covers
 (`ClipFacts`; x and z of the model's space, its units per second). The importer stores them in clips that came from
 Blender and in mirrored ones (`AnimationClip::GetFacts`, cooked version 2), which then are their own sync track and raise
-`Footstep` events; the model's own clips store none, so games that existed hear no new steps (`ClipAnalysis::Measure`
-measures those on demand, once per clip and skeleton). A clip that does not loop, covers no ground or never lifts a foot
+`Footstep` events. The model's own clips do so with its import setting `ClipSteps`, which only files imported for the first
+time have on (`GltfImporter::GetNewFileSettings`), so games that existed hear no new steps (`ClipAnalysis::Measure`
+measures those on demand, once per clip and skeleton). Feet are found by the joints' names, or are those the import settings
+`LeftFoot` and `RightFoot` name (`Skeleton::SetFeet`, cooked version 2; `clip.setBody`). A clip that does not loop, covers no ground or never lifts a foot
 has no steps, and the reason is one sentence for people. Of a file that holds only animations nothing is stored: its nodes
 do not say how the character stands (`animgraph.useClip` measures such clips on the character's own skeleton). A change of what it measures bumps `GltfImporter::GetVersion`
 and is checked against the robot's hand-made setups (`Animation.ClipAnalysis`, `Asset.ModelClips`). A clip setup wins over
@@ -3249,6 +3262,12 @@ controllers and an Animator's own `Clip` play clips without setups, so their eve
   type or kind does not use, every limit (64 tracks, 1,024 events per track, 64 sync events, times up to an hour) and
   every rule above, with the track and event in the message; `DataToJson` writes the canonical form. Its loader never
   asserts (`Animation.ClipSetup.Sweep` loads truncated and flipped documents).
+- **Measured tracks** (`AnimationEventTrack::Measured`; Foot, or ID moments) hold what the clip's feet do and follow it: `Bind`
+  gives them the events of the facts the clip carries (`FollowClip`), so a new export moves them without a change of the
+  document. `clip.create` without `tracks` starts with both. A clip that carries no facts leaves them the events they were
+  stored with. `ClipSetupEdit` reads documents with their tracks as they follow, and `SetData` ends the following of a
+  track whose events somebody changed: what a hand did is never overwritten. Documents with a measured track are version 2; all
+  others stay version 1, which older engines read.
 - **The clip source** (the seam of `Animation/AnimationClipSource.h`, which a Clip node finds with `dynamic_cast` on its
   resource): a setup is one once it is **bound** to its loaded clip. The loader makes it unbound (no clip to play, the
   default sync track, no events: a Clip node given it plays nothing), so whoever makes graph instances loads a setup's
@@ -6672,7 +6691,7 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   one command per edit of `Editor/AnimationGraphEdit`: `addNode`, `removeNodes`, `setNodeProperties`, `connect`,
   `disconnect`, `moveNodes`, `addState`, `addTransition`, `setTransition`, `setEntryState`, `setParameters`,
   `setBoneMask`, `renameBoneMask`, `addComment`, `setComment` and `paste`. `animgraph.useClip {controller, clips, as:
-  "Moving", state?}` (`Editor/AnimationGraphMovement`) puts clips that step where they belong: a state that blends clips
+  "Moving", state?}` (`Editor/AnimationGraphMovement`; other uses below) puts clips that step where they belong: a state that blends clips
   by speed with idle at 0 becomes a `Blend2D` by two parameters that fill themselves (`Side`, `Forward`), Idle in the
   center, every clip where its feet go (within 15 degrees of an axis: on it) with `MatchGroundSpeed` at its distance and
   `StartSyncEventOffset` at the foot phase the others start with. The first clip of a direction joins at the walk's pace (the slowest clip ahead),
@@ -6688,13 +6707,23 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   what else changed (clips replaced, paces, setups), and `script`, only for clips that go aside, when the game shows them: it reads the
   character's script (`PlayerStrafe`). The answer has the `state` and each clip's `node`, for a link to them.
 
+  The other uses (`AnimationGraphMovement::Purpose`) take any clip and add what starts it. `Staying` (a dance, sitting): a looping state
+  while a Bool is on, entered from and left to the state the graph starts in (or `state`). `Once` (a hit, a jump): a state from any
+  state by a Trigger, back when the clip ends. `Gesture` (a wave): a state by a Trigger on a layer over the whole graph, whose
+  bone mask is the upper body (`FindUpperBody`: from the joint above the hips on) or what hangs from `joint`; the layer is made below the
+  graph's foot IK, and a graph that has one with such a mask gets the gesture there. `parameter` names the Bool or Trigger (else it is
+  made from the clip's name; one that exists with that type is used), and `script` in the answer is the line that sets it. A graph whose
+  result no state machine makes, or a layer it does not know, stays as it is: the clip gets a machine or layer of its own, and `reached` and
+  `notes` say what is left to connect.
+
   In the editor it is **Use for Movement**: in the clip's menu and page, in the **New, not used yet** note and in the New Animation
   dialog once the clip arrived (`UseForMovement::DrawButton` and `FindStepping`, those of the listed clips that step; disabled with the
   reason for clips without steps). All of them open one dialog of the shell (`UseForMovementDialog`, `EditorShell::ShowUseForMovement`),
   which asks for the graph when several could take the clips, and says in this order when each clip plays, what is left to do, what the
   script lacks (`StrafeHelp`) and, folded away, the details; its main button is **Play the Game** once nothing is missing. The other side
   of a mirrored pair goes along while nothing in the graph steps that way (`AnimationGraphMovement::StepsToward`), and is offered where
-  another clip does.
+  another clip does. **Use...** beside it (`EditorShell::ShowUseClip`, for clips without steps too) first asks which of the four uses
+  is meant and what the parameter is called, and ends with the script's line and **Copy**.
 
   Measured on the robot (walk 3, run 6.5, sides and back 2 m/s): on the axes the planted foot goes with the ground. With
   two keys the character goes between two clips, and where the point is outside the hull the nearest edge plays. At 2 m/s
@@ -6884,7 +6913,8 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   stays whole, the path in a tooltip), the update's events and a log of the events that entered and exited.
 
 - **Clip commands** (`Editor/Commands/ClipCommands.cpp`, toolset `animation`): `clip.create {path, source, loop?,
-  rootMotion?, tracks?}` makes a `.stclip` of an imported clip; `clip.setEvents {clip, tracks}` replaces every track;
+  rootMotion?, tracks?}` makes a `.stclip` of an imported clip, without `tracks` with the steps its feet make (measured tracks, which
+  follow the clip); `clip.setEvents {clip, tracks}` replaces every track;
   `clip.setOptions {clip, source?, loop?, rootMotion?}`; `clip.addEvent {clip, track, start, duration?, id?, foot?,
   rule?, trackType?}` (a track that does not exist is made: its type from `trackType`, immediate without a duration);
   `clip.moveEvent {clip, track, event, start?, duration?, toTrack?}` (events by index in their track, by start time;
@@ -6899,7 +6929,10 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   through `ModelClipEdit::Run`: the file is read, edited and written on an I/O job, the edit is one undo step
   (`ModelClipAction`, which holds only the clips that changed), and the command
   answers once the clips are imported. A damaged file is refused, never written over. New commands on these clips use it.
-  `animation.info` on a model tells each clip's `origin` (Model, Blender, Mirror).
+  `clip.derive {clip, name, direction | turn, stride?, hipTurn?, mirror?}` drafts a strafe or a walk back from a walk, with its mirrored clip in
+  the same step, or changes a draft's settings; the edit's job makes the clip first (`ClipDrafts::Make`), so what the import could only warn
+  about is refused. `clip.setBody {model, leftFoot, rightFoot}` names the feet of a rig whose joints' names say nothing (import settings, a
+  background import) and answers what the clips' feet do then. `animation.info` on a model tells each clip's `origin` (Model, Blender, Mirror, Draft).
   Commands, undo and redo all go through `ModelClipEditQueue`, which the `EditorContext` owns: one edit per model at a
   time, counted among the saves in flight, finished before a project closes. Undo and redo therefore answer before the file
   is written: when the clips were changed since (or the file cannot be written), nothing is written, the history has moved
@@ -7023,7 +7056,11 @@ that changed. The person's side is [AnimateInBlender.md](Manual/AnimateInBlender
   (`NewClip::GetLength`; other clips 24): a slower step covers too little ground at twice its speed. `clip.play {show}` also points the Scene view at the character; the
   Scene view draws what plays with its Stop, and Escape there ends it (`viewport.cancelOperation`).
 - **Menus.** `UI/BlenderActions` draws the same items everywhere (Content Browser, Asset tab, Clip Timeline, a Clip
-  node, a character in the scene) and `UI/NewAnimationDialog` asks what a clip is for (kept: `BlenderBridge::GetUse`). A
+  node, a character in the scene) and `UI/NewAnimationDialog` asks what a clip is for (kept: `BlenderBridge::GetUse`). For a step to
+  a side or back it starts from a draft of the model's walk (`ClipDrafts::FindWalk`), which `ClipDraftPreview` plays on the scene's
+  character while the sliders move: made on a job, shown through `ClipPlayback::PlayUnsaved` (`AnimationPreview::Request::Unsaved`, a clip that is
+  no asset), each version in the place of the one before at the same moment. Such a dialog stands beside what it shows and does
+  not dim it (`UI::ModalAside`). A character no draft can be made for says why and starts from a pose. A
   model that cannot be posed keeps its items, greyed, with `BlenderBridge::DescribeUnavailable` as the reason.
 - **Tests:** `Editor.BlenderTools` (the search on machines made of files, jobs with the fake Blender),
   `Editor.BlenderBridge` and `Editor.UI.BlenderActions` (the ways of a save, menus and dialogs; `Editor/FakeBlender`
