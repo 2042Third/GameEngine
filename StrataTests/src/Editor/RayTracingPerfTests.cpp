@@ -5,6 +5,7 @@
 #include "Perf/PerfUtils.h"
 #include "Perf/RendererPerfUtils.h"
 #include "Perf/SceneGenerators.h"
+#include "Renderer/CharacterSceneTestUtils.h"
 #include "Renderer/GPUTestUtils.h"
 #include "Renderer/RaySceneTestUtils.h"
 #include "Renderer/RayTracingTestUtils.h"
@@ -21,6 +22,7 @@
 #include <Strata/Renderer/Mesh.h>
 #include <Strata/Renderer/MeshAccelerationStructures.h>
 #include <Strata/Renderer/MeshFactory.h>
+#include <Strata/Renderer/RayTracingCharacters.h>
 #include <Strata/Renderer/RayTracingData.h>
 #include <Strata/Renderer/RayTracingScene.h>
 #include <Strata/Renderer/Renderer.h>
@@ -280,15 +282,16 @@ namespace
 		return *middle;
 	}
 
-	// The median of a stage in the frames MeasureFrames measured last: of the main thread, or of the GPU (0 without timestamps).
-	double GetStageMs(const char* name, int frames)
+	// A stage's times in the frames MeasureFrames measured last that ran it: of the main thread, or of the GPU (none without
+	// timestamps).
+	std::vector<float> GetStageTimes(const char* name, int frames)
 	{
 		const FrameProfiler& profiler = FrameProfiler::Get();
 		const FrameStageID stage = profiler.FindStage(name);
 		REQUIRE(stage != c_InvalidFrameStage);
 		const bool onGPU = std::string_view(name).starts_with("GPU.");
 		if (onGPU && !Renderer::GetGraphicsDevice().GetInfo().SupportsTimestamps)
-			return 0.0;
+			return {};
 		std::vector<float> times;
 		for (uint32_t age = 0; age < std::min(profiler.GetRecordedFrameCount(), static_cast<uint32_t>(frames)); age++)
 		{
@@ -297,7 +300,20 @@ namespace
 			if (time > 0.0f) // The frame that only collects the GPU's times draws nothing
 				times.push_back(time);
 		}
-		return GetMedian(std::move(times));
+		return times;
+	}
+
+	// Their median (0 on the GPU without timestamps).
+	double GetStageMs(const char* name, int frames)
+	{
+		if (std::string_view(name).starts_with("GPU.") && !Renderer::GetGraphicsDevice().GetInfo().SupportsTimestamps)
+			return 0.0;
+		return GetMedian(GetStageTimes(name, frames));
+	}
+
+	double GetLongest(const std::vector<float>& times)
+	{
+		return times.empty() ? 0.0 : *std::max_element(times.begin(), times.end());
 	}
 
 	// Renders with rays for at least `minimum`, until every mesh has its structure and every material was looked at. Returns the most
@@ -322,7 +338,7 @@ namespace
 			profiler.EndFrame(0.001);
 			longest = std::max(longest, static_cast<double>(profiler.GetFrame(0).StageMs[stage]));
 			const SceneRendererStats& stats = renderer.GetStats();
-			ready = stats.RayTracingReady && stats.RayScene.MeshesWaiting == 0 && stats.RayScene.MaterialsWaiting == 0;
+			ready = stats.RayTracingReady && stats.RayScene.MeshesWaiting == 0 && stats.RayScene.MaterialsWaiting == 0 && stats.RayScene.Characters.Waiting == 0;
 		}
 		return longest;
 	}
@@ -409,6 +425,28 @@ namespace
 		camera.VerticalFOV = glm::radians(60.0f);
 		camera.Projection = Math::PerspectiveReverseZ(camera.VerticalFOV, 16.0f / 9.0f, camera.Near, camera.Far);
 		return camera;
+	}
+
+	// A ray through the center of each pixel of a GetPerspectiveCamera's view.
+	std::vector<RenderData::RayQueryInput> MakeViewRays(const SceneCamera& camera, const glm::uvec2& size)
+	{
+		std::vector<RenderData::RayQueryInput> rays;
+		const glm::mat3 toWorld(glm::inverse(camera.View));
+		const float height = std::tan(camera.VerticalFOV * 0.5f);
+		for (uint32_t y = 0; y < size.y; y++)
+		{
+			for (uint32_t x = 0; x < size.x; x++)
+			{
+				const glm::vec2 ndc((static_cast<float>(x) + 0.5f) * 2.0f / static_cast<float>(size.x) - 1.0f, 1.0f - (static_cast<float>(y) + 0.5f) * 2.0f / static_cast<float>(size.y));
+				RenderData::RayQueryInput ray;
+				ray.Origin = glm::vec3(0.0f);
+				ray.Direction = glm::normalize(toWorld * glm::vec3(ndc.x * height * 16.0f / 9.0f, ndc.y * height, -1.0f));
+				ray.Mask = RenderData::c_RaySolid;
+				ray.ConeSpread = 2.0f * height / static_cast<float>(size.y);
+				rays.push_back(ray);
+			}
+		}
+		return rays;
 	}
 
 }
@@ -583,6 +621,178 @@ TEST_SUITE("PerfGPU.RayTracing")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	// As many characters as rays meet, each posed anew in every frame: skinned, and refitted or built anew. Of the frames, what they
+	// take (GPU), the longest (MaxFrameGPU: a few of them build many anew) and the longest while all of them appear (AppearGPU). The
+	// rays are one per pixel of 1280 x 720, on one character that fills the view and between those of the crowd.
+	TEST_CASE("Sixty-four walking characters of 10,000 triangles are posed for rays within the time they may take")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		{
+			Perf::ScopedApplicationJobSystem jobs;
+			SceneTestAssets assets;
+			constexpr uint32_t c_Joints = 40;
+			constexpr float c_JointLength = 0.045f;
+			CharacterScene scene(assets, SkinSource(CreateSkinnedTube({ .Joints = c_Joints, .RingsPerJoint = 5, .Sides = 25, .JointLength = c_JointLength, .Radius = 0.15f })));
+			CHECK(scene.GetSource().Skinned->GetIndices().size() / 3 == 10'000);
+			Perf::AddCameraAndLight(scene.Contents);
+			for (uint32_t index = 0; index < RayTracingCharacters::c_MaxCharacters; index++)
+				scene.Add(glm::vec3(static_cast<float>(index % 8) * 1.5f - 5.25f, 0.0f, static_cast<float>(index / 8) * -1.5f));
+			const auto pose = [&](float time)
+			{
+				for (size_t index = 0; index < scene.Characters.size(); index++)
+					scene.SetPose(scene.Characters[index], SwayingChain(c_Joints, time + static_cast<float>(index), c_JointLength, 0.1f));
+			};
+			pose(0.0f);
+			SceneRenderOptions options;
+			options.RayTracing.Enabled = true;
+			const SceneCamera camera = GetPerspectiveCamera(glm::vec3(0.0f, 4.0f, 9.0f), glm::vec3(0.0f, 0.5f, -5.0f), 1000.0f);
+			SceneCamera close = GetPerspectiveCamera(glm::vec3(-0.75f, 0.3f, 1.0f), glm::vec3(-0.75f, 0.3f, 0.0f), 1000.0f);
+			close.VerticalFOV = glm::radians(8.0f);
+			close.Projection = Math::PerspectiveReverseZ(close.VerticalFOV, 16.0f / 9.0f, close.Near, close.Far);
+			const glm::uvec2 raySize(1280, 720);
+			const std::vector<RenderData::RayQueryInput> closeRays = MakeViewRays(close, raySize);
+			const SceneCamera amid = GetPerspectiveCamera(glm::vec3(0.0f, 1.0f, 3.0f), glm::vec3(0.0f, 0.9f, -5.0f), 1000.0f);
+			const std::vector<RenderData::RayQueryInput> crowdRays = MakeViewRays(amid, raySize);
+			const std::string key = "PerfGPU.RayTracing.Characters";
+			std::vector<std::string> keys = { key + ".CPU", key + ".Memory" };
+			if (Perf::MeasuresGPU())
+				keys.insert(keys.end(), { key + ".GPU", key + ".MaxFrameGPU", key + ".AppearGPU", key + ".CloseRays", key + ".CrowdRays" });
+			Perf::CheckBudgetsConfirmed(keys, [&]
+			{
+				SceneRenderer renderer(Perf::MeasuredRendererSpecification());
+				renderer.SetViewportSize(1920, 1080);
+				SettleRayScene(gpu, renderer, scene.Contents, camera, options, std::chrono::seconds(2));
+				float time = 0.0f;
+				uint32_t builds = 0;
+				uint32_t buildFrames = 0;
+				const auto walk = [&](const SceneCamera& from)
+				{
+					time += 1.0f / 60.0f;
+					pose(time);
+					REQUIRE(renderer.Render(scene.Contents, from, nullptr, options));
+				};
+				const Perf::FrameMeasurement walking = Perf::MeasureFrames(gpu, 60, c_RaySceneFrames, [&]
+				{
+					walk(camera);
+					CHECK(renderer.GetStats().RayScene.Characters.Skinned == RayTracingCharacters::c_MaxCharacters);
+					builds += renderer.GetStats().RayScene.Characters.Builds;
+					buildFrames += renderer.GetStats().RayScene.Characters.Builds > 0 ? 1 : 0;
+				});
+				const RayCharacterStats stats = renderer.GetStats().RayScene.Characters;
+				CHECK(stats.Characters == RayTracingCharacters::c_MaxCharacters);
+				CHECK(stats.Triangles == uint64_t(10'000) * RayTracingCharacters::c_MaxCharacters);
+				CHECK(buildFrames * 10 < c_RaySceneFrames); // They are what costs
+				const double cpu = GetStageMs("Render.RayScene", c_RaySceneFrames);
+				const double gpuTime = GetStageMs("GPU.RayCharacters", c_RaySceneFrames);
+				const double longest = GetLongest(GetStageTimes("GPU.RayCharacters", c_RaySceneFrames));
+				const double walkingScene = GetStageMs("GPU.RayScene", c_RaySceneFrames);
+				const AccelerationStructureStats structures = Renderer::GetAccelerationStructures()->GetStats();
+				const double memory = static_cast<double>(stats.VertexBytes + structures.HeldBytes + structures.ScratchBytes) / c_BytesPerMiB;
+				MESSAGE(key, ": ", gpuTime, " ms on the GPU, at most ", longest, " ms, the ray scene ", cpu, " ms on the main thread, ", builds, " built anew in ", buildFrames, " of ",
+					c_RaySceneFrames + 60, " frames; vertices ", static_cast<double>(stats.VertexBytes) / c_BytesPerMiB, " MiB, structures ",
+					static_cast<double>(structures.StructureBytes) / c_BytesPerMiB, " MiB in ", static_cast<double>(structures.HeldBytes) / c_BytesPerMiB, " MiB, scratch ",
+					static_cast<double>(structures.ScratchBytes) / c_BytesPerMiB, " MiB");
+				Perf::MetricValues values = { { key + ".CPU", cpu }, { key + ".Memory", memory } };
+				if (!gpu.GetDevice().GetInfo().SupportsTimestamps)
+					return values;
+
+				// What the rays take, of structures that go on being refitted and built anew.
+				const auto trace = [&](const SceneCamera& from, const std::vector<RenderData::RayQueryInput>& rays, double leastMet)
+				{
+					options.RayTracing.Queries = rays;
+					constexpr int c_RayFrames = 120;
+					Perf::MeasureFrames(gpu, 10, c_RayFrames, [&] { walk(from); });
+					const double milliseconds = GetStageMs("GPU.RayQueries", c_RayFrames);
+					size_t met = 0;
+					for (const RenderData::RayQueryResult& result : ReadRayResults(gpu, renderer, rays.size()))
+						met += result.IsHit() ? 1 : 0;
+					options.RayTracing.Queries = {};
+					CHECK(static_cast<double>(met) > leastMet * static_cast<double>(rays.size()));
+					MESSAGE(key, ": ", milliseconds, " ms for ", rays.size(), " rays, of which ", met, " met a character");
+					return milliseconds;
+				};
+				const double closeTime = trace(close, closeRays, 0.7);
+				const double crowdTime = trace(amid, crowdRays, 0.15);
+
+				const Perf::FrameMeasurement standing = Perf::MeasureFrames(gpu, 60, c_RaySceneFrames, [&]
+				{
+					REQUIRE(renderer.Render(scene.Contents, camera, nullptr, options));
+					CHECK(renderer.GetStats().RayScene.Characters.Skinned == 0);
+				});
+				CHECK(GetStageTimes("GPU.RayCharacters", c_RaySceneFrames - 10).empty()); // The last built anew are long done
+				MESSAGE(key, ": standing, the ray scene takes ", GetStageMs("Render.RayScene", c_RaySceneFrames), " ms on the main thread and ", GetStageMs("GPU.RayScene", c_RaySceneFrames),
+					" ms on the GPU (walking ", walkingScene, "), the GPU's frame ", Perf::MeasureGPU(standing), " ms (walking ", Perf::MeasureGPU(walking), ")");
+
+				// All of them anew, as when a crowd comes within reach.
+				options.RayTracing.Enabled = false;
+				Perf::MeasureFrames(gpu, 0, 5, [&] { walk(camera); });
+				options.RayTracing.Enabled = true;
+				uint32_t appeared = 0;
+				Perf::MeasureFrames(gpu, 0, 10, [&]
+				{
+					walk(camera);
+					appeared += renderer.GetStats().RayScene.Characters.Builds;
+				});
+				CHECK(appeared >= RayTracingCharacters::c_MaxCharacters);
+				const double appearing = GetLongest(GetStageTimes("GPU.RayCharacters", 11));
+				MESSAGE(key, ": at most ", appearing, " ms on the GPU of a frame while all of them appear");
+				values.insert({ { key + ".GPU", gpuTime }, { key + ".MaxFrameGPU", longest }, { key + ".AppearGPU", appearing }, { key + ".CloseRays", closeTime },
+					{ key + ".CrowdRays", crowdTime } });
+				return values;
+			});
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A thousand walking characters, of which rays meet the nearest, cost the main thread little more than those")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		{
+			Perf::ScopedApplicationJobSystem jobs;
+			SceneTestAssets assets;
+			constexpr uint32_t c_Count = 1000;
+			constexpr uint32_t c_Joints = 8;
+			CharacterScene scene(assets, SkinSource(CreateSkinnedTube({ .Joints = c_Joints, .RingsPerJoint = 2, .Sides = 8, .JointLength = 0.22f, .Radius = 0.15f })));
+			Perf::AddCameraAndLight(scene.Contents);
+			for (uint32_t index = 0; index < c_Count; index++)
+				scene.Add(glm::vec3(static_cast<float>(index % 40) * 1.5f - 30.0f, 0.0f, static_cast<float>(index / 40) * -1.5f));
+			SceneRenderOptions options;
+			options.RayTracing.Enabled = true;
+			const SceneCamera camera = GetPerspectiveCamera(glm::vec3(0.0f, 4.0f, 9.0f), glm::vec3(0.0f, 0.5f, -5.0f), 1000.0f);
+			const std::string key = "PerfGPU.RayTracing.Crowd.CPU";
+			Perf::CheckBudgetsConfirmed({ key }, [&]
+			{
+				SceneRenderer renderer(Perf::MeasuredRendererSpecification());
+				renderer.SetViewportSize(1280, 720);
+				float time = 0.0f;
+				const auto walk = [&]
+				{
+					time += 1.0f / 60.0f;
+					for (size_t index = 0; index < scene.Characters.size(); index++)
+						scene.SetPose(scene.Characters[index], SwayingChain(c_Joints, time + static_cast<float>(index), 0.22f, 0.1f));
+					REQUIRE(renderer.Render(scene.Contents, camera, nullptr, options));
+				};
+				walk();
+				SettleRayScene(gpu, renderer, scene.Contents, camera, options, std::chrono::seconds(1));
+				Perf::MeasureFrames(gpu, 60, c_RaySceneFrames, walk);
+				const RayCharacterStats& stats = renderer.GetStats().RayScene.Characters;
+				CHECK(stats.Characters == RayTracingCharacters::c_MaxCharacters);
+				CHECK(stats.Skinned == RayTracingCharacters::c_MaxCharacters);
+				CHECK(stats.LeftOut > 500);
+				const double cpu = GetStageMs("Render.RayScene", c_RaySceneFrames);
+				MESSAGE(key, ": ", cpu, " ms on the main thread, ", stats.LeftOut, " of ", c_Count, " characters left out");
+				return Perf::MetricValues { { key, cpu } };
+			});
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	// A ray per pixel of the view at 1280 x 720 through SceneRenderOptions::RayTracing's Queries: what meeting and reading a surface, a
 	// shadow ray and shading by lamps cost, for whoever plans with them. Reading and writing 208 bytes a ray is part of it.
 	TEST_CASE("Rays through the showcase cost what they may: along the view, scattered, with the sun's shadow and with lamps")
@@ -615,22 +825,7 @@ TEST_SUITE("PerfGPU.RayTracing")
 				light.Range = 30.0f;
 				light.CastShadows = true;
 			}
-			std::vector<RenderData::RayQueryInput> rays;
-			const glm::mat3 toWorld(glm::inverse(camera.View));
-			const float height = std::tan(camera.VerticalFOV * 0.5f);
-			for (uint32_t y = 0; y < size.y; y++)
-			{
-				for (uint32_t x = 0; x < size.x; x++)
-				{
-					const glm::vec2 ndc((static_cast<float>(x) + 0.5f) * 2.0f / static_cast<float>(size.x) - 1.0f, 1.0f - (static_cast<float>(y) + 0.5f) * 2.0f / static_cast<float>(size.y));
-					RenderData::RayQueryInput ray;
-					ray.Origin = glm::vec3(0.0f);
-					ray.Direction = glm::normalize(toWorld * glm::vec3(ndc.x * height * 16.0f / 9.0f, ndc.y * height, -1.0f));
-					ray.Mask = RenderData::c_RaySolid;
-					ray.ConeSpread = 2.0f * height / static_cast<float>(size.y);
-					rays.push_back(ray);
-				}
-			}
+			std::vector<RenderData::RayQueryInput> rays = MakeViewRays(camera, size);
 			const std::string key = "PerfGPU.RayTracing.ShowcaseRays";
 			std::vector<RenderData::RayQueryInput> scattered = rays;
 			std::shuffle(scattered.begin(), scattered.end(), std::mt19937(7));

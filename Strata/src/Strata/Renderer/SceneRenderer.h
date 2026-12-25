@@ -2147,6 +2147,8 @@ namespace Strata
 		void UploadBoxWorldOffsets(nvrhi::ICommandList* commandList, const glm::vec3& cameraPosition, bool bufferRecreated);
 		// Tells the scene's ISkinningPoses which animators' meshes the frame drew (or would have, unposed).
 		void ReportVisibleAnimators(Scene& scene);
+		// The same of the characters only rays meet: what stands behind the camera shows in a mirror.
+		void ReportTracedAnimators(Scene& scene);
 		// Uploads the range of a draw list that differs from the list the buffer holds (`uploaded`), which then holds the new one.
 		uint64_t UploadDrawList(nvrhi::ICommandList* commandList, nvrhi::IBuffer* buffer, std::vector<uint32_t>& list, std::vector<uint32_t>& uploaded, bool full);
 		// The same for any list of plain records (compared bytewise).

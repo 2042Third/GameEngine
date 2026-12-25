@@ -10,7 +10,6 @@
 #include "Editor/ViewportRenderer.h"
 
 #include <Strata/Renderer/AccelerationStructures.h>
-#include <Strata/Renderer/MeshAccelerationStructures.h>
 #include <Strata/Renderer/RenderSceneGPU.h>
 #include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RendererQuality.h>
@@ -227,15 +226,15 @@ namespace Strata
 				return nullptr;
 			const GraphicsDeviceInfo& info = Renderer::GetGraphicsDevice().GetInfo();
 			AccelerationStructures* structures = Renderer::GetAccelerationStructures();
-			const MeshAccelerationStructures* meshes = Renderer::GetMeshAccelerationStructures();
 			const AccelerationStructureStats stats = structures ? structures->GetStats() : AccelerationStructureStats();
 			constexpr double c_BytesPerMB = 1024.0 * 1024.0;
 			return {
 				{ "available", structures != nullptr },
 				{ "unavailable", structures ? nlohmann::json(nullptr) : nlohmann::json(info.RayQueryUnavailable) },
-				{ "inUse", meshes && meshes->IsInUse() },
+				{ "inUse", structures && structures->IsInUse() },
 				{ "structures", stats.Structures },
 				{ "compacted", stats.Compacted },
+				{ "characters", stats.Dynamic },
 				{ "waiting", stats.Waiting },
 				{ "failed", stats.Failed },
 				{ "triangles", stats.Triangles },
@@ -1014,7 +1013,7 @@ namespace Strata
 			"GPU.Opaque (with the sky), GPU.Transparent, GPU.EffectsSimulate (the particles' simulation), GPU.Effects (particles: sorting, lighting), GPU.EffectsDraw (the particles' draw), "
 			"GPU.TAA (motion vectors' history and temporal anti-aliasing), GPU.MotionBlur, GPU.DepthOfField, GPU.Post, "
 			"GPU.Overlays, GPU.Decals (the decals' cluster lists, in frames with decals in view), GPU.RayStructures (the ray tracing structures a frame builds), "
-			"GPU.RayScene (the scene as rays meet it, in frames that trace), GPU.RayQueries (rays traced for tests and tools), GPU.PathTracing (the path-traced view), "
+			"GPU.RayScene (the scene as rays meet it, in frames that trace), GPU.RayQueries (rays traced for tests and tools), GPU.PathTracing (the path-traced view), GPU.RayCharacters (the characters rays meet, posed anew), "
 			"GPU.UI (the game UI), GPU.ImGui) and boundBy: gpu when the GPU's median busy time takes at least 90% of the median frame interval and exceeds "
 			"the CPU's frame time, cpu when the CPU's does, capped when neither does (vsync or a frame-rate cap sets the pace), unknown without GPU "
 			"times. renderStats is the viewport's latest frame (null while it renders none): quality (the Graphics Quality it drew with, as "
@@ -1042,8 +1041,8 @@ namespace Strata
 			"view, left out), materials, pendingAssets, extractMs, sortMs, proxyUpdates, instanceBytesUploaded, deferredInstanceBytes (new mesh renderers waiting for "
 			"their upload to the GPU), geometryPool "
 			"(the meshes' GPU geometry: usedMB, capacityMB, allocations, fragmentation, moves, growths), rayTracing (whether the graphics card can trace "
-			"rays: available, else unavailable says why; inUse, whether something asks for the meshes' ray tracing structures; structures, compacted (at "
-			"their final size), waiting (to be built, a few a frame), failed, triangles, memoryMB (what the structures take), heldMB (with their blocks' free "
+			"rays: available, else unavailable says why; inUse, whether something asks for the ray tracing structures; structures, compacted (at "
+			"their final size), characters (of the structures, those of skinned meshes, which follow their poses), waiting (to be built, a few a frame), failed, triangles, memoryMB (what the structures take), heldMB (with their blocks' free "
 			"room), scratchMB, and the latest frame's builds, compactions and builtTriangles), sceneMirrorMB (the GPU memory of the scenes' "
 			"GPU copies: a playing scene's doubles its scene's), exposure (what automatic exposure metered, frames late: ev100, EV100 = log2 of the "
 			"metered luminance in nits + 3; keyStops, the exposure key's darkening, 0 or below; cardEv100, the EV100 of a gray card in the "

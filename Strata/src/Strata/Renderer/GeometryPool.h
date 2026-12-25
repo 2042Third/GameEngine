@@ -70,6 +70,9 @@ namespace Strata
 	// through Renderer::ReleaseDeferred), and compacts by GPU copies within c_MaxDefragBytesPerFrame when the scattered free
 	// space exceeds c_CompactionThreshold of an arena: both in BeginFrame, between upload batches, never moving geometry
 	// whose upload is in progress. Main thread only, but for Free.
+	//
+	// Ranges of the Static arena may also hold vertices a compute shader writes (VertexSkinning): SetUploading(handle, false)
+	// at once, and what was written moves with them like any mesh's.
 	class GeometryPool
 	{
 	public:
@@ -112,6 +115,10 @@ namespace Strata
 
 		// The bytes an allocation of these counts takes (rounded to the granularities), for memory accounting.
 		static uint64_t GetAllocationBytes(GeometryArena arena, uint32_t vertices, uint32_t indices);
+
+		// Allocate's `uploadBatch` of ranges that no upload writes: when they do not fit, the pool grows at the next BeginFrame
+		// (Retry), never under the frame that is being recorded.
+		static constexpr uint64_t c_NextFrame = ~0ull;
 
 		// Ranges for a mesh of `vertices` vertices and `indices` indices. The new allocation counts as uploading (it does not
 		// move) until SetUploading(handle, false). `uploadBatch` is the open upload batch (GPUUploadQueue::GetOpenBatch):

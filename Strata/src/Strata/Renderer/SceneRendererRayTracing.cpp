@@ -5,7 +5,11 @@
 #include "Strata/Renderer/RayTracingScene.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
+#include "Strata/Scene/Scene.h"
+#include "Strata/Scene/SceneServices.h"
 
+#include <algorithm>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -97,6 +101,7 @@ namespace Strata
 		frame.ViewportHeight = static_cast<float>(m_ViewportSize.y);
 		frame.Filter = &m_ProxyFilter;
 		frame.Textures = &m_VisibleTextures;
+		frame.Timer = &gpuTimer;
 		std::string error;
 		m_RayTracingFrame = m_RayTracingScene->Update(commandList, frame, *settings, error);
 		commandList->endMarker();
@@ -126,6 +131,20 @@ namespace Strata
 			if (m_RayQueryResults)
 				Renderer::ReleaseDeferred({ nvrhi::ResourceHandle(m_RayQueryResults.Get()) });
 			m_RayQueryResults = nullptr;
+		}
+	}
+
+	void SceneRenderer::ReportTracedAnimators(Scene& scene)
+	{
+		const std::span<const entt::entity> animators = m_RayTracingScene->GetAnimators();
+		ISkinningPoses* poses = animators.empty() ? nullptr : scene.GetService<ISkinningPoses>();
+		if (!poses)
+			return;
+		for (const entt::entity animator : animators)
+		{
+			// Those the view shows were reported (ReportVisibleAnimators, which sorted them).
+			if (!std::binary_search(m_VisibleAnimators.begin(), m_VisibleAnimators.end(), animator) && poses->ReportVisible(animator))
+				m_Stats.StalePoses++;
 		}
 	}
 

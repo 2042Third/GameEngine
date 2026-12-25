@@ -405,7 +405,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 			CHECK(rayTracing["unavailable"].is_null());
 		else
 			CHECK(rayTracing["unavailable"] == Renderer::GetGraphicsDevice().GetInfo().RayQueryUnavailable);
-		for (const char* key : { "inUse", "structures", "compacted", "waiting", "failed", "triangles", "memoryMB", "heldMB", "scratchMB", "builds", "compactions",
+		for (const char* key : { "inUse", "structures", "compacted", "characters", "waiting", "failed", "triangles", "memoryMB", "heldMB", "scratchMB", "builds", "compactions",
 				"builtTriangles" })
 		{
 			CAPTURE(key);
@@ -457,6 +457,17 @@ TEST_SUITE("GPU.Editor.Viewport")
 			const uint64_t address = Renderer::GetMeshAccelerationStructures()->Request(cube, 0);
 			return address != 0 && structures->GetStats().Waiting == 0 && structures->GetStats().Compacted == structures->GetStats().Structures;
 		}));
+		// One of what moves, as characters have.
+		std::vector<AccelerationGeometry> geometries;
+		REQUIRE(MeshAccelerationStructures::Describe(*cube, 0, *Renderer::GetGeometryPool(), geometries));
+		const AccelerationStructureHandle character = structures->AddDynamic("Character");
+		AccelerationStructures::DynamicBuild build { character, geometries };
+		const nvrhi::CommandListHandle commandList = gpu.GetNvrhiDevice()->createCommandList();
+		commandList->open();
+		structures->RecordDynamic(commandList, { &build, 1 });
+		commandList->close();
+		REQUIRE(gpu.ExecuteAndWait(commandList));
+		REQUIRE(build.Done);
 		const nlohmann::json used = harness.Run("editor.perf")["renderStats"]["rayTracing"];
 		INFO(used.dump(1));
 		const AccelerationStructureStats& expected = structures->GetStats();
@@ -465,6 +476,8 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(used["inUse"] == true);
 		CHECK(used["structures"] == expected.Structures);
 		CHECK(used["compacted"] == expected.Compacted);
+		CHECK(expected.Dynamic == 1);
+		CHECK(used["characters"] == expected.Dynamic);
 		CHECK(used["waiting"] == 0);
 		CHECK(used["failed"] == 0);
 		CHECK(used["triangles"] == expected.Triangles);
@@ -472,6 +485,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(used["heldMB"].get<double>() == doctest::Approx(static_cast<double>(expected.HeldBytes) / (1024.0 * 1024.0)));
 		CHECK(used["scratchMB"].get<double>() == doctest::Approx(static_cast<double>(expected.ScratchBytes) / (1024.0 * 1024.0)));
 		CHECK(hasLine(ViewportToolbar::FormatRayTracing("", true, expected)));
+		structures->Remove(character);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

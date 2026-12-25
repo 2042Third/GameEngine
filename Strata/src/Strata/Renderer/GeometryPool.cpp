@@ -82,6 +82,8 @@ namespace Strata
 		desc.isIndexBuffer = !vertex;
 		// Also read by shaders (GPU culling reads the pool's tables and, later, the geometry).
 		desc.canHaveRawViews = true;
+		// Compute shaders write vertices, too: skinned ones, for rays (VertexSkinning).
+		desc.canHaveUAVs = vertex;
 		desc.isAccelStructBuildInput = traced && m_AccelerationStructures;
 		desc.initialState = vertex ? nvrhi::ResourceStates::VertexBuffer : nvrhi::ResourceStates::IndexBuffer;
 		desc.keepInitialState = true;
@@ -201,7 +203,7 @@ namespace Strata
 			m_Indices.Requested = 0;
 			if (!tryAllocate())
 			{
-				if (uploadBatch != 0 && m_LastWriteBatch == uploadBatch)
+				if (uploadBatch == c_NextFrame || (uploadBatch != 0 && m_LastWriteBatch == uploadBatch))
 					return AllocateResult { c_InvalidGeometry, true };
 				std::vector<nvrhi::ResourceHandle> replaced;
 				GrowRequested(replaced);

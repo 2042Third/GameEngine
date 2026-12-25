@@ -234,6 +234,17 @@ TEST_SUITE("GPU.Renderer.GeometryPool")
 		pool->BeginFrame();
 		CHECK(pool->GetVertexCapacity(GeometryArena::Static) >= 100000);
 		CHECK(pool->Allocate(GeometryArena::Static, 100000, 10, 43).Handle != c_InvalidGeometry);
+		// Ranges no upload writes never grow it under the frame that is being recorded.
+		const uint64_t grown = pool->GetBufferVersion();
+		const uint32_t capacity = pool->GetVertexCapacity(GeometryArena::Static);
+		const GeometryPool::AllocateResult written = pool->Allocate(GeometryArena::Static, capacity, 1, GeometryPool::c_NextFrame);
+		CHECK(written.Handle == c_InvalidGeometry);
+		CHECK(written.Retry);
+		CHECK(pool->GetBufferVersion() == grown);
+		CHECK(pool->GetVertexCapacity(GeometryArena::Static) == capacity);
+		pool->BeginFrame();
+		CHECK(pool->GetBufferVersion() > grown);
+		CHECK(pool->Allocate(GeometryArena::Static, capacity, 1, GeometryPool::c_NextFrame).Handle != c_InvalidGeometry);
 		// Larger than any buffer the pool makes: never.
 		const GeometryPool::AllocateResult never = pool->Allocate(GeometryArena::Static, 0xFFFFFFF0u, 10, 0);
 		CHECK(never.Handle == c_InvalidGeometry);

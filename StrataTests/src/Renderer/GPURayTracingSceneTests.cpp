@@ -767,8 +767,8 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 		AddMesh(*first, AssetHandle(0xBAD1), AssetHandle(0xBAD2), glm::vec3(3.0f, 0.0f, -10.0f), "Unknown");
 		AddMesh(*first, BuiltinAssets::CubeMesh, AssetHandle(0xBAD3), glm::vec3(-3.0f, 0.0f, -10.0f), "Unknown material");
 		AddMesh(*first, AssetHandle(0xBAD4), UUID::Null(), glm::vec3(0.0f, 0.0f, 900.0f), "Far");
-		// Nor does a skinned mesh, which rays pass through.
-		AddMesh(*first, assets.Add(CreateSkinnedTube(), "Tube"), UUID::Null(), glm::vec3(0.0f, 0.0f, -3.0f), "Tube");
+		// A skinned mesh is waited for, as others are (GPURayTracingCharacterTests).
+		AddMesh(*first, assets.Add(CreateSkinnedTube(), "Tube"), UUID::Null(), glm::vec3(2.0f, 0.0f, -3.0f), "Tube");
 		SceneRenderer renderer(ExactSpecification());
 		renderer.SetViewportSize(c_RayImageSize, c_RayImageSize);
 		const SceneCamera camera = LookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
@@ -779,6 +779,7 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 		CHECK(renderer.GetStats().RayScene.MeshesWaiting > 0);
 		CHECK(Trace(gpu, renderer, *first, camera, { &ray, 1 }, options)[0].IsHit());
 		CHECK(renderer.GetStats().RayTracingReady);
+		CHECK(renderer.GetStats().RayScene.Characters.Characters == 1);
 
 		// A mesh that comes later is waited for, and takes nothing back.
 		AddMesh(*first, assets.Add(MeshFactory::CreateSphere(1.0f, 24, 12), "Late"), UUID::Null(), glm::vec3(0.0f, 0.0f, -5.0f), "Late");

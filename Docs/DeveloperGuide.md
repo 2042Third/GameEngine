@@ -7782,6 +7782,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   a pose, the mesh's skin binding or a placement changed; renderers upload only the changed joints, and posed instances
   (`c_InstanceSkinned`, `InstanceData::SkinPalette`) draw with the `ST_SKINNED` variants of `Mesh.vert` and
   `ShadowMesh.vert`, which every pass of a skinned mesh uses (the prepass and the forward pass must agree to the bit).
+  Rays need the posed triangles themselves and have them from a compute shader with the same blend
+  (`Include/Skinning.slang`; [Ray tracing](#ray-tracing), "Characters").
   Unskinned meshes keep their pipelines, data and uploads: anything that adds skinning work must cost unskinned scenes
   nothing (`RenderScene::HasSkinProxies`). Physics' mesh colliders use the bind pose; the entity-ID buffer (picking,
   outlines) shows the pose. Every skin influence must name a joint of the skin, also one without weight (the shaders read
@@ -10946,7 +10948,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   its levels. A hit's geometry index is the submesh. A mesh's structures go with the mesh, and after
   600 frames in which nothing asked. Who follows many meshes keeps the structure `Request` names (`outStructure`), reads its
   address again whenever `AccelerationStructures::GetVersion` changed, calls `MarkInUse` every frame and still requests each
-  well within the 600 frames. Skinned meshes have none here.
+  well within the 600 frames. Skinned meshes have none here: their triangles are of a pose (Characters, below).
 - **The scene as rays meet it** (`Renderer/RayTracingScene`, one per scene renderer; `SceneRendererRayTracing.cpp`): a top
   level of the proxies around the camera, rebuilt every frame a renderer is asked for rays, with a record per submesh drawn
   (material, colors, where its vertices lie). A frame asks through `SceneRenderer::GetRayTracingSettings`: a feature that
@@ -10958,10 +10960,11 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   `SceneRendererStats::RayTracingReady` turns true once every mesh in reach
   was met: until then rays pass through what is still on its way, and what traces keeps its way without rays. Meshes that
   come later (`RayScene.MeshesWaiting`) do not take it back, an earlier level of a mesh stands in for one being built, and
-  what never comes (failed, deleted, skinned) holds nothing up. A scene that could not be made (memory) is tried again after
+  what never comes (failed, deleted) holds nothing up. A scene that could not be made (memory) is tried again after
   120 frames without rays.
 - **The GPU writes the instances and the records** (`RayTracing/BuildInstances.comp`), from the render scene's GPU copy, whose
-  own uploads follow the change logs. The main thread's part (`Render.RayScene`): never walk the proxies there.
+  own uploads follow the change logs. The main thread's part (`Render.RayScene`): never walk the proxies there, read a share
+  a frame.
   `RaySceneUsage` (which meshes and materials are in reach, how large, at which texture detail) reads the
   proxies the change log names and a share of the others a frame (1,024, or a 128th of the scene beyond 131,072 proxies). It
   starts over for another scene, after a log overflow, when the camera went more than a quarter of the reach within a cycle
@@ -11009,11 +11012,36 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   `GPU.SceneRenderer.RayTracing` (`Renderer/RaySceneTestUtils.h` has its helpers) compares them with `TriangleTracer.h` in the
   test rooms, also 10 km out, and with the image itself for the light, object by object and without the pixels at shadows'
   edges, which the image filters. It prints a hash of the hits: to see that two processes trace the same bits, run it
-  twice and compare by hand. `Renderer.RaySceneUsage` runs without a device. `PerfGPU.RayTracing`'s `Scene100k`,
+  twice and compare by hand. `Renderer.RaySceneUsage` and `Renderer.RayTracingCharacters` run without a device.
+  `GPU.SceneRenderer.RayTracingCharacters` compares hits with meshes skinned on the CPU in the same poses
+  (`Renderer/CharacterSceneTestUtils.h`), and `GPU.Renderer.VertexSkinning`, which needs no ray tracing, the compute shader's
+  vertices with the vertex shader's pixels. `PerfGPU.RayTracing`'s `Scene100k`,
   `ShowcaseScene4K` and `ManyMeshes` hold a frame's cost, `ShowcaseRays` what rays along the view and scattered ones,
   shadows and lamps cost (0.2 and 0.32 ms, 0.02 and 0.09 more for 921,600 rays).
 - The memory a top level is built in is NVRHI's: it stays with the renderer's command list and is in no statistic.
-- Skinned meshes are not in the top level yet, so rays pass through characters.
+- **Characters** (`Renderer/RayTracingCharacters`): the view's vertex shader poses a skinned mesh for the pixels only, so for
+  rays `Renderer/VertexSkinning` (`RayTracing/SkinVertices.comp`) writes each character's posed vertices into a range of its own
+  in the geometry pool's static arena, from the palettes the view draws it with: hits show the frame's own pose, between two
+  fixed steps too, and their attributes are read like any mesh's. The blend is `Include/Skinning.slang`, which the vertex
+  shaders share: change it there only. Each character has a dynamic structure (`AccelerationStructures::AddDynamic`,
+  `RecordDynamic`), refitted in the frame's command list whenever its palette changed, and built anew 60 frames after its
+  first refit or when a part moved more than a quarter of the mesh's size against the others, the most overdue first
+  (`PlanCharacterWork`). A frame that builds one structure takes almost as long as one that builds thirty, so one that is due
+  takes along all that are half way there: never spread them over frames. It is made to be built
+  fast, not to be traced fast: refits take a third of the time or less, and rays took the same with both
+  (`VulkanAccelerationStructures.cpp` has the numbers; measure again before you change it). When there is not enough memory
+  to build in, refits go first and builds wait. That memory is made anew at the size the work needs a few seconds after a
+  burst. One that stands still, or has no pose (it stands in its bind pose, as the view draws it), takes no work of the GPU
+  once it is built. The main thread looks at each character rays meet, every frame.
+  The nearest 64 skinned meshes in reach are met (`c_MaxCharacters`), animator by animator until the next one's would be too
+  many (never a body without its head); one that is met keeps its place against one a little nearer. Rays pass through the
+  others, which `RayCharacterStats::LeftOut` counts. The choice reads 256 skinned proxies a frame, or a 32nd of them in
+  larger crowds, and is made anew once it has read all: a crowd of 1,000 is chosen from every fourth frame. A scene that
+  just came, new skinned meshes and a camera that jumps read them all at once. A character is of a mesh *object*, which it
+  holds weakly: a mesh loaded anew may have the geometry handle of the one before, and another number of vertices.
+  The animators of what rays meet are reported as visible (`ISkinningPoses::ReportVisible`): a character behind the camera
+  walks on in a mirror. `GPU.RayCharacters` times the work, and `PerfGPU.RayTracing.Characters` and `Crowd` hold it. Characters
+  belong to a renderer's ray scene: two views that trace skin twice, and hold the memory twice (64 of 10,000 triangles: 64 MB).
 - What Vulkan does is behind `AccelerationStructureBackend` (`Platform/Vulkan/VulkanAccelerationStructures`), and the queue,
   the limits, the placement and the compaction are tested without a device over `Tests::FakeBackend`
   (`Renderer.AccelerationStructures`). `GPU.Renderer.AccelerationStructures` traces rays (`Debug/TraceRays.comp`,
@@ -11023,7 +11051,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 - A new shader that traces rays gets a line in `StrataTests/src/Renderer/RayQueryShaders.h` and in `c_RayQueryEntries` of
   `.github/scripts/convert_shaders_to_metal.sh`, which the Mac job leaves out: MoltenVK offers no ray queries.
 - `renderStats.rayTracing` and the viewport's statistics say whether the card has ray tracing, or why not, and what the
-  structures take: one structure per mesh and level of detail that rays meet.
+  structures take: one structure per mesh and level of detail that rays meet, and one per character (`characters`).
 - Tests that trace start with `Tests::HasRayQueries(gpu)`: it says "skipped: no ray tracing" on a card that has none, and
   fails when the driver offers ray queries and the device lacks them without `--no-ray-tracing`. The CTest
   `StrataTests.GPU.NoRayTracing` runs the renderer's and the viewport's suites on a device without them.

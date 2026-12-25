@@ -31,6 +31,13 @@ namespace Strata::Tests
 			bool Done = false; // The GPU has run it
 			bool Read = false;
 		};
+		// Of what was recorded into a caller's command list: triangles, addresses, and whether it only follows the vertices.
+		struct Recorded
+		{
+			uint64_t Triangles = 0;
+			uint64_t Address = 0;
+			bool Refit = false;
+		};
 		struct Placed
 		{
 			uint32_t Storage = 0;
@@ -40,9 +47,12 @@ namespace Strata::Tests
 
 		static constexpr uint64_t c_BuildBytesPerTriangle = 100;
 		static constexpr uint64_t c_ScratchBytesPerTriangle = 10;
+		static constexpr uint64_t c_DynamicBytesPerTriangle = 120; // Structures that can be refitted
+		static constexpr uint64_t c_RefitScratchBytesPerTriangle = 4;
 		uint64_t CompactedBytesPerTriangle = 30;
 		std::vector<Submission> Submissions;
 		std::deque<AccelerationStructureBackend::BuildTime> BuildTimes; // What ReadBuildTime gives next
+		std::vector<std::vector<Recorded>> Records; // One per command
 		std::map<uint64_t, Placed> Structures; // Alive, by address
 		std::map<uint32_t, uint64_t> Storages; // Alive, their bytes by number
 		uint32_t NextStorage = 1;
@@ -93,12 +103,13 @@ namespace Strata::Tests
 		{
 		}
 
-		BuildSizes GetBuildSizes(std::span<const AccelerationGeometry> geometries) override
+		BuildSizes GetBuildSizes(std::span<const AccelerationGeometry> geometries, bool dynamic) override
 		{
 			if (!m_Device->Builds)
 				return {};
 			const uint64_t triangles = CountTriangles(geometries);
-			return { triangles * FakeDevice::c_BuildBytesPerTriangle, triangles * FakeDevice::c_ScratchBytesPerTriangle };
+			return { triangles * (dynamic ? FakeDevice::c_DynamicBytesPerTriangle : FakeDevice::c_BuildBytesPerTriangle),
+				triangles * FakeDevice::c_ScratchBytesPerTriangle, dynamic ? triangles * FakeDevice::c_RefitScratchBytesPerTriangle : 0 };
 		}
 
 		Scope<Storage> CreateStorage(uint64_t bytes) override
@@ -150,6 +161,39 @@ namespace Strata::Tests
 				submission.Compactions.emplace_back(compaction.Source->GetAddress(), compaction.Destination->GetAddress());
 			m_Device->ScratchBytes = std::max(m_Device->ScratchBytes, scratchBytes);
 			return m_Device->Submissions.size();
+		}
+
+		bool Record(nvrhi::ICommandList*, std::span<const Build> builds) override
+		{
+			uint64_t scratchBytes = 0;
+			for (const Build& build : builds)
+			{
+				CHECK(build.ScratchBytes == CountTriangles(build.Geometries) * (build.Refit ? FakeDevice::c_RefitScratchBytesPerTriangle : FakeDevice::c_ScratchBytesPerTriangle));
+				scratchBytes += build.ScratchBytes;
+			}
+			if (scratchBytes > m_Device->ScratchLimit)
+			{
+				m_Device->RefusedSubmissions++;
+				return false;
+			}
+			std::vector<FakeDevice::Recorded>& record = m_Device->Records.emplace_back();
+			std::set<uint64_t> destinations;
+			for (const Build& build : builds)
+			{
+				const uint64_t triangles = CountTriangles(build.Geometries);
+				const uint64_t address = build.Destination->GetAddress();
+				const auto destination = m_Device->Structures.find(address);
+				REQUIRE(destination != m_Device->Structures.end());
+				CHECK(destination->second.Bytes >= triangles * FakeDevice::c_DynamicBytesPerTriangle);
+				CHECK(destinations.insert(address).second); // They run side by side
+				// A refit is of what was built there.
+				if (build.Refit)
+					CHECK(m_Dynamic[address] == triangles);
+				m_Dynamic[address] = triangles;
+				record.push_back({ triangles, address, build.Refit });
+			}
+			m_Device->ScratchBytes = std::max(m_Device->ScratchBytes, scratchBytes);
+			return true;
 		}
 
 		bool ReadCompactedSizes(uint64_t number, std::vector<uint64_t>& outBytes) override
@@ -220,6 +264,7 @@ namespace Strata::Tests
 	private:
 		Ref<FakeDevice> m_Device;
 		std::set<uint64_t> m_Built; // Addresses builds were written to
+		std::map<uint64_t, uint64_t> m_Dynamic; // The triangles built at an address, of dynamic structures
 	};
 
 }

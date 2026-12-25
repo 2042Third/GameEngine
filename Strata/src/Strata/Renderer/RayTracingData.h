@@ -17,7 +17,7 @@ namespace Strata::RenderData
 	constexpr uint32_t c_RayWorld = 1u << 4;       // Every solid surface, also those the view hides: what the world's light bounces off
 	constexpr uint32_t c_RayWorldShadow = 1u << 5; // Those of them that cast shadows
 	constexpr uint32_t c_RayWorldAreaShadow = 1u << 6; // ...and for rect lights, whose own faces cast none
-	constexpr uint32_t c_RayStandIn = 1u << 7; // No surface: what fills an instance rays meet nothing of (RayInstanceParameters::StandInMesh). In no ray's mask
+	constexpr uint32_t c_RayStandIn = 1u << 7; // No surface: what fills an instance rays meet nothing of (RayInstanceParameters::StandIn). In no ray's mask
 
 	// Where those stand, relative to the camera, and how large.
 	constexpr glm::vec3 c_RayStandInPlace = glm::vec3(0.31f, -0.87f, 0.43f);
@@ -53,6 +53,22 @@ namespace Strata::RenderData
 	};
 	static_assert(sizeof(RayMesh) == 16);
 
+	// What rays meet of a skinned proxy (RayTracingCharacters), by ascending proxy: a structure and posed vertices of its own.
+	// Skinned proxies without one are passed through.
+	struct RayCharacter
+	{
+		uint32_t Proxy = 0;
+		uint32_t AddressLow = 0;
+		uint32_t AddressHigh = 0;
+		uint32_t Geometry = 0;    // The GeometryHandle of its mesh in the skinned arena, as RayMesh::Geometry
+		uint32_t FirstVertex = 0; // Its posed vertices in the static arena
+		uint32_t Level = 0;
+		uint32_t Reserved[2] = {};
+
+		bool operator==(const RayCharacter&) const = default;
+	};
+	static_assert(sizeof(RayCharacter) == 32);
+
 	// RayTracing/BuildInstances.comp's push constants.
 	struct RayInstanceParameters
 	{
@@ -64,9 +80,10 @@ namespace Strata::RenderData
 		uint32_t RequireBits = 0;
 		float MinAngle = 0.0f;        // Proxies whose bounding sphere is seen under a smaller radius (radians) are left out (0: none are)
 		uint32_t InstanceCapacity = 0; // Of the scene's instances and the records
-		// The mesh slot whose structure fills the instances rays meet nothing of. None (from MeshCount on): they have no structure.
-		uint32_t StandInMesh = ~0u;
-		uint32_t Padding = 0;
+		uint32_t CharacterCount = 0;   // Entries of the ray characters
+		// Whose structure fills the instances rays meet nothing of: a mesh slot, or from MeshCount on a ray character. None (after
+		// the last character): they have no structure.
+		uint32_t StandIn = ~0u;
 	};
 	static_assert(sizeof(RayInstanceParameters) == 48);
 

@@ -1558,7 +1558,7 @@ namespace Strata
 
 		for (const PoseWork& work : m_PoseWork)
 		{
-			const SkinEntry& skin = m_Skins[work.Skin];
+			SkinEntry& skin = m_Skins[work.Skin];
 			const uint32_t proxy = skin.Proxy;
 			if ((m_Flags[proxy] & RenderProxyFlags::Skinned) == 0)
 			{
@@ -1568,6 +1568,7 @@ namespace Strata
 			UpdateProxyPlacement(proxy);
 			WriteInstances(proxy);
 			RecordPaletteChange(skin.PaletteFirst, skin.PaletteCount);
+			skin.PaletteVersion = m_PaletteVersion;
 			MarkUpdated(proxy);
 		}
 		m_Stats.LastSyncPoses = static_cast<uint32_t>(m_PoseWork.size());
