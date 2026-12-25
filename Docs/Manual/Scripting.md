@@ -24,11 +24,18 @@ copies a project that has them, written as scripts you can read and change:
   scenes; the pause and main menus open the scene's "Settings Menu", and their `MainMenuScene` and `FirstScene` fields
   name the scenes they load. Their panels start hidden: tick **Active** on a panel to restyle it, and untick it before
   saving. The main menu's `AttractDelaySeconds` starts a demo of `FirstScene` when nobody touches anything (the kit's
-  level has a `DemoTour`; 0 turns it off).
+  level has a `DemoTour`; 0 turns it off). The main menu writes the game's own title (**Project Settings > Game**), which
+  scripts read with `Game::GetTitle()`.
+- **The HUD** (`Prefabs/HUD.stprefab`): the crosshair, the hint and a line for messages. The player brings one along when
+  the scene has none, and a script of yours shows a message with `HUD::Find()->ShowMessage("The gate opens")`.
+- **Saving** (`Prefabs/SaveGame.stprefab`, `Prefabs/SavePoint.stprefab`): one Save Game per level keeps the player's
+  place, the doors, the levers and everything tagged `Saved`, at the save points and when the player leaves through the
+  pause menu, and the main menu's **Continue** goes on from there ([Saving](Saving.md#a-continue-button)).
 
 The controls are the project's input actions (the Gameplay map) and the player's body and what it carries use the
 collision layers Player and Held (**Project Settings > Collision Layers**): keep them when you build your own level.
-The sample's `README.md` lists every file and what it shows.
+The sample's `README.md` lists every file and what it shows, and under "What to take for your game" each prefab with the
+fields to set and what it needs, also for a project you already have.
 
 ## Create a script
 
