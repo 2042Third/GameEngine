@@ -84,6 +84,20 @@ The Asset tab's **Reimport** does the same by hand (a model's, a texture's or a 
 (materials, scenes, prefabs, animation controllers) are not imported from another file, so they have no Reimport: they
 reload when they change.
 
+### Two things a new scene in Blender adds to a character
+
+A character imported into a new scene in Blender and exported from there can bring two mistakes along. The model's Asset tab, the
+Console and `asset.info` warn of both:
+
+- **"'Cube' is a mesh beside the armature..."**: every new scene starts with a cube, and the export takes it along: it then
+  stands inside the character in every scene. Delete it in Blender and export again, or write `Cube` into **Exclude Nodes** in the
+  model's import settings. Any other mesh beside the armature that no bone, clip or skin moves is told the same way (up to three: a file
+  with more is a scene).
+- **"The clips ... end a part of a frame early"**: a new scene has 24 frames a second, and most clips you download were made at 30.
+  Blender then keys them on its own frames and drops what is left after the last whole one, so a walk hitches once per
+  loop. Start again in a new scene: set **Frame Rate** to 30 (Output properties, under Format) *before* you import the original file, then
+  export.
+
 ### Do not export from Blender over a model you did not make
 
 Two things go wrong when a character such as the Third-Person sample's robot goes through Blender with the settings

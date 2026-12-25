@@ -5,6 +5,7 @@
 #include "Strata/Asset/BuiltinAssets.h"
 #include "Strata/Asset/ModelClipFiles.h"
 #include "Strata/Asset/PartNumbers.h"
+#include "Strata/Asset/ResampledClipCheck.h"
 #include "Strata/Asset/RestPoseCheck.h"
 #include "Strata/Asset/TextureImporter.h"
 #include "Strata/Core/FileSystem.h"
@@ -43,6 +44,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <unordered_set>
 
 namespace Strata
@@ -424,7 +426,11 @@ namespace Strata
 					m_Result.Warnings.push_back(std::move(warning));
 #if ST_WITH_ANIMATION
 				if (m_Skeleton)
+				{
 					CheckRestPose();
+					CheckClipLengths();
+					CheckStrayMeshes();
+				}
 #endif
 
 				for (const std::string& feature : m_SkippedFeatures)
@@ -433,6 +439,69 @@ namespace Strata
 			}
 
 #if ST_WITH_ANIMATION
+			// Whether Blender cut the clips to its scene's frames (ResampledClipCheck).
+			void CheckClipLengths()
+			{
+				std::vector<ResampledClipCheck::ModelClip> clips;
+				for (const auto& [key, clip] : m_OwnClips)
+					clips.push_back({ clip->GetName(), clip.get() });
+				if (std::string warning = ResampledClipCheck::Run(*m_Skeleton, clips, m_Data->asset.generator ? m_Data->asset.generator : ""); !warning.empty())
+					Warn(warning);
+			}
+
+			// Whether a character came with a mesh that is none of it, as the cube every new scene of Blender starts with: a mesh at the
+			// top of the file that no bone moves, no clip and no skin. A file with many of them is a scene, not a character.
+			void CheckStrayMeshes()
+			{
+				constexpr size_t c_MostStrays = 3;
+				bool character = false;
+				std::vector<uint8_t> moved(m_Data->nodes_count, 0); // By an animation, or a joint
+				for (cgltf_size index = 0; index < m_Data->nodes_count; index++)
+				{
+					const cgltf_node& node = m_Data->nodes[index];
+					character = character || (node.mesh && node.skin && m_NodeSelection[index] == GltfNodeSelection::Imported && HasSkinAttributes(*node.mesh));
+				}
+				if (!character)
+					return;
+				for (const cgltf_skin& skin : std::span(m_Data->skins, m_Data->skins_count))
+				{
+					for (cgltf_size joint = 0; joint < skin.joints_count; joint++)
+						moved[cgltf_node_index(m_Data.get(), skin.joints[joint])] = 1;
+				}
+				for (const cgltf_animation& animation : std::span(m_Data->animations, m_Data->animations_count))
+				{
+					for (cgltf_size channel = 0; channel < animation.channels_count; channel++)
+					{
+						if (const cgltf_node* target = animation.channels[channel].target_node)
+							moved[cgltf_node_index(m_Data.get(), target)] = 1;
+					}
+				}
+				std::vector<std::string> strays;
+				for (const cgltf_node* root : GetRootNodes())
+				{
+					if (!root->mesh || GetSelection(*root) != GltfNodeSelection::Imported)
+						continue;
+					bool alone = true;
+					std::vector<const cgltf_node*> open { root };
+					for (size_t index = 0; index < open.size() && alone; index++)
+					{
+						const cgltf_node& node = *open[index];
+						alone = !node.skin && !moved[cgltf_node_index(m_Data.get(), &node)] && open.size() <= m_Data->nodes_count;
+						open.insert(open.end(), node.children, node.children + node.children_count);
+					}
+					if (alone)
+						strays.push_back(StringUtils::MakeValidUTF8(GetNodeName(root->name, cgltf_node_index(m_Data.get(), root))));
+				}
+				if (strays.empty() || strays.size() > c_MostStrays)
+					return;
+				for (const std::string& stray : strays)
+				{
+					const bool cube = stray == "Cube";
+					Warn(fmt::format("'{}' is a mesh beside the armature and no part of the character, but comes into every scene with it{}. Delete it in Blender and export again, or write "
+						"{} into Exclude Nodes", stray, cube ? ": it looks like the cube a new scene in Blender starts with" : "", stray));
+				}
+			}
+
 			// Whether the bones are in the pose they were in (RestPoseCheck).
 			void CheckRestPose()
 			{

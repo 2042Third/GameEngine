@@ -2099,6 +2099,15 @@ registration (and the tests'), and any a module registers. They hold for every p
   noted pose stays the old one until it is back or the import of the unchanged file is asked for again
   (`ImportContext::SameFileRequested`: Reimport and `asset.reimport`, never an import that only replaces one that was
   asked for). Without clips to compare, only a file by Blender in the place of another program's warns.
+- **What a new scene of Blender does to a character** (`Asset.CharacterFile`), warnings only:
+  - `Asset/ResampledClipCheck`: Blender keys clips on its scene's whole frames and drops the rest, so clips of 30 frames a second
+    exported from a scene of 24 end 0 to 0.8 of a frame early. Told by the loops of a file by Blender alone, without the original:
+    at least two miss 0.1 to 0.9 of the frame's motion that would close them (rotations, half the gap at most left unexplained),
+    they are at least half of the loops that do not close, and none closes at a length a cut would have spoiled (any but a
+    multiple of 4 frames of 24). Measured on the audit's knight of 78 clips: the original is not told, the same file through
+    Blender 4.5 and 5.3 is.
+  - `GltfImporter`'s `CheckStrayMeshes`: at most three meshes at the top of a file with a skinned mesh, which no skin, joint or
+    animation reaches (the start scene's cube).
 - **Clips beside a model** (`Asset/ModelClipFiles.h`, `GltfImporter`): `<model file>.stkeys` holds what was made for a
   model outside its own file: keys from Blender (a small `.glb` per clip), mirrored clips, names given in Strata, and which
   versions were removed. It cannot be made again from the model, so it is committed with it. A clip has three names: `Key`
@@ -4802,7 +4811,8 @@ editor, previewed in the Scene view while the scene is edited.
     starts showing another item is another field, so what was typed for the first is dropped, never given to the second,
     and a field left for another still commits. A name chosen from a list (a skeleton's joints) is a `UI::NameCombo`:
     search field, clipped list, the typed name when the list lacks it; Enter picks the name typed (case ignored), else
-    the only match, else the text as typed.
+    the only match, else the text as typed. Where only a name of the list means something (`onlyNames`: a model's clips)
+    Enter takes the first match, which is marked, and nothing else can be picked.
   - Tooltips come from the kit too: `UI::Tooltip(text)` (in place of `ImGui::SetTooltip`), `UI::ItemTooltip` (the last
     item's, `SetItemTooltip`'s test) and `UI::BeginTooltip`/`EndTooltip` for content of their own. They wrap at
     `UI::c_TooltipWrapInFontSizes` (35) text heights, so a long one is a column inside the window, not a line past its edge
@@ -5655,9 +5665,10 @@ editor, previewed in the Scene view while the scene is edited.
   drag locks the cursor only once the right button moved past the drag threshold, so a right click leaves the cursor
   where its menu opens. An animation graph with nothing but its Result draws "Right-click or Shift+A to add a node"
   (`graph.addNode` opens the node menu), its banner (and the Asset tab's, `IsAwaitingRootPose`) reads "Connect a pose to
-  Result", and "Start from the model's clips" pastes a state machine with a state playing each clip of the model whose
-  skeleton the graph is shown on, linked to Result (`AnimationGraphPanel::MakeClipStateMachine`, one `animgraph.paste`:
-  one undo step; paste keeps a pasted node's links into the graph's results, replacing the result's link).
+  Result", and "Start from the model's clips" opens Make It Walk (`StartLocomotionDialog`) for the model whose skeleton the
+  graph is shown on. Its "Make a state per clip instead" pastes a state machine with a state playing each clip, linked to
+  Result (`LocomotionStart::MakeStatePerClip`, one `animgraph.paste`: one undo step; paste keeps a pasted node's links into
+  the graph's results, replacing the result's link).
 
 ### Shortcuts and editor status
 
@@ -6709,6 +6720,32 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   71% strafe and 29% run, whose feet are off the ground most of the time, and back and aside covers half the way. No clip
   stands in for a missing diagonal: a diagonal clip takes its own place in the blend. With one side only, the other one
   and back play Idle, which a note says.
+
+  `animgraph.startLocomotion {model, idle?, walk?, run?, left?, right?, back?, speeds?, others?, controller?, path?, entity?, scale?}`
+  (`Editor/LocomotionStart`) makes a character's first graph with the same edit (`AnimationGraphMovement::Request::Start`): Idle in the
+  center, each clip at the speed the game moves the character at (`speeds`, `Clip::Pace`; default: its own pace) the way it is named for (`Clip::Way`: feet within 60 degrees of it are a style, and side steps placed
+  where their feet go would show while the character walks straight ahead), for a person's one form, **Make It Walk** (`UI/StartLocomotionDialog`, opened by
+  `EditorShell::ShowStartLocomotion` from a model's Asset tab and menus, an empty graph's canvas, an Animator without a controller and
+  the Use for Movement dialog when no character has a graph). Its rules:
+  - A speed sets a clip's point in the blend and its `MatchGroundSpeed` to one number: with only one of them the feet slide. A run less
+    than a quarter faster than the walk is refused (`c_SamePace`), more than twice a clip's own pace is told in `details`.
+  - `entity: null` is nobody, also with a character that waits for a graph. `scale` then says what size it is for; the form always gives
+    its character's, so that the graph has the speeds it showed.
+  - `LocomotionStart::Guess` reads names alone: a table of words (`c_KnownWords`), some of which rule a name out (`Jump_Idle`,
+    `WalkStart`), what every name shares counts for nothing, and the plainest name wins. A clip left out of the call is guessed; null is none.
+    New vocabulary goes into the table, with a case in `Editor.Animation.LocomotionStart`.
+  - Clips of a model's own file hold no marks of their steps, so a clip that steps plays through a clip setup with them
+    (`AnimationClip::MakeFeetTracks`, the tracks a clip from Blender gets): one the project has that marks every step, else one made
+    beside the graph. Everything is one `EditorActionGroup`; the edit runs once before the first file is made, and a failure after that
+    takes back what was made.
+  - What the parameters alone tell (`path`, `speeds`) is refused before anything is loaded or made.
+  - Names come from files: what becomes a name in a graph goes through `AnimationGraphEdit::MakeName`, and an item goes into the
+    document before the next id is made (`MakeUniqueId` cuts long names and knows only ids that are there).
+  - What a person must fix refuses (a walk whose feet go back or aside: another clip, or the model faces the wrong way); what still walks is a
+    note (steps that cannot be measured play at a usual pace, root joints that travel, no idle).
+  - `others` are states of their own out of any state, by a trigger of the clip's name, back when the clip is done.
+  - The dialog adds the model to the scene when no character of it is there (one step with the graph's, `UndoStack::CombineLatest`)
+    and ends in `EditorShell::PreviewAnimationGraph`: the character selected and in view, the live preview at the walk's pace.
 
   `addNode {connect: {from, pin?} | {to, pin}}`
   links the node it makes in the same edit (one undo step): from an output into the new node's input (`pin`, else its

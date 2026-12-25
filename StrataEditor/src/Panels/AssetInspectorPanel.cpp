@@ -6,6 +6,7 @@
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/LocomotionStart.h"
 #include "Editor/ModelClipEdit.h"
 #include "Editor/ModelSize.h"
 #include "Editor/ThumbnailCache.h"
@@ -766,6 +767,7 @@ namespace Strata
 		const AssetHandle model = metadata.IsSubAsset() ? metadata.Parent : metadata.Handle;
 		if (assets.GetAssetType(model) != AssetType::Model)
 			return view;
+		view.HasSkeleton = LocomotionStart::FindSkeleton(assets, model).IsValid();
 		view.Animated = BlenderActions::FindModel(assets, metadata.Handle);
 		if (view.Animated.IsValid())
 			view.Unavailable = BlenderBridge::DescribeUnavailable(context, view.Animated);
@@ -894,6 +896,17 @@ namespace Strata
 		EditorContext& context = panelContext.Context;
 		if (!UI::SectionHeader("AssetInspector.Clips", (std::string(Icons::Film) + "  Clips").c_str(), ImGuiTreeNodeFlags_DefaultOpen, clips.Count))
 			return;
+		// A character that came with clips: its first graph.
+		if (clips.HasSkeleton && clips.AnimationsOnly.empty() && !clips.Rows.empty() && panelContext.Shell)
+		{
+			UI::ButtonStyle style;
+			style.Enabled = !context.IsPlaying();
+			if (UI::ToolbarButton("AssetInspector.MakeItWalk", Icons::Footprints, "Make It Walk...", context.IsPlaying() ? "Stop the game first"
+				: "Makes an animation graph from these clips: the character stands, walks and runs as it moves (animgraph.startLocomotion)", style))
+			{
+				panelContext.Shell->ShowStartLocomotion(clips.Handle, UUID::Null());
+			}
+		}
 		const float rowHeight = ImGui::GetTextLineHeightWithSpacing();
 		const float height = rowHeight * static_cast<float>(std::min(clips.Rows.size(), c_MaxClipRows));
 		AssetHandle inspected = UUID::Null();

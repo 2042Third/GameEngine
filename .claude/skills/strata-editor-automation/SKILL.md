@@ -609,7 +609,15 @@ parameter values. The person poses clips in their own Blender: `blender.newClip 
 `blender.status {asset}` lists what waits for a word in `model.notes`, with the commands that settle it (`blender.sync`
 with `clips` to take or `leave` to keep things as they are, `blender.restore`); `blender.link` names a `.blend` of theirs,
 which stays where it is when the model moves. `clip.play {clip, show: true}` lets the person see a clip on the character.
-`clip.analyze {clip}` tells when a clip's feet land, which way it steps and the ground it covers. To let a character
+`clip.analyze {clip}` tells when a clip's feet land, which way it steps and the ground it covers. **A character that came
+with clips to stand and walk needs one command**: `animgraph.startLocomotion {"model": "Models/Hero.glb"}` makes its graph
+(idle, walk, run and steps by direction and speed, guessed from the names or given as `"walk": "Walking_A"`; `"others":
+["Wave"]` adds one-shot states with triggers) and gives it to the character in the scene that has none (`entity` names
+another; scale the character first, the speeds are for its size). Give it the speeds the game moves the character at,
+`"speeds": {"walk": 1.7, "run": 5}`: by themselves the clips fit the paces their feet cover, which are often much slower
+(`forward` and `side` in the answer), and at another speed the feet slide or the run shows. Its parameters fill themselves: a
+script only moves the character. Read `notes`, and show it walking with
+`animation.preview {entity, live: true, parameters: {"Forward": 1.4}}`. To let a character
 strafe, `animgraph.useClip {"controller": "Animations/Hero.stanimator", "clips": [<left>, <right>, <back>], "as":
 "Moving"}` with the character in the open scene turns its blend by speed into one by direction (read `notes` in the
 answer; `reached: false` means a new state that needs a transition). To the sides and back a new clip replaces the one there

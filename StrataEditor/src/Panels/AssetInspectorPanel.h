@@ -96,6 +96,7 @@ namespace Strata
 			std::string Count; // "16 (2 from Blender, 1 mirrored)"
 			std::vector<Row> Rows;
 			std::string Origin; // Of a clip kept beside its model: where it comes from and which file keeps it
+			bool HasSkeleton = false;
 			AssetHandle Animated = UUID::Null(); // The model, when it has bones or clips (BlenderActions::FindModel)
 			std::string Unavailable;             // Why it cannot be edited in Blender (BlenderBridge::DescribeUnavailable)
 			bool Mirrored = false;               // A clip that follows another one

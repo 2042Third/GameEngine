@@ -144,6 +144,9 @@ namespace Strata
 		// Stores what was measured of the clip, before anything shares it (importers). Refused, false with the reason: marks that
 		// are not in time order within the clip, more than c_MaxFootMarks of them, or a velocity that is not finite.
 		bool SetFacts(ClipFacts facts, std::string* outError = nullptr);
+		// The tracks that tell what the feet do, for facts SetFacts takes: "Feet" (the sync track, each mark lasting until the next)
+		// and "Footsteps" (c_FootstepEvent where a foot lands). A clip setup of a clip without stored facts can hold them.
+		static std::array<AnimationEventTrack, 2> MakeFeetTracks(const ClipFacts& facts, float duration);
 		// The facts stored in the clip, or null.
 		const ClipFacts* GetFacts() const { return m_Facts.get(); }
 		// The stored facts, else what `measure` finds, called once per skeleton (Skeleton::GetId) and kept with the reason it gives

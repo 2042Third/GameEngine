@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Strata
@@ -120,6 +121,12 @@ namespace Strata
 		// Use for Movement: puts clips that step into the graph of the character in the scene and says what to do next
 		// (UseForMovementDialog).
 		virtual void ShowUseForMovement(std::vector<AssetHandle> clips) = 0;
+		// Make It Walk: a model's first animation graph from its clips (StartLocomotionDialog), a new one or `controller`, which is
+		// empty.
+		virtual void ShowStartLocomotion(AssetHandle model, AssetHandle controller) = 0;
+		// Plays an animation graph on a character of the edited scene (null: only opens the graph's panels) with these preview
+		// values: the character becomes the selection, the Scene view shows it and Graph Parameters come beside it.
+		virtual void PreviewAnimationGraph(AssetHandle controller, UUID character, const std::vector<std::pair<std::string, float>>& values) = 0;
 		// Starts the game as Play in the toolbar does: builds the scripts first when they need it, and shows the Game view.
 		virtual void PlayGame() = 0;
 		// Runs a command for the person from a place that has no runner, such as a shared menu; it may answer frames later. A failure

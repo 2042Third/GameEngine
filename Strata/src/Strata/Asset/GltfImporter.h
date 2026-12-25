@@ -94,7 +94,8 @@ namespace Strata
 		// 18: clips beside the model start at 0 and know what their feet do (cooked clips version 2).
 		// 19: the record names the Blender file of the clips beside the model, and whether the model has bones.
 		// 20: parts keep their numbers when the file lists them in another order (the record has their names); the record notes the rest pose.
-		uint32_t GetVersion() const override { return 20; }
+		// 21: the record warns of stray meshes beside a character and of clips Blender cut to its frame rate.
+		uint32_t GetVersion() const override { return 21; }
 		bool KeepsPartNumbers() const override { return true; }
 		bool ReadsExternalFiles() const override { return true; }
 		// The URIs of the model's buffers and images that name files (data URIs and buffers in a .glb are no files); fails for

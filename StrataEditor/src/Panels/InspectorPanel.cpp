@@ -7,6 +7,7 @@
 #include "Editor/EditorNavMesh.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/EditorWorld.h"
+#include "Editor/LocomotionStart.h"
 #include "Editor/PrefabSync.h"
 #include "Editor/ProbeBake.h"
 #include "Editor/PropertyEdit.h"
@@ -853,6 +854,8 @@ namespace Strata
 			}
 			if (info.TypeId == entt::type_id<MeshRendererComponent>().hash())
 				DrawMaterialSection(panelContext, entities);
+			if (info.TypeId == entt::type_id<AnimatorComponent>().hash() && entities.size() == 1)
+				DrawAnimatorStart(panelContext, entities.front());
 			if (info.TypeId == entt::type_id<AnimatorComponent>().hash())
 				DrawAnimatorEditPose(context, commands);
 			if (info.TypeId == entt::type_id<AnimatorComponent>().hash() && entities.size() == 1)
@@ -1290,6 +1293,26 @@ namespace Strata
 			}
 		}
 		ImGui::Unindent(ImGui::GetStyle().IndentSpacing * 0.5f);
+	}
+
+	void InspectorPanel::DrawAnimatorStart(EditorPanelContext& panelContext, Entity entity)
+	{
+		EditorContext& context = panelContext.Context;
+		const EditorAssetManager* assets = context.GetAssetManager();
+		const AnimatorComponent& animator = entity.GetComponent<AnimatorComponent>();
+		if (!assets || !panelContext.Shell || context.IsPlaying() || animator.Controller.IsValid() || !animator.Skeleton.IsValid())
+			return;
+		// Looked up again when the skeleton or the project's assets change.
+		if (m_AnimatorStart.Skeleton != animator.Skeleton || m_AnimatorStart.ChangeVersion != assets->GetChangeVersion())
+			m_AnimatorStart = { animator.Skeleton, assets->GetChangeVersion(), LocomotionStart::FindModelWithClips(*assets, animator.Skeleton) };
+		if (!m_AnimatorStart.Model.IsValid())
+			return;
+		ImGui::Spacing();
+		if (UI::ToolbarButton("Inspector.Animator.MakeItWalk", Icons::Footprints, "Make It Walk...",
+			"It plays one clip now. This makes an animation graph from its model's clips: it stands, walks and runs as it moves (animgraph.startLocomotion)"))
+		{
+			panelContext.Shell->ShowStartLocomotion(m_AnimatorStart.Model, UUID::Null());
+		}
 	}
 
 	void InspectorPanel::DrawAnimatorEditPose(EditorContext& context, const EditorCommandRegistry& commands)

@@ -9,6 +9,7 @@
 
 #include "Editor/AnimationGraphEdit.h"
 #include "Editor/AnimationGraphNavigation.h"
+#include "Editor/LocomotionStart.h"
 #include "Panels/AnimationGraphPanel.h"
 #include "UI/AnimationGraphCanvas.h"
 #include "UI/AnimationStateMachineCanvas.h"
@@ -919,7 +920,7 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		CHECK(editor.Context().GetUndoStack().GetHistory().size() == history);
 	}
 
-	TEST_CASE("An empty graph says what to do next and starts from its model's clips: a state per clip, linked to Result, in one undo step")
+	TEST_CASE("An empty graph says what to do next and takes a state per clip of its model instead of a walk: linked to Result, in one undo step")
 	{
 		HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f }, WithFeatureProject("EditorAnimationGraphStartClips"));
 		constexpr const char* c_ArmSkeleton = "03B1B955BE45291A";
@@ -957,7 +958,14 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		}));
 		const size_t history = editor.Context().GetUndoStack().GetHistory().size();
 		REQUIRE(editor.Click("AnimationGraph.StartFromClips"));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("StartLocomotion.StatePerClip").has_value(); }));
+		// An arm has no clip to walk with: the form says so and offers what fits.
+		CHECK_FALSE(UI::ItemProbe::Find("StartLocomotion.Create")->Enabled);
+		CHECK(UI::ItemProbe::Find("StartLocomotion.Problem")->Text == "Choose the clip it walks with");
 		editor.Frames(2);
+		REQUIRE(editor.Click("StartLocomotion.StatePerClip"));
+		editor.Frames(3);
+		CHECK_FALSE(UI::ItemProbe::Find("StartLocomotion.StatePerClip").has_value());
 		CHECK(editor.Context().GetUndoStack().GetHistory().size() == history + 1);
 		const Ref<AnimationController> controller = AssetManager::GetAsset<AnimationController>(graph);
 		REQUIRE(controller);
@@ -991,8 +999,8 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 
 	TEST_CASE("The clip state machine names its states after the clips, numbering repeats, the first state the entry")
 	{
-		const std::vector<AnimationGraphPanel::ModelClip> clips = { { UUID(1), "Walk" }, { UUID(2), "Walk" }, { UUID(3), "" } };
-		const nlohmann::json fragment = AnimationGraphPanel::MakeClipStateMachine(clips, glm::vec2(320.0f, 0.0f));
+		const std::vector<LocomotionStart::ModelClip> clips = { { UUID(1), "Walk" }, { UUID(2), "Walk" }, { UUID(3), "" } };
+		const nlohmann::json fragment = LocomotionStart::MakeStatePerClip(clips, glm::vec2(320.0f, 0.0f));
 		REQUIRE(fragment["Nodes"].size() == 1);
 		const nlohmann::json& machine = fragment["Nodes"][0]["StateMachine"];
 		REQUIRE(machine["States"].size() == 3);

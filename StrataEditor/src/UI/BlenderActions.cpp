@@ -4,6 +4,7 @@
 #include "Editor/ClipMotion.h"
 #include "Editor/ClipPlayback.h"
 #include "Editor/EditorContext.h"
+#include "Editor/LocomotionStart.h"
 #include "Editor/ModelClipEdit.h"
 #include "UI/EditorShell.h"
 #include "UI/FileDialogs.h"
@@ -151,6 +152,11 @@ namespace Strata::BlenderActions
 			Edit(shell, model);
 		if (Item(probe, "NewAnimation", "New Animation...", unavailable))
 			shell.ShowNewAnimationDialog(model, UUID::Null(), 0.0f);
+		if (const AssetHandle skeleton = LocomotionStart::FindSkeleton(*context.GetAssetManager(), model); LocomotionStart::FindModelWithClips(*context.GetAssetManager(), skeleton).IsValid()
+			&& Item(probe, "MakeItWalk", "Make It Walk...", context.IsPlaying() ? "Stop the game first" : "", "Makes an animation graph from its clips: it stands, walks and runs as it moves"))
+		{
+			shell.ShowStartLocomotion(model, UUID::Null());
+		}
 		if (!blend.empty() && Item(probe, "BringIn", "Bring In Changes", unavailable, "Takes what changed in the Blender file. What needs an answer is asked in the Asset tab"))
 		{
 			shell.RunCommand("blender.sync", { { "asset", UUIDToJson(model) } });
