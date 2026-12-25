@@ -43,7 +43,9 @@ namespace Strata
 
 	// Where a color or data texture's alpha comes from. Brightness and Darkness make cutouts of pictures without one (a
 	// grayscale splat, a crack drawn on white paper): what is transparent is taken out of the color too, so that the picture
-	// laid over black (Brightness) or white (Darkness) looks as the file does and its edges carry no fringe.
+	// laid over black (Brightness) or white (Darkness) looks as the file does and its edges carry no fringe. Where most of the
+	// picture's border is one even color near black or white (scanned paper, a photographed black), that color with its grain
+	// is what is clear, and the picture is stretched as if it were pure.
 	enum class TextureAlpha : uint8_t
 	{
 		Image = 0,  // The file's own (opaque without one)

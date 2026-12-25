@@ -2058,7 +2058,10 @@ registration (and the tests'), and any a module registers. They hold for every p
 - Textures: `Alpha` ("Alpha From": Image, the default, Brightness or Darkness; color and data only) makes the alpha of a
   picture that has none, from the decoded pixels before the resize: the color is taken off its black or white paper
   (divided by the alpha), clear texels take the average color, and texels within `TextureImporter::c_AlphaFloor` of
-  clear or whole count as such (JPEG noise). With Image the cooked bytes are what they were, so the importer's version
+  clear or whole count as such (JPEG noise). The paper is read from the picture's border (`FindPaper`: the median color of
+  the border's texels the file shows, when it lies within 96 of the clear end and 60% of the border is even with it), the
+  picture is stretched so that it becomes black or white, and its grain widens the floor; a picture that fills its frame
+  keeps the clear end itself. With Image the cooked bytes are what they were, so the importer's version
   stayed.
 - **Companions:** a file that belongs to a source and is no asset is a companion (`AssetImporter::GetCompanionExtensions`,
   named by what follows the source's file name: a model's clips, `Robot.glb.stkeys`). It is no dependency like others: it

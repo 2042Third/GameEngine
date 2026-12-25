@@ -134,9 +134,9 @@ TEST_SUITE("GPU.FeatureTest")
 		// in the scene, lit or not, drawn or not.
 		CHECK(GetLightCounts(renderer).AreaLights >= 1);
 		CHECK(stats.AreaLightShading);
-		// The Feature Decal lies on the ground in view: the opaque pass draws with the decal forms (this run's path; the decal
-		// suite covers both). The Feature Decal Switches, every switch off, changes nothing and is not drawn.
-		CHECK(stats.Decals == 1);
+		// The Feature Decal and the Feature Splat (a picture whose alpha its import made) lie on the ground in view: the opaque
+		// pass draws with the decal forms (this run's path; the decal suite covers both). The Feature Decal Switches, every switch off, changes nothing and is not drawn.
+		CHECK(stats.Decals == 2);
 		CHECK(stats.DecalShading);
 		CHECK(GetDrawnCounts(renderer).Instances >= 8);
 		CHECK(stats.Texts == 2); // The HUD (with the project's font) and the world-space sign
@@ -261,8 +261,8 @@ TEST_SUITE("GPU.FeatureTest")
 		CHECK(sum > 0.0);
 		CHECK(renderer.GetStats().RayScene.MeshesWaiting == 0);
 		CHECK(renderer.GetStats().RayScene.Characters.Characters == 2);
-		// The Feature Decal alone: the Feature Decal Switches, every switch off, lacks nowhere.
-		CHECK(DescribeMissing(renderer) == "3 lamps (their light is missing), fog, refraction in glass, clear coat, occlusion maps (on purpose), 1 decal");
+		// The Feature Decal and the Feature Splat: the Feature Decal Switches, every switch off, lacks nowhere.
+		CHECK(DescribeMissing(renderer) == "3 lamps (their light is missing), fog, refraction in glass, clear coat, occlusion maps (on purpose), 2 decals");
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

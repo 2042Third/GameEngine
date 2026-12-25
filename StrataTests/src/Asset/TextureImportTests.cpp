@@ -713,6 +713,79 @@ TEST_SUITE("Asset.TextureImport")
 		}
 	}
 
+	TEST_CASE("Alpha From takes a scan off its paper, which is neither white nor even, and leaves out what the file hides")
+	{
+		// A dark blue stroke over yellowish, grainy paper, as a scanner sees it; the stroke runs out of the picture at one side.
+		constexpr uint32_t c_Side = 64;
+		const auto isInk = [](uint32_t x, uint32_t y) { return y >= 28 && y < 36 && x >= 16; };
+		std::vector<uint8_t> scan;
+		uint32_t state = 7;
+		for (uint32_t y = 0; y < c_Side; y++)
+		{
+			for (uint32_t x = 0; x < c_Side; x++)
+			{
+				state = state * 1664525u + 1013904223u;
+				const int grain = static_cast<int>((state >> 24) % 9) - 4;
+				const glm::ivec3 color = (isInk(x, y) ? glm::ivec3(30, 30, 70) : glm::ivec3(238, 233, 214)) + grain;
+				scan.insert(scan.end(), { static_cast<uint8_t>(color.r), static_cast<uint8_t>(color.g), static_cast<uint8_t>(color.b) });
+			}
+		}
+		TextureImportSettings settings;
+		settings.Compression = TextureCompression::Uncompressed;
+		settings.GenerateMips = false;
+		settings.Alpha = TextureAlpha::Darkness;
+		const auto check = [&](const std::vector<uint8_t>& level, const glm::ivec3& ink)
+		{
+			uint32_t veiled = 0;
+			uint32_t thin = 0;
+			for (uint32_t y = 0; y < c_Side; y++)
+			{
+				for (uint32_t x = 0; x < c_Side; x++)
+				{
+					const uint8_t* texel = level.data() + (static_cast<size_t>(y) * c_Side + x) * 4;
+					if (!isInk(x, y) && texel[3] != 0)
+						veiled++;
+					if (isInk(x, y) && texel[3] < 200)
+						thin++;
+				}
+			}
+			CHECK(veiled == 0); // No box of paper around the stroke
+			CHECK(thin == 0);
+			// The clear texels carry the stroke's color.
+			CHECK(std::abs(level[0] - ink.r) < 24);
+			CHECK(std::abs(level[2] - ink.b) < 24);
+		};
+		check(DecodeLevel(*Import(Tests::EncodePNG(c_Side, c_Side, 3, scan), settings), 0), glm::ivec3(10, 10, 62));
+
+		// The same as a light shape on a photographed black.
+		std::vector<uint8_t> glow = scan;
+		for (uint8_t& value : glow)
+			value = static_cast<uint8_t>(255 - value);
+		settings.Alpha = TextureAlpha::Brightness;
+		check(DecodeLevel(*Import(Tests::EncodePNG(c_Side, c_Side, 3, glow), settings), 0), glm::ivec3(245, 245, 193));
+
+		// A drawing on white whose own alpha hides a frame of green: neither its paper nor the color of its clear texels is.
+		settings.Alpha = TextureAlpha::Darkness;
+		std::vector<uint8_t> framed;
+		for (uint32_t y = 0; y < c_Side; y++)
+		{
+			for (uint32_t x = 0; x < c_Side; x++)
+			{
+				const bool hidden = x < 4 || y < 4 || x >= c_Side - 4 || y >= c_Side - 4;
+				if (hidden)
+					framed.insert(framed.end(), { 0, 160, 0, 0 });
+				else if (isInk(x, y))
+					framed.insert(framed.end(), { 30, 30, 70, 255 });
+				else
+					framed.insert(framed.end(), { 255, 255, 255, 255 });
+			}
+		}
+		const std::vector<uint8_t> level = DecodeLevel(*Import(Tests::EncodePNG(c_Side, c_Side, 4, framed), settings), 0);
+		CHECK(level[3] == 0);
+		CHECK(level[1] < level[2]); // Not green
+		CHECK(level[(32 * c_Side + 40) * 4 + 3] > 200);
+	}
+
 	TEST_CASE("Alpha From makes a picture's alpha of its brightness or darkness, and leaves the color no black or white fringe")
 	{
 		// Four columns of four texels each (blocks of one color, so BC7 stores them closely): clear, half, strong, whole.

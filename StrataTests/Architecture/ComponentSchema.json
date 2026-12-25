@@ -1439,7 +1439,7 @@
 					"Name": "Material",
 					"Section": "Projection",
 					"Speed": 0.0,
-					"Tooltip": "The material projected: its base color and alpha (the coverage), normal map, roughness, metallic, occlusion and emission. A color texture without an alpha covers the whole box: its Alpha From import setting takes its shape from its brightness. Without one the decal shows nothing; nothing shows while it loads",
+					"Tooltip": "The material projected: its base color and alpha (the coverage), normal map, roughness, metallic, occlusion and emission. Without a material the decal shows nothing; nothing shows while it loads. Does it cover the whole box? Its color texture has no alpha: select the texture and set its Alpha From to Brightness (a light shape on black) or Darkness (a dark shape on white)",
 					"Type": "Asset"
 				},
 				{

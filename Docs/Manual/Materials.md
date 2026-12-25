@@ -129,7 +129,9 @@ moves, the opposite one stays), as they shape blocks. The image's top lies towar
 - **The material** is a regular one. Its base color's alpha says how much the decal covers (paint the stain's shape into
   the alpha), times **Opacity**. A picture without an alpha covers the whole box. When its shape is in its brightness, as in
   most free splats, cracks and stamps, select the texture and set **Alpha From** in its import settings: **Brightness**
-  for a light shape on black, **Darkness** for a dark shape on white. The clear part takes the shape's own color, so no
+  for a light shape on black, **Darkness** for a dark shape on white. The paper need not be pure white (nor the black pure
+  black): where the picture's border is mostly one even color near it, as a scan's is, that color becomes clear, grain and
+  all. The Asset tab and the Content Browser show the result over a checkerboard. The clear part takes the shape's own color, so no
   dark or light rim is left around it, and the material's base color still tints it. A decal without a material shows
   nothing (its other settings are greyed out until you pick one), and nothing of it shows while its material or base
   color texture loads.
