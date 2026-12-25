@@ -628,6 +628,11 @@ that what works on that card alone shows early.
   while it is within the budget; unstable ones (a spread above 25%) and those over budget, counts too, stay as they are.
   `--baseline <files>` compares two builds' results per metric (medians and their ratio; `--max-ratio` flags rises above
   it, within `--slack` ms below `--slack-below` ms). `--selftest` (CTest `StrataTools.PerfStability`) checks the rules.
+  **Within a build** the GPU's time for very many instances of one small mesh moved by half with the mesh's place in the
+  geometry pool, which the cases run before it decided: until wave 11, `Render100kCubesTAAGPU` measured 0.95 to 1.89 ms for
+  the same work, and its budget of 1.525 ms came from a lucky 1.017. Small meshes are placed now ([Batching](#batching)),
+  but two blocks may still share a memory slice: before calling such a rise a regression, compare both builds with
+  the case alone and with its whole suite, and read `GPU.Prepass` beside `GPU.Opaque` (both rise alike).
   **Between builds** the CPU medians of frames under a millisecond move by several percent with where the code lands
   alone: step 0's tip built twice, its engine code 48 bytes apart (a function of `__nop()`s before `main` in
   `TestMain.cpp`), measured `PerfGPU.Renderer`'s CPU metrics at 0.93 to 1.07 of each other (geometric mean 1.000). A
@@ -7499,20 +7504,32 @@ lights, Post Process and the sky), and never a resolution below the output's.
   (`IsLODFadeDrawn`), so `EQUAL` holds even where the levels cover the same pixels at the same depth. A new opaque scene
   pass does the same; shadow and transparent draws never fade. `GPU.SceneRenderer.LODFade` compares fading frames with
   the composite of both levels' images, on both paths.
-- Every mesh's GPU geometry lives in the renderer's geometry pool (`Renderer/GeometryPool`, `Renderer::GetGeometryPool`):
-  the Static vertex arena (positions 12 B and attributes 36 B per vertex, in two buffers), the Skinned one (the same plus
-  the 16-byte skin stream) and the index arena (32-bit indices, relative to a submesh's base vertex). Offsets come from
-  `Core/RangeAllocator` (first-fit size classes, coalescing frees, bounded deterministic compaction plans). A mesh keeps
-  a stable `GeometryHandle`; `Mesh::GetGeometry` (main thread) says where its geometry is now. Read mesh geometry only
-  through the pool, and every frame: compaction moves it (`GeometryPool::BeginFrame`, within `c_MaxDefragBytesPerFrame`
-  when an arena's scattered free space exceeds a quarter of it), and growth recreates the buffers (by a GPU copy; at
-  once when an allocation does not fit and the open upload batch has not written into them, else at the next frame). Growing
-  counts as the frame's upload time, and a mesh that needs it waits for the next frame when others uploaded before it in this one.
-  Freed ranges return once the GPU finished the work submitted before they were freed; geometry whose upload is in
-  progress never moves. Uploads into the pool run on the graphics queue. A mesh counts its ranges (rounded to
-  `c_VertexGranularity` and `c_IndexGranularity`) as `GpuBuffers`; the pool's free space is the renderer's
-  (`GeometryPoolStats`, `asset.stats`' and `renderStats`' `geometryPool`). On devices with ray queries the static positions
-  and the indices are also what acceleration structures are built from ([Ray tracing](#ray-tracing)).
+- Every mesh's GPU geometry lives in the renderer's geometry pool (`Renderer/GeometryPool`,
+  `Renderer::GetGeometryPool`): the Static vertex arena (positions 12 B and attributes 36 B per vertex, in two buffers),
+  the Skinned one (the same plus the 16-byte skin stream) and the index arena (32-bit indices, relative to a submesh's
+  base vertex). Offsets come from `Core/RangeAllocator` (first-fit size classes, coalescing frees, bounded deterministic
+  compaction plans). A mesh keeps a stable `GeometryHandle`; `Mesh::GetGeometry` (main thread) says where its geometry
+  is now. Read mesh geometry only through the pool, and every frame: compaction moves it (`GeometryPool::BeginFrame`,
+  within `c_MaxDefragBytesPerFrame` when an arena's scattered free space exceeds a quarter of it), and growth recreates
+  the buffers (by a GPU copy; at once when an allocation does not fit and the open upload batch has not written into
+  them, else at the next frame). Growing counts as the frame's upload time, and a mesh that needs it waits for the next
+  frame when others uploaded before it in this one. Freed ranges return once the GPU finished the work submitted before
+  they were freed; geometry whose upload is in progress never moves. Uploads into the pool run on the graphics queue. A
+  mesh counts its ranges (rounded to `c_VertexGranularity` and `c_IndexGranularity`, a small mesh's placing room
+  included) as `GpuBuffers`; the pool's free space is the renderer's (`GeometryPoolStats`, `asset.stats`' and
+  `renderStats`' `geometryPool`). On devices with ray queries the static positions and the indices are also what
+  acceleration structures are built from ([Ray tracing](#ray-tracing)).
+- **Where a small mesh lies decides what very many instances of it cost.** On the reference machine its cost follows how
+  many of its attribute bytes lie in one block of 1 KiB (`GeometryPool::c_MemoryBlockBytes`), and is flat below half a
+  block: as if one slice of the graphics card's memory served each block, and the slice that all instances read their
+  few vertices from limited the draw (an inference from the timings; the vendor does not document it). 100,000 cubes
+  (864 bytes of attributes) took 0.33 ms in the depth prepass with half of them in each of two blocks, 0.61 ms inside
+  one block, and up to 0.83 ms at some places (blocks that share a slice, by the same reading).
+  `GeometryPool::PlaceVertices` therefore starts a mesh of 15 to 42 vertices up to 28 vertices into its range, with a
+  block's boundary in the middle of its attributes, and compaction places it anew. Smaller meshes are served fast enough
+  anywhere and larger ones fill a block in every place. Such a mesh's first vertex is thus not its range's start, and
+  only the pool knows the range. A change of `c_AttributeStride` or of a vertex stream measures this again: write index
+  patterns at every first vertex over an attribute block's period (256 vertices) and time the prepass.
 - The pool also keeps GPU culling's tables (`RenderData::GeometryEntry`, `GeometrySubmesh`, `GeometryLOD` in
   `Renderer/GPUSceneData.h`): per handle its offsets and submeshes, per submesh its levels, each level a draw record.
   A mesh sets its layout when it allocates (`GeometryPool::SetLayout`); frees and compaction rewrite the entries, and
