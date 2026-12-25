@@ -22,6 +22,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -1069,6 +1070,10 @@ TEST_SUITE("Navigation.Doors")
 		CHECK(draw(settings.ShutColor) == 12 + 2);
 		CHECK(glm::distance(bounds.Min, glm::vec3(15.9f, 0.0f, 15.95f)) < 1.0e-4f);
 		CHECK(glm::distance(bounds.Max, glm::vec3(17.1f, 2.1f, 16.05f)) < 1.0e-4f);
+		// The box is inside the door's panel and its frame, which hide all of it: drawn again on top.
+		const std::span<const DebugLineVertex> onTop = debugDraw.GetLines(DebugDrawDepth::OnTop);
+		REQUIRE(onTop.size() == 2 * (12 + 2));
+		CHECK(onTop.front().Color == DebugDraw::PackColor(glm::vec4(glm::vec3(settings.ShutColor), settings.PassageHiddenAlpha)));
 		SetOpen(door, true);
 		CHECK(draw(settings.OpenColor) == 12);
 		door.GetComponent<NavDoorComponent>().Size.y = std::numeric_limits<float>::quiet_NaN();
@@ -1079,6 +1084,7 @@ TEST_SUITE("Navigation.Doors")
 		surface.GetComponent<NavMeshSurfaceComponent>().UseBounds = true;
 		surface.GetComponent<NavMeshSurfaceComponent>().BoundsSize = { 4.0f, 2.0f, 6.0f };
 		CHECK(draw(settings.ColliderColor) == 12);
+		CHECK(debugDraw.GetLines(DebugDrawDepth::OnTop).empty());
 		CHECK(glm::distance(bounds.GetSize(), glm::vec3(4.0f, 2.0f, 6.0f)) < 1.0e-4f);
 		scene.DestroyEntity(surface);
 		Entity agent = scene.CreateEntity("Agent");
