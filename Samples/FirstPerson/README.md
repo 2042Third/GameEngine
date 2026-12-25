@@ -3,7 +3,7 @@
 A starting point for first-person games: a player who walks, runs, jumps and looks with the mouse or a gamepad, picks
 up, carries and throws crates, and opens a door that a lever beside it unlocks, in a walled yard; a concrete room lit by
 a hanging lamp and a Room Probe, where the main menu waits; a HUD, saving with a Continue button, a main menu, a pause
-menu and a settings menu (graphics preset, volume, mouse and gamepad sensitivity, inverted look, rebinding), all prefabs
+menu and a settings menu (graphics preset, master, music and effects volume, mouse and gamepad sensitivity, inverted look, rebinding), all prefabs
 to drop into your own scenes without writing a script ([What to take for your game](#what-to-take-for-your-game)). An AI
 agent made it through the editor alone, the way
 [`strata-make-a-game`](https://github.com/2042Third/GameEngine/blob/main/.claude/skills/strata-make-a-game/SKILL.md)
@@ -24,11 +24,12 @@ describes, so that a game does not have to begin by writing its controller and m
 | A point light that casts shadows inside a fixture that does not, and a sun through the window | `Scenes/Level.stscene` (`Lamp`, `Lamp Light`) |
 | Menus as prefabs: main, pause and settings, each a canvas with its script; the pause and main menus find the settings menu by name, so any scene that has the prefabs has working menus ([Prefabs](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Prefabs.md), [Game UI](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/GameUI.md)) | `Prefabs/Menus/`, `Scripts/MainMenu.cpp`, `Scripts/PauseMenu.cpp`, `Scripts/SettingsMenu.cpp` |
 | Saving ([Saving and settings](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Saving.md)): the level, the player's place and view, where they respawn, the door, the lever and every entity tagged "Saved" (the crates and barrels: moved, or gone) in one save file, written at the save point in the room and when the player leaves through the pause menu; the main menu's Continue loads the level and puts it back, the pause menu's Restart goes back to it, and a new game asks first when there is a save | `Scripts/SaveGame.cpp`, `Scripts/SavePoint.cpp`, `Prefabs/SaveGame.stprefab`, `Prefabs/SavePoint.stprefab` |
-| Settings: the Graphics preset (one toggle group, drawn as round radio buttons: Recommended, what the game chose for the player's graphics card (Default in the editor, which draws the project's quality), or Low to Ultra; `Graphics::SetPreset` and `Graphics::Reset`, kept with `Graphics::Save`; [Graphics options](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Scripting.md#graphics-options)), the master volume and the sensitivities with their values beside the sliders, and inverted look, in a save file ([Saving the game](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Scripting.md#saving-the-game)) | `Scripts/SettingsMenu.cpp`, `Scripts/FirstPerson.cpp` |
+| Settings: the Graphics preset (one toggle group, drawn as round radio buttons: Recommended, what the game chose for the player's graphics card (Default in the editor, which draws the project's quality), or Low to Ultra; `Graphics::SetPreset` and `Graphics::Reset`, kept with `Graphics::Save`; [Graphics options](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Scripting.md#graphics-options)), the master, music and effects volumes and the sensitivities with their values beside the sliders, and inverted look, in a save file ([Saving the game](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Scripting.md#saving-the-game)) | `Scripts/SettingsMenu.cpp`, `Scripts/FirstPerson.cpp` |
 | Rebinding: Jump, Run, Interact and Throw take the next key or mouse button (`Input::BeginBindingCapture`) while their gamepad bindings stay, saved for the next run (`Input::SaveBindings`); Esc, the gamepad's B or Start cancel, and a control another action uses is refused with its name; Reset controls restores the project's | `Scripts/SettingsMenu.cpp` |
 | A pause menu at time scale 0 with the cursor released (Esc, Start or B back out one step), Restart, Main Menu and Quit; two scenes switched with `Game::LoadScene` | `Scripts/PauseMenu.cpp`, `Scenes/` |
 | A demo: after ten seconds without input the main menu plays the level by itself (the player walks to the lever, pulls it, opens the door and walks in) and comes back; any input ends it. The main menu's `AttractDelaySeconds` sets the wait (0, the prefab's own value: never) | `Scripts/MainMenu.cpp`, `Scripts/DemoTour.cpp` (the Level's `Demo Tour`) |
 | Sound: landings, crates and barrels hitting the ground (`OnCollisionEnter` with the body's speed into the contact), the door, the lever and the menus' clicks | `Sounds/`, `Scripts/ImpactSound.cpp` |
+| Music and the players' volumes: a looping Audio Source whose Group is Music, which the Music volume slider turns down alone; every other sound follows Effects ([Sound](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Audio.md#the-players-volume)) | `Prefabs/Music.stprefab`, `Sounds/Music/`, `Scripts/SettingsMenu.cpp` |
 
 ## Controls
 
@@ -78,6 +79,7 @@ at it.
 | `Prefabs/Menus/PauseMenu` | Every level | `MainMenuScene`: your main menu's scene | A Settings Menu in the same scene; the Pause action |
 | `Prefabs/Menus/SettingsMenu` | Every scene with a pause or main menu | Nothing | Its name, "Settings Menu": the other two find it by it |
 | `Prefabs/Menus/MainMenu` | A scene of its own, your project's start scene (**Project Settings > Game**) | `FirstScene`: your first level | A Settings Menu in the same scene |
+| `Prefabs/Music` | Every scene that should have music | `Clip`: your own music, on its Audio Source; keep its `Group` at Music, which the settings' Music volume turns | Nothing |
 | `Prefabs/Door`, `Prefabs/Lever` | Where you like | A lever's `Door`: the door it unlocks | Nothing |
 
 **What a save keeps.** Give anything whose place matters the tag `Saved` (**Add Component > Tag**): a crate comes back
@@ -127,8 +129,8 @@ Player and Held collision layers; `asset.import` brought in the Poly Haven textu
 building is cubes with box colliders made with `entity.create`; the door and the lever are dynamic bodies connected to
 the world with `physics.connect` (a Hinge each); the crates and barrels are model instances given a rigid body and a box
 collider. The menus are `ui.create` presets styled with `component.set`, their `EventTarget`s on the canvases that hold
-their scripts; `prefab.create` made the player, the HUD, the door, the lever, the save game, the save point and the
-three menus prefabs (later changes were made in prefab edit mode, `prefab.edit`, or on an instance and written back with
+their scripts; `prefab.create` made the player, the HUD, the door, the lever, the save game, the save point, the
+music and the three menus prefabs (later changes were made in prefab edit mode, `prefab.edit`, or on an instance and written back with
 `prefab.apply`); `lighting.addRoomProbe` fitted and baked the room's probe. The main menu's room is the Level's, copied
 with `entity.copy` and `entity.paste` and baked again (`lighting.bakeProbes`).
 `StrataTests/Editor/FirstPersonCommands.json.in` is the regression (CTest `StrataEditor.FirstPerson`): it plays the
@@ -141,5 +143,6 @@ exports the game, whose demo then plays the level from its pack.
 ## Credits
 
 Textures and models from [Poly Haven](https://polyhaven.com) (CC0) by Rob Tuytel, Dario Barresi and Charlotte Baglioni,
-James Ray Cock and Jurita Burger, Serhii Khromov and Kuutti Siitonen; sounds by [Kenney](https://kenney.nl) (CC0). See
+James Ray Cock and Jurita Burger, Serhii Khromov and Kuutti Siitonen; sounds by [Kenney](https://kenney.nl) (CC0); the music is
+generated by `Tools/GenerateMusic.py`. See
 [CREDITS.md](CREDITS.md).

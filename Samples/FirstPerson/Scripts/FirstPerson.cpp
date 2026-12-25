@@ -98,6 +98,8 @@ namespace FirstPerson
 			return s_Settings;
 		const GameSettings defaults;
 		s_Settings.MasterVolume = ReadRange(save, "MasterVolume", defaults.MasterVolume, 0.0f, 1.0f);
+		s_Settings.MusicVolume = ReadRange(save, "MusicVolume", defaults.MusicVolume, 0.0f, 1.0f);
+		s_Settings.EffectsVolume = ReadRange(save, "EffectsVolume", defaults.EffectsVolume, 0.0f, 1.0f);
 		s_Settings.MouseSensitivity = ReadRange(save, "MouseSensitivity", defaults.MouseSensitivity, 0.25f, 3.0f);
 		s_Settings.GamepadSensitivity = ReadRange(save, "GamepadSensitivity", defaults.GamepadSensitivity, 0.25f, 3.0f);
 		s_Settings.InvertY = save.GetInt("InvertY").value_or(0) != 0;
@@ -109,6 +111,8 @@ namespace FirstPerson
 		const GameSettings& settings = GetSettings();
 		SaveData save;
 		save.SetFloat("MasterVolume", settings.MasterVolume);
+		save.SetFloat("MusicVolume", settings.MusicVolume);
+		save.SetFloat("EffectsVolume", settings.EffectsVolume);
 		save.SetFloat("MouseSensitivity", settings.MouseSensitivity);
 		save.SetFloat("GamepadSensitivity", settings.GamepadSensitivity);
 		save.SetInt("InvertY", settings.InvertY ? 1 : 0);
@@ -124,7 +128,10 @@ namespace FirstPerson
 
 	void ApplySettings()
 	{
-		Audio::SetMasterVolume(GetSettings().MasterVolume);
+		const GameSettings& settings = GetSettings();
+		Audio::SetMasterVolume(settings.MasterVolume);
+		Audio::SetGroupVolume(AudioGroup::Music, settings.MusicVolume);
+		Audio::SetGroupVolume(AudioGroup::Effects, settings.EffectsVolume);
 	}
 
 	bool IsGamepadBinding(std::string_view binding)
