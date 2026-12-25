@@ -30,6 +30,7 @@ What to read first, by what you add or change:
   - [macOS and MoltenVK](#macos-and-moltenvk)
   - [Windows subsystem](#windows-subsystem)
   - [Packages](#packages)
+  - [The Manual](#the-manual)
   - [Releases](#releases)
 - [Testing](#testing)
   - [Unit tests](#unit-tests)
@@ -380,12 +381,37 @@ scripts"), `README.md` (from `Docs/Releases/PackageReadme.md`), `ThirdPartyNotic
 compressed archive in wave 5, bounded by `Samples.Content`, see Samples), `Presets/` (the effect presets and their
 flipbooks the editor copies into projects, see VFX), `Blender/` (the scripts the editor runs in the person's Blender,
 under their own license, see [Blender](#blender)), the script SDK in
-`StrataScriptCore/` (with glm's headers in `ThirdParty/glm`), `Docs/Manual/` and the skills for making games in
-`Skills/`. `cpack --config build/<preset>/CPackConfig.cmake -C Dist` packs it into
+`StrataScriptCore/` (with glm's headers in `ThirdParty/glm`), the Manual as pages in `Manual/` and as Markdown in
+`Docs/Manual/` ([The Manual](#the-manual)), and the skills for making games in `Skills/`. `cpack --config build/<preset>/CPackConfig.cmake -C Dist` packs it into
 `build/<preset>/Packages/Strata-<version>-<windows-x64|linux-x64|macos-arm64>.<zip|tar.gz>` (Linux executables
 stripped of their symbol tables, as Windows packages hold no PDBs; the release workflow annotates every package with its
 size and largest files). A file that releases must
 ship gets an install rule there and an entry in the layout `StrataEditor.Install` checks (Testing).
+
+### The Manual
+
+`Docs/Manual/*.md` are the guides for people making games. Every build turns them into HTML with `StrataManualTool`
+(`CMake/StrataManualTool`, standard library only, its target and output folders in `CMake/StrataManual.cmake`): a page per
+guide in `Manual/` beside the editor, which **Help > Manual** (`help.openManual`, F1 in both presets) opens in the browser
+(`EditorLayer::OpenManual`, `EditorContext::GetManualDirectory`), with a list of the guides, a table of contents and a search
+that needs no server (`Manual.js` over `ManualIndex.js`, the text of every section).
+
+- **A new guide** gets a line under a `### Group` of `Docs/Manual/README.md`, the first page: the pages' list of guides comes
+  from there (one it leaves out comes last, under "More", and `Docs.Manual` fails). Its first heading is its title in the
+  list and wherever a link shows its file name.
+- **Links** are written `[text](target)`, as they work in the repository (`Settings.md#preferences`, `../DeveloperGuide.md#navigation`,
+  `../../.claude/skills/strata-scripting/SKILL.md`). The tool rewrites them: guides and the three shipped skills link to each
+  other, any other file of the repository is read on the web at the release's tag (`blob/v<version>/`; the pages mark it with
+  an arrow). A link to a file or heading that does not exist, also a heading of a document that is no guide, fails the build,
+  and so does a link of another form (a title, `[text][name]`), which would be shown as text. A link whose text is a file's
+  name (`[DeveloperGuide.md](...)`) shows the document's title. The Markdown guides ship too (`Docs/Manual/`), their links
+  rewritten the same way (`ManualBuild.cpp` writes both).
+- **The Markdown** the pages know: headings, paragraphs, lists (nested, numbered), tables, fenced code, quotes, rules, bold,
+  italic, code, links and bare `https://` addresses; a comment on a line of its own is left out. A picture or a comment inside
+  a line fails the build: teach `ManualPages.cpp` first.
+- **Tests:** `Docs.Manual` (the conversion, the writing of the files, the repository's guides, the pages beside the tests), `Editor.UI.Manual` (the menu
+  and F1), and `StrataEditor.Install`, which runs `StrataManualTool check` over an installation: every link of the shipped
+  pages, guides and skills leads somewhere.
 
 ### Releases
 
@@ -5121,8 +5147,9 @@ editor, previewed in the Scene view while the scene is edited.
   {alwaysInclude, loadingScene}` names the assets and folders scripts load by path and the scene the game plays while its
   start scene loads (saved in the project file; not the start scene, which the game would start twice: refused, and
   `project.setStartScene` of the loading scene clears it), and closing the project cancels a running export. The UI is the Export
-  dialog (`UI/ExportDialog`: File > Export Game..., the toolbar's Export button), which also picks the loading scene and
-  shows and cancels exports that commands and agents started (one that started while it was showing is followed even when
+  dialog (`UI/ExportDialog`: File > Export Game..., the toolbar's Export button), which also picks the loading scene, says
+  what leaving out the unused assets saves (`FindExportSavings`: planned again when the assets, the settings it depends on or
+  the scene's unsaved changes differ, never while something is imported or saved) and shows and cancels exports that commands and agents started (one that started while it was showing is followed even when
   it ended before the dialog's next frame: a small export can). CTest exports a small game
   (`StrataEditor --no-gpu`) and runs it headless; `StrataEditor.Tetris` also exports Tetris pruned and runs it.
 - **The game's identity** (`ProjectGameInfo`, set with `project.setGameInfo`: [Project settings](#project-settings))
@@ -5396,6 +5423,9 @@ editor, previewed in the Scene view while the scene is edited.
   grid, list or folder tree draws it, `GetRenameTileRect`; a rename from the tree takes the tree's row), else at the
   items' top left, clamped inside the panel: never where the menu that made the item was clicked. Escape cancels it, as
   in the Hierarchy.
+  A tile's name takes a second line when one of the folder does not fit in one and the browser is tall enough
+  (`UI::WrapName`: broken where a part of the name ends, both ends kept), else its middle is left out (`UI::ElideMiddle`):
+  the clips of a character differ at the end.
 - **Thumbnails** (`Editor/ThumbnailCache`, `EditorContext::GetThumbnails`, null without a GPU): ask for an asset's
   thumbnail every frame it is on screen (`Request`) and draw the type's icon until it is ready. Textures come from their
   mip tail by byte range (never a load), materials, meshes, models and prefabs are rendered one at a time offscreen and
@@ -5538,7 +5568,12 @@ editor, previewed in the Scene view while the scene is edited.
 - **Entity menus are shared:** `SceneHierarchyPanel::DrawEntityMenuItems` draws the Hierarchy's row menu and the Scene
   view's context menu (`Panels/ViewportMenuTools`: a right click without movement, `viewport.contextMenu`; a right
   press another tool took opens nothing), and `DrawCreateMenu` the Create menus (the view's Shift+A, `viewport.addMenu`,
-  rests the new entity on the 3D cursor while it shows, else on the surface under the mouse). The selection items
+  rests the new entity on the 3D cursor while it shows, else on the surface under the mouse). Typing in the Shift+A menu
+  leaves the items the text names, the submenus' too, in one list (`UI/MenuFilter`, Blender's type to search: every word in
+  the name, the submenu's name or the item's other words, which hold Blender's names; words that start with the text come
+  first, `Rank`; Up, Down, Enter and Backspace are the filter's, and the letters reach no keymap action), and so it does in
+  the Hierarchy's Create popups and the view's right-click one: a new item of `DrawCreateItems` goes through
+  `CreateMenuItems`, which draws both forms. The selection items
   (Deselect All, Select Children, Hierarchy and Parent, Group through `entity.group`, Parent to Active and Clear Parent
   through `entity.setParent`) are `EditorActions` functions, also in the Edit menu (`DrawSelectionMenuItems`), with the
   keymap actions `selection.deselectAll` (Esc; Blender Alt+A), `selection.parentToActive` (Blender Ctrl+P) and
@@ -5665,13 +5700,15 @@ editor, previewed in the Scene view while the scene is edited.
   repeat that does nothing posts a "Nothing repeated" notification); Alt+G, Alt+R and Alt+S clear the
   selection's position, rotation and scale with one `component.set` each.
 - **Shortcuts:** `EditorLayer` handles the global ones (Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S, Ctrl+O,
-  Ctrl+P, Ctrl+B; `Route::Global`). Undo or Escape while the mouse drags a field cancels that drag and undoes nothing else
-  (`UI/FieldDrag.h`, `EditorLayer::CancelFieldDrag`): the step the drag recorded so far is dropped, not left to redo
+  Ctrl+P, Ctrl+B; `Route::Global`). Undo, Escape or a right click while the mouse drags a field cancels that drag and undoes
+  nothing else (`UI/FieldDrag.h`, `EditorLayer::CancelFieldDrag`; the right press is taken from ImGui, `TakeRightClick`, so it
+  opens no menu): the step the drag recorded so far is dropped, not left to redo
   (`EditorContext::DropLatestStep`), what could be redone before the drag can be again (`UndoStack` keeps the actions a
   step cut off until the step can no longer merge), and
   the field gives back the value it started from as a `PropertyEditResult` with `Cancelled` (a view that commits when an
   edit is `Finished` commits nothing then). `DrawPropertyWidget` tracks its fields; a field drawn with ImGui itself calls
-  `FieldDrag::TrackLastItem`. While the mouse holds any other item, undo and redo do nothing. Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
+  `FieldDrag::TrackLastItem`. It works in a modal dialog too (Array's fields), where every other shortcut waits. While the
+  mouse holds any other item, undo and redo do nothing. Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
   to `.stscene`, then `scene.open` through the runner once the question about unsaved changes is answered
   (`EditorLayer::OpenSceneFile`). Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2,
   End) are `Route::Focused` shortcuts of the Hierarchy and the Viewport (`UI/EditorActions.h`,
@@ -5691,8 +5728,9 @@ editor, previewed in the Scene view while the scene is edited.
   held inverts snapping for the gizmo, the canvas mode and placement (`viewport.snapInvert`); Escape or a right press
   cancels a gizmo drag (`viewport.cancelOperation`). The Game view leaves on Shift+F1 with any modifiers (a player
   holding a game key on Ctrl can still leave); timelines play on Space and step on the arrows; the Content Browser goes
-  up on Backspace and deletes and renames on Delete and F2; the animation graph's canvases delete, copy and paste on
-  Delete, Ctrl+C and Ctrl+V; the Performance panel pauses on Space.
+  up on Backspace and deletes and renames on Delete and F2; F1 opens the Manual; the animation graph's canvases delete, copy and paste on
+  Delete, Ctrl+C and Ctrl+V and go up a level on Alt+Up (Blender's Tab enters and leaves); the Performance panel pauses
+  on Space.
 - **Action search:** Blender's F3 (`editor.searchActions`, Global: F3 in both presets, Strata's Ctrl+Shift+P first; also
   Edit > Search Actions...; `UI/ActionSearch`, drawn by `EditorLayer`) is a modal search field at the top of the window
   over every keymap action, every docked panel of `EditorPanelRegistry` and every user section of the settings registry,
@@ -6667,7 +6705,10 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   release, so the node or state pressed by the double click that opened a level stays put when the breadcrumbs lead
   back (it followed the mouse to the breadcrumb before 0.10.0). A breadcrumb that leads up selects the machine node,
   state or transition whose level was left (as Blender keeps a group node selected after Tab leads out of it), without
-  centering the view on it.
+  centering the view on it; so do Alt+Up (`graph.upLevel`) and Blender's Tab (`graph.enterOrLeave`, which first goes into the
+  one item selected, when it has a level of its own, and acts only while the mouse is over no other window: the Scene view reads
+  Tab under the mouse). However a person changes the level, its canvas takes the
+  keyboard, and `KeymapInput::ClaimKeys` keeps ImGui's keyboard navigation from moving on these keys.
 - **The graph editor's other panels** (closed until opened from the Graph panel's toolbar; docked around the graph as in
   Esoterica: parameters and bone masks with the Hierarchy, properties with the Inspector, validation and the debugger
   with the Console, so that no node holds more tabs than it shows) share that state and edit only through the animgraph

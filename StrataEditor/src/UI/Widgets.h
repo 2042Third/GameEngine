@@ -282,6 +282,13 @@ namespace Strata::UI
 	// `text` shortened at its end with an ellipsis ("EnemyProjectil...") to fit `maxWidth` in the current font: names, whose
 	// start says most.
 	std::string ElideEnd(std::string_view text, float maxWidth);
+	// `text` shortened in its middle with an ellipsis ("Walking...Left") to fit `maxWidth` in the current font: names of a
+	// series, which differ at their ends (clips, numbered files).
+	std::string ElideMiddle(std::string_view text, float maxWidth);
+	// `text` in one or two lines of `maxWidth` in the current font, a '\n' between them: a name under a picture. It breaks where
+	// a part of the name ends ("Walking_A_" "InPlace_Left") when the rest fits then; a name that needs more than two lines
+	// keeps its start and its end ("Walking_A_InPl" "...trafe_Left").
+	std::string WrapName(std::string_view text, float maxWidth);
 
 	// A progress bar in the strata motif: the done share fills a recessed track with the mark's four bands (Sandstone,
 	// Ochre, Rust and Umber, top to bottom), with the label centered over it. `fraction` is clamped to [0, 1]; a negative

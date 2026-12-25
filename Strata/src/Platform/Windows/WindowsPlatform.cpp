@@ -452,6 +452,8 @@ namespace Strata
 
 	bool Platform::ShowInFileManager(const std::filesystem::path& path)
 	{
+		if (path.empty())
+			return false;
 		std::error_code error;
 		const std::filesystem::path absolute = std::filesystem::absolute(path, error).lexically_normal();
 		if (error || !std::filesystem::is_directory(absolute.parent_path(), error))

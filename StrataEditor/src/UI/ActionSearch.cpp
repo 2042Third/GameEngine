@@ -80,6 +80,7 @@ namespace Strata
 			{ KeymapActions::c_ModalScale, "resize size" },
 			{ KeymapActions::c_AddMenu, "create new object entity cube sphere plane cylinder capsule cone wedge light camera empty" },
 			{ KeymapActions::c_Play, "run start game" },
+			{ KeymapActions::c_OpenManual, "help documentation guide learn first hour words glossary" },
 			{ KeymapActions::c_ToggleQuadView, "four split views" },
 			{ KeymapActions::c_ToggleProjection, "ortho" }
 		};

@@ -5686,7 +5686,7 @@
 					"Min": 0.0,
 					"Name": "OutlineColor",
 					"Speed": 0.0,
-					"Tooltip": "",
+					"Tooltip": "Fades with the text: its alpha is multiplied by Color's",
 					"Type": "Color4"
 				},
 				{

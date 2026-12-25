@@ -796,6 +796,13 @@ namespace Strata
 
 	void BlenderBridge::FinishTake(EditorContext& context, Model& model, SyncWork& work)
 	{
+		// The notes name the clips, and one that goes again at once is lost all the same: not only when the project is next looked
+		// through, half a second later. Clips that went stay for FindLostClips.
+		if (const std::optional<std::map<std::string, std::string>> clips = GetImportedClips(*context.GetAssetManager(), model.Handle))
+		{
+			for (const auto& [key, name] : *clips)
+				model.Clips.insert_or_assign(key, name);
+		}
 		if (work.Request.Link)
 		{
 			// A path this machine keeps (link.json) stands in no project file, so there is nothing for an undo step to change.

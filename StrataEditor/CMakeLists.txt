@@ -120,5 +120,8 @@ add_custom_target(StrataBlenderScripts
 	VERBATIM)
 add_dependencies(StrataEditor StrataBlenderScripts)
 
+# The Manual's pages next to the executables, where Help > Manual opens them (EditorContext::GetDefaultManualDirectory).
+strata_add_manual(StrataEditor)
+
 set_target_properties(StrataEditor PROPERTIES
 	VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataEditor>")

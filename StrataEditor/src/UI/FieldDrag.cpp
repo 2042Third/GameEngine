@@ -2,6 +2,7 @@
 
 #include <imgui_internal.h>
 
+#include <cfloat>
 #include <utility>
 
 namespace Strata::UI
@@ -33,6 +34,21 @@ namespace Strata::UI
 	bool FieldDrag::IsEscapePressed()
 	{
 		return IsActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, ImGuiInputFlags_None, s_Drag.Item);
+	}
+
+	bool FieldDrag::TakeRightClick()
+	{
+		if (!IsActive() || !ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+			return false;
+		// ImGui itself closes popups on a right press, and its key owners end with the button's release, which would still open a
+		// menu: so the button counts as up from here on, until it is pressed anew.
+		ImGuiIO& io = ImGui::GetIO();
+		io.MouseDown[ImGuiMouseButton_Right] = false;
+		io.MouseClicked[ImGuiMouseButton_Right] = false;
+		io.MouseClickedCount[ImGuiMouseButton_Right] = 0;
+		io.MouseClickedTime[ImGuiMouseButton_Right] = -FLT_MAX; // Nor is it the first half of a double click
+		io.MouseDownDuration[ImGuiMouseButton_Right] = -1.0f;
+		return true;
 	}
 
 	bool FieldDrag::IsActive()

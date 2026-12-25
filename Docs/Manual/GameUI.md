@@ -51,7 +51,8 @@ the layout it has at its reference size.
   corners while they stretch (set **Slice Borders**); **Filled** images show a part (**Fill Amount**: health bars,
   cooldowns).
 - **UI Text**: the text, **Font**, **Font Size** (canvas units), alignment, **Wrap**, **Overflow** (truncate, or end in an
-  ellipsis) and an **Outline** that keeps text readable over any background.
+  ellipsis) and an **Outline** that keeps text readable over any background and fades with the text (its alpha is multiplied by
+  **Color**'s).
 - **UI Selectable** (on buttons, toggles and sliders): the colors of its states (normal, hover, pressed, focused,
   disabled), or images to swap, and the fade time between them.
 - A canvas's **Sort Order** puts it in front of canvases with a lower one; a HUD that should never block clicks turns

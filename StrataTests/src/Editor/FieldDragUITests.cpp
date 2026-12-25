@@ -266,6 +266,73 @@ TEST_SUITE("Editor.UI.FieldDrag")
 		CHECK_FALSE(UI::ItemProbe::Find("Inspector.PointLight.Color.PickerArea").has_value());
 	}
 
+	TEST_CASE("A right click cancels a drag as Escape does, and opens or closes nothing")
+	{
+		FieldDragEditor editor;
+		const UUID lamp = editor.Create("Lamp", { { "PointLight", { { "Color", { 1.0, 0.5, 0.25 } } } } });
+		editor.Select({ lamp });
+		const std::vector<std::string> history = editor.Context().GetUndoStack().GetHistory();
+		auto rightClick = [&editor]()
+		{
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+			editor.Frames(2);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+			editor.Frames(2);
+		};
+		auto hasPopup = []() { return ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel); };
+
+		// Over the field, whose menu (copy, paste, reset) a right click opens at other times.
+		editor.BeginDrag("Inspector.Transform.Translation.X.Value", 40.0f);
+		CHECK(editor.Transform(lamp).Translation.x > 0.1f);
+		editor.MoveBy(0.0f);
+		editor.MoveBy(4.0f);
+		rightClick();
+		CHECK(editor.Transform(lamp).Translation.x == 0.0f);
+		CHECK_FALSE(hasPopup());
+		editor.MoveBy(200.0f);
+		editor.Release();
+		CHECK(editor.Transform(lamp).Translation.x == 0.0f);
+		CHECK(editor.Context().GetUndoStack().GetHistory() == history);
+		CHECK_FALSE(editor.Context().GetUndoStack().CanRedo());
+		CHECK_FALSE(hasPopup());
+		CHECK(static_cast<bool>(editor.Context().GetPrimarySelection()));
+
+		// Over the Scene view, where the drag led: no menu there, no camera flying.
+		const glm::mat4 view = editor.Context().GetViewport().GetCamera().GetViewMatrix();
+		editor.BeginDrag("Inspector.Transform.Translation.X.Value", 40.0f);
+		const UI::ItemProbe::Item image = editor.Probe("Viewport.Image");
+		editor.Harness.MoveMouse(image.GetCenter());
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		editor.Frames(2);
+		editor.Harness.MoveMouse(ImVec2(image.GetCenter().x + 60.0f, image.GetCenter().y));
+		editor.Frames(2);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		editor.Release();
+		CHECK(editor.Transform(lamp).Translation.x == 0.0f);
+		CHECK(editor.Context().GetUndoStack().GetHistory() == history);
+		CHECK_FALSE(hasPopup());
+		CHECK(editor.Context().GetViewport().GetCamera().GetViewMatrix() == view);
+
+		// A popup the field is in stays; the next right click works as ever.
+		REQUIRE(editor.Click("Inspector.PointLight.Color.Swatch"));
+		editor.Frames(3);
+		editor.BeginDrag("Inspector.PointLight.Color.PickerArea", 20.0f);
+		CHECK(editor.Get(lamp).GetComponent<PointLightComponent>().Color != glm::vec3(1.0f, 0.5f, 0.25f));
+		rightClick();
+		CHECK(editor.Get(lamp).GetComponent<PointLightComponent>().Color == glm::vec3(1.0f, 0.5f, 0.25f));
+		CHECK(UI::ItemProbe::Find("Inspector.PointLight.Color.PickerArea").has_value());
+		editor.Release();
+		CHECK(editor.Context().GetUndoStack().GetHistory() == history);
+		editor.PressKey(ImGuiKey_Escape);
+		CHECK_FALSE(hasPopup());
+		const UI::ItemProbe::Item field = editor.Probe("Inspector.Transform.Translation.X.Value");
+		editor.Harness.MoveMouse(field.GetCenter());
+		editor.Frames(2);
+		rightClick();
+		CHECK(hasPopup());
+	}
+
 	TEST_CASE("A cancelled drag of a dimension, which applies when the drag ends, resizes nothing")
 	{
 		FieldDragEditor editor;

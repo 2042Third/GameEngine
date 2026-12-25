@@ -46,6 +46,8 @@ banner says why the graph does not compile while it does not; the character then
   in one undo step. Add transitions between the states to switch them.
 - **Moving around:** drag with the right or middle mouse button to pan; the wheel zooms around the pointer. A graph
   opens fitted into the panel; **F** (or the frame button at the right end of the breadcrumbs) fits it again.
+- **Between levels:** a double-click goes into a state machine, state or transition; **Alt+Up** goes up again, as the
+  breadcrumbs do. With the Blender preset **Tab** does both, as for a node group: into what is selected, else up.
 - **Adding nodes:** right-click empty canvas for the node types by category, with a search field at the top. **Add
   comment** draws a box (around the selection, when there is one) that moves the nodes inside it when you drag its
   title. Or drag a link from a pin and let go on empty canvas: the menu lists only the node types that can take it, and

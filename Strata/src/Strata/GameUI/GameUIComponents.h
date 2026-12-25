@@ -148,7 +148,7 @@ namespace Strata
 		UITextOverflow Overflow = UITextOverflow::Overflow;
 		float LineSpacing = 1.0f;  // Times the font's line height
 		float OutlineWidth = 0.0f; // A share of the font size (an em), 0 to 0.1
-		glm::vec4 OutlineColor = { 0.0f, 0.0f, 0.0f, 1.0f };
+		glm::vec4 OutlineColor = { 0.0f, 0.0f, 0.0f, 1.0f }; // Its alpha times Color's: a text fades with its outline
 		bool RaycastTarget = false;
 	};
 

@@ -4,6 +4,8 @@
 #include <Strata/Core/UUID.h>
 #include <Strata/Renderer/GraphicsDevice.h>
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <cstdint>
 #include <filesystem>
 #include <functional>
