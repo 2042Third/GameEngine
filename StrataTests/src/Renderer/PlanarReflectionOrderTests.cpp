@@ -2,6 +2,8 @@
 
 #include "Strata/Math/Math.h"
 #include "Strata/Renderer/PlanarReflectionOrder.h"
+#include "Strata/Renderer/RendererQuality.h"
+#include "Strata/Renderer/SceneRenderer.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -245,5 +247,36 @@ TEST_SUITE("Renderer.PlanarReflectionOrder")
 			names.insert(StateToString(static_cast<State>(state)));
 		CHECK(names.size() == c_StateCount);
 		CHECK(names.count("Unknown") == 0);
+	}
+
+	TEST_CASE("A mirrored view costs no more than the view it belongs to, and has no mirrors of its own")
+	{
+		for (const RendererQualityPreset preset : { RendererQualityPreset::Low, RendererQualityPreset::Medium, RendererQualityPreset::High, RendererQualityPreset::Ultra })
+		{
+			CAPTURE(RendererQuality::PresetToString(preset));
+			SceneRendererSpecification view;
+			view.DebugName = "View";
+			view.Quality = RendererQuality::GetPreset(preset);
+			view.MaxPlanarReflections = 2;
+			view.TemporalAntiAliasing = true;
+			view.EntityIDs = true;
+			const SceneRendererSpecification mirror = SceneRendererSpecification::ForReflection(view);
+			CHECK(mirror.DebugName == "View.Mirror");
+			CHECK(mirror.MaxPlanarReflections == 0);
+			CHECK_FALSE(mirror.TemporalAntiAliasing);
+			CHECK_FALSE(mirror.EntityIDs);
+			CHECK(mirror.PrefetchDistance == 0.0f);
+			CHECK(mirror.GPUDriven == view.GPUDriven);
+			CHECK(mirror.SpreadLightingUpdates == view.SpreadLightingUpdates);
+			CHECK(mirror.Quality.Preset == RendererQualityPreset::Custom);
+			CHECK(mirror.Quality.GlobalIllumination == GlobalIlluminationLevel::Off); // It is lent the view's
+			CHECK(mirror.Quality.Reflections == ReflectionsQuality::Off);
+			CHECK(mirror.Quality.LocalShadowMaxTile <= mirror.Quality.LocalShadowAtlasSize);
+			CHECK(mirror.Quality.LocalShadowAtlasSize <= view.Quality.LocalShadowAtlasSize);
+			CHECK(mirror.Quality.MaxShadowedLocalLights <= view.Quality.MaxShadowedLocalLights);
+			CHECK(mirror.Quality.LODErrorPixels > view.Quality.LODErrorPixels);
+			CHECK(mirror.Quality.MinProjectedPixels >= view.Quality.MinProjectedPixels);
+			CHECK(mirror.Quality.EnvironmentResolution == view.Quality.EnvironmentResolution); // The sky's maps are then shared
+		}
 	}
 }

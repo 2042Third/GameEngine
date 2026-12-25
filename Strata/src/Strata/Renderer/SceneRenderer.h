@@ -12,6 +12,7 @@
 #include "Strata/Renderer/GlobalIlluminationLayout.h"
 #include "Strata/Renderer/GPUProfiler.h"
 #include "Strata/Renderer/GPUSceneData.h"
+#include "Strata/Renderer/PlanarReflectionOrder.h"
 #include "Strata/Renderer/PostProcessMath.h"
 #include "Strata/Renderer/ProxyVisibility.h"
 #include "Strata/Renderer/RayTracingScene.h"
@@ -337,12 +338,23 @@ namespace Strata
 		// first frame is complete).
 		GlobalIlluminationSettings GlobalIllumination;
 
+		// Planar reflections (PlanarReflectionComponent; DeveloperGuide "Planar reflections"): a frame draws at most this many of the
+		// scene's planes, the most important in view (PlanarReflectionOrder), each as one more view of the scene by a renderer of its
+		// own (ForReflection), PlanarReflectionScale of the viewport's size each way. 0: none, and a frame costs nothing for them.
+		uint32_t MaxPlanarReflections = 0;
+		float PlanarReflectionScale = 0.5f;
+		static constexpr uint32_t c_MaxPlanarReflections = 4;
+
 		// The editor's renderers of fixed purpose, whose quality is their own (Custom; they never follow the project's):
 		// Thumbnails draws asset thumbnails and previews (one 1024-texel cascade, every shadow view in the frame into a
 		// 2048 atlas, no fades or temporal anti-aliasing); ProbeBake draws a reflection probe bake's views at Strata
 		// 0.6.0's values, so that a bake's result never depends on a person's settings.
 		static SceneRendererSpecification ForThumbnails();
 		static SceneRendererSpecification ForBake();
+		// The renderer of a view's planar reflections: the view's specification without what a mirrored picture does not need (entity
+		// IDs, temporal anti-aliasing, planes of its own, GI of its own: the view lends it its field) and with coarser shadows,
+		// occlusion and levels of detail. It follows the view's quality.
+		static SceneRendererSpecification ForReflection(const SceneRendererSpecification& view);
 	};
 
 	// A material the last frame drew, for streaming its textures at the resolution the screen needs.
@@ -641,6 +653,24 @@ namespace Strata
 		SceneRayTracingOptions RayTracing;
 	};
 
+	// One of the scene's planar reflections as a renderer's latest frame saw it (SceneRenderer::GetPlanarReflections).
+	struct PlanarReflection
+	{
+		entt::entity Entity = entt::null;
+		PlanarReflectionOrder::State State = PlanarReflectionOrder::State::OutsideView;
+		PlanarReflectionOrder::Plane Plane;
+		float Coverage = 0.0f; // Share of the screen it covers
+		float Fade = 0.0f;     // 1, falling to 0 toward the component's MaxDistance
+		double Distance = 0.0; // Meters from the camera to its nearest point
+		// Drawn planes: the camera that saw the reflection and what it saw, in Size texels: luminance in nits times the frame's
+		// pre-exposure (RGBA16F) and depth (reversed-Z). A point the plane shows at (u, v) of the view lies at (1 - u, v) of them. The
+		// textures are valid until the renderer's next frame.
+		SceneCamera Camera;
+		glm::uvec2 Size = glm::uvec2(0);
+		nvrhi::ITexture* Color = nullptr;
+		nvrhi::ITexture* Depth = nullptr;
+	};
+
 	struct SceneRendererStats
 	{
 		static constexpr size_t c_LODStatCount = 8;
@@ -667,6 +697,7 @@ namespace Strata
 		// The frame's cascades were occlusion culled (SceneRendererSpecification::OcclusionCulling, while it pays); never in a frame
 		// that kept every cascade.
 		bool ShadowOcclusionCulled = false;
+		uint32_t PlanarReflections = 0; // Planes drawn for the frame, each a view of the scene (their own draws are not counted here)
 		uint32_t DrawCalls = 0;       // Draw calls of the forward passes (opaque and transparent)
 		uint32_t OpaqueDrawCalls = 0; // Of those, opaque batches: also the draw calls of the depth prepass
 		uint32_t ShadowDrawCalls = 0; // Draw calls into the shadow cascades
@@ -1278,6 +1309,11 @@ namespace Strata
 		// it draws use these.
 		LODCriteria GetLODCriteria() const;
 		const SceneRendererStats& GetStats() const { return m_Stats; }
+		// The active planar reflections of the scene of the latest frame, drawn or not and why (empty where the specification asks for
+		// none).
+		std::span<const PlanarReflection> GetPlanarReflections() const { return m_PlanarReflections; }
+		// Whether what the scene's planes in view need is made: one that comes into view is drawn in its first frame.
+		bool ArePlanarReflectionsReady() const { return m_PlanarReflectionsReady; }
 		// The GPU's side of the latest frame whose GPU work completed (2-3 frames late; Render resolves them without waiting).
 		const SceneRendererGPUStats& GetGPUStats() const { return m_GPUStats; }
 		// Resolves the GPU stats of the frames rendered so far; with `wait`, waits for the GPU first so the last frame's are
@@ -2041,6 +2077,11 @@ namespace Strata
 		// The scene's first active post-processing settings, or the defaults.
 		static PostProcessComponent GetPostProcessSettings(Scene& scene);
 		nvrhi::IGraphicsPipeline* GetScenePipeline(const PipelineKey& key);
+		// A pipeline's description, and the framebuffer whose formats it is made for, from a key as m_ScenePipelines holds it (with
+		// what GetScenePipeline takes from the frame).
+		std::pair<nvrhi::GraphicsPipelineDesc, nvrhi::IFramebuffer*> DescribeScenePipeline(const PipelineKey& key);
+		// Has the pipeline of such a key compiled on a worker; true once it is there.
+		bool PrepareScenePipeline(const PipelineKey& key);
 		// A scene pixel shader's box specialization (Include/MaterialTextures.slang's c_BoxProjectedDraws set), made once.
 		nvrhi::IShader* GetBoxSpecialization(nvrhi::IShader* shader);
 		// Fullscreen-triangle pipeline for a pixel shader and target format, cached per format.
@@ -2347,6 +2388,47 @@ namespace Strata
 		void PrepareGPUCulling(const RenderScene& renderScene, const SceneCamera& camera);
 		// The camera's view without its translation: what scene shaders transform camera-relative positions with.
 		static glm::mat4 GetRelativeView(const SceneCamera& camera);
+		// Planar reflections (SceneRendererPlanarReflections.cpp). A mirrored view: a renderer that keeps the plane it drew latest.
+		struct PlanarView
+		{
+			Scope<SceneRenderer> Renderer;
+			entt::entity Entity = entt::null;
+			uint64_t DrawnRender = 0; // This renderer's GetRenderCount after the latest frame it was drawn for
+		};
+		// One whose planes have gone, until the GPU has finished with it: destroying a renderer waits for the device otherwise.
+		struct RetiredPlanarView
+		{
+			Scope<SceneRenderer> Renderer;
+			nvrhi::EventQueryHandle Done;
+		};
+		// The global illumination field of the view a mirrored view belongs to: what the previous frame of that view shaded with.
+		struct LentField
+		{
+			RenderData::GIFieldConstants Constants; // Relative to Camera
+			glm::dvec3 Camera = glm::dvec3(0.0);
+			std::array<nvrhi::ITexture*, 12> Textures = {}; // GetBoundGITextures
+			float Intensity = 1.0f;
+		};
+		// Draws the scene's planes that show into pictures of their own, in command lists that execute before this frame's.
+		void RenderPlanarReflections(Scene& scene, const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options);
+		// One plane's view at the frame's camera; fills the reflection's camera, size and textures. False when its renderer drew nothing.
+		bool RenderPlanarView(PlanarView& planarView, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options,
+			const PlanarReflectionComponent& component, const std::optional<LentField>& field, PlanarReflection& reflection);
+		// Has renderers for `count` planes made (one a frame) and their pipelines compiled; true once planes can be drawn.
+		// `decals`: the scene has some.
+		bool EnsurePlanarViews(uint32_t count, bool decals);
+		// Has what a mirrored view draws with where this renderer draws with `key` compiled; true once it is there.
+		bool PrepareMirroredPipeline(const PipelineKey& key);
+		PlanarView* AssignPlanarView(entt::entity entity, std::span<const entt::entity> shown);
+		void RetirePlanarViews();
+		void ReleaseRetiredPlanarViews();
+		static bool IsMirroredPass(Pass pass);
+		// The key a mirrored view draws with where this renderer draws with `key`.
+		static PipelineKey GetMirroredKey(const PipelineKey& key);
+		// The field to lend (none without global illumination, and until a frame of it is complete), and the constants of a lent one
+		// relative to a camera of this renderer's own.
+		std::optional<LentField> GetLentField() const;
+		static RenderData::GIFieldConstants MoveField(const LentField& field, const glm::dvec3& camera);
 		// The frame's clip plane from the options, relative to the camera (m_ClipPlane). False, reported, for one without a
 		// direction and on a device without clip distances.
 		bool SetClipPlane(const SceneCamera& camera, const std::optional<SceneClipPlane>& plane);
@@ -3227,6 +3309,19 @@ namespace Strata
 		// that the plane itself shows.
 		std::optional<glm::vec4> m_ClipPlane;
 		static constexpr float c_ClipCullMargin = 0.01f;
+		// Planar reflections (RenderPlanarReflections)
+		std::vector<PlanarReflection> m_PlanarReflections;
+		std::vector<PlanarView> m_PlanarViews;
+		std::vector<RetiredPlanarView> m_RetiredPlanarViews;
+		uint64_t m_PlanarSceneId = 0;     // RenderScene::GetId of the scene whose planes the views are for (0: none)
+		uint64_t m_PlanarSceneRender = 0; // m_RenderCount before its first frame with planes
+		bool m_PlanarPipelinesReady = false;
+		bool m_PlanarDecals = false; // The mirrored views' pipelines are prepared in the forms with decals too
+		bool m_PlanarReflectionsReady = false; // Every view's renderer has drawn a frame
+		uint32_t m_PlanarPendingAssets = 0; // What the frame's mirrored views still load
+		std::optional<LentField> m_LentField; // Set around a mirrored view's frame by the renderer it belongs to
+		float m_FieldIntensity = 1.0f;        // The latest frame's ReflectionParams.z
+		bool m_SubmittedWorkDone = false;     // The GPU has finished all this renderer submitted: its destructor need not wait
 		nvrhi::BindingLayoutHandle m_CullBindingLayout;
 		nvrhi::ComputePipelineHandle m_CullViewPipeline;
 		nvrhi::ComputePipelineHandle m_CullShadowPipeline;

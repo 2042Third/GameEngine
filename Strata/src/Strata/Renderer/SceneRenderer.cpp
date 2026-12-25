@@ -300,7 +300,8 @@ namespace Strata
 
 	SceneRenderer::~SceneRenderer()
 	{
-		Renderer::GetGraphicsDevice().WaitForIdle();
+		if (!m_SubmittedWorkDone)
+			Renderer::GetGraphicsDevice().WaitForIdle();
 	}
 
 	void SceneRenderer::CreateResources()
@@ -2510,6 +2511,8 @@ namespace Strata
 			ReleaseRenderTargets();
 			ReleaseReflectionProbes();
 			ReleaseShadowMap();
+			for (PlanarView& view : m_PlanarViews)
+				view.Renderer->SetViewportSize(0, 0); // Until the next frame (EnsurePlanarViews)
 			std::vector<nvrhi::ResourceHandle> released;
 			ReleaseLightingViewResources(released);
 			Renderer::ReleaseDeferred(std::move(released));
@@ -2820,6 +2823,18 @@ namespace Strata
 				return pipeline;
 		}
 
+		// A mirrored view needs its form of the pipeline next: compiled on a worker beside this one.
+		if (!m_PlanarViews.empty() && IsMirroredPass(key.PassType))
+			PrepareMirroredPipeline(key);
+		const auto [desc, framebuffer] = DescribeScenePipeline(key);
+		nvrhi::GraphicsPipelineHandle pipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, framebuffer->getFramebufferInfo());
+		ST_CORE_VERIFY(pipeline, "SceneRenderer: failed to create a scene pipeline");
+		m_ScenePipelines.emplace_back(key, pipeline);
+		return pipeline;
+	}
+
+	std::pair<nvrhi::GraphicsPipelineDesc, nvrhi::IFramebuffer*> SceneRenderer::DescribeScenePipeline(const PipelineKey& key)
+	{
 		const bool backFacePass = key.PassType == Pass::LocalShadowBack || key.PassType == Pass::LocalShadowBackMasked;
 		const bool localShadowPass = key.PassType == Pass::LocalShadow || key.PassType == Pass::LocalShadowMasked || backFacePass;
 		const bool shadowPass = key.PassType == Pass::Shadow || key.PassType == Pass::ShadowMasked || localShadowPass;
@@ -2987,10 +3002,7 @@ namespace Strata
 			: (key.PassType == Pass::Prepass ? (key.Surface ? m_SurfacePrepassFramebuffer.Get() : key.Velocity ? m_MotionPrepassFramebuffer.Get() : m_PrepassFramebuffer.Get())
 			: (selectionMask ? m_SelectionMaskFramebuffer.Get() : key.PassType == Pass::Wireframe ? m_OverlayFramebuffer.Get()
 			: (key.PassType == Pass::Glass ? (key.Velocity ? m_GlassMotionFramebuffer.Get() : m_GlassFramebuffer.Get()) : m_ForwardFramebuffer.Get())));
-		nvrhi::GraphicsPipelineHandle pipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, framebuffer->getFramebufferInfo());
-		ST_CORE_VERIFY(pipeline, "SceneRenderer: failed to create a scene pipeline");
-		m_ScenePipelines.emplace_back(key, pipeline);
-		return pipeline;
+		return { std::move(desc), framebuffer };
 	}
 
 	nvrhi::IGraphicsPipeline* SceneRenderer::GetFullscreenPipeline(std::vector<std::pair<nvrhi::FramebufferInfo, nvrhi::GraphicsPipelineHandle>>& cache,
@@ -3562,6 +3574,9 @@ namespace Strata
 		m_Stats.ScreenSpaceReflections = m_ReflectionFrame;
 		m_Stats.ScreenSpaceReflectionsPending = m_ReflectionCopyFrame && !m_ReflectionFrame;
 
+		// The scene's mirrors, drawn before this frame with the exposure it has and the field its previous frame lit surfaces with.
+		RenderPlanarReflections(scene, renderScene, camera, options);
+
 		// Global illumination (experimental) runs where the scene's Post Process asks for it at a quality row other than Off, and
 		// for its views (at the row's layout; a view at Off shows what High gives); a frame that wants none releases it, so
 		// nothing is kept.
@@ -3934,12 +3949,20 @@ namespace Strata
 			frame.ReflectionParams.z = std::isfinite(postProcess.GlobalIlluminationIntensity)
 				? std::clamp(postProcess.GlobalIlluminationIntensity, 0.0f, 4.0f) : 1.0f;
 		}
+		// A mirrored view joins the field of the view it belongs to.
+		if (m_LentField)
+		{
+			m_GIFieldConstants = MoveField(*m_LentField, glm::dvec3(camera.Position));
+			frame.ReflectionParams.y = 1.0f;
+			frame.ReflectionParams.z = m_LentField->Intensity;
+		}
+		m_FieldIntensity = frame.ReflectionParams.z;
 		// Only such a frame, and one that shows a GI view (which samples the field wherever it shows), draws with the forward
 		// shaders that hold the field's gather (PipelineKey::Field).
 		m_FieldFrame = frame.ReflectionParams.y > 0.0f || forwardView == SceneLightingView::GlobalIllumination || forwardView == SceneLightingView::OpenShare;
 		m_Stats.GlobalIlluminationShaded = m_FieldFrame;
 		// The near probes are read where they ran this frame (GIFieldConstants::NearSize.w: Ultra's, and not pending).
-		m_NearFieldFrame = m_FieldFrame && m_GIFrame && m_GIFieldConstants.NearSize.w > 0.0f;
+		m_NearFieldFrame = m_FieldFrame && (m_GIFrame || m_LentField) && m_GIFieldConstants.NearSize.w > 0.0f;
 		m_Stats.GINearProbesShaded = m_NearFieldFrame;
 		WriteFrameConstants(commandList, frame);
 		UploadBoxWorldOffsets(commandList, camera.Position, buffersRecreated);
@@ -4266,7 +4289,7 @@ namespace Strata
 		{
 			// The HDR image is the result: what loads counts as for any frame, nothing is post-processed or composed.
 			const AssetResolveStats& assetStats = m_Assets.GetStats();
-			m_Stats.PendingAssets = assetStats.Pending + m_Stats.Effects.PendingAssets;
+			m_Stats.PendingAssets = assetStats.Pending + m_Stats.Effects.PendingAssets + m_PlanarPendingAssets;
 			m_Stats.RequestsByVisibility = assetStats.Requested;
 			m_Stats.PrefetchRequests = assetStats.Prefetched;
 			m_Stats.GetAssetCalls = assetStats.GetAssetCalls;
@@ -4350,7 +4373,8 @@ namespace Strata
 		// Requested before the statistics count what is pending: a color lookup that loads leaves the frame incomplete.
 		nvrhi::ITexture* colorLookup = ResolveColorLookup(postProcess);
 		const AssetResolveStats& assetStats = m_Assets.GetStats();
-		m_Stats.PendingAssets = assetStats.Pending + textStats.PendingFonts + m_Stats.Overlays.PendingAssets + m_Stats.Effects.PendingAssets;
+		m_Stats.PendingAssets = assetStats.Pending + textStats.PendingFonts + m_Stats.Overlays.PendingAssets + m_Stats.Effects.PendingAssets
+			+ m_PlanarPendingAssets;
 		m_Stats.RequestsByVisibility = assetStats.Requested;
 		m_Stats.PrefetchRequests = assetStats.Prefetched;
 		m_Stats.GetAssetCalls = assetStats.GetAssetCalls;

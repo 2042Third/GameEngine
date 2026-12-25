@@ -342,6 +342,8 @@
 	"PerfGPU.Renderer.TAALocalShadowsPeakMemory": { "Measured": 528.4, "Budget": 792.5, "Unit": "MB" },
 	"PerfGPU.Renderer.ScreenShadows4KHigh": { "Measured": 0.1555, "Budget": 0.2332, "Unit": "ms" },
 	"PerfGPU.Renderer.ScreenShadows4KMedium": { "Measured": 0.1018, "Budget": 0.1527, "Unit": "ms" },
+	"PerfGPU.Renderer.PlanarReflection100kHigh4K": { "Unit": "ms", "Provisional": true, "Target": 0.3 },
+	"PerfGPU.Renderer.PlanarReflection100kHigh4KGPU": { "Unit": "ms", "Provisional": true, "Target": 2.0 },
 	"PerfGPU.Renderer.ShadowRedraw4KHigh": { "Measured": 1.21, "Budget": 1.815, "Unit": "ms", "Target": 1.0 },
 	"PerfGPU.Renderer.ShadowRedraw4KMedium": { "Measured": 0.3549, "Budget": 0.5323, "Unit": "ms" },
 	"Perf.Physics.Boxes70k.CollideMs": { "Measured": 1.238, "Budget": 1.857, "Unit": "ms" },

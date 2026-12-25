@@ -276,6 +276,8 @@ namespace Strata
 
 	std::array<nvrhi::ITexture*, 12> SceneRenderer::GetBoundGITextures() const
 	{
+		if (m_LentField)
+			return m_LentField->Textures;
 		nvrhi::ITexture* black = Renderer::GetBlack3DTexture();
 		nvrhi::ITexture* zero = Renderer::GetZero3DUintTexture();
 		std::array<nvrhi::ITexture*, 12> textures = { black, black, black, black, black, zero, black, black, black, black, zero, black };
@@ -304,6 +306,28 @@ namespace Strata
 		if (m_GI->FieldBound)
 			textures[11] = m_GI->FieldBound;
 		return textures;
+	}
+
+	std::optional<SceneRenderer::LentField> SceneRenderer::GetLentField() const
+	{
+		// The frame before must have recorded its light whole and shaded with it; a renderer whose frame this is has not touched the
+		// textures yet.
+		if (!m_GI || !m_FieldFrame || m_FieldIntensity <= 0.0f || m_GI->FieldRender == 0 || m_GI->FieldRender != m_RenderCount || !(m_GI->LastField.FieldSize.w > 0.0f))
+			return std::nullopt;
+		return LentField { m_GI->LastField, m_GI->LastCamera, GetBoundGITextures(), m_FieldIntensity };
+	}
+
+	RenderData::GIFieldConstants SceneRenderer::MoveField(const LentField& field, const glm::dvec3& camera)
+	{
+		RenderData::GIFieldConstants moved = field.Constants;
+		const glm::dvec3 center = field.Camera - camera;
+		const auto move = [&center](glm::vec4& origin) { origin = glm::vec4(glm::vec3(glm::dvec3(glm::vec3(origin)) + center), origin.w); };
+		move(moved.FieldOrigin);
+		for (glm::vec4& origin : moved.VoxelOrigin)
+			move(origin);
+		move(moved.NearOrigin);
+		moved.FieldCenter = glm::vec4(glm::vec3(center), 0.0f);
+		return moved;
 	}
 
 	bool SceneRenderer::EnsureGlobalIlluminationResources(const GlobalIlluminationLayout& layout)
