@@ -1015,6 +1015,67 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("The exposure goes on into play, and starts anew when the running game switches or restarts its scene")
+	{
+		// A level started from a dark menu was washed out for a second in the Game view, which the exported game never was. The
+		// pre-exposure shows it: 1 on the first frame of an exposure that starts anew, far below under a real sun once metered.
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		ViewportGPUHarness harness;
+		harness.Run("entity.create", { { "name", "PostProcess" }, { "components", { { "PostProcess", { { "Tonemapper", "None" }, { "AutoExposure", true },
+			{ "AutoExposureMaxEV", 16.0 }, { "Vignette", 0.0 }, { "Bloom", false }, { "AmbientOcclusion", false }, { "AntiAliasing", false } } } } } });
+		harness.Run("entity.create", { { "name", "Camera" }, { "components", { { "Camera", { { "Primary", true } } },
+			{ "Transform", { { "Translation", { 0, 1, 0 } } } } } } });
+		Scene& edited = *harness.Context.GetActiveScene();
+		Entity floor = edited.CreateEntity("Floor");
+		floor.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, -0.5f, 0.0f);
+		floor.GetComponent<TransformComponent>().Scale = glm::vec3(60.0f, 1.0f, 60.0f);
+		floor.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+		Entity sun = edited.CreateEntity("Sun");
+		sun.GetComponent<TransformComponent>().Rotation = Math::LookRotation(glm::normalize(glm::vec3(0.3f, -1.0f, 0.2f)));
+		sun.AddComponent<DirectionalLightComponent>().Intensity = 100000.0f;
+		EditorContext& context = harness.Context;
+		ViewportRenderer* game = context.GetViewport().GetGameRenderer();
+		REQUIRE(game);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		const auto render = [&]()
+		{
+			REQUIRE(gpu.GetDevice().BeginFrame());
+			Renderer::BeginFrame();
+			const std::optional<ViewportView> view = ResolveViewportView(context, ViewportCameraSource::Scene, 1.0f);
+			REQUIRE(view);
+			REQUIRE(game->Render(context, glm::uvec2(64), *view, context.GetViewport().GetSettings(), false, RendererQuality::GetProjectQuality()));
+			gpu.GetDevice().EndFrame();
+			return game->GetSceneRenderer().GetStats().PreExposure;
+		};
+		const auto settle = [&]()
+		{
+			CHECK(render() == 1.0f);
+			while (!game->GetSceneRenderer().GetStats().PreExposureSettled)
+			{
+				REQUIRE(std::chrono::steady_clock::now() < deadline);
+				render();
+			}
+			return game->GetSceneRenderer().GetStats().PreExposure;
+		};
+		const float settled = settle();
+		CHECK(settled < 1.0f / 128.0f);
+		harness.Run("play.start", { { "build", false } });
+		CHECK(render() == settled);
+		// A restart: play mode runs a new copy of the scene (Game::ReloadScene).
+		const Ref<Scene> running = context.GetActiveScene();
+		running->RequestSceneLoad(UUID::Null());
+		while (context.GetActiveScene() == running)
+		{
+			REQUIRE(std::chrono::steady_clock::now() < deadline);
+			context.Update(Timestep(1.0f / 60.0f));
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		CHECK(settle() == settled);
+		harness.Run("play.stop");
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Playing without a camera captures the editor camera with a notice")
 	{
 		Tests::GPUContext gpu;

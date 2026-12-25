@@ -205,8 +205,8 @@ process memory with peaks: `GetProcessMemory`, process uptime: `GetProcessUptime
 them), `Crypto` (SHA-256, peer authentication), `Base64`, `CommandLine`, `Timer`/`FramePacer`, `JsonUtils`
 (exception-free JSON reads), `SequenceLock` (lock-free hand-off to the audio thread), `EngineServices` (process-wide
 interfaces a module or the program running a game offers the modules that may not include it, such as the audio output's
-master volume, `IAudioOutput`, the game's window, `IGameWindow`, its save directory, `IGameSaves`, and its graphics
-options, `IGameGraphics`),
+master volume, `IAudioOutput`, the game's window, `IGameWindow`, its save directory, `IGameSaves`, its title, `IGameTitle`,
+and its graphics options, `IGameGraphics`),
 `SettingsRegistry` and `ProjectSettings` (the settings sections modules register, and the project's values of them, read
 through the engine service `IProjectSettings`: DeveloperGuide.md, "Project settings"), `SaveFiles` (a
 game's save files: names checked before any path is formed, atomic writes; `SaveDirectory`), `FrameProfiler` (the
@@ -1144,7 +1144,8 @@ OnRuntimeStop()        OnRuntimeStop in reverse order, systems destroyed in reve
   in parallel, into a world it keeps as the scene's prepared state, `Scene::SetPreparedState`, and adopts when the scene
   starts, so the frame the scene starts in builds no body); then `SceneLoadOptions::Prepare`: owners that render the
   scenes they load, the editor with a GPU and `StrataRuntime` with a window (`GameRuntimeOptions::PrepareRenderScenes`),
-  build its render proxies so, `RenderScene::PrepareLoadedScene`, see Render scene; `GetPreparedScene` shows the scene
+  build its render proxies so and hold its reflection probes' captures whole (`ReflectionProbePreload`),
+  `RenderScene::PrepareLoadedScene`, see Render scene; `GetPreparedScene` shows the scene
   meanwhile), `Ready` (the share of the stored bytes it
   waits for that `SceneLoadOptions::RequiredProgress` asks for is in: all of it by default; a dependency that fails, or is
   deleted meanwhile, counts as finished, the scene shows a fallback for it; and the scene is prepared), `Failed` (the
@@ -1262,6 +1263,7 @@ the game (`EngineServices::ScopedProvider`, which restores the provider it repla
 | --- | --- | --- |
 | `IGameWindow`: window mode, resolution, vsync, the size the game renders at | StrataRuntime's `GameWindowService` (applied after the frame, `ApplyRequests`; headless: accepted and reported back), the editor's `EditorGameWindow` (recorded and reported, never applied: `editor.status`, a notice over the Game view and its "Game's request" resolution) | script host (`Game::SetWindowMode` and friends) |
 | `IGameSaves`: the save directory | `GameRuntime` (`<user data>/<game>/Saves`, `GameRuntimeOptions::SaveFilesDirectory`), `EditorContext` (`<project>/.strata/Saves`) | script host (`Game::WriteSaveFile` and friends, through `SaveFiles`) |
+| `IGameTitle`: the title the game's window shows | `GameRuntime` (its manifest's), `EditorContext` (the open project's) | script host (`Game::GetTitle`) |
 | `IProjectSettings`: the project's settings sections, validated (DeveloperGuide.md, "Project settings") | `GameRuntime` (its manifest's, version 5 manifests; none for older ones), `EditorContext` (the open project's; none set without one) | the modules that register sections (Scene: `ProjectCollisionLayers`), on the main thread |
 | `IGameGraphics`: the players' graphics options, `Renderer.Quality`'s fields by name, with the value in effect and its sources (DeveloperGuide.md, "Quality settings") | `GameRuntime` and `EditorContext`, each through a `GameGraphicsService` | `GameRenderer` (what the game draws with), the editor's Game view, the script host (`Graphics::Set` and friends) |
 

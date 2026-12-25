@@ -22,6 +22,25 @@ of entities. [Writing scripts](Scripting.md#saving-the-game) shows it in a scrip
 Writing and reading touch the disk before they return: save at quiet moments (a checkpoint, a menu, a level's end), not
 every frame.
 
+### A Continue button
+
+The First Person kit has all of it ready as prefabs, for any game with one save ([Start from the First Person
+kit](Scripting.md#start-from-the-first-person-kit)). To write it yourself, keep the level beside the progress:
+
+```cpp
+SaveData save;
+save.SetInt("Level", static_cast<int64_t>(Game::GetScene().ID)); // The running scene
+save.RecordEntities("Saved");
+save.Write("Progress");
+```
+
+The main menu shows Continue while `Read("Progress")` succeeds, and pressing it loads
+`Game::LoadScene(AssetHandle(static_cast<uint64_t>(save.GetInt("Level", 0))))`. The level then restores the records in its
+first `OnUpdate`, when every script of the scene has started. `Game::GetScene()` is null for a scene that was never saved to
+a file. When `Read` fails although `Game::ListSaveFiles()` lists the save, its file is damaged: say so instead of hiding
+the button without a word. And check what `Write` returns before the game leaves a level, so that a full disk does not
+cost the player their progress unnoticed.
+
 ## Save files
 
 Each save is a file with a name the game chooses: "Slot 1", "Autosave", "Settings". Names are 1 to 64 ASCII letters (A to Z, without

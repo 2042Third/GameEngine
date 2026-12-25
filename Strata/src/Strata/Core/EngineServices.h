@@ -132,6 +132,22 @@ namespace Strata
 	};
 
 	//////////////////////////////////////////////////////////////////////////
+	// The game's title
+	//////////////////////////////////////////////////////////////////////////
+
+	// The title of the game a program runs, as its window shows it (scripts' Game::GetTitle): Project Settings > Game > Title,
+	// or the project's name without one. A shipped game reads it from its manifest, the editor's play mode from the open
+	// project.
+	class IGameTitle
+	{
+	public:
+		virtual ~IGameTitle() = default;
+
+		// UTF-8; empty while there is none (the editor without a project).
+		virtual std::string GetTitle() = 0;
+	};
+
+	//////////////////////////////////////////////////////////////////////////
 	// The game's graphics options
 	//////////////////////////////////////////////////////////////////////////
 

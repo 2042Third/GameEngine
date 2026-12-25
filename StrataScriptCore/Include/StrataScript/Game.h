@@ -37,6 +37,24 @@ namespace Strata
 				host->QuitGame(Detail::GetContext(), exitCode);
 		}
 
+		// The game's title as its window shows it: Project Settings > Game > Title, or the project's name without one (a main
+		// menu writes it, so that it need not be written twice). Empty with engines that predate it.
+		static std::string GetTitle()
+		{
+			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(GetGameTitle);
+			if (!host)
+				return {};
+			return Detail::ReadHostString([&](char* buffer, uint64_t capacity) { return host->GetGameTitle(Detail::GetContext(), buffer, capacity); });
+		}
+
+		// The scene asset the running scene was loaded from: what a save keeps to come back to it with LoadScene. Null for a
+		// scene that is no asset (one the editor has not saved yet), and with engines that predate it.
+		static AssetHandle GetScene()
+		{
+			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(GetRunningScene);
+			return host ? AssetHandle(host->GetRunningScene(Detail::GetContext())) : AssetHandle();
+		}
+
 		// Replaces the running scene with a scene asset of the project: every entity of the current scene goes away (its
 		// scripts receive OnDestroy) and the new scene starts. Returns false for assets that are not scenes. The scene and
 		// what it uses load in the background while the current scene goes on (show GetSceneLoadProgress); the switch happens

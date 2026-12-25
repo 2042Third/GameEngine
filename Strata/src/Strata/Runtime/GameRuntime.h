@@ -202,6 +202,9 @@ namespace Strata
 		std::optional<ScriptFault> m_ScriptFault;
 		Scope<SaveDirectory> m_Saves;
 		Scope<EngineServices::ScopedProvider<IGameSaves>> m_SavesProvider; // After m_Saves: ends first
+		// The game's title, IGameTitle: the manifest's.
+		Scope<IGameTitle> m_Title;
+		Scope<EngineServices::ScopedProvider<IGameTitle>> m_TitleProvider; // After m_Title: ends first
 		// After m_Manifest and m_Saves, whose settings and directory it reads; the provider after it, so it ends first.
 		Scope<GameGraphicsService> m_Graphics;
 		Scope<EngineServices::ScopedProvider<IGameGraphics>> m_GraphicsProvider;

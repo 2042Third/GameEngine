@@ -687,6 +687,8 @@ Game::SetWindowMode(WindowMode::Fullscreen);   // Windowed, Fullscreen (exclusiv
 Game::SetResolution(1920, 1080);               // Pixels; false outside 1 to 16384
 Game::SetVSync(false);
 glm::uvec2 size = Game::GetWindowSize();       // What the game renders at now
+std::string title = Game::GetTitle();          // The project's title (its name without one): what a main menu writes
+AssetHandle level = Game::GetScene();          // The running scene's asset: what a save keeps for Game::LoadScene
 
 Game::WriteSaveFile("Slot 1", "level=3;score=1200");     // Text or std::span<const uint8_t>; replaces the file whole
 std::optional<std::string> slot = Game::ReadSaveText("Slot 1"); // Nothing when there is no such save (yet)

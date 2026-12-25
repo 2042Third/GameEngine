@@ -2397,10 +2397,12 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   `EditorGameWindow` only records them for `editor.status` and the Game view's notice), save files (`Game::WriteSaveFile`,
   `ReadSaveFile`/`ReadSaveText`, `DeleteSaveFile`, `ListSaveFiles`) to `IGameSaves` (`<user data>/<Game>/Saves` in a
   shipped game, `<project>/.strata/Saves` in the editor). Save names are checked in the engine before any path is formed
-  (`SaveFiles::ValidateName`: no separators, no "..", no device names) and writes are atomic. Code that runs a game
-  in-process (tests, tools) provides both and `IGameGraphics` (a `GameGraphicsService`), or the calls fail and are
-  reported, and provides `IProjectSettings` when it runs a project and calls `InputActions::Update()` after its frame's
-  input ([Input actions](#input-actions)).
+  (`SaveFiles::ValidateName`: no separators, no "..", no device names) and writes are atomic. `Game::GetTitle` reads the
+  title from `IGameTitle` (the manifest's, or the open project's; empty where nothing provides one), and `Game::GetScene`
+  is the running scene's `Scene::GetSourceAsset`. Code that runs a game in-process (tests, tools) provides the window,
+  the saves and `IGameGraphics` (a `GameGraphicsService`), or the calls fail and are reported, provides `IGameTitle` when
+  its scripts read the title, and provides `IProjectSettings` when it runs a project and calls `InputActions::Update()`
+  after its frame's input ([Input actions](#input-actions)).
 - Graphics options (`StrataScript/Graphics.h`; host functions `GraphicsGetOptionCount` to `GraphicsSaveOptions`): a
   game's options menu reads and sets the players' graphics options through `IGameGraphics` ([Quality
   settings](#quality-settings), "Players' options"): the options are `Renderer.Quality`'s fields of type Bool, Int, Float
@@ -5258,7 +5260,10 @@ editor, previewed in the Scene view while the scene is edited.
   `RenderScene::PrepareLoadedScene`, state `Preparing`: the editor with a GPU, `GameRuntimeOptions::PrepareRenderScenes`
   for StrataRuntime with a window), so the frame that shows a scene builds none. The GPU copy is made a frame before the
   swap too (the call that makes it returns false): work added to the swap frame of a scene's first show belongs in
-  the preparation instead, where it is spread over frames.
+  the preparation instead, where it is spread over frames. So does what the first frame would only ask for: the captures
+  of the scene's reflection probes are held whole before the swap (`ReflectionProbePreload`: the nearest
+  `RenderData::c_MaxReflectionProbes` to the scene's camera, waited for `c_MaxWait` at most), or the open sky lights the
+  rooms of the first frames and the exposure starts from that.
 
 ### Opening scenes
 
@@ -7730,7 +7735,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   first frame, after a camera cut, with a render scene that is neither the previous one nor a clone of it (entering Play
   keeps it), after a resize, after a device frame (`Renderer::GetFrameNumber`, advanced by `Renderer::BeginFrame`) in
   which the renderer did not render (hidden views), and after `SceneRenderer::ResetHistory` (`GameRenderer` calls it
-  where it calls `ResetExposureAdaptation`). It is counted in frames, never in time: slow frames never reset it. Tests
+  where it calls `ResetExposureAdaptation`, and the editor's `ViewportRenderer` when the running game switches its scene, as
+  the exported game does; entering Play keeps both). It is counted in frames, never in time: slow frames never reset it. Tests
   may render many frames back to back without device frames: the renderer waits for its own oldest frames before its
   frame constants' versions run out (`SceneRenderer::ReserveFrameConstantVersions`; Architecture rules, NVRHI pitfalls).
 - With TAA, the Checkerboard screen-space reflections turn their per-pixel noise by the golden ratio's fraction of a turn
@@ -10069,7 +10075,9 @@ probe-field levels and local lights follow.
     sun's disk in view), which a ring of `BufferReadback`s copies after the exposure pass (in `GPU.Post`) and the next
     frames poll without a stall; P changes only when it is off by more than one stop, within 2^-24 to 2^24.
   - A renderer starts at P = 1, and again after `ResetExposureAdaptation` (`JumpExposureAdaptation` only jumps the
-    adaptation and keeps P). `PreExposureSettled` is true when P is forced or manual, or once a readback of the
+    adaptation and keeps P). The adaptation keeps jumping until a frame has all its reflection probes
+    (`SceneRendererStats::ReflectionProbesPending`), for `c_MaxExposureResetWait` of rendered time at most: an exposure
+    settled on a room the sky still lights would leave the finished one dark for seconds. `PreExposureSettled` is true when P is forced or manual, or once a readback of the
     renderer's metering of a frame drawn with the current P arrived and kept it: until then the frame's brightest and
     darkest values may have clamped or lost bits, so `viewport.capture` and the project's picture (`ProjectThumbnail`,
     `c_MaxExposureFrames`) wait for it, bounded by 8 frames, and their incomplete frames start TAA's history again.

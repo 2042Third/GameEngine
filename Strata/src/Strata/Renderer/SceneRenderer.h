@@ -1235,14 +1235,21 @@ namespace Strata
 
 		// Automatic exposure adapts gradually; this makes the next frame jump to the scene's brightness (camera cuts, scene loads,
 		// a capture's first frame) and starts the pre-exposure again from 1 (SceneRendererStats::PreExposure).
+		// While reflection probes in view wait for their captures (SceneRendererStats::ReflectionProbesPending) the sky lights
+		// their rooms, so every frame jumps until the first without one, for at most c_MaxExposureResetWait seconds.
 		void ResetExposureAdaptation()
 		{
-			m_ResetExposure = true;
+			JumpExposureAdaptation();
 			m_ResetPreExposure = true;
 		}
+		static constexpr float c_MaxExposureResetWait = 1.0f;
 		// Only the jump of ResetExposureAdaptation: the next frame's automatic exposure is the brightness it meters, and the
 		// pre-exposure keeps its value (the later frames of a capture, each metered alone, wait for it to settle).
-		void JumpExposureAdaptation() { m_ResetExposure = true; }
+		void JumpExposureAdaptation()
+		{
+			m_ResetExposure = true;
+			m_ExposureResetWait = 0.0f;
+		}
 		// Stops of headroom the automatic pre-exposure keeps above the metered exposure (SceneRendererStats::PreExposure).
 		static constexpr int32_t c_PreExposureHeadroomStops = 2;
 		// The pre-exposure stays within 2^-c_MaxPreExposureStops and 2^c_MaxPreExposureStops.
@@ -3054,6 +3061,7 @@ namespace Strata
 		nvrhi::BindingSetHandle m_DepthOfFieldTonemapSet;
 		nvrhi::FramebufferHandle m_LDRFramebuffer;
 		bool m_ResetExposure = true;
+		float m_ExposureResetWait = 0.0f; // Seconds the jump has waited for reflection probes (c_MaxExposureResetWait)
 		// The frame's histogram was counted before its effects drew (glowing particles never move the exposure); UpdateExposure
 		// meters it and clears the flag.
 		bool m_HistogramRecorded = false;
