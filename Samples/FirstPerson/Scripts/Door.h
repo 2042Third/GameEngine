@@ -32,6 +32,8 @@ public:
 	void Use();
 	// Unlocks at once; locks once the door is shut (it closes first when it was open).
 	void SetLocked(bool locked);
+	// How it stood when the game was saved (SaveGame puts its body back itself).
+	void Restore(bool open, bool locked);
 private:
 	void FindHinge();
 	void ApplyLimits();

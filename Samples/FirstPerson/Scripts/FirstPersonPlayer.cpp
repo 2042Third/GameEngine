@@ -2,6 +2,7 @@
 
 #include "Door.h"
 #include "FirstPerson.h"
+#include "HUD.h"
 #include "Lever.h"
 
 #include <algorithm>
@@ -39,6 +40,8 @@ void FirstPersonPlayer::OnCreate()
 		Assets::RequestLoad(ThrowSound);
 	if (LandSound)
 		Assets::RequestLoad(LandSound);
+	if (HudPrefab)
+		Assets::RequestLoad(HudPrefab);
 	FirstPerson::ApplySettings();
 	Input::SetCursorMode(FirstPerson::IsDemo() ? CursorMode::Normal : CursorMode::Locked);
 	// The facing the player was placed with (the rotation gizmo's turn about +Y) is where it looks and respawns facing.
@@ -366,18 +369,25 @@ void FirstPersonPlayer::TrackDevice()
 void FirstPersonPlayer::SetPrompt(const std::string& action, std::string_view control, bool usable)
 {
 	const std::string text = action.empty() || control.empty() ? action : "[" + std::string(control) + "]  " + action;
-	if (text != Prompt)
+	if (m_PromptShown && text == Prompt && usable == m_Usable)
+		return;
+	Prompt = text;
+	m_Usable = usable;
+	ShowPrompt();
+}
+
+void FirstPersonPlayer::ShowPrompt()
+{
+	HUD* hud = HUD::Find();
+	// Null until the prefab has loaded: the next update asks again.
+	if (!hud && HudPrefab && !m_HudBrought && Scene::Instantiate(HudPrefab).IsValid())
 	{
-		Prompt = text;
-		if (Hint.IsValid())
-			Hint.GetUI().SetText(Prompt);
+		m_HudBrought = true;
+		hud = HUD::Find();
 	}
-	const int32_t crosshairState = usable ? 1 : 0;
-	if (Crosshair.IsValid() && crosshairState != m_CrosshairState)
-	{
-		m_CrosshairState = crosshairState;
-		Crosshair.GetUI().SetColor(usable ? glm::vec4(1.0f, 1.0f, 1.0f, 0.95f) : glm::vec4(1.0f, 1.0f, 1.0f, 0.45f));
-	}
+	if (hud)
+		hud->SetPrompt(Prompt, m_Usable);
+	m_PromptShown = hud || !HudPrefab || m_HudBrought;
 }
 
 void FirstPersonPlayer::GetEyeRay(glm::vec3& origin, glm::vec3& direction) const
@@ -390,8 +400,7 @@ void FirstPersonPlayer::GetEyeRay(glm::vec3& origin, glm::vec3& direction) const
 ST_SCRIPT_CLASS(FirstPersonPlayer)
 {
 	ST_SCRIPT_FIELD(Camera);
-	ST_SCRIPT_FIELD(Hint);
-	ST_SCRIPT_FIELD(Crosshair);
+	ST_SCRIPT_FIELD(HudPrefab);
 	ST_SCRIPT_FIELD(TakeOverView);
 	ST_SCRIPT_FIELD(WalkSpeed);
 	ST_SCRIPT_FIELD(RunSpeed);

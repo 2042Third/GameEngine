@@ -98,6 +98,17 @@ void Door::SetLocked(bool locked)
 	LockPending = true;
 }
 
+void Door::Restore(bool open, bool locked)
+{
+	Locked = false;
+	// Locked once it is shut, which it is at once unless it was saved on its way there.
+	LockPending = locked;
+	IsOpen = open && !locked;
+	ApplyLimits();
+	if (m_HingeEntity.IsValid())
+		Joint(m_HingeEntity).SetTarget(IsOpen ? OpenAngle : 0.0f);
+}
+
 void Door::FindHinge()
 {
 	m_HingeEntity = Hinge;

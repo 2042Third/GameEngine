@@ -43,16 +43,6 @@ namespace
 		const bool reduced = Graphics::GetPreset() == QualityPreset::High && Graphics::Get<std::string>("GlobalIllumination") == "Off";
 		return text + (reduced ? " without global illumination" : "") + ", recommended for this computer";
 	}
-
-	Entity FindLabel(Entity button)
-	{
-		for (const Entity child : button.GetChildren())
-		{
-			if (child.HasComponent("UIText"))
-				return child;
-		}
-		return Entity();
-	}
 }
 
 void SettingsMenu::OnCreate()
@@ -323,7 +313,7 @@ void SettingsMenu::ShowGraphics()
 void SettingsMenu::ShowGraphicsDefault()
 {
 	// Only without a choice of the player's the engine says which of the two it is; until then the name stays.
-	const Entity label = GraphicsRecommended.IsValid() && !IsGraphicsChosen() ? FindLabel(GraphicsRecommended) : Entity();
+	const Entity label = GraphicsRecommended.IsValid() && !IsGraphicsChosen() ? FirstPerson::FindLabel(GraphicsRecommended) : Entity();
 	if (label.IsValid())
 		label.GetUI().SetText(GetGraphicsSource() == GraphicsOptionSource::Recommended ? "Recommended" : "Default");
 }
@@ -351,7 +341,7 @@ void SettingsMenu::ShowSliderValues()
 
 void SettingsMenu::ShowBinding(Entity button, std::string_view action)
 {
-	const Entity label = button.IsValid() ? FindLabel(button) : Entity();
+	const Entity label = button.IsValid() ? FirstPerson::FindLabel(button) : Entity();
 	if (label.IsValid())
 		label.GetUI().SetText(std::string(GetActionTitle(action)) + ":  " + FirstPerson::GetControlName(action, false));
 }
@@ -366,7 +356,7 @@ void SettingsMenu::StartCapture(Entity button, std::string_view action)
 	m_CaptureAction = std::string(action);
 	m_CaptureButton = button;
 	m_CaptureLeft = CaptureSeconds;
-	if (const Entity label = FindLabel(button); label.IsValid())
+	if (const Entity label = FirstPerson::FindLabel(button); label.IsValid())
 		label.GetUI().SetText(std::string(GetActionTitle(action)) + ":  press a key...");
 	SetStatus("Press a key or mouse button for " + std::string(GetActionTitle(action)) + " (Esc cancels)");
 }

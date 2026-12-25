@@ -1,10 +1,11 @@
 // The pause menu, on the root of the "Pause Menu" prefab (its buttons send it their clicks): the Pause action (Esc or the
 // gamepad's Start) stops time (Time::SetTimeScale(0)) and shows the menu with the cursor free: Resume, Settings (the
-// settings menu in its place), Restart, Main Menu and Quit. Pause again, or the UI's Cancel (Esc or the gamepad's B),
-// closes the settings, then resumes with the cursor locked for mouse look. The main menu's demo cannot be paused (any
-// input ends it).
+// settings menu in its place), Restart, Main Menu and Quit; the last two save the game first where the level has a Save
+// Game. Pause again, or the UI's Cancel (Esc or the gamepad's B), closes the settings, then resumes with the cursor locked
+// for mouse look. The main menu's demo cannot be paused (any input ends it).
 
 #include "FirstPerson.h"
+#include "SaveGame.h"
 #include "SettingsMenu.h"
 
 using namespace Strata;
@@ -81,16 +82,24 @@ public:
 		}
 		else if (widget == MainMenuButton && MainMenuScene)
 		{
+			SaveBeforeLeaving();
 			Time::SetTimeScale(1.0f);
 			Log::Info("FirstPerson: back to the main menu");
 			Game::LoadScene(MainMenuScene);
 		}
 		else if (widget == QuitButton)
 		{
+			SaveBeforeLeaving();
 			Game::Quit(0);
 		}
 	}
 private:
+	void SaveBeforeLeaving()
+	{
+		if (SaveGame* game = SaveGame::Find())
+			game->Leave();
+	}
+
 	void Pause()
 	{
 		Paused = true;
