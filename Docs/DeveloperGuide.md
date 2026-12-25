@@ -3264,7 +3264,8 @@ controllers and an Animator's own `Clip` play clips without setups, so their eve
   asserts (`Animation.ClipSetup.Sweep` loads truncated and flipped documents).
 - **Measured tracks** (`AnimationEventTrack::Measured`; Foot, or ID moments) hold what the clip's feet do and follow it: `Bind`
   gives them the events of the facts the clip carries (`FollowClip`), so a new export moves them without a change of the
-  document. `clip.create` without `tracks` starts with both. A clip that carries no facts leaves them the events they were
+  document, and until the first mark the clip is in the phase of the last one, as it is without a setup (an event of the bound form only: the document's
+  track begins with its first mark). `clip.create` without `tracks` starts with both. A clip that carries no facts leaves them the events they were
   stored with. `ClipSetupEdit` reads documents with their tracks as they follow, and `SetData` ends the following of a
   track whose events somebody changed: what a hand did is never overwritten. Documents with a measured track are version 2; all
   others stay version 1, which older engines read.

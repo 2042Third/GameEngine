@@ -255,7 +255,10 @@ TEST_SUITE("Animation.ClipSetup")
 		CHECK(bound->GetTracks()[1].Events == made[1].Events);
 		CHECK(bound->GetTracks()[2] == sounds);
 		CHECK(bound->GetSyncTrack().GetEventCount() == 3);
-		CHECK(Sample(*bound, 0.25f, 0.1f) == Names { "LeftFootDown", "Footstep" });
+		CHECK(Sample(*bound, 0.35f, 0.1f) == Names { "LeftFootDown" });
+		CHECK(Sample(*bound, 0.25f, 0.1f) == Names { "RightFootDown", "LeftFootDown", "Footstep" });
+		// Before the first mark it stands on the foot of the last one, as the clip does without a setup.
+		CHECK(Sample(*bound, 0.05f, 0.1f) == Names { "RightFootDown" });
 		// Once somebody changed them they are theirs.
 		data.Tracks[0].Measured = false;
 		data.Tracks[1].Measured = false;

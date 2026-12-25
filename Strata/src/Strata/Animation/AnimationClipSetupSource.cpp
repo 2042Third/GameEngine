@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <array>
+#include <utility>
+#include <vector>
 
 // The clip source half of AnimationClipSetup: its bound form and event sampling (the document half is in
 // AnimationClipSetup.cpp).
@@ -36,7 +38,21 @@ namespace Strata
 		bound->m_Clip = std::move(clip);
 		if (const ClipFacts* facts = bound->m_Clip->GetFacts())
 			FollowClip(bound->m_Data, *facts, bound->m_Clip->GetDuration());
-		bound->m_Events = AnimationClipEventList(bound->m_Data.Tracks, bound->m_Clip->GetDuration());
+		// A measured track begins with its first mark: until then the clip is in the phase that began before its end, as it is
+		// without a setup (AnimationClip::SetFacts).
+		std::vector<AnimationEventTrack> tracks = bound->m_Data.Tracks;
+		for (const AnimationEventTrack& track : bound->m_Data.Tracks)
+		{
+			if (!track.Measured || track.Type != AnimationEventType::Foot || track.Events.empty() || !(track.Events.front().StartTime > 0.0f))
+				continue;
+			AnimationEventTrack before;
+			before.Name = "Feet Before";
+			before.Type = AnimationEventType::Foot;
+			before.Kind = AnimationEventTrackKind::Duration;
+			before.Events.push_back(AnimationClipEvent { .Duration = track.Events.front().StartTime, .Foot = track.Events.back().Foot });
+			tracks.push_back(std::move(before));
+		}
+		bound->m_Events = AnimationClipEventList(tracks, bound->m_Clip->GetDuration());
 		return bound;
 	}
 
