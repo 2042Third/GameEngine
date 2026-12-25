@@ -691,6 +691,7 @@ Game::SetResolution(1920, 1080);               // Pixels; false outside 1 to 163
 Game::SetVSync(false);
 glm::uvec2 size = Game::GetWindowSize();       // What the game renders at now
 std::string title = Game::GetTitle();          // The project's title (its name without one): what a main menu writes
+bool here = Game::IsFocused();                 // False while the player is in another program: pause, or turn sound down
 AssetHandle level = Game::GetScene();          // The running scene's asset: what a save keeps for Game::LoadScene
 
 Game::WriteSaveFile("Slot 1", "level=3;score=1200");     // Text or std::span<const uint8_t>; replaces the file whole
@@ -698,6 +699,10 @@ std::optional<std::string> slot = Game::ReadSaveText("Slot 1"); // Nothing when 
 std::vector<std::string> slots = Game::ListSaveFiles();  // Sorted names
 Game::DeleteSaveFile("Slot 1");
 ```
+
+`Game::IsFocused` is the focus of the window the game runs in: in play mode the editor's own window, so a click in the
+Inspector is no loss; a headless game is always focused. Pause when it turns false, not while it is false, so that a game
+started behind other windows runs (the First Person kit's `PauseMenu`); `input.focus {"focused": false}` tests it.
 
 Window requests apply after the frame in an exported game; the editor's play mode only records them (`editor.status
 {"sections": ["game"]}`, a notice over the Game view, whose "Game's request" resolution renders at it), its own window stays. Saves go to `<user data>/<Game>/Saves` in an exported

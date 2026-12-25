@@ -119,6 +119,16 @@ namespace Strata
 			return glm::uvec2(size[0], size[1]);
 		}
 
+		// Whether the player is in the game: false while another program has the focus (they switched away from it), when a
+		// game may pause or turn its sound down. The game goes on running meanwhile, without input. In the editor it is the
+		// editor's window that counts, not the Game view, so tuning a playing game in the Inspector is no loss. True for a game
+		// without a window (headless) and with engines that predate it.
+		static bool IsFocused()
+		{
+			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(IsGameFocused);
+			return !host || host->IsGameFocused(Detail::GetContext());
+		}
+
 		// Save files: named blobs in the game's save directory (an exported game: <user data>/<Game>/Saves; the editor:
 		// <project>/.strata/Saves). Names are 1 to 64 ASCII letters, digits, spaces, '-', '_' and '.' (not at the start or end),
 		// without "..": "Slot 1", "settings.json". A write replaces the file whole (never half written; at most 64 MiB). The

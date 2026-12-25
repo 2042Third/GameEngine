@@ -2332,6 +2332,18 @@ namespace Strata
 			});
 		}
 
+		bool HostIsGameFocused(StrataScriptContext* context)
+		{
+			return HostCall("IsGameFocused", true, [&]()
+			{
+				if (!ResolveContext(context, "IsGameFocused"))
+					return true;
+				// A program without a window service (a tool running the scene) has none to leave.
+				IGameWindow* window = EngineServices::Get<IGameWindow>();
+				return !window || window->GetState().Focused;
+			});
+		}
+
 		// The game's save directory, reporting when the program running the game keeps no save files.
 		std::optional<std::filesystem::path> RequireSaveDirectory(ScriptSystem& system, const char* function)
 		{
@@ -4406,7 +4418,8 @@ namespace Strata
 	X(GetRunningScene) \
 	X(AudioSetGroupVolume) \
 	X(AudioGetGroupVolume) \
-	X(AudioPlayOneShotInGroup)
+	X(AudioPlayOneShotInGroup) \
+	X(IsGameFocused)
 
 		struct HostFunctionEntry
 		{

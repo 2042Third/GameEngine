@@ -860,6 +860,7 @@ input.gamepadAxis {"axis": "LeftY", "value": 1}           # stick up, held until
 input.gamepadAxis {"axis": "RightTrigger", "value": 1, "steps": 30} # 30 fixed steps, then back to rest
 input.action      {"action": "Gameplay/Jump"}             # an input action, whatever its bindings; mode tap|press|release
 input.action      {"action": "Move", "mode": "press", "value": [0, 1]} # a Vector2's value (an Axis' [x, 0]), until released
+input.focus       {"focused": false}                      # the player switches to another program; true: comes back
 input.state       {}                                      # what simulated input holds; input.releaseAll lets go of it
 input.click       {"entity": "<button id>"}               # a UI element where the player sees it: clicked, events
 input.type        {"text": "Player 1"}                    # typed text (Input::GetTypedText), UTF-8, at most 1,024 bytes

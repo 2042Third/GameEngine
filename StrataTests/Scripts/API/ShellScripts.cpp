@@ -109,9 +109,11 @@ public:
 	bool Done = false;
 	// Asks again every frame after the first, like a settings menu that applies what it shows.
 	bool EveryFrame = false;
+	bool Focused = false; // Game::IsFocused in the last update
 
 	void OnUpdate(float) override
 	{
+		Focused = Game::IsFocused();
 		if (Done)
 		{
 			if (EveryFrame)
@@ -142,7 +144,9 @@ public:
 		Detail::s_Host = &older;
 		const bool olderMode = Game::SetWindowMode(WindowMode::Borderless);
 		const glm::uvec2 olderSize = Game::GetWindowSize();
+		const bool olderFocus = Game::IsFocused();
 		Detail::s_Host = host;
+		Expect(olderFocus, "with an engine without the function the player is always in the game");
 		Expect(!olderMode && olderSize == glm::uvec2(0), "an engine without the functions changes nothing");
 	}
 };
@@ -155,6 +159,7 @@ ST_SCRIPT_CLASS(WindowRequests)
 	ST_SCRIPT_FIELD(Width);
 	ST_SCRIPT_FIELD(Height);
 	ST_SCRIPT_FIELD(VSync);
+	ST_SCRIPT_FIELD(Focused);
 	ST_SCRIPT_FIELD(Accepted);
 	ST_SCRIPT_FIELD(Size);
 	ST_SCRIPT_FIELD(Done);

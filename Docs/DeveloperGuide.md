@@ -2398,10 +2398,12 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   editor or test translation unit includes the SDK's C++ headers (`Architecture.ScriptSDK`).
 - The game's shell belongs to the program running it, through engine services (`Core/EngineServices.h`, provided while it
   runs the game with `EngineServices::ScopedProvider`): `Game::SetWindowMode`, `SetResolution`, `SetVSync` and
-  `GetWindowSize` go to `IGameWindow` (StrataRuntime's `GameWindowService` applies them after the frame; the editor's
+  `GetWindowSize` and `IsFocused` go to `IGameWindow` (StrataRuntime's `GameWindowService` applies them after the frame; the editor's
   `EditorGameWindow` only records them for `editor.status` and the Game view's notice), save files (`Game::WriteSaveFile`,
   `ReadSaveFile`/`ReadSaveText`, `DeleteSaveFile`, `ListSaveFiles`) to `IGameSaves` (`<user data>/<Game>/Saves` in a
-  shipped game, `<project>/.strata/Saves` in the editor). Save names are checked in the engine before any path is formed
+  shipped game, `<project>/.strata/Saves` in the editor). `Game::IsFocused` is the focus of the window the game runs in:
+  in play mode the editor's, not the Game view's, so that tuning a playing game in the Inspector does not pause it, and
+  what `input.focus` says until play stops (`EditorGameWindow::SetSimulatedFocus`); true without a window. Save names are checked in the engine before any path is formed
   (`SaveFiles::ValidateName`: no separators, no "..", no device names) and writes are atomic. `Game::GetTitle` reads the
   title from `IGameTitle` (the manifest's, or the open project's; empty where nothing provides one), and `Game::GetScene`
   is the running scene's `Scene::GetSourceAsset`. Code that runs a game in-process (tests, tools) provides the window,
@@ -7005,6 +7007,7 @@ that changed. The person's side is [AnimateInBlender.md](Manual/AnimateInBlender
   seconds, wait}`, `input.mouseMove {position, wait}` (pixels from the Game view's top-left corner), `input.scroll {delta,
   wait}`, `input.gamepadButton {gamepad, button, action, steps | seconds, wait}`, `input.gamepadAxis {gamepad, axis, value,
   steps | seconds, wait}` (a value holds until replaced, `null` or for its duration; clamped to the axis' range),
+  `input.focus {focused}` (the player leaves the game for another program, or comes back: `Game::IsFocused`),
   `input.releaseAll {wait}` and `input.state` (also every hold with the fixed steps it covers). Keys, buttons and gamepad
   controls are named like the `Key::`/`Mouse::`/`GamepadButton::`/`GamepadAxis::` constants (`InputNames`, ignoring
   case); a gamepad simulated input used counts as connected until play stops. The commands feed the engine's virtual

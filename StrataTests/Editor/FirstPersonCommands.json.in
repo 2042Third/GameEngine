@@ -310,6 +310,15 @@
 	{"command": "script.get", "parameters": {"entity": {"$ref": "pauseMenu"}, "class": "PauseMenu"}, "expect": {"/scripts/0/fields/Paused": {"equals": false}, "/scripts/0/fields/TimeScale": {"equals": 1}}, "until": {"steps": 10}},
 	{"command": "editor.status", "parameters": {"sections": ["game"]}, "expect": {"/game/cursor": {"equals": "locked"}}},
 
+	{"command": "input.focus", "parameters": {"focused": false}},
+	{"command": "script.get", "parameters": {"entity": {"$ref": "pauseMenu"}, "class": "PauseMenu"}, "expect": {"/scripts/0/fields/Paused": {"equals": true}, "/scripts/0/fields/Pauses": {"equals": 2}, "/scripts/0/fields/TimeScale": {"equals": 0}}, "until": {"steps": 10}},
+	{"command": "entity.get", "parameters": {"entity": {"$ref": "pausePanel"}}, "expect": {"/active": {"equals": true}}},
+	{"command": "input.click", "parameters": {"entity": {"$ref": "resume"}}},
+	{"command": "script.get", "parameters": {"entity": {"$ref": "pauseMenu"}, "class": "PauseMenu"}, "expect": {"/scripts/0/fields/Paused": {"equals": false}}, "until": {"steps": 10}},
+	{"command": "input.focus", "parameters": {"focused": true}},
+	{"command": "input.key", "parameters": {"key": "F9", "steps": 5}},
+	{"command": "script.get", "parameters": {"entity": {"$ref": "pauseMenu"}, "class": "PauseMenu"}, "expect": {"/scripts/0/fields/Paused": {"equals": false}, "/scripts/0/fields/Pauses": {"equals": 2}}},
+
 	{"command": "play.pause", "parameters": {"paused": true}},
 	{"command": "play.step", "parameters": {"steps": 2}},
 	{"command": "script.setField", "parameters": {"entity": {"$ref": "player"}, "class": "FirstPersonPlayer", "field": "Yaw", "value": 0}},

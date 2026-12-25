@@ -261,6 +261,39 @@ TEST_SUITE("Scripting.Game")
 		Input::SetViewport({ 0.0f, 0.0f }, { 0.0f, 0.0f });
 	}
 
+	TEST_CASE("input.focus has the player leave the game and come back, until input.releaseAll or play stops")
+	{
+		Input::Reset();
+		ShellHarness harness;
+		CHECK(harness.Fail("input.focus", { { "focused", false } }).ErrorKind == EditorCommandError::Failed); // No game runs
+		const std::string script = harness.AddScript("Window", "WindowRequests", nlohmann::json::object());
+		harness.Run("play.start");
+		harness.Frame();
+		CHECK(harness.Field<bool>(script, "WindowRequests", "Focused"));
+		CHECK(harness.Run("input.state")["focused"] == true);
+		CHECK(harness.Fail("input.focus", nlohmann::json::object()).ErrorKind == EditorCommandError::InvalidParameters);
+
+		CHECK(harness.Run("input.focus", { { "focused", false } })["focused"] == false);
+		harness.Frame();
+		CHECK_FALSE(harness.Field<bool>(script, "WindowRequests", "Focused"));
+		CHECK(harness.Run("input.state")["focused"] == false);
+		CHECK(Input::IsWindowFocused()); // The editor's own window keeps its focus
+
+		harness.Run("input.focus", { { "focused", true } });
+		harness.Frame();
+		CHECK(harness.Field<bool>(script, "WindowRequests", "Focused"));
+		// A tool plays a game whose window lies behind others as if the player were in it.
+		Input::SetWindowFocused(false);
+		CHECK(harness.Run("input.state")["focused"] == true);
+		harness.Run("input.releaseAll", { { "wait", false } });
+		CHECK(harness.Run("input.state")["focused"] == false);
+		Input::SetWindowFocused(true);
+
+		harness.Run("input.focus", { { "focused", false } });
+		harness.Run("play.stop");
+		CHECK(harness.Context.GetGameWindow().GetState().Focused);
+	}
+
 	TEST_CASE("The game's window is the Game view's image in pixels, else the input viewport")
 	{
 		Input::Reset();
@@ -273,6 +306,15 @@ TEST_SUITE("Scripting.Game")
 		CHECK(state.Width == 1024);
 		CHECK(state.Height == 576);
 		CHECK(state.ContentScale == 2.0f);
+		// The player is in the game while they are in the editor: its window's focus counts, not the Game view's.
+		CHECK(state.Focused);
+		Input::SetEnabled(false);
+		CHECK(window.GetState().Focused);
+		Input::SetEnabled(true);
+		Input::SetWindowFocused(false);
+		CHECK_FALSE(window.GetState().Focused);
+		Input::SetWindowFocused(true);
+		CHECK(window.GetState().Focused);
 		Input::SetViewport({ 0.0f, 0.0f }, { 512.0f, 288.0f });
 		CHECK(window.GetState().Height == 288);
 		Input::Reset();

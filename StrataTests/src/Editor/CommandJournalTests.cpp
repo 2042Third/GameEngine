@@ -164,7 +164,7 @@ namespace
 		"camera.focus", "camera.set",
 		"editor.activity.export", "editor.quit", "editor.removeRecentProject",
 		"graphics.resetPlayerOptions",
-		"input.action", "input.click", "input.gamepadAxis", "input.gamepadButton", "input.key", "input.mouseButton", "input.mouseMove",
+		"input.action", "input.click", "input.focus", "input.gamepadAxis", "input.gamepadButton", "input.key", "input.mouseButton", "input.mouseMove",
 		"input.releaseAll", "input.scroll", "input.sequence", "input.type",
 		"inputActions.resetPlayerBindings",
 		"physics.breakJoint", "physics.repairJoint", "physics.setDetailedStats",

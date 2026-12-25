@@ -50,6 +50,17 @@ public:
 		if (FirstPerson::IsDemo())
 			return;
 		// Esc is both Pause and Cancel: one press is one step back.
+		// The player switched to another program: the game waits for them. Only leaving counts, so a game started behind
+		// other windows runs (and one resumed there by a tool stays resumed).
+		const bool focused = Game::IsFocused();
+		const bool left = m_WasFocused && !focused;
+		m_WasFocused = focused;
+		if (left && !Paused)
+		{
+			Pause();
+			TimeScale = Time::GetTimeScale();
+			return;
+		}
 		const bool back = Input::IsActionPressed(FirstPerson::c_PauseAction) || (Paused && UI::IsActionPressed(UIAction::Cancel));
 		if (!back)
 			return;
@@ -165,6 +176,7 @@ private:
 		Log::Info("FirstPerson: resumed");
 	}
 
+	bool m_WasFocused = false;       // Game::IsFocused in the last update
 	Entity m_LeavesUnsaved;          // The button that leaves although the game could not be saved: the player was told
 };
 

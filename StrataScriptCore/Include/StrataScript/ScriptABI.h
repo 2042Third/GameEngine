@@ -1016,6 +1016,12 @@ extern "C"
 		float (*AudioGetGroupVolume)(StrataScriptContext* context, uint32_t group);
 		bool (*AudioPlayOneShotInGroup)(StrataScriptContext* context, StrataScriptAssetHandle clip, const float position[3], float volume, float pitch, uint32_t group);
 
+		/*
+		 * The game's window (added after AudioPlayOneShotInGroup, ABI version 1: check ST_SCRIPT_HAS_MEMBER before use).
+		 * IsGameFocused: whether the window the game runs in has the system's focus; true for a game without a window.
+		 */
+		bool (*IsGameFocused)(StrataScriptContext* context);
+
 		/* New functions are appended here (see the compatibility rules above). */
 	} StrataScriptHostAPI;
 

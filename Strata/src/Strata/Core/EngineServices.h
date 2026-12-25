@@ -93,6 +93,9 @@ namespace Strata
 		// The display's scale of the game's pixels for people: 1 at 96 DPI, 2 on a Retina display (what UI scaled to a
 		// physical size multiplies by: UICanvas ConstantPhysicalSize). 1 without a window.
 		float ContentScale = 1.0f;
+		// The window has the system's focus: the player is in this program, not in another. In the editor, the editor's window
+		// (a click on another of its panels is no loss). True without a window, which nobody can leave.
+		bool Focused = true;
 	};
 
 	// The window a game runs in, for the game's display options (scripts' Game::SetWindowMode, SetResolution, SetVSync,
