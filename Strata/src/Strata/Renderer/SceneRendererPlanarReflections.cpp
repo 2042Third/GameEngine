@@ -137,21 +137,25 @@ namespace Strata
 
 	bool SceneRenderer::EnsurePlanarViews(uint32_t count, bool decals)
 	{
-		// Renderers of single images need theirs in this frame. The others spread the work: one renderer a frame, its pipelines
-		// compiled on workers.
+		// Renderers of single images need theirs in this frame. The others spread the work: a renderer in one frame, its targets and
+		// its first picture in the next, its pipelines compiled on workers.
 		const bool atOnce = !m_Specification.SpreadLightingUpdates;
+		const SceneRenderer* made = nullptr;
 		while (m_PlanarViews.size() < count)
 		{
 			PlanarView view;
 			view.Renderer = CreateScope<SceneRenderer>(SceneRendererSpecification::ForReflection(m_Specification));
 			m_PlanarViews.push_back(std::move(view));
 			if (!atOnce)
+			{
+				made = m_PlanarViews.back().Renderer.get();
 				break;
+			}
 		}
 		// New ones, and those whose targets a hidden view let go; a drawn one takes its plane's size (RenderPlanarView).
 		for (PlanarView& view : m_PlanarViews)
 		{
-			if (view.Renderer->GetViewportSize().x > 0)
+			if (view.Renderer->GetViewportSize().x > 0 || view.Renderer.get() == made)
 				continue;
 			const glm::uvec2 size = PlanarReflectionOrder::GetViewSize(m_ViewportSize, m_Specification.PlanarReflectionScale);
 			view.Renderer->SetViewportSize(size.x, size.y);
@@ -213,6 +217,8 @@ namespace Strata
 		PlanarView* free = nullptr;
 		for (PlanarView& view : m_PlanarViews)
 		{
+			if (view.Renderer->GetViewportSize().x == 0)
+				continue; // Made in this frame: its targets come in the next
 			if (view.Entity == entity)
 				return &view;
 			// A plane keeps its view while nothing else needs it, so that one that comes back finds its shadows and history. Of those
@@ -513,6 +519,8 @@ namespace Strata
 			if (planarView.Renderer->GetRenderCount() > 0 || !m_Specification.SpreadLightingUpdates)
 				continue;
 			m_PlanarReflectionsReady = false;
+			if (planarView.Renderer->GetViewportSize().x == 0)
+				continue; // In the next frame, with its targets
 			for (size_t index = 0; index < m_PlanarReflections.size(); index++)
 			{
 				PlanarReflection unseen = m_PlanarReflections[index];

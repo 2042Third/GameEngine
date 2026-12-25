@@ -228,6 +228,7 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Views")
 		ScopedJobSystem jobs(2, 1);
 		Corridor corridor;
 		Scene& scene = *corridor.Contents;
+		const glm::vec2 size = corridor.Left.GetComponent<PlanarReflectionComponent>().Size;
 		corridor.Left.GetComponent<PlanarReflectionComponent>().Size = glm::vec2(0.0f);
 		SceneRenderer renderer(MovingSpecification(2));
 		renderer.SetViewportSize(c_Size, c_Size);
@@ -238,6 +239,18 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Views")
 		CHECK(FindReflection(renderer, corridor.Left).State == PlanarState::NoArea);
 		CHECK(FindReflection(renderer, corridor.Right).State == PlanarState::Drawn);
 
+		// With one it gets a view: its renderer in this frame, its targets and picture in the next. The other mirror shows meanwhile.
+		corridor.Left.GetComponent<PlanarReflectionComponent>().Size = size;
+		REQUIRE(renderer.Render(scene, corridor.Camera, nullptr, options));
+		CHECK(renderer.GetStats().PlanarViews == 2);
+		CHECK(!renderer.ArePlanarReflectionsReady());
+		CHECK(FindReflection(renderer, corridor.Left).State == PlanarState::Preparing);
+		CHECK(FindReflection(renderer, corridor.Right).State == PlanarState::Drawn);
+		REQUIRE(renderer.Render(scene, corridor.Camera, nullptr, options));
+		CHECK(FindReflection(renderer, corridor.Left).State == PlanarState::Drawn);
+		CHECK(FindReflection(renderer, corridor.Right).State == PlanarState::Drawn);
+
+		corridor.Left.GetComponent<PlanarReflectionComponent>().Size = glm::vec2(0.0f);
 		corridor.Right.GetComponent<PlanarReflectionComponent>().Size = glm::vec2(1.0f, 0.0f);
 		SceneRenderer none(MovingSpecification(2));
 		none.SetViewportSize(c_Size, c_Size);
