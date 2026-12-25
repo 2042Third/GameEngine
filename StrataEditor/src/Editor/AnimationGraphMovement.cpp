@@ -10,7 +10,10 @@
 #include <Strata/Animation/Graph/ClipNode.h>
 #include <Strata/Animation/Graph/FloatNodes.h>
 #include <Strata/Animation/Graph/ParameterNodes.h>
+#include <Strata/Animation/Graph/StateConditionNodes.h>
+#include <Strata/Animation/RootMotion.h>
 #include <Strata/Animation/Skeleton.h>
+#include <Strata/Animation/SyncTrack.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Reflection/PropertyJson.h>
@@ -107,6 +110,30 @@ namespace Strata
 			return lengths > 0.0f ? glm::dot(a, b) / lengths : -1.0f;
 		}
 
+		// Whether the root joint ends a clip somewhere else over the ground than it starts, by a fair part of the figure's size.
+		bool Travels(const AnimationClip& clip, const Skeleton& skeleton)
+		{
+			constexpr float c_LeastTravel = 0.1f; // Of the figure's size
+			const JointIndex root = skeleton.GetRootMotionJoint();
+			if (root == c_NoJoint)
+				return false;
+			std::vector<glm::mat4> model(skeleton.GetJointCount());
+			skeleton.ComputeModelTransforms(skeleton.GetRestPose(), model);
+			glm::vec3 low(model.front()[3]);
+			glm::vec3 high = low;
+			for (const glm::mat4& joint : model)
+			{
+				low = glm::min(low, glm::vec3(joint[3]));
+				high = glm::max(high, glm::vec3(joint[3]));
+			}
+			const glm::vec3 size = high - low;
+			const AnimationClipBinding binding = clip.Bind(skeleton);
+			const RootMotionSetup setup = RootMotionSetup::Create(skeleton);
+			const glm::vec3 travel = RootMotionMath::Sample(clip, binding, skeleton, setup, clip.GetDuration()).Position
+				- RootMotionMath::Sample(clip, binding, skeleton, setup, 0.0f).Position;
+			return glm::length(glm::vec2(travel.x, travel.z)) > c_LeastTravel * std::max({ size.x, size.y, size.z });
+		}
+
 		// One source of the blend being made.
 		struct Source
 		{
@@ -140,18 +167,30 @@ namespace Strata
 			{
 				if (m_Request.Clips.empty())
 					return Refuse("Name at least one clip");
+				std::vector<const Clip*> all;
+				for (const Clip& clip : m_Request.Clips)
+					all.push_back(&clip);
+				if (m_Request.Idle)
+					all.push_back(&*m_Request.Idle);
+				for (const Clip& clip : m_Request.Actions)
+					all.push_back(&clip);
+				for (const Clip* clip : all)
+				{
+					if (!clip->UnknownJoints.empty() && clip->UnknownJoints.size() * 2 > clip->JointCount)
+						return Refuse(fmt::format("'{}' is for another model: it moves {}, which the character does not have", clip->Name, ListNames(clip->UnknownJoints)));
+				}
 				for (size_t index = 0; index < m_Request.Clips.size(); index++)
 				{
 					const Clip& clip = m_Request.Clips[index];
-					if (!clip.UnknownJoints.empty() && clip.UnknownJoints.size() * 2 > clip.JointCount)
-						return Refuse(fmt::format("'{}' is for another model: it moves {}, which the character does not have", clip.Name, ListNames(clip.UnknownJoints)));
 					if (!clip.Facts)
 						return Refuse(fmt::format("'{}' has no steps to move with. {}", clip.Name, clip.Reason));
 					if (std::any_of(m_Request.Clips.begin(), m_Request.Clips.begin() + static_cast<std::ptrdiff_t>(index), [&](const Clip& other) { return other.Asset == clip.Asset; }))
 						return Refuse(fmt::format("'{}' is named twice", clip.Name));
 				}
+				if (m_Request.Start && (m_Data.GetNodeCount() > 0 || !m_Data.StateMachines.empty()))
+					return Refuse("The graph has nodes already: start with an empty one, or put the clips into this one with animgraph.useClip");
 				std::optional<Target> target;
-				if (!FindTarget(target))
+				if (!m_Request.Start && !FindTarget(target))
 					return Refuse(m_Error);
 				if (target)
 				{
@@ -162,7 +201,9 @@ namespace Strata
 				{
 					return Refuse(m_Error);
 				}
-				NoteJointsAndTurning();
+				if (!AddActions())
+					return Refuse(m_Error);
+				NoteJointsAndTurning(all);
 
 				EditResult result;
 				AnimationGraphProblem problem;
@@ -177,6 +218,8 @@ namespace Strata
 					{ "parameters", { { "side", m_Side }, { "forward", m_Forward } } }, { "notes", std::move(m_Notes) }, { "details", std::move(m_Details) } };
 				if (!m_Script.empty())
 					result.Value["script"] = m_Script;
+				if (m_Request.Start)
+					result.Value["actions"] = std::move(m_AddedActions);
 				result.Data = std::move(m_Data);
 				return result;
 			}
@@ -219,14 +262,29 @@ namespace Strata
 			}
 
 			// What holds for the clips asked for wherever they went.
-			void NoteJointsAndTurning()
+			void NoteJointsAndTurning(const std::vector<const Clip*>& all)
 			{
+				for (const Clip* clip : all)
+				{
+					if (!clip->UnknownJoints.empty())
+						m_Notes.push_back(fmt::format("'{}' also moves {}, which the character does not have: that part of it does not show", clip->Name, ListNames(clip->UnknownJoints)));
+				}
+				std::vector<std::string> travelling;
+				for (const Clip* clip : m_Request.Start ? all : std::vector<const Clip*>())
+				{
+					if (clip->Travels)
+						travelling.push_back("'" + clip->Name + "'");
+				}
+				if (!travelling.empty())
+				{
+					const bool one = travelling.size() == 1;
+					m_Notes.push_back(fmt::format("{} {} the character along by {}: it goes twice as far as its script moves it. Turn on Apply Root Motion on its Animator, "
+						"or export the {} on the spot (\"In Place\")", ListNames(travelling), one ? "carries" : "carry", one ? "itself" : "themselves", one ? "clip" : "clips"));
+				}
 				std::vector<std::string> aside;
 				for (const Clip& clip : m_Request.Clips)
 				{
-					if (!clip.UnknownJoints.empty())
-						m_Notes.push_back(fmt::format("'{}' also moves {}, which the character does not have: that part of it does not show", clip.Name, ListNames(clip.UnknownJoints)));
-					if (!GoesAhead(AnimationGraphMovement::GetBlendPoint(clip.Facts->GroundVelocity, 1.0f)))
+					if (!GoesAhead(GetWay(clip)))
 						aside.push_back("'" + clip.Name + "'");
 				}
 				if (!aside.empty() && m_Request.Strafes)
@@ -410,7 +468,7 @@ namespace Strata
 					return Fail("The blend has no room for more clips");
 				for (const Source& source : target.Sources)
 				{
-					if (source.Used.Facts && (source.Used.SyncEvents.empty() || source.Used.SyncEvents.size() % 4 != 0))
+					if (source.Used.Facts && !source.Used.Guessed && (source.Used.SyncEvents.empty() || source.Used.SyncEvents.size() % 4 != 0))
 					{
 						m_Notes.push_back(fmt::format("The feet of '{}' do not keep step with the other clips: open it, Set Up Events, and mark there when its feet land and pass",
 							source.Used.Name));
@@ -428,7 +486,7 @@ namespace Strata
 			{
 				const Clip& clip = source.Used;
 				const float own = clip.Facts->GetGroundSpeed() * m_Scale;
-				const glm::vec2 way = AnimationGraphMovement::GetBlendPoint(clip.Facts->GroundVelocity, 1.0f);
+				const glm::vec2 way = GetWay(clip);
 				const auto getOwnPace = [this](const Source& other) { return other.Used.Facts->GetGroundSpeed() * m_Scale; };
 				const Source* slower = nullptr;
 				const Source* faster = nullptr;
@@ -451,7 +509,7 @@ namespace Strata
 						source.Point = other.Point;
 						return true;
 					}
-					if (CompareDirections(AnimationGraphMovement::GetBlendPoint(other.Used.Facts->GroundVelocity, 1.0f), way) < std::cos(glm::radians(c_SameWayDegrees)))
+					if (CompareDirections(GetWay(other.Used), way) < std::cos(glm::radians(c_SameWayDegrees)))
 						continue;
 					sameWay = &other;
 					sameWayCount++;
@@ -490,8 +548,15 @@ namespace Strata
 					ShortStride& stride = alike != m_ShortStrides.end() ? *alike : m_ShortStrides.emplace_back(ShortStride { {}, own });
 					stride.Clips.push_back(fmt::format("'{}'", clip.Name));
 				}
-				source.Point = AnimationGraphMovement::GetBlendPoint(clip.Facts->GroundVelocity, placed);
+				// GetBlendPoint takes a velocity over the ground, whose x is to the character's left.
+				source.Point = AnimationGraphMovement::GetBlendPoint(glm::vec2(-way.x, way.y), placed);
 				return true;
+			}
+
+			// The direction in the blend of a clip with steps.
+			static glm::vec2 GetWay(const Clip& clip)
+			{
+				return clip.Way ? *clip.Way : AnimationGraphMovement::GetBlendPoint(clip.Facts->GroundVelocity, 1.0f);
 			}
 
 			// What is alike for a clip and its mirror image, said once for both.
@@ -556,7 +621,9 @@ namespace Strata
 					missing.emplace_back(direction.Name);
 					sides += direction.Way.x != 0.0f ? 1 : 0;
 				}
-				if (!missing.empty())
+				// A character that turns to where it walks needs one direction only.
+				const bool turns = m_Request.Start && std::none_of(target.Sources.begin(), target.Sources.end(), [](const Source& source) { return source.Used.Facts && !GoesAhead(source.Point); });
+				if (!missing.empty() && !turns)
 				{
 					m_Notes.push_back(fmt::format("Nothing steps {} yet, so the character glides there. Use a clip for it too{}", ListNames(missing),
 						sides == 1 ? " (for the other side the mirror image of a clip will do)" : ""));
@@ -820,6 +887,8 @@ namespace Strata
 				m_StateGraph = target.Graph;
 				if (!Place(target, m_Request.CharacterScale))
 					return false;
+				if (m_Request.Idle)
+					AddIdle(target, *m_Request.Idle);
 				// A blend for a single clip too: the next one joins it.
 				target.Blend = AddNode(m_Data.Graphs[target.Graph], "Movement", c_BlendByDirection);
 				SetProperty(FindNode(m_Data.Graphs[target.Graph], target.Blend), "KeepStepPace", true);
@@ -830,6 +899,119 @@ namespace Strata
 				LinkMotion(flow, m_Forward, target.Blend, "Y", c_FollowTime);
 				flow.Links.push_back(AnimationGraphLink { target.Blend, std::string(AnimationGraphData::c_ResultNode), std::string(AnimationGraphData::c_RootResult) });
 				Rebuild(target);
+				return true;
+			}
+
+			// The pose in the center, whose own steps, if it has any, count for nothing there.
+			void AddIdle(Target& target, const Clip& idle)
+			{
+				AnimationFlowGraph& graph = m_Data.Graphs[target.Graph];
+				Source source;
+				source.Used = idle;
+				source.Used.Facts = nullptr;
+				source.Node = AddNode(graph, idle.Name + "Clip", ClipNode::c_TypeName);
+				AnimationGraphNode* node = FindNode(graph, source.Node);
+				SetProperty(node, "Clip", idle.Asset);
+				if (node)
+					node->Name = idle.Name;
+				target.Sources.insert(target.Sources.begin(), std::move(source));
+			}
+
+			// Ends a transition's graph in a node that says when it fires.
+			std::string AddCondition(AnimationGraphTransition& transition, uint32_t machine, std::string_view id, std::string_view type)
+			{
+				transition.Graph = static_cast<uint32_t>(m_Data.Graphs.size());
+				AnimationFlowGraph& graph = m_Data.Graphs.emplace_back();
+				graph.Role = AnimationGraphRole::Transition;
+				graph.StateMachine = static_cast<int32_t>(machine);
+				graph.ResultPosition = glm::vec2(320.0f, 0.0f);
+				const std::string node = AddNode(graph, id, type);
+				graph.Links.push_back(AnimationGraphLink { node, std::string(AnimationGraphData::c_ResultNode), "Condition" });
+				Tidy(graph, transition.Graph);
+				return node;
+			}
+
+			// What the character does once when a trigger is set, over its whole body: out of any state, and back to the clips' state.
+			bool AddActions()
+			{
+				if (m_Request.Actions.empty())
+					return true;
+				constexpr float c_LongestFade = 0.2f; // Seconds
+				constexpr float c_FadePart = 0.25f;   // Of the clip, at most
+				constexpr float c_LeastDuration = 0.05f;
+				AnimationStateMachine& machine = m_Data.StateMachines.front();
+				const AnimationNodeDescriptor* descriptor = m_Registry.Find(c_StateMachine);
+				const std::string moving = machine.EntryState;
+				for (const Clip& clip : m_Request.Actions)
+				{
+					if (clip.Duration < c_LeastDuration)
+						return Fail(fmt::format("'{}' is a single pose, not something to do once", clip.Name));
+					AnimationGraphState state;
+					state.Name = clip.Name;
+					for (int number = 2; std::any_of(machine.States.begin(), machine.States.end(), [&state](const AnimationGraphState& other) { return other.Name == state.Name; }); number++)
+						state.Name = fmt::format("{}{}", clip.Name, number);
+					state.Id = AnimationGraphEdit::MakeUniqueId(m_Data, state.Name);
+					if (!descriptor || !AnimationGraphData::MakeStateDefaults(*descriptor, state))
+						return Fail("The graph's state machine takes no states");
+					state.Graph = static_cast<uint32_t>(m_Data.Graphs.size());
+					const std::string stateId = state.Id;
+					const std::string stateName = state.Name;
+					{
+						AnimationFlowGraph& graph = m_Data.Graphs.emplace_back();
+						graph.Role = AnimationGraphRole::State;
+						graph.StateMachine = 0;
+						graph.ResultPosition = glm::vec2(320.0f, 0.0f);
+						const std::string node = AddNode(graph, clip.Name + "Clip", ClipNode::c_TypeName);
+						SetProperty(FindNode(graph, node), "Clip", clip.Asset);
+						SetProperty(FindNode(graph, node), "Loop", false);
+						if (AnimationGraphNode* made = FindNode(graph, node))
+							made->Name = clip.Name;
+						graph.Links.push_back(AnimationGraphLink { node, std::string(AnimationGraphData::c_ResultNode), std::string(AnimationGraphData::c_RootResult) });
+						Tidy(graph, state.Graph);
+					}
+					machine.States.push_back(std::move(state));
+
+					AnimationGraphParameter trigger;
+					trigger.Name = clip.Name;
+					trigger.Type = GraphParameterType::Trigger;
+					trigger.Group = "Actions";
+					for (int number = 2; m_Data.FindParameter(trigger.Name) >= 0; number++)
+						trigger.Name = fmt::format("{}{}", clip.Name, number);
+					m_Data.Parameters.push_back(trigger);
+
+					const float fade = std::min(c_LongestFade, clip.Duration * c_FadePart);
+					AnimationGraphTransition into;
+					into.Id = AnimationGraphEdit::MakeUniqueId(m_Data, "To" + stateId);
+					into.To = stateId;
+					const bool started = AddTransition(*descriptor, machine, into, fade, TriggerParameterNode::c_TypeName, trigger.Name);
+					AnimationGraphTransition back;
+					back.Id = AnimationGraphEdit::MakeUniqueId(m_Data, stateId + "Done");
+					back.From = stateId;
+					back.To = moving;
+					if (!started || !AddTransition(*descriptor, machine, back, fade, StateCompletedConditionNode::c_TypeName, {}))
+						return Fail("The graph's state machine takes no transitions");
+					m_AddedActions.push_back({ { "clip", UUIDToJson(clip.Asset) }, { "name", clip.Name }, { "state", stateName }, { "trigger", trigger.Name } });
+				}
+				const std::vector<glm::vec2> positions = AnimationGraphEdit::LayOutStateMachine(machine);
+				for (size_t state = 0; state < positions.size(); state++)
+					machine.States[state].Position = positions[state];
+				return true;
+			}
+
+			bool AddTransition(const AnimationNodeDescriptor& descriptor, AnimationStateMachine& machine, AnimationGraphTransition transition, float fade,
+				std::string_view condition, const std::string& parameter)
+			{
+				if (!AnimationGraphData::MakeTransitionDefaults(descriptor, transition))
+					return false;
+				for (size_t index = 0; index < descriptor.TransitionProperties.size() && index < transition.Properties.size(); index++)
+				{
+					if (descriptor.TransitionProperties[index].Info.Name == "Duration")
+						transition.Properties[index] = fade;
+				}
+				const std::string node = AddCondition(transition, 0, transition.Id + "When", condition);
+				if (!parameter.empty())
+					SetProperty(FindNode(m_Data.Graphs[transition.Graph], node), "Parameter", parameter);
+				machine.Transitions.push_back(std::move(transition));
 				return true;
 			}
 		private:
@@ -855,6 +1037,7 @@ namespace Strata
 			std::vector<ShortStride> m_ShortStrides;
 			nlohmann::json m_Notes = nlohmann::json::array();   // What the person should know or do
 			nlohmann::json m_Details = nlohmann::json::array(); // What else changed
+			nlohmann::json m_AddedActions = nlohmann::json::array();
 			std::string m_Script; // What the character's script must do for the clips; "": nothing
 		};
 
@@ -866,6 +1049,55 @@ namespace Strata
 		AnimationGraphEdit::Result Use(const AnimationGraphData& data, const AnimationNodeRegistry& registry, const Request& request)
 		{
 			return MovementEdit(data, registry, request).Run();
+		}
+
+		std::optional<Clip> Measure(const EditorAssetManager& assets, AssetHandle handle, const Skeleton* character, std::string* outError)
+		{
+			const std::optional<ClipMotion> motion = ClipMotion::Measure(assets, handle, outError, character);
+			const Ref<const AnimationClip> own = motion ? AssetManager::LoadAssetSync<AnimationClip>(motion->Clip) : nullptr;
+			if (!own)
+				return std::nullopt;
+			Clip clip;
+			clip.Asset = handle;
+			clip.Played = motion->Clip;
+			clip.Name = motion->Name;
+			clip.Facts = motion->Facts;
+			clip.Reason = motion->Reason;
+			clip.Duration = motion->Duration;
+			clip.JointCount = own->GetTargetNames().size();
+			if (character)
+			{
+				clip.UnknownJoints = ClipMotion::FindUnknownJoints(*own, *character);
+				clip.Travels = Travels(*own, *character);
+			}
+			// A clip setup has a sync track once it is bound to its clip.
+			const Ref<AnimationClipSetup> setup = assets.GetAssetType(handle) == AssetType::AnimationClipSetup ? AssetManager::LoadAssetSync<AnimationClipSetup>(handle) : nullptr;
+			const Ref<const AnimationClipSetup> bound = setup ? setup->GetBound(own) : nullptr;
+			const SyncTrack& track = bound ? bound->GetSyncTrack() : own->GetSyncTrack();
+			for (int32_t event = 0; event < track.GetEventCount(); event++)
+				clip.SyncEvents.push_back(track.GetEventIDWithoutOffset(event));
+			// A setup without tracks raises the clip's own events.
+			if (setup)
+			{
+				const std::optional<AssetMetadata> metadata = assets.GetMetadata(handle);
+				clip.Setup = metadata ? metadata->Name : handle.ToString();
+			}
+			if (setup && !setup->GetTracks().empty())
+			{
+				for (const AnimationEventTrack& events : setup->GetTracks())
+				{
+					for (const AnimationClipEvent& event : events.Events)
+					{
+						if (events.Type == AnimationEventType::ID && std::find(clip.Events.begin(), clip.Events.end(), event.ID) == clip.Events.end())
+							clip.Events.push_back(event.ID);
+					}
+				}
+			}
+			else if (own->GetFacts())
+			{
+				clip.Events.emplace_back(AnimationClip::c_FootstepEvent);
+			}
+			return clip;
 		}
 
 		std::vector<Step> FindSteps(const AnimationGraphData& data)

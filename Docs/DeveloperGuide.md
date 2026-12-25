@@ -6645,6 +6645,24 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   stands in for a missing diagonal: a diagonal clip takes its own place in the blend. With one side only, the other one
   and back play Idle, which a note says.
 
+  `animgraph.startLocomotion {model, idle?, walk?, run?, left?, right?, back?, others?, controller?, path?, entity?}`
+  (`Editor/LocomotionStart`) makes a character's first graph with the same edit (`AnimationGraphMovement::Request::Start`): Idle in the
+  center, each clip at its own pace the way it is named for (`Clip::Way`: feet within 60 degrees of it are a style, and side steps placed
+  where their feet go would show while the character walks straight ahead), for a person's one form, **Make It Walk** (`UI/StartLocomotionDialog`, opened by
+  `EditorShell::ShowStartLocomotion` from a model's Asset tab and an empty graph's canvas). Its rules:
+  - `LocomotionStart::Guess` reads names alone: a table of words (`c_KnownWords`), some of which rule a name out (`Jump_Idle`,
+    `WalkStart`), what every name shares counts for nothing, and the plainest name wins. A clip left out of the call is guessed; null is none.
+    New vocabulary goes into the table, with a case in `Editor.Animation.LocomotionStart`.
+  - Clips of a model's own file hold no marks of their steps, so a clip that steps plays through a clip setup with them
+    (`AnimationClip::MakeFeetTracks`, the tracks a clip from Blender gets): one the project has that marks every step, else one made
+    beside the graph. Everything is one `EditorActionGroup`; the edit runs once before the first file is made, and a failure after that
+    takes back what was made.
+  - What a person must fix refuses (a walk whose feet go back or aside: the model faces the wrong way); what still walks is a
+    note (steps that cannot be measured play at a usual pace, root joints that travel, no idle).
+  - `others` are states of their own out of any state, by a trigger of the clip's name, back when the clip is done.
+  - The dialog adds the model to the scene when no character of it is there (one step with the graph's, `UndoStack::CombineLatest`)
+    and ends in `EditorShell::PreviewAnimationGraph`: the character selected and in view, the live preview at the walk's pace.
+
   `addNode {connect: {from, pin?} | {to, pin}}`
   links the node it makes in the same edit (one undo step): from an output into the new node's input (`pin`, else its
   first input of the type; a dynamic one is added), or from the new node's output into an input or result. Agents build
