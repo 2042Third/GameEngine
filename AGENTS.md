@@ -305,6 +305,8 @@ Skeletons, clips, clip setups, controllers (graphs, and version 1 tables) and th
   players together.
 - Clips are matched to the ground with `MatchGroundSpeed`, never by a hand-set Speed, and parameters that fill themselves
   keep what the game set ([Clips, parameters and blends](Docs/DeveloperGuide.md#clips-parameters-and-blends)).
+- A character's first graph comes from `LocomotionStart` (`animgraph.startLocomotion`, the form Make It Walk): new
+  clip-name words go into its table with a case, and names from files enter a graph through `AnimationGraphEdit::MakeName`.
 - What a player's script needs to strafe goes through `PlayerStrafe`; a released sample player that changes gets its hash
   there ([Animation commands](Docs/DeveloperGuide.md#animation-commands)).
 - Clips made outside a model's file live beside it in `<model file>.stkeys`: change them through `ModelClipEdit::Run`,
@@ -333,6 +335,8 @@ the module ([Navigation](Docs/DeveloperGuide.md#navigation)).
   editor only (`navigation.bake`, serialized on its job); games load the `NavMesh` asset.
 - Code reaches meshes through `INavigationQueries` and agents through `INavAgentControl`, asks again every frame while a
   mesh loads (`NotReady`), and holds a mesh as `Ref<const NavMeshQuery>`.
+- A door agents know is a `NavDoorComponent`: the bake marks its ground, its `Open` alone lets agents through, and its
+  states are said in one place (`Editor/EditorNavDoors`).
 
 ## Game UI
 
@@ -401,6 +405,8 @@ reaches the application only through `EditorHost`. Details:
   first ([Streaming and uploads](Docs/DeveloperGuide.md#streaming-and-uploads)).
 - Never resolve assets per entity: go through the proxies and the frame's `AssetResolveCache`, whose references end
   with the frame; loaded materials are never changed in place (`ReplaceLoadedAsset`).
+- Pipelines and binding layouts come from `Renderer::GetPipelines()`, never the device; a vertex shader that draws the
+  scene has an `ST_CLIP_PLANE` form ([Planar reflections](Docs/DeveloperGuide.md#planar-reflections)).
 - Every pass draws skinned (`ST_SKINNED`), mirrored (`c_InstanceMirrored`) and fading (`IsLODFadeDrawn`) instances
   ([Skinned meshes](Docs/DeveloperGuide.md#skinned-meshes)); shaders derive normals with `TransformNormal`.
 - Costly knobs are rows of `RendererQualitySettings` and fields of the `Renderer.Quality` section (a row per line, its four
