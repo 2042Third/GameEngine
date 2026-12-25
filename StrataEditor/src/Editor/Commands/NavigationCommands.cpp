@@ -4,6 +4,7 @@
 #include "Editor/DocumentSaver.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorNavDoors.h"
 #include "Editor/EditorNavMesh.h"
 #include "Editor/SceneEdit.h"
 #include "Editor/UndoStack.h"
@@ -23,6 +24,7 @@
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -182,7 +184,7 @@ namespace Strata
 			std::vector<StaticGeometryShape> Shapes;
 			bool HasShapes = false;
 			std::vector<NavDoorShape> Doors; // Gathered with the shapes
-			std::vector<std::pair<UUID, std::string>> DoorNames;
+			std::vector<BakedDoorName> DoorNames;
 			double GatherMilliseconds = 0.0; // Main thread: reading the scene's static geometry
 			std::vector<AssetHandle> PendingMeshes;
 			std::chrono::steady_clock::time_point MeshDeadline;
@@ -208,31 +210,9 @@ namespace Strata
 			GatherNavDoors(scene, session.Bounds, session.Doors);
 			session.DoorNames.clear();
 			for (const NavDoorShape& door : session.Doors)
-				session.DoorNames.emplace_back(door.ID, scene.GetEntityByUUID(door.ID).GetName());
+				session.DoorNames.push_back({ door.ID, scene.GetEntityByUUID(door.ID).GetName() });
+			LeaveOutNavDoors(scene, session.Doors, outShapes);
 			session.GatherMilliseconds += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-		}
-
-		// Doors the bake found no ground for do nothing: said by name, with what is usually wrong. Returns how many got ground.
-		uint32_t CheckBakedDoors(BakeSession& session)
-		{
-			constexpr uint32_t c_MaxNamed = 5;
-			uint32_t without = 0;
-			std::string names;
-			for (const auto& [id, name] : session.DoorNames)
-			{
-				if (session.NavMesh->CountDoorPolygons(id) > 0)
-					continue;
-				if (without < c_MaxNamed)
-					names += fmt::format("{}'{}'", without > 0 ? ", " : "", name);
-				without++;
-			}
-			if (without > c_MaxNamed)
-				names += fmt::format(" and {} more", without - c_MaxNamed);
-			if (without > 0)
-				session.Warnings.push_back(fmt::format("{} Nav Door(s) stand on no walkable ground, so agents take no notice of them: {}. Place each door's box "
-					"in its doorway, down to the floor, make the doorway wider than two Agent Radii, and give a door with a collider a Rigid Body that is not "
-					"static", without, names));
-			return static_cast<uint32_t>(session.DoorNames.size()) - without;
 		}
 
 		// Ends a bake session: the editor bakes again from now on.
@@ -309,7 +289,10 @@ namespace Strata
 				session.Warnings.push_back("No walkable surface was found: the static colliders on the surface's Include Layers have no floor "
 					"wide and flat enough for its agent (or there are none)");
 			session.NavMesh = result.NavMesh;
-			session.BakedDoors = CheckBakedDoors(session);
+			for (std::string& warning : DescribeBakedDoors(*session.NavMesh, session.DoorNames))
+				session.Warnings.push_back(std::move(warning));
+			session.BakedDoors = static_cast<uint32_t>(std::count_if(session.NavMesh->Doors.begin(), session.NavMesh->Doors.end(),
+				[](const NavBakedDoor& door) { return door.Ground == NavDoorGround::Marked || door.Ground == NavDoorGround::Beside; }));
 
 			EditorAssetManager* assets = nullptr;
 			if (std::optional<std::string> problem = CheckBakeTarget(context, session, assets))
@@ -474,7 +457,7 @@ namespace Strata
 			const NavMeshSurfaceComponent& surface = entity.GetComponent<NavMeshSurfaceComponent>();
 			nlohmann::json result = { { "entity", UUIDToJson(entity.GetUUID()) }, { "name", entity.GetName() },
 				{ "active", scene.IsActiveInHierarchy(entity) }, { "used", entity == used }, { "asset", nullptr }, { "path", nullptr }, { "state", "none" },
-				{ "tiles", 0 }, { "polygons", 0 }, { "settingsChanged", false }, { "bakedWith", nullptr }, { "lastBake", nullptr },
+				{ "tiles", 0 }, { "polygons", 0 }, { "settingsChanged", false }, { "doorsChanged", 0 }, { "bakedWith", nullptr }, { "lastBake", nullptr },
 				{ "baking", context.GetNavMesh().GetBakingSurface() == entity.GetUUID() } };
 			AssetManagerBase* manager = scene.GetAssetManager();
 			if (surface.NavMesh.IsValid() && manager)
@@ -490,6 +473,8 @@ namespace Strata
 					result["tiles"] = asset->Tiles.size();
 					result["polygons"] = asset->GetPolygonCount();
 					result["settingsChanged"] = !(baked == surface.GetBuildSettings());
+					// Playing, doors swing: the edited scene's places count.
+					result["doorsChanged"] = context.IsPlaying() ? 0u : CountChangedNavDoors(scene, entity, *asset);
 					result["bakedWith"] = { { "agentRadius", baked.AgentRadius }, { "agentHeight", baked.AgentHeight }, { "maxClimb", baked.MaxClimb },
 						{ "maxSlope", baked.MaxSlope }, { "cellSize", baked.CellSize }, { "cellHeight", baked.CellHeight }, { "tileSize", baked.TileSize } };
 				}
@@ -549,7 +534,7 @@ namespace Strata
 			"Bakes the scene's navigation mesh: the walkable surface of the static colliders (static bodies and colliders without a "
 			"dynamic body, on the surface's Include Layers, within its bounds when Use Bounds is on) for the agent its NavMesh Surface "
 			"describes (radius, height, climb, slope), in tiles built in the background, and marks the doorways of the Nav Doors (where they "
-			"stand now: shut), which the game opens and shuts without a bake. The first bake writes <scene folder>/<scene "
+			"stand now: shut; their own colliders are no walls), which the game opens and shuts without a bake. The first bake writes <scene folder>/<scene "
 			"name>.stnavmesh (' (n)' added when taken) and sets the surface's NavMesh to it in one undo step; later bakes write the "
 			"surface's asset again and add no undo step (the navigation mesh is derived data). scope \"stale\" keeps the tiles whose input "
 			"did not change (the default \"all\" builds every tile). Answers once the file is written; the Navigation overlay "
@@ -557,7 +542,7 @@ namespace Strata
 			"for a scene never saved, while another bake runs, and for a scene without a NavMesh Surface. Returns {entity, asset, path, "
 			"created, tiles, tilesBuilt, tilesReused, polygons, doors (Nav Doors with a doorway in the mesh), triangles (of the static geometry), milliseconds (the background bake), "
 			"gatherMilliseconds (reading the scene's static colliders on the main thread), warnings (meshes not "
-			"loaded in time, characters wider than the agent, no walkable surface, doors that stand on none)}.",
+			"loaded in time, characters wider than the agent, no walkable surface, doors that stand on none or that agents pass beside)}.",
 			ObjectSchema({ { "entity", EntitySchema("The NavMesh Surface to bake (default: the scene's, the active one of the lowest ID)") },
 				{ "scope", [] {
 					nlohmann::json schema = StringSchema("\"all\" (default): build every tile. \"stale\": keep the tiles whose settings, geometry and doors did not change");
@@ -624,10 +609,11 @@ namespace Strata
 			"The scene's navigation surfaces (the scene shown: the running one while playing): for each NavMesh Surface {entity, name, active, "
 			"used (the surface agents and queries use: the active one of the lowest ID), asset (null: never baked), path, state (none, "
 			"unloaded, loading, ready, failed), tiles, polygons, settingsChanged (the surface's settings differ from those it was baked "
-			"with: bake again), bakedWith {agentRadius, agentHeight, maxClimb, maxSlope, cellSize, cellHeight, tileSize}, lastBake (this "
+			"with: bake again), doorsChanged (how many Nav Doors were made, moved or resized since the bake: bake again), bakedWith {agentRadius, agentHeight, maxClimb, maxSlope, cellSize, cellHeight, tileSize}, lastBake (this "
 			"session's: {tiles, tilesBuilt, tilesReused, polygons, milliseconds, secondsAgo, warnings}, or null), baking}, and for each Nav Door "
-			"{entity, name, active, open, waitDistance, polygons (of its doorway in the mesh the scene uses; 0: agents take no notice of it, "
-			"bake again)}. Changes nothing.",
+			"{entity, name, active, open, waitDistance, polygons (of its doorway in the mesh the scene uses; 0: agents take no notice of it), "
+			"state (shut, open, or what keeps it from working: inactive, noSurface, notBaked, loading, failed, noSize, outOfBounds, new, changed, "
+			"beside, blocked, otherHeight, noGround, tooMany), message (the state in words, with what to do)}. Changes nothing.",
 			ObjectSchema({}),
 			[](EditorContext& context, const nlohmann::json&)
 			{
@@ -643,9 +629,11 @@ namespace Strata
 				for (const auto [door, component] : scene->GetRegistry().view<NavDoorComponent>().each())
 				{
 					const Entity entity(door, scene.get());
+					const NavDoorReport report = DescribeNavDoor(context, *scene, entity);
 					doors.push_back({ { "entity", UUIDToJson(entity.GetUUID()) }, { "name", entity.GetName() }, { "active", scene->IsActiveInHierarchy(entity) },
 						{ "open", component.Open }, { "waitDistance", component.GetWaitDistance() },
-						{ "polygons", navMesh ? navMesh->CountDoorPolygons(entity.GetUUID()) : 0u } });
+						{ "polygons", navMesh ? navMesh->CountDoorPolygons(entity.GetUUID()) : 0u }, { "state", NavDoorStateToString(report.State) },
+						{ "message", report.Text } });
 				}
 				return EditorCommandResult::Ok({ { "surfaces", std::move(surfaces) }, { "doors", std::move(doors) }, { "baking", context.GetNavMesh().IsBaking() } });
 			}, EditorCommandKind::Query, EditorCommandResults::Session });
@@ -717,6 +705,31 @@ namespace Strata
 					return EditorCommandResult::Ok({ { "found", true }, { "point", ToJson(*point) }, { "distance", glm::length(*point - position) } });
 				});
 			}, EditorCommandKind::Query }));
+
+		registry.Register({ "navigation.fitDoor",
+			"Fits the box of a Nav Door (Size and Offset) to what its entity shows: its mesh, else its colliders, else those of the entities "
+			"below it, in the entity's own space (its Scale counts). Make the box as wide as the doorway where the door is narrower, then bake "
+			"(navigation.bake). One undo step. Fails when there is nothing to fit to. Returns {size, offset}.",
+			ObjectSchema({ { "entity", EntitySchema("The entity with the NavDoor") } }, { "entity" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				std::string error;
+				if (!context.IsPlaying() && !context.CheckSceneEditable(&error))
+					return EditorCommandResult::Fail(std::move(error));
+				Scene& scene = *context.GetActiveScene();
+				CommandArguments arguments(parameters);
+				Entity door = arguments.GetEntity(scene, "entity");
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				if (!door.HasComponent<NavDoorComponent>())
+					return EditorCommandResult::Fail(fmt::format("'{}' has no Nav Door component (component.add NavDoor fits it at once)", door.GetName()));
+				SceneEditTransaction transaction(scene, fmt::format("Fit door {}", SceneEdit::QuoteName(door.GetName())), { door.GetUUID() });
+				if (!FitNavDoor(scene, door, &error))
+					return RollBackEdit(transaction, error, EditorCommandError::Failed);
+				door.MarkModified<NavDoorComponent>();
+				const NavDoorComponent& component = door.GetComponent<NavDoorComponent>();
+				return FinishEdit(context, transaction, { { "size", ToJson(component.Size) }, { "offset", ToJson(component.Offset) } });
+			} });
 
 		registry.Register({ "navigation.clear",
 			"Lets a NavMesh Surface name no navigation mesh (its NavMesh becomes empty): agents and queries find no path until it is baked "

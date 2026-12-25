@@ -120,7 +120,7 @@ namespace
 		"lighting.makeAreaLight",
 		"physics.connect",
 		"material.create", "material.set",
-		"navigation.bake", "navigation.clear",
+		"navigation.bake", "navigation.clear", "navigation.fitDoor",
 		"prefab.apply", "prefab.create", "prefab.edit", "prefab.endEdit", "prefab.instantiate", "prefab.revert", "prefab.unpack",
 		"project.rename", "project.save", "project.setCollisionLayers", "project.setExportSettings", "project.setGameInfo", "project.setSettings", "project.setStartScene",
 		"scene.loadAdditive", "scene.new", "scene.open", "scene.save", "scene.saveAs", "scene.setSettings", "scene.unloadAdditive",

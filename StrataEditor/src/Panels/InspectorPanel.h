@@ -13,6 +13,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -168,8 +169,8 @@ namespace Strata
 		void DrawReflectionProbeBake(EditorPanelContext& panelContext, std::span<const Entity> entities);
 		// The Bake button of a NavMesh Surface (navigation.bake), its status line and the last bake's warnings.
 		void DrawNavMeshSurfaceBake(EditorPanelContext& panelContext, Entity entity);
-		// Whether the navigation mesh knows a Nav Door (its bake marks the ground under the box), and what agents do at it now.
-		void DrawNavDoorStatus(Entity entity);
+		// A Nav Door's Fit button, what agents do at it now or what keeps it from working, and Bake where that is all it takes.
+		void DrawNavDoorStatus(EditorPanelContext& panelContext, Entity entity);
 		// While the game plays: a NavAgent's status, and for one that does not move, why and what to do.
 		void DrawNavAgentStatus(Entity entity);
 		// The values new components of the type have (what axis labels reset to), computed once per type.
@@ -250,10 +251,15 @@ namespace Strata
 			}
 		};
 		ReflectionsLine m_ReflectionsLine;
-		// The polygons the loaded navigation mesh marks for the inspected Nav Door, counted again when another mesh is loaded.
-		std::weak_ptr<const NavMeshAsset> m_NavDoorMesh;
-		UUID m_NavDoor = UUID::Null();
-		uint32_t m_NavDoorPolygons = 0;
+		// The Nav Doors that changed since the inspected surface's bake, counted again at Next or for another mesh or surface.
+		struct ChangedDoors
+		{
+			std::weak_ptr<const NavMeshAsset> NavMesh;
+			UUID Surface = UUID::Null();
+			uint32_t Count = 0;
+			std::chrono::steady_clock::time_point Next;
+		};
+		ChangedDoors m_ChangedDoors;
 		MaterialEditor m_MaterialEditor;
 		// The Dimensions and Anchor rows under the Transform.
 		TransformDimensions m_Dimensions;

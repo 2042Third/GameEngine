@@ -7,6 +7,8 @@
 #include "Strata/Navigation/NavigationComponents.h"
 #include "Strata/Navigation/NavigationSystem.h"
 #include "Strata/Physics/PhysicsComponents.h"
+#include "Strata/Renderer/DebugDraw.h"
+#include "Strata/Renderer/SceneGizmos.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Entity.h"
 #include "Strata/Scene/Scene.h"
@@ -17,6 +19,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <string>
@@ -741,12 +744,12 @@ TEST_SUITE("Navigation.Doors")
 
 	TEST_CASE("Agents wait WaitDistance in front of the door's own side, or as far from it as there is room")
 	{
-		// A 2.4 m door between walls; the ground before it is cut by a pillar, so that the polygons beside the door lie off its middle.
-		const std::vector<StaticGeometryShape> shapes = { MakeNavFloor({ 0.0f, 0.0f }, { 20.0f, 20.0f }), MakeNavBox({ 4.4f, 1.5f, 10.0f }, { 4.4f, 1.5f, 0.1f }),
-			MakeNavBox({ 15.6f, 1.5f, 10.0f }, { 4.4f, 1.5f, 0.1f }), MakeNavBox({ 10.6f, 1.5f, 8.6f }, { 0.4f, 1.5f, 0.4f }),
+		// A 3.6 m door between walls, with a pillar right before its middle: agents wait beside the pillar, off the door's middle.
+		const std::vector<StaticGeometryShape> shapes = { MakeNavFloor({ 0.0f, 0.0f }, { 20.0f, 20.0f }), MakeNavBox({ 4.1f, 1.5f, 10.0f }, { 4.1f, 1.5f, 0.1f }),
+			MakeNavBox({ 15.9f, 1.5f, 10.0f }, { 4.1f, 1.5f, 0.1f }), MakeNavBox({ 10.0f, 1.5f, 9.1f }, { 0.4f, 1.5f, 0.4f }),
 			// Beyond the door only 1 m to the next wall.
 			MakeNavBox({ 10.0f, 1.5f, 11.4f }, { 10.0f, 1.5f, 0.1f }) };
-		const NavMeshBakeResult result = BakeNavMeshNow(shapes, {}, AABB(), {}, { MakeNavDoor(c_TestNavDoor, { 10.0f, 1.05f, 10.0f }, { 1.2f, 1.05f, 0.05f }) });
+		const NavMeshBakeResult result = BakeNavMeshNow(shapes, {}, AABB(), {}, { MakeNavDoor(c_TestNavDoor, { 10.0f, 1.05f, 10.0f }, { 1.8f, 1.05f, 0.05f }) });
 		REQUIRE(result.NavMesh);
 		const Ref<NavMeshQuery> query = NavMeshQuery::Create(*result.NavMesh, nullptr);
 		REQUIRE(query);
@@ -760,6 +763,8 @@ TEST_SUITE("Navigation.Doors")
 			REQUIRE(query->FindPath(near, beyond, points, ~0u) == NavPathStatus::Partial);
 			// The door's ground reaches 0.35 m from its middle plane.
 			CHECK(points.back().z == doctest::Approx(10.0f - 0.35f - distance).epsilon(0.02));
+			CHECK(std::abs(points.back().x - 10.0f) > 0.5f);
+			CHECK(std::abs(points.back().x - 10.0f) < 1.8f);
 		}
 		for (const float distance : { 3.0f, NavDoorComponent::c_MaxWaitDistance })
 		{
@@ -801,6 +806,29 @@ TEST_SUITE("Navigation.Doors")
 		}
 	}
 
+	TEST_CASE("An agent waits at the same place in front of a door whether its Target has a body or not")
+	{
+		std::array<float, 2> waited {};
+		for (const bool character : { false, true })
+		{
+			DoorLevel level(BakeNavDoorLevel());
+			CreateStaticBox(level.Level, "Floor", { 16.0f, -0.25f, 16.0f }, { 14.0f, 0.25f, 14.0f });
+			CreateNavDoor(level.Level);
+			Entity target = level.Level.CreateEntity("Player");
+			target.GetTransform().Translation = { 16.0f, 0.0f, 18.0f };
+			target.MarkModified<TransformComponent>();
+			if (character)
+				target.AddComponent<CharacterControllerComponent>();
+			Entity agent = level.AddAgent({ 16.0f, 0.0f, 11.0f });
+			agent.GetComponent<NavAgentComponent>().Target = target.GetUUID();
+			level.Start();
+			REQUIRE(level.StepUntil(agent, NavAgentStatus::Waiting, 600) < 600);
+			waited[character ? 1 : 0] = GetWorldPosition(level.Level, agent).z;
+		}
+		CHECK(waited[0] > 15.1f);
+		CHECK(waited[1] == doctest::Approx(waited[0]).epsilon(0.001));
+	}
+
 	TEST_CASE("Agents that follow a character walking about behind a shut door all wait, steadily, and walk on when it opens")
 	{
 		DoorLevel level(BakeNavDoorLevel());
@@ -833,7 +861,6 @@ TEST_SUITE("Navigation.Doors")
 		float nearest = 0.0f;
 		for (const Entity agent : agents)
 			nearest = std::max(nearest, GetWorldPosition(level.Level, agent).z);
-		// The first at the door itself: a character's footprint counts for nothing there.
 		CHECK(nearest > 15.2f);
 		walk(60 * 4, [&]()
 		{
@@ -1011,6 +1038,53 @@ TEST_SUITE("Navigation.Doors")
 		CHECK(crowded.NavMesh->Doors[c_NavMaxDoorsPerTile - 1].Ground != NavDoorGround::TooMany);
 		CHECK(crowded.NavMesh->Doors[c_NavMaxDoorsPerTile].Ground == NavDoorGround::TooMany);
 		CHECK(crowded.NavMesh->Doors[c_NavMaxDoorsPerTile + 1].Ground == NavDoorGround::TooMany);
+	}
+
+	TEST_CASE("The gizmos of the Navigation components: a door's box in the color of its state, crossed out while it is shut")
+	{
+		Scene scene("Gizmos");
+		SceneGizmoSettings settings;
+		settings.Lights = false;
+		settings.Cameras = false;
+		DebugDraw debugDraw;
+		// How many lines of a color, and the bounds of all.
+		AABB bounds;
+		const auto draw = [&](const glm::vec4& color)
+		{
+			scene.UpdateWorldTransforms();
+			debugDraw.Clear();
+			DrawSceneGizmos(debugDraw, scene, settings);
+			bounds = AABB();
+			size_t count = 0;
+			for (const auto& vertex : debugDraw.GetLines(DebugDrawDepth::Tested))
+			{
+				bounds.Expand(vertex.Position);
+				count += vertex.Color == DebugDraw::PackColor(color) ? 1 : 0;
+			}
+			CHECK(count == debugDraw.GetLines(DebugDrawDepth::Tested).size());
+			return count / 2;
+		};
+		Entity door = CreateNavDoor(scene);
+		door.GetComponent<NavDoorComponent>().Offset = { 0.5f, 0.0f, 0.0f };
+		CHECK(draw(settings.ShutColor) == 12 + 2);
+		CHECK(glm::distance(bounds.Min, glm::vec3(15.9f, 0.0f, 15.95f)) < 1.0e-4f);
+		CHECK(glm::distance(bounds.Max, glm::vec3(17.1f, 2.1f, 16.05f)) < 1.0e-4f);
+		SetOpen(door, true);
+		CHECK(draw(settings.OpenColor) == 12);
+		door.GetComponent<NavDoorComponent>().Size.y = std::numeric_limits<float>::quiet_NaN();
+		CHECK(draw(settings.OpenColor) == 0);
+		scene.DestroyEntity(door);
+
+		Entity surface = CreateNavSurface(scene, AssetHandle::Null());
+		surface.GetComponent<NavMeshSurfaceComponent>().UseBounds = true;
+		surface.GetComponent<NavMeshSurfaceComponent>().BoundsSize = { 4.0f, 2.0f, 6.0f };
+		CHECK(draw(settings.ColliderColor) == 12);
+		CHECK(glm::distance(bounds.GetSize(), glm::vec3(4.0f, 2.0f, 6.0f)) < 1.0e-4f);
+		scene.DestroyEntity(surface);
+		Entity agent = scene.CreateEntity("Agent");
+		agent.AddComponent<NavAgentComponent>();
+		CHECK(draw(settings.ColliderColor) > 12);
+		CHECK(glm::distance(bounds.GetSize(), glm::vec3(0.6f, 1.8f, 0.6f)) < 1.0e-3f);
 	}
 
 	TEST_CASE("A door's own colliders are no walls; its frame's are")

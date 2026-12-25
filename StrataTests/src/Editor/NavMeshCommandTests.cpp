@@ -490,15 +490,116 @@ TEST_SUITE("Editor.Navigation")
 		const UUID stuck = addDoor("Cellar Door", { 0.0, 1.05, -6.0 }, { 0.1, 2.1, 1.0 });
 		const nlohmann::json again = project.Run("navigation.bake", { { "scope", "stale" } });
 		CHECK(again["doors"] == 1);
-		REQUIRE(again["warnings"].size() == 1);
-		const std::string warning = again["warnings"][0].get<std::string>();
-		CHECK(warning.find("2 Nav Door(s) stand on no walkable ground") == 0);
-		CHECK(warning.find("'Hatch'") != std::string::npos);
-		CHECK(warning.find("'Cellar Door'") != std::string::npos);
+		REQUIRE(again["warnings"].size() == 2);
+		CHECK(again["warnings"][0].get<std::string>().find("Something static stands in the doorway of the Nav Door 'Cellar Door'") == 0);
+		CHECK(again["warnings"][1].get<std::string>().find("Agents take no notice of the Nav Door 'Hatch': the floor is not under its box") == 0);
 		status = project.Run("navigation.status");
 		for (const nlohmann::json& entry : status["doors"])
-			CHECK((entry["polygons"].get<uint32_t>() > 0) == (entry["entity"] == IdOf(door)));
-		CHECK(stuck.IsValid());
+		{
+			const bool works = entry["entity"] == IdOf(door);
+			CHECK((entry["polygons"].get<uint32_t>() > 0) == works);
+			CHECK(entry["state"] == (works ? "open" : entry["entity"] == IdOf(stuck) ? "blocked" : "otherHeight"));
+			CHECK_FALSE(entry["message"].get<std::string>().empty());
+		}
+
+		// Past five, doors with one thing wrong are counted.
+		for (int index = 0; index < 6; index++)
+			addDoor("Skylight " + std::to_string(index), { 2.0 + index, 8.0, 4.0 }, { 0.5, 1.0, 0.1 });
+		const nlohmann::json many = project.Run("navigation.bake", { { "scope", "stale" } });
+		REQUIRE(many["warnings"].size() == 2);
+		const std::string counted = many["warnings"][1].get<std::string>();
+		CHECK(counted.find("Agents take no notice of the Nav Doors ") == 0);
+		CHECK(counted.find(" and 2 more: the floor is not under their boxes") != std::string::npos);
+	}
+
+	TEST_CASE("A door made of a cube, whose collider is static, works as it stands: its box fits the cube and the cube is no wall")
+	{
+		NavigationProject project(Tests::CreateTemporaryDirectory("NavigationCubeDoor") / "Ruin");
+		project.AddRuin();
+		project.AddSurface();
+		project.Run("scene.saveAs", { { "path", "Ruin.stscene" } });
+		// As Create > Cube makes it: a mesh with a Box Collider and no Rigid Body, scaled into the doorway.
+		const nlohmann::json cube = project.Run("entity.create", { { "name", "My Door" }, { "components", {
+			{ "Transform", { { "Translation", { 0.0, 1.05, 0.0 } }, { "Scale", { 0.1, 2.1, 2.0 } } } },
+			{ "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } }, { "BoxCollider", nlohmann::json::object() } } } })["id"];
+		const size_t history = project.GetHistorySize();
+		project.Run("component.add", { { "entity", cube }, { "component", "NavDoor" } });
+		CHECK(project.GetHistorySize() == history + 1);
+		const auto valuesOf = [&]() { return project.Run("component.get", { { "entity", cube }, { "component", "NavDoor" } })["values"]; };
+		CHECK(valuesOf()["Size"] == nlohmann::json({ 1.0, 1.0, 1.0 }));
+		CHECK(valuesOf()["Offset"] == nlohmann::json({ 0.0, 0.0, 0.0 }));
+		const nlohmann::json baked = project.Run("navigation.bake");
+		CHECK(baked["doors"] == 1);
+		CHECK(baked["warnings"].empty());
+		const nlohmann::json query = { { "from", { -5, 0, 5 } }, { "to", { 5, 0, 5 } } };
+		CHECK(project.Run("navigation.findPath", query)["door"]["id"] == cube);
+		project.Run("component.set", { { "entity", cube }, { "component", "NavDoor" }, { "values", { { "Open", true } } } });
+		CHECK(project.Run("navigation.findPath", query)["status"] == "complete");
+
+		// Values given are kept.
+		const nlohmann::json other = project.Run("entity.create", { { "name", "Other" }, { "components", { { "BoxCollider", nlohmann::json::object() } } } })["id"];
+		project.Run("component.add", { { "entity", other }, { "component", "NavDoor" }, { "values", { { "Size", { 3.0, 2.0, 0.5 } } } } });
+		CHECK(project.Run("component.get", { { "entity", other }, { "component", "NavDoor" } })["values"]["Size"] == nlohmann::json({ 3.0, 2.0, 0.5 }));
+	}
+
+	TEST_CASE("A door hinged at its origin: with a box that spans half the doorway agents pass beside it, which status and bake say; navigation.fitDoor fits it")
+	{
+		NavigationProject project(Tests::CreateTemporaryDirectory("NavigationHingeDoor") / "Ruin");
+		project.AddRuin();
+		project.AddSurface();
+		project.Run("scene.saveAs", { { "path", "Ruin.stscene" } });
+		// Its origin on the floor at the doorway's edge, as Blender's doors have it; the panel is an entity below.
+		const nlohmann::json door = project.Run("entity.create", { { "name", "Hinge Door" }, { "components", { { "Transform", { { "Translation", { 0.0, 0.0, -1.0 } } } },
+			{ "NavDoor", { { "Size", { 0.1, 2.1, 1.0 } }, { "Offset", { 0.0, 1.05, 0.0 } } } } } } })["id"];
+		project.Run("entity.create", { { "name", "Panel" }, { "parent", door }, { "components", { { "Transform", { { "Translation", { 0.0, 1.05, 1.0 } } } },
+			{ "BoxCollider", { { "HalfExtents", { 0.05, 1.05, 1.0 } } } } } } });
+		const auto stateOf = [&]() { return project.Run("navigation.status")["doors"][0]["state"].get<std::string>(); };
+		const auto changedOf = [&]() { return project.Run("navigation.status")["surfaces"][0]["doorsChanged"].get<uint32_t>(); };
+		CHECK(stateOf() == "notBaked");
+		// Without its panel, whose collider is wider than this box and so would be a wall.
+		const nlohmann::json panel = project.Run("entity.find", { { "name", "Panel" } })["entities"][0];
+		project.Run("entity.setActive", { { "entity", panel }, { "active", false } });
+		const nlohmann::json baked = project.Run("navigation.bake");
+		CHECK(baked["doors"] == 1);
+		REQUIRE(baked["warnings"].size() == 1);
+		CHECK(baked["warnings"][0].get<std::string>().find("Agents pass beside the Nav Door 'Hinge Door' when shut: make its box as wide as the doorway") == 0);
+		CHECK(stateOf() == "beside");
+		CHECK(changedOf() == 0);
+		project.Run("entity.setActive", { { "entity", panel }, { "active", true } });
+
+		const size_t history = project.GetHistorySize();
+		const nlohmann::json fitted = project.Run("navigation.fitDoor", { { "entity", door } });
+		CHECK(fitted["size"][2].get<float>() == doctest::Approx(2.0f));
+		CHECK(fitted["offset"][2].get<float>() == doctest::Approx(1.0f));
+		CHECK(fitted["offset"][1].get<float>() == doctest::Approx(1.05f));
+		CHECK(project.GetHistorySize() == history + 1);
+		// Resized since the bake: a new one is due, until that is undone.
+		CHECK(stateOf() == "changed");
+		CHECK(changedOf() == 1);
+		project.Run("edit.undo");
+		CHECK(stateOf() == "beside");
+		CHECK(changedOf() == 0);
+		project.Run("edit.redo");
+		CHECK(project.Run("navigation.bake")["warnings"].empty());
+		CHECK(stateOf() == "shut");
+		CHECK(project.Run("navigation.findPath", { { "from", { -5, 0, 5 } }, { "to", { 5, 0, 5 } } })["door"]["id"] == door);
+		// Moved, likewise. Playing, a door that swings is not one that changed.
+		project.Run("component.set", { { "entity", door }, { "component", "Transform" }, { "values", { { "Translation", { 1.0, 0.0, -1.0 } } } } });
+		CHECK(stateOf() == "changed");
+		project.Run("edit.undo");
+		CHECK(stateOf() == "shut");
+		project.Run("play.start");
+		project.Run("component.set", { { "entity", door }, { "component", "Transform" }, { "values", { { "Translation", { 1.0, 0.0, -1.0 } } } } });
+		CHECK(stateOf() == "shut");
+		CHECK(changedOf() == 0);
+		project.Run("play.stop");
+		project.Run("entity.setActive", { { "entity", door }, { "active", false } });
+		CHECK(stateOf() == "inactive");
+
+		// Nothing to fit to, and no door.
+		const nlohmann::json bare = project.Run("entity.create", { { "name", "Bare" }, { "components", { { "NavDoor", nlohmann::json::object() } } } })["id"];
+		CHECK(project.Error("navigation.fitDoor", { { "entity", bare } }).find("no mesh and no collider") != std::string::npos);
+		CHECK(project.Error("navigation.fitDoor", { { "entity", panel } }).find("has no Nav Door") != std::string::npos);
 	}
 
 	TEST_CASE("While the scene plays, the overlay draws each walking agent's way")

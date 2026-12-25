@@ -2,6 +2,7 @@
 
 #include "Editor/CommandJournal.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorNavDoors.h"
 #include "Editor/EditorNavMesh.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/HarnessEditor.h"
@@ -196,22 +197,42 @@ TEST_SUITE("Editor.UI.Navigation")
 		editor.Run("scene.saveAs", { { "path", "Ruin.stscene" } });
 		editor.Context().Select(*UUIDFromJson(door));
 		editor.Frames(2);
-		CHECK(ProbeText("Inspector.NavDoor.Status").find("the scene has no NavMesh Surface") != std::string::npos);
-		editor.Run("entity.create", { { "name", "Surface" }, { "components", { { "NavMeshSurface", nlohmann::json::object() } } } });
+		// A level without agents needs no surface: that is no problem to show.
+		CHECK(ProbeText("Inspector.NavDoor.Status") == "Not used yet: this scene has no NavMesh Surface for agents (Create > Navigation > Surface)");
+		CHECK_FALSE(DescribeNavDoor(editor.Context(), *editor.Context().GetActiveScene(), editor.Context().GetPrimarySelection()).Problem);
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.NavDoor.Bake").has_value());
+		const nlohmann::json surface = editor.Run("entity.create", { { "name", "Surface" }, { "components", { { "NavMeshSurface", nlohmann::json::object() } } } })["id"];
 		editor.Context().Select(*UUIDFromJson(door));
 		editor.Frames(2);
-		CHECK(ProbeText("Inspector.NavDoor.Status") == "Not baked yet: select 'Surface' and click Bake");
+		CHECK(ProbeText("Inspector.NavDoor.Status") == "Not baked yet: the bake marks the doorway");
+		CHECK(DescribeNavDoor(editor.Context(), *editor.Context().GetActiveScene(), editor.Context().GetPrimarySelection()).Problem);
 
-		// Beside the doorway the bake marks nothing.
+		// Where a bake is all it takes, the door has the button.
+		const auto bakeHere = [&]()
+		{
+			REQUIRE(editor.Click("Inspector.NavDoor.Bake"));
+			REQUIRE(editor.FramesUntil([&]() { return !UI::ItemProbe::Find("Inspector.NavDoor.Bake").has_value(); }, std::chrono::seconds(60)));
+			editor.Frames(2);
+		};
+		bakeHere();
+		CHECK(ProbeText("Inspector.NavDoor.Status") == "Shut: agents go round it, or wait in front of it");
 		const auto moveDoor = [&](const nlohmann::json& position)
 		{
 			editor.Run("component.set", { { "entity", door }, { "component", "Transform" }, { "values", { { "Translation", position } } } });
-			editor.Run("navigation.bake");
 			editor.Frames(2);
+			CHECK(ProbeText("Inspector.NavDoor.Status") == "Moved or resized since the bake: bake again");
 		};
 		moveDoor({ 0.0, 9.0, 0.0 });
-		CHECK(ProbeText("Inspector.NavDoor.Status").find("does not know this door") != std::string::npos);
+		// The surface says so too.
+		editor.Context().Select(*UUIDFromJson(surface));
+		editor.Frames(2);
+		CHECK(ProbeText("Inspector.NavMeshSurface.ChangedDoors") == "1 door changed since the bake: bake again");
+		editor.Context().Select(*UUIDFromJson(door));
+		editor.Frames(2);
+		bakeHere();
+		CHECK(ProbeText("Inspector.NavDoor.Status").find("The floor is not under this box") == 0);
 		moveDoor({ 0.0, 1.05, 0.0 });
+		bakeHere();
 		CHECK(ProbeText("Inspector.NavDoor.Status") == "Shut: agents go round it, or wait in front of it");
 		editor.Run("component.set", { { "entity", door }, { "component", "NavDoor" }, { "values", { { "Open", true } } } });
 		editor.Frames(2);
@@ -241,5 +262,49 @@ TEST_SUITE("Editor.UI.Navigation")
 			return item && item->Text == "Arrived";
 		}, std::chrono::seconds(60)));
 		editor.Run("play.stop");
+
+		// Its mesh cannot be loaded.
+		editor.Context().Select(*UUIDFromJson(door));
+		Entity broken = editor.Context().GetActiveScene()->GetEntityByUUID(*UUIDFromJson(surface));
+		REQUIRE(broken);
+		broken.GetComponent<NavMeshSurfaceComponent>().NavMesh = AssetHandle(0xDEAD0001);
+		broken.MarkModified<NavMeshSurfaceComponent>();
+		editor.Frames(3);
+		CHECK(ProbeText("Inspector.NavDoor.Status") == "The navigation mesh could not be loaded: bake again");
+	}
+
+	TEST_CASE("Add Component > Nav Door fits the door's box, and Fit fits it again; in prefab edit mode a missing surface is no problem")
+	{
+		ImGuiHarness::Specification display;
+		display.DisplaySize = ImVec2(1600.0f, 1200.0f);
+		HarnessEditor editor(display);
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(CreateTemporaryDirectory("NavigationDoorFit") / "Ruin") }, { "name", "Ruin" } });
+		const nlohmann::json door = editor.Run("entity.create", { { "name", "Door" }, { "components", { { "BoxCollider", { { "HalfExtents", { 0.6, 1.1, 0.05 } },
+			{ "Offset", { 0.6, 1.1, 0.0 } } } } } } })["id"];
+		editor.Context().Select(*UUIDFromJson(door));
+		editor.Run("component.add", { { "entity", door }, { "component", "NavDoor" } });
+		editor.Frames(2);
+		const Entity entity = editor.Context().GetPrimarySelection();
+		REQUIRE(entity.HasComponent<NavDoorComponent>());
+		CHECK(entity.GetComponent<NavDoorComponent>().Size.x == doctest::Approx(1.2f));
+		CHECK(entity.GetComponent<NavDoorComponent>().Offset.x == doctest::Approx(0.6f));
+		editor.Run("component.set", { { "entity", door }, { "component", "BoxCollider" }, { "values", { { "HalfExtents", { 0.5, 1.0, 0.05 } } } } });
+		REQUIRE(editor.Click("Inspector.NavDoor.Fit"));
+		editor.Frames(2);
+		CHECK(entity.GetComponent<NavDoorComponent>().Size.x == doctest::Approx(1.0f));
+		const CommandJournalEntry* fit = LastCommand(editor.Context());
+		REQUIRE(fit);
+		CHECK(fit->Command == "navigation.fitDoor");
+		CHECK(fit->Source == CommandSource::UI);
+
+		editor.Run("scene.saveAs", { { "path", "Ruin.stscene" } });
+		const nlohmann::json prefab = editor.Run("prefab.create", { { "entities", { door } }, { "path", "Door.stprefab" } });
+		editor.Run("prefab.edit", { { "prefab", prefab["asset"] } });
+		REQUIRE(editor.Context().IsEditingPrefab());
+		const Entity root = editor.Context().GetActiveScene()->FindEntityByName("Door");
+		REQUIRE(root);
+		editor.Context().Select(root.GetUUID());
+		editor.Frames(2);
+		CHECK(ProbeText("Inspector.NavDoor.Status") == "Agents use it in scenes with a baked NavMesh Surface");
 	}
 }

@@ -4,6 +4,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorNavDoors.h"
 #include "Editor/EditorNavMesh.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/EditorWorld.h"
@@ -860,7 +861,7 @@ namespace Strata
 			if (info.TypeId == entt::type_id<NavAgentComponent>().hash() && entities.size() == 1)
 				DrawNavAgentStatus(entities.front());
 			if (info.TypeId == entt::type_id<NavDoorComponent>().hash() && entities.size() == 1)
-				DrawNavDoorStatus(entities.front());
+				DrawNavDoorStatus(panelContext, entities.front());
 			if (info.TypeId == entt::type_id<DirectionalLightComponent>().hash())
 				DrawSunShadowQuality(panelContext, entities);
 			if (info.TypeId == entt::type_id<PostProcessComponent>().hash())
@@ -1958,6 +1959,7 @@ namespace Strata
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		std::string status;
 		bool stale = false;
+		uint32_t changedDoors = 0;
 		if (navMesh.GetBakingSurface() == entity.GetUUID())
 			status = "Baking...";
 		else if (!surface.NavMesh.IsValid())
@@ -1978,6 +1980,13 @@ namespace Strata
 					status += seconds < 60 ? fmt::format(", baked {} s ago", seconds) : fmt::format(", baked {} min ago", seconds / 60);
 				}
 				stale = !(asset->Settings == surface.GetBuildSettings());
+				// Not while playing, when doors swing. Looked at a few times a second, since it goes over the scene's doors.
+				const auto now = std::chrono::steady_clock::now();
+				if (playing)
+					m_ChangedDoors = {};
+				else if (asset != m_ChangedDoors.NavMesh.lock() || entity.GetUUID() != m_ChangedDoors.Surface || now >= m_ChangedDoors.Next)
+					m_ChangedDoors = { asset, entity.GetUUID(), CountChangedNavDoors(*entity.GetScene(), entity, *asset), now + std::chrono::milliseconds(250) };
+				changedDoors = m_ChangedDoors.Count;
 			}
 		}
 		ImGui::SameLine();
@@ -1990,6 +1999,14 @@ namespace Strata
 			ImGui::TextColored(colors.Warning, "The settings changed since the bake: bake again");
 			ImGui::PopTextWrapPos();
 			UI::ItemProbe::Record("Inspector.NavMeshSurface.Stale");
+		}
+		if (changedDoors > 0)
+		{
+			const std::string changed = fmt::format("{} {} changed since the bake: bake again", changedDoors, changedDoors == 1 ? "door" : "doors");
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextColored(colors.Warning, "%s", changed.c_str());
+			ImGui::PopTextWrapPos();
+			UI::ItemProbe::Record("Inspector.NavMeshSurface.ChangedDoors", true, 0, changed);
 		}
 		// A scene has one surface: another one's bake is not what agents walk on.
 		const Entity used = FindNavMeshSurface(*entity.GetScene());
@@ -2010,48 +2027,32 @@ namespace Strata
 		}
 	}
 
-	void InspectorPanel::DrawNavDoorStatus(Entity entity)
+	void InspectorPanel::DrawNavDoorStatus(EditorPanelContext& panelContext, Entity entity)
 	{
-		Scene& scene = *entity.GetScene();
-		const Entity surface = FindNavMeshSurface(scene);
-		std::string status;
-		bool problem = true;
-		if (!surface)
-			status = "No agents walk here: the scene has no NavMesh Surface (Create > Navigation > Surface, then Bake)";
-		else if (const AssetHandle handle = surface.GetComponent<NavMeshSurfaceComponent>().NavMesh; !handle.IsValid())
-			status = fmt::format("Not baked yet: select '{}' and click Bake", surface.GetName());
-		else
+		EditorContext& context = panelContext.Context;
+		const NavDoorReport report = DescribeNavDoor(context, *entity.GetScene(), entity);
+		if (UI::ToolbarButton("Inspector.NavDoor.Fit", Icons::ScanBox, "Fit", "Fit the box to the door: to its mesh, else its colliders, or those of the entities below it. "
+			"Where the door is narrower than its doorway, widen Size. Bake again after it"))
+			RunEditorCommand(context, panelContext.Commands, "navigation.fitDoor", { { "entity", UUIDToJson(entity.GetUUID()) } });
+		if (report.NeedsBake)
 		{
-			// Counted again only when another mesh is loaded: a request a frame, as everything used.
-			AssetManagerBase* manager = scene.GetAssetManager();
-			const Ref<NavMeshAsset> asset = manager ? manager->GetAsset<NavMeshAsset>(handle) : nullptr;
-			if (asset != m_NavDoorMesh.lock() || entity.GetUUID() != m_NavDoor)
-			{
-				m_NavDoorMesh = asset;
-				m_NavDoor = entity.GetUUID();
-				m_NavDoorPolygons = asset ? asset->CountDoorPolygons(m_NavDoor) : 0;
-			}
-			if (!asset)
-			{
-				problem = manager && manager->GetAssetState(handle) == AssetState::Failed;
-				status = problem ? "The navigation mesh could not be loaded" : "Loading the navigation mesh...";
-			}
-			else if (m_NavDoorPolygons == 0)
-				status = fmt::format("The navigation mesh does not know this door, so agents walk through: place the box in the doorway, down to the floor, and bake "
-					"again (select '{}' and click Bake)", surface.GetName());
-			else
-			{
-				problem = false;
-				status = entity.GetComponent<NavDoorComponent>().Open ? "Open: agents walk through" : "Shut: agents go round it, or wait in front of it";
-			}
+			// The surface's Bake, here where the need for it shows.
+			const bool playing = context.IsPlaying();
+			const bool baking = context.GetNavMesh().IsBaking();
+			ImGui::SameLine();
+			ImGui::BeginDisabled(playing || baking);
+			if (UI::ToolbarButton("Inspector.NavDoor.Bake", Icons::Footprints, "Bake", playing ? "Stop playing to bake: the bake reads the edited scene"
+				: baking ? "Baking: wait until the bake finishes" : "Bake the scene's navigation mesh again (its NavMesh Surface's Bake), in the background"))
+				RunEditorCommandDeferred(panelContext.Runner, context, panelContext.Commands, "navigation.bake", { { "scope", "stale" } });
+			ImGui::EndDisabled();
 		}
 		ImGui::PushTextWrapPos(0.0f);
-		if (problem)
-			ImGui::TextColored(UI::GetThemeColors().Warning, "%s", status.c_str());
+		if (report.Problem)
+			ImGui::TextColored(UI::GetThemeColors().Warning, "%s", report.Text.c_str());
 		else
-			ImGui::TextDisabled("%s", status.c_str());
+			ImGui::TextDisabled("%s", report.Text.c_str());
 		ImGui::PopTextWrapPos();
-		UI::ItemProbe::Record("Inspector.NavDoor.Status", true, 0, status);
+		UI::ItemProbe::Record("Inspector.NavDoor.Status", true, 0, report.Text);
 	}
 
 	void InspectorPanel::DrawNavAgentStatus(Entity entity)
