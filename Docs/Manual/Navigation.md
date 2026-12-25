@@ -90,24 +90,42 @@ a mesh still loading. A game whose agents have no baked mesh to walk also says s
 Try it in a copy of the First Person kit (**Open Sample > First Person Kit**), whose level has a yard, a room and a
 player:
 
-1. Open `Scenes/Level.stscene`, choose **Create > Navigation > Surface** and press its **Bake** button.
+1. Open `Scenes/Level.stscene`. With the mouse over the Scene view press **Shift+A**, type "surface", press Enter, and press
+   the new surface's **Bake** button in the Inspector.
 2. With the mouse over the yard's ground, **Shift+A > Navigation > Agent** adds the enemy. Lower its **Max Speed** a
    little under the player's Walk Speed, so that it can be outrun.
-3. **Scripts > New Script...**, named `Chaser`, with this in the class, and **Ctrl+B** to build it:
+3. **Scripts > New Script...**, named `Chaser`, makes `Scripts/Chaser.cpp` and opens it. Replace everything in the file with
+   this, save it and press **Ctrl+B** in the editor to build it:
 
 ```cpp
+#include "StrataScript/StrataScript.h"
+
+using namespace Strata;
+
+class Chaser : public Script
+{
+public:
+	// How often it looks for a new way to the player, in seconds.
+	float RepathInterval = 0.2f;
+
 	void OnUpdate(float deltaTime) override
 	{
 		m_Repath -= deltaTime;
 		Entity player = Scene::FindEntityByName("Player");
 		if (player && m_Repath <= 0.0f)
 		{
-			m_Repath = 0.2f;
+			m_Repath = RepathInterval;
 			GetEntity().GetNavAgent().SetDestination(player.GetTransform().GetWorldPosition());
 		}
 	}
 private:
 	float m_Repath = 0.0f;
+};
+
+ST_SCRIPT_CLASS(Chaser)
+{
+	ST_SCRIPT_FIELD(RepathInterval);
+}
 ```
 
 4. Select the Agent, **Add Component > Script**, choose `Chaser` and press **Play**.

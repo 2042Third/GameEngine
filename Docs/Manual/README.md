@@ -11,8 +11,9 @@ know, look in [Words the editor uses](#words-the-editor-uses); for everything el
    you remember only one, take **F3**: it finds any action by its name. See [Keymap](Keymap.md).
 2. **Play something finished.** In the launcher choose **Open Sample > First Person Kit**, name your copy and press
    **Play** at the top. The first Play builds the game's scripts, which takes a compiler (the editor says which one if it
-   finds none) and about half a minute. Walk with W, A, S and D, look with the mouse, use things with E. **Shift+F1** gives
-   the mouse back to the editor; the Play button, now Stop, ends the game. See [Playing and testing](GameView.md).
+   finds none) and about half a minute. The game starts in its main menu: click its **Play** button to enter the level.
+   Walk with W, A, S and D, look with the mouse, use things with E. **Shift+F1** gives the mouse back to the editor; the
+   Play button at the top, now Stop, ends the game. See [Playing and testing](GameView.md).
 3. **Start your own.** **File > New Project...**, template **Basic 3D**: a sun, a sky, a ground and a camera.
 4. **Look around.** With Strata's keys, hold the right mouse button to look and fly with W, A, S and D, and hold Alt with
    the left one to orbit. With Blender's, the middle button orbits, with Shift it pans, and the wheel zooms. **F** frames
@@ -74,6 +75,8 @@ know, look in [Words the editor uses](#words-the-editor-uses); for everything el
 - [Exporting a game](Exporting.md): the game's folder, its options and its log.
 
 ## Words the editor uses
+
+A short glossary.
 
 | Word | What it means |
 | --- | --- |
