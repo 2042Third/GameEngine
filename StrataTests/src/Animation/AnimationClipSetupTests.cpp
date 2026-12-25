@@ -894,7 +894,9 @@ TEST_SUITE("Animation.ClipSetup.Sweep")
 {
 	TEST_CASE("Truncated or flipped clip setup documents are refused, or load as valid setups")
 	{
-		const std::string text = JsonUtils::Dump(ToDocument(MakeWalkSetup()), 1, '\t');
+		AnimationClipSetupData measured = MakeWalkSetup();
+		measured.Tracks[0].Measured = true;
+		measured.Tracks[1].Measured = true;
 		const auto check = [](std::string_view bytes)
 		{
 			std::string error;
@@ -916,15 +918,20 @@ TEST_SUITE("Animation.ClipSetup.Sweep")
 			SampleUpdate(*source, 0.5f, -0.3f);
 			SampleStretch(*source, 0.0f, 1.0f, true);
 		};
-		for (const size_t length : Tests::SelectSweepOffsets(text.size(), {}, 0, 256))
-			check(std::string_view(text).substr(0, length));
-		for (const size_t offset : Tests::SelectSweepOffsets(text.size(), {}, 0, 256))
+		// Both versions of the document.
+		for (const AnimationClipSetupData& data : { MakeWalkSetup(), measured })
 		{
-			for (const uint8_t flip : { uint8_t(0xFF), uint8_t(0x20), uint8_t(0x01) })
+			const std::string text = JsonUtils::Dump(ToDocument(data), 1, '\t');
+			for (const size_t length : Tests::SelectSweepOffsets(text.size(), {}, 0, 256))
+				check(std::string_view(text).substr(0, length));
+			for (const size_t offset : Tests::SelectSweepOffsets(text.size(), {}, 0, 256))
 			{
-				std::string damaged = text;
-				damaged[offset] = static_cast<char>(static_cast<uint8_t>(damaged[offset]) ^ flip);
-				check(damaged);
+				for (const uint8_t flip : { uint8_t(0xFF), uint8_t(0x20), uint8_t(0x01) })
+				{
+					std::string damaged = text;
+					damaged[offset] = static_cast<char>(static_cast<uint8_t>(damaged[offset]) ^ flip);
+					check(damaged);
+				}
 			}
 		}
 	}

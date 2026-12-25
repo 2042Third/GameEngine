@@ -355,7 +355,9 @@ namespace Strata
 			for (size_t index = 0; index < track.Events.size(); index++)
 			{
 				const AnimationClipEvent& event = track.Events[index];
-				items.push_back({ event.StartTime, event.Duration, m_ViewLabels[trackIndex][index], GetEventColor(track, event) });
+				// The clip is in a measured track's last phase until the first one begins (AnimationClipSetup::Bind).
+				const bool goesOn = track.Measured && track.Type == AnimationEventType::Foot && index + 1 == track.Events.size();
+				items.push_back({ event.StartTime, event.Duration, m_ViewLabels[trackIndex][index], GetEventColor(track, event), goesOn ? track.Events.front().StartTime : 0.0f });
 			}
 			UI::TimelineTrack& view = m_ViewTracks[trackIndex];
 			view.Name = track.Name;
@@ -688,7 +690,7 @@ namespace Strata
 		{
 			UI::PropertyLabel("Measured", "What the clip's feet do. When the clip is exported again the track follows it, as long as the clip carries its steps: clips "
 				"from Blender, and a model's own with Clip Steps in its import settings");
-			ImGui::TextWrapped("Until you change an event");
+			ImGui::TextWrapped("Follows the clip until you change an event");
 			UI::ItemProbe::Record("ClipTimeline.Details.Measured");
 		}
 		UI::EndPropertyTable();

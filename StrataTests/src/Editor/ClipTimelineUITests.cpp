@@ -21,6 +21,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <nlohmann/json.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <cmath>
 #include <optional>
@@ -211,6 +212,30 @@ TEST_SUITE("Editor.UI.ClipTimeline")
 		const UI::ItemProbe::Item swoosh = timeline.Probe("ClipTimeline.Item.2.0");
 		CHECK(swoosh.Min.x == doctest::Approx(timeline.Timeline().GetTimeX(0.3f)).epsilon(0.01));
 		CHECK(swoosh.Max.x == doctest::Approx(timeline.Timeline().GetTimeX(0.6f)).epsilon(0.01));
+	}
+
+	TEST_CASE("The phase before a measured track's first one is drawn faintly, until the track is somebody's own")
+	{
+		TimelineEditor timeline("ClipTimelineOver");
+		const AssetHandle strider = timeline.Editor.Context().GetAssetManager()->FindAssetByPath("Models/Strider.gltf");
+		REQUIRE(strider.IsValid());
+		const nlohmann::json made = timeline.Editor.Run("clip.create", { { "path", "Animations/Over.stclip" }, { "source", UUIDToJson(DeriveSubAssetHandle(strider, "Animation/Walk")) } });
+		const AssetHandle setup = UUIDFromJson(made["asset"]).value();
+		timeline.Editor.Context().SetInspectedAsset(setup);
+		timeline.Editor.Layer->GetPanels().Focus(EditorPanels::c_ClipTimeline);
+		const nlohmann::json& events = made["setup"]["Tracks"][0]["Events"];
+		const size_t last = events.size() - 1;
+		REQUIRE(timeline.Editor.FramesUntil([&]() { return UI::ItemProbe::Find(fmt::format("ClipTimeline.Item.0.{}", last)).has_value() && timeline.Panel().GetSetup() == setup; }));
+		timeline.Editor.Frames(3);
+		const float first = events[0]["Start"].get<float>();
+		REQUIRE(first > 0.02f);
+		const UI::ItemProbe::Item rest = timeline.Probe("ClipTimeline.Item.0.Before");
+		CHECK(rest.Min.x == doctest::Approx(timeline.Timeline().GetTimeX(0.0f)).epsilon(0.01));
+		CHECK(rest.Max.x == doctest::Approx(timeline.Timeline().GetTimeX(first)).epsilon(0.01));
+		CHECK_FALSE(UI::ItemProbe::Find("ClipTimeline.Item.1.Before").has_value());
+		// A track of one's own is what it shows.
+		timeline.Editor.Run("clip.moveEvent", { { "clip", made["asset"] }, { "track", "Feet" }, { "event", 0 }, { "start", first + 0.01f } });
+		CHECK(timeline.Editor.FramesUntil([]() { return !UI::ItemProbe::Find("ClipTimeline.Item.0.Before").has_value(); }));
 	}
 
 	TEST_CASE("Dragging an event previews it without writing and commits one undo step when released")
