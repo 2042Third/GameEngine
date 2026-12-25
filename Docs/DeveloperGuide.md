@@ -11552,7 +11552,7 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
 - **Memory:** a plane takes about 180 MB of the device's memory in a 4K view at High (its half-size targets, its own cascades and
   shadow atlas; `PlanarReflectionShowcaseHigh4K` prints it), held while the scene has a plane, in view or not. Each further
   view of the limit takes as much again.
-- **Main thread:** a mirrored view records what any view does, about 0.3 to 0.5 ms in the Showcase: its two culling phases and the sort
+- **Main thread:** a mirrored view records what any view does, about 0.4 ms in the Showcase: its two culling phases and the sort
   of its particles are the largest parts (`DrawEffects` off leaves the second out).
 - **What a mirror shows differently** from a direct look, beside its size: no contact shadows and no reflections in it; no
   ambient occlusion from the mirror's own surface, which the clip plane takes away, so the foot of a table is darker beside the
