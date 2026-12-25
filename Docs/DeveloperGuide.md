@@ -4926,6 +4926,10 @@ editor, previewed in the Scene view while the scene is edited.
   gives a remade instance whose content hash came out unchanged its new version after the step (otherwise within it, so
   redo gives it back). Opening a scene records a step (and marks it unsaved) only when a prefab's change reaches an
   instance's values (`Editor.Prefab`: "now stores a field", "without a field", "changes one part").
+  Entities the prefab moved below another parent move in its instances too (`PrefabOverrides::Propagate`): each that still
+  stands where the previous version had it, with its children, before what the prefab removed goes. When the previous version
+  is not known (`CatchUp`), nothing tells the prefab's move from the instance's own: then only instances of models follow,
+  since a model exported again may number its nodes anew and nothing else would fit together (`Editor.Prefab`: "whole again").
   `PrefabInstances::Compare` (`prefab.status`'s `modified`, the Hierarchy's mark) judges as override lists do: a property
   the prefab's document lacks that the instance holds at its default (`PrefabInstances::IsDefaultValue`) is no difference.
   Several actions that form one step go into an `EditorActionGroup`.

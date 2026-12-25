@@ -319,6 +319,115 @@ namespace Strata
 			return false;
 		}
 
+		// An entity of an instance (by its prefab entity id) and the instance's entity it goes below.
+		struct EntityMove
+		{
+			UUID ID = UUID::Null();
+			Entity Parent;
+		};
+
+		// The entities of an instance the prefab moved below another parent from one version of the part to the next, in the part's
+		// order: those that stand where the previous version put them (one the instance moved stays there), and those just made for
+		// the next version (`created`, the instance's UUIDs), whose place among their siblings is still to be found.
+		std::vector<EntityMove> FindMovedEntities(const nlohmann::json& nextEntities, const std::unordered_map<UUID, const nlohmann::json*>& previous,
+			const std::unordered_map<UUID, Entity>& linked, const std::unordered_set<UUID>& created)
+		{
+			std::vector<EntityMove> moves;
+			std::unordered_map<UUID, Entity> newParents; // By the instance's UUIDs
+			for (const nlohmann::json& entity : nextEntities)
+			{
+				const UUID id = GetId(entity);
+				const auto instance = linked.find(id);
+				const auto parent = linked.find(GetParentId(entity));
+				if (instance == linked.end() || parent == linked.end())
+					continue; // The part's root, or an entity or a parent the instance removed
+				if (!created.contains(instance->second.GetUUID()))
+				{
+					const auto before = previous.find(id);
+					if (before == previous.end() || GetParentId(*before->second) == GetParentId(entity))
+						continue;
+					const auto parentBefore = linked.find(GetParentId(*before->second));
+					if (parentBefore == linked.end() || instance->second.GetParent() != parentBefore->second)
+						continue;
+				}
+				moves.push_back({ id, parent->second });
+				newParents.emplace(instance->second.GetUUID(), parent->second);
+			}
+
+			// The prefab's hierarchy has no loops, but with what the instance moved itself there can be some: an entity whose new
+			// parent would be below it stays where it is, which may leave another one in a loop, so they are looked at until none is.
+			const auto isInLoop = [&newParents](Entity entity)
+			{
+				std::unordered_set<UUID> visited;
+				Entity ancestor = newParents.at(entity.GetUUID());
+				while (ancestor && ancestor != entity && visited.insert(ancestor.GetUUID()).second)
+				{
+					const auto next = newParents.find(ancestor.GetUUID());
+					ancestor = next != newParents.end() ? next->second : ancestor.GetParent();
+				}
+				return ancestor == entity;
+			};
+			const auto findLoop = [&]() { return std::ranges::find_if(moves, [&](const EntityMove& move) { return isInLoop(linked.at(move.ID)); }); };
+			for (auto loop = findLoop(); loop != moves.end(); loop = findLoop())
+			{
+				newParents.erase(linked.at(loop->ID).GetUUID());
+				moves.erase(loop);
+			}
+			return moves;
+		}
+
+		// Moves entities of an instance below their new parents, their local transforms as they are, each after the sibling that
+		// comes before it in the prefab. Entities may take each other's places.
+		void MoveEntities(Scene& scene, const nlohmann::json& nextEntities, const std::unordered_map<UUID, Entity>& linked, const std::vector<EntityMove>& moves)
+		{
+			std::unordered_map<UUID, size_t> positions; // The instance's UUIDs -> their places in the prefab's list
+			for (size_t index = 0; index < nextEntities.size(); index++)
+			{
+				if (const auto instance = linked.find(GetId(nextEntities[index])); instance != linked.end())
+					positions.emplace(instance->second.GetUUID(), index);
+			}
+			std::unordered_set<UUID> moving;
+			for (const EntityMove& move : moves)
+				moving.insert(linked.at(move.ID).GetUUID());
+
+			// Each new parent's children once everything has moved: an entity goes right after the last sibling that comes before it in
+			// the prefab, so what the instance added there, usually at the end, stays behind it. The moves are in the prefab's order,
+			// so one pass over the children is enough.
+			std::unordered_map<UUID, std::vector<UUID>> movesByParent;
+			for (const EntityMove& move : moves)
+				movesByParent[move.Parent.GetUUID()].push_back(linked.at(move.ID).GetUUID());
+			std::vector<Scene::EntityPlacement> placements;
+			placements.reserve(moves.size());
+			for (const auto& [parent, moved] : movesByParent)
+			{
+				const std::vector<Entity> children = scene.GetEntityByUUID(parent).GetChildren();
+				size_t index = 0;   // In the new list, after the prefab's siblings seen so far
+				size_t skipped = 0; // Of the instance's own, seen after them
+				auto child = children.begin();
+				for (const UUID id : moved)
+				{
+					const size_t position = positions.at(id);
+					for (; child != children.end(); ++child)
+					{
+						if (moving.contains(child->GetUUID()))
+							continue;
+						const auto sibling = positions.find(child->GetUUID());
+						if (sibling == positions.end())
+						{
+							skipped++;
+							continue;
+						}
+						if (sibling->second > position)
+							break;
+						index += std::exchange(skipped, 0) + 1;
+					}
+					placements.push_back({ id, parent, index++ });
+				}
+			}
+			if (!scene.PlaceEntities(placements))
+				ST_CORE_ERROR("Some parts of an instance could not be moved to where its prefab has them");
+		}
+
 	}
 
 	namespace PrefabOverrides
@@ -548,7 +657,7 @@ namespace Strata
 		}
 
 		bool Propagate(Scene& scene, Entity root, const nlohmann::json& previousPart, const nlohmann::json& nextPart, PropagateResult& outResult,
-			const std::function<void(UUID)>& beforeChange, std::string* outError)
+			const std::function<void(UUID)>& beforeChange, std::string* outError, bool moveEntities)
 		{
 			outResult = {};
 			const nlohmann::json* nextEntities = JsonUtils::Find(nextPart, "Entities");
@@ -651,6 +760,21 @@ namespace Strata
 						}
 					}
 				}
+			}
+
+			// Entities the prefab moved below another parent move here too: before what the prefab removed goes (it takes along only
+			// what is still below it), and before the values that belong to their new places arrive.
+			if (moveEntities)
+			{
+				const std::unordered_set<UUID> created(outResult.Created.begin(), outResult.Created.end());
+				const std::vector<EntityMove> moves = FindMovedEntities(*nextEntities, previous, linked, created);
+				for (const EntityMove& move : moves)
+				{
+					if (const Entity entity = linked.at(move.ID); !created.contains(entity.GetUUID()))
+						change(entity);
+				}
+				if (!moves.empty())
+					MoveEntities(scene, *nextEntities, linked, moves);
 			}
 
 			// Values of entities both versions of the part have.

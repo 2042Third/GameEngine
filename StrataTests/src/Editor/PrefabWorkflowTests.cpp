@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "Animation/SkinnedGltf.h"
+#include "Asset/PartsGltf.h"
 #include "Editor/CommandJournal.h"
 #include "Editor/CommandTestUtils.h"
 #include "Editor/CommandUtils.h"
@@ -32,8 +33,10 @@
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -647,6 +650,98 @@ TEST_SUITE("Editor.Prefab")
 		harness.Run("prefab.revert", { { "entity", mesh } });
 		CHECK(harness.Status(instance)["modified"] == false);
 		CHECK(harness.Get(mesh)["components"]["MeshRenderer"]["CastShadows"] == true);
+	}
+
+	TEST_CASE("A linked instance is whole again when its model's original file is put back while its scene is open")
+	{
+		PrefabHarness harness("PrefabPutBack");
+		const std::filesystem::path file = harness.Directory / "Assets" / "Models" / "Figure.gltf";
+		REQUIRE(FileSystem::CreateDirectories(file.parent_path()));
+		// The original lists parents last. Of the damaged files, one has fewer nodes, without the numbers of the original's parents:
+		// their entities go and come back, and everything below them has to find its way back too.
+		const nlohmann::json original = Tests::ReorderList(Tests::CreatePartsDocument(), "nodes", { 5, 4, 3, 2, 1, 0 });
+		nlohmann::json fewer = Tests::CreatePartsDocument();
+		fewer["nodes"] = { fewer["nodes"][0], fewer["nodes"][1], fewer["nodes"][2], fewer["nodes"][3] };
+		fewer["nodes"][0]["children"] = { 1 };
+		fewer["nodes"][1]["children"] = { 2 };
+		REQUIRE(FileSystem::WriteBytes(file, Tests::ToGltfBytes(original)));
+		EditorAssetManager& assets = *harness.Context.GetAssetManager();
+		assets.Scan();
+		const AssetHandle model = assets.FindAssetByPath("Models/Figure.gltf");
+		REQUIRE(model.IsValid());
+		// Without it the import finds the parts by name and nothing moves; what is not known by name moves as here.
+		REQUIRE(assets.SetImportSettings(model, { { "KeepPartNumbers", false } }));
+		const auto replace = [&](const nlohmann::json& document)
+		{
+			REQUIRE(FileSystem::WriteBytes(file, Tests::ToGltfBytes(document)));
+			std::string error;
+			REQUIRE_MESSAGE(assets.ReimportAsset(model, &error), error);
+			SettleFrames(harness);
+		};
+		// Each entity of the instance: where it hangs and what it shows, by names (without the root's own, which counts instances).
+		const auto describe = [&](const std::string& root)
+		{
+			std::vector<std::string> lines;
+			std::vector<std::pair<std::string, std::string>> stack = { { root, "" } };
+			while (!stack.empty())
+			{
+				const auto [entity, path] = stack.back();
+				stack.pop_back();
+				const nlohmann::json value = harness.Get(entity);
+				const std::string here = path + "/" + (entity == root ? std::string() : value["name"].get<std::string>());
+				std::string mesh;
+				if (value["components"].contains("MeshRenderer"))
+				{
+					const std::optional<UUID> handle = UUIDFromJson(value["components"]["MeshRenderer"]["Mesh"]);
+					const std::optional<AssetMetadata> metadata = handle ? assets.GetMetadata(*handle) : std::nullopt;
+					mesh = metadata ? metadata->Name : "gone";
+				}
+				lines.push_back(fmt::format("{} [{}] {}", here, mesh, value["components"]["Transform"].dump()));
+				for (auto child = value["children"].rbegin(); child != value["children"].rend(); ++child)
+					stack.emplace_back(child->get<std::string>(), here);
+			}
+			return lines;
+		};
+
+		const std::string instance = harness.Run("prefab.instantiate", { { "prefab", UUIDToJson(model) } })["id"].get<std::string>();
+		// Another one, with a value of its own, which must survive.
+		const std::string second = harness.Run("prefab.instantiate", { { "prefab", UUIDToJson(model) } })["id"].get<std::string>();
+		const std::string arm = harness.ChildOf(harness.ChildOf(harness.ChildOf(second)));
+		REQUIRE(harness.Get(arm)["name"] == "Arm.L");
+		harness.Run("component.set", { { "entity", arm }, { "component", "MeshRenderer" }, { "values", { { "CastShadows", false } } } });
+		harness.Run("scene.saveAs", { { "path", "Scenes/Figure.stscene" } });
+		const std::vector<std::string> whole = describe(instance);
+		REQUIRE(whole.size() == 7);
+		REQUIRE(describe(second) == whole);
+		CHECK(harness.Status(instance)["modified"] == false);
+
+		// Exported over itself with its parts in another order, twice, then the original put back.
+		replace(Tests::ReorderList(original, "nodes", { 3, 5, 0, 1, 4, 2 }));
+		CHECK(describe(instance) == whole);
+		CHECK(describe(second) == whole);
+		replace(fewer);
+		CHECK(describe(instance).size() == 5);
+		CHECK(describe(instance).back().starts_with("//Figure/Torso/Arm.L/Hand.L [Hand.L]"));
+		replace(original);
+		CHECK(describe(instance) == whole);
+		CHECK(harness.Status(instance)["modified"] == false);
+		CHECK(describe(second) == whole);
+		CHECK(harness.Get(arm)["components"]["MeshRenderer"]["CastShadows"] == false);
+		CHECK(harness.Status(second)["overrides"].size() == 1);
+		harness.Run("scene.save");
+		harness.Run("scene.open", { { "scene", "Scenes/Figure.stscene" } });
+		SettleFrames(harness);
+		CHECK(describe(instance) == whole);
+
+		// Saved while damaged and put back while the scene was closed: the second one is known by its list alone.
+		replace(fewer);
+		harness.Run("scene.save");
+		harness.Run("scene.new", { { "force", true } });
+		replace(original);
+		harness.Run("scene.open", { { "scene", "Scenes/Figure.stscene" }, { "force", true } });
+		SettleFrames(harness);
+		CHECK(describe(instance) == whole);
+		CHECK(describe(second) == whole);
 	}
 
 	TEST_CASE("prefab.unpack ends the link in one undo step")

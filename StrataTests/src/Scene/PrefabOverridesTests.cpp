@@ -16,7 +16,10 @@
 #include <glm/gtc/epsilon.hpp>
 
 #include <algorithm>
+#include <optional>
 #include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -60,6 +63,50 @@ namespace
 			return part;
 		}
 	};
+
+	// The instance as the prefab's part now (MakeTemplate), without what it added itself.
+	nlohmann::json PartOf(const Crate& crate)
+	{
+		std::unordered_map<UUID, UUID> ids;
+		nlohmann::json part = PrefabInstances::MakeTemplate(*crate.World, crate.Root, nullptr, nullptr, ids);
+		nlohmann::json entities = nlohmann::json::array();
+		for (const nlohmann::json& entity : part["Entities"])
+		{
+			const std::optional<UUID> id = UUIDFromJson(entity["ID"]);
+			if (id && crate.World->GetEntityByUUID(*id)) // Linked entities keep their ids, others get new ones
+				entities.push_back(entity);
+		}
+		part["Entities"] = std::move(entities);
+		return part;
+	}
+
+	nlohmann::json Find(const nlohmann::json& part, Entity entity)
+	{
+		for (const nlohmann::json& candidate : part["Entities"])
+		{
+			if (candidate["ID"] == UUIDToJson(entity.GetUUID()))
+				return candidate;
+		}
+		FAIL("The part has no '", entity.GetName(), "'");
+		return nullptr;
+	}
+
+	// The names below an entity, depth first, indented by depth.
+	std::vector<std::string> Describe(Entity root)
+	{
+		std::vector<std::string> names;
+		std::vector<std::pair<Entity, size_t>> stack = { { root, 0 } };
+		while (!stack.empty())
+		{
+			const auto [entity, depth] = stack.back();
+			stack.pop_back();
+			names.push_back(std::string(depth, ' ') + entity.GetName());
+			const std::vector<Entity> children = entity.GetChildren();
+			for (auto child = children.rbegin(); child != children.rend(); ++child)
+				stack.emplace_back(*child, depth + 1);
+		}
+		return names;
+	}
 
 	void SetIntensity(Entity entity, float value)
 	{
@@ -415,6 +462,103 @@ TEST_SUITE("Scene.PrefabOverrides")
 		CHECK(std::ranges::find(result.Changed, stickerId) != result.Changed.end());
 		// The lid's override went with the lid.
 		CHECK(crate.Root.GetComponent<PrefabInstanceComponent>().Overrides.empty());
+	}
+
+	TEST_CASE("Propagate moves entities with the prefab, in its order, and the way back restores the hierarchy")
+	{
+		Crate crate;
+		const Entity latch = crate.World->CreateChildEntity(crate.Root, "Latch");
+		const Entity wheel = crate.World->CreateChildEntity(crate.Root, "Wheel");
+		for (const Entity entity : { latch, wheel })
+			Entity(entity).AddComponent<PrefabInstanceComponent>(PrefabInstanceComponent { c_Prefab, entity.GetUUID() });
+		const Entity sticker = crate.World->CreateChildEntity(crate.Lid, "Sticker"); // The instance's own
+		const nlohmann::json before = PartOf(crate);
+		const std::vector<std::string> hierarchy = Describe(crate.Root);
+		REQUIRE(hierarchy == std::vector<std::string> { "Crate", " Lid", "  Handle", "  Sticker", " Latch", " Wheel" });
+
+		// The prefab's next version: the handle and the lid took each other's places, the latch went and the wheel hangs from the
+		// handle. (A model exported again with other numbers looks like this: its entities are known by them.)
+		nlohmann::json after = { { "Entities", nlohmann::json::array() } };
+		const auto add = [&](Entity entity, Entity parent, const glm::vec3& translation)
+		{
+			nlohmann::json value = Find(before, entity);
+			if (parent)
+				value["Parent"] = UUIDToJson(parent.GetUUID());
+			value["Components"]["Transform"]["Translation"] = { translation.x, translation.y, translation.z };
+			after["Entities"].push_back(value);
+		};
+		add(crate.Root, {}, glm::vec3(0.0f));
+		add(crate.Handle, crate.Root, glm::vec3(0.0f, 1.0f, 0.0f));
+		add(wheel, crate.Handle, glm::vec3(0.0f, 0.0f, 2.0f));
+		add(crate.Lid, crate.Handle, glm::vec3(3.0f, 0.0f, 0.0f));
+
+		std::vector<UUID> tracked;
+		PrefabOverrides::PropagateResult result;
+		std::string error;
+		const auto propagate = [&](const nlohmann::json& from, const nlohmann::json& to)
+		{
+			tracked.clear();
+			REQUIRE_MESSAGE(PrefabOverrides::Propagate(*crate.World, crate.Root, from, to, result, [&](UUID id) { tracked.push_back(id); }, &error), error);
+			CHECK(crate.World->ValidateHierarchy());
+			crate.World->UpdateWorldTransforms();
+		};
+		propagate(before, after);
+		CHECK(Describe(crate.Root) == std::vector<std::string> { "Crate", " Handle", "  Wheel", "  Lid", "   Sticker" });
+		// Local transforms are the prefab's: nothing was turned around to keep a place in the world.
+		CHECK(glm::vec3(crate.World->GetWorldTransform(crate.Lid)[3]) == glm::vec3(3.0f, 1.0f, 0.0f));
+		CHECK(glm::vec3(crate.World->GetWorldTransform(wheel)[3]) == glm::vec3(0.0f, 1.0f, 2.0f));
+		CHECK(crate.Root.GetComponent<PrefabInstanceComponent>().Overrides.empty());
+		for (const Entity entity : { crate.Handle, crate.Lid, wheel })
+		{
+			CHECK(std::ranges::find(tracked, entity.GetUUID()) != tracked.end());
+			CHECK(std::ranges::find(result.Changed, entity.GetUUID()) != result.Changed.end());
+		}
+
+		propagate(after, before);
+		CHECK(Describe(crate.Root) == hierarchy); // The latch is a new entity, in the old one's place
+		CHECK(result.Created.size() == 1);
+		CHECK(PrefabInstances::Compare(*crate.World, crate.Root, before).Changed.empty());
+		CHECK(glm::vec3(crate.World->GetWorldTransform(crate.Lid)[3]) == glm::vec3(0.0f));
+		CHECK(sticker.GetParent() == crate.Lid);
+	}
+
+	TEST_CASE("Propagate leaves an entity the instance moved itself where it is, also when the prefab's move would close a loop")
+	{
+		Crate crate;
+		Entity wheel = crate.World->CreateChildEntity(crate.Root, "Wheel");
+		wheel.AddComponent<PrefabInstanceComponent>(PrefabInstanceComponent { c_Prefab, wheel.GetUUID() });
+		const nlohmann::json before = PartOf(crate);
+		const auto moved = [&before](Entity entity, Entity parent)
+		{
+			nlohmann::json part = before;
+			for (nlohmann::json& candidate : part["Entities"])
+			{
+				if (candidate["ID"] == UUIDToJson(entity.GetUUID()))
+					candidate["Parent"] = UUIDToJson(parent.GetUUID());
+			}
+			return part;
+		};
+		PrefabOverrides::PropagateResult result;
+		SUBCASE("The prefab moves the entity elsewhere")
+		{
+			REQUIRE(crate.World->SetParent(crate.Handle, wheel));
+			REQUIRE(PrefabOverrides::Propagate(*crate.World, crate.Root, before, moved(crate.Handle, crate.Root), result));
+			CHECK(crate.Handle.GetParent() == wheel);
+		}
+		SUBCASE("The prefab moves its new parent below it")
+		{
+			// In the instance the lid hangs from the wheel; the prefab puts the wheel onto the lid.
+			REQUIRE(crate.World->SetParent(crate.Lid, wheel));
+			REQUIRE(PrefabOverrides::Propagate(*crate.World, crate.Root, before, moved(wheel, crate.Lid), result));
+			CHECK(crate.Lid.GetParent() == wheel);
+			CHECK(wheel.GetParent() == crate.Root);
+		}
+		SUBCASE("Where the caller cannot tell who moved it, nothing moves")
+		{
+			REQUIRE(PrefabOverrides::Propagate(*crate.World, crate.Root, before, moved(crate.Handle, crate.Root), result, {}, nullptr, false));
+			CHECK(crate.Handle.GetParent() == crate.Lid);
+		}
+		CHECK(crate.World->ValidateHierarchy());
 	}
 
 	TEST_CASE("Propagate leaves a property the instance already holds at the prefab's new value, and applies the others")

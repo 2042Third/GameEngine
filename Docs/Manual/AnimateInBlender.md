@@ -154,12 +154,9 @@ clip, and parts of its body can swap places
    sample's model, from a new copy of the sample (for the robot, `Assets/Models/Robot/RobotExpressive.glb`). Copy it with your file manager
    while Strata is open: the character stands right again a moment later. Leave the `.meta` file beside it alone: it holds what
    scenes and graphs refer to.
-2. **Look at the character.** Its clips are as they were. Select it and look at the top of the Inspector:
-   - **No prefab bar:** its parts are entities of the scene, as those of the sample's robot are. They are right again.
-   - **A prefab bar** (**Select**, **Open**, **Overrides**): it is still linked to its model, as a character you dragged in
-     from the Content Browser is ([Prefabs.md](Prefabs.md#overrides-values-of-an-instances-own)), and can keep parts in
-     wrong places. If you have not saved the scene since the damage, open it again without saving. If you have, delete the
-     character and place the model again.
+2. **Look at the character.** Its clips are as they were and its parts in their places, also those of characters placed in the
+   open scene. If parts of one are still in wrong places, its scene was saved with Strata 0.10.0 after the damage: delete that
+   character and place the model again.
 3. **Bring your clip in.** Right-click the character, **Animation > Use My .blend...**, and choose the file you exported from.
    The model's Asset tab comes forward and says that your clip **is in the Blender file and not in the model yet**: press
    **Bring In**. Clips that differ because the damaged import was in the way are listed too: **Leave** those you did not

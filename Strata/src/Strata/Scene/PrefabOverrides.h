@@ -112,8 +112,11 @@ namespace Strata
 		// tracking). The root's transform and name stay. The instance is serialized at most twice (before, when no list is
 		// recorded, and after, when something changed): callers mark it synced with outResult.ContentHash instead of hashing
 		// it again. False, with the reason, when `nextPart` lacks the root's template or the scene cannot hold what it adds.
+		// Entities the prefab moved below another parent (a model exported again whose parts have other numbers) move with it, one the
+		// instance moved itself stays. Lists do not say what an instance moved, so where `previousPart` is the instance as it is,
+		// callers turn `moveEntities` off to leave every entity where it stands.
 		bool Propagate(Scene& scene, Entity root, const nlohmann::json& previousPart, const nlohmann::json& nextPart, PropagateResult& outResult,
-			const std::function<void(UUID)>& beforeChange = {}, std::string* outError = nullptr);
+			const std::function<void(UUID)>& beforeChange = {}, std::string* outError = nullptr, bool moveEntities = true);
 
 		// Gives one entity of an instance its prefab entity's value of a component (absent there: the component goes), or of one
 		// property (`property` not empty; a script: "<Class>" for a whole script, "<Class>.<Field>" for a field, whose stored

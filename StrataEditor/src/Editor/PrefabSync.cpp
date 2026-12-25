@@ -334,6 +334,7 @@ namespace Strata
 			return;
 		Scene& scene = *context.GetEditScene();
 		const std::optional<AssetMetadata> metadata = context.GetAssetManager()->GetMetadata(prefab);
+		const bool model = metadata && metadata->Type == AssetType::Model;
 		SceneEditTransaction transaction(scene, fmt::format("Update Instances of {}", metadata ? metadata->Name : prefab.ToString()), {});
 		for (const Entity root : replaced)
 			transaction.TrackSubtree(root.GetUUID());
@@ -400,10 +401,13 @@ namespace Strata
 			// and is not overridden takes the new values.
 			std::unordered_map<UUID, UUID> ids;
 			const nlohmann::json instancePart = previous ? nlohmann::json() : PrefabInstances::MakeTemplate(scene, root, nullptr, nullptr, ids);
+			// Nor does it say who moved an entity below another parent, the prefab or the instance: a model's parts go where its
+			// file has them (after an export that numbers them anew nothing else fits together), a prefab's entities stay.
+			const bool moveEntities = previous || model;
 			PrefabOverrides::PropagateResult result;
 			std::string error;
 			if (!PrefabOverrides::Propagate(scene, root, previous ? part.Previous : instancePart, part.Next, result,
-				[&transaction](UUID id) { transaction.Track(id); }, &error))
+				[&transaction](UUID id) { transaction.Track(id); }, &error, moveEntities))
 			{
 				ST_WARN("An instance of {} could not take its new values: {}", metadata ? metadata->Path : prefab.ToString(), error);
 				continue;
