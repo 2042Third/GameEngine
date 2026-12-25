@@ -110,6 +110,13 @@ namespace
 			return Run("component.get", { { "entity", entity }, { "component", "ReflectionProbe" } })["values"]["Capture"].get<std::string>();
 		}
 
+		// The probe's room light by place, or empty without one.
+		std::string GetRoomLight(const std::string& entity)
+		{
+			const nlohmann::json value = Run("component.get", { { "entity", entity }, { "component", "ReflectionProbe" } })["values"]["RoomLight"];
+			return value.is_string() ? value.get<std::string>() : std::string();
+		}
+
 		// The files under a folder of the project (recursively; 0 when it does not exist): what bakes write and trash.
 		size_t CountFiles(const std::filesystem::path& folder) const
 		{
@@ -141,8 +148,8 @@ namespace
 		return bake;
 	}
 
-	// The linear RGB of a Radiance file's texel.
-	glm::vec3 ReadHDRTexel(const std::filesystem::path& path, int x, int y)
+	// The linear RGB of a texel of a Radiance file of `size` texels (a capture's by default).
+	glm::vec3 ReadHDRTexel(const std::filesystem::path& path, int x, int y, const glm::ivec2& size = { 1024, 512 })
 	{
 		const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(path);
 		REQUIRE(bytes);
@@ -151,12 +158,21 @@ namespace
 		int channels = 0;
 		float* pixels = stbi_loadf_from_memory(bytes->data(), static_cast<int>(bytes->size()), &width, &height, &channels, 3);
 		REQUIRE(pixels != nullptr);
-		CHECK(width == 1024);
-		CHECK(height == 512);
+		REQUIRE(width == size.x);
+		REQUIRE(height == size.y);
 		const size_t index = (static_cast<size_t>(y) * width + x) * 3;
 		const glm::vec3 texel(pixels[index], pixels[index + 1], pixels[index + 2]);
 		stbi_image_free(pixels);
 		return texel;
+	}
+
+	// The brightness a baked light by place holds at a point of its grid (`cell`) for the surfaces that face the way `axis` counts
+	// (+X, -X, +Y, -Y, +Z, -Z), or at the box's center when `cell` is none (its layout: IBL/RoomLight.comp.slang).
+	float ReadRoomLight(const std::filesystem::path& path, const std::optional<glm::uvec3>& cell, uint32_t axis)
+	{
+		const glm::uvec3 grid = RenderData::c_RoomLightGrid;
+		const glm::uvec2 texel(axis * grid.x + (cell ? cell->x : 0u), cell ? cell->z * grid.y + cell->y : grid.z * grid.y);
+		return ReadHDRTexel(path, static_cast<int>(texel.x), static_cast<int>(texel.y), { RenderData::c_RoomLightWidth, RenderData::c_RoomLightHeight }).g;
 	}
 
 	// A room of 8 x 8 x 3 m inside, 0.3 m walls of plaster (albedo 0.5), under the atmosphere and a 100,000 lux sun, its only
@@ -236,7 +252,7 @@ namespace
 		CAPTURE(bake.dump());
 		CHECK(bake["settled"] == true);
 		CHECK(bake["bakes"].get<int>() >= 2);
-		CHECK(bake["bakes"].get<int>() <= 8);
+		CHECK(bake["bakes"].get<uint32_t>() <= ProbeBake::c_MaxSettleBakes);
 		REQUIRE(bake["changes"].size() == static_cast<size_t>(bake["bakes"].get<int>() - 1));
 		CHECK(bake["changes"].back().get<float>() < 0.01f);
 	}
@@ -362,17 +378,32 @@ TEST_SUITE("GPU.Editor.Lighting")
 		REQUIRE(FileSystem::WriteBytes(skySource, *sky));
 		harness.Run("asset.import", { { "file", FileSystem::ToUTF8(skySource) }, { "directory", "Imported" } });
 		const std::string skyMap = UUIDToJson(assets.FindAssetByPath("Imported/Sky.hdr")).get<std::string>();
-		harness.Run("component.set", { { "entity", probes[0] }, { "component", "ReflectionProbe" }, { "values", { { "Capture", skyMap } } } });
+		harness.Run("component.set", { { "entity", probes[0] }, { "component", "ReflectionProbe" }, { "values", { { "Capture", skyMap }, { "Room", true }, { "RoomLight", skyMap } } } });
 		// The probe named twice is baked once.
 		const nlohmann::json third = harness.Bake({ { "entities", { probes[0], probes[0] } } });
 		REQUIRE(third["probes"].size() == 1);
 		CHECK(third["probes"][0]["path"].get<std::string>() == "Lighting/Room/" + probes[0] + ".hdr");
 		CHECK(third["probes"][0]["previous"] == skyMap);
 		CHECK(third["probes"][0]["trashed"] == false);
+		CHECK(third["probes"][0]["previousRoomLight"] == skyMap);
+		CHECK(third["probes"][0]["roomLightTrashed"] == false);
+		CHECK(third["probes"][0]["roomLight"]["path"] == "Lighting/Room/" + probes[0] + " light.hdr");
 		CHECK(assets.GetMetadata(*UUIDFromJson(skyMap)));
 		const std::optional<std::vector<uint8_t>> kept = FileSystem::ReadBytes(harness.GetAssetPath("Imported/Sky.hdr"));
 		REQUIRE(kept);
 		CHECK(*kept == *sky);
+
+		// The room's light by place goes as the capture does: each bake's to the trash with the next, whatever number its name got.
+		for (const auto& [name, earlier] : { std::pair(" light (1).hdr", " light.hdr"), std::pair(" light.hdr", " light (1).hdr") })
+		{
+			const std::string light = harness.GetRoomLight(probes[0]);
+			const nlohmann::json again = harness.Bake({ { "entities", { probes[0] } } });
+			CHECK(again["probes"][0]["previousRoomLight"] == light);
+			CHECK(again["probes"][0]["roomLightTrashed"] == true);
+			CHECK(again["probes"][0]["roomLight"]["path"] == "Lighting/Room/" + probes[0] + name);
+			CHECK_FALSE(FileSystem::Exists(harness.GetAssetPath("Lighting/Room/" + probes[0] + earlier)));
+			CHECK_FALSE(assets.GetMetadata(*UUIDFromJson(light)));
+		}
 
 		harness.Runner.CancelAll("The test ends");
 		CHECK(gpu.GetNewErrorCount() == 0);
@@ -584,9 +615,10 @@ TEST_SUITE("GPU.Editor.Lighting")
 		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("GPUEditorBakeCancel") / "Game";
 		harness.Run("project.create", { { "directory", FileSystem::ToUTF8(directory) }, { "name", "Game" } });
 		const std::string probe = harness.Run("entity.create", { { "name", "Probe" },
-			{ "components", { { "ReflectionProbe", { { "Extents", { 2, 2, 2 } } } } } } })["id"].get<std::string>();
+			{ "components", { { "ReflectionProbe", { { "Extents", { 2, 2, 2 } }, { "Room", true } } } } } })["id"].get<std::string>(); // Two files
 		harness.Run("scene.saveAs", { { "path", "Scenes/Room.stscene" } });
 		const std::string capture = harness.GetCapture(probe);
+		const std::string light = harness.GetRoomLight(probe);
 		EditorAssetManager& assets = *harness.Context.GetAssetManager();
 		auto frame = [&harness, &gpu]()
 		{
@@ -621,7 +653,9 @@ TEST_SUITE("GPU.Editor.Lighting")
 		CHECK(stagingEmpty());
 		CHECK_FALSE(FileSystem::Exists(harness.GetAssetPath("Lighting/Room")));
 		CHECK_FALSE(assets.FindAssetByPath("Lighting/Room/" + probe + ".hdr").IsValid());
+		CHECK_FALSE(assets.FindAssetByPath("Lighting/Room/" + probe + " light.hdr").IsValid());
 		CHECK(harness.GetCapture(probe) == capture);
+		CHECK(harness.GetRoomLight(probe) == light);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -1041,8 +1075,45 @@ TEST_SUITE("GPU.Editor.Lighting")
 		CHECK(harness.GetCapture(probe) == baked);
 		CHECK(harness.GetCapture(outdoors) == bakedOutdoors);
 		CHECK(harness.Context.GetUndoStack().GetPosition() == steps + 2);
-		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == 4); // Two captures and their .meta files
+		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == 6); // Two captures, the room's light, and their .meta files
+		// The room's light by place comes with its capture; the probe outdoors has none.
+		const std::string light = harness.GetRoomLight(probe);
+		CHECK(FindProbe(bake, probe)["roomLight"]["asset"] == light);
+		CHECK(FindProbe(bake, probe)["roomLight"]["path"] == "Lighting/Room/" + probe + " light.hdr");
+		CHECK(FindProbe(bake, outdoors)["roomLight"].is_null());
+		CHECK(harness.GetRoomLight(outdoors) != light);
 		CHECK(harness.CountFiles(harness.GetTrash()) == trashed);
+		// The file holds the room's light, not its middle's everywhere: the wall across from the window gets a part of what a
+		// surface in the middle that faces the window does; the floor by the window, in the sill's shade, less than the ceiling over it, which looks out at the ground.
+		const std::filesystem::path lightFile = harness.GetAssetPath("Lighting/Room/" + probe + " light.hdr");
+		const float west = ReadRoomLight(lightFile, glm::uvec3(0, 4, 8), 0) / ReadRoomLight(lightFile, std::nullopt, 0);
+		const float floorByWindow = ReadRoomLight(lightFile, glm::uvec3(13, 0, 8), 2) / ReadRoomLight(lightFile, glm::uvec3(13, 7, 8), 3);
+		CAPTURE(west);
+		CAPTURE(floorByWindow);
+		CHECK(west > 0.25f);
+		CHECK(west < 0.45f);
+		CHECK(floorByWindow > 0.25f);
+		CHECK(floorByWindow < 0.45f);
+		// And the view shows it: with the light by place taken away, the wall across from the window is lit like the middle.
+		const auto measureSurfaces = [&harness]()
+		{
+			harness.Run("camera.set", { { "position", { 0.0, 1.5, 0.0 } }, { "target", { -4.0, 1.5, 0.0 } }, { "fov", 30.0 } });
+			const float wall = MeasureView(harness);
+			harness.Run("camera.set", { { "position", { 2.0, 0.5, 0.01 } }, { "target", { 2.0, 3.0, 0.0 } }, { "fov", 40.0 } });
+			return glm::vec2(wall, MeasureView(harness));
+		};
+		const glm::vec2 byPlace = measureSurfaces();
+		harness.Run("component.set", { { "entity", probe }, { "component", "ReflectionProbe" }, { "values", { { "RoomLight", nullptr } } } });
+		const glm::vec2 byMiddle = measureSurfaces();
+		harness.Run("edit.undo");
+		CHECK(harness.GetRoomLight(probe) == light);
+		CAPTURE(byPlace);
+		CAPTURE(byMiddle);
+		MESSAGE("Light by place: west wall over the middle ", west, ", the floor below the window over the ceiling ", floorByWindow, "; the west wall ",
+			byPlace.x, " EV100 with, ", byMiddle.x, " without, the ceiling ", byPlace.y, " and ", byMiddle.y);
+		// Measured: the wall 1.6 stops darker by place than by the middle, the ceiling 2.3 brighter.
+		CHECK(byPlace.x < byMiddle.x - 1.2f);
+		CHECK(byPlace.y > byMiddle.y + 1.8f);
 		const float fitted = MeasureRoomWalls(harness);
 		CAPTURE(open);
 		CAPTURE(fitted);
@@ -1055,8 +1126,26 @@ TEST_SUITE("GPU.Editor.Lighting")
 		const float again = MeasureRoomWalls(harness);
 		CAPTURE(again);
 		CHECK(std::abs(again - fitted) < 0.05f);
+		// The earlier bake's two files went to the trash together, and come back together.
+		const std::string anotherLight = harness.GetRoomLight(probe);
+		CHECK(anotherLight != light);
+		CHECK(FindProbe(more, probe)["roomLight"]["asset"] == anotherLight);
+		CHECK(FindProbe(more, probe)["trashed"] == true);
+		CHECK_FALSE(FileSystem::Exists(harness.GetAssetPath("Lighting/Room/" + probe + " light.hdr")));
+		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == 6);
 		harness.Run("edit.undo");
 		CHECK(harness.GetCapture(probe) == baked);
+		CHECK(harness.GetRoomLight(probe) == light);
+		CHECK(FileSystem::Exists(harness.GetAssetPath("Lighting/Room/" + probe + " light.hdr")));
+		// No room any more: a bake leaves it no light by place, the earlier bake's goes with its capture.
+		harness.Run("component.set", { { "entity", probe }, { "component", "ReflectionProbe" }, { "values", { { "Room", false } } } });
+		const nlohmann::json unroomed = harness.Bake({ { "entities", { probe } } });
+		CHECK(FindProbe(unroomed, probe)["roomLight"].is_null());
+		CHECK(harness.GetRoomLight(probe) != light);
+		CHECK_FALSE(FileSystem::Exists(harness.GetAssetPath("Lighting/Room/" + probe + " light.hdr")));
+		harness.Run("edit.undo");
+		harness.Run("edit.undo");
+		CHECK(harness.GetRoomLight(probe) == light);
 
 		// Undo takes the session back at once (the probes as before it, the files gone), then the fit; redo brings them back.
 		harness.Run("edit.undo");
@@ -1066,7 +1155,8 @@ TEST_SUITE("GPU.Editor.Lighting")
 		harness.Run("edit.redo");
 		CHECK(harness.GetCapture(probe) == baked);
 		CHECK(harness.GetCapture(outdoors) == bakedOutdoors);
-		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == 4);
+		CHECK(harness.GetRoomLight(probe) == light);
+		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == 6);
 		harness.Run("edit.undo");
 		harness.Run("edit.undo");
 		CHECK(harness.Context.GetUndoStack().GetPosition() == steps);

@@ -19,7 +19,7 @@ agent runs it, or you through StrataCLI). Nodes are named below by their type, a
    model's Asset tab lists. Drag the model into the scene: its root entity carries the Animator, and its meshes follow
    it.
    To change an animation or add one of your own, also to a character you did not make (the sample's robot, a downloaded
-   one), use **Edit in Blender** and **New Animation...** ([Importing.md](Importing.md#animate-a-character-in-blender)).
+   one), use **Edit in Blender** and **New Animation...** ([AnimateInBlender.md](AnimateInBlender.md)).
    Never export from Blender over the character's own file: that breaks the clips it has.
 2. **Set up the clips that need events or a phase.** Locomotion clips (walk, run, strafes) need their feet marked, so
    that blends keep them in step; clips that play sounds need their moments marked. See [Clips and their
@@ -188,14 +188,16 @@ the walk goes on with its feet where the jump left them. `Dance` plays while the
 
 ### Letting a character strafe
 
-Open the Asset tab of a clip that steps to the side (from Blender, or its mirror image) and press **Use for Movement**, with
-the character in the open scene. Strata puts the clip into the state of its graph that blends by speed: the blend goes by
+Open the Asset tab of a clip that steps to the side (from Blender, or its mirror image) and press **Use for Movement**, or choose
+it in the clip's menu, with the character in the open scene. Strata puts the clip into the state of its graph that blends by speed: the blend goes by
 direction from then on, with Idle in the middle, walk and run ahead and the new clip on its side. Two parameters, `Side`
 and `Forward`, follow the character by themselves. It is one step to undo. Walking ahead looks as before, its pace now
 matched to the ground. Do the same with the clip for the other side and with a walk back: until then the character glides
-where a direction has no clip, and the popup says which. A clip that goes the same way at about the same pace as one already
-there takes its place; one with another pace, a jog between walk and run, joins them. Clips from a file of their own work
-too when they move the character's joints.
+where a direction has no clip, and the answer says which. The mirror image of the clip goes along by itself while nothing steps to
+the other side; where another clip does, the answer offers it. A clip that goes the same way at about the same pace as one already
+there takes its place; one with another pace, a jog between walk and run, joins them. To the side and back a new clip takes the
+place of the one there whatever its pace. Clips from a file of their own work too when they move the character's joints.
+The whole way from a new clip in Blender to a robot that strafes is in [AnimateInBlender.md](AnimateInBlender.md).
 
 To look at it, select the character, open **Parameters** (its **Preview** is on), bring the **Scene** tab to the front and
 drag `Side` in the Preview column to -2 for a step to the left. With two keys the character goes between two clips; for
@@ -205,8 +207,9 @@ A graph built in another way is not changed: the clips get a state of their own,
 you add the transitions to it.
 
 If the character's script always turns it to where it walks, it never moves to the side, and the strafe can never show.
-After a few seconds of play a notification says so, and its **Show the Graph** leads there. Let the script move the character without turning it, for
-example while the player aims.
+After a few seconds of play a notification says so, and its **Show the Graph** leads there. The script has to move the character without turning it, for
+example while the player aims: **Update the Player Script** and **Show Me the Lines** are there, and in what **Use for Movement**
+says ([When the player's script never lets it strafe](AnimateInBlender.md#when-the-players-script-never-lets-it-strafe)).
 
 **Match Ground Speed** (on a `Clip` node, in metres per second; 0 is off) plays the clip as fast as its own stride needs to
 cover that ground at the character's size, and the Properties panel says how fast that is. When you make the stride longer

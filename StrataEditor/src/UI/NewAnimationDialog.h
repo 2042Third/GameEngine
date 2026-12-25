@@ -16,8 +16,8 @@ namespace Strata
 	struct EditorPanelContext;
 
 	// New Animation...: what the clip is for (it need not say) fills in its name and whether a mirrored one comes with it, then Pose
-	// in Blender (blender.newClip). It stays open while the person poses, and shows the clip once a save brought it, with Play, which
-	// closes it: the character plays behind it.
+	// in Blender (blender.newClip). It stays open while the person poses, and shows the clip once a save brought it, with Use for
+	// Movement for one that steps (whose dialog takes its place) and with Play, which closes it: the character plays behind it.
 	class NewAnimationDialog
 	{
 	public:

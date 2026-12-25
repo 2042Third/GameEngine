@@ -561,6 +561,8 @@ namespace Strata
 			BuildMaterial(slot, AssetHandle::Null(), nullptr);
 		m_MeshSlotHandles.resize(meshSlots, AssetHandle::Null());
 		m_MeshTable.resize(meshSlots, 0u);
+		m_MeshSlotVersions.resize(meshSlots, 0);
+		m_MaterialSlotVersions.resize(materialSlots, 0);
 		m_MeshRecords.resize(meshSlots, 0u);
 		m_MaterialSlotHandles.resize(materialSlots, AssetHandle::Null());
 		m_MaterialData.resize(materialSlots, RenderData::MaterialData {});
@@ -643,7 +645,15 @@ namespace Strata
 		update.MeshesChecked = static_cast<uint32_t>(m_MeshMarks.size());
 		update.MaterialsBuilt = static_cast<uint32_t>(m_MaterialMarks.size());
 		if (!m_MeshMarks.empty() || !m_MaterialMarks.empty())
+		{
 			m_TablesVersion++;
+			for (const uint32_t slot : m_MeshMarks)
+				m_MeshSlotVersions[slot] = m_TablesVersion;
+			for (const uint32_t slot : m_MaterialMarks)
+				m_MaterialSlotVersions[slot] = m_TablesVersion;
+			m_MeshSlotsVersion = m_MeshMarks.empty() ? m_MeshSlotsVersion : m_TablesVersion;
+			m_MaterialSlotsVersion = m_MaterialMarks.empty() ? m_MaterialSlotsVersion : m_TablesVersion;
+		}
 
 		if (m_UploadAllTables)
 		{

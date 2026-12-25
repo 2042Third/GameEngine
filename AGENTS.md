@@ -270,7 +270,8 @@ Game logic is C++ script classes in a module built against `StrataScriptCore` on
   rebindable controls as input actions; in-process game loops provide the game's services
   ([Gameplay API](Docs/DeveloperGuide.md#gameplay-api)).
 - Players' graphics options go through `IGameGraphics`, only `GameGraphicsService` touches `GraphicsOptions.json`, and
-  every quality row has a traits line
+  every quality row has a traits line. An exported game recommends a preset for the player's card while the project keeps
+  the default (`RecommendedQuality`; a new costly row is decided there): read values in effect with `FromEffectiveValue`
   ([Quality settings](Docs/DeveloperGuide.md#quality-settings)).
 
 ## Audio
@@ -305,6 +306,8 @@ Skeletons, clips, clip setups, controllers (graphs, and version 1 tables) and th
   players together.
 - Clips are matched to the ground with `MatchGroundSpeed`, never by a hand-set Speed, and parameters that fill themselves
   keep what the game set ([Clips, parameters and blends](Docs/DeveloperGuide.md#clips-parameters-and-blends)).
+- What a player's script needs to strafe goes through `PlayerStrafe`; a released sample player that changes gets its hash
+  there ([Animation commands](Docs/DeveloperGuide.md#animation-commands)).
 - Clips made outside a model's file (Blender's keys, mirrors, names) live beside it in `<model file>.stkeys`: change them
   through `ModelClipEdit::Run`, their rules only in `ModelClipFile` ("Clips beside a model" in [Asset
   pipeline](Docs/DeveloperGuide.md#asset-pipeline)).
@@ -443,6 +446,9 @@ reaches the application only through `EditorHost`. Every command family, panel a
 - Outdoor air (haze, height fog) reaches a shader only through `ApplyOutdoorAir` or `GetOutdoorAir`
   (`Include/OutdoorAir.slang`), which stop it at rooms; a pass whose rays do not start at the camera gathers every room
   ([Rooms](Docs/DeveloperGuide.md#rooms)).
+- A room probe (`Room`, `BoxProjection`) lights each place from its baked `RoomLight`: change
+  `ProbeBake::ComputeRoomLight` with `IBL/RoomLight.comp` and `GetRoomLight`
+  ([Reflections](Docs/DeveloperGuide.md#reflections)).
 - Point and spot shadows never blink: slots keep hysteresis, fades go by time, resizes sample the old tiles
   ([Local light shadows](Docs/DeveloperGuide.md#local-light-shadows)).
 - A new input of how casters are drawn changes a version the shadow caches compare. What is drawn and requested is

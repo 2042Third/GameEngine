@@ -398,8 +398,10 @@ keeps its own sun: `lighting.extractSun {"sky"?, "light"?}` (it reads the map in
 step) turns the scene's directional light toward it, with its color and illuminance, and
 `asset.setImportSettings {"settings": {"RemoveSun": true}}` on the map paints it out of the sky (the Inspector's Sky
 section has Extract Sun for both). `lighting.bakeProbes` bakes reflection probes from the scene as it is
-(`{"untilSettled": true}`: again until the pictures settle, at most 8 bakes, only the last written; a `warning` in the
-result means eight bakes did not settle them). Every room needs a reflection probe, else
+(`{"untilSettled": true}`: again until the pictures settle, at most 12 bakes, only the last written; a `warning` in the
+result means twelve bakes did not settle them). For a probe with `Room` and `BoxProjection` on it also writes `RoomLight`
+(which part of the room gets how much light); a room with a `Capture` and no `RoomLight` was baked before 0.11: set its
+`Room` (0.10 left it off) and bake it again. Every room needs a reflection probe, else
 the sky lights it as though it stood outdoors: `lighting.addRoomProbe {"position": [x, y, z]}` (a point in the room)
 makes one fitted to the room's walls, floor and ceiling and bakes it until settled; `lighting.fitProbe {"entity"}`
 fits an existing one. Both turn on the probe's `Room`: the sky's aerial perspective and the height fog stay outside its box,
@@ -590,8 +592,11 @@ which stays where it is when the model moves. `clip.play {clip, show: true}` let
 `clip.analyze {clip}` tells when a clip's feet land, which way it steps and the ground it covers. To let a character
 strafe, `animgraph.useClip {"controller": "Animations/Hero.stanimator", "clips": [<left>, <right>, <back>], "as":
 "Moving"}` with the character in the open scene turns its blend by speed into one by direction (read `notes` in the
-answer; `reached: false` means a new state that needs a transition). A controller is made and changed without writing
-JSON files:
+answer; `reached: false` means a new state that needs a transition). To the sides and back a new clip replaces the one there
+(`beside: true` keeps both). A strafe also needs a script that moves the character without turning it: `script.strafe
+{controller?}` tells whether its script does and gives the lines to paste (they read the input action `Gameplay/Aim`), and
+`script.updatePlayer` gives a copy of the Third-Person sample whose player nobody changed today's one. A controller is
+made and changed without writing JSON files:
 
 ```text
 animation.createController {"path": "Animations/Hero.stanimator",
@@ -751,14 +756,15 @@ to read its frames; `interval` is the time between frames, which shows a frame-r
 `Input`, `Assets.Update`, `Assets.Finalize` (GPU uploads of arriving assets), `Scene.Load` (swapping in a scene that
 finished loading, creating sub-scenes' entities), `Scene.UI` (the game UI's input), `Scene.Scripts`, `Scene.Animation` (animators: poses, root motion,
 attachments, events), `Scene.Physics`, `Scene.Audio`, `Scene.Transforms`, `Render.Extract`, `Render.Submit`, `Render.UI` (the game UI pass),
-`Render.RayStructures` (the ray tracing structures a frame builds), `Editor.UI`,
+`Render.RayStructures` (the ray tracing structures a frame builds), `Render.RayScene` (the scene as rays meet it, in
+frames that trace rays), `Editor.UI`,
 `Editor.Commands` (the work of the commands that ran in the frame, yours included), and `Present` outside the frame
 time: presenting, and the wait for the display's image at the back buffer's first use), with `stageSum` (at most the frame), `untimed` (the rest of each frame) and `jobs` (`workerBusyPercent`,
 `ioBusyPercent`, `backgroundBusyPercent` (imports, exports), `running`, `queued`): `{"expect": {"/stages/Scene.Scripts/p95Ms": {"max": 2}}}` gates one stage.
 
 **Render statistics and GPU time**: `editor.perf` also has `gpu` (`frames` with GPU times, `latencyFrames`: they arrive
 2-3 frames late, `busy`, `stages` per GPU stage: `GPU.Uploads`, `GPU.RayStructures` (the ray tracing
-structures a frame builds), `GPU.Setup`, `GPU.Aerial` (the atmosphere's aerial
+structures a frame builds), `GPU.Setup`, `GPU.RayScene` (the scene as rays meet it, in frames that trace rays), `GPU.RayQueries` (rays traced for tests), `GPU.Aerial` (the atmosphere's aerial
 perspective), `GPU.Cull`, `GPU.Shadows`, `GPU.Prepass`, `GPU.ScreenShadows` (the sun's shadow mask, its blur, contact
 shadows when a Custom quality draws them), `GPU.AO`, `GPU.RadianceCascades` (global illumination's voxels), `GPU.Reflections` (reflection probes' conversions, screen-space
 reflections), `GPU.Opaque` (with the sky), `GPU.Transparent`, `GPU.EffectsSimulate` (the particles'

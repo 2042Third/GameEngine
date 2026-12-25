@@ -509,6 +509,33 @@ TEST_SUITE("Editor.AssetOperations")
 		CHECK(AssetManager::GetActive()->LoadAssetSync(texture) != nullptr);
 	}
 
+	TEST_CASE("Files that are no assets are kept in the trash as copies, all or none")
+	{
+		AssetHarness harness("AssetOpsKeepInTrash");
+		const std::filesystem::path scripts = harness.Directory / "Scripts";
+		REQUIRE(FileSystem::CreateDirectories(scripts));
+		REQUIRE(FileSystem::WriteText(scripts / "Player.h", "header"));
+		REQUIRE(FileSystem::WriteText(scripts / "Player.cpp", "source"));
+		EditorAssetManager& assets = *harness.Context.GetAssetManager();
+		std::string error;
+		CHECK_FALSE(assets.KeepInTrash("Scripts", { scripts / "Player.h", scripts / "Missing.cpp" }, &error));
+		CHECK(error.find("could not be written") != std::string::npos);
+		CHECK(harness.TrashEntries().empty());
+		// Twice within a second: a folder each.
+		for (size_t kept = 1; kept <= 2; kept++)
+		{
+			REQUIRE_MESSAGE(assets.KeepInTrash("Scripts", { scripts / "Player.h", scripts / "Player.cpp" }, &error), error);
+			REQUIRE(harness.TrashEntries().size() == kept);
+		}
+		for (const std::filesystem::path& entry : harness.TrashEntries())
+		{
+			CHECK(FileSystem::ReadText(entry / "Scripts" / "Player.h") == "header");
+			CHECK(FileSystem::ReadText(entry / "Scripts" / "Player.cpp") == "source");
+			CHECK(FileSystem::IsRegularFile(entry / "Trashed.json")); // What the cleanup goes by
+		}
+		CHECK(FileSystem::ReadText(scripts / "Player.cpp") == "source");
+	}
+
 	TEST_CASE("The trash folder of a project is cleaned of old entries when it opens")
 	{
 		AssetHarness harness("AssetOpsTrashPurge");

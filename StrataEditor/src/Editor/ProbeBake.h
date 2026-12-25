@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Strata/Core/JobSystem.h>
+#include <Strata/Renderer/Renderer.h>
+#include <Strata/Renderer/RoomList.h>
 #include <Strata/Renderer/SceneRenderer.h>
 
 #include <glm/glm.hpp>
@@ -18,6 +20,7 @@ namespace Strata
 
 	class Scene;
 	class Texture;
+	struct ReflectionProbeComponent;
 
 	// What lighting.bakeProbes renders a reflection probe's capture with (EditorLightingCommands.cpp): six square views from the
 	// probe's position, read back as HDR and put together into an equirectangular image (Include/IBL.slang's mapping, which the
@@ -43,6 +46,47 @@ namespace Strata
 		// (lux) to about 1, so sunlit surfaces stay well within half floats (1 for scenes lit by less).
 		float ChoosePreExposure(Scene& scene);
 
+		// A view read back from the renderer as floats, rows top first: its HDR image's RGB (still pre-exposed), or its depth
+		// (reversed-Z: 0 is the sky). Null for another format or size than the bake's views.
+		std::optional<std::vector<float>> UnpackRadiance(const ReadbackImage& image);
+		std::optional<std::vector<float>> UnpackDepth(const ReadbackImage& image);
+
+		// The scene's outdoors without anything standing in it: the active skies, directional lights and height fogs of `scene`,
+		// where they stand. What a room's openings show at points the probe's own views do not see through them from.
+		Ref<Scene> CreateSkyScene(Scene& scene);
+
+		// The box a bake lights by place: a room's (ReflectionProbeComponent::Room with BoxProjection), as it stands now. Null for
+		// any other probe, whose bake makes no RoomLight.
+		std::optional<ReflectionProbeBox> GetRoomBox(Scene& scene, Entity probe);
+
+		// Whether a baked box has no light by place, so that everything in it takes the light of its middle: right outdoors, wrong in
+		// a closed room. The bakes of 0.10 made such rooms, with Room off (a field of 0.11): RoomHazeWatch tells which are closed.
+		bool IsLitByMiddle(const ReflectionProbeComponent& probe);
+
+		// Whether a baked room lacks its light by place: baked before 0.11 (whose bakes made none), or before Room or BoxProjection
+		// was turned on. Every wall then takes the light of the room's middle until it is baked again.
+		bool LacksRoomLight(const ReflectionProbeComponent& probe);
+
+		// The six views (GetFaceCamera) a room's light by place is computed from: what the probe sees, the views' depths, and the
+		// same views of CreateSkyScene's scene.
+		struct RoomViews
+		{
+			std::array<std::vector<float>, 6> Radiance;
+			std::array<std::vector<float>, 6> Depth;
+			std::array<std::vector<float>, 6> Sky;
+		};
+		// A room's light by place (ReflectionProbeComponent::RoomLight): the irradiance over pi (times `scale`, the inverse of the
+		// views' pre-exposure) at RenderData::c_RoomLightGrid points across the probe's box, facing each way along its axes, as
+		// c_RoomLightWidth x c_RoomLightHeight linear RGB floats (their layout: IBL/RoomLight.comp.slang). A capture's own
+		// irradiance is the room's middle's; here each texel of the views is a patch of the box's face it leaves through, whose
+		// light reaches a point from the patch's own direction, by its area, the cosine at it and the square of its distance.
+		// Where the views show the sky, the patch is an opening: a point sees the sky through it in its own direction (what lies
+		// lower in the sky is not what a floor beside the window sees, nor a ceiling, which sees the ground), dimmed as the views
+		// show it dimmed (glass, haze). DeveloperGuide "Reflections", A room's light by place.
+		std::vector<float> ComputeRoomLight(const RoomViews& views, const ReflectionProbeBox& box, float scale);
+		// It as an RGBA16F texture of one level, its GPU texture made on the main thread, as CreateMemoryCapture's. Any thread.
+		Ref<Texture> CreateMemoryRoomLight(const std::vector<float>& image, std::string* outError = nullptr);
+
 		// What a bake until settled compares between two bakes of a probe (lighting.bakeProbes {untilSettled}): the capture's
 		// luminance (Rec. 709 of linear RGB, nits) averaged over blocks, c_SummaryWidth x c_SummaryHeight of them, rows top
 		// first. An image of another size gives zeros.
@@ -61,7 +105,7 @@ namespace Strata
 		// A bake until settled stops once no probe's capture changed by c_SettledChange from the bake before (at least two
 		// bakes), or after c_MaxSettleBakes rendered bakes without settling.
 		constexpr float c_SettledChange = 0.01f;
-		constexpr uint32_t c_MaxSettleBakes = 8;
+		constexpr uint32_t c_MaxSettleBakes = 12; // The audits' concrete room takes eight; paler rooms need more
 		enum class SettleState : uint8_t
 		{
 			Continue = 0,

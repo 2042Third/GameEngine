@@ -12,6 +12,9 @@ namespace Strata::Tests
 	// c_RayQueryEntries of .github/scripts/convert_shaders_to_metal.sh (Renderer.ShaderModules compares the lists).
 	constexpr std::string_view c_RayQueryEntries[] = {
 		"Debug/TraceRays.comp", // The tests' own rays (GPU.Renderer.AccelerationStructures)
+		"Debug/ShadeRays.comp", // SceneRenderOptions::RayTracing's Queries (GPU.SceneRenderer.RayTracing)
+		"Debug/ShadeRaysField.comp",
+		"Debug/ShadeRaysFieldNear.comp",
 	};
 
 	inline bool IsRayQueryShader(std::string_view name)

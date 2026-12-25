@@ -206,6 +206,9 @@ namespace Strata
 		float Intensity = 1.0f;                     // Multiplies the capture's luminance
 		int32_t Priority = 0;                       // Higher wins where boxes overlap (then the smaller box)
 		bool Room = false;                          // A closed room: no aerial perspective and no height fog inside the box
+		// A closed room's light by place, baked with its Capture (lighting.bakeProbes; its layout: IBL/RoomLight.comp.slang): with
+		// Room and BoxProjection on, each wall takes the light of where it stands. Without one, every wall takes the middle's.
+		AssetHandle RoomLight = 0;
 
 		static constexpr float c_MinExtent = 0.01f; // Meters: a box of no size would reflect nothing
 	};

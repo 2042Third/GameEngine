@@ -329,6 +329,23 @@ TEST_SUITE("Editor.UI.Scripts")
 		REQUIRE(RoomHaze::FindOutdoorAir(scene).IsClear());
 		CHECK(problems->GetRows().empty()); // Clear air: nothing to say
 
+		// Baked by 0.10, its section says what gives its walls their own light: Room, which such a probe has off, then a bake.
+		const auto setProbe = [&](const nlohmann::json& values)
+			{ editor.Run("component.set", { { "entity", probe }, { "component", "ReflectionProbe" }, { "values", values } }); };
+		const auto stale = []() { return UI::ItemProbe::Find("Inspector.ReflectionProbe.Stale"); };
+		editor.Context().Select(probeID);
+		setProbe({ { "Capture", UUIDToJson(BuiltinAssets::BlockoutGridTexture) } });
+		REQUIRE(editor.FramesUntil([&stale]() { return stale().has_value(); }));
+		CHECK(stale()->Text == "Baked before 0.11: turn on Room and bake again");
+		CHECK(problems->GetRows().empty());
+		setProbe({ { "Room", true } });
+		editor.Frames(2);
+		REQUIRE(stale());
+		CHECK(stale()->Text == "Baked before 0.11: bake again");
+		setProbe({ { "Room", false }, { "Capture", nullptr } });
+		editor.Frames(2);
+		CHECK_FALSE(stale());
+
 		editor.Run("entity.create", { { "name", "Hazy Sky" }, { "components", { { "SkyLight", { { "Source", "Atmosphere" } } } } } });
 		editor.Context().ClearSelection();
 		REQUIRE(editor.FramesUntil([&]() { return !problems->GetRows().empty(); }));

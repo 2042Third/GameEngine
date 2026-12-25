@@ -328,7 +328,7 @@ on an Apple M2 Max with MoltenVK 1.4.2 (Homebrew), where every test of the `gpu`
 - **Tight limits**: 31 storage buffers per shader stage and 32 KiB of compute shared memory, and 16 samplers per stage.
   The scene set uses 14 storage buffers (the reflection probes', the rooms' and the lights' shapes among them), 9 samplers and the
   scene-color copy, the rect lights' table, the local shadow atlas's depth ranges, the area shadow masks and the rect lights'
-  back faces as more sampled images (SRV 19, 56, 58, 59, 60), the GPU culling's layout 23
+  back faces and the rooms' light by place as more sampled images (SRV 19, 56, 58, 59, 60, 89), the GPU culling's layout 23
   storage buffers (the local shadow views' among them): a new binding counts against these.
 - **Bindless tables**: the descriptor set support query rejects any set beyond `maxPerSetDescriptors` (1,212), also
   update-after-bind sets within the update-after-bind limits (a million sampled images), and MoltenVK samples every slot
@@ -532,7 +532,11 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
   one after another, held 14 GB at once.
 - Global illumination's scenes (`Renderer/GIScenes.h`: the yard, its grass cards, the look-dev room and their strafes) and
   its voxel reference (`ReferenceVoxels`, `TriangleBoxOverlap`: the voxelizer's test on the CPU);
-  `GPU.SceneRenderer.IndirectFlicker` measures today's indirect light on them with the flicker meter below.
+  `GPU.SceneRenderer.IndirectFlicker` measures today's indirect light on them with the flicker meter below. Their frames go
+  through `Tests::RenderGIFrame`, which fails when one frame's `GPU.RadianceCascades` holds the GPU over 250 ms. A stage's
+  timestamps also hold what other programs ran between them (`ctest -j`: one read 30.4 ms for 5.1 ms of its own), so a
+  stage over the limit is judged by the GPU time this process used, once that count stands still (`Renderer/ProcessGPUTime.h`:
+  Windows counts it per process; elsewhere, or when it cannot be read, the timestamps decide as before).
 - Flicker in motion has one meter (`Renderer/FlickerMetrics.h`, suite `Renderer.FlickerMetrics`): a sequence's frames
   are read back with their prepass depth and normals (`ReadFlickerFrame` the HDR target of a renderer with `HDROutput`,
   `ReadDisplayFlickerFrame` the 8-bit output decoded from sRGB, as the person sees it after FXAA or TAA), and
@@ -3114,7 +3118,11 @@ of Strata's own) build on the blend tasks above; each family registers from its 
   of the extent of one line make no triangles and blend along the line. `CalculateWeights` gives the barycentric weights
   of the triangle holding the point (one source within 1e-4 of a vertex) or, outside, those of its projection onto the
   nearest hull edge; `BlendSpaceWeights` chains them as two blends (`Weight01`, `Weight12`; the shares sum to 1). The
-  three sources are synchronized through the blend of their tracks. A source without a pose stands as the rest (or zero)
+  three sources are synchronized through the blend of their tracks. `KeepStepPace` (Strata's, off by default; `animgraph.useClip` turns it on)
+  leaves sources without sync markers out of that: an idle plays at its own speed, and the duration is the steps' alone. Without it
+  the idle's whole cycle is stretched over one step of the others, as in Esoterica and in `Blend1D`: at 1.9 m/s of the robot's walk of 3
+  its legs nearly stop and it glides (1.7 m/s of slide measured; with it the steps, shortened by the blend, cover the ground).
+  A source without a pose stands as the rest (or zero)
   pose as in `Blend1D`, so the pose and the events keep the same shares (Esoterica's gives the other source the pose's
   share but not the events').
 - **`Layer` and `LayerBlend`** (`Graph/LayerNodes.h`): a `Layer` node (output type Layer) is one layer: `Input`, the
@@ -3487,7 +3495,8 @@ that runs in CI (`StrataTests/Editor/AnimationGraphCommands.json.in`, test `Stra
   step. A later pass replaced the shared `UpperBody` mask with a mask per gesture (`setBoneMask`, `BoneMask` nodes into
   the states' `LayerBoneMask`) and the gestures' transitions between states with any-state ones (`removeNodes`,
   `addTransition {anyState}`, `setTransition`).
-- **Parameters:** `Speed` (Float, the ground speed in m/s), `Grounded` (Bool, default true), `Jump`, `Wave` and
+- **Parameters:** `Speed` (Float, the ground speed in m/s), `Side` and `Forward` (Floats that fill themselves from the
+  character's motion, `AnimationParameterSource`), `Grounded` (Bool, default true), `Jump`, `Wave` and
   `ThumbsUp` (Triggers), `Dance` (Bool). Bone masks `WaveArm` (`Head`, `Shoulder.R`, the right arm and fingers) and
   `ThumbsUpArm` (`Head`, the right arm and fingers, `LowerArm.L`), weight 0 by default: a gesture takes only the joints
   its clip moves, since a joint the clip does not animate plays its rest pose and would pull the walking arm and torso
@@ -3496,9 +3505,15 @@ that runs in CI (`StrataTests/Editor/AnimationGraphCommands.json.in`, test `Stra
   (`Layer`, Overlay, no mask of its own: each gesture state gives its `LayerBoneMask`) is the `Gestures` machine, under
   a `FootIK` whose Enable is a `BoolParameter` of `Grounded`.
 - **Locomotion** (the machine `IAnimatorControl` and `animation.info` report: the Base comes before the layer). State
-  `Move` plays a `Blend1D` of three Clip nodes, Idle (0), Walking (3) and Running (6.5), over a `FloatEase` of `Speed`
-  (`EaseTime` 0.25 s, `InOutSine`), so walking and running blend by speed and their feet stay in step: the Blend1D moves
-  both clips through the blend of their `Feet` tracks. The Walking and Running Clips play at `Speed` 2 and 2.4 (the
+  `Move` plays a `Blend2D` by direction over `Side` and `Forward`: Idle in the center, Walking (3) and Running (6.5) ahead,
+  `StepLeft`, `StepRight` and `StepBack` around it, through their clip setups (`Robot.StepLeft.stclip`..., which
+  also raise `Footstep`), all in step through their `Feet` tracks and with `MatchGroundSpeed`. It was a `Blend1D` over a `FloatEase` of `Speed`
+  until one `animgraph.useClip {controller, clips: [the three], as: "Moving"}` turned it. The three clips are ordinary clips beside the
+  model (`RobotExpressive.glb.stkeys`; `StepRight` is a mirror clip), made from its Walking by turning and shortening the
+  feet's path and solving the legs, so the `.glb` stays the file its author published. A clip that ships in such a file is what
+  Blender made of it (saved once from a prepared `.blend`) and has a `Fingerprint`: without one, the first save of everyone's new
+  `.blend` asks whether to replace it. Their names leave those the New
+  Animation dialog proposes (`StrafeLeft`...) free. Walking and Running play at `Speed` 2 and 2.4 before the matching (the
   robot's clips are slow for the controller's 3 and 6.5 m/s), and Running's `StartSyncEventOffset` is 1 so that its
   cycle starts on the same foot as Walking's. `Jump` and `WalkJump` are entered from any state when the `Jump` trigger
   is set, with `Speed` below or above 0.1 (`ParameterConditions`), `OffsetTimeInSeconds` 0.12 and 0.1 s in (past the
@@ -3523,7 +3538,10 @@ that runs in CI (`StrataTests/Editor/AnimationGraphCommands.json.in`, test `Stra
   are IK controls, [Animation IK](#animation-ik)): `MaxStepDown` 1, `MaxPelvisDrop` 0.6, `PelvisSpeed` 2, `BlendInTime`
   0.15 and `BlendOutTime` 0.1 s, so it lets go in the air and takes hold on landing. `LockFeet` is off: the script moves
   the controller at its own speed, not by root motion, and locked feet would be dragged.
-- **Scripts** (`Samples/ThirdPerson/Scripts`): `ThirdPersonPlayer` sets `Speed` and `Grounded` every update, sets `Jump`
+- **Scripts** (`Samples/ThirdPerson/Scripts`): `ThirdPersonPlayer` turns the robot to where it walks, or, while `Gameplay/Aim`
+  is held (`FaceCameraWhileAiming`), to where the camera looks and moves it at most at `StrafeSpeed`, which is what strafing takes
+  (standing, it turns only once the camera looks more than 60 degrees aside: its feet would slide around at every glance);
+  it sets `Speed` and `Grounded` every update, sets `Jump`
   when it jumps, `Wave` and `ThumbsUp` on the input actions `Gameplay/Wave` and `Gameplay/ThumbsUp` while grounded (also
   while walking or running; the field `Gestures` counts them) and holds `Dance` from the `Gameplay/Dance` action while
   standing until a move or a jump clears it; its field `AnimatorState` is the index of `GetCurrentState()` in
@@ -5268,6 +5286,8 @@ editor, previewed in the Scene view while the scene is edited.
   directory, whether scenes use scripts, why Play would build first, the external editor), `script.build {wait}`
   (deferred; fails with the first compiler errors), `script.reload`, `script.load {path}`, `script.init {example}`,
   `script.create {class, path?, template?: behaviour | empty, fields?, open?}` (a new class in the script directory),
+  `script.strafe {controller?}` and `script.updatePlayer` (whether the character's script lets it strafe, the lines that do, and the
+  sample's player of today for a copy whose player nobody changed: [Animation commands](#animation-commands)),
   `script.list` (the script directory's code and CMake files with the classes each registers: `Editor/ScriptSources`,
   `ListScriptSources`, without hidden folders and build trees), `script.open {file?, line?, column?}` (the external
   editor at a line: code, CMake and text files of the project or the engine only; without file the script directory),
@@ -5507,7 +5527,7 @@ editor, previewed in the Scene view while the scene is edited.
   many entities sub-scenes create per frame) and sky (with an "Extract Sun" button for environment-map skies, an "Add
   Height Fog" button while the scene has no height fog, and "Bake Reflection Probes" while it has probes; a probe's own
   section has Fit to Room (`lighting.fitProbe`, with one probe selected, then a bake until settled), Bake (until
-  settled) and Bake once, disabled with "Baking n of up to 8..." while a bake holds the probe, and above them the Problems
+  settled) and Bake once, disabled with "Baking n of up to 12..." while a bake holds the probe, and above them the Problems
   panel's line with Keep It Out while outdoor haze fills its room, the bakes running
   `lighting.bakeProbes` through the runner; the Sky section's Bake Reflection Probes bakes until settled) with nothing
   selected, in sections that start
@@ -6224,7 +6244,8 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   custom, the game's request; `viewport.setSettings {gameView: {mode, width, height}}`) letterboxes aspect ratios in the
   panel and renders fixed sizes at their pixels, scaled to fit; `viewport.capture {camera: "scene"}` takes that size.
   Play from the UI brings the Game view's tab forward (and the keyboard: the game gets its input), Stop the Scene view's
-  back. Without a primary camera the Game view says so as an exported game does. Both share
+  back. Without a primary camera the Game view says so as an exported game does. What the game asked of its window stands at the
+  top for eight seconds after each request and each start of play. Both share
   `Panels/ViewportToolbar` (the toolbar strip, the play state's border, text boxes, the stats overlay).
 - **Scene view** (`Panels/ViewportPanel`): renders into a texture of the panel's pixel size and takes input only
   while hovered or focused: Alt + left drag orbits, middle drag pans, the wheel dollies, right drag flies (WASD, Q/E
@@ -6604,14 +6625,23 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   `StartSyncEventOffset` at the foot phase the others start with. The first clip of a direction joins at the walk's pace (the slowest clip ahead),
   at most twice and at least half its own at the character's scale (of an animator of the edited scene that plays the
   controller, else what the graph's own numbers say). One that steps the way others do (within 20 degrees) takes the
-  place of the one whose own pace is within a quarter of its own, else gets a place among them by its own pace. In a
+  place of the one whose own pace is within a quarter of its own, else gets a place among them by its own pace. To the
+  sides and back a new clip takes the place of the only one there whatever its pace, since a character has one speed there and a person who
+  makes such a clip means that one (`beside: true` keeps both). In a
   blend that goes by direction already the other clips keep what a person set. Clips of another file are taken when the
   character has at least half of the joints they move. A graph it does not understand stays as it is and gets the clips in
   a state of their own with such a blend, which later clips join (`added: false`; `reached: false` while no transition
-  leads there); `notes` say what is left to do: directions without a clip, a stride that slides, lost events. The answer
-  has the `state` and each clip's `node`, for a link to them. In the editor it is the button
-  **Use for Movement** (`UI/UseForMovement`, one `UseForMovementButton` per place that shows such clips; disabled with the
-  reason for clips without steps).
+  leads there); `notes` say what is left to do: directions without a clip, a stride that slides, lost events. `details` say
+  what else changed (clips replaced, paces, setups), and `script`, only for clips that go aside, when the game shows them: it reads the
+  character's script (`PlayerStrafe`). The answer has the `state` and each clip's `node`, for a link to them.
+
+  In the editor it is **Use for Movement**: in the clip's menu and page, in the **New, not used yet** note and in the New Animation
+  dialog once the clip arrived (`UseForMovement::DrawButton` and `FindStepping`, those of the listed clips that step; disabled with the
+  reason for clips without steps). All of them open one dialog of the shell (`UseForMovementDialog`, `EditorShell::ShowUseForMovement`),
+  which asks for the graph when several could take the clips, and says in this order when each clip plays, what is left to do, what the
+  script lacks (`StrafeHelp`) and, folded away, the details; its main button is **Play the Game** once nothing is missing. The other side
+  of a mirrored pair goes along while nothing in the graph steps that way (`AnimationGraphMovement::StepsToward`), and is offered where
+  another clip does.
 
   Measured on the robot (walk 3, run 6.5, sides and back 2 m/s): on the axes the planted foot goes with the ground. With
   two keys the character goes between two clips, and where the point is outside the hull the nearest edge plays. At 2 m/s
@@ -6745,6 +6775,20 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   `Editor/MovementHint` asks for it twice a second and keeps the answer after Stop, until the graph changes or the game
   plays again: a toast once per play with **Show the Graph**, and the banner of the Animation Graph panel (probe
   `AnimationGraph.AlwaysTurns`; only graphs whose blend has clips aside, `AnimationGraphMovement::StepsAside`).
+- **What to do about it** (`Editor/PlayerStrafe`, drawn by `UI/StrafeHelp` under the banner and in Use for Movement's answer):
+  `PlayerStrafe::Find` finds the script on the character that moves it, by reading the project's sources, and tells whether it
+  strafes already (it reads the action `Gameplay/Aim`). **Update the Player Script** (`script.updatePlayer`) is offered only while both
+  files of the Third-Person sample's player are byte for byte (line endings aside) those a release shipped
+  (`c_ReleasedPlayers`, FNV-1a hashes), and puts the installed sample's in their place with the action Aim, in one undo step,
+  the old ones also in the trash (`EditorAssetManager::KeepInTrash`). **When the sample's player changes, add the hashes of
+  the released files it replaces** and keep what the graph gives and takes the same (`Speed`, `Grounded`, the triggers), or
+  copies break. A script somebody changed is never touched: **Show Me the Lines** (`script.strafe`) shows
+  `PlayerStrafe::c_Lines`, which the test class `StrafeLines` holds letter for letter and the Manual prints
+  (`Editor.ClipMovement.Player` compares all three), and says how fast the character may go aside with the graph's clips
+  (`AnimationGraphMovement::FindAsideReach`; `reach`), which the lines cannot do: every script moves its character in its own way.
+  Where no script of the edited scene's character turns it (the robot that dances in the sample's main menu), the sample's player
+  counts by its name. A running game gets an update at once: `StrafeHelp` builds the scripts (`script.build`) and says whether they are
+  being built, did not build (**Build Again**, **Show Problems**) or are in the game, and offers **Build It Now** for lines somebody pasted.
 - **Debug mode** (Esoterica's graph debugger): while the game plays, the animator selected (or the last one selected) that
   plays the shown controller is debugged (`AnimationDebugger::SetTarget`, every frame from the graph panels) and
   `AnimationGraphEditorState::GetDebugView` holds the update shown: the live one, a recorded one under review
@@ -6790,7 +6834,7 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
 ### Blender
 
 People change animations in their own Blender: Strata makes a `.blend` of a model, opens it, and takes back the clips
-that changed. The person's side is [Importing.md](Manual/Importing.md#animate-a-character-in-blender).
+that changed. The person's side is [AnimateInBlender.md](Manual/AnimateInBlender.md).
 
 - **Whose program.** Blender is always the person's: `STRATA_BLENDER` wins over their preference (`Editor.Blender`,
   `{ "Program": path or "", "TakeEverySave": bool }`), which wins over the newest one found
@@ -6839,7 +6883,8 @@ that changed. The person's side is [Importing.md](Manual/Importing.md#animate-a-
   to `Blender/` is committed, and when a new Blender appears, run `python Tools/CheckBlender.py run --blender <blender>
   [--blender <another>]` with the oldest and the newest one: it prepares the Third-Person robot, edits it as a person
   would, exports, and compares every joint of every clip (0.005 units at most), with a root that deforms nothing, a
-  changed frame rate, a lost `.blend`, a locked or hidden rig, crossed names, a file that brings scripts, changed bones
+  changed frame rate, a lost `.blend`, the clips the sample ships beside the robot, a locked or hidden rig, crossed names, a file
+  that brings scripts, changed bones
   and a newer file among its cases. About 30 seconds for each Blender (`--only <case>` runs one). No test runs it (tests
   depend on no program outside the build), and never on the person's own Blender: use a portable download with
   `BLENDER_USER_RESOURCES` elsewhere, as the tool does. What `strata_session.py` draws needs a window: `python
@@ -6894,7 +6939,8 @@ that changed. The person's side is [Importing.md](Manual/Importing.md#animate-a-
   are deferred, answer when it is done, and refuse before anything is made. `blender.edit {open: false}` makes the file
   without a window, for agents. `blender.edit` and `blender.newClip` are Session commands although they make the
   `.blend` and note its link: they open a program for the person, which a replay of the journal must never do, and what
-  they write is made from the model and its clips. `clip.play {show}` also points the Scene view at the character; the
+  they write is made from the model and its clips. A new clip for a use that moves the character has 16 frames, two thirds of a second
+  (`NewClip::GetLength`; other clips 24): a slower step covers too little ground at twice its speed. `clip.play {show}` also points the Scene view at the character; the
   Scene view draws what plays with its Stop, and Escape there ends it (`viewport.cancelOperation`).
 - **Menus.** `UI/BlenderActions` draws the same items everywhere (Content Browser, Asset tab, Clip Timeline, a Clip
   node, a character in the scene) and `UI/NewAnimationDialog` asks what a clip is for (kept: `BlenderBridge::GetUse`). A
@@ -7239,7 +7285,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | Prefiltered sky per set of maps (RGBA16F, six levels; the atmosphere keeps two sets) | 4 MiB | 4 MiB | 16 MiB | 16 MiB |
 | Screen-space reflections' targets per view (scenes that ask for them; "Reflections") | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
-| Reflection probes per view (16 slots, scenes with probes) | 17 MiB | 17 MiB | 68 MiB | 68 MiB |
+| Reflection probes per view (16 slots, scenes with probes; 1.7 MiB of it the rooms' light by place) | 19 MiB | 19 MiB | 70 MiB | 70 MiB |
 | Global illumination per view (scenes that ask for it; Low's layout 38.7 MiB) | none | none | 233.3 MiB | 300.2 MiB |
 
 - **Medium is Strata 0.6.0's costs** and `SceneRendererSpecification`'s default, so tests and tools keep their meaning;
@@ -9680,22 +9726,22 @@ probe-field levels and local lights follow.
     west wall's outside reads 0.76 (median), the north wall's inside through the doorway 2.25 (the outside's light leaks
     through the one voxel of level 1).
   - **The audit rooms** (`BuildRuin`, `BuildPuzzleRoom`: the action audit's ruin and the puzzle audit's Room 1, each with
-    the box Fit to Room fits, baked three times as `lighting.bakeProbes` does; `StrataTests/src/Editor/GPUAuditRoomTests.cpp`,
+    the box Fit to Room fits, baked until settled as `lighting.bakeProbes` does; `StrataTests/src/Editor/GPUAuditRoomTests.cpp`,
     "The audit rooms with their fitted probes against the triangle tracer"): the field, GI on and GI off (the diffuse view
     over the albedo, sunlit points left out) against the tracer's every-bounce reference from 3.5 and 11.5 m. The walls'
-    medians from 3.5 m: the ruin 0.35 with GI on and 2.02 with GI off, Room 1 0.23 and 4.21; from 11.5 m the far wall lies
-    beyond High's field and GI on is the probe's light (2.10 and 4.59). The probe baked without GI is one and two stops too
-    bright: gate line 9 cannot hold by GI work alone. The floor in the field (the gi view) from 3.5 m reads 0.33 in the
+    medians from 3.5 m: the ruin 0.34 with GI on and 1.06 with GI off, Room 1 0.22 and 1.18; from 11.5 m the far wall lies
+    beyond High's field and GI on is the probe's light (1.09 and 1.21). Until 0.11.0 the probe read 2.02 and 4.21 there, one
+    and two stops too bright ("Reflections", A room's light by place). The floor in the field (the gi view) from 3.5 m reads 0.33 in the
     ruin and 0.24 in Room 1, as their walls do (bounded at 0.29 and 0.21); with GI on 0.34 and 0.24 (bounded at 0.30
     and 0.21; GI-0's and GI-1's logs both read 0.34 for the ruin, the 0.32 of GI-0's report was no logged value). The case also prints the reference's light
     where the ruin's skeleton and the knight stand (GI-1's measures).
   - **The ruin's characters** (`GPUAuditRoomTests.cpp`, "The ruin's characters' places against the triangle tracer, at
     rest and moving, and their specular with GI on and off"; wave 10, GI-1): a gray sphere (0.4 m, roughness 0.35) where
     the knight stood in the action audit's shot 11 and one where Skeleton (2) stands, each from a camera in the ruin,
-    their sides out of the sun against the tracer: GI on 0.35 and 0.27 (the field 0.36 and 0.28, GI off 0.88 and 1.75);
+    their sides out of the sun against the tracer: GI on 0.35 and 0.27 (the field 0.36 and 0.28, GI off 0.93 and 0.99);
     moving (oscillating a centimetre a frame, so in the dynamic layer as an oriented box, as a walking character is; the
     audit's characters are skinned, which it does not measure) 0.32 and 0.27; their specular is the same with GI on and
-    off (30.3 and 19.1 nits). The plan's half of the reference is not met by the gather: the merge reads the ruin's sky
+    off (25.2 and 9.8 nits). The plan's half of the reference is not met by the gather: the merge reads the ruin's sky
     through its openings at about a fifth of the tracer's (GI-2's step), and the never-black floor leaves it as it was.
     The sample's own ruin (KnightsRuin, in the editor, from inside its doorway, GI on): its floor reads a median of 30
     of 255 in the gi view with the scene's screen-space occlusion, 30 without it and 27 with the walls' material instead
@@ -10540,6 +10586,71 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   sweep through its terminator (each within 5%, second differences within the integral's largest), the furnace against
   the sky's irradiance map (2%), and that each slot's irradiance shades its own probe's surfaces (three slots, before and
   after a resolution change). 10.7 million terms for each of a texel's five directions a conversion; 13.5 KiB a slot.
+- **A room's light by place** (`ReflectionProbeComponent::RoomLight`, 0.11.0). An irradiance cube is the light of one
+  point, the room's middle, and every wall took it. Against the triangle tracer, with bakes that had settled, the wall
+  across from the puzzle room's window read 3.3 times its light (every wall facing the window got what the middle gets
+  from it) and the ceiling 0.48; in the ruin the west wall read 3.65 and the floor 0.47. Two more errors hid in the same measure: the
+  audit's three bakes, begun from the open sky's light, had not settled (the far walls read 2.02 and 4.21), and
+  each bake shows the room lit by the one before, so an error in how light lands grows with every bounce.
+  - *What is baked.* For a probe with `Room` and `BoxProjection` on, `lighting.bakeProbes` also makes a small texture
+    (`<probe id> light.hdr`, 96 x 136): the irradiance over pi at 16 x 8 x 16 points across the box, facing each of the six
+    ways along its axes, and once more at its center (`RenderData::c_RoomLightGrid`; the layout is in
+    `IBL/RoomLight.comp.slang`). `ProbeBake::ComputeRoomLight` sums it on the job workers from the bake's own views: 32 x 32
+    patches a view, each a piece of the box's face it leaves through, lighting a point by its area, the cosine at both ends
+    and the inverse square of the distance.
+  - *The sky by direction.* A patch where the views show the sky (depth 0) is an opening, not a glowing pane: through a
+    window the floor beside it sees the upper sky, the ceiling the ground outside, a far wall the horizon. As a pane with
+    the brightness the middle sees there (the horizon's, the brightest), the light of the puzzle room's floor read 1.70
+    times the reference, its ceiling 2.03 and the window's wall 2.46. So the bake also renders the scene's sky alone from the
+    probe (`ProbeBake::CreateSkyScene`: its skies, directional lights and fogs) and looks it up from each point through the
+    patch, dimmed as the views show it dimmed (glass, haze). Below the horizon it takes at least what open ground of
+    albedo 0.2 sends back: the atmosphere draws no ground. What stands outside and is seen from the probe
+    is light on its patch, as the room's own surfaces are. So is a neighbor room seen through a doorway, but the sky seen
+    past it is looked up for every point as though the doorway showed it everywhere: the inner room's walls can take a faint
+    horizon that is not theirs.
+  - *What the grid cannot hold.* Detail finer than a sixteenth of the box (an eighth of its height): the ceiling beside the
+    windows of a 24 m hall shows soft scallops.
+  - *How it is drawn.* The conversion copies the points, and the center's six values in a row of their own, into a 3D texture
+    (`IBL/RoomLight.comp`, SRV 89, 108 KiB a slot). `GetRoomLight` blends the light of the normal's three axes by their
+    squares, at the surface's place (P) and at the center (C), and takes the irradiance cube's light E, which is exact there
+    for every direction:
+
+    `P + (E - C) * min(P / C, 1)^2`, each color by itself.
+
+    On walls, floors and ceilings E and C agree, so they get P. Between the axes the six directions tell too little: a
+    surface that turns away from a window still gets part of the axis that window grazes. E - C is what they are off by at
+    the center, and that holds less the darker a place is against the middle, so it fades with the light. Added whole, as
+    first built, it took away more light than there was: round things in dark corners went black on one side, one color
+    after the other. A model of the kit's room (its bake's files, a sphere at ten places) gave the share of the sphere's surface
+    more than two times off the light its place really gets: 14 to 49% added whole, 0 to 12% scaled by P / C, 0 to 12% by the six
+    directions alone, and at most 3% squared but for the place on the window's wall (10%, where the six alone read 12%).
+  - *What it leaves as it was.* A probe without the texture (open ground, a room baked before 0.11.0, box projection off as the
+    Showcase's hut) takes the old path. A slot is the pair of capture and room light, converted together once both are
+    whole. A texture of another size, or one that fails to load, is left out with one warning, and
+    `SceneRendererStats::RoomLights` (`editor.perf`'s `roomLights`) counts the probes drawn with theirs. It costs 0.024 ms of
+    the GPU's frame with 100,000 cubes under 16 room probes at 1080p (1.531 against 1.507 ms:
+    `PerfGPU.Renderer.RoomLights16GPU` beside `ReflectionProbes16GPU`), six lookups a pixel and probe.
+  - *What it reaches* ("The audit rooms with their fitted probes against the triangle tracer", GI off, medians): the ruin's
+    walls 1.06 to 1.16, floor 1.01 to 1.10, ceiling 0.95 to 1.03; Room 1's walls 1.18 to 1.22, floor 1.15 to 1.17, ceiling
+    1.10, the window's own wall 1.44 (the faintest, lit only by the others). A character standing in the ruin 0.95 and 0.90
+    (0.88 and 1.75 before). The test holds walls and floors within 1.4, each room's faces and its walls' p90 to 1.1 times
+    the measure, and every side of spheres in the middle and the corners: medians 0.82 to 1.21, no color under 0.4. The side a
+    sphere beside a window turns to the dark corner is the exception: 1.56 times the reference in the ruin, 3.2 in Room 1 (more
+    before: its p95 was 8.8, now 5.3). The six directions cannot tell that it looks away from the window its axes graze.
+    Reflections still come from the middle's picture.
+  - *Why in the bake.* A first version computed the grid on the GPU from the capture alone. It cannot tell a window from a
+    lamp, so it had only the glowing pane, and Room 1 stayed outside 1.4.
+  - *Rooms baked before.* The Inspector shows "Baked before 0.11: bake again" for a room with a capture and no room light
+    (`ProbeBake::LacksRoomLight`). Rooms that 0.10 fitted have `Room` off, and a bake makes no room light without it: for
+    those the line says "turn on Room and bake again". Only the walls around such a probe tell it from one outdoors, so
+    `RoomHazeWatch` looks at baked probes without a room light (`ProbeBake::IsLitByMiddle`) in clear air too
+    (`IsClosedRoom`), without a haze hint; where the haze fills the room, the haze's line asks for the same.
+  - Tests: `Editor.ProbeBake` (the closed form of a room with a bright window, turned too; the white furnace; the sky
+    through an opening, dimmed; the sky scene), `GPU.SceneRenderer.ReflectionProbes` (the lookup against a known field; a
+    dark corner; two rooms sharing a capture; the two textures streamed apart), `GPU.Editor.Lighting` (what a baked file holds
+    and how it changes the view, files, undo, trash), "The audit rooms with their fitted probes against the triangle tracer"
+    (walls, floors and ceilings, and every visible point of spheres in the corners), `Samples` (the samples' baked rooms have
+    theirs).
 - **Fit to Room** (`lighting.fitProbe`, `Editor/RoomFit.cpp`): from the probe's position, 49 rays toward each of its box's
   six faces (along the entity's axes, tilted up to 0.45 toward the face's edges, so a window, a doorway or a cupboard
   in the axis's way leaves the others to find the wall) meet the room's surfaces (`SceneRaycast`, both sides of
@@ -10569,7 +10680,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   settling, an RGBA16F texture with its levels (`ProbeBake::CreateMemoryCapture`; the cube conversion reads level 1 at
   Medium). The next bake uploads them through the renderer's queue in budgeted steps and renders its views with them in
   place of the probes' captures (`SceneRenderOptions::ReflectionProbeCaptures`, `ReflectionProbeCaptureOverride`; the
-  first bake's are one shared black texture, `ProbeBake::CreateBlackCapture`). `ProbeBake::CompareCaptures` takes each
+  first bake's are one shared black texture, `ProbeBake::CreateBlackCapture`, without a room light; the later ones bring
+  their bake's, `ProbeBake::CreateMemoryRoomLight`). `ProbeBake::CompareCaptures` takes each
   block's change relative to its own brightness (at least 1% of the picture's mean: near-black blocks' noise counts
   little), weighted by solid angle, so a room changing past a bright window still counts; `ProbeBake::JudgeSettling`
   stops once every probe changed by less than 1% from the second bake on, or gives up after 8 rendered bakes with a
@@ -10645,11 +10757,13 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   1024x512 equirectangular image divided by the pre-exposure (`ProbeBake::AssembleEquirect`) and encodes it
   (`ImageWriter::EncodeHDR`) on jobs, writes it to `.strata/Bake/<bake>/<probe id>.hdr` on an I/O job, and imports the
   files as `Assets/Lighting/<scene>/<probe id>.hdr` through `EditorAssetManager::ImportExternal` (" (n)" when a name is
-  taken; names are the entities' IDs since names are unique only among siblings). Once imported, one undo step
-  (`EditorActionGroup`): an `AssetCreateAction` per file, the probes' `Capture` in a `SceneEditTransaction`, and an
-  `AssetTrashAction` for each earlier capture that a bake made for that probe (its ID's name in that folder) and nothing
+  taken; names are the entities' IDs since names are unique only among siblings). A room's views are also read back with
+  their depths, beside the sky's alone from a second renderer, and its light by place (above) is written and imported as
+  `<probe id> light.hdr`; a probe that is no room gets none and lets go of one it had. Once imported, one undo step
+  (`EditorActionGroup`): an `AssetCreateAction` per file, the probes' `Capture` and `RoomLight` in a `SceneEditTransaction`, and an
+  `AssetTrashAction` for each earlier file that a bake made for that probe (its ID's name in that folder) and nothing
   else uses (the open scene counts as it is in memory, `AssetReferences::IgnoreSavedOpenScene`: its saved file naming the
-  earlier capture until the next save keeps nothing, also on redo); any other texture a `Capture` named stays untouched.
+  earlier capture until the next save keeps nothing, also on redo); any other texture a `Capture` or `RoomLight` named stays untouched.
   The staging folder goes with the command, also on failure, on an I/O job after the job writing it and the import's
   copy reading it (`ProbeBake::RemoveStaging`: a bake cancelled while it writes or copies would otherwise remove the folder
   beside them on the other I/O thread); a bake that ends while its import copies (cancelled by the runner, `CancelAll`)
@@ -10783,6 +10897,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   where rejected candidates cost.
 - Bindings: scene-set SRV 9 is the cube array and SRV 53 the irradiance cube array (each a one-slot black cube array,
   `Renderer::GetBlackCubeArrayTexture`, without probes in view; the device's `imageCubeArray` is required, "Building"),
+  SRV 89 the rooms' light by place (a 3D texture, `Renderer::GetBlack3DTexture` without probes in view)
   and SRV 10 the probe buffer (`RenderData::ReflectionProbeBuffer`, 1.3 KB made with the renderer: the frame's list with
   camera-relative centers, written by the CPU only when it has probes or the previous upload had some). Compute passes
   with layouts of their own reuse register numbers of the scene layout (t53 is `GI/VoxelInject`'s `u_GIEmission`): a
@@ -10826,7 +10941,74 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   frame, like an asset, returns the address, or 0 while it is not there; `ChooseLevel` is the coarsest level within an error
   (unknown errors count as too large). Both once per mesh and level a frame, never per instance: they look the mesh up and walk
   its levels. A hit's geometry index is the submesh. A mesh's structures go with the mesh, and after
-  600 frames in which nothing asked. Skinned meshes have none here.
+  600 frames in which nothing asked. Who follows many meshes keeps the structure `Request` names (`outStructure`), reads its
+  address again whenever `AccelerationStructures::GetVersion` changed, calls `MarkInUse` every frame and still requests each
+  well within the 600 frames. Skinned meshes have none here.
+- **The scene as rays meet it** (`Renderer/RayTracingScene`, one per scene renderer; `SceneRendererRayTracing.cpp`): a top
+  level of the proxies around the camera, rebuilt every frame a renderer is asked for rays, with a record per submesh drawn
+  (material, colors, where its vertices lie). A frame asks through `SceneRenderer::GetRayTracingSettings`: a feature that
+  traces adds what it needs there (`RaySceneSettings`: the reach, the smallest angle, the level error, the textures' detail),
+  and everything of the frame shares the one scene. A frame that asks for no rays does nothing and holds nothing of the
+  scene: the renderer releases it in the first frame without, but for `RayTracingPrograms` (the binding layout and the two
+  pipelines that build the scene), which it keeps for its life. Make a pipeline that traces with `RayTracingPrograms::Layout`
+  and keep it as long as you like: NVRHI accepts binding sets of the very layout a pipeline was made with only.
+  `SceneRendererStats::RayTracingReady` turns true once every mesh in reach
+  was met: until then rays pass through what is still on its way, and what traces keeps its way without rays. Meshes that
+  come later (`RayScene.MeshesWaiting`) do not take it back, an earlier level of a mesh stands in for one being built, and
+  what never comes (failed, deleted, skinned) holds nothing up. A scene that could not be made (memory) is tried again after
+  120 frames without rays.
+- **The GPU writes the instances and the records** (`RayTracing/BuildInstances.comp`), from the render scene's GPU copy, whose
+  own uploads follow the change logs. The main thread's part (`Render.RayScene`): never walk the proxies there.
+  `RaySceneUsage` (which meshes and materials are in reach, how large, at which texture detail) reads the
+  proxies the change log names and a share of the others a frame (1,024, or a 128th of the scene beyond 131,072 proxies). It
+  starts over for another scene, after a log overflow, when the camera went more than a quarter of the reach within a cycle
+  and when a view reaches farther than before, and then reads up to 131,072 proxies a frame until it has seen them all (about
+  a millisecond for 100,000 on the reference machine: `JumpCPU` in the budgets). `RayTracingScene` looks a mesh or a material
+  up when its slot of the render scene's tables changed (`RenderSceneGPU::GetMeshSlotVersion`, `GetMaterialSlotVersion`) and
+  while it waits, at most 256 meshes and 64 materials a frame: thousands that come at once take a few frames, never one long
+  one. What it costs grows with the distinct meshes and materials rays meet, which it keeps loaded, not with the instances. A
+  new fact of an instance goes into the render scene's copy, then into the pass.
+- **What only rays meet stays loaded** (`AssetManagerBase::KeepLoadedAssets`, half of it a frame), and its textures are reported to
+  the texture streamer every frame, at `TextureDetail` of the detail the view would need there. They claim almost no part of
+  the view (`c_TextureCoverage`), so when the budget is short everything drawn comes first.
+- **Positions at hits are relative to the camera**, like the raster passes', and the top level is built in that space: hits
+  10 km from the origin are as exact as the instances' placement.
+- **Which instances a ray meets** is its mask (`Include/RaySceneData.slang`): `ST_RAY_SOLID` (opaque and alpha tested),
+  `ST_RAY_TRANSPARENT`, `ST_RAY_SHADOW` (casts the sun's, point and spot lights' shadows), `ST_RAY_AREA_SHADOW` (rect lights'),
+  and `ST_RAY_WORLD`, `ST_RAY_WORLD_SHADOW` and `ST_RAY_WORLD_AREA_SHADOW` for the world's light: what the view's filter
+  hides is still in the world. Light surfaces stop no ray of a rect light, whose face they stand in: `ShadeHit` takes the area
+  bit beside the one its caller names.
+  Transparent surfaces never cast shadows. `ST_RAY_CULL_BACK_FACES` lets rays through the backs of single-sided materials, as
+  the raster passes do; shadow rays leave it off.
+- **Tracing** (`Include/RayTracing.slang`): `TraceClosest` and `TraceVisible` around one `RayQuery`. The caller gives the
+  most alpha tested candidates it looks at (later ones count as solid) or `ST_RAY_FORCE_OPAQUE`. A `RayCone` (its width and
+  spread) picks the textures' mips; start it with the pixel's angle. A ray that leaves a surface starts at `OffsetRayOrigin`
+  with the hit's `OriginOffset`, which follows the size of the numbers the triangle was made of, never a constant distance.
+  The bindings are space 2, in slots no other set has (NVRHI compares slots across sets): a pass that traces binds the frame's
+  set, the bindless table, `RayTracingScene::GetBindingSet` and its own set in space 3 from `t90`.
+- **Light at a hit** (`Include/RayHit.slang`): `GetHitSurface` (the material as `Forward.frag` reads it: textures, normal maps,
+  box projection, clear coat) and `ShadeHit`, the only place that lights a hit. Its `HitLighting` says what
+  is taken along: the sun and its shadow ray, how many lamps and how many of them with shadow rays, emission, the indirect
+  light (the sky and ambient, or with `ST_RAY_HIT_FIELD` the GI field, with `ST_GI_FIELD_NEAR_PROBES` its near probes too, each
+  in frames that have them) and probes' reflections; `ShadowSpread` widens shadow rays, which then read leaves at coarser
+  levels. A caller that needs another mix sets options; a new kind of light goes into `ShadeHit` for all. Its result is luminance before exposure, without fog,
+  decals or the screen's ambient occlusion: fog along the ray is the caller's. Never call it in a reflection probe's capture,
+  which it does not know (captures leave out highlights and light surfaces). Change `Forward.frag`'s lighting together with
+  it: `GPU.SceneRenderer.RayTracing` compares both. A miss is `GetSkyRadiance`.
+- **The lamps of a point in the world** come from a light grid around the camera (`RayTracing/BuildLightGrid.comp`:
+  three levels of 16 x 8 x 16 cells of 4, 16 and 64 m, with each cell's 16 strongest lights), built when a light changed or
+  the camera's cell did; the raster passes' clusters know only the view. `FindRayLights` answers for any position;
+  outside the grid lamps are left out.
+- **Checking rays without a feature**: `SceneRayTracingOptions::Queries` traces up to a buffer of rays with the frame
+  (`Debug/ShadeRays.comp`; timed as `GPU.RayQueries`) and `GetRayQueryResults` returns what each met and its light.
+  `GPU.SceneRenderer.RayTracing` (`Renderer/RaySceneTestUtils.h` has its helpers) compares them with `TriangleTracer.h` in the
+  test rooms, also 10 km out, and with the image itself for the light, object by object and without the pixels at shadows'
+  edges, which the image filters. It prints a hash of the hits: to see that two processes trace the same bits, run it
+  twice and compare by hand. `Renderer.RaySceneUsage` runs without a device. `PerfGPU.RayTracing`'s `Scene100k`,
+  `ShowcaseScene4K` and `ManyMeshes` hold a frame's cost, `ShowcaseRays` what rays along the view and scattered ones,
+  shadows and lamps cost (0.2 and 0.32 ms, 0.02 and 0.09 more for 921,600 rays).
+- The memory a top level is built in is NVRHI's: it stays with the renderer's command list and is in no statistic.
+- Skinned meshes are not in the top level yet, so rays pass through characters.
 - What Vulkan does is behind `AccelerationStructureBackend` (`Platform/Vulkan/VulkanAccelerationStructures`), and the queue,
   the limits, the placement and the compaction are tested without a device over `Tests::FakeBackend`
   (`Renderer.AccelerationStructures`). `GPU.Renderer.AccelerationStructures` traces rays (`Debug/TraceRays.comp`,
@@ -11556,7 +11738,7 @@ highlights it makes), so what stands in a shadow has the sky's light and the loc
 where the last sun passes beside the bus (the checks' rule 7); at 32 the bus's shadow lay over the hut's front, the fire
 and the fuel tank's near end, which came out near black. A change to a station's sun or to what stands in the yard runs
 `check` before anything is baked.
-Each has two reflection probe entities, `Probe.<Dawn, Golden or Dusk>.<Yard or Hut>`, never two probes baked three times
+Each has two baked reflection probe entities, `Probe.<Dawn, Golden or Dusk>.<Yard or Hut>`, never two probes baked three times
 (a bake trashes the capture an earlier bake made for that entity). `bake` sets each station with only its own probes
 active and bakes them eight times (`BAKE_PASSES`), Golden last, the saved station. A bake draws the probes' present
 captures, the baked probe's own too, so every pass adds a bounce and a few passes leave captures that depend on those the
@@ -11564,10 +11746,16 @@ project held: two passes begun from the sample's earlier captures left the dusk 
 leaves about 0.16 of the difference in the hut; after eight, bakes begun from different captures agree to 0.01% in every
 64 x 64 block's mean, so one run reproduces the committed captures (`selftest` holds the script to the probes' table:
 `check_bake`). Rebake after any change the probes see, only through `bake`, and never in a session that does not save
-(the old captures would be trashed under the saved scene). The hut's box is its interior, so nothing outside takes the
-dark interior's light; its capture is taken in the back corner away from the sun's patches (from the middle the hut came
-out only 0.3 EV below the yard), so `bake` moves the probe there and back, and the probe projects no box (`BoxProjection`
-off: its capture is not at the box's center).
+(the old captures would be trashed under the saved scene). The hut's interior takes two boxes that show one capture. The
+upright one ends at the walls' outer faces and fades across their thickness, so nothing outside takes the dark interior's
+light and the cut faces of its doorway turn from one light to the other without a line. Its child, `Probe.<station>.HutRoof`
+(`SHARED_PROBES`), covers the space from above the door's head to within the roof's sheets with a blend of 2 cm and leans with
+the roof: without it the walls' tops and the rafters took the yard's light. One box for both, leaning and with the short
+blend, drew a hard line down the middle of the doorway's faces. The capture is taken in the back corner away from the sun's
+patches (from the middle the hut came out only 0.3 EV below the yard), so `bake` moves the upright probe there, with a box
+that holds the whole interior, and back, then gives its child the capture; neither projects a box (`BoxProjection` off: the
+capture is not taken at the box's center). `selftest` also holds the committed scene's probes to the tables
+(`check_scene_probes`).
 The director switches stations with `SetActive`, holding the old probes on for a second with the new ones' priority raised,
 so a box never falls to the sky while its capture converts; `Assets::GetLoadProgress` in `OnCreate` keeps all six loaded.
 

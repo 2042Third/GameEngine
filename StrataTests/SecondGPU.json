@@ -26,6 +26,7 @@
 			"Cases": [
 				"GPU.SceneRenderer.AreaLightCornell / Until area lights reach the GI, a GI scene counts a light surface's emission again (measured)",
 				"GPU.SceneRenderer.GPUDriven / The GI's voxels",
+				"GPU.SceneRenderer.RayTracing / Hits read global illumination's field, and its near probes, where the frame joins them",
 				"GPU.Editor.Viewport / A capture with GI waits for it",
 				"GPU.Editor.Viewport / viewport.capture shows the lighting views with their statistics",
 				"GPU.Editor.Viewport / The first capture after play.start shows the scene's materials",

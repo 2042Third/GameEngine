@@ -732,6 +732,42 @@ def case_nothing_changed(bench, model, prepared):
     return "none of %d clips, %.1f s" % (len(result["clips"]), bench.seconds["export"])
 
 
+def case_shipped_clips(bench, model, prepared):
+    """The sample's own steps, which lie beside the robot: a file made of them, as Strata makes one that is not there yet, holds them as they
+    play, and a first save finds nothing changed. Else the person is asked about clips nobody touched."""
+    folder = bench.new_folder("shipped-clips")
+    with open(ROBOT + ".stkeys", "rb") as file:
+        data = file.read()
+    magic, _, length, _ = struct.unpack_from("<4sIII", data)
+    expect(magic == b"STKY", "no file of clips lies beside the robot")
+    nodes, shipped, create = model.named_nodes(), {}, []
+    for clip in json.loads(data[16:16 + length].decode("utf-8"))["Clips"]:
+        if clip["Origin"] != "Blender":
+            continue
+        path = os.path.join(folder, clip["Key"] + ".glb")
+        with open(path, "wb") as file:
+            file.write(data[16 + length + clip["Keys"]["Offset"]:][:clip["Keys"]["Size"]])
+        keys = strata_gltf.Model(path)
+        shipped[clip["Key"]] = strata_gltf.Clip(clip["Name"], {(nodes[keys.names[node]], what): channel for (node, what), channel in keys.clips[0].channels.items()})
+        create.append({"name": clip["Action"], "key": clip["Key"],
+            "numbers": dict(numbers_of(model, shipped[clip["Key"]], prepared["rate"]), cyclic=True)})  # Steps repeat
+    expect(create, "none of the robot's clips is from Blender")
+    with_clips = bench.prepare(ROBOT, "shipped", create=create)
+    expect("refused" not in with_clips, with_clips.get("refused"))
+    worst = (0.0, "", "")
+    for clip in with_clips["export"]["clips"]:
+        if clip["key"] in shipped:
+            other = strata_gltf.Model(clip["file"])
+            difference = strata_rules.compare_clips(model, shipped[clip["key"]], other, other.clips[0], round(shipped[clip["key"]].length * with_clips["rate"]) + 1)
+            worst = max(worst, (difference["place"] * model.height(), clip["key"], difference["joint"]))
+    expect(worst[0] <= TOLERANCE_UNITS, "%s off by %.4f units at %s" % (worst[1], worst[0], worst[2]))
+    _, target = bench.artist("nothing", with_clips["file"], "shipped-saved")
+    result = bench.export(target, "shipped-export", known=known_of(with_clips["export"]), rate=with_clips["rate"], joints=joints_of(model))
+    expect(len(result["clips"]) == len(model.clips) + len(create), "%d clips" % len(result["clips"]))
+    expect(not any(clip["changed"] for clip in result["clips"]), "changed: %s" % [clip["action"] for clip in result["clips"] if clip["changed"]])
+    return "%s within %.4f units, and none of %d clips changed" % (" and ".join(sorted(shipped)), worst[0], len(result["clips"]))
+
+
 def case_edits(bench, model, prepared):
     """Exactly the changed clips are exported, with the keys they carry."""
     _, target = bench.artist("edits", prepared["file"], "edits")
@@ -1099,7 +1135,7 @@ def case_more(bench, model, prepared):
     return "keys, twice the same clip, files held open, broken requests, what the panel says, another file"
 
 
-CASES = [case_parts, case_nothing_changed, case_edits, case_controls, case_rate, case_uneven_rate, case_late_clip, case_muted, case_hidden, case_runs_nothing,
+CASES = [case_parts, case_nothing_changed, case_shipped_clips, case_edits, case_controls, case_rate, case_uneven_rate, case_late_clip, case_muted, case_hidden, case_runs_nothing,
     case_angles, case_leg_off, case_numbers, case_deleted, case_crossed_names, case_damaged_model, case_drivers, case_skeleton, case_other_rest, case_without_bones,
     case_other_animal, case_session, case_spread, case_more]
 

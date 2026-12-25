@@ -166,7 +166,8 @@ namespace Strata::Tests
 	constexpr float c_MaxGIFrameMilliseconds = 250.0f;
 
 	// Renders a frame of the GI's cases: opens a GPU profiler frame for it (tests call no Renderer::BeginFrame), renders, waits
-	// for the GPU and checks that the frame's GPU.RadianceCascades took at most c_MaxGIFrameMilliseconds. Render's result.
+	// for the GPU and checks that the frame's GPU.RadianceCascades took at most c_MaxGIFrameMilliseconds of the GPU, other
+	// programs' work beside it not counted (Renderer/ProcessGPUTime.h). Render's result.
 	bool RenderGIFrame(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options);
 
 	// Camera-relative positions of the pixels of the renderer's last image, from its reversed-Z depth (no jitter: no temporal

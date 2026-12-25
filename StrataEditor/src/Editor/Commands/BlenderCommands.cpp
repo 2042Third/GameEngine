@@ -274,7 +274,7 @@ namespace Strata
 				{ "from", StringSchema("The clip whose first pose it starts and ends with, by its name, key or handle (default: the skeleton's rest pose)") },
 				{ "time", NumberSchema("The pose of from at this time in seconds, instead of its first one") },
 				{ "mirror", StringSchema("Also make the mirrored clip, by this name, e.g. StrafeRight: it follows every change") },
-				{ "frames", IntegerSchema("Its length in frames (default: a second)", 1, 10000) } }, { "asset", "name" }),
+				{ "frames", IntegerSchema("Its length in frames (default: a second, two thirds of one for the four uses that step)", 1, 10000) } }, { "asset", "name" }),
 			AfterModelImport([](EditorContext& context, const nlohmann::json& parameters)
 			{
 				CommandArguments arguments(parameters);
