@@ -146,7 +146,7 @@ Two things about actions Blender itself does not tell:
 ## If you already exported over the model
 
 Exporting from Blender over a character Blender did not make breaks it: it sinks into the ground with its arms out, in every
-clip, and parts of its body can swap places
+clip, and before Strata 0.11.0 parts of its body could swap places
 ([why](Importing.md#do-not-export-from-blender-over-a-model-you-did-not-make)). Your animation is not lost: it is in your
 `.blend`.
 

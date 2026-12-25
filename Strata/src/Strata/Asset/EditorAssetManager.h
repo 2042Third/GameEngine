@@ -561,6 +561,7 @@ namespace Strata
 			std::string Path; // Relative to the asset directory, '/' separators
 			const AssetImporter* Importer = nullptr;
 			nlohmann::json Settings = nlohmann::json::object();
+			nlohmann::json PartNumbers; // The .meta's as the import applied last left them (AssetImporter::KeepsPartNumbers); null: none
 			AssetImportInfo Import;
 			uint64_t SourceSize = 0; // File state the cached import (or registration) corresponds to
 			int64_t SourceTime = 0;
@@ -594,6 +595,7 @@ namespace Strata
 			const AssetImporter* Importer = nullptr;
 			nlohmann::json Settings;
 			bool Force = false; // Import even when the cached import is current (a requested re-import)
+			bool Retried = false; // A forced import that nobody asked for: the last one could not be kept after all
 			Ref<std::atomic<bool>> StoredUnapplied; // The source's (SourceAsset); null for a scan's, which nothing loaded yet
 		};
 
@@ -607,6 +609,7 @@ namespace Strata
 			std::vector<std::string> Warnings;
 			std::vector<std::string> CompanionWarnings; // See ImportResult
 			nlohmann::json CompanionDetails = nlohmann::json::object();
+			nlohmann::json PartNumbers; // What the .meta has now (see ImportResult)
 			std::vector<ImportedSubAsset> SubAssets; // Data already written to the cache (Data is empty); with references and bounds
 			std::vector<std::string> Dependencies;   // Relative paths
 			std::vector<AssetHandle> References;     // What the asset itself references (see AssetDependencies)

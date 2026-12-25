@@ -59,9 +59,11 @@ namespace Strata
 	//
 	// Settings: { "Scale": 1.0, "GenerateLODs": true, "LODCount": 3, "OptimizeMeshes": true, "ImportMaterials": true,
 	// "BaseColorFactorsAreSRGB": false, "ImportCameras": true, "ImportLights": true, "MaxTextureSize": 0, "TextureCompression":
-	// "Auto", "TextureQuality": "High", "IncludeNodes": "", "ExcludeNodes": "" } (TextureCompression and TextureQuality as
+	// "Auto", "TextureQuality": "High", "IncludeNodes": "", "ExcludeNodes": "", "KeepPartNumbers": true } (TextureCompression and TextureQuality as
 	// TextureImportSettings' Compression and Quality; the node lists as SelectNodes reads them). Nodes left out make no
 	// entities, and meshes only they draw are not imported; joints among them stay in the skeleton, which skins need.
+	// Meshes, materials, images and nodes are known by numbers, the parts of their sub-assets' keys and entities' ids ("Mesh/3"): their
+	// places in the file, or by name what they were when another version of the file had them in another order (PartNumbers).
 	// Morph targets, their animation and vertex colors are not imported (a warning names what was skipped).
 	// Clips made outside the model's file come from the file beside it ("<model file>.stkeys", ModelClipFile): Blender's keys for a
 	// clip replace the model's own, further clips and mirrored ones (ClipMirror) are added, and names given in Strata are the
@@ -91,7 +93,9 @@ namespace Strata
 		// 16: clips beside the model (".stkeys"); cubic rotation keys on one side of the sphere.
 		// 18: clips beside the model start at 0 and know what their feet do (cooked clips version 2).
 		// 19: the record names the Blender file of the clips beside the model, and whether the model has bones.
-		uint32_t GetVersion() const override { return 19; }
+		// 20: parts keep their numbers when the file lists them in another order (the record has their names).
+		uint32_t GetVersion() const override { return 20; }
+		bool KeepsPartNumbers() const override { return true; }
 		bool ReadsExternalFiles() const override { return true; }
 		// The URIs of the model's buffers and images that name files (data URIs and buffers in a .glb are no files); fails for
 		// URLs and absolute paths.

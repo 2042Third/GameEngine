@@ -67,9 +67,16 @@ every instance in the open scene shows the new version. The scene does not becom
 instances are, not the model's contents. One thing stays as it was: a clip that has a version in the file beside the model
 ([Clips kept beside a model](#clips-kept-beside-a-model)).
 
+**Parts stay the parts they were.** What a scene shows of a model (its meshes, materials and nodes) stays the same part when
+the new file lists them in another order, as Blender's exporter may do: Strata finds them by name. Rename a part without
+moving it in the list, add one, or remove one, and the others stay too. Give parts that you use in scenes names of their own.
+When the order changes, Strata writes a list of the names into the model's `.meta` file (`PartNumbers`): commit it with the
+model, so that everyone else gets the same parts. When the first order is back, the list goes. To take the order of the file
+as it is, for a model nothing uses yet, turn **Keep Parts in Place** off in its import settings.
+
 **Do this only with the tool, and the file, the model was made from** (your own `.blend`, for a model you made in
 Blender). A model you downloaded, or one that came with a sample, was usually written by another program: importing it
-into Blender and exporting it over itself can damage it, without a message (see below).
+into Blender and exporting it over itself can damage it (see below).
 
 The Asset tab's **Reimport** does the same by hand (a model's, a texture's or a sound's). Documents Strata writes itself
 (materials, scenes, prefabs, animation controllers) are not imported from another file, so they have no Reimport: they
@@ -82,9 +89,9 @@ Blender starts with, and comes back over its own file:
 
 - **The animations it had come back wrong.** Blender's import guesses a new rest pose for the bones. The character then
   sinks into the ground and holds its arms out, in every clip, also those you never touched.
-- **Its parts can swap places** (a hand where the foot was). Blender writes the meshes in an order of its own, and a
-  character whose parts are entities of the scene, as the sample's robot is, finds its meshes by their order in the
-  file.
+- **Its parts could swap places** (a hand where the foot was) before Strata 0.11.0, since Blender writes the meshes in an
+  order of its own. Now they are found by name. Strata cannot do that for a file that was replaced before the project had
+  imported it: open the project with the original once, before you export over it.
 
 To change such a model's shape, export it under a new name and place that model instead of the old one. For a character,
 turn **Guess Original Bind Pose** off when you import it, as in step 1 below.

@@ -59,6 +59,11 @@ namespace Strata
 		// What the importer notes about them for the editor, kept in the import record (GltfImporter::FindOwnClips).
 		nlohmann::json CompanionDetails = nlohmann::json::object();
 		std::vector<ImportDependency> Dependencies; // Filled by ReadImportDependency
+		// What the importer notes for the asset's next import (ImportContext::LastDetails), kept in the import record; not used of
+		// ImportCompanions, whose import keeps the last one's.
+		nlohmann::json Details;
+		// Of importers that keep part numbers (AssetImporter::KeepsPartNumbers): the .meta's "PartNumbers" from now on; null: none.
+		nlohmann::json PartNumbers;
 	};
 
 	// What an import's memory estimate reads (AssetImporter::EstimateImportMemory): the source's first bytes and size and,
@@ -92,6 +97,16 @@ namespace Strata
 		// texture's mip levels, a model's images, primitives and levels of detail) and fails. Its result is discarded and
 		// nothing of it is stored. Null: the import cannot be cancelled.
 		const std::atomic<bool>* Cancel = nullptr;
+		// What the asset's last import on this machine noted (ImportResult::Details): nothing when there was none, null when it was
+		// by an importer that noted nothing.
+		std::optional<nlohmann::json> LastDetails;
+		// The .meta's "PartNumbers" (null: none), for importers that keep part numbers.
+		nlohmann::json PartNumbers;
+		// The stored form of a sub-asset of the last import, by its key, as long as this one has not replaced it; null without one
+		// (or when it cannot be read). Null function: there is no last import.
+		std::function<std::optional<std::vector<uint8_t>>(std::string_view key)> ReadLastSubAsset;
+		// A person asked to import the file again though it is what the last import read ("Reimport").
+		bool SameFileRequested = false;
 
 		bool IsCancelled() const { return Cancel && Cancel->load(std::memory_order_relaxed); }
 	};
@@ -143,6 +158,9 @@ namespace Strata
 		// Makes only the sub-assets of IsFromCompanions, exactly as Import makes them, with CompanionWarnings and the companions
 		// among the dependencies: what an import does when nothing but a companion changed. The rest of the result is ignored.
 		virtual bool ImportCompanions(const ImportContext& context, ImportResult& result, std::string* outError) const;
+		// Whether imports keep the numbers of the source's parts in its .meta (PartNumbers): they read ImportContext::PartNumbers and
+		// fill ImportResult::PartNumbers.
+		virtual bool KeepsPartNumbers() const { return false; }
 		// The contents of a companion whose source moves from one place to another (whole paths), where they name files relative to
 		// the source; nothing: they stay as they are. `findMoved`: where a file is after the move, by its place before.
 		virtual std::optional<std::vector<uint8_t>> MoveCompanion(std::string_view extension, std::span<const uint8_t> bytes, const std::filesystem::path& from,
