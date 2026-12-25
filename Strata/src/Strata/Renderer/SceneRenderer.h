@@ -12,6 +12,7 @@
 #include "Strata/Renderer/GlobalIlluminationLayout.h"
 #include "Strata/Renderer/GPUProfiler.h"
 #include "Strata/Renderer/GPUSceneData.h"
+#include "Strata/Renderer/PathTracing.h"
 #include "Strata/Renderer/PostProcessMath.h"
 #include "Strata/Renderer/ProxyVisibility.h"
 #include "Strata/Renderer/RayTracingScene.h"
@@ -207,6 +208,12 @@ namespace Strata
 		// the half-precision ambient occlusion and the B10G11R11 scene-color copy transmissive surfaces read. False uses their
 		// fallbacks (R32F, RGBA16F) on every device: tests compare them.
 		bool ExtendedStorageFormats = true;
+		// Ambient occlusion's far samples read coarser levels of the depth where the quality asks for it (High and Ultra:
+		// AmbientOcclusionSamples::DepthLevels). False reads the full depth at every quality, as a frame does whose levels could
+		// not be made: tests compare the two.
+		bool AmbientOcclusionDepthLevels = true;
+		// Those levels count as a texture the device refused (tests: the frame then reads the full depth, reported once).
+		bool RefuseAmbientOcclusionDepthLevels = false;
 
 		// Asset requests follow visibility: mesh renderers in the view request their mesh and materials at High priority
 		// when their projected size (bounding sphere diameter / viewport height) exceeds this fraction, at Normal priority
@@ -625,6 +632,8 @@ namespace Strata
 		LightingViewColors LightingColors;
 
 		SceneRayTracingOptions RayTracing;
+		// The path-traced view instead of the lit image (PathTracing.h).
+		PathTracingOptions PathTracing;
 	};
 
 	struct SceneRendererStats
@@ -636,6 +645,7 @@ namespace Strata
 		bool RayTracing = false;
 		bool RayTracingReady = false;
 		RaySceneStats RayScene;
+		PathTracingStats PathTracing; // SceneRenderOptions::PathTracing
 
 		bool Rendered = false; // False when the last Render call drew nothing (see Render)
 		// The GPU culled and drew the opaque and alpha-masked instances and the shadows (SceneRendererSpecification::GPUDriven):
@@ -1065,6 +1075,10 @@ namespace Strata
 		nvrhi::ITexture* GetNormalTexture() const { return m_NormalTexture; }
 		nvrhi::ITexture* GetEntityIDTexture() const { return m_EntityIDTexture; } // Null without one (SceneRendererSpecification::EntityIDs)
 		nvrhi::ITexture* GetAmbientOcclusionTexture() const { return m_AOTexture; } // 1 = unoccluded
+		// The depth's levels High's and Ultra's ambient occlusion reads (Effects/AODepthMips.comp: R32F, RenderData::
+		// c_AODepthLevels levels, the viewport's size rounded up to whole groups); null until a frame needs them, and again once a
+		// quality without them or a new size released them.
+		nvrhi::ITexture* GetAmbientOcclusionDepthTexture() const { return m_AODepthTexture; }
 		// The atmosphere's transmittance and sky-view tables (RGBA16_FLOAT, Include/Atmosphere.slang): null while the sky is not
 		// the atmosphere.
 		nvrhi::ITexture* GetAtmosphereTransmittanceTable() const { return m_Atmosphere ? m_Atmosphere->Transmittance.Get() : nullptr; }
@@ -1221,14 +1235,21 @@ namespace Strata
 
 		// Automatic exposure adapts gradually; this makes the next frame jump to the scene's brightness (camera cuts, scene loads,
 		// a capture's first frame) and starts the pre-exposure again from 1 (SceneRendererStats::PreExposure).
+		// While reflection probes in view wait for their captures (SceneRendererStats::ReflectionProbesPending) the sky lights
+		// their rooms, so every frame jumps until the first without one, for at most c_MaxExposureResetWait seconds.
 		void ResetExposureAdaptation()
 		{
-			m_ResetExposure = true;
+			JumpExposureAdaptation();
 			m_ResetPreExposure = true;
 		}
+		static constexpr float c_MaxExposureResetWait = 1.0f;
 		// Only the jump of ResetExposureAdaptation: the next frame's automatic exposure is the brightness it meters, and the
 		// pre-exposure keeps its value (the later frames of a capture, each metered alone, wait for it to settle).
-		void JumpExposureAdaptation() { m_ResetExposure = true; }
+		void JumpExposureAdaptation()
+		{
+			m_ResetExposure = true;
+			m_ExposureResetWait = 0.0f;
+		}
 		// Stops of headroom the automatic pre-exposure keeps above the metered exposure (SceneRendererStats::PreExposure).
 		static constexpr int32_t c_PreExposureHeadroomStops = 2;
 		// The pre-exposure stays within 2^-c_MaxPreExposureStops and 2^c_MaxPreExposureStops.
@@ -1924,11 +1945,17 @@ namespace Strata
 		void ExecuteFrame(nvrhi::ICommandList* commandList);
 		void ReleaseOldestFrameConstants();
 		// Ambient occlusion (SceneRendererAmbientOcclusion.cpp): its layout and pipelines (verified), its targets of the viewport's
-		// size (false when they cannot be made), and its passes (GTAO, then the blur).
+		// size (false when they cannot be made), the depth's levels High and Ultra read (made by the first frame that needs them;
+		// false, reported, when they cannot be), and its passes (those levels, GTAO, then the blur; false when the levels were
+		// wanted and could not be made: the occlusion then reads the full depth, and the frame is degraded).
 		void CreateAmbientOcclusionResources();
 		bool CreateAmbientOcclusionTargets(uint32_t width, uint32_t height);
+		// GTAO's and the denoiser's bindings: what slot 10 reads, and the target.
+		nvrhi::BindingSetHandle CreateAmbientOcclusionSet(nvrhi::ITexture* input, nvrhi::ITexture* output);
+		bool EnsureAmbientOcclusionDepth();
 		void ReleaseAmbientOcclusionTargets(std::vector<nvrhi::ResourceHandle>& released);
-		void RenderAmbientOcclusion(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
+		void ReleaseAmbientOcclusionDepth(std::vector<nvrhi::ResourceHandle>& released);
+		bool RenderAmbientOcclusion(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
 		// Post-processing (SceneRendererPost.cpp). The pipelines and layouts of the exposure, bloom, tone mapping and FXAA,
 		// verified (CreateResources).
 		void CreatePostResources();
@@ -2127,6 +2154,8 @@ namespace Strata
 		void UploadBoxWorldOffsets(nvrhi::ICommandList* commandList, const glm::vec3& cameraPosition, bool bufferRecreated);
 		// Tells the scene's ISkinningPoses which animators' meshes the frame drew (or would have, unposed).
 		void ReportVisibleAnimators(Scene& scene);
+		// The same of the characters only rays meet: what stands behind the camera shows in a mirror.
+		void ReportTracedAnimators(Scene& scene);
 		// Uploads the range of a draw list that differs from the list the buffer holds (`uploaded`), which then holds the new one.
 		uint64_t UploadDrawList(nvrhi::ICommandList* commandList, nvrhi::IBuffer* buffer, std::vector<uint32_t>& list, std::vector<uint32_t>& uploaded, bool full);
 		// The same for any list of plain records (compared bytewise).
@@ -2407,6 +2436,17 @@ namespace Strata
 			GPUPassTimer& gpuTimer);
 		bool TraceRayQueries(nvrhi::ICommandList* commandList, std::span<const RenderData::RayQueryInput> queries, GPUPassTimer& gpuTimer);
 		void ReleaseRayTracing();
+		// The path-traced view (SceneRendererPathTracing.cpp). What it needs of the ray tracing scene; empty when the frame does not
+		// ask for it.
+		static std::optional<RaySceneSettings> GetPathTracingScene(const SceneRenderOptions& options);
+		// Traces the frame's samples and writes the picture over the HDR image, after everything that draws into it; false when the
+		// frame shows the normal picture (not asked, not ready yet, or failed, which is reported). Lets go of everything when the
+		// frame does not ask.
+		bool RenderPathTracing(nvrhi::ICommandList* commandList, const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options,
+			const RenderData::FrameConstants& frame, const PostProcessComponent& postProcess, GPUPassTimer& gpuTimer);
+		bool EnsurePathTracingResources(std::string& outError);
+		void CountPathTracingGaps(const RenderScene& renderScene, const RenderData::FrameConstants& frame);
+		void ReleasePathTracing(std::vector<nvrhi::ResourceHandle>& released);
 		// Prepares the effect passes of the frame (SceneEffect.h); true when one of them records work.
 		bool PrepareEffectPasses(Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, const RenderData::FrameConstants& frame,
 			nvrhi::ICommandList* commandList, GPUPassTimer& gpuTimer);
@@ -2906,6 +2946,12 @@ namespace Strata
 		nvrhi::BindingSetHandle m_GTAOBindingSet;
 		nvrhi::BindingSetHandle m_AODenoiseBindingSet;
 		nvrhi::ComputePipelineHandle m_GTAOPipeline;
+		nvrhi::TextureHandle m_AODepthTexture; // The depth's levels (GetAmbientOcclusionDepthTexture)
+		nvrhi::BindingLayoutHandle m_AODepthLayout;
+		nvrhi::BindingSetHandle m_AODepthBindingSet;    // Writes the levels
+		nvrhi::BindingSetHandle m_GTAOLevelsBindingSet; // GTAO's with the levels
+		nvrhi::ComputePipelineHandle m_AODepthPipeline;
+		nvrhi::ComputePipelineHandle m_GTAOLevelsPipeline;
 		nvrhi::ComputePipelineHandle m_AODenoisePipeline;
 
 		// Post-processing (SceneRendererPost.cpp; the temporal history's own post sets below belong to the TAA's resources)
@@ -3015,6 +3061,7 @@ namespace Strata
 		nvrhi::BindingSetHandle m_DepthOfFieldTonemapSet;
 		nvrhi::FramebufferHandle m_LDRFramebuffer;
 		bool m_ResetExposure = true;
+		float m_ExposureResetWait = 0.0f; // Seconds the jump has waited for reflection probes (c_MaxExposureResetWait)
 		// The frame's histogram was counted before its effects drew (glowing particles never move the exposure); UpdateExposure
 		// meters it and clears the flag.
 		bool m_HistogramRecorded = false;
@@ -3541,6 +3588,29 @@ namespace Strata
 		nvrhi::BufferHandle m_RayQueryResults;
 		bool m_RayTracingFrame = false; // The frame has the scene ready to trace
 		uint32_t m_RayTracingPause = 0; // Frames without rays before a scene that could not be made is tried again
+		bool m_RayTracingFailed = false; // It could not be made the last time, which the log says once
+		// The path-traced view (SceneRendererPathTracing.cpp): its image and samples, made by the first frame that traces paths and
+		// let go by the first that does not; the pipelines are kept.
+		struct PathTracingState
+		{
+			nvrhi::TextureHandle Accumulation;
+			nvrhi::BindingSetHandle TraceSet; // Set 3 of the pipeline that traces
+			nvrhi::BindingSetHandle ShowSet;
+			nvrhi::FramebufferHandle Target;  // The HDR image alone
+			glm::uvec2 Size = glm::uvec2(0);
+			PathTracing::Progress Samples;
+			PathTracing::Budget FrameBudget;
+			uint64_t MeasuredRecord = 0; // The latest m_ResolvedGPURecord handed to FrameBudget
+			bool Arriving = false;       // The latest frame's scene had new objects still on their way to the GPU
+		};
+		Scope<PathTracingState> m_PathTracing;
+		nvrhi::BindingLayoutHandle m_PathTraceLayout;
+		nvrhi::BindingLayoutHandle m_PathShowLayout;
+		nvrhi::ComputePipelineHandle m_PathTracePipeline;
+		nvrhi::ShaderHandle m_PathShowPixelShader;
+		std::vector<std::pair<nvrhi::FramebufferInfo, nvrhi::GraphicsPipelineHandle>> m_PathShowPipelines;
+		uint32_t m_PathTracingPause = 0; // Frames without the view before an image that could not be made is tried again
+		bool m_PathTracingFailed = false; // It could not be made the last time, which the log says once
 	};
 
 }

@@ -122,14 +122,14 @@ namespace
 			return WaitUntil([&]() { Editor->Update(0.016f); return condition(); }, std::chrono::milliseconds(20000));
 		}
 
-		// Until the bridge looked at the file as it is on the disk now, and everything that set off is done. Without a file nothing
-		// tells that it looked: then for longer than it takes between two looks.
+		// Until the bridge looked at the file as it is on the disk now, and everything that set off is done and written. Without a
+		// file nothing tells that it looked: then for longer than it takes between two looks.
 		void Settle()
 		{
 			const auto start = std::chrono::steady_clock::now();
 			CHECK(Wait([&]()
 			{
-				if (GetBridge().IsBusy() || Editor->HasSavesInFlight() || GetAssets().IsImportPending(Model))
+				if (GetBridge().IsBusy() || GetBridge().IsWriting() || Editor->HasSavesInFlight() || GetAssets().IsImportPending(Model))
 					return false;
 				const std::filesystem::path blend = GetBridge().GetBlendFile(Model);
 				const std::optional<BlenderFileStamp> stamp = blend.empty() ? std::nullopt : BlenderBridgeParts::GetStamp(blend);

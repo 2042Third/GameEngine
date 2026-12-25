@@ -243,6 +243,7 @@ namespace Strata
 				specification.ScriptBuild = *options.ScriptBuild;
 			specification.ToolchainEnvironment = options.ToolchainEnvironment;
 			specification.Blenders = options.Blenders;
+			specification.ManualDirectory = options.ManualDirectory;
 			return specification;
 		}
 
@@ -1216,6 +1217,9 @@ namespace Strata
 		EditorPanelContext panelContext = MakePanelContext();
 		if (IsLauncherShown())
 		{
+			// The one shortcut that needs no project: the Manual starts with making one.
+			if (!ImGui::GetTopMostPopupModal() && KeymapInput::IsPressed(KeymapActions::c_OpenManual, KeymapInput::Route::Global))
+				OpenManual();
 			DrawLauncher(panelContext);
 		}
 		else
@@ -1361,10 +1365,9 @@ namespace Strata
 			m_LastInputTime = m_Host->GetTime();
 	}
 
-	bool EditorLayer::IsBusy(double now) const
+	bool EditorLayer::IsBusy(double now, double restSeconds) const
 	{
-		if (now - m_LastInputTime < m_FrameRatePolicy.IdleAfterSeconds
-			|| now - m_LastAutomationTime < std::max(c_AutomationActivitySeconds, m_FrameRatePolicy.IdleAfterSeconds))
+		if (now - m_LastInputTime < restSeconds || now - m_LastAutomationTime < std::max(c_AutomationActivitySeconds, restSeconds))
 		{
 			return true;
 		}
@@ -1418,6 +1421,7 @@ namespace Strata
 		if (!IsThrottlingEnabled())
 		{
 			m_Idle = false;
+			m_Context.GetViewport().SetPathTracingMilliseconds(0.0f);
 			return;
 		}
 		// Idle after 0 never idles. This is a branch of its own, not a reason to turn throttling off: the early return above
@@ -1425,13 +1429,18 @@ namespace Strata
 		// Pending steps, commands and automation requests run uncapped, idle or not: UpdateSteppingFrameRate's lift (cap 0
 		// while steps are pending) must not be overwritten by an active or idle cap.
 		const bool uncapped = RunsUncapped();
-		m_Idle = m_FrameRatePolicy.IdleAfterSeconds > 0.0 && !uncapped && !IsBusy(m_Host->GetTime());
+		m_Idle = m_FrameRatePolicy.IdleAfterSeconds > 0.0 && !uncapped && !IsBusy(m_Host->GetTime(), m_FrameRatePolicy.IdleAfterSeconds);
 		uint32_t cap = 0;
 		if (m_Idle)
 			cap = m_Host->IsWindowFocused() ? m_FrameRatePolicy.IdleFrameRate : m_FrameRatePolicy.UnfocusedIdleFrameRate;
 		else if (!uncapped)
 			cap = m_FrameRatePolicy.ActiveFrameRate;
 		m_Host->SetMaxFrameRate(cap);
+		// The path-traced view takes the time nobody uses: a sample a frame while somebody works.
+		float pathTracing = 0.0f;
+		if (!uncapped && !IsBusy(m_Host->GetTime(), EditorViewport::c_PathTracingRestSeconds))
+			pathTracing = m_Host->IsWindowFocused() ? EditorViewport::c_RestingPathTracingMilliseconds : EditorViewport::c_UnfocusedPathTracingMilliseconds;
+		m_Context.GetViewport().SetPathTracingMilliseconds(pathTracing);
 	}
 
 	double EditorLayer::GetAverageFrameRate() const
@@ -1505,10 +1514,22 @@ namespace Strata
 		// Nothing changes behind a modal dialog (global routes ignore modality). The shortcuts that act on the selection
 		// (Delete, Ctrl+D, F2, Ctrl+C/X/V, Ctrl+A) belong to the Hierarchy and the Viewport, which handle them while they have
 		// the keyboard focus (EditorActions::HandleSelectionShortcuts): a key pressed in another panel never edits the scene.
-		if (ImGui::GetTopMostPopupModal())
-			return;
 		using namespace KeymapActions;
 		constexpr KeymapInput::Route c_Global = KeymapInput::Route::Global;
+		// While the mouse holds a field's drag, undo, Escape and a right click take back the drag and nothing else, as Escape does
+		// a view's operation; an earlier step undone under a drag (of a field, a node, a key of a curve) would go unnoticed, and
+		// the drag would write over it.
+		const auto cancelFieldDrag = [this](bool undoPressed)
+		{
+			if (UI::FieldDrag::IsActive() && (undoPressed || UI::FieldDrag::IsEscapePressed() || UI::FieldDrag::TakeRightClick()))
+				CancelFieldDrag();
+		};
+		if (ImGui::GetTopMostPopupModal())
+		{
+			// A dialog's own fields (Array's offset).
+			cancelFieldDrag(KeymapInput::IsPressed(c_Undo, c_Global));
+			return;
+		}
 		// Play mode toggles always: it is also the way out of a game that has the input.
 		if (KeymapInput::IsPressed(c_Play, c_Global))
 		{
@@ -1524,12 +1545,8 @@ namespace Strata
 			return;
 		const bool undo = KeymapInput::IsPressed(c_Undo, c_Global);
 		const bool redo = KeymapInput::IsPressed(c_Redo, c_Global);
-		// While the mouse holds a field's drag, undo and Escape take back the drag and nothing else, as Escape does a view's
-		// operation; an earlier step undone under a drag (of a field, a node, a key of a curve) would go unnoticed, and the drag
-		// would write over it.
 		const bool dragging = ImGui::IsAnyItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
-		if (UI::FieldDrag::IsActive() && (undo || UI::FieldDrag::IsEscapePressed()))
-			CancelFieldDrag();
+		cancelFieldDrag(undo);
 		// Undo and redo go through their commands, so the activity journal shows them and replays repeat them. While playing they
 		// take back and redo only the steps of assets (a material's values), which the running game shows (EditorContext::CanUndo);
 		// a key pressed for a step that waits for play to stop says so instead of doing nothing.
@@ -1574,6 +1591,8 @@ namespace Strata
 			BuildScripts();
 		if (KeymapInput::IsPressed(c_SearchActions, c_Global))
 			OpenActionSearch();
+		if (KeymapInput::IsPressed(c_OpenManual, c_Global))
+			OpenManual();
 	}
 
 	void EditorLayer::OpenActionSearch()
@@ -1741,6 +1760,15 @@ namespace Strata
 			{ { "path", FileSystem::ToUTF8(projectFile) }, { "force", true } });
 		if (!error.empty())
 			ReportError(fmt::format("Could not open {}: {}", UI::DisplayPath(projectFile), error));
+	}
+
+	void EditorLayer::OpenManual()
+	{
+		const std::filesystem::path page = m_Context.GetManualDirectory() / "index.html";
+		if (!FileSystem::IsRegularFile(page))
+			ReportError(fmt::format("The Manual is not where it belongs, beside the editor ({}): unpack Strata again", UI::DisplayPath(page)));
+		else if (!m_Host->OpenWithDefaultApplication(page))
+			ReportError(fmt::format("No browser opened the Manual: open {} in one", UI::DisplayPath(page)));
 	}
 
 	void EditorLayer::ShowAboutDialog()
@@ -2328,19 +2356,7 @@ namespace Strata
 
 		if (launcher)
 		{
-			const bool helpMenu = ImGui::BeginMenu("Help");
-			UI::ItemProbe::Record("Menu.Help");
-			if (helpMenu)
-			{
-				if (ImGui::MenuItem("Keyboard Shortcuts"))
-					m_KeymapWindow.Open();
-				UI::ItemProbe::Record("Menu.Help.KeyboardShortcuts");
-				if (ImGui::MenuItem("About Strata"))
-					ShowAboutDialog();
-				if (m_Options.ShowImGuiDemo)
-					ImGui::MenuItem("ImGui Demo", nullptr, &m_ShowImGuiDemo);
-				ImGui::EndMenu();
-			}
+			DrawHelpMenu();
 			ImGui::EndMenuBar();
 			return;
 		}
@@ -2484,10 +2500,20 @@ namespace Strata
 			ImGui::EndMenu();
 		}
 
+		DrawHelpMenu();
+		ImGui::EndMenuBar();
+	}
+
+	void EditorLayer::DrawHelpMenu()
+	{
 		const bool helpMenu = ImGui::BeginMenu("Help");
 		UI::ItemProbe::Record("Menu.Help");
 		if (helpMenu)
 		{
+			if (ImGui::MenuItem("Manual", KeymapInput::GetShortcutText(KeymapActions::c_OpenManual)))
+				OpenManual();
+			UI::ItemTooltip("The guides to every part of the editor, in your browser: a first hour, the words the editor uses, and a search");
+			UI::ItemProbe::Record("Menu.Help.Manual");
 			if (ImGui::MenuItem("Keyboard Shortcuts"))
 				m_KeymapWindow.Open();
 			UI::ItemProbe::Record("Menu.Help.KeyboardShortcuts");
@@ -2498,8 +2524,6 @@ namespace Strata
 				ImGui::MenuItem("ImGui Demo", nullptr, &m_ShowImGuiDemo);
 			ImGui::EndMenu();
 		}
-
-		ImGui::EndMenuBar();
 	}
 
 	void EditorLayer::DrawRecentMenu()

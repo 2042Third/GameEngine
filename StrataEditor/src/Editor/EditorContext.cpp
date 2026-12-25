@@ -167,6 +167,7 @@ namespace Strata
 			m_ScriptBuilder.SetToolchainEnvironment(specification.ToolchainEnvironment);
 		m_GameWindowProvider = CreateScope<EngineServices::ScopedProvider<IGameWindow>>(m_GameWindow);
 		m_GameSavesProvider = CreateScope<EngineServices::ScopedProvider<IGameSaves>>(m_GameSaves);
+		m_GameTitleProvider = CreateScope<EngineServices::ScopedProvider<IGameTitle>>(m_GameTitle);
 		m_ProjectSettingsProvider = CreateScope<EngineServices::ScopedProvider<IProjectSettings>>(m_OpenProjectSettings);
 		m_GameGraphics = CreateScope<GameGraphicsService>(&m_OpenProjectSettings, &m_GameSaves, &GetSettingsRegistry());
 		m_GameGraphicsProvider = CreateScope<EngineServices::ScopedProvider<IGameGraphics>>(*m_GameGraphics);
@@ -1877,6 +1878,14 @@ namespace Strata
 		return m_Project->GetIntermediateDirectory() / "Saves";
 	}
 
+	std::string EditorContext::GetGameTitle() const
+	{
+		if (!m_Project)
+			return {};
+		const ProjectConfig& config = m_Project->GetConfig();
+		return config.Game.Title.empty() ? config.Name : config.Game.Title;
+	}
+
 	const InputPlayerBindings& EditorContext::GetPlayerBindings()
 	{
 		const bool playing = IsPlaying();
@@ -3297,6 +3306,16 @@ namespace Strata
 	std::filesystem::path EditorContext::GetDefaultBlenderScriptsDirectory()
 	{
 		return Platform::GetExecutableDirectory() / "Blender";
+	}
+
+	std::filesystem::path EditorContext::GetManualDirectory() const
+	{
+		return m_Specification.ManualDirectory.empty() ? GetDefaultManualDirectory() : m_Specification.ManualDirectory;
+	}
+
+	std::filesystem::path EditorContext::GetDefaultManualDirectory()
+	{
+		return Platform::GetExecutableDirectory() / "Manual";
 	}
 
 	void EditorContext::SetStatusProvider(const std::string& section, StatusProvider provider, StatusProvider compactProvider)

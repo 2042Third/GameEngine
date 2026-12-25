@@ -160,6 +160,7 @@ namespace Strata
 		std::optional<bool> SpecularEnergyCompensation;
 		std::optional<bool> HorizonFade;
 		std::optional<bool> SpatialReflectionResolve;
+		std::optional<bool> AmbientOcclusionDepthLevels;
 		std::optional<float> GlobalIlluminationBounceGain; // GlobalIlluminationSettings::BounceGain: 0 is one bounce
 		std::optional<float> FXAASubpixel;                 // 0.25 or 0.75
 
@@ -210,6 +211,10 @@ namespace Strata
 		// rendered: a zero size, or a failure the scene renderer logged.
 		bool Render(EditorContext& context, const glm::uvec2& size, const ViewportView& view, const ViewportSettings& settings, bool overlays,
 			const RendererQualitySettings& quality, const PlacementPreview* placement = nullptr);
+
+		// How the next Renders draw the path-traced view (ViewportDebugView::PathTraced; its Enabled is the view's own). A view of the
+		// viewport takes its samples' time from EditorViewport::GetPathTracingMilliseconds, a capture from here.
+		void SetPathTracing(const PathTracingOptions& options) { m_PathTracing = options; }
 
 		// Display-ready RGBA8 image of the last Render (null before the first one or after a failed resize).
 		nvrhi::ITexture* GetOutputTexture() const { return m_Renderer->GetOutputTexture(); }
@@ -263,6 +268,7 @@ namespace Strata
 		std::weak_ptr<Scene> m_OutlinedScene;
 		uint64_t m_OutlinedHierarchyVersion = 0;
 		bool m_OutlinedValid = false;
+		PathTracingOptions m_PathTracing;
 		bool m_SingleImages = false; // The capture renderer (made without fades): its pictures never blur
 		std::weak_ptr<Scene> m_RenderedScene;
 		ViewportRenderStamp m_RenderStamp;

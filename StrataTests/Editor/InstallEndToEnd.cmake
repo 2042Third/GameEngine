@@ -9,10 +9,10 @@
 #   4. the exported game, with the installed runtime renamed after it, runs headless from its export folder.
 #
 # cmake -DBUILD_DIR=<build tree> -DCONFIG=<configuration> -DSOURCE_DIR=<repository> -DWORK_DIR=<directory it may empty>
-#       -DSCRIPT=<Greeter.cpp> -DVERSION=<project version> -DEXECUTABLE_SUFFIX=<.exe or empty> -DMODULE_SUFFIX=<.dll, .so or .dylib>
+#       -DSCRIPT=<Greeter.cpp> -DVERSION=<project version> -DMANUAL_TOOL=<StrataManualTool> -DEXECUTABLE_SUFFIX=<.exe or empty> -DMODULE_SUFFIX=<.dll, .so or .dylib>
 #       -P InstallEndToEnd.cmake
 
-foreach(variable BUILD_DIR CONFIG SOURCE_DIR WORK_DIR SCRIPT VERSION MODULE_SUFFIX)
+foreach(variable BUILD_DIR CONFIG SOURCE_DIR WORK_DIR SCRIPT VERSION MANUAL_TOOL MODULE_SUFFIX)
 	if(NOT DEFINED ${variable} OR "${${variable}}" STREQUAL "")
 		message(FATAL_ERROR "InstallEndToEnd: ${variable} is required")
 	endif()
@@ -51,7 +51,7 @@ endif()
 
 # Exactly what a release holds at its top: anything else (a dependency's install rules, a stray file) would ship too.
 set(expected_entries
-	"Blender" "Docs" "Presets" "README.md" "Samples" "Skills" "StrataCLI${EXECUTABLE_SUFFIX}" "StrataEditor${EXECUTABLE_SUFFIX}" "StrataInstall.json"
+	"Blender" "Docs" "Manual" "Presets" "README.md" "Samples" "Skills" "StrataCLI${EXECUTABLE_SUFFIX}" "StrataEditor${EXECUTABLE_SUFFIX}" "StrataInstall.json"
 	"StrataRuntime${EXECUTABLE_SUFFIX}" "StrataScriptCore" "ThirdPartyNotices.md")
 list(SORT expected_entries)
 file(GLOB entries LIST_DIRECTORIES true RELATIVE "${prefix}" "${prefix}/*")
@@ -72,12 +72,19 @@ foreach(file
 		"Presets/VFX/Flipbooks/Smoke_mask.png.meta" "Presets/VFX/Flipbooks/Smoke_nor_gl.png" "Presets/VFX/Flipbooks/Smoke_nor_gl.png.meta"
 		"Blender/strata_prepare.py" "Blender/strata_export.py" "Blender/strata_session.py" "Blender/strata_blender.py"
 		"Blender/strata_gltf.py" "Blender/strata_rules.py" "Blender/README.md" "Blender/LICENSE"
-		"Docs/Manual/Scripting.md"
+		"Docs/Manual/README.md" "Docs/Manual/Scripting.md" "Manual/index.html" "Manual/Scripting.html" "Manual/Manual.css" "Manual/Manual.js" "Manual/ManualIndex.js"
 		"Skills/strata-editor-automation/SKILL.md" "Skills/strata-make-a-game/SKILL.md" "Skills/strata-scripting/SKILL.md")
 	if(NOT EXISTS "${prefix}/${file}")
 		fail("the installation lacks '${file}'")
 	endif()
 endforeach()
+# Every link of the Manual a release holds leads somewhere: the pages the editor opens, the guides' Markdown and the skills.
+execute_process(COMMAND "${MANUAL_TOOL}" check --folder "${prefix}" --below Manual --below Docs/Manual --below Skills
+	OUTPUT_VARIABLE output ERROR_VARIABLE output RESULT_VARIABLE result)
+message("${output}")
+if(NOT result EQUAL 0)
+	fail("the installed Manual has links that lead nowhere")
+endif()
 file(GLOB_RECURSE sample_data LIST_DIRECTORIES true RELATIVE "${prefix}/Samples" "${prefix}/Samples/*")
 list(FILTER sample_data INCLUDE REGEX "(^|/)\\.strata(/|$)")
 if(sample_data)

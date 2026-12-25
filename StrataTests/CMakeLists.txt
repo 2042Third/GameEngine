@@ -125,6 +125,8 @@ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src" FILES ${STRATA_TEST_SOURCES}
 target_link_libraries(StrataTests PRIVATE Strata StrataTooling StrataScriptCore doctest stb)
 # Renderer.ShaderTool and Renderer.ShaderModules read SPIR-V with the shader tool's code (CMake/StrataShaderTool).
 target_link_libraries(StrataTests PRIVATE StrataShaderToolCore)
+# Docs.Manual tests what makes the Manual's pages (CMake/StrataManualTool).
+target_link_libraries(StrataTests PRIVATE StrataManualToolCore)
 # Renderer.DeviceFault builds the Vulkan structs VK_EXT_device_fault reports, and GPU.Renderer reads the device's extension
 # list through the engine's Vulkan dispatcher.
 target_link_libraries(StrataTests PRIVATE Vulkan::Headers)
@@ -165,6 +167,8 @@ if(TARGET StrataEditorUI)
 	add_dependencies(StrataTests StrataPresets)
 	# And the scripts for Blender, which the editor looks for beside the program.
 	add_dependencies(StrataTests StrataBlenderScripts)
+	# And the Manual's pages, which Help > Manual opens and Docs.Manual checks.
+	add_dependencies(StrataTests StrataManual)
 endif()
 target_include_directories(StrataTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 # Its own precompiled header rather than one reused from the editor's libraries: reuse needs identical definitions, and
@@ -343,7 +347,7 @@ set_tests_properties(StrataTests.GPU.GlobalIllumination PROPERTIES LABELS "gpu")
 # The device as on a graphics card without ray tracing, which no machine these tests run on may be: what the renderer, the
 # structures and the statistics do there.
 add_test(NAME StrataTests.GPU.NoRayTracing
-	COMMAND StrataTests --test-suite=GPU.Renderer,GPU.Renderer.AccelerationStructures,GPU.Editor.Viewport --no-ray-tracing --no-intro=true
+	COMMAND StrataTests --test-suite=GPU.Renderer,GPU.Renderer.AccelerationStructures,GPU.SceneRenderer.PathTracing,GPU.Editor.Viewport --no-ray-tracing --no-intro=true
 	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
 set_tests_properties(StrataTests.GPU.NoRayTracing PROPERTIES LABELS "gpu")
 
@@ -650,7 +654,7 @@ if(TARGET StrataEditor)
 	# --no-ray-tracing makes the device as on a graphics card without ray tracing, which the log says.
 	add_test(NAME StrataEditor.NoRayTracing
 		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:StrataEditor>"
-			"-DARGUMENTS=--headless|--no-automation|--frames|3|--no-ray-tracing" "-DEXPECT=Ray tracing is switched off (--no-ray-tracing)"
+			"-DARGUMENTS=--headless|--no-automation|--frames|3|--no-ray-tracing" "-DEXPECT=Ray tracing is switched off: start without --no-ray-tracing"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataEditor.NoRayTracing PROPERTIES LABELS "gpu" TIMEOUT 60)
 	# Without it the editor asks for ray tracing: a card that has none says something else.
@@ -939,7 +943,7 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 	add_test(NAME StrataRuntime.NoRayTracing
 		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/Build/SmokeGame${CMAKE_EXECUTABLE_SUFFIX}"
 			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--no-ray-tracing"
-			"-DEXPECT=Ray tracing is switched off (--no-ray-tracing)|(the project's)"
+			"-DEXPECT=Ray tracing is switched off: start without --no-ray-tracing|(the project's)"
 			"-DREJECT=Recommended graphics quality|recommended for this graphics card"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataRuntime.NoRayTracing PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
@@ -1100,6 +1104,7 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 				"-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/InstallEndToEnd/$<CONFIG>"
 				"-DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/Editor/ScriptProject/Greeter.cpp"
 				"-DVERSION=${PROJECT_VERSION}"
+				"-DMANUAL_TOOL=$<TARGET_FILE:StrataManualTool>"
 				"-DEXECUTABLE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
 				"-DMODULE_SUFFIX=${STRATA_SCRIPT_MODULE_SUFFIX}"
 				-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/InstallEndToEnd.cmake")
@@ -1343,18 +1348,26 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 	# the level; there the player walks with W, runs, walks with the left stick, aims at the ground and a wall (no prompt),
 	# looks with the right stick and then picks up and drops a crate with the gamepad's X (the prompts name the pad's
 	# controls), jumps (and again from a press just before landing), looks with the mouse, picks up a crate with E (the
-	# prompt and the HUD's hint name it) and carries it level, keeps nothing on the "Held" layer through a hot reload, picks it
-	# up again and throws it (it sounds as it lands), finds the barrel too heavy and the door locked, pulls the lever that
-	# unlocks the door, opens it and walks in, pulls the lever back (the door shuts and locks), respawns by holding R (a tap
-	# does nothing) and by falling, pauses at time scale 0 with the cursor free, moves a slider (saved once it rests), inverts
-	# the look, cancels a rebinding with Esc and with B, is refused a control Throw uses, rebinds Jump to F with its gamepad
-	# binding kept, resets the controls, resumes, restarts, reads the saved settings after a reload and goes back to the main
-	# menu, whose demo then plays the level by itself and comes back. After the exports, the kit's prefabs go into scenes of
-	# their own as its README says: a new scene with the Player, Pause Menu and Settings Menu prefabs, and a main menu from the
-	# Main Menu prefab whose FirstScene names it; Play there loads the level, whose own camera gives way to the player's (no
-	# longer primary, its listener off, its entity active), Esc pauses, Settings opens, a rebinding applies (the new key jumps),
-	# Resume, and Main Menu goes back; with the player's TakeOverView unticked the scene's camera stays primary. The exported
-	# games wait in the main menu until the demo plays the level from their packs: the lever, the door, the room.
+	# prompt and the HUD's hint name it) and carries it level, keeps nothing on the "Held" layer through a hot reload, picks
+	# it up again and throws it (it sounds as it lands), finds the barrel too heavy and the door locked, pulls the lever
+	# that unlocks the door, opens it and walks in, pulls the lever back (the door shuts and locks), respawns by holding R
+	# (a tap does nothing) and by falling, pauses at time scale 0 with the cursor free, moves a slider (saved once it
+	# rests), inverts the look, cancels a rebinding with Esc and with B, is refused a control Throw uses, rebinds Jump to F
+	# with its gamepad binding kept, resets the controls, resumes, restarts, reads the saved settings after a reload and
+	# goes back to the main menu, which has a save now: under the project's title, Continue puts the player back; there the
+	# lever and the door are opened, a crate moved, a barrel deleted and the game saved by walking into the save point (the
+	# HUD says so, for a moment), and after more changes left without saving, Continue brings back the save point's state,
+	# its respawn place too, as the pause menu's Restart does and a later session after Quit; New Game asks (Back, Esc and
+	# Start Over answer), then starts the level as it was made. The demo then plays the level by itself, saves nothing and
+	# comes back. After the exports, the kit's prefabs go into scenes of their own as its README says: a new
+	# scene with the Player, Pause Menu and Settings Menu prefabs, and a main menu from the Main Menu prefab whose
+	# FirstScene names it; Play there loads the level, whose own camera gives way to the player's (no longer primary, its
+	# listener off, its entity active) and which gets the HUD the player brings, Esc pauses, Settings opens, a rebinding
+	# applies (the new key jumps), Resume, and Main Menu goes back; with the player's TakeOverView unticked the scene's
+	# camera stays primary. That level saves too, with the kit's Save Game and Save Point; then a damaged save, a save whose
+	# level is gone, a scene without a file and one without a player each say what is wrong. The exported games find a damaged
+	# save, which they name and leave as it is, and wait in the main menu until the demo plays the level from their packs: the
+	# lever, the door, the room.
 	add_test(NAME StrataEditor.FirstPerson
 		COMMAND "${CMAKE_COMMAND}"
 			"-DEDITOR=$<TARGET_FILE:StrataEditor>"
@@ -1366,12 +1379,17 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DCOMMANDS=${CMAKE_CURRENT_SOURCE_DIR}/Editor/FirstPersonCommands.json.in"
 			"-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/Samples/FirstPerson/$<CONFIG>"
 			"-DEXECUTABLE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
-			"-DEDITOR_EXPECT=FirstPerson: main menu ready|FirstPerson: settings open|FirstPerson: starting the game|FirstPerson: the player is ready|FirstPerson: picked up Crate 2|FirstPerson: dropped Crate 2|FirstPerson: dropped Crate (the scripts were reloaded)|FirstPerson: threw Crate|FirstPerson: Door is locked|FirstPerson: Lever is on|FirstPerson: Door is unlocked|FirstPerson: Door opens|FirstPerson: Lever is off|FirstPerson: respawned (2)|FirstPerson: paused|FirstPerson: settings saved|FirstPerson: Mouse/Left is already Throw's|FirstPerson: Jump bound to Key/F|FirstPerson: controls reset|FirstPerson: resumed|FirstPerson: restart|FirstPerson: back to the main menu|FirstPerson: demo starts|FirstPerson: demo over|FirstPerson: the player's camera takes over from Main Camera"
-			"-DGAME_EXPECT=Loaded script module 'FirstPersonScripts'|FirstPerson: main menu ready|FirstPerson: demo starts|FirstPerson: the player is ready|FirstPerson: Lever is on|FirstPerson: Door is unlocked|FirstPerson: Door opens|FirstPerson: demo over"
+			"-DEDITOR_EXPECT=FirstPerson: main menu ready|FirstPerson: settings open|FirstPerson: starting the game|FirstPerson: the player is ready|FirstPerson: picked up Crate 2|FirstPerson: dropped Crate 2|FirstPerson: dropped Crate (the scripts were reloaded)|FirstPerson: threw Crate|FirstPerson: Door is locked|FirstPerson: Lever is on|FirstPerson: Door is unlocked|FirstPerson: Door opens|FirstPerson: Lever is off|FirstPerson: respawned (2)|FirstPerson: paused|FirstPerson: settings saved|FirstPerson: Mouse/Left is already Throw's|FirstPerson: Jump bound to Key/F|FirstPerson: controls reset|FirstPerson: resumed|FirstPerson: restart|FirstPerson: back to the main menu|FirstPerson: game saved|FirstPerson: continuing the game|FirstPerson: the saved game goes on|FirstPerson: back to the last save|FirstPerson: demo starts|FirstPerson: demo over|FirstPerson: the player's camera takes over from Main Camera|FirstPerson: the saved game cannot go on|FirstPerson: nothing is saved in a scene that has no file yet|FirstPerson: Save Game finds no player"
+			"-DGAME_EXPECT=Loaded script module 'FirstPersonScripts'|FirstPerson: the saved game cannot be opened|FirstPerson: main menu ready|FirstPerson: demo starts|FirstPerson: the player is ready|FirstPerson: Lever is on|FirstPerson: Door is unlocked|FirstPerson: Door opens|FirstPerson: demo over"
 			# The demo starts after 10 seconds in the main menu and takes about 15.
 			"-DGAME_FRAMES=2400"
-			# A fresh copy has never built its scripts: opening its scene says so, and play.start builds them.
-			"-DALLOWED_MESSAGES=\\[warning\\] App: The scripts of 'FirstPerson' are not built yet"
+			# The exported games find a save that is none (a damaged file): the menu says so, and the demo leaves it as it is.
+			"-DGAME_SAVES=${CMAKE_CURRENT_SOURCE_DIR}/Editor/FirstPersonSaves"
+			# A fresh copy has never built its scripts: opening its scene says so, and play.start builds them. The commands
+			# continue a save whose level was deleted, save in a scene without a file and play one without a player; the games
+			# find the damaged save.
+			"-DALLOWED_MESSAGES=\\[warning\\] App: The scripts of 'FirstPerson' are not built yet|FirstPerson: the saved game cannot be opened"
+			"-DEDITOR_ALLOWED_MESSAGES=LoadScene [(]called by script 'MainMenu' on entity 'Main Menu'[)]: asset [0-9A-F]+ is not a scene|FirstPerson: the saved game cannot go on|FirstPerson: nothing is saved in a scene that has no file yet|FirstPerson: Save Game finds no player"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/SampleProject.cmake")
 	set_tests_properties(StrataEditor.FirstPerson PROPERTIES LABELS "package" TIMEOUT 1800 RESOURCE_LOCK toolchain FIXTURES_SETUP StrataFirstPersonExport)
 	# The exported game in a window for three seconds: its main menu in the lamp-lit room; the perf log shows the menu's UI (its

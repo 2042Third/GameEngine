@@ -53,6 +53,8 @@ namespace Strata::Tests
 			std::string ReadbackError;
 			std::vector<glm::uvec4> WindowReadbacks;
 			std::optional<double> ProcessUptime = 0.25;
+			std::vector<std::filesystem::path> OpenedFiles; // OpenWithDefaultApplication, which answers CanOpenFiles
+			bool CanOpenFiles = true;
 			std::optional<GraphicsDeviceInfo> GraphicsDevice;
 		};
 
@@ -87,6 +89,11 @@ namespace Strata::Tests
 		}
 		uint32_t GetMaxFrameRate() const override { return m_State->MaxFrameRate; }
 		double GetLastFrameWorkTime() const override { return m_State->FrameWorkTime; }
+		bool OpenWithDefaultApplication(const std::filesystem::path& file) override
+		{
+			m_State->OpenedFiles.push_back(file);
+			return m_State->CanOpenFiles;
+		}
 		void RequestScreenshot(std::function<void(const ReadbackImage&)>) override { m_State->ScreenshotRequests++; }
 		void RequestWindowReadback(const glm::uvec4& region, WindowReadbackCallback callback) override;
 	private:

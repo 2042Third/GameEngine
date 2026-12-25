@@ -269,6 +269,41 @@ TEST_SUITE("GPU.GameUI")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A text's outline fades with the text's color")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		UIScene ui;
+		Entity label = ui.Target.CreateChildEntity(ui.Canvas, "Label");
+		UIRectComponent& rect = label.AddComponent<UIRectComponent>();
+		rect.AnchorMin = { 0.0f, 0.0f };
+		rect.AnchorMax = { 1.0f, 1.0f };
+		rect.Size = { 0.0f, 0.0f };
+		UITextComponent& text = label.AddComponent<UITextComponent>();
+		text.Text = "I";
+		text.FontSize = 160.0f;
+		text.OutlineWidth = 0.08f;
+		text.OutlineColor = { 1.0f, 0.0f, 0.0f, 1.0f };
+
+		// The outline over black, by the text's alpha: whole, half, and gone with the text (a hint that faded out left its outline
+		// readable, the first game's audit found).
+		SceneRenderer renderer(ExactSpecification());
+		auto countRow = [&](float alpha, auto&& matches)
+		{
+			ui.Target.GetRegistry().patch<UITextComponent>(label, [alpha](UITextComponent& component) { component.Color.a = alpha; });
+			const ReadbackImage image = RenderUI(renderer, ui.Target, { 256, 256 });
+			int count = 0;
+			for (uint32_t x = 0; x < image.Width; x++)
+				count += matches(GetPixelRGBA8(image, x, 128)) ? 1 : 0;
+			return count;
+		};
+		CHECK(countRow(1.0f, [](const glm::u8vec4& pixel) { return pixel == c_Red; }) >= 16);
+		CHECK(countRow(0.5f, [](const glm::u8vec4& pixel) { return pixel.g < 8 && pixel.r > 60 && pixel.r < 230; }) >= 16);
+		CHECK(countRow(0.5f, [](const glm::u8vec4& pixel) { return pixel.r > 230 && pixel.g < 8; }) == 0);
+		CHECK(countRow(0.0f, [](const glm::u8vec4& pixel) { return pixel != c_Black; }) == 0);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("An idle frame uploads nothing, and a canvas with up to four fonts is one draw call")
 	{
 		GPUContext gpu;

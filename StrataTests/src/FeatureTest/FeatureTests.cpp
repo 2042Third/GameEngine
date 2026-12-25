@@ -574,6 +574,13 @@ TEST_SUITE("FeatureTest")
 		EngineServices::ScopedProvider<IGameWindow> windowProvider(window);
 		SaveDirectory saves(CreateTemporaryDirectory("FeatureSaves"));
 		EngineServices::ScopedProvider<IGameSaves> savesProvider(saves);
+		// Its title, the feature project's (FeatureTest.stproj).
+		struct FeatureTitle final : IGameTitle
+		{
+			std::string GetTitle() override { return "Strata Feature Test"; }
+		};
+		FeatureTitle title;
+		EngineServices::ScopedProvider<IGameTitle> titleProvider(title);
 		// Its graphics options over the project's quality, kept in the same directory.
 		GameGraphicsService graphics(EngineServices::Get<IProjectSettings>(), &saves);
 		EngineServices::ScopedProvider<IGameGraphics> graphicsProvider(graphics);

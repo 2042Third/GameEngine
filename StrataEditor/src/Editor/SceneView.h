@@ -163,6 +163,14 @@ namespace Strata
 		ViewportRenderer* FindRenderer() { return m_Renderer.get(); }
 		const ViewportRenderer* FindRenderer() const { return m_Renderer.get(); }
 
+		// The path-traced view (ViewportDebugView::PathTraced) shows the normal picture for now, keeping its samples, to compare the
+		// two. Not saved.
+		bool ShowsNormalPicture() const { return m_ShowNormalPicture; }
+		// Opens the path-traced view, or flips the open one between its picture and the normal one.
+		void FlipPathTraced();
+		// Shows `view`, the path-traced one with its own picture.
+		void SetDebugView(ViewportDebugView view);
+
 		// The view was drawn at `now` (its panel rendered it): the release waits again.
 		void MarkShown(Clock::time_point now) { m_LastShown = now; }
 		// When the view was last drawn; nothing before its first time.
@@ -257,6 +265,7 @@ namespace Strata
 		// The camera of a state file without per-scene cameras, for the first scene that opens without one.
 		std::optional<EditorCamera> m_UnassignedCamera;
 		ViewportSettings m_Settings;
+		bool m_ShowNormalPicture = false;
 		glm::uvec2 m_Size = { 0, 0 };
 		Scope<ViewportRenderer> m_Renderer;
 		std::optional<Clock::time_point> m_LastShown;

@@ -33,6 +33,11 @@ namespace Strata
 
 	}
 
+	float RaySceneUsage::GetDetailScale(const RenderData::AffineTransform& world)
+	{
+		return RoundScaleUp(GetLargestScale(world));
+	}
+
 	void RaySceneUsage::Reset()
 	{
 		m_SceneId = 0;
@@ -69,7 +74,7 @@ namespace Strata
 	{
 		constexpr uint32_t wanted = RenderProxyFlags::Active | RenderProxyFlags::Indexed;
 		const uint32_t flags = scene.GetProxyFlags(proxy);
-		if ((flags & (wanted | RenderProxyFlags::Skinned)) != wanted)
+		if ((flags & wanted) != wanted)
 			return;
 		const uint32_t mesh = scene.GetMeshSlot(proxy);
 		if (mesh >= m_MeshScales.size())

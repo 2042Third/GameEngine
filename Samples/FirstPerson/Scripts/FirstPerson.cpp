@@ -243,6 +243,16 @@ namespace FirstPerson
 		return "?";
 	}
 
+	Entity FindLabel(const Entity& button)
+	{
+		for (const Entity child : button.GetChildren())
+		{
+			if (child.HasComponent("UIText"))
+				return child;
+		}
+		return Entity();
+	}
+
 	void PlayInterfaceSound(AssetHandle clip, float volume)
 	{
 		if (clip)

@@ -31,8 +31,8 @@ what each one costs:
 | Reflection probe resolution (per face) | 128 | 128 | 256 | 256 |
 | Global illumination (experimental; scenes that use it) | Off | Off | High | High |
 | Effects density (the share of particles effects make) | 0.5 | 1 | 1 | 1 |
-| Memory of one view, 1920 x 1080 (see below) | 66 MiB | 262 MiB | 852 MiB | 2.16 GiB |
-| Memory of one view, 3840 x 2160 | 66 MiB | 394 MiB | 2.01 GiB | 2.4 GiB |
+| Memory of one view, 1920 x 1080 (see below) | 66 MiB | 262 MiB | 863 MiB | 2.17 GiB |
+| Memory of one view, 3840 x 2160 | 66 MiB | 394 MiB | 2.05 GiB | 2.44 GiB |
 
 - **Medium** keeps Strata 0.6.0's shadow map sizes and sample counts. **High**, the default, adds smoother wide sun
   penumbrae at every size, and sharper sun shadows at every size: twice Medium's shadow map size each way below 1440
@@ -58,7 +58,8 @@ what each one costs:
   frame found hidden, and what was in view a frame before is drawn once more and gets its box in the next frame.
 - **Ambient occlusion samples** set how finely the ambient occlusion that darkens creases and contacts is traced, in
   scenes whose Post Process turns it on: more samples give smoother, truer occlusion for GPU time in the `GPU.AO` stage
-  (Medium's 2 x 6 is Strata 0.6.0's), into the same targets at every preset.
+  (Medium's 2 x 6 is Strata 0.6.0's). High and Ultra also keep a few smaller copies of the depth, which make them
+  about a quarter cheaper at 4K, for 42 MiB more memory there (10 MiB at 1080p).
 - **Sky reflection resolution** is the size of the sky's reflection map: 512 keeps mirror-like reflections of the sky
   sharp at 4K, for 12 MiB more memory (4 MiB at 256, 16 MiB at 512; the physical atmosphere keeps two maps while the sun
   moves). It is filtered only when the sky changes.
@@ -101,9 +102,9 @@ what each one costs:
   for later, and the column keeps showing them. Editing it while a preset is chosen switches to Custom, starting from
   the values the column shows: your earlier Custom values, or that preset's when you have none (its tooltip says which).
 - The memory is that of one view, the shadow maps and atlas (with the rect lights' depth ranges over it and their back faces, a second atlas of its size, both made with the first rect light that casts a shadow), the sky's reflection map, the screen-space reflections'
-  and motion blur's targets and global illumination's field: each renderer holds its own (the editor's Scene and Game views and its captures, the
+  and motion blur's targets, the ambient occlusion's copies of the depth and global illumination's field: each renderer holds its own (the editor's Scene and Game views and its captures, the
   exported game one); shadow maps exist only while a light casts shadows, the sky's map only with a sky, the reflections'
-  and motion blur's targets and global illumination only while a scene uses them.
+  and motion blur's targets, the ambient occlusion's copies and global illumination only while a scene uses them.
 - The page also shows how long the Scene view's shadows and meshes take on the GPU now, so you can see a change's cost.
 
 ## What a player starts with

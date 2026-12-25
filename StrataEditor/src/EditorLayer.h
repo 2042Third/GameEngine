@@ -100,6 +100,8 @@ namespace Strata
 		std::function<Scope<ScriptToolchainEnvironment>()> ToolchainEnvironment;
 		// Where Blenders are looked for (EditorContextSpecification::Blenders); null: on this machine.
 		Ref<const BlenderMachine> Blenders;
+		// The Manual's pages (EditorContextSpecification::ManualDirectory); empty: next to the executable.
+		std::filesystem::path ManualDirectory;
 	};
 
 	// Built-in panel ids (EditorPanelRegistry).
@@ -210,6 +212,8 @@ namespace Strata
 		void ShowRenameProjectDialog() override;
 		void ShowOpenProjectDialog() override;
 		void ShowAboutDialog() override;
+		// Help > Manual (F1): the Manual's first page in the person's browser (EditorContext::GetManualDirectory).
+		void OpenManual();
 		void ShowNewScriptDialog() override;
 		void ShowNewAnimationDialog(AssetHandle model, AssetHandle from, float seconds) override;
 		void ShowClipNameDialog(AssetHandle clip, bool mirror) override;
@@ -252,6 +256,7 @@ namespace Strata
 		// Docks the panels into the default arrangement (first run, a saved layout of another version, View > Reset Layout).
 		void BuildDefaultLayout(unsigned int dockspaceId);
 		void DrawMenuBar();
+		void DrawHelpMenu();
 		// File > Open Recent: the recent projects (RecentProjects) the launcher lists.
 		void DrawRecentMenu();
 		void DrawSampleMenu();
@@ -331,7 +336,7 @@ namespace Strata
 		// While play.step's steps are pending, frames run unthrottled (each runs one step), headless editors included; the
 		// cap in effect before comes back once they ran.
 		void UpdateSteppingFrameRate();
-		bool IsBusy(double now) const;
+		bool IsBusy(double now, double restSeconds) const; // Something happens, or did within `restSeconds`
 		// Frames that run work someone waits for by frames (pending steps, commands, automation requests): never capped.
 		bool RunsUncapped() const;
 		// Fills m_FrameStats for this frame's status bar and panels.

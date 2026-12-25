@@ -112,6 +112,99 @@ namespace
 		return address;
 	}
 
+	// Whether the graphics driver makes a sphere's structure smaller when asked to, by enough that the engine takes it: asked of the
+	// device itself, past what AccelerationStructures decides, so that a slip there never passes as a driver that compacts nothing.
+	bool DriverCompacts(GPUContext& gpu)
+	{
+		SceneTestAssets assets;
+		const Ref<Mesh> sphere = MeshFactory::CreateSphere(1.0f, 64, 32);
+		assets.Add(sphere, "Asked of the driver");
+		std::vector<AccelerationGeometry> geometries;
+		REQUIRE(MeshAccelerationStructures::Describe(*sphere, 0, *Renderer::GetGeometryPool(), geometries));
+		const Scope<AccelerationStructureBackend> backend = gpu.GetDevice().CreateAccelerationStructureBackend();
+		REQUIRE(backend);
+		const AccelerationStructureBackend::BuildSizes sizes = backend->GetBuildSizes(geometries);
+		REQUIRE(sizes.StructureBytes > 0);
+		const Scope<AccelerationStructureBackend::Storage> storage = backend->CreateStorage(sizes.StructureBytes);
+		REQUIRE(storage);
+		const Scope<AccelerationStructureBackend::Structure> structure = backend->CreateStructure(*storage, 0, sizes.StructureBytes);
+		REQUIRE(structure);
+		const AccelerationStructureBackend::Build builds[] = { { geometries, structure.get(), sizes.ScratchBytes } };
+		const uint64_t submission = backend->Submit(builds, {});
+		REQUIRE(submission != 0);
+		std::vector<uint64_t> compacted;
+		REQUIRE(RunFramesUntil(gpu, [&]() { return backend->ReadCompactedSizes(submission, compacted); }));
+		gpu.GetDevice().WaitForIdle();
+		REQUIRE(compacted.size() == 1);
+		REQUIRE(compacted[0] > 0);
+		return static_cast<double>(compacted[0]) <= static_cast<double>(sizes.StructureBytes) * (1.0 - AccelerationStructures::c_MinCompactionGain);
+	}
+
+	// How many frames of a sphere's way to its final structure worked on it, as the profiler timed them.
+	struct TimedWork
+	{
+		uint32_t Frames = 0;
+		uint64_t Changes = 0; // Of the structures' version: once built, and once more when compacted
+	};
+
+	// Runs the frame that builds, the one that compacts (on a driver that does) and some that do neither, and checks the times of
+	// each: the stage is timed on the GPU and the main thread in the first two, and holds all of their GPU time.
+	TimedWork TimeStructureWork(GPUContext& gpu)
+	{
+		SceneTestAssets assets;
+		const Ref<Mesh> sphere = MeshFactory::CreateSphere(1.0f, 200, 200);
+		assets.Add(sphere, "Sphere");
+		FrameProfiler& profiler = FrameProfiler::Get();
+		const auto frame = [&]()
+		{
+			profiler.BeginFrame();
+			RunEmptyFrame(gpu);
+			profiler.EndFrame(0.001);
+			gpu.GetDevice().WaitForIdle();
+		};
+		// What other tests left goes first.
+		AccelerationStructures& structures = *Renderer::GetAccelerationStructures();
+		REQUIRE(RunFramesUntil(gpu, [&]() { return structures.GetStats().Structures == 0; }));
+		profiler.Reset();
+		const uint64_t version = structures.GetVersion();
+		Renderer::GetMeshAccelerationStructures()->Request(sphere, 0);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		while (structures.GetStats().Compacted == 0 && std::chrono::steady_clock::now() < deadline)
+			frame();
+		REQUIRE(structures.GetStats().Compacted == 1);
+		TimedWork work;
+		work.Changes = structures.GetVersion() - version;
+		constexpr uint32_t c_IdleFrames = 4;
+		for (uint32_t index = 0; index < c_IdleFrames; index++)
+			frame();
+		profiler.BeginFrame();
+		RunEmptyFrame(gpu);
+		Renderer::GetGPUProfiler().Resolve(true);
+		profiler.EndFrame(0.001);
+
+		const FrameStageID gpuStage = RendererGPUStages::Get().RayStructures;
+		const FrameStageID cpuStage = profiler.FindStage("Render.RayStructures");
+		REQUIRE(cpuStage != c_InvalidFrameStage);
+		float buildMilliseconds = 0.0f; // The oldest working frame's: the one that builds
+		for (uint32_t age = 1; age < profiler.GetRecordedFrameCount(); age++)
+		{
+			CAPTURE(age);
+			const FrameSample sample = profiler.GetFrame(age);
+			if (age <= c_IdleFrames)
+				CHECK(sample.GPUStageMs[gpuStage] == 0.0f);
+			if (sample.GPUStageMs[gpuStage] <= 0.0f)
+				continue;
+			work.Frames++;
+			buildMilliseconds = sample.GPUStageMs[gpuStage];
+			CHECK(sample.StageMs[cpuStage] > 0.0f);
+			// Nothing else of the frame holds the builds' time: these frames draw nothing, so they are all of the GPU's.
+			CHECK(sample.GPUBusyMs == doctest::Approx(sample.GPUStageMs[gpuStage] + sample.GPUStageMs[RendererGPUStages::Get().Uploads]).epsilon(1e-4));
+		}
+		// The structures read the builds' time themselves (AccelerationStructures::GetTriangleLimit).
+		CHECK(structures.GetStats().BuildMilliseconds == doctest::Approx(buildMilliseconds).epsilon(1e-4));
+		return work;
+	}
+
 	// The mesh structures over the stand-in for the device: whatever the graphics card, only the geometry pool is the real one.
 	struct MeshFixture
 	{
@@ -193,18 +286,44 @@ TEST_SUITE("GPU.Renderer.AccelerationStructures")
 			};
 			check(built, meshes.Request(cube, 0));
 
-			const uint64_t bytesBuilt = Renderer::GetAccelerationStructures()->GetStats().StructureBytes;
+			// Whether the driver made them smaller, and so moved them, or not (the next case).
 			const uint64_t compacted = WaitForCompacted(gpu, torus, 0);
 			CHECK(compacted != 0);
-			CHECK(compacted != built);
-			const uint64_t bytesCompacted = Renderer::GetAccelerationStructures()->GetStats().StructureBytes;
-			MESSAGE("Structures of ", Renderer::GetAccelerationStructures()->GetStats().Triangles, " triangles: ", bytesBuilt, " bytes as built, ", bytesCompacted,
-				" compacted");
-			CHECK(bytesCompacted < bytesBuilt);
 			check(compacted, meshes.Request(cube, 0));
 		}
 		// The meshes went: so do their structures.
 		CHECK(RunFramesUntil(gpu, [&]() { return meshes.GetCount() == 0 && Renderer::GetAccelerationStructures()->GetStats().Structures == 0; }));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Compacted structures take less memory, at another address")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		if (!DriverCompacts(gpu))
+		{
+			CHECK(gpu.GetNewErrorCount() == 0);
+			MESSAGE("skipped: the driver compacts nothing");
+			return;
+		}
+		AccelerationStructures& structures = *Renderer::GetAccelerationStructures();
+		REQUIRE(RunFramesUntil(gpu, [&]() { return structures.GetStats().Structures == 0; }));
+		SceneTestAssets assets;
+		const Ref<Mesh> torus = MeshFactory::CreateTorus();
+		assets.Add(torus, "Torus");
+		CHECK(Renderer::GetMeshAccelerationStructures()->Request(torus, 0) == 0);
+		RunEmptyFrame(gpu);
+		const uint64_t built = Renderer::GetMeshAccelerationStructures()->Request(torus, 0);
+		REQUIRE(built != 0);
+		const uint64_t bytesBuilt = structures.GetStats().StructureBytes;
+		const uint64_t compacted = WaitForCompacted(gpu, torus, 0);
+		CHECK(compacted != 0);
+		CHECK(compacted != built);
+		const uint64_t bytesCompacted = structures.GetStats().StructureBytes;
+		MESSAGE("A structure of ", structures.GetStats().Triangles, " triangles: ", bytesBuilt, " bytes as built, ", bytesCompacted, " compacted");
+		CHECK(bytesCompacted < bytesBuilt);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -246,53 +365,32 @@ TEST_SUITE("GPU.Renderer.AccelerationStructures")
 			MESSAGE("The device writes no timestamps: nothing to check");
 			return;
 		}
-		SceneTestAssets assets;
-		const Ref<Mesh> sphere = MeshFactory::CreateSphere(1.0f, 200, 200);
-		assets.Add(sphere, "Sphere");
-		FrameProfiler& profiler = FrameProfiler::Get();
-		const auto frame = [&]()
-		{
-			profiler.BeginFrame();
-			RunEmptyFrame(gpu);
-			profiler.EndFrame(0.001);
-			gpu.GetDevice().WaitForIdle();
-		};
-		// The frame that builds, the one that compacts, and some that do neither; what other tests left goes first.
-		AccelerationStructures& structures = *Renderer::GetAccelerationStructures();
-		REQUIRE(RunFramesUntil(gpu, [&]() { return structures.GetStats().Structures == 0; }));
-		profiler.Reset();
-		const uint64_t version = structures.GetVersion();
-		Renderer::GetMeshAccelerationStructures()->Request(sphere, 0);
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-		while (structures.GetVersion() < version + 2 && std::chrono::steady_clock::now() < deadline)
-			frame();
-		REQUIRE(structures.GetVersion() == version + 2);
-		constexpr uint32_t c_IdleFrames = 4;
-		for (uint32_t index = 0; index < c_IdleFrames; index++)
-			frame();
-		profiler.BeginFrame();
-		RunEmptyFrame(gpu);
-		Renderer::GetGPUProfiler().Resolve(true);
-		profiler.EndFrame(0.001);
+		const TimedWork work = TimeStructureWork(gpu);
+		CHECK(work.Changes >= 1);
+		CHECK(work.Frames == work.Changes);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
 
-		const FrameStageID gpuStage = RendererGPUStages::Get().RayStructures;
-		const FrameStageID cpuStage = profiler.FindStage("Render.RayStructures");
-		REQUIRE(cpuStage != c_InvalidFrameStage);
-		uint32_t working = 0;
-		for (uint32_t age = 1; age < profiler.GetRecordedFrameCount(); age++)
+	TEST_CASE("The frame that compacts is timed as the one that builds is")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		if (!Renderer::GetGPUProfiler().IsEnabled())
 		{
-			CAPTURE(age);
-			const FrameSample sample = profiler.GetFrame(age);
-			if (age <= c_IdleFrames)
-				CHECK(sample.GPUStageMs[gpuStage] == 0.0f);
-			if (sample.GPUStageMs[gpuStage] <= 0.0f)
-				continue;
-			working++;
-			CHECK(sample.StageMs[cpuStage] > 0.0f);
-			// Nothing else of the frame holds the builds' time: these frames draw nothing, so they are all of the GPU's.
-			CHECK(sample.GPUBusyMs == doctest::Approx(sample.GPUStageMs[gpuStage] + sample.GPUStageMs[RendererGPUStages::Get().Uploads]).epsilon(1e-4));
+			MESSAGE("The device writes no timestamps: nothing to check");
+			return;
 		}
-		CHECK(working == 2);
+		if (!DriverCompacts(gpu))
+		{
+			CHECK(gpu.GetNewErrorCount() == 0);
+			MESSAGE("skipped: the driver compacts nothing");
+			return;
+		}
+		const TimedWork work = TimeStructureWork(gpu);
+		CHECK(work.Changes == 2);
+		CHECK(work.Frames == 2);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -353,10 +451,10 @@ TEST_SUITE("GPU.Renderer.AccelerationStructures")
 		Ref<Mesh> sphere = CreateSphereWithLevels(0.05f);
 		CHECK(meshes.Request(sphere, 0) == 0); // Not uploaded: asked again once it is
 		CHECK(meshes.GetCount() == 0);
-		CHECK_FALSE(meshes.IsInUse());
+		CHECK_FALSE(structures.IsInUse());
 		assets->Add(sphere, "Sphere");
 		CHECK(meshes.Request(sphere, 0) == 0);
-		CHECK(meshes.IsInUse());
+		CHECK(structures.IsInUse());
 		frame();
 		const uint64_t address = meshes.Request(sphere, 0);
 		CHECK(address != 0);
@@ -389,7 +487,7 @@ TEST_SUITE("GPU.Renderer.AccelerationStructures")
 		CHECK(meshes.Request(sphere, 0) == address);
 		frame();
 		frame();
-		CHECK_FALSE(meshes.IsInUse());
+		CHECK_FALSE(structures.IsInUse());
 
 		// The mesh goes: its structure with it, a frame later.
 		assets.reset();

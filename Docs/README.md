@@ -16,8 +16,10 @@ design and links to the code that implements it.
 
 ## Manual
 
-Guides for people making games in the editor:
+Guides for people making games in the editor. A build turns them into the pages Help > Manual opens
+([The Manual](DeveloperGuide.md#the-manual)):
 
+- [Manual/README.md](Manual/README.md): the first page: a first hour, every guide, and the words the editor uses.
 - [Manual/Scripting.md](Manual/Scripting.md): starting from the First Person kit, creating, building, debugging and
   hot-reloading scripts, the Problems panel, crash reports with file and line, opening scripts in an IDE (CMake presets
   for IntelliSense) and attaching a debugger.

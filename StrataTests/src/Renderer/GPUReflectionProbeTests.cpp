@@ -2,9 +2,12 @@
 #include "Renderer/TAATestUtils.h"
 #include "Renderer/TextureStreamingTestUtils.h"
 #include "Strata/Asset/RuntimeAssetManager.h"
+#include "Strata/Renderer/ReflectionProbePreload.h"
+#include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/TextureFormat.h"
 #include "Strata/Renderer/TextureStreamer.h"
+#include "Strata/Scene/SceneWorkBudget.h"
 
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/packing.hpp>
@@ -1364,6 +1367,138 @@ TEST_SUITE("GPU.SceneRenderer.ReflectionProbes")
 			dropped = capture->GetResidentLevel() == capture->GetTailLevel();
 		}
 		CHECK(dropped);
+
+		AssetManager::SetActive(nullptr);
+		scene.reset();
+		manager.reset();
+		gpu.GetDevice().WaitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Automatic exposure starts from the first frame whose probes are there, and waits for them a second at most")
+	{
+		// A level loaded into a room: the sky lights it until its probe's capture is there. An exposure that settled on those
+		// frames left the finished room dark for seconds. The wall's light stands for the room's: far brighter before.
+		constexpr int c_MiddleGray = 118; // 0.18 encoded as sRGB
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		const AssetHandle before = assets.AddMaterial(Emitting(8.0f));
+		const AssetHandle finished = assets.AddMaterial(Emitting(0.5f));
+		Scene scene;
+		AddNeutralPostProcess(scene).AutoExposure = true;
+		Entity wall = AddMesh(scene, BuiltinAssets::QuadMesh, before, glm::vec3(0.0f), "Wall");
+		wall.GetComponent<TransformComponent>().Scale = glm::vec3(20.0f); // Fills the view
+		Entity probe = AddProbe(scene, AssetHandle(0), glm::vec3(0.0f), glm::vec3(5.0f));
+		// Not uploaded yet: the probe waits for it.
+		const Ref<Texture> capture = CreateCapture([](const glm::vec3&) { return glm::vec3(0.2f); }, 64);
+		const std::vector<ReflectionProbeCaptureOverride> captures = { { probe, capture, AssetHandle() } };
+		SceneRenderOptions options;
+		options.ReflectionProbeCaptures = captures;
+		SceneRenderer renderer;
+		renderer.SetViewportSize(c_Size, c_Size);
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 2.0f), glm::vec3(0.0f));
+		const auto show = [&wall](AssetHandle material)
+		{
+			wall.GetComponent<MeshRendererComponent>().Material = material;
+			wall.MarkModified<MeshRendererComponent>();
+		};
+		const auto renderCenter = [&](float seconds, uint32_t pending)
+		{
+			options.AdaptationSeconds = seconds;
+			const ReadbackImage image = RenderToImage(renderer, scene, camera, options);
+			CHECK(renderer.GetStats().ReflectionProbesPending == pending);
+			return static_cast<int>(GetPixelRGBA8(image, c_Size / 2, c_Size / 2).r);
+		};
+
+		// The time stands still: whatever the exposure does here is the jump, not the eye's adaptation.
+		renderer.ResetExposureAdaptation();
+		CHECK(std::abs(renderCenter(0.0f, 1) - c_MiddleGray) <= 4);
+		CHECK(std::abs(renderCenter(0.0f, 1) - c_MiddleGray) <= 4);
+		assets.Add(capture, "Capture");
+		show(finished);
+		CHECK(std::abs(renderCenter(0.0f, 0) - c_MiddleGray) <= 4);
+		// That was the last jump: from here on it adapts.
+		show(before);
+		CHECK(renderCenter(0.0f, 0) > 200);
+
+		// A capture that never comes: the jumps end once the wait is over, and each reset has a wait of its own.
+		const Ref<Texture> never = CreateCapture([](const glm::vec3&) { return glm::vec3(0.2f); }, 64);
+		const std::vector<ReflectionProbeCaptureOverride> missing = { { probe, never, AssetHandle() } };
+		options.ReflectionProbeCaptures = missing;
+		for (int reset = 0; reset < 2; reset++)
+		{
+			show(finished);
+			renderer.ResetExposureAdaptation();
+			for (float waited = 0.0f; waited < SceneRenderer::c_MaxExposureResetWait; waited += 0.25f)
+				CHECK(std::abs(renderCenter(0.25f, 1) - c_MiddleGray) <= 4);
+			show(before);
+			CHECK(renderCenter(0.0f, 1) > 200);
+		}
+		gpu.GetDevice().WaitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A loaded scene is ready to show once its probes' captures are whole, so its first frame lights the rooms")
+	{
+		// The load brings the capture in with its mip tail. Without the preload the renderer asked for the rest in the scene's
+		// first frame, and the sky lit the room until it came.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		constexpr AssetHandle c_CaptureHandle = AssetHandle(0xA3105);
+		const std::filesystem::path pack = WriteStreamingPack({ StreamingPackAsset { c_CaptureHandle, AssetType::Texture, "Lighting/Probe.hdr",
+			CookEnvironmentMap(512, 256) } });
+		std::string error;
+		Ref<RuntimeAssetManager> manager = RuntimeAssetManager::Create(pack, &error);
+		REQUIRE_MESSAGE(manager, error);
+		AssetManager::SetActive(manager);
+		const auto frame = [&gpu, &manager](const auto& run)
+		{
+			REQUIRE(gpu.GetDevice().BeginFrame());
+			Strata::Renderer::BeginFrame();
+			manager->Update();
+			run();
+			gpu.GetDevice().EndFrame();
+		};
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		// As a scene's load does (SceneLoader), what it uses first.
+		manager->RequestLoad(c_CaptureHandle);
+		while (!manager->PeekLoadedAsset(c_CaptureHandle) && std::chrono::steady_clock::now() < deadline)
+			frame([] {});
+		const Ref<Texture> capture = std::dynamic_pointer_cast<Texture>(manager->PeekLoadedAsset(c_CaptureHandle));
+		REQUIRE(capture);
+		REQUIRE(capture->GetResidentLevel() > 0);
+
+		Scope<Scene> scene = CreateScope<Scene>("Room");
+		AddNeutralPostProcess(*scene);
+		AddProbe(*scene, c_CaptureHandle, glm::vec3(0.0f), glm::vec3(5.0f));
+		AddMesh(*scene, BuiltinAssets::SphereMesh, BuiltinAssets::DefaultMaterial, glm::vec3(0.0f), "Ball");
+		const auto start = std::chrono::steady_clock::now();
+		bool ready = false;
+		while (!ready && std::chrono::steady_clock::now() < deadline)
+		{
+			frame([&]
+			{
+				SceneWorkBudget budget = SceneWorkBudget::ForFrame(scene->GetSettings());
+				ready = RenderScene::PrepareLoadedScene(*scene, budget);
+			});
+		}
+		REQUIRE(ready);
+		// Whole, unless this machine took longer than the preload waits.
+		const bool inTime = std::chrono::steady_clock::now() - start < ReflectionProbePreload::c_MaxWait;
+		CHECK((capture->GetResidentLevel() == 0 || !inTime));
+		if (capture->GetResidentLevel() == 0)
+		{
+			SceneRenderer renderer;
+			renderer.SetViewportSize(c_Size, c_Size);
+			RunFrame(gpu, manager, renderer, *scene, LookAt(glm::vec3(0.0f, 0.0f, 3.0f), glm::vec3(0.0f)));
+			CHECK(renderer.GetStats().ReflectionProbes == 1);
+			CHECK(renderer.GetStats().ReflectionProbesPending == 0);
+		}
+		else
+		{
+			MESSAGE("the capture took longer than the preload waits");
+		}
 
 		AssetManager::SetActive(nullptr);
 		scene.reset();

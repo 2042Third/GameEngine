@@ -49,8 +49,7 @@ namespace Strata::Tests
 		return ReadRayResults(gpu, renderer, queries.size());
 	}
 
-	std::vector<RenderData::RayQueryResult> Trace(GPUContext& gpu, SceneRenderer& renderer, Scene& scene, const SceneCamera& camera,
-		std::span<const RenderData::RayQueryInput> queries, const SceneRenderOptions& options)
+	void RenderUntilMet(GPUContext& gpu, SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options)
 	{
 		SceneRenderOptions waiting = options;
 		waiting.RayTracing.Queries = {};
@@ -58,8 +57,14 @@ namespace Strata::Tests
 		{
 			REQUIRE(renderer.Render(scene, camera, nullptr, waiting));
 			const RaySceneStats& stats = renderer.GetStats().RayScene;
-			return renderer.GetStats().RayTracingReady && stats.MeshesWaiting == 0 && stats.MaterialsWaiting == 0;
+			return renderer.GetStats().RayTracingReady && stats.MeshesWaiting == 0 && stats.MaterialsWaiting == 0 && stats.Characters.Waiting == 0;
 		}));
+	}
+
+	std::vector<RenderData::RayQueryResult> Trace(GPUContext& gpu, SceneRenderer& renderer, Scene& scene, const SceneCamera& camera,
+		std::span<const RenderData::RayQueryInput> queries, const SceneRenderOptions& options)
+	{
+		RenderUntilMet(gpu, renderer, scene, camera, options);
 		return TraceNow(gpu, renderer, scene, camera, queries, options);
 	}
 

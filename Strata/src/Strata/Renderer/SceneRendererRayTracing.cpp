@@ -5,7 +5,11 @@
 #include "Strata/Renderer/RayTracingScene.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
+#include "Strata/Scene/Scene.h"
+#include "Strata/Scene/SceneServices.h"
 
+#include <algorithm>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -26,9 +30,15 @@ namespace Strata
 
 	std::optional<RaySceneSettings> SceneRenderer::GetRayTracingSettings(const SceneRenderOptions& options) const
 	{
-		if (!options.RayTracing.Enabled || !Renderer::GetGraphicsDevice().GetInfo().SupportsRayQuery)
+		if (!Renderer::GetGraphicsDevice().GetInfo().SupportsRayQuery)
 			return std::nullopt;
-		return options.RayTracing.Scene;
+		std::optional<RaySceneSettings> settings;
+		const auto add = [&settings](const RaySceneSettings& needed) { settings = settings ? RaySceneSettings::Merge(*settings, needed) : needed; };
+		if (options.RayTracing.Enabled)
+			add(options.RayTracing.Scene);
+		if (const std::optional<RaySceneSettings> pathTracing = GetPathTracingScene(options))
+			add(*pathTracing);
+		return settings;
 	}
 
 	void SceneRenderer::ReleaseRayTracing()
@@ -57,6 +67,7 @@ namespace Strata
 			if (m_RayTracingScene)
 				ReleaseRayTracing();
 			m_RayTracingPause = 0;
+			m_RayTracingFailed = false;
 			return;
 		}
 		if (m_RayTracingPause > 0)
@@ -68,7 +79,9 @@ namespace Strata
 			m_RayTracingPrograms = RayTracingPrograms::Create(m_Device);
 		if (!m_RayTracingPrograms)
 		{
-			m_Errors.Report("failed to create the ray tracing scene's pipelines (see the previous error)");
+			if (!m_RayTracingFailed)
+				m_Errors.Report("failed to create the ray tracing scene's pipelines (see the previous error)");
+			m_RayTracingFailed = true;
 			m_RayTracingPause = c_RayTracingPauseFrames;
 			return;
 		}
@@ -88,18 +101,22 @@ namespace Strata
 		frame.ViewportHeight = static_cast<float>(m_ViewportSize.y);
 		frame.Filter = &m_ProxyFilter;
 		frame.Textures = &m_VisibleTextures;
+		frame.Timer = &gpuTimer;
 		std::string error;
 		m_RayTracingFrame = m_RayTracingScene->Update(commandList, frame, *settings, error);
 		commandList->endMarker();
 		gpuTimer.Next(stage);
 		if (!m_RayTracingFrame)
 		{
-			// The frame is drawn without rays, and says why.
-			m_Errors.Report(error);
+			// The frame is drawn without rays, and the log says why: once, however often it is tried again.
+			if (!m_RayTracingFailed)
+				m_Errors.Report(error);
+			m_RayTracingFailed = true;
 			ReleaseRayTracing();
 			m_RayTracingPause = c_RayTracingPauseFrames;
 			return;
 		}
+		m_RayTracingFailed = false;
 		m_Stats.RayTracing = true;
 		m_Stats.RayTracingReady = m_RayTracingScene->IsReady();
 		m_Stats.RayScene = m_RayTracingScene->GetStats();
@@ -114,6 +131,20 @@ namespace Strata
 			if (m_RayQueryResults)
 				Renderer::ReleaseDeferred({ nvrhi::ResourceHandle(m_RayQueryResults.Get()) });
 			m_RayQueryResults = nullptr;
+		}
+	}
+
+	void SceneRenderer::ReportTracedAnimators(Scene& scene)
+	{
+		const std::span<const entt::entity> animators = m_RayTracingScene->GetAnimators();
+		ISkinningPoses* poses = animators.empty() ? nullptr : scene.GetService<ISkinningPoses>();
+		if (!poses)
+			return;
+		for (const entt::entity animator : animators)
+		{
+			// Those the view shows were reported (ReportVisibleAnimators, which sorted them).
+			if (!std::binary_search(m_VisibleAnimators.begin(), m_VisibleAnimators.end(), animator) && poses->ReportVisible(animator))
+				m_Stats.StalePoses++;
 		}
 	}
 

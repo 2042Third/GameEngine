@@ -46,9 +46,21 @@
 			"Cases": [
 				"GPU.Editor.Lighting / lighting.bakeProbes waits by the clock, not a count of frames, for what a probe sees to load"
 			]
+		},
+		{
+			"Reason": "It traces a path-traced picture anew in each frame in which more of a backlog's objects reach the GPU: still at it when its 300 s ended.",
+			"Cases": [
+				"GPU.SceneRenderer.PathTracing / Objects that reach the GPU over several frames start the picture again until the last is there"
+			]
 		}
 	],
 	"KnownFailures": [
+		{
+			"Reason": "The driver filters the checkered floor differently at 80 degrees: a contrast of 0.123 traced, 0.138 from sixteen times the pixels and 0.162 in the normal picture, where the reference machine has 0.132, 0.138 and 0.104. So the traced picture misses the case's nine tenths of the second by 0.001 and is less sharp than the normal one.",
+			"Cases": [
+				"GPU.SceneRenderer.PathTracing / A texture seen at a flat angle is as sharp as four times the pixels averaged show it, and no less than in the normal picture"
+			]
+		},
 		{
 			"Reason": "The driver rounds differently: single particles leave the CPU's twin by 0.00001 after 240 steps.",
 			"Cases": [
@@ -72,16 +84,15 @@
 			"Cases": [
 				"GPU.Editor.Viewport / Preview lighting shows the shape of a cube in a scene without lights"
 			]
-		},
-		{
-			"Reason": "The driver compacts no ray tracing structure: asked for the compacted size it answers the whole size (handle_write_acceleration_structures_properties in Mesa's lvp_execute.c), so the engine leaves each where it was built (AccelerationStructures::c_MinCompactionGain). One case wants a smaller one at another address. The other times the frame that builds and the one that compacts: without the second it waits until the structure goes unused, after 600 frames, when the profiler no longer holds the first.",
-			"Cases": [
-				"GPU.Renderer.AccelerationStructures / Rays meet a mesh's triangles as the CPU finds them, as built and compacted, and after the geometry moved",
-				"GPU.Renderer.AccelerationStructures / A frame's builds are timed once, as a stage of their own, on the GPU and on the main thread"
-			]
 		}
 	],
 	"Unsteady": [
+		{
+			"Reason": "It waits 30 s each for the path-traced view to add more than one sample a frame and to reach 100 of them, which a CPU traces too slowly for.",
+			"Cases": [
+				"GPU.Editor.Views / The path-traced view names what it lacks, takes more samples at rest, and F9 shows the normal picture and keeps them"
+			]
+		},
 		{
 			"Reason": "They watch steps that go by the clock and by when a read arrives, and one frame lasts a large part of them on a CPU.",
 			"Cases": [

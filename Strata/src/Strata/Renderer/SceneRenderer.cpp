@@ -2232,6 +2232,9 @@ namespace Strata
 			ReleaseMotionBlurTargets(released);
 		if (quality.DepthOfField == SceneEffectChoice::Off)
 			ReleaseDepthOfFieldTargets(released);
+		// The depth's levels ambient occlusion reads at High and Ultra: likewise.
+		if (!RendererQuality::GetAmbientOcclusionSamples(quality.AmbientOcclusionQuality).DepthLevels)
+			ReleaseAmbientOcclusionDepth(released);
 		// Global illumination: released at once on a new layout (or Off); the next frame that wants it starts the clipmap over.
 		if (quality.GlobalIllumination != current.GlobalIllumination && m_GI)
 			ReleaseGlobalIllumination(released);
@@ -2507,6 +2510,7 @@ namespace Strata
 			// and the sun's cascades too, which a resize keeps. A minimized window never gets here: the application skips its
 			// frames, and its renderers keep what they hold.
 			ReleaseRenderTargets();
+			ReleaseRayTracing();
 			ReleaseReflectionProbes();
 			ReleaseShadowMap();
 			std::vector<nvrhi::ResourceHandle> released;
@@ -2543,6 +2547,7 @@ namespace Strata
 		release(m_NormalTexture);
 		release(m_EntityIDTexture);
 		ReleaseGlobalIllumination(released);
+		ReleasePathTracing(released);
 		release(m_HDRTexture);
 		release(m_ReactiveTexture);
 		release(m_OutputTexture);
@@ -3895,6 +3900,8 @@ namespace Strata
 			commandList->writeBuffer(m_DecalBoundsBuffer, m_FrameDecalBounds.data(), m_FrameDecalBounds.size() * sizeof(RenderData::DecalBounds));
 		}
 		PrepareRayTracing(renderScene, camera, options, commandList, gpuTimer);
+		if (m_RayTracingFrame)
+			ReportTracedAnimators(scene);
 		// The effect passes cull and upload with the frame's constants and binding sets (SceneEffect.h); a renderer without
 		// passes, or whose passes have nothing to do, records nothing more.
 		// Probe captures call none: effects are never baked into a probe.
@@ -4045,7 +4052,8 @@ namespace Strata
 		{
 			gpuTimer.Next(gpuStages.AO);
 			commandList->beginMarker("AmbientOcclusion");
-			RenderAmbientOcclusion(commandList, postProcess);
+			if (!RenderAmbientOcclusion(commandList, postProcess))
+				degraded = true; // Reported; the occlusion reads the full depth
 			commandList->endMarker();
 		}
 		if (m_GIFrame)
@@ -4195,6 +4203,7 @@ namespace Strata
 				m_TemporalResolved = true;
 			}
 		}
+		const bool pathTraced = RenderPathTracing(commandList, renderScene, camera, options, frame, postProcess, gpuTimer);
 		if (options.HDROutput)
 		{
 			// The HDR image is the result: what loads counts as for any frame, nothing is post-processed or composed.
@@ -4223,7 +4232,10 @@ namespace Strata
 		// output on frames seen through a lens (perspective views, unless the players turned it off), and the motion blur's on
 		// frames that blur: not without a motion history (the first frame, a resize, another render scene) or on a camera cut,
 		// whose motion spans the cut.
-		const bool resolved = m_TemporalResolved;
+		// The path-traced picture is in the HDR image, its edges smoothed by its own samples: nothing resolves or sharpens it.
+		const bool resolved = m_TemporalResolved && !pathTraced;
+		if (pathTraced)
+			postProcess.AntiAliasing = false;
 		PostSource postSource = resolved ? PostSource::History : PostSource::HDR;
 		if (options.Lens && !camera.Orthographic && m_Specification.Quality.DepthOfField != SceneEffectChoice::Off)
 		{

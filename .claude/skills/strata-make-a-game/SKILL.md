@@ -61,13 +61,18 @@ lists the samples) as a project called `name`: its file, the exported game and i
 raycast with a prompt naming the bound control, carrying and throwing with `Physics::Grab` on the "Held" collision layer,
 respawn), a hinged `Door` and a `Lever` that unlocks it (`physics.connect` hinges; set a lever's `Door` field per
 instance), and the main, pause and settings menus as prefabs (`Prefabs/Menus/`: graphics preset, volume, sensitivities,
-inverted look, rebinding that keeps the gamepad bindings). Keep the project's Gameplay input actions and collision layers
-(the scripts read `Gameplay/Move`, `Look`, `Jump`, `Run`, `Interact`, `Throw`, `Respawn`, `Pause` and the layers Player
-and Held), title the game (`project.setGameInfo`; without a title it shows the project's name), replace `Scenes/Level.stscene` with your level (the Player
-and menu prefabs dropped in: the pause and main menus find the settings menu by its name, "Settings Menu"), and point the
-main menu's `FirstScene` and the pause menu's `MainMenuScene` at your scenes (set the main menu's `AttractDelaySeconds` to
-0, or give your level a `DemoTour` of its own: the kit's demo walks the kit's level). Its `README.md` maps every file to what it
-does; its command script, `StrataTests/Editor/FirstPersonCommands.json.in`, shows how to play-test each part.
+inverted look, rebinding that keeps the gamepad bindings), a HUD (`Prefabs/HUD.stprefab`, `if (HUD* hud = HUD::Find())
+hud->ShowMessage("...")`) and saving (`Prefabs/SaveGame.stprefab` once per level keeps the player, doors, levers and
+entities tagged `Saved`; `Prefabs/SavePoint.stprefab` where walking in saves; the main menu's Continue and the pause
+menu's Restart go back to it). Keep the project's Gameplay input actions and collision layers (the scripts read
+`Gameplay/Move`, `Look`, `Jump`, `Run`, `Interact`, `Throw`, `Respawn`, `Pause` and the layers Player and Held), title
+the game (`project.setGameInfo`; the main menu and the window write it, or the project's name without one), replace
+`Scenes/Level.stscene` with your level (the Player and menu prefabs dropped in: the pause and main menus find the
+settings menu by its name, "Settings Menu"), and point the main menu's `FirstScene` and the pause menu's `MainMenuScene`
+at your scenes (set the main menu's `AttractDelaySeconds` to 0, or give your level a `DemoTour` of its own: the kit's
+demo walks the kit's level). Its `README.md` maps every file to what it does and, under "What to take for your game",
+what each prefab needs; its command script, `StrataTests/Editor/FirstPersonCommands.json.in`, shows how to play-test
+each part.
 
 Design the code for verification before writing it:
 

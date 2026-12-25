@@ -205,8 +205,8 @@ process memory with peaks: `GetProcessMemory`, process uptime: `GetProcessUptime
 them), `Crypto` (SHA-256, peer authentication), `Base64`, `CommandLine`, `Timer`/`FramePacer`, `JsonUtils`
 (exception-free JSON reads), `SequenceLock` (lock-free hand-off to the audio thread), `EngineServices` (process-wide
 interfaces a module or the program running a game offers the modules that may not include it, such as the audio output's
-master volume, `IAudioOutput`, the game's window, `IGameWindow`, its save directory, `IGameSaves`, and its graphics
-options, `IGameGraphics`),
+master volume, `IAudioOutput`, the game's window, `IGameWindow`, its save directory, `IGameSaves`, its title, `IGameTitle`,
+and its graphics options, `IGameGraphics`),
 `SettingsRegistry` and `ProjectSettings` (the settings sections modules register, and the project's values of them, read
 through the engine service `IProjectSettings`: DeveloperGuide.md, "Project settings"), `SaveFiles` (a
 game's save files: names checked before any path is formed, atomic writes; `SaveDirectory`), `FrameProfiler` (the
@@ -310,7 +310,7 @@ and `SceneRenderer` extracts each frame's draws from it (`SceneRendererExtractio
 aerial perspective volume, shadow cascades and
 point and spot lights' shadow views, depth/normal/entity-ID prepass (with motion vectors and, for screen-space reflections, the
 surface target), the sun's screen-space shadow mask (the cascades' filter at every opaque pixel, contact shadows when a Custom quality draws them, an
-edge-aware blur), GTAO and its denoiser, reflection probes' conversions and the screen-space reflections (the Checkerboard
+edge-aware blur), GTAO (from a depth pyramid at High and Ultra) and its denoiser, reflection probes' conversions and the screen-space reflections (the Checkerboard
 trace, or the Spatial modes' full-resolution trace and resolve), forward PBR (hazed by aerial perspective, then
 fogged), sky, a copy of the image so far for glass (and a full-resolution one for the next frame's Spatial reflections),
 transparents (glass first, hazed and fogged as well),
@@ -947,7 +947,9 @@ The renderer's stages, registered by `RegisterRendererModule` (`RendererGPUStage
 | `GPU.RayStructures` | the ray tracing structures a frame builds and compacts (`AccelerationStructures::Update`), in a command list of its own at the frame's begin (devices with ray queries, frames that build any) |
 | `GPU.Setup` | a scene renderer's environment maps, scene data uploads and light clusters |
 | `GPU.RayScene` | the ray scene's records and instances, its top-level structure and its light grid (`RayTracingScene::Update`), recorded after `GPU.Setup` (frames asked for rays only) |
+| `GPU.RayCharacters` | the skinned meshes rays meet: their vertices posed by a compute shader, their structures refitted and built (`RayTracingCharacters`); only in frames in which one moved |
 | `GPU.RayQueries` | the rays a frame traces for its caller, with their shading (`SceneRenderOptions::RayTracing`'s `Queries`: tests and tools only) |
+| `GPU.PathTracing` | the path-traced view's samples and its picture's draw over the HDR image, recorded after the TAA resolve (`SceneRenderOptions::PathTracing`: the editor's view and captures only) |
 | `GPU.Aerial` | the atmosphere's aerial perspective volume, recorded after the light clusters (frames with an atmosphere sky only) |
 | `GPU.Cull` | culling dispatches and depth pyramids |
 | `GPU.Shadows`, `GPU.Prepass`, `GPU.AO`, `GPU.Opaque` (with the sky), `GPU.Transparent` | the scene passes |
@@ -1142,7 +1144,8 @@ OnRuntimeStop()        OnRuntimeStop in reverse order, systems destroyed in reve
   in parallel, into a world it keeps as the scene's prepared state, `Scene::SetPreparedState`, and adopts when the scene
   starts, so the frame the scene starts in builds no body); then `SceneLoadOptions::Prepare`: owners that render the
   scenes they load, the editor with a GPU and `StrataRuntime` with a window (`GameRuntimeOptions::PrepareRenderScenes`),
-  build its render proxies so, `RenderScene::PrepareLoadedScene`, see Render scene; `GetPreparedScene` shows the scene
+  build its render proxies so and hold its reflection probes' captures whole (`ReflectionProbePreload`),
+  `RenderScene::PrepareLoadedScene`, see Render scene; `GetPreparedScene` shows the scene
   meanwhile), `Ready` (the share of the stored bytes it
   waits for that `SceneLoadOptions::RequiredProgress` asks for is in: all of it by default; a dependency that fails, or is
   deleted meanwhile, counts as finished, the scene shows a fallback for it; and the scene is prepared), `Failed` (the
@@ -1260,6 +1263,7 @@ the game (`EngineServices::ScopedProvider`, which restores the provider it repla
 | --- | --- | --- |
 | `IGameWindow`: window mode, resolution, vsync, the size the game renders at | StrataRuntime's `GameWindowService` (applied after the frame, `ApplyRequests`; headless: accepted and reported back), the editor's `EditorGameWindow` (recorded and reported, never applied: `editor.status`, a notice over the Game view and its "Game's request" resolution) | script host (`Game::SetWindowMode` and friends) |
 | `IGameSaves`: the save directory | `GameRuntime` (`<user data>/<game>/Saves`, `GameRuntimeOptions::SaveFilesDirectory`), `EditorContext` (`<project>/.strata/Saves`) | script host (`Game::WriteSaveFile` and friends, through `SaveFiles`) |
+| `IGameTitle`: the title the game's window shows | `GameRuntime` (its manifest's), `EditorContext` (the open project's) | script host (`Game::GetTitle`) |
 | `IProjectSettings`: the project's settings sections, validated (DeveloperGuide.md, "Project settings") | `GameRuntime` (its manifest's, version 5 manifests; none for older ones), `EditorContext` (the open project's; none set without one) | the modules that register sections (Scene: `ProjectCollisionLayers`), on the main thread |
 | `IGameGraphics`: the players' graphics options, `Renderer.Quality`'s fields by name, with the value in effect and its sources (DeveloperGuide.md, "Quality settings") | `GameRuntime` and `EditorContext`, each through a `GameGraphicsService` | `GameRenderer` (what the game draws with), the editor's Game view, the script host (`Graphics::Set` and friends) |
 

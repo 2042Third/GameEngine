@@ -32,7 +32,9 @@ namespace Strata::Tests
 	// The next frame's hits, whatever still waits.
 	std::vector<RenderData::RayQueryResult> TraceNow(GPUContext& gpu, SceneRenderer& renderer, Scene& scene, const SceneCamera& camera,
 		std::span<const RenderData::RayQueryInput> queries, SceneRenderOptions options = RayOptions());
-	// Renders until everything the rays may meet is there, then the frame that traces `queries`.
+	// Renders, without the options' queries, until everything the rays may meet is there.
+	void RenderUntilMet(GPUContext& gpu, SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options = RayOptions());
+	// RenderUntilMet, then the frame that traces `queries`.
 	std::vector<RenderData::RayQueryResult> Trace(GPUContext& gpu, SceneRenderer& renderer, Scene& scene, const SceneCamera& camera,
 		std::span<const RenderData::RayQueryInput> queries, const SceneRenderOptions& options = RayOptions());
 

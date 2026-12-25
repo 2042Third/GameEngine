@@ -11,6 +11,7 @@
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
 #include <Strata/Core/Platform.h>
+#include <Strata/Core/Profiling.h>
 #include <Strata/Core/ProjectSettings.h>
 #include <Strata/Core/SettingsRegistry.h>
 #include <Strata/Core/StringUtils.h>
@@ -101,6 +102,38 @@ namespace Strata
 			return message;
 		}
 
+		// What a pack of the project holds: the scenes' assets, what Export.AlwaysInclude names, the loading scene and what the
+		// settings name. Nothing, with the reason, when a setting names an asset the project lacks.
+		std::optional<AssetPackBuildOptions> MakePackOptions(const Project& project, const EditorAssetManager& assets, const SettingsRegistry& registry,
+			AssetHandle startScene, bool prune, std::string* outError)
+		{
+			AssetPackBuildOptions options;
+			options.StartScene = startScene;
+			options.Prune = prune;
+			options.AlwaysInclude = project.GetConfig().Export.AlwaysInclude;
+			if (const std::optional<AssetMetadata> loadingScene = assets.GetMetadata(project.GetConfig().Export.LoadingScene))
+				options.AlwaysInclude.push_back(loadingScene->Path);
+			// What the settings name is used by the game as the scenes' assets are: a pruned pack keeps it with what it uses
+			// (built-in assets come with every game).
+			for (const UUID handle : project.GetSettings().GetReferences(registry))
+			{
+				if (IsBuiltinAssetHandle(handle))
+					continue;
+				const std::optional<AssetMetadata> metadata = assets.GetMetadata(handle);
+				if (!metadata)
+				{
+					if (outError)
+					{
+						*outError = fmt::format("The project's settings name the asset {}, which is not in the project: set them again (project.setSettings) "
+							"before exporting", handle.ToString());
+					}
+					return std::nullopt;
+				}
+				options.AlwaysInclude.push_back(metadata->Path);
+			}
+			return options;
+		}
+
 	}
 
 	const char* GameExportStateToString(GameExportState state)
@@ -125,6 +158,32 @@ namespace Strata
 #else
 		return name;
 #endif
+	}
+
+	std::optional<GameExportSavings> FindExportSavings(const EditorContext& context, std::string* outError)
+	{
+		ST_PROFILE_FUNCTION();
+		const EditorAssetManager* assets = context.GetAssetManager();
+		if (!assets || !context.GetProject())
+		{
+			if (outError)
+				*outError = "No project is open";
+			return std::nullopt;
+		}
+		const Project& project = *context.GetProject();
+		const std::optional<AssetPackBuildOptions> options = MakePackOptions(project, *assets, context.GetSettingsRegistry(), project.GetConfig().StartScene, true, outError);
+		AssetPackBuildPlan plan;
+		if (!options || !assets->PlanAssetPack(*options, plan, outError))
+			return std::nullopt;
+		GameExportSavings savings;
+		savings.UnusedAssets = plan.Excluded.size();
+		savings.Assets = plan.Assets.size() + plan.Excluded.size();
+		for (const AssetPackSource& source : plan.Assets)
+			savings.Bytes += source.Metadata.StoredSize;
+		for (const AssetMetadata& unused : plan.Excluded)
+			savings.UnusedBytes += unused.StoredSize;
+		savings.Bytes += savings.UnusedBytes;
+		return savings;
 	}
 
 	std::optional<std::string> CheckExportDirectory(const std::filesystem::path& directory, const std::filesystem::path& projectDirectory)
@@ -260,26 +319,11 @@ namespace Strata
 			iconSource = std::move(*source);
 		}
 
-		AssetPackBuildOptions packOptions;
-		packOptions.StartScene = startScene;
-		packOptions.Prune = options.Prune;
-		packOptions.AlwaysInclude = project.GetConfig().Export.AlwaysInclude;
-		if (loadingSceneMetadata)
-			packOptions.AlwaysInclude.push_back(loadingSceneMetadata->Path);
-		// What the settings name is used by the game as the scenes' assets are: a pruned pack keeps it with what it uses (built-in
-		// assets come with every game).
-		for (const UUID handle : settings.GetReferences(registry))
-		{
-			if (IsBuiltinAssetHandle(handle))
-				continue;
-			const std::optional<AssetMetadata> metadata = assets->GetMetadata(handle);
-			if (!metadata)
-			{
-				return fail(fmt::format("The project's settings name the asset {}, which is not in the project: set them again (project.setSettings) "
-					"before exporting", handle.ToString()));
-			}
-			packOptions.AlwaysInclude.push_back(metadata->Path);
-		}
+		std::string packError;
+		std::optional<AssetPackBuildOptions> planned = MakePackOptions(project, *assets, registry, startScene, options.Prune, &packError);
+		if (!planned)
+			return fail(std::move(packError));
+		AssetPackBuildOptions packOptions = std::move(*planned);
 		if (options.Prune)
 		{
 			// What AlwaysInclude names is checked now, without planning: the plan that is packed is made once, when imports
