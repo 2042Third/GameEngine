@@ -37,7 +37,9 @@ save.Write("Progress");
 The main menu shows Continue while `Read("Progress")` succeeds, and pressing it loads
 `Game::LoadScene(AssetHandle(static_cast<uint64_t>(save.GetInt("Level", 0))))`. The level then restores the records in its
 first `OnUpdate`, when every script of the scene has started. `Game::GetScene()` is null for a scene that was never saved to
-a file.
+a file. When `Read` fails although `Game::ListSaveFiles()` lists the save, its file is damaged: say so instead of hiding
+the button without a word. And check what `Write` returns before the game leaves a level, so that a full disk does not
+cost the player their progress unnoticed.
 
 ## Save files
 
