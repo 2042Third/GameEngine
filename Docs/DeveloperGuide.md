@@ -2397,10 +2397,12 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   `EditorGameWindow` only records them for `editor.status` and the Game view's notice), save files (`Game::WriteSaveFile`,
   `ReadSaveFile`/`ReadSaveText`, `DeleteSaveFile`, `ListSaveFiles`) to `IGameSaves` (`<user data>/<Game>/Saves` in a
   shipped game, `<project>/.strata/Saves` in the editor). Save names are checked in the engine before any path is formed
-  (`SaveFiles::ValidateName`: no separators, no "..", no device names) and writes are atomic. Code that runs a game
-  in-process (tests, tools) provides both and `IGameGraphics` (a `GameGraphicsService`), or the calls fail and are
-  reported, and provides `IProjectSettings` when it runs a project and calls `InputActions::Update()` after its frame's
-  input ([Input actions](#input-actions)).
+  (`SaveFiles::ValidateName`: no separators, no "..", no device names) and writes are atomic. `Game::GetTitle` reads the
+  title from `IGameTitle` (the manifest's, or the open project's; empty where nothing provides one), and `Game::GetScene`
+  is the running scene's `Scene::GetSourceAsset`. Code that runs a game in-process (tests, tools) provides the window,
+  the saves and `IGameGraphics` (a `GameGraphicsService`), or the calls fail and are reported, provides `IGameTitle` when
+  its scripts read the title, and provides `IProjectSettings` when it runs a project and calls `InputActions::Update()`
+  after its frame's input ([Input actions](#input-actions)).
 - Graphics options (`StrataScript/Graphics.h`; host functions `GraphicsGetOptionCount` to `GraphicsSaveOptions`): a
   game's options menu reads and sets the players' graphics options through `IGameGraphics` ([Quality
   settings](#quality-settings), "Players' options"): the options are `Renderer.Quality`'s fields of type Bool, Int, Float

@@ -476,6 +476,9 @@ namespace Strata
 		EditorGameWindow& GetGameWindow() { return m_GameWindow; }
 		const EditorGameWindow& GetGameWindow() const { return m_GameWindow; }
 		std::optional<std::filesystem::path> GetGameSaveDirectory() const;
+		// The title the game shows (IGameTitle, scripts' Game::GetTitle): the project's, or its name without one; empty without
+		// a project.
+		std::string GetGameTitle() const;
 		// The players' bindings that replace the project's, by qualified action name: while playing, those of the running game
 		// (InputActions::GetPlayerBindings, saved or not); otherwise those of the players' bindings file in the save directory
 		// (InputBindings.json, which a game's rebinding menu wrote with Input::SaveBindings while playing here), which the next
@@ -1043,6 +1046,18 @@ namespace Strata
 		private:
 			const EditorContext& m_Context;
 		};
+		class ProjectGameTitle final : public IGameTitle
+		{
+		public:
+			explicit ProjectGameTitle(const EditorContext& context)
+				: m_Context(context)
+			{
+			}
+
+			std::string GetTitle() override { return m_Context.GetGameTitle(); }
+		private:
+			const EditorContext& m_Context;
+		};
 		// The open project's settings, the engine service IProjectSettings (none set without a project). It lives as long as
 		// the context, like the game's services, so that providers of several contexts end in the reverse order of their start.
 		class OpenProjectSettings final : public IProjectSettings
@@ -1063,6 +1078,7 @@ namespace Strata
 		};
 		EditorGameWindow m_GameWindow;
 		ProjectGameSaves m_GameSaves { *this };
+		ProjectGameTitle m_GameTitle { *this };
 		// GetPlayerBindings' answer, and what it was read for.
 		InputPlayerBindings m_PlayerBindings;
 		bool m_PlayerBindingsRead = false;
@@ -1087,6 +1103,7 @@ namespace Strata
 		uint64_t m_PlayerGraphicsResetCount = 0;
 		Scope<EngineServices::ScopedProvider<IGameWindow>> m_GameWindowProvider;
 		Scope<EngineServices::ScopedProvider<IGameSaves>> m_GameSavesProvider;
+		Scope<EngineServices::ScopedProvider<IGameTitle>> m_GameTitleProvider;
 		Scope<EngineServices::ScopedProvider<IProjectSettings>> m_ProjectSettingsProvider;
 		Scope<EngineServices::ScopedProvider<IGameGraphics>> m_GameGraphicsProvider; // Ends first
 

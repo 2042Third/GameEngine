@@ -1813,6 +1813,26 @@ namespace Strata
 			});
 		}
 
+		uint64_t HostGetGameTitle(StrataScriptContext* context, char* buffer, uint64_t capacity)
+		{
+			return HostCall("GetGameTitle", uint64_t(0), [&]() -> uint64_t
+			{
+				ScriptSystem* system = ResolveContext(context, "GetGameTitle");
+				// Without a program that names its game (a scene played by a tool) there is no title: an answer, not a mistake.
+				IGameTitle* game = system ? EngineServices::Get<IGameTitle>() : nullptr;
+				return game ? CopyText(game->GetTitle(), buffer, capacity) : 0;
+			});
+		}
+
+		StrataScriptAssetHandle HostGetRunningScene(StrataScriptContext* context)
+		{
+			return HostCall("GetRunningScene", StrataScriptAssetHandle(0), [&]() -> StrataScriptAssetHandle
+			{
+				ScriptSystem* system = ResolveContext(context, "GetRunningScene");
+				return system ? static_cast<uint64_t>(system->GetScene().GetSourceAsset()) : 0;
+			});
+		}
+
 		////////////////////////////////////////////////////////////////////////////////
 		// Scene streaming
 		////////////////////////////////////////////////////////////////////////////////
@@ -4290,7 +4310,9 @@ namespace Strata
 	X(NavAgentResume) \
 	X(NavAgentWarp) \
 	X(NavAgentGetState) \
-	X(NavAgentGetPath)
+	X(NavAgentGetPath) \
+	X(GetGameTitle) \
+	X(GetRunningScene)
 
 		struct HostFunctionEntry
 		{
