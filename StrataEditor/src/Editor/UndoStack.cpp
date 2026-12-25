@@ -195,12 +195,32 @@ namespace Strata
 		std::string error;
 		if (!m_Entries[m_Position - 1].Action->Undo(&error))
 		{
-			// The step stays applied: nothing changed, and undoing it again works once what blocks it is gone.
-			const std::string message = fmt::format("Undo of '{}' failed: {}", m_Entries[m_Position - 1].Action->GetName(), error);
+			// The step stays applied: nothing changed, and undoing it again works once what blocks it is gone. What never can be
+			// undone any more goes instead, or it would keep the steps before it out of reach.
+			std::string message = fmt::format("Undo of '{}' failed: {}", m_Entries[m_Position - 1].Action->GetName(), error);
+			const OutdatedParts outdated = m_Entries[m_Position - 1].Action->DropOutdated();
+			if (outdated == OutdatedParts::All)
+			{
+				message += m_Position > 1 ? ". This step left the history: undo again for the one before it" : ". This step left the history";
+				m_Entries.erase(m_Entries.begin() + static_cast<std::ptrdiff_t>(m_Position - 1));
+				// It changed nothing in the scene, so the states before and after it are one.
+				if (m_SavedPosition != c_NoSavePoint && m_SavedPosition >= m_Position)
+					m_SavedPosition--;
+				m_Position--;
+			}
+			else if (outdated == OutdatedParts::Some)
+			{
+				message += ". That part left the step: undo again for the rest of it";
+			}
 			ST_ERROR("{}", message);
 			if (outError)
 				*outError = message;
 			m_MergeBroken = true;
+			if (outdated != OutdatedParts::None)
+			{
+				BreakMerge();
+				m_Version++;
+			}
 			return false;
 		}
 		m_Version++;
@@ -495,6 +515,21 @@ namespace Strata
 	bool EditorActionGroup::AppliesWhilePlaying() const
 	{
 		return !m_Actions.empty() && std::all_of(m_Actions.begin(), m_Actions.end(), [](const Scope<EditorAction>& action) { return action->AppliesWhilePlaying(); });
+	}
+
+	OutdatedParts EditorActionGroup::DropOutdated()
+	{
+		bool dropped = false;
+		std::erase_if(m_Actions, [&dropped](const Scope<EditorAction>& action)
+		{
+			// What changes the scene stays: the steps before build on the scene as it left it.
+			const OutdatedParts parts = action->ChangesScene() ? OutdatedParts::None : action->DropOutdated();
+			dropped |= parts != OutdatedParts::None;
+			return parts == OutdatedParts::All;
+		});
+		if (!dropped)
+			return OutdatedParts::None;
+		return m_Actions.empty() ? OutdatedParts::All : OutdatedParts::Some;
 	}
 
 	const EditorAction* EditorActionGroup::GetSceneMember() const

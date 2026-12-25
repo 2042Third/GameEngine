@@ -675,6 +675,31 @@ TEST_SUITE("Asset.PartNumbers")
 		CHECK(project.GetTable() == last);
 	}
 
+	TEST_CASE("A change of a model's Scale and its undo keep the list of its parts")
+	{
+		ScopedJobSystem jobs;
+		const nlohmann::json original = Tests::CreatePartsDocument();
+		ModelProject project("PartNumbersUndo", original);
+		project.Replace(Tests::ReverseParts(original));
+		const std::map<std::string, std::string> before = project.Describe();
+		const nlohmann::json table = project.GetTable();
+		REQUIRE(table.is_object());
+
+		std::string error;
+		ImportSettingsChange change;
+		REQUIRE_MESSAGE(project.Manager->SetImportSettingsInBackground(project.Model, { { "Scale", 2.0 } }, &error, &change), error);
+		project.Settle();
+		CHECK(ReadAssetMeta(project.Meta).Settings["Scale"] == 2.0);
+		CHECK(project.GetTable() == table);
+		CHECK(project.GetName("Mesh/0") == "Torso");
+
+		REQUIRE(project.Manager->ApplyImportSettingsChange(project.Model, change, true, &error) == ImportSettingsRestore::Applied);
+		project.Settle();
+		CHECK(ReadAssetMeta(project.Meta).Settings["Scale"] == 1.0);
+		CHECK(project.GetTable() == table);
+		CHECK(project.Describe() == before);
+	}
+
 	TEST_CASE("The watcher imports a model again when its .meta brings other numbers, and restores a deleted .meta with them")
 	{
 		ScopedJobSystem jobs;

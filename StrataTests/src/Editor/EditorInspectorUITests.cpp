@@ -628,7 +628,15 @@ TEST_SUITE("Editor.UI.Daily.ImportSize")
 		INFO(editor.Run("asset.info", { { "asset", imported["asset"] } }).dump());
 		REQUIRE(resized);
 		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Model.SizeWarning").has_value());
-		CHECK(editor.Run("asset.info", { { "asset", imported["asset"] }, { "bounds", false } })["importSettings"]["Scale"].get<double>() == doctest::Approx(0.01));
+		auto scale = [&]() { return editor.Run("asset.info", { { "asset", imported["asset"] }, { "bounds", false } })["importSettings"]["Scale"].get<double>(); };
+		CHECK(scale() == doctest::Approx(0.01));
+
+		// A number with a fraction is found in the .meta as the step left it, and comes back.
+		CHECK(editor.Context().GetUndoStack().GetUndoName() == "Set Scale of 'Giant.glb'");
+		editor.Run("edit.undo");
+		CHECK(scale() == 1.0);
+		editor.Run("edit.redo");
+		CHECK(scale() == doctest::Approx(0.01));
 	}
 
 	TEST_CASE("A model's import settings show its size under Scale and list its parts, whose check boxes leave them out")

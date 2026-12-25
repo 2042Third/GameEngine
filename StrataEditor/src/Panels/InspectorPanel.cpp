@@ -2123,7 +2123,8 @@ namespace Strata
 				ImGui::PopID();
 			}
 			// A map's sun becomes the scene's directional light, then leaves the map so that it does not light the scene twice: two
-			// steps with their own meanings (lighting.extractSun, then asset.setImportSettings with RemoveSun once the light is in).
+			// commands with their own meanings (lighting.extractSun, then asset.setImportSettings with RemoveSun once the light is in),
+			// and one undo step, as the button is one.
 			const SkyLightComponent& skyLight = sky.GetComponent<SkyLightComponent>();
 			if (skyLight.Source == SkyLightSource::EnvironmentMap && skyLight.EnvironmentMap.IsValid())
 			{
@@ -2140,8 +2141,14 @@ namespace Strata
 						{
 							if (result.Success)
 							{
+								// The light's step, when there was something to change: the latest one, recorded right before this is told.
+								UndoStack& history = context.GetUndoStack();
+								const uint64_t light = result.Value.value("changed", false) ? history.GetLatestSerial() : 0;
 								RunEditorCommandDeferred(runner, context, commands, "asset.setImportSettings",
 									{ { "asset", UUIDToJson(map) }, { "settings", { { "RemoveSun", true } } } });
+								// The map's step is recorded by now (its import goes on), unless its sun was gone already.
+								if (light != 0 && history.GetLatestSerial() != light)
+									history.CombineLatest(light, "Extract Sun");
 							}
 							else if (result.ErrorKind != EditorCommandError::Cancelled)
 							{
