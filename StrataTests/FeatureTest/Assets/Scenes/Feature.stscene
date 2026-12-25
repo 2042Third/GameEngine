@@ -7576,6 +7576,42 @@
 					}
 				},
 				"ID": "F7E00000000E6001"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Room Lit By Place"
+					},
+					"ReflectionProbe": {
+						"Capture": "F7A000000000000F",
+						"Extents": [
+							3,
+							2,
+							3
+						],
+						"Room": true,
+						"RoomLight": "F7A00000000E6002"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							7,
+							2,
+							-14
+						]
+					}
+				},
+				"ID": "F7E00000000E6003"
 			}
 		],
 		"Name": "Feature",

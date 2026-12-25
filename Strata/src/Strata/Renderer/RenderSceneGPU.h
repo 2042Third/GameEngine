@@ -137,6 +137,12 @@ namespace Strata
 		// Changes whenever an update built a mesh or material slot again: what was culled with an earlier version of the tables
 		// (visibility feedback) may be out of date.
 		uint64_t GetTablesVersion() const { return m_TablesVersion; }
+		// The tables' version that built a slot's mesh or material last (its asset loaded, changed or went, the slot changed hands,
+		// or a texture of the material did), and the latest of all mesh or material slots: for what follows single slots.
+		uint64_t GetMeshSlotVersion(uint32_t slot) const { return slot < m_MeshSlotVersions.size() ? m_MeshSlotVersions[slot] : 0; }
+		uint64_t GetMaterialSlotVersion(uint32_t slot) const { return slot < m_MaterialSlotVersions.size() ? m_MaterialSlotVersions[slot] : 0; }
+		uint64_t GetMeshSlotsVersion() const { return m_MeshSlotsVersion; }
+		uint64_t GetMaterialSlotsVersion() const { return m_MaterialSlotsVersion; }
 		// The tables as the buffers hold them after the latest update.
 		uint32_t GetMeshTableEntry(uint32_t slot) const { return slot < m_MeshTable.size() ? m_MeshTable[slot] : 0u; }
 		uint32_t GetMaterialFlags(uint32_t slot) const { return slot < m_MaterialFlags.size() ? m_MaterialFlags[slot] : 0u; }
@@ -312,6 +318,10 @@ namespace Strata
 		bool m_UploadAllTables = false;         // An upload of the tables failed: the next one writes them whole
 		std::vector<AssetHandle> m_MeshSlotHandles;
 		std::vector<uint32_t> m_MeshTable;
+		std::vector<uint64_t> m_MeshSlotVersions; // See GetMeshSlotVersion
+		std::vector<uint64_t> m_MaterialSlotVersions;
+		uint64_t m_MeshSlotsVersion = 0;
+		uint64_t m_MaterialSlotsVersion = 0;
 		std::vector<uint32_t> m_MeshRecords;           // Per mesh slot: the LOD records of its loaded mesh
 		std::array<uint32_t, 2> m_ArenaRecords = {};
 		std::vector<AssetHandle> m_MaterialSlotHandles;

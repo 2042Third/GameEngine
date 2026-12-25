@@ -10,6 +10,7 @@
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/Theme.h"
+#include "UI/UseForMovement.h"
 #include "UI/Widgets.h"
 
 #include <Strata/Asset/EditorAssetManager.h>
@@ -258,7 +259,9 @@ namespace Strata
 			ImGui::EndCombo();
 		}
 		UI::ItemProbe::Record("NewAnimation.Pose", true, 0, m_Poses[m_Pose].Name);
-		Caption("It lasts one second. In Blender the last key ends it: move the last keys in the Dope Sheet to make it longer or shorter.", colors.TextSecondary, width);
+		Caption(fmt::format("It lasts {}. In Blender the last key ends it: move the last keys in the Dope Sheet to make it longer or shorter.",
+			m_Use && BlenderBridge::NewClip::IsStep(c_Uses[*m_Use].ID) ? "two thirds of a second, quick enough to keep up with a walk to the side" : "one second"),
+			colors.TextSecondary, width, "NewAnimation.Length");
 		ImGui::Spacing();
 		const char* side = m_Use ? c_Uses[*m_Use].Side : nullptr;
 		ImGui::Checkbox(side ? fmt::format("Also the {} side, mirrored", side).c_str() : "Also a mirrored one", &m_Mirror);
@@ -378,8 +381,30 @@ namespace Strata
 			PlaceButtons(width, { "Close" });
 		else
 		{
-			PlaceButtons(width, { play.c_str(), "Close" });
-			if (UI::DialogButton("NewAnimation.Play", play.c_str(), true, !context.Context.IsPlaying()))
+			// The clip and its mirrored one, until something uses them.
+			std::vector<AssetHandle> made;
+			for (const AssetHandle unused : context.Context.GetBlenderBridge().GetUnusedClips(context.Context, m_Model))
+			{
+				const std::optional<AssetMetadata> metadata = assets.GetMetadata(unused);
+				if (unused == clip || (m_Mirror && metadata && metadata->Name == m_MirrorName))
+					made.push_back(unused);
+			}
+			const UseForMovement::Stepping stepping = UseForMovement::FindStepping(context.Context, m_Model, made);
+			const bool canMove = !stepping.Clips.empty();
+			if (canMove || !stepping.Reason.empty())
+			{
+				PlaceButtons(width, { "Use for Movement", play.c_str(), "Close" });
+				if (UI::DialogButton("NewAnimation.UseForMovement", "Use for Movement", canMove, canMove))
+				{
+					context.Shell->ShowUseForMovement(stepping.Clips);
+					ImGui::CloseCurrentPopup();
+				}
+				UI::ItemTooltip(UseForMovement::GetTooltip(stepping.Reason));
+				ImGui::SameLine();
+			}
+			else
+				PlaceButtons(width, { play.c_str(), "Close" });
+			if (UI::DialogButton("NewAnimation.Play", play.c_str(), !canMove, !context.Context.IsPlaying()))
 			{
 				context.Shell->PlayClip(clip);
 				ImGui::CloseCurrentPopup();

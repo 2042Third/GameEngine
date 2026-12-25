@@ -831,6 +831,41 @@ TEST_SUITE("Editor.RoomHaze")
 		CHECK(watch.GetProbes().empty());
 	}
 
+	TEST_CASE("In clear air too the watch knows the closed rooms whose bake lights them by their middle, and hints at no haze")
+	{
+		// A room 0.10 fitted and baked: Room off (0.11's field), box projection on, a capture and no light by place. Only the walls
+		// around it tell it from a probe outdoors of the same fields, which needs nothing (the Inspector says what a room needs).
+		RoomHarness harness("RoomHazeOldBakes");
+		AddWeather(harness, false, false);
+		const std::string crypt = AddClosedRoom(harness, "Crypt", glm::vec3(0.0f));
+		const std::string meadow = AddBoxProbe(harness, "Meadow", { 0.0f, 10.0f, 60.0f }, glm::vec3(5.0f));
+		const RoomHazeWatch& watch = harness.Context.GetRoomHaze();
+		Look(harness);
+		// Never baked: nothing to look at.
+		CHECK(watch.GetLookCount() == 0);
+		CHECK_FALSE(watch.IsClosedRoom(*UUIDFromJson(crypt)));
+
+		const auto set = [&harness](const std::string& probe, const nlohmann::json& values)
+			{ harness.Run("component.set", { { "entity", probe }, { "component", "ReflectionProbe" }, { "values", values } }); };
+		const nlohmann::json texture = UUIDToJson(BuiltinAssets::BlockoutGridTexture);
+		set(crypt, { { "Capture", texture } });
+		set(meadow, { { "Capture", texture } });
+		Look(harness);
+		CHECK(watch.IsClosedRoom(*UUIDFromJson(crypt)));
+		CHECK_FALSE(watch.IsClosedRoom(*UUIDFromJson(meadow)));
+		CHECK(watch.GetProbes().empty());
+		CHECK(watch.GetText().empty());
+		CHECK(GetHazeToasts(harness).empty());
+		// Under a hazy sky the haze hint names it as well; with Room on it is settled at once.
+		AddWeather(harness, true, false);
+		Look(harness);
+		CHECK(watch.GetText() == "Outdoor haze still fills Crypt");
+		CHECK(watch.IsClosedRoom(*UUIDFromJson(crypt)));
+		set(crypt, { { "Room", true } });
+		harness.Context.Update(Timestep(1.0f / 60.0f));
+		CHECK_FALSE(watch.IsClosedRoom(*UUIDFromJson(crypt)));
+	}
+
 	TEST_CASE("Every scene with hazy rooms gets one toast that names its rooms, and none of another scene's")
 	{
 		RoomHarness harness("RoomHazeScenes");

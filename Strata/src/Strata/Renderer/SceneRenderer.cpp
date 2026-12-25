@@ -456,6 +456,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(68),
 			nvrhi::BindingLayoutItem::Texture_SRV(85), // The sun shadow cascades' second depth texture (Include/Shadows.slang; its first is 7)
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(86), // The scene's rooms (RenderData::RoomBuffer, Include/Rooms.slang)
+			nvrhi::BindingLayoutItem::Texture_SRV(89), // The room probes' light by place (Include/ReflectionProbes.slang)
 			nvrhi::BindingLayoutItem::Sampler(0).setSize(RenderData::c_SamplerCount),
 			nvrhi::BindingLayoutItem::Sampler(8),
 			nvrhi::BindingLayoutItem::Sampler(9),
@@ -1176,6 +1177,7 @@ namespace Strata
 		nvrhi::ITexture* aerialVolume = GetBoundAerialVolume();
 		nvrhi::ITexture* probeArray = GetBoundReflectionProbes();
 		nvrhi::ITexture* probeIrradiance = GetBoundReflectionProbeIrradiance();
+		nvrhi::ITexture* roomLight = GetBoundRoomLight();
 		nvrhi::ITexture* screenReflections = GetBoundScreenReflections();
 		nvrhi::ITexture* sceneColor = GetBoundSceneColor();
 		const std::array<nvrhi::ITexture*, 12> giTextures = GetBoundGITextures();
@@ -1238,6 +1240,7 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(9, probeArray, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::TextureCubeArray),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(10, m_ReflectionProbeBuffer),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(86, m_RoomBuffer),
+				nvrhi::BindingSetItem::Texture_SRV(89, roomLight, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
 				nvrhi::BindingSetItem::Texture_SRV(53, probeIrradiance, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::TextureCubeArray),
 				nvrhi::BindingSetItem::Texture_SRV(11, m_AOTexture),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(12, m_ClusterBuffer),
@@ -3891,6 +3894,7 @@ namespace Strata
 			commandList->writeBuffer(m_DecalBuffer, m_FrameDecals.data(), m_FrameDecals.size() * sizeof(RenderData::DecalData));
 			commandList->writeBuffer(m_DecalBoundsBuffer, m_FrameDecalBounds.data(), m_FrameDecalBounds.size() * sizeof(RenderData::DecalBounds));
 		}
+		PrepareRayTracing(renderScene, camera, options, commandList, gpuTimer);
 		// The effect passes cull and upload with the frame's constants and binding sets (SceneEffect.h); a renderer without
 		// passes, or whose passes have nothing to do, records nothing more.
 		// Probe captures call none: effects are never baked into a probe.

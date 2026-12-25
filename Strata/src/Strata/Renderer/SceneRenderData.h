@@ -476,6 +476,16 @@ namespace Strata
 		// integral itself (16 read 12% over on an axis beside a window's edge). 13.5 KiB a slot.
 		constexpr uint32_t c_ReflectionProbeIrradianceSize = 17;
 		static_assert(c_ReflectionProbeIrradianceSize % 2 == 1, "A texel's center must lie on each axis");
+		// A room probe's light by place (ReflectionProbeComponent::RoomLight; Include/ReflectionProbes.slang's GetRoomLight): the
+		// points across its box, along the box's axes, and the directions each holds light for. A room is lower than it is wide.
+		// The renderer's volume holds the slots of c_MaxReflectionProbes behind each other along its depth: 256 texels, what
+		// every device allows. One more row along Y holds the box's center's light. 108 KiB a slot.
+		constexpr glm::uvec3 c_RoomLightGrid = glm::uvec3(16, 8, 16);
+		constexpr uint32_t c_RoomLightRows = c_RoomLightGrid.y + 1;
+		constexpr uint32_t c_RoomLightAxes = 6;
+		// The baked texture: the axes side by side, the layers along the box's Z under each other, then the center's layer.
+		constexpr uint32_t c_RoomLightWidth = c_RoomLightGrid.x * c_RoomLightAxes;
+		constexpr uint32_t c_RoomLightHeight = c_RoomLightGrid.y * (c_RoomLightGrid.z + 1);
 		// A probe in view as the forward pass reads it, in the frame's list (strongest first: priority, then the smaller box).
 		struct ReflectionProbeData
 		{
@@ -484,7 +494,7 @@ namespace Strata
 			glm::vec4 AxisX;
 			glm::vec4 AxisY;
 			glm::vec4 AxisZ;
-			glm::vec4 Parameters; // x: intensity, y: 1 for box-projected lookups, z: its slot of the cube array, w: unused
+			glm::vec4 Parameters; // x: intensity, y: 1 for box-projected lookups, z: its slot of the cube array, w: 1 for a room lit by place
 		};
 		static_assert(sizeof(ReflectionProbeData) == 5 * 16);
 		// The probe buffer (scene set SRV 10): the frame's list, written by the CPU every frame.
@@ -520,6 +530,13 @@ namespace Strata
 			uint32_t Padding[2] = {};
 		};
 		static_assert(sizeof(ProbeIrradianceParameters) == 16);
+
+		// IBL/RoomLight.comp: a baked light by place into its slot of the volume.
+		struct RoomLightParameters
+		{
+			glm::uvec4 GridSlot = glm::uvec4(0); // xyz: c_RoomLightGrid, w: the slot
+		};
+		static_assert(sizeof(RoomLightParameters) == 16);
 
 		// The push constants of the GPU's light culling passes (Include/Lights.slang).
 		struct LightCullParameters

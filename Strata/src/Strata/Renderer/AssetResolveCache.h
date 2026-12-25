@@ -54,6 +54,8 @@ namespace Strata
 
 		// Starts a frame with the active asset manager (null: none, every resolve fails), held until EndFrame.
 		void BeginFrame(const Ref<AssetManagerBase>& manager);
+		// The frame's manager (null outside a frame, or without one).
+		AssetManagerBase* GetManager() const { return m_Manager.get(); }
 		// Ends the frame: releases the references it handed out and the manager. The GPU work recorded with the assets
 		// keeps what it uses alive by itself (command lists reference their buffers, the bindless table its textures).
 		void EndFrame();

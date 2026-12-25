@@ -14,6 +14,7 @@
 #include "Strata/Renderer/GPUSceneData.h"
 #include "Strata/Renderer/PostProcessMath.h"
 #include "Strata/Renderer/ProxyVisibility.h"
+#include "Strata/Renderer/RayTracingScene.h"
 #include "Strata/Renderer/RendererQuality.h"
 #include "Strata/Renderer/RoomList.h"
 #include "Strata/Renderer/SceneEffect.h"
@@ -40,6 +41,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -443,9 +445,22 @@ namespace Strata
 	// bake before, held in memory, never in the project.
 	struct ReflectionProbeCaptureOverride
 	{
-		Entity Probe;         // An entity of the rendered scene with a ReflectionProbe component
-		Ref<Texture> Capture; // An equirectangular HDR texture, uploaded whole (until then the probe waits, counted as pending)
-		AssetHandle Key;      // Names the capture in the renderer's cube slots: a new one for every new texture
+		Entity Probe;           // An entity of the rendered scene with a ReflectionProbe component
+		Ref<Texture> Capture;   // An equirectangular HDR texture, uploaded whole (until then the probe waits, counted as pending)
+		AssetHandle Key;        // Names the capture in the renderer's cube slots: a new one for every new texture
+		Ref<Texture> RoomLight; // In place of ReflectionProbeComponent::RoomLight, uploaded whole; null: none
+	};
+
+	// The rays a frame traces beyond what its settings ask for (SceneRenderOptions::RayTracing; SceneRendererRayTracing.cpp).
+	struct SceneRayTracingOptions
+	{
+		// The frame has the scene ready to trace (SceneRenderer::GetRayTracingScene) also when nothing of its own does. Without ray
+		// queries (GraphicsDeviceInfo::SupportsRayQuery) it is ignored.
+		bool Enabled = false;
+		RaySceneSettings Scene;
+		// Rays the frame traces for the caller, with Enabled: what each met and the light it sends back
+		// (SceneRenderer::GetRayQueryResults). For tests and tools; the span must stay valid during Render.
+		std::span<const RenderData::RayQueryInput> Queries;
 	};
 
 	// How a scene is shown, beyond its own data: mainly editor views. With the defaults a scene renders exactly as a game
@@ -608,11 +623,19 @@ namespace Strata
 		// HDROutput shade with the view but measure and replace nothing.
 		SceneLightingView LightingView = SceneLightingView::None;
 		LightingViewColors LightingColors;
+
+		SceneRayTracingOptions RayTracing;
 	};
 
 	struct SceneRendererStats
 	{
 		static constexpr size_t c_LODStatCount = 8;
+
+		// The frame has the scene ready to trace (SceneRenderer::GetRayTracingScene), and what it holds; RayTracingReady is
+		// RayTracingScene::IsReady.
+		bool RayTracing = false;
+		bool RayTracingReady = false;
+		RaySceneStats RayScene;
 
 		bool Rendered = false; // False when the last Render call drew nothing (see Render)
 		// The GPU culled and drew the opaque and alpha-masked instances and the shadows (SceneRendererSpecification::GPUDriven):
@@ -793,6 +816,7 @@ namespace Strata
 		uint32_t ReflectionProbes = 0;
 		uint32_t ReflectionProbeConversions = 0;
 		uint32_t ReflectionProbesPending = 0;
+		uint32_t RoomLights = 0; // Of ReflectionProbes, the rooms lit by place (ReflectionProbeComponent::RoomLight)
 		// The rooms the frame kept the haze and the fog out of (RoomList): 0 in a frame with neither.
 		uint32_t Rooms = 0;
 		// Whether the frame traced screen-space reflections (PostProcessComponent::ScreenSpaceReflections, scaled by
@@ -1302,6 +1326,11 @@ namespace Strata
 		std::span<const VisibleMaterialUse> GetVisibleMaterials() const { return m_VisibleMaterials; }
 		// Their loaded texture maps, one entry per material and map (what the renderer reports to the texture streamer).
 		std::span<const VisibleTextureUse> GetVisibleTextures() const { return m_VisibleTextures; }
+
+		// The scene as rays meet it, of the latest frame that traced; null after a frame that did not.
+		const RayTracingScene* GetRayTracingScene() const { return m_RayTracingScene.get(); }
+		// The latest frame's SceneRenderOptions::RayTracing::Queries: a RenderData::RayQueryResult each (null without queries).
+		nvrhi::IBuffer* GetRayQueryResults() const { return m_RayQueryResults; }
 		// What the last frame drew: its batches and draw lists, which hold the index of every drawn instance
 		// (RenderScene::GetInstances) in batch order: opaque batches, then transparent ones back to front; shadow batches
 		// cascade by cascade. The GPU-driven path builds its draws on the GPU: there the opaque and shadow batches are empty,
@@ -1680,7 +1709,9 @@ namespace Strata
 		struct ReflectionProbeSlot
 		{
 			AssetHandle Capture = 0;             // 0: free
+			AssetHandle RoomLight = 0;           // The light by place converted with it (ReflectionProbeComponent::RoomLight); 0: none
 			std::weak_ptr<const Texture> Source; // The texture object converted into it (expired or another: not converted)
+			std::weak_ptr<const Texture> RoomLightSource; // And its light by place's
 			uint64_t LastUsed = 0;               // The latest gather (m_ReflectionProbeGathers) that used it
 		};
 		struct ReflectionProbeState
@@ -1690,6 +1721,7 @@ namespace Strata
 			// The slots' irradiance cubes (RenderData::c_ReflectionProbeIrradianceSize across, a cube per slot, RGBA16_FLOAT).
 			// The scene binding sets follow Array, which is made and released with it.
 			nvrhi::TextureHandle Irradiance;
+			nvrhi::TextureHandle RoomLight; // The room probes' light by place: RenderData::c_RoomLightGrid points a slot
 			std::vector<ReflectionProbeSlot> Slots;
 		};
 		// A capture the frame converts (its texture, held by the frame) into a slot.
@@ -1697,6 +1729,7 @@ namespace Strata
 		{
 			uint32_t Slot = 0;
 			Ref<Texture> Source;
+			Ref<Texture> RoomLight; // Null: none
 		};
 
 		void CreateResources();
@@ -1780,6 +1813,8 @@ namespace Strata
 		nvrhi::ITexture* GetBoundReflectionProbes() const;
 		// What they bind as the probes' irradiance cubes (the same state's as GetBoundReflectionProbes), the black array without.
 		nvrhi::ITexture* GetBoundReflectionProbeIrradiance() const;
+		// What they bind as the room probes' light by place (the same state's), the black 3D texture without.
+		nvrhi::ITexture* GetBoundRoomLight() const;
 		// The frame's reflection probes (SceneRendererReflectionProbes.cpp), on the CPU after the lights: the strongest in view,
 		// their captures resolved and held whole until converted, the conversions the frame records and the probes it shades
 		// with (those whose capture is converted, or is this frame; after a new resolution, those the old cubes show until the
@@ -2363,6 +2398,15 @@ namespace Strata
 		// Draws the overlays into the output texture (which must hold the finished image); false when GPU resources failed.
 		bool RenderOverlays(nvrhi::ICommandList* commandList, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, bool drawText,
 			bool drawOverlayPasses);
+		// Ray tracing (SceneRendererRayTracing.cpp). Whether anything in the frame traces, and how far and how finely: what traces adds
+		// what it needs here.
+		std::optional<RaySceneSettings> GetRayTracingSettings(const SceneRenderOptions& options) const;
+		// Records the scene as rays meet it, after the frame's uploads and before its passes, when something asked for it
+		// (m_RayTracingFrame), and the caller's queries; lets go of all of it otherwise.
+		void PrepareRayTracing(const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options, nvrhi::ICommandList* commandList,
+			GPUPassTimer& gpuTimer);
+		bool TraceRayQueries(nvrhi::ICommandList* commandList, std::span<const RenderData::RayQueryInput> queries, GPUPassTimer& gpuTimer);
+		void ReleaseRayTracing();
 		// Prepares the effect passes of the frame (SceneEffect.h); true when one of them records work.
 		bool PrepareEffectPasses(Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, const RenderData::FrameConstants& frame,
 			nvrhi::ICommandList* commandList, GPUPassTimer& gpuTimer);
@@ -2646,6 +2690,8 @@ namespace Strata
 		uint64_t m_ReflectionProbeGathers = 0;
 		nvrhi::BindingLayoutHandle m_ProbeIrradianceLayout;
 		nvrhi::ComputePipelineHandle m_ProbeIrradiancePipeline;
+		nvrhi::BindingLayoutHandle m_RoomLightLayout;
+		nvrhi::ComputePipelineHandle m_RoomLightPipeline;
 		// A hold lasts until the frame after the last one whose gathers waited for its capture (Renderer::GetFrameNumber): a
 		// renderer drawing several views per frame (a probe bake's six) keeps what any of them waits for until the streamer's
 		// next update, which runs between frames.
@@ -2655,6 +2701,7 @@ namespace Strata
 			uint64_t Frame = 0;
 		};
 		std::unordered_map<AssetHandle, ReflectionProbeHold> m_ReflectionProbeHolds;
+		std::unordered_set<AssetHandle> m_WarnedRoomLights; // The RoomLight assets that are none, each logged once
 		std::vector<RenderData::ReflectionProbeData> m_ReflectionProbeList;
 		std::vector<ReflectionProbeConversion> m_ReflectionProbeConversions;
 		// The cubes at a new ReflectionProbeResolution while they are filled (null otherwise): made by the first gather with a
@@ -3482,6 +3529,18 @@ namespace Strata
 		// ...and the near probes, used this frame (GIFieldConstants::NearSize.w): the field forms' near twins (PipelineKey::NearProbes).
 		bool m_NearFieldFrame = false;
 		std::array<nvrhi::ITexture*, 12> m_BoundGITextures = {};
+		// Ray tracing (SceneRendererRayTracing.cpp): made by the first frame that traces, let go by the first that does not.
+		Scope<RayTracingScene> m_RayTracingScene;
+		// Kept until the renderer goes: every pipeline that traces is made with its layout.
+		Ref<const RayTracingPrograms> m_RayTracingPrograms;
+		nvrhi::BindingLayoutHandle m_RayQueryLayout;
+		nvrhi::ComputePipelineHandle m_RayQueryPipeline;
+		nvrhi::ComputePipelineHandle m_RayQueryFieldPipeline; // Of frames that join global illumination's field
+		nvrhi::ComputePipelineHandle m_RayQueryNearFieldPipeline; // ...and read its near probes
+		nvrhi::BufferHandle m_RayQueryInputs;
+		nvrhi::BufferHandle m_RayQueryResults;
+		bool m_RayTracingFrame = false; // The frame has the scene ready to trace
+		uint32_t m_RayTracingPause = 0; // Frames without rays before a scene that could not be made is tried again
 	};
 
 }

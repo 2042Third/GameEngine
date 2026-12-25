@@ -319,6 +319,7 @@ namespace Strata
 				{ "localShadowCasters", stats.LocalShadowCasters },
 				{ "reflectionProbes", stats.ReflectionProbes },
 				{ "reflectionProbesPending", stats.ReflectionProbesPending },
+				{ "roomLights", stats.RoomLights },
 				{ "rooms", stats.Rooms },
 				{ "culledProxies", stats.CulledInstances },
 				{ "instancesPerLod", std::move(lods) },
@@ -1013,6 +1014,7 @@ namespace Strata
 			"GPU.Opaque (with the sky), GPU.Transparent, GPU.EffectsSimulate (the particles' simulation), GPU.Effects (particles: sorting, lighting), GPU.EffectsDraw (the particles' draw), "
 			"GPU.TAA (motion vectors' history and temporal anti-aliasing), GPU.MotionBlur, GPU.DepthOfField, GPU.Post, "
 			"GPU.Overlays, GPU.Decals (the decals' cluster lists, in frames with decals in view), GPU.RayStructures (the ray tracing structures a frame builds), "
+			"GPU.RayScene (the scene as rays meet it, in frames that trace), GPU.RayQueries (rays traced for tests and tools), "
 			"GPU.UI (the game UI), GPU.ImGui) and boundBy: gpu when the GPU's median busy time takes at least 90% of the median frame interval and exceeds "
 			"the CPU's frame time, cpu when the CPU's does, capped when neither does (vsync or a frame-rate cap sets the pace), unknown without GPU "
 			"times. renderStats is the viewport's latest frame (null while it renders none): quality (the Graphics Quality it drew with, as "
@@ -1030,7 +1032,8 @@ namespace Strata
 			"rect lights in view, which ask for a shadow), localShadowLights (those given one: Graphics Quality's MaxShadowedLocalLights and the atlas "
 			"decide), localShadowFading (those fading the shadow they lost out), localShadowViewsDrawn (their shadow views drawn: none while nothing reaching them changed), localShadowViewsPending, "
 			"localShadowCasters, reflectionProbes (reflection probes the view shaded with), reflectionProbesPending (in view, their capture "
-			"still loading or waiting to be converted), rooms (the rooms, reflection probes with Room on, tested for every pixel to keep the haze and "
+			"still loading or waiting to be converted), roomLights (of reflectionProbes, the rooms whose walls each take their own light, from a baked "
+			"RoomLight), rooms (the rooms, reflection probes with Room on, tested for every pixel to keep the haze and "
 			"fog out: at most 32, 0 in clear air), culledProxies, "
 			"sizeCulledProxies (in view but below a pixel), instancesPerLod, lights, areaLights (of lights, the rect lights), areaLightShading (the forward passes used "
 			"the shaders that shade rect lights, a little costlier: the scene has a rect light, lit or not, in view or not), areaShadowMasks (the shadowed rect lights whose shadows opaque surfaces took from "

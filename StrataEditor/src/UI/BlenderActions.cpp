@@ -1,6 +1,7 @@
 #include "UI/BlenderActions.h"
 
 #include "Editor/Blender/BlenderBridge.h"
+#include "Editor/ClipMotion.h"
 #include "Editor/ClipPlayback.h"
 #include "Editor/EditorContext.h"
 #include "Editor/ModelClipEdit.h"
@@ -9,6 +10,7 @@
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/Theme.h"
+#include "UI/UseForMovement.h"
 #include "UI/Widgets.h"
 
 #include <Strata/Animation/AnimationComponents.h>
@@ -114,8 +116,11 @@ namespace Strata::BlenderActions
 	void LinkOwnFile(EditorContext& context, EditorShell& shell, AssetHandle model)
 	{
 		const std::optional<std::filesystem::path> file = FileDialogs::OpenFile({ { "Blender File", "blend" } }, context.GetAssetManager()->GetAbsolutePath(model).parent_path());
-		if (file)
-			shell.RunCommand("blender.link", { { "asset", UUIDToJson(model) }, { "blend", FileSystem::ToUTF8(*file) } });
+		if (!file)
+			return;
+		// What the file has that the model does not is said, and brought in, there.
+		shell.ShowAsset(model);
+		shell.RunCommand("blender.link", { { "asset", UUIDToJson(model) }, { "blend", FileSystem::ToUTF8(*file) } });
 	}
 
 	void ShowInFolder(const std::filesystem::path& file)
@@ -191,6 +196,13 @@ namespace Strata::BlenderActions
 				shell.RunCommand("blender.edit", { { "asset", UUIDToJson(clip) }, { "detach", true } });
 			if (own.empty())
 				UI::ItemTooltip(fmt::format("{} will no longer follow {}", metadata->Name, sourceMetadata ? sourceMetadata->Name : key));
+		}
+		if (metadata->Type == AssetType::AnimationClip)
+		{
+			// Always there, so that the menu does not grow under the mouse once the clip is loaded.
+			const std::optional<ClipMotion> motion = ClipMotion::Find(*assets, clip);
+			if (Item(probe, "UseForMovement", "Use for Movement", !motion ? "The clip still loads" : motion->Facts ? "" : UseForMovement::GetTooltip(motion->Reason), UseForMovement::GetTooltip({})))
+				shell.ShowUseForMovement({ clip });
 		}
 		if (Item(probe, "NewAnimation", seconds ? "New Animation from This Pose..." : "New Animation from Its First Pose...", unavailable))
 			shell.ShowNewAnimationDialog(model, clip, seconds.value_or(0.0f));
@@ -301,6 +313,7 @@ namespace Strata::BlenderActions
 		// A copy of what is chosen: running it changes the notes.
 		std::optional<BlenderNote::Button> chosen;
 		AssetHandle toggled = UUID::Null(); // A clip to play or stop
+		std::vector<AssetHandle> used;      // Clips to move with
 		for (const BlenderNote& note : notes)
 		{
 			if (!unused && note.ID == "unused")
@@ -315,6 +328,18 @@ namespace Strata::BlenderActions
 			ImGui::PopTextWrapPos();
 			UI::ItemProbe::Record(fmt::format("{}.{}", probe, note.ID), true, 0, note.Text);
 			bool first = true;
+			UseForMovement::Stepping stepping;
+			if (note.ID == "unused")
+				stepping = UseForMovement::FindStepping(context, model, context.GetBlenderBridge().GetUnusedClips(context, model));
+			const bool canMove = !stepping.Clips.empty();
+			if (canMove || !stepping.Reason.empty())
+			{
+				const std::string id = fmt::format("{}.{}.use", probe, note.ID);
+				if (UI::DialogButton(id.c_str(), "Use for Movement", canMove, canMove))
+					used = stepping.Clips;
+				UI::ItemTooltip(UseForMovement::GetTooltip(stepping.Reason));
+				first = false;
+			}
 			for (const BlenderNote::Button& button : note.Buttons)
 			{
 				if (!first)
@@ -326,7 +351,7 @@ namespace Strata::BlenderActions
 				{
 					const AssetHandle clip = UUIDFromJson(button.Parameters.value("clip", nlohmann::json())).value_or(UUID::Null());
 					const std::string label = IsPlaying(context, clip) ? fmt::format("Stop{}", button.Label.substr(std::min(button.Label.find(' '), button.Label.size()))) : button.Label;
-					if (UI::DialogButton(id.c_str(), label.c_str(), button.Primary, !context.IsPlaying()))
+					if (UI::DialogButton(id.c_str(), label.c_str(), button.Primary && !canMove, !context.IsPlaying()))
 						toggled = clip;
 					UI::ItemTooltip(context.IsPlaying() ? "Stop the game first" : button.Tooltip);
 					continue;
@@ -341,6 +366,8 @@ namespace Strata::BlenderActions
 		}
 		if (toggled.IsValid())
 			TogglePlay(context, shell, toggled);
+		if (!used.empty())
+			shell.ShowUseForMovement(std::move(used));
 		if (!chosen)
 			return {};
 		shell.RunCommand(chosen->Command, chosen->Parameters);

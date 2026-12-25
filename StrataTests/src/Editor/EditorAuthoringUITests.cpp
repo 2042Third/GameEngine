@@ -1966,6 +1966,20 @@ TEST_SUITE("Editor.UI.Inspector")
 		REQUIRE(lastCommand());
 		CHECK(lastCommand()->Command == "lighting.bakeProbes");
 		CHECK(lastCommand()->Parameters == nlohmann::json { { "entities", nlohmann::json::array({ probe }) } });
+		// A baked room without its light by place (a bake made before 0.11) says to bake it again; an open probe, a room never
+		// baked and one baked since do not.
+		const auto setProbe = [&](const nlohmann::json& values)
+		{
+			editor.Run("component.set", { { "entity", probe }, { "component", "ReflectionProbe" }, { "values", values } });
+			editor.Frames(2);
+			return UI::ItemProbe::Find("Inspector.ReflectionProbe.Stale").has_value();
+		};
+		const nlohmann::json texture = UUIDToJson(BuiltinAssets::BlockoutGridTexture);
+		CHECK_FALSE(setProbe({ { "Room", true } }));
+		CHECK(setProbe({ { "Capture", texture } }));
+		CHECK(editor.ProbeText("Inspector.ReflectionProbe.Stale") == "Baked before 0.11: bake again");
+		CHECK_FALSE(setProbe({ { "RoomLight", texture } }));
+		CHECK_FALSE(setProbe({ { "RoomLight", nullptr }, { "Room", false } }));
 		// Fit to Room (lighting.fitProbe: here no room surrounds it, so it fails, changes nothing and bakes nothing).
 		const size_t beforeFit = editor.UndoPosition();
 		REQUIRE(editor.Click("Inspector.ReflectionProbe.Fit"));

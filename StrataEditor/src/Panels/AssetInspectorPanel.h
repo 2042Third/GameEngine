@@ -123,7 +123,6 @@ namespace Strata
 		MaterialEditor m_MaterialEditor;
 		ParticleSystemEditor m_EffectEditor;
 		AnimationAssetViews m_AnimationViews;
-		UseForMovementButton m_UseForMovement;
 		AudioPreview m_AudioPreview;
 		AssetHandle m_Shown = UUID::Null(); // The asset drawn last: the preview voice stops when another one is inspected
 
