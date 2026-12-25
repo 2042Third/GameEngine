@@ -200,6 +200,8 @@ Without a Blender that Strata can use (4.5 or newer), export the clip by hand:
   for Pose Mode, pose the bones and delete that action.
 - **... is no longer in the Blender file; Strata keeps it:** remove the clip here too, or keep it.
 - **Blender was closed before ... was saved:** open it again, or forget the clip.
+- **The rest pose of the model's bones moved, and 14 of its 14 clips changed with it:** the model was exported over its own
+  file. See [above](#if-you-already-exported-over-the-model).
 - **X.blend is gone:** the clips stay. **Make It Again** writes a new file from the model and your clips. If you moved the
   file, choose **Use My .blend...** and then **Bring In** what differs.
 

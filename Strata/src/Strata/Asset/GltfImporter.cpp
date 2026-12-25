@@ -5,6 +5,7 @@
 #include "Strata/Asset/BuiltinAssets.h"
 #include "Strata/Asset/ModelClipFiles.h"
 #include "Strata/Asset/PartNumbers.h"
+#include "Strata/Asset/RestPoseCheck.h"
 #include "Strata/Asset/TextureImporter.h"
 #include "Strata/Core/FileSystem.h"
 #include "Strata/Core/JsonUtils.h"
@@ -419,11 +420,37 @@ namespace Strata
 					return false;
 				m_Result.Details = m_Parts->GetDetails();
 				m_Result.PartNumbers = m_Parts->GetTable();
+#if ST_WITH_ANIMATION
+				if (m_Skeleton)
+					CheckRestPose();
+#endif
 
 				for (const std::string& feature : m_SkippedFeatures)
 					m_Result.Warnings.push_back(fmt::format("Not imported: {}", feature));
 				return true;
 			}
+
+#if ST_WITH_ANIMATION
+			// Whether the bones are in the pose they were in (RestPoseCheck).
+			void CheckRestPose()
+			{
+				std::vector<RestPoseCheck::ModelClip> clips;
+				for (const auto& [key, clip] : m_OwnClips)
+					clips.push_back({ key, clip.get() });
+				RestPoseCheck::Import import;
+				import.Joints = m_Skeleton.get();
+				import.Scale = m_Settings.Scale;
+				import.Generator = m_Data->asset.generator ? m_Data->asset.generator : "";
+				import.Clips = clips;
+				import.Last = m_Context.LastDetails && m_Context.LastDetails->is_object() ? JsonUtils::Find(*m_Context.LastDetails, "RestPose") : nullptr;
+				import.ReadLastSubAsset = m_Context.ReadLastSubAsset;
+				import.Accept = m_Context.SameFileRequested;
+				std::string warning;
+				m_Result.Details["RestPose"] = RestPoseCheck::Run(import, warning);
+				if (!warning.empty())
+					m_Result.Warnings.push_back(std::move(warning));
+			}
+#endif
 
 			// Only the clips (AssetImporter::ImportCompanions).
 			bool RunClips(std::string* outError)
@@ -1987,6 +2014,8 @@ namespace Strata
 					subAsset.Name = clip.Listed->Name;
 					subAsset.Type = AssetType::AnimationClip;
 					subAsset.Data = clip.Clip->Serialize();
+					if (clip.Origin == ModelClipOrigin::Model)
+						m_OwnClips.emplace_back(subAsset.Key, clip.Clip);
 					m_Result.SubAssets.push_back(std::move(subAsset));
 					if (clip.Origin != ModelClipOrigin::Model)
 						origins[StringUtils::MakeValidUTF8(clip.Listed->Key)] = ModelClipOriginToString(clip.Origin);
@@ -2585,6 +2614,7 @@ namespace Strata
 #if ST_WITH_ANIMATION
 			AssetHandle m_DefaultClip = UUID::Null(); // What the model's animator plays
 			Ref<Skeleton> m_Skeleton;
+			std::vector<std::pair<std::string, Ref<AnimationClip>>> m_OwnClips; // Of the model's own animations, by their sub-assets' keys
 #endif
 		};
 

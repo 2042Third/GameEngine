@@ -88,7 +88,9 @@ Two things go wrong when a character such as the Third-Person sample's robot goe
 Blender starts with, and comes back over its own file:
 
 - **The animations it had come back wrong.** Blender's import guesses a new rest pose for the bones. The character then
-  sinks into the ground and holds its arms out, in every clip, also those you never touched.
+  sinks into the ground and holds its arms out, in every clip, also those you never touched. The model's Asset tab warns
+  that **the rest pose of the model's bones moved**, until the original file is back. If you moved the bones yourself, in the
+  file the model was made from, its clips follow the new pose and nothing is wrong: press **Reimport**, and the warning goes.
 - **Its parts could swap places** (a hand where the foot was) before Strata 0.11.0, since Blender writes the meshes in an
   order of its own. Now they are found by name. Strata cannot do that for a file that was replaced before the project had
   imported it: open the project with the original once, before you export over it.
