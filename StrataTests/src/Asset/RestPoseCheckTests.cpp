@@ -238,6 +238,28 @@ TEST_SUITE("Asset.RestPoseCheck")
 		CHECK_FALSE(project.Replace(Damage(original, 0.465f)).empty());
 	}
 
+	TEST_CASE("Clips that only an earlier file had are not compared")
+	{
+		ScopedJobSystem jobs;
+		const nlohmann::json original = WrittenBy(Tests::CreateSkinnedArmDocument(), "FBX2glTF");
+		ArmProject project("RestPoseEarlierClips", original);
+		// Clips a person added, which bring the bent arm back to the same places as the straight one.
+		nlohmann::json damaged = WrittenBy(Damage(original), c_Blender);
+		for (int index = 0; index < 5; index++)
+		{
+			nlohmann::json clip = original["animations"][0];
+			clip["name"] = "Added " + std::to_string(index);
+			damaged["animations"].push_back(clip);
+		}
+		CHECK(project.Replace(damaged).find("2 of its 2 clips") != std::string::npos);
+		// Replaced while the project is closed: what was stored of the clips that are gone stays in the cache.
+		project.Write(original);
+		project.Open();
+		CHECK(project.GetWarning().empty());
+		REQUIRE(FileSystem::Exists(project.Root / ".strata" / "Cache" / (DeriveSubAssetHandle(project.Model, "Animation/Added 0").ToString() + ".bin")));
+		CHECK(project.Replace(damaged).find("2 of its 2 clips") != std::string::npos);
+	}
+
 	TEST_CASE("Other changes of the bones do not warn")
 	{
 		ScopedJobSystem jobs;
@@ -299,8 +321,10 @@ TEST_SUITE("Asset.RestPoseCheck")
 		const nlohmann::json notes[] = { nullptr, 3, { { "Joints", 1 } }, { { "Joints", { { "Elbow", { 1, 2 } }, { "Wrist", { "a", 0, 0 } } } }, { "Scale", "x" } },
 			{ { "Joints", { { "Elbow", { 0, 0, 0 } }, { "Wrist", { 0, 0, 0 } } } }, { "Scale", 0 } },
 			// The joints as they were, so that the pose is another one, and nothing to compare the clips by.
-			{ { "Joints", { { "Shoulder", { 0, 0, 0 } }, { "Elbow", { 0, 1, 0 } }, { "Wrist", { 0, 2, 0 } } } }, { "Scale", 0 }, { "Generator", c_Blender } },
-			{ { "Joints", { { "Shoulder", { 0, 0, 0 } }, { "Elbow", { 0, 1, 0 } }, { "Wrist", { 0, 2, 0 } } } }, { "Scale", -1 }, { "Generator", c_Blender } } };
+			{ { "Joints", { { "Shoulder", { 0, 0, 0 } }, { "Elbow", { 0, 1, 0 } }, { "Wrist", { 0, 2, 0 } } } }, { "Scale", 0 }, { "Generator", c_Blender },
+				{ "Clips", { "Animation/Wave" } } },
+			{ { "Joints", { { "Shoulder", { 0, 0, 0 } }, { "Elbow", { 0, 1, 0 } }, { "Wrist", { 0, 2, 0 } } } }, { "Scale", -1 }, { "Generator", c_Blender },
+				{ "Clips", { "Animation/Wave", 3 } } } };
 		for (const nlohmann::json& note : notes)
 		{
 			CAPTURE(note.dump());

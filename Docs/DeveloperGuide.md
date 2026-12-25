@@ -2067,12 +2067,12 @@ registration (and the tests'), and any a module registers. They hold for every p
   Not covered: the skins of a mesh that several skins draw ("Mesh/3/Skin/1"), clips that share a name, and a part renamed in
   an export that also reorders the file (it is a new part).
 - **Rest poses** (`Asset/RestPoseCheck`, `Asset.RestPoseCheck`): importing a model into Blender can guess a new rest pose, and
-  exporting it over its file then breaks every clip. The import record keeps where the joints were; a file by Blender whose
-  joints stand differently towards each other (not the whole moved, turned or scaled) and more than half of whose clips
-  play differently than the ones stored last warns, naming Blender's import option. The noted pose stays the old one until
-  it is back or the import of the unchanged file is asked for again (`ImportContext::SameFileRequested`: Reimport and
-  `asset.reimport`, never an import that only replaces one that was asked for). Without clips
-  to compare, only a file by Blender in the place of another program's warns.
+  exporting it over its file then breaks every clip. The import record keeps where the joints were and which clips there
+  were; a file by Blender whose joints stand differently towards each other (not the whole moved, turned or scaled) and
+  more than half of whose clips play differently than the ones stored last warns, naming Blender's import option. The
+  noted pose stays the old one until it is back or the import of the unchanged file is asked for again
+  (`ImportContext::SameFileRequested`: Reimport and `asset.reimport`, never an import that only replaces one that was
+  asked for). Without clips to compare, only a file by Blender in the place of another program's warns.
 - **Clips beside a model** (`Asset/ModelClipFiles.h`, `GltfImporter`): `<model file>.stkeys` holds what was made for a
   model outside its own file: keys from Blender (a small `.glb` per clip), mirrored clips, names given in Strata, and which
   versions were removed. It cannot be made again from the model, so it is committed with it. A clip has three names: `Key`

@@ -129,6 +129,9 @@ namespace Strata
 		nlohmann::json& joints = now["Joints"] = nlohmann::json::object();
 		for (const auto& [name, position] : rest)
 			joints[name] = { position.x, position.y, position.z };
+		nlohmann::json& keys = now["Clips"] = nlohmann::json::array();
+		for (const ModelClip& clip : import.Clips)
+			keys.push_back(clip.Key);
 
 		// The pose the model had; damaged notes read as none.
 		JointPositions last;
@@ -160,8 +163,12 @@ namespace Strata
 			const Ref<Skeleton> lastSkeleton = ReadLast<Skeleton>(import, "Skeleton");
 			const float lastScale = JsonUtils::GetFloat(*import.Last, "Scale", 1.0f);
 			const float distance = c_Tolerance * Measure(last);
+			// Only the clips that file had: the stored form of one that went with an earlier file may still be there.
+			const nlohmann::json* lastKeys = JsonUtils::Find(*import.Last, "Clips");
 			for (const ModelClip& clip : import.Clips)
 			{
+				if (!lastKeys || !lastKeys->is_array() || std::ranges::find(*lastKeys, nlohmann::json(clip.Key)) == lastKeys->end())
+					continue;
 				const Ref<AnimationClip> lastClip = lastSkeleton && lastScale > 0.0f ? ReadLast<AnimationClip>(import, clip.Key) : nullptr;
 				if (!lastClip)
 					continue;
