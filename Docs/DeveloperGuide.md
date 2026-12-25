@@ -4650,6 +4650,9 @@ the simulation, the renderer, the editor and scripts build on.
   target: under 0.5 ms of `GPU.EffectsSimulate`, `GPU.Effects` and `GPU.EffectsDraw` together; most of it is the sort
   and lighting passes' fixed cost, which a frame with one particle pays too), and `StrataEditor.Showcase` checks that
   the three effects play at dusk in the game.
+- **Judging and changing effects.** An effect is judged playing, with TAA on and off, and never needs accumulation over
+  frames to look right. The Showcase's effects and flipbooks come only from their generators, never from hand edits of
+  the documents.
 - **Tests:** `StrataTests/src/VFX/` (suites `VFX.*`, shard `VFX`; corruption sweeps in `VFX.Asset.Sweep`); the fixtures
   in `VFX/ParticleFixtures.h` (an effect using every module and value kind, a pool filled on the CPU in the GPU layouts
   for renderer tests) are shared by the VFX tests.
