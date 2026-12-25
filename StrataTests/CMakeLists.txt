@@ -1376,12 +1376,17 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DCOMMANDS=${CMAKE_CURRENT_SOURCE_DIR}/Editor/FirstPersonCommands.json.in"
 			"-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/Samples/FirstPerson/$<CONFIG>"
 			"-DEXECUTABLE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
-			"-DEDITOR_EXPECT=FirstPerson: main menu ready|FirstPerson: settings open|FirstPerson: starting the game|FirstPerson: the player is ready|FirstPerson: picked up Crate 2|FirstPerson: dropped Crate 2|FirstPerson: dropped Crate (the scripts were reloaded)|FirstPerson: threw Crate|FirstPerson: Door is locked|FirstPerson: Lever is on|FirstPerson: Door is unlocked|FirstPerson: Door opens|FirstPerson: Lever is off|FirstPerson: respawned (2)|FirstPerson: paused|FirstPerson: settings saved|FirstPerson: Mouse/Left is already Throw's|FirstPerson: Jump bound to Key/F|FirstPerson: controls reset|FirstPerson: resumed|FirstPerson: restart|FirstPerson: back to the main menu|FirstPerson: game saved|FirstPerson: continuing the game|FirstPerson: the saved game goes on|FirstPerson: demo starts|FirstPerson: demo over|FirstPerson: the player's camera takes over from Main Camera"
-			"-DGAME_EXPECT=Loaded script module 'FirstPersonScripts'|FirstPerson: main menu ready|FirstPerson: demo starts|FirstPerson: the player is ready|FirstPerson: Lever is on|FirstPerson: Door is unlocked|FirstPerson: Door opens|FirstPerson: demo over"
+			"-DEDITOR_EXPECT=FirstPerson: main menu ready|FirstPerson: settings open|FirstPerson: starting the game|FirstPerson: the player is ready|FirstPerson: picked up Crate 2|FirstPerson: dropped Crate 2|FirstPerson: dropped Crate (the scripts were reloaded)|FirstPerson: threw Crate|FirstPerson: Door is locked|FirstPerson: Lever is on|FirstPerson: Door is unlocked|FirstPerson: Door opens|FirstPerson: Lever is off|FirstPerson: respawned (2)|FirstPerson: paused|FirstPerson: settings saved|FirstPerson: Mouse/Left is already Throw's|FirstPerson: Jump bound to Key/F|FirstPerson: controls reset|FirstPerson: resumed|FirstPerson: restart|FirstPerson: back to the main menu|FirstPerson: game saved|FirstPerson: continuing the game|FirstPerson: the saved game goes on|FirstPerson: back to the last save|FirstPerson: demo starts|FirstPerson: demo over|FirstPerson: the player's camera takes over from Main Camera|FirstPerson: the saved game cannot go on|FirstPerson: nothing is saved in a scene that has no file yet|FirstPerson: Save Game finds no player"
+			"-DGAME_EXPECT=Loaded script module 'FirstPersonScripts'|FirstPerson: the saved game cannot be opened|FirstPerson: main menu ready|FirstPerson: demo starts|FirstPerson: the player is ready|FirstPerson: Lever is on|FirstPerson: Door is unlocked|FirstPerson: Door opens|FirstPerson: demo over"
 			# The demo starts after 10 seconds in the main menu and takes about 15.
 			"-DGAME_FRAMES=2400"
-			# A fresh copy has never built its scripts: opening its scene says so, and play.start builds them.
-			"-DALLOWED_MESSAGES=\\[warning\\] App: The scripts of 'FirstPerson' are not built yet"
+			# The exported games find a save that is none (a damaged file): the menu says so, and the demo leaves it as it is.
+			"-DGAME_SAVES=${CMAKE_CURRENT_SOURCE_DIR}/Editor/FirstPersonSaves"
+			# A fresh copy has never built its scripts: opening its scene says so, and play.start builds them. The commands
+			# continue a save whose level was deleted, save in a scene without a file and play one without a player; the games
+			# find the damaged save.
+			"-DALLOWED_MESSAGES=\\[warning\\] App: The scripts of 'FirstPerson' are not built yet|FirstPerson: the saved game cannot be opened"
+			"-DEDITOR_ALLOWED_MESSAGES=LoadScene [(]called by script 'MainMenu' on entity 'Main Menu'[)]: asset [0-9A-F]+ is not a scene|FirstPerson: the saved game cannot go on|FirstPerson: nothing is saved in a scene that has no file yet|FirstPerson: Save Game finds no player"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/SampleProject.cmake")
 	set_tests_properties(StrataEditor.FirstPerson PROPERTIES LABELS "package" TIMEOUT 1800 RESOURCE_LOCK toolchain FIXTURES_SETUP StrataFirstPersonExport)
 	# The exported game in a window for three seconds: its main menu in the lamp-lit room; the perf log shows the menu's UI (its

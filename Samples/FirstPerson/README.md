@@ -9,7 +9,7 @@ agent made it through the editor alone, the way
 [`strata-make-a-game`](https://github.com/2042Third/GameEngine/blob/main/.claude/skills/strata-make-a-game/SKILL.md)
 describes, so that a game does not have to begin by writing its controller and menus again.
 
-![The main menu, with a game to continue, in the room lit by its lamp and the window](Screenshots/MainMenu.png)
+![The room, lit by its lamp and the window](Screenshots/Room.png)
 
 ## What it shows
 
@@ -23,7 +23,7 @@ describes, so that a game does not have to begin by writing its controller and m
 | A Room Probe: the room's reflection probe fitted to its walls and baked (`lighting.addRoomProbe`), so the inside is lit by the room and not the open sky ([Lighting](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Lighting.md)) | `Scenes/Level.stscene` (`Room Probe`), `Lighting/Level/`; the main menu's copy of the room, `Lighting/MainMenu/` |
 | A point light that casts shadows inside a fixture that does not, and a sun through the window | `Scenes/Level.stscene` (`Lamp`, `Lamp Light`) |
 | Menus as prefabs: main, pause and settings, each a canvas with its script; the pause and main menus find the settings menu by name, so any scene that has the prefabs has working menus ([Prefabs](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Prefabs.md), [Game UI](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/GameUI.md)) | `Prefabs/Menus/`, `Scripts/MainMenu.cpp`, `Scripts/PauseMenu.cpp`, `Scripts/SettingsMenu.cpp` |
-| Saving ([Saving and settings](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Saving.md)): the level, the player's place and view, where they respawn, the door, the lever and every entity tagged "Saved" (the crates and barrels: moved, or gone) in one save file, written at the save point in the room and when the player leaves through the pause menu; the main menu's Continue loads the level and puts it back, and a new game asks before it may overwrite the save | `Scripts/SaveGame.cpp`, `Scripts/SavePoint.cpp`, `Prefabs/SaveGame.stprefab`, `Prefabs/SavePoint.stprefab` |
+| Saving ([Saving and settings](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Saving.md)): the level, the player's place and view, where they respawn, the door, the lever and every entity tagged "Saved" (the crates and barrels: moved, or gone) in one save file, written at the save point in the room and when the player leaves through the pause menu; the main menu's Continue loads the level and puts it back, the pause menu's Restart goes back to it, and a new game asks first when there is a save | `Scripts/SaveGame.cpp`, `Scripts/SavePoint.cpp`, `Prefabs/SaveGame.stprefab`, `Prefabs/SavePoint.stprefab` |
 | Settings: the Graphics preset (one toggle group, drawn as round radio buttons: Recommended, what the game chose for the player's graphics card (Default in the editor, which draws the project's quality), or Low to Ultra; `Graphics::SetPreset` and `Graphics::Reset`, kept with `Graphics::Save`; [Graphics options](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Scripting.md#graphics-options)), the master volume and the sensitivities with their values beside the sliders, and inverted look, in a save file ([Saving the game](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Scripting.md#saving-the-game)) | `Scripts/SettingsMenu.cpp`, `Scripts/FirstPerson.cpp` |
 | Rebinding: Jump, Run, Interact and Throw take the next key or mouse button (`Input::BeginBindingCapture`) while their gamepad bindings stay, saved for the next run (`Input::SaveBindings`); Esc, the gamepad's B or Start cancel, and a control another action uses is refused with its name; Reset controls restores the project's | `Scripts/SettingsMenu.cpp` |
 | A pause menu at time scale 0 with the cursor released (Esc, Start or B back out one step), Restart, Main Menu and Quit; two scenes switched with `Game::LoadScene` | `Scripts/PauseMenu.cpp`, `Scenes/` |
@@ -56,10 +56,12 @@ In the launcher, Open Sample > First Person Kit makes a copy of it: type your ga
 exported game and its saves folder get, and choose the folder it goes into (or `project.openSample {"sample":
 "FirstPerson", "directory": "<new folder>", "name": "<Game>"}`). Project Settings > Game > Rename... changes the name
 later. The main menu writes the game's own title: Project Settings > Game > Title, or the project's name while that is
-empty (clear the `Title` field of its Main Menu script to write a text or put a logo there yourself). The exported game's
+empty (it replaces the prefab's "Your Game"; write any other text into `Title` and that stays). The exported game's
 icon is Project Settings > Game > Icon.
 Press Play, which builds the scripts first. The game starts in the main menu; to start in the level, open
 `Scenes/Level.stscene` and press Play.
+
+![The main menu, with a game to continue](Screenshots/MainMenu.png)
 
 ## What to take for your game
 
@@ -70,19 +72,25 @@ at it.
 | Prefab | Put it in | Set | What it needs |
 | --- | --- | --- | --- |
 | `Prefabs/Player` | Every level | Nothing; `WalkSpeed` and the like to taste | The Gameplay input actions, the layers Player and Held |
-| `Prefabs/HUD` | Every level where you want to restyle it; without one the Player brings its own (`HudPrefab`; clear it for no HUD) | Nothing | Nothing. Any script shows a message with `HUD::Find()->ShowMessage("...")` |
-| `Prefabs/SaveGame` | Every level that can be saved | Nothing; `SaveOnLeave` off to save only at save points | A player named "Player" (or its `Player` field) |
-| `Prefabs/SavePoint` | Where walking in should save; scale it to the place | `SetsRespawn` off to keep the old respawn place | A Save Game in the level |
+| `Prefabs/HUD` | Every level where you want to restyle it; without one the Player brings its own (`HudPrefab`; clear it for no HUD) | Nothing | Nothing. Any script shows a message: `if (HUD* hud = HUD::Find()) hud->ShowMessage("...");` |
+| `Prefabs/SaveGame` | Every level that can be saved | Nothing; `SaveOnLeave` off to save only at save points | The kit's player, or one of your own named "Player" (or set in its `Player` field) |
+| `Prefabs/SavePoint` | Where walking in should save; scale it to the place (nothing shows in the game: select it in the Hierarchy to see its box) | `SetsRespawn` off to keep the old respawn place | A Save Game in the level |
 | `Prefabs/Menus/PauseMenu` | Every level | `MainMenuScene`: your main menu's scene | A Settings Menu in the same scene; the Pause action |
 | `Prefabs/Menus/SettingsMenu` | Every scene with a pause or main menu | Nothing | Its name, "Settings Menu": the other two find it by it |
-| `Prefabs/Menus/MainMenu` | A scene of its own, your project's start scene | `FirstScene`: your first level | A Settings Menu in the same scene |
+| `Prefabs/Menus/MainMenu` | A scene of its own, your project's start scene (**Project Settings > Game**) | `FirstScene`: your first level | A Settings Menu in the same scene |
 | `Prefabs/Door`, `Prefabs/Lever` | Where you like | A lever's `Door`: the door it unlocks | Nothing |
 
 **What a save keeps.** Give anything whose place matters the tag `Saved` (**Add Component > Tag**): a crate comes back
-where it was left, and what was destroyed stays gone. Doors and levers have the tag already. Only things placed in the
+where it was left, and what was destroyed stays gone. Doors and levers have the tag already. An entity has one tag: when yours
+carry another, put that one into the Save Game's `SavedTag` (on the doors and levers too). Only things placed in the
 scene are kept, not what a script spawned. Values of your own (health, keys) are two lines in `Scripts/SaveGame.cpp`: one
-in `Save`, one in `Restore`. There is one save, "Progress"; **Restart** in the pause menu starts the level as it was made,
-and the save stays until the next one is written.
+in `Save`, one in `Restore`. `TimesSaved` and `BeganFromSave` in the Inspector are for looking at while the game runs.
+
+**One save, one level.** There is one save, "Progress", of the level the player is in. A door to another level is a script
+of yours that calls `Game::LoadScene`; the next save is then of that level, and a level the player comes back to starts as
+it was made. **Restart** in the pause menu reads **Back to Last Save** once this play of the level is in the save, and goes
+back to it: the progress stays. Before that it starts the level as it was made. When the game cannot be saved as the player
+leaves, the pause menu says so and leaves only when they press again.
 
 **Into a project you already have.** Close the editor, then copy from the kit into the same places of your project:
 `Scripts/` (all of it: the scripts use each other, and one you place nowhere does nothing; keep your own
@@ -105,11 +113,11 @@ without touching the jamb. Put it on the floor in the middle of the opening: its
 stops early touches something: with the game playing, its Hinge Joint in the Inspector
 names what holds it, below the Break button; a click on that selects it.
 
-The menus' panels start hidden, so the scenes do not show them while you edit. To see and restyle one, open its prefab
-(or select it in a scene), tick **Active** on `Settings Panel` (or `Pause Panel`, `Main Panel`) in the Inspector, and
-untick it again before you save.
-
-![The settings menu](Screenshots/Settings.png)
+To see the menus and the HUD while you edit, turn on **Game UI** in the Scene view's toolbar. The settings and pause menus'
+panels start hidden: to restyle one, open its prefab (or select it in a scene), tick **Active** on `Settings Panel` (or
+`Pause Panel`) in the Inspector, and untick it again before you save. The HUD prefab's texts and the main menu's `Notice`
+and `Go Back` are there to style: the game shows them when they are needed. A title too long for its box is written
+smaller.
 
 ## How it was made
 
@@ -127,8 +135,8 @@ with `entity.copy` and `entity.paste` and baked again (`lighting.bakeProbes`).
 menus and the level with simulated input (walking, looking with the mouse and the gamepad, jumping, picking up and
 throwing, a hot reload while carrying, the lever and the door both ways, respawning, pausing, the settings and
 rebinding, the demo; saving at the save point and by leaving, continuing with the player, the crate, the door and the
-lever as they were, and the question before a new game) and exports the game, whose demo then plays the level from its
-pack.
+lever as they were, Back to Last Save, the question before a new game, and what cannot be saved or continued) and
+exports the game, whose demo then plays the level from its pack.
 
 ## Credits
 

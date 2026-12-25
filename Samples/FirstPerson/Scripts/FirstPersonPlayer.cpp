@@ -131,8 +131,13 @@ void FirstPersonPlayer::Look(float deltaTime)
 		(StickDegreesPerSecond * settings.GamepadSensitivity * deltaTime);
 	// Mouse +Y is down the screen; the stick's +Y is pushed up. Both look up unless inverted.
 	Yaw -= mouse.x + stick.x;
-	Yaw = std::fmod(Yaw, 360.0f);
-	Pitch = std::clamp(Pitch + invert * (stick.y - mouse.y), -MaxPitch, MaxPitch);
+	SetView(Yaw, Pitch + invert * (stick.y - mouse.y));
+}
+
+void FirstPersonPlayer::SetView(float yaw, float pitch)
+{
+	Yaw = std::fmod(yaw, 360.0f);
+	Pitch = std::clamp(pitch, -MaxPitch, MaxPitch);
 	GetTransform().SetEulerAngles(glm::vec3(0.0f, glm::radians(Yaw), 0.0f));
 	if (Camera.IsValid())
 		Camera.GetTransform().SetEulerAngles(glm::vec3(glm::radians(Pitch), 0.0f, 0.0f));
@@ -352,8 +357,7 @@ void FirstPersonPlayer::Respawn()
 	GetEntity().GetCharacterController().Teleport(SpawnPosition);
 	m_Velocity = glm::vec3(0.0f);
 	GetEntity().GetCharacterController().Move(m_Velocity);
-	Yaw = SpawnYaw;
-	Pitch = 0.0f;
+	SetView(SpawnYaw, 0.0f);
 	Respawns++;
 	Log::Info("FirstPerson: respawned (", Respawns, ")");
 }
@@ -379,11 +383,17 @@ void FirstPersonPlayer::SetPrompt(const std::string& action, std::string_view co
 void FirstPersonPlayer::ShowPrompt()
 {
 	HUD* hud = HUD::Find();
-	// Null until the prefab has loaded: the next update asks again.
-	if (!hud && HudPrefab && !m_HudBrought && Scene::Instantiate(HudPrefab).IsValid())
+	if (!hud && HudPrefab && !m_HudBrought)
 	{
-		m_HudBrought = true;
-		hud = HUD::Find();
+		if (!Assets::IsLoaded(HudPrefab))
+		{
+			Assets::RequestLoad(HudPrefab); // The next update asks again
+		}
+		else if (Scene::Instantiate(HudPrefab).IsValid())
+		{
+			m_HudBrought = true;
+			hud = HUD::Find();
+		}
 	}
 	if (hud)
 		hud->SetPrompt(Prompt, m_Usable);

@@ -10,11 +10,36 @@ HUD* HUD::Find(Entity field)
 	return entity.IsValid() ? entity.GetScript<HUD>() : nullptr;
 }
 
-void HUD::OnUpdate(float deltaTime)
+void HUD::OnCreate()
+{
+	ClearSamples();
+}
+
+void HUD::OnReload()
+{
+	// The reload forgot how long the message still shows.
+	if (Message.IsValid())
+		Message.GetUI().SetText("");
+	m_Cleared = true;
+}
+
+void HUD::ClearSamples()
+{
+	if (m_Cleared)
+		return;
+	m_Cleared = true;
+	if (Hint.IsValid())
+		Hint.GetUI().SetText("");
+	if (Message.IsValid())
+		Message.GetUI().SetText("");
+}
+
+void HUD::OnUpdate(float)
 {
 	if (m_MessageLeft <= 0.0f)
 		return;
-	m_MessageLeft -= deltaTime;
+	// In real time: a message goes away behind the pause menu too.
+	m_MessageLeft -= Time::GetUnscaledDeltaTime();
 	if (m_MessageLeft <= 0.0f)
 	{
 		if (Message.IsValid())
@@ -26,6 +51,7 @@ void HUD::OnUpdate(float deltaTime)
 
 void HUD::SetPrompt(const std::string& text, bool usable)
 {
+	ClearSamples();
 	if (Hint.IsValid())
 		Hint.GetUI().SetText(text);
 	if (Crosshair.IsValid())
@@ -34,6 +60,7 @@ void HUD::SetPrompt(const std::string& text, bool usable)
 
 void HUD::ShowMessage(const std::string& text)
 {
+	ClearSamples();
 	LastMessage = text;
 	m_MessageLeft = MessageSeconds;
 	if (!Message.IsValid())

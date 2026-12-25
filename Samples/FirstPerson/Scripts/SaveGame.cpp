@@ -6,6 +6,7 @@
 #include "HUD.h"
 #include "Lever.h"
 
+#include <algorithm>
 #include <optional>
 #include <string_view>
 
@@ -23,6 +24,24 @@ namespace
 	{
 		return std::string(what) + " " + std::to_string(entity.GetID());
 	}
+
+	AssetHandle GetLevel(const SaveData& save)
+	{
+		return AssetHandle(static_cast<uint64_t>(save.GetInt("Level", 0)));
+	}
+
+	// The first entity with the kit's player script, whatever it is called.
+	Entity FindFirstPersonPlayer(const std::vector<Entity>& entities)
+	{
+		for (const Entity entity : entities)
+		{
+			if (entity.GetScript<FirstPersonPlayer>())
+				return entity;
+			if (const Entity found = FindFirstPersonPlayer(entity.GetChildren()); found.IsValid())
+				return found;
+		}
+		return Entity();
+	}
 }
 
 SaveGame* SaveGame::Find()
@@ -31,10 +50,13 @@ SaveGame* SaveGame::Find()
 	return entity.IsValid() ? entity.GetScript<SaveGame>() : nullptr;
 }
 
-bool SaveGame::HasSave()
+SaveGame::SaveState SaveGame::GetSaveState()
 {
 	SaveData save;
-	return save.Read(c_SaveFile);
+	if (save.Read(c_SaveFile))
+		return SaveState::Ready;
+	const std::vector<std::string> files = Game::ListSaveFiles();
+	return std::find(files.begin(), files.end(), c_SaveFile) != files.end() ? SaveState::Damaged : SaveState::None;
 }
 
 bool SaveGame::Continue()
@@ -42,8 +64,7 @@ bool SaveGame::Continue()
 	SaveData save;
 	if (!save.Read(c_SaveFile))
 		return false;
-	const AssetHandle level(static_cast<uint64_t>(save.GetInt("Level", 0)));
-	if (!Game::LoadScene(level))
+	if (!Game::LoadScene(GetLevel(save)))
 		return false;
 	s_Continue = true;
 	return true;
@@ -54,9 +75,27 @@ void SaveGame::BeginNewGame()
 	s_Continue = false;
 }
 
+bool SaveGame::CanReturnToSave() const
+{
+	// A new game that was not saved yet has nothing to do with the older save, nor has a level the save does not name.
+	SaveData save;
+	return (BeganFromSave || TimesSaved > 0) && save.Read(c_SaveFile) && GetLevel(save) == Game::GetScene();
+}
+
+bool SaveGame::ReturnToSave()
+{
+	if (!CanReturnToSave() || !Game::ReloadScene())
+		return false;
+	s_Continue = true;
+	return true;
+}
+
 Entity SaveGame::GetPlayer() const
 {
-	return Player.IsValid() ? Player : Scene::FindEntityByName("Player");
+	if (Player.IsValid())
+		return Player;
+	const Entity named = Scene::FindEntityByName("Player");
+	return named.IsValid() ? named : FindFirstPersonPlayer(Scene::GetRootEntities());
 }
 
 void SaveGame::OnCreate()
@@ -79,6 +118,11 @@ void SaveGame::OnUpdate(float deltaTime)
 		return;
 	// In the first update rather than in OnCreate: every script of the level is ready then (the doors know their hinges).
 	m_Started = true;
+	if (!GetPlayer().IsValid())
+	{
+		Log::Warn("FirstPerson: ", GetEntity().GetName(), " finds no player: save points do nothing, and a save leaves out where the player "
+			"stands. Set its Player field, or name the player \"Player\"");
+	}
 	const bool wanted = s_Continue;
 	s_Continue = false;
 	if (wanted)
@@ -92,12 +136,23 @@ void SaveGame::FindPlaced()
 
 bool SaveGame::Save()
 {
+	if (WriteSave())
+		return true;
+	if (HUD* hud = HUD::Find(); hud && !FirstPerson::IsDemo())
+		hud->ShowMessage(m_Problem);
+	return false;
+}
+
+bool SaveGame::WriteSave()
+{
 	if (FirstPerson::IsDemo())
 		return false;
 	const AssetHandle level = Game::GetScene();
 	if (!level)
 	{
+		// Only in the editor: a scene that was never saved to a file is no level a save could name.
 		Log::Warn("FirstPerson: nothing is saved in a scene that has no file yet (File > Save Scene)");
+		m_Problem = "Not saved: save the scene first (File > Save Scene)";
 		return false;
 	}
 
@@ -133,34 +188,34 @@ bool SaveGame::Save()
 			save.SetInt(MakeKey("Gone", entity), 1);
 	}
 
-	HUD* hud = HUD::Find();
 	if (!save.Write(c_SaveFile))
 	{
 		Log::Warn("FirstPerson: the game could not be saved");
-		if (hud)
-			hud->ShowMessage("The game could not be saved");
+		m_Problem = "The game could not be saved";
 		return false;
 	}
-	Saves++;
-	if (hud)
+	TimesSaved++;
+	if (HUD* hud = HUD::Find())
 		hud->ShowMessage("Game saved");
 	Log::Info("FirstPerson: game saved");
 	return true;
 }
 
-void SaveGame::Leave()
+bool SaveGame::Leave(std::string& problem)
 {
-	if (SaveOnLeave)
-		Save();
+	if (!SaveOnLeave || FirstPerson::IsDemo() || WriteSave())
+		return true;
+	problem = m_Problem;
+	return false;
 }
 
 void SaveGame::Restore()
 {
 	SaveData save;
 	// The save of another level (a level loaded by a script while Continue was on its way) says nothing about this one.
-	if (!save.Read(c_SaveFile) || AssetHandle(static_cast<uint64_t>(save.GetInt("Level", 0))) != Game::GetScene())
+	if (!save.Read(c_SaveFile) || GetLevel(save) != Game::GetScene())
 		return;
-	Restored = true;
+	BeganFromSave = true;
 	const std::vector<Entity> saved = Scene::FindEntitiesByTag(SavedTag);
 	// The levers before the doors: a lever locks and unlocks its door.
 	for (const Entity entity : saved)
@@ -185,8 +240,7 @@ void SaveGame::Restore()
 	const Entity player = GetPlayer();
 	if (FirstPersonPlayer* script = player.IsValid() ? player.GetScript<FirstPersonPlayer>() : nullptr)
 	{
-		script->Yaw = save.GetFloat("Yaw", script->Yaw);
-		script->Pitch = save.GetFloat("Pitch", script->Pitch);
+		script->SetView(save.GetFloat("Yaw", script->Yaw), save.GetFloat("Pitch", script->Pitch));
 		script->SpawnPosition = save.GetVector("SpawnPosition", script->SpawnPosition);
 		script->SpawnYaw = save.GetFloat("SpawnYaw", script->SpawnYaw);
 	}
@@ -198,6 +252,6 @@ ST_SCRIPT_CLASS(SaveGame)
 	ST_SCRIPT_FIELD(Player);
 	ST_SCRIPT_FIELD(SavedTag);
 	ST_SCRIPT_FIELD(SaveOnLeave);
-	ST_SCRIPT_FIELD(Saves);
-	ST_SCRIPT_FIELD(Restored);
+	ST_SCRIPT_FIELD(TimesSaved);
+	ST_SCRIPT_FIELD(BeganFromSave);
 }

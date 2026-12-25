@@ -67,6 +67,9 @@ public:
 	void OnUpdate(float deltaTime) override;
 	void OnLateUpdate(float deltaTime) override;
 
+	// Turns the player and its camera at once (degrees, as Yaw and Pitch): a respawn, a restored save. The fields alone show
+	// a frame later, once Look has read them.
+	void SetView(float yaw, float pitch);
 	// The demo's input for the next update (used only while FirstPerson::IsDemo()): the Move action's value and an Interact
 	// press.
 	void SetDemoInput(const glm::vec2& move, bool interact);

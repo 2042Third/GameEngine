@@ -13,7 +13,7 @@ class SavePoint : public Script
 public:
 	bool SetsRespawn = true;         // Respawn (falling off the world, holding R) returns here from now on
 	bool Once = false;               // Save only the first time
-	int32_t Uses = 0;                // Times it saved (the regression test reads it)
+	int32_t TimesSaved = 0;          // To look at while the game runs (the regression test reads it)
 
 	void OnTriggerEnter(const Collision& collision) override
 	{
@@ -24,7 +24,7 @@ public:
 			return;
 		}
 		const Entity player = game->GetPlayer();
-		if (collision.Other != player || (Once && Uses > 0) || game->HasJustRestored() || FirstPerson::IsDemo())
+		if (collision.Other != player || (Once && TimesSaved > 0) || game->HasJustRestored() || FirstPerson::IsDemo())
 			return;
 		if (FirstPersonPlayer* script = player.GetScript<FirstPersonPlayer>(); script && SetsRespawn)
 		{
@@ -32,7 +32,7 @@ public:
 			script->SpawnYaw = script->Yaw;
 		}
 		if (game->Save())
-			Uses++;
+			TimesSaved++;
 	}
 };
 
@@ -40,5 +40,5 @@ ST_SCRIPT_CLASS(SavePoint)
 {
 	ST_SCRIPT_FIELD(SetsRespawn);
 	ST_SCRIPT_FIELD(Once);
-	ST_SCRIPT_FIELD(Uses);
+	ST_SCRIPT_FIELD(TimesSaved);
 }
