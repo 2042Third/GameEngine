@@ -7196,7 +7196,7 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
 - **Pipelines are shared:** renderers get their pipelines, binding layouts, input layouts and specialized shaders from
   `Renderer::GetPipelines()` (`Renderer/PipelineCache`), one of each content for the whole device, so a second renderer (an
   editor view more, a thumbnail, a mirrored view) compiles nothing the first one did; the driver takes 5 to 7 ms for a
-  forward pipeline. A new pass asks it too, never the device. A graphics pipeline is the same when its whole description and
+  forward pipeline. A new pass asks it too, never the device (`Architecture.Pipelines`). A graphics pipeline is the same when its whole description and
   the framebuffer's formats and samples are (`PipelineCache::IsSame`: a new field of NVRHI's description joins it and its
   test). What is made stays until `Renderer::Shutdown`; what a scene will need soon is compiled on a worker with
   `PrepareGraphicsPipeline`. Each renderer keeps the handles it was given, so frames that need nothing new never search.
@@ -11310,8 +11310,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   CPU path, in `Cull.comp` and for lights, probes and particles.
 - It needs `GraphicsDeviceInfo::SupportsClipDistance`. Where that is missing, `Render` refuses a frame with a plane, reports it
   once and returns false. `--no-clip-distances` (the editor, the runtime and exported games, `StrataTests`;
-  `GraphicsModuleSpecification::ClipDistances`) makes any device so: every driver at hand has them, so nothing else runs that
-  path.
+  `GraphicsModuleSpecification::ClipDistances`) makes any device so, and the log says it did: every driver at hand has them, so
+  nothing else runs that path (`StrataTests.GPU.NoClipDistances`, `StrataEditor.NoClipDistances`, `StrataRuntime.NoClipDistances`).
 - `DrawEffects = false` leaves particle effects out of a frame. Tests: `GPU.SceneRenderer.ClipPlane` and the particle case of
   `GPU.VFX.Render`.
 
@@ -11328,34 +11328,65 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   (`PlanarReflectionOrder::State`). Of the others at most `MaxPlanarReflections` are, by `Priority`, then by their share of the
   screen; one that is drawn counts 1.25 times its size, so two alike do not take turns. Without clip distances every plane is
   `Unsupported`.
+- **Reflections come and go by time** (`PlanarReflection::Fade`, `SceneRenderer::c_PlanarFadeSeconds`): a plane that loses its
+  place to another keeps its view until its reflection has gone, the other waits (`Preparing`) and rises after it, and so does
+  one that was seen before its view was prepared or while it was too small. One that comes into view, and every plane after a
+  camera cut, shows at once. Renderers of single images never fade.
 - **The mirrored camera** (`MirrorCamera`) keeps a rotation: the view is reflected about the plane and flipped in x, so front
   faces stay counter-clockwise, normals and culling are the ordinary ones, and a point the plane shows at (u, v) lies at
   (1 - u, v) of the picture. The frame is cut at the plane ([Clip plane](#clip-plane)), a millimeter or so in front of it, so that a
   two-sided surface lying in the plane does not flicker into its own reflection (`GetClipOffset`).
 - **The mirrored view** (`SceneRendererPlanarReflections.cpp`) is a `SceneRenderer` of its own per plane, made with
-  `SceneRendererSpecification::ForReflection`: the view's specification and quality with shadow maps of at most 2048 texels,
-  four shadowed local lights, Low ambient occlusion, doubled LOD error, no contact shadows, no reflections, no temporal
-  anti-aliasing and no planes of its own (two facing mirrors end after one bounce). Its size is `PlanarReflectionScale` (0.5)
-  of the view's times the component's `Resolution`, never more than the view's. It draws an HDR image (`HDROutput`) at the
-  view's pre-exposure in command lists that execute before the view's, after the view has synced the render scene, so the
-  view's choice of effect lights stands. World text, the game's UI and overlays are not in it.
+  `SceneRendererSpecification::ForReflection`: the view's specification and quality (`GetReflectionQuality`) with shadow maps of
+  at most 2048 texels, Low ambient occlusion, no contact shadows, no reflections, no temporal anti-aliasing of its own and no
+  planes of its own (two facing mirrors end after one bounce). Its size is `PlanarReflectionScale` (0.5) of the view's times
+  the component's `Resolution`, never more than the view's. A half-size picture keeps the view's LOD error and leaves out what
+  is under one of its pixels, which is twice the view's error already; a full-size one doubles both. It draws an HDR image
+  (`HDROutputOnly`: the targets of what follows are never made) at the view's pre-exposure in command lists that execute before
+  the view's, after the view has synced the render scene, so the view's choice of effect lights stands. World text, the
+  game's UI and overlays are not in it. The lighting views of light (Lighting, Indirect, Diffuse, Specular) are drawn in it too;
+  those of values draw no mirrors.
+- **Every light the view shadows is shadowed in it.** One without its shadow would shine through walls, into rooms it is not
+  in. Tiles are at most 512 texels, in an atlas of 1024 (56 of the smallest tiles: Low's lights) or 2048 (224: 37 point lights
+  or 224 spot lights; a light that finds no tile there lights without a shadow, as in the view).
+- **Its samples are the view's.** In frames temporal anti-aliasing resolves, the picture is jittered by the view's offset, in
+  its own texels, and its noise turns with the view's: the history then gathers what a picture of half the size does not hold.
+  What samples the picture takes the offset out: a point at (1 - u, v) lies at that plus `PlanarReflection::Jitter` / `Size`.
 - **Global illumination** in it is the view's: the mirrored view reads the field the view's previous frame shaded with
   (`GetLentField`), moved to its own camera (`MoveField`: the origins, and `GIFieldConstants::FieldCenter`, which both weights
   subtract), so nothing is traced twice. What the mirror shows outside the field fades to the sky's light, as in the view.
-- **No hitch:** as soon as the scene has an active plane, the view makes the renderers it may need, one a frame, and has the
-  clipped forms of its own pipelines compiled on workers (`EnsurePlanarViews`, `PipelineCache::PrepareGraphicsPipeline`), and
-  draws each once, unseen, which allocates its resources (`ArePlanarReflectionsReady`); until
-  that is done a plane is `Preparing` and surfaces keep the reflections they have. Another scene starts this again, after one
+  The computed skies (procedural, atmosphere) are the view's of its previous frame too (`BorrowEnvironment`): a sun that moves
+  costs a mirror nothing. Neither is lent across a change of scene.
+- **No hitch:** as soon as the scene has an active plane, the view makes the renderers it may need, one a frame and its targets in
+  the next, and has the clipped forms of its own pipelines compiled on workers (`EnsurePlanarViews`,
+  `PipelineCache::PrepareGraphicsPipeline`), and draws each once, unseen, which allocates its resources
+  (`ArePlanarReflectionsReady`); until that is done a plane is `Preparing` and surfaces keep the reflections they have. Another scene starts this again, after one
   frame of it (a level that follows its loading screen draws with pipelines the renderer has not met). From then on, a pipeline
   the view compiles has its clipped form compiled beside it. Renderers of single images (`SpreadLightingUpdates` off) make everything at once.
-  The renderers stay while the scene has planes, in view or not; afterwards they go once an event query says the GPU has
-  finished with them, because destroying a renderer waits for the device.
+  A copy of the scene (entering Play) goes on with what the scene had. The renderers stay while the scene has planes, in view or
+  not, active or not; afterwards, and those over a limit that fell, they go once an event query says the GPU has finished with
+  them, because destroying a renderer waits for the device (`GraphicsDeviceCounters::IdleWaits` counts such waits).
+- **Memory:** a plane takes about 180 MB of the device's memory in a 4K view at High (its half-size targets, its own cascades and
+  shadow atlas; `PlanarReflectionShowcaseHigh4K` prints it), held while the scene has a plane, in view or not. Each further
+  view of the limit takes as much again.
+- **Main thread:** a mirrored view records what any view does, about 0.3 to 0.5 ms in the Showcase: its two culling phases and the sort
+  of its particles are the largest parts (`DrawEffects` off leaves the second out).
+- **What a mirror shows differently** from a direct look, beside its size: no contact shadows and no reflections in it; no
+  ambient occlusion from the mirror's own surface, which the clip plane takes away, so the foot of a table is darker beside the
+  mirror than in it; the haze and fog of the air from the mirrored camera, which stands behind the mirror: indoors, outside the
+  room (the pass that lays the pictures on surfaces has to move the air's start to the mirror).
 - What the mirror shows and the view has never drawn (something behind the camera, alone in its kind) compiles its
   pipelines in the frame it first shows, as anything new in view does.
-- Tests: `GPU.SceneRenderer.PlanarReflections` (each picture equal, within one code, to the same camera's direct picture of the
-  scene without what stands behind the mirror: tilted, 10 km out, skinned and mirrored meshes, both draw paths, Low to Ultra; the view
-  bit-equal with and without planes; no pipelines for a scene without one; the preparation; the lent field),
-  `PerfGPU.Renderer.PlanarReflection100kHigh4K`.
+- **The editor** draws every plane's outline and, on the selected ones, an arrow the way it mirrors
+  (`SceneGizmoSettings::PlaneEntities`). The component's name and the reasons beside its surface properties say that surfaces do
+  not take the pictures yet (`NoSurfaceShowsPlanes`): both go with the pass that makes them do.
+- Tests: `GPU.SceneRenderer.PlanarReflections` (each picture equal, within one code, and its depth equal to the same camera's direct
+  picture of the scene without what stands behind the mirror: tilted, 10 km out, every kind of material, skinned and mirrored
+  meshes, decals and lights, both draw paths, Low to Ultra; the view bit-equal with and without planes; no pipelines asked for
+  without one; the preparation; the lent field), `GPU.SceneRenderer.PlanarReflections.Views` (two mirrors at once, kept and
+  retired views, a scene's copy, the fades, the jitter, the lamps, particles, the lent sky, the lighting views),
+  `Renderer.DebugDraw` (the outline), `GPU.FeatureTest`, `PerfGPU.Renderer.PlanarReflection100kHigh4K` and
+  `PlanarReflectionShowcaseHigh4K`.
 
 ### Overlays
 
