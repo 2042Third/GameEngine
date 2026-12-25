@@ -4,22 +4,31 @@
 #include "Editor/CommandTestUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorWorld.h"
 #include "Editor/SceneRecovery.h"
+#include "Editor/WorldProjectUtils.h"
 #include "TestHelpers.h"
 
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
+#include <Strata/Core/Log.h>
+#include <Strata/Project/Project.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/ImageWriter.h>
+#include <Strata/Renderer/RendererComponents.h>
+#include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
+#include <Strata/Scene/SceneSerializer.h>
 
 #include <nlohmann/json.hpp>
 
-#include <algorithm>
+#include <chrono>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // Which files of reflection probes' bakes stay in the project and which go to the trash (BakedProbeFiles). The bakes here are
@@ -30,16 +39,160 @@ using namespace Strata;
 namespace
 {
 
-	struct BakeHarness
+	// Bakes of probes in an editor's project.
+	struct Baking
+	{
+		EditorContext& Context;
+		EditorCommandRegistry& Commands;
+
+		nlohmann::json Run(std::string_view name, const nlohmann::json& parameters = nlohmann::json::object())
+		{
+			return Tests::RunCommandToCompletion(Context, Commands, name, parameters);
+		}
+
+		EditorAssetManager& Assets() { return *Context.GetAssetManager(); }
+
+		std::string CreateProbe(const nlohmann::json& translation = { 0, 0, 0 })
+		{
+			return Run("entity.create", { { "name", "Probe" }, { "components", { { "Transform", { { "Translation", translation } } },
+				{ "ReflectionProbe", { { "Extents", { 2, 2, 2 } } } } } } })["id"].get<std::string>();
+		}
+
+		// What the probe shows, with the light by place that was baked with it.
+		std::string GetCapture(const std::string& probe)
+		{
+			const nlohmann::json values = Run("component.get", { { "entity", probe }, { "component", "ReflectionProbe" } })["values"];
+			const std::string capture = values["Capture"].get<std::string>();
+			if (const auto light = s_Lights.find(capture); light != s_Lights.end())
+				CHECK(values["RoomLight"] == light->second);
+			return capture;
+		}
+
+		// A new HDR file in the project, under the name a bake would give it.
+		AssetHandle ImportFile(const std::string& stem)
+		{
+			return ImportFileAs(Context.GetBakedProbeFiles().MakeName(c_Directory, stem) + ".hdr");
+		}
+
+		AssetHandle ImportFileAs(const std::string& name)
+		{
+			const std::string directory = c_Directory;
+			const std::optional<std::vector<uint8_t>> image = ImageWriter::EncodeHDR(2, 1, { 0.2f, 0.3f, 0.6f, 0.2f, 0.3f, 0.6f });
+			REQUIRE(image);
+			const std::filesystem::path staging = Tests::CreateTemporaryDirectory("BakedProbeStaging") / name;
+			REQUIRE(FileSystem::WriteBytes(staging, *image));
+			std::string error;
+			const AssetHandle file = Assets().ImportExternalFile(staging, directory, &error);
+			REQUIRE_MESSAGE(file.IsValid(), error);
+			REQUIRE(Assets().GetMetadata(file)->Path == directory + "/" + name); // The name it asked for: free
+			return file;
+		}
+
+		// A bake of a probe: a capture and a light by place, what they replaced followed, and one step that names them. The
+		// capture, by which these tests know both files.
+		std::string Bake(const std::string& probe)
+		{
+			BakedProbeFiles& baked = Context.GetBakedProbeFiles();
+			const AssetHandle capture = ImportFile(probe);
+			const AssetHandle light = ImportFile(probe + " light");
+			const nlohmann::json before = Run("component.get", { { "entity", probe }, { "component", "ReflectionProbe" } })["values"];
+			Show(probe, capture.ToString(), light.ToString());
+			for (const AssetHandle file : { capture, light, *UUIDFromJson(before["Capture"]), *UUIDFromJson(before["RoomLight"]) })
+				baked.Track(file);
+			s_Lights[capture.ToString()] = light.ToString();
+			return capture.ToString();
+		}
+
+		// One step that has the probe show these files.
+		void Show(const std::string& probe, const std::string& capture, const std::string& light)
+		{
+			Run("component.set", { { "entity", probe }, { "component", "ReflectionProbe" }, { "values", { { "Capture", capture }, { "RoomLight", light } } } });
+		}
+
+		void Save()
+		{
+			Run("scene.save");
+			FinishSweep();
+		}
+
+		// Editor frames until what nothing uses any more went to the trash, and what is used again came back.
+		void FinishSweep()
+		{
+			REQUIRE(Tests::WaitUntil([this]()
+			{
+				Context.Update(Timestep(1.0f / 60.0f));
+				return !Context.GetBakedProbeFiles().IsSweepDue();
+			}, std::chrono::minutes(1)));
+		}
+
+		bool HasFile(const std::string& asset)
+		{
+			const std::optional<AssetMetadata> metadata = Assets().GetMetadata(*UUIDFromJson(nlohmann::json(asset)));
+			if (metadata)
+				CHECK(FileSystem::Exists(Assets().GetAssetDirectory() / FileSystem::FromUTF8(metadata->Path)));
+			return metadata.has_value();
+		}
+
+		// Whether the capture and its light are in the project, with their files (all of it or nothing).
+		bool IsThere(const std::string& capture)
+		{
+			const bool there = HasFile(capture);
+			CHECK(HasFile(s_Lights.at(capture)) == there);
+			return there;
+		}
+
+		// The bakes whose files are in the project.
+		size_t CountBakes()
+		{
+			size_t captures = 0;
+			size_t lights = 0;
+			std::error_code error;
+			for (std::filesystem::directory_iterator it(Assets().GetAssetDirectory() / "Lighting/Hall", error), end; !error && it != end; it.increment(error))
+			{
+				if (it->path().extension() == ".hdr")
+					(FileSystem::ToUTF8(it->path().stem()).find(" light") == std::string::npos ? captures : lights)++;
+			}
+			CHECK(lights == captures);
+			return captures;
+		}
+
+		// A scene's file as another program leaves it: one probe that shows these files (none for empty names). The editor is told,
+		// as its file watcher would, and looks up what the file names only later.
+		void RewriteScene(const std::string& path, const std::string& capture)
+		{
+			Scene rewritten("Rewritten");
+			ReflectionProbeComponent& probe = rewritten.CreateEntity("Probe").AddComponent<ReflectionProbeComponent>();
+			if (!capture.empty())
+			{
+				probe.Capture = *UUIDFromJson(nlohmann::json(capture));
+				probe.RoomLight = *UUIDFromJson(nlohmann::json(s_Lights.at(capture)));
+			}
+			const AssetHandle scene = Assets().FindAssetByPath(path);
+			REQUIRE(FileSystem::WriteText(Assets().GetAbsolutePath(scene), JsonUtils::Dump(SceneSerializer::Serialize(rewritten))));
+			std::string error;
+			REQUIRE_MESSAGE(Assets().ReimportAssetInBackground(scene, &error), error);
+			REQUIRE(Assets().HasPendingReferenceSearches());
+		}
+	private:
+		static constexpr const char* c_Directory = "Lighting/Hall";
+		// The light baked with each capture. Editors of one test share projects, and handles are unique.
+		static inline std::map<std::string, std::string> s_Lights;
+	};
+
+	struct BakeEditor
+	{
+		EditorContext EditedContext { EditorContextSpecification { false } };
+		EditorCommandRegistry EditorCommands;
+	};
+
+	struct BakeHarness : BakeEditor, Baking
 	{
 		std::filesystem::path Project;
-		EditorContext Context { EditorContextSpecification { false } };
-		EditorCommandRegistry Commands;
 		std::string Probe;
 
 		// A new project with a probe in its scene, saved as Scenes/Hall.stscene unless `save` is false; or the project there.
 		explicit BakeHarness(const std::filesystem::path& project, bool create = true, bool save = true)
-			: Project(project)
+			: Baking { EditedContext, EditorCommands }, Project(project)
 		{
 			if (!create)
 			{
@@ -52,71 +205,17 @@ namespace
 				Run("scene.saveAs", { { "path", "Scenes/Hall.stscene" } });
 		}
 
-		nlohmann::json Run(std::string_view name, const nlohmann::json& parameters = nlohmann::json::object())
-		{
-			return Tests::RunCommandToCompletion(Context, Commands, name, parameters);
-		}
-
-		EditorAssetManager& Assets() { return *Context.GetAssetManager(); }
-
-		std::string CreateProbe()
-		{
-			return Run("entity.create", { { "name", "Probe" }, { "components", { { "ReflectionProbe", { { "Extents", { 2, 2, 2 } } } } } } })["id"].get<std::string>();
-		}
-
-		std::string GetCapture(const std::string& probe)
-		{
-			return Run("component.get", { { "entity", probe }, { "component", "ReflectionProbe" } })["values"]["Capture"].get<std::string>();
-		}
+		using Baking::Bake;
+		using Baking::GetCapture;
+		std::string Bake() { return Bake(Probe); }
 		std::string GetCapture() { return GetCapture(Probe); }
 
-		// A bake of a probe: a new file, what it replaced followed, and one step that names it. The new file's asset.
-		std::string Bake(const std::string& probe)
+		// Another scene in the project, which names no file of a bake; Hall is the edited one again.
+		void AddOtherScene()
 		{
-			BakedProbeFiles& baked = Context.GetBakedProbeFiles();
-			const std::string directory = "Lighting/Hall";
-			const std::string name = baked.MakeName(directory, probe) + ".hdr";
-			const std::optional<std::vector<uint8_t>> image = ImageWriter::EncodeHDR(2, 1, { 0.2f, 0.3f, 0.6f, 0.2f, 0.3f, 0.6f });
-			REQUIRE(image);
-			const std::filesystem::path staging = Tests::CreateTemporaryDirectory("BakedProbeStaging") / name;
-			REQUIRE(FileSystem::WriteBytes(staging, *image));
-			std::string error;
-			const AssetHandle file = Assets().ImportExternalFile(staging, directory, &error);
-			REQUIRE_MESSAGE(file.IsValid(), error);
-			REQUIRE(Assets().GetMetadata(file)->Path == directory + "/" + name); // The name it asked for: free
-			const AssetHandle previous = *UUIDFromJson(nlohmann::json(GetCapture(probe)));
-			Run("component.set", { { "entity", probe }, { "component", "ReflectionProbe" }, { "values", { { "Capture", UUIDToJson(file) } } } });
-			baked.Track(file);
-			baked.Track(previous);
-			return file.ToString();
-		}
-		std::string Bake() { return Bake(Probe); }
-
-		void Save()
-		{
-			Run("scene.save");
-			Context.Update(Timestep(1.0f / 60.0f));
-		}
-
-		// Whether the asset is in the project, with its file (both or neither).
-		bool IsThere(const std::string& capture)
-		{
-			const std::optional<AssetMetadata> metadata = Assets().GetMetadata(*UUIDFromJson(nlohmann::json(capture)));
-			if (metadata)
-				CHECK(FileSystem::Exists(Assets().GetAssetDirectory() / FileSystem::FromUTF8(metadata->Path)));
-			return metadata.has_value();
-		}
-
-		size_t CountBakedFiles()
-		{
-			size_t count = 0;
-			std::error_code error;
-			for (std::filesystem::directory_iterator it(Assets().GetAssetDirectory() / "Lighting/Hall", error), end; !error && it != end; it.increment(error))
-			{
-				if (it->path().extension() == ".hdr")
-					count++;
-			}
-			return count;
+			Run("scene.new", { { "name", "Other" } });
+			Run("scene.saveAs", { { "path", "Scenes/Other.stscene" } });
+			Run("scene.open", { { "scene", "Scenes/Hall.stscene" } });
 		}
 	};
 
@@ -249,9 +348,9 @@ TEST_SUITE("Editor.BakedProbeFiles")
 		std::vector<std::string> captures;
 		for (int bake = 0; bake < 4; bake++)
 			captures.push_back(harness.Bake());
-		CHECK(harness.CountBakedFiles() == 4);
+		CHECK(harness.CountBakes() == 4);
 		harness.Save();
-		CHECK(harness.CountBakedFiles() == 1);
+		CHECK(harness.CountBakes() == 1);
 		CHECK(harness.IsThere(captures[3]));
 		for (size_t bake = 3; bake > 0; bake--)
 		{
@@ -260,14 +359,14 @@ TEST_SUITE("Editor.BakedProbeFiles")
 			CHECK(harness.IsThere(captures[bake - 1]));
 		}
 		harness.Save();
-		CHECK(harness.CountBakedFiles() == 1);
+		CHECK(harness.CountBakes() == 1);
 		CHECK(harness.IsThere(captures[0]));
 
 		// A probe deleted takes its file with the save, and brings it back.
 		harness.Run("entity.delete", { { "entities", { harness.Probe } } });
 		CHECK(harness.IsThere(captures[0]));
 		harness.Save();
-		CHECK(harness.CountBakedFiles() == 0);
+		CHECK(harness.CountBakes() == 0);
 		harness.Run("edit.undo");
 		CHECK(harness.GetCapture() == captures[0]);
 		CHECK(harness.IsThere(captures[0]));
@@ -280,7 +379,7 @@ TEST_SUITE("Editor.BakedProbeFiles")
 		harness.Save();
 		const std::string second = harness.Bake();
 		harness.Run("scene.saveAs", { { "path", "Scenes/Night.stscene" } });
-		harness.Context.Update(Timestep(1.0f / 60.0f));
+		harness.FinishSweep();
 		CHECK(harness.IsThere(first));
 		CHECK(harness.IsThere(second));
 		const std::string third = harness.Bake();
@@ -321,7 +420,7 @@ TEST_SUITE("Editor.BakedProbeFiles")
 		// Saved for the first time after a bake
 		const std::string third = harness.Bake(probe);
 		harness.Run("scene.saveAs", { { "path", "Scenes/Hall.stscene" } });
-		harness.Context.Update(Timestep(1.0f / 60.0f));
+		harness.FinishSweep();
 		CHECK_FALSE(harness.IsThere(second));
 		CHECK(harness.IsThere(third));
 	}
@@ -374,5 +473,270 @@ TEST_SUITE("Editor.BakedProbeFiles")
 		while (harness.GetCapture() != first)
 			harness.Run("edit.undo");
 		CHECK(harness.IsThere(first));
+	}
+
+	TEST_CASE("Saves that overlap keep the light of the scene the last one writes")
+	{
+		BakeHarness harness(Tests::CreateTemporaryDirectory("BakedProbesOverlap") / "Game");
+		const std::string first = harness.Bake();
+		harness.Save();
+		const std::string second = harness.Bake();
+		// The first save writes the second bake, the next one, which waits for it, the first; what is edited is the second again.
+		EditorCommandResult earlier = harness.Commands.Execute(harness.Context, "scene.save", nlohmann::json::object());
+		REQUIRE(earlier.IsPending());
+		REQUIRE(harness.Commands.Execute(harness.Context, "edit.undo", nlohmann::json::object()).Success);
+		EditorCommandResult later = harness.Commands.Execute(harness.Context, "scene.save", nlohmann::json::object());
+		REQUIRE(later.IsPending());
+		REQUIRE(harness.Commands.Execute(harness.Context, "edit.redo", nlohmann::json::object()).Success);
+		CHECK(Tests::CompleteCommand(harness.Context, std::move(earlier)).Success);
+		CHECK(Tests::CompleteCommand(harness.Context, std::move(later)).Success);
+		harness.FinishSweep();
+		CHECK(harness.GetCapture() == second);
+		CHECK(harness.IsThere(first));
+		CHECK(harness.IsThere(second));
+		harness.Run("scene.open", { { "scene", "Scenes/Hall.stscene" }, { "force", true } });
+		CHECK(harness.GetCapture() == first);
+		CHECK(harness.IsThere(first));
+	}
+
+	TEST_CASE("A scene another program just wrote is searched before a file it may name goes")
+	{
+		BakeHarness harness(Tests::CreateTemporaryDirectory("BakedProbesSearched") / "Game");
+		harness.AddOtherScene();
+		const std::string first = harness.Bake();
+		harness.Save();
+		const std::string second = harness.Bake();
+		harness.RewriteScene("Scenes/Other.stscene", first);
+		harness.Run("scene.save");
+		harness.Context.Update(Timestep(1.0f / 60.0f));
+		CHECK(harness.IsThere(first));
+		harness.FinishSweep();
+		CHECK(harness.IsThere(first));
+		CHECK(harness.IsThere(second));
+
+		// Written again without it: the next save's sweep waits too, and then takes it.
+		harness.Bake();
+		harness.RewriteScene("Scenes/Other.stscene", {});
+		harness.Save();
+		CHECK_FALSE(harness.IsThere(first));
+		CHECK_FALSE(harness.IsThere(second));
+		CHECK(harness.CountBakes() == 1);
+	}
+
+	TEST_CASE("A scene left while another file is searched takes its unused files with it once that is known")
+	{
+		BakeHarness harness(Tests::CreateTemporaryDirectory("BakedProbesLeftSearching") / "Game");
+		harness.AddOtherScene();
+		const std::string first = harness.Bake();
+		harness.Save();
+		const std::string second = harness.Bake();
+		harness.Run("edit.undo");
+		harness.RewriteScene("Scenes/Other.stscene", {});
+		harness.Run("scene.new");
+		harness.FinishSweep();
+		CHECK(harness.IsThere(first));
+		CHECK_FALSE(harness.IsThere(second));
+	}
+
+	TEST_CASE("The project closed while a file is searched that names a trashed bake again keeps it")
+	{
+		const std::filesystem::path project = Tests::CreateTemporaryDirectory("BakedProbesClosed") / "Game";
+		std::string first;
+		{
+			BakeHarness harness(project);
+			harness.AddOtherScene();
+			first = harness.Bake();
+			harness.Save();
+			harness.Bake();
+			harness.Save();
+			CHECK_FALSE(harness.IsThere(first));
+			harness.RewriteScene("Scenes/Other.stscene", first);
+			harness.Run("project.close");
+		}
+		BakeHarness harness(project, false);
+		CHECK(harness.IsThere(first));
+	}
+
+	TEST_CASE("Undoing an apply to a prefab brings back the light its file names again")
+	{
+		BakeHarness harness(Tests::CreateTemporaryDirectory("BakedProbesApplied") / "Game");
+		const std::string first = harness.Bake();
+		harness.Run("prefab.create", { { "entities", { harness.Probe } }, { "path", "Prefabs/Room.stprefab" } });
+		harness.Save();
+		const std::string second = harness.Bake();
+		harness.Save();
+		CHECK(harness.IsThere(first)); // The prefab's
+		harness.Run("prefab.apply", { { "entity", harness.Probe } });
+		harness.Save();
+		CHECK_FALSE(harness.IsThere(first));
+
+		// The instance keeps the second, as its own again; only the prefab's file names the first.
+		harness.Run("edit.undo");
+		harness.FinishSweep();
+		CHECK(harness.GetCapture() == second);
+		CHECK(harness.IsThere(first));
+		harness.Save();
+		CHECK(harness.IsThere(first));
+		CHECK(harness.IsThere(second));
+		const std::string instance = harness.Run("prefab.instantiate", { { "prefab", "Prefabs/Room.stprefab" } })["id"].get<std::string>();
+		CHECK(harness.GetCapture(instance) == first);
+	}
+
+	TEST_CASE("Undoing the delete of a scene brings back the light it names")
+	{
+		BakeHarness harness(Tests::CreateTemporaryDirectory("BakedProbesDeleted") / "Game");
+		const std::string first = harness.Bake();
+		harness.Save();
+		harness.Run("scene.saveAs", { { "path", "Scenes/Night.stscene" } });
+		const std::string second = harness.Bake();
+		harness.Run("asset.delete", { { "asset", "Scenes/Hall.stscene" }, { "force", true } });
+		harness.Save();
+		CHECK_FALSE(harness.IsThere(first));
+		harness.Run("edit.undo");
+		harness.FinishSweep();
+		CHECK(harness.IsThere(first));
+		harness.Run("scene.open", { { "scene", "Scenes/Hall.stscene" }, { "force", true } });
+		CHECK(harness.GetCapture() == first);
+		CHECK(harness.IsThere(first));
+		CHECK(harness.IsThere(second));
+	}
+
+	TEST_CASE("A bake's file stays while another probe, another component or the project names it")
+	{
+		BakeHarness harness(Tests::CreateTemporaryDirectory("BakedProbesShared") / "Game");
+		const std::string first = harness.Bake();
+		const std::string light = harness.Run("component.get", { { "entity", harness.Probe }, { "component", "ReflectionProbe" } })["values"]["RoomLight"].get<std::string>();
+		const std::string none = UUID::Null().ToString();
+		const std::string roof = harness.CreateProbe();
+		harness.Show(roof, first, light);
+		harness.Bake();
+		harness.Save();
+		CHECK(harness.IsThere(first));
+		harness.Show(roof, none, none);
+		harness.Save();
+		CHECK_FALSE(harness.IsThere(first));
+		harness.Run("edit.undo");
+		CHECK(harness.GetCapture(roof) == first);
+		CHECK(harness.IsThere(first));
+
+		// As a sky's picture, too: the step that names it again brings it back.
+		const std::string sky = harness.Run("entity.create", { { "name", "Sky" }, { "components", { { "SkyLight", { { "Source", "EnvironmentMap" }, { "EnvironmentMap", first } } } } } })["id"].get<std::string>();
+		harness.Show(roof, none, none);
+		harness.Save();
+		CHECK(harness.HasFile(first));
+		CHECK_FALSE(harness.HasFile(light));
+		harness.Run("component.set", { { "entity", sky }, { "component", "SkyLight" }, { "values", { { "EnvironmentMap", none } } } });
+		harness.Save();
+		CHECK_FALSE(harness.HasFile(first));
+		harness.Run("edit.undo");
+		CHECK(harness.HasFile(first));
+
+		// The project's settings count as the scenes do.
+		harness.Context.GetProject()->GetConfig().Game.Icon = *UUIDFromJson(nlohmann::json(first));
+		harness.Run("edit.redo");
+		harness.Save();
+		CHECK(harness.HasFile(first));
+		harness.Context.GetProject()->GetConfig().Game.Icon = UUID::Null();
+		harness.Save();
+		CHECK_FALSE(harness.HasFile(first));
+	}
+
+	TEST_CASE("Without a trash to go to a file stays until the next save, and one gone from there is reported once")
+	{
+		BakeHarness harness(Tests::CreateTemporaryDirectory("BakedProbesTrash") / "Game");
+		const std::filesystem::path trash = harness.Context.GetProject()->GetIntermediateDirectory() / "Trash";
+		const std::string first = harness.Bake();
+		harness.Save();
+		REQUIRE(FileSystem::Remove(trash));
+		REQUIRE(FileSystem::WriteText(trash, "Not a folder"));
+		harness.Bake();
+		uint64_t logged = Log::GetBuffer().GetLatestSequence();
+		harness.Save();
+		CHECK(harness.IsThere(first));
+		CHECK(Tests::CountLogMessages(logged, "stays in the project") == 2); // The capture and its light, once
+		REQUIRE(FileSystem::Remove(trash));
+		harness.Run("entity.create", { { "name", "Lamp" } });
+		harness.Save();
+		CHECK_FALSE(harness.IsThere(first));
+
+		// Something else is where they were: said once, however often the probe is edited, and tried again with each step.
+		const AssetHandle inTheWay = harness.ImportFileAs(harness.Probe + ".hdr");
+		logged = Log::GetBuffer().GetLatestSequence();
+		harness.Run("edit.undo");
+		harness.Run("edit.undo");
+		const auto edit = [&](float extent)
+		{
+			harness.Run("component.set", { { "entity", harness.Probe }, { "component", "ReflectionProbe" }, { "values", { { "Extents", { extent, 2, 2 } } } } });
+			harness.Context.GetUndoStack().BreakMerge();
+			harness.FinishSweep();
+		};
+		for (const float extent : { 3.0f, 4.0f, 5.0f })
+			edit(extent);
+		CHECK(harness.GetCapture() == first);
+		CHECK_FALSE(harness.HasFile(first));
+		CHECK(Tests::CountLogMessages(logged, "could not be brought back") == 1);
+		harness.Run("asset.delete", { { "asset", UUIDToJson(inTheWay) } });
+		edit(6.0f);
+		CHECK(harness.IsThere(first));
+
+		// The trash emptied by hand: the scene stays as the undo leaves it, editable.
+		harness.Bake();
+		harness.Save();
+		CHECK_FALSE(harness.IsThere(first));
+		REQUIRE(FileSystem::Remove(trash));
+		logged = Log::GetBuffer().GetLatestSequence();
+		harness.Run("edit.undo");
+		edit(7.0f);
+		edit(8.0f);
+		CHECK(harness.GetCapture() == first);
+		CHECK_FALSE(harness.IsThere(first));
+		CHECK(Tests::CountLogMessages(logged, "could not be brought back") == 2);
+	}
+
+	TEST_CASE("A world's save takes what its cells no longer name, and keeps what a cell that is not loaded does")
+	{
+		Tests::GridWorldProject project("BakedProbesWorld", 5);
+		Baking baking { project.Context, project.Commands };
+		const auto lookFrom = [&](float place)
+		{
+			project.Run("camera.set", { { "position", { place, 10.0, place } }, { "target", { place, 0.0, place - 10.0f } } });
+			const auto settled = [&]()
+			{
+				project.Context.Update(Timestep(1.0f / 60.0f));
+				const nlohmann::json status = project.Run("world.status");
+				return !status["world"].is_null() && status["cells"]["loading"] == 0 && status["cells"]["unloading"] == 0;
+			};
+			// Twice: a load that finished may start another.
+			REQUIRE(Tests::WaitUntil(settled, std::chrono::minutes(1)));
+			REQUIRE(Tests::WaitUntil(settled, std::chrono::minutes(1)));
+		};
+		project.Run("scene.open", { { "scene", UUIDToJson(project.Persistent) } });
+		lookFrom(14.0f);
+		project.Run("world.edit", { { "editLayer", "Ground" } });
+		const std::string probe = baking.CreateProbe({ 14, 1, 14 });
+		const std::string first = baking.Bake(probe);
+		REQUIRE(project.Context.GetWorld()->IsCellDirty(project.GetCell(0, 0)));
+		baking.Save();
+		CHECK(baking.IsThere(first));
+		const std::string second = baking.Bake(probe);
+		baking.Save();
+		CHECK_FALSE(baking.IsThere(first));
+		CHECK(baking.IsThere(second));
+
+		// The probe's cell unloads: only its file names the second one.
+		project.Context.ClearSelection();
+		lookFrom(140.0f);
+		REQUIRE_FALSE(project.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(nlohmann::json(probe))));
+		project.Run("world.edit", { { "editLayer", "Persistent" } });
+		project.Run("entity.create", { { "name", "Lamp" } });
+		baking.Save();
+		CHECK(baking.IsThere(second));
+		project.Run("edit.undo");
+		project.Context.ClearSelection();
+		lookFrom(14.0f);
+		project.Run("edit.undo");
+		CHECK(baking.GetCapture(probe) == first);
+		CHECK(baking.IsThere(first));
+		CHECK(baking.IsThere(second));
 	}
 }

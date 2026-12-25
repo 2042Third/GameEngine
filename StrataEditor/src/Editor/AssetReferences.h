@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstddef>
+#include <span>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -54,6 +55,9 @@ namespace Strata
 		// that use the targets, and also when its file does not show them yet. Sub-assets that reference come with their file.
 		// The project comes first when it names a target.
 		std::vector<AssetReferencer> Find(EditorContext& context, const std::vector<AssetHandle>& targets, const std::unordered_set<AssetHandle>& ignored);
+		// Those of `files` that another asset's recorded references or the project name (or one of their sub-assets), also when
+		// they are not in the project now (in the trash).
+		std::unordered_set<AssetHandle> FindUsedOnDisk(const EditorContext& context, const std::vector<AssetHandle>& files);
 		// Those of `targets` that nothing uses: no asset on the disk (the edited scene as it was saved included), not the project,
 		// and no entity of the scenes held open (the edited one, the one parked behind an edited prefab). Looks through those
 		// scenes once, and only for targets that nothing else uses.
@@ -65,6 +69,8 @@ namespace Strata
 		// The entities of a scene that use any of the assets: every asset property of every registered component and every
 		// script field of asset type, at most `limit` of them.
 		std::vector<SceneEntityReference> FindInScene(Scene& scene, const std::unordered_set<AssetHandle>& assets, size_t limit = 1000);
+		// The same for some entities of it (those that no longer exist name nothing).
+		std::vector<SceneEntityReference> FindInEntities(Scene& scene, std::span<const UUID> entities, const std::unordered_set<AssetHandle>& assets);
 
 		// [{"asset", "path", "type", "name"?, "openScene"?, "entities"?: [{"id", "name", "component", "property", "asset"}],
 		// "project"?, "settings"?}]; the project's type is "Project".

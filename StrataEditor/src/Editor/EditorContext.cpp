@@ -789,6 +789,7 @@ namespace Strata
 		// Unsaved changes of the scene that goes reach the project's recovery directory before it closes. Without the built-in
 		// assets to fall back to, the editor itself goes away, and nobody is left to tell.
 		ResetScene(CreateRef<Scene>(), UUID::Null(), activateBuiltinAssets ? DiscardNotice::ProjectCloses : DiscardNotice::None);
+		m_BakedProbes->OnProjectCloses();
 		if (hadProject)
 			m_Recovery->SetProject({}, {});
 		InspectEntities(); // The project's assets go with it

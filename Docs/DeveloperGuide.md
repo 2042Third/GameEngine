@@ -10984,12 +10984,17 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   ones only what an earlier bake made for that probe, its ID's name in that folder: any other texture a `Capture` or
   `RoomLight` named stays untouched). Once a save of the scene, prefab or world is published, `Update` moves the known
   files that nothing uses to the trash (`AssetReferences::FindUnused`: no asset's recorded references, not the
-  project, no entity of the edited or parked scene in memory). It waits, over frames, while a save writes or documents
-  are searched for references. A step that then names a trashed file again brings it back (it observes the undo
-  stack), and new files never take a trashed one's name (`MakeName`). When the scene goes (`OnSceneGoes`: another
-  scene, prefab edit mode's end, the project closed), what neither its file nor its unsaved changes, kept as recovery
-  data, name goes to the trash. Nothing follows a file over sessions: one that only discarded or recovered changes
-  named stays in the project, unused, until it is deleted by hand.
+  project, no entity of the edited or parked scene in memory), a few a frame. It waits, over frames, while a save writes
+  or documents are searched for references: a save still queued may name what the last one dropped. It observes the undo
+  stack, and a step after which something names a trashed file again brings it back by the same test: an entity the step
+  touched, or a document it wrote or restored (a prefab's apply undone, a scene's delete undone; looked at again once the
+  document was searched). A file that cannot come back is reported once and tried again with every step that names it, and
+  new files never take a trashed one's name (`MakeName`). When the scene goes (`OnSceneGoes`: another scene, prefab edit
+  mode's end, the project closed), what neither its file nor its unsaved changes, kept as recovery data, name goes to
+  the trash; while the disk's references are not known that happens under the next scene, and when the project closes
+  then (`OnProjectCloses`), unused files stay and trashed ones that a step or a document may name again come back.
+  Nothing follows a file over sessions: one that only discarded or recovered changes named stays in the project, unused,
+  until it is deleted by hand.
   The staging folder goes with the command, also on failure, on an I/O job after the job writing it and the import's
   copy reading it (`ProbeBake::RemoveStaging`: a bake cancelled while it writes or copies would otherwise remove the folder
   beside them on the other I/O thread); a bake that ends while its import copies (cancelled by the runner, `CancelAll`)

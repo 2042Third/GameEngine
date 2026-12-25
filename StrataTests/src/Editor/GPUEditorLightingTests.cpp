@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "Asset/SyntheticSky.h"
+#include "Editor/BakedProbeFiles.h"
 #include "Editor/CommandTestUtils.h"
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
@@ -133,12 +134,15 @@ namespace
 			return count;
 		}
 
-		// Saves the scene, with frames until what no bake's scene names any more went to the trash (BakedProbeFiles).
+		// Saves the scene, with frames until the bakes' files that nothing uses any more went to the trash (BakedProbeFiles).
 		void Save()
 		{
 			Run("scene.save");
-			for (int frame = 0; frame < 3; frame++)
+			REQUIRE(Tests::WaitUntil([this]()
+			{
 				Context.Update(Timestep(1.0f / 60.0f));
+				return !Context.GetBakedProbeFiles().IsSweepDue();
+			}, std::chrono::minutes(1)));
 		}
 
 		std::filesystem::path GetTrash() const { return Context.GetProject()->GetIntermediateDirectory() / "Trash"; }
@@ -754,6 +758,45 @@ TEST_SUITE("GPU.Editor.Lighting")
 		harness.Save();
 		CHECK(assets.GetMetadata(firstHandle));
 
+		harness.Runner.CancelAll("The test ends");
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A probe deleted while it bakes with another leaves files the next save takes")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		LightingGPUHarness harness;
+		harness.DeviceFrames = &gpu;
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("GPUEditorBakeDeleted") / "Game";
+		harness.Run("project.create", { { "directory", FileSystem::ToUTF8(directory) }, { "name", "Game" } });
+		std::vector<std::string> probes;
+		for (const char* name : { "Stays", "Goes" })
+		{
+			probes.push_back(harness.Run("entity.create", { { "name", name },
+				{ "components", { { "ReflectionProbe", { { "Extents", { 2, 2, 2 } } } } } } })["id"].get<std::string>());
+		}
+		harness.Run("scene.saveAs", { { "path", "Scenes/Hall.stscene" } });
+
+		// Deleted once its picture is a file on the way into the project.
+		const std::filesystem::path staging = harness.Context.GetProject()->GetIntermediateDirectory() / "Bake";
+		bool deleted = false;
+		const EditorCommandResult baked = harness.RunFrames("lighting.bakeProbes", nlohmann::json::object(), nullptr, [&]()
+		{
+			if (deleted || harness.CountFiles(staging) < 2)
+				return;
+			deleted = true;
+			CHECK(harness.Commands.Execute(harness.Context, "entity.delete", { { "entities", { probes[1] } } }).Success);
+		});
+		REQUIRE_MESSAGE(baked.Success, baked.Error);
+		REQUIRE(deleted);
+		const std::filesystem::path files = harness.GetAssetPath("Lighting/Hall");
+		CHECK(FileSystem::Exists(files / (probes[0] + ".hdr")));
+		CHECK(FileSystem::Exists(files / (probes[1] + ".hdr")));
+		harness.Save();
+		CHECK(harness.GetCapture(probes[0]) == FindProbe(baked.Value, probes[0])["capture"].get<std::string>());
+		CHECK(FileSystem::Exists(files / (probes[0] + ".hdr")));
+		CHECK_FALSE(FileSystem::Exists(files / (probes[1] + ".hdr")));
 		harness.Runner.CancelAll("The test ends");
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

@@ -36,6 +36,40 @@ namespace Strata
 			});
 		}
 
+		// Adds what one component of an entity names of `assets`.
+		void FindInComponent(Scene& scene, entt::entity handle, const ComponentInfo& info, const std::unordered_set<AssetHandle>& assets,
+			std::vector<SceneEntityReference>& found)
+		{
+			const void* component = info.Get(scene.GetRegistry(), handle);
+			if (!component)
+				return;
+			auto add = [&](std::string property, AssetHandle asset)
+			{
+				const Entity entity(handle, &scene);
+				found.push_back({ entity.GetUUID(), entity.GetName(), info.Name, std::move(property), asset });
+			};
+			if (info.TypeId == entt::type_id<ScriptComponent>().hash())
+			{
+				for (const ScriptEntry& script : static_cast<const ScriptComponent*>(component)->Scripts)
+				{
+					for (const ScriptFieldValue& field : script.Fields)
+					{
+						if (field.Type == PropertyType::Asset && std::holds_alternative<UUID>(field.Value) && assets.contains(std::get<UUID>(field.Value)))
+							add(fmt::format("{}.{}", script.ClassName, field.Name), std::get<UUID>(field.Value));
+					}
+				}
+				return;
+			}
+			for (const PropertyInfo& property : info.Properties)
+			{
+				if (property.Type != PropertyType::Asset || property.IsTransient())
+					continue;
+				const PropertyValue value = property.GetValue(component);
+				if (std::holds_alternative<UUID>(value) && assets.contains(std::get<UUID>(value)))
+					add(property.Name, std::get<UUID>(value));
+			}
+		}
+
 		// What of the project names any of the targets: its start scene, its loading scene, the game's icon, the settings sections
 		// whose validated values name one; nothing when none does.
 		std::optional<AssetReferencer> FindProjectReferencer(const EditorContext& context, const std::unordered_set<AssetHandle>& targets)
@@ -95,47 +129,45 @@ namespace Strata
 			std::vector<SceneEntityReference> found;
 			if (assets.empty())
 				return found;
-			entt::registry& registry = scene.GetRegistry();
-			const entt::id_type scriptType = entt::type_id<ScriptComponent>().hash();
 			for (const ComponentInfo* info : ComponentRegistry::GetAll())
 			{
 				if (!CanReferenceAssets(*info))
 					continue;
-				const entt::sparse_set* storage = registry.storage(info->TypeId);
+				const entt::sparse_set* storage = scene.GetRegistry().storage(info->TypeId);
 				if (!storage)
 					continue;
 				for (const entt::entity handle : *storage)
 				{
 					if (found.size() >= limit)
 						return found;
-					const void* component = info->Get(registry, handle);
-					if (!component)
-						continue;
-					auto add = [&](std::string property, AssetHandle asset)
-					{
-						const Entity entity(handle, &scene);
-						found.push_back({ entity.GetUUID(), entity.GetName(), info->Name, std::move(property), asset });
-					};
-					if (info->TypeId == scriptType)
-					{
-						for (const ScriptEntry& script : static_cast<const ScriptComponent*>(component)->Scripts)
-						{
-							for (const ScriptFieldValue& field : script.Fields)
-							{
-								if (field.Type == PropertyType::Asset && std::holds_alternative<UUID>(field.Value) && assets.contains(std::get<UUID>(field.Value)))
-									add(fmt::format("{}.{}", script.ClassName, field.Name), std::get<UUID>(field.Value));
-							}
-						}
-						continue;
-					}
-					for (const PropertyInfo& property : info->Properties)
-					{
-						if (property.Type != PropertyType::Asset || property.IsTransient())
-							continue;
-						const PropertyValue value = property.GetValue(component);
-						if (std::holds_alternative<UUID>(value) && assets.contains(std::get<UUID>(value)))
-							add(property.Name, std::get<UUID>(value));
-					}
+					FindInComponent(scene, handle, *info, assets, found);
+				}
+			}
+			return found;
+		}
+
+		std::vector<SceneEntityReference> FindInEntities(Scene& scene, std::span<const UUID> entities, const std::unordered_set<AssetHandle>& assets)
+		{
+			std::vector<SceneEntityReference> found;
+			if (assets.empty())
+				return found;
+			std::vector<entt::entity> handles;
+			for (const UUID id : entities)
+			{
+				if (const Entity entity = scene.GetEntityByUUID(id))
+					handles.push_back(entity.GetHandle());
+			}
+			for (const ComponentInfo* info : ComponentRegistry::GetAll())
+			{
+				if (!CanReferenceAssets(*info))
+					continue;
+				const entt::sparse_set* storage = scene.GetRegistry().storage(info->TypeId);
+				if (!storage)
+					continue;
+				for (const entt::entity handle : handles)
+				{
+					if (storage->contains(handle))
+						FindInComponent(scene, handle, *info, assets, found);
 				}
 			}
 			return found;
@@ -231,27 +263,42 @@ namespace Strata
 			return referencers;
 		}
 
-		std::vector<AssetHandle> FindUnused(EditorContext& context, const std::vector<AssetHandle>& targets)
+		std::unordered_set<AssetHandle> FindUsedOnDisk(const EditorContext& context, const std::vector<AssetHandle>& files)
 		{
-			std::vector<AssetHandle> unused;
+			std::unordered_set<AssetHandle> used;
 			const EditorAssetManager* assets = context.GetAssetManager();
 			if (!assets)
-				return unused;
-			// Each target by itself and its sub-assets: a use of one of them is a use of its file.
-			std::unordered_map<AssetHandle, AssetHandle> files;
-			for (const AssetHandle target : targets)
+				return used;
+			const std::vector<AssetHandle> everything = WithSubAssets(context, files);
+			// Reading the project's settings costs more than the rest: once for all files, and per file only when they name one.
+			const bool projectNamesOne = FindProjectReferencer(context, { everything.begin(), everything.end() }).has_value();
+			for (const AssetHandle file : files)
 			{
-				const std::vector<AssetHandle> all = WithSubAssets(context, { target });
+				const std::vector<AssetHandle> all = WithSubAssets(context, { file });
 				const std::unordered_set<AssetHandle> own(all.begin(), all.end());
-				const bool used = std::any_of(all.begin(), all.end(), [&](AssetHandle asset)
+				const bool referenced = std::any_of(all.begin(), all.end(), [&](AssetHandle asset)
 				{
 					const std::vector<AssetHandle> referencers = assets->GetReferencers(asset);
 					return std::any_of(referencers.begin(), referencers.end(), [&own](AssetHandle referencer) { return !own.contains(referencer); });
 				});
-				if (used || FindProjectReferencer(context, own))
+				if (referenced || (projectNamesOne && FindProjectReferencer(context, own)))
+					used.insert(file);
+			}
+			return used;
+		}
+
+		std::vector<AssetHandle> FindUnused(EditorContext& context, const std::vector<AssetHandle>& targets)
+		{
+			std::vector<AssetHandle> unused;
+			const std::unordered_set<AssetHandle> used = FindUsedOnDisk(context, targets);
+			// Each target with its sub-assets: a use of one of them is a use of its file.
+			std::unordered_map<AssetHandle, AssetHandle> files;
+			for (const AssetHandle target : targets)
+			{
+				if (used.contains(target))
 					continue;
 				unused.push_back(target);
-				for (const AssetHandle asset : all)
+				for (const AssetHandle asset : WithSubAssets(context, { target }))
 					files.emplace(asset, target);
 			}
 			if (unused.empty())
