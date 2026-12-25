@@ -50,6 +50,13 @@ a:hover {
 	text-decoration: underline;
 }
 
+/* What leaves the Manual, for the web in a tab of its own. */
+main a[target="_blank"]::after {
+	content: "\2009\2197";
+	color: var(--quiet);
+	font-size: 0.85em;
+}
+
 header {
 	position: sticky;
 	top: 0;

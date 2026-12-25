@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "ManualBuild.h"
 #include "ManualPages.h"
 #include "TestHelpers.h"
 
@@ -7,6 +8,7 @@
 #include <Strata/Core/Platform.h>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -46,6 +48,12 @@ namespace
 		options.Version = "1.2.3";
 		options.RepositoryURL = "https://example.com/blob/v1.2.3/";
 		options.RepositoryHas = [](std::string_view path) { return path == "Docs/Architecture.md"; };
+		options.ReadDocument = [](std::string_view path) -> std::optional<std::string>
+		{
+			if (path != "Docs/Architecture.md")
+				return std::nullopt;
+			return "# How the engine fits together\n\n## X\n";
+		};
 		return options;
 	}
 
@@ -180,6 +188,46 @@ TEST_SUITE("Docs.Manual")
 		CHECK_FALSE(ConvertGuide("No heading\n").Errors.empty());
 	}
 
+	TEST_CASE("Links into a document that is no guide: its headings are checked, and its file's name shows its title")
+	{
+		CHECK(Show("[Architecture.md](../Architecture.md#x), [Docs/Architecture.md](../Architecture.md)\n")
+			== "<p><a href=\"https://example.com/blob/v1.2.3/Docs/Architecture.md#x\" target=\"_blank\" rel=\"noopener\">How the engine fits together</a>, "
+			   "<a href=\"https://example.com/blob/v1.2.3/Docs/Architecture.md\" target=\"_blank\" rel=\"noopener\">How the engine fits together</a></p>\n");
+		const ConvertResult result = ConvertGuide("# Guide\n\n[a](../Architecture.md#layers)\n");
+		INFO("Problems:", Join(result.Errors));
+		REQUIRE(result.Errors.size() == 1);
+		CHECK(result.Errors[0] == "Docs/Manual/Guide.md: the link '../Architecture.md#layers' names no heading of Docs/Architecture.md");
+	}
+
+	TEST_CASE("Links of a form that would be shown as text are problems; brackets that are no links are none")
+	{
+		for (const char* link : { "[a](README.md \"The start\")", "[a][start]", "[a](read me.md)" })
+		{
+			CAPTURE(link);
+			const ConvertResult result = ConvertGuide("# Guide\n\nSee " + std::string(link) + ".\n");
+			INFO("Problems:", Join(result.Errors));
+			REQUIRE_FALSE(result.Errors.empty());
+			CHECK(result.Errors[0].find("would be shown as text") != std::string::npos);
+		}
+		CHECK_FALSE(ConvertGuide("# Guide\n\nText\n\n[start]: README.md\n").Errors.empty());
+		CHECK(Show("An array[3], a [note] and [x] (later), `[a][b]`\n") == "<p>An array[3], a [note] and [x] (later), <code>[a][b]</code></p>\n");
+		// Parentheses in an address, in pairs, belong to it.
+		CHECK(Show("[Z](https://example.com/Z_(depth)) (at https://example.com/Y_(up))\n")
+			== "<p><a href=\"https://example.com/Z_(depth)\" target=\"_blank\" rel=\"noopener\">Z</a> "
+			   "(at <a href=\"https://example.com/Y_(up)\" target=\"_blank\" rel=\"noopener\">https://example.com/Y_(up)</a>)</p>\n");
+	}
+
+	TEST_CASE("A backtick without its partner hides no link of another item, cell or heading from the release's Markdown")
+	{
+		const ConvertResult result = ConvertGuide("# Guide\n\n- the ` key\n- [inside](../Architecture.md#x) `code`\n\n| ` | [b](../Architecture.md) |\n| --- | --- |\n| 1 | `2` |\n");
+		INFO("Problems:", Join(result.Errors));
+		CHECK(result.Errors.empty());
+		const std::string& markdown = FindFile(result.Package, c_GuidePath);
+		CHECK(markdown.find("[inside](https://example.com/blob/v1.2.3/Docs/Architecture.md#x)") != std::string::npos);
+		CHECK(markdown.find("[b](https://example.com/blob/v1.2.3/Docs/Architecture.md)") != std::string::npos);
+		CHECK(markdown.find("../Architecture.md") == std::string::npos);
+	}
+
 	TEST_CASE("The list of guides follows the first page's groups; a guide it leaves out comes last")
 	{
 		const ConvertResult result = Convert({
@@ -212,6 +260,7 @@ TEST_SUITE("Docs.Manual")
 		const std::filesystem::path root = FileSystem::FromUTF8(STRATA_SOURCE_DIR);
 		ConvertOptions options = MakeOptions();
 		options.RepositoryHas = [&root](std::string_view path) { return FileSystem::Exists(root / FileSystem::FromUTF8(std::string(path))); };
+		options.ReadDocument = [&root](std::string_view path) { return FileSystem::ReadText(root / FileSystem::FromUTF8(std::string(path))); };
 		const std::vector<SourcePage> sources = ReadRepositoryPages();
 		REQUIRE(sources.size() >= 25);
 		const ConvertResult result = Convert(sources, options);
@@ -265,6 +314,69 @@ TEST_SUITE("Docs.Manual")
 		CHECK(problems[4] == "Docs/c.md: the link '../../out.md' names a file that is not there");
 		CHECK(problems[5] == "Docs/c.md: the link '#nothing' names no heading of Docs/c.md");
 		CHECK(problems[6] == "Docs/gone.md: it cannot be read");
+	}
+
+	TEST_CASE("The Manual is written once, without the pages of guides that are gone, and not at all while a link is dead")
+	{
+		// A folder whose name needs UTF-8, as a person's may.
+		const std::filesystem::path root = Tests::CreateTemporaryDirectory("ManualBuild") / FileSystem::FromUTF8("p\xC3\xA4\xE6\x97\xA5");
+		const ManualFolders folders { root / "Repository", root / "Pages", root / "Package" };
+		auto write = [&folders](const std::string& path, const std::string& text)
+		{
+			const std::filesystem::path file = folders.Repository / FileSystem::FromUTF8(path);
+			std::filesystem::create_directories(file.parent_path());
+			REQUIRE(FileSystem::WriteText(file, text));
+		};
+		write("Docs/Manual/README.md", "# Start\n\n### All\n\n- [Guide](Guide.md)\n- [Old](Old.md)\n");
+		write("Docs/Manual/Guide.md", "# Guide\n\n[start](README.md)\n");
+		write("Docs/Manual/Old.md", "# Old\n");
+		for (const char* skill : { "strata-editor-automation", "strata-make-a-game", "strata-scripting" })
+			write(std::string(".claude/skills/") + skill + "/SKILL.md", "# A skill\n");
+		write("CMake/StrataManualTool/Manual.css", "a {}\n");
+		write("CMake/StrataManualTool/Manual.js", "// Search\n");
+
+		std::vector<std::string> problems = BuildManual(folders, "1.2.3", "https://example.com/blob/v1.2.3/");
+		INFO("Problems:", Join(problems));
+		REQUIRE(problems.empty());
+		CHECK(FileSystem::IsRegularFile(folders.Pages / "index.html"));
+		CHECK(FileSystem::IsRegularFile(folders.Pages / "Old.html"));
+		CHECK(FileSystem::IsRegularFile(folders.Pages / "strata-scripting.html"));
+		CHECK(FileSystem::IsRegularFile(folders.Pages / "Manual.css"));
+		CHECK(FileSystem::IsRegularFile(folders.Package / "Docs" / "Manual" / "Old.md"));
+		size_t links = 0;
+		size_t files = 0;
+		CHECK(CheckManual(folders.Pages, { "." }, &links, &files).empty());
+		CHECK(links > 10);
+		CHECK(files == 6);
+
+		// A guide is gone and another changed; what did not change keeps its time.
+		const std::filesystem::file_time_type before = std::filesystem::last_write_time(folders.Pages / "Manual.css") - std::chrono::hours(1);
+		for (const std::filesystem::path& file : { folders.Pages / "Manual.css", folders.Pages / "index.html", folders.Package / "Docs" / "Manual" / "Guide.md" })
+			std::filesystem::last_write_time(file, before);
+		std::filesystem::remove(folders.Repository / "Docs" / "Manual" / "Old.md");
+		write("Docs/Manual/README.md", "# Start\n\n### All\n\n- [Guide](Guide.md)\n");
+		REQUIRE(BuildManual(folders, "1.2.3", "https://example.com/blob/v1.2.3/").empty());
+		CHECK_FALSE(FileSystem::Exists(folders.Pages / "Old.html"));
+		CHECK_FALSE(FileSystem::Exists(folders.Package / "Docs" / "Manual" / "Old.md"));
+		CHECK(std::filesystem::last_write_time(folders.Pages / "Manual.css") == before);
+		CHECK(std::filesystem::last_write_time(folders.Package / "Docs" / "Manual" / "Guide.md") == before);
+		CHECK(std::filesystem::last_write_time(folders.Pages / "index.html") != before);
+
+		// A dead link: named, and the pages stay as they were.
+		const std::string page = ReadText(folders.Pages / "Guide.html");
+		write("Docs/Manual/Guide.md", "# Guide\n\nNew text, [start](Gone.md)\n");
+		problems = BuildManual(folders, "1.2.3", "https://example.com/blob/v1.2.3/");
+		REQUIRE(problems.size() == 1);
+		CHECK(problems[0] == "Docs/Manual/Guide.md: the link 'Gone.md' names a file that does not exist");
+		CHECK(ReadText(folders.Pages / "Guide.html") == page);
+		// A folder that is no repository, and a release without its Manual.
+		CHECK(BuildManual({ root / "Nowhere", folders.Pages, folders.Package }, "1.2.3", "https://example.com/").size() == 1);
+		CHECK(ReadText(folders.Pages / "Guide.html") == page);
+		std::filesystem::create_directories(root / "Empty");
+		problems = CheckManual(root / "Empty", { "." });
+		REQUIRE(problems.size() == 1);
+		CHECK(problems[0] == "no link was found to check");
+		CHECK(CheckManual(root / "Empty", { "Manual" }).size() == 2);
 	}
 
 #if ST_TESTS_HAVE_EDITOR

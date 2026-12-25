@@ -399,15 +399,17 @@ that needs no server (`Manual.js` over `ManualIndex.js`, the text of every secti
 - **A new guide** gets a line under a `### Group` of `Docs/Manual/README.md`, the first page: the pages' list of guides comes
   from there (one it leaves out comes last, under "More", and `Docs.Manual` fails). Its first heading is its title in the
   list and wherever a link shows its file name.
-- **Links** are written as they work in the repository (`Settings.md#preferences`, `../DeveloperGuide.md#navigation`,
+- **Links** are written `[text](target)`, as they work in the repository (`Settings.md#preferences`, `../DeveloperGuide.md#navigation`,
   `../../.claude/skills/strata-scripting/SKILL.md`). The tool rewrites them: guides and the three shipped skills link to each
-  other, any other file of the repository is read on the web at the release's tag (`blob/v<version>/`). A link to a file
-  or heading that does not exist fails the build. The Markdown guides ship too (`Docs/Manual/`), their links rewritten the
-  same way.
+  other, any other file of the repository is read on the web at the release's tag (`blob/v<version>/`; the pages mark it with
+  an arrow). A link to a file or heading that does not exist, also a heading of a document that is no guide, fails the build,
+  and so does a link of another form (a title, `[text][name]`), which would be shown as text. A link whose text is a file's
+  name (`[DeveloperGuide.md](...)`) shows the document's title. The Markdown guides ship too (`Docs/Manual/`), their links
+  rewritten the same way (`ManualBuild.cpp` writes both).
 - **The Markdown** the pages know: headings, paragraphs, lists (nested, numbered), tables, fenced code, quotes, rules, bold,
   italic, code, links and bare `https://` addresses; a comment on a line of its own is left out. A picture or a comment inside
   a line fails the build: teach `ManualPages.cpp` first.
-- **Tests:** `Docs.Manual` (the conversion, the repository's guides, the pages beside the tests), `Editor.UI.Manual` (the menu
+- **Tests:** `Docs.Manual` (the conversion, the writing of the files, the repository's guides, the pages beside the tests), `Editor.UI.Manual` (the menu
   and F1), and `StrataEditor.Install`, which runs `StrataManualTool check` over an installation: every link of the shipped
   pages, guides and skills leads somewhere.
 

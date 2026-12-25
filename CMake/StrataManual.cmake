@@ -11,11 +11,18 @@
 # (CMake/StrataPackaging.cmake installs both), and fails with every link that leads nowhere.
 
 set(_strataManualToolDir "${CMAKE_CURRENT_LIST_DIR}/StrataManualTool")
-add_library(StrataManualToolCore STATIC "${_strataManualToolDir}/ManualPages.cpp" "${_strataManualToolDir}/ManualPages.h")
+add_library(StrataManualToolCore STATIC
+	"${_strataManualToolDir}/ManualBuild.cpp" "${_strataManualToolDir}/ManualBuild.h"
+	"${_strataManualToolDir}/ManualFiles.h"
+	"${_strataManualToolDir}/ManualPages.cpp" "${_strataManualToolDir}/ManualPages.h")
 target_include_directories(StrataManualToolCore PUBLIC "${_strataManualToolDir}")
 strata_configure_target(StrataManualToolCore)
 add_executable(StrataManualTool "${_strataManualToolDir}/StrataManualTool.cpp")
 target_link_libraries(StrataManualTool PRIVATE StrataManualToolCore)
+if(WIN32)
+	# Folders of any name: the program's arguments are UTF-8 with it.
+	target_sources(StrataManualTool PRIVATE "${PROJECT_SOURCE_DIR}/CMake/Strata.manifest")
+endif()
 strata_configure_target(StrataManualTool)
 # Not among the programs in bin/<Config>: it runs only in the build and its tests.
 set_target_properties(StrataManualTool PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tools")

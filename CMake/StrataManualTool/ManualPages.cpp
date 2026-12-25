@@ -1,8 +1,9 @@
 #include "ManualPages.h"
 
+#include "ManualFiles.h"
+
 #include <algorithm>
 #include <cstdint>
-#include <fstream>
 #include <iterator>
 #include <map>
 #include <optional>
@@ -190,7 +191,8 @@ namespace Strata::ManualTool
 			size_t End = 0; // After the ')'
 		};
 
-		std::optional<InlineLink> ReadLink(std::string_view text, size_t open)
+		// The ']' of the '[' at `open`, or the text's size.
+		size_t FindClosingBracket(std::string_view text, size_t open)
 		{
 			size_t depth = 0;
 			size_t index = open;
@@ -199,16 +201,51 @@ namespace Strata::ManualTool
 				if (text[index] == '[')
 					depth++;
 				else if (text[index] == ']' && --depth == 0)
-					break;
+					return index;
 				index = SkipOpaque(text, index);
 			}
-			if (index + 1 >= text.size() || text[index + 1] != '(')
+			return text.size();
+		}
+
+		// Where an address that starts at `start` ends: before a character of `ends` or a ')' that closes none of its own.
+		size_t FindAddressEnd(std::string_view text, size_t start, std::string_view ends)
+		{
+			size_t depth = 0;
+			size_t index = start;
+			for (; index < text.size() && ends.find(text[index]) == std::string_view::npos; index++)
+			{
+				if (text[index] == '(')
+					depth++;
+				else if (text[index] == ')' && depth-- == 0)
+					break;
+			}
+			return index;
+		}
+
+		std::optional<InlineLink> ReadLink(std::string_view text, size_t open)
+		{
+			const size_t close = FindClosingBracket(text, open);
+			if (close + 1 >= text.size() || text[close + 1] != '(')
 				return std::nullopt;
-			const size_t start = index + 2;
-			const size_t end = text.find_first_of(") \t\n", start);
-			if (end == std::string_view::npos || text[end] != ')')
+			const size_t start = close + 2;
+			const size_t end = FindAddressEnd(text, start, " \t\n");
+			if (end >= text.size() || text[end] != ')')
 				return std::nullopt;
-			return InlineLink { text.substr(open + 1, index - open - 1), text.substr(start, end - start), start, end + 1 };
+			return InlineLink { text.substr(open + 1, close - open - 1), text.substr(start, end - start), start, end + 1 };
+		}
+
+		// The link of a form ReadLink does not know that starts at `open`, or empty: it would be shown as text, and nobody would
+		// hear that it is dead.
+		std::string_view FindUnreadLink(std::string_view text, size_t open)
+		{
+			const size_t close = FindClosingBracket(text, open);
+			if (close + 1 >= text.size())
+				return {};
+			const char next = text[close + 1];
+			const bool startsLine = open == 0 || text[open - 1] == '\n';
+			if (next != '(' && next != '[' && !(next == ':' && startsLine))
+				return {};
+			return text.substr(open, std::min(text.find_first_of(next == '[' ? "]" : ")\n", close + 2), text.size() - 1) - open + 1);
 		}
 
 		// Where the emphasis that opened with `marker` before `from` closes, or npos: a marker with no space before it, and for
@@ -462,7 +499,7 @@ namespace Strata::ManualTool
 		{
 		public:
 			using LinkResolver = std::function<std::string(std::string_view target)>;
-			// The title (HTML) of the guide a link leads to, empty for any other target.
+			// The title (HTML) of the guide or document a link leads to, empty for any other target.
 			using TitleFinder = std::function<std::string(std::string_view target)>;
 
 			PageWriter(LinkResolver resolve, TitleFinder findTitle)
@@ -520,18 +557,23 @@ namespace Strata::ManualTool
 					{
 						if (const std::optional<InlineLink> link = ReadLink(text, index))
 						{
-							// "[Settings.md](Settings.md)" names a file, which a reader of the pages never sees: the guide's title.
+							// "[Settings.md](Settings.md)" names a file, which a reader of the pages never sees: the document's title.
 							const std::string title = link->Text.ends_with(".md") ? m_FindTitle(link->Target) : std::string();
 							html += WriteLink(m_Resolve(link->Target), title.empty() ? WriteInline(link->Text) : title);
 							index = link->End;
 							continue;
+						}
+						if (std::string_view unread = FindUnreadLink(text, index); !unread.empty())
+						{
+							unread = unread.substr(0, unread.find_last_not_of("\r\n") + 1);
+							Errors.push_back("the link '" + std::string(unread) + "' would be shown as text: write [text](target), without a title, a space or a line break");
 						}
 					}
 					if (c == '<' && text.substr(index).starts_with("<!--"))
 						Errors.push_back("it has an HTML comment inside a line, which would be shown as text: give it a line of its own");
 					if (text.substr(index).starts_with("https://") && (index == 0 || !IsWordCharacter(text[index - 1])))
 					{
-						size_t end = std::min(text.find_first_of(" \t\n<>)\"", index), text.size());
+						size_t end = FindAddressEnd(text, index, " \t\n<>\"");
 						while (std::string_view(".,;:!?'").find(text[end - 1]) != std::string_view::npos)
 							end--;
 						const std::string_view address = text.substr(index, end - index);
@@ -750,7 +792,7 @@ namespace Strata::ManualTool
 		std::string RewriteLinks(std::string_view markdown, const std::function<std::string(std::string_view)>& resolve)
 		{
 			std::string rewritten;
-			std::string paragraph;
+			std::string paragraph; // What the pages read as one text: a stray backtick reaches no further
 			const auto flush = [&]()
 			{
 				size_t copied = 0;
@@ -771,18 +813,57 @@ namespace Strata::ManualTool
 				rewritten.append(paragraph, copied, std::string::npos);
 				paragraph.clear();
 			};
+			const std::vector<std::string> lines = SplitLines(markdown);
 			bool inFence = false;
-			for (const std::string& line : SplitLines(markdown))
+			bool inTable = false;
+			bool inList = false;
+			bool inQuote = false;
+			for (size_t index = 0; index < lines.size(); index++)
 			{
+				const std::string& line = lines[index];
 				const bool fence = IsFence(line);
-				if (fence || inFence || IsBlank(line))
+				if (fence || inFence || IsBlank(line) || IsComment(line))
 				{
 					flush();
 					rewritten += line + "\n";
 					inFence = fence ? !inFence : inFence;
+					inTable = false;
+					continue;
 				}
-				else
-					paragraph += line + "\n";
+				const bool hasBar = line.find('|') != std::string::npos;
+				inTable = hasBar && (inTable || (index + 1 < lines.size() && IsTableDivider(lines[index + 1])));
+				if (inTable)
+				{
+					// Each cell is a text of its own, its bar with it.
+					flush();
+					for (size_t at = 0; at < line.size(); at++)
+					{
+						paragraph += line[at];
+						if (line[at] == '\\' && at + 1 < line.size() && line[at + 1] == '|')
+							paragraph += line[++at];
+						else if (line[at] == '|')
+							flush();
+					}
+					paragraph += "\n";
+					flush();
+					continue;
+				}
+				std::string_view content = std::string_view(line).substr(CountIndent(line));
+				const bool quote = content.starts_with('>');
+				if (quote)
+					content.remove_prefix(std::min(content.find_first_not_of("> "), content.size()));
+				const std::optional<ListMarker> marker = ReadListMarker(content);
+				if (!marker && CountIndent(line) == 0 && paragraph.empty())
+					inList = false;
+				std::string_view text;
+				const bool heading = ReadHeading(content, text) != 0;
+				if (heading || quote != inQuote || IsRule(content) || (marker && (!marker->Ordered || marker->Number == 1 || inList)))
+					flush();
+				inQuote = quote;
+				inList = inList || marker.has_value();
+				paragraph += line + "\n";
+				if (heading)
+					flush();
 			}
 			flush();
 			return rewritten;
@@ -947,14 +1028,6 @@ namespace Strata::ManualTool
 			return script + "];\n";
 		}
 
-		std::optional<std::string> ReadFile(const std::filesystem::path& path)
-		{
-			std::ifstream file(path, std::ios::binary);
-			if (!file)
-				return std::nullopt;
-			return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-		}
-
 		// The quoted values of an attribute in HTML this file wrote.
 		std::vector<std::string> GetAttributes(std::string_view html, std::string_view name)
 		{
@@ -973,18 +1046,6 @@ namespace Strata::ManualTool
 				found = html.find(start, end);
 			}
 			return values;
-		}
-
-		// Links are UTF-8, whatever the system's paths are.
-		std::filesystem::path MakePath(std::string_view text)
-		{
-			return std::filesystem::path(std::u8string(text.begin(), text.end()));
-		}
-
-		std::string ToText(const std::filesystem::path& path)
-		{
-			const std::u8string text = path.generic_u8string();
-			return std::string(text.begin(), text.end());
 		}
 
 	}
@@ -1064,6 +1125,24 @@ namespace Strata::ManualTool
 			return result;
 		}
 
+		// The other documents links lead to, read once each: nothing for a file that is none.
+		struct Document
+		{
+			std::string Title; // HTML
+			std::set<std::string> Anchors;
+		};
+		std::map<std::string, std::optional<Document>> documents;
+		const auto findDocument = [&](const std::string& path) -> const std::optional<Document>&
+		{
+			const auto [entry, added] = documents.try_emplace(path);
+			if (added && path.ends_with(".md") && options.ReadDocument)
+			{
+				if (const std::optional<std::string> text = options.ReadDocument(path))
+					entry->second = Document { Escape(GetTitle(*text)), GetAnchors(*text) };
+			}
+			return entry->second;
+		};
+
 		// What a page's link becomes: the page's address (HTML), or where the file is in a release (Markdown).
 		const auto resolve = [&](const Page& page, std::string_view target, bool package) -> std::string
 		{
@@ -1094,6 +1173,8 @@ namespace Strata::ManualTool
 			}
 			if (!options.RepositoryHas || !options.RepositoryHas(linked))
 				return fail("names a file that does not exist");
+			if (const std::optional<Document>& document = findDocument(linked); document && !fragment.empty() && !document->Anchors.contains(std::string(fragment)))
+				return fail("names no heading of " + linked);
 			return options.RepositoryURL + linked + suffix;
 		};
 
@@ -1102,18 +1183,41 @@ namespace Strata::ManualTool
 		{
 			const SourcePage& source = sources[number];
 			Page& page = pages[number];
-			PageWriter writer([&](std::string_view target) { return resolve(page, target, false); }, [&](std::string_view target)
+			std::vector<std::string> shown; // The links, as the page has them
+			PageWriter writer([&](std::string_view target)
 			{
+				shown.emplace_back(target);
+				return resolve(page, target, false);
+			}, [&](std::string_view target)
+			{
+				if (IsWebLink(target))
+					return std::string();
 				const std::string linked = ResolvePath(GetFolder(page.Path), target.substr(0, target.find('#')));
 				const auto found = std::find_if(pages.begin(), pages.end(), [&](const Page& candidate) { return candidate.Path == linked; });
-				return found != pages.end() && found->IsGuide ? found->Title : std::string();
+				if (found != pages.end())
+					return found->IsGuide ? found->Title : std::string();
+				const std::optional<Document>& document = findDocument(linked);
+				return document ? document->Title : std::string();
 			});
 			page.Body = writer.Write(source.Text);
 			page.Headings = std::move(writer.Headings);
 			for (const std::string& error : writer.Errors)
 				result.Errors.push_back(source.Path + ": " + error);
+			std::vector<std::string> rewritten;
+			std::string markdown = RewriteLinks(source.Text, [&](std::string_view target)
+			{
+				rewritten.emplace_back(target);
+				return resolve(page, target, true);
+			});
+			// Two readers of one text: a link only one of them sees would ship as it is in the repository, unchecked.
+			if (shown != rewritten)
+			{
+				const auto [inPage, inMarkdown] = std::mismatch(shown.begin(), shown.end(), rewritten.begin(), rewritten.end());
+				result.Errors.push_back(source.Path + ": the page and the release's Markdown read different links from '" + (inPage != shown.end() ? *inPage : *inMarkdown)
+					+ "' on: look for a backtick or a bracket without its partner before it");
+			}
 			if (page.IsGuide)
-				result.Package.push_back({ GetPackagePath(source.Path), RewriteLinks(source.Text, [&](std::string_view target) { return resolve(page, target, true); }) });
+				result.Package.push_back({ GetPackagePath(source.Path), std::move(markdown) });
 			if (source.Path == c_IndexPage)
 				indexText = source.Text;
 		}

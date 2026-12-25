@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -32,6 +33,8 @@ namespace Strata::ManualTool
 		std::string RepositoryURL; // Where a repository file that does not ship can be read, ending in '/': ".../blob/v0.11.0/"
 		// Whether the repository has a file or folder of this path; links to anything else are errors.
 		std::function<bool(std::string_view path)> RepositoryHas;
+		// The text of a Markdown document of the repository that is no page, for its title and its headings.
+		std::function<std::optional<std::string>(std::string_view path)> ReadDocument;
 	};
 
 	struct ConvertResult
