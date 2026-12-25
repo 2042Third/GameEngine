@@ -2,14 +2,18 @@
 
 #include "Navigation/NavigationTestUtils.h"
 #include "Strata/Asset/AssetManager.h"
+#include "Strata/Core/FileSystem.h"
 #include "Strata/Core/Hash.h"
 #include "Strata/Navigation/NavMeshAsset.h"
 #include "Strata/Navigation/NavMeshQuery.h"
 #include "TestHelpers.h"
 
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <limits>
+#include <optional>
+#include <string>
 #include <vector>
 
 using namespace Strata;
@@ -37,6 +41,26 @@ namespace
 		change(*tile);
 		copy.Tiles = { tile, source.Tiles[1] };
 		return copy.Serialize();
+	}
+
+	// The same with a door in the doorway of the walled level: format version 2's part of a tile.
+	std::vector<uint8_t> SerializeChangedDoors(const NavMeshAsset& source, const std::function<void(NavTileData&)>& change)
+	{
+		NavMeshAsset copy;
+		copy.Settings = source.Settings;
+		copy.Origin = source.Origin;
+		copy.Tiles = source.Tiles;
+		for (Ref<const NavTileData>& tile : copy.Tiles)
+		{
+			if (tile->Doors.empty())
+				continue;
+			Ref<NavTileData> changed = CreateRef<NavTileData>(*tile);
+			change(*changed);
+			tile = changed;
+			return copy.Serialize();
+		}
+		FAIL("no tile has a door");
+		return {};
 	}
 
 	// Rewrites the trailing checksum after a change to the bytes.
@@ -97,6 +121,68 @@ TEST_SUITE("Navigation.Asset")
 		metadata.Type = AssetType::NavMesh;
 		AssetLoadData data { std::span<const uint8_t>(bytes) };
 		CHECK((*loader)(metadata, data, &error));
+	}
+
+	TEST_CASE("Doors survive the stored form; crafted ones are rejected with the reason")
+	{
+		const Ref<NavMeshAsset> navMesh = BakeNavDoorLevel();
+		REQUIRE(navMesh->CountDoorPolygons(c_TestNavDoor) > 0);
+		const std::vector<uint8_t> bytes = navMesh->Serialize();
+		std::string error;
+		const Ref<NavMeshAsset> loaded = NavMeshAsset::Deserialize(bytes, &error);
+		INFO(error);
+		REQUIRE(loaded);
+		REQUIRE(loaded->Tiles.size() == navMesh->Tiles.size());
+		for (size_t index = 0; index < navMesh->Tiles.size(); index++)
+		{
+			CHECK(loaded->Tiles[index]->Doors == navMesh->Tiles[index]->Doors);
+			CHECK(loaded->Tiles[index]->PolygonDoors == navMesh->Tiles[index]->PolygonDoors);
+		}
+		CHECK(loaded->CountDoorPolygons(c_TestNavDoor) == navMesh->CountDoorPolygons(c_TestNavDoor));
+		CHECK(loaded->CountDoorPolygons(UUID(1)) == 0);
+		CHECK(loaded->Serialize() == bytes);
+
+		CHECK(Reject(SerializeChangedDoors(*navMesh, [](NavTileData& tile) { tile.PolygonDoors[0] = 2; })).find("names door 2 of 1") != std::string::npos);
+		CHECK(Reject(SerializeChangedDoors(*navMesh, [](NavTileData& tile) { tile.Doors[0] = UUID::Null(); })).find("door ids") != std::string::npos);
+		CHECK(Reject(SerializeChangedDoors(*navMesh, [](NavTileData& tile) { tile.Doors.push_back(tile.Doors[0]); })).find("door ids") != std::string::npos);
+		CHECK(Reject(SerializeChangedDoors(*navMesh, [](NavTileData& tile)
+		{
+			for (uint32_t door = 0; door < c_NavMaxDoorsPerTile; door++)
+				tile.Doors.push_back(UUID(uint64_t(c_TestNavDoor) + 1 + door));
+		})).find("too many doors") != std::string::npos);
+		// The flag a running mesh sets on a shut door's polygons would shut one no component opens.
+		CHECK(Reject(SerializeChangedDoors(*navMesh, [](NavTileData& tile) { tile.PolygonFlags[0] |= c_NavDoorShutFlag; })).find("reserved flag") != std::string::npos);
+	}
+
+	TEST_CASE("Navigation meshes of format version 1, which knew no doors, still load")
+	{
+		// The feature project's navigation mesh as 0.10.0 baked it.
+		const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(std::filesystem::path(STRATA_SOURCE_DIR) / "StrataTests/Editor/Fixtures/FeatureV1.stnavmesh");
+		REQUIRE(bytes);
+		uint32_t version = 0;
+		std::memcpy(&version, bytes->data() + sizeof(uint32_t), sizeof(version));
+		REQUIRE(version == 1);
+		std::string error;
+		const Ref<NavMeshAsset> loaded = NavMeshAsset::Deserialize(*bytes, &error);
+		INFO(error);
+		REQUIRE(loaded);
+		REQUIRE_FALSE(loaded->Tiles.empty());
+		CHECK(loaded->GetPolygonCount() > 0);
+		for (const Ref<const NavTileData>& tile : loaded->Tiles)
+		{
+			CHECK(tile->Doors.empty());
+			CHECK(tile->PolygonDoors.empty());
+		}
+		const Ref<NavMeshQuery> query = NavMeshQuery::Create(*loaded, &error);
+		REQUIRE(query);
+		std::vector<glm::vec3> points;
+		CHECK(query->FindPath({ -7.0f, 0.0f, 7.0f }, { -4.0f, 0.0f, 4.0f }, points, ~0u) == NavPathStatus::Complete);
+		// Saved again it is of the current version, with the same tiles.
+		const std::vector<uint8_t> saved = loaded->Serialize();
+		CHECK(saved.size() == bytes->size() + loaded->Tiles.size() * sizeof(uint32_t));
+		const Ref<NavMeshAsset> again = NavMeshAsset::Deserialize(saved, &error);
+		REQUIRE(again);
+		CHECK(again->Tiles[0]->DetourData == loaded->Tiles[0]->DetourData);
 	}
 
 	TEST_CASE("An empty navigation mesh round-trips")
@@ -194,8 +280,12 @@ TEST_SUITE("Navigation.Asset.Sweep")
 {
 	TEST_CASE("Truncated and flipped navigation meshes are rejected without a crash, and what is accepted can be queried")
 	{
-		const Ref<NavMeshAsset> navMesh = MakeNavMesh();
-		const std::vector<uint8_t> bytes = navMesh->Serialize();
+		// Two tiles, one of them with a door (what format version 2 added).
+		const NavMeshBakeResult baked = BakeNavMeshNow({ MakeNavFloor({ 2.0f, 2.0f }, { 60.0f, 30.0f }), MakeNavBox({ 10.0f, 1.0f, 10.0f }, { 1.0f, 1.0f, 1.0f }) }, {}, AABB(), {},
+			{ MakeNavDoor(c_TestNavDoor, { 20.0f, 1.0f, 15.0f }, { 1.0f, 1.0f, 0.1f }) });
+		REQUIRE(baked.NavMesh);
+		REQUIRE(baked.NavMesh->CountDoorPolygons(c_TestNavDoor) > 0);
+		const std::vector<uint8_t> bytes = baked.NavMesh->Serialize();
 		const std::vector<size_t> offsets = SelectSweepOffsets(bytes.size(), { { 0, 128 } }, 1024, 256);
 		for (const size_t offset : offsets)
 			CHECK_FALSE(NavMeshAsset::Deserialize(std::span<const uint8_t>(bytes.data(), offset), nullptr));
@@ -220,6 +310,8 @@ TEST_SUITE("Navigation.Asset.Sweep")
 				const Ref<NavMeshQuery> query = NavMeshQuery::Create(*accepted, nullptr);
 				if (!query)
 					continue;
+				for (size_t door = 0; door < query->GetDoors().size(); door++)
+					query->SetDoor(door, true, 0.5f);
 				std::vector<glm::vec3> points;
 				query->FindPath({ 4.0f, 0.0f, 4.0f }, { 55.0f, 0.0f, 25.0f }, points, ~0u);
 				query->FindClosestPoint({ 30.0f, 1.0f, 15.0f }, 5.0f);

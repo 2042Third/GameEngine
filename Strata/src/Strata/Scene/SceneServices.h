@@ -859,16 +859,18 @@ namespace Strata
 	};
 
 	// Queries on the scene's navigation mesh (the NavMeshSurface's baked NavMesh asset), as running scenes see it. Points
-	// snap to the mesh within a search box of 2 m across and 4 m up and down. Bit i of `areaMask` accepts area i (every
-	// surface of a bake is area 0). Main thread only, like the scene.
+	// snap to the mesh within a search box of 2 m across and 4 m up and down. Bit i of `areaMask` accepts area i up to 14
+	// (every surface of a bake is area 0). Main thread only, like the scene.
 	class INavigationQueries
 	{
 	public:
 		virtual ~INavigationQueries() = default;
 
 		// The corners of the shortest path along the navigation mesh (the funnel's straight path, both ends included), at most
-		// c_MaxPathPoints (a longer path is cut there and is Partial). The search visits at most 2,048 polygons.
-		virtual NavPathStatus FindPath(const glm::vec3& from, const glm::vec3& to, std::vector<glm::vec3>& outPoints, uint32_t areaMask = ~0u) = 0;
+		// c_MaxPathPoints (a longer path is cut there and is Partial). The search visits at most 2,048 polygons. A shut door (a
+		// NavDoor whose Open is off) is no part of the mesh: paths go round it; when there is no other way, the path is Partial,
+		// ends in front of the first shut door and outDoor, when given, receives its entity (null otherwise).
+		virtual NavPathStatus FindPath(const glm::vec3& from, const glm::vec3& to, std::vector<glm::vec3>& outPoints, uint32_t areaMask = ~0u, UUID* outDoor = nullptr) = 0;
 		// The point of the navigation mesh nearest to `position`, if one is within maxDistance of it (straight-line distance).
 		// Any distance is cheap: the search never reaches beyond the mesh's bounds.
 		virtual std::optional<glm::vec3> FindClosestPoint(const glm::vec3& position, float maxDistance) = 0;
@@ -892,7 +894,8 @@ namespace Strata
 		Moving,
 		Arrived,  // Within its StoppingDistance of the destination; it holds there
 		NoPath,   // The destination cannot be reached (it walked as near as it could), or it got stuck
-		Stopped   // Stop: it brakes and holds, keeping the destination until Resume
+		Stopped,  // Stop: it brakes and holds, keeping the destination until Resume
+		Waiting   // In front of a shut door that is the only way (NavAgentState::Door); it walks on by itself once a way opens
 	};
 
 	struct NavAgentState
@@ -906,6 +909,8 @@ namespace Strata
 		float RemainingDistance = 0.0f;
 		glm::vec3 Destination = glm::vec3(0.0f);     // The destination on the mesh (the given one until it is planned)
 		bool HasDestination = false;
+		// The shut door (its NavDoor entity) in its way: it walks up to it (Moving) and waits there (Waiting). Null without one.
+		UUID Door = UUID::Null();
 		bool OffMesh = false;                        // It stands too far from the mesh to be placed on it: it waits (Pending) until it is near
 	};
 

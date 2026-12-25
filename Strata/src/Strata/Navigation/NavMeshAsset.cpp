@@ -43,10 +43,6 @@ namespace Strata
 			return std::isfinite(value) ? std::clamp(value, minimum, maximum) : fallback;
 		}
 
-		// How far from the world's origin a navigation mesh reaches (m): the grid's origin and the tiles' heights stay within it,
-		// so that Detour's arithmetic on what a damaged file holds stays finite.
-		constexpr float c_MaxWorldExtent = 1.0e6f;
-
 		// Detour trusts where a tile lies: a bake puts its x and z bounds on its grid cell (the cell's, without the border), its
 		// heights within the world, and its vertices and detail vertices within its bounds. A file that places a tile elsewhere
 		// (a flipped exponent puts it 1e22 m away) is refused here, before Detour builds the tile. The cell's bounds are
@@ -60,7 +56,7 @@ namespace Strata
 			if (std::abs(tile.BoundsMin.x - minX) > slack || std::abs(tile.BoundsMin.z - minZ) > slack || std::abs(tile.BoundsMax.x - (minX + tileWorld)) > slack ||
 				std::abs(tile.BoundsMax.z - (minZ + tileWorld)) > slack)
 				return Fail(outError, fmt::format("tile ({}, {}) does not lie on its grid cell", tile.X, tile.Z));
-			if (std::abs(tile.BoundsMin.y) > c_MaxWorldExtent || std::abs(tile.BoundsMax.y) > c_MaxWorldExtent)
+			if (std::abs(tile.BoundsMin.y) > NavMeshAsset::c_MaxWorldExtent || std::abs(tile.BoundsMax.y) > NavMeshAsset::c_MaxWorldExtent)
 				return Fail(outError, fmt::format("tile ({}, {}) has heights beyond the world's extent", tile.X, tile.Z));
 
 			const glm::vec3 low = tile.BoundsMin - glm::vec3(tileWorld);
@@ -164,7 +160,8 @@ namespace Strata
 	uint64_t NavTileData::GetMemoryUsage() const
 	{
 		return sizeof(NavTileData) + Vertices.size() * sizeof(uint16_t) + Polygons.size() * sizeof(uint16_t) + PolygonFlags.size() * sizeof(uint16_t) +
-			PolygonAreas.size() + DetailMeshes.size() * sizeof(uint32_t) + DetailVertices.size() * sizeof(float) + DetailTriangles.size() + DetourData.size();
+			PolygonAreas.size() + DetailMeshes.size() * sizeof(uint32_t) + DetailVertices.size() * sizeof(float) + DetailTriangles.size() +
+			Doors.size() * sizeof(UUID) + PolygonDoors.size() + DetourData.size();
 	}
 
 	bool ValidateNavTile(const NavTileData& tile, std::string* outError)
@@ -189,6 +186,15 @@ namespace Strata
 		{
 			if (!std::isfinite(value))
 				return Fail(outError, fmt::format("tile ({}, {}) has a non-finite detail vertex", tile.X, tile.Z));
+		}
+
+		if (tile.Doors.size() > c_NavMaxDoorsPerTile || tile.PolygonDoors.size() != (tile.Doors.empty() ? 0 : polygonCount))
+			return Fail(outError, fmt::format("tile ({}, {}) has an invalid door count", tile.X, tile.Z));
+		for (size_t index = 0; index < tile.Doors.size(); index++)
+		{
+			// Ascending, so that no door is listed twice.
+			if (!tile.Doors[index].IsValid() || (index > 0 && !(tile.Doors[index - 1] < tile.Doors[index])))
+				return Fail(outError, fmt::format("tile ({}, {}) has invalid door ids", tile.X, tile.Z));
 		}
 
 		const uint64_t detailVertexCount = tile.DetailVertices.size() / 3;
@@ -229,6 +235,11 @@ namespace Strata
 			}
 			if (tile.PolygonAreas[polygon] >= DT_MAX_AREAS)
 				return Fail(outError, fmt::format("polygon {} of tile ({}, {}) has area {}", polygon, tile.X, tile.Z, tile.PolygonAreas[polygon]));
+			if (tile.PolygonFlags[polygon] & c_NavDoorShutFlag)
+				return Fail(outError, fmt::format("polygon {} of tile ({}, {}) has a reserved flag", polygon, tile.X, tile.Z));
+			if (!tile.PolygonDoors.empty() && tile.PolygonDoors[polygon] > tile.Doors.size())
+				return Fail(outError, fmt::format("polygon {} of tile ({}, {}) names door {} of {}", polygon, tile.X, tile.Z, tile.PolygonDoors[polygon],
+					tile.Doors.size()));
 
 			const uint32_t* detail = &tile.DetailMeshes[size_t(polygon) * 4];
 			const uint64_t firstVertex = detail[0];
@@ -325,6 +336,22 @@ namespace Strata
 		return count;
 	}
 
+	uint32_t NavMeshAsset::CountDoorPolygons(UUID door) const
+	{
+		uint32_t count = 0;
+		for (const Ref<const NavTileData>& tile : Tiles)
+		{
+			if (!tile)
+				continue;
+			const auto it = std::lower_bound(tile->Doors.begin(), tile->Doors.end(), door);
+			if (it == tile->Doors.end() || *it != door)
+				continue;
+			const uint8_t index = static_cast<uint8_t>(it - tile->Doors.begin() + 1);
+			count += static_cast<uint32_t>(std::count(tile->PolygonDoors.begin(), tile->PolygonDoors.end(), index));
+		}
+		return count;
+	}
+
 	std::vector<uint8_t> NavMeshAsset::Serialize() const
 	{
 		BinaryWriter writer;
@@ -358,6 +385,10 @@ namespace Strata
 			WriteValues(writer, tile->DetailMeshes);
 			WriteValues(writer, tile->DetailVertices);
 			WriteValues(writer, tile->DetailTriangles);
+			writer.Write(static_cast<uint32_t>(tile->Doors.size()));
+			for (const UUID door : tile->Doors)
+				writer.Write(static_cast<uint64_t>(door));
+			WriteValues(writer, tile->PolygonDoors);
 		}
 		const uint32_t checksum = Hash::CRC32C(writer.GetData());
 		writer.Write(checksum);
@@ -379,8 +410,8 @@ namespace Strata
 		if (reader.Read<uint32_t>() != c_Magic)
 			return fail("not a navigation mesh (wrong magic)");
 		const uint32_t version = reader.Read<uint32_t>();
-		if (version != c_FormatVersion)
-			return fail(fmt::format("format version {} is not supported (this engine reads version {})", version, c_FormatVersion));
+		if (version < c_OldestFormatVersion || version > c_FormatVersion)
+			return fail(fmt::format("format version {} is not supported (this engine reads versions {} to {})", version, c_OldestFormatVersion, c_FormatVersion));
 		uint32_t storedChecksum = 0;
 		std::memcpy(&storedChecksum, bytes.data() + bytes.size() - sizeof(uint32_t), sizeof(uint32_t));
 		if (Hash::CRC32C(bytes.first(bytes.size() - sizeof(uint32_t))) != storedChecksum)
@@ -427,6 +458,17 @@ namespace Strata
 				ReadValues(reader, tile->DetailVertices, uint64_t(detailVertexCount) * 3) && ReadValues(reader, tile->DetailTriangles, uint64_t(detailTriangleCount) * 4);
 			if (!read)
 				return fail(fmt::format("tile {} is truncated", index));
+			if (version >= 2)
+			{
+				const uint32_t doorCount = reader.Read<uint32_t>();
+				if (!reader.IsValid() || doorCount > c_NavMaxDoorsPerTile)
+					return fail(fmt::format("tile {} is truncated or has too many doors", index));
+				tile->Doors.reserve(doorCount);
+				for (uint32_t door = 0; door < doorCount; door++)
+					tile->Doors.push_back(UUID(reader.Read<uint64_t>()));
+				if (!reader.IsValid() || (doorCount > 0 && !ReadValues(reader, tile->PolygonDoors, polygonCount)))
+					return fail(fmt::format("tile {} is truncated", index));
+			}
 			std::string error;
 			if (!ValidateNavTile(*tile, &error))
 				return fail(error);

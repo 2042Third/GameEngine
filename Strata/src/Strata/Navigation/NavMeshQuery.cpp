@@ -16,6 +16,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstring>
+#include <type_traits>
 
 namespace Strata
 {
@@ -30,12 +31,15 @@ namespace Strata
 			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
 		}
 
-		// Polygons carry the flag 1 << area (NavMeshBuilder), so a mask of areas is a mask of flags.
-		dtQueryFilter MakeFilter(uint32_t areaMask)
+		static_assert(std::is_same_v<dtPolyRef, uint64_t>, "NavMeshDoor and NavDoorStop hold Detour's polygon references");
+
+		// Polygons carry the flag 1 << area (NavMeshBuilder), so a mask of areas is a mask of flags. Shut doors are left out,
+		// except for the search that asks which of them are in the way.
+		dtQueryFilter MakeFilter(uint32_t areaMask, bool throughDoors = false)
 		{
 			dtQueryFilter filter;
-			filter.setIncludeFlags(static_cast<unsigned short>(areaMask & 0xFFFFu));
-			filter.setExcludeFlags(0);
+			filter.setIncludeFlags(static_cast<unsigned short>(areaMask & 0xFFFFu & ~static_cast<uint32_t>(c_NavDoorShutFlag)));
+			filter.setExcludeFlags(throughDoors ? 0 : c_NavDoorShutFlag);
 			return filter;
 		}
 
@@ -146,7 +150,8 @@ namespace Strata
 			if (!data)
 				return fail("out of memory for the navigation mesh's tiles");
 			std::memcpy(data, tile->DetourData.data(), tile->DetourData.size());
-			if (dtStatusFailed(result->m_NavMesh->addTile(data, size, DT_TILE_FREE_DATA, 0, nullptr)))
+			dtTileRef reference = 0;
+			if (dtStatusFailed(result->m_NavMesh->addTile(data, size, DT_TILE_FREE_DATA, 0, &reference)))
 			{
 				dtFree(data);
 				return fail("Detour refused tile (" + std::to_string(tile->X) + ", " + std::to_string(tile->Z) + ")");
@@ -154,16 +159,155 @@ namespace Strata
 			result->m_TileCount++;
 			result->m_BoundsMin = glm::min(result->m_BoundsMin, tile->BoundsMin);
 			result->m_BoundsMax = glm::max(result->m_BoundsMax, tile->BoundsMax);
+			result->AddDoors(*tile, static_cast<const dtNavMesh*>(result->m_NavMesh)->getPolyRefBase(result->m_NavMesh->getTileByRef(reference)));
+		}
+		std::sort(result->m_Doors.begin(), result->m_Doors.end(), [](const NavMeshDoor& a, const NavMeshDoor& b) { return a.ID < b.ID; });
+		for (uint32_t door = 0; door < result->m_Doors.size(); door++)
+		{
+			NavMeshDoor& entry = result->m_Doors[door];
+			entry.Center /= static_cast<float>(entry.Polygons.size());
+			for (const uint64_t polygon : entry.Polygons)
+				result->m_PolygonDoors[polygon] = door;
 		}
 		if (dtStatusFailed(result->m_Query->init(result->m_NavMesh, static_cast<int>(c_MaxSearchNodes))))
 			return fail("out of memory for the navigation queries");
 		return result;
 	}
 
-	NavPathStatus NavMeshQuery::FindPath(const glm::vec3& from, const glm::vec3& to, std::vector<glm::vec3>& outPoints, uint32_t areaMask) const
+	void NavMeshQuery::AddDoors(const NavTileData& tile, uint64_t firstPolygon)
+	{
+		for (uint32_t polygon = 0; polygon < tile.PolygonDoors.size(); polygon++)
+		{
+			if (tile.PolygonDoors[polygon] == 0)
+				continue;
+			const UUID id = tile.Doors[static_cast<size_t>(tile.PolygonDoors[polygon]) - 1];
+			auto it = std::find_if(m_Doors.begin(), m_Doors.end(), [id](const NavMeshDoor& door) { return door.ID == id; });
+			if (it == m_Doors.end())
+			{
+				it = m_Doors.emplace(m_Doors.end());
+				it->ID = id;
+			}
+			it->Polygons.push_back(firstPolygon | polygon);
+			// The sum of its polygons' middles until Create divides it.
+			const uint16_t* corners = &tile.Polygons[static_cast<size_t>(polygon) * 2 * c_NavMaxVertsPerPolygon];
+			glm::vec3 middle(0.0f);
+			uint32_t count = 0;
+			for (; count < c_NavMaxVertsPerPolygon && corners[count] != c_NavNullIndex; count++)
+			{
+				const uint16_t* vertex = &tile.Vertices[static_cast<size_t>(corners[count]) * 3];
+				middle += glm::vec3(vertex[0], vertex[1], vertex[2]) * glm::vec3(m_Settings.CellSize, m_Settings.CellHeight, m_Settings.CellSize);
+			}
+			it->Center += tile.BoundsMin + middle / static_cast<float>(count);
+		}
+	}
+
+	const NavMeshDoor* NavMeshQuery::FindDoor(UUID door) const
+	{
+		const auto it = std::lower_bound(m_Doors.begin(), m_Doors.end(), door, [](const NavMeshDoor& entry, UUID id) { return entry.ID < id; });
+		return it != m_Doors.end() && it->ID == door ? &*it : nullptr;
+	}
+
+	void NavMeshQuery::SetDoor(size_t index, bool shut, float waitDistance)
+	{
+		NavMeshDoor& door = m_Doors[index];
+		door.WaitDistance = waitDistance;
+		if (door.Shut == shut)
+			return;
+		door.Shut = shut;
+		if (shut)
+			m_ShutDoors++;
+		else
+			m_ShutDoors--;
+		m_DoorRevision++;
+		for (const uint64_t polygon : door.Polygons)
+		{
+			unsigned short flags = 0;
+			m_NavMesh->getPolyFlags(polygon, &flags);
+			m_NavMesh->setPolyFlags(polygon, static_cast<unsigned short>(shut ? flags | c_NavDoorShutFlag : flags & ~c_NavDoorShutFlag));
+		}
+	}
+
+	NavDoorStop NavMeshQuery::MakeStop(const NavMeshDoor& door, uint64_t polygon, uint32_t areaMask) const
+	{
+		// The nearest point of the polygon before the door to the door's middle lies on the edge they share, straight in front of
+		// it; from there away from the door, along the mesh, so that a wall or a drop ends the way.
+		NavDoorStop stop { door.ID, polygon, door.Center };
+		m_Query->closestPointOnPoly(polygon, &door.Center.x, &stop.Point.x, nullptr);
+		const glm::vec2 away(stop.Point.x - door.Center.x, stop.Point.z - door.Center.z);
+		const float length = glm::length(away);
+		if (length < 1.0e-4f)
+			return stop;
+		const glm::vec2 offset = away * (std::max(door.WaitDistance, c_MinDoorGap) / length);
+		const glm::vec3 wanted = stop.Point + glm::vec3(offset.x, 0.0f, offset.y);
+		const dtQueryFilter filter = MakeFilter(areaMask);
+		std::array<dtPolyRef, 32> visited {};
+		int visitedCount = 0;
+		glm::vec3 point(0.0f);
+		if (dtStatusFailed(m_Query->moveAlongSurface(polygon, &stop.Point.x, &wanted.x, &filter, &point.x, visited.data(), &visitedCount, static_cast<int>(visited.size()))) ||
+			visitedCount == 0)
+			return stop;
+		stop.Polygon = visited[static_cast<size_t>(visitedCount - 1)];
+		// moveAlongSurface leaves the height to its caller.
+		m_Query->closestPointOnPoly(stop.Polygon, &point.x, &stop.Point.x, nullptr);
+		return stop;
+	}
+
+	std::optional<NavDoorStop> NavMeshQuery::FindDoorInTheWay(const glm::vec3& from, const glm::vec3& to, uint32_t areaMask) const
+	{
+		ST_PROFILE_FUNCTION();
+		if (m_ShutDoors == 0 || !IsFinite(from) || !IsFinite(to))
+			return std::nullopt;
+		const dtQueryFilter filter = MakeFilter(areaMask);
+		dtPolyRef startRef = 0;
+		dtPolyRef endRef = 0;
+		glm::vec3 start(0.0f);
+		glm::vec3 end(0.0f);
+		m_Query->findNearestPoly(&from.x, &c_SearchHalfExtents.x, &filter, &startRef, &start.x);
+		m_Query->findNearestPoly(&to.x, &c_SearchHalfExtents.x, &filter, &endRef, &end.x);
+		if (!startRef || !endRef)
+			return std::nullopt;
+		std::array<dtPolyRef, c_MaxPathPolygons> polygons {};
+		int polygonCount = 0;
+		const dtStatus status = m_Query->findPath(startRef, endRef, &start.x, &end.x, &filter, polygons.data(), &polygonCount, c_MaxPathPolygons);
+		return FindDoorInTheWay(startRef, start, endRef, end, areaMask, status);
+	}
+
+	std::optional<NavDoorStop> NavMeshQuery::FindDoorInTheWay(uint64_t startPolygon, const glm::vec3& start, uint64_t goalPolygon, const glm::vec3& goal, uint32_t areaMask,
+		uint32_t status) const
+	{
+		// Only a search that saw everything it can reach without meeting the goal proves that there is no way. One that met its
+		// limit is tried from the goal's side, which is often a room.
+		const auto isCutOff = [](dtStatus result) { return !dtStatusFailed(result) && dtStatusDetail(result, DT_PARTIAL_RESULT) && !dtStatusDetail(result, DT_OUT_OF_NODES); };
+		if (m_ShutDoors == 0 || dtStatusFailed(status) || !dtStatusDetail(status, DT_PARTIAL_RESULT))
+			return std::nullopt;
+		std::array<dtPolyRef, c_MaxPathPolygons> polygons {};
+		int polygonCount = 0;
+		if (!isCutOff(status))
+		{
+			const dtQueryFilter shut = MakeFilter(areaMask);
+			if (!isCutOff(m_Query->findPath(goalPolygon, startPolygon, &goal.x, &start.x, &shut, polygons.data(), &polygonCount, c_MaxPathPolygons)))
+				return std::nullopt;
+		}
+
+		const dtQueryFilter open = MakeFilter(areaMask, true);
+		const dtStatus through = m_Query->findPath(startPolygon, goalPolygon, &start.x, &goal.x, &open, polygons.data(), &polygonCount, c_MaxPathPolygons);
+		if (dtStatusFailed(through) || dtStatusDetail(through, DT_PARTIAL_RESULT))
+			return std::nullopt;
+		for (int index = 1; index < polygonCount; index++)
+		{
+			const auto it = m_PolygonDoors.find(polygons[static_cast<size_t>(index)]);
+			if (it != m_PolygonDoors.end() && m_Doors[it->second].Shut)
+				return MakeStop(m_Doors[it->second], polygons[static_cast<size_t>(index - 1)], areaMask);
+		}
+		return std::nullopt;
+	}
+
+	NavPathStatus NavMeshQuery::FindPath(const glm::vec3& from, const glm::vec3& to, std::vector<glm::vec3>& outPoints, uint32_t areaMask, UUID* outDoor) const
 	{
 		ST_PROFILE_FUNCTION();
 		outPoints.clear();
+		if (outDoor)
+			*outDoor = UUID::Null();
 		if (!IsFinite(from) || !IsFinite(to))
 			return NavPathStatus::Invalid;
 
@@ -179,12 +323,26 @@ namespace Strata
 
 		std::array<dtPolyRef, c_MaxPathPolygons> polygons {};
 		int polygonCount = 0;
-		const dtStatus status = m_Query->findPath(startRef, endRef, &start.x, &end.x, &filter, polygons.data(), &polygonCount, c_MaxPathPolygons);
+		dtStatus status = m_Query->findPath(startRef, endRef, &start.x, &end.x, &filter, polygons.data(), &polygonCount, c_MaxPathPolygons);
 		if (dtStatusFailed(status) || polygonCount == 0)
 			return NavPathStatus::NoPath;
 
-		// A partial search ends at the polygon nearest the goal: the path goes to the point of it nearest the goal.
+		// A partial search ends at the polygon nearest the goal: the path goes to the point of it nearest the goal. Unless a shut
+		// door is what keeps it from the goal: then the path goes to the door, where the way will be, and not to the spot by the
+		// wall nearest the goal.
 		const bool partial = dtStatusDetail(status, DT_PARTIAL_RESULT) || polygons[static_cast<size_t>(polygonCount - 1)] != endRef;
+		std::optional<NavDoorStop> stop;
+		if (partial)
+			stop = FindDoorInTheWay(startRef, start, endRef, end, areaMask, status);
+		if (stop)
+		{
+			status = m_Query->findPath(startRef, stop->Polygon, &start.x, &stop->Point.x, &filter, polygons.data(), &polygonCount, c_MaxPathPolygons);
+			if (dtStatusFailed(status) || polygonCount == 0)
+				return NavPathStatus::NoPath;
+			end = stop->Point;
+			if (outDoor)
+				*outDoor = stop->Door;
+		}
 		if (partial)
 			m_Query->closestPointOnPoly(polygons[static_cast<size_t>(polygonCount - 1)], &end.x, &end.x, nullptr);
 
@@ -346,6 +504,19 @@ namespace Strata
 	}
 
 	const NavMeshQuery* NavMeshQueryCache::Update(Scene& scene)
+	{
+		const NavMeshQuery* query = Resolve(scene);
+		if (!query)
+			return nullptr;
+		for (size_t index = 0; index < query->GetDoors().size(); index++)
+		{
+			const NavDoorComponent* door = FindActiveNavDoor(scene, query->GetDoors()[index].ID);
+			m_Query->SetDoor(index, door && !door->Open, door ? door->GetWaitDistance() : 0.0f);
+		}
+		return query;
+	}
+
+	const NavMeshQuery* NavMeshQueryCache::Resolve(Scene& scene)
 	{
 		uint32_t surfaces = 0;
 		const Entity surface = FindNavMeshSurface(scene, &surfaces);

@@ -1,6 +1,7 @@
 #include "stpch.h"
 #include "Strata/Navigation/NavigationComponents.h"
 
+#include "Strata/Navigation/NavMeshBuilder.h"
 #include "Strata/Reflection/ComponentRegistry.h"
 #include "Strata/Reflection/PropertyOptions.h"
 #include "Strata/Scene/Components.h"
@@ -10,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace Strata
 {
@@ -56,6 +58,56 @@ namespace Strata
 			return true;
 		}
 
+		// The door's box, as the bake marks its ground (before it is grown by the agent's radius).
+		std::optional<NavDoorShape> MakeDoorShape(const NavDoorComponent& door, UUID id, const glm::mat4& world)
+		{
+			NavDoorShape shape;
+			shape.ID = id;
+			shape.World = world * glm::translate(glm::mat4(1.0f), door.Offset);
+			shape.HalfExtents = glm::abs(door.Size) * 0.5f;
+			for (int axis = 0; axis < 3; axis++)
+			{
+				if (!std::isfinite(shape.HalfExtents[axis]) || !std::isfinite(shape.World[3][axis]))
+					return std::nullopt;
+			}
+			shape.HalfExtents = glm::min(shape.HalfExtents, glm::vec3(NavDoorComponent::c_MaxSize * 0.5f));
+			return shape;
+		}
+
+		bool DoorGizmo(const ComponentGizmoContext& context, ComponentGizmoShapes& outShapes)
+		{
+			const std::optional<NavDoorShape> door = MakeDoorShape(*static_cast<const NavDoorComponent*>(context.Component), UUID::Null(), context.World);
+			ComponentGizmoShape* shape = door ? outShapes.Add(ComponentGizmoShape::Kind::Box) : nullptr;
+			if (!shape)
+				return false;
+			shape->Transform = door->World;
+			shape->HalfExtents = door->HalfExtents;
+			return true;
+		}
+	}
+
+	float NavDoorComponent::GetWaitDistance() const
+	{
+		return std::isfinite(WaitDistance) ? std::clamp(WaitDistance, 0.0f, c_MaxWaitDistance) : 0.0f;
+	}
+
+	const NavDoorComponent* FindActiveNavDoor(Scene& scene, UUID door)
+	{
+		const Entity entity = scene.GetEntityByUUID(door);
+		return entity && scene.IsActiveInHierarchy(entity) ? entity.TryGetComponent<NavDoorComponent>() : nullptr;
+	}
+
+	void GatherNavDoors(Scene& scene, const AABB& bounds, std::vector<NavDoorShape>& outDoors)
+	{
+		for (const auto [handle, component, id] : scene.GetRegistry().view<NavDoorComponent, IDComponent>().each())
+		{
+			const Entity entity(handle, &scene);
+			if (!scene.IsActiveInHierarchy(entity))
+				continue;
+			std::optional<NavDoorShape> door = MakeDoorShape(component, id.ID, scene.GetWorldTransform(entity));
+			if (door && (!bounds.IsValid() || AABB(-door->HalfExtents, door->HalfExtents).Transformed(door->World).Intersects(bounds)))
+				outDoors.push_back(*door);
+		}
 	}
 
 	NavMeshBuildSettings NavMeshSurfaceComponent::GetBuildSettings() const
@@ -175,6 +227,21 @@ namespace Strata
 		{
 			return agent.Target.IsValid() ? std::string() : std::string("No Target: scripts give the destination");
 		});
+
+		ComponentRegistry::Register<NavDoorComponent>("NavDoor")
+			.DisplayName("Nav Door")
+			.Category("Navigation")
+			.Description("A door navigation agents know: the next bake marks the ground its box stands on, and while Open is off agents go round "
+				"it, or wait in front of it and walk on once it opens. The door's script sets Open")
+			.Property("Open", &NavDoorComponent::Open,
+				WithTooltip({}, "Whether agents may walk through. The game sets it as the door opens and shuts; it takes effect at once, without a bake"))
+			.Property("Size", &NavDoorComponent::Size,
+				WithTooltip(Range(0.01f, NavDoorComponent::c_MaxSize, 0.01f), "Meters along the entity's axes: the shut door, as wide as its doorway. Bake again after a change"))
+			.Property("Offset", &NavDoorComponent::Offset,
+				WithTooltip(Range(-c_Unbounded, c_Unbounded, 0.01f), "Meters from the entity's origin to the middle of the door. Bake again after a change"))
+			.Property("WaitDistance", &NavDoorComponent::WaitDistance,
+				WithTooltip(Range(0.0f, NavDoorComponent::c_MaxWaitDistance, 0.05f), "Meters agents that wait keep from the door: the door's width for one that swings toward them"))
+			.Gizmo(ComponentGizmoGroup::Collider, DoorGizmo);
 	}
 
 }

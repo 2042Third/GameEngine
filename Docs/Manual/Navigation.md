@@ -48,6 +48,30 @@ loaded yet. A path has at most 256 corners: a longer one is cut there and is `Pa
 point of the surface within a straight-line distance; any distance is cheap), `Raycast` (a walk along the surface that
 stops at its edge), `GetRandomPoint` (repeatable by its seed) and `IsReadyAround` complete the queries.
 
+## Doors
+
+The surface knows nothing of bodies that move, so a door needs a **Nav Door** (Add Component > Navigation, on the door's
+own entity): agents then go round the door while it is shut, or wait in front of it, and walk on as soon as it opens.
+
+1. **Size** and **Offset** give the shut door's box, which the Scene view draws: across the whole doorway and down to the
+   floor. The door stands shut in the edited scene.
+2. **Bake.** The bake marks the ground under the box. The Inspector says what agents make of the door: "Shut: agents go
+   round it, or wait in front of it", "Open: agents walk through", or that the surface does not know it yet (bake again
+   after you add, move or resize a door). The bake warns of a door that stands on no walkable ground, by name.
+3. **Open** is what the game changes while it plays, at once and without a bake. The door's script sets it when the door has
+   swung out of the way, and clears it when it closes: `GetEntity().SetProperty("NavDoor", "Open", true)`.
+4. **Wait Distance** is how far from the door agents wait. A door that swings toward them needs its own width (1 m), or it
+   opens into them; a sliding door needs none.
+
+Select the door, or turn on the view's **NavMesh** chip, to see its doorway on the surface: red while it is shut, green while
+it is open. The First Person kit's `Prefabs/Door.stprefab` has a Nav Door that its script keeps in step: agents pass from
+seven tenths of its swing.
+
+When a shut door is the only way, `FindPath` is `Partial`, ends in front of the door and names it (`path.Door`). An agent
+walks up to it, its status is **Waiting** and `GetDoor()` names the door; several agents queue there. When the door opens they
+plan again in the next fixed step, and so do agents on their way elsewhere, which may have a shorter way now. A door that
+shuts before an agent sends it another way, or lets it wait. A door that is destroyed or deactivated is open.
+
 ## Agents
 
 A **Nav Agent** component (Add Component > Navigation) makes its entity walk the surface; **Create > Navigation >
@@ -79,7 +103,8 @@ mesh), Moving, Arrived, NoPath (it cannot get there: it walked as near as it cou
 blocks it and it gave up after planning three times) or Stopped (`Stop()`, until `Resume()`). `GetRemainingDistance()`,
 `GetVelocity()`, `GetPath()` and `Warp(position)` (a respawn) complete it. An agent with nowhere to go (Idle, Stopped,
 Arrived, NoPath) stops moving its entity once it has braked, so a script can walk it itself (a patrol, a knockback) until
-it gives the agent a destination again.
+it gives the agent a destination again. Waiting is none of these: the agent stands in front of a shut door (`GetDoor()`) and
+walks on by itself ([Doors](#doors)).
 
 While the game plays, the agent's Inspector says what it does (Moving with the meters to go, Arrived...) and, when it
 waits, why: no surface, a surface not baked, an agent that is not on the mesh (placed in the air or beyond its edge), or
@@ -131,11 +156,26 @@ ST_SCRIPT_CLASS(Chaser)
 4. Select the Agent, **Add Component > Script**, choose `Chaser` and press **Play**.
 
 A new path five times a second is often enough; the agent turns the enemy and walks it round the walls. Setting the
-agent's **Target** to the Player does the same without a script. A door that is shut does not stop the path, only the
-enemy: the surface leaves out what moves (below).
+agent's **Target** to the Player does the same without a script.
+
+While you are in the room and its door is shut, the enemy waits in front of it. To let it open doors, add this at the end of
+`OnUpdate`, and `#include "Door.h"` at the top:
+
+```cpp
+		const NavAgent agent = GetEntity().GetNavAgent();
+		if (agent.GetStatus() == NavAgentStatus::Waiting)
+		{
+			Door* door = agent.GetDoor().GetScript<Door>();
+			if (door && !door->IsLocked() && !door->IsOpen)
+				door->Use();
+		}
+```
+
+A locked door stops it until someone pulls the lever.
 
 ## What it does not do yet
 
 The surface is baked in the editor only: moving a wall while the game runs does not change where agents walk (a box the
-mesh does not know blocks a Character Controller agent, which plans again and then reports NoPath). There are no areas
+mesh does not know blocks a Character Controller agent, which plans again and then reports NoPath). A Nav Door opens and
+shuts, but one that is moved, or spawned while the game runs, is not where the last bake saw it. There are no areas
 with costs, jumps or ladders between separate parts of the surface, and worlds of streamed cells have no navigation yet.

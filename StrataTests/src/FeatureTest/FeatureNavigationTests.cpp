@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <map>
 #include <utility>
+#include <vector>
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -60,7 +61,11 @@ TEST_SUITE("FeatureTest")
 		CHECK(component.NavMesh == handle);
 		const NavMeshBuildSettings settings = component.GetBuildSettings();
 		const AABB bounds = component.GetBakeBounds(glm::vec3(scene->GetWorldTransform(surface)[3]));
-		Ref<NavMeshBake> bake = NavMeshBake::Start(std::move(shapes), settings, bounds);
+		std::vector<NavDoorShape> doors;
+		GatherNavDoors(*scene, bounds, doors);
+		REQUIRE(doors.size() == 1);
+		const UUID door = doors.front().ID;
+		Ref<NavMeshBake> bake = NavMeshBake::Start(std::move(shapes), settings, bounds, {}, std::move(doors));
 		bake->Wait();
 		const NavMeshBakeResult& result = bake->GetResult();
 		REQUIRE(result.NavMesh);
@@ -68,6 +73,8 @@ TEST_SUITE("FeatureTest")
 			CHECK(FileSystem::WriteBytes(FileSystem::FromUTF8(*output), result.NavMesh->Serialize()));
 		REQUIRE_MESSAGE(committed, manager->GetAssetError(handle));
 		CHECK(committed->Settings == settings);
+		CHECK(result.NavMesh->CountDoorPolygons(door) > 0);
+		CHECK(committed->CountDoorPolygons(door) > 0);
 
 		// The same tiles with about the same polygons: bakes agree on one machine byte for byte, but other compilers may round
 		// a few voxels differently, so the committed file is compared by its shape.

@@ -61,6 +61,9 @@ namespace Strata
 		// plans anew; after c_MaxReplans plans in a row it gives up (NoPath).
 		static constexpr float c_StuckWindow = 1.0f;
 		static constexpr uint32_t c_MaxReplans = 3;
+		// Agents that come to a shut door others already wait at do not reach their place in front of it: one that hardly moved
+		// for c_StuckWindow within this many meters of it waits where it is.
+		static constexpr float c_DoorQueueDistance = 4.0f;
 		// An entity moved farther than this from where the crowd had it was teleported: the agent is placed anew.
 		static constexpr float c_TeleportDistance = 2.0f;
 	private:
@@ -90,6 +93,9 @@ namespace Strata
 			NavAgentStatus Status = NavAgentStatus::Idle;
 			glm::vec3 PlannedDestination = glm::vec3(0.0f); // Snapped to the mesh
 			bool Planned = false;                 // PlannedDestination is the destination's point on the mesh
+			// The shut door in the way: the crowd walks the agent to the place in front of it (NavMeshQuery::FindDoorInTheWay),
+			// not to its destination. Null without one.
+			UUID Door = UUID::Null();
 			glm::vec3 TargetGoal = glm::vec3(0.0f); // Where the Target was when the agent last planned for it (or was given a destination)
 			bool TargetKnown = false;
 			// How far from the Target's position the agent touches it, as of this step: the Target's footprint toward the agent
@@ -104,6 +110,7 @@ namespace Strata
 			// Stuck detection (Character Controller agents).
 			float WindowTime = 0.0f;
 			float WindowExpected = 0.0f;          // Meters the steered velocity asked for in the window
+			float WindowSpeed = 0.0f;             // Meters its MaxSpeed would have covered in the window
 			glm::vec3 WindowStart = glm::vec3(0.0f);
 			uint32_t Replans = 0;
 		};
@@ -113,6 +120,11 @@ namespace Strata
 		void PlaceAgent(AgentRecord& record, const glm::vec3& position);
 		// Whether the agent plans its destination once it is placed (again).
 		static bool WantsPath(const AgentRecord& record) { return record.HasDestination && !record.Stopped && !record.Finished; }
+		// Forgets the shut door the agent walked to or waited at: it plans its way anew from where it is.
+		static void LeaveDoor(AgentRecord& record);
+		static void ResetWindow(AgentRecord& record, const glm::vec3& position);
+		// Doors shut or opened since the last step: agents on their way or at a door plan anew.
+		void FollowDoors(const NavMeshQuery& navMesh);
 		void RemoveFromCrowd(AgentRecord& record);
 		void ReadPositions(Scene& scene, const NavMeshQuery& navMesh);
 		void FollowTargets(Scene& scene);
@@ -121,8 +133,9 @@ namespace Strata
 		// IPhysicsQueries::FindFootprintDistance, else its NavAgent radius) plus the agent's own toward the target (the larger of
 		// its collision's and its NavAgent radius). 0 when the target has no footprint.
 		float FindTargetReach(Scene& scene, Entity agent, Entity target, const glm::vec3& targetPosition, const AgentRecord& record) const;
-		// Following a Target with a footprint: the distance left counts to where the two touch.
-		static bool HasTargetReach(const AgentRecord& record) { return record.FromTarget && record.TargetReach > 0.0f; }
+		// Following a Target with a footprint: the distance left counts to where the two touch (to the door, while one is shut
+		// in the way).
+		static bool HasTargetReach(const AgentRecord& record) { return record.FromTarget && record.TargetReach > 0.0f && !record.Door.IsValid(); }
 		void RequestDestinations(const NavMeshQuery& navMesh);
 		// Slows agents walking up to a Target with a footprint so that they can stop where they touch it: Detour slows down
 		// for the destination (the Target's position) only within two of its radii, which is too late to brake before the
@@ -142,6 +155,7 @@ namespace Strata
 		dtCrowd* m_Crowd = nullptr;
 		Ref<const NavMeshQuery> m_CrowdMesh;      // The mesh m_Crowd was made on, alive while the crowd reads it
 		uint64_t m_CrowdGeneration = 0;           // The mesh m_Crowd was made for
+		uint64_t m_DoorRevision = 0;              // Of its doors, as the agents' ways were planned
 		uint32_t m_Capacity = 0;
 		float m_MaxRadius = 0.0f;
 

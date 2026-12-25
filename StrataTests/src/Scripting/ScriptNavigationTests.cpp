@@ -32,7 +32,7 @@ TEST_SUITE("Scripting.Navigation")
 		const ScriptSystem& system = GetScriptSystem(scene);
 		CHECK(GetField<bool>(system, tester, "NavigationQueries", "Done"));
 		CheckScriptChecks(system, tester, "NavigationQueries", 31);
-		CHECK(CountLogMessages(logStart, "NavFindPath (called by script 'NavigationQueries' on entity 'Tester'): the start must be finite") == 1);
+		CHECK(CountLogMessages(logStart, "NavFindPathAndDoor (called by script 'NavigationQueries' on entity 'Tester'): the start must be finite") == 1);
 		CHECK(CountLogMessages(logStart, "the goal pointer is null") == 1);
 		CHECK(CountLogMessages(logStart, "the points pointer is null but the capacity is not 0") == 1);
 		CHECK(CountLogMessages(logStart, "the distance must be finite and above 0") == 2);
@@ -59,6 +59,36 @@ TEST_SUITE("Scripting.Navigation")
 		CHECK(GetField<bool>(system, tester, "NavigationNotReady", "Done"));
 		CheckScriptChecks(system, tester, "NavigationNotReady", 4);
 		CHECK(CountLogMessages(logStart, "NavigationNotReady") == 0);
+		CHECK_FALSE(engine->IsFaulted());
+		scene.OnRuntimeStop();
+	}
+
+	TEST_CASE("Scripts learn which shut door is in the way of a path and of an agent, and open it; an engine that predates doors names none")
+	{
+		ScopedScriptEngine engine(GetTestScriptModule(STRATA_TEST_SCRIPTS_API));
+		ScopedNavMeshPack assets(*BakeNavDoorLevel());
+		REQUIRE(assets.Manager->LoadAssetSync(c_TestNavMeshHandle));
+		Scene scene("Navigation");
+		CreateNavSurface(scene, c_TestNavMeshHandle);
+		CreateNavDoor(scene);
+		Entity walker = scene.CreateEntity("Walker");
+		walker.GetTransform().Translation = { 14.0f, 0.0f, 13.0f };
+		walker.MarkModified<TransformComponent>();
+		walker.AddComponent<NavAgentComponent>().Movement = NavAgentMovement::Transform;
+		AddScriptEntry(walker, "NavigationDoorDriver");
+		const uint64_t logStart = Log::GetBuffer().GetLatestSequence();
+		scene.OnRuntimeStart();
+		const ScriptSystem& system = GetScriptSystem(scene);
+		const float step = scene.GetSettings().FixedTimestep;
+		for (int frame = 0; frame < 4000 && !GetField<bool>(system, walker, "NavigationDoorDriver", "Done"); frame++)
+			RunFrames(scene, 1, step);
+
+		CHECK(GetField<bool>(system, walker, "NavigationDoorDriver", "Done"));
+		CheckScriptChecks(system, walker, "NavigationDoorDriver", 13);
+		// Half a second at most.
+		CHECK(GetField<int32_t>(system, walker, "NavigationDoorDriver", "StepsToMove") <= 30);
+		CHECK(CountLogMessages(logStart, "NavFindPathAndDoor (called by script 'NavigationDoorDriver' on entity 'Walker'): the goal pointer is null") == 1);
+		CHECK(CountLogMessages(logStart, "'Door' is no navigation agent") == 1);
 		CHECK_FALSE(engine->IsFaulted());
 		scene.OnRuntimeStop();
 	}

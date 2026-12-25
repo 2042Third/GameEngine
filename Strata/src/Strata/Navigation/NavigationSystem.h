@@ -27,7 +27,7 @@ namespace Strata
 		void OnRuntimeStop() override;
 		void OnFixedUpdate(float timestep) override;
 
-		NavPathStatus FindPath(const glm::vec3& from, const glm::vec3& to, std::vector<glm::vec3>& outPoints, uint32_t areaMask = ~0u) override;
+		NavPathStatus FindPath(const glm::vec3& from, const glm::vec3& to, std::vector<glm::vec3>& outPoints, uint32_t areaMask = ~0u, UUID* outDoor = nullptr) override;
 		std::optional<glm::vec3> FindClosestPoint(const glm::vec3& position, float maxDistance) override;
 		std::optional<NavRaycastHit> Raycast(const glm::vec3& from, const glm::vec3& to) override;
 		std::optional<glm::vec3> GetRandomPoint(const glm::vec3& center, float radius, uint32_t seed) override;

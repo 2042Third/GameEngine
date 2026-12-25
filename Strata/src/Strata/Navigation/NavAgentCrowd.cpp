@@ -113,9 +113,29 @@ namespace Strata
 		for (auto& [handle, record] : m_Agents)
 		{
 			record.Index = -1;
+			// The next mesh may have other doors, or none there.
+			LeaveDoor(record);
 			record.NeedsRequest = WantsPath(record);
 			record.Planned = false;
 		}
+	}
+
+	void NavAgentCrowd::LeaveDoor(AgentRecord& record)
+	{
+		if (!record.Door.IsValid())
+			return;
+		record.Door = UUID::Null();
+		record.Finished = false;
+		record.Replans = 0;
+		record.NeedsRequest = WantsPath(record);
+	}
+
+	void NavAgentCrowd::ResetWindow(AgentRecord& record, const glm::vec3& position)
+	{
+		record.WindowTime = 0.0f;
+		record.WindowExpected = 0.0f;
+		record.WindowSpeed = 0.0f;
+		record.WindowStart = position;
 	}
 
 	void NavAgentCrowd::Clear()
@@ -200,7 +220,10 @@ namespace Strata
 		}
 		m_CrowdMesh = navMesh;
 		m_CrowdGeneration = generation;
+		m_DoorRevision = navMesh->GetDoorRevision();
 		m_Capacity = capacity;
+		// Shut doors are no part of the mesh for the agents either.
+		m_Crowd->getEditableFilter(0)->setExcludeFlags(c_NavDoorShutFlag);
 		m_MaxRadius = radius;
 
 		// The avoidance profiles of NavAvoidance (Low, Medium, High), as the Detour demo's low, medium and high quality.
@@ -237,9 +260,7 @@ namespace Strata
 		record.Planned = false;
 		// An agent that arrived or gave up stays at rest, its entity left to scripts: it walks again only when told to.
 		record.NeedsRequest = WantsPath(record);
-		record.WindowTime = 0.0f;
-		record.WindowExpected = 0.0f;
-		record.WindowStart = position;
+		ResetWindow(record, position);
 	}
 
 	void NavAgentCrowd::SyncAgents(Scene& scene)
@@ -310,6 +331,7 @@ namespace Strata
 			{
 				// Off the mesh when it was placed (it may have walked on since), or teleported: placed anew where it is.
 				RemoveFromCrowd(record);
+				LeaveDoor(record);
 				PlaceAgent(record, position);
 				continue;
 			}
@@ -372,6 +394,21 @@ namespace Strata
 		}
 	}
 
+	void NavAgentCrowd::FollowDoors(const NavMeshQuery& navMesh)
+	{
+		if (navMesh.GetDoorRevision() == m_DoorRevision)
+			return;
+		m_DoorRevision = navMesh.GetDoorRevision();
+		for (const auto& [id, handle] : m_Order)
+		{
+			AgentRecord& record = m_Agents.at(handle);
+			LeaveDoor(record);
+			// Agents on their way too: a door that shut may be in it, and one that opened may make a shorter one.
+			if (WantsPath(record))
+				record.NeedsRequest = true;
+		}
+	}
+
 	void NavAgentCrowd::RequestDestinations(const NavMeshQuery& navMesh)
 	{
 		const dtNavMeshQuery* query = navMesh.GetDetourQuery();
@@ -385,6 +422,7 @@ namespace Strata
 			if (agent->state == DT_CROWDAGENT_STATE_INVALID)
 				continue;
 			record.NeedsRequest = false;
+			record.Door = UUID::Null();
 			dtPolyRef reference = 0;
 			glm::vec3 nearest(0.0f);
 			query->findNearestPoly(&record.Destination.x, &NavMeshQuery::c_SearchHalfExtents.x, filter, &reference, &nearest.x);
@@ -396,13 +434,18 @@ namespace Strata
 				record.Planned = false;
 				continue;
 			}
-			m_Crowd->requestMoveTarget(record.Index, reference, &nearest.x);
 			record.PlannedDestination = nearest;
 			record.Planned = true;
+			// Behind a shut door with no other way: up to the door.
+			if (const std::optional<NavDoorStop> stop = navMesh.FindDoorInTheWay(ToVector(agent->npos), nearest))
+			{
+				record.Door = stop->Door;
+				reference = stop->Polygon;
+				nearest = stop->Point;
+			}
+			m_Crowd->requestMoveTarget(record.Index, reference, &nearest.x);
 			record.Status = NavAgentStatus::Pending;
-			record.WindowTime = 0.0f;
-			record.WindowExpected = 0.0f;
-			record.WindowStart = record.Position;
+			ResetWindow(record, record.Position);
 		}
 	}
 
@@ -572,26 +615,36 @@ namespace Strata
 			if (remaining <= stopping || stalled)
 			{
 				m_Crowd->resetMoveTarget(record.Index);
-				// A partial path ends as near the destination as the mesh allows: it cannot get there.
-				record.Status = agent->partial ? NavAgentStatus::NoPath : NavAgentStatus::Arrived;
+				// A partial path ends as near the destination as the mesh allows: it cannot get there. One to a shut door gets no
+				// further before a door opens (FollowDoors).
+				record.Status = record.Door.IsValid() ? NavAgentStatus::Waiting : agent->partial ? NavAgentStatus::NoPath : NavAgentStatus::Arrived;
 				record.Finished = true;
 				continue;
 			}
 			record.Status = NavAgentStatus::Moving;
 
 			// A Character Controller agent that hardly moves while it steers on (a box in its way the mesh does not know) plans
-			// anew, and gives up after c_MaxReplans plans.
-			if (record.Mode != MoveMode::CharacterController)
+			// anew, and gives up after c_MaxReplans plans. Any agent that the others waiting at a door keep from its place there
+			// waits as well.
+			const bool atDoor = record.Door.IsValid() && GetRemainingDistance(record) <= c_DoorQueueDistance;
+			if (record.Mode != MoveMode::CharacterController && !atDoor)
 				continue;
 			record.WindowTime += timestep;
 			record.WindowExpected += glm::length(ToVector(agent->nvel)) * timestep;
+			record.WindowSpeed += agent->params.maxSpeed * timestep;
 			if (record.WindowTime < c_StuckWindow)
 				continue;
 			const float progress = glm::distance(record.Position, record.WindowStart);
 			const bool stuck = record.WindowExpected > 0.5f && progress < 0.1f * record.WindowExpected;
-			record.WindowTime = 0.0f;
-			record.WindowExpected = 0.0f;
-			record.WindowStart = record.Position;
+			const bool queued = atDoor && progress < 0.1f * record.WindowSpeed;
+			ResetWindow(record, record.Position);
+			if (queued)
+			{
+				m_Crowd->resetMoveTarget(record.Index);
+				record.Status = NavAgentStatus::Waiting;
+				record.Finished = true;
+				continue;
+			}
 			if (!stuck)
 			{
 				record.Replans = 0;
@@ -640,6 +693,7 @@ namespace Strata
 		const NavMeshQuery& mesh = *navMesh;
 
 		ReadPositions(scene, mesh);
+		FollowDoors(mesh);
 		FollowTargets(scene);
 		RequestDestinations(mesh);
 		LimitApproachSpeeds();
@@ -660,6 +714,7 @@ namespace Strata
 		if (!record)
 			return false;
 		record->HasDestination = true;
+		record->Door = UUID::Null();
 		record->Destination = destination;
 		record->FromTarget = false;
 		record->Finished = false;
@@ -687,6 +742,7 @@ namespace Strata
 		if (!record)
 			return false;
 		record->Stopped = true;
+		record->Door = UUID::Null();
 		record->NeedsRequest = false;
 		record->Status = NavAgentStatus::Stopped;
 		if (record->Index >= 0 && m_Crowd)
@@ -720,6 +776,7 @@ namespace Strata
 		if (m_Crowd && m_CrowdGeneration != generation)
 			DestroyCrowd();
 		dtQueryFilter filter;
+		filter.setExcludeFlags(c_NavDoorShutFlag);
 		dtPolyRef reference = 0;
 		glm::vec3 nearest(0.0f);
 		navMesh->GetDetourQuery()->findNearestPoly(&position.x, &NavMeshQuery::c_SearchHalfExtents.x, &filter, &reference, &nearest.x);
@@ -741,6 +798,7 @@ namespace Strata
 		}
 		scene.BreakInterpolation(entity);
 		record->Position = nearest;
+		LeaveDoor(*record);
 		if (record->Index >= 0 && m_Crowd)
 		{
 			RemoveFromCrowd(*record);
@@ -760,6 +818,7 @@ namespace Strata
 			return state;
 		state.Status = record->Status;
 		state.HasDestination = record->HasDestination;
+		state.Door = record->Door;
 		state.Destination = record->Planned ? record->PlannedDestination : record->Destination;
 		if (record->Index >= 0 && m_Crowd)
 		{
@@ -768,7 +827,7 @@ namespace Strata
 			state.DesiredVelocity = ToVector(agent->dvel);
 			state.OffMesh = agent->state == DT_CROWDAGENT_STATE_INVALID;
 		}
-		if (record->HasDestination && record->Status != NavAgentStatus::Arrived)
+		if (record->HasDestination && record->Status != NavAgentStatus::Arrived && record->Status != NavAgentStatus::Waiting)
 			state.RemainingDistance = GetRemainingDistance(*record);
 		return state;
 	}
