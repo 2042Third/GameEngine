@@ -11525,6 +11525,19 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   pass gives the rest to the probes and the sky. Where two planes meet the more important one lies over the other.
 - **Not on every surface:** unlit surfaces reflect nothing; transparent surfaces and glass keep their probes, and so does a clear coat's
   own layer; decals change the roughness and the normal after the prepass, so a puddle painted by a decal does not become a mirror.
+- **Sharp between texels:** where ripples bend the ray off a texel's center, and in a picture smaller than the frame, the picture is
+  read with a Catmull-Rom kernel (`SampleMirrorSharp`), held between what its samples have.
+- **Nothing smears in motion.** Temporal anti-aliasing follows a surface's motion, and what a mirror shows moves otherwise: like the thing
+  as far behind it. In frames it resolves, a mirrored view draws motion vectors of its own (`LentView::Motion`: the view's previous
+  instances and joints, its own previous camera), and `Effects/PlanarSurfaces.comp` (its `ST_PLANAR_MOTION` form) writes where each pixel's
+  reflected image was a frame ago: the picture's motion turned left to right, which holds the camera's, the mirror's and the thing's. On a
+  rippled surface it then looks for the place whose ripples showed the same thing then, from the previous frame's camera and where the plane
+  was (`FollowRipples`: two steps of Newton's method; the ripples stay on the surface). The resolve's planar form
+  (`PostProcess/TAA.comp`, `ST_PLANAR_REFLECTIONS`) takes its history from there as far as the reflection is what the pixel shows
+  (`GetReflectionFollow`) and from the surface's own motion otherwise. The pass costs a frame without a plane nothing. Motion blur
+  still streaks a mirror by its surface's motion. `GPU.SceneRenderer.PlanarReflections.Motion` measures it: the error of the mirrored
+  pixels against a finer picture without anti-aliasing is at most 1.25 times that of the same things seen directly, for a camera at
+  2 m/s, a mirror that moves and things that do; what is softer already at rest (ripples, a half-size picture) gains no more by moving.
 - **Which planes** is pure code (`Renderer/PlanarReflectionOrder`, `Renderer.PlanarReflectionOrder` tests): a plane seen from
   behind, outside the view, below 0.1% of the screen or beyond `MaxDistance` is not drawn, and says why
   (`PlanarReflectionOrder::State`). Of the others at most `MaxPlanarReflections` are, by `Priority`, then by their share of the
@@ -11592,6 +11605,7 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   retired views, a scene's copy, the fades, the jitter, the lamps, particles, the lent sky, the lighting views),
   `GPU.SceneRenderer.PlanarReflections.Surfaces` (the air's start, the light sources left out; a perfect mirror equal, within a code, to
   the picture of its camera; the fog's two ways; the weight at the edges, off the plane, tilted and rough; the normal map; who owns a pixel),
+  `GPU.SceneRenderer.PlanarReflections.Motion` (the smear),
   `Renderer.DebugDraw` (the outline), `GPU.FeatureTest`, `PerfGPU.Renderer.PlanarReflection100kHigh4K` and
   `PlanarReflectionShowcaseHigh4K`.
 

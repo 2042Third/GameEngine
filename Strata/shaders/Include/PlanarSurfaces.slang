@@ -23,7 +23,11 @@ struct PlanarSurfaceData
 	float4 RowZ;
 	float4 Limits; // x: BlendDistance, y: Thickness, z: MaxRoughness, w: Distortion (PlanarReflectionComponent)
 	float4 Size;   // xy: the picture's texels, zw: 1 / size
-	float4 Shown;  // x: how much of the reflection shows (PlanarReflection::Fade)
+	float4 Shown;  // x: how much of the reflection shows (PlanarReflection::Fade), y: 1 when the picture has motion vectors
+	// Of a picture with motion vectors: a position on the plane's surface (relative to this frame's camera) or behind it to the
+	// clip space of the previous frame's view, by where the plane was then, and that frame's camera seen from the plane as it is.
+	float4x4 PreviousViewProjection;
+	float4 PreviousCamera;
 };
 
 struct PlanarSurfaceBuffer
@@ -85,6 +89,12 @@ float3 GetMirrorDirection(PlanarSurfaceData plane, float3 viewDirection, float3 
 	float3 direction = reflect(viewDirection, normal);
 	float rise = dot(direction, plane.Plane.xyz);
 	return rise < c_LowestRise ? normalize(direction + plane.Plane.xyz * (c_LowestRise - rise)) : direction;
+}
+
+// Where the mirror shows a camera-relative position: as far behind it.
+float3 GetBehindMirror(PlanarSurfaceData plane, float3 position)
+{
+	return position - plane.Plane.xyz * (2.0 * dot(plane.Plane, float4(position, 1.0)));
 }
 
 // Where the plane's picture shows a camera-relative position, kept on its texels.

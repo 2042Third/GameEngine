@@ -252,6 +252,8 @@ strata_add_shaders(Strata_Renderer
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassSurface.frag|ST_VELOCITY,ST_PREPASS_SURFACE"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassNoEntityIDsSurface.frag|ST_NO_ENTITY_IDS,ST_VELOCITY,ST_PREPASS_SURFACE"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassSurfaceStill.frag|ST_PREPASS_SURFACE"
+		"Effects/PlanarSurfaces.comp|Effects/PlanarSurfacesMotion.comp|ST_PLANAR_MOTION"
+		"PostProcess/TAA.comp|PostProcess/TAAPlanar.comp|ST_PLANAR_REFLECTIONS"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassNoEntityIDsSurfaceStill.frag|ST_NO_ENTITY_IDS,ST_PREPASS_SURFACE"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassSurfaceLightSurfaces.frag|ST_VELOCITY,ST_PREPASS_SURFACE,ST_PREPASS_LIGHT_SURFACES"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassNoEntityIDsSurfaceLightSurfaces.frag|ST_NO_ENTITY_IDS,ST_VELOCITY,ST_PREPASS_SURFACE,ST_PREPASS_LIGHT_SURFACES"

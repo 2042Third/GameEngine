@@ -105,8 +105,7 @@ namespace Strata
 	{
 		PipelineKey mirrored = key;
 		mirrored.Clipped = true;
-		mirrored.Velocity = false; // Its frames have no motion vectors...
-		mirrored.Surface = false;  // ...and trace no reflections
+		mirrored.Surface = false; // It traces no reflections; motion vectors it has when the view has (LentView::Motion)
 		if (key.PassType == Pass::Prepass)
 			mirrored.AreaLights = false;
 		return mirrored;
@@ -159,6 +158,15 @@ namespace Strata
 				continue;
 			const glm::uvec2 size = PlanarReflectionOrder::GetViewSize(m_ViewportSize, m_Specification.PlanarReflectionScale);
 			view.Renderer->SetViewportSize(size.x, size.y);
+		}
+		// What its pipelines with motion vectors draw into; a failure is reported by the view that draws without.
+		if (m_MotionFrame)
+		{
+			for (PlanarView& view : m_PlanarViews)
+			{
+				if (view.Renderer->GetViewportSize().x > 0)
+					view.Renderer->EnsureMotionTargets();
+			}
 		}
 		// The mirrored views draw what this view draws with the clipped forms of its pipelines: those its earlier frames used, and
 		// from then on each new one as this view meets it (GetScenePipeline). The pipelines are every renderer's, so the first view
@@ -264,6 +272,14 @@ namespace Strata
 		lent.Temporal = m_TemporalFrame;
 		lent.Jitter = m_TemporalFrame ? glm::vec2(-m_Stats.Jitter.x, m_Stats.Jitter.y) : glm::vec2(0.0f); // The picture is turned left to right
 		lent.NoiseTurn = m_NoiseTurn;
+		lent.Motion = m_MotionFrame;
+		if (m_MotionFrame && m_Stats.MotionHistory && !m_GrownPreviousInstances && !m_GrownPreviousPalette)
+		{
+			// Buffers that grew in this frame take their contents over only when the view draws: that frame has no motion.
+			lent.MotionHistory = true;
+			lent.PreviousInstances = m_PreviousInstances;
+			lent.PreviousPalette = m_PreviousPalette;
+		}
 		return lent;
 	}
 
@@ -315,6 +331,7 @@ namespace Strata
 		if (options.LightingView != SceneLightingView::Luminance)
 			mirroredOptions.LightingView = options.LightingView;
 		renderer.m_Lent = lent;
+		renderer.m_Lent.MotionHistory = lent.MotionHistory && planarView.DrawnRender != 0 && planarView.DrawnRender == m_RenderCount;
 		const bool rendered = renderer.Render(scene, reflection.Camera, nullptr, mirroredOptions);
 		renderer.m_Lent = {};
 		if (!rendered)
@@ -322,6 +339,9 @@ namespace Strata
 		reflection.Jitter = lent.Jitter;
 		reflection.Color = renderer.GetHDRTexture();
 		reflection.Depth = renderer.GetDepthTexture();
+		reflection.Motion = renderer.GetStats().MotionHistory ? renderer.m_VelocityTexture.Get() : nullptr;
+		reflection.PreviousPlane = planarView.Plane;
+		planarView.Plane = reflection.Plane;
 		m_PlanarPendingAssets += renderer.GetStats().PendingAssets;
 		return true;
 	}
@@ -524,7 +544,7 @@ namespace Strata
 			{
 				const uint32_t shown = m_PlanarSurfaces.Counts.x++;
 				m_PlanarSurfaces.Planes[shown] = GetPlanarSurfaceData(reflection, component, camera);
-				m_PlanarPictures[shown] = { reflection.Color, reflection.Depth };
+				m_PlanarPictures[shown] = { reflection.Color, reflection.Depth, reflection.Motion };
 			}
 		}
 		// The most important last: it lies over the others where two planes meet.

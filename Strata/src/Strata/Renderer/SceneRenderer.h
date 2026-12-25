@@ -696,6 +696,10 @@ namespace Strata
 		glm::uvec2 Size = glm::uvec2(0);
 		nvrhi::ITexture* Color = nullptr;
 		nvrhi::ITexture* Depth = nullptr;
+		// Where the picture has motion vectors, how far each texel's surface moved in it since the previous frame (UV units, as the
+		// velocity target); null otherwise. PreviousPlane is where the plane was then.
+		nvrhi::ITexture* Motion = nullptr;
+		PlanarReflectionOrder::Plane PreviousPlane;
 	};
 
 	struct SceneRendererStats
@@ -1976,11 +1980,14 @@ namespace Strata
 		bool PreparePlanarSurfaces(bool atOnce);
 		// Has the prepass's other form compiled: with the surface target for one without, and the other way around.
 		bool PrepareSurfaceTwin(const PipelineKey& key);
-		nvrhi::ComputePipelineDesc GetPlanarSurfaceDesc() const;
+		nvrhi::ComputePipelineDesc GetPlanarSurfaceDesc(bool moving) const;
+		nvrhi::ComputePipelineDesc GetPlanarTemporalDesc() const;
 		nvrhi::ComputePipelineDesc GetPlanarMergeDesc() const;
-		void CreatePlanarSurfacePipelines();
+		void CreatePlanarSurfacePipelines(bool moving);
+		// The binding set of the resolve that follows the reflected images, reading the history's texture `index`.
+		nvrhi::IBindingSet* GetPlanarTemporalSet(uint32_t index);
 		// What the pass needs of a drawn plane in a frame of `camera`.
-		static RenderData::PlanarSurfaceData GetPlanarSurfaceData(const PlanarReflection& reflection, const PlanarReflectionComponent& component, const SceneCamera& camera);
+		RenderData::PlanarSurfaceData GetPlanarSurfaceData(const PlanarReflection& reflection, const PlanarReflectionComponent& component, const SceneCamera& camera) const;
 		// Lays the frame's planes (m_PlanarSurfaces) on the surfaces that take them, and what the screen-space trace found below them.
 		bool ComposePlanarSurfaces(nvrhi::ICommandList* commandList);
 		bool MergeScreenReflections(nvrhi::ICommandList* commandList);
@@ -2002,6 +2009,11 @@ namespace Strata
 		// target with its prepass framebuffer; with `keepContents` a buffer that grows keeps what it held (copied at the frame's
 		// start, RecordMotionGrowth). False (logged) when they cannot be created.
 		bool EnsureMotionResources(bool keepContents);
+		// Its shaders, the velocity target and the framebuffers that write it.
+		bool EnsureMotionTargets();
+		// The buffers of the previous frame's instances and joints the scene's binding sets name.
+		nvrhi::IBuffer* GetBoundPreviousInstances() const;
+		nvrhi::IBuffer* GetBoundPreviousPalette() const;
 		void RecordMotionGrowth(nvrhi::ICommandList* commandList);
 		// After the frame's draws: copies into the motion history what the scene's GPU copy wrote since the renderer's previous
 		// frame, or all of it with `full`.
@@ -2476,6 +2488,7 @@ namespace Strata
 			entt::entity Entity = entt::null;
 			uint64_t DrawnRender = 0; // This renderer's GetRenderCount after the latest frame it was drawn for
 			float Weight = 1.0f;      // The part of the plane's Fade that goes by time
+			PlanarReflectionOrder::Plane Plane; // Where the plane was in that frame
 		};
 		// One whose planes have gone, until the GPU has finished with it: destroying a renderer waits for the device otherwise.
 		struct RetiredPlanarView
@@ -2502,6 +2515,12 @@ namespace Strata
 			bool Temporal = false;
 			glm::vec2 Jitter = glm::vec2(0.0f);
 			float NoiseTurn = 0.0f;
+			// Its frame has motion vectors, and so has the borrower's: against the view's previous frame, whose instances and joints the
+			// view still holds, and the borrower's own previous camera. MotionHistory: both are of the frame before this one.
+			bool Motion = false;
+			bool MotionHistory = false;
+			nvrhi::IBuffer* PreviousInstances = nullptr;
+			nvrhi::IBuffer* PreviousPalette = nullptr;
 		};
 		// What RenderPlanarReflections works with, kept so that frames allocate nothing.
 		struct PlanarCandidate
@@ -3465,6 +3484,7 @@ namespace Strata
 		{
 			nvrhi::ITexture* Color = nullptr;
 			nvrhi::ITexture* Depth = nullptr;
+			nvrhi::ITexture* Motion = nullptr; // Null in a frame without motion vectors
 		};
 		// The prepass's pipelines compiled in both forms, with the surface target and without: for frames with motion vectors or for
 		// those without.
@@ -3474,18 +3494,25 @@ namespace Strata
 			Still,
 			Moving
 		};
-		static constexpr size_t c_PlanarSetTextures = 3 + 2 * RenderData::c_MaxPlanarSurfaces;
+		static constexpr size_t c_PlanarSetTextures = 4 + 3 * RenderData::c_MaxPlanarSurfaces;
 		bool m_PlanarFrame = false;
 		RenderData::PlanarSurfaceBuffer m_PlanarSurfaces;
 		std::array<PlanarPicture, RenderData::c_MaxPlanarSurfaces> m_PlanarPictures;
 		SurfaceForms m_PlanarSurfaceForms = SurfaceForms::None;
 		nvrhi::TextureHandle m_PlanarSurfaceTexture;
 		nvrhi::BufferHandle m_PlanarSurfaceBuffer;
-		nvrhi::ShaderHandle m_PlanarSurfaceShader;
+		// In frames temporal anti-aliasing resolves the pass writes where each pixel's reflected image was a frame ago too, and the
+		// resolve's form that follows it takes the plain one's place: [1] of the pass's shaders, layouts and pipelines.
+		nvrhi::TextureHandle m_PlanarMotionTexture;
+		std::array<nvrhi::ShaderHandle, 2> m_PlanarSurfaceShaders;
 		nvrhi::ShaderHandle m_PlanarMergeShader;
-		nvrhi::BindingLayoutHandle m_PlanarSurfaceLayout;
+		nvrhi::ShaderHandle m_PlanarTemporalShader;
+		std::array<nvrhi::BindingLayoutHandle, 2> m_PlanarSurfaceLayouts;
 		nvrhi::BindingLayoutHandle m_PlanarMergeLayout;
-		nvrhi::ComputePipelineHandle m_PlanarSurfacePipeline;
+		nvrhi::BindingLayoutHandle m_PlanarTemporalLayout;
+		std::array<nvrhi::ComputePipelineHandle, 2> m_PlanarSurfacePipelines;
+		nvrhi::ComputePipelineHandle m_PlanarTemporalPipeline;
+		std::array<nvrhi::BindingSetHandle, 2> m_PlanarTemporalSets; // By the history texture read, as m_TemporalResolveSets
 		nvrhi::ComputePipelineHandle m_PlanarMergePipeline;
 		nvrhi::BindingSetHandle m_PlanarSurfaceSet;
 		std::array<nvrhi::ITexture*, c_PlanarSetTextures> m_PlanarSetBound = {};

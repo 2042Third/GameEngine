@@ -721,15 +721,19 @@ namespace Strata
 			glm::vec4 RowZ;
 			glm::vec4 Limits; // PlanarReflectionComponent's x: BlendDistance, y: Thickness, z: MaxRoughness, w: Distortion
 			glm::vec4 Size;   // xy: the picture's texels, zw: 1 / size
-			glm::vec4 Shown;  // x: PlanarReflection::Fade
+			glm::vec4 Shown;  // x: PlanarReflection::Fade, y: 1 when the picture has motion vectors that say where it was a frame ago
+			// Of a picture with motion vectors: a position by the plane (relative to this frame's camera) to the clip space of the
+			// previous frame's view, by where the plane was then, and that frame's camera seen from the plane as it is.
+			glm::mat4 PreviousViewProjection;
+			glm::vec4 PreviousCamera;
 		};
-		static_assert(sizeof(PlanarSurfaceData) == 224);
+		static_assert(sizeof(PlanarSurfaceData) == 304);
 		struct PlanarSurfaceBuffer
 		{
 			glm::uvec4 Counts = glm::uvec4(0u); // x: the planes, the most important last
 			PlanarSurfaceData Planes[c_MaxPlanarSurfaces];
 		};
-		static_assert(sizeof(PlanarSurfaceBuffer) == 16 + c_MaxPlanarSurfaces * 224);
+		static_assert(sizeof(PlanarSurfaceBuffer) == 16 + c_MaxPlanarSurfaces * sizeof(PlanarSurfaceData));
 
 		// Overlay/Grid.frag
 		struct GridParameters

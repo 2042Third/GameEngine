@@ -394,6 +394,8 @@ namespace Strata
 		// Planar reflections read the surface target too; a frame that shows them makes both again.
 		release(m_PlanarSurfaceSet);
 		m_PlanarSetBound = {};
+		for (nvrhi::BindingSetHandle& set : m_PlanarTemporalSets)
+			release(set);
 		for (nvrhi::BindingSetHandle& set : m_ScreenReflectionSets)
 			release(set);
 		release(m_TracedReflectionTexture);

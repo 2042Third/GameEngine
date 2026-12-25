@@ -1176,9 +1176,8 @@ namespace Strata
 		nvrhi::ITexture* localShadowRanges = m_LocalShadowRanges ? m_LocalShadowRanges.Get() : m_DummyLocalShadowRanges.Get();
 		nvrhi::ITexture* areaShadowMasks = m_AreaShadowMaskArray ? m_AreaShadowMaskArray.Get() : m_DummyAreaShadowMasks.Get();
 		nvrhi::ITexture* localShadowBackAtlas = m_LocalShadowBackAtlas ? m_LocalShadowBackAtlas.Get() : m_DummyLocalShadowAtlas.Get();
-		// Without a motion history the scene's own buffers stand in (nothing reads them then).
-		nvrhi::IBuffer* previousInstances = m_PreviousInstances ? m_PreviousInstances.Get() : m_SceneGPU->GetInstanceBuffer();
-		nvrhi::IBuffer* previousPalette = m_PreviousPalette ? m_PreviousPalette.Get() : m_SceneGPU->GetPaletteBuffer();
+		nvrhi::IBuffer* previousInstances = GetBoundPreviousInstances();
+		nvrhi::IBuffer* previousPalette = GetBoundPreviousPalette();
 		nvrhi::ITexture* skyView = GetBoundSkyView();
 		nvrhi::ITexture* aerialVolume = GetBoundAerialVolume();
 		nvrhi::ITexture* probeArray = GetBoundReflectionProbes();
@@ -1315,7 +1314,22 @@ namespace Strata
 		return true;
 	}
 
-	bool SceneRenderer::EnsureMotionResources(bool keepContents)
+	nvrhi::IBuffer* SceneRenderer::GetBoundPreviousInstances() const
+	{
+		if (m_Lent.PreviousInstances)
+			return m_Lent.PreviousInstances;
+		// Without a motion history the scene's own buffers stand in (nothing reads them then).
+		return m_PreviousInstances ? m_PreviousInstances.Get() : m_SceneGPU->GetInstanceBuffer();
+	}
+
+	nvrhi::IBuffer* SceneRenderer::GetBoundPreviousPalette() const
+	{
+		if (m_Lent.PreviousPalette)
+			return m_Lent.PreviousPalette;
+		return m_PreviousPalette ? m_PreviousPalette.Get() : m_SceneGPU->GetPaletteBuffer();
+	}
+
+	bool SceneRenderer::EnsureMotionTargets()
 	{
 		if (!m_MotionCopyPipeline)
 		{
@@ -1383,6 +1397,15 @@ namespace Strata
 				return false;
 			}
 		}
+		return true;
+	}
+
+	bool SceneRenderer::EnsureMotionResources(bool keepContents)
+	{
+		if (!EnsureMotionTargets())
+			return false;
+		if (m_Lent.Motion)
+			return true; // The history is the view's
 		if (!keepContents)
 		{
 			m_GrownPreviousInstances = nullptr;
@@ -1886,8 +1909,10 @@ namespace Strata
 		}
 		m_HistoryPreExposure = m_PreExposure;
 		nvrhi::ComputeState state;
-		state.pipeline = m_TemporalPipeline;
-		state.bindings = { m_TemporalResolveSets[m_HistoryIndex] };
+		// Where the frame shows planes the resolve follows their images; without a binding set for it (reported) the surfaces alone.
+		nvrhi::IBindingSet* planar = m_PlanarFrame ? GetPlanarTemporalSet(m_HistoryIndex) : nullptr;
+		state.pipeline = planar ? m_PlanarTemporalPipeline : m_TemporalPipeline;
+		state.bindings = { planar ? planar : m_TemporalResolveSets[m_HistoryIndex].Get() };
 		commandList->setComputeState(state);
 		commandList->setPushConstants(&parameters, sizeof(parameters));
 		commandList->dispatch(DispatchGroups(m_ViewportSize.x), DispatchGroups(m_ViewportSize.y), 1);
@@ -3522,9 +3547,9 @@ namespace Strata
 		// too) and drew this render scene or the one it is a clone of (the same slots).
 		// Motion blur asks for motion vectors on every frame it is wanted, so the motion history goes on.
 		const bool motionBlurWanted = options.MotionBlur && !options.HDROutput && postProcess.MotionBlur && postProcess.MotionBlurShutterAngle > 0.0f;
-		m_MotionFrame = options.MotionVectors || options.ShowMotionVectors || temporalWanted || spatialReflectionsWanted || motionBlurWanted;
+		m_MotionFrame = options.MotionVectors || options.ShowMotionVectors || temporalWanted || spatialReflectionsWanted || motionBlurWanted || m_Lent.Motion;
 		const bool motionHistory = m_MotionFrame && m_MotionRender != 0 && m_MotionRender == m_RenderCount
-			&& (m_MotionSceneId == renderScene.GetId() || renderScene.GetCloneSource() == m_MotionSceneId);
+			&& (m_Lent.Motion ? m_Lent.MotionHistory : m_MotionSceneId == renderScene.GetId() || renderScene.GetCloneSource() == m_MotionSceneId);
 		bool motionFailed = false;
 		if (m_MotionFrame)
 		{
@@ -3668,6 +3693,9 @@ namespace Strata
 			const glm::dvec3 offset = glm::dvec3(camera.Position) - glm::dvec3(m_MotionCamera.Position);
 			frame.PreviousViewProjection = glm::mat4(glm::dmat4(m_MotionCamera.Projection) * glm::dmat4(m_MotionCamera.RelativeView)
 				* glm::translate(glm::dmat4(1.0), offset));
+			// A mirrored view's motion vectors leave its offset out: both ends of them have this frame's.
+			if (m_Lent.Temporal)
+				frame.PreviousViewProjection = glm::translate(glm::mat4(1.0f), glm::vec3(jitterClip, 0.0f)) * frame.PreviousViewProjection;
 		}
 		frame.TemporalParams = glm::vec4(m_Stats.MotionHistory ? 1.0f : 0.0f, m_PreExposure, m_NoiseTurn, 0.0f);
 		frame.ReflectionParams = glm::vec4(m_ReflectionFrame || m_PlanarFrame ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
@@ -3887,8 +3915,7 @@ namespace Strata
 			|| m_BoundAreaShadowMasks != (m_AreaShadowMaskArray ? m_AreaShadowMaskArray.Get() : m_DummyAreaShadowMasks.Get())
 			|| m_BoundLocalShadowBackAtlas != (m_LocalShadowBackAtlas ? m_LocalShadowBackAtlas.Get() : m_DummyLocalShadowAtlas.Get())
 			|| m_BoundSceneGPUVersion != m_SceneGPU->GetBufferVersion()
-			|| m_BoundPreviousInstances != (m_PreviousInstances ? m_PreviousInstances.Get() : m_SceneGPU->GetInstanceBuffer())
-			|| m_BoundPreviousPalette != (m_PreviousPalette ? m_PreviousPalette.Get() : m_SceneGPU->GetPaletteBuffer());
+			|| m_BoundPreviousInstances != GetBoundPreviousInstances() || m_BoundPreviousPalette != GetBoundPreviousPalette();
 		bool drawListsRecreated = false;
 		bool cullRecreated = false;
 		const bool buffersReady = (!m_GPUDrivenFrame || EnsureCullBuffers(cullRecreated))
@@ -4329,10 +4356,17 @@ namespace Strata
 		// After every pass that reads the history: it now holds this frame for the next.
 		if (m_MotionFrame)
 		{
-			gpuTimer.Next(gpuStages.TAA);
-			commandList->beginMarker("MotionCopy");
-			RecordMotionCopy(commandList, renderScene, !motionHistory);
-			commandList->endMarker();
+			if (m_Lent.Motion)
+			{
+				m_MotionRender = m_RenderCount + 1; // The view keeps the instances; the camera is its own
+			}
+			else
+			{
+				gpuTimer.Next(gpuStages.TAA);
+				commandList->beginMarker("MotionCopy");
+				RecordMotionCopy(commandList, renderScene, !motionHistory);
+				commandList->endMarker();
+			}
 			m_MotionCamera = MotionCamera { frame.View, camera.Projection, camera.Position };
 			if (m_TemporalFrame)
 			{
