@@ -11603,8 +11603,8 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
 - **Memory:** a plane takes about 180 MB of the device's memory in a 4K view at High (its half-size targets, its own cascades and
   shadow atlas), and the first about 100 MB more for the targets on the surfaces (`PlanarReflectionShowcaseHigh4K` prints the
   284 MB), held while the scene has a plane, in view or not. Each further view of the limit takes the 180 MB again.
-- **GPU time:** one plane over the Showcase's apron at High in 4K costs 0.80 ms: 0.37 ms its view, 0.57 ms the passes on the surfaces,
-  0.04 ms in the TAA, less 0.15 ms of screen-space reflections that are not traced where the plane shows.
+- **GPU time:** one plane over the Showcase's apron at High in 4K costs 0.8 to 1.1 ms, run by run: 0.37 ms its view, 0.57 ms the passes on
+  the surfaces, 0.04 ms in the TAA, less 0.15 ms of screen-space reflections that are not traced where the plane shows.
 - **Timing:** `GPU.PlanarReflections` is what planes cost the GPU: every pass of the mirrored views (`GPUPassTimer::CountAs`:
   they are not in the stages of the view that shows them) and the passes on the surfaces. One plane's own passes, stage by
   stage: `SceneRenderer::FindPlanarRenderer(entity)->GetGPUStats()`.
