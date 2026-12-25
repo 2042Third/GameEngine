@@ -17,6 +17,7 @@
 #include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/Graph/Blend2DNode.h>
 #include <Strata/Animation/Graph/ClipNode.h>
+#include <Strata/Animation/Graph/StateMachineNode.h>
 #include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
@@ -674,6 +675,121 @@ TEST_SUITE("Editor.ClipMovement")
 		CHECK(refuse({ { "state", "Jump" } }).find("does not blend clips by speed") != std::string::npos);
 		CHECK_FALSE(refuse({ { "as", "Reacting" } }).empty());
 		CHECK_FALSE(harness.Context.GetUndoStack().CanUndo());
+	}
+
+	TEST_CASE("animgraph.useClip gives today's sample a dance to stay in, a kick once and a gesture in the layer it has, each in one undo step")
+	{
+		RobotHarness harness(true);
+		const nlohmann::json before = harness.GetDocument();
+		const auto use = [&](const char* clip, const char* as, const nlohmann::json& more = nlohmann::json::object())
+		{
+			nlohmann::json parameters = { { "controller", c_RobotGraph }, { "clips", { harness.FindClip(clip) } }, { "as", as } };
+			parameters.update(more);
+			return harness.Run("animgraph.useClip", parameters);
+		};
+		const nlohmann::json sitting = use("Sitting", "Staying");
+		INFO(sitting.dump(1, '\t'));
+		CHECK(sitting["added"] == true);
+		CHECK(sitting["reached"] == true);
+		CHECK(sitting["compiles"] == true);
+		CHECK(sitting["clips"][0]["returns"] == "Move");
+		const nlohmann::json punch = use("Punch", "Once");
+		CHECK(punch["compiles"] == true);
+		// The sample's gestures have a layer: this one joins it.
+		const nlohmann::json nod = use("Yes", "Gesture", { { "parameter", "Nod" } });
+		INFO(nod.dump(1, '\t'));
+		CHECK(nod["compiles"] == true);
+		CHECK(nod["reached"] == true);
+		CHECK(nod["clips"][0]["returns"] == "None");
+		CHECK(nod["script"] == "GetEntity().GetAnimator().SetTrigger(\"Nod\");");
+		const nlohmann::json document = harness.GetDocument();
+		const nlohmann::json* gestures = FindNode(document, "Gestures");
+		REQUIRE(gestures);
+		CHECK((*gestures)["StateMachine"]["States"].size() == 4);
+		CHECK(document["Graph"]["Nodes"].size() == before["Graph"]["Nodes"].size());
+		CHECK(document["Graph"]["Links"].size() == before["Graph"]["Links"].size());
+		REQUIRE(document["BoneMasks"].size() == before["BoneMasks"].size() + 1);
+
+		// It plays: the arms and the head move while the legs stand as they did, and later all is as before.
+		const auto place = [](GraphTestHarness& graph, const char* joint)
+		{
+			std::vector<glm::mat4> model(graph.GetSkeleton().GetJointCount());
+			graph.GetSkeleton().ComputeModelTransforms(graph.GetPose(), model);
+			const JointIndex index = graph.GetSkeleton().FindJoint(joint);
+			REQUIRE(index != c_NoJoint);
+			return model[index];
+		};
+		const auto differ = [](const glm::mat4& a, const glm::mat4& b)
+		{
+			float most = 0.0f;
+			for (int column = 0; column < 4; column++)
+				most = std::max(most, glm::length(a[column] - b[column]));
+			return most;
+		};
+		GraphTestHarness with = harness.Play(document);
+		GraphTestHarness without = harness.Play(document);
+		constexpr float c_Step = 1.0f / 60.0f;
+		const auto step = [&](float seconds, float& head, float& leg)
+		{
+			head = leg = 0.0f;
+			for (float time = 0.0f; time < seconds; time += c_Step)
+			{
+				with.Update(c_Step);
+				without.Update(c_Step);
+				with.SetBool("Nod", false);
+				head = std::max(head, differ(place(with, "Head"), place(without, "Head")));
+				leg = std::max(leg, differ(place(with, "LowerLeg.L"), place(without, "LowerLeg.L")));
+			}
+		};
+		float head = 0.0f;
+		float leg = 0.0f;
+		step(0.5f, head, leg);
+		CHECK(head < 1.0e-4f);
+		with.SetBool("Nod", true);
+		step(1.0f, head, leg);
+		CHECK(head > 0.05f);
+		CHECK(leg < 1.0e-3f);
+		step(3.0f, head, leg);
+		step(0.5f, head, leg);
+		CHECK(head < 1.0e-3f);
+
+		// A switch holds the state for as long as it is on, and a punch leads back to it through the steps.
+		const auto getState = [&]()
+		{
+			const StateMachineNode* machine = AnimationGraphStates::FindMachine(with.GetInstance(), "Sitting");
+			REQUIRE(machine);
+			const StateMachineState* active = machine->GetActiveStateNode();
+			return active ? active->GetName() : std::string();
+		};
+		with.SetBool("Sitting", true);
+		step(3.0f, head, leg);
+		CHECK(leg > 0.05f);
+		CHECK(getState() == "Sitting");
+		with.SetBool("Sitting", false);
+		step(1.0f, head, leg);
+		CHECK(getState() == "Move"); // Its idle began anew, so its pose is not compared
+
+		harness.Run("edit.undo");
+		harness.Run("edit.undo");
+		harness.Run("edit.undo");
+		CHECK(harness.GetDocument() == before);
+		CHECK_FALSE(harness.Context.GetUndoStack().CanUndo());
+
+		// What each takes and what it does not.
+		const auto refuse = [&](const nlohmann::json& changes)
+		{
+			nlohmann::json parameters = { { "controller", c_RobotGraph }, { "clips", { harness.FindClip("Punch") } } };
+			parameters.update(changes);
+			const EditorCommandResult result = harness.Try("animgraph.useClip", parameters);
+			CHECK_FALSE(result.Success);
+			CHECK(result.ErrorKind == EditorCommandError::InvalidParameters);
+			return result.Error;
+		};
+		CHECK(refuse({ { "as", "Once" }, { "joint", "Head" } }).find("'joint' says what a \"Gesture\" moves") != std::string::npos);
+		CHECK(refuse({ { "as", "Moving" }, { "parameter", "Hit" } }).find("'parameter' starts clips") != std::string::npos);
+		CHECK(refuse({ { "as", "Gesture" }, { "state", "Move" } }).find("'state' is for the other uses") != std::string::npos);
+		CHECK(refuse({ { "as", "Once" }, { "parameter", "Grounded" } }).find("is a Bool, not a Trigger") != std::string::npos);
+		CHECK(harness.GetDocument() == before);
 	}
 
 	TEST_CASE("animgraph.startLocomotion makes the robot walk with the clips its names tell, in one undo step")

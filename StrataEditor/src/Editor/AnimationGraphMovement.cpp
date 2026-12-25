@@ -7,10 +7,17 @@
 #include <Strata/Animation/AnimationClipSetup.h>
 #include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/AnimationController.h>
+#include <Strata/Animation/ClipMirror.h>
+#include <Strata/Animation/Graph/BoneMaskNodes.h>
+#include <Strata/Animation/Graph/BoolNodes.h>
 #include <Strata/Animation/Graph/ClipNode.h>
 #include <Strata/Animation/Graph/FloatNodes.h>
+#include <Strata/Animation/Graph/FootIKNode.h>
+#include <Strata/Animation/Graph/LayerNodes.h>
 #include <Strata/Animation/Graph/ParameterNodes.h>
+#include <Strata/Animation/Graph/ReferencePoseNode.h>
 #include <Strata/Animation/Graph/StateConditionNodes.h>
+#include <Strata/Animation/Graph/TwoBoneIKNode.h>
 #include <Strata/Animation/RootMotion.h>
 #include <Strata/Animation/Skeleton.h>
 #include <Strata/Animation/SyncTrack.h>
@@ -24,6 +31,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace Strata
@@ -34,6 +42,7 @@ namespace Strata
 
 		using AnimationGraphMovement::Clip;
 		using AnimationGraphMovement::c_SamePace;
+		using AnimationGraphMovement::Purpose;
 		using AnimationGraphMovement::Request;
 		using EditResult = AnimationGraphEdit::Result;
 
@@ -155,6 +164,8 @@ namespace Strata
 					if (!clip->UnknownJoints.empty() && clip->UnknownJoints.size() * 2 > clip->JointCount)
 						return Refuse(fmt::format("'{}' is for another model: it moves {}, which the character does not have", clip->Name, ListNames(clip->UnknownJoints)));
 				}
+				if (m_Request.As != Purpose::Moving)
+					return UseByParameter(all);
 				for (size_t index = 0; index < m_Request.Clips.size(); index++)
 				{
 					const Clip& clip = m_Request.Clips[index];
@@ -179,7 +190,8 @@ namespace Strata
 				}
 				if (!AddActions())
 					return Refuse(m_Error);
-				NoteJointsAndTurning(all);
+				NoteJoints(all);
+				NoteTurning();
 
 				EditResult result;
 				AnimationGraphProblem problem;
@@ -238,7 +250,7 @@ namespace Strata
 			}
 
 			// What holds for the clips asked for wherever they went.
-			void NoteJointsAndTurning(const std::vector<const Clip*>& all)
+			void NoteJoints(const std::vector<const Clip*>& all)
 			{
 				for (const Clip* clip : all)
 				{
@@ -246,7 +258,7 @@ namespace Strata
 						m_Notes.push_back(fmt::format("'{}' also moves {}, which the character does not have: that part of it does not show", clip->Name, ListNames(clip->UnknownJoints)));
 				}
 				std::vector<std::string> travelling;
-				for (const Clip* clip : m_Request.Start ? all : std::vector<const Clip*>())
+				for (const Clip* clip : m_Request.Start || m_Request.As == Purpose::Staying || m_Request.As == Purpose::Once ? all : std::vector<const Clip*>())
 				{
 					if (clip->Travels)
 						travelling.push_back("'" + clip->Name + "'");
@@ -257,6 +269,11 @@ namespace Strata
 					m_Notes.push_back(fmt::format("{} {} the character along by {}: it goes twice as far as its script moves it. Turn on Apply Root Motion on its Animator, "
 						"or export the {} on the spot (\"In Place\")", ListNames(travelling), one ? "carries" : "carry", one ? "itself" : "themselves", one ? "clip" : "clips"));
 				}
+			}
+
+			// Whether the character ever goes the way of clips that go aside.
+			void NoteTurning()
+			{
 				std::vector<std::string> aside;
 				for (const Clip& clip : m_Request.Clips)
 				{
@@ -907,7 +924,8 @@ namespace Strata
 			}
 
 			// Ends a transition's graph in a node that says when it fires.
-			std::string AddCondition(AnimationGraphTransition& transition, uint32_t machine, std::string_view id, std::string_view type)
+			// With `negated`, when that says no.
+			std::string AddCondition(AnimationGraphTransition& transition, uint32_t machine, std::string_view id, std::string_view type, bool negated)
 			{
 				transition.Graph = static_cast<uint32_t>(m_Data.Graphs.size());
 				AnimationFlowGraph& graph = m_Data.Graphs.emplace_back();
@@ -915,9 +933,407 @@ namespace Strata
 				graph.StateMachine = static_cast<int32_t>(machine);
 				graph.ResultPosition = glm::vec2(320.0f, 0.0f);
 				const std::string node = AddNode(graph, id, type);
-				graph.Links.push_back(AnimationGraphLink { node, std::string(AnimationGraphData::c_ResultNode), "Condition" });
+				std::string answer = node;
+				if (negated)
+				{
+					answer = AddNode(graph, std::string(id) + "Not", NotNode::c_TypeName);
+					graph.Links.push_back(AnimationGraphLink { node, answer, "Input" });
+				}
+				graph.Links.push_back(AnimationGraphLink { answer, std::string(AnimationGraphData::c_ResultNode), "Condition" });
 				Tidy(graph, transition.Graph);
 				return node;
+			}
+
+			// A state that plays one clip.
+			struct OwnState
+			{
+				std::string Name;
+				std::string Node;      // The Clip node
+				std::string Parameter; // That starts it
+			};
+
+			// The parameter that starts a clip: the one asked for when the graph has it, else a new one.
+			std::optional<std::string> GetStarter(const std::string& name, GraphParameterType type)
+			{
+				AnimationGraphParameter parameter;
+				parameter.Name = m_Request.Parameter.empty() ? name : m_Request.Parameter;
+				parameter.Type = type;
+				parameter.Group = "Actions";
+				if (const int32_t found = m_Data.FindParameter(parameter.Name); found >= 0 && !m_Request.Parameter.empty())
+				{
+					const AnimationGraphParameter& present = m_Data.Parameters[static_cast<size_t>(found)];
+					if (present.Type == type)
+						return present.Name;
+					Fail(fmt::format("The parameter '{}' is a {}, not a {}", present.Name, GraphParameterTypeToString(present.Type), GraphParameterTypeToString(type)));
+					return std::nullopt;
+				}
+				for (int number = 2; m_Data.FindParameter(parameter.Name) >= 0; number++)
+					parameter.Name = fmt::format("{}{}", name, number);
+				m_Data.Parameters.push_back(parameter);
+				return parameter.Name;
+			}
+
+			// Gives a clip a state that leads to `home` (an id; "": nowhere, and nothing starts it) when the clip or its parameter is over. A
+			// trigger starts it out of every other state, a Bool only out of `home`: what plays once is not cut short by one that stays true.
+			std::optional<OwnState> AddOwnState(const Clip& clip, Purpose purpose, uint32_t machineIndex, const std::string& home, const std::string& mask, const glm::vec2& position)
+			{
+				constexpr float c_LongestFade = 0.2f; // Seconds
+				constexpr float c_FadePart = 0.25f;   // Of the clip, at most
+				constexpr float c_LeastDuration = 0.05f;
+				const bool stays = purpose == Purpose::Staying;
+				if (!stays && clip.Duration < c_LeastDuration)
+				{
+					Fail(fmt::format("'{}' is a single pose, not something to do once", clip.Name));
+					return std::nullopt;
+				}
+				const AnimationNodeDescriptor* descriptor = m_Registry.Find(c_StateMachine);
+				const std::string name = AnimationGraphEdit::MakeName(clip.Name);
+				AnimationGraphState state;
+				state.Name = MakeStateName(m_Data.StateMachines[machineIndex], name);
+				state.Id = AnimationGraphEdit::MakeUniqueId(m_Data, state.Name);
+				state.Position = position;
+				if (!descriptor || !AnimationGraphData::MakeStateDefaults(*descriptor, state))
+				{
+					Fail("The graph's state machine takes no states");
+					return std::nullopt;
+				}
+				state.Graph = static_cast<uint32_t>(m_Data.Graphs.size());
+				const std::string stateId = state.Id;
+				const uint32_t stateGraph = state.Graph;
+				OwnState own;
+				own.Name = state.Name;
+				if (m_Data.StateMachines[machineIndex].EntryState.empty())
+					m_Data.StateMachines[machineIndex].EntryState = stateId;
+				// In the document before the next id is made: long names are cut to the same one, which must be seen as taken.
+				m_Data.StateMachines[machineIndex].States.push_back(std::move(state));
+				{
+					AnimationFlowGraph& graph = m_Data.Graphs.emplace_back();
+					graph.Role = AnimationGraphRole::State;
+					graph.StateMachine = static_cast<int32_t>(machineIndex);
+					graph.ResultPosition = glm::vec2(320.0f, 0.0f);
+					own.Node = AddNode(graph, clip.Name + "Clip", ClipNode::c_TypeName);
+					SetProperty(FindNode(graph, own.Node), "Clip", clip.Asset);
+					SetProperty(FindNode(graph, own.Node), "Loop", stays);
+					if (AnimationGraphNode* made = FindNode(graph, own.Node))
+						made->Name = name;
+					graph.Links.push_back(AnimationGraphLink { own.Node, std::string(AnimationGraphData::c_ResultNode), std::string(AnimationGraphData::c_RootResult) });
+					if (!mask.empty())
+					{
+						const std::string part = AddNode(graph, clip.Name + "Mask", BoneMaskNode::c_TypeName);
+						SetProperty(FindNode(graph, part), "Mask", mask);
+						graph.Links.push_back(AnimationGraphLink { part, std::string(AnimationGraphData::c_ResultNode), "LayerBoneMask" });
+					}
+					Tidy(graph, stateGraph);
+				}
+				if (home.empty())
+					return own;
+
+				const std::optional<std::string> starter = GetStarter(name, stays ? GraphParameterType::Bool : GraphParameterType::Trigger);
+				if (!starter)
+					return std::nullopt;
+				own.Parameter = *starter;
+				const float fade = stays ? c_LongestFade : std::min(c_LongestFade, clip.Duration * c_FadePart);
+				AnimationGraphTransition into;
+				into.Id = AnimationGraphEdit::MakeUniqueId(m_Data, "To" + stateId);
+				into.From = stays ? home : std::string();
+				into.To = stateId;
+				const bool started = AddTransition(*descriptor, m_Data.StateMachines[machineIndex], into, fade, stays ? BoolParameterNode::c_TypeName : TriggerParameterNode::c_TypeName,
+					own.Parameter, machineIndex);
+				AnimationGraphTransition back;
+				back.Id = AnimationGraphEdit::MakeUniqueId(m_Data, stateId + "Done");
+				back.From = stateId;
+				back.To = home;
+				const bool ended = started && (stays ? AddTransition(*descriptor, m_Data.StateMachines[machineIndex], back, fade, BoolParameterNode::c_TypeName, own.Parameter, machineIndex, true)
+					: AddTransition(*descriptor, m_Data.StateMachines[machineIndex], back, fade, StateCompletedConditionNode::c_TypeName, {}, machineIndex));
+				if (!ended)
+				{
+					Fail("The graph's state machine takes no transitions");
+					return std::nullopt;
+				}
+				return own;
+			}
+
+			static std::string MakeStateName(const AnimationStateMachine& machine, const std::string& name)
+			{
+				std::string unique = name;
+				for (int number = 2; std::any_of(machine.States.begin(), machine.States.end(), [&unique](const AnimationGraphState& other) { return other.Name == unique; }); number++)
+					unique = fmt::format("{}{}", name, number);
+				return unique;
+			}
+
+			// Below the machine's other states.
+			static glm::vec2 FindFreePosition(const AnimationStateMachine& machine)
+			{
+				glm::vec2 below(0.0f);
+				for (const AnimationGraphState& other : machine.States)
+					below = glm::vec2(std::min(below.x, other.Position.x), std::max(below.y, other.Position.y + 120.0f));
+				return below;
+			}
+
+			// Staying, Once and Gesture: every clip in a state that a parameter starts.
+			EditResult UseByParameter(const std::vector<const Clip*>& all)
+			{
+				const Purpose purpose = m_Request.As;
+				if (!m_Request.Parameter.empty() && m_Request.Clips.size() > 1)
+					return Refuse("One parameter starts one clip: name it with a single clip, or leave it out");
+				bool understood = false;
+				uint32_t machineIndex = 0;
+				std::string mask;
+				if (!(purpose == Purpose::Gesture ? FindGestureLayer(machineIndex, mask) : FindPosingMachine(machineIndex, understood)))
+					return Refuse(m_Error);
+				if (purpose == Purpose::Gesture)
+					understood = true;
+				std::string script;
+				for (const Clip& clip : m_Request.Clips)
+				{
+					const AnimationStateMachine& machine = m_Data.StateMachines[machineIndex];
+					const auto plays = std::find_if(machine.States.begin(), machine.States.end(), [&](const AnimationGraphState& state) { return PlaysAlone(state, clip.Asset); });
+					if (plays != machine.States.end())
+						return Refuse(fmt::format("The state '{}' plays '{}' already", plays->Name, clip.Name));
+					std::string home = machine.EntryState;
+					if (purpose == Purpose::Gesture)
+						home = FindOffState(machine)->Id;
+					else if (!m_Request.State.empty())
+					{
+						const auto asked = std::find_if(machine.States.begin(), machine.States.end(), [this](const AnimationGraphState& state) { return state.Id == m_Request.State || state.Name == m_Request.State; });
+						if (asked == machine.States.end())
+							return Refuse(fmt::format("The state machine that poses the character has no state '{}' to go back to", m_Request.State));
+						home = asked->Id;
+					}
+					const std::optional<OwnState> own = AddOwnState(clip, purpose, machineIndex, home, mask, FindFreePosition(machine));
+					if (!own)
+						return Refuse(m_Error);
+					const std::vector<AnimationGraphState>& states = m_Data.StateMachines[machineIndex].States;
+					const auto returns = std::find_if(states.begin(), states.end(), [&home](const AnimationGraphState& state) { return state.Id == home; });
+					if (m_State.empty())
+					{
+						m_State = own->Name;
+						m_StateGraph = states.back().Graph;
+					}
+					if (home.empty())
+						m_Notes.push_back(fmt::format("The graph had no states, so it starts with '{}' and nothing leads out of it yet", own->Name));
+					else
+						script += fmt::format("{}GetEntity().GetAnimator().{}(\"{}\"{});", script.empty() ? "" : "\n", purpose == Purpose::Staying ? "SetBool" : "SetTrigger", own->Parameter,
+							purpose == Purpose::Staying ? ", true" : "");
+					m_Placed.push_back({ { "clip", UUIDToJson(clip.Asset) }, { "name", clip.Name }, { "node", own->Node }, { "state", own->Name }, { "parameter", own->Parameter },
+						{ "returns", home.empty() ? std::string() : returns->Name } });
+				}
+				NoteJoints(all);
+				AnimationGraphProblem problem;
+				if (!m_Data.Validate(m_Registry, &problem))
+					return Refuse(fmt::format("The edit does not fit the graph: {}", problem.ToString()));
+				std::vector<std::string> names;
+				for (const Clip& clip : m_Request.Clips)
+					names.push_back(clip.Name);
+				EditResult result;
+				result.Success = true;
+				result.Description = fmt::format("Use {} {}", ListNames(names), purpose == Purpose::Staying ? "to stay in" : purpose == Purpose::Once ? "once" : "as a gesture");
+				result.Value = { { "state", m_State }, { "added", understood }, { "reached", IsReached() }, { "clips", std::move(m_Placed) }, { "notes", std::move(m_Notes) },
+					{ "details", std::move(m_Details) } };
+				if (!script.empty())
+					result.Value["script"] = std::move(script);
+				result.Data = std::move(m_Data);
+				return result;
+			}
+
+			// Whether a state's pose is this clip and nothing else.
+			bool PlaysAlone(const AnimationGraphState& state, AssetHandle clip) const
+			{
+				const AnimationGraphNode* pose = FindSource(m_Data.Graphs[state.Graph], AnimationGraphData::c_ResultNode, AnimationGraphData::c_RootResult);
+				return pose && pose->Type == ClipNode::c_TypeName && GetProperty<UUID>(pose->Properties, ClipNode::c_ClipProperty, UUID::Null()) == clip;
+			}
+
+			// The input of the root graph that takes the character's pose, before IK puts its limbs where they belong.
+			AnimationGraphLink FindPoseInput() const
+			{
+				const AnimationFlowGraph& root = m_Data.Graphs[0];
+				AnimationGraphLink input { {}, std::string(AnimationGraphData::c_ResultNode), std::string(AnimationGraphData::c_RootResult) };
+				const AnimationGraphNode* source = FindSource(root, input.To, input.Pin);
+				while (source && (source->Type == FootIKNode::c_TypeName || source->Type == TwoBoneIKNode::c_TypeName))
+				{
+					input.To = source->Id;
+					input.Pin = "Input";
+					source = FindSource(root, input.To, input.Pin);
+				}
+				input.From = source ? source->Id : std::string();
+				return input;
+			}
+
+			// The state machine that poses the character, below its layers. A graph whose pose comes from something else keeps it, and the
+			// states go into a machine that nothing plays yet.
+			bool FindPosingMachine(uint32_t& outMachine, bool& outUnderstood)
+			{
+				AnimationFlowGraph& root = m_Data.Graphs[0];
+				AnimationGraphLink input = FindPoseInput();
+				const bool posed = !input.From.empty();
+				const AnimationGraphNode* source = FindNode(root, input.From);
+				while (source && source->Type == LayerBlendNode::c_TypeName)
+					source = FindSource(root, source->Id, "Base");
+				outUnderstood = !posed || (source && source->Type == c_StateMachine);
+				if (posed && !outUnderstood)
+				{
+					m_Notes.push_back("No state machine poses the character, so the graph stays as it is and this is in a state machine of its own: link that into the graph where it should play");
+					const auto idle = std::find_if(root.Nodes.begin(), root.Nodes.end(), [&root](const AnimationGraphNode& node)
+					{
+						return node.Type == c_StateMachine && std::none_of(root.Links.begin(), root.Links.end(), [&node](const AnimationGraphLink& link) { return link.From == node.Id; });
+					});
+					source = idle != root.Nodes.end() ? &*idle : nullptr;
+				}
+				if (source)
+				{
+					outMachine = static_cast<uint32_t>(source->StateMachine);
+					return true;
+				}
+				const std::optional<uint32_t> made = AddMachine("Actions");
+				if (!made)
+					return false;
+				outMachine = *made;
+				if (!posed)
+					root.Links.push_back(AnimationGraphLink { m_Data.StateMachines[outMachine].Node, input.To, input.Pin });
+				Tidy(root, 0);
+				return true;
+			}
+
+			std::optional<uint32_t> AddMachine(const std::string& name)
+			{
+				AnimationFlowGraph& root = m_Data.Graphs[0];
+				const std::string id = AddNode(root, name, c_StateMachine);
+				AnimationGraphNode* node = FindNode(root, id);
+				if (!node)
+				{
+					Fail("The graph takes no state machine");
+					return std::nullopt;
+				}
+				node->StateMachine = static_cast<int32_t>(m_Data.StateMachines.size());
+				m_Data.StateMachines.push_back(AnimationStateMachine { id, {}, {}, {} });
+				return static_cast<uint32_t>(m_Data.StateMachines.size() - 1);
+			}
+
+			const AnimationGraphState* FindOffState(const AnimationStateMachine& machine) const
+			{
+				const AnimationNodeDescriptor* descriptor = m_Registry.Find(c_StateMachine);
+				for (size_t property = 0; descriptor && property < descriptor->StateProperties.size(); property++)
+				{
+					if (descriptor->StateProperties[property].Info.Name != "IsOffState")
+						continue;
+					const auto off = std::find_if(machine.States.begin(), machine.States.end(),
+						[property](const AnimationGraphState& state) { return GetProperty<bool>(state.Properties, static_cast<uint32_t>(property), false); });
+					return off != machine.States.end() ? &*off : nullptr;
+				}
+				return nullptr;
+			}
+
+			// The state machine of the layer that gestures play in, and the mask of the joints they move.
+			bool FindGestureLayer(uint32_t& outMachine, std::string& outMask)
+			{
+				if (!FindGestureMask(outMask))
+					return false;
+				AnimationFlowGraph& root = m_Data.Graphs[0];
+				const AnimationGraphLink input = FindPoseInput();
+				if (input.From.empty())
+					return Fail("The graph has no pose yet that a gesture could be laid over: use clips for moving or for what the character stays in first");
+				std::string blend = FindNode(root, input.From)->Type == LayerBlendNode::c_TypeName ? input.From : std::string();
+				const uint32_t layers = blend.empty() ? 0 : FindNode(root, blend)->DynamicInputs;
+				for (uint32_t layer = 0; layer < layers; layer++)
+				{
+					const AnimationGraphNode* node = FindSource(root, blend, fmt::format("Layer{}", layer));
+					const AnimationGraphNode* machine = node ? FindSource(root, node->Id, "Input") : nullptr;
+					if (!machine || machine->Type != c_StateMachine || !FindOffState(m_Data.StateMachines[static_cast<size_t>(machine->StateMachine)]))
+						continue;
+					outMachine = static_cast<uint32_t>(machine->StateMachine);
+					return true;
+				}
+				if (layers >= LayerBlendNode::c_MaxLayers)
+					return Fail("The graph has no room for another layer");
+				if (blend.empty())
+				{
+					blend = AddNode(root, "Layers", LayerBlendNode::c_TypeName);
+					for (AnimationGraphLink& link : root.Links)
+					{
+						if (link.To == input.To && link.Pin == input.Pin)
+							link.From = blend;
+					}
+					root.Links.push_back(AnimationGraphLink { input.From, blend, "Base" });
+				}
+				const std::string layer = AddNode(root, "GestureLayer", PoseLayerNode::c_TypeName);
+				if (AnimationGraphNode* node = FindNode(root, layer))
+					node->Name = "Gestures";
+				const std::optional<uint32_t> machine = AddMachine("Gestures");
+				AnimationGraphNode* over = FindNode(root, blend);
+				if (!machine || !over || !AnimationGraphData::SetDynamicInputCount(m_Registry, *over, layers + 1))
+					return Fail("The graph takes no layer");
+				outMachine = *machine;
+				root.Links.push_back(AnimationGraphLink { m_Data.StateMachines[outMachine].Node, layer, "Input" });
+				root.Links.push_back(AnimationGraphLink { layer, blend, fmt::format("Layer{}", layers) });
+				Tidy(root, 0);
+				return AddOffState(outMachine);
+			}
+
+			// The state in which the layer does nothing.
+			bool AddOffState(uint32_t machineIndex)
+			{
+				const AnimationNodeDescriptor* descriptor = m_Registry.Find(c_StateMachine);
+				AnimationGraphState state;
+				state.Name = "None";
+				state.Id = AnimationGraphEdit::MakeUniqueId(m_Data, "NoGesture");
+				if (!descriptor || !AnimationGraphData::MakeStateDefaults(*descriptor, state))
+					return Fail("The graph's state machine takes no states");
+				for (size_t property = 0; property < descriptor->StateProperties.size() && property < state.Properties.size(); property++)
+				{
+					if (descriptor->StateProperties[property].Info.Name == "IsOffState")
+						state.Properties[property] = true;
+				}
+				state.Graph = static_cast<uint32_t>(m_Data.Graphs.size());
+				const uint32_t stateGraph = state.Graph;
+				m_Data.StateMachines[machineIndex].EntryState = state.Id;
+				m_Data.StateMachines[machineIndex].States.push_back(std::move(state));
+				AnimationFlowGraph& graph = m_Data.Graphs.emplace_back();
+				graph.Role = AnimationGraphRole::State;
+				graph.StateMachine = static_cast<int32_t>(machineIndex);
+				graph.ResultPosition = glm::vec2(320.0f, 0.0f);
+				const std::string pose = AddNode(graph, "NoGesturePose", ReferencePoseNode::c_TypeName);
+				graph.Links.push_back(AnimationGraphLink { pose, std::string(AnimationGraphData::c_ResultNode), std::string(AnimationGraphData::c_RootResult) });
+				Tidy(graph, stateGraph);
+				return FindOffState(m_Data.StateMachines[machineIndex]) || Fail("The graph takes no layer");
+			}
+
+			// The mask of the joint asked for and those below, or of the upper body: one the graph has that says just that, else a new one.
+			bool FindGestureMask(std::string& outMask)
+			{
+				if (!m_Request.Character)
+					return Fail("No character of the edited scene plays the graph, and only its joints tell what is its upper body: place it, with the graph as the Controller of its Animator");
+				const Skeleton& skeleton = *m_Request.Character;
+				const JointIndex top = m_Request.Joint.empty() ? AnimationGraphMovement::FindUpperBody(skeleton) : skeleton.FindJoint(m_Request.Joint);
+				if (top == c_NoJoint)
+				{
+					return Fail(m_Request.Joint.empty() ? std::string("The character's upper body was not found by the names of its joints: name the joint it begins with (joint)")
+						: fmt::format("The character has no joint '{}'", m_Request.Joint));
+				}
+				AnimationGraphBoneMask mask;
+				mask.Name = m_Request.Joint.empty() ? std::string("UpperBody") : AnimationGraphEdit::MakeName(m_Request.Joint);
+				std::vector<uint8_t> below(skeleton.GetJointCount(), 0);
+				for (size_t joint = top; joint < below.size(); joint++)
+				{
+					const JointIndex parent = skeleton.GetParents()[joint];
+					below[joint] = joint == top || (parent != c_NoJoint && below[parent]) ? 1 : 0;
+					if (below[joint])
+						mask.Weights.push_back({ skeleton.GetJointNames()[joint], 1.0f });
+				}
+				for (const AnimationGraphBoneMask& present : m_Data.BoneMasks)
+				{
+					if (present.DefaultWeight == mask.DefaultWeight && present.Weights == mask.Weights)
+					{
+						outMask = present.Name;
+						return true;
+					}
+				}
+				const std::string name = mask.Name;
+				for (int number = 2; m_Data.FindBoneMask(mask.Name) >= 0; number++)
+					mask.Name = fmt::format("{}{}", name, number);
+				outMask = mask.Name;
+				m_Details.push_back(fmt::format("The bone mask '{}' has the {} joints from '{}' on", mask.Name, mask.Weights.size(), skeleton.GetJointName(top)));
+				m_Data.BoneMasks.push_back(std::move(mask));
+				return true;
 			}
 
 			// What the character does once when a trigger is set, over its whole body: out of any state, and back to the clips' state.
@@ -925,65 +1341,15 @@ namespace Strata
 			{
 				if (m_Request.Actions.empty())
 					return true;
-				constexpr float c_LongestFade = 0.2f; // Seconds
-				constexpr float c_FadePart = 0.25f;   // Of the clip, at most
-				constexpr float c_LeastDuration = 0.05f;
-				AnimationStateMachine& machine = m_Data.StateMachines.front();
-				const AnimationNodeDescriptor* descriptor = m_Registry.Find(c_StateMachine);
-				const std::string moving = machine.EntryState;
+				const std::string moving = m_Data.StateMachines.front().EntryState;
 				for (const Clip& clip : m_Request.Actions)
 				{
-					if (clip.Duration < c_LeastDuration)
-						return Fail(fmt::format("'{}' is a single pose, not something to do once", clip.Name));
-					const std::string name = AnimationGraphEdit::MakeName(clip.Name);
-					AnimationGraphState state;
-					state.Name = name;
-					for (int number = 2; std::any_of(machine.States.begin(), machine.States.end(), [&state](const AnimationGraphState& other) { return other.Name == state.Name; }); number++)
-						state.Name = fmt::format("{}{}", name, number);
-					state.Id = AnimationGraphEdit::MakeUniqueId(m_Data, state.Name);
-					if (!descriptor || !AnimationGraphData::MakeStateDefaults(*descriptor, state))
-						return Fail("The graph's state machine takes no states");
-					state.Graph = static_cast<uint32_t>(m_Data.Graphs.size());
-					const std::string stateId = state.Id;
-					const std::string stateName = state.Name;
-					const uint32_t stateGraph = state.Graph;
-					// In the document before the next id is made: long names are cut to the same one, which must be seen as taken.
-					machine.States.push_back(std::move(state));
-					{
-						AnimationFlowGraph& graph = m_Data.Graphs.emplace_back();
-						graph.Role = AnimationGraphRole::State;
-						graph.StateMachine = 0;
-						graph.ResultPosition = glm::vec2(320.0f, 0.0f);
-						const std::string node = AddNode(graph, clip.Name + "Clip", ClipNode::c_TypeName);
-						SetProperty(FindNode(graph, node), "Clip", clip.Asset);
-						SetProperty(FindNode(graph, node), "Loop", false);
-						if (AnimationGraphNode* made = FindNode(graph, node))
-							made->Name = name;
-						graph.Links.push_back(AnimationGraphLink { node, std::string(AnimationGraphData::c_ResultNode), std::string(AnimationGraphData::c_RootResult) });
-						Tidy(graph, stateGraph);
-					}
-
-					AnimationGraphParameter trigger;
-					trigger.Name = name;
-					trigger.Type = GraphParameterType::Trigger;
-					trigger.Group = "Actions";
-					for (int number = 2; m_Data.FindParameter(trigger.Name) >= 0; number++)
-						trigger.Name = fmt::format("{}{}", name, number);
-					m_Data.Parameters.push_back(trigger);
-
-					const float fade = std::min(c_LongestFade, clip.Duration * c_FadePart);
-					AnimationGraphTransition into;
-					into.Id = AnimationGraphEdit::MakeUniqueId(m_Data, "To" + stateId);
-					into.To = stateId;
-					const bool started = AddTransition(*descriptor, machine, into, fade, TriggerParameterNode::c_TypeName, trigger.Name);
-					AnimationGraphTransition back;
-					back.Id = AnimationGraphEdit::MakeUniqueId(m_Data, stateId + "Done");
-					back.From = stateId;
-					back.To = moving;
-					if (!started || !AddTransition(*descriptor, machine, back, fade, StateCompletedConditionNode::c_TypeName, {}))
-						return Fail("The graph's state machine takes no transitions");
-					m_AddedActions.push_back({ { "clip", UUIDToJson(clip.Asset) }, { "name", clip.Name }, { "state", stateName }, { "trigger", trigger.Name } });
+					std::optional<OwnState> added = AddOwnState(clip, Purpose::Once, 0, moving, {}, glm::vec2(0.0f));
+					if (!added)
+						return false;
+					m_AddedActions.push_back({ { "clip", UUIDToJson(clip.Asset) }, { "name", clip.Name }, { "state", added->Name }, { "trigger", added->Parameter } });
 				}
+				AnimationStateMachine& machine = m_Data.StateMachines.front();
 				const std::vector<glm::vec2> positions = AnimationGraphEdit::LayOutStateMachine(machine);
 				for (size_t state = 0; state < positions.size(); state++)
 					machine.States[state].Position = positions[state];
@@ -991,7 +1357,7 @@ namespace Strata
 			}
 
 			bool AddTransition(const AnimationNodeDescriptor& descriptor, AnimationStateMachine& machine, AnimationGraphTransition transition, float fade,
-				std::string_view condition, const std::string& parameter)
+				std::string_view condition, const std::string& parameter, uint32_t machineIndex = 0, bool negated = false)
 			{
 				if (!AnimationGraphData::MakeTransitionDefaults(descriptor, transition))
 					return false;
@@ -1002,7 +1368,7 @@ namespace Strata
 				}
 				// Its id is taken before its condition gets one.
 				AnimationGraphTransition& added = machine.Transitions.emplace_back(std::move(transition));
-				const std::string node = AddCondition(added, 0, added.Id + "When", condition);
+				const std::string node = AddCondition(added, machineIndex, added.Id + "When", condition, negated);
 				if (!parameter.empty())
 					SetProperty(FindNode(m_Data.Graphs[added.Graph], node), "Parameter", parameter);
 				return true;
@@ -1038,6 +1404,79 @@ namespace Strata
 
 	namespace AnimationGraphMovement
 	{
+
+		const char* PurposeToString(Purpose purpose)
+		{
+			switch (purpose)
+			{
+				case Purpose::Moving: return "Moving";
+				case Purpose::Staying: return "Staying";
+				case Purpose::Once: return "Once";
+				case Purpose::Gesture: return "Gesture";
+			}
+			return "Moving";
+		}
+
+		std::optional<Purpose> PurposeFromString(std::string_view text)
+		{
+			for (const Purpose purpose : { Purpose::Moving, Purpose::Staying, Purpose::Once, Purpose::Gesture })
+			{
+				if (text == PurposeToString(purpose))
+					return purpose;
+			}
+			return std::nullopt;
+		}
+
+		JointIndex FindUpperBody(const Skeleton& skeleton)
+		{
+			// Of the figure's height, at rest: a thigh begins above the first and ends below the second, also where the foot hangs from the
+			// root and only the knee is below it.
+			constexpr float c_LegStart = 0.25f;
+			constexpr float c_LegReach = 0.4f;
+			const std::vector<JointIndex>& parents = skeleton.GetParents();
+			const std::vector<JointIndex> partners = ClipMirror::FindPartners(skeleton.GetJointNames());
+			std::vector<glm::mat4> rest(skeleton.GetJointCount());
+			skeleton.ComputeModelTransforms(skeleton.GetRestPose(), rest);
+			// Of each joint with all below it.
+			std::vector<float> lowest;
+			std::vector<size_t> joints(rest.size(), 1);
+			std::vector<size_t> depths(rest.size(), 0);
+			float bottom = std::numeric_limits<float>::max();
+			float top = std::numeric_limits<float>::lowest();
+			for (const glm::mat4& joint : rest)
+			{
+				lowest.push_back(joint[3].y);
+				bottom = std::min(bottom, joint[3].y);
+				top = std::max(top, joint[3].y);
+			}
+			for (size_t joint = 0; joint < rest.size(); joint++)
+				depths[joint] = parents[joint] != c_NoJoint ? depths[parents[joint]] + 1 : 0;
+			for (size_t joint = rest.size(); joint-- > 0;)
+			{
+				if (parents[joint] == c_NoJoint)
+					continue;
+				lowest[parents[joint]] = std::min(lowest[parents[joint]], lowest[joint]);
+				joints[parents[joint]] += joints[joint];
+			}
+			// The hips: the first joint of the middle that a pair of legs hangs from. Arms may reach as low, but hang from a later one; what
+			// aims the knees has nothing below it.
+			JointIndex hips = c_NoJoint;
+			for (size_t joint = 0; joint < rest.size(); joint++)
+			{
+				const JointIndex parent = parents[joint];
+				const bool isLeg = parent != c_NoJoint && partners[joint] != joint && partners[parent] == parent && joints[joint] > 1
+					&& rest[joint][3].y > bottom + (top - bottom) * c_LegStart && lowest[joint] < bottom + (top - bottom) * c_LegReach;
+				if (isLeg && (hips == c_NoJoint || depths[parent] < depths[hips]))
+					hips = parent;
+			}
+			JointIndex upper = c_NoJoint;
+			for (size_t joint = 0; joint < rest.size() && hips != c_NoJoint; joint++)
+			{
+				if (parents[joint] == hips && partners[joint] == joint && (upper == c_NoJoint || joints[joint] > joints[upper]))
+					upper = static_cast<JointIndex>(joint);
+			}
+			return upper;
+		}
 
 		AnimationGraphEdit::Result Use(const AnimationGraphData& data, const AnimationNodeRegistry& registry, const Request& request)
 		{

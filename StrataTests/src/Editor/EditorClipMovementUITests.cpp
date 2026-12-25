@@ -97,6 +97,7 @@ namespace
 	// Shows a clip of the robot in the Asset tab, once it says what the clip's feet do.
 	void Inspect(HarnessEditor& editor, const std::string& clip)
 	{
+		CAPTURE(clip);
 		REQUIRE(editor.Context().SetInspectedAsset(*UUIDFromJson(nlohmann::json(FindClip(editor, clip)))));
 		editor.Layer->GetPanels().Focus(EditorPanels::c_AssetInspector);
 		editor.Frames(3);
@@ -381,6 +382,91 @@ TEST_SUITE("Editor.UI.AnimationGraph.Movement")
 		REQUIRE(editor.Context().GetNotifications().GetActive().size() == 1);
 		CHECK(editor.Context().GetNotifications().GetActive()[0].Message.find("already moves with 'StrafeLeft'") != std::string::npos);
 		CHECK(getDocument("Animations/Second.stanimator") == second);
+	}
+
+	TEST_CASE("Use... asks what a clip is for, puts it into the graph and gives the line that starts it")
+	{
+		EditorOptions options;
+		options.ProjectPath = MakeProject(true);
+		HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f }, options);
+		OpenCourse(editor);
+		const auto getDocument = [&]() { return editor.Run("animgraph.info", { { "controller", "Animations/Robot.stanimator" } })["document"]; };
+		const nlohmann::json before = getDocument();
+		const auto ask = [&](const std::string& clip)
+		{
+			Inspect(editor, clip);
+			REQUIRE(editor.Click("AssetInspector.Use"));
+			REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseClip.Confirm").has_value(); }));
+			editor.Frames(3);
+		};
+
+		// A clip whose feet stay: not for moving, with the reason there. What it is done once is the first guess.
+		ask("Punch");
+		CHECK_FALSE(UI::ItemProbe::Find("UseClip.As.Moving")->Enabled);
+		CHECK(ProbeText("UseClip.As.Once") == "Chosen");
+		CHECK(ProbeText("UseClip.Parameter") == "Punch");
+		CHECK_FALSE(UI::ItemProbe::Find("UseClip.Controller").has_value()); // One graph needs no question
+		REQUIRE(editor.ReplaceText("UseClip.Parameter", "x"));
+		editor.Harness.SetKey(ImGuiKey_Backspace, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Backspace, false);
+		editor.Frames(2);
+		CHECK(ProbeText("UseClip.Parameter").empty());
+		CHECK_FALSE(UI::ItemProbe::Find("UseClip.Confirm")->Enabled);
+		REQUIRE(editor.ReplaceText("UseClip.Parameter", "Hit"));
+		editor.Frames(2);
+		REQUIRE(editor.Click("UseClip.Confirm"));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.Result").has_value(); }));
+		CHECK(ProbeText("UseForMovement.Result") == "Punch plays once when the trigger Hit is set, then the character goes back to Move.");
+		CHECK(ProbeText("UseForMovement.Script") == "GetEntity().GetAnimator().SetTrigger(\"Hit\");");
+		CHECK_FALSE(UI::ItemProbe::Find("UseForMovement.Note.0").has_value());
+		REQUIRE(editor.Click("UseForMovement.Copy"));
+		editor.Frames(2);
+		CHECK(std::string(ImGui::GetClipboardText()) == "GetEntity().GetAnimator().SetTrigger(\"Hit\");");
+		REQUIRE(editor.Click("UseForMovement.ShowGraph"));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AnimationGraph.Show.AnimationGraphProperties").has_value(); }));
+		AnimationGraphPanel* shown = editor.Layer->GetPanels().Get<AnimationGraphPanel>(EditorPanels::c_AnimationGraph);
+		REQUIRE(shown);
+		REQUIRE(shown->GetState().GetSelection().size() == 1);
+		CHECK(shown->GetState().GetSelection()[0].starts_with("Punch"));
+
+		// A gesture, chosen from what it could be, once the graph's panels have their tabs.
+		editor.Frames(10);
+		ask("Yes");
+		REQUIRE(editor.Click("UseClip.As.Gesture"));
+		editor.Frames(2);
+		REQUIRE(editor.Click("UseClip.Confirm"));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.Result").has_value(); }));
+		CHECK(ProbeText("UseForMovement.Result") == "Yes plays on the upper body when the trigger Yes is set, over whatever else the character does.");
+		REQUIRE(editor.Click("UseForMovement.Close"));
+		editor.Frames(3);
+		// Used twice: a toast says why not, and something else may be chosen.
+		ask("Yes");
+		REQUIRE(editor.Click("UseClip.As.Gesture"));
+		editor.Frames(2);
+		editor.Context().GetNotifications().Clear();
+		REQUIRE(editor.Click("UseClip.Confirm"));
+		editor.Frames(3);
+		REQUIRE(editor.Context().GetNotifications().GetActive().size() == 1);
+		CHECK(editor.Context().GetNotifications().GetActive()[0].Message.find("plays 'Yes' already") != std::string::npos);
+		CHECK(UI::ItemProbe::Find("UseClip.Confirm").has_value());
+		REQUIRE(editor.Click("UseClip.Cancel"));
+		editor.Frames(3);
+		CHECK_FALSE(UI::ItemProbe::Find("UseClip.Confirm").has_value());
+
+		// A clip that steps is most likely for moving, and goes the way Use for Movement goes.
+		ask("Stride");
+		CHECK(ProbeText("UseClip.As.Moving") == "Chosen");
+		CHECK_FALSE(UI::ItemProbe::Find("UseClip.Parameter")->Enabled);
+		REQUIRE(editor.Click("UseClip.Confirm"));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.Result").has_value(); }));
+		CHECK(ProbeText("UseForMovement.Result").find("Stride plays while the character moves forward") != std::string::npos);
+		CHECK_FALSE(UI::ItemProbe::Find("UseForMovement.Script").has_value());
+		REQUIRE(editor.Click("UseForMovement.Close"));
+		editor.Frames(3);
+		for (int step = 0; step < 3; step++)
+			editor.Run("edit.undo");
+		CHECK(getDocument() == before);
 	}
 
 	TEST_CASE("One side of today's sample replaced: the other keeps the sample's step until Use StrafeRight Too, and a step ahead asks nothing of the script")

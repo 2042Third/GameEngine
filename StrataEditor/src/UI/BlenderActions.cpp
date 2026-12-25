@@ -218,6 +218,8 @@ namespace Strata::BlenderActions
 			const std::optional<ClipMotion> motion = ClipMotion::Find(*assets, clip);
 			if (Item(probe, "UseForMovement", "Use for Movement", !motion ? "The clip still loads" : motion->Facts ? "" : UseForMovement::GetTooltip(motion->Reason), UseForMovement::GetTooltip({})))
 				shell.ShowUseForMovement({ clip });
+			if (Item(probe, "Use", "Use...", {}, UseForMovement::c_UseTooltip))
+				shell.ShowUseClip(clip);
 		}
 		if (Item(probe, "NewAnimation", seconds ? "New Animation from This Pose..." : "New Animation from Its First Pose...", unavailable))
 			shell.ShowNewAnimationDialog(model, clip, seconds.value_or(0.0f));
@@ -327,6 +329,7 @@ namespace Strata::BlenderActions
 		std::optional<BlenderNote::Button> chosen;
 		AssetHandle toggled = UUID::Null(); // A clip to play or stop
 		std::vector<AssetHandle> used;      // Clips to move with
+		AssetHandle asked = UUID::Null();   // One to ask about what it is for
 		for (const BlenderNote& note : notes)
 		{
 			if (!unused && note.ID == "unused")
@@ -342,8 +345,15 @@ namespace Strata::BlenderActions
 			UI::ItemProbe::Record(fmt::format("{}.{}", probe, note.ID), true, 0, note.Text);
 			bool first = true;
 			UseForMovement::Stepping stepping;
+			AssetHandle other = UUID::Null();
 			if (note.ID == "unused")
-				stepping = UseForMovement::FindStepping(context, model, context.GetBlenderBridge().GetUnusedClips(context, model));
+			{
+				const std::vector<AssetHandle> unusedClips = context.GetBlenderBridge().GetUnusedClips(context, model);
+				stepping = UseForMovement::FindStepping(context, model, unusedClips);
+				// The first that is no step.
+				const auto still = std::find_if(unusedClips.begin(), unusedClips.end(), [&stepping](AssetHandle clip) { return std::find(stepping.Clips.begin(), stepping.Clips.end(), clip) == stepping.Clips.end(); });
+				other = still != unusedClips.end() ? *still : UUID::Null();
+			}
 			const bool canMove = !stepping.Clips.empty();
 			if (canMove || !stepping.Reason.empty())
 			{
@@ -352,6 +362,16 @@ namespace Strata::BlenderActions
 					used = stepping.Clips;
 				UI::ItemTooltip(UseForMovement::GetTooltip(stepping.Reason));
 				first = false;
+			}
+			const std::optional<AssetMetadata> otherMetadata = other.IsValid() ? context.GetAssetManager()->GetMetadata(other) : std::nullopt;
+			if (otherMetadata)
+			{
+				if (!first)
+					ImGui::SameLine();
+				first = false;
+				if (UI::DialogButton(fmt::format("{}.{}.useOther", probe, note.ID).c_str(), fmt::format("Use {}...", otherMetadata->Name).c_str(), !canMove))
+					asked = other;
+				UI::ItemTooltip(UseForMovement::c_UseTooltip);
 			}
 			for (const BlenderNote::Button& button : note.Buttons)
 			{
@@ -364,7 +384,7 @@ namespace Strata::BlenderActions
 				{
 					const AssetHandle clip = UUIDFromJson(button.Parameters.value("clip", nlohmann::json())).value_or(UUID::Null());
 					const std::string label = IsPlaying(context, clip) ? fmt::format("Stop{}", button.Label.substr(std::min(button.Label.find(' '), button.Label.size()))) : button.Label;
-					if (UI::DialogButton(id.c_str(), label.c_str(), button.Primary && !canMove, !context.IsPlaying()))
+					if (UI::DialogButton(id.c_str(), label.c_str(), button.Primary && !canMove && !otherMetadata, !context.IsPlaying()))
 						toggled = clip;
 					UI::ItemTooltip(context.IsPlaying() ? "Stop the game first" : button.Tooltip);
 					continue;
@@ -381,6 +401,8 @@ namespace Strata::BlenderActions
 			TogglePlay(context, shell, toggled);
 		if (!used.empty())
 			shell.ShowUseForMovement(std::move(used));
+		if (asked.IsValid())
+			shell.ShowUseClip(asked);
 		if (!chosen)
 			return {};
 		shell.RunCommand(chosen->Command, chosen->Parameters);

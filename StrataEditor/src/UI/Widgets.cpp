@@ -952,7 +952,7 @@ namespace Strata::UI
 		ImGui::SetNextItemWidth(width < 0.0f ? -FLT_MIN : width);
 		const bool changed = ImGui::InputTextWithHint("##Field", hint ? hint : "", &value);
 		ImGui::PopID();
-		ItemProbe::Record(id, true, 0, value);
+		ItemProbe::Record(id, (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) == 0, 0, value);
 		return changed;
 	}
 

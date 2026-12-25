@@ -269,7 +269,19 @@ namespace Strata
 				}
 			}
 			const std::string use = arguments.GetString("as");
+			const std::optional<AnimationGraphMovement::Purpose> purpose = AnimationGraphMovement::PurposeFromString(use);
+			if (arguments.IsValid() && !purpose)
+				return EditorCommandResult::InvalidParameters(fmt::format("Clips cannot be used as \"{}\": as takes \"Moving\", \"Staying\", \"Once\" or \"Gesture\"", use));
+			request.As = purpose.value_or(AnimationGraphMovement::Purpose::Moving);
 			request.State = arguments.GetString("state", "");
+			request.Parameter = arguments.GetString("parameter", "");
+			request.Joint = arguments.GetString("joint", "");
+			if (request.As == AnimationGraphMovement::Purpose::Moving ? !request.Parameter.empty() || !request.Joint.empty()
+				: !request.Joint.empty() && request.As != AnimationGraphMovement::Purpose::Gesture)
+				return EditorCommandResult::InvalidParameters("'parameter' starts clips used as \"Staying\", \"Once\" or \"Gesture\", and 'joint' says what a \"Gesture\" moves");
+			if (request.As == AnimationGraphMovement::Purpose::Gesture && !request.State.empty())
+				return EditorCommandResult::InvalidParameters("A \"Gesture\" lies over whatever state plays: 'state' is for the other uses");
+			request.Character = skeleton.get();
 			request.Beside = arguments.GetBool("beside", false);
 			const nlohmann::json& clips = parameters.contains("clips") ? parameters["clips"] : nlohmann::json::array();
 			for (size_t index = 0; clips.is_array() && index < clips.size(); index++)
@@ -290,8 +302,6 @@ namespace Strata
 			}
 			if (!arguments.IsValid())
 				return arguments.Fail();
-			if (use != "Moving")
-				return EditorCommandResult::InvalidParameters(fmt::format("Clips cannot be used as \"{}\": as takes \"Moving\"", use));
 			const PlayerStrafe strafe = PlayerStrafe::Find(context, handle);
 			request.Strafes = strafe.Strafes && strafe.HasAimAction;
 			request.Measure = [&assets, &skeleton](AssetHandle clip) { return AnimationGraphMovement::Measure(assets, clip, skeleton.get()); };
@@ -358,7 +368,7 @@ namespace Strata
 		}
 
 		registry.Register({ "animgraph.useClip",
-			"Uses clips that step (from Blender or a model) in an animation graph, so that they play while the character moves their way. As \"Moving\" the state "
+			"Uses clips (from Blender or a model) in an animation graph. As \"Moving\" clips that step play while the character moves their way: the state "
 			"that blends clips by speed becomes a blend by direction: Idle stays in the center, every other clip goes where its feet go (clip.analyze), its feet "
 			"match the ground at any stride (Clip nodes' MatchGroundSpeed) and all start on the same foot. Two parameters, Side and Forward, fill themselves "
 			"with the character's speed to its right and ahead (metres per second); a value the game sets wins. A clip that steps the same way as another at "
@@ -366,18 +376,29 @@ namespace Strata
 			"side and back a new clip takes the place of the one that steps there at any pace, unless beside is true. A graph "
 			"without such a state stays as it is and gets the clips in a state of their own (added: false), which later clips join. The nodes of the graph "
 			"changed are laid out anew unless it has comments. The clips must move the character's joints (clips of a file of their own do, when the joints "
-			"have the same names); its size and skeleton are read from an animator of the edited scene that plays the controller. One undo step. Returns "
+			"have the same names); its size and skeleton are read from an animator of the edited scene that plays the controller. As \"Staying\" a "
+			"clip plays over and over while a Bool parameter is true (sitting, a dance), out of `state` (default: the one the character starts in) and back to it; as \"Once\" one time when a "
+			"trigger is set (a kick), out of any state and back to `state`; as \"Gesture\" one time when a trigger is set, on the upper body alone over whatever the character "
+			"does (a wave while it walks). Each gets a state of its own and nothing else changes; the answer's script has the lines that start them. "
+			"One undo step. Returns "
 			"{controller, state, added, reached (false: no transition leads to the state yet), clips: [{clip, name, node, direction, side, forward, "
 			"playingSpeed, replaces (the clip it took the place of)}], parameters: {side, forward} (the names), notes (what is missing or slides, and "
 			"what to do about it), details (what else changed), script (for clips to the side and back: what the character's script must do so that they "
-			"show; script.strafe tells whether it does), compiles, problem, nodeCount}.",
+			"show; script.strafe tells whether it does), compiles, problem, nodeCount}. For the other uses clips are [{clip, name, node, state, parameter, returns "
+			"(the state it goes back to)}], without parameters, side and forward.",
 			ObjectSchema({ { "controller", AssetSchema("The animation graph controller (version 2): handle or path") },
-				{ "clips", { { "type", "array" }, { "minItems", 1 }, { "items", AssetSchema("An animation clip that steps, or a clip setup of one") },
+				{ "clips", { { "type", "array" }, { "minItems", 1 }, { "items", AssetSchema("An animation clip, or a clip setup of one; Moving takes those that step") },
 					{ "description", "The clips to use, e.g. a step to the left and its mirror image" } } },
 				{ "beside", BoolSchema("A clip to the side or back is added beside the one that steps that way already at another pace, instead of taking its place "
 					"(default false)") },
-				{ "as", { { "type", "string" }, { "enum", { "Moving" } }, { "description", "What the clips are for. Moving: they play while the character moves their way" } } },
-				{ "state", StringSchema("The state (id or name) whose blend takes them; default: the first that blends clips by speed or direction") } },
+				{ "as", { { "type", "string" }, { "enum", { "Moving", "Staying", "Once", "Gesture" } }, { "description", "What the clips are for. Moving: they play "
+					"while the character moves their way. Staying: over and over while a Bool is true. Once: one time at a trigger. Gesture: one time at a trigger, on the "
+					"upper body alone" } } },
+				{ "state", StringSchema("Moving: the state (id or name) whose blend takes them; default: the first that blends clips by speed or direction. Staying and "
+					"Once: the state to go back to; default: the one the character starts in") },
+				{ "parameter", StringSchema("With one clip, for all but Moving: the Bool (Staying) or Trigger that starts it, made when the graph has none of that name; "
+					"default: a new one named like the clip") },
+				{ "joint", StringSchema("Gesture: it moves this joint and those below it; default: the upper body, found by the joints' names") } },
 				{ "controller", "clips", "as" }),
 			&UseClip });
 

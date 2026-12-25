@@ -1,6 +1,8 @@
 #include <doctest/doctest.h>
 
+#include "Animation/AnimationTestUtils.h"
 #include "Animation/GraphTestHarness.h"
+#include "Animation/PersonTestUtils.h"
 #include "Animation/WalkerTestUtils.h"
 
 #include "Editor/AnimationGraphMovement.h"
@@ -11,6 +13,7 @@
 #include <Strata/Animation/Graph/AnimationNodeRegistry.h>
 #include <Strata/Animation/Graph/BlendSpace2D.h>
 #include <Strata/Animation/Graph/ClipNode.h>
+#include <Strata/Animation/Skeleton.h>
 
 #include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
@@ -226,6 +229,36 @@ namespace
 		CAPTURE(points.at(clip).x);
 		CAPTURE(points.at(clip).y);
 		CHECK(glm::length(points.at(clip) - expected) < 0.01f);
+	}
+
+	// The states of the machine a node is, by name.
+	const AnimationStateMachine& GetMachine(const AnimationGraphData& data, std::string_view node)
+	{
+		const auto machine = std::find_if(data.StateMachines.begin(), data.StateMachines.end(), [node](const AnimationStateMachine& item) { return item.Node == node; });
+		REQUIRE(machine != data.StateMachines.end());
+		return *machine;
+	}
+
+	// The transition between two states, by their names ("": from any).
+	const AnimationGraphTransition* FindTransition(const AnimationStateMachine& machine, std::string_view from, std::string_view to)
+	{
+		const auto id = [&machine](std::string_view name) -> std::string
+		{
+			for (const AnimationGraphState& state : machine.States)
+			{
+				if (state.Name == name)
+					return state.Id;
+			}
+			return {};
+		};
+		const auto found = std::find_if(machine.Transitions.begin(), machine.Transitions.end(), [&](const AnimationGraphTransition& transition) { return transition.From == id(from) && transition.To == id(to); });
+		return found != machine.Transitions.end() ? &*found : nullptr;
+	}
+
+	void MustCompile(const AnimationGraphData& data)
+	{
+		AnimationGraphProblem problem;
+		CHECK_MESSAGE(AnimationGraphDefinition::Compile(data, AnimationNodeRegistry::GetProcessRegistry(), &problem), problem.ToString());
 	}
 
 }
@@ -688,5 +721,187 @@ TEST_SUITE("Editor.Animation.Movement")
 		CHECK(AnimationGraphEdit::MakeName("Stand\nstill") == "Stand still");
 		CHECK(AnimationGraphEdit::MakeName("") == "Clip");
 		CHECK(AnimationGraphEdit::MakeName("Wave") == "Wave");
+	}
+
+	TEST_CASE("A clip done once has a state its trigger starts from anywhere, and leads back where it is asked to")
+	{
+		Clips clips;
+		clips.Get(Dance).Duration = 1.0f;
+		clips.Get(Stroll).Duration = 1.0f;
+		const AnimationGraphData before = MakeMachine("Moving", Json::array({ StateJson("Moving", BlendJson({ { Idle, 0.0f }, { Walk, 1.5f } })), StateJson("Sitting", PlayJson("Sit", Run)) }));
+		AnimationGraphMovement::Request request = clips.Ask({ Dance });
+		request.As = AnimationGraphMovement::Purpose::Once;
+		const AnimationGraphEdit::Result result = MustUse(before, request);
+		INFO(result.Value.dump(1, '\t'));
+		CHECK(result.Value["added"] == true);
+		CHECK(result.Value["reached"] == true);
+		REQUIRE(result.Value["clips"].size() == 1);
+		CHECK(result.Value["clips"][0]["state"] == "Dance");
+		CHECK(result.Value["clips"][0]["parameter"] == "Dance");
+		CHECK(result.Value["clips"][0]["returns"] == "Moving");
+		CHECK(result.Value["script"] == "GetEntity().GetAnimator().SetTrigger(\"Dance\");");
+		CHECK(result.Value["notes"].empty());
+		MustCompile(*result.Data);
+		const AnimationStateMachine& machine = GetMachine(*result.Data, "Machine");
+		CHECK(machine.States.size() == 3);
+		CHECK(machine.EntryState == "Moving");
+		CHECK(FindTransition(machine, "", "Dance"));
+		CHECK(FindTransition(machine, "Dance", "Moving"));
+		// What was there is there as it was.
+		CHECK(result.Data->Graphs[before.StateMachines[0].States[0].Graph].Nodes == before.Graphs[before.StateMachines[0].States[0].Graph].Nodes);
+
+		// A second one by a trigger that is there, back to another state.
+		request = clips.Ask({ Stroll });
+		request.As = AnimationGraphMovement::Purpose::Once;
+		request.Parameter = "Dance";
+		request.State = "Sitting";
+		const AnimationGraphEdit::Result second = MustUse(*result.Data, request);
+		CHECK(second.Value["clips"][0]["parameter"] == "Dance");
+		CHECK(second.Data->Parameters.size() == result.Data->Parameters.size());
+		CHECK(FindTransition(GetMachine(*second.Data, "Machine"), "Stroll", "Sitting"));
+		MustCompile(*second.Data);
+
+		// What cannot be.
+		CHECK(Use(*second.Data, request).Error == "The state 'Stroll' plays 'Stroll' already");
+		request = clips.Ask({ Dance });
+		request.As = AnimationGraphMovement::Purpose::Once;
+		request.State = "Nowhere";
+		CHECK(Use(before, request).Error.find("no state 'Nowhere'") != std::string::npos);
+		request.State.clear();
+		request.Parameter = "Speed";
+		CHECK(Use(before, request).Error == "The parameter 'Speed' is a Float, not a Trigger");
+		request.Parameter = "Either";
+		request.Clips.push_back(clips.Get(Stroll));
+		CHECK(Use(before, request).Error.find("One parameter starts one clip") != std::string::npos);
+		request = clips.Ask({ Dance });
+		request.As = AnimationGraphMovement::Purpose::Once;
+		request.Clips[0].Duration = 0.0f;
+		CHECK(Use(before, request).Error == "'Dance' is a single pose, not something to do once");
+	}
+
+	TEST_CASE("A state the character stays in lasts while its switch is on, and never cuts short what is done once")
+	{
+		Clips clips;
+		clips.Get(Stroll).Duration = 1.0f;
+		AnimationGraphMovement::Request request = clips.Ask({ Dance }); // A pose held is enough
+		request.As = AnimationGraphMovement::Purpose::Staying;
+		// The graph's own layers keep their place: the machine under them takes the state.
+		const AnimationGraphEdit::Result result = MustUse(MakeMachine("Moving", Json::array({ StateJson("Moving", PlayJson("Stand", Idle)) })), request);
+		INFO(result.Value.dump(1, '\t'));
+		CHECK(result.Value["script"] == "GetEntity().GetAnimator().SetBool(\"Dance\", true);");
+		const AnimationStateMachine& machine = GetMachine(*result.Data, "Machine");
+		REQUIRE(FindTransition(machine, "Moving", "Dance"));
+		REQUIRE(FindTransition(machine, "Dance", "Moving"));
+		CHECK_FALSE(FindTransition(machine, "", "Dance"));
+		// Back when the switch is off: the condition is its Not.
+		const AnimationFlowGraph& condition = result.Data->Graphs[FindTransition(machine, "Dance", "Moving")->Graph];
+		CHECK(std::any_of(condition.Nodes.begin(), condition.Nodes.end(), [](const AnimationGraphNode& node) { return node.Type == "Not"; }));
+		MustCompile(*result.Data);
+		const auto dance = std::find_if(result.Data->Parameters.begin(), result.Data->Parameters.end(), [](const AnimationGraphParameter& parameter) { return parameter.Name == "Dance"; });
+		REQUIRE(dance != result.Data->Parameters.end());
+		CHECK(dance->Type == GraphParameterType::Bool);
+
+		// An empty graph starts with the clip: nothing leads out of it, and that is said.
+		const AnimationGraphEdit::Result first = MustUse(AnimationGraphData(), request);
+		CHECK(first.Data->StateMachines.front().Transitions.empty());
+		CHECK(first.Value["reached"] == true);
+		CHECK(first.Value["clips"][0]["returns"] == "");
+		CHECK_FALSE(first.Value.contains("script"));
+		CHECK(first.Value["notes"].size() == 1);
+		MustCompile(*first.Data);
+
+		// A graph that poses without a state machine is left alone, and every later clip joins the machine beside it.
+		const AnimationGraphData plain = Make(BlendJson({ { Idle, 0.0f }, { Walk, 1.5f } }));
+		const AnimationGraphEdit::Result beside = MustUse(plain, request);
+		CHECK(beside.Value["added"] == false);
+		CHECK(beside.Value["reached"] == false);
+		CHECK(beside.Value["notes"][0].get<std::string>().find("No state machine poses the character") != std::string::npos);
+		for (const AnimationGraphLink& link : plain.Graphs[0].Links)
+			CHECK(std::find(beside.Data->Graphs[0].Links.begin(), beside.Data->Graphs[0].Links.end(), link) != beside.Data->Graphs[0].Links.end());
+		AnimationGraphMovement::Request later = clips.Ask({ Stroll });
+		later.As = AnimationGraphMovement::Purpose::Once;
+		CHECK(MustUse(*beside.Data, later).Data->StateMachines.size() == 1);
+	}
+
+	TEST_CASE("A gesture lies over the pose on the upper body, later ones join its layer, and foot IK stays last")
+	{
+		const Ref<Skeleton> person = Person().Rig;
+		Clips clips;
+		clips.Get(Dance).Duration = 1.0f;
+		clips.Get(Stroll).Duration = 1.0f;
+		AnimationGraphMovement::Request request = clips.Ask({ Dance });
+		request.As = AnimationGraphMovement::Purpose::Gesture;
+		const AnimationGraphData before = Make(BlendJson({ { Idle, 0.0f }, { Walk, 1.5f } }));
+		CHECK(Use(before, request).Error.find("only its joints tell what is its upper body") != std::string::npos);
+		request.Character = person.get();
+		CHECK(Use(AnimationGraphData(), request).Error.find("no pose yet") != std::string::npos);
+		const AnimationGraphEdit::Result result = MustUse(before, request);
+		INFO(result.Value.dump(1, '\t'));
+		CHECK(result.Value["added"] == true);
+		CHECK(result.Value["reached"] == true);
+		CHECK(result.Value["clips"][0]["returns"] == "None");
+		MustCompile(*result.Data);
+		const AnimationFlowGraph& root = result.Data->Graphs[0];
+		const auto comesFrom = [](const AnimationFlowGraph& graph, std::string_view node, std::string_view pin)
+		{
+			for (const AnimationGraphLink& link : graph.Links)
+			{
+				if (link.To == node && link.Pin == pin)
+					return link.From;
+			}
+			return std::string();
+		};
+		const std::string layers = comesFrom(root, "$Result", "Pose");
+		CHECK(comesFrom(root, layers, "Base") == "Blend");
+		CHECK_FALSE(comesFrom(root, layers, "Layer0").empty());
+		REQUIRE(result.Data->BoneMasks.size() == 1);
+		const AnimationGraphBoneMask& mask = result.Data->BoneMasks[0];
+		CHECK(mask.Name == "UpperBody");
+		CHECK(mask.DefaultWeight == 0.0f);
+		const JointIndex upper = AnimationGraphMovement::FindUpperBody(*person);
+		REQUIRE(upper != c_NoJoint);
+		CHECK(mask.Weights.front().Joint == person->GetJointName(upper));
+		std::vector<std::string> moved;
+		for (const AnimationGraphBoneMaskWeight& weight : mask.Weights)
+			moved.push_back(weight.Joint);
+		CHECK(moved == std::vector<std::string> { "Spine", "Head", "Arm.L", "Hand.L", "Arm.R", "Hand.R" });
+
+		request = clips.Ask({ Stroll });
+		request.As = AnimationGraphMovement::Purpose::Gesture;
+		request.Character = person.get();
+		const AnimationGraphEdit::Result second = MustUse(*result.Data, request);
+		CHECK(second.Data->BoneMasks.size() == 1);
+		CHECK(second.Data->StateMachines.size() == result.Data->StateMachines.size());
+		CHECK(second.Data->Graphs[0].Links.size() == root.Links.size());
+		CHECK(second.Data->StateMachines.back().States.size() == 3);
+		CHECK(FindTransition(second.Data->StateMachines.back(), "", "Stroll"));
+		MustCompile(*second.Data);
+
+		// A part somebody names, in the same layer with a mask of its own.
+		request = clips.Ask({ Run });
+		request.Clips[0].Duration = 1.0f;
+		request.As = AnimationGraphMovement::Purpose::Gesture;
+		request.Character = person.get();
+		request.Joint = "Tail";
+		CHECK(Use(*second.Data, request).Error == "The character has no joint 'Tail'");
+		request.Joint = person->GetJointNames().back();
+		const AnimationGraphEdit::Result part = MustUse(*second.Data, request);
+		REQUIRE(part.Data->BoneMasks.size() == 2);
+		CHECK(part.Data->BoneMasks[1].Weights.size() == 1);
+		MustCompile(*part.Data);
+	}
+
+	TEST_CASE("The upper body begins above the joint the legs hang from")
+	{
+		// Also with the feet hanging from the root, and with helper joints in the legs.
+		for (const PersonOptions& options : { PersonOptions(), PersonOptions { .Detached = true }, PersonOptions { .Twisted = true }, PersonOptions { .Left = "Left", .Right = "Right" } })
+		{
+			const Person person(options);
+			const JointIndex upper = AnimationGraphMovement::FindUpperBody(*person.Rig);
+			REQUIRE(upper != c_NoJoint);
+			CHECK(person.Rig->GetJointName(upper) == "Spine");
+		}
+		// A figure without two sides has none.
+		CHECK(AnimationGraphMovement::FindUpperBody(*CreateArmSkeleton()) == c_NoJoint);
 	}
 }

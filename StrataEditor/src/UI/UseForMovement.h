@@ -2,6 +2,8 @@
 
 #include "UI/StrafeHelp.h"
 
+#include "Editor/AnimationGraphMovement.h"
+
 #include <Strata/Asset/AssetTypes.h>
 
 #include <cstdint>
@@ -32,9 +34,15 @@ namespace Strata
 		};
 		Stepping FindStepping(EditorContext& context, AssetHandle model, std::span<const AssetHandle> clips);
 		std::string GetTooltip(std::string_view disabled);
+		// Of "Use...", which asks what a clip is for (EditorShell::ShowUseClip).
+		inline constexpr const char* c_UseTooltip = "Puts it into the animation graph of the character in the scene: for moving, as a state it stays in, for something it does "
+			"once or as a gesture (animgraph.useClip)";
 
 	}
 
+	// Use for Movement, and Use..., which asks first what the clip is for: "UseClip.As.<purpose>", ".Parameter" (the switch or
+	// trigger's name), ".Controller", ".Confirm" and ".Cancel"; its result has the lines that start the clip (".Script", ".Copy").
+	//
 	// Puts clips that step into the graph that a character of the edited scene with their skeleton plays (asks which when several
 	// graphs do), then says what that changed, what is still missing and what to do next: for clips to the side and back what the
 	// character's script needs (StrafeHelp), else Play the Game. The mirror image of a clip goes along while nothing in the graph
@@ -45,6 +53,7 @@ namespace Strata
 	{
 	public:
 		void Open(std::vector<AssetHandle> clips);
+		void OpenUse(AssetHandle clip);
 		void Draw(EditorPanelContext& context);
 		bool IsOpen() const { return m_Open || m_OpenRequested; }
 
@@ -52,6 +61,13 @@ namespace Strata
 	private:
 		// Finds the graphs that can take the clips, and uses them when there is one.
 		void Start(EditorPanelContext& context);
+		// Use...: what the clip is most likely for.
+		void StartAsking(EditorPanelContext& context);
+		// Uses the clip for what was chosen; false when it failed, which a toast tells.
+		bool UseAsked(EditorPanelContext& context);
+		void DrawQuestion(EditorPanelContext& context, float width);
+		// What an answer of animgraph.useClip says besides where the clips are.
+		void ReadAnswer(const nlohmann::json& value);
 		// False when it failed, which a toast tells.
 		bool Use(EditorPanelContext& context, AssetHandle controller);
 		// The mirror images of the clips asked for that go along, and the one to offer.
@@ -74,6 +90,14 @@ namespace Strata
 		bool m_Aside = false;               // Some step to the side or back
 		bool m_Plays = false;               // The graph compiles and plays the clips' state
 		StrafeHelp m_StrafeHelp;
+		bool m_Asking = false;              // Use...: until the person said what for
+		AnimationGraphMovement::Purpose m_Purpose = AnimationGraphMovement::Purpose::Moving;
+		std::string m_ClipName;
+		std::string m_CannotMove;           // Why the clip is none for moving; empty: it is
+		std::string m_Parameter;            // Its switch or trigger
+		size_t m_Choice = 0;                // Of m_Choices
+		std::string m_Script;               // The lines that start the clip
+		double m_CopiedUntil = 0.0;
 	};
 
 }

@@ -123,6 +123,9 @@ namespace Strata
 		// Use for Movement: puts clips that step into the graph of the character in the scene and says what to do next
 		// (UseForMovementDialog).
 		virtual void ShowUseForMovement(std::vector<AssetHandle> clips) = 0;
+		// Use...: asks what a clip is for (moving, a state, once, a gesture) and puts it into the graph of the character in the scene
+		// (UseForMovementDialog).
+		virtual void ShowUseClip(AssetHandle clip) = 0;
 		// Make It Walk: a model's first animation graph from its clips (StartLocomotionDialog), a new one or `controller`, which is
 		// empty.
 		virtual void ShowStartLocomotion(AssetHandle model, AssetHandle controller) = 0;

@@ -219,6 +219,7 @@ namespace Strata
 		void ShowClipNameDialog(AssetHandle clip, bool mirror) override;
 		void ShowClipDraftDialog(AssetHandle clip) override;
 		void ShowUseForMovement(std::vector<AssetHandle> clips) override;
+		void ShowUseClip(AssetHandle clip) override;
 		void ShowStartLocomotion(AssetHandle model, AssetHandle controller) override;
 		void PreviewAnimationGraph(AssetHandle controller, UUID character, const std::vector<std::pair<std::string, float>>& values) override;
 		void PlayGame() override { StartPlay(); }

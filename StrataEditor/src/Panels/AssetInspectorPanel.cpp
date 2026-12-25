@@ -432,6 +432,11 @@ namespace Strata
 			UseForMovement::DrawButton(panelContext, "AssetInspector.UseForMovement", std::span(&metadata.Handle, 1),
 				motion && !motion->Facts ? motion->Reason : std::string());
 			next();
+			UI::ButtonStyle useStyle;
+			useStyle.Enabled = panelContext.Shell != nullptr;
+			if (UI::ToolbarButton("AssetInspector.Use", Icons::Workflow, "Use...", UseForMovement::c_UseTooltip, useStyle))
+				panelContext.Shell->ShowUseClip(metadata.Handle);
+			next();
 			if (UI::ToolbarButton("AssetInspector.SetUpEvents", Icons::Clapperboard, "Set Up Events", "Make a clip setup (.stclip) of this clip beside its "
 				"file: its events, sync track and how animation graphs play it, edited in the Clip Timeline (clip.create)"))
 			{

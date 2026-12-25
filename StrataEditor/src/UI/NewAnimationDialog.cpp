@@ -557,8 +557,17 @@ namespace Strata
 				ImGui::SameLine();
 			}
 			else
-				PlaceButtons(width, { play.c_str(), "Close" });
-			if (UI::DialogButton("NewAnimation.Play", play.c_str(), !canMove, !context.Context.IsPlaying()))
+			{
+				PlaceButtons(width, { "Use...", play.c_str(), "Close" });
+				if (UI::DialogButton("NewAnimation.UseClip", "Use...", true))
+				{
+					context.Shell->ShowUseClip(clip);
+					ImGui::CloseCurrentPopup();
+				}
+				UI::ItemTooltip(UseForMovement::c_UseTooltip);
+				ImGui::SameLine();
+			}
+			if (UI::DialogButton("NewAnimation.Play", play.c_str(), !canMove && !stepping.Reason.empty(), !context.Context.IsPlaying()))
 			{
 				context.Shell->PlayClip(clip);
 				ImGui::CloseCurrentPopup();

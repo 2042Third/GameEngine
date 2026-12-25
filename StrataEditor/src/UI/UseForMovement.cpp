@@ -1,6 +1,6 @@
 #include "UI/UseForMovement.h"
 
-#include "Editor/AnimationGraphMovement.h"
+#include "Editor/AnimationGraphEdit.h"
 #include "Editor/Blender/BlenderBridge.h"
 #include "Editor/ClipMotion.h"
 #include "Editor/EditorContext.h"
@@ -26,6 +26,7 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <initializer_list>
 #include <optional>
@@ -37,7 +38,38 @@ namespace Strata
 	namespace
 	{
 
+		using AnimationGraphMovement::Purpose;
+
 		constexpr float c_WidthInFontSizes = 32.0f;
+		constexpr double c_CopiedSeconds = 1.5;
+
+		struct PurposeChoice
+		{
+			Purpose As;
+			const char* Label;
+			const char* Hint;
+		};
+		constexpr std::array<PurposeChoice, 4> c_Purposes = { {
+			{ Purpose::Moving, "Moving", "Plays while the character moves the way its feet step." },
+			{ Purpose::Staying, "A state it stays in", "Plays over and over while a switch is on: sitting, crouching, a dance." },
+			{ Purpose::Once, "Something it does once", "Plays when a trigger is set, and the character goes on as before: a kick, a hit." },
+			{ Purpose::Gesture, "A gesture on the upper body", "Plays when a trigger is set, whatever the legs do: a wave while it walks." }
+		} };
+
+		// "Kick plays once when the trigger Kick is set, then the character goes back to Move."
+		std::string DescribeStart(Purpose purpose, const nlohmann::json& clip)
+		{
+			const std::string name = clip.value("name", std::string());
+			const std::string parameter = clip.value("parameter", std::string());
+			const std::string returns = clip.value("returns", std::string());
+			if (returns.empty())
+				return fmt::format("{} is what the character starts with now.", name);
+			if (purpose == Purpose::Gesture)
+				return fmt::format("{} plays on the upper body when the trigger {} is set, over whatever else the character does.", name, parameter);
+			if (purpose == Purpose::Staying)
+				return fmt::format("{} plays over and over while the switch {} is on, then the character goes back to {}.", name, parameter, returns);
+			return fmt::format("{} plays once when the trigger {} is set, then the character goes back to {}.", name, parameter, returns);
+		}
 
 		// "A, B and C".
 		std::string Join(const std::vector<std::string>& parts)
@@ -176,6 +208,68 @@ namespace Strata
 		m_OpenRequested = !m_Clips.empty();
 	}
 
+	void UseForMovementDialog::OpenUse(AssetHandle clip)
+	{
+		*this = UseForMovementDialog();
+		m_Clips = { clip };
+		m_Asking = true;
+		m_OpenRequested = clip.IsValid();
+	}
+
+	void UseForMovementDialog::StartAsking(EditorPanelContext& context)
+	{
+		const EditorAssetManager& assets = *context.Context.GetAssetManager();
+		const AssetHandle clip = m_Clips.front();
+		const std::optional<AssetMetadata> metadata = assets.GetMetadata(clip);
+		const std::optional<ClipMotion> motion = ClipMotion::Measure(assets, clip);
+		if (!metadata || !motion)
+		{
+			m_Result = "The clip could not be loaded.";
+			return;
+		}
+		m_ClipName = metadata->Name;
+		m_Parameter = AnimationGraphEdit::MakeName(m_ClipName);
+		m_CannotMove = motion->Facts ? std::string() : motion->Reason;
+		// What New Animation was told, else what its feet say.
+		const std::string_view key = metadata->SubAssetKey;
+		const std::string use = metadata->IsSubAsset() && key.starts_with(ModelClipFile::c_SubAssetPrefix)
+			? context.Context.GetBlenderBridge().GetUse(metadata->Parent, key.substr(ModelClipFile::c_SubAssetPrefix.size())) : std::string();
+		m_Purpose = m_CannotMove.empty() ? Purpose::Moving : use == "loop" ? Purpose::Staying : Purpose::Once;
+		Start(context);
+	}
+
+	bool UseForMovementDialog::UseAsked(EditorPanelContext& context)
+	{
+		const AssetHandle controller = m_Choices[std::min(m_Choice, m_Choices.size() - 1)];
+		if (m_Purpose == Purpose::Moving)
+			return Use(context, controller);
+		const nlohmann::json value = RunEditorCommand(context.Context, context.Commands, "animgraph.useClip", { { "controller", UUIDToJson(controller) },
+			{ "clips", nlohmann::json::array({ UUIDToJson(m_Clips.front()) }) }, { "as", AnimationGraphMovement::PurposeToString(m_Purpose) }, { "parameter", m_Parameter } });
+		if (!value.is_object() || value["clips"].empty())
+			return false;
+		m_Used = controller;
+		const nlohmann::json& clip = value["clips"][0];
+		m_Result = DescribeStart(m_Purpose, clip);
+		m_Node = clip.value("node", std::string());
+		m_Script = value.value("script", std::string());
+		m_Notes.clear();
+		m_Details = { fmt::format("It has the state '{}'", clip.value("state", std::string())) };
+		ReadAnswer(value);
+		return true;
+	}
+
+	void UseForMovementDialog::ReadAnswer(const nlohmann::json& value)
+	{
+		const bool compiles = value.value("compiles", true);
+		m_Plays = value.value("reached", true) && compiles;
+		if (!compiles)
+			m_Notes.push_back(fmt::format("The graph does not compile yet: {}", value.value("problem", std::string())));
+		for (std::string& note : ReadTexts(value, "notes"))
+			m_Notes.push_back(std::move(note));
+		for (std::string& detail : ReadTexts(value, "details"))
+			m_Details.push_back(std::move(detail));
+	}
+
 	void UseForMovementDialog::Start(EditorPanelContext& context)
 	{
 		m_Choices = AnimationGraphMovement::FindControllers(context.Context, m_Clips.front());
@@ -245,18 +339,11 @@ namespace Strata
 		const char* subject = clips.size() == 1 ? "It is" : "They are";
 		const std::string state = value.value("state", std::string());
 		const bool reached = value.value("reached", true);
-		const bool compiles = value.value("compiles", true);
-		m_Plays = reached && compiles;
-		if (!compiles)
-			m_Notes.push_back(fmt::format("The graph does not compile yet: {}", value.value("problem", std::string())));
 		if (!reached)
 			m_Notes.push_back(fmt::format("{} in the state '{}', which plays once a transition leads there: draw one to it in the graph", subject, state));
 		else if (!state.empty())
 			m_Details.push_back(fmt::format("{} part of the state '{}' now", subject, state));
-		for (std::string& note : ReadTexts(value, "notes"))
-			m_Notes.push_back(std::move(note));
-		for (std::string& detail : ReadTexts(value, "details"))
-			m_Details.push_back(std::move(detail));
+		ReadAnswer(value);
 		return true;
 	}
 
@@ -267,20 +354,25 @@ namespace Strata
 			m_OpenRequested = false;
 			if (!context.Context.GetAssetManager() || !context.Shell)
 				return;
-			Start(context);
+			if (m_Asking)
+				StartAsking(context);
+			else
+				Start(context);
 			// A single graph needs no question. A failure is in a toast, and there is nothing to show.
-			if (m_Choices.size() == 1 && !Use(context, m_Choices.front()))
+			if (!m_Asking && m_Choices.size() == 1 && !Use(context, m_Choices.front()))
 				return;
 			UI::OpenModal(c_Popup);
 		}
 		bool open = true;
-		m_Open = UI::BeginModal(c_Popup, "Use for Movement", &open);
+		m_Open = UI::BeginModal(c_Popup, m_Purpose == Purpose::Moving && !m_Asking ? "Use for Movement" : "Use the Clip", &open);
 		if (!m_Open)
 			return;
 		// Not the Escape that closes the dialog of the lines, which is over this one.
 		const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false) && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows | ImGuiFocusedFlags_NoPopupHierarchy);
 		if (!open || escape || !context.Context.GetAssetManager() || !context.Shell)
 			ImGui::CloseCurrentPopup();
+		else if (m_Asking && m_Result.empty())
+			DrawQuestion(context, ImGui::GetFontSize() * c_WidthInFontSizes);
 		else if (m_Result.empty())
 			DrawChoice(context);
 		else
@@ -307,6 +399,70 @@ namespace Strata
 		}
 	}
 
+	void UseForMovementDialog::DrawQuestion(EditorPanelContext& context, float width)
+	{
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+		ImGui::TextUnformatted(fmt::format("What is {} for?", m_ClipName).c_str());
+		ImGui::Spacing();
+		for (const PurposeChoice& choice : c_Purposes)
+		{
+			const bool possible = choice.As != Purpose::Moving || m_CannotMove.empty();
+			ImGui::BeginDisabled(!possible);
+			if (ImGui::RadioButton(choice.Label, m_Purpose == choice.As))
+				m_Purpose = choice.As;
+			UI::ItemProbe::Record(fmt::format("UseClip.As.{}", AnimationGraphMovement::PurposeToString(choice.As)), possible, 0, m_Purpose == choice.As ? "Chosen" : "");
+			ImGui::Indent(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x);
+			UI::PushFont(UI::EditorFont::Regular, UI::TextSize::Caption);
+			ImGui::PushStyleColor(ImGuiCol_Text, colors.TextSecondary);
+			ImGui::TextUnformatted(possible ? choice.Hint : UseForMovement::GetTooltip(m_CannotMove).c_str());
+			ImGui::PopStyleColor();
+			ImGui::PopFont();
+			ImGui::Unindent(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x);
+			ImGui::EndDisabled();
+			ImGui::Spacing();
+		}
+		ImGui::PopTextWrapPos();
+		// The fields stay in place, so that the dialog does not jump with the choice.
+		const bool named = m_Purpose != Purpose::Moving;
+		ImGui::BeginDisabled(!named);
+		UI::TextField("UseClip.Parameter", m_Purpose == Purpose::Staying ? "The switch that starts it (a Bool of the graph)" : "The trigger that starts it", m_Parameter, "Kick", width);
+		const bool submitted = ImGui::IsItemDeactivated() && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+		ImGui::EndDisabled();
+		if (m_Choices.size() > 1)
+		{
+			const auto getName = [&](size_t choice)
+			{
+				const std::optional<AssetMetadata> metadata = context.Context.GetAssetManager()->GetMetadata(m_Choices[choice]);
+				return metadata ? metadata->Name : m_Choices[choice].ToString();
+			};
+			ImGui::Spacing();
+			ImGui::TextUnformatted("In the graph");
+			ImGui::SetNextItemWidth(width);
+			const std::string chosen = getName(m_Choice);
+			const bool open = ImGui::BeginCombo("##UseClip.Controller", chosen.c_str());
+			for (size_t choice = 0; open && choice < m_Choices.size(); choice++)
+			{
+				ImGui::PushID(static_cast<int>(choice));
+				if (ImGui::Selectable(getName(choice).c_str(), choice == m_Choice))
+					m_Choice = choice;
+				UI::ItemProbe::Record(fmt::format("UseClip.Controller.{}", getName(choice)));
+				ImGui::PopID();
+			}
+			if (open)
+				ImGui::EndCombo();
+			UI::ItemProbe::Record("UseClip.Controller", true, 0, chosen);
+		}
+		ImGui::Spacing();
+		PlaceButtons(width, { "Cancel", "Use It" });
+		if (UI::DialogButton("UseClip.Cancel", "Cancel"))
+			ImGui::CloseCurrentPopup();
+		ImGui::SameLine();
+		const bool ready = !named || !m_Parameter.empty();
+		if (UI::DialogButton("UseClip.Confirm", "Use It", true, ready) || (submitted && ready))
+			m_Asking = !UseAsked(context); // A failure is in a toast: something else may be chosen
+	}
+
 	void UseForMovementDialog::DrawResult(EditorPanelContext& context, float width)
 	{
 		const UI::ThemeColors& colors = UI::GetThemeColors();
@@ -323,6 +479,21 @@ namespace Strata
 			ImGui::TextUnformatted(text.c_str());
 			ImGui::PopStyleColor();
 			UI::ItemProbe::Record(fmt::format("UseForMovement.Note.{}", index), true, 0, m_Notes[index]);
+		}
+		if (!m_Script.empty())
+		{
+			ImGui::Spacing();
+			ImGui::TextUnformatted("The character's script starts it with:");
+			UI::PushFont(UI::EditorFont::Mono, UI::TextSize::Caption);
+			ImGui::TextUnformatted(m_Script.c_str());
+			ImGui::PopFont();
+			UI::ItemProbe::Record("UseForMovement.Script", true, 0, m_Script);
+			const bool copied = ImGui::GetTime() < m_CopiedUntil;
+			if (UI::DialogButton("UseForMovement.Copy", copied ? "Copied" : "Copy", true))
+			{
+				ImGui::SetClipboardText(m_Script.c_str());
+				m_CopiedUntil = ImGui::GetTime() + c_CopiedSeconds;
+			}
 		}
 		if (m_OtherSide.IsValid())
 		{
@@ -368,7 +539,7 @@ namespace Strata
 
 		const bool playing = context.Context.IsPlaying();
 		// What the script lacks comes first; a character that only got a step ahead needs nothing.
-		const bool ready = used && m_Plays && (!m_Aside || m_StrafeHelp.IsReady());
+		const bool ready = used && m_Plays && m_Script.empty() && (!m_Aside || m_StrafeHelp.IsReady());
 		if (!used && m_Model.IsValid())
 			PlaceButtons(width, { "Close", "Make It Walk..." });
 		else if (!used)

@@ -1800,6 +1800,11 @@ namespace Strata
 		m_UseForMovementDialog.Open(std::move(clips));
 	}
 
+	void EditorLayer::ShowUseClip(AssetHandle clip)
+	{
+		m_UseForMovementDialog.OpenUse(clip);
+	}
+
 	void EditorLayer::ShowStartLocomotion(AssetHandle model, AssetHandle controller)
 	{
 		m_StartLocomotionDialog.Open(model, controller);
