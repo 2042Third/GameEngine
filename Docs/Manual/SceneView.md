@@ -190,4 +190,5 @@ the active view, the split and the maximized view; `editor.status {sections: ["s
 `viewRenderStats` report them. `viewport.hide`, `viewport.reveal`, `viewport.lock`, `viewport.localView` and
 `viewport.getHidden` hide, lock and isolate (`editor.status` counts the hidden and locked entities); `selection.box
 {view, rect, mode, through}` selects in a rectangle, `selection.similar {by}` what is like the selection and
-`scene.raycast {all: true}` returns everything along a ray. See `.claude/skills/strata-editor-automation/SKILL.md`.
+`scene.raycast {all: true}` returns everything along a ray. See the [editor automation
+skill](../../.claude/skills/strata-editor-automation/SKILL.md).

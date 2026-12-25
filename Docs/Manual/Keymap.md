@@ -10,7 +10,7 @@ Every shortcut, camera drag and selection click of the editor comes from its key
 
 The launcher asks which one your hands know the first time (Blender, or Unity and Godot for Strata). Change it any time
 under **File > Preferences... > Keymap**, which also lists the active keys and would show any conflict. **Help >
-Keyboard Shortcuts** lists every action with its keys and a search field. While you work, the right of the status bar
+Keyboard Shortcuts** lists every action with its keys and a search field, and **F1** opens this Manual. While you work, the right of the status bar
 shows the keys of the panel under the pointer (in the quad view, of the view under it: a view that cannot turn pans
 where the others orbit), and those of a move, turn, scale or resize while one runs.
 
@@ -33,8 +33,16 @@ preset, the selection's keys, such as Delete, also while the view has the keyboa
 while it has the keyboard (the tables' "Where"). A key takes exactly the modifiers shown (Shift+W is not W), except the
 camera's drags, the wheel and the keys that must work whatever else is held, such as X, Y and Z during a move, turn or
 scale: while one runs, its keys come first, so Ctrl+Z constrains it to Z (Ctrl snaps meanwhile) and the editor's own
-shortcuts (undo, save) wait until it ends. **Ctrl+Z or Esc while you drag a number, a slider or a color** cancels the
-drag: the value from before it comes back, and nothing else is undone.
+shortcuts (undo, save) wait until it ends. **Ctrl+Z, Esc or a right click while you drag a number, a slider or a
+color** cancels the drag: the value from before it comes back, and nothing else is undone.
+
+## Add something by name (Shift+A)
+
+With the pointer over the Scene view, **Shift+A** opens the menu of everything you can add. Start typing and it lists what
+the text names, from its submenus too, the nearest first: "cube" leaves the Cube and the plain mesh, "fire" the effect, "sun"
+and "uv sphere" (Blender's names) the Directional Light and the Sphere. **Enter** adds the highlighted one where the pointer
+was, **Up** and **Down** pick another, **Backspace** takes a letter back and **Esc** closes the menu. The Hierarchy's **+**
+and its right-click menu below the rows take typing the same way.
 
 ## Move, rotate and scale as in Blender
 
@@ -123,6 +131,7 @@ purpose: its other keys do that work.
 | Bake Navigation | Everywhere | unbound |
 | Build Scripts | Everywhere | Ctrl+B |
 | Search Actions | Everywhere | Ctrl+Shift+P, F3 |
+| Open the Manual | Everywhere | F1 |
 | Delete | Scene view and Hierarchy | Delete |
 | Duplicate | Scene view and Hierarchy | Ctrl+D |
 | Copy | Scene view and Hierarchy | Ctrl+C |
@@ -234,6 +243,8 @@ purpose: its other keys do that work.
 | Paste | Animation graph | Ctrl+V |
 | Frame All | Animation graph | F |
 | Add Node | Animation graph | Shift+A |
+| Up a Level | Animation graph | Alt+Up arrow |
+| Enter or Leave | Animation graph | unbound |
 | Delete Point or Stop | Curve and gradient editors | Delete |
 | Frame All | Curve and gradient editors | F |
 | Add Point or Stop | Curve and gradient editors | Ctrl+Left click |
@@ -261,6 +272,7 @@ purpose: its other keys do that work.
 | Bake Navigation | Everywhere | unbound |
 | Build Scripts | Everywhere | Ctrl+B |
 | Search Actions | Everywhere | F3 |
+| Open the Manual | Everywhere | F1 |
 | Delete | Scene view and Hierarchy | Delete, X |
 | Duplicate | Scene view and Hierarchy | Ctrl+D |
 | Copy | Scene view and Hierarchy | Ctrl+C |
@@ -372,6 +384,8 @@ purpose: its other keys do that work.
 | Paste | Animation graph | Ctrl+V |
 | Frame All | Animation graph | F |
 | Add Node | Animation graph | Shift+A |
+| Up a Level | Animation graph | Alt+Up arrow |
+| Enter or Leave | Animation graph | Tab |
 | Delete Point or Stop | Curve and gradient editors | X, Delete |
 | Frame All | Curve and gradient editors | Home, F |
 | Add Point or Stop | Curve and gradient editors | Ctrl+Left click |

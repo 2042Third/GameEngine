@@ -78,6 +78,8 @@ namespace Strata
 		void SetSelection(std::vector<std::string> ids);
 		// A drag is in progress (the editor keeps drawing at its full rate).
 		bool IsInteracting() const { return m_Drag != DragMode::None; }
+		// Whether the canvas has the keyboard and nothing is dragged in it: it reads its keys.
+		bool TakesKeys() const { return m_Focused && m_Drag == DragMode::None; }
 		// The view of the graph drawn last: its zoom and the canvas position at the canvas' top-left corner. Views are kept
 		// per graph (by its owner's id), so a graph left and shown again keeps its view.
 		float GetZoom() const;

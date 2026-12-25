@@ -99,6 +99,8 @@ namespace Strata
 		std::function<Scope<ScriptToolchainEnvironment>()> ToolchainEnvironment;
 		// Where Blenders are looked for (EditorContextSpecification::Blenders); null: on this machine.
 		Ref<const BlenderMachine> Blenders;
+		// The Manual's pages (EditorContextSpecification::ManualDirectory); empty: next to the executable.
+		std::filesystem::path ManualDirectory;
 	};
 
 	// Built-in panel ids (EditorPanelRegistry).
@@ -209,6 +211,8 @@ namespace Strata
 		void ShowRenameProjectDialog() override;
 		void ShowOpenProjectDialog() override;
 		void ShowAboutDialog() override;
+		// Help > Manual (F1): the Manual's first page in the person's browser (EditorContext::GetManualDirectory).
+		void OpenManual();
 		void ShowNewScriptDialog() override;
 		void ShowNewAnimationDialog(AssetHandle model, AssetHandle from, float seconds) override;
 		void ShowClipNameDialog(AssetHandle clip, bool mirror) override;
@@ -247,6 +251,7 @@ namespace Strata
 		// Docks the panels into the default arrangement (first run, a saved layout of another version, View > Reset Layout).
 		void BuildDefaultLayout(unsigned int dockspaceId);
 		void DrawMenuBar();
+		void DrawHelpMenu();
 		// File > Open Recent: the recent projects (RecentProjects) the launcher lists.
 		void DrawRecentMenu();
 		void DrawSampleMenu();

@@ -15,8 +15,8 @@
 #include "Editor/UndoStack.h"
 #include "UI/BlenderActions.h"
 #include "UI/EditorActions.h"
-#include "UI/EditorShell.h"
 #include "UI/EditorFonts.h"
+#include "UI/EditorShell.h"
 #include "UI/EntityIcons.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
@@ -69,6 +69,7 @@ namespace Strata
 			const char* Label;
 			const char* Name;
 			nlohmann::json Components;
+			const char* OtherWords = ""; // What Blender and others call it, for typing in the menu
 		};
 
 		nlohmann::json MeshRenderer(AssetHandle mesh)
@@ -95,12 +96,12 @@ namespace Strata
 		{
 			return {
 				{ Icons::Box, "Cube", "Cube", { { "MeshRenderer", BlockMeshRenderer(BuiltinAssets::CubeMesh) },
-					{ "BoxCollider", { { "HalfExtents", { 0.5, 0.5, 0.5 } } } } } },
+					{ "BoxCollider", { { "HalfExtents", { 0.5, 0.5, 0.5 } } } } }, "box block" },
 				{ Icons::Globe, "Sphere", "Sphere", { { "MeshRenderer", MeshRenderer(BuiltinAssets::SphereMesh) },
-					{ "SphereCollider", { { "Radius", 0.5 } } } } },
+					{ "SphereCollider", { { "Radius", 0.5 } } } }, "uv icosphere ball" },
 				// A plane is a thin box whose top is the plane, so that what rests on it touches the visible surface.
 				{ Icons::Square, "Plane", "Plane", { { "MeshRenderer", BlockMeshRenderer(BuiltinAssets::PlaneMesh) },
-					{ "BoxCollider", { { "HalfExtents", { 0.5, 0.01, 0.5 } }, { "Offset", { 0.0, -0.01, 0.0 } } } } } },
+					{ "BoxCollider", { { "HalfExtents", { 0.5, 0.01, 0.5 } }, { "Offset", { 0.0, -0.01, 0.0 } } } } }, "grid floor" },
 				{ Icons::Cylinder, "Cylinder", "Cylinder", { { "MeshRenderer", MeshRenderer(BuiltinAssets::CylinderMesh) },
 					{ "MeshCollider", ConvexMeshCollider() } } },
 				{ Icons::Pill, "Capsule", "Capsule", { { "MeshRenderer", MeshRenderer(BuiltinAssets::CapsuleMesh) },
@@ -108,7 +109,7 @@ namespace Strata
 				{ Icons::Cone, "Cone", "Cone", { { "MeshRenderer", MeshRenderer(BuiltinAssets::ConeMesh) }, { "MeshCollider", ConvexMeshCollider() } } },
 				{ Icons::Torus, "Torus", "Torus", { { "MeshRenderer", MeshRenderer(BuiltinAssets::TorusMesh) }, { "MeshCollider", ConvexMeshCollider() } } },
 				// A ramp for blockouts: its convex hull is its own shape, so a character walks up the slope.
-				{ Icons::TriangleRight, "Wedge", "Wedge", { { "MeshRenderer", MeshRenderer(BuiltinAssets::WedgeMesh) }, { "MeshCollider", ConvexMeshCollider() } } } };
+				{ Icons::TriangleRight, "Wedge", "Wedge", { { "MeshRenderer", MeshRenderer(BuiltinAssets::WedgeMesh) }, { "MeshCollider", ConvexMeshCollider() } }, "ramp slope" } };
 		}
 
 		// The same meshes without colliders (the Create menu's "Mesh only" submenu).
@@ -127,15 +128,15 @@ namespace Strata
 				presets.push_back(std::move(preset));
 			presets.insert(presets.end(), {
 				{ Icons::Video, "Camera", "Camera", { { "Camera", nlohmann::json::object() } } },
-				{ Icons::Sun, "Directional Light", "Directional Light", { { "DirectionalLight", nlohmann::json::object() } } },
-				{ Icons::Lightbulb, "Point Light", "Point Light", { { "PointLight", nlohmann::json::object() } } },
-				{ Icons::Flashlight, "Spot Light", "Spot Light", { { "SpotLight", nlohmann::json::object() } } },
-				{ Icons::LampCeiling, "Rect Light", "Rect Light", { { "RectLight", nlohmann::json::object() } } },
-				{ Icons::CloudSun, "Sky Light", "Sky Light", { { "SkyLight", nlohmann::json::object() } } },
-				{ Icons::Aperture, "Post Process", "Post Process", { { "PostProcess", nlohmann::json::object() } } },
+				{ Icons::Sun, "Directional Light", "Directional Light", { { "DirectionalLight", nlohmann::json::object() } }, "sun lamp" },
+				{ Icons::Lightbulb, "Point Light", "Point Light", { { "PointLight", nlohmann::json::object() } }, "lamp bulb" },
+				{ Icons::Flashlight, "Spot Light", "Spot Light", { { "SpotLight", nlohmann::json::object() } }, "lamp torch" },
+				{ Icons::LampCeiling, "Rect Light", "Rect Light", { { "RectLight", nlohmann::json::object() } }, "area lamp" },
+				{ Icons::CloudSun, "Sky Light", "Sky Light", { { "SkyLight", nlohmann::json::object() } }, "world ambient environment" },
+				{ Icons::Aperture, "Post Process", "Post Process", { { "PostProcess", nlohmann::json::object() } }, "exposure bloom color grading" },
 				{ Icons::Sticker, "Decal", "Decal", { { "Decal", nlohmann::json::object() } } },
 				{ Icons::Type, "3D Text", "Text", { { "Text", nlohmann::json::object() } } },
-				{ Icons::Volume2, "Audio Source", "Audio Source", { { "AudioSource", nlohmann::json::object() } } } });
+				{ Icons::Volume2, "Audio Source", "Audio Source", { { "AudioSource", nlohmann::json::object() } }, "speaker sound" } });
 			return presets;
 		}
 
@@ -472,156 +473,171 @@ namespace Strata
 			return pressed;
 		}
 
-	}
-
-	void SceneHierarchyPanel::DrawCreateMenu(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, UUID parent,
-		const MenuSchedule& schedule, const std::optional<EditorPlacement::Surface>& at)
-	{
-		// One creation menu is open at a time: its items are recorded as "Create.<Preset>", the submenu's as
-		// "Create.MeshOnly.<Preset>".
-		auto drawItem = [&](const EntityPreset& preset, std::string_view probe)
+		// The Create menu's items: a menu with submenus, or the items a filter's text matches, in one list with the submenu each is
+		// from. One creation menu is open at a time: its items are recorded as "Create.<Preset>", a submenu's as
+		// "Create.<Submenu>.<Item>".
+		class CreateMenuItems
 		{
-			const std::string label = fmt::format("{}  {}", preset.Icon, preset.Label);
-			const bool chosen = ImGui::MenuItem(label.c_str());
-			UI::ItemProbe::Record(fmt::format("{}.{}", probe, preset.Label));
-			if (!chosen)
-				return;
-			auto action = [&context, &commands, preset, parent, at]() { CreatePreset(context, commands, preset, parent, at); };
-			if (schedule)
-				schedule(std::move(action));
-			else
-				action();
-		};
-		const std::vector<EntityPreset> meshes = GetMeshPresets();
-		for (const EntityPreset& preset : GetPresets())
-		{
-			drawItem(preset, "Create");
-			// A Room Probe follows the lights: a reflection probe fitted to the room and baked until settled, which takes frames.
-			if (std::string_view(preset.Label) == c_LastLightPreset && !parent.IsValid())
+		public:
+			explicit CreateMenuItems(UI::MenuFilter* filter)
+				: m_Filter(filter && filter->IsFiltering() ? filter : nullptr)
 			{
-				static const std::string label = fmt::format("{}  Room Probe", Icons::ScanBox); // Built once: the menu is drawn every frame it is open
-				const bool chosen = ImGui::MenuItem(label.c_str(), nullptr, false, !context.IsPlaying());
-				UI::ItemProbe::Record("Create.Room Probe", !context.IsPlaying());
-				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
-				{
-					UI::Tooltip(context.IsPlaying() ? "Stop playing to add a Room Probe: it bakes the edited scene"
-						: "A reflection probe that lights the room it stands in: fitted to the walls, floor and ceiling, then baked until "
-						  "its light settles. It is a Room: outdoor haze and fog stay outside");
-				}
-				if (chosen)
-				{
-					auto action = [&context, &commands, &runner, at]() { CreateRoomProbe(context, commands, runner, at); };
-					if (schedule)
-						schedule(std::move(action));
-					else
-						action();
-				}
 			}
-			// The plain meshes follow the ones with colliders.
-			if (std::string_view(preset.Label) != meshes.back().Label)
-				continue;
-			const std::string label = fmt::format("{}  Mesh only", Icons::Shapes);
-			const bool open = ImGui::BeginMenu(label.c_str());
-			UI::ItemProbe::Record("Create.MeshOnly");
-			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-				UI::Tooltip("The same meshes without colliders");
-			if (!open)
-				continue;
-			for (const EntityPreset& plain : GetMeshOnlyPresets())
-				drawItem(plain, "Create.MeshOnly");
-			ImGui::EndMenu();
-		}
 
-		// Particle effects from the presets: Fire, Smoke, Sparks, Dust and an empty one to start from.
-		static const std::string s_EffectsLabel = fmt::format("{}  Effects", Icons::Flame); // Built once: the menu is drawn every frame it is open
-		const bool effectsOpen = ImGui::BeginMenu(s_EffectsLabel.c_str(), context.HasProject());
-		UI::ItemProbe::Record("Create.Effects", context.HasProject());
-		// The header says only why it is off: over an open menu a tooltip would cover the rows it describes (each row has its own).
-		if (!context.HasProject() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
-			UI::Tooltip("Open a project to add particle effects: they are assets of the project");
-		if (effectsOpen)
-		{
-			for (const EffectPreset& preset : c_EffectPresets)
+			// `otherWords`: what else the filter finds it by. `tooltip`: null for none.
+			bool Item(const char* icon, std::string_view label, std::string_view otherWords = {}, const char* tooltip = nullptr, bool enabled = true)
 			{
-				const std::string label = fmt::format("{}  {}", preset.Icon, preset.Name);
-				const bool chosen = ImGui::MenuItem(label.c_str());
-				UI::ItemProbe::Record(fmt::format("Create.Effects.{}", preset.Name));
-				DrawEffectPresetTooltip(preset);
-				if (!chosen)
-					continue;
-				auto action = [&context, &commands, &runner, name = std::string(preset.Name), parent, at]()
+				bool chosen = false;
+				if (m_Filter)
 				{
-					CreateEffect(context, commands, runner, name, parent, at);
-				};
+					chosen = m_Filter->Item(icon, label, m_Group, otherWords, enabled);
+					if (!m_Filter->WasDrawn())
+						return false;
+				}
+				else
+				{
+					chosen = ImGui::MenuItem(fmt::format("{}  {}", icon, label).c_str(), nullptr, false, enabled);
+				}
+				UI::ItemProbe::Record(fmt::format("Create.{}{}", m_Probe, label), enabled);
+				if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+					UI::Tooltip(tooltip);
+				return chosen;
+			}
+
+			// A submenu, recorded as "Create.<probe>"; EndGroup follows only when it answered true. A filter's list has no
+			// submenus: it takes the items in them. `tooltip`: null for none.
+			bool BeginGroup(const char* icon, const char* label, const char* probe, bool enabled = true, const char* tooltip = nullptr)
+			{
+				if (m_Filter && !enabled)
+					return false;
+				if (!m_Filter)
+				{
+					const bool open = ImGui::BeginMenu(fmt::format("{}  {}", icon, label).c_str(), enabled);
+					UI::ItemProbe::Record(fmt::format("Create.{}", probe), enabled);
+					if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+						UI::Tooltip(tooltip);
+					if (!open)
+						return false;
+				}
+				m_Group = label;
+				m_Probe = fmt::format("{}.", probe);
+				return true;
+			}
+
+			// Whether the item just asked for is shown, for what the caller adds to it.
+			bool WasDrawn() const { return !m_Filter || m_Filter->WasDrawn(); }
+
+			void EndGroup()
+			{
+				if (!m_Filter)
+					ImGui::EndMenu();
+				m_Group = "";
+				m_Probe.clear();
+			}
+		private:
+			UI::MenuFilter* m_Filter;
+			const char* m_Group = "";
+			std::string m_Probe;
+		};
+
+		void DrawCreateItems(CreateMenuItems& items, EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, UUID parent,
+			const SceneHierarchyPanel::MenuSchedule& schedule, const std::optional<EditorPlacement::Surface>& at)
+		{
+			auto run = [&schedule](std::function<void()> action)
+			{
 				if (schedule)
 					schedule(std::move(action));
 				else
 					action();
-			}
-			ImGui::EndMenu();
-		}
-
-		// Navigation: where agents walk, sized to the scene's static geometry.
-		if (!parent.IsValid())
-		{
-			static const std::string navigationLabel = fmt::format("{}  Navigation", Icons::Footprints); // Built once: drawn every frame it is open
-			const bool navigationOpen = ImGui::BeginMenu(navigationLabel.c_str());
-			UI::ItemProbe::Record("Create.Navigation");
-			if (navigationOpen)
+			};
+			auto drawPreset = [&](const EntityPreset& preset)
 			{
-				static const std::string surfaceLabel = fmt::format("{}  Surface", Icons::Map);
-				const bool chosen = ImGui::MenuItem(surfaceLabel.c_str());
-				UI::ItemProbe::Record("Create.Navigation.Surface");
-				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-					UI::Tooltip("A NavMesh Surface around the scene's static colliders, for agents the size of its characters: bake it "
-						"(its Bake button) to make the walkable surface agents find paths on. A scene has one: when it has one, it is selected");
-				if (chosen)
+				if (items.Item(preset.Icon, preset.Label, preset.OtherWords))
+					run([&context, &commands, preset, parent, at]() { CreatePreset(context, commands, preset, parent, at); });
+			};
+			const std::vector<EntityPreset> meshes = GetMeshPresets();
+			for (const EntityPreset& preset : GetPresets())
+			{
+				drawPreset(preset);
+				// A Room Probe follows the lights: a reflection probe fitted to the room and baked until settled, which takes frames.
+				if (std::string_view(preset.Label) == c_LastLightPreset && !parent.IsValid())
 				{
-					auto action = [&context, &commands, at]() { CreateNavMeshSurface(context, commands, at); };
-					if (schedule)
-						schedule(std::move(action));
-					else
-						action();
+					const char* tooltip = context.IsPlaying() ? "Stop playing to add a Room Probe: it bakes the edited scene"
+						: "A reflection probe that lights the room it stands in: fitted to the walls, floor and ceiling, then baked until "
+						  "its light settles. It is a Room: outdoor haze and fog stay outside";
+					if (items.Item(Icons::ScanBox, "Room Probe", "reflection probe indoor light", tooltip, !context.IsPlaying()))
+						run([&context, &commands, &runner, at]() { CreateRoomProbe(context, commands, runner, at); });
 				}
-				static const std::string agentLabel = fmt::format("{}  Agent", Icons::PersonStanding);
-				const bool agentChosen = ImGui::MenuItem(agentLabel.c_str());
-				UI::ItemProbe::Record("Create.Navigation.Agent");
-				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-					UI::Tooltip("A capsule character where you point (a Character Controller with a NavAgent): it walks the baked surface "
-						"to where its scripts send it, or after its Target");
-				if (agentChosen)
+				// The plain meshes follow the ones with colliders.
+				if (std::string_view(preset.Label) != meshes.back().Label)
+					continue;
+				if (items.BeginGroup(Icons::Shapes, "Mesh only", "MeshOnly", true, "The same meshes without colliders"))
 				{
-					auto action = [&context, &commands, at]() { CreateNavAgent(context, commands, at); };
-					if (schedule)
-						schedule(std::move(action));
-					else
-						action();
+					for (const EntityPreset& plain : GetMeshOnlyPresets())
+						drawPreset(plain);
+					items.EndGroup();
 				}
-				ImGui::EndMenu();
+			}
+
+			// Particle effects from the presets: Fire, Smoke, Sparks, Dust and an empty one to start from. The header says only why
+			// it is off: over an open menu a tooltip would cover the rows it describes (each row has its own).
+			if (items.BeginGroup(Icons::Flame, "Effects", "Effects", context.HasProject(),
+				context.HasProject() ? nullptr : "Open a project to add particle effects: they are assets of the project"))
+			{
+				for (const EffectPreset& preset : c_EffectPresets)
+				{
+					const bool chosen = items.Item(preset.Icon, preset.Name, "particles vfx");
+					if (items.WasDrawn())
+						DrawEffectPresetTooltip(preset);
+					if (chosen)
+						run([&context, &commands, &runner, name = std::string(preset.Name), parent, at]() { CreateEffect(context, commands, runner, name, parent, at); });
+				}
+				items.EndGroup();
+			}
+
+			// Navigation: where agents walk, sized to the scene's static geometry.
+			if (!parent.IsValid() && items.BeginGroup(Icons::Footprints, "Navigation", "Navigation"))
+			{
+				if (items.Item(Icons::Map, "Surface", "navmesh mesh walk",
+					"A NavMesh Surface around the scene's static colliders, for agents the size of its characters: bake it "
+					"(its Bake button) to make the walkable surface agents find paths on. A scene has one: when it has one, it is selected"))
+					run([&context, &commands, at]() { CreateNavMeshSurface(context, commands, at); });
+				if (items.Item(Icons::PersonStanding, "Agent", "character enemy walk",
+					"A capsule character where you point (a Character Controller with a NavAgent): it walks the baked surface "
+					"to where its scripts send it, or after its Target"))
+					run([&context, &commands, at]() { CreateNavAgent(context, commands, at); });
+				items.EndGroup();
+			}
+
+			// The game UI's elements, made ready to use (a button with its label, a slider with its parts).
+			if (items.BeginGroup(Icons::AppWindow, "UI", "UI"))
+			{
+				for (uint32_t index = 0; index < c_UIPresetTypeCount; index++)
+				{
+					const UIPresetType type = static_cast<UIPresetType>(index);
+					if (items.Item(GetUIPresetIcon(type), GameUIPresets::GetDisplayName(type), "menu hud widget"))
+						run([&context, &commands, type, parent]() { CreateUIPreset(context, commands, type, parent); });
+				}
+				items.EndGroup();
 			}
 		}
 
-		// The game UI's elements, made ready to use (a button with its label, a slider with its parts).
-		const std::string uiLabel = fmt::format("{}  UI", Icons::AppWindow);
-		const bool uiOpen = ImGui::BeginMenu(uiLabel.c_str());
-		UI::ItemProbe::Record("Create.UI");
-		if (!uiOpen)
-			return;
-		for (uint32_t index = 0; index < c_UIPresetTypeCount; index++)
+	}
+
+	void SceneHierarchyPanel::DrawCreateMenu(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, UUID parent,
+		const MenuSchedule& schedule, const std::optional<EditorPlacement::Surface>& at, UI::MenuFilter* filter)
+	{
+		CreateMenuItems items(filter);
+		if (filter && filter->IsFiltering())
 		{
-			const UIPresetType type = static_cast<UIPresetType>(index);
-			const std::string label = fmt::format("{}  {}", GetUIPresetIcon(type), GameUIPresets::GetDisplayName(type));
-			const bool chosen = ImGui::MenuItem(label.c_str());
-			UI::ItemProbe::Record(fmt::format("Create.UI.{}", GameUIPresets::GetDisplayName(type)));
-			if (!chosen)
-				continue;
-			auto action = [&context, &commands, type, parent]() { CreateUIPreset(context, commands, type, parent); };
-			if (schedule)
-				schedule(std::move(action));
-			else
-				action();
+			for (int pass = 0; pass < UI::MenuFilter::c_PassCount; pass++)
+			{
+				filter->BeginPass(pass);
+				DrawCreateItems(items, context, commands, runner, parent, schedule, at);
+			}
+			return;
 		}
-		ImGui::EndMenu();
+		DrawCreateItems(items, context, commands, runner, parent, schedule, at);
 	}
 
 	void SceneHierarchyPanel::BeginRename(UUID entity)
@@ -940,6 +956,14 @@ namespace Strata
 		m_ReloadSearch = true;
 	}
 
+	void SceneHierarchyPanel::DrawCreatePopup(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner)
+	{
+		m_CreateFilter.Begin("HierarchyCreateMenu");
+		DrawCreateMenu(context, commands, runner, UUID::Null(), [this](std::function<void()> action) { m_Deferred.push_back(std::move(action)); }, std::nullopt,
+			&m_CreateFilter);
+		m_CreateFilter.End();
+	}
+
 	void SceneHierarchyPanel::DrawHeader(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner)
 	{
 		const ImGuiStyle& style = ImGui::GetStyle();
@@ -947,7 +971,7 @@ namespace Strata
 			ImGui::OpenPopup("CreateEntity");
 		if (ImGui::BeginPopup("CreateEntity"))
 		{
-			DrawCreateMenu(context, commands, runner, UUID::Null(), [this](std::function<void()> action) { m_Deferred.push_back(std::move(action)); });
+			DrawCreatePopup(context, commands, runner);
 			ImGui::EndPopup();
 		}
 		ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
@@ -1048,7 +1072,7 @@ namespace Strata
 		AcceptBackgroundDrops(context, commands, *context.GetActiveScene());
 		if (ImGui::BeginPopupContextWindow("HierarchyBackground", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
 		{
-			DrawCreateMenu(context, commands, runner, UUID::Null(), [this](std::function<void()> action) { m_Deferred.push_back(std::move(action)); });
+			DrawCreatePopup(context, commands, runner);
 			ImGui::EndPopup();
 		}
 	}
@@ -1125,7 +1149,7 @@ namespace Strata
 		AcceptBackgroundDrops(context, commands, scene);
 		if (ImGui::BeginPopupContextWindow("HierarchyBackground", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
 		{
-			DrawCreateMenu(context, commands, runner, UUID::Null(), [this](std::function<void()> action) { m_Deferred.push_back(std::move(action)); });
+			DrawCreatePopup(context, commands, runner);
 			ImGui::EndPopup();
 		}
 		ImGui::EndChild();

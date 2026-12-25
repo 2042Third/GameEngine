@@ -2,8 +2,8 @@
 
 Characters find their way around walls with a **navigation mesh**: the surface they can walk, baked from the level's
 static colliders. Scripts ask it for paths, and **NavAgents** walk it on their own, around the walls and each other.
-This guide is for people working in the editor; the Developer Guide's "Navigation" section explains how the engine does
-it, and the [strata-scripting skill](../../.claude/skills/strata-scripting/SKILL.md) has the script side for agents.
+This guide is for people working in the editor; the [Developer Guide](../DeveloperGuide.md#navigation) explains how the
+engine does it, and the [strata-scripting skill](../../.claude/skills/strata-scripting/SKILL.md) has the script side for agents.
 
 ## Bake the walkable surface
 
@@ -87,24 +87,52 @@ a mesh still loading. A game whose agents have no baked mesh to walk also says s
 
 ## A chasing enemy
 
-The ruin's skeletons used to walk straight at the knight and stop at the first wall. With a surface baked and a NavAgent on
-each skeleton (Movement: Character Controller, Max Speed a little under the knight's), the chase becomes:
+Try it in a copy of the First Person kit (**Open Sample > First Person Kit**), whose level has a yard, a room and a
+player:
+
+1. Open `Scenes/Level.stscene`. With the mouse over the Scene view press **Shift+A**, type "surface", press Enter, and press
+   the new surface's **Bake** button in the Inspector.
+2. With the mouse over the yard's ground, **Shift+A > Navigation > Agent** adds the enemy. Lower its **Max Speed** a
+   little under the player's Walk Speed, so that it can be outrun.
+3. **Scripts > New Script...**, named `Chaser`, makes `Scripts/Chaser.cpp` and opens it. Replace everything in the file with
+   this, save it and press **Ctrl+B** in the editor to build it:
 
 ```cpp
-void OnUpdate(float timestep) override
+#include "StrataScript/StrataScript.h"
+
+using namespace Strata;
+
+class Chaser : public Script
 {
-	m_Repath -= timestep;
-	Entity knight = Scene::FindEntityByName("Knight");
-	if (knight && m_Repath <= 0.0f)
+public:
+	// How often it looks for a new way to the player, in seconds.
+	float RepathInterval = 0.2f;
+
+	void OnUpdate(float deltaTime) override
 	{
-		m_Repath = 0.2f;
-		GetEntity().GetNavAgent().SetDestination(knight.GetTransform().GetWorldPosition());
+		m_Repath -= deltaTime;
+		Entity player = Scene::FindEntityByName("Player");
+		if (player && m_Repath <= 0.0f)
+		{
+			m_Repath = RepathInterval;
+			GetEntity().GetNavAgent().SetDestination(player.GetTransform().GetWorldPosition());
+		}
 	}
+private:
+	float m_Repath = 0.0f;
+};
+
+ST_SCRIPT_CLASS(Chaser)
+{
+	ST_SCRIPT_FIELD(RepathInterval);
 }
 ```
 
-Five times a second is often enough; the agent turns the skeleton and walks it round the wall and through the doorway.
-Setting the agent's **Target** to the knight does the same without a script.
+4. Select the Agent, **Add Component > Script**, choose `Chaser` and press **Play**.
+
+A new path five times a second is often enough; the agent turns the enemy and walks it round the walls. Setting the
+agent's **Target** to the Player does the same without a script. A door that is shut does not stop the path, only the
+enemy: the surface leaves out what moves (below).
 
 ## What it does not do yet
 

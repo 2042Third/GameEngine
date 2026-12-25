@@ -138,6 +138,8 @@ namespace Strata
 		Ref<const BlenderMachine> Blenders;
 		// Strata's scripts for Blender; empty: next to the executable (EditorContext::GetDefaultBlenderScriptsDirectory).
 		std::filesystem::path BlenderScriptsDirectory;
+		// The Manual's pages; empty: next to the executable (EditorContext::GetDefaultManualDirectory).
+		std::filesystem::path ManualDirectory;
 		// Running scenes slow down instead of catching up when their fixed steps cannot keep up with real time
 		// (Scene::SetTimeDilation). The editor turns it on for interactive and automation sessions; off by default, so that
 		// tests and scripted runs step deterministically.
@@ -789,6 +791,10 @@ namespace Strata
 		std::filesystem::path GetBlenderScriptsDirectory() const;
 		// "Blender" next to the executable, where builds copy the repository's Blender/ and installations hold it.
 		static std::filesystem::path GetDefaultBlenderScriptsDirectory();
+		// The directory of the Manual's pages, index.html first (EditorContextSpecification::ManualDirectory).
+		std::filesystem::path GetManualDirectory() const;
+		// "Manual" next to the executable, where builds make the pages (CMake/StrataManual.cmake) and installations hold them.
+		static std::filesystem::path GetDefaultManualDirectory();
 
 		// Asks the editor to close after the current frame (editor.quit); the application layer polls the request.
 		void RequestQuit() { m_QuitRequested = true; }
