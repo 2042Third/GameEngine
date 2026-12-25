@@ -289,16 +289,17 @@ namespace Strata::UI
 	void StrataProgressBar(const char* id, float fraction, std::string_view label, float width = -1.0f);
 
 	// A legend drawn over an image (no item, so it takes no input): per line a color swatch, a label and a count, the counts
-	// right-aligned in a column of their own so they line up whatever the labels' lengths, then an optional note, on the
-	// overlay surface with its bottom-left corner at `bottomLeft`, in the current font. The probe records each line's label
-	// and count as "<id>.Label<n>" and "<id>.Count<n>" (n from 0; keep legends to a few lines).
+	// right-aligned in a column of their own so they line up whatever the labels' lengths, then an optional note (its
+	// lines as they are, longer ones than `wrapWidth` wrapped; 0 wraps none), on the overlay surface with its bottom-left
+	// corner at `bottomLeft`, in the current font. The probe records each line's label and count as "<id>.Label<n>" and
+	// "<id>.Count<n>" (n from 0; keep legends to a few lines), and the note as "<id>.Note".
 	struct LegendLine
 	{
 		ImVec4 Color;
 		std::string Label;
 		std::string Count;
 	};
-	void Legend(const char* id, const ImVec2& bottomLeft, std::span<const LegendLine> lines, std::string_view note = {});
+	void Legend(const char* id, const ImVec2& bottomLeft, std::span<const LegendLine> lines, std::string_view note = {}, float wrapWidth = 0.0f);
 
 	// A texture drawn into a rectangle of the draw list (no item, so it takes no input) the way its content looks: sampled
 	// as the texture is set to be (Nearest keeps pixel art crisp) and shown in the display its stored layout needs

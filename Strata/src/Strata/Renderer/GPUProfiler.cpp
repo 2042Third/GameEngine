@@ -68,6 +68,7 @@ namespace Strata
 			stages.RayStructures = RegisterGPUStage("GPU.RayStructures");
 			stages.RayScene = RegisterGPUStage("GPU.RayScene");
 			stages.RayQueries = RegisterGPUStage("GPU.RayQueries");
+			stages.PathTracing = RegisterGPUStage("GPU.PathTracing");
 			return stages;
 		}();
 		return s_Stages;

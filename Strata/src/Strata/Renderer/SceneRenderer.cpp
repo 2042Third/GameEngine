@@ -2510,6 +2510,7 @@ namespace Strata
 			// and the sun's cascades too, which a resize keeps. A minimized window never gets here: the application skips its
 			// frames, and its renderers keep what they hold.
 			ReleaseRenderTargets();
+			ReleaseRayTracing();
 			ReleaseReflectionProbes();
 			ReleaseShadowMap();
 			std::vector<nvrhi::ResourceHandle> released;
@@ -2546,6 +2547,7 @@ namespace Strata
 		release(m_NormalTexture);
 		release(m_EntityIDTexture);
 		ReleaseGlobalIllumination(released);
+		ReleasePathTracing(released);
 		release(m_HDRTexture);
 		release(m_ReactiveTexture);
 		release(m_OutputTexture);
@@ -4199,6 +4201,7 @@ namespace Strata
 				m_TemporalResolved = true;
 			}
 		}
+		const bool pathTraced = RenderPathTracing(commandList, renderScene, camera, options, frame, postProcess, gpuTimer);
 		if (options.HDROutput)
 		{
 			// The HDR image is the result: what loads counts as for any frame, nothing is post-processed or composed.
@@ -4227,7 +4230,10 @@ namespace Strata
 		// output on frames seen through a lens (perspective views, unless the players turned it off), and the motion blur's on
 		// frames that blur: not without a motion history (the first frame, a resize, another render scene) or on a camera cut,
 		// whose motion spans the cut.
-		const bool resolved = m_TemporalResolved;
+		// The path-traced picture is in the HDR image, its edges smoothed by its own samples: nothing resolves or sharpens it.
+		const bool resolved = m_TemporalResolved && !pathTraced;
+		if (pathTraced)
+			postProcess.AntiAliasing = false;
 		PostSource postSource = resolved ? PostSource::History : PostSource::HDR;
 		if (options.Lens && !camera.Orthographic && m_Specification.Quality.DepthOfField != SceneEffectChoice::Off)
 		{

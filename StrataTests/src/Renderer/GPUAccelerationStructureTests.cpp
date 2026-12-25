@@ -278,7 +278,9 @@ TEST_SUITE("GPU.Renderer.AccelerationStructures")
 		const FrameStageID gpuStage = RendererGPUStages::Get().RayStructures;
 		const FrameStageID cpuStage = profiler.FindStage("Render.RayStructures");
 		REQUIRE(cpuStage != c_InvalidFrameStage);
+		// The structures read the builds' time themselves (AccelerationStructures::GetTriangleLimit): the oldest working frame's.
 		uint32_t working = 0;
+		float buildMilliseconds = 0.0f;
 		for (uint32_t age = 1; age < profiler.GetRecordedFrameCount(); age++)
 		{
 			CAPTURE(age);
@@ -288,11 +290,13 @@ TEST_SUITE("GPU.Renderer.AccelerationStructures")
 			if (sample.GPUStageMs[gpuStage] <= 0.0f)
 				continue;
 			working++;
+			buildMilliseconds = sample.GPUStageMs[gpuStage];
 			CHECK(sample.StageMs[cpuStage] > 0.0f);
 			// Nothing else of the frame holds the builds' time: these frames draw nothing, so they are all of the GPU's.
 			CHECK(sample.GPUBusyMs == doctest::Approx(sample.GPUStageMs[gpuStage] + sample.GPUStageMs[RendererGPUStages::Get().Uploads]).epsilon(1e-4));
 		}
 		CHECK(working == 2);
+		CHECK(structures.GetStats().BuildMilliseconds == doctest::Approx(buildMilliseconds).epsilon(1e-4));
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

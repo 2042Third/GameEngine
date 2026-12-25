@@ -12,6 +12,7 @@
 #include "Strata/Renderer/GlobalIlluminationLayout.h"
 #include "Strata/Renderer/GPUProfiler.h"
 #include "Strata/Renderer/GPUSceneData.h"
+#include "Strata/Renderer/PathTracing.h"
 #include "Strata/Renderer/PostProcessMath.h"
 #include "Strata/Renderer/ProxyVisibility.h"
 #include "Strata/Renderer/RayTracingScene.h"
@@ -631,6 +632,8 @@ namespace Strata
 		LightingViewColors LightingColors;
 
 		SceneRayTracingOptions RayTracing;
+		// The path-traced view instead of the lit image (PathTracing.h).
+		PathTracingOptions PathTracing;
 	};
 
 	struct SceneRendererStats
@@ -642,6 +645,7 @@ namespace Strata
 		bool RayTracing = false;
 		bool RayTracingReady = false;
 		RaySceneStats RayScene;
+		PathTracingStats PathTracing; // SceneRenderOptions::PathTracing
 
 		bool Rendered = false; // False when the last Render call drew nothing (see Render)
 		// The GPU culled and drew the opaque and alpha-masked instances and the shadows (SceneRendererSpecification::GPUDriven):
@@ -2423,6 +2427,17 @@ namespace Strata
 			GPUPassTimer& gpuTimer);
 		bool TraceRayQueries(nvrhi::ICommandList* commandList, std::span<const RenderData::RayQueryInput> queries, GPUPassTimer& gpuTimer);
 		void ReleaseRayTracing();
+		// The path-traced view (SceneRendererPathTracing.cpp). What it needs of the ray tracing scene; empty when the frame does not
+		// ask for it.
+		static std::optional<RaySceneSettings> GetPathTracingScene(const SceneRenderOptions& options);
+		// Traces the frame's samples and writes the picture over the HDR image, after everything that draws into it; false when the
+		// frame shows the normal picture (not asked, not ready yet, or failed, which is reported). Lets go of everything when the
+		// frame does not ask.
+		bool RenderPathTracing(nvrhi::ICommandList* commandList, const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options,
+			const RenderData::FrameConstants& frame, const PostProcessComponent& postProcess, GPUPassTimer& gpuTimer);
+		bool EnsurePathTracingResources(std::string& outError);
+		void CountPathTracingGaps(const RenderScene& renderScene, const RenderData::FrameConstants& frame);
+		void ReleasePathTracing(std::vector<nvrhi::ResourceHandle>& released);
 		// Prepares the effect passes of the frame (SceneEffect.h); true when one of them records work.
 		bool PrepareEffectPasses(Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, const RenderData::FrameConstants& frame,
 			nvrhi::ICommandList* commandList, GPUPassTimer& gpuTimer);
@@ -3563,6 +3578,30 @@ namespace Strata
 		nvrhi::BufferHandle m_RayQueryResults;
 		bool m_RayTracingFrame = false; // The frame has the scene ready to trace
 		uint32_t m_RayTracingPause = 0; // Frames without rays before a scene that could not be made is tried again
+		bool m_RayTracingFailed = false; // It could not be made the last time, which the log says once
+		// The path-traced view (SceneRendererPathTracing.cpp): its image and samples, made by the first frame that traces paths and
+		// let go by the first that does not; the pipelines are kept.
+		struct PathTracingState
+		{
+			nvrhi::TextureHandle Accumulation;
+			nvrhi::BindingSetHandle TraceSet; // Set 3 of the pipeline that traces
+			nvrhi::BindingSetHandle ShowSet;
+			nvrhi::FramebufferHandle Target;  // The HDR image alone
+			glm::uvec2 Size = glm::uvec2(0);
+			PathTracing::Progress Samples;
+			PathTracing::Budget FrameBudget;
+			uint64_t MeasuredRecord = 0; // The latest m_ResolvedGPURecord handed to FrameBudget
+			bool Arriving = false;       // The latest frame's scene had new objects still on their way to the GPU
+			std::vector<entt::entity> Animators; // Scratch of CountPathTracingGaps
+		};
+		Scope<PathTracingState> m_PathTracing;
+		nvrhi::BindingLayoutHandle m_PathTraceLayout;
+		nvrhi::BindingLayoutHandle m_PathShowLayout;
+		nvrhi::ComputePipelineHandle m_PathTracePipeline;
+		nvrhi::ShaderHandle m_PathShowPixelShader;
+		std::vector<std::pair<nvrhi::FramebufferInfo, nvrhi::GraphicsPipelineHandle>> m_PathShowPipelines;
+		uint32_t m_PathTracingPause = 0; // Frames without the view before an image that could not be made is tried again
+		bool m_PathTracingFailed = false; // It could not be made the last time, which the log says once
 	};
 
 }

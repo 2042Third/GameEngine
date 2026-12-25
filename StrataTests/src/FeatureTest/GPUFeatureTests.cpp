@@ -2,6 +2,8 @@
 
 #include "FeatureTest/FeatureTestUtils.h"
 #include "Renderer/GPUTestUtils.h"
+#include "Renderer/PathTracingTestUtils.h"
+#include "Renderer/RayTracingTestUtils.h"
 #include "Renderer/SceneRendererTestUtils.h"
 #include "Strata/Animation/AnimationPreview.h"
 #include "Strata/Core/FrameProfiler.h"
@@ -18,9 +20,11 @@
 #endif
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -229,6 +233,35 @@ TEST_SUITE("GPU.FeatureTest")
 			CHECK(stageMs(stages.Overlays) >= 0.0f); // The HUD text
 			CHECK(stageMs(FrameProfiler::Get().FindStage("GPU.UI")) >= 0.0f); // The menu canvas and the world sign
 		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The feature scene shows in the path-traced view, which names what of it is left out")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		FeatureProject project;
+		LoadAllAssets(*project.GetAssetManager());
+		const Ref<Scene> scene = project.LoadStartScene();
+		const Entity cameraEntity = scene->GetPrimaryCameraEntity();
+		REQUIRE(cameraEntity.IsValid());
+		const SceneCamera camera = SceneCamera::FromEntity(*scene, cameraEntity, static_cast<float>(c_Width) / static_cast<float>(c_Height));
+		SceneRenderer renderer;
+		renderer.SetViewportSize(c_Width, c_Height);
+		const std::vector<glm::vec3> picture = TracePicture(gpu, renderer, *scene, camera, PathOptions(16), [&]() { project.GetAssetManager()->Update(); });
+		// Its sun, its sky and its surfaces: nothing broken, and no black picture.
+		double sum = 0.0;
+		for (const glm::vec3& value : picture)
+		{
+			REQUIRE(std::isfinite(value.r + value.g + value.b));
+			sum += value.g / static_cast<double>(picture.size());
+		}
+		CHECK(sum > 0.0);
+		CHECK(renderer.GetStats().RayScene.MeshesWaiting == 0);
+		// The Feature Decal alone: the Feature Decal Switches, every switch off, lacks nowhere.
+		CHECK(DescribeMissing(renderer) == "3 lamps (their light is missing), 2 characters, fog, refraction in glass, clear coat, occlusion maps (on purpose), 1 decal");
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

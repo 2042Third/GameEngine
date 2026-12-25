@@ -76,6 +76,15 @@ namespace Strata
 		// the capture renderer voxelizes everything in its first frame, but meshes still uploading join the voxels as they arrive,
 		// and the bounces and the field's history settle up to c_GIMaxSettleFrames frames after the last of them.
 		constexpr uint32_t c_MaxCaptureGIFrames = RenderData::c_GIMaxSettleFrames + 16;
+		// A path-traced capture: the samples it takes by default (grain still shows, the light is right), the most, the GPU time a
+		// frame may spend on them, the frames it waits for the meshes and textures rays meet, and the frames without progress
+		// (the scene changes and the picture starts again) or the time after which it takes the picture as it is.
+		constexpr uint32_t c_DefaultCapturePathSamples = 256;
+		constexpr int64_t c_MaxCapturePathSamples = PathTracingOptions::c_DefaultMaxSamples;
+		constexpr float c_CapturePathMilliseconds = 25.0f;
+		constexpr uint32_t c_MaxCaptureRaySceneFrames = 300;
+		constexpr uint32_t c_MaxCapturePathStalls = 120;
+		constexpr std::chrono::seconds c_MaxCapturePathTime(60);
 		// Polls a finished capture waits for its frame's GPU times (they are resolved 1-3 frames after the GPU finished it).
 		constexpr uint32_t c_MaxCaptureGPUStatsPolls = 8;
 		// The most frames one live capture records (viewport.capture {live, frames}).
@@ -166,7 +175,7 @@ namespace Strata
 		nlohmann::json DebugViewSchema(std::string description)
 		{
 			return { { "type", "string" }, { "enum", { "none", "streaming", "lod", "mip", "motion", "shadows", "lighting", "ao", "indirect", "luminance",
-				"albedo", "voxels", "gi", "open", "probes", "specular", "diffuse", "clusters", "culled", "wireframe" } }, { "description", std::move(description) } };
+				"albedo", "voxels", "gi", "open", "probes", "specular", "diffuse", "clusters", "culled", "wireframe", "pathTraced" } }, { "description", std::move(description) } };
 		}
 
 		// What the shadows debug view counted (SceneRenderer::GetShadowViewStats): shares of the image's pixels, and screen pixels
@@ -273,8 +282,21 @@ namespace Strata
 			return result;
 		}
 
+		// What a capture of the path-traced view holds: its samples of those asked for, what rays still waited for, and what this
+		// scene has that the view leaves out ("" when it shows everything).
+		nlohmann::json DescribePathTracing(const SceneRendererStats& stats, uint32_t coarseTextures, uint32_t samples)
+		{
+			return {
+				{ "samples", stats.PathTracing.Shown ? stats.PathTracing.Samples : 0u },
+				{ "requestedSamples", samples },
+				{ "maxBounces", PathTracing::c_MaxBounces },
+				{ "waitingMeshes", stats.RayScene.MeshesWaiting },
+				{ "waitingTextures", CountPathTracedWaitingTextures(stats, coarseTextures) },
+				{ "notShown", PathTracing::DescribeMissing(stats.PathTracing.Missing) } };
+		}
+
 		nlohmann::json DescribeDebugView(ViewportDebugView view, const StreamingViewStats& stats, uint32_t tintedEntities, const ShadowViewStats* shadows,
-			bool shadowsComplete, const std::optional<LightingViewStats>& lighting, const nlohmann::json& globalIllumination)
+			bool shadowsComplete, const std::optional<LightingViewStats>& lighting, const nlohmann::json& globalIllumination, nlohmann::json pathTracing)
 		{
 			nlohmann::json result = {
 				{ "view", ViewportDebugViewToString(view) },
@@ -289,6 +311,8 @@ namespace Strata
 				result["shadows"] = DescribeShadowView(*shadows, shadowsComplete);
 			if (SceneRenderer::IsGlobalIlluminationView(GetLightingView(view)))
 				result["globalIllumination"] = globalIllumination;
+			if (view == ViewportDebugView::PathTraced)
+				result["pathTracing"] = std::move(pathTracing);
 			// The gi and open views are drawn by the forward pass and measured as the other lighting views; the voxels and probes
 			// views are overlays the renderer does not measure.
 			if (GetLightingView(view) != SceneLightingView::None && !SceneRenderer::IsGlobalIlluminationOverlayView(GetLightingView(view)))
@@ -382,6 +406,7 @@ namespace Strata
 			uint32_t View = 1; // The Scene view's view whose camera, settings and quality it starts from
 			CaptureCamera OwnCamera; // Set: renders through it instead of the viewport's cameras
 			bool WaitForAssets = true;
+			uint32_t PathSamples = c_DefaultCapturePathSamples; // Of the path-traced view
 			std::optional<bool> Overlays;
 			std::optional<ViewportDebugView> DebugView; // Unset: the viewport's
 			// Unset: the view's (the Scene view's setting; for the scene's camera the game's quality, EditorContext::GetGameQuality:
@@ -432,6 +457,11 @@ namespace Strata
 			std::optional<LightingViewStats> LightingStats;
 			uint32_t ExposureFrames = 0; // Renders repeated while the pre-exposure settled
 			uint32_t GIFrames = 0;        // Renders repeated while global illumination settled
+			uint32_t RaySceneFrames = 0;  // Renders repeated while what rays meet was loading (the path-traced view)
+			uint32_t PathFrames = 0;      // Renders repeated while its samples were taken
+			uint32_t PathStalls = 0;      // Those of them that had no more than the frame before: nothing was added, or it started again
+			uint32_t PathSamples = 0;     // The latest frame's
+			std::optional<std::chrono::steady_clock::time_point> PathStart; // When the first of them were taken
 			// A GI view's debugView.globalIllumination, described with the captured frame (the renderer lets the GI go with its targets).
 			nlohmann::json GlobalIllumination;
 			bool Rendered = false;       // A first frame was rendered (it started the exposure again)
@@ -452,14 +482,19 @@ namespace Strata
 			bool SaveStarted = false;
 		};
 
-		// The renderer a capture draws with: the capture renderer, or for a capture with switches the renderer made with them, which
-		// the capture holds until it finished. Null without a renderer.
+		// The renderer a capture draws with: the capture renderer, or for a capture with switches the renderer made with them, and
+		// for one of the path-traced view a renderer no other capture draws with, which the capture holds until it finished. Null
+		// without a renderer.
 		ViewportRenderer* GetCaptureRenderer(EditorContext& context, const CaptureRequest& request, CaptureProgress& progress)
 		{
-			if (!request.Renderer.IsSet())
+			const bool pathTraced = request.DebugView == ViewportDebugView::PathTraced;
+			if (!request.Renderer.IsSet() && !pathTraced)
 				return context.GetViewport().GetCaptureRenderer();
 			if (!progress.SwitchedRenderer)
-				progress.SwitchedRenderer = context.GetViewport().GetSwitchedCaptureRenderer(request.Renderer);
+			{
+				progress.SwitchedRenderer = pathTraced ? context.GetViewport().GetPathTracedCaptureRenderer(request.Renderer)
+					: context.GetViewport().GetSwitchedCaptureRenderer(request.Renderer);
+			}
 			return progress.SwitchedRenderer.get();
 		}
 
@@ -660,7 +695,8 @@ namespace Strata
 		EditorCommandResult StartLiveCapture(EditorContext& context, const nlohmann::json& parameters)
 		{
 			CommandArguments arguments(parameters);
-			for (const char* refused : { "width", "height", "overlays", "position", "target", "fov", "debugView", "quality", "waitForAssets", "renderer" })
+			for (const char* refused : { "width", "height", "overlays", "position", "target", "fov", "debugView", "samples", "quality", "waitForAssets",
+				"renderer" })
 			{
 				if (arguments.Has(refused) && arguments.IsValid())
 					arguments.SetError(fmt::format("Parameter '{}' does not apply to live captures, which return what the view presented", refused));
@@ -791,6 +827,9 @@ namespace Strata
 			if (request.DebugView)
 				settings.DebugView = *request.DebugView;
 			progress.DebugView = settings.DebugView;
+			const bool pathTraced = settings.DebugView == ViewportDebugView::PathTraced;
+			if (pathTraced)
+				renderer->SetPathTracing({ .FrameMilliseconds = c_CapturePathMilliseconds, .MaxSamples = request.PathSamples });
 
 			// A capture's exposure is metered from its own frames alone, not adapted from an earlier one; its first frame starts the
 			// pre-exposure again too, which the later ones keep while it settles.
@@ -846,8 +885,31 @@ namespace Strata
 			const bool exposurePending = !stats.PreExposureSettled && progress.ExposureFrames < c_MaxCaptureExposureFrames;
 			// Global illumination's voxels: until nothing is left to voxelize.
 			const bool giPending = !stats.GlobalIlluminationSettled && progress.GIFrames < c_MaxCaptureGIFrames;
+			// The path-traced view: until rays meet all the scene has, then until its samples are taken. A scene that keeps changing
+			// (a running game) never gets them.
+			const RaySceneStats& rays = stats.RayScene;
+			const bool raysPending = pathTraced && request.WaitForAssets && progress.RaySceneFrames < c_MaxCaptureRaySceneFrames
+				&& (!stats.PathTracing.Shown || rays.MeshesWaiting + rays.MaterialsWaiting + rays.TexturesWaiting > 0);
 			const bool contentPending = textPending || assetsPending || mipsPending || posesPending || instancesPending || motionPending || lightingPending
-				|| exposurePending || giPending;
+				|| exposurePending || giPending || raysPending;
+			if (pathTraced && !contentPending)
+			{
+				progress.PathStalls += stats.PathTracing.Samples > progress.PathSamples ? 0 : 1;
+				progress.PathSamples = stats.PathTracing.Samples;
+				if (!progress.PathStart)
+					progress.PathStart = std::chrono::steady_clock::now();
+			}
+			const bool samplesPending = pathTraced && !contentPending && !stats.PathTracing.Finished && progress.PathStalls < c_MaxCapturePathStalls
+				&& std::chrono::steady_clock::now() - *progress.PathStart < c_MaxCapturePathTime;
+			// Never the normal picture under the path-traced one's name.
+			if (pathTraced && (stats.PathTracing.Failed || (!contentPending && !samplesPending && !stats.PathTracing.Shown)))
+			{
+				renderer->ReleaseTargets();
+				return EditorCommandResult::Fail(stats.PathTracing.Failed
+					? std::string("The path-traced picture could not be made, most likely for want of GPU memory (see the log); a smaller picture needs less")
+					: fmt::format("The scene did not get ready for rays in time ({} meshes and {} materials are still on their way): try again once it has loaded",
+						rays.MeshesWaiting, rays.MaterialsWaiting));
+			}
 			// Temporal anti-aliasing: the mean of the jitter's phases of the complete view, as the viewport shows a still view once it
 			// settled. A frame still incomplete starts the history again (the capture's targets are released after each picture,
 			// so each one starts it anyway), so the picture blends complete frames only.
@@ -855,7 +917,7 @@ namespace Strata
 				&& progress.TemporalFrames < c_MaxCaptureTemporalFrames;
 			// Spatial screen-space reflections read the previous frame's color, which a view's first frame lacks.
 			const bool reflectionsPending = !contentPending && stats.ScreenSpaceReflectionsPending && progress.ReflectionFrames < c_MaxCaptureReflectionFrames;
-			if (contentPending || temporalPending || reflectionsPending)
+			if (contentPending || temporalPending || reflectionsPending || samplesPending)
 			{
 				if (contentPending)
 					renderer->GetSceneRenderer().ResetHistory();
@@ -863,6 +925,8 @@ namespace Strata
 				progress.LightingFrames += lightingPending ? 1 : 0;
 				progress.ExposureFrames += exposurePending ? 1 : 0;
 				progress.GIFrames += giPending ? 1 : 0;
+				progress.RaySceneFrames += raysPending ? 1 : 0;
+				progress.PathFrames += samplesPending ? 1 : 0;
 				progress.TemporalFrames += temporalPending ? 1 : 0;
 				progress.ReflectionFrames += reflectionsPending ? 1 : 0;
 				progress.TextFrames += textPending ? 1 : 0;
@@ -990,7 +1054,7 @@ namespace Strata
 				{ "sceneView", request.Camera == ViewportCameraSource::Scene ? nlohmann::json() : nlohmann::json(request.View) },
 				{ "waitedFrames", std::max({ progress.TextFrames, progress.AssetFrames, progress.MipFrames, progress.PoseFrames, progress.InstanceFrames,
 					progress.MotionFrames, progress.TemporalFrames, progress.LightingFrames, progress.ExposureFrames,
-					progress.ReflectionFrames, progress.GIFrames }) },
+					progress.ReflectionFrames, progress.GIFrames, progress.RaySceneFrames, progress.PathFrames }) },
 				{ "temporalFrames", progress.Stats.TemporalFrames },
 				{ "overlays", progress.Overlays },
 				{ "pendingAssets", progress.PendingAssets },
@@ -1010,7 +1074,8 @@ namespace Strata
 					{ "drawCalls", progress.UI.DrawCalls }, { "pendingGlyphs", progress.UI.PendingGlyphs } } },
 				{ "debugView", DescribeDebugView(progress.DebugView, progress.DebugViewStats, progress.TintedEntities,
 					progress.DebugView == ViewportDebugView::Shadows ? &progress.ShadowView : nullptr, progress.ShadowViewComplete, progress.LightingStats,
-					progress.GlobalIllumination) },
+					progress.GlobalIllumination, progress.DebugView == ViewportDebugView::PathTraced
+						? DescribePathTracing(progress.Stats, progress.TexturesBelowWanted, request.PathSamples) : nlohmann::json()) },
 				{ "renderStats", std::move(progress.RenderStats) },
 				{ "screenSpaceReflectionsPending", progress.Stats.ScreenSpaceReflectionsPending },
 				{ "renderer", request.Renderer.ToJson() }
@@ -1051,6 +1116,14 @@ namespace Strata
 		const nlohmann::json& debugView = result["debugView"];
 		note(debugView.contains("shadows") && !debugView["shadows"]["complete"].get<bool>(), "/debugView/shadows/complete");
 		note(debugView.value("lightingPending", false), "/debugView/lightingPending");
+		if (debugView.contains("pathTracing"))
+		{
+			// What it leaves out of the scene (notShown) no wait would bring.
+			const nlohmann::json& path = debugView["pathTracing"];
+			note(path["samples"].get<uint32_t>() < path["requestedSamples"].get<uint32_t>(), "/debugView/pathTracing/samples");
+			note(path["waitingMeshes"].get<uint32_t>() > 0, "/debugView/pathTracing/waitingMeshes");
+			note(path["waitingTextures"].get<uint32_t>() > 0, "/debugView/pathTracing/waitingTextures");
+		}
 		note(result.contains("notice"), "/notice");
 		return incomplete;
 	}
@@ -1206,7 +1279,8 @@ namespace Strata
 			"\"motion\" / \"shadows\": the image colored by streaming state, level of detail, the mip levels textures lack, motion or shadow texels "
 			"per pixel; or a lighting view: \"lighting\", \"ao\", \"indirect\", \"luminance\", \"albedo\", or global illumination's \"voxels\", "
 			"\"gi\", \"open\", \"probes\"; \"specular\" and \"diffuse\" the light of one kind, \"clusters\" the lights each pixel's light "
-			"cluster lists; \"culled\" boxes of what culling left out, \"wireframe\" the triangles' edges), gameView (the Game view's image: {mode, width, "
+			"cluster lists; \"culled\" boxes of what culling left out, \"wireframe\" the triangles' edges; or \"pathTraced\", a path-traced "
+			"reference of the scene's light), gameView (the Game view's image: {mode, width, "
 			"height}, width and height for mode \"custom\"), pilotGameCamera (the Scene view looks through the scene's primary camera) and editPose "
 			"(\"rest\" or \"clipStart\": what skinned characters of the edited scene show while it does not play). Each of the Scene view's views "
 			"has its own view settings (the gizmo's, snapping's and the Game view's are shared): view picks one (default: the active view), and "
@@ -1259,8 +1333,10 @@ namespace Strata
 				"\"clusters\" how many lights each pixel's light cluster lists (bands: none, 1, 2-3, 4-7, ...; what its shading walks), "
 				"\"culled\" the bounds of the mesh renderers in view that culling left out, as boxes over everything: Sulfur those too small "
 				"on screen (grown to about 6 pixels across), Cinnabar those hidden behind what is drawn (occlusion culling, on the GPU-driven "
-				"path only), \"wireframe\" the edges of every triangle drawn (all levels of detail, skins as posed) over the image, \"none\" "
-				"shows the image as rendered") },
+				"path only), \"wireframe\" the edges of every triangle drawn (all levels of detail, skins as posed) over the image, "
+				"\"pathTraced\" the scene as a path tracer lights it, a reference to compare the picture with: grainy at first, clean within "
+				"seconds while nothing moves (an early view, which names over the image what of the scene it leaves out; it needs a GPU with "
+				"ray tracing and fails without), \"none\" shows the image as rendered") },
 			{ "pilotGameCamera", BoolSchema("The Scene view looks through the scene's primary camera, with the editor's overlays (F8)") },
 			{ "cellBounds", BoolSchema("While a world is open (or the game streams one), draw the squares of its cells loading (Sulfur), loaded (Ochre) "
 				"and unloading (gray) around the camera") },
@@ -1305,10 +1381,18 @@ namespace Strata
 					}
 					return EditorCommandResult::InvalidParameters(error);
 				}
+				if (parameters.contains("debugView") && settings.DebugView == ViewportDebugView::PathTraced)
+				{
+					if (const std::string unavailable = GetPathTracedViewUnavailable(); !unavailable.empty())
+						return EditorCommandResult::Fail(unavailable);
+				}
 				ViewportToolSettings toolSettings = context.GetViewport().GetToolSettings();
 				if (!toolSettings.ApplyCommandParameters(parameters, &error))
 					return EditorCommandResult::InvalidParameters(error);
-				context.GetViewport().GetView(slot).GetSettings() = settings;
+				SceneView& sceneView = context.GetViewport().GetView(slot);
+				sceneView.GetSettings() = settings;
+				if (parameters.contains("debugView"))
+					sceneView.SetDebugView(settings.DebugView);
 				context.GetViewport().GetToolSettings() = toolSettings;
 				// Choosing the 3D cursor as the pivot shows it (where it is: the origin in a scene that never had one), so what turns
 				// and scales does so around a point the view draws.
@@ -1360,7 +1444,12 @@ namespace Strata
 			"among the entities in view; with \"shadows\" also shadows: {complete, shadowMapSize, surfaceShare, skyShare, uncoveredShare (of the "
 			"image), median/p10/p90PixelsPerTexel, aboveFourShare (of covered receivers), cascades: [{index, near, far, texelSize, screenShare, "
 			"median/p10/p90PixelsPerTexel, aboveFourShare}]}; with a lighting view debugView.lighting holds what it measured (EV100 percentiles, "
-			"albedo shares, sunToSkyRatio). renderStats is what the "
+			"albedo shares, sunToSkyRatio). debugView \"pathTraced\" traces the scene's light paths instead, a reference to judge the picture by: "
+			"it waits for samples samples of every pixel (default 256: some grain; 4096 is usually clean, a room lit by small glowing surfaces "
+			"needs more) and for the meshes and textures rays meet, "
+			"needs a GPU with ray tracing, and debugView.pathTracing says {samples, requestedSamples, maxBounces, waitingMeshes, waitingTextures, "
+			"notShown: what this scene has that the view leaves out so far, e.g. \"4 lamps (their light is missing), 2 characters, fog\"; compare "
+			"only what it does not name}; pause a running game first, as every change starts it again. renderStats is what the "
 			"captured frame drew, as editor.perf's renderStats (draws, instances, shadow casters, triangles, proxies, lights, timings), with gpuMs: "
 			"the GPU's milliseconds per stage of the captured frame (empty, with gpuStatsFrame null, where the GPU writes no timestamps). quality "
 			"draws the picture at a preset (default: the view's); renderStats.quality says what it drew with. "
@@ -1401,7 +1490,11 @@ namespace Strata
 					"frame drew once more while the camera moves), \"wireframe\" the edges of every "
 					"triangle drawn over the image (it needs the device's non-solid fill mode: without it the lines are left out and the log "
 					"says why); "
+					"\"pathTraced\" the path-traced reference (samples; see the command's description); "
 					"\"none\" not at all (default: the viewport's debug view)") },
+				{ "samples", IntegerSchema("debugView \"pathTraced\": the samples of every pixel the picture averages (default 256); a 1280x720 "
+					"picture takes thousands a second on a fast GPU, a 4K one hundreds: many samples of a large picture take longer than clients wait by "
+					"default (StrataCLI: --timeout). After 60 seconds of samples it returns the picture it has", 1, c_MaxCapturePathSamples) },
 				{ "quality", QualitySchema("The quality the picture is drawn at (default: the quality of the view it shows: the Scene view's for the "
 					"editor camera and cameras of the capture's own, the game's for the scene's camera: the project's, with the players' options "
 					"while playing)") },
@@ -1458,7 +1551,23 @@ namespace Strata
 					if (!request.DebugView && arguments.IsValid())
 						arguments.SetError("Parameter 'debugView' must be \"none\", \"streaming\", \"lod\", \"mip\", \"motion\", \"shadows\", \"lighting\", "
 							"\"ao\", \"indirect\", \"luminance\", \"albedo\", \"voxels\", \"gi\", \"open\", \"probes\", \"specular\", \"diffuse\", "
-							"\"clusters\", \"culled\" or \"wireframe\"");
+							"\"clusters\", \"culled\", \"wireframe\" or \"pathTraced\"");
+				}
+				// The view's path-traced picture is the capture's from the start, whatever the viewport shows meanwhile. A saved one on a
+				// device that cannot draw it is the normal picture, as in the viewport; one asked for fails.
+				const ViewportDebugView debugView = request.DebugView.value_or(context.GetViewport().GetView(request.View).GetSettings().DebugView);
+				if (debugView == ViewportDebugView::PathTraced && arguments.IsValid())
+				{
+					const std::string unavailable = GetPathTracedViewUnavailable();
+					if (!unavailable.empty() && request.DebugView)
+						return EditorCommandResult::Fail(unavailable);
+					request.DebugView = unavailable.empty() ? ViewportDebugView::PathTraced : ViewportDebugView::None;
+				}
+				if (arguments.Has("samples"))
+				{
+					request.PathSamples = static_cast<uint32_t>(arguments.GetInt("samples", c_DefaultCapturePathSamples, 1, c_MaxCapturePathSamples));
+					if (debugView != ViewportDebugView::PathTraced && arguments.IsValid())
+						arguments.SetError("Parameter 'samples' needs debugView: \"pathTraced\"");
 				}
 				if (arguments.Has("quality"))
 				{

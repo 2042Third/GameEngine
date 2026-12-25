@@ -560,6 +560,10 @@ namespace Strata
 		options.WireframeColor = colors.DebugColors.Wireframe;
 		options.ShowCulled = settings.DebugView == ViewportDebugView::Culled;
 		options.CulledColors = colors.DebugColors.Culled;
+		options.PathTracing = m_PathTracing;
+		options.PathTracing.Enabled = settings.DebugView == ViewportDebugView::PathTraced;
+		if (!m_SingleImages)
+			options.PathTracing.FrameMilliseconds = context.GetViewport().GetPathTracingMilliseconds();
 		if (!m_DebugDraw.IsEmpty())
 			options.DebugShapes = &m_DebugDraw;
 

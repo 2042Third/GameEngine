@@ -5,6 +5,7 @@
 #include "Strata/Renderer/Renderer.h"
 
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 namespace Strata
@@ -264,11 +265,35 @@ namespace Strata
 
 		if (!m_Submissions.empty())
 			ReadCompactedSizes();
+		if (!m_Timed.empty())
+			ReadBuildTimes();
 		RetryPostponed();
 		const bool building = !m_Queue.empty();
 		if (!m_SubmitFailed && (building || !m_Compactions.empty()))
 			Submit();
 		TrimMemory(building);
+	}
+
+	void AccelerationStructures::ReadBuildTimes()
+	{
+		while (const std::optional<AccelerationStructureBackend::BuildTime> time = m_Backend->ReadBuildTime())
+		{
+			while (!m_Timed.empty() && m_Timed.front().first < time->Submission)
+				m_Timed.pop_front();
+			if (m_Timed.empty() || m_Timed.front().first != time->Submission)
+				continue;
+			const uint64_t triangles = m_Timed.front().second;
+			m_Timed.pop_front();
+			m_Stats.BuildMilliseconds = time->Milliseconds;
+			// Few triangles that took little say little: their time is mostly that of starting the builds. Few that took too long are
+			// what the limit is for, at 32 small meshes a frame as much as at one large one.
+			if (!(time->Milliseconds > 0.0f) || (triangles < m_TriangleLimit / 2 && time->Milliseconds <= c_MaxFrameMilliseconds))
+				continue;
+			const double fitting = static_cast<double>(triangles) * c_MaxFrameMilliseconds / time->Milliseconds;
+			// Down at once, up in steps: one frame the GPU ran fast says less than one that hitched.
+			const double limit = std::min(fitting, static_cast<double>(m_TriangleLimit) * 2.0);
+			m_TriangleLimit = static_cast<uint64_t>(std::clamp(limit, static_cast<double>(c_MinTrianglesPerFrame), static_cast<double>(c_MaxTrianglesPerFrame)));
+		}
 	}
 
 	void AccelerationStructures::Submit()
@@ -325,7 +350,7 @@ namespace Strata
 				continue;
 			}
 			// The next frame's, unless it would never fit: then it is a frame's only one.
-			if (!builds.empty() && triangles + count > c_MaxTrianglesPerFrame)
+			if (!builds.empty() && triangles + count > m_TriangleLimit)
 				break;
 			looked++;
 			m_Queue.pop_front();
@@ -407,7 +432,13 @@ namespace Strata
 		m_Stats.FrameTriangles = triangles;
 		m_Stats.PeakFrameTriangles = std::max(m_Stats.PeakFrameTriangles, triangles);
 		if (!built.empty())
+		{
 			m_Submissions.push_back({ number, std::move(built) });
+			// Times that never come (no timestamps, or a frame's were lost) make room for newer ones.
+			if (m_Timed.size() == AccelerationStructureBackend::c_MaxTimedSubmissions)
+				m_Timed.pop_front();
+			m_Timed.emplace_back(number, triangles);
+		}
 		m_StatsChanged = true;
 		m_Version++;
 	}

@@ -343,7 +343,7 @@ set_tests_properties(StrataTests.GPU.GlobalIllumination PROPERTIES LABELS "gpu")
 # The device as on a graphics card without ray tracing, which no machine these tests run on may be: what the renderer, the
 # structures and the statistics do there.
 add_test(NAME StrataTests.GPU.NoRayTracing
-	COMMAND StrataTests --test-suite=GPU.Renderer,GPU.Renderer.AccelerationStructures,GPU.Editor.Viewport --no-ray-tracing --no-intro=true
+	COMMAND StrataTests --test-suite=GPU.Renderer,GPU.Renderer.AccelerationStructures,GPU.SceneRenderer.PathTracing,GPU.Editor.Viewport --no-ray-tracing --no-intro=true
 	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
 set_tests_properties(StrataTests.GPU.NoRayTracing PROPERTIES LABELS "gpu")
 
@@ -650,7 +650,7 @@ if(TARGET StrataEditor)
 	# --no-ray-tracing makes the device as on a graphics card without ray tracing, which the log says.
 	add_test(NAME StrataEditor.NoRayTracing
 		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:StrataEditor>"
-			"-DARGUMENTS=--headless|--no-automation|--frames|3|--no-ray-tracing" "-DEXPECT=Ray tracing is switched off (--no-ray-tracing)"
+			"-DARGUMENTS=--headless|--no-automation|--frames|3|--no-ray-tracing" "-DEXPECT=Ray tracing is switched off: start without --no-ray-tracing"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataEditor.NoRayTracing PROPERTIES LABELS "gpu" TIMEOUT 60)
 	# Without it the editor asks for ray tracing: a card that has none says something else.
@@ -939,7 +939,7 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 	add_test(NAME StrataRuntime.NoRayTracing
 		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/Build/SmokeGame${CMAKE_EXECUTABLE_SUFFIX}"
 			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--no-ray-tracing"
-			"-DEXPECT=Ray tracing is switched off (--no-ray-tracing)|(the project's)"
+			"-DEXPECT=Ray tracing is switched off: start without --no-ray-tracing|(the project's)"
 			"-DREJECT=Recommended graphics quality|recommended for this graphics card"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataRuntime.NoRayTracing PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)

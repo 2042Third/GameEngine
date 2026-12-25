@@ -48,6 +48,7 @@ namespace Strata
 		constexpr const char* c_FrameSelection = "viewport.frameSelection";
 		constexpr const char* c_FrameAll = "viewport.frameAll";
 		constexpr const char* c_GameCamera = "viewport.gameCamera";
+		constexpr const char* c_FlipPathTraced = "viewport.flipPathTraced";
 		constexpr const char* c_Orbit = "viewport.orbit";
 		constexpr const char* c_Pan = "viewport.pan";
 		constexpr const char* c_Fly = "viewport.fly";

@@ -145,6 +145,7 @@ purpose: its other keys do that work.
 | Frame Selection | Scene view | F, Numpad . |
 | Frame All | Scene view | Home |
 | Game Camera | Scene view | F8, Numpad 0 |
+| Path Traced / Normal Picture | Scene view | F9 |
 | Orbit | Scene view | Alt+Left drag |
 | Pan | Scene view | Middle drag |
 | Fly | Scene view | Right drag |
@@ -282,6 +283,7 @@ purpose: its other keys do that work.
 | Frame Selection | Scene view | F, Numpad . |
 | Frame All | Scene view | Home |
 | Game Camera | Scene view | F8, Numpad 0 |
+| Path Traced / Normal Picture | Scene view | F9 |
 | Orbit | Scene view | Middle drag, Alt+Left drag |
 | Pan | Scene view | Shift+Middle drag |
 | Fly | Scene view | Right drag |

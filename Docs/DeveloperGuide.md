@@ -6421,7 +6421,8 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   "luminance" | "albedo" | "voxels" | "gi" | "open" | "probes" (global illumination's voxels, its bounce light on white
   surfaces, the share of the sky surfaces see and its probes, with `debugView.globalIllumination` and a wait for the
   voxels to settle: [Global illumination](#global-illumination)) | "specular" | "diffuse" | "clusters" | "culled" |
-  "wireframe" (boxes of what culling left out, the edges of what was drawn: "Rendering"), quality?: "project" | "low" | "medium" |
+  "wireframe" (boxes of what culling left out, the edges of what was drawn: "Rendering") | "pathTraced" (with `samples?`:
+  [The path-traced view](#the-path-traced-view)), quality?: "project" | "low" | "medium" |
   "high" | "ultra", waitForAssets?, path?, overwrite?}` renders on the
   next frame (again on the following frames, up to `c_MaxCaptureTextFrames`, while glyphs of the scene's text are still
   being rasterized, so text is never half drawn, up to `c_MaxCaptureExposureFrames` until its pre-exposure settled (the
@@ -7186,7 +7187,7 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
   the ambient occlusion (the depth's levels, GTAO and its denoiser, their resources and targets), `SceneRendererLightingView.cpp` the lighting
   debug views, `SceneRendererGlass.cpp`, `SceneRendererScreenShadows.cpp` the sun's screen-space shadow mask (its
   evaluation, contact shadows and blur), `SceneRendererShadowView.cpp` the shadows debug view,
-  `SceneRendererGeometryViews.cpp` the wireframe and culled debug views,
+  `SceneRendererGeometryViews.cpp` the wireframe and culled debug views, `SceneRendererPathTracing.cpp` the path-traced view,
   `SceneRendererScreenReflections.cpp`, `SceneRendererReflectionProbes.cpp`, `SceneRendererAtmosphere.cpp`,
   `SceneRendererLocalShadows.cpp`, `SceneRendererExtraction.cpp` and `SceneRendererGPUDriven.cpp`. Their members stay
   declared in `SceneRenderer.h`, grouped under a comment naming their file. A feature's new pass goes into its file
@@ -10918,7 +10919,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   queries) belong to geometry, not to entities: a structure is requested with a function that writes its geometries (buffers,
   offsets, counts) when its turn to be built comes, because the geometry pool may move them while it waits. `Update`
   (`Renderer::BeginFrame`, after the pool's moves) builds at most 32 structures (the driver takes about 0.015 ms of the main
-  thread for each, however small) and 1 million triangles a frame, or one larger structure alone, in a command list of its
+  thread for each, however small) and 1 million triangles a frame, or one larger structure alone (fewer triangles where the
+  GPU's own time says they would take more than 2 ms: `GetTriangleLimit`, never below 100,000), in a command list of its
   own timed as `GPU.RayStructures` (the main thread's part: `Render.RayStructures`). Structures live in shared 16 MiB
   blocks; the compacted size is polled, never waited for, and a later frame copies the structure to a place of that size
   (about a third). While a scene appears the structures take several times their final memory: as built, compacted and the
@@ -11017,6 +11019,62 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 - Tests that trace start with `Tests::HasRayQueries(gpu)`: it says "skipped: no ray tracing" on a card that has none, and
   fails when the driver offers ray queries and the device lacks them without `--no-ray-tracing`. The CTest
   `StrataTests.GPU.NoRayTracing` runs the renderer's and the viewport's suites on a device without them.
+
+### The path-traced view
+
+An early view until it knows lamps: the scene's light by path tracing, a reference tool and never a game's picture, so its
+accumulation over frames breaks no rule (`SceneRenderOptions::PathTracing`; `Renderer/PathTracing.h` what it decides without a
+GPU, `SceneRendererPathTracing.cpp` its pass, `RayTracing/PathTrace.comp` and `ShowPathTrace.frag`; timed as `GPU.PathTracing`).
+The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "pathTraced", samples}` are its only users.
+
+- **What it leaves out is one table**, `PathTracing::c_Gaps`. What learns to trace one of its lines removes the line, its value in
+  `PathTracingGap` and its count in `SceneRenderer::CountPathTracingGaps`; the view's note, the capture's `notShown` and the
+  Manual's list ("The path-traced view", Lighting.md) follow it. Never leave something out without a line there.
+- **The normal frame runs underneath**: depth, entity IDs, overlays, picking and the exposure are its own (the exposure is metered
+  from the normal picture, so both show at the same one and grain does not pump it). The traced picture replaces the HDR
+  image after the temporal resolve, and tone mapping and the effects after it run as always; anti-aliasing is left out, since
+  every sample has a place of its own in the pixel.
+- **When it starts again**: `PathTracing::Inputs` holds everything the picture depends on, compared exactly. A new input of the
+  shader goes in there, or a stale picture stays (versions where there are any; the lights' version is left out until lamps
+  are traced). The camera's jitter and the pre-exposure are not in the samples. Textures count by the level the rays read
+  (`RayTracingScene::FollowTextureLevels`): a level that goes because only another view had asked for it changes nothing.
+  Objects that still reach the GPU over several frames (`GetDeferredProxies`) start it again until the frame after the last.
+- **Samples are numbered**: a sample's number and its pixel are its only seed, and samples are added one at a time in their
+  order, so the picture of the first N does not depend on how the frames shared them, and two runs give the same bits once
+  the same meshes and textures are loaded. Never seed by the frame or the clock.
+- **How many a frame** (`PathTracing::Budget`): one, or what fits into `PathTracingOptions::FrameMilliseconds` by the GPU time
+  the latest measured sample took, at most double the frame before. The editor sets the time from its last input
+  (`EditorLayer::UpdateFrameRate`): one sample while somebody works, 25 ms half a second later
+  (`EditorViewport::c_PathTracingRestSeconds`, whether or not the editor itself idles), 5 ms behind another program.
+- **Rays**: it asks for a ray tracing scene without a reach or a smallest size; who else traces in the frame gets the finer of
+  both (`RaySceneSettings::Merge`). Camera rays pass through the backs of single-sided surfaces, as the raster passes do,
+  bounces do not. What is hidden for editing is hidden from the camera alone: bounces and shadows meet the world's surfaces
+  (`ST_RAY_WORLD`). The sun is sampled at each hit through `ShadeHit`; emission is met by paths alone. Do not count a light twice
+  when lamps join: a rect lamp's visible panel already shines.
+- **Textures as sharp as the picture**: the samples lie all over a pixel, which filters already, so a camera ray's cone is a
+  quarter of a pixel wide (`c_PathPixelShare`, and four times the texture detail asked for with it) and samples textures along
+  the ellipse it cuts out of a surface (`RayCone::Anisotropic`), up to the first bounce. A cone as wide as the pixel blurred
+  them twice, and a round footprint most at flat angles.
+- **Two things are smoothed**, or single samples would stand out as bright dots for thousands more: a path that left a rough
+  surface meets the sun's highlight blurred (`GetSunAlpha`: at least an alpha of 0.36 n^(-1/6) at sample n, which goes to the exact
+  light), and the sky's map is averaged over a quarter of the lobe (`c_PathSkySpread`). The camera's own rays, and those mirrors
+  send on, meet both as they are.
+- **Glass lets light straight on**: what a pane neither reflects nor absorbs goes through it unbent, tinted where it goes in;
+  its back faces, blended surfaces and up to 32 panes are no bounces. Metal lets nothing through, whatever its transmission. As in
+  the frame, see-through surfaces cast no shadows of the sun.
+- **What differs on purpose** from the frame, and is no gap to close: occlusion maps are left out (they darken by hand what
+  the paths light), and a highlight on a surface whose triangle faces away from the sun is not there although its normal map
+  leans toward it. An alpha-masked surface is met by the first 64 candidates of a ray; deeper foliage counts as gone.
+- **When it cannot be made** (no memory for its image or its pipeline), the frame shows the normal picture,
+  `PathTracingStats::Failed` says so to the note and the capture, the log says it once, and it is tried again every 120 frames.
+- **Captures** (`viewport.capture`, `EditorViewportCommands.cpp`) wait for the scene, then for the samples: they give up after
+  120 frames in a row without another sample or 60 seconds of them, and return what there is, marked incomplete; without any
+  traced picture they fail, never handing out the normal one under its name.
+- **Closed, it holds nothing**: the first frame without it releases its image and, when nothing else traces, the ray scene.
+- `GPU.SceneRenderer.PathTracing` compares it with the white furnace, the Cornell box of the CPU's reference tracer, the frame's
+  own sunlight and sky, a panel in a glossy floor by the CPU's GGX sum, the sun's penumbra, panes and a checkerboard at a
+  flat angle (`GPUPathTracedLightTests.cpp`; the pictures come from `PathTracingTestUtils.h`); `Renderer.PathTracing` tests the
+  restarts, the numbering, the budget and the names without a device.
 
 ### Streaming and uploads
 

@@ -126,6 +126,7 @@ namespace
 		double LongestFrameCPUMs = 0.0;       // The most the main thread did
 		uint32_t MostBuilds = 0;              // Of one frame
 		uint64_t MostTriangles = 0;
+		double MostOfLimit = 0.0;             // The largest share of the triangles it might have built, by the time earlier builds took
 		uint32_t Frames = 0;                  // From the first request until all of it is compacted
 	};
 
@@ -173,6 +174,7 @@ namespace
 		StructureMeasurement result;
 		while (result.Frames < 200)
 		{
+			const uint64_t limit = structures.GetTriangleLimit();
 			frame(true);
 			result.Frames++;
 			const AccelerationStructureStats& stats = structures.GetStats();
@@ -182,6 +184,7 @@ namespace
 			result.PeakBytes = std::max(result.PeakBytes, stats.HeldBytes + stats.ScratchBytes);
 			result.MostBuilds = std::max(result.MostBuilds, stats.FrameBuilds);
 			result.MostTriangles = std::max(result.MostTriangles, stats.FrameTriangles);
+			result.MostOfLimit = std::max(result.MostOfLimit, static_cast<double>(stats.FrameTriangles) / static_cast<double>(limit));
 			if (stats.Waiting == 0 && stats.Structures > 0 && stats.Compacted == stats.Structures)
 				break;
 		}
@@ -250,7 +253,8 @@ namespace
 			static_cast<double>(measured.Compacted.HeldBytes) / c_BytesPerMiB, " MiB (before any was compacted ", measured.Built.Structures, " took ",
 			static_cast<double>(measured.Built.StructureBytes) / c_BytesPerMiB, " MiB, scratch ", static_cast<double>(measured.Built.ScratchBytes) / c_BytesPerMiB,
 			" MiB; at most ", static_cast<double>(measured.PeakBytes) / c_BytesPerMiB, " MiB in all); longest frame ", measured.LongestFrameMs, " ms on the GPU, ",
-			measured.LongestFrameCPUMs, " ms on the main thread; most in a frame ", measured.MostBuilds, " builds, ", measured.MostTriangles, " triangles");
+			measured.LongestFrameCPUMs, " ms on the main thread; most in a frame ", measured.MostBuilds, " builds, ", measured.MostTriangles, " triangles, ",
+			measured.MostOfLimit * 100.0, "% of the limit");
 	}
 
 	constexpr int c_RaySceneFrames = 300;
@@ -486,7 +490,8 @@ TEST_SUITE("PerfGPU.RayTracing")
 				const StructureMeasurement measured = MeasureStructures(gpu, scene, meshes, 0.0f);
 				Report("Full frames", meshes.size(), measured);
 				CHECK(measured.MostBuilds == AccelerationStructures::c_MaxBuildsPerFrame);
-				CHECK(measured.MostTriangles > AccelerationStructures::c_MaxTrianglesPerFrame * 95 / 100);
+				// Of the limit then: it follows the time builds took, those of the cases before this one too.
+				CHECK(measured.MostOfLimit > 0.9);
 				return GetValues(key, false, measured);
 			});
 		}
@@ -670,6 +675,74 @@ TEST_SUITE("PerfGPU.RayTracing")
 				MESSAGE(key, ": ", rays.size(), " rays, ", met, " of them met something: ", view, " ms to meet and read a surface along the view, ", bare, " ms scattered, ",
 					sun, " ms with the sun and its shadow, ", lamps, " ms with up to 4 shadowed lamps");
 				return Perf::MetricValues { { key + ".View", view }, { key + ".Scattered", bare }, { key + ".ScatteredSun", sun }, { key + ".ScatteredLamps", lamps } };
+			});
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	// A sample of the path-traced view (SceneRenderOptions::PathTracing) in 4K: what decides how many of them the editor gives a frame.
+	// The first sample of a camera that moves costs as much as any other.
+	TEST_CASE("A sample of the path-traced view in 4K costs what it may, and the closed view nothing")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		if (!Perf::MeasuresGPU())
+			return;
+		{
+			Perf::ScopedApplicationJobSystem jobs;
+			SampleMeshes sample("Showcase", false);
+			CHECK(sample.Failed == 0);
+			Entity from = sample.GetScene().FindEntityByName("Shot6.From");
+			Entity look = sample.GetScene().FindEntityByName("Shot6.Look");
+			REQUIRE(from);
+			REQUIRE(look);
+			const SceneCamera camera = GetPerspectiveCamera(glm::vec3(sample.GetScene().GetWorldTransform(from)[3]), glm::vec3(sample.GetScene().GetWorldTransform(look)[3]), 1000.0f);
+			const std::string key = "PerfGPU.RayTracing.ShowcasePathTraced4K";
+			Perf::CheckBudgetsConfirmed({ key + ".Sample", key + ".CPU", key + ".Closed" }, [&]
+			{
+				SceneRenderer renderer(Perf::MeasuredRendererSpecification());
+				renderer.SetViewportSize(3840, 2160);
+				constexpr int c_PathFrames = 60;
+				// The closed view first and last: the same renderer, before it traced and after.
+				const auto measureClosed = [&]
+				{
+					const double milliseconds = Perf::MeasureFrames(gpu, 30, c_PathFrames, [&] { REQUIRE(renderer.Render(sample.GetScene(), camera)); }).CPU.MedianMs;
+					CHECK(renderer.GetStats().PathTracing.Bytes == 0);
+					CHECK_FALSE(renderer.GetRayTracingScene());
+					return milliseconds;
+				};
+				Perf::MeasureFrames(gpu, 0, 600, [&] { REQUIRE(renderer.Render(sample.GetScene(), camera)); }); // Textures stream in
+				const double closedBefore = measureClosed();
+				SceneRenderOptions options;
+				options.PathTracing.Enabled = true;
+				SettleRayScene(gpu, renderer, sample.GetScene(), camera, options, std::chrono::seconds(3));
+				const double open = Perf::MeasureFrames(gpu, 30, c_PathFrames, [&]
+				{
+					REQUIRE(renderer.Render(sample.GetScene(), camera, nullptr, options));
+					CHECK(renderer.GetStats().PathTracing.SamplesAdded == 1);
+				}).CPU.MedianMs;
+				const double sampleMs = GetStageMs("GPU.PathTracing", c_PathFrames);
+				const uint64_t bytes = renderer.GetStats().PathTracing.Bytes;
+				CHECK(bytes == uint64_t(3840) * 2160 * 16);
+				// At rest, with the time the editor gives a frame then.
+				options.PathTracing.FrameMilliseconds = 25.0f;
+				const uint32_t before = renderer.GetStats().PathTracing.Samples;
+				const auto start = std::chrono::steady_clock::now();
+				Perf::MeasureFrames(gpu, 10, c_PathFrames, [&] { REQUIRE(renderer.Render(sample.GetScene(), camera, nullptr, options)); });
+				const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+				const double restMs = GetStageMs("GPU.PathTracing", c_PathFrames);
+				const uint32_t restSamples = renderer.GetStats().PathTracing.SamplesAdded;
+				const double samplesPerSecond = static_cast<double>(renderer.GetStats().PathTracing.Samples - before) / seconds;
+				CHECK(restSamples > 1);
+				CHECK(restMs < 35.0);
+				const double closedAfter = measureClosed();
+				MESSAGE(key, ": ", sampleMs, " ms a sample on the GPU, ", static_cast<double>(bytes) / c_BytesPerMiB, " MiB; the main thread's frame ", open,
+					" ms open, ", closedAfter, " ms once closed, ", closedBefore, " ms where it never was open; at rest ",
+					restSamples, " samples a frame in ", restMs, " ms, ", samplesPerSecond, " a second");
+				return Perf::MetricValues { { key + ".Sample", sampleMs }, { key + ".CPU", std::max(open - closedAfter, 0.0) },
+					{ key + ".Closed", std::max(closedAfter - closedBefore, 0.0) } };
 			});
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);

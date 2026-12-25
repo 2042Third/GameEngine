@@ -117,6 +117,8 @@ namespace Strata
 			Add(keymap, c_FrameSelection, "Frame Selection", KeymapScope::Viewport, { KeyChord::FromKey(Key::F) });
 			Add(keymap, c_FrameAll, "Frame All", KeymapScope::Viewport, { KeyChord::FromKey(Key::Home) });
 			Add(keymap, c_GameCamera, "Game Camera", KeymapScope::Viewport, { KeyChord::FromKey(Key::F8) });
+			// Opens the path-traced view, then flips between it and the normal picture (SceneView::FlipPathTraced).
+			Add(keymap, c_FlipPathTraced, "Path Traced / Normal Picture", KeymapScope::Viewport, { KeyChord::FromKey(Key::F9) });
 			// The camera's drags start whatever else is held (Shift then flies faster from the start), unless a chord with more
 			// modifiers takes the press: Alt+right drag zooms, as in Unity, whose navigation Strata's is.
 			Add(keymap, c_Orbit, "Orbit", KeymapScope::Viewport, { KeyChord::FromMouseDrag(Mouse::ButtonLeft, c_Alt).WithAnyModifiers() });
