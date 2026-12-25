@@ -2965,6 +2965,62 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Apply")->Enabled);
 	}
 
+	TEST_CASE("Ctrl+Z takes an applied import setting back in the Asset tab, and leaves what was edited since")
+	{
+		AuthoringEditor editor({}, WithFeatureProject("EditorAuthoringImportUndo"));
+		EditorAssetManager* assets = editor.Context().GetAssetManager();
+		REQUIRE(assets);
+		const AssetHandle texture = assets->FindAssetByPath("Textures/Checker.png");
+		REQUIRE(texture.IsValid());
+		REQUIRE(editor.Context().SetInspectedAsset(texture));
+		editor.Frames(2);
+		const nlohmann::json original = assets->GetImportSettings(texture);
+		const bool mips = original.value("GenerateMips", true);
+		const bool flip = original.value("FlipVertically", false);
+		const size_t position = editor.UndoPosition();
+		auto finishImport = [&]()
+		{
+			REQUIRE(editor.FramesUntil([&]() { return !assets->IsImportPending(texture) && editor.Layer->GetCommandRunner().GetPendingCount() == 0; }));
+			editor.Frames(2);
+		};
+		auto pressUndo = [&]()
+		{
+			editor.Harness.SetKey(ImGuiMod_Ctrl, true);
+			editor.Harness.SetKey(ImGuiKey_Z, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(ImGuiKey_Z, false);
+			editor.Harness.SetKey(ImGuiMod_Ctrl, false);
+			editor.Frames(2);
+		};
+
+		REQUIRE(editor.Click("AssetInspector.Import.GenerateMips"));
+		REQUIRE(editor.Click("AssetInspector.Apply"));
+		finishImport();
+		REQUIRE(assets->GetImportSettings(texture).value("GenerateMips", true) != mips);
+		CHECK(editor.UndoPosition() == position + 1);
+		CHECK(editor.Context().GetUndoStack().GetUndoName() == "Set Generate Mips of 'Checker.png'");
+
+		// Another setting is edited and not applied yet.
+		REQUIRE(editor.Click("AssetInspector.Import.FlipVertically"));
+		REQUIRE(UI::ItemProbe::Find("AssetInspector.Apply")->Enabled);
+		pressUndo();
+		CHECK(editor.UndoPosition() == position);
+		CHECK(assets->GetImportSettings(texture) == original);
+		finishImport();
+		CHECK(assets->GetImportInfo(texture).Error.empty());
+		// The draft holds that edit alone: applied, the setting that was undone stays undone.
+		REQUIRE(UI::ItemProbe::Find("AssetInspector.Apply")->Enabled);
+		REQUIRE(editor.Click("AssetInspector.Apply"));
+		finishImport();
+		CHECK(assets->GetImportSettings(texture).value("GenerateMips", !mips) == mips);
+		CHECK(assets->GetImportSettings(texture).value("FlipVertically", flip) != flip);
+		// With nothing edited, the tab follows an undo.
+		pressUndo();
+		finishImport();
+		CHECK(assets->GetImportSettings(texture) == original);
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Apply")->Enabled);
+	}
+
 	TEST_CASE("Apply sends only the changed settings: a setting the importer does not describe stays in the .meta")
 	{
 		// A .meta written by another engine version, holding a setting this importer does not know.

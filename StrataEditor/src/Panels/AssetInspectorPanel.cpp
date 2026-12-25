@@ -475,15 +475,24 @@ namespace Strata
 		const ImGuiStyle& style = ImGui::GetStyle();
 		EditorContext& context = panelContext.Context;
 
-		// The draft follows the asset's settings while it has no edits of its own; an applied draft becomes the settings.
+		// The draft follows the asset's settings where it has no edits of its own (an undo, an agent's change); an applied draft
+		// becomes the settings.
 		const nlohmann::json current = assets.GetImportSettings(metadata.Handle);
 		if (m_Draft.Asset != metadata.Handle || (m_Draft.Edited == m_Draft.Saved && m_Draft.Saved != current))
 		{
 			m_Draft = ImportDraft { metadata.Handle, current, current };
 			m_Apply->Error.clear();
 		}
-		else if (m_Draft.Edited == current)
+		else if (m_Draft.Saved != current)
 		{
+			nlohmann::json edited = current;
+			for (const auto& [key, value] : m_Draft.Edited.items())
+			{
+				const auto saved = m_Draft.Saved.find(key);
+				if (saved == m_Draft.Saved.end() || *saved != value)
+					edited[key] = value;
+			}
+			m_Draft.Edited = std::move(edited);
 			m_Draft.Saved = current;
 		}
 
