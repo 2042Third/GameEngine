@@ -15,6 +15,7 @@
 #include <Strata/Scripting/ScriptingComponents.h>
 
 #include <algorithm>
+#include <limits>
 #include <optional>
 #include <unordered_map>
 
@@ -230,9 +231,45 @@ namespace Strata
 			return referencers;
 		}
 
-		void IgnoreSavedOpenScene(std::vector<AssetReferencer>& referencers)
+		std::vector<AssetHandle> FindUnused(EditorContext& context, const std::vector<AssetHandle>& targets)
 		{
-			std::erase_if(referencers, [](const AssetReferencer& entry) { return entry.OpenScene && entry.Entities.empty(); });
+			std::vector<AssetHandle> unused;
+			const EditorAssetManager* assets = context.GetAssetManager();
+			if (!assets)
+				return unused;
+			// Each target by itself and its sub-assets: a use of one of them is a use of its file.
+			std::unordered_map<AssetHandle, AssetHandle> files;
+			for (const AssetHandle target : targets)
+			{
+				const std::vector<AssetHandle> all = WithSubAssets(context, { target });
+				const std::unordered_set<AssetHandle> own(all.begin(), all.end());
+				const bool used = std::any_of(all.begin(), all.end(), [&](AssetHandle asset)
+				{
+					const std::vector<AssetHandle> referencers = assets->GetReferencers(asset);
+					return std::any_of(referencers.begin(), referencers.end(), [&own](AssetHandle referencer) { return !own.contains(referencer); });
+				});
+				if (used || FindProjectReferencer(context, own))
+					continue;
+				unused.push_back(target);
+				for (const AssetHandle asset : all)
+					files.emplace(asset, target);
+			}
+			if (unused.empty())
+				return unused;
+
+			std::unordered_set<AssetHandle> wanted;
+			for (const auto& [asset, file] : files)
+				wanted.insert(asset);
+			std::unordered_set<AssetHandle> inScenes;
+			for (const Ref<Scene>& scene : { context.GetParkedScene(), context.GetEditScene() })
+			{
+				if (!scene)
+					continue;
+				for (const SceneEntityReference& reference : FindInScene(*scene, wanted, std::numeric_limits<size_t>::max()))
+					inScenes.insert(files.at(reference.Asset));
+			}
+			std::erase_if(unused, [&inScenes](AssetHandle file) { return inScenes.contains(file); });
+			return unused;
 		}
 
 		nlohmann::json ToJson(const std::vector<AssetReferencer>& referencers)

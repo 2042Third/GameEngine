@@ -85,6 +85,7 @@ namespace Strata
 	class VFXPreview;
 	class EditorNavMesh;
 	class RoomHazeWatch;
+	class BakedProbeFiles;
 
 	enum class SceneState : uint8_t
 	{
@@ -334,6 +335,8 @@ namespace Strata
 		// The background saves of the project's documents: the edited scene's (above), and those of other editor parts.
 		DocumentSaver& GetDocumentSaver() { return m_DocumentSaver; }
 		const DocumentSaver& GetDocumentSaver() const { return m_DocumentSaver; }
+		// The files of reflection probes that bakes made and replaced: what keeps them while a scene names them.
+		BakedProbeFiles& GetBakedProbeFiles() { return *m_BakedProbes; }
 		// The edits of the clips kept beside models, written in the background like the saves.
 		ModelClipEditQueue& GetModelClipEdits() { return *m_ModelClipEdits; }
 		AssetHandle GetSceneHandle() const { return m_SceneHandle; }
@@ -1115,6 +1118,7 @@ namespace Strata
 		Ref<CommandJournal> m_Journal;
 		// Declared before the undo stack it observes, so the stack never outlives it.
 		Scope<SceneRecovery> m_Recovery;
+		Scope<BakedProbeFiles> m_BakedProbes; // Likewise
 		UndoStack m_UndoStack;
 		RotationHints m_RotationHints;
 		PrefabSync m_PrefabSync;

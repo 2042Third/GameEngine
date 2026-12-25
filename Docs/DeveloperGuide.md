@@ -940,9 +940,8 @@ that what works on that card alone shows early.
     probe (baked, then inactive: shots activate it), under the Clear preset's sun at 30 degrees. Its shots
     (`lookdev.sheet`, `.sheet.angle`, `.wet`, `.wet.sunward`, `.tank`) measure the reflections' noise and pattern, and
     `lookdev.patch` (golden hour, `Probe Patch` at the yard probe's place without box projection) shows what the probe fills
-    in. That probe is saved inactive and unbaked and only that shot bakes it: a bake moves its probe's previous capture to the
-    trash, which would leave the saved scene's yard probe naming a trashed capture for every later shot (projects in a
-    `--work` directory are reused: `--fresh-work` after changing `LookDevScene.json`);
+    in. That probe is saved inactive and unbaked and only that shot bakes it, so that no other shot depends on it
+    (projects in a `--work` directory are reused: `--fresh-work` after changing `LookDevScene.json`);
     `lookdev.overcast` (the Overcast preset's 10-degree sun on the ladder and the IOR spheres), `lookdev.lantern.wet` and
     `.lantern.sheet` (at dusk, the sun 3 degrees below the horizon: the lanterns' glints on the wet plane and the sheet) and
     their `.sized` forms (both lanterns' `SourceRadius` 0.06, the bulbs' radius, set by a `Setup` step so the scene still
@@ -10974,10 +10973,20 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   taken; names are the entities' IDs since names are unique only among siblings). A room's views are also read back with
   their depths, beside the sky's alone from a second renderer, and its light by place (above) is written and imported as
   `<probe id> light.hdr`; a probe that is no room gets none and lets go of one it had. Once imported, one undo step
-  (`EditorActionGroup`): an `AssetCreateAction` per file, the probes' `Capture` and `RoomLight` in a `SceneEditTransaction`, and an
-  `AssetTrashAction` for each earlier file that a bake made for that probe (its ID's name in that folder) and nothing
-  else uses (the open scene counts as it is in memory, `AssetReferences::IgnoreSavedOpenScene`: its saved file naming the
-  earlier capture until the next save keeps nothing, also on redo); any other texture a `Capture` or `RoomLight` named stays untouched.
+  of the scene sets the probes' `Capture` and `RoomLight` (a `SceneEditTransaction`; no file belongs to the step).
+  *Files of bakes* (`Editor/BakedProbeFiles`, `EditorContext::GetBakedProbeFiles`): the scene on the disk names the
+  earlier captures until it is saved, and the recovery journal the ones it was written with, so neither a bake nor its
+  undo or redo moves a file; a bake that trashed the earlier ones left the saved scene without its light when the
+  person left without saving. The bake makes the files it made and those it replaced known (`Track`; of the replaced
+  ones only what an earlier bake made for that probe, its ID's name in that folder: any other texture a `Capture` or
+  `RoomLight` named stays untouched). Once a save of the scene, prefab or world is published, `Update` moves the known
+  files that nothing uses to the trash (`AssetReferences::FindUnused`: no asset's recorded references, not the
+  project, no entity of the edited or parked scene in memory). It waits, over frames, while a save writes or documents
+  are searched for references. A step that then names a trashed file again brings it back (it observes the undo
+  stack), and new files never take a trashed one's name (`MakeName`). When the scene goes (`OnSceneGoes`: another
+  scene, prefab edit mode's end, the project closed), what neither its file nor its unsaved changes, kept as recovery
+  data, name goes to the trash. Nothing follows a file over sessions: one that only discarded or recovered changes
+  named stays in the project, unused, until it is deleted by hand.
   The staging folder goes with the command, also on failure, on an I/O job after the job writing it and the import's
   copy reading it (`ProbeBake::RemoveStaging`: a bake cancelled while it writes or copies would otherwise remove the folder
   beside them on the other I/O thread); a bake that ends while its import copies (cancelled by the runner, `CancelAll`)
@@ -12179,15 +12188,14 @@ where the last sun passes beside the bus (the checks' rule 7); at 32 the bus's s
 and the fuel tank's near end, which came out near black. A change to a station's sun or to what stands in the yard runs
 `check` before anything is baked.
 Each has two baked reflection probe entities, `Probe.<Dawn, Golden or Dusk>.<Yard or Hut>`, never two probes baked three times
-(a bake trashes the capture an earlier bake made for that entity). `bake` sets each station with only its own probes
-active and bakes them eight times (`BAKE_PASSES`), Golden last, the saved station. A bake draws the probes' present
+(the save after a bake trashes the capture an earlier bake made for that entity). `bake` sets each station with only
+its own probes active and bakes them eight times (`BAKE_PASSES`), Golden last, the saved station. A bake draws the probes' present
 captures, the baked probe's own too, so every pass adds a bounce and a few passes leave captures that depend on those the
 project held: two passes begun from the sample's earlier captures left the dusk hut's 18% above where it settles. A pass
 leaves about 0.16 of the difference in the hut; after eight, bakes begun from different captures agree to 0.01% in every
 64 x 64 block's mean, so one run reproduces the committed captures (`selftest` holds the script to the probes' table:
-`check_bake`). Rebake after any change the probes see, only through `bake`, and never in a session that does not save
-(the old captures would be trashed under the saved scene). The hut's interior takes two boxes that show one capture. The
-upright one ends at the walls' outer faces and fades across their thickness, so nothing outside takes the dark interior's
+`check_bake`). Rebake after any change the probes see, only through `bake`. The hut's interior takes two boxes that show one capture.
+The upright one ends at the walls' outer faces and fades across their thickness, so nothing outside takes the dark interior's
 light and the cut faces of its doorway turn from one light to the other without a line. Its child, `Probe.<station>.HutRoof`
 (`SHARED_PROBES`), covers the space from above the door's head to within the roof's sheets with a blend of 2 cm and leans with
 the roof: without it the walls' tops and the rafters took the yard's light. One box for both, leaning and with the short

@@ -54,10 +54,10 @@ namespace Strata
 		// that use the targets, and also when its file does not show them yet. Sub-assets that reference come with their file.
 		// The project comes first when it names a target.
 		std::vector<AssetReferencer> Find(EditorContext& context, const std::vector<AssetHandle>& targets, const std::unordered_set<AssetHandle>& ignored);
-		// Leaves the edited scene out of Find's referencers when only its file names the targets (none of its entities in memory
-		// does, so its next save drops them): for steps that replace the scene's use of a file they made with another, as
-		// lighting.bakeProbes replaces a probe's earlier capture, and then move that file to the trash.
-		void IgnoreSavedOpenScene(std::vector<AssetReferencer>& referencers);
+		// Those of `targets` that nothing uses: no asset on the disk (the edited scene as it was saved included), not the project,
+		// and no entity of the scenes held open (the edited one, the one parked behind an edited prefab). Looks through those
+		// scenes once, and only for targets that nothing else uses.
+		std::vector<AssetHandle> FindUnused(EditorContext& context, const std::vector<AssetHandle>& targets);
 		// The targets with the sub-assets of those that are files (a model's meshes, materials and textures), which go with them;
 		// a target that is a sub-asset stands alone.
 		std::vector<AssetHandle> WithSubAssets(const EditorContext& context, const std::vector<AssetHandle>& targets);

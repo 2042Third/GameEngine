@@ -133,6 +133,14 @@ namespace
 			return count;
 		}
 
+		// Saves the scene, with frames until what no bake's scene names any more went to the trash (BakedProbeFiles).
+		void Save()
+		{
+			Run("scene.save");
+			for (int frame = 0; frame < 3; frame++)
+				Context.Update(Timestep(1.0f / 60.0f));
+		}
+
 		std::filesystem::path GetTrash() const { return Context.GetProject()->GetIntermediateDirectory() / "Trash"; }
 	};
 
@@ -261,7 +269,7 @@ namespace
 
 TEST_SUITE("GPU.Editor.Lighting")
 {
-	TEST_CASE("lighting.bakeProbes writes a capture per probe, sets Capture in one step, and a rebake trashes only its own earlier file")
+	TEST_CASE("lighting.bakeProbes writes a capture per probe, sets Capture in one step, and a save after a rebake trashes only its own earlier file")
 	{
 		Tests::GPUContext gpu;
 		REQUIRE(gpu.IsValid());
@@ -317,7 +325,7 @@ TEST_SUITE("GPU.Editor.Lighting")
 			CHECK(probe["path"].get<std::string>() == "Lighting/Room/" + probes[index] + ".hdr");
 			CHECK(probe["complete"] == true);
 			CHECK(probe["previous"].is_null());
-			CHECK(probe["trashed"] == false);
+			CHECK(probe["previousBaked"] == false);
 			const std::string capture = probe["capture"].get<std::string>();
 			CHECK(harness.GetCapture(probes[index]) == capture);
 			const std::optional<AssetMetadata> metadata = assets.GetMetadata(*UUIDFromJson(probe["capture"]));
@@ -343,27 +351,35 @@ TEST_SUITE("GPU.Editor.Lighting")
 			std::this_thread::sleep_for(std::chrono::milliseconds(10));
 		CHECK((!FileSystem::IsDirectory(staging) || std::filesystem::is_empty(staging)));
 
-		// A rebake: new files (the names are taken), the earlier bake's files to the trash.
+		// A rebake: new files (the names are taken); the earlier bake's stay until the scene is saved without them.
 		const nlohmann::json second = harness.Bake();
 		REQUIRE(second["probes"].size() == 2);
 		for (size_t index = 0; index < 2; index++)
 		{
 			const nlohmann::json& probe = FindProbe(second, probes[index]);
 			CHECK(probe["previous"] == firstCaptures[index]);
-			CHECK(probe["trashed"] == true);
+			CHECK(probe["previousBaked"] == true);
 			CHECK(probe["path"].get<std::string>() == "Lighting/Room/" + probes[index] + " (1).hdr");
+			CHECK(assets.GetMetadata(*UUIDFromJson(firstCaptures[index])));
+			CHECK(FileSystem::Exists(harness.GetAssetPath("Lighting/Room/" + probes[index] + ".hdr")));
+		}
+		harness.Save();
+		for (size_t index = 0; index < 2; index++)
+		{
 			CHECK_FALSE(assets.GetMetadata(*UUIDFromJson(firstCaptures[index])));
 			CHECK_FALSE(FileSystem::Exists(harness.GetAssetPath("Lighting/Room/" + probes[index] + ".hdr")));
+			CHECK(FileSystem::Exists(harness.GetAssetPath("Lighting/Room/" + probes[index] + " (1).hdr")));
 		}
-		// Undo: the earlier files and captures again, the new files gone; redo: the new ones again.
+		// Undo past the save: the earlier files and captures again, the new files there too, which the saved scene names.
 		harness.Run("edit.undo");
 		for (size_t index = 0; index < 2; index++)
 		{
 			CHECK(harness.GetCapture(probes[index]) == firstCaptures[index]);
 			CHECK(FileSystem::Exists(harness.GetAssetPath("Lighting/Room/" + probes[index] + ".hdr")));
-			CHECK_FALSE(FileSystem::Exists(harness.GetAssetPath("Lighting/Room/" + probes[index] + " (1).hdr")));
+			CHECK(FileSystem::Exists(harness.GetAssetPath("Lighting/Room/" + probes[index] + " (1).hdr")));
 		}
 		harness.Run("edit.redo");
+		harness.Save();
 		for (size_t index = 0; index < 2; index++)
 		{
 			CHECK(harness.GetCapture(probes[index]) == FindProbe(second, probes[index])["capture"].get<std::string>());
@@ -382,25 +398,30 @@ TEST_SUITE("GPU.Editor.Lighting")
 		// The probe named twice is baked once.
 		const nlohmann::json third = harness.Bake({ { "entities", { probes[0], probes[0] } } });
 		REQUIRE(third["probes"].size() == 1);
-		CHECK(third["probes"][0]["path"].get<std::string>() == "Lighting/Room/" + probes[0] + ".hdr");
+		// The first name is the trashed file's, which an undo can bring back.
+		CHECK(third["probes"][0]["path"].get<std::string>() == "Lighting/Room/" + probes[0] + " (2).hdr");
 		CHECK(third["probes"][0]["previous"] == skyMap);
-		CHECK(third["probes"][0]["trashed"] == false);
+		CHECK(third["probes"][0]["previousBaked"] == false);
 		CHECK(third["probes"][0]["previousRoomLight"] == skyMap);
-		CHECK(third["probes"][0]["roomLightTrashed"] == false);
+		CHECK(third["probes"][0]["previousRoomLightBaked"] == false);
 		CHECK(third["probes"][0]["roomLight"]["path"] == "Lighting/Room/" + probes[0] + " light.hdr");
+		harness.Save();
 		CHECK(assets.GetMetadata(*UUIDFromJson(skyMap)));
 		const std::optional<std::vector<uint8_t>> kept = FileSystem::ReadBytes(harness.GetAssetPath("Imported/Sky.hdr"));
 		REQUIRE(kept);
 		CHECK(*kept == *sky);
 
-		// The room's light by place goes as the capture does: each bake's to the trash with the next, whatever number its name got.
-		for (const auto& [name, earlier] : { std::pair(" light (1).hdr", " light.hdr"), std::pair(" light.hdr", " light (1).hdr") })
+		// The room's light by place goes as the capture does: each bake's with the save after the next one, whatever number its
+		// name got.
+		for (const auto& [name, earlier] : { std::pair(" light (1).hdr", " light.hdr"), std::pair(" light (2).hdr", " light (1).hdr") })
 		{
 			const std::string light = harness.GetRoomLight(probes[0]);
 			const nlohmann::json again = harness.Bake({ { "entities", { probes[0] } } });
 			CHECK(again["probes"][0]["previousRoomLight"] == light);
-			CHECK(again["probes"][0]["roomLightTrashed"] == true);
+			CHECK(again["probes"][0]["previousRoomLightBaked"] == true);
 			CHECK(again["probes"][0]["roomLight"]["path"] == "Lighting/Room/" + probes[0] + name);
+			CHECK(FileSystem::Exists(harness.GetAssetPath("Lighting/Room/" + probes[0] + earlier)));
+			harness.Save();
 			CHECK_FALSE(FileSystem::Exists(harness.GetAssetPath("Lighting/Room/" + probes[0] + earlier)));
 			CHECK_FALSE(assets.GetMetadata(*UUIDFromJson(light)));
 		}
@@ -510,7 +531,7 @@ TEST_SUITE("GPU.Editor.Lighting")
 
 		// The same bake with the project at Low and at Ultra: the same file, drawn at SceneRendererSpecification::ForBake()'s
 		// quality, so that a bake never depends on a person's settings. Each bake is undone once its file is read, so the next
-		// one sees the scene without the capture (a probe's capture lights what the next bake sees) and writes the same path.
+		// one sees the scene without the capture (a probe's capture lights what the next bake sees).
 		// A bake renderer made to follow the project's quality writes other bytes at both presets.
 		const std::string noCapture = harness.GetCapture(probe);
 		std::vector<std::vector<uint8_t>> captures;
@@ -674,7 +695,7 @@ TEST_SUITE("GPU.Editor.Lighting")
 		const nlohmann::json& entry = FindProbe(baked, probe);
 		CHECK(entry["path"].get<std::string>() == "Lighting/Feature/" + probe + ".hdr");
 		CHECK(entry["previous"] == committed);
-		CHECK(entry["trashed"] == false); // Lighting/Feature/Probe.hdr is not a file a bake made for this probe
+		CHECK(entry["previousBaked"] == false); // Lighting/Feature/Probe.hdr is not a file a bake made for this probe
 		CHECK(harness.GetCapture(probe) == entry["capture"].get<std::string>());
 		CHECK(harness.Context.GetAssetManager()->GetMetadata(*UUIDFromJson(committed)));
 		CHECK(FileSystem::Exists(harness.GetAssetPath("Lighting/Feature/Probe.hdr")));
@@ -682,10 +703,10 @@ TEST_SUITE("GPU.Editor.Lighting")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("lighting.bakeProbes trashes the earlier bake's file also when the saved scene names it, and undo and redo follow")
+	TEST_CASE("lighting.bakeProbes keeps the earlier bake's file while the saved scene names it, and leaving without saving finds it")
 	{
-		// Bake, save, bake again: the scene's file names the first capture until it is saved again, but the probe in memory
-		// names the new one, so the earlier file goes to the trash as the bake promises.
+		// Bake, save, bake again: the scene's file names the first capture until it is saved again, whatever the probe in memory
+		// names. A bake that trashed it left the scene on the disk without its light when the person did not save.
 		Tests::GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		LightingGPUHarness harness;
@@ -708,27 +729,29 @@ TEST_SUITE("GPU.Editor.Lighting")
 		const nlohmann::json second = harness.Bake();
 		const nlohmann::json& entry = FindProbe(second, probe);
 		CHECK(entry["previous"] == first);
-		CHECK(entry["trashed"] == true);
-		CHECK_FALSE(assets.GetMetadata(firstHandle));
-		CHECK_FALSE(FileSystem::Exists(harness.GetAssetPath("Lighting/Hall/" + probe + ".hdr")));
-
-		// Undo restores the earlier file and capture; redo trashes it again although the saved scene still names it.
+		CHECK(entry["previousBaked"] == true);
+		CHECK(assets.GetMetadata(firstHandle));
 		harness.Run("edit.undo");
 		CHECK(harness.GetCapture(probe) == first);
-		CHECK(FileSystem::Exists(harness.GetAssetPath("Lighting/Hall/" + probe + ".hdr")));
 		harness.Run("edit.redo");
 		CHECK(harness.GetCapture(probe) == entry["capture"].get<std::string>());
-		CHECK_FALSE(FileSystem::Exists(harness.GetAssetPath("Lighting/Hall/" + probe + ".hdr")));
-		CHECK(FileSystem::Exists(harness.GetAssetPath("Lighting/Hall/" + probe + " (1).hdr")));
+		for (const char* name : { ".hdr", " (1).hdr" })
+			CHECK(FileSystem::Exists(harness.GetAssetPath("Lighting/Hall/" + probe + name)));
+
+		// Opened again without saving, the scene has its light. The new file stays for the changes kept as recovery data.
+		harness.Run("scene.open", { { "scene", "Scenes/Hall.stscene" }, { "force", true } });
+		CHECK(harness.GetCapture(probe) == first);
+		CHECK(assets.GetMetadata(firstHandle));
+		CHECK(assets.GetMetadata(*UUIDFromJson(entry["capture"])));
 
 		// Another scene that names the earlier capture keeps it: a copy saved with it, then the first scene again.
-		harness.Run("edit.undo");
 		harness.Run("scene.saveAs", { { "path", "Scenes/Copy.stscene" } });
 		harness.Run("scene.open", { { "scene", "Scenes/Hall.stscene" } });
 		REQUIRE(harness.Context.GetSceneHandle() == scene);
 		const nlohmann::json third = harness.Bake();
 		CHECK(FindProbe(third, probe)["previous"] == first);
-		CHECK(FindProbe(third, probe)["trashed"] == false);
+		CHECK(FindProbe(third, probe)["previousBaked"] == true);
+		harness.Save();
 		CHECK(assets.GetMetadata(firstHandle));
 
 		harness.Runner.CancelAll("The test ends");
@@ -1126,31 +1149,37 @@ TEST_SUITE("GPU.Editor.Lighting")
 		const float again = MeasureRoomWalls(harness);
 		CAPTURE(again);
 		CHECK(std::abs(again - fitted) < 0.05f);
-		// The earlier bake's two files went to the trash together, and come back together.
+		// The earlier bake's two files wait for the scene's next save together.
 		const std::string anotherLight = harness.GetRoomLight(probe);
 		CHECK(anotherLight != light);
 		CHECK(FindProbe(more, probe)["roomLight"]["asset"] == anotherLight);
-		CHECK(FindProbe(more, probe)["trashed"] == true);
+		CHECK(FindProbe(more, probe)["previousBaked"] == true);
+		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == 10);
+		harness.Save();
 		CHECK_FALSE(FileSystem::Exists(harness.GetAssetPath("Lighting/Room/" + probe + " light.hdr")));
 		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == 6);
 		harness.Run("edit.undo");
 		CHECK(harness.GetCapture(probe) == baked);
 		CHECK(harness.GetRoomLight(probe) == light);
 		CHECK(FileSystem::Exists(harness.GetAssetPath("Lighting/Room/" + probe + " light.hdr")));
-		// No room any more: a bake leaves it no light by place, the earlier bake's goes with its capture.
+		// No room any more: a bake leaves it no light by place, the earlier bake's goes with its capture once saved.
 		harness.Run("component.set", { { "entity", probe }, { "component", "ReflectionProbe" }, { "values", { { "Room", false } } } });
 		const nlohmann::json unroomed = harness.Bake({ { "entities", { probe } } });
 		CHECK(FindProbe(unroomed, probe)["roomLight"].is_null());
 		CHECK(harness.GetRoomLight(probe) != light);
+		harness.Save();
 		CHECK_FALSE(FileSystem::Exists(harness.GetAssetPath("Lighting/Room/" + probe + " light.hdr")));
 		harness.Run("edit.undo");
 		harness.Run("edit.undo");
 		CHECK(harness.GetRoomLight(probe) == light);
+		CHECK(FileSystem::Exists(harness.GetAssetPath("Lighting/Room/" + probe + " light.hdr")));
 
-		// Undo takes the session back at once (the probes as before it, the files gone), then the fit; redo brings them back.
+		// Undo takes the session back at once (the probes as before it, the files gone once saved), then the fit; redo brings them
+		// back.
 		harness.Run("edit.undo");
 		CHECK(harness.GetCapture(probe) == before);
 		CHECK(harness.Context.GetUndoStack().GetPosition() == steps + 1);
+		harness.Save();
 		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == 0);
 		harness.Run("edit.redo");
 		CHECK(harness.GetCapture(probe) == baked);
@@ -1336,6 +1365,7 @@ TEST_SUITE("GPU.Editor.Lighting")
 
 		harness.Run("edit.undo");
 		CHECK(harness.GetCapture(probe) != baked);
+		harness.Save();
 		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == 0);
 		harness.Run("edit.undo");
 		CHECK_FALSE(harness.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(probe)));

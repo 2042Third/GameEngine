@@ -1,5 +1,4 @@
-#include "Editor/AssetFileAction.h"
-#include "Editor/AssetReferences.h"
+#include "Editor/BakedProbeFiles.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
@@ -436,8 +435,9 @@ namespace Strata
 			state.Stage = BakeStage::Encode;
 		}
 
-		// Once encoded, the staging files, named after the probes, written on an I/O job.
-		std::optional<EditorCommandResult> WriteCaptures(BakeState& state)
+		// Once encoded, the staging files, named after the probes (and, when that name is taken in the project or by a file of an
+		// earlier bake that an undo can bring back, with a number), written on an I/O job.
+		std::optional<EditorCommandResult> WriteCaptures(EditorContext& context, BakeState& state)
 		{
 			for (const BakeProbe& probe : state.Probes)
 			{
@@ -450,11 +450,15 @@ namespace Strata
 					return EditorCommandResult::Fail(fmt::format("Encoding the capture of '{}' failed: {}", probe.Name, probe.File->Error));
 			}
 			std::vector<Ref<BakeFile>> files;
+			const auto stage = [&](const std::string& stem)
+			{
+				return state.StagingDirectory / FileSystem::FromUTF8(context.GetBakedProbeFiles().MakeName(state.TargetDirectory, stem) + ".hdr");
+			};
 			for (BakeProbe& probe : state.Probes)
 			{
-				probe.File->Staging = state.StagingDirectory / FileSystem::FromUTF8(probe.Entity.ToString() + ".hdr");
+				probe.File->Staging = stage(probe.Entity.ToString());
 				if (!probe.File->RoomLightBytes.empty())
-					probe.File->RoomLightStaging = state.StagingDirectory / FileSystem::FromUTF8(probe.Entity.ToString() + c_RoomLightSuffix + ".hdr");
+					probe.File->RoomLightStaging = stage(probe.Entity.ToString() + c_RoomLightSuffix);
 				files.push_back(probe.File);
 			}
 			state.WriteJob = JobSystem::SubmitIO([files, directory = state.StagingDirectory]()
@@ -493,43 +497,23 @@ namespace Strata
 			}
 		}
 
-		// Moves a file an earlier bake made for the probe (IsBakedFileOf) to the trash, as a part of the undo step, once nothing
-		// uses it any more: the open scene counts as it is in memory, which names the new file now (its saved file names the
-		// earlier one until its next save). Any other texture the probe named stays as it is. Whether it went.
-		bool TrashEarlierBake(EditorContext& context, EditorAssetManager& assets, EditorActionGroup& step, const std::string& directory, const UUID& probe,
-			AssetHandle old, const char* suffix)
+		// Whether a file is one an earlier bake made for the probe (IsBakedFileOf), which this bake replaced: it goes to the trash
+		// with the save after which nothing uses it (BakedProbeFiles). Any other texture the probe named stays.
+		bool FollowEarlierBake(EditorContext& context, const EditorAssetManager& assets, const std::string& directory, const UUID& probe, AssetHandle old,
+			const char* suffix)
 		{
-			const std::optional<AssetMetadata> metadata = old.IsValid() ? assets.GetMetadata(old) : std::nullopt;
+			const std::optional<AssetMetadata> metadata = assets.GetMetadata(old);
 			if (!metadata || !IsBakedFileOf(metadata->Path, directory, probe, suffix))
 				return false;
-			std::vector<AssetReferencer> users = AssetReferences::Find(context, AssetReferences::WithSubAssets(context, { old }), {});
-			AssetReferences::IgnoreSavedOpenScene(users);
-			if (!users.empty())
-				return false;
-			TrashedAssets trashed;
-			std::string error;
-			if (!assets.MoveToTrash(metadata->Path, trashed, &error))
-			{
-				ST_WARN("lighting.bakeProbes: the previous '{}' stays: {}", metadata->Path, error);
-				return false;
-			}
-			step.Add(CreateScope<AssetTrashAction>(context, assets, fmt::format("Delete {}", metadata->Path), trashed, false, true));
+			context.GetBakedProbeFiles().Track(old);
 			return true;
 		}
 
 		// The new textures become the probes' Capture and RoomLight (none for a probe that is no room: the light by place would
-		// be the earlier box's), the files earlier bakes made for them go to the trash when nothing else uses them: one undo step
-		// (a bake until settled's too: only its last bake reaches the project).
+		// be the earlier box's): one undo step of the scene (a bake until settled's too: only its last bake reaches the project).
+		// No file goes with the step: the scene on the disk names the earlier ones until it is saved (BakedProbeFiles).
 		EditorCommandResult ApplyBake(EditorContext& context, BakeState& state, Scene& scene, EditorAssetManager& assets)
 		{
-			Scope<EditorActionGroup> step = CreateScope<EditorActionGroup>("Bake Reflection Probes");
-			for (const BakeProbe& probe : state.Probes)
-			{
-				step->Add(CreateScope<AssetCreateAction>(assets, fmt::format("Create {}", probe.Path), probe.Capture, probe.Path));
-				if (probe.RoomLight.IsValid())
-					step->Add(CreateScope<AssetCreateAction>(assets, fmt::format("Create {}", probe.RoomLightPath), probe.RoomLight, probe.RoomLightPath));
-			}
-
 			SceneEditTransaction transaction(scene, "Bake Reflection Probes", {});
 			std::vector<AssetHandle> previous(state.Probes.size(), UUID::Null());
 			std::vector<AssetHandle> previousLights(state.Probes.size(), UUID::Null());
@@ -538,7 +522,7 @@ namespace Strata
 				const BakeProbe& probe = state.Probes[index];
 				Entity entity = scene.GetEntityByUUID(probe.Entity);
 				if (!entity || !entity.HasComponent<ReflectionProbeComponent>())
-					continue; // Deleted while it baked: its file stays, as any imported texture
+					continue; // Deleted while it baked: the next save finds its files unused
 				transaction.Track(probe.Entity);
 				ReflectionProbeComponent& component = entity.GetComponent<ReflectionProbeComponent>();
 				previous[index] = component.Capture;
@@ -547,31 +531,31 @@ namespace Strata
 				component.RoomLight = probe.RoomLight;
 				entity.MarkModified<ReflectionProbeComponent>();
 			}
-			context.UpdatePrefabOverrides(transaction);
-			step->Add(transaction.TakeAction());
+			context.CommitEdit(transaction);
 
 			nlohmann::json probes = nlohmann::json::array();
 			for (size_t index = 0; index < state.Probes.size(); index++)
 			{
 				const BakeProbe& probe = state.Probes[index];
+				context.GetBakedProbeFiles().Track(probe.Capture);
+				context.GetBakedProbeFiles().Track(probe.RoomLight);
 				nlohmann::json entry = { { "entity", UUIDToJson(probe.Entity) }, { "name", probe.Name }, { "capture", UUIDToJson(probe.Capture) },
-					{ "path", probe.Path }, { "roomLight", nullptr }, { "complete", probe.Complete }, { "previous", nullptr }, { "trashed", false },
-					{ "previousRoomLight", nullptr }, { "roomLightTrashed", false } };
+					{ "path", probe.Path }, { "roomLight", nullptr }, { "complete", probe.Complete }, { "previous", nullptr }, { "previousBaked", false },
+					{ "previousRoomLight", nullptr }, { "previousRoomLightBaked", false } };
 				if (probe.RoomLight.IsValid())
 					entry["roomLight"] = { { "asset", UUIDToJson(probe.RoomLight) }, { "path", probe.RoomLightPath } };
 				if (previousLights[index].IsValid() && assets.GetMetadata(previousLights[index]))
 				{
 					entry["previousRoomLight"] = UUIDToJson(previousLights[index]);
-					entry["roomLightTrashed"] = TrashEarlierBake(context, assets, *step, state.TargetDirectory, probe.Entity, previousLights[index], c_RoomLightSuffix);
+					entry["previousRoomLightBaked"] = FollowEarlierBake(context, assets, state.TargetDirectory, probe.Entity, previousLights[index], c_RoomLightSuffix);
 				}
 				if (previous[index].IsValid() && assets.GetMetadata(previous[index]))
 				{
 					entry["previous"] = UUIDToJson(previous[index]);
-					entry["trashed"] = TrashEarlierBake(context, assets, *step, state.TargetDirectory, probe.Entity, previous[index], "");
+					entry["previousBaked"] = FollowEarlierBake(context, assets, state.TargetDirectory, probe.Entity, previous[index], "");
 				}
 				probes.push_back(std::move(entry));
 			}
-			context.GetUndoStack().Record(std::move(step));
 			return EditorCommandResult::Ok({ { "directory", state.TargetDirectory }, { "probes", std::move(probes) } });
 		}
 
@@ -602,7 +586,7 @@ namespace Strata
 						EncodeCaptures(state);
 					return std::nullopt;
 				case BakeStage::Encode:
-					return WriteCaptures(state);
+					return WriteCaptures(context, state);
 				case BakeStage::Write:
 				{
 					if (!state.WriteJob.IsComplete())
@@ -1532,10 +1516,11 @@ namespace Strata
 			"the probes' current captures, its own included, so every further bake adds a bounce) into a new equirectangular HDR texture, "
 			"Assets/Lighting/<scene>/<probe id>.hdr (' (n)' added when the name is taken), and sets the probe's Capture to it. A probe with "
 			"Room and BoxProjection on also gets its room's light by place, <probe id> light.hdr, set as its RoomLight: each wall is lit for "
-			"where it stands instead of every wall like the room's middle; bake again after moving or resizing the box. The files "
-			"an earlier bake made for the probe go to the trash once nothing else uses them (the open scene as it is in memory, even while its "
-			"saved file still names them); any other texture Capture or RoomLight named stays. One undo "
-			"step for the files and the captures. With untilSettled it bakes again and again, each bake showing the probes with the captures "
+			"where it stands instead of every wall like the room's middle; bake again after moving or resizing the box. No file "
+			"goes away with a bake: the saved scene names the earlier ones, so leaving without saving keeps it whole. Once the scene is "
+			"saved, files that bakes made for a probe and nothing uses any more go to the trash, and undoing past that save brings them "
+			"back; any other texture Capture or RoomLight named stays. One undo step for the captures. "
+			"With untilSettled it bakes again and again, each bake showing the probes with the captures "
 			"of the bake before (black for the first), until no probe's capture changes by 1% or more from the bake before (each part of "
 			"the picture compared with its own brightness; at least two bakes, at most twelve; a fitted room settles in three to eight, paler ones later), so "
 			"the light settles from below whatever the probes showed before. Only the last bake's captures are written into the project, in "
@@ -1543,7 +1528,8 @@ namespace Strata
 			"(lighting.fitProbe). Answers once the textures are imported (a few frames a bake; the editor keeps running). Needs a GPU; "
 			"refused while playing (it renders and writes from the edited scene) and for a probe a running bake holds. Returns {directory, "
 			"probes: [{entity, name, capture, path, roomLight (null, or {asset, path}), complete (false when something it sees was still loading after two minutes), previous "
-			"(the capture before, or null), trashed (whether its file went to the trash), previousRoomLight and roomLightTrashed (the same for the "
+			"(the capture before, or null), previousBaked (whether an earlier bake made that one: it then goes to the trash with the save "
+			"after which nothing uses it), previousRoomLight and previousRoomLightBaked (the same for the "
 			"RoomLight before: a bake with Room or BoxProjection off clears RoomLight)}]}, with untilSettled also bakes (how many), settled (false: twelve bakes still changed "
 			"the captures, with a warning) and changes (from the second bake on, the largest change of a capture from the bake before, "
 			"0.01 being 1%).",
@@ -1566,7 +1552,7 @@ namespace Strata
 				std::vector<Entity> entities;
 				if (arguments.Has("entities"))
 				{
-					// A probe named twice is baked once (twice would import its capture twice and trash the first copy in the step).
+					// A probe named twice is baked once (twice would import its capture twice, and nothing would use the first copy).
 					std::unordered_set<UUID> named;
 					for (const Entity entity : arguments.GetEntities(*scene, "entities"))
 					{

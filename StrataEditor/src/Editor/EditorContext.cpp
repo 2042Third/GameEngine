@@ -1,5 +1,6 @@
 #include "Editor/EditorContext.h"
 
+#include "Editor/BakedProbeFiles.h"
 #include "Editor/Blender/BlenderBridge.h"
 #include "Editor/Blender/BlenderJob.h"
 #include "Editor/Blender/BlenderProgram.h"
@@ -151,7 +152,8 @@ namespace Strata
 
 	EditorContext::EditorContext(const EditorContextSpecification& specification)
 		: m_Specification(specification), m_EditScene(CreateRef<Scene>()), m_Journal(CreateRef<CommandJournal>()),
-		  m_Recovery(CreateScope<SceneRecovery>()), m_ProjectThumbnail(CreateScope<ProjectThumbnail>()),
+		  m_Recovery(CreateScope<SceneRecovery>()), m_BakedProbes(CreateScope<BakedProbeFiles>(*this)),
+		  m_ProjectThumbnail(CreateScope<ProjectThumbnail>()),
 		  m_Preferences(CreateScope<EditorPreferences>(GetSettingsRegistry(), specification.PreferencesFile, specification.EditorSettingsFile,
 			  [this](const std::string& error) { OnPreferencesWritten(error); })),
 		  m_ExternalEditor(CreateScope<ExternalEditorLauncher>(*m_Preferences)),
@@ -185,6 +187,7 @@ namespace Strata
 		// The recovery journal follows every step the undo stack applies; recovery files apply only to scenes the project
 		// still has, which scans find by their handles wherever they moved.
 		m_UndoStack.AddObserver(m_Recovery.get());
+		m_UndoStack.AddObserver(m_BakedProbes.get());
 		m_Recovery->BeginScene(*m_EditScene, UUID::Null(), {}, {});
 		CreateAnimationPreview();
 		m_VFXPreview = CreateScope<VFXPreview>(*m_EditScene);
@@ -843,6 +846,7 @@ namespace Strata
 		const DiscardOutcome discarded = m_Recovery->EndScene(*m_EditScene, IsSceneModified(), &lostReason);
 		if (discarded != DiscardOutcome::Unmodified && notice != DiscardNotice::None)
 			NotifyDiscardedChanges(m_EditScene->GetName(), discarded, lostReason, notice);
+		m_BakedProbes->OnSceneGoes(true);
 		// The scene that goes keeps its view for when it opens again, and its hidden and locked entities that still exist.
 		m_Viewport.StoreSceneCamera(m_SceneHandle);
 		if (!m_World)
@@ -1316,6 +1320,7 @@ namespace Strata
 			return;
 		}
 		m_UndoStack.MarkSaved(status.SavePoint);
+		m_BakedProbes->OnSceneSaved();
 		// The project's picture shows its scenes, not a prefab of prefab edit mode.
 		if (m_AssetManager && m_AssetManager->GetAssetType(handle) == AssetType::Scene)
 			OnSceneSaved();
@@ -1486,6 +1491,7 @@ namespace Strata
 	void EditorContext::MarkWorldSaved(const UndoStack::SavePoint& savePoint, AssetHandle handle, const RecoverySaveToken& token, std::string baseHash)
 	{
 		m_UndoStack.MarkSaved(savePoint);
+		m_BakedProbes->OnSceneSaved();
 		OnSceneSaved();
 		const auto [sceneFile, scenePath] = GetSceneFile(handle);
 		m_Recovery->OnSaved(handle, sceneFile, scenePath, std::move(baseHash), token, *m_EditScene, IsSceneModified());
@@ -3070,6 +3076,7 @@ namespace Strata
 		}
 		// Saves written in the background are published (and their completions run) between frames.
 		m_DocumentSaver.Update();
+		m_BakedProbes->Update();
 		m_ModelClipEdits->Update(*this);
 		if (m_ProjectFileWriter)
 			m_ProjectFileWriter->Update();
