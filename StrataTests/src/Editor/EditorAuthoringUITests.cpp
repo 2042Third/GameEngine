@@ -932,9 +932,11 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(CreateTemporaryDirectory("InspectorOverridesMenu") / "Game") }, { "name", "Game" } });
 		const UUID lamp = editor.Create("Lamp", { { "components", { { "PointLight", { { "Intensity", 2.0 } } } } } });
 		editor.Create("Bulb", { { "parent", UUIDToJson(lamp) }, { "components", { { "PointLight", { { "Intensity", 3.0 } } } } } });
+		editor.Create("Shade", { { "parent", UUIDToJson(lamp) } });
 		editor.Run("prefab.create", { { "entities", { UUIDToJson(lamp) } }, { "path", "Prefabs/Lamp.stprefab" } });
 		const UUID instance = *UUIDFromJson(editor.Run("prefab.instantiate", { { "prefab", "Prefabs/Lamp.stprefab" } })["id"]);
 		const UUID bulb = editor.Get(instance).GetChildren().front().GetUUID();
+		const UUID shade = editor.Get(instance).GetChildren().back().GetUUID();
 		editor.Run("component.set", { { "entity", UUIDToJson(instance) }, { "component", "PointLight" }, { "values", { { "Intensity", 7.0 } } } });
 		editor.Run("component.set", { { "entity", UUIDToJson(bulb) }, { "component", "PointLight" }, { "values", { { "Intensity", 8.0 } } } });
 		editor.Run("selection.set", { { "entities", { UUIDToJson(bulb) } } });
@@ -966,6 +968,27 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		REQUIRE(UI::ItemProbe::Find("Inspector.Prefab.Overrides").has_value());
 		CHECK(UI::ItemProbe::Find("Inspector.Prefab.Overrides")->Text == "Overrides (0)");
 		CHECK(UI::ItemProbe::Find("Inspector.PointLight.Intensity.Label")->Color == 0);
+
+		// Without a difference there is nothing to revert. A part put below another one is no override, and Revert All puts it back.
+		const auto openMenu = [&editor]
+		{
+			editor.Pause();
+			REQUIRE(editor.Click("Inspector.Prefab.Overrides"));
+			editor.Frames(2);
+			REQUIRE(UI::ItemProbe::Find("Inspector.Prefab.RevertAll").has_value());
+		};
+		openMenu();
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.Prefab.RevertAll")->Enabled);
+		editor.Press(ImGuiKey_Escape);
+		editor.Run("entity.setParent", { { "entity", UUIDToJson(shade) }, { "parent", UUIDToJson(bulb) } });
+		editor.Run("selection.set", { { "entities", { UUIDToJson(instance) } } });
+		editor.Frames(3);
+		REQUIRE(editor.Get(instance).GetComponent<PrefabInstanceComponent>().Overrides.empty());
+		openMenu();
+		REQUIRE(UI::ItemProbe::Find("Inspector.Prefab.RevertAll")->Enabled);
+		REQUIRE(editor.Click("Inspector.Prefab.RevertAll"));
+		editor.Frames(2);
+		CHECK(editor.Get(shade).GetParent().GetUUID() == instance);
 	}
 
 	TEST_CASE("An instance's overridden script fields are marked, and revert from their label's menu")

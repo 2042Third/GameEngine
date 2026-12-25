@@ -8,6 +8,7 @@
 		"ImportLights": true,
 		"ImportMaterials": true,
 		"IncludeNodes": "",
+		"KeepPartNumbers": true,
 		"LODCount": 3,
 		"MaxTextureSize": 0,
 		"OptimizeMeshes": true,

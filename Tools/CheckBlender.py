@@ -27,6 +27,7 @@ import sys
 import tempfile
 import time
 import traceback
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "Blender")
@@ -1038,6 +1039,65 @@ def case_other_rest(bench, model, prepared):
     return "%d clips within %.4f units, and a new one with two keyed joints" % (compared, worst[0] * model.height())
 
 
+def artist_through(bpy, strata_blender, armature, job, Quaternion):
+    """File > Import and File > Export with the settings Blender starts with, except those of `import`."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=job["model"], **job.get("import", {}))
+    bpy.ops.export_scene.gltf(filepath=job["target"][:-6] + ".glb", export_format="GLB")
+
+
+def case_names(bench, model, prepared):
+    """Strata finds the parts of a file that was exported over by their names (PartNumbers): Blender numbers those that share one in the order of
+    the file (Leaf, Leaf.001, Leaf.002), and strips nothing but the extension from an image's."""
+    names, sizes = ["Torso", "Leaf", "Leaf", "Hand", "Leaf"], {}
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    images = ["Material.001_baseColor.png", "Wood.Normal.png"]
+    for shade, image in enumerate(images):
+        with open(bench.path("names/" + image), "wb") as file:
+            file.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(bytes([0, 90 * shade, 80, 80])))
+                + chunk(b"IEND", b""))
+    corners = [struct.pack("<9f", 0, 0, 0, part + 1, 0, 0, 0, part + 1, 0) for part in range(len(names))]
+    document = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": list(range(len(names)))}],
+        "nodes": [{"name": name, "mesh": part, "translation": [part, 0, 0]} for part, name in enumerate(names)],
+        "meshes": [{"name": name, "primitives": [{"attributes": {"POSITION": part}, "material": part % 2}]} for part, name in enumerate(names)],
+        "materials": [{"name": "Grey", "pbrMetallicRoughness": {"baseColorTexture": {"index": index}}} for index in range(2)],
+        "textures": [{"source": index} for index in range(2)], "images": [{"uri": image} for image in images],
+        "accessors": [{"bufferView": 0, "byteOffset": 36 * part, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [part + 1, part + 1, 0]}
+            for part in range(len(names))], "bufferViews": [{"buffer": 0, "byteLength": 36 * len(names)}], "buffers": [{"byteLength": 36 * len(names), "uri": "names.bin"}]}
+    with open(bench.path("names/names.bin"), "wb") as file:
+        file.write(b"".join(corners))
+    with open(bench.path("names/names.gltf"), "w", encoding="utf-8") as file:
+        json.dump(document, file)
+    _, target = bench.artist("through", prepared["file"], "names-through", model=bench.path("names/names.gltf"), save=False)
+    other = strata_gltf.Model(target[:-6] + ".glb").json
+    size = lambda mesh: round(other["accessors"][mesh["primitives"][0]["attributes"]["POSITION"]]["max"][0])
+    wanted = {"Torso": 1, "Leaf": 2, "Leaf.001": 3, "Hand": 4, "Leaf.002": 5}
+    found = {mesh["name"]: size(mesh) for mesh in other["meshes"]}
+    expect(found == wanted, "meshes %s" % found)
+    found = {node["name"]: round(node.get("translation", [0])[0]) + 1 for node in other["nodes"]}
+    expect(found == wanted, "nodes %s" % found)
+    expect(sorted(material["name"] for material in other["materials"]) == ["Grey", "Grey.001"], "materials %s" % other["materials"])
+    expect(sorted(image["name"] for image in other["images"]) == ["Material.001_baseColor", "Wood.Normal"], "images %s" % other["images"])
+    return "copies in the file's order, image names with their dots"
+
+
+def case_rest_pose(bench, model, prepared):
+    """The robot exported over itself: its joints come back elsewhere in the rest pose (which Strata warns of, RestPoseCheck), and where they
+    were when Guess Original Bind Pose is off. Its parts keep their names either way."""
+    farthest, own = {}, model.places()
+    named = {name: node for name, node in model.named_nodes().items() if node in model.joints}
+    for name, options in (("guessed", {}), ("kept", {"guess_original_bind_pose": False})):
+        _, target = bench.artist("through", prepared["file"], "rest-" + name, model=ROBOT, save=False, **{"import": options})
+        other = strata_gltf.Model(target[:-6] + ".glb")
+        places, nodes = other.places(), other.named_nodes()
+        expect(all(joint in nodes for joint in named), "joints are missing: %s" % sorted(set(named) - set(nodes)))
+        farthest[name] = max(math.dist(own[node], places[nodes[joint]]) for joint, node in named.items()) / model.height()
+        missing = {mesh["name"] for mesh in model.json["meshes"]} - {mesh["name"] for mesh in other.json["meshes"]}
+        expect(not missing, "meshes without their names: %s" % sorted(missing))
+    expect(farthest["guessed"] > 0.05 and farthest["kept"] < 0.001, "%s" % farthest)
+    return "joints up to %.2f of the height away with the import's guess, %.5f without" % (farthest["guessed"], farthest["kept"])
+
+
 def case_without_bones(bench, model, prepared):
     refused = bench.prepare(CHEST, "chest").get("refused", "")
     expect("no bones" in refused, refused or "not refused")
@@ -1137,7 +1197,7 @@ def case_more(bench, model, prepared):
 
 CASES = [case_parts, case_nothing_changed, case_shipped_clips, case_edits, case_controls, case_rate, case_uneven_rate, case_late_clip, case_muted, case_hidden, case_runs_nothing,
     case_angles, case_leg_off, case_numbers, case_deleted, case_crossed_names, case_damaged_model, case_drivers, case_skeleton, case_other_rest, case_without_bones,
-    case_other_animal, case_session, case_spread, case_more]
+    case_other_animal, case_names, case_rest_pose, case_session, case_spread, case_more]
 
 
 def check_model(bench, path):

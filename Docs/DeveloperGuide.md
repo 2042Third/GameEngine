@@ -2073,6 +2073,32 @@ registration (and the tests'), and any a module registers. They hold for every p
   a form that comes out the same is neither written nor reloaded, so a model whose clips changed keeps its meshes and
   textures on the GPU. An import that is asked for (`ReimportAsset*`) writes and reloads everything. Importers must
   therefore be deterministic: the same input makes the same bytes.
+- **Part numbers** (`Asset/PartNumbers`, `Asset.PartNumbers`): a model's meshes, materials, images and nodes are known by numbers
+  ("Mesh/3", "Node/3": the keys their handles derive from), which are their places in the file the model was first imported
+  from. Another export may list the same parts in another order, so every import numbers them by name: from the `.meta`'s
+  `PartNumbers`, else from the names the last import noted (`ImportResult::Details`, kept in the import record). Copies are
+  matched by order ("Leaf", "Leaf", or Blender's "Leaf.001"), a new name where nothing moved is a renamed part, and new parts
+  get numbers after all known ones, also those of parts that are gone. A `.meta` without the list means the file's order, on
+  every machine, so the import's job writes it (every kind, with the parts that are gone) when it publishes the first import
+  whose names or order are not the last one's, and it stays from then on, also when the first file is back: a machine that did
+  not import every version could not tell otherwise. The record notes what the import left in the `.meta`
+  (`MetaPartNumbers` where it could not be written). Another list there, or none any more, came from version control
+  (`ImportContext::PartNumbersPulled`): it counts before what this machine knows, none being the file's order, with a warning
+  when known parts get other numbers. An importer that makes keys from
+  places in its source does it this way (`AssetImporter::KeepsPartNumbers`); keys of its own go through `m_Parts->Get`, never
+  the file's index. `.meta` files are written only through `WriteAssetMeta` and `WriteAssetMetaPartNumbers`, which keep each
+  other's part. A record from before the names were noted may be of a file already damaged: then its Blender exporter is
+  remembered (`Origin`), and a file by another program or an older exporter starts the numbers over (the original is back),
+  with a warning when known parts get other numbers.
+  Not covered: the skins of a mesh that several skins draw ("Mesh/3/Skin/1"), clips that share a name, and a part renamed in
+  an export that also reorders the file (it is a new part).
+- **Rest poses** (`Asset/RestPoseCheck`, `Asset.RestPoseCheck`): importing a model into Blender can guess a new rest pose, and
+  exporting it over its file then breaks every clip. The import record keeps where the joints were and which clips there
+  were; a file by Blender whose joints stand differently towards each other (not the whole moved, turned or scaled) and
+  more than half of whose clips play differently than the ones stored last warns, naming Blender's import option. The
+  noted pose stays the old one until it is back or the import of the unchanged file is asked for again
+  (`ImportContext::SameFileRequested`: Reimport and `asset.reimport`, never an import that only replaces one that was
+  asked for). Without clips to compare, only a file by Blender in the place of another program's warns.
 - **Clips beside a model** (`Asset/ModelClipFiles.h`, `GltfImporter`): `<model file>.stkeys` holds what was made for a
   model outside its own file: keys from Blender (a small `.glb` per clip), mirrored clips, names given in Strata, and which
   versions were removed. It cannot be made again from the model, so it is committed with it. A clip has three names: `Key`
@@ -4956,6 +4982,13 @@ editor, previewed in the Scene view while the scene is edited.
   gives a remade instance whose content hash came out unchanged its new version after the step (otherwise within it, so
   redo gives it back). Opening a scene records a step (and marks it unsaved) only when a prefab's change reaches an
   instance's values (`Editor.Prefab`: "now stores a field", "without a field", "changes one part").
+  Entities the prefab moved below another parent move in its instances too (`PrefabOverrides::Propagate`): each that still
+  stands where the previous version had it, with its children, before what the prefab removed goes. The undo step tracks every
+  child of the parents whose lists change before the first move, since undo places by the index an entity had. When the previous
+  version is not known (`CatchUp`), nothing tells the prefab's move from the instance's own: every entity stays where it is (for
+  a model with a message in the log), unless the model's ids name other parts than they did (`PrefabOverrides::IsRenumbered`: a
+  file exported over by a version that numbered by the file's order), where nothing else would fit together (`Editor.Prefab`:
+  "whole again", "What a person moved").
   `PrefabInstances::Compare` (`prefab.status`'s `modified`, the Hierarchy's mark) judges as override lists do: a property
   the prefab's document lacks that the instance holds at its default (`PrefabInstances::IsDefaultValue`) is no difference.
   Several actions that form one step go into an `EditorActionGroup`.
@@ -6893,9 +6926,10 @@ that changed. The person's side is [AnimateInBlender.md](Manual/AnimateInBlender
   [--blender <another>]` with the oldest and the newest one: it prepares the Third-Person robot, edits it as a person
   would, exports, and compares every joint of every clip (0.005 units at most), with a root that deforms nothing, a
   changed frame rate, a lost `.blend`, the clips the sample ships beside the robot, a locked or hidden rig, crossed names, a file
-  that brings scripts, changed bones
-  and a newer file among its cases. About 30 seconds for each Blender (`--only <case>` runs one). No test runs it (tests
-  depend on no program outside the build), and never on the person's own Blender: use a portable download with
+  that brings scripts, changed bones, what an export does to the names and the rest pose of a model (part numbers and the
+  rest pose warning rely on it) and a newer file among its cases. About 30 seconds for each Blender (`--only <case>` runs
+  one). No test runs it (tests depend on no program outside the build), and never on the person's own Blender: use a
+  portable download with
   `BLENDER_USER_RESOURCES` elsewhere, as the tool does. What `strata_session.py` draws needs a window: `python
   Tools/CheckBlender.py window --blender <blender> [--scale <x>] [--size <w>x<h>] [--keep <folder>]` (under the GPU
   lock, 12 seconds) opens one, drags a foot with the mouse, saves, spreads and switches clips, and checks the tab, the
