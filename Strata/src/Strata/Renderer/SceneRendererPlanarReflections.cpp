@@ -146,8 +146,8 @@ namespace Strata
 
 	bool SceneRenderer::EnsurePlanarViews(uint32_t count, bool decals)
 	{
-		// Renderers of single images need theirs in this frame. The others spread the work: a renderer in one frame, its targets and
-		// its first picture in the next, its pipelines compiled on workers.
+		// Renderers of single images need theirs in this frame. The others spread the work: a renderer in one frame, its targets in the
+		// next, its first picture in the one after, its pipelines compiled on workers.
 		const bool atOnce = !m_Specification.SpreadLightingUpdates;
 		const SceneRenderer* made = nullptr;
 		while (m_PlanarViews.size() < count)
@@ -168,6 +168,8 @@ namespace Strata
 				continue;
 			const glm::uvec2 size = PlanarReflectionOrder::GetViewSize(m_ViewportSize, m_Specification.GetPlanarReflectionScale());
 			view.Renderer->SetViewportSize(size.x, size.y);
+			if (!atOnce && view.Renderer->GetRenderCount() == 0)
+				view.MadeRender = m_RenderCount + 1;
 		}
 		// What its pipelines with motion vectors draw into; a failure is reported by the view that draws without.
 		if (m_MotionFrame)
@@ -194,6 +196,11 @@ namespace Strata
 			m_PlanarPipelinesReady = m_PlanarPipelinesReady || ready; // The first decal of a scene does not take its mirrors away
 		}
 		return m_PlanarPipelinesReady || atOnce;
+	}
+
+	bool SceneRenderer::CanDrawPlanarView(const PlanarView& view) const
+	{
+		return view.Renderer->GetViewportSize().x > 0 && view.MadeRender != m_RenderCount + 1;
 	}
 
 	void SceneRenderer::RetirePlanarViews(size_t kept)
@@ -241,8 +248,8 @@ namespace Strata
 		PlanarView* free = nullptr;
 		for (PlanarView& view : m_PlanarViews)
 		{
-			if (view.Renderer->GetViewportSize().x == 0)
-				continue; // Made in this frame: its targets come in the next
+			if (!CanDrawPlanarView(view))
+				continue;
 			if (view.Entity == entity)
 				return &view;
 			// A plane keeps its view while nothing else needs it, so that one that comes back finds its shadows and history. Of those
@@ -571,8 +578,8 @@ namespace Strata
 			if (planarView.Renderer->GetRenderCount() > 0 || !m_Specification.SpreadLightingUpdates)
 				continue;
 			m_PlanarReflectionsReady = false;
-			if (planarView.Renderer->GetViewportSize().x == 0)
-				continue; // In the next frame, with its targets
+			if (!CanDrawPlanarView(planarView))
+				continue; // In one of the next frames
 			for (size_t index = 0; index < m_PlanarReflections.size(); index++)
 			{
 				PlanarReflection unseen = m_PlanarReflections[index];

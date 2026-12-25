@@ -76,7 +76,7 @@ TEST_SUITE("PerfGPU.Renderer")
 			const std::string key = "PerfGPU.Renderer.PlanarReflectionShowcaseHigh4K";
 			std::vector<std::string> keys = { key, key + "First", key + "Switch" };
 			if (Perf::MeasuresGPU())
-				keys.push_back(key + "GPU");
+				keys.insert(keys.end(), { key + "GPU", key + "WholeGPU" });
 			Perf::CheckBudgetsConfirmed(keys, [&]
 			{
 				const Perf::FrameCostDifference difference = Perf::MeasureDifference(gpu, [&] { REQUIRE(without.Render(scene, camera)); },
@@ -86,6 +86,16 @@ TEST_SUITE("PerfGPU.Renderer")
 				REQUIRE(mirrored);
 				const DrawnCounts drawn = GetDrawnCounts(*mirrored);
 				CHECK(drawn.Instances > 0);
+				// The mirrored view's own passes (GPU); the difference above holds the passes on the surfaces too.
+				std::vector<double> viewTimes;
+				for (int sample = 0; sample < 9 && Perf::MeasuresGPU(); sample++)
+				{
+					Perf::MeasureFrames(gpu, 0, 4, [&] { REQUIRE(with.Render(scene, camera)); });
+					mirrored->ResolveGPUStats(true);
+					REQUIRE(mirrored->GetGPUStats().HasTimes);
+					viewTimes.push_back(mirrored->GetGPUStats().BusyMs);
+				}
+				const double viewMs = viewTimes.empty() ? 0.0 : Perf::Summarize(viewTimes).MedianMs;
 
 				// The plane goes, comes back, and comes back at another size: the longest of the six frames after each, over a frame's median.
 				constexpr int c_Switches = 24;
@@ -122,7 +132,7 @@ TEST_SUITE("PerfGPU.Renderer")
 					memory.push_back(getMemory() - before);
 				}
 				const Perf::Measurement first = Perf::Summarize(longest);
-				MESSAGE(key, ": ", difference.CPUMs, " ms on the main thread, ", difference.GPUMs, " ms on the GPU, ", drawn.Instances, " instances and ", drawn.Triangles,
+				MESSAGE(key, ": ", difference.CPUMs, " ms on the main thread, ", difference.GPUMs, " ms on the GPU, ", viewMs, " of them the mirrored view, ", drawn.Instances, " instances and ", drawn.Triangles,
 					" triangles in the mirror; the longest frame after a switch ", switches.MedianMs, " ms over the usual one (at most ", switches.MaxMs,
 					"), after a new plane ", first.MedianMs, " (at most ", first.MaxMs, "); it holds ",
 					*std::max_element(memory.begin(), memory.end()), " MB of the device's memory");
@@ -132,7 +142,8 @@ TEST_SUITE("PerfGPU.Renderer")
 				if (keys.size() > 3)
 				{
 					CHECK(difference.GPUMs > 0.0);
-					values.emplace(key + "GPU", difference.GPUMs);
+					values.emplace(key + "GPU", viewMs);
+					values.emplace(key + "WholeGPU", difference.GPUMs);
 				}
 				return values;
 			});

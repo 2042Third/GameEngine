@@ -227,10 +227,15 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Views")
 		CHECK(FindReflection(renderer, corridor.Left).State == PlanarState::NoArea);
 		CHECK(FindReflection(renderer, corridor.Right).State == PlanarState::Drawn);
 
-		// With one it gets a view: its renderer in this frame, its targets and picture in the next. The other mirror shows meanwhile.
+		// With one it gets a view: its renderer in this frame, its targets in the next, its picture in the one after, so that no frame
+		// makes all of it. The other mirror shows meanwhile.
 		corridor.Left.GetComponent<PlanarReflectionComponent>().Size = size;
 		REQUIRE(renderer.Render(scene, corridor.Camera, nullptr, options));
 		CHECK(renderer.GetStats().PlanarViews == 2);
+		CHECK(!renderer.ArePlanarReflectionsReady());
+		CHECK(FindReflection(renderer, corridor.Left).State == PlanarState::Preparing);
+		CHECK(FindReflection(renderer, corridor.Right).State == PlanarState::Drawn);
+		REQUIRE(renderer.Render(scene, corridor.Camera, nullptr, options));
 		CHECK(!renderer.ArePlanarReflectionsReady());
 		CHECK(FindReflection(renderer, corridor.Left).State == PlanarState::Preparing);
 		CHECK(FindReflection(renderer, corridor.Right).State == PlanarState::Drawn);

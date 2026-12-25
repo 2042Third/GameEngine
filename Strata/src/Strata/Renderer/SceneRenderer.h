@@ -2502,6 +2502,7 @@ namespace Strata
 			Scope<SceneRenderer> Renderer;
 			entt::entity Entity = entt::null;
 			uint64_t DrawnRender = 0; // This renderer's GetRenderCount after the latest frame it was drawn for
+			uint64_t MadeRender = 0;  // And after the frame that made its targets for its first picture, which the next frame draws
 			float Weight = 1.0f;      // The part of the plane's Fade that goes by time
 			PlanarReflectionOrder::Plane Plane; // Where the plane was in that frame
 		};
@@ -2565,6 +2566,8 @@ namespace Strata
 		// Has renderers for `count` planes made (one a frame) and their pipelines compiled; true once planes can be drawn.
 		// `decals`: the scene has some.
 		bool EnsurePlanarViews(uint32_t count, bool decals);
+		// Whether a view can draw in this frame: it has targets, and not only just for its first picture.
+		bool CanDrawPlanarView(const PlanarView& view) const;
 		// Has what a mirrored view draws with where this renderer draws with `key` compiled; true once it is there.
 		bool PrepareMirroredPipeline(const PipelineKey& key);
 		// The view of a plane, or one no plane of `shown` holds, of `size` texels if one is; null while every view is taken.

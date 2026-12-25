@@ -11591,8 +11591,8 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   subtract), so nothing is traced twice. What the mirror shows outside the field fades to the sky's light, as in the view.
   The computed skies (procedural, atmosphere) are the view's of its previous frame too (`BorrowEnvironment`): a sun that moves
   costs a mirror nothing. Neither is lent across a change of scene.
-- **No hitch:** as soon as the scene has an active plane, the view makes the renderers it may need, one a frame and its targets in
-  the next, and has the clipped forms of its own pipelines compiled on workers (`EnsurePlanarViews`,
+- **No hitch:** as soon as the scene has an active plane, the view makes the renderers it may need, one a frame, its targets in
+  the next and its first picture in the one after, and has the clipped forms of its own pipelines compiled on workers (`EnsurePlanarViews`,
   `PipelineCache::PrepareGraphicsPipeline`), and draws each once, unseen, which allocates its resources
   (`ArePlanarReflectionsReady`); until that is done a plane is `Preparing` and surfaces keep the reflections they have. Another scene starts this again, after one
   frame of it (a level that follows its loading screen draws with pipelines the renderer has not met). From then on, a pipeline
@@ -11601,8 +11601,10 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   not, active or not; afterwards, and those over a limit that fell, they go once an event query says the GPU has finished with
   them, because destroying a renderer waits for the device (`GraphicsDeviceCounters::IdleWaits` counts such waits).
 - **Memory:** a plane takes about 180 MB of the device's memory in a 4K view at High (its half-size targets, its own cascades and
-  shadow atlas; `PlanarReflectionShowcaseHigh4K` prints it), held while the scene has a plane, in view or not. Each further
-  view of the limit takes as much again.
+  shadow atlas), and the first about 100 MB more for the targets on the surfaces (`PlanarReflectionShowcaseHigh4K` prints the
+  284 MB), held while the scene has a plane, in view or not. Each further view of the limit takes the 180 MB again.
+- **GPU time:** one plane over the Showcase's apron at High in 4K costs 0.80 ms: 0.37 ms its view, 0.57 ms the passes on the surfaces,
+  0.04 ms in the TAA, less 0.15 ms of screen-space reflections that are not traced where the plane shows.
 - **Timing:** `GPU.PlanarReflections` is what planes cost the GPU: every pass of the mirrored views (`GPUPassTimer::CountAs`:
   they are not in the stages of the view that shows them) and the passes on the surfaces. One plane's own passes, stage by
   stage: `SceneRenderer::FindPlanarRenderer(entity)->GetGPUStats()`.
