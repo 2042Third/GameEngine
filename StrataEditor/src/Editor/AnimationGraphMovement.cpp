@@ -1084,10 +1084,26 @@ namespace Strata
 						continue;
 					for (const AnimationGraphNode& node : m_Data.Graphs[transition.Graph].Nodes)
 					{
-						const bool isSwitch = node.Type == BoolParameterNode::c_TypeName;
-						if (isSwitch || node.Type == TriggerParameterNode::c_TypeName)
-							return fmt::format(": the {} {} starts it", isSwitch ? "switch" : "trigger", GetProperty<std::string>(node.Properties, 0, {}));
+						if (const std::string starter = DescribeStarter(node); !starter.empty())
+							return starter;
 					}
+				}
+				return {};
+			}
+
+			// The same for one node of a transition: a parameter by itself, or tests in one node, as converted graphs have them.
+			static std::string DescribeStarter(const AnimationGraphNode& node)
+			{
+				const auto describe = [](bool isSwitch, const std::string& parameter) { return fmt::format(": the {} {} starts it", isSwitch ? "switch" : "trigger", parameter); };
+				if (node.Type == BoolParameterNode::c_TypeName || node.Type == TriggerParameterNode::c_TypeName)
+					return describe(node.Type == BoolParameterNode::c_TypeName, GetProperty<std::string>(node.Properties, 0, {}));
+				if (node.Type != ParameterConditionsNode::c_TypeName || node.Lists.size() <= ParameterConditionsNode::c_ConditionsList)
+					return {};
+				for (const std::vector<PropertyValue>& condition : node.Lists[ParameterConditionsNode::c_ConditionsList].Items)
+				{
+					const int32_t mode = GetProperty<int32_t>(condition, ParameterConditionsNode::c_ModeField, 0);
+					if (mode == static_cast<int32_t>(ParameterConditionsNode::Mode::True) || mode == static_cast<int32_t>(ParameterConditionsNode::Mode::Set))
+						return describe(mode == static_cast<int32_t>(ParameterConditionsNode::Mode::True), GetProperty<std::string>(condition, ParameterConditionsNode::c_ParameterField, {}));
 				}
 				return {};
 			}

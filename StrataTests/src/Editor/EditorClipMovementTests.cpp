@@ -551,6 +551,16 @@ TEST_SUITE("Editor.ClipMovement")
 		CHECK_FALSE(harness.Context.GetUndoStack().CanUndo());
 	}
 
+	TEST_CASE("A clip that the sample's graph plays already is refused with what starts it there")
+	{
+		RobotHarness harness(true);
+		const nlohmann::json before = harness.GetDocument();
+		const EditorCommandResult refused = harness.Try("animgraph.useClip", { { "controller", c_RobotGraph }, { "clips", nlohmann::json::array({ harness.FindClip("Dance") }) }, { "as", "Staying" } });
+		CHECK_FALSE(refused.Success);
+		CHECK(refused.Error == "The state 'Dance' plays 'Dance' already: the switch Dance starts it");
+		CHECK(harness.GetDocument() == before);
+	}
+
 	TEST_CASE("animgraph.useClip adds to a graph it already converted, and gives a longer stride the place of the walk")
 	{
 		RobotHarness harness;
