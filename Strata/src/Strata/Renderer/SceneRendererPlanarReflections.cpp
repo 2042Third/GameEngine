@@ -169,7 +169,15 @@ namespace Strata
 			const glm::uvec2 size = PlanarReflectionOrder::GetViewSize(m_ViewportSize, m_Specification.GetPlanarReflectionScale());
 			view.Renderer->SetViewportSize(size.x, size.y);
 			if (!atOnce && view.Renderer->GetRenderCount() == 0)
+			{
 				view.MadeRender = m_RenderCount + 1;
+				// Its first picture would make its shadows' targets, its largest; one that could not be made is reported there. Those of a
+				// kind of light this view does not shadow wait until it does.
+				if (m_ShadowMaps[0])
+					view.Renderer->EnsureShadowMap();
+				if (m_LocalShadowAtlas)
+					view.Renderer->EnsureLocalShadowAtlas();
+			}
 		}
 		// What its pipelines with motion vectors draw into; a failure is reported by the view that draws without.
 		if (m_MotionFrame)
