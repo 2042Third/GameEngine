@@ -707,11 +707,15 @@ TEST_SUITE("Editor.ImportSettings")
 		harness.Finish(harness.Start("asset.setImportSettings", { { "asset", asset }, { "settings", { { "Level", 8 } } } }));
 		auto level = [&]() { return harness.Run("asset.info", { { "asset", asset } })["importSettings"]["Level"].get<int>(); };
 		CHECK(GatedImporter::s_LastLevel == 8);
+		// Each step cancels the import of the one before it. Held until the last step, none of those gets past the importer's check for that
+		// and notes its level after the last import has.
+		GatedImporter::SetGate(false);
 		harness.Run("edit.undo");
 		CHECK(level() == 0);
 		harness.Run("edit.redo");
 		CHECK(level() == 8);
 		harness.Run("edit.undo");
+		GatedImporter::SetGate(true);
 		// The asset is imported again while the game runs, which is how the game gets to show it.
 		REQUIRE(Tests::WaitUntil([&]()
 		{
