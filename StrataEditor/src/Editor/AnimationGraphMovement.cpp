@@ -23,8 +23,10 @@
 #include <Strata/Animation/SyncTrack.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
+#include <Strata/Physics/PhysicsComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Scene.h>
+#include <Strata/Scripting/ScriptingComponents.h>
 
 #include <spdlog/fmt/fmt.h>
 
@@ -110,6 +112,22 @@ namespace Strata
 				node = FindSource(graph, node->Id, "Input");
 			}
 			return nullptr;
+		}
+
+		// How big a figure is at rest, along the longest of its three sides.
+		float GetFigureSize(const Skeleton& skeleton)
+		{
+			std::vector<glm::mat4> model(skeleton.GetJointCount());
+			skeleton.ComputeModelTransforms(skeleton.GetRestPose(), model);
+			glm::vec3 low(model.front()[3]);
+			glm::vec3 high = low;
+			for (const glm::mat4& joint : model)
+			{
+				low = glm::min(low, glm::vec3(joint[3]));
+				high = glm::max(high, glm::vec3(joint[3]));
+			}
+			const glm::vec3 size = high - low;
+			return std::max({ size.x, size.y, size.z });
 		}
 
 		// Of two points of a blend by direction, the cosine between their directions; -1 where one is the center.
@@ -963,7 +981,11 @@ namespace Strata
 				{
 					const AnimationGraphParameter& present = m_Data.Parameters[static_cast<size_t>(found)];
 					if (present.Type == type)
+					{
+						m_Notes.push_back(fmt::format("The {} '{}' was in the graph already, so what else it starts there starts too: another name gives '{}' one of its own",
+							type == GraphParameterType::Bool ? "switch" : "trigger", present.Name, name));
 						return present.Name;
+					}
 					Fail(fmt::format("The parameter '{}' is a {}, not a {}", present.Name, GraphParameterTypeToString(present.Type), GraphParameterTypeToString(type)));
 					return std::nullopt;
 				}
@@ -1013,7 +1035,7 @@ namespace Strata
 					graph.ResultPosition = glm::vec2(320.0f, 0.0f);
 					own.Node = AddNode(graph, clip.Name + "Clip", ClipNode::c_TypeName);
 					SetProperty(FindNode(graph, own.Node), "Clip", clip.Asset);
-					SetProperty(FindNode(graph, own.Node), "Loop", stays);
+					SetProperty(FindNode(graph, own.Node), "Loop", stays && clip.Closes);
 					if (AnimationGraphNode* made = FindNode(graph, own.Node))
 						made->Name = name;
 					graph.Links.push_back(AnimationGraphLink { own.Node, std::string(AnimationGraphData::c_ResultNode), std::string(AnimationGraphData::c_RootResult) });
@@ -1053,6 +1075,50 @@ namespace Strata
 				return own;
 			}
 
+			// ": the trigger Wave starts it", for a state that a parameter starts; else nothing.
+			std::string DescribeStarter(const AnimationStateMachine& machine, const std::string& state) const
+			{
+				for (const AnimationGraphTransition& transition : machine.Transitions)
+				{
+					if (transition.To != state)
+						continue;
+					for (const AnimationGraphNode& node : m_Data.Graphs[transition.Graph].Nodes)
+					{
+						const bool isSwitch = node.Type == BoolParameterNode::c_TypeName;
+						if (isSwitch || node.Type == TriggerParameterNode::c_TypeName)
+							return fmt::format(": the {} {} starts it", isSwitch ? "switch" : "trigger", GetProperty<std::string>(node.Properties, 0, {}));
+					}
+				}
+				return {};
+			}
+
+			// The lines for the end of OnUpdate that start a clip, by a key as an example, which play as they are pasted.
+			void AddStarterLines(std::string& script, const OwnState& own, Purpose purpose) const
+			{
+				constexpr std::string_view c_Keys = "KLOPJHGB"; // One for each clip, as far as they go
+				const char key = c_Keys[m_Placed.size() % c_Keys.size()];
+				const auto quote = [](const std::string& text) { return nlohmann::json(text).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace); };
+				const AnimationGraphMovement::ScriptReach& reach = m_Request.Reach;
+				if (script.empty())
+				{
+					script = fmt::format("// At the end of OnUpdate in a script on {}. The {} an example.\n", reach.Entity.empty() ? std::string("the character") : quote(reach.Entity),
+						m_Request.Clips.size() > 1 ? "keys are" : "key is");
+				}
+				const auto add = [&](const char* when, const char* call, const char* value)
+				{
+					script += fmt::format("if (Strata::Input::{}(Strata::Key::{}))\n\t{}.{}({}{});\n", when, key, reach.Animator, call, quote(own.Parameter), value);
+				};
+				if (purpose == Purpose::Staying)
+				{
+					add("IsKeyPressed", "SetBool", ", true");
+					add("IsKeyReleased", "SetBool", ", false");
+				}
+				else
+				{
+					add("IsKeyPressed", "SetTrigger", "");
+				}
+			}
+
 			static std::string MakeStateName(const AnimationStateMachine& machine, const std::string& name)
 			{
 				std::string unique = name;
@@ -1089,7 +1155,7 @@ namespace Strata
 					const AnimationStateMachine& machine = m_Data.StateMachines[machineIndex];
 					const auto plays = std::find_if(machine.States.begin(), machine.States.end(), [&](const AnimationGraphState& state) { return PlaysAlone(state, clip.Asset); });
 					if (plays != machine.States.end())
-						return Refuse(fmt::format("The state '{}' plays '{}' already", plays->Name, clip.Name));
+						return Refuse(fmt::format("The state '{}' plays '{}' already{}", plays->Name, clip.Name, DescribeStarter(machine, plays->Id)));
 					std::string home = machine.EntryState;
 					if (purpose == Purpose::Gesture)
 						home = FindOffState(machine)->Id;
@@ -1113,10 +1179,11 @@ namespace Strata
 					if (home.empty())
 						m_Notes.push_back(fmt::format("The graph had no states, so it starts with '{}' and nothing leads out of it yet", own->Name));
 					else
-						script += fmt::format("{}GetEntity().GetAnimator().{}(\"{}\"{});", script.empty() ? "" : "\n", purpose == Purpose::Staying ? "SetBool" : "SetTrigger", own->Parameter,
-							purpose == Purpose::Staying ? ", true" : "");
+						AddStarterLines(script, *own, purpose);
+					if (purpose == Purpose::Staying && !clip.Closes)
+						m_Details.push_back(fmt::format("'{}' ends in another pose than it starts in, so its Clip node does not loop", clip.Name));
 					m_Placed.push_back({ { "clip", UUIDToJson(clip.Asset) }, { "name", clip.Name }, { "node", own->Node }, { "state", own->Name }, { "parameter", own->Parameter },
-						{ "returns", home.empty() ? std::string() : returns->Name } });
+						{ "loops", purpose == Purpose::Staying && clip.Closes }, { "returns", home.empty() ? std::string() : returns->Name } });
 				}
 				NoteJoints(all);
 				AnimationGraphProblem problem;
@@ -1127,7 +1194,7 @@ namespace Strata
 					names.push_back(clip.Name);
 				EditResult result;
 				result.Success = true;
-				result.Description = fmt::format("Use {} {}", ListNames(names), purpose == Purpose::Staying ? "to stay in" : purpose == Purpose::Once ? "once" : "as a gesture");
+				result.Description = fmt::format("Use {} {}", ListNames(names), purpose == Purpose::Staying ? (names.size() > 1 ? "as states" : "as a state") : purpose == Purpose::Once ? "once" : "as a gesture");
 				result.Value = { { "state", m_State }, { "added", understood }, { "reached", IsReached() }, { "clips", std::move(m_Placed) }, { "notes", std::move(m_Notes) },
 					{ "details", std::move(m_Details) } };
 				if (!script.empty())
@@ -1489,21 +1556,73 @@ namespace Strata
 			const JointIndex root = skeleton.GetRootMotionJoint();
 			if (root == c_NoJoint)
 				return false;
-			std::vector<glm::mat4> model(skeleton.GetJointCount());
-			skeleton.ComputeModelTransforms(skeleton.GetRestPose(), model);
-			glm::vec3 low(model.front()[3]);
-			glm::vec3 high = low;
-			for (const glm::mat4& joint : model)
-			{
-				low = glm::min(low, glm::vec3(joint[3]));
-				high = glm::max(high, glm::vec3(joint[3]));
-			}
-			const glm::vec3 size = high - low;
 			const AnimationClipBinding binding = clip.Bind(skeleton);
 			const RootMotionSetup setup = RootMotionSetup::Create(skeleton);
 			const glm::vec3 travel = RootMotionMath::Sample(clip, binding, skeleton, setup, clip.GetDuration()).Position
 				- RootMotionMath::Sample(clip, binding, skeleton, setup, 0.0f).Position;
-			return glm::length(glm::vec2(travel.x, travel.z)) > c_LeastTravel * std::max({ size.x, size.y, size.z });
+			return glm::length(glm::vec2(travel.x, travel.z)) > c_LeastTravel * GetFigureSize(skeleton);
+		}
+
+		bool Closes(const AnimationClip& clip, const Skeleton& skeleton)
+		{
+			constexpr float c_SameSpot = 0.05f; // Of the figure's size
+			const size_t count = skeleton.GetJointCount();
+			const JointIndex root = skeleton.GetRootMotionJoint();
+			if (count == 0)
+				return true;
+			const AnimationClipBinding binding = clip.Bind(skeleton);
+			std::vector<JointPose> pose(skeleton.GetRestPose().begin(), skeleton.GetRestPose().end());
+			std::vector<glm::mat4> first(count);
+			std::vector<glm::mat4> last(count);
+			clip.Sample(binding, 0.0f, pose);
+			skeleton.ComputeModelTransforms(pose, first);
+			clip.Sample(binding, clip.GetDuration(), pose);
+			skeleton.ComputeModelTransforms(pose, last);
+			const glm::vec3 travel = root != c_NoJoint ? glm::vec3(last[root][3] - first[root][3]) * glm::vec3(1.0f, 0.0f, 1.0f) : glm::vec3(0.0f);
+			float most = 0.0f;
+			for (size_t joint = 0; joint < count; joint++)
+				most = std::max(most, glm::length(glm::vec3(last[joint][3] - first[joint][3]) - travel));
+			return most <= c_SameSpot * GetFigureSize(skeleton);
+		}
+
+		ScriptReach FindScriptReach(const Scene& scene, Entity character)
+		{
+			ScriptReach reach;
+			if (!character)
+				return reach;
+			reach.Entity = character.GetName();
+			// The script beside what moves the character is the one a person adds to; one on the model itself may only play footsteps.
+			Entity owner;
+			for (Entity entity = character; entity; entity = entity.GetParent())
+			{
+				if (!entity.HasComponent<ScriptComponent>() || entity.GetComponent<ScriptComponent>().Scripts.empty())
+					continue;
+				if (!owner)
+					owner = entity;
+				if (entity.HasComponent<CharacterControllerComponent>() || entity.HasComponent<RigidBodyComponent>())
+				{
+					owner = entity;
+					break;
+				}
+			}
+			if (!owner || owner == character)
+				return reach;
+			reach.Entity = owner.GetName();
+			if (scene.FindEntityByName(character.GetName()) == character)
+			{
+				reach.Animator = fmt::format("Strata::Scene::FindEntityByName({}).GetAnimator()",
+					nlohmann::json(character.GetName()).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
+				return reach;
+			}
+			// Another entity has its name: down from the script, child by child.
+			std::string path;
+			for (Entity entity = character; entity != owner; entity = entity.GetParent())
+			{
+				const std::vector<Entity> siblings = entity.GetParent().GetChildren();
+				path = fmt::format(".GetChildren()[{}]{}", std::find(siblings.begin(), siblings.end(), entity) - siblings.begin(), path);
+			}
+			reach.Animator = fmt::format("GetEntity(){}.GetAnimator()", path);
+			return reach;
 		}
 
 		std::optional<Clip> Measure(const EditorAssetManager& assets, AssetHandle handle, const Skeleton* character, std::string* outError)
@@ -1525,6 +1644,10 @@ namespace Strata
 				clip.UnknownJoints = ClipMotion::FindUnknownJoints(*own, *character);
 				clip.Travels = Travels(*own, *character);
 			}
+			const AssetHandle joints = character ? UUID::Null() : ClipMotion::FindSkeleton(assets, handle);
+			const Ref<Skeleton> itself = joints.IsValid() ? AssetManager::LoadAssetSync<Skeleton>(joints) : nullptr;
+			if (const Skeleton* skeleton = character ? character : itself.get())
+				clip.Closes = Closes(*own, *skeleton);
 			// A clip setup has a sync track once it is bound to its clip.
 			const Ref<AnimationClipSetup> setup = assets.GetAssetType(handle) == AssetType::AnimationClipSetup ? AssetManager::LoadAssetSync<AnimationClipSetup>(handle) : nullptr;
 			const Ref<const AnimationClipSetup> bound = setup ? setup->GetBound(own) : nullptr;

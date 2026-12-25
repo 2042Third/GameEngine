@@ -263,6 +263,7 @@ namespace Strata
 			{
 				if (const Entity character = AnimationGraphMovement::FindCharacter(*scene, handle))
 				{
+					request.Reach = AnimationGraphMovement::FindScriptReach(*scene, character);
 					request.CharacterScale = AnimationMath::GetUniformScale(scene->GetWorldTransform(character));
 					const AssetHandle joints = character.GetComponent<AnimatorComponent>().Skeleton;
 					skeleton = joints.IsValid() ? AssetManager::LoadAssetSync<Skeleton>(joints) : nullptr;
@@ -377,14 +378,14 @@ namespace Strata
 			"without such a state stays as it is and gets the clips in a state of their own (added: false), which later clips join. The nodes of the graph "
 			"changed are laid out anew unless it has comments. The clips must move the character's joints (clips of a file of their own do, when the joints "
 			"have the same names); its size and skeleton are read from an animator of the edited scene that plays the controller. As \"Staying\" a "
-			"clip plays over and over while a Bool parameter is true (sitting, a dance), out of `state` (default: the one the character starts in) and back to it; as \"Once\" one time when a "
+			"clip plays while a Bool parameter is true, over and over (a dance) or, when it ends in another pose than it starts in, once, and the character stays in the last pose (sitting down), out of `state` (default: the one the character starts in) and back to it; as \"Once\" one time when a "
 			"trigger is set (a kick), out of any state and back to `state`; as \"Gesture\" one time when a trigger is set, on the upper body alone over whatever the character "
-			"does (a wave while it walks). Each gets a state of its own and nothing else changes; the answer's script has the lines that start them. "
+			"does (a wave while it walks). Each gets a state of its own and nothing else changes; the answer's script has the lines that start them, for the end of OnUpdate in the character's script. "
 			"One undo step. Returns "
 			"{controller, state, added, reached (false: no transition leads to the state yet), clips: [{clip, name, node, direction, side, forward, "
 			"playingSpeed, replaces (the clip it took the place of)}], parameters: {side, forward} (the names), notes (what is missing or slides, and "
 			"what to do about it), details (what else changed), script (for clips to the side and back: what the character's script must do so that they "
-			"show; script.strafe tells whether it does), compiles, problem, nodeCount}. For the other uses clips are [{clip, name, node, state, parameter, returns "
+			"show; script.strafe tells whether it does), compiles, problem, nodeCount}. For the other uses clips are [{clip, name, node, state, parameter, loops, returns "
 			"(the state it goes back to)}], without parameters, side and forward.",
 			ObjectSchema({ { "controller", AssetSchema("The animation graph controller (version 2): handle or path") },
 				{ "clips", { { "type", "array" }, { "minItems", 1 }, { "items", AssetSchema("An animation clip, or a clip setup of one; Moving takes those that step") },
@@ -392,7 +393,7 @@ namespace Strata
 				{ "beside", BoolSchema("A clip to the side or back is added beside the one that steps that way already at another pace, instead of taking its place "
 					"(default false)") },
 				{ "as", { { "type", "string" }, { "enum", { "Moving", "Staying", "Once", "Gesture" } }, { "description", "What the clips are for. Moving: they play "
-					"while the character moves their way. Staying: over and over while a Bool is true. Once: one time at a trigger. Gesture: one time at a trigger, on the "
+					"while the character moves their way. Staying: while a Bool is true. Once: one time at a trigger. Gesture: one time at a trigger, on the "
 					"upper body alone" } } },
 				{ "state", StringSchema("Moving: the state (id or name) whose blend takes them; default: the first that blends clips by speed or direction. Staying and "
 					"Once: the state to go back to; default: the one the character starts in") },

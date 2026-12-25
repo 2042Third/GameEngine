@@ -7,6 +7,7 @@
 
 #include "Editor/AnimationGraphMovement.h"
 
+#include <Strata/Animation/AnimationClip.h>
 #include <Strata/Animation/ClipFacts.h>
 #include <Strata/Animation/Graph/AnimationGraphData.h>
 #include <Strata/Animation/Graph/AnimationGraphDefinition.h>
@@ -14,6 +15,11 @@
 #include <Strata/Animation/Graph/BlendSpace2D.h>
 #include <Strata/Animation/Graph/ClipNode.h>
 #include <Strata/Animation/Skeleton.h>
+#include <Strata/Physics/PhysicsComponents.h>
+#include <Strata/Scene/Components.h>
+#include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
+#include <Strata/Scripting/ScriptingComponents.h>
 
 #include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
@@ -739,7 +745,9 @@ TEST_SUITE("Editor.Animation.Movement")
 		CHECK(result.Value["clips"][0]["state"] == "Dance");
 		CHECK(result.Value["clips"][0]["parameter"] == "Dance");
 		CHECK(result.Value["clips"][0]["returns"] == "Moving");
-		CHECK(result.Value["script"] == "GetEntity().GetAnimator().SetTrigger(\"Dance\");");
+		CHECK(result.Value["script"] == "// At the end of OnUpdate in a script on the character. The key is an example.\n"
+			"if (Strata::Input::IsKeyPressed(Strata::Key::K))\n\tGetEntity().GetAnimator().SetTrigger(\"Dance\");\n");
+		CHECK(result.Description == "Use Dance once");
 		CHECK(result.Value["notes"].empty());
 		MustCompile(*result.Data);
 		const AnimationStateMachine& machine = GetMachine(*result.Data, "Machine");
@@ -757,12 +765,13 @@ TEST_SUITE("Editor.Animation.Movement")
 		request.State = "Sitting";
 		const AnimationGraphEdit::Result second = MustUse(*result.Data, request);
 		CHECK(second.Value["clips"][0]["parameter"] == "Dance");
+		CHECK(HasNote(second.Value, "The trigger 'Dance' was in the graph already, so what else it starts there starts too"));
 		CHECK(second.Data->Parameters.size() == result.Data->Parameters.size());
 		CHECK(FindTransition(GetMachine(*second.Data, "Machine"), "Stroll", "Sitting"));
 		MustCompile(*second.Data);
 
 		// What cannot be.
-		CHECK(Use(*second.Data, request).Error == "The state 'Stroll' plays 'Stroll' already");
+		CHECK(Use(*second.Data, request).Error == "The state 'Stroll' plays 'Stroll' already: the trigger Dance starts it");
 		request = clips.Ask({ Dance });
 		request.As = AnimationGraphMovement::Purpose::Once;
 		request.State = "Nowhere";
@@ -785,10 +794,33 @@ TEST_SUITE("Editor.Animation.Movement")
 		clips.Get(Stroll).Duration = 1.0f;
 		AnimationGraphMovement::Request request = clips.Ask({ Dance }); // A pose held is enough
 		request.As = AnimationGraphMovement::Purpose::Staying;
-		// The graph's own layers keep their place: the machine under them takes the state.
 		const AnimationGraphEdit::Result result = MustUse(MakeMachine("Moving", Json::array({ StateJson("Moving", PlayJson("Stand", Idle)) })), request);
 		INFO(result.Value.dump(1, '\t'));
-		CHECK(result.Value["script"] == "GetEntity().GetAnimator().SetBool(\"Dance\", true);");
+		CHECK(result.Description == "Use Dance as a state");
+		CHECK(result.Value["clips"][0]["loops"] == true);
+		CHECK(result.Value["script"].get<std::string>().find("IsKeyReleased(Strata::Key::K))\n\tGetEntity().GetAnimator().SetBool(\"Dance\", false);") != std::string::npos);
+		const auto loops = [](const AnimationGraphData& data, const Json& clip)
+		{
+			const Json document = data.ToJson(AnimationNodeRegistry::GetProcessRegistry());
+			for (const Json& state : document["Graph"]["Nodes"][0]["StateMachine"]["States"])
+			{
+				for (const Json& node : state["Graph"]["Nodes"])
+				{
+					if (node["Id"] == clip["node"])
+						return node["Properties"].value("Loop", true);
+				}
+			}
+			FAIL("The clip has no node");
+			return false;
+		};
+		CHECK(loops(*result.Data, result.Value["clips"][0]));
+		// One that ends elsewhere than it starts, sitting down, plays once and stays there.
+		AnimationGraphMovement::Request down = request;
+		down.Clips[0].Closes = false;
+		const AnimationGraphEdit::Result seated = MustUse(MakeMachine("Moving", Json::array({ StateJson("Moving", PlayJson("Stand", Idle)) })), down);
+		CHECK(seated.Value["clips"][0]["loops"] == false);
+		CHECK_FALSE(loops(*seated.Data, seated.Value["clips"][0]));
+		MustCompile(*seated.Data);
 		const AnimationStateMachine& machine = GetMachine(*result.Data, "Machine");
 		REQUIRE(FindTransition(machine, "Moving", "Dance"));
 		REQUIRE(FindTransition(machine, "Dance", "Moving"));
@@ -889,6 +921,116 @@ TEST_SUITE("Editor.Animation.Movement")
 		REQUIRE(part.Data->BoneMasks.size() == 2);
 		CHECK(part.Data->BoneMasks[1].Weights.size() == 1);
 		MustCompile(*part.Data);
+	}
+
+	TEST_CASE("A gesture's new layer goes under the foot IK, and beside layers that are for something else")
+	{
+		const Ref<Skeleton> person = Person().Rig;
+		Clips clips;
+		clips.Get(Dance).Duration = 1.0f;
+		AnimationGraphMovement::Request request = clips.Ask({ Dance });
+		request.As = AnimationGraphMovement::Purpose::Gesture;
+		request.Character = person.get();
+		// A blend whose one layer has no state that does nothing, then the foot IK.
+		Json graph = BlendJson({ { Idle, 0.0f }, { Walk, 1.5f } });
+		Json& links = graph["Links"];
+		links.erase(std::remove_if(links.begin(), links.end(), [](const Json& link) { return link["To"] == "$Result"; }), links.end());
+		graph["Nodes"].push_back(ClipJson("Aim", Run, 1.0f));
+		graph["Nodes"].push_back(NodeJson("AimLayer", "Layer"));
+		Json layers = NodeJson("Layers", "LayerBlend");
+		layers["DynamicInputs"] = 1;
+		graph["Nodes"].push_back(layers);
+		graph["Nodes"].push_back(NodeJson("Feet", "FootIK", { { "LeftFoot", "Foot.L" }, { "RightFoot", "Foot.R" } }));
+		for (const Json& link : { LinkJson("Blend", "Layers", "Base"), LinkJson("Aim", "AimLayer", "Input"), LinkJson("AimLayer", "Layers", "Layer0"), LinkJson("Layers", "Feet", "Input"),
+			LinkJson("Feet", "$Result", "Pose") })
+			links.push_back(link);
+		const AnimationGraphData before = Make(graph);
+		const AnimationGraphEdit::Result result = MustUse(before, request);
+		const AnimationFlowGraph& root = result.Data->Graphs[0];
+		const auto comesFrom = [&root](std::string_view node, std::string_view pin)
+		{
+			const auto link = std::find_if(root.Links.begin(), root.Links.end(), [&](const AnimationGraphLink& item) { return item.To == node && item.Pin == pin; });
+			return link != root.Links.end() ? link->From : std::string();
+		};
+		CHECK(comesFrom("$Result", "Pose") == "Feet");
+		CHECK(comesFrom("Feet", "Input") == "Layers");
+		CHECK(comesFrom("Layers", "Base") == "Blend");
+		CHECK(comesFrom("Layers", "Layer0") == "AimLayer");
+		CHECK(comesFrom("AimLayer", "Input") == "Aim");
+		const std::string gestures = comesFrom("Layers", "Layer1");
+		REQUIRE_FALSE(gestures.empty());
+		CHECK(comesFrom(gestures, "Input") == result.Data->StateMachines.back().Node);
+		// Without layers of its own the new ones go between the pose and the foot IK.
+		Json plain = BlendJson({ { Idle, 0.0f }, { Walk, 1.5f } });
+		for (Json& link : plain["Links"])
+		{
+			if (link["To"] == "$Result")
+				link = LinkJson("Blend", "Feet", "Input");
+		}
+		plain["Links"].push_back(LinkJson("Feet", "$Result", "Pose"));
+		plain["Nodes"].push_back(NodeJson("Feet", "FootIK", { { "LeftFoot", "Foot.L" }, { "RightFoot", "Foot.R" } }));
+		const AnimationGraphEdit::Result under = MustUse(Make(plain), request);
+		const std::vector<AnimationGraphLink>& made = under.Data->Graphs[0].Links;
+		const auto into = std::find_if(made.begin(), made.end(), [](const AnimationGraphLink& link) { return link.To == "Feet" && link.Pin == "Input"; });
+		REQUIRE(into != made.end());
+		CHECK(std::any_of(made.begin(), made.end(), [&](const AnimationGraphLink& link) { return link.From == "Blend" && link.To == into->From && link.Pin == "Base"; }));
+		CHECK(std::any_of(made.begin(), made.end(), [](const AnimationGraphLink& link) { return link.From == "Feet" && link.To == "$Result"; }));
+	}
+
+	TEST_CASE("A clip closes when it ends in the pose it starts in, wherever it carries the character")
+	{
+		const Person person;
+		const JointIndex head = person.Rig->FindJoint("Head");
+		REQUIRE(head != c_NoJoint);
+		// The body goes down by `down` and ahead by `ahead`.
+		const auto make = [&](float down, float ahead)
+		{
+			const JointIndex root = person.Rig->GetRootMotionJoint() != c_NoJoint ? person.Rig->GetRootMotionJoint() : 0;
+			const glm::vec3 rest = person.Rig->GetRestPose()[root].Translation;
+			AnimationChannelData channel;
+			channel.Target = person.Rig->GetJointName(root);
+			channel.Path = AnimationPath::Translation;
+			channel.Times = { 0.0f, 0.5f, 1.0f };
+			for (const glm::vec3& at : { rest, rest - glm::vec3(0.0f, 0.4f, 0.0f), rest + glm::vec3(0.0f, -down, ahead) })
+				channel.Values.insert(channel.Values.end(), { at.x, at.y, at.z });
+			const Ref<AnimationClip> clip = AnimationClip::Create("Clip", { channel });
+			REQUIRE(clip);
+			return clip;
+		};
+		CHECK(AnimationGraphMovement::Closes(*make(0.0f, 0.0f), *person.Rig));
+		CHECK(AnimationGraphMovement::Closes(*make(0.0f, 2.0f), *person.Rig));
+		CHECK(AnimationGraphMovement::Closes(*make(0.02f, 0.0f), *person.Rig));
+		CHECK_FALSE(AnimationGraphMovement::Closes(*make(0.4f, 0.0f), *person.Rig));
+	}
+
+	TEST_CASE("The lines that start a clip reach the animator from the entity that has the script")
+	{
+		Scene scene;
+		const auto addScript = [](Entity entity) { entity.AddComponent<ScriptComponent>().Scripts.push_back(ScriptEntry { "Mover" }); };
+		Entity player = scene.CreateEntity("Player");
+		scene.SetParent(scene.CreateEntity("Camera Arm"), player);
+		Entity body = scene.CreateEntity("Body");
+		scene.SetParent(body, player);
+		Entity robot = scene.CreateEntity("Ro\"bot");
+		scene.SetParent(robot, body);
+		const auto find = [&]() { return AnimationGraphMovement::FindScriptReach(scene, robot); };
+		CHECK(AnimationGraphMovement::FindScriptReach(scene, Entity()).Entity.empty());
+		// Nobody has a script yet: the character's own is where the line works as it is.
+		CHECK(find().Entity == "Ro\"bot");
+		CHECK(find().Animator == "GetEntity().GetAnimator()");
+		addScript(player);
+		CHECK(find().Entity == "Player");
+		CHECK(find().Animator == "Strata::Scene::FindEntityByName(\"Ro\\\"bot\").GetAnimator()");
+		// Another one of that name came first: the way down from the script instead.
+		robot.GetComponent<NameComponent>().Name = "Camera Arm";
+		robot.MarkModified<NameComponent>();
+		CHECK(find().Animator == "GetEntity().GetChildren()[1].GetChildren()[0].GetAnimator()");
+		addScript(robot);
+		CHECK(find().Entity == "Camera Arm");
+		CHECK(find().Animator == "GetEntity().GetAnimator()");
+		// The one that moves the character comes before the one on its model.
+		player.AddComponent<CharacterControllerComponent>();
+		CHECK(find().Entity == "Player");
 	}
 
 	TEST_CASE("The upper body begins above the joint the legs hang from")

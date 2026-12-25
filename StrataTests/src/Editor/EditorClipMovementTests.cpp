@@ -680,6 +680,7 @@ TEST_SUITE("Editor.ClipMovement")
 	TEST_CASE("animgraph.useClip gives today's sample a dance to stay in, a kick once and a gesture in the layer it has, each in one undo step")
 	{
 		RobotHarness harness(true);
+		harness.Run("scene.open", { { "scene", "Scenes/Course.stscene" } });
 		const nlohmann::json before = harness.GetDocument();
 		const auto use = [&](const char* clip, const char* as, const nlohmann::json& more = nlohmann::json::object())
 		{
@@ -693,6 +694,16 @@ TEST_SUITE("Editor.ClipMovement")
 		CHECK(sitting["reached"] == true);
 		CHECK(sitting["compiles"] == true);
 		CHECK(sitting["clips"][0]["returns"] == "Move");
+		// It ends seated: looping, the robot would sit down over and over.
+		CHECK(sitting["clips"][0]["loops"] == false);
+		// The robot's script is on the entity above it, which reaches the animator by its name.
+		CHECK(sitting["script"] == "// At the end of OnUpdate in a script on \"Player\". The key is an example.\n"
+			"if (Strata::Input::IsKeyPressed(Strata::Key::K))\n\tStrata::Scene::FindEntityByName(\"Robot\").GetAnimator().SetBool(\"Sitting\", true);\n"
+			"if (Strata::Input::IsKeyReleased(Strata::Key::K))\n\tStrata::Scene::FindEntityByName(\"Robot\").GetAnimator().SetBool(\"Sitting\", false);\n");
+		// Lines a script module compiles.
+		std::string compiled = FileSystem::ReadText(FileSystem::FromUTF8(STRATA_SOURCE_DIR) / "StrataTests" / "Scripts" / "API" / "CharacterScripts.cpp").value_or(std::string());
+		std::erase(compiled, '\r');
+		CHECK(compiled.find(sitting["script"].get<std::string>()) != std::string::npos);
 		const nlohmann::json punch = use("Punch", "Once");
 		CHECK(punch["compiles"] == true);
 		// The sample's gestures have a layer: this one joins it.
@@ -701,7 +712,7 @@ TEST_SUITE("Editor.ClipMovement")
 		CHECK(nod["compiles"] == true);
 		CHECK(nod["reached"] == true);
 		CHECK(nod["clips"][0]["returns"] == "None");
-		CHECK(nod["script"] == "GetEntity().GetAnimator().SetTrigger(\"Nod\");");
+		CHECK(nod["script"].get<std::string>().find("FindEntityByName(\"Robot\").GetAnimator().SetTrigger(\"Nod\");") != std::string::npos);
 		const nlohmann::json document = harness.GetDocument();
 		const nlohmann::json* gestures = FindNode(document, "Gestures");
 		REQUIRE(gestures);
@@ -765,6 +776,23 @@ TEST_SUITE("Editor.ClipMovement")
 		step(3.0f, head, leg);
 		CHECK(leg > 0.05f);
 		CHECK(getState() == "Sitting");
+		// It stays down: the pose does not change any more.
+		const glm::mat4 seated = place(with, "Head");
+		for (int update = 0; update < 60; update++)
+		{
+			with.Update(c_Step);
+			CHECK(differ(place(with, "Head"), seated) < 1.0e-3f);
+		}
+		with.SetBool("Punch", true);
+		std::vector<std::string> played;
+		for (int update = 0; update < 300; update++)
+		{
+			with.Update(c_Step);
+			with.SetBool("Punch", false);
+			if (played.empty() || played.back() != getState())
+				played.push_back(getState());
+		}
+		CHECK(played == std::vector<std::string> { "Punch", "Move", "Sitting" });
 		with.SetBool("Sitting", false);
 		step(1.0f, head, leg);
 		CHECK(getState() == "Move"); // Its idle began anew, so its pose is not compared
@@ -982,6 +1010,9 @@ TEST_SUITE("Editor.ClipMovement")
 			}
 			const auto footsteps = std::find_if(setup->GetData().Tracks.begin(), setup->GetData().Tracks.end(), [](const AnimationEventTrack& track) { return track.Name == "Footsteps"; });
 			REQUIRE(footsteps != setup->GetData().Tracks.end());
+			// Both follow the clip when it is exported again.
+			CHECK(sync->Measured);
+			CHECK(footsteps->Measured);
 			CHECK(footsteps->Events.size() == landings);
 			CHECK(std::all_of(footsteps->Events.begin(), footsteps->Events.end(), [](const AnimationClipEvent& event) { return event.ID == AnimationClip::c_FootstepEvent; }));
 		}

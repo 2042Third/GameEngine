@@ -101,7 +101,14 @@ namespace
 		REQUIRE(editor.Context().SetInspectedAsset(*UUIDFromJson(nlohmann::json(FindClip(editor, clip)))));
 		editor.Layer->GetPanels().Focus(EditorPanels::c_AssetInspector);
 		editor.Frames(3);
-		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.UseForMovement").has_value() && UI::ItemProbe::Find("AssetInspector.Clip.Steps").has_value(); }));
+		REQUIRE(editor.FramesUntil([&]()
+		{
+			if (UI::ItemProbe::Find("AssetInspector.UseForMovement") && UI::ItemProbe::Find("AssetInspector.Clip.Steps"))
+				return true;
+			// Panels that open beside it for the first time (the graph's) come to the front a few frames later.
+			editor.Layer->GetPanels().Focus(EditorPanels::c_AssetInspector);
+			return false;
+		}));
 	}
 
 }
@@ -418,11 +425,14 @@ TEST_SUITE("Editor.UI.AnimationGraph.Movement")
 		REQUIRE(editor.Click("UseClip.Confirm"));
 		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.Result").has_value(); }));
 		CHECK(ProbeText("UseForMovement.Result") == "Punch plays once when the trigger Hit is set, then the character goes back to Move.");
-		CHECK(ProbeText("UseForMovement.Script") == "GetEntity().GetAnimator().SetTrigger(\"Hit\");");
+		const std::string lines = ProbeText("UseForMovement.Script");
+		CHECK_MESSAGE(lines.find("in a script on \"Player\"") != std::string::npos, lines);
+		CHECK_MESSAGE(lines.find("Strata::Scene::FindEntityByName(\"Robot\").GetAnimator().SetTrigger(\"Hit\");") != std::string::npos, lines);
+		CHECK(ProbeText("UseClip.Target") == "On Robot, in the graph Robot.");
 		CHECK_FALSE(UI::ItemProbe::Find("UseForMovement.Note.0").has_value());
 		REQUIRE(editor.Click("UseForMovement.Copy"));
 		editor.Frames(2);
-		CHECK(std::string(ImGui::GetClipboardText()) == "GetEntity().GetAnimator().SetTrigger(\"Hit\");");
+		CHECK(std::string(ImGui::GetClipboardText()) == lines);
 		REQUIRE(editor.Click("UseForMovement.ShowGraph"));
 		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AnimationGraph.Show.AnimationGraphProperties").has_value(); }));
 		AnimationGraphPanel* shown = editor.Layer->GetPanels().Get<AnimationGraphPanel>(EditorPanels::c_AnimationGraph);
@@ -430,8 +440,7 @@ TEST_SUITE("Editor.UI.AnimationGraph.Movement")
 		REQUIRE(shown->GetState().GetSelection().size() == 1);
 		CHECK(shown->GetState().GetSelection()[0].starts_with("Punch"));
 
-		// A gesture, chosen from what it could be, once the graph's panels have their tabs.
-		editor.Frames(10);
+		// A gesture, chosen from what it could be.
 		ask("Yes");
 		REQUIRE(editor.Click("UseClip.As.Gesture"));
 		editor.Frames(2);
@@ -448,7 +457,8 @@ TEST_SUITE("Editor.UI.AnimationGraph.Movement")
 		REQUIRE(editor.Click("UseClip.Confirm"));
 		editor.Frames(3);
 		CHECK(editor.Context().GetNotifications().GetActive().empty());
-		CHECK_MESSAGE(ProbeText("UseClip.Problem").find("plays 'Yes' already") != std::string::npos, ProbeText("UseClip.Problem"));
+		CHECK_MESSAGE(ProbeText("UseClip.Problem").find("plays 'Yes' already: the trigger Yes starts it") != std::string::npos, ProbeText("UseClip.Problem"));
+		CHECK(UI::ItemProbe::Find("UseClip.ShowGraph").has_value());
 		CHECK(UI::ItemProbe::Find("UseClip.Confirm").has_value());
 		REQUIRE(editor.Click("UseClip.As.Once"));
 		editor.Frames(2);
@@ -467,9 +477,55 @@ TEST_SUITE("Editor.UI.AnimationGraph.Movement")
 		CHECK_FALSE(UI::ItemProbe::Find("UseForMovement.Script").has_value());
 		REQUIRE(editor.Click("UseForMovement.Close"));
 		editor.Frames(3);
-		for (int step = 0; step < 3; step++)
+
+		// The first guess goes by the name. What the clip already starts with in the graph gets no second meaning.
+		ask("Wave");
+		CHECK(ProbeText("UseClip.As.Gesture") == "Chosen");
+		CHECK(ProbeText("UseClip.Parameter") == "Wave2");
+		REQUIRE(editor.Click("UseClip.Cancel"));
+		editor.Frames(3);
+		// Sitting down is a state, plays once and stays; Enter in the name it came with is enough.
+		ask("Sitting");
+		CHECK(ProbeText("UseClip.As.Staying") == "Chosen");
+		REQUIRE(editor.Click("UseClip.Parameter"));
+		editor.Frames(2);
+		editor.Harness.SetKey(ImGuiKey_Enter, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Enter, false);
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.Result").has_value(); }));
+		CHECK(ProbeText("UseForMovement.Result") == "Sitting plays once and the character stays in its last pose while the switch Sitting is on, then it goes back to Move.");
+		CHECK_MESSAGE(ProbeText("UseForMovement.Script").find("SetBool(\"Sitting\", false);") != std::string::npos, ProbeText("UseForMovement.Script"));
+		REQUIRE(editor.Click("UseForMovement.Close"));
+		editor.Frames(3);
+		for (int step = 0; step < 4; step++)
 			editor.Run("edit.undo");
 		CHECK(getDocument() == before);
+
+		// Two characters of the model: the question says which one, and the clip goes where it was chosen.
+		editor.Run("animgraph.create", { { "path", "Animations/Second.stanimator" } });
+		const nlohmann::json model = editor.Run("animation.info", { { "asset", "Models/Robot/RobotExpressive.glb" } });
+		editor.Run("entity.create", { { "name", "Twin" }, { "components", { { "Animator", { { "Controller", "Animations/Second.stanimator" }, { "Skeleton", model["skeletons"][0]["asset"] } } } } } });
+		ask("Dance");
+		CHECK(ProbeText("UseClip.As.Staying") == "Chosen");
+		const std::string first = ProbeText("UseClip.Target");
+		const std::string other = first.find("Robot.") != std::string::npos ? "Second" : "Robot";
+		REQUIRE(editor.Click("UseClip.Controller"));
+		editor.Frames(2);
+		REQUIRE(editor.Click("UseClip.Controller." + other));
+		editor.Frames(2);
+		CHECK(ProbeText("UseClip.Target") != first);
+		if (other == "Robot")
+		{
+			REQUIRE(editor.Click("UseClip.Controller"));
+			editor.Frames(2);
+			REQUIRE(editor.Click("UseClip.Controller.Second"));
+			editor.Frames(2);
+		}
+		CHECK(ProbeText("UseClip.Target") == "On Twin, in the graph Second.");
+		REQUIRE(editor.Click("UseClip.Confirm"));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.Result").has_value(); }));
+		CHECK(getDocument() == before);
+		CHECK(editor.Run("animgraph.info", { { "controller", "Animations/Second.stanimator" } })["document"]["Graph"]["Nodes"].size() == 1);
 	}
 
 	TEST_CASE("One side of today's sample replaced: the other keeps the sample's step until Use StrafeRight Too, and a step ahead asks nothing of the script")
