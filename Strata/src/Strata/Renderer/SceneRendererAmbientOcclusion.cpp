@@ -3,6 +3,7 @@
 
 #include "Strata/Core/Assert.h"
 #include "Strata/Renderer/GraphicsDevice.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
 
@@ -51,7 +52,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_UAV(0),
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::AOParameters))
 		};
-		m_AOBindingLayout = m_Device->createBindingLayout(aoLayout);
+		m_AOBindingLayout = Renderer::GetPipelines().GetBindingLayout(aoLayout);
 
 		const bool halfAO = m_Specification.ExtendedStorageFormats && Renderer::GetGraphicsDevice().GetInfo().SupportsExtendedStorageFormats;
 		m_AOFormat = halfAO ? c_AOFormat : c_AOFallbackFormat;

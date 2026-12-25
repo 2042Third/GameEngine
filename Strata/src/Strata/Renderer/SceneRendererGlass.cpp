@@ -3,6 +3,7 @@
 
 #include "Strata/Core/Assert.h"
 #include "Strata/Renderer/GraphicsDevice.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/ShaderLibrary.h"
 
@@ -48,12 +49,12 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_SRV(0),
 				nvrhi::BindingLayoutItem::Texture_UAV(0)
 			};
-			m_SceneColorLayout = m_Device->createBindingLayout(layout);
+			m_SceneColorLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 			nvrhi::ComputePipelineDesc desc;
 			desc.CS = Renderer::GetShaderLibrary().Get(extended ? "Effects/SceneColorCopy.comp" : "Effects/SceneColorCopyFallback.comp");
 			desc.bindingLayouts = { m_SceneColorLayout };
 			ST_CORE_VERIFY(desc.CS && m_SceneColorLayout, "SceneRenderer: the scene-color copy shader is missing");
-			m_SceneColorPipeline = m_Device->createComputePipeline(desc);
+			m_SceneColorPipeline = Renderer::GetPipelines().GetComputePipeline(desc);
 			ST_CORE_VERIFY(m_SceneColorPipeline, "SceneRenderer: failed to create the scene-color copy pipeline");
 		}
 		if (m_SceneColorTexture)

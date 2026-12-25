@@ -8,6 +8,7 @@
 #include "Strata/Renderer/GeometryPool.h"
 #include "Strata/Renderer/Material.h"
 #include "Strata/Renderer/Mesh.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
 #include "Strata/Renderer/Renderer.h"
@@ -51,7 +52,7 @@ namespace Strata
 		}
 
 		// A compute layout holding exactly a binding set's items (a volatile constant buffer as one).
-		nvrhi::BindingLayoutHandle CreateLayoutFor(nvrhi::IDevice* device, const nvrhi::BindingSetDesc& set)
+		nvrhi::BindingLayoutHandle GetLayoutFor(const nvrhi::BindingSetDesc& set)
 		{
 			nvrhi::BindingLayoutDesc desc;
 			desc.visibility = nvrhi::ShaderType::Compute;
@@ -67,7 +68,7 @@ namespace Strata
 					layoutItem.type = nvrhi::ResourceType::VolatileConstantBuffer;
 				desc.bindings.push_back(layoutItem);
 			}
-			return device->createBindingLayout(desc);
+			return Renderer::GetPipelines().GetBindingLayout(desc);
 		}
 
 		bool ReadTexture3D(nvrhi::IDevice* device, nvrhi::ITexture* texture, std::vector<uint8_t>& outTexels);
@@ -529,7 +530,7 @@ namespace Strata
 			};
 			if (tileArguments)
 				desc.bindings.push_back(nvrhi::BindingLayoutItem::RawBuffer_UAV(5));
-			nvrhi::BindingLayoutHandle handle = m_Device->createBindingLayout(desc);
+			nvrhi::BindingLayoutHandle handle = Renderer::GetPipelines().GetBindingLayout(desc);
 			created = created && handle;
 			return handle;
 		};
@@ -570,7 +571,7 @@ namespace Strata
 				nvrhi::BindingLayoutItem::RawBuffer_UAV(3),
 				nvrhi::BindingLayoutItem::Texture_UAV(4)
 			};
-			gi->MoverLayout = m_Device->createBindingLayout(desc);
+			gi->MoverLayout = Renderer::GetPipelines().GetBindingLayout(desc);
 			created = created && gi->MoverLayout;
 		}
 		if (created)
@@ -1390,7 +1391,7 @@ namespace Strata
 			{
 				if (!pass.Layout)
 				{
-					pass.Layout = CreateLayoutFor(m_Device, desc);
+					pass.Layout = GetLayoutFor(desc);
 					pass.Pipeline = pass.Layout ? CreateComputePipeline(shader, pass.Layout) : nullptr;
 				}
 				nvrhi::BindingSetHandle set = pass.Pipeline ? m_Device->createBindingSet(desc, pass.Layout) : nullptr;
@@ -1696,7 +1697,7 @@ namespace Strata
 			// Per level: the material at t0-3, the normal at t4-7, the radiance at t8-11.
 			for (uint32_t slot = 0; slot < 3 * RenderData::c_GIMaxVoxelLevels; slot++)
 				layout.bindings.push_back(nvrhi::BindingLayoutItem::Texture_SRV(slot));
-			gi.ViewLayout = m_Device->createBindingLayout(layout);
+			gi.ViewLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 			nvrhi::IShader* pixelShader = Renderer::GetShaderLibrary().Get("GI/VoxelView.frag");
 			ST_CORE_VERIFY(pixelShader, "SceneRenderer: the voxels view's shader is missing");
 			if (gi.ViewLayout)
@@ -1709,7 +1710,7 @@ namespace Strata
 				desc.bindingLayouts = { gi.ViewLayout };
 				desc.renderState.rasterState.setCullNone();
 				desc.renderState.depthStencilState.setDepthTestEnable(false).setDepthWriteEnable(false);
-				gi.ViewPipeline = m_Device->createGraphicsPipeline(desc, m_OutputFramebuffer->getFramebufferInfo());
+				gi.ViewPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, m_OutputFramebuffer->getFramebufferInfo());
 			}
 		}
 		if (gi.ViewPipeline && !gi.ViewSet)
@@ -1801,7 +1802,7 @@ namespace Strata
 			layout.bindings = { nvrhi::BindingLayoutItem::VolatileConstantBuffer(0), nvrhi::BindingLayoutItem::VolatileConstantBuffer(3),
 				nvrhi::BindingLayoutItem::Texture_SRV(35),
 				nvrhi::BindingLayoutItem::Texture_SRV(37), nvrhi::BindingLayoutItem::Texture_SRV(41) };
-			gi.ProbeViewLayout = m_Device->createBindingLayout(layout);
+			gi.ProbeViewLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 			nvrhi::IShader* pixelShader = Renderer::GetShaderLibrary().Get("GI/ProbeView.frag");
 			ST_CORE_VERIFY(pixelShader, "SceneRenderer: the probes view's shader is missing");
 			if (gi.ProbeViewLayout)
@@ -1814,7 +1815,7 @@ namespace Strata
 				desc.bindingLayouts = { gi.ProbeViewLayout };
 				desc.renderState.rasterState.setCullNone();
 				desc.renderState.depthStencilState.setDepthTestEnable(false).setDepthWriteEnable(false);
-				gi.ProbeViewPipeline = m_Device->createGraphicsPipeline(desc, m_OutputFramebuffer->getFramebufferInfo());
+				gi.ProbeViewPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, m_OutputFramebuffer->getFramebufferInfo());
 			}
 		}
 		if (gi.ProbeViewPipeline && !gi.ProbeViewSet)

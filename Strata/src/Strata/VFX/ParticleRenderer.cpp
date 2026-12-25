@@ -9,6 +9,7 @@
 #include "Strata/Renderer/BindlessTextureTable.h"
 #include "Strata/Renderer/BufferReadback.h"
 #include "Strata/Renderer/GPUProfiler.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/SceneRenderer.h"
 #include "Strata/Renderer/ShaderLibrary.h"
@@ -156,13 +157,13 @@ namespace Strata
 		for (uint32_t slot = 0; slot < 5; slot++)
 			compactLayout.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(slot));
 		compactLayout.bindings.push_back(nvrhi::BindingLayoutItem::PushConstants(1, sizeof(CompactParameters)));
-		m_CompactLayout = m_Device->createBindingLayout(compactLayout);
+		m_CompactLayout = Renderer::GetPipelines().GetBindingLayout(compactLayout);
 		nvrhi::BindingLayoutDesc lightLayout = viewItems();
 		lightLayout.visibility = nvrhi::ShaderType::Compute;
 		lightLayout.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(c_ItemsRegister));
 		lightLayout.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(c_ArgumentsRegister));
 		lightLayout.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(5));
-		m_LightLayout = m_Device->createBindingLayout(lightLayout);
+		m_LightLayout = Renderer::GetPipelines().GetBindingLayout(lightLayout);
 		nvrhi::BindingLayoutDesc drawLayout = viewItems();
 		drawLayout.visibility = nvrhi::ShaderType::Vertex | nvrhi::ShaderType::Pixel;
 		drawLayout.bindings.push_back(nvrhi::BindingLayoutItem::Texture_SRV(c_DepthRegister));
@@ -170,7 +171,7 @@ namespace Strata
 		drawLayout.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(c_SortedItemsRegister));
 		drawLayout.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(c_LightingRegister));
 		drawLayout.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(c_ExposureRegister));
-		m_DrawLayout = m_Device->createBindingLayout(drawLayout);
+		m_DrawLayout = Renderer::GetPipelines().GetBindingLayout(drawLayout);
 
 		m_VertexShader = shaders.Get("VFX/Particle.vert");
 		m_PixelShader = shaders.Get("VFX/Particle.frag");
@@ -529,7 +530,7 @@ namespace Strata
 				nvrhi::ComputePipelineDesc desc;
 				desc.CS = shaders.Get(name);
 				desc.bindingLayouts = { m_SceneLayout, m_Frame.BindlessLayout, layout };
-				return desc.CS ? m_Device->createComputePipeline(desc) : nullptr;
+				return desc.CS ? Renderer::GetPipelines().GetComputePipeline(desc) : nullptr;
 			};
 			m_CountPipeline = makePipeline("VFX/CompactCount.comp", m_CompactLayout);
 			m_ScanPipeline = makePipeline("VFX/CompactScan.comp", m_CompactLayout);
@@ -660,7 +661,7 @@ namespace Strata
 		desc.renderState.blendState.setRenderTarget(0, blend);
 		desc.renderState.blendState.setRenderTarget(1, reactive);
 		desc.renderState.depthStencilState.setDepthTestEnable(true).setDepthWriteEnable(false).setDepthFunc(nvrhi::ComparisonFunc::GreaterOrEqual);
-		m_DrawPipeline = m_Device->createGraphicsPipeline(desc, info);
+		m_DrawPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, info);
 		m_DrawPipelineInfo = info;
 		return m_DrawPipeline;
 	}

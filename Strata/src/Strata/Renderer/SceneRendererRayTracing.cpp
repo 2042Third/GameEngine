@@ -2,6 +2,7 @@
 #include "Strata/Renderer/SceneRenderer.h"
 
 #include "Strata/Renderer/GraphicsDevice.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/RayTracingScene.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
@@ -125,7 +126,7 @@ namespace Strata
 			layout.visibility = nvrhi::ShaderType::Compute;
 			layout.bindings = { nvrhi::BindingLayoutItem::StructuredBuffer_SRV(90), nvrhi::BindingLayoutItem::StructuredBuffer_UAV(0),
 				nvrhi::BindingLayoutItem::PushConstants(5, sizeof(uint32_t)) };
-			m_RayQueryLayout = m_Device->createBindingLayout(layout);
+			m_RayQueryLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 		}
 		nvrhi::ComputePipelineHandle& pipeline = m_NearFieldFrame ? m_RayQueryNearFieldPipeline : m_FieldFrame ? m_RayQueryFieldPipeline : m_RayQueryPipeline;
 		if (!pipeline)
@@ -135,7 +136,7 @@ namespace Strata
 			desc.CS = Renderer::GetShaderLibrary().Get(shader);
 			ST_CORE_VERIFY(desc.CS, "SceneRenderer: shader {} is missing", shader);
 			desc.bindingLayouts = { m_SceneBindingLayout, Renderer::GetBindlessTextures().GetLayout(), m_RayTracingPrograms->Layout, m_RayQueryLayout };
-			pipeline = m_Device->createComputePipeline(desc);
+			pipeline = Renderer::GetPipelines().GetComputePipeline(desc);
 		}
 		bool recreated = false;
 		if (!pipeline || !EnsureBufferCapacity(m_RayQueryInputs, queries.size(), sizeof(RenderData::RayQueryInput), "RayQueryInputs", recreated)

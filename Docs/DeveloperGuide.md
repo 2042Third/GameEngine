@@ -7190,6 +7190,14 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
   `SceneRendererLocalShadows.cpp`, `SceneRendererExtraction.cpp` and `SceneRendererGPUDriven.cpp`. Their members stay
   declared in `SceneRenderer.h`, grouped under a comment naming their file. A feature's new pass goes into its file
   and is called from `RenderFrame`, which times it in its GPU stage.
+- **Pipelines are shared:** renderers get their pipelines, binding layouts, input layouts and specialized shaders from
+  `Renderer::GetPipelines()` (`Renderer/PipelineCache`), one of each content for the whole device, so a second renderer (an
+  editor view more, a thumbnail, a mirrored view) compiles nothing the first one did; the driver takes 5 to 7 ms for a
+  forward pipeline. A new pass asks it too, never the device. A graphics pipeline is the same when its whole description and
+  the framebuffer's formats and samples are (`PipelineCache::IsSame`: a new field of NVRHI's description joins it and its
+  test). What is made stays until `Renderer::Shutdown`; what a scene will need soon is compiled on a worker with
+  `PrepareGraphicsPipeline`. Each renderer keeps the handles it was given, so frames that need nothing new never search.
+  Particle simulation (compiled with its own steps) and the ray tracing structures keep pipelines of their own.
 - Image-based lighting comes from the first active `SkyLightComponent`: an equirectangular HDR map (`EnvironmentMap`) or,
   with `Source = Procedural`, `IBL/ProceduralSky.comp` (zenith, horizon and ground colors as linear radiance, and the
   sun's disk where the directional light the scene is lit by comes from, 45 degrees up without one). Either source only

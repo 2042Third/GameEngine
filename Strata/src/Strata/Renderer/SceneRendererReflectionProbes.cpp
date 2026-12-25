@@ -4,6 +4,7 @@
 #include "Strata/Asset/AssetManager.h"
 #include "Strata/Core/Assert.h"
 #include "Strata/Core/Log.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/ReflectionProbeOrder.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
@@ -150,11 +151,11 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_UAV(0),
 				nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::ProbeIrradianceParameters))
 			};
-			m_ProbeIrradianceLayout = m_Device->createBindingLayout(layoutDesc);
+			m_ProbeIrradianceLayout = Renderer::GetPipelines().GetBindingLayout(layoutDesc);
 			nvrhi::ComputePipelineDesc desc;
 			desc.CS = Renderer::GetShaderLibrary().Get("IBL/ProbeIrradiance.comp");
 			desc.bindingLayouts = { m_ProbeIrradianceLayout };
-			m_ProbeIrradiancePipeline = desc.CS && m_ProbeIrradianceLayout ? m_Device->createComputePipeline(desc) : nullptr;
+			m_ProbeIrradiancePipeline = desc.CS && m_ProbeIrradianceLayout ? Renderer::GetPipelines().GetComputePipeline(desc) : nullptr;
 			if (!m_ProbeIrradiancePipeline)
 			{
 				m_Errors.Report("failed to create the reflection probes' irradiance pipeline; the scene is lit without its probes");
@@ -170,11 +171,11 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_UAV(0),
 				nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::RoomLightParameters))
 			};
-			m_RoomLightLayout = m_Device->createBindingLayout(layoutDesc);
+			m_RoomLightLayout = Renderer::GetPipelines().GetBindingLayout(layoutDesc);
 			nvrhi::ComputePipelineDesc desc;
 			desc.CS = Renderer::GetShaderLibrary().Get("IBL/RoomLight.comp");
 			desc.bindingLayouts = { m_RoomLightLayout };
-			m_RoomLightPipeline = desc.CS && m_RoomLightLayout ? m_Device->createComputePipeline(desc) : nullptr;
+			m_RoomLightPipeline = desc.CS && m_RoomLightLayout ? Renderer::GetPipelines().GetComputePipeline(desc) : nullptr;
 			if (!m_RoomLightPipeline)
 			{
 				m_Errors.Report("failed to create the room probes' light pipeline; the scene is lit without its probes");

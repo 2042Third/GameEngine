@@ -1,5 +1,6 @@
 // Derived from FidelityFX Parallel Sort (MIT, 0c539948): ffx-parallelsort/FFX_ParallelSort.h
 #include "stpch.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/VFX/ParticleSort.h"
 
 #include "Strata/Core/Log.h"
@@ -61,7 +62,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0),
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(SortParameters))
 		};
-		m_SetupLayout = m_Device->createBindingLayout(setupLayout);
+		m_SetupLayout = Renderer::GetPipelines().GetBindingLayout(setupLayout);
 		nvrhi::BindingLayoutDesc sortLayout;
 		sortLayout.visibility = nvrhi::ShaderType::Compute;
 		sortLayout.bindings = {
@@ -74,7 +75,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0),
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(SortParameters))
 		};
-		m_SortLayout = m_Device->createBindingLayout(sortLayout);
+		m_SortLayout = Renderer::GetPipelines().GetBindingLayout(sortLayout);
 
 		auto makePipeline = [&](const char* name, nvrhi::IBindingLayout* layout) -> nvrhi::ComputePipelineHandle
 		{
@@ -83,7 +84,7 @@ namespace Strata
 			desc.bindingLayouts = { layout };
 			if (!desc.CS || !layout)
 				return nullptr;
-			return m_Device->createComputePipeline(desc);
+			return Renderer::GetPipelines().GetComputePipeline(desc);
 		};
 		m_SetupPipeline = makePipeline("VFX/SortSetup.comp", m_SetupLayout);
 		m_CountPipeline = makePipeline("VFX/SortCount.comp", m_SortLayout);

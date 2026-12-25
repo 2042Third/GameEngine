@@ -7,6 +7,7 @@
 #include "Strata/Renderer/BindlessTextureTable.h"
 #include "Strata/Renderer/LODSelection.h"
 #include "Strata/Renderer/Mesh.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/RenderLights.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
@@ -1510,7 +1511,7 @@ namespace Strata
 			desc.VS = m_FullscreenVertexShader;
 			desc.renderState.rasterState.setCullNone();
 			desc.renderState.depthStencilState.setDepthTestEnable(true).setDepthWriteEnable(true).setDepthFunc(nvrhi::ComparisonFunc::Always);
-			m_LocalShadowClearPipeline = m_Device->createGraphicsPipeline(desc, m_LocalShadowFramebuffer->getFramebufferInfo());
+			m_LocalShadowClearPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, m_LocalShadowFramebuffer->getFramebufferInfo());
 			ST_CORE_VERIFY(m_LocalShadowClearPipeline, "SceneRenderer: failed to create the shadow tiles' clear pipeline");
 		}
 		nvrhi::GraphicsState state;
