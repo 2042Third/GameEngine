@@ -1278,15 +1278,19 @@ pages named):
   shadows at 3840x2160 take 2.5 ms instead of 3.4.
 - `PerfGPU.Pack.StreamStressWorld` was a regression, 48 / 134 / 45 ms (budget 59.16), of the same check for closed
   meshes (7008da5f) as `FramesToSettle`, and is fixed with it (8ee98d37; without that commit main takes 144 ms). Three
-  are the machine's: `Perf.Asset.WarmScan10k` 654 / 674 / 695 ms (budget 455.5), `PerfGPU.Editor.EditFrameNested100k`
-  0.43 / 0.41 / 0.43 (0.281) and `PerfGPU.Editor.ExportFrameStress` 1.12 / 1.15 / 1.22 (0.622): the build that met those
-  budgets misses them as far today. What changed on the machine is not known (the processor runs at its reference
-  speed); their budgets stay.
-- Open: in two of fifteen runs of the whole `PerfGPU.Renderer` one pass was 2.4 to 2.8 times slower in every case that
-  shares its targets, from the process's start to its end: `GPU.Shadows` 1.87 ms instead of 0.79 with High's shadow
-  maps, and in a run without the placement `GPU.AO` 1.12 instead of 0.40 at 4K High. Moving the meshes changes nothing
-  in it, and no other pass rose as much. The cause is not known; where the driver puts a render target is the first
-  suspect. A metric over its budget in all attempts of one run and far within it in the next is this.
+  look like the machine's: `Perf.Asset.WarmScan10k` 654 / 674 / 695 ms (budget 455.5),
+  `PerfGPU.Editor.EditFrameNested100k` 0.43 / 0.41 / 0.43 (0.281) and `PerfGPU.Editor.ExportFrameStress` 1.12 / 1.15 /
+  1.22 (0.622): the build that met those budgets misses them as far today, in two quiet rounds and one under load (the
+  guide asks for three quiet pairs before a budget goes up). `ExportFrameStress` ran from 0.69 to 1.6 ms, so its medians
+  do not tell the builds apart. What changed on the machine is not known (the processor runs at its reference speed);
+  their budgets stay.
+- Open: in three of twenty-four runs of `PerfGPU.Renderer` one pass was 2.4 to 2.9 times slower in every case
+  that shares its targets, from the process's start to its end: once `GPU.Shadows`, 1.87 ms instead of 0.79 with High's
+  shadow maps, and twice `GPU.AO`, 1.12 and 1.13 instead of 0.40 at 4K High (and 0.76 instead of 0.26 at Medium; 0.07 as
+  ever at 1920x1080), once with the small meshes placed and once without. Moving the meshes changes nothing in it, and
+  no other pass rose as much. The cause is not known; where the driver puts a render target is the first suspect. A
+  metric over its budget in all attempts of one run and far within it in the next is this: `ShadowRedraw4KHigh` misses
+  its budget in it, the cubes' frames at 3840x2160 stay within theirs.
 - **Open, before the next release:** three private memory budgets that wave 11's main misses. The largest part found is the
   device with ray tracing, about 76 MB of which 13 MB are on the graphics card, set aside by the driver when acceleration structures
   and ray queries are switched on, whether or not anything is traced (`--no-ray-tracing` leaves it out). Whether games ask
