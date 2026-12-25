@@ -909,6 +909,13 @@ namespace Strata
 			parameters.Reach = settings.Reach;
 			parameters.ProxyCount = proxies;
 			parameters.MeshCount = std::min(static_cast<uint32_t>(m_RayMeshes.size()), frame.SceneGPU->GetMeshSlotCount());
+			if (!Renderer::GetGraphicsDevice().GetInfo().SupportsInactiveInstances)
+			{
+				// Any mesh met will do; without one no instance has a structure, and none is lost.
+				parameters.StandInMesh = 0;
+				while (parameters.StandInMesh < parameters.MeshCount && (m_RayMeshes[parameters.StandInMesh].AddressLow | m_RayMeshes[parameters.StandInMesh].AddressHigh) == 0)
+					parameters.StandInMesh++;
+			}
 			parameters.ExcludeBits = frame.Filter->Exclude;
 			parameters.RequireBits = frame.Filter->Require;
 			parameters.MinAngle = settings.MinAngle;

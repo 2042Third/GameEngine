@@ -446,9 +446,11 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 			return ray;
 		};
 		constexpr uint32_t c_Any = RenderData::c_RayQueryAnyHit;
-		const RenderData::RayQueryInput rays[] = { makeRay(5.01f, 0.0f, 100.0f, 4, 0), makeRay(5.01f, 0.0f, 9.9f, 4, 0), makeRay(5.01f, 10.1f, 100.0f, 4, 0),
-			makeRay(5.01f, 0.0f, 9.9f, 4, c_Any), makeRay(5.01f, 0.0f, 10.1f, 4, c_Any), makeRay(0.01f, 0.0f, 100.0f, 6, 0), makeRay(0.01f, 0.0f, 100.0f, 5, 0),
-			makeRay(0.01f, 0.0f, 9.5f, 5, c_Any), makeRay(0.01f, 0.0f, 9.5f, 6, c_Any) };
+		// Beside the diagonal the quads' two triangles share: a ray that meets it may be given both as candidates, for Vulkan says
+		// only that a driver should not hit twice there ("Watertightness"), and Mesa's before 25.3 does.
+		const RenderData::RayQueryInput rays[] = { makeRay(5.03f, 0.0f, 100.0f, 4, 0), makeRay(5.03f, 0.0f, 9.9f, 4, 0), makeRay(5.03f, 10.1f, 100.0f, 4, 0),
+			makeRay(5.03f, 0.0f, 9.9f, 4, c_Any), makeRay(5.03f, 0.0f, 10.1f, 4, c_Any), makeRay(0.03f, 0.0f, 100.0f, 6, 0), makeRay(0.03f, 0.0f, 100.0f, 5, 0),
+			makeRay(0.03f, 0.0f, 9.5f, 5, c_Any), makeRay(0.03f, 0.0f, 9.5f, 6, c_Any) };
 		const std::vector<RenderData::RayQueryResult> hits = Trace(gpu, renderer, scene, camera, rays);
 		CHECK(hits[0].Distance == doctest::Approx(10.0f));
 		CHECK_FALSE(hits[1].IsHit());
