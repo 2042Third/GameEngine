@@ -23,6 +23,9 @@ namespace Strata
 		uint32_t Palette = c_BindPose;  // The pose's first joint in the palettes, or c_BindPose: the vertices are copied as they are
 	};
 
+	// The part of a job from its vertex `first` on that one dispatch takes: every device runs 65,535 work groups in one.
+	VertexSkinJob GetDispatchPart(const VertexSkinJob& job, uint32_t first);
+
 	// Skins vertices with a compute shader (RayTracing/SkinVertices.comp) where the view's draws skin them in the vertex shader:
 	// for whatever needs the posed triangles themselves, as rays do. The results are what a mesh without a skin has in the static
 	// arena, in the instance's local space. Runs on every device. Main thread only.

@@ -23,6 +23,15 @@ namespace Strata
 
 	}
 
+	VertexSkinJob GetDispatchPart(const VertexSkinJob& job, uint32_t first)
+	{
+		VertexSkinJob part = job;
+		part.SourceVertex += first;
+		part.DestinationVertex += first;
+		part.VertexCount = std::min(job.VertexCount - first, c_MaxDispatchVertices);
+		return part;
+	}
+
 	Ref<const VertexSkinning> VertexSkinning::Create(nvrhi::IDevice* device)
 	{
 		using Item = nvrhi::BindingLayoutItem;
@@ -82,10 +91,7 @@ namespace Strata
 		{
 			for (uint32_t first = 0; first < job.VertexCount;)
 			{
-				VertexSkinJob part = job;
-				part.SourceVertex += first;
-				part.DestinationVertex += first;
-				part.VertexCount = std::min(job.VertexCount - first, c_MaxDispatchVertices);
+				const VertexSkinJob part = GetDispatchPart(job, first);
 				commandList->setPushConstants(&part, sizeof(part));
 				commandList->dispatch((part.VertexCount + c_GroupSize - 1) / c_GroupSize);
 				first += part.VertexCount;
