@@ -8463,9 +8463,9 @@ lights, Post Process and the sky), and never a resolution below the output's.
   farthest of the 2x2 below it, in device depth, which is linear across the screen: flat ground stays exactly flat at any
   slant, an edge's texel belongs to the surface behind, and one over background is background. The samples are the same,
   never fewer. `GPU.AO` in the First Person sample at 3840x2160 falls from 1.24-1.33 to 0.94-0.97 ms at High and from 1.89-2.04
-  to 1.44-1.48 at Ultra (RTX 5090; from 1.81 and 3.15 to 1.01 and 1.46 where the driver has not yet replaced the full
-  depth's pipeline by the faster one it compiles in the background: a run may change from one to the other in the middle of
-  a still view, so compare several processes), at 1080 rows by a quarter, and in the Open World by 5 to 10%. The occlusion
+  to 1.44-1.48 at Ultra (RTX 5090). One run measured the full depth at 1.81 and 3.15 instead, and others drop by a third in the
+  middle of a still view (the driver probably swaps in a pipeline it optimized in the background), so compare several
+  processes, over the same seconds. At 1080 rows it falls by a quarter, and in the Open World by 5 to 10%. The occlusion
   stays within 0.003 RMS of the full depth's (0.016 in grass), a third or less of what High and Ultra themselves miss
   against 16 x 48 samples. **The twentieth is a measured limit:** a tenth saves another
   twelfth of the time, but thin things' occlusion flickers up to twice as much in motion without TAA
