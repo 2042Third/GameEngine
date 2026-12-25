@@ -20,7 +20,8 @@ namespace Strata
 	{
 		if (navigationSetting)
 			return true;
-		return sceneGizmos && primarySelection && (primarySelection.HasComponent<NavMeshSurfaceComponent>() || primarySelection.HasComponent<NavAgentComponent>());
+		return sceneGizmos && primarySelection && (primarySelection.HasComponent<NavMeshSurfaceComponent>() || primarySelection.HasComponent<NavAgentComponent>()
+			|| primarySelection.HasComponent<NavDoorComponent>());
 	}
 
 	void EditorNavMesh::DrawOverlay(Scene& scene, const glm::vec3& camera, const ViewportDebugColors& colors, DebugDraw& debugDraw)
@@ -63,6 +64,8 @@ namespace Strata
 		const uint32_t fill = DebugDraw::PackColor(colors.NavMeshFill);
 		const uint32_t edge = DebugDraw::PackColor(colors.NavMeshEdge);
 		const uint32_t border = DebugDraw::PackColor(colors.NavMeshBorder);
+		const uint32_t doorShut = DebugDraw::PackColor(colors.NavDoorShut);
+		const uint32_t doorOpen = DebugDraw::PackColor(colors.NavDoorOpen);
 		size_t vertices = 0;
 		for (const auto& [distance, index] : m_InReach)
 		{
@@ -70,18 +73,29 @@ namespace Strata
 			if (!tile.Geometry)
 				tile.Geometry = BuildNavTileDebugGeometry(*asset->Tiles[index], asset->Settings);
 			const NavTileDebugGeometry& geometry = *tile.Geometry;
-			const size_t tileVertices = geometry.Triangles.size() + geometry.Edges.size() + geometry.Borders.size();
+			size_t tileVertices = geometry.Triangles.size() + geometry.Edges.size() + geometry.Borders.size();
+			for (const NavTileDebugGeometry::Door& door : geometry.Doors)
+				tileVertices += door.Triangles.size();
 			if (vertices + tileVertices > c_MaxOverlayVertices)
 				break;
 			vertices += tileVertices;
-			for (size_t corner = 0; corner + 2 < geometry.Triangles.size(); corner += 3)
-				debugDraw.Triangle(geometry.Triangles[corner], geometry.Triangles[corner + 1], geometry.Triangles[corner + 2], fill);
+			const auto fillTriangles = [&](const std::vector<glm::vec3>& triangles, uint32_t color)
+			{
+				for (size_t corner = 0; corner + 2 < triangles.size(); corner += 3)
+					debugDraw.Triangle(triangles[corner], triangles[corner + 1], triangles[corner + 2], color);
+				m_DrawnTriangles += static_cast<uint32_t>(triangles.size() / 3);
+			};
+			fillTriangles(geometry.Triangles, fill);
+			for (const NavTileDebugGeometry::Door& door : geometry.Doors)
+			{
+				const NavDoorComponent* component = FindActiveNavDoor(scene, door.ID);
+				fillTriangles(door.Triangles, component && !component->Open ? doorShut : doorOpen);
+			}
 			for (size_t end = 0; end + 1 < geometry.Edges.size(); end += 2)
 				debugDraw.Line(geometry.Edges[end], geometry.Edges[end + 1], edge);
 			for (size_t end = 0; end + 1 < geometry.Borders.size(); end += 2)
 				debugDraw.Line(geometry.Borders[end], geometry.Borders[end + 1], border);
 			m_DrawnTiles++;
-			m_DrawnTriangles += static_cast<uint32_t>(geometry.Triangles.size() / 3);
 		}
 		DrawAgentPaths(scene, eye, colors, debugDraw);
 	}

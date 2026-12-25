@@ -176,4 +176,70 @@ TEST_SUITE("Editor.UI.Navigation")
 		editor.Frames(1);
 		CHECK_FALSE(UI::ItemProbe::Find("Inspector.NavAgent.Status").has_value());
 	}
+
+	TEST_CASE("The Inspector says whether the navigation mesh knows a Nav Door and what agents do at it, and which door an agent waits at")
+	{
+		ImGuiHarness::Specification display;
+		display.DisplaySize = ImVec2(1600.0f, 1200.0f);
+		HarnessEditor editor(display);
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(CreateTemporaryDirectory("NavigationDoorUI") / "Ruin") }, { "name", "Ruin" } });
+		editor.Frames(2);
+		const auto addBox = [&editor](const char* name, const nlohmann::json& position, const nlohmann::json& halfExtents)
+		{
+			editor.Run("entity.create", { { "name", name }, { "components", { { "Transform", { { "Translation", position } } }, { "BoxCollider", { { "HalfExtents", halfExtents } } } } } });
+		};
+		addBox("Floor", { 0.0, -0.25, 0.0 }, { 6.0, 0.25, 6.0 });
+		addBox("Wall North", { 0.0, 1.5, 3.5 }, { 0.2, 1.5, 2.5 });
+		addBox("Wall South", { 0.0, 1.5, -3.5 }, { 0.2, 1.5, 2.5 });
+		const nlohmann::json door = editor.Run("entity.create", { { "name", "Oak Door" }, { "components", { { "Transform", { { "Translation", { 0.0, 1.05, 0.0 } } } },
+			{ "NavDoor", { { "Size", { 0.1, 2.1, 2.0 } } } } } } })["id"];
+		editor.Run("scene.saveAs", { { "path", "Ruin.stscene" } });
+		editor.Context().Select(*UUIDFromJson(door));
+		editor.Frames(2);
+		CHECK(ProbeText("Inspector.NavDoor.Status").find("the scene has no NavMesh Surface") != std::string::npos);
+		editor.Run("entity.create", { { "name", "Surface" }, { "components", { { "NavMeshSurface", nlohmann::json::object() } } } });
+		editor.Context().Select(*UUIDFromJson(door));
+		editor.Frames(2);
+		CHECK(ProbeText("Inspector.NavDoor.Status") == "Not baked yet: select 'Surface' and click Bake");
+
+		// Beside the doorway the bake marks nothing.
+		const auto moveDoor = [&](const nlohmann::json& position)
+		{
+			editor.Run("component.set", { { "entity", door }, { "component", "Transform" }, { "values", { { "Translation", position } } } });
+			editor.Run("navigation.bake");
+			editor.Frames(2);
+		};
+		moveDoor({ 0.0, 9.0, 0.0 });
+		CHECK(ProbeText("Inspector.NavDoor.Status").find("does not know this door") != std::string::npos);
+		moveDoor({ 0.0, 1.05, 0.0 });
+		CHECK(ProbeText("Inspector.NavDoor.Status") == "Shut: agents go round it, or wait in front of it");
+		editor.Run("component.set", { { "entity", door }, { "component", "NavDoor" }, { "values", { { "Open", true } } } });
+		editor.Frames(2);
+		CHECK(ProbeText("Inspector.NavDoor.Status") == "Open: agents walk through");
+		editor.Run("component.set", { { "entity", door }, { "component", "NavDoor" }, { "values", { { "Open", false } } } });
+
+		// An agent whose Target is behind the door walks up to it and waits, and says at which.
+		const nlohmann::json goal = editor.Run("entity.create", { { "name", "Goal" }, { "components", { { "Transform", { { "Translation", { 4.0, 0.0, 0.0 } } } } } } })["id"];
+		const nlohmann::json agent = editor.Run("entity.create", { { "name", "Guard" }, { "components", { { "Transform", { { "Translation", { -4.0, 0.0, 0.0 } } } },
+			{ "NavAgent", { { "Target", goal } } } } } })["id"];
+		editor.Context().Select(*UUIDFromJson(agent));
+		editor.Run("play.start");
+		REQUIRE(editor.FramesUntil([]()
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find("Inspector.NavAgent.Status");
+			return item && item->Text.find("m to go to the shut door 'Oak Door'") != std::string::npos;
+		}, std::chrono::seconds(30)));
+		REQUIRE(editor.FramesUntil([]()
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find("Inspector.NavAgent.Status");
+			return item && item->Text.find("Waiting at the shut door 'Oak Door'") == 0;
+		}, std::chrono::seconds(60)));
+		editor.Run("component.set", { { "entity", door }, { "component", "NavDoor" }, { "values", { { "Open", true } } } });
+		REQUIRE(editor.FramesUntil([]()
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find("Inspector.NavAgent.Status");
+			return item && item->Text == "Arrived";
+		}, std::chrono::seconds(60)));
+		editor.Run("play.stop");
+	}
 }

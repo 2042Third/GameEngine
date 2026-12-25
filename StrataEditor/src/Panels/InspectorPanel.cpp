@@ -859,6 +859,8 @@ namespace Strata
 				DrawNavMeshSurfaceBake(panelContext, entities.front());
 			if (info.TypeId == entt::type_id<NavAgentComponent>().hash() && entities.size() == 1)
 				DrawNavAgentStatus(entities.front());
+			if (info.TypeId == entt::type_id<NavDoorComponent>().hash() && entities.size() == 1)
+				DrawNavDoorStatus(entities.front());
 			if (info.TypeId == entt::type_id<DirectionalLightComponent>().hash())
 				DrawSunShadowQuality(panelContext, entities);
 			if (info.TypeId == entt::type_id<PostProcessComponent>().hash())
@@ -2008,6 +2010,50 @@ namespace Strata
 		}
 	}
 
+	void InspectorPanel::DrawNavDoorStatus(Entity entity)
+	{
+		Scene& scene = *entity.GetScene();
+		const Entity surface = FindNavMeshSurface(scene);
+		std::string status;
+		bool problem = true;
+		if (!surface)
+			status = "No agents walk here: the scene has no NavMesh Surface (Create > Navigation > Surface, then Bake)";
+		else if (const AssetHandle handle = surface.GetComponent<NavMeshSurfaceComponent>().NavMesh; !handle.IsValid())
+			status = fmt::format("Not baked yet: select '{}' and click Bake", surface.GetName());
+		else
+		{
+			// Counted again only when another mesh is loaded: a request a frame, as everything used.
+			AssetManagerBase* manager = scene.GetAssetManager();
+			const Ref<NavMeshAsset> asset = manager ? manager->GetAsset<NavMeshAsset>(handle) : nullptr;
+			if (asset != m_NavDoorMesh.lock() || entity.GetUUID() != m_NavDoor)
+			{
+				m_NavDoorMesh = asset;
+				m_NavDoor = entity.GetUUID();
+				m_NavDoorPolygons = asset ? asset->CountDoorPolygons(m_NavDoor) : 0;
+			}
+			if (!asset)
+			{
+				problem = manager && manager->GetAssetState(handle) == AssetState::Failed;
+				status = problem ? "The navigation mesh could not be loaded" : "Loading the navigation mesh...";
+			}
+			else if (m_NavDoorPolygons == 0)
+				status = fmt::format("The navigation mesh does not know this door, so agents walk through: place the box in the doorway, down to the floor, and bake "
+					"again (select '{}' and click Bake)", surface.GetName());
+			else
+			{
+				problem = false;
+				status = entity.GetComponent<NavDoorComponent>().Open ? "Open: agents walk through" : "Shut: agents go round it, or wait in front of it";
+			}
+		}
+		ImGui::PushTextWrapPos(0.0f);
+		if (problem)
+			ImGui::TextColored(UI::GetThemeColors().Warning, "%s", status.c_str());
+		else
+			ImGui::TextDisabled("%s", status.c_str());
+		ImGui::PopTextWrapPos();
+		UI::ItemProbe::Record("Inspector.NavDoor.Status", true, 0, status);
+	}
+
 	void InspectorPanel::DrawNavAgentStatus(Entity entity)
 	{
 		// Agents walk only while the game plays (the Navigation system's service is there then).
@@ -2016,6 +2062,11 @@ namespace Strata
 		if (!agents)
 			return;
 		const std::optional<NavAgentState> state = agents->GetState(entity);
+		const auto nameOf = [&scene](UUID id)
+		{
+			const Entity door = scene.GetEntityByUUID(id);
+			return door ? door.GetName() : id.ToString();
+		};
 		std::string status;
 		// A problem says what to do about it.
 		bool problem = false;
@@ -2050,7 +2101,12 @@ namespace Strata
 					break;
 				}
 				case NavAgentStatus::Moving:
-					status = fmt::format("Moving: {:.1f} m to go", state->RemainingDistance);
+					status = state->Door.IsValid() ? fmt::format("Moving: {:.1f} m to go to the shut door '{}'", state->RemainingDistance, nameOf(state->Door))
+						: fmt::format("Moving: {:.1f} m to go", state->RemainingDistance);
+					break;
+				case NavAgentStatus::Waiting:
+					problem = true;
+					status = fmt::format("Waiting at the shut door '{}': there is no other way. It walks on when the door's Nav Door is Open", nameOf(state->Door));
 					break;
 				case NavAgentStatus::Arrived:
 					status = "Arrived";

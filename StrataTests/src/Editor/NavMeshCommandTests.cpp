@@ -415,6 +415,92 @@ TEST_SUITE("Editor.Navigation")
 		CHECK(tooTall);
 	}
 
+	TEST_CASE("A Nav Door shut: findPath is partial and names it, status lists it, the overlay paints its doorway; opened, the path is complete")
+	{
+		NavigationProject project(Tests::CreateTemporaryDirectory("NavigationDoor") / "Ruin");
+		project.AddRuin();
+		project.AddSurface();
+		const auto addDoor = [&project](const std::string& name, const nlohmann::json& position, const nlohmann::json& size)
+		{
+			const nlohmann::json created = project.Run("entity.create", { { "name", name }, { "components", { { "Transform", { { "Translation", position } } },
+				{ "NavDoor", { { "Size", size } } } } } });
+			return *UUIDFromJson(created["id"]);
+		};
+		const UUID door = addDoor("Oak Door", { 0.0, 1.05, 0.0 }, { 0.1, 2.1, 2.0 });
+		project.Run("scene.saveAs", { { "path", "Ruin.stscene" } });
+		const nlohmann::json query = { { "from", { -5, 0, 5 } }, { "to", { 5, 0, 5 } } };
+
+		const nlohmann::json baked = project.Run("navigation.bake");
+		CHECK(baked["doors"] == 1);
+		CHECK(baked["warnings"].empty());
+		const nlohmann::json shut = project.Run("navigation.findPath", query);
+		CHECK(shut["status"] == "partial");
+		REQUIRE(shut["door"].is_object());
+		CHECK(shut["door"]["id"] == IdOf(door));
+		CHECK(shut["door"]["name"] == "Oak Door");
+		CHECK(shut["points"].back()[0].get<float>() < 0.0f);
+		CHECK(std::abs(shut["points"].back()[2].get<float>()) < 0.3f);
+		// Nothing leads off the floor, door or not.
+		CHECK(project.Run("navigation.findPath", { { "from", { -5, 0, 5 } }, { "to", { 50, 0, 5 } } })["door"].is_null());
+
+		nlohmann::json status = project.Run("navigation.status");
+		REQUIRE(status["doors"].size() == 1);
+		CHECK(status["doors"][0]["entity"] == IdOf(door));
+		CHECK(status["doors"][0]["name"] == "Oak Door");
+		CHECK(status["doors"][0]["active"] == true);
+		CHECK(status["doors"][0]["open"] == false);
+		CHECK(status["doors"][0]["waitDistance"] == 0.0);
+		CHECK(status["doors"][0]["polygons"].get<uint32_t>() > 0);
+
+		// The doorway in the color of its state, the rest in the surface's.
+		const ViewportDebugColors colors;
+		DebugDraw debugDraw;
+		const auto countColor = [&](const glm::vec4& color)
+		{
+			debugDraw.Clear();
+			project.Context.GetNavMesh().DrawOverlay(project.GetScene(), glm::vec3(0.0f, 10.0f, 0.0f), colors, debugDraw);
+			CHECK(debugDraw.GetTriangleCount() == project.Context.GetNavMesh().GetDrawnTriangleCount());
+			size_t count = 0;
+			for (const auto& vertex : debugDraw.GetTriangles(DebugDrawDepth::Tested))
+				count += vertex.Color == DebugDraw::PackColor(color) ? 1 : 0;
+			return count;
+		};
+		CHECK(countColor(colors.NavDoorShut) > 0);
+		CHECK(countColor(colors.NavDoorOpen) == 0);
+		CHECK(countColor(colors.NavMeshFill) > 0);
+		CHECK(EditorNavMesh::IsOverlayShown(false, true, project.GetScene().GetEntityByUUID(door)));
+
+		// Open counts at once, without a bake, in the edited scene and in play.
+		project.Run("component.set", { { "entity", IdOf(door) }, { "component", "NavDoor" }, { "values", { { "Open", true } } } });
+		const nlohmann::json open = project.Run("navigation.findPath", query);
+		CHECK(open["status"] == "complete");
+		CHECK(open["door"].is_null());
+		CHECK(countColor(colors.NavDoorShut) == 0);
+		CHECK(countColor(colors.NavDoorOpen) > 0);
+		project.Run("play.start");
+		CHECK(project.Run("navigation.findPath", query)["status"] == "complete");
+		project.Run("component.set", { { "entity", IdOf(door) }, { "component", "NavDoor" }, { "values", { { "Open", false } } } });
+		CHECK(project.Run("navigation.findPath", query)["door"]["id"] == IdOf(door));
+		CHECK(project.Run("navigation.status")["doors"][0]["open"] == false);
+		project.Run("play.stop");
+		CHECK(project.Run("navigation.findPath", query)["status"] == "complete");
+
+		// Doors that stand on no walkable ground do nothing, and the bake says so by name.
+		addDoor("Hatch", { 4.0, 8.0, 4.0 }, { 1.0, 1.0, 1.0 });
+		const UUID stuck = addDoor("Cellar Door", { 0.0, 1.05, -6.0 }, { 0.1, 2.1, 1.0 });
+		const nlohmann::json again = project.Run("navigation.bake", { { "scope", "stale" } });
+		CHECK(again["doors"] == 1);
+		REQUIRE(again["warnings"].size() == 1);
+		const std::string warning = again["warnings"][0].get<std::string>();
+		CHECK(warning.find("2 Nav Door(s) stand on no walkable ground") == 0);
+		CHECK(warning.find("'Hatch'") != std::string::npos);
+		CHECK(warning.find("'Cellar Door'") != std::string::npos);
+		status = project.Run("navigation.status");
+		for (const nlohmann::json& entry : status["doors"])
+			CHECK((entry["polygons"].get<uint32_t>() > 0) == (entry["entity"] == IdOf(door)));
+		CHECK(stuck.IsValid());
+	}
+
 	TEST_CASE("While the scene plays, the overlay draws each walking agent's way")
 	{
 		NavigationProject project(Tests::CreateTemporaryDirectory("NavigationAgentPaths") / "Ruin");
