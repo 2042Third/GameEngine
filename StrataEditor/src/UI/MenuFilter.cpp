@@ -11,7 +11,6 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
-#include <iterator>
 
 namespace Strata::UI
 {
@@ -46,6 +45,21 @@ namespace Strata::UI
 				text.pop_back();
 		}
 
+		// Whether a word of the text starts with `word`. Bytes of other scripts are letters.
+		bool StartsWord(std::string_view text, std::string_view word)
+		{
+			size_t found = text.find(word);
+			while (found != std::string_view::npos)
+			{
+				const unsigned char before = found == 0 ? ' ' : static_cast<unsigned char>(text[found - 1]);
+				const bool letter = (before >= 'a' && before <= 'z') || (before >= '0' && before <= '9') || before >= 0x80;
+				if (!letter)
+					return true;
+				found = text.find(word, found + 1);
+			}
+			return false;
+		}
+
 	}
 
 	void MenuFilter::Open()
@@ -56,24 +70,35 @@ namespace Strata::UI
 		m_OpeningKey = FindPressedKey();
 	}
 
-	bool MenuFilter::Matches(std::string_view text, std::string_view label, std::string_view group, std::string_view otherWords)
+	std::optional<int> MenuFilter::Rank(std::string_view text, std::string_view label, std::string_view group, std::string_view otherWords)
 	{
 		const std::string words = StringUtils::ToLower(text);
-		const std::string texts[] = { StringUtils::ToLower(label), StringUtils::ToLower(group), StringUtils::ToLower(otherWords) };
+		const std::string name = StringUtils::ToLower(label);
+		const std::string others = StringUtils::ToLower(group) + " " + StringUtils::ToLower(otherWords);
+		int rank = 0;
 		size_t start = 0;
 		while (start < words.size())
 		{
 			const size_t end = std::min(words.find(' ', start), words.size());
 			const std::string_view word = std::string_view(words).substr(start, end - start);
-			if (std::none_of(std::begin(texts), std::end(texts), [word](const std::string& candidate) { return candidate.find(word) != std::string::npos; }))
-				return false;
+			if (!StartsWord(name, word))
+			{
+				if (StartsWord(others, word))
+					rank = std::max(rank, 1);
+				else if (name.find(word) != std::string::npos || others.find(word) != std::string::npos)
+					rank = 2;
+				else
+					return std::nullopt;
+			}
 			start = end + 1;
 		}
-		return true;
+		return rank;
 	}
 
 	void MenuFilter::Begin(std::string_view probePrefix)
 	{
+		if (ImGui::IsWindowAppearing())
+			Open();
 		m_Probe = probePrefix;
 		m_Count = 0;
 		m_Enter = false;
@@ -147,10 +172,7 @@ namespace Strata::UI
 	bool MenuFilter::Item(const char* icon, std::string_view label, std::string_view group, std::string_view otherWords, bool enabled)
 	{
 		m_Drawn = false;
-		if (!Matches(m_Text, label, group, otherWords))
-			return false;
-		const bool starts = StringUtils::ToLower(label).starts_with(StringUtils::ToLower(m_Text));
-		if (m_Pass != (starts ? 0 : 1))
+		if (Rank(m_Text, label, group, otherWords) != m_Pass)
 			return false;
 		m_Drawn = true;
 		const int index = m_Count++;

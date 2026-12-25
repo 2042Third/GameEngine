@@ -3,6 +3,7 @@
 #include "Editor/EditorPlacement.h"
 #include "Editor/HierarchyView.h"
 #include "UI/EditorPanelRegistry.h"
+#include "UI/MenuFilter.h"
 
 #include <Strata/Core/UUID.h>
 
@@ -23,13 +24,6 @@ namespace Strata
 	class EditorShell;
 	class Entity;
 	class Scene;
-
-	namespace UI
-	{
-
-		class MenuFilter;
-
-	}
 
 	// The active scene's entities as a tree, drawn from the rows of a HierarchyView, so a frame draws only the rows in
 	// view (ImGuiListClipper) however large the scene is. Every change goes through editor commands, so it is undoable and
@@ -124,6 +118,9 @@ namespace Strata
 		// Gives the view the world's cells for its "l:" and "cell:" terms, and has it look again when the world changes.
 		void UpdateCellResolver(EditorContext& context);
 		void DrawHeader(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner);
+		// The contents of the panel's Create popups (the + and a right click below the rows), which filter as one types:
+		// recorded as "HierarchyCreateMenu.Filter".
+		void DrawCreatePopup(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner);
 		void DrawEmptyScene(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner);
 		void DrawRows(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, Scene& scene);
 		void DrawRow(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, Scene& scene, size_t row);
@@ -151,6 +148,7 @@ namespace Strata
 		std::function<void()> m_ShowCellMap;
 		// Actions chosen while the rows are drawn run after them, so the scene never changes while they are drawn.
 		std::vector<std::function<void()>> m_Deferred;
+		UI::MenuFilter m_CreateFilter; // Of the Create popup that is open
 		EditorShell* m_Shell = nullptr; // The window around the panel this frame (EditorPanelContext::Shell)
 
 		// The primary selection when the panel last looked: another one (picked in the viewport, chosen by a tool) is revealed.

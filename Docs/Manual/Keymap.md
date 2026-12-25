@@ -39,9 +39,10 @@ color** cancels the drag: the value from before it comes back, and nothing else 
 ## Add something by name (Shift+A)
 
 With the pointer over the Scene view, **Shift+A** opens the menu of everything you can add. Start typing and it lists what
-the text names, from its submenus too: "cu" leaves the Cube and the plain mesh, "fire" the effect, "sun" (Blender's name)
-the Directional Light. **Enter** adds the highlighted one where the pointer was, **Up** and **Down** pick another,
-**Backspace** takes a letter back and **Esc** closes the menu.
+the text names, from its submenus too, the nearest first: "cube" leaves the Cube and the plain mesh, "fire" the effect, "sun"
+and "uv sphere" (Blender's names) the Directional Light and the Sphere. **Enter** adds the highlighted one where the pointer
+was, **Up** and **Down** pick another, **Backspace** takes a letter back and **Esc** closes the menu. The Hierarchy's **+**
+and its right-click menu below the rows take typing the same way.
 
 ## Move, rotate and scale as in Blender
 

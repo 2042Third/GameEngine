@@ -5566,9 +5566,10 @@ editor, previewed in the Scene view while the scene is edited.
   press another tool took opens nothing), and `DrawCreateMenu` the Create menus (the view's Shift+A, `viewport.addMenu`,
   rests the new entity on the 3D cursor while it shows, else on the surface under the mouse). Typing in the Shift+A menu
   leaves the items the text names, the submenus' too, in one list (`UI/MenuFilter`, Blender's type to search: every word in
-  the name, the submenu's name or the item's other words, which hold Blender's names; Up, Down, Enter and Backspace are the
-  filter's, and the letters reach no keymap action): a new item of `DrawCreateItems` goes through `CreateMenuItems`, which
-  draws both forms. The selection items
+  the name, the submenu's name or the item's other words, which hold Blender's names; words that start with the text come
+  first, `Rank`; Up, Down, Enter and Backspace are the filter's, and the letters reach no keymap action), and so it does in
+  the Hierarchy's Create popups and the view's right-click one: a new item of `DrawCreateItems` goes through
+  `CreateMenuItems`, which draws both forms. The selection items
   (Deselect All, Select Children, Hierarchy and Parent, Group through `entity.group`, Parent to Active and Clear Parent
   through `entity.setParent`) are `EditorActions` functions, also in the Edit menu (`DrawSelectionMenuItems`), with the
   keymap actions `selection.deselectAll` (Esc; Blender Alt+A), `selection.parentToActive` (Blender Ctrl+P) and

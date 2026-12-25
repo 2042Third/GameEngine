@@ -9,6 +9,7 @@
 #include "UI/MenuFilter.h"
 
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
@@ -222,6 +223,17 @@ TEST_SUITE("Editor.UI.AddMenu")
 		menu.Press(ImGuiKey_Enter);
 		editor.Frames(2);
 		CHECK(menu.GetSelectedName() == "Spot Light");
+
+		// The mouse rests on a row: the arrows move on from it, and Enter runs where they led.
+		editor.HoverSceneView();
+		menu.Open();
+		menu.Type("light");
+		editor.Harness.MoveMouse(UI::ItemProbe::Find("Create.Spot Light")->GetCenter());
+		editor.Frames(2);
+		menu.Press(ImGuiKey_DownArrow);
+		menu.Press(ImGuiKey_Enter);
+		editor.Frames(2);
+		CHECK(menu.GetSelectedName() == "Rect Light");
 	}
 
 	TEST_CASE("In a window shorter than the list, the arrows scroll to the highlighted item and back to the text")
@@ -244,13 +256,147 @@ TEST_SUITE("Editor.UI.AddMenu")
 		CHECK(menu.GetY("ViewportAddMenu.Filter") >= 0.0f);
 	}
 
-	TEST_CASE("Every word of the text is looked for in an item's name, its group and its other words")
+	TEST_CASE("Every word of the text is looked for in an item's name, its group and its other words, the starts of words first")
 	{
-		CHECK(UI::MenuFilter::Matches("", "Cube", "", ""));
-		CHECK(UI::MenuFilter::Matches("CU", "Cube", "", ""));
-		CHECK(UI::MenuFilter::Matches("cube  only", "Cube", "Mesh only", ""));
-		CHECK(UI::MenuFilter::Matches("lamp ", "Point Light", "", "lamp bulb"));
-		CHECK_FALSE(UI::MenuFilter::Matches("cube light", "Cube", "Mesh only", ""));
-		CHECK_FALSE(UI::MenuFilter::Matches("cubemesh", "Cube", "Mesh only", ""));
+		using UI::MenuFilter;
+		CHECK(MenuFilter::Rank("", "Cube", "", "") == 0);
+		CHECK(MenuFilter::Rank("CU", "Cube", "", "") == 0);
+		CHECK(MenuFilter::Rank("text", "3D Text", "", "") == 0);
+		CHECK(MenuFilter::Rank("te 3", "3D Text", "", "") == 0);
+		CHECK(MenuFilter::Rank("cube  only", "Cube", "Mesh only", "") == 1);
+		CHECK(MenuFilter::Rank("lamp ", "Point Light", "", "lamp bulb") == 1);
+		CHECK(MenuFilter::Rank("t", "Empty", "", "") == 2);
+		CHECK(MenuFilter::Rank("ube only", "Cube", "Mesh only", "") == 2);
+		CHECK(MenuFilter::Rank("ulb", "Point Light", "", "lamp bulb") == 2);
+		CHECK_FALSE(MenuFilter::Rank("cube light", "Cube", "Mesh only", "").has_value());
+		CHECK_FALSE(MenuFilter::Rank("cubemesh", "Cube", "Mesh only", "").has_value());
+		// A letter of another script is no gap between words.
+		CHECK(MenuFilter::Rank("b", "\xC3\xA9" "b", "", "") == 2);
+	}
+
+	TEST_CASE("Enter adds the item whose name has a word the text starts, not one with the text inside a word")
+	{
+		AddMenu menu;
+		HarnessEditor& editor = menu.Editor;
+		// "Empty" is the menu's first item and has a t; the UI's Text comes after the 3D one, whose name starts with a number.
+		menu.Open();
+		menu.Type("t");
+		CHECK(menu.GetY("Create.Torus") < menu.GetY("Create.Empty"));
+		menu.Type("ext");
+		CHECK(menu.GetY("Create.3D Text") < menu.GetY("Create.UI.Text"));
+		menu.Press(ImGuiKey_Enter);
+		editor.Frames(2);
+		REQUIRE(editor.Context().GetPrimarySelection());
+		CHECK(editor.Context().GetPrimarySelection().HasComponent<TextComponent>());
+
+		// Blender's names of the shapes.
+		editor.HoverSceneView();
+		menu.Open();
+		menu.Type("uv sphere");
+		menu.Press(ImGuiKey_Enter);
+		editor.Frames(2);
+		CHECK(menu.GetSelectedName() == "Sphere");
+	}
+
+	TEST_CASE("A held letter, accents and shortcuts: only what was typed since the menu opened is the text")
+	{
+		AddMenu menu;
+		HarnessEditor& editor = menu.Editor;
+		menu.Open();
+		// Backspace takes a whole letter.
+		editor.Harness.TypeText("c\xC3\xA9");
+		editor.Frames(2);
+		CHECK(menu.GetText() == "c\xC3\xA9");
+		menu.Press(ImGuiKey_Backspace);
+		CHECK(menu.GetText() == "c");
+		// A shortcut's letter is no text.
+		editor.Harness.SetKey(ImGuiMod_Ctrl, true);
+		editor.Frames(1);
+		menu.Type("c");
+		editor.Harness.SetKey(ImGuiMod_Ctrl, false);
+		editor.Frames(1);
+		CHECK(menu.GetText() == "c");
+		menu.Press(ImGuiKey_Escape);
+		editor.Frames(1);
+		REQUIRE_FALSE(menu.Has("ViewportAddMenu.Filter"));
+		CHECK_FALSE(menu.Has("Create.Cube"));
+
+		// The A that opened the menu is still down when the next letter comes: that letter counts.
+		editor.HoverSceneView();
+		editor.Harness.SetKey(ImGuiMod_Shift, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_A, true);
+		editor.Harness.TypeText("A");
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiMod_Shift, false);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_C, true);
+		editor.Harness.TypeText("c");
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_C, false);
+		editor.Harness.SetKey(ImGuiKey_A, false);
+		editor.Frames(2);
+		CHECK(menu.GetText() == "c");
+	}
+
+	TEST_CASE("The Hierarchy's Create menu and the Scene view's right-click one filter as one types, too")
+	{
+		AddMenu menu;
+		HarnessEditor& editor = menu.Editor;
+		const size_t steps = menu.GetSteps();
+		auto text = [](std::string_view key)
+		{
+			const std::optional<UI::ItemProbe::Item> field = UI::ItemProbe::Find(key);
+			REQUIRE_MESSAGE(field.has_value(), "No ", std::string(key), " in the last frame");
+			return field->Text;
+		};
+		for (int opening = 0; opening < 2; opening++)
+		{
+			CAPTURE(opening);
+			REQUIRE(editor.Click("Hierarchy.Create"));
+			editor.Frames(2);
+			CHECK(text("HierarchyCreateMenu.Filter").empty()); // Each opening starts anew
+			menu.Type("spot");
+			CHECK(text("HierarchyCreateMenu.Filter") == "spot");
+			CHECK_FALSE(menu.Has("Create.Cube"));
+			menu.Press(ImGuiKey_Enter);
+			editor.Frames(2);
+			CHECK_FALSE(menu.Has("HierarchyCreateMenu.Filter"));
+			CHECK(menu.GetSelectedName().starts_with("Spot Light"));
+		}
+		CHECK(menu.GetSteps() == steps + 2);
+
+		editor.Run("selection.set", { { "entities", nlohmann::json::array() } });
+		editor.HoverSceneView();
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		editor.Frames(3);
+		REQUIRE(menu.Has("ViewportContextMenu.Filter"));
+		menu.Type("wedge");
+		menu.Press(ImGuiKey_Enter);
+		editor.Frames(2);
+		CHECK(menu.GetSelectedName() == "Wedge");
+		CHECK(menu.GetSteps() == steps + 3);
+	}
+
+	TEST_CASE("Enter on an item that is off, Room Probe while the game plays, runs nothing and keeps the menu open")
+	{
+		AddMenu menu;
+		HarnessEditor& editor = menu.Editor;
+		editor.RunToCompletion("play.start", { { "build", false } });
+		editor.Frames(2);
+		const size_t count = editor.Context().GetActiveScene()->GetEntityCount();
+		REQUIRE(editor.Click("Hierarchy.Create"));
+		editor.Frames(2);
+		menu.Type("room probe");
+		REQUIRE(menu.Has("Create.Room Probe"));
+		CHECK_FALSE(UI::ItemProbe::Find("Create.Room Probe")->Enabled);
+		menu.Press(ImGuiKey_Enter);
+		editor.Frames(2);
+		CHECK(menu.Has("HierarchyCreateMenu.Filter"));
+		CHECK(editor.Context().GetActiveScene()->GetEntityCount() == count);
+		menu.Press(ImGuiKey_Escape);
+		editor.Run("play.stop");
 	}
 }

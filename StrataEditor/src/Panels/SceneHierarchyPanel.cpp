@@ -21,7 +21,6 @@
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/KeymapInput.h"
-#include "UI/MenuFilter.h"
 #include "UI/PropertyWidgets.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
@@ -70,7 +69,7 @@ namespace Strata
 			const char* Label;
 			const char* Name;
 			nlohmann::json Components;
-			const char* OtherWords = ""; // What Blender calls it, for typing in the Shift+A menu
+			const char* OtherWords = ""; // What Blender and others call it, for typing in the menu
 		};
 
 		nlohmann::json MeshRenderer(AssetHandle mesh)
@@ -97,12 +96,12 @@ namespace Strata
 		{
 			return {
 				{ Icons::Box, "Cube", "Cube", { { "MeshRenderer", BlockMeshRenderer(BuiltinAssets::CubeMesh) },
-					{ "BoxCollider", { { "HalfExtents", { 0.5, 0.5, 0.5 } } } } } },
+					{ "BoxCollider", { { "HalfExtents", { 0.5, 0.5, 0.5 } } } } }, "box block" },
 				{ Icons::Globe, "Sphere", "Sphere", { { "MeshRenderer", MeshRenderer(BuiltinAssets::SphereMesh) },
-					{ "SphereCollider", { { "Radius", 0.5 } } } } },
+					{ "SphereCollider", { { "Radius", 0.5 } } } }, "uv icosphere ball" },
 				// A plane is a thin box whose top is the plane, so that what rests on it touches the visible surface.
 				{ Icons::Square, "Plane", "Plane", { { "MeshRenderer", BlockMeshRenderer(BuiltinAssets::PlaneMesh) },
-					{ "BoxCollider", { { "HalfExtents", { 0.5, 0.01, 0.5 } }, { "Offset", { 0.0, -0.01, 0.0 } } } } } },
+					{ "BoxCollider", { { "HalfExtents", { 0.5, 0.01, 0.5 } }, { "Offset", { 0.0, -0.01, 0.0 } } } } }, "grid floor" },
 				{ Icons::Cylinder, "Cylinder", "Cylinder", { { "MeshRenderer", MeshRenderer(BuiltinAssets::CylinderMesh) },
 					{ "MeshCollider", ConvexMeshCollider() } } },
 				{ Icons::Pill, "Capsule", "Capsule", { { "MeshRenderer", MeshRenderer(BuiltinAssets::CapsuleMesh) },
@@ -110,7 +109,7 @@ namespace Strata
 				{ Icons::Cone, "Cone", "Cone", { { "MeshRenderer", MeshRenderer(BuiltinAssets::ConeMesh) }, { "MeshCollider", ConvexMeshCollider() } } },
 				{ Icons::Torus, "Torus", "Torus", { { "MeshRenderer", MeshRenderer(BuiltinAssets::TorusMesh) }, { "MeshCollider", ConvexMeshCollider() } } },
 				// A ramp for blockouts: its convex hull is its own shape, so a character walks up the slope.
-				{ Icons::TriangleRight, "Wedge", "Wedge", { { "MeshRenderer", MeshRenderer(BuiltinAssets::WedgeMesh) }, { "MeshCollider", ConvexMeshCollider() } } } };
+				{ Icons::TriangleRight, "Wedge", "Wedge", { { "MeshRenderer", MeshRenderer(BuiltinAssets::WedgeMesh) }, { "MeshCollider", ConvexMeshCollider() } }, "ramp slope" } };
 		}
 
 		// The same meshes without colliders (the Create menu's "Mesh only" submenu).
@@ -957,6 +956,14 @@ namespace Strata
 		m_ReloadSearch = true;
 	}
 
+	void SceneHierarchyPanel::DrawCreatePopup(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner)
+	{
+		m_CreateFilter.Begin("HierarchyCreateMenu");
+		DrawCreateMenu(context, commands, runner, UUID::Null(), [this](std::function<void()> action) { m_Deferred.push_back(std::move(action)); }, std::nullopt,
+			&m_CreateFilter);
+		m_CreateFilter.End();
+	}
+
 	void SceneHierarchyPanel::DrawHeader(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner)
 	{
 		const ImGuiStyle& style = ImGui::GetStyle();
@@ -964,7 +971,7 @@ namespace Strata
 			ImGui::OpenPopup("CreateEntity");
 		if (ImGui::BeginPopup("CreateEntity"))
 		{
-			DrawCreateMenu(context, commands, runner, UUID::Null(), [this](std::function<void()> action) { m_Deferred.push_back(std::move(action)); });
+			DrawCreatePopup(context, commands, runner);
 			ImGui::EndPopup();
 		}
 		ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
@@ -1065,7 +1072,7 @@ namespace Strata
 		AcceptBackgroundDrops(context, commands, *context.GetActiveScene());
 		if (ImGui::BeginPopupContextWindow("HierarchyBackground", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
 		{
-			DrawCreateMenu(context, commands, runner, UUID::Null(), [this](std::function<void()> action) { m_Deferred.push_back(std::move(action)); });
+			DrawCreatePopup(context, commands, runner);
 			ImGui::EndPopup();
 		}
 	}
@@ -1142,7 +1149,7 @@ namespace Strata
 		AcceptBackgroundDrops(context, commands, scene);
 		if (ImGui::BeginPopupContextWindow("HierarchyBackground", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
 		{
-			DrawCreateMenu(context, commands, runner, UUID::Null(), [this](std::function<void()> action) { m_Deferred.push_back(std::move(action)); });
+			DrawCreatePopup(context, commands, runner);
 			ImGui::EndPopup();
 		}
 		ImGui::EndChild();
