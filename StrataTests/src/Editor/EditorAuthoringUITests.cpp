@@ -2121,6 +2121,81 @@ TEST_SUITE("Editor.UI.Inspector")
 		CHECK_FALSE(UI::ItemProbe::Find("Inspector.ExtractSun").has_value());
 	}
 
+	TEST_CASE("Extract Sun joins only the steps its own commands recorded, and its undo gives up only the map when the map changed since")
+	{
+		AuthoringEditor editor({}, WithFeatureProject("EditorAuthoringExtractSunSteps"));
+		EditorAssetManager* assets = editor.Context().GetAssetManager();
+		REQUIRE(assets);
+		const AssetHandle map = assets->FindAssetByPath("Textures/Sky.hdr");
+		REQUIRE(map.IsValid());
+		const Entity sun = editor.Context().GetEditScene()->GetEntityByUUID(*UUIDFromJson("F7E0000000000003"));
+		REQUIRE(sun);
+		const UndoStack& history = editor.Context().GetUndoStack();
+		auto setRemoveSun = [&](bool remove) { editor.RunToCompletion("asset.setImportSettings", { { "asset", UUIDToJson(map) }, { "settings", { { "RemoveSun", remove } } } }); };
+		auto setIntensity = [&](float intensity)
+		{
+			editor.Run("component.set", { { "entity", "F7E0000000000003" }, { "component", "DirectionalLight" }, { "values", { { "Intensity", intensity } } } });
+		};
+		auto intensity = [&]() { return sun.GetComponent<DirectionalLightComponent>().Intensity; };
+		auto pressButton = [&]()
+		{
+			editor.Context().ClearSelection();
+			editor.Frames(2);
+			if (!UI::ItemProbe::Find("Inspector.ExtractSun").has_value())
+				REQUIRE(editor.Click("Inspector.Sky"));
+			editor.Frames(1);
+			REQUIRE(editor.Click("Inspector.ExtractSun"));
+			REQUIRE(editor.FramesUntil([&]() { return !assets->IsImportPending(map) && editor.Layer->GetCommandRunner().GetPendingCount() == 0; }, std::chrono::seconds(30)));
+			CHECK(assets->GetImportSettings(map)["RemoveSun"] == true);
+		};
+
+		// The light is the map's sun already (an agent ran the first command alone): the person's step before is not the button's.
+		setRemoveSun(false);
+		editor.RunToCompletion("lighting.extractSun");
+		const std::string lightStep = history.GetUndoName();
+		const float extracted = intensity();
+		editor.Run("entity.rename", { { "entity", "F7E0000000000003" }, { "name", "My Sun" } });
+		size_t steps = editor.UndoPosition();
+		pressButton();
+		CHECK(editor.UndoPosition() == steps + 1);
+		CHECK(history.GetUndoName() == "Set Remove Sun of 'Sky.hdr'");
+		REQUIRE(editor.Context().Undo());
+		CHECK(assets->GetImportSettings(map)["RemoveSun"] == false);
+		CHECK(sun.GetName() == "My Sun");
+
+		// The map's sun is gone already: the light's step is its own.
+		setRemoveSun(true);
+		setIntensity(5.0f);
+		steps = editor.UndoPosition();
+		pressButton();
+		CHECK(editor.UndoPosition() == steps + 1);
+		CHECK(history.GetUndoName() == lightStep);
+
+		// The map's settings changed since the button: the undo gives up that part, and the next one takes the light back.
+		setRemoveSun(false);
+		setIntensity(5.0f);
+		pressButton();
+		REQUIRE(history.GetUndoName() == "Extract Sun");
+		steps = editor.UndoPosition();
+		const std::filesystem::path meta = assets->GetAssetDirectory() / "Textures" / "Sky.hdr.meta";
+		const std::optional<std::string> text = FileSystem::ReadText(meta);
+		REQUIRE(text);
+		std::optional<nlohmann::json> document = JsonUtils::Parse(*text);
+		REQUIRE(document);
+		(*document)["ImportSettings"]["RemoveSun"] = true;
+		(*document)["ImportSettings"]["MaxSize"] = 16;
+		REQUIRE(FileSystem::WriteText(meta, JsonUtils::Dump(*document, 1, '\t')));
+		std::string error;
+		CHECK_FALSE(editor.Context().Undo(&error));
+		CHECK_MESSAGE(error.find("That part left the step") != std::string::npos, error);
+		CHECK(editor.UndoPosition() == steps);
+		CHECK(intensity() == extracted);
+		REQUIRE(editor.Context().Undo());
+		CHECK(intensity() == 5.0f);
+		CHECK(editor.UndoPosition() == steps - 1);
+		REQUIRE(editor.FramesUntil([&]() { return !assets->IsImportPending(map); }, std::chrono::seconds(30)));
+	}
+
 	TEST_CASE("Make Area Light in a row's menu and in the Mesh Renderer's runs lighting.makeAreaLight as the person's, never while playing")
 	{
 		// The feature scene's light panel: an emissive mesh tagged Light Surface, without a light of its own yet.

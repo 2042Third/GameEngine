@@ -159,16 +159,7 @@ namespace Strata
 		// "Set Max Size of 'Brick.png'": what a change of import settings is called in the undo history.
 		std::string DescribeImportSettingsStep(const EditorAssetManager& assets, AssetHandle handle, const AssetImporter& importer, const ImportSettingsChange& change)
 		{
-			std::string what = "Import Settings";
-			if (change.Changed.size() == 1)
-			{
-				what = change.Changed.front();
-				for (const PropertyInfo& property : importer.GetSettingsProperties())
-				{
-					if (property.Name == change.Changed.front())
-						what = property.DisplayName;
-				}
-			}
+			const std::string what = change.Changed.size() == 1 ? importer.GetSettingDisplayName(change.Changed.front()) : std::string("Import Settings");
 			const std::optional<AssetMetadata> metadata = assets.GetMetadata(handle);
 			const std::string file = metadata ? FileSystem::ToUTF8(FileSystem::FromUTF8(metadata->Path).filename()) : handle.ToString();
 			return fmt::format("Set {} of {}", what, SceneEdit::QuoteName(file));

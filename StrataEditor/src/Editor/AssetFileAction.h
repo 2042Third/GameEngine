@@ -58,8 +58,9 @@ namespace Strata
 	};
 
 	// An asset's import settings changed (asset.setImportSettings): undo and redo write its .meta again and import it in the
-	// background. Either fails, saying what differs, when the .meta was changed outside the history since. A running game
-	// takes the asset as it takes any changed one.
+	// background. Either fails, saying what differs, when the settings were changed since without a step of this history (another
+	// program, or the editor while a prefab was edited alone); an undo then leaves the history, so that the steps before it can
+	// be undone. A running game takes the asset as it takes any changed one.
 	class ImportSettingsAction final : public AssetFileAction
 	{
 	public:
@@ -68,11 +69,13 @@ namespace Strata
 		bool Execute(std::string* outError) override { return Apply(false, outError); }
 		bool Undo(std::string* outError) override { return Apply(true, outError); }
 		bool AppliesWhilePlaying() const override { return true; }
+		OutdatedParts DropOutdated() override { return m_Outdated ? OutdatedParts::All : OutdatedParts::None; }
 	private:
 		bool Apply(bool undo, std::string* outError);
 	private:
 		AssetHandle m_Asset;
 		ImportSettingsChange m_Change;
+		bool m_Outdated = false; // The latest undo or redo found the settings changed since
 	};
 
 	// An asset moved or renamed (with a handle), or a folder moved (without one): undo moves it back.

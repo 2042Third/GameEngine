@@ -4923,8 +4923,11 @@ editor, previewed in the Scene view while the scene is edited.
   `.meta` took (`ImportSettingsChange`: what the file stored before and after), also when the import then fails and none when
   nothing changed. Undo and redo write the `.meta` as it was stored and import in the background
   (`EditorAssetManager::ApplyImportSettingsChange`; a failed import is told as any other nobody waits for). They refuse, naming
-  the first setting that differs, when the `.meta` was edited or replaced since; settings that are already as they should
-  become count as done. Both start from the file, never from the copy in memory, so an edit the watcher has not told yet is
+  the first setting that differs, when the settings were changed since without a step of the same history (another program, or
+  the editor while a prefab was edited alone); settings that are already as they should become count as done. Such an undo can
+  never succeed, so its step leaves the history and the next undo takes back the one before it (`EditorAction::DropOutdated`,
+  only for what changes no scene data; a group drops that part and keeps the rest); a `.meta` that is invalid, gone or cannot
+  be written keeps the step. Both start from the file, never from the copy in memory, so an edit the watcher has not told yet is
   neither lost nor undone. The Sky section's Extract Sun is one step with the light it writes (`UndoStack::CombineLatest`).
 
 ### Prefab instances

@@ -121,7 +121,9 @@ namespace Strata
 	bool ImportSettingsAction::Apply(bool undo, std::string* outError)
 	{
 		EditorAssetManager* assets = GetAssets(outError);
-		return assets && assets->ApplyImportSettingsChange(m_Asset, m_Change, undo, outError);
+		const ImportSettingsRestore result = assets ? assets->ApplyImportSettingsChange(m_Asset, m_Change, undo, outError) : ImportSettingsRestore::Blocked;
+		m_Outdated = result == ImportSettingsRestore::Outdated;
+		return result == ImportSettingsRestore::Applied;
 	}
 
 	////////////////////////////////////////////////////////////////////////////////

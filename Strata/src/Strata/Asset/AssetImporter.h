@@ -116,6 +116,8 @@ namespace Strata
 		// PropertyInfo::SetValue validates, clamps and stores a value. Built with ImportSettingsBuilder; every key of
 		// GetDefaultSettings has a property. Empty: the importer has no settings.
 		virtual std::vector<PropertyInfo> GetSettingsProperties() const { return {}; }
+		// What editors call a setting ("Max Size" for "MaxSize"); the name itself for one the importer does not describe.
+		std::string GetSettingDisplayName(std::string_view setting) const;
 		// Why a setting has no effect on an import with these settings (a settings object, as GetSettingsProperties reads
 		// them), for people; empty when it has one. Editors show such a setting disabled, with the reason. Its value stays
 		// valid and stored either way.

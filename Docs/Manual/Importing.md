@@ -154,5 +154,6 @@ cameras and lights); **Apply** imports it again with them. `asset.info` lists th
 `asset.setImportSettings` changes them.
 
 Each Apply is one step of the undo history: **Ctrl+Z** puts the settings back and imports the file again in the background, also
-while the game plays. When the settings were changed outside the editor in the meantime (another program or a version
-control update wrote the `.meta` file), the undo changes nothing and a message says which setting differs.
+while the game plays. When the settings were changed in the meantime by something this history does not hold (another program
+or a version control update wrote the `.meta` file, or you changed them while editing a prefab), the undo changes nothing, a
+message says which setting differs, and that step leaves the history: the next Ctrl+Z takes back the step before it.

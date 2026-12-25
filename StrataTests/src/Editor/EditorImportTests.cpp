@@ -537,35 +537,57 @@ TEST_SUITE("Editor.ImportSettings")
 		ImportHarness harness("EditorImportUndoRefused");
 		const std::string asset = harness.Add("Data/Slow.stgated", { 's' });
 		const std::filesystem::path meta = harness.Assets / "Data" / "Slow.stgated.meta";
-		harness.Finish(harness.Start("asset.setImportSettings", { { "asset", asset }, { "settings", { { "Level", 5 } } } }));
-		const std::optional<std::string> left = FileSystem::ReadText(meta);
-		REQUIRE(left);
 		const UndoStack& history = harness.Context.GetUndoStack();
-		const size_t position = history.GetPosition();
-
-		// Refused: the file and the history stay as they are.
-		auto refuse = [&](std::string_view command, std::string_view reason)
+		auto setLevel = [&](int level)
+		{
+			CHECK(harness.Finish(harness.Start("asset.setImportSettings", { { "asset", asset }, { "settings", { { "Level", level } } } })).Success);
+		};
+		// Refused: the file stays as it is.
+		auto refuse = [&](std::string_view command, std::string_view reason, const nlohmann::json& parameters = nlohmann::json::object())
 		{
 			const std::optional<std::string> text = FileSystem::ReadText(meta);
-			const EditorCommandResult result = harness.Commands.Execute(harness.Context, command, nlohmann::json::object());
+			const EditorCommandResult result = harness.Commands.Execute(harness.Context, command, parameters);
 			CHECK_FALSE(result.Success);
 			CHECK_MESSAGE(result.Error.find(reason) != std::string::npos, result.Error);
 			CHECK(FileSystem::ReadText(meta) == text);
 		};
-		EditMeta(meta, [](nlohmann::json& document) { document["ImportSettings"]["Level"] = 9; });
-		refuse("edit.undo", "changed outside the editor since: Level is 9 in its .meta file and was 5");
+
+		// Settings changed since can never be put back without losing that change: the step leaves the history, and the scene's
+		// step before it can be undone.
+		harness.Run("entity.create", { { "name", "Before" } });
+		const size_t position = history.GetPosition();
+		auto refuseForGood = [&](std::string_view reason, const std::function<void(nlohmann::json& document)>& edit)
+		{
+			setLevel(5);
+			const std::optional<std::string> left = FileSystem::ReadText(meta);
+			REQUIRE(left);
+			CHECK(history.GetPosition() == position + 1);
+			EditMeta(meta, edit);
+			refuse("edit.undo", reason);
+			CHECK(history.GetPosition() == position);
+			CHECK_FALSE(history.CanRedo());
+			REQUIRE(FileSystem::WriteText(meta, *left));
+			setLevel(1);
+			harness.Run("edit.undo");
+			// Back at 0 for the next one, without a step.
+			EditMeta(meta, [](nlohmann::json& document) { document["ImportSettings"]["Level"] = 0; });
+			CHECK(history.GetPosition() == position);
+		};
+		refuseForGood("'Slow.stgated' changed since: Level is 9 and was 5. This step left the history",
+			[](nlohmann::json& document) { document["ImportSettings"]["Level"] = 9; });
 		// Another setting than the step's counts too.
-		REQUIRE(FileSystem::WriteText(meta, *left));
-		EditMeta(meta, [](nlohmann::json& document) { document["ImportSettings"]["Fail"] = true; });
-		refuse("edit.undo", "Fail is true in its .meta file and was false");
-		REQUIRE(FileSystem::WriteText(meta, *left));
-		EditMeta(meta, [](nlohmann::json& document) { document["Handle"] = UUIDToJson(UUID()); });
-		refuse("edit.undo", "it names another asset");
+		refuseForGood("Fail is true and was false", [](nlohmann::json& document) { document["ImportSettings"]["Fail"] = true; });
+		refuseForGood("it names another asset", [](nlohmann::json& document) { document["Handle"] = UUIDToJson(UUID()); });
+
+		// What may pass keeps the step: a file that cannot be read now, or is gone (the file watcher writes it again).
+		setLevel(5);
+		const std::optional<std::string> left = FileSystem::ReadText(meta);
+		REQUIRE(left);
 		REQUIRE(FileSystem::WriteText(meta, "<<<<<<< ours"));
 		refuse("edit.undo", "is invalid");
 		REQUIRE(FileSystem::Remove(meta));
 		refuse("edit.undo", "is gone");
-		CHECK(history.GetPosition() == position);
+		CHECK(history.GetPosition() == position + 1);
 
 		// As the step left it, though written in another way: the undo goes through.
 		REQUIRE(FileSystem::WriteText(meta, JsonUtils::Dump(*JsonUtils::Parse(*left))));
@@ -574,16 +596,20 @@ TEST_SUITE("Editor.ImportSettings")
 
 		// Redo checks the same way; a step that no longer fits leaves the history, as every redo's does.
 		EditMeta(meta, [](nlohmann::json& document) { document["ImportSettings"]["Level"] = 3; });
-		refuse("edit.redo", "Level is 3 in its .meta file and was 0");
+		refuse("edit.redo", "Level is 3 and was 0");
 		CHECK_FALSE(history.CanRedo());
 
 		// Another program put the old settings back: there is nothing left to undo in the file, and the step is taken back.
-		harness.Finish(harness.Start("asset.setImportSettings", { { "asset", asset }, { "settings", { { "Level", 6 } } } }));
+		setLevel(6);
 		EditMeta(meta, [](nlohmann::json& document) { document["ImportSettings"]["Level"] = 3; });
 		const std::optional<std::string> put = FileSystem::ReadText(meta);
 		harness.Run("edit.undo");
 		CHECK(FileSystem::ReadText(meta) == put);
 		CHECK(harness.Run("asset.info", { { "asset", asset } })["importSettings"]["Level"] == 3);
+
+		CHECK(history.GetPosition() == position);
+		harness.Run("edit.undo");
+		CHECK_FALSE(harness.Context.GetEditScene()->FindEntityByName("Before"));
 	}
 
 	TEST_CASE("Import settings whose import fails can be undone, and a failure after a redo is told")

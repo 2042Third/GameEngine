@@ -433,8 +433,8 @@ lists a model's nodes and previews lists); audio `LoadMode`; fonts and the engin
 {"MaxSize": 1024}}` changes them and `asset.reimport` imports again; both import in the background (the editor keeps
 running, the asset keeps its previous version until the new one is loaded) and answer when the import is done, failing
 when it failed (`"wait": false` answers at once; `asset.info` says `importing`). A change of settings is one undo step, also
-when its import fails; `edit.undo` puts them back and imports in the background, and refuses when the `.meta` was changed
-outside the editor since. Unknown settings, invalid values and
+when its import fails; `edit.undo` puts them back and imports in the background, and refuses when the settings were changed
+since without a step of this history: that step then leaves the history, and `edit.undo` again takes back the one before. Unknown settings, invalid values and
 numbers outside a setting's range (e.g. `MaxSize` above 16384) are rejected with what is accepted, never clamped.
 Textures are block-compressed by default (`"Compression": "Auto"`; the format follows `"Usage"`: `Color`, `NormalMap`,
 `Data` or `HDR`; color and multi-channel data are BC7); `"Quality": "Fast"` imports large color textures several times

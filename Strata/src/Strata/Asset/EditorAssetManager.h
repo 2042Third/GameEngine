@@ -183,6 +183,14 @@ namespace Strata
 		bool IsEmpty() const { return Changed.empty(); }
 	};
 
+	// What came of taking a change of import settings back or making it again (EditorAssetManager::ApplyImportSettingsChange).
+	enum class ImportSettingsRestore : uint8_t
+	{
+		Applied = 0,
+		Blocked, // Not now: the .meta cannot be read or written, or is gone (the file watcher writes it again)
+		Outdated // Never: the settings were changed since, the .meta names another asset or the asset left the project
+	};
+
 	// An import that failed while nobody waited for its outcome: one of the scan of a project, or of a file that changed on
 	// disk. Callers that asked for an import (ReimportAsset, the background forms) get its error themselves; these the editor
 	// tells the person about (EditorAssetManager::TakeImportFailures).
@@ -351,9 +359,9 @@ namespace Strata
 		bool SetImportSettingsInBackground(AssetHandle handle, const nlohmann::json& settings, std::string* outError = nullptr,
 			ImportSettingsChange* outChange = nullptr);
 		// Takes a change of the settings back (undo) or makes it again: writes the .meta with the settings of that side and imports the
-		// asset in the background, without a caller that waits for it (a failure is in TakeImportFailures). Fails, changing nothing and
-		// saying what differs, when the .meta is no longer as the change left it: it was edited or replaced since.
-		bool ApplyImportSettingsChange(AssetHandle handle, const ImportSettingsChange& change, bool undo, std::string* outError = nullptr);
+		// asset in the background, without a caller that waits for it (a failure is in TakeImportFailures). Anything but Applied changed
+		// nothing and has its reason in outError: Outdated says what differs when the .meta is no longer as the change left it.
+		ImportSettingsRestore ApplyImportSettingsChange(AssetHandle handle, const ImportSettingsChange& change, bool undo, std::string* outError = nullptr);
 		// Like ReimportAsset, in the background (see SetImportSettingsInBackground). The import runs even when the cached one
 		// is current. Engine documents (stored as their source) are reloaded at once instead.
 		bool ReimportAssetInBackground(AssetHandle handle, std::string* outError = nullptr);

@@ -3721,30 +3721,30 @@ namespace Strata
 		return true;
 	}
 
-	bool EditorAssetManager::ApplyImportSettingsChange(AssetHandle handle, const ImportSettingsChange& change, bool undo, std::string* outError)
+	ImportSettingsRestore EditorAssetManager::ApplyImportSettingsChange(AssetHandle handle, const ImportSettingsChange& change, bool undo, std::string* outError)
 	{
-		auto fail = [outError](std::string message)
+		auto refuse = [outError](ImportSettingsRestore result, std::string message)
 		{
 			if (outError)
 				*outError = std::move(message);
-			return false;
+			return result;
 		};
 		if (m_Closed)
-			return fail("The project's assets are closed: nothing is imported any more");
+			return refuse(ImportSettingsRestore::Blocked, "The project's assets are closed: nothing is imported any more");
 		{
 			std::scoped_lock<std::mutex> lock(m_SourceMutex);
 			auto it = m_Sources.find(handle);
 			if (it == m_Sources.end())
-				return fail("The asset is no longer in the project");
+				return refuse(ImportSettingsRestore::Outdated, "The asset is no longer in the project");
 			SourceAsset& source = it->second;
 			const std::filesystem::path path = ToAbsolute(source.Path);
 			const MetaContents meta = ReadMetaFile(GetMetaPath(path));
 			if (meta.Status == MetaStatus::Invalid)
-				return fail(fmt::format("The .meta file of '{}' is invalid ({}); fix or delete it first", source.Path, meta.Error));
+				return refuse(ImportSettingsRestore::Blocked, fmt::format("The .meta file of '{}' is invalid ({}); fix or delete it first", source.Path, meta.Error));
 			if (meta.Status == MetaStatus::Missing)
-				return fail(fmt::format("The .meta file of '{}' is gone", source.Path));
+				return refuse(ImportSettingsRestore::Blocked, fmt::format("The .meta file of '{}' is gone", source.Path));
 			if (meta.Handle != handle)
-				return fail(fmt::format("The .meta file of '{}' was replaced since: it names another asset", source.Path));
+				return refuse(ImportSettingsRestore::Outdated, fmt::format("The .meta file of '{}' was replaced since: it names another asset", source.Path));
 
 			const nlohmann::json& stored = undo ? change.Before : change.After;
 			const nlohmann::json current = ResolveMetaSettings(*source.Importer, path, meta.Settings);
@@ -3758,18 +3758,22 @@ namespace Strata
 					const std::string name = FindChangedSettings(expected, current).front();
 					const nlohmann::json* now = JsonUtils::Find(current, name);
 					const nlohmann::json* then = JsonUtils::Find(expected, name);
-					return fail(fmt::format("The import settings of '{}' were changed outside the editor since: {} is {} in its .meta file and was {}", source.Path, name,
-						now ? JsonUtils::Dump(*now) : std::string("not set"), then ? JsonUtils::Dump(*then) : std::string("not set")));
+					// As the Asset tab names it, with its key where that reads differently: the .meta and agents know the key.
+					std::string shown = source.Importer->GetSettingDisplayName(name);
+					if (shown != name)
+						shown += fmt::format(" ({})", name);
+					return refuse(ImportSettingsRestore::Outdated, fmt::format("The import settings of '{}' changed since: {} is {} and was {}",
+						FileSystem::ToUTF8(path.filename()), shown, now ? JsonUtils::Dump(*now) : std::string("not set"), then ? JsonUtils::Dump(*then) : std::string("not set")));
 				}
 				if (!WriteAssetMeta(GetMetaPath(path), handle, source.Type, stored))
-					return fail(fmt::format("Could not write the .meta file of '{}'", source.Path));
+					return refuse(ImportSettingsRestore::Blocked, fmt::format("Could not write the .meta file of '{}'", source.Path));
 			}
 			source.Settings = std::move(wanted);
 			// Nobody waits for this import: its failure is told like any other's.
 			source.ImportAwaited = false;
 		}
 		QueueImport(handle);
-		return true;
+		return ImportSettingsRestore::Applied;
 	}
 
 	bool EditorAssetManager::SetImportSettings(AssetHandle handle, const nlohmann::json& settings, std::string* outError)

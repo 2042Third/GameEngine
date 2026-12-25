@@ -1891,7 +1891,7 @@ upscaling, and nothing may need temporal accumulation to look right (TAA stays o
   separate Scene windows and panels on a second monitor, nested prefabs (a change of the prefab data model), rebinding
   single keys (wave 10 X4's cut item 12: an override layer over the presets, capture on the Keymap page, conflict
   checks), menu items as F3 search entries (a menu registry), typed trackball angles, a key to go up a level in the
-  graph editor, undo of import settings, Ctrl+Z during a field's drag, lines wider than a pixel in `DebugDraw` (joint
+  graph editor, Ctrl+Z during a field's drag, lines wider than a pixel in `DebugDraw` (joint
   gizmos, agents' paths), a joint's anchor typed in world space and a Problems entry for joint setups, X-ray shading,
   circle select, procedural stairs and saved layouts.
 - **Creating asset documents off the frame** (wave 10 `asset-saves` moved edits, Apply, undo and redo of materials,
