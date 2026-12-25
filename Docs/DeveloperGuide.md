@@ -6582,6 +6582,10 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   collider shapes of every entity instead of only the selection's, `joints` (on by default) the physics joints; `quality` ("project", the default, or "low" to
   "ultra") is what the Scene view draws with (`ViewportSettings::Quality`; the Game view and the scene's camera draw at
   the project's, "Quality settings").
+- `viewport.comparePathTraced {width?, height?, camera?, view?, position?, target?, fov?, samples?, rangeStops?, quality?,
+  path?, overwrite?}` draws the normal picture and the path-traced one of one view through the capture's own waits and
+  renderers (`StartCapture` with `CaptureRequest::ReadLight`) and answers with how far their light lies apart
+  (`Editor/PictureComparison.h`; [The path-traced view](#the-path-traced-view)).
 
 ### Materials
 
@@ -8729,7 +8733,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   looks inside solids take 1.9 ms; the entry first measured 2.18 ms in frames whose
   ranges had never been built (the classification read an unfilled texture). The machine ran on its temporary memory,
   so it and `PerfGPU.Renderer.AreaLights8` (1.27 ms) are `Provisional` until the reference machine measures them.
-- **Light surfaces** (`LightSurfaceComponent`, Lighting, a tag): the emissive mesh that shows an area light's face, which
+- **Light surfaces** (`LightSurfaceComponent`, Lighting, a tag): the emissive mesh that shows an area light's face (or, for the
+  path-traced view, the bulb a point or spot light stands in: "What shows a light counts once" there), which
   `lighting.makeAreaLight` tags when it makes the panel a light (a child Rect Light on its emitting face, `auto` judging the
   face on the mesh's bounds times the panel's world scale; a second call finds the light: "already a light"). The light lights
   the room and its highlight is the panel's reflection, so the passes that would count the panel's emission again leave it
@@ -11071,7 +11076,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   hides is still in the world. Light surfaces stop no ray of a rect light, whose face they stand in: `ShadeHit` takes the area
   bit beside the one its caller names.
   Transparent surfaces never cast shadows. `ST_RAY_CULL_BACK_FACES` lets rays through the backs of single-sided materials, as
-  the raster passes do; shadow rays leave it off.
+  the raster passes do; shadow rays leave it off. `ST_RAY_CULL_FRONT_FACES` lets rays through the fronts of single-sided
+  materials: rays from a surface to a point or spot light carry it (`IsLampSeen`), since those lights' shadow maps hold only
+  what faces the lamp, so a lamp in its own bulb or fitting shines out of it (a double-sided shell keeps it in, in both).
 - **Tracing** (`Include/RayTracing.slang`): `TraceClosest` and `TraceVisible` around one `RayQuery`. The caller gives the
   most alpha tested candidates it looks at (later ones count as solid) or `ST_RAY_FORCE_OPAQUE`. That is a bound of the cost,
   not a count of surfaces: Vulkan lets a driver show a triangle twice, and both triangles of an edge the ray meets. A test
@@ -11144,10 +11151,11 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 
 ### The path-traced view
 
-An early view until it knows lamps: the scene's light by path tracing, a reference tool and never a game's picture, so its
-accumulation over frames breaks no rule (`SceneRenderOptions::PathTracing`; `Renderer/PathTracing.h` what it decides without a
-GPU, `SceneRendererPathTracing.cpp` its pass, `RayTracing/PathTrace.comp` and `ShowPathTrace.frag`; timed as `GPU.PathTracing`).
-The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "pathTraced", samples}` are its only users.
+The scene's light by path tracing, a reference tool and never a game's picture, so its accumulation over frames breaks no rule
+(`SceneRenderOptions::PathTracing`; `Renderer/PathTracing.h` what it decides without a GPU, `SceneRendererPathTracing.cpp` its
+pass, `RayTracing/PathTrace.comp` with `Include/PathLights.slang` and `Include/PathAir.slang`, and `ShowPathTrace.frag`;
+timed as `GPU.PathTracing`). The editor's `ViewportDebugView::PathTraced`, `viewport.capture {debugView: "pathTraced",
+samples}` and `viewport.comparePathTraced` are its only users.
 
 - **What it leaves out is one table**, `PathTracing::c_Gaps`. What learns to trace one of its lines removes the line, its value in
   `PathTracingGap` and its count in `SceneRenderer::CountPathTracingGaps`; the view's note, the capture's `notShown` and the
@@ -11157,8 +11165,9 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   image after the temporal resolve, and tone mapping and the effects after it run as always; anti-aliasing is left out, since
   every sample has a place of its own in the pixel.
 - **When it starts again**: `PathTracing::Inputs` holds everything the picture depends on, compared exactly. A new input of the
-  shader goes in there, or a stale picture stays (versions where there are any; the lights' version is left out until lamps
-  are traced). The camera's jitter and the pre-exposure are not in the samples. Textures count by the level the rays read
+  shader goes in there, or a stale picture stays (versions where there are any). Lights count by the records of those that
+  paths meet (`UpdatePathLamps`), not by `RenderLights::GetVersion`, which an effect's flicker changes. The camera's jitter
+  and the pre-exposure are not in the samples. Textures count by the level the rays read
   (`RayTracingScene::FollowTextureLevels`): a level that goes because only another view had asked for it changes nothing.
   Objects that still reach the GPU over several frames (`GetDeferredProxies`) start it again until the frame after the last.
   A character's pose counts through `RayTracingScene::GetGeometryVersion`, and a structure built anew in the same pose does not.
@@ -11171,17 +11180,40 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   (`EditorViewport::c_PathTracingRestSeconds`, whether or not the editor itself idles), 5 ms behind another program.
 - **Rays**: it asks for a ray tracing scene without a reach or a smallest size; who else traces in the frame gets the finer of
   both (`RaySceneSettings::Merge`). Camera rays pass through the backs of single-sided surfaces, as the raster passes do,
-  bounces do not. What is hidden for editing is hidden from the camera alone: bounces and shadows meet the world's surfaces
-  (`ST_RAY_WORLD`). The sun is sampled at each hit through `ShadeHit`; emission is met by paths alone. Do not count a light twice
-  when lamps join: a rect lamp's visible panel already shines.
+  bounces do not. The camera's rays end at its far plane, as the normal picture does. What is hidden for editing is hidden
+  from the camera alone: bounces and shadows meet the world's surfaces (`ST_RAY_WORLD`, `ST_RAY_WORLD_SHADOW`). The sun is
+  sampled at each hit through `ShadeHit`; emission is met by paths alone.
+- **One lamp a hit** (`Include/PathLights.slang`): the point, spot and rect lights are weighed by the light each would send if
+  nothing hid it, one is drawn by those weights and gets the hit's one shadow ray, and its light counts for all of them. Up
+  to 32 lights of the scene are all weighed; with more, those of the light grid's cell and 8 drawn from the whole list, each
+  for its share, so none is ever left out. Light and shadow are the frame's (`ShadeUnhiddenLamp`, `IsLampSeen` in
+  `Include/RayHit.slang`: range windows, cones, source sizes, Cast Shadows), so a lamp without shadows shines through walls
+  here too. Effects' own lights go with their particles.
+- **Rect lights** are not taken from the frame's fit: a path draws a point of the face, or runs into the face with its
+  bounce, and both ways share the light by how likely each was (the power heuristic), which keeps a panel in a smooth floor
+  as clean as on a rough wall. It is the light a glowing panel of that size sends, to half a percent, while the frame's fit
+  (Linearly Transformed Cosines) ends the highlight's tail early: beside the bright part on rough metal the frame is too dark
+  by more than half.
+- **What shows a light counts once**: bounces get no emission from a light surface (`LightSurfaceComponent`) while a light that
+  components hold and that is on stands in its bounds, or within a tenth of their diagonal and 5 cm of them: a rect light on its
+  panel, a point or spot light in its bulb (`ShowsLight`, one bit an instance after the lamps' list). The light's own samples
+  stand for it, as in the frame's reflections; the camera sees it shine. A tagged mesh whose light is off or gone glows by
+  itself. A glowing bulb that is not tagged adds its light to the lamp's, and only paths that happen to meet it bring it: bright
+  dots.
+- **The outdoor air** (`Include/PathAir.slang`) lies along every piece of a path, not only before the camera, and rooms keep
+  it out (`Include/Rooms.slang`; a frame that traces lists those the view does not see too, up to a frame's most). The fog is
+  the frame's formula, its start distance counted along the path from the camera; the haze is the atmosphere's integral that
+  also fills the frame's volume (`Include/AtmosphereAir.slang`), at places drawn anew by every sample, and the sky keeps its
+  own. As in the frame nothing shades the air, lamps do not light it, and the light of the sun and the lamps reaches surfaces
+  undimmed by it. The camera sees the atmosphere's sun disk; bounces do not, since each hit has the sun's light already.
 - **Textures as sharp as the picture**: the samples lie all over a pixel, which filters already, so a camera ray's cone is a
   quarter of a pixel wide (`c_PathPixelShare`, and four times the texture detail asked for with it) and samples textures along
   the ellipse it cuts out of a surface (`RayCone::Anisotropic`), up to the first bounce. A cone as wide as the pixel blurred
   them twice, and a round footprint most at flat angles.
 - **Two things are smoothed**, or single samples would stand out as bright dots for thousands more: a path that left a rough
-  surface meets the sun's highlight blurred (`GetSunAlpha`: at least an alpha of 0.36 n^(-1/6) at sample n, which goes to the exact
-  light), and the sky's map is averaged over a quarter of the lobe (`c_PathSkySpread`). The camera's own rays, and those mirrors
-  send on, meet both as they are.
+  surface meets the sun's highlight, and a point or spot light's, blurred (`GetSunAlpha`: at least an alpha of 0.36 n^(-1/6)
+  at sample n, which goes to the exact light), and the sky's map is averaged over a quarter of the lobe (`c_PathSkySpread`).
+  The camera's own rays, and those mirrors send on, meet both as they are.
 - **Glass lets light straight on**: what a pane neither reflects nor absorbs goes through it unbent, tinted where it goes in;
   its back faces, blended surfaces and up to 32 panes are no bounces. Metal lets nothing through, whatever its transmission. As in
   the frame, see-through surfaces cast no shadows of the sun.
@@ -11193,11 +11225,23 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
 - **Captures** (`viewport.capture`, `EditorViewportCommands.cpp`) wait for the scene, then for the samples: they give up after
   120 frames in a row without another sample or 60 seconds of them, and return what there is, marked incomplete; without any
   traced picture they fail, never handing out the normal one under its name.
+- **The comparison** (`viewport.comparePathTraced`; `Editor/PictureComparison.h` holds its measures): the normal picture's light
+  against the traced one's, both read back in nits before exposure and tone mapping. Under TAA the first is the plain average of
+  one frame for each phase of the jitter (`GetLightFrameCount`), never the resolved image: the resolve weighs bright samples
+  down, which cost a picture with the sun's disk in it 40% of its light. An area counts with at most 16 times the luminance that
+  2% of the reference's areas pass (`bright` in the answer): the sun's disk holds 10^9 nits, and a handful of its pixels were the
+  whole mean. Judge a change of the lighting by `bias` and `error.areas`; `error.pixels` holds the grain and the edges too.
+- **One view of one scene state**: the view is the one the command found, and `ComparedScene` says what the first picture showed
+  (scene, play session, fixed steps, undo steps, transforms, the components' lights). A change before both are taken begins both
+  again, twice at most; another scene or a game that starts to run fails it. What a new kind of change could move without an
+  undo step while editing goes in there.
 - **Closed, it holds nothing**: the first frame without it releases its image and, when nothing else traces, the ray scene.
 - `GPU.SceneRenderer.PathTracing` compares it with the white furnace, the Cornell box of the CPU's reference tracer, the frame's
   own sunlight and sky, a panel in a glossy floor by the CPU's GGX sum, the sun's penumbra, panes and a checkerboard at a
-  flat angle (`GPUPathTracedLightTests.cpp`; the pictures come from `PathTracingTestUtils.h`); `Renderer.PathTracing` tests the
-  restarts, the numbering, the budget and the names without a device.
+  flat angle (`GPUPathTracedLightTests.cpp`); every kind of lamp with the frame's direct light, sixty of them, panels
+  and bulbs (`GPUPathTracedLampTests.cpp`); the sun's disk, haze, fog and rooms with the frame's (`GPUPathTracedAirTests.cpp`; the
+  pictures come from `PathTracingTestUtils.h`); `Renderer.PathTracing` tests the restarts, the numbering, the budget and the
+  names without a device.
 
 ### Streaming and uploads
 

@@ -413,7 +413,8 @@ namespace Strata
 			.Category("Lighting")
 			.Description("Marks this emissive mesh as the face of an area light (Make Area Light adds it): screen-space reflections, reflection "
 				"probe captures and area lights' shadows leave its emission out, so the panel is not counted twice. The mesh still draws, casts "
-				"the sun's and other lights' shadows and is picked as before");
+				"the sun's and other lights' shadows and is picked as before. Also for a glowing bulb around a point or spot light: the "
+				"path-traced view then counts its light once");
 
 		ComponentRegistry::Register<SkyLightComponent>("SkyLight")
 			.DisplayName("Sky Light")

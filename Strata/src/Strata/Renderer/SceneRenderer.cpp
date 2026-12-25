@@ -3839,7 +3839,7 @@ namespace Strata
 		SetHeightFog(scene, camera, frame);
 		if (!SetAerialPerspective(camera, frame))
 			degraded = true; // Reported; the frame is drawn without the haze
-		SetRooms(scene, camera, options.ProbeCapture, frame);
+		SetRooms(scene, camera, options.ProbeCapture || GetPathTracingScene(options), frame);
 		// The texture table's changed entries (textures that streamed levels moved to other bindless slots) before anything
 		// samples them; a table that grew has a new buffer, which the binding sets follow.
 		TextureTable& textureTable = Renderer::GetTextureTable();

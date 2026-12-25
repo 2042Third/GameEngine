@@ -1307,7 +1307,7 @@ TEST_SUITE("Editor.UI")
 			ImGui::SetNextWindowSize(ImVec2(600.0f, 400.0f));
 			ImGui::Begin("Legend", nullptr, ImGuiWindowFlags_NoSavedSettings);
 			UI::PushFont(UI::EditorFont::Mono, UI::TextSize::Caption);
-			UI::Legend("Test.Note", ImVec2(10.0f, 390.0f), {}, "512 samples\nNot shown yet: 4 lamps, 2 characters, fog, glass, decals", wrapWidth);
+			UI::Legend("Test.Note", ImVec2(10.0f, 390.0f), {}, "512 samples\nNot shown: 2 characters, clear coat, refraction in glass, 4 decals", wrapWidth);
 			ImGui::PopFont();
 			ImGui::End();
 		});

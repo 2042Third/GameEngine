@@ -9,6 +9,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 // What the path-traced view decides without a GPU (Docs/DeveloperGuide.md, "The path-traced view"): what the view leaves out, when
 // its picture starts again and how many samples a frame may take. The renderer's part is SceneRendererPathTracing.cpp.
@@ -19,17 +20,13 @@ namespace Strata
 	// words: what learns to trace one removes its line there, its value here and its count (SceneRenderer::CountPathTracingGaps).
 	enum class PathTracingGap : uint8_t
 	{
-		Lamps = 0,  // Point, spot and rect lights
-		Characters, // Skinned meshes beyond the nearest RayTracingCharacters::c_MaxCharacters: rays pass through them
-		SunDisk,    // The atmosphere's sun as a disk in the sky (its light is there)
-		Haze,
-		Fog,
+		Characters = 0, // Skinned meshes beyond the nearest RayTracingCharacters::c_MaxCharacters: rays pass through them
 		Refraction, // Glass lets light straight through, neither bent nor blurred
 		Blended,    // Alpha-blended surfaces
 		Clearcoat,
 		OcclusionMaps, // On purpose: they darken by hand what the paths light
 		Decals,
-		Particles,
+		Particles, // With their effects' lights
 		Count
 	};
 
@@ -78,20 +75,16 @@ namespace Strata
 		};
 		// The one list of what the view leaves out.
 		inline constexpr std::array<GapName, static_cast<size_t>(PathTracingGap::Count)> c_Gaps = { {
-			{ PathTracingGap::Lamps, "lamp (its light is missing)", "lamps (their light is missing)" },
 			{ PathTracingGap::Characters, "character mesh beyond the nearest 64", "character meshes beyond the nearest 64" },
-			{ PathTracingGap::SunDisk, "the sun's disk in the sky", nullptr },
-			{ PathTracingGap::Haze, "haze", nullptr },
-			{ PathTracingGap::Fog, "fog", nullptr },
 			{ PathTracingGap::Refraction, "refraction in glass", nullptr },
 			{ PathTracingGap::Blended, "see-through surfaces", nullptr },
 			{ PathTracingGap::Clearcoat, "clear coat", nullptr },
 			{ PathTracingGap::OcclusionMaps, "occlusion maps (on purpose)", nullptr },
 			{ PathTracingGap::Decals, "decal", "decals" },
-			{ PathTracingGap::Particles, "particles", nullptr },
+			{ PathTracingGap::Particles, "particles and their light", nullptr },
 		} };
 
-		// "4 lamps (their light is missing), haze, fog": what of `missing` is not 0; empty when nothing is missing.
+		// "clear coat, 4 decals": what of `missing` is not 0; empty when nothing is missing.
 		std::string DescribeMissing(const std::array<uint32_t, static_cast<size_t>(PathTracingGap::Count)>& missing);
 
 		// Everything the light in the picture depends on, compared exactly from one frame to the next: the picture starts again when
@@ -109,6 +102,7 @@ namespace Strata
 			uint64_t TablesVersion = 0;     // RenderSceneGPU::GetTablesVersion: meshes and materials
 			uint64_t TexturesVersion = 0;   // RayTracingScene::FollowTextureLevels: the levels rays read
 			uint64_t GeometryVersion = 0;   // RayTracingScene::GetGeometryVersion: what rays meet, characters in their poses
+			uint64_t LampsVersion = 0;      // Changes with the point, spot and rect lights paths meet
 			// The sky's maps, held so that maps made later cannot take their address.
 			std::shared_ptr<const void> Environment;
 			glm::vec4 SunDirection = glm::vec4(0.0f);
@@ -117,7 +111,15 @@ namespace Strata
 			glm::vec4 EnvironmentParams = glm::vec4(0.0f);
 			glm::vec4 Background = glm::vec4(0.0f);    // The clear color, w: its kind
 			glm::vec4 Details = glm::vec4(0.0f);       // The sky's blur, the sun's tangent and lobe, the texture levels' fade
-			uint32_t Flags = 0;                        // ST_PATH_*: whether the sun casts shadows
+			glm::vec4 SunDiskDirection = glm::vec4(0.0f);
+			glm::vec4 SunDiskColor = glm::vec4(0.0f);
+			// The outdoor air: FrameConstants' fog and haze, and the rooms it does not enter.
+			glm::vec4 FogDensity = glm::vec4(0.0f);
+			glm::vec4 FogColor = glm::vec4(0.0f);
+			glm::vec4 FogLight = glm::vec4(0.0f);
+			glm::vec4 FogParams = glm::vec4(0.0f);
+			std::vector<glm::vec4> Rooms;
+			uint32_t Flags = 0;                        // ST_PATH_*
 
 			bool operator==(const Inputs&) const = default;
 		};

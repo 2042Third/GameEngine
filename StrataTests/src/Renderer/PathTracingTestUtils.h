@@ -84,6 +84,24 @@ namespace Strata::Tests
 		return ReadPicture(renderer);
 	}
 
+	// The normal picture with every pixel averaged over 16 x 16, as the traced one is over its samples: drawn that much finer by a renderer
+	// of its own.
+	inline std::vector<glm::vec3> DrawAveragedPicture(GPUContext& gpu, Scene& scene, const SceneCamera& camera, uint32_t size)
+	{
+		constexpr uint32_t c_Finer = 16;
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(size * c_Finer, size * c_Finer);
+		const std::vector<glm::vec3> fine = DrawPicture(gpu, renderer, scene, camera);
+		std::vector<glm::vec3> picture(static_cast<size_t>(size) * size, glm::vec3(0.0f));
+		for (size_t pixel = 0; pixel < fine.size(); pixel++)
+		{
+			const size_t x = pixel % (size * c_Finer) / c_Finer;
+			const size_t y = pixel / (size * c_Finer) / c_Finer;
+			picture[y * size + x] += fine[pixel] / static_cast<float>(c_Finer * c_Finer);
+		}
+		return picture;
+	}
+
 	inline void AddDarkSky(Scene& scene)
 	{
 		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().AmbientColor = glm::vec3(0.0f);
@@ -142,6 +160,57 @@ namespace Strata::Tests
 		const glm::vec4 middle = inverse * glm::vec4(ndc, 0.5f, 1.0f);
 		const glm::vec3 origin = glm::vec3(start) / start.w;
 		return { origin, glm::normalize(glm::vec3(middle) / middle.w - origin) };
+	}
+
+	// How far a square picture lies from another of the same view: of its light altogether, and of the block of 6 x 6 pixels that is
+	// furthest off (grain leaves single pixels apart). Blocks darker than a hundredth of the brightest are left out.
+	struct PictureDistance
+	{
+		float Whole = 0.0f;
+		float Block = 0.0f;
+	};
+	inline PictureDistance ComparePictures(const std::vector<glm::vec3>& picture, const std::vector<glm::vec3>& reference, uint32_t size, uint32_t firstRow = 0)
+	{
+		constexpr uint32_t c_Block = 6;
+		const auto getMean = [size](const std::vector<glm::vec3>& pixels, uint32_t left, uint32_t top, uint32_t width, uint32_t height)
+		{
+			glm::dvec3 sum(0.0);
+			for (uint32_t y = top; y < top + height; y++)
+			{
+				for (uint32_t x = left; x < left + width; x++)
+					sum += glm::dvec3(pixels[static_cast<size_t>(y) * size + x]);
+			}
+			return sum / static_cast<double>(width * height);
+		};
+		const auto getApart = [](const glm::dvec3& value, const glm::dvec3& expected)
+		{
+			double furthest = 0.0;
+			for (int channel = 0; channel < 3; channel++)
+			{
+				if (expected[channel] > 0.0)
+					furthest = std::max(furthest, std::abs(value[channel] / expected[channel] - 1.0));
+			}
+			return static_cast<float>(furthest);
+		};
+		double brightest = 0.0;
+		for (uint32_t y = firstRow; y + c_Block <= size; y += c_Block)
+		{
+			for (uint32_t x = 0; x + c_Block <= size; x += c_Block)
+				brightest = std::max(brightest, getMean(reference, x, y, c_Block, c_Block).g);
+		}
+		REQUIRE(brightest > 0.0);
+		PictureDistance distance;
+		distance.Whole = getApart(getMean(picture, 0, firstRow, size, size - firstRow), getMean(reference, 0, firstRow, size, size - firstRow));
+		for (uint32_t y = firstRow; y + c_Block <= size; y += c_Block)
+		{
+			for (uint32_t x = 0; x + c_Block <= size; x += c_Block)
+			{
+				const glm::dvec3 expected = getMean(reference, x, y, c_Block, c_Block);
+				if (expected.g > 0.01 * brightest)
+					distance.Block = std::max(distance.Block, getApart(getMean(picture, x, y, c_Block, c_Block), expected));
+			}
+		}
+		return distance;
 	}
 
 	inline std::string DescribeMissing(const SceneRenderer& renderer)

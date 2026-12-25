@@ -310,6 +310,17 @@ namespace
 		}
 	};
 
+	// Makes AddScene's a black night: no sun, a floor, and a lamp over it that casts shadows.
+	void AddNightWithLamp(ViewportGPUHarness& harness)
+	{
+		harness.Run("entity.delete", { { "entities", { UUIDToJson(harness.Context.GetActiveScene()->FindEntityByName("Sun").GetUUID()) } } });
+		harness.Run("entity.create", { { "name", "Sky" }, { "components", { { "SkyLight", { { "AmbientColor", { 0, 0, 0 } } } } } } });
+		harness.Run("entity.create", { { "name", "Floor" }, { "components", { { "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::PlaneMesh) } } },
+			{ "Transform", { { "Translation", { 0, -0.5, 0 } }, { "Scale", { 40, 1, 40 } } } } } } });
+		harness.Run("entity.create", { { "name", "Lamp" }, { "components", { { "PointLight", { { "Intensity", 300.0 }, { "Range", 20.0 }, { "CastShadows", true } } },
+			{ "Transform", { { "Translation", { 0.5, 3.0, 2.0 } } } } } } });
+	}
+
 }
 
 TEST_SUITE("GPU.Editor.Viewport")
@@ -2225,8 +2236,10 @@ TEST_SUITE("GPU.Editor.Viewport")
 		Entity sun = harness.Context.GetActiveScene()->FindEntityByName("Sun");
 		REQUIRE(sun);
 		harness.Run("component.set", { { "entity", UUIDToJson(sun.GetUUID()) }, { "component", "DirectionalLight" }, { "values", { { "Intensity", 1.0 } } } });
-		harness.Run("entity.create", { { "name", "Lamp" }, { "components", { { "PointLight", { { "Range", 3.0 } } },
+		harness.Run("entity.create", { { "name", "Lamp" }, { "components", { { "PointLight", { { "Intensity", 1.0 }, { "Range", 3.0 } } },
 			{ "Transform", { { "Translation", { 0.8, 0.0, 1.2 } } } } } } });
+		harness.Run("entity.create", { { "name", "Stain" }, { "components", { { "Decal", { { "Material", UUIDToJson(BuiltinAssets::DefaultMaterial) } } },
+			{ "Transform", { { "Translation", { 0.0, 50.0, 0.0 } } } } } } });
 		const nlohmann::json parameters = { { "width", 96 }, { "height", 64 }, { "overlays", false }, { "debugView", "pathTraced" }, { "samples", 48 } };
 		if (!Tests::HasRayQueries(gpu))
 		{
@@ -2250,17 +2263,20 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(path["requestedSamples"] == 48);
 		CHECK(path["waitingMeshes"] == 0);
 		CHECK(path["waitingTextures"] == 0);
-		CHECK(path["notShown"] == "1 lamp (its light is missing)");
+		CHECK(path["notShown"] == "1 decal");
 		CHECK(result["complete"] == true);
 		CHECK(result["incomplete"] == nlohmann::json::array());
 		// The lit cube over the dark background.
 		CHECK(first.At(48, 32).r > 100);
 		CHECK(first.At(1, 1).r < 40);
-		// Not the normal picture under its name: the lamp beside the cube's right half, which it leaves out, brightens that one.
+		// The lamp beside the cube's right half lights it as in the normal picture, which it is not under another name.
 		nlohmann::json plain = parameters;
 		plain.erase("debugView");
 		plain.erase("samples");
-		CHECK(harness.Capture(plain).At(54, 32).r > first.At(54, 32).r + 20);
+		const DecodedImage normal = harness.Capture(plain);
+		CHECK(first.At(54, 32).r > first.At(42, 32).r + 20);
+		CHECK(std::abs(normal.At(54, 32).r - first.At(54, 32).r) < 20);
+		CHECK(normal.Pixels != first.Pixels);
 		// Taken again, whatever its frames' budgets were, to the bit.
 		const DecodedImage second = harness.Capture(parameters);
 		CHECK(second.Pixels == first.Pixels);
@@ -2310,13 +2326,22 @@ TEST_SUITE("GPU.Editor.Viewport")
 		MaterialProperties textured;
 		textured.BaseColorMap = texture;
 		nlohmann::json result;
+		EditorCommandResult compared;
 		{
 			const Tests::GatedJobSystem jobs; // The test has none otherwise: loads run at once
 			const Tests::IOGate gate;
 			REQUIRE(harness.Context.GetAssetManager()->GetAssetState(texture) == AssetState::Unloaded);
 			REQUIRE(harness.Context.GetAssetManager()->ReplaceLoadedAsset(handle, Material::Create(textured)));
 			harness.Capture(parameters, &result);
+			compared = harness.RunFrames("viewport.comparePathTraced", { { "width", 64 }, { "height", 64 }, { "samples", 4 } });
 		}
+		// A comparison says so too, of its path-traced picture by the place in its own answer.
+		INFO(compared.Error);
+		REQUIRE(compared.Success);
+		CHECK(compared.Value["complete"] == false);
+		CHECK(compared.Value["pathTraced"]["waitingTextures"] == 1);
+		CHECK(compared.Value["pathTraced"]["incomplete"].dump().find("\"/pathTraced/waitingTextures\"") != std::string::npos);
+		CHECK(compared.Value["normal"]["incomplete"].dump().find("pathTraced") == std::string::npos);
 		CHECK(result["debugView"]["pathTracing"]["waitingTextures"] == 1);
 		CHECK(result["incomplete"].dump().find("/debugView/pathTracing/waitingTextures") != std::string::npos);
 		CHECK(result["complete"] == false);
@@ -2325,6 +2350,244 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(result["debugView"]["pathTracing"]["waitingTextures"] == 0);
 		CHECK(result["debugView"]["pathTracing"]["samples"] == 4);
 		CHECK(result["incomplete"] == nlohmann::json::array());
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("viewport.comparePathTraced says how far the normal picture's light lies from the path-traced one, and where")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		ViewportGPUHarness harness;
+		harness.DeviceFrames = &gpu;
+		harness.AddScene();
+		if (!Tests::HasRayQueries(gpu))
+		{
+			CHECK(harness.RunFrames("viewport.comparePathTraced", {}).Error == GetPathTracedViewUnavailable());
+			CHECK(gpu.GetNewErrorCount() == 0);
+			return;
+		}
+		// A floor in a black night with a lamp over it: its light alone, alike in both but for what the cube sends back.
+		AddNightWithLamp(harness);
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("ViewportComparePathTraced");
+		nlohmann::json parameters = { { "width", 128 }, { "height", 96 }, { "samples", 256 }, { "position", { 0, 3, 5 } }, { "target", { 0, 0, 0 } } };
+		const auto compare = [&](const nlohmann::json& asked)
+		{
+			const EditorCommandResult result = harness.RunFrames("viewport.comparePathTraced", asked);
+			INFO(result.Error);
+			REQUIRE(result.Success);
+			return result.Value;
+		};
+		parameters["path"] = FileSystem::ToUTF8(directory / "Difference.png");
+		const nlohmann::json lamp = compare(parameters);
+		MESSAGE("A lamp: bias ", lamp["bias"].get<float>(), ", areas ", lamp["error"]["areas"].get<float>(), ", median ", lamp["stops"]["median"].get<float>(), " stops");
+		CHECK(std::abs(lamp["bias"].get<float>()) < 0.05f);
+		CHECK(lamp["error"]["areas"].get<float>() < 0.15f);
+		CHECK(lamp["stops"]["median"].get<float>() < 0.05f);
+		CHECK(lamp["complete"] == true);
+		CHECK(lamp["pathTraced"]["samples"] == 256);
+		CHECK(lamp["pathTraced"]["notShown"] == "");
+		CHECK(lamp["camera"] == "custom");
+		CHECK(lamp["width"] == 128);
+		CHECK(std::filesystem::exists(directory / "Difference.png"));
+		// Nothing is written over unasked.
+		CHECK(harness.RunFrames("viewport.comparePathTraced", parameters).Error.find("'path'") != std::string::npos);
+		parameters["overwrite"] = true;
+		CHECK(compare(parameters)["complete"] == true);
+		parameters.erase("overwrite");
+		parameters.erase("path");
+
+		// Under temporal anti-aliasing and automatic exposure, as real scenes are drawn, the light is the same.
+		const UUID post = harness.Context.GetActiveScene()->FindEntityByName("PostProcess").GetUUID();
+		harness.Run("component.set", { { "entity", UUIDToJson(post) }, { "component", "PostProcess" },
+			{ "values", { { "AntiAliasing", true }, { "AntiAliasingMethod", "TAA" }, { "AutoExposure", true } } } });
+		const nlohmann::json temporal = compare(parameters);
+		MESSAGE("With TAA and automatic exposure: bias ", temporal["bias"].get<float>(), ", areas ", temporal["error"]["areas"].get<float>());
+		CHECK(harness.Context.GetViewport().GetCaptureRenderer()->GetSceneRenderer().GetStats().TemporalAntiAliasing);
+		CHECK(harness.Context.GetViewport().GetCaptureRenderer()->GetSceneRenderer().GetStats().PreExposure != 1.0f);
+		CHECK(temporal["complete"] == true);
+		CHECK(std::abs(temporal["bias"].get<float>() - lamp["bias"].get<float>()) < 0.01f);
+		CHECK(std::abs(temporal["error"]["areas"].get<float>() - lamp["error"]["areas"].get<float>()) < 0.02f);
+		CHECK(std::abs(temporal["normal"]["meanNits"].get<float>() / lamp["normal"]["meanNits"].get<float>() - 1.0f) < 0.01f);
+		harness.Run("component.set", { { "entity", UUIDToJson(post) }, { "component", "PostProcess" },
+			{ "values", { { "AntiAliasing", false }, { "AutoExposure", false } } } });
+
+		// A glowing block, whose light the normal picture lacks: too dark, most beside the block.
+		harness.Run("project.create", { { "directory", FileSystem::ToUTF8(directory / "Game") }, { "name", "Game" }, { "force", true } });
+		harness.AddScene();
+		harness.Run("entity.delete", { { "entities", { UUIDToJson(harness.Context.GetActiveScene()->FindEntityByName("Sun").GetUUID()) } } });
+		harness.Run("entity.create", { { "name", "Sky" }, { "components", { { "SkyLight", { { "AmbientColor", { 0, 0, 0 } } } } } } });
+		harness.Run("entity.create", { { "name", "Floor" }, { "components", { { "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::PlaneMesh) } } },
+			{ "Transform", { { "Translation", { 0, -0.5, 0 } }, { "Scale", { 40, 1, 40 } } } } } } });
+		harness.Run("material.create", { { "path", "Materials/Glow.stmat" }, { "properties", { { "EmissiveColor", { 50, 50, 50 } } } } });
+		const AssetHandle glow = harness.Context.GetAssetManager()->FindAssetByPath("Materials/Glow.stmat");
+		REQUIRE(glow.IsValid());
+		harness.Run("component.set", { { "entity", UUIDToJson(harness.Context.GetActiveScene()->FindEntityByName("Cube").GetUUID()) }, { "component", "MeshRenderer" },
+			{ "values", { { "Material", UUIDToJson(glow) } } } });
+		const nlohmann::json panel = compare(parameters);
+		MESSAGE("A glowing block: bias ", panel["bias"].get<float>(), ", furthest ", panel["furthest"].dump(), ", beyond the range ",
+			panel["stops"]["beyondRange"].get<float>());
+		CHECK(panel["stops"]["beyondRange"].get<float>() > 0.1f);
+		// The floor at the block's foot, on whichever side, not the dark further out.
+		const glm::vec2 foot(64.0f, 52.0f);
+		CHECK(glm::distance(glm::vec2(panel["furthest"]["x"].get<float>(), panel["furthest"]["y"].get<float>()), foot) < 24.0f);
+		// A wider range pales the picture, which has as much beyond it as the numbers say.
+		nlohmann::json wide = parameters;
+		wide["rangeStops"] = 10.0;
+		const nlohmann::json pale = compare(wide);
+		CHECK(pale["stops"]["range"] == 10.0);
+		CHECK(pale["stops"]["beyondRange"].get<float>() < panel["stops"]["beyondRange"].get<float>());
+		CHECK(pale["bias"].get<float>() == doctest::Approx(panel["bias"].get<float>()).epsilon(0.001));
+		CHECK(panel["bias"].get<float>() < -0.05f);
+		CHECK(panel["error"]["areas"].get<float>() > lamp["error"]["areas"].get<float>());
+		CHECK(panel["furthest"]["stops"].get<float>() < -1.0f);
+		CHECK(panel["normal"]["meanNits"].get<float>() < panel["pathTraced"]["meanNits"].get<float>());
+		const std::optional<std::vector<uint8_t>> png = Base64::Decode(panel["Image"]["Data"].get<std::string>());
+		REQUIRE(png);
+		const DecodedImage difference = DecodePNG(*png);
+		const glm::ivec4 furthest = difference.At(panel["furthest"]["x"].get<int>(), panel["furthest"]["y"].get<int>());
+		CHECK(furthest.b > furthest.r + 50); // Blue: too dark
+		// The scene's own camera, at a quality of the comparison's.
+		harness.Run("entity.create", { { "name", "Camera" }, { "components", { { "Camera", { { "Primary", true } } },
+			{ "Transform", { { "Translation", { 0, 1, 6 } } } } } } });
+		const nlohmann::json fromScene = compare({ { "width", 64 }, { "height", 48 }, { "samples", 16 }, { "camera", "scene" }, { "quality", "low" } });
+		CHECK(fromScene["camera"] == "scene");
+		CHECK(fromScene["bias"].get<float>() < -0.05f);
+
+		// The renderers' memory is given back.
+		CHECK(harness.Context.GetViewport().GetPathTracedCaptureRenderer({})->GetSize() == glm::uvec2(0));
+		CHECK(harness.Context.GetViewport().GetCaptureRenderer()->GetSize() == glm::uvec2(0));
+		// A running game would show two moments; a paused one is one.
+		harness.Run("play.start");
+		CHECK(harness.RunFrames("viewport.comparePathTraced", parameters).Error.find("Pause it first") != std::string::npos);
+		harness.Run("play.pause", { { "paused", true } });
+		CHECK(compare(parameters)["complete"] == true);
+		harness.Run("play.stop");
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("viewport.comparePathTraced finds nothing wrong with a sky that has the sun in it, whatever smooths its edge")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!Tests::HasRayQueries(gpu))
+			return;
+		ViewportGPUHarness harness;
+		harness.DeviceFrames = &gpu;
+		harness.AddScene();
+		Scene& scene = *harness.Context.GetActiveScene();
+		Entity sun = scene.FindEntityByName("Sun");
+		REQUIRE(sun);
+		const glm::vec3 toSun = glm::normalize(glm::vec3(0.3f, 0.5f, -1.0f));
+		sun.GetComponent<TransformComponent>().Rotation = Math::LookRotation(-toSun);
+		sun.GetComponent<DirectionalLightComponent>().Intensity = 100'000.0f;
+		sun.MarkModified<TransformComponent>();
+		sun.MarkModified<DirectionalLightComponent>();
+		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().Source = SkyLightSource::Atmosphere;
+		Entity post = scene.FindEntityByName("PostProcess");
+		REQUIRE(post);
+		const glm::vec3 position(0.0f, 20.0f, 0.0f);
+		const glm::vec3 target = position + toSun * 10.0f;
+		for (const bool temporal : { false, true })
+		{
+			CAPTURE(temporal);
+			PostProcessComponent& settings = post.GetComponent<PostProcessComponent>();
+			settings.AntiAliasing = temporal;
+			settings.AntiAliasingMethod = AntiAliasingMode::TAA;
+			settings.AutoExposure = true; // Else the light of the disk is cut off at the most the image can hold
+			post.MarkModified<PostProcessComponent>();
+			const EditorCommandResult result = harness.RunFrames("viewport.comparePathTraced", { { "width", 160 }, { "height", 120 }, { "samples", 256 },
+				{ "position", { position.x, position.y, position.z } }, { "target", { target.x, target.y, target.z } }, { "fov", 20.0 } });
+			INFO(result.Error);
+			REQUIRE(result.Success);
+			MESSAGE("The sun in view, TAA ", temporal, ": bias ", result.Value["bias"].get<float>(), ", areas ", result.Value["error"]["areas"].get<float>(), ", ",
+				result.Value["bright"].dump(), ", ", result.Value["normal"]["meanNits"].get<float>(), " nits");
+			CHECK(result.Value["complete"] == true);
+			CHECK(result.Value["bright"]["areas"].get<float>() > 0.0f); // The disk is there, and is what the limit is for
+			CHECK(std::abs(result.Value["bias"].get<float>()) < 0.02f);
+			CHECK(result.Value["error"]["areas"].get<float>() < 0.05f);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("viewport.comparePathTraced compares one state of one scene from one place, whatever happens between its pictures")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!Tests::HasRayQueries(gpu))
+			return;
+		ViewportGPUHarness harness;
+		harness.DeviceFrames = &gpu;
+		harness.AddScene();
+		AddNightWithLamp(harness);
+		harness.Run("camera.set", { { "position", { 0, 3, 5 } }, { "target", { 0, 0, 0 } } });
+		const nlohmann::json parameters = { { "width", 128 }, { "height", 96 }, { "samples", 2048 }, { "camera", "editor" } };
+		const EditorCommandResult rested = harness.RunFrames("viewport.comparePathTraced", parameters);
+		INFO(rested.Error);
+		REQUIRE(rested.Success);
+
+		// Runs the comparison and `act` between its pictures: in the first frame after its path-traced renderer drew, or in every one from then on.
+		const ViewportRenderer* traced = harness.Context.GetViewport().GetPathTracedCaptureRenderer({}).get();
+		const auto disturb = [&](const std::function<void()>& act, bool always = false)
+		{
+			std::optional<EditorCommandResult> completed;
+			harness.Runner.Run(harness.Context, harness.Commands, "viewport.comparePathTraced", parameters,
+				[&completed](const EditorCommandResult& result) { completed = result; });
+			uint32_t acts = 0;
+			REQUIRE(harness.RunDeviceFramesUntil([&completed]() { return completed.has_value(); }, [&]()
+			{
+				if (traced->GetSize() != glm::uvec2(0) && (acts == 0 || always))
+				{
+					act();
+					acts++;
+				}
+			}));
+			CHECK(acts > 0);
+			CHECK(harness.Context.GetViewport().GetPathTracedCaptureRenderer({})->GetSize() == glm::uvec2(0));
+			CHECK(harness.Context.GetViewport().GetCaptureRenderer()->GetSize() == glm::uvec2(0));
+			return *completed;
+		};
+
+		// The person turns the camera away: both pictures stay those of the view the command found.
+		const EditorCommandResult turned = disturb([&]() { harness.Run("camera.set", { { "position", { 0, 3, 5 } }, { "target", { 0, 30, 0 } } }); });
+		INFO(turned.Error);
+		REQUIRE(turned.Success);
+		CHECK(turned.Value["bias"] == rested.Value["bias"]);
+		CHECK(turned.Value["pathTraced"]["meanNits"] == rested.Value["pathTraced"]["meanNits"]);
+		CHECK(turned.Value["view"] == rested.Value["view"]);
+		harness.Run("camera.set", { { "position", { 0, 3, 5 } }, { "target", { 0, 0, 0 } } });
+
+		// The lamp at half its light: both pictures are taken again, not one before and one after.
+		const UUID lamp = harness.Context.GetActiveScene()->FindEntityByName("Lamp").GetUUID();
+		const auto setIntensity = [&](float intensity)
+		{
+			harness.Run("component.set", { { "entity", UUIDToJson(lamp) }, { "component", "PointLight" }, { "values", { { "Intensity", intensity } } } });
+		};
+		const EditorCommandResult dimmed = disturb([&]() { setIntensity(150.0f); });
+		INFO(dimmed.Error);
+		REQUIRE(dimmed.Success);
+		MESSAGE("Bias ", rested.Value["bias"].get<float>(), ", with the lamp dimmed between the pictures ", dimmed.Value["bias"].get<float>());
+		CHECK(std::abs(dimmed.Value["bias"].get<float>() - rested.Value["bias"].get<float>()) < 0.01f);
+		CHECK(dimmed.Value["normal"]["meanNits"].get<float>() / rested.Value["normal"]["meanNits"].get<float>() == doctest::Approx(0.5f).epsilon(0.01));
+
+		// A change without an undo step, as a paused game's.
+		Entity cube = harness.Context.GetActiveScene()->FindEntityByName("Cube");
+		REQUIRE(cube);
+		float height = 0.0f;
+		const EditorCommandResult restless = disturb([&]()
+		{
+			cube.GetComponent<TransformComponent>().Translation.y = height += 0.001f;
+			cube.MarkModified<TransformComponent>();
+		}, true);
+		CHECK_FALSE(restless.Success);
+		CHECK(restless.Error.find("kept changing") != std::string::npos);
+
+		const EditorCommandResult started = disturb([&]() { harness.Run("play.start"); });
+		CHECK_FALSE(started.Success);
+		CHECK(started.Error.find("started to run") != std::string::npos);
+		harness.Run("play.stop");
+		const EditorCommandResult replaced = disturb([&]() { harness.Run("scene.new", { { "force", true } }); });
+		CHECK_FALSE(replaced.Success);
+		CHECK(replaced.Error.find("Another scene") != std::string::npos);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

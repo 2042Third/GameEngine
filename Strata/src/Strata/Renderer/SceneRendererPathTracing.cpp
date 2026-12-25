@@ -1,17 +1,21 @@
 #include "stpch.h"
 #include "Strata/Renderer/SceneRenderer.h"
 
+#include "Strata/Math/AABB.h"
 #include "Strata/Renderer/GraphicsDevice.h"
 #include "Strata/Renderer/PathTracing.h"
 #include "Strata/Renderer/PostProcessMath.h"
 #include "Strata/Renderer/RayTracingCharacters.h"
 #include "Strata/Renderer/RayTracingScene.h"
 #include "Strata/Renderer/Renderer.h"
+#include "Strata/Renderer/RenderLights.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <iterator>
 #include <span>
 #include <string>
 #include <utility>
@@ -36,7 +40,12 @@ namespace Strata
 		constexpr uint32_t c_BackgroundEnvironment = 1;
 		constexpr uint32_t c_BackgroundAtmosphere = 2;
 
-		constexpr uint32_t c_PathSunShadow = 1; // ST_PATH_SUN_SHADOW
+		// ST_PATH_* of RayTracing/PathTrace.comp.
+		constexpr uint32_t c_PathSunShadow = 1;
+
+		// How far a light may stand off the bounds of a light surface that shows it: a share of its size, and meters.
+		constexpr float c_LightSurfaceReach = 0.1f;
+		constexpr float c_LightSurfaceReachMeters = 0.05f;
 
 		// How much of a pixel the camera's rays read of a texture each. The samples spread over the pixel, which filters already: a
 		// ray as wide as the pixel would blur it a second time. Four of them side by side cover it.
@@ -58,9 +67,30 @@ namespace Strata
 			float ConeWidth = 0.0f;
 			float ConeSpread = 0.0f;
 			uint32_t Flags = 0;
+			uint32_t LampCount = 0;
+			uint32_t LightSurfaces = 0;
 		};
-		static_assert(sizeof(PathTraceParameters) == 104);
+		static_assert(sizeof(PathTraceParameters) == 112);
 		static_assert(sizeof(PathTraceParameters) <= 128, "The push constants every Vulkan device has");
+
+		// Whether one of `lights` stands in or on a proxy: in a bulb, on the face of a panel.
+		bool ShowsLight(const RenderScene& renderScene, uint32_t proxy, std::span<const RenderData::LightRecord> lights)
+		{
+			// One scaled flat has no space of its own to look in: its box in the world serves.
+			const bool flat = glm::determinant(glm::mat3(renderScene.GetWorldTransform(proxy))) == 0.0f;
+			const AABB& bounds = flat ? renderScene.GetWorldBounds(proxy) : renderScene.GetLocalBounds(proxy);
+			if (!bounds.IsValid())
+				return false;
+			const glm::mat4 world = flat ? glm::mat4(1.0f) : renderScene.GetWorldTransform(proxy);
+			const glm::mat4 inverse = glm::inverse(world);
+			const float reach = c_LightSurfaceReachMeters + c_LightSurfaceReach * glm::length(glm::mat3(world) * (bounds.Max - bounds.Min));
+			return std::any_of(lights.begin(), lights.end(), [&](const RenderData::LightRecord& light)
+			{
+				const glm::vec3 position(light.PositionRange);
+				const glm::vec3 nearest = glm::clamp(glm::vec3(inverse * glm::vec4(position, 1.0f)), bounds.Min, bounds.Max);
+				return glm::distance(glm::vec3(world * glm::vec4(nearest, 1.0f)), position) <= reach;
+			});
+		}
 
 	}
 
@@ -85,6 +115,8 @@ namespace Strata
 		release(m_PathTracing->ShowSet);
 		release(m_PathTracing->Target);
 		release(m_PathTracing->Accumulation);
+		release(m_PathTracing->Lamps);
+		release(m_PathTracing->NoAtmosphere);
 		m_PathTracing.reset();
 	}
 
@@ -94,7 +126,14 @@ namespace Strata
 		{
 			nvrhi::BindingLayoutDesc layout;
 			layout.visibility = nvrhi::ShaderType::Compute;
-			layout.bindings = { nvrhi::BindingLayoutItem::Texture_UAV(0), nvrhi::BindingLayoutItem::PushConstants(5, sizeof(PathTraceParameters)) };
+			layout.bindings = {
+				nvrhi::BindingLayoutItem::Texture_UAV(0),
+				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(90), // The lights paths meet
+				nvrhi::BindingLayoutItem::Texture_SRV(91),          // The atmosphere's transmittance
+				nvrhi::BindingLayoutItem::Texture_SRV(92),          // ... and multiple scattering
+				nvrhi::BindingLayoutItem::ConstantBuffer(6),        // ... and constants
+				nvrhi::BindingLayoutItem::PushConstants(5, sizeof(PathTraceParameters))
+			};
 			m_PathTraceLayout = m_Device->createBindingLayout(layout);
 			nvrhi::BindingLayoutDesc showLayout;
 			showLayout.visibility = nvrhi::ShaderType::Pixel;
@@ -131,14 +170,17 @@ namespace Strata
 		const nvrhi::TextureHandle accumulation = m_Device->createTexture(desc);
 		if (!accumulation)
 			return false;
-		nvrhi::BindingSetDesc traceSet;
-		traceSet.bindings = { nvrhi::BindingSetItem::Texture_UAV(0, accumulation), nvrhi::BindingSetItem::PushConstants(5, sizeof(PathTraceParameters)) };
 		nvrhi::BindingSetDesc showSet;
 		showSet.bindings = { nvrhi::BindingSetItem::Texture_SRV(0, accumulation), nvrhi::BindingSetItem::PushConstants(0, sizeof(float)) };
-		m_PathTracing->TraceSet = m_Device->createBindingSet(traceSet, m_PathTraceLayout);
 		m_PathTracing->ShowSet = m_Device->createBindingSet(showSet, m_PathShowLayout);
 		m_PathTracing->Target = m_Device->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(m_HDRTexture));
-		if (!m_PathTracing->TraceSet || !m_PathTracing->ShowSet || !m_PathTracing->Target)
+		m_PathTracing->NoAtmosphere = m_Device->createBuffer(nvrhi::BufferDesc()
+			.setByteSize(sizeof(RenderData::AtmosphereConstants))
+			.setIsConstantBuffer(true)
+			.setInitialState(nvrhi::ResourceStates::ConstantBuffer)
+			.setKeepInitialState(true)
+			.setDebugName(m_Specification.DebugName + ".PathTracingNoAtmosphere"));
+		if (!m_PathTracing->ShowSet || !m_PathTracing->Target || !m_PathTracing->NoAtmosphere)
 			return false;
 		m_PathTracing->Accumulation = accumulation;
 		m_PathTracing->Size = m_ViewportSize;
@@ -146,21 +188,97 @@ namespace Strata
 		return true;
 	}
 
-	void SceneRenderer::CountPathTracingGaps(const RenderScene& renderScene, const RenderData::FrameConstants& frame)
+	bool SceneRenderer::UpdatePathLamps(nvrhi::ICommandList* commandList, const RenderScene& renderScene, std::string& outError)
+	{
+		PathTracingState& state = *m_PathTracing;
+		const RenderLights& lights = renderScene.GetLights();
+		const uint64_t proxyVersion = renderScene.GetProxyVersion();
+		if (state.Lamps && state.LightsSceneId == renderScene.GetId() && state.LightsVersion == lights.GetVersion() && state.LightsProxyVersion == proxyVersion)
+			return true;
+
+		// Effects' own lights go with their particles: left out, so that a flame's flicker does not start the picture again either.
+		const std::span<const RenderData::LightRecord> records = lights.GetRecords();
+		std::vector<uint32_t> words;
+		std::vector<RenderData::LightRecord> met;
+		for (uint32_t index = 0; index < records.size(); index++)
+		{
+			if (records[index].SpotAngles.z != RenderData::c_LightRecordDrawn || lights.GetEntity(index) == entt::null)
+				continue;
+			words.push_back(index);
+			met.push_back(records[index]);
+		}
+		const uint32_t count = static_cast<uint32_t>(words.size());
+		words.resize(count + std::max<size_t>(records.size(), 1), 0u);
+		for (uint32_t index = 0; index < count; index++)
+			words[count + words[index]] = 1u;
+		// A light surface sends no light by itself while a light on it does. A panel whose light is switched off glows on.
+		uint32_t lightSurfaces = 0;
+		for (uint32_t proxy = 0; proxy < renderScene.GetProxyCapacity() && !met.empty(); proxy++)
+		{
+			if ((renderScene.GetProxyFlags(proxy) & RenderProxyFlags::LightSurface) == 0 || !ShowsLight(renderScene, proxy, met))
+				continue;
+			if (lightSurfaces == 0)
+			{
+				lightSurfaces = static_cast<uint32_t>(words.size());
+				words.resize(words.size() + (renderScene.GetInstances().size() + 31) / 32, 0u);
+			}
+			const uint32_t first = renderScene.GetFirstInstance(proxy);
+			for (uint32_t instance = first; instance < first + renderScene.GetInstanceCount(proxy); instance++)
+				words[lightSurfaces + instance / 32] |= 1u << (instance % 32);
+		}
+
+		if (!state.Lamps || state.LampWords != words)
+		{
+			bool recreated = false;
+			if (!EnsureBufferCapacity(state.Lamps, words.size(), sizeof(uint32_t), "PathTracingLamps", recreated))
+			{
+				outError = "failed to create the path-traced view's list of lights (see the previous error)";
+				return false;
+			}
+			commandList->writeBuffer(state.Lamps, words.data(), words.size() * sizeof(uint32_t));
+			state.LampWords = std::move(words);
+			state.LampCount = count;
+			state.LightSurfaces = lightSurfaces;
+		}
+		// The picture starts again only for these lights' own changes: records move when effects' lights come and go. They are plain
+		// floats without padding, compared as they lie in memory.
+		if (state.LampRecords.size() != met.size() || (!met.empty() && std::memcmp(state.LampRecords.data(), met.data(), met.size() * sizeof(RenderData::LightRecord)) != 0))
+		{
+			state.LampRecords = std::move(met);
+			state.LampsVersion++;
+		}
+		state.LightsSceneId = renderScene.GetId();
+		state.LightsVersion = lights.GetVersion();
+		state.LightsProxyVersion = proxyVersion;
+		return true;
+	}
+
+	bool SceneRenderer::EnsurePathTraceSet(std::string& outError)
+	{
+		PathTracingState& state = *m_PathTracing;
+		const bool haze = m_AerialFrame && m_Atmosphere;
+		nvrhi::BindingSetDesc desc;
+		desc.bindings = {
+			nvrhi::BindingSetItem::Texture_UAV(0, state.Accumulation),
+			nvrhi::BindingSetItem::StructuredBuffer_SRV(90, state.Lamps),
+			nvrhi::BindingSetItem::Texture_SRV(91, haze ? m_Atmosphere->Transmittance.Get() : Renderer::GetBlackTexture()),
+			nvrhi::BindingSetItem::Texture_SRV(92, haze ? m_Atmosphere->MultipleScattering.Get() : Renderer::GetBlackTexture()),
+			nvrhi::BindingSetItem::ConstantBuffer(6, haze ? m_Atmosphere->Constants : state.NoAtmosphere),
+			nvrhi::BindingSetItem::PushConstants(5, sizeof(PathTraceParameters))
+		};
+		if (state.TraceSet && *state.TraceSet->getDesc() == desc)
+			return true;
+		state.TraceSet = m_Device->createBindingSet(desc, m_PathTraceLayout);
+		if (!state.TraceSet)
+			outError = "failed to create the path-traced view's binding set (see the previous error)";
+		return state.TraceSet != nullptr;
+	}
+
+	void SceneRenderer::CountPathTracingGaps(const RenderScene& renderScene)
 	{
 		auto& missing = m_Stats.PathTracing.Missing;
 		const auto set = [&missing](PathTracingGap gap, uint32_t count) { missing[static_cast<size_t>(gap)] = count; };
 
-		// Effects' own lights go with the particles.
-		uint32_t lamps = 0;
-		for (const RenderData::LightRecord& record : renderScene.GetLights().GetRecords())
-			lamps += record.SpotAngles.z == RenderData::c_LightRecordDrawn ? 1u : 0u;
-		const uint32_t transient = renderScene.GetLights().GetTransientCount();
-		set(PathTracingGap::Lamps, lamps > transient ? lamps - transient : 0u);
-
-		set(PathTracingGap::SunDisk, m_AtmosphereFrame && frame.SkyParams.y > 0.0f && frame.SunDiskDirection.w > 0.0f ? 1u : 0u);
-		set(PathTracingGap::Haze, frame.FogParams.z > 0.0f ? 1u : 0u);
-		set(PathTracingGap::Fog, frame.FogParams.x > 0.0f ? 1u : 0u);
 		const RaySceneStats& scene = m_RayTracingScene->GetStats();
 		static_assert(RayTracingCharacters::c_MaxCharacters == 64, "PathTracing::c_Gaps names the number");
 		set(PathTracingGap::Characters, scene.Characters.LeftOut);
@@ -200,7 +318,7 @@ namespace Strata
 		if (!m_PathTracing)
 			m_PathTracing = CreateScope<PathTracingState>();
 		std::string error;
-		if (!EnsurePathTracingResources(error))
+		if (!EnsurePathTracingResources(error) || !UpdatePathLamps(commandList, renderScene, error) || !EnsurePathTraceSet(error))
 		{
 			// The normal picture is shown, and the log says why: once, however often it is tried again.
 			if (!m_PathTracingFailed)
@@ -216,7 +334,7 @@ namespace Strata
 		m_PathTracingFailed = false;
 		PathTracingState& state = *m_PathTracing;
 		stats.Bytes = static_cast<uint64_t>(state.Size.x) * state.Size.y * c_AccumulationTexelBytes;
-		CountPathTracingGaps(renderScene, frame);
+		CountPathTracingGaps(renderScene);
 
 		PathTraceParameters parameters;
 		parameters.InverseViewProjection = glm::mat4(glm::inverse(glm::dmat4(frame.UnjitteredViewProjection)));
@@ -228,6 +346,8 @@ namespace Strata
 		const float pixel = c_PathPixelShare * 2.0f / (std::max(std::abs(camera.Projection[1][1]), 1e-6f) * static_cast<float>(m_ViewportSize.y));
 		(camera.Orthographic ? parameters.ConeWidth : parameters.ConeSpread) = pixel;
 		parameters.Flags = m_ShadowLight.Enabled ? c_PathSunShadow : 0u;
+		parameters.LampCount = state.LampCount;
+		parameters.LightSurfaces = state.LightSurfaces;
 
 		PathTracing::Inputs inputs;
 		inputs.ViewProjection = frame.UnjitteredViewProjection;
@@ -241,6 +361,7 @@ namespace Strata
 		inputs.TablesVersion = m_SceneGPU->GetTablesVersion();
 		inputs.TexturesVersion = m_RayTracingScene->FollowTextureLevels(m_Assets);
 		inputs.GeometryVersion = m_RayTracingScene->GetGeometryVersion();
+		inputs.LampsVersion = state.LampsVersion;
 		inputs.Environment = m_Environment;
 		inputs.SunDirection = frame.DirectionalLightDirection;
 		inputs.SunColor = frame.DirectionalLightColor;
@@ -248,6 +369,18 @@ namespace Strata
 		inputs.EnvironmentParams = frame.EnvironmentParams;
 		inputs.Background = glm::vec4(parameters.ClearColor, static_cast<float>(parameters.Background));
 		inputs.Details = glm::vec4(frame.SkyParams.x, frame.ShadowParams.x, frame.ReflectionParams.w, frame.MaterialParams.x);
+		inputs.SunDiskDirection = frame.SunDiskDirection;
+		inputs.SunDiskColor = frame.SunDiskColor;
+		inputs.FogDensity = frame.FogDensity;
+		inputs.FogColor = frame.FogColor;
+		inputs.FogLight = frame.FogLight;
+		inputs.FogParams = frame.FogParams;
+		if (frame.SkyParams.z > 0.0f)
+		{
+			inputs.Rooms.reserve(m_Rooms.GetRooms().size() * std::size(RenderData::RoomData().Rows));
+			for (const RenderData::RoomData& room : m_Rooms.GetRooms())
+				inputs.Rooms.insert(inputs.Rooms.end(), std::begin(room.Rows), std::end(room.Rows));
+		}
 		inputs.Flags = parameters.Flags;
 		// The atmosphere's tables are written in place, in frames that say so. New objects reach the GPU over several frames without a
 		// change of any version: the picture starts again until the frame after the last came.

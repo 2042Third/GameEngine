@@ -62,6 +62,9 @@ float GetConeWidth(RayCone cone, float distance)
 // Alpha-masked surfaces stop rays whole, without a look at their textures: much cheaper through leaves. An instance whose submeshes
 // differ (glass in a solid frame) then stops the ray with all of them.
 #define ST_RAY_FORCE_OPAQUE    2u
+// Single-sided surfaces are met from their back only: what a ray from its far end would meet from their front. (4 is
+// Debug/ShadeRays.comp's.)
+#define ST_RAY_CULL_FRONT_FACES 8u
 
 struct RayHit
 {
@@ -141,7 +144,7 @@ bool IsCandidateMet(uint recordIndex, uint primitive, float2 barycentrics, bool 
 	RayRecord record = u_RayRecords[recordIndex];
 	if ((record.Flags & mask) == 0u)
 		return false;
-	if ((flags & ST_RAY_CULL_BACK_FACES) != 0u && !frontFace && (record.Flags & ST_RAY_RECORD_DOUBLE_SIDED) == 0u)
+	if ((flags & (frontFace ? ST_RAY_CULL_FRONT_FACES : ST_RAY_CULL_BACK_FACES)) != 0u && (record.Flags & ST_RAY_RECORD_DOUBLE_SIDED) == 0u)
 		return false;
 	if (!alphaTest || (record.Flags & ST_RAY_RECORD_ALPHA_MASK) == 0u)
 		return true;
@@ -174,6 +177,7 @@ RayDesc MakeRay(float3 origin, float3 direction, float minDistance, float maxDis
 uint GetRayQueryFlags(uint flags)
 {
 	return ((flags & ST_RAY_CULL_BACK_FACES) != 0u ? uint(RAY_FLAG_CULL_BACK_FACING_TRIANGLES) : 0u)
+		| ((flags & ST_RAY_CULL_FRONT_FACES) != 0u ? uint(RAY_FLAG_CULL_FRONT_FACING_TRIANGLES) : 0u)
 		| ((flags & ST_RAY_FORCE_OPAQUE) != 0u ? uint(RAY_FLAG_FORCE_OPAQUE) : 0u);
 }
 

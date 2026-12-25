@@ -36,6 +36,19 @@ struct AtmosphereMedium
 	float3 OzoneAbsorption;
 };
 
+// RenderData::AtmosphereConstants
+struct AtmosphereBuffer
+{
+	float4 RayleighScattering; // rgb: per kilometer
+	float4 MieScattering;
+	float4 MieExtinction;
+	float4 OzoneAbsorption;
+	float4 GroundAlbedo;       // rgb
+	float4 SunDirection;       // xyz: toward the sun
+	float4 SunColor;           // rgb: the sun's color over its largest component (the tables hold the sky for 1 lux of it)
+	float4 Viewer;             // x: the viewer's distance from the planet's center (km)
+};
+
 float3 GetAtmosphereExtinction(AtmosphereMedium medium, float height)
 {
 	height = max(height, 0.0);

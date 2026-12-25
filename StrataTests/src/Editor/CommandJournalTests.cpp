@@ -154,7 +154,8 @@ namespace
 		"selection.get",
 		"ui.hitTest", "ui.layout",
 		"vfx.get", "vfx.stats",
-		"viewport.capture", "viewport.getCursor", "viewport.getHidden", "viewport.getLayout", "viewport.getRulers", "viewport.getSettings",
+		"viewport.capture", "viewport.comparePathTraced", "viewport.getCursor", "viewport.getHidden", "viewport.getLayout", "viewport.getRulers",
+		"viewport.getSettings",
 		"world.info", "world.status",
 	};
 	constexpr std::string_view c_SessionCommands[] = {
@@ -212,7 +213,7 @@ namespace
 		"script.build",
 		"selection.box",
 		"vfx.addPreset", "vfx.create", "vfx.preview",
-		"viewport.capture",
+		"viewport.capture", "viewport.comparePathTraced",
 		"world.cook", "world.create", "world.loadCells", "world.setLayers",
 	};
 
