@@ -892,6 +892,41 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("Characters that rays meet a frame after they came start the picture again")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		CharacterScene scene(assets, SkinSource(CreateSkinnedTube({ .Joints = 2, .RingsPerJoint = 1, .Sides = 4, .JointLength = 0.5f, .Radius = 0.2f })));
+		// More than a frame builds first structures for.
+		constexpr uint32_t c_Late = 4;
+		for (uint32_t index = 0; index < 1 + c_MaxCharacterFirstBuilds + c_Late; index++)
+			scene.Add(glm::vec3(static_cast<float>(index), 0.0f, 0.0f)).SetActive(index == 0);
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(32, 32);
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.5f, 3.0f), glm::vec3(0.0f, 0.5f, 0.0f));
+		const SceneRenderOptions options = PathOptions(4, 0.0f);
+		TracePicture(gpu, renderer, scene.Contents, camera, options);
+		const auto frame = [&]()
+		{
+			RunEmptyFrame(gpu);
+			REQUIRE(renderer.Render(scene.Contents, camera, nullptr, options));
+			return renderer.GetStats().PathTracing.Restarts;
+		};
+		for (Entity character : scene.Characters)
+			character.SetActive(true);
+		const uint64_t came = frame();
+		CHECK(renderer.GetStats().RayScene.Characters.Waiting == c_Late);
+		const uint64_t met = frame();
+		CHECK(renderer.GetStats().RayScene.Characters.Waiting == 0);
+		CHECK(met == came + 1);
+		TracePicture(gpu, renderer, scene.Contents, camera, options);
+		CHECK(renderer.GetStats().PathTracing.Restarts == met);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("The view counts the character meshes beyond those rays meet")
 	{
 		GPUContext gpu;
