@@ -2,6 +2,7 @@
 
 #include "Animation/SkinnedMeshTestUtils.h"
 #include "Animation/TestSkinningPoses.h"
+#include "Renderer/CharacterSceneTestUtils.h"
 #include "Renderer/GIScenes.h"
 #include "Renderer/GPUTestUtils.h"
 #include "Renderer/MeshTestUtils.h"
@@ -16,6 +17,7 @@
 #include "VFX/ParticleRenderFixtures.h"
 #include "Strata/Asset/BuiltinAssets.h"
 #include "Strata/Renderer/PathTracing.h"
+#include "Strata/Renderer/RayTracingCharacters.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/SceneRenderer.h"
 
@@ -751,7 +753,7 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("The view counts characters as one sees them, and names the sun's disk, haze, decals and particles")
+	TEST_CASE("The view names no character it traces, but the sun's disk, haze, decals and particles")
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
@@ -780,7 +782,7 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 		});
 		REQUIRE(flame.IsRegistered());
 
-		// One character of two meshes, a second one, one that is switched off and one that the view leaves out.
+		// One character of two meshes, a second one, one that is switched off and one that the view leaves out: rays meet them all.
 		TestSkinningPoses poses;
 		REQUIRE(scene.RegisterService<ISkinningPoses>(poses));
 		const AssetHandle tube = assets.Add(CreateSkinnedTube(), "Tube");
@@ -808,7 +810,8 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 			REQUIRE(renderer.Render(scene, camera, nullptr, options));
 			return renderer.GetStats().PathTracing.Missing[static_cast<size_t>(PathTracingGap::Particles)] > 0;
 		}));
-		CHECK(DescribeMissing(renderer) == "1 lamp (its light is missing), 2 characters, the sun's disk in the sky, haze, 1 decal, particles");
+		CHECK(DescribeMissing(renderer) == "1 lamp (its light is missing), the sun's disk in the sky, haze, 1 decal, particles");
+		CHECK(renderer.GetStats().RayScene.Characters.Characters == 4);
 		// Without its disk and air, and with the hidden character shown.
 		sky.GetComponent<SkyLightComponent>().ShowBackground = false;
 		sky.GetComponent<SkyLightComponent>().AerialPerspective = false;
@@ -817,8 +820,92 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 		options.ExcludeProxyBits = 0;
 		RunEmptyFrame(gpu);
 		REQUIRE(renderer.Render(scene, camera, nullptr, options));
-		CHECK(DescribeMissing(renderer) == "1 lamp (its light is missing), 3 characters, particles");
+		CHECK(DescribeMissing(renderer) == "1 lamp (its light is missing), particles");
 		scene.UnregisterService<ISkinningPoses>(poses);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Characters stand in the picture in their poses: a new pose starts it again, a structure built anew does not")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		// A glowing limb before nothing: the pixels it covers are its light, the others black.
+		CharacterScene scene(assets, SkinSource(CreateSkinnedTube({ .Joints = 3, .RingsPerJoint = 6, .Sides = 12, .JointLength = 0.5f, .Radius = 0.2f })),
+			assets.AddMaterial(Glowing(glm::vec3(100.0f))));
+		AddDarkSky(scene.Contents);
+		Entity limb = scene.Add(glm::vec3(0.0f));
+		scene.SetPose(limb, SwayingChain(3, 0.0f, 0.5f));
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(64, 64);
+		SceneCamera camera = LookAt(glm::vec3(0.0f, 0.5f, 3.0f), glm::vec3(0.0f, 0.5f, 0.0f));
+		camera.ClearColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+		const SceneRenderOptions options = PathOptions(16);
+		SceneRenderer referenceRenderer(ExactSpecification());
+		referenceRenderer.SetViewportSize(64, 64);
+		// Against the same picture of a mesh skinned on the CPU.
+		const auto isPosed = [&]()
+		{
+			const std::vector<glm::vec3> picture = TracePicture(gpu, renderer, scene.Contents, camera, options);
+			CHECK(renderer.GetStats().RayScene.Characters.Characters == 1);
+			CHECK(DescribeMissing(renderer).empty());
+			const Ref<Scene> posed = scene.BuildReference();
+			AddDarkSky(*posed);
+			const std::vector<glm::vec3> reference = TracePicture(gpu, referenceRenderer, *posed, camera, options);
+			uint32_t covered = 0;
+			uint32_t different = 0;
+			for (size_t pixel = 0; pixel < picture.size(); pixel++)
+			{
+				covered += reference[pixel].g > 50.0f ? 1u : 0u;
+				// A sample at an edge may fall on either side of it.
+				different += std::abs(picture[pixel].g - reference[pixel].g) > 100.0f / 16.0f * 1.5f ? 1u : 0u;
+			}
+			CHECK(covered > 150);
+			CHECK(different == 0);
+			return picture;
+		};
+		const auto frame = [&]()
+		{
+			RunEmptyFrame(gpu);
+			REQUIRE(renderer.Render(scene.Contents, camera, nullptr, options));
+			return renderer.GetStats().PathTracing;
+		};
+		const std::vector<glm::vec3> first = isPosed();
+		scene.SetPose(limb, SwayingChain(3, 1.5f, 0.5f));
+		const uint64_t before = renderer.GetStats().PathTracing.Restarts;
+		CHECK(frame().Restarts == before + 1);
+		const std::vector<glm::vec3> second = isPosed();
+		CHECK(first != second);
+
+		// At rest its structure is built anew once, some frames after it was refitted: the picture stays.
+		const uint64_t rested = renderer.GetStats().PathTracing.Restarts;
+		uint32_t builds = 0;
+		for (uint32_t index = 0; index < c_CharacterRebuildFrames + 4; index++)
+		{
+			CHECK(frame().SamplesAdded == 0);
+			builds += renderer.GetStats().RayScene.Characters.Builds;
+		}
+		CHECK(builds == 1);
+		CHECK(renderer.GetStats().PathTracing.Restarts == rested);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The view counts the character meshes beyond those rays meet")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		CharacterScene scene(assets, SkinSource(CreateSkinnedTube({ .Joints = 2, .RingsPerJoint = 1, .Sides = 4, .JointLength = 0.5f, .Radius = 0.2f })));
+		for (uint32_t index = 0; index < RayTracingCharacters::c_MaxCharacters + 2; index++)
+			scene.Add(glm::vec3(static_cast<float>(index), 0.0f, 0.0f));
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(32, 32);
+		TracePicture(gpu, renderer, scene.Contents, LookAt(glm::vec3(0.0f, 0.5f, 3.0f), glm::vec3(0.0f, 0.5f, 0.0f)), PathOptions(1));
+		CHECK(DescribeMissing(renderer) == "2 character meshes beyond the nearest 64");
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

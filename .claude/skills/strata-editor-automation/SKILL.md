@@ -241,7 +241,7 @@ editor started with `--no-gpu` (use `--headless`):
   them, a second or a few on a fast GPU, and is the same picture every time. Large pictures with many samples outlast the
   client's 30 seconds: raise `--timeout`; after 60 seconds of samples it returns what it has, `complete` false.
   `debugView.pathTracing` says `{samples, requestedSamples, maxBounces, waitingMeshes, waitingTextures, notShown}`. It is an
-  early view: `notShown` names what this scene has that it leaves out ("4 lamps (their light is missing), 2 characters, fog"),
+  early view: `notShown` names what this scene has that it leaves out ("4 lamps (their light is missing), haze, fog"),
   so compare only what it does not name, and expect a room lit by lamps alone to be dark. Pause a running game first (every
   change starts it again). It fails on GPUs without ray tracing, and says why.
 - **Global illumination's views:** `"voxels"` shows the scene as the GI sees it (each surface the light its voxels hold,

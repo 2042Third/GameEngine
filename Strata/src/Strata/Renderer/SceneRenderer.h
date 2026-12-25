@@ -3602,7 +3602,6 @@ namespace Strata
 			PathTracing::Budget FrameBudget;
 			uint64_t MeasuredRecord = 0; // The latest m_ResolvedGPURecord handed to FrameBudget
 			bool Arriving = false;       // The latest frame's scene had new objects still on their way to the GPU
-			std::vector<entt::entity> Animators; // Scratch of CountPathTracingGaps
 		};
 		Scope<PathTracingState> m_PathTracing;
 		nvrhi::BindingLayoutHandle m_PathTraceLayout;

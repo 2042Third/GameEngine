@@ -833,6 +833,13 @@ namespace Strata
 		if (!recorded)
 			return false;
 		const std::span<const RenderData::RayCharacter> entries = m_Characters.GetEntries();
+		// Which of them are met, and at which level. One that only has another place in memory is met as before.
+		const auto isMetAlike = [](const RenderData::RayCharacter& a, const RenderData::RayCharacter& b)
+		{
+			return a.Proxy == b.Proxy && a.Geometry == b.Geometry && a.Level == b.Level;
+		};
+		if (m_Characters.HasMoved() || !std::equal(entries.begin(), entries.end(), m_RayCharacters.begin(), m_RayCharacters.end(), isMetAlike))
+			m_GeometryVersion++;
 		if (!std::equal(entries.begin(), entries.end(), m_RayCharacters.begin(), m_RayCharacters.end()))
 		{
 			m_RayCharacters.assign(entries.begin(), entries.end());

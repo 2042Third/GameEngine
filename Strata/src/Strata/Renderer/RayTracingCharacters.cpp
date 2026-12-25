@@ -486,6 +486,7 @@ namespace Strata
 	{
 		m_Entries.clear();
 		m_HasLevels = false;
+		m_Moved = !m_Jobs.empty();
 		const Ref<GeometryPool> pool = m_Pool.lock();
 		AccelerationStructures* structures = Renderer::GetAccelerationStructures();
 		if (!pool || !structures)
@@ -516,6 +517,7 @@ namespace Strata
 				character.ShortUntil = m_Frames + AccelerationStructures::c_RetryFrames;
 				continue;
 			}
+			m_Moved = m_Moved || character.Behind;
 			character.Behind = false;
 			if (build.Refit)
 			{

@@ -1448,7 +1448,7 @@ namespace Strata
 			"it waits for samples samples of every pixel (default 256: some grain; 4096 is usually clean, a room lit by small glowing surfaces "
 			"needs more) and for the meshes and textures rays meet, "
 			"needs a GPU with ray tracing, and debugView.pathTracing says {samples, requestedSamples, maxBounces, waitingMeshes, waitingTextures, "
-			"notShown: what this scene has that the view leaves out so far, e.g. \"4 lamps (their light is missing), 2 characters, fog\"; compare "
+			"notShown: what this scene has that the view leaves out so far, e.g. \"4 lamps (their light is missing), haze, fog\"; compare "
 			"only what it does not name}; pause a running game first, as every change starts it again. renderStats is what the "
 			"captured frame drew, as editor.perf's renderStats (draws, instances, shadow casters, triangles, proxies, lights, timings), with gpuMs: "
 			"the GPU's milliseconds per stage of the captured frame (empty, with gpuStatsFrame null, where the GPU writes no timestamps). quality "

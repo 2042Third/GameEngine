@@ -10989,8 +10989,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   26.3.2 writes only as many instances as are active, counted from the first: with gaps between them the last ones are lost,
   and rays miss those or follow what the memory held, which ends the program. Where
   `GraphicsDeviceInfo::SupportsInactiveInstances` is false, `BuildInstances.comp` therefore fills the gaps with a stand-in: the
-  structure of any mesh met, tiny, beside the camera, under a mask no ray has (`ST_RAY_STAND_IN`, the eighth and last bit). A
-  mask of 0 is a gap to that driver too. Whatever else writes a top level's instances does the same or leaves no gaps.
+  structure of any mesh met (of a character where there is none), tiny, beside the camera, under a mask no ray has
+  (`ST_RAY_STAND_IN`, the eighth and last bit). A mask of 0 is a gap to that driver too. Whatever else writes a top level's
+  instances does the same or leaves no gaps.
 - **Meshes** (`Renderer/MeshAccelerationStructures`, `Renderer::GetMeshAccelerationStructures`): `Request(mesh, level)` every
   frame, like an asset, returns the address, or 0 while it is not there; `ChooseLevel` is the coarsest level within an error
   (unknown errors count as too large). Both once per mesh and level a frame, never per instance: they look the mesh up and walk
@@ -11124,6 +11125,7 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   are traced). The camera's jitter and the pre-exposure are not in the samples. Textures count by the level the rays read
   (`RayTracingScene::FollowTextureLevels`): a level that goes because only another view had asked for it changes nothing.
   Objects that still reach the GPU over several frames (`GetDeferredProxies`) start it again until the frame after the last.
+  A character's pose counts through `RayTracingScene::GetGeometryVersion`, and a structure built anew in the same pose does not.
 - **Samples are numbered**: a sample's number and its pixel are its only seed, and samples are added one at a time in their
   order, so the picture of the first N does not depend on how the frames shared them, and two runs give the same bits once
   the same meshes and textures are loaded. Never seed by the frame or the clock.

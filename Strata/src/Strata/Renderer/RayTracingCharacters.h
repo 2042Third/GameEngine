@@ -130,6 +130,8 @@ namespace Strata
 		bool Record(nvrhi::ICommandList* commandList, const RenderSceneGPU& sceneGPU);
 		// What rays meet of the characters, by ascending proxy, after Record.
 		std::span<const RenderData::RayCharacter> GetEntries() const { return m_Entries; }
+		// Whether Record posed any of them anew, or its structure caught up with its vertices: rays meet other triangles than before.
+		bool HasMoved() const { return m_Moved; }
 		// Whether any of them is met at a level of detail above the full one.
 		bool HasLevels() const { return m_HasLevels; }
 		// The animators that pose them, each once: they are seen, whether or not the view shows their meshes.
@@ -235,6 +237,7 @@ namespace Strata
 		std::vector<BuildOwner> m_BuildOwners; // Per build
 		std::vector<RenderData::RayCharacter> m_Entries;
 		bool m_HasLevels = false;
+		bool m_Moved = false;
 		std::vector<entt::entity> m_Animators;
 		std::vector<glm::vec3> m_Centers;
 		std::vector<glm::vec3> m_BuildCenters;

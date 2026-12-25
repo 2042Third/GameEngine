@@ -581,11 +581,11 @@ to play a game, and games never contain it.
   of all of it when you choose another view.
 
 **This is an early view.** It does not show everything yet, and it names what your scene has that it leaves out: "Not
-shown yet: 4 lamps (their light is missing), 2 characters, fog". Waiting does not bring these; a later version of Strata
+shown yet: 4 lamps (their light is missing), haze, fog". Waiting does not bring these; a later version of Strata
 does. A room lit only by lamps is therefore dark in it, apart from what its glowing surfaces give. So far it leaves out:
 
 - point, spot and rect lights (the glowing face of a rect light does shine);
-- characters;
+- characters beyond the nearest 64 (one made of several meshes counts as many);
 - the sun's disk in the sky (its light is there), haze and height fog;
 - refraction in glass: glass reflects and tints, and lets you see straight through it;
 - other see-through surfaces, clear coat, decals and particles;

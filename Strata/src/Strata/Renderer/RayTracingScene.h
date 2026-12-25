@@ -132,7 +132,8 @@ namespace Strata
 		// what traces keeps its way without rays. Meshes and characters that come later do not take it back; those that cannot
 		// be traced (failed, without triangles, characters beyond the nearest) do not hold it up.
 		bool IsReady() const { return m_Ready; }
-		// Changes with every change of the triangles rays meet of any mesh (another level of detail, one that arrived or went).
+		// Changes with every change of the triangles rays meet of any mesh (another level of detail, one that arrived or went)
+		// or character (another pose too).
 		uint64_t GetGeometryVersion() const { return m_GeometryVersion; }
 		// Changes when a texture of what rays meet is read at another level than before: one that came or was replaced, that got finer
 		// levels the settings ask for (each step of their fade too) or lost levels they ask for. Other textures, and levels finer than

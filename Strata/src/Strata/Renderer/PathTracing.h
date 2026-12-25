@@ -20,7 +20,7 @@ namespace Strata
 	enum class PathTracingGap : uint8_t
 	{
 		Lamps = 0,  // Point, spot and rect lights
-		Characters, // Skinned meshes: rays pass through them
+		Characters, // Skinned meshes beyond the nearest RayTracingCharacters::c_MaxCharacters: rays pass through them
 		SunDisk,    // The atmosphere's sun as a disk in the sky (its light is there)
 		Haze,
 		Fog,
@@ -79,7 +79,7 @@ namespace Strata
 		// The one list of what the view leaves out.
 		inline constexpr std::array<GapName, static_cast<size_t>(PathTracingGap::Count)> c_Gaps = { {
 			{ PathTracingGap::Lamps, "lamp (its light is missing)", "lamps (their light is missing)" },
-			{ PathTracingGap::Characters, "character", "characters" },
+			{ PathTracingGap::Characters, "character mesh beyond the nearest 64", "character meshes beyond the nearest 64" },
 			{ PathTracingGap::SunDisk, "the sun's disk in the sky", nullptr },
 			{ PathTracingGap::Haze, "haze", nullptr },
 			{ PathTracingGap::Fog, "fog", nullptr },
@@ -91,7 +91,7 @@ namespace Strata
 			{ PathTracingGap::Particles, "particles", nullptr },
 		} };
 
-		// "4 lamps (their light is missing), 2 characters, fog": what of `missing` is not 0; empty when nothing is missing.
+		// "4 lamps (their light is missing), haze, fog": what of `missing` is not 0; empty when nothing is missing.
 		std::string DescribeMissing(const std::array<uint32_t, static_cast<size_t>(PathTracingGap::Count)>& missing);
 
 		// Everything the light in the picture depends on, compared exactly from one frame to the next: the picture starts again when
@@ -108,7 +108,7 @@ namespace Strata
 			ProxyVisibilityFilter Visibility; // The view's own: what it leaves out
 			uint64_t TablesVersion = 0;     // RenderSceneGPU::GetTablesVersion: meshes and materials
 			uint64_t TexturesVersion = 0;   // RayTracingScene::FollowTextureLevels: the levels rays read
-			uint64_t GeometryVersion = 0;   // RayTracingScene::GetGeometryVersion: what rays meet
+			uint64_t GeometryVersion = 0;   // RayTracingScene::GetGeometryVersion: what rays meet, characters in their poses
 			// The sky's maps, held so that maps made later cannot take their address.
 			std::shared_ptr<const void> Environment;
 			glm::vec4 SunDirection = glm::vec4(0.0f);

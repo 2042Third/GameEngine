@@ -1381,11 +1381,11 @@ TEST_SUITE("Editor.Viewport")
 		stats.PathTracing.Missing[static_cast<size_t>(PathTracingGap::Characters)] = 2;
 		stats.PathTracing.Missing[static_cast<size_t>(PathTracingGap::Fog)] = 1;
 		CHECK(GetPathTracedLegendNote(stats, 0, false, "F9", {}) == "Path traced: 16,384 samples, finished (F9: normal picture)\n"
-			"Not shown yet: 4 lamps (their light is missing), 2 characters, fog" + waitingIsNoUse);
+			"Not shown yet: 4 lamps (their light is missing), 2 character meshes beyond the nearest 64, fog" + waitingIsNoUse);
 		// Flipped to the normal picture, with and without a key that flips back.
 		stats.PathTracing.Shown = false;
 		CHECK(GetPathTracedLegendNote(stats, 0, true, "F9", {}) == "The normal picture: F9 flips back to 16,384 samples\n"
-			"The path-traced one lacks: 4 lamps (their light is missing), 2 characters, fog");
+			"The path-traced one lacks: 4 lamps (their light is missing), 2 character meshes beyond the nearest 64, fog");
 		stats.PathTracing.Missing = {};
 		stats.PathTracing.Samples = 512;
 		CHECK(GetPathTracedLegendNote(stats, 0, true, nullptr, {}) == "The normal picture; 512 samples are kept");

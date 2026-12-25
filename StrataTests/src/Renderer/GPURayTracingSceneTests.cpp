@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "Animation/SkinnedMeshTestUtils.h"
+#include "Renderer/CharacterSceneTestUtils.h"
 #include "Renderer/GIScenes.h"
 #include "Renderer/GPUTestUtils.h"
 #include "Renderer/RaySceneTestUtils.h"
@@ -31,6 +32,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <random>
 #include <span>
@@ -465,6 +467,49 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 			CHECK_FALSE(hits[c_Quads].IsHit());
 			if (active > 0 && active < c_Quads)
 				CHECK(hits[c_Quads + 1].IsHit() == !gpu.GetDevice().GetInfo().SupportsInactiveInstances);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Characters take nothing from each other either, in a scene where rays meet no other mesh")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		CharacterScene scene(assets, SkinSource(CreateSkinnedTube({ .Joints = 2, .RingsPerJoint = 1, .Sides = 4, .JointLength = 0.5f, .Radius = 0.2f })));
+		constexpr uint32_t c_Count = 24;
+		std::vector<RenderData::RayQueryInput> rays;
+		for (uint32_t index = 0; index < c_Count; index++)
+		{
+			const glm::vec3 position(static_cast<float>(index) - 12.0f, 0.0f, -5.0f);
+			scene.Add(position);
+			rays.push_back(MakeQuery(position + glm::vec3(0.01f, 0.2f, 3.0f), glm::vec3(0.0f, 0.0f, -1.0f)));
+		}
+		// At the stand-in, as above: here a character's structure.
+		const glm::vec3 standIn = RenderData::c_RayStandInPlace + glm::vec3(0.01f, 0.2f, 0.0f) * RenderData::c_RayStandInScale;
+		rays.push_back(MakeQuery(standIn + glm::vec3(0.0f, 0.0f, 0.5f), glm::vec3(0.0f, 0.0f, -1.0f), RenderData::c_RayStandIn));
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_RayImageSize, c_RayImageSize);
+		const SceneCamera camera = LookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+		(void)Trace(gpu, renderer, scene.Contents, camera, rays);
+		// Most of them gone, the first and the last too; then the first half, the last half and all.
+		for (const auto& [first, end, step] : std::initializer_list<std::array<uint32_t, 3>> { { 2, c_Count, 5 }, { c_Count / 2, c_Count, 1 }, { 0, c_Count / 2, 1 }, { 0, 0, 1 } })
+		{
+			CAPTURE(first);
+			CAPTURE(end);
+			const auto isThere = [first, end, step](uint32_t index) { return index >= first && index < end && (index - first) % step == 0; };
+			for (uint32_t index = 0; index < c_Count; index++)
+				scene.Characters[index].SetActive(isThere(index));
+			const std::vector<RenderData::RayQueryResult> hits = TraceNow(gpu, renderer, scene.Contents, camera, rays);
+			for (uint32_t index = 0; index < c_Count; index++)
+			{
+				CAPTURE(index);
+				CHECK(hits[index].EntityID == (isThere(index) ? static_cast<uint32_t>(static_cast<entt::entity>(scene.Characters[index])) + 1 : 0u));
+			}
+			if (end > 0)
+				CHECK(hits[c_Count].IsHit() == !gpu.GetDevice().GetInfo().SupportsInactiveInstances);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

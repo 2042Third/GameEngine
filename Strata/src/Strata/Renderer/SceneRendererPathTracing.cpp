@@ -4,6 +4,7 @@
 #include "Strata/Renderer/GraphicsDevice.h"
 #include "Strata/Renderer/PathTracing.h"
 #include "Strata/Renderer/PostProcessMath.h"
+#include "Strata/Renderer/RayTracingCharacters.h"
 #include "Strata/Renderer/RayTracingScene.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RenderScene.h"
@@ -157,30 +158,12 @@ namespace Strata
 		const uint32_t transient = renderScene.GetLights().GetTransientCount();
 		set(PathTracingGap::Lamps, lamps > transient ? lamps - transient : 0u);
 
-		// A character is what one animator poses, however many meshes it wears; a skinned mesh without one stands alone. Those switched
-		// off, or hidden from this view, are missing from the normal picture too.
-		std::vector<entt::entity>& animators = m_PathTracing->Animators;
-		animators.clear();
-		uint32_t alone = 0;
-		for (uint32_t skin = 0; skin < renderScene.GetSkinProxyCount(); skin++)
-		{
-			const uint32_t proxy = renderScene.GetSkinProxy(skin);
-			if ((renderScene.GetProxyFlags(proxy) & RenderProxyFlags::Active) == 0 || m_ProxyFilter.Excludes(renderScene.GetVisibilityBits(renderScene.GetEntity(proxy))))
-				continue;
-			const entt::entity animator = renderScene.GetSkinAnimator(proxy);
-			if (animator == entt::null)
-				alone++;
-			else
-				animators.push_back(animator);
-		}
-		std::sort(animators.begin(), animators.end());
-		const auto distinct = std::unique(animators.begin(), animators.end());
-		set(PathTracingGap::Characters, alone + static_cast<uint32_t>(distinct - animators.begin()));
-
 		set(PathTracingGap::SunDisk, m_AtmosphereFrame && frame.SkyParams.y > 0.0f && frame.SunDiskDirection.w > 0.0f ? 1u : 0u);
 		set(PathTracingGap::Haze, frame.FogParams.z > 0.0f ? 1u : 0u);
 		set(PathTracingGap::Fog, frame.FogParams.x > 0.0f ? 1u : 0u);
 		const RaySceneStats& scene = m_RayTracingScene->GetStats();
+		static_assert(RayTracingCharacters::c_MaxCharacters == 64, "PathTracing::c_Gaps names the number");
+		set(PathTracingGap::Characters, scene.Characters.LeftOut);
 		set(PathTracingGap::Refraction, scene.GlassMaterials);
 		set(PathTracingGap::Blended, scene.BlendedMaterials);
 		set(PathTracingGap::Clearcoat, scene.CoatedMaterials);
