@@ -5260,7 +5260,10 @@ editor, previewed in the Scene view while the scene is edited.
   `RenderScene::PrepareLoadedScene`, state `Preparing`: the editor with a GPU, `GameRuntimeOptions::PrepareRenderScenes`
   for StrataRuntime with a window), so the frame that shows a scene builds none. The GPU copy is made a frame before the
   swap too (the call that makes it returns false): work added to the swap frame of a scene's first show belongs in
-  the preparation instead, where it is spread over frames.
+  the preparation instead, where it is spread over frames. So does what the first frame would only ask for: the captures
+  of the scene's reflection probes are held whole before the swap (`ReflectionProbePreload`: the nearest
+  `RenderData::c_MaxReflectionProbes` to the scene's camera, waited for `c_MaxWait` at most), or the open sky lights the
+  rooms of the first frames and the exposure starts from that.
 
 ### Opening scenes
 
@@ -10032,7 +10035,9 @@ probe-field levels and local lights follow.
     sun's disk in view), which a ring of `BufferReadback`s copies after the exposure pass (in `GPU.Post`) and the next
     frames poll without a stall; P changes only when it is off by more than one stop, within 2^-24 to 2^24.
   - A renderer starts at P = 1, and again after `ResetExposureAdaptation` (`JumpExposureAdaptation` only jumps the
-    adaptation and keeps P). `PreExposureSettled` is true when P is forced or manual, or once a readback of the
+    adaptation and keeps P). The adaptation keeps jumping until a frame has all its reflection probes
+    (`SceneRendererStats::ReflectionProbesPending`), for `c_MaxExposureResetWait` of rendered time at most: an exposure
+    settled on a room the sky still lights would leave the finished one dark for seconds. `PreExposureSettled` is true when P is forced or manual, or once a readback of the
     renderer's metering of a frame drawn with the current P arrived and kept it: until then the frame's brightest and
     darkest values may have clamped or lost bits, so `viewport.capture` and the project's picture (`ProjectThumbnail`,
     `c_MaxExposureFrames`) wait for it, bounded by 8 frames, and their incomplete frames start TAA's history again.

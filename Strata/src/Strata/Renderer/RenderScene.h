@@ -5,6 +5,7 @@
 #include "Strata/Core/Base.h"
 #include "Strata/Math/AABB.h"
 #include "Strata/Renderer/ProxyVisibility.h"
+#include "Strata/Renderer/ReflectionProbePreload.h"
 #include "Strata/Renderer/RenderDecals.h"
 #include "Strata/Renderer/RenderLights.h"
 #include "Strata/Renderer/SceneRenderData.h"
@@ -185,8 +186,9 @@ namespace Strata
 		// Prepare with the active asset manager and the time left in the frame's loading budget (at least one chunk; a frame's
 		// 4 ms build about 10,000 mesh renderers' proxies), then, with a renderer, the scene's GPU copy (RenderSceneGPU) within
 		// c_PrepareUploadBytes per call: in the call that completed the proxies only while the budget still has time (else the
-		// next call fills it, whatever its time, so a sync that alone outlasts the budget never holds the copy back); true once
-		// both are complete.
+		// next call fills it, whatever its time, so a sync that alone outlasts the budget never holds the copy back), and the
+		// captures of its reflection probes (ReflectionProbePreload), which the first frame then lights the rooms with; true once
+		// all are complete.
 		static bool PrepareLoadedScene(Scene& scene, SceneWorkBudget& budget);
 
 		// Compares every proxy, the spatial index and the instance data with what a rebuild from the scene would produce.
@@ -607,6 +609,8 @@ namespace Strata
 		uint32_t m_SyncUpdates = 0;
 		// PrepareLoadedScene: the proxies were complete as an earlier call ended (its GPU copy then fills whatever the time).
 		bool m_PreparedProxies = false;
+		// The probes' captures PrepareLoadedScene waits for, until it is done.
+		std::optional<ReflectionProbePreload> m_ProbePreload;
 		std::vector<entt::entity> m_ChangeScratch;
 		std::vector<entt::entity> m_PendingScratch;
 		RenderLights m_Lights;

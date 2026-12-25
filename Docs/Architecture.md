@@ -1142,7 +1142,8 @@ OnRuntimeStop()        OnRuntimeStop in reverse order, systems destroyed in reve
   in parallel, into a world it keeps as the scene's prepared state, `Scene::SetPreparedState`, and adopts when the scene
   starts, so the frame the scene starts in builds no body); then `SceneLoadOptions::Prepare`: owners that render the
   scenes they load, the editor with a GPU and `StrataRuntime` with a window (`GameRuntimeOptions::PrepareRenderScenes`),
-  build its render proxies so, `RenderScene::PrepareLoadedScene`, see Render scene; `GetPreparedScene` shows the scene
+  build its render proxies so and hold its reflection probes' captures whole (`ReflectionProbePreload`),
+  `RenderScene::PrepareLoadedScene`, see Render scene; `GetPreparedScene` shows the scene
   meanwhile), `Ready` (the share of the stored bytes it
   waits for that `SceneLoadOptions::RequiredProgress` asks for is in: all of it by default; a dependency that fails, or is
   deleted meanwhile, counts as finished, the scene shows a fallback for it; and the scene is prepared), `Failed` (the
