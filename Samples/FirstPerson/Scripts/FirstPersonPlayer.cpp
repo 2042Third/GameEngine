@@ -387,7 +387,7 @@ void FirstPersonPlayer::ShowPrompt()
 	}
 	if (hud)
 		hud->SetPrompt(Prompt, m_Usable);
-	m_PromptShown = hud || !HudPrefab || m_HudBrought;
+	m_PromptShown = hud || !HudPrefab;
 }
 
 void FirstPersonPlayer::GetEyeRay(glm::vec3& origin, glm::vec3& direction) const
