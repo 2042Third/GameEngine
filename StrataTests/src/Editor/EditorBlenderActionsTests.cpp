@@ -344,6 +344,64 @@ TEST_SUITE("Editor.UI.BlenderActions")
 		CHECK(blender.GetClipName("Nod") == "(none)");
 	}
 
+	TEST_CASE("Enter in a name nobody typed over confirms New Animation, also in the mirrored clip's name")
+	{
+		for (const char* field : { "NewAnimation.Name", "NewAnimation.MirrorName" })
+		{
+			CAPTURE(field);
+			BlenderEditor blender;
+			HarnessEditor& editor = blender.Editor;
+			blender.RightClickInBrowser(blender.Model);
+			REQUIRE(editor.Click("ContentBrowser.Menu.NewAnimation"));
+			REQUIRE(blender.WaitFor("NewAnimation.PoseInBlender"));
+			// While the button is off, Enter does nothing either.
+			REQUIRE(editor.Click("NewAnimation.Name"));
+			blender.Press(ImGuiKey_Enter);
+			CHECK_FALSE(IsEnabled("NewAnimation.PoseInBlender"));
+			CHECK_FALSE(UI::ItemProbe::Find("NewAnimation.Posing"));
+
+			REQUIRE(editor.Click("NewAnimation.Use"));
+			REQUIRE(editor.Click("NewAnimation.Use.stepLeft"));
+			REQUIRE(blender.Wait([]() { return IsEnabled("NewAnimation.PoseInBlender"); }));
+			REQUIRE(editor.Click(field));
+			editor.Frames(1);
+			// Escape leaves the field, and only that.
+			blender.Press(ImGuiKey_Escape);
+			CHECK(IsEnabled("NewAnimation.PoseInBlender"));
+			REQUIRE(editor.Click(field));
+			editor.Frames(1);
+			blender.Press(ImGuiKey_Enter);
+			CHECK(blender.WaitFor("NewAnimation.Posing"));
+		}
+	}
+
+	TEST_CASE("Enter in the proposed name adds the mirrored clip, and in a clip's present name renames nothing")
+	{
+		BlenderEditor blender;
+		HarnessEditor& editor = blender.Editor;
+		blender.Inspect(blender.Model);
+		REQUIRE(blender.WaitFor("AssetInspector.Clips.Wave"));
+		blender.RightClick("AssetInspector.Clips.Wave");
+		REQUIRE(editor.Click("AssetInspector.ClipMenu.Mirror"));
+		REQUIRE(blender.WaitFor("ClipName.Confirm"));
+		// The field has the keyboard as the dialog opens.
+		REQUIRE(blender.Wait([]() { return ImGui::GetIO().WantTextInput; }));
+		CHECK(GetText("ClipName.Name") == "WaveMirrored");
+		blender.Press(ImGuiKey_Enter);
+		REQUIRE(blender.WaitUntilGone("ClipName.Confirm"));
+		REQUIRE(blender.WaitFor("AssetInspector.Clips.WaveMirrored"));
+
+		blender.RightClick("AssetInspector.Clips.WaveMirrored");
+		REQUIRE(editor.Click("AssetInspector.ClipMenu.Rename"));
+		REQUIRE(blender.WaitFor("ClipName.Confirm"));
+		REQUIRE(blender.Wait([]() { return ImGui::GetIO().WantTextInput; }));
+		blender.Press(ImGuiKey_Enter);
+		CHECK(UI::ItemProbe::Find("ClipName.Confirm"));
+		CHECK_FALSE(IsEnabled("ClipName.Confirm"));
+		blender.Press(ImGuiKey_Escape);
+		CHECK(blender.WaitUntilGone("ClipName.Confirm"));
+	}
+
 	TEST_CASE("The Asset tab edits, mirrors, renames, goes back to and removes clips")
 	{
 		BlenderEditor blender;

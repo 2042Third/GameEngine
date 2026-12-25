@@ -216,8 +216,9 @@ namespace Strata::UI
 	bool LinkButton(const char* id, std::string_view label, const char* icon = nullptr, const char* tooltip = nullptr);
 
 	// A labeled single-line text field: the label above in the caption size, the field below at the given width (negative:
-	// the available width), with a hint while it is empty. Returns true when the text changed this frame; Enter in the
-	// field is ImGui::IsItemDeactivatedAfterEdit or IsKeyPressed after it. The probe records the field.
+	// the available width), with a hint while it is empty. Returns true when the text changed this frame. A dialog whose field
+	// confirms with Enter asks ImGui::IsItemDeactivated and IsKeyPressed after it, never IsItemDeactivatedAfterEdit: Enter also
+	// takes a proposed name nobody typed in. The probe records the field.
 	bool TextField(const char* id, std::string_view label, std::string& value, const char* hint = nullptr, float width = -1.0f);
 
 	// A text field whose edit is committed once, when it ends (Enter, or the field left), so that typing a name is one undo

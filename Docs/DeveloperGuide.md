@@ -4855,7 +4855,9 @@ editor, previewed in the Scene view while the scene is edited.
     kit widget records its rectangle in `UI::ItemProbe` under its id. A field whose text becomes an edit when it ends (a
     name: one undo step) is a `UI::CommitTextField`, drawn under an id of the item it edits (`PushID`): a field that
     starts showing another item is another field, so what was typed for the first is dropped, never given to the second,
-    and a field left for another still commits. A name chosen from a list (a skeleton's joints) is a `UI::NameCombo`:
+    and a field left for another still commits. A dialog's field confirms with Enter whenever the dialog's button could be
+    pressed, whoever filled it in: it asks `ImGui::IsItemDeactivated` and the key, never `IsItemDeactivatedAfterEdit`, which
+    says nothing of a proposed name nobody typed over. A name chosen from a list (a skeleton's joints) is a `UI::NameCombo`:
     search field, clipped list, the typed name when the list lacks it; Enter picks the name typed (case ignored), else
     the only match, else the text as typed. Where only a name of the list means something (`onlyNames`: a model's clips)
     Enter takes the first match, which is marked, and nothing else can be picked.

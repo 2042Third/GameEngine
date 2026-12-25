@@ -95,7 +95,7 @@ namespace Strata
 		ImGui::BeginDisabled(overridden);
 		UI::TextField("Blender.Program", "Another Blender", m_Program, "Path of the program; empty for the newest one found", std::max(width - buttons, 1.0f));
 		ImGui::EndDisabled();
-		const bool submitted = ImGui::IsItemDeactivatedAfterEdit() && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+		const bool submitted = ImGui::IsItemDeactivated() && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
 		ImGui::SameLine();
 		if (UI::DialogButton("Blender.Browse", browseLabel, false, m_FilePicker && !overridden))
 		{

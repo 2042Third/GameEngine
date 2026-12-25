@@ -242,7 +242,7 @@ namespace Strata
 		ImGui::Spacing();
 
 		UI::TextField("NewAnimation.Name", "Name", m_Name, "StrafeLeft", width);
-		const bool submitted = ImGui::IsItemDeactivatedAfterEdit() && IsEnterPressed();
+		bool submitted = ImGui::IsItemDeactivated() && IsEnterPressed();
 		ImGui::Spacing();
 		ImGui::TextUnformatted(m_Poses[m_Pose].Seconds > 0.0f ? "Starts and ends in the pose of" : m_Poses[m_Pose].Clip.IsValid() ? "Starts and ends in the first pose of" : "Starts and ends in");
 		ImGui::SetNextItemWidth(width);
@@ -269,7 +269,10 @@ namespace Strata
 		UI::ItemTooltip("A clip of its own that follows every change, left and right swapped");
 		FollowName();
 		if (m_Mirror)
+		{
 			UI::TextField("NewAnimation.MirrorName", "Its name", m_MirrorName, "StrafeRight", width);
+			submitted |= ImGui::IsItemDeactivated() && IsEnterPressed();
+		}
 
 		// What stands in the way, before Blender starts for nothing.
 		const BlenderPrograms& programs = context.Context.GetBlenderPrograms();
@@ -461,7 +464,7 @@ namespace Strata
 			ImGui::SetKeyboardFocusHere();
 		}
 		UI::TextField("ClipName.Name", m_Mirror ? fmt::format("Name of the mirrored {}", clip->Name) : fmt::format("New name of {}", clip->Name), m_Name, "StrafeRight", width);
-		const bool submitted = ImGui::IsItemDeactivatedAfterEdit() && IsEnterPressed();
+		const bool submitted = ImGui::IsItemDeactivated() && IsEnterPressed();
 		ImGui::Spacing();
 		Caption(m_Mirror ? "Left and right swapped. It follows every change of the clip it mirrors." : "What uses the clip keeps it: graphs and scenes refer to the clip, not its name.",
 			colors.TextSecondary, width);
