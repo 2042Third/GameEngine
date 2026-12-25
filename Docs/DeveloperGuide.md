@@ -11527,6 +11527,14 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   own layer; decals change the roughness and the normal after the prepass, so a puddle painted by a decal does not become a mirror.
 - **Sharp between texels:** where ripples bend the ray off a texel's center, and in a picture smaller than the frame, the picture is
   read with a Catmull-Rom kernel (`SampleMirrorSharp`), held between what its samples have.
+- **Rough surfaces blur it** (`GetMirroredLight`): eight of the surface's microfacets, an equal eighth of their distribution
+  each, tilted mostly along the way the view runs over the surface (there a rough reflection is drawn out), each followed
+  through the picture's depth to what it meets and read from the picture's blurred levels as wide as what it stands for is
+  there. So a table's foot is sharp in a waxed floor and its top is not. The levels are a copy of the picture at half its
+  size and less (`PlanarReflection::Blurred`, the mirrored view's scene-color copy: `CopySceneColor`). Under half a texel of
+  blur one sharp read is all. What lies outside the picture counts less, and not at all from a tenth of its size on. Against
+  the integral of the microfacets over a hard edge the error is 0.03 (rms, of 1) up to roughness 0.2 and grows with it, 0.1
+  at 0.4 and 0.2 at 0.6: `MaxRoughness` stays at 0.5 for real floors.
 - **Nothing smears in motion.** Temporal anti-aliasing follows a surface's motion, and what a mirror shows moves otherwise: like the thing
   as far behind it. In frames it resolves, a mirrored view draws motion vectors of its own (`LentView::Motion`: the view's previous
   instances and joints, its own previous camera), and `Effects/PlanarSurfaces.comp` (its `ST_PLANAR_MOTION` form) writes where each pixel's
@@ -11604,7 +11612,8 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   without one; the preparation; the lent field), `GPU.SceneRenderer.PlanarReflections.Views` (two mirrors at once, kept and
   retired views, a scene's copy, the fades, the jitter, the lamps, particles, the lent sky, the lighting views),
   `GPU.SceneRenderer.PlanarReflections.Surfaces` (the air's start, the light sources left out; a perfect mirror equal, within a code, to
-  the picture of its camera; the fog's two ways; the weight at the edges, off the plane, tilted and rough; the normal map; who owns a pixel),
+  the picture of its camera; the fog's two ways; the weight at the edges, off the plane, tilted and rough; the normal map; the blur by roughness; who owns
+  a pixel),
   `GPU.SceneRenderer.PlanarReflections.Motion` (the smear),
   `Renderer.DebugDraw` (the outline), `GPU.FeatureTest`, `PerfGPU.Renderer.PlanarReflection100kHigh4K` and
   `PlanarReflectionShowcaseHigh4K`.

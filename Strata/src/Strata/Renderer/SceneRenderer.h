@@ -696,6 +696,9 @@ namespace Strata
 		glm::uvec2 Size = glm::uvec2(0);
 		nvrhi::ITexture* Color = nullptr;
 		nvrhi::ITexture* Depth = nullptr;
+		// The picture at half its size and less, a level each, what rough surfaces read (null when there is no memory for it: they then
+		// show the picture sharp).
+		nvrhi::ITexture* Blurred = nullptr;
 		// Where the picture has motion vectors, how far each texel's surface moved in it since the previous frame (UV units, as the
 		// velocity target); null otherwise. PreviousPlane is where the plane was then.
 		nvrhi::ITexture* Motion = nullptr;
@@ -1996,6 +1999,8 @@ namespace Strata
 		nvrhi::ITexture* GetBoundScreenReflections() const;
 		// The scene-color copy, its layout, pipeline and binding sets (one per level), made by the first frame that draws a
 		// transmissive surface; false (reported) when they cannot be created.
+		void CreateSceneColorLayout();
+		nvrhi::ComputePipelineDesc GetSceneColorDesc() const;
 		bool EnsureSceneColorResources();
 		// Copies the HDR image (the opaque surfaces and the sky) into the scene-color copy's levels (Effects/SceneColorCopy.comp,
 		// in GPU.Transparent), before the glass that reads it; in frames that copy for spatial reflections
@@ -2507,6 +2512,8 @@ namespace Strata
 		// What the view a mirrored view belongs to lends it for a frame.
 		struct LentView
 		{
+			// The frame is a mirrored view's: its picture is blurred for rough surfaces, and its GPU time is the planar reflections'.
+			bool Mirrored = false;
 			std::optional<LentField> Field;
 			// The computed sky of its previous frame (EnvironmentMaps): never written by the borrower (BorrowEnvironment).
 			Ref<const EnvironmentMaps> Environment;
@@ -3485,6 +3492,7 @@ namespace Strata
 			nvrhi::ITexture* Color = nullptr;
 			nvrhi::ITexture* Depth = nullptr;
 			nvrhi::ITexture* Motion = nullptr; // Null in a frame without motion vectors
+			nvrhi::ITexture* Blurred = nullptr; // PlanarReflection::Blurred
 		};
 		// The prepass's pipelines compiled in both forms, with the surface target and without: for frames with motion vectors or for
 		// those without.
@@ -3494,7 +3502,7 @@ namespace Strata
 			Still,
 			Moving
 		};
-		static constexpr size_t c_PlanarSetTextures = 4 + 3 * RenderData::c_MaxPlanarSurfaces;
+		static constexpr size_t c_PlanarSetTextures = 4 + 4 * RenderData::c_MaxPlanarSurfaces;
 		bool m_PlanarFrame = false;
 		RenderData::PlanarSurfaceBuffer m_PlanarSurfaces;
 		std::array<PlanarPicture, RenderData::c_MaxPlanarSurfaces> m_PlanarPictures;
@@ -3763,6 +3771,7 @@ namespace Strata
 		// storage formats), the copy's pipeline and its binding sets, one per level, and the texture the scene binding sets name.
 		nvrhi::TextureHandle m_SceneColorTexture;
 		nvrhi::Format m_SceneColorFormat = nvrhi::Format::RGBA16_FLOAT;
+		nvrhi::ShaderHandle m_SceneColorShader;
 		nvrhi::BindingLayoutHandle m_SceneColorLayout;
 		nvrhi::ComputePipelineHandle m_SceneColorPipeline;
 		std::vector<nvrhi::BindingSetHandle> m_SceneColorSets;

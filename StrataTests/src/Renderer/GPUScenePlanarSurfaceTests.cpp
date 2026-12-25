@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -49,6 +50,34 @@ namespace
 		} while (!renderer.GetStats().EnvironmentLighting && std::chrono::steady_clock::now() < deadline);
 		REQUIRE(renderer.GetStats().EnvironmentLighting);
 		REQUIRE(renderer.Render(scene, camera, nullptr, options));
+	}
+
+	// The light a white surface as rough as `roughness` sends from `point` toward `eye`, by its microfacets (GGX with Smith's
+	// shadowing): of 4096 directions they turn the view to, the share that `lit` holds, of those `seen` holds.
+	float IntegrateRough(const glm::vec3& point, const glm::vec3& eye, float roughness, const std::function<bool(const glm::vec3&)>& seen,
+		const std::function<bool(const glm::vec3&)>& lit)
+	{
+		constexpr int c_Steps = 64;
+		const float alpha = roughness * roughness;
+		const glm::vec3 toEye = glm::normalize(eye - point);
+		double all = 0.0;
+		double part = 0.0;
+		for (int index = 0; index < c_Steps * c_Steps; index++)
+		{
+			const float share = (static_cast<float>(index % c_Steps) + 0.5f) / static_cast<float>(c_Steps);
+			const float turn = glm::two_pi<float>() * (static_cast<float>(index / c_Steps) + 0.5f) / static_cast<float>(c_Steps);
+			const float tilt = alpha * std::sqrt(share / (1.0f - share));
+			const glm::vec3 facet = glm::normalize(glm::vec3(tilt * std::cos(turn), 1.0f, tilt * std::sin(turn)));
+			const float facing = glm::dot(toEye, facet);
+			const glm::vec3 ray = 2.0f * facing * facet - toEye;
+			if (facing <= 0.0f || ray.y <= 0.0f || !seen(ray))
+				continue;
+			const float shown = 2.0f * ray.y / (ray.y + std::sqrt(alpha * alpha + (1.0f - alpha * alpha) * ray.y * ray.y));
+			const double weight = static_cast<double>(facing) / facet.y * shown;
+			all += weight;
+			part += lit(ray) ? weight : 0.0;
+		}
+		return all > 0.0 ? static_cast<float>(part / all) : 0.0f;
 	}
 
 }
@@ -398,6 +427,109 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Surfaces")
 		floor.GetComponent<MeshRendererComponent>().Material = assets.AddMaterial(UnlitColor(glm::vec4(0.25f, 0.25f, 0.25f, 1.0f)));
 		floor.MarkModified<MeshRendererComponent>();
 		CHECK(weightAt(render(), 0.0f, 0.0f) == doctest::Approx(0.25f));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A rough surface blurs the reflection as its microfacets do: drawn out toward the eye, and sharp where things touch it")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().AmbientColor = glm::vec3(0.0f);
+		// A white wall 6 m away over a black floor, whole and cut by an edge: the reflection of the one against that of the other is the
+		// share of the light that comes from beyond the edge.
+		constexpr float c_WallZ = 6.0f;
+		constexpr float c_Reach = 60.0f;
+		Entity wall = AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(UnlitColor(glm::vec4(1.0f))), glm::vec3(0.0f), "Wall");
+		const auto cut = [&wall](const glm::vec2& least)
+		{
+			TransformComponent& transform = wall.GetComponent<TransformComponent>();
+			transform.Scale = glm::vec3(c_Reach - least.x, c_Reach - least.y, 0.001f);
+			transform.Translation = glm::vec3(0.5f * (c_Reach + least.x), 0.5f * (c_Reach + least.y), c_WallZ);
+			wall.MarkModified<TransformComponent>();
+		};
+		Entity mirror = AddMirror(scene, glm::vec3(0.0f), c_Flat, glm::vec2(40.0f));
+		mirror.GetComponent<PlanarReflectionComponent>().MaxRoughness = 1.0f;
+		Entity floor = AddMirrorSurface(assets, scene, glm::vec3(0.0f), c_Flat, glm::vec2(40.0f));
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.5f, -3.0f), glm::vec3(0.0f, 0.0f, 2.5f));
+		SceneRenderOptions options;
+		options.PreExposure = 1.0f;
+		const glm::mat4 toWorld = glm::inverse(camera.Projection * camera.View);
+		for (const float scale : { 1.0f, 0.5f })
+		{
+			SceneRendererSpecification specification = MirrorSpecification();
+			specification.PlanarReflectionScale = scale;
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Size, c_Size);
+			for (const float roughness : { 0.1f, 0.2f, 0.35f })
+			{
+				MaterialProperties properties = PerfectMirror();
+				properties.Roughness = roughness;
+				floor.GetComponent<MeshRendererComponent>().Material = assets.AddMaterial(properties);
+				floor.MarkModified<MeshRendererComponent>();
+				const auto render = [&](const glm::vec2& least)
+				{
+					cut(least);
+					REQUIRE(renderer.Render(scene, camera, nullptr, options));
+					REQUIRE(FindReflection(renderer, mirror).State == PlanarState::Drawn);
+					return ReadColor(renderer.GetHDRTexture());
+				};
+				const ReadbackImage whole = render(glm::vec2(-c_Reach, 0.0f));
+				// Across the view and along it, high on the wall and at its foot.
+				for (const glm::vec2 least : { glm::vec2(-c_Reach, 2.0f), glm::vec2(-c_Reach, 0.3f), glm::vec2(0.2f, 0.0f) })
+				{
+					const ReadbackImage image = render(least);
+					double squares = 0.0;
+					double sharpSquares = 0.0; // Of a reflection without blur
+					float largest = 0.0f;
+					uint32_t count = 0;
+					uint32_t between = 0;
+					for (uint32_t y = 0; y < c_Size; y += 3)
+					{
+						for (uint32_t x = 1; x < c_Size; x += 8)
+						{
+							const glm::vec2 ndc((static_cast<float>(x) + 0.5f) / c_Size * 2.0f - 1.0f, 1.0f - (static_cast<float>(y) + 0.5f) / c_Size * 2.0f);
+							const glm::vec4 through = toWorld * glm::vec4(ndc, 0.5f, 1.0f);
+							const glm::vec3 view = glm::vec3(through) / through.w - camera.Position;
+							const glm::vec3 point = camera.Position - view * (camera.Position.y / view.y);
+							if (view.y >= 0.0f || point.z > c_WallZ - 0.1f)
+								continue; // The wall itself, and what lies past it
+							const auto beyond = [&](const glm::vec3& ray, const glm::vec2& edge)
+							{
+								const glm::vec3 hit = point + ray * ((c_WallZ - point.z) / ray.z);
+								return ray.z > 0.0f && hit.x > edge.x && hit.y > edge.y && hit.x < c_Reach && hit.y < c_Reach;
+							};
+							const float expected = IntegrateRough(point, camera.Position, roughness, [&](const glm::vec3& ray) { return beyond(ray, glm::vec2(-c_Reach, 0.0f)); },
+								[&](const glm::vec3& ray) { return beyond(ray, least); });
+							const float full = ReadHalfTexel(whole, x, y).x;
+							REQUIRE(full > 0.1f);
+							const float difference = std::abs(ReadHalfTexel(image, x, y).x / full - expected);
+							squares += difference * difference;
+							const glm::vec3 mirrored = glm::normalize(view * glm::vec3(1.0f, -1.0f, 1.0f));
+							const float sharp = (beyond(mirrored, least) ? 1.0f : 0.0f) - expected;
+							sharpSquares += sharp * sharp;
+							largest = std::max(largest, difference);
+							between += expected > 0.05f && expected < 0.95f ? 1u : 0u;
+							count++;
+						}
+					}
+					REQUIRE(count > 300);
+					const double error = std::sqrt(squares / count);
+					const double sharpError = std::sqrt(sharpSquares / count);
+					MESSAGE("roughness ", roughness, " at scale ", scale, ", the wall from (", least.x, ", ", least.y, "): error ", error, ", at most ", largest, ", without blur ",
+						sharpError, "; ", between, " of ", count, " points between");
+					// Eight reads for the whole lobe: the rougher, the coarser.
+					CHECK(error < (roughness > 0.3f ? 0.08 : 0.05));
+					CHECK(largest < (roughness > 0.3f ? 0.5f : 0.25f));
+					if (between > 100)
+						CHECK(error < 0.5 * sharpError);
+				}
+			}
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

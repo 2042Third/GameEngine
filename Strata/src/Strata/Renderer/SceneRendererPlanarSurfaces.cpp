@@ -50,6 +50,8 @@ namespace Strata
 			};
 			for (uint32_t slot = 0; slot < RenderData::c_MaxPlanarSurfaces * 2; slot++)
 				layout.addItem(nvrhi::BindingLayoutItem::Texture_SRV(28 + slot));
+			for (uint32_t slot = 0; slot < RenderData::c_MaxPlanarSurfaces; slot++)
+				layout.addItem(nvrhi::BindingLayoutItem::Texture_SRV(40 + slot));
 			layout.addItem(nvrhi::BindingLayoutItem::Sampler(8));
 			layout.addItem(nvrhi::BindingLayoutItem::Texture_UAV(0));
 			nvrhi::BindingLayoutDesc movingLayout = layout;
@@ -118,6 +120,9 @@ namespace Strata
 		if (!m_PlanarSurfacePipelines[moving ? 1 : 0])
 		{
 			bool ready = pipelines.PrepareComputePipeline(GetPlanarSurfaceDesc(moving));
+			// The mirrored views blur their pictures with it.
+			CreateSceneColorLayout();
+			ready = pipelines.PrepareComputePipeline(GetSceneColorDesc()) && ready;
 			ready = pipelines.PrepareComputePipeline(GetPlanarMergeDesc()) && ready;
 			ready = (!moving || pipelines.PrepareComputePipeline(GetPlanarTemporalDesc())) && ready;
 			if (!ready)
@@ -207,7 +212,7 @@ namespace Strata
 		data.Limits = glm::vec4(finiteIn(component.BlendDistance, 0.0f, reach, 0.0f), finiteIn(component.Thickness, 0.0001f, 1.0e6f, 0.05f),
 			finiteIn(component.MaxRoughness, c_Smoothest, 1.0f, 0.5f), finiteIn(component.Distortion, 0.0f, 10.0f, 1.0f));
 		data.Size = glm::vec4(glm::vec2(reflection.Size), 1.0f / glm::vec2(reflection.Size));
-		data.Shown = glm::vec4(reflection.Fade, reflection.Motion ? 1.0f : 0.0f, 0.0f, 0.0f);
+		data.Shown = glm::vec4(reflection.Fade, reflection.Motion ? 1.0f : 0.0f, reflection.Blurred ? static_cast<float>(reflection.Blurred->getDesc().mipLevels) : 0.0f, 0.0f);
 		// The previous frame as the plane had it: its view of what moved with the plane since.
 		const auto stand = [](const PlanarReflectionOrder::Plane& at)
 		{
@@ -238,6 +243,7 @@ namespace Strata
 		{
 			textures[3 + plane] = plane < count ? m_PlanarPictures[plane].Color : Renderer::GetBlackTexture();
 			textures[3 + RenderData::c_MaxPlanarSurfaces + plane] = plane < count ? m_PlanarPictures[plane].Depth : Renderer::GetBlackTexture();
+			textures[3 + 3 * RenderData::c_MaxPlanarSurfaces + plane] = plane < count && m_PlanarPictures[plane].Blurred ? m_PlanarPictures[plane].Blurred : Renderer::GetBlackTexture();
 			if (m_TemporalFrame)
 				textures[3 + 2 * RenderData::c_MaxPlanarSurfaces + plane] = plane < count && m_PlanarPictures[plane].Motion ? m_PlanarPictures[plane].Motion : Renderer::GetBlackTexture();
 		}
@@ -255,6 +261,8 @@ namespace Strata
 			};
 			for (uint32_t slot = 0; slot < RenderData::c_MaxPlanarSurfaces * 2; slot++)
 				set.addItem(nvrhi::BindingSetItem::Texture_SRV(28 + slot, textures[3 + slot]));
+			for (uint32_t slot = 0; slot < RenderData::c_MaxPlanarSurfaces; slot++)
+				set.addItem(nvrhi::BindingSetItem::Texture_SRV(40 + slot, textures[3 + 3 * RenderData::c_MaxPlanarSurfaces + slot]));
 			set.addItem(nvrhi::BindingSetItem::Sampler(8, m_LinearClampSampler));
 			set.addItem(nvrhi::BindingSetItem::Texture_UAV(0, m_PlanarSurfaceTexture));
 			if (m_TemporalFrame)

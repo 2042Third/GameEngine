@@ -3867,7 +3867,7 @@ namespace Strata
 			degraded = true;
 		GatherDraws(renderScene, camera, !m_GPUDrivenFrame);
 		// Glass reads a copy of the frame before its transparent surfaces; without one it would show black behind it.
-		if (m_GlassBatchCount > 0 && !EnsureSceneColorResources())
+		if ((m_GlassBatchCount > 0 || m_Lent.Mirrored) && !EnsureSceneColorResources())
 			degraded = true;
 		GatherShadowDraws(renderScene, camera, frame, !m_GPUDrivenFrame);
 		GatherLocalShadowDraws(renderScene, !m_GPUDrivenFrame);
@@ -4385,6 +4385,12 @@ namespace Strata
 			m_Stats.RequestsByVisibility = assetStats.Requested;
 			m_Stats.PrefetchRequests = assetStats.Prefetched;
 			m_Stats.GetAssetCalls = assetStats.GetAssetCalls;
+			if (m_Lent.Mirrored && m_SceneColorTexture)
+			{
+				commandList->beginMarker("BlurredPicture");
+				CopySceneColor(commandList); // Again where glass read it: with everything that was drawn since
+				commandList->endMarker();
+			}
 			gpuTimer.End();
 			commandList->endMarker();
 			commandList->close();

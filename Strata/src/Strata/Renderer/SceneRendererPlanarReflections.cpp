@@ -266,6 +266,7 @@ namespace Strata
 	SceneRenderer::LentView SceneRenderer::GetLentView() const
 	{
 		LentView lent;
+		lent.Mirrored = true;
 		lent.Field = GetLentField();
 		if (m_SceneGoesOn)
 			lent.Environment = m_Environment;
@@ -339,6 +340,7 @@ namespace Strata
 		reflection.Jitter = lent.Jitter;
 		reflection.Color = renderer.GetHDRTexture();
 		reflection.Depth = renderer.GetDepthTexture();
+		reflection.Blurred = renderer.m_SceneColorTexture;
 		reflection.Motion = renderer.GetStats().MotionHistory ? renderer.m_VelocityTexture.Get() : nullptr;
 		reflection.PreviousPlane = planarView.Plane;
 		planarView.Plane = reflection.Plane;
@@ -544,7 +546,7 @@ namespace Strata
 			{
 				const uint32_t shown = m_PlanarSurfaces.Counts.x++;
 				m_PlanarSurfaces.Planes[shown] = GetPlanarSurfaceData(reflection, component, camera);
-				m_PlanarPictures[shown] = { reflection.Color, reflection.Depth, reflection.Motion };
+				m_PlanarPictures[shown] = { reflection.Color, reflection.Depth, reflection.Motion, reflection.Blurred };
 			}
 		}
 		// The most important last: it lies over the others where two planes meet.

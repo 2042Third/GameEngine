@@ -721,7 +721,8 @@ namespace Strata
 			glm::vec4 RowZ;
 			glm::vec4 Limits; // PlanarReflectionComponent's x: BlendDistance, y: Thickness, z: MaxRoughness, w: Distortion
 			glm::vec4 Size;   // xy: the picture's texels, zw: 1 / size
-			glm::vec4 Shown;  // x: PlanarReflection::Fade, y: 1 when the picture has motion vectors that say where it was a frame ago
+			glm::vec4 Shown;  // x: PlanarReflection::Fade, y: 1 when the picture has motion vectors that say where it was a frame ago,
+			                  // z: the blurred picture's levels (0: none)
 			// Of a picture with motion vectors: a position by the plane (relative to this frame's camera) to the clip space of the
 			// previous frame's view, by where the plane was then, and that frame's camera seen from the plane as it is.
 			glm::mat4 PreviousViewProjection;

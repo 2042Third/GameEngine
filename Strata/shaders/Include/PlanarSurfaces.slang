@@ -23,7 +23,8 @@ struct PlanarSurfaceData
 	float4 RowZ;
 	float4 Limits; // x: BlendDistance, y: Thickness, z: MaxRoughness, w: Distortion (PlanarReflectionComponent)
 	float4 Size;   // xy: the picture's texels, zw: 1 / size
-	float4 Shown;  // x: how much of the reflection shows (PlanarReflection::Fade), y: 1 when the picture has motion vectors
+	float4 Shown;  // x: how much of the reflection shows (PlanarReflection::Fade), y: 1 when the picture has motion vectors,
+	               // z: the levels of its blurred copy (0: none)
 	// Of a picture with motion vectors: a position on the plane's surface (relative to this frame's camera) or behind it to the
 	// clip space of the previous frame's view, by where the plane was then, and that frame's camera seen from the plane as it is.
 	float4x4 PreviousViewProjection;
