@@ -3777,7 +3777,8 @@ namespace Strata
 					return refuse(ImportSettingsRestore::Blocked, fmt::format("Could not write the .meta file of '{}'", source.Path));
 			}
 			source.Settings = std::move(wanted);
-			// Nobody waits for this import: its failure is told like any other's.
+			// Nobody waits for this import: its failure is told like any other's, also when it replaces one that was waited for or
+			// asked for without waiting (asset.setImportSettings with wait: false).
 			source.ImportAwaited = false;
 		}
 		QueueImport(handle);

@@ -3094,6 +3094,20 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		finishImport();
 		CHECK(assets->GetImportSettings(texture) == original);
 		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Apply")->Enabled);
+
+		// A setting edited and not applied keeps the person's value when somebody else changes the same one: Apply sends it.
+		REQUIRE(editor.Click("AssetInspector.Import.MaxSize"));
+		editor.Frames(1);
+		REQUIRE(editor.Click("AssetInspector.Import.MaxSize.1024"));
+		editor.RunToCompletion("asset.setImportSettings", { { "asset", UUIDToJson(texture) }, { "settings", { { "MaxSize", 512 } } } });
+		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("AssetInspector.Import.MaxSize")->Text == "1024");
+		REQUIRE(editor.Click("AssetInspector.Apply"));
+		finishImport();
+		CHECK(assets->GetImportSettings(texture)["MaxSize"] == 1024);
+		pressUndo();
+		finishImport();
+		CHECK(assets->GetImportSettings(texture)["MaxSize"] == 512);
 	}
 
 	TEST_CASE("The Asset tab says why an import failed until its settings change, also while another setting is edited")
