@@ -397,7 +397,7 @@ sun with `component.set` (find their IDs with `entity.find {"name": "Main Camera
 keeps its own sun: `lighting.extractSun {"sky"?, "light"?}` (it reads the map in the background, a few frames; one undo
 step) turns the scene's directional light toward it, with its color and illuminance, and
 `asset.setImportSettings {"settings": {"RemoveSun": true}}` on the map paints it out of the sky (the Inspector's Sky
-section has Extract Sun for both). `lighting.bakeProbes` bakes reflection probes from the scene as it is
+section has Extract Sun for both, as one undo step). `lighting.bakeProbes` bakes reflection probes from the scene as it is
 (`{"untilSettled": true}`: again until the pictures settle, at most 12 bakes, only the last written; a `warning` in the
 result means twelve bakes did not settle them). For a probe with `Room` and `BoxProjection` on it also writes `RoomLight`
 (which part of the room gets how much light); a room with a `Capture` and no `RoomLight` was baked before 0.11: set its

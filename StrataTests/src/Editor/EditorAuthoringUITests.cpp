@@ -2088,13 +2088,23 @@ TEST_SUITE("Editor.UI.Inspector")
 			REQUIRE(editor.Click("Inspector.Sky"));
 		editor.Frames(1);
 
-		const size_t steps = editor.Context().GetUndoStack().GetPosition();
+		const size_t steps = editor.UndoPosition();
+		const float intensity = sun.GetComponent<DirectionalLightComponent>().Intensity;
 		REQUIRE(editor.Click("Inspector.ExtractSun"));
 		REQUIRE(editor.FramesUntil([&]() { return assets->GetImportSettings(map)["RemoveSun"] == true && assets->GetImportInfo(map).Imported; },
 			std::chrono::seconds(30)));
 		// The light took the map's sun (Sky.hdr's 900-nit texel times its solid angle and the sky's Intensity of 0.7), one step.
 		CHECK(sun.GetComponent<DirectionalLightComponent>().Intensity == doctest::Approx(80.3f).epsilon(0.02));
-		CHECK(editor.Context().GetUndoStack().GetPosition() > steps);
+		// Both of the button's commands are one step: undone together, redone together.
+		CHECK(editor.UndoPosition() == steps + 1);
+		CHECK(editor.Context().GetUndoStack().GetUndoName() == "Extract Sun");
+		REQUIRE(editor.Context().Undo());
+		CHECK(assets->GetImportSettings(map)["RemoveSun"] == false);
+		CHECK(sun.GetComponent<DirectionalLightComponent>().Intensity == intensity);
+		REQUIRE(editor.Context().Redo());
+		CHECK(assets->GetImportSettings(map)["RemoveSun"] == true);
+		CHECK(sun.GetComponent<DirectionalLightComponent>().Intensity == doctest::Approx(80.3f).epsilon(0.02));
+		REQUIRE(editor.FramesUntil([&]() { return !assets->IsImportPending(map) && editor.Layer->GetCommandRunner().GetPendingCount() == 0; }, std::chrono::seconds(30)));
 		std::vector<std::string> commands;
 		for (const CommandJournalEntry& entry : editor.Context().GetJournal().GetEntries())
 		{

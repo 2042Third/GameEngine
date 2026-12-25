@@ -4925,7 +4925,7 @@ editor, previewed in the Scene view while the scene is edited.
   (`EditorAssetManager::ApplyImportSettingsChange`; a failed import is told as any other nobody waits for). They refuse, naming
   the first setting that differs, when the `.meta` was edited or replaced since; settings that are already as they should
   become count as done. Both start from the file, never from the copy in memory, so an edit the watcher has not told yet is
-  neither lost nor undone.
+  neither lost nor undone. The Sky section's Extract Sun is one step with the light it writes (`UndoStack::CombineLatest`).
 
 ### Prefab instances
 
