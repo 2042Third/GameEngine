@@ -1,6 +1,7 @@
 {
 	"Handle": "F7A00000000E6002",
 	"ImportSettings": {
+		"Alpha": "Image",
 		"Compression": "Auto",
 		"Filter": "Linear",
 		"FlipGreen": false,

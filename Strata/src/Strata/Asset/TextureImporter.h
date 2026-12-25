@@ -41,6 +41,18 @@ namespace Strata
 		Fast
 	};
 
+	// Where a color or data texture's alpha comes from. Brightness and Darkness make cutouts of pictures without one (a
+	// grayscale splat, a crack drawn on white paper): what is transparent is taken out of the color too, so that the picture
+	// laid over black (Brightness) or white (Darkness) looks as the file does and its edges carry no fringe.
+	enum class TextureAlpha : uint8_t
+	{
+		Image = 0,  // The file's own (opaque without one)
+		Brightness, // The brightest channel, times the file's own alpha: black is clear
+		Darkness    // How far the darkest channel is from white, times the file's own alpha: white is clear
+	};
+
+	const char* TextureAlphaToString(TextureAlpha alpha);
+	std::optional<TextureAlpha> TextureAlphaFromString(std::string_view text);
 	const char* TextureUsageToString(TextureUsage usage);
 	std::optional<TextureUsage> TextureUsageFromString(std::string_view text);
 	const char* TextureCompressionToString(TextureCompression compression);
@@ -51,6 +63,7 @@ namespace Strata
 	struct TextureImportSettings
 	{
 		TextureUsage Usage = TextureUsage::Color;
+		TextureAlpha Alpha = TextureAlpha::Image; // Not with Usage NormalMap or HDR
 		TextureCompression Compression = TextureCompression::Auto;
 		TextureQuality Quality = TextureQuality::High;
 		bool GenerateMips = true;
@@ -97,11 +110,11 @@ namespace Strata
 		// suffix first. 8: flipbooks' mips per frame (FlipbookColumns, FlipbookRows).
 		uint32_t GetVersion() const override { return 8; }
 		nlohmann::json GetDefaultSettings(const std::filesystem::path& sourcePath) const override;
-		// Usage, MaxSize, Filter, Wrap, GenerateMips, FlipVertically, FlipGreen, RemoveSun, FlipbookColumns, FlipbookRows
+		// Usage, Alpha, MaxSize, Filter, Wrap, GenerateMips, FlipVertically, FlipGreen, RemoveSun, FlipbookColumns, FlipbookRows
 		// (TextureImportSettings).
 		std::vector<PropertyInfo> GetSettingsProperties() const override;
 		// Compression has no effect on HDR textures (they stay RGBA16F), Quality none but on color that is compressed, FlipGreen
-		// none but on normal maps and RemoveSun none but on HDR textures.
+		// none but on normal maps, RemoveSun none but on HDR textures and Alpha none on either of those.
 		std::string GetInactiveReason(std::string_view setting, const nlohmann::json& settings) const override;
 		bool Import(const ImportContext& context, ImportResult& result, std::string* outError) const override;
 		// From the image's header: its pixels decoded (4 bytes each) and their working copies (16 bytes each: the float mip
@@ -116,11 +129,13 @@ namespace Strata
 		static uint64_t EstimateImageMemory(const ImportEstimateSource& source, const std::filesystem::path& path, uint64_t offset, uint64_t size,
 			std::span<const uint8_t> head = {});
 		static constexpr uint64_t c_UnknownImageFactor = 50;
+		static constexpr uint32_t c_AlphaFloor = 6; // Of 255
 
 		// Decodes an encoded image and cooks it into a texture: resized to MaxSize, each mip filtered from the previous level
 		// (a Mitchell filter; sRGB color in linear space with alpha weighting, normal maps renormalized per level) and every
 		// level stored in the format ChooseFormat picks (block-compressed on worker threads). Thread-safe; used by model
-		// importers for embedded images too. Fails once `cancel` is set (ImportContext::Cancel), checked after decoding,
+		// importers for embedded images too. An Alpha other than Image is made from the decoded pixels, before the resize
+		// (texels within c_AlphaFloor of clear or opaque count as such: a JPEG's black is never quite black). Fails once `cancel` is set (ImportContext::Cancel), checked after decoding,
 		// between mip levels and between blocks. RemoveSun on an HDR image without a sun adds a warning to `outWarnings`.
 		static Ref<Texture> Decode(std::span<const uint8_t> encoded, const TextureImportSettings& settings, const std::string& debugName,
 			std::string* outError = nullptr, const std::atomic<bool>* cancel = nullptr, std::vector<std::string>* outWarnings = nullptr);

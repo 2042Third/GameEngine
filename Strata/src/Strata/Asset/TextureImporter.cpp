@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cctype>
 #include <climits>
+#include <cmath>
 #include <span>
 #include <string_view>
 
@@ -98,6 +99,45 @@ namespace Strata
 			return 4;
 		}
 
+		// Gives RGBA texels the alpha TextureAlpha::Brightness or Darkness describes. The stored values are used as they are (a
+		// file's middle gray, 128, is half clear), as painting programs show them.
+		void MakeAlpha(std::span<uint8_t> pixels, TextureAlpha source)
+		{
+			constexpr float c_Floor = static_cast<float>(TextureImporter::c_AlphaFloor);
+			// The paper the picture is taken off: black or white.
+			const float paper = source == TextureAlpha::Darkness ? 255.0f : 0.0f;
+			glm::dvec3 sum(0.0);
+			double weight = 0.0;
+			for (size_t index = 0; index + 4 <= pixels.size(); index += 4)
+			{
+				uint8_t* pixel = pixels.data() + index;
+				const float ink = source == TextureAlpha::Darkness ? static_cast<float>(255 - std::min({ pixel[0], pixel[1], pixel[2] }))
+					: static_cast<float>(std::max({ pixel[0], pixel[1], pixel[2] }));
+				const float alpha = std::clamp((ink - c_Floor) / (255.0f - 2.0f * c_Floor), 0.0f, 1.0f);
+				if (alpha > 0.0f)
+				{
+					for (size_t channel = 0; channel < 3; channel++)
+					{
+						const float color = paper + (static_cast<float>(pixel[channel]) - paper) * 255.0f / ink;
+						pixel[channel] = static_cast<uint8_t>(std::lround(std::clamp(color, 0.0f, 255.0f)));
+						sum[static_cast<glm::length_t>(channel)] += static_cast<double>(pixel[channel]) * alpha;
+					}
+					weight += alpha;
+				}
+				pixel[3] = static_cast<uint8_t>(std::lround(alpha * static_cast<float>(pixel[3])));
+			}
+			// Clear texels take the average color, so that filtering and block compression bleed nothing foreign into the edges.
+			const glm::dvec3 average = weight > 0.0 ? sum / weight : glm::dvec3(paper);
+			for (size_t index = 0; index + 4 <= pixels.size(); index += 4)
+			{
+				uint8_t* pixel = pixels.data() + index;
+				if (pixel[3] != 0)
+					continue;
+				for (size_t channel = 0; channel < 3; channel++)
+					pixel[channel] = static_cast<uint8_t>(std::lround(average[static_cast<glm::length_t>(channel)]));
+			}
+		}
+
 		// Whether an RGBA image has a texel that is not fully opaque.
 		bool HasTranslucentTexels(const TextureCooker::Image& image)
 		{
@@ -148,6 +188,27 @@ namespace Strata
 			return glm::uvec2(std::max(1u, static_cast<uint32_t>(std::lround(width * scale))), std::max(1u, static_cast<uint32_t>(std::lround(height * scale))));
 		}
 
+	}
+
+	const char* TextureAlphaToString(TextureAlpha alpha)
+	{
+		switch (alpha)
+		{
+			case TextureAlpha::Image:      return "Image";
+			case TextureAlpha::Brightness: return "Brightness";
+			case TextureAlpha::Darkness:   return "Darkness";
+		}
+		return "Image";
+	}
+
+	std::optional<TextureAlpha> TextureAlphaFromString(std::string_view text)
+	{
+		for (TextureAlpha alpha : { TextureAlpha::Image, TextureAlpha::Brightness, TextureAlpha::Darkness })
+		{
+			if (text == TextureAlphaToString(alpha))
+				return alpha;
+		}
+		return std::nullopt;
 	}
 
 	const char* TextureUsageToString(TextureUsage usage)
@@ -204,6 +265,7 @@ namespace Strata
 	{
 		nlohmann::json json = nlohmann::json::object();
 		json["Usage"] = TextureUsageToString(Usage);
+		json["Alpha"] = TextureAlphaToString(Alpha);
 		json["Compression"] = TextureCompressionToString(Compression);
 		json["Quality"] = TextureQualityToString(Quality);
 		json["GenerateMips"] = GenerateMips;
@@ -237,6 +299,14 @@ namespace Strata
 				settings.Usage = *value;
 			else
 				warn("Unknown texture usage; expected Color, NormalMap, Data or HDR");
+		}
+		if (const nlohmann::json* alpha = JsonUtils::Find(json, "Alpha"))
+		{
+			std::optional<TextureAlpha> value = alpha->is_string() ? TextureAlphaFromString(alpha->get<std::string>()) : std::nullopt;
+			if (value)
+				settings.Alpha = *value;
+			else
+				warn("Unknown texture alpha; expected Image, Brightness or Darkness");
 		}
 		if (const nlohmann::json* compression = JsonUtils::Find(json, "Compression"))
 		{
@@ -421,6 +491,8 @@ namespace Strata
 	std::string TextureImporter::GetInactiveReason(std::string_view setting, const nlohmann::json& settings) const
 	{
 		const TextureImportSettings values = TextureImportSettings::FromJson(settings);
+		if (setting == "Alpha" && (values.Usage == TextureUsage::NormalMap || values.Usage == TextureUsage::HDR))
+			return "Alpha From applies to color and data textures (Usage Color or Data)";
 		if (setting == "Compression" && values.Usage == TextureUsage::HDR)
 			return "HDR textures stay 16-bit float: they are not block-compressed yet";
 		if (setting == "FlipGreen" && values.Usage != TextureUsage::NormalMap)
@@ -449,6 +521,10 @@ namespace Strata
 			.Enum("Usage", { "Color", "NormalMap", "Data", "HDR" }, TextureUsageToString(defaults.Usage))
 				.Tooltip("How the pixels are read: Color (sRGB albedo, emissive, UI), NormalMap (linear, mips renormalized), Data (linear roughness, "
 					"metallic, occlusion, masks) or HDR (16-bit float, environment maps)")
+			.Enum("Alpha", { "Image", "Brightness", "Darkness" }, TextureAlphaToString(defaults.Alpha)).DisplayName("Alpha From")
+				.Tooltip("Where the picture is see-through. Image: the file's own alpha (none: opaque everywhere). Brightness: black is clear, "
+					"for a light shape on black. Darkness: white is clear, for a dark shape on white, such as a scanned crack or a stamp. "
+					"Decals and cutouts take their shape from the alpha")
 			.Enum("Compression", { "Auto", "Uncompressed" }, TextureCompressionToString(defaults.Compression))
 				.Tooltip("Auto stores the texture block-compressed in the format its usage needs (BC7 for color and for data of several "
 					"channels, BC4 for one channel, BC5 for normal maps; HDR stays 16-bit float); Uncompressed keeps every texel exact "
@@ -645,7 +721,8 @@ namespace Strata
 		{
 			// Only the channels the stored format needs are decoded: color keeps RGB or RGBA (gray becomes RGB, as sRGB
 			// formats are color), normal maps XYZ, data its own channels (gray and alpha become RGBA).
-			uint32_t channels = GetDecodedChannels(settings.Usage, static_cast<uint32_t>(sourceChannels));
+			const bool makesAlpha = settings.Alpha != TextureAlpha::Image && settings.Usage != TextureUsage::NormalMap;
+			uint32_t channels = makesAlpha ? 4 : GetDecodedChannels(settings.Usage, static_cast<uint32_t>(sourceChannels));
 			std::unique_ptr<stbi_uc, StbImageDeleter> decoded(stbi_load_from_memory(data, length, &decodedWidth, &decodedHeight, &ignoredChannels,
 				static_cast<int>(channels)));
 			if (!decoded)
@@ -654,6 +731,9 @@ namespace Strata
 				return fail("decoded size differs from the image header");
 			if (cancelled())
 				return fail(TextureCooker::c_CancelledError);
+
+			if (makesAlpha)
+				MakeAlpha(std::span<uint8_t>(decoded.get(), static_cast<size_t>(sourceWidth) * sourceHeight * 4), settings.Alpha);
 
 			const bool color = settings.Usage == TextureUsage::Color;
 			TextureCooker::Image level0;

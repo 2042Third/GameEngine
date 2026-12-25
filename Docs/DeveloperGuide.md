@@ -2055,6 +2055,10 @@ registration (and the tests'), and any a module registers. They hold for every p
   before a frame would be smaller than `TextureCooker::c_MinFlipbookCellTexels` (4) or of an odd size, so distant
   particles never blend the frames beside theirs. A grid that does not divide the image (after `MaxSize`) imports it as an
   ordinary image with a warning; frames whose odd size stops the mips early warn too. Importer version 8.
+- Textures: `Alpha` ("Alpha From": Image, the default, Brightness or Darkness; color and data only) makes the alpha of a
+  picture that has none, from the decoded pixels before the resize: the color is taken off its black or white paper
+  (divided by the alpha), clear texels take the average color, and texels within `TextureImporter::c_AlphaFloor` of clear or
+  whole count as such (JPEG noise). With Image the cooked bytes are what they were, so the importer's version stayed.
 - **Companions:** a file that belongs to a source and is no asset is a companion (`AssetImporter::GetCompanionExtensions`,
   named by what follows the source's file name: a model's clips, `Robot.glb.stkeys`). It is no dependency like others: it
   moves, is copied, deleted, trashed and restored with its source (also when another program moved the source and left it

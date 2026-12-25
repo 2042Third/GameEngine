@@ -26,6 +26,7 @@
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/Font.h>
 #include <Strata/Renderer/RenderScene.h>
+#include <Strata/Renderer/Texture.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
@@ -870,17 +871,48 @@ TEST_SUITE("Editor.ImportSettings")
 		// Every setting with what it accepts, for the inspector and for agents.
 		const nlohmann::json info = harness.Run("asset.info", { { "asset", texture } });
 		const nlohmann::json& properties = info["importSettingsProperties"];
-		REQUIRE(properties.size() == 12);
+		REQUIRE(properties.size() == 13);
 		CHECK(properties[0]["Name"] == "Usage");
 		CHECK(properties[0]["Options"] == nlohmann::json { "Color", "NormalMap", "Data", "HDR" });
-		CHECK(properties[1]["Name"] == "Compression");
-		CHECK(properties[1]["Options"] == nlohmann::json { "Auto", "Uncompressed" });
-		CHECK(properties[2]["Name"] == "Quality");
-		CHECK(properties[2]["Options"] == nlohmann::json { "High", "Fast" });
-		CHECK(properties[3]["Name"] == "MaxSize");
-		CHECK(properties[10]["Name"] == "FlipbookColumns");
-		CHECK(properties[11]["Name"] == "FlipbookRows");
+		CHECK(properties[1]["Name"] == "Alpha");
+		CHECK(properties[1]["Options"] == nlohmann::json { "Image", "Brightness", "Darkness" });
+		CHECK(properties[2]["Name"] == "Compression");
+		CHECK(properties[2]["Options"] == nlohmann::json { "Auto", "Uncompressed" });
+		CHECK(properties[3]["Name"] == "Quality");
+		CHECK(properties[3]["Options"] == nlohmann::json { "High", "Fast" });
+		CHECK(properties[4]["Name"] == "MaxSize");
+		CHECK(properties[11]["Name"] == "FlipbookColumns");
+		CHECK(properties[12]["Name"] == "FlipbookRows");
 		CHECK(harness.Run("asset.info", { { "asset", material } })["importSettingsProperties"].empty());
+	}
+
+	TEST_CASE("asset.setImportSettings makes a grayscale picture's brightness its alpha, and says where that does not apply")
+	{
+		ImportHarness harness("EditorImportAlpha");
+		std::vector<uint8_t> pixels(16 * 16, 0);
+		std::fill(pixels.begin() + 8 * 16, pixels.end(), uint8_t(255));
+		const std::string splat = harness.Add("Textures/Splat.png", Tests::EncodePNG(16, 16, 1, pixels));
+		CHECK(harness.Run("asset.info", { { "asset", splat } })["importSettings"]["Alpha"] == "Image");
+
+		const EditorCommandResult wrong = harness.Commands.Execute(harness.Context, "asset.setImportSettings",
+			{ { "asset", splat }, { "settings", { { "Alpha", "Red" } } } });
+		CHECK_FALSE(wrong.Success);
+		CHECK(wrong.ErrorKind == EditorCommandError::InvalidParameters);
+		CHECK(wrong.Error.find("Brightness") != std::string::npos);
+
+		const EditorCommandResult result = harness.Finish(harness.Start("asset.setImportSettings", { { "asset", splat }, { "settings", { { "Alpha", "Brightness" }, { "Compression", "Uncompressed" } } } }));
+		INFO(result.Error);
+		REQUIRE(result.Success);
+		CHECK(result.Value["importSettings"]["Alpha"] == "Brightness");
+		CHECK(result.Value["importError"] == "");
+		const std::optional<UUID> handle = UUIDFromJson(nlohmann::json(splat));
+		REQUIRE(handle);
+		const Ref<Texture> texture = harness.Context.GetAssetManager()->LoadAssetSync<Texture>(*handle);
+		REQUIRE(texture);
+		const std::span<const uint8_t> texels = texture->GetMipData(0);
+		REQUIRE(texels.size() == 16 * 16 * 4);
+		CHECK(texels[3] == 0);
+		CHECK(texels[texels.size() - 1] == 255);
 	}
 
 	TEST_CASE("asset.setImportSettings takes RemoveSun on an HDR sky and refuses a value that is no boolean")

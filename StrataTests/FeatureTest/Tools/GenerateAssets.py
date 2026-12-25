@@ -19,6 +19,8 @@ only files whose content changed on purpose; the .meta files keep the handles ei
     Assets/Textures/Packed_mask.png 16x16 RGB data map with a different pattern per channel (a packed map: the feature
                                    materials read metallic and occlusion from its R and G channels, and the light panel's
                                    version 1 material reads it as glTF's metallic-roughness map)
+    Assets/Textures/Splat.png      32x32 grayscale disc with a soft rim, white on black (no alpha: its .meta's Alpha,
+                                   Brightness, makes one for the feature decal)
     Assets/Textures/Sky.hdr        16x8 Radiance HDR sky gradient (equirectangular environment map) with a sun: one texel
                                    of 900 nits (lighting.extractSun makes it a light; its .meta's RemoveSun paints it out)
     Assets/Lighting/Feature/Probe.hdr 32x16 Radiance HDR capture of a room (a reflection probe's, as lighting.bakeProbes
@@ -114,6 +116,14 @@ def make_roughness_png():
 def make_packed_mask_png():
     # Red: stripes along x; green: a ramp along y; blue: a checker. No two channels are equal anywhere it matters.
     return encode_png(16, 16, 2, lambda x, y: (60 + 180 * ((x // 2) % 2), 70 + 10 * y, 200 if (x + y) % 2 == 0 else 30))
+
+
+def make_splat_png():
+    # Integers only: the squared distance from the center in half texels, 0 to 961 along an axis.
+    def texel(x, y):
+        distance = (2 * x - 31) ** 2 + (2 * y - 31) ** 2
+        return (max(0, min(255, (900 - distance) * 255 // 500)),)
+    return encode_png(32, 32, 0, texel)
 
 
 ################################################################################
@@ -740,6 +750,7 @@ def main():
     write_bytes("Textures/Bumps_normal.png", make_bumps_normal_png())
     write_bytes("Textures/Roughness.png", make_roughness_png())
     write_bytes("Textures/Packed_mask.png", make_packed_mask_png())
+    write_bytes("Textures/Splat.png", make_splat_png())
     write_bytes("Textures/Sky.hdr", make_sky_hdr())
     write_bytes("Lighting/Feature/Probe.hdr", make_probe_hdr())
     write_bytes("Lighting/Feature/RoomLight.hdr", make_room_light_hdr())

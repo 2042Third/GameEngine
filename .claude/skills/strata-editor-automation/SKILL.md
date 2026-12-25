@@ -432,7 +432,7 @@ brings them along into a folder named after the model (`Models/Quad/Quad.gltf`, 
 to two folders above it, such as `../Textures`, keep their layout), so it imports textured. A failed import **fails the
 command** (the message names the file; the error's data has `items` with each `error`) and its copied files are removed
 again, unless `"keepOnFailure": true`; the result lists `items` with their `assets`. `asset.info` reports import errors and warnings, the import
-settings and what each accepts (`importSettingsProperties`: textures `Usage`, `Compression`, `Quality`, `MaxSize`,
+settings and what each accepts (`importSettingsProperties`: textures `Usage`, `Alpha` ("Alpha From": Brightness or Darkness make a grayscale splat or crack a cutout for decals), `Compression`, `Quality`, `MaxSize`,
 `Filter`, `Wrap`, `GenerateMips`, `FlipVertically`, `FlipGreen` (DirectX normal maps), `RemoveSun`, `FlipbookColumns` and
 `FlipbookRows` (particle flipbooks: mips per frame); models `Scale` (baked into the model's meshes, skeleton and clips: the
 root keeps scale 1 and placed instances follow a change), `GenerateLODs`, `LODCount`, `MaxTextureSize`,
