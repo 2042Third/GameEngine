@@ -3773,8 +3773,13 @@ namespace Strata
 					return refuse(ImportSettingsRestore::Outdated, fmt::format("The import settings of '{}' changed since: {} is {} and was {}",
 						FileSystem::ToUTF8(path.filename()), shown, now ? JsonUtils::Dump(*now) : std::string("not set"), then ? JsonUtils::Dump(*then) : std::string("not set")));
 				}
-				if (!WriteAssetMeta(GetMetaPath(path), handle, source.Type, stored))
+				// Only the settings go back, as they were stored: the rest of the .meta is the asset's, as every write of it has it.
+				nlohmann::json previousSettings = std::exchange(source.Settings, stored);
+				if (!WriteMetaFile(source))
+				{
+					source.Settings = std::move(previousSettings);
 					return refuse(ImportSettingsRestore::Blocked, fmt::format("Could not write the .meta file of '{}'", source.Path));
+				}
 			}
 			source.Settings = std::move(wanted);
 			// Nobody waits for this import: its failure is told like any other's, also when it replaces one that was waited for or
