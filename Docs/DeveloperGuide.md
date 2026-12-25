@@ -11495,7 +11495,10 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   once and returns false. `--no-clip-distances` (the editor, the runtime and exported games, `StrataTests`;
   `GraphicsModuleSpecification::ClipDistances`) makes any device so, and the log says it did: every driver at hand has them, so
   nothing else runs that path (`StrataTests.GPU.NoClipDistances`, `StrataEditor.NoClipDistances`, `StrataRuntime.NoClipDistances`).
-- `DrawEffects = false` leaves particle effects out of a frame. Tests: `GPU.SceneRenderer.ClipPlane` and the particle case of
+- The outdoor air of such a frame begins at the plane too (`GetAirStart` in `Include/OutdoorAir.slang`): what lies between the
+  camera and the plane is not part of the picture, so its haze and fog are not either.
+- `DrawEffects = false` leaves particle effects out of a frame; `LightSources = false` leaves out the sun's disk and the glow of
+  area lights' faces, which light the scene as before. Tests: `GPU.SceneRenderer.ClipPlane` and the particle case of
   `GPU.VFX.Render`.
 
 ### Planar reflections
@@ -11556,8 +11559,11 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   of its particles are the largest parts (`DrawEffects` off leaves the second out).
 - **What a mirror shows differently** from a direct look, beside its size: no contact shadows and no reflections in it; no
   ambient occlusion from the mirror's own surface, which the clip plane takes away, so the foot of a table is darker beside the
-  mirror than in it; the haze and fog of the air from the mirrored camera, which stands behind the mirror: indoors, outside the
-  room (the pass that lays the pictures on surfaces has to move the air's start to the mirror).
+  mirror than in it; no sun disk and no glow of area lights' faces, because the surface's own highlights of the sun and of area
+  lights are their images already (`LightSources` off; the disk a procedural sky paints into its cube stays).
+- **The air** of the picture begins at the mirror (haze, height fog, and the rooms along the way, which are gathered from there): the
+  way from the camera to the mirror gets its air where the surface is drawn, as any surface does. A wall mirror in a room shows no
+  outdoor air.
 - What the mirror shows and the view has never drawn (something behind the camera, alone in its kind) compiles its
   pipelines in the frame it first shows, as anything new in view does.
 - **The editor** draws every plane's outline and, on the selected ones, an arrow the way it mirrors
@@ -11568,6 +11574,7 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   meshes, decals and lights, both draw paths, Low to Ultra; the view bit-equal with and without planes; no pipelines asked for
   without one; the preparation; the lent field), `GPU.SceneRenderer.PlanarReflections.Views` (two mirrors at once, kept and
   retired views, a scene's copy, the fades, the jitter, the lamps, particles, the lent sky, the lighting views),
+  `GPU.SceneRenderer.PlanarReflections.Surfaces` (the air's start, the light sources left out),
   `Renderer.DebugDraw` (the outline), `GPU.FeatureTest`, `PerfGPU.Renderer.PlanarReflection100kHigh4K` and
   `PlanarReflectionShowcaseHigh4K`.
 

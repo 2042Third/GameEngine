@@ -302,6 +302,7 @@ namespace Strata
 		mirroredOptions.ReflectionProbeCaptures = options.ReflectionProbeCaptures;
 		mirroredOptions.AdaptationSeconds = options.AdaptationSeconds;
 		mirroredOptions.DrawEffects = options.DrawEffects && component.DrawEffects;
+		mirroredOptions.LightSources = false;
 		mirroredOptions.ClipPlane = SceneClipPlane { .Point = reflection.Plane.Center + glm::dvec3(reflection.Plane.Normal) * PlanarReflectionOrder::GetClipOffset(reflection.Plane),
 			.Normal = reflection.Plane.Normal };
 		// A view of light shows the light in the mirror too; the luminance is measured over the finished image.

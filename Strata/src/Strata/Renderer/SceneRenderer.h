@@ -561,8 +561,13 @@ namespace Strata
 		// The frame starts at this plane: surfaces, transparent ones and particles are cut off behind it, exactly, and what lies
 		// behind it is culled, while the lights there and the shadows cast from there stay (a mirrored view's scene: what stands
 		// behind the mirror must not show in it). World-space text and canvases, which a frame with HDROutput does not draw, are not
-		// cut. Needs GraphicsDeviceInfo::SupportsClipDistance: on a device without it Render fails.
+		// cut. The outdoor air (haze, height fog) begins at the plane too, its distances still measured from the camera. Needs
+		// GraphicsDeviceInfo::SupportsClipDistance: on a device without it Render fails.
 		std::optional<SceneClipPlane> ClipPlane;
+		// The faces of the scene's lights show: the atmosphere's sun disk, and the glow of area lights' surfaces
+		// (LightSurfaceComponent), which are black without. Off in a mirrored view: a light's highlight on the mirror is its face's
+		// reflection already.
+		bool LightSources = true;
 		// The modules' effects (particles) are drawn. Off, no effect pass runs in the frame, as in a ProbeCapture.
 		bool DrawEffects = true;
 		// Probes shown with these captures instead of their own (a probe without a Capture of its own too); the span must stay

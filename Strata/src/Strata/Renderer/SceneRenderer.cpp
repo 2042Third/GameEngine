@@ -3869,7 +3869,8 @@ namespace Strata
 			m_Specification.SpecularAntiAliasing ? 1.0f : 0.0f, options.ProbeCapture ? 1.0f : 0.0f);
 		// What a capture turned off (Include/Scene.slang, ST_CAPTURE_*): 0 in every other renderer's frames.
 		frame.CaptureSwitches = glm::uvec4((m_Specification.SpecularEnergyCompensation ? 0u : RenderData::c_CaptureNoSpecularEnergy)
-			| (m_Specification.HorizonFade ? 0u : RenderData::c_CaptureNoHorizonFade), 0u, 0u, 0u);
+			| (m_Specification.HorizonFade ? 0u : RenderData::c_CaptureNoHorizonFade)
+			| (options.LightSources ? 0u : RenderData::c_CaptureNoLightFaces), 0u, 0u, 0u);
 		frame.ClipPlane = m_ClipPlane.value_or(glm::vec4(0.0f));
 
 		bool buffersRecreated = !m_SceneBindingSet || m_BoundShadowMaps != GetBoundShadowMaps()
@@ -3946,8 +3947,8 @@ namespace Strata
 			RecordMotionGrowth(commandList);
 		if (!UpdateEnvironment(scene, preview, frame, commandList))
 			degraded = true; // The atmosphere's tables could not be made (reported); the scene has no environment
-		if (options.ProbeCapture)
-			frame.SunDiskDirection.w = 0.0f; // No disk in a probe's capture (SceneRenderOptions::ProbeCapture)
+		if (options.ProbeCapture || !options.LightSources)
+			frame.SunDiskDirection.w = 0.0f; // No disk in a probe's capture or a mirrored view (SceneRenderOptions)
 		SetHeightFog(scene, camera, frame);
 		if (!SetAerialPerspective(camera, frame))
 			degraded = true; // Reported; the frame is drawn without the haze

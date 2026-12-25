@@ -7,12 +7,27 @@
 
 // The outdoor air between the camera and what it sees: the haze (Include/AerialPerspective.slang) and the height fog
 // (Include/Fog.slang), over the pieces of the view ray outside the scene's rooms (Include/Rooms.slang). Every pass that hazes or
-// fogs goes through here. A scene without rooms gets both over the whole ray, to the bit as before rooms existed.
+// fogs goes through here. A scene without rooms gets both over the whole ray, to the bit as before rooms existed. A mirrored view
+// (FrameConstants::ClipPlane) gets them from the mirror on: the view it belongs to sees the mirror through the air before it.
 
 // Whether the scene has a room at all, in view or not: without one the air is everywhere, as it was before rooms existed.
 bool HasRooms()
 {
 	return u_Frame.SkyParams.z > 0.0;
+}
+
+// Whether the frame starts at a plane, the mirror of a mirrored view, rather than at the camera.
+bool StartsAtPlane()
+{
+	return any(u_Frame.ClipPlane.xyz != float3(0.0));
+}
+
+// How far along a ray the frame's plane lies, where its air begins: 0 without one, and for a ray that starts on its shown side.
+float GetAirStart(float3 start, float3 direction)
+{
+	float height = dot(u_Frame.ClipPlane.xyz, start) + u_Frame.ClipPlane.w;
+	float slope = dot(u_Frame.ClipPlane.xyz, direction);
+	return height < 0.0 && slope > 1.0e-6 ? -height / slope : 0.0;
 }
 
 bool HasHaze()
@@ -63,9 +78,10 @@ void AddHazePiece(inout OutdoorAir air, float2 uv, float from, float to)
 	air.Transmittance = min(seen * transmittanceAfter, air.Transmittance);
 }
 
-// The outdoor air over the first `distance` meters of a ray from the camera in a scene with rooms (HasRooms): the pieces of the ray
-// outside them. `uv` is where the ray shows in the image. One loop, so that the pieces' code is in every shader once.
-OutdoorAir GetAirAroundRooms(float3 start, float3 direction, float distance, float2 uv)
+// The outdoor air over the first `distance` meters of a ray from the camera in a scene with rooms (HasRooms) or in a frame that starts
+// at a plane (StartsAtPlane): the pieces of the ray outside the rooms and past the plane. `uv` is where the ray shows in the image.
+// One loop, so that the pieces' code is in every shader once.
+OutdoorAir GetAirOfPieces(float3 start, float3 direction, float distance, float2 uv)
 {
 	OutdoorAir air;
 	air.Direction = direction;
@@ -73,8 +89,9 @@ OutdoorAir GetAirAroundRooms(float3 start, float3 direction, float distance, flo
 	air.Scattering = float3(0.0);
 	air.Transmittance = float3(1.0);
 	OutdoorRay ray = MakeOutdoorRay(start, direction, distance);
+	ray.Position = GetAirStart(start, direction);
 	// Most rays end before the nearest room (SkyParams.w) or pass beside all of them.
-	if (distance > u_Frame.SkyParams.w && IsInRoomsView(uv))
+	if (HasRooms() && distance > u_Frame.SkyParams.w && IsInRoomsView(uv))
 		FindRooms(ray);
 	[loop]
 	while (ray.Position < ray.End)
@@ -101,8 +118,8 @@ OutdoorAir GetOutdoorAir(float3 relativePosition, float2 fragCoord)
 	GetFogRay(relativePosition, start, direction);
 	float distance = dot(relativePosition - start, direction);
 	float2 uv = fragCoord * u_Frame.ViewportSize.zw;
-	if (HasRooms())
-		return GetAirAroundRooms(start, direction, distance, uv);
+	if (HasRooms() || StartsAtPlane())
+		return GetAirOfPieces(start, direction, distance, uv);
 	OutdoorAir air;
 	air.Direction = direction;
 	air.FogDepth = HasFog() ? GetFogDepthOfPiece(start, direction, 0.0, distance) : 0.0;
@@ -136,9 +153,9 @@ float3 ApplyOutdoorAir(float3 color, float3 relativePosition, float2 fragCoord)
 	GetFogRay(relativePosition, start, direction);
 	float distance = dot(relativePosition - start, direction);
 	float fogDepth = 0.0;
-	if (HasRooms())
+	if (HasRooms() || StartsAtPlane())
 	{
-		OutdoorAir air = GetAirAroundRooms(start, direction, distance, fragCoord * u_Frame.ViewportSize.zw);
+		OutdoorAir air = GetAirOfPieces(start, direction, distance, fragCoord * u_Frame.ViewportSize.zw);
 		color = color * air.Transmittance + air.Scattering;
 		fogDepth = air.FogDepth;
 	}
@@ -159,6 +176,7 @@ float3 ApplyOutdoorAirToSky(float3 color, float3 start, float3 direction, float2
 {
 	static const float c_EndlessDistance = 1.0e30;
 	OutdoorRay ray = MakeOutdoorRay(start, direction, c_EndlessDistance);
+	ray.Position = GetAirStart(start, direction);
 	if (HasRooms() && IsInRoomsView(fragCoord * u_Frame.ViewportSize.zw))
 		FindRooms(ray);
 	float fogDepth = 0.0;

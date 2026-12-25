@@ -567,8 +567,10 @@ void st_Main()
 #endif
 #ifdef ST_AREA_LIGHTS
 	// A reflection probe's capture (MaterialParams.w 1) draws a light surface's emission as 0, lit or unlit: the probe holds
-	// the room its light lit, not the panel, whose light and highlight the area light adds per pixel.
-	if ((instance.Flags & ST_INSTANCE_LIGHT_SURFACE) != 0u && u_Frame.MaterialParams.w > 0.5)
+	// the room its light lit, not the panel, whose light and highlight the area light adds per pixel. So does a mirrored view
+	// (SceneRenderOptions::LightSources): the light's highlight on the mirror is the panel's reflection.
+	if ((instance.Flags & ST_INSTANCE_LIGHT_SURFACE) != 0u
+		&& (u_Frame.MaterialParams.w > 0.5 || (u_Frame.CaptureSwitches.x & ST_CAPTURE_NO_LIGHT_FACES) != 0u))
 		emissive = float3(0.0);
 #endif
 	float3 color = baseColor.rgb + emissive;
