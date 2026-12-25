@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <iterator>
 #include <utility>
 #include <vector>
 
@@ -132,7 +133,7 @@ namespace Strata::BlenderActions
 
 	bool IsPlaying(const EditorContext& context, AssetHandle clip)
 	{
-		return clip.IsValid() && context.GetClipPlayback().GetClip() == clip;
+		return clip.IsValid() && context.GetClipPlayback().GetClip() == clip && !context.GetClipPlayback().GetUnsaved();
 	}
 
 	void TogglePlay(EditorContext& context, EditorShell& shell, AssetHandle clip)
@@ -182,7 +183,16 @@ namespace Strata::BlenderActions
 			return;
 		const ModelClipOrigin origin = GetOrigin(*assets, *metadata);
 		const std::string unavailable = BlenderBridge::DescribeUnavailable(context, model);
-		if (origin != ModelClipOrigin::Mirror)
+		if (origin == ModelClipOrigin::Draft)
+		{
+			const std::string own = !unavailable.empty() ? unavailable
+				: context.GetBlenderBridge().IsOwnFile(model) ? "Your own Blender file has no action for it: make one there" : "";
+			if (Item(probe, "Detach", "Edit in Blender", own, "From your first save on it is your own clip, no draft any more"))
+				shell.RunCommand("blender.edit", { { "asset", UUIDToJson(clip) }, { "detach", true } });
+			if (Item(probe, "ChangeDraft", "Change the Draft...", context.IsPlaying() ? "Stop the game first" : ""))
+				shell.ShowClipDraftDialog(clip);
+		}
+		else if (origin != ModelClipOrigin::Mirror)
 		{
 			if (Item(probe, "EditInBlender", "Edit in Blender", unavailable))
 				Edit(shell, clip, seconds);
@@ -191,7 +201,7 @@ namespace Strata::BlenderActions
 		{
 			// What the person most likely means is the clip it follows; its own version only when they say so.
 			const std::optional<nlohmann::json> record = assets->GetImportRecord(model);
-			const std::string key = record ? GltfImporter::FindMirrorSource(*record, metadata->SubAssetKey) : std::string();
+			const std::string key = record ? GltfImporter::FindClipSource(*record, metadata->SubAssetKey) : std::string();
 			const AssetHandle source = DeriveSubAssetHandle(model, fmt::format("{}{}", ModelClipFile::c_SubAssetPrefix, key));
 			const std::optional<AssetMetadata> sourceMetadata = assets->GetMetadata(source);
 			if (sourceMetadata && Item(probe, "EditInBlender", fmt::format("Edit {} in Blender", sourceMetadata->Name), unavailable))
@@ -209,6 +219,8 @@ namespace Strata::BlenderActions
 			const std::optional<ClipMotion> motion = ClipMotion::Find(*assets, clip);
 			if (Item(probe, "UseForMovement", "Use for Movement", !motion ? "The clip still loads" : motion->Facts ? "" : UseForMovement::GetTooltip(motion->Reason), UseForMovement::GetTooltip({})))
 				shell.ShowUseForMovement({ clip });
+			if (Item(probe, "Use", "Use...", {}, UseForMovement::c_UseTooltip))
+				shell.ShowUseClip(clip);
 		}
 		if (Item(probe, "NewAnimation", seconds ? "New Animation from This Pose..." : "New Animation from Its First Pose...", unavailable))
 			shell.ShowNewAnimationDialog(model, clip, seconds.value_or(0.0f));
@@ -246,20 +258,18 @@ namespace Strata::BlenderActions
 			return;
 		}
 		std::string kept = origin == ModelClipOrigin::Model ? "It is in the model's own file" : "";
-		for (AssetHandle other : origin == ModelClipOrigin::Blender ? assets->GetImportInfo(metadata->Parent).SubAssets : std::vector<AssetHandle>())
+		for (AssetHandle other : origin != ModelClipOrigin::Model ? assets->GetImportInfo(metadata->Parent).SubAssets : std::vector<AssetHandle>())
 		{
-			const std::optional<AssetMetadata> mirrored = assets->GetMetadata(other);
-			if (mirrored && mirrored->Type == AssetType::AnimationClip && GltfImporter::FindClipOrigin(*record, mirrored->SubAssetKey) == ModelClipOrigin::Mirror
-				&& GltfImporter::FindMirrorSource(*record, mirrored->SubAssetKey) == key)
-			{
-				kept = fmt::format("{} is mirrored from it: remove that one first", mirrored->Name);
-			}
+			const std::optional<AssetMetadata> follower = assets->GetMetadata(other);
+			if (follower && follower->Type == AssetType::AnimationClip && GltfImporter::FindClipSource(*record, follower->SubAssetKey) == key)
+				kept = fmt::format("{} is {} from it: remove that one first", follower->Name,
+					GltfImporter::FindClipOrigin(*record, follower->SubAssetKey) == ModelClipOrigin::Mirror ? "mirrored" : "drafted");
 		}
 		if (Item(probe, "Remove", "Remove", kept))
 			shell.RunCommand("clip.remove", parameters);
 	}
 
-	void DrawButtons(EditorContext& context, EditorShell& shell, const AssetMetadata& asset, const std::string& unavailable, bool mirrored)
+	void DrawButtons(EditorContext& context, EditorShell& shell, const AssetMetadata& asset, const std::string& unavailable, bool follows)
 	{
 		const AssetHandle model = asset.IsSubAsset() ? asset.Parent : asset.Handle;
 		UI::ButtonStyle style;
@@ -277,7 +287,7 @@ namespace Strata::BlenderActions
 			}
 			ImGui::SameLine();
 		}
-		if (!mirrored)
+		if (!follows)
 		{
 			if (UI::ToolbarButton("AssetInspector.EditInBlender", Icons::Bone, "Edit in Blender", unavailable.empty()
 				? (asset.IsSubAsset() ? "Open the clip in Blender, in Pose Mode. Every save there comes back here"
@@ -296,7 +306,7 @@ namespace Strata::BlenderActions
 			}
 			ImGui::SameLine();
 		}
-		if (UI::ToolbarButton("AssetInspector.MoreAnimation", Icons::Ellipsis, nullptr, mirrored ? "Edit in Blender and more" : "More"))
+		if (UI::ToolbarButton("AssetInspector.MoreAnimation", Icons::Ellipsis, nullptr, follows ? "Edit in Blender and more" : "More"))
 			ImGui::OpenPopup("AssetInspector.AnimationMenu");
 		if (ImGui::BeginPopup("AssetInspector.AnimationMenu"))
 		{
@@ -320,6 +330,7 @@ namespace Strata::BlenderActions
 		std::optional<BlenderNote::Button> chosen;
 		AssetHandle toggled = UUID::Null(); // A clip to play or stop
 		std::vector<AssetHandle> used;      // Clips to move with
+		AssetHandle asked = UUID::Null();   // One to ask about what it is for
 		for (const BlenderNote& note : notes)
 		{
 			if (!unused && note.ID == "unused")
@@ -334,34 +345,59 @@ namespace Strata::BlenderActions
 			ImGui::PopTextWrapPos();
 			UI::ItemProbe::Record(fmt::format("{}.{}", probe, note.ID), true, 0, note.Text);
 			bool first = true;
+			// Beside the button before it, or below when the panel is too narrow.
+			const auto placeButton = [&first](const char* label)
+			{
+				const ImGuiStyle& style = ImGui::GetStyle();
+				if (!first && ImGui::GetItemRectMax().x + style.ItemSpacing.x + UI::DialogButtonWidth(label) <= ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x)
+					ImGui::SameLine();
+				first = false;
+			};
 			UseForMovement::Stepping stepping;
+			std::vector<AssetHandle> others; // Those that are no steps
 			if (note.ID == "unused")
-				stepping = UseForMovement::FindStepping(context, model, context.GetBlenderBridge().GetUnusedClips(context, model));
+			{
+				const std::vector<AssetHandle> unusedClips = context.GetBlenderBridge().GetUnusedClips(context, model);
+				stepping = UseForMovement::FindStepping(context, model, unusedClips);
+				std::copy_if(unusedClips.begin(), unusedClips.end(), std::back_inserter(others),
+					[&stepping](AssetHandle clip) { return std::find(stepping.Clips.begin(), stepping.Clips.end(), clip) == stepping.Clips.end(); });
+			}
 			const bool canMove = !stepping.Clips.empty();
 			if (canMove || !stepping.Reason.empty())
 			{
 				const std::string id = fmt::format("{}.{}.use", probe, note.ID);
+				placeButton("Use for Movement");
 				if (UI::DialogButton(id.c_str(), "Use for Movement", canMove, canMove))
 					used = stepping.Clips;
 				UI::ItemTooltip(UseForMovement::GetTooltip(stepping.Reason));
-				first = false;
+			}
+			for (size_t index = 0; index < others.size(); index++)
+			{
+				const std::optional<AssetMetadata> metadata = context.GetAssetManager()->GetMetadata(others[index]);
+				if (!metadata)
+					continue;
+				const std::string label = fmt::format("Use {}...", metadata->Name);
+				placeButton(label.c_str());
+				const std::string id = index == 0 ? fmt::format("{}.{}.useOther", probe, note.ID) : fmt::format("{}.{}.useOther{}", probe, note.ID, index + 1);
+				if (UI::DialogButton(id.c_str(), label.c_str(), !canMove && index == 0))
+					asked = others[index];
+				UI::ItemTooltip(UseForMovement::c_UseTooltip);
 			}
 			for (const BlenderNote::Button& button : note.Buttons)
 			{
-				if (!first)
-					ImGui::SameLine();
-				first = false;
 				const std::string id = fmt::format("{}.{}.{}", probe, note.ID, button.ID);
 				// The button that plays a clip also ends it.
 				if (button.Command == "clip.play")
 				{
 					const AssetHandle clip = UUIDFromJson(button.Parameters.value("clip", nlohmann::json())).value_or(UUID::Null());
 					const std::string label = IsPlaying(context, clip) ? fmt::format("Stop{}", button.Label.substr(std::min(button.Label.find(' '), button.Label.size()))) : button.Label;
-					if (UI::DialogButton(id.c_str(), label.c_str(), button.Primary && !canMove, !context.IsPlaying()))
+					placeButton(label.c_str());
+					if (UI::DialogButton(id.c_str(), label.c_str(), button.Primary && !canMove && others.empty(), !context.IsPlaying()))
 						toggled = clip;
 					UI::ItemTooltip(context.IsPlaying() ? "Stop the game first" : button.Tooltip);
 					continue;
 				}
+				placeButton(button.Label.c_str());
 				if (UI::DialogButton(id.c_str(), button.Label.c_str(), button.Primary))
 					chosen = button;
 				if (!button.Tooltip.empty())
@@ -374,6 +410,8 @@ namespace Strata::BlenderActions
 			TogglePlay(context, shell, toggled);
 		if (!used.empty())
 			shell.ShowUseForMovement(std::move(used));
+		if (asked.IsValid())
+			shell.ShowUseClip(asked);
 		if (!chosen)
 			return {};
 		shell.RunCommand(chosen->Command, chosen->Parameters);

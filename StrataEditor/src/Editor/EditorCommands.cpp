@@ -329,6 +329,25 @@ namespace Strata
 		return result;
 	}
 
+	float CommandArguments::GetFloat(std::string_view name, float fallback, float min, float max)
+	{
+		const nlohmann::json* value = Get(name);
+		if (!value)
+			return fallback;
+		if (!value->is_number())
+		{
+			TypeError(name, "a number");
+			return fallback;
+		}
+		const float result = value->get<float>();
+		if (!(result >= min && result <= max)) // Also what is no number (1e999)
+		{
+			SetError(fmt::format("Parameter '{}' must be between {} and {}", name, min, max));
+			return fallback;
+		}
+		return result;
+	}
+
 	const nlohmann::json& CommandArguments::GetObject(std::string_view name)
 	{
 		static const nlohmann::json s_Empty = nlohmann::json::object();

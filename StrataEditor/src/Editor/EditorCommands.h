@@ -169,6 +169,7 @@ namespace Strata
 		std::string GetString(std::string_view name, std::string fallback);
 		bool GetBool(std::string_view name, bool fallback);
 		int64_t GetInt(std::string_view name, int64_t fallback, int64_t min, int64_t max);
+		float GetFloat(std::string_view name, float fallback, float min, float max);
 		const nlohmann::json& GetObject(std::string_view name);   // Required
 		const nlohmann::json* FindObject(std::string_view name);  // Optional; null when absent
 		UUID GetUUID(std::string_view name);

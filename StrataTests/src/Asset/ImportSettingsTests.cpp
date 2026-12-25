@@ -136,7 +136,14 @@ TEST_SUITE("Asset.ImportSettings")
 		const std::vector<PropertyInfo> modelProperties = models.GetSettingsProperties();
 		CHECK(GetNames(modelProperties) == std::vector<std::string> { "Scale", "GenerateLODs", "LODCount", "MaxTextureSize", "TextureCompression",
 			"TextureQuality", "OptimizeMeshes", "ImportMaterials", "BaseColorFactorsAreSRGB", "ImportCameras", "ImportLights", "IncludeNodes", "ExcludeNodes",
-			"KeepPartNumbers" });
+			"ClipSteps", "LeftFoot", "RightFoot", "KeepPartNumbers" });
+		// On in a new file's .meta, off where a .meta does not name it: that model was imported before there was the setting.
+		CHECK(models.GetDefaultSettings("Helmet.glb")["ClipSteps"] == false);
+		nlohmann::json fresh = models.GetNewFileSettings("Helmet.glb");
+		CHECK(fresh["ClipSteps"] == true);
+		fresh["ClipSteps"] = false;
+		CHECK(fresh == models.GetDefaultSettings("Helmet.glb"));
+		CHECK(GetImporter(".png").GetNewFileSettings("Missing.png") == GetImporter(".png").GetDefaultSettings("Missing.png"));
 		CHECK(GetOptions(Find(modelProperties, "TextureCompression")) == std::vector<std::string> { "Auto", "Uncompressed" });
 		CHECK(GetOptions(Find(modelProperties, "TextureQuality")) == std::vector<std::string> { "High", "Fast" });
 		CHECK(Find(modelProperties, "Scale").Type == PropertyType::Float);

@@ -19,6 +19,7 @@ namespace Strata
 	{
 
 		constexpr uint32_t c_Magic = 0x594B5453; // "STKY"
+		constexpr uint32_t c_VersionWithoutDrafts = 1;
 
 		struct ClipFileHeader
 		{
@@ -35,14 +36,11 @@ namespace Strata
 			return false;
 		}
 
-		std::optional<ModelClipOrigin> ModelClipOriginFromString(std::string_view text)
+		void StopFollowing(ModelClip& clip)
 		{
-			for (ModelClipOrigin origin : { ModelClipOrigin::Model, ModelClipOrigin::Blender, ModelClipOrigin::Mirror })
-			{
-				if (text == ModelClipOriginToString(origin))
-					return origin;
-			}
-			return std::nullopt;
+			clip.MirrorOf.clear();
+			clip.DraftOf.clear();
+			clip.Draft = {};
 		}
 
 		// An entry that is there only because a removed clip's version is declined: the model has no such clip.
@@ -166,8 +164,19 @@ namespace Strata
 			case ModelClipOrigin::Model:   return "Model";
 			case ModelClipOrigin::Blender: return "Blender";
 			case ModelClipOrigin::Mirror:  return "Mirror";
+			case ModelClipOrigin::Draft:   return "Draft";
 		}
 		return "Model";
+	}
+
+	std::optional<ModelClipOrigin> ModelClipOriginFromString(std::string_view text)
+	{
+		for (ModelClipOrigin origin : { ModelClipOrigin::Model, ModelClipOrigin::Blender, ModelClipOrigin::Mirror, ModelClipOrigin::Draft })
+		{
+			if (text == ModelClipOriginToString(origin))
+				return origin;
+		}
+		return std::nullopt;
 	}
 
 	std::filesystem::path GetModelClipFilePath(const std::filesystem::path& modelPath)
@@ -195,6 +204,9 @@ namespace Strata
 			};
 			add("Action", clip.Action);
 			add("MirrorOf", clip.MirrorOf);
+			add("DraftOf", clip.DraftOf);
+			if (clip.Origin == ModelClipOrigin::Draft)
+				entry["Draft"] = { { "Turn", clip.Draft.Turn }, { "Stride", clip.Draft.Stride }, { "HipTurn", clip.Draft.HipTurn } };
 			add("Fingerprint", clip.Fingerprint);
 			add("Declined", clip.Declined);
 			if (!clip.Keys.empty())
@@ -207,7 +219,8 @@ namespace Strata
 		const std::string index = JsonUtils::Dump({ { "Blend", Blend }, { "FrameRate", FrameRate }, { "Clips", std::move(clips) } });
 		const std::span<const uint8_t> indexBytes(reinterpret_cast<const uint8_t*>(index.data()), index.size());
 		BinaryWriter writer;
-		writer.Write(ClipFileHeader { c_Magic, c_Version, static_cast<uint32_t>(index.size()), Hash::CRC32C(indexBytes) });
+		const bool drafts = std::any_of(Clips.begin(), Clips.end(), [](const ModelClip& clip) { return clip.Origin == ModelClipOrigin::Draft; });
+		writer.Write(ClipFileHeader { c_Magic, drafts ? c_Version : c_VersionWithoutDrafts, static_cast<uint32_t>(index.size()), Hash::CRC32C(indexBytes) });
 		writer.WriteBytes(index.data(), index.size());
 		for (const ModelClip& clip : Clips)
 			writer.WriteBytes(clip.Keys.data(), clip.Keys.size());
@@ -260,12 +273,14 @@ namespace Strata
 			clip.Name = JsonUtils::GetString(entry, "Name");
 			clip.Action = JsonUtils::GetString(entry, "Action");
 			clip.MirrorOf = JsonUtils::GetString(entry, "MirrorOf");
+			clip.DraftOf = JsonUtils::GetString(entry, "DraftOf");
 			clip.Fingerprint = JsonUtils::GetString(entry, "Fingerprint");
 			clip.Declined = JsonUtils::GetString(entry, "Declined");
 			const std::optional<ModelClipOrigin> origin = ModelClipOriginFromString(JsonUtils::GetString(entry, "Origin"));
-			if (clip.Key.empty() || clip.Name.empty() || !origin || (*origin == ModelClipOrigin::Mirror && clip.MirrorOf.empty()))
+			if (clip.Key.empty() || clip.Name.empty() || !origin || (*origin == ModelClipOrigin::Mirror && clip.MirrorOf.empty())
+				|| (*origin == ModelClipOrigin::Draft && clip.DraftOf.empty()))
 				return fail("a clip in it lacks its key, name or origin");
-			for (const std::string* text : { &clip.Key, &clip.Name, &clip.Action, &clip.MirrorOf, &clip.Fingerprint, &clip.Declined })
+			for (const std::string* text : { &clip.Key, &clip.Name, &clip.Action, &clip.MirrorOf, &clip.DraftOf, &clip.Fingerprint, &clip.Declined })
 			{
 				if (text->size() > c_MaxNameLength)
 					return fail("a clip in it has a name that is too long");
@@ -273,6 +288,14 @@ namespace Strata
 			if (!known.insert(clip.Key).second)
 				return fail(fmt::format("it holds the clip '{}' twice", clip.Key));
 			clip.Origin = *origin;
+			if (const nlohmann::json* draft = JsonUtils::Find(entry, "Draft"); clip.Origin == ModelClipOrigin::Draft && draft && draft->is_object())
+			{
+				clip.Draft.Turn = JsonUtils::GetFloat(*draft, "Turn", clip.Draft.Turn);
+				clip.Draft.Stride = JsonUtils::GetFloat(*draft, "Stride", clip.Draft.Stride);
+				clip.Draft.HipTurn = JsonUtils::GetFloat(*draft, "HipTurn", clip.Draft.HipTurn);
+				if (!clip.Draft.IsValid())
+					return fail(fmt::format("the draft '{}' has settings out of range", clip.Name));
+			}
 			if (clip.Origin == ModelClipOrigin::Blender)
 			{
 				const nlohmann::json* stored = JsonUtils::Find(entry, "Keys");
@@ -497,7 +520,7 @@ namespace Strata
 			{
 				entry.Result = wasRemoved ? ActionResult::Added : ActionResult::Changed;
 				clip.Origin = ModelClipOrigin::Blender;
-				clip.MirrorOf.clear();
+				StopFollowing(clip);
 				clip.Fingerprint = action.Fingerprint;
 				clip.Declined.clear();
 				clip.Keys = *action.Keys;
@@ -592,6 +615,53 @@ namespace Strata
 		return {};
 	}
 
+	std::string ModelClipFile::AddDraft(std::string_view key, const std::string& newName, const ClipDraftSettings& settings, std::span<const ModelOwnClip> own,
+		std::string* outError)
+	{
+		const std::string name = Trim(newName);
+		const std::vector<ListedClip> list = List(own);
+		const auto find = [&list](std::string_view wanted) { return std::find_if(list.begin(), list.end(), [wanted](const ListedClip& clip) { return clip.Key == wanted; }); };
+		const auto source = find(key);
+		if (source == list.end())
+			Fail(outError, fmt::format("The model has no clip '{}'", key));
+		else if (source->Entry && source->Entry->FollowsClip())
+		{
+			// A mirror image of a draft: what the draft was made from.
+			auto original = find(source->Entry->GetSource());
+			if (original != list.end() && original->Entry && original->Entry->FollowsClip())
+				original = find(original->Entry->GetSource());
+			Fail(outError, fmt::format("'{}' is itself made from another clip: draft from '{}' instead", source->Name,
+				original != list.end() ? original->Name : source->Entry->GetSource()));
+		}
+		else if (!settings.IsValid())
+			Fail(outError, "The draft's settings are out of range");
+		else if (Clips.size() >= c_MaxClips)
+			Fail(outError, fmt::format("A model keeps at most {} clips beside it", c_MaxClips));
+		else if (CheckName(*this, own, {}, name, outError))
+		{
+			ModelClip clip;
+			clip.Key = MakeUniqueKey(*this, own, name);
+			clip.Name = name;
+			clip.Origin = ModelClipOrigin::Draft;
+			clip.DraftOf = key;
+			clip.Draft = settings;
+			Clips.push_back(clip);
+			return clip.Key;
+		}
+		return {};
+	}
+
+	bool ModelClipFile::SetDraft(std::string_view key, const ClipDraftSettings& settings, std::string* outError)
+	{
+		const auto it = std::find_if(Clips.begin(), Clips.end(), [key](const ModelClip& clip) { return clip.Key == key; });
+		if (it == Clips.end() || it->Origin != ModelClipOrigin::Draft)
+			return Fail(outError, fmt::format("The model has no draft '{}'", key));
+		if (!settings.IsValid())
+			return Fail(outError, "The draft's settings are out of range");
+		it->Draft = settings;
+		return true;
+	}
+
 	bool ModelClipFile::Remove(std::string_view key, std::span<const ModelOwnClip> own, std::string* outError)
 	{
 		const auto it = std::find_if(Clips.begin(), Clips.end(), [key](const ModelClip& clip) { return clip.Key == key; });
@@ -609,14 +679,14 @@ namespace Strata
 		{
 			for (const ModelClip& clip : Clips)
 			{
-				if (clip.Origin == ModelClipOrigin::Mirror && clip.MirrorOf == key)
+				if (clip.FollowsClip() && clip.GetSource() == key)
 					return Fail(outError, fmt::format("'{}' is made from '{}': remove it first", clip.Name, it->Name));
 			}
 		}
 		if (it->Origin == ModelClipOrigin::Blender && !it->Fingerprint.empty())
 			it->Declined = std::exchange(it->Fingerprint, {});
 		it->Origin = ModelClipOrigin::Model;
-		it->MirrorOf.clear();
+		StopFollowing(*it);
 		it->Fingerprint.clear();
 		it->Keys.clear();
 		if (IsRedundant(*it, own) || (!isOwn && it->Declined.empty()))
@@ -632,7 +702,7 @@ namespace Strata
 		if (!it->Fingerprint.empty() && it->Fingerprint != earlier.Fingerprint)
 			it->Declined = it->Fingerprint;
 		it->Origin = ModelClipOrigin::Blender;
-		it->MirrorOf.clear();
+		StopFollowing(*it);
 		it->Fingerprint = earlier.Fingerprint;
 		it->Keys = earlier.Keys;
 		return true;

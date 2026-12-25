@@ -33,6 +33,8 @@ namespace Strata
 		// Measure for views that ask every frame: nothing while the clip or its skeleton still loads. The first time costs a few
 		// milliseconds.
 		static std::optional<ClipMotion> Find(const EditorAssetManager& assets, AssetHandle clip);
+		// The clip or its skeleton is not loaded yet, or a newer version of it is on its way: what Find tells may be an old story.
+		static bool IsLoading(const EditorAssetManager& assets, AssetHandle clip);
 		// The clip itself: loads it, and for a clip setup the clip it plays. Null, with the reason, when it does not load.
 		static Ref<AnimationClip> LoadClip(const EditorAssetManager& assets, AssetHandle clip, std::string* outError = nullptr);
 		// The joints a clip moves that the skeleton does not have.

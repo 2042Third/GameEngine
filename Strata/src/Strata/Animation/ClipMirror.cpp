@@ -1,11 +1,11 @@
 #include "stpch.h"
 #include "Strata/Animation/ClipMirror.h"
 
+#include "Strata/Animation/BakedTracks.h"
 #include "Strata/Animation/Skeleton.h"
 #include "Strata/Math/Math.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <limits>
 #include <string_view>
@@ -17,10 +17,6 @@ namespace Strata
 
 	namespace
 	{
-
-		constexpr float c_LongestStep = 1.0f / 30.0f;
-		constexpr float c_StepLead = 0.001f;      // How long before a step the value before it is sampled
-		constexpr float c_ShortestStep = 0.0002f; // Closer keys of different channels are one
 
 		bool IsSeparator(char character)
 		{
@@ -256,39 +252,6 @@ namespace Strata
 		}
 	}
 
-	std::vector<float> ClipMirror::CollectTimes(const AnimationClip& clip, size_t limit)
-	{
-		std::vector<float> keys = { 0.0f };
-		for (const AnimationChannel& channel : clip.GetChannels())
-		{
-			for (float time : clip.GetTimes(channel))
-			{
-				if (channel.Interpolation == AnimationInterpolation::Step && time > c_StepLead)
-					keys.push_back(time - c_StepLead);
-				keys.push_back(time);
-			}
-		}
-		std::sort(keys.begin(), keys.end());
-		std::vector<float> times = { 0.0f };
-		for (float key : keys)
-		{
-			// The last key stays exactly where it is: it is the clip's length.
-			if (key - times.back() < c_ShortestStep && key < clip.GetDuration())
-				continue;
-			const float start = times.back();
-			// Compared as they are: a time of a damaged or strange file can be past what an integer holds.
-			const float count = std::ceil((key - start) / c_LongestStep - 0.01f);
-			if (!(static_cast<double>(times.size()) + static_cast<double>(count) <= static_cast<double>(limit)))
-				return {};
-			const auto parts = static_cast<uint32_t>(count);
-			for (uint32_t part = 1; part < parts; part++)
-				times.push_back(start + (key - start) * static_cast<float>(part) / static_cast<float>(parts));
-			if (key > times.back())
-				times.push_back(key);
-		}
-		return times;
-	}
-
 	std::optional<std::vector<AnimationChannelData>> ClipMirror::Mirror(const AnimationClip& clip, const std::function<bool()>& isCancelled,
 		std::string* outError) const
 	{
@@ -298,30 +261,24 @@ namespace Strata
 				*outError = std::move(message);
 			return std::nullopt;
 		};
-		constexpr size_t c_Paths = 3;
 		const size_t joints = m_Skeleton.GetJointCount();
 		const AnimationClipBinding binding = clip.Bind(m_Skeleton);
 		if (binding.BoundChannels == 0)
 			return fail("it moves no joint of the model");
-		// Every joint can get a key per sample.
-		const std::vector<float> times = CollectTimes(clip, static_cast<size_t>(AnimationClip::c_MaxKeys / (joints * c_Paths)));
+		const std::vector<float> times = BakedTracks::CollectTimes(clip, m_Skeleton);
 		if (times.empty())
 			return fail(fmt::format("the clip is too long ({:.0f} s)", clip.GetDuration()));
 
 		const std::vector<JointIndex>& parents = m_Skeleton.GetParents();
 		const std::vector<JointPose>& rest = m_Skeleton.GetRestPose();
-		struct Track
-		{
-			std::vector<float> Values;
-			bool Moves = false; // Leaves the rest pose, or its partner has a channel
-		};
-		std::vector<std::array<Track, c_Paths>> tracks(joints);
+		BakedTracks tracks(m_Skeleton);
 		for (size_t channel = 0; channel < binding.ChannelJoints.size(); channel++)
 		{
 			if (const JointIndex joint = binding.ChannelJoints[channel]; joint != c_NoJoint)
-				tracks[m_Partners[joint]][static_cast<size_t>(clip.GetChannels()[channel].Path)].Moves = true;
+				tracks.Keep(m_Partners[joint], clip.GetChannels()[channel].Path);
 		}
 
+		std::vector<JointPose> image(joints);
 		std::vector<JointPose> pose(joints);
 		std::vector<glm::quat> source(joints);
 		std::vector<glm::quat> mirrored(joints);
@@ -340,7 +297,7 @@ namespace Strata
 				const JointIndex parent = parents[joint];
 				const glm::quat turn = Reflect(source[partner] * glm::conjugate(m_Reference[partner]), m_SideAxis);
 				mirrored[joint] = AnimationMath::Normalize(turn * m_Reference[joint]);
-				glm::quat rotation = parent == c_NoJoint ? mirrored[joint] : AnimationMath::Normalize(glm::conjugate(mirrored[parent]) * mirrored[joint]);
+				const glm::quat rotation = parent == c_NoJoint ? mirrored[joint] : AnimationMath::Normalize(glm::conjugate(mirrored[parent]) * mirrored[joint]);
 
 				const glm::quat partnerFrame = parents[partner] == c_NoJoint ? identity : m_Reference[parents[partner]];
 				const glm::quat frame = parent == c_NoJoint ? identity : m_Reference[parent];
@@ -354,36 +311,11 @@ namespace Strata
 						scale[axis] *= pose[partner].Scale[axis] / rest[partner].Scale[axis];
 				}
 
-				std::array<Track, c_Paths>& track = tracks[joint];
-				// Keys stay on one side of the sphere, for readers that interpolate them as numbers.
-				if (std::vector<float>& values = track[1].Values; !values.empty()
-					&& glm::dot(rotation, glm::quat(values[values.size() - 1], values[values.size() - 4], values[values.size() - 3], values[values.size() - 2])) < 0.0f)
-					rotation = -rotation;
-				track[0].Values.insert(track[0].Values.end(), { translation.x, translation.y, translation.z });
-				track[1].Values.insert(track[1].Values.end(), { rotation.x, rotation.y, rotation.z, rotation.w });
-				track[2].Values.insert(track[2].Values.end(), { scale.x, scale.y, scale.z });
-				track[0].Moves = track[0].Moves || glm::length(translation - rest[joint].Translation) > 1.0e-5f * std::max(1.0f, glm::length(rest[joint].Translation));
-				track[1].Moves = track[1].Moves || std::abs(glm::dot(rotation, rest[joint].Rotation)) < 1.0f - 1.0e-6f;
+				image[joint] = JointPose { translation, rotation, scale };
 			}
+			tracks.Add(image);
 		}
-
-		std::vector<AnimationChannelData> channels;
-		for (size_t joint = 0; joint < joints; joint++)
-		{
-			for (size_t path = 0; path < c_Paths; path++)
-			{
-				Track& track = tracks[joint][path];
-				if (!track.Moves)
-					continue;
-				AnimationChannelData channel;
-				channel.Target = m_Skeleton.GetJointName(static_cast<JointIndex>(joint));
-				channel.Path = static_cast<AnimationPath>(path);
-				channel.Times = times;
-				channel.Values = std::move(track.Values);
-				channels.push_back(std::move(channel));
-			}
-		}
-		return channels;
+		return tracks.Take(times);
 	}
 
 }
