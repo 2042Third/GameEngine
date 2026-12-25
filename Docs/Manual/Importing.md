@@ -181,5 +181,5 @@ cameras and lights); **Apply** imports it again with them. `asset.info` lists th
 
 Two groups of them are about a character's clips. **Clip Steps** measures when the feet of the model's own walks and runs land, so that they
 keep in step with other clips and raise `Footstep` events. New files have it on; a model your project had before Strata 0.11.0 has it
-off until you turn it on. **Left Foot** and **Right Foot** name the foot bones of a character whose bones' names do not
-([Clips and their events](Animation.md#clips-and-their-events)).
+off until you turn it on. **Left Foot** and **Right Foot** say which bones are the feet when the bones' names do not
+tell ([Clips and their events](Animation.md#clips-and-their-events)).
