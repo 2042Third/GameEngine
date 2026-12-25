@@ -607,6 +607,15 @@ TEST_SUITE("Editor.ImportSettings")
 		CHECK(FileSystem::ReadText(meta) == put);
 		CHECK(harness.Run("asset.info", { { "asset", asset } })["importSettings"]["Level"] == 3);
 
+		// Another asset's .meta copied over this one: a change does not take over that asset's settings either.
+		EditMeta(meta, [](nlohmann::json& document)
+		{
+			document["Handle"] = UUIDToJson(UUID());
+			document["ImportSettings"]["Foreign"] = 1;
+		});
+		const nlohmann::json change = { { "asset", asset }, { "settings", { { "Level", 8 } } } };
+		refuse("asset.setImportSettings", "names another asset", change);
+		REQUIRE(FileSystem::WriteText(meta, *put));
 		CHECK(history.GetPosition() == position);
 		harness.Run("edit.undo");
 		CHECK_FALSE(harness.Context.GetEditScene()->FindEntityByName("Before"));

@@ -696,7 +696,8 @@ namespace Strata
 		// Why a document a background save writes (claimed or reserved) at `relativePath`, or below it when it is a folder,
 		// cannot move or go to the trash now; empty when nothing there is being written. Requires m_SourceMutex.
 		std::string FindDocumentWriteLocked(const std::string& relativePath) const;
-		// Merges settings into those of the asset's .meta and saves it (an invalid .meta is never overwritten).
+		// Merges settings into those of the asset's .meta and saves it (neither an invalid .meta nor
+		// one that names another asset is overwritten).
 		bool WriteImportSettings(AssetHandle handle, const nlohmann::json& settings, std::string* outError, ImportSettingsChange* outChange = nullptr);
 		// Engine documents are read from their source: a re-import only takes the file's current state and reloads it.
 		void ReloadDirectSource(AssetHandle handle);

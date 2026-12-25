@@ -3700,6 +3700,14 @@ namespace Strata
 			return false;
 		}
 
+		// Nor is another asset's: its settings are not this asset's to take over.
+		if (meta.Status == MetaStatus::Valid && meta.Handle != handle)
+		{
+			if (outError)
+				*outError = fmt::format("The .meta file of '{}' names another asset; fix or delete it first", it->second.Path);
+			return false;
+		}
+
 		// The file's settings are the ones to change: another program may have edited them a moment ago, which the file watcher has
 		// not told yet.
 		SourceAsset& source = it->second;
