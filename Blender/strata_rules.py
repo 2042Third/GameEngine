@@ -134,7 +134,7 @@ def compare_clips(model, own, other_model, other, moments=25):
 def check_skeleton(joints, exported, bones, objects):
     """Compares the model's skeleton with an exported file's. `joints`: [{"name", "parent", "translation", "rotation", "scale"}] as Strata
     stores them, `bones`: the names of the exported bones, `objects`: {name: the bone it hangs from, or ""} of the Blender file's. Returns (problems in words, joints
-    that are objects in Blender)."""
+    that are objects in Blender, {joint: (its rest in the file, the model's)} of those that rest elsewhere, which is no problem yet)."""
     found = {}
     for node in exported.order:  # Parents first: an armature may be called like one of its bones
         if exported.names[node] in bones:
@@ -150,7 +150,7 @@ def check_skeleton(joints, exported, bones, objects):
         if name not in found:
             carriers.update(chain)
     height = exported.height()
-    missing, moved, hung, left_out = [], [], [], []
+    missing, moved, hung, left_out = [], {}, [], []
     for joint in joints:
         name = joint["name"]
         if name not in found:
@@ -175,15 +175,17 @@ def check_skeleton(joints, exported, bones, objects):
             unit *= max(abs(s) for s in exported.rest[above][2]) or 1.0
         if (math.dist(translation, joint["translation"]) * unit > 0.002 * height or degrees_between(rotation, joint["rotation"]) > 0.2
                 or math.dist(scale, joint["scale"]) > 0.002):
-            moved.append(name)
+            moved[name] = (exported.rest[node], (joint["translation"], joint["rotation"], joint["scale"]))
     problems = []
     if missing:
         problems.append("it has no bone named %s" % listed(missing))
     if hung:
         problems.append(listed(hung))
-    if moved:
-        problems.append("%s %s elsewhere in the rest pose" % (listed(moved), "stands" if len(moved) == 1 else "stand"))
-    return problems, left_out
+    return problems, left_out, moved
+
+
+def describe_moved(moved):
+    return "%s %s elsewhere in the rest pose" % (listed(moved), "stands" if len(moved) == 1 else "stand")
 
 
 def listed(names, most=4):

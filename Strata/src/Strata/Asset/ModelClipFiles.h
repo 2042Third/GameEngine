@@ -65,8 +65,9 @@ namespace Strata
 		static constexpr size_t c_MaxClips = 4096;
 		static constexpr size_t c_MaxNameLength = 1024;
 		static constexpr size_t c_MaxIndexSize = 16u << 20;
+		static constexpr size_t c_MaxLinkLength = 4096;
 
-		std::string Blend; // The Blender file the clips come from, relative to the model's folder ('/' separators); empty: none
+		std::string Blend; // The Blender file the clips come from, relative to the model's folder (IsLink); empty: none
 		double FrameRate = 0.0; // Of that file, frames per second; 0: unknown
 		std::vector<ModelClip> Clips; // Unique keys
 
@@ -77,6 +78,14 @@ namespace Strata
 		// them and is named in outDamaged: whoever writes the file again would lose the keys for good.
 		static std::optional<ModelClipFile> Deserialize(std::span<const uint8_t> data, std::string* outError = nullptr,
 			std::vector<std::string>* outDamaged = nullptr);
+
+		// Whether a text can be Blend: a relative path to a .blend with '/' separators. A project may come from someone else, and the
+		// editor looks at the file: no other machine, drive or root can be named. The folder above the project can ("../../Art/Robot.blend"),
+		// where people keep their work files.
+		static bool IsLink(std::string_view text);
+		// The whole path of a link in a model's folder. Empty for what is no link, and for one that climbs to the top of the drive: what
+		// lies there differs between machines, and on some systems it names others ("/net/<host>").
+		static std::filesystem::path ResolveLink(std::string_view link, const std::filesystem::path& folder);
 
 		const ModelClip* Find(std::string_view key) const;
 
@@ -122,6 +131,12 @@ namespace Strata
 		// Gives a clip another name, without the blanks around it. False, with the reason, for unknown clips and for names that are
 		// empty, too long, hold control characters or that another clip has (upper and lower case count as the same).
 		bool Rename(std::string_view key, const std::string& newName, std::span<const ModelOwnClip> own, std::string* outError = nullptr);
+		// The key a new clip of this name gets, the name without the blanks around it where that is free. Empty, with the reason, for a
+		// name Rename would refuse.
+		std::string FindKeyForNewClip(const std::string& name, std::span<const ModelOwnClip> own, std::string* outError = nullptr) const;
+		// Remembers that a person does not want an action's version: TakeActions leaves the clip as it is until the action changes
+		// again. For a key the model has no clip of, that clip is not added until then.
+		void Decline(const std::string& key, const std::string& action, const std::string& fingerprint, std::span<const ModelOwnClip> own);
 		// Adds a clip that follows another one, left and right swapped. Returns its key; empty, with the reason, when the clip
 		// is unknown or itself a mirror, or the name cannot be used.
 		std::string AddMirror(std::string_view key, const std::string& newName, std::span<const ModelOwnClip> own, std::string* outError = nullptr);

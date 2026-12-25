@@ -241,6 +241,11 @@ namespace Strata
 
 		ModelClipFile file;
 		file.Blend = JsonUtils::GetString(*index, "Blend");
+		if (!file.Blend.empty() && !IsLink(file.Blend))
+		{
+			ST_CORE_WARN("A clip file names a Blender file that is no relative path to a .blend; it is ignored");
+			file.Blend.clear();
+		}
 		if (const nlohmann::json* rate = JsonUtils::Find(*index, "FrameRate"); rate && rate->is_number())
 			file.FrameRate = rate->get<double>();
 		if (!std::isfinite(file.FrameRate) || file.FrameRate < 0.0)
@@ -288,6 +293,37 @@ namespace Strata
 	////////////////////////////////////////////////////////////////////////////////
 	// Clips
 	////////////////////////////////////////////////////////////////////////////////
+
+	bool ModelClipFile::IsLink(std::string_view text)
+	{
+		constexpr std::string_view c_BlendExtension = ".blend";
+		if (text.empty() || text.size() > c_MaxLinkLength || text.front() == '/' || text.find_first_of("\\:") != std::string_view::npos)
+			return false;
+		if (std::any_of(text.begin(), text.end(), IsControlCharacter) || StringUtils::MakeValidUTF8(text) != text)
+			return false;
+		for (size_t start = 0; start < text.size();)
+		{
+			const size_t end = std::min(text.find('/', start), text.size());
+			if (FileSystem::IsReservedDeviceName(text.substr(start, end - start)))
+				return false;
+			start = end + 1;
+		}
+		const std::string_view name = text.substr(text.rfind('/') + 1); // All of it without a '/': npos + 1 is 0
+		return name.size() > c_BlendExtension.size() && StringUtils::EqualsIgnoreCase(name.substr(name.size() - c_BlendExtension.size()), c_BlendExtension);
+	}
+
+	std::filesystem::path ModelClipFile::ResolveLink(std::string_view link, const std::filesystem::path& folder)
+	{
+		if (!IsLink(link))
+			return {};
+		const std::filesystem::path relative = FileSystem::FromUTF8(link).lexically_normal();
+		const std::filesystem::path base = FileSystem::RemoveTrailingSeparators(folder.lexically_normal());
+		const std::filesystem::path below = base.relative_path();
+		const auto climbs = std::count(relative.begin(), relative.end(), std::filesystem::path(".."));
+		if (climbs > 0 && climbs >= std::distance(below.begin(), below.end()))
+			return {};
+		return (base / relative).lexically_normal();
+	}
 
 	const ModelClip* ModelClipFile::Find(std::string_view key) const
 	{
@@ -507,6 +543,25 @@ namespace Strata
 		if (IsRedundant(*it, own))
 			Clips.erase(it);
 		return true;
+	}
+
+	std::string ModelClipFile::FindKeyForNewClip(const std::string& name, std::span<const ModelOwnClip> own, std::string* outError) const
+	{
+		const std::string trimmed = Trim(name);
+		return CheckName(*this, own, {}, trimmed, outError) ? MakeUniqueKey(*this, own, trimmed) : std::string();
+	}
+
+	void ModelClipFile::Decline(const std::string& key, const std::string& action, const std::string& fingerprint, std::span<const ModelOwnClip> own)
+	{
+		auto it = std::find_if(Clips.begin(), Clips.end(), [&key](const ModelClip& clip) { return clip.Key == key; });
+		if (it == Clips.end())
+		{
+			if (Clips.size() >= c_MaxClips)
+				return;
+			const ModelOwnClip* original = FindOwn(key, own);
+			it = Clips.insert(Clips.end(), original ? MakeOwnEntry(*original) : ModelClip { CleanText(key, c_MaxNameLength - c_NumberRoom), CleanName(action), CleanName(action) });
+		}
+		it->Declined = CleanText(fingerprint, c_MaxNameLength - c_NumberRoom);
 	}
 
 	std::string ModelClipFile::AddMirror(std::string_view key, const std::string& newName, std::span<const ModelOwnClip> own, std::string* outError)

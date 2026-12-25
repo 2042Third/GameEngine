@@ -268,6 +268,10 @@ namespace Strata
 		// Those bounds projected into a view, outlined in the accent while they fade.
 		void DrawAgentFlash(const SubView& sub, const ViewportView& view);
 		void DrawBoneMask(EditorContext& context, const SubView& sub, const ViewportView& view);
+		// The clip that plays on a character (ClipPlayback), with its Stop: the person sees it here wherever it was started.
+		void DrawPlayingClip(EditorPanelContext& panelContext, SubView& sub, float top);
+		// Escape ends it. Whether it did: the key is then nothing else's.
+		bool StopClip(EditorPanelContext& panelContext);
 		std::chrono::steady_clock::time_point Now() const { return m_Clock ? m_Clock() : std::chrono::steady_clock::now(); }
 		// An asset dragged over a view's image this frame (m_Drag).
 		void AcceptAssetDrops(const SubView& sub);

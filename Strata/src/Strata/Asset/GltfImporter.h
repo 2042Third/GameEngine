@@ -38,6 +38,7 @@ namespace Strata
 		GltfNodeSelection Selection = GltfNodeSelection::Imported;
 	};
 
+	class AnimationClip;
 	enum class ModelClipOrigin : uint8_t;
 	struct ModelOwnClip;
 
@@ -89,7 +90,8 @@ namespace Strata
 		// 14: IncludeNodes and ExcludeNodes. 15: skinned meshes' renderers receive no decals (MeshRendererComponent::ReceiveDecals).
 		// 16: clips beside the model (".stkeys"); cubic rotation keys on one side of the sphere.
 		// 18: clips beside the model start at 0 and know what their feet do (cooked clips version 2).
-		uint32_t GetVersion() const override { return 18; }
+		// 19: the record names the Blender file of the clips beside the model, and whether the model has bones.
+		uint32_t GetVersion() const override { return 19; }
 		bool ReadsExternalFiles() const override { return true; }
 		// The URIs of the model's buffers and images that name files (data URIs and buffers in a .glb are no files); fails for
 		// URLs and absolute paths.
@@ -103,6 +105,10 @@ namespace Strata
 		std::vector<std::string> GetCompanionExtensions() const override;
 		bool IsFromCompanions(std::string_view subAssetKey) const override;
 		bool ImportCompanions(const ImportContext& context, ImportResult& result, std::string* outError) const override;
+		// The link to the Blender file (ModelClipFile::Blend) goes on naming the file it named: that one is the person's, may be open
+		// in Blender, and stays where it is when only the model moves.
+		std::optional<std::vector<uint8_t>> MoveCompanion(std::string_view extension, std::span<const uint8_t> bytes, const std::filesystem::path& from,
+			const std::filesystem::path& to, const std::function<std::filesystem::path(const std::filesystem::path&)>& findMoved) const override;
 		// From the document (a .glb's JSON chunk, a .gltf; read past the head up to c_MaxEstimatedDocumentBytes): its buffers,
 		// twice (read and converted), and its images, embedded or files beside it, by their headers as textures count
 		// (TextureImporter::EstimateImageMemory); four times the source's size when the document cannot be read, or more.
@@ -145,6 +151,13 @@ namespace Strata
 		static std::string FindMirrorSource(const nlohmann::json& importRecord, std::string_view subAssetKey);
 		// Whether that import gave the model with clips cameras or lights: such a model is worth placing without any mesh.
 		static bool HasCamerasOrLights(const nlohmann::json& importRecord);
+		// Whether the model's file has a skin, and so bones a person can pose; an animation without one moves whole objects.
+		static bool HasBones(const nlohmann::json& importRecord);
+		// The Blender file the clips beside the model come from, as its clip file names it (ModelClipFile::Blend); empty without one.
+		static std::string FindBlend(const nlohmann::json& importRecord);
+		// The clip of an action in the .glb that Blender's exporter made of it (ModelClip::Keys), in the file's own units; its channels
+		// name the file's nodes. Null, with the reason, when it holds none that can be used. Any thread.
+		static Ref<AnimationClip> ReadClip(std::span<const uint8_t> glb, const std::string& action, std::string* outError = nullptr);
 	};
 
 }

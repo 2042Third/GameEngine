@@ -6,6 +6,7 @@
 #include "UI/AnimationGraphPreview.h"
 #include "UI/AnimationGraphViews.h"
 #include "UI/EditorPanelRegistry.h"
+#include "UI/StrafeHelp.h"
 
 #include <Strata/Asset/Asset.h>
 
@@ -87,6 +88,7 @@ namespace Strata
 		Ref<AnimationGraphEditorState> m_State;
 		AnimationGraphView m_View;
 		StartClips m_StartClips;
+		StrafeHelp m_StrafeHelp; // Below the hint that the character always turns
 	};
 
 	// The parameters with their preview values (panel id AnimationGraphPanels::c_Parameters), and the preview that runs the

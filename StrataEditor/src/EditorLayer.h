@@ -16,11 +16,13 @@
 #include "UI/EditorShell.h"
 #include "UI/ExportDialog.h"
 #include "UI/KeymapWindow.h"
+#include "UI/NewAnimationDialog.h"
 #include "UI/PreferencesDialog.h"
 #include "UI/ProjectDialogs.h"
 #include "UI/RecoveryDialog.h"
 #include "UI/ScriptDialogs.h"
 #include "UI/SettingsPages.h"
+#include "UI/UseForMovement.h"
 
 #include <Strata/Core/Base.h>
 #include <Strata/Core/Layer.h>
@@ -208,6 +210,12 @@ namespace Strata
 		void ShowOpenProjectDialog() override;
 		void ShowAboutDialog() override;
 		void ShowNewScriptDialog() override;
+		void ShowNewAnimationDialog(AssetHandle model, AssetHandle from, float seconds) override;
+		void ShowClipNameDialog(AssetHandle clip, bool mirror) override;
+		void ShowUseForMovement(std::vector<AssetHandle> clips) override;
+		void PlayGame() override { StartPlay(); }
+		void RunCommand(std::string_view name, const nlohmann::json& parameters) override;
+		void PlayClip(AssetHandle clip) override;
 		void ShowPreferencesDialog(const std::string& section) override;
 		void ShowProjectSettings(const std::string& page) override;
 		void DismissLauncher() override;
@@ -373,6 +381,9 @@ namespace Strata
 		// Completions of its exports refer to it: OnDetach cancels the runner's commands while it still exists.
 		ExportDialog m_ExportDialog;
 		NewScriptDialog m_NewScriptDialog;
+		NewAnimationDialog m_NewAnimationDialog;
+		ClipNameDialog m_ClipNameDialog;
+		UseForMovementDialog m_UseForMovementDialog;
 		PreferencesDialog m_PreferencesDialog;
 		KeymapWindow m_KeymapWindow;
 		ActionSearch m_ActionSearch;

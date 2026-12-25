@@ -183,6 +183,8 @@ namespace Strata
 		// Frames the entities (with their descendants) in the view's camera, or the whole scene when the span is empty.
 		// False (camera unchanged) when there is nothing to frame.
 		bool Focus(EditorContext& context, std::span<const Entity> entities);
+		// Frames an entity (with its descendants) unless it can be looked at already: its middle is in the view and it is no speck.
+		void Reveal(EditorContext& context, Entity entity);
 		// The view's first look at the active scene: a free view looks along the scene's primary camera (keeping its
 		// orientation when there is none), an axis view keeps its axis; both fit the scene's renderable content
 		// (EditorCamera::FitBounds) but for surroundings far larger than the rest (SceneBounds::GetContentBounds). outPendingMeshes receives meshes that were still loading (placeholder boxes stood in for

@@ -84,7 +84,7 @@ namespace Strata
 		// Larger project files are refused, by Load and by Save.
 		static constexpr size_t c_MaxFileBytes = 1024 * 1024;
 
-		// Creates the directory layout, a .gitignore for the intermediate directory, and the project file inside
+		// Creates the directory layout, a .gitignore for the intermediate directory and Blender's backups, and the project file inside
 		// directory (which may exist but must not contain a project file yet).
 		static Ref<Project> Create(const std::filesystem::path& directory, const std::string& name, std::string* outError = nullptr);
 		// Validates the project's settings sections with `registry` (null: the process's registry): a section that fails keeps

@@ -266,7 +266,12 @@ def artist_session(bpy, strata_blender, armature, job, Quaternion):
     head.keyframe_insert("rotation_quaternion", frame=9)
     strata_blender.assign(armature, bpy.data.actions["Idle"])
     mine.use_fake_user = False
+    bpy.context.scene.render.fps = 30
+    ask({"id": 9, "rate": 24})
+    seen["rate"] = strata_blender.get_rate(bpy.context.scene)
     bpy.ops.wm.save_mainfile()
+    with open(strata_session.session_path("saved.json"), encoding="utf-8") as file:
+        seen["opened"] = json.load(file)["opened"]
     print("\n" + RESULT + json.dumps(seen), flush=True)
 
 
@@ -727,13 +732,49 @@ def case_nothing_changed(bench, model, prepared):
     return "none of %d clips, %.1f s" % (len(result["clips"]), bench.seconds["export"])
 
 
+def case_shipped_clips(bench, model, prepared):
+    """The sample's own steps, which lie beside the robot: a file made of them, as Strata makes one that is not there yet, holds them as they
+    play, and a first save finds nothing changed. Else the person is asked about clips nobody touched."""
+    folder = bench.new_folder("shipped-clips")
+    with open(ROBOT + ".stkeys", "rb") as file:
+        data = file.read()
+    magic, _, length, _ = struct.unpack_from("<4sIII", data)
+    expect(magic == b"STKY", "no file of clips lies beside the robot")
+    nodes, shipped, create = model.named_nodes(), {}, []
+    for clip in json.loads(data[16:16 + length].decode("utf-8"))["Clips"]:
+        if clip["Origin"] != "Blender":
+            continue
+        path = os.path.join(folder, clip["Key"] + ".glb")
+        with open(path, "wb") as file:
+            file.write(data[16 + length + clip["Keys"]["Offset"]:][:clip["Keys"]["Size"]])
+        keys = strata_gltf.Model(path)
+        shipped[clip["Key"]] = strata_gltf.Clip(clip["Name"], {(nodes[keys.names[node]], what): channel for (node, what), channel in keys.clips[0].channels.items()})
+        create.append({"name": clip["Action"], "key": clip["Key"],
+            "numbers": dict(numbers_of(model, shipped[clip["Key"]], prepared["rate"]), cyclic=True)})  # Steps repeat
+    expect(create, "none of the robot's clips is from Blender")
+    with_clips = bench.prepare(ROBOT, "shipped", create=create)
+    expect("refused" not in with_clips, with_clips.get("refused"))
+    worst = (0.0, "", "")
+    for clip in with_clips["export"]["clips"]:
+        if clip["key"] in shipped:
+            other = strata_gltf.Model(clip["file"])
+            difference = strata_rules.compare_clips(model, shipped[clip["key"]], other, other.clips[0], round(shipped[clip["key"]].length * with_clips["rate"]) + 1)
+            worst = max(worst, (difference["place"] * model.height(), clip["key"], difference["joint"]))
+    expect(worst[0] <= TOLERANCE_UNITS, "%s off by %.4f units at %s" % (worst[1], worst[0], worst[2]))
+    _, target = bench.artist("nothing", with_clips["file"], "shipped-saved")
+    result = bench.export(target, "shipped-export", known=known_of(with_clips["export"]), rate=with_clips["rate"], joints=joints_of(model))
+    expect(len(result["clips"]) == len(model.clips) + len(create), "%d clips" % len(result["clips"]))
+    expect(not any(clip["changed"] for clip in result["clips"]), "changed: %s" % [clip["action"] for clip in result["clips"] if clip["changed"]])
+    return "%s within %.4f units, and none of %d clips changed" % (" and ".join(sorted(shipped)), worst[0], len(result["clips"]))
+
+
 def case_edits(bench, model, prepared):
     """Exactly the changed clips are exported, with the keys they carry."""
     _, target = bench.artist("edits", prepared["file"], "edits")
     result = bench.export(target, "edits", known=known_of(prepared["export"]), rate=prepared["rate"], joints=joints_of(model))
     changed = {clip["action"]: clip["key"] for clip in result["clips"] if "file" in clip}
     expect(changed == {"Stroll": "Walking", "Idle Tired": "Idle", "Nod": ""}, "changed: %s" % changed)
-    expect(result["wholeObject"] == ["Slide"], "whole object: %s" % result["wholeObject"])
+    expect([(entry["action"], len(entry["fingerprint"])) for entry in result["wholeObject"]] == [("Slide", 32)], "whole object: %s" % result["wholeObject"])
     nod = next(clip for clip in result["clips"] if clip["action"] == "Nod")
     length = strata_gltf.Model(nod["file"]).clips[0].length
     expect(abs(length - 0.5) < 0.001, "Nod is %.3f s long" % length)
@@ -956,6 +997,47 @@ def case_skeleton(bench, model, prepared):
     return "%d changes told" % len(words)
 
 
+def artist_import(bpy, strata_blender, armature, job, Quaternion):
+    """A person's own file: File > Import with nothing changed, and one clip of theirs that keys two joints from frame 1."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=job["model"])
+    armature = strata_blender.find_armature()
+    action = bpy.data.actions.new("Mine")
+    action.use_fake_user = True
+    armature.animation_data_create()
+    strata_blender.assign(armature, action)
+    for frame, angle in ((1, 0.0), (13, 0.6), (25, 0.0)):
+        for name in ("UpperArm.L", "Head"):
+            bone = armature.pose.bones[name]
+            bone.rotation_mode = "QUATERNION"
+            bone.rotation_quaternion = Quaternion((1, 0, 0), angle)
+            bone.keyframe_insert("rotation_quaternion", frame=frame)
+
+
+def case_other_rest(bench, model, prepared):
+    """Blender's importer puts the bones where the skin was bound (Guess Original Bind Pose is on by default). Such a file is refused, and
+    exports as the model moves when it is asked for: what a clip does not key stands where the model's joints rest."""
+    _, target = bench.artist("import", prepared["file"], "imported", model=ROBOT)
+    joints = joints_of(model)
+    refused = bench.export(target, "imported-refused", rate=24, joints=joints).get("refused", "")
+    expect("elsewhere in the rest pose" in refused, refused or "not refused")
+    result = bench.export(target, "imported", rate=24, joints=joints, otherRest=True)
+    expect("elsewhere in the rest pose" in result.get("restsElsewhere", ""), "%s" % result.get("refused"))
+    for clip in result["clips"]:
+        clip["key"] = clip["action"]
+    worst, compared = worst_clip(model, result)
+    expect(compared >= len(model.clips) - 1 and worst[0] * model.height() <= TOLERANCE_UNITS, "%s: %s off by %.4f units, %d compared" % (worst[1:] + (worst[0] * model.height(), compared)))
+    mine = strata_gltf.Model(next(clip["file"] for clip in result["clips"] if clip["action"] == "Mine"))
+    nodes, own = mine.named_nodes(), model.named_nodes()
+    pose = mine.clips[0].pose(0.5)
+    for joint in joints:
+        if joint["name"] in ("UpperArm.L", "Head") or joint["name"] not in nodes or own[joint["name"]] not in model.joints:
+            continue
+        stands, rests = mine.local(nodes[joint["name"]], pose), model.rest[own[joint["name"]]]
+        expect(math.dist(stands[0], rests[0]) < 1e-3 and strata_rules.degrees_between(stands[1], rests[1]) < 0.1, "%s stands at %s instead of %s" % (joint["name"], stands, rests))
+    return "%d clips within %.4f units, and a new one with two keyed joints" % (compared, worst[0] * model.height())
+
+
 def case_without_bones(bench, model, prepared):
     refused = bench.prepare(CHEST, "chest").get("refused", "")
     expect("no bones" in refused, refused or "not refused")
@@ -982,6 +1064,8 @@ def case_session(bench, model, prepared):
     started, asked, wrongly = seen["started"], seen["asked"], seen["askedWrongly"]
     expect(started["shown"] == "Strafe Left" and started["mode"] == "POSE" and started["created"] == {"StrafeLeft": "Strafe Left"}, "%s" % started)
     expect(asked["answered"] == 7 and asked["shown"] == "Idle" and asked["frame"] == 5 and not asked["problem"], "%s" % asked)
+    expect(seen["rate"] == 24, "the scene did not go back to 24 frames a second: %s" % seen["rate"])
+    expect({"Walking", "Idle"} <= set(seen["opened"]) and "Dance" not in seen["opened"], "the clips the window showed: %s" % seen["opened"])
     expect(wrongly["answered"] == 8 and "No Such Clip" in wrongly["problem"], "%s" % wrongly)
     turns = seen["turns"]
     # Frame 1 is changed; Walking is a loop of 23 frames, so the change reaches round its end
@@ -1051,8 +1135,8 @@ def case_more(bench, model, prepared):
     return "keys, twice the same clip, files held open, broken requests, what the panel says, another file"
 
 
-CASES = [case_parts, case_nothing_changed, case_edits, case_controls, case_rate, case_uneven_rate, case_late_clip, case_muted, case_hidden, case_runs_nothing,
-    case_angles, case_leg_off, case_numbers, case_deleted, case_crossed_names, case_damaged_model, case_drivers, case_skeleton, case_without_bones,
+CASES = [case_parts, case_nothing_changed, case_shipped_clips, case_edits, case_controls, case_rate, case_uneven_rate, case_late_clip, case_muted, case_hidden, case_runs_nothing,
+    case_angles, case_leg_off, case_numbers, case_deleted, case_crossed_names, case_damaged_model, case_drivers, case_skeleton, case_other_rest, case_without_bones,
     case_other_animal, case_session, case_spread, case_more]
 
 
@@ -1408,18 +1492,21 @@ def selftest():
             self.assertEqual([joint["name"] for joint in joints], ["Armature", "Root", "Hips", "Head"])
             check = lambda rows, bones=("Root", "Hips", "Head"), extra=(): strata_rules.check_skeleton(joints + list(extra), self.model(build_gltf(rows)), set(bones), objects)
             objects = {"Armature": "", "Lid": "", "Head": "Head"}  # A body part may be called like its bone
-            self.assertEqual(check(rows), ([], []))
+            self.assertEqual(check(rows), ([], [], {}))
             lid = {"name": "Lid", "parent": "", "translation": (0, 0, 0), "rotation": (0, 0, 0, 1), "scale": (1, 1, 1)}
-            self.assertEqual(check(rows, extra=[lid]), ([], ["Lid"]))
+            self.assertEqual(check(rows, extra=[lid]), ([], ["Lid"], {}))
             # An armature called like one of its bones is not taken for it.
-            self.assertEqual(check([("Root",) + rows[0][1:]] + rows[1:]), ([], []))
+            self.assertEqual(check([("Root",) + rows[0][1:]] + rows[1:]), ([], [], {}))
             moved = rows[:3] + [("Head", 2, (0, 0.0101, 0), {})]
-            self.assertIn("Head stands elsewhere", check(moved)[0][0])
-            self.assertEqual(check(rows[:3] + [("Head", 2, (0, 0.010001, 0), {})])[0], [])
+            self.assertEqual(check(moved)[0], [])
+            self.assertEqual(strata_rules.describe_moved(check(moved)[2]), "Head stands elsewhere in the rest pose")
+            for told, wanted in zip(check(moved)[2]["Head"], ((0, 0.0101, 0), (0, 0.01, 0))):
+                self.assertLess(math.dist(told[0], wanted), 1e-6)
+            self.assertEqual(check(rows[:3] + [("Head", 2, (0, 0.010001, 0), {})])[2], {})
             degrees = lambda angle: {"rotation": list(turn(math.radians(angle)))}
-            self.assertIn("Head stands elsewhere", check(rows[:3] + [("Head", 2, (0, 0.01, 0), degrees(5))])[0][0])
-            self.assertEqual(check(rows[:3] + [("Head", 2, (0, 0.01, 0), degrees(0.1))])[0], [])
-            self.assertIn("Head stands elsewhere", check(rows[:3] + [("Head", 2, (0, 0.01, 0), {"scale": [1.1, 1.1, 1.1]})])[0][0])
+            self.assertIn("Head", check(rows[:3] + [("Head", 2, (0, 0.01, 0), degrees(5))])[2])
+            self.assertEqual(check(rows[:3] + [("Head", 2, (0, 0.01, 0), degrees(0.1))])[2], {})
+            self.assertIn("Head", check(rows[:3] + [("Head", 2, (0, 0.01, 0), {"scale": [1.1, 1.1, 1.1]})])[2])
             self.assertIn("Head hangs from Root instead of Hips", check(rows[:3] + [("Head", 1, (0, 0.01, 0), {})])[0][0])
             self.assertIn("no bone named Hips", check(rows[:2] + [("Head", 1, (0, 0.02, 0), {})], ("Root", "Head"))[0][0])
             self.assertIn("no bone named Head", check(rows[:3], ("Root", "Hips"))[0][0])

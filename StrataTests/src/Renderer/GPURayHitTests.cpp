@@ -642,7 +642,7 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 		INFO(ToText(shares[1]), ToText(shares[2]), ToText(shares[3]), ToText(shares[4]), ToText(shares[5]));
 		CHECK(IsClose(shares[1] + shares[2] + shares[3] + shares[4], shares[5]));
 		// Without highlights the diffuse part is left: less (but for a constant ambient, which has none), and in the surface's color.
-		for (const auto [diffuse, whole] : { std::pair { size_t(6), size_t(1) }, std::pair { size_t(7), size_t(2) }, std::pair { size_t(8), size_t(4) } })
+		for (const auto& [diffuse, whole] : { std::pair { size_t(6), size_t(1) }, std::pair { size_t(7), size_t(2) }, std::pair { size_t(8), size_t(4) } })
 		{
 			CHECK(shares[diffuse].r <= shares[whole].r);
 			CHECK((shares[diffuse].r < shares[whole].r || diffuse == 8));

@@ -2,6 +2,8 @@
 
 #include <Strata/Core/Base.h>
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <atomic>
 #include <chrono>
 #include <compare>
@@ -75,8 +77,11 @@ namespace Strata
 		inline constexpr BlenderVersion c_OldestVersion = { 4, 5, 0 };
 
 		// The preference section (a user section, registered by EditorPreferences::RegisterSections): { "Program": the path of
-		// Blender, or "" for the newest one found }.
+		// Blender, or "" for the newest one found, "TakeEverySave": whether saves are taken by themselves }.
 		SettingsSection MakeSettingsSection();
+		// Whether every save in a window Strata opened is taken by itself (BlenderBridge); true until the person turns it off.
+		bool TakesEverySave(const EditorPreferences& preferences);
+		nlohmann::json MakePreferences(const std::string& program, bool takesEverySave); // The section's value
 
 		std::string ToString(const BlenderVersion& version); // "4.5.18"
 		// The version in what "blender --version" prints ("Blender 4.5.18 LTS").

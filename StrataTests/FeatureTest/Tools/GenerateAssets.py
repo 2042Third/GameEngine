@@ -39,8 +39,10 @@ only files whose content changed on purpose; the .meta files keep the handles ei
     Assets/Models/Arm.gltf.stkeys  the clips kept beside Arm.gltf (ModelClipFile): "Wave Left", which the import makes from
                                    "Wave", left and right swapped
     Assets/Models/Walker.gltf      glTF 2.0 model without a mesh: five joints that walk (Root, Hips, Head, Foot.L, Foot.R) and
-                                   the animation "StepLeft", which steps to its left on the spot
-    Assets/Models/Walker.gltf.stkeys "StepRight", its mirror image
+                                   the animation "StepLeft", which steps to its left on the spot, half a unit a second
+    Assets/Models/Walker.gltf.stkeys clips as a person's Blender leaves them: a "StepLeft" of a unit a second, which plays
+                                   in place of the model's own, "StepBack", which the model does not have, and "StepRight",
+                                   the mirror image of the first
     Assets/Lighting/Feature/Warm.cube 17x17x17 3D color lookup (Cube LUT text): a warm grade that lifts the reds' mid-tones
                                    and lowers the blues', with a title, a comment and the default domain
 
@@ -604,19 +606,27 @@ def make_arm_clips():
     return make_clip_file([clip])
 
 
-def make_clip_file(clips):
+def make_clip_file(clips, keys=None):
+    """The clips of an .stkeys file; `keys` holds the GLB of those that have keys of their own, by clip key."""
+    data = b""
+    for clip in clips:
+        if keys and clip["Key"] in keys:
+            own = keys[clip["Key"]]
+            clip["Keys"] = {"Offset": len(data), "Size": len(own), "Checksum": crc32c(own)}
+            data += own
     index = json.dumps({"Blend": "", "Clips": clips, "FrameRate": 0.0}, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    return struct.pack("<4sIII", b"STKY", 1, len(index), crc32c(index)) + index
+    return struct.pack("<4sIII", b"STKY", 1, len(index), crc32c(index)) + index + data
 
 
 ################################################################################
 # Walker.gltf
 ################################################################################
 
-def make_walker_gltf():
-    """The least that walks, without a mesh: a root that carries hips, a head and two feet, facing +Z. StepLeft steps to its
-    left (+X) on the spot, a unit per second: each foot is down for 0.6 of the stride and swings for the rest."""
-    velocity, down, lift = 1.0, 0.6, 0.2
+def make_walker(name, velocity):
+    """The least that walks, without a mesh: a root that carries hips, a head and two feet, facing +Z, and one animation that
+    steps on the spot the way of `velocity` (x, z in units per second; +X is its left): each foot is down for 0.6 of the
+    stride and swings for the rest. The glTF document and its buffer."""
+    down, lift = 0.6, 0.2
     buffer = bytearray()
     buffer_views = []
     accessors = []
@@ -642,7 +652,7 @@ def make_walker_gltf():
             if through > down:
                 swing = (through - down) / (1.0 - down)
                 ahead, height = 2.0 * swing - 1.0, lift * math.sin(swing * math.pi)
-            values.extend((rest + velocity * down * 0.5 * ahead, 0.1 + height, 0.0))
+            values.extend((rest + velocity[0] * down * 0.5 * ahead, 0.1 + height, velocity[1] * down * 0.5 * ahead))
         samplers.append({"input": time_accessor, "output": add(values, "VEC3"), "interpolation": "LINEAR"})
         channels.append({"sampler": foot, "target": {"node": node, "path": "translation"}})
     document = {
@@ -656,19 +666,37 @@ def make_walker_gltf():
             {"name": "Foot.L", "translation": [0.2, 0.1, 0.0]},
             {"name": "Foot.R", "translation": [-0.2, 0.1, 0.0]},
         ],
-        "animations": [{"name": "StepLeft", "samplers": samplers, "channels": channels}],
+        "animations": [{"name": name, "samplers": samplers, "channels": channels}],
         "accessors": accessors,
         "bufferViews": buffer_views,
-        "buffers": [{
-            "byteLength": len(buffer),
-            "uri": "data:application/octet-stream;base64," + base64.b64encode(bytes(buffer)).decode("ascii"),
-        }],
+        "buffers": [{"byteLength": len(buffer)}],
     }
+    return document, bytes(buffer)
+
+
+def make_walker_gltf():
+    document, buffer = make_walker("StepLeft", (0.5, 0.0))
+    document["buffers"][0]["uri"] = "data:application/octet-stream;base64," + base64.b64encode(buffer).decode("ascii")
     return (json.dumps(document, indent="\t") + "\n").encode("utf-8")
 
 
+def make_walker_keys(name, velocity):
+    document, buffer = make_walker(name, velocity)
+    text = json.dumps(document, separators=(",", ":")).encode("utf-8")
+    text += b" " * (-len(text) % 4)
+    buffer += b"\0" * (-len(buffer) % 4)
+    return (struct.pack("<III", 0x46546C67, 2, 28 + len(text) + len(buffer)) + struct.pack("<II", len(text), 0x4E4F534A) + text
+            + struct.pack("<II", len(buffer), 0x004E4942) + buffer)
+
+
 def make_walker_clips():
-    return make_clip_file([{"Key": "StepRight", "Name": "StepRight", "Origin": "Mirror", "MirrorOf": "StepLeft"}])
+    clips = [
+        {"Key": "StepLeft", "Name": "StepLeft", "Origin": "Blender"},
+        {"Key": "StepRight", "Name": "StepRight", "Origin": "Mirror", "MirrorOf": "StepLeft"},
+        {"Key": "StepBack", "Name": "StepBack", "Origin": "Blender"},
+    ]
+    keys = {"StepLeft": make_walker_keys("StepLeft", (1.0, 0.0)), "StepBack": make_walker_keys("StepBack", (0.0, -1.0))}
+    return make_clip_file(clips, keys)
 
 
 def make_warm_cube():

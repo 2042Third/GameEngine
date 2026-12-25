@@ -130,6 +130,15 @@
 							},
 							{
 								"Bindings": [
+									"Mouse/Right",
+									"Gamepad/LeftTrigger+"
+								],
+								"DeadZone": 0.15,
+								"Kind": "Button",
+								"Name": "Aim"
+							},
+							{
+								"Bindings": [
 									"Key/D1",
 									"Gamepad/X"
 								],

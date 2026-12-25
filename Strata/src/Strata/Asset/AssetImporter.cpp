@@ -74,6 +74,12 @@ namespace Strata
 		return true;
 	}
 
+	std::optional<std::vector<uint8_t>> AssetImporter::MoveCompanion(std::string_view, std::span<const uint8_t>, const std::filesystem::path&,
+		const std::filesystem::path&, const std::function<std::filesystem::path(const std::filesystem::path&)>&) const
+	{
+		return std::nullopt;
+	}
+
 	bool AssetImporter::ImportCompanions(const ImportContext&, ImportResult&, std::string* outError) const
 	{
 		if (outError)

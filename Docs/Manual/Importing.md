@@ -89,7 +89,8 @@ Blender starts with, and comes back over its own file:
 To change such a model's shape, export it under a new name and place that model instead of the old one. For a character,
 turn **Guess Original Bind Pose** off when you import it, as in step 1 below.
 
-To add an animation to such a character, leave its file alone and bring the animation in as a file of its own. Clips
+To add or change an animation of such a character, use [Edit in Blender](AnimateInBlender.md), which never
+touches the model's file. Without it, bring the animation in as a file of its own. Clips
 find their joints by name, so it plays on the character like the clips it came with:
 
 1. In Blender, start with a new file and choose File, Import, glTF 2.0. Before you import, turn **Guess Original Bind
@@ -115,29 +116,8 @@ everything that plays the clip plays the new version. Look at the export setting
 
 ### If you already exported over it
 
-Put the original file back in the place of the damaged one: from version control, from the archive it came in or, for a
-sample's model, from a new copy of the sample. The `.meta` file beside the model, which holds what scenes and graphs
-refer to, did not change, so the animations are as they were. Whether the character's parts are too depends on how it is
-in the scene. Select it and look at the top of the Inspector:
-
-- **No prefab bar:** its parts are entities of the scene, as those of the sample's robot are. They are right again.
-- **A prefab bar** (**Select**, **Open**, **Overrides**): it is still linked to its model, as a character you dragged in
-  from the Content Browser is ([Prefabs.md](Prefabs.md#overrides-values-of-an-instances-own)), and can keep parts in
-  wrong places. If you have not saved the scene since the damage, open it again without saving. If you have, delete the
-  character and place the model again.
-
-A clip you made on the damaged character is still in your `.blend`. To bring it in:
-
-1. Open that file, select the armature, go to Pose Mode and select every bone (A, with the pointer over the 3D view):
-   the Action Editor shows only the keys of selected bones, and what it does not show stays as it is.
-2. Choose the clip in the Action Editor and select every key (A, with the pointer over the Action Editor). Move them so
-   that the first one is at frame 0 (G, `-1`, Enter for a clip that starts at frame 1).
-3. Export as in step 3 above with one more change: turn **Sampling Animations** off (under Animation). Then the clip
-   holds only the bones you keyed, and they come out right. With it on, the clip also carries the wrong rest pose of all
-   the others. **Remember Export Settings** matters even more here: the next export with the settings Blender starts
-   with would bring the wrong rest pose back.
-4. Save it under a new name and save the `.blend`, as in step 4 above. Where a clip setup or a graph played the old
-   clip, pick the one from the new file.
+Put the original file back and bring your animation in from your `.blend`:
+[If you already exported over the model](AnimateInBlender.md#if-you-already-exported-over-the-model).
 
 ## Clips kept beside a model
 
@@ -151,11 +131,14 @@ model's Asset tab says where its clips come from: the Animations row counts them
 the list under **Clips** has those first, each marked; click a clip for its own tab, which names the file. If you change a clip in the
 model and still see the old one, look there.
 
-- `clip.rename` gives a clip another name without touching the model, and whatever plays the clip still does.
-- `clip.remove` takes away a clip that the file added, unless something uses it. When the model has a clip of that name
+Right-click a clip in that list for:
+
+- **Rename...** gives it another name without touching the model, and whatever plays the clip still does.
+- **Add Mirrored Clip...** adds one with left and right swapped, which follows every change of the first.
+- **Remove** takes away a clip that the file added, unless something uses it. When the model has a clip of that name
   too, it gives the model's own back.
 
-An agent runs both commands, or you through StrataCLI. Each is one undo step.
+Each is one undo step (an agent's commands: `clip.rename`, `clip.mirror`, `clip.remove`).
 
 Deleting the `.stkeys` file removes the clips it added, and what plays them stops. Clips it had replaced or renamed are
 the model's own again.

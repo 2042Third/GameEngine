@@ -5,8 +5,6 @@
 #include "Strata/Core/Platform.h"
 
 #include <algorithm>
-#include <array>
-#include <cctype>
 #include <system_error>
 
 namespace Strata::SaveFiles
@@ -22,29 +20,6 @@ namespace Strata::SaveFiles
 			const unsigned char value = static_cast<unsigned char>(character);
 			return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') || (value >= '0' && value <= '9') || value == ' ' || value == '-'
 				|| value == '_' || value == '.';
-		}
-
-		bool EqualsIgnoringCase(std::string_view a, std::string_view b)
-		{
-			return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y)
-			{
-				return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
-			});
-		}
-
-		// The device names Windows reserves, which name no file whatever their extension.
-		bool IsReservedDeviceName(std::string_view name)
-		{
-			const std::string_view stem = name.substr(0, name.find('.'));
-			constexpr std::array<std::string_view, 4> c_Devices = { "CON", "PRN", "AUX", "NUL" };
-			for (std::string_view device : c_Devices)
-			{
-				if (EqualsIgnoringCase(stem, device))
-					return true;
-			}
-			if (stem.size() == 4 && (EqualsIgnoringCase(stem.substr(0, 3), "COM") || EqualsIgnoringCase(stem.substr(0, 3), "LPT")))
-				return stem[3] >= '0' && stem[3] <= '9';
-			return false;
 		}
 
 		std::filesystem::path GetPath(const std::filesystem::path& directory, std::string_view name)
@@ -78,7 +53,7 @@ namespace Strata::SaveFiles
 			return std::string("the name contains \"..\"");
 		if (name.front() == ' ' || name.front() == '.' || name.back() == ' ' || name.back() == '.')
 			return std::string("the name starts or ends with a space or a dot");
-		if (IsReservedDeviceName(name))
+		if (FileSystem::IsReservedDeviceName(name))
 			return fmt::format("'{}' is a device name", name);
 		return std::nullopt;
 	}
@@ -166,7 +141,7 @@ namespace Strata::SaveFiles
 		}
 		if (name.empty())
 			return "Game";
-		if (IsReservedDeviceName(name))
+		if (FileSystem::IsReservedDeviceName(name))
 			name.insert(name.begin(), '_');
 		return name;
 	}

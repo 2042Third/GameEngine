@@ -3,6 +3,7 @@
 #include "Editor/ScriptBuild.h"
 
 #include <Strata/Core/FileSystem.h>
+#include <Strata/Core/JobSystem.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
 #include <Strata/Core/Platform.h>
@@ -10,6 +11,7 @@
 #include <Strata/Network/EditorSession.h>
 
 #include <algorithm>
+#include <exception>
 #include <utility>
 
 namespace Strata
@@ -165,6 +167,10 @@ namespace Strata
 		Process Blender;
 		std::string Log;
 		std::chrono::steady_clock::time_point StartTime;
+		// Making the folder and the process takes longer than a frame of a running game may: an I/O thread does it. Until this
+		// is complete, Folder, Blender, Job.Parameters and StartError are that thread's.
+		JobHandle Starting;
+		std::string StartError; // Why Blender did not start; empty when it did
 		// Set once the process ended: its last output may still be on its way.
 		std::optional<std::chrono::steady_clock::time_point> ExitTime;
 	};
@@ -178,6 +184,7 @@ namespace Strata
 	{
 		if (!m_Run)
 			return;
+		JobSystem::Wait(m_Run->Starting);
 		m_Run->Blender.Terminate();
 		std::error_code error;
 		std::filesystem::remove_all(m_Run->Folder, error);
@@ -217,12 +224,11 @@ namespace Strata
 		return id;
 	}
 
-	bool BlenderJobs::Start(Run& run, std::string* outError)
+	void BlenderJobs::Start(Run& run, const std::filesystem::path& userResources)
 	{
-		const auto fail = [outError](std::string message)
+		const auto fail = [&run](std::string message)
 		{
-			*outError = std::move(message);
-			return false;
+			run.StartError = std::move(message);
 		};
 		if (!FileSystem::IsRegularFile(run.Job.Script))
 			return fail(fmt::format("Strata's script for Blender is missing: '{}'", FileSystem::ToUTF8(run.Job.Script)));
@@ -232,9 +238,9 @@ namespace Strata
 		if (run.Folder.empty())
 			return fail("There is no folder for Blender's files: the per-user directory cannot be written");
 		std::error_code error;
-		std::filesystem::create_directories(m_UserResources, error);
-		if (m_UserResources.empty() || error)
-			return fail(fmt::format("Blender's settings folder '{}' cannot be made", FileSystem::ToUTF8(m_UserResources)));
+		std::filesystem::create_directories(userResources, error);
+		if (userResources.empty() || error)
+			return fail(fmt::format("Blender's settings folder '{}' cannot be made", FileSystem::ToUTF8(userResources)));
 
 		FillInFolder(run.Job.Parameters, FileSystem::ToUTF8(run.Folder));
 		const std::filesystem::path jobFile = run.Folder / "job.json";
@@ -244,12 +250,11 @@ namespace Strata
 		ProcessSpecification specification;
 		specification.Executable = run.Job.Program;
 		specification.Arguments = Blender::MakeBackgroundArguments(run.Job.Script, jobFile);
-		specification.Environment = { { "BLENDER_USER_RESOURCES", FileSystem::ToUTF8(m_UserResources) } };
+		specification.Environment = { { "BLENDER_USER_RESOURCES", FileSystem::ToUTF8(userResources) } };
 		specification.TerminateTree = true;
 		if (!run.Blender.Start(specification))
 			return fail(run.Blender.GetLastError());
 		ST_INFO("[Blender] {}", run.Job.Name);
-		return true;
 	}
 
 	void BlenderJobs::CollectOutput()
@@ -301,9 +306,23 @@ namespace Strata
 			m_Run->Job = std::move(m_Waiting.front().Job);
 			m_Waiting.pop_front();
 			m_Run->StartTime = std::chrono::steady_clock::now();
-			std::string error;
-			if (!Start(*m_Run, &error))
-				Finish(MakeResult(BlenderJobOutcome::Failed, fmt::format("Blender did not start: {}", error)));
+			m_Run->Starting = JobSystem::SubmitIO([run = m_Run.get(), userResources = m_UserResources]()
+			{
+				try
+				{
+					Start(*run, userResources);
+				}
+				catch (const std::exception& exception)
+				{
+					run->StartError = exception.what();
+				}
+			});
+		}
+		if (!m_Run->Starting.IsComplete())
+			return;
+		if (!m_Run->StartError.empty())
+		{
+			Finish(MakeResult(BlenderJobOutcome::Failed, fmt::format("Blender did not start: {}", m_Run->StartError)));
 			return;
 		}
 
@@ -360,6 +379,7 @@ namespace Strata
 	{
 		if (m_Run && m_Run->ID == id)
 		{
+			JobSystem::Wait(m_Run->Starting);
 			m_Run->Blender.Terminate();
 			CollectOutput();
 			Finish(MakeResult(BlenderJobOutcome::Cancelled, "It was cancelled"));

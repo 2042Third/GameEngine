@@ -109,7 +109,11 @@ TEST_SUITE("CLI.McpToolsets")
 		CHECK(McpToolsets::GetGroupToolset("asset.place") == "scene");
 		CHECK(McpToolsets::GetGroupToolset("scene.raycast") == "scene");
 		// Blender makes and changes animations: its commands come with the animation ones.
-		CHECK(McpToolsets::GetGroupToolset("blender.status") == "animation");
+		for (const char* command : { "blender.edit", "blender.link", "blender.newClip", "blender.restore", "blender.setProgram", "blender.status", "blender.sync", "clip.mirror", "clip.play" })
+		{
+			REQUIRE_MESSAGE(registry.Find(command), command);
+			CHECK_MESSAGE(McpToolsets::GetGroupToolset(command) == "animation", command);
+		}
 		const std::set<std::string> sceneCommands = toolsetCommands("scene");
 		for (const char* placing : { "scene.raycast", "asset.place", "prefab.instantiate", "entity.dropToGround" })
 			CHECK_MESSAGE(sceneCommands.contains(placing), placing);

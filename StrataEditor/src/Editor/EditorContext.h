@@ -58,9 +58,11 @@ namespace Strata
 	// Used by reference, pointer or owning pointer only: their headers stay out of every file that includes this one.
 	class CommandJournal;
 	class EditorPreferences;
+	class BlenderBridge;
 	class BlenderJobs;
 	class BlenderPrograms;
 	struct BlenderMachine;
+	class ClipPlayback;
 	class ExternalEditorLauncher;
 	class GameExport;
 	class GameGraphicsService;
@@ -380,6 +382,9 @@ namespace Strata
 		// scene starts without requests); Update advances it.
 		AnimationPreview& GetAnimationPreview();
 		AnimationPreview* FindAnimationPreview() const { return m_AnimationPreview.get(); }
+		// The clip played over and over on a character of the edited scene (clip.play).
+		ClipPlayback& GetClipPlayback() { return *m_ClipPlayback; }
+		const ClipPlayback& GetClipPlayback() const { return *m_ClipPlayback; }
 		// The particle effect preview of the edited scene (VFXPreview): the selected effects play in the Scene views while it
 		// is edited. Made with every edited scene; Update advances it while the scene is edited.
 		VFXPreview* FindVFXPreview() const { return m_VFXPreview.get(); }
@@ -712,6 +717,9 @@ namespace Strata
 		const BlenderPrograms& GetBlenderPrograms() const { return *m_BlenderPrograms; }
 		BlenderJobs& GetBlenderJobs() { return *m_BlenderJobs; }
 		const BlenderJobs& GetBlenderJobs() const { return *m_BlenderJobs; }
+		// The clips of the project's models on their way to that Blender and back.
+		BlenderBridge& GetBlenderBridge() { return *m_BlenderBridge; }
+		const BlenderBridge& GetBlenderBridge() const { return *m_BlenderBridge; }
 		// Opens a source file at a line and column (0: unknown) in the external editor: a path relative to the project
 		// directory, or absolute inside the project or the engine (whose SDK headers diagnostics name). Only code, CMake and
 		// text files; an empty path opens the project's script directory. Fails (with the reason) for anything else or a
@@ -1119,6 +1127,7 @@ namespace Strata
 		Scope<ExternalEditorLauncher> m_ExternalEditor;
 		Scope<BlenderPrograms> m_BlenderPrograms;
 		Scope<BlenderJobs> m_BlenderJobs;
+		Scope<BlenderBridge> m_BlenderBridge;
 		// The scan of the project's scene and prefab files for scripts (see DoScenesUseScripts), shared with its I/O job.
 		struct ScriptUsageScan
 		{
@@ -1177,6 +1186,7 @@ namespace Strata
 		// the context goes (ReleaseProject finishes every save).
 		DocumentSaver m_DocumentSaver;
 		Scope<ModelClipEditQueue> m_ModelClipEdits; // Likewise
+		Scope<ClipPlayback> m_ClipPlayback;
 		// The open project's file (SaveProjectFile); declared after the notifications its completion posts to, and finished by
 		// ReleaseProject before the project goes.
 		Scope<SettingsFileWriter> m_ProjectFileWriter;

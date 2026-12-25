@@ -5,6 +5,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorPreferences.h"
+#include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
 #include "UI/FileDialogs.h"
 #include "UI/ItemProbe.h"
@@ -124,6 +125,18 @@ namespace Strata
 			Caption(m_Change->Error, colors.Error, width);
 			UI::ItemProbe::Record("Blender.Error", true, 0, m_Change->Error);
 		}
+
+		ImGui::Spacing();
+		bool takes = Blender::TakesEverySave(context.Context.GetPreferences());
+		const bool clicked = ImGui::Checkbox("Every save in Blender reaches the project", &takes);
+		UI::ItemProbe::Record("Blender.TakeEverySave", true, 0, takes ? "Checked" : "Unchecked");
+		if (clicked)
+		{
+			RunEditorCommand(context.Context, context.Commands, "preferences.set",
+				{ { "section", Blender::c_SettingsSection }, { "value", Blender::MakePreferences(programs.GetUserProgram(), takes) } });
+		}
+		Caption(takes ? "In the Blender windows that Strata opens: Ctrl+S there changes the clip here, also in a running game."
+			: "A save waits in the character's Asset tab until you press Bring In.", colors.TextSecondary, width);
 	}
 
 	void BlenderPage::DrawProgram(EditorPanelContext& context, float width)

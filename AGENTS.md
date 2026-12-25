@@ -305,9 +305,13 @@ Skeletons, clips, clip setups, controllers (graphs, and version 1 tables) and th
   players together.
 - Clips are matched to the ground with `MatchGroundSpeed`, never by a hand-set Speed, and parameters that fill themselves
   keep what the game set ([Clips, parameters and blends](Docs/DeveloperGuide.md#clips-parameters-and-blends)).
+- What a player's script needs to strafe goes through `PlayerStrafe`; a released sample player that changes gets its hash
+  there ([Animation commands](Docs/DeveloperGuide.md#animation-commands)).
 - Clips made outside a model's file (Blender's keys, mirrors, names) live beside it in `<model file>.stkeys`: change them
   through `ModelClipEdit::Run`, their rules only in `ModelClipFile` ("Clips beside a model" in [Asset
   pipeline](Docs/DeveloperGuide.md#asset-pipeline)).
+- A file a project names (a model's `.blend`) becomes a path only through `ModelClipFile::IsLink` and `ResolveLink` and is
+  shown only with `Platform::ShowInFileManager`, never opened: a project never chooses what runs.
 
 ## Worlds
 

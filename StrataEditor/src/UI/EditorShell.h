@@ -4,6 +4,8 @@
 #include <Strata/Core/UUID.h>
 #include <Strata/Renderer/GraphicsDevice.h>
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -109,6 +111,23 @@ namespace Strata
 		// Back from prefab edit mode (prefab.endEdit) once the prefab's unsaved changes are saved or discarded (asked like
 		// RequestDiscardChanges); `then` runs once the parked scene is back. Nothing outside the mode.
 		virtual void LeavePrefabEdit(std::function<void()> then = {}) = 0;
+
+		// New Animation... for a character's model (NewAnimationDialog); `from`: the clip whose pose it starts in, or null; `seconds`:
+		// where in that clip (0: its first pose).
+		virtual void ShowNewAnimationDialog(AssetHandle model, AssetHandle from, float seconds) = 0;
+		// Asks for a clip's new name, or for that of a mirrored clip beside it (ClipNameDialog).
+		virtual void ShowClipNameDialog(AssetHandle clip, bool mirror) = 0;
+		// Use for Movement: puts clips that step into the graph of the character in the scene and says what to do next
+		// (UseForMovementDialog).
+		virtual void ShowUseForMovement(std::vector<AssetHandle> clips) = 0;
+		// Starts the game as Play in the toolbar does: builds the scripts first when they need it, and shows the Game view.
+		virtual void PlayGame() = 0;
+		// Runs a command for the person from a place that has no runner, such as a shared menu; it may answer frames later. A failure
+		// shows as a toast.
+		virtual void RunCommand(std::string_view name, const nlohmann::json& parameters) = 0;
+		// Plays a clip on the character in the Scene view, which comes to the front and turns to the character when it does not show
+		// it well (clip.play).
+		virtual void PlayClip(AssetHandle clip) = 0;
 
 		virtual EditorEnvironment GetEnvironment() const = 0;
 		virtual EditorAutomationState GetAutomationState() const = 0;

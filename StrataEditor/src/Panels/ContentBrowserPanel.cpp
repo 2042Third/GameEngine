@@ -11,6 +11,7 @@
 #include "Editor/ThumbnailCache.h"
 #include "Panels/AnimationGraphPanel.h"
 #include "Panels/ClipTimelinePanel.h"
+#include "UI/BlenderActions.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
 #include "UI/EditorShell.h"
@@ -1382,6 +1383,21 @@ namespace Strata
 		}
 		if (ImGui::MenuItem("Copy Path"))
 			ImGui::SetClipboardText(item.Path.c_str());
+		if (panelContext.Shell && context.GetAssetManager() && (item.Type == AssetType::Model || item.Type == AssetType::AnimationClip))
+		{
+			if (const AssetHandle model = BlenderActions::FindModel(*context.GetAssetManager(), item.Handle); model.IsValid())
+			{
+				ImGui::Separator();
+				if (item.Type == AssetType::Model)
+					BlenderActions::DrawModelItems(context, *panelContext.Shell, model, "ContentBrowser.Menu");
+				else
+				{
+					BlenderActions::DrawClipItems(context, *panelContext.Shell, item.Handle, "ContentBrowser.Menu");
+					ImGui::Separator();
+					BlenderActions::DrawClipFileItems(context, *panelContext.Shell, item.Handle, "ContentBrowser.Menu");
+				}
+			}
+		}
 		if (item.Kind == AssetBrowserItemKind::SubAsset)
 			return;
 		ImGui::Separator();

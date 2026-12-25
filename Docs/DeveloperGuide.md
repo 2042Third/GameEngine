@@ -3080,7 +3080,11 @@ of Strata's own) build on the blend tasks above; each family registers from its 
   of the extent of one line make no triangles and blend along the line. `CalculateWeights` gives the barycentric weights
   of the triangle holding the point (one source within 1e-4 of a vertex) or, outside, those of its projection onto the
   nearest hull edge; `BlendSpaceWeights` chains them as two blends (`Weight01`, `Weight12`; the shares sum to 1). The
-  three sources are synchronized through the blend of their tracks. A source without a pose stands as the rest (or zero)
+  three sources are synchronized through the blend of their tracks. `KeepStepPace` (Strata's, off by default; `animgraph.useClip` turns it on)
+  leaves sources without sync markers out of that: an idle plays at its own speed, and the duration is the steps' alone. Without it
+  the idle's whole cycle is stretched over one step of the others, as in Esoterica and in `Blend1D`: at 1.9 m/s of the robot's walk of 3
+  its legs nearly stop and it glides (1.7 m/s of slide measured; with it the steps, shortened by the blend, cover the ground).
+  A source without a pose stands as the rest (or zero)
   pose as in `Blend1D`, so the pose and the events keep the same shares (Esoterica's gives the other source the pose's
   share but not the events').
 - **`Layer` and `LayerBlend`** (`Graph/LayerNodes.h`): a `Layer` node (output type Layer) is one layer: `Input`, the
@@ -3453,7 +3457,8 @@ that runs in CI (`StrataTests/Editor/AnimationGraphCommands.json.in`, test `Stra
   step. A later pass replaced the shared `UpperBody` mask with a mask per gesture (`setBoneMask`, `BoneMask` nodes into
   the states' `LayerBoneMask`) and the gestures' transitions between states with any-state ones (`removeNodes`,
   `addTransition {anyState}`, `setTransition`).
-- **Parameters:** `Speed` (Float, the ground speed in m/s), `Grounded` (Bool, default true), `Jump`, `Wave` and
+- **Parameters:** `Speed` (Float, the ground speed in m/s), `Side` and `Forward` (Floats that fill themselves from the
+  character's motion, `AnimationParameterSource`), `Grounded` (Bool, default true), `Jump`, `Wave` and
   `ThumbsUp` (Triggers), `Dance` (Bool). Bone masks `WaveArm` (`Head`, `Shoulder.R`, the right arm and fingers) and
   `ThumbsUpArm` (`Head`, the right arm and fingers, `LowerArm.L`), weight 0 by default: a gesture takes only the joints
   its clip moves, since a joint the clip does not animate plays its rest pose and would pull the walking arm and torso
@@ -3462,9 +3467,15 @@ that runs in CI (`StrataTests/Editor/AnimationGraphCommands.json.in`, test `Stra
   (`Layer`, Overlay, no mask of its own: each gesture state gives its `LayerBoneMask`) is the `Gestures` machine, under
   a `FootIK` whose Enable is a `BoolParameter` of `Grounded`.
 - **Locomotion** (the machine `IAnimatorControl` and `animation.info` report: the Base comes before the layer). State
-  `Move` plays a `Blend1D` of three Clip nodes, Idle (0), Walking (3) and Running (6.5), over a `FloatEase` of `Speed`
-  (`EaseTime` 0.25 s, `InOutSine`), so walking and running blend by speed and their feet stay in step: the Blend1D moves
-  both clips through the blend of their `Feet` tracks. The Walking and Running Clips play at `Speed` 2 and 2.4 (the
+  `Move` plays a `Blend2D` by direction over `Side` and `Forward`: Idle in the center, Walking (3) and Running (6.5) ahead,
+  `StepLeft`, `StepRight` and `StepBack` around it, through their clip setups (`Robot.StepLeft.stclip`..., which
+  also raise `Footstep`), all in step through their `Feet` tracks and with `MatchGroundSpeed`. It was a `Blend1D` over a `FloatEase` of `Speed`
+  until one `animgraph.useClip {controller, clips: [the three], as: "Moving"}` turned it. The three clips are ordinary clips beside the
+  model (`RobotExpressive.glb.stkeys`; `StepRight` is a mirror clip), made from its Walking by turning and shortening the
+  feet's path and solving the legs, so the `.glb` stays the file its author published. A clip that ships in such a file is what
+  Blender made of it (saved once from a prepared `.blend`) and has a `Fingerprint`: without one, the first save of everyone's new
+  `.blend` asks whether to replace it. Their names leave those the New
+  Animation dialog proposes (`StrafeLeft`...) free. Walking and Running play at `Speed` 2 and 2.4 before the matching (the
   robot's clips are slow for the controller's 3 and 6.5 m/s), and Running's `StartSyncEventOffset` is 1 so that its
   cycle starts on the same foot as Walking's. `Jump` and `WalkJump` are entered from any state when the `Jump` trigger
   is set, with `Speed` below or above 0.1 (`ParameterConditions`), `OffsetTimeInSeconds` 0.12 and 0.1 s in (past the
@@ -3489,7 +3500,10 @@ that runs in CI (`StrataTests/Editor/AnimationGraphCommands.json.in`, test `Stra
   are IK controls, [Animation IK](#animation-ik)): `MaxStepDown` 1, `MaxPelvisDrop` 0.6, `PelvisSpeed` 2, `BlendInTime`
   0.15 and `BlendOutTime` 0.1 s, so it lets go in the air and takes hold on landing. `LockFeet` is off: the script moves
   the controller at its own speed, not by root motion, and locked feet would be dragged.
-- **Scripts** (`Samples/ThirdPerson/Scripts`): `ThirdPersonPlayer` sets `Speed` and `Grounded` every update, sets `Jump`
+- **Scripts** (`Samples/ThirdPerson/Scripts`): `ThirdPersonPlayer` turns the robot to where it walks, or, while `Gameplay/Aim`
+  is held (`FaceCameraWhileAiming`), to where the camera looks and moves it at most at `StrafeSpeed`, which is what strafing takes
+  (standing, it turns only once the camera looks more than 60 degrees aside: its feet would slide around at every glance);
+  it sets `Speed` and `Grounded` every update, sets `Jump`
   when it jumps, `Wave` and `ThumbsUp` on the input actions `Gameplay/Wave` and `Gameplay/ThumbsUp` while grounded (also
   while walking or running; the field `Gestures` counts them) and holds `Dance` from the `Gameplay/Dance` action while
   standing until a move or a jump clears it; its field `AnimatorState` is the index of `GetCurrentState()` in
@@ -5233,6 +5247,8 @@ editor, previewed in the Scene view while the scene is edited.
   directory, whether scenes use scripts, why Play would build first, the external editor), `script.build {wait}`
   (deferred; fails with the first compiler errors), `script.reload`, `script.load {path}`, `script.init {example}`,
   `script.create {class, path?, template?: behaviour | empty, fields?, open?}` (a new class in the script directory),
+  `script.strafe {controller?}` and `script.updatePlayer` (whether the character's script lets it strafe, the lines that do, and the
+  sample's player of today for a copy whose player nobody changed: [Animation commands](#animation-commands)),
   `script.list` (the script directory's code and CMake files with the classes each registers: `Editor/ScriptSources`,
   `ListScriptSources`, without hidden folders and build trees), `script.open {file?, line?, column?}` (the external
   editor at a line: code, CMake and text files of the project or the engine only; without file the script directory),
@@ -6178,7 +6194,8 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   custom, the game's request; `viewport.setSettings {gameView: {mode, width, height}}`) letterboxes aspect ratios in the
   panel and renders fixed sizes at their pixels, scaled to fit; `viewport.capture {camera: "scene"}` takes that size.
   Play from the UI brings the Game view's tab forward (and the keyboard: the game gets its input), Stop the Scene view's
-  back. Without a primary camera the Game view says so as an exported game does. Both share
+  back. Without a primary camera the Game view says so as an exported game does. What the game asked of its window stands at the
+  top for eight seconds after each request and each start of play. Both share
   `Panels/ViewportToolbar` (the toolbar strip, the play state's border, text boxes, the stats overlay).
 - **Scene view** (`Panels/ViewportPanel`): renders into a texture of the panel's pixel size and takes input only
   while hovered or focused: Alt + left drag orbits, middle drag pans, the wheel dollies, right drag flies (WASD, Q/E
@@ -6559,14 +6576,23 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   `StartSyncEventOffset` at the foot phase the others start with. The first clip of a direction joins at the walk's pace (the slowest clip ahead),
   at most twice and at least half its own at the character's scale (of an animator of the edited scene that plays the
   controller, else what the graph's own numbers say). One that steps the way others do (within 20 degrees) takes the
-  place of the one whose own pace is within a quarter of its own, else gets a place among them by its own pace. In a
+  place of the one whose own pace is within a quarter of its own, else gets a place among them by its own pace. To the
+  sides and back a new clip takes the place of the only one there whatever its pace, since a character has one speed there and a person who
+  makes such a clip means that one (`beside: true` keeps both). In a
   blend that goes by direction already the other clips keep what a person set. Clips of another file are taken when the
   character has at least half of the joints they move. A graph it does not understand stays as it is and gets the clips in
   a state of their own with such a blend, which later clips join (`added: false`; `reached: false` while no transition
-  leads there); `notes` say what is left to do: directions without a clip, a stride that slides, lost events. The answer
-  has the `state` and each clip's `node`, for a link to them. In the editor it is the button
-  **Use for Movement** (`UI/UseForMovement`, one `UseForMovementButton` per place that shows such clips; disabled with the
-  reason for clips without steps).
+  leads there); `notes` say what is left to do: directions without a clip, a stride that slides, lost events. `details` say
+  what else changed (clips replaced, paces, setups), and `script`, only for clips that go aside, when the game shows them: it reads the
+  character's script (`PlayerStrafe`). The answer has the `state` and each clip's `node`, for a link to them.
+
+  In the editor it is **Use for Movement**: in the clip's menu and page, in the **New, not used yet** note and in the New Animation
+  dialog once the clip arrived (`UseForMovement::DrawButton` and `FindStepping`, those of the listed clips that step; disabled with the
+  reason for clips without steps). All of them open one dialog of the shell (`UseForMovementDialog`, `EditorShell::ShowUseForMovement`),
+  which asks for the graph when several could take the clips, and says in this order when each clip plays, what is left to do, what the
+  script lacks (`StrafeHelp`) and, folded away, the details; its main button is **Play the Game** once nothing is missing. The other side
+  of a mirrored pair goes along while nothing in the graph steps that way (`AnimationGraphMovement::StepsToward`), and is offered where
+  another clip does.
 
   Measured on the robot (walk 3, run 6.5, sides and back 2 m/s): on the axes the planted foot goes with the ground. With
   two keys the character goes between two clips, and where the point is outside the hull the nearest edge plays. At 2 m/s
@@ -6697,6 +6723,20 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   `Editor/MovementHint` asks for it twice a second and keeps the answer after Stop, until the graph changes or the game
   plays again: a toast once per play with **Show the Graph**, and the banner of the Animation Graph panel (probe
   `AnimationGraph.AlwaysTurns`; only graphs whose blend has clips aside, `AnimationGraphMovement::StepsAside`).
+- **What to do about it** (`Editor/PlayerStrafe`, drawn by `UI/StrafeHelp` under the banner and in Use for Movement's answer):
+  `PlayerStrafe::Find` finds the script on the character that moves it, by reading the project's sources, and tells whether it
+  strafes already (it reads the action `Gameplay/Aim`). **Update the Player Script** (`script.updatePlayer`) is offered only while both
+  files of the Third-Person sample's player are byte for byte (line endings aside) those a release shipped
+  (`c_ReleasedPlayers`, FNV-1a hashes), and puts the installed sample's in their place with the action Aim, in one undo step,
+  the old ones also in the trash (`EditorAssetManager::KeepInTrash`). **When the sample's player changes, add the hashes of
+  the released files it replaces** and keep what the graph gives and takes the same (`Speed`, `Grounded`, the triggers), or
+  copies break. A script somebody changed is never touched: **Show Me the Lines** (`script.strafe`) shows
+  `PlayerStrafe::c_Lines`, which the test class `StrafeLines` holds letter for letter and the Manual prints
+  (`Editor.ClipMovement.Player` compares all three), and says how fast the character may go aside with the graph's clips
+  (`AnimationGraphMovement::FindAsideReach`; `reach`), which the lines cannot do: every script moves its character in its own way.
+  Where no script of the edited scene's character turns it (the robot that dances in the sample's main menu), the sample's player
+  counts by its name. A running game gets an update at once: `StrafeHelp` builds the scripts (`script.build`) and says whether they are
+  being built, did not build (**Build Again**, **Show Problems**) or are in the game, and offers **Build It Now** for lines somebody pasted.
 - **Debug mode** (Esoterica's graph debugger): while the game plays, the animator selected (or the last one selected) that
   plays the shown controller is debugged (`AnimationDebugger::SetTarget`, every frame from the graph panels) and
   `AnimationGraphEditorState::GetDebugView` holds the update shown: the live one, a recorded one under review
@@ -6742,15 +6782,15 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
 ### Blender
 
 People change animations in their own Blender: Strata makes a `.blend` of a model, opens it, and takes back the clips
-that changed. This is the part that finds Blender and runs scripts in it.
+that changed. The person's side is [AnimateInBlender.md](Manual/AnimateInBlender.md).
 
 - **Whose program.** Blender is always the person's: `STRATA_BLENDER` wins over their preference (`Editor.Blender`,
-  `{ "Program": path or "" }`), which wins over the newest one found (`BlenderPrograms::GetSource`). Projects cannot name
-  one, as they cannot name the external editor. A named program that does not work stays the one, with its `Problem`:
-  another Blender in its place would surprise. What a person types or pastes is cleaned first (`Blender::CleanProgram`:
-  Windows Explorer copies paths in quotes), and only a whole path or a bare name is kept (`Blender::IsLastingProgram`):
-  a relative path would let the folder Strata starts in choose what runs. The oldest is 4.5 LTS
-  (`Blender::c_OldestVersion`: slots and layers of actions).
+  `{ "Program": path or "", "TakeEverySave": bool }`), which wins over the newest one found
+  (`BlenderPrograms::GetSource`). Projects cannot name one, as they cannot name the external editor. A named program
+  that does not work stays the one, with its `Problem`: another Blender in its place would surprise. What a person types
+  or pastes is cleaned first (`Blender::CleanProgram`: Windows Explorer copies paths in quotes), and only a whole path
+  or a bare name is kept (`Blender::IsLastingProgram`): a relative path would let the folder Strata starts in choose
+  what runs. The oldest is 4.5 LTS (`Blender::c_OldestVersion`: slots and layers of actions).
 - **Finding it** (`Editor/Blender/BlenderProgram`). `Blender::GetUsualPlaces` looks at the program registered for
   `.blend` files (`Platform::FindAssociatedProgram`, Windows), PATH, `Program Files/Blender Foundation` and Steam;
   `Blender*.app` in the Applications folders; on Linux the desktop entry `blender --register` writes, `/opt/blender*`,
@@ -6775,7 +6815,8 @@ that changed. This is the part that finds Blender and runs scripts in it.
   (`STRATA-RESULT ` and JSON) and every file the answer names (`"file"` beside `"bytes"`) is there and whole; Blender
   alone also ends with 0 when it never ran the script. `{"refused": sentence}` is `Refused`, for the person to read. A
   waiting job is replaced by a newer one with the same `Key` and script, 120 seconds are the limit, and closing the
-  project cancels them all with every process they started.
+  project cancels them all with every process they started. An I/O thread makes the folder and the process: on the main
+  thread that was a frame of about 15 ms in a running game at every save in Blender.
 - **The scripts** (`Blender/`, copied beside the editor by the `StrataBlenderScripts` target;
   `EditorContext::GetBlenderScriptsDirectory`) are under **GPL-3.0-or-later**, as Blender asks of scripts that use
   `bpy`: the folder's `README.md` says so, `LICENSE` is the text, every file begins with its SPDX line and
@@ -6790,7 +6831,8 @@ that changed. This is the part that finds Blender and runs scripts in it.
   to `Blender/` is committed, and when a new Blender appears, run `python Tools/CheckBlender.py run --blender <blender>
   [--blender <another>]` with the oldest and the newest one: it prepares the Third-Person robot, edits it as a person
   would, exports, and compares every joint of every clip (0.005 units at most), with a root that deforms nothing, a
-  changed frame rate, a lost `.blend`, a locked or hidden rig, crossed names, a file that brings scripts, changed bones
+  changed frame rate, a lost `.blend`, the clips the sample ships beside the robot, a locked or hidden rig, crossed names, a file
+  that brings scripts, changed bones
   and a newer file among its cases. About 30 seconds for each Blender (`--only <case>` runs one). No test runs it (tests
   depend on no program outside the build), and never on the person's own Blender: use a portable download with
   `BLENDER_USER_RESOURCES` elsewhere, as the tool does. What `strata_session.py` draws needs a window: `python
@@ -6800,10 +6842,64 @@ that changed. This is the part that finds Blender and runs scripts in it.
   its tabs only once it drew it). It leaves a picture of each step in the kept folder's `shots`: look at them at 100%
   and at 150% (`--scale` multiplies the display's own). To run one script through the editor's job runner in a real
   Blender: `StrataTests --strata-test-helper=blender-job <blender> <script> <job.json>`.
+- **The bridge** (`Editor/Blender/BlenderBridge`, owned by `EditorContext`; main thread, all file work in I/O jobs) is
+  the way between a model and its `.blend`. `Edit` makes `<model>.blend` once (`strata_prepare.py`), names it in the
+  clips' file (`ModelClipFile::Blend`), opens the person's Blender with `strata_session.py`, or asks the window that is
+  open for a clip and frame. `Sync` looks at the file: it exports a copy (`strata_export.py`, only versions not known
+  yet: `BlenderLinkState::MakeKnown`), compares poses (`ClipPoses::Compare`), and writes the clips that changed through
+  `ModelClipEdit`, which imports them alone. Strata never writes a `.blend` that exists, and never trusts one:
+  - *The link* is text of the project, which may come from someone else, and Strata looks at the file as soon as the
+    project opens. So it is a relative path to a `.blend` without drive, host or device name (`ModelClipFile::IsLink`),
+    becomes a path only through `ModelClipFile::ResolveLink`, which refuses one that climbs to the top of the drive, and
+    is shown only with `Platform::ShowInFileManager`, never opened: `OpenWithDefaultApplication` would run a program a
+    project names. A file of the person's that no such link reaches (another drive) is named in the window's folder, on
+    this machine only, so linking it is no undo step.
+  - *By itself* it takes only a save whose SHA-256 the window it opened reported (`BlenderWindow::ReadSaved`, in the
+    person's private session folder), and only clips that window showed. A file from version control, another Blender or
+    a downloaded project waits for **Bring In**, and a `.blend` nobody linked starts nothing.
+  - Clips the window never showed, a changed frame rate, differences as small as the leg controls make, and versions the
+    person removed or went back from (`ModelClip::Declined`) are named, never applied.
+  - A linked file whose bones rest elsewhere (Blender's importer moves them by default: Guess Original Bind Pose) is
+    exported with `otherRest`: what a clip does not key stands where the model's joints rest. It is linked only when a
+    clip of the model is in it as it was, which shows that it is this character.
+  - Saves count while the editor is minimized or busy, and while the project is closed: the linked files' size and time
+    are looked at five times a second with a window, once a second without, and at project open. A save during a look
+    starts another. The window's word may come after the file: `c_WaitForWord`.
+  - What this machine knows of a file (`BlenderLinkState`) and a clip's last ten versions (`ModelClipHistory`) are in
+    `.strata/Blender/<handle>`: losing them only makes Strata ask more. Their text is untrusted, like the project's.
+  - That state belongs to the link's text, not to a path: it holds when the project is moved, cloned or spelled
+    otherwise, and it is replaced only once the clips' file was written (`Commit`), so a job that fails can run again.
+    An undone or replaced link is followed at once (`Follow`), and tasks in flight for the old one are dropped.
+  - A `.blend` stays where it is when its model moves: `GltfImporter::MoveCompanion` rewrites the relative link, for
+    `asset.move`, folder moves and their undo.
+  - A window is open only while its process lives *and* is as old as its `state.json` (`Platform::GetProcessAge`):
+    process numbers are used again.
+- **Notes.** What waits for the person is a `BlenderNote` with the commands that settle it (`GetNotes`, rebuilt when
+  something changed): lines of the model's Asset tab, `blender.status {asset}` and the New Animation dialog, until it is
+  settled. Their ids, for tests and other code: `working`, `lost`, `gone` (`make`), `rate` (`keep`, `use`), `changed`
+  (`bringIn`), `unsaved.<key>` (`again`, `leave`), `newInFile`, `replaces` and `small` (`bringIn`, `leave`),
+  `wholeObject` (`leave`), `missing` (`remove.<key>`, `keep`), `unused` (`play.<key>`, three at most). What is left
+  (`blender.sync {leave}`) stays silent until that version changes in Blender. "New, not used yet" (`GetUnusedClips`)
+  ends only when a scene or an asset uses the clip. A toast is one per character, replaced by the next, and its time
+  runs only while the editor is in front (`EditorNotification::WaitsForPerson`).
+- **Its commands:** `blender.edit`, `blender.newClip` (Session), `blender.link` (Edit, an undo step), `blender.sync`
+  (Edit without a step: a clip's versions are `blender.restore`'s), `blender.restore`, `clip.mirror`, `clip.play`. They
+  are deferred, answer when it is done, and refuse before anything is made. `blender.edit {open: false}` makes the file
+  without a window, for agents. `blender.edit` and `blender.newClip` are Session commands although they make the
+  `.blend` and note its link: they open a program for the person, which a replay of the journal must never do, and what
+  they write is made from the model and its clips. A new clip for a use that moves the character has 16 frames, two thirds of a second
+  (`NewClip::GetLength`; other clips 24): a slower step covers too little ground at twice its speed. `clip.play {show}` also points the Scene view at the character; the
+  Scene view draws what plays with its Stop, and Escape there ends it (`viewport.cancelOperation`).
+- **Menus.** `UI/BlenderActions` draws the same items everywhere (Content Browser, Asset tab, Clip Timeline, a Clip
+  node, a character in the scene) and `UI/NewAnimationDialog` asks what a clip is for (kept: `BlenderBridge::GetUse`). A
+  model that cannot be posed keeps its items, greyed, with `BlenderBridge::DescribeUnavailable` as the reason.
 - **Tests:** `Editor.BlenderTools` (the search on machines made of files, jobs with the fake Blender),
-  `Editor.UI.BlenderPage`. The test process names a folder without a Blender in `STRATA_BLENDER_PLACES` (paths looked at
-  in place of the machine's usual places, separated as PATH's are), and so do scripted editors that must not run the
-  installed one; tests that need Blenders describe a machine (`BlenderMachine`, `EditorOptions::Blenders`).
+  `Editor.BlenderBridge` and `Editor.UI.BlenderActions` (the ways of a save, menus and dialogs; `Editor/FakeBlender`
+  plays the scripts' contracts on files that are JSON: `ChangeFakeBlend`, `SaveInFakeWindow`),
+  `EndToEnd.Recovery` (the built editor), `Editor.UI.BlenderPage`. The test process names a folder without a
+  Blender in `STRATA_BLENDER_PLACES` (paths looked at in place of the machine's usual places, separated as PATH's are),
+  and so do scripted editors that must not run the installed one; tests that need Blenders describe a machine
+  (`BlenderMachine`, `EditorOptions::Blenders`).
 
 ### Stepping a paused game
 
