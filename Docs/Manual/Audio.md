@@ -30,8 +30,8 @@ again. Any sample rate and mono or stereo files work: the engine converts them a
 An **Audio Source** component (Add Component > Audio) plays a clip from its entity:
 
 - **Clip**: the clip it plays. Drag one from the Content Browser onto the field.
-- **Group**: which of the players' volume sliders it follows (below): **Music** for the score, **Effects** for everything
-  else.
+- **Group**: which of the players' volume sliders it follows (below): **Music** for the score, **Effects** for
+  everything else.
 - **Volume** (1 is the clip as it is, up to 4) and **Pitch** (1 is the clip's own speed; 2 an octave up and twice as
   fast, 0.5 an octave down).
 - **Loop**: plays again from the start when it ends (music, an engine's hum, a fire's crackle).
@@ -124,5 +124,5 @@ Person kit's settings menu does exactly this. In the editor, Stop gives the edit
 ## Testing sound
 
 Tests and agents hear a game without speakers: `audio.state`, while the game plays in the editor, lists every sound
-playing (its clip, entity, group, volume, position and time), the listener, the master volume and the groups' volumes. The [editor automation
-skill](../../.claude/skills/strata-editor-automation/SKILL.md) has the details.
+playing (its clip, entity, group, volume, position and time), the listener, the master volume and the groups' volumes.
+The [editor automation skill](../../.claude/skills/strata-editor-automation/SKILL.md) has the details.

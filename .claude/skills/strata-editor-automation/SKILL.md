@@ -432,22 +432,23 @@ brings them along into a folder named after the model (`Models/Quad/Quad.gltf`, 
 to two folders above it, such as `../Textures`, keep their layout), so it imports textured. A failed import **fails the
 command** (the message names the file; the error's data has `items` with each `error`) and its copied files are removed
 again, unless `"keepOnFailure": true`; the result lists `items` with their `assets`. `asset.info` reports import errors and warnings, the import
-settings and what each accepts (`importSettingsProperties`: textures `Usage`, `Alpha` ("Alpha From": Brightness or Darkness make a grayscale splat or crack a cutout for decals), `Compression`, `Quality`, `MaxSize`,
-`Filter`, `Wrap`, `GenerateMips`, `FlipVertically`, `FlipGreen` (DirectX normal maps), `RemoveSun`, `FlipbookColumns` and
-`FlipbookRows` (particle flipbooks: mips per frame); models `Scale` (baked into the model's meshes, skeleton and clips: the
-root keeps scale 1 and placed instances follow a change), `GenerateLODs`, `LODCount`, `MaxTextureSize`,
-`TextureCompression`, `TextureQuality`, `OptimizeMeshes`, `Import*`, `IncludeNodes` and `ExcludeNodes` (node names
-separated by commas, `*` and `?` as wildcards: the parts imported or left out, with what is under them; `asset.modelNodes`
-lists a model's nodes and previews lists); audio `LoadMode`; fonts and the engine's own files have none). `asset.setImportSettings {"asset", "settings":
-{"MaxSize": 1024}}` changes them and `asset.reimport` imports again; both import in the background (the editor keeps
-running, the asset keeps its previous version until the new one is loaded) and answer when the import is done, failing
-when it failed (`"wait": false` answers at once; `asset.info` says `importing`). Unknown settings, invalid values and
-numbers outside a setting's range (e.g. `MaxSize` above 16384) are rejected with what is accepted, never clamped.
-Textures are block-compressed by default (`"Compression": "Auto"`; the format follows `"Usage"`: `Color`, `NormalMap`,
-`Data` or `HDR`; color and multi-channel data are BC7); `"Quality": "Fast"` imports large color textures several times
-faster (opaque color as BC1, half the bytes, a little less exact; normal maps and data are stored the same at either
-quality); `"Compression": "Uncompressed"` keeps exact texels, e.g. for pixel art or textures a test compares texel for
-texel. Models expose sub-assets (meshes, materials) and are instantiated whole with `prefab.instantiate`.
+settings and what each accepts (`importSettingsProperties`: textures `Usage`, `Alpha` ("Alpha From": Brightness or
+Darkness make a grayscale splat or crack a cutout for decals), `Compression`, `Quality`, `MaxSize`, `Filter`, `Wrap`,
+`GenerateMips`, `FlipVertically`, `FlipGreen` (DirectX normal maps), `RemoveSun`, `FlipbookColumns` and `FlipbookRows`
+(particle flipbooks: mips per frame); models `Scale` (baked into the model's meshes, skeleton and clips: the root keeps
+scale 1 and placed instances follow a change), `GenerateLODs`, `LODCount`, `MaxTextureSize`, `TextureCompression`,
+`TextureQuality`, `OptimizeMeshes`, `Import*`, `IncludeNodes` and `ExcludeNodes` (node names separated by commas, `*`
+and `?` as wildcards: the parts imported or left out, with what is under them; `asset.modelNodes` lists a model's nodes
+and previews lists); audio `LoadMode`; fonts and the engine's own files have none). `asset.setImportSettings {"asset",
+"settings": {"MaxSize": 1024}}` changes them and `asset.reimport` imports again; both import in the background (the
+editor keeps running, the asset keeps its previous version until the new one is loaded) and answer when the import is
+done, failing when it failed (`"wait": false` answers at once; `asset.info` says `importing`). Unknown settings, invalid
+values and numbers outside a setting's range (e.g. `MaxSize` above 16384) are rejected with what is accepted, never
+clamped. Textures are block-compressed by default (`"Compression": "Auto"`; the format follows `"Usage"`: `Color`,
+`NormalMap`, `Data` or `HDR`; color and multi-channel data are BC7); `"Quality": "Fast"` imports large color textures
+several times faster (opaque color as BC1, half the bytes, a little less exact; normal maps and data are stored the same
+at either quality); `"Compression": "Uncompressed"` keeps exact texels, e.g. for pixel art or textures a test compares
+texel for texel. Models expose sub-assets (meshes, materials) and are instantiated whole with `prefab.instantiate`.
 
 **Moving and deleting assets** never loses work: `asset.findReferences {"asset"}` lists what uses an asset
 (`referencedBy`: scenes, prefabs, models and materials by `path`, and the open scene from memory with `openScene: true`
@@ -532,25 +533,27 @@ returns the length, runs and slope between two points (and draws a ruler in the 
 hides them in a view).
 
 **Particle effects** (toolset `vfx`): `vfx.addPreset {"preset": "Fire", "translation": [x, y, z]}` adds an entity playing a
-preset (Fire, Campfire, Smoke, Sparks, Dust, Empty; outdoors by day take Campfire, whose flames hold against sunlight; it reuses `Effects/<Preset>.stparticles` while that still holds the preset, else
-makes a fresh copy `Effects/<Preset> 2.stparticles`, so changing one effect never changes another), `vfx.create {path,
-preset}` makes an effect asset (or `{path, content}` a copy of `vfx.get`'s content), and `asset.place` puts an effect's origin on a surface. `vfx.get {asset}` returns its
-content (emitters, modules with every field, parameters), its warnings and every module type's schema; change it with
-`vfx.set {asset, emitter, module, properties}` (`"save": false` previews without writing), `vfx.addEmitter`,
-`vfx.removeEmitter`, `vfx.addModule`, `vfx.removeModule` and `vfx.setParameter` (one undo step each). In the edited scene
-`vfx.preview {action: "play" | "pause" | "stop" | "restart" | "seek", time, speed, all, entities, bounds}` plays the
-selected (or pinned, or all) effects (a seek re-runs the same steps and spawns, and answers once it reached the time), and
-`vfx.stats` tells what plays; capture the Scene view to look at them. The presets are textured: the first one placed
-copies its **flipbooks** into `Effects/Flipbooks` with their handles and import settings (in the same undo step), and
-Fire and Campfire light their surroundings through their flames' `Light` module (a warm, flickering point light with shadows; remove
-the module with `vfx.removeModule` for an unlit fire), so a placed preset needs nothing more. The
-Showcase's own `Campfire`/`LanternFlame` effects: `asset.import {"directories": [<a Showcase copy>/Assets/Generated/VFX,
-<a Showcase copy>/Assets/Effects]}` brings them with their textures' `.meta` files. A flipbook of your own by hand: copy the Showcase sample's `Assets/Generated/VFX/` images (a flame tongue and a smoke puff over their
-lives, 8 x 8 frames, and the puff's normals) into the project, `asset.setImportSettings {asset, settings: {"Usage": "Data" (or "NormalMap" for
-`Smoke_nor_gl`), "Wrap": "Clamp", "FlipbookColumns": 8, "FlipbookRows": 8}}`, then add the `Flipbook` module (Columns
-and Rows 8, Mode OverLife) and set the Renderer's `Texture` (and `NormalMap`) to the images' handles; flames draw
-`Vertical` with `Pivot` [0, -0.4]. `Tools/GenerateShowcaseProps.py`'s `campfire_content` is a worked fire (Docs/Manual/Effects.md,
-"Textures and flipbooks", has its values).
+preset (Fire, Campfire, Smoke, Sparks, Dust, Empty; outdoors by day take Campfire, whose flames hold against sunlight;
+it reuses `Effects/<Preset>.stparticles` while that still holds the preset, else makes a fresh copy `Effects/<Preset>
+2.stparticles`, so changing one effect never changes another), `vfx.create {path, preset}` makes an effect asset (or
+`{path, content}` a copy of `vfx.get`'s content), and `asset.place` puts an effect's origin on a surface. `vfx.get
+{asset}` returns its content (emitters, modules with every field, parameters), its warnings and every module type's
+schema; change it with `vfx.set {asset, emitter, module, properties}` (`"save": false` previews without writing),
+`vfx.addEmitter`, `vfx.removeEmitter`, `vfx.addModule`, `vfx.removeModule` and `vfx.setParameter` (one undo step each).
+In the edited scene `vfx.preview {action: "play" | "pause" | "stop" | "restart" | "seek", time, speed, all, entities,
+bounds}` plays the selected (or pinned, or all) effects (a seek re-runs the same steps and spawns, and answers once it
+reached the time), and `vfx.stats` tells what plays; capture the Scene view to look at them. The presets are textured:
+the first one placed copies its **flipbooks** into `Effects/Flipbooks` with their handles and import settings (in the
+same undo step), and Fire and Campfire light their surroundings through their flames' `Light` module (a warm, flickering
+point light with shadows; remove the module with `vfx.removeModule` for an unlit fire), so a placed preset needs nothing
+more. The Showcase's own `Campfire`/`LanternFlame` effects: `asset.import {"directories": [<a Showcase
+copy>/Assets/Generated/VFX, <a Showcase copy>/Assets/Effects]}` brings them with their textures' `.meta` files. A
+flipbook of your own by hand: copy the Showcase sample's `Assets/Generated/VFX/` images (a flame tongue and a smoke puff
+over their lives, 8 x 8 frames, and the puff's normals) into the project, `asset.setImportSettings {asset, settings:
+{"Usage": "Data" (or "NormalMap" for `Smoke_nor_gl`), "Wrap": "Clamp", "FlipbookColumns": 8, "FlipbookRows": 8}}`, then
+add the `Flipbook` module (Columns and Rows 8, Mode OverLife) and set the Renderer's `Texture` (and `NormalMap`) to the
+images' handles; flames draw `Vertical` with `Pivot` [0, -0.4]. `Tools/GenerateShowcaseProps.py`'s `campfire_content` is
+a worked fire (Docs/Manual/Effects.md, "Textures and flipbooks", has its values).
 
 **Edit**: `component.add` (adds if missing, then sets values), `component.set` (component must exist),
 `component.remove`, `entity.setActive`: each takes `"entities": [...]` instead of `"entity"` to change all of them in one
