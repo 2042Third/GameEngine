@@ -468,15 +468,17 @@ TEST_SUITE("Editor.ImportSettings")
 			}, std::chrono::seconds(60)));
 		};
 
-		// A .meta of an older engine that names one setting only, changed a moment ago: nobody told the editor (no watcher here).
+		// A .meta that names one of the importer's settings only and one of another engine version, changed a moment ago: nobody
+		// told the editor (no watcher here).
 		const std::filesystem::path meta = harness.Assets / "Data" / "Slow.stgated.meta";
-		EditMeta(meta, [](nlohmann::json& document) { document["ImportSettings"] = { { "Level", 2 } }; });
+		EditMeta(meta, [](nlohmann::json& document) { document["ImportSettings"] = { { "Level", 2 }, { "Other", 1 } }; });
 		const std::optional<std::string> before = FileSystem::ReadText(meta);
 		REQUIRE(before);
 
 		REQUIRE(harness.Finish(harness.Start("asset.setImportSettings", { { "asset", asset }, { "settings", { { "Level", 7 } } } })).Success);
 		const std::optional<std::string> after = FileSystem::ReadText(meta);
 		CHECK(after != before);
+		CHECK_MESSAGE(harness.Run("asset.info", { { "asset", asset } })["importSettings"]["Other"] == 1, "What another program had just written was lost");
 		CHECK(history.GetPosition() == position + 1);
 		CHECK(history.GetUndoName() == "Set Level of 'Slow.stgated'");
 		CHECK_FALSE(harness.Context.IsSceneModified());
