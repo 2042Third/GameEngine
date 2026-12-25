@@ -3,6 +3,7 @@
 
 #include "Strata/Core/Assert.h"
 #include "Strata/Renderer/GraphicsDevice.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/RendererQuality.h"
@@ -57,7 +58,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_UAV(0),
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::AOParameters))
 		};
-		m_AOBindingLayout = m_Device->createBindingLayout(aoLayout);
+		m_AOBindingLayout = Renderer::GetPipelines().GetBindingLayout(aoLayout);
 
 		const bool halfAO = m_Specification.ExtendedStorageFormats && Renderer::GetGraphicsDevice().GetInfo().SupportsExtendedStorageFormats;
 		m_AOFormat = halfAO ? c_AOFormat : c_AOFallbackFormat;
@@ -71,7 +72,7 @@ namespace Strata
 		for (uint32_t level = 0; level < RenderData::c_AODepthLevels; level++)
 			depthLayout.bindings.push_back(nvrhi::BindingLayoutItem::Texture_UAV(level));
 		depthLayout.bindings.push_back(nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::AOParameters)));
-		m_AODepthLayout = m_Device->createBindingLayout(depthLayout);
+		m_AODepthLayout = Renderer::GetPipelines().GetBindingLayout(depthLayout);
 		m_AODepthPipeline = CreateComputePipeline("Effects/AODepthMips.comp", m_AODepthLayout);
 		ST_CORE_VERIFY(m_AOBindingLayout && m_GTAOPipeline && m_AODenoisePipeline && m_GTAOLevelsPipeline && m_AODepthLayout && m_AODepthPipeline,
 			"SceneRenderer: failed to create the ambient occlusion resources");

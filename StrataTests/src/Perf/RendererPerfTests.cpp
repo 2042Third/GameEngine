@@ -1816,6 +1816,76 @@ TEST_SUITE("PerfGPU.Renderer")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A planar reflection's cost on 100,000 cubes in a 4K view at High, all of them in the mirror")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!gpu.GetDevice().GetInfo().SupportsClipDistance)
+		{
+			MESSAGE("skipped: the device has no clip distances");
+			return;
+		}
+		Perf::ScopedApplicationJobSystem jobs;
+		SceneTestAssets assets;
+
+		// Render100kCubes' scene on a floor mirror as large as the grid, just under the cubes: the mirrored view, 1920x1080, draws
+		// every cube from below (the smallest is 1.7 of its pixels high, over the least it draws), so nothing of it can be left out by
+		// the plane's rectangle or by distance. The cost is the frame's with the mirror less the frame's without.
+		constexpr size_t c_Count = 100'000;
+		const float extent = static_cast<float>(std::ceil(std::sqrt(static_cast<double>(c_Count)))) * Perf::c_GridSpacing;
+		Scene scene("MirroredCubes");
+		Perf::AddCameraAndLight(scene);
+		Perf::CreateCubeGrid(scene, c_Count);
+		Entity mirror = scene.CreateEntity("Mirror");
+		mirror.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, -0.51f, 0.0f);
+		mirror.MarkModified<TransformComponent>();
+		PlanarReflectionComponent& plane = mirror.AddComponent<PlanarReflectionComponent>();
+		plane.Size = glm::vec2(extent * 1.1f);
+		plane.MaxDistance = extent * 10.0f;
+		SceneRendererSpecification specification = Perf::MeasuredRendererSpecification();
+		specification.Quality = RendererQuality::GetPreset(RendererQualityPreset::High);
+		SceneRenderer without(specification);
+		specification.MaxPlanarReflections = 1;
+		SceneRenderer with(specification);
+		for (SceneRenderer* renderer : { &without, &with })
+			renderer->SetViewportSize(3840, 2160);
+
+		const SceneCamera view = GridView(c_Count);
+		// The mirror's renderer and its pipelines are made beside the first frames.
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		do
+		{
+			Perf::MeasureFrames(gpu, 0, 1, [&] { REQUIRE(with.Render(scene, view)); });
+		} while ((!with.ArePlanarReflectionsReady() || with.GetStats().PlanarReflections == 0) && std::chrono::steady_clock::now() < deadline);
+		REQUIRE(with.GetStats().PlanarReflections == 1);
+		CHECK(with.GetPlanarReflections().front().Size == glm::uvec2(1920, 1080));
+
+		const std::string key = "PerfGPU.Renderer.PlanarReflection100kHigh4K";
+		std::vector<std::string> keys = { key };
+		if (Perf::MeasuresGPU())
+			keys.push_back(key + "GPU");
+		Perf::CheckBudgetsConfirmed(keys, [&]
+		{
+			MoveInstancedMeshes(scene);
+			const Perf::FrameCostDifference difference = Perf::MeasureDifference(gpu, [&] { REQUIRE(without.Render(scene, view)); },
+				[&] { REQUIRE(with.Render(scene, view)); });
+			CHECK(GetDrawnCounts(without).Instances == c_Count);
+			SceneRenderer* mirrored = with.FindPlanarRenderer(mirror.GetHandle());
+			REQUIRE(mirrored);
+			CHECK(GetDrawnCounts(*mirrored).Instances == c_Count);
+			Perf::MetricValues values { { key, difference.CPUMs } };
+			if (keys.size() > 1)
+				values.emplace(key + "GPU", difference.GPUMs);
+			for (const auto& [name, value] : values)
+			{
+				MESSAGE(name, ": ", value, " ms");
+				CHECK(value > 0.0);
+			}
+			return values;
+		});
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Ambient occlusion's cost on 100,000 cubes in a 4K view, at Medium, High and Ultra")
 	{
 		GPUContext gpu;

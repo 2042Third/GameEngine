@@ -623,6 +623,66 @@ TEST_SUITE("Renderer.DebugDraw")
 		CHECK(debugDraw.GetLineCount() == 0);
 	}
 
+	TEST_CASE("Planar reflections show the rectangle they mirror at and an arrow the way they do; the unselected ones the outline")
+	{
+		Scene scene;
+		Entity mirror = scene.CreateEntity("Mirror");
+		TransformComponent& transform = mirror.GetComponent<TransformComponent>();
+		transform.Translation = glm::vec3(0.0f, 1.0f, -6.0f);
+		transform.Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f)); // A wall that mirrors toward +Z
+		transform.Scale = glm::vec3(2.0f, 1.0f, 1.0f);
+		mirror.AddComponent<PlanarReflectionComponent>().Size = glm::vec2(1.0f, 3.0f);
+		scene.CreateEntity("Flat").AddComponent<PlanarReflectionComponent>().Size = glm::vec2(0.0f); // Nothing to draw
+		Entity off = scene.CreateEntity("Off");
+		off.AddComponent<PlanarReflectionComponent>();
+		off.SetActive(false);
+		scene.UpdateWorldTransforms();
+
+		DebugDraw debugDraw;
+		SceneGizmoSettings settings;
+		settings.Cameras = false;
+		settings.Lights = false;
+		DrawSceneGizmos(debugDraw, scene, settings);
+		// The outline (4) and the arrow (a shaft and a head of 4).
+		REQUIRE(debugDraw.GetLineCount() == 4 + 5);
+		const std::span<const DebugLineVertex> lines = debugDraw.GetLines(DebugDrawDepth::Tested);
+		CHECK(lines[0].Color == DebugDraw::PackColor(settings.PlaneColor));
+		// Its X scaled to 2 m, its Z (turned to -Y) 3 m.
+		for (const DebugLineVertex& vertex : lines.subspan(0, 2 * 4))
+		{
+			CHECK(std::abs(vertex.Position.x) == doctest::Approx(1.0f));
+			CHECK(std::abs(vertex.Position.y - 1.0f) == doctest::Approx(1.5f));
+			CHECK(vertex.Position.z == doctest::Approx(-6.0f));
+		}
+		// The arrow stands on its middle, half the shorter side's half long, toward where it mirrors.
+		CHECK(glm::length(lines[8].Position - glm::vec3(0.0f, 1.0f, -6.0f)) < 1e-5f);
+		CHECK(glm::length(lines[9].Position - glm::vec3(0.0f, 1.0f, -5.5f)) < 1e-5f);
+
+		// Not listed, the outline alone; listed, the arrow too.
+		const Entity listed[] = { mirror };
+		settings.AllPlaneArrows = false;
+		debugDraw.Clear();
+		DrawSceneGizmos(debugDraw, scene, settings);
+		CHECK(debugDraw.GetLineCount() == 4);
+		settings.PlaneEntities = listed;
+		debugDraw.Clear();
+		DrawSceneGizmos(debugDraw, scene, settings);
+		CHECK(debugDraw.GetLineCount() == 4 + 5);
+		// Out of a view: nothing. Planes off: nothing.
+		SceneGizmoView view;
+		view.ViewProjection = Math::PerspectiveReverseZ(glm::radians(60.0f), 16.0f / 9.0f, 0.1f, 5000.0f) * glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 20.0f));
+		view.Position = glm::vec3(0.0f, 0.0f, -20.0f);
+		settings.View = view;
+		debugDraw.Clear();
+		DrawSceneGizmos(debugDraw, scene, settings);
+		CHECK(debugDraw.GetLineCount() == 0);
+		settings.View.reset();
+		settings.Planes = false;
+		debugDraw.Clear();
+		DrawSceneGizmos(debugDraw, scene, settings);
+		CHECK(debugDraw.GetLineCount() == 0);
+	}
+
 #if ST_WITH_PHYSICS
 	TEST_CASE("Gizmos for a view leave out what is out of view or too far, draw small lights and cameras as icons, and colliders of the selection")
 	{

@@ -2,6 +2,7 @@
 #include "Strata/Renderer/SceneRenderer.h"
 
 #include "Strata/Core/Assert.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/Renderer.h"
 
 #include <algorithm>
@@ -57,7 +58,7 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_SRV(33),          // The blue-noise tile
 				nvrhi::BindingLayoutItem::Sampler(9)
 			};
-			m_ScreenShadowLayout = m_Device->createBindingLayout(layout);
+			m_ScreenShadowLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 			nvrhi::BindingLayoutDesc contactLayout;
 			contactLayout.visibility = nvrhi::ShaderType::Pixel;
 			contactLayout.bindings = {
@@ -69,7 +70,7 @@ namespace Strata
 				// Slot 1: register b0 belongs to the frame constants.
 				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::ScreenShadowParameters))
 			};
-			m_ContactShadowLayout = m_Device->createBindingLayout(contactLayout);
+			m_ContactShadowLayout = Renderer::GetPipelines().GetBindingLayout(contactLayout);
 			nvrhi::BindingLayoutDesc blurLayout;
 			blurLayout.visibility = nvrhi::ShaderType::Pixel;
 			blurLayout.bindings = {
@@ -79,7 +80,7 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_SRV(24), // The pass's source
 				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::ScreenShadowBlurParameters))
 			};
-			m_ScreenShadowBlurLayout = m_Device->createBindingLayout(blurLayout);
+			m_ScreenShadowBlurLayout = Renderer::GetPipelines().GetBindingLayout(blurLayout);
 			ShaderLibrary& shaders = Renderer::GetShaderLibrary();
 			nvrhi::IShader* evaluate = shaders.Get("Effects/ScreenShadows.frag");
 			nvrhi::IShader* blur = shaders.Get("Effects/ScreenShadowsBlur.frag");
@@ -94,13 +95,13 @@ namespace Strata
 			desc.renderState.rasterState.setCullNone();
 			desc.renderState.depthStencilState.setDepthTestEnable(false).setDepthWriteEnable(false);
 			const nvrhi::FramebufferInfo& info = m_ScreenShadowFramebuffers[0]->getFramebufferInfo();
-			m_ScreenShadowPipeline = m_Device->createGraphicsPipeline(desc, info);
+			m_ScreenShadowPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, info);
 			desc.PS = blur;
 			desc.bindingLayouts = { m_ScreenShadowBlurLayout };
-			m_ScreenShadowBlurPipeline = m_Device->createGraphicsPipeline(desc, info);
+			m_ScreenShadowBlurPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, info);
 			desc.PS = contact;
 			desc.bindingLayouts = { m_ContactShadowLayout };
-			m_ContactShadowPipeline = m_Device->createGraphicsPipeline(desc, info);
+			m_ContactShadowPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, info);
 			ST_CORE_VERIFY(m_ScreenShadowPipeline && m_ScreenShadowBlurPipeline && m_ContactShadowPipeline,
 				"SceneRenderer: failed to create the screen-space shadow pipelines");
 		}

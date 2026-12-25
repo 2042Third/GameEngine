@@ -351,6 +351,12 @@ add_test(NAME StrataTests.GPU.NoRayTracing
 	COMMAND StrataTests --test-suite=GPU.Renderer,GPU.Renderer.AccelerationStructures,GPU.SceneRenderer.PathTracing,GPU.Editor.Viewport --no-ray-tracing --no-intro=true
 	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
 set_tests_properties(StrataTests.GPU.NoRayTracing PROPERTIES LABELS "gpu")
+# The device as on a graphics card without clip distances, which every driver these tests run on has: planes are not drawn and
+# say why, and nothing makes a shader that needs them.
+add_test(NAME StrataTests.GPU.NoClipDistances
+	COMMAND StrataTests --test-suite=GPU.Renderer,GPU.SceneRenderer.ClipPlane,GPU.SceneRenderer.PlanarReflections* --no-clip-distances --no-intro=true
+	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
+set_tests_properties(StrataTests.GPU.NoClipDistances PROPERTIES LABELS "gpu")
 
 # The Dock icon (Platform.DockIcon) needs the window server but no GPU: a test of its own on the Mac, labelled gpu like the
 # other tests that need a display.
@@ -658,10 +664,17 @@ if(TARGET StrataEditor)
 			"-DARGUMENTS=--headless|--no-automation|--frames|3|--no-ray-tracing" "-DEXPECT=Ray tracing is switched off: start without --no-ray-tracing"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataEditor.NoRayTracing PROPERTIES LABELS "gpu" TIMEOUT 60)
-	# Without it the editor asks for ray tracing: a card that has none says something else.
+	# And --no-clip-distances one without clip distances (no planar reflections).
+	add_test(NAME StrataEditor.NoClipDistances
+		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:StrataEditor>"
+			"-DARGUMENTS=--headless|--no-automation|--frames|3|--no-clip-distances" "-DEXPECT=Clip distances are switched off (--no-clip-distances)"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
+	set_tests_properties(StrataEditor.NoClipDistances PROPERTIES LABELS "gpu" TIMEOUT 60)
+	# Without them the editor asks for both: a card that has no ray tracing says something else.
 	add_test(NAME StrataEditor.RayTracingByDefault
 		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:StrataEditor>"
-			"-DARGUMENTS=--headless|--no-automation|--frames|3" "-DEXPECT=Graphics device: " "-DREJECT=Ray tracing is switched off"
+			"-DARGUMENTS=--headless|--no-automation|--frames|3" "-DEXPECT=Graphics device: "
+			"-DREJECT=Ray tracing is switched off|Clip distances are switched off"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataEditor.RayTracingByDefault PROPERTIES LABELS "gpu" TIMEOUT 60)
 	# Without --frames a headless editor runs until editor.quit (here at the end of its script); a quit that does not
@@ -932,11 +945,13 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DEXPECTED_OUTPUT=--quality needs a window"
 			-DEXPECTED_RESULT=3 -P "${CMAKE_CURRENT_SOURCE_DIR}/ExpectFailure.cmake")
 	set_tests_properties(StrataRuntime.QualityHeadless PROPERTIES FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
-	# This run also says that games ask for ray tracing without --no-ray-tracing (StrataRuntime.NoRayTracing).
+	# This run also says that games ask for ray tracing without --no-ray-tracing (StrataRuntime.NoRayTracing), and for clip
+	# distances without --no-clip-distances.
 	add_test(NAME StrataRuntime.Quality
 		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/Build/SmokeGame${CMAKE_EXECUTABLE_SUFFIX}"
 			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--quality|ultra"
-			"-DEXPECT=Graphics quality: Ultra (--quality)|Graphics device: " "-DREJECT=Ray tracing is switched off"
+			"-DEXPECT=Graphics quality: Ultra (--quality)|Graphics device: "
+			"-DREJECT=Ray tracing is switched off|Clip distances are switched off"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataRuntime.Quality PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
 	# --no-ray-tracing makes the device as on a graphics card without ray tracing, which its log says. A run that ends by
@@ -948,6 +963,12 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DREJECT=Recommended graphics quality|recommended for this graphics card"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataRuntime.NoRayTracing PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
+	add_test(NAME StrataRuntime.NoClipDistances
+		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/Build/SmokeGame${CMAKE_EXECUTABLE_SUFFIX}"
+			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--no-clip-distances"
+			"-DEXPECT=Clip distances are switched off (--no-clip-distances)"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
+	set_tests_properties(StrataRuntime.NoClipDistances PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
 	# In a window the perf log also times rendering and presenting, and its Renderer columns count the device's frames,
 	# submissions and swapchains while the frame pacing holds at most its two frames' queries (Tools/Soak.py reads them).
 	add_test(NAME StrataRuntime.PerfLogWindowed

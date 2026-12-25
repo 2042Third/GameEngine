@@ -57,7 +57,8 @@ namespace Strata
 		Slider = ST_BIT(4),    // Numeric value edited with a slider over [Min, Max]
 		PowerOfTwoLimit = ST_BIT(5), // Unsigned limit chosen among the powers of two up to Max, where 0 means no limit
 		PhysicsLayer = ST_BIT(6),    // Unsigned index of a physics layer, chosen by its name (the project's collision layers)
-		PhysicsLayerMask = ST_BIT(7) // Unsigned mask of physics layers (a bit per layer), chosen by their names
+		PhysicsLayerMask = ST_BIT(7), // Unsigned mask of physics layers (a bit per layer), chosen by their names
+		HorizontalAxes = ST_BIT(8)   // Vec2 whose components run along the entity's X and Z axes: editors label them so
 	};
 	ST_DEFINE_ENUM_FLAG_OPERATORS(PropertyFlags)
 

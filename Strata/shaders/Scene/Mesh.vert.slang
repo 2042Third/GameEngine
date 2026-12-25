@@ -7,7 +7,9 @@
 // it poses skinned meshes: the bind-pose vertex is blended by its joints' palette entries first (both passes of a
 // skinned mesh use that variant, so they agree as well). With ST_VELOCITY (Scene/MeshVelocity.vert, MeshSkinnedVelocity.vert)
 // it also passes the vertex's unjittered clip positions in this frame and in the renderer's previous one, for motion vectors:
-// a frame with motion draws both passes with it (the forward pass ignores them), so they still agree.
+// a frame with motion draws both passes with it (the forward pass ignores them), so they still agree. With ST_CLIP_PLANE
+// (Scene/Mesh*Clipped.vert) it writes the vertex's distance from the frame's clip plane, at which the hardware cuts the
+// triangles: a mirrored view's passes all draw with it, for the same reason.
 
 static float3 a_Position;
 static float3 a_Normal;
@@ -27,6 +29,9 @@ static uint v_LODFade; // The draw's cross-fade code (IsLODFadeDrawn)
 #ifdef ST_VELOCITY
 static float4 v_CurrentClip;
 static float4 v_PreviousClip;
+#endif
+#ifdef ST_CLIP_PLANE
+static float st_ClipDistance;
 #endif
 
 // The position is invariant (the depth prepass's EQUAL test): Slang cannot say it, so the build decorates it
@@ -58,6 +63,9 @@ void st_Main()
 	v_InstanceIndex = instanceIndex;
 	v_LODFade = entry >> ST_DRAW_ENTRY_INSTANCE_BITS;
 	st_Position = mul(u_Frame.ViewProjection, float4(relativePosition, 1.0));
+#ifdef ST_CLIP_PLANE
+	st_ClipDistance = dot(u_Frame.ClipPlane.xyz, relativePosition) + u_Frame.ClipPlane.w;
+#endif
 #ifdef ST_VELOCITY
 	// The instance as the previous frame drew it: the history's record when it is the same entity's (a slot another entity
 	// held, or a new instance, moves with the camera only), posed by its palette as then when that is the same range. What did
@@ -107,6 +115,9 @@ struct ST_Output
 	[[vk::location(7)]] float4 v_PreviousClip : TEXCOORD7;
 #endif
 	float4 st_Position : SV_Position;
+#ifdef ST_CLIP_PLANE
+	float st_ClipDistance : SV_ClipDistance;
+#endif
 };
 ST_Output main(ST_Input input, int vertexIndex : SV_VulkanVertexID, int instanceIndex : SV_VulkanInstanceID)
 {
@@ -133,5 +144,8 @@ ST_Output main(ST_Input input, int vertexIndex : SV_VulkanVertexID, int instance
 	output.v_PreviousClip = v_PreviousClip;
 #endif
 	output.st_Position = st_Position;
+#ifdef ST_CLIP_PLANE
+	output.st_ClipDistance = st_ClipDistance;
+#endif
 	return output;
 }

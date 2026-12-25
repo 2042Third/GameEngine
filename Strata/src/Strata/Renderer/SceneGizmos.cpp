@@ -9,6 +9,7 @@
 #include "Strata/Reflection/ComponentRegistry.h"
 #include "Strata/Renderer/AreaLights.h"
 #include "Strata/Renderer/Mesh.h"
+#include "Strata/Renderer/PlanarReflectionOrder.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Scene/Components.h"
@@ -61,7 +62,7 @@ namespace Strata
 		{
 			std::span<const Entity> checked;
 			for (const std::span<const Entity> listed : { settings.ColliderEntities, settings.LightRangeEntities, settings.JointEntities, settings.DecalEntities,
-				settings.CameraFrustumEntities })
+				settings.PlaneEntities, settings.CameraFrustumEntities })
 			{
 				if (listed.data() == checked.data() && listed.size() == checked.size())
 					continue;
@@ -552,6 +553,32 @@ namespace Strata
 				debugDraw.Box(world.Matrix, halfExtents, settings.DecalColor, depth);
 				// From the top face's center to the bottom's: the surfaces it lies on face the arrow's tail.
 				debugDraw.Arrow(center + up, center - up, settings.DecalColor, depth, 0.4f * glm::length(up));
+			}
+		}
+
+		if (settings.Planes)
+		{
+			const uint32_t packed = DebugDraw::PackColor(settings.PlaneColor);
+			for (auto [entity, component, world] : registry.view<PlanarReflectionComponent, WorldTransformComponent>().each())
+			{
+				if (IsExcluded(settings, entity) || !world.ActiveInHierarchy)
+					continue;
+				// The rectangle the renderer mirrors at; one without an area draws nothing, here as there.
+				PlanarReflectionOrder::Plane plane;
+				if (!PlanarReflectionOrder::MakePlane(world.Matrix, component.Size, plane))
+					continue;
+				const glm::vec3 center(plane.Center);
+				if (!view.IsVisible(center, glm::length(glm::abs(plane.HalfX) + glm::abs(plane.HalfZ))))
+					continue;
+				const glm::vec3 corners[4] = { center - plane.HalfX - plane.HalfZ, center + plane.HalfX - plane.HalfZ, center + plane.HalfX + plane.HalfZ,
+					center - plane.HalfX + plane.HalfZ };
+				for (uint32_t corner = 0; corner < 4; corner++)
+					debugDraw.Line(corners[corner], corners[(corner + 1) % 4], packed, depth);
+				if (settings.AllPlaneArrows || IsListed(settings.PlaneEntities, scene, entity))
+				{
+					const float length = 0.5f * std::min(glm::length(plane.HalfX), glm::length(plane.HalfZ));
+					debugDraw.Arrow(center, center + plane.Normal * length, settings.PlaneColor, depth, 0.4f * length);
+				}
 			}
 		}
 

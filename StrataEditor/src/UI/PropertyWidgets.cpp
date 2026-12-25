@@ -49,6 +49,7 @@ namespace Strata
 		constexpr const char* c_MixedText = "--";
 		constexpr const char* c_Ellipsis = "\xE2\x80\xA6";
 		constexpr const char* c_AxisNames[] = { "X", "Y", "Z", "W" };
+		constexpr const char* c_HorizontalAxisNames[] = { "X", "Z" }; // PropertyFlags::HorizontalAxes
 		// What a number field must show side by side with the others of its row (DrawAxisFields), else the row stacks.
 		constexpr const char* c_FiveDigits = "00000";
 		constexpr const char* c_ChannelNames[] = { "R", "G", "B", "A" };
@@ -611,9 +612,9 @@ namespace Strata
 			return std::round(ImGui::GetFontSize() * c_AxisLabelWidthInFontSizes);
 		}
 
-		// An axis label: a tab in the axis's color (GetAxisColor of its index) before its field, holding its name. Returns
+		// An axis label: a tab in the color of the axis it names (GetAxisColor) before its field, holding its name. Returns
 		// true when clicked (resets the component when there is a default to reset to).
-		bool AxisLabel(int axis, const char* name, float width, bool resettable, std::string_view probeKey)
+		bool AxisLabel(int axis, int colorAxis, const char* name, float width, bool resettable, std::string_view probeKey)
 		{
 			const UI::ThemeColors& colors = UI::GetThemeColors();
 			const float height = ImGui::GetFrameHeight();
@@ -624,7 +625,7 @@ namespace Strata
 			const ImVec2 min = ImGui::GetItemRectMin();
 			const ImVec2 max = ImGui::GetItemRectMax();
 			ImDrawList* drawList = ImGui::GetWindowDrawList();
-			const ImVec4 color = GetAxisColor(axis);
+			const ImVec4 color = GetAxisColor(colorAxis);
 			drawList->AddRectFilled(min, max, ImGui::GetColorU32(UI::WithAlpha(color, hovered ? 1.0f : 0.82f)), ImGui::GetStyle().FrameRounding,
 				ImDrawFlags_RoundCornersLeft);
 			UI::PushFont(UI::EditorFont::SemiBold, UI::TextSize::Caption);
@@ -671,8 +672,9 @@ namespace Strata
 				if (axis > 0 && !stacked)
 					ImGui::SameLine(0.0f, gap);
 				const bool mixed = options.MixedComponents[static_cast<size_t>(axis)];
+				const int colorAxis = names == c_HorizontalAxisNames && axis == 1 ? 2 : axis;
 				// Reset: also when the value shown is the default already but other entities' values differ.
-				if (AxisLabel(axis, names[axis], labelWidth, defaults != nullptr, options.ProbeKey) && (values[axis] != defaults[axis] || mixed))
+				if (AxisLabel(axis, colorAxis, names[axis], labelWidth, defaults != nullptr, options.ProbeKey) && (values[axis] != defaults[axis] || mixed))
 				{
 					values[axis] = defaults[axis];
 					result.Changed = true;
@@ -1398,7 +1400,9 @@ namespace Strata
 				}
 				const float min = property.HasRange() ? property.Min : -FLT_MAX;
 				const float max = property.HasRange() ? property.Max : FLT_MAX;
-				result = DrawAxisFields(components, count, c_AxisNames, ImGui::GetContentRegionAvail().x, GetSpeed(property, 0.05f), min, max, options, defaults);
+				const bool horizontal = count == 2 && HasFlag(property.Flags, PropertyFlags::HorizontalAxes);
+				result = DrawAxisFields(components, count, horizontal ? c_HorizontalAxisNames : c_AxisNames, ImGui::GetContentRegionAvail().x,
+					GetSpeed(property, 0.05f), min, max, options, defaults);
 				continuous = true;
 				break;
 			}

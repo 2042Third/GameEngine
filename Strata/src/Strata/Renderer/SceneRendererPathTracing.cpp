@@ -4,6 +4,7 @@
 #include "Strata/Math/AABB.h"
 #include "Strata/Renderer/GraphicsDevice.h"
 #include "Strata/Renderer/PathTracing.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/PostProcessMath.h"
 #include "Strata/Renderer/RayTracingCharacters.h"
 #include "Strata/Renderer/RayTracingScene.h"
@@ -134,11 +135,11 @@ namespace Strata
 				nvrhi::BindingLayoutItem::ConstantBuffer(6),        // ... and constants
 				nvrhi::BindingLayoutItem::PushConstants(5, sizeof(PathTraceParameters))
 			};
-			m_PathTraceLayout = m_Device->createBindingLayout(layout);
+			m_PathTraceLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 			nvrhi::BindingLayoutDesc showLayout;
 			showLayout.visibility = nvrhi::ShaderType::Pixel;
 			showLayout.bindings = { nvrhi::BindingLayoutItem::Texture_SRV(0), nvrhi::BindingLayoutItem::PushConstants(0, sizeof(float)) };
-			m_PathShowLayout = m_Device->createBindingLayout(showLayout);
+			m_PathShowLayout = Renderer::GetPipelines().GetBindingLayout(showLayout);
 		}
 		if (!m_PathTracePipeline)
 		{
@@ -147,7 +148,7 @@ namespace Strata
 			m_PathShowPixelShader = Renderer::GetShaderLibrary().Get("RayTracing/ShowPathTrace.frag");
 			ST_CORE_VERIFY(desc.CS && m_PathShowPixelShader, "SceneRenderer: the path-traced view's shaders are missing");
 			desc.bindingLayouts = { m_SceneBindingLayout, Renderer::GetBindlessTextures().GetLayout(), m_RayTracingPrograms->Layout, m_PathTraceLayout };
-			m_PathTracePipeline = m_Device->createComputePipeline(desc);
+			m_PathTracePipeline = Renderer::GetPipelines().GetComputePipeline(desc);
 			if (!m_PathTracePipeline)
 			{
 				outError = "failed to create the path-traced view's pipeline (see the previous error)";

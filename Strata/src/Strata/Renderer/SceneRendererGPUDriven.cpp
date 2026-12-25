@@ -4,6 +4,7 @@
 #include "Strata/Core/Assert.h"
 #include "Strata/Renderer/BindlessTextureTable.h"
 #include "Strata/Renderer/Mesh.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
 #include "Strata/Renderer/Renderer.h"
@@ -238,7 +239,7 @@ namespace Strata
 			// The pass (counting or writing): a slot no constant buffer of the layout uses.
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(uint32_t))
 		};
-		m_CullBindingLayout = m_Device->createBindingLayout(layout);
+		m_CullBindingLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 		auto createPipeline = [&](const char* name) -> nvrhi::ComputePipelineHandle
 		{
 			nvrhi::ComputePipelineDesc desc;
@@ -246,7 +247,7 @@ namespace Strata
 			desc.bindingLayouts = { m_CullBindingLayout };
 			if (!desc.CS || !m_CullBindingLayout)
 				return nullptr;
-			return m_Device->createComputePipeline(desc);
+			return Renderer::GetPipelines().GetComputePipeline(desc);
 		};
 		m_CullViewPipeline = createPipeline("Scene/Cull.comp");
 		m_CullShadowPipeline = createPipeline("Scene/CullShadow.comp");
@@ -263,14 +264,14 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_UAV(0),
 			nvrhi::BindingLayoutItem::PushConstants(0, sizeof(DepthPyramidParameters))
 		};
-		m_DepthPyramidLayout = m_Device->createBindingLayout(pyramidLayout);
+		m_DepthPyramidLayout = Renderer::GetPipelines().GetBindingLayout(pyramidLayout);
 		nvrhi::ComputePipelineDesc pyramidDesc;
 		pyramidDesc.CS = shaders.Get("Scene/HZBBuild.comp");
 		pyramidDesc.bindingLayouts = { m_DepthPyramidLayout };
-		m_DepthPyramidPipeline = pyramidDesc.CS && m_DepthPyramidLayout ? m_Device->createComputePipeline(pyramidDesc) : nullptr;
+		m_DepthPyramidPipeline = pyramidDesc.CS && m_DepthPyramidLayout ? Renderer::GetPipelines().GetComputePipeline(pyramidDesc) : nullptr;
 		// The cascades' pyramids: layers of array textures.
 		pyramidDesc.CS = shaders.Get("Scene/HZBBuildArray.comp");
-		m_ShadowPyramidPipeline = pyramidDesc.CS && m_DepthPyramidLayout ? m_Device->createComputePipeline(pyramidDesc) : nullptr;
+		m_ShadowPyramidPipeline = pyramidDesc.CS && m_DepthPyramidLayout ? Renderer::GetPipelines().GetComputePipeline(pyramidDesc) : nullptr;
 		nvrhi::SamplerDesc pyramidSampler;
 		pyramidSampler.setAllAddressModes(nvrhi::SamplerAddressMode::Clamp);
 		if (Renderer::GetGraphicsDevice().GetInfo().SupportsSamplerMinMax)
@@ -360,7 +361,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(2),
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(6)
 		};
-		m_LightCullLayout = m_Device->createBindingLayout(cullLayout);
+		m_LightCullLayout = Renderer::GetPipelines().GetBindingLayout(cullLayout);
 		nvrhi::BindingLayoutDesc compactLayout;
 		compactLayout.visibility = nvrhi::ShaderType::Compute;
 		compactLayout.bindings = {
@@ -376,7 +377,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(6),
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(7)  // The lights' faces (RenderData::LightShape)
 		};
-		m_LightCompactLayout = m_Device->createBindingLayout(compactLayout);
+		m_LightCompactLayout = Renderer::GetPipelines().GetBindingLayout(compactLayout);
 		auto createPipeline = [&](const char* name, nvrhi::IBindingLayout* layout) -> nvrhi::ComputePipelineHandle
 		{
 			nvrhi::ComputePipelineDesc desc;
@@ -384,7 +385,7 @@ namespace Strata
 			desc.bindingLayouts = { layout };
 			if (!desc.CS || !layout)
 				return nullptr;
-			return m_Device->createComputePipeline(desc);
+			return Renderer::GetPipelines().GetComputePipeline(desc);
 		};
 		m_LightCullPipeline = createPipeline("Scene/LightCull.comp", m_LightCullLayout);
 		m_LightCompactPipeline = createPipeline("Scene/LightCompact.comp", m_LightCompactLayout);
@@ -457,7 +458,7 @@ namespace Strata
 		UploadLightShadowSlots(commandList);
 		RenderData::LightCullParameters parameters;
 		// The view in camera-relative space, as the light records are tested (their positions minus the camera's).
-		const Frustum relativeFrustum(camera.Projection * GetRelativeView(camera));
+		const Frustum relativeFrustum = GetRelativeCullFrustum(camera);
 		for (size_t plane = 0; plane < 6; plane++)
 			parameters.Planes[plane] = relativeFrustum.GetPlanes()[plane];
 		parameters.RecordCount = m_GPULightRecords;
@@ -730,7 +731,7 @@ namespace Strata
 		// The view in camera-relative space (the shaders' and the culling's: precision does not depend on the distance from the
 		// origin).
 		const glm::mat4 relativeViewProjection = camera.Projection * GetRelativeView(camera);
-		const Frustum relativeFrustum(relativeViewProjection);
+		const Frustum relativeFrustum = GetRelativeCullFrustum(camera);
 		for (size_t plane = 0; plane < 6; plane++)
 			constants.Planes[plane] = relativeFrustum.GetPlanes()[plane];
 		constants.CameraPosition = glm::vec4(camera.Position, camera.Orthographic ? 1.0f : 0.0f);

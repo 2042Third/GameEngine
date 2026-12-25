@@ -129,8 +129,11 @@ namespace Strata
 			// x: what a capture turned off (c_Capture* bits: SceneRendererSpecification's SpecularEnergyCompensation and
 			// HorizonFade); 0 in every other frame
 			glm::uvec4 CaptureSwitches;
+			// The plane a mirrored view starts at (SceneRenderOptions::ClipPlane), camera-relative: xyz its unit normal, w the camera's
+			// signed distance from it. Read by the ST_CLIP_PLANE vertex shaders alone; 0 in every other frame.
+			glm::vec4 ClipPlane;
 		};
-		static_assert(sizeof(FrameConstants) == 8 * 64 + 28 * 16);
+		static_assert(sizeof(FrameConstants) == 8 * 64 + 29 * 16);
 		// FrameConstants::CaptureSwitches.x (Include/Scene.slang's ST_CAPTURE_*).
 		constexpr uint32_t c_CaptureNoSpecularEnergy = 1u;
 		constexpr uint32_t c_CaptureNoHorizonFade = 2u;
@@ -1311,24 +1314,27 @@ namespace Strata
 		{
 			glm::vec4 FieldOrigin;        // xyz: the field's minimum corner, camera-relative (cascade 0's probe i at + (i + 0.5) spacings); w: s0
 			glm::vec4 FieldSize;          // xyz: cascade 0's probes per axis; w: 1 when the field is used this frame (ran, not pending)
-			glm::vec4 FieldFade;          // xyz: the half extents around the camera where the field's weight reaches 0 (m); w: the fade (m)
+			glm::vec4 FieldFade;          // xyz: the half extents around FieldCenter where the field's weight reaches 0 (m); w: the fade (m)
 			glm::vec4 VoxelOrigin[3];     // Levels 0-2: xyz the window's minimum corner, camera-relative (m); w: the voxel size, 0 when not valid
 			glm::ivec4 VoxelTexel[3];     // xyz: the minimum corner's texel
 			glm::ivec4 VoxelValidMinimum[3]; // xyz: the valid box's first voxel, relative to the window's minimum corner
 			glm::ivec4 VoxelValidMaximum[3]; // xyz: one past its last voxel
 			glm::vec4 VoxelDimensions;    // xyz: voxels per axis; w: 1 when drawn points in gaps the voxels close take the gap's light (GlobalIlluminationSettings::GapLight)
 			glm::ivec4 FieldTexel;        // xyz: the field's textures hold probe i at texel (i + FieldTexel) mod the grid (toroidal); w: 1 when drawn points take the never-black floor (GlobalIlluminationSettings::NeverBlack)
+			// xyz: the camera the field follows, camera-relative: 0, but in a mirrored view, which is lit by the field of the view it
+			// belongs to (SceneRenderer::MoveField); w unused
+			glm::vec4 FieldCenter;
 			// The near probes (GlobalIlluminationLayout::NearProbes), which the gather reads where they reach and the field beyond:
 			glm::vec4 NearOrigin;         // xyz: their grid's minimum corner, camera-relative (near probe i at + (i + 0.5) spacings); w: their spacing
 			glm::vec4 NearSize;           // xyz: the near probes per axis; w: 1 when they are used this frame (updated, not pending)
-			// xyz: the half extents of the box around their reach's center (NearBias.z) where their weight reaches 0 (m); w: the fade (m)
+			// xyz: the half extents of the box around their reach's center (NearBias.z above FieldCenter) where their weight reaches 0 (m); w: the fade (m)
 			glm::vec4 NearFade;
 			glm::ivec4 NearTexel;         // xyz: their textures hold near probe i at texel (i + NearTexel) mod the grid (toroidal); w unused
 			// x: the lookup point's move along the normal, y: the visibility point's toward the viewer (m); z: the height of their reach's
-			// center above the camera (level 0's window's center: below it, GlobalIlluminationLayout::NearProbes::Center); w unused
+			// center above FieldCenter (level 0's window's center: below it, GlobalIlluminationLayout::NearProbes::Center); w unused
 			glm::vec4 NearBias;
 		};
-		static_assert(sizeof(GIFieldConstants) == 352);
+		static_assert(sizeof(GIFieldConstants) == 368);
 
 		// The voxelizer's push constants (b2; Include/Voxelize.slang): a batch of VoxelFrame.
 		struct VoxelPassParameters

@@ -19,9 +19,11 @@
 	#include "Strata/VFX/ParticleWorld.h"
 #endif
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -279,6 +281,66 @@ TEST_SUITE("GPU.FeatureTest")
 	}
 
 #if ST_WITH_VFX
+	TEST_CASE("The Feature Mirror shows the feature scene: its meshes, glass, decals, lights, text and sky")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!gpu.GetDevice().GetInfo().SupportsClipDistance)
+		{
+			MESSAGE("skipped: the device has no clip distances");
+			return;
+		}
+		FeatureProject project;
+		LoadAllAssets(*project.GetAssetManager());
+		const Ref<Scene> scene = project.LoadStartScene();
+		const Entity mirror = scene->FindEntityByName("Feature Mirror");
+		REQUIRE(mirror.IsValid());
+		scene->UpdateWorldTransforms();
+		// From three meters before it, a little aside.
+		const glm::mat4& world = mirror.GetComponent<WorldTransformComponent>().Matrix;
+		const glm::vec3 center(world[3]);
+		const glm::vec3 normal = glm::normalize(glm::cross(glm::vec3(world[2]), glm::vec3(world[0])));
+		const SceneCamera camera = LookAt(center + normal * 3.0f + glm::normalize(glm::vec3(world[0])) * 0.8f, center,
+			static_cast<float>(c_Width) / static_cast<float>(c_Height));
+		SceneRendererSpecification specification;
+		specification.MaxPlanarReflections = 1; // No program asks for a mirror yet
+		specification.SpreadLightingUpdates = false;
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(c_Width, c_Height);
+		renderer.SetQuality(RendererQuality::GetProjectQuality());
+		for (uint32_t frame = 0; frame < 4; frame++)
+		{
+			project.GetAssetManager()->Update();
+			REQUIRE(renderer.Render(*scene, camera));
+			REQUIRE(renderer.GetStats().PlanarReflections == 1);
+		}
+		const PlanarReflection& reflection = renderer.GetPlanarReflections().front();
+		CHECK(reflection.Entity == mirror.GetHandle());
+		CHECK(reflection.State == PlanarReflectionOrder::State::Drawn);
+		SceneRenderer* mirrored = renderer.FindPlanarRenderer(mirror.GetHandle());
+		REQUIRE(mirrored);
+		CHECK(mirrored->GetStats().EnvironmentLighting);
+		CHECK(mirrored->GetStats().HeightFog);
+		CHECK(GetDrawnCounts(*mirrored).Instances > 0);
+		// Something other than one color.
+		ReadbackImage picture;
+		REQUIRE(Renderer::ReadTexture(reflection.Color, picture));
+		float darkest = std::numeric_limits<float>::max();
+		float brightest = 0.0f;
+		for (uint32_t y = 0; y < picture.Height; y++)
+		{
+			for (uint32_t x = 0; x < picture.Width; x++)
+			{
+				const float green = ReadHalfTexel(picture, x, y).y;
+				REQUIRE(std::isfinite(green));
+				darkest = std::min(darkest, green);
+				brightest = std::max(brightest, green);
+			}
+		}
+		CHECK(brightest > 1.5f * darkest);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("The running feature scene simulates its effects on the GPU and draws them, its colliders gathered for them, its light lit")
 	{
 		GPUContext gpu;

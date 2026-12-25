@@ -9,6 +9,7 @@
 #include "Strata/Renderer/BindlessTextureTable.h"
 #include "Strata/Renderer/BufferReadback.h"
 #include "Strata/Renderer/GPUProfiler.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/SceneRenderer.h"
 #include "Strata/Renderer/ShaderLibrary.h"
@@ -156,13 +157,13 @@ namespace Strata
 		for (uint32_t slot = 0; slot < 5; slot++)
 			compactLayout.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(slot));
 		compactLayout.bindings.push_back(nvrhi::BindingLayoutItem::PushConstants(1, sizeof(CompactParameters)));
-		m_CompactLayout = m_Device->createBindingLayout(compactLayout);
+		m_CompactLayout = Renderer::GetPipelines().GetBindingLayout(compactLayout);
 		nvrhi::BindingLayoutDesc lightLayout = viewItems();
 		lightLayout.visibility = nvrhi::ShaderType::Compute;
 		lightLayout.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(c_ItemsRegister));
 		lightLayout.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(c_ArgumentsRegister));
 		lightLayout.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(5));
-		m_LightLayout = m_Device->createBindingLayout(lightLayout);
+		m_LightLayout = Renderer::GetPipelines().GetBindingLayout(lightLayout);
 		nvrhi::BindingLayoutDesc drawLayout = viewItems();
 		drawLayout.visibility = nvrhi::ShaderType::Vertex | nvrhi::ShaderType::Pixel;
 		drawLayout.bindings.push_back(nvrhi::BindingLayoutItem::Texture_SRV(c_DepthRegister));
@@ -170,7 +171,7 @@ namespace Strata
 		drawLayout.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(c_SortedItemsRegister));
 		drawLayout.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(c_LightingRegister));
 		drawLayout.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(c_ExposureRegister));
-		m_DrawLayout = m_Device->createBindingLayout(drawLayout);
+		m_DrawLayout = Renderer::GetPipelines().GetBindingLayout(drawLayout);
 
 		m_VertexShader = shaders.Get("VFX/Particle.vert");
 		m_PixelShader = shaders.Get("VFX/Particle.frag");
@@ -264,6 +265,14 @@ namespace Strata
 		m_Drawing = false;
 		m_Stats = {};
 		PollReadbacks();
+		// A mirrored view may first see an effect long after the view it belongs to did: its pipeline is compiled on a worker
+		// from its first frame on, not in the frame that draws with it.
+		if (m_Valid && frame.ClipPlane && frame.TranslucentFramebuffer && frame.SceneBindingLayout && !m_ClippedPipelineAsked)
+		{
+			m_ClippedPipelineAsked = true;
+			if (const std::optional<nvrhi::GraphicsPipelineDesc> desc = DescribeDrawPipeline(frame))
+				Renderer::GetPipelines().PrepareGraphicsPipeline(*desc, frame.TranslucentFramebuffer->getFramebufferInfo());
+		}
 		if (!m_Valid || !frame.EffectScene)
 		{
 			m_SceneGPU = nullptr;
@@ -301,6 +310,9 @@ namespace Strata
 			const float length = glm::length(glm::vec3(plane));
 			plane = length > 0.0f ? plane / length : glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
 		}
+		// A view that starts at a plane sees nothing behind it (as Frustum::ReplaceNearPlane).
+		if (frame.ClipPlane)
+			planes.back() = *frame.ClipPlane;
 		const float projectionScale = std::abs(frame.Projection[1][1]) * 0.5f * static_cast<float>(frame.ViewportSize.y);
 
 		// The instances: origins and drawn poses relative to the camera (subtracted in double), drawn when their bounds are in
@@ -529,7 +541,7 @@ namespace Strata
 				nvrhi::ComputePipelineDesc desc;
 				desc.CS = shaders.Get(name);
 				desc.bindingLayouts = { m_SceneLayout, m_Frame.BindlessLayout, layout };
-				return desc.CS ? m_Device->createComputePipeline(desc) : nullptr;
+				return desc.CS ? Renderer::GetPipelines().GetComputePipeline(desc) : nullptr;
 			};
 			m_CountPipeline = makePipeline("VFX/CompactCount.comp", m_CompactLayout);
 			m_ScanPipeline = makePipeline("VFX/CompactScan.comp", m_CompactLayout);
@@ -631,8 +643,25 @@ namespace Strata
 	nvrhi::IGraphicsPipeline* ParticleRenderer::GetDrawPipeline(nvrhi::IFramebuffer* framebuffer)
 	{
 		const nvrhi::FramebufferInfo& info = framebuffer->getFramebufferInfo();
-		if (m_DrawPipeline && m_DrawPipelineInfo == info)
+		const bool clipped = m_Frame.ClipPlane.has_value();
+		if (m_DrawPipeline && m_DrawPipelineInfo == info && m_DrawPipelineClipped == clipped)
 			return m_DrawPipeline;
+		const std::optional<nvrhi::GraphicsPipelineDesc> desc = DescribeDrawPipeline(m_Frame);
+		if (!desc)
+			return nullptr;
+		m_DrawPipeline = Renderer::GetPipelines().GetGraphicsPipeline(*desc, info);
+		m_DrawPipelineInfo = info;
+		m_DrawPipelineClipped = clipped;
+		return m_DrawPipeline;
+	}
+
+	std::optional<nvrhi::GraphicsPipelineDesc> ParticleRenderer::DescribeDrawPipeline(const SceneEffectFrame& frame)
+	{
+		const bool clipped = frame.ClipPlane.has_value();
+		if (clipped && !m_ClippedVertexShader)
+			m_ClippedVertexShader = Renderer::GetShaderLibrary().Get("VFX/ParticleClipped.vert");
+		if (clipped && !m_ClippedVertexShader)
+			return std::nullopt; // Logged; particles would show from behind the plane
 		// Premultiplied: (color * a, a * (1 - blend)) over ONE, ONE_MINUS_SRC_ALPHA. The target's alpha takes the transmittance
 		// through what covers it, as the blended submeshes leave it (temporal anti-aliasing reads it as coverage).
 		nvrhi::BlendState::RenderTarget blend;
@@ -653,16 +682,14 @@ namespace Strata
 			.setColorWriteMask(nvrhi::ColorMask::Red);
 		nvrhi::GraphicsPipelineDesc desc;
 		desc.primType = nvrhi::PrimitiveType::TriangleList;
-		desc.VS = m_VertexShader;
+		desc.VS = clipped ? m_ClippedVertexShader : m_VertexShader;
 		desc.PS = m_PixelShader;
-		desc.bindingLayouts = { m_SceneLayout, m_Frame.BindlessLayout, m_DrawLayout };
+		desc.bindingLayouts = { frame.SceneBindingLayout, frame.BindlessLayout, m_DrawLayout };
 		desc.renderState.rasterState.setCullNone();
 		desc.renderState.blendState.setRenderTarget(0, blend);
 		desc.renderState.blendState.setRenderTarget(1, reactive);
 		desc.renderState.depthStencilState.setDepthTestEnable(true).setDepthWriteEnable(false).setDepthFunc(nvrhi::ComparisonFunc::GreaterOrEqual);
-		m_DrawPipeline = m_Device->createGraphicsPipeline(desc, info);
-		m_DrawPipelineInfo = info;
-		return m_DrawPipeline;
+		return desc;
 	}
 
 	void ParticleRenderer::DrawTranslucent(nvrhi::ICommandList* commandList, nvrhi::IFramebuffer* framebuffer)

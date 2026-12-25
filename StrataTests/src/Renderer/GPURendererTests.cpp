@@ -205,7 +205,7 @@ TEST_SUITE("GPU.Renderer")
 		CHECK((buffer->getGpuVirtualAddress() != 0) == info.SupportsRayQuery);
 		VkPhysicalDeviceFeatures features = {};
 		VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceFeatures(gpu.GetNvrhiDevice()->getNativeObject(nvrhi::ObjectTypes::VK_PhysicalDevice), &features);
-		CHECK(info.SupportsClipDistance == (features.shaderClipDistance == VK_TRUE));
+		CHECK(info.SupportsClipDistance == (features.shaderClipDistance == VK_TRUE && Tests::GPUContext::AreClipDistancesWanted()));
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -225,6 +225,22 @@ TEST_SUITE("GPU.Renderer")
 		CHECK(result.Output.find("Graphics device created (errors: 0)") != std::string::npos);
 		CHECK(result.Output.find("Ray queries: Ray tracing is switched off: start without --no-ray-tracing") != std::string::npos);
 		CHECK(result.Output.find("Buffer addresses: no") != std::string::npos);
+	}
+
+	TEST_CASE("--no-clip-distances makes the device without clip distances, and without errors")
+	{
+		ProcessSpecification specification;
+		specification.Executable = Tests::GetTestExecutablePath();
+		specification.Arguments = { "--strata-test-helper=create-graphics-device", "--validation", "--no-clip-distances" };
+		specification.Output = ProcessOutputMode::CaptureSeparate;
+		const Process::RunResult result = Process::Run(specification, std::chrono::seconds(60));
+		REQUIRE_MESSAGE(result.Started, result.Error);
+		REQUIRE_FALSE(result.TimedOut);
+		INFO(result.Output);
+		INFO(result.ErrorOutput);
+		CHECK(result.ExitCode == 0);
+		CHECK(result.Output.find("Graphics device created (errors: 0)") != std::string::npos);
+		CHECK(result.Output.find("Clip distances: no") != std::string::npos);
 	}
 
 	TEST_CASE("A second graphics device can be created and destroyed")

@@ -2,6 +2,7 @@
 #include "Strata/Renderer/SceneRenderer.h"
 
 #include "Strata/Core/Assert.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/SceneRenderData.h"
@@ -53,7 +54,7 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_UAV(0),
 				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::ScreenReflectionParameters))
 			};
-			m_ScreenReflectionLayout = m_Device->createBindingLayout(layout);
+			m_ScreenReflectionLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 			ShaderLibrary& shaders = Renderer::GetShaderLibrary();
 			nvrhi::ComputePipelineDesc desc;
 			desc.CS = shaders.Get("Effects/ScreenSpaceReflections.comp");
@@ -63,11 +64,11 @@ namespace Strata
 				: "Scene/DepthPrepassNoEntityIDsSurfaceLightSurfaces.frag");
 			ST_CORE_VERIFY(desc.CS && m_ScreenReflectionLayout && m_PrepassSurfacePixelShader && m_PrepassSurfaceAreaPixelShader,
 				"SceneRenderer: the screen-space reflection shaders are missing");
-			m_ScreenReflectionPipeline = m_Device->createComputePipeline(desc);
+			m_ScreenReflectionPipeline = Renderer::GetPipelines().GetComputePipeline(desc);
 			nvrhi::ComputePipelineDesc lightSurfaceDesc = desc;
 			lightSurfaceDesc.CS = shaders.Get("Effects/ScreenSpaceReflectionsLightSurfaces.comp");
 			ST_CORE_VERIFY(lightSurfaceDesc.CS, "SceneRenderer: the screen-space reflection shaders are missing");
-			m_ScreenReflectionLightSurfacePipeline = m_Device->createComputePipeline(lightSurfaceDesc);
+			m_ScreenReflectionLightSurfacePipeline = Renderer::GetPipelines().GetComputePipeline(lightSurfaceDesc);
 			ST_CORE_VERIFY(m_ScreenReflectionPipeline && m_ScreenReflectionLightSurfacePipeline,
 				"SceneRenderer: failed to create the screen-space reflection pipelines");
 		}
@@ -181,7 +182,7 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_UAV(0),
 				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::SpatialReflectionParameters))
 			};
-			m_SpatialReflectionLayout = m_Device->createBindingLayout(traceLayout);
+			m_SpatialReflectionLayout = Renderer::GetPipelines().GetBindingLayout(traceLayout);
 			nvrhi::BindingLayoutDesc resolveLayout;
 			resolveLayout.visibility = nvrhi::ShaderType::Compute;
 			resolveLayout.bindings = {
@@ -192,17 +193,17 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_SRV(26),
 				nvrhi::BindingLayoutItem::Texture_UAV(0)
 			};
-			m_ReflectionResolveLayout = m_Device->createBindingLayout(resolveLayout);
+			m_ReflectionResolveLayout = Renderer::GetPipelines().GetBindingLayout(resolveLayout);
 			nvrhi::ShaderHandle traceShader = shaders.Get("Effects/ScreenSpaceReflectionsSpatial.comp");
 			nvrhi::ShaderHandle lightSurfaceTraceShader = shaders.Get("Effects/ScreenSpaceReflectionsSpatialLightSurfaces.comp");
 			nvrhi::ShaderHandle resolveShader = shaders.Get("Effects/ReflectionResolve.comp");
 			ST_CORE_VERIFY(traceShader && lightSurfaceTraceShader && resolveShader && m_SpatialReflectionLayout && m_ReflectionResolveLayout,
 				"SceneRenderer: the spatial screen-space reflection shaders are missing");
-			m_ReflectionResolvePipeline = m_Device->createComputePipeline(nvrhi::ComputePipelineDesc().setComputeShader(resolveShader)
+			m_ReflectionResolvePipeline = Renderer::GetPipelines().GetComputePipeline(nvrhi::ComputePipelineDesc().setComputeShader(resolveShader)
 				.addBindingLayout(m_ReflectionResolveLayout));
-			m_SpatialReflectionPipeline = m_Device->createComputePipeline(nvrhi::ComputePipelineDesc().setComputeShader(traceShader)
+			m_SpatialReflectionPipeline = Renderer::GetPipelines().GetComputePipeline(nvrhi::ComputePipelineDesc().setComputeShader(traceShader)
 				.addBindingLayout(m_SpatialReflectionLayout));
-			m_SpatialReflectionLightSurfacePipeline = m_Device->createComputePipeline(nvrhi::ComputePipelineDesc()
+			m_SpatialReflectionLightSurfacePipeline = Renderer::GetPipelines().GetComputePipeline(nvrhi::ComputePipelineDesc()
 				.setComputeShader(lightSurfaceTraceShader).addBindingLayout(m_SpatialReflectionLayout));
 			ST_CORE_VERIFY(m_ReflectionResolvePipeline && m_SpatialReflectionPipeline && m_SpatialReflectionLightSurfacePipeline,
 				"SceneRenderer: failed to create the spatial screen-space reflection pipelines");

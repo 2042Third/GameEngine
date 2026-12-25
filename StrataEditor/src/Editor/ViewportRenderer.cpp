@@ -131,6 +131,9 @@ namespace Strata
 		// Decals' boxes and arrows for the selection, icons for the others (a level's many decals would cover it in boxes).
 		gizmos.AllDecals = false;
 		gizmos.DecalEntities = outlined;
+		// Mirrors' outlines always, the way they mirror for the selection.
+		gizmos.AllPlaneArrows = false;
+		gizmos.PlaneEntities = outlined;
 		return gizmos;
 	}
 

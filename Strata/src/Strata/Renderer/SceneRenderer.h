@@ -13,6 +13,7 @@
 #include "Strata/Renderer/GPUProfiler.h"
 #include "Strata/Renderer/GPUSceneData.h"
 #include "Strata/Renderer/PathTracing.h"
+#include "Strata/Renderer/PlanarReflectionOrder.h"
 #include "Strata/Renderer/PostProcessMath.h"
 #include "Strata/Renderer/ProxyVisibility.h"
 #include "Strata/Renderer/RayTracingScene.h"
@@ -138,6 +139,13 @@ namespace Strata
 		float LODThreshold = 0.5f;   // SceneRendererSpecification::LODThreshold: submeshes whose levels have no errors halve by it
 		float ErrorThreshold = 0.0f; // LODSelection::GetErrorThreshold: the largest screen fraction times relative error drawn
 		float ViewportHeight = 0.0f; // In pixels (LODSelection::GetErrorPixels)
+	};
+
+	// A plane a frame starts at (SceneRenderOptions::ClipPlane): only what lies on the side its normal points to is drawn.
+	struct SceneClipPlane
+	{
+		glm::dvec3 Point = glm::dvec3(0.0);               // A world position on it
+		glm::vec3 Normal = glm::vec3(0.0f, 1.0f, 0.0f); // Any length but 0
 	};
 
 	struct SceneRendererSpecification
@@ -337,12 +345,29 @@ namespace Strata
 		// first frame is complete).
 		GlobalIlluminationSettings GlobalIllumination;
 
+		// Planar reflections (PlanarReflectionComponent; DeveloperGuide "Planar reflections"): a frame draws at most this many of the
+		// scene's planes, the most important in view (PlanarReflectionOrder), each as one more view of the scene by a renderer of its
+		// own (ForReflection), PlanarReflectionScale of the viewport's size each way. 0: none, and a frame costs nothing for them.
+		uint32_t MaxPlanarReflections = 0;
+		float PlanarReflectionScale = 0.5f;
+		static constexpr uint32_t c_MaxPlanarReflections = 4;
+
+		// Every frame asks for its HDR image alone (SceneRenderOptions::HDROutput): the targets of what follows it (bloom, tone
+		// mapping) are not made, and a frame that asks for more is refused.
+		bool HDROutputOnly = false;
+
 		// The editor's renderers of fixed purpose, whose quality is their own (Custom; they never follow the project's):
 		// Thumbnails draws asset thumbnails and previews (one 1024-texel cascade, every shadow view in the frame into a
 		// 2048 atlas, no fades or temporal anti-aliasing); ProbeBake draws a reflection probe bake's views at Strata
 		// 0.6.0's values, so that a bake's result never depends on a person's settings.
 		static SceneRendererSpecification ForThumbnails();
 		static SceneRendererSpecification ForBake();
+		// The renderer of a view's planar reflections: the view's specification without what a mirrored picture does not need (entity
+		// IDs, a history of its own, planes of its own, GI of its own: the view lends it its field) and with coarser shadows,
+		// occlusion and levels of detail. It follows the view's quality.
+		static SceneRendererSpecification ForReflection(const SceneRendererSpecification& view);
+		// The quality of such a view of `scale` of the viewport's size each way, from the view's own.
+		static RendererQualitySettings GetReflectionQuality(const RendererQualitySettings& view, float scale);
 	};
 
 	// A material the last frame drew, for streaming its textures at the resolution the screen needs.
@@ -533,6 +558,13 @@ namespace Strata
 		// wrong place (lookdev.patch). (The procedural sky's disk is part of its environment cube, as for every surface's image
 		// light, and surfaces keep the image light's specular.)
 		bool ProbeCapture = false;
+		// The frame starts at this plane: surfaces, transparent ones and particles are cut off behind it, exactly, and what lies
+		// behind it is culled, while the lights there and the shadows cast from there stay (a mirrored view's scene: what stands
+		// behind the mirror must not show in it). World-space text and canvases, which a frame with HDROutput does not draw, are not
+		// cut. Needs GraphicsDeviceInfo::SupportsClipDistance: on a device without it Render fails.
+		std::optional<SceneClipPlane> ClipPlane;
+		// The modules' effects (particles) are drawn. Off, no effect pass runs in the frame, as in a ProbeCapture.
+		bool DrawEffects = true;
 		// Probes shown with these captures instead of their own (a probe without a Capture of its own too); the span must stay
 		// valid during Render.
 		std::span<const ReflectionProbeCaptureOverride> ReflectionProbeCaptures;
@@ -636,6 +668,30 @@ namespace Strata
 		PathTracingOptions PathTracing;
 	};
 
+	// One of the scene's planar reflections as a renderer's latest frame saw it (SceneRenderer::GetPlanarReflections).
+	struct PlanarReflection
+	{
+		entt::entity Entity = entt::null;
+		PlanarReflectionOrder::State State = PlanarReflectionOrder::State::OutsideView;
+		PlanarReflectionOrder::Plane Plane;
+		float Coverage = 0.0f; // Share of the screen it covers
+		// How much of the reflection shows: 1, falling to 0 toward the component's MaxDistance and, by time, in the plane that loses
+		// its place to another; one that was seen without its reflection rises from 0 (SceneRenderer::c_PlanarFadeSeconds, where
+		// lighting updates spread over frames; a camera cut shows every plane as it stays).
+		float Fade = 0.0f;
+		double Distance = 0.0; // Meters from the camera to its nearest point
+		// Drawn planes: the camera that saw the reflection and what it saw, in Size texels: luminance in nits times the frame's
+		// pre-exposure (RGBA16F) and depth (reversed-Z). A point the plane shows at (u, v) of Camera's view of the scene (without the
+		// frame's own jitter) lies at (1 - u, v) + Jitter / Size of them: in frames temporal anti-aliasing resolves the picture is
+		// jittered too, by Jitter of its own texels (+y down), so that the history gathers what a single picture this small cannot
+		// hold. The textures are valid until the renderer's next frame.
+		SceneCamera Camera;
+		glm::vec2 Jitter = glm::vec2(0.0f);
+		glm::uvec2 Size = glm::uvec2(0);
+		nvrhi::ITexture* Color = nullptr;
+		nvrhi::ITexture* Depth = nullptr;
+	};
+
 	struct SceneRendererStats
 	{
 		static constexpr size_t c_LODStatCount = 8;
@@ -663,6 +719,10 @@ namespace Strata
 		// The frame's cascades were occlusion culled (SceneRendererSpecification::OcclusionCulling, while it pays); never in a frame
 		// that kept every cascade.
 		bool ShadowOcclusionCulled = false;
+		uint32_t PlanarReflections = 0; // Planes drawn for the frame, each a view of the scene (their own draws are not counted here)
+		uint32_t PlanarReflectionsFading = 0; // Of those, planes whose Fade still changes by time: the image is not what it settles at
+		uint32_t PlanarViews = 0;             // Renderers kept for planes, in view or not
+		uint32_t RetiredPlanarViews = 0;      // Those of planes that went, until the GPU has finished with them
 		uint32_t DrawCalls = 0;       // Draw calls of the forward passes (opaque and transparent)
 		uint32_t OpaqueDrawCalls = 0; // Of those, opaque batches: also the draw calls of the depth prepass
 		uint32_t ShadowDrawCalls = 0; // Draw calls into the shadow cascades
@@ -1285,6 +1345,16 @@ namespace Strata
 		// it draws use these.
 		LODCriteria GetLODCriteria() const;
 		const SceneRendererStats& GetStats() const { return m_Stats; }
+		// The active planar reflections of the scene of the latest frame, drawn or not and why (empty where the specification asks for
+		// none).
+		std::span<const PlanarReflection> GetPlanarReflections() const { return m_PlanarReflections; }
+		// Whether what the scene's planes need is made: one that comes into view is drawn in its first frame. True without planes.
+		bool ArePlanarReflectionsReady() const { return m_PlanarReflectionsReady; }
+		// The renderer that drew a plane's view in the latest frame, for its statistics (null: the plane was not drawn). It renders for
+		// this one: never call its Render.
+		SceneRenderer* FindPlanarRenderer(entt::entity plane);
+		// How long a plane's reflection takes to come or go by time (PlanarReflection::Fade).
+		static constexpr float c_PlanarFadeSeconds = 0.25f;
 		// The GPU's side of the latest frame whose GPU work completed (2-3 frames late; Render resolves them without waiting).
 		const SceneRendererGPUStats& GetGPUStats() const { return m_GPUStats; }
 		// Resolves the GPU stats of the frames rendered so far; with `wait`, waits for the GPU first so the last frame's are
@@ -1412,6 +1482,9 @@ namespace Strata
 			// The opaque pass of a frame with decals in view (m_DecalsFrame): the forms that lay them (ST_DECALS). GetScenePipeline
 			// sets it from the frame, so frames without decals draw with the shaders of before them.
 			bool Decals = false;
+			// Every pass that draws meshes in the view of a frame with a clip plane (m_ClipPlane): the vertex shaders that write the
+			// distance from it (ST_CLIP_PLANE). GetScenePipeline sets it from the frame.
+			bool Clipped = false;
 			bool operator==(const PipelineKey&) const = default;
 		};
 
@@ -2051,6 +2124,11 @@ namespace Strata
 		// The scene's first active post-processing settings, or the defaults.
 		static PostProcessComponent GetPostProcessSettings(Scene& scene);
 		nvrhi::IGraphicsPipeline* GetScenePipeline(const PipelineKey& key);
+		// A pipeline's description, and the framebuffer whose formats it is made for, from a key as m_ScenePipelines holds it (with
+		// what GetScenePipeline takes from the frame).
+		std::pair<nvrhi::GraphicsPipelineDesc, nvrhi::IFramebuffer*> DescribeScenePipeline(const PipelineKey& key);
+		// Has the pipeline of such a key compiled on a worker; true once it is there.
+		bool PrepareScenePipeline(const PipelineKey& key);
 		// A scene pixel shader's box specialization (Include/MaterialTextures.slang's c_BoxProjectedDraws set), made once.
 		nvrhi::IShader* GetBoxSpecialization(nvrhi::IShader* shader);
 		// Fullscreen-triangle pipeline for a pixel shader and target format, cached per format.
@@ -2359,6 +2437,93 @@ namespace Strata
 		void PrepareGPUCulling(const RenderScene& renderScene, const SceneCamera& camera);
 		// The camera's view without its translation: what scene shaders transform camera-relative positions with.
 		static glm::mat4 GetRelativeView(const SceneCamera& camera);
+		// A jitter in pixels (+y down) as the offset in clip space (+y up) at the viewport's size.
+		glm::vec2 GetJitterClip(const glm::vec2& jitter) const;
+		// Planar reflections (SceneRendererPlanarReflections.cpp). A mirrored view: a renderer that keeps the plane it drew latest.
+		struct PlanarView
+		{
+			Scope<SceneRenderer> Renderer;
+			entt::entity Entity = entt::null;
+			uint64_t DrawnRender = 0; // This renderer's GetRenderCount after the latest frame it was drawn for
+			float Weight = 1.0f;      // The part of the plane's Fade that goes by time
+		};
+		// One whose planes have gone, until the GPU has finished with it: destroying a renderer waits for the device otherwise.
+		struct RetiredPlanarView
+		{
+			Scope<SceneRenderer> Renderer;
+			nvrhi::EventQueryHandle Done;
+		};
+		// The global illumination field of the view a mirrored view belongs to: what the previous frame of that view shaded with.
+		struct LentField
+		{
+			RenderData::GIFieldConstants Constants; // Relative to Camera
+			glm::dvec3 Camera = glm::dvec3(0.0);
+			std::array<nvrhi::ITexture*, 12> Textures = {}; // GetBoundGITextures
+			float Intensity = 1.0f;
+		};
+		// What the view a mirrored view belongs to lends it for a frame.
+		struct LentView
+		{
+			std::optional<LentField> Field;
+			// The computed sky of its previous frame (EnvironmentMaps): never written by the borrower (BorrowEnvironment).
+			Ref<const EnvironmentMaps> Environment;
+			// Where temporal anti-aliasing resolves the view's frame: its offset of the sequence, in the borrower's own texels, and the
+			// turn of its noise.
+			bool Temporal = false;
+			glm::vec2 Jitter = glm::vec2(0.0f);
+			float NoiseTurn = 0.0f;
+		};
+		// What RenderPlanarReflections works with, kept so that frames allocate nothing.
+		struct PlanarCandidate
+		{
+			const PlanarReflectionComponent* Component = nullptr;
+			bool Whole = false; // The screen's edges cut nothing off it (PlanarReflectionOrder::Visibility::Whole)
+		};
+		struct PlanarScratch
+		{
+			std::vector<PlanarCandidate> Candidates; // Beside m_PlanarReflections
+			std::vector<PlanarReflectionOrder::Rank> Ranks;
+			std::vector<uint32_t> Ranked; // The entries of m_PlanarReflections the ranks belong to
+			std::vector<uint32_t> Selected;
+			std::vector<entt::entity> Shown;
+		};
+		// Draws the scene's planes that show into pictures of their own, in command lists that execute before this frame's.
+		void RenderPlanarReflections(Scene& scene, const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options, bool cameraCut);
+		void DrawPlanarReflections(Scene& scene, const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options, bool cameraCut);
+		// Fills m_PlanarReflections and the scratch's candidates and ranks with the scene's active planes as this frame's camera sees
+		// them; false when the scene has none, active or not.
+		bool GatherPlanarReflections(Scene& scene, const SceneCamera& camera, bool supported);
+		// One plane's view at the frame's camera; fills the reflection's camera, size and textures. False when its renderer drew nothing.
+		bool RenderPlanarView(PlanarView& planarView, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options,
+			const PlanarReflectionComponent& component, const LentView& lent, PlanarReflection& reflection);
+		// Has renderers for `count` planes made (one a frame) and their pipelines compiled; true once planes can be drawn.
+		// `decals`: the scene has some.
+		bool EnsurePlanarViews(uint32_t count, bool decals);
+		// Has what a mirrored view draws with where this renderer draws with `key` compiled; true once it is there.
+		bool PrepareMirroredPipeline(const PipelineKey& key);
+		// The view of a plane, or one no plane of `shown` holds, of `size` texels if one is; null while every view is taken.
+		PlanarView* AssignPlanarView(entt::entity entity, const glm::uvec2& size, std::span<const entt::entity> shown);
+		void RetirePlanarViews(size_t kept = 0);
+		void ReleaseRetiredPlanarViews();
+		static bool IsMirroredPass(Pass pass);
+		// The key a mirrored view draws with where this renderer draws with `key`.
+		static PipelineKey GetMirroredKey(const PipelineKey& key);
+		// The field to lend (none without global illumination, and until a frame of it is complete), and the constants of a lent one
+		// relative to a camera of this renderer's own.
+		std::optional<LentField> GetLentField() const;
+		static RenderData::GIFieldConstants MoveField(const LentField& field, const glm::dvec3& camera);
+		LentView GetLentView() const;
+		// Takes the lent environment when it is of the sky's kind. Without one a renderer that had borrowed lets go of it, so that
+		// what it computes next goes into maps of its own.
+		bool BorrowEnvironment(bool atmosphere);
+		// The frame's clip plane from the options, relative to the camera (m_ClipPlane). False, reported, for one without a
+		// direction and on a device without clip distances.
+		bool SetClipPlane(const SceneCamera& camera, const std::optional<SceneClipPlane>& plane);
+		// What the view culls with: the camera's frustum, starting at the frame's clip plane where it has one (a little before it:
+		// c_ClipCullMargin), in the world and relative to the camera.
+		Frustum GetCullFrustum(const SceneCamera& camera) const;
+		Frustum GetRelativeCullFrustum(const SceneCamera& camera) const;
+		nvrhi::IShader* GetClippedVertexShader(bool skinned, bool velocity);
 		// Sizes the culling buffers for the frame; `outRecreated` when one was replaced (the binding sets follow).
 		bool EnsureCullBuffers(bool& outRecreated);
 		bool CreateCullBindingSet();
@@ -3102,6 +3267,7 @@ namespace Strata
 		uint64_t m_TemporalDeviceFrame = 0;
 		uint64_t m_TemporalSceneId = 0;
 		glm::vec2 m_TemporalJitterClip = glm::vec2(0.0f);
+		float m_NoiseTurn = 0.0f; // The frame's turn of the per-pixel noise (FrameConstants::TemporalParams.z)
 		bool m_ResetHistory = false;
 		uint32_t m_HistoryResets = 0;
 		// The history's two textures, used in turn: the newest image is m_HistoryIndex's, whose binding sets of the exposure, the
@@ -3247,6 +3413,29 @@ namespace Strata
 		bool m_CulledViewFrame = false; // The frame shows the culled debug view: its culling records what it leaves out
 		// The frame's SceneRenderOptions::ExcludeProxyBits (those some entity has) and RequireProxyBits
 		ProxyVisibilityFilter m_ProxyFilter;
+		// The frame's clip plane (SceneRenderOptions::ClipPlane), camera-relative: its unit normal and the camera's signed distance
+		// from it. Culling keeps what comes within c_ClipCullMargin meters behind it, so that rounded bounds never lose a surface
+		// that the plane itself shows.
+		std::optional<glm::vec4> m_ClipPlane;
+		static constexpr float c_ClipCullMargin = 0.01f;
+		// Planar reflections (RenderPlanarReflections)
+		std::vector<PlanarReflection> m_PlanarReflections;
+		std::vector<PlanarView> m_PlanarViews;
+		std::vector<RetiredPlanarView> m_RetiredPlanarViews;
+		uint64_t m_PlanarSceneId = 0;     // RenderScene::GetId of the scene whose planes the views are for (0: none)
+		uint64_t m_PlanarSceneRender = 0; // m_RenderCount before its first frame with planes
+		bool m_PlanarPipelinesReady = false;
+		bool m_PlanarDecals = false; // The mirrored views' pipelines are prepared in the forms with decals too
+		bool m_PlanarReflectionsReady = true; // Every view's renderer has drawn a frame
+		uint32_t m_PlanarPendingAssets = 0; // What the frame's mirrored views still load
+		PlanarScratch m_PlanarScratch;
+		std::vector<entt::entity> m_PlanarWaiting; // Planes the latest frame showed without their reflections
+		std::optional<std::chrono::steady_clock::time_point> m_LastPlanarFadeTime;
+		LentView m_Lent;                      // Set around a mirrored view's frame by the renderer it belongs to
+		bool m_EnvironmentBorrowed = false;   // m_Environment is a lent one: another renderer writes its maps
+		bool m_SceneGoesOn = false;           // The frame before drew this frame's render scene, or the one it is a clone of
+		float m_FieldIntensity = 1.0f;        // The latest frame's ReflectionParams.z
+		bool m_SubmittedWorkDone = false;     // The GPU has finished all this renderer submitted: its destructor need not wait
 		nvrhi::BindingLayoutHandle m_CullBindingLayout;
 		nvrhi::ComputePipelineHandle m_CullViewPipeline;
 		nvrhi::ComputePipelineHandle m_CullShadowPipeline;
@@ -3435,6 +3624,9 @@ namespace Strata
 		MotionCamera m_MotionCamera;
 		nvrhi::TextureHandle m_VelocityTexture;
 		nvrhi::FramebufferHandle m_MotionPrepassFramebuffer; // The prepass's attachments and the velocity target
+		// Scene/Mesh*Clipped.vert by skinned + 2 * velocity, made by the first pipeline that needs each: a device without clip
+		// distances must never be given one.
+		std::array<nvrhi::ShaderHandle, 4> m_ClippedVertexShaders;
 		nvrhi::ShaderHandle m_MeshVelocityVertexShader;
 		nvrhi::ShaderHandle m_SkinnedMeshVelocityVertexShader;
 		nvrhi::ShaderHandle m_PrepassVelocityPixelShader;

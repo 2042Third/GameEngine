@@ -143,6 +143,7 @@ namespace
 
 	// What the shaders that trace rays declare (Tests::c_RayQueryEntries), and no other.
 	constexpr uint32_t c_RayQueryKHR = 4472;
+	constexpr uint32_t c_ClipDistance = 32; // The vertex shaders' ST_CLIP_PLANE forms, loaded only where GraphicsDeviceInfo::SupportsClipDistance
 	constexpr std::string_view c_RayQueryExtension = "SPV_KHR_ray_query";
 
 	// The extensions any embedded shader may declare.
@@ -424,12 +425,16 @@ TEST_SUITE("Renderer.ShaderModules")
 			for (std::string_view entry : c_ExtendedFormatEntries)
 				extendedFormatsAllowed = extendedFormatsAllowed || entry == shader.Name;
 			const bool rayQueryAllowed = Tests::IsRayQueryShader(shader.Name);
+			const bool clipDistanceAllowed = EndsWith(shader.Name, "Clipped.vert");
+			bool clipDistance = false;
 			for (const SpirvInstruction& instruction : shader.Instructions)
 			{
 				if (instruction.Opcode == Spirv::c_OpCapability && !instruction.Operands.empty())
 				{
 					const uint32_t capability = instruction.Operands[0];
-					bool allowed = (capability == c_StorageImageExtendedFormats && extendedFormatsAllowed) || (capability == c_RayQueryKHR && rayQueryAllowed);
+					clipDistance = clipDistance || capability == c_ClipDistance;
+					bool allowed = (capability == c_StorageImageExtendedFormats && extendedFormatsAllowed) || (capability == c_RayQueryKHR && rayQueryAllowed)
+						|| (capability == c_ClipDistance && clipDistanceAllowed);
 					for (const AllowedCapability& entry : c_AllowedCapabilities)
 						allowed = allowed || entry.Capability == capability;
 					if (!allowed)
@@ -446,6 +451,7 @@ TEST_SUITE("Renderer.ShaderModules")
 						FAIL_CHECK(fmt::format("{} declares extension '{}', which no accepted device is known to support", shader.Name, extension));
 				}
 			}
+			CHECK(clipDistance == clipDistanceAllowed);
 		}
 	}
 
@@ -530,7 +536,7 @@ TEST_SUITE("Renderer.ShaderModules")
 				CHECK_FALSE(invariant.second);
 			}
 		}
-		CHECK(meshEntries == 4);
+		CHECK(meshEntries == 8); // Static and skinned, with motion vectors or not, cut at a plane or not
 	}
 
 	TEST_CASE("Global illumination's passes leave the driver no arithmetic to fuse")
