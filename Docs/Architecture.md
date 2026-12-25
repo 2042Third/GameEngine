@@ -2863,8 +2863,8 @@ asset pipeline's split between the editor and the game:
   scripts and before physics: the crowd first takes each agent's position from its entity, then writes velocities back
   (Character Controller agents are moved by physics in the same step, Transform agents by the scene's world transform),
   in UUID order so that runs repeat. The editor's `EditorNavMesh` queries the edited scene's mesh with the same
-  `NavMeshQuery` and draws the overlay. Doors are part of both: the bake marks the ground of each `NavDoorComponent`, and the
-  running mesh shuts and opens it as the component says, without a bake and without knowing the door's physics; scripts reach both services through host functions (`Navigation`, `NavAgent`).
+  `NavMeshQuery` and draws the overlay. Doors are part of both: the bake marks the ground of each `NavDoorComponent` and
+  keeps where it stood, and the running mesh shuts and opens it as the component says, without a bake and without knowing the door's physics; scripts reach both services through host functions (`Navigation`, `NavAgent`).
 
 Details and limits: DeveloperGuide.md, "Navigation"; people's guide: [Manual/Navigation.md](Manual/Navigation.md).
 

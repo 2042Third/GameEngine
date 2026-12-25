@@ -383,9 +383,10 @@ again and then reports `NoPath`. Calling `SetDestination` every frame works, eve
 with nowhere to go (Idle, Stopped, Arrived, NoPath) has braked it moves its entity no more: `Stop()` it and your own
 `CharacterController::Move` (a patrol, a knockback) works again until the next destination.
 
-A door needs a `NavDoor` component on its entity (`Size` and `Offset`: the shut door's box, across the whole doorway and down
-to the floor; `WaitDistance`: its width when it swings toward agents), and a bake with the door shut. The door's script then
-opens and shuts it for agents, without a bake:
+A door needs a `NavDoor` component on its entity (`component.add` fits its box, `Size` and `Offset`, to the entity's mesh or
+colliders; it must span the whole doorway, down to the floor; `WaitDistance`: its width when it swings toward agents), and a bake
+with the door shut. `navigation.status` says for each door what is wrong with it, if anything (`state`, `message`). The door's
+script then opens and shuts it for agents, without a bake:
 
 ```cpp
 door.SetProperty("NavDoor", "Open", true);       // Once it has swung out of the way; false as it closes
