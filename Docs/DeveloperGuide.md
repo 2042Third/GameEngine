@@ -7051,7 +7051,7 @@ that changed. The person's side is [AnimateInBlender.md](Manual/AnimateInBlender
 - **Its commands:** `blender.edit`, `blender.newClip` (Session), `blender.link` (Edit, an undo step), `blender.sync`
   (Edit without a step: a clip's versions are `blender.restore`'s), `blender.restore`, `clip.mirror`, `clip.play`. They
   are deferred, answer when it is done, and refuse before anything is made. `blender.edit {open: false}` makes the file
-  without a window, for agents. `blender.edit` and `blender.newClip` are Session commands although they make the
+  without a window, for agents; not with `detach`, since a mirrored or drafted clip becomes one of its own in the window. `blender.edit` and `blender.newClip` are Session commands although they make the
   `.blend` and note its link: they open a program for the person, which a replay of the journal must never do, and what
   they write is made from the model and its clips. A new clip for a use that moves the character has 16 frames, two thirds of a second
   (`NewClip::GetLength`; other clips 24): a slower step covers too little ground at twice its speed. `clip.play {show}` also points the Scene view at the character; the

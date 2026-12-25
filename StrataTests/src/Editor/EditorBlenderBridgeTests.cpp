@@ -645,6 +645,10 @@ TEST_SUITE("Editor.BlenderBridge")
 		CHECK_FALSE(refused.Success);
 		CHECK_MESSAGE(refused.Error.find("will no longer follow Wave") != std::string::npos, refused.Error);
 		CHECK_FALSE(FileSystem::Exists(harness.Blend));
+		// It becomes one in Blender's window alone.
+		const EditorCommandResult closed = harness.Try("blender.edit", { { "asset", c_Arm }, { "clip", "WaveRight" }, { "detach", true }, { "open", false } });
+		CHECK_FALSE(closed.Success);
+		CHECK_MESSAGE(closed.Error.find("detach does not go with open false") != std::string::npos, closed.Error);
 		harness.Run("blender.edit", { { "asset", c_Arm }, { "clip", "Wave" } });
 		harness.Run("blender.edit", { { "asset", c_Arm }, { "clip", "WaveRight" }, { "detach", true } });
 		const nlohmann::json asked = ReadAsked(harness.GetFolder()).value();
