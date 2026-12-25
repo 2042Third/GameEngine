@@ -132,7 +132,9 @@ namespace Strata
 		desc.debugName = m_Specification.DebugName + ".AODepth";
 		desc.initialState = nvrhi::ResourceStates::ShaderResource;
 		desc.keepInitialState = true;
-		nvrhi::TextureHandle levels = m_Device->createTexture(desc);
+		nvrhi::TextureHandle levels;
+		if (!m_Specification.RefuseAmbientOcclusionDepthLevels)
+			levels = m_Device->createTexture(desc);
 		nvrhi::BindingSetHandle writeSet;
 		nvrhi::BindingSetHandle readSet;
 		if (levels)
@@ -186,7 +188,7 @@ namespace Strata
 		ReleaseAmbientOcclusionDepth(released);
 	}
 
-	void SceneRenderer::RenderAmbientOcclusion(nvrhi::ICommandList* commandList, const PostProcessComponent& settings)
+	bool SceneRenderer::RenderAmbientOcclusion(nvrhi::ICommandList* commandList, const PostProcessComponent& settings)
 	{
 		const AmbientOcclusionSamples samples = RendererQuality::GetAmbientOcclusionSamples(m_Specification.Quality.AmbientOcclusionQuality);
 		const float height = static_cast<float>(m_ViewportSize.y);
@@ -202,7 +204,8 @@ namespace Strata
 		m_Stats.AmbientOcclusionSamples = samples.Slices * samples.StepsPerSide * 2;
 
 		nvrhi::ComputeState state;
-		const bool depthLevels = samples.DepthLevels && m_Specification.AmbientOcclusionDepthLevels && EnsureAmbientOcclusionDepth();
+		const bool levelsWanted = samples.DepthLevels && m_Specification.AmbientOcclusionDepthLevels;
+		const bool depthLevels = levelsWanted && EnsureAmbientOcclusionDepth();
 		if (depthLevels)
 		{
 			state.pipeline = m_AODepthPipeline;
@@ -223,6 +226,7 @@ namespace Strata
 		commandList->setComputeState(state);
 		commandList->setPushConstants(&parameters, sizeof(parameters));
 		commandList->dispatch(DispatchGroups(m_ViewportSize.x, c_DenoiseGroupSize), DispatchGroups(m_ViewportSize.y, c_DenoiseGroupSize), 1);
+		return depthLevels == levelsWanted;
 	}
 
 }

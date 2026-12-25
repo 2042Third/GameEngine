@@ -210,6 +210,8 @@ namespace Strata
 		// AmbientOcclusionSamples::DepthLevels). False reads the full depth at every quality, as a frame does whose levels could
 		// not be made: tests compare the two.
 		bool AmbientOcclusionDepthLevels = true;
+		// Those levels count as a texture the device refused (tests: the frame then reads the full depth, reported once).
+		bool RefuseAmbientOcclusionDepthLevels = false;
 
 		// Asset requests follow visibility: mesh renderers in the view request their mesh and materials at High priority
 		// when their projected size (bounding sphere diameter / viewport height) exceeds this fraction, at Normal priority
@@ -1907,7 +1909,8 @@ namespace Strata
 		void ReleaseOldestFrameConstants();
 		// Ambient occlusion (SceneRendererAmbientOcclusion.cpp): its layout and pipelines (verified), its targets of the viewport's
 		// size (false when they cannot be made), the depth's levels High and Ultra read (made by the first frame that needs them;
-		// false, reported once, when they cannot be), and its passes (those levels, GTAO, then the blur).
+		// false, reported, when they cannot be), and its passes (those levels, GTAO, then the blur; false when the levels were
+		// wanted and could not be made: the occlusion then reads the full depth, and the frame is degraded).
 		void CreateAmbientOcclusionResources();
 		bool CreateAmbientOcclusionTargets(uint32_t width, uint32_t height);
 		// GTAO's and the denoiser's bindings: what slot 10 reads, and the target.
@@ -1915,7 +1918,7 @@ namespace Strata
 		bool EnsureAmbientOcclusionDepth();
 		void ReleaseAmbientOcclusionTargets(std::vector<nvrhi::ResourceHandle>& released);
 		void ReleaseAmbientOcclusionDepth(std::vector<nvrhi::ResourceHandle>& released);
-		void RenderAmbientOcclusion(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
+		bool RenderAmbientOcclusion(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
 		// Post-processing (SceneRendererPost.cpp). The pipelines and layouts of the exposure, bloom, tone mapping and FXAA,
 		// verified (CreateResources).
 		void CreatePostResources();

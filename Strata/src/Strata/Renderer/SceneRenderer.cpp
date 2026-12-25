@@ -4047,7 +4047,8 @@ namespace Strata
 		{
 			gpuTimer.Next(gpuStages.AO);
 			commandList->beginMarker("AmbientOcclusion");
-			RenderAmbientOcclusion(commandList, postProcess);
+			if (!RenderAmbientOcclusion(commandList, postProcess))
+				degraded = true; // Reported; the occlusion reads the full depth
 			commandList->endMarker();
 		}
 		if (m_GIFrame)

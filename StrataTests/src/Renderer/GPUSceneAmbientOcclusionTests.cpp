@@ -7,6 +7,7 @@
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/RendererQuality.h"
 #include "Strata/Renderer/SceneRenderData.h"
+#include "TestHelpers.h"
 
 #include <glm/gtc/packing.hpp>
 #include <spdlog/fmt/fmt.h>
@@ -333,6 +334,49 @@ TEST_SUITE("GPU.SceneRenderer.AmbientOcclusion")
 			CHECK(renderer.GetAmbientOcclusionDepthTexture()->getDesc().height == 48);
 			renderer.SetViewportSize(0, 0);
 			CHECK(renderer.GetAmbientOcclusionDepthTexture() == nullptr);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Without the depth's levels High reads the full depth, reported once")
+	{
+		// The levels refused, as on a device short of memory: three frames log one error, and their picture is the full depth's.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		CreaseScene crease;
+		constexpr uint32_t c_Width = 603;
+		constexpr uint32_t c_Height = 549;
+		crease.Camera = LookAt(glm::vec3(0.0f, 1.2f, 2.2f), glm::vec3(0.0f, 0.0f, 0.5f), static_cast<float>(c_Width) / c_Height);
+		SceneRendererSpecification specification = Specification(GPUDrivenMode::Off, AmbientOcclusionLevel::High);
+		specification.AmbientOcclusionDepthLevels = false;
+		SceneRenderer full(specification);
+		full.SetViewportSize(c_Width, c_Height);
+		REQUIRE(full.Render(crease.SceneData, crease.Camera));
+		const std::vector<float> reference = ReadOcclusion(full);
+		specification.AmbientOcclusionDepthLevels = true;
+		specification.RefuseAmbientOcclusionDepthLevels = true;
+		for (const bool hdrOutput : { false, true })
+		{
+			CAPTURE(hdrOutput);
+			SceneRenderer refused(specification);
+			refused.SetViewportSize(c_Width, c_Height);
+			SceneRenderOptions options;
+			options.HDROutput = hdrOutput;
+			size_t reports = 0;
+			{
+				const LogCapture log;
+				for (int frame = 0; frame < 3; frame++)
+				{
+					REQUIRE(refused.Render(crease.SceneData, crease.Camera, nullptr, options));
+					CHECK(refused.GetAmbientOcclusionDepthTexture() == nullptr);
+					CHECK(refused.GetStats().AmbientOcclusionSamples == 48u);
+				}
+				for (const LogEntry& entry : log.GetEntries())
+					reports += entry.Message.find("failed to create the ambient occlusion's depth levels") != std::string::npos ? 1u : 0u;
+			}
+			CHECK(reports == 1);
+			CHECK(ReadOcclusion(refused) == reference);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
