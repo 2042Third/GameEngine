@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Editor/CommandJournal.h"
 #include "Editor/EditorPreferences.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/RoomHaze.h"
@@ -32,6 +33,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -723,6 +725,17 @@ TEST_SUITE("Editor.UI.Scripts")
 		REQUIRE(editor.Click("ExternalEditor.Command"));
 		press(ImGuiKey_Enter);
 		CHECK(editor.Context().GetExternalEditor().GetUserCommand() == command);
+		// Applied already: Enter runs nothing again.
+		const auto countRuns = [&editor]()
+		{
+			const std::deque<CommandJournalEntry>& entries = editor.Context().GetJournal().GetEntries();
+			return std::count_if(entries.begin(), entries.end(), [](const CommandJournalEntry& entry) { return entry.Command == "script.setExternalEditor"; });
+		};
+		const auto runs = countRuns();
+		CHECK(runs == 1);
+		REQUIRE(editor.Click("ExternalEditor.Command"));
+		press(ImGuiKey_Enter);
+		CHECK(countRuns() == runs);
 		editor.RunToCompletion("script.setExternalEditor", { { "command", "" } });
 		press(ImGuiKey_Escape);
 		press(ImGuiKey_Escape);
