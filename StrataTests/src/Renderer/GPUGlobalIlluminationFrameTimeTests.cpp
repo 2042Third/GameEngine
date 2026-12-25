@@ -43,8 +43,12 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationFrameTime")
 			return;
 		}
 		// Other programs' work only lengthens a stage's timestamps: a stage's shortest time, as often as it ran, is at most what
-		// this process used for it. Stage by stage, since beside other GPU suites no whole frame need be free of their work.
-		constexpr uint32_t c_Frames = 60;
+		// this process used for it, once the stage ran free of their work a single time. Stage by stage, since beside other GPU
+		// suites no whole frame need be. A suite that keeps the GPU busy can lengthen a stage in every one of 60 frames, so the
+		// frames go on until the bound holds, for at most 30 seconds. A count that misses work never gets there: it falls behind
+		// by as much with every frame.
+		constexpr uint32_t c_FramesPerRound = 60;
+		constexpr std::chrono::seconds c_Longest(30);
 		struct StageTimes
 		{
 			double Shortest = std::numeric_limits<double>::max();
@@ -52,28 +56,37 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationFrameTime")
 		};
 		std::map<uint32_t, StageTimes> stages;
 		double shortestFrame = std::numeric_limits<double>::max();
-		for (uint32_t frame = 0; frame < c_Frames; frame++)
-		{
-			REQUIRE(RenderGIFrame(renderer, scene, camera, {}));
-			const SceneRendererGPUStats& stats = renderer.GetGPUStats();
-			shortestFrame = std::min(shortestFrame, static_cast<double>(stats.BusyMs));
-			for (const GPUStageTime& stage : stats.StageMs)
-			{
-				StageTimes& times = stages[stage.Stage];
-				times.Shortest = std::min(times.Shortest, static_cast<double>(stage.Milliseconds));
-				times.Count++;
-			}
-		}
 		double ownMs = 0.0;
-		for (const auto& [stage, times] : stages)
-			ownMs += times.Shortest * times.Count;
-		REQUIRE(ownMs > 0.0);
-		std::this_thread::sleep_for(std::chrono::milliseconds(500)); // As RenderGIFrame waits for the count
-		const std::optional<double> after = ReadProcessGPUMilliseconds();
-		REQUIRE(after.has_value());
-		MESSAGE("this process used " << *after - *before << " ms in " << c_Frames << " frames; its stages' shortest times make " << ownMs
+		double usedMs = 0.0;
+		uint32_t frames = 0;
+		const auto start = std::chrono::steady_clock::now();
+		do
+		{
+			for (uint32_t frame = 0; frame < c_FramesPerRound; frame++)
+			{
+				REQUIRE(RenderGIFrame(renderer, scene, camera, {}));
+				frames++;
+				const SceneRendererGPUStats& stats = renderer.GetGPUStats();
+				shortestFrame = std::min(shortestFrame, static_cast<double>(stats.BusyMs));
+				for (const GPUStageTime& stage : stats.StageMs)
+				{
+					StageTimes& times = stages[stage.Stage];
+					times.Shortest = std::min(times.Shortest, static_cast<double>(stage.Milliseconds));
+					times.Count++;
+				}
+			}
+			ownMs = 0.0;
+			for (const auto& [stage, times] : stages)
+				ownMs += times.Shortest * times.Count;
+			REQUIRE(ownMs > 0.0);
+			std::this_thread::sleep_for(std::chrono::milliseconds(500)); // As RenderGIFrame waits for the count
+			const std::optional<double> after = ReadProcessGPUMilliseconds();
+			REQUIRE(after.has_value());
+			usedMs = *after - *before;
+		} while (usedMs < 0.8 * ownMs && std::chrono::steady_clock::now() - start < c_Longest);
+		MESSAGE("this process used " << usedMs << " ms in " << frames << " frames; its stages' shortest times make " << ownMs
 			<< " ms, the shortest frame " << shortestFrame << " ms");
-		CHECK(*after - *before >= 0.8 * ownMs);
+		CHECK(usedMs >= 0.8 * ownMs);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

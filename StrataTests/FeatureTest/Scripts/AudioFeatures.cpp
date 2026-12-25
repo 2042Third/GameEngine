@@ -44,6 +44,13 @@ public:
 			Audio::SetMasterVolume(0.5f);
 			Expect(Near(Audio::GetMasterVolume(), 0.5f), "Audio::SetMasterVolume");
 			Audio::SetMasterVolume(volume);
+
+			// The speaker is in the music's group (its component says so), and stingers may be.
+			const float music = Audio::GetGroupVolume(AudioGroup::Music);
+			Audio::SetGroupVolume(AudioGroup::Music, 0.25f);
+			Expect(Near(Audio::GetGroupVolume(AudioGroup::Music), 0.25f), "Audio::SetGroupVolume");
+			Audio::SetGroupVolume(AudioGroup::Music, music);
+			Expect(Audio::PlayOneShot(GetClip(), 0.5f, 1.0f, AudioGroup::Music), "Audio::PlayOneShot in a volume group");
 		}
 		else if (Frames == c_CheckFrame)
 		{

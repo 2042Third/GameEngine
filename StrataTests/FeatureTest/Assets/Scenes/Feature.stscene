@@ -1519,6 +1519,7 @@
 				"Components": {
 					"AudioSource": {
 						"Clip": "F7A0000000000007",
+						"Group": "Music",
 						"Loop": true,
 						"MaxDistance": 30,
 						"MinDistance": 2,
@@ -7307,6 +7308,50 @@
 					}
 				},
 				"ID": "F7E00000000B1A11"
+			},
+			{
+				"Components": {
+					"Decal": {
+						"AffectsColor": true,
+						"AffectsEmission": true,
+						"AffectsNormal": true,
+						"AffectsSurface": true,
+						"EdgeFade": 0.25,
+						"FadeEnd": 60,
+						"FadeStart": 40,
+						"Material": "F7A000000DECA102",
+						"NormalFade": 45,
+						"Opacity": 0.9,
+						"Size": [
+							2,
+							1,
+							1.5
+						],
+						"SortOrder": 2
+					},
+					"Name": {
+						"Name": "Feature Splat"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							1.5,
+							0,
+							4.4
+						]
+					}
+				},
+				"ID": "F7E00000000DEC04"
 			},
 			{
 				"Components": {

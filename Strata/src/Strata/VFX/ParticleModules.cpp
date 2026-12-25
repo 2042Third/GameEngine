@@ -1272,7 +1272,7 @@ namespace Strata
 				FloatField("Emission", 1000.0f, 0.0f, 10000000.0f, "Luminance of the particle's color and texture (flames about 15,000, sparks 50,000)", "nits"),
 				BoolField("RollOffEmission", true, "Eases emission far above the frame's exposure (Emission Headroom) toward 2 stops more, so flames "
 					"keep their color at dusk. Off: nits as given (may burn white)"),
-				FloatField("EmissionHeadroom", 3.0f, 0.5f, 10.0f, "How far above the frame's middle gray a particle's emission shows before it rolls "
+				FloatField("EmissionHeadroom", 3.0f, 0.1f, 10.0f, "How far above the frame's middle gray a particle's emission shows before it rolls "
 					"off (with Roll Off Emission): more keeps more glare", "stops"),
 				FloatField("AmbientScale", 1.0f, 0.0f, 10.0f, "Multiplies the ambient light lit particles take (indoors without GI: below 1)"),
 				FloatField("SoftDistance", 0.3f, 0.0f, 100.0f, "The fade where particles meet the scene's surfaces (0: hard cuts)", "m"),

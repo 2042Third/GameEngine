@@ -126,8 +126,8 @@ namespace Strata
 		bool IsPlaying(Entity entity) override { return m_System.IsPlaying(entity); }
 		bool Seek(Entity entity, float seconds) override { return m_System.Seek(entity, seconds); }
 		float GetPlaybackPosition(Entity entity) override { return m_System.GetPlaybackPosition(entity); }
-		bool PlayOneShot(AssetHandle clip, float volume, float pitch) override { return m_System.PlayOneShot(clip, volume, pitch); }
-		bool PlayOneShotAt(AssetHandle clip, const glm::vec3& position, float volume, float pitch) override { return m_System.PlayOneShotAt(clip, position, volume, pitch); }
+		bool PlayOneShot(AssetHandle clip, float volume, float pitch, AudioGroup group) override { return m_System.PlayOneShot(clip, volume, pitch, group); }
+		bool PlayOneShotAt(AssetHandle clip, const glm::vec3& position, float volume, float pitch, AudioGroup group) override { return m_System.PlayOneShotAt(clip, position, volume, pitch, group); }
 		bool HasSource(Entity entity) override { return entity.IsValid() && entity.HasComponent<AudioSourceComponent>(); }
 	private:
 		AudioSystem& m_System;
@@ -339,19 +339,19 @@ namespace Strata
 		return record->Source->GetPlaybackPosition();
 	}
 
-	bool AudioSystem::PlayOneShot(AssetHandle clip, float volume, float pitch)
+	bool AudioSystem::PlayOneShot(AssetHandle clip, float volume, float pitch, AudioGroup group)
 	{
-		return StartOneShot(clip, false, glm::vec3(0.0f), volume, pitch);
+		return StartOneShot(clip, false, glm::vec3(0.0f), volume, pitch, group);
 	}
 
-	bool AudioSystem::PlayOneShotAt(AssetHandle clip, const glm::vec3& position, float volume, float pitch)
+	bool AudioSystem::PlayOneShotAt(AssetHandle clip, const glm::vec3& position, float volume, float pitch, AudioGroup group)
 	{
 		if (!AudioUtils::IsFinite(position))
 		{
 			ST_CORE_WARN("AudioSystem::PlayOneShotAt: ignoring non-finite position");
 			return false;
 		}
-		return StartOneShot(clip, true, position, volume, pitch);
+		return StartOneShot(clip, true, position, volume, pitch, group);
 	}
 
 	void AudioSystem::SetMasterVolume(float volume)
@@ -362,6 +362,16 @@ namespace Strata
 	float AudioSystem::GetMasterVolume()
 	{
 		return AudioEngine::GetMasterVolume();
+	}
+
+	void AudioSystem::SetGroupVolume(AudioGroup group, float volume)
+	{
+		AudioEngine::SetGroupVolume(group, volume);
+	}
+
+	float AudioSystem::GetGroupVolume(AudioGroup group)
+	{
+		return AudioEngine::GetGroupVolume(group);
 	}
 
 	const AudioSource* AudioSystem::GetAudioSource(Entity entity) const
@@ -403,6 +413,7 @@ namespace Strata
 				voice.Entity = id->ID;
 			voice.Clip = record.Applied.Clip;
 			voice.Volume = source.GetVolume();
+			voice.Group = source.GetGroup();
 			voice.Pitch = source.GetPitch();
 			voice.Playing = source.IsPlaying() || record.PlayRequested || record.PausedByScene;
 			voice.Paused = source.IsPaused() || record.PausedByScene;
@@ -419,6 +430,7 @@ namespace Strata
 			AudioVoiceInfo voice;
 			voice.Clip = oneShot.Clip;
 			voice.Volume = source.GetVolume();
+			voice.Group = source.GetGroup();
 			voice.Pitch = source.GetPitch();
 			voice.Playing = true; // Reclaimed once it ends
 			voice.Paused = oneShot.PausedByScene;
@@ -489,6 +501,7 @@ namespace Strata
 
 		AudioSourceSettings settings;
 		settings.Volume = component.Volume;
+		settings.Group = component.Group;
 		settings.Pitch = component.Pitch;
 		settings.Looping = component.Loop;
 		settings.Spatial = component.Spatial;
@@ -513,6 +526,8 @@ namespace Strata
 		AudioSourceComponent& applied = record.Applied;
 		if (!IsSameFloat(component.Volume, applied.Volume))
 			source.SetVolume(component.Volume);
+		if (component.Group != applied.Group)
+			source.SetGroup(component.Group);
 		if (!IsSameFloat(component.Pitch, applied.Pitch))
 			source.SetPitch(component.Pitch);
 		if (component.Loop != applied.Loop)
@@ -866,13 +881,19 @@ namespace Strata
 	////////////////////////////////////////////////////////////////////////////////
 	// One-shots	////////////////////////////////////////////////////////////////////////////////
 
-	bool AudioSystem::StartOneShot(AssetHandle clip, bool spatial, const glm::vec3& position, float volume, float pitch)
+	bool AudioSystem::StartOneShot(AssetHandle clip, bool spatial, const glm::vec3& position, float volume, float pitch, AudioGroup group)
 	{
 		if (m_Stopped || !AudioEngine::IsInitialized())
 			return false;
 		if (!std::isfinite(volume) || volume < 0.0f || !std::isfinite(pitch) || pitch <= 0.0f)
 		{
 			ST_CORE_WARN("AudioSystem: invalid one-shot volume {} or pitch {}", volume, pitch);
+			return false;
+		}
+
+		if (static_cast<size_t>(group) >= c_AudioGroupCount)
+		{
+			ST_CORE_WARN("AudioSystem: unknown volume group {} for a one-shot", static_cast<uint32_t>(group));
 			return false;
 		}
 
@@ -884,6 +905,7 @@ namespace Strata
 		settings.Pitch = pitch;
 		settings.Spatial = spatial;
 		settings.Position = position;
+		settings.Group = group;
 		oneShot.Source->SetSettings(settings);
 		std::string reason;
 		if (!TryStartOneShot(oneShot, reason))

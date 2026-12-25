@@ -496,7 +496,7 @@ entity are `CharacterState` (`ICharacterControl::GetCharacterState`).
 API; mixing runs on miniaudio's audio thread, or is pulled with `AdvanceNullDevice`/`ReadFrames` without a device).
 `AudioClip` is immutable sound data, decompressed or streamed; `AudioClipAsset` is its asset, `AudioSource` a voice
 with settings, and `AudioSystem` the "Audio" scene system (Play only), which offers the scene service `IAudioPlayback`;
-the module registers the engine service `IAudioOutput` (master volume). Details: DeveloperGuide.md, "Audio".
+the module registers the engine service `IAudioOutput` (the master volume and the groups'). Details: DeveloperGuide.md, "Audio".
 
 **Animation** (`Animation/`). Skeletal animation: the assets `Skeleton` (joint names, parents in topological order, rest
 pose; the cooked `STSK` form), `AnimationClip` (per-joint translation, rotation and scale channels with step, linear and
@@ -733,8 +733,8 @@ it calls the modules' hooks.
 - **The interface.** `EngineModule`: `GetName`, `GetDependencies` (`EngineModuleDependency { Name, Required }`; a
   dependency that is not required only orders, if the module is there), `OnInit(EngineContext&)` (the application, its
   window or null, the modules), `GetStartFailure` (what a person is told when `OnInit` failed), `OnBeginFrame`
-  (returns `EngineFrameAction::Continue`, `Skip` or `Close`), `OnUpdate`, `OnRenderUI`, `OnEndFrame`, `OnEvent`,
-  `OnStop`, `OnRelease`, `OnShutdown`. The frame hooks get an `EngineFrame` (the timestep, `WaitSeconds`, the layer
+  (returns `EngineFrameAction::Continue`, `Skip` or `Close`), `OnUpdate`, `OnRenderUI`, `OnEndFrame`,
+  `OnMinimizedChanged`, `OnEvent`, `OnStop`, `OnRelease`, `OnShutdown`. The frame hooks get an `EngineFrame` (the timestep, `WaitSeconds`, the layer
   stack).
 - **The registry.** `EngineModuleRegistry` (same files; `Application::GetModules`) makes the modules and sorts them
   topologically, keeping the program's listing order where the dependencies leave a choice (Kahn's algorithm taking the
@@ -786,6 +786,7 @@ The hooks, in the order of the program's frame:
 | --- | --- | --- |
 | `OnInit` | dependency | Application constructor, after `JobSystem::Init`, the window and `Input` |
 | `OnEvent` | dependency | Each event, after the application's own bookkeeping (minimized), **before** the layers. A handled event stops there. |
+| `OnMinimizedChanged` | dependency | After the Input stage of the frame in which the window was minimized or came back; the frames between are skipped. Audio: the output pauses meanwhile, as the game stands still. |
 | `OnBeginFrame` | dependency | After the Input stage. Graphics: vsync, `GraphicsDevice::BeginFrame` (its wait added to `frame.WaitSeconds`), `Renderer::BeginFrame`. `Skip`: the frame is not counted and the loop waits 16 ms; `Close`: device lost. The modules after one that skipped or closed get no `OnBeginFrame`, and no module the frame's other hooks. |
 | `OnUpdate` | dependency | After the layers' `OnUpdate`. Audio: `AdvanceNullDevice` on the null device, `AudioEngine::Update`. |
 | `OnRenderUI` | dependency | ImGui: the `Editor.UI` stage, `ImGuiLayer::Begin`, every layer's `OnImGuiRender`, `Renderer::PrepareBackBuffer`, `End(backBuffer)`. The frame's work time ends after this hook. |
@@ -802,6 +803,7 @@ and the runtime's modules:
  2  Input::BeginFrame                new input frame; queued simulated input applies
  3  Window::ProcessEvents            glfwPollEvents: Input::Process*, events through the modules and the layers
     InputActions::Update             the project's input actions take the frame's input (once per input frame)
+                                     minimized or back: EngineModule::OnMinimizedChanged (Audio pauses its output)
                                      window minimized: sleep 16 ms, frame skipped (not counted)
  4  EngineModule::OnBeginFrame       Graphics: vsync, GraphicsDevice::BeginFrame (cannot begin, e.g. mid-resize: Skip,
                                      sleep 16 ms; device lost: Close), Renderer::BeginFrame
@@ -1255,13 +1257,13 @@ which means the module is not in the build or its system does not run in this mo
 | `IUIControl`: the game UI's elements (texts, images, colors, interactability, values), the focus, the pointer and the UI actions | `GameUISystem` | script host (`UIElement`, `UI`) |
 
 What outlives scenes is an engine service (`Core/EngineServices.h`): a module registers it in its registration function
-while the composition root runs, e.g. the Audio module's `IAudioOutput` (the master volume, which scripts change in any
+while the composition root runs, e.g. the Audio module's `IAudioOutput` (the master and group volumes, which scripts change in any
 scene, also one that plays without audio). What belongs to the program running a game is provided for as long as it runs
 the game (`EngineServices::ScopedProvider`, which restores the provider it replaced; scopes end in reverse order):
 
 | Service | Provider | Consumers |
 | --- | --- | --- |
-| `IGameWindow`: window mode, resolution, vsync, the size the game renders at | StrataRuntime's `GameWindowService` (applied after the frame, `ApplyRequests`; headless: accepted and reported back), the editor's `EditorGameWindow` (recorded and reported, never applied: `editor.status`, a notice over the Game view and its "Game's request" resolution) | script host (`Game::SetWindowMode` and friends) |
+| `IGameWindow`: window mode, resolution, vsync, the size the game renders at, whether the window has the focus | StrataRuntime's `GameWindowService` (applied after the frame, `ApplyRequests`; headless: accepted and reported back), the editor's `EditorGameWindow` (recorded and reported, never applied: `editor.status`, a notice over the Game view and its "Game's request" resolution) | script host (`Game::SetWindowMode` and friends) |
 | `IGameSaves`: the save directory | `GameRuntime` (`<user data>/<game>/Saves`, `GameRuntimeOptions::SaveFilesDirectory`), `EditorContext` (`<project>/.strata/Saves`) | script host (`Game::WriteSaveFile` and friends, through `SaveFiles`) |
 | `IGameTitle`: the title the game's window shows | `GameRuntime` (its manifest's), `EditorContext` (the open project's) | script host (`Game::GetTitle`) |
 | `IProjectSettings`: the project's settings sections, validated (DeveloperGuide.md, "Project settings") | `GameRuntime` (its manifest's, version 5 manifests; none for older ones), `EditorContext` (the open project's; none set without one) | the modules that register sections (Scene: `ProjectCollisionLayers`), on the main thread |

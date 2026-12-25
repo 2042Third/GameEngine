@@ -3,6 +3,7 @@
 #include "Strata/Asset/AssetTypes.h"
 #include "Strata/Core/UUID.h"
 #include "Strata/Math/AABB.h"
+#include "Strata/Scene/AudioGroup.h"
 #include "Strata/Scene/Entity.h"
 
 #include <glm/glm.hpp>
@@ -265,8 +266,8 @@ namespace Strata
 
 		// Fire-and-forget sounds owned by the scene, without spatialization or at a world position. False for an unknown or
 		// unusable clip, invalid parameters (volume >= 0 and pitch > 0, finite) or without audio output.
-		virtual bool PlayOneShot(AssetHandle clip, float volume, float pitch) = 0;
-		virtual bool PlayOneShotAt(AssetHandle clip, const glm::vec3& position, float volume, float pitch) = 0;
+		virtual bool PlayOneShot(AssetHandle clip, float volume, float pitch, AudioGroup group = AudioGroup::Effects) = 0;
+		virtual bool PlayOneShotAt(AssetHandle clip, const glm::vec3& position, float volume, float pitch, AudioGroup group = AudioGroup::Effects) = 0;
 
 		// Whether the entity has an AudioSourceComponent (whether or not it is active).
 		virtual bool HasSource(Entity entity) = 0;
@@ -615,6 +616,9 @@ namespace Strata
 		// The master volume, like a game's sound option: 0 silences, 1 is full volume (see AudioEngine::SetMasterVolume).
 		virtual void SetMasterVolume(float volume) = 0;
 		virtual float GetMasterVolume() = 0;
+		// The volume of a group of sounds (their music, everything else), applied besides the master volume.
+		virtual void SetGroupVolume(AudioGroup group, float volume) = 0;
+		virtual float GetGroupVolume(AudioGroup group) = 0;
 	};
 
 	//////////////////////////////////////////////////////////////////////////

@@ -10,6 +10,7 @@
 #include <cmath>
 
 struct ma_engine;
+struct ma_sound;
 
 namespace Strata
 {
@@ -36,9 +37,9 @@ namespace Strata
 	class AudioVoice
 	{
 	public:
-		// Creates a stopped voice at the start of the clip with every setting applied. Returns nullptr (and logs)
-		// on failure.
-		static Scope<AudioVoice> Create(ma_engine* engine, const Ref<AudioClip>& clip, const AudioSourceSettings& settings);
+		// Creates a stopped voice at the start of the clip with every setting applied, mixed into `group` (the engine's
+		// ma_sound_group of settings.Group). Returns nullptr (and logs) on failure.
+		static Scope<AudioVoice> Create(ma_engine* engine, ma_sound* group, const Ref<AudioClip>& clip, const AudioSourceSettings& settings);
 		~AudioVoice();
 
 		AudioVoice(const AudioVoice&) = delete;
@@ -64,6 +65,7 @@ namespace Strata
 		uint64_t GetCursorInFrames() const;
 
 		void SetVolume(float volume);
+		void SetGroup(ma_sound* group);
 		void SetPitch(float pitch);
 		void SetLooping(bool looping);
 		void SetSpatial(bool spatial);

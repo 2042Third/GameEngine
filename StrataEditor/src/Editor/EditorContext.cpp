@@ -1610,6 +1610,8 @@ namespace Strata
 		}
 		m_UndoStack.BreakMerge();
 		m_MasterVolumeBeforePlay = AudioEngine::GetMasterVolume();
+		for (size_t index = 0; index < c_AudioGroupCount; index++)
+			m_GroupVolumesBeforePlay[index] = AudioEngine::GetGroupVolume(static_cast<AudioGroup>(index));
 		m_RuntimeScene = Scene::Copy(m_EditScene);
 		// A world plays with the cells the editor has loaded (its edit radius), never the whole world: the game streams the
 		// others around the play camera from their saved documents.
@@ -1654,8 +1656,10 @@ namespace Strata
 		Scene::ReleaseInBackground(std::move(m_RuntimeScene));
 		m_RuntimeSceneAsset = UUID::Null();
 		m_SceneState = SceneState::Edit;
-		// A game's volume setting belongs to the game session, not to the editor.
+		// A game's volume settings belong to the game session, not to the editor.
 		AudioEngine::SetMasterVolume(m_MasterVolumeBeforePlay);
+		for (size_t index = 0; index < c_AudioGroupCount; index++)
+			AudioEngine::SetGroupVolume(static_cast<AudioGroup>(index), m_GroupVolumesBeforePlay[index]);
 		m_GameInputActive = false;
 		ResetSimulatedInput(); // The game that a tool's simulated input was meant for is gone
 		ResetGameShell();
@@ -3102,6 +3106,7 @@ namespace Strata
 			UpdateRuntimeSceneLoad(budget);
 			const uint64_t stepsBefore = GetFixedStepCount();
 			m_RuntimeScene->OnUpdateRuntime(timestep, &budget);
+			GetGameWindow().OnGameUpdated();
 			// Time standing still (time scale 0, a pause menu) runs frames but no fixed step: taps count those frames instead.
 			if (m_RuntimeScene && !m_RuntimeScene->IsPaused() && m_RuntimeScene->GetTimeScale() <= 0.0f && GetFixedStepCount() == stepsBefore)
 				m_FrozenInputFrames++;

@@ -79,9 +79,11 @@ TEST_SUITE("Asset.ImportSettings")
 	{
 		const AssetImporter& textures = GetImporter(".png");
 		const std::vector<PropertyInfo> properties = textures.GetSettingsProperties();
-		CHECK(GetNames(properties) == std::vector<std::string> { "Usage", "Compression", "Quality", "MaxSize", "Filter", "Wrap", "GenerateMips",
+		CHECK(GetNames(properties) == std::vector<std::string> { "Usage", "Alpha", "Compression", "Quality", "MaxSize", "Filter", "Wrap", "GenerateMips",
 			"FlipVertically", "FlipGreen", "RemoveSun", "FlipbookColumns", "FlipbookRows" });
 		CHECK(GetOptions(Find(properties, "Usage")) == std::vector<std::string> { "Color", "NormalMap", "Data", "HDR" });
+		CHECK(GetOptions(Find(properties, "Alpha")) == std::vector<std::string> { "Image", "Brightness", "Darkness" });
+		CHECK(Find(properties, "Alpha").DisplayName == "Alpha From");
 		CHECK(GetOptions(Find(properties, "Compression")) == std::vector<std::string> { "Auto", "Uncompressed" });
 		CHECK(GetOptions(Find(properties, "Quality")) == std::vector<std::string> { "High", "Fast" });
 		CHECK(GetOptions(Find(properties, "Filter")) == std::vector<std::string> { "Linear", "Nearest" });
@@ -228,7 +230,7 @@ TEST_SUITE("Asset.ImportSettings")
 
 		CHECK_FALSE(NormalizeImportSettings(textures, { { "Compressed", true } }, normalized, &error));
 		CHECK(error.find("Unknown import setting 'Compressed'") != std::string::npos);
-		CHECK(error.find("Usage, Compression, Quality, MaxSize, Filter, Wrap, GenerateMips, FlipVertically") != std::string::npos);
+		CHECK(error.find("Usage, Alpha, Compression, Quality, MaxSize, Filter, Wrap, GenerateMips, FlipVertically") != std::string::npos);
 		CHECK_FALSE(NormalizeImportSettings(textures, { { "Usage", "Albedo" } }, normalized, &error));
 		CHECK(error.find("Usage") != std::string::npos);
 		CHECK(error.find("Color, NormalMap, Data, HDR") != std::string::npos);

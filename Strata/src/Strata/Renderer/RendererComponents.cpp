@@ -531,7 +531,8 @@ namespace Strata
 			.Section("Projection")
 			.AssetProperty("Material", &DecalComponent::Material, AssetType::Material,
 				{ .Tooltip = "The material projected: its base color and alpha (the coverage), normal map, roughness, metallic, occlusion and emission. "
-					"Without one the decal shows nothing; nothing shows while it loads" })
+					"Without a material the decal shows nothing; nothing shows while it loads. Does it cover the whole box? Its color texture has no "
+					"alpha: select the texture and set its Alpha From to Brightness (a light shape on black) or Darkness (a dark shape on white)" })
 			.Property("Size", &DecalComponent::Size, WithTooltip(Range(DecalComponent::c_MinSize, c_Unbounded, 0.01f), "Meters, times the entity's "
 				"scale: X the image's width, Z its height (on a floor, its length), Y how far the box reaches into and out of the surface, "
 				"centered on the entity"))

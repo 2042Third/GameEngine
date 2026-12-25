@@ -317,6 +317,10 @@ namespace Strata::UI
 	};
 	void Legend(const char* id, const ImVec2& bottomLeft, std::span<const LegendLine> lines, std::string_view note = {}, float wrapWidth = 0.0f);
 
+	// A checkerboard of two colors in square cells of `cell` pixels, filling a rectangle of the draw list: what is under
+	// something see-through.
+	void Checkerboard(ImDrawList* drawList, const ImVec2& min, const ImVec2& max, float cell, const ImVec4& light, const ImVec4& dark);
+
 	// A texture drawn into a rectangle of the draw list (no item, so it takes no input) the way its content looks: sampled
 	// as the texture is set to be (Nearest keeps pixel art crisp) and shown in the display its stored layout needs
 	// (GetImGuiTextureDisplay, Strata/ImGui/ImGuiRenderer.h: sRGB colors encoded for the display, one-channel grayscale

@@ -1,0 +1,11 @@
+{
+	"Handle": "4064B8F670DAC5B0",
+	"ImportSettings": {
+		"LoadMode": "Streamed"
+	},
+	"Strata": {
+		"Format": "AssetMeta",
+		"Version": 1
+	},
+	"Type": "AudioClip"
+}

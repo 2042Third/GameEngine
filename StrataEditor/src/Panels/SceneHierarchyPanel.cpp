@@ -230,7 +230,9 @@ namespace Strata
 			bool Textured; // Draws flipbooks of the editor's presets, which the first placement copies into the project
 		};
 		constexpr EffectPreset c_EffectPresets[] = {
-			{ Icons::Flame, "Fire", "A campfire: flames, embers and smoke, with a warm light that shines on what is around it", true },
+			{ Icons::Flame, "Fire", "A small fire of a few open flames, with embers, smoke and a warm light: a brazier, a torch, anything seen in the dark", true },
+			{ Icons::Flame, "Campfire", "The flames of a log fire, a meter wide (lay your own logs or stones at its foot): dense enough to hold in full daylight, with embers, "
+				"smoke and a warm light", true },
 			{ Icons::CloudFog, "Smoke", "A rising column of smoke", true },
 			{ Icons::Sparkles, "Sparks", "Sparks in bursts that bounce on the surface they start from", true },
 			{ Icons::Wind, "Dust", "Dust stirred up near the ground", true },
@@ -579,7 +581,7 @@ namespace Strata
 				}
 			}
 
-			// Particle effects from the presets: Fire, Smoke, Sparks, Dust and an empty one to start from. The header says only why
+			// Particle effects from the presets: Fire, Campfire, Smoke, Sparks, Dust and an empty one to start from. The header says only why
 			// it is off: over an open menu a tooltip would cover the rows it describes (each row has its own).
 			if (items.BeginGroup(Icons::Flame, "Effects", "Effects", context.HasProject(),
 				context.HasProject() ? nullptr : "Open a project to add particle effects: they are assets of the project"))

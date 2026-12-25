@@ -103,6 +103,7 @@ public:
 
 	void OnUpdate(float) override
 	{
+		FirstPerson::FollowFocus();
 		if (FirstPerson::WasKeyboardOrMouseUsed() || FirstPerson::WasGamepadUsed())
 			IdleSeconds = 0.0f;
 		else

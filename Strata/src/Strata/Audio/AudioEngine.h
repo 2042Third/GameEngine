@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Strata/Core/Base.h"
+#include "Strata/Scene/AudioGroup.h"
 
 #include <glm/glm.hpp>
 
@@ -48,7 +49,7 @@ namespace Strata
 	// The API is main-thread only (mixing runs on miniaudio's internal audio thread). Uses the engine's coordinate
 	// system: right-handed, +Y up, -Z forward.
 	//
-	// Engine-wide settings (master volume, pause, listener) may be changed while the engine is not initialized; the
+	// Engine-wide settings (master and group volumes, pause, listener) may be changed while the engine is not initialized; the
 	// next Init applies them. Shutdown resets them to their defaults.
 	class AudioEngine
 	{
@@ -67,6 +68,10 @@ namespace Strata
 
 		static void SetMasterVolume(float volume); // Linear gain applied to the final mix, >= 0
 		static float GetMasterVolume();
+		// Linear gain of a volume group, >= 0 (1: unchanged), applied before the master volume to every voice of the group,
+		// those playing included.
+		static void SetGroupVolume(AudioGroup group, float volume);
+		static float GetGroupVolume(AudioGroup group); // 0 for a value that is no group
 		// Pauses or resumes all audio output (e.g. while the editor pauses the game). Sources and one-shots keep their
 		// state and continue where they were when resumed.
 		static void SetPaused(bool paused);
@@ -85,8 +90,8 @@ namespace Strata
 		// Fire-and-forget voices owned by the engine. PlayOneShot plays the clip without spatialization (UI, music
 		// stingers); PlayOneShotAt plays it at a world position. Return false if the engine is not initialized or the
 		// voice could not be created.
-		static bool PlayOneShot(const Ref<AudioClip>& clip, float volume = 1.0f, float pitch = 1.0f);
-		static bool PlayOneShotAt(const Ref<AudioClip>& clip, const glm::vec3& position, float volume = 1.0f, float pitch = 1.0f);
+		static bool PlayOneShot(const Ref<AudioClip>& clip, float volume = 1.0f, float pitch = 1.0f, AudioGroup group = AudioGroup::Effects);
+		static bool PlayOneShotAt(const Ref<AudioClip>& clip, const glm::vec3& position, float volume = 1.0f, float pitch = 1.0f, AudioGroup group = AudioGroup::Effects);
 
 		// Per-frame housekeeping on the main thread: reclaims one-shots that have finished playing.
 		static void Update();
@@ -108,6 +113,8 @@ namespace Strata
 		static void UnregisterSource(AudioSource* source);
 		// Returns nullptr while the engine is not initialized or if the voice could not be created.
 		static Scope<AudioVoice> CreateVoice(const Ref<AudioClip>& clip, const AudioSourceSettings& settings);
+		// Mixes a voice of this engine into another volume group.
+		static void AssignGroup(AudioVoice& voice, AudioGroup group);
 
 		friend class AudioSource;
 	};

@@ -6,10 +6,12 @@
 #include "Strata/Audio/AudioSource.h"
 #include "Strata/Core/Application.h"
 #include "Strata/Core/Layer.h"
+#include "StubWindow.h"
 #include "TestHelpers.h"
 
 #include <chrono>
 #include <thread>
+#include <vector>
 
 using namespace Strata;
 
@@ -99,5 +101,39 @@ TEST_SUITE("Core.Application")
 		CHECK(result.StartedPlaying);
 		CHECK(result.Finished);
 		CHECK_FALSE(AudioEngine::IsInitialized()); // Shut down with the application
+	}
+
+	TEST_CASE("The Audio module silences the output while the window is minimized, and leaves a pause that is not its own")
+	{
+		for (const bool pausedBefore : { false, true })
+		{
+			CAPTURE(pausedBefore);
+			REQUIRE_FALSE(AudioEngine::IsInitialized());
+			Tests::StubWindow* stub = nullptr;
+			ApplicationSpecification specification;
+			specification.Name = "AudioMinimizeTest";
+			specification.WindowFactory = [&stub](const WindowSpecification&) -> Scope<Window>
+			{
+				Scope<Tests::StubWindow> window = CreateScope<Tests::StubWindow>();
+				stub = window.get();
+				return window;
+			};
+			specification.Modules.push_back(AudioModule::Factory({ .NullDevice = true }));
+			specification.Jobs.WorkerThreadCount = 1;
+			specification.Jobs.IOThreadCount = 1;
+			specification.MaxFrames = 4;
+			Application application(specification);
+			REQUIRE(stub);
+			AudioEngine::SetPaused(pausedBefore);
+			// Minimized from the third poll to the fifth: each poll sees what the frame before it left.
+			std::vector<bool> paused;
+			stub->OnProcessEvents = [&paused](Tests::StubWindow& window, uint32_t call)
+			{
+				paused.push_back(AudioEngine::IsPaused());
+				window.Minimized = call >= 2 && call <= 4;
+			};
+			application.Run();
+			CHECK(paused == (pausedBefore ? std::vector<bool>(7, true) : std::vector<bool> { false, false, false, true, true, true, false }));
+		}
 	}
 }
