@@ -1357,13 +1357,16 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 	# goes back to the main menu, which has a save now: under the project's title, Continue puts the player back; there the
 	# lever and the door are opened, a crate moved, a barrel deleted and the game saved by walking into the save point (the
 	# HUD says so, for a moment), and after more changes left without saving, Continue brings back the save point's state,
-	# its respawn place too; New Game asks once, then starts the level as it was made. The demo then plays the level by
-	# itself and comes back. After the exports, the kit's prefabs go into scenes of their own as its README says: a new
+	# its respawn place too, as the pause menu's Restart does and a later session after Quit; New Game asks (Back, Esc and
+	# Start Over answer), then starts the level as it was made. The demo then plays the level by itself, saves nothing and
+	# comes back. After the exports, the kit's prefabs go into scenes of their own as its README says: a new
 	# scene with the Player, Pause Menu and Settings Menu prefabs, and a main menu from the Main Menu prefab whose
 	# FirstScene names it; Play there loads the level, whose own camera gives way to the player's (no longer primary, its
 	# listener off, its entity active) and which gets the HUD the player brings, Esc pauses, Settings opens, a rebinding
 	# applies (the new key jumps), Resume, and Main Menu goes back; with the player's TakeOverView unticked the scene's
-	# camera stays primary. The exported games wait in the main menu until the demo plays the level from their packs: the
+	# camera stays primary. That level saves too, with the kit's Save Game and Save Point; then a damaged save, a save whose
+	# level is gone, a scene without a file and one without a player each say what is wrong. The exported games find a damaged
+	# save, which they name and leave as it is, and wait in the main menu until the demo plays the level from their packs: the
 	# lever, the door, the room.
 	add_test(NAME StrataEditor.FirstPerson
 		COMMAND "${CMAKE_COMMAND}"
