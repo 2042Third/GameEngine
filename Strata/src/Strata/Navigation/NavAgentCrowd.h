@@ -64,6 +64,14 @@ namespace Strata
 		// Agents that come to a shut door others already wait at do not reach their place in front of it: one that hardly moved
 		// for c_StuckWindow within this many meters of it waits where it is.
 		static constexpr float c_DoorQueueDistance = 4.0f;
+		// Searches of the whole mesh the agents may ask for in one fixed step, all together (each visits at most
+		// NavMeshQuery::c_MaxSearchNodes polygons): which of several shut doors is in the way, and whether a door that opened makes
+		// a shorter way. The other agents ask in the steps after. Everything else is planned in Detour's own slices.
+		static constexpr uint32_t c_MaxStepSearches = 2;
+		// Agents that measure in one step whether a door that opened could shorten their way at all.
+		static constexpr uint32_t c_MaxStepMeasures = 16;
+		// Meters a way through a door that opened must save for an agent to leave the one it is on.
+		static constexpr float c_MinShortCut = 0.5f;
 		// An entity moved farther than this from where the crowd had it was teleported: the agent is placed anew.
 		static constexpr float c_TeleportDistance = 2.0f;
 	private:
@@ -93,9 +101,16 @@ namespace Strata
 			NavAgentStatus Status = NavAgentStatus::Idle;
 			glm::vec3 PlannedDestination = glm::vec3(0.0f); // Snapped to the mesh
 			bool Planned = false;                 // PlannedDestination is the destination's point on the mesh
-			// The shut door in the way: the crowd walks the agent to the place in front of it (NavMeshQuery::FindDoorInTheWay),
-			// not to its destination. Null without one.
+			uint64_t GoalPolygon = 0;             // Detour's reference of the polygon PlannedDestination is on (0: not known)
+			// The shut door in the way: the crowd walks the agent to the place in front of it (DoorStop,
+			// NavMeshQuery::FindDoorInTheWay), not to its destination. Null without one.
 			UUID Door = UUID::Null();
+			glm::vec3 DoorStop = glm::vec3(0.0f);
+			uint64_t WayRevision = 0;             // NavMeshQuery::GetDoorRevision as its way was planned or found to be free last
+			bool Replan = false;                  // Plan anew though nothing changed: the agent is stuck
+			bool KeepWay = false;                 // The destination is as it was: Detour keeps what it can of the way while it plans
+			bool SeeksShortCut = false;           // A door opened since ShortCutRevision: it may shorten the way
+			uint64_t ShortCutRevision = 0;
 			glm::vec3 TargetGoal = glm::vec3(0.0f); // Where the Target was when the agent last planned for it (or was given a destination)
 			bool TargetKnown = false;
 			// How far from the Target's position the agent touches it, as of this step: the Target's footprint toward the agent
@@ -123,8 +138,15 @@ namespace Strata
 		// Forgets the shut door the agent walked to or waited at: it plans its way anew from where it is.
 		static void LeaveDoor(AgentRecord& record);
 		static void ResetWindow(AgentRecord& record, const glm::vec3& position);
-		// Doors shut or opened since the last step: agents on their way or at a door plan anew.
+		// Whether the agent, at a shut door or on its way to one, is still kept from `destination` by doors: then it goes on
+		// waiting while its way there is planned.
+		bool StaysAtDoor(const AgentRecord& record, const glm::vec3& destination) const;
+		// Doors shut or opened since the last step: agents at a door look again, those whose way crosses a door that shut plan
+		// anew, and after one opened those that found no way try again and the others look for a short cut (TakeShortCuts).
+		// Nothing happens to the rest.
 		void FollowDoors(const NavMeshQuery& navMesh);
+		// Gives agents a way through a door that opened when it is shorter than theirs, which they walk until it is found.
+		void TakeShortCuts(const NavMeshQuery& navMesh, uint32_t& searches);
 		void RemoveFromCrowd(AgentRecord& record);
 		void ReadPositions(Scene& scene, const NavMeshQuery& navMesh);
 		void FollowTargets(Scene& scene);
@@ -136,7 +158,8 @@ namespace Strata
 		// Following a Target with a footprint: the distance left counts to where the two touch (to the door, while one is shut
 		// in the way).
 		static bool HasTargetReach(const AgentRecord& record) { return record.FromTarget && record.TargetReach > 0.0f && !record.Door.IsValid(); }
-		void RequestDestinations(const NavMeshQuery& navMesh);
+		// `searches`: how many searches of the whole mesh are left in this step.
+		void RequestDestinations(const NavMeshQuery& navMesh, uint32_t& searches);
 		// Slows agents walking up to a Target with a footprint so that they can stop where they touch it: Detour slows down
 		// for the destination (the Target's position) only within two of its radii, which is too late to brake before the
 		// footprints meet. Each agent's crowd speed is its MaxSpeed, or less while it approaches such a Target.
@@ -155,7 +178,9 @@ namespace Strata
 		dtCrowd* m_Crowd = nullptr;
 		Ref<const NavMeshQuery> m_CrowdMesh;      // The mesh m_Crowd was made on, alive while the crowd reads it
 		uint64_t m_CrowdGeneration = 0;           // The mesh m_Crowd was made for
-		uint64_t m_DoorRevision = 0;              // Of its doors, as the agents' ways were planned
+		uint64_t m_DoorRevision = 0;              // Of its doors, as of the last step
+		size_t m_NextRequest = 0;                 // Where in m_Order the agents a step had no search left for begin
+		size_t m_NextShortCut = 0;
 		uint32_t m_Capacity = 0;
 		float m_MaxRadius = 0.0f;
 

@@ -143,6 +143,10 @@ namespace Strata
 				return settings.JointWarningColor;
 			if (shade == ComponentGizmoShape::Shade::Muted)
 				return settings.JointMutedColor;
+			if (shade == ComponentGizmoShape::Shade::Shut)
+				return settings.ShutColor;
+			if (shade == ComponentGizmoShape::Shade::Open)
+				return settings.OpenColor;
 			if (group == ComponentGizmoGroup::Joint)
 				return shade == ComponentGizmoShape::Shade::Secondary ? settings.JointSecondaryColor : settings.JointColor;
 			return settings.ColliderColor;

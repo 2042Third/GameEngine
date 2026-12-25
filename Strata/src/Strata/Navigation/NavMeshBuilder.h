@@ -94,6 +94,9 @@ namespace Strata
 	// Nothing for a door whose box is not finite or has no size.
 	std::optional<NavDoorFootprint> MakeNavDoorFootprint(const NavDoorShape& door, const NavMeshBuildSettings& settings);
 
+	// The footprint as a navigation mesh keeps it, without what is under it.
+	NavBakedDoor MakeNavBakedDoor(const NavDoorFootprint& footprint);
+
 	// Builds one tile synchronously (what the bake's jobs run; for tests). `triangles` are indices into geometry's triangles
 	// that reach the tile, `doors` the doors that do, in ascending ID order (of doors that overlap, the last marks the shared
 	// ground). Returns null when the tile has no walkable polygon; warnings and errors go to outWarnings.

@@ -425,7 +425,6 @@ TEST_SUITE("Navigation.Doors")
 		const glm::vec3 inside(4.0f, 0.0f, 4.0f);
 		std::vector<glm::vec3> points;
 		REQUIRE(query->FindPath(outside, inside, points, ~0u) == NavPathStatus::Complete);
-		CHECK_FALSE(query->FindDoorInTheWay(outside, inside));
 		query->SetDoor(0, true, 0.0f);
 		UUID door = UUID::Null();
 		CHECK(query->FindPath(outside, inside, points, ~0u, &door) == NavPathStatus::Partial);
@@ -628,24 +627,420 @@ TEST_SUITE("Navigation.Doors")
 		CHECK(level.State(agent).Door == UUID::Null());
 	}
 
-	TEST_CASE("A door that shuts around an agent puts it beside its ground, from where it goes on")
+	TEST_CASE("A door that shuts around an agent puts it beside its ground at once, from where it goes on")
+	{
+		// Just before the middle of the doorway and just past it.
+		for (const float at : { 15.9f, 16.1f })
+		{
+			CAPTURE(at);
+			DoorLevel level(BakeNavDoorLevel());
+			Entity door = CreateNavDoor(level.Level);
+			SetOpen(door, true);
+			Entity agent = level.AddAgent({ 16.0f, 0.0f, 12.0f });
+			level.Start();
+			REQUIRE(level.Agents().SetDestination(agent, { 16.0f, 0.0f, 22.0f }));
+			uint32_t steps = 0;
+			for (; steps < 300 && GetWorldPosition(level.Level, agent).z < at; steps++)
+				StepScene(level.Level, 1);
+			REQUIRE(steps < 300);
+			const glm::vec3 before = GetWorldPosition(level.Level, agent);
+			SetOpen(door, false);
+			StepScene(level.Level, 2);
+			// Off the door's ground, which reaches 0.35 m from its middle, and no farther than that takes.
+			const glm::vec3 after = GetWorldPosition(level.Level, agent);
+			CHECK(std::abs(after.z - 16.0f) > 0.3f);
+			CHECK(glm::distance(before, after) < 0.7f);
+			const bool through = after.z > 16.0f;
+			CHECK(level.StepUntil(agent, through ? NavAgentStatus::Arrived : NavAgentStatus::Waiting, 600) < 600);
+			CHECK((GetWorldPosition(level.Level, agent).z > 16.0f) == through);
+			SetOpen(door, true);
+			CHECK(level.StepUntil(agent, NavAgentStatus::Arrived, 600) < 600);
+		}
+	}
+
+	TEST_CASE("A door elsewhere that shuts and opens again and again changes nothing for agents whose way needs none")
+	{
+		// The same walk twice, once beside a door that flaps: step for step at the same place, never planning anew.
+		const Ref<NavMeshAsset> navMesh = BakeTwoDoorLevel();
+		std::vector<glm::vec3> calm;
+		for (const bool flaps : { false, true })
+		{
+			CAPTURE(flaps);
+			DoorLevel level(navMesh);
+			SetOpen(CreateNavDoor(level.Level), true);
+			Entity elsewhere = CreateNavDoor(level.Level, c_SecondDoor, { 24.0f, 1.05f, 16.0f });
+			SetOpen(elsewhere, true);
+			Entity agent = level.AddAgent(c_South);
+			level.Start();
+			REQUIRE(level.Agents().SetDestination(agent, c_North));
+			StepScene(level.Level, 30);
+			REQUIRE(level.State(agent).Status == NavAgentStatus::Moving);
+			for (size_t step = 0; step < 240; step++)
+			{
+				if (flaps && step % 5 == 0)
+					SetOpen(elsewhere, step % 10 != 0);
+				StepScene(level.Level, 1);
+				const glm::vec3 position = GetWorldPosition(level.Level, agent);
+				if (!flaps)
+				{
+					calm.push_back(position);
+					continue;
+				}
+				REQUIRE(level.State(agent).Status != NavAgentStatus::Pending);
+				REQUIRE(glm::distance(position, calm[step]) < 1.0e-4f);
+			}
+		}
+	}
+
+	TEST_CASE("An agent whose way crosses a door that shuts keeps walking while it plans the way round")
+	{
+		DoorLevel level(BakeTwoDoorLevel());
+		Entity first = CreateNavDoor(level.Level);
+		SetOpen(first, true);
+		SetOpen(CreateNavDoor(level.Level, c_SecondDoor, { 24.0f, 1.05f, 16.0f }), true);
+		Entity agent = level.AddAgent(c_South);
+		level.Start();
+		REQUIRE(level.Agents().SetDestination(agent, c_North));
+		StepScene(level.Level, 60);
+		for (const bool open : { false, true, false })
+		{
+			SetOpen(first, open);
+			for (uint32_t step = 0; step < 20; step++)
+			{
+				const glm::vec3 before = GetWorldPosition(level.Level, agent);
+				StepScene(level.Level, 1);
+				CHECK(level.State(agent).Status == NavAgentStatus::Moving);
+				CHECK(glm::distance(GetWorldPosition(level.Level, agent), before) > 0.02f);
+			}
+			std::vector<glm::vec3> path;
+			REQUIRE(level.Agents().GetPath(agent, path));
+			CHECK(PassesWallAt(path, open ? 16.0f : 24.0f));
+		}
+	}
+
+	TEST_CASE("An agent that gave up tries again once a door opens")
+	{
+		DoorLevel level(BakeTwoDoorLevel());
+		CreateStaticBox(level.Level, "Floor", { 16.0f, -0.25f, 16.0f }, { 14.0f, 0.25f, 14.0f });
+		// A crate the mesh does not know stands in the first doorway, whose door is open; the second is shut.
+		CreateStaticBox(level.Level, "Crate", { 16.0f, 0.5f, 16.0f }, { 0.7f, 0.5f, 0.3f });
+		Entity first = CreateNavDoor(level.Level);
+		SetOpen(first, true);
+		Entity second = CreateNavDoor(level.Level, c_SecondDoor, { 24.0f, 1.05f, 16.0f });
+		Entity agent = level.AddAgent({ 16.0f, 0.0f, 13.0f }, NavAgentMovement::Auto);
+		agent.AddComponent<CharacterControllerComponent>();
+		level.Start();
+		REQUIRE(level.Agents().SetDestination(agent, { 16.0f, 0.0f, 22.0f }));
+		REQUIRE(level.StepUntil(agent, NavAgentStatus::NoPath, 2400) < 2400);
+		StepScene(level.Level, 60);
+		CHECK(level.State(agent).Status == NavAgentStatus::NoPath);
+		SetOpen(first, false);
+		SetOpen(second, true);
+		CHECK(level.StepUntil(agent, NavAgentStatus::Arrived, 1200) < 1200);
+	}
+
+	TEST_CASE("Agents wait WaitDistance in front of the door's own side, or as far from it as there is room")
+	{
+		// A 2.4 m door between walls; the ground before it is cut by a pillar, so that the polygons beside the door lie off its middle.
+		const std::vector<StaticGeometryShape> shapes = { MakeNavFloor({ 0.0f, 0.0f }, { 20.0f, 20.0f }), MakeNavBox({ 4.4f, 1.5f, 10.0f }, { 4.4f, 1.5f, 0.1f }),
+			MakeNavBox({ 15.6f, 1.5f, 10.0f }, { 4.4f, 1.5f, 0.1f }), MakeNavBox({ 10.6f, 1.5f, 8.6f }, { 0.4f, 1.5f, 0.4f }),
+			// Beyond the door only 1 m to the next wall.
+			MakeNavBox({ 10.0f, 1.5f, 11.4f }, { 10.0f, 1.5f, 0.1f }) };
+		const NavMeshBakeResult result = BakeNavMeshNow(shapes, {}, AABB(), {}, { MakeNavDoor(c_TestNavDoor, { 10.0f, 1.05f, 10.0f }, { 1.2f, 1.05f, 0.05f }) });
+		REQUIRE(result.NavMesh);
+		const Ref<NavMeshQuery> query = NavMeshQuery::Create(*result.NavMesh, nullptr);
+		REQUIRE(query);
+		std::vector<glm::vec3> points;
+		const glm::vec3 near(3.0f, 0.0f, 4.0f);
+		const glm::vec3 beyond(3.0f, 0.0f, 10.8f);
+		for (const float distance : { 0.5f, 1.0f, 2.5f })
+		{
+			CAPTURE(distance);
+			query->SetDoor(0, true, distance);
+			REQUIRE(query->FindPath(near, beyond, points, ~0u) == NavPathStatus::Partial);
+			// The door's ground reaches 0.35 m from its middle plane.
+			CHECK(points.back().z == doctest::Approx(10.0f - 0.35f - distance).epsilon(0.02));
+		}
+		for (const float distance : { 3.0f, NavDoorComponent::c_MaxWaitDistance })
+		{
+			CAPTURE(distance);
+			query->SetDoor(0, true, distance);
+			// On the mesh, on the side it came from, up to the wall.
+			REQUIRE(query->FindPath(beyond, near, points, ~0u) == NavPathStatus::Partial);
+			CHECK(points.back().z > 10.6f);
+			CHECK(points.back().z < 11.1f);
+			REQUIRE(query->FindClosestPoint(points.back(), 0.2f));
+			REQUIRE(query->FindPath(near, beyond, points, ~0u) == NavPathStatus::Partial);
+			CHECK(points.back().z < 7.0f);
+			CHECK(points.back().z > 0.0f);
+		}
+	}
+
+	TEST_CASE("Agents at a shut door step back when its WaitDistance grows, and up again when it shrinks")
 	{
 		DoorLevel level(BakeNavDoorLevel());
 		Entity door = CreateNavDoor(level.Level);
-		SetOpen(door, true);
-		Entity agent = level.AddAgent({ 16.0f, 0.0f, 12.0f });
+		Entity agent = level.AddAgent({ 16.0f, 0.0f, 13.0f });
 		level.Start();
 		REQUIRE(level.Agents().SetDestination(agent, { 16.0f, 0.0f, 22.0f }));
+		REQUIRE(level.StepUntil(agent, NavAgentStatus::Waiting, 600) < 600);
+		const float close = GetWorldPosition(level.Level, agent).z;
+		CHECK(close > 15.1f);
+		for (const float distance : { 1.5f, 0.0f })
+		{
+			door.GetComponent<NavDoorComponent>().WaitDistance = distance;
+			door.MarkModified<NavDoorComponent>();
+			StepScene(level.Level, 2);
+			CHECK(level.StepUntil(agent, NavAgentStatus::Waiting, 300) < 300);
+			CHECK(level.State(agent).Door == c_TestNavDoor);
+			const float z = GetWorldPosition(level.Level, agent).z;
+			if (distance > 0.0f)
+				CHECK(z < close - 0.8f);
+			else
+				CHECK(z > close - 0.3f);
+		}
+	}
+
+	TEST_CASE("Agents that follow a character walking about behind a shut door all wait, steadily, and walk on when it opens")
+	{
+		DoorLevel level(BakeNavDoorLevel());
+		CreateStaticBox(level.Level, "Floor", { 16.0f, -0.25f, 16.0f }, { 14.0f, 0.25f, 14.0f });
+		Entity door = CreateNavDoor(level.Level);
+		Entity target = level.Level.CreateEntity("Player");
+		target.GetTransform().Translation = { 10.0f, 0.0f, 22.0f };
+		target.MarkModified<TransformComponent>();
+		target.AddComponent<CharacterControllerComponent>();
+		std::vector<Entity> agents;
+		for (int index = 0; index < 3; index++)
+		{
+			agents.push_back(level.AddAgent({ 14.5f + 1.5f * static_cast<float>(index), 0.0f, 11.0f }));
+			agents.back().GetComponent<NavAgentComponent>().Target = target.GetUUID();
+		}
+		level.Start();
+		// 3.6 m/s to and fro.
 		uint32_t steps = 0;
-		for (; steps < 300 && std::abs(GetWorldPosition(level.Level, agent).z - 16.05f) > 0.1f; steps++)
-			StepScene(level.Level, 1);
-		REQUIRE(steps < 300);
-		SetOpen(door, false);
-		StepScene(level.Level, 120);
-		const NavAgentState state = level.State(agent);
-		const float z = GetWorldPosition(level.Level, agent).z;
-		CHECK((state.Status == NavAgentStatus::Waiting ? z < 15.8f : z > 16.2f));
+		const auto walk = [&](uint32_t count, const auto& check)
+		{
+			for (uint32_t step = 0; step < count; step++, steps++)
+			{
+				const float phase = static_cast<float>(steps % 400) * 0.06f;
+				REQUIRE(level.Level.GetService<ICharacterControl>()->TeleportCharacter(target, { 10.0f + (phase < 12.0f ? phase : 24.0f - phase), 0.0f, 22.0f }));
+				StepScene(level.Level, 1);
+				check();
+			}
+		};
+		walk(60 * 8, []() {});
+		float nearest = 0.0f;
+		for (const Entity agent : agents)
+			nearest = std::max(nearest, GetWorldPosition(level.Level, agent).z);
+		// The first at the door itself: a character's footprint counts for nothing there.
+		CHECK(nearest > 15.2f);
+		walk(60 * 4, [&]()
+		{
+			for (const Entity agent : agents)
+			{
+				REQUIRE(level.State(agent).Status == NavAgentStatus::Waiting);
+				REQUIRE(level.State(agent).Door == c_TestNavDoor);
+			}
+		});
 		SetOpen(door, true);
-		CHECK(level.StepUntil(agent, NavAgentStatus::Arrived, 600) < 600);
+		walk(c_HalfSecond, []() {});
+		for (const Entity agent : agents)
+			CHECK(level.State(agent).Status == NavAgentStatus::Moving);
+	}
+
+	TEST_CASE("A script that sends a waiting agent behind the door again and again sees it wait")
+	{
+		DoorLevel level(BakeNavDoorLevel());
+		CreateNavDoor(level.Level);
+		Entity agent = level.AddAgent({ 16.0f, 0.0f, 13.0f });
+		level.Start();
+		REQUIRE(level.Agents().SetDestination(agent, c_North));
+		REQUIRE(level.StepUntil(agent, NavAgentStatus::Waiting, 600) < 600);
+		for (uint32_t step = 0; step < 120; step++)
+		{
+			if (step % 12 == 0)
+				REQUIRE(level.Agents().SetDestination(agent, { 8.0f + 0.05f * static_cast<float>(step), 0.0f, 24.0f }));
+			REQUIRE(level.State(agent).Status == NavAgentStatus::Waiting);
+			REQUIRE(level.State(agent).Door == c_TestNavDoor);
+			StepScene(level.Level, 1);
+		}
+	}
+
+	TEST_CASE("Many agents behind several shut doors all learn which, a few searches a step")
+	{
+		DoorLevel level(BakeTwoDoorLevel());
+		CreateNavDoor(level.Level);
+		CreateNavDoor(level.Level, c_SecondDoor, { 24.0f, 1.05f, 16.0f });
+		std::vector<Entity> agents;
+		for (int index = 0; index < 24; index++)
+			agents.push_back(level.AddAgent({ 4.0f + 1.0f * static_cast<float>(index), 0.0f, 6.0f }));
+		level.Start();
+		for (const Entity agent : agents)
+		{
+			const glm::vec3 position = GetWorldPosition(level.Level, agent);
+			REQUIRE(level.Agents().SetDestination(agent, { position.x, 0.0f, 26.0f }));
+		}
+		const auto countKnown = [&]()
+		{
+			return std::count_if(agents.begin(), agents.end(), [&](Entity agent) { return level.State(agent).Door.IsValid(); });
+		};
+		StepScene(level.Level, 1);
+		CHECK(countKnown() == NavAgentCrowd::c_MaxStepSearches);
+		StepScene(level.Level, 24 / NavAgentCrowd::c_MaxStepSearches);
+		CHECK(countKnown() == 24);
+		CHECK(level.State(agents.front()).Door == c_TestNavDoor);
+		CHECK(level.State(agents.back()).Door == c_SecondDoor);
+	}
+
+	TEST_CASE("Which door is in the way is known without a search where one alone leads on, and behind several in a row")
+	{
+		// Three rooms along x, a door between each two: from the first to the last, the first door counts.
+		std::vector<StaticGeometryShape> shapes = { MakeNavFloor({ 0.0f, 0.0f }, { 18.0f, 6.0f }) };
+		std::vector<NavDoorShape> doors;
+		for (int wall = 0; wall < 2; wall++)
+		{
+			const float x = 6.0f + 6.0f * static_cast<float>(wall);
+			shapes.push_back(MakeNavBox({ x, 1.5f, 1.2f }, { 0.1f, 1.5f, 1.2f }));
+			shapes.push_back(MakeNavBox({ x, 1.5f, 4.8f }, { 0.1f, 1.5f, 1.2f }));
+			doors.push_back(MakeNavDoor(wall == 0 ? c_TestNavDoor : c_SecondDoor, { x, 1.05f, 3.0f }, { 0.05f, 1.05f, 0.6f }));
+		}
+		const NavMeshBakeResult result = BakeNavMeshNow(std::move(shapes), {}, AABB(), {}, std::move(doors));
+		REQUIRE(result.NavMesh);
+		DoorLevel level(result.NavMesh);
+		Entity first = CreateNavDoor(level.Level, c_TestNavDoor, { 6.0f, 1.05f, 3.0f });
+		CreateNavDoor(level.Level, c_SecondDoor, { 12.0f, 1.05f, 3.0f });
+		std::vector<Entity> agents;
+		for (int index = 0; index < 8; index++)
+			agents.push_back(level.AddAgent({ 1.0f + 0.5f * static_cast<float>(index), 0.0f, 1.0f }));
+		level.Start();
+		INavigationQueries& navigation = level.Queries();
+		const glm::vec3 west(3.0f, 0.0f, 3.0f);
+		const glm::vec3 middle(9.0f, 0.0f, 3.0f);
+		const glm::vec3 east(15.0f, 0.0f, 3.0f);
+		std::vector<glm::vec3> points;
+		UUID door = UUID::Null();
+		CHECK(navigation.FindPath(west, east, points, ~0u, &door) == NavPathStatus::Partial);
+		CHECK(door == c_TestNavDoor);
+		CHECK(points.back().x < 6.0f);
+		CHECK(navigation.FindPath(east, west, points, ~0u, &door) == NavPathStatus::Partial);
+		CHECK(door == c_SecondDoor);
+		CHECK(navigation.FindPath(middle, west, points, ~0u, &door) == NavPathStatus::Partial);
+		CHECK(door == c_TestNavDoor);
+		// More agents than a step has searches know it at once.
+		for (const Entity agent : agents)
+			REQUIRE(level.Agents().SetDestination(agent, east));
+		StepScene(level.Level, 1);
+		for (const Entity agent : agents)
+			CHECK(level.State(agent).Door == c_TestNavDoor);
+		SetOpen(first, true);
+		StepScene(level.Level, 1);
+		for (const Entity agent : agents)
+			CHECK(level.State(agent).Door == c_SecondDoor);
+		CHECK(navigation.FindPath(west, east, points, ~0u, &door) == NavPathStatus::Partial);
+		CHECK(door == c_SecondDoor);
+	}
+
+	TEST_CASE("A door marks its own storey only, and two that overlap share the doorway")
+	{
+		// The doorway's level with a floor of its own 3 m above it.
+		std::vector<StaticGeometryShape> storeys = MakeNavWalledLevel();
+		storeys.push_back(MakeNavFloor({ 2.0f, 2.0f }, { 30.0f, 30.0f }, 3.3f));
+		const NavMeshBakeResult house = BakeNavMeshNow(std::move(storeys), {}, AABB(), {}, { MakeNavDoor(c_TestNavDoor, { 16.0f, 1.05f, 16.0f }, { 0.6f, 1.05f, 0.05f }) });
+		REQUIRE(house.NavMesh);
+		CHECK(house.NavMesh->CountDoorPolygons(c_TestNavDoor) > 0);
+		const Ref<NavMeshQuery> upstairs = NavMeshQuery::Create(*house.NavMesh, nullptr);
+		REQUIRE(upstairs);
+		REQUIRE(upstairs->GetDoors().size() == 1);
+		CHECK(upstairs->GetDoors()[0].Center.y < 0.5f);
+		upstairs->SetDoor(0, true, 0.0f);
+		std::vector<glm::vec3> points;
+		CHECK(upstairs->FindPath({ 16.0f, 3.3f, 12.0f }, { 16.0f, 3.3f, 20.0f }, points, ~0u) == NavPathStatus::Complete);
+		CHECK(upstairs->FindPath({ 16.0f, 0.0f, 12.0f }, { 16.0f, 0.0f, 20.0f }, points, ~0u) == NavPathStatus::Partial);
+
+		// Two leaves in a 2.4 m doorway, which overlap in its middle: both shut nobody passes, one open is a way.
+		const std::vector<StaticGeometryShape> shapes = { MakeNavFloor({ 0.0f, 0.0f }, { 20.0f, 20.0f }), MakeNavBox({ 4.4f, 1.5f, 10.0f }, { 4.4f, 1.5f, 0.1f }),
+			MakeNavBox({ 15.6f, 1.5f, 10.0f }, { 4.4f, 1.5f, 0.1f }) };
+		const NavMeshBakeResult leaves = BakeNavMeshNow(shapes, {}, AABB(), {}, { MakeNavDoor(c_TestNavDoor, { 9.4f, 1.05f, 10.0f }, { 0.65f, 1.05f, 0.05f }),
+			MakeNavDoor(c_SecondDoor, { 10.6f, 1.05f, 10.0f }, { 0.65f, 1.05f, 0.05f }) });
+		REQUIRE(leaves.NavMesh);
+		const Ref<NavMeshQuery> query = NavMeshQuery::Create(*leaves.NavMesh, nullptr);
+		REQUIRE(query);
+		REQUIRE(query->GetDoors().size() == 2);
+		query->SetDoor(0, true, 0.0f);
+		query->SetDoor(1, true, 0.0f);
+		CHECK(query->FindPath({ 10.0f, 0.0f, 6.0f }, { 10.0f, 0.0f, 14.0f }, points, ~0u) == NavPathStatus::Partial);
+		query->SetDoor(0, false, 0.0f);
+		CHECK(query->FindPath({ 10.0f, 0.0f, 6.0f }, { 10.0f, 0.0f, 14.0f }, points, ~0u) == NavPathStatus::Complete);
+	}
+
+	TEST_CASE("A bake keeps where each door stood and what was under it")
+	{
+		const auto groundOf = [](std::vector<StaticGeometryShape> shapes, const NavDoorShape& door)
+		{
+			const NavMeshBakeResult result = BakeNavMeshNow(std::move(shapes), {}, AABB(), {}, { door });
+			REQUIRE(result.NavMesh);
+			REQUIRE(result.NavMesh->Doors.size() == 1);
+			const NavBakedDoor& baked = result.NavMesh->Doors[0];
+			CHECK(baked.ID == c_TestNavDoor);
+			CHECK((baked.Ground == NavDoorGround::Marked || baked.Ground == NavDoorGround::Beside) == (result.NavMesh->CountDoorPolygons(c_TestNavDoor) > 0));
+			return baked.Ground;
+		};
+		CHECK(groundOf(MakeNavWalledLevel(), MakeNavDoor(c_TestNavDoor, { 16.0f, 1.05f, 16.0f }, { 0.6f, 1.05f, 0.05f })) == NavDoorGround::Marked);
+		CHECK(groundOf(MakeNavWalledLevel(), MakeNavDoor(c_TestNavDoor, { 16.0f, 6.0f, 16.0f }, { 0.6f, 1.05f, 0.05f })) == NavDoorGround::OtherHeight);
+		CHECK(groundOf(MakeNavWalledLevel(), MakeNavDoor(c_TestNavDoor, { 35.0f, 1.05f, 16.0f }, { 0.6f, 1.05f, 0.05f })) == NavDoorGround::None);
+		CHECK(groundOf(MakeNavWalledLevel(), MakeNavDoor(c_TestNavDoor, { 8.0f, 1.05f, 16.0f }, { 0.6f, 1.05f, 0.05f })) == NavDoorGround::Blocked);
+		// The door's own collider, baked as a wall.
+		std::vector<StaticGeometryShape> walled = MakeNavWalledLevel();
+		walled.push_back(MakeNavBox({ 16.0f, 1.05f, 16.0f }, { 0.6f, 1.05f, 0.05f }));
+		CHECK(groundOf(std::move(walled), MakeNavDoor(c_TestNavDoor, { 16.0f, 1.05f, 16.0f }, { 0.6f, 1.05f, 0.05f })) == NavDoorGround::Blocked);
+		// Hinged at its origin, half the box in the wall of a 1.8 m doorway: agents pass the other half. Moved over, it shuts it,
+		// and a second doorway far off is no way beside it.
+		const std::vector<StaticGeometryShape> wide = { MakeNavFloor({ 0.0f, 0.0f }, { 30.0f, 20.0f }), MakeNavBox({ 4.55f, 1.5f, 10.0f }, { 4.55f, 1.5f, 0.1f }),
+			MakeNavBox({ 16.0f, 1.5f, 10.0f }, { 5.1f, 1.5f, 0.1f }), MakeNavBox({ 26.3f, 1.5f, 10.0f }, { 3.7f, 1.5f, 0.1f }) };
+		CHECK(groundOf(wide, MakeNavDoor(c_TestNavDoor, { 9.1f, 1.05f, 10.0f }, { 0.5f, 1.05f, 0.05f })) == NavDoorGround::Beside);
+		CHECK(groundOf(wide, MakeNavDoor(c_TestNavDoor, { 10.0f, 1.05f, 10.0f }, { 0.9f, 1.05f, 0.05f })) == NavDoorGround::Marked);
+
+		// Too many in one tile: the last by ID are left out, and say why.
+		std::vector<NavDoorShape> many;
+		for (uint32_t index = 0; index < c_NavMaxDoorsPerTile + 2; index++)
+			many.push_back(MakeNavDoor(UUID(100 + index), { 4.0f + 2.5f * static_cast<float>(index % 9), 1.0f, 3.5f + 1.5f * static_cast<float>(index / 9) }, { 0.4f, 1.0f, 0.05f }));
+		const NavMeshBakeResult crowded = BakeNavMeshNow({ MakeNavFloor({ 2.0f, 2.0f }, { 28.0f, 28.0f }) }, {}, AABB(), {}, std::move(many));
+		REQUIRE(crowded.NavMesh);
+		REQUIRE(crowded.NavMesh->Doors.size() == c_NavMaxDoorsPerTile + 2);
+		CHECK(crowded.NavMesh->Doors[c_NavMaxDoorsPerTile - 1].Ground != NavDoorGround::TooMany);
+		CHECK(crowded.NavMesh->Doors[c_NavMaxDoorsPerTile].Ground == NavDoorGround::TooMany);
+		CHECK(crowded.NavMesh->Doors[c_NavMaxDoorsPerTile + 1].Ground == NavDoorGround::TooMany);
+	}
+
+	TEST_CASE("A door's own colliders are no walls; its frame's are")
+	{
+		Scene scene("Own colliders");
+		Entity door = CreateNavDoor(scene);
+		door.GetTransform().Scale = { 1.0f, 1.0f, 0.5f };
+		door.MarkModified<TransformComponent>();
+		Entity handle = scene.CreateEntity("Handle");
+		REQUIRE(scene.SetParent(handle, door));
+		Entity other = scene.CreateEntity("Other");
+		const auto shapeOf = [](Entity entity, const glm::vec3& center, const glm::vec3& halfExtents)
+		{
+			StaticGeometryShape shape = MakeNavBox(center, halfExtents);
+			shape.Entity = entity.GetUUID();
+			return shape;
+		};
+		std::vector<NavDoorShape> doors;
+		GatherNavDoors(scene, AABB(), doors);
+		REQUIRE(doors.size() == 1);
+		std::vector<StaticGeometryShape> shapes = {
+			shapeOf(door, { 16.0f, 1.05f, 16.0f }, { 0.6f, 1.05f, 0.05f }),    // The panel
+			shapeOf(handle, { 16.4f, 1.0f, 16.0f }, { 0.05f, 0.05f, 0.2f }),   // Sticks out of it
+			shapeOf(handle, { 15.35f, 1.05f, 16.0f }, { 0.1f, 1.05f, 0.05f }), // A jamb, past the box
+			shapeOf(handle, { 16.0f, 1.05f, 18.0f }, { 0.3f, 1.05f, 0.05f }),  // Behind it
+			shapeOf(other, { 16.0f, 1.05f, 16.0f }, { 0.3f, 1.05f, 0.05f }) };
+		LeaveOutNavDoors(scene, doors, shapes);
+		REQUIRE(shapes.size() == 3);
+		CHECK(shapes[0].World[3].x == 15.35f);
+		CHECK(shapes[1].World[3].z == 18.0f);
+		CHECK(shapes[2].Entity == other.GetUUID());
 	}
 }

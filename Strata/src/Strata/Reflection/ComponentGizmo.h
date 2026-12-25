@@ -47,7 +47,9 @@ namespace Strata
 			Primary,   // The group's color (colliders: ColliderColor; joints: JointColor)
 			Secondary, // A second color, to tell two related shapes apart (joints: the line to body B)
 			Warning,   // Something is wrong (joints: broken, or one that cannot be simulated as it is set up)
-			Muted      // Present but not in focus (joints: the anchors of joints not selected, disabled joints, joints waiting)
+			Muted,     // Present but not in focus (joints: the anchors of joints not selected, disabled joints, joints waiting)
+			Shut,      // A passage that is closed (navigation doors)
+			Open       // A passage that is open
 		};
 
 		Kind Type = Kind::Box;

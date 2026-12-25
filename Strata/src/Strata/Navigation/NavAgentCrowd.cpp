@@ -43,6 +43,39 @@ namespace Strata
 			return glm::vec3(value[0], value[1], value[2]);
 		}
 
+		// The most polygons of an agent's corridor (dtCrowd::init's m_maxPathResult).
+		constexpr int c_MaxCorridorPolygons = 256;
+
+		// Whether the crowd steers an agent to a target or plans the way there.
+		bool HasTarget(const dtCrowdAgent& agent)
+		{
+			switch (agent.targetState)
+			{
+				case DT_CROWDAGENT_TARGET_VALID:
+				case DT_CROWDAGENT_TARGET_REQUESTING:
+				case DT_CROWDAGENT_TARGET_WAITING_FOR_QUEUE:
+				case DT_CROWDAGENT_TARGET_WAITING_FOR_PATH:
+					return true;
+				default:
+					return false;
+			}
+		}
+
+		// The length of the way along a path's polygons, or nothing for one with more corners than a path has.
+		std::optional<float> MeasureWay(const dtNavMeshQuery& query, const float* from, const float* to, const dtPolyRef* polygons, int polygonCount)
+		{
+			constexpr int c_MaxCorners = static_cast<int>(INavigationQueries::c_MaxPathPoints);
+			float points[c_MaxCorners * 3];
+			int count = 0;
+			const dtStatus status = query.findStraightPath(from, to, polygons, polygonCount, points, nullptr, nullptr, &count, c_MaxCorners);
+			if (dtStatusFailed(status) || dtStatusDetail(status, DT_BUFFER_TOO_SMALL) || dtStatusDetail(status, DT_PARTIAL_RESULT))
+				return std::nullopt;
+			float length = 0.0f;
+			for (int corner = 1; corner < count; corner++)
+				length += glm::distance(ToVector(&points[(corner - 1) * 3]), ToVector(&points[corner * 3]));
+			return length;
+		}
+
 		// Detour's agent parameters for a component; non-finite fields fall back to the defaults.
 		dtCrowdAgentParams MakeParams(const NavAgentComponent& agent)
 		{
@@ -117,6 +150,7 @@ namespace Strata
 			LeaveDoor(record);
 			record.NeedsRequest = WantsPath(record);
 			record.Planned = false;
+			record.GoalPolygon = 0;
 		}
 	}
 
@@ -389,63 +423,231 @@ namespace Strata
 			record.Destination = goal;
 			record.FromTarget = true;
 			record.NeedsRequest = true;
-			record.Finished = false;
 			record.Replans = 0;
+			// One that waits at a door does so until it is known that the Target is no longer behind it.
+			if (record.Status != NavAgentStatus::Waiting)
+				record.Finished = false;
 		}
+	}
+
+	bool NavAgentCrowd::StaysAtDoor(const AgentRecord& record, const glm::vec3& destination) const
+	{
+		if (!record.Door.IsValid() || record.Index < 0 || !m_Crowd || !m_CrowdMesh)
+			return false;
+		dtPolyRef goal = 0;
+		glm::vec3 nearest(0.0f);
+		m_CrowdMesh->GetDetourQuery()->findNearestPoly(&destination.x, &NavMeshQuery::c_SearchHalfExtents.x, m_Crowd->getFilter(0), &goal, &nearest.x);
+		return m_CrowdMesh->IsBehindDoor(m_Crowd->getAgent(record.Index)->corridor.getFirstPoly(), goal);
 	}
 
 	void NavAgentCrowd::FollowDoors(const NavMeshQuery& navMesh)
 	{
-		if (navMesh.GetDoorRevision() == m_DoorRevision)
-			return;
-		m_DoorRevision = navMesh.GetDoorRevision();
+		const uint64_t revision = navMesh.GetDoorRevision();
+		if (revision != m_DoorRevision)
+		{
+			const bool opened = std::any_of(navMesh.GetDoors().begin(), navMesh.GetDoors().end(),
+				[this](const NavMeshDoor& door) { return !door.Shut && door.Revision > m_DoorRevision; });
+			for (const auto& [id, handle] : m_Order)
+			{
+				AgentRecord& record = m_Agents.at(handle);
+				if (!record.HasDestination || record.Stopped)
+					continue;
+				if (record.Door.IsValid())
+					record.NeedsRequest = true;
+				else if (!opened)
+					continue;
+				// Without a way, or stuck on it: there may be one now.
+				else if (record.Finished && record.Status == NavAgentStatus::NoPath)
+					record.NeedsRequest = true;
+				else if (!record.Finished && !record.SeeksShortCut)
+				{
+					record.SeeksShortCut = true;
+					record.ShortCutRevision = m_DoorRevision;
+				}
+			}
+			m_DoorRevision = revision;
+		}
+
 		for (const auto& [id, handle] : m_Order)
 		{
 			AgentRecord& record = m_Agents.at(handle);
-			LeaveDoor(record);
-			// Agents on their way too: a door that shut may be in it, and one that opened may make a shorter one.
-			if (WantsPath(record))
-				record.NeedsRequest = true;
+			if (record.WayRevision == revision || !WantsPath(record) || record.NeedsRequest || record.Door.IsValid() || record.Index < 0)
+				continue;
+			dtCrowdAgent& agent = *m_Crowd->getEditableAgent(record.Index);
+			if (agent.targetState == DT_CROWDAGENT_TARGET_VALID)
+			{
+				// Nothing for an agent whose way crosses no door that shut.
+				if (agent.corridor.isValid(c_MaxCorridorPolygons, navMesh.GetDetourQuery(), m_Crowd->getFilter(0)))
+					record.WayRevision = revision;
+				else
+					record.NeedsRequest = record.KeepWay = true;
+			}
+			// A way still being planned is looked at once it is there, unless there can be none any more.
+			else if (navMesh.IsBehindDoor(agent.corridor.getFirstPoly(), record.GoalPolygon))
+				record.NeedsRequest = record.KeepWay = true;
 		}
 	}
 
-	void NavAgentCrowd::RequestDestinations(const NavMeshQuery& navMesh)
+	void NavAgentCrowd::TakeShortCuts(const NavMeshQuery& navMesh, uint32_t& searches)
+	{
+		const dtNavMeshQuery& query = *navMesh.GetDetourQuery();
+		uint32_t measures = c_MaxStepMeasures;
+		const size_t first = m_NextShortCut < m_Order.size() ? m_NextShortCut : 0;
+		m_NextShortCut = 0;
+		for (size_t offset = 0; offset < m_Order.size(); offset++)
+		{
+			const size_t index = (first + offset) % m_Order.size();
+			AgentRecord& record = m_Agents.at(m_Order[index].second);
+			if (!record.SeeksShortCut)
+				continue;
+			if (!WantsPath(record) || record.Door.IsValid())
+			{
+				record.SeeksShortCut = false;
+				continue;
+			}
+			dtCrowdAgent* agent = record.Index >= 0 ? m_Crowd->getEditableAgent(record.Index) : nullptr;
+			// Its way is planned first, and looked at then.
+			if (!agent || record.NeedsRequest || agent->targetState != DT_CROWDAGENT_TARGET_VALID)
+				continue;
+			if (measures == 0 || searches == 0)
+			{
+				m_NextShortCut = index;
+				return;
+			}
+			measures--;
+			record.SeeksShortCut = false;
+			if (agent->partial)
+			{
+				// On its way to where it would have to give up: the opened door may lead on.
+				record.NeedsRequest = record.KeepWay = true;
+				continue;
+			}
+			const std::optional<float> length = MeasureWay(query, agent->corridor.getPos(), agent->corridor.getTarget(), agent->corridor.getPath(), agent->corridor.getPathCount());
+			if (!length)
+				continue;
+			// No way through a door is shorter than the straight lines to it and on from it.
+			const auto across = [](const float* point, const NavMeshDoor& door) { return glm::distance(glm::vec2(point[0], point[2]), glm::vec2(door.Center.x, door.Center.z)); };
+			const bool possible = std::any_of(navMesh.GetDoors().begin(), navMesh.GetDoors().end(), [&](const NavMeshDoor& door)
+			{
+				return !door.Shut && door.Revision > record.ShortCutRevision
+					&& across(agent->corridor.getPos(), door) + across(agent->corridor.getTarget(), door) - 2.0f * door.Radius < *length - c_MinShortCut;
+			});
+			if (!possible)
+				continue;
+			searches--;
+			dtPolyRef polygons[c_MaxCorridorPolygons];
+			int count = 0;
+			const dtStatus status = query.findPath(agent->corridor.getFirstPoly(), agent->corridor.getLastPoly(), agent->corridor.getPos(), agent->corridor.getTarget(),
+				m_Crowd->getFilter(0), polygons, &count, c_MaxCorridorPolygons);
+			if (dtStatusFailed(status) || dtStatusDetail(status, DT_PARTIAL_RESULT) || dtStatusDetail(status, DT_BUFFER_TOO_SMALL) || count == 0)
+				continue;
+			const glm::vec3 target = ToVector(agent->corridor.getTarget());
+			const std::optional<float> shorter = MeasureWay(query, agent->corridor.getPos(), &target.x, polygons, count);
+			if (!shorter || *shorter > *length - c_MinShortCut)
+				continue;
+			agent->corridor.setCorridor(&target.x, polygons, count);
+			agent->boundary.reset();
+		}
+	}
+
+	void NavAgentCrowd::RequestDestinations(const NavMeshQuery& navMesh, uint32_t& searches)
 	{
 		const dtNavMeshQuery* query = navMesh.GetDetourQuery();
 		const dtQueryFilter* filter = m_Crowd->getFilter(0);
-		for (const auto& [id, handle] : m_Order)
+		const uint64_t revision = navMesh.GetDoorRevision();
+		// Those the last step had no search left for come first.
+		const size_t first = m_NextRequest < m_Order.size() ? m_NextRequest : 0;
+		m_NextRequest = 0;
+		bool postponed = false;
+		for (size_t offset = 0; offset < m_Order.size(); offset++)
 		{
-			AgentRecord& record = m_Agents.at(handle);
+			const size_t index = (first + offset) % m_Order.size();
+			AgentRecord& record = m_Agents.at(m_Order[index].second);
 			if (!record.NeedsRequest || record.Stopped || record.Index < 0)
 				continue;
-			const dtCrowdAgent* agent = m_Crowd->getAgent(record.Index);
+			dtCrowdAgent* agent = m_Crowd->getEditableAgent(record.Index);
 			if (agent->state == DT_CROWDAGENT_STATE_INVALID)
 				continue;
-			record.NeedsRequest = false;
-			record.Door = UUID::Null();
 			dtPolyRef reference = 0;
 			glm::vec3 nearest(0.0f);
 			query->findNearestPoly(&record.Destination.x, &NavMeshQuery::c_SearchHalfExtents.x, filter, &reference, &nearest.x);
 			if (!reference)
 			{
 				m_Crowd->resetMoveTarget(record.Index);
+				record.NeedsRequest = false;
+				record.KeepWay = false;
+				record.Door = UUID::Null();
 				record.Status = NavAgentStatus::NoPath;
 				record.Finished = true;
 				record.Planned = false;
+				record.GoalPolygon = 0;
 				continue;
 			}
+
+			// Behind shut doors with no other way: up to the one in the way.
+			const glm::vec3 position = ToVector(agent->npos);
+			glm::vec3 start = position;
+			dtPolyRef startPolygon = agent->corridor.getFirstPoly();
+			// A door shut where it stands: from the ground beside it, where the crowd puts it.
+			if (!query->isValidPolyRef(startPolygon, filter))
+				query->findNearestPoly(&position.x, &NavMeshQuery::c_SearchHalfExtents.x, filter, &startPolygon, &start.x);
+			const bool atDoor = record.Door.IsValid() && !record.Replan && (record.Finished ? record.Status == NavAgentStatus::Waiting : HasTarget(*agent));
+			std::optional<NavDoorStop> stop;
+			if (navMesh.IsBehindDoor(startPolygon, reference))
+			{
+				if (atDoor && record.WayRevision == revision && reference == record.GoalPolygon)
+				{
+					stop = NavDoorStop { record.Door, 0, record.DoorStop };
+				}
+				else
+				{
+					if (navMesh.NeedsDoorSearch(startPolygon, reference))
+					{
+						if (searches == 0)
+						{
+							// It goes on as it is, and asks again in the next step.
+							if (!postponed)
+								m_NextRequest = index;
+							postponed = true;
+							continue;
+						}
+						searches--;
+					}
+					stop = navMesh.FindDoorInTheWay(startPolygon, start, reference, nearest);
+				}
+			}
+			const bool keepWay = record.KeepWay && record.Status == NavAgentStatus::Moving && agent->targetState == DT_CROWDAGENT_TARGET_VALID;
+			record.NeedsRequest = false;
+			record.KeepWay = false;
+			record.Replan = false;
 			record.PlannedDestination = nearest;
 			record.Planned = true;
-			// Behind a shut door with no other way: up to the door.
-			if (const std::optional<NavDoorStop> stop = navMesh.FindDoorInTheWay(ToVector(agent->npos), nearest))
+			record.GoalPolygon = reference;
+			// The same door: the agent waits on, or walks on to it, and a queue goes on settling.
+			const bool sameDoor = atDoor && stop && stop->Door == record.Door;
+			if (sameDoor && (record.WayRevision == revision || glm::distance(stop->Point, record.DoorStop) < 0.05f))
 			{
-				record.Door = stop->Door;
+				record.WayRevision = revision;
+				continue;
+			}
+			if (stop)
+			{
 				reference = stop->Polygon;
 				nearest = stop->Point;
+				record.DoorStop = stop->Point;
 			}
+			record.Door = stop ? stop->Door : UUID::Null();
+			record.WayRevision = revision;
+			if (record.Finished)
+				record.Replans = 0;
+			if (!sameDoor || record.Finished)
+				ResetWindow(record, record.Position);
+			record.Finished = false;
 			m_Crowd->requestMoveTarget(record.Index, reference, &nearest.x);
-			record.Status = NavAgentStatus::Pending;
-			ResetWindow(record, record.Position);
+			if (keepWay)
+				agent->targetReplan = true;
+			else
+				record.Status = NavAgentStatus::Pending;
 		}
 	}
 
@@ -579,6 +781,9 @@ namespace Strata
 				continue;
 			if (record.Index < 0 || record.NeedsRequest || m_Crowd->getAgent(record.Index)->state == DT_CROWDAGENT_STATE_INVALID)
 			{
+				// Postponed (RequestDestinations) on its way: it walks on meanwhile.
+				if (record.Index >= 0 && record.Status == NavAgentStatus::Moving && m_Crowd->getAgent(record.Index)->targetState == DT_CROWDAGENT_TARGET_VALID)
+					continue;
 				if (record.Status != NavAgentStatus::NoPath || record.NeedsRequest)
 					record.Status = NavAgentStatus::Pending;
 				continue;
@@ -658,6 +863,7 @@ namespace Strata
 				continue;
 			}
 			record.NeedsRequest = true;
+			record.Replan = true;
 		}
 	}
 
@@ -695,7 +901,9 @@ namespace Strata
 		ReadPositions(scene, mesh);
 		FollowDoors(mesh);
 		FollowTargets(scene);
-		RequestDestinations(mesh);
+		uint32_t searches = c_MaxStepSearches;
+		RequestDestinations(mesh, searches);
+		TakeShortCuts(mesh, searches);
 		LimitApproachSpeeds();
 		if (timestep > 0.0f)
 			m_Crowd->update(timestep, nullptr);
@@ -713,16 +921,22 @@ namespace Strata
 		AgentRecord* record = IsFinite(destination) ? EnsureRecord(scene, entity) : nullptr;
 		if (!record)
 			return false;
+		// Waiting at a door the new destination is behind too, it goes on waiting: scripts that send it anew all the time see no
+		// other status in between.
+		const bool staysAtDoor = StaysAtDoor(*record, destination);
 		record->HasDestination = true;
-		record->Door = UUID::Null();
 		record->Destination = destination;
 		record->FromTarget = false;
-		record->Finished = false;
 		record->NeedsRequest = !record->Stopped;
 		record->Planned = false;
 		record->Replans = 0;
-		if (!record->Stopped)
-			record->Status = NavAgentStatus::Pending;
+		if (!staysAtDoor)
+		{
+			record->Door = UUID::Null();
+			record->Finished = false;
+			if (!record->Stopped)
+				record->Status = NavAgentStatus::Pending;
+		}
 		// A Target takes over again once it moves from where it is now.
 		if (record->Settings.Target.IsValid())
 		{

@@ -126,6 +126,40 @@ namespace Strata
 			writer.WriteBytes(values.data(), values.size() * sizeof(T));
 		}
 
+		// The bytes of a NavBakedDoor in the file: its ID, eight coordinates, two heights and what was under it.
+		constexpr size_t c_BakedDoorBytes = sizeof(uint64_t) + 10 * sizeof(float) + sizeof(uint8_t);
+
+		bool ReadDoors(BinaryReader& reader, std::vector<NavBakedDoor>& outDoors, std::string* outError)
+		{
+			const uint32_t count = reader.Read<uint32_t>();
+			if (!reader.IsValid() || count > reader.GetRemaining() / c_BakedDoorBytes)
+				return Fail(outError, "the doors are truncated");
+			const auto isInWorld = [](float value) { return std::isfinite(value) && std::abs(value) <= 2.0f * NavMeshAsset::c_MaxWorldExtent; };
+			outDoors.reserve(count);
+			for (uint32_t index = 0; index < count; index++)
+			{
+				NavBakedDoor& door = outDoors.emplace_back();
+				door.ID = UUID(reader.Read<uint64_t>());
+				bool valid = true;
+				for (glm::vec2& corner : door.Outline)
+				{
+					corner.x = reader.Read<float>();
+					corner.y = reader.Read<float>();
+					valid = valid && isInWorld(corner.x) && isInWorld(corner.y);
+				}
+				door.MinHeight = reader.Read<float>();
+				door.MaxHeight = reader.Read<float>();
+				const uint8_t ground = reader.Read<uint8_t>();
+				door.Ground = static_cast<NavDoorGround>(ground);
+				if (!valid || !isInWorld(door.MinHeight) || !isInWorld(door.MaxHeight) || door.MinHeight > door.MaxHeight || ground > static_cast<uint8_t>(NavDoorGround::None))
+					return Fail(outError, fmt::format("door {} is out of range", index));
+				// Ascending, so that no door is described twice.
+				if (!door.ID.IsValid() || (index > 0 && !(outDoors[index - 1].ID < door.ID)))
+					return Fail(outError, "the doors' ids are invalid");
+			}
+			return true;
+		}
+
 	}
 
 	NavMeshBuildSettings NavMeshBuildSettings::Sanitized() const
@@ -322,7 +356,7 @@ namespace Strata
 	AssetMemoryUsage NavMeshAsset::GetMemoryUsage() const
 	{
 		AssetMemoryUsage usage;
-		usage.Cpu = sizeof(NavMeshAsset);
+		usage.Cpu = sizeof(NavMeshAsset) + Doors.size() * sizeof(NavBakedDoor);
 		for (const Ref<const NavTileData>& tile : Tiles)
 			usage.Cpu += tile ? tile->GetMemoryUsage() : 0;
 		return usage;
@@ -350,6 +384,12 @@ namespace Strata
 			count += static_cast<uint32_t>(std::count(tile->PolygonDoors.begin(), tile->PolygonDoors.end(), index));
 		}
 		return count;
+	}
+
+	const NavBakedDoor* NavMeshAsset::FindDoor(UUID door) const
+	{
+		const auto it = std::lower_bound(Doors.begin(), Doors.end(), door, [](const NavBakedDoor& entry, UUID id) { return entry.ID < id; });
+		return it != Doors.end() && it->ID == door ? &*it : nullptr;
 	}
 
 	std::vector<uint8_t> NavMeshAsset::Serialize() const
@@ -389,6 +429,19 @@ namespace Strata
 			for (const UUID door : tile->Doors)
 				writer.Write(static_cast<uint64_t>(door));
 			WriteValues(writer, tile->PolygonDoors);
+		}
+		writer.Write(static_cast<uint32_t>(Doors.size()));
+		for (const NavBakedDoor& door : Doors)
+		{
+			writer.Write(static_cast<uint64_t>(door.ID));
+			for (const glm::vec2& corner : door.Outline)
+			{
+				writer.Write(corner.x);
+				writer.Write(corner.y);
+			}
+			writer.Write(door.MinHeight);
+			writer.Write(door.MaxHeight);
+			writer.Write(static_cast<uint8_t>(door.Ground));
 		}
 		const uint32_t checksum = Hash::CRC32C(writer.GetData());
 		writer.Write(checksum);
@@ -479,6 +532,20 @@ namespace Strata
 			if (!CreateNavTileDetourData(*tile, asset->Settings))
 				return fail(fmt::format("Detour refused tile ({}, {})", tile->X, tile->Z));
 			asset->Tiles.push_back(std::move(tile));
+		}
+		if (version >= 2)
+		{
+			std::string error;
+			if (!ReadDoors(reader, asset->Doors, &error))
+				return fail(error);
+			for (const Ref<const NavTileData>& tile : asset->Tiles)
+			{
+				for (const UUID door : tile->Doors)
+				{
+					if (!asset->FindDoor(door))
+						return fail(fmt::format("tile ({}, {}) names a door the file does not describe", tile->X, tile->Z));
+				}
+			}
 		}
 		if (reader.GetRemaining() != 0)
 			return fail("there are bytes after the last tile");

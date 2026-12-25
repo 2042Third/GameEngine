@@ -50,6 +50,7 @@ namespace
 		copy.Settings = source.Settings;
 		copy.Origin = source.Origin;
 		copy.Tiles = source.Tiles;
+		copy.Doors = source.Doors;
 		for (Ref<const NavTileData>& tile : copy.Tiles)
 		{
 			if (tile->Doors.empty())
@@ -61,6 +62,18 @@ namespace
 		}
 		FAIL("no tile has a door");
 		return {};
+	}
+
+	// The walled level's mesh with its list of doors changed.
+	std::vector<uint8_t> SerializeChangedDoorList(const NavMeshAsset& source, const std::function<void(std::vector<NavBakedDoor>&)>& change)
+	{
+		NavMeshAsset copy;
+		copy.Settings = source.Settings;
+		copy.Origin = source.Origin;
+		copy.Tiles = source.Tiles;
+		copy.Doors = source.Doors;
+		change(copy.Doors);
+		return copy.Serialize();
 	}
 
 	// Rewrites the trailing checksum after a change to the bytes.
@@ -140,6 +153,16 @@ TEST_SUITE("Navigation.Asset")
 		}
 		CHECK(loaded->CountDoorPolygons(c_TestNavDoor) == navMesh->CountDoorPolygons(c_TestNavDoor));
 		CHECK(loaded->CountDoorPolygons(UUID(1)) == 0);
+		// Where the door stood: 1.2 m wide and 0.1 m thick, grown by the agent's radius.
+		REQUIRE(loaded->Doors.size() == 1);
+		CHECK(loaded->FindDoor(UUID(1)) == nullptr);
+		const NavBakedDoor* door = loaded->FindDoor(c_TestNavDoor);
+		REQUIRE(door);
+		CHECK(door->Ground == NavDoorGround::Marked);
+		CHECK(door->Outline == navMesh->Doors[0].Outline);
+		CHECK(glm::distance(door->Outline[0], door->Outline[1]) == doctest::Approx(1.8f));
+		CHECK(door->MinHeight < 0.0f);
+		CHECK(door->MaxHeight == doctest::Approx(2.1f));
 		CHECK(loaded->Serialize() == bytes);
 
 		CHECK(Reject(SerializeChangedDoors(*navMesh, [](NavTileData& tile) { tile.PolygonDoors[0] = 2; })).find("names door 2 of 1") != std::string::npos);
@@ -152,6 +175,27 @@ TEST_SUITE("Navigation.Asset")
 		})).find("too many doors") != std::string::npos);
 		// The flag a running mesh sets on a shut door's polygons would shut one no component opens.
 		CHECK(Reject(SerializeChangedDoors(*navMesh, [](NavTileData& tile) { tile.PolygonFlags[0] |= c_NavDoorShutFlag; })).find("reserved flag") != std::string::npos);
+
+		CHECK(Reject(SerializeChangedDoorList(*navMesh, [](std::vector<NavBakedDoor>& doors) { doors.clear(); })).find("does not describe") != std::string::npos);
+		CHECK(Reject(SerializeChangedDoorList(*navMesh, [](std::vector<NavBakedDoor>& doors) { doors.push_back(doors[0]); })).find("doors' ids") != std::string::npos);
+		CHECK(Reject(SerializeChangedDoorList(*navMesh, [](std::vector<NavBakedDoor>& doors)
+		{
+			doors.insert(doors.begin(), doors[0]);
+			doors[0].ID = UUID::Null();
+		})).find("doors' ids") != std::string::npos);
+		for (const float value : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), 1.0e22f })
+		{
+			CHECK(Reject(SerializeChangedDoorList(*navMesh, [value](std::vector<NavBakedDoor>& doors) { doors[0].Outline[2].y = value; })).find("door 0 is out of range") != std::string::npos);
+			CHECK(Reject(SerializeChangedDoorList(*navMesh, [value](std::vector<NavBakedDoor>& doors) { doors[0].MaxHeight = value; })).find("door 0 is out of range") != std::string::npos);
+		}
+		CHECK(Reject(SerializeChangedDoorList(*navMesh, [](std::vector<NavBakedDoor>& doors) { doors[0].MinHeight = doors[0].MaxHeight + 1.0f; })).find("out of range") != std::string::npos);
+		CHECK(Reject(SerializeChangedDoorList(*navMesh, [](std::vector<NavBakedDoor>& doors) { doors[0].Ground = static_cast<NavDoorGround>(200); })).find("out of range") != std::string::npos);
+		// A count beyond what the file holds: before the one door's 49 bytes and the checksum.
+		std::vector<uint8_t> counted = bytes;
+		const uint32_t count = 0xFFFFFFF0u;
+		std::memcpy(counted.data() + counted.size() - sizeof(uint32_t) - 49 - sizeof(count), &count, sizeof(count));
+		FixChecksum(counted);
+		CHECK(Reject(counted).find("doors are truncated") != std::string::npos);
 	}
 
 	TEST_CASE("Navigation meshes of format version 1, which knew no doors, still load")
@@ -179,7 +223,8 @@ TEST_SUITE("Navigation.Asset")
 		CHECK(query->FindPath({ -7.0f, 0.0f, 7.0f }, { -4.0f, 0.0f, 4.0f }, points, ~0u) == NavPathStatus::Complete);
 		// Saved again it is of the current version, with the same tiles.
 		const std::vector<uint8_t> saved = loaded->Serialize();
-		CHECK(saved.size() == bytes->size() + loaded->Tiles.size() * sizeof(uint32_t));
+		CHECK(loaded->Doors.empty());
+		CHECK(saved.size() == bytes->size() + (loaded->Tiles.size() + 1) * sizeof(uint32_t));
 		const Ref<NavMeshAsset> again = NavMeshAsset::Deserialize(saved, &error);
 		REQUIRE(again);
 		CHECK(again->Tiles[0]->DetourData == loaded->Tiles[0]->DetourData);
