@@ -2464,6 +2464,8 @@ ABI rules:
 - Host functions (`ScriptHostAPI.cpp`) wrap their body in `HostCall` (no exception may unwind into the module), start
   with `ResolveContext` (rejects null/stale contexts, other threads, calls outside script callbacks and calls from a
   crashed module), report misuse with `ScriptSystem::ReportProblem` and return a failure value instead of asserting.
+  A script of an entity being destroyed still runs in the rest of its frame, where the simulation already let its body go:
+  the body and character functions then fail without a report (`IsBeingDestroyed`).
 - Script code must never run while engine state it could invalidate is in use: entity destruction requested by scripts
   goes through `ScriptSystem::DestroyEntity`, removed instances are flagged and destroyed at the next sync point, and
   `Scene` defers destruction while systems run (`SceneSystem::OnEntityDestroying` lets systems react first).

@@ -1197,6 +1197,18 @@ namespace Strata
 			return queries;
 		}
 
+		// Whether the entity goes at the end of the frame (with one above it, too). The simulation lets it go at the next fixed
+		// step, but its scripts still run in the frame's others: that they find no body then is no mistake of theirs.
+		bool IsBeingDestroyed(const Scene& scene, Entity entity)
+		{
+			for (Entity current = entity; current.IsValid(); current = current.GetParent())
+			{
+				if (scene.IsPendingDestroy(current))
+					return true;
+			}
+			return false;
+		}
+
 		// The entity a body function acts on, reporting why it cannot: the entity does not exist, has no body in the
 		// simulation, or (dynamicOnly) its body is not dynamic.
 		Entity RequireBody(ScriptSystem& system, StrataScriptEntityID id, bool dynamicOnly, const char* function)
@@ -1212,8 +1224,11 @@ namespace Strata
 			}
 			if (!motion->HasBody(entity))
 			{
-				system.ReportProblem(function, fmt::format("'{}' has no body in the physics simulation (bodies are active entities with a RigidBody "
-					"component and colliders)", entity.GetName()));
+				if (!IsBeingDestroyed(system.GetScene(), entity))
+				{
+					system.ReportProblem(function, fmt::format("'{}' has no body in the physics simulation (bodies are active entities with a RigidBody "
+						"component and colliders)", entity.GetName()));
+				}
 				return {};
 			}
 			// Colliders without a RigidBody component are static bodies of their own.
@@ -1498,8 +1513,11 @@ namespace Strata
 			}
 			if (!outCharacters->HasCharacterController(entity))
 			{
-				system.ReportProblem(function, fmt::format("'{}' is no character controller (character controllers are active entities with an enabled "
-					"CharacterController component and no RigidBody)", entity.GetName()));
+				if (!IsBeingDestroyed(system.GetScene(), entity))
+				{
+					system.ReportProblem(function, fmt::format("'{}' is no character controller (character controllers are active entities with an enabled "
+						"CharacterController component and no RigidBody)", entity.GetName()));
+				}
 				return {};
 			}
 			return entity;
