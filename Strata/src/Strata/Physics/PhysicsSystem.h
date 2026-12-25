@@ -203,6 +203,7 @@ namespace Strata
 		//////////////////////////////////////////////////////////////////////////
 
 		std::optional<PhysicsJointReading> GetJointState(Entity joint) override;
+		PhysicsJointDrive GetJointDrive(Entity joint) override;
 		std::optional<PhysicsJointFrames> GetJointFrames(Entity joint) override;
 		bool BreakJoint(Entity joint) override;
 		bool RepairJoint(Entity joint) override;

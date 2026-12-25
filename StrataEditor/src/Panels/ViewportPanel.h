@@ -219,7 +219,7 @@ namespace Strata
 		void DrawLayoutChip(EditorPanelContext& panelContext);
 		void DrawStatsChip(ViewportSettings& settings);
 		// The debug view (StreamingView): the image as rendered, or colored by streaming state or level of detail.
-		void DrawDebugViewChip(ViewportSettings& settings);
+		void DrawDebugViewChip(SceneView& view);
 		// The active view's quality (ViewportSettings::Quality): the project's Graphics Quality, or a preset of the view's own;
 		// through the scene's camera it names the game's preset, which the view draws with then (GetSceneViewQuality), the
 		// view's own setting shown on but muted. Its popup also opens Project Settings at Graphics Quality.
@@ -230,6 +230,8 @@ namespace Strata
 		void HandleShortcuts(EditorPanelContext& context, SubView* target);
 		// Frames the selected entities of the edited (or running) scene in `view`, when there are any.
 		void FrameSelection(EditorContext& context, SceneView& view);
+		// Opens the view's path-traced picture, then flips between it and the normal one; without ray tracing it says why not.
+		void FlipPathTraced(EditorContext& context, SceneView& view);
 		// Delete, Ctrl+D, Ctrl+C/X/V, Ctrl+A and F2 on the selection (also in the 2D canvas mode).
 		void HandleSelectionShortcuts(EditorPanelContext& context);
 		void UpdateCamera(EditorContext& context, SubView& sub, bool hovered);
@@ -266,6 +268,10 @@ namespace Strata
 		// Those bounds projected into a view, outlined in the accent while they fade.
 		void DrawAgentFlash(const SubView& sub, const ViewportView& view);
 		void DrawBoneMask(EditorContext& context, const SubView& sub, const ViewportView& view);
+		// The clip that plays on a character (ClipPlayback), with its Stop: the person sees it here wherever it was started.
+		void DrawPlayingClip(EditorPanelContext& panelContext, SubView& sub, float top);
+		// Escape ends it. Whether it did: the key is then nothing else's.
+		bool StopClip(EditorPanelContext& panelContext);
 		std::chrono::steady_clock::time_point Now() const { return m_Clock ? m_Clock() : std::chrono::steady_clock::now(); }
 		// An asset dragged over a view's image this frame (m_Drag).
 		void AcceptAssetDrops(const SubView& sub);

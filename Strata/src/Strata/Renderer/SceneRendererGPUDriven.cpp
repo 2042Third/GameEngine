@@ -4,6 +4,7 @@
 #include "Strata/Core/Assert.h"
 #include "Strata/Renderer/BindlessTextureTable.h"
 #include "Strata/Renderer/Mesh.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
 #include "Strata/Renderer/Renderer.h"
@@ -43,11 +44,8 @@ namespace Strata
 		// Cull.comp tests, buckets and records every cascade the layout makes (Include/Culling.slang, ST_CULL_MAX_CASCADES).
 		static_assert(RenderData::c_CullMaxCascades == RenderData::c_MaxCascades);
 		// The cascades' occlusion culling costs GPU time (their pyramids, a second culling pass over the proxies, and the wait
-		// for the first phase's shadow maps) that only hidden casters pay back: it runs while the latest frame that ran it found
-		// at least 1 / c_ShadowOcclusionPaysShare of the cascades' casters hidden, and otherwise every
-		// c_ShadowOcclusionProbeFrames frames to look again.
-		constexpr uint64_t c_ShadowOcclusionPaysShare = 16;
-		constexpr uint64_t c_ShadowOcclusionProbeFrames = 16;
+		// for the first phase's shadow maps) that only hidden triangles pay back: it runs while the latest frame that ran it found
+		// enough of them hidden (ShadowCascades::DoesOcclusionPay), and otherwise looks again now and then (m_ShadowOcclusionWait).
 		// Shadow cascade caching follows the old bounds of at most this many proxies that changed (beyond, a change of one it
 		// does not follow redraws every cascade), and tests boxes against the cascades with a margin of this many texels.
 		constexpr size_t c_MaxShadowCacheBounds = 65536;
@@ -241,7 +239,7 @@ namespace Strata
 			// The pass (counting or writing): a slot no constant buffer of the layout uses.
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(uint32_t))
 		};
-		m_CullBindingLayout = m_Device->createBindingLayout(layout);
+		m_CullBindingLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 		auto createPipeline = [&](const char* name) -> nvrhi::ComputePipelineHandle
 		{
 			nvrhi::ComputePipelineDesc desc;
@@ -249,7 +247,7 @@ namespace Strata
 			desc.bindingLayouts = { m_CullBindingLayout };
 			if (!desc.CS || !m_CullBindingLayout)
 				return nullptr;
-			return m_Device->createComputePipeline(desc);
+			return Renderer::GetPipelines().GetComputePipeline(desc);
 		};
 		m_CullViewPipeline = createPipeline("Scene/Cull.comp");
 		m_CullShadowPipeline = createPipeline("Scene/CullShadow.comp");
@@ -266,14 +264,14 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_UAV(0),
 			nvrhi::BindingLayoutItem::PushConstants(0, sizeof(DepthPyramidParameters))
 		};
-		m_DepthPyramidLayout = m_Device->createBindingLayout(pyramidLayout);
+		m_DepthPyramidLayout = Renderer::GetPipelines().GetBindingLayout(pyramidLayout);
 		nvrhi::ComputePipelineDesc pyramidDesc;
 		pyramidDesc.CS = shaders.Get("Scene/HZBBuild.comp");
 		pyramidDesc.bindingLayouts = { m_DepthPyramidLayout };
-		m_DepthPyramidPipeline = pyramidDesc.CS && m_DepthPyramidLayout ? m_Device->createComputePipeline(pyramidDesc) : nullptr;
+		m_DepthPyramidPipeline = pyramidDesc.CS && m_DepthPyramidLayout ? Renderer::GetPipelines().GetComputePipeline(pyramidDesc) : nullptr;
 		// The cascades' pyramids: layers of array textures.
 		pyramidDesc.CS = shaders.Get("Scene/HZBBuildArray.comp");
-		m_ShadowPyramidPipeline = pyramidDesc.CS && m_DepthPyramidLayout ? m_Device->createComputePipeline(pyramidDesc) : nullptr;
+		m_ShadowPyramidPipeline = pyramidDesc.CS && m_DepthPyramidLayout ? Renderer::GetPipelines().GetComputePipeline(pyramidDesc) : nullptr;
 		nvrhi::SamplerDesc pyramidSampler;
 		pyramidSampler.setAllAddressModes(nvrhi::SamplerAddressMode::Clamp);
 		if (Renderer::GetGraphicsDevice().GetInfo().SupportsSamplerMinMax)
@@ -363,7 +361,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(2),
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(6)
 		};
-		m_LightCullLayout = m_Device->createBindingLayout(cullLayout);
+		m_LightCullLayout = Renderer::GetPipelines().GetBindingLayout(cullLayout);
 		nvrhi::BindingLayoutDesc compactLayout;
 		compactLayout.visibility = nvrhi::ShaderType::Compute;
 		compactLayout.bindings = {
@@ -379,7 +377,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(6),
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(7)  // The lights' faces (RenderData::LightShape)
 		};
-		m_LightCompactLayout = m_Device->createBindingLayout(compactLayout);
+		m_LightCompactLayout = Renderer::GetPipelines().GetBindingLayout(compactLayout);
 		auto createPipeline = [&](const char* name, nvrhi::IBindingLayout* layout) -> nvrhi::ComputePipelineHandle
 		{
 			nvrhi::ComputePipelineDesc desc;
@@ -387,7 +385,7 @@ namespace Strata
 			desc.bindingLayouts = { layout };
 			if (!desc.CS || !layout)
 				return nullptr;
-			return m_Device->createComputePipeline(desc);
+			return Renderer::GetPipelines().GetComputePipeline(desc);
 		};
 		m_LightCullPipeline = createPipeline("Scene/LightCull.comp", m_LightCullLayout);
 		m_LightCompactPipeline = createPipeline("Scene/LightCompact.comp", m_LightCompactLayout);
@@ -460,7 +458,7 @@ namespace Strata
 		UploadLightShadowSlots(commandList);
 		RenderData::LightCullParameters parameters;
 		// The view in camera-relative space, as the light records are tested (their positions minus the camera's).
-		const Frustum relativeFrustum(camera.Projection * GetRelativeView(camera));
+		const Frustum relativeFrustum = GetRelativeCullFrustum(camera);
 		for (size_t plane = 0; plane < 6; plane++)
 			parameters.Planes[plane] = relativeFrustum.GetPlanes()[plane];
 		parameters.RecordCount = m_GPULightRecords;
@@ -663,12 +661,11 @@ namespace Strata
 		// Without history (a camera cut, the first frame) the first phase would draw nothing: the cascades are drawn whole, and
 		// that records their history.
 		const bool shadowOcclusion = occlusion && m_CascadeCount > 0 && m_ShadowPyramid != nullptr && !m_ResetVisibility
-			&& (m_ShadowOcclusionPays || frame >= m_ShadowOcclusionRender + c_ShadowOcclusionProbeFrames);
-		m_Stats.ShadowOcclusionCulled = shadowOcclusion;
+			&& (m_ShadowOcclusionPays || m_ShadowOcclusionRender == 0 || frame >= m_ShadowOcclusionRender + m_ShadowOcclusionWait);
 		if (shadowOcclusion)
 		{
-			m_ShadowOcclusionRender = frame;
-			// The cascades' second-phase buckets: the same states for what their first phase did not draw.
+			// The cascades' second-phase buckets: the same states for what their first phase did not draw. Whether the frame does
+			// cull them is known once the cascades it keeps are (SettleShadowOcclusion).
 			for (uint32_t dense = viewBuckets; dense < firstPhaseBuckets; dense++)
 			{
 				const uint32_t bucket = m_CullBuckets[dense] + RenderData::c_CullShadowSecondPhase;
@@ -734,7 +731,7 @@ namespace Strata
 		// The view in camera-relative space (the shaders' and the culling's: precision does not depend on the distance from the
 		// origin).
 		const glm::mat4 relativeViewProjection = camera.Projection * GetRelativeView(camera);
-		const Frustum relativeFrustum(relativeViewProjection);
+		const Frustum relativeFrustum = GetRelativeCullFrustum(camera);
 		for (size_t plane = 0; plane < 6; plane++)
 			constants.Planes[plane] = relativeFrustum.GetPlanes()[plane];
 		constants.CameraPosition = glm::vec4(camera.Position, camera.Orthographic ? 1.0f : 0.0f);
@@ -1114,8 +1111,8 @@ namespace Strata
 
 	bool SceneRenderer::EnsureShadowPyramid()
 	{
-		if (m_ShadowPyramid || !m_ShadowPyramidPipeline || !m_CullShadowPipeline || !m_ShadowMap)
-			return true; // Made, or not needed (no GPU-driven path; made with the shadow map)
+		if (m_ShadowPyramid || !m_ShadowPyramidPipeline || !m_CullShadowPipeline || !m_ShadowMaps[0])
+			return true; // Made, or not needed (no GPU-driven path; made with the shadow maps)
 		const uint32_t size = std::max((m_ShadowMapSize + c_ShadowPyramidReduction - 1) / c_ShadowPyramidReduction, 1u);
 		uint32_t levels = 1;
 		while ((size >> levels) > 0)
@@ -1134,26 +1131,40 @@ namespace Strata
 		nvrhi::TextureHandle pyramid = m_Device->createTexture(desc);
 		if (!pyramid)
 			return false;
-		// A binding set per level, over every layer (a dispatch builds the level of each cascade): level 0 reads the shadow map.
-		const nvrhi::ArraySlice layers = m_ShadowMapLayers;
-		std::vector<nvrhi::BindingSetHandle> sets;
-		for (uint32_t level = 0; level < levels; level++)
+		const auto createSet = [this](const nvrhi::BindingSetItem& source, const nvrhi::BindingSetItem& destination)
 		{
 			nvrhi::BindingSetDesc set;
-			set.bindings = {
-				level == 0 ? nvrhi::BindingSetItem::Texture_SRV(0, m_ShadowMap, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(0, 1, 0, layers))
-					: nvrhi::BindingSetItem::Texture_SRV(0, pyramid, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(level - 1, 1, 0, layers)),
-				nvrhi::BindingSetItem::Sampler(0, m_DepthPyramidSampler),
-				nvrhi::BindingSetItem::Texture_UAV(0, pyramid, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(level, 1, 0, layers)),
-				nvrhi::BindingSetItem::PushConstants(0, sizeof(DepthPyramidParameters))
-			};
-			sets.push_back(m_Device->createBindingSet(set, m_DepthPyramidLayout));
+			set.bindings = { source, nvrhi::BindingSetItem::Sampler(0, m_DepthPyramidSampler), destination,
+				nvrhi::BindingSetItem::PushConstants(0, sizeof(DepthPyramidParameters)) };
+			return m_Device->createBindingSet(set, m_DepthPyramidLayout);
+		};
+		// Level 0 reads the shadow maps: a set per texture, whose layers it writes to their cascades' pyramids alone. Then a set per
+		// level, over every layer (a dispatch builds the level of each cascade).
+		std::array<nvrhi::BindingSetHandle, ShadowCascades::c_MapTextures> mapSets;
+		for (uint32_t texture = 0; texture < mapSets.size(); texture++)
+		{
+			if (!m_ShadowMaps[texture])
+				continue;
+			const uint32_t first = texture == 0 ? 0u : m_ShadowMapNearLayers;
+			const uint32_t count = texture == 0 ? m_ShadowMapNearLayers : m_ShadowMapLayers - m_ShadowMapNearLayers;
+			mapSets[texture] = createSet(nvrhi::BindingSetItem::Texture_SRV(0, m_ShadowMaps[texture], nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(0, 1, 0, count)),
+				nvrhi::BindingSetItem::Texture_UAV(0, pyramid, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(0, 1, first, count)));
+			if (!mapSets[texture])
+				return false;
+		}
+		const nvrhi::ArraySlice layers = m_ShadowMapLayers;
+		std::vector<nvrhi::BindingSetHandle> sets;
+		for (uint32_t level = 1; level < levels; level++)
+		{
+			sets.push_back(createSet(nvrhi::BindingSetItem::Texture_SRV(0, pyramid, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(level - 1, 1, 0, layers)),
+				nvrhi::BindingSetItem::Texture_UAV(0, pyramid, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(level, 1, 0, layers))));
 			if (!sets.back())
 				return false;
 		}
 		m_ShadowPyramid = pyramid;
 		m_ShadowPyramidSize = size;
 		m_ShadowPyramidLevels = levels;
+		m_ShadowPyramidMapSets = std::move(mapSets);
 		m_ShadowPyramidSets = std::move(sets);
 		return true;
 	}
@@ -1161,15 +1172,15 @@ namespace Strata
 	void SceneRenderer::RunShadowOcclusionPhase(nvrhi::ICommandList* commandList)
 	{
 		ST_PROFILE_FUNCTION();
-		// The cascades' depth pyramids of their first phase's shadow maps, level by level, every cascade in one dispatch (few
-		// dispatches and state changes: MoltenVK's submission costs CPU time per dispatch).
+		// The cascades' depth pyramids of their first phase's shadow maps, level by level, every cascade in one dispatch (level 0:
+		// one per depth texture; few dispatches and state changes: MoltenVK's submission costs CPU time per dispatch).
 		const bool minimumSampler = m_Specification.MinimumSamplerPyramids && Renderer::GetGraphicsDevice().GetInfo().SupportsSamplerMinMax;
 		nvrhi::ComputeState pyramidState;
 		pyramidState.pipeline = m_ShadowPyramidPipeline;
 		const glm::uvec2 levelZero(m_ShadowPyramidSize);
-		for (uint32_t level = 0; level < m_ShadowPyramidLevels; level++)
+		const auto dispatchLevel = [&](uint32_t level, nvrhi::IBindingSet* set, uint32_t cascades)
 		{
-			pyramidState.bindings = { m_ShadowPyramidSets[level] };
+			pyramidState.bindings = { set };
 			commandList->setComputeState(pyramidState);
 			DepthPyramidParameters parameters;
 			parameters.SourceSize = level == 0 ? glm::uvec2(m_ShadowMapSize) : GetPyramidLevelSize(levelZero, level - 1);
@@ -1177,8 +1188,16 @@ namespace Strata
 			parameters.UseMinimumSampler = minimumSampler ? 1u : 0u;
 			parameters.Reduction = level == 0 ? c_ShadowPyramidReduction : 2u;
 			commandList->setPushConstants(&parameters, sizeof(parameters));
-			commandList->dispatch((parameters.DestinationSize.x + 7) / 8, (parameters.DestinationSize.y + 7) / 8, m_CascadeCount);
+			commandList->dispatch((parameters.DestinationSize.x + 7) / 8, (parameters.DestinationSize.y + 7) / 8, cascades);
+		};
+		for (uint32_t texture = 0; texture < m_ShadowPyramidMapSets.size(); texture++)
+		{
+			const uint32_t cascades = GetShadowMapCascades(texture).second;
+			if (cascades > 0)
+				dispatchLevel(0, m_ShadowPyramidMapSets[texture], cascades);
 		}
+		for (uint32_t level = 1; level < m_ShadowPyramidLevels; level++)
+			dispatchLevel(level, m_ShadowPyramidSets[level - 1], m_CascadeCount);
 
 		// The second phase: every caster's visibility in each cascade against its pyramid, and the draws the first phase did
 		// not make. The view's second phase builds its own buckets later.
@@ -1206,7 +1225,9 @@ namespace Strata
 		readback.Readback->Record(commandList, m_CullCounterBuffer, 0, sizeof(RenderData::CullCounters));
 		readback.Render = m_RenderCount + 1;
 		readback.HasFeedback = false;
-		readback.ShadowOcclusion = m_ShadowOcclusionMeasured;
+		// Every cascade's texels, those of kept ones too: the pyramids are built for all (a kept cascade's casters are tested as
+		// well, so that its history is whole when it is drawn again).
+		readback.ShadowOcclusionTexels = m_ShadowOcclusionMeasured ? static_cast<uint64_t>(m_ShadowMapSize) * m_ShadowMapSize * m_CascadeCount : 0;
 		if (!feedback)
 			return;
 		// The feedback's copy: a readback whose earlier copy may still be under way is replaced only once it completed.
@@ -1361,7 +1382,7 @@ namespace Strata
 		content.PoolContentVersion = Renderer::GetGeometryPool()->GetContentVersion();
 		content.TextureUploadVersion = m_SceneGPU->HasAlphaMaskedMaterials() ? Renderer::GetTextureTable().GetUploadVersion() : 0;
 		content.Visibility = m_ProxyFilter;
-		content.ShadowMap = m_ShadowMap.Get();
+		content.ShadowMaps = { m_ShadowMaps[0].Get(), m_ShadowMaps[1].Get() };
 		for (uint32_t cascade = 0; cascade < m_CascadeCount; cascade++)
 		{
 			ShadowCacheKey& key = m_ShadowCachePendingKeys[cascade];
@@ -1436,27 +1457,31 @@ namespace Strata
 		m_ShadowCacheValid = (1u << m_CascadeCount) - 1u;
 	}
 
+	void SceneRenderer::SettleShadowOcclusion()
+	{
+		if (m_CullConstants.ShadowOcclusion == 0 || !m_GPUCullFrame)
+			return;
+		if (m_CachedCascadeMask == (1u << m_CascadeCount) - 1u)
+		{
+			// Every layer is kept: nothing to cull or to measure. The frame records every caster as drawn, as frames that draw the
+			// cascades whole do, and the next one that draws a cascade culls (or looks) in its place.
+			m_CullConstants.ShadowOcclusion = 0;
+			return;
+		}
+		m_Stats.ShadowOcclusionCulled = true;
+		if (!m_ShadowOcclusionPays && m_ShadowOcclusionRender != 0)
+			m_ShadowOcclusionWait = std::min(m_ShadowOcclusionWait * 2, ShadowCascades::c_MaxOcclusionWait);
+		m_ShadowOcclusionRender = m_RenderCount + 1;
+	}
+
 	void SceneRenderer::DrawGPUShadows(nvrhi::ICommandList* commandList)
 	{
 		const RenderData::CullConstants& constants = m_CullConstants;
 		const uint32_t cached = m_CachedCascadeMask;
 		const uint32_t allCascades = (1u << m_CascadeCount) - 1u;
 		if (cached == allCascades)
-		{
-			// Every layer is kept: no draws, and no occlusion culling of the cascades to measure.
-			m_ShadowOcclusionMeasured = false;
-			return;
-		}
-		if (cached == 0)
-			commandList->clearDepthStencilTexture(m_ShadowMap, nvrhi::AllSubresources, true, 0.0f, false, 0);
-		else
-		{
-			for (uint32_t cascade = 0; cascade < m_CascadeCount; cascade++)
-			{
-				if ((cached & (1u << cascade)) == 0)
-					commandList->clearDepthStencilTexture(m_ShadowMap, nvrhi::TextureSubresourceSet(0, 1, cascade, 1), true, 0.0f, false, 0);
-			}
-		}
+			return; // Every layer is kept: no draws (and no occlusion culling: SettleShadowOcclusion)
+		ClearShadowMapLayers(commandList, allCascades & ~cached);
 		DrawGPUShadowBuckets(commandList, constants.ViewBucketCount, constants.SecondPhaseShadowBuckets);
 		if (constants.ShadowOcclusion != 0)
 		{
@@ -1664,14 +1689,14 @@ namespace Strata
 		stats.Overflow = counters.Overflow;
 		stats.OccludedProxies = counters.Occluded;
 		stats.OccludedCasters = counters.OccludedCasters;
+		stats.OccludedCasterTriangles = (static_cast<uint64_t>(counters.OccludedTrianglesHigh) << 32) | counters.OccludedTrianglesLow;
 		for (size_t lod = 0; lod < stats.InstancesPerLOD.size(); lod++)
 			stats.InstancesPerLOD[lod] = counters.InstancesPerLOD[lod];
-		if (newest->ShadowOcclusion)
+		if (newest->ShadowOcclusionTexels > 0)
 		{
-			// The casters it tested: those it drew and those it found hidden (in cascade instances and proxies, alike for meshes
-			// of one submesh; one drawn by the first phase and then found hidden counts twice, which only lowers the share).
-			const uint64_t tested = static_cast<uint64_t>(counters.ShadowInstances) + counters.OccludedCasters;
-			m_ShadowOcclusionPays = counters.OccludedCasters > 0 && counters.OccludedCasters * c_ShadowOcclusionPaysShare >= tested;
+			m_ShadowOcclusionPays = ShadowCascades::DoesOcclusionPay(stats.OccludedCasterTriangles, newest->ShadowOcclusionTexels, m_Specification.ShadowOcclusionTexels);
+			if (m_ShadowOcclusionPays)
+				m_ShadowOcclusionWait = ShadowCascades::c_MinOcclusionWait;
 		}
 
 		// The frame's visibility feedback: the touched mesh slots' records, then the material slots' (each part's count in

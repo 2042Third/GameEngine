@@ -31,6 +31,19 @@ namespace Strata
 		// Ray queries where the GPU has them (GraphicsDeviceInfo::SupportsRayQuery). False creates the device as on a GPU
 		// without them: neither their extensions nor buffer device addresses (--no-ray-tracing).
 		bool RayTracing = true;
+		// Clip distances where the GPU has them (GraphicsDeviceInfo::SupportsClipDistance). False creates the device as on a GPU
+		// without them (--no-clip-distances): no renderer draws a planar reflection then.
+		bool ClipDistances = true;
+	};
+
+	// What kind of device draws, as the driver says.
+	enum class GraphicsDeviceType : uint8_t
+	{
+		Unknown = 0,
+		Integrated, // Part of the processor, with its memory
+		Discrete,   // A graphics card
+		Virtual,    // A share of a graphics card in a virtual machine
+		Software    // No GPU: the processor draws
 	};
 
 	struct GraphicsDeviceInfo
@@ -39,8 +52,11 @@ namespace Strata
 		std::string APIVersion;
 		std::string AdapterName;
 		std::string DriverVersion;
-		uint64_t DedicatedVideoMemory = 0;
-		bool IsDiscreteGPU = false;
+		GraphicsDeviceType Type = GraphicsDeviceType::Unknown;
+		uint64_t DedicatedVideoMemory = 0; // Every device-local heap together, also the parts of one memory a driver lists twice
+		// The largest device-local heap: the memory a graphics card is sold with, or a little less. What a choice by the
+		// card's size goes by.
+		uint64_t LargestVideoMemoryHeap = 0;
 		bool SupportsBCCompression = false;
 		bool SupportsWireframe = false;
 		// Storage images of the extended formats (r16f, r8...; shaderStorageImageExtendedFormats), enabled when present.
@@ -75,6 +91,10 @@ namespace Strata
 		// what traces has a way without, and says why with RayQueryUnavailable, a sentence for people (empty when supported).
 		bool SupportsRayQuery = false;
 		std::string RayQueryUnavailable;
+		// A top-level structure may hold instances without a structure (address 0) before others, as Vulkan has it. False on a
+		// driver that then loses some of the others: what writes the instances gives those without one a stand-in
+		// (RayTracingScene).
+		bool SupportsInactiveInstances = false;
 	};
 
 	// GPU timestamps the graphics queue writes (GraphicsDevice::CreateTimestampPool), read back without waiting. A timestamp
@@ -145,6 +165,7 @@ namespace Strata
 		uint64_t FrameIndex = 0;           // Frames ended (GetFrameIndex)
 		uint64_t CompletedSubmissions = 0; // Submissions to the graphics queue the GPU completed (its timeline semaphore)
 		uint64_t SwapchainCreations = 0;   // Swapchains created, the first included
+		uint64_t IdleWaits = 0;            // Calls of WaitForIdle, each a stall: a running game makes none
 		uint32_t FramesInFlight = 0;       // Frames whose completion the device still waits for (at most GetMaxFramesInFlight)
 		uint32_t PooledFrameQueries = 0;   // Event queries kept for frames to come
 	};

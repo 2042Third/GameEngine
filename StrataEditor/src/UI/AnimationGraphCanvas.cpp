@@ -329,13 +329,15 @@ namespace Strata
 			const AnimationNodeDescriptor* descriptor = registry.Find(graphNode.Type);
 			node.Title = !graphNode.Name.empty() ? graphNode.Name : descriptor ? descriptor->DisplayName : graphNode.Type;
 			node.BaseTitle = node.Title;
-			for (size_t property = 0; descriptor && graphNode.Name.empty() && property < descriptor->Properties.size() && property < graphNode.Properties.size();
+			for (size_t property = 0; descriptor && property < descriptor->Properties.size() && property < graphNode.Properties.size();
 				 property++)
 			{
 				const UUID* asset = std::get_if<UUID>(&graphNode.Properties[property]);
 				if (descriptor->Properties[property].Info.Type != PropertyType::Asset || !asset || !asset->IsValid())
 					continue;
-				node.TitleAsset = *asset;
+				node.Asset = *asset;
+				if (graphNode.Name.empty())
+					node.TitleAsset = *asset;
 				break;
 			}
 			if (descriptor)
@@ -1188,6 +1190,8 @@ namespace Strata
 			ImGui::TextDisabled("%s", node.IsComment ? "Comment" : node.Title.c_str());
 			UI::ItemProbe::Record("AnimationGraph.Menu.Header", true, 0, node.Id);
 			ImGui::Separator();
+			if (m_AssetMenu && node.Asset.IsValid())
+				m_AssetMenu(node.Asset);
 			if (node.HasDynamicInputs)
 			{
 				const AnimationNodeDescriptor* descriptor = registry.Find(node.Type);
@@ -1343,7 +1347,7 @@ namespace Strata
 				{
 					connect = { { "from", m_MenuLinkNode } };
 					const std::optional<std::string> pin = AnimationGraphEdit::FindCompatibleInput(descriptor, m_MenuLinkType);
-					const uint32_t inputs = descriptor.DynamicInputs ? std::max(descriptor.DynamicInputs->Min, 1u) : 0;
+					const uint32_t inputs = descriptor.DynamicInputs ? std::max(descriptor.DynamicInputs->GetInitialCount(), 1u) : 0;
 					const std::optional<AnimationNodeDescriptor::ResolvedPin> resolved = pin ? descriptor.FindInput(*pin, inputs) : std::nullopt;
 					position.y -= c_TitleHeight + c_RowHeight * (static_cast<float>(resolved ? resolved->Index : 0) + 0.5f);
 				}
@@ -1351,7 +1355,7 @@ namespace Strata
 				{
 					connect = { { "to", m_MenuLinkNode }, { "pin", m_MenuLinkPin } };
 					float labels = 0.0f;
-					const uint32_t inputs = descriptor.DynamicInputs ? descriptor.DynamicInputs->Min : 0;
+					const uint32_t inputs = descriptor.DynamicInputs ? descriptor.DynamicInputs->GetInitialCount() : 0;
 					for (uint32_t input = 0; input < descriptor.GetInputCount(inputs); input++)
 					{
 						const std::string name = descriptor.GetInputName(input);

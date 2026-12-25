@@ -159,9 +159,11 @@ namespace Strata
 		// An opaque value identifying one run of a process: the same for the same process, different for a later
 		// process that reuses the id. nullopt if no such process exists or it cannot be inspected.
 		static std::optional<uint64_t> GetProcessStartTime(uint32_t processId);
-		// Seconds since the current process was created, by the operating system's record of its creation, so the time the
-		// loader and static initialization took counts too (e.g. for an application's startup time). nullopt when the
-		// system does not tell, or its clock went back since.
+		// Seconds since that process was created: tells whether it can be the one that wrote a file. nullopt as for
+		// GetProcessStartTime, or when the system's clock went back since.
+		static std::optional<double> GetProcessAge(uint32_t processId);
+		// GetProcessAge of the current process: the time the loader and static initialization took counts too (e.g. for an
+		// application's startup time).
 		static std::optional<double> GetProcessUptime();
 
 		// Fills buffer from the operating system's cryptographically secure random number generator.
@@ -222,12 +224,22 @@ namespace Strata
 
 		// Opens a file, folder or URL with the system's default handler.
 		static bool OpenWithDefaultApplication(const std::string& pathOrUrl);
+		// Shows a file or folder in the system's file manager, selected where that can select (Linux opens its folder).
+		// Never starts or opens the file itself, whatever the path names. False when the path's parent is no folder.
+		static bool ShowInFileManager(const std::filesystem::path& path);
+		// Asks the system to put a process's largest window in front of the others. Windows allows that only while this process
+		// has the person's attention; elsewhere, and when there is no such window, false.
+		static bool BringProcessToFront(uint32_t processId);
 
 		// The file a program name stands for, as people type it in a command: a path with a directory as it is (on Windows
 		// with ".exe" added when it has no extension, as starting it would), a bare name searched in the directories of PATH in
 		// their order (on Windows with each extension of PATHEXT unless it has one; on POSIX only executable files), never in
 		// the current directory. Nothing when no such file exists; outSearched gets the directories that were searched.
 		static std::optional<std::filesystem::path> FindProgram(std::string_view program, std::vector<std::filesystem::path>* outSearched = nullptr);
+		// The program the system opens files of an extension with (".blend"), as the person chose it or an installer registered
+		// it. Windows only (the shell's file associations): nothing elsewhere, where callers know the usual places, or when
+		// the program is not there.
+		static std::optional<std::filesystem::path> FindAssociatedProgram(std::string_view extension);
 
 		// Current and peak memory of this process (see ProcessMemoryInfo); nullopt if the system does not report it. (Not
 		// named GetProcessMemoryInfo: <psapi.h> defines that name as a macro.)

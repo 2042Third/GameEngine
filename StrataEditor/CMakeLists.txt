@@ -111,5 +111,17 @@ add_custom_target(StrataPresets
 	VERBATIM)
 add_dependencies(StrataEditor StrataPresets)
 
+# The scripts the editor runs in the person's Blender (Blender/), next to the executables as installations hold them
+# (EditorContext::GetDefaultBlenderScriptsDirectory). Synced at every build like the samples.
+add_custom_target(StrataBlenderScripts
+	COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${PROJECT_SOURCE_DIR}/Blender" "-DDESTINATION=$<TARGET_FILE_DIR:StrataEditor>/Blender"
+		-P "${PROJECT_SOURCE_DIR}/CMake/StrataCopySamples.cmake"
+	COMMENT "Copying the scripts for Blender next to the editor"
+	VERBATIM)
+add_dependencies(StrataEditor StrataBlenderScripts)
+
+# The Manual's pages next to the executables, where Help > Manual opens them (EditorContext::GetDefaultManualDirectory).
+strata_add_manual(StrataEditor)
+
 set_target_properties(StrataEditor PROPERTIES
 	VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataEditor>")

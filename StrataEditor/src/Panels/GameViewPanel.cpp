@@ -122,7 +122,11 @@ namespace Strata
 		if (view)
 		{
 			// As the game draws: at the game's quality (the project's, with the players' options while playing).
-			rendered = renderer && renderer->Render(context, renderSize, *view, settings, false, context.GetGameQuality());
+			// The path-traced view is the Scene view's, which also says what it leaves out.
+			ViewportSettings renderSettings = settings;
+			if (renderSettings.DebugView == ViewportDebugView::PathTraced)
+				renderSettings.DebugView = ViewportDebugView::None;
+			rendered = renderer && renderer->Render(context, renderSize, *view, renderSettings, false, context.GetGameQuality());
 			if (rendered)
 				drawList->AddImage(ViewportToolbar::ToTextureID(renderer->GetOutputTexture()), imageMin, imageMax);
 			else
@@ -294,26 +298,30 @@ namespace Strata
 			ViewportToolbar::DrawTextBox(drawList, ImVec2(std::max(m_Image.Min.x + (m_Image.Size.x - width) * 0.5f, m_Image.Min.x), m_Image.Min.y + margin),
 				{ c_MouseHint }, colors.Text);
 		}
-		DrawGameWindowNotice(context, drawList);
+		DrawGameWindowNotice(context, drawList, m_Image.Min.y + margin + (m_MouseHintShown ? ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().FramePadding.y * 2.0f + margin : 0.0f));
 	}
 
-	void GameViewPanel::DrawGameWindowNotice(EditorContext& context, ImDrawList* drawList)
+	void GameViewPanel::DrawGameWindowNotice(EditorContext& context, ImDrawList* drawList, float top)
 	{
 		const EditorGameWindow& gameWindow = context.GetGameWindow();
-		m_GameWindowNoticeShown = context.IsPlaying() && gameWindow.HasRequests();
-		if (!m_GameWindowNoticeShown)
+		m_GameWindowNoticeShown = false;
+		if (!context.IsPlaying() || !gameWindow.HasRequests())
 			return;
-		if (gameWindow.GetVersion() != m_GameWindowNoticeVersion)
+		// Again for every new request and every play, and then no longer: it lies over the game's own UI.
+		if (gameWindow.GetVersion() != m_GameWindowNoticeVersion || context.GetPlaySession() != m_GameWindowNoticeSession)
 		{
 			m_GameWindowNotice = gameWindow.DescribeForPeople();
 			m_GameWindowNoticeVersion = gameWindow.GetVersion();
+			m_GameWindowNoticeSession = context.GetPlaySession();
+			m_GameWindowNoticeUntil = ImGui::GetTime() + c_GameWindowNoticeSeconds;
 		}
+		if (ImGui::GetTime() >= m_GameWindowNoticeUntil)
+			return;
+		m_GameWindowNoticeShown = true;
 		const ImVec2 padding = ImGui::GetStyle().FramePadding;
-		const float margin = ImGui::GetStyle().ItemSpacing.x;
 		const ImVec2 textSize = ImGui::CalcTextSize(m_GameWindowNotice.c_str());
 		const float x = std::max(m_Image.Min.x + (m_Image.Size.x - textSize.x - padding.x * 2.0f) * 0.5f, m_Image.Min.x);
-		const float y = m_Image.Min.y + m_Image.Size.y - textSize.y - padding.y * 2.0f - margin;
-		ViewportToolbar::DrawTextBox(drawList, ImVec2(x, y), { m_GameWindowNotice }, UI::GetThemeColors().TextSecondary);
+		ViewportToolbar::DrawTextBox(drawList, ImVec2(x, top), { m_GameWindowNotice }, UI::GetThemeColors().TextSecondary);
 	}
 
 	void GameViewPanel::DrawNoCamera(EditorContext& context, ImDrawList* drawList, const ImVec2& areaMin, const ImVec2& areaSize)

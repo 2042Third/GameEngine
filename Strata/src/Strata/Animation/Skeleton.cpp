@@ -6,6 +6,7 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <vector>
 
 namespace Strata
@@ -43,6 +44,12 @@ namespace Strata
 			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z) && std::isfinite(value.w);
 		}
 
+	}
+
+	Skeleton::Skeleton()
+	{
+		static std::atomic<uint64_t> s_NextId = 1;
+		m_Id = s_NextId.fetch_add(1, std::memory_order_relaxed);
 	}
 
 	Ref<Skeleton> Skeleton::Create(std::vector<std::string> names, std::vector<JointIndex> parents, std::vector<JointPose> restPose, JointIndex rootMotionJoint,

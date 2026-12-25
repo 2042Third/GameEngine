@@ -74,6 +74,19 @@ namespace Strata
 		return true;
 	}
 
+	std::optional<std::vector<uint8_t>> AssetImporter::MoveCompanion(std::string_view, std::span<const uint8_t>, const std::filesystem::path&,
+		const std::filesystem::path&, const std::function<std::filesystem::path(const std::filesystem::path&)>&) const
+	{
+		return std::nullopt;
+	}
+
+	bool AssetImporter::ImportCompanions(const ImportContext&, ImportResult&, std::string* outError) const
+	{
+		if (outError)
+			*outError = "The importer has no companions";
+		return false;
+	}
+
 	uint64_t AssetImporter::EstimateImportMemory(const ImportEstimateSource& source, const nlohmann::json&) const
 	{
 		return source.Size > UINT64_MAX / 4 ? UINT64_MAX : source.Size * 4;
@@ -348,6 +361,25 @@ namespace Strata
 		const bool known = std::any_of(result.Dependencies.begin(), result.Dependencies.end(), [&](const ImportDependency& existing) { return existing.Path == normalized; });
 		if (!known)
 			result.Dependencies.push_back(std::move(dependency));
+		return bytes;
+	}
+
+	std::filesystem::path GetCompanionPath(const std::filesystem::path& sourcePath, std::string_view extension)
+	{
+		std::filesystem::path path = sourcePath;
+		path += FileSystem::FromUTF8(extension);
+		return path;
+	}
+
+	std::optional<std::vector<uint8_t>> ReadImportCompanion(const ImportContext& context, ImportResult& result, const std::string& extension)
+	{
+		const std::filesystem::path path = GetCompanionPath(context.SourcePath, extension).lexically_normal();
+		std::optional<std::vector<uint8_t>> bytes = ReadImportDependency(context, result, path);
+		for (ImportDependency& dependency : result.Dependencies)
+		{
+			if (dependency.Path == path)
+				dependency.Companion = extension;
+		}
 		return bytes;
 	}
 

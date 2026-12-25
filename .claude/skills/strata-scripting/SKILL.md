@@ -663,12 +663,13 @@ Graphics::Set("FilmGrain", "Off");              // A players' row (AntiAliasing,
                                                 // ChromaticAberration): every preset leaves it alone, the preset stays
 Graphics::Set("ShadowResolution", "2048");      // A Choice row takes a choice's name (never its position)
 Graphics::Get<std::string>("ShadowResolution"); // The value in effect; Get<int32_t>, Get<float>, Get<bool> for the others
-Graphics::Reset();                              // A name, or none: every choice; the project's quality applies again
+Graphics::Reset();                              // A name, or none: every choice; the project's (or the recommended) quality applies
 Graphics::Save();                               // Kept for the next run (the engine's GraphicsOptions.json)
 ```
 
 - `Graphics::Options()` lists every option (`Name`, `Title`, `Description`, `Type`, `Min`/`Max`, `Choices`, `Source`:
-  Project, Player or CommandLine) in the engine's order, "Preset" first; `FindOption(name)` one of them. Read and set them
+  Project, Player, CommandLine or Recommended: an exported game whose project keeps the default preset, High, starts a
+  player who chose none with what suits their graphics card, and `Graphics::Reset("Preset")` returns to it) in the engine's order, "Preset" first; `FindOption(name)` one of them. Read and set them
   by name: rows a later engine adds appear without new code.
 - A menu row of four toggles in one toggle group (Low to Ultra): call `SetPreset` and `Save` on the toggle's event with a
   value of 1 and ignore the 0 events (switching one on switches the others off first; acting on those would switch the
@@ -686,6 +687,8 @@ Game::SetWindowMode(WindowMode::Fullscreen);   // Windowed, Fullscreen (exclusiv
 Game::SetResolution(1920, 1080);               // Pixels; false outside 1 to 16384
 Game::SetVSync(false);
 glm::uvec2 size = Game::GetWindowSize();       // What the game renders at now
+std::string title = Game::GetTitle();          // The project's title (its name without one): what a main menu writes
+AssetHandle level = Game::GetScene();          // The running scene's asset: what a save keeps for Game::LoadScene
 
 Game::WriteSaveFile("Slot 1", "level=3;score=1200");     // Text or std::span<const uint8_t>; replaces the file whole
 std::optional<std::string> slot = Game::ReadSaveText("Slot 1"); // Nothing when there is no such save (yet)

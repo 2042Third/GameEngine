@@ -137,6 +137,11 @@ TEST_SUITE("Scripting.Graphics")
 		CHECK(probe.Get<int32_t>("Preset") == 2);
 		probe.Ask(0, "ShadowCascades");
 		CHECK(probe.Get<std::string>("Effective") == "5"); // High's five cascades
+		// What suits the player's graphics card has a source of its own.
+		game.GetGraphics().SetPlayerHardware(PlayerHardware { GraphicsDeviceType::Integrated, 8ull << 30, 1080 });
+		probe.Ask(0, "Preset");
+		CHECK(probe.Get<std::string>("Effective") == "Low");
+		CHECK(probe.Get<int32_t>("Source") == StrataScriptGraphicsOptionSource_Recommended);
 		probe.CheckScriptChecks();
 		CHECK(CountAllWarnings(log.GetEntries()) == 0);
 	}

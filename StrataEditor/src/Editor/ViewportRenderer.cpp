@@ -131,6 +131,9 @@ namespace Strata
 		// Decals' boxes and arrows for the selection, icons for the others (a level's many decals would cover it in boxes).
 		gizmos.AllDecals = false;
 		gizmos.DecalEntities = outlined;
+		// Mirrors' outlines always, the way they mirror for the selection.
+		gizmos.AllPlaneArrows = false;
+		gizmos.PlaneEntities = outlined;
 		return gizmos;
 	}
 
@@ -240,7 +243,9 @@ namespace Strata
 				"(false: the single-scattering lobe, darker on rough surfaces)" },
 			{ "HorizonFade", &CaptureRendererSwitches::HorizonFade, "Reflections a normal map turns into the surface fade out" },
 			{ "SpatialReflectionResolve", &CaptureRendererSwitches::SpatialReflectionResolve, "Spatial screen-space reflections are resolved over 5x5 pixels "
-				"(false: each pixel's traced reflection as the march found it)" } };
+				"(false: each pixel's traced reflection as the march found it)" },
+			{ "AmbientOcclusionDepthLevels", &CaptureRendererSwitches::AmbientOcclusionDepthLevels, "Ambient occlusion's far samples read coarser copies of the "
+				"depth at High and Ultra (false: the full depth, slower)" } };
 
 	}
 
@@ -283,6 +288,8 @@ namespace Strata
 			specification.HorizonFade = *HorizonFade;
 		if (SpatialReflectionResolve)
 			specification.SpatialReflectionResolve = *SpatialReflectionResolve;
+		if (AmbientOcclusionDepthLevels)
+			specification.AmbientOcclusionDepthLevels = *AmbientOcclusionDepthLevels;
 		if (GlobalIlluminationBounceGain)
 			specification.GlobalIllumination.BounceGain = *GlobalIlluminationBounceGain;
 		if (FXAASubpixel)
@@ -454,8 +461,10 @@ namespace Strata
 		// Another edited scene than the last one shown (a scene opened, prefab edit mode entered or left, play stopped) is
 		// metered from its own frames at once, as a camera cut is, rather than adapted from the previous scene's brightness over
 		// seconds (a prefab under the preview's few lux after a scene under a real sun's hundred thousand would show black), and
-		// its history starts again. Play goes on from the edited scene's exposure: its running copy shows the same scene.
-		if (!view.OverlayOnly && !context.IsPlaying() && m_RenderedScene.lock() != scene)
+		// its history starts again. Play goes on from the edited scene's exposure: its running copy shows the same scene. A scene
+		// the running game then switches to (Game::LoadScene, a restart) starts anew, as in the exported game (GameRenderer).
+		const bool sameGame = context.IsPlaying() && m_RenderStamp.PlaySession == context.GetPlaySession();
+		if (m_RenderedScene.lock() != scene && (!context.IsPlaying() || sameGame))
 		{
 			m_Renderer->ResetExposureAdaptation();
 			m_Renderer->ResetHistory();
@@ -556,6 +565,10 @@ namespace Strata
 		options.WireframeColor = colors.DebugColors.Wireframe;
 		options.ShowCulled = settings.DebugView == ViewportDebugView::Culled;
 		options.CulledColors = colors.DebugColors.Culled;
+		options.PathTracing = m_PathTracing;
+		options.PathTracing.Enabled = settings.DebugView == ViewportDebugView::PathTraced;
+		if (!m_SingleImages)
+			options.PathTracing.FrameMilliseconds = context.GetViewport().GetPathTracingMilliseconds();
 		if (!m_DebugDraw.IsEmpty())
 			options.DebugShapes = &m_DebugDraw;
 

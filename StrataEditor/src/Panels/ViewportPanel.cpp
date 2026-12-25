@@ -1,6 +1,7 @@
 #include "Panels/ViewportPanel.h"
 
 #include "Editor/AssetBounds.h"
+#include "Editor/ClipPlayback.h"
 #include "Editor/CommandJournal.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
@@ -548,7 +549,7 @@ namespace Strata
 				sub.Click.reset();
 				sub.Box.reset();
 			}
-			if (takesKeys && !claims.Keys)
+			if (takesKeys && !claims.Keys && !StopClip(panelContext))
 				HandleShortcuts(panelContext, &sub);
 			if (!sub.Piloting)
 				UpdateCamera(context, sub, imagePress && !claims.Mouse);
@@ -572,6 +573,8 @@ namespace Strata
 		// The canvas mode draws the game UI, without the editor's overlays, in the letterboxed area.
 		ViewportSettings renderSettings = settings;
 		renderSettings.ShowGameUI = renderSettings.ShowGameUI || canvas;
+		if (renderer)
+			renderer->SetPathTracing({ .ShowNormal = sceneView.ShowsNormalPicture() });
 		// The editor camera at the view's own quality setting (the project's by default, Medium for views 2 to 4), the scene's
 		// camera at the game's (the project's, with the players' options while playing).
 		const bool rendered = renderer && view && renderer->Render(context, size, *view, renderSettings, view->EditorOverlays && !canvas,
@@ -648,6 +651,8 @@ namespace Strata
 		}
 		if (view)
 			DrawOverlays(context, sub, *view, panelContext.Frame, overlayTop);
+		if (view && sub.ShowsHints && !canvas)
+			DrawPlayingClip(panelContext, sub, view->Notice.empty() ? imageMin.y + margin : imageMin.y + margin * 2.0f + ImGui::GetFrameHeightWithSpacing());
 		ImGui::PopClipRect();
 		if (outlined)
 		{
@@ -834,7 +839,7 @@ namespace Strata
 		UI::ToggleChip("Viewport.CanvasMode", Icons::Frame, "2D", &viewport.GetView(1).GetSettings().CanvasMode,
 			"Show the selection's UI canvas in 2D at its reference aspect ratio, to place and size its elements with handles");
 		ImGui::SameLine();
-		DrawDebugViewChip(settings);
+		DrawDebugViewChip(viewport.GetActiveView());
 		ImGui::SameLine();
 		DrawQualityChip(panelContext, settings, sceneCamera);
 		ImGui::SameLine();
@@ -1045,8 +1050,9 @@ namespace Strata
 		UI::ToggleChip("Viewport.Stats", Icons::Gauge, "Stats", &settings.ShowStats, "Frame time, draw calls and loading assets");
 	}
 
-	void ViewportPanel::DrawDebugViewChip(ViewportSettings& settings)
+	void ViewportPanel::DrawDebugViewChip(SceneView& sceneView)
 	{
+		const ViewportSettings& settings = sceneView.GetSettings();
 		// Lit while a debug view colors the image; a click opens the choice rather than toggling.
 		const bool active = settings.DebugView != ViewportDebugView::None;
 		bool clicked = active;
@@ -1090,19 +1096,9 @@ namespace Strata
 			label = "Culled";
 		else if (settings.DebugView == ViewportDebugView::Wireframe)
 			label = "Wireframe";
-		if (UI::ToggleChip("Viewport.DebugView", Icons::Layers, label, &clicked,
-			"Debug views: color the scene by streaming state (meshes, materials and textures still loading or failed), by the level of detail "
-			"meshes are drawn at, by the mip levels textures lack against what the view needs, by how each pixel moved since the previous frame, "
-			"or by how many screen pixels a texel of the sun's shadow cascades spans; or show its light: surfaces shaded white, ambient "
-			"occlusion, indirect light alone, luminance in EV100 bands, or albedo; or the GI's voxels, light, sky share and probes; or the "
-			"specular or diffuse light alone, or the lights each pixel's light cluster lists; or box what culling left out, or draw the "
-			"triangles' edges"))
-		{
-			ImGui::OpenPopup("DebugView");
-		}
-		if (!ImGui::BeginPopup("DebugView"))
-			return;
-		const std::pair<ViewportDebugView, const char*> views[] = {
+		else if (settings.DebugView == ViewportDebugView::PathTraced)
+			label = "Path Traced";
+		static constexpr std::pair<ViewportDebugView, const char*> c_Views[] = {
 			{ ViewportDebugView::None, "Lit (no debug view)" },
 			{ ViewportDebugView::Streaming, "Streaming: loading and failed assets" },
 			{ ViewportDebugView::LOD, "LOD: level of detail drawn" },
@@ -1124,11 +1120,49 @@ namespace Strata
 			{ ViewportDebugView::Culled, "Culled: boxes of what culling left out" },
 			{ ViewportDebugView::Wireframe, "Wireframe: the edges of the triangles drawn" }
 		};
-		for (const auto& [view, name] : views)
+		static constexpr const char* c_PathTracedItem = "Path Traced: light followed ray by ray (early view)";
+		// The chosen view first, in its item's words.
+		std::string tooltip;
+		if (active)
+		{
+			const auto* chosen = std::find_if(std::begin(c_Views), std::end(c_Views), [&settings](const auto& view) { return view.first == settings.DebugView; });
+			tooltip = fmt::format("{}\n\n", chosen != std::end(c_Views) ? chosen->second : c_PathTracedItem);
+		}
+		tooltip += "Debug views: color the scene by streaming state (meshes, materials and textures still loading or failed), by the level of detail "
+			"meshes are drawn at, by the mip levels textures lack against what the view needs, by how each pixel moved since the previous frame, "
+			"or by how many screen pixels a texel of the sun's shadow cascades spans; or show its light: surfaces shaded white, ambient "
+			"occlusion, indirect light alone, luminance in EV100 bands, or albedo; or the GI's voxels, light, sky share and probes; or the "
+			"specular or diffuse light alone, or the lights each pixel's light cluster lists; or box what culling left out, or draw the "
+			"triangles' edges; or trace the light's paths, a reference to compare the picture with";
+		if (UI::ToggleChip("Viewport.DebugView", Icons::Layers, label, &clicked, tooltip.c_str()))
+		{
+			ImGui::OpenPopup("DebugView");
+		}
+		if (!ImGui::BeginPopup("DebugView"))
+			return;
+		for (const auto& [view, name] : c_Views)
 		{
 			if (ImGui::MenuItem(name, nullptr, settings.DebugView == view))
-				settings.DebugView = view;
+				sceneView.SetDebugView(view);
 		}
+		ImGui::Separator();
+		// A reference picture rather than a debug view; without ray tracing the items say why they are gray.
+		const std::string unavailable = GetPathTracedViewUnavailable();
+		const bool pathTraced = settings.DebugView == ViewportDebugView::PathTraced;
+		if (ImGui::MenuItem(c_PathTracedItem, nullptr, pathTraced, unavailable.empty()))
+			sceneView.SetDebugView(ViewportDebugView::PathTraced);
+		UI::ItemTooltip(unavailable.empty() ? std::string("Follows light paths from the camera through the scene: grainy at once, then clearing "
+			"while nothing moves, within seconds outdoors, in minutes in a room that small glowing surfaces light. It names what of the scene it "
+			"leaves out so far. Choose Lit to close it") : unavailable);
+		UI::ItemProbe::Record("Viewport.DebugView.PathTraced", unavailable.empty());
+		if (ImGui::MenuItem("Flip to the normal picture", KeymapInput::GetShortcutText(KeymapActions::c_FlipPathTraced), pathTraced && sceneView.ShowsNormalPicture(),
+			pathTraced && unavailable.empty()))
+		{
+			sceneView.FlipPathTraced();
+		}
+		UI::ItemTooltip("Shows the normal picture and back; the samples are kept. Compare only what the note in the view's corner does not list as "
+			"missing. Choose Lit to close the view");
+		UI::ItemProbe::Record("Viewport.DebugView.Flip", pathTraced && unavailable.empty());
 		ImGui::EndPopup();
 	}
 
@@ -1158,10 +1192,8 @@ namespace Strata
 				"options.", name);
 			if (sceneCamera)
 			{
-				const char* source = key.GameSource == static_cast<int32_t>(GameGraphicsSource::Player) ? "the player's choice"
-					: key.GameSource == static_cast<int32_t>(GameGraphicsSource::CommandLine) ? "the command line's" : "the project's";
 				m_QualityTooltip = fmt::format("Through the scene's camera the view draws as the Game view does, at the game's quality ({}, {}). {}",
-					RendererQuality::PresetToString(key.Game), source, m_QualityTooltip);
+					RendererQuality::PresetToString(key.Game), DescribeGraphicsSource(static_cast<GameGraphicsSource>(key.GameSource)), m_QualityTooltip);
 			}
 			// What the quality holds in this view at its size: the cost of raising a view's quality (four views at High in a GI
 			// scene hold about 2.4 GiB).
@@ -1295,12 +1327,21 @@ namespace Strata
 			note = GetProbeLegendNote(renderer->GetSceneRenderer().GetGPUStats(), renderer->GetSceneRenderer().GetGlobalIlluminationLayout());
 		else if (GetLightingView(settings.DebugView) != SceneLightingView::None)
 			note = GetLightingLegendNote(settings.DebugView, lighting); // The sun to sky ratio on flat ground (a clear day's is 6 to 10)
+		else if (settings.DebugView == ViewportDebugView::PathTraced)
+		{
+			note = GetPathTracedLegendNote(renderer->GetSceneRenderer().GetStats(), renderer->CountTexturesBelowWanted(), sceneView.ShowsNormalPicture(),
+				KeymapInput::GetShortcutText(KeymapActions::c_FlipPathTraced), GetPathTracedViewUnavailable());
+		}
 
-		// At the image's bottom left.
+		// At the image's bottom left, above a tool's bar there (the tools draw first).
+		float bottom = sub.Image.Min.y + sub.Image.Size.y;
+		for (const Scope<ViewportTool>& tool : sub.Tools)
+			bottom = std::min(bottom, tool->GetCornerBarTop().value_or(bottom));
 		UI::PushFont(UI::EditorFont::Mono, UI::TextSize::Caption);
 		const ImGuiStyle& style = ImGui::GetStyle();
 		const char* id = GetSlotId(c_LegendProbes, sub.Slot);
-		UI::Legend(id, ImVec2(sub.Image.Min.x + style.ItemSpacing.x, sub.Image.Min.y + sub.Image.Size.y - style.ItemSpacing.y), lines, note);
+		UI::Legend(id, ImVec2(sub.Image.Min.x + style.ItemSpacing.x, bottom - style.ItemSpacing.y), lines, note,
+			std::max(sub.Image.Size.x - (style.ItemSpacing.x + style.FramePadding.x) * 2.0f, ImGui::GetFontSize()));
 		ImGui::PopFont();
 	}
 
@@ -1366,6 +1407,8 @@ namespace Strata
 			view.Focus(context, {});
 		if (KeymapInput::IsPressed(c_GameCamera))
 			settings.PilotGameCamera = !settings.PilotGameCamera;
+		if (KeymapInput::IsPressed(c_FlipPathTraced))
+			FlipPathTraced(context, view);
 		if (KeymapInput::IsPressed(c_LocalView))
 			EditorActions::ToggleLocalView(context, panelContext.Commands, target->Slot);
 		if (KeymapInput::IsPressed(c_SelectThrough))
@@ -1440,6 +1483,22 @@ namespace Strata
 			else if (viewport.GetLayout() != SceneLayout::Single)
 				RunEditorCommand(context, panelContext.Commands, "viewport.setLayout", { { "maximized", target->Slot } });
 		}
+	}
+
+	void ViewportPanel::FlipPathTraced(EditorContext& context, SceneView& view)
+	{
+		const std::string unavailable = GetPathTracedViewUnavailable();
+		if (unavailable.empty())
+		{
+			view.FlipPathTraced();
+			return;
+		}
+		// The key did something the person can see: say why the view did not open.
+		EditorNotification notification;
+		notification.Title = "No path-traced view";
+		notification.Message = unavailable;
+		notification.Group = KeymapActions::c_FlipPathTraced;
+		context.GetNotifications().Post(std::move(notification));
 	}
 
 	void ViewportPanel::FrameSelection(EditorContext& context, SceneView& view)
@@ -1963,6 +2022,46 @@ namespace Strata
 		if (sceneView.GetSettings().ShowStats && renderer)
 			ViewportToolbar::DrawStatsOverlay(drawList, ImVec2(imageMin.x + margin, top), *renderer, view, frame);
 		DrawBoneMask(context, sub, view);
+	}
+
+	void ViewportPanel::DrawPlayingClip(EditorPanelContext& panelContext, SubView& sub, float top)
+	{
+		EditorContext& context = panelContext.Context;
+		const AssetHandle clip = context.GetClipPlayback().GetClip();
+		const std::optional<AssetMetadata> metadata = clip.IsValid() && context.GetAssetManager() ? context.GetAssetManager()->GetMetadata(clip) : std::nullopt;
+		if (!metadata || !panelContext.Shell)
+			return;
+		const std::string text = fmt::format("Playing {}", metadata->Name);
+		const ImGuiStyle& style = ImGui::GetStyle();
+		const ImVec2 padding = style.FramePadding;
+		const ImVec2 size(ImGui::CalcTextSize(text.c_str()).x + padding.x * 2.0f + style.ItemSpacing.x + UI::GetToolbarButtonWidth(Icons::Square, "Stop"),
+			ImGui::GetFrameHeight());
+		const ImVec2 position(std::max(sub.Image.Min.x + (sub.Image.Size.x - size.x) * 0.5f, sub.Image.Min.x), top);
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		ImDrawList* drawList = ImGui::GetWindowDrawList();
+		drawList->AddRectFilled(position, ImVec2(position.x + size.x, position.y + size.y), ImGui::GetColorU32(colors.Overlay), style.FrameRounding);
+		drawList->AddText(ImVec2(position.x + padding.x, position.y + padding.y), ImGui::GetColorU32(colors.Text), text.c_str());
+		ImGui::SetCursorScreenPos(ImVec2(position.x + size.x - UI::GetToolbarButtonWidth(Icons::Square, "Stop"), position.y));
+		if (UI::ToolbarButton("Viewport.StopClip", Icons::Square, "Stop",
+			KeymapInput::WithShortcut("The character stands as before again", KeymapActions::c_CancelOperation)))
+		{
+			panelContext.Shell->RunCommand("clip.play", { { "stop", true } });
+		}
+		// Never a pick of what is behind it.
+		if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+			sub.Click.reset();
+		UI::ItemProbe::Record("Viewport.PlayingClip", true, 0, metadata->Name);
+	}
+
+	bool ViewportPanel::StopClip(EditorPanelContext& panelContext)
+	{
+		// A clip that plays on a character goes on until it is cancelled, as a tool's operation does.
+		if (!panelContext.Context.GetClipPlayback().IsPlaying() || !panelContext.Shell || ImGui::GetIO().WantTextInput || IsToolActive()
+			|| ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)
+			|| !KeymapInput::IsPressed(KeymapActions::c_CancelOperation, KeymapInput::Route::Direct, false, KeymapInput::Device::Keyboard))
+			return false;
+		panelContext.Shell->RunCommand("clip.play", { { "stop", true } });
+		return true;
 	}
 
 	void ViewportPanel::DrawBoneMask(EditorContext& context, const SubView& sub, const ViewportView& view)

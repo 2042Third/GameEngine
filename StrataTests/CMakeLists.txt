@@ -76,8 +76,9 @@ endif()
 set(STRATA_TESTS_OF_PHYSICS "src/Physics/" "src/Perf/PhysicsPerfTests.cpp" "src/Perf/WorldPerfTests.cpp" "src/Scripting/ScriptPhysicsTests.cpp"
 	"src/Scripting/ScriptCollisionTests.cpp" "src/Scripting/ScriptJointTests.cpp" "src/Navigation/NavigationAgentTests.cpp")
 set(STRATA_TESTS_OF_AUDIO "src/Audio/" "src/Core/ApplicationAudioTests.cpp" "src/Scripting/ScriptAudioTests.cpp")
-set(STRATA_TESTS_OF_ANIMATION "src/Animation/" "src/Asset/GltfSkinImportTests.cpp" "src/Perf/AnimationPerfTests.cpp"
-	"src/Renderer/GPUAnimationTests.cpp" "src/Renderer/RenderSceneSkinTests.cpp" "src/Scripting/ScriptAnimationTests.cpp")
+set(STRATA_TESTS_OF_ANIMATION "src/Animation/" "src/Asset/GltfSkinImportTests.cpp" "src/Asset/ModelClipImportTests.cpp"
+	"src/Perf/AnimationPerfTests.cpp" "src/Renderer/GPUAnimationTests.cpp" "src/Renderer/RenderSceneSkinTests.cpp"
+	"src/Scripting/ScriptAnimationTests.cpp")
 set(STRATA_TESTS_OF_VFX "src/VFX/" "src/Scripting/ScriptEffectsTests.cpp")
 set(STRATA_TESTS_OF_NAVIGATION "src/Navigation/" "src/Perf/NavigationPerfTests.cpp" "src/Scripting/ScriptNavigationTests.cpp")
 # The window backend's (STRATA_WITH_GLFW): tests of real windows. A backend, not a module: the feature test needs no window.
@@ -124,6 +125,8 @@ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src" FILES ${STRATA_TEST_SOURCES}
 target_link_libraries(StrataTests PRIVATE Strata StrataTooling StrataScriptCore doctest stb)
 # Renderer.ShaderTool and Renderer.ShaderModules read SPIR-V with the shader tool's code (CMake/StrataShaderTool).
 target_link_libraries(StrataTests PRIVATE StrataShaderToolCore)
+# Docs.Manual tests what makes the Manual's pages (CMake/StrataManualTool).
+target_link_libraries(StrataTests PRIVATE StrataManualToolCore)
 # Renderer.DeviceFault builds the Vulkan structs VK_EXT_device_fault reports, and GPU.Renderer reads the device's extension
 # list through the engine's Vulkan dispatcher.
 target_link_libraries(StrataTests PRIVATE Vulkan::Headers)
@@ -162,6 +165,10 @@ if(TARGET StrataEditorUI)
 	add_dependencies(StrataTests StrataSamples)
 	# The effect presets' files too (vfx.create and vfx.addPreset read them where the editor finds them).
 	add_dependencies(StrataTests StrataPresets)
+	# And the scripts for Blender, which the editor looks for beside the program.
+	add_dependencies(StrataTests StrataBlenderScripts)
+	# And the Manual's pages, which Help > Manual opens and Docs.Manual checks.
+	add_dependencies(StrataTests StrataManual)
 endif()
 target_include_directories(StrataTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 # Its own precompiled header rather than one reused from the editor's libraries: reuse needs identical definitions, and
@@ -214,9 +221,9 @@ endif()
 set(STRATA_FEATURE_TEST_SUITES "FeatureTest,Editor.FeatureTest")
 
 # The suites without a CTest of their own run in shards, StrataTests.Core.<Shard> (label core; ctest -R StrataTests.Core
-# selects them all), so that ctest -j runs them side by side: CoreShards.json lists the shards and the suites that have
-# their own CTests, and Testing.Shards checks that every suite runs in exactly one. Suites ending in .Sweep run a sample of
-# their corruption sweep in their shard and all of it in StrataTests.Fuzz.
+# selects them all), so that ctest -j runs them side by side: CoreShards.json lists the shards, the suites that have their
+# own CTests and those only a tool runs (NamedRuns), and Testing.Shards checks that every suite is in exactly one. Suites
+# ending in .Sweep run a sample of their corruption sweep in their shard and all of it in StrataTests.Fuzz.
 set(STRATA_CORE_SHARDS_FILE "${CMAKE_CURRENT_SOURCE_DIR}/CoreShards.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${STRATA_CORE_SHARDS_FILE}")
 file(READ "${STRATA_CORE_SHARDS_FILE}" STRATA_CORE_SHARDS)
@@ -340,9 +347,15 @@ set_tests_properties(StrataTests.GPU.GlobalIllumination PROPERTIES LABELS "gpu")
 # The device as on a graphics card without ray tracing, which no machine these tests run on may be: what the renderer, the
 # structures and the statistics do there.
 add_test(NAME StrataTests.GPU.NoRayTracing
-	COMMAND StrataTests --test-suite=GPU.Renderer,GPU.Renderer.AccelerationStructures,GPU.Editor.Viewport --no-ray-tracing --no-intro=true
+	COMMAND StrataTests --test-suite=GPU.Renderer,GPU.Renderer.AccelerationStructures,GPU.SceneRenderer.PathTracing,GPU.Editor.Viewport --no-ray-tracing --no-intro=true
 	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
 set_tests_properties(StrataTests.GPU.NoRayTracing PROPERTIES LABELS "gpu")
+# The device as on a graphics card without clip distances, which every driver these tests run on has: planes are not drawn and
+# say why, and nothing makes a shader that needs them.
+add_test(NAME StrataTests.GPU.NoClipDistances
+	COMMAND StrataTests --test-suite=GPU.Renderer,GPU.SceneRenderer.ClipPlane,GPU.SceneRenderer.PlanarReflections* --no-clip-distances --no-intro=true
+	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
+set_tests_properties(StrataTests.GPU.NoClipDistances PROPERTIES LABELS "gpu")
 
 # The Dock icon (Platform.DockIcon) needs the window server but no GPU: a test of its own on the Mac, labelled gpu like the
 # other tests that need a display.
@@ -400,9 +413,10 @@ endif()
 set_tests_properties(StrataTools.LTCTable PROPERTIES LABELS "tools" TIMEOUT 120)
 
 # The perf lock (Tools/PerfLock.py) gives the commands it runs its standard streams and ends with their exit codes, also
-# a windowed program's on Windows (the editor and the runtime are ones), and serves its waiters and the build semaphore's
-# in a fair queue (arrival, priority, promotion, dead tickets, a fifth build), and never lets a command outlive its lock:
-# under private locks that wait for no measurement, with short times.
+# a windowed program's on Windows (the editor and the runtime are ones), runs builds below the normal CPU priority and
+# what is timed at it, serves its waiters and the build semaphore's in a fair queue (arrival, priority, promotion, dead
+# tickets, a fifth build), and never lets a command outlive its lock: under private locks that wait for no measurement,
+# with short times.
 if(Python3_Interpreter_FOUND)
 	add_test(NAME StrataTools.PerfLock
 		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/PerfLock.py" --selftest)
@@ -411,6 +425,16 @@ else()
 		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.PerfLock" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
 endif()
 set_tests_properties(StrataTools.PerfLock PROPERTIES LABELS "tools" TIMEOUT 300)
+
+# The perf budgets' tool (Tools/PerfStability.py) proposes budgets by the guide's rules: they only go down, for counts too.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.PerfStability
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/PerfStability.py" --selftest)
+else()
+	add_test(NAME StrataTools.PerfStability
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.PerfStability" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.PerfStability PROPERTIES LABELS "tools" TIMEOUT 120)
 
 # The soak tool (Tools/Soak.py) samples a running program's memory, handles and perf log and reports what grows and whether
 # the device was lost: checked against stand-in programs that stay flat, leak and lose the device, and one that runs past
@@ -423,6 +447,65 @@ else()
 		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.Soak" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
 endif()
 set_tests_properties(StrataTools.Soak PROPERTIES LABELS "tools" TIMEOUT 120)
+
+# The tool of CI's second GPU driver job (Tools/SecondGPU.py) reads its list, goes on after a case that crashes or hangs,
+# runs a case again alone that takes the machine's memory, says what it had found when it is ended from outside, and fails on
+# new failures, on known ones that pass and on names nothing has any more: against a stand-in for StrataTests.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.SecondGPU
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/SecondGPU.py" --selftest)
+else()
+	add_test(NAME StrataTools.SecondGPU
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.SecondGPU" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.SecondGPU PROPERTIES LABELS "tools" TIMEOUT 240)
+
+# The two ends that stand-in leaves out, with StrataTests itself and no device: the tool reads what StrataTests prints of cases
+# with known results (src/Testing/SecondGPUTraceCases.cpp), and the job's list names only suites and cases there are, so that
+# whoever renames one renames it there. A build without some module or the editor lacks cases the list names.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.SecondGPUTrace
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/SecondGPU.py" trace --tests "$<TARGET_FILE:StrataTests>")
+	set_tests_properties(StrataTools.SecondGPUTrace PROPERTIES LABELS "tools" TIMEOUT 120)
+	if(STRATA_TESTS_HAVE_EVERY_MODULE AND STRATA_WITH_GLFW AND TARGET StrataEditorUI)
+		add_test(NAME StrataTools.SecondGPUList
+			COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/SecondGPU.py" names --tests "$<TARGET_FILE:StrataTests>")
+		set_tests_properties(StrataTools.SecondGPUList PROPERTIES LABELS "tools" TIMEOUT 120)
+	endif()
+endif()
+
+# The reader of CI's results (Tools/CIStatus.py) keeps that informational job apart from the jobs that decide.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.CIStatus
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/CIStatus.py" selftest)
+else()
+	add_test(NAME StrataTools.CIStatus
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.CIStatus" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.CIStatus PROPERTIES LABELS "tools" TIMEOUT 120)
+
+# The reference pictures' tool (Tools/ReferencePictures.py) runs the suite ReferencePictures, which no CTest does, with what its
+# options ask for, and says which sheets were made: checked against a stand-in for StrataTests.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.ReferencePictures
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/ReferencePictures.py" --selftest)
+else()
+	add_test(NAME StrataTools.ReferencePictures
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.ReferencePictures" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.ReferencePictures PROPERTIES LABELS "tools" TIMEOUT 120)
+
+# The scripts for Blender (Blender/): what they decide without Blender (reading models, rates, legs, names, differences, the
+# corrections of "Spread This Change"), and that every one of them compiles. Tools/CheckBlender.py run checks them in real
+# Blenders, by hand: no test depends on one.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.BlenderScripts
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/CheckBlender.py" selftest)
+else()
+	add_test(NAME StrataTools.BlenderScripts
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.BlenderScripts" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.BlenderScripts PROPERTIES LABELS "tools" TIMEOUT 120)
 
 # The Showcase's effects' textures (Tools/GenerateVFXTextures.py needs only Python and the source tree, so every build that
 # runs CTest checks them): the committed ones equal what it writes (by their pixels) and their import settings (.meta)
@@ -577,13 +660,20 @@ if(TARGET StrataEditor)
 	# --no-ray-tracing makes the device as on a graphics card without ray tracing, which the log says.
 	add_test(NAME StrataEditor.NoRayTracing
 		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:StrataEditor>"
-			"-DARGUMENTS=--headless|--no-automation|--frames|3|--no-ray-tracing" "-DEXPECT=Ray tracing is switched off (--no-ray-tracing)"
+			"-DARGUMENTS=--headless|--no-automation|--frames|3|--no-ray-tracing" "-DEXPECT=Ray tracing is switched off: start without --no-ray-tracing"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataEditor.NoRayTracing PROPERTIES LABELS "gpu" TIMEOUT 60)
-	# Without it the editor asks for ray tracing: a card that has none says something else.
+	# And --no-clip-distances one without clip distances (no planar reflections).
+	add_test(NAME StrataEditor.NoClipDistances
+		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:StrataEditor>"
+			"-DARGUMENTS=--headless|--no-automation|--frames|3|--no-clip-distances" "-DEXPECT=Clip distances are switched off (--no-clip-distances)"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
+	set_tests_properties(StrataEditor.NoClipDistances PROPERTIES LABELS "gpu" TIMEOUT 60)
+	# Without them the editor asks for both: a card that has no ray tracing says something else.
 	add_test(NAME StrataEditor.RayTracingByDefault
 		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:StrataEditor>"
-			"-DARGUMENTS=--headless|--no-automation|--frames|3" "-DEXPECT=Graphics device: " "-DREJECT=Ray tracing is switched off"
+			"-DARGUMENTS=--headless|--no-automation|--frames|3" "-DEXPECT=Graphics device: "
+			"-DREJECT=Ray tracing is switched off|Clip distances are switched off"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataEditor.RayTracingByDefault PROPERTIES LABELS "gpu" TIMEOUT 60)
 	# Without --frames a headless editor runs until editor.quit (here at the end of its script); a quit that does not
@@ -703,6 +793,13 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DEXPECT_PATHS=${STRATA_EXPORT_TEST_DIR}/BuildIdentity/SmokeGame.png|${STRATA_EXPORT_TEST_DIR}/BuildIdentity/SmokeGame.stgame"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataRuntime.Identity PROPERTIES FIXTURES_REQUIRED StrataExportedGame)
+	# The fourth was exported after project.rename: its program and files have the new name, its title is the one it was given.
+	add_test(NAME StrataRuntime.Renamed
+		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/BuildRenamed/Renamed Smoke${CMAKE_EXECUTABLE_SUFFIX}"
+			"-DARGUMENTS=--headless|--frames|30" "-DEXPECT=Smoke Adventure 2.0.1 (Strata "
+			"-DEXPECT_PATHS=${STRATA_EXPORT_TEST_DIR}/BuildRenamed/Renamed Smoke.stgame|${STRATA_EXPORT_TEST_DIR}/BuildRenamed/Renamed Smoke.stpak"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
+	set_tests_properties(StrataRuntime.Renamed PROPERTIES FIXTURES_REQUIRED StrataExportedGame)
 	set_tests_properties(StrataRuntime.Smoke PROPERTIES FIXTURES_REQUIRED StrataExportedGame)
 	# The exported game's executable (the runtime, stamped with the game's version: PEResources) carries the strata mark as
 	# its icon when the game has none (StrataRuntime.rc.in), and the game's icon and version information when it has them,
@@ -847,19 +944,30 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DEXPECTED_OUTPUT=--quality needs a window"
 			-DEXPECTED_RESULT=3 -P "${CMAKE_CURRENT_SOURCE_DIR}/ExpectFailure.cmake")
 	set_tests_properties(StrataRuntime.QualityHeadless PROPERTIES FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
-	# This run also says that games ask for ray tracing without --no-ray-tracing (StrataRuntime.NoRayTracing).
+	# This run also says that games ask for ray tracing without --no-ray-tracing (StrataRuntime.NoRayTracing), and for clip
+	# distances without --no-clip-distances.
 	add_test(NAME StrataRuntime.Quality
 		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/Build/SmokeGame${CMAKE_EXECUTABLE_SUFFIX}"
 			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--quality|ultra"
-			"-DEXPECT=Graphics quality: Ultra (--quality)|Graphics device: " "-DREJECT=Ray tracing is switched off"
+			"-DEXPECT=Graphics quality: Ultra (--quality)|Graphics device: "
+			"-DREJECT=Ray tracing is switched off|Clip distances are switched off"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataRuntime.Quality PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
-	# --no-ray-tracing makes the device as on a graphics card without ray tracing, which its log says.
+	# --no-ray-tracing makes the device as on a graphics card without ray tracing, which its log says. A run that ends by
+	# itself draws the project's quality on every machine, never the one recommended for this one.
 	add_test(NAME StrataRuntime.NoRayTracing
 		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/Build/SmokeGame${CMAKE_EXECUTABLE_SUFFIX}"
-			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--no-ray-tracing" "-DEXPECT=Ray tracing is switched off (--no-ray-tracing)"
+			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--no-ray-tracing"
+			"-DEXPECT=Ray tracing is switched off: start without --no-ray-tracing|(the project's)"
+			"-DREJECT=Recommended graphics quality|recommended for this graphics card"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataRuntime.NoRayTracing PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
+	add_test(NAME StrataRuntime.NoClipDistances
+		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/Build/SmokeGame${CMAKE_EXECUTABLE_SUFFIX}"
+			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--no-clip-distances"
+			"-DEXPECT=Clip distances are switched off (--no-clip-distances)"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
+	set_tests_properties(StrataRuntime.NoClipDistances PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
 	# In a window the perf log also times rendering and presenting, and its Renderer columns count the device's frames,
 	# submissions and swapchains while the frame pacing holds at most its two frames' queries (Tools/Soak.py reads them).
 	add_test(NAME StrataRuntime.PerfLogWindowed
@@ -912,7 +1020,8 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 	# setEntryState, connect) on its own copy of the feature project, placed on a new entity and played: its state machine
 	# enters its entry state and takes the timed transition (animation.info's activeNodes). Then the character recipe of the
 	# strata-editor-automation skill on the arm: a clip setup with a Foot sync track, a Move Blend1D and a jump, a masked
-	# gesture layer whose any-state transition restarts its state, FootIK with knees, compiled and played in Move.
+	# gesture layer whose any-state transition restarts its state, FootIK with knees, compiled and played in Move. Last,
+	# a walker's two steps to the side put into a new graph (clip.analyze, animgraph.useClip) and played.
 	set(STRATA_ANIMATION_GRAPH_RUN_DIR "${CMAKE_CURRENT_BINARY_DIR}/AnimationGraphRun")
 	configure_file("${CMAKE_CURRENT_SOURCE_DIR}/Editor/AnimationGraphCommands.json.in" "${CMAKE_CURRENT_BINARY_DIR}/AnimationGraphCommands.json" @ONLY)
 	add_test(NAME StrataEditor.AnimationGraphCommands.Clean COMMAND "${CMAKE_COMMAND}" -E rm -rf "${STRATA_ANIMATION_GRAPH_RUN_DIR}")
@@ -1016,6 +1125,7 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 				"-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/InstallEndToEnd/$<CONFIG>"
 				"-DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/Editor/ScriptProject/Greeter.cpp"
 				"-DVERSION=${PROJECT_VERSION}"
+				"-DMANUAL_TOOL=$<TARGET_FILE:StrataManualTool>"
 				"-DEXECUTABLE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
 				"-DMODULE_SUFFIX=${STRATA_SCRIPT_MODULE_SUFFIX}"
 				-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/InstallEndToEnd.cmake")
@@ -1259,18 +1369,26 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 	# the level; there the player walks with W, runs, walks with the left stick, aims at the ground and a wall (no prompt),
 	# looks with the right stick and then picks up and drops a crate with the gamepad's X (the prompts name the pad's
 	# controls), jumps (and again from a press just before landing), looks with the mouse, picks up a crate with E (the
-	# prompt and the HUD's hint name it) and carries it level, keeps nothing on the "Held" layer through a hot reload, picks it
-	# up again and throws it (it sounds as it lands), finds the barrel too heavy and the door locked, pulls the lever that
-	# unlocks the door, opens it and walks in, pulls the lever back (the door shuts and locks), respawns by holding R (a tap
-	# does nothing) and by falling, pauses at time scale 0 with the cursor free, moves a slider (saved once it rests), inverts
-	# the look, cancels a rebinding with Esc and with B, is refused a control Throw uses, rebinds Jump to F with its gamepad
-	# binding kept, resets the controls, resumes, restarts, reads the saved settings after a reload and goes back to the main
-	# menu, whose demo then plays the level by itself and comes back. After the exports, the kit's prefabs go into scenes of
-	# their own as its README says: a new scene with the Player, Pause Menu and Settings Menu prefabs, and a main menu from the
-	# Main Menu prefab whose FirstScene names it; Play there loads the level, whose own camera gives way to the player's (no
-	# longer primary, its listener off, its entity active), Esc pauses, Settings opens, a rebinding applies (the new key jumps),
-	# Resume, and Main Menu goes back; with the player's TakeOverView unticked the scene's camera stays primary. The exported
-	# games wait in the main menu until the demo plays the level from their packs: the lever, the door, the room.
+	# prompt and the HUD's hint name it) and carries it level, keeps nothing on the "Held" layer through a hot reload, picks
+	# it up again and throws it (it sounds as it lands), finds the barrel too heavy and the door locked, pulls the lever
+	# that unlocks the door, opens it and walks in, pulls the lever back (the door shuts and locks), respawns by holding R
+	# (a tap does nothing) and by falling, pauses at time scale 0 with the cursor free, moves a slider (saved once it
+	# rests), inverts the look, cancels a rebinding with Esc and with B, is refused a control Throw uses, rebinds Jump to F
+	# with its gamepad binding kept, resets the controls, resumes, restarts, reads the saved settings after a reload and
+	# goes back to the main menu, which has a save now: under the project's title, Continue puts the player back; there the
+	# lever and the door are opened, a crate moved, a barrel deleted and the game saved by walking into the save point (the
+	# HUD says so, for a moment), and after more changes left without saving, Continue brings back the save point's state,
+	# its respawn place too, as the pause menu's Restart does and a later session after Quit; New Game asks (Back, Esc and
+	# Start Over answer), then starts the level as it was made. The demo then plays the level by itself, saves nothing and
+	# comes back. After the exports, the kit's prefabs go into scenes of their own as its README says: a new
+	# scene with the Player, Pause Menu and Settings Menu prefabs, and a main menu from the Main Menu prefab whose
+	# FirstScene names it; Play there loads the level, whose own camera gives way to the player's (no longer primary, its
+	# listener off, its entity active) and which gets the HUD the player brings, Esc pauses, Settings opens, a rebinding
+	# applies (the new key jumps), Resume, and Main Menu goes back; with the player's TakeOverView unticked the scene's
+	# camera stays primary. That level saves too, with the kit's Save Game and Save Point; then a damaged save, a save whose
+	# level is gone, a scene without a file and one without a player each say what is wrong. The exported games find a damaged
+	# save, which they name and leave as it is, and wait in the main menu until the demo plays the level from their packs: the
+	# lever, the door, the room.
 	add_test(NAME StrataEditor.FirstPerson
 		COMMAND "${CMAKE_COMMAND}"
 			"-DEDITOR=$<TARGET_FILE:StrataEditor>"
@@ -1282,12 +1400,17 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DCOMMANDS=${CMAKE_CURRENT_SOURCE_DIR}/Editor/FirstPersonCommands.json.in"
 			"-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/Samples/FirstPerson/$<CONFIG>"
 			"-DEXECUTABLE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
-			"-DEDITOR_EXPECT=FirstPerson: main menu ready|FirstPerson: settings open|FirstPerson: starting the game|FirstPerson: the player is ready|FirstPerson: picked up Crate 2|FirstPerson: dropped Crate 2|FirstPerson: dropped Crate (the scripts were reloaded)|FirstPerson: threw Crate|FirstPerson: Door is locked|FirstPerson: Lever is on|FirstPerson: Door is unlocked|FirstPerson: Door opens|FirstPerson: Lever is off|FirstPerson: respawned (2)|FirstPerson: paused|FirstPerson: settings saved|FirstPerson: Mouse/Left is already Throw's|FirstPerson: Jump bound to Key/F|FirstPerson: controls reset|FirstPerson: resumed|FirstPerson: restart|FirstPerson: back to the main menu|FirstPerson: demo starts|FirstPerson: demo over|FirstPerson: the player's camera takes over from Main Camera"
-			"-DGAME_EXPECT=Loaded script module 'FirstPersonScripts'|FirstPerson: main menu ready|FirstPerson: demo starts|FirstPerson: the player is ready|FirstPerson: Lever is on|FirstPerson: Door is unlocked|FirstPerson: Door opens|FirstPerson: demo over"
+			"-DEDITOR_EXPECT=FirstPerson: main menu ready|FirstPerson: settings open|FirstPerson: starting the game|FirstPerson: the player is ready|FirstPerson: picked up Crate 2|FirstPerson: dropped Crate 2|FirstPerson: dropped Crate (the scripts were reloaded)|FirstPerson: threw Crate|FirstPerson: Door is locked|FirstPerson: Lever is on|FirstPerson: Door is unlocked|FirstPerson: Door opens|FirstPerson: Lever is off|FirstPerson: respawned (2)|FirstPerson: paused|FirstPerson: settings saved|FirstPerson: Mouse/Left is already Throw's|FirstPerson: Jump bound to Key/F|FirstPerson: controls reset|FirstPerson: resumed|FirstPerson: restart|FirstPerson: back to the main menu|FirstPerson: game saved|FirstPerson: continuing the game|FirstPerson: the saved game goes on|FirstPerson: back to the last save|FirstPerson: demo starts|FirstPerson: demo over|FirstPerson: the player's camera takes over from Main Camera|FirstPerson: the saved game cannot go on|FirstPerson: nothing is saved in a scene that has no file yet|FirstPerson: Save Game finds no player"
+			"-DGAME_EXPECT=Loaded script module 'FirstPersonScripts'|FirstPerson: the saved game cannot be opened|FirstPerson: main menu ready|FirstPerson: demo starts|FirstPerson: the player is ready|FirstPerson: Lever is on|FirstPerson: Door is unlocked|FirstPerson: Door opens|FirstPerson: demo over"
 			# The demo starts after 10 seconds in the main menu and takes about 15.
 			"-DGAME_FRAMES=2400"
-			# A fresh copy has never built its scripts: opening its scene says so, and play.start builds them.
-			"-DALLOWED_MESSAGES=\\[warning\\] App: The scripts of 'FirstPerson' are not built yet"
+			# The exported games find a save that is none (a damaged file): the menu says so, and the demo leaves it as it is.
+			"-DGAME_SAVES=${CMAKE_CURRENT_SOURCE_DIR}/Editor/FirstPersonSaves"
+			# A fresh copy has never built its scripts: opening its scene says so, and play.start builds them. The commands
+			# continue a save whose level was deleted, save in a scene without a file and play one without a player; the games
+			# find the damaged save.
+			"-DALLOWED_MESSAGES=\\[warning\\] App: The scripts of 'FirstPerson' are not built yet|FirstPerson: the saved game cannot be opened"
+			"-DEDITOR_ALLOWED_MESSAGES=LoadScene [(]called by script 'MainMenu' on entity 'Main Menu'[)]: asset [0-9A-F]+ is not a scene|FirstPerson: the saved game cannot go on|FirstPerson: nothing is saved in a scene that has no file yet|FirstPerson: Save Game finds no player"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/SampleProject.cmake")
 	set_tests_properties(StrataEditor.FirstPerson PROPERTIES LABELS "package" TIMEOUT 1800 RESOURCE_LOCK toolchain FIXTURES_SETUP StrataFirstPersonExport)
 	# The exported game in a window for three seconds: its main menu in the lamp-lit room; the perf log shows the menu's UI (its

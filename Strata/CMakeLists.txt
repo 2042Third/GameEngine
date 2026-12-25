@@ -50,7 +50,7 @@ if(STRATA_ENABLE_TRACY)
 	strata_layer_link(Core PUBLIC Tracy::TracyClient)
 endif()
 if(WIN32)
-	strata_layer_link(Core PRIVATE shell32 ole32 bcrypt dbghelp)
+	strata_layer_link(Core PRIVATE shell32 shlwapi ole32 bcrypt dbghelp)
 	strata_layer_link(Network PRIVATE ws2_32)
 elseif(APPLE)
 	strata_layer_link(Core PRIVATE "-framework CoreFoundation")
@@ -113,13 +113,18 @@ strata_add_shaders(Strata_Renderer
 		Debug/ShadeRays.comp
 		RayTracing/BuildInstances.comp
 		RayTracing/BuildLightGrid.comp
+		RayTracing/PathTrace.comp
+		RayTracing/ShowPathTrace.frag
+		RayTracing/SkinVertices.comp
 		IBL/EquirectToCube.comp
 		IBL/ProceduralSky.comp
 		IBL/CubeDownsample.comp
 		IBL/Irradiance.comp
 		IBL/Prefilter.comp
 		IBL/ProbeIrradiance.comp
+		IBL/RoomLight.comp
 		IBL/BRDFLut.comp
+		Effects/AODepthMips.comp
 		Effects/GTAO.comp
 		Effects/AODenoise.comp
 		Effects/ScreenSpaceReflections.comp
@@ -250,6 +255,10 @@ strata_add_shaders(Strata_Renderer
 		"Scene/Mesh.vert|Scene/MeshSkinned.vert|ST_SKINNED"
 		"Scene/Mesh.vert|Scene/MeshVelocity.vert|ST_VELOCITY"
 		"Scene/Mesh.vert|Scene/MeshSkinnedVelocity.vert|ST_SKINNED,ST_VELOCITY"
+		"Scene/Mesh.vert|Scene/MeshClipped.vert|ST_CLIP_PLANE"
+		"Scene/Mesh.vert|Scene/MeshSkinnedClipped.vert|ST_SKINNED,ST_CLIP_PLANE"
+		"Scene/Mesh.vert|Scene/MeshVelocityClipped.vert|ST_VELOCITY,ST_CLIP_PLANE"
+		"Scene/Mesh.vert|Scene/MeshSkinnedVelocityClipped.vert|ST_SKINNED,ST_VELOCITY,ST_CLIP_PLANE"
 		"Scene/ShadowMesh.vert|Scene/ShadowMeshSkinned.vert|ST_SKINNED"
 		"Scene/ShadowMesh.vert|Scene/LocalShadowMesh.vert|ST_LOCAL_SHADOW"
 		"Scene/ShadowMesh.vert|Scene/LocalShadowMeshSkinned.vert|ST_SKINNED,ST_LOCAL_SHADOW"
@@ -263,6 +272,8 @@ strata_add_shaders(Strata_Renderer
 		"Effects/ScreenShadowsBlur.frag|Effects/AreaShadowsBlur.frag|ST_AREA_SHADOW_BLUR"
 		"Effects/LocalScreenShadows.frag|Effects/LocalScreenShadowsUpsample.frag|ST_LOCAL_SHADOW_MASK_UPSAMPLE"
 		"Effects/GTAO.comp|Effects/GTAOHalf.comp|ST_AO_HALF"
+		"Effects/GTAO.comp|Effects/GTAODepthMips.comp|ST_AO_DEPTH_MIPS"
+		"Effects/GTAO.comp|Effects/GTAODepthMipsHalf.comp|ST_AO_DEPTH_MIPS,ST_AO_HALF"
 		"Scene/Skybox.frag|Scene/SkyboxAtmosphere.frag|ST_ATMOSPHERE"
 		"Effects/AODenoise.comp|Effects/AODenoiseHalf.comp|ST_AO_HALF"
 		"Effects/SceneColorCopy.comp|Effects/SceneColorCopyFallback.comp|ST_SCENE_COLOR_FALLBACK"
@@ -278,6 +289,7 @@ strata_add_shaders(Strata_Renderer
 		"VFX/Events.comp|VFX/EventsCount.comp|ST_EVENTS_COUNT"
 		"VFX/Events.comp|VFX/EventsAdvance.comp|ST_EVENTS_ADVANCE"
 		"VFX/Scan.comp|VFX/ScanAdd.comp|ST_SCAN_ADD"
+		"VFX/Particle.vert|VFX/ParticleClipped.vert|ST_CLIP_PLANE"
 		"VFX/Compact.comp|VFX/CompactCount.comp|ST_COMPACT_COUNT"
 		"VFX/Compact.comp|VFX/CompactScan.comp|ST_COMPACT_SCAN"
 		"VFX/Sort.comp|VFX/SortSetup.comp|ST_SORT_SETUP"

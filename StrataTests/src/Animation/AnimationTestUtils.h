@@ -8,8 +8,13 @@
 #include "Strata/Core/JsonUtils.h"
 
 #include <doctest/doctest.h>
+#include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -45,6 +50,60 @@ namespace Strata::Tests
 		const glm::quat rotation = glm::angleAxis(glm::radians(degrees), glm::vec3(0.0f, 0.0f, 1.0f));
 		return { rotation.x, rotation.y, rotation.z, rotation.w };
 	}
+
+	// A joint turning about +X at a constant rate, as cubic spline keys every 0.1 s with the tangents of its own motion. With
+	// `negated`, as Blender's exporter writes them: key 2 negated with its tangents, and key 1's out-tangent and key 3's
+	// in-tangent made from handles negated with it (a tangent c * (h - q) of the handle h becomes c * (-h - q), here with
+	// c = 1 / 0.1 s).
+	struct CubicTurn
+	{
+		static constexpr float c_HalfRate = 1.0f; // Radians per second of the half angle
+
+		std::vector<float> Times = { 0.0f, 0.1f, 0.2f, 0.3f, 0.4f };
+		std::vector<float> Values;
+
+		explicit CubicTurn(bool negated)
+		{
+			std::vector<glm::vec4> rotations;
+			auto add = [this](const glm::vec4& value) { Values.insert(Values.end(), { value.x, value.y, value.z, value.w }); };
+			for (float time : Times)
+			{
+				const glm::vec4 rotation(std::sin(c_HalfRate * time), 0.0f, 0.0f, std::cos(c_HalfRate * time));
+				const glm::vec4 tangent = c_HalfRate * glm::vec4(rotation.w, 0.0f, 0.0f, -rotation.x);
+				rotations.push_back(rotation);
+				add(tangent);
+				add(rotation);
+				add(tangent);
+			}
+			if (!negated)
+				return;
+			auto at = [this](size_t key, size_t part) { return Values.data() + key * 12 + part * 4; };
+			for (size_t index = 0; index < 12; index++)
+				at(2, 0)[index] = -at(2, 0)[index];
+			for (int component = 0; component < 4; component++)
+			{
+				at(1, 2)[component] = -at(1, 2)[component] - 20.0f * rotations[1][component];
+				at(3, 0)[component] = -at(3, 0)[component] + 20.0f * rotations[3][component];
+			}
+		}
+
+		static glm::quat GetRotation(float time) { return glm::quat(std::cos(c_HalfRate * time), std::sin(c_HalfRate * time), 0.0f, 0.0f); }
+
+		// How far a clip that holds the turn for `joint` is from it, at the most: 1 - |dot| of the rotations.
+		static float MeasureError(const AnimationClip& clip, const Skeleton& skeleton, JointIndex joint)
+		{
+			const AnimationClipBinding binding = clip.Bind(skeleton);
+			float error = 0.0f;
+			for (int step = 0; step <= 80; step++)
+			{
+				const float time = static_cast<float>(step) * 0.005f;
+				std::vector<JointPose> pose = skeleton.GetRestPose();
+				clip.Sample(binding, time, pose);
+				error = std::max(error, 1.0f - std::abs(glm::dot(pose[joint].Rotation, GetRotation(time))));
+			}
+			return error;
+		}
+	};
 
 	inline std::vector<float> Concat(std::initializer_list<std::vector<float>> parts)
 	{
@@ -216,6 +275,29 @@ namespace Strata::Tests
 	}
 
 	// The sum of the weights of what an animator plays.
+	// Adds the graph event `event` to the Clip node of every state named `state` under `json` (an upgraded document).
+	inline void AddStateGraphEvent(nlohmann::json& json, const std::string& state, const std::string& event)
+	{
+		if (json.is_object())
+		{
+			if (json.contains("Name") && json["Name"] == state && json.contains("Graph"))
+			{
+				for (nlohmann::json& node : json["Graph"]["Nodes"])
+				{
+					if (node["Type"] == "Clip")
+						node["Properties"]["GraphEvents"] = nlohmann::json::array({ nlohmann::json { { "EventID", event } } });
+				}
+			}
+			for (auto& [key, value] : json.items())
+				AddStateGraphEvent(value, state, event);
+		}
+		else if (json.is_array())
+		{
+			for (nlohmann::json& value : json)
+				AddStateGraphEvent(value, state, event);
+		}
+	}
+
 	inline float SumWeights(const AnimatorInstance& instance)
 	{
 		float sum = 0.0f;

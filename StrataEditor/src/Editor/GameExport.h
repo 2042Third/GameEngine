@@ -188,6 +188,20 @@ namespace Strata
 		std::string m_Error;
 	};
 
+	// What Prune would leave out of an export now.
+	struct GameExportSavings
+	{
+		size_t Assets = 0;         // Of the project, that a full pack holds
+		size_t UnusedAssets = 0;   // Of them, left out
+		uint64_t Bytes = 0;        // Their stored forms' sizes
+		uint64_t UnusedBytes = 0;
+	};
+
+	// Counts it by planning a pruned pack, which follows the references of every scene (main thread; once, not per frame).
+	// Meant for when no import is pending: what is not imported yet has no size. Nothing, with the reason, without a project
+	// or where a pruned export would fail (an AlwaysInclude entry that names nothing).
+	std::optional<GameExportSavings> FindExportSavings(const EditorContext& context, std::string* outError = nullptr);
+
 	// Whether `directory` can receive an export of the project in `projectDirectory`: an absolute, local path outside the
 	// project that is not a file, without reserved device names. The reason when it cannot.
 	std::optional<std::string> CheckExportDirectory(const std::filesystem::path& directory, const std::filesystem::path& projectDirectory);

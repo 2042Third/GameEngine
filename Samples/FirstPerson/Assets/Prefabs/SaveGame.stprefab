@@ -1,0 +1,3 @@
+{"Strata":{"Format":"Prefab","Version":1},"Prefab":{"EntityCount":1,"Entities":[
+{"Components":{"Name":{"Name":"Save Game"},"Script":{"Scripts":[{"Class":"SaveGame","Fields":{}}]},"Transform":{"Rotation":[0,0,0,1],"Scale":[1,1,1],"Translation":[0,0,0]}},"ID":"D6DB200834BB5D6F"}
+]}}

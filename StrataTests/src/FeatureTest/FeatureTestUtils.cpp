@@ -4,6 +4,8 @@
 #include "Strata/Animation/AnimationSystem.h"
 #include "Strata/Animation/Graph/AnimationGraphDefinition.h"
 #include "Strata/Animation/Graph/AnimationGraphInstance.h"
+#include "Strata/Animation/Graph/Blend2DNode.h"
+#include "Strata/Animation/Graph/ClipNode.h"
 #include "Strata/Core/FileSystem.h"
 #include "Strata/GameUI/GameUIScene.h"
 #include "Strata/Input/Input.h"
@@ -502,7 +504,36 @@ namespace Strata::Tests
 		CHECK(GetField<int32_t>(system, RequireEntity(scene, "Clip Rig"), "ClipEventFeatures", "Steps") >= 2);
 		// The states graph, whose states its script forced (AnimationStateFeatures).
 		REQUIRE(animation->FindGraphInstance(RequireEntity(scene, "States Rig")) != nullptr);
-		CHECK(animation->GetStats().Graphs == 4);
+		// The walker goes to its right at half a metre a second (MovementFeatures): Side filled itself, Forward has what the script set,
+		// and the step to the right plays as fast as its stride (a unit a second, at half size) takes for the metre a second it stands for.
+		// That stride is the mirror image of the StepLeft kept beside the model, not of the model's own, which covers half as much.
+		const AnimationGraphInstance* walkerGraph = animation->FindGraphInstance(RequireEntity(scene, "Walker Rig"));
+		REQUIRE(walkerGraph != nullptr);
+		const int32_t side = walkerGraph->FindParameter("Side");
+		const int32_t forward = walkerGraph->FindParameter("Forward");
+		REQUIRE(side >= 0);
+		REQUIRE(forward >= 0);
+		CHECK(walkerGraph->GetParameters()[static_cast<size_t>(side)].Float == doctest::Approx(0.5f).epsilon(0.02));
+		CHECK(walkerGraph->GetParameters()[static_cast<size_t>(forward)].Float == -0.25f);
+		const ClipNode* step = static_cast<const ClipNode*>(walkerGraph->GetNode(walkerGraph->GetDefinition().FindNode("StepRightClip")));
+		REQUIRE(step != nullptr);
+		CHECK(step->GetPlaybackSpeed() == doctest::Approx(2.0f).epsilon(0.02));
+		// The step back, a clip the model does not have, plays with it, and so does the standing pose, which holds neither up: a stride
+		// takes half a second as with the steps alone.
+		const ClipNode* back = static_cast<const ClipNode*>(walkerGraph->GetNode(walkerGraph->GetDefinition().FindNode("StepBackClip")));
+		REQUIRE(back != nullptr);
+		CHECK(back->HasClip());
+		CHECK(back->GetPlaybackSpeed() == doctest::Approx(2.0f).epsilon(0.02));
+		const Blend2DNode* movement = static_cast<const Blend2DNode*>(walkerGraph->GetNode(walkerGraph->GetDefinition().FindNode("Movement2")));
+		REQUIRE(movement != nullptr);
+		std::vector<float> shares(4);
+		movement->GetWeights().GetSourceWeights(shares);
+		CHECK(shares[0] == doctest::Approx(0.0f)); // To the left
+		CHECK(shares[1] == doctest::Approx(0.5f).epsilon(0.03));
+		CHECK(shares[2] == doctest::Approx(0.25f).epsilon(0.03));
+		CHECK(shares[3] == doctest::Approx(0.25f).epsilon(0.03));
+		CHECK(movement->GetDuration() == doctest::Approx(0.5f).epsilon(0.02));
+		CHECK(animation->GetStats().Graphs == 5);
 	}
 
 	int32_t PlayFeatureQuitFrame(Scene& scene, ScriptEngine& engine, const std::function<void()>& advanceFrame)

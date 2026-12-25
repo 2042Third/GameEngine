@@ -2,7 +2,7 @@
 
 #include "Include/Scene.slang"
 #include "Include/Atmosphere.slang"
-#include "Include/Fog.slang"
+#include "Include/OutdoorAir.slang"
 
 // Environment background, drawn with a fullscreen triangle at the far plane where no geometry was rendered.
 
@@ -45,7 +45,7 @@ void st_Main()
 			float3 nearPosition = nearPoint.xyz / nearPoint.w;
 			start = nearPosition - direction * dot(nearPosition, direction);
 		}
-		color = ApplyHeightFogToSky(color, start, direction);
+		color = ApplyOutdoorAirToSky(color, start, direction, st_FragCoord.xy);
 	}
 	o_Color = float4(SanitizeHDR(color * u_Frame.TemporalParams.y), 1.0); // Pre-exposed, like the surfaces
 }

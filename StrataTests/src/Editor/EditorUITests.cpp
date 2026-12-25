@@ -783,6 +783,46 @@ TEST_SUITE("Editor.UI")
 		CHECK(editor.Layer->IsIdle());
 	}
 
+	TEST_CASE("The path-traced view takes a sample a frame while somebody works, more at rest, less behind another program")
+	{
+		HarnessEditor editor;
+		const EditorViewport& viewport = editor.Context().GetViewport();
+		SetFrameRatePreferences(editor, { { "IdleAfterSeconds", 1.0 } });
+		editor.Frames(2);
+		CHECK(viewport.GetPathTracingMilliseconds() == 0.0f);
+		editor.Frames(1, 1.0f); // The first second counts as an agent's
+		editor.Harness.MoveMouse(ImVec2(300.0f, 300.0f));
+		editor.Frames(1);
+		CHECK(viewport.GetPathTracingMilliseconds() == 0.0f);
+		// At rest half a second after the last input, before the editor idles.
+		editor.Frames(1, 0.4f);
+		CHECK(viewport.GetPathTracingMilliseconds() == 0.0f);
+		editor.Frames(1, 0.3f);
+		CHECK_FALSE(editor.Layer->IsIdle());
+		CHECK(viewport.GetPathTracingMilliseconds() == EditorViewport::c_RestingPathTracingMilliseconds);
+		editor.Frames(1, 1.0f);
+		REQUIRE(editor.Layer->IsIdle());
+		CHECK(viewport.GetPathTracingMilliseconds() == EditorViewport::c_RestingPathTracingMilliseconds);
+		editor.Harness.MoveMouse(ImVec2(400.0f, 300.0f));
+		editor.Frames(1);
+		CHECK(viewport.GetPathTracingMilliseconds() == 0.0f);
+		editor.Host->WindowFocused = false;
+		editor.Frames(2, 1.0f);
+		REQUIRE(editor.Layer->IsIdle());
+		CHECK(viewport.GetPathTracingMilliseconds() == EditorViewport::c_UnfocusedPathTracingMilliseconds);
+		editor.Host->WindowFocused = true;
+
+		// An editor that never idles still has somebody who works in it or not.
+		SetFrameRatePreferences(editor, { { "IdleAfterSeconds", 0.0 } });
+		editor.Frames(1);
+		editor.Frames(2, 1.0f);
+		CHECK_FALSE(editor.Layer->IsIdle());
+		CHECK(viewport.GetPathTracingMilliseconds() == EditorViewport::c_RestingPathTracingMilliseconds);
+		editor.Harness.MoveMouse(ImVec2(500.0f, 300.0f));
+		editor.Frames(1);
+		CHECK(viewport.GetPathTracingMilliseconds() == 0.0f);
+	}
+
 	TEST_CASE("Idle after 0 never idles, and lifts an idle cap at once")
 	{
 		HarnessEditor editor;
@@ -946,7 +986,7 @@ TEST_SUITE("Editor.UI")
 		CHECK(CheckPillsSideBySide({ "Status.PlayState", "Status.Frame", "Status.Assets", "Status.Automation", "Status.Scripts", "Status.Errors" })
 			<= display.x);
 		CHECK(editor.GetPillText("Status.Frame").find("job") != std::string::npos);
-		CHECK(editor.GetPillText("Status.Automation") == "2 agents connected \xC2\xB7 Claude Code");
+		CHECK(editor.GetPillText("Status.Automation") == "2 agents \xC2\xB7 Claude Code");
 		CHECK(editor.GetPillText("Status.Scripts").starts_with(engine->GetModuleName() + " \xC2\xB7 "));
 		editor.Run("play.stop");
 	}
@@ -967,7 +1007,7 @@ TEST_SUITE("Editor.UI")
 			ShowEveryStatusPill(editor, sessions, first, second);
 
 			CHECK(CheckPillsSideBySide(c_EveryStatusPill) <= window.DisplaySize.x);
-			CHECK(editor.GetPillText("Status.Automation") == "2 agents connected \xC2\xB7 Claude Code");
+			CHECK(editor.GetPillText("Status.Automation") == "2 agents \xC2\xB7 Claude Code");
 			CHECK(editor.GetPillText("Status.InputHolds") == "Holds W, LeftShift, Mouse Left");
 			CHECK(editor.GetPillText("Status.Scripts").starts_with(editor.Context().GetScriptEngine()->GetModuleName()));
 			editor.Run("play.stop");
@@ -1475,6 +1515,8 @@ TEST_SUITE("Editor.UI")
 		stats.Waiting = 64;
 		stats.Failed = 1;
 		CHECK(ViewportToolbar::FormatRayTracing("", true, stats) == "ray tracing: 192 structures, 14.3 MB, 64 waiting, 1 failed");
+		stats.Dynamic = 3;
+		CHECK(ViewportToolbar::FormatRayTracing("", true, stats) == "ray tracing: 192 structures (3 of characters), 14.3 MB, 64 waiting, 1 failed");
 	}
 
 	TEST_CASE("The viewport's chips are in a toolbar above its image, never over what the game draws")
@@ -1820,6 +1862,39 @@ TEST_SUITE("Editor.UI")
 		// Clicking the chip offers the views instead of toggling.
 		REQUIRE(editor.Click("Viewport.DebugView"));
 		CHECK(editor.Context().GetViewport().GetSettings().DebugView == ViewportDebugView::Mip);
+
+		// The path-traced view, and the entry that flips it to the normal picture, which waits for it.
+		REQUIRE(UI::ItemProbe::Find("Viewport.DebugView.Flip").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.DebugView.Flip")->Enabled);
+		REQUIRE(editor.Click("Viewport.DebugView.PathTraced"));
+		editor.Frames(1);
+		const SceneView& view = editor.Context().GetViewport().GetActiveView();
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
+		CHECK(UI::ItemProbe::Find("Viewport.DebugView")->Text == "Path Traced");
+		REQUIRE(editor.Click("Viewport.DebugView"));
+		REQUIRE(editor.Click("Viewport.DebugView.Flip"));
+		CHECK(view.ShowsNormalPicture());
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
+		// F9 over the view flips it back, and opens the view from any other.
+		editor.Frames(1);
+		const std::optional<UI::ItemProbe::Item> image = UI::ItemProbe::Find("Viewport.Image");
+		REQUIRE(image);
+		editor.Harness.MoveMouse(ImVec2((image->Min.x + image->Max.x) * 0.5f, (image->Min.y + image->Max.y) * 0.5f));
+		editor.Frames(2);
+		const auto tap = [&editor]()
+		{
+			editor.Harness.SetKey(ImGuiKey_F9, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(ImGuiKey_F9, false);
+			editor.Frames(1);
+		};
+		tap();
+		CHECK_FALSE(view.ShowsNormalPicture());
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
+		editor.Run("viewport.setSettings", { { "debugView", "none" } });
+		tap();
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
+		CHECK_FALSE(view.ShowsNormalPicture());
 	}
 
 	TEST_CASE("Simulate, Pause and Step on the toolbar")
@@ -2308,6 +2383,9 @@ TEST_SUITE("Editor.UI")
 		editor.Frames(2);
 		CHECK(viewport->GetRenderSize() == glm::uvec2(1920, 1080));
 		CHECK(UI::ItemProbe::Find("GameView.Resolution")->Text == "Game's 1920 x 1080");
+		// It lies over the game's own UI: read once, it goes.
+		REQUIRE(editor.FramesUntil([&]() { return viewport->GetShownGameWindowNotice().empty(); }, std::chrono::seconds(60)));
+		CHECK(editor.Context().IsPlaying());
 
 		REQUIRE(editor.Click("Toolbar.Stop"));
 		editor.Frames(1);

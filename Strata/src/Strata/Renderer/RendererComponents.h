@@ -195,7 +195,8 @@ namespace Strata
 	// faces with BoxProjection, as the walls of a room are) and are lit by its irradiance, fading toward the sky's lighting
 	// over BlendDistance before the box's faces. Where boxes overlap, the two strongest blend: higher Priority first, then the
 	// smaller box. The renderer keeps the probes in view whose boxes hold the camera, then the nearest
-	// (SceneRendererSpecification::MaxReflectionProbes, ReflectionProbeOrder).
+	// (SceneRendererSpecification::MaxReflectionProbes, ReflectionProbeOrder). A probe that is a Room also keeps the outdoor air
+	// out of its box, with or without a capture (RoomList).
 	struct ReflectionProbeComponent
 	{
 		AssetHandle Capture = 0;                    // Equirectangular HDR texture of the scene around the probe (nits)
@@ -204,6 +205,10 @@ namespace Strata
 		bool BoxProjection = true;                  // Reflections hit the box's faces (rooms, courtyards) rather than infinity
 		float Intensity = 1.0f;                     // Multiplies the capture's luminance
 		int32_t Priority = 0;                       // Higher wins where boxes overlap (then the smaller box)
+		bool Room = false;                          // A closed room: no aerial perspective and no height fog inside the box
+		// A closed room's light by place, baked with its Capture (lighting.bakeProbes; its layout: IBL/RoomLight.comp.slang): with
+		// Room and BoxProjection on, each wall takes the light of where it stands. Without one, every wall takes the middle's.
+		AssetHandle RoomLight = 0;
 
 		static constexpr float c_MinExtent = 0.01f; // Meters: a box of no size would reflect nothing
 	};
@@ -238,6 +243,29 @@ namespace Strata
 		// The box it projects through, in meters along the entity's axes: Size, each side at least c_MinSize (what the renderer
 		// draws and the editor's tools measure).
 		glm::vec3 GetBoxSize() const { return glm::max(Size, glm::vec3(c_MinSize)); }
+	};
+
+	// A flat mirror: a rectangle of Size meters (times the entity's scale) centered on the entity, facing its +Y axis (the green
+	// axis), whose surfaces reflect the whole scene, drawn once more from the mirrored camera: polished walls, still water, wet
+	// floors. It is no surface itself: the opaque surfaces that lie in the rectangle within Thickness of it take its picture, by
+	// their own material. Each plane in view costs a view of the scene, so a renderer draws the few that matter most
+	// (SceneRendererSpecification::MaxPlanarReflections, PlanarReflectionOrder; DeveloperGuide "Planar reflections").
+	struct PlanarReflectionComponent
+	{
+		glm::vec2 Size = { 10.0f, 10.0f }; // Meters along the entity's X and Z
+		float Thickness = 0.05f;           // Meters from the plane within which surfaces take the reflection
+		float BlendDistance = 0.25f;       // Meters inside the rectangle's edges over which it fades out (0: a framed mirror)
+		float Resolution = 1.0f;           // Multiplies the renderer's PlanarReflectionScale (the picture never exceeds the view)
+		float MaxRoughness = 0.5f;         // Rougher surfaces keep the reflection they have without it
+		float Distortion = 1.0f;           // How much of the surfaces' normal maps bends it
+		float MaxDistance = 100.0f;        // Meters from the camera where it has faded out, over the last fifth (its cost ends there)
+		bool DrawEffects = true;           // Particle effects show in it
+		int32_t Priority = 0;              // Higher wins when more planes are in view than the renderer draws
+
+		static constexpr float c_MinSize = 0.01f;
+		static constexpr float c_MinResolution = 0.25f;
+		static constexpr float c_MaxResolution = 2.0f;
+		static constexpr int32_t c_PriorityRange = 1000;
 	};
 
 	// The tone curve of PostProcessComponent. The values are script and file API: they never change; new curves are appended.

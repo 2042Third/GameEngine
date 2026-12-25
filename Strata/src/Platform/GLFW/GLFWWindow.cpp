@@ -459,6 +459,29 @@ namespace Strata
 		return std::max(scaleX, scaleY);
 	}
 
+	GLFWmonitor* GLFWWindow::GetDisplay() const
+	{
+		GLFWmonitor* monitor = glfwGetWindowMonitor(m_Window);
+		return monitor ? monitor : glfwGetPrimaryMonitor();
+	}
+
+	glm::uvec2 GLFWWindow::GetDisplayResolution() const
+	{
+		GLFWmonitor* display = GetDisplay();
+		const GLFWvidmode* mode = display ? glfwGetVideoMode(display) : nullptr;
+		if (!mode)
+			return glm::uvec2(0);
+		float scale = 1.0f;
+#if defined(ST_PLATFORM_MACOS)
+		// Cocoa's video modes count points, two pixels each way on a Retina display; the other systems' count pixels.
+		float scaleY = 1.0f;
+		glfwGetMonitorContentScale(display, &scale, &scaleY);
+		scale = std::max(scale, scaleY);
+#endif
+		return glm::uvec2(static_cast<uint32_t>(std::lround(static_cast<float>(mode->width) * scale)),
+			static_cast<uint32_t>(std::lround(static_cast<float>(mode->height) * scale)));
+	}
+
 	void GLFWWindow::SetTitle(const std::string& title)
 	{
 		m_Data.Title = title;
@@ -471,9 +494,7 @@ namespace Strata
 			return;
 
 		// The window covers the display it is on (the primary one while it is windowed).
-		GLFWmonitor* monitor = glfwGetWindowMonitor(m_Window);
-		if (!monitor)
-			monitor = glfwGetPrimaryMonitor();
+		GLFWmonitor* monitor = GetDisplay();
 		const GLFWvidmode* desktop = monitor ? glfwGetVideoMode(monitor) : nullptr;
 		if (mode != WindowMode::Windowed && !desktop)
 		{

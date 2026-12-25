@@ -161,6 +161,37 @@ ST_SCRIPT_CLASS(WindowRequests)
 	ST_SCRIPT_FIELD(EveryFrame);
 }
 
+// The title of the game and the asset of the running scene, as scripts read them in every update.
+class GameProbe : public CheckingScript
+{
+public:
+	std::string Title = "unread";
+	AssetHandle RunningScene;
+
+	void OnUpdate(float) override
+	{
+		Title = Game::GetTitle();
+		RunningScene = Game::GetScene();
+
+		// An engine without the functions names neither.
+		const StrataScriptHostAPI* host = Detail::GetHost();
+		StrataScriptHostAPI older = *host;
+		older.StructSize = static_cast<uint32_t>(offsetof(StrataScriptHostAPI, GetGameTitle));
+		Detail::s_Host = &older;
+		const bool olderNames = !Game::GetTitle().empty() || Game::GetScene();
+		Detail::s_Host = host;
+		Expect(!olderNames, "an engine without the functions names neither");
+	}
+};
+
+ST_SCRIPT_CLASS(GameProbe)
+{
+	ST_SCRIPT_FIELD(Checks);
+	ST_SCRIPT_FIELD(Failure);
+	ST_SCRIPT_FIELD(Title);
+	ST_SCRIPT_FIELD(RunningScene);
+}
+
 // Writes, reads, lists and deletes save files on its first update and leaves "Kept" (Text) behind for the engine side to
 // find. Names that would leave the save directory are refused.
 class SaveRoundTrip : public CheckingScript

@@ -1,13 +1,17 @@
 #include "Panels/AssetInspectorPanel.h"
 
+#include "Editor/Blender/BlenderBridge.h"
+#include "Editor/ClipMotion.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/ModelClipEdit.h"
 #include "Editor/ModelSize.h"
 #include "Editor/ThumbnailCache.h"
 #include "Panels/AnimationGraphPanel.h"
 #include "Panels/ClipTimelinePanel.h"
+#include "UI/BlenderActions.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
 #include "UI/EditorShell.h"
@@ -22,9 +26,11 @@
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Asset/GltfImporter.h>
+#include <Strata/Asset/ModelClipFiles.h>
 #include <Strata/Audio/AudioClip.h>
 #include <Strata/Audio/AudioClipAsset.h>
 #include <Strata/Audio/AudioEngine.h>
+#include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
 #include <Strata/Core/StringUtils.h>
@@ -63,6 +69,8 @@ namespace Strata
 		// The waveform: this many text heights tall, with this many columns.
 		constexpr float c_WaveformHeightInFontSizes = 4.0f;
 		constexpr uint32_t c_WaveformColumns = 256;
+		// A model's list of clips shows this many rows before it scrolls.
+		constexpr size_t c_MaxClipRows = 8;
 
 		// "1:05.3" for 65.3 seconds.
 		std::string FormatDuration(float seconds)
@@ -157,9 +165,25 @@ namespace Strata
 		DrawActions(panelContext, *metadata, importer);
 		if (assets && importer)
 			DrawImportOutcome(*assets, *metadata);
+		if (assets && (metadata->Type == AssetType::Model || metadata->Type == AssetType::AnimationClip))
+			DrawBlender(panelContext, *assets, *metadata);
 		// Above the long import settings: a model a hundred times too large is the first thing to fix.
 		if (metadata->Type == AssetType::Model && assets && !metadata->IsSubAsset())
-			DrawModelSize(panelContext, *assets, *metadata);
+		{
+			if (IsAnimationsOnly(context, *assets, *metadata))
+			{
+				const ClipsView& clips = GetClips(context, *assets, *metadata);
+				DrawAnimationsOnly(clips);
+				DrawClips(panelContext, clips);
+			}
+			else
+			{
+				DrawModelSize(panelContext, *assets, *metadata);
+				// Above them too: what a character can do is what a person comes for.
+				if (const ClipsView& clips = GetClips(context, *assets, *metadata); !clips.Rows.empty())
+					DrawClips(panelContext, clips);
+			}
+		}
 
 		if (metadata->Type == AssetType::Material)
 		{
@@ -178,8 +202,19 @@ namespace Strata
 			m_AnimationViews.Reset();
 		if (metadata->Type == AssetType::Skeleton && UI::SectionHeader("AssetInspector.SkeletonSection", (std::string(Icons::Bone) + "  Joints").c_str()))
 			m_AnimationViews.DrawSkeleton(handle);
+		if (metadata->Type == AssetType::AnimationClip && assets && metadata->IsSubAsset())
+		{
+			// Above the long list of its keys: why a clip changed in the model still plays as it did.
+			if (const std::string& origin = GetClips(context, *assets, *metadata).Origin; !origin.empty())
+			{
+				ImGui::Spacing();
+				ImGui::TextWrapped("%s", origin.c_str());
+				UI::ItemProbe::Record("AssetInspector.Clip.Origin", true, 0, origin);
+				ImGui::Spacing();
+			}
+		}
 		if (metadata->Type == AssetType::AnimationClip && UI::SectionHeader("AssetInspector.ClipSection", (std::string(Icons::Film) + "  Clip").c_str()))
-			m_AnimationViews.DrawClip(handle);
+			m_AnimationViews.DrawClip(context, handle);
 		if (assets && importer)
 		{
 			if (metadata->IsSubAsset())
@@ -198,10 +233,13 @@ namespace Strata
 		}
 		if (metadata->Type == AssetType::Texture)
 			DrawTexturePreview(handle);
-		else if (ThumbnailCache::HasThumbnail(metadata->Type) && metadata->Type != AssetType::Material)
+		else if (ThumbnailCache::HasThumbnail(metadata->Type) && metadata->Type != AssetType::Material && !(assets && IsAnimationsOnly(context, *assets, *metadata)))
 			DrawThumbnail(context, handle);
 		if (metadata->Type == AssetType::Model && assets)
-			DrawModelSummary(*assets, *metadata);
+		{
+			const ClipsView& clips = GetClips(context, *assets, *metadata);
+			DrawModelSummary(*assets, *metadata, clips);
+		}
 		if (metadata->Type == AssetType::AudioClip)
 			DrawAudioPreview(handle);
 		if (metadata->Type == AssetType::World && assets)
@@ -362,7 +400,9 @@ namespace Strata
 			if (UI::ToolbarButton("AssetInspector.EditPrefab", Icons::Package, "Edit Prefab", tooltip, style))
 				panelContext.Shell->EditPrefab(metadata.Handle);
 		}
-		if (metadata.Type == AssetType::Prefab || metadata.Type == AssetType::Model)
+		const bool placeable = metadata.Type == AssetType::Prefab
+			|| (metadata.Type == AssetType::Model && !(context.GetAssetManager() && IsAnimationsOnly(context, *context.GetAssetManager(), metadata)));
+		if (placeable)
 		{
 			next();
 			UI::ButtonStyle style;
@@ -386,6 +426,10 @@ namespace Strata
 		}
 		if (metadata.Type == AssetType::AnimationClip && context.GetAssetManager())
 		{
+			next();
+			const std::optional<ClipMotion> motion = ClipMotion::Find(*context.GetAssetManager(), metadata.Handle);
+			UseForMovement::DrawButton(panelContext, "AssetInspector.UseForMovement", std::span(&metadata.Handle, 1),
+				motion && !motion->Facts ? motion->Reason : std::string());
 			next();
 			if (UI::ToolbarButton("AssetInspector.SetUpEvents", Icons::Clapperboard, "Set Up Events", "Make a clip setup (.stclip) of this clip beside its "
 				"file: its events, sync track and how animation graphs play it, edited in the Clip Timeline (clip.create)"))
@@ -446,12 +490,16 @@ namespace Strata
 		if (!UI::SectionHeader("AssetInspector.ImportSettings", (std::string(Icons::Settings2) + "  Import Settings").c_str()))
 			return;
 		const bool importing = m_Apply->Running || assets.IsImportPending(metadata.Handle);
+		const bool animationsOnly = IsAnimationsOnly(panelContext.Context, assets, metadata);
 		if (UI::BeginPropertyTable("Settings"))
 		{
 			ImGui::BeginDisabled(importing);
 			for (const PropertyInfo& property : importer.GetSettingsProperties())
 			{
 				if (property.IsHidden())
+					continue;
+				// Of a file of clips alone, the settings of meshes, materials and textures change nothing.
+				if (animationsOnly && property.Name != "Scale" && property.Name != "IncludeNodes" && property.Name != "ExcludeNodes")
 					continue;
 				PropertyValue value = property.GetValue(&m_Draft.Edited);
 				const std::string probe = "AssetInspector.Import." + property.Name;
@@ -471,13 +519,13 @@ namespace Strata
 				ImGui::EndDisabled();
 				UI::ItemProbe::Record(probe + ".Active", inactive.empty(), 0, inactive);
 				// A model's size beside its Scale: what checking units looks at.
-				if (property.Name == "Scale" && metadata.Type == AssetType::Model)
+				if (property.Name == "Scale" && metadata.Type == AssetType::Model && !animationsOnly)
 					DrawImportedSize(context, assets, metadata);
 			}
 			ImGui::EndDisabled();
 			UI::EndPropertyTable();
 		}
-		if (metadata.Type == AssetType::Model && dynamic_cast<const GltfImporter*>(&importer))
+		if (metadata.Type == AssetType::Model && dynamic_cast<const GltfImporter*>(&importer) && !animationsOnly)
 		{
 			ImGui::BeginDisabled(importing);
 			DrawModelParts(panelContext, assets, metadata);
@@ -611,7 +659,7 @@ namespace Strata
 		UI::ItemProbe::RecordRect("AssetInspector.Thumbnail", min, max, thumbnail != nullptr, 0, thumbnail ? std::to_string(thumbnail->getDesc().width) : std::string());
 	}
 
-	void AssetInspectorPanel::DrawModelSummary(EditorAssetManager& assets, const AssetMetadata& metadata)
+	void AssetInspectorPanel::DrawModelSummary(EditorAssetManager& assets, const AssetMetadata& metadata, const ClipsView& clips)
 	{
 		if (!UI::SectionHeader("AssetInspector.Model", (std::string(Icons::Boxes) + "  Model").c_str()))
 			return;
@@ -670,22 +718,212 @@ namespace Strata
 			ImGui::TextUnformatted(value.c_str());
 			UI::ItemProbe::Record(probe, true, 0, value);
 		};
-		row("Meshes", "Meshes the import made (one per mesh of the file)", std::to_string(meshes), "AssetInspector.Model.Meshes");
-		const std::string triangleText = loading > 0 ? fmt::format("{} ({} meshes loading)", triangles, loading) : std::to_string(triangles);
-		row("Triangles", "Of every mesh at full detail", triangleText, "AssetInspector.Model.Triangles");
-		row("Levels of Detail", "The most levels a mesh has, full detail included", std::to_string(std::max<size_t>(levels, meshes > 0 ? 1 : 0)),
-			"AssetInspector.Model.Levels");
-		row("Materials", "Materials the import made", std::to_string(materials), "AssetInspector.Model.Materials");
-		row("Textures", "Images the file embeds or names", std::to_string(textures), "AssetInspector.Model.Textures");
+		if (meshes + materials + textures > 0 || animations == 0)
+		{
+			row("Meshes", "Meshes the import made (one per mesh of the file)", std::to_string(meshes), "AssetInspector.Model.Meshes");
+			const std::string triangleText = loading > 0 ? fmt::format("{} ({} meshes loading)", triangles, loading) : std::to_string(triangles);
+			row("Triangles", "Of every mesh at full detail", triangleText, "AssetInspector.Model.Triangles");
+			row("Levels of Detail", "The most levels a mesh has, full detail included", std::to_string(std::max<size_t>(levels, meshes > 0 ? 1 : 0)),
+				"AssetInspector.Model.Levels");
+			row("Materials", "Materials the import made", std::to_string(materials), "AssetInspector.Model.Materials");
+			row("Textures", "Images the file embeds or names", std::to_string(textures), "AssetInspector.Model.Textures");
+		}
 		// Only models with skins or animations have these, so static models keep their short summary.
 		if (skeletons > 0)
 			row("Skeletons", "Joint hierarchies of the file's skins (an Animator's Skeleton)", std::to_string(skeletons), "AssetInspector.Model.Skeletons");
 		if (animations > 0)
-			row("Animations", "Clips of the file's animations (states of an animation controller play them)", std::to_string(animations),
+			row("Animations", "Clips of the file's animations and those kept beside it (states of an animation controller play them)", clips.Count,
 				"AssetInspector.Model.Animations");
 		if (others > 0)
 			row("Other", "Further sub-assets", std::to_string(others), "AssetInspector.Model.Other");
 		UI::EndPropertyTable();
+	}
+
+	const AssetInspectorPanel::ClipsView& AssetInspectorPanel::GetClips(const EditorContext& context, EditorAssetManager& assets, const AssetMetadata& metadata)
+	{
+		ClipsView& view = m_Clips;
+		if (view.Handle == metadata.Handle && view.ChangeVersion == assets.GetChangeVersion())
+			return view;
+		view = {};
+		view.Handle = metadata.Handle;
+		view.ChangeVersion = assets.GetChangeVersion();
+		const AssetHandle model = metadata.IsSubAsset() ? metadata.Parent : metadata.Handle;
+		if (assets.GetAssetType(model) != AssetType::Model)
+			return view;
+		view.Animated = BlenderActions::FindModel(assets, metadata.Handle);
+		if (view.Animated.IsValid())
+			view.Unavailable = BlenderBridge::DescribeUnavailable(context, view.Animated);
+
+		const nlohmann::json record = assets.GetImportRecord(model).value_or(nlohmann::json());
+		std::vector<AssetMetadata> clips;
+		for (const AssetHandle subAsset : assets.GetImportInfo(model).SubAssets)
+		{
+			if (std::optional<AssetMetadata> clip = assets.GetMetadata(subAsset); clip && clip->Type == AssetType::AnimationClip)
+				clips.push_back(std::move(*clip));
+		}
+		auto findMirrored = [&record, &clips](const AssetMetadata& clip)
+		{
+			std::string source = GltfImporter::FindMirrorSource(record, clip.SubAssetKey);
+			const std::string key = std::string(ModelClipFile::c_SubAssetPrefix) + source;
+			const auto it = std::find_if(clips.begin(), clips.end(), [&key](const AssetMetadata& other) { return other.SubAssetKey == key; });
+			return it != clips.end() ? it->Name : source;
+		};
+
+		if (metadata.IsSubAsset())
+		{
+			const std::string file = FileSystem::ToUTF8(FileSystem::FromUTF8(metadata.Path).filename()) + std::string(ModelClipFile::c_Extension);
+			const ModelClipOrigin origin = GltfImporter::FindClipOrigin(record, metadata.SubAssetKey);
+			if (origin == ModelClipOrigin::Blender)
+			{
+				const std::vector<ModelOwnClip> own = GltfImporter::FindOwnClips(record);
+				const bool replaces = std::any_of(own.begin(), own.end(), [&metadata](const ModelOwnClip& clip)
+				{
+					return std::string(ModelClipFile::c_SubAssetPrefix) + clip.Key == metadata.SubAssetKey;
+				});
+				view.Origin = fmt::format("From Blender, kept in {}{}", file, replaces ? ". It plays in place of the model's own clip" : "");
+			}
+			else if (origin == ModelClipOrigin::Mirror)
+			{
+				view.Origin = fmt::format("Mirrored from {}, kept in {}", findMirrored(metadata), file);
+				view.Mirrored = true;
+			}
+			return view;
+		}
+
+		size_t blender = 0;
+		size_t mirrored = 0;
+		for (const AssetMetadata& clip : clips)
+		{
+			ClipsView::Row& row = view.Rows.emplace_back(ClipsView::Row { clip.Handle, clip.Name, {} });
+			switch (GltfImporter::FindClipOrigin(record, clip.SubAssetKey))
+			{
+				case ModelClipOrigin::Blender:
+					blender++;
+					row.Origin = "from Blender";
+					break;
+				case ModelClipOrigin::Mirror:
+					mirrored++;
+					row.Origin = fmt::format("mirrors {}", findMirrored(clip));
+					break;
+				case ModelClipOrigin::Model:
+					break;
+			}
+		}
+		// The list shows a few rows at a time: what is not the model's own comes first.
+		std::stable_partition(view.Rows.begin(), view.Rows.end(), [](const ClipsView::Row& row) { return !row.Origin.empty(); });
+		view.Count = std::to_string(clips.size());
+		if (blender > 0 && mirrored > 0)
+			view.Count += fmt::format(" ({} from Blender, {} mirrored)", blender, mirrored);
+		else if (blender > 0)
+			view.Count += fmt::format(" ({} from Blender)", blender);
+		else if (mirrored > 0)
+			view.Count += fmt::format(" ({} mirrored)", mirrored);
+		if (const size_t alone = ModelClipEdit::CountClipsAlone(assets, model); alone > 0)
+			view.AnimationsOnly = fmt::format("Animations only: {} clip{}", alone, alone == 1 ? "" : "s");
+		return view;
+	}
+
+	bool AssetInspectorPanel::IsAnimationsOnly(const EditorContext& context, EditorAssetManager& assets, const AssetMetadata& metadata)
+	{
+		return metadata.Type == AssetType::Model && !metadata.IsSubAsset() && !GetClips(context, assets, metadata).AnimationsOnly.empty();
+	}
+
+	void AssetInspectorPanel::DrawAnimationsOnly(const ClipsView& clips)
+	{
+		ImGui::Spacing();
+		ImGui::Text("%s  %s", Icons::Film, clips.AnimationsOnly.c_str());
+		UI::ItemProbe::Record("AssetInspector.Model.AnimationsOnly", true, 0, clips.AnimationsOnly);
+		ImGui::PushStyleColor(ImGuiCol_Text, UI::GetThemeColors().TextSecondary);
+		ImGui::TextWrapped("The file has no mesh to show or place. Its clips play on any character whose joints have the same names: choose them in an "
+			"animation controller or an Animator.");
+		ImGui::PopStyleColor();
+		ImGui::Spacing();
+	}
+
+	void AssetInspectorPanel::DrawBlender(EditorPanelContext& panelContext, EditorAssetManager& assets, const AssetMetadata& metadata)
+	{
+		EditorContext& context = panelContext.Context;
+		const ClipsView& view = GetClips(context, assets, metadata);
+		const AssetHandle model = view.Animated;
+		if (!model.IsValid() || !panelContext.Shell)
+			return;
+		BlenderActions::DrawButtons(context, *panelContext.Shell, metadata, view.Unavailable, view.Mirrored);
+		if (!metadata.IsSubAsset())
+		{
+			const std::filesystem::path blend = context.GetBlenderBridge().GetBlendFile(model);
+			if (!blend.empty())
+			{
+				const std::string path = FileSystem::ToUTF8(blend);
+				const std::string text = fmt::format("{}{}", FileSystem::ToUTF8(blend.filename()), context.GetBlenderBridge().IsWindowOpen(model) ? " (open in Blender)" : "");
+				if (UI::LinkButton("AssetInspector.BlenderFile", text, Icons::FileBox, path.c_str()))
+					BlenderActions::ShowInFolder(blend);
+			}
+		}
+		else
+		{
+			const std::vector<AssetHandle>& unused = context.GetBlenderBridge().GetUnusedClips(context, model);
+			if (std::find(unused.begin(), unused.end(), metadata.Handle) != unused.end())
+			{
+				ImGui::TextColored(UI::GetThemeColors().Success, "%s  New, not used yet", Icons::Film);
+				UI::ItemProbe::Record("AssetInspector.Clip.Unused", true, 0, metadata.Name);
+			}
+		}
+		ImGui::Spacing();
+		// A clip's own tab says above that nothing uses it yet, and plays it.
+		BlenderActions::DrawNotes(context, *panelContext.Shell, model, "AssetInspector.Note", !metadata.IsSubAsset());
+	}
+
+	void AssetInspectorPanel::DrawClips(EditorPanelContext& panelContext, const ClipsView& clips)
+	{
+		EditorContext& context = panelContext.Context;
+		if (!UI::SectionHeader("AssetInspector.Clips", (std::string(Icons::Film) + "  Clips").c_str(), ImGuiTreeNodeFlags_DefaultOpen, clips.Count))
+			return;
+		const float rowHeight = ImGui::GetTextLineHeightWithSpacing();
+		const float height = rowHeight * static_cast<float>(std::min(clips.Rows.size(), c_MaxClipRows));
+		AssetHandle inspected = UUID::Null();
+		static const std::vector<AssetHandle> s_None;
+		const std::vector<AssetHandle>& unused = clips.Animated.IsValid() ? context.GetBlenderBridge().GetUnusedClips(context, clips.Animated) : s_None;
+		if (ImGui::BeginChild("AssetInspector.Clips.List", ImVec2(0.0f, height)))
+		{
+			ImGuiListClipper clipper;
+			clipper.Begin(static_cast<int>(clips.Rows.size()), rowHeight);
+			while (clipper.Step())
+			{
+				for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; index++)
+				{
+					const ClipsView::Row& row = clips.Rows[static_cast<size_t>(index)];
+					ImGui::PushID(index);
+					const float left = ImGui::GetCursorPosX();
+					if (ImGui::Selectable("##Clip"))
+						inspected = row.Clip;
+					const bool isNew = std::find(unused.begin(), unused.end(), row.Clip) != unused.end();
+					UI::ItemProbe::Record("AssetInspector.Clips." + row.Name, true, 0, isNew ? row.Origin + ", new, not used yet" : row.Origin);
+					if (panelContext.Shell && ImGui::BeginPopupContextItem("ClipMenu"))
+					{
+						BlenderActions::DrawClipItems(context, *panelContext.Shell, row.Clip, "AssetInspector.ClipMenu");
+						ImGui::Separator();
+						BlenderActions::DrawClipFileItems(context, *panelContext.Shell, row.Clip, "AssetInspector.ClipMenu");
+						ImGui::EndPopup();
+					}
+					ImGui::SameLine(left + ImGui::GetStyle().FramePadding.x);
+					ImGui::TextUnformatted(row.Name.c_str());
+					if (!row.Origin.empty())
+					{
+						ImGui::SameLine();
+						ImGui::TextColored(UI::GetThemeColors().TextSecondary, "%s", row.Origin.c_str());
+					}
+					if (isNew)
+					{
+						ImGui::SameLine();
+						ImGui::TextColored(UI::GetThemeColors().Success, "New, not used yet");
+					}
+					ImGui::PopID();
+				}
+			}
+		}
+		ImGui::EndChild();
+		if (inspected.IsValid())
+			context.SetInspectedAsset(inspected);
 	}
 
 	const AssetInspectorPanel::ModelSizeView& AssetInspectorPanel::GetModelSize(EditorContext& context, EditorAssetManager& assets, AssetHandle handle)
@@ -1200,7 +1438,7 @@ namespace Strata
 			ImGui::TextUnformatted(metadata.StoredSize > 0 ? FormatBytes(metadata.StoredSize).c_str() : "Unknown");
 			if (!import.SubAssets.empty())
 			{
-				UI::PropertyLabel("Sub-assets", "Meshes, materials and textures the import made");
+				UI::PropertyLabel("Sub-assets", "Meshes, materials, textures, skeletons and clips the import made");
 				ImGui::Text("%zu", import.SubAssets.size());
 			}
 			UI::EndPropertyTable();

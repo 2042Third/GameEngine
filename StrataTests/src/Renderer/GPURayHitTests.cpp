@@ -446,9 +446,11 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 			return ray;
 		};
 		constexpr uint32_t c_Any = RenderData::c_RayQueryAnyHit;
-		const RenderData::RayQueryInput rays[] = { makeRay(5.01f, 0.0f, 100.0f, 4, 0), makeRay(5.01f, 0.0f, 9.9f, 4, 0), makeRay(5.01f, 10.1f, 100.0f, 4, 0),
-			makeRay(5.01f, 0.0f, 9.9f, 4, c_Any), makeRay(5.01f, 0.0f, 10.1f, 4, c_Any), makeRay(0.01f, 0.0f, 100.0f, 6, 0), makeRay(0.01f, 0.0f, 100.0f, 5, 0),
-			makeRay(0.01f, 0.0f, 9.5f, 5, c_Any), makeRay(0.01f, 0.0f, 9.5f, 6, c_Any) };
+		// Beside the diagonal the quads' two triangles share: a ray that meets it may be given both as candidates, for Vulkan says
+		// only that a driver should not hit twice there ("Watertightness"), and Mesa's before 25.3 does.
+		const RenderData::RayQueryInput rays[] = { makeRay(5.03f, 0.0f, 100.0f, 4, 0), makeRay(5.03f, 0.0f, 9.9f, 4, 0), makeRay(5.03f, 10.1f, 100.0f, 4, 0),
+			makeRay(5.03f, 0.0f, 9.9f, 4, c_Any), makeRay(5.03f, 0.0f, 10.1f, 4, c_Any), makeRay(0.03f, 0.0f, 100.0f, 6, 0), makeRay(0.03f, 0.0f, 100.0f, 5, 0),
+			makeRay(0.03f, 0.0f, 9.5f, 5, c_Any), makeRay(0.03f, 0.0f, 9.5f, 6, c_Any) };
 		const std::vector<RenderData::RayQueryResult> hits = Trace(gpu, renderer, scene, camera, rays);
 		CHECK(hits[0].Distance == doctest::Approx(10.0f));
 		CHECK_FALSE(hits[1].IsHit());
@@ -642,7 +644,7 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 		INFO(ToText(shares[1]), ToText(shares[2]), ToText(shares[3]), ToText(shares[4]), ToText(shares[5]));
 		CHECK(IsClose(shares[1] + shares[2] + shares[3] + shares[4], shares[5]));
 		// Without highlights the diffuse part is left: less (but for a constant ambient, which has none), and in the surface's color.
-		for (const auto [diffuse, whole] : { std::pair { size_t(6), size_t(1) }, std::pair { size_t(7), size_t(2) }, std::pair { size_t(8), size_t(4) } })
+		for (const auto& [diffuse, whole] : { std::pair { size_t(6), size_t(1) }, std::pair { size_t(7), size_t(2) }, std::pair { size_t(8), size_t(4) } })
 		{
 			CHECK(shares[diffuse].r <= shares[whole].r);
 			CHECK((shares[diffuse].r < shares[whole].r || diffuse == 8));

@@ -31,8 +31,8 @@ what each one costs:
 | Reflection probe resolution (per face) | 128 | 128 | 256 | 256 |
 | Global illumination (experimental; scenes that use it) | Off | Off | High | High |
 | Effects density (the share of particles effects make) | 0.5 | 1 | 1 | 1 |
-| Memory of one view, 1920 x 1080 (see below) | 66 MiB | 262 MiB | 852 MiB | 2.16 GiB |
-| Memory of one view, 3840 x 2160 | 66 MiB | 394 MiB | 2.01 GiB | 2.4 GiB |
+| Memory of one view, 1920 x 1080 (see below) | 66 MiB | 262 MiB | 863 MiB | 2.17 GiB |
+| Memory of one view, 3840 x 2160 | 66 MiB | 394 MiB | 2.05 GiB | 2.44 GiB |
 
 - **Medium** keeps Strata 0.6.0's shadow map sizes and sample counts. **High**, the default, adds smoother wide sun
   penumbrae at every size, and sharper sun shadows at every size: twice Medium's shadow map size each way below 1440
@@ -58,7 +58,8 @@ what each one costs:
   frame found hidden, and what was in view a frame before is drawn once more and gets its box in the next frame.
 - **Ambient occlusion samples** set how finely the ambient occlusion that darkens creases and contacts is traced, in
   scenes whose Post Process turns it on: more samples give smoother, truer occlusion for GPU time in the `GPU.AO` stage
-  (Medium's 2 x 6 is Strata 0.6.0's), into the same targets at every preset.
+  (Medium's 2 x 6 is Strata 0.6.0's). High and Ultra also keep a few smaller copies of the depth, which make them
+  about a quarter cheaper at 4K, for 42 MiB more memory there (10 MiB at 1080p).
 - **Sky reflection resolution** is the size of the sky's reflection map: 512 keeps mirror-like reflections of the sky
   sharp at 4K, for 12 MiB more memory (4 MiB at 256, 16 MiB at 512; the physical atmosphere keeps two maps while the sun
   moves). It is filtered only when the sky changes.
@@ -82,7 +83,7 @@ what each one costs:
   (which is why no preset uses it), for about 67 MiB and 2.9 ms more (8.1 ms in that stage against High's 5.2, and 2.3
   ms in `GPU.Opaque` against 1.3, in the sun room at 3840 x 2160); as the camera walks up to a wall, or a ceiling
   comes within reach, its light moves over to the finer probes' within about 0.8 m. The costs were measured on one Windows
-  machine with an NVIDIA GPU only: on integrated and Apple GPUs choose Low until measured there.
+  machine with an NVIDIA GPU only: on integrated and Apple GPUs choose Off. Rooms look much darker at Low than at High.
 - **Effects density** is the share of particles fire, smoke, sparks and dust make over time: Low makes half of them,
   which halves the particle work where effects fill the screen (the `GPU.EffectsSimulate`, `GPU.Effects` and
   `GPU.EffectsDraw` stages), and thin smoke and fire look sparser. Bursts, such as an explosion's, keep their counts. It
@@ -101,10 +102,66 @@ what each one costs:
   for later, and the column keeps showing them. Editing it while a preset is chosen switches to Custom, starting from
   the values the column shows: your earlier Custom values, or that preset's when you have none (its tooltip says which).
 - The memory is that of one view, the shadow maps and atlas (with the rect lights' depth ranges over it and their back faces, a second atlas of its size, both made with the first rect light that casts a shadow), the sky's reflection map, the screen-space reflections'
-  and motion blur's targets and global illumination's field: each renderer holds its own (the editor's Scene and Game views and its captures, the
+  and motion blur's targets, the ambient occlusion's copies of the depth and global illumination's field: each renderer holds its own (the editor's Scene and Game views and its captures, the
   exported game one); shadow maps exist only while a light casts shadows, the sky's map only with a sky, the reflections'
-  and motion blur's targets and global illumination only while a scene uses them.
+  and motion blur's targets, the ambient occlusion's copies and global illumination only while a scene uses them.
 - The page also shows how long the Scene view's shadows and meshes take on the GPU now, so you can see a change's cost.
+
+## What a player starts with
+
+Players should not have to find the options menu before your game runs well. While the project's preset is **High**, the
+default, an exported game looks at the player's computer each time it starts and draws with what suits it:
+
+| The player's graphics card | Preset | Global illumination, in scenes that use it |
+| --- | --- | --- |
+| Part of the processor (integrated), or less than 5.5 GiB of its own memory | Low | Off |
+| 5.5 to 9.5 GiB (sold with 6 and 8 GB) | High on displays up to 1440 rows, Medium above | Off |
+| 9.5 to 15 GiB (sold with 10 and 12 GB) | High | Off |
+| 15 GiB or more (sold with 16 GB and more) | High | High |
+
+- **Most players see your game without global illumination.** If a scene uses it, give every closed room a baked Room Probe
+  ([Lighting.md](Lighting.md#interiors)): with one, a room without global illumination keeps its mood and only looks flatter; without
+  one, its walls take the open sky's light and look unlit, or it goes black. Then look at your game without it, as the next
+  item says.
+- **See what other players get** on your own computer: `<Game> --quality low` and `--quality medium` show those starts. For
+  High without global illumination choose Custom with High's values, set **Global illumination** to Off and play (undo it
+  afterwards: that choice would be every player's). In the Scene view alone, the quality chip's Medium draws none either.
+- **It is an estimate**, meant for 60 frames per second in games about as large as the samples. The engine was measured on
+  one graphics card, an NVIDIA RTX 5090; the other rows come from how much slower the common cards are said to be. Play
+  your game on the computers you sell it for, and choose a preset yourself where the table is wrong for it.
+  - Memory says little about speed: a slower card sold with 16 GB starts with global illumination too, and will not hold 60
+    frames per second in scenes that use it. Offer the choice in your options menu.
+  - Apple's computers count as integrated and start with Low, although their faster ones could do more.
+- **It never chooses Ultra, and never changes a player's choice**: a preset they chose in the game's options stays theirs, also
+  with a new graphics card.
+- **It never changes yours**: Low, Medium, Ultra or Custom, once set for the project, is what every player starts with. High
+  is the default and counts as no choice. When every player should start with High, choose Custom, which starts with High's
+  values (later versions' changes to High then no longer reach your project).
+- **It is not saved.** The same computer gets the same answer at every start; a new graphics card or a larger display may
+  get another. The game's log names it: `Recommended graphics quality: Medium, without global illumination (for a graphics
+  card with 8.0 GiB and a display of 2160 rows)`.
+- **"High, recommended" and "High" can differ**: below 15 GiB the recommended High leaves global illumination out, and a player
+  who then chooses High gets all of it, at its cost. The First Person kit's menu says "High without global illumination"
+  where that is so.
+- **Scripts** see it as the option's source, `GraphicsOptionSource::Recommended`; the First Person kit's settings menu shows
+  it as **Recommended**, above Low to Ultra (**Default** in the editor, which never recommends). `Graphics::Reset("Preset")`
+  returns to it. The Third-Person Adventure's menu has no such choice: a preset chosen there stays until another is.
+- The editor's views, play mode and pictures, `--quality`, and runs that end by themselves (`--frames`, `--seconds`) never
+  use it: they draw the project's quality on every computer.
+
+### The four settings that matter most
+
+When your game runs too slowly, or looks worse than it could, start with these four. The times are GPU time per frame of
+the First Person kit and the Showcase on an RTX 5090; expect about four to seven times as much on the cards most people
+have.
+
+1. **Global illumination**, in scenes that use it: about 5.5 ms at any size and 1.5 ms more at 3840 x 2160 at High, more
+   than everything else together. Low takes about 1.3 ms, but leaves rooms much too dark.
+2. **Ambient occlusion samples**: 1.1 ms at Medium, 1.8 at High and 3.0 at Ultra at 3840 x 2160, less on smaller
+   displays.
+3. **Screen-space reflections**, in scenes that use them: 1.1 ms at High at 3840 x 2160 in the Showcase.
+4. **Sun shadow resolution** (with the number of cascades): 0.5 to 0.7 ms at High at 3840 x 2160 while the camera moves,
+   and the largest use of memory: 320 MiB below 1440 rows and 1.25 GiB from there.
 
 ## Where quality is chosen
 
@@ -144,12 +201,13 @@ void OnUIValueChanged(Entity widget, float value) override
 
 `Graphics::GetPreset()` shows what is in effect, `Graphics::Options()` lists every setting with its title, description
 and choices, `Graphics::Set("ShadowCascades", 3)` changes one (the preset becomes Custom, starting from what was in
-effect), and `Graphics::Reset()` goes back to the project's quality. The choices last for the session until
+effect), and `Graphics::Reset()` goes back to the project's quality, or to the one
+[recommended for the player's computer](#what-a-player-starts-with). The choices last for the session until
 `Graphics::Save()` writes them to `GraphicsOptions.json` beside the game's save files (in the editor: the project's
 `.strata/Saves` folder); the game reads them when it starts. A player's preset replaces the project's: while a saved
 choice exists, changing the project's preset does not show when you play in the editor. The Graphics Quality page says so
 and offers **Reset Player Options** (`graphics.resetPlayerOptions`), which deletes the file. The Third-Person Adventure's
-settings menu has a Graphics row made this way.
+settings menu has a Graphics row made this way, and the First Person kit's one with Recommended first.
 
 ## Why there is no render scale
 

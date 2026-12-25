@@ -6,10 +6,12 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorNotifications.h"
+#include "Editor/ModelClipEdit.h"
 #include "Editor/ParticleSystemEdit.h"
 #include "Editor/ThumbnailCache.h"
 #include "Panels/AnimationGraphPanel.h"
 #include "Panels/ClipTimelinePanel.h"
+#include "UI/BlenderActions.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
 #include "UI/EditorShell.h"
@@ -41,6 +43,7 @@
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Strata
@@ -209,7 +212,7 @@ namespace Strata
 		return found;
 	}
 
-	void ContentBrowserPanel::RebuildLabels()
+	void ContentBrowserPanel::RebuildLabels(const EditorAssetManager* assets)
 	{
 		m_Labels.clear();
 		m_Labels.reserve(m_View.GetItems().size());
@@ -227,6 +230,15 @@ namespace Strata
 				labels.Icon = UI::GetAssetTypeIcon(item.Type);
 				labels.Title = item.Kind == AssetBrowserItemKind::SubAsset ? item.Name : GetStem(item.Name);
 				labels.TypeName = UI::GetAssetTypeDisplayName(item.Type);
+				labels.TypeTooltip = labels.TypeName;
+				const size_t clips = assets && item.Type == AssetType::Model && item.Kind == AssetBrowserItemKind::Asset ? ModelClipEdit::CountClipsAlone(*assets, item.Handle) : 0;
+				if (clips > 0)
+				{
+					labels.Icon = Icons::Film;
+					labels.TypeName = "Animations";
+					labels.TypeTooltip = fmt::format("Model, animations only: {} clip{}", clips, clips == 1 ? "" : "s");
+					labels.Unplaceable = ModelClipEdit::DescribeUnplaceable(*assets, item.Handle).value_or(std::string());
+				}
 			}
 			labels.ListName = fmt::format("{}  {}", labels.Icon, item.Name);
 			m_Labels.push_back(std::move(labels));
@@ -239,17 +251,29 @@ namespace Strata
 		}
 		m_TileTitles.clear();
 		m_TileTitleWidth = 0.0f;
+		m_HasLongTitle.reset();
 	}
 
-	const std::string& ContentBrowserPanel::GetTileTitle(size_t index, float width)
+	bool ContentBrowserPanel::HasLongTitle(float width)
 	{
-		if (width != m_TileTitleWidth || m_TileTitles.size() != m_Labels.size())
+		if (!m_HasLongTitle || width != m_LongTitleWidth)
+		{
+			m_LongTitleWidth = width;
+			m_HasLongTitle = std::any_of(m_Labels.begin(), m_Labels.end(), [width](const ItemLabels& labels) { return ImGui::CalcTextSize(labels.Title.c_str()).x > width; });
+		}
+		return *m_HasLongTitle;
+	}
+
+	const std::string& ContentBrowserPanel::GetTileTitle(size_t index, float width, bool twoLines)
+	{
+		if (width != m_TileTitleWidth || twoLines != m_TileTitlesWrap || m_TileTitles.size() != m_Labels.size())
 		{
 			m_TileTitleWidth = width;
+			m_TileTitlesWrap = twoLines;
 			m_TileTitles.assign(m_Labels.size(), std::string());
 		}
 		if (m_TileTitles[index].empty())
-			m_TileTitles[index] = UI::ElideEnd(m_Labels[index].Title, width);
+			m_TileTitles[index] = twoLines ? UI::WrapName(m_Labels[index].Title, width) : UI::ElideMiddle(m_Labels[index].Title, width);
 		return m_TileTitles[index];
 	}
 
@@ -677,7 +701,7 @@ namespace Strata
 			m_ShowingScripts = m_ShowingScripts && m_ScriptsProjectGeneration == m_ViewProjectGeneration;
 		}
 		if (m_View.Update(assets))
-			RebuildLabels();
+			RebuildLabels(assets);
 		FollowFolderRename();
 
 		// An item pressed in an earlier frame shows in the Asset tab once the button is up, unless the press began a drag.
@@ -1072,15 +1096,19 @@ namespace Strata
 		const ImGuiStyle& style = ImGui::GetStyle();
 		const std::vector<AssetBrowserItem>& items = m_View.GetItems();
 		ThumbnailCache* thumbnails = panelContext.Context.GetThumbnails();
-		const float titleHeight = ImGui::GetTextLineHeight();
-		const float titleSpace = titleHeight + style.ItemInnerSpacing.y * 2.0f;
 		// Tiles are as wide as the slider picked, so their names keep their room. A browser too short to show a whole tile
 		// with its name (a laptop's docked panel) lowers the picture above the name to the height in view instead, down to
-		// c_MinFitTileScale. A tile's item takes the spacing too.
+		// c_MinFitTileScale. A tile's item takes the spacing too. Names too long for a line get two in every tile of the folder,
+		// where the browser is tall enough for that.
 		const float picked = std::round(ImGui::GetFontSize() * std::clamp(m_TileScale, c_MinTileScale, c_MaxTileScale));
 		const float smallest = std::round(ImGui::GetFontSize() * c_MinFitTileScale);
 		const ImGuiWindow* pane = ImGui::GetCurrentWindow();
 		const float paneHeight = pane->InnerRect.Max.y - (ImGui::GetCursorScreenPos().y + pane->Scroll.y);
+		const float titleWidth = picked - style.ItemInnerSpacing.x * 2.0f;
+		const float lineHeight = ImGui::GetTextLineHeight();
+		const bool twoLines = HasLongTitle(titleWidth) && paneHeight >= smallest + lineHeight * 2.0f + style.ItemInnerSpacing.y * 2.0f + style.ItemSpacing.y;
+		const float titleHeight = twoLines ? lineHeight * 2.0f : lineHeight;
+		const float titleSpace = titleHeight + style.ItemInnerSpacing.y * 2.0f;
 		const float inView = std::floor(paneHeight - titleSpace - style.ItemSpacing.y);
 		const float pictureHeight = std::max(smallest, std::min(picked, inView));
 		const ImVec2 tileSize(picked, pictureHeight + titleSpace);
@@ -1201,11 +1229,21 @@ namespace Strata
 							m_View.SetAssetExpanded(item.Handle, !item.Expanded);
 					}
 
-					// The title under the picture, cut to the tile's width.
-					const std::string& title = GetTileTitle(index, tileSize.x - style.ItemInnerSpacing.x * 2.0f);
-					const float titleWidth = ImGui::CalcTextSize(title.c_str()).x;
-					drawList->AddText(ImVec2(min.x + (tileSize.x - titleWidth) * 0.5f, max.y - titleHeight - style.ItemInnerSpacing.y),
-						UI::ToColorU32(!item.ImportError.empty() ? colors.Error : colors.Text), title.c_str());
+					// The title under the picture, both its ends in the tile's width: the clips of a character differ at the end
+					// ("Walking_A_Left", "Walking_A_Right").
+					const std::string_view title = GetTileTitle(index, titleWidth, twoLines);
+					const size_t lineEnd = std::min(title.find('\n'), title.size());
+					float lineY = max.y - titleHeight - style.ItemInnerSpacing.y;
+					for (const std::string_view line : { title.substr(0, lineEnd), title.substr(std::min(lineEnd + 1, title.size())) })
+					{
+						if (line.empty())
+							continue;
+						const char* end = line.data() + line.size();
+						const float lineWidth = ImGui::CalcTextSize(line.data(), end).x;
+						drawList->AddText(ImVec2(min.x + (tileSize.x - lineWidth) * 0.5f, lineY), UI::ToColorU32(!item.ImportError.empty() ? colors.Error : colors.Text),
+							line.data(), end);
+						lineY += lineHeight;
+					}
 
 					const std::optional<ImRect> shown = GetShownPart(min, max);
 					if (item.Kind == AssetBrowserItemKind::Folder && shown)
@@ -1266,7 +1304,7 @@ namespace Strata
 				{
 					ImGui::SameLine();
 					if (UI::IconButton("Expand", item.Expanded ? Icons::ChevronDown : Icons::ChevronRight,
-						item.Expanded ? "Hide the meshes, materials and textures" : "Show the meshes, materials and textures it brings"))
+						item.Expanded ? "Hide what it brings" : "Show what it brings (meshes, materials, textures, animations)"))
 						m_View.SetAssetExpanded(item.Handle, !item.Expanded);
 				}
 				const std::optional<ImRect> shown = GetShownPart(min, max);
@@ -1316,7 +1354,7 @@ namespace Strata
 
 		if (UI::IsTooltipDue())
 		{
-			std::string tooltip = item.Kind == AssetBrowserItemKind::Folder ? item.Path : fmt::format("{}\n{}", item.Path, labels.TypeName);
+			std::string tooltip = item.Kind == AssetBrowserItemKind::Folder ? item.Path : fmt::format("{}\n{}", item.Path, labels.TypeTooltip);
 			if (item.Kind == AssetBrowserItemKind::SubAsset)
 				tooltip = fmt::format("{} ({})\nimported with {}", item.Name, labels.TypeName, item.Path);
 			if (item.Importing)
@@ -1333,12 +1371,12 @@ namespace Strata
 			if (item.Kind == AssetBrowserItemKind::Folder)
 				DrawFolderMenu(panelContext, item.Path);
 			else
-				DrawItemMenu(panelContext, item);
+				DrawItemMenu(panelContext, item, labels);
 			ImGui::EndPopup();
 		}
 	}
 
-	void ContentBrowserPanel::DrawItemMenu(EditorPanelContext& panelContext, const AssetBrowserItem& item)
+	void ContentBrowserPanel::DrawItemMenu(EditorPanelContext& panelContext, const AssetBrowserItem& item, const ItemLabels& labels)
 	{
 		EditorContext& context = panelContext.Context;
 		const EditorCommandRegistry& commands = panelContext.Commands;
@@ -1357,10 +1395,11 @@ namespace Strata
 		// The prefab edited cannot hold instances (prefabs do not nest yet).
 		if (item.Type == AssetType::Prefab || item.Type == AssetType::Model)
 		{
-			const bool added = ImGui::MenuItem("Add to Scene", nullptr, false, !context.IsEditingPrefab());
-			UI::ItemProbe::Record("ContentBrowser.Menu.AddToScene", !context.IsEditingPrefab());
-			if (context.IsEditingPrefab() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
-				UI::Tooltip("Prefabs do not nest yet: the prefab edited cannot hold an instance. Go back to the scene (Back in the Hierarchy) to add it there");
+			const bool placeable = labels.Unplaceable.empty() && !context.IsEditingPrefab();
+			const bool added = ImGui::MenuItem("Add to Scene", nullptr, false, placeable);
+			UI::ItemProbe::Record("ContentBrowser.Menu.AddToScene", placeable, 0, labels.Unplaceable);
+			if (!placeable && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+				UI::Tooltip(!labels.Unplaceable.empty() ? labels.Unplaceable.c_str() : "Prefabs do not nest yet: the prefab edited cannot hold an instance. Go back to the scene (Back in the Hierarchy) to add it there");
 			if (added)
 				EditorActions::InstantiatePrefab(context, commands, item.Handle);
 		}
@@ -1371,6 +1410,21 @@ namespace Strata
 		}
 		if (ImGui::MenuItem("Copy Path"))
 			ImGui::SetClipboardText(item.Path.c_str());
+		if (panelContext.Shell && context.GetAssetManager() && (item.Type == AssetType::Model || item.Type == AssetType::AnimationClip))
+		{
+			if (const AssetHandle model = BlenderActions::FindModel(*context.GetAssetManager(), item.Handle); model.IsValid())
+			{
+				ImGui::Separator();
+				if (item.Type == AssetType::Model)
+					BlenderActions::DrawModelItems(context, *panelContext.Shell, model, "ContentBrowser.Menu");
+				else
+				{
+					BlenderActions::DrawClipItems(context, *panelContext.Shell, item.Handle, "ContentBrowser.Menu");
+					ImGui::Separator();
+					BlenderActions::DrawClipFileItems(context, *panelContext.Shell, item.Handle, "ContentBrowser.Menu");
+				}
+			}
+		}
 		if (item.Kind == AssetBrowserItemKind::SubAsset)
 			return;
 		ImGui::Separator();

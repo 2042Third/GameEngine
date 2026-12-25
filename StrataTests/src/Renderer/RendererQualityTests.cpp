@@ -358,6 +358,22 @@ TEST_SUITE("Renderer.Quality")
 		CHECK_MESSAGE(section.Validate(custom, RendererQuality::c_SectionVersion, &error).has_value(), error);
 	}
 
+	TEST_CASE("A value in effect gives every row its own value under a named preset too, and a preset's value its preset")
+	{
+		for (const nlohmann::json& value : RendererQuality::GetPresetValues())
+			CHECK(RendererQuality::FromEffectiveValue(value) == RendererQuality::FromSectionValue(&value));
+		nlohmann::json lowered = RendererQuality::GetPresetValues()[static_cast<size_t>(RendererQualityPreset::High)];
+		lowered["GlobalIllumination"] = "Low";
+		lowered["MotionBlur"] = "Off";
+		RendererQualitySettings expected = RendererQuality::GetPreset(RendererQualityPreset::High);
+		expected.GlobalIllumination = GlobalIlluminationLevel::Low;
+		expected.MotionBlur = SceneEffectChoice::Off;
+		CHECK(RendererQuality::FromEffectiveValue(lowered) == expected);
+		// Rows that are missing or unreadable keep the preset's.
+		CHECK(RendererQuality::FromEffectiveValue({ { "Preset", "Low" }, { "ShadowCascades", "many" } }) == RendererQuality::GetPreset(RendererQualityPreset::Low));
+		CHECK(RendererQuality::FromEffectiveValue(nullptr) == RendererQuality::GetPreset(RendererQualityPreset::High));
+	}
+
 	TEST_CASE("Presets ignore the fields, Custom uses them")
 	{
 		const nlohmann::json low = { { "Preset", "Low" }, { "ShadowCascades", 1 } };
@@ -659,6 +675,28 @@ TEST_SUITE("Renderer.Quality")
 		}
 	}
 
+	TEST_CASE("The texts name the sun shadow sizes that the presets and choices resolve to")
+	{
+		using RendererQuality::ResolveShadowMapSize;
+		constexpr uint32_t c_Rows = RendererQuality::c_HighResolutionRows;
+		const SettingsSection section = RendererQuality::MakeSection();
+		const ShadowMapResolution high = RendererQuality::GetPreset(RendererQualityPreset::High).ShadowResolution;
+		const std::string expected = std::to_string(ResolveShadowMapSize(high, c_Rows - 1)) + "-texel sun shadow cascades below " + std::to_string(c_Rows)
+			+ " output rows, " + std::to_string(ResolveShadowMapSize(high, c_Rows)) + "-texel ones from " + std::to_string(c_Rows) + " rows";
+		INFO(section.Description);
+		CHECK(section.Description.find(expected) != std::string::npos);
+
+		const auto field = std::find_if(section.Fields.begin(), section.Fields.end(), [](const SettingsField& entry) { return entry.Name == "ShadowResolution"; });
+		REQUIRE(field != section.Fields.end());
+		INFO(field->Description);
+		const std::string autoSizes = "Auto: " + std::to_string(ResolveShadowMapSize(ShadowMapResolution::Auto, c_Rows - 1)) + " below " + std::to_string(c_Rows)
+			+ " output rows, " + std::to_string(ResolveShadowMapSize(ShadowMapResolution::Auto, c_Rows)) + " from " + std::to_string(c_Rows);
+		const std::string autoFineSizes = "AutoFine: " + std::to_string(ResolveShadowMapSize(ShadowMapResolution::AutoFine, c_Rows - 1)) + " and "
+			+ std::to_string(ResolveShadowMapSize(ShadowMapResolution::AutoFine, c_Rows));
+		CHECK(field->Description.find(autoSizes) != std::string::npos);
+		CHECK(field->Description.find(autoFineSizes) != std::string::npos);
+	}
+
 	TEST_CASE("Presets round-trip through Custom")
 	{
 		// Every named preset can be written as Custom fields (what AutoFine exists for), and a switch to Custom keeps its look.
@@ -846,6 +884,15 @@ TEST_SUITE("Renderer.Quality")
 		const uint64_t halfCopy1080 = 960ull * 540 + 480 * 270 + 240 * 135 + 120 * 67 + 60 * 33 + 30 * 16;
 		CHECK(MemoryBytes(ultra, { 1920, 1080 }, "Reflections") == 1920ull * 1080 * 28 + halfCopy1080 * 4);
 		CHECK(MemoryBytes(RendererQuality::GetPreset(RendererQualityPreset::Low), { 3840, 2160 }, "Reflections") == 0);
+		// Ambient occlusion, for a scene that asks for it: the depth's levels High's and Ultra's far samples read, R32F, of the
+		// output's size rounded up to 16 pixels and two halvings of it; none below, nor in a view of fewer than 523 rows, whose
+		// samples all lie nearer than 64 pixels.
+		CHECK(MemoryBytes(high, { 3840, 2160 }, "AmbientOcclusionQuality") == (3840ull * 2160 + 1920 * 1080 + 960 * 540) * 4);
+		CHECK(MemoryBytes(ultra, { 1920, 1080 }, "AmbientOcclusionQuality") == (1920ull * 1088 + 960 * 544 + 480 * 272) * 4);
+		CHECK(MemoryBytes(high, { 640, 523 }, "AmbientOcclusionQuality") == (640ull * 528 + 320 * 264 + 160 * 132) * 4);
+		CHECK(MemoryBytes(high, { 640, 522 }, "AmbientOcclusionQuality") == 0);
+		CHECK(MemoryBytes(medium, { 3840, 2160 }, "AmbientOcclusionQuality") == 0);
+		CHECK(MemoryBytes(RendererQuality::GetPreset(RendererQualityPreset::Low), { 3840, 2160 }, "AmbientOcclusionQuality") == 0);
 		// Reflection probes, for a view that shows one: 16 slots of six levels and the scratch cube's whole chain, RGBA16F.
 		CHECK(MemoryBytes(medium, { 3840, 2160 }, "ReflectionProbeResolution") == 17821680);
 		CHECK(MemoryBytes(high, { 1920, 1080 }, "ReflectionProbeResolution") == 71286768);
@@ -871,7 +918,7 @@ TEST_SUITE("Renderer.Quality")
 			CAPTURE(std::string(row.Field));
 			CHECK((row.MemoryBytes != nullptr) == (row.Field == "ShadowResolution" || row.Field == "LocalShadowAtlasSize" || row.Field == "EnvironmentResolution"
 				|| row.Field == "Reflections" || row.Field == "MotionBlurQuality" || row.Field == "ReflectionProbeResolution"
-				|| row.Field == "GlobalIllumination"));
+				|| row.Field == "GlobalIllumination" || row.Field == "AmbientOcclusionQuality"));
 		}
 	}
 }

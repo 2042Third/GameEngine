@@ -9,6 +9,7 @@
 #include "Editor/EditorWorld.h"
 #include "Editor/ProbeBake.h"
 #include "Editor/PropertyEdit.h"
+#include "Editor/RoomHaze.h"
 #include "Editor/SceneEdit.h"
 #include "Editor/ViewportRenderer.h"
 #include "Editor/ScriptEdit.h"
@@ -1194,6 +1195,9 @@ namespace Strata
 			if (!set)
 				ST_WARN("{}.{}: {}", info.Name, property.Name, error);
 		}
+		// A cancelled drag's rotation shows the angles it showed before: the drag kept its own for the entity meanwhile.
+		if (result.Cancelled && property.Type == PropertyType::Quat && entities.size() == 1)
+			context.GetRotationHints().Record(entities.front().GetUUID(), info.Name, property.Name, result.EulerAngles);
 		if (result.Finished)
 		{
 			context.GetUndoStack().BreakMerge();
@@ -1558,6 +1562,7 @@ namespace Strata
 		const SceneSettings defaults;
 		bool changed = false;
 		bool finished = false;
+		bool cancelled = false;
 		// A row with an inactive reason shows its value disabled, as component properties with one do: changing it would change
 		// nothing now (its label says why).
 		auto draw = [&](const SceneSettingRow& row, PropertyValue value, const PropertyValue& fallback, std::string_view zeroLabel, std::string_view inactiveReason,
@@ -1577,6 +1582,7 @@ namespace Strata
 				apply(value);
 			changed |= result.Changed;
 			finished |= result.Finished;
+			cancelled |= result.Cancelled;
 		};
 		if (UI::SectionHeader("Inspector.Physics", GetPhysicsHeader(), ImGuiTreeNodeFlags_None, m_PhysicsSummary->Text))
 		{
@@ -1624,6 +1630,8 @@ namespace Strata
 		// A drag shows its value here and applies it once, when it ends: one scene.setSettings, one undo step.
 		if (changed)
 			m_SettingsDraft = shown;
+		if (cancelled)
+			m_SettingsDraft.reset();
 		if (finished && m_SettingsDraft)
 		{
 			const SceneSettings settings = *m_SettingsDraft;
@@ -1731,7 +1739,7 @@ namespace Strata
 					break;
 				case SunShadowLine::Kind::Game:
 					line.Text = fmt::format("Shadow maps: {} x {} through the scene's camera ({}, {}; the project: {})", line.Cascades, line.Size, drawnName,
-						line.GameSource == static_cast<int32_t>(GameGraphicsSource::Player) ? "the player's" : "the command line's", projectName);
+						DescribeGraphicsSource(static_cast<GameGraphicsSource>(line.GameSource)), projectName);
 					break;
 			}
 			m_SunShadowLine = std::move(line);
@@ -1819,8 +1827,36 @@ namespace Strata
 		}
 	}
 
+	void InspectorPanel::DrawRoomHaze(EditorPanelContext& panelContext, std::span<const Entity> entities)
+	{
+		const RoomHazeWatch& haze = panelContext.Context.GetRoomHaze();
+		std::vector<std::string> names;
+		std::vector<UUID> rooms;
+		for (const Entity entity : entities)
+		{
+			if (!haze.Contains(entity.GetUUID()))
+				continue;
+			names.push_back(entity.GetName());
+			rooms.push_back(entity.GetUUID());
+		}
+		if (rooms.empty())
+			return;
+		const std::string text = RoomHaze::Describe(haze.GetAir(), names);
+		ImGui::TextColored(UI::GetThemeColors().Info, "%s", Icons::Haze);
+		ImGui::SameLine();
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextUnformatted(text.c_str());
+		ImGui::PopTextWrapPos();
+		UI::ItemProbe::Record("Inspector.ReflectionProbe.Haze", true, 0, text);
+		const bool playing = panelContext.Context.IsPlaying();
+		if (UI::ToolbarButton("Inspector.ReflectionProbe.KeepHazeOut", Icons::Haze, "Keep It Out", playing ? "Stop playing to change the edited scene"
+			: "Turn on Room: the haze and fog outside stop at the box's faces (one undo step). Bake afterwards", UI::ButtonStyle { .Enabled = !playing, .Primary = true }))
+			EditorActions::KeepHazeOut(panelContext.Context, panelContext.Commands, rooms);
+	}
+
 	void InspectorPanel::DrawReflectionProbeBake(EditorPanelContext& panelContext, std::span<const Entity> entities)
 	{
+		DrawRoomHaze(panelContext, entities);
 		// Baking renders and writes from the edited scene: not while playing (lighting.bakeProbes refuses it too), nor while a bake
 		// of these probes runs (it refuses that too: its result would be overwritten). The running bake shows its progress.
 		const bool playing = panelContext.Context.IsPlaying();
@@ -1829,6 +1865,32 @@ namespace Strata
 		{
 			if (!running)
 				running = ProbeBake::FindRunningBake(entity.GetUUID());
+		}
+		// A room 0.10 fitted and baked has Room off, and a bake gives no light by place without it: the line names Room then.
+		// Where the haze still fills it, the hint above turns Room on first.
+		const RoomHazeWatch& rooms = panelContext.Context.GetRoomHaze();
+		bool stale = false;
+		bool needsRoom = false;
+		for (const Entity entity : entities)
+		{
+			const ReflectionProbeComponent& probe = entity.GetComponent<ReflectionProbeComponent>();
+			const UUID id = entity.GetUUID();
+			stale = stale || ProbeBake::LacksRoomLight(probe);
+			needsRoom = needsRoom || (!probe.Room && ProbeBake::IsLitByMiddle(probe) && rooms.IsClosedRoom(id) && !rooms.Contains(id));
+		}
+		if ((stale || needsRoom) && !running)
+		{
+			const char* text = needsRoom ? "Baked before 0.11: turn on Room and bake again" : "Baked before 0.11: bake again";
+			ImGui::TextColored(UI::GetThemeColors().Info, "%s", Icons::Aperture);
+			ImGui::SameLine();
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextUnformatted(text);
+			ImGui::PopTextWrapPos();
+			UI::ItemTooltip(needsRoom ? "This closed room has no Room Light, so every wall is lit like the room's middle. With Room on, Bake "
+				"gives each wall the light of where it stands. Fit to Room does both"
+				: "This bake has no Room Light (it was made before 0.11, or before Room and Box Projection were on), so every wall is "
+				"lit like the room's middle. Bake gives each wall the light of where it stands");
+			UI::ItemProbe::Record("Inspector.ReflectionProbe.Stale", true, 0, text);
 		}
 		const char* busy = playing ? "Stop playing to bake: the bake renders the edited scene" : "Baking: wait until the bake finishes";
 		ImGui::BeginDisabled(playing || running.has_value());
@@ -1839,7 +1901,7 @@ namespace Strata
 			const char* fitTooltip = playing || running ? busy
 				: "Fit the box to the closed room the probe stands in (its faces at the far sides of the walls, the floor slab and the "
 				  "ceiling, the probe at the box's center, a blend within the walls; one undo step), then bake it until its light settles "
-				  "(one more)";
+				  "(one more). Turns on Room: outdoor haze and fog stay outside";
 			if (UI::ToolbarButton("Inspector.ReflectionProbe.Fit", Icons::ScanBox, "Fit to Room", fitTooltip)
 				&& !RunEditorCommand(panelContext.Context, panelContext.Commands, "lighting.fitProbe", { { "entity", probes.front() } }).is_null())
 			{
@@ -1850,8 +1912,8 @@ namespace Strata
 		}
 		// Bake: until the light settles, what a room needs; Bake once: a single bake, which adds one bounce.
 		const char* settleTooltip = playing || running ? busy
-			: "Bake again and again, each bake lighting the next, until the capture changes by less than 1% (three to seven bakes for a "
-			  "fitted room, at most eight): the light of the room settles. Only the last bake is written; one undo step";
+			: "Bake again and again, each bake lighting the next, until the capture changes by less than 1% (three to eight bakes for a "
+			  "fitted room, twelve at most): the light of the room settles. Only the last bake is written; one undo step";
 		if (UI::ToolbarButton("Inspector.ReflectionProbe.Bake", Icons::Aperture, "Bake", settleTooltip))
 		{
 			RunEditorCommandDeferred(panelContext.Runner, panelContext.Context, panelContext.Commands, "lighting.bakeProbes",

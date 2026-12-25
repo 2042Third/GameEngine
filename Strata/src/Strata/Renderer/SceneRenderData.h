@@ -79,14 +79,17 @@ namespace Strata
 			glm::uvec4 ClusterGrid;              // xyz: light clusters along screen x, screen y and depth, w: lights per cluster
 			glm::vec4 ClusterDepth;              // Depth slice = log(view depth) * x + y; z, w: near and far view depth
 			glm::vec4 TimeParams;                // x: scene time in seconds
-			glm::vec4 SkyParams;                 // x: background mip (blur), y: 1 when the environment is the background
+			// x: background mip (blur), y: 1 when the environment is the background; the scene's rooms (RoomList), in frames with haze
+			// or fog: z: 1 when the scene has any, w: how near the camera (meters) no ray from it enters one in view
+			glm::vec4 SkyParams;
 			// View distance where each cascade ends, four per element (cascade c: [c / 4][c % 4]; their projections: CascadeData)
 			glm::vec4 CascadeSplits[2];
 			// x: tan(light angular radius), the penumbra's half-width per unit of separation; y: 1 / map size, z: cascade blend, w:
 			// cascade count
 			glm::vec4 ShadowParams;
 			// x: depth bias (texels), y: normal offset (texels), z: the wide penumbrae's taps (RendererQualitySettings::
-			// ShadowFilterQuality), w: unused (0)
+			// ShadowFilterQuality), w: the cascades in the first shadow map texture (ShadowCascades::GetNearMapLayers; set once
+			// the maps exist, 0 before)
 			glm::vec4 ShadowBias;
 			// x: 1 when screen-space ambient occlusion is available; y: 1 when occlusion's multi-bounce applies
 			// (PostProcessComponent::AmbientOcclusionMultiBounce)
@@ -126,8 +129,11 @@ namespace Strata
 			// x: what a capture turned off (c_Capture* bits: SceneRendererSpecification's SpecularEnergyCompensation and
 			// HorizonFade); 0 in every other frame
 			glm::uvec4 CaptureSwitches;
+			// The plane a mirrored view starts at (SceneRenderOptions::ClipPlane), camera-relative: xyz its unit normal, w the camera's
+			// signed distance from it. Read by the ST_CLIP_PLANE vertex shaders alone; 0 in every other frame.
+			glm::vec4 ClipPlane;
 		};
-		static_assert(sizeof(FrameConstants) == 8 * 64 + 28 * 16);
+		static_assert(sizeof(FrameConstants) == 8 * 64 + 29 * 16);
 		// FrameConstants::CaptureSwitches.x (Include/Scene.slang's ST_CAPTURE_*).
 		constexpr uint32_t c_CaptureNoSpecularEnergy = 1u;
 		constexpr uint32_t c_CaptureNoHorizonFade = 2u;
@@ -473,6 +479,16 @@ namespace Strata
 		// integral itself (16 read 12% over on an axis beside a window's edge). 13.5 KiB a slot.
 		constexpr uint32_t c_ReflectionProbeIrradianceSize = 17;
 		static_assert(c_ReflectionProbeIrradianceSize % 2 == 1, "A texel's center must lie on each axis");
+		// A room probe's light by place (ReflectionProbeComponent::RoomLight; Include/ReflectionProbes.slang's GetRoomLight): the
+		// points across its box, along the box's axes, and the directions each holds light for. A room is lower than it is wide.
+		// The renderer's volume holds the slots of c_MaxReflectionProbes behind each other along its depth: 256 texels, what
+		// every device allows. One more row along Y holds the box's center's light. 108 KiB a slot.
+		constexpr glm::uvec3 c_RoomLightGrid = glm::uvec3(16, 8, 16);
+		constexpr uint32_t c_RoomLightRows = c_RoomLightGrid.y + 1;
+		constexpr uint32_t c_RoomLightAxes = 6;
+		// The baked texture: the axes side by side, the layers along the box's Z under each other, then the center's layer.
+		constexpr uint32_t c_RoomLightWidth = c_RoomLightGrid.x * c_RoomLightAxes;
+		constexpr uint32_t c_RoomLightHeight = c_RoomLightGrid.y * (c_RoomLightGrid.z + 1);
 		// A probe in view as the forward pass reads it, in the frame's list (strongest first: priority, then the smaller box).
 		struct ReflectionProbeData
 		{
@@ -481,7 +497,7 @@ namespace Strata
 			glm::vec4 AxisX;
 			glm::vec4 AxisY;
 			glm::vec4 AxisZ;
-			glm::vec4 Parameters; // x: intensity, y: 1 for box-projected lookups, z: its slot of the cube array, w: unused
+			glm::vec4 Parameters; // x: intensity, y: 1 for box-projected lookups, z: its slot of the cube array, w: 1 for a room lit by place
 		};
 		static_assert(sizeof(ReflectionProbeData) == 5 * 16);
 		// The probe buffer (scene set SRV 10): the frame's list, written by the CPU every frame.
@@ -491,6 +507,23 @@ namespace Strata
 			ReflectionProbeData Probes[c_MaxReflectionProbes];
 		};
 		static_assert(sizeof(ReflectionProbeBuffer) == 16 + c_MaxReflectionProbes * 80);
+		// The scene's rooms (RoomList; Include/Rooms.slang): the boxes the outdoor haze and fog do not enter, the nearest to the
+		// camera when there are more.
+		constexpr uint32_t c_MaxRooms = 32;
+		// A camera-relative point (w 1) times a row: where it lies between the box's two faces along the row's axis, -1 to 1.
+		struct RoomData
+		{
+			glm::vec4 Rows[3];
+		};
+		static_assert(sizeof(RoomData) == 48);
+		// The room buffer (scene set SRV 86), written and read only in frames whose scene has a room (FrameConstants::SkyParams.z).
+		struct RoomBuffer
+		{
+			glm::uvec4 Counts; // x: rooms in the list
+			glm::vec4 ScreenBounds; // UVs of the image the rooms lie in (RoomList::GetScreenBounds): rays through the rest cross none
+			RoomData Rooms[c_MaxRooms];
+		};
+		static_assert(sizeof(RoomBuffer) == 32 + c_MaxRooms * 48);
 		// IBL/ProbeIrradiance.comp: integrates a slot's capture (a level of its cube, SourceSize texels across) into the slot's
 		// irradiance cube (OutputSize texels across; the pass writes the slot's six layers of the irradiance cube array).
 		struct ProbeIrradianceParameters
@@ -500,6 +533,13 @@ namespace Strata
 			uint32_t Padding[2] = {};
 		};
 		static_assert(sizeof(ProbeIrradianceParameters) == 16);
+
+		// IBL/RoomLight.comp: a baked light by place into its slot of the volume.
+		struct RoomLightParameters
+		{
+			glm::uvec4 GridSlot = glm::uvec4(0); // xyz: c_RoomLightGrid, w: the slot
+		};
+		static_assert(sizeof(RoomLightParameters) == 16);
 
 		// The push constants of the GPU's light culling passes (Include/Lights.slang).
 		struct LightCullParameters
@@ -591,7 +631,7 @@ namespace Strata
 		};
 		static_assert(sizeof(AerialPerspectiveParameters) == 64);
 
-		// Effects/GTAO.comp's and Effects/AODenoise.comp's push constants.
+		// Effects/GTAO.comp's, Effects/AODepthMips.comp's and Effects/AODenoise.comp's push constants.
 		struct AOParameters
 		{
 			float Radius;            // Meters (PostProcessComponent::AmbientOcclusionRadius, clamped to [0.01, 10])
@@ -601,15 +641,47 @@ namespace Strata
 			float MinRadiusPixels;   // max(c_AOMinRadiusFraction * viewport height, 1.5): the radius on screen at least...
 			float MaxRadiusPixels;   // ...and at most c_AOMaxRadiusFraction * viewport height
 			float ThinOccluderDecay; // 1 - 0.9^(6 / StepsPerSide): how far a horizon relaxes toward a lower sample per step
-			uint32_t Padding;
+			float DepthTexelFraction; // c_AODepthTexelFraction
+			// c_AODepthLevels - 1. The shader could hold both constants itself, but NVIDIA's driver then keeps a slower pipeline: with
+			// the last level a parameter it optimizes the pipeline within seconds, and the walk of the First Person sample costs 0.85
+			// to 0.95 ms at 3840x2160 and High instead of 1.18 (RTX 5090, driver 621.01, 2026-12-24).
+			uint32_t LastDepthLevel;
 		};
-		static_assert(sizeof(AOParameters) == 32);
+		static_assert(sizeof(AOParameters) == 36);
 		// Ambient occlusion's radius on screen, as fractions of the viewport's height: a far surface keeps at least 0.3% (6.5
 		// pixels at 2160 rows: distant creases keep a line), a near one at most 12% (259 pixels at 2160 rows; 0.6.0 capped it at
 		// 256 pixels at every size), so its cost and look do not depend on the resolution.
 		constexpr float c_AOMinRadiusFraction = 0.003f;
 		constexpr float c_AOMaxRadiusFraction = 0.12f;
 		constexpr float c_AOMinRadiusPixels = 1.5f;
+		// The levels of the depth GTAO's samples read at High and Ultra (Effects/AODepthMips.comp: the full depth and two coarser
+		// ones), and the pixels each way a group of its dispatch covers, to whole multiples of which its size is rounded up.
+		constexpr uint32_t c_AODepthLevels = 3;
+		constexpr uint32_t c_AODepthGroupSize = 16;
+		// A sample's texel of those levels is at most this fraction of its distance from the pixel: level 1 begins 64 pixels away
+		// and level 2 at 128, so of the largest radius (259 pixels at 2160 rows) the first half of the steps keeps the full depth,
+		// and with it the creases and the thin things near a pixel. A larger fraction is a little faster, but thin things'
+		// occlusion flickers more in motion (Docs/DeveloperGuide.md, "Ambient occlusion").
+		constexpr float c_AODepthTexelFraction = 1.0f / 32.0f;
+		// Whether a view of this many rows has samples far enough from their pixel to read a coarser level (from 523 rows): the
+		// farthest lies at the largest radius, and at most the 1.3 pixels that GTAO.comp keeps from the pixel itself beyond it.
+		constexpr bool ReachesAODepthLevels(uint32_t viewportHeight)
+		{
+			return (c_AOMaxRadiusFraction * static_cast<float>(viewportHeight) + 1.3f) * c_AODepthTexelFraction >= 2.0f;
+		}
+		// The size of the levels' texture for a viewport, and its bytes (R32F).
+		constexpr glm::uvec2 GetAODepthSize(glm::uvec2 viewport)
+		{
+			return (viewport + (c_AODepthGroupSize - 1)) / c_AODepthGroupSize * c_AODepthGroupSize;
+		}
+		constexpr uint64_t GetAODepthBytes(glm::uvec2 viewport)
+		{
+			const glm::uvec2 size = GetAODepthSize(viewport);
+			uint64_t texels = 0;
+			for (uint32_t level = 0; level < c_AODepthLevels; level++)
+				texels += static_cast<uint64_t>(size.x >> level) * (size.y >> level);
+			return texels * 4;
+		}
 
 		// Effects/ScreenSpaceReflections.comp: the trace of a frame's screen-space reflections.
 		struct ScreenReflectionParameters
@@ -1242,24 +1314,27 @@ namespace Strata
 		{
 			glm::vec4 FieldOrigin;        // xyz: the field's minimum corner, camera-relative (cascade 0's probe i at + (i + 0.5) spacings); w: s0
 			glm::vec4 FieldSize;          // xyz: cascade 0's probes per axis; w: 1 when the field is used this frame (ran, not pending)
-			glm::vec4 FieldFade;          // xyz: the half extents around the camera where the field's weight reaches 0 (m); w: the fade (m)
+			glm::vec4 FieldFade;          // xyz: the half extents around FieldCenter where the field's weight reaches 0 (m); w: the fade (m)
 			glm::vec4 VoxelOrigin[3];     // Levels 0-2: xyz the window's minimum corner, camera-relative (m); w: the voxel size, 0 when not valid
 			glm::ivec4 VoxelTexel[3];     // xyz: the minimum corner's texel
 			glm::ivec4 VoxelValidMinimum[3]; // xyz: the valid box's first voxel, relative to the window's minimum corner
 			glm::ivec4 VoxelValidMaximum[3]; // xyz: one past its last voxel
 			glm::vec4 VoxelDimensions;    // xyz: voxels per axis; w: 1 when drawn points in gaps the voxels close take the gap's light (GlobalIlluminationSettings::GapLight)
 			glm::ivec4 FieldTexel;        // xyz: the field's textures hold probe i at texel (i + FieldTexel) mod the grid (toroidal); w: 1 when drawn points take the never-black floor (GlobalIlluminationSettings::NeverBlack)
+			// xyz: the camera the field follows, camera-relative: 0, but in a mirrored view, which is lit by the field of the view it
+			// belongs to (SceneRenderer::MoveField); w unused
+			glm::vec4 FieldCenter;
 			// The near probes (GlobalIlluminationLayout::NearProbes), which the gather reads where they reach and the field beyond:
 			glm::vec4 NearOrigin;         // xyz: their grid's minimum corner, camera-relative (near probe i at + (i + 0.5) spacings); w: their spacing
 			glm::vec4 NearSize;           // xyz: the near probes per axis; w: 1 when they are used this frame (updated, not pending)
-			// xyz: the half extents of the box around their reach's center (NearBias.z) where their weight reaches 0 (m); w: the fade (m)
+			// xyz: the half extents of the box around their reach's center (NearBias.z above FieldCenter) where their weight reaches 0 (m); w: the fade (m)
 			glm::vec4 NearFade;
 			glm::ivec4 NearTexel;         // xyz: their textures hold near probe i at texel (i + NearTexel) mod the grid (toroidal); w unused
 			// x: the lookup point's move along the normal, y: the visibility point's toward the viewer (m); z: the height of their reach's
-			// center above the camera (level 0's window's center: below it, GlobalIlluminationLayout::NearProbes::Center); w unused
+			// center above FieldCenter (level 0's window's center: below it, GlobalIlluminationLayout::NearProbes::Center); w unused
 			glm::vec4 NearBias;
 		};
-		static_assert(sizeof(GIFieldConstants) == 352);
+		static_assert(sizeof(GIFieldConstants) == 368);
 
 		// The voxelizer's push constants (b2; Include/Voxelize.slang): a batch of VoxelFrame.
 		struct VoxelPassParameters

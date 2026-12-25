@@ -283,10 +283,14 @@ TEST_SUITE("Editor.World")
 		PhysicsEditor editor(10);
 		editor.Context().GetActiveScene()->GetSettings().PhysicsCapacity.MaxBodies = 5;
 		CHECK_FALSE(UI::ItemProbe::Find("Status.Physics").has_value());
+		editor.Frames(2);
+		const std::vector<std::string> places = editor.MeasureStatusPlaces(false);
 
 		editor.Run("play.start");
 		editor.Frames(3);
 		CHECK(editor.GetPillText("Status.Physics") == "6 bodies without collision");
+		// Neither playing nor the pill moves the pills before it.
+		CHECK(editor.MeasureStatusPlaces(false) == places);
 		CHECK(editor.Run("physics.stats")["waitingForSlot"] == 6);
 		CHECK_FALSE(editor.Layer->GetPanels().IsOpen(EditorPanels::c_Streaming));
 

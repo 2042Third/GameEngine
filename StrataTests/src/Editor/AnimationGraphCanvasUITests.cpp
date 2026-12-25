@@ -655,6 +655,24 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		const glm::vec2 moved = rest();
 		CHECK(moved.x > before.x + 40.0f);
 
+		// Ctrl+Z while another drag holds the node does nothing, as its own end would write over what was undone.
+		const ImVec2 again = *panel->GetCanvas().FindNodeTitle("Rest");
+		editor.Harness.MoveMouse(again);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		editor.Harness.MoveMouse(ImVec2(again.x + 15.0f, again.y + 40.0f));
+		editor.Frames(2);
+		chord(ImGuiKey_Z);
+		CHECK(editor.Context().GetUndoStack().GetPosition() == history + 1);
+		CHECK(rest() == moved);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		REQUIRE(editor.Context().GetUndoStack().GetPosition() == history + 2);
+		chord(ImGuiKey_Z);
+		REQUIRE(editor.Context().GetUndoStack().GetPosition() == history + 1);
+		CHECK(rest() == moved);
+
 		// The dragged node is selected: its name typed in the Properties panel is a step of its own.
 		auto name = []() { return AssetManager::GetAsset<AnimationController>(c_ArmGraph)->GetGraphData()->FindNode("Rest")->Name; };
 		const std::string originalName = name();

@@ -9,6 +9,7 @@
 #include "Strata/Reflection/ComponentRegistry.h"
 #include "Strata/Renderer/AreaLights.h"
 #include "Strata/Renderer/Mesh.h"
+#include "Strata/Renderer/PlanarReflectionOrder.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Scene/Components.h"
@@ -54,13 +55,22 @@ namespace Strata
 			return settings.VisibilityScene && settings.Visibility.IsActive() && settings.Visibility.Excludes(settings.VisibilityScene->GetVisibilityBits(entity));
 		}
 
-		// Whether an entity of the scene is in a list sorted by entity handle.
-
-		bool IsListed(std::span<const Entity> listed, const Scene& scene, entt::entity entity)
+#ifdef ST_DEBUG
+		// The settings' lists are searched by handle. Checked in Debug builds only (IsSortedByHandle), and a list several of
+		// them share, as the editor's selection is, once.
+		void CheckSorted(const SceneGizmoSettings& settings)
 		{
-			const auto it = std::lower_bound(listed.begin(), listed.end(), entity, [](const Entity& a, entt::entity b) { return a.GetHandle() < b; });
-			return it != listed.end() && it->GetHandle() == entity && it->GetScene() == &scene;
+			std::span<const Entity> checked;
+			for (const std::span<const Entity> listed : { settings.ColliderEntities, settings.LightRangeEntities, settings.JointEntities, settings.DecalEntities,
+				settings.PlaneEntities, settings.CameraFrustumEntities })
+			{
+				if (listed.data() == checked.data() && listed.size() == checked.size())
+					continue;
+				ST_CORE_ASSERT(IsSortedByHandle(listed), "The entity lists of SceneGizmoSettings must be sorted by entity handle");
+				checked = listed;
+			}
 		}
+#endif
 
 		// What the settings' view lets through: shapes in its frustum and distance, and whether they show as icons.
 		class GizmoView
@@ -356,9 +366,23 @@ namespace Strata
 
 	}
 
+	bool IsListed(std::span<const Entity> listed, const Scene& scene, entt::entity entity)
+	{
+		const auto it = std::lower_bound(listed.begin(), listed.end(), entity, [](const Entity& a, entt::entity b) { return a.GetHandle() < b; });
+		return it != listed.end() && it->GetHandle() == entity && it->GetScene() == &scene;
+	}
+
+	bool IsSortedByHandle(std::span<const Entity> listed)
+	{
+		return std::is_sorted(listed.begin(), listed.end(), [](const Entity& a, const Entity& b) { return a.GetHandle() < b.GetHandle(); });
+	}
+
 	void DrawSceneGizmos(DebugDraw& debugDraw, const Scene& scene, const SceneGizmoSettings& settings)
 	{
 		ST_PROFILE_FUNCTION();
+#ifdef ST_DEBUG
+		CheckSorted(settings);
+#endif
 		const entt::registry& registry = scene.GetRegistry();
 		const DebugDrawDepth depth = settings.Depth;
 		const GizmoView view(settings);
@@ -527,6 +551,32 @@ namespace Strata
 			}
 		}
 
+		if (settings.Planes)
+		{
+			const uint32_t packed = DebugDraw::PackColor(settings.PlaneColor);
+			for (auto [entity, component, world] : registry.view<PlanarReflectionComponent, WorldTransformComponent>().each())
+			{
+				if (IsExcluded(settings, entity) || !world.ActiveInHierarchy)
+					continue;
+				// The rectangle the renderer mirrors at; one without an area draws nothing, here as there.
+				PlanarReflectionOrder::Plane plane;
+				if (!PlanarReflectionOrder::MakePlane(world.Matrix, component.Size, plane))
+					continue;
+				const glm::vec3 center(plane.Center);
+				if (!view.IsVisible(center, glm::length(glm::abs(plane.HalfX) + glm::abs(plane.HalfZ))))
+					continue;
+				const glm::vec3 corners[4] = { center - plane.HalfX - plane.HalfZ, center + plane.HalfX - plane.HalfZ, center + plane.HalfX + plane.HalfZ,
+					center - plane.HalfX + plane.HalfZ };
+				for (uint32_t corner = 0; corner < 4; corner++)
+					debugDraw.Line(corners[corner], corners[(corner + 1) % 4], packed, depth);
+				if (settings.AllPlaneArrows || IsListed(settings.PlaneEntities, scene, entity))
+				{
+					const float length = 0.5f * std::min(glm::length(plane.HalfX), glm::length(plane.HalfZ));
+					debugDraw.Arrow(center, center + plane.Normal * length, settings.PlaneColor, depth, 0.4f * length);
+				}
+			}
+		}
+
 		if (settings.Cameras)
 		{
 			for (auto [entity, camera, world] : registry.view<CameraComponent, WorldTransformComponent>().each())
@@ -584,8 +634,6 @@ namespace Strata
 		GizmoDrawContext draw { debugDraw, registry, scene.GetAssetManager(), settings, view, gizmoScene, {} };
 		if (settings.Joints)
 		{
-			ST_CORE_ASSERT(std::is_sorted(settings.JointEntities.begin(), settings.JointEntities.end(), [](const Entity& a, const Entity& b) { return a.GetHandle() < b.GetHandle(); }),
-				"SceneGizmoSettings::JointEntities must be sorted by entity handle");
 			// Every active joint: its function draws a marker, or its whole shape where IsDetailed says so.
 			DrawAllGizmos(draw, ComponentGizmoGroup::Joint, [](entt::entity) { return true; });
 		}
@@ -603,8 +651,6 @@ namespace Strata
 		// The listed entities' colliders, from whichever side is smaller: a large selection in a scene with few colliders
 		// costs the colliders, a small selection in a scene with many costs the selection.
 		const std::span<const Entity> listed = settings.ColliderEntities;
-		ST_CORE_ASSERT(std::is_sorted(listed.begin(), listed.end(), [](const Entity& a, const Entity& b) { return a.GetHandle() < b.GetHandle(); }),
-			"SceneGizmoSettings::ColliderEntities must be sorted by entity handle");
 		size_t colliders = 0;
 		for (const ComponentInfo* info : ComponentRegistry::GetAll())
 		{
@@ -615,11 +661,7 @@ namespace Strata
 		}
 		if (colliders < listed.size())
 		{
-			DrawAllGizmos(draw, ComponentGizmoGroup::Collider, [&](entt::entity entity)
-			{
-				const auto it = std::lower_bound(listed.begin(), listed.end(), entity, [](const Entity& a, entt::entity b) { return a.GetHandle() < b; });
-				return it != listed.end() && it->GetHandle() == entity && it->GetScene() == &scene;
-			});
+			DrawAllGizmos(draw, ComponentGizmoGroup::Collider, [&](entt::entity entity) { return IsListed(listed, scene, entity); });
 			return;
 		}
 		for (const Entity& entity : listed)

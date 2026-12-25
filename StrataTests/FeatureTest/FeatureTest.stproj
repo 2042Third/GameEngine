@@ -174,7 +174,7 @@
 				"ShadowFilterQuality": "32",
 				"ShadowResolution": "1024"
 			},
-			"Version": 9
+			"Version": 10
 		},
 		"Scene.CollisionLayers": {
 			"Value": {

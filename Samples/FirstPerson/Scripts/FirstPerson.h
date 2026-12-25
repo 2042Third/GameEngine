@@ -54,6 +54,9 @@ namespace FirstPerson
 	bool IsDemo();
 	void SetDemo(bool demo);
 
+	// A button's label: its first child with a UIText, or a null entity.
+	Strata::Entity FindLabel(const Strata::Entity& button);
+
 	// Plays an interface sound (clicks, toggles) if it is set.
 	void PlayInterfaceSound(Strata::AssetHandle clip, float volume = 0.6f);
 

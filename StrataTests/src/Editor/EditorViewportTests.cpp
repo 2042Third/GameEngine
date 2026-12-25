@@ -19,6 +19,8 @@
 #include <Strata/Math/Math.h>
 #include <Strata/Physics/PhysicsComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/GraphicsDevice.h>
+#include <Strata/Renderer/PathTracing.h>
 #include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Renderer/SceneGizmos.h>
@@ -99,6 +101,7 @@ namespace
 		bool SpecularEnergyCompensation = false;
 		bool HorizonFade = false;
 		bool SpatialReflectionResolve = false;
+		bool AmbientOcclusionDepthLevels = false;
 		float BounceGain = 0.0f;
 		float FXAASubpixel = 0.0f;
 
@@ -119,6 +122,7 @@ namespace
 		fields.SpecularEnergyCompensation = specification.SpecularEnergyCompensation;
 		fields.HorizonFade = specification.HorizonFade;
 		fields.SpatialReflectionResolve = specification.SpatialReflectionResolve;
+		fields.AmbientOcclusionDepthLevels = specification.AmbientOcclusionDepthLevels;
 		fields.BounceGain = specification.GlobalIllumination.BounceGain;
 		fields.FXAASubpixel = specification.FXAASubpixel;
 		return fields;
@@ -404,6 +408,8 @@ TEST_SUITE("Editor.Viewport")
 			{ { { "HorizonFade", !defaults.HorizonFade } }, [](Fields& fields) { fields.HorizonFade = !fields.HorizonFade; } },
 			{ { { "SpatialReflectionResolve", !defaults.SpatialReflectionResolve } },
 				[](Fields& fields) { fields.SpatialReflectionResolve = !fields.SpatialReflectionResolve; } },
+			{ { { "AmbientOcclusionDepthLevels", !defaults.AmbientOcclusionDepthLevels } },
+				[](Fields& fields) { fields.AmbientOcclusionDepthLevels = !fields.AmbientOcclusionDepthLevels; } },
 			{ { { "GlobalIlluminationBounceGain", 0.25 } }, [](Fields& fields) { fields.BounceGain = 0.25f; } },
 			{ { { "FXAASubpixel", SceneRendererSpecification::c_WideFXAASubpixel } },
 				[](Fields& fields) { fields.FXAASubpixel = SceneRendererSpecification::c_WideFXAASubpixel; } } };
@@ -1212,7 +1218,7 @@ TEST_SUITE("Editor.Viewport")
 			}
 			// The views of what is drawn and left out, which are no lighting views; "wire" is refused.
 			const std::pair<const char*, ViewportDebugView> geometryViews[] = { { "culled", ViewportDebugView::Culled },
-				{ "wireframe", ViewportDebugView::Wireframe } };
+				{ "wireframe", ViewportDebugView::Wireframe }, { "pathTraced", ViewportDebugView::PathTraced } };
 			for (const auto& [name, view] : geometryViews)
 			{
 				CAPTURE(name);
@@ -1348,6 +1354,104 @@ TEST_SUITE("Editor.Viewport")
 		CHECK(GetProbeLegendNote(counters, &high) == "probes 92160, dead 4210 (red); field 24 x 20 x 24 m");
 	}
 
+	TEST_CASE("The path-traced view's note names its samples, what it waits for and what of the scene it leaves out")
+	{
+		const std::string early = "\nAn early version of this view";
+		const std::string waitingIsNoUse = "\nAn early version: a later Strata shows more of these, more samples do not";
+		SceneRendererStats stats;
+		CHECK(GetPathTracedLegendNote(stats, 0, false, "F9", {}) == "Preparing the scene for rays: this is the normal picture" + early);
+		stats.PathTracing.Shown = true;
+		stats.PathTracing.Samples = 1;
+		stats.PathTracing.MaxSamples = 16'384;
+		CHECK(GetPathTracedLegendNote(stats, 0, false, "F9", {}) == "Path traced: 1 of 16,384 samples (F9: normal picture)" + early);
+		CHECK(GetPathTracedLegendNote(stats, 0, false, nullptr, {}) == "Path traced: 1 of 16,384 samples" + early);
+		// The textures rays wait for, and those that are there but coarser than the view wants.
+		stats.PathTracing.Samples = 512;
+		stats.RayScene.TexturesWaiting = 1;
+		CHECK(GetPathTracedLegendNote(stats, 2, false, nullptr, {}) == "Path traced: 512 of 16,384 samples\nWaiting for 3 textures" + early);
+		stats.RayScene.MeshesWaiting = 1;
+		CHECK(GetPathTracedLegendNote(stats, 0, false, nullptr, {}) == "Path traced: 512 of 16,384 samples\nWaiting for 1 texture and 1 mesh" + early);
+		stats.RayScene = {};
+		stats.RayScene.MeshesWaiting = 2;
+		CHECK(GetPathTracedLegendNote(stats, 0, false, nullptr, {}) == "Path traced: 512 of 16,384 samples\nWaiting for 2 meshes" + early);
+		stats.RayScene = {};
+		stats.PathTracing.Finished = true;
+		stats.PathTracing.Samples = 16'384;
+		stats.PathTracing.Missing[static_cast<size_t>(PathTracingGap::Lamps)] = 4;
+		stats.PathTracing.Missing[static_cast<size_t>(PathTracingGap::Characters)] = 2;
+		stats.PathTracing.Missing[static_cast<size_t>(PathTracingGap::Fog)] = 1;
+		CHECK(GetPathTracedLegendNote(stats, 0, false, "F9", {}) == "Path traced: 16,384 samples, finished (F9: normal picture)\n"
+			"Not shown yet: 4 lamps (their light is missing), 2 character meshes beyond the nearest 64, fog" + waitingIsNoUse);
+		// Flipped to the normal picture, with and without a key that flips back.
+		stats.PathTracing.Shown = false;
+		CHECK(GetPathTracedLegendNote(stats, 0, true, "F9", {}) == "The normal picture: F9 flips back to 16,384 samples\n"
+			"The path-traced one lacks: 4 lamps (their light is missing), 2 character meshes beyond the nearest 64, fog");
+		stats.PathTracing.Missing = {};
+		stats.PathTracing.Samples = 512;
+		CHECK(GetPathTracedLegendNote(stats, 0, true, nullptr, {}) == "The normal picture; 512 samples are kept");
+		// A picture that could not be made says so, whatever else is known.
+		stats.PathTracing.Failed = true;
+		CHECK(GetPathTracedLegendNote(stats, 3, false, "F9", {}) == "The path-traced picture could not be made, most likely for want of graphics memory "
+			"(the log says more).\nThis is the normal picture.");
+
+		// A device without ray tracing: why, and nothing else.
+		GraphicsDeviceInfo device;
+		device.RayQueryUnavailable = "No ray tracing: turned off";
+		const std::string unavailable = GetPathTracedViewUnavailable(device);
+		CHECK(unavailable == "The path-traced view needs ray tracing. No ray tracing: turned off");
+		CHECK(GetPathTracedLegendNote(stats, 3, false, "F9", unavailable) == unavailable + "\nThis is the normal picture.");
+		device.SupportsRayQuery = true;
+		CHECK(GetPathTracedViewUnavailable(device).empty());
+	}
+
+	TEST_CASE("The path-traced view opens, flips to the normal picture and back, and starts with its own picture again")
+	{
+		SceneView view(1);
+		CHECK_FALSE(view.ShowsNormalPicture());
+		view.FlipPathTraced();
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
+		CHECK_FALSE(view.ShowsNormalPicture());
+		view.FlipPathTraced();
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
+		CHECK(view.ShowsNormalPicture());
+		view.FlipPathTraced();
+		CHECK_FALSE(view.ShowsNormalPicture());
+		view.FlipPathTraced();
+		view.SetDebugView(ViewportDebugView::None);
+		CHECK_FALSE(view.ShowsNormalPicture());
+		view.FlipPathTraced();
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
+		CHECK_FALSE(view.ShowsNormalPicture());
+
+		// So does a view whose state another project or a layout brings.
+		const nlohmann::json saved = view.ToJson();
+		view.FlipPathTraced();
+		REQUIRE(view.ShowsNormalPicture());
+		REQUIRE(view.FromJson(saved));
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
+		CHECK_FALSE(view.ShowsNormalPicture());
+		view.FlipPathTraced();
+		view.SetState(EditorCamera(), ViewportSettings(view.GetSettings()), {}, std::nullopt);
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
+		CHECK_FALSE(view.ShowsNormalPicture());
+		view.FlipPathTraced();
+		view.ResetState();
+		CHECK_FALSE(view.ShowsNormalPicture());
+	}
+
+	TEST_CASE("viewport.capture takes samples for the path-traced view alone, within their range")
+	{
+		ViewportHarness harness;
+		CHECK(harness.Error("viewport.capture", { { "samples", 16 } }).find("'samples' needs debugView") != std::string::npos);
+		CHECK(harness.Error("viewport.capture", { { "samples", 16 }, { "debugView", "albedo" } }).find("'samples' needs debugView") != std::string::npos);
+		CHECK(harness.Error("viewport.capture", { { "samples", 0 }, { "debugView", "pathTraced" } }).find("'samples'") != std::string::npos);
+		CHECK(harness.Error("viewport.capture", { { "samples", 16385 }, { "debugView", "pathTraced" } }).find("'samples'") != std::string::npos);
+		// Valid parameters get as far as the missing device; a view that shows the path-traced picture lends it to the capture.
+		CHECK(harness.Error("viewport.capture", { { "samples", 16 }, { "debugView", "pathTraced" } }).find("needs a GPU") != std::string::npos);
+		harness.Run("viewport.setSettings", { { "debugView", "pathTraced" } });
+		CHECK(harness.Error("viewport.capture", { { "samples", 16 } }).find("needs a GPU") != std::string::npos);
+	}
+
 	TEST_CASE("The Game view's image: the panel, the largest rectangle of an aspect ratio, or a fixed size scaled to fit")
 	{
 		GameViewSettings settings;
@@ -1405,6 +1509,135 @@ TEST_SUITE("Editor.Viewport")
 			CHECK(std::string(GameViewModeToString(*mode)) == name);
 		}
 		CHECK_FALSE(GameViewModeFromString("16:7"));
+	}
+
+	TEST_CASE("The first look at a scene leaves out surroundings far larger than its content")
+	{
+		Scene scene;
+		const auto createBox = [&scene](const char* name, const glm::vec3& position, const glm::vec3& size)
+		{
+			Entity entity = CreateEntity(scene, name, position, size);
+			entity.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+		};
+		const auto measure = [&scene]() { return SceneBounds::GetContentBounds(scene); };
+		CHECK_FALSE(measure().IsValid());
+
+		// A castle of 54 m on a ground of 180 m, as the first game made with the editor had: the castle.
+		createBox("Ground", glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(180.0f, 1.0f, 180.0f));
+		CHECK(Near(measure().GetSize(), glm::vec3(180.0f, 1.0f, 180.0f))); // Nothing else to look at
+		createBox("Keep", glm::vec3(0.0f, 3.0f, -10.0f), glm::vec3(12.0f, 6.0f, 24.0f));
+		createBox("Yard Wall", glm::vec3(18.0f, 2.0f, 15.0f), glm::vec3(0.5f, 4.0f, 30.0f));
+		createBox("Cup", glm::vec3(0.0f, 0.1f, 0.0f), glm::vec3(0.1f));
+		AABB bounds = measure();
+		CHECK(Near(bounds.Min, glm::vec3(-6.0f, 0.0f, -22.0f)));
+		CHECK(Near(bounds.Max, glm::vec3(18.25f, 6.0f, 30.0f)));
+		// Frame All still frames everything.
+		CHECK(SceneBounds::GetSceneBounds(scene).GetSize().x == doctest::Approx(180.0f));
+
+		// Water of the ground's size over it, and mountains around both, go too.
+		createBox("Water", glm::vec3(0.0f, -0.8f, 0.0f), glm::vec3(200.0f, 0.1f, 200.0f));
+		createBox("Backdrop", glm::vec3(0.0f), glm::vec3(4000.0f, 600.0f, 4000.0f));
+		CHECK(Near(measure().Max, bounds.Max));
+
+		// Content spread over the ground is as large as the ground, which counts then; the backdrop does not.
+		createBox("Tower", glm::vec3(-80.0f, 5.0f, 80.0f), glm::vec3(4.0f, 10.0f, 4.0f));
+		createBox("Gate", glm::vec3(80.0f, 5.0f, -80.0f), glm::vec3(4.0f, 10.0f, 4.0f));
+		CHECK(measure().GetSize().x == doctest::Approx(200.0f));
+	}
+
+	TEST_CASE("A room around a small thing is content, not its surroundings")
+	{
+		Scene scene;
+		Entity room = CreateEntity(scene, "Room", glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(20.0f, 10.0f, 20.0f));
+		room.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+		Entity cup = CreateEntity(scene, "Cup", glm::vec3(3.0f, 0.0f, 0.0f), glm::vec3(0.1f));
+		cup.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+		CHECK(SceneBounds::GetContentBounds(scene).GetSize().x == doctest::Approx(20.0f));
+	}
+
+	TEST_CASE("Surroundings made of tiles are measured together, and a level of one mesh with its player inside is content")
+	{
+		const auto createBox = [](Scene& scene, const std::string& name, const glm::vec3& position, const glm::vec3& size)
+		{
+			Entity entity = CreateEntity(scene, name, position, size);
+			entity.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+		};
+		// An outpost on a ground of 300 m whose surroundings are 81 terrain tiles as large: 2.7 km of dunes.
+		Scene desert("Desert");
+		for (int x = -4; x <= 4; x++)
+		{
+			for (int z = -4; z <= 4; z++)
+				createBox(desert, "Tile", glm::vec3(300.0f * static_cast<float>(x), -4.0f, 300.0f * static_cast<float>(z)), glm::vec3(300.0f, 8.0f, 300.0f));
+		}
+		createBox(desert, "Hangar", glm::vec3(0.0f, 5.0f, -30.0f), glm::vec3(40.0f, 10.0f, 20.0f));
+		createBox(desert, "Wall", glm::vec3(0.0f, 1.0f, 75.0f), glm::vec3(120.0f, 2.0f, 1.0f));
+		createBox(desert, "Crate", glm::vec3(10.0f, 0.5f, 10.0f), glm::vec3(1.0f));
+		const AABB outpost = SceneBounds::GetContentBounds(desert);
+		CHECK(outpost.GetSize().x == doctest::Approx(120.0f));
+		CHECK(outpost.Min.y == doctest::Approx(0.0f));
+
+		// A level imported as one mesh of 60 m, its player standing inside: smaller than a landscape, and nothing stands on it.
+		Scene level("Level");
+		createBox(level, "Level Mesh", glm::vec3(0.0f, 6.0f, 0.0f), glm::vec3(60.0f, 12.0f, 40.0f));
+		createBox(level, "Player", glm::vec3(5.0f, 1.0f, 3.0f), glm::vec3(0.6f, 1.8f, 0.6f));
+		CHECK(SceneBounds::GetContentBounds(level).GetSize().x == doctest::Approx(60.0f));
+	}
+
+	TEST_CASE("The first look at a place is from above, whatever way its player looks; at something tall it is the camera's, never from below")
+	{
+		const auto look = [](const glm::vec3& size, const glm::vec3& cameraRotation, bool onGround = false)
+		{
+			EditorContext context(EditorContextSpecification { false });
+			Scene& scene = *context.GetEditScene();
+			CreateEntity(scene, "Content", glm::vec3(0.0f), size).AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+			if (onGround)
+			{
+				CreateEntity(scene, "Ground", glm::vec3(0.0f, size.y * -0.5f - 0.5f, 0.0f), glm::vec3(500.0f, 1.0f, 500.0f))
+					.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+			}
+			Entity camera = CreateEntity(scene, "Player Camera", glm::vec3(0.0f, 1.7f, 0.0f));
+			camera.AddComponent<CameraComponent>();
+			camera.GetTransform().Rotation = glm::quat(glm::radians(cameraRotation));
+			camera.MarkModified<TransformComponent>();
+			SceneView& view = context.GetViewport().GetView(1);
+			REQUIRE(view.FrameScene(context));
+			return glm::vec2(view.GetCamera().GetPitch(), view.GetCamera().GetYaw());
+		};
+		// A player's eye, level or looking up: 25 degrees down, the way it faces kept.
+		for (const float pitch : { 0.0f, 20.0f })
+		{
+			const glm::vec2 angles = look(glm::vec3(60.0f, 8.0f, 40.0f), glm::vec3(pitch, 90.0f, 0.0f));
+			CHECK(angles.x == doctest::Approx(-25.0f).epsilon(0.001));
+			CHECK(angles.y == doctest::Approx(90.0f).epsilon(0.001));
+		}
+		// A camera that looks further down shows the place as its author chose, and so does one before a wall of blocks.
+		CHECK(look(glm::vec3(60.0f, 8.0f, 40.0f), glm::vec3(-60.0f, 0.0f, 0.0f)).x == doctest::Approx(-60.0f).epsilon(0.001));
+		CHECK(look(glm::vec3(10.0f, 20.0f, 1.0f), glm::vec3(-5.0f, 0.0f, 0.0f)).x == doctest::Approx(-5.0f).epsilon(0.001));
+		CHECK(look(glm::vec3(10.0f, 20.0f, 1.0f), glm::vec3(30.0f, 0.0f, 0.0f)).x == doctest::Approx(0.0f).epsilon(0.001));
+		// A tower on a landscape is a place: a level eye would look at it from among the trees around it.
+		CHECK(look(glm::vec3(10.0f, 20.0f, 1.0f), glm::vec3(0.0f), true).x == doctest::Approx(-25.0f).epsilon(0.001));
+	}
+
+	TEST_CASE("A scene opened for the first time shows its content, not the ground around it")
+	{
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("SceneGroundProject") / "Game";
+		ViewportHarness harness;
+		harness.Run("project.create", { { "directory", FileSystem::ToUTF8(directory) }, { "name", "Game" } });
+		const auto create = [&harness](const char* name, const nlohmann::json& position, const nlohmann::json& scale)
+		{
+			harness.Run("entity.create", { { "name", name }, { "components", { { "Transform", { { "Translation", position }, { "Scale", scale } } },
+				{ "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } } } } });
+		};
+		harness.Run("scene.new", { { "name", "Level" } });
+		create("Ground", { 0, -0.5, 0 }, { 180, 1, 180 });
+		create("House", { 40, 3, 0 }, { 6, 6, 6 });
+		const std::string level = harness.Run("scene.saveAs", { { "path", "Scenes/Level.stscene" } })["scene"].get<std::string>();
+		harness.Run("scene.new");
+		harness.Run("project.close");
+		REQUIRE(FileSystem::Remove(directory / ".strata" / "EditorViewport.json"));
+		Tests::RunCommandToCompletion(harness.Context, harness.Commands, "project.open", { { "path", FileSystem::ToUTF8(directory) } });
+		Tests::RunCommandToCompletion(harness.Context, harness.Commands, "scene.open", { { "scene", level } });
+		CHECK(Near(ToVec3(harness.Run("camera.get")["target"]), glm::vec3(40.0f, 3.0f, 0.0f)));
 	}
 
 	TEST_CASE("Every scene keeps its own editor camera, and a scene seen for the first time is framed")

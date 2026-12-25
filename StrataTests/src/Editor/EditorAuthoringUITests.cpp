@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Animation/SkinnedGltf.h"
 #include "Audio/AudioTestUtils.h"
 #include "Editor/CommandJournal.h"
 #include "Editor/CommandTestUtils.h"
@@ -618,6 +619,13 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		const ComponentInfo* decal = ComponentRegistry::Find("Decal");
 		REQUIRE(decal);
 		CHECK(std::string(UI::GetComponentIcon(*decal)) == Icons::Sticker);
+		// So is a mirror one.
+		Entity mirror = scene.CreateEntity("Mirror");
+		mirror.AddComponent<PlanarReflectionComponent>();
+		CHECK(icon(mirror) == Icons::MirrorRectangular);
+		const ComponentInfo* plane = ComponentRegistry::Find("PlanarReflection");
+		REQUIRE(plane);
+		CHECK(std::string(UI::GetComponentIcon(*plane)) == Icons::MirrorRectangular);
 	}
 
 	TEST_CASE("UI components and UI elements get the icons of the UI presets")
@@ -1469,6 +1477,18 @@ TEST_SUITE("Editor.UI.Inspector")
 		CHECK(editor.UndoPosition() == position + 4);
 	}
 
+	TEST_CASE("A size along an entity's X and Z is labeled X and Z")
+	{
+		AuthoringEditor editor;
+		const UUID id = editor.Create("Mirror", { { "components", { { "PlanarReflection", { { "Size", { 3, 5 } } } } } } });
+		editor.Context().Select(id);
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("Inspector.PlanarReflection.Size.X"));
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.PlanarReflection.Size.Y"));
+		REQUIRE(editor.Click("Inspector.PlanarReflection.Size.Z"));
+		CHECK(editor.Get(id).GetComponent<PlanarReflectionComponent>().Size == glm::vec2(3.0f, PlanarReflectionComponent().Size.y));
+	}
+
 	TEST_CASE("Dragging the yaw of several entities past 90 degrees turns them past 90 degrees")
 	{
 		AuthoringEditor editor;
@@ -1965,6 +1985,20 @@ TEST_SUITE("Editor.UI.Inspector")
 		REQUIRE(lastCommand());
 		CHECK(lastCommand()->Command == "lighting.bakeProbes");
 		CHECK(lastCommand()->Parameters == nlohmann::json { { "entities", nlohmann::json::array({ probe }) } });
+		// A baked room without its light by place (a bake made before 0.11) says to bake it again; an open probe, a room never
+		// baked and one baked since do not.
+		const auto setProbe = [&](const nlohmann::json& values)
+		{
+			editor.Run("component.set", { { "entity", probe }, { "component", "ReflectionProbe" }, { "values", values } });
+			editor.Frames(2);
+			return UI::ItemProbe::Find("Inspector.ReflectionProbe.Stale").has_value();
+		};
+		const nlohmann::json texture = UUIDToJson(BuiltinAssets::BlockoutGridTexture);
+		CHECK_FALSE(setProbe({ { "Room", true } }));
+		CHECK(setProbe({ { "Capture", texture } }));
+		CHECK(editor.ProbeText("Inspector.ReflectionProbe.Stale") == "Baked before 0.11: bake again");
+		CHECK_FALSE(setProbe({ { "RoomLight", texture } }));
+		CHECK_FALSE(setProbe({ { "RoomLight", nullptr }, { "Room", false } }));
 		// Fit to Room (lighting.fitProbe: here no room surrounds it, so it fails, changes nothing and bakes nothing).
 		const size_t beforeFit = editor.UndoPosition();
 		REQUIRE(editor.Click("Inspector.ReflectionProbe.Fit"));
@@ -3193,9 +3227,92 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		CHECK(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Model.Animations").has_value(); }));
 		REQUIRE(UI::ItemProbe::Find("AssetInspector.Model.Skeletons"));
 		CHECK(UI::ItemProbe::Find("AssetInspector.Model.Skeletons")->Text == std::to_string(skeletons));
-		CHECK(UI::ItemProbe::Find("AssetInspector.Model.Animations")->Text == std::to_string(animations));
+		// One of the arm's clips is made by the file beside it: the count says so, its row and its own tab say from what.
+		CHECK(UI::ItemProbe::Find("AssetInspector.Model.Animations")->Text == std::to_string(animations) + " (1 mirrored)");
 		// They are named, not counted among the other sub-assets.
 		CHECK(UI::ItemProbe::Find("AssetInspector.Model.Other").has_value() == (others > 0));
+		const nlohmann::json mirrored = editor.RunToCompletion("animation.info", { { "asset", UUIDToJson(model) } })["clips"];
+		const auto clip = std::find_if(mirrored.begin(), mirrored.end(), [](const nlohmann::json& entry) { return entry["origin"] == "Mirror"; });
+		REQUIRE(clip != mirrored.end());
+		const std::string row = "AssetInspector.Clips." + (*clip)["name"].get<std::string>();
+		// The list is below the model's import settings and its picture; the clips that are not the model's own come first.
+		const std::optional<UI::ItemProbe::Item> count = UI::ItemProbe::Find("AssetInspector.Model.Animations");
+		REQUIRE(count);
+		editor.Harness.MoveMouse(ImVec2((count->Min.x + count->Max.x) * 0.5f, ImGui::GetIO().DisplaySize.y * 0.6f));
+		CHECK(editor.FramesUntil([&]()
+		{
+			editor.Harness.ScrollMouse(-5.0f);
+			return UI::ItemProbe::Find(row).has_value();
+		}));
+		REQUIRE(UI::ItemProbe::Find(row));
+		CHECK_MESSAGE(UI::ItemProbe::Find(row)->Text.find("mirrors ") == 0, UI::ItemProbe::Find(row)->Text);
+		editor.Run("selection.set", { { "asset", (*clip)["asset"] } });
+		CHECK(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Clip.Origin").has_value(); }));
+		REQUIRE(UI::ItemProbe::Find("AssetInspector.Clip.Origin"));
+		const std::string origin = UI::ItemProbe::Find("AssetInspector.Clip.Origin")->Text;
+		CHECK_MESSAGE(origin.find("Mirrored from ") == 0, origin);
+		CHECK_MESSAGE(origin.find("kept in Arm.gltf.stkeys") != std::string::npos, origin);
+		// A clip of the model's own file says nothing of the kind.
+		editor.Run("selection.set", { { "asset", UUIDToJson(DeriveSubAssetHandle(model, "Animation/Wave")) } });
+		editor.Frames(6);
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Clip.Origin"));
+	}
+
+	TEST_CASE("A file of clips alone says so in the Asset tab, without a size, a preview or Add to Scene")
+	{
+		AuthoringEditor editor({ ImVec2(1600.0f, 1200.0f), 1.0f }, WithFeatureProject("EditorAuthoringClipsAlone"));
+		EditorAssetManager* assets = editor.Context().GetAssetManager();
+		REQUIRE(assets);
+		nlohmann::json document = Tests::CreateSkinnedArmDocument();
+		document.erase("meshes");
+		document.erase("skins");
+		document["nodes"][0] = { { "name", "Arm" } };
+		const std::filesystem::path file = Tests::CreateTemporaryDirectory("EditorAuthoringClipsAloneFile") / "Moves.gltf";
+		REQUIRE(FileSystem::WriteText(file, JsonUtils::Dump(document)));
+		std::string error;
+		const AssetHandle clips = assets->ImportExternalFile(file, "Models", &error);
+		REQUIRE_MESSAGE(clips.IsValid(), error);
+		editor.Run("selection.set", { { "asset", UUIDToJson(clips) } });
+		CHECK(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Model.AnimationsOnly").has_value(); }));
+		REQUIRE(UI::ItemProbe::Find("AssetInspector.Model.AnimationsOnly"));
+		CHECK(UI::ItemProbe::Find("AssetInspector.Model.AnimationsOnly")->Text == "Animations only: 2 clips");
+		CHECK(UI::ItemProbe::Find("AssetInspector.Reimport"));
+		for (const char* probe : { "AssetInspector.AddToScene", "AssetInspector.Thumbnail", "AssetInspector.Import.Size", "AssetInspector.Model.Meshes", "AssetInspector.Model.SizeWarning", "AssetInspector.Parts.Message" })
+			CHECK_MESSAGE(!UI::ItemProbe::Find(probe), probe);
+		// Of the import settings, those that change clips; and the clips by name, each a way to its own tab.
+		CHECK(UI::ItemProbe::Find("AssetInspector.Import.Scale"));
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Import.GenerateLODs"));
+		REQUIRE(UI::ItemProbe::Find("AssetInspector.Clips.Reach"));
+		REQUIRE(editor.Click("AssetInspector.Clips.Reach"));
+		CHECK(editor.FramesUntil([&]() { return editor.Context().GetInspectedAsset() == DeriveSubAssetHandle(clips, "Animation/Reach"); }));
+
+		// Its tile's menu offers no Add to Scene, and says why.
+		ContentBrowserPanel* browser = editor.Layer->GetPanels().Get<ContentBrowserPanel>(EditorPanels::c_ContentBrowser);
+		REQUIRE(browser);
+		editor.Layer->GetPanels().Focus(EditorPanels::c_ContentBrowser);
+		browser->SetCurrentDirectory("Models");
+		editor.Frames(4);
+		const std::optional<ContentBrowserPanel::ItemRect> tile = browser->FindItemRect(clips);
+		REQUIRE(tile);
+		editor.Harness.MoveMouse(ImVec2((tile->Min.x + tile->Max.x) * 0.5f, (tile->Min.y + tile->Max.y) * 0.5f));
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		CHECK(editor.FramesUntil([]() { return UI::ItemProbe::Find("ContentBrowser.Menu.AddToScene").has_value(); }));
+		REQUIRE(UI::ItemProbe::Find("ContentBrowser.Menu.AddToScene"));
+		CHECK_FALSE(UI::ItemProbe::Find("ContentBrowser.Menu.AddToScene")->Enabled);
+		CHECK(UI::ItemProbe::Find("ContentBrowser.Menu.AddToScene")->Text.find("holds only animations") != std::string::npos);
+		editor.Harness.SetKey(ImGuiKey_Escape, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Escape, false);
+		editor.Frames(2);
+
+		// A model with both keeps all of it.
+		editor.Run("selection.set", { { "asset", UUIDToJson(assets->FindAssetByPath("Models/Arm.gltf")) } });
+		CHECK(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Model.Meshes").has_value(); }));
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Model.AnimationsOnly"));
+		CHECK(UI::ItemProbe::Find("AssetInspector.AddToScene"));
 	}
 
 	TEST_CASE("An audio clip's Asset tab shows its length and waveform, and Play needs audio output")

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <Strata/Animation/Graph/AnimationGraphTypes.h>
+#include <Strata/Asset/AssetTypes.h>
 #include <Strata/Core/UUID.h>
 
 #include <glm/glm.hpp>
@@ -77,6 +78,8 @@ namespace Strata
 		void SetSelection(std::vector<std::string> ids);
 		// A drag is in progress (the editor keeps drawing at its full rate).
 		bool IsInteracting() const { return m_Drag != DragMode::None; }
+		// Whether the canvas has the keyboard and nothing is dragged in it: it reads its keys.
+		bool TakesKeys() const { return m_Focused && m_Drag == DragMode::None; }
 		// The view of the graph drawn last: its zoom and the canvas position at the canvas' top-left corner. Views are kept
 		// per graph (by its owner's id), so a graph left and shown again keeps its view.
 		float GetZoom() const;
@@ -92,6 +95,8 @@ namespace Strata
 		// drawn records the probe "AnimationGraph.Debug.Node.<id>" with the text "active <weight>" (pose and layer nodes),
 		// "active <value>" (value nodes) or "inactive".
 		void SetDebugView(const AnimationGraphDebugView* view) { m_Debug = view; }
+		// Draws the menu items of the asset a node plays (a Clip node's clip), at the top of the node's menu. Unset: none.
+		void SetAssetMenu(std::function<void(AssetHandle asset)> menu) { m_AssetMenu = std::move(menu); }
 
 		// Where the latest frame drew things, in screen coordinates (tests drive the canvas with real input through these).
 		ImVec2 CanvasToScreen(const glm::vec2& position) const;
@@ -157,6 +162,7 @@ namespace Strata
 			// its type's: "Clip · Walking_A", shortened to fit the title bar (RefreshAssetTitles).
 			std::string BaseTitle;
 			UUID TitleAsset = UUID::Null();
+			UUID Asset = UUID::Null(); // The asset it plays, whether or not it has a name of its own
 			std::vector<PinLayout> Inputs;
 			std::string DebugProbe; // "AnimationGraph.Debug.Node.<id>"
 		};
@@ -307,6 +313,7 @@ namespace Strata
 		uint64_t m_LayoutBuilds = 0;
 
 		const AnimationGraphDebugView* m_Debug = nullptr;
+		std::function<void(AssetHandle)> m_AssetMenu;
 		std::vector<const AnimationGraphNodeDebug*> m_NodeDebug; // Per layout node, this frame (empty: debug mode off)
 	};
 

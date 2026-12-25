@@ -1,18 +1,22 @@
 #include <doctest/doctest.h>
 
+#include "Audio/AudioTestUtils.h"
 #include "Editor/CommandJournal.h"
 #include "Editor/EditorCamera.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorNotifications.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
 #include "Editor/SceneView.h"
 #include "Editor/UndoStack.h"
 #include "Editor/ViewportRenderer.h"
+#include "Editor/StreamingView.h"
 #include "Panels/ViewportGizmoTool.h"
 #include "Panels/ViewportPanel.h"
 #include "Panels/ViewportTool.h"
 #include "Renderer/GPUTestUtils.h"
+#include "Renderer/RayTracingTestUtils.h"
 #include "Renderer/SceneRendererTestUtils.h"
 #include "Renderer/TextureStreamingTestUtils.h"
 #include "UI/EditorPanelRegistry.h"
@@ -836,6 +840,112 @@ TEST_SUITE("GPU.Editor.Views")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A debug view's legend stands above the effects' bar in the same corner")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		{
+			ViewsEditor rig(gpu, "GPUViewsLegendBar");
+			const EditorCommandResult set = rig.RunFrames("viewport.setSettings", { { "debugView", "albedo" } });
+			REQUIRE_MESSAGE(set.Success, set.Error);
+			const auto find = [](const char* id) { return UI::ItemProbe::Find(id); };
+			REQUIRE(rig.FramesUntil([&]() { return find("Viewport.Legend.Note").has_value(); }));
+			const float corner = find("Viewport.Legend.Note")->Max.y;
+
+			const EditorCommandResult added = rig.RunFrames("vfx.addPreset", { { "preset", "Sparks" } });
+			REQUIRE_MESSAGE(added.Success, added.Error);
+			REQUIRE(rig.FramesUntil([&]() { return find("Viewport.VFX.Pause").has_value(); }));
+			rig.Frames(1);
+			REQUIRE(find("Viewport.VFX.Pause"));
+			REQUIRE(find("Viewport.Legend.Note"));
+			CHECK(find("Viewport.Legend.Note")->Max.y < find("Viewport.VFX.Pause")->Min.y);
+			CHECK(find("Viewport.Legend.Note")->Max.y < corner);
+
+			// Without the bar the legend is back in the corner.
+			REQUIRE(rig.RunFrames("edit.undo", nlohmann::json::object()).Success);
+			REQUIRE(rig.FramesUntil([&]() { return !find("Viewport.VFX.Pause").has_value() && !find("Viewport.VFX.Play").has_value(); }));
+			rig.Frames(1);
+			REQUIRE(find("Viewport.Legend.Note"));
+			CHECK(find("Viewport.Legend.Note")->Max.y == doctest::Approx(corner));
+		}
+		gpu.GetDevice().WaitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The path-traced view names what it lacks, takes more samples at rest, and F9 shows the normal picture and keeps them")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		ScopedAudioEngine audio;
+		REQUIRE(audio.Initialized);
+		{
+			ViewsEditor rig(gpu, "GPUViewsPathTraced");
+			REQUIRE(rig.RunFrames("entity.create", { { "name", "Lamp" }, { "components", { { "PointLight", nlohmann::json::object() } } } }).Success);
+			REQUIRE(rig.RunFrames("viewport.setSettings", { { "debugView", "pathTraced" } }).Success);
+			const auto getStats = [&]()
+			{
+				ViewportRenderer* renderer = rig.Editor.Context().GetViewport().GetActiveView().GetRenderer();
+				REQUIRE(renderer);
+				return renderer->GetSceneRenderer().GetStats().PathTracing;
+			};
+			const auto getNote = []()
+			{
+				const std::optional<UI::ItemProbe::Item> note = UI::ItemProbe::Find("Viewport.Legend.Note");
+				return note ? note->Text : std::string();
+			};
+			REQUIRE(rig.FramesUntil([&]() { return getStats().Shown && getNote().starts_with("Path traced: "); }));
+			CHECK(getNote().find(" of 16,384 samples (F9: normal picture)") != std::string::npos);
+			CHECK(getNote().find("\nNot shown yet: 1 lamp (its light is missing)") != std::string::npos);
+			// Nobody works in it: the picture gets the time.
+			if (gpu.GetDevice().GetInfo().SupportsTimestamps)
+				CHECK(rig.FramesUntil([&]() { return getStats().SamplesAdded > 1; }));
+			// Nothing starts it again by itself.
+			const uint64_t restarts = getStats().Restarts;
+			REQUIRE(rig.FramesUntil([&]() { return getStats().Samples > 100; }));
+			CHECK(getStats().Restarts == restarts);
+
+			const std::optional<UI::ItemProbe::Item> image = UI::ItemProbe::Find("Viewport.Image");
+			REQUIRE(image);
+			rig.Editor.Harness.MoveMouse(ImVec2((image->Min.x + image->Max.x) * 0.5f, (image->Min.y + image->Max.y) * 0.5f));
+			rig.Frames(2);
+			CHECK(getStats().SamplesAdded <= 1);
+			const auto tap = [&]()
+			{
+				rig.Editor.Harness.SetKey(ImGuiKey_F9, true);
+				rig.Frames(1);
+				rig.Editor.Harness.SetKey(ImGuiKey_F9, false);
+				rig.Frames(2);
+			};
+			tap();
+			const uint32_t kept = getStats().Samples;
+			CHECK_FALSE(getStats().Shown);
+			CHECK(kept > 100);
+			CHECK(getNote().starts_with("The normal picture: F9 flips back to "));
+			CHECK(getNote().find("\nThe path-traced one lacks: 1 lamp (its light is missing)") != std::string::npos);
+			rig.Frames(5);
+			CHECK(getStats().Samples == kept);
+			tap();
+			CHECK(getStats().Shown);
+			CHECK(getStats().Samples > kept);
+			CHECK(getStats().Restarts == restarts);
+
+			// The game's own view never shows it.
+			REQUIRE(rig.Editor.Click("Toolbar.Play"));
+			const auto findGame = [&]() { return rig.Editor.Context().GetViewport().GetGameRenderer(); };
+			rig.Editor.Layer->GetPanels().Focus(EditorPanels::c_Game);
+			REQUIRE(rig.FramesUntil([&]() { return findGame() && findGame()->GetSceneRenderer().GetRenderCount() > 2; }));
+			rig.Frames(3);
+			CHECK_FALSE(findGame()->GetSceneRenderer().GetStats().PathTracing.Shown);
+			CHECK(findGame()->GetSceneRenderer().GetStats().PathTracing.Bytes == 0);
+			REQUIRE(rig.Editor.Click("Toolbar.Stop"));
+			rig.Frames(2);
+		}
+		gpu.GetDevice().WaitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Hidden for editing, a texture drops its levels once idle, and revealed it streams them back within a moment")
 	{
 		GPUContext gpu;
@@ -898,6 +1008,56 @@ TEST_SUITE("GPU.Editor.Views")
 		CHECK(frames < 30);
 		gpu.GetDevice().WaitForIdle();
 		AssetManager::SetActive(nullptr);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+}
+
+// In the suite that also runs on a device without ray tracing (the CTest StrataTests.GPU.NoRayTracing).
+TEST_SUITE("GPU.Editor.Viewport")
+{
+	TEST_CASE("The path-traced view's entry is there where the device traces rays; elsewhere it is gray and F9 says why, once")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const bool traces = gpu.GetDevice().GetInfo().SupportsRayQuery;
+		MESSAGE("Ray queries: " << traces);
+		{
+			ViewsEditor rig(gpu, "GPUViewsNoRays");
+			const EditorContext& context = rig.Editor.Context();
+			const auto getView = [&]() { return context.GetViewport().GetActiveView().GetSettings().DebugView; };
+			REQUIRE(rig.FramesUntil([]() { return UI::ItemProbe::Find("Viewport.DebugView").has_value(); }));
+			REQUIRE(rig.Editor.Click("Viewport.DebugView"));
+			rig.Frames(1);
+			REQUIRE(UI::ItemProbe::Find("Viewport.DebugView.PathTraced").has_value());
+			CHECK(UI::ItemProbe::Find("Viewport.DebugView.PathTraced")->Enabled == traces);
+			rig.Editor.Harness.SetKey(ImGuiKey_Escape, true);
+			rig.Frames(1);
+			rig.Editor.Harness.SetKey(ImGuiKey_Escape, false);
+			rig.Frames(2);
+
+			const std::optional<UI::ItemProbe::Item> image = UI::ItemProbe::Find("Viewport.Image");
+			REQUIRE(image);
+			rig.Editor.Harness.MoveMouse(ImVec2((image->Min.x + image->Max.x) * 0.5f, (image->Min.y + image->Max.y) * 0.5f));
+			rig.Frames(2);
+			const auto countNotifications = [&]()
+			{
+				const auto& active = context.GetNotifications().GetActive();
+				return std::count_if(active.begin(), active.end(), [](const EditorNotification& notification) { return notification.Message == GetPathTracedViewUnavailable(); });
+			};
+			for (int press = 0; press < 2; press++)
+			{
+				CAPTURE(press);
+				rig.Editor.Harness.SetKey(ImGuiKey_F9, true);
+				rig.Frames(1);
+				rig.Editor.Harness.SetKey(ImGuiKey_F9, false);
+				rig.Frames(1);
+				CHECK(getView() == (traces ? ViewportDebugView::PathTraced : ViewportDebugView::None));
+				CHECK(countNotifications() == (traces ? 0 : 1));
+			}
+			if (!traces)
+				CHECK(GetPathTracedViewUnavailable().find("start without --no-ray-tracing") != std::string::npos);
+		}
+		gpu.GetDevice().WaitForIdle();
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

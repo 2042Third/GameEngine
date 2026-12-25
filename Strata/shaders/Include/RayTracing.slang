@@ -27,8 +27,8 @@ StructuredBuffer<RayRecord> u_RayRecords : register(t81, space2);
 ByteAddressBuffer u_RayPositions : register(t82, space2);  // The geometry pool's: 12 bytes a vertex
 ByteAddressBuffer u_RayAttributes : register(t83, space2); // 36 bytes a vertex: normal, tangent, texture coordinates
 ByteAddressBuffer u_RayIndices : register(t84, space2);
-StructuredBuffer<LightRecord> u_RayLightRecords : register(t85, space2);
-StructuredBuffer<uint> u_RayLightGrid : register(t86, space2);
+StructuredBuffer<LightRecord> u_RayLightRecords : register(t87, space2);
+StructuredBuffer<uint> u_RayLightGrid : register(t88, space2);
 ConstantBuffer<RaySceneConstants> u_RayScene : register(b4, space2);
 
 #define ST_RAY_POSITION_STRIDE  12u
@@ -40,6 +40,7 @@ struct RayCone
 {
 	float Width;
 	float Spread;
+	bool Anisotropic; // Textures are filtered along the ellipse the cone cuts out of a surface, as the raster pass does
 };
 
 RayCone MakeRayCone(float width, float spread)
@@ -47,6 +48,7 @@ RayCone MakeRayCone(float width, float spread)
 	RayCone cone;
 	cone.Width = width;
 	cone.Spread = spread;
+	cone.Anisotropic = false;
 	return cone;
 }
 
@@ -87,10 +89,19 @@ float2 LoadRayTexCoord(uint vertex)
 }
 
 // A ray's footprint of `width` on a surface as two axes in its plane (`normal`: unit). The ellipse a cone cuts out of the plane is
-// taken as the circle of its area, which samples textures once instead of along its long axis.
-void GetRayFootprint(float3 direction, float3 normal, float width, out float3 footprintX, out float3 footprintY)
+// taken as the circle of its area, which samples textures once instead of along its long axis; `anisotropic` keeps its axes.
+void GetRayFootprint(float3 direction, float3 normal, float width, bool anisotropic, out float3 footprintX, out float3 footprintY)
 {
-	float size = width / sqrt(max(abs(dot(normal, direction)), 0.01));
+	float facing = dot(normal, direction);
+	float3 along = direction - normal * facing;
+	if (anisotropic && dot(along, along) > 1e-6)
+	{
+		// No longer than the samplers filter: the level would follow the long axis then.
+		footprintX = normalize(along) * (width / max(abs(facing), 1.0 / ST_MATERIAL_MAX_ANISOTROPY));
+		footprintY = normalize(cross(normal, along)) * width;
+		return;
+	}
+	float size = width / sqrt(max(abs(facing), 0.01));
 	float3 across = abs(normal.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
 	footprintX = normalize(cross(across, normal)) * size;
 	footprintY = cross(normal, footprintX);
@@ -144,7 +155,7 @@ bool IsCandidateMet(uint recordIndex, uint primitive, float2 barycentrics, bool 
 	float3 frontNormal = normalize(TransformNormal(instance, cross(position1 - position0, position2 - position0)));
 	float3 footprintX;
 	float3 footprintY;
-	GetRayFootprint(direction, frontNormal, GetConeWidth(cone, distance), footprintX, footprintY);
+	GetRayFootprint(direction, frontNormal, GetConeWidth(cone, distance), cone.Anisotropic, footprintX, footprintY);
 	MaterialUV uv = GetRayMaterialUV(material, instance, vertices, TransformDirection(instance, position1 - position0), TransformDirection(instance, position2 - position0),
 		TransformPositionRelative(instance, position0 * weights.x + position1 * weights.y + position2 * weights.z), frontNormal, weights, footprintX, footprintY);
 	return SampleMaterialTextureGrad(material.BaseColorMap, uv.UV, uv.Dx, uv.Dy).a * material.BaseColor.a >= material.AlphaCutoff;

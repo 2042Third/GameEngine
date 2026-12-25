@@ -52,6 +52,14 @@ void Lever::Use()
 		Audio::PlayOneShotAt(UseSound, GetTransform().GetWorldPosition());
 }
 
+void Lever::Restore(bool on)
+{
+	Wanted = on;
+	if (m_HingeEntity.IsValid())
+		Joint(m_HingeEntity).SetTarget(on ? OnAngle : OffAngle);
+	Switch(on, false);
+}
+
 void Lever::FindHinge()
 {
 	m_HingeEntity = Hinge;

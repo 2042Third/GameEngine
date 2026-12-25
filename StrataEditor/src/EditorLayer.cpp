@@ -1,6 +1,9 @@
 #include "EditorLayer.h"
 
 #include "Editor/AnimationGraphNavigation.h"
+#include "Editor/Blender/BlenderBridge.h"
+#include "Editor/Blender/BlenderProgram.h"
+#include "Editor/ClipPlayback.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorInterface.h"
 #include "Editor/EditorKeymapActions.h"
@@ -35,10 +38,12 @@
 #include "Panels/ViewportResizeTool.h"
 #include "Panels/WelcomePanel.h"
 #include "UI/BindingCapture.h"
+#include "UI/BlenderPage.h"
 #include "UI/CollisionLayersPage.h"
 #include "UI/InputActionsPage.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
+#include "UI/FieldDrag.h"
 #include "UI/FileDialogs.h"
 #include "UI/GraphicsQualityPage.h"
 #include "UI/Icons.h"
@@ -109,9 +114,13 @@ namespace Strata
 		constexpr size_t c_FramePillCompactSlots = 5;
 		// The assets pill's loaded memory without budgets (no graphics device), up to 9999.9 MB.
 		constexpr std::string_view c_AssetsPillMegabytes = "0000.0";
-		// The saving pill's percent, and the seconds a script build has run (up to 999), in slots of their own.
-		constexpr std::string_view c_SavingPillPercent = "000";
+		// The assets pill's counts, up to 9999 (a larger project's in slots as wide as its registered assets' count).
+		constexpr uint64_t c_AssetsPillCount = 9999;
+		// The percent of the saving and loading pills, and the seconds a script build has run (up to 999), in slots of their own.
+		constexpr std::string_view c_StatusPillPercent = "000";
 		constexpr std::string_view c_BuildPillSeconds = "000";
+		// The client name the automation pill has room for: the longest StrataCLI gives itself, as an MCP server.
+		constexpr std::string_view c_AutomationPillName = "StrataCLI mcp";
 
 		// The default layout, as fractions of the dock space: the viewport gets over 45% of a 3840 x 2054 window at 150%.
 		constexpr float c_HierarchyWidth = 0.15f;
@@ -221,6 +230,7 @@ namespace Strata
 			specification.RecentProjectsReadOnly = options.RecentProjectsReadOnly;
 			specification.PreferencesFile = options.PreferencesFile;
 			specification.EditorSettingsFile = options.EditorSettingsFile;
+			specification.PlayerDataDirectory = options.PlayerDataDirectory;
 			specification.Settings = options.Settings;
 			specification.WatchAssetFiles = options.WatchFiles;
 			specification.HotReloadScripts = options.WatchFiles;
@@ -232,6 +242,8 @@ namespace Strata
 			if (options.ScriptBuild)
 				specification.ScriptBuild = *options.ScriptBuild;
 			specification.ToolchainEnvironment = options.ToolchainEnvironment;
+			specification.Blenders = options.Blenders;
+			specification.ManualDirectory = options.ManualDirectory;
 			return specification;
 		}
 
@@ -268,6 +280,10 @@ namespace Strata
 		m_SettingsPages.Register(ExternalEditor::c_SettingsSection, [](EditorContext& context, const SettingsSection&, SettingsWindowKind)
 		{
 			return CreateScope<ExternalEditorPage>(context);
+		});
+		m_SettingsPages.Register(Blender::c_SettingsSection, [this](EditorContext& context, const SettingsSection&, SettingsWindowKind)
+		{
+			return CreateScope<BlenderPage>(context, m_FilePickerAvailable);
 		});
 		m_SettingsPages.Register(ProjectCollisionLayers::c_SectionId, [](EditorContext&, const SettingsSection&, SettingsWindowKind)
 		{
@@ -435,23 +451,8 @@ namespace Strata
 					return EditorCommandResult::Fail("This editor runs without a window: it has no panels to show");
 				if (IsLauncherShown())
 					return EditorCommandResult::Fail("No project is open: the editor shows its launcher instead of the panels. Open or create a project first.");
-				if (!context.SetInspectedAsset(handle))
+				if (!ShowGraphLocation(handle, *location, select))
 					return EditorCommandResult::Fail("The controller cannot be inspected now");
-				// The panels follow the inspector: they follow it to this controller now, not again later.
-				m_AnimationGraph->SetFollowedInspection(handle);
-				m_AnimationGraph->SetController(handle);
-				if (select.empty())
-					m_AnimationGraph->SetLocation(*location);
-				else
-				{
-					m_AnimationGraph->Navigate({ *location, select[0] });
-					m_AnimationGraph->SetSelection(select);
-				}
-				m_Panels.Focus(EditorPanels::c_AnimationGraph);
-				// The Graph Properties panel shows what is selected: its tab comes to the front (the Asset tab, which inspects the
-				// controller now, often shares its dock).
-				if (!select.empty())
-					m_Panels.ShowTab(AnimationGraphPanels::c_Properties);
 				nlohmann::json result = { { "controller", UUIDToJson(handle) }, { "selected", select } };
 				if (location->IsStateMachine())
 					result["machine"] = location->Machine;
@@ -527,7 +528,8 @@ namespace Strata
 		m_Commands.Register({ "editor.showDialog",
 			"Opens a dialog of the editor's window for the person at it, e.g. to show what you are about to do or for a screenshot: export (the "
 			"Export Game dialog; needs a project), newProject (New Project, with template preselected), openSample (Open Sample: where to copy "
-			"the sample, the first one by default; see project.samples), recovery (Recover Unsaved Changes: the project's recovery data that "
+			"the sample and what to call it, the first one by default; see project.samples), renameProject (Rename Project, as project.rename "
+			"does; needs a project), recovery (Recover Unsaved Changes: the project's recovery data that "
 			"scene.recoveryStatus lists, for the person to recover or discard; needs a project, and closes by itself when nothing applies), "
 			"newScript (New Script: a script class for the project's script directory, as script.create writes; needs a project), "
 			"preferences (Preferences: the person's preferences that preferences.get lists, at section's page; works without a project), "
@@ -537,8 +539,8 @@ namespace Strata
 			"(--no-gpu or headless). Returns {dialog} and, for openSample, the sample it offers (sample), for preferences and externalEditor "
 			"the page it shows (section).",
 			CommandUtils::ObjectSchema({
-				{ "dialog", { { "type", "string" }, { "enum", { "export", "newProject", "openSample", "recovery", "newScript", "preferences", "externalEditor",
-					"shortcuts", "about" } }, { "description", "The dialog to open" } } },
+				{ "dialog", { { "type", "string" }, { "enum", { "export", "newProject", "openSample", "renameProject", "recovery", "newScript", "preferences",
+					"externalEditor", "shortcuts", "about" } }, { "description", "The dialog to open" } } },
 				{ "template", CommandUtils::StringSchema("newProject: the template to preselect (project.templates; default basic3d)") },
 				{ "sample", CommandUtils::StringSchema("openSample: the sample to copy (project.samples; default: the first one)") },
 				{ "section", CommandUtils::StringSchema("preferences: the preference section to show (preferences.get; default: the page shown last)") } },
@@ -552,11 +554,11 @@ namespace Strata
 				std::string section = arguments.GetString("section", "");
 				if (!arguments.IsValid())
 					return arguments.Fail();
-				if (dialog != "export" && dialog != "newProject" && dialog != "openSample" && dialog != "recovery" && dialog != "newScript"
-					&& dialog != "preferences" && dialog != "externalEditor" && dialog != "shortcuts" && dialog != "about")
+				if (dialog != "export" && dialog != "newProject" && dialog != "openSample" && dialog != "renameProject" && dialog != "recovery"
+					&& dialog != "newScript" && dialog != "preferences" && dialog != "externalEditor" && dialog != "shortcuts" && dialog != "about")
 				{
 					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'dialog': the editor has no dialog '{}' (export, newProject, "
-						"openSample, recovery, newScript, preferences, externalEditor, shortcuts, about)", dialog));
+						"openSample, renameProject, recovery, newScript, preferences, externalEditor, shortcuts, about)", dialog));
 				}
 				if (!section.empty() && dialog != "preferences")
 					return EditorCommandResult::InvalidParameters("Parameter 'section': only the preferences dialog shows a section");
@@ -597,6 +599,12 @@ namespace Strata
 					else if (std::none_of(samples->begin(), samples->end(), [&sample](const ProjectSample& offered) { return offered.Id == sample; }))
 						return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'sample': no sample '{}' (see project.samples)", sample));
 					ShowOpenSampleDialog(sample);
+				}
+				else if (dialog == "renameProject")
+				{
+					if (!context.HasProject())
+						return EditorCommandResult::Fail("No project is open: there is nothing to rename (project.open or project.create first)");
+					ShowRenameProjectDialog();
 				}
 				else if (dialog == "recovery")
 				{
@@ -727,6 +735,7 @@ namespace Strata
 			const bool folderPicker = FileDialogs::Init();
 			m_ProjectDialogs.SetFolderPickerAvailable(folderPicker);
 			m_ExportDialog.SetFolderPickerAvailable(folderPicker);
+			m_FilePickerAvailable = folderPicker;
 		}
 		if (ImGui::GetCurrentContext())
 		{
@@ -1095,6 +1104,9 @@ namespace Strata
 		// The scene views' gizmo icons and joint markers grow with the interface.
 		m_Context.GetViewport().GetToolSettings().GizmoScale = m_Host->GetUIScale();
 		m_Context.Update(timestep);
+		// News for someone in another program waits until they come back.
+		if (!m_Host->IsWindowFocused())
+			m_Context.GetNotifications().Expire(std::chrono::steady_clock::now(), false);
 		// Between frames: the system's fonts for Chinese, Japanese and Korean text join the editor's once read.
 		if (!m_Options.Headless)
 			UI::EditorFonts::UpdateFallback();
@@ -1198,17 +1210,22 @@ namespace Strata
 		BindingCapture::BeginFrame();
 		// Before the panels: a drag cancelled now is gone for every drop target this frame.
 		UI::CancelDragDropOnEscape();
+		UI::FieldDrag::BeginFrame();
 		// Once a frame, before the panels: ImGuizmo gathers whether a handle is under the mouse across every gizmo the frame
 		// draws (each Scene view's, under its own ID).
 		ImGuizmo::BeginFrame();
 		EditorPanelContext panelContext = MakePanelContext();
 		if (IsLauncherShown())
 		{
+			// The one shortcut that needs no project: the Manual starts with making one.
+			if (!ImGui::GetTopMostPopupModal() && KeymapInput::IsPressed(KeymapActions::c_OpenManual, KeymapInput::Route::Global))
+				OpenManual();
 			DrawLauncher(panelContext);
 		}
 		else
 		{
 			HandleShortcuts();
+			const uint64_t records = m_Context.GetUndoStack().GetRecordCount();
 			DrawDockspace();
 			DockNewToolPanels();
 			// A new inspection target brings its tab forward (the Asset tab for an asset, the Inspector for the entities),
@@ -1234,11 +1251,15 @@ namespace Strata
 				m_Panels.Focus(EditorPanels::c_Problems);
 			}
 			m_Panels.OnImGuiRender(panelContext);
+			TrackFieldDragStep(records);
 		}
 		m_ProjectDialogs.Draw(panelContext);
 		m_AboutDialog.Draw(GetEnvironment());
 		m_ExportDialog.Draw(panelContext);
 		m_NewScriptDialog.Draw(panelContext);
+		m_NewAnimationDialog.Draw(panelContext);
+		m_ClipNameDialog.Draw(panelContext);
+		m_UseForMovementDialog.Draw(panelContext);
 		m_PreferencesDialog.Draw(panelContext, m_SettingsPages);
 		m_KeymapWindow.Draw(panelContext);
 		m_ActionSearch.Draw(panelContext);
@@ -1343,10 +1364,9 @@ namespace Strata
 			m_LastInputTime = m_Host->GetTime();
 	}
 
-	bool EditorLayer::IsBusy(double now) const
+	bool EditorLayer::IsBusy(double now, double restSeconds) const
 	{
-		if (now - m_LastInputTime < m_FrameRatePolicy.IdleAfterSeconds
-			|| now - m_LastAutomationTime < std::max(c_AutomationActivitySeconds, m_FrameRatePolicy.IdleAfterSeconds))
+		if (now - m_LastInputTime < restSeconds || now - m_LastAutomationTime < std::max(c_AutomationActivitySeconds, restSeconds))
 		{
 			return true;
 		}
@@ -1354,6 +1374,12 @@ namespace Strata
 			return true;
 		// A live graph preview advances by the frame's time: at the idle rate it would play in a few frames a second.
 		if (const AnimationPreview* preview = m_Context.FindAnimationPreview(); preview && preview->IsAnimating())
+			return true;
+		// So would a clip that plays on the scene's character.
+		if (m_Context.GetClipPlayback().IsPlaying())
+			return true;
+		// A save in Blender passes through several steps, each a frame: at the unfocused rate it would take long to reach the game.
+		if (m_Context.GetBlenderBridge().IsBusy())
 			return true;
 		// A playing effect preview steps at the scene's rate: at the idle rate it would stutter.
 		if (const VFXPreview* preview = m_Context.FindVFXPreview(); preview && preview->IsAnimating() && !m_Context.IsPlaying())
@@ -1394,6 +1420,7 @@ namespace Strata
 		if (!IsThrottlingEnabled())
 		{
 			m_Idle = false;
+			m_Context.GetViewport().SetPathTracingMilliseconds(0.0f);
 			return;
 		}
 		// Idle after 0 never idles. This is a branch of its own, not a reason to turn throttling off: the early return above
@@ -1401,13 +1428,18 @@ namespace Strata
 		// Pending steps, commands and automation requests run uncapped, idle or not: UpdateSteppingFrameRate's lift (cap 0
 		// while steps are pending) must not be overwritten by an active or idle cap.
 		const bool uncapped = RunsUncapped();
-		m_Idle = m_FrameRatePolicy.IdleAfterSeconds > 0.0 && !uncapped && !IsBusy(m_Host->GetTime());
+		m_Idle = m_FrameRatePolicy.IdleAfterSeconds > 0.0 && !uncapped && !IsBusy(m_Host->GetTime(), m_FrameRatePolicy.IdleAfterSeconds);
 		uint32_t cap = 0;
 		if (m_Idle)
 			cap = m_Host->IsWindowFocused() ? m_FrameRatePolicy.IdleFrameRate : m_FrameRatePolicy.UnfocusedIdleFrameRate;
 		else if (!uncapped)
 			cap = m_FrameRatePolicy.ActiveFrameRate;
 		m_Host->SetMaxFrameRate(cap);
+		// The path-traced view takes the time nobody uses: a sample a frame while somebody works.
+		float pathTracing = 0.0f;
+		if (!uncapped && !IsBusy(m_Host->GetTime(), EditorViewport::c_PathTracingRestSeconds))
+			pathTracing = m_Host->IsWindowFocused() ? EditorViewport::c_RestingPathTracingMilliseconds : EditorViewport::c_UnfocusedPathTracingMilliseconds;
+		m_Context.GetViewport().SetPathTracingMilliseconds(pathTracing);
 	}
 
 	double EditorLayer::GetAverageFrameRate() const
@@ -1454,15 +1486,49 @@ namespace Strata
 		m_Context.GetNotifications().Post(std::move(notification));
 	}
 
+	void EditorLayer::TrackFieldDragStep(uint64_t recordsBefore)
+	{
+		const UndoStack& undo = m_Context.GetUndoStack();
+		if (!UI::FieldDrag::IsActive())
+			m_FieldDragStep = 0;
+		else if (undo.GetRecordCount() != recordsBefore)
+			// The step the drag's edit of this frame made or merged into (0: the value is back where the drag began).
+			m_FieldDragStep = undo.GetLastRecordedSerial();
+	}
+
+	void EditorLayer::CancelFieldDrag()
+	{
+		// The step the drag recorded so far holds every edited entity's own value from before it. Fields that only preview their
+		// value while dragged have none, and get their starting value back from the field itself. A step recorded since by
+		// someone else (an agent) stays, and the field's value then goes back as an edit; so it does while the scene's steps
+		// cannot be undone (an agent started the game or opens a scene).
+		if (std::string error; m_FieldDragStep != 0 && m_Context.GetUndoStack().GetLatestSerial() == m_FieldDragStep && !m_Context.DropLatestStep(&error))
+			ST_WARN("The cancelled drag stays an undo step: {}", error);
+		m_FieldDragStep = 0;
+		UI::FieldDrag::Cancel();
+	}
+
 	void EditorLayer::HandleShortcuts()
 	{
 		// Nothing changes behind a modal dialog (global routes ignore modality). The shortcuts that act on the selection
 		// (Delete, Ctrl+D, F2, Ctrl+C/X/V, Ctrl+A) belong to the Hierarchy and the Viewport, which handle them while they have
 		// the keyboard focus (EditorActions::HandleSelectionShortcuts): a key pressed in another panel never edits the scene.
-		if (ImGui::GetTopMostPopupModal())
-			return;
 		using namespace KeymapActions;
 		constexpr KeymapInput::Route c_Global = KeymapInput::Route::Global;
+		// While the mouse holds a field's drag, undo, Escape and a right click take back the drag and nothing else, as Escape does
+		// a view's operation; an earlier step undone under a drag (of a field, a node, a key of a curve) would go unnoticed, and
+		// the drag would write over it.
+		const auto cancelFieldDrag = [this](bool undoPressed)
+		{
+			if (UI::FieldDrag::IsActive() && (undoPressed || UI::FieldDrag::IsEscapePressed() || UI::FieldDrag::TakeRightClick()))
+				CancelFieldDrag();
+		};
+		if (ImGui::GetTopMostPopupModal())
+		{
+			// A dialog's own fields (Array's offset).
+			cancelFieldDrag(KeymapInput::IsPressed(c_Undo, c_Global));
+			return;
+		}
 		// Play mode toggles always: it is also the way out of a game that has the input.
 		if (KeymapInput::IsPressed(c_Play, c_Global))
 		{
@@ -1476,17 +1542,21 @@ namespace Strata
 		// another scene under it would act on its half-done change.
 		if (!m_Context.AcceptsEditShortcuts() || IsViewOperationRunning())
 			return;
+		const bool undo = KeymapInput::IsPressed(c_Undo, c_Global);
+		const bool redo = KeymapInput::IsPressed(c_Redo, c_Global);
+		const bool dragging = ImGui::IsAnyItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+		cancelFieldDrag(undo);
 		// Undo and redo go through their commands, so the activity journal shows them and replays repeat them. While playing they
 		// take back and redo only the steps of assets (a material's values), which the running game shows (EditorContext::CanUndo);
 		// a key pressed for a step that waits for play to stop says so instead of doing nothing.
-		if (KeymapInput::IsPressed(c_Undo, c_Global))
+		if (undo && !dragging)
 		{
 			if (m_Context.CanUndo())
 				RunEditorCommand(m_Context, m_Commands, "edit.undo");
 			else
 				NotifyWaitForPlay(false);
 		}
-		if (KeymapInput::IsPressed(c_Redo, c_Global))
+		if (redo && !dragging)
 		{
 			if (m_Context.CanRedo())
 				RunEditorCommand(m_Context, m_Commands, "edit.redo");
@@ -1520,6 +1590,8 @@ namespace Strata
 			BuildScripts();
 		if (KeymapInput::IsPressed(c_SearchActions, c_Global))
 			OpenActionSearch();
+		if (KeymapInput::IsPressed(c_OpenManual, c_Global))
+			OpenManual();
 	}
 
 	void EditorLayer::OpenActionSearch()
@@ -1661,6 +1733,12 @@ namespace Strata
 		});
 	}
 
+	void EditorLayer::ShowRenameProjectDialog()
+	{
+		if (m_Context.HasProject())
+			m_ProjectDialogs.OpenRenameProject(m_Context);
+	}
+
 	void EditorLayer::ShowOpenProjectDialog()
 	{
 		std::optional<std::filesystem::path> file = FileDialogs::OpenFile({ { "Strata Project", "stproj" } }, m_ProjectDialogs.GetLocation());
@@ -1683,9 +1761,47 @@ namespace Strata
 			ReportError(fmt::format("Could not open {}: {}", UI::DisplayPath(projectFile), error));
 	}
 
+	void EditorLayer::OpenManual()
+	{
+		const std::filesystem::path page = m_Context.GetManualDirectory() / "index.html";
+		if (!FileSystem::IsRegularFile(page))
+			ReportError(fmt::format("The Manual is not where it belongs, beside the editor ({}): unpack Strata again", UI::DisplayPath(page)));
+		else if (!m_Host->OpenWithDefaultApplication(page))
+			ReportError(fmt::format("No browser opened the Manual: open {} in one", UI::DisplayPath(page)));
+	}
+
 	void EditorLayer::ShowAboutDialog()
 	{
 		m_AboutDialog.Open();
+	}
+
+	void EditorLayer::ShowNewAnimationDialog(AssetHandle model, AssetHandle from, float seconds)
+	{
+		// Whether there is a Blender is known by the time it matters.
+		if (BlenderPrograms& programs = m_Context.GetBlenderPrograms(); !programs.HasSearched() && !programs.IsSearching())
+			programs.Search();
+		m_NewAnimationDialog.Open(model, from, seconds);
+	}
+
+	void EditorLayer::ShowClipNameDialog(AssetHandle clip, bool mirror)
+	{
+		m_ClipNameDialog.Open(clip, mirror);
+	}
+
+	void EditorLayer::ShowUseForMovement(std::vector<AssetHandle> clips)
+	{
+		m_UseForMovementDialog.Open(std::move(clips));
+	}
+
+	void EditorLayer::RunCommand(std::string_view name, const nlohmann::json& parameters)
+	{
+		RunEditorCommandDeferred(m_CommandRunner, m_Context, m_Commands, name, parameters);
+	}
+
+	void EditorLayer::PlayClip(AssetHandle clip)
+	{
+		ShowPanel(EditorPanels::c_Viewport);
+		RunCommand("clip.play", { { "clip", UUIDToJson(clip) }, { "show", true } });
 	}
 
 	void EditorLayer::ShowNewScriptDialog()
@@ -1853,6 +1969,14 @@ namespace Strata
 		m_RecoveryDialog.Open();
 	}
 
+	void EditorLayer::BakeProbes(const std::vector<UUID>& probes)
+	{
+		nlohmann::json entities = nlohmann::json::array();
+		for (const UUID probe : probes)
+			entities.push_back(UUIDToJson(probe));
+		RunEditorCommandDeferred(m_CommandRunner, m_Context, m_Commands, "lighting.bakeProbes", { { "entities", std::move(entities) }, { "untilSettled", true } });
+	}
+
 	void EditorLayer::ShowActivity(uint64_t entry)
 	{
 		if (ActivityPanel* activity = m_Panels.Get<ActivityPanel>(EditorPanels::c_Activity))
@@ -1868,6 +1992,40 @@ namespace Strata
 			return;
 		if (ContentBrowserPanel* contentBrowser = m_Panels.Get<ContentBrowserPanel>(EditorPanels::c_ContentBrowser))
 			contentBrowser->RevealAsset(m_Context, asset);
+	}
+
+	bool EditorLayer::ShowGraphLocation(AssetHandle controller, const AnimationGraphNavigation::Location& location, const std::vector<std::string>& select)
+	{
+		if (!m_Context.SetInspectedAsset(controller))
+			return false;
+		// The panels follow the inspector: they follow it to this controller now, not again later.
+		m_AnimationGraph->SetFollowedInspection(controller);
+		m_AnimationGraph->SetController(controller);
+		if (select.empty())
+			m_AnimationGraph->SetLocation(location);
+		else
+		{
+			m_AnimationGraph->Navigate({ location, select[0] });
+			m_AnimationGraph->SetSelection(select);
+		}
+		m_Panels.Focus(EditorPanels::c_AnimationGraph);
+		// The Graph Properties panel shows what is selected: its tab comes to the front (the Asset tab, which inspects the
+		// controller now, often shares its dock).
+		if (!select.empty())
+			m_Panels.ShowTab(AnimationGraphPanels::c_Properties);
+		return true;
+	}
+
+	void EditorLayer::ShowAnimationGraph(AssetHandle controller, const std::string& item)
+	{
+		// Loaded when a view offers it; one that is not yet shows from its root graph.
+		const Ref<AnimationController> loaded = AssetManager::GetAsset<AnimationController>(controller);
+		const std::optional<AnimationGraphNavigation::Target> target = loaded && loaded->IsGraph() && !item.empty()
+			? AnimationGraphNavigation::FindItem(*loaded->GetGraphData(), item) : std::nullopt;
+		if (target)
+			ShowGraphLocation(controller, target->Where, { target->Item });
+		else
+			ShowGraphLocation(controller, {}, {});
 	}
 
 	void EditorLayer::EditPrefab(AssetHandle prefab)
@@ -2155,19 +2313,7 @@ namespace Strata
 
 		if (launcher)
 		{
-			const bool helpMenu = ImGui::BeginMenu("Help");
-			UI::ItemProbe::Record("Menu.Help");
-			if (helpMenu)
-			{
-				if (ImGui::MenuItem("Keyboard Shortcuts"))
-					m_KeymapWindow.Open();
-				UI::ItemProbe::Record("Menu.Help.KeyboardShortcuts");
-				if (ImGui::MenuItem("About Strata"))
-					ShowAboutDialog();
-				if (m_Options.ShowImGuiDemo)
-					ImGui::MenuItem("ImGui Demo", nullptr, &m_ShowImGuiDemo);
-				ImGui::EndMenu();
-			}
+			DrawHelpMenu();
 			ImGui::EndMenuBar();
 			return;
 		}
@@ -2311,10 +2457,20 @@ namespace Strata
 			ImGui::EndMenu();
 		}
 
+		DrawHelpMenu();
+		ImGui::EndMenuBar();
+	}
+
+	void EditorLayer::DrawHelpMenu()
+	{
 		const bool helpMenu = ImGui::BeginMenu("Help");
 		UI::ItemProbe::Record("Menu.Help");
 		if (helpMenu)
 		{
+			if (ImGui::MenuItem("Manual", KeymapInput::GetShortcutText(KeymapActions::c_OpenManual)))
+				OpenManual();
+			UI::ItemTooltip("The guides to every part of the editor, in your browser: a first hour, the words the editor uses, and a search");
+			UI::ItemProbe::Record("Menu.Help.Manual");
 			if (ImGui::MenuItem("Keyboard Shortcuts"))
 				m_KeymapWindow.Open();
 			UI::ItemProbe::Record("Menu.Help.KeyboardShortcuts");
@@ -2325,8 +2481,6 @@ namespace Strata
 				ImGui::MenuItem("ImGui Demo", nullptr, &m_ShowImGuiDemo);
 			ImGui::EndMenu();
 		}
-
-		ImGui::EndMenuBar();
 	}
 
 	void EditorLayer::DrawRecentMenu()
@@ -2578,7 +2732,7 @@ namespace Strata
 		const SceneState state = m_Context.GetSceneState();
 		const bool paused = m_Context.IsPaused();
 		const char* stateIcon = paused ? Icons::Pause : (state == SceneState::Play ? Icons::Play : (state == SceneState::Simulate ? Icons::Atom : Icons::PencilRuler));
-		const char* stateText = paused ? "Paused" : (state == SceneState::Play ? "Playing" : (state == SceneState::Simulate ? "Simulating" : "Editing"));
+		const std::string_view stateText = paused ? "Paused" : (state == SceneState::Play ? "Playing" : (state == SceneState::Simulate ? "Simulating" : "Editing"));
 		const ImVec4& stateColor = paused ? colors.PlayState.Paused
 			: (state == SceneState::Play ? colors.PlayState.Play : (state == SceneState::Simulate ? colors.PlayState.Simulate : colors.PlayState.Edit));
 
@@ -2601,20 +2755,28 @@ namespace Strata
 		}
 		else
 		{
-			UI::Pill("Status.PlayState", stateIcon, StatusPillText(stateIcon, stateText), stateColor,
-				"The scene's state: changes made while it runs are discarded when it stops");
+			// In slots as wide as the widest state, so that Play moves no pill after it.
+			float iconWidth = 0.0f;
+			for (const char* icon : { Icons::Pause, Icons::Play, Icons::Atom, Icons::PencilRuler })
+				iconWidth = std::max(iconWidth, ImGui::CalcTextSize(icon).x);
+			float textWidth = 0.0f;
+			for (const char* text : { "Paused", "Playing", "Simulating", "Editing" })
+				textWidth = std::max(textWidth, ImGui::CalcTextSize(text).x);
+			const std::array<UI::TextSlot, 1> slots = { UI::TextSlot { stateText, textWidth } };
+			CountStatusPill(UI::CalcPillWidth(stateIcon, slots, iconWidth)); // It has no shorter text
+			UI::Pill("Status.PlayState", stateIcon, slots, stateColor, "The scene's state: changes made while it runs are discarded when it stops", iconWidth);
 		}
 
 		ImGui::SameLine();
+		// The pills that always show come first and those that come and go after them, so that nothing a person looks at moves
+		// when one does; last what happens for a moment (a scan, a scene that opens, imports, saves), which comes most often.
 		DrawFramePill();
 		DrawAssetsPill();
-		DrawSavingPill();
-		DrawPhysicsPill();
-
 		ImGui::SameLine();
 		bool showConsole = DrawAutomationPill();
 		ImGui::SameLine();
 		showConsole |= DrawScriptsPill();
+		DrawPhysicsPill();
 
 		// Keys a tool holds stay down after it disconnects: show them, with a way out that does not need the tool.
 		if (const SimulatedInput& simulated = m_Context.GetSimulatedInput(); simulated.HasHolds())
@@ -2645,7 +2807,10 @@ namespace Strata
 		if (showConsole)
 			m_Panels.Focus(EditorPanels::c_Console);
 
-		DrawKeyHints();
+		const float pillsEnd = ImGui::GetItemRectMax().x;
+		DrawLoadingPill();
+		DrawSavingPill();
+		DrawKeyHints(pillsEnd);
 	}
 
 	bool EditorLayer::IsViewOperationRunning()
@@ -2731,14 +2896,16 @@ namespace Strata
 		return KeymapHintArea::None;
 	}
 
-	void EditorLayer::DrawKeyHints()
+	void EditorLayer::DrawKeyHints(float pillsEnd)
 	{
 		const KeymapHintArea area = FindKeymapHintArea();
 		const EditorKeymap& keymap = m_Context.GetKeymap();
 		const std::string& text = m_KeyHints.GetText(keymap, area);
 		if (text.empty())
 			return;
-		ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 4.0f);
+		const float gap = ImGui::GetStyle().ItemSpacing.x * 4.0f;
+		const float momentPillsEnd = ImGui::GetItemRectMax().x;
+		ImGui::SameLine(0.0f, gap);
 		const std::vector<size_t>& ends = m_KeyHints.GetEntryEnds(keymap, area);
 		if (area != m_KeyHintWidthsArea || keymap.GetVersion() != m_KeyHintWidthsVersion || ImGui::GetFontSize() != m_KeyHintWidthsFontSize
 			|| m_KeyHintWidths.size() != ends.size())
@@ -2750,25 +2917,45 @@ namespace Strata
 			m_KeyHintWidthsVersion = keymap.GetVersion();
 			m_KeyHintWidthsFontSize = ImGui::GetFontSize();
 		}
-		// As many entries as fit, at the right: in a narrow window the pills come first.
-		const float available = ImGui::GetContentRegionAvail().x;
-		size_t shown = 0;
-		float width = 0.0f;
-		for (size_t index = 0; index < ends.size(); index++)
+		// As many entries as fit at the right of the pills that stay and of a slot for those that come for a moment: which ones,
+		// and where, never follows a scan or a save. Where the slot leaves room for none (a narrow window), without it.
+		const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+		const std::array<UI::TextSlot, 3> loading = { UI::TextSlot { "Opening scene " }, UI::TextSlot { "", UI::CalcDigitsWidth(c_StatusPillPercent) },
+			UI::TextSlot { "%" } };
+		const float slot = ImGui::GetStyle().ItemSpacing.x + UI::CalcPillWidth(Icons::LoaderCircle, loading);
+		size_t count = 0;
+		for (const float room : { right - pillsEnd - gap - slot, right - pillsEnd - gap })
 		{
-			if (m_KeyHintWidths[index] > available)
+			while (count < ends.size() && m_KeyHintWidths[count] <= room)
+				count++;
+			if (count > 0)
 				break;
-			shown = ends[index];
-			width = m_KeyHintWidths[index];
 		}
-		if (shown == 0)
+		if (count == 0)
 			return;
-		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + available - width);
+		// A longer pill, or a second one, covers the entries it reaches: they are left out until it goes, and the others stay.
+		const float left = right - m_KeyHintWidths[count - 1];
+		size_t first = 0;
+		size_t begin = 0;
+		float visibleLeft = left;
+		while (first < count && visibleLeft < momentPillsEnd + gap)
+		{
+			begin = ends[first++] + std::string_view(KeymapHints::c_Separator).size();
+			if (first < count)
+				visibleLeft = left + ImGui::CalcTextSize(text.data(), text.data() + begin).x;
+		}
+		if (first == count)
+			return;
+		ImGui::SetCursorScreenPos(ImVec2(left, ImGui::GetCursorScreenPos().y));
 		ImGui::AlignTextToFramePadding();
 		ImGui::PushStyleColor(ImGuiCol_Text, UI::GetThemeColors().TextSecondary);
-		ImGui::TextUnformatted(text.data(), text.data() + shown);
+		const ImVec2 clipMin(visibleLeft, ImGui::GetWindowPos().y);
+		ImGui::PushClipRect(clipMin, ImVec2(right, clipMin.y + ImGui::GetWindowSize().y), true);
+		ImGui::TextUnformatted(text.data(), text.data() + ends[count - 1]);
+		ImGui::PopClipRect();
 		ImGui::PopStyleColor();
-		UI::ItemProbe::Record("Status.KeyHints", true, 0, std::string_view(text.data(), shown));
+		UI::ItemProbe::RecordRect("Status.KeyHints", ImVec2(visibleLeft, ImGui::GetItemRectMin().y), ImGui::GetItemRectMax(), true, 0,
+			std::string_view(text.data() + begin, ends[count - 1] - begin));
 	}
 
 	std::string_view EditorLayer::StatusPillText(const char* icon, std::string_view text, std::string_view compact)
@@ -2879,27 +3066,13 @@ namespace Strata
 		// memory when no pool has a budget (no device).
 		const std::optional<AssetMemoryPool> shownPool = GetMostPressuredPool(stats);
 		const BudgetPressure pressure = GetWorstPoolPressure(stats);
-		// What happens for a while comes first, at its own width (it comes and goes with a scan, an open or imports).
-		std::string prefix;
-		// Imports in the background (a project opened with assets to import): their assets stream in once they finish.
-		const uint32_t importing = m_Context.GetAssetManager()->GetPendingImportCount();
-		if (importing > 0)
-			prefix = fmt::format("{} importing{}", importing, c_Separator);
-		// A scene being opened (scene.open, a project's start scene) loads with everything it uses: the largest load while it
-		// lasts. Its progress counts its document as it is read, then what it uses in bytes.
-		if (m_Context.IsSceneLoading() && !m_Context.IsScanningAssets())
-			prefix = fmt::format("Opening scene {:.0f}%{}{}", std::floor(m_Context.GetSceneLoadStatus().Progress * 100.0f), c_Separator, prefix);
-		// The project's assets being scanned in the background come first: what needs them waits for it.
-		const std::optional<AssetScanProgress> scan = m_Context.GetAssetScanProgress();
-		if (scan)
-			prefix = FormatAssetScan(*scan) + c_Separator + prefix;
-
 		// The numbers change as assets stream (a camera that moves, a world's cells), so the pill keeps one width and the pills
-		// after it stay in place: the counts are right-aligned in slots as wide as the registered assets' count, the memory in
+		// after it stay in place: the counts are right-aligned in slots as wide as the registered assets' count (at least
+		// c_AssetsPillCount: a scan and imports register assets as they go), the memory in
 		// use in one as wide as the largest budget, the pool's name and the budget in slots as wide as the widest of theirs.
 		const std::string ready = fmt::format("{}", stats.LoadedAssets);
 		const std::string loading = fmt::format("{}", stats.LoadingAssets);
-		const float countWidth = UI::CalcCountWidth(stats.RegisteredAssets);
+		const float countWidth = UI::CalcCountWidth(std::max<uint64_t>(stats.RegisteredAssets, c_AssetsPillCount));
 		uint64_t largestBudgetMB = 0;
 		for (AssetMemoryPool pool : c_AssetMemoryPools)
 		{
@@ -2921,8 +3094,7 @@ namespace Strata
 		{
 			usedMB = fmt::format("{:.1f}", static_cast<double>(stats.LoadedMemory) / c_BytesPerMB);
 		}
-		std::array<UI::TextSlot, 12> slots = {
-			UI::TextSlot { prefix },
+		std::array<UI::TextSlot, 11> slots = {
 			UI::TextSlot { ready, countWidth, true },
 			UI::TextSlot { " ready" },
 			UI::TextSlot { c_Separator },
@@ -2931,7 +3103,7 @@ namespace Strata
 			UI::TextSlot { c_Separator }
 		};
 		// Compact, without the memory (the tooltip lists every pool; the color still says how full the budgets are).
-		constexpr size_t compactSlots = 6;
+		constexpr size_t compactSlots = 5;
 		size_t slotCount = compactSlots + 1;
 		if (shownPool)
 		{
@@ -2960,23 +3132,6 @@ namespace Strata
 		{
 			std::string tooltip = stats.FailedAssets > 0 ? fmt::format("{} assets failed to load (see the Console or the Streaming panel).", stats.FailedAssets)
 				: fmt::format("Assets ready and streaming in; {} are registered.", stats.RegisteredAssets);
-			if (scan)
-			{
-				tooltip += " The project's assets are being scanned: edits, asset commands and the start scene wait until every asset is "
-					"registered.";
-			}
-			if (importing > 0)
-			{
-				tooltip += fmt::format(" {} {} importing in the background: {} once imported.", importing, importing == 1 ? "asset is" : "assets are",
-					importing == 1 ? "it loads" : "they load");
-			}
-			if (m_Context.IsSceneLoading())
-			{
-				const EditorSceneLoadStatus& load = m_Context.GetSceneLoadStatus();
-				tooltip += fmt::format(" A scene is being opened ({:.0f}% of it and what it uses is in; {}); it replaces the edited scene once all of it is.",
-					std::floor(load.Progress * 100.0f), load.State == SceneLoadState::LoadingScene ? "its document is being read"
-					: load.State == SceneLoadState::Preparing ? "its view is being prepared" : "what it uses is loading");
-			}
 			if (!shownPool)
 			{
 				tooltip += fmt::format(" Loaded assets use {}; the pools have no budgets (no graphics device).", FormatMegabytes(stats.LoadedMemory));
@@ -3000,6 +3155,90 @@ namespace Strata
 			m_Panels.Focus(EditorPanels::c_Streaming);
 	}
 
+	bool EditorLayer::FitsStatusBar(float width)
+	{
+		return width <= ImGui::GetContentRegionAvail().x;
+	}
+
+	void EditorLayer::DrawLoadingPill()
+	{
+		const EditorAssetManager* assets = m_Context.GetAssetManager();
+		if (!assets)
+			return;
+		// The project's assets being scanned in the background come first: what needs them waits for it, also the start scene.
+		const std::optional<AssetScanProgress> scan = m_Context.GetAssetScanProgress();
+		// A scene being opened (scene.open, a project's start scene) loads with everything it uses: the largest load while it
+		// lasts. Its progress counts its document as it is read, then what it uses in bytes.
+		const bool opening = m_Context.IsSceneLoading() && !m_Context.IsScanningAssets();
+		// Imports in the background (a project opened with assets to import): their assets stream in once they finish.
+		const uint32_t importing = assets->GetPendingImportCount();
+		m_LoadingPillImports = importing > 0 ? std::max(m_LoadingPillImports, importing) : 0;
+		if (!scan && !opening && importing == 0)
+			return;
+
+		// The numbers in slots of their own, as wide as they get, so that the pill keeps its width while they count.
+		const std::string scanText = scan ? FormatAssetScan(*scan) : std::string();
+		std::string scanPattern = scan ? FormatAssetScan({ scan->Phase, std::max<uint64_t>(scan->Total, c_AssetsPillCount), scan->Total }) : std::string();
+		std::replace_if(scanPattern.begin(), scanPattern.end(), [](char character) { return character >= '0' && character <= '9'; }, '0');
+		const std::string percent = fmt::format("{:.0f}", std::floor(m_Context.GetSceneLoadStatus().Progress * 100.0f));
+		const float percentWidth = UI::CalcDigitsWidth(c_StatusPillPercent);
+		const std::string imports = fmt::format("{}", importing);
+		const float importsWidth = UI::CalcCountWidth(m_LoadingPillImports);
+		std::vector<UI::TextSlot> full;
+		std::vector<UI::TextSlot> compact; // The first of them alone
+		if (scan)
+		{
+			full.push_back({ scanText, UI::CalcDigitsWidth(scanPattern) });
+			compact.push_back({ "Scanning" });
+		}
+		else if (opening)
+		{
+			full = { { "Opening scene " }, { percent, percentWidth, true }, { "%" } };
+			compact = { { "Opening " }, { percent, percentWidth, true }, { "%" } };
+		}
+		if (importing > 0)
+		{
+			if (!full.empty())
+				full.push_back({ c_Separator });
+			for (std::vector<UI::TextSlot>* slots : { &full, &compact })
+			{
+				if (slots == &compact && !compact.empty())
+					continue;
+				slots->push_back({ imports, importsWidth, true });
+				slots->push_back({ " importing" });
+			}
+		}
+		ImGui::SameLine();
+		// Not counted among the pills that decide on compact texts (CountStatusPill): those would change as this one comes and
+		// goes. It takes what room they leave.
+		const bool showFull = FitsStatusBar(UI::CalcPillWidth(Icons::LoaderCircle, full));
+		const bool clicked = UI::Pill("Status.Loading", Icons::LoaderCircle, showFull ? full : compact, UI::GetThemeColors().Info);
+		if (UI::IsTooltipDue())
+		{
+			std::string tooltip;
+			if (scan)
+			{
+				tooltip += "The project's assets are being scanned: edits, asset commands and the start scene wait until every asset is "
+					"registered.\n";
+			}
+			if (importing > 0)
+			{
+				tooltip += fmt::format("{} {} importing in the background: {} once imported.\n", importing, importing == 1 ? "asset is" : "assets are",
+					importing == 1 ? "it loads" : "they load");
+			}
+			if (m_Context.IsSceneLoading())
+			{
+				const EditorSceneLoadStatus& load = m_Context.GetSceneLoadStatus();
+				tooltip += fmt::format("A scene is being opened ({:.0f}% of it and what it uses is in; {}); it replaces the edited scene once all of it is.\n",
+					std::floor(load.Progress * 100.0f), load.State == SceneLoadState::LoadingScene ? "its document is being read"
+					: load.State == SceneLoadState::Preparing ? "its view is being prepared" : "what it uses is loading");
+			}
+			UI::Tooltip(tooltip + "Click to open the Streaming panel.");
+		}
+		if (clicked)
+			m_Panels.Focus(EditorPanels::c_Streaming);
+	}
+
 	void EditorLayer::DrawSavingPill()
 	{
 		// The documents' saves: the project file's writes take a moment, and one that fails posts a notification.
@@ -3009,7 +3248,7 @@ namespace Strata
 		const DocumentSaveStatus& first = saves.front();
 		// The percent right-aligned in a slot of its own, so the pills after it stay in place while the save goes on.
 		const std::string percent = fmt::format("{:.0f}", std::floor(first.Progress * 100.0f));
-		const float percentWidth = UI::CalcDigitsWidth(c_SavingPillPercent);
+		const float percentWidth = UI::CalcDigitsWidth(c_StatusPillPercent);
 		const std::string saving = fmt::format("Saving '{}' ", first.Label);
 		const std::string queued = saves.size() > 1 ? fmt::format("{}{} more queued", c_Separator, saves.size() - 1) : std::string();
 		const std::array<UI::TextSlot, 4> text = {
@@ -3017,7 +3256,7 @@ namespace Strata
 		};
 		const std::array<UI::TextSlot, 3> compact = { UI::TextSlot { "Saving " }, UI::TextSlot { percent, percentWidth, true }, UI::TextSlot { "%" } };
 		ImGui::SameLine();
-		const bool showCompact = CountStatusPill(UI::CalcPillWidth(Icons::Save, text));
+		const bool showCompact = !FitsStatusBar(UI::CalcPillWidth(Icons::Save, text)); // As the loading pill
 		const bool clicked = UI::Pill("Status.Saving", Icons::Save, showCompact ? std::span<const UI::TextSlot>(compact) : std::span<const UI::TextSlot>(text),
 			UI::GetThemeColors().Info);
 		if (UI::IsTooltipDue())
@@ -3062,10 +3301,12 @@ namespace Strata
 		if (m_Automation.IsRunning())
 		{
 			// Who is connected, by the names clients gave (informational: never trusted).
-			if (m_AutomationPillVersion != m_Automation.GetClientsVersion() || m_AutomationPillPort != m_Automation.GetPort())
+			if (m_AutomationPillVersion != m_Automation.GetClientsVersion() || m_AutomationPillPort != m_Automation.GetPort()
+				|| m_AutomationPillFontSize != ImGui::GetFontSize())
 			{
 				m_AutomationPillVersion = m_Automation.GetClientsVersion();
 				m_AutomationPillPort = m_Automation.GetPort();
+				m_AutomationPillFontSize = ImGui::GetFontSize();
 				m_AutomationClients = m_Automation.GetClients();
 				const auto named = std::find_if(m_AutomationClients.begin(), m_AutomationClients.end(), [](const RpcClientInfo& client) { return !client.Name.empty(); });
 				const std::string name = named != m_AutomationClients.end() ? fmt::format("{}{}", c_Separator, named->Name) : std::string();
@@ -3082,12 +3323,23 @@ namespace Strata
 				}
 				else
 				{
-					m_AutomationPillText = fmt::format("{} agents connected{}", m_AutomationClients.size(), name);
+					m_AutomationPillText = fmt::format("{} agents{}", m_AutomationClients.size(), name);
 					m_AutomationPillCompactText = fmt::format("{} agents", m_AutomationClients.size());
 				}
+				// One width whoever is connected: a client that connects for each command (StrataCLI call) would move the pills
+				// after it twice a command. A longer name than the usual ones is shortened (the tooltip has it whole).
+				const std::string usual(c_AutomationPillName);
+				const auto measure = [](const std::string& pattern) { return UI::CalcDigitsWidth(pattern); };
+				m_AutomationPillWidth = std::max({ measure(fmt::format("port 00000{}no agent", c_Separator)),
+					measure(fmt::format("Agent connected{}{}", c_Separator, usual)), measure(fmt::format("0 agents{}{}", c_Separator, usual)) });
+				m_AutomationPillCompactWidth = std::max({ measure("No agent"), measure("0 agents"), measure(usual) });
+				m_AutomationPillText = UI::ElideEnd(m_AutomationPillText, m_AutomationPillWidth);
+				m_AutomationPillCompactText = UI::ElideEnd(m_AutomationPillCompactText, m_AutomationPillCompactWidth);
 			}
-			UI::Pill("Status.Automation", Icons::Bot, StatusPillText(Icons::Bot, m_AutomationPillText, m_AutomationPillCompactText),
-				m_AutomationClients.empty() ? colors.TextSecondary : colors.Info);
+			const std::array<UI::TextSlot, 1> text = { UI::TextSlot { m_AutomationPillText, m_AutomationPillWidth } };
+			const std::array<UI::TextSlot, 1> compact = { UI::TextSlot { m_AutomationPillCompactText, m_AutomationPillCompactWidth } };
+			const bool showCompact = CountStatusPill(UI::CalcPillWidth(Icons::Bot, text));
+			UI::Pill("Status.Automation", Icons::Bot, showCompact ? compact : text, m_AutomationClients.empty() ? colors.TextSecondary : colors.Info);
 			if (UI::IsTooltipDue())
 			{
 				std::string tooltip = fmt::format("Tools and AI agents control this editor through StrataCLI (or its MCP server, StrataCLI mcp), which "

@@ -187,6 +187,36 @@
 									"Comments": [],
 									"Links": [
 										{
+											"From": "MoveBlend",
+											"Pin": "Pose",
+											"To": "$Result"
+										},
+										{
+											"From": "SideValue",
+											"Pin": "Input",
+											"To": "SideEase"
+										},
+										{
+											"From": "SideEase",
+											"Pin": "X",
+											"To": "MoveBlend"
+										},
+										{
+											"From": "ForwardValue",
+											"Pin": "Input",
+											"To": "ForwardEase"
+										},
+										{
+											"From": "ForwardEase",
+											"Pin": "Y",
+											"To": "MoveBlend"
+										},
+										{
+											"From": "IdleClip",
+											"Pin": "Source0",
+											"To": "MoveBlend"
+										},
+										{
 											"From": "WalkClip",
 											"Pin": "Source1",
 											"To": "MoveBlend"
@@ -197,50 +227,34 @@
 											"To": "MoveBlend"
 										},
 										{
-											"From": "SpeedValue",
-											"Pin": "Input",
-											"To": "SpeedEase"
-										},
-										{
-											"From": "SpeedEase",
-											"Pin": "Parameter",
+											"From": "StepLeftClip",
+											"Pin": "Source3",
 											"To": "MoveBlend"
 										},
 										{
-											"From": "MoveBlend",
-											"Pin": "Pose",
-											"To": "$Result"
+											"From": "StepRightClip",
+											"Pin": "Source4",
+											"To": "MoveBlend"
 										},
 										{
-											"From": "IdleClip",
-											"Pin": "Source0",
+											"From": "StepBackClip",
+											"Pin": "Source5",
 											"To": "MoveBlend"
 										}
 									],
 									"Nodes": [
 										{
-											"Id": "SpeedValue",
-											"Name": "",
-											"Position": [
-												-500,
-												-120
-											],
-											"Properties": {
-												"Parameter": "Speed"
-											},
-											"Type": "FloatParameter"
-										},
-										{
 											"Id": "IdleClip",
 											"Name": "",
 											"Position": [
-												-500,
-												0
+												-553,
+												-331.5
 											],
 											"Properties": {
 												"Clip": "E9C1D4AC112447DE",
 												"GraphEvents": [],
 												"Loop": true,
+												"MatchGroundSpeed": 0,
 												"SampleRootMotion": false,
 												"Speed": 1,
 												"StartSyncEventOffset": 0
@@ -251,13 +265,14 @@
 											"Id": "WalkClip",
 											"Name": "",
 											"Position": [
-												-500,
-												120
+												-553,
+												-222.5
 											],
 											"Properties": {
 												"Clip": "E186C001D180A70B",
 												"GraphEvents": [],
 												"Loop": true,
+												"MatchGroundSpeed": 3,
 												"SampleRootMotion": false,
 												"Speed": 2,
 												"StartSyncEventOffset": 0
@@ -268,13 +283,14 @@
 											"Id": "RunClip",
 											"Name": "",
 											"Position": [
-												-500,
-												240
+												-553,
+												-113.5
 											],
 											"Properties": {
 												"Clip": "29613B61DEC126F0",
 												"GraphEvents": [],
 												"Loop": true,
+												"MatchGroundSpeed": 6.5,
 												"SampleRootMotion": false,
 												"Speed": 2.4,
 												"StartSyncEventOffset": 1
@@ -284,40 +300,149 @@
 										{
 											"DynamicInputs": [
 												{
-													"Value": 0
+													"X": 0,
+													"Y": 0
 												},
 												{
-													"Value": 3
+													"X": 0,
+													"Y": 3
 												},
 												{
-													"Value": 6.5
+													"X": 0,
+													"Y": 6.5
+												},
+												{
+													"X": -1.92,
+													"Y": 0
+												},
+												{
+													"X": 1.92,
+													"Y": 0
+												},
+												{
+													"X": 0,
+													"Y": -2.66
 												}
 											],
 											"Id": "MoveBlend",
-											"Name": "Idle, walk, run",
+											"Name": "Movement by direction",
 											"Position": [
-												-220,
-												0
+												-309.5,
+												-30
 											],
 											"Properties": {
-												"AllowLooping": true
+												"AllowLooping": true,
+												"KeepStepPace": true
 											},
-											"Type": "Blend1D"
+											"Type": "Blend2D"
 										},
 										{
-											"Id": "SpeedEase",
+											"Id": "SideValue",
 											"Name": "",
 											"Position": [
-												-360,
-												-120
+												-805.5,
+												-4.5
+											],
+											"Properties": {
+												"Parameter": "Side"
+											},
+											"Type": "FloatParameter"
+										},
+										{
+											"Id": "SideEase",
+											"Name": "",
+											"Position": [
+												-553,
+												-4.5
 											],
 											"Properties": {
 												"EaseTime": 0.25,
-												"Easing": "InOutSine",
+												"Easing": "Linear",
 												"StartValue": 0,
 												"UseStartValue": false
 											},
 											"Type": "FloatEase"
+										},
+										{
+											"Id": "ForwardValue",
+											"Name": "",
+											"Position": [
+												-805.5,
+												84.5
+											],
+											"Properties": {
+												"Parameter": "Forward"
+											},
+											"Type": "FloatParameter"
+										},
+										{
+											"Id": "ForwardEase",
+											"Name": "",
+											"Position": [
+												-553,
+												84.5
+											],
+											"Properties": {
+												"EaseTime": 0.25,
+												"Easing": "Linear",
+												"StartValue": 0,
+												"UseStartValue": false
+											},
+											"Type": "FloatEase"
+										},
+										{
+											"Id": "StepLeftClip",
+											"Name": "StepLeft",
+											"Position": [
+												-553,
+												173.5
+											],
+											"Properties": {
+												"Clip": "C65396FA02E86F86",
+												"GraphEvents": [],
+												"Loop": true,
+												"MatchGroundSpeed": 1.92,
+												"SampleRootMotion": false,
+												"Speed": 1,
+												"StartSyncEventOffset": 3
+											},
+											"Type": "Clip"
+										},
+										{
+											"Id": "StepRightClip",
+											"Name": "StepRight",
+											"Position": [
+												-553,
+												282.5
+											],
+											"Properties": {
+												"Clip": "56E0ED1B65B153E1",
+												"GraphEvents": [],
+												"Loop": true,
+												"MatchGroundSpeed": 1.92,
+												"SampleRootMotion": false,
+												"Speed": 1,
+												"StartSyncEventOffset": 1
+											},
+											"Type": "Clip"
+										},
+										{
+											"Id": "StepBackClip",
+											"Name": "StepBack",
+											"Position": [
+												-553,
+												391.5
+											],
+											"Properties": {
+												"Clip": "5A5CF860F2E6C5CC",
+												"GraphEvents": [],
+												"Loop": true,
+												"MatchGroundSpeed": 2.66,
+												"SampleRootMotion": false,
+												"Speed": 1,
+												"StartSyncEventOffset": 3
+											},
+											"Type": "Clip"
 										}
 									],
 									"ResultPosition": [
@@ -363,6 +488,7 @@
 												"Clip": "5C84360EC5B352B3",
 												"GraphEvents": [],
 												"Loop": false,
+												"MatchGroundSpeed": 0,
 												"SampleRootMotion": false,
 												"Speed": 1,
 												"StartSyncEventOffset": 0
@@ -413,6 +539,7 @@
 												"Clip": "E92E64E2FEF9596E",
 												"GraphEvents": [],
 												"Loop": false,
+												"MatchGroundSpeed": 0,
 												"SampleRootMotion": false,
 												"Speed": 1,
 												"StartSyncEventOffset": 0
@@ -463,6 +590,7 @@
 												"Clip": "D2261DDA1C78AC15",
 												"GraphEvents": [],
 												"Loop": true,
+												"MatchGroundSpeed": 0,
 												"SampleRootMotion": false,
 												"Speed": 1,
 												"StartSyncEventOffset": 0
@@ -901,6 +1029,7 @@
 												"Clip": "72385BA5BEF187AA",
 												"GraphEvents": [],
 												"Loop": false,
+												"MatchGroundSpeed": 0,
 												"SampleRootMotion": false,
 												"Speed": 1,
 												"StartSyncEventOffset": 0
@@ -968,6 +1097,7 @@
 												"Clip": "A1093728F6BEC206",
 												"GraphEvents": [],
 												"Loop": false,
+												"MatchGroundSpeed": 0,
 												"SampleRootMotion": false,
 												"Speed": 1,
 												"StartSyncEventOffset": 0
@@ -1308,6 +1438,20 @@
 				"Group": "Gestures",
 				"Name": "ThumbsUp",
 				"Type": "Trigger"
+			},
+			{
+				"Default": 0,
+				"Fill": "SidewaysSpeed",
+				"Group": "Locomotion",
+				"Name": "Side",
+				"Type": "Float"
+			},
+			{
+				"Default": 0,
+				"Fill": "ForwardSpeed",
+				"Group": "Locomotion",
+				"Name": "Forward",
+				"Type": "Float"
 			}
 		]
 	},

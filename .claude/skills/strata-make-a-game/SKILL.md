@@ -54,19 +54,25 @@ on it) and "Post Process". Keep what fits your game and change or delete the res
 ### Starting from the First Person kit
 
 For a first-person game, offer to start from `Samples/FirstPerson` instead of an empty project:
-`project.openSample {"sample": "FirstPerson", "directory": "<absolute>"}` copies it (`project.samples` lists the
-samples). It brings what every such game writes first, tested by `StrataEditor.FirstPerson`: the player
+`project.openSample {"sample": "FirstPerson", "directory": "<absolute>", "name": "<Game>"}` copies it (`project.samples`
+lists the samples) as a project called `name`: its file, the exported game and its saves folder carry it
+(`project.rename` changes it later). It brings what every such game writes first, tested by `StrataEditor.FirstPerson`: the player
 (`Prefabs/Player.stprefab`, `Scripts/FirstPersonPlayer.cpp`: walk, run, jump, mouse and gamepad look, Interact through a
 raycast with a prompt naming the bound control, carrying and throwing with `Physics::Grab` on the "Held" collision layer,
 respawn), a hinged `Door` and a `Lever` that unlocks it (`physics.connect` hinges; set a lever's `Door` field per
 instance), and the main, pause and settings menus as prefabs (`Prefabs/Menus/`: graphics preset, volume, sensitivities,
-inverted look, rebinding that keeps the gamepad bindings). Keep the project's Gameplay input actions and collision layers
-(the scripts read `Gameplay/Move`, `Look`, `Jump`, `Run`, `Interact`, `Throw`, `Respawn`, `Pause` and the layers Player
-and Held), rename the project and game (`project.setGameInfo`), replace `Scenes/Level.stscene` with your level (the Player
-and menu prefabs dropped in: the pause and main menus find the settings menu by its name, "Settings Menu"), and point the
-main menu's `FirstScene` and the pause menu's `MainMenuScene` at your scenes (set the main menu's `AttractDelaySeconds` to
-0, or give your level a `DemoTour` of its own: the kit's demo walks the kit's level). Its `README.md` maps every file to what it
-does; its command script, `StrataTests/Editor/FirstPersonCommands.json.in`, shows how to play-test each part.
+inverted look, rebinding that keeps the gamepad bindings), a HUD (`Prefabs/HUD.stprefab`, `if (HUD* hud = HUD::Find())
+hud->ShowMessage("...")`) and saving (`Prefabs/SaveGame.stprefab` once per level keeps the player, doors, levers and
+entities tagged `Saved`; `Prefabs/SavePoint.stprefab` where walking in saves; the main menu's Continue and the pause
+menu's Restart go back to it). Keep the project's Gameplay input actions and collision layers (the scripts read
+`Gameplay/Move`, `Look`, `Jump`, `Run`, `Interact`, `Throw`, `Respawn`, `Pause` and the layers Player and Held), title
+the game (`project.setGameInfo`; the main menu and the window write it, or the project's name without one), replace
+`Scenes/Level.stscene` with your level (the Player and menu prefabs dropped in: the pause and main menus find the
+settings menu by its name, "Settings Menu"), and point the main menu's `FirstScene` and the pause menu's `MainMenuScene`
+at your scenes (set the main menu's `AttractDelaySeconds` to 0, or give your level a `DemoTour` of its own: the kit's
+demo walks the kit's level). Its `README.md` maps every file to what it does and, under "What to take for your game",
+what each prefab needs; its command script, `StrataTests/Editor/FirstPersonCommands.json.in`, shows how to play-test
+each part.
 
 Design the code for verification before writing it:
 
@@ -566,10 +572,12 @@ is each one's regression:
   procedural sky's colors; a camera tour; the export's loading scene with a progress bar.
 - **ThirdPerson**: a character controller whose child is a skinned model (scaled from `asset.info` bounds, turned 180
   degrees: glTF faces +Z) with an animation graph made through commands (upgraded from its first version 1 controller,
-  then `clip.*` and `animgraph.*`: idle, walk and run in a synchronized `Blend1D` over the eased speed, standing and
+  then `clip.*` and `animgraph.*`: idle, walk, run and steps to the sides and back in a synchronized `Blend2D` by the
+  direction it moves in, made from a `Blend1D` by one `animgraph.useClip`; standing and
   running jumps, the running one landing in step, waves and thumbs up on an upper-body layer while it moves, `FootIK`
   with knees for its IK-control feet, `Footstep` events from clip setups reaching scripts on the animator's entity);
-  camera-relative movement with coyote time; a follow camera whose arm a raycast shortens; triggers that collect
+  camera-relative movement with coyote time, facing the camera's way while the action `Aim` is held (a character that
+  always turns to where it walks never strafes); a follow camera whose arm a raycast shortens; triggers that collect
   and launch; a crate the controller pushes; a main menu scene that loads the course (`Game::LoadScene`, the scene as an
   asset field so pruned exports keep it); settings in a save file applied with `Audio::SetMasterVolume`,
   `Game::SetWindowMode` and `Game::SetVSync`, and a Graphics row (Low to Ultra toggles in one group: `Graphics::SetPreset`,

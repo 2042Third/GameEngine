@@ -132,20 +132,39 @@ namespace Strata
 	};
 
 	//////////////////////////////////////////////////////////////////////////
+	// The game's title
+	//////////////////////////////////////////////////////////////////////////
+
+	// The title of the game a program runs, as its window shows it (scripts' Game::GetTitle): Project Settings > Game > Title,
+	// or the project's name without one. A shipped game reads it from its manifest, the editor's play mode from the open
+	// project.
+	class IGameTitle
+	{
+	public:
+		virtual ~IGameTitle() = default;
+
+		// UTF-8; empty while there is none (the editor without a project).
+		virtual std::string GetTitle() = 0;
+	};
+
+	//////////////////////////////////////////////////////////////////////////
 	// The game's graphics options
 	//////////////////////////////////////////////////////////////////////////
 
 	// Where the value in effect of a graphics option comes from (the ABI's StrataScriptGraphicsOptionSource, same values).
 	enum class GameGraphicsSource : uint8_t
 	{
-		Project = 0,    // The project's settings (Project Settings > Graphics Quality, the section Renderer.Quality)
-		Player = 1,     // The player's choice (SetOption, or GraphicsOptions.json of an earlier session)
-		CommandLine = 2 // The program's command line fixes it for the session (StrataRuntime --quality)
+		Project = 0,     // The project's settings (Project Settings > Graphics Quality, the section Renderer.Quality)
+		Player = 1,      // The player's choice (SetOption, or GraphicsOptions.json of an earlier session)
+		CommandLine = 2, // The program's command line fixes it for the session (StrataRuntime --quality)
+		Recommended = 3  // Chosen for the player's graphics card, while the project leaves the preset at its default and the player
+		                 // chose none (exported games only)
 	};
 
 	// The players' graphics options of the game a program runs (scripts' Graphics::Set, Get, Reset and Save): the fields of
 	// the project settings section the renderer registers (Renderer.Quality), by name, ignoring case. The value every
-	// renderer of the game follows is the project's, the player's choices over it and the command line's preset over both
+	// renderer of the game follows is the project's (or, where the project leaves the preset at its default, the one an exported
+	// game recommends for the player's graphics card), the player's choices over it and the command line's preset over both
 	// (Docs/DeveloperGuide.md, "Quality settings", "Players' options"). The player's choices last for the session;
 	// SaveOptions keeps them in the game's save directory, from which the program loads them when the game starts. Provided
 	// by GameRuntime (exported games) and EditorContext (the editor's play mode, for the Game view). Main thread only.
@@ -175,8 +194,8 @@ namespace Strata
 		// nothing, with the reason: an unknown option or a value the section refuses.
 		virtual bool SetOption(std::string_view option, const nlohmann::json& value, std::string* outError = nullptr) = 0;
 		// Removes the player's choice of an option ("": of every option; Preset: the preset and the rows that follow it, so
-		// the project's quality applies again; a row that follows the preset under the player's Custom takes the project's
-		// value for it). False for an unknown option.
+		// the project's or the recommended quality applies again; a row that follows the preset under the player's Custom takes
+		// that quality's value for it). False for an unknown option.
 		virtual bool ResetOptions(std::string_view option, std::string* outError = nullptr) = 0;
 		// Writes the player's choices to <save directory>/GraphicsOptions.json, atomically (the disk is written before it
 		// returns). False, with the reason, without a save directory or when the write fails; the choices stay.

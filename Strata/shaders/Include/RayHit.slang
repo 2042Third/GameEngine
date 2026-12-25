@@ -94,7 +94,7 @@ HitSurface GetHitSurface(RayHit hit, float3 direction, RayCone cone)
 
 	float3 footprintX;
 	float3 footprintY;
-	GetRayFootprint(direction, frontNormal, GetConeWidth(cone, hit.Distance), footprintX, footprintY);
+	GetRayFootprint(direction, frontNormal, GetConeWidth(cone, hit.Distance), cone.Anisotropic, footprintX, footprintY);
 	MaterialUV uv = GetRayMaterialUV(material, instance, vertices, TransformDirection(instance, position1 - position0), TransformDirection(instance, position2 - position0),
 		surface.Position, frontNormal, weights, footprintX, footprintY);
 	surface.Albedo = material.BaseColor.rgb * SampleMaterialTextureGrad(material.BaseColorMap, uv.UV, uv.Dx, uv.Dy).rgb;

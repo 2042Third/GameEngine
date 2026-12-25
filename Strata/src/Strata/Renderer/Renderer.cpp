@@ -6,6 +6,7 @@
 #include "Strata/Renderer/AreaLights.h"
 #include "Strata/Renderer/BlueNoise.h"
 #include "Strata/Renderer/MeshAccelerationStructures.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
 #include "Strata/Renderer/Texture.h"
 #include "Strata/Renderer/TextureTable.h"
@@ -21,6 +22,7 @@ namespace Strata
 		{
 			GraphicsDevice* Device = nullptr;
 			Scope<ShaderLibrary> Shaders;
+			Scope<PipelineCache> Pipelines;
 			Scope<BindlessTextureTable> BindlessTextures;
 			Scope<TextureTable> Textures;
 			Scope<StagingPool> Staging;
@@ -94,6 +96,7 @@ namespace Strata
 		s_Data->Device = &device;
 		nvrhi::IDevice* nvrhiDevice = device.GetDevice();
 		s_Data->Shaders = CreateScope<ShaderLibrary>(nvrhiDevice);
+		s_Data->Pipelines = CreateScope<PipelineCache>(nvrhiDevice);
 
 		nvrhi::SamplerDesc samplerDesc;
 		samplerDesc.setAllFilters(true).setAllAddressModes(nvrhi::SamplerAddressMode::Clamp);
@@ -230,6 +233,12 @@ namespace Strata
 	{
 		ST_CORE_ASSERT(s_Data, "Renderer is not initialized");
 		return *s_Data->Shaders;
+	}
+
+	PipelineCache& Renderer::GetPipelines()
+	{
+		ST_CORE_ASSERT(s_Data, "Renderer is not initialized");
+		return *s_Data->Pipelines;
 	}
 
 	BindlessTextureTable& Renderer::GetBindlessTextures()

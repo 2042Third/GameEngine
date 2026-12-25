@@ -8,6 +8,8 @@
 #include "Strata/Animation/Graph/PoseNodeHelpers.h"
 #include "Strata/Core/Assert.h"
 
+#include <array>
+
 namespace Strata
 {
 
@@ -18,6 +20,7 @@ namespace Strata
 		m_X = instantiation.GetInput<FloatValueNode>(c_XInput);
 		m_Y = instantiation.GetInput<FloatValueNode>(c_YInput);
 		m_AllowLooping = node.GetBool(c_AllowLoopingProperty);
+		m_KeepStepPace = node.GetBool(c_KeepStepPaceProperty);
 		m_Sources.reserve(node.DynamicInputCount);
 		for (uint32_t source = 0; source < node.DynamicInputCount; source++)
 			m_Sources.push_back(instantiation.GetInput<PoseNode>(c_FirstSourceInput + source));
@@ -28,6 +31,46 @@ namespace Strata
 	{
 		const int16_t source = m_Weights.Sources[slot];
 		return source >= 0 && static_cast<size_t>(source) < m_Sources.size() ? m_Sources[static_cast<size_t>(source)] : nullptr;
+	}
+
+	bool Blend2DNode::IsSynchronized(const PoseNode& source) const
+	{
+		if (!m_KeepStepPace)
+			return true;
+		const SyncTrack& track = source.GetSyncTrack();
+		return track.GetEventCount() > 1 || track.GetEventID(0) != c_NoAnimationID;
+	}
+
+	bool Blend2DNode::EvaluateStepPace()
+	{
+		const std::array<float, 3> shares { (1.0f - m_Weights.Weight01) * (1.0f - m_Weights.Weight12), m_Weights.Weight01 * (1.0f - m_Weights.Weight12),
+			m_Weights.Weight12 };
+		float share = 0.0f;
+		bool found = false;
+		for (uint32_t slot = 0; slot < shares.size(); slot++)
+		{
+			const PoseNode* source = GetSource(slot);
+			if (!source || !IsSynchronized(*source))
+				continue;
+			const SyncTrack& track = source->GetSyncTrack();
+			if (!found)
+			{
+				m_BlendedSyncTrack = SyncTrack::Blend(track, track, 0.0f);
+				m_Duration = source->GetDuration();
+			}
+			else
+			{
+				const float sum = share + shares[slot];
+				const float weight = sum > 0.0f ? shares[slot] / sum : 0.0f;
+				const SyncTrack others = m_BlendedSyncTrack;
+				m_BlendedSyncTrack = SyncTrack::Blend(others, track, weight);
+				m_Duration = SyncTrack::CalculateDurationSynchronized(m_Duration, source->GetDuration(), others.GetEventCount(), track.GetEventCount(),
+					m_BlendedSyncTrack.GetEventCount(), weight);
+			}
+			share += shares[slot];
+			found = true;
+		}
+		return found;
 	}
 
 	void Blend2DNode::InitializePoseInternal(GraphContext& context, const SyncTrackTime& initialTime)
@@ -72,6 +115,8 @@ namespace Strata
 			m_Duration = 0.0f;
 			return;
 		}
+		if (m_KeepStepPace && EvaluateStepPace())
+			return;
 		const SyncTrack& track0 = source0->GetSyncTrack();
 		const PoseNode* source1 = GetSource(1);
 		if (!source1)
@@ -121,17 +166,19 @@ namespace Strata
 			range.EndTime = m_BlendedSyncTrack.GetTime(PoseNodeHelpers::AdvancePercentage(m_CurrentTime, delta, m_AllowLooping));
 		}
 
+		// What stands moves on by itself.
+		const auto updateSource = [&](PoseNode& source) { return source.Update(context, IsSynchronized(source) ? &range : nullptr); };
 		PoseNode* source1 = GetSource(1);
 		if (!source1)
 		{
-			result = source0->Update(context, &range);
+			result = updateSource(*source0);
 		}
 		else
 		{
 			// A source without a pose stands as the rest pose (the zero pose in an additive layer), as in Blend1D, so poses
 			// and events keep the same shares.
-			PoseNodeResult result0 = source0->Update(context, &range);
-			PoseNodeResult result1 = source1->Update(context, &range);
+			PoseNodeResult result0 = updateSource(*source0);
+			PoseNodeResult result1 = updateSource(*source1);
 			if (!result0.HasRegisteredTasks())
 				result0.Task = PoseNodeHelpers::RegisterDefaultPose(context, GetNodeIndex());
 			if (!result1.HasRegisteredTasks())
@@ -144,7 +191,7 @@ namespace Strata
 		if (PoseNode* source2 = GetSource(2))
 		{
 			PoseNodeResult base = result;
-			PoseNodeResult result2 = source2->Update(context, &range);
+			PoseNodeResult result2 = updateSource(*source2);
 			if (!base.HasRegisteredTasks())
 				base.Task = PoseNodeHelpers::RegisterDefaultPose(context, GetNodeIndex());
 			if (!result2.HasRegisteredTasks())
@@ -172,7 +219,9 @@ namespace Strata
 		AnimationDynamicPins sources;
 		sources.Prefix = "Source";
 		sources.Type = GraphValueType::Pose;
-		sources.Min = 2;
+		// One source plays alone: a character that has only one clip so far.
+		sources.Min = 1;
+		sources.Initial = 2;
 		sources.Max = BlendSpaceTriangulation::c_MaxPoints;
 		sources.Description = "A pose to blend, placed at its point (X, Y) of the blend space";
 		sources.Properties.push_back(AnimationNodeProperty::Float("X", 0.0f, 0.0f, 0.0f, "The source's point: first coordinate"));
@@ -180,6 +229,9 @@ namespace Strata
 		descriptor.DynamicInputs = std::move(sources);
 		descriptor.Properties.push_back(AnimationNodeProperty::Bool("AllowLooping", true,
 			"Whether the blend starts over at its end when it updates on its own (synchronized by a parent, it follows the parent)"));
+		descriptor.Properties.push_back(AnimationNodeProperty::Bool("KeepStepPace", false,
+			"For movement: a source without sync markers, such as a character standing, plays at its own speed and does not slow down the steps of "
+			"the others, which would glide between standing and walking"));
 		// Three default poses for sources without a pose, and two chained blends.
 		descriptor.MaxTasksPerUpdate = 5;
 		descriptor.Prepare = [](const AnimationNodePreparation& preparation, Ref<const AnimationNodeSharedData>& outShared, std::string& outError)

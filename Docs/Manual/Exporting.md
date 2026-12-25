@@ -12,14 +12,18 @@ explains how the engine does it.
   ([Settings.md](Settings.md#project-settings)), and there the game's **Title**, **Version** and **Icon** if you like.
 - Let the scripts **build**: the export takes the script module the editor runs, and refuses while a build runs or when
   the module changed since it was loaded.
+- **Players may see less than the editor shows you**: while the project's Graphics Quality is High, the default, the game
+  starts each player with what suits their graphics card, and most of them without global illumination. See
+  [What a player starts with](Graphics.md#what-a-player-starts-with), also for how to look at it yourself.
 
 ## The Export Game dialog
 
 **File > Export Game...** (or the toolbar's **Export** button) opens the dialog:
 
-- **Directory**: the folder the game is written to, created if needed (**Browse...** picks one). It starts as `<project>
-  Build` beside the project's folder, and must lie outside the project, on a local drive.
-- The **window** the game opens, in pixels (1280 x 720 by default), and **Fullscreen** to start in fullscreen.
+- **Directory**: the folder the game is written to, created if needed (**Browse...** picks one). It starts as
+  `<project's name> Build` beside the project's folder, and must lie outside the project, on a local drive.
+- **Fullscreen**: the game starts in fullscreen (on by default); off, it opens a **window** of the size beside it, in
+  pixels (1280 x 720 by default). A player who starts a fullscreen game with `--windowed` gets that window too.
 - **Loading scene**: a scene the game shows while its start scene loads, such as a title card with a progress bar; None
   shows nothing but the window.
 - The game's identity (title, version, company, icon) as Project Settings set it, with a link there.
@@ -29,7 +33,8 @@ explains how the engine does it.
   script can be found in a debugger.
 - **Leave out unused assets**: packs only what the scenes use (also through prefabs and materials). Scripts that load
   assets by path, which no scene shows, need those assets listed in **Project Settings > Export**: otherwise the game
-  will not find them. Off by default, so that nothing is missing.
+  will not find them. Off by default, so that nothing is missing; the line below it says how much it would save now, from
+  the scenes as they were last saved.
 
 **Export** starts it. The editor stays usable while it works: the dialog shows its progress and the step it is at, and
 **Hide** keeps it running out of the way (File > Export Game... shows it again), **Cancel Export** stops it. A scene or
@@ -39,7 +44,7 @@ Folder** opens the game's folder. What fails is said in the dialog, with the rea
 
 ## What the folder holds
 
-The files are named after the project (here `MyGame`):
+The files are named after the project (here `MyGame`; **File > Project Settings... > Game > Rename...** changes the name):
 
 | File | What it is |
 | --- | --- |
@@ -68,6 +73,7 @@ Options on the command line, for players and for testing (`MyGame --help` lists 
 | `--resolution 1920x1080` | a window of exactly these pixels |
 | `--quality low` (`medium`, `high`, `ultra`) | draws at that Graphics Quality preset for this run ([Graphics.md](Graphics.md)) |
 | `--no-ray-tracing` | draws as on a graphics card without ray tracing, to compare or to rule it out |
+| `--no-clip-distances` | draws as on a graphics card without clip distances (no planar reflections), likewise |
 | `--headless` | runs without a window or graphics, 60 frames a second, as a server would; it plays no sound |
 | `--frames 600`, `--seconds 10` | stops after that many frames, or seconds of game time |
 | `--screenshot shot.png` | with `--frames` or `--seconds`: saves the last frame |
@@ -103,7 +109,7 @@ The exported game keeps its save files, the players' controls and their graphics
 folder. Playing in the editor uses the project's own `.strata/Saves` folder instead. So testing in the editor never
 touches a player's saves, and the exported game on your own computer starts without the saves of your editor sessions.
 The folder's name is the project's name, not the game's title: changing the title or the company keeps the players'
-saves. [Saving.md](Saving.md) explains what goes into these folders.
+saves, renaming the project does not: the game then starts without the saves made under the old name. [Saving.md](Saving.md) explains what goes into these folders.
 
 ## Exporting again
 

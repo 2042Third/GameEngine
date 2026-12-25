@@ -5,6 +5,7 @@
 #include "Strata/Core/Log.h"
 #include "Strata/Renderer/AccelerationStructures.h"
 #include "Strata/Renderer/AssetResolveCache.h"
+#include "Strata/Renderer/GPUProfiler.h"
 #include "Strata/Renderer/Material.h"
 #include "Strata/Renderer/MaterialData.h"
 #include "Strata/Renderer/MeshAccelerationStructures.h"
@@ -17,6 +18,7 @@
 #include "Strata/Renderer/ShaderLibrary.h"
 #include "Strata/Renderer/Texture.h"
 #include "Strata/Renderer/TextureStreamer.h"
+#include "Strata/Renderer/TextureTable.h"
 
 #include <algorithm>
 #include <cmath>
@@ -72,6 +74,12 @@ namespace Strata
 			return state == AssetState::Loading || (state == AssetState::Unloaded && manager->IsHandleValid(handle));
 		}
 
+		Ref<const VertexSkinning> GetSkinning(const Ref<const RayTracingPrograms>& programs)
+		{
+			ST_CORE_ASSERT(programs, "A ray tracing scene needs its programs");
+			return programs->Skinning;
+		}
+
 	}
 
 	Ref<const RayTracingPrograms> RayTracingPrograms::Create(nvrhi::IDevice* device)
@@ -86,8 +94,8 @@ namespace Strata
 			Item::RawBuffer_SRV(82),        // Positions
 			Item::RawBuffer_SRV(83),        // Attributes
 			Item::RawBuffer_SRV(84),        // Indices
-			Item::StructuredBuffer_SRV(85), // Light records
-			Item::StructuredBuffer_SRV(86), // Light grid
+			Item::StructuredBuffer_SRV(87), // Light records
+			Item::StructuredBuffer_SRV(88), // Light grid
 			Item::ConstantBuffer(4)
 		};
 		programs->Layout = device->createBindingLayout(layout);
@@ -102,7 +110,7 @@ namespace Strata
 		};
 		nvrhi::BindingLayoutDesc instances;
 		instances.visibility = nvrhi::ShaderType::Compute;
-		for (uint32_t slot = 0; slot <= 8; slot++)
+		for (uint32_t slot = 0; slot <= 9; slot++)
 			instances.bindings.push_back(Item::StructuredBuffer_SRV(slot));
 		instances.bindings.push_back(Item::StructuredBuffer_UAV(0));
 		instances.bindings.push_back(Item::StructuredBuffer_UAV(1));
@@ -115,15 +123,15 @@ namespace Strata
 		lights.bindings = { Item::StructuredBuffer_SRV(0), Item::StructuredBuffer_UAV(0), Item::PushConstants(0, sizeof(RenderData::RayLightGridParameters)) };
 		programs->LightGridLayout = device->createBindingLayout(lights);
 		programs->LightGridPipeline = createPipeline("RayTracing/BuildLightGrid.comp", programs->LightGridLayout);
-		if (!programs->Layout || !programs->InstancePipeline || !programs->LightGridPipeline)
+		programs->Skinning = VertexSkinning::Create(device);
+		if (!programs->Layout || !programs->InstancePipeline || !programs->LightGridPipeline || !programs->Skinning)
 			return nullptr;
 		return programs;
 	}
 
 	RayTracingScene::RayTracingScene(nvrhi::IDevice* device, Ref<const RayTracingPrograms> programs, std::string name)
-		: m_Device(device), m_Name(std::move(name)), m_Programs(std::move(programs))
+		: m_Device(device), m_Name(std::move(name)), m_Characters(device, GetSkinning(programs)), m_Programs(std::move(programs))
 	{
-		ST_CORE_ASSERT(m_Programs, "RayTracingScene needs its programs");
 	}
 
 	RayTracingScene::~RayTracingScene()
@@ -143,7 +151,7 @@ namespace Strata
 		};
 		for (nvrhi::IBindingSet* set : { m_BindingSet.Get(), m_InstanceSet.Get(), m_LightGridSet.Get() })
 			collect(set);
-		for (nvrhi::IBuffer* buffer : { m_RayMeshBuffer.Get(), m_Instances.Get(), m_Records.Get(), m_LightGrid.Get(), m_Constants.Get() })
+		for (nvrhi::IBuffer* buffer : { m_RayMeshBuffer.Get(), m_RayCharacterBuffer.Get(), m_Instances.Get(), m_Records.Get(), m_LightGrid.Get(), m_Constants.Get() })
 			collect(buffer);
 		collect(m_TopLevel);
 	}
@@ -159,6 +167,8 @@ namespace Strata
 		m_WaitingMeshes.clear();
 		m_MaterialQueue.clear();
 		m_WaitingMaterials.clear();
+		m_SkinnedMeshes.clear();
+		m_Characters.Reset();
 		m_KeptMeshes.clear();
 		m_KeptMaterials.clear();
 		m_TextureUsesChanged = true;
@@ -170,6 +180,11 @@ namespace Strata
 		m_MeshSlotsVersion = c_NeverCompared;
 		m_MaterialSlotsVersion = c_NeverCompared;
 		m_Stats.Meshes = 0;
+		m_Stats.TexturesWaiting = 0;
+		m_Stats.GlassMaterials = 0;
+		m_Stats.BlendedMaterials = 0;
+		m_Stats.CoatedMaterials = 0;
+		m_Stats.OccludedMaterials = 0;
 	}
 
 	void RayTracingScene::MarkMeshesDirty(uint32_t first, uint32_t end)
@@ -177,6 +192,17 @@ namespace Strata
 		const bool dirty = m_DirtyMeshFirst < m_DirtyMeshEnd;
 		m_DirtyMeshFirst = dirty ? std::min(m_DirtyMeshFirst, first) : first;
 		m_DirtyMeshEnd = dirty ? std::max(m_DirtyMeshEnd, end) : end;
+	}
+
+	RaySceneSettings RaySceneSettings::Merge(const RaySceneSettings& first, const RaySceneSettings& second)
+	{
+		RaySceneSettings merged;
+		// 0 is no limit: the farthest reach.
+		merged.Reach = first.Reach > 0.0f && second.Reach > 0.0f ? std::max(first.Reach, second.Reach) : 0.0f;
+		merged.MinAngle = std::min(first.MinAngle, second.MinAngle);
+		merged.LevelError = std::min(first.LevelError, second.LevelError);
+		merged.TextureDetail = std::max(first.TextureDetail, second.TextureDetail);
+		return merged;
 	}
 
 	int32_t RayTracingScene::GetMeshLevel(uint32_t slot) const
@@ -250,6 +276,7 @@ namespace Strata
 	bool RayTracingScene::EnsureBuffers(const Frame& frame, std::string& outError)
 	{
 		if (!EnsureBuffer(m_RayMeshBuffer, m_RayMeshes.size(), sizeof(RenderData::RayMesh), "RayMeshes", false, outError)
+			|| !EnsureBuffer(m_RayCharacterBuffer, RayTracingCharacters::c_MaxCharacters, sizeof(RenderData::RayCharacter), "RayCharacters", false, outError)
 			|| !EnsureBuffer(m_Instances, frame.Scene->GetProxyCapacity(), sizeof(nvrhi::rt::InstanceDesc), "RayInstances", true, outError)
 			|| !EnsureBuffer(m_Records, frame.SceneGPU->GetInstanceCapacity(), sizeof(RenderData::RayRecord), "RayRecords", false, outError)
 			|| !EnsureBuffer(m_LightGrid, c_LightGridWords, sizeof(uint32_t), "RayLightGrid", false, outError))
@@ -322,6 +349,7 @@ namespace Strata
 		if (m_RayMeshes[slot] != entry)
 		{
 			m_RayMeshes[slot] = entry;
+			m_GeometryVersion++;
 			MarkMeshesDirty(slot, slot + 1);
 		}
 	}
@@ -334,6 +362,7 @@ namespace Strata
 		MeshState forgotten;
 		forgotten.Queued = state.Queued;
 		forgotten.Listed = state.Listed;
+		forgotten.SkinnedListed = state.SkinnedListed;
 		state = forgotten;
 		m_KeptMeshes[slot] = UUID::Null();
 		m_UVDensities[slot] = 0.0f;
@@ -379,10 +408,19 @@ namespace Strata
 		const bool chosen = state.Geometry != 0 && state.Scale == scale && state.LevelError == settings.LevelError;
 		state.Scale = scale;
 		state.LevelError = settings.LevelError;
-		if (!mesh || !mesh->GetGeometry() || mesh->IsSkinned())
+		if (!mesh || !mesh->GetGeometry())
 		{
-			// Not uploaded yet, or not in the ray tracing scene at all.
-			SetMet(slot, 0, 0, mesh ? !mesh->GetGeometry() : IsComing(frame.Manager, handle));
+			SetMet(slot, 0, 0, mesh ? true : IsComing(frame.Manager, handle));
+			return;
+		}
+		if (mesh->IsSkinned())
+		{
+			// Its proxies are met one by one, in their poses.
+			SetMet(slot, 0, 0, false);
+			m_UVDensities[slot] = GetUVDensity(*mesh);
+			state.Skinned = true;
+			if (!std::exchange(state.SkinnedListed, true))
+				m_SkinnedMeshes.push_back(slot);
 			return;
 		}
 		if (state.Geometry != mesh->GetGeometryHandle())
@@ -448,12 +486,12 @@ namespace Strata
 	void RayTracingScene::UpdateMeshes(nvrhi::ICommandList* commandList, const Frame& frame, const RaySceneSettings& settings)
 	{
 		MeshAccelerationStructures* structures = Renderer::GetMeshAccelerationStructures();
-		const AccelerationStructures* built = Renderer::GetAccelerationStructures();
+		AccelerationStructures* built = Renderer::GetAccelerationStructures();
 		const uint32_t slots = std::min(static_cast<uint32_t>(m_Meshes.size()), frame.Scene->GetMeshSlotCapacity());
 		m_Stats.MeshesChecked = 0;
 		if (structures && built)
 		{
-			structures->MarkInUse();
+			built->MarkInUse();
 			// Structures were built, moved or went: every address is read again at once, which looks nothing up.
 			if (m_StructuresVersion != built->GetVersion())
 			{
@@ -523,11 +561,35 @@ namespace Strata
 		MaterialState& state = m_Materials[slot];
 		m_MaterialsWaiting -= state.Waiting ? 1 : 0;
 		m_TextureUsesChanged = m_TextureUsesChanged || !state.Textures.empty();
+		m_WaitingTexturesChanged = m_WaitingTexturesChanged || !state.WaitingTextures.empty();
+		CountMaterialKinds(state, -1);
 		MaterialState forgotten;
 		forgotten.Queued = state.Queued;
 		forgotten.Listed = state.Listed;
 		state = std::move(forgotten);
 		m_KeptMaterials[slot] = UUID::Null();
+	}
+
+	void RayTracingScene::CountMaterialKinds(const MaterialState& state, int32_t sign)
+	{
+		const uint32_t step = static_cast<uint32_t>(sign);
+		m_Stats.GlassMaterials += state.Glass ? step : 0u;
+		m_Stats.BlendedMaterials += state.Blended ? step : 0u;
+		m_Stats.CoatedMaterials += state.Coated ? step : 0u;
+		m_Stats.OccludedMaterials += state.Occluded ? step : 0u;
+	}
+
+	void RayTracingScene::CountWaitingTextures()
+	{
+		if (!m_WaitingTexturesChanged)
+			return;
+		m_WaitingTexturesChanged = false;
+		m_WaitingTextures.clear();
+		for (const uint32_t slot : m_WaitingMaterials)
+			m_WaitingTextures.insert(m_WaitingTextures.end(), m_Materials[slot].WaitingTextures.begin(), m_Materials[slot].WaitingTextures.end());
+		std::sort(m_WaitingTextures.begin(), m_WaitingTextures.end());
+		const auto distinct = std::unique(m_WaitingTextures.begin(), m_WaitingTextures.end());
+		m_Stats.TexturesWaiting = static_cast<uint32_t>(distinct - m_WaitingTextures.begin());
 	}
 
 	void RayTracingScene::LookUpMaterial(const Frame& frame, uint32_t slot)
@@ -546,10 +608,23 @@ namespace Strata
 		m_KeptMaterials[slot] = material ? handle : UUID::Null();
 		bool waiting = !material && IsComing(frame.Manager, handle);
 		std::vector<MaterialTexture> textures;
+		std::vector<AssetHandle> waitingTextures;
+		CountMaterialKinds(state, -1);
+		state.Glass = false;
+		state.Blended = false;
+		state.Coated = false;
+		state.Occluded = false;
 		if (material)
 		{
 			const MaterialProperties& properties = material->GetProperties();
-			const bool boxProjected = (frame.SceneGPU->GetMaterialFlags(slot) & RenderData::c_CullMaterialBoxProjected) != 0;
+			const uint32_t flags = frame.SceneGPU->GetMaterialFlags(slot);
+			const bool boxProjected = (flags & RenderData::c_CullMaterialBoxProjected) != 0;
+			const bool transmissive = (flags & RenderData::c_CullMaterialTransmissive) != 0;
+			// Metal lets no light through: a scanned lantern's brass that says it transmits is no glass.
+			state.Glass = transmissive && (properties.Metallic < 1.0f || properties.MetallicMap.IsValid());
+			state.Blended = !transmissive && (flags & RenderData::c_CullMaterialTransparent) != 0;
+			state.Coated = properties.Clearcoat > 0.0f;
+			state.Occluded = !properties.Unlit && properties.OcclusionMap.IsValid() && properties.OcclusionStrength > 0.0f;
 			const float uvScale = std::max(std::abs(properties.UVTiling.x), std::abs(properties.UVTiling.y));
 			m_TextureUsesChanged = m_TextureUsesChanged || state.BoxProjected != boxProjected || state.UVScale != uvScale;
 			state.BoxProjected = boxProjected;
@@ -562,12 +637,16 @@ namespace Strata
 					continue;
 				if (const Ref<Texture> texture = frame.Assets->Resolve<Texture>(maps[index], AssetPriority::Low))
 					textures.push_back({ maps[index], std::max(texture->GetWidth(), texture->GetHeight()), texture->GetMipCount() });
-				else
-					waiting = waiting || IsComing(frame.Manager, maps[index]);
+				else if (IsComing(frame.Manager, maps[index]))
+					waitingTextures.push_back(maps[index]);
 			}
 		}
 		m_TextureUsesChanged = m_TextureUsesChanged || state.Textures != textures;
 		state.Textures = std::move(textures);
+		CountMaterialKinds(state, 1);
+		waiting = waiting || !waitingTextures.empty();
+		m_WaitingTexturesChanged = m_WaitingTexturesChanged || state.WaitingTextures != waitingTextures;
+		state.WaitingTextures = std::move(waitingTextures);
 		m_MaterialsWaiting += (waiting ? 1u : 0u) - (state.Waiting ? 1u : 0u);
 		state.Waiting = waiting;
 		if (waiting && !state.Listed)
@@ -627,6 +706,37 @@ namespace Strata
 		// Many materials name the same ones.
 		std::sort(m_KeptTextures.begin(), m_KeptTextures.end());
 		m_KeptTextures.erase(std::unique(m_KeptTextures.begin(), m_KeptTextures.end()), m_KeptTextures.end());
+
+		m_WantedLevels.clear();
+		for (const VisibleTextureUse& use : m_TextureUses)
+			m_WantedLevels.push_back({ .Texture = use.Texture, .Wanted = TextureStreamingPolicy::ComputeWantedLevel(use.Size, use.MipCount, use.UVScale, use.UVPixels) });
+		std::sort(m_WantedLevels.begin(), m_WantedLevels.end(),
+			[](const TextureLevel& a, const TextureLevel& b) { return a.Texture != b.Texture ? a.Texture < b.Texture : a.Wanted < b.Wanted; });
+		m_WantedLevels.erase(std::unique(m_WantedLevels.begin(), m_WantedLevels.end(), [](const TextureLevel& a, const TextureLevel& b) { return a.Texture == b.Texture; }),
+			m_WantedLevels.end());
+		m_WantedLevelsChanged = true;
+	}
+
+	uint64_t RayTracingScene::FollowTextureLevels(AssetResolveCache& assets)
+	{
+		const TextureTable& table = Renderer::GetTextureTable();
+		if (m_TextureTableVersion == table.GetUploadVersion() && !m_WantedLevelsChanged)
+			return m_TextureLevelsVersion;
+		m_TextureTableVersion = table.GetUploadVersion();
+		m_WantedLevelsChanged = false;
+		for (TextureLevel& level : m_WantedLevels)
+		{
+			const Ref<Texture> texture = assets.FindResident<Texture>(level.Texture);
+			level.TableIndex = texture ? texture->GetTableIndex() : 0u;
+			level.Level = texture ? std::max(static_cast<float>(texture->GetResidentLevel()) + table.GetMinLod(level.TableIndex), static_cast<float>(level.Wanted)) : -1.0f;
+		}
+		if (!std::equal(m_WantedLevels.begin(), m_WantedLevels.end(), m_ReadLevels.begin(), m_ReadLevels.end(),
+			[](const TextureLevel& a, const TextureLevel& b) { return a.IsReadAlike(b); }))
+		{
+			m_ReadLevels = m_WantedLevels;
+			m_TextureLevelsVersion++;
+		}
+		return m_TextureLevelsVersion;
 	}
 
 	void RayTracingScene::UpdateMaterials(const Frame& frame, const RaySceneSettings& settings)
@@ -671,6 +781,7 @@ namespace Strata
 			m_WaitingMaterials.pop_back();
 		}
 		m_Stats.MaterialsWaiting = m_MaterialsWaiting + static_cast<uint32_t>(m_MaterialQueue.size());
+		CountWaitingTextures();
 		BuildTextureUses(settings, frame.ViewportHeight);
 		frame.Textures->insert(frame.Textures->end(), m_TextureUses.begin(), m_TextureUses.end());
 	}
@@ -691,6 +802,51 @@ namespace Strata
 		if (m_KeepOdd || m_KeepNewTextures)
 			frame.Manager->KeepLoadedAssets(m_KeptTextures);
 		m_KeepNewTextures = false;
+	}
+
+	bool RayTracingScene::UpdateCharacters(nvrhi::ICommandList* commandList, const Frame& frame, const RaySceneSettings& settings)
+	{
+		std::erase_if(m_SkinnedMeshes, [this](uint32_t slot)
+		{
+			m_Meshes[slot].SkinnedListed = m_Meshes[slot].Skinned;
+			return !m_Meshes[slot].Skinned;
+		});
+		RayTracingCharacters::Frame characters;
+		characters.Scene = frame.Scene;
+		characters.SceneGPU = frame.SceneGPU;
+		characters.Assets = frame.Assets;
+		characters.Camera = glm::dvec3(frame.Camera->Position);
+		characters.Reach = settings.Reach;
+		characters.MinAngle = settings.MinAngle;
+		characters.LevelError = settings.LevelError;
+		characters.MeshSlots = m_SkinnedMeshes;
+		m_Characters.Prepare(characters);
+		// Stages follow each other, never one in another.
+		const bool timed = frame.Timer && m_Characters.HasWork();
+		const FrameStageID stage = timed ? frame.Timer->GetStage() : c_InvalidFrameStage;
+		if (timed)
+			frame.Timer->Next(RendererGPUStages::Get().RayCharacters);
+		const bool recorded = m_Characters.Record(commandList, *frame.SceneGPU);
+		if (timed)
+			frame.Timer->Next(stage);
+		m_Stats.Characters = m_Characters.GetStats();
+		if (!recorded)
+			return false;
+		const std::span<const RenderData::RayCharacter> entries = m_Characters.GetEntries();
+		// Which of them are met, and at which level. One that only has another place in memory is met as before.
+		const auto isMetAlike = [](const RenderData::RayCharacter& a, const RenderData::RayCharacter& b)
+		{
+			return a.Proxy == b.Proxy && a.Geometry == b.Geometry && a.Level == b.Level;
+		};
+		if (m_Characters.HasMoved() || !std::equal(entries.begin(), entries.end(), m_RayCharacters.begin(), m_RayCharacters.end(), isMetAlike))
+			m_GeometryVersion++;
+		if (!std::equal(entries.begin(), entries.end(), m_RayCharacters.begin(), m_RayCharacters.end()))
+		{
+			m_RayCharacters.assign(entries.begin(), entries.end());
+			if (!m_RayCharacters.empty())
+				commandList->writeBuffer(m_RayCharacterBuffer, m_RayCharacters.data(), m_RayCharacters.size() * sizeof(RenderData::RayCharacter));
+		}
+		return true;
 	}
 
 	bool RayTracingScene::UpdateLights(nvrhi::ICommandList* commandList, const Frame& frame)
@@ -738,7 +894,10 @@ namespace Strata
 		if (m_SceneId != scene.GetId())
 		{
 			if (m_SceneId != 0 && scene.GetCloneSource() == m_SceneId)
+			{
 				m_Usage.ContinueAs(scene); // The same slots and proxies: what is met goes on
+				m_Characters.FollowClone(scene);
+			}
 			else
 				ResetScene();
 			m_SceneId = scene.GetId();
@@ -779,7 +938,12 @@ namespace Strata
 		UpdateMeshes(commandList, frame, settings);
 		UpdateMaterials(frame, settings);
 		KeepAssets(frame);
-		m_Ready = m_Ready || (m_Usage.IsComplete() && m_Stats.MeshesWaiting == 0 && frame.SceneGPU->GetDeferredProxies() == 0);
+		if (!UpdateCharacters(commandList, frame, settings))
+		{
+			outError = "failed to create the binding set of the ray tracing scene's skinning";
+			return false;
+		}
+		m_Ready = m_Ready || (m_Usage.IsComplete() && m_Stats.MeshesWaiting == 0 && m_Stats.Characters.Waiting == 0 && frame.SceneGPU->GetDeferredProxies() == 0);
 
 		// The geometry pool's tables say where the records' triangles are; the GPU-driven path records them later in the frame.
 		const Ref<GeometryPool> pool = Renderer::GetGeometryPool();
@@ -804,6 +968,7 @@ namespace Strata
 				Item::StructuredBuffer_SRV(6, pool->GetSubmeshBuffer()),
 				Item::StructuredBuffer_SRV(7, pool->GetLODBuffer()),
 				Item::StructuredBuffer_SRV(8, m_RayMeshBuffer),
+				Item::StructuredBuffer_SRV(9, m_RayCharacterBuffer),
 				Item::StructuredBuffer_UAV(0, m_Instances),
 				Item::StructuredBuffer_UAV(1, m_Records),
 				Item::PushConstants(0, sizeof(RenderData::RayInstanceParameters))
@@ -818,10 +983,19 @@ namespace Strata
 			parameters.Reach = settings.Reach;
 			parameters.ProxyCount = proxies;
 			parameters.MeshCount = std::min(static_cast<uint32_t>(m_RayMeshes.size()), frame.SceneGPU->GetMeshSlotCount());
+			if (!Renderer::GetGraphicsDevice().GetInfo().SupportsInactiveInstances)
+			{
+				// Any mesh met will do, or else the first character: that is where the count ends without a mesh. Without either no
+				// instance has a structure, and none is lost.
+				parameters.StandIn = 0;
+				while (parameters.StandIn < parameters.MeshCount && (m_RayMeshes[parameters.StandIn].AddressLow | m_RayMeshes[parameters.StandIn].AddressHigh) == 0)
+					parameters.StandIn++;
+			}
 			parameters.ExcludeBits = frame.Filter->Exclude;
 			parameters.RequireBits = frame.Filter->Require;
 			parameters.MinAngle = settings.MinAngle;
 			parameters.InstanceCapacity = static_cast<uint32_t>(std::min<uint64_t>(frame.SceneGPU->GetInstanceCapacity(), c_InstanceNumbers));
+			parameters.CharacterCount = static_cast<uint32_t>(m_RayCharacters.size());
 			nvrhi::ComputeState state;
 			state.pipeline = m_Programs->InstancePipeline;
 			state.bindings = { m_InstanceSet };
@@ -844,7 +1018,7 @@ namespace Strata
 			return false;
 		}
 		RenderData::RaySceneConstants constants;
-		constants.Reach = glm::vec4(settings.Reach, m_LevelsMet > 0 ? settings.LevelError : 0.0f, m_LightGridBuilt ? 1.0f : 0.0f, 0.0f);
+		constants.Reach = glm::vec4(settings.Reach, m_LevelsMet > 0 || m_Characters.HasLevels() ? settings.LevelError : 0.0f, m_LightGridBuilt ? 1.0f : 0.0f, 0.0f);
 		if (m_LightGridBuilt)
 		{
 			constants.LightAnchor = glm::vec4(frame.Camera->Position - glm::vec3(m_LightGridPlace.Anchor), 0.0f);
@@ -861,8 +1035,8 @@ namespace Strata
 			Item::RawBuffer_SRV(83, pool->GetAttributeBuffer(GeometryArena::Static)),
 			Item::RawBuffer_SRV(84, pool->GetIndexBuffer()),
 			// Without lights nothing reads the records (Reach.z): any buffer of theirs will do.
-			Item::StructuredBuffer_SRV(85, m_LightGridBuilt ? frame.SceneGPU->GetLightRecordBuffer() : m_LightGrid.Get()),
-			Item::StructuredBuffer_SRV(86, m_LightGrid),
+			Item::StructuredBuffer_SRV(87, m_LightGridBuilt ? frame.SceneGPU->GetLightRecordBuffer() : m_LightGrid.Get()),
+			Item::StructuredBuffer_SRV(88, m_LightGrid),
 			Item::ConstantBuffer(4, m_Constants)
 		};
 		if (!EnsureBindingSet(m_BindingSet, desc, m_Programs->Layout))
@@ -871,7 +1045,7 @@ namespace Strata
 			return false;
 		}
 		m_Stats.Bytes = m_TopLevelBytes + m_Instances->getDesc().byteSize + m_Records->getDesc().byteSize
-			+ m_LightGrid->getDesc().byteSize + m_RayMeshBuffer->getDesc().byteSize;
+			+ m_LightGrid->getDesc().byteSize + m_RayMeshBuffer->getDesc().byteSize + m_RayCharacterBuffer->getDesc().byteSize;
 		return true;
 	}
 

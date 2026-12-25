@@ -73,6 +73,14 @@ namespace Strata
 			return sky.Source != SkyLightSource::Atmosphere ? std::string() : "The atmosphere's background is always sharp (Source is Atmosphere)";
 		}
 
+		// Only a room's walls, its box, take their light by place.
+		std::string WithoutRoomBox(const ReflectionProbeComponent& probe)
+		{
+			if (!probe.Room)
+				return "Only a room is lit by place: turn on Room";
+			return probe.BoxProjection ? std::string() : "The room is lit by place inside its box: turn on Box Projection";
+		}
+
 		// The renderer lights with the environment once there is one: the procedural sky, the atmosphere, or a map that is set.
 		std::string WithoutEnvironmentOnly(const SkyLightComponent& sky)
 		{
@@ -103,6 +111,12 @@ namespace Strata
 			if (reason.empty() && !(decal.FadeEnd > 0.0f))
 				reason = "Fade End is 0: the decal never fades with distance";
 			return reason;
+		}
+
+		// How a planar reflection lies on the surfaces in its plane, before the forward pass composes any.
+		std::string NoSurfaceShowsPlanes(const PlanarReflectionComponent&)
+		{
+			return "Being built: surfaces do not show the reflection yet";
 		}
 
 		// The options shown under another name than the stored one's.
@@ -495,7 +509,16 @@ namespace Strata
 			.Property("Intensity", &ReflectionProbeComponent::Intensity, WithTooltip(Range(0.0f, c_Unbounded, 0.01f), "Multiplies the capture's luminance"))
 			.Property("Priority", &ReflectionProbeComponent::Priority,
 				WithTooltip(Range(-1000.0f, 1000.0f, 0.1f), "Where boxes overlap the higher priority wins (then the smaller box); with more probes in "
-					"view than the renderer keeps, the strongest stay"));
+					"view than the renderer keeps, the strongest stay"))
+			.Property("Room", &ReflectionProbeComponent::Room,
+				WithTooltip({}, "Keeps outdoor haze and fog out: the sky's Aerial Perspective and the Height Fog stop at the box's faces, so a "
+					"closed room is as clear as its own air, and through its windows the view outside stays hazy. Works without a bake; bake again "
+					"after changing it, so that the capture has no haze either and each wall takes its own light (Room Light). Fit to Room turns it "
+					"on; leave it off for a probe that stands outdoors"))
+			.AssetProperty("RoomLight", &ReflectionProbeComponent::RoomLight, AssetType::Texture,
+				{ .Tooltip = "The room's light by place: how much light each part of the box gets, so that the wall across from a window is not lit "
+					"like the room's middle. Bake writes one for a probe with Room and Box Projection on" });
+		SetInactiveReasons<ReflectionProbeComponent>({ "RoomLight" }, &WithoutRoomBox);
 
 		const float sortRange = static_cast<float>(DecalComponent::c_SortOrderRange);
 		ComponentRegistry::Register<DecalComponent>("Decal")
@@ -535,6 +558,36 @@ namespace Strata
 		SetInactiveReasons<DecalComponent>({ "Size", "Opacity", "NormalFade", "EdgeFade", "AffectsColor", "AffectsNormal", "AffectsSurface",
 			"AffectsEmission", "SortOrder", "FadeEnd" }, &DecalWithMaterial);
 		ComponentRegistry::SetInactiveReason<DecalComponent>("FadeStart", &DecalFadeStart);
+
+		const float priorityRange = static_cast<float>(PlanarReflectionComponent::c_PriorityRange);
+		ComponentRegistry::Register<PlanarReflectionComponent>("PlanarReflection")
+			.DisplayName("Planar Reflection (in progress)")
+			.Category("Rendering")
+			.Description("A flat mirror: the smooth, opaque surfaces in its rectangle reflect the whole scene, also what is off the screen (a "
+				"polished wall, still water, a wet floor). It mirrors on its +Y side (the green axis); lay it on the surface. Each one in view "
+				"draws the scene once more. Being built: surfaces do not show it yet")
+			.Section("Mirror")
+			.Property("Size", &PlanarReflectionComponent::Size, { .Tooltip = "Meters along the entity's X and Z axes, times its scale: the outline "
+				"in the Scene view", .Flags = PropertyFlags::HorizontalAxes, .Min = PlanarReflectionComponent::c_MinSize, .Max = c_Unbounded, .Speed = 0.05f })
+			.Property("Thickness", &PlanarReflectionComponent::Thickness, WithTooltip(Range(0.001f, 10.0f, 0.005f), "Meters from the plane within "
+				"which surfaces take the reflection: larger lets one plane serve puddles of slightly different heights"))
+			.Property("BlendDistance", &PlanarReflectionComponent::BlendDistance, WithTooltip(Range(0.0f, c_Unbounded, 0.01f), "Meters inside the "
+				"rectangle's edges over which the reflection fades out; 0 for a framed mirror"))
+			.Section("Surface")
+			.Property("MaxRoughness", &PlanarReflectionComponent::MaxRoughness, WithTooltip(Slider(0.0f, 1.0f), "Surfaces rougher than this do not take "
+				"the reflection: they would blur it away"))
+			.Property("Distortion", &PlanarReflectionComponent::Distortion, WithTooltip(Range(0.0f, 10.0f, 0.01f), "How strongly the surfaces' normal "
+				"maps bend the reflection (ripples on water): 1 as the normals say, 0 a flat mirror"))
+			.Section("Cost")
+			.Property("Resolution", &PlanarReflectionComponent::Resolution, WithTooltip(Range(PlanarReflectionComponent::c_MinResolution,
+				PlanarReflectionComponent::c_MaxResolution, 0.01f), "Multiplies the reflection's resolution, half the view's each way: 2 is sharp and "
+				"costs most, 0.5 is enough for rough floors. The image itself is never drawn at another resolution"))
+			.Property("MaxDistance", &PlanarReflectionComponent::MaxDistance, WithTooltip(Range(0.0f, c_Unbounded, 0.5f), "Meters from the camera where "
+				"the reflection has faded out, over the last fifth; beyond it the plane costs nothing"))
+			.Property("DrawEffects", &PlanarReflectionComponent::DrawEffects, WithTooltip({}, "Particle effects (fire, smoke) show in the reflection"))
+			.Property("Priority", &PlanarReflectionComponent::Priority, WithTooltip(Range(-priorityRange, priorityRange, 0.1f), "When more planes are in "
+				"view than are drawn, the higher priority wins (then the larger on screen)"));
+		SetInactiveReasons<PlanarReflectionComponent>({ "Thickness", "BlendDistance", "MaxRoughness", "Distortion" }, &NoSurfaceShowsPlanes);
 
 		ComponentRegistry::Register<PostProcessComponent>("PostProcess")
 			.DisplayName("Post Process")

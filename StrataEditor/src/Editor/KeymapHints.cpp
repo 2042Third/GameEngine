@@ -106,6 +106,8 @@ namespace Strata
 				{ "Delete", { c_TimelineDelete } } };
 			static const Hint s_Graph[] = {
 				{ "Frame all", { c_GraphFrameAll } },
+				{ "Enter/Leave", { c_GraphEnterOrLeave } },
+				{ "Up a level", { c_GraphUpLevel } },
 				{ "Copy/Paste", { c_GraphCopy, c_GraphPaste } },
 				{ "Delete", { c_GraphDelete } } };
 			static const Hint s_Performance[] = {

@@ -1394,6 +1394,30 @@
 					"Speed": 0.10000000149011612,
 					"Tooltip": "Where boxes overlap the higher priority wins (then the smaller box); with more probes in view than the renderer keeps, the strongest stay",
 					"Type": "Int"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Room",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "Room",
+					"Speed": 0.0,
+					"Tooltip": "Keeps outdoor haze and fog out: the sky's Aerial Perspective and the Height Fog stop at the box's faces, so a closed room is as clear as its own air, and through its windows the view outside stays hazy. Works without a bake; bake again after changing it, so that the capture has no haze either and each wall takes its own light (Room Light). Fit to Room turns it on; leave it off for a probe that stands outdoors",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 6,
+					"DisplayName": "Room Light",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "RoomLight",
+					"Speed": 0.0,
+					"Tooltip": "The room's light by place: how much light each part of the box gets, so that the wall across from a window is not lit like the room's middle. Bake writes one for a probe with Room and Box Projection on",
+					"Type": "Asset"
 				}
 			]
 		},
@@ -1560,6 +1584,133 @@
 					"Speed": 0.5,
 					"Tooltip": "Meters from the camera where the decal has faded out; 0: it never fades with distance",
 					"Type": "Float"
+				}
+			]
+		},
+		{
+			"Category": "Rendering",
+			"Description": "A flat mirror: the smooth, opaque surfaces in its rectangle reflect the whole scene, also what is off the screen (a polished wall, still water, a wet floor). It mirrors on its +Y side (the green axis); lay it on the surface. Each one in view draws the scene once more. Being built: surfaces do not show it yet",
+			"DisplayName": "Planar Reflection (in progress)",
+			"Extra": false,
+			"Flags": 0,
+			"Name": "PlanarReflection",
+			"Properties": [
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Size",
+					"EnumValues": [],
+					"Flags": 256,
+					"Max": 1000000.0,
+					"Min": 0.009999999776482582,
+					"Name": "Size",
+					"Section": "Mirror",
+					"Speed": 0.05000000074505806,
+					"Tooltip": "Meters along the entity's X and Z axes, times its scale: the outline in the Scene view",
+					"Type": "Vec2"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Thickness",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 10.0,
+					"Min": 0.0010000000474974513,
+					"Name": "Thickness",
+					"Section": "Mirror",
+					"Speed": 0.004999999888241291,
+					"Tooltip": "Meters from the plane within which surfaces take the reflection: larger lets one plane serve puddles of slightly different heights",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Blend Distance",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000000.0,
+					"Min": 0.0,
+					"Name": "BlendDistance",
+					"Section": "Mirror",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "Meters inside the rectangle's edges over which the reflection fades out; 0 for a framed mirror",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Max Roughness",
+					"EnumValues": [],
+					"Flags": 16,
+					"Max": 1.0,
+					"Min": 0.0,
+					"Name": "MaxRoughness",
+					"Section": "Surface",
+					"Speed": 0.0,
+					"Tooltip": "Surfaces rougher than this do not take the reflection: they would blur it away",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Distortion",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 10.0,
+					"Min": 0.0,
+					"Name": "Distortion",
+					"Section": "Surface",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "How strongly the surfaces' normal maps bend the reflection (ripples on water): 1 as the normals say, 0 a flat mirror",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Resolution",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 2.0,
+					"Min": 0.25,
+					"Name": "Resolution",
+					"Section": "Cost",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "Multiplies the reflection's resolution, half the view's each way: 2 is sharp and costs most, 0.5 is enough for rough floors. The image itself is never drawn at another resolution",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Max Distance",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000000.0,
+					"Min": 0.0,
+					"Name": "MaxDistance",
+					"Section": "Cost",
+					"Speed": 0.5,
+					"Tooltip": "Meters from the camera where the reflection has faded out, over the last fifth; beyond it the plane costs nothing",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Draw Effects",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "DrawEffects",
+					"Section": "Cost",
+					"Speed": 0.0,
+					"Tooltip": "Particle effects (fire, smoke) show in the reflection",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Priority",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000.0,
+					"Min": -1000.0,
+					"Name": "Priority",
+					"Section": "Cost",
+					"Speed": 0.10000000149011612,
+					"Tooltip": "When more planes are in view than are drawn, the higher priority wins (then the larger on screen)",
+					"Type": "Int"
 				}
 			]
 		},
@@ -4577,6 +4728,392 @@
 			]
 		},
 		{
+			"Category": "Navigation",
+			"Description": "Where characters can walk: the navigation mesh baked from the scene's static colliders (Bake in the Inspector, or navigation.bake), which scripts find paths on. One per scene",
+			"DisplayName": "NavMesh Surface",
+			"Extra": false,
+			"Flags": 0,
+			"Name": "NavMeshSurface",
+			"Properties": [
+				{
+					"AssetFilter": 16,
+					"DisplayName": "Nav Mesh",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "NavMesh",
+					"Speed": 0.0,
+					"Tooltip": "The baked navigation mesh (.stnavmesh); the first bake creates it",
+					"Type": "Asset"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Agent Radius",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 5.0,
+					"Min": 0.05000000074505806,
+					"Name": "AgentRadius",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "Meters walls are kept from the walkable surface's edge: the widest character's radius",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Agent Height",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 10.0,
+					"Min": 0.10000000149011612,
+					"Name": "AgentHeight",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "Meters: the lowest overhang a character passes under",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Max Climb",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 5.0,
+					"Min": 0.0,
+					"Name": "MaxClimb",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "Meters: the highest step a character walks up (its controller's Step Height)",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Max Slope",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 89.0,
+					"Min": 0.0,
+					"Name": "MaxSlope",
+					"Speed": 0.10000000149011612,
+					"Tooltip": "Degrees: the steepest ground a character walks (its controller's Max Slope)",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Cell Size",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1.0,
+					"Min": 0.019999999552965164,
+					"Name": "CellSize",
+					"Speed": 0.004999999888241291,
+					"Tooltip": "Meters: the voxels' width. Half the radius keeps narrow doors open; smaller bakes slower",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Cell Height",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1.0,
+					"Min": 0.009999999776482582,
+					"Name": "CellHeight",
+					"Speed": 0.004999999888241291,
+					"Tooltip": "Meters: the voxels' height",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Tile Size",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 256.0,
+					"Min": 4.0,
+					"Name": "TileSize",
+					"Speed": 1.0,
+					"Tooltip": "Meters: the side of a tile, the unit a bake rebuilds",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Min Region Area",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 100.0,
+					"Min": 0.0,
+					"Name": "MinRegionArea",
+					"Speed": 0.10000000149011612,
+					"Tooltip": "Square meters: walkable islands smaller than this are dropped (tabletops)",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Detail Sample Distance",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 16.0,
+					"Min": 0.0,
+					"Name": "DetailSampleDistance",
+					"Speed": 0.05000000074505806,
+					"Tooltip": "Meters between the height samples of stairs and ramps; 0: none",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Detail Max Error",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 16.0,
+					"Min": 0.0,
+					"Name": "DetailMaxError",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "Meters the surface's heights may differ from the ground's",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Include Layers",
+					"EnumValues": [],
+					"Flags": 128,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "IncludeLayers",
+					"Speed": 0.0,
+					"Tooltip": "The collision layers whose static colliders count",
+					"Type": "UInt"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Use Bounds",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "UseBounds",
+					"Speed": 0.0,
+					"Tooltip": "Bakes only inside a box around the entity; otherwise every static collider counts",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Bounds Size",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000000.0,
+					"Min": 0.10000000149011612,
+					"Name": "BoundsSize",
+					"Speed": 0.10000000149011612,
+					"Tooltip": "Meters: the size of the box, along the world's axes",
+					"Type": "Vec3"
+				}
+			]
+		},
+		{
+			"Category": "Navigation",
+			"Description": "A character that walks the scene's navigation mesh (its NavMesh Surface's bake) to a destination scripts give (NavAgent::SetDestination) or after a Target entity, around walls and the other agents",
+			"DisplayName": "Nav Agent",
+			"Extra": false,
+			"Flags": 0,
+			"Name": "NavAgent",
+			"Properties": [
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Enabled",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "Enabled",
+					"Speed": 0.0,
+					"Tooltip": "A disabled agent is out of the crowd and moves nothing",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Movement",
+					"EnumValues": [
+						{
+							"DisplayName": "Auto",
+							"Name": "Auto",
+							"Value": 0
+						},
+						{
+							"DisplayName": "Character Controller",
+							"Name": "CharacterController",
+							"Value": 1
+						},
+						{
+							"DisplayName": "Transform",
+							"Name": "Transform",
+							"Value": 2
+						},
+						{
+							"DisplayName": "Manual",
+							"Name": "Manual",
+							"Value": 3
+						}
+					],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "Movement",
+					"Speed": 0.0,
+					"Tooltip": "How it moves: its Character Controller (physics walks it), its position along the mesh, or nothing (scripts read the desired velocity). Auto: the Character Controller when the entity has one",
+					"Type": "Enum"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Radius",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 5.0,
+					"Min": 0.05000000074505806,
+					"Name": "Radius",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "Meters of room it keeps from other agents",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Height",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 10.0,
+					"Min": 0.10000000149011612,
+					"Name": "Height",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "Meters",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Max Speed",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 100.0,
+					"Min": 0.0,
+					"Name": "MaxSpeed",
+					"Speed": 0.05000000074505806,
+					"Tooltip": "Meters per second",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Acceleration",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000.0,
+					"Min": 0.0,
+					"Name": "Acceleration",
+					"Speed": 0.10000000149011612,
+					"Tooltip": "Meters per second squared",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Stopping Distance",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 100.0,
+					"Min": 0.0,
+					"Name": "StoppingDistance",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "Meters from its destination at which it has arrived",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Auto Rotate",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "AutoRotate",
+					"Speed": 0.0,
+					"Tooltip": "Turns the entity toward where it walks (about the world's up axis)",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Turn Speed",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 3600.0,
+					"Min": 0.0,
+					"Name": "TurnSpeed",
+					"Speed": 1.0,
+					"Tooltip": "Degrees per second",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Target",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "Target",
+					"Speed": 0.0,
+					"Tooltip": "An entity it follows; empty: it walks to the destination scripts give",
+					"Type": "Entity"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Repath Distance",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 100.0,
+					"Min": 0.009999999776482582,
+					"Name": "RepathDistance",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "Meters the target moves before the agent plans its path anew",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Avoidance",
+					"EnumValues": [
+						{
+							"DisplayName": "None",
+							"Name": "None",
+							"Value": 0
+						},
+						{
+							"DisplayName": "Low",
+							"Name": "Low",
+							"Value": 1
+						},
+						{
+							"DisplayName": "Medium",
+							"Name": "Medium",
+							"Value": 2
+						},
+						{
+							"DisplayName": "High",
+							"Name": "High",
+							"Value": 3
+						}
+					],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "Avoidance",
+					"Speed": 0.0,
+					"Tooltip": "How carefully it steers around the agents near it (High costs the most)",
+					"Type": "Enum"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Separation Weight",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 20.0,
+					"Min": 0.0,
+					"Name": "SeparationWeight",
+					"Speed": 0.10000000149011612,
+					"Tooltip": "How hard it keeps apart from agents close to it; 0: not at all",
+					"Type": "Float"
+				}
+			]
+		},
+		{
 			"Category": "Audio",
 			"Description": "",
 			"DisplayName": "Audio Source",
@@ -5674,7 +6211,7 @@
 					"Min": 0.0,
 					"Name": "OutlineColor",
 					"Speed": 0.0,
-					"Tooltip": "",
+					"Tooltip": "Fades with the text: its alpha is multiplied by Color's",
 					"Type": "Color4"
 				},
 				{

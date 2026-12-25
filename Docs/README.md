@@ -16,8 +16,10 @@ design and links to the code that implements it.
 
 ## Manual
 
-Guides for people making games in the editor:
+Guides for people making games in the editor. A build turns them into the pages Help > Manual opens
+([The Manual](DeveloperGuide.md#the-manual)):
 
+- [Manual/README.md](Manual/README.md): the first page: a first hour, every guide, and the words the editor uses.
 - [Manual/Scripting.md](Manual/Scripting.md): starting from the First Person kit, creating, building, debugging and
   hot-reloading scripts, the Problems panel, crash reports with file and line, opening scripts in an IDE (CMake presets
   for IntelliSense) and attaching a debugger.
@@ -45,7 +47,11 @@ Guides for people making games in the editor:
 - [Manual/Audio.md](Manual/Audio.md): sound: importing clips (formats, decompressed or streamed), the Audio Source and
   its 3D falloff, the listener, music, one-shots from scripts and the players' volume.
 - [Manual/Importing.md](Manual/Importing.md): bringing glTF models in, units and axes (exporting from Blender), the size
-  warning and its Scale buttons, exporting a model again while the editor runs, and import settings.
+  warning and its Scale buttons, exporting a model again while the editor runs (and when not to: adding animations to a
+  character you did not make), and import settings.
+- [Manual/AnimateInBlender.md](Manual/AnimateInBlender.md): a character's animations made in your own Blender: from a new clip to
+  a robot that strafes, changing a clip, your own `.blend`, the script lines for aiming, and repairing a character somebody
+  exported over.
 - [Manual/Prefabs.md](Manual/Prefabs.md): making prefabs, placing instances, overrides (the prefab bar, the marks,
   Apply and Revert), how prefab changes reach instances, and unpacking.
 - [Manual/GameView.md](Manual/GameView.md): playing and testing in the editor: the Scene and Game views, resolutions,

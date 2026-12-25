@@ -175,6 +175,12 @@ far less (0.26 GiB at 1920 x 1080; [Graphics.md](Graphics.md) gives every preset
 hidden behind the Game view's tab) lets go of all of its GPU memory; it renders again when it shows. The views a
 maximized view hides keep theirs, so showing the layout again is instant.
 
+## What the picture shows
+
+The debug view chip on the toolbar chooses what a view shows: the scene as the game draws it, its light or its geometry
+alone ([Lighting.md](Lighting.md#debug-views)), or **Path Traced** (F9), a reference of how the light should be, which is
+still an early view ([Lighting.md](Lighting.md#the-path-traced-view-early)).
+
 ## For agents
 
 Commands that work through a view (`camera.get`, `camera.set`, `camera.focus`, `viewport.getSettings`,
@@ -184,4 +190,5 @@ the active view, the split and the maximized view; `editor.status {sections: ["s
 `viewRenderStats` report them. `viewport.hide`, `viewport.reveal`, `viewport.lock`, `viewport.localView` and
 `viewport.getHidden` hide, lock and isolate (`editor.status` counts the hidden and locked entities); `selection.box
 {view, rect, mode, through}` selects in a rectangle, `selection.similar {by}` what is like the selection and
-`scene.raycast {all: true}` returns everything along a ray. See `.claude/skills/strata-editor-automation/SKILL.md`.
+`scene.raycast {all: true}` returns everything along a ray. See the [editor automation
+skill](../../.claude/skills/strata-editor-automation/SKILL.md).

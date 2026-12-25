@@ -1,0 +1,492 @@
+#include <doctest/doctest.h>
+
+#include "Animation/GraphTestHarness.h"
+
+#include "Editor/AnimationGraphMovement.h"
+
+#include <Strata/Animation/ClipFacts.h>
+#include <Strata/Animation/Graph/AnimationGraphData.h>
+#include <Strata/Animation/Graph/AnimationGraphDefinition.h>
+#include <Strata/Animation/Graph/AnimationNodeRegistry.h>
+#include <Strata/Animation/Graph/BlendSpace2D.h>
+#include <Strata/Animation/Graph/ClipNode.h>
+
+#include <glm/glm.hpp>
+#include <nlohmann/json.hpp>
+#include <spdlog/fmt/fmt.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace Strata;
+using namespace Strata::Tests;
+using Json = nlohmann::json;
+
+// What animgraph.useClip decides (AnimationGraphMovement::Use), on small graphs and clips measured by hand: no project, no
+// model. EditorClipMovementTests has the command on the Third-Person sample.
+namespace
+{
+
+	// The clips by handle: a velocity over the ground (x to the character's left, z ahead) in metres per second at scale 1.
+	enum Handle : uint64_t
+	{
+		Idle = 0xE1, Walk, Run, Left, Right, Back, Stroll, Jog, Sprint, OtherWalk, Diagonal, WalkSetup, LeftSetup, Short, ShortRight, Dance, Stranger, Unmarked
+	};
+
+	class Clips
+	{
+	public:
+		Clips()
+		{
+			Add(Idle, "Idle", glm::vec2(0.0f));
+			Add(Walk, "Walk", glm::vec2(0.0f, 1.5f));
+			Add(Run, "Run", glm::vec2(0.0f, 4.0f));
+			Add(Left, "Left", glm::vec2(1.2f, 0.0f));
+			Add(Right, "Right", glm::vec2(-1.2f, 0.0f));
+			Add(Back, "Back", glm::vec2(0.0f, -1.2f));
+			Add(Stroll, "Stroll", glm::vec2(0.0f, 0.8f));
+			Add(Jog, "Jog", glm::vec2(0.0f, 2.5f));
+			Add(Sprint, "Sprint", glm::vec2(0.0f, 6.0f));
+			Add(OtherWalk, "OtherWalk", glm::vec2(0.05f, 1.7f));
+			Add(Diagonal, "Diagonal", glm::vec2(1.0f, 1.0f));
+			Add(Short, "Short", glm::vec2(0.5f, 0.0f));
+			Add(ShortRight, "ShortRight", glm::vec2(-0.5f, 0.0f));
+			Add(Dance, "Dance", glm::vec2(0.0f));
+			Add(Stranger, "Stranger", glm::vec2(0.0f, 1.0f));
+			Add(Unmarked, "Unmarked", glm::vec2(-1.0f, 0.0f));
+			m_Clips[Stranger].JointCount = 3;
+			m_Clips[Stranger].UnknownJoints = { "Fin", "Tail" };
+			m_Clips[Unmarked].SyncEvents = { c_NoAnimationID, c_NoAnimationID };
+			for (const auto& [setup, clip] : { std::pair(WalkSetup, Walk), std::pair(LeftSetup, Left) })
+			{
+				m_Clips[setup] = m_Clips[clip];
+				m_Clips[setup].Asset = UUID(setup);
+				m_Clips[setup].Setup = m_Clips[clip].Name + "Setup";
+				m_Clips[setup].Events = { "Creak", "Footstep" };
+			}
+		}
+
+		AnimationGraphMovement::Clip& Get(Handle handle) { return m_Clips.at(handle); }
+
+		AnimationGraphMovement::Request Ask(const std::vector<Handle>& clips, float scale = 1.0f)
+		{
+			AnimationGraphMovement::Request request;
+			for (const Handle clip : clips)
+				request.Clips.push_back(m_Clips.at(clip));
+			request.CharacterScale = scale;
+			request.Measure = [this](AssetHandle asset) -> std::optional<AnimationGraphMovement::Clip>
+			{
+				const auto clip = m_Clips.find(static_cast<Handle>(static_cast<uint64_t>(asset)));
+				return clip != m_Clips.end() ? std::optional(clip->second) : std::nullopt;
+			};
+			return request;
+		}
+	private:
+		void Add(Handle handle, std::string name, const glm::vec2& velocity)
+		{
+			AnimationGraphMovement::Clip clip;
+			clip.Asset = UUID(handle);
+			clip.Played = clip.Asset;
+			clip.Name = std::move(name);
+			clip.JointCount = 2;
+			if (velocity == glm::vec2(0.0f))
+			{
+				clip.Reason = "A foot never lifts";
+			}
+			else
+			{
+				clip.Facts = CreateRef<const ClipFacts>(ClipFacts { { { 0.0f, FootPhase::LeftFootDown }, { 0.25f, FootPhase::RightFootPassing },
+					{ 0.5f, FootPhase::RightFootDown }, { 0.75f, FootPhase::LeftFootPassing } }, velocity });
+				for (const char* phase : { "LeftFootDown", "RightFootPassing", "RightFootDown", "LeftFootPassing" })
+					clip.SyncEvents.push_back(MakeAnimationID(phase));
+				clip.Events = { "Footstep" };
+			}
+			m_Clips[handle] = std::move(clip);
+		}
+	private:
+		std::map<Handle, AnimationGraphMovement::Clip> m_Clips;
+	};
+
+	struct Placed
+	{
+		Handle Clip;
+		float At;
+		float Speed = 1.0f;
+	};
+
+	Json ClipJson(const std::string& id, Handle clip, float speed = 1.0f)
+	{
+		return NodeJson(id, "Clip", { { "Clip", fmt::format("{:016X}", static_cast<uint64_t>(clip)) }, { "Speed", speed } });
+	}
+
+	// A flow graph that blends clips by the parameter Speed.
+	Json BlendJson(const std::vector<Placed>& clips, const std::string& prefix = {})
+	{
+		Json nodes = Json::array({ NodeJson(prefix + "Value", "FloatParameter", { { "Parameter", "Speed" } }) });
+		Json links = { LinkJson(prefix + "Value", prefix + "Blend", "Parameter"), LinkJson(prefix + "Blend", "$Result", "Pose") };
+		Json inputs = Json::array();
+		for (size_t index = 0; index < clips.size(); index++)
+		{
+			const std::string id = fmt::format("{}Clip{}", prefix, index);
+			nodes.push_back(ClipJson(id, clips[index].Clip, clips[index].Speed));
+			links.push_back(LinkJson(id, prefix + "Blend", fmt::format("Source{}", index)));
+			inputs.push_back({ { "Value", clips[index].At } });
+		}
+		Json blend = NodeJson(prefix + "Blend", "Blend1D");
+		blend["DynamicInputs"] = inputs;
+		nodes.push_back(blend);
+		return FlowGraphJson(std::move(nodes), std::move(links));
+	}
+
+	Json PlayJson(const std::string& id, Handle clip)
+	{
+		return FlowGraphJson(Json::array({ ClipJson(id, clip) }), Json::array({ LinkJson(id, "$Result", "Pose") }));
+	}
+
+	Json StateJson(const std::string& id, Json graph)
+	{
+		return { { "Id", id }, { "Name", id }, { "Graph", std::move(graph) } };
+	}
+
+	AnimationGraphData Make(const Json& graph)
+	{
+		AnimationGraphProblem problem;
+		const Json content = { { "Parameters", Json::array({ { { "Name", "Speed" }, { "Type", "Float" } } }) }, { "Graph", graph } };
+		std::optional<AnimationGraphData> data = AnimationGraphData::FromJson(content, AnimationNodeRegistry::GetProcessRegistry(), &problem);
+		REQUIRE_MESSAGE(data, problem.ToString());
+		return *data;
+	}
+
+	AnimationGraphData MakeMachine(const std::string& entry, Json states, Json transitions = Json::array())
+	{
+		const Json machine = { { "Id", "Machine" }, { "Type", "StateMachine" },
+			{ "StateMachine", { { "EntryState", entry }, { "States", std::move(states) }, { "Transitions", std::move(transitions) } } } };
+		return Make(FlowGraphJson(Json::array({ machine }), Json::array({ LinkJson("Machine", "$Result", "Pose") })));
+	}
+
+	AnimationGraphEdit::Result Use(const AnimationGraphData& data, const AnimationGraphMovement::Request& request)
+	{
+		return AnimationGraphMovement::Use(data, AnimationNodeRegistry::GetProcessRegistry(), request);
+	}
+
+	AnimationGraphEdit::Result MustUse(const AnimationGraphData& data, const AnimationGraphMovement::Request& request)
+	{
+		AnimationGraphEdit::Result result = Use(data, request);
+		REQUIRE_MESSAGE(result.Success, result.Error);
+		REQUIRE(result.Data);
+		return result;
+	}
+
+	// Where the sources of the graph's blend by direction are, by the clip they play.
+	std::map<uint64_t, glm::vec2> GetPoints(const AnimationGraphData& data)
+	{
+		std::map<uint64_t, glm::vec2> points;
+		for (const AnimationFlowGraph& graph : data.Graphs)
+		{
+			for (const AnimationGraphNode& blend : graph.Nodes)
+			{
+				if (blend.Type != "Blend2D")
+					continue;
+				for (const AnimationGraphLink& link : graph.Links)
+				{
+					if (link.To != blend.Id || !link.Pin.starts_with("Source"))
+						continue;
+					const std::vector<PropertyValue>& at = blend.DynamicInputProperties[std::stoul(link.Pin.substr(6))];
+					const AnimationGraphNode* clip = data.FindNode(link.From);
+					REQUIRE(clip);
+					points[static_cast<uint64_t>(std::get<UUID>(clip->Properties[0]))] = glm::vec2(std::get<float>(at[0]), std::get<float>(at[1]));
+				}
+			}
+		}
+		return points;
+	}
+
+	bool HasText(const Json& texts, const std::string& text)
+	{
+		return std::any_of(texts.begin(), texts.end(), [&text](const Json& note) { return note.get<std::string>().find(text) != std::string::npos; });
+	}
+
+	// What the person should know or do, and what else changed.
+	bool HasNote(const Json& value, const std::string& text) { return HasText(value["notes"], text); }
+	bool HasDetail(const Json& value, const std::string& text) { return HasText(value["details"], text); }
+
+	const std::vector<Placed> c_Locomotion = { { Idle, 0.0f }, { Walk, 1.5f }, { Run, 4.0f } };
+
+	void CheckPoint(const std::map<uint64_t, glm::vec2>& points, Handle clip, const glm::vec2& expected)
+	{
+		CAPTURE(clip);
+		REQUIRE(points.contains(clip));
+		CAPTURE(points.at(clip).x);
+		CAPTURE(points.at(clip).y);
+		CHECK(glm::length(points.at(clip) - expected) < 0.01f);
+	}
+
+}
+
+TEST_SUITE("Editor.Animation.Movement")
+{
+	TEST_CASE("Clips go where they step at the walk's pace, at most twice their own, and the notes tell what is missing")
+	{
+		Clips clips;
+		const AnimationGraphData graph = MakeMachine("Move", Json::array({ StateJson("Move", BlendJson(c_Locomotion)) }));
+		const AnimationGraphEdit::Result result = MustUse(graph, clips.Ask({ Left, Short }));
+		INFO(result.Value.dump(1, '\t'));
+		// Both go left, one at less than half the other's pace: neither takes the other's place.
+		const std::map<uint64_t, glm::vec2> points = GetPoints(*result.Data);
+		CHECK(points.size() == 5);
+		CheckPoint(points, Idle, glm::vec2(0.0f));
+		CheckPoint(points, Walk, glm::vec2(0.0f, 1.5f));
+		CheckPoint(points, Run, glm::vec2(0.0f, 4.0f));
+		CheckPoint(points, Left, glm::vec2(-1.5f, 0.0f));
+		CheckPoint(points, Short, glm::vec2(-0.5f * 1.5f / 1.2f, 0.0f)); // At the rate of the other
+		CHECK(HasNote(result.Value, "Nothing steps to the right and back yet"));
+		CHECK(HasNote(result.Value, "(for the other side the mirror image of a clip will do)"));
+		CHECK(result.Value["script"].get<std::string>().find("always turns it to where it walks, 'Left' and 'Short' never show") != std::string::npos);
+		CHECK(result.Value["reached"] == true);
+		CHECK(AnimationGraphMovement::StepsAside(*result.Data));
+		CHECK_FALSE(AnimationGraphMovement::StepsAside(graph));
+		// The slowest of them says how fast the character may go aside, and nothing steps where no clip does.
+		CHECK(AnimationGraphMovement::FindAsideReach(*result.Data) == doctest::Approx(0.5f * 1.5f / 1.2f).epsilon(0.01)); // Kept in hundredths
+		CHECK(AnimationGraphMovement::FindAsideReach(graph) == 0.0f);
+		CHECK(AnimationGraphMovement::FindSteps(*result.Data).size() == 4); // All but Idle
+		CHECK(AnimationGraphMovement::StepsToward(*result.Data, glm::vec2(-1.0f, 0.1f)));
+		CHECK_FALSE(AnimationGraphMovement::StepsToward(*result.Data, glm::vec2(1.0f, 0.0f)));
+
+		// A script that does its part, and clips that need none of it.
+		AnimationGraphMovement::Request strafing = clips.Ask({ Left });
+		strafing.Strafes = true;
+		CHECK(MustUse(graph, strafing).Value["script"] == "In the game 'Left' shows while Aim is held (Gameplay/Aim)");
+		CHECK_FALSE(MustUse(graph, clips.Ask({ OtherWalk })).Value.contains("script"));
+
+		// The first of its direction with too short a stride for the walk's pace.
+		const AnimationGraphEdit::Result slow = MustUse(graph, clips.Ask({ Short, Right, Back }));
+		CheckPoint(GetPoints(*slow.Data), Short, glm::vec2(-1.0f, 0.0f));
+		CHECK(HasNote(slow.Value, "The stride of 'Short' covers 1.00 m a second at twice its own pace"));
+		CHECK_FALSE(HasNote(slow.Value, "Nothing steps"));
+	}
+
+	TEST_CASE("Of one direction every clip keeps the place its own pace gives it, and one of the same pace takes the other's")
+	{
+		Clips clips;
+		const AnimationGraphData graph = MakeMachine("Move", Json::array({ StateJson("Move", BlendJson({ { Idle, 0.0f }, { Walk, 3.0f, 2.0f }, { Run, 5.0f, 1.25f } })) }));
+		// Between the walk (1.5 at 3) and the run (4 at 5), below and above them.
+		const AnimationGraphEdit::Result result = MustUse(graph, clips.Ask({ Jog, Stroll, Sprint }));
+		INFO(result.Value.dump(1, '\t'));
+		const std::map<uint64_t, glm::vec2> points = GetPoints(*result.Data);
+		CHECK(points.size() == 6);
+		CheckPoint(points, Jog, glm::vec2(0.0f, 3.8f));
+		CheckPoint(points, Stroll, glm::vec2(0.0f, 1.6f));
+		CheckPoint(points, Sprint, glm::vec2(0.0f, 7.5f));
+
+		const AnimationGraphEdit::Result other = MustUse(graph, clips.Ask({ OtherWalk }));
+		const std::map<uint64_t, glm::vec2> replaced = GetPoints(*other.Data);
+		CHECK_FALSE(replaced.contains(Walk));
+		CheckPoint(replaced, OtherWalk, glm::vec2(0.0f, 3.0f));
+		CHECK(other.Value["clips"][0]["replaces"] == "Walk");
+		CHECK(HasDetail(other.Value, "'OtherWalk' plays in place of 'Walk'"));
+		CHECK_FALSE(HasNote(other.Value, "does not raise"));
+
+		// A diagonal clip is a direction of its own.
+		const std::map<uint64_t, glm::vec2> diagonal = GetPoints(*MustUse(graph, clips.Ask({ Diagonal, Left })).Data);
+		CHECK(diagonal.size() == 5);
+		CHECK(diagonal.at(Diagonal).x == doctest::Approx(-diagonal.at(Diagonal).y));
+
+		CHECK(Use(graph, clips.Ask({ Walk })).Error == "The state 'Move' already moves with 'Walk'");
+		CHECK(Use(graph, clips.Ask({ Jog, Walk })).Error == "The state 'Move' already moves with 'Walk'");
+		clips.Get(OtherWalk).Facts = clips.Get(Left).Facts;
+		CHECK(Use(graph, clips.Ask({ Left, OtherWalk })).Error == "'Left' and 'OtherWalk' step the same way: use one of them");
+	}
+
+	TEST_CASE("To the side and back a clip of any pace takes the place of the one that steps there, unless both are to stay")
+	{
+		Clips clips;
+		const AnimationGraphData graph = MakeMachine("Move", Json::array({ StateJson("Move", BlendJson(c_Locomotion)) }));
+		const AnimationGraphData sides = *MustUse(graph, clips.Ask({ Short, Right })).Data;
+		// Its own stride says where it goes, not the place of the clip before.
+		const AnimationGraphEdit::Result better = MustUse(sides, clips.Ask({ Left }));
+		const std::map<uint64_t, glm::vec2> points = GetPoints(*better.Data);
+		CHECK(points.size() == 5);
+		CHECK_FALSE(points.contains(Short));
+		CheckPoint(points, Left, glm::vec2(-1.5f, 0.0f));
+		CheckPoint(points, Right, glm::vec2(1.5f, 0.0f));
+		CHECK(better.Value["clips"][0]["replaces"] == "Short");
+		CHECK(HasDetail(better.Value, "'Left' plays in place of 'Short'"));
+		// The other way round it goes no further than twice its pace, and says so.
+		const AnimationGraphEdit::Result slower = MustUse(*better.Data, clips.Ask({ Short }));
+		CheckPoint(GetPoints(*slower.Data), Short, glm::vec2(-1.0f, 0.0f));
+		CHECK(HasNote(slower.Value, "The stride of 'Short' covers 1.00 m a second at twice its own pace"));
+
+		// What holds for a clip and its mirror image is said once.
+		const AnimationGraphEdit::Result pair = MustUse(*better.Data, clips.Ask({ Short, ShortRight }));
+		CHECK(HasDetail(pair.Value, "'Short' and 'ShortRight' play in place of 'Left' and 'Right', which step the same way"));
+		CHECK(HasNote(pair.Value, "The strides of 'Short' and 'ShortRight' cover 1.00 m a second at twice their own pace"));
+		CHECK_FALSE(HasNote(pair.Value, "The stride of"));
+
+		AnimationGraphMovement::Request request = clips.Ask({ Short });
+		request.Beside = true;
+		const std::map<uint64_t, glm::vec2> both = GetPoints(*MustUse(*better.Data, request).Data);
+		CHECK(both.size() == 6);
+		CheckPoint(both, Left, glm::vec2(-1.5f, 0.0f));
+		CHECK(both.contains(Short));
+	}
+
+	TEST_CASE("A clip setup takes the place of its clip, a bare clip not that of its setup, and lost events are told")
+	{
+		Clips clips;
+		const AnimationGraphData bare = MakeMachine("Move", Json::array({ StateJson("Move", BlendJson(c_Locomotion)) }));
+		const AnimationGraphEdit::Result result = MustUse(bare, clips.Ask({ WalkSetup }));
+		const std::map<uint64_t, glm::vec2> points = GetPoints(*result.Data);
+		CHECK(points.size() == 3);
+		CheckPoint(points, WalkSetup, glm::vec2(0.0f, 1.5f));
+		CHECK(HasDetail(result.Value, "'Walk' plays through its clip setup 'WalkSetup' now"));
+
+		const AnimationGraphData setup = MakeMachine("Move", Json::array({ StateJson("Move", BlendJson({ { Idle, 0.0f }, { WalkSetup, 1.5f }, { Run, 4.0f } })) }));
+		CHECK(Use(setup, clips.Ask({ Walk })).Error == "The state 'Move' already moves with 'Walk' (through 'WalkSetup')");
+		const AnimationGraphEdit::Result other = MustUse(setup, clips.Ask({ OtherWalk }));
+		CHECK(HasNote(other.Value, "'OtherWalk' does not raise Creak, as 'WalkSetup' did"));
+	}
+
+	TEST_CASE("A blend from 0 to 1 becomes one in metres per second, and without a character its own speeds tell the size")
+	{
+		Clips clips;
+		// The usual hand-made form: 0 stands, 0.5 walks, 1 runs. A character half as tall covers half the ground.
+		const AnimationGraphData unit = MakeMachine("Move", Json::array({ StateJson("Move", BlendJson({ { Idle, 0.0f }, { Walk, 0.2f }, { Run, 0.5f } })) }));
+		const AnimationGraphEdit::Result result = MustUse(unit, clips.Ask({ Left }, 2.0f));
+		CHECK(HasDetail(result.Value, "were not metres per second"));
+		CheckPoint(GetPoints(*result.Data), Walk, glm::vec2(0.0f, 3.0f));
+		CheckPoint(GetPoints(*result.Data), Run, glm::vec2(0.0f, 8.0f));
+		CheckPoint(GetPoints(*result.Data), Left, glm::vec2(-3.0f, 0.0f));
+
+		// The walk at 0.75 covers 0.75 of its stride's 1.5: this character is half as tall.
+		const AnimationGraphData small = MakeMachine("Move", Json::array({ StateJson("Move", BlendJson({ { Idle, 0.0f }, { Walk, 0.75f }, { Run, 2.0f } })) }));
+		const AnimationGraphEdit::Result unknown = MustUse(small, clips.Ask({ Left }, 0.0f));
+		CHECK_FALSE(HasNote(unknown.Value, "size is not known"));
+		CheckPoint(GetPoints(*unknown.Data), Left, glm::vec2(-0.75f, 0.0f));
+		CHECK(unknown.Value["clips"][0]["playingSpeed"].get<float>() == doctest::Approx(1.25f));
+	}
+
+	TEST_CASE("The clips join the state asked for, else the machine's entry state, else a root graph that blends by itself")
+	{
+		Clips clips;
+		const Json states = Json::array({ StateJson("Sneak", BlendJson({ { Idle, 0.0f }, { Stroll, 0.8f } }, "Sneak")), StateJson("Move", BlendJson(c_Locomotion)) });
+		const AnimationGraphData graph = MakeMachine("Move", states);
+		CHECK(MustUse(graph, clips.Ask({ Left })).Value["state"] == "Move");
+		AnimationGraphMovement::Request request = clips.Ask({ Left });
+		request.State = "Sneak";
+		const AnimationGraphEdit::Result sneaking = MustUse(graph, request);
+		CHECK(sneaking.Value["state"] == "Sneak");
+		CHECK(sneaking.Value["reached"] == false); // No transition leads there
+		CheckPoint(GetPoints(*sneaking.Data), Left, glm::vec2(-0.8f, 0.0f));
+
+		const AnimationGraphEdit::Result root = MustUse(Make(BlendJson(c_Locomotion)), clips.Ask({ Left }));
+		CHECK(root.Value["state"] == "");
+		CHECK(root.Value["added"] == true);
+		CHECK(root.Value["reached"] == true);
+		CHECK(root.Data->StateMachines.empty());
+		CHECK(Use(*root.Data, clips.Ask({ Left })).Error == "The graph already moves with 'Left'");
+	}
+
+	TEST_CASE("Clips a graph has no place for get one state, which every later clip joins, and it says when nothing leads there")
+	{
+		Clips clips;
+		AnimationGraphData graph = MakeMachine("Dance", Json::array({ StateJson("Dance", PlayJson("DanceClip", Dance)) }));
+		const AnimationGraphData untouched = graph;
+		for (const Handle clip : { Left, Right, Walk })
+		{
+			const AnimationGraphEdit::Result result = MustUse(graph, clips.Ask({ clip }));
+			CHECK(result.Value["state"] == "Moving");
+			CHECK(result.Value["added"] == (clip != Left));
+			CHECK(result.Value["reached"] == false);
+			CHECK(result.Value["parameters"] == Json({ { "side", "Side" }, { "forward", "Forward" } }));
+			graph = *result.Data;
+		}
+		REQUIRE(graph.StateMachines.size() == 1);
+		CHECK(graph.StateMachines[0].States.size() == 2);
+		CHECK(graph.StateMachines[0].States[0] == untouched.StateMachines[0].States[0]);
+		CHECK(GetPoints(graph).size() == 3);
+		AnimationGraphProblem problem;
+		CHECK_MESSAGE(AnimationGraphDefinition::Compile(graph, AnimationNodeRegistry::GetProcessRegistry(), &problem), problem.ToString());
+
+		// Nothing in the graph yet: the state is its machine's entry.
+		const AnimationGraphEdit::Result fresh = MustUse(Make(FlowGraphJson(Json::array(), Json::array())), clips.Ask({ Left }, 0.0f));
+		CHECK(fresh.Value["reached"] == true);
+		CHECK(HasNote(fresh.Value, "size is not known"));
+		// A pose of its own keeps its place in the graph.
+		const AnimationGraphEdit::Result posed = MustUse(Make(PlayJson("DanceClip", Dance)), clips.Ask({ Left }));
+		CHECK(posed.Value["reached"] == false);
+		CHECK(HasNote(posed.Value, "The graph already has a pose"));
+	}
+
+	TEST_CASE("Every clip starts on the foot the walk starts on, whichever that is")
+	{
+		Clips clips;
+		std::vector<AnimationID>& walk = clips.Get(Walk).SyncEvents;
+		std::rotate(walk.begin(), walk.begin() + 2, walk.end()); // It starts on the right foot
+		const AnimationGraphData graph = MakeMachine("Move", Json::array({ StateJson("Move", BlendJson(c_Locomotion)) }));
+		const AnimationGraphEdit::Result result = MustUse(graph, clips.Ask({ Left, Unmarked }));
+		const AnimationGraphNode* left = result.Data->FindNode(result.Value["clips"][0]["node"].get<std::string>());
+		REQUIRE(left);
+		CHECK(std::get<int32_t>(left->Properties[ClipNode::c_StartSyncEventOffsetProperty]) == 2);
+		CHECK(HasNote(result.Value, "The feet of 'Unmarked' do not keep step with the other clips"));
+		CHECK_FALSE(HasNote(result.Value, "The feet of 'Left'"));
+	}
+
+	TEST_CASE("What a person set in a blend by direction stays, and so do the nodes of a graph with comments")
+	{
+		Clips clips;
+		Json move = BlendJson(c_Locomotion);
+		move["Comments"] = Json::array({ { { "Id", "Note" }, { "Text", "Walks" }, { "Position", { 0.0, 0.0 } }, { "Size", { 100.0, 100.0 } } } });
+		move["Nodes"][1]["Position"] = { -777.0, 55.0 };
+		AnimationGraphData graph = *MustUse(MakeMachine("Move", Json::array({ StateJson("Move", move) })), clips.Ask({ Left })).Data;
+		const auto find = [&graph](const std::string& id) { return const_cast<AnimationGraphNode*>(graph.FindNode(id)); };
+		REQUIRE(find("Clip0"));
+		CHECK(find("Clip0")->Position == glm::vec2(-777.0f, 55.0f));
+		// The run's rate set by hand, off its place on purpose, and the walk's back to Speed.
+		find("Clip2")->Properties[ClipNode::c_MatchGroundSpeedProperty] = 6.0f;
+		find("Clip1")->Properties[ClipNode::c_MatchGroundSpeedProperty] = 0.0f;
+		graph = *MustUse(graph, clips.Ask({ Right })).Data;
+		CHECK(std::get<float>(find("Clip2")->Properties[ClipNode::c_MatchGroundSpeedProperty]) == 6.0f);
+		CHECK(std::get<float>(find("Clip1")->Properties[ClipNode::c_MatchGroundSpeedProperty]) == 0.0f);
+
+		// A rate set by hand that its stride does not bear out changes when the blend becomes one by direction, and that is told.
+		const AnimationGraphEdit::Result faster = MustUse(MakeMachine("Move", Json::array({ StateJson("Move", BlendJson({ { Idle, 0.0f }, { Walk, 1.5f }, { Run, 4.4f } })) })), clips.Ask({ Left }));
+		CHECK(HasDetail(faster.Value, "'Run' plays at 1.10 times its own speed now, not at 1.00"));
+		CHECK_FALSE(HasDetail(faster.Value, "'Walk' plays at"));
+	}
+
+	TEST_CASE("Clips that cannot be used are refused with the reason")
+	{
+		Clips clips;
+		const AnimationGraphData graph = MakeMachine("Move", Json::array({ StateJson("Move", BlendJson(c_Locomotion)) }));
+		CHECK(Use(graph, clips.Ask({ Dance })).Error == "'Dance' has no steps to move with. A foot never lifts");
+		CHECK(Use(graph, clips.Ask({ Stranger })).Error == "'Stranger' is for another model: it moves Fin and Tail, which the character does not have");
+		CHECK(Use(graph, clips.Ask({})).Error == "Name at least one clip");
+		// A joint of three that the character lacks: the rest plays.
+		clips.Get(Stranger).UnknownJoints = { "Tail" };
+		CHECK(HasNote(MustUse(graph, clips.Ask({ Stranger })).Value, "'Stranger' also moves Tail, which the character does not have"));
+
+		// As many clips as a blend takes, each a way of its own: no more.
+		std::vector<Placed> many = { { Idle, 0.0f } };
+		AnimationGraphMovement::Request request = clips.Ask({});
+		for (uint32_t index = 0; index < BlendSpaceTriangulation::c_MaxPoints; index++)
+		{
+			AnimationGraphMovement::Clip clip = clips.Get(Left);
+			clip.Asset = UUID(0x1000 + index);
+			clip.Played = clip.Asset;
+			clip.Name = fmt::format("Way{}", index);
+			// Every 30 degrees, at three paces.
+			const float angle = glm::radians(static_cast<float>(index % 12) * 30.0f);
+			ClipFacts facts = *clip.Facts;
+			facts.GroundVelocity = glm::vec2(std::sin(angle), std::cos(angle)) * static_cast<float>(1 + 2 * (index / 12));
+			clip.Facts = CreateRef<const ClipFacts>(std::move(facts));
+			request.Clips.push_back(std::move(clip));
+		}
+		CHECK(Use(graph, request).Error == "The blend has no room for more clips");
+	}
+}

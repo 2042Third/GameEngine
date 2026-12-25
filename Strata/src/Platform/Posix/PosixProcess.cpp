@@ -5,11 +5,15 @@
 #include <csignal>
 #include <cstring>
 #include <fcntl.h>
+#include <map>
 #include <poll.h>
 #include <pthread.h>
 #include <spawn.h>
+#include <string>
+#include <string_view>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <vector>
 
 #if defined(ST_PLATFORM_MACOS)
 	#include <crt_externs.h>
@@ -105,6 +109,18 @@ namespace Strata
 			return false;
 		}
 
+		// The child's own variables as the system takes them ("NAME=value"), by name.
+		std::map<std::string, std::string> variables;
+		for (const auto& [name, value] : specification.Environment)
+		{
+			if (name.empty() || name.find_first_of(std::string_view("=\0", 2)) != std::string::npos || value.find('\0') != std::string::npos)
+			{
+				m_LastError = fmt::format("'{}' cannot be the name of an environment variable, or its value holds a null character", name);
+				return false;
+			}
+			variables.insert_or_assign(name, name + "=" + value);
+		}
+
 		int outputPipe[2] = { -1, -1 };
 		int errorPipe[2] = { -1, -1 };
 		int inputPipe[2] = { -1, -1 };
@@ -170,8 +186,23 @@ namespace Strata
 			argv.push_back(argument.data());
 		argv.push_back(nullptr);
 
+		// Without variables of its own the child gets this process's environment as it is.
+		std::vector<char*> environment;
+		if (!variables.empty())
+		{
+			for (char** entry = ST_ENVIRON; entry && *entry; entry++)
+			{
+				const std::string_view text(*entry);
+				if (!variables.contains(std::string(text.substr(0, text.find('=')))))
+					environment.push_back(*entry);
+			}
+			for (auto& [name, entry] : variables)
+				environment.push_back(entry.data());
+			environment.push_back(nullptr);
+		}
+
 		pid_t pid = -1;
-		const int result = posix_spawnp(&pid, executable.c_str(), &actions, &attributes, argv.data(), ST_ENVIRON);
+		const int result = posix_spawnp(&pid, executable.c_str(), &actions, &attributes, argv.data(), environment.empty() ? ST_ENVIRON : environment.data());
 
 		posix_spawn_file_actions_destroy(&actions);
 		posix_spawnattr_destroy(&attributes);

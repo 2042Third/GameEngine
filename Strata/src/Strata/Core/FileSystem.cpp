@@ -2,6 +2,7 @@
 #include "Strata/Core/FileSystem.h"
 
 #include "Strata/Core/CaseOnlyRename.h"
+#include "Strata/Core/StringUtils.h"
 
 #include <algorithm>
 #include <atomic>
@@ -356,6 +357,20 @@ namespace Strata
 	{
 		const std::u8string text = path.generic_u8string();
 		return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+	}
+
+	bool FileSystem::IsReservedDeviceName(std::string_view name)
+	{
+		std::string_view stem = name.substr(0, name.find('.'));
+		while (stem.ends_with(' ')) // Windows leaves them out
+			stem.remove_suffix(1);
+		for (const char* device : { "CON", "PRN", "AUX", "NUL" })
+		{
+			if (StringUtils::EqualsIgnoreCase(stem, device))
+				return true;
+		}
+		return stem.size() == 4 && stem[3] >= '0' && stem[3] <= '9'
+			&& (StringUtils::EqualsIgnoreCase(stem.substr(0, 3), "COM") || StringUtils::EqualsIgnoreCase(stem.substr(0, 3), "LPT"));
 	}
 
 	std::filesystem::path FileSystem::RemoveTrailingSeparators(std::filesystem::path path)

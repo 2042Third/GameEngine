@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Strata/Asset/AssetTypes.h>
+#include <Strata/Core/UUID.h>
 
 #include <chrono>
 #include <cstddef>
@@ -8,6 +9,7 @@
 #include <deque>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Strata
 {
@@ -36,14 +38,21 @@ namespace Strata
 		bool ShowProblems = false; // Show Problems: the Problems panel lists it (a script build's errors, a script crash's place)
 		bool ShowRecovery = false; // Recover...: the recovery dialog
 		AssetHandle Asset = UUID::Null(); // Show Asset: the asset it is about, in the Asset tab
+		AssetHandle Graph = UUID::Null(); // Show the Graph: an animation graph controller, in the Animation Graph panel
+		std::vector<UUID> BakeProbes; // Bake: bakes these reflection probes until settled (lighting.bakeProbes)
 		// Notifications of one group (when not empty) merge into one that shows the latest of them, e.g. one toast for the
 		// imports that fail while a project opens.
 		std::string Group;
 		// How many times it happened while it showed: identical notifications, and those of a group, add up. Posting one that
 		// stands for several sets it (at least 1).
 		uint32_t Count = 1;
+		// Its lifetime begins once the editor is the window in front: news for someone who works in another program.
+		bool WaitsForPerson = false;
 		std::chrono::steady_clock::time_point Expires;
 	};
+
+	// The group of the toasts about rooms outdoor haze fills (EditorContext::GetRoomHaze).
+	constexpr const char* c_RoomHazeGroup = "RoomHaze";
 
 	// The notifications that show now, newest last: at most c_MaxActive (posting more drops the oldest), each for its
 	// level's lifetime unless the person keeps it (hovers it) or dismisses it. Identical notifications (level, title and
@@ -64,8 +73,8 @@ namespace Strata
 		void Dismiss(uint64_t id);
 		// The person looks at it: it stays at least `extra` from now.
 		void KeepAlive(uint64_t id, std::chrono::steady_clock::duration extra = std::chrono::seconds(2));
-		// Drops the notifications whose time is up.
-		void Expire(std::chrono::steady_clock::time_point now);
+		// Drops the notifications whose time is up. `focused`: the editor is in front (WaitsForPerson).
+		void Expire(std::chrono::steady_clock::time_point now, bool focused = true);
 		void Clear();
 
 		bool IsEmpty() const { return m_Active.empty(); }
