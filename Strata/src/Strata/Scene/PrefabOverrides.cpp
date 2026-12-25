@@ -614,6 +614,59 @@ namespace Strata
 			return true;
 		}
 
+		bool IsRenumbered(const nlohmann::json& instancePart, const nlohmann::json& part, const std::vector<PrefabOverride>& overrides)
+		{
+			const nlohmann::json* entities = JsonUtils::Find(part, "Entities");
+			if (!entities || !entities->is_array() || entities->empty())
+				return false;
+			const UUID root = GetId((*entities)[0]);
+			const std::unordered_map<UUID, const nlohmann::json*> held = MapEntities(instancePart);
+			constexpr std::pair<const char*, const char*> c_Tells[] = { { "Name", "Name" }, { "MeshRenderer", "Mesh" } };
+			for (const auto& [component, property] : c_Tells)
+			{
+				const auto read = [component, property](const nlohmann::json& entity)
+				{
+					const nlohmann::json* values = JsonUtils::Find(GetComponents(entity), component);
+					return values && values->is_object() ? JsonUtils::GetString(*values, property) : std::string();
+				};
+				// What entities of the instance hold that the prefab now gives to others, and what the prefab gives to entities that
+				// hold something else or are missing: a value in both has gone from one entity to another.
+				std::unordered_set<std::string> lost;
+				std::unordered_set<std::string> gained;
+				for (const nlohmann::json& entity : *entities)
+				{
+					const UUID id = GetId(entity);
+					if (id == root || IsOverridden(overrides, id, component, property))
+						continue;
+					const std::string value = read(entity);
+					const auto instance = held.find(id);
+					const std::string own = instance != held.end() ? read(*instance->second) : std::string();
+					if (own == value)
+						continue;
+					if (!own.empty())
+						lost.insert(own);
+					if (!value.empty())
+						gained.insert(value);
+				}
+				if (std::ranges::any_of(lost, [&gained](const std::string& value) { return gained.contains(value); }))
+					return true;
+			}
+			return false;
+		}
+
+		size_t CountMoved(const nlohmann::json& instancePart, const nlohmann::json& part)
+		{
+			const std::unordered_map<UUID, const nlohmann::json*> next = MapEntities(part);
+			size_t count = 0;
+			for (const auto& [id, entity] : MapEntities(instancePart))
+			{
+				const auto found = next.find(id);
+				if (found != next.end() && GetParentId(*found->second) != GetParentId(*entity))
+					count++;
+			}
+			return count;
+		}
+
 		bool IsOverridden(const std::vector<PrefabOverride>& overrides, UUID entity, std::string_view component, std::string_view property)
 		{
 			const std::string_view scriptClass = IsScript(component) ? SplitScriptProperty(property).first : std::string_view();
@@ -666,11 +719,16 @@ namespace Strata
 				return Fail(outError, "The prefab no longer has the part this instance comes from");
 
 			std::unordered_set<UUID> changed;
+			std::unordered_set<UUID> reported;
+			auto report = [&](Entity entity)
+			{
+				if (reported.insert(entity.GetUUID()).second && beforeChange)
+					beforeChange(entity.GetUUID());
+			};
 			auto change = [&](Entity entity)
 			{
-				const UUID id = entity.GetUUID();
-				if (changed.insert(id).second && beforeChange)
-					beforeChange(id);
+				changed.insert(entity.GetUUID());
+				report(entity);
 			};
 
 			// Without a recorded list, the instance's template as it is now: what it overrides, and (when nothing changes below)
@@ -768,9 +826,23 @@ namespace Strata
 			{
 				const std::unordered_set<UUID> created(outResult.Created.begin(), outResult.Created.end());
 				const std::vector<EntityMove> moves = FindMovedEntities(*nextEntities, previous, linked, created);
+				std::unordered_set<UUID> parents;
 				for (const EntityMove& move : moves)
 				{
-					if (const Entity entity = linked.at(move.ID); !created.contains(entity.GetUUID()))
+					const Entity entity = linked.at(move.ID);
+					// Undo puts the entities of the lists that change back in their places, which are these, before the first move: also
+					// those of entities whose values change or that go below.
+					for (const Entity parent : { entity.GetParent(), move.Parent })
+					{
+						if (!parents.insert(parent.GetUUID()).second)
+							continue;
+						for (const Entity child : parent.GetChildren())
+						{
+							if (!created.contains(child.GetUUID()))
+								report(child);
+						}
+					}
+					if (!created.contains(entity.GetUUID()))
 						change(entity);
 				}
 				if (!moves.empty())

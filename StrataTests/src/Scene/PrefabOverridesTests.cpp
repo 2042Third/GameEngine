@@ -561,6 +561,39 @@ TEST_SUITE("Scene.PrefabOverrides")
 		CHECK(crate.World->ValidateHierarchy());
 	}
 
+	TEST_CASE("An instance is renumbered when its entities hold names or meshes that the prefab gives to others")
+	{
+		const auto part = [](const std::vector<std::pair<const char*, const char*>>& entities) // Name and mesh
+		{
+			nlohmann::json list = nlohmann::json::array();
+			for (size_t index = 0; index < entities.size(); index++)
+			{
+				nlohmann::json components = { { "Name", { { "Name", entities[index].first } } } };
+				if (*entities[index].second)
+					components["MeshRenderer"] = { { "Mesh", entities[index].second } };
+				list.push_back({ { "ID", UUIDToJson(UUID(index + 1)) }, { "Components", components } });
+			}
+			return nlohmann::json { { "Entities", list } };
+		};
+		const nlohmann::json held = part({ { "Root", "" }, { "Hand", "H" }, { "Foot", "F" }, { "Leaf", "1" }, { "Leaf", "2" } });
+		const auto isRenumbered = [&](const std::vector<std::pair<const char*, const char*>>& next, const std::vector<PrefabOverride>& overrides = {})
+		{
+			return PrefabOverrides::IsRenumbered(held, part(next), overrides);
+		};
+		CHECK_FALSE(isRenumbered({ { "Root", "" }, { "Hand", "H" }, { "Foot", "F" }, { "Leaf", "1" }, { "Leaf", "2" } }));
+		CHECK(isRenumbered({ { "Root", "" }, { "Foot", "F" }, { "Hand", "H" }, { "Leaf", "1" }, { "Leaf", "2" } }));
+		CHECK(isRenumbered({ { "Root", "" }, { "Hand", "H" }, { "Foot", "F" }, { "Leaf", "2" }, { "Leaf", "1" } }));
+		// Renamed, given another mesh, removed and added; the root's name is the instance's own.
+		CHECK_FALSE(isRenumbered({ { "Hand", "" }, { "Glove", "H" }, { "Foot", "H" }, { "Leaf", "1" } }));
+		CHECK_FALSE(isRenumbered({ { "Root", "" }, { "Hand", "H" }, { "Foot", "F" }, { "Leaf", "1" }, { "Leaf", "2" }, { "Leaf", "1" } }));
+		// The instance lacks the entity that has the name now.
+		CHECK(isRenumbered({ { "Root", "" }, { "Glove", "H" }, { "Foot", "F" }, { "Leaf", "1" }, { "Leaf", "2" }, { "Hand", "" } }));
+		// A name the person gave tells nothing.
+		CHECK_FALSE(isRenumbered({ { "Root", "" }, { "Arm", "H" }, { "Hand", "F" }, { "Leaf", "1" }, { "Leaf", "2" } },
+			{ { UUID(2), "Name", "Name", PrefabOverrideKind::Property } }));
+		CHECK_FALSE(PrefabOverrides::IsRenumbered(held, nlohmann::json::object(), {}));
+	}
+
 	TEST_CASE("Propagate leaves a property the instance already holds at the prefab's new value, and applies the others")
 	{
 		// A document that now stores a field the instance holds at that value (a component that gained one, a model imported

@@ -4946,9 +4946,12 @@ editor, previewed in the Scene view while the scene is edited.
   redo gives it back). Opening a scene records a step (and marks it unsaved) only when a prefab's change reaches an
   instance's values (`Editor.Prefab`: "now stores a field", "without a field", "changes one part").
   Entities the prefab moved below another parent move in its instances too (`PrefabOverrides::Propagate`): each that still
-  stands where the previous version had it, with its children, before what the prefab removed goes. When the previous version
-  is not known (`CatchUp`), nothing tells the prefab's move from the instance's own: then only instances of models follow,
-  since a model exported again may number its nodes anew and nothing else would fit together (`Editor.Prefab`: "whole again").
+  stands where the previous version had it, with its children, before what the prefab removed goes. The undo step tracks every
+  child of the parents whose lists change before the first move, since undo places by the index an entity had. When the previous
+  version is not known (`CatchUp`), nothing tells the prefab's move from the instance's own: every entity stays where it is (for
+  a model with a message in the log), unless the model's ids name other parts than they did (`PrefabOverrides::IsRenumbered`: a
+  file exported over by a version that numbered by the file's order), where nothing else would fit together (`Editor.Prefab`:
+  "whole again", "What a person moved").
   `PrefabInstances::Compare` (`prefab.status`'s `modified`, the Hierarchy's mark) judges as override lists do: a property
   the prefab's document lacks that the instance holds at its default (`PrefabInstances::IsDefaultValue`) is no difference.
   Several actions that form one step go into an `EditorActionGroup`.

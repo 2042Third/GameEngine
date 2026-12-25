@@ -390,6 +390,7 @@ namespace Strata
 		}
 		// Instances of one prefab mostly share a few parts: each is extracted and hashed once.
 		PrefabOverrides::PartChangeCache parts(previous, snapshot);
+		size_t movedApart = 0; // Parts of a model that hang elsewhere in the scene than in its new file, in a catch-up
 		for (const Entity instance : propagated)
 		{
 			const Entity root = scene.GetEntityByUUID(instance.GetUUID());
@@ -401,9 +402,11 @@ namespace Strata
 			// and is not overridden takes the new values.
 			std::unordered_map<UUID, UUID> ids;
 			const nlohmann::json instancePart = previous ? nlohmann::json() : PrefabInstances::MakeTemplate(scene, root, nullptr, nullptr, ids);
-			// Nor does it say who moved an entity below another parent, the prefab or the instance: a model's parts go where its
-			// file has them (after an export that numbers them anew nothing else fits together), a prefab's entities stay.
-			const bool moveEntities = previous || model;
+			// Nor does it say who moved an entity below another parent, the prefab or the instance: it stays where it is, except in a
+			// model whose ids name other parts than before (exported over by a version that numbered them by the file's order).
+			const bool moveEntities = previous || (model && PrefabOverrides::IsRenumbered(instancePart, part.Next, root.GetComponent<PrefabInstanceComponent>().Overrides));
+			if (!moveEntities && model)
+				movedApart += PrefabOverrides::CountMoved(instancePart, part.Next);
 			PrefabOverrides::PropagateResult result;
 			std::string error;
 			if (!PrefabOverrides::Propagate(scene, root, previous ? part.Previous : instancePart, part.Next, result,
@@ -424,6 +427,12 @@ namespace Strata
 			PrefabInstances::MarkSynced(root, part.NextVersion, result.ContentHash);
 			if (changed)
 				m_PropagationCount++;
+		}
+		if (movedApart > 0)
+		{
+			ST_WARN("{} changed while the scene was closed, and {} of its parts in this scene {} below another part than in the file. They stay there, "
+				"in case you moved them: Revert All in the Inspector puts them where the file has them", metadata->Path, movedApart,
+				movedApart == 1 ? "hangs" : "hang");
 		}
 		// A prefab version that reaches none of the replaced instances' values (a document that gained or lost a field they
 		// hold at that value, as when a newer editor imports a model again) would record a step of the links' bookkeeping alone,
