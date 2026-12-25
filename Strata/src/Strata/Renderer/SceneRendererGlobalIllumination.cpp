@@ -276,8 +276,8 @@ namespace Strata
 
 	std::array<nvrhi::ITexture*, 12> SceneRenderer::GetBoundGITextures() const
 	{
-		if (m_LentField)
-			return m_LentField->Textures;
+		if (m_Lent.Field)
+			return m_Lent.Field->Textures;
 		nvrhi::ITexture* black = Renderer::GetBlack3DTexture();
 		nvrhi::ITexture* zero = Renderer::GetZero3DUintTexture();
 		std::array<nvrhi::ITexture*, 12> textures = { black, black, black, black, black, zero, black, black, black, black, zero, black };
@@ -310,9 +310,9 @@ namespace Strata
 
 	std::optional<SceneRenderer::LentField> SceneRenderer::GetLentField() const
 	{
-		// The frame before must have recorded its light whole and shaded with it; a renderer whose frame this is has not touched the
-		// textures yet.
-		if (!m_GI || !m_FieldFrame || m_FieldIntensity <= 0.0f || m_GI->FieldRender == 0 || m_GI->FieldRender != m_RenderCount || !(m_GI->LastField.FieldSize.w > 0.0f))
+		// The frame before must have drawn this scene, recorded its light whole and shaded with it; a renderer whose frame this is has
+		// not touched the textures yet.
+		if (!m_SceneGoesOn || !m_GI || !m_FieldFrame || m_FieldIntensity <= 0.0f || m_GI->FieldRender == 0 || m_GI->FieldRender != m_RenderCount || !(m_GI->LastField.FieldSize.w > 0.0f))
 			return std::nullopt;
 		return LentField { m_GI->LastField, m_GI->LastCamera, GetBoundGITextures(), m_FieldIntensity };
 	}

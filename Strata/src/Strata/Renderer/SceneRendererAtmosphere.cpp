@@ -279,7 +279,13 @@ namespace Strata
 		// environment is, instead of over a refresh's frames lit by the environment of the sun that was (or of none).
 		const bool sunChanged = atmosphere.HadSun && *atmosphere.HadSun != hasSun;
 		atmosphere.HadSun = hasSun;
-		if (!m_Environment || !m_Environment->Atmosphere || sunChanged)
+		if (BorrowEnvironment(true))
+		{
+			// The view this mirrored one belongs to computes and refreshes it
+			atmosphere.Refresh.reset();
+			atmosphere.Spare.reset();
+		}
+		else if (!m_Environment || !m_Environment->Atmosphere || sunChanged)
 		{
 			// The maps in hand are kept, never dropped: a refresh under way gives its maps to the spare, and otherwise the
 			// current atmosphere maps become the spare (commands that still read them were recorded earlier on this queue), so

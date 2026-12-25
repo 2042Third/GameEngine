@@ -1081,10 +1081,14 @@ namespace Strata
 		{
 			m_EnvironmentHold = nullptr;
 			const RenderData::ProceduralSkyParameters parameters = GetProceduralSkyParameters(*skyLight, frame);
-			if (!m_Environment || !m_Environment->Procedural || *m_Environment->Procedural != parameters)
-				GenerateProceduralSky(commandList, parameters);
-			else if (m_Environment->PrefilteredSize != m_Specification.Quality.EnvironmentResolution)
-				ResizePrefilteredMap(commandList);
+			// A mirrored view takes the sky the view it belongs to computed.
+			if (!BorrowEnvironment(false))
+			{
+				if (!m_Environment || !m_Environment->Procedural || *m_Environment->Procedural != parameters)
+					GenerateProceduralSky(commandList, parameters);
+				else if (m_Environment->PrefilteredSize != m_Specification.Quality.EnvironmentResolution)
+					ResizePrefilteredMap(commandList);
+			}
 		}
 		else
 		{
@@ -2685,7 +2689,7 @@ namespace Strata
 		if (!CreateDepthPyramid())
 			return fail("depth pyramid");
 		std::string failure;
-		if (!CreatePostTargets(width, height, failure))
+		if (!m_Specification.HDROutputOnly && !CreatePostTargets(width, height, failure))
 			return fail(failure.c_str());
 		return true;
 	}
@@ -3298,6 +3302,11 @@ namespace Strata
 		return rendered;
 	}
 
+	glm::vec2 SceneRenderer::GetJitterClip(const glm::vec2& jitter) const
+	{
+		return glm::vec2(2.0f * jitter.x / static_cast<float>(m_ViewportSize.x), -2.0f * jitter.y / static_cast<float>(m_ViewportSize.y));
+	}
+
 	glm::vec2 SceneRenderer::GetTemporalJitter(uint32_t phase)
 	{
 		// The radical inverses of the phase's index in bases 2 and 3; the index starts at 1, since 0 is the origin of both.
@@ -3418,6 +3427,11 @@ namespace Strata
 			m_Errors.Report("a frame with HDROutput has no target: its result is the HDR texture");
 			return false;
 		}
+		if (m_Specification.HDROutputOnly && !options.HDROutput)
+		{
+			m_Errors.Report("a renderer of HDR images alone (SceneRendererSpecification::HDROutputOnly) cannot finish a frame: ask for HDROutput");
+			return false;
+		}
 		if (!SetClipPlane(camera, options.ClipPlane))
 			return false;
 
@@ -3437,6 +3451,7 @@ namespace Strata
 			// A clone of the render scene the renderer saw counts on from the source's updates (it copied their count).
 			const bool seenBefore = m_ProxyUpdatesScene == renderScene.GetId() || (m_ProxyUpdatesScene != 0 && m_ProxyUpdatesScene == renderScene.GetCloneSource());
 			m_Stats.ProxyUpdates = static_cast<uint32_t>(totalUpdates - (seenBefore ? m_ProxyUpdatesSeen : 0));
+			m_SceneGoesOn = seenBefore;
 			m_ProxyUpdatesScene = renderScene.GetId();
 			m_ProxyUpdatesSeen = totalUpdates;
 			m_Assets.BeginFrame(assets);
@@ -3545,8 +3560,7 @@ namespace Strata
 			m_TemporalSceneId = renderScene.GetId();
 			m_ResetHistory = false;
 			m_Stats.Jitter = GetTemporalJitter((m_TemporalFrames - 1) % c_TemporalJitterPhases);
-			// Clip space's +Y is up, the jitter's +y down.
-			jitterClip = glm::vec2(2.0f * m_Stats.Jitter.x / static_cast<float>(m_ViewportSize.x), -2.0f * m_Stats.Jitter.y / static_cast<float>(m_ViewportSize.y));
+			jitterClip = GetJitterClip(m_Stats.Jitter);
 			m_TemporalJitterClip = jitterClip;
 		}
 		m_Stats.TemporalAntiAliasing = m_TemporalFrame;
@@ -3574,8 +3588,20 @@ namespace Strata
 		m_Stats.ScreenSpaceReflections = m_ReflectionFrame;
 		m_Stats.ScreenSpaceReflectionsPending = m_ReflectionCopyFrame && !m_ReflectionFrame;
 
-		// The scene's mirrors, drawn before this frame with the exposure it has and the field its previous frame lit surfaces with.
-		RenderPlanarReflections(scene, renderScene, camera, options);
+		// Per-pixel noise turns by the golden ratio's fraction of a turn each frame of the history (from its reset on, so captures
+		// are deterministic): the frames the history averages sample the turn evenly.
+		m_NoiseTurn = m_TemporalFrame ? static_cast<float>(std::fmod(static_cast<double>(m_TemporalFrames - 1) * 0.6180339887498949, 1.0)) : 0.0f;
+
+		// The scene's mirrors, drawn before this frame with the exposure it has, its jitter and noise, and the sky and the field its
+		// previous frame lit surfaces with.
+		RenderPlanarReflections(scene, renderScene, camera, options, cameraCut);
+		if (m_Lent.Temporal)
+		{
+			// A mirrored view of a frame temporal anti-aliasing resolves takes that frame's place in the sequence.
+			m_Stats.Jitter = m_Lent.Jitter;
+			jitterClip = GetJitterClip(m_Lent.Jitter);
+			m_NoiseTurn = m_Lent.NoiseTurn;
+		}
 
 		// Global illumination (experimental) runs where the scene's Post Process asks for it at a quality row other than Off, and
 		// for its views (at the row's layout; a view at Off shows what High gives); a frame that wants none releases it, so
@@ -3608,7 +3634,7 @@ namespace Strata
 		RenderData::FrameConstants frame = {};
 		frame.View = GetRelativeView(camera);
 		frame.Projection = camera.Projection;
-		if (m_TemporalFrame)
+		if (m_TemporalFrame || m_Lent.Temporal)
 			frame.Projection = glm::translate(glm::mat4(1.0f), glm::vec3(jitterClip, 0.0f)) * camera.Projection;
 		frame.ViewProjection = frame.Projection * frame.View;
 		frame.InverseView = glm::inverse(frame.View);
@@ -3617,6 +3643,13 @@ namespace Strata
 		frame.JitterParams = glm::vec4(jitterClip, previousJitterClip);
 		// Built in double, from the same products, so a camera that did not move gives the same matrix twice (no motion).
 		frame.UnjitteredViewProjection = glm::mat4(glm::dmat4(camera.Projection) * glm::dmat4(frame.View));
+		if (m_Lent.Temporal)
+		{
+			// Nothing resolves a mirrored view's picture before it is sampled with its offset taken out: what other frames draw after
+			// their resolve, at the pixels of no jitter, lands in this one with everything else.
+			frame.JitterParams = glm::vec4(0.0f);
+			frame.UnjitteredViewProjection = frame.ViewProjection;
+		}
 		frame.PreviousViewProjection = frame.UnjitteredViewProjection;
 		if (m_Stats.MotionHistory)
 		{
@@ -3624,10 +3657,7 @@ namespace Strata
 			frame.PreviousViewProjection = glm::mat4(glm::dmat4(m_MotionCamera.Projection) * glm::dmat4(m_MotionCamera.RelativeView)
 				* glm::translate(glm::dmat4(1.0), offset));
 		}
-		// Per-pixel noise turns by the golden ratio's fraction of a turn each frame of the history (from its reset on, so captures
-		// are deterministic): the frames the history averages sample the turn evenly.
-		const double noiseTurn = m_TemporalFrame ? std::fmod(static_cast<double>(m_TemporalFrames - 1) * 0.6180339887498949, 1.0) : 0.0;
-		frame.TemporalParams = glm::vec4(m_Stats.MotionHistory ? 1.0f : 0.0f, m_PreExposure, static_cast<float>(noiseTurn), 0.0f);
+		frame.TemporalParams = glm::vec4(m_Stats.MotionHistory ? 1.0f : 0.0f, m_PreExposure, m_NoiseTurn, 0.0f);
 		frame.ReflectionParams = glm::vec4(m_ReflectionFrame ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
 		frame.CameraPosition = glm::vec4(camera.Position, camera.Near);
 		const glm::vec3 forward = -glm::vec3(frame.InverseView[2]);
@@ -3950,11 +3980,11 @@ namespace Strata
 				? std::clamp(postProcess.GlobalIlluminationIntensity, 0.0f, 4.0f) : 1.0f;
 		}
 		// A mirrored view joins the field of the view it belongs to.
-		if (m_LentField)
+		if (m_Lent.Field)
 		{
-			m_GIFieldConstants = MoveField(*m_LentField, glm::dvec3(camera.Position));
+			m_GIFieldConstants = MoveField(*m_Lent.Field, glm::dvec3(camera.Position));
 			frame.ReflectionParams.y = 1.0f;
-			frame.ReflectionParams.z = m_LentField->Intensity;
+			frame.ReflectionParams.z = m_Lent.Field->Intensity;
 		}
 		m_FieldIntensity = frame.ReflectionParams.z;
 		// Only such a frame, and one that shows a GI view (which samples the field wherever it shows), draws with the forward
@@ -3962,7 +3992,7 @@ namespace Strata
 		m_FieldFrame = frame.ReflectionParams.y > 0.0f || forwardView == SceneLightingView::GlobalIllumination || forwardView == SceneLightingView::OpenShare;
 		m_Stats.GlobalIlluminationShaded = m_FieldFrame;
 		// The near probes are read where they ran this frame (GIFieldConstants::NearSize.w: Ultra's, and not pending).
-		m_NearFieldFrame = m_FieldFrame && (m_GIFrame || m_LentField) && m_GIFieldConstants.NearSize.w > 0.0f;
+		m_NearFieldFrame = m_FieldFrame && (m_GIFrame || m_Lent.Field) && m_GIFieldConstants.NearSize.w > 0.0f;
 		m_Stats.GINearProbesShaded = m_NearFieldFrame;
 		WriteFrameConstants(commandList, frame);
 		UploadBoxWorldOffsets(commandList, camera.Position, buffersRecreated);

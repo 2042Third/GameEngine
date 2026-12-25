@@ -59,6 +59,7 @@ namespace Strata
 			float Coverage = 0.0f; // Share of the screen the visible part of the rectangle covers (0 to 1)
 			float Fade = 0.0f;     // 1 up to c_FadeStart of MaxDistance, falling to 0 at it
 			double Distance = 0.0; // From the camera to the rectangle's nearest point, in meters
+			bool Whole = false;    // The screen's edges cut nothing off the rectangle
 		};
 
 		// Below this share of the screen (20 x 100 pixels at 1920x1080) a plane is not worth another view of the scene. One that is
@@ -88,9 +89,9 @@ namespace Strata
 			bool Held = false;
 		};
 
-		// The indices of the planes drawn: at most `limit`, the higher Priority first, then the larger on screen (drawn ones by
-		// c_KeepFactor), then the entity.
-		std::vector<uint32_t> Select(std::span<const Rank> ranks, uint32_t limit);
+		// Replaces `outSelected` by the indices of the planes drawn: at most `limit`, the higher Priority first, then the larger on
+		// screen (drawn ones by c_KeepFactor), then the entity.
+		void Select(std::span<const Rank> ranks, uint32_t limit, std::vector<uint32_t>& outSelected);
 
 		// The camera whose picture, turned left to right, is what the plane shows: the given camera reflected in the plane, its
 		// picture flipped so that the camera is a rigid one again. Triangles then keep their winding, and every part of the renderer

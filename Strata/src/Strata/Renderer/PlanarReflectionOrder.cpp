@@ -39,39 +39,55 @@ namespace Strata::PlanarReflectionOrder
 			return glm::length(relative - halfX * u - halfZ * v);
 		}
 
-		// The share of the screen a convex polygon in clip space covers, clipped to the view (Sutherland-Hodgman).
-		double GetCoverage(std::vector<glm::dvec4> polygon)
+		// A convex polygon in clip space. Each of the six planes it is clipped to adds a corner to the rectangle's four at most.
+		struct ClipPolygon
+		{
+			std::array<glm::dvec4, 10> Corners = {};
+			size_t Count = 0;
+
+			void Add(const glm::dvec4& corner)
+			{
+				// Twice a plane's crossings are two: more come only of rounding, where they lie on corners already taken.
+				if (Count < Corners.size())
+					Corners[Count++] = corner;
+			}
+		};
+
+		// The share of the screen the polygon covers, clipped to the view (Sutherland-Hodgman); `outWhole`: nothing was cut off.
+		double GetCoverage(ClipPolygon polygon, bool& outWhole)
 		{
 			// In front of the camera, right of the left edge, left of the right one, above the bottom, below the top, beyond the near
 			// plane (reversed-Z: z <= w).
-			const std::array<glm::dvec4, 6> planes = { glm::dvec4(0.0, 0.0, 0.0, 1.0), glm::dvec4(1.0, 0.0, 0.0, 1.0), glm::dvec4(-1.0, 0.0, 0.0, 1.0),
+			constexpr std::array<glm::dvec4, 6> c_Planes = { glm::dvec4(0.0, 0.0, 0.0, 1.0), glm::dvec4(1.0, 0.0, 0.0, 1.0), glm::dvec4(-1.0, 0.0, 0.0, 1.0),
 				glm::dvec4(0.0, 1.0, 0.0, 1.0), glm::dvec4(0.0, -1.0, 0.0, 1.0), glm::dvec4(0.0, 0.0, -1.0, 1.0) };
-			std::vector<glm::dvec4> clipped;
-			for (size_t index = 0; index < planes.size(); index++)
+			outWhole = true;
+			for (size_t index = 0; index < c_Planes.size(); index++)
 			{
 				// Strictly in front of the camera: the division below needs w > 0.
 				const double bias = index == 0 ? -1e-9 : 0.0;
-				clipped.clear();
-				for (size_t corner = 0; corner < polygon.size(); corner++)
+				ClipPolygon clipped;
+				for (size_t corner = 0; corner < polygon.Count; corner++)
 				{
-					const glm::dvec4& from = polygon[corner];
-					const glm::dvec4& to = polygon[(corner + 1) % polygon.size()];
-					const double fromDistance = glm::dot(planes[index], from) + bias;
-					const double toDistance = glm::dot(planes[index], to) + bias;
+					const glm::dvec4& from = polygon.Corners[corner];
+					const glm::dvec4& to = polygon.Corners[(corner + 1) % polygon.Count];
+					const double fromDistance = glm::dot(c_Planes[index], from) + bias;
+					const double toDistance = glm::dot(c_Planes[index], to) + bias;
 					if (fromDistance >= 0.0)
-						clipped.push_back(from);
+						clipped.Add(from);
+					else
+						outWhole = false;
 					if ((fromDistance >= 0.0) != (toDistance >= 0.0))
-						clipped.push_back(from + (to - from) * (fromDistance / (fromDistance - toDistance)));
+						clipped.Add(from + (to - from) * (fromDistance / (fromDistance - toDistance)));
 				}
-				polygon.swap(clipped);
-				if (polygon.size() < 3)
+				polygon = clipped;
+				if (polygon.Count < 3)
 					return 0.0;
 			}
 			double area = 0.0;
-			for (size_t corner = 0; corner < polygon.size(); corner++)
+			for (size_t corner = 0; corner < polygon.Count; corner++)
 			{
-				const glm::dvec4& from = polygon[corner];
-				const glm::dvec4& to = polygon[(corner + 1) % polygon.size()];
+				const glm::dvec4& from = polygon.Corners[corner];
+				const glm::dvec4& to = polygon.Corners[(corner + 1) % polygon.Count];
 				area += from.x / from.w * (to.y / to.w) - to.x / to.w * (from.y / from.w);
 			}
 			// Twice the polygon's area, of a screen of 2 x 2.
@@ -136,18 +152,20 @@ namespace Strata::PlanarReflectionOrder
 		}
 
 		const glm::dmat4 viewProjection = glm::dmat4(view.Projection) * glm::dmat4(view.RelativeView);
-		std::vector<glm::dvec4> corners;
-		corners.reserve(10);
+		ClipPolygon corners;
 		for (const glm::dvec2 corner : { glm::dvec2(-1.0, -1.0), glm::dvec2(1.0, -1.0), glm::dvec2(1.0, 1.0), glm::dvec2(-1.0, 1.0) })
-			corners.push_back(viewProjection * glm::dvec4(glm::dvec3(plane.HalfX) * corner.x + glm::dvec3(plane.HalfZ) * corner.y - relative, 1.0));
-		result.Coverage = static_cast<float>(GetCoverage(std::move(corners)));
+			corners.Add(viewProjection * glm::dvec4(glm::dvec3(plane.HalfX) * corner.x + glm::dvec3(plane.HalfZ) * corner.y - relative, 1.0));
+		result.Coverage = static_cast<float>(GetCoverage(corners, result.Whole));
 		if (result.Coverage <= 0.0f)
 		{
 			result.Result = State::OutsideView;
 			return result;
 		}
-		// A MaxDistance of 0 or less (or not a number) shows the plane from nowhere.
-		result.Fade = maxDistance > 0.0f ? static_cast<float>(std::clamp((maxDistance - result.Distance) / (maxDistance * (1.0 - c_FadeStart)), 0.0, 1.0)) : 0.0f;
+		// A MaxDistance of 0 or less (or not a number) shows the plane from nowhere, an infinite one from everywhere.
+		if (maxDistance == std::numeric_limits<float>::infinity())
+			result.Fade = 1.0f;
+		else
+			result.Fade = maxDistance > 0.0f ? static_cast<float>(std::clamp((maxDistance - result.Distance) / (maxDistance * (1.0 - c_FadeStart)), 0.0, 1.0)) : 0.0f;
 		if (result.Fade <= 0.0f)
 			result.Result = State::TooFar;
 		else if (result.Coverage < (held ? c_MinimumCoverage * 0.5f : c_MinimumCoverage))
@@ -157,11 +175,11 @@ namespace Strata::PlanarReflectionOrder
 		return result;
 	}
 
-	std::vector<uint32_t> Select(std::span<const Rank> ranks, uint32_t limit)
+	void Select(std::span<const Rank> ranks, uint32_t limit, std::vector<uint32_t>& outSelected)
 	{
-		std::vector<uint32_t> order(ranks.size());
-		std::iota(order.begin(), order.end(), 0u);
-		std::sort(order.begin(), order.end(), [&ranks](uint32_t a, uint32_t b)
+		outSelected.resize(ranks.size());
+		std::iota(outSelected.begin(), outSelected.end(), 0u);
+		std::sort(outSelected.begin(), outSelected.end(), [&ranks](uint32_t a, uint32_t b)
 		{
 			const Rank& first = ranks[a];
 			const Rank& second = ranks[b];
@@ -173,9 +191,8 @@ namespace Strata::PlanarReflectionOrder
 				return firstCoverage > secondCoverage;
 			return first.Entity < second.Entity;
 		});
-		if (order.size() > limit)
-			order.resize(limit);
-		return order;
+		if (outSelected.size() > limit)
+			outSelected.resize(limit);
 	}
 
 	MirroredCamera MirrorCamera(const Plane& plane, const glm::mat4& view, const glm::mat4& projection, const glm::dvec3& position)

@@ -8,8 +8,10 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <string_view>
 #include <unordered_set>
 #include <vector>
@@ -44,6 +46,13 @@ namespace
 		Plane plane;
 		REQUIRE(MakePlane(world, size, plane));
 		return plane;
+	}
+
+	std::vector<uint32_t> Choose(std::span<const Rank> ranks, uint32_t limit)
+	{
+		std::vector<uint32_t> selected = { 99 }; // What it held before goes
+		Select(ranks, limit, selected);
+		return selected;
 	}
 
 	// Where a world position shows in a view, as clip-space x, y over w.
@@ -123,6 +132,12 @@ TEST_SUITE("Renderer.PlanarReflectionOrder")
 		CHECK(around.Result == State::Drawn);
 		CHECK(around.Coverage == doctest::Approx(0.5).epsilon(0.01));
 		CHECK(around.Distance == doctest::Approx(1.7));
+		// Whether the screen's edges cut something off: a small one far off is whole, one at the edge is not, however little shows.
+		CHECK_FALSE(around.Whole);
+		CHECK(Evaluate(square, LookAt(glm::dvec3(0.0, fills * 2.0, 0.0), glm::dvec3(0.0)), 100.0f, false).Whole);
+		CHECK(Evaluate(square, LookAt(glm::dvec3(0.0, 80.0, 0.0), glm::dvec3(0.0)), 100.0f, false).Result == State::TooSmall);
+		CHECK(Evaluate(square, LookAt(glm::dvec3(0.0, 80.0, 0.0), glm::dvec3(0.0)), 100.0f, false).Whole);
+		CHECK_FALSE(Evaluate(square, LookAt(glm::dvec3(0.0, fills * 0.5, 0.0), glm::dvec3(0.0)), 100.0f, false).Whole);
 	}
 
 	TEST_CASE("Far and small planes are left out, smoothly and without coming and going")
@@ -138,6 +153,9 @@ TEST_SUITE("Renderer.PlanarReflectionOrder")
 		CHECK(at(10.1, 10.0f, false).Result == State::TooFar);
 		CHECK(at(1.0, 0.0f, false).Result == State::TooFar);
 		CHECK(at(1.0, std::numeric_limits<float>::quiet_NaN(), false).Result == State::TooFar);
+		// Without a limit it never fades.
+		CHECK(at(9.0, std::numeric_limits<float>::infinity(), false).Result == State::Drawn);
+		CHECK(at(9.0, std::numeric_limits<float>::infinity(), false).Fade == 1.0f);
 
 		// The limits at which it starts to be drawn and at which it stops are apart.
 		double height = 1.0;
@@ -168,15 +186,15 @@ TEST_SUITE("Renderer.PlanarReflectionOrder")
 	{
 		const std::vector<Rank> ranks = { { .Priority = 0, .Coverage = 0.5f, .Entity = 1 }, { .Priority = 1, .Coverage = 0.01f, .Entity = 2 },
 			{ .Priority = 0, .Coverage = 0.6f, .Entity = 3 }, { .Priority = 0, .Coverage = 0.6f, .Entity = 0 } };
-		CHECK(Select(ranks, 4) == std::vector<uint32_t> { 1, 3, 2, 0 });
-		CHECK(Select(ranks, 2) == std::vector<uint32_t> { 1, 3 });
-		CHECK(Select(ranks, 0).empty());
-		CHECK(Select({}, 2).empty());
+		CHECK(Choose(ranks, 4) == std::vector<uint32_t> { 1, 3, 2, 0 });
+		CHECK(Choose(ranks, 2) == std::vector<uint32_t> { 1, 3 });
+		CHECK(Choose(ranks, 0).empty());
+		CHECK(Choose({}, 2).empty());
 
 		std::vector<Rank> pair = { { .Coverage = 0.5f, .Entity = 1, .Held = true }, { .Coverage = 0.6f, .Entity = 2 } };
-		CHECK(Select(pair, 1) == std::vector<uint32_t> { 0 });
+		CHECK(Choose(pair, 1) == std::vector<uint32_t> { 0 });
 		pair[1].Coverage = 0.65f;
-		CHECK(Select(pair, 1) == std::vector<uint32_t> { 1 });
+		CHECK(Choose(pair, 1) == std::vector<uint32_t> { 1 });
 	}
 
 	TEST_CASE("The mirrored camera is rigid and sees each point where the mirror shows it, its picture turned left to right")
@@ -273,9 +291,18 @@ TEST_SUITE("Renderer.PlanarReflectionOrder")
 			CHECK(mirror.Quality.Reflections == ReflectionsQuality::Off);
 			CHECK(mirror.Quality.LocalShadowMaxTile <= mirror.Quality.LocalShadowAtlasSize);
 			CHECK(mirror.Quality.LocalShadowAtlasSize <= view.Quality.LocalShadowAtlasSize);
-			CHECK(mirror.Quality.MaxShadowedLocalLights <= view.Quality.MaxShadowedLocalLights);
-			CHECK(mirror.Quality.LODErrorPixels > view.Quality.LODErrorPixels);
-			CHECK(mirror.Quality.MinProjectedPixels >= view.Quality.MinProjectedPixels);
+			// A lamp without its shadow would shine through walls into the mirror's room.
+			CHECK(mirror.Quality.MaxShadowedLocalLights == view.Quality.MaxShadowedLocalLights);
+			CHECK(mirror.HDROutputOnly);
+			// A half-size picture's pixels are twice the view's as they are: the errors double only as the picture grows to its size.
+			CHECK(view.PlanarReflectionScale == 0.5f);
+			CHECK(mirror.Quality.LODErrorPixels == view.Quality.LODErrorPixels);
+			CHECK(mirror.Quality.MinProjectedPixels == std::max(view.Quality.MinProjectedPixels, 1.0f));
+			const RendererQualitySettings whole = SceneRendererSpecification::GetReflectionQuality(view.Quality, 1.0f);
+			CHECK(whole.LODErrorPixels == 2.0f * view.Quality.LODErrorPixels);
+			CHECK(whole.MinProjectedPixels == std::max(view.Quality.MinProjectedPixels, 2.0f));
+			CHECK(SceneRendererSpecification::GetReflectionQuality(view.Quality, std::numeric_limits<float>::quiet_NaN()).LODErrorPixels
+				== view.Quality.LODErrorPixels);
 			CHECK(mirror.Quality.EnvironmentResolution == view.Quality.EnvironmentResolution); // The sky's maps are then shared
 		}
 	}

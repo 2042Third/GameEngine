@@ -374,6 +374,7 @@ namespace Strata
 
 		void WaitForIdle() override
 		{
+			m_IdleWaits++;
 			if (m_NvrhiDevice)
 				m_NvrhiDevice->waitForIdle();
 		}
@@ -402,6 +403,7 @@ namespace Strata
 				}
 			}
 			counters.SwapchainCreations = m_SwapchainCreations;
+			counters.IdleWaits = m_IdleWaits;
 			counters.FramesInFlight = static_cast<uint32_t>(m_FramesInFlight.size());
 			counters.PooledFrameQueries = static_cast<uint32_t>(m_EventQueryPool.size());
 			return counters;
@@ -496,6 +498,7 @@ namespace Strata
 		std::vector<nvrhi::EventQueryHandle> m_EventQueryPool;
 		uint64_t m_FrameIndex = 0;
 		uint64_t m_SwapchainCreations = 0;
+		uint64_t m_IdleWaits = 0;
 		bool m_DeviceLost = false;
 	};
 
@@ -917,6 +920,8 @@ namespace Strata
 		enabled.features.shaderInt16 = core.shaderInt16;
 		enabled.features.shaderClipDistance = m_Specification.ClipDistances ? core.shaderClipDistance : VK_FALSE;
 		m_Info.SupportsClipDistance = enabled.features.shaderClipDistance == VK_TRUE;
+		if (!m_Specification.ClipDistances)
+			ST_CORE_INFO("Clip distances are switched off (--no-clip-distances)");
 
 		VkPhysicalDeviceVulkan12Features enabled12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
 		enabled12.timelineSemaphore = VK_TRUE;

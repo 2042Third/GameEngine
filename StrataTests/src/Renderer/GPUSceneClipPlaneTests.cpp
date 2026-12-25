@@ -42,8 +42,15 @@ namespace
 		Entity mirrored = AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(surface), origin + glm::vec3(0.0f, 0.5f, 1.5f), "Mirrored");
 		mirrored.GetComponent<TransformComponent>().Scale = glm::vec3(-1.0f, 1.0f, 1.0f);
 
-		// A tube lying along X, its joints from the hidden side to the shown one.
 		surface.DoubleSided = false;
+		surface.Roughness = 0.0f; // Seen from straight above, what is behind the glass is what lies under it
+		surface.Transmission = 0.8f;
+		Entity glass = AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(surface), origin + glm::vec3(0.0f, 0.5f, 3.65f), "Glass");
+		glass.GetComponent<TransformComponent>().Scale = glm::vec3(1.0f, 1.0f, 0.5f);
+		surface.Roughness = 1.0f;
+		surface.Transmission = 0.0f;
+
+		// A tube lying along X, its joints from the hidden side to the shown one.
 		const AssetHandle tube = assets.Add(CreateSkinnedTube({ .Joints = 3, .RingsPerJoint = 4, .Sides = 12, .JointLength = 1.0f, .Radius = 0.25f }), "Tube");
 		Entity arm = AddMesh(scene, tube, assets.AddMaterial(surface), origin + glm::vec3(1.5f, 0.4f, 3.0f), "Arm");
 		arm.AddComponent<SkinComponent>().Animator = arm.GetComponent<IDComponent>().ID;
@@ -54,11 +61,11 @@ namespace
 		REQUIRE(scene.RegisterService<ISkinningPoses>(poses));
 	}
 
-	// The largest difference of two pictures within the columns [first, last).
-	int GetDifference(const ReadbackImage& a, const ReadbackImage& b, uint32_t first, uint32_t last)
+	// The largest difference of two pictures within the columns [first, last) of the first `rows` rows.
+	int GetDifference(const ReadbackImage& a, const ReadbackImage& b, uint32_t first, uint32_t last, uint32_t rows = c_Size)
 	{
 		int largest = 0;
-		for (uint32_t y = 0; y < a.Height; y++)
+		for (uint32_t y = 0; y < rows; y++)
 		{
 			for (uint32_t x = first; x < last; x++)
 			{
@@ -108,6 +115,7 @@ TEST_SUITE("GPU.SceneRenderer.ClipPlane")
 			Scene scene;
 			FillScene(assets, scene, poses, origin);
 			SceneCamera camera = OrthographicLookAt(origin + glm::vec3(0.0f, 10.0f, 0.0f), origin, c_ViewExtent);
+			const uint32_t glassRow = ProjectToPixel(camera, origin + glm::vec3(0.0f, 1.0f, 3.4f), c_Size).y; // Its edge is at 3.4 m
 			for (const GPUDrivenMode mode : { GPUDrivenMode::Auto, GPUDrivenMode::Off })
 			{
 				for (const bool motion : { false, true })
@@ -127,7 +135,9 @@ TEST_SUITE("GPU.SceneRenderer.ClipPlane")
 					// The camera looks down with +X to the right: the plane is the picture's middle.
 					CHECK(GetBrightest(whole, 0, c_Size / 2) > 60);
 					CHECK(GetBrightest(clipped, 0, c_Size / 2) == 0);
-					CHECK(GetDifference(whole, clipped, c_Size / 2, c_Size) <= 1);
+					// Glass shows what lies behind it smoothed over a pixel, so that its column at the plane takes in some of the cut half.
+					CHECK(GetDifference(whole, clipped, c_Size / 2, c_Size, glassRow) <= 1);
+					CHECK(GetDifference(whole, clipped, c_Size / 2 + 1, c_Size) <= 1);
 					// The block's shadow reaches over the plane.
 					const glm::uvec2 shadowed = ProjectToPixel(camera, origin + glm::vec3(0.7f, 0.0f, -0.62f), c_Size);
 					const glm::uvec2 lit = ProjectToPixel(camera, origin + glm::vec3(3.0f, 0.0f, -0.62f), c_Size);
@@ -137,7 +147,8 @@ TEST_SUITE("GPU.SceneRenderer.ClipPlane")
 					options.ClipPlane->Normal = glm::vec3(-1.0f, 0.0f, 0.0f);
 					const ReadbackImage other = RenderToImage(renderer, scene, camera, options);
 					CHECK(GetBrightest(other, c_Size / 2, c_Size) == 0);
-					CHECK(GetDifference(whole, other, 0, c_Size / 2) <= 1);
+					CHECK(GetDifference(whole, other, 0, c_Size / 2, glassRow) <= 1);
+					CHECK(GetDifference(whole, other, 0, c_Size / 2 - 1) <= 1);
 
 					// And a frame without a plane is what it was.
 					options.ClipPlane.reset();

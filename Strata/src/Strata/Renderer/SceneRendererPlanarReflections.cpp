@@ -12,6 +12,7 @@
 #include "Strata/Scene/Scene.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 // Planar reflections (PlanarReflectionComponent; DeveloperGuide "Planar reflections"): each plane that shows is drawn as one more
@@ -22,35 +23,77 @@
 namespace Strata
 {
 
+	namespace
+	{
+
+		// The lighting views a mirror shows with the image: those of light, and the lit image under its luminance. A picture of anything
+		// else would lie as light over values.
+		bool ShowsPlanarReflections(SceneLightingView view)
+		{
+			switch (view)
+			{
+				case SceneLightingView::None:
+				case SceneLightingView::Lighting:
+				case SceneLightingView::Indirect:
+				case SceneLightingView::Luminance:
+				case SceneLightingView::Specular:
+				case SceneLightingView::Diffuse:
+					return true;
+				case SceneLightingView::AmbientOcclusion:
+				case SceneLightingView::Albedo:
+				case SceneLightingView::Voxels:
+				case SceneLightingView::GlobalIllumination:
+				case SceneLightingView::OpenShare:
+				case SceneLightingView::Probes:
+				case SceneLightingView::Clusters:
+					return false;
+			}
+			return false;
+		}
+
+	}
+
 	SceneRendererSpecification SceneRendererSpecification::ForReflection(const SceneRendererSpecification& view)
 	{
 		SceneRendererSpecification specification = view;
 		specification.DebugName = view.DebugName + ".Mirror";
-		// The picture is another frame's input: nobody picks in it, the frame that shows it resolves its samples, and mirrors in
-		// mirrors end here.
+		// The picture is another frame's input: it ends as an HDR image, nobody picks in it, and mirrors in mirrors end here. Its
+		// samples are resolved by the frame that shows it, whose jitter it takes (SceneRenderer::LentView).
+		specification.HDROutputOnly = true;
 		specification.EntityIDs = false;
 		specification.TemporalAntiAliasing = false;
 		specification.MaxPlanarReflections = 0;
 		// The view it belongs to prefetches around its own camera.
 		specification.PrefetchDistance = 0.0f;
-		RendererQualitySettings& quality = specification.Quality;
+		specification.Quality = GetReflectionQuality(view.Quality, view.PlanarReflectionScale);
+		return specification;
+	}
+
+	RendererQualitySettings SceneRendererSpecification::GetReflectionQuality(const RendererQualitySettings& view, float scale)
+	{
+		RendererQualitySettings quality = view;
 		quality.Preset = RendererQualityPreset::Custom;
 		// What a reflection can do without, seen at half the size and through a surface: finer shadows, small objects and the most
 		// detailed levels.
-		const bool coarseShadows = view.Quality.ShadowResolution == ShadowMapResolution::Size1024;
+		const bool coarseShadows = view.ShadowResolution == ShadowMapResolution::Size1024;
 		quality.ShadowResolution = coarseShadows ? ShadowMapResolution::Size1024 : ShadowMapResolution::Size2048;
-		quality.LocalShadowAtlasSize = std::min(quality.LocalShadowAtlasSize, 1024u);
-		quality.LocalShadowMaxTile = std::min(quality.LocalShadowMaxTile, 512u);
-		quality.MaxShadowedLocalLights = std::min(quality.MaxShadowedLocalLights, 4u);
+		// Every light the view gives a shadow keeps it: one without would shine through walls, into a room it is not in. An atlas of
+		// 1024 holds 56 of the smallest tiles, enough for Low's lights; one of 2048 holds 224 (37 point lights or 224 spot lights).
+		constexpr uint32_t c_SmallAtlasLights = 9;
+		quality.LocalShadowAtlasSize = std::min(view.LocalShadowAtlasSize, view.MaxShadowedLocalLights <= c_SmallAtlasLights ? 1024u : 2048u);
+		quality.LocalShadowMaxTile = std::min(view.LocalShadowMaxTile, 512u);
 		quality.ContactShadows = 0;
 		quality.AmbientOcclusionQuality = AmbientOcclusionLevel::Low;
-		quality.LODErrorPixels = view.Quality.LODErrorPixels * 2.0f;
-		quality.MinProjectedPixels = std::max(view.Quality.MinProjectedPixels, 2.0f);
+		// Twice the view's error, and nothing under two of its pixels, both in the picture's own pixels: a half-size picture's are twice
+		// as large already.
+		const float detail = std::isfinite(scale) ? std::clamp(scale * 2.0f, 1.0f, 2.0f) : 1.0f;
+		quality.LODErrorPixels = view.LODErrorPixels * detail;
+		quality.MinProjectedPixels = std::max(view.MinProjectedPixels, detail);
 		quality.ReflectionProbeResolution = 128;
 		quality.Reflections = ReflectionsQuality::Off;
 		// The field of the view that shows it lights it instead (GetLentField): both then agree, and nothing is traced twice.
 		quality.GlobalIllumination = GlobalIlluminationLevel::Off;
-		return specification;
+		return quality;
 	}
 
 	bool SceneRenderer::IsMirroredPass(Pass pass)
@@ -131,20 +174,22 @@ namespace Strata
 		return m_PlanarPipelinesReady || atOnce;
 	}
 
-	void SceneRenderer::RetirePlanarViews()
+	void SceneRenderer::RetirePlanarViews(size_t kept)
 	{
-		m_PlanarPipelinesReady = false;
-		m_PlanarReflectionsReady = false;
-		m_PlanarDecals = false;
-		m_PlanarSceneId = 0;
-		for (PlanarView& view : m_PlanarViews)
+		if (kept == 0)
+		{
+			m_PlanarPipelinesReady = false;
+			m_PlanarDecals = false;
+			m_PlanarSceneId = 0;
+		}
+		while (m_PlanarViews.size() > kept)
 		{
 			nvrhi::EventQueryHandle done = m_Device->createEventQuery();
 			if (done)
 				m_Device->setEventQuery(done, nvrhi::CommandQueue::Graphics);
-			m_RetiredPlanarViews.push_back({ std::move(view.Renderer), std::move(done) });
+			m_RetiredPlanarViews.push_back({ std::move(m_PlanarViews.back().Renderer), std::move(done) });
+			m_PlanarViews.pop_back();
 		}
-		m_PlanarViews.clear();
 	}
 
 	void SceneRenderer::ReleaseRetiredPlanarViews()
@@ -163,33 +208,76 @@ namespace Strata
 		}
 	}
 
-	SceneRenderer::PlanarView* SceneRenderer::AssignPlanarView(entt::entity entity, std::span<const entt::entity> shown)
+	SceneRenderer::PlanarView* SceneRenderer::AssignPlanarView(entt::entity entity, const glm::uvec2& size, std::span<const entt::entity> shown)
 	{
+		PlanarView* free = nullptr;
 		for (PlanarView& view : m_PlanarViews)
 		{
 			if (view.Entity == entity)
 				return &view;
-		}
-		for (PlanarView& view : m_PlanarViews)
-		{
-			// A plane keeps its view while nothing else needs it, so that one that comes back finds its shadows and history.
+			// A plane keeps its view while nothing else needs it, so that one that comes back finds its shadows and history. Of those
+			// nothing needs, one of the right size makes no new targets, and one no plane had takes nothing away.
 			if (view.Entity != entt::null && std::find(shown.begin(), shown.end(), view.Entity) != shown.end())
 				continue;
-			view.Entity = entity;
+			const auto rank = [&size](const PlanarView& other) { return (other.Renderer->GetViewportSize() == size ? 2 : 0) + (other.Entity == entt::null ? 1 : 0); };
+			if (!free || rank(view) > rank(*free))
+				free = &view;
+		}
+		if (free)
+		{
+			free->Entity = entity;
+			free->DrawnRender = 0;
 			// Another plane's view is a camera cut.
-			view.Renderer->m_HasPreviousCamera = false;
-			return &view;
+			free->Renderer->m_HasPreviousCamera = false;
+		}
+		return free;
+	}
+
+	SceneRenderer* SceneRenderer::FindPlanarRenderer(entt::entity plane)
+	{
+		for (const PlanarView& view : m_PlanarViews)
+		{
+			if (view.Entity == plane && m_RenderCount > 0 && view.DrawnRender == m_RenderCount)
+				return view.Renderer.get();
 		}
 		return nullptr;
 	}
 
+	SceneRenderer::LentView SceneRenderer::GetLentView() const
+	{
+		LentView lent;
+		lent.Field = GetLentField();
+		if (m_SceneGoesOn)
+			lent.Environment = m_Environment;
+		lent.Temporal = m_TemporalFrame;
+		lent.Jitter = m_TemporalFrame ? m_Stats.Jitter : glm::vec2(0.0f);
+		lent.NoiseTurn = m_NoiseTurn;
+		return lent;
+	}
+
+	bool SceneRenderer::BorrowEnvironment(bool atmosphere)
+	{
+		const Ref<const EnvironmentMaps>& lent = m_Lent.Environment;
+		if (lent && (atmosphere ? lent->Atmosphere.has_value() : lent->Procedural.has_value()))
+		{
+			m_Environment = lent;
+			m_EnvironmentBorrowed = true;
+			return true;
+		}
+		if (m_EnvironmentBorrowed)
+			m_Environment = nullptr;
+		m_EnvironmentBorrowed = false;
+		return false;
+	}
+
 	bool SceneRenderer::RenderPlanarView(PlanarView& planarView, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options,
-		const PlanarReflectionComponent& component, const std::optional<LentField>& field, PlanarReflection& reflection)
+		const PlanarReflectionComponent& component, const LentView& lent, PlanarReflection& reflection)
 	{
 		SceneRenderer& renderer = *planarView.Renderer;
-		reflection.Size = PlanarReflectionOrder::GetViewSize(m_ViewportSize, m_Specification.PlanarReflectionScale * component.Resolution);
+		const float scale = m_Specification.PlanarReflectionScale * component.Resolution;
+		reflection.Size = PlanarReflectionOrder::GetViewSize(m_ViewportSize, scale);
 		renderer.SetViewportSize(reflection.Size.x, reflection.Size.y);
-		renderer.SetQuality(SceneRendererSpecification::ForReflection(m_Specification).Quality);
+		renderer.SetQuality(SceneRendererSpecification::GetReflectionQuality(m_Specification.Quality, scale));
 
 		const PlanarReflectionOrder::MirroredCamera mirrored = PlanarReflectionOrder::MirrorCamera(reflection.Plane, camera.View, camera.Projection,
 			glm::dvec3(camera.Position));
@@ -210,51 +298,42 @@ namespace Strata
 		mirroredOptions.DrawEffects = options.DrawEffects && component.DrawEffects;
 		mirroredOptions.ClipPlane = SceneClipPlane { .Point = reflection.Plane.Center + glm::dvec3(reflection.Plane.Normal) * PlanarReflectionOrder::GetClipOffset(reflection.Plane),
 			.Normal = reflection.Plane.Normal };
-		renderer.m_LentField = field;
+		// A view of light shows the light in the mirror too; the luminance is measured over the finished image.
+		if (options.LightingView != SceneLightingView::Luminance)
+			mirroredOptions.LightingView = options.LightingView;
+		renderer.m_Lent = lent;
 		const bool rendered = renderer.Render(scene, reflection.Camera, nullptr, mirroredOptions);
-		renderer.m_LentField.reset();
+		renderer.m_Lent = {};
 		if (!rendered)
 			return false;
+		reflection.Jitter = lent.Jitter;
 		reflection.Color = renderer.GetHDRTexture();
 		reflection.Depth = renderer.GetDepthTexture();
 		m_PlanarPendingAssets += renderer.GetStats().PendingAssets;
 		return true;
 	}
 
-	void SceneRenderer::RenderPlanarReflections(Scene& scene, const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options)
+	bool SceneRenderer::GatherPlanarReflections(Scene& scene, const SceneCamera& camera, bool supported)
 	{
-		m_PlanarReflections.clear();
-		m_PlanarPendingAssets = 0;
-		ReleaseRetiredPlanarViews();
-		// Probe captures show the scene without its mirrors, whose pictures belong to one camera; the views that replace the lit image
-		// have no use for them.
-		const uint32_t limit = std::min(m_Specification.MaxPlanarReflections, SceneRendererSpecification::c_MaxPlanarReflections);
-		if (limit == 0)
-		{
-			RetirePlanarViews();
-			return;
-		}
-		if (options.ProbeCapture || IsLightingValueView(options.LightingView))
-			return;
-		ST_PROFILE_FUNCTION();
-
-		// Every plane of the scene, and whether it would show.
-		const bool supported = Renderer::GetGraphicsDevice().GetInfo().SupportsClipDistance;
+		PlanarScratch& scratch = m_PlanarScratch;
+		scratch.Candidates.clear();
+		scratch.Ranks.clear();
+		scratch.Ranked.clear();
 		PlanarReflectionOrder::View view;
 		view.Position = glm::dvec3(camera.Position);
 		view.RelativeView = GetRelativeView(camera);
 		view.Projection = camera.Projection;
 		view.Orthographic = camera.Orthographic;
-		std::vector<const PlanarReflectionComponent*> components;
-		std::vector<PlanarReflectionOrder::Rank> ranks;
-		std::vector<uint32_t> ranked; // The entries of m_PlanarReflections the ranks belong to
+		bool any = false;
 		for (auto [entity, component, world] : scene.GetRegistry().view<PlanarReflectionComponent, WorldTransformComponent>().each())
 		{
+			any = true;
 			if (!world.ActiveInHierarchy)
 				continue;
 			const glm::mat4* drawn = scene.FindDrawnTransform(entity);
 			PlanarReflection reflection;
 			reflection.Entity = entity;
+			PlanarCandidate candidate { &component, false };
 			if (!supported)
 			{
 				reflection.State = PlanarReflectionOrder::State::Unsupported;
@@ -265,82 +344,175 @@ namespace Strata
 			}
 			else
 			{
-				const bool held = std::any_of(m_PlanarViews.begin(), m_PlanarViews.end(), [this, entity = entity](const PlanarView& planarView)
-				{
-					return planarView.Entity == entity && planarView.DrawnRender == m_RenderCount && m_RenderCount > 0;
-				});
+				const bool held = FindPlanarRenderer(entity) != nullptr;
 				const PlanarReflectionOrder::Visibility visibility = PlanarReflectionOrder::Evaluate(reflection.Plane, view, component.MaxDistance, held);
 				reflection.State = visibility.Result;
 				reflection.Coverage = visibility.Coverage;
 				reflection.Fade = visibility.Fade;
 				reflection.Distance = visibility.Distance;
+				candidate.Whole = visibility.Whole;
 				if (visibility.Result == PlanarReflectionOrder::State::Drawn)
 				{
-					ranks.push_back({ component.Priority, visibility.Coverage, static_cast<uint32_t>(entity), held });
-					ranked.push_back(static_cast<uint32_t>(m_PlanarReflections.size()));
+					scratch.Ranks.push_back({ component.Priority, visibility.Coverage, static_cast<uint32_t>(entity), held });
+					scratch.Ranked.push_back(static_cast<uint32_t>(m_PlanarReflections.size()));
 				}
 			}
 			m_PlanarReflections.push_back(reflection);
-			components.push_back(&component);
+			scratch.Candidates.push_back(candidate);
 		}
-		if (m_PlanarReflections.empty() || !supported)
+		return any;
+	}
+
+	void SceneRenderer::RenderPlanarReflections(Scene& scene, const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options,
+		bool cameraCut)
+	{
+		m_PlanarReflections.clear();
+		m_PlanarPendingAssets = 0;
+		ReleaseRetiredPlanarViews();
+		DrawPlanarReflections(scene, renderScene, camera, options, cameraCut);
+
+		// The planes this frame shows without their reflections: those a later frame gives one take it in over time. One the screen's
+		// edge has only begun to show is no such plane, however little of it there is.
+		m_PlanarWaiting.clear();
+		for (size_t index = 0; index < m_PlanarReflections.size(); index++)
+		{
+			const PlanarReflectionOrder::State state = m_PlanarReflections[index].State;
+			if (state == PlanarReflectionOrder::State::Preparing || state == PlanarReflectionOrder::State::OverLimit
+				|| (state == PlanarReflectionOrder::State::TooSmall && m_PlanarScratch.Candidates[index].Whole))
+				m_PlanarWaiting.push_back(m_PlanarReflections[index].Entity);
+		}
+		m_Stats.PlanarViews = static_cast<uint32_t>(m_PlanarViews.size());
+		m_Stats.RetiredPlanarViews = static_cast<uint32_t>(m_RetiredPlanarViews.size());
+	}
+
+	void SceneRenderer::DrawPlanarReflections(Scene& scene, const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options,
+		bool cameraCut)
+	{
+		const uint32_t limit = std::min(m_Specification.MaxPlanarReflections, SceneRendererSpecification::c_MaxPlanarReflections);
+		if (limit == 0)
 		{
 			RetirePlanarViews();
+			m_PlanarReflectionsReady = true;
 			return;
 		}
+		// Probe captures show the scene without its mirrors, whose pictures belong to one camera; the views that replace the lit image
+		// have no use for them.
+		if (options.ProbeCapture || !ShowsPlanarReflections(options.LightingView))
+			return;
+		ST_PROFILE_FUNCTION();
 
-		// Another scene draws with pipelines this renderer has not met: its planes wait for a frame of it.
+		// Every plane of the scene, and whether it would show. The views go with the last plane: one that is only inactive comes back.
+		const bool supported = Renderer::GetGraphicsDevice().GetInfo().SupportsClipDistance;
+		if (!GatherPlanarReflections(scene, camera, supported) || !supported)
+		{
+			RetirePlanarViews();
+			m_PlanarReflectionsReady = true;
+			return;
+		}
+		RetirePlanarViews(limit);
+
+		// Another scene draws with pipelines this renderer has not met: its planes wait for a frame of it. A clone of the scene drawn
+		// before (entering Play) goes on with what that had.
 		if (m_PlanarSceneId != renderScene.GetId())
 		{
+			if (m_PlanarSceneId == 0 || renderScene.GetCloneSource() != m_PlanarSceneId)
+			{
+				m_PlanarSceneRender = m_RenderCount;
+				m_PlanarPipelinesReady = false;
+				for (PlanarView& view : m_PlanarViews)
+				{
+					view.Entity = entt::null;
+					view.DrawnRender = 0;
+				}
+			}
 			m_PlanarSceneId = renderScene.GetId();
-			m_PlanarSceneRender = m_RenderCount;
-			m_PlanarPipelinesReady = false;
-			m_PlanarReflectionsReady = false;
 		}
-		// The renderers and their pipelines are made while no plane shows yet.
-		const uint32_t wanted = std::min(limit, static_cast<uint32_t>(m_PlanarReflections.size()));
-		const bool ready = EnsurePlanarViews(wanted, renderScene.GetDecals().GetCount() > 0);
-		const std::vector<uint32_t> selected = PlanarReflectionOrder::Select(ranks, limit);
-		std::vector<entt::entity> shown;
-		for (const uint32_t rank : selected)
-			shown.push_back(m_PlanarReflections[ranked[rank]].Entity);
-		for (const uint32_t index : ranked)
+		// The renderers and their pipelines are made while no plane shows yet. A plane without an area needs none.
+		const auto drawable = static_cast<uint32_t>(std::count_if(m_PlanarReflections.begin(), m_PlanarReflections.end(),
+			[](const PlanarReflection& reflection) { return reflection.State != PlanarReflectionOrder::State::NoArea; }));
+		const uint32_t wanted = std::min(limit, drawable);
+		if (wanted == 0)
 		{
-			if (std::find(shown.begin(), shown.end(), m_PlanarReflections[index].Entity) == shown.end())
-				m_PlanarReflections[index].State = PlanarReflectionOrder::State::OverLimit;
+			m_PlanarReflectionsReady = true;
+			return;
 		}
+		const bool ready = EnsurePlanarViews(wanted, renderScene.GetDecals().GetCount() > 0);
+		PlanarScratch& scratch = m_PlanarScratch;
+		PlanarReflectionOrder::Select(scratch.Ranks, static_cast<uint32_t>(scratch.Ranks.size()), scratch.Selected);
+		const size_t selected = std::min<size_t>(limit, scratch.Selected.size());
+
+		// A plane that loses its place keeps it while its reflection goes by time, and the one that takes it waits; both where lighting
+		// updates spread over frames, and never over a camera cut.
+		const float fadeStep = StepSeconds(m_LastPlanarFadeTime, options) / c_PlanarFadeSeconds;
+		const bool fades = m_Specification.SpreadLightingUpdates && !cameraCut;
+		size_t drawn = selected;
+		for (size_t index = selected; index < scratch.Selected.size(); index++)
+		{
+			const uint32_t rank = scratch.Selected[index];
+			PlanarReflection& reflection = m_PlanarReflections[scratch.Ranked[rank]];
+			const auto view = std::find_if(m_PlanarViews.begin(), m_PlanarViews.end(), [&reflection](const PlanarView& other) { return other.Entity == reflection.Entity; });
+			if (fades && scratch.Ranks[rank].Held && view != m_PlanarViews.end() && view->Weight > fadeStep)
+			{
+				scratch.Selected[drawn++] = rank;
+				continue;
+			}
+			reflection.State = PlanarReflectionOrder::State::OverLimit;
+			reflection.Fade = 0.0f;
+		}
+		scratch.Selected.resize(drawn);
+		scratch.Shown.clear();
+		for (const uint32_t rank : scratch.Selected)
+			scratch.Shown.push_back(m_PlanarReflections[scratch.Ranked[rank]].Entity);
 		if (!ready)
 		{
-			for (const uint32_t rank : selected)
-				m_PlanarReflections[ranked[rank]].State = PlanarReflectionOrder::State::Preparing;
+			m_PlanarReflectionsReady = false;
+			for (const uint32_t rank : scratch.Selected)
+			{
+				m_PlanarReflections[scratch.Ranked[rank]].State = PlanarReflectionOrder::State::Preparing;
+				m_PlanarReflections[scratch.Ranked[rank]].Fade = 0.0f;
+			}
 			return;
 		}
 
-		const std::optional<LentField> field = GetLentField();
-		for (const uint32_t rank : selected)
+		const LentView lent = GetLentView();
+		for (size_t index = 0; index < scratch.Selected.size(); index++)
 		{
-			PlanarReflection& reflection = m_PlanarReflections[ranked[rank]];
-			PlanarView* planarView = AssignPlanarView(reflection.Entity, shown);
-			// Without a view its renderer comes in one of the next frames; what fails is reported by the mirrored renderer, and the
-			// plane shows what it would without one.
-			if (!planarView || !RenderPlanarView(*planarView, scene, camera, options, *components[ranked[rank]], field, reflection))
+			PlanarReflection& reflection = m_PlanarReflections[scratch.Ranked[scratch.Selected[index]]];
+			const PlanarReflectionComponent& component = *scratch.Candidates[scratch.Ranked[scratch.Selected[index]]].Component;
+			PlanarView* planarView = AssignPlanarView(reflection.Entity, PlanarReflectionOrder::GetViewSize(m_ViewportSize,
+				m_Specification.PlanarReflectionScale * component.Resolution), scratch.Shown);
+			// Without a view its renderer comes in one of the next frames, or once a plane that goes has let go of one; what fails is
+			// reported by the mirrored renderer, and the plane shows what it would without one.
+			if (!planarView || !RenderPlanarView(*planarView, scene, camera, options, component, lent, reflection))
 			{
 				reflection.State = PlanarReflectionOrder::State::Preparing;
+				reflection.Fade = 0.0f;
 				continue;
 			}
+			const bool held = planarView->DrawnRender == m_RenderCount && m_RenderCount > 0;
+			const bool waited = std::find(m_PlanarWaiting.begin(), m_PlanarWaiting.end(), reflection.Entity) != m_PlanarWaiting.end();
+			if (!fades)
+				planarView->Weight = 1.0f;
+			else if (index >= selected)
+				planarView->Weight -= fadeStep;
+			else if (held || waited)
+				planarView->Weight = std::min((held ? planarView->Weight : 0.0f) + fadeStep, 1.0f);
+			else
+				planarView->Weight = 1.0f; // It comes into view
+			reflection.Fade *= planarView->Weight;
+			m_Stats.PlanarReflectionsFading += planarView->Weight < 1.0f ? 1u : 0u;
 			planarView->DrawnRender = m_RenderCount + 1;
 			m_Stats.PlanarReflections++;
 		}
 
 		// A view's first frame allocates what it draws with and computes the sky's light: drawn once, unseen, before its plane shows.
-		m_PlanarReflectionsReady = m_PlanarViews.size() >= wanted;
+		// Renderers of single images need no such frame.
+		m_PlanarReflectionsReady = !m_Specification.SpreadLightingUpdates || m_PlanarViews.size() >= wanted;
 		for (PlanarView& planarView : m_PlanarViews)
 		{
-			if (planarView.Renderer->GetRenderCount() > 0)
+			if (planarView.Renderer->GetRenderCount() > 0 || !m_Specification.SpreadLightingUpdates)
 				continue;
 			m_PlanarReflectionsReady = false;
-			if (planarView.Entity != entt::null || !m_Specification.SpreadLightingUpdates)
-				continue;
 			for (size_t index = 0; index < m_PlanarReflections.size(); index++)
 			{
 				PlanarReflection unseen = m_PlanarReflections[index];
@@ -348,7 +520,8 @@ namespace Strata
 				if (assigned || unseen.State == PlanarReflectionOrder::State::NoArea)
 					continue;
 				planarView.Entity = unseen.Entity;
-				RenderPlanarView(planarView, scene, camera, options, *components[index], field, unseen);
+				if (!RenderPlanarView(planarView, scene, camera, options, *scratch.Candidates[index].Component, lent, unseen))
+					planarView.Entity = entt::null; // Reported; a later frame tries again
 				break;
 			}
 			break; // One a frame

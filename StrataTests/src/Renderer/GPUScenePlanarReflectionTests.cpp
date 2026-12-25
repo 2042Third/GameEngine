@@ -1,20 +1,16 @@
 #include <doctest/doctest.h>
 
-#include "Animation/SkinnedMeshTestUtils.h"
-#include "Animation/TestSkinningPoses.h"
+#include "Asset/AssetTestUtils.h"
 #include "Renderer/GIScenes.h"
-#include "Renderer/SceneRendererTestUtils.h"
+#include "Renderer/PlanarReflectionTestUtils.h"
 #include "Strata/Renderer/PipelineCache.h"
-#include "Strata/Renderer/PlanarReflectionOrder.h"
 
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
 
-#include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstdint>
-#include <optional>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -26,142 +22,70 @@ namespace
 {
 
 	constexpr uint32_t c_Size = 160;
-
-	// A renderer that draws `planes` mirrors at the view's own size, all in its first frame.
-	SceneRendererSpecification MirrorSpecification(uint32_t planes = 1)
-	{
-		SceneRendererSpecification specification = ExactSpecification();
-		specification.MaxPlanarReflections = planes;
-		specification.PlanarReflectionScale = 1.0f;
-		specification.SpreadLightingUpdates = false;
-		specification.FadeLevelsOfDetail = false;
-		return specification;
-	}
-
-	Entity AddMirror(Scene& scene, const glm::vec3& position, const glm::quat& rotation, const glm::vec2& size)
-	{
-		Entity mirror = scene.CreateEntity("Mirror");
-		TransformComponent& transform = mirror.GetComponent<TransformComponent>();
-		transform.Translation = position;
-		transform.Rotation = rotation;
-		mirror.AddComponent<PlanarReflectionComponent>().Size = size;
-		return mirror;
-	}
-
-	const PlanarReflection& FindReflection(const SceneRenderer& renderer, Entity mirror)
-	{
-		for (const PlanarReflection& reflection : renderer.GetPlanarReflections())
-		{
-			if (reflection.Entity == mirror.GetHandle())
-				return reflection;
-		}
-		FAIL("the renderer has no record of the mirror");
-		return renderer.GetPlanarReflections().front();
-	}
-
-	ReadbackImage ReadColor(nvrhi::ITexture* texture)
-	{
-		ReadbackImage image;
-		REQUIRE(texture);
-		REQUIRE(Renderer::ReadTexture(texture, image));
-		REQUIRE(image.Format == nvrhi::Format::RGBA16_FLOAT);
-		return image;
-	}
-
-	// The 8-bit code a display shows of a channel at an exposure of 1.
-	int GetCode(float value)
-	{
-		const float clamped = std::clamp(value, 0.0f, 1.0f);
-		const float encoded = clamped <= 0.0031308f ? clamped * 12.92f : 1.055f * std::pow(clamped, 1.0f / 2.4f) - 0.055f;
-		return static_cast<int>(std::lround(encoded * 255.0f));
-	}
-
-	// The largest difference of two HDR images in codes, and how many codes the brighter image spans.
-	struct ImageDifference
-	{
-		int Codes = 0;
-		int Brightest = 0;
-	};
-	ImageDifference Compare(const ReadbackImage& a, const ReadbackImage& b)
-	{
-		REQUIRE(a.Width == b.Width);
-		REQUIRE(a.Height == b.Height);
-		ImageDifference difference;
-		for (uint32_t y = 0; y < a.Height; y++)
-		{
-			for (uint32_t x = 0; x < a.Width; x++)
-			{
-				const glm::vec4 first = ReadHalfTexel(a, x, y);
-				const glm::vec4 second = ReadHalfTexel(b, x, y);
-				for (int channel = 0; channel < 3; channel++)
-				{
-					difference.Codes = std::max(difference.Codes, std::abs(GetCode(first[channel]) - GetCode(second[channel])));
-					difference.Brightest = std::max(difference.Brightest, GetCode(first[channel]));
-				}
-			}
-		}
-		return difference;
-	}
-
-	// What a mirror can show, placed on its shown side in its own axes (`frame`: the mirror's position and rotation): cubes of every
-	// kind of material, one mirrored by its scale, one with uneven scale, a posed skinned tube, a sun with shadows and a lamp.
-	// Returns what stands behind the mirror and must not show.
-	std::vector<Entity> FillMirrorScene(SceneTestAssets& assets, Scene& scene, TestSkinningPoses& poses, const glm::vec3& position, const glm::quat& rotation)
-	{
-		AddNeutralPostProcess(scene);
-		AddSun(scene, rotation * glm::vec3(0.4f, -1.0f, -0.3f), 2.0f);
-		const auto place = [&](AssetHandle mesh, AssetHandle material, const glm::vec3& local, const glm::vec3& scale, const char* name)
-		{
-			Entity entity = AddMesh(scene, mesh, material, position + rotation * local, name);
-			TransformComponent& transform = entity.GetComponent<TransformComponent>();
-			transform.Rotation = rotation * glm::angleAxis(0.5f, glm::vec3(0.0f, 1.0f, 0.0f));
-			transform.Scale = scale;
-			return entity;
-		};
-		MaterialProperties surface;
-		surface.Roughness = 0.8f;
-		surface.BaseColor = glm::vec4(0.8f, 0.3f, 0.2f, 1.0f);
-		place(BuiltinAssets::CubeMesh, assets.AddMaterial(surface), glm::vec3(-1.2f, 0.8f, -0.8f), glm::vec3(0.8f), "Opaque");
-		surface.BaseColor = glm::vec4(0.2f, 0.7f, 0.3f, 1.0f);
-		surface.DoubleSided = true;
-		place(BuiltinAssets::CubeMesh, assets.AddMaterial(surface), glm::vec3(1.2f, 0.9f, -0.9f), glm::vec3(-0.7f, 1.1f, 0.7f), "Mirrored");
-		surface.DoubleSided = false;
-		surface.AlphaMode = MaterialAlphaMode::Mask;
-		surface.BaseColor = glm::vec4(0.3f, 0.4f, 0.9f, 1.0f);
-		place(BuiltinAssets::CubeMesh, assets.AddMaterial(surface), glm::vec3(0.0f, 1.6f, -1.6f), glm::vec3(0.6f, 0.9f, 0.6f), "Masked");
-		surface.AlphaMode = MaterialAlphaMode::Blend;
-		surface.BaseColor = glm::vec4(0.9f, 0.9f, 0.3f, 0.5f);
-		place(BuiltinAssets::CubeMesh, assets.AddMaterial(surface), glm::vec3(0.3f, 0.7f, 0.3f), glm::vec3(0.5f), "Blended");
-
-		surface.AlphaMode = MaterialAlphaMode::Opaque;
-		surface.BaseColor = glm::vec4(0.8f, 0.6f, 0.8f, 1.0f);
-		const AssetHandle tube = assets.Add(CreateSkinnedTube({ .Joints = 3, .RingsPerJoint = 4, .Sides = 12, .JointLength = 0.5f, .Radius = 0.15f }), "Tube");
-		Entity arm = place(tube, assets.AddMaterial(surface), glm::vec3(-0.2f, 0.1f, 1.2f), glm::vec3(1.0f), "Arm");
-		arm.AddComponent<SkinComponent>().Animator = arm.GetComponent<IDComponent>().ID;
-		poses.Poses[arm.GetHandle()] = BentChain(3, 1, 0.5f);
-		REQUIRE(scene.RegisterService<ISkinningPoses>(poses));
-
-		Entity lamp = AddPointLight(scene, position + rotation * glm::vec3(0.5f, 1.5f, 0.8f), glm::vec3(1.0f, 0.8f, 0.6f), 6.0f, 6.0f);
-		REQUIRE(lamp);
-
-		// Behind the mirror: bright walls the mirrored camera looks straight through.
-		const AssetHandle glowing = assets.AddMaterial(UnlitColor(glm::vec4(1.0f)));
-		std::vector<Entity> hidden = { place(BuiltinAssets::CubeMesh, glowing, glm::vec3(0.0f, -0.6f, 0.0f), glm::vec3(6.0f, 1.0f, 6.0f), "Behind"),
-			place(BuiltinAssets::CubeMesh, glowing, glm::vec3(0.0f, -2.5f, 0.0f), glm::vec3(1.0f), "Farther behind") };
-		for (Entity entity : hidden)
-			entity.GetComponent<MeshRendererComponent>().CastShadows = false;
-		return hidden;
-	}
-
-	bool SkipWithoutClipDistances(GPUContext& gpu)
-	{
-		if (gpu.GetDevice().GetInfo().SupportsClipDistance)
-			return false;
-		MESSAGE("skipped: the device has no clip distances");
-		return true;
-	}
-
 	const glm::quat c_Flat = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+
+	// Renders a moving view of a scene without mirrors, by a renderer that draws none and by one that would, and with a mirror: the
+	// view's own picture is the same bits each time. `full`: with what two renderers of a scene could most disturb in each other,
+	// histories, a metered exposure and traced light.
+	void CheckViewUnchanged(GPUContext& gpu, bool full)
+	{
+		SceneTestAssets assets;
+		TestSkinningPoses poses;
+		Scene scene;
+		FillMirrorScene(assets, scene, poses, glm::vec3(0.0f), c_Flat);
+		if (full)
+		{
+			PostProcessComponent& postProcess = GetPostProcess(scene);
+			postProcess.AntiAliasing = true;
+			postProcess.AntiAliasingMethod = AntiAliasingMode::TAA;
+			postProcess.AutoExposure = true;
+			postProcess.AmbientOcclusion = true;
+			postProcess.Bloom = true;
+			postProcess.GlobalIllumination = true;
+			postProcess.ScreenSpaceReflections = true;
+			SkyLightComponent& sky = scene.CreateEntity("Sky").AddComponent<SkyLightComponent>();
+			sky.Source = SkyLightSource::Procedural;
+		}
+		const auto camera = [](uint32_t frame) { return LookAt(glm::vec3(0.6f + 0.05f * static_cast<float>(frame), 2.5f, 4.5f), glm::vec3(0.0f, 0.2f, 0.0f)); };
+		SceneRenderOptions options;
+		options.AdaptationSeconds = 1.0f / 60.0f;
+		constexpr uint32_t c_Frames = 4;
+		const auto render = [&](uint32_t planes, std::vector<ReadbackImage>& images)
+		{
+			SceneRendererSpecification specification = MirrorSpecification(planes);
+			specification.TemporalAntiAliasing = full;
+			specification.Quality = RendererQuality::GetPreset(full ? RendererQualityPreset::High : RendererQualityPreset::Medium);
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Size, c_Size);
+			for (uint32_t frame = 0; frame < c_Frames; frame++)
+				images.push_back(RenderToImage(renderer, scene, camera(frame), options));
+			CHECK(renderer.GetStats().TemporalAntiAliasing == full);
+			CHECK(renderer.GetStats().GlobalIllumination == full);
+			return renderer.GetStats().PlanarReflections;
+		};
+		std::vector<ReadbackImage> without;
+		CHECK(render(0, without) == 0);
+		// A scene without a plane makes no renderer and no pipeline for one that could draw them. The cache is every test's: what an
+		// earlier one compiled counts as no creation, but asking for it does count.
+		const PipelineCache::Counts before = Renderer::GetPipelines().GetCreatedCounts();
+		const uint64_t requests = Renderer::GetPipelines().GetPrepareRequestCount();
+		std::vector<ReadbackImage> allowed;
+		CHECK(render(2, allowed) == 0);
+		CHECK(Renderer::GetPipelines().GetCreatedCounts().GraphicsPipelines == before.GraphicsPipelines);
+		CHECK(Renderer::GetPipelines().GetCreatedCounts().ComputePipelines == before.ComputePipelines);
+		CHECK(Renderer::GetPipelines().GetPrepareRequestCount() == requests);
+		AddMirror(scene, glm::vec3(0.0f), c_Flat, glm::vec2(5.0f));
+		std::vector<ReadbackImage> with;
+		CHECK(render(2, with) == (gpu.GetDevice().GetInfo().SupportsClipDistance ? 1u : 0u));
+		for (uint32_t frame = 0; frame < c_Frames; frame++)
+		{
+			CAPTURE(frame);
+			CHECK(MaxDifference(without[frame], allowed[frame]) == 0);
+			CHECK(MaxDifference(without[frame], with[frame]) == 0);
+		}
+		scene.UnregisterService<ISkinningPoses>(poses);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
 
 }
 
@@ -180,7 +104,7 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections")
 			CAPTURE(origin.x);
 			CAPTURE(rotation.w);
 			CAPTURE(mode == GPUDrivenMode::Auto);
-			CAPTURE(RendererQuality::PresetToString(preset));
+			CAPTURE(std::string(RendererQuality::PresetToString(preset)));
 			SceneTestAssets assets;
 			TestSkinningPoses poses;
 			Scene scene;
@@ -199,7 +123,11 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections")
 			REQUIRE(PlanarReflectionOrder::StateToString(reflection.State) == "Drawn");
 			CHECK(renderer.GetStats().PlanarReflections == 1);
 			CHECK(reflection.Size == glm::uvec2(c_Size));
+			CHECK(reflection.Jitter == glm::vec2(0.0f)); // Nothing resolves the frame over time
+			CHECK(reflection.Fade == 1.0f);
 			const ReadbackImage shown = ReadColor(reflection.Color);
+			ReadbackImage shownDepth;
+			REQUIRE(Renderer::ReadTexture(reflection.Depth, shownDepth));
 
 			// The same view drawn directly, with nothing behind the mirror to cut away.
 			for (Entity entity : hidden)
@@ -210,7 +138,14 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections")
 			REQUIRE(direct.Render(scene, reflection.Camera, nullptr, options));
 			const ImageDifference difference = Compare(shown, ReadColor(direct.GetHDRTexture()));
 			CHECK(difference.Codes <= 1);
+			CHECK(difference.Relative <= 0.01f);
 			CHECK(difference.Brightest > 100);
+			ReadbackImage directDepth;
+			REQUIRE(Renderer::ReadTexture(direct.GetDepthTexture(), directDepth));
+			REQUIRE(shownDepth.Format == nvrhi::Format::D32);
+			CHECK(shownDepth.Width == reflection.Size.x);
+			CHECK(shownDepth.Height == reflection.Size.y);
+			CHECK(shownDepth.Pixels == directDepth.Pixels);
 
 			// Its camera is the reflected one, which the picture's flip makes a rigid one: looking from the reflected position at the
 			// reflected target.
@@ -335,41 +270,14 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections")
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
-		SceneTestAssets assets;
-		TestSkinningPoses poses;
-		Scene scene;
-		FillMirrorScene(assets, scene, poses, glm::vec3(0.0f), c_Flat);
-		const auto camera = [](uint32_t frame) { return LookAt(glm::vec3(0.6f + 0.05f * static_cast<float>(frame), 2.5f, 4.5f), glm::vec3(0.0f, 0.2f, 0.0f)); };
-		SceneRenderOptions options;
-		options.AdaptationSeconds = 1.0f / 60.0f;
-		constexpr uint32_t c_Frames = 4;
-		const auto render = [&](uint32_t planes, std::vector<ReadbackImage>& images)
-		{
-			SceneRenderer renderer(MirrorSpecification(planes));
-			renderer.SetViewportSize(c_Size, c_Size);
-			for (uint32_t frame = 0; frame < c_Frames; frame++)
-				images.push_back(RenderToImage(renderer, scene, camera(frame), options));
-			return renderer.GetStats().PlanarReflections;
-		};
-		std::vector<ReadbackImage> without;
-		CHECK(render(0, without) == 0);
-		// A scene without a plane makes no renderer and no pipeline for one that could draw them.
-		const PipelineCache::Counts before = Renderer::GetPipelines().GetCreatedCounts();
-		std::vector<ReadbackImage> allowed;
-		CHECK(render(2, allowed) == 0);
-		CHECK(Renderer::GetPipelines().GetCreatedCounts().GraphicsPipelines == before.GraphicsPipelines);
-		CHECK(Renderer::GetPipelines().GetCreatedCounts().ComputePipelines == before.ComputePipelines);
-		AddMirror(scene, glm::vec3(0.0f), c_Flat, glm::vec2(5.0f));
-		std::vector<ReadbackImage> with;
-		CHECK(render(2, with) == (gpu.GetDevice().GetInfo().SupportsClipDistance ? 1u : 0u));
-		for (uint32_t frame = 0; frame < c_Frames; frame++)
-		{
-			CAPTURE(frame);
-			CHECK(MaxDifference(without[frame], allowed[frame]) == 0);
-			CHECK(MaxDifference(without[frame], with[frame]) == 0);
-		}
-		scene.UnregisterService<ISkinningPoses>(poses);
-		CHECK(gpu.GetNewErrorCount() == 0);
+		CheckViewUnchanged(gpu, false);
+	}
+
+	TEST_CASE("Drawing the mirrored views leaves the frame as it is: histories, metered exposure and traced light")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		CheckViewUnchanged(gpu, true);
 	}
 
 	TEST_CASE("A renderer of moving pictures prepares its mirrors before one shows, and lets them go without waiting")
@@ -378,10 +286,11 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections")
 		REQUIRE(gpu.IsValid());
 		if (SkipWithoutClipDistances(gpu))
 			return;
+		ScopedJobSystem jobs(2, 1); // The pipelines compile beside the frames, as in a program
 		SceneTestAssets assets;
 		TestSkinningPoses poses;
 		Scene scene;
-		FillMirrorScene(assets, scene, poses, glm::vec3(0.0f), c_Flat);
+		FillMirrorScene(assets, scene, poses, glm::vec3(0.0f), c_Flat, false);
 		Entity mirror = AddMirror(scene, glm::vec3(0.0f), c_Flat, glm::vec2(5.0f));
 		// Decals far below: the scene has some, and neither view does.
 		Entity decal = scene.CreateEntity("Decal");
@@ -397,12 +306,14 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections")
 		renderer.SetViewportSize(c_Size, c_Size);
 
 		// The first frame shows the mirror while its view is still being prepared.
+		const uint64_t requests = Renderer::GetPipelines().GetPrepareRequestCount();
 		REQUIRE(renderer.Render(scene, toward));
 		const PipelineCache::Counts first = Renderer::GetPipelines().GetCreatedCounts();
 		CHECK(FindReflection(renderer, mirror).State == PlanarState::Preparing);
 		CHECK(renderer.GetStats().PlanarReflections == 0);
 		// Turned away, it goes on; what the view needs is there once the mirror shows.
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		const auto inAMinute = []() { return std::chrono::steady_clock::now() + std::chrono::seconds(60); };
+		auto deadline = inAMinute();
 		while (!renderer.ArePlanarReflectionsReady() && std::chrono::steady_clock::now() < deadline)
 		{
 			REQUIRE(renderer.Render(scene, away));
@@ -415,6 +326,7 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections")
 		MESSAGE("pipelines made for the mirrored view: ", before.GraphicsPipelines - first.GraphicsPipelines, " graphics, ",
 			before.ComputePipelines - first.ComputePipelines, " compute");
 		CHECK(before.ComputePipelines == first.ComputePipelines);
+		CHECK(Renderer::GetPipelines().GetPrepareRequestCount() > requests);
 		REQUIRE(renderer.Render(scene, toward));
 		CHECK(FindReflection(renderer, mirror).State == PlanarState::Drawn);
 		CHECK(Renderer::GetPipelines().GetCreatedCounts().GraphicsPipelines == before.GraphicsPipelines);
@@ -446,12 +358,22 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections")
 		REQUIRE(renderer.Render(scene, toward));
 		CHECK(FindReflection(renderer, mirror).State == PlanarState::Drawn);
 
-		// The last plane gone, the view goes once the GPU has finished with it, and one that comes back is drawn again.
+		// The last plane gone, the view goes once the GPU has finished with it, without a wait for the device, and one that comes back
+		// is drawn again.
+		CHECK(renderer.GetStats().PlanarViews == 1);
+		CHECK(renderer.GetStats().RetiredPlanarViews == 0);
+		const uint64_t waits = gpu.GetDevice().GetCounters().IdleWaits;
 		scene.DestroyEntity(mirror);
 		REQUIRE(renderer.Render(scene, toward));
 		CHECK(renderer.GetPlanarReflections().empty());
-		gpu.GetNvrhiDevice()->waitForIdle();
+		CHECK(renderer.ArePlanarReflectionsReady());
+		CHECK(renderer.GetStats().PlanarViews == 0);
+		CHECK(renderer.GetStats().RetiredPlanarViews == 1);
+		gpu.GetNvrhiDevice()->waitForIdle(); // The test's own, past the counter
 		REQUIRE(renderer.Render(scene, toward));
+		CHECK(renderer.GetStats().RetiredPlanarViews == 0);
+		CHECK(gpu.GetDevice().GetCounters().IdleWaits == waits);
+		deadline = inAMinute();
 		mirror = AddMirror(scene, glm::vec3(0.0f), c_Flat, glm::vec2(5.0f));
 		do
 		{
@@ -466,6 +388,7 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections")
 		REQUIRE(renderer.Render(next, toward));
 		CHECK(FindReflection(renderer, nextMirror).State == PlanarState::Preparing);
 		CHECK_FALSE(renderer.ArePlanarReflectionsReady());
+		deadline = inAMinute();
 		do
 		{
 			REQUIRE(renderer.Render(next, toward));
@@ -481,63 +404,75 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections")
 		REQUIRE(gpu.IsValid());
 		if (SkipWithoutClipDistances(gpu))
 			return;
-		SceneTestAssets assets;
-		Scene scene;
-		BuildCornellBox(scene, assets);
-		PostProcessComponent& postProcess = GetPostProcess(scene);
-		postProcess.GlobalIllumination = true;
-		// A mirror across the box's open front, and a camera inside the box looking at it: it shows the box's back.
-		const glm::quat facesBack = glm::angleAxis(-glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f));
-		Entity mirror = AddMirror(scene, glm::vec3(0.0f, 2.75f, 3.5f), facesBack, glm::vec2(5.5f));
-		const SceneCamera camera = LookAt(glm::vec3(0.0f, 2.5f, 1.5f), glm::vec3(0.0f, 2.4f, 3.5f), 1.0f, 75.0f);
-		SceneRendererSpecification specification = MirrorSpecification();
-		specification.Quality = RendererQuality::GetPreset(RendererQualityPreset::High);
-		SceneRenderOptions options;
-		options.PreExposure = 1.0f / 1024.0f;
-		const auto settle = [&](SceneRenderer& renderer, const SceneCamera& view)
+		for (const GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra })
 		{
-			renderer.SetViewportSize(c_Size, c_Size);
-			for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames + 8; frame++)
+			const bool nearProbes = level == GlobalIlluminationLevel::Ultra;
+			CAPTURE(nearProbes);
+			SceneTestAssets assets;
+			Scene scene;
+			BuildCornellBox(scene, assets);
+			PostProcessComponent& postProcess = GetPostProcess(scene);
+			postProcess.GlobalIllumination = true;
+			// A mirror across the box's open front, and a camera inside the box looking at it: it shows the box's back.
+			const glm::quat facesBack = glm::angleAxis(-glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f));
+			Entity mirror = AddMirror(scene, glm::vec3(0.0f, 2.75f, 3.5f), facesBack, glm::vec2(5.5f));
+			const SceneCamera camera = LookAt(glm::vec3(0.0f, 2.5f, 1.5f), glm::vec3(0.0f, 2.4f, 3.5f), 1.0f, 75.0f);
+			SceneRendererSpecification specification = MirrorSpecification();
+			specification.Quality = RendererQuality::GetPreset(RendererQualityPreset::High);
+			specification.Quality.GlobalIllumination = level;
+			SceneRenderOptions options;
+			options.PreExposure = 1.0f / 1024.0f;
+			const auto settle = [&](SceneRenderer& renderer, const SceneCamera& view)
 			{
+				renderer.SetViewportSize(c_Size, c_Size);
+				for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames + 8; frame++)
+				{
+					REQUIRE(renderer.Render(scene, view, nullptr, options));
+					if (frame >= 3 && renderer.GetStats().GlobalIlluminationSettled && renderer.GetStats().PendingAssets == 0)
+						break;
+				}
+				REQUIRE(renderer.GetStats().GlobalIlluminationSettled);
+				// The mirrored view reads the field of the frame before.
 				REQUIRE(renderer.Render(scene, view, nullptr, options));
-				if (frame >= 3 && renderer.GetStats().GlobalIlluminationSettled && renderer.GetStats().PendingAssets == 0)
-					break;
-			}
-			REQUIRE(renderer.GetStats().GlobalIlluminationSettled);
-			// The mirrored view reads the field of the frame before.
-			REQUIRE(renderer.Render(scene, view, nullptr, options));
-		};
-		SceneRenderer renderer(specification);
-		settle(renderer, camera);
-		const PlanarReflection reflection = FindReflection(renderer, mirror);
-		REQUIRE(reflection.State == PlanarState::Drawn);
-		const ReadbackImage shown = ReadColor(reflection.Color);
+			};
+			SceneRenderer renderer(specification);
+			settle(renderer, camera);
+			const PlanarReflection reflection = FindReflection(renderer, mirror);
+			REQUIRE(reflection.State == PlanarState::Drawn);
+			const ReadbackImage shown = ReadColor(reflection.Color);
+			// Ultra's near probes too, at the lender's places.
+			CHECK(renderer.GetStats().GINearProbesShaded == nearProbes);
+			SceneRenderer* mirrored = renderer.FindPlanarRenderer(mirror);
+			REQUIRE(mirrored);
+			CHECK(mirrored->GetStats().GlobalIlluminationShaded);
+			CHECK(mirrored->GetStats().GINearProbesShaded == nearProbes);
 
-		// The same surfaces seen from inside the box by a view with global illumination of its own.
-		SceneRenderer direct(specification);
-		const SceneCamera inside = LookAt(glm::vec3(0.0f, 2.5f, 2.6f), glm::vec3(0.0f, 2.4f, 0.0f), 1.0f, 75.0f);
-		settle(direct, inside);
-		const ReadbackImage expected = ReadColor(direct.GetHDRTexture());
-		const glm::vec3 points[] = { glm::vec3(0.6f, 4.0f, -2.75f), glm::vec3(1.7f, 3.0f, -2.75f), glm::vec3(-2.75f, 4.2f, -1.6f), glm::vec3(2.75f, 3.2f, -1.6f),
-			glm::vec3(1.6f, 5.5f, -2.0f) };
-		for (const glm::vec3& point : points)
-		{
-			CAPTURE(point.x);
-			CAPTURE(point.y);
-			CAPTURE(point.z);
-			const glm::uvec2 mirroredPixel = ProjectToPixel(reflection.Camera, point, c_Size);
-			const glm::uvec2 directPixel = ProjectToPixel(inside, point, c_Size);
-			REQUIRE(mirroredPixel.x < c_Size);
-			REQUIRE(mirroredPixel.y < c_Size);
-			REQUIRE(directPixel.x < c_Size);
-			REQUIRE(directPixel.y < c_Size);
-			const glm::vec3 luminance(0.2126f, 0.7152f, 0.0722f);
-			const float seen = glm::dot(glm::vec3(ReadHalfTexel(shown, mirroredPixel.x, mirroredPixel.y)), luminance);
-			const float own = glm::dot(glm::vec3(ReadHalfTexel(expected, directPixel.x, directPixel.y)), luminance);
-			MESSAGE("mirrored " << seen * 1024.0f << " nits, direct " << own * 1024.0f);
-			// Only the traced light reaches these surfaces (the panel is no light): both fields are traced from the camera's place.
-			CHECK(own * 1024.0f > 1.0f);
-			CHECK(seen == doctest::Approx(own).epsilon(0.06));
+			// The same surfaces seen from inside the box by a view with global illumination of its own.
+			SceneRenderer direct(specification);
+			const SceneCamera inside = LookAt(glm::vec3(0.0f, 2.5f, 2.6f), glm::vec3(0.0f, 2.4f, 0.0f), 1.0f, 75.0f);
+			settle(direct, inside);
+			const ReadbackImage expected = ReadColor(direct.GetHDRTexture());
+			const glm::vec3 points[] = { glm::vec3(0.6f, 4.0f, -2.75f), glm::vec3(1.7f, 3.0f, -2.75f), glm::vec3(-2.75f, 4.2f, -1.6f), glm::vec3(2.75f, 3.2f, -1.6f),
+				glm::vec3(1.6f, 5.5f, -2.0f) };
+			for (const glm::vec3& point : points)
+			{
+				CAPTURE(point.x);
+				CAPTURE(point.y);
+				CAPTURE(point.z);
+				const glm::uvec2 mirroredPixel = ProjectToPixel(reflection.Camera, point, c_Size);
+				const glm::uvec2 directPixel = ProjectToPixel(inside, point, c_Size);
+				REQUIRE(mirroredPixel.x < c_Size);
+				REQUIRE(mirroredPixel.y < c_Size);
+				REQUIRE(directPixel.x < c_Size);
+				REQUIRE(directPixel.y < c_Size);
+				const glm::vec3 luminance(0.2126f, 0.7152f, 0.0722f);
+				const float seen = glm::dot(glm::vec3(ReadHalfTexel(shown, mirroredPixel.x, mirroredPixel.y)), luminance);
+				const float own = glm::dot(glm::vec3(ReadHalfTexel(expected, directPixel.x, directPixel.y)), luminance);
+				MESSAGE("mirrored " << seen * 1024.0f << " nits, direct " << own * 1024.0f);
+				// Only the traced light reaches these surfaces (the panel is no light): both fields are traced from the camera's place.
+				CHECK(own * 1024.0f > 1.0f);
+				CHECK(seen == doctest::Approx(own).epsilon(0.06));
+			}
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

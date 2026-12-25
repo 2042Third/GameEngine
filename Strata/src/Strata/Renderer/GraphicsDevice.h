@@ -161,6 +161,7 @@ namespace Strata
 		uint64_t FrameIndex = 0;           // Frames ended (GetFrameIndex)
 		uint64_t CompletedSubmissions = 0; // Submissions to the graphics queue the GPU completed (its timeline semaphore)
 		uint64_t SwapchainCreations = 0;   // Swapchains created, the first included
+		uint64_t IdleWaits = 0;            // Calls of WaitForIdle, each a stall: a running game makes none
 		uint32_t FramesInFlight = 0;       // Frames whose completion the device still waits for (at most GetMaxFramesInFlight)
 		uint32_t PooledFrameQueries = 0;   // Event queries kept for frames to come
 	};

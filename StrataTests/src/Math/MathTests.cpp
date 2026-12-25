@@ -204,6 +204,17 @@ TEST_SUITE("Math")
 		const Frustum infinite(Math::PerspectiveReverseZInfinite(glm::radians(60.0f), 1.0f, 0.1f) * view);
 		CHECK(infinite.IsPointVisible(glm::vec3(0.0f, 0.0f, -1.0e6f)));
 		CHECK_FALSE(infinite.IsPointVisible(glm::vec3(0.0f, 0.0f, 20.0f)));
+
+		// A view that starts at a plane across it: what lies behind the plane goes, the other planes stay.
+		Frustum clipped = frustum;
+		clipped.ReplaceNearPlane(glm::vec4(1.0f, 0.0f, 0.0f, -1.0f)); // x >= 1
+		CHECK(clipped.IsPointVisible(glm::vec3(1.5f, 0.0f, 0.0f)));
+		CHECK_FALSE(clipped.IsPointVisible(glm::vec3(0.5f, 0.0f, 0.0f)));
+		CHECK_FALSE(clipped.IsPointVisible(glm::vec3(100.0f, 0.0f, 0.0f)));
+		CHECK_FALSE(clipped.IsPointVisible(glm::vec3(1.5f, 0.0f, -200.0f)));
+		CHECK(clipped.IsSphereVisible(glm::vec3(0.0f), 1.5f));
+		CHECK_FALSE(clipped.IsSphereVisible(glm::vec3(0.0f), 0.5f));
+		CHECK_FALSE(clipped.IsAABBVisible(AABB({ -1.0f, -1.0f, -1.0f }, { 0.9f, 1.0f, 1.0f })));
 	}
 
 	TEST_CASE("Ray from NDC passes through the projected point")
