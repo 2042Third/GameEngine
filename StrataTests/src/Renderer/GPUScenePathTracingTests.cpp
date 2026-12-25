@@ -471,7 +471,22 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 			lamp.MarkModified<PointLightComponent>();
 		});
 		restartsAfter("a lamp switched off", [&]() { lamp.SetActive(false); });
-		restartsAfter("fog", [&]() { scene.CreateEntity("Fog").AddComponent<HeightFogComponent>(); });
+		Entity fog;
+		restartsAfter("fog", [&]()
+		{
+			fog = scene.CreateEntity("Fog");
+			fog.AddComponent<HeightFogComponent>().ColorFromSky = false;
+		});
+		restartsAfter("the fog's color", [&]()
+		{
+			fog.GetComponent<HeightFogComponent>().Color = glm::vec3(0.9f, 0.2f, 0.1f);
+			fog.MarkModified<HeightFogComponent>();
+		});
+		restartsAfter("the fog's opacity", [&]()
+		{
+			fog.GetComponent<HeightFogComponent>().MaxOpacity = 0.5f;
+			fog.MarkModified<HeightFogComponent>();
+		});
 		restartsAfter("a room, which has no fog", [&]()
 		{
 			ReflectionProbeComponent& room = scene.CreateEntity("Room").AddComponent<ReflectionProbeComponent>();
@@ -557,7 +572,9 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 		Scene scene;
 		AddNeutralPostProcess(scene);
 		AddSun(scene, SunDirection(40.0f, 200.0f), 100'000.0f);
-		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().Source = SkyLightSource::Atmosphere;
+		Entity sky = scene.CreateEntity("Sky");
+		sky.AddComponent<SkyLightComponent>().Source = SkyLightSource::Atmosphere;
+		sky.GetComponent<SkyLightComponent>().AerialPerspective = true;
 		AddMesh(scene, BuiltinAssets::SphereMesh, assets.AddMaterial({}), glm::vec3(0.0f), "Ball");
 		SceneRenderer renderer(ExactSpecification());
 		renderer.SetViewportSize(48, 48);
@@ -573,6 +590,12 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 			CHECK(renderer.GetStats().PathTracing.SamplesAdded == 0);
 		}
 		CHECK(renderer.GetStats().PathTracing.Restarts == restarts);
+		// Thicker haze is another picture, though the sky keeps its tables.
+		sky.GetComponent<SkyLightComponent>().AerialPerspectiveScale = 8.0f;
+		sky.MarkModified<SkyLightComponent>();
+		RunEmptyFrame(gpu);
+		REQUIRE(renderer.Render(scene, camera, nullptr, options));
+		CHECK(renderer.GetStats().PathTracing.Restarts > restarts);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

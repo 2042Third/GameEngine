@@ -8591,7 +8591,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   looks inside solids take 1.9 ms; the entry first measured 2.18 ms in frames whose
   ranges had never been built (the classification read an unfilled texture). The machine ran on its temporary memory,
   so it and `PerfGPU.Renderer.AreaLights8` (1.27 ms) are `Provisional` until the reference machine measures them.
-- **Light surfaces** (`LightSurfaceComponent`, Lighting, a tag): the emissive mesh that shows an area light's face, which
+- **Light surfaces** (`LightSurfaceComponent`, Lighting, a tag): the emissive mesh that shows an area light's face (or, for the
+  path-traced view, the bulb a point or spot light stands in: "What shows a light counts once" there), which
   `lighting.makeAreaLight` tags when it makes the panel a light (a child Rect Light on its emitting face, `auto` judging the
   face on the mesh's bounds times the panel's world scale; a second call finds the light: "already a light"). The light lights
   the room and its highlight is the panel's reflection, so the passes that would count the panel's emission again leave it
@@ -10818,7 +10819,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   hides is still in the world. Light surfaces stop no ray of a rect light, whose face they stand in: `ShadeHit` takes the area
   bit beside the one its caller names.
   Transparent surfaces never cast shadows. `ST_RAY_CULL_BACK_FACES` lets rays through the backs of single-sided materials, as
-  the raster passes do; shadow rays leave it off.
+  the raster passes do; shadow rays leave it off. `ST_RAY_CULL_FRONT_FACES` lets rays through the fronts of single-sided
+  materials: rays from a surface to a point or spot light carry it (`IsLampSeen`), since those lights' shadow maps hold only
+  what faces the lamp, so a lamp in its own bulb or fitting shines out of it (a double-sided shell keeps it in, in both).
 - **Tracing** (`Include/RayTracing.slang`): `TraceClosest` and `TraceVisible` around one `RayQuery`. The caller gives the
   most alpha tested candidates it looks at (later ones count as solid) or `ST_RAY_FORCE_OPAQUE`. A `RayCone` (its width and
   spread) picks the textures' mips; start it with the pixel's angle. A ray that leaves a surface starts at `OffsetRayOrigin`
@@ -10905,8 +10908,13 @@ samples}` and `viewport.comparePathTraced` are its only users.
   bounce, and both ways share the light by how likely each was (the power heuristic), which keeps a panel in a smooth floor
   as clean as on a rough wall. It is the light a glowing panel of that size sends, to half a percent, while the frame's fit
   (Linearly Transformed Cosines) ends the highlight's tail early: beside the bright part on rough metal the frame is too dark
-  by more than half. **The panel that shows a light counts once**: while the scene has a rect light, what bounces meet of a
-  light surface (`LightSurfaceComponent`) sends no emission, as in the frame's reflections; the camera sees it shine.
+  by more than half.
+- **What shows a light counts once**: bounces get no emission from a light surface (`LightSurfaceComponent`) while a light that
+  components hold and that is on stands in its bounds, or within a tenth of their diagonal and 5 cm of them: a rect light on its
+  panel, a point or spot light in its bulb (`ShowsLight`, one bit an instance after the lamps' list). The light's own samples
+  stand for it, as in the frame's reflections; the camera sees it shine. A tagged mesh whose light is off or gone glows by
+  itself. A glowing bulb that is not tagged adds its light to the lamp's, and only paths that happen to meet it bring it: bright
+  dots.
 - **The outdoor air** (`Include/PathAir.slang`) lies along every piece of a path, not only before the camera, and rooms keep
   it out (`Include/Rooms.slang`; a frame that traces lists those the view does not see too, up to a frame's most). The fog is
   the frame's formula, its start distance counted along the path from the camera; the haze is the atmosphere's integral that
@@ -10939,8 +10947,8 @@ samples}` and `viewport.comparePathTraced` are its only users.
 - **Closed, it holds nothing**: the first frame without it releases its image and, when nothing else traces, the ray scene.
 - `GPU.SceneRenderer.PathTracing` compares it with the white furnace, the Cornell box of the CPU's reference tracer, the frame's
   own sunlight and sky, a panel in a glossy floor by the CPU's GGX sum, the sun's penumbra, panes and a checkerboard at a
-  flat angle (`GPUPathTracedLightTests.cpp`); every kind of lamp with the frame's direct light, sixty of them, and panels
-  (`GPUPathTracedLampTests.cpp`); the sun's disk, haze, fog and rooms with the frame's (`GPUPathTracedAirTests.cpp`; the
+  flat angle (`GPUPathTracedLightTests.cpp`); every kind of lamp with the frame's direct light, sixty of them, panels
+  and bulbs (`GPUPathTracedLampTests.cpp`); the sun's disk, haze, fog and rooms with the frame's (`GPUPathTracedAirTests.cpp`; the
   pictures come from `PathTracingTestUtils.h`); `Renderer.PathTracing` tests the restarts, the numbering, the budget and the
   names without a device.
 

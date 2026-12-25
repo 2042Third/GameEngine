@@ -128,8 +128,10 @@ linearly transformed cosines), the same in every frame.
   reflections show the light's own highlight instead of the panel's image a second time, reflection probes capture it dark
   (the light lights what they hold), and the light's own shadows leave it out (the light sits on or in it). The mesh still
   draws, is picked and casts the sun's and other lights' shadows. Put it only on meshes a light stands for: on any other
-  emissive mesh it only takes that mesh's glow out of reflections and probes. With global illumination on, the panel's glow
-  still reaches the GI as well as the light's (counted twice: a known issue until area lights reach the GI).
+  emissive mesh it only takes that mesh's glow out of reflections and probes. A glowing bulb with a point or spot light in it
+  takes it too, for [the path-traced view](#the-path-traced-view): see "A lamp in a glowing bulb" there. With global
+  illumination on, the panel's glow still reaches the GI as well as the light's (counted twice: a known issue until area
+  lights reach the GI).
 - **What it costs**: each rect light costs every pixel it reaches a few hundred arithmetic operations and twelve table
   reads (an integral over its face for the diffuse light, another for the highlight), and a clear-coated surface a third
   integral and eight reads more; lights that reach few pixels cost little. Besides, a scene that has a rect light, lit or
@@ -569,6 +571,15 @@ to play a game, and games never contain it.
 It shows the sun and its disk, the sky, point, spot and rect lights with the shadows their size casts, glowing surfaces, haze
 and height fog (not inside a room whose probe has [**Room**](#interiors) on), and every bounce between them. Like the normal
 picture it lets a lamp shine through walls while its **Cast Shadows** is off.
+
+**A lamp in a glowing bulb.** Give the bulb's mesh the **Light Surface** tag (**Add Component > Lighting**). The bulb then looks as
+bright as its material says and the light in it lights the room, once. Without the tag the bulb's glow lights the room as well as
+the lamp does, and leaves bright dots that take many samples to clear. The bulb's material must be single-sided, as it is
+unless you turn **Double Sided** on: a double-sided shell keeps the lamp's light in, here and in the normal picture's shadows.
+
+**A room may look too bright in it.** Both pictures have the exposure the normal picture calls for. By lamp light the normal picture
+lacks most of the light that walls and ceilings send on, so it opens the exposure further than the traced picture needs. Compare
+where the light goes, not whether white burns out, or set the exposure by hand (Post Process, **Auto Exposure** off).
 
 **Some things it leaves out**, and the note names those your scene has: "Not shown: 2 characters, clear coat". More samples do
 not bring these:

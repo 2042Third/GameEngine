@@ -110,8 +110,9 @@ namespace Strata
 	// its highlight is the panel's reflection, so the passes that would count the panel's emission a second time leave it
 	// out: screen-space reflections send no light from it, reflection probe captures draw its emission as 0, and area lights'
 	// shadow views do not draw it. It never hides the mesh or changes its material, and the depth prepass, picking, the sun's,
-	// point and spot lights' shadows and the GI's occupancy keep it (it is a solid object). A tag: HasComponent and
-	// AddComponent only.
+	// point and spot lights' shadows and the GI's occupancy keep it (it is a solid object). The path-traced view leaves its
+	// emission out of what bounces meet while a light stands on it, also a point or spot light in a bulb. A tag: HasComponent
+	// and AddComponent only.
 	struct LightSurfaceComponent
 	{
 	};

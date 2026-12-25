@@ -369,6 +369,7 @@ bool IsLampSeen(HitSurface hit, LightRecord record, float3 target, HitLighting l
 	if (record.SpotAngles.w <= 0.5)
 		return true;
 	uint shadowMask = lighting.ShadowMask;
+	uint shadowFlags = lighting.ShadowFlags;
 	if (uint(record.DirectionType.w) >= ST_LIGHT_RECT)
 	{
 		// A rect light's own panel lies on its face: light surfaces stop none of its rays.
@@ -377,13 +378,19 @@ bool IsLampSeen(HitSurface hit, LightRecord record, float3 target, HitLighting l
 		else if (shadowMask == ST_RAY_WORLD_SHADOW)
 			shadowMask = ST_RAY_WORLD_AREA_SHADOW;
 	}
+	else
+	{
+		// What a point or spot light sees from its front stops its light, as in its shadow maps (SceneRenderer::DrawLocalShadows): the
+		// bulb, shade or fitting it stands in shows it its back and does not. A rect light's maps hold both sides.
+		shadowFlags |= ST_RAY_CULL_FRONT_FACES;
+	}
 	float3 toTarget = target - hit.Position;
 	float distance = length(toTarget);
 	float3 ray = toTarget / max(distance, 1e-6);
 	// The lamp's own housing is within the shadow maps' near plane (SceneRendererLocalShadows.cpp), which casts none.
 	float nearest = min(clamp(record.PositionRange.w * 0.001, 0.005, 0.1), distance * 0.5);
 	return dot(hit.GeometricNormal, ray) > 0.0 && TraceVisible(OffsetRayOrigin(hit.Position, hit.GeometricNormal, hit.OriginOffset, ray), ray, 0.0,
-		distance - nearest, MakeRayCone(0.0, lighting.ShadowSpread), shadowMask, lighting.ShadowFlags, lighting.MaxCandidates);
+		distance - nearest, MakeRayCone(0.0, lighting.ShadowSpread), shadowMask, shadowFlags, lighting.MaxCandidates);
 }
 
 // The light a hit's surface sends back along its ray: absolute luminance, before pre-exposure.

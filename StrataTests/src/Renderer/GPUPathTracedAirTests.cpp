@@ -12,6 +12,7 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -88,11 +89,40 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 		CHECK(drawn[center].g > 1000.0f);
 		for (int channel = 0; channel < 3; channel++)
 		{
-			CHECK(traced[center][channel] == doctest::Approx(drawn[center][channel]).epsilon(0.01));
-			CHECK(traced[0][channel] == doctest::Approx(drawn[0][channel]).epsilon(0.02));
+			CHECK(std::abs(traced[center][channel] / drawn[center][channel] - 1.0f) < 0.01f);
+			CHECK(std::abs(traced[0][channel] / drawn[0][channel] - 1.0f) < 0.02f);
 		}
 		CHECK(static_cast<float>(countDisk(traced)) == doctest::Approx(static_cast<float>(countDisk(drawn))).epsilon(0.05));
 		CHECK(DescribeMissing(renderer).empty());
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The sun shines once in smooth metal: its disk is seen by the camera, its light met at the surface")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		const glm::vec3 direction = SunDirection(40.0f, 180.0f);
+		AddSun(scene, direction, 1000.0f);
+		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().Source = SkyLightSource::Atmosphere;
+		MaterialProperties metal;
+		metal.Metallic = 1.0f;
+		metal.Roughness = 0.15f;
+		AddBlock(scene, assets, metal, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 40.0f));
+		// Along the sun's mirror image.
+		const glm::vec3 seen(direction.x, -direction.y, direction.z);
+		const SceneCamera camera = LookAt(seen * 3.0f, glm::vec3(0.0f), 1.0f, 20.0f);
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_PictureSize, c_PictureSize);
+		const std::vector<glm::vec3> drawn = DrawAveragedPicture(gpu, scene, camera, c_PictureSize);
+		const std::vector<glm::vec3> traced = TracePicture(gpu, renderer, scene, camera, PathOptions(256));
+		const PictureDistance apart = ComparePictures(traced, drawn, c_PictureSize);
+		MESSAGE(fmt::format("The sun in metal: {:.2f}% apart, a block at most {:.2f}%", apart.Whole * 100.0f, apart.Block * 100.0f));
+		CHECK(apart.Whole < 0.05f);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -151,7 +181,65 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 		}
 	}
 
-	TEST_CASE("Fog dims a path from the camera on, around the mirrors it meets, and not in a room")
+	TEST_CASE("Haze lies along a path's bounces as before a camera that looks from there, and not in a room")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		float open = 0.0f;
+		for (const bool room : { false, true })
+		{
+			CAPTURE(room);
+			// A mirror right before the camera shows what lies behind it: a black block 80 m away, and the air up to there. The air before
+			// the mirror is lit from another side than the rest, so there is little of it.
+			const auto fill = [&](Scene& scene, bool mirrored)
+			{
+				AddNeutralPostProcess(scene);
+				AddSun(scene, SunDirection(35.0f, 300.0f), 1000.0f); // Behind the mirror, whose highlight is no haze
+				SkyLightComponent& sky = scene.CreateEntity("Sky").AddComponent<SkyLightComponent>();
+				sky.Source = SkyLightSource::Atmosphere;
+				sky.AerialPerspective = true;
+				sky.AerialPerspectiveScale = 32.0f;
+				AddBlock(scene, assets, UnlitColor(glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)), glm::vec3(0.0f, 0.0f, 80.5f), glm::vec3(100.0f, 100.0f, 1.0f));
+				if (room)
+					AddRoom(scene, glm::vec3(0.0f, 2.0f, 45.0f), glm::vec3(60.0f, 60.0f, 30.0f), 0.0f);
+				if (!mirrored)
+					return;
+				MaterialProperties mirror;
+				mirror.Metallic = 1.0f;
+				mirror.Roughness = 0.0f;
+				AddBlock(scene, assets, mirror, glm::vec3(0.0f, 2.0f, -0.65f), glm::vec3(4.0f, 4.0f, 1.0f));
+			};
+			Scene straight;
+			fill(straight, false);
+			const SceneCamera behind = LookAt(glm::vec3(0.0f, 2.0f, -0.3f), glm::vec3(0.0f, 2.0f, 1.0f), 1.0f, 20.0f);
+			const std::vector<glm::vec3> drawn = DrawAveragedPicture(gpu, straight, behind, c_PictureSize);
+			Scene scene;
+			fill(scene, true);
+			SceneRenderer renderer(ExactSpecification());
+			renderer.SetViewportSize(c_PictureSize, c_PictureSize);
+			const SceneCamera before = LookAt(glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(0.0f, 2.0f, -1.0f), 1.0f, 20.0f);
+			const std::vector<glm::vec3> traced = TracePicture(gpu, renderer, scene, before, PathOptions(1024));
+			std::vector<glm::vec3> turned(traced.size());
+			for (size_t pixel = 0; pixel < traced.size(); pixel++)
+				turned[pixel / c_PictureSize * c_PictureSize + (c_PictureSize - 1 - pixel % c_PictureSize)] = traced[pixel]; // A mirror swaps the sides
+			const PictureDistance apart = ComparePictures(turned, drawn, c_PictureSize);
+			MESSAGE(fmt::format("Haze in a mirror{}: {:.3f} nits, {:.2f}% apart, a block at most {:.2f}%", room ? ", a room between" : "", drawn[0].g,
+				apart.Whole * 100.0f, apart.Block * 100.0f));
+			CHECK(apart.Whole < 0.02f);
+			CHECK(apart.Block < 0.03f);
+			if (!room)
+				open = drawn[0].g;
+			else
+				CHECK(drawn[0].g < 0.9f * open);
+			CHECK(gpu.GetNewErrorCount() == 0);
+			gpu.ReleaseFinished();
+		}
+	}
+
+	TEST_CASE("Fog dims a path from the camera on, around the mirrors it meets and through panes, and not in a room")
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
@@ -161,10 +249,19 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 		constexpr float c_Density = 0.1f;
 		constexpr float c_Start = 2.0f;
 		// The camera looks at a mirror 5 m ahead, which shows a glowing wall 9 m from it, behind the camera.
-		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f), 1.0f, 10.0f);
-		for (const bool room : { false, true })
+		struct Way
 		{
-			CAPTURE(room);
+			const char* Name;
+			bool Room;
+			bool Pane;
+			bool Orthographic;
+		};
+		for (const Way& way : { Way { "open", false, false, false }, Way { "a room between", true, false, false }, Way { "a pane between", false, true, false },
+			Way { "orthographic", false, false, true } })
+		{
+			CAPTURE(way.Name);
+			const glm::vec3 ahead(0.0f, 0.0f, -1.0f);
+			const SceneCamera camera = way.Orthographic ? OrthographicLookAt(glm::vec3(0.0f), ahead, 1.0f) : LookAt(glm::vec3(0.0f), ahead, 1.0f, 10.0f);
 			Scene scene;
 			AddNeutralPostProcess(scene);
 			AddDarkSky(scene);
@@ -179,15 +276,23 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 			mirror.Roughness = 0.0f;
 			AddBlock(scene, assets, mirror, glm::vec3(0.0f, 0.0f, -5.5f), glm::vec3(10.0f, 10.0f, 1.0f));
 			AddBlock(scene, assets, Glowing(glm::vec3(100.0f)), glm::vec3(0.0f, 0.0f, 4.5f), glm::vec3(20.0f, 20.0f, 1.0f));
-			if (room)
+			if (way.Room)
 				AddRoom(scene, glm::vec3(0.0f, 0.0f, 2.0f), glm::vec3(20.0f, 20.0f, 1.0f), 0.0f); // Behind the camera, 1 to 3 m
+			if (way.Pane)
+			{
+				// Blended, which lets all light through: the fog goes on across its two faces.
+				MaterialProperties veil;
+				veil.AlphaMode = MaterialAlphaMode::Blend;
+				veil.BaseColor = glm::vec4(0.1f, 0.1f, 0.1f, 0.5f);
+				AddBlock(scene, assets, veil, glm::vec3(0.0f, 0.0f, -1.5f), glm::vec3(10.0f, 10.0f, 0.2f));
+			}
 			SceneRenderer renderer(ExactSpecification());
 			renderer.SetViewportSize(c_PictureSize, c_PictureSize);
 			const std::vector<glm::vec3> picture = TracePicture(gpu, renderer, scene, camera, PathOptions(64));
 			const float seen = picture[static_cast<size_t>(c_PictureSize / 2) * c_PictureSize + c_PictureSize / 2].g;
-			const float expected = 100.0f * std::exp(-c_Density * (5.0f + 9.0f - c_Start - (room ? 2.0f : 0.0f)));
-			MESSAGE(fmt::format("The wall in the mirror{}: {:.3f} nits, {:.3f} by hand", room ? ", a room between" : "", seen, expected));
-			CHECK(seen == doctest::Approx(expected).epsilon(0.01));
+			const float expected = 100.0f * std::exp(-c_Density * (5.0f + 9.0f - c_Start - (way.Room ? 2.0f : 0.0f)));
+			MESSAGE(fmt::format("The wall in the mirror, {}: {:.3f} nits, {:.3f} by hand", way.Name, seen, expected));
+			CHECK(std::abs(seen / expected - 1.0f) < 0.01f);
 			CHECK(gpu.GetNewErrorCount() == 0);
 			gpu.ReleaseFinished();
 		}

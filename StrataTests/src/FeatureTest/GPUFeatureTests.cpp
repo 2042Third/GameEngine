@@ -246,9 +246,17 @@ TEST_SUITE("GPU.FeatureTest")
 		const Ref<Scene> scene = project.LoadStartScene();
 		const Entity cameraEntity = scene->GetPrimaryCameraEntity();
 		REQUIRE(cameraEntity.IsValid());
-		const SceneCamera camera = SceneCamera::FromEntity(*scene, cameraEntity, static_cast<float>(c_Width) / static_cast<float>(c_Height));
+		const SceneCamera camera = SceneCamera::FromEntity(*scene, cameraEntity, 1.0f);
 		SceneRenderer renderer;
-		renderer.SetViewportSize(c_Width, c_Height);
+		renderer.SetViewportSize(c_Height, c_Height);
+		// The frame's light, before the path-traced picture takes the renderer's image.
+		for (uint32_t frame = 0; frame < 16; frame++)
+		{
+			RunEmptyFrame(gpu);
+			project.GetAssetManager()->Update();
+			REQUIRE(renderer.Render(*scene, camera, nullptr, SceneRenderOptions {}));
+		}
+		const std::vector<glm::vec3> drawn = ReadPicture(renderer);
 		const std::vector<glm::vec3> picture = TracePicture(gpu, renderer, *scene, camera, PathOptions(16), [&]() { project.GetAssetManager()->Update(); });
 		// Its sun, its sky and its surfaces: nothing broken, and no black picture.
 		double sum = 0.0;
@@ -259,6 +267,10 @@ TEST_SUITE("GPU.FeatureTest")
 		}
 		CHECK(sum > 0.0);
 		CHECK(renderer.GetStats().RayScene.MeshesWaiting == 0);
+		// One frame of the anti-aliasing, few samples and what the view leaves out: a coarse bound, which a sun, a sky or lamps gone missing pass.
+		const PictureDistance apart = ComparePictures(drawn, picture, c_Height);
+		MESSAGE("The frame against the path-traced picture: ", apart.Whole * 100.0f, "% apart, a block at most ", apart.Block * 100.0f, "%");
+		CHECK(apart.Whole < 0.5f);
 		// The Feature Decal alone: the Feature Decal Switches, every switch off, lacks nowhere.
 		CHECK(DescribeMissing(renderer) == "2 characters, refraction in glass, clear coat, occlusion maps (on purpose), 1 decal");
 		CHECK(gpu.GetNewErrorCount() == 0);

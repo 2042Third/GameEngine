@@ -25,6 +25,7 @@ struct PathTraceParameters
 	float ConeSpread;
 	uint Flags;                     // ST_PATH_*
 	uint LampCount;                 // Lights in u_PathLamps
+	uint LightSurfaces;             // Where its bits of the instances that show a light start (0: none does)
 };
 [[vk::push_constant]] ConstantBuffer<PathTraceParameters> u_Parameters;
 
@@ -32,8 +33,7 @@ struct PathTraceParameters
 #define ST_PATH_BACKGROUND_ENVIRONMENT 1u
 #define ST_PATH_BACKGROUND_ATMOSPHERE  2u
 
-#define ST_PATH_SUN_SHADOW  1u // The sun casts shadows
-#define ST_PATH_AREA_LIGHTS 2u // The scene has rect lights: they stand for the light of the panels that show them (LightSurfaceComponent)
+#define ST_PATH_SUN_SHADOW 1u // The sun casts shadows
 
 // rgb: the sum of the samples' light in nits, w: how many.
 [vk::image_format("rgba32f")] RWTexture2D<float4> o_Accumulated : register(u0, space3);
@@ -220,9 +220,8 @@ float3 TracePath(int2 pixel, uint sampleNumber)
 		}
 		if (ownBack)
 			surface.Emission = float3(0.0); // A single-sided surface shines from its front
-		// The light a path gathers of a rect light is the light of the panel that shows it, its mirror image too, as in the frame.
-		bool standsForLight = (surface.InstanceFlags & ST_INSTANCE_LIGHT_SURFACE) != 0u && (u_Parameters.Flags & ST_PATH_AREA_LIGHTS) != 0u;
-		if (bounce > 0u && standsForLight)
+		// The light a path gathers of a lamp is the light of the panel or bulb that shows it, its mirror image too, as in the frame.
+		if (bounce > 0u && StandsForLamp(hit.Record))
 			surface.Emission = float3(0.0);
 		HitLighting lighting = MakeHitLighting(ST_HIT_LIGHT_SUN | ST_HIT_LIGHT_EMISSION | ST_HIT_LIGHT_SPECULAR
 			| ((u_Parameters.Flags & ST_PATH_SUN_SHADOW) != 0u ? ST_HIT_LIGHT_SUN_SHADOW : 0u), 0u, 0u);

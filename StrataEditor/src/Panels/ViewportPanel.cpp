@@ -1153,7 +1153,8 @@ namespace Strata
 			sceneView.SetDebugView(ViewportDebugView::PathTraced);
 		UI::ItemTooltip(unavailable.empty() ? std::string("Follows light paths from the camera through the scene: grainy at once, then clearing "
 			"while nothing moves, within seconds outdoors, in minutes in a room that small glowing surfaces light. It names what of the scene it "
-			"leaves out so far. Choose Lit to close it") : unavailable);
+			"leaves out. The normal picture sets the exposure of both: a room that lamps light may look too bright here, where light bounces "
+			"on. Choose Lit to close it") : unavailable);
 		UI::ItemProbe::Record("Viewport.DebugView.PathTraced", unavailable.empty());
 		if (ImGui::MenuItem("Flip to the normal picture", KeymapInput::GetShortcutText(KeymapActions::c_FlipPathTraced), pathTraced && sceneView.ShowsNormalPicture(),
 			pathTraced && unavailable.empty()))

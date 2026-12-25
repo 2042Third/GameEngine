@@ -7,12 +7,13 @@
 //
 // What a light sends is the renderer's own (Include/RayHit.slang's ShadeUnhiddenLamp), but for rect lights: the frame fits their
 // highlight and takes their shadow apart from their light, where a path draws points of the face and adds up each point's.
-// Needs NextRandom (the caller's random numbers) and PathTraceParameters' LampCount.
+// Needs NextRandom (the caller's random numbers) and PathTraceParameters' LampCount and LightSurfaces.
 
 #include "Include/RayHit.slang"
 
 // The records of the scene's lights that paths meet, u_Parameters.LampCount of them, then for every record 1 when it is among them
-// (effects' own lights are not: they go with their particles).
+// (effects' own lights are not: they go with their particles). From u_Parameters.LightSurfaces on, a bit for every instance of the
+// scene: set for a light surface with one of the lights on it (SceneRenderer::UpdatePathLamps).
 StructuredBuffer<uint> u_PathLamps : register(t90, space3);
 
 // A scene with this many lights or fewer has all of them weighed at every hit. With more, those the light grid lists for the place
@@ -47,6 +48,12 @@ uint GetPathLamp(PathLampList list, uint entry)
 		return u_PathLamps[entry];
 	uint record = u_RayLightGrid[list.Start + entry];
 	return record != ST_RAY_NO_LIGHT && u_PathLamps[u_Parameters.LampCount + record] != 0u ? record : ST_RAY_NO_LIGHT;
+}
+
+// Whether a surface shows a light paths meet (LightSurfaceComponent): the light is its emission then.
+bool StandsForLamp(uint instance)
+{
+	return u_Parameters.LightSurfaces != 0u && ((u_PathLamps[u_Parameters.LightSurfaces + instance / 32u] >> (instance % 32u)) & 1u) != 0u;
 }
 
 bool IsRectLamp(LightRecord record)

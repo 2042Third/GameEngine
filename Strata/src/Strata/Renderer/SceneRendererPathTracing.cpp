@@ -1,6 +1,7 @@
 #include "stpch.h"
 #include "Strata/Renderer/SceneRenderer.h"
 
+#include "Strata/Math/AABB.h"
 #include "Strata/Renderer/GraphicsDevice.h"
 #include "Strata/Renderer/PathTracing.h"
 #include "Strata/Renderer/PostProcessMath.h"
@@ -40,7 +41,10 @@ namespace Strata
 
 		// ST_PATH_* of RayTracing/PathTrace.comp.
 		constexpr uint32_t c_PathSunShadow = 1;
-		constexpr uint32_t c_PathAreaLights = 2;
+
+		// How far a light may stand off the bounds of a light surface that shows it: a share of its size, and meters.
+		constexpr float c_LightSurfaceReach = 0.1f;
+		constexpr float c_LightSurfaceReachMeters = 0.05f;
 
 		// How much of a pixel the camera's rays read of a texture each. The samples spread over the pixel, which filters already: a
 		// ray as wide as the pixel would blur it a second time. Four of them side by side cover it.
@@ -63,9 +67,29 @@ namespace Strata
 			float ConeSpread = 0.0f;
 			uint32_t Flags = 0;
 			uint32_t LampCount = 0;
+			uint32_t LightSurfaces = 0;
 		};
-		static_assert(sizeof(PathTraceParameters) == 108);
+		static_assert(sizeof(PathTraceParameters) == 112);
 		static_assert(sizeof(PathTraceParameters) <= 128, "The push constants every Vulkan device has");
+
+		// Whether one of `lights` stands in or on a proxy: in a bulb, on the face of a panel.
+		bool ShowsLight(const RenderScene& renderScene, uint32_t proxy, std::span<const RenderData::LightRecord> lights)
+		{
+			// One scaled flat has no space of its own to look in: its box in the world serves.
+			const bool flat = glm::determinant(glm::mat3(renderScene.GetWorldTransform(proxy))) == 0.0f;
+			const AABB& bounds = flat ? renderScene.GetWorldBounds(proxy) : renderScene.GetLocalBounds(proxy);
+			if (!bounds.IsValid())
+				return false;
+			const glm::mat4 world = flat ? glm::mat4(1.0f) : renderScene.GetWorldTransform(proxy);
+			const glm::mat4 inverse = glm::inverse(world);
+			const float reach = c_LightSurfaceReachMeters + c_LightSurfaceReach * glm::length(glm::mat3(world) * (bounds.Max - bounds.Min));
+			return std::any_of(lights.begin(), lights.end(), [&](const RenderData::LightRecord& light)
+			{
+				const glm::vec3 position(light.PositionRange);
+				const glm::vec3 nearest = glm::clamp(glm::vec3(inverse * glm::vec4(position, 1.0f)), bounds.Min, bounds.Max);
+				return glm::distance(glm::vec3(world * glm::vec4(nearest, 1.0f)), position) <= reach;
+			});
+		}
 
 	}
 
@@ -167,7 +191,8 @@ namespace Strata
 	{
 		PathTracingState& state = *m_PathTracing;
 		const RenderLights& lights = renderScene.GetLights();
-		if (state.Lamps && state.LightsSceneId == renderScene.GetId() && state.LightsVersion == lights.GetVersion())
+		const uint64_t proxyVersion = renderScene.GetProxyVersion();
+		if (state.Lamps && state.LightsSceneId == renderScene.GetId() && state.LightsVersion == lights.GetVersion() && state.LightsProxyVersion == proxyVersion)
 			return true;
 
 		// Effects' own lights go with their particles: left out, so that a flame's flicker does not start the picture again either.
@@ -185,6 +210,21 @@ namespace Strata
 		words.resize(count + std::max<size_t>(records.size(), 1), 0u);
 		for (uint32_t index = 0; index < count; index++)
 			words[count + words[index]] = 1u;
+		// A light surface sends no light by itself while a light on it does. A panel whose light is switched off glows on.
+		uint32_t lightSurfaces = 0;
+		for (uint32_t proxy = 0; proxy < renderScene.GetProxyCapacity() && !met.empty(); proxy++)
+		{
+			if ((renderScene.GetProxyFlags(proxy) & RenderProxyFlags::LightSurface) == 0 || !ShowsLight(renderScene, proxy, met))
+				continue;
+			if (lightSurfaces == 0)
+			{
+				lightSurfaces = static_cast<uint32_t>(words.size());
+				words.resize(words.size() + (renderScene.GetInstances().size() + 31) / 32, 0u);
+			}
+			const uint32_t first = renderScene.GetFirstInstance(proxy);
+			for (uint32_t instance = first; instance < first + renderScene.GetInstanceCount(proxy); instance++)
+				words[lightSurfaces + instance / 32] |= 1u << (instance % 32);
+		}
 
 		if (!state.Lamps || state.LampWords != words)
 		{
@@ -197,6 +237,7 @@ namespace Strata
 			commandList->writeBuffer(state.Lamps, words.data(), words.size() * sizeof(uint32_t));
 			state.LampWords = std::move(words);
 			state.LampCount = count;
+			state.LightSurfaces = lightSurfaces;
 		}
 		// The picture starts again only for these lights' own changes: records move when effects' lights come and go. They are plain
 		// floats without padding, compared as they lie in memory.
@@ -207,6 +248,7 @@ namespace Strata
 		}
 		state.LightsSceneId = renderScene.GetId();
 		state.LightsVersion = lights.GetVersion();
+		state.LightsProxyVersion = proxyVersion;
 		return true;
 	}
 
@@ -320,8 +362,9 @@ namespace Strata
 		// The share of what a pixel spans: at every distance alike when orthographic, else a meter away.
 		const float pixel = c_PathPixelShare * 2.0f / (std::max(std::abs(camera.Projection[1][1]), 1e-6f) * static_cast<float>(m_ViewportSize.y));
 		(camera.Orthographic ? parameters.ConeWidth : parameters.ConeSpread) = pixel;
-		parameters.Flags = (m_ShadowLight.Enabled ? c_PathSunShadow : 0u) | (m_AreaLightsFrame ? c_PathAreaLights : 0u);
+		parameters.Flags = m_ShadowLight.Enabled ? c_PathSunShadow : 0u;
 		parameters.LampCount = state.LampCount;
+		parameters.LightSurfaces = state.LightSurfaces;
 
 		PathTracing::Inputs inputs;
 		inputs.ViewProjection = frame.UnjitteredViewProjection;
