@@ -3,6 +3,7 @@
 #include "Editor/HarnessEditor.h"
 
 #include "Editor/EditorContext.h"
+#include "Editor/EditorViewport.h"
 #include "Editor/UndoStack.h"
 #include "TestHelpers.h"
 #include "UI/ItemProbe.h"
@@ -466,6 +467,93 @@ TEST_SUITE("Editor.UI.FieldDrag")
 		CHECK(editor.Transform(crate).Translation.x > 1.5f);
 		editor.CancelAndRelease(history, [&]() { return editor.Transform(crate).Translation == glm::vec3(1.0f, 2.0f, 3.0f); });
 		editor.Run("play.stop");
+	}
+
+	TEST_CASE("The editor's own settings go back too, and the scene's latest step stays")
+	{
+		// The Scene view's camera and snap steps and the Content Browser's tile size, which have no undo steps: Ctrl+Z and Escape
+		// left their drags going on.
+		FieldDragEditor editor;
+		const std::filesystem::path root = CreateTemporaryDirectory("FieldDragSettings");
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(root / "Game") }, { "name", "Game" } });
+		editor.Create("Crate", nlohmann::json::object());
+		editor.Frames(4);
+		const std::vector<std::string> history = editor.Context().GetUndoStack().GetHistory();
+		REQUIRE_FALSE(history.empty());
+		EditorViewport& viewport = editor.Context().GetViewport();
+		const auto drag = [&](const char* popup, const char* field, const auto& read, float pixels = 30.0f)
+		{
+			CAPTURE(std::string_view(field));
+			if (popup)
+			{
+				REQUIRE(editor.Click(popup));
+				editor.Frames(2);
+			}
+			const auto before = read();
+			editor.BeginDrag(field, pixels);
+			CHECK(read() != before);
+			editor.CancelAndRelease(history, [&]() { return read() == before; });
+			// The cancel closed nothing: the field drags again (later than a double click, which would type into it).
+			editor.Frames(30);
+			editor.BeginDrag(field, pixels);
+			CHECK(read() != before);
+			editor.PressKey(ImGuiKey_Escape);
+			CHECK(read() == before);
+			editor.Release();
+			CHECK(editor.Context().GetUndoStack().GetHistory() == history);
+			if (popup)
+			{
+				editor.PressKey(ImGuiKey_Escape);
+				CHECK_FALSE(UI::ItemProbe::Find(field));
+			}
+		};
+		drag("Viewport.Camera", "Viewport.Camera.FieldOfView", [&]() { return viewport.GetCamera().GetFOV(); });
+		// The middle of the pair is the far plane, whose three shown digits need a long drag to change.
+		drag("Viewport.Camera", "Viewport.Camera.ClipPlanes", [&]() { return glm::vec2(viewport.GetCamera().GetNear(), viewport.GetCamera().GetFar()); }, 200.0f);
+		drag("Viewport.Camera", "Viewport.Camera.FlySpeed", [&]() { return viewport.GetCamera().GetFlySpeed(); });
+		drag("Toolbar.SnapSteps", "Toolbar.SnapStep.Move", [&]() { return viewport.GetToolSettings().TranslateSnap; });
+		drag("Toolbar.SnapSteps", "Toolbar.SnapStep.Rotate", [&]() { return viewport.GetToolSettings().RotateSnap; });
+		drag("Toolbar.SnapSteps", "Toolbar.SnapStep.Scale", [&]() { return viewport.GetToolSettings().ScaleSnap; });
+		editor.Layer->GetPanels().Focus(EditorPanels::c_ContentBrowser);
+		editor.Frames(3);
+		drag(nullptr, "ContentBrowser.TileSize", [&]() { return editor.Probe("ContentBrowser.TileSize").Text; });
+	}
+
+	TEST_CASE("While the game plays, a cancelled drag gives each of several entities its own value back")
+	{
+		FieldDragEditor editor;
+		const UUID low = editor.Create("Low", { { "Transform", { { "Translation", { 1.0, 2.0, 3.0 } }, { "Rotation", { 0.0, 20.0, 0.0 } } } }, { "PointLight", { { "Intensity", 5.0 } } } });
+		const UUID high = editor.Create("High", { { "Transform", { { "Translation", { 7.0, 8.0, 9.0 } }, { "Rotation", { 0.0, 60.0, 0.0 } } } }, { "PointLight", { { "Intensity", 50.0 } } } });
+		editor.Run("play.start");
+		editor.Frames(2);
+		editor.Layer->GetPanels().Focus(EditorPanels::c_Inspector);
+		editor.Select({ low, high });
+		const std::vector<std::string> history = editor.Context().GetUndoStack().GetHistory();
+		const glm::quat rotations[] = { editor.Transform(low).Rotation, editor.Transform(high).Rotation };
+		const auto isAtStart = [&]()
+		{
+			return editor.Transform(low).Translation == glm::vec3(1.0f, 2.0f, 3.0f) && editor.Transform(high).Translation == glm::vec3(7.0f, 8.0f, 9.0f)
+				&& editor.Transform(low).Rotation == rotations[0] && editor.Transform(high).Rotation == rotations[1]
+				&& editor.Get(low).GetComponent<PointLightComponent>().Intensity == 5.0f && editor.Get(high).GetComponent<PointLightComponent>().Intensity == 50.0f;
+		};
+		REQUIRE(isAtStart());
+		for (const char* field : { "Inspector.Transform.Translation.X.Value", "Inspector.Transform.Rotation.Y.Value", "Inspector.PointLight.Intensity" })
+		{
+			CAPTURE(field);
+			editor.BeginDrag(field, 100.0f);
+			CHECK_FALSE(isAtStart());
+			editor.CancelAndRelease(history, isAtStart);
+		}
+		// A drag that ends as an edit is none to go back to: the next one starts from what it left.
+		editor.BeginDrag("Inspector.Transform.Translation.X.Value", 100.0f);
+		editor.Release();
+		const float left = editor.Transform(low).Translation.x;
+		CHECK(left > 1.5f);
+		CHECK(editor.Transform(high).Translation.x == left);
+		editor.BeginDrag("Inspector.Transform.Translation.X.Value", 100.0f);
+		editor.CancelAndRelease(history, [&]() { return editor.Transform(low).Translation.x == left && editor.Transform(high).Translation.x == left; });
+		editor.Run("play.stop");
+		CHECK(isAtStart());
 	}
 
 	TEST_CASE("A material's dragged value goes back and its file is not written")

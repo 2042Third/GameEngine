@@ -488,6 +488,7 @@ namespace Strata
 		m_MaterialEditor.CommitPending(context.Context);
 		m_SettingsDraft.reset();
 		m_RotationEdit.reset();
+		m_RunningDrag.reset();
 	}
 
 	bool InspectorPanel::OpenFieldMenu(const PropertyInfo& property)
@@ -1184,7 +1185,7 @@ namespace Strata
 		hovered = OpenFieldMenu(property) || hovered;
 		if (hovered && !result.Changed)
 			HandleFieldShortcuts(context, entities, info, property, shared->Value, shared->Mixed, defaultValue, editable);
-		if (result.Changed)
+		if (!FollowRunningDrag(context, entities, info, property, result) && result.Changed)
 		{
 			// Several entities: the components (axes) the edit changed are written, each entity keeps its own others.
 			std::string error;
@@ -1213,7 +1214,39 @@ namespace Strata
 			context.GetUndoStack().BreakMerge();
 			// The next edit reads the entities' angles again, as the fields show them then.
 			m_RotationEdit.reset();
+			m_RunningDrag.reset();
 		}
+	}
+
+	bool InspectorPanel::FollowRunningDrag(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, const PropertyInfo& property,
+		const PropertyEditResult& result)
+	{
+		// Another selection ended the drag, also when its field was not drawn to say so.
+		if (m_RunningDrag && (entities.size() != m_RunningDrag->Values.size() || entities.front().GetUUID() != m_RunningDrag->Values.front().first))
+			m_RunningDrag.reset();
+		if (!context.IsPlaying() || entities.size() < 2)
+			return false;
+		if (!result.Cancelled)
+		{
+			if (!result.Changed || (m_RunningDrag && m_RunningDrag->Component == info.Name && m_RunningDrag->Property == property.Name))
+				return false;
+			m_RunningDrag = RunningDrag { info.Name, property.Name, {} };
+			m_RunningDrag->Values.reserve(entities.size());
+			for (const Entity entity : entities) // Each has the component: the row shows what they share
+				m_RunningDrag->Values.emplace_back(entity.GetUUID(), property.GetValue(info.Get(entity.GetScene()->GetRegistry(), entity.GetHandle())));
+			return false;
+		}
+		if (!m_RunningDrag || m_RunningDrag->Component != info.Name || m_RunningDrag->Property != property.Name)
+			return false;
+		for (const auto& [id, value] : m_RunningDrag->Values)
+		{
+			// The game may have destroyed one meanwhile.
+			const Entity entity = entities.front().GetScene()->GetEntityByUUID(id);
+			std::string error;
+			if (entity && !SetPropertyWithUndo(context, entity, info, property, value, &error))
+				ST_WARN("{}.{}: {}", info.Name, property.Name, error);
+		}
+		return true;
 	}
 
 	bool InspectorPanel::UpdateRotationEdit(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, const PropertyInfo& property,

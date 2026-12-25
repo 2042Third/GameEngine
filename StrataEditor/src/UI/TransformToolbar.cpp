@@ -1,6 +1,7 @@
 #include "UI/TransformToolbar.h"
 
 #include "Editor/EditorKeymapActions.h"
+#include "UI/FieldDrag.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/KeymapInput.h"
@@ -10,7 +11,9 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <iterator>
+#include <optional>
 #include <string>
+#include <variant>
 
 namespace Strata::UI
 {
@@ -214,12 +217,19 @@ namespace Strata::UI
 			}
 			ImGui::Separator();
 			const float fieldWidth = ImGui::GetFontSize() * c_SnapFieldWidthInFontSizes;
-			ImGui::SetNextItemWidth(fieldWidth);
-			ImGui::DragFloat("Move (units)", &settings.TranslateSnap, 0.05f, 0.001f, ViewportToolSettings::c_MaxTranslateSnap, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-			ImGui::SetNextItemWidth(fieldWidth);
-			ImGui::DragFloat("Rotate (degrees)", &settings.RotateSnap, 0.5f, 0.1f, ViewportToolSettings::c_MaxRotateSnap, "%.1f", ImGuiSliderFlags_AlwaysClamp);
-			ImGui::SetNextItemWidth(fieldWidth);
-			ImGui::DragFloat("Scale (factor)", &settings.ScaleSnap, 0.01f, 0.001f, ViewportToolSettings::c_MaxScaleSnap, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+			// A cancelled drag (Undo, Escape, a right click) gives the step back (FieldDrag).
+			const auto stepField = [fieldWidth](const char* label, const char* probe, float& step, float speed, float smallest, float largest, const char* format)
+			{
+				const float before = step;
+				ImGui::SetNextItemWidth(fieldWidth);
+				ImGui::DragFloat(label, &step, speed, smallest, largest, format, ImGuiSliderFlags_AlwaysClamp);
+				if (const std::optional<PropertyValue> start = FieldDrag::TrackLastItem(before))
+					step = std::get<float>(*start);
+				ItemProbe::Record(probe);
+			};
+			stepField("Move (units)", "Toolbar.SnapStep.Move", settings.TranslateSnap, 0.05f, 0.001f, ViewportToolSettings::c_MaxTranslateSnap, "%.3f");
+			stepField("Rotate (degrees)", "Toolbar.SnapStep.Rotate", settings.RotateSnap, 0.5f, 0.1f, ViewportToolSettings::c_MaxRotateSnap, "%.1f");
+			stepField("Scale (factor)", "Toolbar.SnapStep.Scale", settings.ScaleSnap, 0.01f, 0.001f, ViewportToolSettings::c_MaxScaleSnap, "%.3f");
 			ImGui::EndPopup();
 		}
 		return change;
