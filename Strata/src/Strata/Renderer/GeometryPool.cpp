@@ -16,6 +16,14 @@ namespace Strata
 			return (std::max(value, 1u) + granularity - 1) / granularity * granularity;
 		}
 
+		// Whether where a mesh's attributes lie in the memory blocks matters: less than half a block is served fast enough
+		// wherever it is, and from one and a half blocks on some block is (nearly) full in every place.
+		constexpr bool IsPlaced(uint32_t vertices)
+		{
+			const uint64_t bytes = static_cast<uint64_t>(vertices) * GeometryPool::c_AttributeStride;
+			return bytes > GeometryPool::c_MemoryBlockBytes / 2 && bytes < GeometryPool::c_MemoryBlockBytes * 3 / 2;
+		}
+
 	}
 
 	Ref<GeometryPool> GeometryPool::Create(nvrhi::IDevice* device, const Specification& specification)
@@ -62,10 +70,35 @@ namespace Strata
 		}
 	}
 
+	uint32_t GeometryPool::PlaceVertices(uint32_t rangeStart, uint32_t vertices)
+	{
+		if (!IsPlaced(vertices))
+			return rangeStart;
+		uint32_t best = rangeStart;
+		uint64_t bestDistance = c_MemoryBlockBytes;
+		for (uint32_t lead = 0; lead <= c_MaxPlacingVertices; lead++)
+		{
+			const uint64_t middle = (static_cast<uint64_t>(rangeStart) + lead) * c_AttributeStride + static_cast<uint64_t>(vertices) * c_AttributeStride / 2;
+			const uint64_t inBlock = middle % c_MemoryBlockBytes;
+			const uint64_t distance = std::min(inBlock, c_MemoryBlockBytes - inBlock);
+			if (distance < bestDistance)
+			{
+				bestDistance = distance;
+				best = rangeStart + lead;
+			}
+		}
+		return best;
+	}
+
+	uint32_t GeometryPool::GetVertexRangeSize(uint32_t vertices)
+	{
+		return RoundUp(IsPlaced(vertices) ? vertices + c_MaxPlacingVertices : vertices, c_VertexGranularity);
+	}
+
 	uint64_t GeometryPool::GetAllocationBytes(GeometryArena arena, uint32_t vertices, uint32_t indices)
 	{
 		const uint64_t vertexBytes = c_PositionStride + c_AttributeStride + (arena == GeometryArena::Skinned ? c_SkinStride : 0);
-		return static_cast<uint64_t>(RoundUp(vertices, c_VertexGranularity)) * vertexBytes + static_cast<uint64_t>(RoundUp(indices, c_IndexGranularity)) * c_IndexStride;
+		return static_cast<uint64_t>(GetVertexRangeSize(vertices)) * vertexBytes + static_cast<uint64_t>(RoundUp(indices, c_IndexGranularity)) * c_IndexStride;
 	}
 
 	uint32_t GeometryPool::GetVertexBytes(const VertexArena& arena)
@@ -158,7 +191,7 @@ namespace Strata
 		const RangeAllocator& vertexRanges = m_Arenas[static_cast<size_t>(arena)].Allocator;
 		const auto fits = [&]()
 		{
-			return vertexRanges.GetLargestFree() >= RoundUp(vertices, c_VertexGranularity)
+			return vertexRanges.GetLargestFree() >= GetVertexRangeSize(vertices)
 				&& m_Indices.Allocator.GetLargestFree() >= RoundUp(indices, c_IndexGranularity);
 		};
 		if (fits())
@@ -170,22 +203,22 @@ namespace Strata
 	GeometryPool::AllocateResult GeometryPool::Allocate(GeometryArena arena, uint32_t vertices, uint32_t indices, uint64_t uploadBatch)
 	{
 		VertexArena& vertexArena = m_Arenas[static_cast<size_t>(arena)];
-		const uint32_t vertexUnits = RoundUp(vertices, c_VertexGranularity);
+		const uint32_t vertexUnits = GetVertexRangeSize(vertices);
 		const uint32_t indexUnits = RoundUp(indices, c_IndexGranularity);
 		// A mesh larger than the largest buffer never fits.
 		if (static_cast<uint64_t>(vertexUnits) * c_AttributeStride > c_MaxBufferBytes || static_cast<uint64_t>(indexUnits) * c_IndexStride > c_MaxBufferBytes)
 			return {};
 
-		uint32_t firstVertex = RangeAllocator::c_InvalidOffset;
+		uint32_t vertexRange = RangeAllocator::c_InvalidOffset;
 		uint32_t firstIndex = RangeAllocator::c_InvalidOffset;
 		const auto tryAllocate = [&]()
 		{
-			firstVertex = vertexArena.Allocator.Allocate(vertexUnits);
+			vertexRange = vertexArena.Allocator.Allocate(vertexUnits);
 			firstIndex = m_Indices.Allocator.Allocate(indexUnits);
-			if (firstVertex != RangeAllocator::c_InvalidOffset && firstIndex != RangeAllocator::c_InvalidOffset)
+			if (vertexRange != RangeAllocator::c_InvalidOffset && firstIndex != RangeAllocator::c_InvalidOffset)
 				return true;
-			if (firstVertex != RangeAllocator::c_InvalidOffset)
-				vertexArena.Allocator.Free(firstVertex);
+			if (vertexRange != RangeAllocator::c_InvalidOffset)
+				vertexArena.Allocator.Free(vertexRange);
 			else
 				vertexArena.Requested = std::max(vertexArena.Requested, vertexUnits);
 			if (firstIndex != RangeAllocator::c_InvalidOffset)
@@ -229,10 +262,13 @@ namespace Strata
 		}
 		Entry& entry = m_Entries[handle - 1];
 		entry = Entry();
-		entry.Allocation = GeometryAllocation { arena, firstVertex, vertexUnits, firstIndex, indexUnits };
+		const uint32_t firstVertex = PlaceVertices(vertexRange, vertices);
+		entry.Allocation = GeometryAllocation { arena, firstVertex, vertexRange + vertexUnits - firstVertex, firstIndex, indexUnits };
+		entry.VertexRange = vertexRange;
+		entry.Vertices = vertices;
 		entry.Live = true;
 		entry.Uploading = true;
-		vertexArena.Owners[firstVertex] = handle;
+		vertexArena.Owners[vertexRange] = handle;
 		m_Indices.Owners[firstIndex] = handle;
 		WriteEntry(handle);
 		return AllocateResult { handle, false };
@@ -265,8 +301,8 @@ namespace Strata
 			return;
 		Entry& entry = m_Entries[handle - 1];
 		VertexArena& arena = m_Arenas[static_cast<size_t>(entry.Allocation.Arena)];
-		arena.Allocator.Free(entry.Allocation.FirstVertex);
-		arena.Owners.erase(entry.Allocation.FirstVertex);
+		arena.Allocator.Free(entry.VertexRange);
+		arena.Owners.erase(entry.VertexRange);
 		m_Indices.Allocator.Free(entry.Allocation.FirstIndex);
 		m_Indices.Owners.erase(entry.Allocation.FirstIndex);
 		ReleaseLayout(entry);
@@ -451,6 +487,35 @@ namespace Strata
 		commandList->copyBuffer(buffer, to, m_Scratch, 0, bytes);
 	}
 
+	bool GeometryPool::RecordVertexMove(nvrhi::ICommandList* commandList, GeometryHandle handle, uint32_t rangeStart, uint32_t rangeSize)
+	{
+		if (!EnsureScratch(static_cast<uint64_t>(rangeSize) * c_AttributeStride))
+		{
+			ST_CORE_ERROR("GeometryPool: no scratch buffer to move vertices");
+			return false;
+		}
+		Entry& entry = m_Entries[handle - 1];
+		VertexArena& arena = m_Arenas[static_cast<size_t>(entry.Allocation.Arena)];
+		// A small mesh may lie elsewhere in its new range: what both places hold moves, which is all of the mesh.
+		const uint32_t from = entry.Allocation.FirstVertex;
+		const uint32_t to = PlaceVertices(rangeStart, entry.Vertices);
+		const uint32_t room = rangeStart + rangeSize - to;
+		const uint32_t count = std::min(entry.Allocation.VertexCount, room);
+		RecordMove(commandList, arena.Positions, uint64_t(from) * c_PositionStride, uint64_t(to) * c_PositionStride, uint64_t(count) * c_PositionStride);
+		RecordMove(commandList, arena.Attributes, uint64_t(from) * c_AttributeStride, uint64_t(to) * c_AttributeStride, uint64_t(count) * c_AttributeStride);
+		if (arena.Skinned)
+			RecordMove(commandList, arena.Skin, uint64_t(from) * c_SkinStride, uint64_t(to) * c_SkinStride, uint64_t(count) * c_SkinStride);
+		arena.Owners.erase(entry.VertexRange);
+		arena.Owners[rangeStart] = handle;
+		entry.VertexRange = rangeStart;
+		entry.Allocation.FirstVertex = to;
+		entry.Allocation.VertexCount = room;
+		WriteEntry(handle);
+		m_MovedBytes += static_cast<uint64_t>(rangeSize) * GetVertexBytes(arena);
+		m_Moves++;
+		return true;
+	}
+
 	bool GeometryPool::CompactArenas(nvrhi::ICommandList* commandList, uint64_t maxBytes, bool force)
 	{
 		bool moved = false;
@@ -473,24 +538,9 @@ namespace Strata
 			const std::vector<RangeAllocator::Move> moves = arena.Allocator.PlanCompaction(maxUnits, movable(arena.Owners));
 			for (const RangeAllocator::Move& move : moves)
 			{
-				if (!EnsureScratch(static_cast<uint64_t>(move.Size) * c_AttributeStride))
-				{
-					ST_CORE_ERROR("GeometryPool: no scratch buffer for compaction");
+				if (!RecordVertexMove(commandList, arena.Owners.at(move.From), move.To, move.Size))
 					return moved;
-				}
-				RecordMove(commandList, arena.Positions, uint64_t(move.From) * c_PositionStride, uint64_t(move.To) * c_PositionStride, uint64_t(move.Size) * c_PositionStride);
-				RecordMove(commandList, arena.Attributes, uint64_t(move.From) * c_AttributeStride, uint64_t(move.To) * c_AttributeStride, uint64_t(move.Size) * c_AttributeStride);
-				if (arena.Skinned)
-					RecordMove(commandList, arena.Skin, uint64_t(move.From) * c_SkinStride, uint64_t(move.To) * c_SkinStride, uint64_t(move.Size) * c_SkinStride);
-				const GeometryHandle handle = arena.Owners.at(move.From);
-				arena.Owners.erase(move.From);
-				arena.Owners[move.To] = handle;
-				m_Entries[handle - 1].Allocation.FirstVertex = move.To;
-				WriteEntry(handle);
-				const uint64_t bytes = static_cast<uint64_t>(move.Size) * vertexBytes;
-				budget -= std::min(budget, bytes);
-				m_MovedBytes += bytes;
-				m_Moves++;
+				budget -= std::min(budget, static_cast<uint64_t>(move.Size) * vertexBytes);
 				moved = true;
 			}
 		}
@@ -528,6 +578,24 @@ namespace Strata
 			return false;
 		const bool moved = CompactArenas(commandList, maxBytes, true);
 		SubmitCommandList({});
+		return moved;
+	}
+
+	bool GeometryPool::MoveVertices(GeometryHandle handle)
+	{
+		if (!Find(handle) || m_Entries[handle - 1].Uploading)
+			return false;
+		RangeAllocator& allocator = m_Arenas[static_cast<size_t>(m_Entries[handle - 1].Allocation.Arena)].Allocator;
+		const uint32_t from = m_Entries[handle - 1].VertexRange;
+		const uint32_t size = allocator.GetSize(from);
+		const uint32_t to = allocator.AllocateFrom(size, from);
+		if (to == RangeAllocator::c_InvalidOffset)
+			return false;
+		nvrhi::ICommandList* commandList = OpenCommandList();
+		const bool moved = commandList && RecordVertexMove(commandList, handle, to, size);
+		SubmitCommandList({});
+		// The range left is free at once, as after a compaction: later writes into it execute after the frames that read it.
+		allocator.Free(moved ? from : to);
 		return moved;
 	}
 

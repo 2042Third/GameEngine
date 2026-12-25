@@ -39,7 +39,9 @@ namespace Strata
 	{
 		GeometryArena Arena = GeometryArena::Static;
 		uint32_t FirstVertex = 0;
-		uint32_t VertexCount = 0; // Allocated: the mesh's vertices rounded up to GeometryPool::c_VertexGranularity
+		// Allocated from FirstVertex on: the mesh's vertices rounded up to GeometryPool::c_VertexGranularity (for a small mesh
+		// also what is left of its range's placing room, GeometryPool::PlaceVertices).
+		uint32_t VertexCount = 0;
 		uint32_t FirstIndex = 0;
 		uint32_t IndexCount = 0;  // Allocated: the mesh's indices rounded up to GeometryPool::c_IndexGranularity
 
@@ -83,6 +85,12 @@ namespace Strata
 		// Allocations are whole multiples of these (fewer, larger free ranges).
 		static constexpr uint32_t c_VertexGranularity = 16;
 		static constexpr uint32_t c_IndexGranularity = 64;
+		// When very many instances of a small mesh are drawn, the block of this many bytes that holds most of its attributes
+		// limits the vertex work (timings on the reference machine, an RTX 5090: one slice of its memory seems to serve each
+		// block): a cube (24 vertices, 864 bytes) inside one block takes 1.8 times as long as half in each of two.
+		static constexpr uint32_t c_MemoryBlockBytes = 1024;
+		// The vertices a small mesh may start after its range's start: every place in a block is within half a vertex of one.
+		static constexpr uint32_t c_MaxPlacingVertices = c_MemoryBlockBytes / c_AttributeStride;
 		static constexpr uint64_t c_MaxDefragBytesPerFrame = 8ull << 20;
 		// An arena compacts while the free space outside its largest free range exceeds this share of its capacity.
 		static constexpr float c_CompactionThreshold = 0.25f;
@@ -113,7 +121,12 @@ namespace Strata
 		GeometryPool(const GeometryPool&) = delete;
 		GeometryPool& operator=(const GeometryPool&) = delete;
 
-		// The bytes an allocation of these counts takes (rounded to the granularities), for memory accounting.
+		// Where in a range starting at `rangeStart` a mesh of `vertices` vertices goes: its first vertex. A small mesh (its
+		// attributes fill between half a memory block and one and a half) has a block's boundary in the middle of its attributes,
+		// at most c_MaxPlacingVertices in; every other mesh starts with its range.
+		static uint32_t PlaceVertices(uint32_t rangeStart, uint32_t vertices);
+		// The bytes an allocation of these counts takes (rounded to the granularities, a small mesh's placing room included),
+		// for memory accounting.
 		static uint64_t GetAllocationBytes(GeometryArena arena, uint32_t vertices, uint32_t indices);
 
 		// Allocate's `uploadBatch` of ranges that no upload writes: when they do not fit, the pool grows at the next BeginFrame
@@ -173,6 +186,10 @@ namespace Strata
 		// Compacts every arena as far as `maxBytes` of copies allow, whatever its fragmentation; false when nothing moved
 		// (tests and tools).
 		bool Compact(uint64_t maxBytes);
+		// Moves the handle's vertices into the next free range above theirs (after the highest, the lowest), as compaction does:
+		// repeated moves try every free range before they come back to one (tests and tools: perf tests measure a mesh again at
+		// another place). False when there is none, or the handle is freed or uploading.
+		bool MoveVertices(GeometryHandle handle);
 
 		GeometryPoolStats GetStats() const;
 		uint32_t GetVertexCapacity(GeometryArena arena) const { return m_Arenas[static_cast<size_t>(arena)].Allocator.GetCapacity(); }
@@ -184,7 +201,7 @@ namespace Strata
 			nvrhi::BufferHandle Positions;
 			nvrhi::BufferHandle Attributes;
 			nvrhi::BufferHandle Skin; // Skinned arena only
-			std::unordered_map<uint32_t, GeometryHandle> Owners; // First vertex to handle
+			std::unordered_map<uint32_t, GeometryHandle> Owners; // Start of the range to handle
 			uint32_t Requested = 0; // Vertices an allocation could not get: the next BeginFrame grows by at least this much
 			bool Skinned = false;
 		};
@@ -200,6 +217,8 @@ namespace Strata
 		struct Entry
 		{
 			GeometryAllocation Allocation;
+			uint32_t VertexRange = 0; // The start of its range in the arena's allocator (Allocation.FirstVertex lies in it)
+			uint32_t Vertices = 0;    // The mesh's own
 			bool Live = false;
 			bool Uploading = false;
 			uint32_t FirstSubmesh = RangeAllocator::c_InvalidOffset; // Its layout in the tables (SetLayout)
@@ -251,6 +270,8 @@ namespace Strata
 		// `traced`: acceleration structures are built from it, where the device has them.
 		nvrhi::BufferHandle CreateBuffer(uint64_t bytes, const char* name, bool vertex, bool traced) const;
 		static uint32_t GetVertexBytes(const VertexArena& arena);
+		// The size of the vertex range a mesh of `vertices` vertices takes.
+		static uint32_t GetVertexRangeSize(uint32_t vertices);
 		void ReleaseHandle(GeometryHandle handle);
 		void ReleaseLayout(Entry& entry);
 		// The handle's GeometryEntry from its allocation and layout.
@@ -260,6 +281,9 @@ namespace Strata
 		// Copies [from, from + bytes) to [to, to + bytes) of a buffer through the scratch buffer (the ranges may overlap).
 		void RecordMove(nvrhi::ICommandList* commandList, nvrhi::IBuffer* buffer, uint64_t from, uint64_t to, uint64_t bytes);
 		bool EnsureScratch(uint64_t bytes);
+		// Copies the handle's vertices to where they go in the range [rangeStart, rangeStart + rangeSize) of its arena, which
+		// becomes its range (the allocator has it already); false when there is no scratch buffer (logged).
+		bool RecordVertexMove(nvrhi::ICommandList* commandList, GeometryHandle handle, uint32_t rangeStart, uint32_t rangeSize);
 		// Compacts the arenas over the threshold (or all with `force`) within `maxBytes`; true when something moved.
 		bool CompactArenas(nvrhi::ICommandList* commandList, uint64_t maxBytes, bool force);
 		nvrhi::ICommandList* OpenCommandList();
