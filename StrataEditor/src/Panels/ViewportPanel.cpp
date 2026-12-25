@@ -1120,7 +1120,7 @@ namespace Strata
 			{ ViewportDebugView::Culled, "Culled: boxes of what culling left out" },
 			{ ViewportDebugView::Wireframe, "Wireframe: the edges of the triangles drawn" }
 		};
-		static constexpr const char* c_PathTracedItem = "Path Traced: light followed ray by ray (early view)";
+		static constexpr const char* c_PathTracedItem = "Path Traced: light followed ray by ray, a reference";
 		// The chosen view first, in its item's words.
 		std::string tooltip;
 		if (active)

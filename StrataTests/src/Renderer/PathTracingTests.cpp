@@ -24,6 +24,7 @@ namespace
 		inputs.Size = glm::uvec2(320, 180);
 		inputs.SceneId = 7;
 		inputs.Environment = std::make_shared<int>(1);
+		inputs.Rooms = { glm::vec4(1.0f) };
 		return inputs;
 	}
 
@@ -53,6 +54,16 @@ TEST_SUITE("Renderer.PathTracing")
 			{ "the sky's intensity", [](Inputs& inputs) { inputs.EnvironmentParams.x = 2.0f; } },
 			{ "the background", [](Inputs& inputs) { inputs.Background.w = 1.0f; } },
 			{ "the sun's size", [](Inputs& inputs) { inputs.Details.y = 0.01f; } },
+			{ "a lamp", [](Inputs& inputs) { inputs.LampsVersion++; } },
+			{ "the sun's disk", [](Inputs& inputs) { inputs.SunDiskDirection.w = 0.01f; } },
+			{ "the light of the sun's disk", [](Inputs& inputs) { inputs.SunDiskColor.r = 1.0f; } },
+			{ "the fog", [](Inputs& inputs) { inputs.FogDensity.x = 0.01f; } },
+			{ "the fog's color", [](Inputs& inputs) { inputs.FogColor.g = 0.5f; } },
+			{ "the fog's light", [](Inputs& inputs) { inputs.FogLight.b = 0.5f; } },
+			{ "the haze", [](Inputs& inputs) { inputs.FogParams.z = 100.0f; } },
+			{ "a room", [](Inputs& inputs) { inputs.Rooms.emplace_back(1.0f); } },
+			{ "a room moved", [](Inputs& inputs) { inputs.Rooms[0].w += 0.5f; } },
+			{ "the sun's shadows", [](Inputs& inputs) { inputs.Flags ^= 1u; } },
 		};
 		for (const auto& [name, change] : changes)
 		{
@@ -151,17 +162,15 @@ TEST_SUITE("Renderer.PathTracing")
 		std::array<uint32_t, static_cast<size_t>(PathTracingGap::Count)> missing = {};
 		CHECK(PathTracing::DescribeMissing(missing).empty());
 		const auto set = [&missing](PathTracingGap gap, uint32_t count) { missing[static_cast<size_t>(gap)] = count; };
-		set(PathTracingGap::Lamps, 4);
 		set(PathTracingGap::Characters, 2);
-		set(PathTracingGap::Fog, 1);
+		set(PathTracingGap::Clearcoat, 1);
 		set(PathTracingGap::Refraction, 3);
 		set(PathTracingGap::OcclusionMaps, 2);
-		CHECK(PathTracing::DescribeMissing(missing) == "4 lamps (their light is missing), 2 characters, fog, refraction in glass, occlusion maps (on purpose)");
-		set(PathTracingGap::Lamps, 1);
+		CHECK(PathTracing::DescribeMissing(missing) == "2 characters, refraction in glass, clear coat, occlusion maps (on purpose)");
 		set(PathTracingGap::Characters, 1);
-		set(PathTracingGap::Fog, 0);
+		set(PathTracingGap::Clearcoat, 0);
 		set(PathTracingGap::OcclusionMaps, 0);
-		CHECK(PathTracing::DescribeMissing(missing) == "1 lamp (its light is missing), 1 character, refraction in glass");
+		CHECK(PathTracing::DescribeMissing(missing) == "1 character, refraction in glass");
 
 		// The table names every gap once, in the enumeration's order.
 		REQUIRE(PathTracing::c_Gaps.size() == static_cast<size_t>(PathTracingGap::Count));

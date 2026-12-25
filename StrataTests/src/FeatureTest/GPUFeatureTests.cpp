@@ -260,7 +260,7 @@ TEST_SUITE("GPU.FeatureTest")
 		CHECK(sum > 0.0);
 		CHECK(renderer.GetStats().RayScene.MeshesWaiting == 0);
 		// The Feature Decal alone: the Feature Decal Switches, every switch off, lacks nowhere.
-		CHECK(DescribeMissing(renderer) == "3 lamps (their light is missing), 2 characters, fog, refraction in glass, clear coat, occlusion maps (on purpose), 1 decal");
+		CHECK(DescribeMissing(renderer) == "2 characters, refraction in glass, clear coat, occlusion maps (on purpose), 1 decal");
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

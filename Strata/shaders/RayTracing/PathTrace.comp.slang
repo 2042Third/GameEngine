@@ -9,8 +9,9 @@
 // pixel are all its random numbers come from, and samples are added one by one in their order, so the sums do not depend on how
 // frames shared them.
 //
-// What it leaves out is named by PathTracing::c_Gaps. Blended surfaces let light pass as if they were not there, and glass
-// lets it pass straight on.
+// At each hit a path gathers the sun's light and one of the lamps' (Include/PathLights.slang), and between hits the air's
+// (Include/PathAir.slang). What the view leaves out is named by PathTracing::c_Gaps. Blended surfaces let light pass as if they
+// were not there, and glass lets it pass straight on.
 
 struct PathTraceParameters
 {
@@ -23,6 +24,7 @@ struct PathTraceParameters
 	float ConeWidth;                // A pixel's ray at the camera and what it widens by per meter
 	float ConeSpread;
 	uint Flags;                     // ST_PATH_*
+	uint LampCount;                 // Lights in u_PathLamps
 };
 [[vk::push_constant]] ConstantBuffer<PathTraceParameters> u_Parameters;
 
@@ -30,7 +32,8 @@ struct PathTraceParameters
 #define ST_PATH_BACKGROUND_ENVIRONMENT 1u
 #define ST_PATH_BACKGROUND_ATMOSPHERE  2u
 
-#define ST_PATH_SUN_SHADOW 1u // The sun casts shadows
+#define ST_PATH_SUN_SHADOW  1u // The sun casts shadows
+#define ST_PATH_AREA_LIGHTS 2u // The scene has rect lights: they stand for the light of the panels that show them (LightSurfaceComponent)
 
 // rgb: the sum of the samples' light in nits, w: how many.
 [vk::image_format("rgba32f")] RWTexture2D<float4> o_Accumulated : register(u0, space3);
@@ -46,8 +49,11 @@ static const float c_PathDiffuseSpread = 0.25;
 static const float c_PathSkySpread = 0.25;
 // The panes a path may pass: they are no bounces.
 static const uint c_PathMaxPanes = 32u;
-// The least alpha the sun's highlight has for a path that left a rough surface (GetSunAlpha), at its first sample.
+// The least alpha the sun's and the lamps' highlights have for a path that left a rough surface (GetSunAlpha), at its first sample.
 static const float c_PathSunAlpha = 0.36;
+// Into how many steps the haze is cut along the camera's ray and along those that left a surface.
+static const uint c_PathCameraAirSteps = 4u;
+static const uint c_PathAirSteps = 1u;
 
 static uint s_Random;
 
@@ -99,11 +105,25 @@ float GetLargest(float3 value)
 	return max(value.r, max(value.g, value.b));
 }
 
-// What the camera sees behind everything, as Scene/Skybox.frag draws it, without the sun's disk and the air.
+#include "Include/PathLights.slang"
+#include "Include/PathAir.slang"
+
+// The atmosphere's sun as Scene/Skybox.frag draws it: the light's illuminance over its disk. The samples' places in the pixel
+// smooth its edge.
+float3 GetSunDisk(float3 direction)
+{
+	float radius = u_Frame.SunDiskDirection.w;
+	float angle = 2.0 * asin(min(length(direction - u_Frame.SunDiskDirection.xyz) * 0.5, 1.0));
+	if (radius <= 0.0 || angle > radius)
+		return float3(0.0);
+	return u_Frame.SunDiskColor.rgb / max(TWO_PI * (1.0 - cos(radius)), 1.0e-12);
+}
+
+// What the camera sees behind everything, as Scene/Skybox.frag draws it, without the fog before it.
 float3 GetBackground(float3 direction)
 {
 	if (u_Parameters.Background == ST_PATH_BACKGROUND_ATMOSPHERE)
-		return u_SkyViewTable.SampleLevel(u_Samplers[0], DirectionToSkyViewUV(direction), 0.0).rgb * u_Frame.EnvironmentParams.x;
+		return u_SkyViewTable.SampleLevel(u_Samplers[0], DirectionToSkyViewUV(direction), 0.0).rgb * u_Frame.EnvironmentParams.x + GetSunDisk(direction);
 	if (u_Parameters.Background == ST_PATH_BACKGROUND_ENVIRONMENT)
 		return u_EnvironmentMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(direction), u_Frame.SkyParams.x).rgb * u_Frame.EnvironmentParams.x;
 	return u_Parameters.ClearColor;
@@ -123,10 +143,10 @@ float3 GetSkyLight(float3 direction, float spread)
 	return u_EnvironmentMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(direction), min(level, float(levels - 1u))).rgb * u_Frame.EnvironmentParams.x;
 }
 
-// The alpha of the sun's highlight on a surface met by a path whose roughest lobe so far had `pathAlpha`. A smooth puddle mirrors
-// the sun into so few of a rough wall's rays that each is a bright dot for thousands of samples: such paths meet it blurred,
-// less and less with the sample's number, so that the average still goes to the exact light. The camera's own ray, and those it
-// sends on through mirrors, meet it as it is.
+// The alpha of the sun's highlight, and of a point or spot light's, on a surface met by a path whose roughest lobe so far had
+// `pathAlpha`. A smooth puddle mirrors the sun into so few of a rough wall's rays that each is a bright dot for thousands of
+// samples: such paths meet it blurred, less and less with the sample's number, so that the average still goes to the exact light.
+// The camera's own ray, and those it sends on through mirrors, meet it as it is.
 float GetSunAlpha(float pathAlpha, uint sampleNumber)
 {
 	return min(pathAlpha, c_PathSunAlpha * pow(float(sampleNumber) + 1.0, -1.0 / 6.0));
@@ -147,6 +167,10 @@ float3 TracePath(int2 pixel, uint sampleNumber)
 	float4 farPoint = mul(u_Parameters.InverseViewProjection, float4(ndc, 0.5, 1.0));
 	float3 origin = nearPoint.xyz / nearPoint.w;
 	float3 direction = normalize(farPoint.xyz / farPoint.w - origin);
+	// The picture ends at the camera's far plane, as the normal one does; light comes from beyond it.
+	float4 lastPoint = mul(u_Parameters.InverseViewProjection, float4(ndc, 0.0, 1.0));
+	float reach = lastPoint.w * nearPoint.w > 0.0 ? min(length(lastPoint.xyz / lastPoint.w - origin), c_PathDistance) : c_PathDistance;
+	float3 cameraOrigin = origin;
 
 	float3 light = float3(0.0);
 	float3 throughput = float3(1.0);
@@ -155,12 +179,23 @@ float3 TracePath(int2 pixel, uint sampleNumber)
 	float pathAlpha = 0.0;
 	uint bounce = 0u;
 	uint panes = 0u;
+	// The frame's air begins at the camera (or on its plane), a little before the near plane.
+	float3 airStart = origin - direction * dot(origin, direction);
+	float traveled = 0.0;
 	while (bounce <= u_Parameters.MaxBounces)
 	{
 		// The camera looks through the backs of single-sided surfaces as the normal picture does; to light they are solid. What is
 		// hidden for editing is hidden from the camera alone: the world's light still bounces off it.
-		RayHit hit = TraceClosest(origin, direction, 0.0, c_PathDistance, cone, (bounce == 0u ? ST_RAY_SOLID : ST_RAY_WORLD) | ST_RAY_TRANSPARENT,
+		float distance = bounce == 0u ? max(reach - dot(origin - cameraOrigin, direction), 0.0) : c_PathDistance;
+		RayHit hit = TraceClosest(origin, direction, 0.0, distance, cone, (bounce == 0u ? ST_RAY_SOLID : ST_RAY_WORLD) | ST_RAY_TRANSPARENT,
 			bounce == 0u ? ST_RAY_CULL_BACK_FACES : 0u, c_PathMaskCandidates);
+		bool openAir = hit.Hit || bounce > 0u || u_Parameters.Background != ST_PATH_BACKGROUND_COLOR;
+		if (openAir)
+		{
+			float airDistance = hit.Hit ? dot(origin - airStart, direction) + hit.Distance : c_EndlessPath;
+			PassPathAir(airStart, direction, airDistance, traveled, bounce == 0u ? c_PathCameraAirSteps : c_PathAirSteps, light, throughput);
+			traveled += hit.Hit ? airDistance : 0.0;
+		}
 		if (!hit.Hit)
 		{
 			light += throughput * (bounce == 0u ? GetBackground(direction) : GetSkyLight(direction, cone.Spread * c_PathSkySpread));
@@ -168,6 +203,7 @@ float3 TracePath(int2 pixel, uint sampleNumber)
 		}
 		HitSurface surface = GetHitSurface(hit, direction, cone);
 		surface.Coat.Strength = 0.0;
+		airStart = surface.Position;
 		bool ownBack = !hit.FrontFace && (u_RayRecords[hit.Record].Flags & ST_RAY_RECORD_DOUBLE_SIDED) == 0u;
 		bool blended = (surface.MaterialFlags & (ST_MATERIAL_ALPHA_BLEND | ST_MATERIAL_TRANSMISSIVE)) == ST_MATERIAL_ALPHA_BLEND;
 		// Metal lets nothing through, whatever its material's transmission says (Scene/Forward.frag.slang's TransmitLight).
@@ -184,13 +220,19 @@ float3 TracePath(int2 pixel, uint sampleNumber)
 		}
 		if (ownBack)
 			surface.Emission = float3(0.0); // A single-sided surface shines from its front
+		// The light a path gathers of a rect light is the light of the panel that shows it, its mirror image too, as in the frame.
+		bool standsForLight = (surface.InstanceFlags & ST_INSTANCE_LIGHT_SURFACE) != 0u && (u_Parameters.Flags & ST_PATH_AREA_LIGHTS) != 0u;
+		if (bounce > 0u && standsForLight)
+			surface.Emission = float3(0.0);
 		HitLighting lighting = MakeHitLighting(ST_HIT_LIGHT_SUN | ST_HIT_LIGHT_EMISSION | ST_HIT_LIGHT_SPECULAR
 			| ((u_Parameters.Flags & ST_PATH_SUN_SHADOW) != 0u ? ST_HIT_LIGHT_SUN_SHADOW : 0u), 0u, 0u);
 		lighting.MaxCandidates = c_PathMaskCandidates;
+		// What is hidden for editing stops the lights as it stops the bounces: hiding a roof does not let the sun in.
+		lighting.ShadowMask = ST_RAY_WORLD_SHADOW;
 		lighting.SunSample = SampleDisk(NextRandom2());
-		HitSurface sunlit = surface;
-		sunlit.Roughness = max(surface.Roughness, sqrt(GetSunAlpha(pathAlpha, sampleNumber)));
-		light += throughput * ShadeHit(sunlit, lighting);
+		HitSurface blurred = surface;
+		blurred.Roughness = max(surface.Roughness, sqrt(GetSunAlpha(pathAlpha, sampleNumber)));
+		light += throughput * ShadeHit(blurred, lighting); // Lamps come after the lobes, which they need
 		if ((surface.MaterialFlags & ST_MATERIAL_UNLIT) != 0u)
 			break;
 
@@ -210,6 +252,26 @@ float3 TracePath(int2 pixel, uint sampleNumber)
 		float2 dfg = u_BRDFLut.SampleLevel(u_LinearClampSampler, float2(NoV, surface.Roughness), 0.0).rg;
 		float3 energy = GetSpecularEnergy(f0, dfg);
 		float3 reflectance = (f0 * dfg.x + dfg.y) * energy;
+		float3 diffuse = surface.Albedo * ((1.0 - surface.Metallic) * (1.0 - surface.Transmission));
+		float specularWeight = GetLargest(reflectance);
+		float diffuseWeight = GetLargest(diffuse);
+		float specularShare = specularWeight / max(specularWeight + diffuseWeight, 1e-6);
+		specularShare = diffuseWeight > 0.0 ? clamp(specularShare, 0.05, 0.95) : 1.0;
+
+		PathHit lit = {};
+		PathBounce lobes = {};
+		float lampTotal = 0.0;
+		if (u_Parameters.LampCount > 0u)
+		{
+			lit.Surface = surface;
+			lit.Exact = MakeHitShading(surface, true);
+			lit.Blurred = MakeHitShading(blurred, true);
+			lobes.Normal = normal;
+			lobes.View = view;
+			lobes.Alpha = alpha;
+			lobes.SpecularShare = specularShare;
+			light += throughput * GatherPathLamps(lit, lighting, lobes, lampTotal);
+		}
 		if (passing > 0.0 && !ownBack)
 		{
 			// What the pane neither reflects nor absorbs goes straight on (Scene/Forward.frag.slang's TransmitLight, unbent and unblurred).
@@ -228,11 +290,6 @@ float3 TracePath(int2 pixel, uint sampleNumber)
 			}
 			throughput /= 1.0 - passes;
 		}
-		float3 diffuse = surface.Albedo * ((1.0 - surface.Metallic) * (1.0 - surface.Transmission));
-		float specularWeight = GetLargest(reflectance);
-		float diffuseWeight = GetLargest(diffuse);
-		float specularShare = specularWeight / max(specularWeight + diffuseWeight, 1e-6);
-		specularShare = diffuseWeight > 0.0 ? clamp(specularShare, 0.05, 0.95) : 1.0;
 
 		float3 axisX;
 		float3 axisY;
@@ -269,6 +326,8 @@ float3 TracePath(int2 pixel, uint sampleNumber)
 		// Into the triangle: a normal map's or a smoothed normal's lobe reaches below the surface that is there.
 		if (dot(next, surface.GeometricNormal) <= 0.0)
 			break;
+		if (u_Parameters.LampCount > 0u)
+			light += throughput * GetRectLampsAlong(lit, lighting, lobes, next, lampTotal);
 		if (bounce + 1u >= c_PathSureBounces)
 		{
 			float survival = clamp(GetLargest(throughput), 0.05, 0.95);

@@ -240,10 +240,9 @@ editor started with `--no-gpu` (use `--headless`):
   default) leave some grain, 4096 are usually clean (a room lit by small glowing surfaces needs more); the answer waits for
   them, a second or a few on a fast GPU, and is the same picture every time. Large pictures with many samples outlast the
   client's 30 seconds: raise `--timeout`; after 60 seconds of samples it returns what it has, `complete` false.
-  `debugView.pathTracing` says `{samples, requestedSamples, maxBounces, waitingMeshes, waitingTextures, notShown}`. It is an
-  early view: `notShown` names what this scene has that it leaves out ("4 lamps (their light is missing), 2 characters, fog"),
-  so compare only what it does not name, and expect a room lit by lamps alone to be dark. Pause a running game first (every
-  change starts it again). It fails on GPUs without ray tracing, and says why.
+  `debugView.pathTracing` says `{samples, requestedSamples, maxBounces, waitingMeshes, waitingTextures, notShown}`:
+  `notShown` names what this scene has that it leaves out ("2 characters, clear coat"), so compare only what it does not
+  name. Pause a running game first (every change starts it again). It fails on GPUs without ray tracing, and says why.
 - **Global illumination's views:** `"voxels"` shows the scene as the GI sees it (each surface the light its voxels hold,
   dark ones their albedo dimmed; two-sided voxels in the error color: walls thinner than two voxels, which get no bounce),
   `"gi"` the bounce light on white surfaces, `"open"` the share of the sky each surface sees (0 sealed, 1 open ground) and

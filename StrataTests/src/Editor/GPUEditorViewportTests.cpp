@@ -2150,8 +2150,10 @@ TEST_SUITE("GPU.Editor.Viewport")
 		Entity sun = harness.Context.GetActiveScene()->FindEntityByName("Sun");
 		REQUIRE(sun);
 		harness.Run("component.set", { { "entity", UUIDToJson(sun.GetUUID()) }, { "component", "DirectionalLight" }, { "values", { { "Intensity", 1.0 } } } });
-		harness.Run("entity.create", { { "name", "Lamp" }, { "components", { { "PointLight", { { "Range", 3.0 } } },
+		harness.Run("entity.create", { { "name", "Lamp" }, { "components", { { "PointLight", { { "Intensity", 1.0 }, { "Range", 3.0 } } },
 			{ "Transform", { { "Translation", { 0.8, 0.0, 1.2 } } } } } } });
+		harness.Run("entity.create", { { "name", "Stain" }, { "components", { { "Decal", { { "Material", UUIDToJson(BuiltinAssets::DefaultMaterial) } } },
+			{ "Transform", { { "Translation", { 0.0, 50.0, 0.0 } } } } } } });
 		const nlohmann::json parameters = { { "width", 96 }, { "height", 64 }, { "overlays", false }, { "debugView", "pathTraced" }, { "samples", 48 } };
 		if (!Tests::HasRayQueries(gpu))
 		{
@@ -2175,17 +2177,20 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(path["requestedSamples"] == 48);
 		CHECK(path["waitingMeshes"] == 0);
 		CHECK(path["waitingTextures"] == 0);
-		CHECK(path["notShown"] == "1 lamp (its light is missing)");
+		CHECK(path["notShown"] == "1 decal");
 		CHECK(result["complete"] == true);
 		CHECK(result["incomplete"] == nlohmann::json::array());
 		// The lit cube over the dark background.
 		CHECK(first.At(48, 32).r > 100);
 		CHECK(first.At(1, 1).r < 40);
-		// Not the normal picture under its name: the lamp beside the cube's right half, which it leaves out, brightens that one.
+		// The lamp beside the cube's right half lights it as in the normal picture, which it is not under another name.
 		nlohmann::json plain = parameters;
 		plain.erase("debugView");
 		plain.erase("samples");
-		CHECK(harness.Capture(plain).At(54, 32).r > first.At(54, 32).r + 20);
+		const DecodedImage normal = harness.Capture(plain);
+		CHECK(first.At(54, 32).r > first.At(42, 32).r + 20);
+		CHECK(std::abs(normal.At(54, 32).r - first.At(54, 32).r) < 20);
+		CHECK(normal.Pixels != first.Pixels);
 		// Taken again, whatever its frames' budgets were, to the bit.
 		const DecodedImage second = harness.Capture(parameters);
 		CHECK(second.Pixels == first.Pixels);

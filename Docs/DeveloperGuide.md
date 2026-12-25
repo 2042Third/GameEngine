@@ -10860,10 +10860,11 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 
 ### The path-traced view
 
-An early view until it knows lamps: the scene's light by path tracing, a reference tool and never a game's picture, so its
-accumulation over frames breaks no rule (`SceneRenderOptions::PathTracing`; `Renderer/PathTracing.h` what it decides without a
-GPU, `SceneRendererPathTracing.cpp` its pass, `RayTracing/PathTrace.comp` and `ShowPathTrace.frag`; timed as `GPU.PathTracing`).
-The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "pathTraced", samples}` are its only users.
+The scene's light by path tracing, a reference tool and never a game's picture, so its accumulation over frames breaks no rule
+(`SceneRenderOptions::PathTracing`; `Renderer/PathTracing.h` what it decides without a GPU, `SceneRendererPathTracing.cpp` its
+pass, `RayTracing/PathTrace.comp` with `Include/PathLights.slang` and `Include/PathAir.slang`, and `ShowPathTrace.frag`;
+timed as `GPU.PathTracing`). The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "pathTraced", samples}`
+are its only users.
 
 - **What it leaves out is one table**, `PathTracing::c_Gaps`. What learns to trace one of its lines removes the line, its value in
   `PathTracingGap` and its count in `SceneRenderer::CountPathTracingGaps`; the view's note, the capture's `notShown` and the
@@ -10873,8 +10874,9 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   image after the temporal resolve, and tone mapping and the effects after it run as always; anti-aliasing is left out, since
   every sample has a place of its own in the pixel.
 - **When it starts again**: `PathTracing::Inputs` holds everything the picture depends on, compared exactly. A new input of the
-  shader goes in there, or a stale picture stays (versions where there are any; the lights' version is left out until lamps
-  are traced). The camera's jitter and the pre-exposure are not in the samples. Textures count by the level the rays read
+  shader goes in there, or a stale picture stays (versions where there are any). Lights count by the records of those that
+  paths meet (`UpdatePathLamps`), not by `RenderLights::GetVersion`, which an effect's flicker changes. The camera's jitter
+  and the pre-exposure are not in the samples. Textures count by the level the rays read
   (`RayTracingScene::FollowTextureLevels`): a level that goes because only another view had asked for it changes nothing.
   Objects that still reach the GPU over several frames (`GetDeferredProxies`) start it again until the frame after the last.
 - **Samples are numbered**: a sample's number and its pixel are its only seed, and samples are added one at a time in their
@@ -10886,17 +10888,35 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   (`EditorViewport::c_PathTracingRestSeconds`, whether or not the editor itself idles), 5 ms behind another program.
 - **Rays**: it asks for a ray tracing scene without a reach or a smallest size; who else traces in the frame gets the finer of
   both (`RaySceneSettings::Merge`). Camera rays pass through the backs of single-sided surfaces, as the raster passes do,
-  bounces do not. What is hidden for editing is hidden from the camera alone: bounces and shadows meet the world's surfaces
-  (`ST_RAY_WORLD`). The sun is sampled at each hit through `ShadeHit`; emission is met by paths alone. Do not count a light twice
-  when lamps join: a rect lamp's visible panel already shines.
+  bounces do not. The camera's rays end at its far plane, as the normal picture does. What is hidden for editing is hidden
+  from the camera alone: bounces and shadows meet the world's surfaces (`ST_RAY_WORLD`, `ST_RAY_WORLD_SHADOW`). The sun is
+  sampled at each hit through `ShadeHit`; emission is met by paths alone.
+- **One lamp a hit** (`Include/PathLights.slang`): the point, spot and rect lights are weighed by the light each would send if
+  nothing hid it, one is drawn by those weights and gets the hit's one shadow ray, and its light counts for all of them. Up
+  to 32 lights of the scene are all weighed; with more, those of the light grid's cell and 8 drawn from the whole list, each
+  for its share, so none is ever left out. Light and shadow are the frame's (`ShadeUnhiddenLamp`, `IsLampSeen` in
+  `Include/RayHit.slang`: range windows, cones, source sizes, Cast Shadows), so a lamp without shadows shines through walls
+  here too. Effects' own lights go with their particles.
+- **Rect lights** are not taken from the frame's fit: a path draws a point of the face, or runs into the face with its
+  bounce, and both ways share the light by how likely each was (the power heuristic), which keeps a panel in a smooth floor
+  as clean as on a rough wall. It is the light a glowing panel of that size sends, to half a percent, while the frame's fit
+  (Linearly Transformed Cosines) ends the highlight's tail early: beside the bright part on rough metal the frame is too dark
+  by more than half. **The panel that shows a light counts once**: while the scene has a rect light, what bounces meet of a
+  light surface (`LightSurfaceComponent`) sends no emission, as in the frame's reflections; the camera sees it shine.
+- **The outdoor air** (`Include/PathAir.slang`) lies along every piece of a path, not only before the camera, and rooms keep
+  it out (`Include/Rooms.slang`; a frame that traces lists those the view does not see too, up to a frame's most). The fog is
+  the frame's formula, its start distance counted along the path from the camera; the haze is the atmosphere's integral that
+  also fills the frame's volume (`Include/AtmosphereAir.slang`), at places drawn anew by every sample, and the sky keeps its
+  own. As in the frame nothing shades the air, lamps do not light it, and the light of the sun and the lamps reaches surfaces
+  undimmed by it. The camera sees the atmosphere's sun disk; bounces do not, since each hit has the sun's light already.
 - **Textures as sharp as the picture**: the samples lie all over a pixel, which filters already, so a camera ray's cone is a
   quarter of a pixel wide (`c_PathPixelShare`, and four times the texture detail asked for with it) and samples textures along
   the ellipse it cuts out of a surface (`RayCone::Anisotropic`), up to the first bounce. A cone as wide as the pixel blurred
   them twice, and a round footprint most at flat angles.
 - **Two things are smoothed**, or single samples would stand out as bright dots for thousands more: a path that left a rough
-  surface meets the sun's highlight blurred (`GetSunAlpha`: at least an alpha of 0.36 n^(-1/6) at sample n, which goes to the exact
-  light), and the sky's map is averaged over a quarter of the lobe (`c_PathSkySpread`). The camera's own rays, and those mirrors
-  send on, meet both as they are.
+  surface meets the sun's highlight, and a point or spot light's, blurred (`GetSunAlpha`: at least an alpha of 0.36 n^(-1/6)
+  at sample n, which goes to the exact light), and the sky's map is averaged over a quarter of the lobe (`c_PathSkySpread`).
+  The camera's own rays, and those mirrors send on, meet both as they are.
 - **Glass lets light straight on**: what a pane neither reflects nor absorbs goes through it unbent, tinted where it goes in;
   its back faces, blended surfaces and up to 32 panes are no bounces. Metal lets nothing through, whatever its transmission. As in
   the frame, see-through surfaces cast no shadows of the sun.
@@ -10911,8 +10931,10 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
 - **Closed, it holds nothing**: the first frame without it releases its image and, when nothing else traces, the ray scene.
 - `GPU.SceneRenderer.PathTracing` compares it with the white furnace, the Cornell box of the CPU's reference tracer, the frame's
   own sunlight and sky, a panel in a glossy floor by the CPU's GGX sum, the sun's penumbra, panes and a checkerboard at a
-  flat angle (`GPUPathTracedLightTests.cpp`; the pictures come from `PathTracingTestUtils.h`); `Renderer.PathTracing` tests the
-  restarts, the numbering, the budget and the names without a device.
+  flat angle (`GPUPathTracedLightTests.cpp`); every kind of lamp with the frame's direct light, sixty of them, and panels
+  (`GPUPathTracedLampTests.cpp`); the sun's disk, haze, fog and rooms with the frame's (`GPUPathTracedAirTests.cpp`; the
+  pictures come from `PathTracingTestUtils.h`); `Renderer.PathTracing` tests the restarts, the numbering, the budget and the
+  names without a device.
 
 ### Streaming and uploads
 

@@ -1335,7 +1335,7 @@ namespace Strata
 				"on screen (grown to about 6 pixels across), Cinnabar those hidden behind what is drawn (occlusion culling, on the GPU-driven "
 				"path only), \"wireframe\" the edges of every triangle drawn (all levels of detail, skins as posed) over the image, "
 				"\"pathTraced\" the scene as a path tracer lights it, a reference to compare the picture with: grainy at first, clean within "
-				"seconds while nothing moves (an early view, which names over the image what of the scene it leaves out; it needs a GPU with "
+				"seconds while nothing moves (it names over the image what of the scene it leaves out, needs a GPU with "
 				"ray tracing and fails without), \"none\" shows the image as rendered") },
 			{ "pilotGameCamera", BoolSchema("The Scene view looks through the scene's primary camera, with the editor's overlays (F8)") },
 			{ "cellBounds", BoolSchema("While a world is open (or the game streams one), draw the squares of its cells loading (Sulfur), loaded (Ochre) "
@@ -1448,7 +1448,7 @@ namespace Strata
 			"it waits for samples samples of every pixel (default 256: some grain; 4096 is usually clean, a room lit by small glowing surfaces "
 			"needs more) and for the meshes and textures rays meet, "
 			"needs a GPU with ray tracing, and debugView.pathTracing says {samples, requestedSamples, maxBounces, waitingMeshes, waitingTextures, "
-			"notShown: what this scene has that the view leaves out so far, e.g. \"4 lamps (their light is missing), 2 characters, fog\"; compare "
+			"notShown: what this scene has that the view leaves out, e.g. \"2 characters, clear coat\"; compare "
 			"only what it does not name}; pause a running game first, as every change starts it again. renderStats is what the "
 			"captured frame drew, as editor.perf's renderStats (draws, instances, shadow casters, triangles, proxies, lights, timings), with gpuMs: "
 			"the GPU's milliseconds per stage of the captured frame (empty, with gpuStatsFrame null, where the GPU writes no timestamps). quality "

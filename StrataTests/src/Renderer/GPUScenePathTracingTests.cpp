@@ -463,6 +463,47 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 		changesSky("the sky's rotation", [&]() { skyLight.Rotation = 10.0f; });
 		changesSky("the background's blur", [&]() { skyLight.BackgroundBlur = 0.5f; });
 		changesSky("the background hidden", [&]() { skyLight.ShowBackground = false; });
+		Entity lamp;
+		restartsAfter("a lamp", [&]() { lamp = AddPointLight(scene, glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(1.0f), 10.0f, 5.0f); });
+		restartsAfter("a lamp's light", [&]()
+		{
+			lamp.GetComponent<PointLightComponent>().Intensity *= 1.01f;
+			lamp.MarkModified<PointLightComponent>();
+		});
+		restartsAfter("a lamp switched off", [&]() { lamp.SetActive(false); });
+		restartsAfter("fog", [&]() { scene.CreateEntity("Fog").AddComponent<HeightFogComponent>(); });
+		restartsAfter("a room, which has no fog", [&]()
+		{
+			ReflectionProbeComponent& room = scene.CreateEntity("Room").AddComponent<ReflectionProbeComponent>();
+			room.Extents = glm::vec3(1.0f);
+			room.Room = true;
+		});
+		// A flame's flicker is the particles', which the view leaves out: the picture rests.
+		{
+			float intensity = 10.0f;
+			uint32_t flames = 1;
+			ScopedTransientLightSource flame("Tests.PathTracingFlame", [&](const Scene& asked, std::vector<TransientLight>& outLights)
+			{
+				for (uint32_t index = 0; &asked == &scene && index < flames; index++)
+				{
+					TransientLight light;
+					light.Key = index + 1;
+					light.Intensity = intensity;
+					outLights.push_back(light);
+				}
+			});
+			REQUIRE(flame.IsRegistered());
+			finish();
+			const uint64_t before = renderer.GetStats().PathTracing.Restarts;
+			for (uint32_t step = 0; step < 4; step++)
+			{
+				intensity *= 1.5f;
+				flames++;
+				const PathTracingStats flickered = frame();
+				CHECK(flickered.Restarts == before);
+				CHECK(flickered.Samples == 4);
+			}
+		}
 		// Another size is another picture, whose restarts count from 0.
 		finish();
 		renderer.SetViewportSize(48, 48);
@@ -584,7 +625,7 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 		AddDarkSky(scene);
 		AddMesh(scene, BuiltinAssets::PlaneMesh, assets.AddMaterial(RoughSurface(glm::vec3(0.5f))), glm::vec3(0.0f), "Floor").GetComponent<TransformComponent>().Scale =
 			glm::vec3(20.0f, 1.0f, 20.0f);
-		// A lamp, which the traced picture lacks, on the left; a glowing panel, whose light the normal one lacks, on the right.
+		// A lamp, which lights both pictures, on the left; a glowing panel, whose light the normal one lacks, on the right.
 		AddPointLight(scene, glm::vec3(-1.5f, 1.0f, 0.0f), glm::vec3(1.0f), 200.0f, 4.0f);
 		AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(Emitting(100.0f)), glm::vec3(1.8f, 0.5f, 0.0f), "Panel").GetComponent<TransformComponent>().Scale =
 			glm::vec3(0.2f, 1.0f, 1.0f);
@@ -621,7 +662,8 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 		const glm::vec3 besidePanel(1.4f, 0.0f, 0.0f);
 		MESSAGE("Under the lamp ", brightness(underLamp, 0), " normal, ", brightness(underLamp, 1), " traced; beside the panel ", brightness(besidePanel, 0), " and ",
 			brightness(besidePanel, 1));
-		CHECK(brightness(underLamp, 0) > 2 * brightness(underLamp, 1) + 20);
+		CHECK(brightness(underLamp, 0) > 60);
+		CHECK(std::abs(brightness(underLamp, 0) - brightness(underLamp, 1)) <= 8);
 		CHECK(brightness(besidePanel, 1) > 2 * brightness(besidePanel, 0) + 20);
 		REQUIRE(stats[0].ExposureLog2Luminance.has_value());
 		REQUIRE(stats[1].ExposureLog2Luminance.has_value());
@@ -720,13 +762,12 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 			return DescribeMissing(renderer);
 		};
 		CHECK(trace().empty());
+		// Lamps, fog and the sky's sun are in the picture.
 		AddPointLight(scene, glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(1.0f), 100.0f, 10.0f);
-		Entity spot = scene.CreateEntity("Spot");
-		spot.AddComponent<SpotLightComponent>();
-		Entity off = AddPointLight(scene, glm::vec3(1.0f, 2.0f, 0.0f), glm::vec3(1.0f), 100.0f, 10.0f);
-		off.SetActive(false);
-		CHECK(trace() == "2 lamps (their light is missing)");
-		scene.DestroyEntity(spot);
+		scene.CreateEntity("Spot").AddComponent<SpotLightComponent>();
+		scene.CreateEntity("Rect").AddComponent<RectLightComponent>();
+		scene.CreateEntity("Fog").AddComponent<HeightFogComponent>();
+		CHECK(trace().empty());
 		MaterialProperties glass;
 		glass.Transmission = 1.0f;
 		Entity pane = AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(glass), glm::vec3(0.0f, 1.0f, 1.0f), "Pane");
@@ -737,21 +778,20 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 		MaterialProperties lacquer;
 		lacquer.Clearcoat = 1.0f;
 		AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(lacquer), glm::vec3(-1.0f, 1.0f, 1.0f), "Lacquer");
-		CHECK(trace() == "1 lamp (its light is missing), refraction in glass, see-through surfaces, clear coat");
+		CHECK(trace() == "refraction in glass, see-through surfaces, clear coat");
 		scene.DestroyEntity(pane);
-		scene.CreateEntity("Fog").AddComponent<HeightFogComponent>();
-		CHECK(trace() == "1 lamp (its light is missing), fog, see-through surfaces, clear coat");
+		CHECK(trace() == "see-through surfaces, clear coat");
 		// Metal lets no light through, whatever its transmission says; a map of dirt in the corners is left out on purpose.
 		MaterialProperties metal;
 		metal.Metallic = 1.0f;
 		metal.Transmission = 1.0f;
 		metal.OcclusionMap = assets.AddSolidTexture({ 128, 128, 128, 255 }, TextureFormat::RGBA8);
 		AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(metal), glm::vec3(0.0f, 1.0f, 1.5f), "Metal");
-		CHECK(trace() == "1 lamp (its light is missing), fog, see-through surfaces, clear coat, occlusion maps (on purpose)");
+		CHECK(trace() == "see-through surfaces, clear coat, occlusion maps (on purpose)");
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("The view counts characters as one sees them, and names the sun's disk, haze, decals and particles")
+	TEST_CASE("The view counts characters as one sees them, and names decals and particles")
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
@@ -765,7 +805,6 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 		AddSun(scene, SunDirection(20.0f, 270.0f), 100'000.0f);
 		Entity sky = scene.CreateEntity("Sky");
 		sky.AddComponent<SkyLightComponent>().Source = SkyLightSource::Atmosphere;
-		scene.CreateEntity("Panel Light").AddComponent<RectLightComponent>();
 		Entity decal = scene.CreateEntity("Stain");
 		decal.AddComponent<DecalComponent>().Material = assets.AddMaterial({});
 		// An effect's own light goes with its particles.
@@ -808,16 +847,13 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 			REQUIRE(renderer.Render(scene, camera, nullptr, options));
 			return renderer.GetStats().PathTracing.Missing[static_cast<size_t>(PathTracingGap::Particles)] > 0;
 		}));
-		CHECK(DescribeMissing(renderer) == "1 lamp (its light is missing), 2 characters, the sun's disk in the sky, haze, 1 decal, particles");
-		// Without its disk and air, and with the hidden character shown.
-		sky.GetComponent<SkyLightComponent>().ShowBackground = false;
-		sky.GetComponent<SkyLightComponent>().AerialPerspective = false;
-		sky.MarkModified<SkyLightComponent>();
+		CHECK(DescribeMissing(renderer) == "2 characters, 1 decal, particles and their light");
+		// With the hidden character shown.
 		scene.DestroyEntity(decal);
 		options.ExcludeProxyBits = 0;
 		RunEmptyFrame(gpu);
 		REQUIRE(renderer.Render(scene, camera, nullptr, options));
-		CHECK(DescribeMissing(renderer) == "1 lamp (its light is missing), 3 characters, particles");
+		CHECK(DescribeMissing(renderer) == "3 characters, particles and their light");
 		scene.UnregisterService<ISkinningPoses>(poses);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
