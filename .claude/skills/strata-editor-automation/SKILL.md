@@ -365,7 +365,7 @@ editor started with `--no-gpu` (use `--headless`):
   `scene.open` first; `{"paused": true}` starts it paused before its first fixed step, for `play.step`, `input.sequence`
   and live captures from step 0). Changes made while playing apply to that copy, carry a
   `warning` in the result, and are discarded by `play.stop`; commands made for the running game (`scene.loadAdditive`,
-  `scene.unloadAdditive`, `script.add`/`remove`/`setField` on live scripts) are discarded too, without the warning. While playing, undo and redo apply only edits of materials, effects, animation controllers and clip setups (the game shows them at once); other steps wait for `play.stop`;
+  `scene.unloadAdditive`, `script.add`/`remove`/`setField` on live scripts) are discarded too, without the warning. While playing, undo and redo apply only edits of materials, effects, animation controllers, clip setups, models' clips and import settings (the game shows them at once); other steps wait for `play.stop`;
   `scene.save` saves the edited scene, never the running copy.
 - **Errors** (JSON-RPC codes): `-32602` invalid parameters (the error's `data.parameters` is the command's schema:
   fix the request and retry), `-32005` the request was valid but cannot be done now (message says why, e.g.
@@ -432,7 +432,9 @@ separated by commas, `*` and `?` as wildcards: the parts imported or left out, w
 lists a model's nodes and previews lists); audio `LoadMode`; fonts and the engine's own files have none). `asset.setImportSettings {"asset", "settings":
 {"MaxSize": 1024}}` changes them and `asset.reimport` imports again; both import in the background (the editor keeps
 running, the asset keeps its previous version until the new one is loaded) and answer when the import is done, failing
-when it failed (`"wait": false` answers at once; `asset.info` says `importing`). Unknown settings, invalid values and
+when it failed (`"wait": false` answers at once; `asset.info` says `importing`). A change of settings is one undo step, also
+when its import fails; `edit.undo` puts them back and imports in the background, and refuses when the `.meta` was changed
+outside the editor since. Unknown settings, invalid values and
 numbers outside a setting's range (e.g. `MaxSize` above 16384) are rejected with what is accepted, never clamped.
 Textures are block-compressed by default (`"Compression": "Auto"`; the format follows `"Usage"`: `Color`, `NormalMap`,
 `Data` or `HDR`; color and multi-channel data are BC7); `"Quality": "Fast"` imports large color textures several times

@@ -4919,6 +4919,13 @@ editor, previewed in the Scene view while the scene is edited.
   change outside the history: an undo that cannot be done now fails and keeps the step applied (`EditorAction::Undo`
   returns false with the reason, which `edit.undo` reports), a redo that no longer fits (the path holds other assets, or
   the delete would be refused now) fails and leaves the history with the steps after it.
+- **Import settings are undo steps too** (`ImportSettingsAction`): `asset.setImportSettings` records the change its
+  `.meta` took (`ImportSettingsChange`: what the file stored before and after), also when the import then fails and none when
+  nothing changed. Undo and redo write the `.meta` as it was stored and import in the background
+  (`EditorAssetManager::ApplyImportSettingsChange`; a failed import is told as any other nobody waits for). They refuse, naming
+  the first setting that differs, when the `.meta` was edited or replaced since; settings that are already as they should
+  become count as done. Both start from the file, never from the copy in memory, so an edit the watcher has not told yet is
+  neither lost nor undone.
 
 ### Prefab instances
 
@@ -5105,8 +5112,8 @@ editor, previewed in the Scene view while the scene is edited.
   `EditorContext::CommitEdit` records the difference. Scene edits while playing are not recorded (they change the running
   copy); steps of the project's settings and of assets are recorded in play too. While playing, Undo and Redo apply only
   steps whose `EditorAction::AppliesWhilePlaying` holds: edits of the asset documents the running game reads as it plays
-  (`AssetDocumentAction` of a material, an effect, an animation controller or a clip setup) and of the clips beside a model
-  (`ModelClipAction`), which it shows at once, so a
+  (`AssetDocumentAction` of a material, an effect, an animation controller or a clip setup), of the clips beside a model
+  (`ModelClipAction`) and of import settings (`ImportSettingsAction`), which it shows at once, so a
   material tweaked in play is taken back in play; a step of the edited scene (or a group with one), of the project's
   settings, of asset files, of a world's document (its streaming read it at play start) or a prefab's waits until play
   stops, and the command says why (`EditorContext::DescribeWaitForPlay`). `EditorContext::CanUndo`/`CanRedo` gate the
@@ -5905,7 +5912,7 @@ editor, previewed in the Scene view while the scene is edited.
   `EditorCommandResult::RunningCopy`, which replays read): such changes apply
   to the running copy and are discarded by `play.stop`. Changes of the project's settings are the project's and stay, so
   they report neither ([Project settings](#project-settings)). So do edits of asset documents (`material.set`,
-  `vfx.set`, `clip.*` (also `clip.rename` and `clip.remove`), `animgraph.*`): the running game shows them at once, they stay after `play.stop`, and their steps
+  `vfx.set`, `clip.*` (also `clip.rename` and `clip.remove`), `animgraph.*`) and `asset.setImportSettings`: the running game shows them at once, they stay after `play.stop`, and their steps
   are undone and redone while playing ([Undo](#undo)). Commands whose only target is the running game set
   `RunningCopy` without the warning, which would only repeat what they are for: `scene.loadAdditive`,
   `scene.unloadAdditive` and, while playing, `script.add`, `script.remove` and `script.setField` (live scripts). Unknown or missing parameters are errors, and so are values out of

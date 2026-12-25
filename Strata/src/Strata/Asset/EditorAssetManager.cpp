@@ -175,6 +175,32 @@ namespace Strata
 				settings[key] = value;
 		}
 
+		// The import settings a .meta file means: the importer's defaults where it names none.
+		nlohmann::json ResolveMetaSettings(const AssetImporter& importer, const std::filesystem::path& sourcePath, const nlohmann::json& stored)
+		{
+			nlohmann::json settings = importer.GetDefaultSettings(sourcePath);
+			MergeSettings(settings, stored);
+			return settings;
+		}
+
+		// The settings that differ between two complete sets, by name.
+		std::vector<std::string> FindChangedSettings(const nlohmann::json& before, const nlohmann::json& after)
+		{
+			std::vector<std::string> changed;
+			for (const auto& [key, value] : after.items())
+			{
+				const nlohmann::json* previous = JsonUtils::Find(before, key);
+				if (!previous || *previous != value)
+					changed.push_back(key);
+			}
+			for (const auto& [key, value] : before.items())
+			{
+				if (!after.contains(key))
+					changed.push_back(key);
+			}
+			return changed;
+		}
+
 		// File systems keep times at a resolution (NTFS 100 ns, exFAT 10 ms, FAT and HFS+ 2 s): a file written again within it
 		// keeps its time. A record must not vouch for a time so recent that the file may still change without changing it, or
 		// an edit of the same size right after would pass for the recorded contents: such times are recorded as unknown (0),
@@ -3648,7 +3674,7 @@ namespace Strata
 		return it != m_Sources.end() ? it->second.Importer : nullptr;
 	}
 
-	bool EditorAssetManager::WriteImportSettings(AssetHandle handle, const nlohmann::json& settings, std::string* outError)
+	bool EditorAssetManager::WriteImportSettings(AssetHandle handle, const nlohmann::json& settings, std::string* outError, ImportSettingsChange* outChange)
 	{
 		if (!settings.is_object())
 		{
@@ -3674,15 +3700,75 @@ namespace Strata
 			return false;
 		}
 
-		nlohmann::json previousSettings = it->second.Settings;
-		MergeSettings(it->second.Settings, settings);
-		if (!WriteMetaFile(it->second))
+		// The file's settings are the ones to change: another program may have edited them a moment ago, which the file watcher has
+		// not told yet.
+		SourceAsset& source = it->second;
+		const bool hasMeta = meta.Status == MetaStatus::Valid;
+		nlohmann::json before = hasMeta ? ResolveMetaSettings(*source.Importer, ToAbsolute(source.Path), meta.Settings) : source.Settings;
+		nlohmann::json after = before;
+		MergeSettings(after, settings);
+		std::vector<std::string> changed = FindChangedSettings(before, after);
+		nlohmann::json previousSettings = std::exchange(source.Settings, std::move(after));
+		if ((!hasMeta || !changed.empty()) && !WriteMetaFile(source))
 		{
-			it->second.Settings = std::move(previousSettings);
+			source.Settings = std::move(previousSettings);
 			if (outError)
-				*outError = fmt::format("Could not write the .meta file of '{}'", it->second.Path);
+				*outError = fmt::format("Could not write the .meta file of '{}'", source.Path);
 			return false;
 		}
+		if (outChange)
+			*outChange = { hasMeta ? meta.Settings : std::move(before), source.Settings, std::move(changed) };
+		return true;
+	}
+
+	bool EditorAssetManager::ApplyImportSettingsChange(AssetHandle handle, const ImportSettingsChange& change, bool undo, std::string* outError)
+	{
+		auto fail = [outError](std::string message)
+		{
+			if (outError)
+				*outError = std::move(message);
+			return false;
+		};
+		if (m_Closed)
+			return fail("The project's assets are closed: nothing is imported any more");
+		{
+			std::scoped_lock<std::mutex> lock(m_SourceMutex);
+			auto it = m_Sources.find(handle);
+			if (it == m_Sources.end())
+				return fail("The asset is no longer in the project");
+			SourceAsset& source = it->second;
+			const std::filesystem::path path = ToAbsolute(source.Path);
+			const MetaContents meta = ReadMetaFile(GetMetaPath(path));
+			if (meta.Status == MetaStatus::Invalid)
+				return fail(fmt::format("The .meta file of '{}' is invalid ({}); fix or delete it first", source.Path, meta.Error));
+			if (meta.Status == MetaStatus::Missing)
+				return fail(fmt::format("The .meta file of '{}' is gone", source.Path));
+			if (meta.Handle != handle)
+				return fail(fmt::format("The .meta file of '{}' was replaced since: it names another asset", source.Path));
+
+			const nlohmann::json& stored = undo ? change.Before : change.After;
+			const nlohmann::json current = ResolveMetaSettings(*source.Importer, path, meta.Settings);
+			const nlohmann::json expected = ResolveMetaSettings(*source.Importer, path, undo ? change.After : change.Before);
+			nlohmann::json wanted = ResolveMetaSettings(*source.Importer, path, stored);
+			// Settings that are already as they should become stay as they are (another program put them back).
+			if (current != wanted)
+			{
+				if (current != expected)
+				{
+					const std::string name = FindChangedSettings(expected, current).front();
+					const nlohmann::json* now = JsonUtils::Find(current, name);
+					const nlohmann::json* then = JsonUtils::Find(expected, name);
+					return fail(fmt::format("The import settings of '{}' were changed outside the editor since: {} is {} in its .meta file and was {}", source.Path, name,
+						now ? JsonUtils::Dump(*now) : std::string("not set"), then ? JsonUtils::Dump(*then) : std::string("not set")));
+				}
+				if (!WriteAssetMeta(GetMetaPath(path), handle, source.Type, stored))
+					return fail(fmt::format("Could not write the .meta file of '{}'", source.Path));
+			}
+			source.Settings = std::move(wanted);
+			// Nobody waits for this import: its failure is told like any other's.
+			source.ImportAwaited = false;
+		}
+		QueueImport(handle);
 		return true;
 	}
 
@@ -3691,9 +3777,16 @@ namespace Strata
 		return WriteImportSettings(handle, settings, outError) && ReimportAsset(handle, outError);
 	}
 
-	bool EditorAssetManager::SetImportSettingsInBackground(AssetHandle handle, const nlohmann::json& settings, std::string* outError)
+	bool EditorAssetManager::SetImportSettingsInBackground(AssetHandle handle, const nlohmann::json& settings, std::string* outError, ImportSettingsChange* outChange)
 	{
-		return WriteImportSettings(handle, settings, outError) && QueueBackgroundImport(handle, false, outError);
+		// Asked before the .meta is written: a failure changes nothing.
+		if (m_Closed)
+		{
+			if (outError)
+				*outError = "The project's assets are closed: nothing is imported any more";
+			return false;
+		}
+		return WriteImportSettings(handle, settings, outError, outChange) && QueueBackgroundImport(handle, false, outError);
 	}
 
 	void EditorAssetManager::ReloadDirectSource(AssetHandle handle)

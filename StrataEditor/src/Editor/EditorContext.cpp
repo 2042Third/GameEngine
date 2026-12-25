@@ -2290,7 +2290,7 @@ namespace Strata
 		if (!IsPlaying() || !step || step->AppliesWhilePlaying())
 			return {};
 		return fmt::format("{} of '{}' waits until play stops: while the game plays, only edits of materials, effects, animation controllers, clip "
-			"setups and models' clips, which the game shows at once, are {}", redo ? "Redo" : "Undo", step->GetName(), redo ? "redone" : "undone");
+			"setups, models' clips and import settings, which the game shows at once, are {}", redo ? "Redo" : "Undo", step->GetName(), redo ? "redone" : "undone");
 	}
 
 	bool EditorContext::CanUndoTo(size_t position) const

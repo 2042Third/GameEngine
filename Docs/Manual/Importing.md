@@ -152,3 +152,7 @@ an Animator or an animation graph. They play on any character whose bones have t
 A model's Asset tab lists its import settings (Scale, levels of detail, texture size and compression, materials,
 cameras and lights); **Apply** imports it again with them. `asset.info` lists the same settings with their ranges, and
 `asset.setImportSettings` changes them.
+
+Each Apply is one step of the undo history: **Ctrl+Z** puts the settings back and imports the file again in the background, also
+while the game plays. When the settings were changed outside the editor in the meantime (another program or a version
+control update wrote the `.meta` file), the undo changes nothing and a message says which setting differs.

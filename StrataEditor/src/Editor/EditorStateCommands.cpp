@@ -437,9 +437,11 @@ namespace Strata
 		////////////////////////////////////////////////////////////////////////////////
 
 		registry.Register({ "edit.undo", "Undoes the latest edit of the scene or of the project's files (while playing only edits of materials, effects, animation "
-			"controllers, clip setups and models' clips, which the game shows at once; not while a scene is being opened). A step that changed the clips "
-			"beside a model writes them in the background, and so does edit.redo: when that fails, the log says why and the clips stay as they were. Fails, changing nothing, when there is nothing to undo or the step cannot be undone now (e.g. another file "
-			"is where a deleted asset would come back), saying why; the step stays in the history. Returns the history like edit.history.",
+			"controllers, clip setups, models' clips and import settings, which the game shows at once; not while a scene is being opened). A step "
+			"that changed the clips beside a model writes them in the background, and so does edit.redo: when that fails, the log says why and the "
+			"clips stay as they were. Import settings change at once and are imported in the background (asset.info tells when). Fails, changing "
+			"nothing, when there is nothing to undo or the step cannot be undone now (e.g. another file is where a deleted asset would come back, or "
+			"a .meta was changed outside the editor), saying why; the step stays in the history. Returns the history like edit.history.",
 			ObjectSchema({}),
 			[](EditorContext& context, const nlohmann::json&)
 			{
