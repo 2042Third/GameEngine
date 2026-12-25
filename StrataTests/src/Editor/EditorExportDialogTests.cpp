@@ -204,19 +204,28 @@ TEST_SUITE("Editor.ExportDialog")
 		REQUIRE(editor.FramesUntil([&]() { return shown().starts_with("Saves"); }));
 		CHECK(shown().find("1 of 2 assets are used by no scene (as last saved).") != std::string::npos);
 
-		// Saved with the dialog open, the job threads held busy so that the save takes frames: nothing is counted from the
-		// old file while the new one is written.
+		// Saved with the dialog open, the background threads (which write saves) held busy so that the save takes frames: nothing
+		// is counted from the old file while the new one is written.
 		std::atomic<bool> release = false;
-		auto hold = [&release]()
+		std::atomic<uint32_t> holding = 0;
+		std::vector<JobHandle> blockers;
+		for (uint32_t index = 0; index < JobSystem::GetBackgroundThreadCount(); index++)
 		{
-			while (!release)
-				std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		};
-		const JobHandle blockers[] = { JobSystem::Submit(hold), JobSystem::Submit(hold) };
+			blockers.push_back(JobSystem::Submit([&release, &holding]()
+			{
+				holding++;
+				while (!release)
+					std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}, JobPriority::Background));
+		}
+		while (holding < blockers.size())
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		bool finished = false;
-		REQUIRE(editor.Layer->GetCommandRunner().Run(editor.Context(), editor.Layer->GetCommands(), "scene.save", nlohmann::json::object(),
-			[&finished](const EditorCommandResult& result) { finished = result.Success; }));
+		const bool started = editor.Layer->GetCommandRunner().Run(editor.Context(), editor.Layer->GetCommands(), "scene.save", nlohmann::json::object(),
+			[&finished](const EditorCommandResult& result) { finished = result.Success; });
 		editor.Frames(3);
+		CHECK(started);
+		CHECK_FALSE(finished);
 		CHECK(editor.Context().HasSavesInFlight());
 		CHECK(shown() == "What this saves shows once the project's assets are imported and saved.");
 		release = true;
