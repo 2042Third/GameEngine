@@ -100,53 +100,70 @@ namespace Strata
 		return "Unknown";
 	}
 
-	PartNumbers::PartNumbers(const nlohmann::json& last, bool firstImport, const nlohmann::json& table, std::string_view generator, bool keep)
+	PartNumbers::PartNumbers(const Sources& sources, bool keep)
 		: m_Keep(keep)
 	{
 		if (!keep)
 			return;
-		const bool known = last.is_object();
-		m_Origin = known ? JsonUtils::GetString(last, "Origin") : std::string();
-		if (!known && !firstImport && !table.is_object() && generator.starts_with(c_BlenderGenerator))
-			m_Origin = StringUtils::MakeValidUTF8(generator);
-		bool pulled = false; // The .meta numbers parts in another way than this machine did
+		const bool known = sources.Last.is_object();
+		m_Listed = sources.Table.is_object();
+		m_Origin = known ? JsonUtils::GetString(sources.Last, "Origin") : std::string();
+		if (!known && !sources.FirstImport && !m_Listed && sources.Generator.starts_with(c_BlenderGenerator))
+			m_Origin = StringUtils::MakeValidUTF8(sources.Generator);
 		for (size_t index = 0; index < c_KindCount; index++)
 		{
 			const auto kind = static_cast<ModelPartKind>(index);
 			PartList& list = m_Last[index];
 			if (known)
-				list = ReadLast(last, kind);
-			const nlohmann::json* names = table.is_object() ? JsonUtils::Find(table, ModelPartKindToString(kind)) : nullptr;
+				list = ReadLast(sources.Last, kind);
+			const nlohmann::json* names = m_Listed ? JsonUtils::Find(sources.Table, ModelPartKindToString(kind)) : nullptr;
 			if (!names || !names->is_array() || names->size() > c_MaxNumber)
+			{
+				if (m_Listed && sources.Pulled)
+					list = PartList(); // The lists are whole: elsewhere the model had no such parts
 				continue;
-			// The .meta's list is what other machines number by: it goes before what this one knows.
+			}
+			// The names in the lists go before those of the last import: they also have the parts that are gone, and pulled ones are what
+			// other machines number by.
 			list.Known.clear();
 			for (size_t number = 0; number < names->size(); number++)
 			{
 				if (const nlohmann::json& name = (*names)[number]; name.is_string())
 					list.Known.emplace(static_cast<uint32_t>(number), name.get<std::string>());
 			}
-			const auto agrees = [&list](size_t part)
+			for (size_t part = 0; part < list.Names.size(); part++)
 			{
 				const auto name = list.Known.find(list.Numbers[part]);
-				return name != list.Known.end() && name->second == list.Names[part];
-			};
-			bool sameNumbers = true;
-			for (size_t part = 0; part < list.Names.size() && sameNumbers; part++)
-				sameNumbers = agrees(part);
-			pulled = pulled || !sameNumbers || IsInFileOrder(list.Numbers);
-			if (!sameNumbers)
-			{
+				if (name != list.Known.end() && name->second == list.Names[part])
+					continue;
 				list.Names.clear();
 				list.Numbers.clear();
+				break;
 			}
 		}
-		if (!m_Origin.empty() && !pulled && IsBefore(generator, m_Origin))
+
+		const bool isBefore = !m_Origin.empty() && IsBefore(sources.Generator, m_Origin);
+		if (sources.Pulled && m_Listed)
 		{
-			// The file from before the one the numbers began with is back: its order is the one everything was made with.
-			m_Origin.clear();
-			m_Last = {};
+			m_Origin.clear(); // They are not this machine's numbers any more
 		}
+		else if (sources.Pulled)
+		{
+			// Without lists the file's order counts, on every machine.
+			m_StartOverReason = "The list of its parts' names is gone from the model's .meta file";
+			if (isBefore)
+				m_Origin.clear();
+		}
+		else if (isBefore)
+		{
+			// The file from before the one the numbers began with is back: its order is the one everything was made with. The lists tell
+			// machines that began with the other one.
+			m_StartOverReason = "This file is older than the one the model's parts were numbered by";
+			m_Origin.clear();
+			m_Listed = true;
+		}
+		if (m_StartOverReason)
+			m_Dropped = std::exchange(m_Last, {});
 	}
 
 	PartNumbers::PartList PartNumbers::ReadLast(const nlohmann::json& last, ModelPartKind kind)
@@ -174,11 +191,32 @@ namespace Strata
 
 	void PartNumbers::Assign(ModelPartKind kind, std::vector<std::string> names)
 	{
-		const PartList& last = m_Last[static_cast<size_t>(kind)];
-		PartList& parts = m_Parts[static_cast<size_t>(kind)];
 		for (std::string& name : names)
 			name = StringUtils::MakeValidUTF8(name); // Names go into JSON files
 
+		const PartList& last = m_Last[static_cast<size_t>(kind)];
+		// The file's order no longer says what the numbers are, or would not to a machine that imported another version of it before.
+		m_Listed = m_Listed || (!last.Names.empty() && last.Names != names);
+		PartList& parts = m_Parts[static_cast<size_t>(kind)];
+		parts = Number(last, names, kind == ModelPartKind::Node);
+		m_Listed = m_Listed || !IsInFileOrder(parts.Numbers);
+
+		if (const PartList& dropped = m_Dropped[static_cast<size_t>(kind)]; !dropped.Known.empty())
+		{
+			const PartList before = Number(dropped, std::move(names), kind == ModelPartKind::Node);
+			for (size_t index = 0; index < parts.Numbers.size(); index++)
+				m_KnownPartsChanged = m_KnownPartsChanged || (before.Numbers[index] != parts.Numbers[index] && dropped.Known.contains(before.Numbers[index]));
+		}
+	}
+
+	PartNumbers::PartList PartNumbers::Number(const PartList& last, std::vector<std::string> names, bool nodes)
+	{
+		PartList parts;
+		if (names.empty())
+		{
+			parts.Known = last.Known; // They may all come back
+			return parts;
+		}
 		std::set<std::string_view> knownNames;
 		for (const auto& [number, name] : last.Known)
 			knownNames.insert(name);
@@ -204,11 +242,12 @@ namespace Strata
 		else
 		{
 			parts.Known = last.Known;
-			parts.Numbers = FindNumbers(names, last.Known, kind == ModelPartKind::Node);
+			parts.Numbers = FindNumbers(names, last.Known, nodes);
 		}
 		for (size_t index = 0; index < names.size(); index++)
 			parts.Known[parts.Numbers[index]] = names[index];
 		parts.Names = std::move(names);
+		return parts;
 	}
 
 	std::vector<uint32_t> PartNumbers::FindNumbers(std::span<const std::string> names, const std::map<uint32_t, std::string>& known, bool nodes)
@@ -268,10 +307,12 @@ namespace Strata
 	nlohmann::json PartNumbers::GetTable() const
 	{
 		nlohmann::json table;
-		for (size_t index = 0; index < c_KindCount && m_Keep; index++)
+		if (!m_Keep || !m_Listed)
+			return table;
+		for (size_t index = 0; index < c_KindCount; index++)
 		{
 			const PartList& parts = m_Parts[index];
-			if (IsInFileOrder(parts.Numbers))
+			if (parts.Known.empty())
 				continue;
 			nlohmann::json names = nlohmann::json::array();
 			for (const auto& [number, name] : parts.Known)
@@ -283,6 +324,14 @@ namespace Strata
 			table[ModelPartKindToString(static_cast<ModelPartKind>(index))] = std::move(names);
 		}
 		return table;
+	}
+
+	std::string PartNumbers::GetWarning() const
+	{
+		if (!m_StartOverReason || !m_KnownPartsChanged)
+			return std::string();
+		return fmt::format("{}, so they are numbered in the file's order again and some are others than before. That is right when you put an earlier file "
+			"back. If a scene shows parts in wrong places now, bring the model's file and its .meta file back as they were", m_StartOverReason);
 	}
 
 	nlohmann::json PartNumbers::GetDetails() const

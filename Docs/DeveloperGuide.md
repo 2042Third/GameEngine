@@ -2052,12 +2052,18 @@ registration (and the tests'), and any a module registers. They hold for every p
   from. Another export may list the same parts in another order, so every import numbers them by name: from the `.meta`'s
   `PartNumbers`, else from the names the last import noted (`ImportResult::Details`, kept in the import record). Copies are
   matched by order ("Leaf", "Leaf", or Blender's "Leaf.001"), a new name where nothing moved is a renamed part, and new parts
-  get numbers after all known ones. The list is written into the `.meta` only for the kinds whose parts are not where their
-  numbers say, by the import's job when it publishes, and goes when they are again. An importer that makes keys from
+  get numbers after all known ones, also those of parts that are gone. A `.meta` without the list means the file's order, on
+  every machine, so the import's job writes it (every kind, with the parts that are gone) when it publishes the first import
+  whose names or order are not the last one's, and it stays from then on, also when the first file is back: a machine that did
+  not import every version could not tell otherwise. The record notes what the import left in the `.meta`
+  (`MetaPartNumbers` where it could not be written). Another list there, or none any more, came from version control
+  (`ImportContext::PartNumbersPulled`): it counts before what this machine knows, none being the file's order, with a warning
+  when known parts get other numbers. An importer that makes keys from
   places in its source does it this way (`AssetImporter::KeepsPartNumbers`); keys of its own go through `m_Parts->Get`, never
   the file's index. `.meta` files are written only through `WriteAssetMeta` and `WriteAssetMetaPartNumbers`, which keep each
   other's part. A record from before the names were noted may be of a file already damaged: then its Blender exporter is
-  remembered (`Origin`), and a file by another program or an older exporter starts the numbers over (the original is back).
+  remembered (`Origin`), and a file by another program or an older exporter starts the numbers over (the original is back),
+  with a warning when known parts get other numbers.
   Not covered: the skins of a mesh that several skins draw ("Mesh/3/Skin/1"), clips that share a name, and a part renamed in
   an export that also reorders the file (it is a new part).
 - **Rest poses** (`Asset/RestPoseCheck`, `Asset.RestPoseCheck`): importing a model into Blender can guess a new rest pose, and

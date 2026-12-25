@@ -69,10 +69,12 @@ instances are, not the model's contents. One thing stays as it was: a clip that 
 
 **Parts stay the parts they were.** What a scene shows of a model (its meshes, materials and nodes) stays the same part when
 the new file lists them in another order, as Blender's exporter may do: Strata finds them by name. Rename a part without
-moving it in the list, add one, or remove one, and the others stay too. Give parts that you use in scenes names of their own.
-When the order changes, Strata writes a list of the names into the model's `.meta` file (`PartNumbers`): commit it with the
-model, so that everyone else gets the same parts. When the first order is back, the list goes. To take the order of the file
-as it is, for a model nothing uses yet, turn **Keep Parts in Place** off in its import settings.
+moving it in the list, add one, or remove one, and the others stay too; a part that comes back is the one it was. Give parts
+that you use in scenes names of their own. When the file's parts change, Strata writes a list of the names into the model's
+`.meta` file (`PartNumbers`): commit it with the model, so that everyone else gets the same parts, and leave it there. To take
+the order of the file as it is, for a model nothing uses yet, turn **Keep Parts in Place** off in its import settings.
+
+If you moved a part below another one in a scene, it stays there when the model changes.
 
 **Do this only with the tool, and the file, the model was made from** (your own `.blend`, for a model you made in
 Blender). A model you downloaded, or one that came with a sample, was usually written by another program: importing it

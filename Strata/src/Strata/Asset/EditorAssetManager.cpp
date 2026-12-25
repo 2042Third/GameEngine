@@ -78,6 +78,18 @@ namespace Strata
 			return Hash::FNV1a(JsonUtils::Dump(settings));
 		}
 
+		// What an import record says of the part numbers (AssetImporter::KeepsPartNumbers): the lists in use, and what the .meta had
+		// when it was written (nothing: it could not be read).
+		void ReadPartNumbers(const nlohmann::json& record, nlohmann::json& outInUse, std::optional<nlohmann::json>& outMeta)
+		{
+			const nlohmann::json* inUse = JsonUtils::Find(record, "PartNumbers");
+			outInUse = inUse && inUse->is_object() ? *inUse : nlohmann::json();
+			const nlohmann::json* meta = JsonUtils::Find(record, "MetaPartNumbers"); // Only where it is another
+			outMeta = meta ? *meta : outInUse;
+			if (!outMeta->is_object() && !outMeta->is_null())
+				outMeta.reset();
+		}
+
 		std::optional<uint64_t> HashFile(const std::filesystem::path& path)
 		{
 			std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(path);
@@ -2183,9 +2195,9 @@ namespace Strata
 		if (request.Importer->KeepsPartNumbers())
 		{
 			// Another machine may have numbered the parts (its .meta came with version control).
-			if (const nlohmann::json* partNumbers = JsonUtils::Find(*record, "PartNumbers"))
-				outcome.PartNumbers = *partNumbers;
-			if (ReadAssetMeta(GetMetaPath(sourcePath)).PartNumbers != outcome.PartNumbers)
+			ReadPartNumbers(*record, outcome.PartNumbers, outcome.MetaPartNumbers);
+			const AssetMeta meta = ReadAssetMeta(GetMetaPath(sourcePath));
+			if (meta.Status == AssetMetaStatus::Valid && outcome.MetaPartNumbers != std::optional(meta.PartNumbers))
 				return false;
 		}
 
@@ -2339,7 +2351,8 @@ namespace Strata
 		context.ReadFile = [this, cancel](const std::filesystem::path& path) { return ReadProjectFile(path, cancel); };
 		context.Cancel = cancel;
 		const std::optional<nlohmann::json> lastRecord = Records.FindRecord(request.Handle);
-		if (lastRecord && lastRecord->is_object())
+		// Without a last import that succeeded there is nothing to go on from.
+		if (lastRecord && lastRecord->is_object() && !JsonUtils::GetBool(*lastRecord, "NeverImported", false))
 		{
 			const nlohmann::json* details = JsonUtils::Find(*lastRecord, "Details");
 			context.LastDetails = details ? *details : nlohmann::json();
@@ -2351,10 +2364,22 @@ namespace Strata
 			context.SameFileRequested = request.Force && !request.Retried && sourceHash
 				&& JsonUtils::GetString(*lastRecord, "SourceHash") == HashToString(*sourceHash);
 		}
+		AssetMeta meta;
+		std::optional<nlohmann::json> metaPartNumbers = nlohmann::json(); // What the last import left in the .meta
 		if (request.Importer->KeepsPartNumbers())
 		{
-			std::shared_lock<std::shared_mutex> fileLock(FileMutex);
-			context.PartNumbers = ReadAssetMeta(GetMetaPath(sourcePath)).PartNumbers;
+			{
+				std::shared_lock<std::shared_mutex> fileLock(FileMutex);
+				meta = ReadAssetMeta(GetMetaPath(sourcePath));
+			}
+			if (lastRecord && lastRecord->is_object())
+				ReadPartNumbers(*lastRecord, context.PartNumbers, metaPartNumbers);
+			// Where it is not known what was left there, lists that are there count, and that there are none says nothing.
+			if (meta.Status == AssetMetaStatus::Valid && (metaPartNumbers ? meta.PartNumbers != *metaPartNumbers : meta.PartNumbers.is_object()))
+			{
+				context.PartNumbers = meta.PartNumbers;
+				context.PartNumbersPulled = true;
+			}
 		}
 
 		ImportResult result;
@@ -2388,10 +2413,6 @@ namespace Strata
 		outcome.Warnings = kept ? std::move(kept->Outcome.Warnings) : std::move(result.Warnings);
 		outcome.CompanionWarnings = std::move(result.CompanionWarnings);
 		outcome.CompanionDetails = std::move(result.CompanionDetails);
-		// A failed import changes no numbers, and what the last one noted stays for the next.
-		const bool keepsLast = kept || !outcome.Success;
-		outcome.PartNumbers = keepsLast ? context.PartNumbers : std::move(result.PartNumbers);
-		nlohmann::json details = keepsLast ? context.LastDetails.value_or(nlohmann::json()) : std::move(result.Details);
 		for (std::vector<std::string>* warnings : { &outcome.Warnings, &outcome.CompanionWarnings })
 		{
 			for (std::string& warning : *warnings)
@@ -2515,10 +2536,33 @@ namespace Strata
 			}
 		}
 
-		if (outcome.Success && outcome.PartNumbers != context.PartNumbers && !WriteAssetMetaPartNumbers(GetMetaPath(sourcePath), outcome.PartNumbers))
+		// A failed import changes no numbers, and what the last one noted stays for the next.
+		const bool keepsLast = kept || !outcome.Success;
+		nlohmann::json details = keepsLast ? context.LastDetails.value_or(nlohmann::json()) : std::move(result.Details);
+		if (keepsLast)
 		{
-			outcome.Warnings.push_back(fmt::format("The parts of the model are in another order than before. They stay what they were on this computer, "
-				"but the list of their names could not be written to '{}{}'", request.Path, c_MetaExtension));
+			if (lastRecord && lastRecord->is_object())
+				ReadPartNumbers(*lastRecord, outcome.PartNumbers, outcome.MetaPartNumbers);
+		}
+		else if (request.Importer->KeepsPartNumbers())
+		{
+			outcome.PartNumbers = std::move(result.PartNumbers);
+			const bool readable = meta.Status == AssetMetaStatus::Valid;
+			outcome.MetaPartNumbers = readable ? std::optional(meta.PartNumbers) : metaPartNumbers;
+			if (outcome.MetaPartNumbers != std::optional(outcome.PartNumbers))
+			{
+				if (WriteAssetMetaPartNumbers(GetMetaPath(sourcePath), outcome.PartNumbers))
+				{
+					outcome.MetaPartNumbers = outcome.PartNumbers;
+				}
+				else
+				{
+					if (!readable)
+						outcome.MetaPartNumbers.reset();
+					outcome.Warnings.push_back(fmt::format("The model lists its parts in another way than before. They stay what they were on this "
+						"computer, but the list of their names could not be written to '{}{}'", request.Path, c_MetaExtension));
+				}
+			}
 		}
 
 		nlohmann::json record = nlohmann::json::object();
@@ -2540,8 +2584,12 @@ namespace Strata
 		}
 		if (!details.is_null())
 			record["Details"] = std::move(details);
+		if (!outcome.Success && !context.LastDetails)
+			record["NeverImported"] = true;
 		if (outcome.PartNumbers.is_object())
 			record["PartNumbers"] = outcome.PartNumbers;
+		if (outcome.MetaPartNumbers != std::optional(outcome.PartNumbers))
+			record["MetaPartNumbers"] = outcome.MetaPartNumbers.value_or(false);
 		record["References"] = ReferencesToJson(outcome.References);
 		record["Bounds"] = BoundsToJson(outcome.Bounds);
 		record["StoredHash"] = HashToString(outcome.StoredHash);
@@ -2597,6 +2645,8 @@ namespace Strata
 					subAssetHandles.push_back(DeriveSubAssetHandle(source.Handle, subAsset.Key));
 				source.Import.SubAssets = subAssetHandles;
 				source.PartNumbers = std::move(outcome.PartNumbers);
+				source.PartNumbersHash = source.PartNumbers.is_null() ? 0 : Hash::FNV1a(JsonUtils::Dump(source.PartNumbers));
+				source.MetaPartNumbers = std::move(outcome.MetaPartNumbers);
 				previousHashes = std::exchange(source.StoredHashes, {});
 				source.StoredHashes.emplace(source.Handle, outcome.StoredHash);
 				for (size_t index = 0; index < subAssetHandles.size(); index++)
@@ -3285,7 +3335,8 @@ namespace Strata
 					if (it->second.Importer->KeepsPartNumbers())
 					{
 						const nlohmann::json* partNumbers = JsonUtils::Find(*meta, "PartNumbers");
-						settingsChanged = settingsChanged || (partNumbers && partNumbers->is_object() ? *partNumbers : nlohmann::json()) != it->second.PartNumbers;
+						const std::optional<nlohmann::json> present = partNumbers && partNumbers->is_object() ? *partNumbers : nlohmann::json();
+						settingsChanged = settingsChanged || present != it->second.MetaPartNumbers;
 					}
 				}
 				if (settingsChanged)
@@ -3620,8 +3671,8 @@ namespace Strata
 		// What a companion makes changes while the source stays: its own contents tell.
 		if (const auto stored = source.StoredHashes.find(asset); stored != source.StoredHashes.end() && !subAssetKey.empty() && source.Importer->IsFromCompanions(subAssetKey))
 			state += fmt::format("|{}", stored->second);
-		if (!source.PartNumbers.is_null())
-			state += fmt::format("|{}", JsonUtils::Dump(source.PartNumbers)); // They decide which part of the file a sub-asset is
+		if (source.PartNumbersHash != 0)
+			state += fmt::format("|{}", source.PartNumbersHash); // They decide which part of the file a sub-asset is
 		const uint64_t stamp = Hash::FNV1a(state);
 		return stamp != 0 ? stamp : 1;
 	}

@@ -420,6 +420,8 @@ namespace Strata
 					return false;
 				m_Result.Details = m_Parts->GetDetails();
 				m_Result.PartNumbers = m_Parts->GetTable();
+				if (std::string warning = m_Parts->GetWarning(); !warning.empty())
+					m_Result.Warnings.push_back(std::move(warning));
 #if ST_WITH_ANIMATION
 				if (m_Skeleton)
 					CheckRestPose();
@@ -569,9 +571,10 @@ namespace Strata
 			// The numbers the parts' handles are made from: the file's order, or by name what they were before (PartNumbers).
 			void NumberParts()
 			{
-				const char* generator = m_Data->asset.generator;
-				m_Parts.emplace(m_Context.LastDetails.value_or(nlohmann::json()), !m_Context.LastDetails, m_Context.PartNumbers, generator ? generator : "",
-					m_Settings.KeepPartNumbers);
+				const nlohmann::json last = m_Context.LastDetails.value_or(nlohmann::json());
+				const PartNumbers::Sources sources = { last, !m_Context.LastDetails, m_Context.PartNumbers, m_Context.PartNumbersPulled,
+					m_Data->asset.generator ? m_Data->asset.generator : "" };
+				m_Parts.emplace(sources, m_Settings.KeepPartNumbers);
 				const auto assign = [this](ModelPartKind kind, cgltf_size count, const auto& getName)
 				{
 					std::vector<std::string> names(count);
@@ -589,13 +592,22 @@ namespace Strata
 					const cgltf_image& image = m_Data->images[index];
 					std::string name = text(image.name);
 					if (name.empty() && image.uri && !std::string_view(image.uri).starts_with("data:"))
+					{
 						name = image.uri;
-					// Blender keeps the extension in the one place and not in the other; ".001" is no extension but a copy's number.
-					const std::filesystem::path path = FileSystem::FromUTF8(StringUtils::MakeValidUTF8(name));
-					const std::string extension = FileSystem::ToUTF8(path.extension());
-					const bool isCopy = extension.size() > 1
-						&& std::all_of(extension.begin() + 1, extension.end(), [](char character) { return character >= '0' && character <= '9'; });
-					return FileSystem::ToUTF8(isCopy ? path.filename() : path.stem());
+						name.resize(cgltf_decode_uri(name.data()));
+						name = name.substr(name.find_last_of("/\\") + 1);
+					}
+					// Blender names an image by its file, and writes the name without the extension: only one of these, since what follows a
+					// dot is otherwise a part of the name ("Wood.Normal", "Wood.001").
+					for (const std::string_view extension : { ".png", ".jpg", ".jpeg", ".webp", ".ktx2" })
+					{
+						if (name.size() > extension.size() && StringUtils::ToLower(std::string_view(name).substr(name.size() - extension.size())) == extension)
+						{
+							name.resize(name.size() - extension.size());
+							break;
+						}
+					}
+					return name;
 				});
 
 				std::vector<uint8_t> joints(m_Data->nodes_count, 0);

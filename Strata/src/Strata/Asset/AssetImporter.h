@@ -97,11 +97,13 @@ namespace Strata
 		// texture's mip levels, a model's images, primitives and levels of detail) and fails. Its result is discarded and
 		// nothing of it is stored. Null: the import cannot be cancelled.
 		const std::atomic<bool>* Cancel = nullptr;
-		// What the asset's last import on this machine noted (ImportResult::Details): nothing when there was none, null when it was
-		// by an importer that noted nothing.
+		// What the asset's last import on this machine that succeeded noted (ImportResult::Details): nothing when there was none, null
+		// when it was by an importer that noted nothing.
 		std::optional<nlohmann::json> LastDetails;
-		// The .meta's "PartNumbers" (null: none), for importers that keep part numbers.
+		// For importers that keep part numbers: the .meta's "PartNumbers", or the last import's where the .meta could not take them (null:
+		// none). Pulled: they are others than the last import here left in the .meta; version control brought them, or took them away.
 		nlohmann::json PartNumbers;
+		bool PartNumbersPulled = false;
 		// The stored form of a sub-asset of the last import, by its key, as long as this one has not replaced it; null without one
 		// (or when it cannot be read). Null function: there is no last import.
 		std::function<std::optional<std::vector<uint8_t>>(std::string_view key)> ReadLastSubAsset;
