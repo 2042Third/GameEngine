@@ -9,8 +9,8 @@
 namespace Strata::UI
 {
 
-	// The drag of a value field that is going on: which item holds the mouse and the value it started from, so that Undo or
-	// Escape during a drag cancels it (EditorLayer) instead of undoing an earlier step under it. DrawPropertyWidget tracks its
+	// The drag of a value field that is going on: which item holds the mouse and the value it started from, so that Undo,
+	// Escape or a right click during a drag cancels it (EditorLayer) instead of undoing an earlier step under it. DrawPropertyWidget tracks its
 	// fields; a field drawn with ImGui itself calls TrackLastItem after it. One drag runs at a time (there is one mouse). Main
 	// thread only.
 	class FieldDrag
@@ -24,6 +24,9 @@ namespace Strata::UI
 		// Whether Escape was pressed this frame during the drag (which BeginFrame claims it for: ImGui itself would end the drag
 		// as an ordinary edit).
 		static bool IsEscapePressed();
+		// Whether the right button was pressed this frame during the drag, as Blender cancels one. The press is taken: no widget or
+		// window hears of it or of its release (no menu opens, no popup closes, no camera flies).
+		static bool TakeRightClick();
 		// Ends the drag, before the panels draw: its field lets go of the mouse and gives its starting value back when it is
 		// drawn this frame (Track). An undo step the drag recorded is the caller's to drop first.
 		static void Cancel();

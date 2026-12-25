@@ -197,7 +197,7 @@ TEST_SUITE("GPU.Renderer")
 		MESSAGE("Ray queries offered: " << offered << ", used: " << info.SupportsRayQuery << "; clip distances: " << info.SupportsClipDistance);
 		// By what the run asked for, not by what the device says: a run with --no-ray-tracing alone may be without them.
 		CHECK(info.SupportsRayQuery == (offered && Tests::GPUContext::IsRayTracingWanted()));
-		CHECK((info.RayQueryUnavailable == "Ray tracing is switched off (--no-ray-tracing)") == !Tests::GPUContext::IsRayTracingWanted());
+		CHECK((info.RayQueryUnavailable == "Ray tracing is switched off: start without --no-ray-tracing") == !Tests::GPUContext::IsRayTracingWanted());
 		CHECK(info.RayQueryUnavailable.empty() == info.SupportsRayQuery);
 		// Buffer addresses come with the ray queries and never without: NVRHI's buffers have one only then.
 		nvrhi::BufferHandle buffer = gpu.GetNvrhiDevice()->createBuffer(nvrhi::BufferDesc().setByteSize(256).setCanHaveRawViews(true).setDebugName("AddressProbe"));
@@ -223,7 +223,7 @@ TEST_SUITE("GPU.Renderer")
 		INFO(result.ErrorOutput);
 		CHECK(result.ExitCode == 0);
 		CHECK(result.Output.find("Graphics device created (errors: 0)") != std::string::npos);
-		CHECK(result.Output.find("Ray queries: Ray tracing is switched off (--no-ray-tracing)") != std::string::npos);
+		CHECK(result.Output.find("Ray queries: Ray tracing is switched off: start without --no-ray-tracing") != std::string::npos);
 		CHECK(result.Output.find("Buffer addresses: no") != std::string::npos);
 	}
 

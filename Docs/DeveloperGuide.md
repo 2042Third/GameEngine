@@ -30,6 +30,7 @@ What to read first, by what you add or change:
   - [macOS and MoltenVK](#macos-and-moltenvk)
   - [Windows subsystem](#windows-subsystem)
   - [Packages](#packages)
+  - [The Manual](#the-manual)
   - [Releases](#releases)
 - [Testing](#testing)
   - [Unit tests](#unit-tests)
@@ -380,12 +381,37 @@ scripts"), `README.md` (from `Docs/Releases/PackageReadme.md`), `ThirdPartyNotic
 compressed archive in wave 5, bounded by `Samples.Content`, see Samples), `Presets/` (the effect presets and their
 flipbooks the editor copies into projects, see VFX), `Blender/` (the scripts the editor runs in the person's Blender,
 under their own license, see [Blender](#blender)), the script SDK in
-`StrataScriptCore/` (with glm's headers in `ThirdParty/glm`), `Docs/Manual/` and the skills for making games in
-`Skills/`. `cpack --config build/<preset>/CPackConfig.cmake -C Dist` packs it into
+`StrataScriptCore/` (with glm's headers in `ThirdParty/glm`), the Manual as pages in `Manual/` and as Markdown in
+`Docs/Manual/` ([The Manual](#the-manual)), and the skills for making games in `Skills/`. `cpack --config build/<preset>/CPackConfig.cmake -C Dist` packs it into
 `build/<preset>/Packages/Strata-<version>-<windows-x64|linux-x64|macos-arm64>.<zip|tar.gz>` (Linux executables
 stripped of their symbol tables, as Windows packages hold no PDBs; the release workflow annotates every package with its
 size and largest files). A file that releases must
 ship gets an install rule there and an entry in the layout `StrataEditor.Install` checks (Testing).
+
+### The Manual
+
+`Docs/Manual/*.md` are the guides for people making games. Every build turns them into HTML with `StrataManualTool`
+(`CMake/StrataManualTool`, standard library only, its target and output folders in `CMake/StrataManual.cmake`): a page per
+guide in `Manual/` beside the editor, which **Help > Manual** (`help.openManual`, F1 in both presets) opens in the browser
+(`EditorLayer::OpenManual`, `EditorContext::GetManualDirectory`), with a list of the guides, a table of contents and a search
+that needs no server (`Manual.js` over `ManualIndex.js`, the text of every section).
+
+- **A new guide** gets a line under a `### Group` of `Docs/Manual/README.md`, the first page: the pages' list of guides comes
+  from there (one it leaves out comes last, under "More", and `Docs.Manual` fails). Its first heading is its title in the
+  list and wherever a link shows its file name.
+- **Links** are written `[text](target)`, as they work in the repository (`Settings.md#preferences`, `../DeveloperGuide.md#navigation`,
+  `../../.claude/skills/strata-scripting/SKILL.md`). The tool rewrites them: guides and the three shipped skills link to each
+  other, any other file of the repository is read on the web at the release's tag (`blob/v<version>/`; the pages mark it with
+  an arrow). A link to a file or heading that does not exist, also a heading of a document that is no guide, fails the build,
+  and so does a link of another form (a title, `[text][name]`), which would be shown as text. A link whose text is a file's
+  name (`[DeveloperGuide.md](...)`) shows the document's title. The Markdown guides ship too (`Docs/Manual/`), their links
+  rewritten the same way (`ManualBuild.cpp` writes both).
+- **The Markdown** the pages know: headings, paragraphs, lists (nested, numbered), tables, fenced code, quotes, rules, bold,
+  italic, code, links and bare `https://` addresses; a comment on a line of its own is left out. A picture or a comment inside
+  a line fails the build: teach `ManualPages.cpp` first.
+- **Tests:** `Docs.Manual` (the conversion, the writing of the files, the repository's guides, the pages beside the tests), `Editor.UI.Manual` (the menu
+  and F1), and `StrataEditor.Install`, which runs `StrataManualTool check` over an installation: every link of the shipped
+  pages, guides and skills leads somewhere.
 
 ### Releases
 
@@ -1182,7 +1208,7 @@ exercised by it.
 - **The frames people play** are guarded on the First Person Kit at High, with vsync off:
   `PerfGPU.Samples.FirstPersonHighGI4K.*` (its level's global illumination on, 3840 x 2160, fullscreen, so the primary
   display must have that size) and `.FirstPersonHigh1440.*` (as it ships, in a window of 2560 x 1440), each
-  `GPUBusyMs` (median and 95th percentile) and `WorkMs` (median) over 6 s of the level's own demo, by the time the
+  `GPUBusyMs` (median and 95th percentile), `GPU.AO` and `WorkMs` (medians) over 6 s of the level's own demo, by the time the
   frames lasted, not by their number (`Perf::TimeWeightedPercentile`): without vsync the cheap frames that keep the
   sun's cascades come faster, and how long the cascades are kept differs from run to run (the message gives
   the share). `Tests::ExportFirstPersonDemo` (`Perf/FirstPersonDemo.h`) exports both games from a copy of the kit with
@@ -2372,10 +2398,12 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   `EditorGameWindow` only records them for `editor.status` and the Game view's notice), save files (`Game::WriteSaveFile`,
   `ReadSaveFile`/`ReadSaveText`, `DeleteSaveFile`, `ListSaveFiles`) to `IGameSaves` (`<user data>/<Game>/Saves` in a
   shipped game, `<project>/.strata/Saves` in the editor). Save names are checked in the engine before any path is formed
-  (`SaveFiles::ValidateName`: no separators, no "..", no device names) and writes are atomic. Code that runs a game
-  in-process (tests, tools) provides both and `IGameGraphics` (a `GameGraphicsService`), or the calls fail and are
-  reported, and provides `IProjectSettings` when it runs a project and calls `InputActions::Update()` after its frame's
-  input ([Input actions](#input-actions)).
+  (`SaveFiles::ValidateName`: no separators, no "..", no device names) and writes are atomic. `Game::GetTitle` reads the
+  title from `IGameTitle` (the manifest's, or the open project's; empty where nothing provides one), and `Game::GetScene`
+  is the running scene's `Scene::GetSourceAsset`. Code that runs a game in-process (tests, tools) provides the window,
+  the saves and `IGameGraphics` (a `GameGraphicsService`), or the calls fail and are reported, provides `IGameTitle` when
+  its scripts read the title, and provides `IProjectSettings` when it runs a project and calls `InputActions::Update()`
+  after its frame's input ([Input actions](#input-actions)).
 - Graphics options (`StrataScript/Graphics.h`; host functions `GraphicsGetOptionCount` to `GraphicsSaveOptions`): a
   game's options menu reads and sets the players' graphics options through `IGameGraphics` ([Quality
   settings](#quality-settings), "Players' options"): the options are `Renderer.Quality`'s fields of type Bool, Int, Float
@@ -2437,6 +2465,8 @@ ABI rules:
 - Host functions (`ScriptHostAPI.cpp`) wrap their body in `HostCall` (no exception may unwind into the module), start
   with `ResolveContext` (rejects null/stale contexts, other threads, calls outside script callbacks and calls from a
   crashed module), report misuse with `ScriptSystem::ReportProblem` and return a failure value instead of asserting.
+  A script of an entity being destroyed still runs in the rest of its frame, where the simulation already let its body go:
+  the body and character functions then fail without a report (`IsBeingDestroyed`).
 - Script code must never run while engine state it could invalidate is in use: entity destruction requested by scripts
   goes through `ScriptSystem::DestroyEntity`, removed instances are flagged and destroyed at the next sync point, and
   `Scene` defers destruction while systems run (`SceneSystem::OnEntityDestroying` lets systems react first).
@@ -5140,8 +5170,9 @@ editor, previewed in the Scene view while the scene is edited.
   {alwaysInclude, loadingScene}` names the assets and folders scripts load by path and the scene the game plays while its
   start scene loads (saved in the project file; not the start scene, which the game would start twice: refused, and
   `project.setStartScene` of the loading scene clears it), and closing the project cancels a running export. The UI is the Export
-  dialog (`UI/ExportDialog`: File > Export Game..., the toolbar's Export button), which also picks the loading scene and
-  shows and cancels exports that commands and agents started (one that started while it was showing is followed even when
+  dialog (`UI/ExportDialog`: File > Export Game..., the toolbar's Export button), which also picks the loading scene, says
+  what leaving out the unused assets saves (`FindExportSavings`: planned again when the assets, the settings it depends on or
+  the scene's unsaved changes differ, never while something is imported or saved) and shows and cancels exports that commands and agents started (one that started while it was showing is followed even when
   it ended before the dialog's next frame: a small export can). CTest exports a small game
   (`StrataEditor --no-gpu`) and runs it headless; `StrataEditor.Tetris` also exports Tetris pruned and runs it.
 - **The game's identity** (`ProjectGameInfo`, set with `project.setGameInfo`: [Project settings](#project-settings))
@@ -5232,7 +5263,10 @@ editor, previewed in the Scene view while the scene is edited.
   `RenderScene::PrepareLoadedScene`, state `Preparing`: the editor with a GPU, `GameRuntimeOptions::PrepareRenderScenes`
   for StrataRuntime with a window), so the frame that shows a scene builds none. The GPU copy is made a frame before the
   swap too (the call that makes it returns false): work added to the swap frame of a scene's first show belongs in
-  the preparation instead, where it is spread over frames.
+  the preparation instead, where it is spread over frames. So does what the first frame would only ask for: the captures
+  of the scene's reflection probes are held whole before the swap (`ReflectionProbePreload`: the nearest
+  `RenderData::c_MaxReflectionProbes` to the scene's camera, waited for `c_MaxWait` at most), or the open sky lights the
+  rooms of the first frames and the exposure starts from that.
 
 ### Opening scenes
 
@@ -5418,6 +5452,9 @@ editor, previewed in the Scene view while the scene is edited.
   grid, list or folder tree draws it, `GetRenameTileRect`; a rename from the tree takes the tree's row), else at the
   items' top left, clamped inside the panel: never where the menu that made the item was clicked. Escape cancels it, as
   in the Hierarchy.
+  A tile's name takes a second line when one of the folder does not fit in one and the browser is tall enough
+  (`UI::WrapName`: broken where a part of the name ends, both ends kept), else its middle is left out (`UI::ElideMiddle`):
+  the clips of a character differ at the end.
 - **Thumbnails** (`Editor/ThumbnailCache`, `EditorContext::GetThumbnails`, null without a GPU): ask for an asset's
   thumbnail every frame it is on screen (`Request`) and draw the type's icon until it is ready. Textures come from their
   mip tail by byte range (never a load), materials, meshes, models and prefabs are rendered one at a time offscreen and
@@ -5560,7 +5597,12 @@ editor, previewed in the Scene view while the scene is edited.
 - **Entity menus are shared:** `SceneHierarchyPanel::DrawEntityMenuItems` draws the Hierarchy's row menu and the Scene
   view's context menu (`Panels/ViewportMenuTools`: a right click without movement, `viewport.contextMenu`; a right
   press another tool took opens nothing), and `DrawCreateMenu` the Create menus (the view's Shift+A, `viewport.addMenu`,
-  rests the new entity on the 3D cursor while it shows, else on the surface under the mouse). The selection items
+  rests the new entity on the 3D cursor while it shows, else on the surface under the mouse). Typing in the Shift+A menu
+  leaves the items the text names, the submenus' too, in one list (`UI/MenuFilter`, Blender's type to search: every word in
+  the name, the submenu's name or the item's other words, which hold Blender's names; words that start with the text come
+  first, `Rank`; Up, Down, Enter and Backspace are the filter's, and the letters reach no keymap action), and so it does in
+  the Hierarchy's Create popups and the view's right-click one: a new item of `DrawCreateItems` goes through
+  `CreateMenuItems`, which draws both forms. The selection items
   (Deselect All, Select Children, Hierarchy and Parent, Group through `entity.group`, Parent to Active and Clear Parent
   through `entity.setParent`) are `EditorActions` functions, also in the Edit menu (`DrawSelectionMenuItems`), with the
   keymap actions `selection.deselectAll` (Esc; Blender Alt+A), `selection.parentToActive` (Blender Ctrl+P) and
@@ -5687,13 +5729,15 @@ editor, previewed in the Scene view while the scene is edited.
   repeat that does nothing posts a "Nothing repeated" notification); Alt+G, Alt+R and Alt+S clear the
   selection's position, rotation and scale with one `component.set` each.
 - **Shortcuts:** `EditorLayer` handles the global ones (Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S, Ctrl+O,
-  Ctrl+P, Ctrl+B; `Route::Global`). Undo or Escape while the mouse drags a field cancels that drag and undoes nothing else
-  (`UI/FieldDrag.h`, `EditorLayer::CancelFieldDrag`): the step the drag recorded so far is dropped, not left to redo
+  Ctrl+P, Ctrl+B; `Route::Global`). Undo, Escape or a right click while the mouse drags a field cancels that drag and undoes
+  nothing else (`UI/FieldDrag.h`, `EditorLayer::CancelFieldDrag`; the right press is taken from ImGui, `TakeRightClick`, so it
+  opens no menu): the step the drag recorded so far is dropped, not left to redo
   (`EditorContext::DropLatestStep`), what could be redone before the drag can be again (`UndoStack` keeps the actions a
   step cut off until the step can no longer merge), and
   the field gives back the value it started from as a `PropertyEditResult` with `Cancelled` (a view that commits when an
   edit is `Finished` commits nothing then). `DrawPropertyWidget` tracks its fields; a field drawn with ImGui itself calls
-  `FieldDrag::TrackLastItem`. While the mouse holds any other item, undo and redo do nothing. Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
+  `FieldDrag::TrackLastItem`. It works in a modal dialog too (Array's fields), where every other shortcut waits. While the
+  mouse holds any other item, undo and redo do nothing. Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
   to `.stscene`, then `scene.open` through the runner once the question about unsaved changes is answered
   (`EditorLayer::OpenSceneFile`). Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2,
   End) are `Route::Focused` shortcuts of the Hierarchy and the Viewport (`UI/EditorActions.h`,
@@ -5713,8 +5757,9 @@ editor, previewed in the Scene view while the scene is edited.
   held inverts snapping for the gizmo, the canvas mode and placement (`viewport.snapInvert`); Escape or a right press
   cancels a gizmo drag (`viewport.cancelOperation`). The Game view leaves on Shift+F1 with any modifiers (a player
   holding a game key on Ctrl can still leave); timelines play on Space and step on the arrows; the Content Browser goes
-  up on Backspace and deletes and renames on Delete and F2; the animation graph's canvases delete, copy and paste on
-  Delete, Ctrl+C and Ctrl+V; the Performance panel pauses on Space.
+  up on Backspace and deletes and renames on Delete and F2; F1 opens the Manual; the animation graph's canvases delete, copy and paste on
+  Delete, Ctrl+C and Ctrl+V and go up a level on Alt+Up (Blender's Tab enters and leaves); the Performance panel pauses
+  on Space.
 - **Action search:** Blender's F3 (`editor.searchActions`, Global: F3 in both presets, Strata's Ctrl+Shift+P first; also
   Edit > Search Actions...; `UI/ActionSearch`, drawn by `EditorLayer`) is a modal search field at the top of the window
   over every keymap action, every docked panel of `EditorPanelRegistry` and every user section of the settings registry,
@@ -6423,7 +6468,8 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   "luminance" | "albedo" | "voxels" | "gi" | "open" | "probes" (global illumination's voxels, its bounce light on white
   surfaces, the share of the sky surfaces see and its probes, with `debugView.globalIllumination` and a wait for the
   voxels to settle: [Global illumination](#global-illumination)) | "specular" | "diffuse" | "clusters" | "culled" |
-  "wireframe" (boxes of what culling left out, the edges of what was drawn: "Rendering"), quality?: "project" | "low" | "medium" |
+  "wireframe" (boxes of what culling left out, the edges of what was drawn: "Rendering") | "pathTraced" (with `samples?`:
+  [The path-traced view](#the-path-traced-view)), quality?: "project" | "low" | "medium" |
   "high" | "ultra", waitForAssets?, path?, overwrite?}` renders on the
   next frame (again on the following frames, up to `c_MaxCaptureTextFrames`, while glyphs of the scene's text are still
   being rasterized, so text is never half drawn, up to `c_MaxCaptureExposureFrames` until its pre-exposure settled (the
@@ -6476,7 +6522,8 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   `SceneRendererSpecification`'s `FadeLevelsOfDetail`, `GPUDriven` (false: the CPU path), `BatchAcrossMaterials`,
   `TextureStreaming`, `SpecularAntiAliasing`, `VisibilityFeedback`, `OcclusionCulling`, `DitherOutput`, and the capture-only
   fields `SpecularEnergyCompensation`, `HorizonFade`, `SpatialReflectionResolve` (false: the forward pass reads each pixel's
-  traced reflection, copied over the resolved target), `GlobalIlluminationBounceGain` (`GlobalIlluminationSettings::
+  traced reflection, copied over the resolved target), `AmbientOcclusionDepthLevels` (false: High's and Ultra's ambient
+  occlusion reads the full depth), `GlobalIlluminationBounceGain` (`GlobalIlluminationSettings::
   BounceGain`, 0 is one bounce) and `FXAASubpixel` (0.25 or 0.75: `PostProcess/FXAAWideSubpixel.frag`, a variant, so the
   default's shader is unchanged). A capture with any renders through a renderer of its own
   (`EditorViewport::GetSwitchedCaptureRenderer`: the capture renderer's specification with the switches over it, kept for
@@ -6699,7 +6746,10 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   release, so the node or state pressed by the double click that opened a level stays put when the breadcrumbs lead
   back (it followed the mouse to the breadcrumb before 0.10.0). A breadcrumb that leads up selects the machine node,
   state or transition whose level was left (as Blender keeps a group node selected after Tab leads out of it), without
-  centering the view on it.
+  centering the view on it; so do Alt+Up (`graph.upLevel`) and Blender's Tab (`graph.enterOrLeave`, which first goes into the
+  one item selected, when it has a level of its own, and acts only while the mouse is over no other window: the Scene view reads
+  Tab under the mouse). However a person changes the level, its canvas takes the
+  keyboard, and `KeymapInput::ClaimKeys` keeps ImGui's keyboard navigation from moving on these keys.
 - **The graph editor's other panels** (closed until opened from the Graph panel's toolbar; docked around the graph as in
   Esoterica: parameters and bone masks with the Hierarchy, properties with the Inspector, validation and the debugger
   with the Console, so that no node holds more tabs than it shows) share that state and edit only through the animgraph
@@ -7184,10 +7234,10 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
   `SceneRendererPost.cpp` the post-processing from the HDR image to the display (depth of field and motion blur;
   `RenderPostHDR`: exposure, bloom and lens flares; `RenderPostDisplay`: tone mapping, then FXAA or the morphological
   anti-aliasing; their resources, targets and passes), `SceneRendererAmbientOcclusion.cpp`
-  the ambient occlusion (GTAO and its denoiser, their resources and targets), `SceneRendererLightingView.cpp` the lighting
+  the ambient occlusion (the depth's levels, GTAO and its denoiser, their resources and targets), `SceneRendererLightingView.cpp` the lighting
   debug views, `SceneRendererGlass.cpp`, `SceneRendererScreenShadows.cpp` the sun's screen-space shadow mask (its
   evaluation, contact shadows and blur), `SceneRendererShadowView.cpp` the shadows debug view,
-  `SceneRendererGeometryViews.cpp` the wireframe and culled debug views,
+  `SceneRendererGeometryViews.cpp` the wireframe and culled debug views, `SceneRendererPathTracing.cpp` the path-traced view,
   `SceneRendererScreenReflections.cpp`, `SceneRendererReflectionProbes.cpp`, `SceneRendererAtmosphere.cpp`,
   `SceneRendererPlanarReflections.cpp`, `SceneRendererLocalShadows.cpp`, `SceneRendererExtraction.cpp` and
   `SceneRendererGPUDriven.cpp`. Their members stay
@@ -7252,6 +7302,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | `AntiAliasing`, `MotionBlur`, `DepthOfField`, `FilmGrain`, `ChromaticAberration` (players' rows, under every preset: they only turn off what a scene uses) | Scene | Scene | Scene | Scene |
 | Cascades' memory per view (D32) | 12 MiB | 64 MiB | 320 MiB, 1.25 GiB from 1440 rows | 1.25 GiB |
 | Atlas memory per view (with its depth ranges in scenes with rect lights or, at High and Ultra, sized point and spot lights: +5.6 and +22 MiB; soft and rect lights' masks: 8.3 MB a layer at 2160 rows, with two half-resolution targets for soft lights, 8.3 MB, and 33 MB of full-resolution scratch for rect lights) | 16 MiB | 64 MiB | 64 MiB | 256 MiB |
+| Ambient occlusion's depth levels per view (scenes that ask for it; "Ambient occlusion") | none | none | 10 MiB, 42 MiB at 2160 rows | 10 MiB, 42 MiB at 2160 rows |
 | Prefiltered sky per set of maps (RGBA16F, six levels; the atmosphere keeps two sets) | 4 MiB | 4 MiB | 16 MiB | 16 MiB |
 | Screen-space reflections' targets per view (scenes that ask for them; "Reflections") | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
@@ -7286,7 +7337,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   that traces makes the new mode's; a new `GlobalIllumination` releases the GI (`ReleaseGlobalIllumination`), whose next
   frame that wants it starts the clipmap over. Rows that turn the motion blur off (`MotionBlurQuality` Off, the players'
   `MotionBlur` Off) release its targets and sets (`ReleaseMotionBlurTargets`), and the players' `DepthOfField` Off the
-  depth of field's (`ReleaseDepthOfFieldTargets`, with the motion blur's gather of its output), so the memory the rows'
+  depth of field's (`ReleaseDepthOfFieldTargets`, with the motion blur's gather of its output), and an
+  `AmbientOcclusionQuality` of Low or Medium the depth's levels (`ReleaseAmbientOcclusionDepth`), so the memory the rows'
   estimates no longer count is free at once; the next frame that blurs or focuses makes them again. It returns whether
   the cascades, the atlas, the environment or the reflections changed, and then restarts the temporal history. Callers
   apply the quality right after `SetViewportSize` in a frame, so Auto resolves for its rows; equal knobs cost one comparison. An allocation that fails halves the cascades (down to 1024) or the atlas (down to 2048),
@@ -7696,7 +7748,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   first frame, after a camera cut, with a render scene that is neither the previous one nor a clone of it (entering Play
   keeps it), after a resize, after a device frame (`Renderer::GetFrameNumber`, advanced by `Renderer::BeginFrame`) in
   which the renderer did not render (hidden views), and after `SceneRenderer::ResetHistory` (`GameRenderer` calls it
-  where it calls `ResetExposureAdaptation`). It is counted in frames, never in time: slow frames never reset it. Tests
+  where it calls `ResetExposureAdaptation`, and the editor's `ViewportRenderer` when the running game switches its scene, as
+  the exported game does; entering Play keeps both). It is counted in frames, never in time: slow frames never reset it. Tests
   may render many frames back to back without device frames: the renderer waits for its own oldest frames before its
   frame constants' versions run out (`SceneRenderer::ReserveFrameConstantVersions`; Architecture rules, NVRHI pitfalls).
 - With TAA, the Checkerboard screen-space reflections turn their per-pixel noise by the golden ratio's fraction of a turn
@@ -7789,6 +7842,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   a pose, the mesh's skin binding or a placement changed; renderers upload only the changed joints, and posed instances
   (`c_InstanceSkinned`, `InstanceData::SkinPalette`) draw with the `ST_SKINNED` variants of `Mesh.vert` and
   `ShadowMesh.vert`, which every pass of a skinned mesh uses (the prepass and the forward pass must agree to the bit).
+  Rays need the posed triangles themselves and have them from a compute shader with the same blend
+  (`Include/Skinning.slang`; [Ray tracing](#ray-tracing), "Characters").
   Unskinned meshes keep their pipelines, data and uploads: anything that adds skinning work must cost unskinned scenes
   nothing (`RenderScene::HasSkinProxies`). Physics' mesh colliders use the bind pose; the entity-ID buffer (picking,
   outlines) shows the pose. Every skin influence must name a joint of the skin, also one without weight (the shaders read
@@ -7851,7 +7906,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
   black after tone mapping). Instances with a mirroring transform (negative determinant) use
   pipelines with clockwise front faces and flip their tangent handedness (`c_InstanceMirrored`). The ambient occlusion
   targets are R16F where the device stores the extended storage image formats
-  (`GraphicsDeviceInfo::SupportsExtendedStorageFormats`, the `*Half.comp` variants of `GTAO` and `AODenoise`), else R32F.
+  (`GraphicsDeviceInfo::SupportsExtendedStorageFormats`, the `*Half.comp` variants of `GTAO`, `GTAODepthMips` and `AODenoise`), else R32F.
 - Fragment shaders take every derivative (`fwidth`, `ddx`/`ddy`, `Sample`/`SampleBias`/`SampleCmp` without an explicit
   level, helpers such as `SDFCoverage`) before their first `discard` or `clip`: a discard that differs per pixel ends its invocation, which leaves the
   derivatives of the rest of its 2x2 quad undefined (Mesa drops the lane; MoltenVK keeps it, so the Mac shows nothing).
@@ -8686,9 +8741,42 @@ lights, Post Process and the sky), and never a resolution below the output's.
   `Effects/GTAO.comp` integrates the cosine-weighted visibility over the quality row's slices and steps per side
   (`RendererQualitySettings::AmbientOcclusionQuality`, `RendererQuality::GetAmbientOcclusionSamples`: Low 1 x 4, Medium 2 x 6
   as 0.6.0, High 3 x 8, Ultra 4 x 12; `SceneRendererStats::AmbientOcclusionSamples` reports slices x steps x 2;
-  `SetQuality` changes only the push constants) into the raw target, then `Effects/AODenoise.comp` writes the target the
-  forward pass reads (scene SRV 11). Both targets are of the viewport's size, R16F where stored (else R32F): 2 x 16.6 MiB
-  at 3840x2160, made with the render targets.
+  `SetQuality` changes only the push constants and the depth's levels, below) into the raw target, then
+  `Effects/AODenoise.comp` writes the target the forward pass reads (scene SRV 11). Both targets are of the viewport's size,
+  R16F where stored (else R32F): 2 x 16.6 MiB at 3840x2160, made with the render targets.
+- **The depth's levels** (High and Ultra, `AmbientOcclusionSamples::DepthLevels`): a pixel's far samples lie far apart in
+  the depth texture (the radius reaches 259 pixels at 2160 rows), where neighbors miss the texture cache. So
+  `Effects/AODepthMips.comp` (from XeGTAO, `ThirdPartyNotices.md`) first writes the depth and two coarser levels of it in
+  one dispatch (0.03 ms at 3840x2160, 0.01 at 1920x1080), and `GTAODepthMips.comp` (`GTAO.comp` with `ST_AO_DEPTH_MIPS`)
+  reads the level whose texel is at most `c_AODepthTexelFraction`, 1/32, of the sample's distance: level 1 from 64 pixels, 2
+  from 128, so the first half of the steps reads the full depth. A texel averages what lies near the farthest of the 2x2
+  below it, in device depth, which is linear across the screen: flat ground stays exactly flat at any slant, an edge's texel
+  belongs to the surface behind, and one over background is background. The samples are the same, never fewer.
+  - **Cost:** `GPU.AO` over the First Person sample's demo at 3840x2160 falls from 1.23-1.32 to 0.84-0.96 ms at High and
+    from 1.90-2.05 to 1.36-1.59 at Ultra, at High from 0.70 to 0.54 at 1440 rows and from 0.34 to 0.30 at 1080, and in the
+    Open World from 0.62 to 0.57 at 2160 rows and from 0.14 to 0.13 at 1080 (RTX 5090, driver 621.01, processes interleaved,
+    2026-12-24). The driver swaps in pipelines it optimized in the background, in some runs in the middle of a still view and
+    in some never (the full depth then costs 1.8 ms), so compare several processes, over the same seconds. **The last level
+    is a push constant for that reason** (`AOParameters::LastDepthLevel`): with it as a constant of the shader the driver
+    never made that swap, and the same demo cost 1.18 ms.
+  - **Picture:** the occlusion stays within 0.0013 RMS of the full depth's, a sixth or less of what High and Ultra themselves
+    miss against 16 x 48 samples. In grass it is 0.01, and one-sided: a blade thinner than a texel partly drops out of the far
+    samples, which leaves the grass 0.002 to 0.003 lighter, never darker.
+  - **The fraction is a measured limit.** In motion without anti-aliasing thin things' occlusion flickers more with coarser
+    texels. In the worst 32-pixel blocks of the yard's strafe at 3840x2160 (`Tests::YardStrafe`: a crate behind a lamp post)
+    the full depth measures 0.55% at High and 0.43% at Ultra, 1/32 0.63 and 0.58, 1/26 0.72 and 0.67, 1/20 0.86 and 0.91, and
+    1/10 1.83 and 1.89; a close view of the fence 0.25% at High and 0.28 with 1/32; per pixel 1/32 adds at most 2%. In the
+    displayed image the yard's worst blocks go from 1.06 to 1.11% without anti-aliasing and from 1.09 to 1.14% with TAA. 1/20
+    would save another ninth to sixth. `GPU.SceneRenderer.AmbientOcclusion` holds the yard, the fence and thin poles to this
+    at both qualities (its narrower picture measures the yard at 0.77% and 0.93 at High, 0.63 and 0.82 at Ultra), and
+    `PerfGPU.Samples.FirstPersonHigh*.AOMedianMs` holds the time.
+  - **Memory:** the levels (R32F, the viewport rounded up to 16 pixels) are made by the first frame that needs them (a view of
+    at least 523 rows, `RenderData::ReachesAODepthLevels`: in smaller ones no sample lies 64 pixels away) and released by
+    `SetQuality` and a resize. When they cannot be made the frame counts as degraded, says so once and reads the full depth, as
+    `SceneRendererSpecification::AmbientOcclusionDepthLevels` false does (tests, and `viewport.capture`'s renderer switch of
+    that name); `RefuseAmbientOcclusionDepthLevels` refuses them for tests.
+  - Low and Medium read the full depth with Strata 0.6.0's instructions, bit for bit. **Change a sample's mathematics in both
+    of `GTAO.comp`'s loops** (`UpdateHorizon` for the levels).
 - **No history:** GTAO's slice rotation and step offset come from a fixed 4x4 pattern (the 4x4 ordered-dither order
   `IsLODFadeDrawn` uses, two orders of it), never from the frame, so every 4x4 block of pixels holds the 16 rotations once.
   `AODenoise` (16x16 groups over a 24x24 group-shared tile of occlusion, linear depth and normal) resolves the pattern with
@@ -10000,7 +10088,9 @@ probe-field levels and local lights follow.
     sun's disk in view), which a ring of `BufferReadback`s copies after the exposure pass (in `GPU.Post`) and the next
     frames poll without a stall; P changes only when it is off by more than one stop, within 2^-24 to 2^24.
   - A renderer starts at P = 1, and again after `ResetExposureAdaptation` (`JumpExposureAdaptation` only jumps the
-    adaptation and keeps P). `PreExposureSettled` is true when P is forced or manual, or once a readback of the
+    adaptation and keeps P). The adaptation keeps jumping until a frame has all its reflection probes
+    (`SceneRendererStats::ReflectionProbesPending`), for `c_MaxExposureResetWait` of rendered time at most: an exposure
+    settled on a room the sky still lights would leave the finished one dark for seconds. `PreExposureSettled` is true when P is forced or manual, or once a readback of the
     renderer's metering of a frame drawn with the current P arrived and kept it: until then the frame's brightest and
     darkest values may have clamped or lost bits, so `viewport.capture` and the project's picture (`ProjectThumbnail`,
     `c_MaxExposureFrames`) wait for it, bounded by 8 frames, and their incomplete frames start TAA's history again.
@@ -10894,7 +10984,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   queries) belong to geometry, not to entities: a structure is requested with a function that writes its geometries (buffers,
   offsets, counts) when its turn to be built comes, because the geometry pool may move them while it waits. `Update`
   (`Renderer::BeginFrame`, after the pool's moves) builds at most 32 structures (the driver takes about 0.015 ms of the main
-  thread for each, however small) and 1 million triangles a frame, or one larger structure alone, in a command list of its
+  thread for each, however small) and 1 million triangles a frame, or one larger structure alone (fewer triangles where the
+  GPU's own time says they would take more than 2 ms: `GetTriangleLimit`, never below 100,000), in a command list of its
   own timed as `GPU.RayStructures` (the main thread's part: `Render.RayStructures`). Structures live in shared 16 MiB
   blocks; the compacted size is polled, never waited for, and a later frame copies the structure to a place of that size
   (about a third). While a scene appears the structures take several times their final memory: as built, compacted and the
@@ -10908,13 +10999,20 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   every frame from `GetAddress` (0: not built, leave the instance out). What went is released through
   `Renderer::ReleaseDeferred` after the frame that may have named it. Geometries carry no opaque flag: each instance says
   whether it is opaque (`InstanceFlags::ForceOpaque`) or its hits are looked at.
+- **Instances without a structure** (address 0) are valid Vulkan anywhere in a top level, but Mesa's software driver before
+  26.3.2 writes only as many instances as are active, counted from the first: with gaps between them the last ones are lost,
+  and rays miss those or follow what the memory held, which ends the program. Where
+  `GraphicsDeviceInfo::SupportsInactiveInstances` is false, `BuildInstances.comp` therefore fills the gaps with a stand-in: the
+  structure of any mesh met (of a character where there is none), tiny, beside the camera, under a mask no ray has
+  (`ST_RAY_STAND_IN`, the eighth and last bit). A mask of 0 is a gap to that driver too. Whatever else writes a top level's
+  instances does the same or leaves no gaps.
 - **Meshes** (`Renderer/MeshAccelerationStructures`, `Renderer::GetMeshAccelerationStructures`): `Request(mesh, level)` every
   frame, like an asset, returns the address, or 0 while it is not there; `ChooseLevel` is the coarsest level within an error
   (unknown errors count as too large). Both once per mesh and level a frame, never per instance: they look the mesh up and walk
   its levels. A hit's geometry index is the submesh. A mesh's structures go with the mesh, and after
   600 frames in which nothing asked. Who follows many meshes keeps the structure `Request` names (`outStructure`), reads its
   address again whenever `AccelerationStructures::GetVersion` changed, calls `MarkInUse` every frame and still requests each
-  well within the 600 frames. Skinned meshes have none here.
+  well within the 600 frames. Skinned meshes have none here: their triangles are of a pose (Characters, below).
 - **The scene as rays meet it** (`Renderer/RayTracingScene`, one per scene renderer; `SceneRendererRayTracing.cpp`): a top
   level of the proxies around the camera, rebuilt every frame a renderer is asked for rays, with a record per submesh drawn
   (material, colors, where its vertices lie). A frame asks through `SceneRenderer::GetRayTracingSettings`: a feature that
@@ -10926,10 +11024,11 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   `SceneRendererStats::RayTracingReady` turns true once every mesh in reach
   was met: until then rays pass through what is still on its way, and what traces keeps its way without rays. Meshes that
   come later (`RayScene.MeshesWaiting`) do not take it back, an earlier level of a mesh stands in for one being built, and
-  what never comes (failed, deleted, skinned) holds nothing up. A scene that could not be made (memory) is tried again after
+  what never comes (failed, deleted) holds nothing up. A scene that could not be made (memory) is tried again after
   120 frames without rays.
 - **The GPU writes the instances and the records** (`RayTracing/BuildInstances.comp`), from the render scene's GPU copy, whose
-  own uploads follow the change logs. The main thread's part (`Render.RayScene`): never walk the proxies there.
+  own uploads follow the change logs. The main thread's part (`Render.RayScene`): never walk the proxies there, read a share
+  a frame.
   `RaySceneUsage` (which meshes and materials are in reach, how large, at which texture detail) reads the
   proxies the change log names and a share of the others a frame (1,024, or a 128th of the scene beyond 131,072 proxies). It
   starts over for another scene, after a log overflow, when the camera went more than a quarter of the reach within a cycle
@@ -10952,7 +11051,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   Transparent surfaces never cast shadows. `ST_RAY_CULL_BACK_FACES` lets rays through the backs of single-sided materials, as
   the raster passes do; shadow rays leave it off.
 - **Tracing** (`Include/RayTracing.slang`): `TraceClosest` and `TraceVisible` around one `RayQuery`. The caller gives the
-  most alpha tested candidates it looks at (later ones count as solid) or `ST_RAY_FORCE_OPAQUE`. A `RayCone` (its width and
+  most alpha tested candidates it looks at (later ones count as solid) or `ST_RAY_FORCE_OPAQUE`. That is a bound of the cost,
+  not a count of surfaces: Vulkan lets a driver show a triangle twice, and both triangles of an edge the ray meets. A test
+  that counts candidates aims its rays beside the triangles' edges. A `RayCone` (its width and
   spread) picks the textures' mips; start it with the pixel's angle. A ray that leaves a surface starts at `OffsetRayOrigin`
   with the hit's `OriginOffset`, which follows the size of the numbers the triangle was made of, never a constant distance.
   The bindings are space 2, in slots no other set has (NVRHI compares slots across sets): a pass that traces binds the frame's
@@ -10975,11 +11076,36 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   `GPU.SceneRenderer.RayTracing` (`Renderer/RaySceneTestUtils.h` has its helpers) compares them with `TriangleTracer.h` in the
   test rooms, also 10 km out, and with the image itself for the light, object by object and without the pixels at shadows'
   edges, which the image filters. It prints a hash of the hits: to see that two processes trace the same bits, run it
-  twice and compare by hand. `Renderer.RaySceneUsage` runs without a device. `PerfGPU.RayTracing`'s `Scene100k`,
+  twice and compare by hand. `Renderer.RaySceneUsage` and `Renderer.RayTracingCharacters` run without a device.
+  `GPU.SceneRenderer.RayTracingCharacters` compares hits with meshes skinned on the CPU in the same poses
+  (`Renderer/CharacterSceneTestUtils.h`), and `GPU.Renderer.VertexSkinning`, which needs no ray tracing, the compute shader's
+  vertices with the vertex shader's pixels. `PerfGPU.RayTracing`'s `Scene100k`,
   `ShowcaseScene4K` and `ManyMeshes` hold a frame's cost, `ShowcaseRays` what rays along the view and scattered ones,
   shadows and lamps cost (0.2 and 0.32 ms, 0.02 and 0.09 more for 921,600 rays).
 - The memory a top level is built in is NVRHI's: it stays with the renderer's command list and is in no statistic.
-- Skinned meshes are not in the top level yet, so rays pass through characters.
+- **Characters** (`Renderer/RayTracingCharacters`): the view's vertex shader poses a skinned mesh for the pixels only, so for
+  rays `Renderer/VertexSkinning` (`RayTracing/SkinVertices.comp`) writes each character's posed vertices into a range of its own
+  in the geometry pool's static arena, from the palettes the view draws it with: hits show the frame's own pose, between two
+  fixed steps too, and their attributes are read like any mesh's. The blend is `Include/Skinning.slang`, which the vertex
+  shaders share: change it there only. Each character has a dynamic structure (`AccelerationStructures::AddDynamic`,
+  `RecordDynamic`), refitted in the frame's command list whenever its palette changed, and built anew 60 frames after its
+  first refit or when a part moved more than a quarter of the mesh's size against the others, the most overdue first
+  (`PlanCharacterWork`). A frame that builds one structure takes almost as long as one that builds thirty, so one that is due
+  takes along all that are half way there: never spread them over frames. It is made to be built
+  fast, not to be traced fast: refits take a third of the time or less, and rays took the same with both
+  (`VulkanAccelerationStructures.cpp` has the numbers; measure again before you change it). When there is not enough memory
+  to build in, refits go first and builds wait. That memory is made anew at the size the work needs a few seconds after a
+  burst. One that stands still, or has no pose (it stands in its bind pose, as the view draws it), takes no work of the GPU
+  once it is built. The main thread looks at each character rays meet, every frame.
+  The nearest 64 skinned meshes in reach are met (`c_MaxCharacters`), animator by animator until the next one's would be too
+  many (never a body without its head); one that is met keeps its place against one a little nearer. Rays pass through the
+  others, which `RayCharacterStats::LeftOut` counts. The choice reads 256 skinned proxies a frame, or a 32nd of them in
+  larger crowds, and is made anew once it has read all: a crowd of 1,000 is chosen from every fourth frame. A scene that
+  just came, new skinned meshes and a camera that jumps read them all at once. A character is of a mesh *object*, which it
+  holds weakly: a mesh loaded anew may have the geometry handle of the one before, and another number of vertices.
+  The animators of what rays meet are reported as visible (`ISkinningPoses::ReportVisible`): a character behind the camera
+  walks on in a mirror. `GPU.RayCharacters` times the work, and `PerfGPU.RayTracing.Characters` and `Crowd` hold it. Characters
+  belong to a renderer's ray scene: two views that trace skin twice, and hold the memory twice (64 of 10,000 triangles: 64 MB).
 - What Vulkan does is behind `AccelerationStructureBackend` (`Platform/Vulkan/VulkanAccelerationStructures`), and the queue,
   the limits, the placement and the compaction are tested without a device over `Tests::FakeBackend`
   (`Renderer.AccelerationStructures`). `GPU.Renderer.AccelerationStructures` traces rays (`Debug/TraceRays.comp`,
@@ -10989,10 +11115,67 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 - A new shader that traces rays gets a line in `StrataTests/src/Renderer/RayQueryShaders.h` and in `c_RayQueryEntries` of
   `.github/scripts/convert_shaders_to_metal.sh`, which the Mac job leaves out: MoltenVK offers no ray queries.
 - `renderStats.rayTracing` and the viewport's statistics say whether the card has ray tracing, or why not, and what the
-  structures take: one structure per mesh and level of detail that rays meet.
+  structures take: one structure per mesh and level of detail that rays meet, and one per character (`characters`).
 - Tests that trace start with `Tests::HasRayQueries(gpu)`: it says "skipped: no ray tracing" on a card that has none, and
   fails when the driver offers ray queries and the device lacks them without `--no-ray-tracing`. The CTest
   `StrataTests.GPU.NoRayTracing` runs the renderer's and the viewport's suites on a device without them.
+
+### The path-traced view
+
+An early view until it knows lamps: the scene's light by path tracing, a reference tool and never a game's picture, so its
+accumulation over frames breaks no rule (`SceneRenderOptions::PathTracing`; `Renderer/PathTracing.h` what it decides without a
+GPU, `SceneRendererPathTracing.cpp` its pass, `RayTracing/PathTrace.comp` and `ShowPathTrace.frag`; timed as `GPU.PathTracing`).
+The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "pathTraced", samples}` are its only users.
+
+- **What it leaves out is one table**, `PathTracing::c_Gaps`. What learns to trace one of its lines removes the line, its value in
+  `PathTracingGap` and its count in `SceneRenderer::CountPathTracingGaps`; the view's note, the capture's `notShown` and the
+  Manual's list ("The path-traced view", Lighting.md) follow it. Never leave something out without a line there.
+- **The normal frame runs underneath**: depth, entity IDs, overlays, picking and the exposure are its own (the exposure is metered
+  from the normal picture, so both show at the same one and grain does not pump it). The traced picture replaces the HDR
+  image after the temporal resolve, and tone mapping and the effects after it run as always; anti-aliasing is left out, since
+  every sample has a place of its own in the pixel.
+- **When it starts again**: `PathTracing::Inputs` holds everything the picture depends on, compared exactly. A new input of the
+  shader goes in there, or a stale picture stays (versions where there are any; the lights' version is left out until lamps
+  are traced). The camera's jitter and the pre-exposure are not in the samples. Textures count by the level the rays read
+  (`RayTracingScene::FollowTextureLevels`): a level that goes because only another view had asked for it changes nothing.
+  Objects that still reach the GPU over several frames (`GetDeferredProxies`) start it again until the frame after the last.
+  A character's pose counts through `RayTracingScene::GetGeometryVersion`, and a structure built anew in the same pose does not.
+- **Samples are numbered**: a sample's number and its pixel are its only seed, and samples are added one at a time in their
+  order, so the picture of the first N does not depend on how the frames shared them, and two runs give the same bits once
+  the same meshes and textures are loaded. Never seed by the frame or the clock.
+- **How many a frame** (`PathTracing::Budget`): one, or what fits into `PathTracingOptions::FrameMilliseconds` by the GPU time
+  the latest measured sample took, at most double the frame before. The editor sets the time from its last input
+  (`EditorLayer::UpdateFrameRate`): one sample while somebody works, 25 ms half a second later
+  (`EditorViewport::c_PathTracingRestSeconds`, whether or not the editor itself idles), 5 ms behind another program.
+- **Rays**: it asks for a ray tracing scene without a reach or a smallest size; who else traces in the frame gets the finer of
+  both (`RaySceneSettings::Merge`). Camera rays pass through the backs of single-sided surfaces, as the raster passes do,
+  bounces do not. What is hidden for editing is hidden from the camera alone: bounces and shadows meet the world's surfaces
+  (`ST_RAY_WORLD`). The sun is sampled at each hit through `ShadeHit`; emission is met by paths alone. Do not count a light twice
+  when lamps join: a rect lamp's visible panel already shines.
+- **Textures as sharp as the picture**: the samples lie all over a pixel, which filters already, so a camera ray's cone is a
+  quarter of a pixel wide (`c_PathPixelShare`, and four times the texture detail asked for with it) and samples textures along
+  the ellipse it cuts out of a surface (`RayCone::Anisotropic`), up to the first bounce. A cone as wide as the pixel blurred
+  them twice, and a round footprint most at flat angles.
+- **Two things are smoothed**, or single samples would stand out as bright dots for thousands more: a path that left a rough
+  surface meets the sun's highlight blurred (`GetSunAlpha`: at least an alpha of 0.36 n^(-1/6) at sample n, which goes to the exact
+  light), and the sky's map is averaged over a quarter of the lobe (`c_PathSkySpread`). The camera's own rays, and those mirrors
+  send on, meet both as they are.
+- **Glass lets light straight on**: what a pane neither reflects nor absorbs goes through it unbent, tinted where it goes in;
+  its back faces, blended surfaces and up to 32 panes are no bounces. Metal lets nothing through, whatever its transmission. As in
+  the frame, see-through surfaces cast no shadows of the sun.
+- **What differs on purpose** from the frame, and is no gap to close: occlusion maps are left out (they darken by hand what
+  the paths light), and a highlight on a surface whose triangle faces away from the sun is not there although its normal map
+  leans toward it. An alpha-masked surface is met by the first 64 candidates of a ray; deeper foliage counts as gone.
+- **When it cannot be made** (no memory for its image or its pipeline), the frame shows the normal picture,
+  `PathTracingStats::Failed` says so to the note and the capture, the log says it once, and it is tried again every 120 frames.
+- **Captures** (`viewport.capture`, `EditorViewportCommands.cpp`) wait for the scene, then for the samples: they give up after
+  120 frames in a row without another sample or 60 seconds of them, and return what there is, marked incomplete; without any
+  traced picture they fail, never handing out the normal one under its name.
+- **Closed, it holds nothing**: the first frame without it releases its image and, when nothing else traces, the ray scene.
+- `GPU.SceneRenderer.PathTracing` compares it with the white furnace, the Cornell box of the CPU's reference tracer, the frame's
+  own sunlight and sky, a panel in a glossy floor by the CPU's GGX sum, the sun's penumbra, panes and a checkerboard at a
+  flat angle (`GPUPathTracedLightTests.cpp`; the pictures come from `PathTracingTestUtils.h`); `Renderer.PathTracing` tests the
+  restarts, the numbering, the budget and the names without a device.
 
 ### Streaming and uploads
 

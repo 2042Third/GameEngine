@@ -49,6 +49,11 @@ namespace Strata
 		FrameStageID RayScene = c_InvalidFrameStage;
 		// The rays a frame traces for its caller (SceneRenderOptions::RayTracing's Queries), shading included
 		FrameStageID RayQueries = c_InvalidFrameStage;
+		// The path-traced view's samples and picture (SceneRenderOptions::PathTracing)
+		FrameStageID PathTracing = c_InvalidFrameStage;
+		// The characters of the ray tracing scene (RayTracingCharacters): their skinning and their structures' refits and builds, in
+		// the midst of RayScene, in frames in which any of them moved
+		FrameStageID RayCharacters = c_InvalidFrameStage;
 
 		static const RendererGPUStages& Get();
 	};

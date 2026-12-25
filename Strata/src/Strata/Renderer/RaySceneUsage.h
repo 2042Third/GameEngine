@@ -11,6 +11,13 @@ namespace Strata
 
 	class RenderScene;
 
+	namespace RenderData
+	{
+
+		struct AffineTransform;
+
+	}
+
 	// Where rays start and how far what they meet matters (RayTracingScene).
 	struct RaySceneView
 	{
@@ -43,6 +50,10 @@ namespace Strata
 			: m_MaxProxiesPerFrame(maxProxiesPerFrame) {}
 		// Proxies count from this much farther than rays reach, so that one is ready when the camera comes near.
 		static constexpr float c_ReachMargin = 1.25f;
+
+		// The scale a level of detail is chosen for: an instance's longest axis, rounded up to a power of two so that an animated
+		// scale changes it seldom (0 for one without a size).
+		static float GetDetailScale(const RenderData::AffineTransform& world);
 
 		struct Material
 		{

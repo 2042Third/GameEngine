@@ -160,7 +160,7 @@ editor started with `--no-gpu` (use `--headless`):
   pointers of the fields that say what it lacks (`"/pendingAssets"`, `"/preExposureSettled"`, `"/temporalFrames"`,
   `"/previewLighting"`, `"/notice"`, ...). `renderer: {...}` switches techniques for that one picture to show what they
   do (`SpecularAntiAliasing`, `SpecularEnergyCompensation`, `DitherOutput`, `HorizonFade`, `SpatialReflectionResolve`,
-  `GPUDriven`, `OcclusionCulling`, `VisibilityFeedback`, `BatchAcrossMaterials`, `TextureStreaming`, `FadeLevelsOfDetail`:
+  `AmbientOcclusionDepthLevels`, `GPUDriven`, `OcclusionCulling`, `VisibilityFeedback`, `BatchAcrossMaterials`, `TextureStreaming`, `FadeLevelsOfDetail`:
   booleans; `GlobalIlluminationBounceGain` 0 for one bounce; `FXAASubpixel` 0.25 or 0.75); the editor's views and the game
   never draw with them, and the result's `renderer` echoes them. Automatic exposure meters each capture alone, so a switch
   that changes how much light there is re-exposes the whole picture: take such off/on pairs with the Post Process's
@@ -236,6 +236,15 @@ editor started with `--no-gpu` (use `--headless`):
   measures nothing):
   check `sunToSkyRatio` (lux from the sun over lux from the sky on flat ground: a clear day 6 to 10, hazy 3 to 5, overcast
   under 0.3) and `aboveRangeShare` (albedos too bright) instead of reading colors.
+- **The path-traced reference** (`viewport.capture {"debugView": "pathTraced", "samples": 1024}`): the scene as a path tracer
+  lights it, to judge the normal picture by. Take both with the same camera and size and compare them. 256 samples (the
+  default) leave some grain, 4096 are usually clean (a room lit by small glowing surfaces needs more); the answer waits for
+  them, a second or a few on a fast GPU, and is the same picture every time. Large pictures with many samples outlast the
+  client's 30 seconds: raise `--timeout`; after 60 seconds of samples it returns what it has, `complete` false.
+  `debugView.pathTracing` says `{samples, requestedSamples, maxBounces, waitingMeshes, waitingTextures, notShown}`. It is an
+  early view: `notShown` names what this scene has that it leaves out ("4 lamps (their light is missing), haze, fog"),
+  so compare only what it does not name, and expect a room lit by lamps alone to be dark. Pause a running game first (every
+  change starts it again). It fails on GPUs without ray tracing, and says why.
 - **Global illumination's views:** `"voxels"` shows the scene as the GI sees it (each surface the light its voxels hold,
   dark ones their albedo dimmed; two-sided voxels in the error color: walls thinner than two voxels, which get no bounce),
   `"gi"` the bounce light on white surfaces, `"open"` the share of the sky each surface sees (0 sealed, 1 open ground) and
@@ -804,7 +813,7 @@ alike), `occludedCasterTriangles` (theirs in the cascades drawn: they decide whe
 draws no shadows), `instancesPerLod`, `lights` (the GPU-driven path counts every point and spot light in view), `droppedLights` (the CPU path's lights beyond its 4,096), `materials`, `pendingAssets`, `extractMs`, `sortMs`,
 `proxyUpdates`, `instanceBytesUploaded`, `deferredInstanceBytes` (new mesh renderers still waiting for their upload to
 the GPU: drawn in a frame or two), `rayTracing` (`available`, else `unavailable` says why the graphics card cannot trace rays;
-`inUse`; the meshes' `structures`, how many are `compacted`, `waiting` or `failed`, their `triangles`, `memoryMB`, `heldMB` and `scratchMB`, and the latest frame's `builds`), `sceneMirrorMB` (GPU memory of the scenes' GPU copies: playing doubles the scene's) and `gpuMs` (the GPU's ms per stage of frame `gpuStatsFrame`). Gate it like the stages: `{"expect": {"/gpu/stages/GPU.Shadows/p50Ms": {"max": 2}}}`. On macOS a
+`inUse`; the meshes' `structures`, how many are `compacted`, of `characters`, `waiting` or `failed`, their `triangles`, `memoryMB`, `heldMB` and `scratchMB`, and the latest frame's `builds`), `sceneMirrorMB` (GPU memory of the scenes' GPU copies: playing doubles the scene's) and `gpuMs` (the GPU's ms per stage of frame `gpuStatsFrame`). Gate it like the stages: `{"expect": {"/gpu/stages/GPU.Shadows/p50Ms": {"max": 2}}}`. On macOS a
 stage that begins inside a render pass shows its time in the stage before it (`GPU.Transparent` in `GPU.Opaque`). The
 person at the editor sees the same in the Performance panel (click the frame pill) and the streaming numbers of
 `asset.stats` in the Streaming panel (click the assets pill); `editor.showPanel {"panel": "Streaming"}` (or

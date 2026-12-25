@@ -18,10 +18,11 @@ namespace
 {
 
 	// What makes such objects by itself: the cache, and what one object of a program makes once.
-	constexpr std::array<std::string_view, 4> c_Creators = {
+	constexpr std::array<std::string_view, 5> c_Creators = {
 		"Strata/ImGui/ImGuiRenderer.cpp",
 		"Strata/Renderer/PipelineCache.cpp",
 		"Strata/Renderer/RayTracingScene.cpp",
+		"Strata/Renderer/VertexSkinning.cpp", // One of RayTracingPrograms
 		"Strata/VFX/ParticleSimulation.cpp",
 	};
 	constexpr std::array<std::string_view, 4> c_Creations = { "createGraphicsPipeline(", "createComputePipeline(", "createMeshletPipeline(", "createBindingLayout(" };

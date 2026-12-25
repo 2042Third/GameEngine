@@ -21,6 +21,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace Strata
 {
@@ -60,12 +61,15 @@ namespace Strata
 			return placement ? placement->RestingOn : EditorPlacement::Surface {};
 		}
 
-		// The Create menu as a popup at the mouse, its items recorded under `probePrefix`.
-		void DrawCreatePopup(const ViewportToolContext& context, const std::optional<EditorPlacement::Surface>& surface)
+		// The Create menu as a popup at the mouse, its filter recorded as "<probePrefix>.Filter".
+		void DrawCreatePopup(const ViewportToolContext& context, const std::optional<EditorPlacement::Surface>& surface, UI::MenuFilter& filter,
+			std::string_view probePrefix)
 		{
+			filter.Begin(probePrefix);
 			ImGui::TextDisabled("Create");
 			ImGui::Separator();
-			SceneHierarchyPanel::DrawCreateMenu(context.GetEditor(), context.Panel.Commands, context.Panel.Runner, UUID::Null(), {}, surface);
+			SceneHierarchyPanel::DrawCreateMenu(context.GetEditor(), context.Panel.Commands, context.Panel.Runner, UUID::Null(), {}, surface, &filter);
+			filter.End();
 		}
 
 	}
@@ -114,7 +118,7 @@ namespace Strata
 			}
 			else
 			{
-				DrawCreatePopup(context, m_Surface);
+				DrawCreatePopup(context, m_Surface, m_Filter, c_ContextMenuPopup);
 			}
 			ImGui::EndPopup();
 		}
@@ -197,7 +201,7 @@ namespace Strata
 		}
 		if (ImGui::BeginPopup(c_AddMenuPopup))
 		{
-			DrawCreatePopup(context, m_Surface);
+			DrawCreatePopup(context, m_Surface, m_Filter, c_AddMenuPopup);
 			ImGui::EndPopup();
 		}
 		ImGui::PopID();

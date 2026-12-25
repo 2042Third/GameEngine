@@ -19,6 +19,7 @@
 // resource takes the next free slot (65), and a pass that does not run binds a dummy.
 
 #include "Include/Common.slang"
+#include "Include/Skinning.slang"
 
 #define ST_MATERIAL_ALPHA_MASK   1u
 #define ST_MATERIAL_ALPHA_BLEND  2u
@@ -193,29 +194,15 @@ bool IsLODFadeDrawn(uint code, float2 fragCoord)
 }
 
 #ifdef ST_SKINNED
-// The palettes of the posed instances (RenderScene::GetPalette): per joint of a skin the upper three rows of its affine
-// skinning matrix, which takes a bind-pose vertex into the instance's local space.
-struct JointMatrix
-{
-	float4 Rows[3];
-};
-
+// The palettes of the posed instances (RenderScene::GetPalette).
 StructuredBuffer<JointMatrix> u_Joints : register(t15);
 
 // The skinning matrix of a vertex: its influences' palette entries blended by weight (linear blend skinning).
 JointMatrix BlendJoints(InstanceData instance, uint4 joints, float4 weights)
 {
-	JointMatrix blended;
-	blended.Rows[0] = float4(0.0);
-	blended.Rows[1] = float4(0.0);
-	blended.Rows[2] = float4(0.0);
+	JointMatrix blended = BeginJoints();
 	for (int influence = 0; influence < 4; influence++)
-	{
-		JointMatrix joint = u_Joints[instance.SkinPalette + joints[influence]];
-		blended.Rows[0] += joint.Rows[0] * weights[influence];
-		blended.Rows[1] += joint.Rows[1] * weights[influence];
-		blended.Rows[2] += joint.Rows[2] * weights[influence];
-	}
+		AddJoint(blended, u_Joints[instance.SkinPalette + joints[influence]], weights[influence]);
 	return blended;
 }
 
@@ -225,41 +212,12 @@ StructuredBuffer<JointMatrix> u_PreviousJoints : register(t21);
 
 JointMatrix BlendPreviousJoints(InstanceData instance, uint4 joints, float4 weights)
 {
-	JointMatrix blended;
-	blended.Rows[0] = float4(0.0);
-	blended.Rows[1] = float4(0.0);
-	blended.Rows[2] = float4(0.0);
+	JointMatrix blended = BeginJoints();
 	for (int influence = 0; influence < 4; influence++)
-	{
-		JointMatrix joint = u_PreviousJoints[instance.SkinPalette + joints[influence]];
-		blended.Rows[0] += joint.Rows[0] * weights[influence];
-		blended.Rows[1] += joint.Rows[1] * weights[influence];
-		blended.Rows[2] += joint.Rows[2] * weights[influence];
-	}
+		AddJoint(blended, u_PreviousJoints[instance.SkinPalette + joints[influence]], weights[influence]);
 	return blended;
 }
 #endif
-
-float3 SkinPosition(JointMatrix skin, float3 position)
-{
-	float4 point = float4(position, 1.0);
-	return float3(dot(skin.Rows[0], point), dot(skin.Rows[1], point), dot(skin.Rows[2], point));
-}
-
-float3 SkinDirection(JointMatrix skin, float3 direction)
-{
-	return float3(dot(skin.Rows[0].xyz, direction), dot(skin.Rows[1].xyz, direction), dot(skin.Rows[2].xyz, direction));
-}
-
-// A normal through the skinning matrix: its cofactor matrix, like TransformNormal (callers normalize).
-float3 SkinNormal(JointMatrix skin, float3 normal)
-{
-	float3 column0 = float3(skin.Rows[0].x, skin.Rows[1].x, skin.Rows[2].x);
-	float3 column1 = float3(skin.Rows[0].y, skin.Rows[1].y, skin.Rows[2].y);
-	float3 column2 = float3(skin.Rows[0].z, skin.Rows[1].z, skin.Rows[2].z);
-	float3 transformed = cross(column1, column2) * normal.x + cross(column2, column0) * normal.y + cross(column0, column1) * normal.z;
-	return dot(column0, cross(column1, column2)) < 0.0 ? -transformed : transformed;
-}
 #endif
 
 // A point of the instance in camera-relative world space: the instance's translation minus the camera's position is taken

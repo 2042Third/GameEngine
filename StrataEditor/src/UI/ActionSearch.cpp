@@ -75,11 +75,13 @@ namespace Strata
 			{ KeymapActions::c_FrameSelection, "view selected focus zoom to selection" },
 			{ KeymapActions::c_FrameAll, "view all home zoom to all" },
 			{ KeymapActions::c_GameCamera, "camera view look through" },
+			{ KeymapActions::c_FlipPathTraced, "rendered shading cycles ray tracing reference compare" },
 			{ KeymapActions::c_ModalMove, "grab translate" },
 			{ KeymapActions::c_ModalRotate, "turn" },
 			{ KeymapActions::c_ModalScale, "resize size" },
 			{ KeymapActions::c_AddMenu, "create new object entity cube sphere plane cylinder capsule cone wedge light camera empty" },
 			{ KeymapActions::c_Play, "run start game" },
+			{ KeymapActions::c_OpenManual, "help documentation guide learn first hour words glossary" },
 			{ KeymapActions::c_ToggleQuadView, "four split views" },
 			{ KeymapActions::c_ToggleProjection, "ortho" }
 		};

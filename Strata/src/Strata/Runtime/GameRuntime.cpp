@@ -40,6 +40,20 @@ namespace Strata
 			return Timestep(std::min(static_cast<float>(timestep), limit));
 		}
 
+		// The game's title from the manifest it runs with, which outlives it.
+		class ManifestTitle final : public IGameTitle
+		{
+		public:
+			explicit ManifestTitle(const GameManifest& manifest)
+				: m_Manifest(manifest)
+			{
+			}
+
+			std::string GetTitle() override { return m_Manifest.GetDisplayTitle(); }
+		private:
+			const GameManifest& m_Manifest;
+		};
+
 	}
 
 	Scope<GameRuntime> GameRuntime::Create(const std::filesystem::path& manifestPath, std::string* outError, const GameRuntimeOptions& options)
@@ -116,6 +130,8 @@ namespace Strata
 		// The game's save files, from its first script call on (OnCreate may load a save).
 		runtime->m_Saves = options.SaveFilesDirectory.empty() ? SaveDirectory::ForGame(runtime->m_Manifest.Name) : CreateScope<SaveDirectory>(options.SaveFilesDirectory);
 		runtime->m_SavesProvider = CreateScope<EngineServices::ScopedProvider<IGameSaves>>(*runtime->m_Saves);
+		runtime->m_Title = CreateScope<ManifestTitle>(runtime->m_Manifest);
+		runtime->m_TitleProvider = CreateScope<EngineServices::ScopedProvider<IGameTitle>>(*runtime->m_Title);
 		// The bindings the players chose in an earlier session (InputActions::SaveBindings), with the manifest's actions.
 		InputActions::ResetSession();
 		InputActions::LoadBindings();

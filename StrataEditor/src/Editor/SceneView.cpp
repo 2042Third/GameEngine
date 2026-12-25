@@ -113,6 +113,20 @@ namespace Strata
 		return static_cast<float>(m_Size.x) / static_cast<float>(m_Size.y);
 	}
 
+	void SceneView::FlipPathTraced()
+	{
+		if (m_Settings.DebugView == ViewportDebugView::PathTraced)
+			m_ShowNormalPicture = !m_ShowNormalPicture;
+		else
+			SetDebugView(ViewportDebugView::PathTraced);
+	}
+
+	void SceneView::SetDebugView(ViewportDebugView view)
+	{
+		m_Settings.DebugView = view;
+		m_ShowNormalPicture = false;
+	}
+
 	ViewportRenderer* SceneView::GetRenderer()
 	{
 		if (!m_Renderer && Renderer::IsInitialized())
@@ -395,6 +409,7 @@ namespace Strata
 		}
 		m_Camera = camera;
 		m_Settings = settings;
+		m_ShowNormalPicture = false;
 		m_SceneCameras = std::move(sceneCameras);
 		m_UnassignedCamera.reset();
 		m_PreparedLayout = prepared;
@@ -406,6 +421,7 @@ namespace Strata
 	{
 		m_Camera = camera;
 		m_Settings = settings;
+		m_ShowNormalPicture = false;
 		m_SceneCameras = std::move(sceneCameras);
 		m_UnassignedCamera = std::move(unassignedCamera);
 	}
@@ -416,6 +432,7 @@ namespace Strata
 		m_SceneCameras.clear();
 		m_UnassignedCamera.reset();
 		m_Settings = ViewportSettings();
+		m_ShowNormalPicture = false;
 		// The extra views cost what Medium costs unless the person raises them (their cascades, probes and no GI).
 		if (m_Slot != 1)
 			m_Settings.Quality = ViewportQuality::Medium;

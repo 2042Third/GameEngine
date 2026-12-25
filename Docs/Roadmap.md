@@ -1086,7 +1086,9 @@ Open items and deferrals later waves own:
   - Besides NVIDIA's driver only Mesa's lavapipe has run Slang's modules: CI's job "Second GPU driver"
     ([The second GPU driver](DeveloperGuide.md#the-second-gpu-driver), wave 11) runs the GPU suites on it. Most of the 24
     failures of wave 8's try were one bug of that driver, which the engine now goes around (a draw whose count the GPU
-    writes leaves its count to the draws after it). What fails or does not run there is in `StrataTests/SecondGPU.json`
+    writes leaves its count to the draws after it); a second one lost surfaces to rays and ended the program (instances
+    without a structure among others, [Ray tracing](DeveloperGuide.md#ray-tracing), fixed in Mesa 26.3.2). What fails or
+    does not run there is in `StrataTests/SecondGPU.json`
     with its reasons: 125 of the 910 cases do not run there (115 of them for global illumination, 7 for windows, two
     long reflection strafes, a bake), six fail, and four follow the machine's speed. AMD's and Intel's drivers have not
     run the engine. Open from it:

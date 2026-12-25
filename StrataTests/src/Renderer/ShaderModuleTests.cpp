@@ -134,6 +134,7 @@ namespace
 	// device has it), each with its reason.
 	constexpr std::string_view c_ExtendedFormatEntries[] = {
 		"Effects/GTAOHalf.comp",      // Runs only when SupportsExtendedStorageFormats (SceneRendererAmbientOcclusion.cpp)
+		"Effects/GTAODepthMipsHalf.comp", // Likewise
 		"Effects/AODenoiseHalf.comp", // Likewise
 		"Effects/SceneColorCopy.comp", // Likewise (SceneRendererGlass.cpp); SceneColorCopyFallback.comp is the other path
 		"IBL/BRDFLut.comp",           // Writes its RG16F table always: device selection does not check the feature, a

@@ -49,16 +49,34 @@ namespace Strata
 		return chosen;
 	}
 
+	uint32_t MeshAccelerationStructures::CountTriangles(const Mesh& mesh, uint32_t level)
+	{
+		uint32_t triangles = 0;
+		for (const Submesh& submesh : mesh.GetSubmeshes())
+		{
+			if (!submesh.LODs.empty())
+				triangles += submesh.LODs[std::min<size_t>(level, submesh.LODs.size() - 1)].IndexCount / 3;
+		}
+		return triangles;
+	}
+
 	bool MeshAccelerationStructures::Describe(const Mesh& mesh, uint32_t level, const GeometryPool& pool, std::vector<AccelerationGeometry>& outGeometries)
 	{
 		const GeometryAllocation* allocation = mesh.GetGeometry();
-		if (!allocation || allocation->Arena != GeometryArena::Static)
+		return allocation && allocation->Arena == GeometryArena::Static && DescribeAt(mesh, level, pool, allocation->FirstVertex, outGeometries);
+	}
+
+	bool MeshAccelerationStructures::DescribeAt(const Mesh& mesh, uint32_t level, const GeometryPool& pool, uint32_t firstVertex,
+		std::vector<AccelerationGeometry>& outGeometries)
+	{
+		const GeometryAllocation* allocation = mesh.GetGeometry();
+		if (!allocation)
 			return false;
 		for (const Submesh& submesh : mesh.GetSubmeshes())
 		{
 			AccelerationGeometry& geometry = outGeometries.emplace_back();
 			geometry.Positions = pool.GetPositionBuffer(GeometryArena::Static);
-			geometry.PositionOffset = (static_cast<uint64_t>(allocation->FirstVertex) + submesh.BaseVertex) * GeometryPool::c_PositionStride;
+			geometry.PositionOffset = (static_cast<uint64_t>(firstVertex) + submesh.BaseVertex) * GeometryPool::c_PositionStride;
 			geometry.VertexCount = submesh.VertexCount;
 			geometry.Indices = pool.GetIndexBuffer();
 			// A submesh without triangles stays, so that the geometries' indices are the submeshes'.
@@ -77,7 +95,7 @@ namespace Strata
 			*outStructure = c_InvalidAccelerationStructure;
 		if (!mesh || mesh->IsSkinned() || !mesh->GetGeometry())
 			return 0;
-		m_RequestFrame = m_Frame;
+		m_Structures.MarkInUse();
 		// Every level beyond the last is the last one, and its structure.
 		level = std::min(level, std::max(CountLevels(*mesh), 1u) - 1);
 		const Key key { mesh.get(), level };

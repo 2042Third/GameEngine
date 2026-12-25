@@ -77,6 +77,8 @@ namespace Strata
 		void Close();
 		// Whether something is under way that the person waits for: the editor then keeps its busy rate in the background.
 		bool IsBusy() const;
+		// Whether what is known of the files is still on its way to the disk.
+		bool IsWriting() const { return m_WriteJob || !m_Writes.empty(); }
 
 		// Why the model cannot be animated in Blender, a sentence; empty when it can (whether or not there is a Blender).
 		static std::string DescribeUnavailable(const EditorContext& context, AssetHandle model);

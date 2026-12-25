@@ -83,7 +83,8 @@ how PowerShell waits).
 
 **Packages and releases:** a file releases ship gets an install rule and an entry in `StrataEditor.Install`'s layout; a
 release (at every wave's end) first runs the Dist tests and an `-rc1` dry run
-([Packages](Docs/DeveloperGuide.md#packages), [Releases](Docs/DeveloperGuide.md#releases)).
+([Packages](Docs/DeveloperGuide.md#packages), [Releases](Docs/DeveloperGuide.md#releases)). A guide's links must resolve in the
+repository and in a release: the build (`StrataManual`) and `StrataEditor.Install` check them.
 
 ## Testing
 
@@ -420,6 +421,8 @@ reaches the application only through `EditorHost`. Every command family, panel a
 - Global illumination (experimental) traces world data only, never the screen; a frame without it keeps the indirect
   light's old expression, bit for bit; its rays turn by the renderer's frame count, never the clock
   ([GI](Docs/DeveloperGuide.md#global-illumination)).
+- Ambient occlusion's far samples read depth levels at High and Ultra: change a sample's mathematics in both of
+  `GTAO.comp`'s loops.
 - Screen-space reflections march fixed steps, keep only validated crossings, fade only where rays leave the screen; F0
   comes from the IOR; a light's size widens its highlight and its shadows' penumbrae, never its diffuse
   light ([Reflections](Docs/DeveloperGuide.md#reflections)).

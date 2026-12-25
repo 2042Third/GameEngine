@@ -304,6 +304,38 @@ TEST_SUITE("Scripting.Game")
 		scene.OnRuntimeStop();
 	}
 
+	TEST_CASE("Scripts read the game's title and the running scene's asset, and get neither where there is none")
+	{
+		struct NamedGame final : IGameTitle
+		{
+			std::string Title;
+			std::string GetTitle() override { return Title; }
+		};
+		NamedGame game;
+		// Longer than the SDK's first read buffer, and not ASCII.
+		for (int32_t index = 0; index < 60; index++)
+			game.Title += "Glut ü ";
+		ScopedScriptEngine engine(GetTestScriptModule(STRATA_TEST_SCRIPTS_API));
+		Scene scene;
+		Entity entity = scene.CreateEntity("Probe");
+		AddScriptEntry(entity, "GameProbe");
+		LogCapture log;
+		scene.OnRuntimeStart();
+		RunFrames(scene, 1);
+		const ScriptSystem& system = GetScriptSystem(scene);
+		CHECK(GetField<std::string>(system, entity, "GameProbe", "Title").empty());
+		CHECK(GetField<UUID>(system, entity, "GameProbe", "RunningScene") == UUID::Null());
+		{
+			EngineServices::ScopedProvider<IGameTitle> provider(game);
+			scene.SetSourceAsset(UUID(0x5CE4E));
+			RunFrames(scene, 1);
+			CHECK(GetField<std::string>(system, entity, "GameProbe", "Title") == game.Title);
+			CHECK(GetField<UUID>(system, entity, "GameProbe", "RunningScene") == UUID(0x5CE4E));
+		}
+		CHECK(GetField<std::string>(system, entity, "GameProbe", "Failure").empty());
+		scene.OnRuntimeStop();
+	}
+
 	TEST_CASE("Scripts write, read, list and delete save files in the game's save directory only")
 	{
 		const std::filesystem::path root = CreateTemporaryDirectory("ScriptSaves");

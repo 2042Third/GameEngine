@@ -949,6 +949,7 @@ namespace Strata
 			commandList->writeBuffer(m_ExposureBuffer, values, sizeof(values));
 			m_ExposureWritten = true;
 			m_ResetExposure = true; // Automatic exposure starts from the scene's brightness when turned on
+			m_ExposureResetWait = 0.0f;
 			return;
 		}
 
@@ -975,7 +976,15 @@ namespace Strata
 		parameters.KeyMaxStops = RenderData::c_ExposureKeyMaxStops;
 		parameters.MeteringAspect = static_cast<float>(m_ViewportSize.x) / static_cast<float>(std::max(m_ViewportSize.y, 1u));
 		parameters.Metering = static_cast<uint32_t>(settings.AutoExposureMetering);
-		m_ResetExposure = false;
+		// A frame whose rooms still wait for their probes' captures is lit by the open sky there: an exposure that settled on it
+		// would leave the finished room dark for the seconds the eye adapts. So the jump lasts until the first frame without a
+		// pending probe, for at most c_MaxExposureResetWait (a capture that never loads must not hold the adaptation).
+		if (m_ResetExposure)
+		{
+			m_ExposureResetWait += deltaTime;
+			if (m_Stats.ReflectionProbesPending == 0 || m_ExposureResetWait >= c_MaxExposureResetWait)
+				m_ResetExposure = false;
+		}
 
 		if (!m_HistogramRecorded)
 			RecordExposureHistogram(commandList, settings, bindingSet);

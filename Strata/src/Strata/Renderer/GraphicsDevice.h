@@ -91,6 +91,10 @@ namespace Strata
 		// what traces has a way without, and says why with RayQueryUnavailable, a sentence for people (empty when supported).
 		bool SupportsRayQuery = false;
 		std::string RayQueryUnavailable;
+		// A top-level structure may hold instances without a structure (address 0) before others, as Vulkan has it. False on a
+		// driver that then loses some of the others: what writes the instances gives those without one a stand-in
+		// (RayTracingScene).
+		bool SupportsInactiveInstances = false;
 	};
 
 	// GPU timestamps the graphics queue writes (GraphicsDevice::CreateTimestampPool), read back without waiting. A timestamp

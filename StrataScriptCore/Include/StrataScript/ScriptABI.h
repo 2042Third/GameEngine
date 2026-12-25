@@ -990,6 +990,15 @@ extern "C"
 		bool (*NavAgentGetState)(StrataScriptContext* context, StrataScriptEntityID entity, StrataScriptNavAgentState* outState);
 		bool (*NavAgentGetPath)(StrataScriptContext* context, StrataScriptEntityID entity, float* outPoints, uint32_t capacity, uint32_t* outCount);
 
+		/*
+		 * What the scene runs in (added after NavAgentGetPath, ABI version 1: check ST_SCRIPT_HAS_MEMBER before use).
+		 * GetGameTitle: the game's title as its window shows it, following the buffer protocol of GetEntityName (0 when the
+		 * program running the game names none). GetRunningScene: the scene asset the running scene was loaded from, which
+		 * LoadScene takes to come back to it; 0 for a scene that is no asset (one the editor has not saved yet).
+		 */
+		uint64_t (*GetGameTitle)(StrataScriptContext* context, char* buffer, uint64_t capacity);
+		StrataScriptAssetHandle (*GetRunningScene)(StrataScriptContext* context);
+
 		/* New functions are appended here (see the compatibility rules above). */
 	} StrataScriptHostAPI;
 

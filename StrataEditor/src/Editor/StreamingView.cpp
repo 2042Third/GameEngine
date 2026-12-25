@@ -4,9 +4,12 @@
 
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Math/Frustum.h>
+#include <Strata/Renderer/GraphicsDevice.h>
 #include <Strata/Renderer/LODSelection.h>
 #include <Strata/Renderer/Material.h>
 #include <Strata/Renderer/Mesh.h>
+#include <Strata/Renderer/PathTracing.h>
+#include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/VoxelClipmap.h>
 #include <Strata/Scene/Entity.h>
@@ -17,12 +20,22 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 namespace Strata
 {
 
 	namespace
 	{
+
+		// "16,384", as the Manual writes it.
+		std::string FormatSamples(uint32_t samples)
+		{
+			std::string text = std::to_string(samples);
+			for (size_t position = text.size(); position > 3; position -= 3)
+				text.insert(position - 3, 1, ',');
+			return text;
+		}
 
 		// The opaque color of a tint, for lines (which have no surface to blend over).
 		glm::vec4 Opaque(const glm::vec4& color)
@@ -55,6 +68,7 @@ namespace Strata
 			case ViewportDebugView::Clusters:  return "clusters";
 			case ViewportDebugView::Culled:    return "culled";
 			case ViewportDebugView::Wireframe: return "wireframe";
+			case ViewportDebugView::PathTraced: return "pathTraced";
 			case ViewportDebugView::None:      break;
 		}
 		return "none";
@@ -66,7 +80,8 @@ namespace Strata
 			ViewportDebugView::Motion, ViewportDebugView::Shadows, ViewportDebugView::Lighting, ViewportDebugView::AmbientOcclusion,
 			ViewportDebugView::Indirect, ViewportDebugView::Luminance, ViewportDebugView::Albedo, ViewportDebugView::Voxels,
 			ViewportDebugView::GlobalIllumination, ViewportDebugView::OpenShare, ViewportDebugView::Probes, ViewportDebugView::Specular,
-			ViewportDebugView::Diffuse, ViewportDebugView::Clusters, ViewportDebugView::Culled, ViewportDebugView::Wireframe })
+			ViewportDebugView::Diffuse, ViewportDebugView::Clusters, ViewportDebugView::Culled, ViewportDebugView::Wireframe,
+			ViewportDebugView::PathTraced })
 		{
 			if (name == ViewportDebugViewToString(view))
 				return view;
@@ -97,7 +112,8 @@ namespace Strata
 			case ViewportDebugView::Motion:
 			case ViewportDebugView::Shadows:
 			case ViewportDebugView::Culled:
-			case ViewportDebugView::Wireframe:        break;
+			case ViewportDebugView::Wireframe:
+			case ViewportDebugView::PathTraced:       break;
 		}
 		return SceneLightingView::None;
 	}
@@ -163,6 +179,67 @@ namespace Strata
 		if (!stats.HasGICounters)
 			return fmt::format("probes {}; {}", grid.x * grid.y * grid.z, field);
 		return fmt::format("probes {}, dead {} (red); {}", stats.GILiveProbes + stats.GIDeadProbes, stats.GIDeadProbes, field);
+	}
+
+	uint32_t CountPathTracedWaitingTextures(const SceneRendererStats& stats, uint32_t coarseTextures)
+	{
+		return stats.RayScene.TexturesWaiting + coarseTextures;
+	}
+
+	std::string GetPathTracedViewUnavailable(const GraphicsDeviceInfo& device)
+	{
+		if (device.SupportsRayQuery)
+			return std::string();
+		return fmt::format("The path-traced view needs ray tracing. {}", device.RayQueryUnavailable);
+	}
+
+	std::string GetPathTracedViewUnavailable()
+	{
+		return Renderer::IsInitialized() ? GetPathTracedViewUnavailable(Renderer::GetGraphicsDevice().GetInfo()) : std::string();
+	}
+
+	std::string GetPathTracedLegendNote(const SceneRendererStats& stats, uint32_t coarseTextures, bool showNormal, const char* flipKey,
+		std::string_view unavailable)
+	{
+		if (!unavailable.empty())
+			return fmt::format("{}\nThis is the normal picture.", unavailable);
+		const PathTracingStats& path = stats.PathTracing;
+		if (path.Failed)
+			return "The path-traced picture could not be made, most likely for want of graphics memory (the log says more).\nThis is the normal picture.";
+		std::string note;
+		if (showNormal)
+		{
+			note = flipKey ? fmt::format("The normal picture: {} flips back to {} samples", flipKey, FormatSamples(path.Samples))
+				: fmt::format("The normal picture; {} samples are kept", FormatSamples(path.Samples));
+		}
+		else if (!path.Shown)
+		{
+			note = "Preparing the scene for rays: this is the normal picture";
+		}
+		else
+		{
+			note = path.Finished ? fmt::format("Path traced: {} samples, finished", FormatSamples(path.Samples))
+				: fmt::format("Path traced: {} of {} samples", FormatSamples(path.Samples), FormatSamples(path.MaxSamples));
+			if (flipKey)
+				note += fmt::format(" ({}: normal picture)", flipKey);
+		}
+		const uint32_t textures = CountPathTracedWaitingTextures(stats, coarseTextures);
+		const uint32_t meshes = stats.RayScene.MeshesWaiting;
+		if (textures > 0 || meshes > 0)
+		{
+			std::string waiting;
+			if (textures > 0)
+				waiting = fmt::format("{} texture{}", textures, textures == 1 ? "" : "s");
+			if (meshes > 0)
+				waiting += fmt::format("{}{} mesh{}", waiting.empty() ? "" : " and ", meshes, meshes == 1 ? "" : "es");
+			note += fmt::format("\nWaiting for {}", waiting);
+		}
+		const std::string missing = PathTracing::DescribeMissing(path.Missing);
+		if (showNormal)
+			return missing.empty() ? note : fmt::format("{}\nThe path-traced one lacks: {}", note, missing);
+		if (missing.empty())
+			return note + "\nAn early version of this view";
+		return fmt::format("{}\nNot shown yet: {}\nAn early version: a later Strata shows more of these, more samples do not", note, missing);
 	}
 
 	std::string GetLightingLegendNote(ViewportDebugView view, const std::optional<LightingViewStats>& stats)
