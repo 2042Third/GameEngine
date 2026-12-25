@@ -262,7 +262,8 @@ namespace Strata
 						one ? "its box" : "each box"));
 					break;
 				case NavDoorState::Blocked:
-					warnings.push_back(fmt::format("Something static stands in the {} of the {} {} and was baked as a wall: move it, or give it a Rigid Body that is not static",
+					warnings.push_back(fmt::format("Something static stands in the {} of the {} {} and was baked as a wall: move it, or give it a Rigid Body that is "
+						"not static; if it is the door's own, make the box as large as it (Fit)",
 						one ? "doorway" : "doorways", doorWord, list));
 					break;
 				case NavDoorState::OtherHeight:
