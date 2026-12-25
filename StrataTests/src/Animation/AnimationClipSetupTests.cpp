@@ -18,6 +18,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -217,6 +218,59 @@ TEST_SUITE("Animation.ClipSetup")
 		CHECK(footsteps.Events[1].ID == AnimationClip::c_FootstepEvent);
 	}
 
+	TEST_CASE("Measured tracks are kept in documents of version 2, and follow the steps their clip carries when it is bound")
+	{
+		const ClipFacts before { { { 0.1f, FootPhase::LeftFootDown }, { 0.6f, FootPhase::RightFootDown } }, glm::vec2(0.0f, 1.0f) };
+		const ClipFacts after { { { 0.3f, FootPhase::LeftFootDown }, { 0.5f, FootPhase::RightFootPassing }, { 0.8f, FootPhase::RightFootDown } }, glm::vec2(0.0f, 1.0f) };
+		AnimationClipSetupData data;
+		data.Clip = c_SourceClip;
+		for (AnimationEventTrack& track : AnimationClip::MakeFeetTracks(before, 1.0f))
+		{
+			track.Measured = true;
+			data.Tracks.push_back(std::move(track));
+		}
+		AnimationEventTrack sounds;
+		sounds.Name = "Sounds";
+		sounds.Events.push_back(AnimationClipEvent { .StartTime = 0.2f, .ID = "Creak" });
+		data.Tracks.push_back(sounds);
+
+		const nlohmann::json document = ToDocument(data);
+		CHECK(document["Strata"]["Version"] == 2);
+		std::string error;
+		const Ref<AnimationClipSetup> loaded = AnimationClipSetup::FromJson(document, &error);
+		REQUIRE_MESSAGE(loaded, error);
+		CHECK(loaded->GetData() == data);
+		CHECK(loaded->GetTracks()[0].Measured);
+		CHECK_FALSE(loaded->GetTracks()[2].Measured);
+
+		// A clip that carries no steps leaves the events as they were stored.
+		const Ref<AnimationClip> clip = CreateWaveClip(1.0f);
+		CHECK(AnimationClipSetup::Bind(*loaded, clip)->GetData() == data);
+		// One that does gives them: the setup's own events beside them stay.
+		REQUIRE(clip->SetFacts(after));
+		const Ref<const AnimationClipSetup> bound = AnimationClipSetup::Bind(*loaded, clip);
+		REQUIRE(bound);
+		const std::array<AnimationEventTrack, 2> made = AnimationClip::MakeFeetTracks(after, clip->GetDuration());
+		CHECK(bound->GetTracks()[0].Events == made[0].Events);
+		CHECK(bound->GetTracks()[1].Events == made[1].Events);
+		CHECK(bound->GetTracks()[2] == sounds);
+		CHECK(bound->GetSyncTrack().GetEventCount() == 3);
+		CHECK(Sample(*bound, 0.25f, 0.1f) == Names { "LeftFootDown", "Footstep" });
+		// Once somebody changed them they are theirs.
+		data.Tracks[0].Measured = false;
+		data.Tracks[1].Measured = false;
+		CHECK(AnimationClipSetup::Bind(*AnimationClipSetup::Create(data), clip)->GetData() == data);
+		CHECK(ToDocument(data)["Strata"]["Version"] == 1);
+
+		// Only what feet make is measured.
+		data.Tracks[2].Measured = true;
+		CHECK(AnimationClipSetup::Validate(data));
+		data.Tracks[2].Kind = AnimationEventTrackKind::Duration;
+		data.Tracks[2].Events[0].Duration = 0.1f;
+		CHECK_FALSE(AnimationClipSetup::Validate(data, &error));
+		CHECK_MESSAGE(error.find("are measured") != std::string::npos, error);
+	}
+
 	TEST_CASE("Clip setup documents round-trip every track type, kind and option, with events sorted by start")
 	{
 		const AnimationClipSetupData data = MakeWalkSetup();
@@ -360,9 +414,9 @@ TEST_SUITE("Animation.ClipSetup")
 		// Documents: the header, the version and the content object.
 		nlohmann::json document = { { "Strata", { { "Format", "AnimationClipSetup" }, { "Version", 1 } } }, { "AnimationClipSetup", valid } };
 		CHECK(AnimationClipSetup::FromJson(document, &error));
-		document["Strata"]["Version"] = 2;
+		document["Strata"]["Version"] = 3;
 		CHECK_FALSE(AnimationClipSetup::FromJson(document, &error));
-		CHECK(error.find("Unsupported animation clip setup version 2") != std::string::npos);
+		CHECK(error.find("Unsupported animation clip setup version 3") != std::string::npos);
 		document["Strata"]["Format"] = "AnimationController";
 		CHECK_FALSE(AnimationClipSetup::FromJson(document, &error));
 		document = { { "Strata", { { "Format", "AnimationClipSetup" }, { "Version", 1 } } } };

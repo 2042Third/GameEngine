@@ -729,6 +729,41 @@ TEST_SUITE("Editor.UI.ClipTimeline")
 		CHECK_FALSE(UI::ItemProbe::Find("ClipTimeline.Details.Name").has_value());
 	}
 
+	TEST_CASE("A measured track says that it follows its clip, until one of its events is dragged")
+	{
+		TimelineEditor timeline("ClipTimelineMeasured");
+		const AssetHandle model = timeline.Editor.Context().GetAssetManager()->FindAssetByPath("Models/Strider.gltf");
+		REQUIRE(model.IsValid());
+		const nlohmann::json created = timeline.Editor.Run("clip.create", { { "path", "Animations/Walk.stclip" }, { "source", UUIDToJson(DeriveSubAssetHandle(model, "Animation/Walk")) } });
+		const AssetHandle setup = UUIDFromJson(created["asset"]).value();
+		timeline.Editor.Context().SetInspectedAsset(setup);
+		timeline.Editor.Layer->GetPanels().Focus(EditorPanels::c_ClipTimeline);
+		REQUIRE(timeline.Editor.FramesUntil([]() { return UI::ItemProbe::Find("ClipTimeline.Item.1.0").has_value() && !UI::ItemProbe::Find("ClipTimeline.Item.2.0").has_value(); }));
+		timeline.Editor.Frames(2);
+		REQUIRE(timeline.Editor.Click("ClipTimeline.Header.1"));
+		timeline.Editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("ClipTimeline.Details.Measured").has_value());
+
+		const float start = timeline.Loaded(setup).Tracks[1].Events[0].StartTime;
+		const ImVec2 from = timeline.Probe("ClipTimeline.Item.1.0").GetCenter();
+		const float distance = 3.0f * timeline.Timeline().GetFrameLength() * timeline.Timeline().GetPixelsPerSecond();
+		timeline.Drag(from, ImVec2(from.x + distance, from.y), false);
+		// What plays is the drag, not the clip's steps.
+		CHECK(timeline.Loaded(setup).Tracks[1].Events[0].StartTime > start);
+		CHECK_FALSE(timeline.Loaded(setup).Tracks[1].Measured);
+		timeline.Editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		timeline.Editor.Frames(2);
+		CHECK_FALSE(timeline.Loaded(setup).Tracks[1].Measured);
+		CHECK(timeline.Loaded(setup).Tracks[0].Measured);
+		REQUIRE(timeline.Editor.Click("ClipTimeline.Header.1"));
+		timeline.Editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("ClipTimeline.Details.Measured").has_value());
+		timeline.Editor.Run("edit.undo");
+		timeline.Editor.Frames(2);
+		CHECK(timeline.Loaded(setup).Tracks[1].Measured);
+		CHECK(timeline.Loaded(setup).Tracks[1].Events[0].StartTime == start);
+	}
+
 	TEST_CASE("Shift and the wheel pan a zoomed timeline, and the view stays within the clip")
 	{
 		TimelineEditor timeline("ClipTimelinePan");

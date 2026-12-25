@@ -3,10 +3,25 @@
 
 #include "Strata/Animation/AnimationClip.h"
 
+#include <algorithm>
+#include <array>
+
 // The clip source half of AnimationClipSetup: its bound form and event sampling (the document half is in
 // AnimationClipSetup.cpp).
 namespace Strata
 {
+
+	void AnimationClipSetup::FollowClip(AnimationClipSetupData& data, const ClipFacts& facts, float duration)
+	{
+		if (std::none_of(data.Tracks.begin(), data.Tracks.end(), [](const AnimationEventTrack& track) { return track.Measured; }))
+			return;
+		const std::array<AnimationEventTrack, 2> made = AnimationClip::MakeFeetTracks(facts, duration);
+		for (AnimationEventTrack& track : data.Tracks)
+		{
+			if (track.Measured)
+				track.Events = made[track.Type == AnimationEventType::Foot ? 0 : 1].Events;
+		}
+	}
 
 	Ref<const AnimationClipSetup> AnimationClipSetup::Bind(const AnimationClipSetup& setup, Ref<const AnimationClip> clip)
 	{
@@ -19,6 +34,8 @@ namespace Strata
 		bound->Handle = setup.Handle;
 		bound->m_Data = setup.m_Data;
 		bound->m_Clip = std::move(clip);
+		if (const ClipFacts* facts = bound->m_Clip->GetFacts())
+			FollowClip(bound->m_Data, *facts, bound->m_Clip->GetDuration());
 		bound->m_Events = AnimationClipEventList(bound->m_Data.Tracks, bound->m_Clip->GetDuration());
 		return bound;
 	}

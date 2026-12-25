@@ -10,6 +10,7 @@
 
 #include <Strata/Animation/AnimationClip.h>
 #include <Strata/Animation/AnimationClipSetup.h>
+#include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Asset/GltfImporter.h>
@@ -22,6 +23,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 // The clip.* commands: animation clip setups (".stclip"), the events, sync track, looping and root motion of an imported
 // clip that animation graphs play. Every edit is one undo step (ClipSetupEdit::SetData), and the clip timeline makes its
@@ -241,6 +243,41 @@ namespace Strata
 
 	}
 
+	namespace
+	{
+
+		// Whether two joints can be a skeleton's feet; else why not, with those that reach the ground at rest.
+		bool CheckFeet(const Skeleton& skeleton, const std::string& left, const std::string& right, std::string& outError)
+		{
+			for (const std::string& name : { left, right })
+			{
+				if (skeleton.FindJoint(name) != c_NoJoint)
+					continue;
+				constexpr float c_NearGround = 0.15f; // Of the figure's height
+				constexpr size_t c_MaxNamed = 16;
+				std::vector<glm::mat4> rest(skeleton.GetJointCount());
+				skeleton.ComputeModelTransforms(skeleton.GetRestPose(), rest);
+				const auto [lowest, highest] = std::minmax_element(rest.begin(), rest.end(), [](const glm::mat4& a, const glm::mat4& b) { return a[3].y < b[3].y; });
+				const float ground = (*lowest)[3].y + ((*highest)[3].y - (*lowest)[3].y) * c_NearGround;
+				std::string grounded;
+				size_t named = 0;
+				for (size_t joint = 0; joint < rest.size() && named < c_MaxNamed; joint++)
+				{
+					if (rest[joint][3].y > ground)
+						continue;
+					grounded += (grounded.empty() ? "" : ", ") + skeleton.GetJointNames()[joint];
+					named++;
+				}
+				outError = fmt::format("The model has no joint '{}'. Its joints near the ground at rest: {}", name, grounded);
+				return false;
+			}
+			// The rule is the skeleton's own, on a copy.
+			const Ref<Skeleton> copy = Skeleton::Create(skeleton.GetJointNames(), skeleton.GetParents(), skeleton.GetRestPose(), skeleton.GetRootMotionJoint(), &outError);
+			return copy && copy->SetFeet(copy->FindJoint(left), copy->FindJoint(right), &outError);
+		}
+
+	}
+
 	void RegisterClipCommands(EditorCommandRegistry& registry)
 	{
 		registry.Register({ "clip.create",
@@ -248,8 +285,10 @@ namespace Strata
 			"Transition markers; moments or spans, in seconds of the clip), the track whose events make its sync track (which keeps blended clips in "
 			"phase), and whether animation graphs may loop it and sample its root motion. Animation graphs (version 2 controllers) play it through a "
 			"Clip node naming the setup in place of the clip: its ID and Foot events reach scripts' OnAnimationEvent, and FootIK locks feet by its "
-			"Foot phases. Version 1 controllers and an Animator's own Clip play bare clips and never see these events. Returns it as clip.info "
-			"describes it.",
+			"Foot phases. Version 1 controllers and an Animator's own Clip play bare clips and never see these events. Without tracks, a clip whose feet step starts "
+			"with two that are measured: Feet (its sync track) and Footsteps (an event where a foot lands). A track with \"Measured\": true follows the "
+			"clip when it is exported again, as long as the clip carries its steps (clips from Blender, and those of a model with the import setting "
+			"ClipSteps); changing one of its events ends that. Returns it as clip.info describes it.",
 			ObjectSchema({ { "path", StringSchema("Path relative to the asset directory, ending in .stclip, e.g. \"Animations/Walk.stclip\"") },
 				{ "source", AssetSchema("The animation clip it sets up (animation.info lists a model's clips)") },
 				{ "loop", BoolSchema("Whether graphs play it looping (default true)") },
@@ -275,6 +314,9 @@ namespace Strata
 				if (!tracks)
 					return EditorCommandResult::InvalidParameters(fmt::format("Invalid clip setup: {}", error));
 				data.Tracks = std::move(*tracks);
+				// Without tracks it starts with what the clip's feet do.
+				if (!ClipSetupEdit::MeasureTracks(context, data, !arguments.Has("tracks"), &error))
+					return EditorCommandResult::InvalidParameters(error);
 				if (!AnimationClipSetup::Validate(data, &error))
 					return EditorCommandResult::InvalidParameters(fmt::format("Invalid clip setup: {}", error));
 				EditorCommandError kind = EditorCommandError::Failed;
@@ -296,8 +338,8 @@ namespace Strata
 			} });
 
 		registry.Register({ "clip.setEvents",
-			"Replaces all event tracks of an animation clip setup (the tracks given are the setup's tracks afterwards; [] removes them all). One undo "
-			"step; graphs and previews use the new events at once. Returns the setup as clip.info describes it.",
+			"Replaces all event tracks of an animation clip setup (the tracks given are the setup's tracks afterwards; [] removes them all; one with \"Measured\": true and no Events gets what the clip's feet do and follows it). One "
+			"undo step; graphs and previews use the new events at once. Returns the setup as clip.info describes it.",
 			ObjectSchema({ { "clip", AssetSchema("The animation clip setup (.stclip)") }, { "tracks", TracksSchema() } }, { "clip", "tracks" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
@@ -311,6 +353,18 @@ namespace Strata
 				if (!tracks)
 					return EditorCommandResult::InvalidParameters(fmt::format("Invalid clip setup: {}", error));
 				data.Tracks = std::move(*tracks);
+				// "Measured" without events asks for them; with events of its own the track is somebody's (SetData).
+				for (AnimationEventTrack& track : data.Tracks)
+				{
+					if (!track.Measured || !track.Events.empty())
+						continue;
+					AnimationClipSetupData measured;
+					measured.Clip = data.Clip;
+					measured.Tracks = { track };
+					if (!ClipSetupEdit::MeasureTracks(context, measured, false, &error))
+						return EditorCommandResult::InvalidParameters(fmt::format("Track '{}': {}", track.Name, error));
+					track = std::move(measured.Tracks[0]);
+				}
 				AnimationClipSetup::SortEvents(data);
 				return CommitSetup(context, handle, data, "Set events");
 			} });
@@ -337,6 +391,12 @@ namespace Strata
 					data.RootMotion = *rootMotion;
 				if (!arguments.IsValid())
 					return arguments.Fail();
+				// Measured tracks go with the clip; those of a clip without steps keep the events and follow nothing.
+				if (arguments.Has("source") && !ClipSetupEdit::MeasureTracks(context, data, false))
+				{
+					for (AnimationEventTrack& track : data.Tracks)
+						track.Measured = false;
+				}
 				return CommitSetup(context, handle, data, "Set options");
 			} });
 
@@ -778,6 +838,75 @@ namespace Strata
 				value["stored"] = clip && clip->GetFacts() != nullptr;
 				return EditorCommandResult::Ok(std::move(value));
 			}, EditorCommandKind::Query, EditorCommandResults::Content, true });
+
+		registry.Register(MayDefer({ "clip.setBody",
+			"Names the joints that are a model's feet, where their names do not say it (a rig whose joints are called Bone.012): its clips are then measured "
+			"like any other's (clip.analyze), so that walks keep in step, can be used for moving (animgraph.useClip) and be drafted from (clip.derive). "
+			"Legs are found from the feet up. Kept in the model's import settings LeftFoot and RightFoot; the model is imported again in the "
+			"background. Fails, changing nothing, for a joint the model does not have, naming the joints that reach the ground at rest. Two empty names go "
+			"back to finding feet by name. Answers once the clips are imported: {model, leftFoot, rightFoot, clips: [{clip, name, steps, direction and "
+			"groundSpeed, or the reason for no steps}]}.",
+			ObjectSchema({ { "model", AssetSchema("A model with bones") }, { "leftFoot", StringSchema("The joint that is the left foot (a model faces +z, its left "
+				"is +x)") }, { "rightFoot", StringSchema("The joint that is the right foot") } }, { "model", "leftFoot", "rightFoot" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				if (!context.GetAssetManager())
+					return EditorCommandResult::Fail("No project is open (project.open or project.create)");
+				EditorAssetManager& assets = *context.GetAssetManager();
+				CommandArguments arguments(parameters);
+				const AssetHandle model = ResolveAsset(context, arguments, "model", AssetType::Model);
+				const std::string left = arguments.GetString("leftFoot");
+				const std::string right = arguments.GetString("rightFoot");
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				Ref<Skeleton> skeleton;
+				for (const AssetHandle asset : assets.GetImportInfo(model).SubAssets)
+				{
+					if (assets.GetAssetType(asset) == AssetType::Skeleton)
+						skeleton = AssetManager::LoadAssetSync<Skeleton>(asset);
+				}
+				if (!skeleton)
+					return EditorCommandResult::InvalidParameters("Parameter 'model': the model has no bones, or they do not load");
+				std::string error;
+				if (left.empty() != right.empty())
+					return EditorCommandResult::InvalidParameters("Name both feet, or neither to find them by their names");
+				if (!left.empty() && !CheckFeet(*skeleton, left, right, error))
+					return EditorCommandResult::InvalidParameters(error);
+				if (!assets.SetImportSettingsInBackground(model, { { "LeftFoot", left }, { "RightFoot", right } }, &error))
+					return EditorCommandResult::Fail(error);
+				const std::weak_ptr<AssetManagerBase> started = assets.weak_from_this();
+				return EditorCommandResult::Defer([started, model, left, right](EditorContext& context) -> std::optional<EditorCommandResult>
+				{
+					const Ref<AssetManagerBase> manager = started.lock();
+					const EditorAssetManager* current = context.GetAssetManager();
+					if (!manager || manager.get() != current)
+						return EditorCommandResult::Fail("The project was closed before the import finished");
+					if (current->IsImportPending(model))
+						return std::nullopt;
+					const AssetImportInfo info = current->GetImportInfo(model);
+					if (!current->GetMetadata(model) || !info.Error.empty())
+						return EditorCommandResult::Fail(info.Error.empty() ? std::string("The model was deleted before its import finished") : fmt::format("Import failed: {}", info.Error));
+					nlohmann::json clips = nlohmann::json::array();
+					for (const AssetHandle clip : info.SubAssets)
+					{
+						const std::optional<ClipMotion> motion = current->GetAssetType(clip) == AssetType::AnimationClip ? ClipMotion::Measure(*current, clip) : std::nullopt;
+						if (!motion)
+							continue;
+						nlohmann::json item = { { "clip", UUIDToJson(clip) }, { "name", motion->Name }, { "steps", motion->Facts != nullptr } };
+						if (motion->Facts)
+						{
+							item["direction"] = ClipMotion::DescribeDirection(motion->Facts->GroundVelocity);
+							item["groundSpeed"] = motion->Facts->GetGroundSpeed();
+						}
+						else
+						{
+							item["reason"] = motion->Reason;
+						}
+						clips.push_back(std::move(item));
+					}
+					return EditorCommandResult::Ok({ { "model", UUIDToJson(model) }, { "leftFoot", left }, { "rightFoot", right }, { "clips", std::move(clips) } });
+				});
+			} }));
 
 		registry.Register({ "clip.info",
 			"Describes an animation clip setup: its content (source clip, loop, rootMotion, tracks with their events in seconds), the source clip's "

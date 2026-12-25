@@ -479,6 +479,11 @@ TEST_SUITE("Asset.ModelClips")
 		const std::optional<std::vector<uint8_t>> robotBytes = FileSystem::ReadBytes(sample / "Assets" / "Models" / "Robot" / "RobotExpressive.glb");
 		REQUIRE(robotBytes);
 		REQUIRE(FileSystem::WriteBytes(model, *robotBytes));
+		// It comes with the .meta of a project from before there was the setting Clip Steps.
+		const std::optional<nlohmann::json> meta = JsonUtils::Parse(FileSystem::ReadText(sample / "Assets" / "Models" / "Robot" / "RobotExpressive.glb.meta").value_or(std::string()));
+		REQUIRE(meta);
+		REQUIRE_FALSE((*meta)["ImportSettings"].contains("ClipSteps"));
+		REQUIRE(FileSystem::WriteText(FileSystem::FromUTF8(FileSystem::ToUTF8(model) + ".meta"), JsonUtils::Dump(*meta)));
 
 		// Beside the model: its walk as if it came from Blender, and the mirror images of its walk, its run and its wave.
 		ModelClipFile file;
@@ -587,6 +592,74 @@ TEST_SUITE("Asset.ModelClips")
 		CHECK(*again->GetFacts() == *analysis.Analyze(*loadClip("Walking")));
 		CHECK(again->GetSyncTrack().GetEventCount() == 4);
 		CHECK(loadClip("Wave Mirrored")->GetFacts() == nullptr);
+	}
+
+	TEST_CASE("Clip Steps gives the robot's own walk and run their steps and leaves its 12 other clips alone; new files have it on")
+	{
+		ScopedJobSystem jobs;
+		std::string error;
+		const std::filesystem::path sample = Tests::CopySampleProject("ThirdPerson", &error);
+		REQUIRE_MESSAGE(!sample.empty(), error);
+		const std::optional<std::vector<uint8_t>> robotBytes = FileSystem::ReadBytes(sample / "Assets" / "Models" / "Robot" / "RobotExpressive.glb");
+		REQUIRE(robotBytes);
+		const std::filesystem::path root = Tests::CreateTemporaryDirectory("ModelClipOwnSteps");
+		EditorAssetManagerSpecification specification;
+		specification.AssetDirectory = root / "Assets";
+		specification.CacheDirectory = root / "Cache";
+		specification.WatchFiles = false;
+		// A new file, without a .meta.
+		REQUIRE(FileSystem::WriteBytes(specification.AssetDirectory / "Robot.glb", *robotBytes));
+		const Ref<EditorAssetManager> manager = CreateRef<EditorAssetManager>(specification);
+		manager->Scan();
+		const AssetHandle robot = manager->FindAssetByPath("Robot.glb");
+		REQUIRE(robot.IsValid());
+		const auto listSteps = [&]()
+		{
+			std::string stepping;
+			size_t others = 0;
+			for (AssetHandle handle : manager->GetImportInfo(robot).SubAssets)
+			{
+				const std::optional<AssetMetadata> metadata = manager->GetMetadata(handle);
+				if (!metadata || metadata->Type != AssetType::AnimationClip)
+					continue;
+				const Ref<AnimationClip> clip = std::dynamic_pointer_cast<AnimationClip>(manager->LoadAssetSync(handle));
+				REQUIRE(clip);
+				if (clip->GetFacts())
+					stepping += (stepping.empty() ? "" : " ") + metadata->Name;
+				else
+					others++;
+			}
+			return fmt::format("{}, {} others", stepping, others);
+		};
+		CHECK(manager->GetImportSettings(robot)["ClipSteps"] == true);
+		CHECK(listSteps() == "Running Walking, 12 others");
+		REQUIRE_MESSAGE(manager->SetImportSettings(robot, { { "ClipSteps", false } }, &error), error);
+		CHECK(listSteps() == ", 14 others");
+		// The setting is the file's own from then on, whatever a new one would get.
+		REQUIRE(manager->ReimportAsset(robot));
+		CHECK(manager->GetImportSettings(robot)["ClipSteps"] == false);
+	}
+
+	TEST_CASE("Feet the settings name are the skeleton's, and names the model does not have say so")
+	{
+		ScopedJobSystem jobs;
+		ArmProject project("ModelClipFeet");
+		const auto getFeet = [&]() { return project.Load<Skeleton>("Skeleton")->GetFeet(); };
+		CHECK(getFeet()[0] == c_NoJoint);
+		project.QueueRefresh({ { "LeftFoot", "Elbow" }, { "RightFoot", "Ankle" } });
+		project.Manager->WaitForImports();
+		project.Settle();
+		CHECK(project.HasWarning("the model has no joint 'Ankle'"));
+		CHECK(getFeet()[0] == c_NoJoint);
+		// Two joints of one chain are no two feet.
+		project.QueueRefresh({ { "LeftFoot", "Elbow" }, { "RightFoot", "Shoulder" } });
+		project.Manager->WaitForImports();
+		project.Settle();
+		CHECK(project.HasWarning("hangs from the other one"));
+		project.QueueRefresh({ { "LeftFoot", "" }, { "RightFoot", "" } });
+		project.Manager->WaitForImports();
+		project.Settle();
+		CHECK_FALSE(project.HasWarning("Left Foot"));
 	}
 
 	TEST_CASE("The robot's walk is drafted to its sides and back, and its drafts follow the walk like mirrored clips")

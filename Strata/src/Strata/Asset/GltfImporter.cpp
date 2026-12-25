@@ -89,6 +89,9 @@ namespace Strata
 			bool BaseColorFactorsAreSRGB = false; // The file's base color factors hold sRGB-encoded values: converted to linear
 			bool ImportCameras = true;
 			bool ImportLights = true;
+			bool ClipSteps = false;      // The model's own clips carry what their feet do, as those from Blender always do
+			std::string LeftFoot;        // The joints that are the feet; empty: found by their names
+			std::string RightFoot;
 			bool KeepPartNumbers = true; // Known parts of a file whose order changed keep their numbers (PartNumbers)
 			uint32_t MaxTextureSize = 0;
 			TextureCompression Compression = TextureCompression::Auto; // Of the model's textures
@@ -135,6 +138,9 @@ namespace Strata
 			settings.ImportCameras = JsonUtils::GetBool(json, "ImportCameras", settings.ImportCameras);
 			settings.ImportLights = JsonUtils::GetBool(json, "ImportLights", settings.ImportLights);
 			settings.KeepPartNumbers = JsonUtils::GetBool(json, "KeepPartNumbers", settings.KeepPartNumbers);
+			settings.ClipSteps = JsonUtils::GetBool(json, "ClipSteps", settings.ClipSteps);
+			settings.LeftFoot = JsonUtils::GetString(json, "LeftFoot");
+			settings.RightFoot = JsonUtils::GetString(json, "RightFoot");
 			settings.MaxTextureSize = static_cast<uint32_t>(std::min<uint64_t>(JsonUtils::GetUInt(json, "MaxTextureSize", 0), TextureImporter::c_MaxImageDimension));
 			if (const nlohmann::json* compression = JsonUtils::Find(json, "TextureCompression"))
 			{
@@ -1525,6 +1531,7 @@ namespace Strata
 					m_JointRestModel.clear();
 					return;
 				}
+				NameFeet(*skeleton);
 				ImportedSubAsset subAsset;
 				subAsset.Key = "Skeleton";
 				subAsset.Name = "Skeleton";
@@ -2274,14 +2281,28 @@ namespace Strata
 				}
 			}
 
-			// Stores in the clips that are not the model's own what their feet do (ClipAnalysis), so that they keep step with others.
-			// The model's own stay as they are: a game that plays them would hear footsteps it never had.
+			// The feet that the settings name.
+			void NameFeet(Skeleton& skeleton)
+			{
+				if (m_Settings.LeftFoot.empty() && m_Settings.RightFoot.empty())
+					return;
+				const JointIndex left = skeleton.FindJoint(m_Settings.LeftFoot);
+				const JointIndex right = skeleton.FindJoint(m_Settings.RightFoot);
+				std::string error;
+				if (left == c_NoJoint || right == c_NoJoint)
+					error = fmt::format("the model has no joint '{}'", left == c_NoJoint ? m_Settings.LeftFoot : m_Settings.RightFoot);
+				if (!error.empty() || !skeleton.SetFeet(left, right, &error))
+					Warn(fmt::format("The settings Left Foot and Right Foot are not used ({}): feet are found by their names", error));
+			}
+
+			// Stores in the clips what their feet do (ClipAnalysis), so that they keep step with others. The model's own only with Clip
+			// Steps, which files imported before there was the setting have off: a game that plays them would hear footsteps it never had.
 			void MeasureClips(std::vector<ImportedClip>& clips)
 			{
 				std::optional<ClipAnalysis> analysis;
 				for (ImportedClip& clip : clips)
 				{
-					if (!clip.Clip || clip.Origin == ModelClipOrigin::Model)
+					if (!clip.Clip || (clip.Origin == ModelClipOrigin::Model && !m_Settings.ClipSteps))
 						continue;
 					if (!analysis)
 						analysis.emplace(*m_Skeleton);
@@ -2757,12 +2778,22 @@ namespace Strata
 			{ "ImportCameras", true },
 			{ "ImportLights", true },
 			{ "KeepPartNumbers", true },
+			{ "ClipSteps", false },
+			{ "LeftFoot", "" },
+			{ "RightFoot", "" },
 			{ "MaxTextureSize", 0 },
 			{ "TextureCompression", TextureCompressionToString(TextureCompression::Auto) },
 			{ "TextureQuality", TextureQualityToString(TextureQuality::High) },
 			{ "IncludeNodes", "" },
 			{ "ExcludeNodes", "" }
 		};
+	}
+
+	nlohmann::json GltfImporter::GetNewFileSettings(const std::filesystem::path& sourcePath) const
+	{
+		nlohmann::json settings = GetDefaultSettings(sourcePath);
+		settings["ClipSteps"] = true;
+		return settings;
 	}
 
 	std::string GltfImporter::GetInactiveReason(std::string_view setting, const nlohmann::json& settings) const
@@ -2818,6 +2849,15 @@ namespace Strata
 			.String("ExcludeNodes", "").DisplayName("Exclude Nodes")
 				.Tooltip("Leave these nodes out, with everything under them (e.g. a character's spare weapons): node names separated by "
 					"commas, * for any run of characters and ? for one, in either case. Meshes only they draw are not imported")
+			.Bool("ClipSteps", defaults.ClipSteps)
+				.Tooltip("The model's walks and runs carry when each foot lands: animation graphs keep them in step with other clips, and scripts hear a "
+					"Footstep event there. On for new files; a model imported before 0.11.0 has it off, so that its games hear nothing new. Clips "
+					"from Blender always carry it")
+			.String("LeftFoot", "")
+				.Tooltip("The joint that is the left foot, where the joints' names do not say it (clip.setBody lists and checks them). Empty: found by "
+					"the names")
+			.String("RightFoot", "")
+				.Tooltip("The joint that is the right foot; see Left Foot")
 			.Bool("KeepPartNumbers", defaults.KeepPartNumbers).DisplayName("Keep Parts in Place")
 				.Tooltip("When the file is exported again and lists its meshes, materials and nodes in another order, as Blender may write them, "
 					"find each by its name: what scenes and prefabs use stays the same part. Off takes the order of the file as it is now");

@@ -31,7 +31,7 @@ namespace Strata
 	public:
 		explicit ClipAnalysis(const Skeleton& skeleton);
 
-		// The feet: the joints named "foot" (else "ankle") with a left and a right one; the shortest such name.
+		// The feet: those somebody named (Skeleton::GetFeet), else the joints named "foot" (else "ankle") with a left and a right one; the shortest such name.
 		bool HasFeet() const { return m_Feet[0] != c_NoJoint; }
 		JointIndex GetLeftFoot() const { return m_Feet[0]; }
 		JointIndex GetRightFoot() const { return m_Feet[1]; }
