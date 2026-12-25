@@ -243,6 +243,7 @@ namespace Strata
 				specification.ScriptBuild = *options.ScriptBuild;
 			specification.ToolchainEnvironment = options.ToolchainEnvironment;
 			specification.Blenders = options.Blenders;
+			specification.ManualDirectory = options.ManualDirectory;
 			return specification;
 		}
 

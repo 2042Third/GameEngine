@@ -98,6 +98,8 @@ namespace Strata
 		std::function<Scope<ScriptToolchainEnvironment>()> ToolchainEnvironment;
 		// Where Blenders are looked for (EditorContextSpecification::Blenders); null: on this machine.
 		Ref<const BlenderMachine> Blenders;
+		// The Manual's pages (EditorContextSpecification::ManualDirectory); empty: next to the executable.
+		std::filesystem::path ManualDirectory;
 	};
 
 	// Built-in panel ids (EditorPanelRegistry).
@@ -246,8 +248,8 @@ namespace Strata
 		// Docks the panels into the default arrangement (first run, a saved layout of another version, View > Reset Layout).
 		void BuildDefaultLayout(unsigned int dockspaceId);
 		void DrawMenuBar();
-		// File > Open Recent: the recent projects (RecentProjects) the launcher lists.
 		void DrawHelpMenu();
+		// File > Open Recent: the recent projects (RecentProjects) the launcher lists.
 		void DrawRecentMenu();
 		void DrawSampleMenu();
 		void DrawToolbar();

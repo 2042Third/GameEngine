@@ -64,4 +64,16 @@ TEST_SUITE("Editor.UI.Manual")
 		REQUIRE(editor.Click("Menu.Help.Manual"));
 		CHECK(HasLogged("No browser opened the Manual: open "));
 	}
+
+	TEST_CASE("An installation without the Manual says where it belongs, and opens nothing")
+	{
+		EditorOptions options;
+		options.ManualDirectory = CreateTemporaryDirectory("NoManual");
+		HarnessEditor editor({}, options);
+		editor.Frames(3);
+		REQUIRE(editor.Click("Menu.Help"));
+		REQUIRE(editor.Click("Menu.Help.Manual"));
+		CHECK(HasLogged("The Manual is not where it belongs"));
+		CHECK(editor.Host->OpenedFiles.empty());
+	}
 }
