@@ -7731,7 +7731,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   first frame, after a camera cut, with a render scene that is neither the previous one nor a clone of it (entering Play
   keeps it), after a resize, after a device frame (`Renderer::GetFrameNumber`, advanced by `Renderer::BeginFrame`) in
   which the renderer did not render (hidden views), and after `SceneRenderer::ResetHistory` (`GameRenderer` calls it
-  where it calls `ResetExposureAdaptation`). It is counted in frames, never in time: slow frames never reset it. Tests
+  where it calls `ResetExposureAdaptation`, and the editor's `ViewportRenderer` when the running game switches its scene, as
+  the exported game does; entering Play keeps both). It is counted in frames, never in time: slow frames never reset it. Tests
   may render many frames back to back without device frames: the renderer waits for its own oldest frames before its
   frame constants' versions run out (`SceneRenderer::ReserveFrameConstantVersions`; Architecture rules, NVRHI pitfalls).
 - With TAA, the Checkerboard screen-space reflections turn their per-pixel noise by the golden ratio's fraction of a turn

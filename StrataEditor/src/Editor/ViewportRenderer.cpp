@@ -454,8 +454,10 @@ namespace Strata
 		// Another edited scene than the last one shown (a scene opened, prefab edit mode entered or left, play stopped) is
 		// metered from its own frames at once, as a camera cut is, rather than adapted from the previous scene's brightness over
 		// seconds (a prefab under the preview's few lux after a scene under a real sun's hundred thousand would show black), and
-		// its history starts again. Play goes on from the edited scene's exposure: its running copy shows the same scene.
-		if (!view.OverlayOnly && !context.IsPlaying() && m_RenderedScene.lock() != scene)
+		// its history starts again. Play goes on from the edited scene's exposure: its running copy shows the same scene. A scene
+		// the running game then switches to (Game::LoadScene, a restart) starts anew, as in the exported game (GameRenderer).
+		const bool sameGame = context.IsPlaying() && m_RenderStamp.PlaySession == context.GetPlaySession();
+		if (m_RenderedScene.lock() != scene && (!context.IsPlaying() || sameGame))
 		{
 			m_Renderer->ResetExposureAdaptation();
 			m_Renderer->ResetHistory();
