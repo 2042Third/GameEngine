@@ -194,6 +194,7 @@ namespace Strata
 
 	bool PipelineCache::PrepareGraphicsPipeline(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo)
 	{
+		m_PrepareRequests++;
 		if (const GraphicsEntry* entry = FindGraphics(desc, framebufferInfo))
 			return entry->Job.IsComplete();
 		GraphicsEntry entry { desc, framebufferInfo, CreateRef<nvrhi::GraphicsPipelineHandle>(), {} };

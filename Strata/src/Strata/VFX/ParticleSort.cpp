@@ -1,9 +1,9 @@
 // Derived from FidelityFX Parallel Sort (MIT, 0c539948): ffx-parallelsort/FFX_ParallelSort.h
 #include "stpch.h"
-#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/VFX/ParticleSort.h"
 
 #include "Strata/Core/Log.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/ShaderLibrary.h"
 

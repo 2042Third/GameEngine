@@ -2,15 +2,53 @@
 
 #include "Strata/Renderer/PipelineCache.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
+
+namespace
+{
+
+	// Objects told apart by their addresses, as the cache tells the device's.
+	class FakeShader final : public nvrhi::RefCounter<nvrhi::IShader>
+	{
+	public:
+		const nvrhi::ShaderDesc& getDesc() const override { return m_Desc; }
+		void getBytecode(const void** bytecode, size_t* size) const override
+		{
+			*bytecode = nullptr;
+			*size = 0;
+		}
+	private:
+		nvrhi::ShaderDesc m_Desc;
+	};
+
+	class FakeInputLayout final : public nvrhi::RefCounter<nvrhi::IInputLayout>
+	{
+	public:
+		uint32_t getNumAttributes() const override { return 0; }
+		const nvrhi::VertexAttributeDesc* getAttributeDesc(uint32_t) const override { return nullptr; }
+	};
+
+	class FakeBindingLayout final : public nvrhi::RefCounter<nvrhi::IBindingLayout>
+	{
+	public:
+		const nvrhi::BindingLayoutDesc* getDesc() const override { return nullptr; }
+		const nvrhi::BindlessLayoutDesc* getBindlessDesc() const override { return nullptr; }
+	};
+
+}
 
 TEST_SUITE("Renderer.PipelineCache")
 {
 	TEST_CASE("Pipelines that differ in one state are not the same")
 	{
+		const nvrhi::ShaderHandle shader = nvrhi::ShaderHandle::Create(new FakeShader());
+		const nvrhi::InputLayoutHandle inputLayout = nvrhi::InputLayoutHandle::Create(new FakeInputLayout());
 		const nvrhi::GraphicsPipelineDesc base;
 		CHECK(PipelineCache::IsSame(base, nvrhi::GraphicsPipelineDesc()));
 		// A field the comparison misses would hand a pass the pipeline of another one.
@@ -49,7 +87,17 @@ TEST_SUITE("Renderer.PipelineCache")
 			[](nvrhi::GraphicsPipelineDesc& desc) { desc.renderState.blendState.alphaToCoverageEnable = true; },
 			[](nvrhi::GraphicsPipelineDesc& desc) { desc.renderState.singlePassStereo.enabled = true; },
 			[](nvrhi::GraphicsPipelineDesc& desc) { desc.shadingRateState.enabled = true; },
+			[](nvrhi::GraphicsPipelineDesc& desc) { desc.renderState.depthStencilState.frontFaceStencil.passOp = nvrhi::StencilOp::Zero; },
+			[](nvrhi::GraphicsPipelineDesc& desc) { desc.renderState.depthStencilState.frontFaceStencil.stencilFunc = nvrhi::ComparisonFunc::Never; },
+			[](nvrhi::GraphicsPipelineDesc& desc) { desc.renderState.depthStencilState.backFaceStencil.failOp = nvrhi::StencilOp::Zero; },
+			[](nvrhi::GraphicsPipelineDesc& desc) { desc.renderState.depthStencilState.backFaceStencil.depthFailOp = nvrhi::StencilOp::Zero; },
 			[](nvrhi::GraphicsPipelineDesc& desc) { desc.bindingLayouts.push_back(nullptr); },
+			[&](nvrhi::GraphicsPipelineDesc& desc) { desc.VS = shader; },
+			[&](nvrhi::GraphicsPipelineDesc& desc) { desc.HS = shader; },
+			[&](nvrhi::GraphicsPipelineDesc& desc) { desc.DS = shader; },
+			[&](nvrhi::GraphicsPipelineDesc& desc) { desc.GS = shader; },
+			[&](nvrhi::GraphicsPipelineDesc& desc) { desc.PS = shader; },
+			[&](nvrhi::GraphicsPipelineDesc& desc) { desc.inputLayout = inputLayout; },
 		};
 		for (size_t index = 0; index < changes.size(); index++)
 		{
@@ -59,6 +107,13 @@ TEST_SUITE("Renderer.PipelineCache")
 			CHECK_FALSE(PipelineCache::IsSame(base, changed));
 			CHECK(PipelineCache::IsSame(changed, changed));
 		}
+		// As many layouts, but others.
+		nvrhi::GraphicsPipelineDesc first;
+		first.bindingLayouts = { nvrhi::BindingLayoutHandle::Create(new FakeBindingLayout()), nvrhi::BindingLayoutHandle::Create(new FakeBindingLayout()) };
+		nvrhi::GraphicsPipelineDesc second = first;
+		CHECK(PipelineCache::IsSame(first, second));
+		std::swap(second.bindingLayouts[0], second.bindingLayouts[1]);
+		CHECK_FALSE(PipelineCache::IsSame(first, second));
 	}
 
 	TEST_CASE("Binding layouts that differ in one item are not the same")

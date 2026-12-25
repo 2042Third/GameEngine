@@ -17,8 +17,8 @@ namespace Strata
 	// nothing the first one did. Compiling a forward pipeline takes the driver 5 to 7 ms on the reference machine.
 	//
 	// Binding layouts are shared because NVRHI's validation compares the layouts of a pipeline and of the sets bound with it by
-	// their address. What is made stays until the renderer shuts down: a pipeline is a few tens of kilobytes, and a renderer that
-	// goes is often followed by one that needs the same.
+	// their address. What is made stays until the renderer shuts down, also when its renderer goes: another often follows that needs
+	// the same (a project opened again, a thumbnail, a mirror that comes back).
 	//
 	// Main thread only. PrepareGraphicsPipeline alone compiles on a worker, whose job touches nothing but the device.
 	class PipelineCache
@@ -55,6 +55,8 @@ namespace Strata
 			uint32_t ShaderSpecializations = 0;
 		};
 		const Counts& GetCreatedCounts() const { return m_Created; }
+		// PrepareGraphicsPipeline's calls since the start, whatever answered them: whether something prepared at all.
+		uint64_t GetPrepareRequestCount() const { return m_PrepareRequests; }
 
 		// Whether two pipelines of these descriptions are the same (exposed for tests: a field this misses would hand a pass
 		// another pass's pipeline).
@@ -94,6 +96,7 @@ namespace Strata
 		std::vector<InputLayoutEntry> m_InputLayouts;
 		std::vector<SpecializationEntry> m_Specializations;
 		Counts m_Created;
+		uint64_t m_PrepareRequests = 0;
 	};
 
 }

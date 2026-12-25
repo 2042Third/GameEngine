@@ -1,13 +1,18 @@
 #include <doctest/doctest.h>
 
+#include "Asset/AssetTestUtils.h"
 #include "Renderer/SceneRendererTestUtils.h"
 
+#include "Strata/Core/JobSystem.h"
 #include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/ShaderLibrary.h"
 
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <thread>
+#include <vector>
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -33,6 +38,9 @@ namespace
 		masked.AlphaMode = MaterialAlphaMode::Mask;
 		MaterialProperties blended = UnlitColor(glm::vec4(0.2f, 0.5f, 1.0f, 0.5f));
 		blended.AlphaMode = MaterialAlphaMode::Blend;
+		MaterialProperties glass;
+		glass.Transmission = 0.8f;
+		AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(glass), glm::vec3(0.0f, 1.2f, 0.0f), "Glass");
 		MaterialProperties doubleSided;
 		doubleSided.DoubleSided = true;
 		AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(masked), glm::vec3(-1.5f, 0.0f, 0.0f), "Masked");
@@ -72,6 +80,23 @@ TEST_SUITE("GPU.Renderer.PipelineCache")
 		const nvrhi::GraphicsPipelineHandle pipeline = cache.GetGraphicsPipeline(desc, depth32);
 		REQUIRE(pipeline);
 		CHECK(cache.GetGraphicsPipeline(desc, depth32) == pipeline);
+		// Input layouts by their attributes, and specialized shaders by the shader, the constant and its value.
+		const nvrhi::ShaderHandle vertexShader = Renderer::GetShaderLibrary().Get("PostProcess/Fullscreen.vert");
+		nvrhi::VertexAttributeDesc attribute;
+		attribute.setName("POSITION").setFormat(nvrhi::Format::RGB32_FLOAT).setElementStride(12);
+		const nvrhi::InputLayoutHandle positions = cache.GetInputLayout({ &attribute, 1 }, vertexShader);
+		REQUIRE(positions);
+		CHECK(cache.GetInputLayout({ &attribute, 1 }, vertexShader) == positions);
+		attribute.setElementStride(16);
+		CHECK(cache.GetInputLayout({ &attribute, 1 }, vertexShader) != positions);
+		CHECK(cache.GetCreatedCounts().InputLayouts == 2);
+		const nvrhi::ShaderHandle specialized = cache.GetShaderSpecialization(vertexShader, nvrhi::ShaderSpecialization::UInt32(0, 1));
+		REQUIRE(specialized);
+		CHECK(cache.GetShaderSpecialization(vertexShader, nvrhi::ShaderSpecialization::UInt32(0, 1)) == specialized);
+		CHECK(cache.GetShaderSpecialization(vertexShader, nvrhi::ShaderSpecialization::UInt32(0, 2)) != specialized);
+		CHECK(cache.GetShaderSpecialization(vertexShader, nvrhi::ShaderSpecialization::UInt32(1, 1)) != specialized);
+		CHECK(cache.GetCreatedCounts().ShaderSpecializations == 3);
+
 		// Another framebuffer's formats, and another state, are other pipelines.
 		CHECK(cache.GetGraphicsPipeline(desc, nvrhi::FramebufferInfo().setDepthFormat(nvrhi::Format::D16)) != pipeline);
 		desc.renderState.depthStencilState.setDepthFunc(nvrhi::ComparisonFunc::Always);
@@ -84,6 +109,8 @@ TEST_SUITE("GPU.Renderer.PipelineCache")
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
+		constexpr uint32_t c_Workers = 2;
+		ScopedJobSystem jobs(c_Workers, 1);
 		PipelineCache cache(gpu.GetNvrhiDevice());
 		const nvrhi::GraphicsPipelineDesc desc = DepthOnly();
 		const nvrhi::FramebufferInfo depth32 = nvrhi::FramebufferInfo().setDepthFormat(nvrhi::Format::D32);
@@ -91,21 +118,55 @@ TEST_SUITE("GPU.Renderer.PipelineCache")
 		while (!cache.PrepareGraphicsPipeline(desc, depth32) && std::chrono::steady_clock::now() < deadline)
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		REQUIRE(cache.PrepareGraphicsPipeline(desc, depth32));
-		const nvrhi::GraphicsPipelineHandle pipeline = cache.GetGraphicsPipeline(desc, depth32);
-		CHECK(pipeline);
+		CHECK(cache.GetPrepareRequestCount() >= 2);
+		CHECK(cache.GetGraphicsPipeline(desc, depth32));
 		CHECK(cache.GetCreatedCounts().GraphicsPipelines == 1);
 
-		// One asked for while it is on its way is waited for, not made twice.
+		// While every worker is busy nothing compiles: asking for one leaves the caller alone, however often.
 		nvrhi::GraphicsPipelineDesc other = desc;
 		other.renderState.depthStencilState.setDepthFunc(nvrhi::ComparisonFunc::Always);
-		cache.PrepareGraphicsPipeline(other, depth32);
-		CHECK(cache.GetGraphicsPipeline(other, depth32));
-		CHECK(cache.GetCreatedCounts().GraphicsPipelines == 2);
+		std::atomic<uint32_t> busy = 0;
+		std::atomic<bool> finish = false;
+		std::vector<JobHandle> blockers;
+		for (uint32_t worker = 0; worker < c_Workers; worker++)
+		{
+			blockers.push_back(JobSystem::Submit([&busy, &finish]()
+			{
+				busy++;
+				finish.wait(false);
+			}));
+		}
+		while (busy < c_Workers && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		const bool occupied = busy == c_Workers;
+		CHECK(occupied);
+		if (occupied)
+		{
+			CHECK_FALSE(cache.PrepareGraphicsPipeline(other, depth32));
+			CHECK_FALSE(cache.PrepareGraphicsPipeline(other, depth32));
+			// One asked for while it is on its way is not made twice.
+			CHECK(cache.GetGraphicsPipeline(other, depth32));
+			CHECK(cache.GetCreatedCounts().GraphicsPipelines == 2);
+			CHECK(cache.PrepareGraphicsPipeline(other, depth32));
 
-		// A cache that goes while one is being compiled waits for it.
+			// A cache that goes takes what waits for a worker with it.
+			PipelineCache leaving(gpu.GetNvrhiDevice());
+			CHECK_FALSE(leaving.PrepareGraphicsPipeline(desc, depth32));
+		}
+		finish = true;
+		finish.notify_all();
+		JobSystem::WaitAll(blockers);
+
+		// And one that goes while a worker compiles waits for it; the main thread makes others meanwhile.
 		{
 			PipelineCache leaving(gpu.GetNvrhiDevice());
-			leaving.PrepareGraphicsPipeline(desc, depth32);
+			for (const nvrhi::ComparisonFunc function : { nvrhi::ComparisonFunc::Never, nvrhi::ComparisonFunc::Less, nvrhi::ComparisonFunc::Equal,
+				nvrhi::ComparisonFunc::Greater })
+			{
+				other.renderState.depthStencilState.setDepthFunc(function);
+				leaving.PrepareGraphicsPipeline(other, depth32);
+				CHECK(cache.GetGraphicsPipeline(other, depth32));
+			}
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
