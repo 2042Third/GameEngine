@@ -432,7 +432,9 @@ separated by commas, `*` and `?` as wildcards: the parts imported or left out, w
 lists a model's nodes and previews lists); audio `LoadMode`; fonts and the engine's own files have none). `asset.setImportSettings {"asset", "settings":
 {"MaxSize": 1024}}` changes them and `asset.reimport` imports again; both import in the background (the editor keeps
 running, the asset keeps its previous version until the new one is loaded) and answer when the import is done, failing
-when it failed (`"wait": false` answers at once; `asset.info` says `importing`). Unknown settings, invalid values and
+when it failed (`"wait": false` answers at once; `asset.info` says `importing`). When a model's import warns that the rest
+pose of its bones moved, `asset.reimport` of the unchanged file accepts that pose and the warning goes: only do it when the
+bones were moved on purpose, else put the original file back. Unknown settings, invalid values and
 numbers outside a setting's range (e.g. `MaxSize` above 16384) are rejected with what is accepted, never clamped.
 Textures are block-compressed by default (`"Compression": "Auto"`; the format follows `"Usage"`: `Color`, `NormalMap`,
 `Data` or `HDR`; color and multi-channel data are BC7); `"Quality": "Fast"` imports large color textures several times

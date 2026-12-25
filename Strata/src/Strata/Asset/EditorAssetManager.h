@@ -599,7 +599,9 @@ namespace Strata
 			const AssetImporter* Importer = nullptr;
 			nlohmann::json Settings;
 			bool Force = false; // Import even when the cached import is current (a requested re-import)
-			bool Retried = false; // A forced import that nobody asked for: the last one could not be kept after all
+			// A forced import that is no answer to what the last one said: that one could not be kept after all, or this one replaces one
+			// that was asked for.
+			bool Retried = false;
 			Ref<std::atomic<bool>> StoredUnapplied; // The source's (SourceAsset); null for a scan's, which nothing loaded yet
 		};
 
@@ -669,8 +671,9 @@ namespace Strata
 		void RemoveCacheFilesLater(AssetHandle source, std::vector<AssetHandle> handles);
 		// Queues an import as a background job (JobPriority::Background; hot reload); with force, also when the cached import is
 		// current. An import of the source that is queued or running read an earlier state: it is cancelled (StopImport) and
-		// this one replaces it, forced if either is. Does nothing once the manager is closed.
-		void QueueImport(AssetHandle handle, bool force = false);
+		// this one replaces it, forced if either is. `retried`: it only does over what was stopped (ImportRequest::Retried). Does
+		// nothing once the manager is closed.
+		void QueueImport(AssetHandle handle, bool force = false, bool retried = false);
 		// Submits the job QueueImport made the source's ImportJob.
 		void SubmitImport(const Ref<BackgroundJob>& job, const ImportRequest& request);
 		// Cancels the source's background import, without waiting for it, and forgets it: a queued one never starts, a running

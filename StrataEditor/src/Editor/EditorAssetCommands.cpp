@@ -1307,7 +1307,8 @@ namespace Strata
 		registry.Register(MayDefer({ "asset.reimport",
 			"Imports an asset again from its source file, in the background (the editor keeps running and the asset keeps its previous version until "
 			"the new one is loaded). Returns when the import is done (its settings, warnings) and fails when it failed; wait: false returns at once "
-			"(asset.info tells when it is done).",
+			"(asset.info tells when it is done). For a model whose warning says that the rest pose of its bones moved, and whose file has not changed "
+			"since, this accepts the new pose and the warning goes: put the original file back instead when nobody moved the bones on purpose.",
 			ObjectSchema({ { "asset", AssetSchema("Asset") }, { "wait", BoolSchema("Return when the import is done (default true)") } }, { "asset" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{

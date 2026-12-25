@@ -6,6 +6,7 @@
 #include "Strata/Asset/AssetManager.h"
 #include "Strata/Asset/EditorAssetManager.h"
 #include "Strata/Asset/ImportRecordStore.h"
+#include "Strata/Asset/ModelClipFiles.h"
 #include "Strata/Core/FileSystem.h"
 #include "Strata/Core/JobSystem.h"
 #include "Strata/Core/JsonUtils.h"
@@ -48,18 +49,19 @@ namespace
 		return document;
 	}
 
-	// The arm with its elbow bent in the rest pose. "Wave" turns the elbow, so it plays as before; "Reach" shows the bend.
-	nlohmann::json Bend(nlohmann::json document)
+	// The arm with its elbow bent in the rest pose, by an angle in radians. "Wave" turns the elbow, so it plays as before; "Reach" shows
+	// the bend.
+	nlohmann::json Bend(nlohmann::json document, float angle = 1.0f)
 	{
-		const float half = 0.5f * 1.0f;
+		const float half = 0.5f * angle;
 		document["nodes"][3]["rotation"] = { 0.0f, 0.0f, std::sin(half), std::cos(half) };
 		return document;
 	}
 
 	// Bent, and "Wave" no longer straightens it: every clip shows the bend, as after Blender's guess.
-	nlohmann::json Damage(nlohmann::json document)
+	nlohmann::json Damage(nlohmann::json document, float angle = 1.0f)
 	{
-		document = Bend(std::move(document));
+		document = Bend(std::move(document), angle);
 		if (document.contains("animations"))
 			document["animations"][0]["channels"][0]["target"]["node"] = 4;
 		return document;
@@ -98,6 +100,11 @@ namespace
 		{
 			std::string error;
 			REQUIRE_MESSAGE(Manager->SetImportSettingsInBackground(Model, settings, &error), error);
+			Settle();
+		}
+
+		void Settle()
+		{
 			Manager->WaitForImports();
 			CHECK(Tests::WaitUntil([&]()
 			{
@@ -105,6 +112,14 @@ namespace
 				return !Manager->HasPendingLoads();
 			}, std::chrono::milliseconds(15000)));
 			CHECK(Manager->GetImportInfo(Model).Error.empty());
+		}
+
+		// As the Asset tab's Reimport and asset.reimport ask for it.
+		void Reimport()
+		{
+			std::string error;
+			REQUIRE_MESSAGE(Manager->ReimportAssetInBackground(Model, &error), error);
+			Settle();
 		}
 
 		// The warning after the file was replaced; empty without one.
@@ -150,6 +165,23 @@ TEST_SUITE("Asset.RestPoseCheck")
 		project.Open();
 		CHECK(project.GetWarning() == warning);
 
+		// Working with clips beside the model imports only them, and says it still; so does the next export.
+		const std::filesystem::path companion = project.Root / "Assets" / "Arm.gltf.stkeys";
+		ModelClipFile clips;
+		ModelClip clip;
+		clip.Key = "Wave";
+		clip.Name = "Hello";
+		clip.Origin = ModelClipOrigin::Model;
+		clips.Clips.push_back(clip);
+		REQUIRE(FileSystem::WriteBytes(companion, clips.Serialize()));
+		project.Refresh();
+		REQUIRE(project.Manager->GetMetadata(DeriveSubAssetHandle(project.Model, "Animation/Wave")).value().Name == "Hello");
+		CHECK(project.GetWarning() == warning);
+		CHECK(project.Replace(damaged) == warning);
+		REQUIRE(FileSystem::Remove(companion));
+		project.Refresh();
+		CHECK(project.GetWarning() == warning);
+
 		SUBCASE("The original file is put back")
 		{
 			CHECK(project.Replace(original).empty());
@@ -157,7 +189,14 @@ TEST_SUITE("Asset.RestPoseCheck")
 		}
 		SUBCASE("The person asks for the import of the same file again")
 		{
-			REQUIRE(project.Manager->ReimportAsset(project.Model));
+			SUBCASE("In the background")
+			{
+				project.Reimport();
+			}
+			SUBCASE("At once")
+			{
+				REQUIRE(project.Manager->ReimportAsset(project.Model));
+			}
 			CHECK(project.GetWarning().empty());
 			CHECK(project.Replace(damaged).empty());
 			// Now the straight arm is the other pose.
@@ -165,10 +204,38 @@ TEST_SUITE("Asset.RestPoseCheck")
 		}
 		SUBCASE("A re-import that also finds another file is no answer to the warning")
 		{
-			project.Write(damaged);
-			REQUIRE(project.Manager->ReimportAsset(project.Model));
+			project.Write(again);
+			project.Reimport();
 			CHECK(project.GetWarning() == warning);
 		}
+	}
+
+	TEST_CASE("An import that replaces one that was asked for does not accept the pose in its place")
+	{
+		ScopedJobSystem jobs;
+		const nlohmann::json original = WrittenBy(Tests::CreateSkinnedArmDocument(), "FBX2glTF");
+		ArmProject project("RestPoseReplaced", original);
+		const auto readHash = [&project]() { return JsonUtils::GetString(project.Manager->GetImportRecord(project.Model).value(), "SourceHash"); };
+		const std::string before = readHash();
+		project.Write(WrittenBy(Damage(original), c_Blender));
+		std::string error;
+		REQUIRE_MESSAGE(project.Manager->ReimportAssetInBackground(project.Model, &error), error);
+		// It has stored what it found, and before anyone could see it another change of the files starts the import over.
+		REQUIRE(Tests::WaitUntil([&]() { return readHash() != before; }, std::chrono::milliseconds(15000)));
+		project.Refresh();
+		CHECK(project.GetWarning().find("Guess Original Bind Pose") != std::string::npos);
+	}
+
+	TEST_CASE("A bend counts from two hundredths of the skeleton's size on")
+	{
+		ScopedJobSystem jobs;
+		const nlohmann::json original = WrittenBy(Tests::CreateSkinnedArmDocument(), c_Blender);
+		ArmProject project("RestPoseTolerance", original);
+		// The armature and the shoulder stand at 0, the elbow and the wrist 1 apart. The wrist is 1.25 from the middle of the four, and
+		// sqrt(13 + 12 * cos(angle)) / 4 when the elbow is bent: neighbors, 1 / 1.25 = 0.8 of that apart, are 0.82 apart at 0.452 radians.
+		CHECK(project.Replace(Damage(original, 0.44f)).empty());
+		CHECK(project.Replace(original).empty());
+		CHECK_FALSE(project.Replace(Damage(original, 0.465f)).empty());
 	}
 
 	TEST_CASE("Other changes of the bones do not warn")
@@ -230,7 +297,10 @@ TEST_SUITE("Asset.RestPoseCheck")
 		const nlohmann::json original = WrittenBy(Tests::CreateSkinnedArmDocument(), c_Blender);
 		ArmProject project("RestPoseGarbage", original);
 		const nlohmann::json notes[] = { nullptr, 3, { { "Joints", 1 } }, { { "Joints", { { "Elbow", { 1, 2 } }, { "Wrist", { "a", 0, 0 } } } }, { "Scale", "x" } },
-			{ { "Joints", { { "Elbow", { 0, 0, 0 } }, { "Wrist", { 0, 0, 0 } } } }, { "Scale", 0 } } };
+			{ { "Joints", { { "Elbow", { 0, 0, 0 } }, { "Wrist", { 0, 0, 0 } } } }, { "Scale", 0 } },
+			// The joints as they were, so that the pose is another one, and nothing to compare the clips by.
+			{ { "Joints", { { "Shoulder", { 0, 0, 0 } }, { "Elbow", { 0, 1, 0 } }, { "Wrist", { 0, 2, 0 } } } }, { "Scale", 0 }, { "Generator", c_Blender } },
+			{ { "Joints", { { "Shoulder", { 0, 0, 0 } }, { "Elbow", { 0, 1, 0 } }, { "Wrist", { 0, 2, 0 } } } }, { "Scale", -1 }, { "Generator", c_Blender } } };
 		for (const nlohmann::json& note : notes)
 		{
 			CAPTURE(note.dump());

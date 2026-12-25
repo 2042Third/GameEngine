@@ -2749,7 +2749,7 @@ namespace Strata
 		}
 	}
 
-	void EditorAssetManager::QueueImport(AssetHandle handle, bool force)
+	void EditorAssetManager::QueueImport(AssetHandle handle, bool force, bool retried)
 	{
 		if (m_Closed)
 			return;
@@ -2763,6 +2763,9 @@ namespace Strata
 			// A queued or running import read an earlier state of the file, its settings or its place: this one replaces it
 			// at once, rather than after it (its work would be thrown away).
 			const Ref<BackgroundJob> replaced = StopImport(it->second);
+			// What replaces an import that was asked for writes and reloads everything too, but answers nothing: the other one may have
+			// found a new file, and what it says of that is still to be seen.
+			retried = retried || !force;
 			if (replaced)
 				force = force || replaced->Force;
 			job->Force = force;
@@ -2770,6 +2773,7 @@ namespace Strata
 			m_SourcesImporting++;
 			request = MakeImportRequest(it->second);
 			request.Force = force;
+			request.Retried = retried;
 			m_Work->Add(job);
 		}
 		MarkChanged();
@@ -4722,7 +4726,7 @@ namespace Strata
 		for (const std::filesystem::path& companion : written)
 			MarkCompanionApplied(companion);
 		if (stopped || !written.empty())
-			QueueImport(handle, stopped && stopped->Force);
+			QueueImport(handle, stopped && stopped->Force, true);
 		if (!failure.empty())
 			return fail(std::move(failure));
 
@@ -4960,7 +4964,7 @@ namespace Strata
 		{
 			// The asset stays: so does its import.
 			if (stopped)
-				QueueImport(handle, stopped->Force);
+				QueueImport(handle, stopped->Force, true);
 			if (outError)
 				*outError = fmt::format("Could not delete '{}'", FileSystem::ToUTF8(path));
 			return false;
@@ -5390,7 +5394,7 @@ namespace Strata
 		for (const MovedSource& entry : moved)
 		{
 			if (entry.Stopped)
-				QueueImport(entry.Handle, entry.Stopped->Force);
+				QueueImport(entry.Handle, entry.Stopped->Force, true);
 		}
 		if (!failure.empty())
 			return fail(std::move(failure));
@@ -5570,7 +5574,7 @@ namespace Strata
 			FileSystem::Remove(entry);
 			// Nothing moved: the imports that were cancelled run again.
 			for (const auto& [handle, job] : stopped)
-				QueueImport(handle, job->Force);
+				QueueImport(handle, job->Force, true);
 			return fail(std::move(failure));
 		}
 

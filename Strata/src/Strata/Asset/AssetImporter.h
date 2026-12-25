@@ -107,7 +107,7 @@ namespace Strata
 		// The stored form of a sub-asset of the last import, by its key, as long as this one has not replaced it; null without one
 		// (or when it cannot be read). Null function: there is no last import.
 		std::function<std::optional<std::vector<uint8_t>>(std::string_view key)> ReadLastSubAsset;
-		// A person asked to import the file again though it is what the last import read ("Reimport").
+		// The import was asked for ("Reimport", asset.reimport) though the file is what the last import read.
 		bool SameFileRequested = false;
 
 		bool IsCancelled() const { return Cancel && Cancel->load(std::memory_order_relaxed); }

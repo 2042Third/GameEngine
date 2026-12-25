@@ -2070,7 +2070,8 @@ registration (and the tests'), and any a module registers. They hold for every p
   exporting it over its file then breaks every clip. The import record keeps where the joints were; a file by Blender whose
   joints stand differently towards each other (not the whole moved, turned or scaled) and more than half of whose clips
   play differently than the ones stored last warns, naming Blender's import option. The noted pose stays the old one until
-  it is back or a person asks for the import of the unchanged file again (`ImportContext::SameFileRequested`). Without clips
+  it is back or the import of the unchanged file is asked for again (`ImportContext::SameFileRequested`: Reimport and
+  `asset.reimport`, never an import that only replaces one that was asked for). Without clips
   to compare, only a file by Blender in the place of another program's warns.
 - **Clips beside a model** (`Asset/ModelClipFiles.h`, `GltfImporter`): `<model file>.stkeys` holds what was made for a
   model outside its own file: keys from Blender (a small `.glb` per clip), mirrored clips, names given in Strata, and which
