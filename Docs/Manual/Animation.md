@@ -21,6 +21,10 @@ agent runs it, or you through StrataCLI). Nodes are named below by their type, a
    To change an animation or add one of your own, also to a character you did not make (the sample's robot, a downloaded
    one), use **Edit in Blender** and **New Animation...** ([AnimateInBlender.md](AnimateInBlender.md)).
    Never export from Blender over the character's own file: that breaks the clips it has.
+
+**A character that came with clips to stand and walk needs no more than the next section.** To build its graph by hand
+instead:
+
 2. **Set up the clips that need events or a phase.** Locomotion clips (walk, run, strafes) need their feet marked, so
    that blends keep them in step; clips that play sounds need their moments marked. See [Clips and their
    events](#clips-and-their-events).
@@ -32,6 +36,35 @@ While you edit, characters stand at the first frame of what they play on start. 
 Inspector can stand them in their skeleton's rest pose instead: it is an editor setting for every character in the
 scene, not a property of this one (the Scene view's **Camera** chip offers the same choice).
 
+## Make a character walk
+
+A character downloaded, or exported from Blender, with clips to stand and walk walks after one form:
+
+1. Click the model in the Content Browser and press **Make It Walk...** in its Asset tab (under **Clips**). With an empty
+   graph open, **Start from the model's clips** over its canvas opens the same form, and fills that graph.
+2. The form has already guessed from the names which clip is **Idle**, **Walk** and **Run**, and the steps **left**,
+   **right** and **back** (only a walk or a run is needed). Beside each it says which way the feet step and how fast the character goes
+   when they do not slide. Choose another clip where the guess is wrong.
+3. Press **Create**.
+
+The model is added to the scene, unless a character of it stands there already, and the Scene view shows it walking. Drag **Forward** and **Side** in
+**Graph Parameters**: it steps the way it goes, and faster the faster it goes. In the game nothing sets them: they follow the
+character's own motion, so your script only has to move it. One Undo takes everything back.
+
+What it makes: a graph beside the model, with Idle in the middle of a blend by direction and speed, every other clip in
+its direction at the speed its feet cover, and a clip setup per clip that marks its steps, so that the feet stay in step and
+each raises a `Footstep` event ([Clips and their events](#clips-and-their-events)). It is an ordinary graph: open it and go on from there.
+
+- **Other clips** lists the rest, which is left out. Tick one (a wave, a hit) and it plays once, over the whole body, when
+  the trigger of its name is set (`animator.SetTrigger("Wave")`); then the character walks on. For a gesture while it
+  walks, see [Layers and masks](#layers-and-masks).
+- **"The feet step back, not forward"**: the model faces the wrong way. In Blender its front must face -Y (what Numpad 1 looks at).
+- **"Steps not found"**: the clip does not step, or its feet have names Strata does not know. It still plays, at a usual
+  speed, so its feet may slide.
+- **"Carries the character along by itself"**: the clip moves the root bone. Turn on **Apply Root Motion** on the Animator, or
+  export the clip on the spot (Mixamo's **In Place**).
+- A character that already plays another graph keeps it unless you tick its line in the form.
+
 ## The Animation Graph panel
 
 The panel shows one graph at a time; the breadcrumbs above it lead back from a state or transition to the graph that
@@ -41,9 +74,10 @@ or transition), **Validation**, **Bone masks** and **Debugger** (see [Checking i
 banner says why the graph does not compile while it does not; the character then plays its Animator's clip instead.
 
 - **Starting a graph:** a new graph has only its result; the banner says "Connect a pose to Result". Select a
-  character (an entity with an Animator) and press **Start from the model's clips**: it adds a state machine with a
-  state playing each of the character's model's clips (the first one is the state it starts in), linked to the result,
-  in one undo step. Add transitions between the states to switch them.
+  character (an entity with an Animator) and press **Start from the model's clips** ([Make a character
+  walk](#make-a-character-walk)). For what does not walk (a door, a lift), **Make a state per clip instead** in that form
+  adds a state machine with a state playing each of the model's clips (the first one is the state it starts in), linked to the
+  result, in one undo step. Add transitions between the states to switch them.
 - **Moving around:** drag with the right or middle mouse button to pan; the wheel zooms around the pointer. A graph
   opens fitted into the panel; **F** (or the frame button at the right end of the breadcrumbs) fits it again.
 - **Adding nodes:** right-click empty canvas for the node types by category, with a search field at the top. **Add
@@ -336,7 +370,8 @@ newest recorded one, also after play), `animation.record` (start and stop a reco
 
 ## Building graphs through commands
 
-Everything above is a command an agent (or a script of commands) can run: `animgraph.create`, `animgraph.addNode`,
+Everything above is a command an agent (or a script of commands) can run: `animgraph.startLocomotion` for the form that
+makes a character walk, `animgraph.create`, `animgraph.addNode`,
 `animgraph.connect`, `animgraph.addState`, `animgraph.addTransition` and the other `animgraph.*` commands for the graph,
 `clip.create` and the other `clip.*` commands for clip setups. The robot was built that way; the Developer Guide's [A
 character's graph: the Third-Person robot](../DeveloperGuide.md#a-characters-graph-the-third-person-robot) lists the

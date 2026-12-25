@@ -22,6 +22,7 @@
 #include "UI/RecoveryDialog.h"
 #include "UI/ScriptDialogs.h"
 #include "UI/SettingsPages.h"
+#include "UI/StartLocomotionDialog.h"
 #include "UI/UseForMovement.h"
 
 #include <Strata/Core/Base.h>
@@ -213,6 +214,8 @@ namespace Strata
 		void ShowNewAnimationDialog(AssetHandle model, AssetHandle from, float seconds) override;
 		void ShowClipNameDialog(AssetHandle clip, bool mirror) override;
 		void ShowUseForMovement(std::vector<AssetHandle> clips) override;
+		void ShowStartLocomotion(AssetHandle model, AssetHandle controller) override;
+		void PreviewAnimationGraph(AssetHandle controller, UUID character, const std::vector<std::pair<std::string, float>>& values) override;
 		void PlayGame() override { StartPlay(); }
 		void RunCommand(std::string_view name, const nlohmann::json& parameters) override;
 		void PlayClip(AssetHandle clip) override;
@@ -234,6 +237,8 @@ namespace Strata
 		EditorEnvironment GetEnvironment() const override;
 		EditorAutomationState GetAutomationState() const override;
 	private:
+		// Brings the animation graph's panels to a controller's graph there; false when it cannot be inspected.
+		bool SetGraphLocation(AssetHandle controller, const AnimationGraphNavigation::Location& location, const std::vector<std::string>& select);
 		// Shows a controller's graph there with items selected, the first centered; false when it cannot be inspected.
 		bool ShowGraphLocation(AssetHandle controller, const AnimationGraphNavigation::Location& location, const std::vector<std::string>& select);
 		void StartAutomation();
@@ -384,6 +389,7 @@ namespace Strata
 		NewAnimationDialog m_NewAnimationDialog;
 		ClipNameDialog m_ClipNameDialog;
 		UseForMovementDialog m_UseForMovementDialog;
+		StartLocomotionDialog m_StartLocomotionDialog;
 		PreferencesDialog m_PreferencesDialog;
 		KeymapWindow m_KeymapWindow;
 		ActionSearch m_ActionSearch;

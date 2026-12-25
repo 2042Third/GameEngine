@@ -5599,9 +5599,10 @@ editor, previewed in the Scene view while the scene is edited.
   drag locks the cursor only once the right button moved past the drag threshold, so a right click leaves the cursor
   where its menu opens. An animation graph with nothing but its Result draws "Right-click or Shift+A to add a node"
   (`graph.addNode` opens the node menu), its banner (and the Asset tab's, `IsAwaitingRootPose`) reads "Connect a pose to
-  Result", and "Start from the model's clips" pastes a state machine with a state playing each clip of the model whose
-  skeleton the graph is shown on, linked to Result (`AnimationGraphPanel::MakeClipStateMachine`, one `animgraph.paste`:
-  one undo step; paste keeps a pasted node's links into the graph's results, replacing the result's link).
+  Result", and "Start from the model's clips" opens Make It Walk (`StartLocomotionDialog`) for the model whose skeleton the
+  graph is shown on. Its "Make a state per clip instead" pastes a state machine with a state playing each clip, linked to
+  Result (`LocomotionStart::MakeStatePerClip`, one `animgraph.paste`: one undo step; paste keeps a pasted node's links into
+  the graph's results, replacing the result's link).
 
 ### Shortcuts and editor status
 
