@@ -11543,6 +11543,9 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   blur one sharp read is all. What lies outside the picture counts less, and not at all from a tenth of its size on. Against
   the integral of the microfacets over a hard edge the error is 0.03 (rms, of 1) up to roughness 0.2 and grows with it, 0.1
   at 0.4 and 0.2 at 0.6: `MaxRoughness` stays at 0.5 for real floors.
+- **The mirror's own surface occludes** what stands on it, though the mirrored view leaves it out: `AODenoise`'s form for views with a clip
+  plane (`ST_CLIP_PLANE`) multiplies the occlusion by what the plane leaves open of each pixel's hemisphere, in closed form. So a thing is
+  as dark at its foot in the mirror as beside it.
 - **Nothing smears in motion.** Temporal anti-aliasing follows a surface's motion, and what a mirror shows moves otherwise: like the thing
   as far behind it. In frames it resolves, a mirrored view draws motion vectors of its own (`LentView::Motion`: the view's previous
   instances and joints, its own previous camera), and `Effects/PlanarSurfaces.comp` (its `ST_PLANAR_MOTION` form) writes where each pixel's
@@ -11605,9 +11608,8 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   stage: `SceneRenderer::FindPlanarRenderer(entity)->GetGPUStats()`.
 - **Main thread:** a mirrored view records what any view does, about 0.4 ms in the Showcase: its two culling phases and the sort
   of its particles are the largest parts (`DrawEffects` off leaves the second out).
-- **What a mirror shows differently** from a direct look, beside its size: no contact shadows and no reflections in it; no
-  ambient occlusion from the mirror's own surface, which the clip plane takes away, so the foot of a table is darker beside the
-  mirror than in it; no sun disk and no glow of area lights' faces, because the surface's own highlights of the sun and of area
+- **What a mirror shows differently** from a direct look, beside its size: no contact shadows and no reflections in it (a chrome
+  thing looks flatter there); no sun disk and no glow of area lights' faces, because the surface's own highlights of the sun and of area
   lights are their images already (`LightSources` off; the disk a procedural sky paints into its cube stays).
 - **The air** of the picture begins at the mirror (haze, height fog, and the rooms along the way, which are gathered from there): the
   way from the camera to the mirror gets its air where the surface is drawn, as any surface does. A wall mirror in a room shows no
@@ -11622,8 +11624,8 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   without one; the preparation; the lent field), `GPU.SceneRenderer.PlanarReflections.Views` (two mirrors at once, kept and
   retired views, a scene's copy, the fades, the jitter, the lamps, particles, the lent sky, the lighting views),
   `GPU.SceneRenderer.PlanarReflections.Surfaces` (the air's start, the light sources left out; a perfect mirror equal, within a code, to
-  the picture of its camera; the fog's two ways; the weight at the edges, off the plane, tilted and rough; the normal map; the blur by roughness; who owns
-  a pixel),
+  the picture of its camera; the fog's two ways; the weight at the edges, off the plane, tilted and rough; the normal map; the blur by roughness; the
+  occlusion at a contact; a place as the camera turns; who owns a pixel),
   `GPU.SceneRenderer.PlanarReflections.Motion` (the smear),
   `Renderer.DebugDraw` (the outline), `GPU.FeatureTest`, `PerfGPU.Renderer.PlanarReflection100kHigh4K` and
   `PlanarReflectionShowcaseHigh4K`.

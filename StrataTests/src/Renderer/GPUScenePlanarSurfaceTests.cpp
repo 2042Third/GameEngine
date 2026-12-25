@@ -533,6 +533,126 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Surfaces")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A thing is as dark at its foot in the mirror as beside it: the mirror's surface occludes though its view leaves it out")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		PostProcessComponent& postProcess = scene.GetRegistry().get<PostProcessComponent>(scene.GetRegistry().view<PostProcessComponent>().front());
+		postProcess.AmbientOcclusion = true;
+		postProcess.AmbientOcclusionRadius = 1.0f;
+		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().AmbientColor = glm::vec3(1.0f);
+		// A white box on the floor, lit by a white sky alone: its color is what its surface sees of the sky.
+		Entity box = AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(MaterialProperties {}), glm::vec3(0.0f, 1.0f, 0.0f), "Box");
+		box.GetComponent<TransformComponent>().Scale = glm::vec3(4.0f, 2.0f, 2.0f);
+		Entity mirror = AddMirror(scene, glm::vec3(0.0f), c_Flat, glm::vec2(30.0f));
+		AddMirrorSurface(assets, scene, glm::vec3(0.0f), c_Flat, glm::vec2(30.0f));
+		constexpr uint32_t c_Large = 480;
+		SceneRenderOptions options;
+		options.PreExposure = 1.0f;
+		for (const float eyeHeight : { 1.2f, 3.5f })
+		{
+			for (const RendererQualityPreset preset : { RendererQualityPreset::Medium, RendererQualityPreset::Ultra }) // Without and with the depth's levels
+			{
+				const SceneCamera camera = LookAt(glm::vec3(0.0f, eyeHeight, 6.0f), glm::vec3(0.0f, 0.2f, 1.0f));
+				CAPTURE(static_cast<int>(preset));
+				SceneRendererSpecification specification = MirrorSpecification();
+				specification.Quality.AmbientOcclusionQuality = RendererQuality::GetPreset(preset).AmbientOcclusionQuality;
+				SceneRenderer renderer(specification);
+				renderer.SetViewportSize(c_Large, c_Large);
+				REQUIRE(renderer.Render(scene, camera, nullptr, options));
+				REQUIRE(FindReflection(renderer, mirror).State == PlanarState::Drawn);
+				const ReadbackImage image = ReadColor(renderer.GetHDRTexture());
+				const auto valueAt = [&](float height)
+				{
+					float sum = 0.0f;
+					constexpr int c_Across = 16; // Of the front face, which has one value along a height
+					for (int column = 0; column < c_Across; column++)
+					{
+						const std::optional<glm::uvec2> pixel = FindPixel(camera, glm::vec3(-0.75f + 0.1f * static_cast<float>(column), height, 1.0f), c_Large, c_Large);
+						REQUIRE(pixel);
+						sum += ReadHalfTexel(image, pixel->x, pixel->y).x;
+					}
+					return sum / c_Across;
+				};
+				const float open = valueAt(1.6f);
+				CHECK(valueAt(0.05f) < 0.85f * open); // The floor does darken the foot
+				for (const float height : { 0.05f, 0.1f, 0.2f, 0.4f, 0.8f, 1.6f })
+				{
+					const float direct = valueAt(height);
+					const float mirrored = valueAt(-height);
+					MESSAGE("eye ", eyeHeight, " occlusion quality ", static_cast<int>(specification.Quality.AmbientOcclusionQuality), ", ", height, " m up: ", direct, ", in the mirror ", mirrored);
+					CHECK(mirrored == doctest::Approx(direct).epsilon(0.1));
+				}
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A place of the floor shows the same as the camera turns, polished and rough, whole and at the edge of the plane")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().AmbientColor = glm::vec3(0.2f);
+		Entity wall = AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(UnlitColor(glm::vec4(1.0f))), glm::vec3(0.0f, 1.0f, 6.0f), "Wall");
+		wall.GetComponent<TransformComponent>().Scale = glm::vec3(60.0f, 2.0f, 0.001f);
+		Entity mirror = AddMirror(scene, glm::vec3(0.0f), c_Flat, glm::vec2(10.0f));
+		mirror.GetComponent<PlanarReflectionComponent>().BlendDistance = 2.0f;
+		Entity floor = AddMirrorSurface(assets, scene, glm::vec3(0.0f), c_Flat, glm::vec2(30.0f));
+		constexpr uint32_t c_Large = 640;
+		const glm::vec3 eye(0.0f, 1.5f, -3.0f);
+		SceneRenderOptions options;
+		options.PreExposure = 1.0f;
+		SceneRenderer renderer(MirrorSpecification());
+		renderer.SetViewportSize(c_Large, c_Large);
+		for (const float roughness : { 0.0f, 0.2f, 0.35f })
+		{
+			CAPTURE(roughness);
+			MaterialProperties properties = PerfectMirror();
+			properties.Roughness = roughness;
+			floor.GetComponent<MeshRendererComponent>().Material = assets.AddMaterial(properties);
+			floor.MarkModified<MeshRendererComponent>();
+			std::vector<float> ahead;
+			float largest = 0.0f;
+			for (const float turn : { 0.0f, -20.0f, 20.0f })
+			{
+				const float angle = glm::radians(turn);
+				const SceneCamera camera = LookAt(eye, eye + glm::vec3(5.5f * std::sin(angle), -1.5f, 5.5f * std::cos(angle)));
+				REQUIRE(renderer.Render(scene, camera, nullptr, options));
+				REQUIRE(FindReflection(renderer, mirror).State == PlanarState::Drawn);
+				const ReadbackImage image = ReadColor(renderer.GetHDRTexture());
+				size_t place = 0;
+				for (float z = 1.0f; z < 5.8f; z += 0.1f)
+				{
+					// The line a perfect mirror shows the wall's upper edge at: a pixel to a side it shows the other.
+					if (roughness == 0.0f && std::abs(z - (6.0f * 1.5f - 3.0f * 2.0f) / 3.5f) < 0.1f)
+						continue;
+					const std::optional<glm::uvec2> pixel = FindPixel(camera, glm::vec3(0.0f, 0.0f, z), c_Large, c_Large);
+					REQUIRE(pixel);
+					const float value = ReadHalfTexel(image, pixel->x, pixel->y).x;
+					if (turn == 0.0f)
+						ahead.push_back(value);
+					else
+						largest = std::max(largest, std::abs(value - ahead[place]));
+					place++;
+				}
+			}
+			MESSAGE("roughness ", roughness, ": turned by 20 degrees a place changes by at most ", largest);
+			// A rough place near the picture's edge has less of its lobe in the picture.
+			CHECK(largest < (roughness > 0.3f ? 0.08f : 0.035f));
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A normal map bends the reflection as the surface's normals say, times Distortion")
 	{
 		GPUContext gpu;

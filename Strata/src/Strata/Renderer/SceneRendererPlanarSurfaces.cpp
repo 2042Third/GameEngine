@@ -120,9 +120,10 @@ namespace Strata
 		if (!m_PlanarSurfacePipelines[moving ? 1 : 0])
 		{
 			bool ready = pipelines.PrepareComputePipeline(GetPlanarSurfaceDesc(moving));
-			// The mirrored views blur their pictures with it.
+			// The mirrored views' own: what blurs their pictures, and the occlusion by the mirror's surface.
 			CreateSceneColorLayout();
 			ready = pipelines.PrepareComputePipeline(GetSceneColorDesc()) && ready;
+			ready = pipelines.PrepareComputePipeline(GetClippedDenoiseDesc()) && ready;
 			ready = pipelines.PrepareComputePipeline(GetPlanarMergeDesc()) && ready;
 			ready = (!moving || pipelines.PrepareComputePipeline(GetPlanarTemporalDesc())) && ready;
 			if (!ready)

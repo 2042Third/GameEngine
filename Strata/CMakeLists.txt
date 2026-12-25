@@ -282,6 +282,8 @@ strata_add_shaders(Strata_Renderer
 		"Effects/GTAO.comp|Effects/GTAODepthMipsHalf.comp|ST_AO_DEPTH_MIPS,ST_AO_HALF"
 		"Scene/Skybox.frag|Scene/SkyboxAtmosphere.frag|ST_ATMOSPHERE"
 		"Effects/AODenoise.comp|Effects/AODenoiseHalf.comp|ST_AO_HALF"
+		"Effects/AODenoise.comp|Effects/AODenoiseClipped.comp|ST_CLIP_PLANE"
+		"Effects/AODenoise.comp|Effects/AODenoiseClippedHalf.comp|ST_CLIP_PLANE,ST_AO_HALF"
 		"Effects/SceneColorCopy.comp|Effects/SceneColorCopyFallback.comp|ST_SCENE_COLOR_FALLBACK"
 		"PostProcess/FXAA.frag|PostProcess/FXAAWideSubpixel.frag|ST_FXAA_WIDE_SUBPIXEL"
 		"GI/ProbeValidity.comp|GI/ProbeValidityNear.comp|ST_GI_NEAR_PASS"

@@ -2081,6 +2081,8 @@ namespace Strata
 		// GTAO's and the denoiser's bindings: what slot 10 reads, and the target.
 		nvrhi::BindingSetHandle CreateAmbientOcclusionSet(nvrhi::ITexture* input, nvrhi::ITexture* output);
 		bool EnsureAmbientOcclusionDepth();
+		// The denoiser's form for frames with a clip plane (m_ClipPlane), whose surface occludes though the frame leaves it out.
+		nvrhi::ComputePipelineDesc GetClippedDenoiseDesc() const;
 		void ReleaseAmbientOcclusionTargets(std::vector<nvrhi::ResourceHandle>& released);
 		void ReleaseAmbientOcclusionDepth(std::vector<nvrhi::ResourceHandle>& released);
 		bool RenderAmbientOcclusion(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
@@ -3182,6 +3184,7 @@ namespace Strata
 		nvrhi::ComputePipelineHandle m_AODepthPipeline;
 		nvrhi::ComputePipelineHandle m_GTAOLevelsPipeline;
 		nvrhi::ComputePipelineHandle m_AODenoisePipeline;
+		nvrhi::ComputePipelineHandle m_AODenoiseClippedPipeline; // GetClippedDenoiseDesc, made by the first such frame
 
 		// Post-processing (SceneRendererPost.cpp; the temporal history's own post sets below belong to the TAA's resources)
 		nvrhi::BindingLayoutHandle m_TonemapBindingLayout;
