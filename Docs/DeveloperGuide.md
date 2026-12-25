@@ -6876,8 +6876,8 @@ that changed. The person's side is [AnimateInBlender.md](Manual/AnimateInBlender
   [--blender <another>]` with the oldest and the newest one: it prepares the Third-Person robot, edits it as a person
   would, exports, and compares every joint of every clip (0.005 units at most), with a root that deforms nothing, a
   changed frame rate, a lost `.blend`, the clips the sample ships beside the robot, a locked or hidden rig, crossed names, a file
-  that brings scripts, changed bones
-  and a newer file among its cases. About 30 seconds for each Blender (`--only <case>` runs one). No test runs it (tests
+  that brings scripts, changed bones, what an export does to the names and the rest pose of a model (part numbers and the
+  rest pose warning rely on it) and a newer file among its cases. About 30 seconds for each Blender (`--only <case>` runs one). No test runs it (tests
   depend on no program outside the build), and never on the person's own Blender: use a portable download with
   `BLENDER_USER_RESOURCES` elsewhere, as the tool does. What `strata_session.py` draws needs a window: `python
   Tools/CheckBlender.py window --blender <blender> [--scale <x>] [--size <w>x<h>] [--keep <folder>]` (under the GPU
