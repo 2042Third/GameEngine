@@ -458,6 +458,8 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 				editor.Harness.SetKey(ImGuiMod_Alt, false);
 			}
 			editor.Frames(2);
+			// The key is the graph's alone: Tab moves no focus onto the buttons above it, nor do the arrows.
+			CHECK_FALSE(ImGui::GetCurrentContext()->NavCursorVisible);
 		};
 
 		// Strata's keys: Alt+Up level by level, each time with what was left selected; at the root it does nothing. Tab enters
@@ -511,6 +513,36 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		press(ImGuiKey_Tab);
 		CHECK(editor.State.GetLocation() == Location {});
 		CHECK(canvas.TakesKeys());
+
+		// A transition has a graph of its own too: in and out by Tab.
+		editor.DoubleClick(editor.NodeAt("Locomotion"));
+		editor.State.SetSelection({ "StateToRun" });
+		editor.Frames(2);
+		press(ImGuiKey_Tab);
+		CHECK(editor.State.GetLocation() == Location { "StateToRun", {} });
+		press(ImGuiKey_Tab);
+		CHECK(editor.State.GetLocation() == Location { {}, "Locomotion" });
+		CHECK(editor.State.GetSelection() == std::vector<std::string> { "StateToRun" });
+		// After a click on a breadcrumb the keys are the graph's still.
+		editor.DoubleClick(editor.StateAt("Run"));
+		REQUIRE(editor.State.GetLocation() == Location { "Run", {} });
+		editor.Click("AnimationGraph.Crumb.1");
+		REQUIRE(editor.State.GetLocation() == Location { {}, "Locomotion" });
+		press(ImGuiKey_UpArrow, true);
+		CHECK(editor.State.GetLocation() == Location {});
+
+		// With the mouse over another window Tab is that window's (the Scene view opens a prefab with it); Alt+Up, which no
+		// window reads under the mouse, stays the graph's.
+		editor.Side = SideView::Validation;
+		editor.Frames(2);
+		editor.DoubleClick(editor.NodeAt("Locomotion"));
+		REQUIRE(editor.State.GetLocation() == Location { {}, "Locomotion" });
+		editor.Harness.MoveMouse(ImVec2(ImGui::GetIO().DisplaySize.x - 10.0f, ImGui::GetIO().DisplaySize.y - 10.0f));
+		editor.Frames(2);
+		press(ImGuiKey_Tab);
+		CHECK(editor.State.GetLocation() == Location { {}, "Locomotion" });
+		press(ImGuiKey_UpArrow, true);
+		CHECK(editor.State.GetLocation() == Location {});
 		CHECK(editor.Edits.empty());
 	}
 

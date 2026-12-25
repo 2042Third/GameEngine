@@ -125,7 +125,9 @@ namespace Strata
 				ImGui::TextUnformatted(m_Crumbs[index].Label.c_str());
 				UI::ItemProbe::Record(key, true, 0, m_Crumbs[index].Label);
 			}
-			else if (UI::LinkButton(key.c_str(), m_Crumbs[index].Label))
+			// The level right above is a key away.
+			else if (UI::LinkButton(key.c_str(), m_Crumbs[index].Label, nullptr,
+				index + 2 == m_Crumbs.size() ? KeymapInput::WithShortcut("Up to this level", KeymapActions::c_GraphUpLevel) : "Up to this level"))
 			{
 				LeadUpTo(state, index);
 			}
@@ -154,7 +156,9 @@ namespace Strata
 			return;
 		KeymapInput::ClaimKeys(KeymapActions::c_GraphUpLevel);
 		KeymapInput::ClaimKeys(KeymapActions::c_GraphEnterOrLeave);
-		const bool toggle = KeymapInput::IsPressed(KeymapActions::c_GraphEnterOrLeave);
+		// Over another window the key is that window's, as in Blender: a Scene view under the mouse opens a prefab with the same Tab.
+		const bool overOtherWindow = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows);
+		const bool toggle = KeymapInput::IsPressed(KeymapActions::c_GraphEnterOrLeave) && !overOtherWindow;
 		if (toggle && state.GetSelection().size() == 1)
 		{
 			// The selected machine node's states, or the selected state's or transition's graph.

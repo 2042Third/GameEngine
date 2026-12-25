@@ -6702,7 +6702,8 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   back (it followed the mouse to the breadcrumb before 0.10.0). A breadcrumb that leads up selects the machine node,
   state or transition whose level was left (as Blender keeps a group node selected after Tab leads out of it), without
   centering the view on it; so do Alt+Up (`graph.upLevel`) and Blender's Tab (`graph.enterOrLeave`, which first goes into the
-  one item selected, when it has a level of its own). However a person changes the level, its canvas takes the
+  one item selected, when it has a level of its own, and acts only while the mouse is over no other window: the Scene view reads
+  Tab under the mouse). However a person changes the level, its canvas takes the
   keyboard, and `KeymapInput::ClaimKeys` keeps ImGui's keyboard navigation from moving on these keys.
 - **The graph editor's other panels** (closed until opened from the Graph panel's toolbar; docked around the graph as in
   Esoterica: parameters and bone masks with the Hierarchy, properties with the Inspector, validation and the debugger
