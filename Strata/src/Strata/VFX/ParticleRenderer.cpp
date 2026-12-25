@@ -265,6 +265,14 @@ namespace Strata
 		m_Drawing = false;
 		m_Stats = {};
 		PollReadbacks();
+		// A mirrored view may first see an effect long after the view it belongs to did: its pipeline is compiled on a worker
+		// from its first frame on, not in the frame that draws with it.
+		if (m_Valid && frame.ClipPlane && frame.TranslucentFramebuffer && frame.SceneBindingLayout && !m_ClippedPipelineAsked)
+		{
+			m_ClippedPipelineAsked = true;
+			if (const std::optional<nvrhi::GraphicsPipelineDesc> desc = DescribeDrawPipeline(frame))
+				Renderer::GetPipelines().PrepareGraphicsPipeline(*desc, frame.TranslucentFramebuffer->getFramebufferInfo());
+		}
 		if (!m_Valid || !frame.EffectScene)
 		{
 			m_SceneGPU = nullptr;
@@ -638,10 +646,22 @@ namespace Strata
 		const bool clipped = m_Frame.ClipPlane.has_value();
 		if (m_DrawPipeline && m_DrawPipelineInfo == info && m_DrawPipelineClipped == clipped)
 			return m_DrawPipeline;
+		const std::optional<nvrhi::GraphicsPipelineDesc> desc = DescribeDrawPipeline(m_Frame);
+		if (!desc)
+			return nullptr;
+		m_DrawPipeline = Renderer::GetPipelines().GetGraphicsPipeline(*desc, info);
+		m_DrawPipelineInfo = info;
+		m_DrawPipelineClipped = clipped;
+		return m_DrawPipeline;
+	}
+
+	std::optional<nvrhi::GraphicsPipelineDesc> ParticleRenderer::DescribeDrawPipeline(const SceneEffectFrame& frame)
+	{
+		const bool clipped = frame.ClipPlane.has_value();
 		if (clipped && !m_ClippedVertexShader)
 			m_ClippedVertexShader = Renderer::GetShaderLibrary().Get("VFX/ParticleClipped.vert");
 		if (clipped && !m_ClippedVertexShader)
-			return nullptr; // Logged; particles would show from behind the plane
+			return std::nullopt; // Logged; particles would show from behind the plane
 		// Premultiplied: (color * a, a * (1 - blend)) over ONE, ONE_MINUS_SRC_ALPHA. The target's alpha takes the transmittance
 		// through what covers it, as the blended submeshes leave it (temporal anti-aliasing reads it as coverage).
 		nvrhi::BlendState::RenderTarget blend;
@@ -664,15 +684,12 @@ namespace Strata
 		desc.primType = nvrhi::PrimitiveType::TriangleList;
 		desc.VS = clipped ? m_ClippedVertexShader : m_VertexShader;
 		desc.PS = m_PixelShader;
-		desc.bindingLayouts = { m_SceneLayout, m_Frame.BindlessLayout, m_DrawLayout };
+		desc.bindingLayouts = { frame.SceneBindingLayout, frame.BindlessLayout, m_DrawLayout };
 		desc.renderState.rasterState.setCullNone();
 		desc.renderState.blendState.setRenderTarget(0, blend);
 		desc.renderState.blendState.setRenderTarget(1, reactive);
 		desc.renderState.depthStencilState.setDepthTestEnable(true).setDepthWriteEnable(false).setDepthFunc(nvrhi::ComparisonFunc::GreaterOrEqual);
-		m_DrawPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, info);
-		m_DrawPipelineInfo = info;
-		m_DrawPipelineClipped = clipped;
-		return m_DrawPipeline;
+		return desc;
 	}
 
 	void ParticleRenderer::DrawTranslucent(nvrhi::ICommandList* commandList, nvrhi::IFramebuffer* framebuffer)

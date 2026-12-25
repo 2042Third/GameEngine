@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -125,6 +126,7 @@ namespace Strata
 		bool EnsureViewBuffers(uint32_t poolCapacity);
 		bool EnsureBindingSets(const ParticleGPU::ParticleSceneBuffers& buffers);
 		nvrhi::IGraphicsPipeline* GetDrawPipeline(nvrhi::IFramebuffer* framebuffer);
+		std::optional<nvrhi::GraphicsPipelineDesc> DescribeDrawPipeline(const SceneEffectFrame& frame);
 		void PollReadbacks();
 		// Brings the world's ParticleSceneGPU to its latest step (the first renderer of a frame does the work) and returns its
 		// buffers; null while it holds no particles.
@@ -149,6 +151,7 @@ namespace Strata
 		nvrhi::FramebufferInfo m_DrawPipelineInfo;
 		nvrhi::GraphicsPipelineHandle m_DrawPipeline;
 		bool m_DrawPipelineClipped = false;
+		bool m_ClippedPipelineAsked = false; // Its compilation began with the first frame with a clip plane
 		Scope<ParticleSort> m_Sort;
 
 		// The view's buffers.

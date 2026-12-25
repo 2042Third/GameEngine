@@ -6,6 +6,7 @@
 #include "Strata/Core/FrameProfiler.h"
 #include "Strata/Renderer/BufferReadback.h"
 #include "Strata/Renderer/GPUProfiler.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/VFX/ParticleMath.h"
@@ -482,7 +483,13 @@ TEST_SUITE("GPU.VFX.Render")
 		if (gpu.GetDevice().GetInfo().SupportsClipDistance)
 		{
 			options.ClipPlane = SceneClipPlane { .Point = glm::dvec3(0.0), .Normal = glm::vec3(1.0f, 0.0f, 0.0f) };
+			// The first frame with a plane has the clipped pipeline compiled, before there is anything to draw with it.
+			Scene empty;
+			AddNeutralPostProcess(empty);
+			RenderSettledHDR(renderer, empty, camera, options);
+			const uint32_t pipelines = Renderer::GetPipelines().GetCreatedCounts().GraphicsPipelines;
 			const HDRFrame cut = RenderSettledHDR(renderer, particles.SceneData, camera, options);
+			CHECK(Renderer::GetPipelines().GetCreatedCounts().GraphicsPipelines == pipelines);
 			CHECK(cut.At(left, c_Size / 2).r == 0.0f);
 			CHECK(cut.At(right, c_Size / 2).r == doctest::Approx(100.0f).epsilon(0.002));
 			options.ClipPlane.reset();
