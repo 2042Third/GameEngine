@@ -99,6 +99,7 @@ namespace
 		bool SpecularEnergyCompensation = false;
 		bool HorizonFade = false;
 		bool SpatialReflectionResolve = false;
+		bool AmbientOcclusionDepthLevels = false;
 		float BounceGain = 0.0f;
 		float FXAASubpixel = 0.0f;
 
@@ -119,6 +120,7 @@ namespace
 		fields.SpecularEnergyCompensation = specification.SpecularEnergyCompensation;
 		fields.HorizonFade = specification.HorizonFade;
 		fields.SpatialReflectionResolve = specification.SpatialReflectionResolve;
+		fields.AmbientOcclusionDepthLevels = specification.AmbientOcclusionDepthLevels;
 		fields.BounceGain = specification.GlobalIllumination.BounceGain;
 		fields.FXAASubpixel = specification.FXAASubpixel;
 		return fields;
@@ -404,6 +406,8 @@ TEST_SUITE("Editor.Viewport")
 			{ { { "HorizonFade", !defaults.HorizonFade } }, [](Fields& fields) { fields.HorizonFade = !fields.HorizonFade; } },
 			{ { { "SpatialReflectionResolve", !defaults.SpatialReflectionResolve } },
 				[](Fields& fields) { fields.SpatialReflectionResolve = !fields.SpatialReflectionResolve; } },
+			{ { { "AmbientOcclusionDepthLevels", !defaults.AmbientOcclusionDepthLevels } },
+				[](Fields& fields) { fields.AmbientOcclusionDepthLevels = !fields.AmbientOcclusionDepthLevels; } },
 			{ { { "GlobalIlluminationBounceGain", 0.25 } }, [](Fields& fields) { fields.BounceGain = 0.25f; } },
 			{ { { "FXAASubpixel", SceneRendererSpecification::c_WideFXAASubpixel } },
 				[](Fields& fields) { fields.FXAASubpixel = SceneRendererSpecification::c_WideFXAASubpixel; } } };

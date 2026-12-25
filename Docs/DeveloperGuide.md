@@ -6400,7 +6400,8 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   `SceneRendererSpecification`'s `FadeLevelsOfDetail`, `GPUDriven` (false: the CPU path), `BatchAcrossMaterials`,
   `TextureStreaming`, `SpecularAntiAliasing`, `VisibilityFeedback`, `OcclusionCulling`, `DitherOutput`, and the capture-only
   fields `SpecularEnergyCompensation`, `HorizonFade`, `SpatialReflectionResolve` (false: the forward pass reads each pixel's
-  traced reflection, copied over the resolved target), `GlobalIlluminationBounceGain` (`GlobalIlluminationSettings::
+  traced reflection, copied over the resolved target), `AmbientOcclusionDepthLevels` (false: High's and Ultra's ambient
+  occlusion reads the full depth), `GlobalIlluminationBounceGain` (`GlobalIlluminationSettings::
   BounceGain`, 0 is one bounce) and `FXAASubpixel` (0.25 or 0.75: `PostProcess/FXAAWideSubpixel.frag`, a variant, so the
   default's shader is unchanged). A capture with any renders through a renderer of its own
   (`EditorViewport::GetSwitchedCaptureRenderer`: the capture renderer's specification with the switches over it, kept for
