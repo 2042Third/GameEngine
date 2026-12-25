@@ -338,7 +338,11 @@ TEST_SUITE("Editor.UI.BlenderActions")
 	{
 		BlenderEditor blender(false, { ImVec2(1600.0f, 1400.0f), 1.0f }, "Strider");
 		HarnessEditor& editor = blender.Editor;
-		editor.RunToCompletion("asset.place", { { "asset", "Models/Strider.gltf" }, { "point", { 0, 0, 0 } } });
+		const nlohmann::json placed = editor.RunToCompletion("asset.place", { { "asset", "Models/Strider.gltf" }, { "point", { 0, 0, 0 } } });
+		// The feature scene has a Strider too, and with nothing selected the one with the lower ID, a random number, shows the draft.
+		Entity character = editor.Context().GetEditScene()->GetEntityByUUID(UUIDFromJson(placed["id"]).value());
+		REQUIRE(character);
+		editor.Context().Select(character.GetUUID());
 		// The view is somewhere else, as a scene opens on its whole course.
 		SceneView& view = editor.Context().GetViewport().GetActiveView();
 		view.GetCamera().SetPosition(glm::vec3(0.0f, 300.0f, 900.0f));
@@ -359,6 +363,7 @@ TEST_SUITE("Editor.UI.BlenderActions")
 		const ClipPlayback& playback = editor.Context().GetClipPlayback();
 		REQUIRE(playback.GetUnsaved());
 		CHECK(playback.GetUnsaved()->GetName() == "StrafeLeft");
+		REQUIRE(playback.GetEntity() == character.GetUUID());
 		// The view turned to the character, and can be turned, moved and zoomed beside the dialog, which stays.
 		const auto findDistance = [&]() { return glm::length(view.GetCamera().GetPosition()); };
 		REQUIRE(blender.Wait([&]() { return findDistance() < 30.0f; }));
@@ -396,8 +401,6 @@ TEST_SUITE("Editor.UI.BlenderActions")
 		CHECK_FALSE(UI::ItemProbe::Find("Viewport.StopClip"));
 		CHECK(UI::ItemProbe::Find("NewAnimation.UseDraft"));
 		// A character twice as large covers twice the ground.
-		Entity character = editor.Context().GetEditScene()->GetEntityByUUID(playback.GetEntity());
-		REQUIRE(character);
 		const glm::vec3 size = character.GetComponent<TransformComponent>().Scale;
 		character.GetComponent<TransformComponent>().Scale = size * 2.0f;
 		character.MarkModified<TransformComponent>();
