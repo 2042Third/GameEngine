@@ -229,6 +229,9 @@ Details: [Asset pipeline](Docs/DeveloperGuide.md#asset-pipeline).
 - **Bump an importer's `GetVersion()` whenever its output changes** (cooked textures: `TextureImporter` and
   `GltfImporter`); importers read files only through `ReadImportSource` and `ReadImportDependency`
   ([Importers](Docs/DeveloperGuide.md#importers): what else they must do).
+- Keys made from places in a source file go through `PartNumbers` (`m_Parts->Get` in `GltfImporter`), never the file's
+  index; `.meta` files are written only through `WriteAssetMeta` and `WriteAssetMetaPartNumbers`
+  ([Importers](Docs/DeveloperGuide.md#importers), "Part numbers").
 - Nothing in the editor waits for a background import: imports are cancelled instead, and editor code re-imports in
   the background. Registering and applying touch no file on the main
   thread.
