@@ -6494,6 +6494,10 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
 
 ### Materials
 
+- `viewport.comparePathTraced {width?, height?, camera?, view?, position?, target?, fov?, samples?, rangeStops?, quality?,
+  path?, overwrite?}` draws the normal picture and the path-traced one of one view through the capture's own waits and
+  renderers (`StartCapture` with `CaptureRequest::ReadLight`) and answers with how far their light lies apart
+  (`Editor/PictureComparison.h`; [The path-traced view](#the-path-traced-view)).
 - Materials: `material.create {path, properties}`, `material.set {material, properties, save}` and `material.get {material}`
   (its values, whether they are saved, and every material property described like `component.list` describes component
   properties); an unknown property name fails with the list of known ones, and texture maps take a texture by path or handle
@@ -10863,8 +10867,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 The scene's light by path tracing, a reference tool and never a game's picture, so its accumulation over frames breaks no rule
 (`SceneRenderOptions::PathTracing`; `Renderer/PathTracing.h` what it decides without a GPU, `SceneRendererPathTracing.cpp` its
 pass, `RayTracing/PathTrace.comp` with `Include/PathLights.slang` and `Include/PathAir.slang`, and `ShowPathTrace.frag`;
-timed as `GPU.PathTracing`). The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "pathTraced", samples}`
-are its only users.
+timed as `GPU.PathTracing`). The editor's `ViewportDebugView::PathTraced`, `viewport.capture {debugView: "pathTraced",
+samples}` and `viewport.comparePathTraced` are its only users.
 
 - **What it leaves out is one table**, `PathTracing::c_Gaps`. What learns to trace one of its lines removes the line, its value in
   `PathTracingGap` and its count in `SceneRenderer::CountPathTracingGaps`; the view's note, the capture's `notShown` and the
@@ -10928,6 +10932,10 @@ are its only users.
 - **Captures** (`viewport.capture`, `EditorViewportCommands.cpp`) wait for the scene, then for the samples: they give up after
   120 frames in a row without another sample or 60 seconds of them, and return what there is, marked incomplete; without any
   traced picture they fail, never handing out the normal one under its name.
+- **The comparison** (`viewport.comparePathTraced`; `Editor/PictureComparison.h` holds its measures): the normal picture's light
+  against the traced one's, both read back in nits before exposure and tone mapping, the first through the TAA's resolved image.
+  Judge a change of the lighting by `bias` and `error.areas`; `error.pixels` holds the grain and the edges too. Both pictures
+  are of the view as the command found it, and it refuses a running game.
 - **Closed, it holds nothing**: the first frame without it releases its image and, when nothing else traces, the ray scene.
 - `GPU.SceneRenderer.PathTracing` compares it with the white furnace, the Cornell box of the CPU's reference tracer, the frame's
   own sunlight and sky, a panel in a glossy floor by the CPU's GGX sum, the sun's penumbra, panes and a checkerboard at a

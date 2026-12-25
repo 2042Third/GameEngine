@@ -2258,6 +2258,87 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("viewport.comparePathTraced says how far the normal picture's light lies from the path-traced one, and where")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		ViewportGPUHarness harness;
+		harness.DeviceFrames = &gpu;
+		harness.AddScene();
+		if (!Tests::HasRayQueries(gpu))
+		{
+			CHECK(harness.RunFrames("viewport.comparePathTraced", {}).Error == GetPathTracedViewUnavailable());
+			CHECK(gpu.GetNewErrorCount() == 0);
+			return;
+		}
+		// A floor in a black night with a lamp over it: its light alone, alike in both but for what the cube sends back.
+		harness.Run("entity.delete", { { "entities", { UUIDToJson(harness.Context.GetActiveScene()->FindEntityByName("Sun").GetUUID()) } } });
+		harness.Run("entity.create", { { "name", "Sky" }, { "components", { { "SkyLight", { { "AmbientColor", { 0, 0, 0 } } } } } } });
+		harness.Run("entity.create", { { "name", "Floor" }, { "components", { { "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::PlaneMesh) } } },
+			{ "Transform", { { "Translation", { 0, -0.5, 0 } }, { "Scale", { 40, 1, 40 } } } } } } });
+		harness.Run("entity.create", { { "name", "Lamp" }, { "components", { { "PointLight", { { "Intensity", 300.0 }, { "Range", 20.0 }, { "CastShadows", true } } },
+			{ "Transform", { { "Translation", { 0.5, 3.0, 2.0 } } } } } } });
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("ViewportComparePathTraced");
+		nlohmann::json parameters = { { "width", 128 }, { "height", 96 }, { "samples", 256 }, { "position", { 0, 3, 5 } }, { "target", { 0, 0, 0 } } };
+		const auto compare = [&](const nlohmann::json& asked)
+		{
+			const EditorCommandResult result = harness.RunFrames("viewport.comparePathTraced", asked);
+			INFO(result.Error);
+			REQUIRE(result.Success);
+			return result.Value;
+		};
+		parameters["path"] = FileSystem::ToUTF8(directory / "Difference.png");
+		const nlohmann::json lamp = compare(parameters);
+		MESSAGE("A lamp: bias ", lamp["bias"].get<float>(), ", areas ", lamp["error"]["areas"].get<float>(), ", median ", lamp["stops"]["median"].get<float>(), " stops");
+		CHECK(std::abs(lamp["bias"].get<float>()) < 0.05f);
+		CHECK(lamp["error"]["areas"].get<float>() < 0.15f);
+		CHECK(lamp["stops"]["median"].get<float>() < 0.05f);
+		CHECK(lamp["complete"] == true);
+		CHECK(lamp["pathTraced"]["samples"] == 256);
+		CHECK(lamp["pathTraced"]["notShown"] == "");
+		CHECK(lamp["camera"] == "custom");
+		CHECK(lamp["width"] == 128);
+		CHECK(std::filesystem::exists(directory / "Difference.png"));
+		// Nothing is written over unasked.
+		CHECK(harness.RunFrames("viewport.comparePathTraced", parameters).Error.find("'path'") != std::string::npos);
+		parameters.erase("path");
+
+		// A glowing block, whose light the normal picture lacks: too dark, most beside the block.
+		harness.Run("project.create", { { "directory", FileSystem::ToUTF8(directory / "Game") }, { "name", "Game" }, { "force", true } });
+		harness.AddScene();
+		harness.Run("entity.delete", { { "entities", { UUIDToJson(harness.Context.GetActiveScene()->FindEntityByName("Sun").GetUUID()) } } });
+		harness.Run("entity.create", { { "name", "Sky" }, { "components", { { "SkyLight", { { "AmbientColor", { 0, 0, 0 } } } } } } });
+		harness.Run("entity.create", { { "name", "Floor" }, { "components", { { "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::PlaneMesh) } } },
+			{ "Transform", { { "Translation", { 0, -0.5, 0 } }, { "Scale", { 40, 1, 40 } } } } } } });
+		harness.Run("material.create", { { "path", "Materials/Glow.stmat" }, { "properties", { { "EmissiveColor", { 50, 50, 50 } } } } });
+		const AssetHandle glow = harness.Context.GetAssetManager()->FindAssetByPath("Materials/Glow.stmat");
+		REQUIRE(glow.IsValid());
+		harness.Run("component.set", { { "entity", UUIDToJson(harness.Context.GetActiveScene()->FindEntityByName("Cube").GetUUID()) }, { "component", "MeshRenderer" },
+			{ "values", { { "Material", UUIDToJson(glow) } } } });
+		const nlohmann::json panel = compare(parameters);
+		MESSAGE("A glowing block: bias ", panel["bias"].get<float>(), ", furthest ", panel["furthest"].dump());
+		CHECK(panel["bias"].get<float>() < -0.05f);
+		CHECK(panel["error"]["areas"].get<float>() > lamp["error"]["areas"].get<float>());
+		CHECK(panel["furthest"]["stops"].get<float>() < -1.0f);
+		CHECK(panel["normal"]["meanNits"].get<float>() < panel["pathTraced"]["meanNits"].get<float>());
+		const std::optional<std::vector<uint8_t>> png = Base64::Decode(panel["Image"]["Data"].get<std::string>());
+		REQUIRE(png);
+		const DecodedImage difference = DecodePNG(*png);
+		const glm::ivec4 furthest = difference.At(panel["furthest"]["x"].get<int>(), panel["furthest"]["y"].get<int>());
+		CHECK(furthest.b > furthest.r + 50); // Blue: too dark
+
+		// The renderers' memory is given back.
+		CHECK(harness.Context.GetViewport().GetPathTracedCaptureRenderer({})->GetSize() == glm::uvec2(0));
+		CHECK(harness.Context.GetViewport().GetCaptureRenderer()->GetSize() == glm::uvec2(0));
+		// A running game would show two moments; a paused one is one.
+		harness.Run("play.start");
+		CHECK(harness.RunFrames("viewport.comparePathTraced", parameters).Error.find("Pause it first") != std::string::npos);
+		harness.Run("play.pause", { { "paused", true } });
+		CHECK(compare(parameters)["complete"] == true);
+		harness.Run("play.stop");
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Two path-traced captures at once each finish their own picture")
 	{
 		Tests::GPUContext gpu;

@@ -582,6 +582,10 @@ Compare only what the note does not name. Two more differences are the normal pi
 surface that faces away from the sun shows no highlight in the traced picture, and what you hide for editing leaves the
 view but keeps lighting and shadowing the rest.
 
+**As a number.** Agents and scripts ask `viewport.comparePathTraced` how far the normal picture lies from this one: the whole
+picture's light over the reference's (`bias`, 0.1 is 10% too bright), the error over small areas and in stops, the place that is
+furthest off, and a picture of the difference, red where the normal picture is too bright and blue where it is too dark.
+
 ## Debug views
 
 The **debug view** chip on the viewport's toolbar has views that show the scene's light instead of its image, each

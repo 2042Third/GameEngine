@@ -1443,6 +1443,15 @@ TEST_SUITE("Editor.Viewport")
 		CHECK(harness.Error("viewport.capture", { { "samples", 16 }, { "debugView", "pathTraced" } }).find("needs a GPU") != std::string::npos);
 		harness.Run("viewport.setSettings", { { "debugView", "pathTraced" } });
 		CHECK(harness.Error("viewport.capture", { { "samples", 16 } }).find("needs a GPU") != std::string::npos);
+
+		// The comparison refuses what the capture does, and its own.
+		CHECK(harness.Error("viewport.comparePathTraced", { { "samples", 0 } }).find("'samples'") != std::string::npos);
+		CHECK(harness.Error("viewport.comparePathTraced", { { "rangeStops", 0.0 } }).find("'rangeStops'") != std::string::npos);
+		CHECK(harness.Error("viewport.comparePathTraced", { { "quality", "best" } }).find("'quality'") != std::string::npos);
+		CHECK(harness.Error("viewport.comparePathTraced", { { "camera", "scene" }, { "position", { 0, 0, 4 } } }).find("cannot be combined") != std::string::npos);
+		CHECK(harness.Error("viewport.comparePathTraced", { { "position", { 0, 0, 4 } }, { "target", { 0, 0, 4 } } }).find("apart") != std::string::npos);
+		CHECK(harness.Error("viewport.comparePathTraced", { { "path", "Difference.jpg" } }).find("'path'") != std::string::npos);
+		CHECK(harness.Error("viewport.comparePathTraced", { { "samples", 16 }, { "rangeStops", 2.0 } }).find("needs a GPU") != std::string::npos);
 	}
 
 	TEST_CASE("The Game view's image: the panel, the largest rectangle of an aspect ratio, or a fixed size scaled to fit")
