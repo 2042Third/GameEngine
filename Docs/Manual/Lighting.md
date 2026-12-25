@@ -128,8 +128,10 @@ linearly transformed cosines), the same in every frame.
   reflections show the light's own highlight instead of the panel's image a second time, reflection probes capture it dark
   (the light lights what they hold), and the light's own shadows leave it out (the light sits on or in it). The mesh still
   draws, is picked and casts the sun's and other lights' shadows. Put it only on meshes a light stands for: on any other
-  emissive mesh it only takes that mesh's glow out of reflections and probes. With global illumination on, the panel's glow
-  still reaches the GI as well as the light's (counted twice: a known issue until area lights reach the GI).
+  emissive mesh it only takes that mesh's glow out of reflections and probes. A glowing bulb with a point or spot light in it
+  takes it too, for [the path-traced view](#the-path-traced-view): see "A lamp in a glowing bulb" there. With global
+  illumination on, the panel's glow still reaches the GI as well as the light's (counted twice: a known issue until area
+  lights reach the GI).
 - **What it costs**: each rect light costs every pixel it reaches a few hundred arithmetic operations and twelve table
   reads (an integral over its face for the diffuse light, another for the highlight), and a clear-coated surface a third
   integral and eight reads more; lights that reach few pixels cost little. Besides, a scene that has a rect light, lit or
@@ -164,7 +166,7 @@ scene, or offers **Add Procedural Sky** when there is none (the scene is then li
   light that sun (it comes from where the sky shows it, in its color, as bright as the map's disk times the sky's
   **Intensity**, or a new "Sun" when the scene has no directional light), and the map's **Remove Sun** import setting is
   turned on, which paints the sun's disk out of the sky with the sky around it so that it does not light the scene a
-  second time. A map whose sun is clipped (all its brightest pixels alike) gives a light that is at least that bright,
+  second time. One undo takes both back. A map whose sun is clipped (all its brightest pixels alike) gives a light that is at least that bright,
   and the editor says so. Bake the reflection probes again afterwards.
 - **Atmosphere**: Earth's sky, computed from the directional light the way air and haze scatter sunlight: deep blue
   overhead and paler toward the horizon at noon, orange and red around a low sun, dark once it has set. The light's
@@ -561,16 +563,16 @@ averaged again from there; a sun that keeps moving trails a little behind.
 
   Use it for interiors and look at them with the **GI** debug view.
 
-## The path-traced view (early)
+## The path-traced view
 
 **Path Traced**, in the list the viewport's **debug view** chip opens, shows the scene lit by light paths followed from
 the camera through the world, bounce after bounce (up to 32). It is a reference to judge the normal picture by, not a way
 to play a game, and games never contain it.
 
 - The picture is grainy at once and clears while nothing moves: one sample of every pixel a frame while you work, as many
-  as fit into 25 milliseconds a frame half a second after you stop. Outdoors that is seconds; a room lit by small glowing
-  surfaces takes minutes. The note in the view's corner counts them ("Path traced: 469 of 16,384 samples"); at 16,384 the
-  picture is finished and costs nothing more.
+  as fit into 25 milliseconds a frame half a second after you stop. Outdoors and by lamps that is seconds; a room lit by small
+  glowing surfaces alone takes minutes. The note in the view's corner counts them ("Path traced: 469 of 16,384 samples"); at
+  16,384 the picture is finished and costs nothing more.
 - It starts again when the camera or anything in the scene moves or changes, and when a texture arrives sharper. The
   note says what it still waits for ("Waiting for 3 textures").
 - **F9** opens the view, then flips between it and the normal picture (also **Flip to the normal picture** in the chip's
@@ -580,20 +582,36 @@ to play a game, and games never contain it.
 - It holds 16 bytes of graphics memory for every pixel (127 MiB at 4K), besides what rays need of the scene, and lets go
   of all of it when you choose another view.
 
-**This is an early view.** It does not show everything yet, and it names what your scene has that it leaves out: "Not
-shown yet: 4 lamps (their light is missing), haze, fog". Waiting does not bring these; a later version of Strata
-does. A room lit only by lamps is therefore dark in it, apart from what its glowing surfaces give. So far it leaves out:
+It shows the sun and its disk, the sky, point, spot and rect lights with the shadows their size casts, glowing surfaces, haze
+and height fog (not inside a room whose probe has [**Room**](#interiors) on), and every bounce between them. Like the normal
+picture it lets a lamp shine through walls while its **Cast Shadows** is off.
 
-- point, spot and rect lights (the glowing face of a rect light does shine);
+**A lamp in a glowing bulb.** Give the bulb's mesh the **Light Surface** tag (**Add Component > Lighting**). The bulb then looks as
+bright as its material says and the light in it lights the room, once. Without the tag the bulb's glow lights the room as well as
+the lamp does, and leaves bright dots that take many samples to clear. The bulb's material must be single-sided, as it is
+unless you turn **Double Sided** on: a double-sided shell keeps the lamp's light in, here and in the normal picture's shadows.
+
+**A room may look too bright in it.** Both pictures have the exposure the normal picture calls for. By lamp light the normal picture
+lacks most of the light that walls and ceilings send on, so it opens the exposure further than the traced picture needs. Compare
+where the light goes, not whether white burns out, or set the exposure by hand (Post Process, **Auto Exposure** off).
+
+**Some things it leaves out**, and the note names those your scene has: "Not shown: clear coat, 4 decals". More samples do
+not bring these:
+
 - characters beyond the nearest 64 (one made of several meshes counts as many);
-- the sun's disk in the sky (its light is there), haze and height fog;
 - refraction in glass: glass reflects and tints, and lets you see straight through it;
-- other see-through surfaces, clear coat, decals and particles;
+- other see-through surfaces, clear coat, decals, and particles with the light of their effects;
 - occlusion maps, on purpose: they darken corners by hand, which the paths do by themselves.
 
 Compare only what the note does not name. Two more differences are the normal picture's own approximations at work: a bumpy
 surface that faces away from the sun shows no highlight in the traced picture, and what you hide for editing leaves the
-view but keeps lighting the rest.
+view but keeps lighting and shadowing the rest.
+
+**As a number.** Agents and scripts ask `viewport.comparePathTraced` how far the normal picture lies from this one: the whole
+picture's light over the reference's (`bias`, 0.1 is 10% too bright), the error over small areas and in stops, the place that is
+furthest off, and a picture of the difference, red where the normal picture is too bright and blue where it is too dark. A light
+source in view, such as the sun's disk, is thousands of times brighter than everything it lights: it counts with a limited
+brightness, so that the numbers speak of the rest.
 
 ## Debug views
 

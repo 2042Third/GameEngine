@@ -134,11 +134,12 @@ namespace Strata
 			nlohmann::json Edited;
 		};
 		ImportDraft m_Draft;
-		// The last Apply, shared with the command's completion (the runner completes it in a later frame).
+		// The last Apply (or Reimport, or the Scale button), shared with the command's completion (the runner completes it in a later frame).
 		struct ApplyState
 		{
 			bool Running = false;
 			std::string Error;
+			nlohmann::json Settings; // The asset's import settings after it: what Error is about
 		};
 		Ref<ApplyState> m_Apply = CreateRef<ApplyState>();
 		ModelSizeView m_ModelSize;

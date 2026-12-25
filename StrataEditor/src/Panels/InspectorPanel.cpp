@@ -7,6 +7,7 @@
 #include "Editor/EditorNavMesh.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/EditorWorld.h"
+#include "Editor/PrefabSync.h"
 #include "Editor/ProbeBake.h"
 #include "Editor/PropertyEdit.h"
 #include "Editor/RoomHaze.h"
@@ -729,9 +730,12 @@ namespace Strata
 			if (!view.Model && ImGui::MenuItem("Apply All to Prefab", nullptr, false, count > 0))
 				SchedulePrefabCommand("prefab.apply", { { "entity", root }, { "force", true } });
 			UI::ItemProbe::Record("Inspector.Prefab.ApplyAll", count > 0);
-			if (ImGui::MenuItem("Revert All", nullptr, false, count > 0))
+			// Also without an override: an entity that hangs below another part is none, and only this puts it back.
+			const bool differs = count > 0 || (!context.IsPlaying() && context.GetActiveScene()
+				&& context.GetPrefabSync().IsModified(context, context.GetActiveScene()->GetEntityByUUID(view.Root)));
+			if (ImGui::MenuItem("Revert All", nullptr, false, differs))
 				SchedulePrefabCommand("prefab.revert", { { "entity", root } });
-			UI::ItemProbe::Record("Inspector.Prefab.RevertAll", count > 0);
+			UI::ItemProbe::Record("Inspector.Prefab.RevertAll", differs);
 			if (count > 0)
 				ImGui::Separator();
 			// Each override, under its entity and component: Apply and Revert (an entity the instance removed: Revert All).
@@ -2119,7 +2123,8 @@ namespace Strata
 				ImGui::PopID();
 			}
 			// A map's sun becomes the scene's directional light, then leaves the map so that it does not light the scene twice: two
-			// steps with their own meanings (lighting.extractSun, then asset.setImportSettings with RemoveSun once the light is in).
+			// commands with their own meanings (lighting.extractSun, then asset.setImportSettings with RemoveSun once the light is in),
+			// and one undo step, as the button is one.
 			const SkyLightComponent& skyLight = sky.GetComponent<SkyLightComponent>();
 			if (skyLight.Source == SkyLightSource::EnvironmentMap && skyLight.EnvironmentMap.IsValid())
 			{
@@ -2136,8 +2141,14 @@ namespace Strata
 						{
 							if (result.Success)
 							{
+								// The light's step, when there was something to change: the latest one, recorded right before this is told.
+								UndoStack& history = context.GetUndoStack();
+								const uint64_t light = result.Value.value("changed", false) ? history.GetLatestSerial() : 0;
 								RunEditorCommandDeferred(runner, context, commands, "asset.setImportSettings",
 									{ { "asset", UUIDToJson(map) }, { "settings", { { "RemoveSun", true } } } });
+								// The map's step is recorded by now (its import goes on), unless its sun was gone already.
+								if (light != 0 && history.GetLatestSerial() != light)
+									history.CombineLatest(light, "Extract Sun");
 							}
 							else if (result.ErrorKind != EditorCommandError::Cancelled)
 							{

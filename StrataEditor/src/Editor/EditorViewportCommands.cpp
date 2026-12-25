@@ -5,6 +5,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/EditorVisibility.h"
+#include "Editor/PictureComparison.h"
 #include "Editor/ProjectThumbnail.h"
 #include "Editor/SceneView.h"
 #include "Editor/ViewportRenderer.h"
@@ -13,6 +14,8 @@
 #include <Strata/Core/FrameProfiler.h>
 #include <Strata/Core/JobSystem.h>
 #include <Strata/Core/Log.h>
+#include <Strata/Renderer/RenderLights.h>
+#include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RendererQuality.h>
 #include <Strata/Renderer/SceneRenderer.h>
@@ -23,8 +26,15 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Strata
 {
@@ -89,6 +99,13 @@ namespace Strata
 		constexpr uint32_t c_MaxCaptureGPUStatsPolls = 8;
 		// The most frames one live capture records (viewport.capture {live, frames}).
 		constexpr int64_t c_MaxLiveCaptureFrames = 16;
+		// The stops at which viewport.comparePathTraced's difference picture has its full color.
+		constexpr float c_MinCompareRange = 0.05f;
+		constexpr float c_MaxCompareRange = 10.0f;
+		// How often it takes both pictures again because the scene changed between them.
+		constexpr uint32_t c_MaxComparisonRestarts = 2;
+		// The most staging memory the frames of the normal picture's light may wait in: very large pictures are averaged from fewer.
+		constexpr uint64_t c_MaxLightFrameBytes = 512ull << 20;
 		// The largest step a live capture waits for: the largest integer JSON numbers hold exactly.
 		constexpr int64_t c_MaxLiveCaptureStep = 9'007'199'254'740'991;
 
@@ -417,6 +434,17 @@ namespace Strata
 			CaptureRendererSwitches Renderer;
 			std::filesystem::path Path; // Empty: the image is only returned
 			bool Overwrite = false;
+			// Reads back the picture's light instead of the picture (CaptureProgress::Light).
+			bool ReadLight = false;
+			// Set: the view to draw instead of the camera's, which may have moved since (a comparison's second picture).
+			std::optional<ViewportView> FixedView;
+		};
+
+		// A frame's HDR image before its post-processing, times its pre-exposure.
+		struct LightFrame
+		{
+			Scope<TextureReadback> Readback;
+			float PreExposure = 1.0f;
 		};
 
 		struct CaptureProgress
@@ -424,6 +452,9 @@ namespace Strata
 			// The renderer of a capture with switches (CaptureRequest::Renderer), held until the capture finished.
 			Ref<ViewportRenderer> SwitchedRenderer;
 			Scope<TextureReadback> Readback;
+			// CaptureRequest::ReadLight: the picture's light, averaged from these once LightTaken (GetLightFrameCount).
+			std::vector<LightFrame> Light;
+			bool LightTaken = false;
 			ViewportView View;
 			bool Overlays = false;
 			ViewportDebugView DebugView = ViewportDebugView::None;
@@ -784,6 +815,17 @@ namespace Strata
 			});
 		}
 
+		// How many frames a picture's light is averaged from: under temporal anti-aliasing one for each phase of its jitter, all counting
+		// alike. The history it resolves them into is no sum of light: it weighs bright samples down (TAA.comp), so the edges of the sun or
+		// a lamp come out far too dark there. The path-traced picture averages its samples itself.
+		uint32_t GetLightFrameCount(const glm::uvec2& size, const SceneRendererStats& stats, bool pathTraced)
+		{
+			if (pathTraced || !stats.TemporalAntiAliasing)
+				return 1;
+			const uint64_t frameBytes = std::max<uint64_t>(static_cast<uint64_t>(size.x) * size.y * 4 * sizeof(uint16_t), 1);
+			return static_cast<uint32_t>(std::clamp<uint64_t>(c_MaxLightFrameBytes / frameBytes, 1, SceneRenderer::c_TemporalJitterPhases));
+		}
+
 		// First poll (the frame after the command): renders the image and starts reading it back. While glyphs of the
 		// scene's text are still being rasterized, or (waitForAssets) assets of the view are still loading, textures it draws
 		// lack the levels the view wants or new mesh renderers wait for their upload to the GPU, the image would lack them: the
@@ -816,7 +858,7 @@ namespace Strata
 
 			std::string error;
 			const float aspectRatio = static_cast<float>(request.Size.x) / static_cast<float>(request.Size.y);
-			std::optional<ViewportView> view = ResolveCaptureView(context, request, aspectRatio, &error);
+			std::optional<ViewportView> view = request.FixedView ? request.FixedView : ResolveCaptureView(context, request, aspectRatio, &error);
 			if (!view)
 			{
 				renderer->ReleaseTargets(); // An earlier render of this capture may have created them
@@ -917,7 +959,26 @@ namespace Strata
 				&& progress.TemporalFrames < c_MaxCaptureTemporalFrames;
 			// Spatial screen-space reflections read the previous frame's color, which a view's first frame lacks.
 			const bool reflectionsPending = !contentPending && stats.ScreenSpaceReflectionsPending && progress.ReflectionFrames < c_MaxCaptureReflectionFrames;
-			if (contentPending || temporalPending || reflectionsPending || samplesPending)
+			bool lightPending = false;
+			if (request.ReadLight)
+			{
+				// The light of complete frames only, one after another: each has the jitter's next phase.
+				if (contentPending)
+					progress.Light.clear();
+				const size_t wanted = GetLightFrameCount(request.Size, stats, pathTraced);
+				if (!contentPending && !reflectionsPending && !samplesPending && !(pathTraced && temporalPending) && progress.Light.size() < wanted)
+				{
+					Scope<TextureReadback> readback = TextureReadback::Create(renderer->GetSceneRenderer().GetHDRTexture(), {}, &error);
+					if (!readback)
+					{
+						renderer->ReleaseTargets();
+						return EditorCommandResult::Fail(fmt::format("Reading the picture's light back failed: {}", error));
+					}
+					progress.Light.push_back({ std::move(readback), stats.PreExposure });
+				}
+				lightPending = progress.Light.size() < wanted;
+			}
+			if (contentPending || temporalPending || reflectionsPending || samplesPending || lightPending)
 			{
 				if (contentPending)
 					renderer->GetSceneRenderer().ResetHistory();
@@ -934,6 +995,14 @@ namespace Strata
 				progress.MipFrames += mipsPending ? 1 : 0;
 				progress.PoseFrames += posesPending ? 1 : 0;
 				progress.InstanceFrames += instancesPending ? 1 : 0;
+				return std::nullopt;
+			}
+			if (request.ReadLight)
+			{
+				renderer->ReleaseTargets();
+				progress.LightTaken = true;
+				progress.View = std::move(*view);
+				progress.Submitted = std::chrono::steady_clock::now();
 				return std::nullopt;
 			}
 			progress.Readback = TextureReadback::Create(renderer->GetOutputTexture(), {}, &error);
@@ -1086,6 +1155,416 @@ namespace Strata
 				result["path"] = FileSystem::ToUTF8(request.Path);
 			result["incomplete"] = ListIncompleteCapture(result, progress.Stats);
 			result["complete"] = result["incomplete"].empty();
+			return EditorCommandResult::Ok(std::move(result));
+		}
+
+		// What the picture shows and where it is saved, as viewport.capture and viewport.comparePathTraced share it: camera, view, overlays,
+		// position, target, fov, waitForAssets, quality, path and overwrite.
+		void ReadCaptureView(EditorContext& context, const nlohmann::json& parameters, CommandArguments& arguments, CaptureRequest& request)
+		{
+			const std::string camera = arguments.GetString("camera", "");
+			if (camera == "editor")
+				request.Camera = ViewportCameraSource::Editor;
+			else if (camera == "scene")
+				request.Camera = ViewportCameraSource::Scene;
+			else if (arguments.Has("camera"))
+				arguments.SetError("Parameter 'camera' must be \"editor\" or \"scene\"");
+			request.View = ReadViewParameter(context, arguments);
+			if (arguments.Has("view") && request.Camera == ViewportCameraSource::Scene && arguments.IsValid())
+				arguments.SetError("Parameter 'view' picks one of the Scene view's views: it does not apply to camera \"scene\"");
+			if (arguments.Has("overlays"))
+				request.Overlays = arguments.GetBool("overlays", true);
+			request.OwnCamera.Position = ReadVec3(parameters, arguments, "position");
+			request.OwnCamera.Target = ReadVec3(parameters, arguments, "target");
+			request.OwnCamera.FOV = ReadNumber(parameters, arguments, "fov", EditorCamera::c_MinFOV, EditorCamera::c_MaxFOV);
+			request.WaitForAssets = arguments.GetBool("waitForAssets", true);
+			if (arguments.IsValid() && request.OwnCamera.IsSet())
+			{
+				EditorCamera check = context.GetViewport().GetView(request.View).GetCamera();
+				if (request.Camera == ViewportCameraSource::Scene)
+					arguments.SetError("position, target and fov set a camera of the capture's own: they cannot be combined with camera \"scene\"");
+				else if (!request.OwnCamera.Apply(check))
+					arguments.SetError(fmt::format("Parameters 'position' and 'target' must be between {} and {} apart", EditorCamera::c_MinDistance, EditorCamera::c_MaxDistance));
+			}
+			if (arguments.Has("quality"))
+			{
+				request.Quality = ViewportQualityFromString(arguments.GetString("quality"));
+				if (!request.Quality && arguments.IsValid())
+					arguments.SetError("Parameter 'quality' must be \"project\", \"low\", \"medium\", \"high\" or \"ultra\"");
+			}
+			request.Overwrite = arguments.GetBool("overwrite", false);
+			if (arguments.Has("path"))
+			{
+				const std::string path = arguments.GetString("path");
+				std::string error;
+				if (arguments.IsValid())
+				{
+					if (std::optional<std::filesystem::path> resolved = ResolveOutputPath(context, path, ".png", request.Overwrite, &error))
+						request.Path = std::move(*resolved);
+					else
+						arguments.SetError(fmt::format("Parameter 'path': {}", error));
+				}
+			}
+		}
+
+		// The size of a picture asked for with these sides (0: not given).
+		glm::uvec2 ResolveCaptureSize(EditorContext& context, const CaptureRequest& request, int64_t width, int64_t height)
+		{
+			// The size: as given, the missing side from the viewport's aspect ratio, or the viewport's own size. The scene's
+			// camera takes the Game view's when it keeps an aspect ratio or a size: its fixed size, else its image's (or the
+			// default width at its aspect ratio while it is hidden).
+			float aspectRatio = context.GetViewport().GetView(request.View).GetAspectRatio();
+			glm::uvec2 viewportSize = context.GetViewport().GetView(request.View).GetSize();
+			if (request.Camera == ViewportCameraSource::Scene)
+			{
+				const GameViewSettings& gameView = context.GetViewport().GetToolSettings().GameView;
+				const std::optional<glm::uvec2> gameRequest = context.GetGameWindow().GetRequestedResolution();
+				if (const std::optional<float> gameAspect = GetGameViewAspectRatio(gameView, gameRequest))
+				{
+					aspectRatio = *gameAspect;
+					const glm::uvec2 shown = context.GetViewport().GetGameViewSize();
+					const std::optional<glm::uvec2> fixed = GetGameViewFixedSize(gameView, gameRequest);
+					viewportSize = fixed ? *fixed : (shown.x > 0 && shown.y > 0 ? shown
+						: glm::uvec2(EditorViewport::c_DefaultWidth, static_cast<uint32_t>(std::lround(EditorViewport::c_DefaultWidth / *gameAspect))));
+				}
+			}
+			int64_t captureWidth = width;
+			int64_t captureHeight = height;
+			if (width == 0 && height == 0)
+			{
+				captureWidth = viewportSize.x > 0 ? viewportSize.x : EditorViewport::c_DefaultWidth;
+				captureHeight = viewportSize.y > 0 ? viewportSize.y : EditorViewport::c_DefaultHeight;
+			}
+			else if (height == 0)
+			{
+				captureHeight = static_cast<int64_t>(std::lround(static_cast<double>(width) / aspectRatio));
+			}
+			else if (width == 0)
+			{
+				captureWidth = static_cast<int64_t>(std::lround(static_cast<double>(height) * aspectRatio));
+			}
+			const int64_t deviceLimit = static_cast<int64_t>(Renderer::GetGraphicsDevice().GetInfo().MaxTextureDimension2D);
+			const int64_t limit = std::min(c_MaxCaptureSize, deviceLimit);
+			// Larger images (a viewport on a very large display) shrink to the limit, keeping their shape.
+			const int64_t largest = std::max(captureWidth, captureHeight);
+			if (largest > limit)
+			{
+				const double scale = static_cast<double>(limit) / static_cast<double>(largest);
+				captureWidth = static_cast<int64_t>(std::lround(static_cast<double>(captureWidth) * scale));
+				captureHeight = static_cast<int64_t>(std::lround(static_cast<double>(captureHeight) * scale));
+			}
+			return glm::uvec2(static_cast<uint32_t>(std::clamp<int64_t>(captureWidth, 1, limit)), static_cast<uint32_t>(std::clamp<int64_t>(captureHeight, 1, limit)));
+		}
+
+		// viewport.comparePathTraced: the normal picture, then the path-traced one of the same view, then how far they lie apart.
+		struct ComparisonRequest
+		{
+			CaptureRequest Normal;
+			CaptureRequest PathTraced;
+			float RangeStops = 1.0f;
+			PictureComparison::DifferenceColors Colors;
+		};
+
+		// The scene a picture shows, to tell whether the next one shows it unchanged. The previews of effects, which paths do not meet,
+		// are no change; what no undo step records (a paused game's sky) the path-traced picture notices by starting again.
+		struct ComparedScene
+		{
+			std::weak_ptr<Scene> Shown;
+			uint64_t PlaySession = 0; // 0: editing
+			uint64_t FixedSteps = 0;
+			uint64_t UndoRecords = 0;
+			uint64_t UndoSerial = 0;
+			uint64_t TransformsVersion = 0;
+			std::vector<RenderData::LightRecord> Lights; // The drawn point, spot and rect lights that components hold
+		};
+
+		template<typename Function>
+		void ForEachComponentLight(Scene& scene, const Function& function)
+		{
+			const RenderScene* renderScene = RenderScene::Find(scene);
+			if (!renderScene)
+				return;
+			const RenderLights& lights = renderScene->GetLights();
+			const std::span<const RenderData::LightRecord> records = lights.GetRecords();
+			for (uint32_t index = 0; index < records.size(); index++)
+			{
+				if (records[index].SpotAngles.z == RenderData::c_LightRecordDrawn && lights.GetEntity(index) != entt::null)
+					function(records[index]);
+			}
+		}
+
+		ComparedScene DescribeComparedScene(EditorContext& context)
+		{
+			Scene& scene = *context.GetActiveScene();
+			ComparedScene shown;
+			shown.Shown = context.GetActiveScene();
+			shown.PlaySession = context.IsPlaying() ? context.GetPlaySession() : 0;
+			shown.FixedSteps = scene.GetFixedStepCount();
+			shown.UndoRecords = context.GetUndoStack().GetRecordCount();
+			shown.UndoSerial = context.GetUndoStack().GetLatestSerial();
+			shown.TransformsVersion = scene.GetTransformsVersion();
+			ForEachComponentLight(scene, [&shown](const RenderData::LightRecord& light) { shown.Lights.push_back(light); });
+			return shown;
+		}
+
+		// Another scene, or another run of the game: no picture of the first can be taken any more.
+		bool IsOtherScene(EditorContext& context, const ComparedScene& shown)
+		{
+			return shown.Shown.lock() != context.GetActiveScene() || shown.PlaySession != (context.IsPlaying() ? context.GetPlaySession() : 0);
+		}
+
+		bool HasSceneChanged(EditorContext& context, const ComparedScene& shown)
+		{
+			Scene& scene = *context.GetActiveScene();
+			if (shown.FixedSteps != scene.GetFixedStepCount() || shown.UndoRecords != context.GetUndoStack().GetRecordCount()
+				|| shown.UndoSerial != context.GetUndoStack().GetLatestSerial() || shown.TransformsVersion != scene.GetTransformsVersion())
+				return true;
+			// Records are plain floats without padding, compared as they lie in memory.
+			size_t count = 0;
+			bool same = true;
+			ForEachComponentLight(scene, [&](const RenderData::LightRecord& light)
+			{
+				same = same && count < shown.Lights.size() && std::memcmp(&light, &shown.Lights[count], sizeof(light)) == 0;
+				count++;
+			});
+			return !same || count != shown.Lights.size();
+		}
+
+		struct ComparisonProgress
+		{
+			CaptureProgress Normal;
+			CaptureProgress PathTraced;
+			std::optional<ComparedScene> Compared; // Since the first frame of the normal picture's light
+			std::optional<uint64_t> PathRestarts;  // PathTracingStats::Restarts when the samples began
+			uint32_t Restarts = 0;                 // Times both pictures were begun again
+			// Shared with the job that compares them.
+			struct Work
+			{
+				struct Picture
+				{
+					std::vector<ReadbackImage> Frames;
+					std::vector<float> PreExposures;
+				};
+				Picture Normal;
+				Picture PathTraced;
+				std::optional<PictureComparison::Result> Result;
+				std::string Error;
+			};
+			Ref<Work> Shared;
+			JobHandle CompareJob;
+			Ref<EncodedImage> Encoded; // The difference picture
+			JobHandle EncodeJob;
+			JobHandle SaveJob;
+			bool SaveStarted = false;
+		};
+
+		// The evenly weighed average of a picture's frames; any thread.
+		std::optional<PictureComparison::Light> AverageLight(ComparisonProgress::Work::Picture& picture, std::string* outError)
+		{
+			PictureComparison::Light average;
+			const float share = 1.0f / static_cast<float>(picture.Frames.size());
+			for (size_t frame = 0; frame < picture.Frames.size(); frame++)
+			{
+				const std::optional<PictureComparison::Light> light = PictureComparison::ReadLight(picture.Frames[frame], picture.PreExposures[frame], outError);
+				picture.Frames[frame] = {};
+				if (!light)
+					return std::nullopt;
+				if (!PictureComparison::AddLight(average, *light, share))
+				{
+					*outError = "the picture's frames differ in size";
+					return std::nullopt;
+				}
+			}
+			return average;
+		}
+
+		// Moves a picture's frames to the job's data; false when one cannot be mapped.
+		bool TakeLight(CaptureProgress& progress, ComparisonProgress::Work::Picture& picture)
+		{
+			for (LightFrame& frame : progress.Light)
+			{
+				if (!frame.Readback->GetResult(picture.Frames.emplace_back()))
+					return false;
+				picture.PreExposures.push_back(frame.PreExposure);
+			}
+			progress.Light.clear();
+			return true;
+		}
+
+		bool IsLightReady(const CaptureProgress& progress)
+		{
+			return std::all_of(progress.Light.begin(), progress.Light.end(), [](const LightFrame& frame) { return frame.Readback->IsReady(); });
+		}
+
+		// What a comparison's picture lacks, by the names viewport.capture gives them; the path-traced picture's own under /pathTraced,
+		// where the comparison's answer has them.
+		nlohmann::json ListIncompletePicture(const CaptureProgress& progress, uint32_t samples)
+		{
+			const nlohmann::json pathTracing = DescribePathTracing(progress.Stats, progress.TexturesBelowWanted, samples);
+			nlohmann::json debugView = nlohmann::json::object();
+			if (progress.DebugView == ViewportDebugView::PathTraced)
+				debugView["pathTracing"] = pathTracing;
+			nlohmann::json described = {
+				{ "pendingAssets", progress.PendingAssets },
+				{ "texturesBelowWanted", progress.TexturesBelowWanted },
+				{ "stalePoses", progress.StalePoses },
+				{ "pendingTextGlyphs", progress.PendingTextGlyphs },
+				{ "ui", { { "pendingGlyphs", progress.UI.PendingGlyphs } } },
+				{ "localShadowViewsPending", progress.LocalShadowViewsPending },
+				{ "reflectionProbesPending", progress.ReflectionProbesPending },
+				{ "renderStats", { { "deferredInstanceBytes", progress.Stats.DeferredInstanceBytes } } },
+				{ "previewLighting", progress.PreviewLighting },
+				{ "prefabEdit", progress.PrefabEdit },
+				{ "debugView", std::move(debugView) } };
+			if (!progress.View.Notice.empty())
+				described["notice"] = progress.View.Notice;
+			nlohmann::json incomplete = ListIncompleteCapture(described, progress.Stats);
+			constexpr std::string_view c_CapturePlace = "/debugView/pathTracing/";
+			for (nlohmann::json& name : incomplete)
+			{
+				const std::string place = name.get<std::string>();
+				if (place.starts_with(c_CapturePlace))
+					name = fmt::format("/pathTraced/{}", place.substr(c_CapturePlace.size()));
+			}
+			return incomplete;
+		}
+
+		// Takes a comparison's pictures, the normal one first: false while they are on their way or in `outFailed`'s case.
+		bool TakeComparedPictures(EditorContext& context, ComparisonRequest& request, ComparisonProgress& progress, std::optional<EditorCommandResult>& outFailed)
+		{
+			const auto fail = [&](std::string error)
+			{
+				for (CaptureProgress* picture : { &progress.Normal, &progress.PathTraced })
+				{
+					ViewportRenderer* renderer = picture->Rendered && !picture->LightTaken
+						? GetCaptureRenderer(context, picture == &progress.Normal ? request.Normal : request.PathTraced, *picture) : nullptr;
+					if (renderer)
+						renderer->ReleaseTargets();
+				}
+				outFailed = EditorCommandResult::Fail(std::move(error));
+				return false;
+			};
+			if (context.IsPlaying() && !context.IsPaused())
+				return fail("The game started to run while its pictures were taken: they would show different moments. Pause it first (play.pause)");
+			if (progress.Compared && IsOtherScene(context, *progress.Compared))
+				return fail("Another scene was shown before both pictures were taken: ask again");
+
+			CaptureProgress& picture = progress.Normal.LightTaken ? progress.PathTraced : progress.Normal;
+			outFailed = StartCapture(context, progress.Normal.LightTaken ? request.PathTraced : request.Normal, picture);
+			if (outFailed)
+				return false;
+			if (!progress.Normal.LightTaken && progress.Normal.Light.empty())
+				progress.Compared.reset();
+			else if (!progress.Compared)
+				progress.Compared = DescribeComparedScene(context);
+			// The view stays the one the command found, whatever becomes of the camera.
+			if (progress.Normal.LightTaken && !request.PathTraced.FixedView)
+				request.Normal.FixedView = request.PathTraced.FixedView = progress.Normal.View;
+			if (progress.PathTraced.PathStart && !progress.PathRestarts)
+				progress.PathRestarts = progress.PathTraced.Stats.PathTracing.Restarts;
+			if (progress.Compared && (HasSceneChanged(context, *progress.Compared)
+				|| (progress.PathRestarts && *progress.PathRestarts != progress.PathTraced.Stats.PathTracing.Restarts)))
+			{
+				// The pictures would show the scene before and after a change: both again.
+				if (progress.Restarts == c_MaxComparisonRestarts)
+					return fail("The scene kept changing between the two pictures: ask again when nothing moves");
+				ComparisonProgress again;
+				again.Restarts = progress.Restarts + 1;
+				again.PathTraced.SwitchedRenderer = std::move(progress.PathTraced.SwitchedRenderer);
+				if (again.PathTraced.SwitchedRenderer)
+					again.PathTraced.SwitchedRenderer->ReleaseTargets();
+				progress = std::move(again);
+				return false;
+			}
+			return progress.PathTraced.LightTaken;
+		}
+
+		std::optional<EditorCommandResult> ContinueComparison(EditorContext& context, ComparisonRequest& request, ComparisonProgress& progress)
+		{
+			if (!progress.PathTraced.LightTaken)
+			{
+				std::optional<EditorCommandResult> failed;
+				TakeComparedPictures(context, request, progress, failed);
+				return failed;
+			}
+			if (!progress.Shared)
+			{
+				if (!IsLightReady(progress.Normal) || !IsLightReady(progress.PathTraced))
+				{
+					if (std::chrono::steady_clock::now() - progress.PathTraced.Submitted > c_CaptureReadbackTimeout)
+						return EditorCommandResult::Fail(fmt::format("The GPU did not finish the pictures within {} seconds", c_CaptureReadbackTimeout.count()));
+					return std::nullopt;
+				}
+				auto work = CreateRef<ComparisonProgress::Work>();
+				if (!TakeLight(progress.Normal, work->Normal) || !TakeLight(progress.PathTraced, work->PathTraced))
+					return EditorCommandResult::Fail("Mapping the pictures failed");
+				progress.Shared = work;
+				progress.CompareJob = JobSystem::Submit([work, range = request.RangeStops, colors = request.Colors]()
+				{
+					const std::optional<PictureComparison::Light> normal = AverageLight(work->Normal, &work->Error);
+					const std::optional<PictureComparison::Light> traced = AverageLight(work->PathTraced, &work->Error);
+					if (normal && traced)
+						work->Result = PictureComparison::Compare(*normal, *traced, range, colors, &work->Error);
+				});
+				return std::nullopt;
+			}
+			if (!progress.Encoded)
+			{
+				if (!progress.CompareJob.IsComplete())
+					return std::nullopt;
+				if (!progress.Shared->Result)
+					return EditorCommandResult::Fail(fmt::format("Comparing the pictures failed: {}", progress.Shared->Error));
+				progress.Encoded = CreateRef<EncodedImage>();
+				progress.Encoded->Image = std::move(progress.Shared->Result->Difference);
+				progress.EncodeJob = SubmitEncodePNG(progress.Encoded, true);
+				return std::nullopt;
+			}
+			if (!progress.EncodeJob.IsComplete())
+				return std::nullopt;
+			EncodedImage& encoded = *progress.Encoded;
+			if (!encoded.Error.empty())
+				return EditorCommandResult::Fail(encoded.Error);
+			const std::filesystem::path& path = request.Normal.Path;
+			if (!path.empty() && !progress.SaveStarted)
+			{
+				progress.SaveStarted = true;
+				progress.SaveJob = SubmitSavePNG(progress.Encoded, path, request.Normal.Overwrite);
+				return std::nullopt;
+			}
+			if (!progress.SaveJob.IsComplete())
+				return std::nullopt;
+			if (!encoded.SaveError.empty())
+				return EditorCommandResult::Fail(encoded.SaveError);
+
+			const PictureComparison::Result& compared = *progress.Shared->Result;
+			const PictureComparison::Area& furthest = compared.Furthest;
+			const uint32_t samples = request.PathTraced.PathSamples;
+			const nlohmann::json normalLacks = ListIncompletePicture(progress.Normal, samples);
+			const nlohmann::json tracedLacks = ListIncompletePicture(progress.PathTraced, samples);
+			nlohmann::json pathTraced = DescribePathTracing(progress.PathTraced.Stats, progress.PathTraced.TexturesBelowWanted, samples);
+			pathTraced["meanNits"] = compared.ReferenceMeanNits;
+			pathTraced["incomplete"] = tracedLacks;
+			nlohmann::json result = {
+				{ "Image", { { "MimeType", "image/png" }, { "Data", std::move(encoded.Base64) } } },
+				{ "width", encoded.Image.Width },
+				{ "height", encoded.Image.Height },
+				{ "camera", request.Normal.OwnCamera.IsSet() ? "custom" : (progress.Normal.View.FromScene ? "scene" : "editor") },
+				{ "view", DescribeView(progress.Normal.View.Camera) },
+				{ "error", { { "areas", compared.AreaError }, { "pixels", compared.PixelError } } },
+				{ "bias", compared.Bias },
+				{ "colorBias", ToJson(compared.ColorBias) },
+				{ "stops", { { "median", compared.MedianStops }, { "p95", compared.P95Stops }, { "range", request.RangeStops }, { "beyondRange", compared.BeyondRange } } },
+				{ "bright", { { "limitNits", compared.BrightLimitNits }, { "areas", compared.BrightShare } } },
+				{ "furthest", { { "x", furthest.Center.x }, { "y", furthest.Center.y }, { "nits", furthest.Nits }, { "pathTracedNits", furthest.ReferenceNits },
+					{ "stops", furthest.Stops } } },
+				{ "normal", { { "meanNits", compared.MeanNits }, { "incomplete", normalLacks } } },
+				{ "pathTraced", std::move(pathTraced) },
+				{ "complete", normalLacks.empty() && tracedLacks.empty() }
+			};
+			if (!progress.Normal.View.Notice.empty())
+				result["notice"] = progress.Normal.View.Notice;
+			if (!path.empty())
+				result["path"] = FileSystem::ToUTF8(path);
 			return EditorCommandResult::Ok(std::move(result));
 		}
 
@@ -1335,7 +1814,7 @@ namespace Strata
 				"on screen (grown to about 6 pixels across), Cinnabar those hidden behind what is drawn (occlusion culling, on the GPU-driven "
 				"path only), \"wireframe\" the edges of every triangle drawn (all levels of detail, skins as posed) over the image, "
 				"\"pathTraced\" the scene as a path tracer lights it, a reference to compare the picture with: grainy at first, clean within "
-				"seconds while nothing moves (an early view, which names over the image what of the scene it leaves out; it needs a GPU with "
+				"seconds while nothing moves (it names over the image what of the scene it leaves out, needs a GPU with "
 				"ray tracing and fails without), \"none\" shows the image as rendered") },
 			{ "pilotGameCamera", BoolSchema("The Scene view looks through the scene's primary camera, with the editor's overlays (F8)") },
 			{ "cellBounds", BoolSchema("While a world is open (or the game streams one), draw the squares of its cells loading (Sulfur), loaded (Ochre) "
@@ -1448,8 +1927,8 @@ namespace Strata
 			"it waits for samples samples of every pixel (default 256: some grain; 4096 is usually clean, a room lit by small glowing surfaces "
 			"needs more) and for the meshes and textures rays meet, "
 			"needs a GPU with ray tracing, and debugView.pathTracing says {samples, requestedSamples, maxBounces, waitingMeshes, waitingTextures, "
-			"notShown: what this scene has that the view leaves out so far, e.g. \"4 lamps (their light is missing), haze, fog\"; compare "
-			"only what it does not name}; pause a running game first, as every change starts it again. renderStats is what the "
+			"notShown: what this scene has that the view leaves out, e.g. \"clear coat, 4 decals\"; compare "
+			"only what it does not name (viewport.comparePathTraced does, in numbers)}; pause a running game first, as every change starts it again. renderStats is what the "
 			"captured frame drew, as editor.perf's renderStats (draws, instances, shadow casters, triangles, proxies, lights, timings), with gpuMs: "
 			"the GPU's milliseconds per stage of the captured frame (empty, with gpuStatsFrame null, where the GPU writes no timestamps). quality "
 			"draws the picture at a preset (default: the view's); renderStats.quality says what it drew with. "
@@ -1521,30 +2000,7 @@ namespace Strata
 				const int64_t width = arguments.GetInt("width", 0, c_MinCaptureSize, c_MaxCaptureSize);
 				const int64_t height = arguments.GetInt("height", 0, c_MinCaptureSize, c_MaxCaptureSize);
 				CaptureRequest request;
-				const std::string camera = arguments.GetString("camera", "");
-				if (camera == "editor")
-					request.Camera = ViewportCameraSource::Editor;
-				else if (camera == "scene")
-					request.Camera = ViewportCameraSource::Scene;
-				else if (arguments.Has("camera"))
-					arguments.SetError("Parameter 'camera' must be \"editor\" or \"scene\"");
-				request.View = ReadViewParameter(context, arguments);
-				if (arguments.Has("view") && request.Camera == ViewportCameraSource::Scene && arguments.IsValid())
-					arguments.SetError("Parameter 'view' picks one of the Scene view's views: it does not apply to camera \"scene\"");
-				if (arguments.Has("overlays"))
-					request.Overlays = arguments.GetBool("overlays", true);
-				request.OwnCamera.Position = ReadVec3(parameters, arguments, "position");
-				request.OwnCamera.Target = ReadVec3(parameters, arguments, "target");
-				request.OwnCamera.FOV = ReadNumber(parameters, arguments, "fov", EditorCamera::c_MinFOV, EditorCamera::c_MaxFOV);
-				request.WaitForAssets = arguments.GetBool("waitForAssets", true);
-				if (arguments.IsValid() && request.OwnCamera.IsSet())
-				{
-					EditorCamera check = context.GetViewport().GetView(request.View).GetCamera();
-					if (request.Camera == ViewportCameraSource::Scene)
-						arguments.SetError("position, target and fov set a camera of the capture's own: they cannot be combined with camera \"scene\"");
-					else if (!request.OwnCamera.Apply(check))
-						arguments.SetError(fmt::format("Parameters 'position' and 'target' must be between {} and {} apart", EditorCamera::c_MinDistance, EditorCamera::c_MaxDistance));
-				}
+				ReadCaptureView(context, parameters, arguments, request);
 				if (arguments.Has("debugView"))
 				{
 					request.DebugView = ViewportDebugViewFromString(arguments.GetString("debugView"));
@@ -1569,12 +2025,6 @@ namespace Strata
 					if (debugView != ViewportDebugView::PathTraced && arguments.IsValid())
 						arguments.SetError("Parameter 'samples' needs debugView: \"pathTraced\"");
 				}
-				if (arguments.Has("quality"))
-				{
-					request.Quality = ViewportQualityFromString(arguments.GetString("quality"));
-					if (!request.Quality && arguments.IsValid())
-						arguments.SetError("Parameter 'quality' must be \"project\", \"low\", \"medium\", \"high\" or \"ultra\"");
-				}
 				if (arguments.Has("renderer") && arguments.IsValid())
 				{
 					std::string error;
@@ -1583,68 +2033,12 @@ namespace Strata
 					else
 						arguments.SetError(fmt::format("Parameter 'renderer' {}", error));
 				}
-				request.Overwrite = arguments.GetBool("overwrite", false);
-				if (arguments.Has("path"))
-				{
-					const std::string path = arguments.GetString("path");
-					std::string error;
-					if (arguments.IsValid())
-					{
-						if (std::optional<std::filesystem::path> resolved = ResolveOutputPath(context, path, ".png", request.Overwrite, &error))
-							request.Path = std::move(*resolved);
-						else
-							arguments.SetError(fmt::format("Parameter 'path': {}", error));
-					}
-				}
 				if (!arguments.IsValid())
 					return arguments.Fail();
 				if (!Renderer::IsInitialized())
 					return EditorCommandResult::Fail("viewport.capture needs a GPU, but this editor runs without a graphics device (--no-gpu or no usable GPU)");
 
-				// The size: as given, the missing side from the viewport's aspect ratio, or the viewport's own size. The scene's
-				// camera takes the Game view's when it keeps an aspect ratio or a size: its fixed size, else its image's (or the
-				// default width at its aspect ratio while it is hidden).
-				float aspectRatio = context.GetViewport().GetView(request.View).GetAspectRatio();
-				glm::uvec2 viewportSize = context.GetViewport().GetView(request.View).GetSize();
-				if (request.Camera == ViewportCameraSource::Scene)
-				{
-					const GameViewSettings& gameView = context.GetViewport().GetToolSettings().GameView;
-					const std::optional<glm::uvec2> gameRequest = context.GetGameWindow().GetRequestedResolution();
-					if (const std::optional<float> gameAspect = GetGameViewAspectRatio(gameView, gameRequest))
-					{
-						aspectRatio = *gameAspect;
-						const glm::uvec2 shown = context.GetViewport().GetGameViewSize();
-						const std::optional<glm::uvec2> fixed = GetGameViewFixedSize(gameView, gameRequest);
-						viewportSize = fixed ? *fixed : (shown.x > 0 && shown.y > 0 ? shown
-							: glm::uvec2(EditorViewport::c_DefaultWidth, static_cast<uint32_t>(std::lround(EditorViewport::c_DefaultWidth / *gameAspect))));
-					}
-				}
-				int64_t captureWidth = width;
-				int64_t captureHeight = height;
-				if (width == 0 && height == 0)
-				{
-					captureWidth = viewportSize.x > 0 ? viewportSize.x : EditorViewport::c_DefaultWidth;
-					captureHeight = viewportSize.y > 0 ? viewportSize.y : EditorViewport::c_DefaultHeight;
-				}
-				else if (height == 0)
-				{
-					captureHeight = static_cast<int64_t>(std::lround(static_cast<double>(width) / aspectRatio));
-				}
-				else if (width == 0)
-				{
-					captureWidth = static_cast<int64_t>(std::lround(static_cast<double>(height) * aspectRatio));
-				}
-				const int64_t deviceLimit = static_cast<int64_t>(Renderer::GetGraphicsDevice().GetInfo().MaxTextureDimension2D);
-				const int64_t limit = std::min(c_MaxCaptureSize, deviceLimit);
-				// Larger images (a viewport on a very large display) shrink to the limit, keeping their shape.
-				const int64_t largest = std::max(captureWidth, captureHeight);
-				if (largest > limit)
-				{
-					const double scale = static_cast<double>(limit) / static_cast<double>(largest);
-					captureWidth = static_cast<int64_t>(std::lround(static_cast<double>(captureWidth) * scale));
-					captureHeight = static_cast<int64_t>(std::lround(static_cast<double>(captureHeight) * scale));
-				}
-				request.Size = glm::uvec2(static_cast<uint32_t>(std::clamp<int64_t>(captureWidth, 1, limit)), static_cast<uint32_t>(std::clamp<int64_t>(captureHeight, 1, limit)));
+				request.Size = ResolveCaptureSize(context, request, width, height);
 
 				// Polled from the next frame on: the first poll renders, the later ones wait for the readback and the jobs.
 				auto progress = std::make_shared<CaptureProgress>();
@@ -1653,6 +2047,80 @@ namespace Strata
 					if (!progress->Readback && !progress->Encoded)
 						return StartCapture(context, request, *progress);
 					return ContinueCapture(context, request, *progress);
+				});
+			}, EditorCommandKind::Query }));
+
+		registry.Register(MayDefer({ "viewport.comparePathTraced",
+			"Says how far the normal picture lies from the path-traced reference of the same view, and returns the difference as a PNG image: gray "
+			"where both are alike, toward red where the normal picture is too bright, toward blue where it is too dark, in full color at rangeStops. It "
+			"compares the light itself in nits, before exposure and tone mapping, so nothing is hidden by burning out or by the exposure; the "
+			"normal picture's is averaged over the frames of its anti-aliasing. Use it to "
+			"judge a scene's lighting settings (probes, global illumination, shadows, ambient light) and changes to the renderer by a number. The "
+			"result: bias (the whole picture's light over the reference's, less 1: 0.1 is 10% too bright, -0.3 is 30% too dark) and colorBias (of red, "
+			"green and blue); error.areas (the root mean square of the relative difference over areas of 8 x 8 pixels: 0.05 is close, above 0.3 light is "
+			"plainly missing or too much) and error.pixels (of single pixels, which grain of few samples and smoothed edges raise too); stops (how "
+			"many stops the areas are apart: median, and p95, which 5% of them pass; beyondRange: the share of areas further apart than range, "
+			"which the image shows in the same full color); bright (a light source the camera looks into, such as the sun's disk, would outweigh "
+			"all the rest: limitNits is the most an area counts with in every number here and in the image, areas the share of the areas that "
+			"have more: judge those by eye); furthest (the area furthest off, in pixels from the top left, with both luminances); normal and "
+			"pathTraced with their mean luminance and incomplete (what the picture still lacked: the names are places in viewport.capture's "
+			"answer, those under /pathTraced in this one), and complete when neither lacked anything. pathTraced.notShown names what this scene "
+			"has that the path-traced view leaves out, e.g. \"clear coat, 4 decals\": the difference there is not an error of the normal "
+			"picture. Takes the pictures of viewport.capture without overlays, both of the view as it was when it began and of one state of the "
+			"scene: a change in between makes it take both again, and it fails when the scene keeps changing, another one is opened or the game "
+			"starts to run. Renders over many frames and takes a second or more; pause a running game first. Needs a GPU with ray tracing, and "
+			"says so where there is none.",
+			ObjectSchema({
+				{ "width", IntegerSchema("Width of both pictures in pixels; without height the viewport's aspect ratio is kept", c_MinCaptureSize, c_MaxCaptureSize) },
+				{ "height", IntegerSchema("Height of both pictures in pixels; without width the viewport's aspect ratio is kept", c_MinCaptureSize, c_MaxCaptureSize) },
+				{ "camera", { { "type", "string" }, { "enum", { "editor", "scene" } },
+					{ "description", "\"editor\": the editor camera; \"scene\": the scene's primary camera (fails without one)" } } },
+				{ "view", IntegerSchema("The Scene view's view (1 to 4; default: the active one) whose camera, quality and size are compared", 1, EditorViewport::c_MaxViews) },
+				{ "position", Vec3Schema("Look from this point (a perspective camera of the comparison's own; the editor camera does not move)") },
+				{ "target", Vec3Schema("Look at this point (a perspective camera of the comparison's own; the editor camera does not move)") },
+				{ "fov", NumberRangeSchema("Vertical field of view in degrees of the comparison's own camera", EditorCamera::c_MinFOV, EditorCamera::c_MaxFOV) },
+				{ "samples", IntegerSchema("Samples of every pixel of the path-traced picture (default 256; more for a room lit by small lights or by "
+					"light that bounced often). After 60 seconds of samples it compares with the picture it has", 1, c_MaxCapturePathSamples) },
+				{ "rangeStops", NumberRangeSchema("The difference in stops that has its full color in the picture (default 1: twice or half the light)", c_MinCompareRange,
+					c_MaxCompareRange) },
+				{ "quality", QualitySchema("The quality the normal picture is drawn at (default: the quality of the view it shows)") },
+				{ "path", StringSchema("Also save the difference picture to this .png file: relative to the project directory (needs an open project) or absolute; "
+					"folders are created, network and device paths are refused") },
+				{ "overwrite", BoolSchema("Replace an existing file at path (default false: an existing file is an error)") } }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				CommandArguments arguments(parameters);
+				const int64_t width = arguments.GetInt("width", 0, c_MinCaptureSize, c_MaxCaptureSize);
+				const int64_t height = arguments.GetInt("height", 0, c_MinCaptureSize, c_MaxCaptureSize);
+				ComparisonRequest request;
+				CaptureRequest& normal = request.Normal;
+				ReadCaptureView(context, parameters, arguments, normal);
+				normal.Overlays = false;
+				normal.DebugView = ViewportDebugView::None;
+				normal.ReadLight = true;
+				const uint32_t samples = static_cast<uint32_t>(arguments.GetInt("samples", c_DefaultCapturePathSamples, 1, c_MaxCapturePathSamples));
+				request.RangeStops = ReadNumber(parameters, arguments, "rangeStops", c_MinCompareRange, c_MaxCompareRange).value_or(1.0f);
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				if (!Renderer::IsInitialized())
+					return EditorCommandResult::Fail("viewport.comparePathTraced needs a GPU, but this editor runs without a graphics device (--no-gpu or no usable GPU)");
+				if (const std::string unavailable = GetPathTracedViewUnavailable(); !unavailable.empty())
+					return EditorCommandResult::Fail(unavailable);
+				if (context.IsPlaying() && !context.IsPaused())
+					return EditorCommandResult::Fail("The game is running: its pictures would show different moments. Pause it first (play.pause)");
+				normal.Size = ResolveCaptureSize(context, normal, width, height);
+				request.PathTraced = normal;
+				request.PathTraced.DebugView = ViewportDebugView::PathTraced;
+				request.PathTraced.PathSamples = samples;
+				// The theme's marks for too dark and too bright, over its gray.
+				const LightingViewColors& theme = context.GetViewport().GetToolSettings().DebugColors.Lighting;
+				request.Colors.Darker = glm::vec3(theme.AlbedoLow);
+				request.Colors.Brighter = glm::vec3(theme.AlbedoHigh);
+
+				auto shared = std::make_shared<std::pair<ComparisonRequest, ComparisonProgress>>(std::move(request), ComparisonProgress {});
+				return EditorCommandResult::Defer([shared](EditorContext& context) -> std::optional<EditorCommandResult>
+				{
+					return ContinueComparison(context, shared->first, shared->second);
 				});
 			}, EditorCommandKind::Query }));
 

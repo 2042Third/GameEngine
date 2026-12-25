@@ -146,20 +146,18 @@ Two things about actions Blender itself does not tell:
 ## If you already exported over the model
 
 Exporting from Blender over a character Blender did not make breaks it: it sinks into the ground with its arms out, in every
-clip, and parts of its body can swap places
+clip, and before Strata 0.11.0 parts of its body could swap places
 ([why](Importing.md#do-not-export-from-blender-over-a-model-you-did-not-make)). Your animation is not lost: it is in your
 `.blend`.
 
 1. **Put the original file back** in the place of the damaged one: from version control, from the archive it came in or, for a
    sample's model, from a new copy of the sample (for the robot, `Assets/Models/Robot/RobotExpressive.glb`). Copy it with your file manager
    while Strata is open: the character stands right again a moment later. Leave the `.meta` file beside it alone: it holds what
-   scenes and graphs refer to.
-2. **Look at the character.** Its clips are as they were. Select it and look at the top of the Inspector:
-   - **No prefab bar:** its parts are entities of the scene, as those of the sample's robot are. They are right again.
-   - **A prefab bar** (**Select**, **Open**, **Overrides**): it is still linked to its model, as a character you dragged in
-     from the Content Browser is ([Prefabs.md](Prefabs.md#overrides-values-of-an-instances-own)), and can keep parts in
-     wrong places. If you have not saved the scene since the damage, open it again without saving. If you have, delete the
-     character and place the model again.
+   scenes and graphs refer to. If the damage happened with Strata 0.10.0, the model's Asset tab may say that this file is older
+   and that some parts are others than before: that is the repair.
+2. **Look at the character.** Its clips are as they were and its parts in their places, also those of characters placed in the
+   open scene. If parts of one are still in wrong places, its scene was saved with Strata 0.10.0 after the damage: delete that
+   character and place the model again.
 3. **Bring your clip in.** Right-click the character, **Animation > Use My .blend...**, and choose the file you exported from.
    The model's Asset tab comes forward and says that your clip **is in the Blender file and not in the model yet**: press
    **Bring In**. Clips that differ because the damaged import was in the way are listed too: **Leave** those you did not
@@ -203,6 +201,8 @@ Without a Blender that Strata can use (4.5 or newer), export the clip by hand:
   for Pose Mode, pose the bones and delete that action.
 - **... is no longer in the Blender file; Strata keeps it:** remove the clip here too, or keep it.
 - **Blender was closed before ... was saved:** open it again, or forget the clip.
+- **The rest pose of the model's bones moved, and 14 of its 14 clips changed with it:** the model was exported over its own
+  file. See [above](#if-you-already-exported-over-the-model).
 - **X.blend is gone:** the clips stay. **Make It Again** writes a new file from the model and your clips. If you moved the
   file, choose **Use My .blend...** and then **Bring In** what differs.
 

@@ -237,9 +237,7 @@ namespace Strata
 		const std::string missing = PathTracing::DescribeMissing(path.Missing);
 		if (showNormal)
 			return missing.empty() ? note : fmt::format("{}\nThe path-traced one lacks: {}", note, missing);
-		if (missing.empty())
-			return note + "\nAn early version of this view";
-		return fmt::format("{}\nNot shown yet: {}\nAn early version: a later Strata shows more of these, more samples do not", note, missing);
+		return missing.empty() ? note : fmt::format("{}\nNot shown: {}\nMore samples do not bring these", note, missing);
 	}
 
 	std::string GetLightingLegendNote(ViewportDebugView view, const std::optional<LightingViewStats>& stats)

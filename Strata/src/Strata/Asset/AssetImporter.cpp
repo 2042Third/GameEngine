@@ -64,6 +64,16 @@ namespace Strata
 		return nlohmann::json::object();
 	}
 
+	std::string AssetImporter::GetSettingDisplayName(std::string_view setting) const
+	{
+		for (const PropertyInfo& property : GetSettingsProperties())
+		{
+			if (property.Name == setting)
+				return property.DisplayName;
+		}
+		return std::string(setting);
+	}
+
 	std::string AssetImporter::GetInactiveReason(std::string_view, const nlohmann::json&) const
 	{
 		return {};

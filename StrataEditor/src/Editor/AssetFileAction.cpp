@@ -110,6 +110,23 @@ namespace Strata
 	}
 
 	////////////////////////////////////////////////////////////////////////////////
+	// ImportSettingsAction
+	////////////////////////////////////////////////////////////////////////////////
+
+	ImportSettingsAction::ImportSettingsAction(EditorAssetManager& assets, std::string name, AssetHandle asset, ImportSettingsChange change)
+		: AssetFileAction(assets, std::move(name)), m_Asset(asset), m_Change(std::move(change))
+	{
+	}
+
+	bool ImportSettingsAction::Apply(bool undo, std::string* outError)
+	{
+		EditorAssetManager* assets = GetAssets(outError);
+		const ImportSettingsRestore result = assets ? assets->ApplyImportSettingsChange(m_Asset, m_Change, undo, outError) : ImportSettingsRestore::Blocked;
+		m_Outdated = result == ImportSettingsRestore::Outdated;
+		return result == ImportSettingsRestore::Applied;
+	}
+
+	////////////////////////////////////////////////////////////////////////////////
 	// AssetMoveAction
 	////////////////////////////////////////////////////////////////////////////////
 

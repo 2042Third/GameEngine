@@ -268,13 +268,22 @@ float GetRayLightWeight(LightRecord record, float3 position, float3 normal, bool
 	return strength * attenuation * (coated ? 1.0 : max(facing, 0.0));
 }
 
-// The light a hit's surface sends back along its ray: absolute luminance, before pre-exposure.
-float3 ShadeHit(HitSurface hit, HitLighting lighting)
+// A hit's surface as lights shade it: what the BRDF table says of it and of its clear coat, and the shares of each kind of light.
+struct HitShading
 {
-	float3 emission = (lighting.Flags & ST_HIT_LIGHT_EMISSION) != 0u ? hit.Emission : float3(0.0);
-	if ((hit.MaterialFlags & ST_MATERIAL_UNLIT) != 0u)
-		return (lighting.Flags & ST_HIT_LIGHT_EMISSION) != 0u ? hit.Albedo + hit.Emission : float3(0.0);
+	SurfaceData Surface;
+	ClearcoatData Coat;
+	float NoV;
+	float2 DFG;
+	float CoatNoV;
+	float2 CoatDFG;
+	float DiffuseWeight;
+	float SpecularWeight;
+};
 
+HitShading MakeHitShading(HitSurface hit, bool specular)
+{
+	HitShading shading;
 	SurfaceData surface;
 	surface.Position = hit.Position;
 	surface.Normal = hit.Normal;
@@ -286,33 +295,126 @@ float3 ShadeHit(HitSurface hit, HitLighting lighting)
 	surface.Occlusion = hit.Occlusion;
 	surface.Emissive = hit.Emission;
 	surface.F0 = lerp(float3(hit.F0), hit.Albedo, hit.Metallic);
-	float NoV = max(dot(surface.Normal, surface.View), 1e-4);
-	float2 dfg = u_BRDFLut.SampleLevel(u_LinearClampSampler, float2(NoV, surface.Roughness), 0.0).rg;
-	surface.SpecularEnergy = GetSpecularEnergy(surface.F0, dfg);
-	ClearcoatData coat = hit.Coat;
-	float coatNoV = 1.0;
-	float2 coatDFG = float2(1.0, 0.0);
-	if (coat.Strength > 0.0)
+	shading.NoV = max(dot(surface.Normal, surface.View), 1e-4);
+	shading.DFG = u_BRDFLut.SampleLevel(u_LinearClampSampler, float2(shading.NoV, surface.Roughness), 0.0).rg;
+	surface.SpecularEnergy = GetSpecularEnergy(surface.F0, shading.DFG);
+	shading.Surface = surface;
+	shading.Coat = hit.Coat;
+	shading.CoatNoV = 1.0;
+	shading.CoatDFG = float2(1.0, 0.0);
+	if (shading.Coat.Strength > 0.0)
 	{
-		coatNoV = max(dot(coat.Normal, surface.View), 1e-4);
-		coatDFG = u_BRDFLut.SampleLevel(u_LinearClampSampler, float2(coatNoV, coat.Roughness), 0.0).rg;
-		coat.SpecularEnergy = GetSpecularEnergy(float3(c_ClearcoatF0), coatDFG).x;
+		shading.CoatNoV = max(dot(shading.Coat.Normal, surface.View), 1e-4);
+		shading.CoatDFG = u_BRDFLut.SampleLevel(u_LinearClampSampler, float2(shading.CoatNoV, shading.Coat.Roughness), 0.0).rg;
+		shading.Coat.SpecularEnergy = GetSpecularEnergy(float3(c_ClearcoatF0), shading.CoatDFG).x;
 	}
-	float specularWeight = (lighting.Flags & ST_HIT_LIGHT_SPECULAR) != 0u ? 1.0 : 0.0;
-	float diffuseWeight = 1.0 - hit.Transmission;
-	RayCone shadowCone = MakeRayCone(0.0, lighting.ShadowSpread);
+	shading.SpecularWeight = specular ? 1.0 : 0.0;
+	shading.DiffuseWeight = 1.0 - hit.Transmission;
+	return shading;
+}
+
+// The light a surface sends back of a light in one direction, its coat's included.
+float3 ShadeDirection(HitShading shading, float3 toLight, float3 radiance, float sourceAlpha2)
+{
+	float3 light = EvaluateLightWeighted(shading.Surface, toLight, radiance, shading.DiffuseWeight, shading.SpecularWeight, sourceAlpha2);
+	if (shading.Coat.Strength > 0.0)
+	{
+		float baseWeight;
+		float3 coatLight = EvaluateClearcoat(shading.Coat, shading.Surface.View, toLight, radiance, sourceAlpha2, baseWeight);
+		light = light * baseWeight + coatLight * shading.SpecularWeight;
+	}
+	return light;
+}
+
+// The light a surface sends back of a point, spot or rect light that nothing hides.
+float3 ShadeUnhiddenLamp(HitShading shading, LightRecord record)
+{
+	LightData light = LoadRayLight(record);
+	if (uint(light.DirectionType.w) >= ST_LIGHT_RECT)
+	{
+		return ShadeAreaLight(shading.Surface, shading.Coat, shading.CoatDFG, shading.DFG, shading.DiffuseWeight, LoadRayAreaLight(record),
+			shading.SpecularWeight);
+	}
+	float3 toLight = light.PositionRange.xyz - shading.Surface.Position;
+	float distanceSquared = dot(toLight, toLight);
+	float attenuation = DistanceAttenuation(distanceSquared, light.Color.w);
+	if (uint(light.DirectionType.w) == ST_LIGHT_SPOT)
+		attenuation *= SpotAttenuation(-toLight, light.DirectionType.xyz, light.SpotAngles.x, light.SpotAngles.y);
+	return ShadeDirection(shading, normalize(toLight), light.Color.rgb * attenuation, GetSourceLobeAlpha2(light.SpotAngles.w, distanceSquared));
+}
+
+// Where a hit's shadow ray to a light goes: the point `lampSample` names (HitLighting::LampSample).
+float3 GetLampTarget(HitSurface hit, LightRecord record, float2 lampSample)
+{
+	LightData light = LoadRayLight(record);
+	float3 target = light.PositionRange.xyz;
+	if (uint(light.DirectionType.w) >= ST_LIGHT_RECT)
+	{
+		AreaLight area = LoadRayAreaLight(record);
+		target = area.Center + area.AxisX * lampSample.x + area.AxisY * lampSample.y;
+	}
+	else if (light.SpotAngles.w > 0.0)
+	{
+		float3 axisX;
+		float3 axisY;
+		GetPerpendicularAxes(normalize(target - hit.Position), axisX, axisY);
+		target += (axisX * lampSample.x + axisY * lampSample.y) * light.SpotAngles.w;
+	}
+	return target;
+}
+
+// Whether a point of a light is seen from a hit; what a light that casts no shadows lights, it lights through everything.
+bool IsLampSeen(HitSurface hit, LightRecord record, float3 target, HitLighting lighting)
+{
+	if (record.SpotAngles.w <= 0.5)
+		return true;
+	uint shadowMask = lighting.ShadowMask;
+	uint shadowFlags = lighting.ShadowFlags;
+	if (uint(record.DirectionType.w) >= ST_LIGHT_RECT)
+	{
+		// A rect light's own panel lies on its face: light surfaces stop none of its rays.
+		if (shadowMask == ST_RAY_SHADOW)
+			shadowMask = ST_RAY_AREA_SHADOW;
+		else if (shadowMask == ST_RAY_WORLD_SHADOW)
+			shadowMask = ST_RAY_WORLD_AREA_SHADOW;
+	}
+	else
+	{
+		// What a point or spot light sees from its front stops its light, as in its shadow maps (SceneRenderer::DrawLocalShadows): the
+		// bulb, shade or fitting it stands in shows it its back and does not. A rect light's maps hold both sides.
+		shadowFlags |= ST_RAY_CULL_FRONT_FACES;
+	}
+	float3 toTarget = target - hit.Position;
+	float distance = length(toTarget);
+	float3 ray = toTarget / max(distance, 1e-6);
+	// The lamp's own housing is within the shadow maps' near plane (SceneRendererLocalShadows.cpp), which casts none.
+	float nearest = min(clamp(record.PositionRange.w * 0.001, 0.005, 0.1), distance * 0.5);
+	return dot(hit.GeometricNormal, ray) > 0.0 && TraceVisible(OffsetRayOrigin(hit.Position, hit.GeometricNormal, hit.OriginOffset, ray), ray, 0.0,
+		distance - nearest, MakeRayCone(0.0, lighting.ShadowSpread), shadowMask, shadowFlags, lighting.MaxCandidates);
+}
+
+// The light a hit's surface sends back along its ray: absolute luminance, before pre-exposure.
+float3 ShadeHit(HitSurface hit, HitLighting lighting)
+{
+	float3 emission = (lighting.Flags & ST_HIT_LIGHT_EMISSION) != 0u ? hit.Emission : float3(0.0);
+	if ((hit.MaterialFlags & ST_MATERIAL_UNLIT) != 0u)
+		return (lighting.Flags & ST_HIT_LIGHT_EMISSION) != 0u ? hit.Albedo + hit.Emission : float3(0.0);
+
+	HitShading shading = MakeHitShading(hit, (lighting.Flags & ST_HIT_LIGHT_SPECULAR) != 0u);
+	SurfaceData surface = shading.Surface;
+	ClearcoatData coat = shading.Coat;
+	float NoV = shading.NoV;
+	float2 dfg = shading.DFG;
+	float coatNoV = shading.CoatNoV;
+	float2 coatDFG = shading.CoatDFG;
+	float diffuseWeight = shading.DiffuseWeight;
+	float specularWeight = shading.SpecularWeight;
 	float3 color = float3(0.0);
 
 	if ((lighting.Flags & ST_HIT_LIGHT_SUN) != 0u && u_Frame.DirectionalLightDirection.w > 0.0)
 	{
 		float3 toSun = -u_Frame.DirectionalLightDirection.xyz;
-		float3 light = EvaluateLightWeighted(surface, toSun, u_Frame.DirectionalLightColor.rgb, diffuseWeight, specularWeight, u_Frame.ReflectionParams.w);
-		if (coat.Strength > 0.0)
-		{
-			float baseWeight;
-			float3 coatLight = EvaluateClearcoat(coat, surface.View, toSun, u_Frame.DirectionalLightColor.rgb, u_Frame.ReflectionParams.w, baseWeight);
-			light = light * baseWeight + coatLight * specularWeight;
-		}
+		float3 light = ShadeDirection(shading, toSun, u_Frame.DirectionalLightColor.rgb, u_Frame.ReflectionParams.w);
 		if ((lighting.Flags & ST_HIT_LIGHT_SUN_SHADOW) != 0u && any(light > float3(0.0)))
 		{
 			float3 axisX;
@@ -321,7 +423,7 @@ float3 ShadeHit(HitSurface hit, HitLighting lighting)
 			float3 ray = normalize(toSun + (axisX * lighting.SunSample.x + axisY * lighting.SunSample.y) * u_Frame.ShadowParams.x);
 			// Light on a face turned from the sun comes from its normal map alone: the face shadows itself.
 			if (dot(hit.GeometricNormal, ray) <= 0.0 || !TraceVisible(OffsetRayOrigin(hit.Position, hit.GeometricNormal, hit.OriginOffset, ray), ray, 0.0,
-					c_RaySunDistance, shadowCone, lighting.ShadowMask, lighting.ShadowFlags, lighting.MaxCandidates))
+					c_RaySunDistance, MakeRayCone(0.0, lighting.ShadowSpread), lighting.ShadowMask, lighting.ShadowFlags, lighting.MaxCandidates))
 				light = float3(0.0);
 		}
 		color += light;
@@ -358,56 +460,9 @@ float3 ShadeHit(HitSurface hit, HitLighting lighting)
 			}
 			weights[strongest] = -1.0;
 			LightRecord record = u_RayLightRecords[lamps[strongest]];
-			LightData light = LoadRayLight(record);
-			float3 radiance;
-			float3 target = light.PositionRange.xyz;
-			uint shadowMask = lighting.ShadowMask;
-			if (uint(light.DirectionType.w) >= ST_LIGHT_RECT)
-			{
-				AreaLight area = LoadRayAreaLight(record);
-				radiance = ShadeAreaLight(surface, coat, coatDFG, dfg, diffuseWeight, area, specularWeight);
-				target = area.Center + area.AxisX * lighting.LampSample.x + area.AxisY * lighting.LampSample.y;
-				// A rect light's own panel lies on its face: light surfaces stop none of its rays.
-				if (shadowMask == ST_RAY_SHADOW)
-					shadowMask = ST_RAY_AREA_SHADOW;
-				else if (shadowMask == ST_RAY_WORLD_SHADOW)
-					shadowMask = ST_RAY_WORLD_AREA_SHADOW;
-			}
-			else
-			{
-				float3 toLight = target - hit.Position;
-				float distanceSquared = dot(toLight, toLight);
-				float attenuation = DistanceAttenuation(distanceSquared, light.Color.w);
-				if (uint(light.DirectionType.w) == ST_LIGHT_SPOT)
-					attenuation *= SpotAttenuation(-toLight, light.DirectionType.xyz, light.SpotAngles.x, light.SpotAngles.y);
-				float3 lightDirection = normalize(toLight);
-				float sourceAlpha2 = GetSourceLobeAlpha2(light.SpotAngles.w, distanceSquared);
-				radiance = EvaluateLightWeighted(surface, lightDirection, light.Color.rgb * attenuation, diffuseWeight, specularWeight, sourceAlpha2);
-				if (coat.Strength > 0.0)
-				{
-					float baseWeight;
-					float3 coatLight = EvaluateClearcoat(coat, surface.View, lightDirection, light.Color.rgb * attenuation, sourceAlpha2, baseWeight);
-					radiance = radiance * baseWeight + coatLight * specularWeight;
-				}
-				if (light.SpotAngles.w > 0.0)
-				{
-					float3 axisX;
-					float3 axisY;
-					GetPerpendicularAxes(lightDirection, axisX, axisY);
-					target += (axisX * lighting.LampSample.x + axisY * lighting.LampSample.y) * light.SpotAngles.w;
-				}
-			}
-			if (lamp < lighting.ShadowedLamps && record.SpotAngles.w > 0.5 && any(radiance > float3(0.0)))
-			{
-				float3 toTarget = target - hit.Position;
-				float distance = length(toTarget);
-				float3 ray = toTarget / max(distance, 1e-6);
-				// The lamp's own housing is within the shadow maps' near plane (SceneRendererLocalShadows.cpp), which casts none.
-				float nearest = min(clamp(light.PositionRange.w * 0.001, 0.005, 0.1), distance * 0.5);
-				if (dot(hit.GeometricNormal, ray) <= 0.0 || !TraceVisible(OffsetRayOrigin(hit.Position, hit.GeometricNormal, hit.OriginOffset, ray), ray, 0.0,
-						distance - nearest, shadowCone, shadowMask, lighting.ShadowFlags, lighting.MaxCandidates))
-					radiance = float3(0.0);
-			}
+			float3 radiance = ShadeUnhiddenLamp(shading, record);
+			if (lamp < lighting.ShadowedLamps && any(radiance > float3(0.0)) && !IsLampSeen(hit, record, GetLampTarget(hit, record, lighting.LampSample), lighting))
+				radiance = float3(0.0);
 			color += radiance;
 		}
 	}

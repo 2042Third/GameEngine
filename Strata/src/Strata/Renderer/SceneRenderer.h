@@ -2610,7 +2610,10 @@ namespace Strata
 		bool RenderPathTracing(nvrhi::ICommandList* commandList, const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options,
 			const RenderData::FrameConstants& frame, const PostProcessComponent& postProcess, GPUPassTimer& gpuTimer);
 		bool EnsurePathTracingResources(std::string& outError);
-		void CountPathTracingGaps(const RenderScene& renderScene, const RenderData::FrameConstants& frame);
+		// Lists the lights paths meet for the shader when the scene's lights changed, and what else the pipeline that traces is bound to.
+		bool UpdatePathLamps(nvrhi::ICommandList* commandList, const RenderScene& renderScene, std::string& outError);
+		bool EnsurePathTraceSet(std::string& outError);
+		void CountPathTracingGaps(const RenderScene& renderScene);
 		void ReleasePathTracing(std::vector<nvrhi::ResourceHandle>& released);
 		// Prepares the effect passes of the frame (SceneEffect.h); true when one of them records work.
 		bool PrepareEffectPasses(Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, const RenderData::FrameConstants& frame,
@@ -3787,6 +3790,18 @@ namespace Strata
 		{
 			nvrhi::TextureHandle Accumulation;
 			nvrhi::BindingSetHandle TraceSet; // Set 3 of the pipeline that traces
+			nvrhi::BufferHandle NoAtmosphere; // Stands for the atmosphere's constants in frames without haze
+			// The lights paths meet (Include/PathLights.slang's u_PathLamps): the drawn ones but for effects' own, then the light
+			// surfaces that show one.
+			nvrhi::BufferHandle Lamps;
+			std::vector<uint32_t> LampWords;
+			std::vector<RenderData::LightRecord> LampRecords; // As the list was made of them
+			uint32_t LampCount = 0;
+			uint32_t LightSurfaces = 0;      // Where the words of the light surfaces start; 0: none shows a light
+			uint64_t LampsVersion = 0;       // Changes when one of the lights does
+			uint64_t LightsSceneId = 0;      // The scene's lights that were looked at last (RenderLights::GetVersion)
+			uint64_t LightsVersion = 0;
+			uint64_t LightsProxyVersion = 0; // RenderScene::GetProxyVersion, which the light surfaces follow
 			nvrhi::BindingSetHandle ShowSet;
 			nvrhi::FramebufferHandle Target;  // The HDR image alone
 			glm::uvec2 Size = glm::uvec2(0);

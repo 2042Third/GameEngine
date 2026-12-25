@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "Animation/SkinnedGltf.h"
+#include "Asset/PartsGltf.h"
 #include "Editor/CommandJournal.h"
 #include "Editor/CommandTestUtils.h"
 #include "Editor/CommandUtils.h"
@@ -32,8 +33,10 @@
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -169,6 +172,64 @@ namespace
 		while ((assets.HasPendingLoads() || assets.HasPendingImports() || harness.Context.GetAnimationPreview().HasWaitingRestPoses())
 			&& std::chrono::steady_clock::now() < deadline);
 		harness.Frames(PrefabSync::c_SettleFrames + 1);
+	}
+
+	// Each entity of an instance: where it hangs and what it shows, by names (without the root's own, which counts instances), in the
+	// order of the hierarchy.
+	std::vector<std::string> DescribeInstance(PrefabHarness& harness, const std::string& root)
+	{
+		std::vector<std::string> lines;
+		std::vector<std::pair<std::string, std::string>> stack = { { root, "" } };
+		while (!stack.empty())
+		{
+			const auto [entity, path] = stack.back();
+			stack.pop_back();
+			const nlohmann::json value = harness.Get(entity);
+			const std::string here = path + "/" + (entity == root ? std::string() : value["name"].get<std::string>());
+			std::string mesh;
+			if (value["components"].contains("MeshRenderer"))
+			{
+				const std::optional<UUID> handle = UUIDFromJson(value["components"]["MeshRenderer"]["Mesh"]);
+				const std::optional<AssetMetadata> metadata = handle ? harness.Context.GetAssetManager()->GetMetadata(*handle) : std::nullopt;
+				mesh = metadata ? metadata->Name : "gone";
+			}
+			lines.push_back(fmt::format("{} [{}] {}", here, mesh, value["components"]["Transform"].dump()));
+			for (auto child = value["children"].rbegin(); child != value["children"].rend(); ++child)
+				stack.emplace_back(child->get<std::string>(), here);
+		}
+		return lines;
+	}
+
+	// The names alone of DescribeInstance, without the root.
+	std::vector<std::string> DescribeHierarchy(PrefabHarness& harness, const std::string& root)
+	{
+		std::vector<std::string> names;
+		for (const std::string& line : DescribeInstance(harness, root))
+			names.push_back(line.substr(0, line.find(" [")));
+		names.erase(names.begin());
+		return names;
+	}
+
+	// A model of these parts, each drawn at `X`: { name, index of its parent (0: the top node "Figure"), X }.
+	struct ModelPart
+	{
+		const char* Name;
+		size_t Parent = 0;
+		float X = 0.0f;
+	};
+
+	nlohmann::json CreateModel(const std::vector<ModelPart>& parts)
+	{
+		nlohmann::json document = Tests::CreatePartsDocument();
+		document["nodes"] = { { { "name", "Figure" } } };
+		for (size_t index = 0; index < parts.size(); index++)
+		{
+			document["nodes"].push_back({ { "name", parts[index].Name }, { "mesh", index }, { "translation", { parts[index].X, 0, 0 } } });
+			document["meshes"][index]["name"] = parts[index].Name;
+		}
+		for (size_t index = 0; index < parts.size(); index++)
+			document["nodes"][parts[index].Parent]["children"].push_back(index + 1);
+		return document;
 	}
 
 	// An entity's bounds once the meshes they need are in (measuring requests them).
@@ -647,6 +708,213 @@ TEST_SUITE("Editor.Prefab")
 		harness.Run("prefab.revert", { { "entity", mesh } });
 		CHECK(harness.Status(instance)["modified"] == false);
 		CHECK(harness.Get(mesh)["components"]["MeshRenderer"]["CastShadows"] == true);
+	}
+
+	TEST_CASE("A linked instance is whole again when its model's original file is put back while its scene is open")
+	{
+		PrefabHarness harness("PrefabPutBack");
+		const std::filesystem::path file = harness.Directory / "Assets" / "Models" / "Figure.gltf";
+		REQUIRE(FileSystem::CreateDirectories(file.parent_path()));
+		// The original lists parents last. Of the damaged files, one has fewer nodes, without the numbers of the original's parents:
+		// their entities go and come back, and everything below them has to find its way back too.
+		const nlohmann::json original = Tests::ReorderList(Tests::CreatePartsDocument(), "nodes", { 5, 4, 3, 2, 1, 0 });
+		nlohmann::json fewer = Tests::CreatePartsDocument();
+		fewer["nodes"] = { fewer["nodes"][0], fewer["nodes"][1], fewer["nodes"][2], fewer["nodes"][3] };
+		fewer["nodes"][0]["children"] = { 1 };
+		fewer["nodes"][1]["children"] = { 2 };
+		REQUIRE(FileSystem::WriteBytes(file, Tests::ToGltfBytes(original)));
+		EditorAssetManager& assets = *harness.Context.GetAssetManager();
+		assets.Scan();
+		const AssetHandle model = assets.FindAssetByPath("Models/Figure.gltf");
+		REQUIRE(model.IsValid());
+		// Without it the import finds the parts by name and nothing moves; what is not known by name moves as here.
+		REQUIRE(assets.SetImportSettings(model, { { "KeepPartNumbers", false } }));
+		const auto replace = [&](const nlohmann::json& document)
+		{
+			REQUIRE(FileSystem::WriteBytes(file, Tests::ToGltfBytes(document)));
+			std::string error;
+			REQUIRE_MESSAGE(assets.ReimportAsset(model, &error), error);
+			SettleFrames(harness);
+		};
+		// The same, and there and back again through the history.
+		const auto replaceAndUndo = [&](const nlohmann::json& document, const std::vector<std::string>& roots)
+		{
+			const auto describeAll = [&]()
+			{
+				std::vector<std::vector<std::string>> all;
+				for (const std::string& root : roots)
+					all.push_back(DescribeHierarchy(harness, root));
+				return all;
+			};
+			const auto before = describeAll();
+			replace(document);
+			const auto after = describeAll();
+			REQUIRE(harness.Context.GetUndoStack().GetUndoName().starts_with("Update Instances"));
+			harness.Run("edit.undo");
+			CHECK(describeAll() == before);
+			harness.Run("edit.redo");
+			CHECK(describeAll() == after);
+		};
+		const auto describe = [&harness](const std::string& root) { return DescribeInstance(harness, root); };
+
+		const std::string instance = harness.Run("prefab.instantiate", { { "prefab", UUIDToJson(model) } })["id"].get<std::string>();
+		// Another one, with a value of its own, which must survive.
+		const std::string second = harness.Run("prefab.instantiate", { { "prefab", UUIDToJson(model) } })["id"].get<std::string>();
+		const std::string arm = harness.ChildOf(harness.ChildOf(harness.ChildOf(second)));
+		REQUIRE(harness.Get(arm)["name"] == "Arm.L");
+		harness.Run("component.set", { { "entity", arm }, { "component", "MeshRenderer" }, { "values", { { "CastShadows", false } } } });
+		harness.Run("scene.saveAs", { { "path", "Scenes/Figure.stscene" } });
+		const std::vector<std::string> whole = describe(instance);
+		REQUIRE(whole.size() == 7);
+		REQUIRE(describe(second) == whole);
+		CHECK(harness.Status(instance)["modified"] == false);
+
+		// Exported over itself with its parts in another order, twice, then the original put back.
+		replaceAndUndo(Tests::ReorderList(original, "nodes", { 3, 5, 0, 1, 4, 2 }), { instance, second });
+		CHECK(describe(instance) == whole);
+		CHECK(describe(second) == whole);
+		replaceAndUndo(fewer, { instance, second });
+		CHECK(describe(instance).size() == 5);
+		CHECK(describe(instance).back().starts_with("//Figure/Torso/Arm.L/Hand.L [Hand.L]"));
+		replaceAndUndo(original, { instance, second });
+		CHECK(describe(instance) == whole);
+		CHECK(harness.Status(instance)["modified"] == false);
+		CHECK(describe(second) == whole);
+		CHECK(harness.Get(arm)["components"]["MeshRenderer"]["CastShadows"] == false);
+		CHECK(harness.Status(second)["overrides"].size() == 1);
+		harness.Run("scene.save");
+		harness.Run("scene.open", { { "scene", "Scenes/Figure.stscene" } });
+		SettleFrames(harness);
+		CHECK(describe(instance) == whole);
+
+		// Saved while damaged and put back while the scene was closed: the second one is known by its list alone.
+		replace(fewer);
+		harness.Run("scene.save");
+		harness.Run("scene.new", { { "force", true } });
+		replace(original);
+		harness.Run("scene.open", { { "scene", "Scenes/Figure.stscene" }, { "force", true } });
+		SettleFrames(harness);
+		CHECK(describe(instance) == whole);
+		CHECK(describe(second) == whole);
+	}
+
+	TEST_CASE("Undoing and redoing an update of instances puts every entity back in its place among the others")
+	{
+		// The entity whose place changes comes before others that change or go in the same step.
+		struct Example
+		{
+			const char* Name;
+			std::vector<ModelPart> First;
+			std::vector<ModelPart> Next;
+			std::vector<std::string> Before;
+			std::vector<std::string> After;
+		};
+		const Example examples[] = {
+			{ "Added before a changed one", { { "A", 0, 1 }, { "R", 0, 2 }, { "B", 0, 3 } }, { { "N", 0, 9 }, { "A", 0, 7 }, { "R", 0, 2 }, { "B", 0, 3 } },
+				{ "//Figure", "//Figure/A", "//Figure/R", "//Figure/B" }, { "//Figure", "//Figure/N", "//Figure/A", "//Figure/R", "//Figure/B" } },
+			{ "Added before one that goes", { { "A", 0, 1 }, { "R", 0, 2 }, { "B", 0, 3 } }, { { "N", 0, 9 }, { "A", 0, 1 }, { "B", 0, 3 } },
+				{ "//Figure", "//Figure/A", "//Figure/R", "//Figure/B" }, { "//Figure", "//Figure/N", "//Figure/A", "//Figure/B" } },
+			{ "Moved from before a changed one", { { "A", 0, 1 }, { "C", 0, 2 }, { "D", 0, 3 } }, { { "A", 2, 1 }, { "C", 0, 2 }, { "D", 0, 9 } },
+				{ "//Figure", "//Figure/A", "//Figure/C", "//Figure/D" }, { "//Figure", "//Figure/C", "//Figure/C/A", "//Figure/D" } },
+			{ "Moved out of one that goes", { { "A", 0, 1 }, { "C", 0, 2 }, { "D", 2, 3 }, { "E", 0, 4 } }, { { "A", 0, 1 }, { "D", 0, 3 }, { "E", 0, 5 } },
+				{ "//Figure", "//Figure/A", "//Figure/C", "//Figure/C/D", "//Figure/E" }, { "//Figure", "//Figure/A", "//Figure/D", "//Figure/E" } } };
+		for (const Example& example : examples)
+		{
+			CAPTURE(example.Name);
+			PrefabHarness harness("PrefabUndoUpdate");
+			const std::filesystem::path file = harness.Directory / "Assets" / "Figure.gltf";
+			REQUIRE(FileSystem::WriteBytes(file, Tests::ToGltfBytes(CreateModel(example.First))));
+			EditorAssetManager& assets = *harness.Context.GetAssetManager();
+			assets.Scan();
+			const AssetHandle model = assets.FindAssetByPath("Figure.gltf");
+			REQUIRE(model.IsValid());
+			const std::string instance = harness.Run("prefab.instantiate", { { "prefab", UUIDToJson(model) } })["id"].get<std::string>();
+			SettleFrames(harness);
+			const std::vector<std::string> before = DescribeInstance(harness, instance);
+			CHECK(DescribeHierarchy(harness, instance) == example.Before);
+			REQUIRE(FileSystem::WriteBytes(file, Tests::ToGltfBytes(CreateModel(example.Next))));
+			REQUIRE(assets.ReimportAsset(model));
+			SettleFrames(harness);
+			const std::vector<std::string> after = DescribeInstance(harness, instance);
+			CHECK(DescribeHierarchy(harness, instance) == example.After);
+			harness.Run("edit.undo");
+			CHECK(DescribeHierarchy(harness, instance) == example.Before);
+			CHECK(DescribeInstance(harness, instance).size() == before.size());
+			harness.Run("edit.redo");
+			CHECK(DescribeInstance(harness, instance) == after);
+		}
+	}
+
+	TEST_CASE("What a person moved inside an instance stays there when its prefab or model changed while the scene was closed")
+	{
+		PrefabHarness harness("PrefabMovedClosed");
+		EditorAssetManager& assets = *harness.Context.GetAssetManager();
+		const std::filesystem::path file = harness.Directory / "Assets" / "Figure.gltf";
+		REQUIRE(FileSystem::WriteBytes(file, Tests::ToGltfBytes(CreateModel({ { "Body", 0, 1 }, { "Hand", 1, 2 }, { "Gun", 1, 3 } }))));
+		assets.Scan();
+		const AssetHandle model = assets.FindAssetByPath("Figure.gltf");
+		REQUIRE(model.IsValid());
+		const std::string instance = harness.Run("prefab.instantiate", { { "prefab", UUIDToJson(model) } })["id"].get<std::string>();
+		const auto find = [&harness](const std::string& root, const std::string& name)
+		{
+			std::vector<std::string> stack = { root };
+			while (!stack.empty())
+			{
+				const std::string entity = stack.back();
+				stack.pop_back();
+				const nlohmann::json value = harness.Get(entity);
+				if (value["name"] == name)
+					return entity;
+				for (const nlohmann::json& child : value["children"])
+					stack.push_back(child.get<std::string>());
+			}
+			FAIL("The instance has no ", name);
+			return std::string();
+		};
+		harness.Run("entity.setParent", { { "entity", find(instance, "Gun") }, { "parent", find(instance, "Hand") } });
+		harness.Run("component.set", { { "entity", find(instance, "Gun") }, { "component", "Transform" }, { "values", { { "Translation", { 0.1, 0, 0 } } } } });
+
+		// The same in an instance of a prefab.
+		const std::string crate = harness.Create("Crate");
+		harness.Create("Handle", harness.Create("Lid", crate));
+		harness.Create("Sticker", crate);
+		const std::string prefab = harness.Run("prefab.create", { { "entities", { crate } }, { "path", "Crate.stprefab" } })["asset"].get<std::string>();
+		harness.Run("entity.setParent", { { "entity", find(crate, "Sticker") }, { "parent", find(crate, "Lid") } });
+		harness.SetIntensity(find(crate, "Handle"), 5.0f);
+		harness.Run("scene.saveAs", { { "path", "Scenes/Moved.stscene" } });
+		const std::vector<std::string> figure = { "//Figure", "//Figure/Body", "//Figure/Body/Hand", "//Figure/Body/Hand/Gun" };
+		const std::vector<std::string> crateParts = { "//Lid", "//Lid/Handle", "//Lid/Sticker" };
+		REQUIRE(DescribeHierarchy(harness, instance) == figure);
+		REQUIRE(DescribeHierarchy(harness, crate) == crateParts);
+
+		harness.Run("scene.new", { { "force", true } });
+		// An unrelated part more in the model; in the prefab another value of the lid, and the handle hangs elsewhere.
+		REQUIRE(FileSystem::WriteBytes(file, Tests::ToGltfBytes(CreateModel({ { "Body", 0, 1 }, { "Hand", 1, 2 }, { "Gun", 1, 3 }, { "Hat", 1, 5 } }))));
+		REQUIRE(assets.ReimportAsset(model));
+		const std::filesystem::path prefabFile = harness.Directory / "Assets" / "Crate.stprefab";
+		std::optional<nlohmann::json> document = JsonUtils::Parse(FileSystem::ReadText(prefabFile).value());
+		REQUIRE(document);
+		std::string root;
+		for (nlohmann::json& entity : (*document)["Prefab"]["Entities"])
+		{
+			if (!entity.contains("Parent"))
+				root = entity["ID"].get<std::string>();
+			if (entity["Components"]["Name"]["Name"] == "Lid")
+				entity["Components"]["PointLight"]["Intensity"] = 7.0;
+			if (entity["Components"]["Name"]["Name"] == "Handle")
+				entity["Parent"] = root;
+		}
+		REQUIRE(FileSystem::WriteText(prefabFile, document->dump()));
+		REQUIRE(assets.ReimportAsset(*UUIDFromJson(nlohmann::json(prefab))));
+		SettleFrames(harness);
+		harness.Run("scene.open", { { "scene", "Scenes/Moved.stscene" }, { "force", true } });
+		SettleFrames(harness);
+		std::vector<std::string> opened = figure;
+		opened.push_back("//Figure/Body/Hat");
+		CHECK(DescribeHierarchy(harness, instance) == opened);
+		CHECK(harness.Get(find(instance, "Gun"))["components"]["Transform"]["Translation"][0].get<double>() == doctest::Approx(0.1));
+		CHECK(DescribeHierarchy(harness, crate) == crateParts);
+		CHECK(harness.Intensity(find(crate, "Lid")) == doctest::Approx(7.0));
 	}
 
 	TEST_CASE("prefab.unpack ends the link in one undo step")

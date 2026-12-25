@@ -172,6 +172,25 @@ namespace Strata
 		std::vector<AssetHandle> SubAssets;
 	};
 
+	// A change of an asset's import settings (SetImportSettingsInBackground), which can be taken back and made again.
+	struct ImportSettingsChange
+	{
+		// What the .meta stored before (it may leave out settings the importer has defaults for) and stores since.
+		nlohmann::json Before = nlohmann::json::object();
+		nlohmann::json After = nlohmann::json::object();
+		std::vector<std::string> Changed; // The names of the settings that differ
+
+		bool IsEmpty() const { return Changed.empty(); }
+	};
+
+	// What came of taking a change of import settings back or making it again (EditorAssetManager::ApplyImportSettingsChange).
+	enum class ImportSettingsRestore : uint8_t
+	{
+		Applied = 0,
+		Blocked, // Not now: the .meta cannot be read or written, or is gone (the file watcher writes it again)
+		Outdated // Never: the settings were changed since, the .meta names another asset or the asset left the project
+	};
+
 	// An import that failed while nobody waited for its outcome: one of the scan of a project, or of a file that changed on
 	// disk. Callers that asked for an import (ReimportAsset, the background forms) get its error themselves; these the editor
 	// tells the person about (EditorAssetManager::TakeImportFailures).
@@ -336,7 +355,13 @@ namespace Strata
 		// and the import is queued. Update applies the result and reloads what was loaded; IsImportPending tells when.
 		// Settings that equal those of the cached import find it current, so nothing is imported again. An import of the
 		// asset that is queued or running already is cancelled: this one replaces it.
-		bool SetImportSettingsInBackground(AssetHandle handle, const nlohmann::json& settings, std::string* outError = nullptr);
+		// outChange gets what changed in the .meta, for an undo step (ApplyImportSettingsChange).
+		bool SetImportSettingsInBackground(AssetHandle handle, const nlohmann::json& settings, std::string* outError = nullptr,
+			ImportSettingsChange* outChange = nullptr);
+		// Takes a change of the settings back (undo) or makes it again: writes the .meta with the settings of that side and imports the
+		// asset in the background, without a caller that waits for it (a failure is in TakeImportFailures). Anything but Applied changed
+		// nothing and has its reason in outError: Outdated says what differs when the .meta is no longer as the change left it.
+		ImportSettingsRestore ApplyImportSettingsChange(AssetHandle handle, const ImportSettingsChange& change, bool undo, std::string* outError = nullptr);
 		// Like ReimportAsset, in the background (see SetImportSettingsInBackground). The import runs even when the cached one
 		// is current. Engine documents (stored as their source) are reloaded at once instead.
 		bool ReimportAssetInBackground(AssetHandle handle, std::string* outError = nullptr);
@@ -561,6 +586,11 @@ namespace Strata
 			std::string Path; // Relative to the asset directory, '/' separators
 			const AssetImporter* Importer = nullptr;
 			nlohmann::json Settings = nlohmann::json::object();
+			// Of importers that keep part numbers, as the import applied last left them: the lists in use (null: none), a hash of them, and
+			// what the .meta has: the same, or what it had when it could not be written (nothing: it could not be read either).
+			nlohmann::json PartNumbers;
+			uint64_t PartNumbersHash = 0;
+			std::optional<nlohmann::json> MetaPartNumbers = nlohmann::json();
 			AssetImportInfo Import;
 			uint64_t SourceSize = 0; // File state the cached import (or registration) corresponds to
 			int64_t SourceTime = 0;
@@ -594,6 +624,9 @@ namespace Strata
 			const AssetImporter* Importer = nullptr;
 			nlohmann::json Settings;
 			bool Force = false; // Import even when the cached import is current (a requested re-import)
+			// A forced import that is no answer to what the last one said: that one could not be kept after all, or this one replaces one
+			// that was asked for.
+			bool Retried = false;
 			Ref<std::atomic<bool>> StoredUnapplied; // The source's (SourceAsset); null for a scan's, which nothing loaded yet
 		};
 
@@ -607,6 +640,8 @@ namespace Strata
 			std::vector<std::string> Warnings;
 			std::vector<std::string> CompanionWarnings; // See ImportResult
 			nlohmann::json CompanionDetails = nlohmann::json::object();
+			nlohmann::json PartNumbers; // In use from now on (see ImportResult), and what the .meta has now (see SourceAsset)
+			std::optional<nlohmann::json> MetaPartNumbers = nlohmann::json();
 			std::vector<ImportedSubAsset> SubAssets; // Data already written to the cache (Data is empty); with references and bounds
 			std::vector<std::string> Dependencies;   // Relative paths
 			std::vector<AssetHandle> References;     // What the asset itself references (see AssetDependencies)
@@ -661,8 +696,9 @@ namespace Strata
 		void RemoveCacheFilesLater(AssetHandle source, std::vector<AssetHandle> handles);
 		// Queues an import as a background job (JobPriority::Background; hot reload); with force, also when the cached import is
 		// current. An import of the source that is queued or running read an earlier state: it is cancelled (StopImport) and
-		// this one replaces it, forced if either is. Does nothing once the manager is closed.
-		void QueueImport(AssetHandle handle, bool force = false);
+		// this one replaces it, forced if either is. `retried`: it only does over what was stopped (ImportRequest::Retried). Does
+		// nothing once the manager is closed.
+		void QueueImport(AssetHandle handle, bool force = false, bool retried = false);
 		// Submits the job QueueImport made the source's ImportJob.
 		void SubmitImport(const Ref<BackgroundJob>& job, const ImportRequest& request);
 		// Cancels the source's background import, without waiting for it, and forgets it: a queued one never starts, a running
@@ -671,8 +707,9 @@ namespace Strata
 		// Why a document a background save writes (claimed or reserved) at `relativePath`, or below it when it is a folder,
 		// cannot move or go to the trash now; empty when nothing there is being written. Requires m_SourceMutex.
 		std::string FindDocumentWriteLocked(const std::string& relativePath) const;
-		// Merges settings into the asset's and saves its .meta (an invalid .meta is never overwritten).
-		bool WriteImportSettings(AssetHandle handle, const nlohmann::json& settings, std::string* outError);
+		// Merges settings into those of the asset's .meta and saves it (neither an invalid .meta nor
+		// one that names another asset is overwritten).
+		bool WriteImportSettings(AssetHandle handle, const nlohmann::json& settings, std::string* outError, ImportSettingsChange* outChange = nullptr);
 		// Engine documents are read from their source: a re-import only takes the file's current state and reloads it.
 		void ReloadDirectSource(AssetHandle handle);
 		// Queues the import of a source asset (with force, also when the cached import is current), or reloads an engine

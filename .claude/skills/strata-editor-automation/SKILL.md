@@ -241,10 +241,17 @@ editor started with `--no-gpu` (use `--headless`):
   default) leave some grain, 4096 are usually clean (a room lit by small glowing surfaces needs more); the answer waits for
   them, a second or a few on a fast GPU, and is the same picture every time. Large pictures with many samples outlast the
   client's 30 seconds: raise `--timeout`; after 60 seconds of samples it returns what it has, `complete` false.
-  `debugView.pathTracing` says `{samples, requestedSamples, maxBounces, waitingMeshes, waitingTextures, notShown}`. It is an
-  early view: `notShown` names what this scene has that it leaves out ("4 lamps (their light is missing), haze, fog"),
-  so compare only what it does not name, and expect a room lit by lamps alone to be dark. Pause a running game first (every
-  change starts it again). It fails on GPUs without ray tracing, and says why.
+  `debugView.pathTracing` says `{samples, requestedSamples, maxBounces, waitingMeshes, waitingTextures, notShown}`:
+  `notShown` names what this scene has that it leaves out ("clear coat, 4 decals"), so compare only what it does not
+  name. Pause a running game first (every change starts it again). It fails on GPUs without ray tracing, and says why.
+- **How far the normal picture lies from it** (`viewport.comparePathTraced {"samples": 1024}`, with the capture's `camera`,
+  `position`, `target`, `fov`, `width`, `quality` and `path`): both pictures of one view compared in nits. `bias` (0.1: the
+  picture is 10% too bright as a whole), `error.areas` (0.05 is close, above 0.3 light is plainly missing or too much),
+  `stops` {median, p95, beyondRange: the share of areas off by more than the image can show}, `furthest` (the worst area's
+  place and luminances) and the difference as an image, red too bright, blue too dark. Lights in view, such as the sun's
+  disk, count with at most `bright.limitNits`. It takes both pictures again when the scene changes in between. Measure
+  before and after a change of the lighting instead of judging by eye; `pathTraced.notShown` and `incomplete` say what not
+  to hold against it.
 - **Global illumination's views:** `"voxels"` shows the scene as the GI sees it (each surface the light its voxels hold,
   dark ones their albedo dimmed; two-sided voxels in the error color: walls thinner than two voxels, which get no bounce),
   `"gi"` the bounce light on white surfaces, `"open"` the share of the sky each surface sees (0 sealed, 1 open ground) and
@@ -375,7 +382,7 @@ editor started with `--no-gpu` (use `--headless`):
   `scene.open` first; `{"paused": true}` starts it paused before its first fixed step, for `play.step`, `input.sequence`
   and live captures from step 0). Changes made while playing apply to that copy, carry a
   `warning` in the result, and are discarded by `play.stop`; commands made for the running game (`scene.loadAdditive`,
-  `scene.unloadAdditive`, `script.add`/`remove`/`setField` on live scripts) are discarded too, without the warning. While playing, undo and redo apply only edits of materials, effects, animation controllers and clip setups (the game shows them at once); other steps wait for `play.stop`;
+  `scene.unloadAdditive`, `script.add`/`remove`/`setField` on live scripts) are discarded too, without the warning. While playing, undo and redo apply only edits of materials, effects, animation controllers, clip setups, models' clips and import settings (the game shows them at once); other steps wait for `play.stop`;
   `scene.save` saves the edited scene, never the running copy.
 - **Errors** (JSON-RPC codes): `-32602` invalid parameters (the error's `data.parameters` is the command's schema:
   fix the request and retry), `-32005` the request was valid but cannot be done now (message says why, e.g.
@@ -407,7 +414,7 @@ sun with `component.set` (find their IDs with `entity.find {"name": "Main Camera
 keeps its own sun: `lighting.extractSun {"sky"?, "light"?}` (it reads the map in the background, a few frames; one undo
 step) turns the scene's directional light toward it, with its color and illuminance, and
 `asset.setImportSettings {"settings": {"RemoveSun": true}}` on the map paints it out of the sky (the Inspector's Sky
-section has Extract Sun for both). `lighting.bakeProbes` bakes reflection probes from the scene as it is
+section has Extract Sun for both, as one undo step). `lighting.bakeProbes` bakes reflection probes from the scene as it is
 (`{"untilSettled": true}`: again until the pictures settle, at most 12 bakes, only the last written; a `warning` in the
 result means twelve bakes did not settle them). For a probe with `Room` and `BoxProjection` on it also writes `RoomLight`
 (which part of the room gets how much light); a room with a `Capture` and no `RoomLight` was baked before 0.11: set its
@@ -437,13 +444,17 @@ settings and what each accepts (`importSettingsProperties`: textures `Usage`, `C
 `Filter`, `Wrap`, `GenerateMips`, `FlipVertically`, `FlipGreen` (DirectX normal maps), `RemoveSun`, `FlipbookColumns` and
 `FlipbookRows` (particle flipbooks: mips per frame); models `Scale` (baked into the model's meshes, skeleton and clips: the
 root keeps scale 1 and placed instances follow a change), `GenerateLODs`, `LODCount`, `MaxTextureSize`,
-`TextureCompression`, `TextureQuality`, `OptimizeMeshes`, `Import*`, `IncludeNodes` and `ExcludeNodes` (node names
+`TextureCompression`, `TextureQuality`, `OptimizeMeshes`, `Import*`, `KeepPartNumbers`, `IncludeNodes` and `ExcludeNodes` (node names
 separated by commas, `*` and `?` as wildcards: the parts imported or left out, with what is under them; `asset.modelNodes`
 lists a model's nodes and previews lists); audio `LoadMode`; fonts and the engine's own files have none). `asset.setImportSettings {"asset", "settings":
 {"MaxSize": 1024}}` changes them and `asset.reimport` imports again; both import in the background (the editor keeps
 running, the asset keeps its previous version until the new one is loaded) and answer when the import is done, failing
-when it failed (`"wait": false` answers at once; `asset.info` says `importing`). Unknown settings, invalid values and
-numbers outside a setting's range (e.g. `MaxSize` above 16384) are rejected with what is accepted, never clamped.
+when it failed (`"wait": false` answers at once; `asset.info` says `importing`). A change of settings is one undo step, also
+when its import fails; `edit.undo` puts them back and imports in the background, and refuses when the settings were changed
+since without a step of this history: that step then leaves the history, and `edit.undo` again takes back the one before.
+When a model's import warns that the rest pose of its bones moved, `asset.reimport` of the unchanged file accepts that pose
+and the warning goes: only do it when the bones were moved on purpose, else put the original file back. Unknown settings,
+invalid values and numbers outside a setting's range (e.g. `MaxSize` above 16384) are rejected with what is accepted, never clamped.
 Textures are block-compressed by default (`"Compression": "Auto"`; the format follows `"Usage"`: `Color`, `NormalMap`,
 `Data` or `HDR`; color and multi-channel data are BC7); `"Quality": "Fast"` imports large color textures several times
 faster (opaque color as BC1, half the bytes, a little less exact; normal maps and data are stored the same at either

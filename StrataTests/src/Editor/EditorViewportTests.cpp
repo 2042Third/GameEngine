@@ -1356,36 +1356,33 @@ TEST_SUITE("Editor.Viewport")
 
 	TEST_CASE("The path-traced view's note names its samples, what it waits for and what of the scene it leaves out")
 	{
-		const std::string early = "\nAn early version of this view";
-		const std::string waitingIsNoUse = "\nAn early version: a later Strata shows more of these, more samples do not";
 		SceneRendererStats stats;
-		CHECK(GetPathTracedLegendNote(stats, 0, false, "F9", {}) == "Preparing the scene for rays: this is the normal picture" + early);
+		CHECK(GetPathTracedLegendNote(stats, 0, false, "F9", {}) == "Preparing the scene for rays: this is the normal picture");
 		stats.PathTracing.Shown = true;
 		stats.PathTracing.Samples = 1;
 		stats.PathTracing.MaxSamples = 16'384;
-		CHECK(GetPathTracedLegendNote(stats, 0, false, "F9", {}) == "Path traced: 1 of 16,384 samples (F9: normal picture)" + early);
-		CHECK(GetPathTracedLegendNote(stats, 0, false, nullptr, {}) == "Path traced: 1 of 16,384 samples" + early);
+		CHECK(GetPathTracedLegendNote(stats, 0, false, "F9", {}) == "Path traced: 1 of 16,384 samples (F9: normal picture)");
+		CHECK(GetPathTracedLegendNote(stats, 0, false, nullptr, {}) == "Path traced: 1 of 16,384 samples");
 		// The textures rays wait for, and those that are there but coarser than the view wants.
 		stats.PathTracing.Samples = 512;
 		stats.RayScene.TexturesWaiting = 1;
-		CHECK(GetPathTracedLegendNote(stats, 2, false, nullptr, {}) == "Path traced: 512 of 16,384 samples\nWaiting for 3 textures" + early);
+		CHECK(GetPathTracedLegendNote(stats, 2, false, nullptr, {}) == "Path traced: 512 of 16,384 samples\nWaiting for 3 textures");
 		stats.RayScene.MeshesWaiting = 1;
-		CHECK(GetPathTracedLegendNote(stats, 0, false, nullptr, {}) == "Path traced: 512 of 16,384 samples\nWaiting for 1 texture and 1 mesh" + early);
+		CHECK(GetPathTracedLegendNote(stats, 0, false, nullptr, {}) == "Path traced: 512 of 16,384 samples\nWaiting for 1 texture and 1 mesh");
 		stats.RayScene = {};
 		stats.RayScene.MeshesWaiting = 2;
-		CHECK(GetPathTracedLegendNote(stats, 0, false, nullptr, {}) == "Path traced: 512 of 16,384 samples\nWaiting for 2 meshes" + early);
+		CHECK(GetPathTracedLegendNote(stats, 0, false, nullptr, {}) == "Path traced: 512 of 16,384 samples\nWaiting for 2 meshes");
 		stats.RayScene = {};
 		stats.PathTracing.Finished = true;
 		stats.PathTracing.Samples = 16'384;
-		stats.PathTracing.Missing[static_cast<size_t>(PathTracingGap::Lamps)] = 4;
 		stats.PathTracing.Missing[static_cast<size_t>(PathTracingGap::Characters)] = 2;
-		stats.PathTracing.Missing[static_cast<size_t>(PathTracingGap::Fog)] = 1;
+		stats.PathTracing.Missing[static_cast<size_t>(PathTracingGap::Clearcoat)] = 1;
 		CHECK(GetPathTracedLegendNote(stats, 0, false, "F9", {}) == "Path traced: 16,384 samples, finished (F9: normal picture)\n"
-			"Not shown yet: 4 lamps (their light is missing), 2 character meshes beyond the nearest 64, fog" + waitingIsNoUse);
+			"Not shown: 2 character meshes beyond the nearest 64, clear coat\nMore samples do not bring these");
 		// Flipped to the normal picture, with and without a key that flips back.
 		stats.PathTracing.Shown = false;
 		CHECK(GetPathTracedLegendNote(stats, 0, true, "F9", {}) == "The normal picture: F9 flips back to 16,384 samples\n"
-			"The path-traced one lacks: 4 lamps (their light is missing), 2 character meshes beyond the nearest 64, fog");
+			"The path-traced one lacks: 2 character meshes beyond the nearest 64, clear coat");
 		stats.PathTracing.Missing = {};
 		stats.PathTracing.Samples = 512;
 		CHECK(GetPathTracedLegendNote(stats, 0, true, nullptr, {}) == "The normal picture; 512 samples are kept");
@@ -1450,6 +1447,15 @@ TEST_SUITE("Editor.Viewport")
 		CHECK(harness.Error("viewport.capture", { { "samples", 16 }, { "debugView", "pathTraced" } }).find("needs a GPU") != std::string::npos);
 		harness.Run("viewport.setSettings", { { "debugView", "pathTraced" } });
 		CHECK(harness.Error("viewport.capture", { { "samples", 16 } }).find("needs a GPU") != std::string::npos);
+
+		// The comparison refuses what the capture does, and its own.
+		CHECK(harness.Error("viewport.comparePathTraced", { { "samples", 0 } }).find("'samples'") != std::string::npos);
+		CHECK(harness.Error("viewport.comparePathTraced", { { "rangeStops", 0.0 } }).find("'rangeStops'") != std::string::npos);
+		CHECK(harness.Error("viewport.comparePathTraced", { { "quality", "best" } }).find("'quality'") != std::string::npos);
+		CHECK(harness.Error("viewport.comparePathTraced", { { "camera", "scene" }, { "position", { 0, 0, 4 } } }).find("cannot be combined") != std::string::npos);
+		CHECK(harness.Error("viewport.comparePathTraced", { { "position", { 0, 0, 4 } }, { "target", { 0, 0, 4 } } }).find("apart") != std::string::npos);
+		CHECK(harness.Error("viewport.comparePathTraced", { { "path", "Difference.jpg" } }).find("'path'") != std::string::npos);
+		CHECK(harness.Error("viewport.comparePathTraced", { { "samples", 16 }, { "rangeStops", 2.0 } }).find("needs a GPU") != std::string::npos);
 	}
 
 	TEST_CASE("The Game view's image: the panel, the largest rectangle of an aspect ratio, or a fixed size scaled to fit")
