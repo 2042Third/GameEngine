@@ -619,7 +619,11 @@ namespace Strata
 		// As its content looks (sRGB, grayscale and two-channel normal maps each shown as materials read them), sampled the
 		// way the texture is set to be (pixel art stays crisp).
 		if (nvrhi::ITexture* gpuTexture = texture->GetGPUTexture())
+		{
+			// What is clear shows a mid-gray checkerboard, on which dark and light shapes both read (an opaque texture covers it).
+			UI::Checkerboard(drawList, min, max, std::round(ImGui::GetFontSize() * 0.75f), colors.TextSecondary, colors.TextDisabled);
 			UI::TextureImage(drawList, static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(gpuTexture)), texture->GetSpecification(), min, max);
+		}
 		drawList->AddRect(min, max, ImGui::GetColorU32(colors.Border));
 		UI::PushFont(UI::EditorFont::Mono, UI::TextSize::Caption);
 		const std::string caption = DescribeTexture(*texture);

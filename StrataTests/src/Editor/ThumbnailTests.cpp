@@ -114,6 +114,26 @@ TEST_SUITE("Editor.Thumbnails")
 		CHECK(IsNear(PixelAt(image, 1, 1), glm::ivec4(188, 188, 188, 255), 1));
 	}
 
+	TEST_CASE("The thumbnail of a texture with an alpha lies on a checkerboard on which white and black both show")
+	{
+		const uint8_t clear[] = { 255, 255, 255, 0 };
+		ThumbnailImage image = MakeFromTail(*CreateUniformTexture(TextureFormat::RGBA8SRGB, 64, 64, clear));
+		const glm::ivec4 dark = PixelAt(image, 0, 0);
+		const glm::ivec4 light = PixelAt(image, 8, 0);
+		CHECK(light.r - dark.r > 30);
+		CHECK(dark.r > 60);
+		CHECK(light.r < 195);
+		CHECK(dark.a == 255);
+		CHECK(light.a == 255);
+		CHECK(PixelAt(image, 8, 8) == dark);
+		CHECK(PixelAt(image, 63, 0) == light);
+
+		// Half covered: half of the texture's color over it.
+		const uint8_t half[] = { 255, 0, 0, 128 };
+		image = MakeFromTail(*CreateUniformTexture(TextureFormat::RGBA8SRGB, 64, 64, half));
+		CHECK(IsNear(PixelAt(image, 0, 0), glm::ivec4((255 + dark.r) / 2, dark.g / 2, dark.b / 2, 255), 2));
+	}
+
 	TEST_CASE("Block-compressed textures are decoded, and textures without a small level are made smaller")
 	{
 		// BC7 as the importer cooks it.

@@ -1560,6 +1560,23 @@ namespace Strata::UI
 		}
 	}
 
+	void Checkerboard(ImDrawList* drawList, const ImVec2& min, const ImVec2& max, float cell, const ImVec4& light, const ImVec4& dark)
+	{
+		cell = std::max(cell, 2.0f);
+		drawList->AddRectFilled(min, max, ToColorU32(light));
+		const ImU32 darkColor = ToColorU32(dark);
+		int row = 0;
+		for (float y = min.y; y < max.y; y += cell, ++row)
+		{
+			int column = 0;
+			for (float x = min.x; x < max.x; x += cell, ++column)
+			{
+				if ((row + column) % 2 == 0)
+					drawList->AddRectFilled(ImVec2(x, y), ImVec2(std::min(x + cell, max.x), std::min(y + cell, max.y)), darkColor);
+			}
+		}
+	}
+
 	void TextureImage(ImDrawList* drawList, ImTextureID texture, const TextureSpecification& specification, const ImVec2& min, const ImVec2& max)
 	{
 		const ImGuiPlatformIO& platform = ImGui::GetPlatformIO();

@@ -5484,7 +5484,8 @@ editor, previewed in the Scene view while the scene is edited.
   `MaxMipWaitFrames`) and their skinned meshes stand in their skeleton's rest pose (the scene's own `AnimationPreview`); PNG files in `<project>/.strata/Thumbnails`, keyed by the content stamps of the asset and
   its dependencies (`EditorAssetManager::GetContentStamp`), carry them across sessions. Bump `ThumbnailCache::c_Version`
   when thumbnails would look different. A model file of clips alone (`ModelClipEdit::CountClipsAlone`) keeps its type's
-  icon. The Asset tab shows a preview rendered at the pixels it covers
+  icon. A texture with an alpha lies on a checkerboard, here and in the Asset tab (`UI::Checkerboard`). The Asset tab
+  shows a preview rendered at the pixels it covers
   (`RequestPreview`; the thumbnail stands in until it is ready), a model's summary and an audio clip's waveform with Play and Stop on a
   preview voice that belongs to no scene (`Editor/AudioPreview`).
 
