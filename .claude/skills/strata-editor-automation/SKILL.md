@@ -777,7 +777,8 @@ time: presenting, and the wait for the display's image at the back buffer's firs
 structures a frame builds), `GPU.Setup`, `GPU.RayScene` (the scene as rays meet it, in frames that trace rays), `GPU.RayQueries` (rays traced for tests), `GPU.Aerial` (the atmosphere's aerial
 perspective), `GPU.Cull`, `GPU.Shadows`, `GPU.Prepass`, `GPU.ScreenShadows` (the sun's shadow mask, its blur, contact
 shadows when a Custom quality draws them), `GPU.AO`, `GPU.RadianceCascades` (global illumination's voxels), `GPU.Reflections` (reflection probes' conversions, screen-space
-reflections), `GPU.Opaque` (with the sky), `GPU.Transparent`, `GPU.EffectsSimulate` (the particles'
+reflections), `GPU.PlanarReflections` (planar reflections: the scene drawn again for each mirror in view, and the
+surfaces that show it), `GPU.Opaque` (with the sky), `GPU.Transparent`, `GPU.EffectsSimulate` (the particles'
 simulation), `GPU.Effects` (particles: sorting, lighting), `GPU.EffectsDraw` (the particles' draw), `GPU.TAA` (motion vectors' history, temporal
 anti-aliasing), `GPU.MotionBlur`, `GPU.DepthOfField`, `GPU.Post`, `GPU.Overlays`, `GPU.UI` (the game UI), `GPU.ImGui`)
 and `boundBy`: `"gpu"`

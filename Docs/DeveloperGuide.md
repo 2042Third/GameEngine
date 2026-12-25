@@ -11592,6 +11592,9 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
 - **Memory:** a plane takes about 180 MB of the device's memory in a 4K view at High (its half-size targets, its own cascades and
   shadow atlas; `PlanarReflectionShowcaseHigh4K` prints it), held while the scene has a plane, in view or not. Each further
   view of the limit takes as much again.
+- **Timing:** `GPU.PlanarReflections` is what planes cost the GPU: every pass of the mirrored views (`GPUPassTimer::CountAs`:
+  they are not in the stages of the view that shows them) and the passes on the surfaces. One plane's own passes, stage by
+  stage: `SceneRenderer::FindPlanarRenderer(entity)->GetGPUStats()`.
 - **Main thread:** a mirrored view records what any view does, about 0.4 ms in the Showcase: its two culling phases and the sort
   of its particles are the largest parts (`DrawEffects` off leaves the second out).
 - **What a mirror shows differently** from a direct look, beside its size: no contact shadows and no reflections in it; no
@@ -11733,6 +11736,8 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   Wave 8's assignments are in `Include/Scene.slang` (SRV 30-31, 34-40; `ReflectionParams.y` and `.z`) and its plan
   (`GPU.Volumetric` after `GPU.Shadows`; `GPU.RadianceCascades` after `GPU.AO` is global illumination's, registered; debug
   views after `albedo`: `voxels`, then `gi`, `open` and `probes` with the GI's later stages).
+- A renderer that works for a part of another's frame (a mirrored view) counts all its passes as that part's stage in the frame's sums
+  (`GPUPassTimer::CountAs`); its own record keeps them apart.
 - Register a module's GPU stages when the module registers (`RegisterRendererModule` registers `RendererGPUStages`), so they
   exist before a perf log writes its header (`GPU.UI` by `RegisterGameUIModule`, `GPU.EffectsSimulate`, `GPU.Effects` and
   `GPU.EffectsDraw` by `RegisterVFXModule`), and so are the CPU stages its passes

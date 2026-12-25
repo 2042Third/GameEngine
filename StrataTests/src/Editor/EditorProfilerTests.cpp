@@ -92,7 +92,7 @@ namespace
 		// Every GPU stage the renderer registered.
 		for (const char* name : { "GPU.Uploads", "GPU.Setup", "GPU.Aerial", "GPU.Cull", "GPU.Shadows", "GPU.Prepass", "GPU.ScreenShadows", "GPU.AO",
 			"GPU.RadianceCascades", "GPU.Reflections", "GPU.Opaque", "GPU.Transparent", "GPU.TAA", "GPU.MotionBlur", "GPU.DepthOfField", "GPU.Post", "GPU.Overlays",
-			"GPU.Decals", "GPU.RayStructures", "GPU.RayScene", "GPU.RayQueries", "GPU.PathTracing", "GPU.RayCharacters", "GPU.EffectsSimulate", "GPU.Effects", "GPU.EffectsDraw" })
+			"GPU.Decals", "GPU.RayStructures", "GPU.RayScene", "GPU.RayQueries", "GPU.PathTracing", "GPU.RayCharacters", "GPU.PlanarReflections", "GPU.EffectsSimulate", "GPU.Effects", "GPU.EffectsDraw" })
 		{
 			CAPTURE(name);
 			REQUIRE(gpu["stages"].contains(name));

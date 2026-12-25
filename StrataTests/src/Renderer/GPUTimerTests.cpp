@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <numeric>
+#include <optional>
 #include <vector>
 
 using namespace Strata;
@@ -254,6 +255,79 @@ TEST_SUITE("GPU.Renderer.Timers")
 		REQUIRE(renderer.GetGPUStats().HasTimes);
 		CHECK(renderer.GetGPUStats().Frame >= firstMotion);
 		CHECK(findStage(renderer.GetGPUStats(), stages.TAA));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Everything a mirror's view costs the GPU counts as planar reflections, and the view's own stages stay the view's")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!Renderer::GetGPUProfiler().IsEnabled())
+		{
+			MESSAGE("skipped: no timestamps");
+			return;
+		}
+		if (!gpu.GetDevice().GetInfo().SupportsClipDistance)
+		{
+			MESSAGE("skipped: no clip distances");
+			return;
+		}
+		FrameProfiler& profiler = FrameProfiler::Get();
+		profiler.Reset();
+		const RendererGPUStages& stages = RendererGPUStages::Get();
+
+		TimedScene timed;
+		Entity mirror = timed.TestScene->CreateEntity("Mirror");
+		mirror.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, -0.5f, 0.0f);
+		mirror.AddComponent<PlanarReflectionComponent>().Size = glm::vec2(20.0f);
+		SceneRendererSpecification specification;
+		specification.MaxPlanarReflections = 1;
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(Tests::c_SceneTestSize, Tests::c_SceneTestSize);
+		for (int frame = 0; frame < 20; frame++)
+			RunFrame(gpu.GetDevice(), profiler, renderer, timed);
+		gpu.GetDevice().WaitForIdle();
+		REQUIRE(renderer.GetStats().PlanarReflections == 1);
+
+		renderer.ResolveGPUStats(true);
+		const SceneRendererGPUStats own = renderer.GetGPUStats();
+		REQUIRE(own.HasTimes);
+		SceneRenderer* mirrored = renderer.FindPlanarRenderer(mirror.GetHandle());
+		REQUIRE(mirrored);
+		mirrored->ResolveGPUStats(true);
+		const SceneRendererGPUStats reflected = mirrored->GetGPUStats();
+		REQUIRE(reflected.HasTimes);
+		CHECK(reflected.Frame == own.Frame);
+		// The frame's sums arrive with the frames that follow it.
+		for (uint32_t frame = 0; frame < gpu.GetDevice().GetMaxFramesInFlight() + 2; frame++)
+			RunFrame(gpu.GetDevice(), profiler, renderer, timed);
+		const auto getMs = [](const SceneRendererGPUStats& stats, FrameStageID stage)
+		{
+			const auto found = std::find_if(stats.StageMs.begin(), stats.StageMs.end(), [stage](const GPUStageTime& time) { return time.Stage == stage; });
+			return found == stats.StageMs.end() ? 0.0f : found->Milliseconds;
+		};
+		std::optional<FrameSample> sample;
+		for (uint32_t age = 0; age < 20 && !sample; age++)
+		{
+			const FrameSample candidate = profiler.GetFrame(age);
+			if (candidate.Index == own.Frame && candidate.HasGPU)
+				sample = candidate;
+		}
+		REQUIRE(sample);
+		// The passes on the surfaces are the view's, and the mirrored view's come on top of them in the frame's sums alone.
+		const float surfaces = getMs(own, stages.PlanarReflections);
+		CHECK(surfaces > 0.0f);
+		CHECK(sample->GPUStageMs[stages.PlanarReflections] > surfaces);
+		for (const FrameStageID stage : { stages.Shadows, stages.Prepass, stages.Opaque })
+		{
+			CHECK(getMs(own, stage) > 0.0f);
+			CHECK(sample->GPUStageMs[stage] == doctest::Approx(getMs(own, stage)).epsilon(1e-3));
+		}
+
+		// The mirrored view's own record says what it did.
+		CHECK(getMs(reflected, stages.Opaque) > 0.0f);
+		CHECK(getMs(reflected, stages.PlanarReflections) == 0.0f);
+		CHECK(sample->GPUStageMs[stages.PlanarReflections] == doctest::Approx(surfaces + reflected.BusyMs).epsilon(1e-3));
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

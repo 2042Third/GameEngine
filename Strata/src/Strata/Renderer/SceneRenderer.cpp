@@ -3977,6 +3977,8 @@ namespace Strata
 		// The GPU's time per pass: each stage runs from its first command to the next stage's.
 		const RendererGPUStages& gpuStages = RendererGPUStages::Get();
 		GPUPassTimer gpuTimer(commandList, gpuStages.Setup, &BeginGPURecord());
+		if (m_Lent.Mirrored)
+			gpuTimer.CountAs(gpuStages.PlanarReflections); // The view's own stages stay the view's
 		if (m_GrownPreviousInstances || m_GrownPreviousPalette)
 			RecordMotionGrowth(commandList);
 		if (!UpdateEnvironment(scene, preview, frame, commandList))
@@ -4235,19 +4237,29 @@ namespace Strata
 			commandList->beginMarker("Reflections");
 			ConvertReflectionProbes(commandList);
 			// The planes first: nothing is traced where they own the pixel, and what is traced goes below them.
-			if (m_PlanarFrame && !ComposePlanarSurfaces(commandList))
+			if (m_PlanarFrame)
 			{
-				m_Errors.Report("failed to create the planar reflections' binding set; their surfaces are not up to date");
-				degraded = true;
+				gpuTimer.Next(gpuStages.PlanarReflections);
+				if (!ComposePlanarSurfaces(commandList))
+				{
+					m_Errors.Report("failed to create the planar reflections' binding set; their surfaces are not up to date");
+					degraded = true;
+				}
+				if (m_ReflectionFrame)
+					gpuTimer.Next(gpuStages.Reflections);
 			}
 			if (m_ReflectionFrame && m_SpatialReflectionResources)
 				TraceSpatialReflections(commandList, postProcess);
 			else if (m_ReflectionFrame)
 				TraceScreenReflections(commandList, postProcess);
-			if (m_PlanarFrame && m_ReflectionFrame && !MergeScreenReflections(commandList))
+			if (m_PlanarFrame && m_ReflectionFrame)
 			{
-				m_Errors.Report("failed to create the reflections' merge binding set; screen-space reflections do not show beside planar ones");
-				degraded = true;
+				gpuTimer.Next(gpuStages.PlanarReflections);
+				if (!MergeScreenReflections(commandList))
+				{
+					m_Errors.Report("failed to create the reflections' merge binding set; screen-space reflections do not show beside planar ones");
+					degraded = true;
+				}
 			}
 			commandList->endMarker();
 		}
