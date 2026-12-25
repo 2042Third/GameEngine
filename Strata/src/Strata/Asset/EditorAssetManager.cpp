@@ -38,7 +38,6 @@ namespace Strata
 	namespace
 	{
 
-		constexpr uint32_t c_MetaVersion = 1;
 		// 2: records hold what the assets reference and the bounds of meshes (AssetDependencies).
 		constexpr uint32_t c_ImportRecordVersion = 2;
 
@@ -79,6 +78,18 @@ namespace Strata
 			return Hash::FNV1a(JsonUtils::Dump(settings));
 		}
 
+		// What an import record says of the part numbers (AssetImporter::KeepsPartNumbers): the lists in use, and what the .meta had
+		// when it was written (nothing: it could not be read).
+		void ReadPartNumbers(const nlohmann::json& record, nlohmann::json& outInUse, std::optional<nlohmann::json>& outMeta)
+		{
+			const nlohmann::json* inUse = JsonUtils::Find(record, "PartNumbers");
+			outInUse = inUse && inUse->is_object() ? *inUse : nlohmann::json();
+			const nlohmann::json* meta = JsonUtils::Find(record, "MetaPartNumbers"); // Only where it is another
+			outMeta = meta ? *meta : outInUse;
+			if (!outMeta->is_object() && !outMeta->is_null())
+				outMeta.reset();
+		}
+
 		std::optional<uint64_t> HashFile(const std::filesystem::path& path)
 		{
 			std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(path);
@@ -103,55 +114,6 @@ namespace Strata
 					return true;
 			}
 			return false;
-		}
-
-		enum class MetaStatus : uint8_t
-		{
-			Missing,
-			Invalid,
-			Valid
-		};
-
-		struct MetaContents
-		{
-			MetaStatus Status = MetaStatus::Missing;
-			AssetHandle Handle = UUID::Null();
-			nlohmann::json Settings = nlohmann::json::object();
-			std::string Error;
-		};
-
-		MetaContents ReadMetaFile(const std::filesystem::path& metaPath)
-		{
-			MetaContents contents;
-			if (!FileSystem::Exists(metaPath))
-				return contents;
-
-			contents.Status = MetaStatus::Invalid;
-			std::optional<std::string> text = FileSystem::ReadText(metaPath);
-			if (!text)
-			{
-				contents.Error = "cannot be read";
-				return contents;
-			}
-			std::optional<nlohmann::json> meta = JsonUtils::Parse(*text, &contents.Error);
-			if (!meta || !meta->is_object())
-			{
-				if (contents.Error.empty())
-					contents.Error = "not a JSON object";
-				return contents;
-			}
-			const nlohmann::json* handle = JsonUtils::Find(*meta, "Handle");
-			std::optional<UUID> parsedHandle = handle ? UUIDFromJson(*handle) : std::nullopt;
-			if (!parsedHandle || !parsedHandle->IsValid())
-			{
-				contents.Error = "missing or invalid \"Handle\"";
-				return contents;
-			}
-			contents.Status = MetaStatus::Valid;
-			contents.Handle = *parsedHandle;
-			if (const nlohmann::json* settings = JsonUtils::Find(*meta, "ImportSettings"); settings && settings->is_object())
-				contents.Settings = *settings;
-			return contents;
 		}
 
 		// Key of a file in the dependency map. The default file systems of Windows and macOS ignore case, so a model
@@ -1346,12 +1308,7 @@ namespace Strata
 
 	bool EditorAssetManager::WriteMetaFile(const SourceAsset& source) const
 	{
-		nlohmann::json meta = nlohmann::json::object();
-		meta["Strata"] = { { "Format", "AssetMeta" }, { "Version", c_MetaVersion } };
-		meta["Handle"] = UUIDToJson(source.Handle);
-		meta["Type"] = AssetTypeToString(source.Type);
-		meta["ImportSettings"] = source.Settings;
-		return FileSystem::WriteText(GetMetaPath(ToAbsolute(source.Path)), JsonUtils::Dump(meta, 1, '\t') + "\n");
+		return WriteAssetMeta(GetMetaPath(ToAbsolute(source.Path)), source.Handle, source.Type, source.Settings, source.PartNumbers);
 	}
 
 	AssetHandle EditorAssetManager::RegisterSourceFile(const std::filesystem::path& absolutePath, bool assignNewHandle)
@@ -1381,8 +1338,8 @@ namespace Strata
 		source.SourceTime = FileSystem::GetLastWriteTime(path).value_or(0);
 
 		const std::filesystem::path metaPath = GetMetaPath(path);
-		const MetaContents meta = ReadMetaFile(metaPath);
-		if (meta.Status == MetaStatus::Invalid)
+		const AssetMeta meta = ReadAssetMeta(metaPath);
+		if (meta.Status == AssetMetaStatus::Invalid)
 		{
 			// Never overwrite it: it may hold a merge conflict, and the handle in it is what other assets reference.
 			ST_CORE_ERROR("'{}' is not a valid asset .meta file ({}); '{}' is ignored until the .meta is fixed or deleted",
@@ -1390,8 +1347,8 @@ namespace Strata
 			return UUID::Null();
 		}
 		MergeSettings(source.Settings, meta.Settings);
-		AssetHandle handle = meta.Status == MetaStatus::Valid && !assignNewHandle ? meta.Handle : UUID::Null();
-		bool writeMeta = meta.Status == MetaStatus::Missing || assignNewHandle;
+		AssetHandle handle = meta.Status == AssetMetaStatus::Valid && !assignNewHandle ? meta.Handle : UUID::Null();
+		bool writeMeta = meta.Status == AssetMetaStatus::Missing || assignNewHandle;
 		if (source.Importer->StoresSourceDirectly())
 			source.Import.Imported = true; // Read as-is: nothing to import
 
@@ -2235,6 +2192,14 @@ namespace Strata
 		};
 		readWarnings("Warnings", outcome.Warnings);
 		readWarnings("CompanionWarnings", outcome.CompanionWarnings);
+		if (request.Importer->KeepsPartNumbers())
+		{
+			// Another machine may have numbered the parts (its .meta came with version control).
+			ReadPartNumbers(*record, outcome.PartNumbers, outcome.MetaPartNumbers);
+			const AssetMeta meta = ReadAssetMeta(GetMetaPath(sourcePath));
+			if (meta.Status == AssetMetaStatus::Valid && outcome.MetaPartNumbers != std::optional(meta.PartNumbers))
+				return false;
+		}
 
 		const std::optional<uint64_t> storedSize = FileSystem::IsRegularFile(GetCachePath(request.Handle)) ? FileSystem::GetFileSize(GetCachePath(request.Handle))
 			: std::nullopt;
@@ -2385,6 +2350,37 @@ namespace Strata
 		context.ResolveAsset = [this](const std::filesystem::path& path) { return ResolveProjectFile(path); };
 		context.ReadFile = [this, cancel](const std::filesystem::path& path) { return ReadProjectFile(path, cancel); };
 		context.Cancel = cancel;
+		const std::optional<nlohmann::json> lastRecord = Records.FindRecord(request.Handle);
+		// Without a last import that succeeded there is nothing to go on from.
+		if (lastRecord && lastRecord->is_object() && !JsonUtils::GetBool(*lastRecord, "NeverImported", false))
+		{
+			const nlohmann::json* details = JsonUtils::Find(*lastRecord, "Details");
+			context.LastDetails = details ? *details : nlohmann::json();
+			context.ReadLastSubAsset = [this, handle = request.Handle](std::string_view key)
+			{
+				std::shared_lock<std::shared_mutex> fileLock(FileMutex);
+				return FileSystem::ReadBytes(GetCachePath(DeriveSubAssetHandle(handle, key)));
+			};
+			context.SameFileRequested = request.Force && !request.Retried && sourceHash
+				&& JsonUtils::GetString(*lastRecord, "SourceHash") == HashToString(*sourceHash);
+		}
+		AssetMeta meta;
+		std::optional<nlohmann::json> metaPartNumbers = nlohmann::json(); // What the last import left in the .meta
+		if (request.Importer->KeepsPartNumbers())
+		{
+			{
+				std::shared_lock<std::shared_mutex> fileLock(FileMutex);
+				meta = ReadAssetMeta(GetMetaPath(sourcePath));
+			}
+			if (lastRecord && lastRecord->is_object())
+				ReadPartNumbers(*lastRecord, context.PartNumbers, metaPartNumbers);
+			// Where it is not known what was left there, lists that are there count, and that there are none says nothing.
+			if (meta.Status == AssetMetaStatus::Valid && (metaPartNumbers ? meta.PartNumbers != *metaPartNumbers : meta.PartNumbers.is_object()))
+			{
+				context.PartNumbers = meta.PartNumbers;
+				context.PartNumbersPulled = true;
+			}
+		}
 
 		ImportResult result;
 		std::string error;
@@ -2394,6 +2390,7 @@ namespace Strata
 			// The source is not what the last import read after all (it is being replaced): imported whole, by a call that starts over.
 			ImportRequest whole = request;
 			whole.Force = true;
+			whole.Retried = true;
 			return RunImport(whole, cancel);
 		}
 		// Whatever the importer returned: it may have failed because it was cancelled, or read a file that moved meanwhile.
@@ -2539,6 +2536,35 @@ namespace Strata
 			}
 		}
 
+		// A failed import changes no numbers, and what the last one noted stays for the next.
+		const bool keepsLast = kept || !outcome.Success;
+		nlohmann::json details = keepsLast ? context.LastDetails.value_or(nlohmann::json()) : std::move(result.Details);
+		if (keepsLast)
+		{
+			if (lastRecord && lastRecord->is_object())
+				ReadPartNumbers(*lastRecord, outcome.PartNumbers, outcome.MetaPartNumbers);
+		}
+		else if (request.Importer->KeepsPartNumbers())
+		{
+			outcome.PartNumbers = std::move(result.PartNumbers);
+			const bool readable = meta.Status == AssetMetaStatus::Valid;
+			outcome.MetaPartNumbers = readable ? std::optional(meta.PartNumbers) : metaPartNumbers;
+			if (outcome.MetaPartNumbers != std::optional(outcome.PartNumbers))
+			{
+				if (WriteAssetMetaPartNumbers(GetMetaPath(sourcePath), outcome.PartNumbers))
+				{
+					outcome.MetaPartNumbers = outcome.PartNumbers;
+				}
+				else
+				{
+					if (!readable)
+						outcome.MetaPartNumbers.reset();
+					outcome.Warnings.push_back(fmt::format("The model lists its parts in another way than before. They stay what they were on this "
+						"computer, but the list of their names could not be written to '{}{}'", request.Path, c_MetaExtension));
+				}
+			}
+		}
+
 		nlohmann::json record = nlohmann::json::object();
 		record["Format"] = "ImportRecord";
 		record["Version"] = c_ImportRecordVersion;
@@ -2556,6 +2582,14 @@ namespace Strata
 			record["CompanionWarnings"] = outcome.CompanionWarnings;
 			record["CompanionDetails"] = outcome.CompanionDetails;
 		}
+		if (!details.is_null())
+			record["Details"] = std::move(details);
+		if (!outcome.Success && !context.LastDetails)
+			record["NeverImported"] = true;
+		if (outcome.PartNumbers.is_object())
+			record["PartNumbers"] = outcome.PartNumbers;
+		if (outcome.MetaPartNumbers != std::optional(outcome.PartNumbers))
+			record["MetaPartNumbers"] = outcome.MetaPartNumbers.value_or(false);
 		record["References"] = ReferencesToJson(outcome.References);
 		record["Bounds"] = BoundsToJson(outcome.Bounds);
 		record["StoredHash"] = HashToString(outcome.StoredHash);
@@ -2610,6 +2644,9 @@ namespace Strata
 				for (const ImportedSubAsset& subAsset : outcome.SubAssets)
 					subAssetHandles.push_back(DeriveSubAssetHandle(source.Handle, subAsset.Key));
 				source.Import.SubAssets = subAssetHandles;
+				source.PartNumbers = std::move(outcome.PartNumbers);
+				source.PartNumbersHash = source.PartNumbers.is_null() ? 0 : Hash::FNV1a(JsonUtils::Dump(source.PartNumbers));
+				source.MetaPartNumbers = std::move(outcome.MetaPartNumbers);
 				previousHashes = std::exchange(source.StoredHashes, {});
 				source.StoredHashes.emplace(source.Handle, outcome.StoredHash);
 				for (size_t index = 0; index < subAssetHandles.size(); index++)
@@ -2712,7 +2749,7 @@ namespace Strata
 		}
 	}
 
-	void EditorAssetManager::QueueImport(AssetHandle handle, bool force)
+	void EditorAssetManager::QueueImport(AssetHandle handle, bool force, bool retried)
 	{
 		if (m_Closed)
 			return;
@@ -2726,6 +2763,9 @@ namespace Strata
 			// A queued or running import read an earlier state of the file, its settings or its place: this one replaces it
 			// at once, rather than after it (its work would be thrown away).
 			const Ref<BackgroundJob> replaced = StopImport(it->second);
+			// What replaces an import that was asked for writes and reloads everything too, but answers nothing: the other one may have
+			// found a new file, and what it says of that is still to be seen.
+			retried = retried || !force;
 			if (replaced)
 				force = force || replaced->Force;
 			job->Force = force;
@@ -2733,6 +2773,7 @@ namespace Strata
 			m_SourcesImporting++;
 			request = MakeImportRequest(it->second);
 			request.Force = force;
+			request.Retried = retried;
 			m_Work->Add(job);
 		}
 		MarkChanged();
@@ -3295,6 +3336,12 @@ namespace Strata
 					settingsChanged = settings != it->second.Settings;
 					if (settingsChanged)
 						it->second.Settings = std::move(settings);
+					if (it->second.Importer->KeepsPartNumbers())
+					{
+						const nlohmann::json* partNumbers = JsonUtils::Find(*meta, "PartNumbers");
+						const std::optional<nlohmann::json> present = partNumbers && partNumbers->is_object() ? *partNumbers : nlohmann::json();
+						settingsChanged = settingsChanged || present != it->second.MetaPartNumbers;
+					}
 				}
 				if (settingsChanged)
 					QueueImport(handle);
@@ -3628,6 +3675,8 @@ namespace Strata
 		// What a companion makes changes while the source stays: its own contents tell.
 		if (const auto stored = source.StoredHashes.find(asset); stored != source.StoredHashes.end() && !subAssetKey.empty() && source.Importer->IsFromCompanions(subAssetKey))
 			state += fmt::format("|{}", stored->second);
+		if (source.PartNumbersHash != 0)
+			state += fmt::format("|{}", source.PartNumbersHash); // They decide which part of the file a sub-asset is
 		const uint64_t stamp = Hash::FNV1a(state);
 		return stamp != 0 ? stamp : 1;
 	}
@@ -3666,8 +3715,8 @@ namespace Strata
 			return false;
 		}
 		// An invalid .meta on disk is never overwritten: it may hold a merge conflict.
-		const MetaContents meta = ReadMetaFile(GetMetaPath(ToAbsolute(it->second.Path)));
-		if (meta.Status == MetaStatus::Invalid)
+		const AssetMeta meta = ReadAssetMeta(GetMetaPath(ToAbsolute(it->second.Path)));
+		if (meta.Status == AssetMetaStatus::Invalid)
 		{
 			if (outError)
 				*outError = fmt::format("The .meta file of '{}' is invalid ({}); fix or delete it first", it->second.Path, meta.Error);
@@ -4438,7 +4487,7 @@ namespace Strata
 			// The sidecar the asset would get when the editor registered its file (WriteMetaFile).
 			const AssetImporter* importer = AssetImporterRegistry::FindByExtension(GetExtension(claim->m_AbsolutePath));
 			nlohmann::json meta = nlohmann::json::object();
-			meta["Strata"] = { { "Format", "AssetMeta" }, { "Version", c_MetaVersion } };
+			meta["Strata"] = { { "Format", "AssetMeta" }, { "Version", c_AssetMetaVersion } };
 			meta["Handle"] = UUIDToJson(handle);
 			meta["Type"] = AssetTypeToString(claim->m_Type);
 			meta["ImportSettings"] = importer ? importer->GetDefaultSettings(claim->m_AbsolutePath) : nlohmann::json::object();
@@ -4677,7 +4726,7 @@ namespace Strata
 		for (const std::filesystem::path& companion : written)
 			MarkCompanionApplied(companion);
 		if (stopped || !written.empty())
-			QueueImport(handle, stopped && stopped->Force);
+			QueueImport(handle, stopped && stopped->Force, true);
 		if (!failure.empty())
 			return fail(std::move(failure));
 
@@ -4915,7 +4964,7 @@ namespace Strata
 		{
 			// The asset stays: so does its import.
 			if (stopped)
-				QueueImport(handle, stopped->Force);
+				QueueImport(handle, stopped->Force, true);
 			if (outError)
 				*outError = fmt::format("Could not delete '{}'", FileSystem::ToUTF8(path));
 			return false;
@@ -5345,7 +5394,7 @@ namespace Strata
 		for (const MovedSource& entry : moved)
 		{
 			if (entry.Stopped)
-				QueueImport(entry.Handle, entry.Stopped->Force);
+				QueueImport(entry.Handle, entry.Stopped->Force, true);
 		}
 		if (!failure.empty())
 			return fail(std::move(failure));
@@ -5525,7 +5574,7 @@ namespace Strata
 			FileSystem::Remove(entry);
 			// Nothing moved: the imports that were cancelled run again.
 			for (const auto& [handle, job] : stopped)
-				QueueImport(handle, job->Force);
+				QueueImport(handle, job->Force, true);
 			return fail(std::move(failure));
 		}
 

@@ -1941,6 +1941,14 @@ namespace Strata
 		m_RecoveryDialog.Open();
 	}
 
+	void EditorLayer::BakeProbes(const std::vector<UUID>& probes)
+	{
+		nlohmann::json entities = nlohmann::json::array();
+		for (const UUID probe : probes)
+			entities.push_back(UUIDToJson(probe));
+		RunEditorCommandDeferred(m_CommandRunner, m_Context, m_Commands, "lighting.bakeProbes", { { "entities", std::move(entities) }, { "untilSettled", true } });
+	}
+
 	void EditorLayer::ShowActivity(uint64_t entry)
 	{
 		if (ActivityPanel* activity = m_Panels.Get<ActivityPanel>(EditorPanels::c_Activity))

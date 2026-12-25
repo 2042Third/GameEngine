@@ -111,6 +111,8 @@ menu, whose "This view shows" toggles (grid, selection outline, gizmos, stats) c
 active one. The gizmo, snapping and the Game view's size are the same for every
 view. The 2D canvas mode shows the first view alone and leaves the layout as it was for when you turn it off.
 
+The stats' last lines say whether your graphics card has ray tracing, or why not.
+
 ## Selecting
 
 A click selects what is under the mouse; Shift adds it to the selection (with the Blender preset Shift toggles) and Ctrl

@@ -9,6 +9,8 @@
 #include "Editor/SettingsFileWriter.h"
 #include "Editor/ViewportRenderer.h"
 
+#include <Strata/Renderer/AccelerationStructures.h>
+#include <Strata/Renderer/MeshAccelerationStructures.h>
 #include <Strata/Renderer/RenderSceneGPU.h>
 #include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RendererQuality.h>
@@ -219,6 +221,32 @@ namespace Strata
 				{ "growths", stats.Growths } };
 		}
 
+		nlohmann::json DescribeRayTracing()
+		{
+			if (!Renderer::IsInitialized())
+				return nullptr;
+			const GraphicsDeviceInfo& info = Renderer::GetGraphicsDevice().GetInfo();
+			AccelerationStructures* structures = Renderer::GetAccelerationStructures();
+			const MeshAccelerationStructures* meshes = Renderer::GetMeshAccelerationStructures();
+			const AccelerationStructureStats stats = structures ? structures->GetStats() : AccelerationStructureStats();
+			constexpr double c_BytesPerMB = 1024.0 * 1024.0;
+			return {
+				{ "available", structures != nullptr },
+				{ "unavailable", structures ? nlohmann::json(nullptr) : nlohmann::json(info.RayQueryUnavailable) },
+				{ "inUse", meshes && meshes->IsInUse() },
+				{ "structures", stats.Structures },
+				{ "compacted", stats.Compacted },
+				{ "waiting", stats.Waiting },
+				{ "failed", stats.Failed },
+				{ "triangles", stats.Triangles },
+				{ "memoryMB", static_cast<double>(stats.StructureBytes) / c_BytesPerMB },
+				{ "heldMB", static_cast<double>(stats.HeldBytes) / c_BytesPerMB },
+				{ "scratchMB", static_cast<double>(stats.ScratchBytes) / c_BytesPerMB },
+				{ "builds", stats.FrameBuilds },
+				{ "compactions", stats.FrameCompactions },
+				{ "builtTriangles", stats.FrameTriangles } };
+		}
+
 		const char* GetFrameBoundName(FrameBound bound)
 		{
 			switch (bound)
@@ -281,6 +309,7 @@ namespace Strata
 				{ "visibleProxies", stats.VisibleProxies },
 				{ "occludedProxies", stats.OccludedProxies },
 				{ "occludedCasters", stats.OccludedCasters },
+				{ "occludedCasterTriangles", stats.GPUDriven ? gpu.OccludedCasterTriangles : 0 },
 				{ "cachedCascades", std::popcount(stats.CachedCascadeMask) },
 				{ "localShadowRequested", stats.LocalShadowRequested },
 				{ "localShadowLights", stats.LocalShadowLights },
@@ -290,6 +319,8 @@ namespace Strata
 				{ "localShadowCasters", stats.LocalShadowCasters },
 				{ "reflectionProbes", stats.ReflectionProbes },
 				{ "reflectionProbesPending", stats.ReflectionProbesPending },
+				{ "roomLights", stats.RoomLights },
+				{ "rooms", stats.Rooms },
 				{ "culledProxies", stats.CulledInstances },
 				{ "instancesPerLod", std::move(lods) },
 				{ "lights", stats.Lights },
@@ -309,6 +340,7 @@ namespace Strata
 				{ "deferredInstanceBytes", stats.DeferredInstanceBytes },
 				{ "sizeCulledProxies", stats.SizeCulledProxies },
 				{ "geometryPool", DescribeGeometryPool() },
+				{ "rayTracing", DescribeRayTracing() },
 				// The scenes' GPU copies (a playing scene's clone doubles its scene's while it plays).
 				{ "sceneMirrorMB", Renderer::IsInitialized() ? static_cast<double>(Renderer::GetRenderSceneGPUs().GetBufferBytes()) / (1024.0 * 1024.0) : 0.0 },
 				// What automatic exposure metered (EV100 = log2 L + 3, frames late), its key's stops and the sun's gray card it
@@ -971,9 +1003,9 @@ namespace Strata
 			"framesPerSecond, interval (the time from one frame's start to the next: what a frame-rate cap, vsync or idle throttling sets), "
 			"stages (per stage of the main thread: Input, Assets.Update, Assets.Finalize, Scene.Load (swapping in a scene that "
 			"finished loading, creating sub-scenes' entities), Scene.UI (the game UI's input), Scene.Scripts, Scene.Animation, Scene.Physics, "
-			"Scene.Audio, Scene.Transforms, Render.Extract, Render.Submit, Render.UI (the game UI pass), Editor.UI and Present, plus stages modules registered; each its self "
-			"time, nested stages excluded, with inFrameTime false for Present: presenting after the frame, and the wait for the display's image at "
-			"the back buffer's first use inside it; neither counts as the frame's work), stageSum (the "
+			"Scene.Audio, Scene.Transforms, Render.Extract, Render.Submit, Render.UI (the game UI pass), Render.RayStructures (ray tracing structures), "
+			"Editor.UI and Present, plus stages modules registered; each its self time, nested stages excluded, with inFrameTime false for Present: "
+			"presenting after the frame, and the wait for the display's image at the back buffer's first use inside it; neither counts as the frame's work), stageSum (the "
 			"stages inside the frame time added up per frame), untimed (the rest of each frame, work no stage accounts for) and jobs (worker, "
 			"I/O and background threads (imports, exports), how busy they were in percent, running and queued jobs now). gpu is the GPU's side of "
 			"the same frames, known 2-3 frames late: frames (with GPU times), latencyFrames, busy (the GPU stages added up per frame), stages (per GPU "
@@ -981,7 +1013,9 @@ namespace Strata
 			"GPU.AO, GPU.RadianceCascades (global illumination: voxels), GPU.Reflections (reflection probes' conversions, screen-space reflections), "
 			"GPU.Opaque (with the sky), GPU.Transparent, GPU.EffectsSimulate (the particles' simulation), GPU.Effects (particles: sorting, lighting), GPU.EffectsDraw (the particles' draw), "
 			"GPU.TAA (motion vectors' history and temporal anti-aliasing), GPU.MotionBlur, GPU.DepthOfField, GPU.Post, "
-			"GPU.Overlays, GPU.Decals (the decals' cluster lists, in frames with decals in view), GPU.UI (the game UI), GPU.ImGui) and boundBy: gpu when the GPU's median busy time takes at least 90% of the median frame interval and exceeds "
+			"GPU.Overlays, GPU.Decals (the decals' cluster lists, in frames with decals in view), GPU.RayStructures (the ray tracing structures a frame builds), "
+			"GPU.RayScene (the scene as rays meet it, in frames that trace), GPU.RayQueries (rays traced for tests and tools), "
+			"GPU.UI (the game UI), GPU.ImGui) and boundBy: gpu when the GPU's median busy time takes at least 90% of the median frame interval and exceeds "
 			"the CPU's frame time, cpu when the CPU's does, capped when neither does (vsync or a frame-rate cap sets the pace), unknown without GPU "
 			"times. renderStats is the viewport's latest frame (null while it renders none): quality (the Graphics Quality it drew with, as "
 			"project.settings shows Renderer.Quality), shadowMapSize (the sun's cascades' texels), cascades (each sun cascade's slice near and far in "
@@ -993,19 +1027,24 @@ namespace Strata
 			"asset requests came from the GPU's visibility feedback of an earlier frame, not from the CPU walking the view), drawCommands (draw "
 			"calls the CPU recorded), draws (instanced draws of the view), opaqueDraws, shadowDraws, instances, shadowCasters, triangles, "
 			"visibleProxies, occludedProxies (in the frustum but hidden behind what the view draws: left out on the GPU-driven path), occludedCasters "
-			"(shadow casters hidden from the light behind other casters, per cascade: left out of those cascades on the GPU-driven path), cachedCascades "
+			"(shadow casters hidden from the light behind other casters, per cascade: left out of those cascades on the GPU-driven path), occludedCasterTriangles (theirs in the cascades drawn: they decide whether that culling goes on), cachedCascades "
 			"(shadow cascades kept from the previous frame: nothing reaching them changed), localShadowRequested (shadowed point, spot and "
 			"rect lights in view, which ask for a shadow), localShadowLights (those given one: Graphics Quality's MaxShadowedLocalLights and the atlas "
 			"decide), localShadowFading (those fading the shadow they lost out), localShadowViewsDrawn (their shadow views drawn: none while nothing reaching them changed), localShadowViewsPending, "
 			"localShadowCasters, reflectionProbes (reflection probes the view shaded with), reflectionProbesPending (in view, their capture "
-			"still loading or waiting to be converted), culledProxies, "
+			"still loading or waiting to be converted), roomLights (of reflectionProbes, the rooms whose walls each take their own light, from a baked "
+			"RoomLight), rooms (the rooms, reflection probes with Room on, tested for every pixel to keep the haze and "
+			"fog out: at most 32, 0 in clear air), culledProxies, "
 			"sizeCulledProxies (in view but below a pixel), instancesPerLod, lights, areaLights (of lights, the rect lights), areaLightShading (the forward passes used "
 			"the shaders that shade rect lights, a little costlier: the scene has a rect light, lit or not, in view or not), areaShadowMasks (the shadowed rect lights whose shadows opaque surfaces took from "
 			"screen-space masks, at most 4), areaShadowTiles (the atlas tiles the shadowed rect lights hold, six each), droppedLights, "
 			"transientLights (the scene's lights of effects' Light modules), transientLightsDropped (those beyond the scene's 64, the farthest from its "
 			"view, left out), materials, pendingAssets, extractMs, sortMs, proxyUpdates, instanceBytesUploaded, deferredInstanceBytes (new mesh renderers waiting for "
 			"their upload to the GPU), geometryPool "
-			"(the meshes' GPU geometry: usedMB, capacityMB, allocations, fragmentation, moves, growths), sceneMirrorMB (the GPU memory of the scenes' "
+			"(the meshes' GPU geometry: usedMB, capacityMB, allocations, fragmentation, moves, growths), rayTracing (whether the graphics card can trace "
+			"rays: available, else unavailable says why; inUse, whether something asks for the meshes' ray tracing structures; structures, compacted (at "
+			"their final size), waiting (to be built, a few a frame), failed, triangles, memoryMB (what the structures take), heldMB (with their blocks' free "
+			"room), scratchMB, and the latest frame's builds, compactions and builtTriangles), sceneMirrorMB (the GPU memory of the scenes' "
 			"GPU copies: a playing scene's doubles its scene's), exposure (what automatic exposure metered, frames late: ev100, EV100 = log2 of the "
 			"metered luminance in nits + 3; keyStops, the exposure key's darkening, 0 or below; cardEv100, the EV100 of a gray card in the "
 			"directional light's light, null without one; exposure is null with manual exposure), motionBlur (samples, tileSize in pixels; null on "

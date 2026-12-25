@@ -12,6 +12,7 @@
 namespace Strata
 {
 
+	class AccelerationStructureBackend;
 	class Window;
 
 	struct GraphicsDeviceSpecification
@@ -27,6 +28,19 @@ namespace Strata
 		Window* PresentationWindow = nullptr;
 		uint32_t MaxFramesInFlight = 2;
 		int32_t AdapterIndex = -1; // -1 selects the best adapter (discrete GPUs preferred)
+		// Ray queries where the GPU has them (GraphicsDeviceInfo::SupportsRayQuery). False creates the device as on a GPU
+		// without them: neither their extensions nor buffer device addresses (--no-ray-tracing).
+		bool RayTracing = true;
+	};
+
+	// What kind of device draws, as the driver says.
+	enum class GraphicsDeviceType : uint8_t
+	{
+		Unknown = 0,
+		Integrated, // Part of the processor, with its memory
+		Discrete,   // A graphics card
+		Virtual,    // A share of a graphics card in a virtual machine
+		Software    // No GPU: the processor draws
 	};
 
 	struct GraphicsDeviceInfo
@@ -35,8 +49,11 @@ namespace Strata
 		std::string APIVersion;
 		std::string AdapterName;
 		std::string DriverVersion;
-		uint64_t DedicatedVideoMemory = 0;
-		bool IsDiscreteGPU = false;
+		GraphicsDeviceType Type = GraphicsDeviceType::Unknown;
+		uint64_t DedicatedVideoMemory = 0; // Every device-local heap together, also the parts of one memory a driver lists twice
+		// The largest device-local heap: the memory a graphics card is sold with, or a little less. What a choice by the
+		// card's size goes by.
+		uint64_t LargestVideoMemoryHeap = 0;
 		bool SupportsBCCompression = false;
 		bool SupportsWireframe = false;
 		// Storage images of the extended formats (r16f, r8...; shaderStorageImageExtendedFormats), enabled when present.
@@ -65,6 +82,12 @@ namespace Strata
 		uint32_t MaxDrawIndirectCount = 1;
 		// Samplers that return the minimum or maximum of the texels they filter (samplerFilterMinmax).
 		bool SupportsSamplerMinMax = false;
+		// Vertex shaders may cut geometry at planes of their own (SV_ClipDistance: shaderClipDistance, enabled when present).
+		bool SupportsClipDistance = false;
+		// Shaders may trace rays (ray queries), and meshes get acceleration structures (AccelerationStructures). Never required:
+		// what traces has a way without, and says why with RayQueryUnavailable, a sentence for people (empty when supported).
+		bool SupportsRayQuery = false;
+		std::string RayQueryUnavailable;
 	};
 
 	// GPU timestamps the graphics queue writes (GraphicsDevice::CreateTimestampPool), read back without waiting. A timestamp
@@ -205,6 +228,9 @@ namespace Strata
 		// A pool of `count` timestamps, all writable (reset). Null without timestamp support (SupportsTimestamps) or when the
 		// pool cannot be created (logged).
 		virtual Scope<GPUTimestampPool> CreateTimestampPool(uint32_t count) = 0;
+		// What builds acceleration structures on the device (AccelerationStructures). Null without ray queries
+		// (SupportsRayQuery).
+		virtual Scope<AccelerationStructureBackend> CreateAccelerationStructureBackend() = 0;
 
 		// What the device's frame pacing holds and has counted so far (soak runs: StrataRuntime --perf-log, Tools/Soak.py).
 		virtual GraphicsDeviceCounters GetCounters() const = 0;

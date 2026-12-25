@@ -84,6 +84,7 @@ namespace Strata
 	class EditorWorld;
 	class VFXPreview;
 	class EditorNavMesh;
+	class RoomHazeWatch;
 
 	enum class SceneState : uint8_t
 	{
@@ -499,7 +500,7 @@ namespace Strata
 		// quality from its next frame). False, changing nothing, without a project or when the file stays.
 		bool ResetPlayerGraphicsOptions(std::string* outError = nullptr);
 		// editor.status' game.graphics: the preset and the value in effect, each field's source ("project", "player",
-		// "commandLine"), the players' options (GetPlayerGraphicsOptions), the players' file when it exists and its problem;
+		// "commandLine", "recommended"), the players' options (GetPlayerGraphicsOptions), the players' file when it exists and its problem;
 		// null without the renderer's section.
 		nlohmann::json DescribeGameGraphics();
 
@@ -557,6 +558,9 @@ namespace Strata
 		EditorWorld* GetWorld() const { return m_World.get(); }
 		// The navigation mesh of the scene shown, the Navigation overlay and the last bakes (navigation.* commands).
 		EditorNavMesh& GetNavMesh() { return *m_NavMesh; }
+		// The edited scene's closed rooms that outdoor haze or fog still fills, for the Problems panel and the Inspector (as they
+		// were when it began, while playing).
+		const RoomHazeWatch& GetRoomHaze() const { return *m_RoomHaze; }
 		// Whether the save whose first request has this ID (BeginSaveScene) is the world's latest save, still writing (its World
 		// document follows its cells).
 		bool IsWorldSaveWriting(uint64_t save) const { return save != 0 && m_WorldSave.Request == save && !m_WorldSave.Ended; }
@@ -893,6 +897,8 @@ namespace Strata
 		TemplateAssets GetTemplateAssets(std::string_view templateId);
 		// Frames the scene again once the meshes that were loading when it was first framed have loaded (OpenScene).
 		void UpdatePendingFrame();
+		// Looks for rooms outdoor haze still fills; the first ones of a scene get a toast that leads to the Problems panel.
+		void UpdateRoomHaze(Timestep timestep);
 		// The edited scene's animation preview, with rest poses (m_EditScene must be the scene it serves).
 		void CreateAnimationPreview();
 		// Scenes moved (asset.move, renames): the recovery journal follows the edited scene to its new place, and recovery
@@ -1194,6 +1200,10 @@ namespace Strata
 		// Declared after the undo stack and the edited scene, which it observes and streams into: it goes first.
 		Scope<EditorWorld> m_World;
 		Scope<EditorNavMesh> m_NavMesh;
+		Scope<RoomHazeWatch> m_RoomHaze;
+		// The scenes whose hazy rooms a toast named in this session, and the last of them (a scene without a file has no handle).
+		std::unordered_set<AssetHandle> m_RoomHazeTold;
+		std::weak_ptr<Scene> m_RoomHazeToldScene;
 		// The latest save of the world: its first request, whether it ended (with its World document) and what it wrote.
 		struct WorldSaveState
 		{

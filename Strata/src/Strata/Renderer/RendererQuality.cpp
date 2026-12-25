@@ -372,6 +372,49 @@ namespace Strata
 			}
 		}
 
+		// The members are read with JsonUtils::Find; a missing or unreadable one keeps the settings' value (callers pass validated
+		// values, which have every field).
+		RendererQualityPreset ReadPreset(const nlohmann::json& value)
+		{
+			const nlohmann::json* member = JsonUtils::Find(value, "Preset");
+			if (!member || !member->is_string())
+				return RendererQualityPreset::High;
+			return RendererQuality::PresetFromString(member->get_ref<const std::string&>()).value_or(RendererQualityPreset::High);
+		}
+
+		void ReadPresetRows(const nlohmann::json& value, RendererQualitySettings& settings)
+		{
+			// One line per knob that follows the preset, in the rows' order.
+			ReadField(value, "ShadowResolution", settings.ShadowResolution);
+			ReadField(value, "ShadowCascades", settings.ShadowCascades);
+			ReadField(value, "LocalShadowAtlasSize", settings.LocalShadowAtlasSize);
+			ReadField(value, "LocalShadowMaxTile", settings.LocalShadowMaxTile);
+			ReadField(value, "MaxShadowedLocalLights", settings.MaxShadowedLocalLights);
+			ReadField(value, "LocalShadowViewsPerFrame", settings.LocalShadowViewsPerFrame);
+			ReadEnumField(value, "LocalShadowSoftness", c_LocalShadowFilterNames, settings.LocalShadowSoftness);
+			ReadField(value, "LODErrorPixels", settings.LODErrorPixels);
+			ReadField(value, "MinProjectedPixels", settings.MinProjectedPixels);
+			ReadField(value, "ShadowFilterQuality", settings.ShadowFilterQuality);
+			ReadField(value, "ContactShadows", settings.ContactShadows);
+			ReadField(value, "AmbientOcclusionQuality", settings.AmbientOcclusionQuality);
+			ReadField(value, "EnvironmentResolution", settings.EnvironmentResolution);
+			ReadField(value, "Reflections", settings.Reflections);
+			ReadEnumField(value, "MotionBlurQuality", c_MotionBlurSamplesNames, settings.MotionBlurQuality);
+			ReadField(value, "ReflectionProbeResolution", settings.ReflectionProbeResolution);
+			ReadEnumField(value, "GlobalIllumination", c_GlobalIlluminationNames, settings.GlobalIllumination);
+			ReadField(value, "EffectsDensity", settings.EffectsDensity);
+		}
+
+		// Knobs read under every preset (players' comfort rows), one line each.
+		void ReadPlayersRows(const nlohmann::json& value, RendererQualitySettings& settings)
+		{
+			ReadEnumField(value, "AntiAliasing", c_AntiAliasingChoiceNames, settings.AntiAliasing);
+			ReadEnumField(value, "MotionBlur", c_SceneEffectChoiceNames, settings.MotionBlur);
+			ReadEnumField(value, "DepthOfField", c_SceneEffectChoiceNames, settings.DepthOfField);
+			ReadEnumField(value, "FilmGrain", c_SceneEffectChoiceNames, settings.FilmGrain);
+			ReadEnumField(value, "ChromaticAberration", c_SceneEffectChoiceNames, settings.ChromaticAberration);
+		}
+
 		SettingsField EnumField(const char* name, const char* title, std::string description, std::vector<std::string> options, std::string defaultValue)
 		{
 			SettingsField field;
@@ -751,12 +794,17 @@ namespace Strata
 			section.Id = std::string(c_SectionId);
 			section.Title = "Graphics Quality";
 			section.Category = "Rendering";
-			section.Description = "The rendering quality of the project's games and of the editor's views and captures: the costly knobs every "
+			// The cascades' sizes come from what High resolves to, so that the text follows the row.
+			section.Description = fmt::format("The rendering quality of the project's games and of the editor's views and captures: the costly knobs every "
 				"renderer draws with, as a preset or as Custom values. Medium keeps Strata 0.6.0's costs (its sample counts and resolutions); "
-				"High, the default, adds more sun shadow filter taps, finer ambient occlusion, sharper sky reflections and "
-				"full-resolution screen-space reflections at every size and draws 4096-texel sun shadow cascades from 1440 output rows. Scenes keep their look on lights, Post Process and the sky; "
-				"no setting renders below the output's resolution. Set it with project.setSettings; players may change it in games that offer "
-				"graphics options, and StrataRuntime --quality for one run.";
+				"High, the default, adds more sun shadow filter taps, finer ambient occlusion, sharper sky reflections, "
+				"full-resolution screen-space reflections and {}-texel sun shadow cascades below {} output rows, {}-texel ones from {} rows. "
+				"Scenes keep their look on lights, Post Process and the sky; no setting renders below the output's resolution. Set it with "
+				"project.setSettings; players may change it in games that offer graphics options, and StrataRuntime --quality for one run. "
+				"While the preset is High, the default, exported games start with the preset that suits the player's graphics card (Low, "
+				"Medium or High), and only cards with 15 GiB of memory or more start with global illumination; any other choice, also Custom with High's values, is what every player starts with.",
+				ResolveShadowMapSize(high.ShadowResolution, c_HighResolutionRows - 1), c_HighResolutionRows,
+				ResolveShadowMapSize(high.ShadowResolution, c_HighResolutionRows), c_HighResolutionRows);
 			section.Scope = SettingsScope::Project;
 			section.Version = c_SectionVersion;
 
@@ -835,10 +883,10 @@ namespace Strata
 				{ "128", "256" }, std::to_string(high.ReflectionProbeResolution)));
 			section.Fields.push_back(EnumField("GlobalIllumination", "Global illumination", "Experimental. Bounce light and sky occlusion "
 				"traced in the world around the camera, for scenes that turn it on: sunlit floors light the walls and colored surfaces tint "
-				"their neighbors. Low traces a coarser, shorter field for about 28 MiB of GPU memory per view, High a finer one for about 186 "
+				"their neighbors. Low traces a coarser, shorter field for about 39 MiB of GPU memory per view (rooms are much darker than at High), High a finer one for about 233 "
 				"MiB and several milliseconds of GPU time at 3840x2160, Ultra (no preset's) adds probes twice as fine within about 5 m of the "
 				"camera, from 3 m below it to 1.6 m above (slightly fewer blotches on near floors and walls, deeper contact shadows) for "
-				"about 67 MiB and 2.7 ms more; Off draws none.", EnumOptions(c_GlobalIlluminationNames),
+				"about 67 MiB and 2.9 ms more; Off draws none.", EnumOptions(c_GlobalIlluminationNames),
 				GlobalIlluminationLevelToString(high.GlobalIllumination)));
 			section.Fields.push_back(NumberField("EffectsDensity", "Effects density", "How many particles fire, smoke, sparks and dust make: 1 "
 				"makes all of them, 0.5 (Low) half, which saves GPU time where effects fill the screen; thin smoke and fire look sparser. "
@@ -863,47 +911,22 @@ namespace Strata
 
 		RendererQualitySettings FromSectionValue(const nlohmann::json* value)
 		{
-			// The preset: the value's, else the section's default (High). Members are read with JsonUtils::Find; a missing or
-			// unreadable member keeps the struct's value (callers pass validated values, which have every field).
-			RendererQualityPreset preset = RendererQualityPreset::High;
-			if (value)
-			{
-				const nlohmann::json* member = JsonUtils::Find(*value, "Preset");
-				if (member && member->is_string())
-					preset = PresetFromString(member->get_ref<const std::string&>()).value_or(RendererQualityPreset::High);
-			}
+			// The value's preset, else the section's default (High).
+			if (!value)
+				return Clamp(GetPreset(RendererQualityPreset::High));
+			const RendererQualityPreset preset = ReadPreset(*value);
 			RendererQualitySettings settings = GetPreset(preset);
-			if (value && preset == RendererQualityPreset::Custom)
-			{
-				// One line per knob that follows the preset, in the rows' order.
-				ReadField(*value, "ShadowResolution", settings.ShadowResolution);
-				ReadField(*value, "ShadowCascades", settings.ShadowCascades);
-				ReadField(*value, "LocalShadowAtlasSize", settings.LocalShadowAtlasSize);
-				ReadField(*value, "LocalShadowMaxTile", settings.LocalShadowMaxTile);
-				ReadField(*value, "MaxShadowedLocalLights", settings.MaxShadowedLocalLights);
-				ReadField(*value, "LocalShadowViewsPerFrame", settings.LocalShadowViewsPerFrame);
-				ReadEnumField(*value, "LocalShadowSoftness", c_LocalShadowFilterNames, settings.LocalShadowSoftness);
-				ReadField(*value, "LODErrorPixels", settings.LODErrorPixels);
-				ReadField(*value, "MinProjectedPixels", settings.MinProjectedPixels);
-				ReadField(*value, "ShadowFilterQuality", settings.ShadowFilterQuality);
-				ReadField(*value, "ContactShadows", settings.ContactShadows);
-				ReadField(*value, "AmbientOcclusionQuality", settings.AmbientOcclusionQuality);
-				ReadField(*value, "EnvironmentResolution", settings.EnvironmentResolution);
-				ReadField(*value, "Reflections", settings.Reflections);
-				ReadEnumField(*value, "MotionBlurQuality", c_MotionBlurSamplesNames, settings.MotionBlurQuality);
-				ReadField(*value, "ReflectionProbeResolution", settings.ReflectionProbeResolution);
-				ReadEnumField(*value, "GlobalIllumination", c_GlobalIlluminationNames, settings.GlobalIllumination);
-				ReadField(*value, "EffectsDensity", settings.EffectsDensity);
-			}
-			// Knobs read under every preset (players' comfort rows) follow here, one line each.
-			if (value)
-			{
-				ReadEnumField(*value, "AntiAliasing", c_AntiAliasingChoiceNames, settings.AntiAliasing);
-				ReadEnumField(*value, "MotionBlur", c_SceneEffectChoiceNames, settings.MotionBlur);
-				ReadEnumField(*value, "DepthOfField", c_SceneEffectChoiceNames, settings.DepthOfField);
-				ReadEnumField(*value, "FilmGrain", c_SceneEffectChoiceNames, settings.FilmGrain);
-				ReadEnumField(*value, "ChromaticAberration", c_SceneEffectChoiceNames, settings.ChromaticAberration);
-			}
+			if (preset == RendererQualityPreset::Custom)
+				ReadPresetRows(*value, settings);
+			ReadPlayersRows(*value, settings);
+			return Clamp(settings);
+		}
+
+		RendererQualitySettings FromEffectiveValue(const nlohmann::json& value)
+		{
+			RendererQualitySettings settings = GetPreset(ReadPreset(value));
+			ReadPresetRows(value, settings);
+			ReadPlayersRows(value, settings);
 			return Clamp(settings);
 		}
 

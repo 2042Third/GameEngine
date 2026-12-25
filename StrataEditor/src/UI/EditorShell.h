@@ -4,6 +4,8 @@
 #include <Strata/Core/UUID.h>
 #include <Strata/Renderer/GraphicsDevice.h>
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -92,6 +94,8 @@ namespace Strata
 		virtual void ShowActivity(uint64_t entry) = 0;
 		// The Recover Unsaved Changes dialog (RecoveryDialog).
 		virtual void ShowRecoveryDialog() = 0;
+		// Bakes reflection probes until settled (lighting.bakeProbes, over frames), as the Inspector's Bake does.
+		virtual void BakeProbes(const std::vector<UUID>& probes) = 0;
 		// An asset in the Asset tab, which comes forward, and in the Content Browser (e.g. a toast's Show Asset).
 		virtual void ShowAsset(AssetHandle asset) = 0;
 		// An animation graph controller in the Animation Graph panel, which comes forward: where one of its items is (a node,

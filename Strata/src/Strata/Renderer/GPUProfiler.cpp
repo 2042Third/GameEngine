@@ -65,6 +65,9 @@ namespace Strata
 			stages.Post = RegisterGPUStage("GPU.Post");
 			stages.Overlays = RegisterGPUStage("GPU.Overlays");
 			stages.Decals = RegisterGPUStage("GPU.Decals");
+			stages.RayStructures = RegisterGPUStage("GPU.RayStructures");
+			stages.RayScene = RegisterGPUStage("GPU.RayScene");
+			stages.RayQueries = RegisterGPUStage("GPU.RayQueries");
 			return stages;
 		}();
 		return s_Stages;

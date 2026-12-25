@@ -178,7 +178,7 @@ namespace
 	// Global illumination asked at High (experimental) at 3840x2160 with the camera still and the GI settled, in the sun room (its
 	// sunlit patch and window) or the yard: the medians of GPU.RadianceCascades (the voxels' light, the probe cascades and the field) as `key`
 	// and of GPU.Opaque (the forward pass with the field's gather) as `key`.Opaque, on devices that write timestamps. `level`
-	// replaces the preset's global illumination (Ultra: High's and the near probes).
+	// replaces the preset's global illumination (Ultra: High's and the near probes; Low: its smaller field of larger voxels).
 	void MeasureGlobalIllumination4K(const std::string& key, bool yard, GlobalIlluminationLevel level = GlobalIlluminationLevel::High)
 	{
 		GPUContext gpu;
@@ -1021,6 +1021,14 @@ TEST_SUITE("PerfGPU.Renderer")
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KYardUltra", true, GlobalIlluminationLevel::Ultra);
 	}
 
+	TEST_CASE("Low global illumination's cost at 3840x2160")
+	{
+		// The High preset with Low's global illumination in the sun room: the layout graphics cards get that High's is too dear
+		// for. Measured on the reference machine, 2026-12-22, the medians of five runs: 1.20 ms, a quarter of High's 5.01, and
+		// the forward pass 1.71 ms against High's 1.26.
+		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIlluminationLow4K", false, GlobalIlluminationLevel::Low);
+	}
+
 	TEST_CASE("Global illumination's bounces' cost at 3840x2160")
 	{
 		MeasureGlobalIlluminationBounces4K();
@@ -1130,24 +1138,39 @@ TEST_SUITE("PerfGPU.Renderer")
 		SceneRenderer renderer(Perf::MeasuredRendererSpecification());
 		renderer.SetViewportSize(c_Width, c_Height);
 		const SceneCamera camera = GridView(c_Count);
-		for (int frame = 0; frame < 32 && renderer.GetStats().ReflectionProbes < c_ProbesPerSide * c_ProbesPerSide; frame++)
-			REQUIRE(renderer.Render(scene, camera));
-		REQUIRE(renderer.GetStats().ReflectionProbes == c_ProbesPerSide * c_ProbesPerSide);
 		const bool measuresGPU = Perf::MeasuresGPU();
-		std::vector<std::string> keys = { "PerfGPU.Renderer.ReflectionProbes16" };
-		if (measuresGPU)
-			keys.push_back("PerfGPU.Renderer.ReflectionProbes16GPU");
-		Perf::CheckBudgetsConfirmed(keys, [&]
+		const auto measure = [&](const std::string& key, const char* name, uint32_t roomLights)
 		{
-			const Perf::FrameMeasurement measurement = MeasureRender(gpu, renderer, scene, camera, "100k cubes under 16 reflection probes");
-			CHECK(GetDrawnCounts(renderer).Instances == c_Count);
-			CHECK(renderer.GetStats().ReflectionProbes == c_ProbesPerSide * c_ProbesPerSide);
-			CHECK(renderer.GetStats().ReflectionProbeConversions == 0);
-			Perf::MetricValues values { { "PerfGPU.Renderer.ReflectionProbes16", measurement.CPU.MedianMs } };
+			// The first frame asks for the captures; then a conversion or two a frame.
+			REQUIRE(renderer.Render(scene, camera));
+			for (int frame = 0; frame < 32 && renderer.GetStats().ReflectionProbes < c_ProbesPerSide * c_ProbesPerSide; frame++)
+				REQUIRE(renderer.Render(scene, camera));
+			REQUIRE(renderer.GetStats().ReflectionProbes == c_ProbesPerSide * c_ProbesPerSide);
+			std::vector<std::string> keys = { key };
 			if (measuresGPU)
-				values.emplace("PerfGPU.Renderer.ReflectionProbes16GPU", Perf::MeasureGPU(measurement));
-			return values;
-		});
+				keys.push_back(key + "GPU");
+			Perf::CheckBudgetsConfirmed(keys, [&]
+			{
+				const Perf::FrameMeasurement measurement = MeasureRender(gpu, renderer, scene, camera, name);
+				CHECK(GetDrawnCounts(renderer).Instances == c_Count);
+				CHECK(renderer.GetStats().ReflectionProbes == c_ProbesPerSide * c_ProbesPerSide);
+				CHECK(renderer.GetStats().RoomLights == roomLights);
+				CHECK(renderer.GetStats().ReflectionProbeConversions == 0);
+				Perf::MetricValues values { { key, measurement.CPU.MedianMs } };
+				if (measuresGPU)
+					values.emplace(key + "GPU", Perf::MeasureGPU(measurement));
+				return values;
+			});
+		};
+		measure("PerfGPU.Renderer.ReflectionProbes16", "100k cubes under 16 reflection probes", 0);
+		// The same probes as rooms lit by place (ReflectionProbeComponent::RoomLight): six more lookups a probe and pixel.
+		const AssetHandle roomLight = assets.Add(CreateRoomLight([](const glm::vec3& place, uint32_t) { return glm::vec3(1.0f + 0.3f * place.x); }), "RoomLight");
+		for (auto [entity, component] : scene.GetRegistry().view<ReflectionProbeComponent>().each())
+		{
+			component.Room = true;
+			component.RoomLight = roomLight;
+		}
+		measure("PerfGPU.Renderer.RoomLights16", "100k cubes in 16 rooms lit by place", c_ProbesPerSide * c_ProbesPerSide);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -1185,6 +1208,7 @@ TEST_SUITE("PerfGPU.Renderer")
 			specification.Wrap = TextureWrap::Clamp;
 			return Texture::Create(specification, std::move(mips));
 		};
+		const AssetHandle roomLight = assets.Add(CreateRoomLight([](const glm::vec3& place, uint32_t) { return glm::vec3(1.0f + 0.3f * place.x); }), "RoomLight");
 		Scene scene("ProbeConversions");
 		Perf::AddCameraAndLight(scene);
 		for (int index = 0; index < c_Probes; index++)
@@ -1194,6 +1218,9 @@ TEST_SUITE("PerfGPU.Renderer")
 			ReflectionProbeComponent& component = probe.AddComponent<ReflectionProbeComponent>();
 			component.Capture = assets.Add(createCapture(0.2f + 0.1f * static_cast<float>(index)), "Capture");
 			component.Extents = glm::vec3(1.4f);
+			// A room's light by place is converted with its capture: the costlier kind of conversion.
+			component.Room = true;
+			component.RoomLight = roomLight;
 		}
 		const SceneCamera camera = LookAt(glm::vec3(0.0f, 2.0f, 14.0f), glm::vec3(0.0f), static_cast<float>(c_Width) / static_cast<float>(c_Height));
 		const bool measuresGPU = Perf::MeasuresGPU();
@@ -1881,6 +1908,70 @@ TEST_SUITE("PerfGPU.Renderer")
 				const double stage = MedianGPUStageMs("GPU.Aerial");
 				CHECK(stage > 0.0);
 				values.emplace("PerfGPU.Renderer.Aerial4KStageGPU", stage);
+			}
+			return values;
+		});
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The outdoor air's cost around eight rooms on 100,000 cubes in a 4K view")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		Perf::ScopedApplicationJobSystem jobs;
+		SceneTestAssets assets;
+
+		// Aerial4K's scene with height fog and eight rooms (ReflectionProbeComponent::Room) that the view looks through, side by
+		// side with outdoor air between them: every pixel's box tests and walk along its ray (Include/OutdoorAir.slang), in
+		// GPU.Opaque.
+		constexpr size_t c_Count = 100'000;
+		constexpr uint32_t c_Rooms = 8;
+		constexpr uint32_t c_Width4K = 3840;
+		constexpr uint32_t c_Height4K = 2160;
+		const float side = static_cast<float>(std::ceil(std::sqrt(static_cast<double>(c_Count)))) * Perf::c_GridSpacing;
+		Scene scene("RoomCubes4K");
+		Perf::AddCameraAndLight(scene, 2.0f * side);
+		Perf::CreateCubeGrid(scene, c_Count);
+		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().Source = SkyLightSource::Atmosphere;
+		scene.CreateEntity("Height Fog").AddComponent<HeightFogComponent>();
+		for (auto [entity, light] : scene.GetRegistry().view<DirectionalLightComponent>().each())
+		{
+			light.Intensity = 100000.0f;
+			Entity(entity, &scene).MarkModified<DirectionalLightComponent>();
+		}
+		const float cell = side / 4.0f;
+		for (uint32_t index = 0; index < c_Rooms; index++)
+		{
+			Entity room = scene.CreateEntity("Room");
+			room.GetComponent<TransformComponent>().Translation = glm::vec3((static_cast<float>(index % 4) + 0.5f) * cell - side * 0.5f, 0.0f,
+				(static_cast<float>(index / 4) - 0.5f) * 2.0f * cell);
+			ReflectionProbeComponent& probe = room.AddComponent<ReflectionProbeComponent>();
+			probe.Extents = glm::vec3(cell * 0.4f, 20.0f, cell * 0.8f);
+			probe.Room = true;
+		}
+		SceneRenderer renderer(Perf::MeasuredRendererSpecification());
+		renderer.SetViewportSize(c_Width4K, c_Height4K);
+		const bool measuresGPU = Perf::MeasuresGPU();
+		std::vector<std::string> keys = { "PerfGPU.Renderer.Rooms4K" };
+		if (measuresGPU)
+		{
+			keys.push_back("PerfGPU.Renderer.Rooms4KGPU");
+			keys.push_back("PerfGPU.Renderer.Rooms4K.Opaque");
+		}
+		Perf::CheckBudgetsConfirmed(keys, [&]
+		{
+			const Perf::FrameMeasurement measurement = MeasureRender(gpu, renderer, scene, GridView(c_Count), "Outdoor air around rooms 4K");
+			CHECK(GetDrawnCounts(renderer).Instances == c_Count);
+			CHECK(renderer.GetStats().AerialPerspective);
+			CHECK(renderer.GetStats().HeightFog);
+			CHECK(renderer.GetStats().Rooms == c_Rooms);
+			Perf::MetricValues values { { "PerfGPU.Renderer.Rooms4K", measurement.CPU.MedianMs } };
+			if (measuresGPU)
+			{
+				values.emplace("PerfGPU.Renderer.Rooms4KGPU", Perf::MeasureGPU(measurement));
+				const double opaque = MedianGPUStageMs("GPU.Opaque");
+				CHECK(opaque > 0.0);
+				values.emplace("PerfGPU.Renderer.Rooms4K.Opaque", opaque);
 			}
 			return values;
 		});

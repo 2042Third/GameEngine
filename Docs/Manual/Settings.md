@@ -108,6 +108,8 @@ to find a page or a field), the selected page on the right:
   **Players' choices**: **Anti-aliasing** (Scene: the Post Process's method; or Off, FXAA, TAA, Morphological),
   **Motion blur** (Scene: as the Post Process says; Off: never), **Depth of field** (Scene: as the camera's lens says;
   Off: everything in focus), **Film grain** and **Chromatic aberration** (Scene: as the Post Process says; Off: never).
+  While the preset is High, an exported game starts each player with what suits their graphics card
+  ([What a player starts with](Graphics.md#what-a-player-starts-with)); every other choice is what all players start with.
   No setting draws below the screen's resolution, and a scene's own settings (its lights, Post Process and sky) are never
   changed: a preset only decides how finely they are drawn, and what costs too much at Low (screen-space reflections,
   motion blur) is left out.

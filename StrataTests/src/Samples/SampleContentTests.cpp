@@ -5,11 +5,15 @@
 
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
+#include <Strata/Renderer/SceneRenderData.h>
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -118,6 +122,120 @@ TEST_SUITE("Samples.Content")
 		}
 		for (const std::string& total : Tests::CheckSamplesTotals(directories, {}, classes))
 			FAIL_CHECK(total);
+	}
+
+	TEST_CASE("The samples' closed rooms keep the outdoor haze out")
+	{
+		// ReflectionProbeComponent::Room of the probes with these names; the hut's yard lies under the sky.
+		struct ProbeRoom
+		{
+			std::string Scene;
+			std::string Name;
+			bool Room;
+		};
+		std::vector<ProbeRoom> expected = {
+			{ "FirstPerson/Assets/Scenes/Level.stscene", "Room Probe", true },
+			{ "FirstPerson/Assets/Scenes/MainMenu.stscene", "Room Probe", true },
+		};
+		for (const char* station : { "Dawn", "Golden", "Dusk" })
+		{
+			expected.push_back({ "Showcase/Assets/Scenes/Outpost.stscene", std::string("Probe.") + station + ".Hut", true });
+			expected.push_back({ "Showcase/Assets/Scenes/Outpost.stscene", std::string("Probe.") + station + ".HutRoof", true }); // Under its roof
+			expected.push_back({ "Showcase/Assets/Scenes/Outpost.stscene", std::string("Probe.") + station + ".Yard", false });
+		}
+		std::map<std::string, nlohmann::json> scenes;
+		for (const ProbeRoom& probe : expected)
+		{
+			INFO(probe.Scene, ": ", probe.Name);
+			if (!scenes.contains(probe.Scene))
+			{
+				const std::optional<std::string> text = FileSystem::ReadText(GetSamplesDirectory() / probe.Scene);
+				REQUIRE(text);
+				const std::optional<nlohmann::json> scene = JsonUtils::Parse(*text);
+				REQUIRE(scene);
+				scenes[probe.Scene] = *scene;
+			}
+			int found = 0;
+			for (const nlohmann::json& entity : scenes[probe.Scene]["Scene"]["Entities"])
+			{
+				const nlohmann::json& components = entity["Components"];
+				if (components.value("/Name/Name"_json_pointer, std::string()) != probe.Name)
+					continue;
+				found++;
+				REQUIRE(components.contains("ReflectionProbe"));
+				CHECK(components["ReflectionProbe"].value("Room", false) == probe.Room);
+			}
+			CHECK(found == 1);
+		}
+	}
+
+	TEST_CASE("The samples' baked rooms have their light by place, and the kit's boxes end in its door")
+	{
+		// A room with Room, box projection and a capture but no RoomLight is lit by its middle everywhere (ProbeBake::LacksRoomLight),
+		// and a merge that takes another side of the probe's line loses it without a word.
+		std::map<std::string, int> rooms;
+		std::error_code error;
+		for (const std::filesystem::directory_entry& sample : std::filesystem::directory_iterator(GetSamplesDirectory(), error))
+		{
+			const std::filesystem::path assets = sample.path() / "Assets";
+			// The textures bakes wrote, by handle.
+			std::map<std::string, std::filesystem::path> bakes;
+			if (FileSystem::IsDirectory(assets / "Lighting"))
+			{
+				for (const std::filesystem::directory_entry& file : std::filesystem::recursive_directory_iterator(assets / "Lighting"))
+				{
+					if (file.path().extension() != ".meta")
+						continue;
+					const std::optional<std::string> text = FileSystem::ReadText(file.path());
+					REQUIRE(text);
+					const std::optional<nlohmann::json> meta = JsonUtils::Parse(*text);
+					REQUIRE(meta);
+					bakes[meta->value("Handle", std::string())] = file.path().parent_path() / file.path().stem();
+				}
+			}
+			if (!FileSystem::IsDirectory(assets / "Scenes"))
+				continue;
+			for (const std::filesystem::directory_entry& file : std::filesystem::directory_iterator(assets / "Scenes"))
+			{
+				if (file.path().extension() != ".stscene")
+					continue;
+				const std::string name = FileSystem::ToUTF8(file.path().filename());
+				INFO("scene: ", name);
+				const std::optional<std::string> text = FileSystem::ReadText(file.path());
+				REQUIRE(text);
+				const std::optional<nlohmann::json> scene = JsonUtils::Parse(*text);
+				REQUIRE(scene);
+				for (const nlohmann::json& entity : (*scene)["Scene"]["Entities"])
+				{
+					const nlohmann::json& components = entity["Components"];
+					if (!components.contains("ReflectionProbe"))
+						continue;
+					const nlohmann::json& probe = components["ReflectionProbe"];
+					if (!probe.value("Room", false) || !probe.value("BoxProjection", true) || !probe.contains("Capture"))
+						continue;
+					INFO("probe: ", components.value("/Name/Name"_json_pointer, std::string()));
+					rooms[name]++;
+					REQUIRE(probe.contains("RoomLight"));
+					const auto light = bakes.find(probe["RoomLight"].get<std::string>());
+					REQUIRE(light != bakes.end());
+					const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(light->second);
+					REQUIRE(bytes);
+					const std::string start(bytes->begin(), bytes->begin() + static_cast<std::ptrdiff_t>(std::min<size_t>(bytes->size(), 200)));
+					CHECK(start.find("\n\n-Y " + std::to_string(RenderData::c_RoomLightHeight) + " +X " + std::to_string(RenderData::c_RoomLightWidth) + "\n") != std::string::npos);
+					// The kit's rooms end in the middle of their door's leaf (z -3.85), not at the wall's far side, where Fit to Room puts a
+					// face: the door's outside takes the yard's light, its inside the room's.
+					if (name == "Level.stscene" || name == "MainMenu.stscene")
+					{
+						const float center = components["Transform"]["Translation"][2].get<float>();
+						const float extent = probe["Extents"][2].get<float>();
+						CHECK(extent == doctest::Approx(3.222f));
+						CHECK(center + extent == doctest::Approx(-3.85f));
+					}
+				}
+			}
+		}
+		CHECK_FALSE(error);
+		CHECK(rooms == std::map<std::string, int> { { "Level.stscene", 1 }, { "MainMenu.stscene", 1 } });
 	}
 
 	TEST_CASE("A showcase sample may hold 80 MB of source assets and others 25 MB")

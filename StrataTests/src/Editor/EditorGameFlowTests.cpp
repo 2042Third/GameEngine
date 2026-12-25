@@ -5,6 +5,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "FeatureTest/FeatureTestUtils.h"
+#include "Scene/SceneReadGate.h"
 #include "TestHelpers.h"
 
 #include <Strata/Core/FileSystem.h>
@@ -477,7 +478,7 @@ TEST_SUITE("Editor.GameFlow")
 		const std::filesystem::path directory = CreateTemporaryDirectory("RepeatedSceneSwitch");
 		GameFlowProject project(directory / "Flow");
 		EditorContext& context = project.Context;
-		// A level large enough to take many frames to read.
+		// A level whose read reports its progress several times.
 		project.Run("scene.new");
 		Scene& crowd = *context.GetEditScene();
 		for (int index = 0; index < 30'000; index++)
@@ -486,7 +487,10 @@ TEST_SUITE("Editor.GameFlow")
 		Tests::RunCommandToCompletion(context, project.Commands, "scene.open", { { "scene", UUIDToJson(project.LevelOne) } });
 
 		// As a script does that calls Game::LoadScene in every update while its condition holds: the load goes on (the
-		// progress the running scene reads grows, and never falls back), and the level's document is read once.
+		// progress the running scene reads grows, and never falls back), and the level's document is read once. The read waits
+		// at its first report until an update passed that progress on: a machine that keeps the main thread waiting could
+		// otherwise finish it between two updates.
+		SceneReadGate gate(bigLevel);
 		project.Run("play.start");
 		const Ref<Scene> first = context.GetActiveScene();
 		const uint64_t reads = SceneSerializer::GetDeserializeCount();
@@ -501,6 +505,8 @@ TEST_SUITE("Editor.GameFlow")
 			{
 				CHECK(*reported >= progress);
 				progress = *reported;
+				if (progress > 0.0f)
+					gate.Open();
 			}
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}

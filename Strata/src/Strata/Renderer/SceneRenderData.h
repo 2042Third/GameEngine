@@ -79,14 +79,17 @@ namespace Strata
 			glm::uvec4 ClusterGrid;              // xyz: light clusters along screen x, screen y and depth, w: lights per cluster
 			glm::vec4 ClusterDepth;              // Depth slice = log(view depth) * x + y; z, w: near and far view depth
 			glm::vec4 TimeParams;                // x: scene time in seconds
-			glm::vec4 SkyParams;                 // x: background mip (blur), y: 1 when the environment is the background
+			// x: background mip (blur), y: 1 when the environment is the background; the scene's rooms (RoomList), in frames with haze
+			// or fog: z: 1 when the scene has any, w: how near the camera (meters) no ray from it enters one in view
+			glm::vec4 SkyParams;
 			// View distance where each cascade ends, four per element (cascade c: [c / 4][c % 4]; their projections: CascadeData)
 			glm::vec4 CascadeSplits[2];
 			// x: tan(light angular radius), the penumbra's half-width per unit of separation; y: 1 / map size, z: cascade blend, w:
 			// cascade count
 			glm::vec4 ShadowParams;
 			// x: depth bias (texels), y: normal offset (texels), z: the wide penumbrae's taps (RendererQualitySettings::
-			// ShadowFilterQuality), w: unused (0)
+			// ShadowFilterQuality), w: the cascades in the first shadow map texture (ShadowCascades::GetNearMapLayers; set once
+			// the maps exist, 0 before)
 			glm::vec4 ShadowBias;
 			// x: 1 when screen-space ambient occlusion is available; y: 1 when occlusion's multi-bounce applies
 			// (PostProcessComponent::AmbientOcclusionMultiBounce)
@@ -473,6 +476,16 @@ namespace Strata
 		// integral itself (16 read 12% over on an axis beside a window's edge). 13.5 KiB a slot.
 		constexpr uint32_t c_ReflectionProbeIrradianceSize = 17;
 		static_assert(c_ReflectionProbeIrradianceSize % 2 == 1, "A texel's center must lie on each axis");
+		// A room probe's light by place (ReflectionProbeComponent::RoomLight; Include/ReflectionProbes.slang's GetRoomLight): the
+		// points across its box, along the box's axes, and the directions each holds light for. A room is lower than it is wide.
+		// The renderer's volume holds the slots of c_MaxReflectionProbes behind each other along its depth: 256 texels, what
+		// every device allows. One more row along Y holds the box's center's light. 108 KiB a slot.
+		constexpr glm::uvec3 c_RoomLightGrid = glm::uvec3(16, 8, 16);
+		constexpr uint32_t c_RoomLightRows = c_RoomLightGrid.y + 1;
+		constexpr uint32_t c_RoomLightAxes = 6;
+		// The baked texture: the axes side by side, the layers along the box's Z under each other, then the center's layer.
+		constexpr uint32_t c_RoomLightWidth = c_RoomLightGrid.x * c_RoomLightAxes;
+		constexpr uint32_t c_RoomLightHeight = c_RoomLightGrid.y * (c_RoomLightGrid.z + 1);
 		// A probe in view as the forward pass reads it, in the frame's list (strongest first: priority, then the smaller box).
 		struct ReflectionProbeData
 		{
@@ -481,7 +494,7 @@ namespace Strata
 			glm::vec4 AxisX;
 			glm::vec4 AxisY;
 			glm::vec4 AxisZ;
-			glm::vec4 Parameters; // x: intensity, y: 1 for box-projected lookups, z: its slot of the cube array, w: unused
+			glm::vec4 Parameters; // x: intensity, y: 1 for box-projected lookups, z: its slot of the cube array, w: 1 for a room lit by place
 		};
 		static_assert(sizeof(ReflectionProbeData) == 5 * 16);
 		// The probe buffer (scene set SRV 10): the frame's list, written by the CPU every frame.
@@ -491,6 +504,23 @@ namespace Strata
 			ReflectionProbeData Probes[c_MaxReflectionProbes];
 		};
 		static_assert(sizeof(ReflectionProbeBuffer) == 16 + c_MaxReflectionProbes * 80);
+		// The scene's rooms (RoomList; Include/Rooms.slang): the boxes the outdoor haze and fog do not enter, the nearest to the
+		// camera when there are more.
+		constexpr uint32_t c_MaxRooms = 32;
+		// A camera-relative point (w 1) times a row: where it lies between the box's two faces along the row's axis, -1 to 1.
+		struct RoomData
+		{
+			glm::vec4 Rows[3];
+		};
+		static_assert(sizeof(RoomData) == 48);
+		// The room buffer (scene set SRV 86), written and read only in frames whose scene has a room (FrameConstants::SkyParams.z).
+		struct RoomBuffer
+		{
+			glm::uvec4 Counts; // x: rooms in the list
+			glm::vec4 ScreenBounds; // UVs of the image the rooms lie in (RoomList::GetScreenBounds): rays through the rest cross none
+			RoomData Rooms[c_MaxRooms];
+		};
+		static_assert(sizeof(RoomBuffer) == 32 + c_MaxRooms * 48);
 		// IBL/ProbeIrradiance.comp: integrates a slot's capture (a level of its cube, SourceSize texels across) into the slot's
 		// irradiance cube (OutputSize texels across; the pass writes the slot's six layers of the irradiance cube array).
 		struct ProbeIrradianceParameters
@@ -500,6 +530,13 @@ namespace Strata
 			uint32_t Padding[2] = {};
 		};
 		static_assert(sizeof(ProbeIrradianceParameters) == 16);
+
+		// IBL/RoomLight.comp: a baked light by place into its slot of the volume.
+		struct RoomLightParameters
+		{
+			glm::uvec4 GridSlot = glm::uvec4(0); // xyz: c_RoomLightGrid, w: the slot
+		};
+		static_assert(sizeof(RoomLightParameters) == 16);
 
 		// The push constants of the GPU's light culling passes (Include/Lights.slang).
 		struct LightCullParameters

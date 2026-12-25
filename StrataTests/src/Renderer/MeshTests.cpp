@@ -113,6 +113,21 @@ TEST_SUITE("Renderer.Mesh")
 		std::vector<uint32_t> doubled = cubeIndices;
 		doubled.insert(doubled.end(), cubeIndices.begin(), cubeIndices.begin() + 3);
 		CHECK_FALSE(create(cubePositions, doubled)->IsClosed());
+		// So does the whole cube doubled, where every edge still has as many opposites.
+		doubled = cubeIndices;
+		doubled.insert(doubled.end(), cubeIndices.begin(), cubeIndices.end());
+		CHECK_FALSE(create(cubePositions, doubled)->IsClosed());
+		// -0 and +0 are one position: a cube with a corner at the origin, whose vertices spell its zeros in turn.
+		std::vector<glm::vec3> zeroPositions = cubePositions;
+		for (size_t vertex = 0; vertex < zeroPositions.size(); vertex++)
+		{
+			for (int axis = 0; axis < 3; axis++)
+			{
+				float& coordinate = zeroPositions[vertex][axis];
+				coordinate = coordinate < 0.0f ? (vertex % 2 == 0 ? -0.0f : 0.0f) : 1.0f;
+			}
+		}
+		CHECK(create(zeroPositions, cubeIndices)->IsClosed());
 		// Two disjoint cubes in one mesh are closed together.
 		std::vector<glm::vec3> twoPositions = cubePositions;
 		std::vector<uint32_t> twoIndices = cubeIndices;

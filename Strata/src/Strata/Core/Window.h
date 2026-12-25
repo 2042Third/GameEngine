@@ -98,6 +98,9 @@ namespace Strata
 
 		virtual glm::uvec2 GetFramebufferSize() const = 0; // Pixels (differs from window size on HiDPI displays)
 		virtual float GetContentScale() const = 0;
+		// The pixels of the display the window covers, or would cover (SetMode): a windowed window's is the primary one. Zero
+		// when there is no display.
+		virtual glm::uvec2 GetDisplayResolution() const = 0;
 
 		virtual void SetEventCallback(const EventCallbackFn& callback) = 0;
 		virtual void SetVSync(bool enabled) = 0;

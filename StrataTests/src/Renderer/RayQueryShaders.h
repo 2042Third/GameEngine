@@ -1,0 +1,25 @@
+#pragma once
+
+#include <algorithm>
+#include <iterator>
+#include <string_view>
+
+namespace Strata::Tests
+{
+
+	// The embedded shaders that trace rays (ray queries): they become modules only on devices that have them
+	// (GraphicsDeviceInfo::SupportsRayQuery), and whatever uses one has a way without. Each is also named in
+	// c_RayQueryEntries of .github/scripts/convert_shaders_to_metal.sh (Renderer.ShaderModules compares the lists).
+	constexpr std::string_view c_RayQueryEntries[] = {
+		"Debug/TraceRays.comp", // The tests' own rays (GPU.Renderer.AccelerationStructures)
+		"Debug/ShadeRays.comp", // SceneRenderOptions::RayTracing's Queries (GPU.SceneRenderer.RayTracing)
+		"Debug/ShadeRaysField.comp",
+		"Debug/ShadeRaysFieldNear.comp",
+	};
+
+	inline bool IsRayQueryShader(std::string_view name)
+	{
+		return std::find(std::begin(c_RayQueryEntries), std::end(c_RayQueryEntries), name) != std::end(c_RayQueryEntries);
+	}
+
+}

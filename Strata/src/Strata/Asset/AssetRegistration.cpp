@@ -8,7 +8,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <mutex>
+#include <optional>
 #include <system_error>
+#include <utility>
 
 namespace Strata
 {
@@ -21,6 +24,16 @@ namespace Strata
 			const std::string text = FileSystem::ToUTF8(name);
 			return !text.empty() && text[0] == '.';
 		}
+
+		// Held while a .meta file that is there is read and written again: imports change its part numbers, the editor its settings.
+		std::mutex s_MetaChangeMutex;
+
+		bool WriteMeta(const std::filesystem::path& metaPath, const nlohmann::json& meta)
+		{
+			return FileSystem::WriteText(metaPath, JsonUtils::Dump(meta, 1, '\t') + "\n");
+		}
+
+		constexpr const char* c_PartNumbersKey = "PartNumbers";
 
 	}
 
@@ -94,17 +107,43 @@ namespace Strata
 		contents.Handle = *parsedHandle;
 		if (const nlohmann::json* settings = JsonUtils::Find(*meta, "ImportSettings"); settings && settings->is_object())
 			contents.Settings = *settings;
+		if (const nlohmann::json* partNumbers = JsonUtils::Find(*meta, c_PartNumbersKey); partNumbers && partNumbers->is_object())
+			contents.PartNumbers = *partNumbers;
 		return contents;
 	}
 
-	bool WriteAssetMeta(const std::filesystem::path& metaPath, AssetHandle handle, AssetType type, const nlohmann::json& settings)
+	bool WriteAssetMeta(const std::filesystem::path& metaPath, AssetHandle handle, AssetType type, const nlohmann::json& settings, const nlohmann::json& partNumbers)
 	{
 		nlohmann::json meta = nlohmann::json::object();
 		meta["Strata"] = { { "Format", "AssetMeta" }, { "Version", c_AssetMetaVersion } };
 		meta["Handle"] = UUIDToJson(handle);
 		meta["Type"] = AssetTypeToString(type);
 		meta["ImportSettings"] = settings;
-		return FileSystem::WriteText(metaPath, JsonUtils::Dump(meta, 1, '\t') + "\n");
+		// New files, a scan's thousands among them, need no lock: nothing else changes a file that is not there.
+		std::unique_lock<std::mutex> lock(s_MetaChangeMutex, std::defer_lock);
+		nlohmann::json numbers = partNumbers;
+		if (FileSystem::Exists(metaPath))
+		{
+			lock.lock();
+			numbers = ReadAssetMeta(metaPath).PartNumbers;
+		}
+		if (numbers.is_object())
+			meta[c_PartNumbersKey] = std::move(numbers);
+		return WriteMeta(metaPath, meta);
+	}
+
+	bool WriteAssetMetaPartNumbers(const std::filesystem::path& metaPath, const nlohmann::json& partNumbers)
+	{
+		std::scoped_lock<std::mutex> lock(s_MetaChangeMutex);
+		const std::optional<std::string> text = FileSystem::ReadText(metaPath);
+		std::optional<nlohmann::json> meta = text ? JsonUtils::Parse(*text) : std::nullopt;
+		if (!meta || !meta->is_object())
+			return false;
+		if (partNumbers.is_object())
+			(*meta)[c_PartNumbersKey] = partNumbers;
+		else
+			meta->erase(c_PartNumbersKey);
+		return WriteMeta(metaPath, *meta);
 	}
 
 	AssetDirectoryListing WalkAssetDirectory(const std::filesystem::path& directory, const std::atomic<bool>* cancel, std::atomic<uint64_t>* found)

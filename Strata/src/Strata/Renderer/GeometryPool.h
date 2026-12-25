@@ -91,6 +91,8 @@ namespace Strata
 			uint32_t StaticVertices = 1u << 16;
 			uint32_t SkinnedVertices = 1u << 12;
 			uint32_t Indices = 1u << 18;
+			// Acceleration structures are built from the static arena's positions and the indices (devices with ray queries only).
+			bool AccelerationStructures = false;
 		};
 
 		// What Allocate found.
@@ -117,6 +119,8 @@ namespace Strata
 		// wrote into its buffers (NoteUploadWrite), grows at once (a command list executed ahead of the batch's); otherwise
 		// it grows at the next BeginFrame (Retry).
 		AllocateResult Allocate(GeometryArena arena, uint32_t vertices, uint32_t indices, uint64_t uploadBatch);
+		// Whether Allocate would find ranges without growing the pool (it takes back the freed ranges the GPU is done with).
+		bool HasRoomFor(GeometryArena arena, uint32_t vertices, uint32_t indices);
 		// An upload batch (GPUUploadQueue::GetOpenBatch) records copies into the pool's buffers: the pool does not grow under it.
 		void NoteUploadWrite(uint64_t uploadBatch) { m_LastWriteBatch = uploadBatch; }
 		// Frees a handle's ranges once the GPU finished the work submitted so far. Any thread (a mesh's last reference may go
@@ -237,7 +241,8 @@ namespace Strata
 		GeometryPool(nvrhi::IDevice* device, const Specification& specification);
 		bool CreateArenaBuffers(VertexArena& arena, uint32_t vertices, nvrhi::ICommandList* copyFrom);
 		bool CreateIndexBuffer(uint32_t indices, nvrhi::ICommandList* copyFrom);
-		nvrhi::BufferHandle CreateBuffer(uint64_t bytes, const char* name, bool vertex) const;
+		// `traced`: acceleration structures are built from it, where the device has them.
+		nvrhi::BufferHandle CreateBuffer(uint64_t bytes, const char* name, bool vertex, bool traced) const;
 		static uint32_t GetVertexBytes(const VertexArena& arena);
 		void ReleaseHandle(GeometryHandle handle);
 		void ReleaseLayout(Entry& entry);
@@ -260,6 +265,7 @@ namespace Strata
 		void GrowRequested(std::vector<nvrhi::ResourceHandle>& replaced);
 	private:
 		nvrhi::IDevice* m_Device = nullptr;
+		bool m_AccelerationStructures = false; // Specification::AccelerationStructures
 		std::array<VertexArena, c_GeometryArenaCount> m_Arenas;
 		IndexArena m_Indices;
 		std::vector<Entry> m_Entries;               // By handle - 1

@@ -3,6 +3,7 @@
 #include "Asset/AssetTestUtils.h"
 #include "Core/SettingsTestUtils.h"
 #include "Runtime/PerfLogReader.h"
+#include "Scene/SceneReadGate.h"
 #include "Scene/SceneTestUtils.h"
 #include "Strata/Asset/AssetPackWriter.h"
 #include "Strata/Asset/BuiltinAssets.h"
@@ -45,6 +46,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -191,11 +193,15 @@ TEST_SUITE("Runtime.Game")
 	{
 		ScopedJobSystem jobs(2, 2);
 		const std::filesystem::path directory = CreateTemporaryDirectory("RuntimeLoadingScene");
-		// A start scene large enough to take many frames to read, and a small loading scene.
+		// A start scene whose read takes a while, and a small loading scene.
 		const std::filesystem::path manifest = WriteGame(directory, { { 0x1010, MakeScene("Start", 30'000) }, { 0x1011, MakeScene("Loading", 1) } }, UUID(0x1010),
 			UUID(0x1011));
 		std::string error;
-		Scope<GameRuntime> game = GameRuntime::Create(manifest, &error);
+		// The start scene's read waits at its first report, however fast the machine is, until the loading scene was looked at.
+		// The gate goes before the game, which waits for its reads.
+		Scope<GameRuntime> game;
+		SceneReadGate gate(UUID(0x1010));
+		game = GameRuntime::Create(manifest, &error);
 		REQUIRE_MESSAGE(game, error);
 		UpdateUntil(*game, [&]() { return game->GetScene() != nullptr; });
 		REQUIRE(game->IsShowingLoadingScene());
@@ -209,6 +215,7 @@ TEST_SUITE("Runtime.Game")
 		CHECK(loading->GetFrameIndex() >= 1);
 		REQUIRE(loading->GetSceneLoadProgress().has_value());
 		CHECK(*loading->GetSceneLoadProgress() < 1.0f);
+		gate.Open();
 
 		UpdateUntil(*game, [&]() { return game->HasStarted(); });
 		CHECK_FALSE(game->IsShowingLoadingScene());
@@ -221,14 +228,18 @@ TEST_SUITE("Runtime.Game")
 	{
 		ScopedJobSystem jobs(2, 2);
 		const std::filesystem::path directory = CreateTemporaryDirectory("RuntimePlayedTime");
-		// The start scene takes many frames to read; the next one steps at 20 Hz, the others at the default 60 Hz.
+		// The start scene's read takes a while; the next one steps at 20 Hz, the others at the default 60 Hz.
 		Scene next("Next");
 		next.CreateEntity("Camera").AddComponent<CameraComponent>().Primary = true;
 		next.GetSettings().FixedTimestep = 0.05f;
 		const std::filesystem::path manifest = WriteGame(directory, { { 0x1010, MakeScene("Start", 30'000) }, { 0x1011, MakeScene("Loading", 1) },
 			{ 0x1012, ToBytes(JsonUtils::Dump(SceneSerializer::Serialize(next))) } }, UUID(0x1010), UUID(0x1011));
 		std::string error;
-		Scope<GameRuntime> game = GameRuntime::Create(manifest, &error);
+		// The start scene's read waits at its first report, however fast the machine is, until the loading scene was looked at.
+		// The gate goes before the game, which waits for its reads.
+		Scope<GameRuntime> game;
+		SceneReadGate gate(UUID(0x1010));
+		game = GameRuntime::Create(manifest, &error);
 		REQUIRE_MESSAGE(game, error);
 		CHECK(game->GetPlayedSeconds() == 0.0);
 
@@ -237,6 +248,7 @@ TEST_SUITE("Runtime.Game")
 		REQUIRE(game->IsShowingLoadingScene());
 		CHECK(game->GetScene()->GetFixedStepCount() >= 1);
 		CHECK(game->GetPlayedSeconds() == 0.0);
+		gate.Open();
 
 		UpdateUntil(*game, [&]() { return game->HasStarted(); });
 		const Ref<Scene> start = game->GetScene();
@@ -475,11 +487,19 @@ TEST_SUITE("Runtime.Game")
 		REQUIRE_MESSAGE(game, error);
 		REQUIRE(game->WaitForStart());
 		const Ref<Scene> start = game->GetScene();
+		// The next scene's read waits at its first report until the start scene ran on: a machine that keeps the main thread
+		// waiting could otherwise finish the load before the next update, which switches before it runs a frame.
+		SceneReadGate gate(UUID(0x1012));
 		start->RequestSceneLoad(UUID(0x1012));
 		game->Update(c_Frame);
 		REQUIRE(game->IsLoadingScene());
 		const uint64_t frameAtRequest = start->GetFrameIndex();
-		UpdateUntil(*game, [&]() { return game->GetSceneHandle() == UUID(0x1012); });
+		UpdateUntil(*game, [&]()
+		{
+			if (start->GetFrameIndex() > frameAtRequest)
+				gate.Open();
+			return game->GetSceneHandle() == UUID(0x1012);
+		});
 		// The start scene kept running every frame until the switch.
 		CHECK(start->GetFrameIndex() > frameAtRequest);
 		CHECK_FALSE(start->IsRunning());
@@ -714,7 +734,7 @@ TEST_SUITE("Runtime.Game")
 	{
 		ScopedJobSystem jobs(2, 2);
 		const std::filesystem::path directory = CreateTemporaryDirectory("RuntimeRepeatedSwitch");
-		// A next scene large enough to take many frames to read.
+		// A next scene whose read reports its progress several times.
 		const std::filesystem::path manifest = WriteGame(directory, { { 0x1010, MakeScene("Start", 1) }, { 0x1012, MakeScene("Next", 30'000) } }, UUID(0x1010));
 		std::string error;
 		Scope<GameRuntime> game = GameRuntime::Create(manifest, &error);
@@ -722,7 +742,10 @@ TEST_SUITE("Runtime.Game")
 		REQUIRE(game->WaitForStart());
 
 		// As a script does that calls Game::LoadScene in every update while its condition holds: the load goes on (the
-		// progress the running scene reads grows, and never falls back), and the scene's document is read once.
+		// progress the running scene reads grows, and never falls back), and the scene's document is read once. The read waits
+		// at its first report until an update passed that progress on: a machine that keeps the main thread waiting could
+		// otherwise finish it between two updates.
+		SceneReadGate gate(UUID(0x1012));
 		const uint64_t reads = SceneSerializer::GetDeserializeCount();
 		float progress = 0.0f;
 		UpdateUntil(*game, [&]()
@@ -734,6 +757,8 @@ TEST_SUITE("Runtime.Game")
 			{
 				CHECK(*reported >= progress);
 				progress = *reported;
+				if (progress > 0.0f)
+					gate.Open();
 			}
 			return false;
 		});
@@ -798,17 +823,24 @@ TEST_SUITE("Runtime.Game")
 		const std::filesystem::path manifest = WriteGame(directory, { { 0x1010, MakeScene("Start", 30'000) }, { 0x1011, MakeScene("Loading", 1) } }, UUID(0x1010),
 			UUID(0x1011));
 		std::string error;
-		Scope<GameRuntime> game = GameRuntime::Create(manifest, &error);
+		// The start scene's read waits at its first report, however fast the machine is, until the loading scene was looked at.
+		// The gate goes before the game, which waits for its reads.
+		Scope<GameRuntime> game;
+		SceneReadGate gate(UUID(0x1010));
+		game = GameRuntime::Create(manifest, &error);
 		REQUIRE_MESSAGE(game, error);
 		UpdateUntil(*game, [&]() { return game->GetScene() != nullptr; });
 		REQUIRE(game->IsShowingLoadingScene());
+		const Ref<Scene> loading = game->GetScene();
 
 		// The loading scene asks to start over in every update (Game::ReloadScene) until the game started: it starts over
-		// (loaded again on its own) while the start scene's load goes on.
+		// (loaded again on its own) while the start scene's load goes on, whose read ends once the loading scene did.
 		UpdateUntil(*game, [&]()
 		{
 			if (game->HasStarted())
 				return true;
+			if (game->GetScene() != loading)
+				gate.Open();
 			game->GetScene()->RequestSceneLoad(UUID::Null());
 			return false;
 		});
@@ -960,6 +992,34 @@ TEST_SUITE("Runtime.Game")
 		}
 		// The players' file is as it was.
 		CHECK(FileSystem::ReadText(file) == saved);
+	}
+
+	TEST_CASE("GameRuntimeOptions::Hardware starts players who chose nothing with the recommended quality, before the first script call")
+	{
+		SettingsRegistry registry;
+		REQUIRE(registry.Register(RendererQuality::MakeSection()));
+		GameRuntimeOptions options;
+		options.Settings = &registry;
+		options.SaveFilesDirectory = CreateTemporaryDirectory("RuntimeRecommendedSaves");
+		const std::filesystem::path directory = CreateTemporaryDirectory("RuntimeRecommended");
+		const std::filesystem::path manifest = WriteGame(directory, { { 0x1010, MakeScene("Start", 1) } }, UUID(0x1010));
+		std::string error;
+		const auto start = [&]() -> std::pair<std::string, GameGraphicsSource>
+		{
+			Scope<GameRuntime> game = GameRuntime::Create(manifest, &error, options);
+			REQUIRE_MESSAGE(game, error);
+			GameGraphicsService& graphics = game->GetGraphics();
+			return { graphics.GetEffectiveValue()["Preset"].get<std::string>(), graphics.GetSource("Preset").value_or(GameGraphicsSource::CommandLine) };
+		};
+		using Start = std::pair<std::string, GameGraphicsSource>;
+		CHECK(start() == Start { "High", GameGraphicsSource::Project });
+		options.Hardware = PlayerHardware { GraphicsDeviceType::Integrated, 8ull << 30, 1080 };
+		CHECK(start() == Start { "Low", GameGraphicsSource::Recommended });
+		CHECK(start() == Start { "Low", GameGraphicsSource::Recommended });
+		// Nothing was written: another machine is asked again.
+		CHECK_FALSE(FileSystem::Exists(options.SaveFilesDirectory / GraphicsOptionsFile::c_FileName));
+		options.Hardware = PlayerHardware { GraphicsDeviceType::Discrete, 8ull << 30, 2160 };
+		CHECK(start() == Start { "Medium", GameGraphicsSource::Recommended });
 	}
 
 	TEST_CASE("The window title is the game's title")

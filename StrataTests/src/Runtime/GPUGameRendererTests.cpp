@@ -512,6 +512,14 @@ TEST_SUITE("GPU.Runtime.GameRenderer")
 			CHECK(renderer.GetSceneRenderer().GetShadowMapSize() == 1024);
 			CHECK(renderer.GetStats().Quality.ShadowCascades == 3);
 			CHECK(logged("Graphics quality: Low (--quality)") == 1);
+			// Without either, what the player's machine is recommended, named so.
+			graphics.SetCommandLinePreset(std::nullopt);
+			REQUIRE(graphics.ResetOptions(""));
+			REQUIRE_MESSAGE(values.Set(RendererQuality::c_SectionId, { { "Preset", "High" } }, registry, &error), error);
+			graphics.SetPlayerHardware(PlayerHardware { GraphicsDeviceType::Integrated, 8ull << 30, 1080 });
+			REQUIRE(renderer.Render(scene, target.Framebuffer, size));
+			CHECK(renderer.GetSceneRenderer().GetShadowMapSize() == 1024);
+			CHECK(logged("Graphics quality: Low (recommended for this graphics card)") == 1);
 			// An override still wins over all.
 			renderer.SetQualityOverride(RendererQuality::GetPreset(RendererQualityPreset::Medium));
 			REQUIRE(renderer.Render(scene, target.Framebuffer, size));
@@ -519,6 +527,14 @@ TEST_SUITE("GPU.Runtime.GameRenderer")
 			renderer.SetQualityOverride(std::nullopt);
 			REQUIRE(renderer.RenderEmpty(target.Framebuffer, size));
 			CHECK(renderer.GetQuality().HasSameKnobs(RendererQuality::GetPreset(RendererQualityPreset::Low)));
+			// An ordinary graphics card: High, but without the global illumination it cannot carry (an empty frame has no cascades).
+			graphics.SetPlayerHardware(PlayerHardware { GraphicsDeviceType::Discrete, 8ull << 30, 1080 });
+			REQUIRE(renderer.RenderEmpty(target.Framebuffer, size));
+			RendererQualitySettings high = RendererQuality::GetPreset(RendererQualityPreset::High);
+			high.GlobalIllumination = GlobalIlluminationLevel::Off;
+			CHECK(renderer.GetQuality().Preset == RendererQualityPreset::High);
+			CHECK(renderer.GetQuality().GlobalIllumination == GlobalIlluminationLevel::Off);
+			CHECK(renderer.GetQuality().HasSameKnobs(high));
 		}
 		// No provider: the project's (none here: Medium, the tests' and tools' default).
 		REQUIRE(renderer.Render(scene, target.Framebuffer, size));

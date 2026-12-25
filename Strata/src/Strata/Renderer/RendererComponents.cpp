@@ -73,6 +73,14 @@ namespace Strata
 			return sky.Source != SkyLightSource::Atmosphere ? std::string() : "The atmosphere's background is always sharp (Source is Atmosphere)";
 		}
 
+		// Only a room's walls, its box, take their light by place.
+		std::string WithoutRoomBox(const ReflectionProbeComponent& probe)
+		{
+			if (!probe.Room)
+				return "Only a room is lit by place: turn on Room";
+			return probe.BoxProjection ? std::string() : "The room is lit by place inside its box: turn on Box Projection";
+		}
+
 		// The renderer lights with the environment once there is one: the procedural sky, the atmosphere, or a map that is set.
 		std::string WithoutEnvironmentOnly(const SkyLightComponent& sky)
 		{
@@ -495,7 +503,16 @@ namespace Strata
 			.Property("Intensity", &ReflectionProbeComponent::Intensity, WithTooltip(Range(0.0f, c_Unbounded, 0.01f), "Multiplies the capture's luminance"))
 			.Property("Priority", &ReflectionProbeComponent::Priority,
 				WithTooltip(Range(-1000.0f, 1000.0f, 0.1f), "Where boxes overlap the higher priority wins (then the smaller box); with more probes in "
-					"view than the renderer keeps, the strongest stay"));
+					"view than the renderer keeps, the strongest stay"))
+			.Property("Room", &ReflectionProbeComponent::Room,
+				WithTooltip({}, "Keeps outdoor haze and fog out: the sky's Aerial Perspective and the Height Fog stop at the box's faces, so a "
+					"closed room is as clear as its own air, and through its windows the view outside stays hazy. Works without a bake; bake again "
+					"after changing it, so that the capture has no haze either and each wall takes its own light (Room Light). Fit to Room turns it "
+					"on; leave it off for a probe that stands outdoors"))
+			.AssetProperty("RoomLight", &ReflectionProbeComponent::RoomLight, AssetType::Texture,
+				{ .Tooltip = "The room's light by place: how much light each part of the box gets, so that the wall across from a window is not lit "
+					"like the room's middle. Bake writes one for a probe with Room and Box Projection on" });
+		SetInactiveReasons<ReflectionProbeComponent>({ "RoomLight" }, &WithoutRoomBox);
 
 		const float sortRange = static_cast<float>(DecalComponent::c_SortOrderRange);
 		ComponentRegistry::Register<DecalComponent>("Decal")

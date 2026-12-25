@@ -1,0 +1,105 @@
+{
+	"_comment": [
+		"The GPU suites CI runs on a second Vulkan driver, Mesa's software driver lavapipe, and what is known of them there",
+		"(Tools/SecondGPU.py; Docs/DeveloperGuide.md, \"The second GPU driver\"). Suites: patterns, a suite of the engine joins",
+		"by its name. Excluded: suites or cases that do not run there, each group with its reason. KnownFailures: cases that",
+		"fail there, each group with its reason; one that passes fails the job until its line is removed. Unsteady: cases whose",
+		"outcome follows the machine's speed or other programs; they run, may pass or fail, and must not crash or hang."
+	],
+	"Driver": "llvmpipe",
+	"Suites": [
+		"GPU*"
+	],
+	"Excluded": [
+		{
+			"Reason": "They need a desktop, which the runner has not.",
+			"Suites": [
+				"GPU.Window*",
+				"GPU.Startup"
+			]
+		},
+		{
+			"Reason": "Global illumination traces for up to ten seconds a frame on a CPU: its suites take hours, its scenes' limit of 250 ms a frame fails, and what waits for it to settle outlasts the time a case has.",
+			"Suites": [
+				"GPU.SceneRenderer.GlobalIllumination*"
+			],
+			"Cases": [
+				"GPU.SceneRenderer.AreaLightCornell / Until area lights reach the GI, a GI scene counts a light surface's emission again (measured)",
+				"GPU.SceneRenderer.GPUDriven / The GI's voxels",
+				"GPU.SceneRenderer.RayTracing / Hits read global illumination's field, and its near probes, where the frame joins them",
+				"GPU.Editor.Viewport / A capture with GI waits for it",
+				"GPU.Editor.Viewport / viewport.capture shows the lighting views with their statistics",
+				"GPU.Editor.Viewport / The first capture after play.start shows the scene's materials",
+				"GPU.Editor.Thumbnails / A project picture waits for GI to settle",
+				"GPU.Editor.Views / A Scene view hidden behind the Game tab lets its targets and GI go once it was hidden for a while"
+			]
+		},
+		{
+			"Reason": "They render hundreds of frames, which outlasts the time a case has on a CPU. The second one, run once without a limit, also fails one of its six comparisons: without anti-aliasing a sun glint of no size pumps by exactly 0 there and a sized one by 0.0003.",
+			"Cases": [
+				"GPU.SceneRenderer.SSR / A strafe past a rough metal sheet and over a wet floor: the reflections do not flicker",
+				"GPU.SceneRenderer.SSR / Sized highlights shimmer no more than points in a strafe over wet ground"
+			]
+		},
+		{
+			"Reason": "It holds a bake's loads back for 400 frames of six views, which on a CPU last longer than the 120 s a bake waits.",
+			"Cases": [
+				"GPU.Editor.Lighting / lighting.bakeProbes waits by the clock, not a count of frames, for what a probe sees to load"
+			]
+		}
+	],
+	"KnownFailures": [
+		{
+			"Reason": "The driver rounds differently: single particles leave the CPU's twin by 0.00001 after 240 steps.",
+			"Cases": [
+				"GPU.VFX.Simulation / 240 steps write the same bits in any grouping, through bursts, deaths, wraps, collisions, re-creates and seeds"
+			]
+		},
+		{
+			"Reason": "The driver cuts half floats off where it stores them (lp_build_float_to_half) instead of rounding to the nearest. Both colors of the case have one luminance, so the box Sharp clips the history into is almost flat along one axis, and a last bit outside it pulls the 37 pixels beside the edge toward their neighborhood's mean: at most 0.584 for 0.600, steady. With the store rounded, or the box 1/512 wider, the case passes there (Docs/Roadmap.md, \"Second GPU driver\").",
+			"Cases": [
+				"GPU.SceneRenderer.TAA / Under Sharp a still edge settles in eight frames, then stays near the mean and flickers at most half again as Original"
+			]
+		},
+		{
+			"Reason": "The strafe's 99th percentile of flicker is 0.0087 where the sun's shadows and the unshadowed light, the case's bound, are at 0.0083 on this driver.",
+			"Cases": [
+				"GPU.SceneRenderer.AreaShadows / Rect light shadows are still in a still view, follow a turn at once and do not shimmer in a slow strafe"
+			]
+		},
+		{
+			"Reason": "viewport.capture renders at most 8 frames more for its exposure to settle (c_MaxCaptureExposureFrames), and a CPU returns the exposure's readbacks later than that: the capture says that it is incomplete (/preExposureSettled).",
+			"Cases": [
+				"GPU.Editor.Viewport / Preview lighting shows the shape of a cube in a scene without lights"
+			]
+		},
+		{
+			"Reason": "The driver compacts no ray tracing structure: asked for the compacted size it answers the whole size (handle_write_acceleration_structures_properties in Mesa's lvp_execute.c), so the engine leaves each where it was built (AccelerationStructures::c_MinCompactionGain). One case wants a smaller one at another address. The other times the frame that builds and the one that compacts: without the second it waits until the structure goes unused, after 600 frames, when the profiler no longer holds the first.",
+			"Cases": [
+				"GPU.Renderer.AccelerationStructures / Rays meet a mesh's triangles as the CPU finds them, as built and compacted, and after the geometry moved",
+				"GPU.Renderer.AccelerationStructures / A frame's builds are timed once, as a stage of their own, on the GPU and on the main thread"
+			]
+		}
+	],
+	"Unsteady": [
+		{
+			"Reason": "They watch steps that go by the clock and by when a read arrives, and one frame lasts a large part of them on a CPU.",
+			"Cases": [
+				"GPU.TextureStreaming / Raised levels fade in from what the texture showed before, over the fade-in time",
+				"GPU.TextureStreaming / Both needing more than the budget holds, the texture larger on screen comes first and the other gets the finest level that fits"
+			]
+		},
+		{
+			"Reason": "It compares the device's memory in use, which here is the whole machine's, other programs included.",
+			"Cases": [
+				"GPU.Assets.Residency / Textures stay within their budget while the textures in use change"
+			]
+		},
+		{
+			"Reason": "It needs the GPU still at work on one frame when the next is recorded. With the suite alone on the runner the driver was done with each frame by then in 96 of 96 runs (one set of buffers where the case wants two); beside three other suites the case has passed.",
+			"Cases": [
+				"GPU.Renderer / ImGui frames the GPU has not drawn yet keep their own vertices"
+			]
+		}
+	]
+}

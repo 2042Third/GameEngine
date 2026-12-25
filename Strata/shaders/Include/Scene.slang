@@ -89,7 +89,9 @@ struct FrameConstants
 	uint4 ClusterGrid;              // xyz: light clusters along screen x, screen y and depth, w: lights per cluster
 	float4 ClusterDepth;              // Depth slice = log(view depth) * x + y; z, w: near and far view depth
 	float4 TimeParams;                // x: scene time in seconds
-	float4 SkyParams;                 // x: background mip (blur), y: 1 when the environment is the background
+	// x: background mip (blur), y: 1 when the environment is the background; the scene's rooms (Include/OutdoorAir.slang), in frames
+	// with haze or fog: z: 1 when the scene has any, w: how near the camera (meters) no ray from it enters one in view
+	float4 SkyParams;
 	// View distance where each cascade ends, four per element (GetCascadeSplit; their projections: u_Cascades)
 	float4 CascadeSplits[2];
 	// x: tan(light angular radius), the penumbra's half-width per unit of separation, y: 1 / shadow map size, z: the fraction of
@@ -97,7 +99,7 @@ struct FrameConstants
 	// (0 = none)
 	float4 ShadowParams;
 	// x: depth bias (texels), y: normal offset (texels), z: the wide penumbrae's taps (RendererQualitySettings::
-	// ShadowFilterQuality), w: unused (0)
+	// ShadowFilterQuality), w: the cascades in the first shadow map texture (Include/Shadows.slang; the others are in the second)
 	float4 ShadowBias;
 	// x: 1 when screen-space ambient occlusion is available; y: 1 when occlusion's multi-bounce applies (AOMultiBounce)
 	float4 AOParams;

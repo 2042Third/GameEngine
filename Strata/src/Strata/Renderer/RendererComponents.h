@@ -195,7 +195,8 @@ namespace Strata
 	// faces with BoxProjection, as the walls of a room are) and are lit by its irradiance, fading toward the sky's lighting
 	// over BlendDistance before the box's faces. Where boxes overlap, the two strongest blend: higher Priority first, then the
 	// smaller box. The renderer keeps the probes in view whose boxes hold the camera, then the nearest
-	// (SceneRendererSpecification::MaxReflectionProbes, ReflectionProbeOrder).
+	// (SceneRendererSpecification::MaxReflectionProbes, ReflectionProbeOrder). A probe that is a Room also keeps the outdoor air
+	// out of its box, with or without a capture (RoomList).
 	struct ReflectionProbeComponent
 	{
 		AssetHandle Capture = 0;                    // Equirectangular HDR texture of the scene around the probe (nits)
@@ -204,6 +205,10 @@ namespace Strata
 		bool BoxProjection = true;                  // Reflections hit the box's faces (rooms, courtyards) rather than infinity
 		float Intensity = 1.0f;                     // Multiplies the capture's luminance
 		int32_t Priority = 0;                       // Higher wins where boxes overlap (then the smaller box)
+		bool Room = false;                          // A closed room: no aerial perspective and no height fog inside the box
+		// A closed room's light by place, baked with its Capture (lighting.bakeProbes; its layout: IBL/RoomLight.comp.slang): with
+		// Room and BoxProjection on, each wall takes the light of where it stands. Without one, every wall takes the middle's.
+		AssetHandle RoomLight = 0;
 
 		static constexpr float c_MinExtent = 0.01f; // Meters: a box of no size would reflect nothing
 	};

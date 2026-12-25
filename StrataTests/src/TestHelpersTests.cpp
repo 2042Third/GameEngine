@@ -6,6 +6,8 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
+#include <vector>
 
 // The shared test helpers that tests rely on to explain their failures.
 
@@ -13,6 +15,20 @@ using namespace Strata;
 
 TEST_SUITE("TestHelpers")
 {
+	TEST_CASE("FindUnexpectedMessages finds a program's warnings, errors and critical messages that nothing allows")
+	{
+		const std::string_view output = "[08:12:36] [info] App: started [warning] in the text\r\n"
+			"[08:12:37] [warning] App: The scripts of 'Kit' are not built yet, and 'Level' uses them\r\n"
+			"[08:12:38] [error] Strata: a mesh is missing\r\n"
+			"\n"
+			"[08:12:39] [critical] Strata: the device was lost"; // Without a line end: the program stopped here
+		CHECK(Tests::FindUnexpectedMessages(output, { "are not built yet" })
+			== std::vector<std::string> { "[08:12:38] [error] Strata: a mesh is missing", "[08:12:39] [critical] Strata: the device was lost" });
+		CHECK(Tests::FindUnexpectedMessages(output).size() == 3);
+		CHECK(Tests::FindUnexpectedMessages("[08:12:36] [info] App: started\n").empty());
+		CHECK(Tests::FindUnexpectedMessages("").empty());
+	}
+
 	TEST_CASE("DescribeJsonFile tells valid, damaged and missing JSON files apart")
 	{
 		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("DescribeJsonFile");

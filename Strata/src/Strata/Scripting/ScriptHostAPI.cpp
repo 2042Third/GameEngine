@@ -3036,7 +3036,8 @@ namespace Strata
 
 		static_assert(StrataScriptGraphicsOptionSource_Project == static_cast<uint32_t>(GameGraphicsSource::Project)
 			&& StrataScriptGraphicsOptionSource_Player == static_cast<uint32_t>(GameGraphicsSource::Player)
-			&& StrataScriptGraphicsOptionSource_CommandLine == static_cast<uint32_t>(GameGraphicsSource::CommandLine),
+			&& StrataScriptGraphicsOptionSource_CommandLine == static_cast<uint32_t>(GameGraphicsSource::CommandLine)
+			&& StrataScriptGraphicsOptionSource_Recommended == static_cast<uint32_t>(GameGraphicsSource::Recommended),
 			"The graphics options' sources are the ABI's");
 
 		IGameGraphics* RequireGameGraphics(ScriptSystem& system, const char* function)

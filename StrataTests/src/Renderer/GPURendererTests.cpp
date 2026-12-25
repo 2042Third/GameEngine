@@ -1,6 +1,9 @@
 #include <doctest/doctest.h>
 
+#include "Platform/Vulkan/VulkanDeviceKind.h"
 #include "Renderer/GPUTestUtils.h"
+#include "Renderer/RayQueryShaders.h"
+#include "Renderer/RayTracingTestUtils.h"
 #include "Strata/Core/FileSystem.h"
 #include "Strata/Core/Process.h"
 #include "Strata/ImGui/ImGuiRenderer.h"
@@ -163,6 +166,65 @@ TEST_SUITE("GPU.Renderer")
 		MESSAGE("VK_EXT_device_fault offered: " << offered << ", usable: " << supported);
 		CHECK(gpu.GetDevice().GetInfo().DeviceFaultReports == supported);
 		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The device reports its type and its largest device-local heap")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const GraphicsDeviceInfo& info = gpu.GetDevice().GetInfo();
+		MESSAGE(info.AdapterName << ": type " << static_cast<int>(info.Type) << ", largest heap " << info.LargestVideoMemoryHeap << " bytes, all " << info.DedicatedVideoMemory);
+		VkPhysicalDevice physicalDevice = gpu.GetNvrhiDevice()->getNativeObject(nvrhi::ObjectTypes::VK_PhysicalDevice);
+		VkPhysicalDeviceProperties properties = {};
+		VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceProperties(physicalDevice, &properties);
+		CHECK((info.Type == GraphicsDeviceType::Discrete) == (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU));
+		CHECK((info.Type == GraphicsDeviceType::Integrated) == (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU));
+		VkPhysicalDeviceMemoryProperties memoryProperties = {};
+		VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceMemoryProperties(physicalDevice, &memoryProperties);
+		const DeviceLocalMemory memory = GetDeviceLocalMemory(memoryProperties);
+		CHECK(info.LargestVideoMemoryHeap > 0);
+		CHECK(info.LargestVideoMemoryHeap == memory.LargestHeap);
+		CHECK(info.DedicatedVideoMemory == memory.Total);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The device has ray queries and clip distances exactly where the driver offers them, and says why it lacks ray queries")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const GraphicsDeviceInfo& info = gpu.GetDevice().GetInfo();
+		const bool offered = Tests::DriverOffersRayQueries(gpu);
+		MESSAGE("Ray queries offered: " << offered << ", used: " << info.SupportsRayQuery << "; clip distances: " << info.SupportsClipDistance);
+		// By what the run asked for, not by what the device says: a run with --no-ray-tracing alone may be without them.
+		CHECK(info.SupportsRayQuery == (offered && Tests::GPUContext::IsRayTracingWanted()));
+		CHECK((info.RayQueryUnavailable == "Ray tracing is switched off (--no-ray-tracing)") == !Tests::GPUContext::IsRayTracingWanted());
+		CHECK(info.RayQueryUnavailable.empty() == info.SupportsRayQuery);
+		// Buffer addresses come with the ray queries and never without: NVRHI's buffers have one only then.
+		nvrhi::BufferHandle buffer = gpu.GetNvrhiDevice()->createBuffer(nvrhi::BufferDesc().setByteSize(256).setCanHaveRawViews(true).setDebugName("AddressProbe"));
+		REQUIRE(buffer);
+		CHECK((buffer->getGpuVirtualAddress() != 0) == info.SupportsRayQuery);
+		VkPhysicalDeviceFeatures features = {};
+		VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceFeatures(gpu.GetNvrhiDevice()->getNativeObject(nvrhi::ObjectTypes::VK_PhysicalDevice), &features);
+		CHECK(info.SupportsClipDistance == (features.shaderClipDistance == VK_TRUE));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("--no-ray-tracing makes the device without ray queries and buffer addresses, and without errors")
+	{
+		// In a process of its own: a second device in this one would hand the first one's Vulkan entry points over.
+		ProcessSpecification specification;
+		specification.Executable = Tests::GetTestExecutablePath();
+		specification.Arguments = { "--strata-test-helper=create-graphics-device", "--validation", "--no-ray-tracing" };
+		specification.Output = ProcessOutputMode::CaptureSeparate;
+		const Process::RunResult result = Process::Run(specification, std::chrono::seconds(60));
+		REQUIRE_MESSAGE(result.Started, result.Error);
+		REQUIRE_FALSE(result.TimedOut);
+		INFO(result.Output);
+		INFO(result.ErrorOutput);
+		CHECK(result.ExitCode == 0);
+		CHECK(result.Output.find("Graphics device created (errors: 0)") != std::string::npos);
+		CHECK(result.Output.find("Ray queries: Ray tracing is switched off (--no-ray-tracing)") != std::string::npos);
+		CHECK(result.Output.find("Buffer addresses: no") != std::string::npos);
 	}
 
 	TEST_CASE("A second graphics device can be created and destroyed")
@@ -547,9 +609,17 @@ TEST_SUITE("GPU.Renderer")
 		ShaderLibrary& library = Renderer::GetShaderLibrary();
 		const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 		size_t created = 0;
+		size_t skipped = 0;
 		for (const EmbeddedShader& shader : EmbeddedShaders::GetAll())
 		{
 			INFO(shader.Name);
+			// What traces rays never becomes a module on a device without ray queries.
+			if (Tests::IsRayQueryShader(shader.Name) && !gpu.GetDevice().GetInfo().SupportsRayQuery)
+			{
+				MESSAGE("skipped: no ray tracing: ", shader.Name);
+				skipped++;
+				continue;
+			}
 			const bool valid = library.Get(shader.Name) != nullptr;
 			CHECK(valid);
 			if (valid)
@@ -557,7 +627,7 @@ TEST_SUITE("GPU.Renderer")
 		}
 		const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 		MESSAGE(fmt::format("{} shader modules created in {:.1f} ms (those other tests created before are cached)", created, milliseconds));
-		CHECK(created == EmbeddedShaders::GetAll().size());
+		CHECK(created + skipped == EmbeddedShaders::GetAll().size());
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

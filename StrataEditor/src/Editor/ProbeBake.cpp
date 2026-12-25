@@ -1,10 +1,13 @@
 #include "Editor/ProbeBake.h"
 
 #include <Strata/Core/Assert.h>
+#include <Strata/Core/JobSystem.h>
 #include <Strata/Math/Math.h>
 #include <Strata/Renderer/RendererComponents.h>
+#include <Strata/Renderer/SceneRenderData.h>
 #include <Strata/Renderer/Texture.h>
 #include <Strata/Scene/Components.h>
+#include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
 
 #include <glm/gtc/constants.hpp>
@@ -136,6 +139,321 @@ namespace Strata::ProbeBake
 		// A power of two keeps the scaling exact; at most 2^-30 (a billion lux is no sun).
 		const float stops = std::min(std::floor(std::log2(std::max(brightest, 1.0f))), 30.0f);
 		return std::exp2(-stops);
+	}
+
+	std::optional<std::vector<float>> UnpackRadiance(const ReadbackImage& image)
+	{
+		const size_t texels = static_cast<size_t>(c_FaceSize) * c_FaceSize;
+		if (image.Format != nvrhi::Format::RGBA16_FLOAT || image.Width != c_FaceSize || image.Height != c_FaceSize || image.Pixels.size() < texels * 8)
+			return std::nullopt;
+		std::vector<float> values(texels * 3);
+		for (size_t texel = 0; texel < texels; texel++)
+		{
+			uint16_t half[4];
+			std::memcpy(half, image.Pixels.data() + texel * sizeof(half), sizeof(half));
+			for (size_t channel = 0; channel < 3; channel++)
+				values[texel * 3 + channel] = glm::unpackHalf1x16(half[channel]);
+		}
+		return values;
+	}
+
+	std::optional<std::vector<float>> UnpackDepth(const ReadbackImage& image)
+	{
+		std::vector<float> values(static_cast<size_t>(c_FaceSize) * c_FaceSize);
+		if (image.Format != nvrhi::Format::D32 || image.Width != c_FaceSize || image.Height != c_FaceSize || image.Pixels.size() < values.size() * sizeof(float))
+			return std::nullopt;
+		std::memcpy(values.data(), image.Pixels.data(), values.size() * sizeof(float));
+		return values;
+	}
+
+	namespace
+	{
+
+		template<typename T>
+		void CopyActive(Scene& from, Scene& to)
+		{
+			std::vector<entt::entity> entities;
+			for (auto [entity, component, world] : from.GetRegistry().view<T, WorldTransformComponent>().each())
+			{
+				if (world.ActiveInHierarchy)
+					entities.push_back(entity);
+			}
+			// Views run from the newest component to the oldest: made from the last to the first, the copies come in the same
+			// order, and of several the same one applies.
+			for (auto it = entities.rbegin(); it != entities.rend(); ++it)
+			{
+				const Entity source(*it, &from);
+				Entity copy = to.CreateEntity(source.GetName());
+				copy.AddComponent<T>(source.GetComponent<T>());
+				to.SetWorldTransform(copy, from.GetWorldTransform(source));
+			}
+		}
+
+	}
+
+	Ref<Scene> CreateSkyScene(Scene& scene)
+	{
+		Ref<Scene> sky = CreateRef<Scene>("Sky");
+		CopyActive<SkyLightComponent>(scene, *sky);
+		CopyActive<DirectionalLightComponent>(scene, *sky);
+		CopyActive<HeightFogComponent>(scene, *sky);
+		// Nothing casts a shadow there.
+		for (const entt::entity light : sky->GetRegistry().view<DirectionalLightComponent>())
+			sky->GetRegistry().patch<DirectionalLightComponent>(light, [](DirectionalLightComponent& component) { component.CastShadows = false; });
+		sky->UpdateWorldTransforms();
+		return sky;
+	}
+
+	std::optional<ReflectionProbeBox> GetRoomBox(Scene& scene, Entity probe)
+	{
+		const ReflectionProbeComponent& component = probe.GetComponent<ReflectionProbeComponent>();
+		if (!component.Room || !component.BoxProjection)
+			return std::nullopt;
+		return ReflectionProbeBox::Create(component, scene.GetWorldTransform(probe));
+	}
+
+	bool IsLitByMiddle(const ReflectionProbeComponent& probe)
+	{
+		return probe.BoxProjection && probe.Capture.IsValid() && !probe.RoomLight.IsValid();
+	}
+
+	bool LacksRoomLight(const ReflectionProbeComponent& probe)
+	{
+		return probe.Room && IsLitByMiddle(probe);
+	}
+
+	namespace
+	{
+
+		// The views reduced to patches: 2.8 degrees across, finer than a window seen from a room's middle.
+		constexpr uint32_t c_PatchesAcross = 32;
+		constexpr uint32_t c_PatchTexels = c_FaceSize / c_PatchesAcross;
+		// How much of the light from above open ground sends back up (grass and soil 0.1 to 0.25). The sky's own lower half stands
+		// for the ground through an opening, but an atmosphere's shows none.
+		constexpr float c_OpenGroundAlbedo = 0.2f;
+
+		// A patch of a view, where it lies on the box (in the box's frame, from its center).
+		struct RoomPatch
+		{
+			glm::vec3 OnBox = glm::vec3(0.0f);
+			int Axis = 0;            // The box's face: across this axis
+			float Side = 1.0f;       // and on this side
+			float Area = 0.0f;       // Square meters of the face
+			glm::vec3 Radiance = glm::vec3(0.0f); // What it sends every way
+			glm::vec3 Opening = glm::vec3(0.0f);  // How much of the sky it lets through
+			bool Open = false;
+		};
+
+		size_t GetPatchIndex(uint32_t face, uint32_t x, uint32_t y)
+		{
+			return (static_cast<size_t>(face) * c_PatchesAcross + y) * c_PatchesAcross + x;
+		}
+
+		// A face's direction through a point of its view in NDC, unnormalized (AssembleEquirect's bases).
+		glm::vec3 GetFaceDirection(uint32_t face, float ndcX, float ndcY)
+		{
+			const glm::vec3 forward = c_Faces[face].Forward;
+			const glm::vec3 right = glm::cross(forward, c_Faces[face].Up);
+			return forward + right * ndcX + glm::cross(right, forward) * ndcY;
+		}
+
+		// The sky in every direction: a value a patch (GetPatchIndex).
+		glm::vec3 LookUpSky(const std::vector<glm::vec3>& sky, const glm::vec3& direction)
+		{
+			const uint32_t face = SelectFace(direction);
+			const glm::vec3 forward = c_Faces[face].Forward;
+			const glm::vec3 right = glm::cross(forward, c_Faces[face].Up);
+			const float depth = glm::dot(direction, forward);
+			const float x = (glm::dot(direction, right) / depth * 0.5f + 0.5f) * static_cast<float>(c_PatchesAcross);
+			const float y = (0.5f - glm::dot(direction, glm::cross(right, forward)) / depth * 0.5f) * static_cast<float>(c_PatchesAcross);
+			constexpr float c_Last = static_cast<float>(c_PatchesAcross - 1);
+			return sky[GetPatchIndex(face, static_cast<uint32_t>(std::clamp(x, 0.0f, c_Last)), static_cast<uint32_t>(std::clamp(y, 0.0f, c_Last)))];
+		}
+
+		// The irradiance over pi at a point of the box's frame, for the six directions along its axes (+X, -X, +Y, -Y, +Z, -Z). Each
+		// sum is divided by the patches' own, so a room of one brightness gives itself exactly.
+		std::array<glm::vec3, RenderData::c_RoomLightAxes> GatherRoomLight(const std::vector<RoomPatch>& patches, const std::vector<glm::vec3>& sky,
+			const glm::mat3& boxToWorld, const glm::vec3& point)
+		{
+			std::array<glm::vec3, RenderData::c_RoomLightAxes> light {};
+			std::array<float, RenderData::c_RoomLightAxes> weights {};
+			for (const RoomPatch& patch : patches)
+			{
+				const glm::vec3 toPatch = patch.OnBox - point;
+				const float squared = std::max(glm::dot(toPatch, toPatch), 1e-8f);
+				const glm::vec3 direction = toPatch / std::sqrt(squared);
+				// The solid angle it covers from here: its area, seen at its slant.
+				const float solidAngle = patch.Area * std::max(direction[patch.Axis] * patch.Side, 0.0f) / squared;
+				glm::vec3 radiance = patch.Radiance;
+				if (patch.Open)
+					radiance += patch.Opening * LookUpSky(sky, boxToWorld * direction);
+				for (int axis = 0; axis < 3; axis++)
+				{
+					const size_t side = static_cast<size_t>(axis) * 2 + (direction[axis] < 0.0f ? 1 : 0);
+					const float weight = std::abs(direction[axis]) * solidAngle;
+					light[side] += radiance * weight;
+					weights[side] += weight;
+				}
+			}
+			for (size_t side = 0; side < light.size(); side++)
+				light[side] /= std::max(weights[side], 1e-6f);
+			return light;
+		}
+
+		glm::vec3 SanitizeRadiance(const glm::vec3& radiance)
+		{
+			// A texel that is not finite (it never should be) counts as black, as in the summary.
+			return glm::all(glm::greaterThanEqual(radiance, glm::vec3(0.0f))) && std::isfinite(radiance.x + radiance.y + radiance.z) ? radiance : glm::vec3(0.0f);
+		}
+
+	}
+
+	std::vector<float> ComputeRoomLight(const RoomViews& views, const ReflectionProbeBox& box, float scale)
+	{
+		const auto readTexel = [](const std::vector<float>& face, size_t texel)
+		{
+			return SanitizeRadiance(glm::vec3(face[texel * 3], face[texel * 3 + 1], face[texel * 3 + 2]));
+		};
+		for (uint32_t face = 0; face < 6; face++)
+		{
+			constexpr size_t c_Texels = static_cast<size_t>(c_FaceSize) * c_FaceSize;
+			ST_CORE_VERIFY(views.Radiance[face].size() == c_Texels * 3 && views.Depth[face].size() == c_Texels && views.Sky[face].size() == c_Texels * 3,
+				"A view of the room does not hold {} texels", c_Texels);
+		}
+		const glm::mat3 boxToWorld(box.Axes[0], box.Axes[1], box.Axes[2]);
+		std::vector<RoomPatch> patches(static_cast<size_t>(6) * c_PatchesAcross * c_PatchesAcross);
+		std::vector<glm::vec3> sky(patches.size(), glm::vec3(0.0f));
+		glm::vec3 skyLight(0.0f); // On open ground: its irradiance from the sky's upper half, over pi
+		for (uint32_t face = 0; face < 6; face++)
+		{
+			for (uint32_t y = 0; y < c_PatchesAcross; y++)
+			{
+				for (uint32_t x = 0; x < c_PatchesAcross; x++)
+				{
+					constexpr float c_BlockTexels = static_cast<float>(c_PatchTexels * c_PatchTexels);
+					const size_t index = GetPatchIndex(face, x, y);
+					RoomPatch& patch = patches[index];
+					glm::vec3 opening(0.0f);
+					float open = 0.0f; // The share of its texels that show the sky
+					for (uint32_t row = 0; row < c_PatchTexels; row++)
+					{
+						for (uint32_t column = 0; column < c_PatchTexels; column++)
+						{
+							const size_t texel = (static_cast<size_t>(y) * c_PatchTexels + row) * c_FaceSize + static_cast<size_t>(x) * c_PatchTexels + column;
+							const glm::vec3 radiance = readTexel(views.Radiance[face], texel) * (scale / c_BlockTexels);
+							sky[index] += readTexel(views.Sky[face], texel) * (scale / c_BlockTexels);
+							if (views.Depth[face][texel] > 0.0f)
+								patch.Radiance += radiance;
+							else
+							{
+								patch.Open = true;
+								open += 1.0f / c_BlockTexels;
+								opening += radiance;
+							}
+						}
+					}
+					// What the views show of the sky, as a share of the sky itself (where that is black, all the texels that show it).
+					for (int channel = 0; channel < 3; channel++)
+						patch.Opening[channel] = sky[index][channel] > 0.0f ? std::min(opening[channel] / sky[index][channel], 1.0f) : open;
+					const float ndcX = (static_cast<float>(x) + 0.5f) / static_cast<float>(c_PatchesAcross) * 2.0f - 1.0f;
+					const float ndcY = 1.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(c_PatchesAcross) * 2.0f;
+					const glm::vec3 toPatch = GetFaceDirection(face, ndcX, ndcY);
+					const float distance = glm::length(toPatch);
+					const float solidAngle = 4.0f / static_cast<float>(c_PatchesAcross * c_PatchesAcross) / (distance * distance * distance);
+					const glm::vec3 world = toPatch / distance;
+					if (world.y > 0.0f)
+						skyLight += sky[index] * (world.y * solidAngle / glm::pi<float>());
+					// Where it leaves the box, and its area there.
+					const glm::vec3 direction = world * boxToWorld; // The transpose of the box's axes: into its frame
+					const glm::vec3 reach = box.Extents / glm::max(glm::abs(direction), glm::vec3(1e-6f));
+					patch.Axis = reach.x <= reach.y && reach.x <= reach.z ? 0 : reach.y <= reach.z ? 1 : 2;
+					patch.Side = direction[patch.Axis] < 0.0f ? -1.0f : 1.0f;
+					patch.OnBox = direction * reach[patch.Axis];
+					patch.Area = solidAngle * reach[patch.Axis] * reach[patch.Axis] / std::max(std::abs(direction[patch.Axis]), 1e-6f);
+				}
+			}
+		}
+		for (uint32_t face = 0; face < 6; face++)
+		{
+			for (uint32_t y = 0; y < c_PatchesAcross; y++)
+			{
+				for (uint32_t x = 0; x < c_PatchesAcross; x++)
+				{
+					const float ndcX = (static_cast<float>(x) + 0.5f) / static_cast<float>(c_PatchesAcross) * 2.0f - 1.0f;
+					const float ndcY = 1.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(c_PatchesAcross) * 2.0f;
+					glm::vec3& below = sky[GetPatchIndex(face, x, y)];
+					if (GetFaceDirection(face, ndcX, ndcY).y < 0.0f)
+						below = glm::max(below, c_OpenGroundAlbedo * skyLight);
+				}
+			}
+		}
+
+		const glm::uvec3 grid = RenderData::c_RoomLightGrid;
+		std::vector<float> image(static_cast<size_t>(RenderData::c_RoomLightWidth) * RenderData::c_RoomLightHeight * 3);
+		const auto write = [&](const glm::uvec3& cell, const std::array<glm::vec3, RenderData::c_RoomLightAxes>& light)
+		{
+			for (uint32_t side = 0; side < RenderData::c_RoomLightAxes; side++)
+			{
+				const size_t texel = (static_cast<size_t>(cell.z) * grid.y + cell.y) * RenderData::c_RoomLightWidth + side * grid.x + cell.x;
+				for (int channel = 0; channel < 3; channel++)
+					image[texel * 3 + static_cast<size_t>(channel)] = light[side][channel];
+			}
+		};
+		// The layers side by side on the workers; below the frame's work, which goes on meanwhile.
+		JobSystem::ParallelFor(grid.z, 1, [&](uint32_t begin, uint32_t end)
+		{
+			for (uint32_t z = begin; z < end; z++)
+			{
+				for (uint32_t y = 0; y < grid.y; y++)
+				{
+					for (uint32_t x = 0; x < grid.x; x++)
+					{
+						const glm::uvec3 cell(x, y, z);
+						const glm::vec3 point = ((glm::vec3(cell) + 0.5f) / glm::vec3(grid) * 2.0f - 1.0f) * box.Extents;
+						write(cell, GatherRoomLight(patches, sky, boxToWorld, point));
+					}
+				}
+			}
+		}, JobPriority::Low);
+		const std::array<glm::vec3, RenderData::c_RoomLightAxes> center = GatherRoomLight(patches, sky, boxToWorld, glm::vec3(0.0f));
+		for (uint32_t y = 0; y < grid.y; y++)
+		{
+			for (uint32_t x = 0; x < grid.x; x++)
+				write(glm::uvec3(x, y, grid.z), center);
+		}
+		return image;
+	}
+
+	Ref<Texture> CreateMemoryRoomLight(const std::vector<float>& image, std::string* outError)
+	{
+		const size_t texels = static_cast<size_t>(RenderData::c_RoomLightWidth) * RenderData::c_RoomLightHeight;
+		if (image.size() != texels * 3)
+		{
+			if (outError)
+				*outError = fmt::format("the image holds {} values, not a room light's {}", image.size(), texels * 3);
+			return nullptr;
+		}
+		TextureMip level;
+		level.Width = RenderData::c_RoomLightWidth;
+		level.Height = RenderData::c_RoomLightHeight;
+		level.Data.resize(texels * 4 * sizeof(uint16_t));
+		for (size_t texel = 0; texel < texels; texel++)
+		{
+			constexpr float c_MaxHalf = 65504.0f;
+			uint16_t half[4];
+			for (size_t channel = 0; channel < 3; channel++)
+				half[channel] = glm::packHalf1x16(std::min(image[texel * 3 + channel], c_MaxHalf));
+			half[3] = glm::packHalf1x16(1.0f);
+			std::memcpy(level.Data.data() + texel * sizeof(half), half, sizeof(half));
+		}
+		TextureSpecification specification;
+		specification.Format = TextureFormat::RGBA16F;
+		specification.Filter = TextureFilter::Linear;
+		specification.Wrap = TextureWrap::Clamp;
+		specification.DebugName = "ProbeBake.RoomLight";
+		std::vector<TextureMip> levels;
+		levels.push_back(std::move(level));
+		return Texture::Create(specification, std::move(levels), outError);
 	}
 
 	std::vector<float> SummarizeLuminance(const std::vector<float>& image)

@@ -12,6 +12,9 @@ explains how the engine does it.
   ([Settings.md](Settings.md#project-settings)), and there the game's **Title**, **Version** and **Icon** if you like.
 - Let the scripts **build**: the export takes the script module the editor runs, and refuses while a build runs or when
   the module changed since it was loaded.
+- **Players may see less than the editor shows you**: while the project's Graphics Quality is High, the default, the game
+  starts each player with what suits their graphics card, and most of them without global illumination. See
+  [What a player starts with](Graphics.md#what-a-player-starts-with), also for how to look at it yourself.
 
 ## The Export Game dialog
 
@@ -67,6 +70,7 @@ Options on the command line, for players and for testing (`MyGame --help` lists 
 | `--windowed` | a window even when the game asks for fullscreen |
 | `--resolution 1920x1080` | a window of exactly these pixels |
 | `--quality low` (`medium`, `high`, `ultra`) | draws at that Graphics Quality preset for this run ([Graphics.md](Graphics.md)) |
+| `--no-ray-tracing` | draws as on a graphics card without ray tracing, to compare or to rule it out |
 | `--headless` | runs without a window or graphics, 60 frames a second, as a server would; it plays no sound |
 | `--frames 600`, `--seconds 10` | stops after that many frames, or seconds of game time |
 | `--screenshot shot.png` | with `--frames` or `--seconds`: saves the last frame |

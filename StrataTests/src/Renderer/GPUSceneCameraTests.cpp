@@ -777,7 +777,10 @@ TEST_SUITE("GPU.SceneRenderer.Camera")
 		const ReadbackImage vignetted = RenderToImage(renderer, field.SceneData, field.Camera);
 		const SceneCamera perspective = LookAt(glm::vec3(0.0f, 0.0f, 2.0f), glm::vec3(0.0f), static_cast<float>(c_Width) / static_cast<float>(c_Height));
 		const glm::vec2 tangents = SceneRenderer::GetVignetteTangents(perspective, { c_Width, c_Height });
-		CHECK(SceneRenderer::GetVignetteTangents(field.Camera, { c_Width, c_Height }) == tangents);
+		// Computed in two ways, whose floats may differ in their last bits by compiler.
+		const glm::vec2 orthographicTangents = SceneRenderer::GetVignetteTangents(field.Camera, { c_Width, c_Height });
+		CHECK(orthographicTangents.x == doctest::Approx(tangents.x).epsilon(1e-6));
+		CHECK(orthographicTangents.y == doctest::Approx(tangents.y).epsilon(1e-6));
 		for (const glm::uvec2& pixel : { glm::uvec2(0, 0), glm::uvec2(0, c_Height / 2) })
 		{
 			CAPTURE(pixel);

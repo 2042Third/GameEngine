@@ -89,6 +89,7 @@ namespace
 		probe.BoxProjection = false;
 		probe.Intensity = 1.5f;
 		probe.Priority = -3;
+		probe.Room = true;
 		DecalComponent& decal = lights.AddComponent<DecalComponent>();
 		decal.Material = UUID(97);
 		decal.Size = glm::vec3(2.0f, 0.25f, 3.0f);
@@ -271,6 +272,7 @@ TEST_SUITE("Scene.Serialization")
 		CHECK_FALSE(probe.BoxProjection);
 		CHECK(probe.Intensity == doctest::Approx(1.5f));
 		CHECK(probe.Priority == -3);
+		CHECK(probe.Room);
 		const DecalComponent& decal = loaded.FindEntityByName("Lights").GetComponent<DecalComponent>();
 		CHECK(decal.Material == UUID(97));
 		CHECK(decal.Size == glm::vec3(2.0f, 0.25f, 3.0f));
@@ -901,6 +903,7 @@ TEST_SUITE("Scene.Serialization")
 		CHECK(loaded.BoxProjection);
 		CHECK(loaded.Intensity == 1.0f);
 		CHECK(loaded.Priority == 0);
+		CHECK_FALSE(loaded.Room); // A scene from before rooms keeps its picture
 		// Out of range: clamped, as every ranged property is.
 		loaded = load({ { "Extents", { 0, -1, 2 } }, { "BlendDistance", -2 }, { "Intensity", -1 }, { "Priority", 5000 } }, warnings);
 		CHECK(warnings.empty());

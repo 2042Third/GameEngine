@@ -561,6 +561,11 @@ namespace Strata
 			std::string Path; // Relative to the asset directory, '/' separators
 			const AssetImporter* Importer = nullptr;
 			nlohmann::json Settings = nlohmann::json::object();
+			// Of importers that keep part numbers, as the import applied last left them: the lists in use (null: none), a hash of them, and
+			// what the .meta has: the same, or what it had when it could not be written (nothing: it could not be read either).
+			nlohmann::json PartNumbers;
+			uint64_t PartNumbersHash = 0;
+			std::optional<nlohmann::json> MetaPartNumbers = nlohmann::json();
 			AssetImportInfo Import;
 			uint64_t SourceSize = 0; // File state the cached import (or registration) corresponds to
 			int64_t SourceTime = 0;
@@ -594,6 +599,9 @@ namespace Strata
 			const AssetImporter* Importer = nullptr;
 			nlohmann::json Settings;
 			bool Force = false; // Import even when the cached import is current (a requested re-import)
+			// A forced import that is no answer to what the last one said: that one could not be kept after all, or this one replaces one
+			// that was asked for.
+			bool Retried = false;
 			Ref<std::atomic<bool>> StoredUnapplied; // The source's (SourceAsset); null for a scan's, which nothing loaded yet
 		};
 
@@ -607,6 +615,8 @@ namespace Strata
 			std::vector<std::string> Warnings;
 			std::vector<std::string> CompanionWarnings; // See ImportResult
 			nlohmann::json CompanionDetails = nlohmann::json::object();
+			nlohmann::json PartNumbers; // In use from now on (see ImportResult), and what the .meta has now (see SourceAsset)
+			std::optional<nlohmann::json> MetaPartNumbers = nlohmann::json();
 			std::vector<ImportedSubAsset> SubAssets; // Data already written to the cache (Data is empty); with references and bounds
 			std::vector<std::string> Dependencies;   // Relative paths
 			std::vector<AssetHandle> References;     // What the asset itself references (see AssetDependencies)
@@ -661,8 +671,9 @@ namespace Strata
 		void RemoveCacheFilesLater(AssetHandle source, std::vector<AssetHandle> handles);
 		// Queues an import as a background job (JobPriority::Background; hot reload); with force, also when the cached import is
 		// current. An import of the source that is queued or running read an earlier state: it is cancelled (StopImport) and
-		// this one replaces it, forced if either is. Does nothing once the manager is closed.
-		void QueueImport(AssetHandle handle, bool force = false);
+		// this one replaces it, forced if either is. `retried`: it only does over what was stopped (ImportRequest::Retried). Does
+		// nothing once the manager is closed.
+		void QueueImport(AssetHandle handle, bool force = false, bool retried = false);
 		// Submits the job QueueImport made the source's ImportJob.
 		void SubmitImport(const Ref<BackgroundJob>& job, const ImportRequest& request);
 		// Cancels the source's background import, without waiting for it, and forgets it: a queued one never starts, a running

@@ -37,7 +37,7 @@ namespace Strata
 	}
 
 	GeometryPool::GeometryPool(nvrhi::IDevice* device, const Specification& specification)
-		: m_Device(device)
+		: m_Device(device), m_AccelerationStructures(specification.AccelerationStructures)
 	{
 		m_Arenas[static_cast<size_t>(GeometryArena::Skinned)].Skinned = true;
 		const std::array<uint32_t, c_GeometryArenaCount> vertices = { RoundUp(specification.StaticVertices, c_VertexGranularity),
@@ -73,7 +73,7 @@ namespace Strata
 		return c_PositionStride + c_AttributeStride + (arena.Skinned ? c_SkinStride : 0);
 	}
 
-	nvrhi::BufferHandle GeometryPool::CreateBuffer(uint64_t bytes, const char* name, bool vertex) const
+	nvrhi::BufferHandle GeometryPool::CreateBuffer(uint64_t bytes, const char* name, bool vertex, bool traced) const
 	{
 		nvrhi::BufferDesc desc;
 		desc.byteSize = std::max<uint64_t>(bytes, 4);
@@ -82,6 +82,7 @@ namespace Strata
 		desc.isIndexBuffer = !vertex;
 		// Also read by shaders (GPU culling reads the pool's tables and, later, the geometry).
 		desc.canHaveRawViews = true;
+		desc.isAccelStructBuildInput = traced && m_AccelerationStructures;
 		desc.initialState = vertex ? nvrhi::ResourceStates::VertexBuffer : nvrhi::ResourceStates::IndexBuffer;
 		desc.keepInitialState = true;
 		return m_Device->createBuffer(desc);
@@ -110,9 +111,11 @@ namespace Strata
 	bool GeometryPool::CreateArenaBuffers(VertexArena& arena, uint32_t vertices, nvrhi::ICommandList* copyFrom)
 	{
 		const uint64_t count = vertices;
-		nvrhi::BufferHandle positions = CreateBuffer(count * c_PositionStride, arena.Skinned ? "GeometryPool.SkinnedPositions" : "GeometryPool.Positions", true);
-		nvrhi::BufferHandle attributes = CreateBuffer(count * c_AttributeStride, arena.Skinned ? "GeometryPool.SkinnedAttributes" : "GeometryPool.Attributes", true);
-		nvrhi::BufferHandle skin = arena.Skinned ? CreateBuffer(count * c_SkinStride, "GeometryPool.Skin", true) : nullptr;
+		nvrhi::BufferHandle positions = CreateBuffer(count * c_PositionStride, arena.Skinned ? "GeometryPool.SkinnedPositions" : "GeometryPool.Positions", true,
+			!arena.Skinned);
+		nvrhi::BufferHandle attributes = CreateBuffer(count * c_AttributeStride, arena.Skinned ? "GeometryPool.SkinnedAttributes" : "GeometryPool.Attributes", true,
+			false);
+		nvrhi::BufferHandle skin = arena.Skinned ? CreateBuffer(count * c_SkinStride, "GeometryPool.Skin", true, false) : nullptr;
 		if (!positions || !attributes || (arena.Skinned && !skin))
 		{
 			ST_CORE_ERROR("GeometryPool: failed to create vertex buffers of {} vertices", vertices);
@@ -135,7 +138,7 @@ namespace Strata
 
 	bool GeometryPool::CreateIndexBuffer(uint32_t indices, nvrhi::ICommandList* copyFrom)
 	{
-		nvrhi::BufferHandle buffer = CreateBuffer(static_cast<uint64_t>(indices) * c_IndexStride, "GeometryPool.Indices", false);
+		nvrhi::BufferHandle buffer = CreateBuffer(static_cast<uint64_t>(indices) * c_IndexStride, "GeometryPool.Indices", false, true);
 		if (!buffer)
 		{
 			ST_CORE_ERROR("GeometryPool: failed to create an index buffer of {} indices", indices);
@@ -146,6 +149,20 @@ namespace Strata
 			copyFrom->copyBuffer(buffer, 0, m_Indices.Buffer, 0, keep * c_IndexStride);
 		m_Indices.Buffer = std::move(buffer);
 		return true;
+	}
+
+	bool GeometryPool::HasRoomFor(GeometryArena arena, uint32_t vertices, uint32_t indices)
+	{
+		const RangeAllocator& vertexRanges = m_Arenas[static_cast<size_t>(arena)].Allocator;
+		const auto fits = [&]()
+		{
+			return vertexRanges.GetLargestFree() >= RoundUp(vertices, c_VertexGranularity)
+				&& m_Indices.Allocator.GetLargestFree() >= RoundUp(indices, c_IndexGranularity);
+		};
+		if (fits())
+			return true;
+		CollectFrees();
+		return fits();
 	}
 
 	GeometryPool::AllocateResult GeometryPool::Allocate(GeometryArena arena, uint32_t vertices, uint32_t indices, uint64_t uploadBatch)

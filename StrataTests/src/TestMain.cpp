@@ -12,6 +12,7 @@
 #include "Perf/WorldFixture.h"
 #include "Reflection/ComponentSchema.h"
 #include "Renderer/GPUTestUtils.h"
+#include "Renderer/RayTracingPicture.h"
 #include "Runtime/PerfLogReader.h"
 #include "Strata/Asset/AssetImporter.h"
 #include "Strata/Core/Application.h"
@@ -58,6 +59,7 @@
 	#include "Editor/WorldSaveMeasurement.h"
 #endif
 
+#include <nvrhi/nvrhi.h>
 #include <stb_image.h>
 
 #include <algorithm>
@@ -267,6 +269,11 @@ static std::string CheckOwnModuleCopy(const Strata::ScriptEngine& engine, const 
 	return {};
 }
 
+static bool HasArgument(int argc, char** argv, std::string_view argument)
+{
+	return std::any_of(argv + 1, argv + argc, [argument](const char* value) { return argument == value; });
+}
+
 static int RunHelperMode(std::string_view mode, int argc, char** argv)
 {
 	if (mode == "write-component-schema" && argc > 2)
@@ -353,17 +360,26 @@ static int RunHelperMode(std::string_view mode, int argc, char** argv)
 	}
 	if (mode == "create-graphics-device")
 	{
-		// [--validation]: creates a headless graphics device as the GPU tests' does, with or without validation, and says
-		// whether it could and with how many errors.
+		// [--validation] [--no-ray-tracing]: creates a headless graphics device as the GPU tests' does, with or without
+		// validation and ray queries, and says whether it could, whether its buffers have addresses, with how many errors, and
+		// whether it has ray queries (or why not).
 		Strata::GraphicsDeviceSpecification specification;
 		specification.ApplicationName = "StrataTests.Helper";
 		specification.Headless = true;
-		specification.EnableValidation = argc > 2 && std::string_view(argv[2]) == "--validation";
+		specification.EnableValidation = HasArgument(argc, argv, "--validation");
+		specification.RayTracing = !HasArgument(argc, argv, "--no-ray-tracing");
 		const Strata::Scope<Strata::GraphicsDevice> device = Strata::GraphicsDevice::Create(specification);
 		if (device)
-			std::printf("Graphics device created (errors: %u)\n", device->GetErrorCount());
+		{
+			const nvrhi::BufferHandle buffer = device->GetDevice()->createBuffer(nvrhi::BufferDesc().setByteSize(256).setCanHaveRawViews(true).setDebugName("AddressProbe"));
+			std::printf("Buffer addresses: %s\nGraphics device created (errors: %u)\nRay queries: %s\n",
+				!buffer ? "no buffer" : buffer->getGpuVirtualAddress() != 0 ? "yes" : "no", device->GetErrorCount(),
+				device->GetInfo().SupportsRayQuery ? "yes" : device->GetInfo().RayQueryUnavailable.c_str());
+		}
 		else
+		{
 			std::printf("No graphics device\n");
+		}
 		std::fflush(stdout);
 		return device ? 0 : 1;
 	}
@@ -850,6 +866,11 @@ static int RunHelperMode(std::string_view mode, int argc, char** argv)
 		return Strata::Tests::RunPhysicsSettleProcess(argc, argv);
 	}
 #endif
+	if (mode == "draw-picture")
+	{
+		// <file> [--no-ray-tracing]: draws a small scene and writes its pixels (Renderer/RayTracingPicture.h).
+		return Strata::Tests::RunDrawPictureProcess(argc, argv);
+	}
 	if (mode == "local-shadows-memory")
 	{
 		// <result file>: renders a TAA scene of 100,000 cubes under 16 shadowed point lights and writes the process's peak
@@ -1572,6 +1593,10 @@ int main(int argc, char** argv)
 	Strata::Platform::SetEnvVar("STRATA_SCRIPT_BUILDS_DIR", Strata::FileSystem::ToUTF8(runtimeDirectory / "ScriptBuilds"));
 	// No editor here finds the Blender that is installed, which would run it.
 	Strata::Platform::SetEnvVar("STRATA_BLENDER_PLACES", Strata::FileSystem::ToUTF8(runtimeDirectory / "NoBlender"));
+
+	// The GPU tests as on a graphics card without ray tracing (doctest ignores arguments it does not know).
+	if (HasArgument(argc, argv, "--no-ray-tracing"))
+		Strata::Tests::GPUContext::SetRayTracing(false);
 
 	doctest::Context context(argc, argv);
 	const int result = context.run();

@@ -132,21 +132,29 @@ namespace Strata
 		return model.IsReady();
 	}
 
-	void BlenderBridge::FindLostClips(EditorContext& context, Model& model)
+	std::optional<std::map<std::string, std::string>> BlenderBridge::GetImportedClips(const EditorAssetManager& assets, AssetHandle model)
 	{
-		if (!model.Loaded)
-			return; // Looked at again then: the state holds what was lost before
-		const EditorAssetManager& assets = *context.GetAssetManager();
-		std::map<std::string, std::string> clips;
-		const AssetImportInfo info = assets.GetImportInfo(model.Handle);
+		const AssetImportInfo info = assets.GetImportInfo(model);
 		if (!info.Imported || !info.Error.empty())
-			return;
+			return std::nullopt;
+		std::map<std::string, std::string> clips;
 		for (AssetHandle subAsset : info.SubAssets)
 		{
 			const std::optional<AssetMetadata> metadata = assets.GetMetadata(subAsset);
 			if (metadata && metadata->Type == AssetType::AnimationClip && metadata->SubAssetKey.starts_with(ModelClipFile::c_SubAssetPrefix))
 				clips.emplace(metadata->SubAssetKey.substr(ModelClipFile::c_SubAssetPrefix.size()), metadata->Name);
 		}
+		return clips;
+	}
+
+	void BlenderBridge::FindLostClips(EditorContext& context, Model& model)
+	{
+		if (!model.Loaded)
+			return; // Looked at again then: the state holds what was lost before
+		std::optional<std::map<std::string, std::string>> found = GetImportedClips(*context.GetAssetManager(), model.Handle);
+		if (!found)
+			return;
+		std::map<std::string, std::string>& clips = *found;
 		const auto findUsers = [&](const std::string& key) { return AssetReferences::Find(context, { GetClipHandle(model.Handle, key) }, { model.Handle }); };
 		const size_t known = std::erase_if(model.State.Lost, [&](const auto& entry) { return clips.contains(entry.first) || findUsers(entry.first).empty(); });
 		std::vector<std::string> lost;

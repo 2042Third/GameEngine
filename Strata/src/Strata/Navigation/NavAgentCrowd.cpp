@@ -608,11 +608,6 @@ namespace Strata
 		}
 	}
 
-	bool NavAgentCrowd::HasWork(Scene& scene) const
-	{
-		return !m_Agents.empty() || !scene.GetRegistry().view<NavAgentComponent>().empty();
-	}
-
 	void NavAgentCrowd::Step(Scene& scene, const Ref<const NavMeshQuery>& navMesh, uint64_t generation, float timestep)
 	{
 		SyncAgents(scene);

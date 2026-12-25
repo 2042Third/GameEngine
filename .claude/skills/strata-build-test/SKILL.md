@@ -32,8 +32,9 @@ cmake --build --preset windows-debug --target StrataTests   # just the tests
   worktree's copy, so that all callers follow one fair queue:
   `python -I <main checkout>/Tools/PerfLock.py --kind build --label <who> --wait 240 --limit 360 -- cmake --build ...`
   and `python -I <main checkout>/Tools/PerfLock.py --label <who> --wait 120 --limit <minutes> -- ctest ...` (waits longer
-  than the hour after which a normal ticket is promoted); `--status` shows both queues (Docs/DeveloperGuide.md, "Perf
-  tests").
+  than the hour after which a normal ticket is promoted); `--status` shows both queues. A build there runs below the
+  normal CPU priority, so that whoever uses the machine meanwhile is not disturbed (`--normal-cpu-priority` turns that
+  off) (Docs/DeveloperGuide.md, "Perf tests").
 - Warnings are errors (`/W4 /WX`, `-Wall -Wextra -Werror`). Fix them; never silence them locally.
 - Targets build with precompiled headers (`stpch.h`, `StrataEditor/src/EditorPch.h`, `StrataTests/src/TestsPch.h`),
   which hide a missing include: `python3 Tools/CompatLint.py --changed-since <base>` compiles without them, and so does a
@@ -187,7 +188,7 @@ ctest --preset macos-debug -LE perf
   runs on `StrataTests/Editor/SampleProject.cmake`, which also fails on warnings its `ALLOWED_MESSAGES` do not list:
   `StrataEditor.Tetris`, `.PhysicsPlayground`, `.OpenWorld` and `.ThirdPerson`; their exported games' windowed checks
   `StrataRuntime.<Sample>Windowed*` and `StrataEditor.OpenWorldRender` are `gpu` tests on their exports, and
-  `StrataTests.PerfGPU.Samples` measures the Open World tour's provisional metrics in Release) and `StrataEditor.Install` (installs the build into a fresh prefix, as a
+  `StrataTests.PerfGPU.Samples` measures the Open World's and the showcase's tours and the First Person Kit's demo in Release) and `StrataEditor.Install` (installs the build into a fresh prefix, as a
   release archive holds it, and makes, builds, plays and exports a game with the installed editor alone,
   `StrataTests/Editor/InstallEndToEnd.cmake`); `-LE package` skips them on machines without a toolchain. Packaging and
   releases: Docs/DeveloperGuide.md, "Packages" and "Releases".

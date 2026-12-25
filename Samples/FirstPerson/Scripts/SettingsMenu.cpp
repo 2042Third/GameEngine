@@ -17,6 +17,33 @@ namespace
 		return slash == std::string_view::npos ? action : action.substr(slash + 1);
 	}
 
+	// Where the graphics preset comes from: the player, a run's --quality, or nobody's choice yet.
+	GraphicsOptionSource GetGraphicsSource()
+	{
+		const std::optional<GraphicsOption> preset = Graphics::FindOption("Preset");
+		return preset ? preset->Source : GraphicsOptionSource::Project;
+	}
+
+	bool IsGraphicsChosen()
+	{
+		const GraphicsOptionSource source = GetGraphicsSource();
+		return source == GraphicsOptionSource::Player || source == GraphicsOptionSource::CommandLine;
+	}
+
+	// "Graphics: High, recommended for this computer".
+	std::string DescribeGraphics()
+	{
+		const std::string text = "Graphics: " + std::string(Graphics::GetPresetName(Graphics::GetPreset().value_or(QualityPreset::High)));
+		if (IsGraphicsChosen())
+			return text;
+		// In the editor, and in a game that ships a preset of its own, the project's.
+		if (GetGraphicsSource() != GraphicsOptionSource::Recommended)
+			return text + ", this game's default";
+		// Many computers get High without its global illumination, which a player who chooses High themselves then gets.
+		const bool reduced = Graphics::GetPreset() == QualityPreset::High && Graphics::Get<std::string>("GlobalIllumination") == "Off";
+		return text + (reduced ? " without global illumination" : "") + ", recommended for this computer";
+	}
+
 	Entity FindLabel(Entity button)
 	{
 		for (const Entity child : button.GetChildren())
@@ -178,10 +205,16 @@ void SettingsMenu::OnUIValueChanged(Entity widget, float value)
 		if (value == 0.0f)
 			return;
 		Graphics::SetPreset(*preset);
-		if (Graphics::Save())
-			GraphicsSaves++;
-		FirstPerson::PlayInterfaceSound(ToggleSound);
-		SetStatus("Graphics: " + std::string(Graphics::GetPresetName(*preset)));
+		SaveGraphics();
+		return;
+	}
+	if (GraphicsRecommended.IsValid() && widget == GraphicsRecommended)
+	{
+		if (value == 0.0f)
+			return;
+		// Without a choice of the player's the game draws with what suits their graphics card.
+		Graphics::Reset("Preset");
+		SaveGraphics();
 		return;
 	}
 	FirstPerson::GameSettings& settings = FirstPerson::GetSettings();
@@ -226,7 +259,7 @@ void SettingsMenu::Open(Entity returnFocus, Entity hiddenPanel)
 	if (HiddenPanel.IsValid())
 		HiddenPanel.SetActive(false);
 	Panel.SetActive(true);
-	SetStatus("Click a control to give it another key");
+	SetStatus(DescribeGraphics());
 	ShowValues();
 	if (VolumeSlider.IsValid())
 		VolumeSlider.GetUI().Focus();
@@ -265,17 +298,34 @@ void SettingsMenu::ShowValues()
 	if (InvertYToggle.IsValid())
 		InvertYToggle.GetUI().SetValue(settings.InvertY ? 1.0f : 0.0f);
 	ShowSliderValues();
-	// The preset in effect (a session's --quality included); Custom shows none of the four.
-	const std::optional<QualityPreset> preset = Graphics::GetPreset();
-	for (const Entity toggle : { GraphicsLow, GraphicsMedium, GraphicsHigh, GraphicsUltra })
-	{
-		if (toggle.IsValid())
-			toggle.GetUI().SetValue(preset && GetGraphicsPreset(toggle) == preset ? 1.0f : 0.0f);
-	}
+	ShowGraphics();
 	ShowBinding(JumpButton, FirstPerson::c_JumpAction);
 	ShowBinding(RunButton, FirstPerson::c_RunAction);
 	ShowBinding(InteractButton, FirstPerson::c_InteractAction);
 	ShowBinding(ThrowButton, FirstPerson::c_ThrowAction);
+}
+
+void SettingsMenu::ShowGraphics()
+{
+	// Recommended, or the preset chosen (a session's --quality included); Custom shows none of them.
+	const bool recommended = GraphicsRecommended.IsValid() && !IsGraphicsChosen();
+	if (GraphicsRecommended.IsValid())
+		GraphicsRecommended.GetUI().SetValue(recommended ? 1.0f : 0.0f);
+	ShowGraphicsDefault();
+	const std::optional<QualityPreset> preset = Graphics::GetPreset();
+	for (const Entity toggle : { GraphicsLow, GraphicsMedium, GraphicsHigh, GraphicsUltra })
+	{
+		if (toggle.IsValid())
+			toggle.GetUI().SetValue(!recommended && preset && GetGraphicsPreset(toggle) == preset ? 1.0f : 0.0f);
+	}
+}
+
+void SettingsMenu::ShowGraphicsDefault()
+{
+	// Only without a choice of the player's the engine says which of the two it is; until then the name stays.
+	const Entity label = GraphicsRecommended.IsValid() && !IsGraphicsChosen() ? FindLabel(GraphicsRecommended) : Entity();
+	if (label.IsValid())
+		label.GetUI().SetText(GetGraphicsSource() == GraphicsOptionSource::Recommended ? "Recommended" : "Default");
 }
 
 void SettingsMenu::ShowSliderValues()
@@ -344,6 +394,15 @@ std::optional<QualityPreset> SettingsMenu::GetGraphicsPreset(Entity widget) cons
 	return std::nullopt;
 }
 
+void SettingsMenu::SaveGraphics()
+{
+	if (Graphics::Save())
+		GraphicsSaves++;
+	FirstPerson::PlayInterfaceSound(ToggleSound);
+	ShowGraphicsDefault();
+	SetStatus(DescribeGraphics());
+}
+
 void SettingsMenu::SetStatus(const std::string& text)
 {
 	if (Status.IsValid())
@@ -360,6 +419,7 @@ void SettingsMenu::Save()
 ST_SCRIPT_CLASS(SettingsMenu)
 {
 	ST_SCRIPT_FIELD(Panel);
+	ST_SCRIPT_FIELD(GraphicsRecommended);
 	ST_SCRIPT_FIELD(GraphicsLow);
 	ST_SCRIPT_FIELD(GraphicsMedium);
 	ST_SCRIPT_FIELD(GraphicsHigh);

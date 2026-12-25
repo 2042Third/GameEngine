@@ -13,6 +13,7 @@
 #include <stb_image_write.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <mutex>
 #include <numbers>
@@ -147,6 +148,24 @@ namespace Strata::Tests
 		std::vector<LogEntry> entries = Log::GetBuffer().GetEntries(m_Start);
 		REQUIRE_MESSAGE((entries.empty() || entries.front().Sequence == m_Start + 1), "The log buffer dropped entries; raise its capacity");
 		return entries;
+	}
+
+	std::vector<std::string> FindUnexpectedMessages(std::string_view output, const std::vector<std::string_view>& allowed)
+	{
+		std::vector<std::string> messages;
+		while (!output.empty())
+		{
+			const size_t end = output.find('\n');
+			std::string_view line = output.substr(0, end);
+			output.remove_prefix(end == std::string_view::npos ? output.size() : end + 1);
+			if (line.ends_with('\r'))
+				line.remove_suffix(1);
+			const bool problem = std::ranges::any_of(std::array<std::string_view, 3> { "] [warning] ", "] [error] ", "] [critical] " },
+				[&](std::string_view level) { return line.find(level) != std::string_view::npos; });
+			if (problem && std::ranges::none_of(allowed, [&](std::string_view text) { return line.find(text) != std::string_view::npos; }))
+				messages.emplace_back(line);
+		}
+		return messages;
 	}
 
 	std::string DescribeJsonFile(const std::filesystem::path& file)

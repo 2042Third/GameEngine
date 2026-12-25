@@ -33,6 +33,7 @@ StrataCLI launch --headless --project <dir>   # existing project; no window, but
   `notifications/progress` when the call has a `progressToken`.
 
 - `--no-gpu`: no graphics device at all (any machine, CI). `--headless`: no window but rendering works.
+  `StrataEditor --no-ray-tracing` (started by hand) draws as on a graphics card without ray tracing.
   Without either, the editor opens its window (a human can watch).
 - Started by hand: `StrataEditor --no-gpu [--project <dir>]` (keep it running in the background). It serves
   automation by default; `--automation-port <n>` fixes the port (default: a free one), `--no-automation`
@@ -397,11 +398,16 @@ keeps its own sun: `lighting.extractSun {"sky"?, "light"?}` (it reads the map in
 step) turns the scene's directional light toward it, with its color and illuminance, and
 `asset.setImportSettings {"settings": {"RemoveSun": true}}` on the map paints it out of the sky (the Inspector's Sky
 section has Extract Sun for both). `lighting.bakeProbes` bakes reflection probes from the scene as it is
-(`{"untilSettled": true}`: again until the pictures settle, at most 8 bakes, only the last written; a `warning` in the
-result means eight bakes did not settle them). Every room needs a reflection probe, else
+(`{"untilSettled": true}`: again until the pictures settle, at most 12 bakes, only the last written; a `warning` in the
+result means twelve bakes did not settle them). For a probe with `Room` and `BoxProjection` on it also writes `RoomLight`
+(which part of the room gets how much light); a room with a `Capture` and no `RoomLight` was baked before 0.11: set its
+`Room` (0.10 left it off) and bake it again. Every room needs a reflection probe, else
 the sky lights it as though it stood outdoors: `lighting.addRoomProbe {"position": [x, y, z]}` (a point in the room)
 makes one fitted to the room's walls, floor and ceiling and bakes it until settled; `lighting.fitProbe {"entity"}`
-fits an existing one. An emissive
+fits an existing one. Both turn on the probe's `Room`: the sky's aerial perspective and the height fog stay outside its box,
+so set it too on a probe of a closed room you sized by hand. Rooms of older scenes that look foggy have it off:
+`lighting.keepHazeOut` turns it on for every closed room (or `{"entities": [...]}`; one undo step), then bake them again.
+An emissive
 panel (a box or plane with an emissive material) lights the room only through GI until it is made a light:
 `lighting.makeAreaLight {"entity": <id>, "side"?: "auto" | "+X" | ... | "-Z", "twoSided"?, "castShadows"?, "offset"?}`
 adds a child Rect Light on its face with its luminance and size and tags the panel `LightSurface` (one undo step;
@@ -421,12 +427,14 @@ settings and what each accepts (`importSettingsProperties`: textures `Usage`, `C
 `Filter`, `Wrap`, `GenerateMips`, `FlipVertically`, `FlipGreen` (DirectX normal maps), `RemoveSun`, `FlipbookColumns` and
 `FlipbookRows` (particle flipbooks: mips per frame); models `Scale` (baked into the model's meshes, skeleton and clips: the
 root keeps scale 1 and placed instances follow a change), `GenerateLODs`, `LODCount`, `MaxTextureSize`,
-`TextureCompression`, `TextureQuality`, `OptimizeMeshes`, `Import*`, `IncludeNodes` and `ExcludeNodes` (node names
+`TextureCompression`, `TextureQuality`, `OptimizeMeshes`, `Import*`, `KeepPartNumbers`, `IncludeNodes` and `ExcludeNodes` (node names
 separated by commas, `*` and `?` as wildcards: the parts imported or left out, with what is under them; `asset.modelNodes`
 lists a model's nodes and previews lists); audio `LoadMode`; fonts and the engine's own files have none). `asset.setImportSettings {"asset", "settings":
 {"MaxSize": 1024}}` changes them and `asset.reimport` imports again; both import in the background (the editor keeps
 running, the asset keeps its previous version until the new one is loaded) and answer when the import is done, failing
-when it failed (`"wait": false` answers at once; `asset.info` says `importing`). Unknown settings, invalid values and
+when it failed (`"wait": false` answers at once; `asset.info` says `importing`). When a model's import warns that the rest
+pose of its bones moved, `asset.reimport` of the unchanged file accepts that pose and the warning goes: only do it when the
+bones were moved on purpose, else put the original file back. Unknown settings, invalid values and
 numbers outside a setting's range (e.g. `MaxSize` above 16384) are rejected with what is accepted, never clamped.
 Textures are block-compressed by default (`"Compression": "Auto"`; the format follows `"Usage"`: `Color`, `NormalMap`,
 `Data` or `HDR`; color and multi-channel data are BC7); `"Quality": "Fast"` imports large color textures several times
@@ -589,8 +597,8 @@ strafe, `animgraph.useClip {"controller": "Animations/Hero.stanimator", "clips":
 answer; `reached: false` means a new state that needs a transition). To the sides and back a new clip replaces the one there
 (`beside: true` keeps both). A strafe also needs a script that moves the character without turning it: `script.strafe
 {controller?}` tells whether its script does and gives the lines to paste (they read the input action `Gameplay/Aim`), and
-`script.updatePlayer` gives a copy of the Third-Person sample whose player nobody changed today's one. A controller is made and changed without writing
-JSON files:
+`script.updatePlayer` gives a copy of the Third-Person sample whose player nobody changed today's one. A controller is
+made and changed without writing JSON files:
 
 ```text
 animation.createController {"path": "Animations/Hero.stanimator",
@@ -749,13 +757,16 @@ with a window, not `--no-gpu`, to include rendering). A command script can gate 
 to read its frames; `interval` is the time between frames, which shows a frame-rate cap), per stage of the main thread (self times in ms:
 `Input`, `Assets.Update`, `Assets.Finalize` (GPU uploads of arriving assets), `Scene.Load` (swapping in a scene that
 finished loading, creating sub-scenes' entities), `Scene.UI` (the game UI's input), `Scene.Scripts`, `Scene.Animation` (animators: poses, root motion,
-attachments, events), `Scene.Physics`, `Scene.Audio`, `Scene.Transforms`, `Render.Extract`, `Render.Submit`, `Render.UI` (the game UI pass), `Editor.UI`,
+attachments, events), `Scene.Physics`, `Scene.Audio`, `Scene.Transforms`, `Render.Extract`, `Render.Submit`, `Render.UI` (the game UI pass),
+`Render.RayStructures` (the ray tracing structures a frame builds), `Render.RayScene` (the scene as rays meet it, in
+frames that trace rays), `Editor.UI`,
 `Editor.Commands` (the work of the commands that ran in the frame, yours included), and `Present` outside the frame
 time: presenting, and the wait for the display's image at the back buffer's first use), with `stageSum` (at most the frame), `untimed` (the rest of each frame) and `jobs` (`workerBusyPercent`,
 `ioBusyPercent`, `backgroundBusyPercent` (imports, exports), `running`, `queued`): `{"expect": {"/stages/Scene.Scripts/p95Ms": {"max": 2}}}` gates one stage.
 
 **Render statistics and GPU time**: `editor.perf` also has `gpu` (`frames` with GPU times, `latencyFrames`: they arrive
-2-3 frames late, `busy`, `stages` per GPU stage: `GPU.Uploads`, `GPU.Setup`, `GPU.Aerial` (the atmosphere's aerial
+2-3 frames late, `busy`, `stages` per GPU stage: `GPU.Uploads`, `GPU.RayStructures` (the ray tracing
+structures a frame builds), `GPU.Setup`, `GPU.RayScene` (the scene as rays meet it, in frames that trace rays), `GPU.RayQueries` (rays traced for tests), `GPU.Aerial` (the atmosphere's aerial
 perspective), `GPU.Cull`, `GPU.Shadows`, `GPU.Prepass`, `GPU.ScreenShadows` (the sun's shadow mask, its blur, contact
 shadows when a Custom quality draws them), `GPU.AO`, `GPU.RadianceCascades` (global illumination's voxels), `GPU.Reflections` (reflection probes' conversions, screen-space
 reflections), `GPU.Opaque` (with the sky), `GPU.Transparent`, `GPU.EffectsSimulate` (the particles'
@@ -790,10 +801,11 @@ whose level of detail is cross-fading is drawn twice for 16 frames, at both leve
 `shadowCasters`, `triangles`, `visibleProxies`, `culledProxies`, `sizeCulledProxies` (in view but below half a pixel),
 `occludedProxies` (in the frustum but hidden behind what the view draws: the GPU-driven path leaves them out),
 `occludedCasters` (shadow casters hidden from the light behind other casters, counted per cascade: left out of those cascades
-alike), `cachedCascades` (shadow cascades kept from the previous frame because nothing reaching them changed: a still view
+alike), `occludedCasterTriangles` (theirs in the cascades drawn: they decide whether that culling goes on), `cachedCascades` (shadow cascades kept from the previous frame because nothing reaching them changed: a still view
 draws no shadows), `instancesPerLod`, `lights` (the GPU-driven path counts every point and spot light in view), `droppedLights` (the CPU path's lights beyond its 4,096), `materials`, `pendingAssets`, `extractMs`, `sortMs`,
 `proxyUpdates`, `instanceBytesUploaded`, `deferredInstanceBytes` (new mesh renderers still waiting for their upload to
-the GPU: drawn in a frame or two), `sceneMirrorMB` (GPU memory of the scenes' GPU copies: playing doubles the scene's) and `gpuMs` (the GPU's ms per stage of frame `gpuStatsFrame`). Gate it like the stages: `{"expect": {"/gpu/stages/GPU.Shadows/p50Ms": {"max": 2}}}`. On macOS a
+the GPU: drawn in a frame or two), `rayTracing` (`available`, else `unavailable` says why the graphics card cannot trace rays;
+`inUse`; the meshes' `structures`, how many are `compacted`, `waiting` or `failed`, their `triangles`, `memoryMB`, `heldMB` and `scratchMB`, and the latest frame's `builds`), `sceneMirrorMB` (GPU memory of the scenes' GPU copies: playing doubles the scene's) and `gpuMs` (the GPU's ms per stage of frame `gpuStatsFrame`). Gate it like the stages: `{"expect": {"/gpu/stages/GPU.Shadows/p50Ms": {"max": 2}}}`. On macOS a
 stage that begins inside a render pass shows its time in the stage before it (`GPU.Transparent` in `GPU.Opaque`). The
 person at the editor sees the same in the Performance panel (click the frame pill) and the streaming numbers of
 `asset.stats` in the Streaming panel (click the assets pill); `editor.showPanel {"panel": "Streaming"}` (or
@@ -970,7 +982,8 @@ Bindings a game's rebinding menu saved while playing (`Input::SaveBindings`, int
 replace the project's at every play start, so `setAction`'s bindings do not reach play for those actions:
 `inputActions.resetPlayerBindings {}` deletes that file (and, while playing, gives the game the project's bindings back).
 **Graphics quality** (toolset `settings`) is the project's section `Renderer.Quality` (`project.setSettings`, above:
-`{"Preset": "Low" | "Medium" | "High" | "Ultra"}`, or `"Custom"` with its fields). Graphics options a game's options menu
+`{"Preset": "Low" | "Medium" | "High" | "Ultra"}`, or `"Custom"` with its fields). At "High", the default, an exported game
+starts each player with what suits their graphics card (Low, Medium or High; global illumination only from 15 GiB of graphics memory); every other value is what all players start with. Graphics options a game's options menu
 saved while playing (`Graphics::Save`, into `.strata/Saves/GraphicsOptions.json`) replace the project's at every play
 start: `editor.status {"sections": ["game"]}` reports them as `game.graphics` (`effective` values, `sources` per field:
 "project", "player" or "commandLine", `playerOptions`, `playerFile`, `playerFileProblem`), and

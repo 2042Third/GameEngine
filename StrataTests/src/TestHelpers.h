@@ -43,6 +43,11 @@ namespace Strata::Tests
 		uint64_t m_Start = 0;
 	};
 
+	// The lines of a Strata program's output that are warnings, errors or critical messages and hold none of the texts of
+	// `allowed`: a run that only searches for the lines it expects would pass with a missing asset, a script's problem or a
+	// renderer's error. The sample tests' check (Editor/SampleProject.cmake) for programs that tests start themselves.
+	std::vector<std::string> FindUnexpectedMessages(std::string_view output, const std::vector<std::string_view>& allowed = {});
+
 	// Describes a JSON file a process failed to load, for the failure message: its path and size, and whether it is valid
 	// JSON or else the parser's error with the last 64 bytes it read, up to the one it stopped at (non-printable bytes as
 	// \xNN). Tells a damaged file from a reader that failed on a good one. Reads without building a document, so huge

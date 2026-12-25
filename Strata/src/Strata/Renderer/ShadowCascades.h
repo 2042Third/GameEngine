@@ -58,6 +58,13 @@ namespace Strata
 		double SphereZ = 0.0;                // The sphere's center along the light (its depth range is the sphere's)
 	};
 
+	// Where a cascade's shadow map lies (ShadowCascades::GetMapPlace): one of the renderer's depth textures, and its layer.
+	struct ShadowMapPlace
+	{
+		uint32_t Texture = 0;
+		uint32_t Layer = 0;
+	};
+
 	// Stable cascaded shadow maps (Docs/DeveloperGuide.md, "Sun shadows"): the slices split the view distances by a fixed rule
 	// (the light's shadow distance and cascade distribution, the quality's cascade count), each cascade covers the smallest
 	// sphere around its slice of the view, whose size the camera's turn and position never change, and its square snaps to
@@ -86,6 +93,27 @@ namespace Strata
 		// c_ShadowCascadeMarginTexels): the shadow filter's reach, so a receiver it holds is filtered from its own square. Each
 		// square covers its sphere by this and the texel its snapping may move it.
 		constexpr uint32_t c_FilterReachTexels = 33;
+		// The cascades' depth textures stay below this many bytes each, in at most c_MapTextures of them. On the RTX 5090 (driver
+		// 621.01) a D32 texture of 1 GiB or more is cleared, drawn and read at full memory bandwidth, as if it were stored without
+		// depth compression: five 8192 layers in one texture (1.25 GiB) took 4.2 ms a frame in the First Person sample, in two
+		// (3 + 2 layers) 0.71 ms with the same pixels. The size decides alone: 8192 x 3 and 7680 x 4 layers are fast, 8192 x 4 and
+		// 4096 x 16 (1 GiB each) slow. Smaller textures cost nothing anywhere.
+		constexpr uint64_t c_MapTextureByteLimit = 1ull << 30;
+		constexpr uint32_t c_MapTextures = 2;
+		constexpr uint32_t c_MapBytesPerTexel = 4; // D32
+		// What the cascades' occlusion culling costs and saves, in shadow map texels (measured on the RTX 5090 at 2.7 GHz in the
+		// First Person, Showcase and Open World samples): 0.05 to 0.08 ms whatever the maps' size (the barriers, a second pass
+		// over the casters and their draws) and 0.86 ms per billion texels of the maps (every cascade's pyramid, those of kept
+		// cascades too), so 0.34 ms for five of 8192. A hidden triangle saves about 5e-8 ms, what 64 texels cost. The first part
+		// was measured with the samples' few thousand casters: it grows with them (about 1 ms at 100,000 on the M2 Max), which
+		// this rule leaves out, so it is too eager in scenes of very many small casters.
+		constexpr uint64_t c_OcclusionBaseTexels = 5ull * 4096 * 4096;
+		constexpr uint32_t c_OcclusionTexelsPerTriangle = 64;
+		// While it does not pay, the culling looks again (culls one frame and counts) after this many frames, then after twice as
+		// many each time a look did not pay, up to the most: at five cascades of 8192 a look makes its frame 0.35 ms longer than
+		// the ones beside it, for nothing in a scene that never pays.
+		constexpr uint32_t c_MinOcclusionWait = 16;
+		constexpr uint32_t c_MaxOcclusionWait = 128;
 
 		// The layout of a view: `count` slices from the near clip to the shadow distance, each blending into the next over the
 		// last CascadeBlend of its slice (the next slice starts at that band).
@@ -105,6 +133,16 @@ namespace Strata
 		// A cascade's square for a camera at `cameraLight` (its position in light view space, in double): the sphere's center on
 		// whole texels, so the square moves texel by texel with the camera.
 		ShadowCascadeSquare GetSquare(const ShadowCascadeSlice& slice, const glm::dvec3& cameraLight, const glm::dmat3& lightRotation, uint32_t mapSize);
+
+		// How many of the first cascades share the first depth texture (the others the second): as many layers of `mapSize` texels
+		// each way as stay below `byteLimit`, at least half of them, since there are two textures (every size up to
+		// RendererQuality::c_MaxShadowMapSize fits them at c_MapTextureByteLimit).
+		uint32_t GetNearMapLayers(uint32_t mapSize, uint32_t cascadeCount, uint64_t byteLimit = c_MapTextureByteLimit);
+		// Whether leaving out `hiddenTriangles` of the casters saves more than culling cascades whose maps hold `mapTexels` texels in
+		// all costs.
+		bool DoesOcclusionPay(uint64_t hiddenTriangles, uint64_t mapTexels, uint32_t texelsPerTriangle = c_OcclusionTexelsPerTriangle);
+		// The place of a cascade's map when the first texture holds the first `nearLayers`.
+		ShadowMapPlace GetMapPlace(uint32_t cascade, uint32_t nearLayers);
 	}
 
 }

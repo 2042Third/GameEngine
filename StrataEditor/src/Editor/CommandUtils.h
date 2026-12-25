@@ -164,6 +164,10 @@ namespace Strata
 		// The renderer's geometry pool (renderStats.geometryPool, asset.stats' geometryPool): usedMB, capacityMB, allocations,
 		// fragmentation (of the static arena's free space), moves and growths so far; null without a renderer.
 		nlohmann::json DescribeGeometryPool();
+		// The device's ray tracing and the scene's structures for it (renderStats.rayTracing): available, unavailable (why not, or
+		// null), inUse, structures, compacted, waiting, failed, triangles, memoryMB, heldMB, scratchMB and the latest frame's
+		// builds, compactions and builtTriangles; null without a renderer.
+		nlohmann::json DescribeRayTracing();
 		// The name editor.perf and renderStats give a FrameBound ("gpu", "cpu", "capped", "unknown").
 		const char* GetFrameBoundName(FrameBound bound);
 

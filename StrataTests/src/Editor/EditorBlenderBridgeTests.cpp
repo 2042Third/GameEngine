@@ -953,6 +953,8 @@ TEST_SUITE("Editor.BlenderBridge")
 			CAPTURE(name);
 			moveProject(name);
 			CHECK(harness.GetBridge().GetBlendFile(harness.Model) == harness.Blend);
+			// The state moved with the project, and is written in the background once its file is found at the new place.
+			CHECK(harness.Wait([&]() { return harness.ReadState().Blend == FileSystem::ToUTF8(harness.Blend); }));
 			const BlenderLinkState now = harness.ReadState();
 			CHECK(now.Blend == FileSystem::ToUTF8(harness.Blend));
 			CHECK(now.Sha256 == before.Sha256);

@@ -358,6 +358,22 @@ TEST_SUITE("Renderer.Quality")
 		CHECK_MESSAGE(section.Validate(custom, RendererQuality::c_SectionVersion, &error).has_value(), error);
 	}
 
+	TEST_CASE("A value in effect gives every row its own value under a named preset too, and a preset's value its preset")
+	{
+		for (const nlohmann::json& value : RendererQuality::GetPresetValues())
+			CHECK(RendererQuality::FromEffectiveValue(value) == RendererQuality::FromSectionValue(&value));
+		nlohmann::json lowered = RendererQuality::GetPresetValues()[static_cast<size_t>(RendererQualityPreset::High)];
+		lowered["GlobalIllumination"] = "Low";
+		lowered["MotionBlur"] = "Off";
+		RendererQualitySettings expected = RendererQuality::GetPreset(RendererQualityPreset::High);
+		expected.GlobalIllumination = GlobalIlluminationLevel::Low;
+		expected.MotionBlur = SceneEffectChoice::Off;
+		CHECK(RendererQuality::FromEffectiveValue(lowered) == expected);
+		// Rows that are missing or unreadable keep the preset's.
+		CHECK(RendererQuality::FromEffectiveValue({ { "Preset", "Low" }, { "ShadowCascades", "many" } }) == RendererQuality::GetPreset(RendererQualityPreset::Low));
+		CHECK(RendererQuality::FromEffectiveValue(nullptr) == RendererQuality::GetPreset(RendererQualityPreset::High));
+	}
+
 	TEST_CASE("Presets ignore the fields, Custom uses them")
 	{
 		const nlohmann::json low = { { "Preset", "Low" }, { "ShadowCascades", 1 } };
@@ -657,6 +673,28 @@ TEST_SUITE("Renderer.Quality")
 				CHECK(field.Description.find(phrase) == std::string::npos);
 			}
 		}
+	}
+
+	TEST_CASE("The texts name the sun shadow sizes that the presets and choices resolve to")
+	{
+		using RendererQuality::ResolveShadowMapSize;
+		constexpr uint32_t c_Rows = RendererQuality::c_HighResolutionRows;
+		const SettingsSection section = RendererQuality::MakeSection();
+		const ShadowMapResolution high = RendererQuality::GetPreset(RendererQualityPreset::High).ShadowResolution;
+		const std::string expected = std::to_string(ResolveShadowMapSize(high, c_Rows - 1)) + "-texel sun shadow cascades below " + std::to_string(c_Rows)
+			+ " output rows, " + std::to_string(ResolveShadowMapSize(high, c_Rows)) + "-texel ones from " + std::to_string(c_Rows) + " rows";
+		INFO(section.Description);
+		CHECK(section.Description.find(expected) != std::string::npos);
+
+		const auto field = std::find_if(section.Fields.begin(), section.Fields.end(), [](const SettingsField& entry) { return entry.Name == "ShadowResolution"; });
+		REQUIRE(field != section.Fields.end());
+		INFO(field->Description);
+		const std::string autoSizes = "Auto: " + std::to_string(ResolveShadowMapSize(ShadowMapResolution::Auto, c_Rows - 1)) + " below " + std::to_string(c_Rows)
+			+ " output rows, " + std::to_string(ResolveShadowMapSize(ShadowMapResolution::Auto, c_Rows)) + " from " + std::to_string(c_Rows);
+		const std::string autoFineSizes = "AutoFine: " + std::to_string(ResolveShadowMapSize(ShadowMapResolution::AutoFine, c_Rows - 1)) + " and "
+			+ std::to_string(ResolveShadowMapSize(ShadowMapResolution::AutoFine, c_Rows));
+		CHECK(field->Description.find(autoSizes) != std::string::npos);
+		CHECK(field->Description.find(autoFineSizes) != std::string::npos);
 	}
 
 	TEST_CASE("Presets round-trip through Custom")
