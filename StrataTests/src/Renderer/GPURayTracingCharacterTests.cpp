@@ -328,6 +328,67 @@ TEST_SUITE("GPU.SceneRenderer.RayTracingCharacters")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A character whose turn for another level has not come is met at the level its structure has")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		const AssetHandle material = assets.AddMaterial(MaterialProperties());
+		CharacterScene scene(assets, SkinSource(CreateLeveledLimbs(material, material)));
+		const Mesh& mesh = *scene.GetSource().Skinned;
+		constexpr uint32_t c_Count = c_MaxCharacterRebuilds + 1;
+		constexpr float c_Scale = 4.0f;
+		REQUIRE(c_MaxCharacterRebuilds * MeshAccelerationStructures::CountTriangles(mesh, 0) < c_MaxCharacterRebuildTriangles);
+		const auto getPlace = [](uint32_t index) { return glm::vec3(static_cast<float>(index % 6) * 14.0f - 35.0f, static_cast<float>(index / 6) * 14.0f - 35.0f, 0.0f); };
+		const std::vector<glm::mat4> pose = SwayingLimb(1.0f);
+		for (uint32_t index = 0; index < c_Count; index++)
+			scene.SetPose(scene.Add(getPlace(index)), pose);
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_RayImageSize, c_RayImageSize);
+		const glm::vec3 position(0.0f, 0.0f, 10.0f);
+		const SceneCamera camera = LookAt(position, glm::vec3(0.0f));
+		RaySceneSettings settings = ExactScene();
+		settings.LevelError = 0.01f;
+		RenderUntilMet(gpu, renderer, scene.Contents, camera, RayOptions({}, settings));
+		CHECK(GetCharacters(renderer).Triangles == uint64_t(c_Count) * MeshAccelerationStructures::CountTriangles(mesh, 1));
+
+		std::vector<RenderData::RayQueryInput> rays;
+		constexpr uint32_t c_RaysPerSide = 16;
+		for (uint32_t index = 0; index < c_Count; index++)
+		{
+			scene.Characters[index].GetComponent<TransformComponent>().Scale = glm::vec3(c_Scale);
+			scene.Characters[index].MarkModified<TransformComponent>();
+			for (uint32_t ray = 0; ray < c_RaysPerSide * c_RaysPerSide; ray++)
+				rays.push_back(MakeQuery(getPlace(index) - position + glm::vec3((static_cast<float>(ray % c_RaysPerSide) - 7.5f) * 0.25f,
+					(static_cast<float>(ray / c_RaysPerSide) + 0.5f) * 0.5f, 8.0f), glm::vec3(0.001f, 0.0012f, -1.0f)));
+		}
+		const std::vector<RenderData::RayQueryResult> hits = TraceNow(gpu, renderer, scene.Contents, camera, rays, RayOptions({}, settings));
+		CHECK(GetCharacters(renderer).Builds == c_MaxCharacterRebuilds);
+		uint32_t met[2] = {};
+		for (uint32_t index = 0; index < c_Count; index++)
+		{
+			CAPTURE(index);
+			constexpr size_t c_Rays = size_t(c_RaysPerSide) * c_RaysPerSide;
+			for (uint32_t level = 0; level < 2; level++)
+			{
+				Scene reference;
+				AddNeutralPostProcess(reference);
+				const Ref<Mesh> posed = CreateFromLevel(*scene.GetSource().Pose(scene.GetSource().GetPalette(pose)), level);
+				AddMesh(reference, assets.Add(posed, "Reference"), UUID::Null(), getPlace(index), "Reference").GetComponent<TransformComponent>().Scale = glm::vec3(c_Scale);
+				const HitComparison comparison = Compare(BuildTracer(reference), position, std::span(rays).subspan(index * c_Rays, c_Rays), std::span(hits).subspan(index * c_Rays, c_Rays), 1e-4f, 4e-4f);
+				met[level] += comparison.Hits > 30 && comparison.Differences + comparison.Holes + comparison.Phantoms + comparison.OtherSurfaces == 0 ? 1 : 0;
+			}
+		}
+		CHECK(met[0] == c_MaxCharacterRebuilds);
+		CHECK(met[1] == 1);
+		RunEmptyFrame(gpu);
+		REQUIRE(renderer.Render(scene.Contents, camera, nullptr, RayOptions({}, settings)));
+		CHECK(GetCharacters(renderer).Triangles == uint64_t(c_Count) * MeshAccelerationStructures::CountTriangles(mesh, 0));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A structure is built anew soon after its pose went far, and refitted while it sways")
 	{
 		GPUContext gpu;
