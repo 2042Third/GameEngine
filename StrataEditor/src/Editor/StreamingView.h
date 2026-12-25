@@ -94,6 +94,9 @@ namespace Strata
 		glm::vec4 NavMeshFill = { 0.30f, 0.56f, 0.88f, 0.5f };
 		glm::vec4 NavMeshEdge = { 0.30f, 0.56f, 0.88f, 0.25f };
 		glm::vec4 NavMeshBorder = { 0.30f, 0.56f, 0.88f, 1.0f };
+		// The ground of its doors: shut (Cinnabar: no agent passes) and open (Malachite).
+		glm::vec4 NavDoorShut = { 0.90f, 0.33f, 0.29f, 0.6f };
+		glm::vec4 NavDoorOpen = { 0.24f, 0.75f, 0.55f, 0.6f };
 		// While the game plays: the way each NavAgent still has to go (its path's corners).
 		glm::vec4 NavAgentPath = { 0.93f, 0.76f, 0.25f, 1.0f };
 		// The shadows view's ramp (SceneRenderOptions::ShadowViewColors): at most one screen pixel per shadow texel, two, and four

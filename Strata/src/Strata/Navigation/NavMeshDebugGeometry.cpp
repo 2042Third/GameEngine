@@ -13,6 +13,9 @@ namespace Strata
 	{
 		NavTileDebugGeometry geometry;
 		geometry.Bounds = AABB(tile.BoundsMin, tile.BoundsMax);
+		geometry.Doors.reserve(tile.Doors.size());
+		for (const UUID door : tile.Doors)
+			geometry.Doors.push_back({ door, {} });
 		const float lift = GetNavDebugLift(settings);
 		// Lines a little higher than the triangles they outline, so that the fill never covers them.
 		const float lineLift = lift + 0.02f;
@@ -29,6 +32,8 @@ namespace Strata
 
 		for (uint32_t polygon = 0; polygon < polygonCount; polygon++)
 		{
+			const size_t door = polygon < tile.PolygonDoors.size() ? tile.PolygonDoors[polygon] : 0;
+			std::vector<glm::vec3>& triangles = door > 0 && door <= geometry.Doors.size() ? geometry.Doors[door - 1].Triangles : geometry.Triangles;
 			// The height-detail triangles: indices relative to the polygon's first detail vertex.
 			if (static_cast<size_t>(polygon) * 4 + 3 < tile.DetailMeshes.size())
 			{
@@ -47,7 +52,7 @@ namespace Strata
 						for (int corner = 0; corner < 3; corner++)
 						{
 							const float* vertex = &tile.DetailVertices[(firstVertex + corners[corner]) * 3];
-							geometry.Triangles.emplace_back(vertex[0], vertex[1] + lift, vertex[2]);
+							triangles.emplace_back(vertex[0], vertex[1] + lift, vertex[2]);
 						}
 					}
 				}

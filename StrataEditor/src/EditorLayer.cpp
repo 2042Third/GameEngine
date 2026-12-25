@@ -152,6 +152,8 @@ namespace Strata
 		// show where agents cannot go.
 		constexpr float c_NavMeshFillAlpha = 0.5f;
 		constexpr float c_NavMeshEdgeAlpha = 0.25f;
+		// Its doorways: small, so a little stronger than the surface they interrupt.
+		constexpr float c_NavDoorAlpha = 0.6f;
 
 		// editor.screenshot reads the window back in the second frame after the command at the earliest: the commands before it
 		// (a panel brought to the front, a dialog opened, a selection) take effect in the first one's UI.
@@ -774,6 +776,9 @@ namespace Strata
 		toolSettings.DebugColors.NavMeshFill = ToVec4(UI::WithAlpha(themeColors.Info, c_NavMeshFillAlpha));
 		toolSettings.DebugColors.NavMeshEdge = ToVec4(UI::WithAlpha(themeColors.Info, c_NavMeshEdgeAlpha));
 		toolSettings.DebugColors.NavMeshBorder = ToVec4(themeColors.Info);
+		// Doorways that are shut in the error color, open in the success color.
+		toolSettings.DebugColors.NavDoorShut = ToVec4(UI::WithAlpha(themeColors.Error, c_NavDoorAlpha));
+		toolSettings.DebugColors.NavDoorOpen = ToVec4(UI::WithAlpha(themeColors.Success, c_NavDoorAlpha));
 		// The agents' paths in Sulfur, which stands out of the Azurite surface they run on.
 		toolSettings.DebugColors.NavAgentPath = ToVec4(themeColors.Warning);
 		// The luminance bands ramp evenly from the chrome's dark through Azurite, Malachite and Sulfur to the text's light; the

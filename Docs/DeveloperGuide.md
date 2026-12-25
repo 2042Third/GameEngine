@@ -4152,8 +4152,37 @@ side: [Manual/Navigation.md](Manual/Navigation.md).
 - **The asset.** `NavMesh` (`.stnavmesh`, `NavMeshAsset`) stores the settings and each tile's Recast polygon and detail
   meshes, ending with a CRC32C. Loading validates indices, counts, neighbour links, areas and bounds (each tile on its
   grid cell, its vertices within it, heights within 1,000 km) before Detour builds its tile data, so a crafted file is
-  rejected with the reason and never reaches Detour; the loader stops between tiles when the load is cancelled. A format change extends `Navigation.Asset` and its sweep (`Navigation.Asset.Sweep`).
-  Polygons carry the flag `1 << area`, so an area mask is a filter's include flags.
+  rejected with the reason and never reaches Detour; the loader stops between tiles when the load is cancelled. Format
+  version 2 added the doors of each tile (their entities' IDs and a byte per polygon) and the list of doors; version 1 still loads
+  (`c_OldestFormatVersion`; `StrataTests/Editor/Fixtures/FeatureV1.stnavmesh` is such a file). A format change extends `Navigation.Asset` and its sweep (`Navigation.Asset.Sweep`).
+  Polygons carry the flag `1 << area`, so an area mask is a filter's include flags; the flag `0x8000`
+  (`c_NavDoorShutFlag`) belongs to shut doors, is never stored, and takes area 15 from masks.
+- **Doors.** `NavDoorComponent` (Open, Size, Offset, WaitDistance) makes a door navigation knows; the module never looks
+  at its physics: the game sets Open.
+  - *The bake.* `GatherNavDoors` collects the active ones with the static geometry, and `LeaveOutNavDoors` takes the doors' own
+    static colliders out of that geometry (those of a door's entity and of the ones below it that are no wider and no taller
+    than its box; a frame stays): whoever bakes calls both. The bake grows each box by the agent's radius (as walls are kept
+    away) and down by the climb (`MakeNavDoorFootprint`), and marks the ground after the erosion with a Recast area of the
+    door's own, so polygons are cut at its edges: at most `c_NavMaxDoorsPerTile` (62) in a tile, with a warning. A tile's input
+    hash covers the doors that reach it and is what it was before for a tile without any (`c_BakeVersion`, which is not the
+    format's version). The asset lists every door the bake was given (`NavBakedDoor`): where it stood, which is how the editor
+    knows one that was moved or resized since, and what was under it (`NavDoorGround`: marked, passed beside, a static box,
+    another height...), which the bake finds out on its job.
+  - *Which door is in the way.* `NavMeshQueryCache::Update` shuts and opens the mesh's doors as the scene's components are, on
+    every call, so that the query after a script's change sees it; every filter leaves out polygons with the shut flag. A mesh
+    with doors is divided once into regions, connected ground that is one door's or no door's; which of them hang together as
+    the doors are (`UpdateAreas`) is found again after a door changed, over the regions only. So `IsBehindDoor` answers
+    without a search, on a mesh of any size, and `FindDoorInTheWay` searches the polygons only where several doors lead on
+    (`NeedsDoorSearch`). The way ends in front of the door's own side, WaitDistance (at least `c_MinDoorGap`) from its ground or
+    as far as the mesh goes (`NavDoorStop`). A goal no door leads to keeps the nearest reachable point and names none.
+  - *Agents* are sent to the same stop (`AgentRecord::Door`) and are `Waiting` once there, or once they hardly moved for
+    `c_StuckWindow` within `c_DoorQueueDistance` (a queue: those behind never reach the stop). They stay `Waiting` while their
+    Target or a script gives them another destination behind the same door. `NavMeshQuery::GetDoorRevision` counts changes and
+    `NavMeshDoor::Revision` says which door changed last; `FollowDoors` lets only those plan anew whom the change concerns:
+    agents at a door, agents whose corridor crosses a door that shut (they walk on while Detour plans), and, after one
+    opened, agents that had given up. An agent already on its way takes a door that opened only when that saves it
+    `c_MinShortCut` (`TakeShortCuts`), and keeps its way until the shorter one is found. Searches of the whole mesh, for a door or
+    a short cut, are at most `c_MaxStepSearches` in a step for all agents together: never search per agent and step.
 - **Queries.** `NavMeshQuery` holds Detour's mesh and query object for an asset; `NavMeshQueryCache` makes one per
   loaded asset object and counts generations, so the editor (`EditorNavMesh`) and running scenes share the code. The
   "Navigation" scene system (Play mode, after Scripting and before Physics, soft) makes its query once the surface's
@@ -4219,18 +4248,26 @@ side: [Manual/Navigation.md](Manual/Navigation.md).
   `EditorNavMesh::IsOverlayShown`, and always with the Scene view's "NavMesh" chip, `viewport.setSettings` `navigation`;
   while playing it also draws each agent's remaining path in the theme's warning color) draws tiles within
   `EditorNavMesh::c_OverlayDistance` (150 m, at most 300,000 vertices) from geometry made once per asset object
-  (`NavMeshDebugGeometry`) through `DebugDraw`'s blended triangles. The keymap's "Bake Navigation" is unbound.
-- **Tests.** `Navigation.*` (build, asset and its sweep, queries, overlay, agents), `Editor.Navigation`,
+  (`NavMeshDebugGeometry`) through `DebugDraw`'s blended triangles, doorways in the theme's error color while they are shut
+  and in its success color while they are open; a door's box is a collider gizmo in the colors of the shades `Shut` (crossed
+  out) and `Open`, drawn through the door and its frame (`PassageHiddenAlpha`). `navigation.findPath` answers the `door` in the way. What the mesh makes of a Nav Door is one
+  `NavDoorState` (`DescribeNavDoor`, `Editor/EditorNavDoors.h`), the same in the door's Inspector (`Inspector.NavDoor.Status`, with
+  Bake where a bake is all it takes), in `navigation.status` (`state`, `message`; the surface's `doorsChanged`) and in the bake's
+  warnings (`DescribeBakedDoors`: one reason for each door): a new reason goes there. `component.add` fits a new Nav Door's box to
+  the entity's mesh or colliders (`FitNavDoor`), and `navigation.fitDoor`, the Inspector's Fit, does it again. The keymap's
+  "Bake Navigation" is unbound.
+- **Tests.** `Navigation.*` (build, asset and its sweep, queries, doors, overlay, agents), `Editor.Navigation`,
   `Editor.UI.Navigation`, `GPU.Navigation.Overlay`, `Scripting.Navigation`, `Perf.Navigation` (`Crowd256`: the median
-  step while 256 agents cross at the center; `Crowd256Repath`: the step in which all of them get new destinations; both
-  provisional until the reference machine measures them); `NavigationTestUtils.h`
-  bakes the walled test level (a floor, a wall with a door, an island) and packs it. The feature project's mesh is baked
+  step while 256 agents cross at the center; `Crowd256Repath`: the step in which all of them get new destinations;
+  `Crowd256Doors`: the steps, at their 95th percentile, after doors shut and opened among them); `NavigationTestUtils.h`
+  bakes the walled test level (a floor, a wall with a doorway, an island; `BakeNavDoorLevel` with a door in it) and packs it.
+  The kit's door is tried with an agent on both sides of it in `StrataEditor.FirstPerson`, opening and closing. The feature project's mesh is baked
   from its scene and checked against a fresh bake (`FeatureTest`): when the feature scene's static colliders change, run
   that case with `STRATA_FEATURE_NAVMESH_OUTPUT` set to a file and copy it over `Navigation/Feature.stnavmesh`. This asset
   is the one feature asset `FeatureTest/Tools/GenerateAssets.py` does not make: a standard-library Python generator
   cannot run Recast, so the engine's own bake is its generator (its `.meta` keeps the handle `F7A00000000D4E01`).
 - **Limits.** No bakes while a game runs (moving obstacles are not carved: Character Controller agents blocked by them
-  plan again, then report `NoPath`), no off-mesh links, area costs or world-cell streaming yet.
+  plan again, then report `NoPath`; a door moved or spawned since the bake is not known where it is), no off-mesh links, area costs or world-cell streaming yet.
 
 ## World partition
 

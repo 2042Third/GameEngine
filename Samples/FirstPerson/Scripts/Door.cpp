@@ -9,6 +9,9 @@ namespace
 {
 	// How far from shut (degrees) the door still counts as shut: where a pending lock takes hold.
 	constexpr float c_ShutAngle = 2.0f;
+	// The parts of OpenAngle from which characters fit through, and below which they no longer do (it was pushed back).
+	constexpr float c_PassableFrom = 0.7f;
+	constexpr float c_PassableUntil = 0.5f;
 }
 
 void Door::OnCreate()
@@ -24,11 +27,13 @@ void Door::OnCreate()
 	const Joint hinge(m_HingeEntity);
 	hinge.SetSpringEnabled(true);
 	hinge.SetTarget(IsOpen && !Locked ? OpenAngle : 0.0f);
+	ReadNavigation();
 }
 
 void Door::OnReload()
 {
 	FindHinge();
+	ReadNavigation();
 }
 
 void Door::OnUpdate(float)
@@ -44,6 +49,24 @@ void Door::OnUpdate(float)
 		ApplyLimits();
 		Log::Info("FirstPerson: ", GetEntity().GetName(), " is locked");
 	}
+	UpdateNavigation();
+}
+
+void Door::ReadNavigation()
+{
+	m_Passable = GetEntity().HasComponent("NavDoor") && GetEntity().GetProperty<bool>("NavDoor", "Open").value_or(false);
+}
+
+// Agents walk through once the door has swung out of their way, and no longer from the moment it closes.
+void Door::UpdateNavigation()
+{
+	const float needed = std::abs(OpenAngle) * (m_Passable ? c_PassableUntil : c_PassableFrom);
+	const bool passable = IsOpen && !IsLocked() && std::abs(Angle) >= needed;
+	if (passable == m_Passable)
+		return;
+	m_Passable = passable;
+	if (GetEntity().HasComponent("NavDoor"))
+		GetEntity().SetProperty("NavDoor", "Open", passable);
 }
 
 std::string Door::GetPrompt() const

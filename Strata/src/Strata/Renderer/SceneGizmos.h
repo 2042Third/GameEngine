@@ -72,6 +72,11 @@ namespace Strata
 		glm::vec4 JointWarningColor = { 1.0f, 0.2f, 0.2f, 1.0f };    // Broken joints and joints that cannot be simulated
 		glm::vec4 JointMutedColor = { 0.55f, 0.55f, 0.55f, 0.9f };   // Anchors of the other joints, disabled and waiting joints
 		float JointHiddenAlpha = 0.35f;
+		// Passages (navigation doors): apart from the colliders' green, whose boxes often stand at the same place. Their boxes are
+		// inside the door and its frame: what geometry hides is drawn again on top at PassageHiddenAlpha.
+		glm::vec4 ShutColor = { 1.0f, 0.35f, 0.25f, 1.0f };
+		glm::vec4 OpenColor = { 0.15f, 0.85f, 0.95f, 1.0f };
+		float PassageHiddenAlpha = 0.6f;
 		// Decals: a hue apart from the colliders' green, the joints' yellow and blue, the selection's orange and the axes.
 		glm::vec4 DecalColor = { 0.85f, 0.45f, 1.0f, 1.0f };
 		DebugDrawDepth Depth = DebugDrawDepth::Tested;

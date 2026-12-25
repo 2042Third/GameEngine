@@ -55,11 +55,12 @@ namespace Strata
 		const NavMeshQuery* GetQuery(Scene& scene);
 
 		// Appends the scene's navigation mesh to the debug shapes: its triangles filled (NavMeshFill), the edges between its
-		// polygons (NavMeshEdge) and its borders (NavMeshBorder), depth-tested. A tile's vertices are made once per asset
+		// polygons (NavMeshEdge) and its borders (NavMeshBorder), depth-tested, and the ground of its doors as they are now
+		// (NavDoorShut, NavDoorOpen). A tile's vertices are made once per asset
 		// object (a bake makes them again), when the tile first comes within reach.
 		void DrawOverlay(Scene& scene, const glm::vec3& camera, const ViewportDebugColors& colors, DebugDraw& debugDraw);
 		// Whether a view draws the overlay: its Navigation setting asks for it, or it draws scene gizmos while the selection's
-		// primary entity is a NavMesh Surface or a NavAgent (as a selected collider's shape is drawn).
+		// primary entity is a NavMesh Surface, a NavAgent or a NavDoor (as a selected collider's shape is drawn).
 		static bool IsOverlayShown(bool navigationSetting, bool sceneGizmos, Entity primarySelection);
 		// The tiles and triangles the last DrawOverlay drew, and the NavAgents' paths (while the scene plays: the way each
 		// still has to go, as lines in NavAgentPath's color).

@@ -9,9 +9,15 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
 
 namespace Strata
 {
+
+	struct NavDoorShape;
+	struct StaticGeometryShape;
 
 	// The Navigation module's surface (registered by RegisterNavigationComponents): what the scene's navigation mesh is baked
 	// for and from, and the baked NavMesh asset. One per scene: the active one of the lowest UUID counts.
@@ -74,6 +80,40 @@ namespace Strata
 		NavAvoidance Avoidance = NavAvoidance::Medium;
 		float SeparationWeight = 2.0f;                     // How hard it keeps apart from agents close to it; 0: not at all
 	};
+
+	// The Navigation module's door: the bake marks the polygons its box stands on, and while Open is false no path crosses them:
+	// agents go round, or wait in front of it (NavAgentStatus::Waiting) and walk on once it opens. The game sets Open (a door's
+	// script, from what its hinge does); Navigation never looks at the physics of the door. A door that is destroyed or
+	// deactivated is open; one made since the bake is unknown to the mesh until the next.
+	struct NavDoorComponent
+	{
+		bool Open = false;
+		glm::vec3 Size = glm::vec3(1.0f, 2.1f, 0.1f); // m along the entity's axes: the shut door, across its whole doorway
+		glm::vec3 Offset = glm::vec3(0.0f);           // m: the box's center from the entity's origin
+		float WaitDistance = 0.0f;                    // m agents that wait keep from it (a door that swings toward them: its width)
+
+		static constexpr float c_MinSize = 0.01f;
+		static constexpr float c_MaxSize = 1000.0f;
+		static constexpr float c_MaxWaitDistance = 100.0f;
+		// WaitDistance as agents keep it (within its range; not finite: 0).
+		float GetWaitDistance() const;
+	};
+
+	// The door as a running or edited scene has it now: null for one that is gone (destroyed, inactive, without its component),
+	// whose doorway is open.
+	const NavDoorComponent* FindActiveNavDoor(Scene& scene, UUID door);
+
+	// A door's box as it stands now, or nothing without a NavDoor or for a box that is not finite.
+	std::optional<NavDoorShape> GetNavDoorShape(Scene& scene, Entity door);
+	AABB GetNavDoorBounds(const NavDoorShape& door);
+
+	// Takes the doors themselves out of what a bake walls up: the shapes of a door's entity and of those below it that are no wider
+	// and no taller than its box (a door's collider without a Rigid Body is static). What reaches past the box stays: a frame.
+	void LeaveOutNavDoors(Scene& scene, std::span<const NavDoorShape> doors, std::vector<StaticGeometryShape>& shapes);
+
+	// The scene's doors as a bake marks them: every active entity with a NavDoor whose box touches `bounds` (not valid:
+	// everywhere), as it stands now, which should be shut.
+	void GatherNavDoors(Scene& scene, const AABB& bounds, std::vector<NavDoorShape>& outDoors);
 
 	// The scene's surface: the active entity of the lowest UUID with a NavMeshSurface (an invalid entity when there is none).
 	// `outSurfaces`, when given, receives how many active surfaces the scene has.
