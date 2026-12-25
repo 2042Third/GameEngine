@@ -26,7 +26,7 @@ With a new copy of the Third-Person sample. Its robot strafes already, with clip
 2. **Ask for a clip.** In the Hierarchy, right-click **Robot** (inside **Player**), then **Animation > New Animation...**.
    As **What is it for?** choose **Moving: step left**. That fills in the name `StrafeLeft` and a mirrored clip `StrafeRight` for the
    other side, and the robot in the Scene view steps to its left: a draft Strata made from its walk. **Length of its steps** and
-   **Turn into the way it goes** change it while you look.
+   **Turn into the way it goes** change it while you look, and the view beside the dialog turns, moves and zooms as always.
 3. **Take it, or make it yours.** **Use the Draft** adds both clips as you see them; go on with step 5. **Pose in Blender** adds them too
    and opens Blender on the draft, in Pose Mode, to go on from there. A draft has a key on every frame: change a pose, press **I**, then
    **Spread This Change** in the **Strata** tab of the sidebar (**N**), which fades it over the frames beside it.
@@ -39,7 +39,8 @@ With a new copy of the Third-Person sample. Its robot strafes already, with clip
    the camera looks and strafes.
 
 Every later correction is posing and Ctrl+S, also while the game runs: the timing of the steps and the playing speed
-follow the new keys by themselves. A step back works the same way with **Moving: backward**.
+follow the new keys by themselves. A step back works the same way with **Moving: backward**, and
+one between two directions with **Moving: ahead and left** or **Moving: back and left**.
 
 A draft follows the walk it is made from, also when you change that one later. **Change the Draft...** in the clip's menu has
 the two sliders again, and **Edit in Blender** makes it your own at the first save.
@@ -59,7 +60,8 @@ select the character, open the graph's **Parameters** and drag `Side` in the Pre
 ### From an empty clip
 
 To pose the step yourself, choose a pose such as **Idle** under **Starts as** in place of the draft, and press **Pose in Blender**.
-That is also the way for a character without a walk to draft from. Blender opens on the new clip, whose first and last pose are the
+That is also the way for a character without a walk to draft from (when Strata only does not find its feet, the dialog
+leads to where you name them). Blender opens on the new clip, whose first and last pose are the
 same already, so it repeats. Drag a foot and the leg follows. A step to the left, in five poses (the robot's left is on your right when
 it faces you):
 
@@ -127,8 +129,8 @@ button for it, and the model's Asset tab says **New, not used yet** until a scen
 when it is out of sight. The view says **Playing** and the clip's name: **Stop** there, or Escape in the view, ends it.
 
 A clip that is no step (a dance, a hit, a wave) goes in with **Use...**, in the same places as Use for Movement: say whether the character
-stays in it, does it once, or makes it a gesture while it walks on, and Strata puts it into the character's graph and shows the line
-that starts it from a script ([Animation.md](Animation.md#letting-a-character-strafe)).
+stays in it, does it once, or makes it a gesture while it walks on, and Strata puts it into the character's graph and shows the lines
+that start it from a script ([Animation.md](Animation.md#letting-a-character-strafe)).
 
 The first time, Strata makes `<model>.blend` beside the model. It is yours from then on: Strata opens and reads it, and
 never writes over it. Commit it to version control if others should go on with it. When you move the model in Strata, the

@@ -594,7 +594,7 @@ clips (handles, names, durations, origin; `clip.rename {clip, name}` names one w
 takes away one that `<model>.stkeys` beside the model added, or gives the model's own back; `origin` `Blender`, `Mirror` or `Draft`
 means that file made the clip, which plays instead of the model's own; `clip.mirror {clip, name}` adds one with left and
 right swapped, `clip.derive {"clip": <a walk>, "name": "StrafeLeft", "mirror": "StrafeRight"}` drafts a strafe from a walk without
-Blender (`direction` `left`, `right` or `back`; `stride` and `hipTurn` tune it, also later on the draft itself), `clip.play {clip}` plays one on the character in edit mode); `{"asset": <skeleton|clip|controller>}`
+Blender (`direction` `left`, `right` or `back`, `turn` for degrees between them; `stride` and `hipTurn` tune it, also later on the draft itself; left out, the stride suits the legs), `clip.play {clip}` plays one on the character in edit mode); `{"asset": <skeleton|clip|controller>}`
 describes one; `{"entity": "<id>"}` an animator, and while playing its current state, normalized time, blending and
 parameter values. The person poses clips in their own Blender: `blender.newClip {asset, name, use, from, mirror}` and
 `blender.edit {asset, clip, frame}` open it (only when they are at the screen), and each save there reaches the project.
@@ -613,9 +613,9 @@ script only moves the character. Read `notes`, and show it walking with
 strafe, `animgraph.useClip {"controller": "Animations/Hero.stanimator", "clips": [<left>, <right>, <back>], "as":
 "Moving"}` with the character in the open scene turns its blend by speed into one by direction (read `notes` in the
 answer; `reached: false` means a new state that needs a transition). To the sides and back a new clip replaces the one there
-(`beside: true` keeps both). Other clips go in with the same command: `"as": "Staying"` (a state while a Bool is on: a dance), `"Once"` (a
+(`beside: true` keeps both). Other clips go in with the same command: `"as": "Staying"` (a state while a Bool is on: a dance over and over, sitting down once), `"Once"` (a
 state by a Trigger from any state, back when the clip ends: a hit) or `"Gesture"` (over the upper body, or what hangs from `joint`, while
-the legs go on: a wave); `parameter` names the Bool or Trigger, and `script` in the answer is the line that sets it. When `clip.analyze`
+the legs go on: a wave); `parameter` names the Bool or Trigger, and `script` in the answer has the lines that set it, for the end of `OnUpdate` in the script they name. When `clip.analyze`
 finds no feet because the joints' names say nothing, name them with `clip.setBody {model, leftFoot, rightFoot}`. A strafe also needs a script that moves the character without turning it: `script.strafe
 {controller?}` tells whether its script does and gives the lines to paste (they read the input action `Gameplay/Aim`), and
 `script.updatePlayer` gives a copy of the Third-Person sample whose player nobody changed today's one. A controller is

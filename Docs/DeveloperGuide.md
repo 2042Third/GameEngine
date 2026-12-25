@@ -2742,13 +2742,24 @@ robot](#a-characters-graph-the-third-person-robot)). The commands and the graph 
   around). Mirrored clips (`ClipMirror`) take each joint's partner by name (`.L`/`.R`, `Left`/`Right`) and its turn away
   from the skin's bind pose or the rest pose, whichever is the more symmetric, never the joints' local rotations: the two
   sides' bones have different axes. Only the import has the skins, so nothing mirrors at run time.
-- **Drafts** (`ClipDerivation`, settings `ClipDraftSettings`) take a walk another way: the ankles' path over the ground is turned about
-  the point between the feet and shortened by the stride, a foot that would cross the other is held a little to its own side, the
-  toes' roll goes the way the foot does, and each leg is solved again with its own bones and bend. What the feet turn into the way
-  goes to the body and the knees by a part, and arms and body keep the walk's timing. Legs are found from the feet up (`ClipAnalysis`' feet): a
+- **Drafts** (`ClipDerivation`, settings `ClipDraftSettings`) take a walk another way: the feet's path over the ground is turned about
+  the point between them and shortened by the stride, a foot that would cross the other is held a little to its own side, and each leg
+  is solved again with its own bones and bend. What the feet turn into the way goes to the hips and the knees by a part, the upper body
+  goes on facing ahead, and arms and body keep the walk's timing.
+  - The sole is measured from the walk itself: how low heel, ball and toes come below the ankle at each pitch of the foot while it is
+    down. A foot is placed by the part of the sole that is lowest, so neither the heel of a step to the side nor the toes of a walk back
+    go through the ground, and the planted end stays where it is. The lift of a swinging foot is the walk's.
+  - The walk's heel kick bends the ankle far more than a step back or to the side does: pitches are bounded, softly.
+  - Where a stride is longer than a leg reaches, the body sinks for the whole clip, by a quarter of the leg at most.
+  - `FindUsualStride` is the largest stride up to the usual one (0.65, back 0.9) at which the legs reach and no foot goes further than
+    half a leg to its side: long-legged walks would do the splits otherwise. `clip.derive` and the dialog use it until a person sets one.
+  - Only a walk ahead is a source. Drafts of a run are made and look like one that skips: they need work.
+
+  Legs are found from the feet up (`ClipAnalysis`' feet): a
   thigh and a shin above the foot, or, for feet that hang from the root as rigs with leg controls export them, the two joints whose
   end stays where the foot is, with the joints that aim the knees. It fails with a sentence, which `clip.derive` answers and the import warns with.
-  Measured on the robot's walk (`Asset.ModelClips`): a strafe covers 0.65 of the walk's speed and its feet never cross.
+  Measured on the robot's walk (`Asset.ModelClips`): a strafe covers the stride's share of the walk's speed, its feet never cross, and the planted
+  one stays on the ground.
 - **Poses are not entities.** An `AnimatorComponent` (skeleton, controller or clip, speed, loop, play on start, root
   motion, culling mode) owns a pose in the system; meshes follow it through a `SkinComponent` naming the animator, other
   entities through an `AttachToJointComponent`. Never create entities per joint or write joint transforms into the
@@ -6708,12 +6719,16 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   what else changed (clips replaced, paces, setups), and `script`, only for clips that go aside, when the game shows them: it reads the
   character's script (`PlayerStrafe`). The answer has the `state` and each clip's `node`, for a link to them.
 
-  The other uses (`AnimationGraphMovement::Purpose`) take any clip and add what starts it. `Staying` (a dance, sitting): a looping state
-  while a Bool is on, entered from and left to the state the graph starts in (or `state`). `Once` (a hit, a jump): a state from any
+  The other uses (`AnimationGraphMovement::Purpose`) take any clip and add what starts it. `Staying` (a dance, sitting): a state
+  while a Bool is on, entered from and left to the state the graph starts in (or `state`). It loops when the clip ends in the pose it starts in
+  (`Closes`); sitting down plays once and holds its last pose (`loops: false`). `Once` (a hit, a jump): a state from any
   state by a Trigger, back when the clip ends. `Gesture` (a wave): a state by a Trigger on a layer over the whole graph, whose
   bone mask is the upper body (`FindUpperBody`: from the joint above the hips on) or what hangs from `joint`; the layer is made below the
-  graph's foot IK, and a graph that has one with such a mask gets the gesture there. `parameter` names the Bool or Trigger (else it is
-  made from the clip's name; one that exists with that type is used), and `script` in the answer is the line that sets it. A graph whose
+  graph's foot IK, and the first layer whose machine has a state that does nothing (`IsOffState`) gets the gesture, whatever that layer was made
+  for: each state brings its own mask. `parameter` names the Bool or Trigger (else it is
+  made from the clip's name; one that exists with that type is used, and `notes` say so), and `script` in the answer has the lines that set it, by a key as an
+  example. They work as they are pasted into the nearest script on the character or above it (`FindScriptReach`: a placed model's animator
+  is mostly on a child of what the script moves). A graph whose
   result no state machine makes, or a layer it does not know, stays as it is: the clip gets a machine or layer of its own, and `reached` and
   `notes` say what is left to connect.
 
@@ -6932,8 +6947,8 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   answers once the clips are imported. A damaged file is refused, never written over. New commands on these clips use it.
   `clip.derive {clip, name, direction | turn, stride?, hipTurn?, mirror?}` drafts a strafe or a walk back from a walk, with its mirrored clip in
   the same step, or changes a draft's settings; the edit's job makes the clip first (`ClipDrafts::Make`), so what the import could only warn
-  about is refused. `clip.setBody {model, leftFoot, rightFoot}` names the feet of a rig whose joints' names say nothing (import settings, a
-  background import) and answers what the clips' feet do then. `animation.info` on a model tells each clip's `origin` (Model, Blender, Mirror, Draft).
+  about is refused. Without `stride` a new draft gets the usual one of the character, which the answer tells. `clip.setBody {model, leftFoot, rightFoot}`
+  names the feet of a rig whose joints' names say nothing (import settings, a background import, no undo step) and answers what the clips' feet do then. `animation.info` on a model tells each clip's `origin` (Model, Blender, Mirror, Draft).
   Commands, undo and redo all go through `ModelClipEditQueue`, which the `EditorContext` owns: one edit per model at a
   time, counted among the saves in flight, finished before a project closes. Undo and redo therefore answer before the file
   is written: when the clips were changed since (or the file cannot be written), nothing is written, the history has moved
@@ -7060,8 +7075,10 @@ that changed. The person's side is [AnimateInBlender.md](Manual/AnimateInBlender
   node, a character in the scene) and `UI/NewAnimationDialog` asks what a clip is for (kept: `BlenderBridge::GetUse`). For a step to
   a side or back it starts from a draft of the model's walk (`ClipDrafts::FindWalk`), which `ClipDraftPreview` plays on the scene's
   character while the sliders move: made on a job, shown through `ClipPlayback::PlayUnsaved` (`AnimationPreview::Request::Unsaved`, a clip that is
-  no asset), each version in the place of the one before at the same moment. Such a dialog stands beside what it shows and does
-  not dim it (`UI::ModalAside`). A character no draft can be made for says why and starts from a pose. A
+  no asset), each version in the place of the one before at the same moment. The first one turns the view to a character it does not show well. Such a dialog stands beside what it shows and does
+  not dim it (`UI::ModalAside`), and the views behind it can be orbited, panned and zoomed, nothing else (`UI::IsBesideModal`). The preview's
+  problem and facts belong to `ClipDraftPreview::GetSettings`, not to what was asked for since: compare the two before acting on them. A
+  character no draft can be made for says why and starts from a pose; one without feet Strata finds has a button to where they are named. A
   model that cannot be posed keeps its items, greyed, with `BlenderBridge::DescribeUnavailable` as the reason.
 - **Tests:** `Editor.BlenderTools` (the search on machines made of files, jobs with the fake Blender),
   `Editor.BlenderBridge` and `Editor.UI.BlenderActions` (the ways of a save, menus and dialogs; `Editor/FakeBlender`
