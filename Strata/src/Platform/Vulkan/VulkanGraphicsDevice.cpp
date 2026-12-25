@@ -915,7 +915,7 @@ namespace Strata
 		enabled.features.shaderStorageImageWriteWithoutFormat = core.shaderStorageImageWriteWithoutFormat;
 		enabled.features.shaderStorageImageExtendedFormats = core.shaderStorageImageExtendedFormats;
 		enabled.features.shaderInt16 = core.shaderInt16;
-		enabled.features.shaderClipDistance = core.shaderClipDistance;
+		enabled.features.shaderClipDistance = m_Specification.ClipDistances ? core.shaderClipDistance : VK_FALSE;
 		m_Info.SupportsClipDistance = enabled.features.shaderClipDistance == VK_TRUE;
 
 		VkPhysicalDeviceVulkan12Features enabled12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };

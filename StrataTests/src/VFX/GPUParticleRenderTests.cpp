@@ -463,6 +463,43 @@ TEST_SUITE("GPU.VFX.Render")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A frame's clip plane cuts particles as it cuts surfaces, and DrawEffects leaves them out")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		const AssetHandle white = assets.AddSolidTexture({ 255, 255, 255, 255 }, TextureFormat::RGBA8);
+		ParticleScene particles(MakeEffect({ { "Texture", FormatHandle(white) }, { "Emission", 100.0 } }));
+		particles.Add(glm::vec3(0.0f), 1.0f, glm::vec4(1.0f));
+		ScopedSimulation simulation(particles.Simulation);
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f));
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_Size, c_Size);
+		// Four pixels to each side of the middle, within the quad's 5.5.
+		const uint32_t left = c_Size / 2 - 4;
+		const uint32_t right = c_Size / 2 + 4;
+		SceneRenderOptions options;
+		if (gpu.GetDevice().GetInfo().SupportsClipDistance)
+		{
+			options.ClipPlane = SceneClipPlane { .Point = glm::dvec3(0.0), .Normal = glm::vec3(1.0f, 0.0f, 0.0f) };
+			const HDRFrame cut = RenderSettledHDR(renderer, particles.SceneData, camera, options);
+			CHECK(cut.At(left, c_Size / 2).r == 0.0f);
+			CHECK(cut.At(right, c_Size / 2).r == doctest::Approx(100.0f).epsilon(0.002));
+			options.ClipPlane.reset();
+		}
+		else
+		{
+			MESSAGE("skipped: the device has no clip distances");
+		}
+		const HDRFrame whole = RenderSettledHDR(renderer, particles.SceneData, camera, options);
+		CHECK(whole.At(left, c_Size / 2).r == doctest::Approx(100.0f).epsilon(0.002));
+		CHECK(whole.At(right, c_Size / 2).r == doctest::Approx(100.0f).epsilon(0.002));
+		options.DrawEffects = false;
+		const HDRFrame without = RenderSettledHDR(renderer, particles.SceneData, camera, options);
+		CHECK(without.At(right, c_Size / 2).r == 0.0f);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Additive and alpha-blended particles composite premultiplied in depth order")
 	{
 		GPUContext gpu;

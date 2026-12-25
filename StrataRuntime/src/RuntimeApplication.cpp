@@ -362,6 +362,7 @@ namespace Strata
 			{ "--quality", "<low|medium|high|ultra>", "Draw with this Graphics Quality preset for this run (default: the project's, or "
 				"the one that suits the graphics card where the project keeps High, with the players' saved options over it); nothing is saved" },
 			{ "--no-ray-tracing", nullptr, "Draw as on a graphics card without ray tracing" },
+			{ "--no-clip-distances", nullptr, "Draw as on a graphics card without clip distances: no planar reflections" },
 			{ "--version", nullptr, "Print the engine's version and the build's commit and exit" },
 			{ "--help", nullptr, "Print this help and exit" } };
 
@@ -503,7 +504,8 @@ namespace Strata
 		}
 		else
 		{
-			specification.Modules.push_back(GraphicsModule::Factory({ .RayTracing = !commandLine.HasFlag("--no-ray-tracing") }));
+			specification.Modules.push_back(GraphicsModule::Factory({ .RayTracing = !commandLine.HasFlag("--no-ray-tracing"),
+				.ClipDistances = !commandLine.HasFlag("--no-clip-distances") }));
 		}
 #if ST_WITH_AUDIO
 		specification.Modules.push_back(AudioModule::Factory({ .NullDevice = specification.Headless }));

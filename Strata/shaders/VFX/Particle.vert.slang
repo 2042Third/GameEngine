@@ -64,6 +64,9 @@ ParticleVertex main(int vertexIndex : SV_VulkanVertexID, int instanceIndex : SV_
 
 	ParticleVertex output;
 	output.Position = mul(u_Frame.UnjitteredViewProjection, float4(position, 1.0));
+#ifdef ST_CLIP_PLANE
+	output.ClipDistance = dot(u_Frame.ClipPlane.xyz, position) + u_Frame.ClipPlane.w;
+#endif
 	output.UV = float2(corner.x, 1.0 - corner.y);
 	output.Color = quad.Color;
 	output.FrameA = frames.First;

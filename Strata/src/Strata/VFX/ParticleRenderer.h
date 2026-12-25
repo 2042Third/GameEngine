@@ -144,9 +144,11 @@ namespace Strata
 		nvrhi::ComputePipelineHandle m_WritePipeline;
 		nvrhi::ComputePipelineHandle m_LightPipeline;
 		nvrhi::ShaderHandle m_VertexShader;
+		nvrhi::ShaderHandle m_ClippedVertexShader; // Made by the first frame with a clip plane: its device has clip distances
 		nvrhi::ShaderHandle m_PixelShader;
 		nvrhi::FramebufferInfo m_DrawPipelineInfo;
 		nvrhi::GraphicsPipelineHandle m_DrawPipeline;
+		bool m_DrawPipelineClipped = false;
 		Scope<ParticleSort> m_Sort;
 
 		// The view's buffers.

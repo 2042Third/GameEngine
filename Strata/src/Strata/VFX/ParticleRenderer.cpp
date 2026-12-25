@@ -302,6 +302,9 @@ namespace Strata
 			const float length = glm::length(glm::vec3(plane));
 			plane = length > 0.0f ? plane / length : glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
 		}
+		// A view that starts at a plane sees nothing behind it (as Frustum::ReplaceNearPlane).
+		if (frame.ClipPlane)
+			planes.back() = *frame.ClipPlane;
 		const float projectionScale = std::abs(frame.Projection[1][1]) * 0.5f * static_cast<float>(frame.ViewportSize.y);
 
 		// The instances: origins and drawn poses relative to the camera (subtracted in double), drawn when their bounds are in
@@ -632,8 +635,13 @@ namespace Strata
 	nvrhi::IGraphicsPipeline* ParticleRenderer::GetDrawPipeline(nvrhi::IFramebuffer* framebuffer)
 	{
 		const nvrhi::FramebufferInfo& info = framebuffer->getFramebufferInfo();
-		if (m_DrawPipeline && m_DrawPipelineInfo == info)
+		const bool clipped = m_Frame.ClipPlane.has_value();
+		if (m_DrawPipeline && m_DrawPipelineInfo == info && m_DrawPipelineClipped == clipped)
 			return m_DrawPipeline;
+		if (clipped && !m_ClippedVertexShader)
+			m_ClippedVertexShader = Renderer::GetShaderLibrary().Get("VFX/ParticleClipped.vert");
+		if (clipped && !m_ClippedVertexShader)
+			return nullptr; // Logged; particles would show from behind the plane
 		// Premultiplied: (color * a, a * (1 - blend)) over ONE, ONE_MINUS_SRC_ALPHA. The target's alpha takes the transmittance
 		// through what covers it, as the blended submeshes leave it (temporal anti-aliasing reads it as coverage).
 		nvrhi::BlendState::RenderTarget blend;
@@ -654,7 +662,7 @@ namespace Strata
 			.setColorWriteMask(nvrhi::ColorMask::Red);
 		nvrhi::GraphicsPipelineDesc desc;
 		desc.primType = nvrhi::PrimitiveType::TriangleList;
-		desc.VS = m_VertexShader;
+		desc.VS = clipped ? m_ClippedVertexShader : m_VertexShader;
 		desc.PS = m_PixelShader;
 		desc.bindingLayouts = { m_SceneLayout, m_Frame.BindlessLayout, m_DrawLayout };
 		desc.renderState.rasterState.setCullNone();
@@ -663,6 +671,7 @@ namespace Strata
 		desc.renderState.depthStencilState.setDepthTestEnable(true).setDepthWriteEnable(false).setDepthFunc(nvrhi::ComparisonFunc::GreaterOrEqual);
 		m_DrawPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, info);
 		m_DrawPipelineInfo = info;
+		m_DrawPipelineClipped = clipped;
 		return m_DrawPipeline;
 	}
 

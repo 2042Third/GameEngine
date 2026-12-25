@@ -39,6 +39,9 @@ struct ParticleVertex
 	[[vk::location(14)]] nointerpolation float3 Inscattering : TEXCOORD14;
 	// x: lit particles' curvature, y: the particle's own seed in [0, 1) (its puff's noise), z: its age over its lifetime, w: 0
 	[[vk::location(15)]] nointerpolation float4 Shape : TEXCOORD15;
+#ifdef ST_CLIP_PLANE
+	float ClipDistance : SV_ClipDistance; // From the frame's clip plane (VFX/ParticleClipped.vert, a mirrored view's)
+#endif
 };
 
 #endif

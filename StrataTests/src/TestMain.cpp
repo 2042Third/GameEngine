@@ -360,21 +360,23 @@ static int RunHelperMode(std::string_view mode, int argc, char** argv)
 	}
 	if (mode == "create-graphics-device")
 	{
-		// [--validation] [--no-ray-tracing]: creates a headless graphics device as the GPU tests' does, with or without
-		// validation and ray queries, and says whether it could, whether its buffers have addresses, with how many errors, and
-		// whether it has ray queries (or why not).
+		// [--validation] [--no-ray-tracing] [--no-clip-distances]: creates a headless graphics device as the GPU tests' does, with
+		// or without validation, ray queries and clip distances, and says whether it could, whether its buffers have addresses, with
+		// how many errors, and whether it has ray queries (or why not) and clip distances.
 		Strata::GraphicsDeviceSpecification specification;
 		specification.ApplicationName = "StrataTests.Helper";
 		specification.Headless = true;
 		specification.EnableValidation = HasArgument(argc, argv, "--validation");
 		specification.RayTracing = !HasArgument(argc, argv, "--no-ray-tracing");
+		specification.ClipDistances = !HasArgument(argc, argv, "--no-clip-distances");
 		const Strata::Scope<Strata::GraphicsDevice> device = Strata::GraphicsDevice::Create(specification);
 		if (device)
 		{
 			const nvrhi::BufferHandle buffer = device->GetDevice()->createBuffer(nvrhi::BufferDesc().setByteSize(256).setCanHaveRawViews(true).setDebugName("AddressProbe"));
-			std::printf("Buffer addresses: %s\nGraphics device created (errors: %u)\nRay queries: %s\n",
+			std::printf("Buffer addresses: %s\nGraphics device created (errors: %u)\nRay queries: %s\nClip distances: %s\n",
 				!buffer ? "no buffer" : buffer->getGpuVirtualAddress() != 0 ? "yes" : "no", device->GetErrorCount(),
-				device->GetInfo().SupportsRayQuery ? "yes" : device->GetInfo().RayQueryUnavailable.c_str());
+				device->GetInfo().SupportsRayQuery ? "yes" : device->GetInfo().RayQueryUnavailable.c_str(),
+				device->GetInfo().SupportsClipDistance ? "yes" : "no");
 		}
 		else
 		{
@@ -1597,6 +1599,9 @@ int main(int argc, char** argv)
 	// The GPU tests as on a graphics card without ray tracing (doctest ignores arguments it does not know).
 	if (HasArgument(argc, argv, "--no-ray-tracing"))
 		Strata::Tests::GPUContext::SetRayTracing(false);
+	// And without clip distances, which every driver these tests run on has.
+	if (HasArgument(argc, argv, "--no-clip-distances"))
+		Strata::Tests::GPUContext::SetClipDistances(false);
 
 	doctest::Context context(argc, argv);
 	const int result = context.run();

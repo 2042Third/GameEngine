@@ -259,7 +259,7 @@ namespace Strata
 		// The probes in view; any probe with a capture at all keeps the cache (its slots) for when it comes into view.
 		std::vector<ProbeCandidate> candidates;
 		bool sceneHasProbes = false;
-		const Frustum frustum(camera.Projection * camera.View);
+		const Frustum frustum = GetCullFrustum(camera);
 		for (auto [entity, probe, world] : scene.GetRegistry().view<ReflectionProbeComponent, WorldTransformComponent>().each())
 		{
 			int32_t replaced = -1;

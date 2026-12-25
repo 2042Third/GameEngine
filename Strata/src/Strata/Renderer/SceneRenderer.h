@@ -139,6 +139,13 @@ namespace Strata
 		float ViewportHeight = 0.0f; // In pixels (LODSelection::GetErrorPixels)
 	};
 
+	// A plane a frame starts at (SceneRenderOptions::ClipPlane): only what lies on the side its normal points to is drawn.
+	struct SceneClipPlane
+	{
+		glm::dvec3 Point = glm::dvec3(0.0);               // A world position on it
+		glm::vec3 Normal = glm::vec3(0.0f, 1.0f, 0.0f); // Any length but 0
+	};
+
 	struct SceneRendererSpecification
 	{
 		std::string DebugName = "SceneRenderer";
@@ -526,6 +533,13 @@ namespace Strata
 		// wrong place (lookdev.patch). (The procedural sky's disk is part of its environment cube, as for every surface's image
 		// light, and surfaces keep the image light's specular.)
 		bool ProbeCapture = false;
+		// The frame starts at this plane: surfaces, transparent ones and particles are cut off behind it, exactly, and what lies
+		// behind it is culled, while the lights there and the shadows cast from there stay (a mirrored view's scene: what stands
+		// behind the mirror must not show in it). World-space text and canvases, which a frame with HDROutput does not draw, are not
+		// cut. Needs GraphicsDeviceInfo::SupportsClipDistance: on a device without it Render fails.
+		std::optional<SceneClipPlane> ClipPlane;
+		// The modules' effects (particles) are drawn. Off, no effect pass runs in the frame, as in a ProbeCapture.
+		bool DrawEffects = true;
 		// Probes shown with these captures instead of their own (a probe without a Capture of its own too); the span must stay
 		// valid during Render.
 		std::span<const ReflectionProbeCaptureOverride> ReflectionProbeCaptures;
@@ -1391,6 +1405,9 @@ namespace Strata
 			// The opaque pass of a frame with decals in view (m_DecalsFrame): the forms that lay them (ST_DECALS). GetScenePipeline
 			// sets it from the frame, so frames without decals draw with the shaders of before them.
 			bool Decals = false;
+			// Every pass that draws meshes in the view of a frame with a clip plane (m_ClipPlane): the vertex shaders that write the
+			// distance from it (ST_CLIP_PLANE). GetScenePipeline sets it from the frame.
+			bool Clipped = false;
 			bool operator==(const PipelineKey&) const = default;
 		};
 
@@ -2330,6 +2347,14 @@ namespace Strata
 		void PrepareGPUCulling(const RenderScene& renderScene, const SceneCamera& camera);
 		// The camera's view without its translation: what scene shaders transform camera-relative positions with.
 		static glm::mat4 GetRelativeView(const SceneCamera& camera);
+		// The frame's clip plane from the options, relative to the camera (m_ClipPlane). False, reported, for one without a
+		// direction and on a device without clip distances.
+		bool SetClipPlane(const SceneCamera& camera, const std::optional<SceneClipPlane>& plane);
+		// What the view culls with: the camera's frustum, starting at the frame's clip plane where it has one (a little before it:
+		// c_ClipCullMargin), in the world and relative to the camera.
+		Frustum GetCullFrustum(const SceneCamera& camera) const;
+		Frustum GetRelativeCullFrustum(const SceneCamera& camera) const;
+		nvrhi::IShader* GetClippedVertexShader(bool skinned, bool velocity);
 		// Sizes the culling buffers for the frame; `outRecreated` when one was replaced (the binding sets follow).
 		bool EnsureCullBuffers(bool& outRecreated);
 		bool CreateCullBindingSet();
@@ -3197,6 +3222,11 @@ namespace Strata
 		bool m_CulledViewFrame = false; // The frame shows the culled debug view: its culling records what it leaves out
 		// The frame's SceneRenderOptions::ExcludeProxyBits (those some entity has) and RequireProxyBits
 		ProxyVisibilityFilter m_ProxyFilter;
+		// The frame's clip plane (SceneRenderOptions::ClipPlane), camera-relative: its unit normal and the camera's signed distance
+		// from it. Culling keeps what comes within c_ClipCullMargin meters behind it, so that rounded bounds never lose a surface
+		// that the plane itself shows.
+		std::optional<glm::vec4> m_ClipPlane;
+		static constexpr float c_ClipCullMargin = 0.01f;
 		nvrhi::BindingLayoutHandle m_CullBindingLayout;
 		nvrhi::ComputePipelineHandle m_CullViewPipeline;
 		nvrhi::ComputePipelineHandle m_CullShadowPipeline;
@@ -3385,6 +3415,9 @@ namespace Strata
 		MotionCamera m_MotionCamera;
 		nvrhi::TextureHandle m_VelocityTexture;
 		nvrhi::FramebufferHandle m_MotionPrepassFramebuffer; // The prepass's attachments and the velocity target
+		// Scene/Mesh*Clipped.vert by skinned + 2 * velocity, made by the first pipeline that needs each: a device without clip
+		// distances must never be given one.
+		std::array<nvrhi::ShaderHandle, 4> m_ClippedVertexShaders;
 		nvrhi::ShaderHandle m_MeshVelocityVertexShader;
 		nvrhi::ShaderHandle m_SkinnedMeshVelocityVertexShader;
 		nvrhi::ShaderHandle m_PrepassVelocityPixelShader;

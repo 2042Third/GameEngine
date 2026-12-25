@@ -137,6 +137,10 @@ struct FrameConstants
 	// x: what a capture turned off (ST_CAPTURE_*: SceneRendererSpecification's SpecularEnergyCompensation and HorizonFade); 0 in
 	// every other frame
 	uint4 CaptureSwitches;
+	// The plane a mirrored view starts at (SceneRenderOptions::ClipPlane): what lies on its negative side is cut off. xyz: its unit
+	// normal, w: the camera's signed distance from it, so that dot(xyz, p) + w is the distance of a camera-relative point. Only the
+	// vertex shaders' ST_CLIP_PLANE variants read it; 0 in every other frame.
+	float4 ClipPlane;
 };
 #define ST_CAPTURE_NO_SPECULAR_ENERGY 1u
 #define ST_CAPTURE_NO_HORIZON_FADE    2u

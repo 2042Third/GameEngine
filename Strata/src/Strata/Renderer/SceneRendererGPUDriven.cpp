@@ -458,7 +458,7 @@ namespace Strata
 		UploadLightShadowSlots(commandList);
 		RenderData::LightCullParameters parameters;
 		// The view in camera-relative space, as the light records are tested (their positions minus the camera's).
-		const Frustum relativeFrustum(camera.Projection * GetRelativeView(camera));
+		const Frustum relativeFrustum = GetRelativeCullFrustum(camera);
 		for (size_t plane = 0; plane < 6; plane++)
 			parameters.Planes[plane] = relativeFrustum.GetPlanes()[plane];
 		parameters.RecordCount = m_GPULightRecords;
@@ -731,7 +731,7 @@ namespace Strata
 		// The view in camera-relative space (the shaders' and the culling's: precision does not depend on the distance from the
 		// origin).
 		const glm::mat4 relativeViewProjection = camera.Projection * GetRelativeView(camera);
-		const Frustum relativeFrustum(relativeViewProjection);
+		const Frustum relativeFrustum = GetRelativeCullFrustum(camera);
 		for (size_t plane = 0; plane < 6; plane++)
 			constants.Planes[plane] = relativeFrustum.GetPlanes()[plane];
 		constants.CameraPosition = glm::vec4(camera.Position, camera.Orthographic ? 1.0f : 0.0f);

@@ -2736,6 +2736,64 @@ namespace Strata
 		return specialized;
 	}
 
+	nvrhi::IShader* SceneRenderer::GetClippedVertexShader(bool skinned, bool velocity)
+	{
+		static constexpr std::array<const char*, 4> s_Names = { "Scene/MeshClipped.vert", "Scene/MeshSkinnedClipped.vert", "Scene/MeshVelocityClipped.vert",
+			"Scene/MeshSkinnedVelocityClipped.vert" };
+		const size_t index = (skinned ? 1u : 0u) + (velocity ? 2u : 0u);
+		nvrhi::ShaderHandle& shader = m_ClippedVertexShaders[index];
+		if (!shader)
+			shader = Renderer::GetShaderLibrary().Get(s_Names[index]);
+		ST_CORE_VERIFY(shader, "SceneRenderer: shader {} is missing", s_Names[index]);
+		return shader;
+	}
+
+	bool SceneRenderer::SetClipPlane(const SceneCamera& camera, const std::optional<SceneClipPlane>& plane)
+	{
+		m_ClipPlane.reset();
+		if (!plane)
+			return true;
+		const glm::dvec3 normal(plane->Normal);
+		const double length = glm::length(normal);
+		const glm::dvec3 unit = length > 0.0 ? normal / length : glm::dvec3(0.0);
+		const double distance = glm::dot(unit, glm::dvec3(camera.Position) - plane->Point);
+		if (!(length > 0.0) || !std::isfinite(length) || !std::isfinite(distance))
+		{
+			m_Errors.Report("the frame's clip plane has no direction or is not finite");
+			return false;
+		}
+		if (!Renderer::GetGraphicsDevice().GetInfo().SupportsClipDistance)
+		{
+			m_Errors.Report("a frame with a clip plane needs clip distances, which this device does not have");
+			return false;
+		}
+		m_ClipPlane = glm::vec4(glm::vec3(unit), static_cast<float>(distance));
+		return true;
+	}
+
+	Frustum SceneRenderer::GetCullFrustum(const SceneCamera& camera) const
+	{
+		Frustum frustum(camera.Projection * camera.View);
+		if (m_ClipPlane)
+		{
+			// In world space, in double: the camera-relative plane moved by the camera. Bounds far from the origin are rounded, so
+			// culling keeps a little more than the plane does; the clip distances cut exactly.
+			const glm::dvec3 position(camera.Position);
+			const double margin = c_ClipCullMargin + 1e-6 * glm::length(position);
+			const double distance = static_cast<double>(m_ClipPlane->w) - glm::dot(glm::dvec3(glm::vec3(*m_ClipPlane)), position) + margin;
+			frustum.ReplaceNearPlane(glm::vec4(glm::vec3(*m_ClipPlane), static_cast<float>(distance)));
+		}
+		return frustum;
+	}
+
+	Frustum SceneRenderer::GetRelativeCullFrustum(const SceneCamera& camera) const
+	{
+		Frustum frustum(camera.Projection * GetRelativeView(camera));
+		if (m_ClipPlane)
+			frustum.ReplaceNearPlane(*m_ClipPlane + glm::vec4(0.0f, 0.0f, 0.0f, c_ClipCullMargin));
+		return frustum;
+	}
+
 	nvrhi::IGraphicsPipeline* SceneRenderer::GetScenePipeline(const PipelineKey& requested)
 	{
 		// The forward passes of a frame whose scene has a rect light take the shaders' forms that shade them, and its prepass with
@@ -2747,6 +2805,9 @@ namespace Strata
 		key.NearProbes = m_NearFieldFrame && key.Field;
 		// The opaque pass of a frame with decals in view takes the forms that lay them.
 		key.Decals = m_DecalsFrame && key.PassType == Pass::Opaque;
+		const bool castersPass = key.PassType == Pass::Shadow || key.PassType == Pass::ShadowMasked || key.PassType == Pass::LocalShadow
+			|| key.PassType == Pass::LocalShadowMasked || key.PassType == Pass::LocalShadowBack || key.PassType == Pass::LocalShadowBackMasked;
+		key.Clipped = m_ClipPlane.has_value() && !castersPass;
 		// The box specialization only where the pixel shader reads materials (depth-only casters run none, the wireframe's reads
 		// none): the others share one pipeline.
 		key.BoxProjected = requested.BoxProjected
@@ -2771,6 +2832,8 @@ namespace Strata
 			desc.VS = shadowPass ? m_SkinnedShadowVertexShader : (key.Velocity ? m_SkinnedMeshVelocityVertexShader : m_SkinnedMeshVertexShader);
 		else
 			desc.VS = shadowPass ? m_ShadowVertexShader : (key.Velocity ? m_MeshVelocityVertexShader : m_MeshVertexShader);
+		if (key.Clipped)
+			desc.VS = GetClippedVertexShader(key.Skinned, key.Velocity);
 		// The layout follows the vertex shader (the shader library names each shader by its entry), so that no pass
 		// can give a shader attributes it does not read.
 		const std::optional<SceneVertexLayout> vertexLayout = FindSceneVertexLayout(desc.VS->getDesc().debugName);
@@ -3047,7 +3110,7 @@ namespace Strata
 
 		// Point, spot and rect lights: frustum culled by the bounding sphere of the region they reach, then ranked by
 		// relevance (lights containing the camera first, then by the projected size of that sphere), whatever their type.
-		const Frustum frustum(camera.Projection * camera.View);
+		const Frustum frustum = GetCullFrustum(camera);
 		const std::span<const RenderData::LightRecord> records = lights.GetRecords();
 		for (uint32_t index = 0; index < records.size(); index++)
 		{
@@ -3343,6 +3406,8 @@ namespace Strata
 			m_Errors.Report("a frame with HDROutput has no target: its result is the HDR texture");
 			return false;
 		}
+		if (!SetClipPlane(camera, options.ClipPlane))
+			return false;
 
 		// The scene's render proxies follow what changed since the last frame (world transforms included), and their mesh
 		// layouts what the asset manager loaded.
@@ -3589,7 +3654,7 @@ namespace Strata
 		CollectLights(scene, renderScene, camera, preview, frame);
 		const auto extractionStart = std::chrono::steady_clock::now();
 		// The CPU's culling works in world space (the spatial index holds world bounds).
-		const Frustum frustum(camera.Projection * camera.View);
+		const Frustum frustum = GetCullFrustum(camera);
 		// What the frame requests: the GPU's visibility feedback where it can tell (SceneRendererSpecification::
 		// VisibilityFeedback), else the CPU's walk of the view.
 		if (cameraCut)
@@ -3755,6 +3820,7 @@ namespace Strata
 		// What a capture turned off (Include/Scene.slang, ST_CAPTURE_*): 0 in every other renderer's frames.
 		frame.CaptureSwitches = glm::uvec4((m_Specification.SpecularEnergyCompensation ? 0u : RenderData::c_CaptureNoSpecularEnergy)
 			| (m_Specification.HorizonFade ? 0u : RenderData::c_CaptureNoHorizonFade), 0u, 0u, 0u);
+		frame.ClipPlane = m_ClipPlane.value_or(glm::vec4(0.0f));
 
 		bool buffersRecreated = !m_SceneBindingSet || m_BoundShadowMaps != GetBoundShadowMaps()
 			|| m_BoundShadowRanges != (m_ShadowRanges ? m_ShadowRanges.Get() : m_DummyShadowRanges.Get()) || m_BoundScreenShadows != GetBoundScreenShadows()
@@ -3899,7 +3965,7 @@ namespace Strata
 		// The effect passes cull and upload with the frame's constants and binding sets (SceneEffect.h); a renderer without
 		// passes, or whose passes have nothing to do, records nothing more.
 		// Probe captures call none: effects are never baked into a probe.
-		const bool effectPasses = !m_EffectPasses.empty() && !options.ProbeCapture;
+		const bool effectPasses = !m_EffectPasses.empty() && !options.ProbeCapture && options.DrawEffects;
 		const bool effectWork = effectPasses && PrepareEffectPasses(scene, camera, options, frame, commandList, gpuTimer);
 		m_ReactiveFrame = false;
 
@@ -4667,6 +4733,7 @@ namespace Strata
 		effectFrame.ViewProjection = frame.ViewProjection;
 		effectFrame.UnjitteredViewProjection = frame.UnjitteredViewProjection;
 		effectFrame.TemporalFrame = m_TemporalFrame;
+		effectFrame.ClipPlane = m_ClipPlane;
 		effectFrame.PreExposure = m_PreExposure;
 		effectFrame.ExposureBuffer = m_ExposureWritten && !options.HDROutput ? m_ExposureBuffer.Get() : nullptr;
 		effectFrame.StepAlpha = scene.GetStepAlpha();

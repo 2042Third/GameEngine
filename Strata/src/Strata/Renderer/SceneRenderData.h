@@ -129,8 +129,11 @@ namespace Strata
 			// x: what a capture turned off (c_Capture* bits: SceneRendererSpecification's SpecularEnergyCompensation and
 			// HorizonFade); 0 in every other frame
 			glm::uvec4 CaptureSwitches;
+			// The plane a mirrored view starts at (SceneRenderOptions::ClipPlane), camera-relative: xyz its unit normal, w the camera's
+			// signed distance from it. Read by the ST_CLIP_PLANE vertex shaders alone; 0 in every other frame.
+			glm::vec4 ClipPlane;
 		};
-		static_assert(sizeof(FrameConstants) == 8 * 64 + 28 * 16);
+		static_assert(sizeof(FrameConstants) == 8 * 64 + 29 * 16);
 		// FrameConstants::CaptureSwitches.x (Include/Scene.slang's ST_CAPTURE_*).
 		constexpr uint32_t c_CaptureNoSpecularEnergy = 1u;
 		constexpr uint32_t c_CaptureNoHorizonFade = 2u;

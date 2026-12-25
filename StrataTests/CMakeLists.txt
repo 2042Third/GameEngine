@@ -346,6 +346,12 @@ add_test(NAME StrataTests.GPU.NoRayTracing
 	COMMAND StrataTests --test-suite=GPU.Renderer,GPU.Renderer.AccelerationStructures,GPU.Editor.Viewport --no-ray-tracing --no-intro=true
 	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
 set_tests_properties(StrataTests.GPU.NoRayTracing PROPERTIES LABELS "gpu")
+# The device as on a graphics card without clip distances, which every driver these tests run on has: planes are not drawn and
+# say why, and nothing makes a shader that needs them.
+add_test(NAME StrataTests.GPU.NoClipDistances
+	COMMAND StrataTests --test-suite=GPU.Renderer,GPU.SceneRenderer.ClipPlane,GPU.SceneRenderer.PlanarReflections* --no-clip-distances --no-intro=true
+	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
+set_tests_properties(StrataTests.GPU.NoClipDistances PROPERTIES LABELS "gpu")
 
 # The Dock icon (Platform.DockIcon) needs the window server but no GPU: a test of its own on the Mac, labelled gpu like the
 # other tests that need a display.
