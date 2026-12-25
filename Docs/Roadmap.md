@@ -1269,6 +1269,24 @@ pages named):
   left for later by the plan (the Later list).
 - Fixed in wave 11: `PerfGPU.Streaming.FramesToSettle` reads 4 to 5 (budget 6). The stress world's terrain took 0.7 to 1 s
   to load on its worker, nearly all of it in finding out whether it is a closed mesh.
+- Settled in wave 11, of the metrics over their budgets at 0.10.0's release (Release builds of ba279ffb, whose campaign
+  of 2026-10-27 met or set these budgets, of v0.9.0 and of wave 11's main, interleaved, the canary at 10.0 ms in all;
+  medians in that order): `PerfGPU.Renderer.Render100kCubesTAAGPU` had no regression: ba279ffb measures 1.48 ms today
+  and v0.9.0 1.56 (ambient occlusion's radius, screen shadows, the shadows and the post chain, about 0.02 ms each). The
+  1.017 its budget came from was the cube's lucky place in the geometry pool, which moved the same work between 0.95 and
+  1.89 ms. Small meshes are placed now (Docs/DeveloperGuide.md, "Batching"): 1.00 ms, and 100,000 cubes with High
+  shadows at 3840x2160 take 2.5 ms instead of 3.4.
+- `PerfGPU.Pack.StreamStressWorld` was a regression, 48 / 134 / 45 ms (budget 59.16), of the same check for closed
+  meshes (7008da5f) as `FramesToSettle`, and is fixed with it (8ee98d37; without that commit main takes 144 ms). Three
+  are the machine's: `Perf.Asset.WarmScan10k` 654 / 674 / 695 ms (budget 455.5), `PerfGPU.Editor.EditFrameNested100k`
+  0.43 / 0.41 / 0.43 (0.281) and `PerfGPU.Editor.ExportFrameStress` 1.12 / 1.15 / 1.22 (0.622): the build that met those
+  budgets misses them as far today. What changed on the machine is not known (the processor runs at its reference
+  speed); their budgets stay.
+- Open: in two of fifteen runs of the whole `PerfGPU.Renderer` one pass was 2.4 to 2.8 times slower in every case that
+  shares its targets, from the process's start to its end: `GPU.Shadows` 1.87 ms instead of 0.79 with High's shadow
+  maps, and in a run without the placement `GPU.AO` 1.12 instead of 0.40 at 4K High. Moving the meshes changes nothing
+  in it, and no other pass rose as much. The cause is not known; where the driver puts a render target is the first
+  suspect. A metric over its budget in all attempts of one run and far within it in the next is this.
 - **Open, before the next release:** three private memory budgets that wave 11's main misses. The largest part found is the
   device with ray tracing, about 76 MB of which 13 MB are on the graphics card, set aside by the driver when acceleration structures
   and ray queries are switched on, whether or not anything is traced (`--no-ray-tracing` leaves it out). Whether games ask
