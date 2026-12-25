@@ -49,6 +49,17 @@ namespace Strata
 		return chosen;
 	}
 
+	uint32_t MeshAccelerationStructures::CountTriangles(const Mesh& mesh, uint32_t level)
+	{
+		uint32_t triangles = 0;
+		for (const Submesh& submesh : mesh.GetSubmeshes())
+		{
+			if (!submesh.LODs.empty())
+				triangles += submesh.LODs[std::min<size_t>(level, submesh.LODs.size() - 1)].IndexCount / 3;
+		}
+		return triangles;
+	}
+
 	bool MeshAccelerationStructures::Describe(const Mesh& mesh, uint32_t level, const GeometryPool& pool, std::vector<AccelerationGeometry>& outGeometries)
 	{
 		const GeometryAllocation* allocation = mesh.GetGeometry();

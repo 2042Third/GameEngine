@@ -73,6 +73,12 @@ namespace Strata
 			return state == AssetState::Loading || (state == AssetState::Unloaded && manager->IsHandleValid(handle));
 		}
 
+		Ref<const VertexSkinning> GetSkinning(const Ref<const RayTracingPrograms>& programs)
+		{
+			ST_CORE_ASSERT(programs, "A ray tracing scene needs its programs");
+			return programs->Skinning;
+		}
+
 	}
 
 	Ref<const RayTracingPrograms> RayTracingPrograms::Create(nvrhi::IDevice* device)
@@ -123,7 +129,7 @@ namespace Strata
 	}
 
 	RayTracingScene::RayTracingScene(nvrhi::IDevice* device, Ref<const RayTracingPrograms> programs, std::string name)
-		: m_Device(device), m_Name(std::move(name)), m_Characters(device, programs->Skinning, m_Name), m_Programs(std::move(programs))
+		: m_Device(device), m_Name(std::move(name)), m_Characters(device, GetSkinning(programs)), m_Programs(std::move(programs))
 	{
 	}
 
@@ -147,7 +153,6 @@ namespace Strata
 		for (nvrhi::IBuffer* buffer : { m_RayMeshBuffer.Get(), m_RayCharacterBuffer.Get(), m_Instances.Get(), m_Records.Get(), m_LightGrid.Get(), m_Constants.Get() })
 			collect(buffer);
 		collect(m_TopLevel);
-		m_Characters.CollectResources(resources);
 	}
 
 	void RayTracingScene::ResetScene()

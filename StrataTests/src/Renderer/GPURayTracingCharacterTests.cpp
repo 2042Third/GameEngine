@@ -1,24 +1,36 @@
 #include <doctest/doctest.h>
+#include <glm/gtc/matrix_transform.hpp>
 
+#include "Animation/AnimationTestUtils.h"
 #include "Animation/SkinnedMeshTestUtils.h"
+#include "Animation/TestSkinningPoses.h"
 #include "Renderer/CharacterSceneTestUtils.h"
 #include "Renderer/GPUTestUtils.h"
 #include "Renderer/RaySceneTestUtils.h"
 #include "Renderer/RayTracingTestUtils.h"
 #include "Renderer/SceneRendererTestUtils.h"
+#include "Renderer/TextureStreamingTestUtils.h"
 #include "Renderer/TriangleTracer.h"
 #include "Scene/InterpolationTestUtils.h"
+#include "Strata/Animation/AnimationComponents.h"
 #include "Strata/Renderer/AccelerationStructures.h"
 #include "Strata/Renderer/GeometryPool.h"
 #include "Strata/Renderer/Mesh.h"
+#include "Strata/Renderer/MeshAccelerationStructures.h"
+#include "Strata/Renderer/MeshFactory.h"
 #include "Strata/Renderer/RayTracingCharacters.h"
+#include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/SceneRenderer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -38,6 +50,57 @@ namespace
 	std::vector<glm::mat4> SwayingLimb(float time)
 	{
 		return SwayingChain(c_LimbJoints, time, c_LimbJointLength);
+	}
+
+	// Two limbs side by side in one mesh, each a submesh with its own vertices and material, and each with a level of half the
+	// sides and rings, `c_LimbLevelError` off the first.
+	constexpr float c_LimbLevelError = 0.008f;
+	Ref<Mesh> CreateLeveledLimbs(AssetHandle left, AssetHandle right)
+	{
+		std::vector<glm::vec3> positions;
+		std::vector<MeshVertexAttributes> attributes;
+		std::vector<MeshSkinVertex> skin;
+		std::vector<uint32_t> indices;
+		std::vector<Submesh> submeshes;
+		MeshSkinBinding binding;
+		for (const AssetHandle material : { left, right })
+		{
+			Submesh submesh;
+			submesh.Name = submeshes.empty() ? "Left" : "Right";
+			submesh.BaseVertex = static_cast<uint32_t>(positions.size());
+			submesh.Material = material;
+			for (const uint32_t detail : { 2u, 1u })
+			{
+				const SkinSource part(CreateSkinnedTube({ .Joints = c_LimbJoints, .RingsPerJoint = 3 * detail, .Sides = 10 * detail, .JointLength = c_LimbJointLength, .Radius = 0.15f }));
+				const uint32_t firstVertex = static_cast<uint32_t>(positions.size()) - submesh.BaseVertex;
+				submesh.LODs.push_back({ static_cast<uint32_t>(indices.size()), static_cast<uint32_t>(part.Skinned->GetIndices().size()), detail == 2 ? 0.0f : c_LimbLevelError });
+				for (const uint32_t index : part.Skinned->GetIndices())
+					indices.push_back(firstVertex + index);
+				for (const glm::vec3& position : part.Positions)
+					positions.push_back(position + glm::vec3(submeshes.empty() ? -0.25f : 0.25f, 0.0f, 0.0f));
+				attributes.insert(attributes.end(), part.Attributes.begin(), part.Attributes.end());
+				skin.insert(skin.end(), part.Skin.begin(), part.Skin.end());
+				binding = *part.Skinned->GetSkinBinding();
+			}
+			submesh.VertexCount = static_cast<uint32_t>(positions.size()) - submesh.BaseVertex;
+			submeshes.push_back(submesh);
+		}
+		std::string error;
+		const Ref<Mesh> mesh = Mesh::CreateSkinned(std::move(positions), std::move(attributes), std::move(indices), std::move(submeshes), std::move(skin), std::move(binding), &error);
+		REQUIRE_MESSAGE(mesh, error);
+		return mesh;
+	}
+
+	// A mesh whose only level is `level` of the source's.
+	Ref<Mesh> CreateFromLevel(const Mesh& source, uint32_t level)
+	{
+		std::vector<Submesh> submeshes = source.GetSubmeshes();
+		for (Submesh& submesh : submeshes)
+			submesh.LODs = { { submesh.LODs[level].IndexOffset, submesh.LODs[level].IndexCount } };
+		std::string error;
+		const Ref<Mesh> mesh = Mesh::Create(source.GetPositions(), source.GetAttributes(), source.GetIndices(), submeshes, &error);
+		REQUIRE_MESSAGE(mesh, error);
+		return mesh;
 	}
 
 	const RayCharacterStats& GetCharacters(const SceneRenderer& renderer)
@@ -120,10 +183,22 @@ TEST_SUITE("GPU.SceneRenderer.RayTracingCharacters")
 		const std::vector<RenderData::RayQueryResult> after = TraceNow(gpu, renderer, scene.Contents, camera, rays);
 		CHECK(std::memcmp(before.data(), after.data(), before.size() * sizeof(RenderData::RayQueryResult)) == 0);
 
-		// One moves on: it alone is posed anew.
-		scene.SetPose(scene.Characters[1], SwayingLimb(9.0f));
-		CheckSame(CompareFrame(gpu, renderer, scene, camera, rays), 800);
-		CHECK(GetCharacters(renderer).Skinned == 4); // The test's poses share a version, so all are computed again
+		// Once those that were refitted are built anew, too, one moves on: it alone is posed anew, wherever its palette lies.
+		for (uint32_t frame = 0; frame < c_CharacterRebuildFrames + 4; frame++)
+		{
+			RunEmptyFrame(gpu);
+			REQUIRE(renderer.Render(scene.Contents, camera, nullptr, RayOptions()));
+			CHECK(GetCharacters(renderer).Skinned + GetCharacters(renderer).Refits == 0);
+		}
+		CHECK(GetCharacters(renderer).Builds == 0);
+		for (const size_t index : { 0, 1, 3 })
+		{
+			CAPTURE(index);
+			scene.SetPose(scene.Characters[index], SwayingLimb(9.0f + static_cast<float>(index)));
+			CheckSame(CompareFrame(gpu, renderer, scene, camera, rays), 800);
+			CHECK(GetCharacters(renderer).Skinned == 1);
+			CHECK(GetCharacters(renderer).Refits + GetCharacters(renderer).Builds == 1);
+		}
 
 		// Another place alone moves the instance, not its vertices; without a pose it stands in the bind pose again.
 		scene.Characters[4].GetComponent<TransformComponent>().Translation += glm::vec3(-1.0f, 0.25f, 0.5f);
@@ -178,6 +253,248 @@ TEST_SUITE("GPU.SceneRenderer.RayTracingCharacters")
 		CHECK(refits + builds == c_Frames * 6);
 		CHECK(builds >= 2 * 6); // Every sixty frames, or when the pose went far
 		CHECK(builds <= c_Frames / c_CharacterMinRebuildFrames * 6);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Characters of several parts are met at the level their size asks for, and change it in the frame it changes")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		MaterialProperties red;
+		red.BaseColor = glm::vec4(0.9f, 0.2f, 0.1f, 1.0f);
+		MaterialProperties blue;
+		blue.BaseColor = glm::vec4(0.1f, 0.3f, 0.9f, 1.0f);
+		const AssetHandle materials[] = { assets.AddMaterial(red), assets.AddMaterial(blue) };
+		CharacterScene scene(assets, SkinSource(CreateLeveledLimbs(materials[0], materials[1])));
+		const Mesh& mesh = *scene.GetSource().Skinned;
+		Entity character = scene.Add(glm::vec3(0.0f, 0.0f, 0.0f));
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_RayImageSize, c_RayImageSize);
+		const glm::vec3 position(0.0f, 1.0f, 8.0f);
+		const SceneCamera camera = LookAt(position, glm::vec3(0.0f, 1.0f, 0.0f));
+		RaySceneSettings settings = ExactScene();
+		settings.LevelError = 0.01f;
+		// The next frame's hits against the level's triangles in the pose of now.
+		uint32_t frames = 0;
+		const auto check = [&](uint32_t level, float scale)
+		{
+			CAPTURE(level);
+			CAPTURE(frames);
+			const std::vector<glm::mat4> pose = SwayingLimb(static_cast<float>(frames++) * 0.3f);
+			scene.SetPose(character, pose);
+			character.GetComponent<TransformComponent>().Scale = glm::vec3(scale);
+			character.MarkModified<TransformComponent>();
+			const std::vector<RenderData::RayQueryInput> rays = MakeRays(8192, glm::vec3(-0.6f * scale, -1.0f, -0.6f * scale) - glm::vec3(0.0f, 0.0f, 8.0f),
+				glm::vec3(0.6f * scale, 2.0f * scale - 1.0f, 0.6f * scale) - glm::vec3(0.0f, 0.0f, 8.0f), 14 + frames);
+			const std::vector<RenderData::RayQueryResult> hits = TraceNow(gpu, renderer, scene.Contents, camera, rays, RayOptions({}, settings));
+			Scene reference;
+			AddNeutralPostProcess(reference);
+			const Ref<Mesh> posed = CreateFromLevel(*scene.GetSource().Pose(scene.GetSource().GetPalette(pose)), level);
+			AddMesh(reference, assets.Add(posed, "Reference"), UUID::Null(), glm::vec3(0.0f), "Reference").GetComponent<TransformComponent>().Scale = glm::vec3(scale);
+			const HitComparison comparison = Compare(BuildTracer(reference), position, rays, hits, 3e-5f, 1e-4f);
+			CheckSame(comparison, 500);
+			CHECK(comparison.OtherSurfaces == 0);
+			// Each part with its own material, and the level's own triangles.
+			size_t parts[2] = {};
+			const uint32_t triangles = posed->GetSubmeshes()[0].LODs[0].IndexCount / 3;
+			for (const RenderData::RayQueryResult& hit : hits)
+			{
+				if (hit.IsHit())
+				{
+					parts[hit.Albedo.r > hit.Albedo.b ? 0 : 1]++;
+					CHECK(hit.Primitive < triangles);
+				}
+			}
+			CHECK(parts[0] > 100);
+			CHECK(parts[1] > 100);
+			CHECK(GetCharacters(renderer).Triangles == MeshAccelerationStructures::CountTriangles(mesh, level));
+		};
+		scene.SetPose(character, SwayingLimb(0.0f));
+		RenderUntilMet(gpu, renderer, scene.Contents, camera, RayOptions({}, settings));
+		check(1, 1.0f);
+		check(1, 1.0f);
+		CHECK(GetCharacters(renderer).Refits == 1);
+		// Four times as large the coarse level's error is, too.
+		check(0, 4.0f);
+		CHECK(GetCharacters(renderer).Builds == 1);
+		check(0, 4.0f);
+		CHECK(GetCharacters(renderer).Refits == 1);
+		check(1, 1.0f);
+		CHECK(GetCharacters(renderer).Builds == 1);
+		check(1, 1.0f);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A structure is built anew soon after its pose went far, and refitted while it sways")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		CharacterScene scene(assets, SkinSource(CreateLimb()));
+		Entity bending = scene.Add(glm::vec3(-1.5f, 0.0f, 0.0f));
+		Entity swaying = scene.Add(glm::vec3(1.5f, 0.0f, 0.0f));
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_RayImageSize, c_RayImageSize);
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.0f, 5.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		float time = 0.0f;
+		// How many structures the frames built anew.
+		const auto walk = [&](uint32_t frames, bool bent)
+		{
+			uint32_t builds = 0;
+			for (uint32_t frame = 0; frame < frames; frame++)
+			{
+				time += 0.01f;
+				// Both sway by the same little; one of them around a bend.
+				std::vector<glm::mat4> pose = bent ? BentChain(c_LimbJoints, 2, c_LimbJointLength) : BentChain(c_LimbJoints, c_LimbJoints, c_LimbJointLength);
+				const glm::mat4 sway = glm::rotate(glm::mat4(1.0f), 0.02f * std::sin(time), glm::vec3(0.0f, 0.0f, 1.0f));
+				for (glm::mat4& joint : pose)
+					joint = sway * joint;
+				scene.SetPose(bending, pose);
+				pose = BentChain(c_LimbJoints, c_LimbJoints, c_LimbJointLength);
+				for (glm::mat4& joint : pose)
+					joint = sway * joint;
+				scene.SetPose(swaying, pose);
+				RunEmptyFrame(gpu);
+				REQUIRE(renderer.Render(scene.Contents, camera, nullptr, RayOptions()));
+				CHECK(GetCharacters(renderer).Skinned == 2);
+				builds += GetCharacters(renderer).Builds;
+			}
+			return builds;
+		};
+		CHECK(walk(1, false) == 2);
+		// Fewer frames than it takes to grow old, by whatever place each starts at.
+		REQUIRE(c_CharacterRebuildFrames >= 2 * (c_CharacterMinRebuildFrames + 4));
+		CHECK(walk(c_CharacterMinRebuildFrames, false) == 0);
+		CHECK(walk(4, true) == 1);
+		CHECK(walk(c_CharacterMinRebuildFrames + 4, true) == 0);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Standing and moving characters are met true when the geometry pool grows")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		CharacterScene scene(assets, SkinSource(CreateLimb()));
+		Entity standing = scene.Add(glm::vec3(-1.0f, 0.0f, 0.0f));
+		Entity moving = scene.Add(glm::vec3(1.0f, 0.0f, 0.0f));
+		scene.SetPose(standing, SwayingLimb(1.0f));
+		scene.SetPose(moving, SwayingLimb(2.0f));
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_RayImageSize, c_RayImageSize);
+		const glm::vec3 position(0.0f, 1.0f, 4.0f);
+		const SceneCamera camera = LookAt(position, glm::vec3(0.0f, 1.0f, 0.0f));
+		const std::vector<RenderData::RayQueryInput> rays = MakeRays(8192, glm::vec3(-2.0f, -1.5f, -5.0f), glm::vec3(2.0f, 1.5f, -3.0f), 15);
+		(void)Trace(gpu, renderer, scene.Contents, camera, rays);
+		const Ref<GeometryPool> pool = Renderer::GetGeometryPool();
+		for (const bool moves : { true, false })
+		{
+			CAPTURE(moves);
+			if (moves)
+				scene.SetPose(moving, SwayingLimb(3.0f));
+			CheckSame(CompareFrame(gpu, renderer, scene, camera, rays), 300);
+			CHECK(GetCharacters(renderer).Skinned == (moves ? 1 : 0));
+			const uint64_t version = pool->GetBufferVersion();
+			const GeometryHandle filler = pool->Allocate(GeometryArena::Static, pool->GetVertexCapacity(GeometryArena::Static), 1, 0).Handle;
+			REQUIRE(filler != c_InvalidGeometry);
+			REQUIRE(pool->GetBufferVersion() > version);
+			if (moves)
+				scene.SetPose(moving, SwayingLimb(4.0f));
+			// The copy may have missed what the frame before wrote: both are posed anew.
+			CheckSame(CompareFrame(gpu, renderer, scene, camera, rays), 300);
+			CHECK(GetCharacters(renderer).Skinned == 2);
+			if (moves)
+				scene.SetPose(moving, SwayingLimb(5.0f));
+			CheckSame(CompareFrame(gpu, renderer, scene, camera, rays), 300);
+			CHECK(GetCharacters(renderer).Skinned == (moves ? 1 : 0));
+			pool->Free(filler);
+		}
+		REQUIRE(RunFramesUntil(gpu, [&]() { return pool->GetStats().PendingFrees == 0; }));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A character whose mesh is replaced is posed into a range of the new mesh's size, whatever handle that has")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		// Loaded objects of a pack can be replaced, as an import of a changed file does.
+		constexpr AssetHandle c_Limb(0xD200);
+		const auto createLimb = [](uint32_t rings) { return CreateSkinnedTube({ .Joints = 4, .RingsPerJoint = rings, .Sides = 12, .JointLength = 0.5f, .Radius = 0.2f }); };
+		const std::filesystem::path pack = WriteStreamingPack({ StreamingPackAsset { c_Limb, AssetType::Mesh, "Models/Limb.stmesh", createLimb(2)->Serialize() } });
+		std::string error;
+		const Ref<RuntimeAssetManager> manager = RuntimeAssetManager::Create(pack, &error);
+		REQUIRE_MESSAGE(manager, error);
+		AssetManager::SetActive(manager);
+		{
+			const Ref<GeometryPool> pool = Renderer::GetGeometryPool();
+			const std::vector<glm::mat4> pose = SwayingLimb(1.0f);
+			SkinSource source(createLimb(2));
+			REQUIRE(manager->ReplaceLoadedAsset(c_Limb, source.Skinned));
+			Scene scene;
+			AddNeutralPostProcess(scene);
+			Entity limb = AddMesh(scene, c_Limb, UUID::Null(), glm::vec3(0.0f, 0.0f, 0.0f), "Limb");
+			limb.AddComponent<SkinComponent>().Animator = limb.GetComponent<IDComponent>().ID;
+			TestSkinningPoses poses;
+			poses.Poses[limb.GetHandle()] = pose;
+			REQUIRE(scene.RegisterService<ISkinningPoses>(poses));
+			SceneRenderer renderer(ExactSpecification());
+			renderer.SetViewportSize(c_RayImageSize, c_RayImageSize);
+			const glm::vec3 position(0.0f, 1.0f, 4.0f);
+			const SceneCamera camera = LookAt(position, glm::vec3(0.0f, 1.0f, 0.0f));
+			const std::vector<RenderData::RayQueryInput> rays = MakeRays(8192, glm::vec3(-1.0f, -1.5f, -5.0f), glm::vec3(3.0f, 1.5f, -3.0f), 16);
+			(void)Trace(gpu, renderer, scene, camera, rays);
+			CHECK(GetCharacters(renderer).Characters == 1);
+			// What lies behind the limb's posed vertices: a static sphere, small enough for the first free place.
+			const Ref<Mesh> sphere = MeshFactory::CreateSphere(0.5f, 24, 16);
+			AssetMetadata metadata;
+			metadata.Name = "Sphere";
+			const AssetHandle ball = manager->AddMemoryAsset(sphere, metadata);
+			AddMesh(scene, ball, UUID::Null(), glm::vec3(2.0f, 1.0f, 0.0f), "Sphere");
+			(void)Trace(gpu, renderer, scene, camera, rays);
+			const auto check = [&](const SkinSource& shown, const std::vector<RenderData::RayQueryResult>& hits)
+			{
+				Scene reference;
+				AddNeutralPostProcess(reference);
+				AssetMetadata posedMetadata;
+				posedMetadata.Name = "Reference";
+				AddMesh(reference, manager->AddMemoryAsset(shown.Pose(shown.GetPalette(pose)), posedMetadata), UUID::Null(), glm::vec3(0.0f), "Reference");
+				AddMesh(reference, ball, UUID::Null(), glm::vec3(2.0f, 1.0f, 0.0f), "Sphere");
+				CheckSame(Compare(BuildTracer(reference), position, rays, hits, 2e-5f, 1e-4f), 500);
+				CHECK(GetCharacters(renderer).Characters == 1);
+			};
+			check(source, TraceNow(gpu, renderer, scene, camera, rays));
+
+			// Replaced twice while nothing is drawn, the third object has the first one's geometry handle.
+			const GeometryHandle handle = source.Skinned->GetGeometryHandle();
+			REQUIRE(manager->ReplaceLoadedAsset(c_Limb, createLimb(3)));
+			source.Skinned = nullptr;
+			REQUIRE(RunFramesUntil(gpu, [&]() { return !pool->Find(handle) && pool->GetStats().PendingFrees == 0; }));
+			SkinSource large(createLimb(40));
+			REQUIRE(manager->ReplaceLoadedAsset(c_Limb, large.Skinned));
+			REQUIRE(large.Skinned->GetGeometryHandle() == handle);
+			check(large, TraceNow(gpu, renderer, scene, camera, rays));
+
+			// Another mesh in the component.
+			SkinSource other(createLimb(60));
+			AssetMetadata otherMetadata;
+			otherMetadata.Name = "Other";
+			limb.GetComponent<MeshRendererComponent>().Mesh = manager->AddMemoryAsset(other.Skinned, otherMetadata);
+			limb.MarkModified<MeshRendererComponent>();
+			check(other, Trace(gpu, renderer, scene, camera, rays));
+			RunEmptyFrame(gpu);
+			CHECK(Renderer::GetAccelerationStructures()->GetStats().Dynamic == 1);
+			scene.UnregisterService<ISkinningPoses>(poses);
+		}
+		AssetManager::SetActive(nullptr);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -320,6 +637,18 @@ TEST_SUITE("GPU.SceneRenderer.RayTracingCharacters")
 				met.push_back(hit.IsHit());
 			return met;
 		};
+		// They come within the limits of a frame, and the scene is not ready before the last.
+		RunEmptyFrame(gpu);
+		REQUIRE(renderer.Render(scene.Contents, lookAlong(0.0f), nullptr, RayOptions()));
+		CHECK(GetCharacters(renderer).Builds == c_MaxCharacterFirstBuilds);
+		CHECK(GetCharacters(renderer).Waiting == RayTracingCharacters::c_MaxCharacters - c_MaxCharacterFirstBuilds);
+		CHECK_FALSE(renderer.GetStats().RayTracingReady);
+		REQUIRE(RunFramesUntil(gpu, [&]()
+		{
+			REQUIRE(renderer.Render(scene.Contents, lookAlong(0.0f), nullptr, RayOptions()));
+			CHECK(renderer.GetStats().RayTracingReady == (GetCharacters(renderer).Waiting == 0));
+			return GetCharacters(renderer).Waiting == 0;
+		}));
 		std::vector<bool> met = meets(lookAlong(0.0f));
 		CHECK(std::count(met.begin(), met.end(), true) == RayTracingCharacters::c_MaxCharacters);
 		CHECK(std::find(met.begin(), met.end(), false) - met.begin() == RayTracingCharacters::c_MaxCharacters); // The farthest are left out
@@ -327,10 +656,15 @@ TEST_SUITE("GPU.SceneRenderer.RayTracingCharacters")
 		CHECK(GetCharacters(renderer).LeftOut == c_Count - RayTracingCharacters::c_MaxCharacters);
 		CHECK(Renderer::GetAccelerationStructures()->GetStats().Dynamic == RayTracingCharacters::c_MaxCharacters);
 
-		// A step to the side is no reason to change any.
-		const std::vector<bool> stepped = meets(lookAlong(1.0f));
-		CHECK((stepped == met));
+		// Amid them both ends are left out. A step to the side brings a new one nearer than one that is met, which is no reason to change
+		// any; walking on is.
+		REQUIRE(renderer.Render(scene.Contents, lookAlong(56.25f))); // Chosen without those met before
+		met = meets(lookAlong(56.25f));
+		CHECK_FALSE(met.front());
+		CHECK_FALSE(met.back());
+		CHECK((meets(lookAlong(58.0f)) == met));
 		CHECK(GetCharacters(renderer).Builds == 0);
+		CHECK((meets(lookAlong(66.0f)) != met));
 
 		// From the other end the first are the farthest.
 		met = meets(lookAlong(static_cast<float>(c_Count) * 1.5f));
@@ -344,6 +678,52 @@ TEST_SUITE("GPU.SceneRenderer.RayTracingCharacters")
 		REQUIRE(renderer.Render(scene.Contents, lookAlong(0.0f), nullptr, RayOptions({}, settings)));
 		CHECK(GetCharacters(renderer).LeftOut == 0);
 		CHECK(GetCharacters(renderer).Characters + GetCharacters(renderer).Waiting == 7);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("In a crowd too large to look at in a frame, one that comes near is met within two rounds, and a cut at once")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		CharacterScene scene(assets, SkinSource(CreateSkinnedTube({ .Joints = 2, .RingsPerJoint = 1, .Sides = 4, .JointLength = 0.5f, .Radius = 0.2f })));
+		constexpr uint32_t c_Count = 600;
+		constexpr uint32_t c_Round = c_Count / RayTracingCharacters::c_MinProxiesPerFrame + 1; // Frames
+		for (uint32_t index = 0; index < c_Count; index++)
+			scene.Add(glm::vec3(static_cast<float>(index) * 1.5f, 0.0f, 0.0f));
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_RayImageSize, c_RayImageSize);
+		const auto lookAlong = [](float x) { return LookAt(glm::vec3(x, 0.25f, 3.0f), glm::vec3(x, 0.25f, 0.0f)); };
+		const RenderData::RayQueryInput ray = MakeQuery(glm::vec3(0.0f), glm::vec3(0.001f, 0.0012f, -1.0f));
+		SceneCamera camera = lookAlong(0.75f); // Between the first two
+		CHECK_FALSE(Trace(gpu, renderer, scene.Contents, camera, { &ray, 1 })[0].IsHit());
+		CHECK(GetCharacters(renderer).Characters == RayTracingCharacters::c_MaxCharacters);
+		CHECK(GetCharacters(renderer).LeftOut == c_Count - RayTracingCharacters::c_MaxCharacters);
+
+		scene.Characters[500].GetComponent<TransformComponent>().Translation.x = 0.75f;
+		scene.Characters[500].MarkModified<TransformComponent>();
+		uint32_t frames = 1;
+		while (!TraceNow(gpu, renderer, scene.Contents, camera, { &ray, 1 })[0].IsHit() && frames <= 2 * c_Round)
+			frames++;
+		CHECK(frames <= 2 * c_Round);
+		CHECK(GetCharacters(renderer).LeftOut == c_Count - RayTracingCharacters::c_MaxCharacters);
+		// One that leaves is let go in the frame it does.
+		scene.Characters[500].SetActive(false);
+		CHECK_FALSE(TraceNow(gpu, renderer, scene.Contents, camera, { &ray, 1 })[0].IsHit());
+		CHECK(GetCharacters(renderer).Characters == RayTracingCharacters::c_MaxCharacters - 1);
+
+		// Elsewhere all are chosen in the first frame, and built as fast as first builds go.
+		camera = lookAlong(300.0f);
+		const RenderData::RayQueryInput asides[] = { MakeQuery(glm::vec3(-15.0f, 0.0f, 0.0f), glm::vec3(0.001f, 0.0012f, -1.0f)),
+			MakeQuery(glm::vec3(15.0f, 0.0f, 0.0f), glm::vec3(0.001f, 0.0012f, -1.0f)) };
+		(void)TraceNow(gpu, renderer, scene.Contents, camera, asides);
+		CHECK(GetCharacters(renderer).Characters == c_MaxCharacterFirstBuilds);
+		CHECK(GetCharacters(renderer).Waiting == RayTracingCharacters::c_MaxCharacters - c_MaxCharacterFirstBuilds);
+		for (const RenderData::RayQueryResult& hit : TraceNow(gpu, renderer, scene.Contents, camera, asides))
+			CHECK(hit.IsHit());
+		CHECK(GetCharacters(renderer).Characters == RayTracingCharacters::c_MaxCharacters);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -383,6 +763,16 @@ TEST_SUITE("GPU.SceneRenderer.RayTracingCharacters")
 		}
 		CHECK(GetCharacters(renderer).Characters == (c_Count - 1) * c_Parts);
 		CHECK(GetCharacters(renderer).LeftOut == c_Parts);
+
+		// One of more meshes than are met at all has as many as fit.
+		for (Entity entity : scene.Characters)
+		{
+			entity.GetComponent<SkinComponent>().Animator = scene.Characters[0].GetComponent<IDComponent>().ID;
+			entity.MarkModified<SkinComponent>();
+		}
+		RenderUntilMet(gpu, renderer, scene.Contents, camera);
+		CHECK(GetCharacters(renderer).Characters == RayTracingCharacters::c_MaxCharacters);
+		CHECK(GetCharacters(renderer).LeftOut == c_Count * c_Parts - RayTracingCharacters::c_MaxCharacters);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -416,12 +806,16 @@ TEST_SUITE("GPU.SceneRenderer.RayTracingCharacters")
 			(void)Trace(gpu, *renderer, scene.Contents, camera, rays);
 			CHECK(structures.GetStats().Dynamic == 4);
 
+			CHECK(structures.IsInUse()); // By characters alone
+
 			// One goes, and another takes its proxy in the same frame.
+			const uint32_t proxy = RenderScene::Get(scene.Contents).FindProxy(scene.Characters[1].GetHandle());
 			scene.Contents.DestroyEntity(scene.Characters[1]);
 			scene.Characters.erase(scene.Characters.begin() + 1);
-			scene.Add(glm::vec3(-1.0f, 0.5f, 1.0f), glm::vec3(0.0f, 0.0f, 0.8f));
+			Entity next = scene.Add(glm::vec3(-1.0f, 0.5f, 1.0f), glm::vec3(0.0f, 0.0f, 0.8f));
 			pose(3.0f);
 			CheckSame(CompareFrame(gpu, *renderer, scene, camera, rays), 300);
+			REQUIRE(RenderScene::Get(scene.Contents).FindProxy(next.GetHandle()) == proxy);
 			RunEmptyFrame(gpu);
 			CHECK(structures.GetStats().Dynamic == 4);
 
@@ -431,9 +825,11 @@ TEST_SUITE("GPU.SceneRenderer.RayTracingCharacters")
 			scene.Characters[0].SetActive(true);
 			REQUIRE(RunFramesUntil(gpu, []() { return Renderer::GetGeometryPool()->GetStats().PendingFrees == 0; }));
 			gpu.GetDevice().WaitForIdle();
+			const uint32_t moves = Renderer::GetGeometryPool()->GetStats().Moves;
 			while (Renderer::GetGeometryPool()->Compact(GeometryPool::c_MaxDefragBytesPerFrame))
 			{
 			}
+			REQUIRE(Renderer::GetGeometryPool()->GetStats().Moves > moves);
 			CheckSame(CompareFrame(gpu, *renderer, scene, camera, rays), 300);
 
 			// Another scene has none of them.
@@ -450,7 +846,9 @@ TEST_SUITE("GPU.SceneRenderer.RayTracingCharacters")
 			// A frame that asks for no rays lets go of them.
 			REQUIRE(renderer->Render(scene.Contents, camera));
 			RunEmptyFrame(gpu);
+			RunEmptyFrame(gpu);
 			CHECK(structures.GetStats().Dynamic == 0);
+			CHECK_FALSE(structures.IsInUse());
 			(void)Trace(gpu, *renderer, scene.Contents, camera, rays);
 			CHECK(structures.GetStats().Dynamic == 4);
 			REQUIRE(RunFramesUntil(gpu, []() { return Renderer::GetGeometryPool()->GetStats().PendingFrees == 0; }));
@@ -475,6 +873,9 @@ TEST_SUITE("GPU.SceneRenderer.RayTracingCharacters")
 		AddNeutralPostProcess(*scene);
 		Entity entity = AddMesh(*scene, limb, UUID::Null(), glm::vec3(0.0f, 0.0f, -5.0f), "Limb");
 		entity.AddComponent<SkinComponent>().Animator = entity.GetComponent<IDComponent>().ID;
+		TestSkinningPoses edited;
+		edited.Poses[entity.GetHandle()] = BentChain(c_LimbJoints, c_LimbJoints, c_LimbJointLength); // Upright
+		REQUIRE(scene->RegisterService<ISkinningPoses>(edited));
 		SceneRenderer renderer(ExactSpecification());
 		renderer.SetViewportSize(c_RayImageSize, c_RayImageSize);
 		const SceneCamera camera = LookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
@@ -494,7 +895,11 @@ TEST_SUITE("GPU.SceneRenderer.RayTracingCharacters")
 		CHECK(hits[0].IsHit());
 		CHECK(hits[1].IsHit());
 		CHECK(GetCharacters(renderer).Characters == 1);
+		// With the structure it had.
+		CHECK(GetCharacters(renderer).Builds == 0);
+		CHECK(GetCharacters(renderer).Refits == 1);
 		copy->UnregisterService<ISkinningPoses>(poses);
+		scene->UnregisterService<ISkinningPoses>(edited);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -505,18 +910,28 @@ TEST_SUITE("GPU.SceneRenderer.RayTracingCharacters")
 		if (!HasRayQueries(gpu))
 			return;
 		SceneTestAssets assets;
+		MaterialProperties surface;
+		surface.BaseColorMap = assets.AddTexture(64, 64, std::vector<uint8_t>(size_t(64) * 64 * 4, uint8_t(200)), TextureFormat::RGBA8);
 		CharacterScene scene(assets, SkinSource(CreateLimb()));
 		Entity seen = scene.Add(glm::vec3(0.0f, 0.0f, -4.0f));
 		Entity behind = scene.Add(glm::vec3(0.0f, 0.0f, 4.0f));
 		Entity distant = scene.Add(glm::vec3(0.0f, 0.0f, 400.0f));
 		for (Entity entity : { seen, behind, distant })
 			scene.SetPose(entity, SwayingLimb(1.0f));
+		behind.GetComponent<MeshRendererComponent>().Material = assets.AddMaterial(surface);
+		behind.MarkModified<MeshRendererComponent>();
 		SceneRenderer renderer(ExactSpecification());
 		renderer.SetViewportSize(c_RayImageSize, c_RayImageSize);
 		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 1.0f, -1.0f));
+		const auto asksForTexture = [&]()
+		{
+			const std::span<const VisibleTextureUse> uses = renderer.GetVisibleTextures();
+			return std::any_of(uses.begin(), uses.end(), [&](const VisibleTextureUse& use) { return use.Texture == surface.BaseColorMap && use.UVPixels > 0.0f; });
+		};
 		REQUIRE(renderer.Render(scene.Contents, camera));
 		CHECK(IsReported(scene.Poses, seen));
 		CHECK_FALSE(IsReported(scene.Poses, behind));
+		CHECK_FALSE(asksForTexture());
 		RenderUntilMet(gpu, renderer, scene.Contents, camera, RayOptions({}, RaySceneSettings()));
 		scene.Poses.Reported.clear();
 		RunEmptyFrame(gpu);
@@ -524,6 +939,73 @@ TEST_SUITE("GPU.SceneRenderer.RayTracingCharacters")
 		CHECK(IsReported(scene.Poses, behind));
 		CHECK_FALSE(IsReported(scene.Poses, distant));
 		CHECK(std::count(scene.Poses.Reported.begin(), scene.Poses.Reported.end(), seen.GetHandle()) == 1);
+		// The textures of one that only rays meet are asked for, too.
+		CHECK(RunFramesUntil(gpu, [&]()
+		{
+			REQUIRE(renderer.Render(scene.Contents, camera, nullptr, RayOptions({}, RaySceneSettings())));
+			return asksForTexture();
+		}));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("An animator that only moves while it is seen walks on behind the camera while rays meet it")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		const AssetHandle tube = assets.Add(CreateSkinnedTube({ .Joints = 3, .RingsPerJoint = 2, .Sides = 8, .JointLength = 1.0f, .Radius = 0.25f, .BlendWeights = false }), "Arm");
+		const AssetHandle skeleton = assets.Add(CreateArmSkeleton(), "Skeleton");
+		const AssetHandle walk = assets.Add(CreateWaveClip(4.0f, 8.0f, "Walk"), "Walk"); // 2 m a second along +Z
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		Entity walker = scene.CreateEntity("Walker");
+		AnimatorComponent& animator = walker.AddComponent<AnimatorComponent>();
+		animator.Skeleton = skeleton;
+		animator.Clip = walk;
+		animator.CullingMode = AnimatorCullingMode::WhenVisible;
+		Entity body = AddMesh(scene, tube, UUID::Null(), glm::vec3(0.0f), "Body");
+		scene.SetParent(body, walker, false);
+		body.AddComponent<SkinComponent>().Animator = walker.GetUUID();
+		scene.OnRuntimeStart(SceneRuntimeMode::Play);
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_RayImageSize, c_RayImageSize);
+		// It walks toward the camera's back.
+		const glm::vec3 position(0.0f, 0.5f, 12.0f);
+		const SceneCamera camera = LookAt(position, position + glm::vec3(0.0f, 0.0f, 1.0f));
+		const RenderData::RayQueryInput ray = MakeQuery(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+		const auto update = [&](uint32_t frames, bool rays)
+		{
+			for (uint32_t frame = 0; frame < frames; frame++)
+			{
+				scene.OnUpdateRuntime(1.0f / 60.0f);
+				RunEmptyFrame(gpu);
+				REQUIRE(renderer.Render(scene, camera, nullptr, rays ? RayOptions() : SceneRenderOptions()));
+			}
+		};
+		const auto getPlace = [&]()
+		{
+			SkeletonPose pose;
+			REQUIRE(scene.GetService<ISkinningPoses>()->GetPose(walker.GetHandle(), pose));
+			return pose.Joints[0][3].z;
+		};
+		update(2, false);
+		const float unseen = getPlace();
+		update(20, false);
+		CHECK(getPlace() == unseen);
+
+		// The rays' first frames wake it; from then on every hit is of the clip's moment, as its pose is.
+		update(4, true);
+		const float distance = TraceNow(gpu, renderer, scene, camera, { &ray, 1 })[0].Distance;
+		const float place = getPlace();
+		CHECK(distance == doctest::Approx(12.0f - 0.25f - place).epsilon(0.005));
+		update(29, true);
+		scene.OnUpdateRuntime(1.0f / 60.0f);
+		const float later = TraceNow(gpu, renderer, scene, camera, { &ray, 1 })[0].Distance;
+		CHECK(getPlace() - place == doctest::Approx(1.0f).epsilon(0.01));
+		CHECK(distance - later == doctest::Approx(1.0f).epsilon(0.02));
+		scene.OnRuntimeStop();
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

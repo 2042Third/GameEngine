@@ -41,6 +41,8 @@ namespace Strata
 		// The coarsest level of detail within `maxError` of the full one, in the mesh's own units: the last level at which every
 		// submesh's surface is known to depart from its full detail by no more (MeshLOD::Error). 0 when none is.
 		static uint32_t ChooseLevel(const Mesh& mesh, float maxError);
+		// The triangles of the level's geometries (Describe).
+		static uint32_t CountTriangles(const Mesh& mesh, uint32_t level);
 		// The geometries of a level where the pool holds the mesh now; false while the mesh is not uploaded, or for a skinned one.
 		static bool Describe(const Mesh& mesh, uint32_t level, const GeometryPool& pool, std::vector<AccelerationGeometry>& outGeometries);
 		// The same of a mesh whose vertices lie in the static arena from `firstVertex` on instead of at its own place (a skinned

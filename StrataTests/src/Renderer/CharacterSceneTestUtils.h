@@ -99,7 +99,7 @@ namespace Strata::Tests
 		void SetPose(Entity entity, std::vector<glm::mat4> pose)
 		{
 			Poses.Poses[entity.GetHandle()] = std::move(pose);
-			Poses.Version++;
+			Poses.Versions[entity.GetHandle()] = ++Poses.Version;
 		}
 
 		// The characters in their poses of now (the bind pose without one), skinned on the CPU.

@@ -10697,7 +10697,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   what never comes (failed, deleted) holds nothing up. A scene that could not be made (memory) is tried again after
   120 frames without rays.
 - **The GPU writes the instances and the records** (`RayTracing/BuildInstances.comp`), from the render scene's GPU copy, whose
-  own uploads follow the change logs. The main thread's part (`Render.RayScene`): never walk the proxies there.
+  own uploads follow the change logs. The main thread's part (`Render.RayScene`): never walk the proxies there, read a share
+  a frame.
   `RaySceneUsage` (which meshes and materials are in reach, how large, at which texture detail) reads the
   proxies the change log names and a share of the others a frame (1,024, or a 128th of the scene beyond 131,072 proxies). It
   starts over for another scene, after a log overflow, when the camera went more than a quarter of the reach within a cycle
@@ -10755,15 +10756,24 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   in the geometry pool's static arena, from the palettes the view draws it with: hits show the frame's own pose, between two
   fixed steps too, and their attributes are read like any mesh's. The blend is `Include/Skinning.slang`, which the vertex
   shaders share: change it there only. Each character has a dynamic structure (`AccelerationStructures::AddDynamic`,
-  `RecordDynamic`: made to be built fast, not to be traced fast, which quarters the time of a refit), refitted in the
-  frame's command list whenever its palette changed, and built anew after 60 frames of
-  refits or when a part moved more than a quarter of the mesh's size against the others (at most 4 a frame, the most overdue
-  first: `PlanCharacterWork`). One that stands still, or has no pose (it stands in its bind pose, as the view draws it),
-  costs nothing. The nearest 64 skinned meshes in reach are met (`c_MaxCharacters`; those of one animator together or not at
-  all, and one that is met keeps its place against one a little nearer);
-  rays pass through the others, which `RayCharacterStats::LeftOut` counts. The animators of what rays meet are reported as
-  visible (`ISkinningPoses::ReportVisible`): a character behind the camera walks on in a mirror. Work that `GPU.RayCharacters`
-  times and `PerfGPU.RayTracing.Characters` holds. They belong to a renderer's ray scene: two views that trace skin twice.
+  `RecordDynamic`), refitted in the frame's command list whenever its palette changed, and built anew 60 frames after its
+  first refit or when a part moved more than a quarter of the mesh's size against the others, the most overdue first
+  (`PlanCharacterWork`). A frame that builds one structure takes almost as long as one that builds thirty, so one that is due
+  takes along all that are half way there: never spread them over frames. It is made to be built
+  fast, not to be traced fast: refits take a third of the time or less, and rays took the same with both
+  (`VulkanAccelerationStructures.cpp` has the numbers; measure again before you change it). When there is not enough memory
+  to build in, refits go first and builds wait. That memory is made anew at the size the work needs a few seconds after a
+  burst. One that stands still, or has no pose (it stands in its bind pose, as the view draws it), takes no work of the GPU
+  once it is built. The main thread looks at each character rays meet, every frame.
+  The nearest 64 skinned meshes in reach are met (`c_MaxCharacters`), animator by animator until the next one's would be too
+  many (never a body without its head); one that is met keeps its place against one a little nearer. Rays pass through the
+  others, which `RayCharacterStats::LeftOut` counts. The choice reads 256 skinned proxies a frame, or a 32nd of them in
+  larger crowds, and is made anew once it has read all: a crowd of 1,000 is chosen from every fourth frame. A scene that
+  just came, new skinned meshes and a camera that jumps read them all at once. A character is of a mesh *object*, which it
+  holds weakly: a mesh loaded anew may have the geometry handle of the one before, and another number of vertices.
+  The animators of what rays meet are reported as visible (`ISkinningPoses::ReportVisible`): a character behind the camera
+  walks on in a mirror. `GPU.RayCharacters` times the work, and `PerfGPU.RayTracing.Characters` and `Crowd` hold it. Characters
+  belong to a renderer's ray scene: two views that trace skin twice, and hold the memory twice (64 of 10,000 triangles: 64 MB).
 - What Vulkan does is behind `AccelerationStructureBackend` (`Platform/Vulkan/VulkanAccelerationStructures`), and the queue,
   the limits, the placement and the compaction are tested without a device over `Tests::FakeBackend`
   (`Renderer.AccelerationStructures`). `GPU.Renderer.AccelerationStructures` traces rays (`Debug/TraceRays.comp`,
