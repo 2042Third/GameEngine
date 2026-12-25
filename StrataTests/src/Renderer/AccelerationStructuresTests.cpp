@@ -3,6 +3,8 @@
 #include "Renderer/FakeAccelerationStructures.h"
 #include "Strata/Renderer/AccelerationStructures.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -620,9 +622,9 @@ TEST_SUITE("Renderer.AccelerationStructures")
 		CHECK(fixture.Structures.GetAddress(handle) != 0);
 		CHECK(fixture.Structures.GetState(late) == AccelerationStructureState::Waiting);
 		CHECK(fixture.Structures.GetAddress(late) == 0);
-		CHECK(fixture.Device->RefusedSubmissions == 1);
+		CHECK(fixture.Device->RefusedSubmissions == 2); // Both, and the refit alone
 		CHECK(fixture.Record({ { handle, 1000, true } }) == std::vector<bool> { false });
-		CHECK(fixture.Device->RefusedSubmissions == 1);
+		CHECK(fixture.Device->RefusedSubmissions == 2);
 		fixture.Structures.Update();
 		fixture.FinishGPU();
 		CHECK(fixture.Device->Structures.size() == placed);
@@ -630,6 +632,68 @@ TEST_SUITE("Renderer.AccelerationStructures")
 		for (uint32_t frame = 0; frame < AccelerationStructures::c_RetryFrames; frame++)
 			fixture.Structures.Update();
 		CHECK(fixture.Record({ { handle, 1000, true }, { late, 1000, false } }) == std::vector<bool> { true, true });
+	}
+
+	TEST_CASE("With little memory to work in the refits go on, and as many builds as it holds")
+	{
+		Fixture fixture;
+		std::vector<AccelerationStructureHandle> handles;
+		for (const char* name : { "Old", "Older", "New", "Newer", "Newest", "Last" })
+			handles.push_back(fixture.Structures.AddDynamic(name));
+		CHECK(fixture.Record({ { handles[0], 1000, false }, { handles[1], 1000, false } }) == std::vector<bool> { true, true });
+		// The refits need 4,000 bytes each and the builds 10,000: everything is refused, and half of that holds one build.
+		fixture.Device->ScratchLimit = 30'000;
+		const std::vector<Fixture::Work> works = { { handles[2], 1000, false }, { handles[3], 1000, false }, { handles[4], 1000, false }, { handles[5], 1000, false },
+			{ handles[0], 1000, true }, { handles[1], 1000, true } };
+		fixture.Structures.Update();
+		const size_t placed = fixture.Device->Structures.size();
+		CHECK(fixture.Record(works) == std::vector<bool> { true, false, false, false, true, true });
+		CHECK(fixture.Device->RefusedSubmissions == 1);
+		CHECK(fixture.Structures.GetStats().FrameRefits == 2);
+		CHECK(fixture.Structures.GetState(handles[3]) == AccelerationStructureState::Waiting);
+		CHECK(fixture.Device->Structures.size() == placed + 1); // The others' places are not kept
+		// Another build fits beside the refits in the next frame, and then no more: the device is not asked meanwhile.
+		const auto isDone = [&]()
+		{
+			std::vector<Fixture::Work> later;
+			for (const AccelerationStructureHandle handle : handles)
+				later.push_back({ handle, 1000, true });
+			return fixture.Record(later);
+		};
+		fixture.Structures.Update();
+		CHECK(isDone() == std::vector<bool> { true, true, true, true, false, false });
+		fixture.Structures.Update();
+		CHECK(isDone() == std::vector<bool> { true, true, true, true, false, false });
+		CHECK(fixture.Device->RefusedSubmissions == 1);
+		fixture.Device->ScratchLimit = ~0ull;
+		for (uint32_t frame = 0; frame < AccelerationStructures::c_RetryFrames; frame++)
+			fixture.Structures.Update();
+		CHECK(isDone() == std::vector<bool>(6, true));
+		CHECK(fixture.Device->IsPlacementValid());
+	}
+
+	TEST_CASE("Memory to build in stays while something moves, and shrinks to what that needs after many were built at once")
+	{
+		Fixture fixture;
+		const AccelerationStructureHandle burst = fixture.Structures.AddDynamic("Burst");
+		const AccelerationStructureHandle walker = fixture.Structures.AddDynamic("Walker");
+		CHECK(fixture.Record({ { burst, 1'000'000, false }, { walker, 100'000, false } }) == std::vector<bool> { true, true });
+		const uint64_t largest = fixture.Device->ScratchBytes;
+		CHECK(largest == 1'100'000 * FakeDevice::c_ScratchBytesPerTriangle);
+		uint32_t made = 0; // How often the memory was made anew
+		for (uint32_t frame = 0; frame < 6 * AccelerationStructures::c_IdleFrames; frame++)
+		{
+			fixture.Structures.Update();
+			const uint64_t before = fixture.Device->ScratchBytes;
+			CHECK(fixture.Record({ { walker, 100'000, true } }) == std::vector<bool> { true });
+			made += fixture.Device->ScratchBytes != before ? 1 : 0;
+		}
+		CHECK(fixture.Device->ScratchBytes == 100'000 * FakeDevice::c_RefitScratchBytesPerTriangle);
+		CHECK(made == 1);
+		// Once nothing moves it goes, too.
+		for (uint32_t frame = 0; frame <= AccelerationStructures::c_IdleFrames + 1; frame++)
+			fixture.Structures.Update();
+		CHECK(fixture.Device->ScratchBytes == 0);
 	}
 
 	TEST_CASE("What the device cannot build of what moves fails for good")

@@ -118,104 +118,138 @@ namespace Strata
 		return handle;
 	}
 
+	bool AccelerationStructures::PrepareDynamicBuild(DynamicBuild& build, Entry& entry, uint64_t triangles)
+	{
+		PendingBuild work;
+		work.Of = &build;
+		work.Owner = &entry;
+		work.Triangles = triangles;
+		if (build.Refit)
+		{
+			work.Input = { build.Geometries, entry.Structure->Get(), entry.RefitScratchBytes, true };
+			m_DynamicPending.push_back(std::move(work));
+			return true;
+		}
+		const AccelerationStructureBackend::BuildSizes sizes = m_Backend->GetBuildSizes(build.Geometries, true);
+		if (sizes.StructureBytes == 0)
+		{
+			ST_CORE_ERROR("Ray tracing: no structure for '{}': the device cannot build it", entry.Name);
+			if (entry.Structure)
+				Release(std::move(entry.Structure));
+			entry.State = AccelerationStructureState::Failed;
+			m_StatsChanged = true;
+			return true;
+		}
+		// Without memory to work in there is no use for a place.
+		if (sizes.ScratchBytes > m_DynamicScratchLimit)
+			return false;
+		if (!entry.Structure || entry.Structure->GetBytes() < sizes.StructureBytes)
+		{
+			work.Structure = Place(m_DynamicHeap, sizes.StructureBytes);
+			if (!work.Structure)
+			{
+				Postpone("no GPU memory for the structures of what moves");
+				return false;
+			}
+		}
+		work.RefitScratchBytes = sizes.RefitScratchBytes;
+		work.Input = { build.Geometries, work.Structure ? work.Structure->Get() : entry.Structure->Get(), sizes.ScratchBytes, false };
+		m_DynamicPending.push_back(std::move(work));
+		return true;
+	}
+
 	void AccelerationStructures::RecordDynamic(nvrhi::ICommandList* commandList, std::span<DynamicBuild> builds)
 	{
 		ST_PROFILE_FUNCTION();
-		// What the frame's lists hold, and the structures it goes to: the entries take them over once everything is recorded.
-		struct Pending
+		m_DynamicShort = false;
+		m_DynamicPending.clear();
+		// The refits first: when there is not enough memory to work in for everything, what is met goes on following its vertices.
+		for (const bool refits : { true, false })
 		{
-			DynamicBuild* Of = nullptr;
-			nvrhi::RefCountPtr<PlacedStructure> Structure; // Null: where it is
-			uint64_t Triangles = 0;
-			uint64_t RefitScratchBytes = 0;
-		};
-		std::vector<Pending> pending;
-		std::vector<AccelerationStructureBackend::Build> recorded;
-		pending.reserve(builds.size());
-		recorded.reserve(builds.size());
-		m_DynamicShort = m_DynamicRefused;
-		for (DynamicBuild& build : builds)
+			for (DynamicBuild& build : builds)
+			{
+				Entry* entry = Find(build.Structure);
+				if (refits)
+				{
+					build.Done = false;
+					build.Refit = build.Refit && entry && entry->Structure && std::equal(build.Geometries.begin(), build.Geometries.end(), entry->IndexCounts.begin(),
+						entry->IndexCounts.end(), [](const AccelerationGeometry& geometry, uint32_t indices) { return geometry.IndexCount == indices; });
+				}
+				if (build.Refit != refits || !entry || !entry->Dynamic || entry->State == AccelerationStructureState::Failed)
+					continue;
+				uint64_t triangles = 0;
+				for (const AccelerationGeometry& geometry : build.Geometries)
+					triangles += geometry.IndexCount / 3;
+				if (triangles > 0 && !PrepareDynamicBuild(build, *entry, triangles))
+					m_DynamicShort = true;
+			}
+		}
+
+		// Everything at once, or as much of it, in order, as the memory to work in holds: half as much after each refusal, but no less
+		// than the memory there is.
+		uint64_t scratchBytes = 0;
+		const auto selectFitting = [&]()
 		{
-			build.Done = false;
-			if (m_DynamicRefused)
-				continue;
-			Entry* entry = Find(build.Structure);
-			if (!entry || !entry->Dynamic || entry->State == AccelerationStructureState::Failed)
-				continue;
-			uint64_t triangles = 0;
-			for (const AccelerationGeometry& geometry : build.Geometries)
-				triangles += geometry.IndexCount / 3;
-			if (triangles == 0)
-				continue;
-			build.Refit = build.Refit && entry->Structure && std::equal(build.Geometries.begin(), build.Geometries.end(), entry->IndexCounts.begin(),
-				entry->IndexCounts.end(), [](const AccelerationGeometry& geometry, uint32_t indices) { return geometry.IndexCount == indices; });
-			Pending work;
-			work.Of = &build;
-			work.Triangles = triangles;
-			if (build.Refit)
+			scratchBytes = 0;
+			m_DynamicRecorded.clear();
+			for (PendingBuild& work : m_DynamicPending)
 			{
-				recorded.push_back({ build.Geometries, entry->Structure->Get(), entry->RefitScratchBytes, true });
-				pending.push_back(std::move(work));
-				continue;
-			}
-			const AccelerationStructureBackend::BuildSizes sizes = m_Backend->GetBuildSizes(build.Geometries, true);
-			if (sizes.StructureBytes == 0)
-			{
-				ST_CORE_ERROR("Ray tracing: no structure for '{}': the device cannot build it", entry->Name);
-				if (entry->Structure)
-					Release(std::move(entry->Structure));
-				entry->State = AccelerationStructureState::Failed;
-				m_StatsChanged = true;
-				continue;
-			}
-			if (!entry->Structure || entry->Structure->GetBytes() < sizes.StructureBytes)
-			{
-				work.Structure = Place(m_DynamicHeap, sizes.StructureBytes);
-				if (!work.Structure)
+				work.Recorded = work.Input.ScratchBytes <= m_DynamicScratchLimit - scratchBytes;
+				if (!work.Recorded)
 				{
 					m_DynamicShort = true;
-					Postpone("no GPU memory for the structures of what moves");
 					continue;
 				}
+				scratchBytes += work.Input.ScratchBytes;
+				m_DynamicRecorded.push_back(work.Input);
 			}
-			work.RefitScratchBytes = sizes.RefitScratchBytes;
-			recorded.push_back({ build.Geometries, work.Structure ? work.Structure->Get() : entry->Structure->Get(), sizes.ScratchBytes, false });
-			pending.push_back(std::move(work));
-		}
-		if (recorded.empty())
-			return;
-		m_DynamicWork = true;
-		if (!m_Backend->Record(commandList, recorded))
+			return !m_DynamicRecorded.empty();
+		};
+		bool recorded = false;
+		while (!recorded && selectFitting())
 		{
-			// The structures of before stand; new places go at once, as nothing was recorded that names them.
-			m_DynamicShort = true;
-			m_DynamicRefused = true;
-			Postpone("no GPU memory for the structures of what moves to be built in");
-			return;
-		}
-		for (Pending& work : pending)
-		{
-			work.Of->Done = true;
-			if (work.Of->Refit)
-			{
-				m_Stats.FrameRefits++;
+			recorded = m_Backend->Record(commandList, m_DynamicRecorded);
+			if (recorded)
 				continue;
-			}
-			Entry& entry = *Find(work.Of->Structure);
-			// Frames before may still trace the one it had.
-			if (work.Structure && entry.Structure)
-				Release(std::move(entry.Structure));
-			if (work.Structure)
-				entry.Structure = std::move(work.Structure);
-			entry.State = AccelerationStructureState::Compacted;
-			entry.Triangles = work.Triangles;
-			entry.RefitScratchBytes = work.RefitScratchBytes;
-			entry.IndexCounts.clear();
-			for (const AccelerationGeometry& geometry : work.Of->Geometries)
-				entry.IndexCounts.push_back(geometry.IndexCount);
-			m_Stats.FrameDynamicBuilds++;
-			m_StatsChanged = true;
+			m_DynamicShort = true;
+			const uint64_t held = m_Backend->GetScratchBytes();
+			m_DynamicScratchLimit = held < scratchBytes ? std::max(scratchBytes / 2, held) : scratchBytes / 2;
+			Postpone("no GPU memory for the structures of what moves to be built in");
+			if (scratchBytes == 0)
+				break;
 		}
+		if (recorded)
+		{
+			m_DynamicWork = true;
+			m_ScratchNeed = std::max(m_ScratchNeed, scratchBytes);
+			for (PendingBuild& work : m_DynamicPending)
+			{
+				if (!work.Recorded)
+					continue;
+				work.Of->Done = true;
+				if (work.Of->Refit)
+				{
+					m_Stats.FrameRefits++;
+					continue;
+				}
+				Entry& entry = *work.Owner;
+				// Frames before may still trace the one it had.
+				if (work.Structure && entry.Structure)
+					Release(std::move(entry.Structure));
+				if (work.Structure)
+					entry.Structure = std::move(work.Structure);
+				entry.State = AccelerationStructureState::Compacted;
+				entry.Triangles = work.Triangles;
+				entry.RefitScratchBytes = work.RefitScratchBytes;
+				entry.IndexCounts.clear();
+				for (const AccelerationGeometry& geometry : work.Of->Geometries)
+					entry.IndexCounts.push_back(geometry.IndexCount);
+				m_Stats.FrameDynamicBuilds++;
+				m_StatsChanged = true;
+			}
+		}
+		// New places of what was not recorded go at once: nothing names them.
+		m_DynamicPending.clear();
 	}
 
 	void AccelerationStructures::Remove(AccelerationStructureHandle handle)
@@ -286,7 +320,7 @@ namespace Strata
 		m_PostponedCompactions.clear();
 		m_ShortBytes = ~0ull;
 		m_SubmitFailed = false;
-		m_DynamicRefused = false;
+		m_DynamicScratchLimit = ~0ull;
 	}
 
 	nvrhi::RefCountPtr<AccelerationStructures::PlacedStructure> AccelerationStructures::Place(std::vector<Ref<Block>>& heap, uint64_t bytes)
@@ -494,6 +528,10 @@ namespace Strata
 		else if (!builds.empty())
 		{
 			m_BuildLimit = std::min(m_BuildLimit * 2, c_MaxBuildsPerFrame);
+			uint64_t scratchBytes = 0;
+			for (const AccelerationStructureBackend::Build& build : builds)
+				scratchBytes += build.ScratchBytes;
+			m_ScratchNeed = std::max(m_ScratchNeed, scratchBytes);
 		}
 		if (number == 0)
 		{
@@ -534,6 +572,14 @@ namespace Strata
 		m_IdleFrames = worked ? 0 : m_IdleFrames + 1;
 		if (m_IdleFrames == c_IdleFrames)
 			m_Backend->ReleaseScratch();
+		// What moves is refitted every frame: the memory of the largest burst of builds would stay for as long as anything does.
+		if (++m_ScratchFrames >= c_IdleFrames)
+		{
+			if (m_ScratchNeed > 0 && m_Backend->GetScratchBytes() > c_ScratchSlack * std::max(m_ScratchNeed, AccelerationStructureBackend::c_MinScratchBytes))
+				m_Backend->ReleaseScratch();
+			m_ScratchFrames = 0;
+			m_ScratchNeed = 0;
+		}
 		for (std::vector<Ref<Block>>* heap : { &m_BuildHeap, &m_CompactHeap, &m_DynamicHeap })
 		{
 			// An empty block's structures are gone, so the GPU is done with its memory.

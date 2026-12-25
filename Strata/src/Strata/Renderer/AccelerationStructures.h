@@ -77,6 +77,8 @@ namespace Strata
 
 		// Structures start at multiples of this in their storage.
 		static constexpr uint32_t c_StructureAlignment = 256;
+		// The least memory to build in a device makes, so that it does not grow with every small mesh that loads.
+		static constexpr uint64_t c_MinScratchBytes = 1ull << 20;
 
 		virtual ~AccelerationStructureBackend() = default;
 
@@ -164,8 +166,10 @@ namespace Strata
 		// The driver takes about 0.015 ms of the main thread to record a build, however few triangles it has (an RTX 5090).
 		static constexpr uint32_t c_MaxBuildsPerFrame = 32;
 		static constexpr uint64_t c_MaxTrianglesPerFrame = 1'000'000;
-		// Memory that nothing used for this many frames goes back to the device.
+		// Memory that nothing used for this many frames goes back to the device, and memory to build in that is c_ScratchSlack times
+		// what the builds of as many frames needed is made anew at their size.
 		static constexpr uint32_t c_IdleFrames = 120;
+		static constexpr uint64_t c_ScratchSlack = 4;
 		// What found no memory, or could not be recorded, is tried again after this many frames: by then the memory nothing used
 		// when it ran short went back.
 		static constexpr uint32_t c_RetryFrames = c_IdleFrames + 30;
@@ -203,8 +207,9 @@ namespace Strata
 		};
 		// Records the builds and refits into a command list that is executed on the graphics queue, for all of them to run side by
 		// side: what the list traces or builds afterwards sees them. GetAddress tells a new structure's address at once; one
-		// whose geometry grew has another afterwards. What finds no memory stays as it was, of the geometries before (not Done);
-		// asking again every frame is right: the device is asked again after c_RetryFrames.
+		// whose geometry grew has another afterwards. What finds no memory stays as it was, of the geometries before (not Done), and
+		// what fits into the memory there is goes on, refits first; asking again every frame is right: the device is asked for more
+		// after c_RetryFrames.
 		void RecordDynamic(nvrhi::ICommandList* commandList, std::span<DynamicBuild> builds);
 
 		AccelerationStructureState GetState(AccelerationStructureHandle handle) const;
@@ -277,7 +282,20 @@ namespace Strata
 		void Postpone(const char* reason);
 		// Counts the wait down; at its end everything postponed is tried again, before what came later.
 		void RetryPostponed();
-		// Lets go of the blocks (and the scratch memory) nothing used for c_IdleFrames.
+		// A frame's work in RecordDynamic: what the list holds, and the structure it goes to.
+		struct PendingBuild
+		{
+			DynamicBuild* Of = nullptr;
+			Entry* Owner = nullptr;
+			AccelerationStructureBackend::Build Input;
+			nvrhi::RefCountPtr<PlacedStructure> Structure; // A new place; null: where it is
+			uint64_t Triangles = 0;
+			uint64_t RefitScratchBytes = 0;
+			bool Recorded = false;
+		};
+		// Adds a build of what moves to the pending ones; false when there is no place for it.
+		bool PrepareDynamicBuild(DynamicBuild& build, Entry& entry, uint64_t triangles);
+		// Lets go of the blocks (and the scratch memory) nothing used for c_IdleFrames, and of scratch memory far too large.
 		void TrimMemory(bool worked);
 		void UpdateStats();
 	private:
@@ -304,7 +322,11 @@ namespace Strata
 		uint32_t m_IdleFrames = 0;   // Updates without a build
 		bool m_DynamicWork = false;    // Something was recorded since the last Update
 		bool m_DynamicShort = false;   // The latest RecordDynamic found no memory for some of it
-		bool m_DynamicRefused = false; // ...or none to work in: nothing is recorded until the next try
+		uint64_t m_DynamicScratchLimit = ~0ull; // What it works in at most, after the device had no memory for more, until the next try
+		std::vector<PendingBuild> m_DynamicPending; // Kept for their memory
+		std::vector<AccelerationStructureBackend::Build> m_DynamicRecorded;
+		uint64_t m_ScratchNeed = 0;    // The most a command's builds worked in, of the last m_ScratchFrames
+		uint32_t m_ScratchFrames = 0;
 		bool m_StatsChanged = false; // The structures' share of the statistics is to be counted again
 		uint64_t m_Version = 1;
 		uint64_t m_Frame = 1;    // Counts the Updates
