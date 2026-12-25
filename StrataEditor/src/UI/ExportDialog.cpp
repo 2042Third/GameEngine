@@ -28,6 +28,7 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace Strata
 {
@@ -126,7 +127,7 @@ namespace Strata
 			m_Finished = false;
 		// The file system and the project may have changed while the dialog was closed.
 		m_CheckedDirectory.reset();
-		m_SavingsCounted = false;
+		m_SavingsOf.reset();
 		m_OpenRequested = true;
 	}
 
@@ -287,22 +288,27 @@ namespace Strata
 
 		// How it starts.
 		const float numberWidth = ImGui::GetFontSize() * c_NumberFieldWidthInFontSizes;
+		Option("Export.Fullscreen", "Fullscreen", &m_Fullscreen, "Start the game in fullscreen, as players expect; off, it opens a window of the size beside this");
+		ImGui::SameLine(0.0f, style.ItemSpacing.x * 3.0f);
+		ImGui::BeginGroup();
+		ImGui::BeginDisabled(m_Fullscreen);
 		ImGui::SetNextItemWidth(numberWidth);
 		ImGui::InputInt("##Width", &m_Width, 0, 0);
-		UI::ItemProbe::Record("Export.Width", true, 0, std::to_string(m_Width));
+		UI::ItemProbe::Record("Export.Width", !m_Fullscreen, 0, std::to_string(m_Width));
 		ImGui::SameLine();
 		ImGui::TextUnformatted("x");
 		ImGui::SameLine();
 		ImGui::SetNextItemWidth(numberWidth);
 		ImGui::InputInt("##Height", &m_Height, 0, 0);
-		UI::ItemProbe::Record("Export.Height", true, 0, std::to_string(m_Height));
+		UI::ItemProbe::Record("Export.Height", !m_Fullscreen, 0, std::to_string(m_Height));
 		m_Width = std::clamp(m_Width, 1, c_MaxWindowSize);
 		m_Height = std::clamp(m_Height, 1, c_MaxWindowSize);
 		ImGui::SameLine();
 		ImGui::TextUnformatted("window");
-		ImGui::SameLine(0.0f, style.ItemSpacing.x * 3.0f);
-		Option("Export.Fullscreen", "Fullscreen", &m_Fullscreen, "Start the game in fullscreen, as players expect (they can still pass --windowed); off, it "
-			"opens a window of this size");
+		ImGui::EndDisabled();
+		ImGui::EndGroup();
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+			UI::Tooltip(m_Fullscreen ? "Fullscreen is on: the game opens a window of this size only for a player who starts it with --windowed" : "The window's size in pixels");
 		ImGui::Spacing();
 
 		// What plays while the start scene loads.
@@ -319,8 +325,8 @@ namespace Strata
 		Option("Export.IncludeScriptSymbols", "Copy the script symbols", &m_IncludeScriptSymbols,
 			"Copy the script module's debug symbols (PDB), so that crashes in shipped scripts can be debugged");
 		Option("Export.Prune", "Leave out unused assets", &m_Prune,
-			"Pack only what the scenes use, and what the project's Export.AlwaysInclude names: scripts that load assets by path need them listed there "
-			"(project.setExportSettings)");
+			"Pack only what the scenes use. An asset only a script loads, by its path, is in no scene: list it in Project Settings > Export, or the "
+			"game will not find it");
 		UpdateSavings(context);
 		Caption(m_Savings, m_SavingsAreProblem ? colors.Warning : colors.TextSecondary, width);
 		UI::ItemProbe::Record("Export.Savings", true, 0, m_Savings);
@@ -340,16 +346,25 @@ namespace Strata
 	void ExportDialog::UpdateSavings(EditorPanelContext& context)
 	{
 		const EditorAssetManager* assets = context.Context.GetAssetManager();
-		if (m_SavingsCounted || !assets)
+		const Ref<Project>& project = context.Context.GetProject();
+		if (!assets || !project)
 			return;
-		m_SavingsAreProblem = false;
-		// A scene whose references were not searched yet would make what it uses look unused.
-		if (assets->HasPendingImports() || assets->HasPendingReferenceSearches())
+		// A scene whose references were not searched yet, or that is being saved, would make what it uses look unused.
+		if (assets->HasPendingImports() || assets->HasPendingReferenceSearches() || context.Context.HasSavesInFlight())
 		{
-			m_Savings = "What this saves shows once the project's assets are imported.";
+			m_SavingsOf.reset();
+			m_SavingsAreProblem = false;
+			m_Savings = "What this saves shows once the project's assets are imported and saved.";
 			return;
 		}
-		m_SavingsCounted = true;
+		const ProjectConfig& config = project->GetConfig();
+		SavingsSource source { assets->GetChangeVersion(), project->GetSettings().GetVersion(), config.StartScene, config.Export.LoadingScene,
+			config.Export.AlwaysInclude, context.Context.HasUnsavedChanges() };
+		if (m_SavingsOf == source)
+			return;
+		const char* asSaved = source.Unsaved ? " (as last saved)" : "";
+		m_SavingsOf = std::move(source);
+		m_SavingsAreProblem = false;
 		std::string problem;
 		const std::optional<GameExportSavings> savings = FindExportSavings(context.Context, &problem);
 		if (!savings)
@@ -359,12 +374,12 @@ namespace Strata
 		}
 		else if (savings->UnusedAssets == 0)
 		{
-			m_Savings = "Saves nothing now: the scenes use every asset.";
+			m_Savings = fmt::format("Saves nothing now: the scenes{} use every asset.", asSaved);
 		}
 		else
 		{
-			m_Savings = fmt::format("Saves about {} of {}: {} of {} assets are used by no scene.", DescribeSize(savings->UnusedBytes), DescribeSize(savings->Bytes),
-				savings->UnusedAssets, savings->Assets);
+			m_Savings = fmt::format("Saves about {} of {}: {} of {} assets are used by no scene{}. List those only scripts load in Project Settings > Export first.",
+				DescribeSize(savings->UnusedBytes), DescribeSize(savings->Bytes), savings->UnusedAssets, savings->Assets, asSaved);
 		}
 	}
 
@@ -465,10 +480,7 @@ namespace Strata
 		ImGui::EndCombo();
 		// A project setting, saved in the project file like project.setExportSettings saves it for agents.
 		if (picked)
-		{
 			RunEditorCommand(editor, context.Commands, "project.setExportSettings", { { "loadingScene", *picked } });
-			m_SavingsCounted = false; // The loading scene's assets are in use
-		}
 	}
 
 	void ExportDialog::DrawProgress(EditorPanelContext& context, float width)

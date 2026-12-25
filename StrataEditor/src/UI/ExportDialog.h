@@ -2,10 +2,14 @@
 
 #include "UI/EditorPanelRegistry.h"
 
+#include <Strata/Core/UUID.h>
+
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace Strata
 {
@@ -50,7 +54,8 @@ namespace Strata
 		void DrawProgress(EditorPanelContext& context, float width);
 		void DrawOutcome(float width);
 		void StartExport(EditorPanelContext& context);
-		// What leaving out the unused assets saves, counted once per opening, when no import is pending.
+		// What leaving out the unused assets saves, counted when the dialog opens and what it was counted from changed, and once
+		// nothing is being imported or saved.
 		void UpdateSavings(EditorPanelContext& context);
 		// Follows the export the dialog did not start (shown while the dialog is open) and takes its outcome: one running, or
 		// one that started while the dialog was showing, also when it ended between two of the dialog's frames.
@@ -81,7 +86,18 @@ namespace Strata
 		std::string m_DirectoryProblem;
 
 		// What pruning saves (FindExportSavings), as the dialog says it; a problem is why a pruned export would fail.
-		bool m_SavingsCounted = false;
+		struct SavingsSource
+		{
+			uint64_t Assets = 0;   // EditorAssetManager::GetChangeVersion
+			uint64_t Settings = 0; // ProjectSettings::GetVersion
+			UUID StartScene = UUID::Null();
+			UUID LoadingScene = UUID::Null();
+			std::vector<std::string> AlwaysInclude;
+			bool Unsaved = false; // The scene has changes the count does not see
+
+			bool operator==(const SavingsSource&) const = default;
+		};
+		std::optional<SavingsSource> m_SavingsOf;
 		std::string m_Savings;
 		bool m_SavingsAreProblem = false;
 

@@ -23,7 +23,7 @@ explains how the engine does it.
 - **Directory**: the folder the game is written to, created if needed (**Browse...** picks one). It starts as
   `<project's name> Build` beside the project's folder, and must lie outside the project, on a local drive.
 - **Fullscreen**: the game starts in fullscreen (on by default); off, it opens a **window** of the size beside it, in
-  pixels (1280 x 720 by default).
+  pixels (1280 x 720 by default). A player who starts a fullscreen game with `--windowed` gets that window too.
 - **Loading scene**: a scene the game shows while its start scene loads, such as a title card with a progress bar; None
   shows nothing but the window.
 - The game's identity (title, version, company, icon) as Project Settings set it, with a link there.
@@ -33,7 +33,8 @@ explains how the engine does it.
   script can be found in a debugger.
 - **Leave out unused assets**: packs only what the scenes use (also through prefabs and materials). Scripts that load
   assets by path, which no scene shows, need those assets listed in **Project Settings > Export**: otherwise the game
-  will not find them. Off by default, so that nothing is missing; the line below it says how much it would save now.
+  will not find them. Off by default, so that nothing is missing; the line below it says how much it would save now, from
+  the scenes as they were last saved.
 
 **Export** starts it. The editor stays usable while it works: the dialog shows its progress and the step it is at, and
 **Hide** keeps it running out of the way (File > Export Game... shows it again), **Cancel Export** stops it. A scene or
