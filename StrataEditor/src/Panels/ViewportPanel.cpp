@@ -2031,7 +2031,9 @@ namespace Strata
 		const std::optional<AssetMetadata> metadata = clip.IsValid() && context.GetAssetManager() ? context.GetAssetManager()->GetMetadata(clip) : std::nullopt;
 		if (!metadata || !panelContext.Shell)
 			return;
-		const std::string text = fmt::format("Playing {}", metadata->Name);
+		const Ref<const AnimationClip>& unsaved = context.GetClipPlayback().GetUnsaved();
+		const std::string name = unsaved ? unsaved->GetName() : metadata->Name;
+		const std::string text = fmt::format("Playing {}", name);
 		const ImGuiStyle& style = ImGui::GetStyle();
 		const ImVec2 padding = style.FramePadding;
 		const ImVec2 size(ImGui::CalcTextSize(text.c_str()).x + padding.x * 2.0f + style.ItemSpacing.x + UI::GetToolbarButtonWidth(Icons::Square, "Stop"),
@@ -2050,7 +2052,7 @@ namespace Strata
 		// Never a pick of what is behind it.
 		if (ImGui::IsItemHovered() || ImGui::IsItemActive())
 			sub.Click.reset();
-		UI::ItemProbe::Record("Viewport.PlayingClip", true, 0, metadata->Name);
+		UI::ItemProbe::Record("Viewport.PlayingClip", true, 0, name);
 	}
 
 	bool ViewportPanel::StopClip(EditorPanelContext& panelContext)

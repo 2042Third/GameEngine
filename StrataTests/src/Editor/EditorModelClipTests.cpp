@@ -6,6 +6,7 @@
 #include "FeatureTest/FeatureTestUtils.h"
 #include "TestHelpers.h"
 
+#include "Editor/ClipDrafts.h"
 #include "Editor/ClipPlayback.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
@@ -26,8 +27,10 @@
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -263,6 +266,149 @@ TEST_SUITE("Editor.ClipFiles")
 		CHECK(FileSystem::ReadBytes(harness.Clips).value() == bytes);
 		REQUIRE(harness.Undo());
 		CHECK_FALSE(harness.GetAssets().GetMetadata(mirrored));
+	}
+
+	TEST_CASE("clip.derive drafts a strafe from a walk, with its mirrored clip, in one undo step, and changes its settings")
+	{
+		// The feature project's figure with whole legs.
+		ModelClipHarness harness;
+		harness.Clips = harness.ProjectFile.parent_path() / "Assets" / "Models" / "Strider.gltf.stkeys";
+		harness.Model = harness.GetAssets().FindAssetByPath("Models/Strider.gltf");
+		REQUIRE(harness.Model.IsValid());
+		const auto get = [&](const std::string& key) { return DeriveSubAssetHandle(harness.Model, "Animation/" + key); };
+		const nlohmann::json walk = UUIDToJson(get("Walk"));
+
+		const size_t steps = harness.Context.GetUndoStack().GetHistory().size();
+		const nlohmann::json result = harness.Run("clip.derive", { { "clip", walk }, { "name", "StrafeLeft" }, { "mirror", "StrafeRight" } });
+		CHECK(harness.Context.GetUndoStack().GetHistory().size() == steps + 1);
+		CHECK(result["name"] == "StrafeLeft");
+		CHECK(result["origin"] == "Draft");
+		CHECK(result["draftOf"] == walk);
+		CHECK(result["turn"] == 90.0f);
+		CHECK(result["stride"] == 0.65f);
+		CHECK(result["hipTurn"] == 20.0f);
+		CHECK(result["direction"] == "left");
+		CHECK(result["groundSpeed"].get<float>() == doctest::Approx(0.9f * 0.65f).epsilon(0.03));
+		CHECK(result["mirror"] == UUIDToJson(get("StrafeRight")));
+		// What the import made is what the command told.
+		const nlohmann::json measured = harness.Run("clip.analyze", { { "clip", result["clip"] } });
+		CHECK(measured["groundSpeed"].get<float>() == doctest::Approx(result["groundSpeed"].get<float>()).epsilon(0.001));
+		CHECK(harness.Run("clip.analyze", { { "clip", result["mirror"] } })["direction"] == "right");
+
+		// Its settings: those that are not given stay.
+		const nlohmann::json changed = harness.Run("clip.derive", { { "clip", result["clip"] }, { "stride", 0.5 } });
+		CHECK(changed["clip"] == result["clip"]);
+		CHECK(changed["name"] == "StrafeLeft");
+		CHECK(changed["turn"] == 90.0f);
+		CHECK(changed["stride"] == 0.5f);
+		CHECK(changed["groundSpeed"].get<float>() == doctest::Approx(0.45f).epsilon(0.03));
+		CHECK(changed["mirror"].is_null());
+		REQUIRE(harness.Undo());
+		CHECK(harness.Run("clip.analyze", { { "clip", result["clip"] } })["groundSpeed"].get<float>() == doctest::Approx(0.9f * 0.65f).epsilon(0.03));
+		CHECK(harness.Run("clip.derive", { { "clip", walk }, { "name", "Back" }, { "direction", "back" } })["stride"] == 0.9f);
+		REQUIRE(harness.Undo());
+
+		// Refused without a trace.
+		const size_t before = harness.Context.GetUndoStack().GetHistory().size();
+		const std::vector<uint8_t> bytes = FileSystem::ReadBytes(harness.Clips).value();
+		const auto refuse = [&](const nlohmann::json& parameters, std::string_view reason)
+		{
+			CAPTURE(parameters.dump());
+			const EditorCommandResult refused = harness.Try("clip.derive", parameters);
+			CHECK_FALSE(refused.Success);
+			CHECK_MESSAGE(refused.Error.find(reason) != std::string::npos, refused.Error);
+		};
+		refuse({ { "clip", walk } }, "name");
+		refuse({ { "clip", walk }, { "name", "strafeleft" } }, "already");
+		refuse({ { "clip", walk }, { "name", "Other" }, { "mirror", "Other" } }, "The mirrored clip: ");
+		refuse({ { "clip", walk }, { "name", "Other" }, { "direction", "up" } }, "'direction'");
+		refuse({ { "clip", walk }, { "name", "Other" }, { "direction", "left" }, { "turn", 90 } }, "not both");
+		refuse({ { "clip", walk }, { "name", "Other" }, { "turn", 181 } }, "'turn' must be between -180 and 180");
+		refuse({ { "clip", walk }, { "name", "Other" }, { "stride", 0.1 } }, "'stride' must be between");
+		refuse({ { "clip", walk }, { "name", "Other" }, { "hipTurn", "far" } }, "'hipTurn' must be a number");
+		refuse({ { "clip", result["mirror"] }, { "name", "Other" } }, "'StrafeRight' is itself made from another clip: draft from 'Walk' instead");
+		refuse({ { "clip", result["clip"] }, { "name", "Other" } }, "is a draft");
+		refuse({ { "clip", c_WaveClip }, { "name", "Other" } }, "No draft of 'Wave' can be made: ");
+		CHECK(harness.Context.GetUndoStack().GetHistory().size() == before);
+		CHECK(FileSystem::ReadBytes(harness.Clips).value() == bytes);
+
+		// The walk stays while a draft follows it, and the draft while its mirror image does.
+		const EditorCommandResult kept = harness.Try("clip.remove", { { "clip", result["clip"] } });
+		CHECK_FALSE(kept.Success);
+		REQUIRE(harness.Undo());
+		CHECK_FALSE(harness.GetAssets().GetMetadata(get("StrafeLeft")));
+		CHECK_FALSE(harness.GetAssets().GetMetadata(get("StrafeRight")));
+	}
+
+	TEST_CASE("A draft plays on the scene's character before it is a clip, another version in its place at the same moment")
+	{
+		ModelClipHarness harness;
+		EditorContext& context = harness.Context;
+		const AssetHandle strider = harness.GetAssets().FindAssetByPath("Models/Strider.gltf");
+		REQUIRE(strider.IsValid());
+		const AssetHandle walk = DeriveSubAssetHandle(strider, "Animation/Walk");
+		// The model's walk is found by its name, never the draft made of it.
+		std::optional<AssetHandle> found;
+		CHECK(WaitUntil([&]() { context.Update(0.016f); found = ClipDrafts::FindWalk(harness.GetAssets(), strider); return found.has_value(); }, std::chrono::milliseconds(15000)));
+		CHECK(found == walk);
+		CHECK(WaitUntil([&]() { context.Update(0.016f); found = ClipDrafts::FindWalk(harness.GetAssets(), harness.Model); return found.has_value(); }, std::chrono::milliseconds(15000)));
+		CHECK(found == UUID::Null());
+
+		context.NewScene();
+		harness.Run("asset.place", { { "asset", "Models/Strider.gltf" }, { "point", { 0, 0, 0 } } });
+		const uint64_t steps = context.GetUndoStack().GetHistory().size();
+		const uint64_t assets = harness.GetAssets().GetChangeVersion();
+		ClipDraftPreview preview;
+		const ClipPlayback& playback = context.GetClipPlayback();
+		ClipDraftSettings settings;
+		const auto show = [&](const std::function<bool()>& condition)
+		{
+			return WaitUntil([&]() { preview.Show(context, walk, "StrafeLeft", settings); context.Update(0.016f); return condition(); }, std::chrono::milliseconds(15000));
+		};
+		REQUIRE(show([&]() { return playback.GetUnsaved() != nullptr; }));
+		CHECK(preview.GetProblem().empty());
+		CHECK(preview.GetUnseen().empty());
+		CHECK(playback.GetClip() == walk);
+		CHECK(playback.GetUnsaved()->GetName() == "StrafeLeft");
+		REQUIRE(preview.GetFacts());
+		CHECK(preview.GetFacts()->GroundVelocity.x == doctest::Approx(0.585f).epsilon(0.03));
+		const auto getRequest = [&context]() { const auto requests = context.GetAnimationPreview().GetRequests(); REQUIRE(requests.size() == 1); return requests[0].second; };
+		CHECK(getRequest().Unsaved == playback.GetUnsaved());
+		context.Update(0.3f);
+		const float time = getRequest().Time;
+		CHECK(time >= 0.3f);
+
+		// Other settings: the version before plays on until the next is made.
+		const Ref<const AnimationClip> first = playback.GetUnsaved();
+		settings.Stride = 0.4f;
+		REQUIRE(show([&]() { return playback.GetUnsaved() != first; }));
+		CHECK(getRequest().Time >= time);
+		CHECK(preview.GetFacts()->GroundVelocity.x == doctest::Approx(0.36f).epsilon(0.03));
+		// Settings without a draft: says why, and the last one plays on.
+		settings.Stride = 5.0f;
+		REQUIRE(show([&]() { return !preview.GetProblem().empty(); }));
+		CHECK(playback.IsPlaying());
+		settings.Stride = 0.4f;
+		REQUIRE(show([&]() { return preview.GetProblem().empty(); }));
+		preview.Stop(context);
+		CHECK_FALSE(playback.IsPlaying());
+		CHECK(playback.GetUnsaved() == nullptr);
+		CHECK(context.GetAnimationPreview().GetRequests().empty());
+
+		// What someone else plays meanwhile is not stopped.
+		REQUIRE(show([&]() { return playback.GetUnsaved() != nullptr; }));
+		harness.Run("clip.play", { { "clip", UUIDToJson(walk) } });
+		CHECK(playback.GetUnsaved() == nullptr);
+		preview.Stop(context);
+		CHECK(playback.IsPlaying());
+		CHECK(context.GetUndoStack().GetHistory().size() == steps);
+		CHECK(harness.GetAssets().GetChangeVersion() == assets);
+
+		// Without a character there is a draft, and what is missing.
+		context.NewScene();
+		REQUIRE(show([&]() { return !preview.GetUnseen().empty(); }));
+		CHECK_MESSAGE(preview.GetUnseen().find("no character") != std::string::npos, preview.GetUnseen());
+		CHECK(preview.GetProblem().empty());
 	}
 
 	TEST_CASE("blender.restore puts an earlier version back and declines the present one")

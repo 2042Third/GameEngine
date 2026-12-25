@@ -26,6 +26,7 @@
 	#include "Strata/Animation/AnimationClip.h"
 	#include "Strata/Animation/AnimationComponents.h"
 	#include "Strata/Animation/ClipAnalysis.h"
+	#include "Strata/Animation/ClipDerivation.h"
 	#include "Strata/Animation/ClipMirror.h"
 	#include "Strata/Animation/Skeleton.h"
 #endif
@@ -2061,6 +2062,7 @@ namespace Strata
 						return; // Run fails the import
 					clips.push_back({ &listed, std::move(clip), origin });
 				}
+				DraftClips(clips);
 				MirrorClips(clips);
 				MeasureClips(clips);
 				if (m_Context.IsCancelled())
@@ -2085,7 +2087,8 @@ namespace Strata
 				}
 
 				nlohmann::json origins = nlohmann::json::object(); // Of the clips that are not the model's own
-				nlohmann::json mirrors = nlohmann::json::object(); // What the mirrored ones were made from
+				nlohmann::json sources = nlohmann::json::object(); // What the mirrored and drafted ones were made from
+				nlohmann::json drafts = nlohmann::json::object();
 				for (const ImportedClip& clip : clips)
 				{
 					if (!clip.Clip)
@@ -2100,12 +2103,19 @@ namespace Strata
 					m_Result.SubAssets.push_back(std::move(subAsset));
 					if (clip.Origin != ModelClipOrigin::Model)
 						origins[StringUtils::MakeValidUTF8(clip.Listed->Key)] = ModelClipOriginToString(clip.Origin);
-					if (clip.Origin == ModelClipOrigin::Mirror)
-						mirrors[StringUtils::MakeValidUTF8(clip.Listed->Key)] = StringUtils::MakeValidUTF8(clip.Listed->Entry->MirrorOf);
+					if (clip.Origin == ModelClipOrigin::Mirror || clip.Origin == ModelClipOrigin::Draft)
+						sources[StringUtils::MakeValidUTF8(clip.Listed->Key)] = StringUtils::MakeValidUTF8(clip.Listed->Entry->GetSource());
+					if (clip.Origin == ModelClipOrigin::Draft)
+					{
+						const ClipDraftSettings& draft = clip.Listed->Entry->Draft;
+						drafts[StringUtils::MakeValidUTF8(clip.Listed->Key)] = { { "Turn", draft.Turn }, { "Stride", draft.Stride }, { "HipTurn", draft.HipTurn } };
+					}
 				}
 				m_Result.CompanionDetails["Origins"] = std::move(origins);
-				if (!mirrors.empty())
-					m_Result.CompanionDetails["Mirrors"] = std::move(mirrors);
+				if (!sources.empty())
+					m_Result.CompanionDetails["Sources"] = std::move(sources);
+				if (!drafts.empty())
+					m_Result.CompanionDetails["Drafts"] = std::move(drafts);
 				m_Warnings = &m_Result.Warnings;
 			}
 
@@ -2193,6 +2203,54 @@ namespace Strata
 				return named != end ? *named : *first;
 			}
 
+			// The clip that a mirrored or drafted one of the list follows; null, with a warning, when there is none to follow.
+			const AnimationClip* FindFollowed(const std::vector<ImportedClip>& clips, const ModelClipFile::ListedClip& listed)
+			{
+				const char* verb = listed.Origin == ModelClipOrigin::Mirror ? "mirrors" : "is drafted from";
+				const auto source = std::find_if(clips.begin(), clips.end(), [&](const ImportedClip& other)
+				{
+					// A draft can be mirrored, and nothing else can follow what follows another clip.
+					return other.Listed->Key == listed.Entry->GetSource() && other.Listed->Origin != ModelClipOrigin::Mirror
+						&& (other.Listed->Origin != ModelClipOrigin::Draft || listed.Origin == ModelClipOrigin::Mirror);
+				});
+				if (source == clips.end())
+					Warn(fmt::format("The clip '{}' {} '{}', which the model does not have; left out", listed.Name, verb, listed.Entry->GetSource()));
+				else if (!source->Clip)
+					Warn(fmt::format("The clip '{}' is left out too, because it {} '{}'", listed.Name, verb, source->Listed->Name));
+				return source != clips.end() ? source->Clip.get() : nullptr;
+			}
+
+			// A clip of baked channels, their keys reduced; null, with the reason, when they make none, and once cancelled.
+			Ref<AnimationClip> CreateBaked(const std::string& name, std::optional<std::vector<AnimationChannelData>> channels, std::string& error)
+			{
+				for (size_t index = 0; channels && index < channels->size(); index++)
+					AnimationClip::ReduceKeys((*channels)[index], [this]() { return m_Context.IsCancelled(); });
+				return channels && !m_Context.IsCancelled() ? AnimationClip::Create(name, std::move(*channels), &error) : nullptr;
+			}
+
+			// Makes the drafts of the list from the clips they follow (ClipDerivation).
+			void DraftClips(std::vector<ImportedClip>& clips)
+			{
+				std::optional<ClipDerivation> derivation;
+				for (ImportedClip& clip : clips)
+				{
+					const ModelClipFile::ListedClip& listed = *clip.Listed;
+					if (listed.Origin != ModelClipOrigin::Draft || clip.Clip)
+						continue;
+					const AnimationClip* source = FindFollowed(clips, listed);
+					if (!source)
+						continue;
+					if (!derivation)
+						derivation.emplace(*m_Skeleton);
+					std::string error;
+					clip.Clip = CreateBaked(listed.Name, derivation->Derive(*source, listed.Entry->Draft, [this]() { return m_Context.IsCancelled(); }, &error), error);
+					if (m_Context.IsCancelled())
+						return;
+					if (!clip.Clip)
+						Warn(fmt::format("The draft '{}' was not made: {}", listed.Name, error));
+				}
+			}
+
 			// Makes the mirrored clips of the list from the clips they follow.
 			void MirrorClips(std::vector<ImportedClip>& clips)
 			{
@@ -2202,29 +2260,15 @@ namespace Strata
 					const ModelClipFile::ListedClip& listed = *clip.Listed;
 					if (listed.Origin != ModelClipOrigin::Mirror || clip.Clip)
 						continue;
-					const auto source = std::find_if(clips.begin(), clips.end(), [&](const ImportedClip& other)
-					{
-						return other.Listed->Key == listed.Entry->MirrorOf && other.Listed->Origin != ModelClipOrigin::Mirror;
-					});
-					if (source == clips.end())
-					{
-						Warn(fmt::format("The clip '{}' mirrors '{}', which the model does not have; left out", listed.Name, listed.Entry->MirrorOf));
+					const AnimationClip* source = FindFollowed(clips, listed);
+					if (!source)
 						continue;
-					}
-					if (!source->Clip)
-					{
-						Warn(fmt::format("The clip '{}' is left out too, because it mirrors '{}'", listed.Name, source->Listed->Name));
-						continue;
-					}
 					if (!mirror)
 						mirror.emplace(*m_Skeleton, CollectInverseBind());
 					std::string error;
-					std::optional<std::vector<AnimationChannelData>> channels = mirror->Mirror(*source->Clip, [this]() { return m_Context.IsCancelled(); }, &error);
-					for (size_t index = 0; channels && index < channels->size(); index++)
-						AnimationClip::ReduceKeys((*channels)[index], [this]() { return m_Context.IsCancelled(); });
+					clip.Clip = CreateBaked(listed.Name, mirror->Mirror(*source, [this]() { return m_Context.IsCancelled(); }, &error), error);
 					if (m_Context.IsCancelled())
 						return;
-					clip.Clip = channels ? AnimationClip::Create(listed.Name, std::move(*channels), &error) : nullptr;
 					if (!clip.Clip)
 						Warn(fmt::format("The mirrored clip '{}' was not made: {}", listed.Name, error));
 				}
@@ -2991,21 +3035,31 @@ namespace Strata
 		if (!origins || !origins->is_object() || !subAssetKey.starts_with(ModelClipFile::c_SubAssetPrefix))
 			return ModelClipOrigin::Model;
 		const std::string text = JsonUtils::GetString(*origins, std::string(subAssetKey.substr(ModelClipFile::c_SubAssetPrefix.size())));
-		for (ModelClipOrigin origin : { ModelClipOrigin::Blender, ModelClipOrigin::Mirror })
-		{
-			if (text == ModelClipOriginToString(origin))
-				return origin;
-		}
-		return ModelClipOrigin::Model;
+		return ModelClipOriginFromString(text).value_or(ModelClipOrigin::Model);
 	}
 
-	std::string GltfImporter::FindMirrorSource(const nlohmann::json& importRecord, std::string_view subAssetKey)
+	std::string GltfImporter::FindClipSource(const nlohmann::json& importRecord, std::string_view subAssetKey)
 	{
 		const nlohmann::json* details = JsonUtils::Find(importRecord, "CompanionDetails");
-		const nlohmann::json* mirrors = details && details->is_object() ? JsonUtils::Find(*details, "Mirrors") : nullptr;
-		if (!mirrors || !mirrors->is_object() || !subAssetKey.starts_with(ModelClipFile::c_SubAssetPrefix))
+		const nlohmann::json* sources = details && details->is_object() ? JsonUtils::Find(*details, "Sources") : nullptr;
+		if (!sources || !sources->is_object() || !subAssetKey.starts_with(ModelClipFile::c_SubAssetPrefix))
 			return {};
-		return JsonUtils::GetString(*mirrors, std::string(subAssetKey.substr(ModelClipFile::c_SubAssetPrefix.size())));
+		return JsonUtils::GetString(*sources, std::string(subAssetKey.substr(ModelClipFile::c_SubAssetPrefix.size())));
+	}
+
+	std::optional<ClipDraftSettings> GltfImporter::FindClipDraft(const nlohmann::json& importRecord, std::string_view subAssetKey)
+	{
+		const nlohmann::json* details = JsonUtils::Find(importRecord, "CompanionDetails");
+		const nlohmann::json* drafts = details && details->is_object() ? JsonUtils::Find(*details, "Drafts") : nullptr;
+		const nlohmann::json* draft = drafts && drafts->is_object() && subAssetKey.starts_with(ModelClipFile::c_SubAssetPrefix)
+			? JsonUtils::Find(*drafts, subAssetKey.substr(ModelClipFile::c_SubAssetPrefix.size())) : nullptr;
+		if (!draft || !draft->is_object())
+			return std::nullopt;
+		ClipDraftSettings settings;
+		settings.Turn = JsonUtils::GetFloat(*draft, "Turn", settings.Turn);
+		settings.Stride = JsonUtils::GetFloat(*draft, "Stride", settings.Stride);
+		settings.HipTurn = JsonUtils::GetFloat(*draft, "HipTurn", settings.HipTurn);
+		return settings.IsValid() ? std::optional(settings) : std::nullopt;
 	}
 
 	bool GltfImporter::HasBones(const nlohmann::json& importRecord)

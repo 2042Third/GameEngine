@@ -19,16 +19,21 @@
 #include "Panels/SceneHierarchyPanel.h"
 #include "UI/ItemProbe.h"
 
+#include <Strata/Animation/AnimationClip.h>
 #include <Strata/Animation/AnimationClipSetup.h>
 #include <Strata/Animation/AnimationController.h>
 #include <Strata/Asset/EditorAssetManager.h>
+#include <Strata/Asset/GltfImporter.h>
 #include <Strata/Asset/ModelClipFiles.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Project/Project.h>
 #include <Strata/Reflection/PropertyJson.h>
 
+#include <spdlog/fmt/fmt.h>
+
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -309,6 +314,108 @@ TEST_SUITE("Editor.UI.BlenderActions")
 		REQUIRE(blender.WaitFor("AnimationGraph.Show.AnimationGraphProperties"));
 		CHECK_FALSE(UI::ItemProbe::Find("UseForMovement.Result"));
 		CHECK_FALSE(UI::ItemProbe::Find("NewAnimation.Close"));
+	}
+
+	TEST_CASE("A step to a side starts as a draft of the walk that the character shows, and is made without Blender")
+	{
+		BlenderEditor blender(false, { ImVec2(1600.0f, 1400.0f), 1.0f }, "Strider");
+		HarnessEditor& editor = blender.Editor;
+		editor.RunToCompletion("asset.place", { { "asset", "Models/Strider.gltf" }, { "point", { 0, 0, 0 } } });
+		editor.Layer->ShowNewAnimationDialog(blender.Model, UUID::Null(), 0.0f);
+		REQUIRE(blender.WaitFor("NewAnimation.Use"));
+		CHECK_FALSE(UI::ItemProbe::Find("NewAnimation.UseDraft"));
+		REQUIRE(editor.Click("NewAnimation.Use"));
+		REQUIRE(editor.Click("NewAnimation.Use.stepLeft"));
+		REQUIRE(blender.WaitFor("NewAnimation.DraftFacts"));
+		CHECK(GetText("NewAnimation.Pose") == "A draft made from Walk");
+		CHECK(GetText("NewAnimation.Stride") == "65");
+		CHECK(GetText("NewAnimation.HipTurn") == "20");
+		CHECK_MESSAGE(GetText("NewAnimation.DraftFacts").find("Steps left, covering 0.59 m a second. The character in the scene shows it.") != std::string::npos, GetText("NewAnimation.DraftFacts"));
+		// A draft needs no Blender.
+		CHECK(IsEnabled("NewAnimation.UseDraft"));
+		CHECK_FALSE(IsEnabled("NewAnimation.PoseInBlender"));
+		const ClipPlayback& playback = editor.Context().GetClipPlayback();
+		REQUIRE(playback.GetUnsaved());
+		CHECK(playback.GetUnsaved()->GetName() == "StrafeLeft");
+
+		// The way of the use, and a pose in its place.
+		REQUIRE(editor.Click("NewAnimation.Use"));
+		REQUIRE(editor.Click("NewAnimation.Use.backward"));
+		REQUIRE(blender.Wait([]() { return GetText("NewAnimation.DraftFacts").find("Steps back,") != std::string::npos; }));
+		CHECK(GetText("NewAnimation.Stride") == "90");
+		REQUIRE(editor.Click("NewAnimation.Pose"));
+		REQUIRE(editor.Click("NewAnimation.Pose.Walk"));
+		editor.Frames(2);
+		CHECK(GetText("NewAnimation.Pose") == "Walk");
+		CHECK_FALSE(playback.IsPlaying());
+		CHECK_FALSE(UI::ItemProbe::Find("NewAnimation.UseDraft"));
+		REQUIRE(editor.Click("NewAnimation.Pose"));
+		REQUIRE(editor.Click("NewAnimation.Pose.Draft"));
+		REQUIRE(editor.Click("NewAnimation.Use"));
+		REQUIRE(editor.Click("NewAnimation.Use.stepLeft"));
+		REQUIRE(blender.Wait([]() { return GetText("NewAnimation.DraftFacts").find("Steps left,") != std::string::npos; }));
+
+		// Dragged longer, the character's steps follow.
+		const std::optional<UI::ItemProbe::Item> stride = UI::ItemProbe::Find("NewAnimation.Stride");
+		REQUIRE(stride);
+		const Ref<const AnimationClip> before = playback.GetUnsaved();
+		const float middle = (stride->Min.y + stride->Max.y) * 0.5f;
+		editor.Harness.MoveMouse(ImVec2(stride->Min.x + (stride->Max.x - stride->Min.x) * 0.35f, middle));
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(2);
+		editor.Harness.MoveMouse(ImVec2(stride->Min.x + (stride->Max.x - stride->Min.x) * 0.45f, middle));
+		CHECK(blender.Wait([&]() { return playback.GetUnsaved() && playback.GetUnsaved() != before; }));
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		const float percent = std::stof(GetText("NewAnimation.Stride"));
+		CHECK(percent > 70.0f);
+		CHECK(percent < 90.0f);
+
+		// The names are taken from the use; Enter in the untouched name is enough.
+		REQUIRE(editor.Click("NewAnimation.Name"));
+		editor.Frames(2);
+		blender.Press(ImGuiKey_Enter);
+		REQUIRE(blender.WaitFor("NewAnimation.Arrived"));
+		CHECK_FALSE(playback.IsPlaying());
+		CHECK(GetText("NewAnimation.Arrived") == "StrafeLeft");
+		const nlohmann::json record = blender.Assets().GetImportRecord(blender.Model).value();
+		const std::optional<ClipDraftSettings> made = GltfImporter::FindClipDraft(record, "Animation/StrafeLeft");
+		REQUIRE(made);
+		CHECK(std::abs(made->Stride * 100.0f - percent) < 1.0f);
+		REQUIRE(blender.Wait([]() { return IsEnabled("NewAnimation.UseForMovement"); }));
+		editor.Frames(3);
+		REQUIRE(editor.Click("NewAnimation.UseForMovement"));
+		REQUIRE(blender.WaitFor("UseForMovement.Result"));
+		// No character has a graph here: the dialog makes the first one with the draft in it.
+		CHECK_MESSAGE(GetText("UseForMovement.Result").find("Make It Walk makes the first one") != std::string::npos, GetText("UseForMovement.Result"));
+		CHECK(IsEnabled("UseForMovement.MakeItWalk"));
+		blender.Press(ImGuiKey_Escape);
+
+		// Its menu changes the settings; it is told from a clip of the person's own.
+		blender.Inspect(blender.Model);
+		REQUIRE(blender.WaitFor("AssetInspector.Clips.StrafeLeft"));
+		blender.RightClick("AssetInspector.Clips.StrafeLeft");
+		REQUIRE(blender.WaitFor("AssetInspector.ClipMenu.ChangeDraft"));
+		REQUIRE(editor.Click("AssetInspector.ClipMenu.ChangeDraft"));
+		REQUIRE(blender.WaitFor("ClipDraft.DraftFacts"));
+		CHECK(GetText("ClipDraft.Stride") == fmt::format("{:.0f}", percent));
+		CHECK_FALSE(IsEnabled("ClipDraft.Confirm"));
+		const std::optional<UI::ItemProbe::Item> turn = UI::ItemProbe::Find("ClipDraft.HipTurn");
+		REQUIRE(turn);
+		editor.Harness.MoveMouse(ImVec2(turn->Min.x + (turn->Max.x - turn->Min.x) * 0.5f, (turn->Min.y + turn->Max.y) * 0.5f));
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(2);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		REQUIRE(blender.Wait([]() { return IsEnabled("ClipDraft.Confirm"); }));
+		REQUIRE(editor.Click("ClipDraft.Confirm"));
+		REQUIRE(blender.WaitUntilGone("ClipDraft.Confirm"));
+		CHECK_FALSE(playback.IsPlaying());
+		const std::optional<ClipDraftSettings> changed = GltfImporter::FindClipDraft(blender.Assets().GetImportRecord(blender.Model).value(), "Animation/StrafeLeft");
+		REQUIRE(changed);
+		CHECK(changed->HipTurn == doctest::Approx(30.0f).epsilon(0.05));
+		CHECK(changed->Stride == made->Stride);
 	}
 
 	TEST_CASE("A Blender that is closed before the first save says so in the dialog, and a clip's pose starts the next one")

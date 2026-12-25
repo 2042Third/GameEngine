@@ -118,6 +118,8 @@ namespace Strata
 		virtual void ShowNewAnimationDialog(AssetHandle model, AssetHandle from, float seconds) = 0;
 		// Asks for a clip's new name, or for that of a mirrored clip beside it (ClipNameDialog).
 		virtual void ShowClipNameDialog(AssetHandle clip, bool mirror) = 0;
+		// The settings of a drafted clip, with the scene's character moving by them (ClipDraftDialog).
+		virtual void ShowClipDraftDialog(AssetHandle clip) = 0;
 		// Use for Movement: puts clips that step into the graph of the character in the scene and says what to do next
 		// (UseForMovementDialog).
 		virtual void ShowUseForMovement(std::vector<AssetHandle> clips) = 0;

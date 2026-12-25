@@ -2818,6 +2818,42 @@
 				"Components": {
 					"Animator": {
 						"ApplyRootMotion": false,
+						"Clip": "ED7F1D454D0D8493",
+						"Controller": "0000000000000000",
+						"CullingMode": "AlwaysAnimate",
+						"Loop": true,
+						"PlayOnStart": true,
+						"Skeleton": "F3A59344705D6D4A",
+						"Speed": 1
+					},
+					"Name": {
+						"Name": "Strider Rig"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							-8,
+							0,
+							9
+						]
+					}
+				},
+				"ID": "F7E000000000A180"
+			},
+			{
+				"Components": {
+					"Animator": {
+						"ApplyRootMotion": false,
 						"Clip": "149C5DE55254DA1F",
 						"Controller": "F7A0000000C1A001",
 						"CullingMode": "AlwaysAnimate",

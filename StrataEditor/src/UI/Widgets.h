@@ -195,7 +195,13 @@ namespace Strata::UI
 	// contents (moved back inside the viewport when they grow past it), and shows the title as a heading. With `open`, a
 	// close button sets it to false.
 	void OpenModal(const char* name);
-	bool BeginModal(const char* name, std::string_view title, bool* open = nullptr);
+	// Next to what the dialog is about in place of over it: at the left of the viewport when it appears, and, while `Clear`, without
+	// dimming what is behind it.
+	struct ModalAside
+	{
+		bool Clear = false;
+	};
+	bool BeginModal(const char* name, std::string_view title, bool* open = nullptr, const ModalAside* aside = nullptr);
 	// A modal dialog the person can resize from its edges: it opens at `size` (clamped to the viewport's work area), never
 	// shrinks below `minimumSize`, and its contents fill what it has (ImGui::GetContentRegionAvail) instead of sizing it.
 	bool BeginResizableModal(const char* name, std::string_view title, bool* open, const ImVec2& size, const ImVec2& minimumSize);

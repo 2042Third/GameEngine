@@ -1,11 +1,14 @@
 #include "FeatureTest/FeatureTestUtils.h"
 
 #include "Scripting/ScriptTestUtils.h"
+#include "Strata/Animation/AnimationComponents.h"
 #include "Strata/Animation/AnimationSystem.h"
+#include "Strata/Animation/AnimatorInstance.h"
 #include "Strata/Animation/Graph/AnimationGraphDefinition.h"
 #include "Strata/Animation/Graph/AnimationGraphInstance.h"
 #include "Strata/Animation/Graph/Blend2DNode.h"
 #include "Strata/Animation/Graph/ClipNode.h"
+#include "Strata/Asset/AssetImporter.h"
 #include "Strata/Core/FileSystem.h"
 #include "Strata/GameUI/GameUIScene.h"
 #include "Strata/Input/Input.h"
@@ -534,6 +537,19 @@ namespace Strata::Tests
 		CHECK(shares[3] == doctest::Approx(0.25f).epsilon(0.03));
 		CHECK(movement->GetDuration() == doctest::Approx(0.5f).epsilon(0.02));
 		CHECK(animation->GetStats().Graphs == 5);
+		// The strider steps to its left with the clip the import drafted from its walk: its feet stay on their sides.
+		const Entity strider = RequireEntity(scene, "Strider Rig");
+		const AnimatorInstance* stride = animation->FindInstance(strider);
+		REQUIRE(stride != nullptr);
+		CHECK(stride->IsPlaying());
+		CHECK(strider.GetComponent<AnimatorComponent>().Clip == DeriveSubAssetHandle(UUID(0xF7A000000000A180ull), "Animation/StrideLeft"));
+		IAnimatorControl* animators = scene.GetService<IAnimatorControl>();
+		REQUIRE(animators != nullptr);
+		const std::optional<glm::mat4> leftFoot = animators->GetJointTransform(strider, "Foot.L");
+		const std::optional<glm::mat4> rightFoot = animators->GetJointTransform(strider, "Foot.R");
+		REQUIRE(leftFoot);
+		REQUIRE(rightFoot);
+		CHECK((*leftFoot)[3].x - (*rightFoot)[3].x > 0.02f);
 	}
 
 	int32_t PlayFeatureQuitFrame(Scene& scene, ScriptEngine& engine, const std::function<void()>& advanceFrame)

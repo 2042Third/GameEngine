@@ -35,6 +35,8 @@ namespace Strata
 		bool HasFeet() const { return m_Feet[0] != c_NoJoint; }
 		JointIndex GetLeftFoot() const { return m_Feet[0]; }
 		JointIndex GetRightFoot() const { return m_Feet[1]; }
+		// About how long the legs are, by the figure's size.
+		float GetLegLength() const { return m_LegLength; }
 
 		// Nothing, with the reason in one sentence, for a clip without steps, and once `isCancelled` returns true.
 		std::optional<ClipFacts> Analyze(const AnimationClip& clip, std::string* outReason = nullptr, const std::function<bool()>& isCancelled = {}) const;

@@ -1,4 +1,5 @@
 // Derived from Esoterica (MIT, c99a946): Code/EngineTools/Timeline/Timeline.cpp (filling gaps between duration items)
+#include "Editor/ClipDrafts.h"
 #include "Editor/ClipMotion.h"
 #include "Editor/ClipPlayback.h"
 #include "Editor/ClipSetupEdit.h"
@@ -17,13 +18,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 
 // The clip.* commands: animation clip setups (".stclip"), the events, sync track, looping and root motion of an imported
 // clip that animation graphs play. Every edit is one undo step (ClipSetupEdit::SetData), and the clip timeline makes its
-// edits through these commands. clip.rename, clip.mirror and clip.remove edit a model's clips themselves, in the file beside
+// edits through these commands. clip.rename, clip.mirror, clip.derive and clip.remove edit a model's clips themselves, in the file beside
 // the model (ModelClipEdit); clip.play shows one in the Scene view (ClipPlayback).
 
 namespace Strata
@@ -511,7 +513,7 @@ namespace Strata
 			"model, without blanks around it. Fails for a name another clip of the model has (upper and lower case count as the same). Reads and "
 			"writes in the background and answers once the clips are imported, so editor.batch refuses it. "
 			"Returns {clip, model, path (the model's), key (what its handle comes from, never changes), exists, name, origin: Model (from the "
-			"model's own file), Blender (keys from a Blender file replace or add it) or Mirror}.",
+			"model's own file), Blender (keys from a Blender file replace or add it) Mirror or Draft (made from another clip)}.",
 			ObjectSchema({ { "clip", AssetSchema("The animation clip (animation.info lists a model's clips), not a clip setup") },
 				{ "name", StringSchema("Its new name") } }, { "clip", "name" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
@@ -527,9 +529,9 @@ namespace Strata
 			} }));
 
 		registry.Register(MayDefer({ "clip.remove",
-			"Removes an animation clip that came from Blender, or a mirrored one, from the file beside its model (<model file>.stkeys), in one undo "
+			"Removes an animation clip that came from Blender, a mirrored one or a draft, from the file beside its model (<model file>.stkeys), in one undo "
 			"step. A clip the model's own file has too comes back as it is there; any other is gone, so the command fails while something uses it "
-			"(the error's data lists it: referencedBy, as asset.findReferences returns it) or another clip mirrors it. Saving the Blender file again "
+			"(the error's data lists it: referencedBy, as asset.findReferences returns it) or another clip is made from it. Saving the Blender file again "
 			"does not bring the removed version back until its action changes. Clips of the model's own file cannot be removed. Waits for asset edits "
 			"being saved in the background, so editor.batch refuses it. Returns what clip.rename returns; exists tells whether the model still "
 			"has the clip.",
@@ -552,7 +554,7 @@ namespace Strata
 
 		registry.Register(MayDefer({ "clip.mirror",
 			"Adds a clip that is another one mirrored, left and right swapped (a step to the right from a step to the left), in one undo step. It is made "
-			"by the model's import and follows every change of the clip it mirrors. Fails for a clip that is itself a mirror and for a name another clip "
+			"by the model's import and follows every change of the clip it mirrors. Fails for a clip that is itself a mirror (a draft can be mirrored) and for a name another clip "
 			"of the model has. Answers once the clips are imported, so editor.batch refuses it. Returns what clip.rename returns, of the new clip, and "
 			"mirrorOf (the clip it follows).",
 			ObjectSchema({ { "clip", AssetSchema("The animation clip to mirror (animation.info lists a model's clips), not a clip setup") },
@@ -578,6 +580,110 @@ namespace Strata
 						added.Clip = DeriveSubAssetHandle(target.Model, fmt::format("{}{}", ModelClipFile::c_SubAssetPrefix, *key));
 						nlohmann::json result = ModelClipEdit::DescribeTarget(context, added);
 						result["mirrorOf"] = UUIDToJson(target.Clip);
+						return result;
+					});
+			} }));
+
+		registry.Register(MayDefer({ "clip.derive",
+			"Drafts a clip that goes another way from one that walks: a strafe or a walk back, in one undo step and without Blender. The feet's path is turned "
+			"and shortened, and the legs are solved again with the character's own bones; body and arms keep the walk's timing. It is a draft to start from: "
+			"look at it (clip.play), use it (animgraph.useClip), and let a person finish it in Blender (blender.edit with detach). It is made by the model's "
+			"import and follows every change of the clip it is made from. Given a draft, it changes that one's settings instead (no name or mirror then). "
+			"Fails, with the reason, for a clip whose feet do not step (clip.analyze) or that is itself made from another one, for a character without two "
+			"legs of a thigh, a shin and a foot (named foot or ankle, with a left and a right one), for steps its legs cannot reach and for a name another clip has. "
+			"Answers once the clips are imported, so editor.batch refuses it. Returns what clip.rename returns, of the draft, and draftOf (the clip it follows), "
+			"turn, stride, hipTurn, direction and groundSpeed (as clip.analyze) and mirror (the mirrored clip, or null).",
+			ObjectSchema({ { "clip", AssetSchema("The clip that walks (animation.info lists a model's clips), or a draft to change") },
+				{ "name", StringSchema("The new clip's name, e.g. \"StrafeLeft\"") },
+				{ "direction", { { "type", "string" }, { "enum", { "left", "right", "back" } }, { "description", "Where it goes (default left)" } } },
+				{ "turn", NumberSchema("Instead of direction, for the ways between: degrees from the walk's way to its left (-180 to 180; 45: ahead and left)") },
+				{ "stride", NumberSchema("Length of a step as a share of the walk's, 0.2 to 1.5 (default 0.65, back 0.9). Longer steps to the side cross the legs, "
+					"shorter ones scurry") },
+				{ "hipTurn", NumberSchema("Degrees the feet turn into the way it goes, 0 to 60 (default 20); body and knees follow by a part of it") },
+				{ "mirror", StringSchema("Also adds its mirrored clip, with this name, e.g. \"StrafeRight\"") } }, { "clip" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				CommandArguments arguments(parameters);
+				const ModelClipEdit::Target target = ModelClipEdit::ReadTarget(context, arguments, "clip");
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				const EditorAssetManager& assets = *context.GetAssetManager();
+				const std::optional<nlohmann::json> record = assets.GetImportRecord(target.Model);
+				const std::string subAssetKey = fmt::format("{}{}", ModelClipFile::c_SubAssetPrefix, target.Key);
+				const std::optional<ClipDraftSettings> present = record ? GltfImporter::FindClipDraft(*record, subAssetKey) : std::nullopt;
+				const std::string name = present ? std::string() : arguments.GetString("name");
+				const std::string mirror = arguments.GetString("mirror", "");
+				if (present && (arguments.Has("name") || arguments.Has("mirror")))
+					arguments.SetError(fmt::format("'{}' is a draft, whose settings this changes: rename it with clip.rename, mirror it with clip.mirror", target.Name));
+				ClipDraftSettings settings = present.value_or(ClipDraftSettings());
+				if (arguments.Has("turn") && arguments.Has("direction"))
+					arguments.SetError("Give 'direction' or 'turn', not both");
+				if (arguments.Has("turn"))
+					settings.Turn = arguments.GetFloat("turn", settings.Turn, -180.0f, 180.0f);
+				else if (arguments.Has("direction") || !present)
+				{
+					const std::string direction = arguments.GetString("direction", "left");
+					if (direction != "left" && direction != "right" && direction != "back")
+						arguments.SetError(fmt::format("Parameter 'direction' is \"left\", \"right\" or \"back\", not \"{}\"", direction));
+					settings.Turn = direction == "left" ? 90.0f : direction == "right" ? -90.0f : 180.0f;
+				}
+				if (!present)
+					settings.Stride = ClipDraftSettings::GetUsualStride(settings.Turn);
+				settings.Stride = arguments.GetFloat("stride", settings.Stride, ClipDraftSettings::c_MinStride, ClipDraftSettings::c_MaxStride);
+				settings.HipTurn = arguments.GetFloat("hipTurn", settings.HipTurn, 0.0f, ClipDraftSettings::c_MaxHipTurn);
+				if (!arguments.IsValid())
+					return arguments.Fail();
+
+				// The import would leave a draft out that cannot be made: tried first, by the edit's job.
+				const AssetHandle followed = present ? DeriveSubAssetHandle(target.Model, fmt::format("{}{}", ModelClipFile::c_SubAssetPrefix,
+					GltfImporter::FindClipSource(*record, subAssetKey))) : target.Clip;
+				std::string error;
+				const Ref<AnimationClip> source = ClipMotion::LoadClip(assets, followed, &error);
+				if (!source)
+					return EditorCommandResult::Fail(error);
+				const Ref<Skeleton> skeleton = AssetManager::LoadAssetSync<Skeleton>(ClipMotion::FindSkeleton(assets, followed));
+				if (!skeleton)
+					return EditorCommandResult::Fail(fmt::format("The skeleton of '{}' cannot be loaded", target.Path));
+
+				struct Added
+				{
+					std::string Key;
+					std::string Mirror;
+					std::optional<ClipFacts> Facts;
+				};
+				const Ref<Added> added = CreateRef<Added>(); // Written by the edit, read once it ended
+				return ModelClipEdit::Run(context, target.Model, present ? fmt::format("Change Draft {}", target.Name) : fmt::format("Draft Clip {} from {}", name, target.Name),
+					[added, source, skeleton, key = target.Key, changes = present.has_value(), name, mirror, settings](ModelClipFile& file, std::span<const ModelOwnClip> own,
+						std::string& outError)
+					{
+						added->Key = changes ? key : file.AddDraft(key, name, settings, own, &outError);
+						if (added->Key.empty() || (changes && !file.SetDraft(key, settings, &outError)))
+							return false;
+						if (!mirror.empty() && (added->Mirror = file.AddMirror(added->Key, mirror, own, &outError)).empty())
+						{
+							outError = fmt::format("The mirrored clip: {}", outError);
+							return false;
+						}
+						const ClipDrafts::Draft made = ClipDrafts::Make(*source, *skeleton, name, settings);
+						added->Facts = made.Facts;
+						if (!made.Clip)
+							outError = fmt::format("No draft of '{}' can be made: {}", source->GetName(), made.Error);
+						return made.Clip != nullptr;
+					},
+					[added, target, followed, settings](EditorContext& context)
+					{
+						const auto findClip = [&target](const std::string& key) { return DeriveSubAssetHandle(target.Model, fmt::format("{}{}", ModelClipFile::c_SubAssetPrefix, key)); };
+						ModelClipEdit::Target draft = target;
+						draft.Key = added->Key;
+						draft.Clip = findClip(added->Key);
+						nlohmann::json result = ModelClipEdit::DescribeTarget(context, draft);
+						result["draftOf"] = UUIDToJson(followed);
+						result["turn"] = settings.Turn;
+						result["stride"] = settings.Stride;
+						result["hipTurn"] = settings.HipTurn;
+						result["direction"] = added->Facts ? nlohmann::json(ClipMotion::DescribeDirection(added->Facts->GroundVelocity)) : nlohmann::json(nullptr);
+						result["groundSpeed"] = added->Facts ? nlohmann::json(added->Facts->GetGroundSpeed()) : nlohmann::json(nullptr);
+						result["mirror"] = added->Mirror.empty() ? nlohmann::json(nullptr) : nlohmann::json(UUIDToJson(findClip(added->Mirror)));
 						return result;
 					});
 			} }));

@@ -99,7 +99,7 @@ namespace Strata
 			bool HasSkeleton = false;
 			AssetHandle Animated = UUID::Null(); // The model, when it has bones or clips (BlenderActions::FindModel)
 			std::string Unavailable;             // Why it cannot be edited in Blender (BlenderBridge::DescribeUnavailable)
-			bool Mirrored = false;               // A clip that follows another one
+			bool Follows = false;                // A clip made from another one
 		};
 		const ClipsView& GetClips(const EditorContext& context, EditorAssetManager& assets, const AssetMetadata& metadata);
 		// Whether a model's file holds only animations: it has no size, no preview and nothing to add to a scene.

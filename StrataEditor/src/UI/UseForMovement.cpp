@@ -81,7 +81,9 @@ namespace Strata
 			const std::optional<nlohmann::json> record = metadata && metadata->IsSubAsset() ? assets.GetImportRecord(metadata->Parent) : std::nullopt;
 			if (!record || !metadata->SubAssetKey.starts_with(ModelClipFile::c_SubAssetPrefix))
 				return UUID::Null();
-			if (const std::string source = GltfImporter::FindMirrorSource(*record, metadata->SubAssetKey); !source.empty())
+			// A draft goes another way than the walk it is made from: no other side of it.
+			const auto isMirror = [&record](const std::string& key) { return GltfImporter::FindClipOrigin(*record, key) == ModelClipOrigin::Mirror; };
+			if (const std::string source = GltfImporter::FindClipSource(*record, metadata->SubAssetKey); !source.empty() && isMirror(metadata->SubAssetKey))
 			{
 				const AssetHandle handle = DeriveSubAssetHandle(metadata->Parent, fmt::format("{}{}", ModelClipFile::c_SubAssetPrefix, source));
 				return assets.IsHandleValid(handle) ? handle : UUID::Null();
@@ -90,7 +92,8 @@ namespace Strata
 			for (const AssetHandle other : assets.GetImportInfo(metadata->Parent).SubAssets)
 			{
 				const std::optional<AssetMetadata> mirrored = assets.GetMetadata(other);
-				if (mirrored && mirrored->Type == AssetType::AnimationClip && GltfImporter::FindMirrorSource(*record, mirrored->SubAssetKey) == key)
+				if (mirrored && mirrored->Type == AssetType::AnimationClip && isMirror(mirrored->SubAssetKey)
+					&& GltfImporter::FindClipSource(*record, mirrored->SubAssetKey) == key)
 					return other;
 			}
 			return UUID::Null();

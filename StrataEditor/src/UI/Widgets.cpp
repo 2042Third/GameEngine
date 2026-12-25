@@ -775,7 +775,7 @@ namespace Strata::UI
 	namespace
 	{
 
-		bool BeginModalWindow(const char* name, std::string_view title, bool* open, ImGuiWindowFlags flags)
+		bool BeginModalWindow(const char* name, std::string_view title, bool* open, ImGuiWindowFlags flags, const ModalAside* aside)
 		{
 			const ImGuiStyle& style = ImGui::GetStyle();
 			const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -790,12 +790,21 @@ namespace Strata::UI
 				if (inside.x != window->Pos.x || inside.y != window->Pos.y)
 					ImGui::SetNextWindowPos(inside);
 			}
+			else if (aside)
+			{
+				ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + style.WindowPadding.x * 2.0f, viewport->GetCenter().y), ImGuiCond_Appearing, ImVec2(0.0f, 0.5f));
+			}
 			else
 			{
 				ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
 			}
 			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(style.WindowPadding.x * 2.0f, style.WindowPadding.y * 2.0f));
+			ImVec4 dimmed = ImGui::GetStyleColorVec4(ImGuiCol_ModalWindowDimBg);
+			if (aside && aside->Clear)
+				dimmed.w = 0.0f;
+			ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, dimmed);
 			const bool visible = ImGui::BeginPopupModal(name, nullptr, flags | ImGuiWindowFlags_NoTitleBar);
+			ImGui::PopStyleColor();
 			ImGui::PopStyleVar();
 			if (!visible)
 				return false;
@@ -819,9 +828,9 @@ namespace Strata::UI
 
 	}
 
-	bool BeginModal(const char* name, std::string_view title, bool* open)
+	bool BeginModal(const char* name, std::string_view title, bool* open, const ModalAside* aside)
 	{
-		return BeginModalWindow(name, title, open, ImGuiWindowFlags_AlwaysAutoResize);
+		return BeginModalWindow(name, title, open, ImGuiWindowFlags_AlwaysAutoResize, aside);
 	}
 
 	bool BeginResizableModal(const char* name, std::string_view title, bool* open, const ImVec2& size, const ImVec2& minimumSize)
@@ -831,7 +840,7 @@ namespace Strata::UI
 		const ImVec2 minimum(std::min(minimumSize.x, work.x), std::min(minimumSize.y, work.y));
 		ImGui::SetNextWindowSize(ImVec2(std::clamp(size.x, minimum.x, work.x), std::clamp(size.y, minimum.y, work.y)), ImGuiCond_Appearing);
 		ImGui::SetNextWindowSizeConstraints(minimum, ImVec2(std::max(work.x, minimum.x), std::max(work.y, minimum.y)));
-		return BeginModalWindow(name, title, open, ImGuiWindowFlags_None);
+		return BeginModalWindow(name, title, open, ImGuiWindowFlags_None, nullptr);
 	}
 
 	void EndModal()

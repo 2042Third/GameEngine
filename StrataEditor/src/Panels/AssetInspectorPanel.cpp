@@ -763,9 +763,9 @@ namespace Strata
 			if (std::optional<AssetMetadata> clip = assets.GetMetadata(subAsset); clip && clip->Type == AssetType::AnimationClip)
 				clips.push_back(std::move(*clip));
 		}
-		auto findMirrored = [&record, &clips](const AssetMetadata& clip)
+		auto findSource = [&record, &clips](const AssetMetadata& clip)
 		{
-			std::string source = GltfImporter::FindMirrorSource(record, clip.SubAssetKey);
+			std::string source = GltfImporter::FindClipSource(record, clip.SubAssetKey);
 			const std::string key = std::string(ModelClipFile::c_SubAssetPrefix) + source;
 			const auto it = std::find_if(clips.begin(), clips.end(), [&key](const AssetMetadata& other) { return other.SubAssetKey == key; });
 			return it != clips.end() ? it->Name : source;
@@ -786,14 +786,20 @@ namespace Strata
 			}
 			else if (origin == ModelClipOrigin::Mirror)
 			{
-				view.Origin = fmt::format("Mirrored from {}, kept in {}", findMirrored(metadata), file);
-				view.Mirrored = true;
+				view.Origin = fmt::format("Mirrored from {}, kept in {}", findSource(metadata), file);
+				view.Follows = true;
+			}
+			else if (origin == ModelClipOrigin::Draft)
+			{
+				view.Origin = fmt::format("Drafted from {}, kept in {}", findSource(metadata), file);
+				view.Follows = true;
 			}
 			return view;
 		}
 
 		size_t blender = 0;
 		size_t mirrored = 0;
+		size_t drafted = 0;
 		for (const AssetMetadata& clip : clips)
 		{
 			ClipsView::Row& row = view.Rows.emplace_back(ClipsView::Row { clip.Handle, clip.Name, {} });
@@ -805,7 +811,11 @@ namespace Strata
 					break;
 				case ModelClipOrigin::Mirror:
 					mirrored++;
-					row.Origin = fmt::format("mirrors {}", findMirrored(clip));
+					row.Origin = fmt::format("mirrors {}", findSource(clip));
+					break;
+				case ModelClipOrigin::Draft:
+					drafted++;
+					row.Origin = fmt::format("drafted from {}", findSource(clip));
 					break;
 				case ModelClipOrigin::Model:
 					break;
@@ -814,12 +824,14 @@ namespace Strata
 		// The list shows a few rows at a time: what is not the model's own comes first.
 		std::stable_partition(view.Rows.begin(), view.Rows.end(), [](const ClipsView::Row& row) { return !row.Origin.empty(); });
 		view.Count = std::to_string(clips.size());
-		if (blender > 0 && mirrored > 0)
-			view.Count += fmt::format(" ({} from Blender, {} mirrored)", blender, mirrored);
-		else if (blender > 0)
-			view.Count += fmt::format(" ({} from Blender)", blender);
-		else if (mirrored > 0)
-			view.Count += fmt::format(" ({} mirrored)", mirrored);
+		std::string made;
+		for (const auto& [count, how] : { std::pair(blender, "from Blender"), std::pair(drafted, "drafted"), std::pair(mirrored, "mirrored") })
+		{
+			if (count > 0)
+				made += fmt::format("{}{} {}", made.empty() ? "" : ", ", count, how);
+		}
+		if (!made.empty())
+			view.Count += fmt::format(" ({})", made);
 		if (const size_t alone = ModelClipEdit::CountClipsAlone(assets, model); alone > 0)
 			view.AnimationsOnly = fmt::format("Animations only: {} clip{}", alone, alone == 1 ? "" : "s");
 		return view;
@@ -849,7 +861,7 @@ namespace Strata
 		const AssetHandle model = view.Animated;
 		if (!model.IsValid() || !panelContext.Shell)
 			return;
-		BlenderActions::DrawButtons(context, *panelContext.Shell, metadata, view.Unavailable, view.Mirrored);
+		BlenderActions::DrawButtons(context, *panelContext.Shell, metadata, view.Unavailable, view.Follows);
 		if (!metadata.IsSubAsset())
 		{
 			const std::filesystem::path blend = context.GetBlenderBridge().GetBlendFile(model);

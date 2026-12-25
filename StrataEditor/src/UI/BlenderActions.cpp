@@ -132,7 +132,7 @@ namespace Strata::BlenderActions
 
 	bool IsPlaying(const EditorContext& context, AssetHandle clip)
 	{
-		return clip.IsValid() && context.GetClipPlayback().GetClip() == clip;
+		return clip.IsValid() && context.GetClipPlayback().GetClip() == clip && !context.GetClipPlayback().GetUnsaved();
 	}
 
 	void TogglePlay(EditorContext& context, EditorShell& shell, AssetHandle clip)
@@ -182,7 +182,16 @@ namespace Strata::BlenderActions
 			return;
 		const ModelClipOrigin origin = GetOrigin(*assets, *metadata);
 		const std::string unavailable = BlenderBridge::DescribeUnavailable(context, model);
-		if (origin != ModelClipOrigin::Mirror)
+		if (origin == ModelClipOrigin::Draft)
+		{
+			const std::string own = !unavailable.empty() ? unavailable
+				: context.GetBlenderBridge().IsOwnFile(model) ? "Your own Blender file has no action for it: make one there" : "";
+			if (Item(probe, "Detach", "Edit in Blender", own, "From your first save on it is your own clip, no draft any more"))
+				shell.RunCommand("blender.edit", { { "asset", UUIDToJson(clip) }, { "detach", true } });
+			if (Item(probe, "ChangeDraft", "Change the Draft...", context.IsPlaying() ? "Stop the game first" : ""))
+				shell.ShowClipDraftDialog(clip);
+		}
+		else if (origin != ModelClipOrigin::Mirror)
 		{
 			if (Item(probe, "EditInBlender", "Edit in Blender", unavailable))
 				Edit(shell, clip, seconds);
@@ -191,7 +200,7 @@ namespace Strata::BlenderActions
 		{
 			// What the person most likely means is the clip it follows; its own version only when they say so.
 			const std::optional<nlohmann::json> record = assets->GetImportRecord(model);
-			const std::string key = record ? GltfImporter::FindMirrorSource(*record, metadata->SubAssetKey) : std::string();
+			const std::string key = record ? GltfImporter::FindClipSource(*record, metadata->SubAssetKey) : std::string();
 			const AssetHandle source = DeriveSubAssetHandle(model, fmt::format("{}{}", ModelClipFile::c_SubAssetPrefix, key));
 			const std::optional<AssetMetadata> sourceMetadata = assets->GetMetadata(source);
 			if (sourceMetadata && Item(probe, "EditInBlender", fmt::format("Edit {} in Blender", sourceMetadata->Name), unavailable))
@@ -246,20 +255,18 @@ namespace Strata::BlenderActions
 			return;
 		}
 		std::string kept = origin == ModelClipOrigin::Model ? "It is in the model's own file" : "";
-		for (AssetHandle other : origin == ModelClipOrigin::Blender ? assets->GetImportInfo(metadata->Parent).SubAssets : std::vector<AssetHandle>())
+		for (AssetHandle other : origin != ModelClipOrigin::Model ? assets->GetImportInfo(metadata->Parent).SubAssets : std::vector<AssetHandle>())
 		{
-			const std::optional<AssetMetadata> mirrored = assets->GetMetadata(other);
-			if (mirrored && mirrored->Type == AssetType::AnimationClip && GltfImporter::FindClipOrigin(*record, mirrored->SubAssetKey) == ModelClipOrigin::Mirror
-				&& GltfImporter::FindMirrorSource(*record, mirrored->SubAssetKey) == key)
-			{
-				kept = fmt::format("{} is mirrored from it: remove that one first", mirrored->Name);
-			}
+			const std::optional<AssetMetadata> follower = assets->GetMetadata(other);
+			if (follower && follower->Type == AssetType::AnimationClip && GltfImporter::FindClipSource(*record, follower->SubAssetKey) == key)
+				kept = fmt::format("{} is {} from it: remove that one first", follower->Name,
+					GltfImporter::FindClipOrigin(*record, follower->SubAssetKey) == ModelClipOrigin::Mirror ? "mirrored" : "drafted");
 		}
 		if (Item(probe, "Remove", "Remove", kept))
 			shell.RunCommand("clip.remove", parameters);
 	}
 
-	void DrawButtons(EditorContext& context, EditorShell& shell, const AssetMetadata& asset, const std::string& unavailable, bool mirrored)
+	void DrawButtons(EditorContext& context, EditorShell& shell, const AssetMetadata& asset, const std::string& unavailable, bool follows)
 	{
 		const AssetHandle model = asset.IsSubAsset() ? asset.Parent : asset.Handle;
 		UI::ButtonStyle style;
@@ -277,7 +284,7 @@ namespace Strata::BlenderActions
 			}
 			ImGui::SameLine();
 		}
-		if (!mirrored)
+		if (!follows)
 		{
 			if (UI::ToolbarButton("AssetInspector.EditInBlender", Icons::Bone, "Edit in Blender", unavailable.empty()
 				? (asset.IsSubAsset() ? "Open the clip in Blender, in Pose Mode. Every save there comes back here"
@@ -296,7 +303,7 @@ namespace Strata::BlenderActions
 			}
 			ImGui::SameLine();
 		}
-		if (UI::ToolbarButton("AssetInspector.MoreAnimation", Icons::Ellipsis, nullptr, mirrored ? "Edit in Blender and more" : "More"))
+		if (UI::ToolbarButton("AssetInspector.MoreAnimation", Icons::Ellipsis, nullptr, follows ? "Edit in Blender and more" : "More"))
 			ImGui::OpenPopup("AssetInspector.AnimationMenu");
 		if (ImGui::BeginPopup("AssetInspector.AnimationMenu"))
 		{

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Strata/Animation/ClipDraft.h"
 #include "Strata/Asset/AssetImporter.h"
 
 #include <cstdint>
@@ -95,7 +96,8 @@ namespace Strata
 		// 19: the record names the Blender file of the clips beside the model, and whether the model has bones.
 		// 20: parts keep their numbers when the file lists them in another order (the record has their names); the record notes the rest pose.
 		// 21: the record warns of stray meshes beside a character and of clips Blender cut to its frame rate.
-		uint32_t GetVersion() const override { return 21; }
+		// 22: drafts among the clips beside the model.
+		uint32_t GetVersion() const override { return 22; }
 		bool KeepsPartNumbers() const override { return true; }
 		bool ReadsExternalFiles() const override { return true; }
 		// The URIs of the model's buffers and images that name files (data URIs and buffers in a .glb are no files); fails for
@@ -152,8 +154,10 @@ namespace Strata
 		// Where the clip of a sub-asset ("Animation/<key>") came from at that import; Model for what is no clip, and for a clip
 		// whose keys from Blender could not be used, so that the model's own plays.
 		static ModelClipOrigin FindClipOrigin(const nlohmann::json& importRecord, std::string_view subAssetKey);
-		// The key of the clip a mirrored clip was made from; empty for every other one.
-		static std::string FindMirrorSource(const nlohmann::json& importRecord, std::string_view subAssetKey);
+		// The key of the clip a mirrored or drafted clip was made from; empty for every other one.
+		static std::string FindClipSource(const nlohmann::json& importRecord, std::string_view subAssetKey);
+		// How a drafted clip was made; nothing for every other one.
+		static std::optional<ClipDraftSettings> FindClipDraft(const nlohmann::json& importRecord, std::string_view subAssetKey);
 		// Whether that import gave the model with clips cameras or lights: such a model is worth placing without any mesh.
 		static bool HasCamerasOrLights(const nlohmann::json& importRecord);
 		// Whether the model's file has a skin, and so bones a person can pose; an animation without one moves whole objects.
