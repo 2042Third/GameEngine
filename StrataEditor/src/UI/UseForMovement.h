@@ -41,7 +41,7 @@ namespace Strata
 	}
 
 	// Use for Movement, and Use..., which asks first what the clip is for: "UseClip.As.<purpose>", ".Parameter" (the switch or
-	// trigger's name), ".Controller", ".Confirm" and ".Cancel"; its result has the lines that start the clip (".Script", ".Copy").
+	// trigger's name), ".Controller", ".Problem" (why it could not be used), ".Confirm" and ".Cancel"; its result has the lines that start the clip (".Script", ".Copy").
 	//
 	// Puts clips that step into the graph that a character of the edited scene with their skeleton plays (asks which when several
 	// graphs do), then says what that changed, what is still missing and what to do next: for clips to the side and back what the
@@ -63,12 +63,15 @@ namespace Strata
 		void Start(EditorPanelContext& context);
 		// Use...: what the clip is most likely for.
 		void StartAsking(EditorPanelContext& context);
-		// Uses the clip for what was chosen; false when it failed, which a toast tells.
+		// Uses the clip for what was chosen; false when it failed, with the reason in m_Problem.
 		bool UseAsked(EditorPanelContext& context);
 		void DrawQuestion(EditorPanelContext& context, float width);
 		// What an answer of animgraph.useClip says besides where the clips are.
 		void ReadAnswer(const nlohmann::json& value);
-		// False when it failed, which a toast tells.
+		// animgraph.useClip. Null when it fails, which a toast tells, and the dialog's own line (m_Problem) while it asks: a toast
+		// is dimmed behind it.
+		nlohmann::json RunUseClip(EditorPanelContext& context, const nlohmann::json& parameters);
+		// False when it failed (RunUseClip).
 		bool Use(EditorPanelContext& context, AssetHandle controller);
 		// The mirror images of the clips asked for that go along, and the one to offer.
 		void AddOtherSides(EditorPanelContext& context, AssetHandle controller);
@@ -95,6 +98,7 @@ namespace Strata
 		std::string m_ClipName;
 		std::string m_CannotMove;           // Why the clip is none for moving; empty: it is
 		std::string m_Parameter;            // Its switch or trigger
+		std::string m_Problem;              // Why the last try failed, until something else is chosen
 		size_t m_Choice = 0;                // Of m_Choices
 		std::string m_Script;               // The lines that start the clip
 		double m_CopiedUntil = 0.0;

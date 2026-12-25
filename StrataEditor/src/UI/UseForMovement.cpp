@@ -19,6 +19,7 @@
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Asset/GltfImporter.h>
 #include <Strata/Asset/ModelClipFiles.h>
+#include <Strata/Core/Log.h>
 #include <Strata/Reflection/PropertyJson.h>
 
 #include <imgui.h>
@@ -243,8 +244,8 @@ namespace Strata
 		const AssetHandle controller = m_Choices[std::min(m_Choice, m_Choices.size() - 1)];
 		if (m_Purpose == Purpose::Moving)
 			return Use(context, controller);
-		const nlohmann::json value = RunEditorCommand(context.Context, context.Commands, "animgraph.useClip", { { "controller", UUIDToJson(controller) },
-			{ "clips", nlohmann::json::array({ UUIDToJson(m_Clips.front()) }) }, { "as", AnimationGraphMovement::PurposeToString(m_Purpose) }, { "parameter", m_Parameter } });
+		const nlohmann::json value = RunUseClip(context, { { "controller", UUIDToJson(controller) }, { "clips", nlohmann::json::array({ UUIDToJson(m_Clips.front()) }) },
+			{ "as", AnimationGraphMovement::PurposeToString(m_Purpose) }, { "parameter", m_Parameter } });
 		if (!value.is_object() || value["clips"].empty())
 			return false;
 		m_Used = controller;
@@ -256,6 +257,20 @@ namespace Strata
 		m_Details = { fmt::format("It has the state '{}'", clip.value("state", std::string())) };
 		ReadAnswer(value);
 		return true;
+	}
+
+	nlohmann::json UseForMovementDialog::RunUseClip(EditorPanelContext& context, const nlohmann::json& parameters)
+	{
+		constexpr const char* c_Command = "animgraph.useClip";
+		if (!m_Asking)
+			return RunEditorCommand(context.Context, context.Commands, c_Command, parameters);
+		const std::optional<std::string> waiting = context.Commands.DescribeAssetScanWait(context.Context, c_Command);
+		const EditorCommandResult result = waiting ? EditorCommandResult::Fail(fmt::format("Not yet: {}", *waiting))
+			: context.Commands.Execute(context.Context, c_Command, parameters, CommandOrigin { CommandSource::UI });
+		m_Problem = result.Success ? std::string() : result.Error;
+		if (!result.Success)
+			ST_WARN("{}: {}", c_Command, m_Problem);
+		return result.Success ? result.Value : nlohmann::json();
 	}
 
 	void UseForMovementDialog::ReadAnswer(const nlohmann::json& value)
@@ -319,8 +334,7 @@ namespace Strata
 		nlohmann::json list = nlohmann::json::array();
 		for (const AssetHandle clip : m_Clips)
 			list.push_back(UUIDToJson(clip));
-		const nlohmann::json value = RunEditorCommand(context.Context, context.Commands, "animgraph.useClip",
-			{ { "controller", UUIDToJson(controller) }, { "clips", std::move(list) }, { "as", "Moving" } });
+		const nlohmann::json value = RunUseClip(context, { { "controller", UUIDToJson(controller) }, { "clips", std::move(list) }, { "as", "Moving" } });
 		if (!value.is_object())
 			return false;
 		const nlohmann::json& clips = value["clips"];
@@ -410,7 +424,10 @@ namespace Strata
 			const bool possible = choice.As != Purpose::Moving || m_CannotMove.empty();
 			ImGui::BeginDisabled(!possible);
 			if (ImGui::RadioButton(choice.Label, m_Purpose == choice.As))
+			{
 				m_Purpose = choice.As;
+				m_Problem.clear();
+			}
 			UI::ItemProbe::Record(fmt::format("UseClip.As.{}", AnimationGraphMovement::PurposeToString(choice.As)), possible, 0, m_Purpose == choice.As ? "Chosen" : "");
 			ImGui::Indent(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x);
 			UI::PushFont(UI::EditorFont::Regular, UI::TextSize::Caption);
@@ -426,7 +443,8 @@ namespace Strata
 		// The fields stay in place, so that the dialog does not jump with the choice.
 		const bool named = m_Purpose != Purpose::Moving;
 		ImGui::BeginDisabled(!named);
-		UI::TextField("UseClip.Parameter", m_Purpose == Purpose::Staying ? "The switch that starts it (a Bool of the graph)" : "The trigger that starts it", m_Parameter, "Kick", width);
+		if (UI::TextField("UseClip.Parameter", m_Purpose == Purpose::Staying ? "The switch that starts it (a Bool of the graph)" : "The trigger that starts it", m_Parameter, "Kick", width))
+			m_Problem.clear();
 		const bool submitted = ImGui::IsItemDeactivated() && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
 		ImGui::EndDisabled();
 		if (m_Choices.size() > 1)
@@ -445,7 +463,10 @@ namespace Strata
 			{
 				ImGui::PushID(static_cast<int>(choice));
 				if (ImGui::Selectable(getName(choice).c_str(), choice == m_Choice))
+				{
 					m_Choice = choice;
+					m_Problem.clear();
+				}
 				UI::ItemProbe::Record(fmt::format("UseClip.Controller.{}", getName(choice)));
 				ImGui::PopID();
 			}
@@ -454,13 +475,23 @@ namespace Strata
 			UI::ItemProbe::Record("UseClip.Controller", true, 0, chosen);
 		}
 		ImGui::Spacing();
+		if (!m_Problem.empty())
+		{
+			ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+			ImGui::PushStyleColor(ImGuiCol_Text, colors.Warning);
+			ImGui::TextUnformatted(m_Problem.c_str());
+			ImGui::PopStyleColor();
+			ImGui::PopTextWrapPos();
+			UI::ItemProbe::Record("UseClip.Problem", true, 0, m_Problem);
+			ImGui::Spacing();
+		}
 		PlaceButtons(width, { "Cancel", "Use It" });
 		if (UI::DialogButton("UseClip.Cancel", "Cancel"))
 			ImGui::CloseCurrentPopup();
 		ImGui::SameLine();
 		const bool ready = !named || !m_Parameter.empty();
 		if (UI::DialogButton("UseClip.Confirm", "Use It", true, ready) || (submitted && ready))
-			m_Asking = !UseAsked(context); // A failure is in a toast: something else may be chosen
+			m_Asking = !UseAsked(context); // After a failure something else may be chosen
 	}
 
 	void UseForMovementDialog::DrawResult(EditorPanelContext& context, float width)

@@ -440,16 +440,19 @@ TEST_SUITE("Editor.UI.AnimationGraph.Movement")
 		CHECK(ProbeText("UseForMovement.Result") == "Yes plays on the upper body when the trigger Yes is set, over whatever else the character does.");
 		REQUIRE(editor.Click("UseForMovement.Close"));
 		editor.Frames(3);
-		// Used twice: a toast says why not, and something else may be chosen.
+		// Used twice: the dialog says why not, and something else may be chosen.
 		ask("Yes");
 		REQUIRE(editor.Click("UseClip.As.Gesture"));
 		editor.Frames(2);
 		editor.Context().GetNotifications().Clear();
 		REQUIRE(editor.Click("UseClip.Confirm"));
 		editor.Frames(3);
-		REQUIRE(editor.Context().GetNotifications().GetActive().size() == 1);
-		CHECK(editor.Context().GetNotifications().GetActive()[0].Message.find("plays 'Yes' already") != std::string::npos);
+		CHECK(editor.Context().GetNotifications().GetActive().empty());
+		CHECK_MESSAGE(ProbeText("UseClip.Problem").find("plays 'Yes' already") != std::string::npos, ProbeText("UseClip.Problem"));
 		CHECK(UI::ItemProbe::Find("UseClip.Confirm").has_value());
+		REQUIRE(editor.Click("UseClip.As.Once"));
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("UseClip.Problem").has_value());
 		REQUIRE(editor.Click("UseClip.Cancel"));
 		editor.Frames(3);
 		CHECK_FALSE(UI::ItemProbe::Find("UseClip.Confirm").has_value());

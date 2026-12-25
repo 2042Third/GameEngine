@@ -133,7 +133,10 @@ namespace Strata
 				Caption(fmt::format("No draft with these settings: {}.", preview.GetProblem()), colors.Warning, width, (probe + ".DraftProblem").c_str());
 			else if (preview.GetFacts())
 			{
-				Caption(fmt::format("Steps {}, covering {:.2f} m a second.{}", ClipMotion::DescribeDirection(preview.GetFacts()->GroundVelocity), preview.GetFacts()->GetGroundSpeed(),
+				// In metres at the size of the character that shows it.
+				const std::optional<float>& scale = preview.GetCharacterScale();
+				Caption(fmt::format("Steps {}, covering {:.2f} {} a second.{}", ClipMotion::DescribeDirection(preview.GetFacts()->GroundVelocity),
+					preview.GetFacts()->GetGroundSpeed() * scale.value_or(1.0f), scale ? "m" : "of the model's units",
 					preview.GetUnseen().empty() ? " The character in the scene shows it." : fmt::format(" Not shown: {}.", preview.GetUnseen())), colors.TextSecondary, width,
 					(probe + ".DraftFacts").c_str());
 			}

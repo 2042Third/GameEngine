@@ -29,6 +29,9 @@
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Project/Project.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Scene/Components.h>
+#include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
 
 #include <spdlog/fmt/fmt.h>
 
@@ -337,6 +340,16 @@ TEST_SUITE("Editor.UI.BlenderActions")
 		const ClipPlayback& playback = editor.Context().GetClipPlayback();
 		REQUIRE(playback.GetUnsaved());
 		CHECK(playback.GetUnsaved()->GetName() == "StrafeLeft");
+		// A character twice as large covers twice the ground.
+		Entity character = editor.Context().GetEditScene()->GetEntityByUUID(playback.GetEntity());
+		REQUIRE(character);
+		const glm::vec3 size = character.GetComponent<TransformComponent>().Scale;
+		character.GetComponent<TransformComponent>().Scale = size * 2.0f;
+		character.MarkModified<TransformComponent>();
+		editor.Frames(2);
+		CHECK_MESSAGE(GetText("NewAnimation.DraftFacts").find("Steps left, covering 1.1") != std::string::npos, GetText("NewAnimation.DraftFacts"));
+		character.GetComponent<TransformComponent>().Scale = size;
+		character.MarkModified<TransformComponent>();
 
 		// The way of the use, and a pose in its place.
 		REQUIRE(editor.Click("NewAnimation.Use"));

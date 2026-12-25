@@ -6,12 +6,15 @@
 #include "Editor/LocomotionStart.h"
 
 #include <Strata/Animation/AnimationClip.h>
+#include <Strata/Animation/AnimationTypes.h>
 #include <Strata/Animation/ClipAnalysis.h>
 #include <Strata/Animation/ClipDerivation.h>
 #include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Asset/GltfImporter.h>
 #include <Strata/Core/JobSystem.h>
+#include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
 
 #include <nlohmann/json.hpp>
 
@@ -79,6 +82,8 @@ namespace Strata
 			}
 			m_Job.reset();
 		}
+		const Entity character = m_Shown && context.GetClipPlayback().GetUnsaved() == m_Shown ? context.GetEditScene()->GetEntityByUUID(context.GetClipPlayback().GetEntity()) : Entity();
+		m_CharacterScale = character ? std::optional(AnimationMath::GetUniformScale(context.GetEditScene()->GetWorldTransform(character))) : std::nullopt;
 		if (m_Job || (m_Begun == settings && m_Source == source && m_Name == name))
 			return;
 		const EditorAssetManager* assets = context.GetAssetManager();

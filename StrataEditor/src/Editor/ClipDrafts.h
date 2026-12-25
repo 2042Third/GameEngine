@@ -50,8 +50,10 @@ namespace Strata
 		const std::string& GetProblem() const { return m_Problem; }
 		// Why the draft that is there is not seen: the scene has no character, or the game plays.
 		const std::string& GetUnseen() const { return m_Unseen; }
-		// How fast and where the last draft goes; nothing before the first.
+		// How fast and where the last draft goes, in the model's units; nothing before the first.
 		const std::optional<ClipFacts>& GetFacts() const { return m_Facts; }
+		// How large the character that shows it is, times the model's size; nothing while none does.
+		const std::optional<float>& GetCharacterScale() const { return m_CharacterScale; }
 	private:
 		struct Job
 		{
@@ -65,6 +67,7 @@ namespace Strata
 		Ref<Job> m_Job;
 		Ref<const AnimationClip> m_Shown;
 		std::optional<ClipFacts> m_Facts;
+		std::optional<float> m_CharacterScale;
 		std::string m_Problem;
 		std::string m_Unseen;
 	};
