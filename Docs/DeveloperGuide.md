@@ -6491,13 +6491,13 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   collider shapes of every entity instead of only the selection's, `joints` (on by default) the physics joints; `quality` ("project", the default, or "low" to
   "ultra") is what the Scene view draws with (`ViewportSettings::Quality`; the Game view and the scene's camera draw at
   the project's, "Quality settings").
-
-### Materials
-
 - `viewport.comparePathTraced {width?, height?, camera?, view?, position?, target?, fov?, samples?, rangeStops?, quality?,
   path?, overwrite?}` draws the normal picture and the path-traced one of one view through the capture's own waits and
   renderers (`StartCapture` with `CaptureRequest::ReadLight`) and answers with how far their light lies apart
   (`Editor/PictureComparison.h`; [The path-traced view](#the-path-traced-view)).
+
+### Materials
+
 - Materials: `material.create {path, properties}`, `material.set {material, properties, save}` and `material.get {material}`
   (its values, whether they are saved, and every material property described like `component.list` describes component
   properties); an unknown property name fails with the list of known ones, and texture maps take a texture by path or handle
@@ -10941,9 +10941,15 @@ samples}` and `viewport.comparePathTraced` are its only users.
   120 frames in a row without another sample or 60 seconds of them, and return what there is, marked incomplete; without any
   traced picture they fail, never handing out the normal one under its name.
 - **The comparison** (`viewport.comparePathTraced`; `Editor/PictureComparison.h` holds its measures): the normal picture's light
-  against the traced one's, both read back in nits before exposure and tone mapping, the first through the TAA's resolved image.
-  Judge a change of the lighting by `bias` and `error.areas`; `error.pixels` holds the grain and the edges too. Both pictures
-  are of the view as the command found it, and it refuses a running game.
+  against the traced one's, both read back in nits before exposure and tone mapping. Under TAA the first is the plain average of
+  one frame for each phase of the jitter (`GetLightFrameCount`), never the resolved image: the resolve weighs bright samples
+  down, which cost a picture with the sun's disk in it 40% of its light. An area counts with at most 16 times the luminance that
+  2% of the reference's areas pass (`bright` in the answer): the sun's disk holds 10^9 nits, and a handful of its pixels were the
+  whole mean. Judge a change of the lighting by `bias` and `error.areas`; `error.pixels` holds the grain and the edges too.
+- **One view of one scene state**: the view is the one the command found, and `ComparedScene` says what the first picture showed
+  (scene, play session, fixed steps, undo steps, transforms, the components' lights). A change before both are taken begins both
+  again, twice at most; another scene or a game that starts to run fails it. What a new kind of change could move without an
+  undo step while editing goes in there.
 - **Closed, it holds nothing**: the first frame without it releases its image and, when nothing else traces, the ray scene.
 - `GPU.SceneRenderer.PathTracing` compares it with the white furnace, the Cornell box of the CPU's reference tracer, the frame's
   own sunlight and sky, a panel in a glossy floor by the CPU's GGX sum, the sun's penumbra, panes and a checkerboard at a

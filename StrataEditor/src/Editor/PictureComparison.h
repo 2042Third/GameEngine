@@ -27,6 +27,9 @@ namespace Strata
 		// The light of an RGBA16_FLOAT image read back, which holds it times `preExposure`. Values that are no number count as black.
 		// Nullopt (with an error) for another format, an image without its pixels and a pre-exposure that is not positive.
 		std::optional<Light> ReadLight(const ReadbackImage& image, float preExposure, std::string* outError = nullptr);
+		// Adds a share of `light` to `sum`, which takes its size when it is empty: how pictures of one view are averaged. False (nothing
+		// added) when the sizes differ.
+		bool AddLight(Light& sum, const Light& light, float share);
 
 		// Pixels are compared alone, and in areas of this many pixels a side: grain and the way edges are smoothed stay in a pixel, light
 		// that is wrong fills areas.
@@ -50,6 +53,10 @@ namespace Strata
 
 		struct Result
 		{
+			// The most light an area counts with in everything below (Compare), 0 when there is no limit, and the share of the areas
+			// that have more in one of the pictures.
+			float BrightLimitNits = 0.0f;
+			float BrightShare = 0.0f;
 			float MeanNits = 0.0f;
 			float ReferenceMeanNits = 0.0f;
 			// The light of the whole picture over the reference's, less 1: above 0 it is too bright. And of each color.
@@ -61,13 +68,18 @@ namespace Strata
 			// Of the areas' differences in stops, whichever way they go.
 			float MedianStops = 0.0f;
 			float P95Stops = 0.0f;
+			float BeyondRange = 0.0f; // The share of the areas further apart than `rangeStops`: the difference picture shows them alike
 			Area Furthest; // The area that lies furthest off
 			ReadbackImage Difference; // RGBA8: DifferenceColors::Same where both are alike, else colored by how many stops they are apart
 		};
 
 		// `picture` against `reference`, of one size. `rangeStops` (above 0): the difference that has its full color. What is darker than a
-		// hundredth of the reference's mean counts little: a share of nothing says nothing. Nullopt (with an error) for sizes that differ
-		// or are empty.
+		// hundredth of the reference's mean counts little: a share of nothing says nothing. Neither does a light source the camera looks
+		// into decide everything: the sun's disk is a hundred thousand times as bright as what it lights, so a few of its pixels would
+		// outweigh the rest of the picture. Light therefore counts up to c_BrightFactor times what all but c_BrightShare of the reference's
+		// areas stay below. Nullopt (with an error) for sizes that differ or are empty.
+		constexpr double c_BrightShare = 0.02;
+		constexpr double c_BrightFactor = 16.0;
 		std::optional<Result> Compare(const Light& picture, const Light& reference, float rangeStops, const DifferenceColors& colors, std::string* outError = nullptr);
 
 	}

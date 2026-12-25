@@ -246,9 +246,11 @@ editor started with `--no-gpu` (use `--headless`):
 - **How far the normal picture lies from it** (`viewport.comparePathTraced {"samples": 1024}`, with the capture's `camera`,
   `position`, `target`, `fov`, `width`, `quality` and `path`): both pictures of one view compared in nits. `bias` (0.1: the
   picture is 10% too bright as a whole), `error.areas` (0.05 is close, above 0.3 light is plainly missing or too much),
-  `stops` {median, p95}, `furthest` (the worst area's place and luminances) and the difference as an image, red too bright,
-  blue too dark. Measure before and after a change of the lighting instead of judging by eye; `pathTraced.notShown` and
-  `incomplete` say what not to hold against it.
+  `stops` {median, p95, beyondRange: the share of areas off by more than the image can show}, `furthest` (the worst area's
+  place and luminances) and the difference as an image, red too bright, blue too dark. Lights in view, such as the sun's
+  disk, count with at most `bright.limitNits`. It takes both pictures again when the scene changes in between. Measure
+  before and after a change of the lighting instead of judging by eye; `pathTraced.notShown` and `incomplete` say what not
+  to hold against it.
 - **Global illumination's views:** `"voxels"` shows the scene as the GI sees it (each surface the light its voxels hold,
   dark ones their albedo dimmed; two-sided voxels in the error color: walls thinner than two voxels, which get no bounce),
   `"gi"` the bounce light on white surfaces, `"open"` the share of the sky each surface sees (0 sealed, 1 open ground) and

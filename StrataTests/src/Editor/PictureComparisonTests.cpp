@@ -53,7 +53,7 @@ TEST_SUITE("Editor.Viewport")
 		CHECK(same->Difference.Height == 16);
 		CHECK(GetPixel(same->Difference, 5, 5) == glm::ivec3(0));
 
-		// The right half twice as bright, red alone a little more.
+		// The right half twice as bright.
 		PictureComparison::Light picture = reference;
 		for (uint32_t y = 0; y < 16; y++)
 		{
@@ -63,7 +63,9 @@ TEST_SUITE("Editor.Viewport")
 		const std::optional<PictureComparison::Result> twice = PictureComparison::Compare(picture, reference, 1.0f, colors);
 		REQUIRE(twice);
 		CHECK(twice->Bias == doctest::Approx(0.5f));
-		CHECK(twice->ColorBias.b == doctest::Approx(0.5f));
+		for (int channel = 0; channel < 3; channel++)
+			CHECK(twice->ColorBias[channel] == doctest::Approx(0.5f));
+		CHECK(twice->BeyondRange < 0.1f);
 		CHECK(twice->AreaError == doctest::Approx(std::sqrt(0.5f)).epsilon(0.001));
 		CHECK(twice->PixelError == doctest::Approx(std::sqrt(0.5f)).epsilon(0.001));
 		CHECK(twice->P95Stops == doctest::Approx(1.0f).epsilon(0.02));
@@ -81,6 +83,104 @@ TEST_SUITE("Editor.Viewport")
 		CHECK(half->Furthest.Stops == doctest::Approx(-1.0f).epsilon(0.02));
 		CHECK(GetPixel(half->Difference, 20, 5).b == doctest::Approx(127).epsilon(0.03));
 		CHECK(GetPixel(half->Difference, 20, 5).r == 0);
+	}
+
+	TEST_CASE("A color's own error, areas cut off at the edges and the median are what they are by hand")
+	{
+		// Red alone half as much again: 10 of 30.
+		const PictureComparison::Light reference = MakeLight({ 9, 5 }, glm::vec3(20.0f, 20.0f, 20.0f));
+		const std::optional<PictureComparison::Result> red = PictureComparison::Compare(MakeLight({ 9, 5 }, glm::vec3(30.0f, 20.0f, 20.0f)), reference, 1.0f, {});
+		REQUIRE(red);
+		CHECK(red->ColorBias.r == doctest::Approx(0.5f));
+		CHECK(red->ColorBias.g == 0.0f);
+		CHECK(red->ColorBias.b == 0.0f);
+		CHECK(red->Bias == doctest::Approx(0.5f * 0.2126f));
+
+		// Two areas of 8 x 5 and 1 x 5 pixels: the narrow one counts by its own pixels, and by its share of the picture.
+		PictureComparison::Light edge = reference;
+		for (uint32_t y = 0; y < 5; y++)
+			edge.Nits[y * 9 + 8] = glm::vec3(40.0f);
+		const std::optional<PictureComparison::Result> narrow = PictureComparison::Compare(edge, reference, 0.5f, {});
+		REQUIRE(narrow);
+		CHECK(narrow->Furthest.Center == glm::uvec2(8, 2));
+		CHECK(narrow->Furthest.Nits == doctest::Approx(40.0f));
+		CHECK(narrow->Furthest.ReferenceNits == doctest::Approx(20.0f));
+		CHECK(narrow->Bias == doctest::Approx(1.0f / 9.0f));
+		CHECK(narrow->BeyondRange == doctest::Approx(0.5f));
+
+		// Three of four areas a stop too bright.
+		const PictureComparison::Light four = MakeLight({ 32, 8 }, glm::vec3(20.0f));
+		PictureComparison::Light three = four;
+		for (uint32_t y = 0; y < 8; y++)
+		{
+			for (uint32_t x = 8; x < 32; x++)
+				three.Nits[y * 32 + x] = glm::vec3(40.0f);
+		}
+		const std::optional<PictureComparison::Result> most = PictureComparison::Compare(three, four, 1.0f, {});
+		REQUIRE(most);
+		CHECK(most->MedianStops == doctest::Approx(1.0f).epsilon(0.02));
+	}
+
+	TEST_CASE("The sun in view does not hide what is wrong with the rest of the picture, nor stand for it")
+	{
+		// 8000 nits everywhere and a few pixels of the sun's disk.
+		constexpr float c_Sun = 1.0e9f;
+		const glm::uvec2 size(320, 180);
+		const PictureComparison::Light reference = [&]()
+		{
+			PictureComparison::Light light = MakeLight(size, glm::vec3(8000.0f));
+			for (uint32_t pixel = 0; pixel < 5; pixel++)
+				light.Nits[50 * 320 + 100 + pixel] = glm::vec3(c_Sun);
+			return light;
+		}();
+		PictureComparison::Light half = reference;
+		for (glm::vec3& nits : half.Nits)
+			nits *= nits.g < c_Sun ? 0.5f : 1.0f;
+		const std::optional<PictureComparison::Result> dark = PictureComparison::Compare(half, reference, 1.0f, {});
+		REQUIRE(dark);
+		CHECK(std::abs(dark->Bias + 0.5f) < 0.02f);
+		CHECK(std::abs(dark->ColorBias.g + 0.5f) < 0.02f);
+		CHECK(dark->BrightLimitNits == doctest::Approx(16.0f * 8000.0f));
+		CHECK(dark->BrightShare == doctest::Approx(1.0f / 920.0f).epsilon(0.01)); // One of 40 x 23 areas
+		CHECK(dark->MeanNits < 5000.0f);
+		CHECK(dark->Furthest.Stops == doctest::Approx(-1.0f).epsilon(0.03));
+
+		// The same light, and an edge of the disk that lies a pixel further out: nothing is wrong.
+		PictureComparison::Light larger = reference;
+		larger.Nits[50 * 320 + 99] = glm::vec3(c_Sun);
+		const std::optional<PictureComparison::Result> same = PictureComparison::Compare(larger, reference, 1.0f, {});
+		REQUIRE(same);
+		CHECK(std::abs(same->Bias) < 0.001f);
+		CHECK(same->AreaError < 0.001f);
+		CHECK(same->MedianStops == 0.0f);
+		CHECK(same->P95Stops == 0.0f);
+
+		// A lamp that lights a twentieth of a dark picture is no such source: half its light is half the light.
+		PictureComparison::Light night = MakeLight(size, glm::vec3(0.001f));
+		for (uint32_t y = 0; y < 48; y++)
+		{
+			for (uint32_t x = 0; x < 64; x++)
+				night.Nits[y * 320 + x] = glm::vec3(10.0f);
+		}
+		PictureComparison::Light dimmer = night;
+		for (glm::vec3& nits : dimmer.Nits)
+			nits *= 0.5f;
+		const std::optional<PictureComparison::Result> lamp = PictureComparison::Compare(dimmer, night, 1.0f, {});
+		REQUIRE(lamp);
+		CHECK(std::abs(lamp->Bias + 0.5f) < 0.001f);
+		CHECK(lamp->BrightShare == 0.0f);
+	}
+
+	TEST_CASE("Pictures of one view are averaged evenly, whatever their light")
+	{
+		PictureComparison::Light sum;
+		CHECK(PictureComparison::AddLight(sum, MakeLight({ 4, 2 }, glm::vec3(1.0e6f)), 0.25f));
+		for (int frame = 0; frame < 3; frame++)
+			CHECK(PictureComparison::AddLight(sum, MakeLight({ 4, 2 }, glm::vec3(0.0f)), 0.25f));
+		CHECK(sum.Size == glm::uvec2(4, 2));
+		CHECK(sum.Nits[7] == glm::vec3(2.5e5f));
+		CHECK_FALSE(PictureComparison::AddLight(sum, MakeLight({ 2, 4 }, glm::vec3(1.0f)), 0.25f));
+		CHECK(sum.Nits[0] == glm::vec3(2.5e5f));
 	}
 
 	TEST_CASE("Grain is a difference of pixels, not of areas, and black says nothing")

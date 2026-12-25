@@ -595,7 +595,9 @@ view but keeps lighting and shadowing the rest.
 
 **As a number.** Agents and scripts ask `viewport.comparePathTraced` how far the normal picture lies from this one: the whole
 picture's light over the reference's (`bias`, 0.1 is 10% too bright), the error over small areas and in stops, the place that is
-furthest off, and a picture of the difference, red where the normal picture is too bright and blue where it is too dark.
+furthest off, and a picture of the difference, red where the normal picture is too bright and blue where it is too dark. A light
+source in view, such as the sun's disk, is thousands of times brighter than everything it lights: it counts with a limited
+brightness, so that the numbers speak of the rest.
 
 ## Debug views
 

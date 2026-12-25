@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 namespace Strata
@@ -36,10 +37,9 @@ namespace Strata
 		}
 
 		// Of sorted values.
-		float GetShare(const std::vector<double>& sorted, double share)
+		double GetShare(const std::vector<double>& sorted, double share)
 		{
-			const size_t index = static_cast<size_t>(std::lround(share * static_cast<double>(sorted.size() - 1)));
-			return static_cast<float>(sorted[index]);
+			return sorted[static_cast<size_t>(std::lround(share * static_cast<double>(sorted.size() - 1)))];
 		}
 
 	}
@@ -73,6 +73,20 @@ namespace Strata
 		return light;
 	}
 
+	bool PictureComparison::AddLight(Light& sum, const Light& light, float share)
+	{
+		if (sum.Nits.empty())
+		{
+			sum.Size = light.Size;
+			sum.Nits.assign(light.Nits.size(), glm::vec3(0.0f));
+		}
+		if (sum.Size != light.Size || sum.Nits.size() != light.Nits.size())
+			return false;
+		for (size_t texel = 0; texel < light.Nits.size(); texel++)
+			sum.Nits[texel] += light.Nits[texel] * share;
+		return true;
+	}
+
 	std::optional<PictureComparison::Result> PictureComparison::Compare(const Light& picture, const Light& reference, float rangeStops, const DifferenceColors& colors,
 		std::string* outError)
 	{
@@ -83,14 +97,63 @@ namespace Strata
 			return std::nullopt;
 		}
 
+		// The areas, row by row.
+		struct AreaLight
+		{
+			glm::uvec2 Center;
+			double Pixels;
+			glm::dvec3 Light;
+			glm::dvec3 ReferenceLight;
+		};
+		std::vector<AreaLight> areas;
+		for (uint32_t top = 0; top < picture.Size.y; top += c_AreaPixels)
+		{
+			for (uint32_t left = 0; left < picture.Size.x; left += c_AreaPixels)
+			{
+				const uint32_t bottom = std::min(top + c_AreaPixels, picture.Size.y);
+				const uint32_t right = std::min(left + c_AreaPixels, picture.Size.x);
+				AreaLight area { glm::uvec2((left + right) / 2, (top + bottom) / 2), static_cast<double>(bottom - top) * (right - left), glm::dvec3(0.0), glm::dvec3(0.0) };
+				for (uint32_t y = top; y < bottom; y++)
+				{
+					for (uint32_t x = left; x < right; x++)
+					{
+						const size_t texel = static_cast<size_t>(y) * picture.Size.x + x;
+						area.Light += glm::dvec3(picture.Nits[texel]);
+						area.ReferenceLight += glm::dvec3(reference.Nits[texel]);
+					}
+				}
+				area.Light /= area.Pixels;
+				area.ReferenceLight /= area.Pixels;
+				areas.push_back(area);
+			}
+		}
+
+		std::vector<double> sorted;
+		sorted.reserve(areas.size());
+		for (const AreaLight& area : areas)
+			sorted.push_back(GetLuminance(area.ReferenceLight));
+		std::sort(sorted.begin(), sorted.end());
+		const double usual = GetShare(sorted, 1.0 - c_BrightShare);
+		const double limit = usual > 0.0 ? usual * c_BrightFactor : std::numeric_limits<double>::infinity();
+
 		Result result;
+		size_t bright = 0;
 		glm::dvec3 sum(0.0);
 		glm::dvec3 referenceSum(0.0);
-		for (size_t texel = 0; texel < texels; texel++)
+		for (AreaLight& area : areas)
 		{
-			sum += glm::dvec3(picture.Nits[texel]);
-			referenceSum += glm::dvec3(reference.Nits[texel]);
+			const double value = GetLuminance(area.Light);
+			const double expected = GetLuminance(area.ReferenceLight);
+			bright += value > limit || expected > limit ? 1 : 0;
+			if (value > limit)
+				area.Light *= limit / value;
+			if (expected > limit)
+				area.ReferenceLight *= limit / expected;
+			sum += area.Light * area.Pixels;
+			referenceSum += area.ReferenceLight * area.Pixels;
 		}
+		result.BrightLimitNits = std::isfinite(limit) ? static_cast<float>(limit) : 0.0f;
+		result.BrightShare = static_cast<float>(static_cast<double>(bright) / static_cast<double>(areas.size()));
 		const double mean = GetLuminance(sum) / static_cast<double>(texels);
 		const double referenceMean = GetLuminance(referenceSum) / static_cast<double>(texels);
 		result.MeanNits = static_cast<float>(mean);
@@ -116,8 +179,8 @@ namespace Strata
 		double squares = 0.0;
 		for (size_t texel = 0; texel < texels; texel++)
 		{
-			const double value = GetLuminance(glm::dvec3(picture.Nits[texel]));
-			const double expected = GetLuminance(glm::dvec3(reference.Nits[texel]));
+			const double value = std::min(GetLuminance(glm::dvec3(picture.Nits[texel])), limit);
+			const double expected = std::min(GetLuminance(glm::dvec3(reference.Nits[texel])), limit);
 			squares += getSquare(value, expected);
 			const float share = std::clamp(static_cast<float>(getStops(value, expected)) / rangeStops, -1.0f, 1.0f);
 			const glm::vec3 color = glm::mix(colors.Same, share < 0.0f ? colors.Darker : colors.Brighter, std::abs(share));
@@ -129,41 +192,25 @@ namespace Strata
 		result.PixelError = static_cast<float>(std::sqrt(squares / static_cast<double>(texels)));
 
 		double areaSquares = 0.0;
+		size_t beyond = 0;
 		std::vector<double> stops;
-		for (uint32_t top = 0; top < picture.Size.y; top += c_AreaPixels)
+		stops.reserve(areas.size());
+		for (const AreaLight& area : areas)
 		{
-			for (uint32_t left = 0; left < picture.Size.x; left += c_AreaPixels)
-			{
-				const uint32_t bottom = std::min(top + c_AreaPixels, picture.Size.y);
-				const uint32_t right = std::min(left + c_AreaPixels, picture.Size.x);
-				glm::dvec3 areaSum(0.0);
-				glm::dvec3 areaReferenceSum(0.0);
-				for (uint32_t y = top; y < bottom; y++)
-				{
-					for (uint32_t x = left; x < right; x++)
-					{
-						const size_t texel = static_cast<size_t>(y) * picture.Size.x + x;
-						areaSum += glm::dvec3(picture.Nits[texel]);
-						areaReferenceSum += glm::dvec3(reference.Nits[texel]);
-					}
-				}
-				const double pixels = static_cast<double>(bottom - top) * (right - left);
-				const double value = GetLuminance(areaSum) / pixels;
-				const double expected = GetLuminance(areaReferenceSum) / pixels;
-				areaSquares += getSquare(value, expected);
-				const double apart = getStops(value, expected);
-				stops.push_back(std::abs(apart));
-				if (stops.size() == 1 || std::abs(apart) > std::abs(static_cast<double>(result.Furthest.Stops)))
-				{
-					result.Furthest = { glm::uvec2((left + right) / 2, (top + bottom) / 2), static_cast<float>(value), static_cast<float>(expected),
-						static_cast<float>(apart) };
-				}
-			}
+			const double value = GetLuminance(area.Light);
+			const double expected = GetLuminance(area.ReferenceLight);
+			areaSquares += getSquare(value, expected);
+			const double apart = getStops(value, expected);
+			stops.push_back(std::abs(apart));
+			beyond += std::abs(apart) > rangeStops ? 1 : 0;
+			if (stops.size() == 1 || std::abs(apart) > std::abs(static_cast<double>(result.Furthest.Stops)))
+				result.Furthest = { area.Center, static_cast<float>(value), static_cast<float>(expected), static_cast<float>(apart) };
 		}
+		result.BeyondRange = static_cast<float>(static_cast<double>(beyond) / static_cast<double>(stops.size()));
 		result.AreaError = static_cast<float>(std::sqrt(areaSquares / static_cast<double>(stops.size())));
 		std::sort(stops.begin(), stops.end());
-		result.MedianStops = GetShare(stops, 0.5);
-		result.P95Stops = GetShare(stops, 0.95);
+		result.MedianStops = static_cast<float>(GetShare(stops, 0.5));
+		result.P95Stops = static_cast<float>(GetShare(stops, 0.95));
 		return result;
 	}
 
