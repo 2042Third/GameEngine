@@ -358,7 +358,8 @@ namespace Strata
 		if (character.Posed == c_InvalidGeometry)
 		{
 			// The pool gives out vertices with indices only: the fewest there are, which nothing reads.
-			const GeometryPool::AllocateResult range = pool.Allocate(GeometryArena::Static, static_cast<uint32_t>(mesh->GetPositions().size()), 1, GeometryPool::c_NextFrame);
+			character.PosedVertices = static_cast<uint32_t>(mesh->GetPositions().size());
+			const GeometryPool::AllocateResult range = pool.Allocate(GeometryArena::Static, character.PosedVertices, 1, GeometryPool::c_NextFrame);
 			character.Posed = range.Handle;
 			character.Refused = range.Handle == c_InvalidGeometry && !range.Retry;
 			if (range.Handle != c_InvalidGeometry)
@@ -540,7 +541,7 @@ namespace Strata
 		{
 			const GeometryAllocation* posed = pool->Find(character.Posed);
 			if (posed)
-				m_Stats.VertexBytes += GeometryPool::GetAllocationBytes(GeometryArena::Static, posed->VertexCount, posed->IndexCount);
+				m_Stats.VertexBytes += GeometryPool::GetAllocationBytes(GeometryArena::Static, character.PosedVertices, posed->IndexCount);
 			if (!character.Current)
 				continue;
 			const uint64_t address = structures->GetAddress(character.Structure);
