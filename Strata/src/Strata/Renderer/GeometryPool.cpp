@@ -586,7 +586,7 @@ namespace Strata
 		RangeAllocator& allocator = m_Arenas[static_cast<size_t>(m_Entries[handle - 1].Allocation.Arena)].Allocator;
 		const uint32_t from = m_Entries[handle - 1].VertexRange;
 		const uint32_t size = allocator.GetSize(from);
-		const uint32_t to = allocator.Allocate(size);
+		const uint32_t to = allocator.AllocateFrom(size, from);
 		if (to == RangeAllocator::c_InvalidOffset)
 			return false;
 		nvrhi::ICommandList* commandList = OpenCommandList();

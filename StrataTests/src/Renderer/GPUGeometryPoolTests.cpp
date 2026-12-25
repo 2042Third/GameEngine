@@ -533,6 +533,17 @@ TEST_SUITE("GPU.Renderer.GeometryPool")
 				if (meshes[index].Vertices < 43)
 					CHECK(IsPlacedInMiddle(to.FirstVertex, meshes[index].Vertices));
 			}
+			// Moved again and again it does not come back to a place while others are free: every attempt of a perf check draws it
+			// at a place of its own.
+			std::vector<uint32_t> places = { pool->Find(meshes[0].Handle)->FirstVertex };
+			for (uint32_t move = 0; move < 5; move++)
+			{
+				CHECK(pool->MoveVertices(meshes[0].Handle));
+				const uint32_t first = pool->Find(meshes[0].Handle)->FirstVertex;
+				CHECK(std::find(places.begin(), places.end(), first) == places.end());
+				CHECK(IsPlacedInMiddle(first, meshes[0].Vertices));
+				places.push_back(first);
+			}
 			for (const SmallMesh& mesh : meshes)
 				CHECK(isWhole(mesh));
 			pool->SetUploading(meshes[0].Handle, true);

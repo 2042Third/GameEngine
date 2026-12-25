@@ -92,10 +92,9 @@ namespace
 		return samples[samples.size() / 2];
 	}
 
-	// The CPU time of SceneRenderer::Render and the GPU's busy time, frames run like an application's (Perf::MeasureFrames).
-	// Moves the meshes that very many of the scene's renderers draw to another place in the geometry pool. What drawing a small
+	// Moves the meshes that very many of the scene's renderers draw to the next place in the geometry pool. What drawing a small
 	// mesh so often costs the GPU depends on its place (GeometryPool::PlaceVertices), and about one place in five stays dearer,
-	// which ones changing with the process: measuring again after a metric went over its budget tries another place.
+	// which ones changing with the process: every attempt of a check draws them at a place of its own.
 	void MoveInstancedMeshes(Scene& scene)
 	{
 		constexpr uint32_t c_VeryMany = 1000;
@@ -110,6 +109,8 @@ namespace
 		}
 	}
 
+	// The CPU time of SceneRenderer::Render and the GPU's busy time, frames run like an application's (Perf::MeasureFrames), with
+	// the scene's meshes moved first (MoveInstancedMeshes).
 	Perf::FrameMeasurement MeasureRender(GPUContext& gpu, SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, std::string_view name)
 	{
 		MoveInstancedMeshes(scene);
@@ -1420,6 +1421,7 @@ TEST_SUITE("PerfGPU.Renderer")
 			fineKeys.push_back("PerfGPU.Renderer.AtmosphereSunMovingMaxFrameHighGPU");
 		Perf::CheckBudgetsConfirmed(fineKeys, [&]
 		{
+			MoveInstancedMeshes(scene);
 			const SceneCamera camera = GridView(c_Count);
 			float angle = -50.0f;
 			uint32_t updates = 0;
@@ -1587,6 +1589,7 @@ TEST_SUITE("PerfGPU.Renderer")
 		float phase = 0.0f;
 		Perf::CheckBudgetsConfirmed(keys, [&]
 		{
+			MoveInstancedMeshes(scene);
 			// Every view is drawn once before the measured frames, so they are the steady state.
 			const int fillFrames = static_cast<int>(c_Lamps * 6 / specification.Quality.LocalShadowViewsPerFrame) + c_WarmupFrames;
 			int frame = 0;

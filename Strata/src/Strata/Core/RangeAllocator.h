@@ -35,6 +35,10 @@ namespace Strata
 		// The offset of `size` units aligned to `alignment` (a power of two), or c_InvalidOffset when no free range holds them
 		// (or size is 0, or the alignment is not a power of two).
 		uint32_t Allocate(uint32_t size, uint32_t alignment = 1);
+		// The lowest offset at or after `start` that holds `size` units, else (none there) the lowest of all, or c_InvalidOffset:
+		// asked again from its last answer it visits every free range before it repeats an offset. It looks at the free ranges
+		// one by one (linear in them: tests and tools).
+		uint32_t AllocateFrom(uint32_t size, uint32_t start);
 		// Frees the allocation at `offset`; false (nothing changes) when no allocation starts there.
 		bool Free(uint32_t offset);
 		// Adds units at the end: the new ones are free. Never shrinks (a smaller capacity is ignored).

@@ -631,9 +631,11 @@ that what works on that card alone shows early.
   **Within a build** the GPU's time for very many instances of one small mesh moves by half with the mesh's place in the
   geometry pool ([Batching](#batching)), which the cases run before it decide: until wave 11 `Render100kCubesTAAGPU`
   measured 0.95 to 1.89 ms for the same work, and its `Measured` of 1.017 ms is such a lucky place. The pool places
-  small meshes now, and `PerfGPU.Renderer`'s cases move them to another place before every measurement
-  (`GeometryPool::MoveVertices`), so a confirming attempt does not repeat an unlucky one. Before calling a rise of
-  `GPU.Prepass` and `GPU.Opaque` together a regression, look at every attempt's value.
+  small meshes now, and `PerfGPU.Renderer`'s cases that budget the GPU's time of a thousand or more instances of a mesh
+  move it to the next free place before every measurement (`MoveInstancedMeshes`, `GeometryPool::MoveVertices`), so each
+  of a check's three attempts draws it at a place of its own. A new such case that calls `Perf::MeasureFrames` itself
+  does the same. Before calling a rise of `GPU.Prepass` and `GPU.Opaque` together a regression, look at every attempt's
+  value.
   **Between builds** the CPU medians of frames under a millisecond move by several percent with where the code lands
   alone: step 0's tip built twice, its engine code 48 bytes apart (a function of `__nop()`s before `main` in
   `TestMain.cpp`), measured `PerfGPU.Renderer`'s CPU metrics at 0.93 to 1.07 of each other (geometric mean 1.000). A
@@ -7528,13 +7530,14 @@ lights, Post Process and the sky), and never a resolution below the output's.
   one block, and up to 0.87 ms at some places (blocks that share a slice, by the same reading).
   `GeometryPool::PlaceVertices` therefore starts a mesh of 15 to 42 vertices up to 28 vertices into its range, with a
   block's boundary in the middle of its attributes, and compaction places it anew. Smaller meshes are served fast enough
-  anywhere and larger ones fill a block in every place. About one placed mesh in five still draws dearer (one in ten by
-  half or more, at most as one inside a block), as if its two blocks shared a slice; which places do depends on where
-  the driver put the buffers, so it changes with the process and no rule avoids it (the cubes at 288 placed starts in
-  each of eight processes: 0.36 ms on average, and 0.51 at 128 unplaced ones). A placed mesh's first vertex is thus not
-  its range's start, and only the pool knows the range. A change of `c_AttributeStride` or of a vertex stream measures
-  this again: write index patterns at every first vertex over an attribute block's period (256 vertices) and time the
-  prepass.
+  anywhere and larger ones fill a block in every place. The placing room costs such a mesh up to 1,536 bytes (2,048
+  skinned) however often it is drawn: 10,000 different cubes take 15 MB more and draw no faster. About one placed mesh
+  in five still draws dearer (one in ten by half or more, at most as one inside a block), as if its two blocks shared a
+  slice; which places do depends on where the driver put the buffers, so it changes with the process and no rule avoids
+  it (the cubes at 288 placed starts in each of eight processes: 0.36 ms on average, and 0.51 at 128 unplaced ones). A
+  placed mesh's first vertex is thus not its range's start, and only the pool knows the range. A change of
+  `c_AttributeStride` or of a vertex stream measures this again: write index patterns at every first vertex over an
+  attribute block's period (256 vertices) and time the prepass.
 - The pool also keeps GPU culling's tables (`RenderData::GeometryEntry`, `GeometrySubmesh`, `GeometryLOD` in
   `Renderer/GPUSceneData.h`): per handle its offsets and submeshes, per submesh its levels, each level a draw record.
   A mesh sets its layout when it allocates (`GeometryPool::SetLayout`); frees and compaction rewrite the entries, and

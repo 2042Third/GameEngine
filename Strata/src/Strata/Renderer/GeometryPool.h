@@ -179,8 +179,9 @@ namespace Strata
 		// Compacts every arena as far as `maxBytes` of copies allow, whatever its fragmentation; false when nothing moved
 		// (tests and tools).
 		bool Compact(uint64_t maxBytes);
-		// Moves the handle's vertices into another free range, as compaction does (tests and tools: perf tests measure a mesh
-		// again at another place); false when there is none, or the handle is freed or uploading.
+		// Moves the handle's vertices into the next free range above theirs (after the highest, the lowest), as compaction does:
+		// repeated moves try every free range before they come back to one (tests and tools: perf tests measure a mesh again at
+		// another place). False when there is none, or the handle is freed or uploading.
 		bool MoveVertices(GeometryHandle handle);
 
 		GeometryPoolStats GetStats() const;
