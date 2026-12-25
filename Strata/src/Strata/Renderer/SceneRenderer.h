@@ -207,6 +207,12 @@ namespace Strata
 		// the half-precision ambient occlusion and the B10G11R11 scene-color copy transmissive surfaces read. False uses their
 		// fallbacks (R32F, RGBA16F) on every device: tests compare them.
 		bool ExtendedStorageFormats = true;
+		// Ambient occlusion's far samples read coarser levels of the depth where the quality asks for it (High and Ultra:
+		// AmbientOcclusionSamples::DepthLevels). False reads the full depth at every quality, as a frame does whose levels could
+		// not be made: tests compare the two.
+		bool AmbientOcclusionDepthLevels = true;
+		// Those levels count as a texture the device refused (tests: the frame then reads the full depth, reported once).
+		bool RefuseAmbientOcclusionDepthLevels = false;
 
 		// Asset requests follow visibility: mesh renderers in the view request their mesh and materials at High priority
 		// when their projected size (bounding sphere diameter / viewport height) exceeds this fraction, at Normal priority
@@ -1065,6 +1071,10 @@ namespace Strata
 		nvrhi::ITexture* GetNormalTexture() const { return m_NormalTexture; }
 		nvrhi::ITexture* GetEntityIDTexture() const { return m_EntityIDTexture; } // Null without one (SceneRendererSpecification::EntityIDs)
 		nvrhi::ITexture* GetAmbientOcclusionTexture() const { return m_AOTexture; } // 1 = unoccluded
+		// The depth's levels High's and Ultra's ambient occlusion reads (Effects/AODepthMips.comp: R32F, RenderData::
+		// c_AODepthLevels levels, the viewport's size rounded up to whole groups); null until a frame needs them, and again once a
+		// quality without them or a new size released them.
+		nvrhi::ITexture* GetAmbientOcclusionDepthTexture() const { return m_AODepthTexture; }
 		// The atmosphere's transmittance and sky-view tables (RGBA16_FLOAT, Include/Atmosphere.slang): null while the sky is not
 		// the atmosphere.
 		nvrhi::ITexture* GetAtmosphereTransmittanceTable() const { return m_Atmosphere ? m_Atmosphere->Transmittance.Get() : nullptr; }
@@ -1924,11 +1934,17 @@ namespace Strata
 		void ExecuteFrame(nvrhi::ICommandList* commandList);
 		void ReleaseOldestFrameConstants();
 		// Ambient occlusion (SceneRendererAmbientOcclusion.cpp): its layout and pipelines (verified), its targets of the viewport's
-		// size (false when they cannot be made), and its passes (GTAO, then the blur).
+		// size (false when they cannot be made), the depth's levels High and Ultra read (made by the first frame that needs them;
+		// false, reported, when they cannot be), and its passes (those levels, GTAO, then the blur; false when the levels were
+		// wanted and could not be made: the occlusion then reads the full depth, and the frame is degraded).
 		void CreateAmbientOcclusionResources();
 		bool CreateAmbientOcclusionTargets(uint32_t width, uint32_t height);
+		// GTAO's and the denoiser's bindings: what slot 10 reads, and the target.
+		nvrhi::BindingSetHandle CreateAmbientOcclusionSet(nvrhi::ITexture* input, nvrhi::ITexture* output);
+		bool EnsureAmbientOcclusionDepth();
 		void ReleaseAmbientOcclusionTargets(std::vector<nvrhi::ResourceHandle>& released);
-		void RenderAmbientOcclusion(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
+		void ReleaseAmbientOcclusionDepth(std::vector<nvrhi::ResourceHandle>& released);
+		bool RenderAmbientOcclusion(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
 		// Post-processing (SceneRendererPost.cpp). The pipelines and layouts of the exposure, bloom, tone mapping and FXAA,
 		// verified (CreateResources).
 		void CreatePostResources();
@@ -2906,6 +2922,12 @@ namespace Strata
 		nvrhi::BindingSetHandle m_GTAOBindingSet;
 		nvrhi::BindingSetHandle m_AODenoiseBindingSet;
 		nvrhi::ComputePipelineHandle m_GTAOPipeline;
+		nvrhi::TextureHandle m_AODepthTexture; // The depth's levels (GetAmbientOcclusionDepthTexture)
+		nvrhi::BindingLayoutHandle m_AODepthLayout;
+		nvrhi::BindingSetHandle m_AODepthBindingSet;    // Writes the levels
+		nvrhi::BindingSetHandle m_GTAOLevelsBindingSet; // GTAO's with the levels
+		nvrhi::ComputePipelineHandle m_AODepthPipeline;
+		nvrhi::ComputePipelineHandle m_GTAOLevelsPipeline;
 		nvrhi::ComputePipelineHandle m_AODenoisePipeline;
 
 		// Post-processing (SceneRendererPost.cpp; the temporal history's own post sets below belong to the TAA's resources)

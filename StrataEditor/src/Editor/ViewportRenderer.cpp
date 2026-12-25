@@ -240,7 +240,9 @@ namespace Strata
 				"(false: the single-scattering lobe, darker on rough surfaces)" },
 			{ "HorizonFade", &CaptureRendererSwitches::HorizonFade, "Reflections a normal map turns into the surface fade out" },
 			{ "SpatialReflectionResolve", &CaptureRendererSwitches::SpatialReflectionResolve, "Spatial screen-space reflections are resolved over 5x5 pixels "
-				"(false: each pixel's traced reflection as the march found it)" } };
+				"(false: each pixel's traced reflection as the march found it)" },
+			{ "AmbientOcclusionDepthLevels", &CaptureRendererSwitches::AmbientOcclusionDepthLevels, "Ambient occlusion's far samples read coarser copies of the "
+				"depth at High and Ultra (false: the full depth, slower)" } };
 
 	}
 
@@ -283,6 +285,8 @@ namespace Strata
 			specification.HorizonFade = *HorizonFade;
 		if (SpatialReflectionResolve)
 			specification.SpatialReflectionResolve = *SpatialReflectionResolve;
+		if (AmbientOcclusionDepthLevels)
+			specification.AmbientOcclusionDepthLevels = *AmbientOcclusionDepthLevels;
 		if (GlobalIlluminationBounceGain)
 			specification.GlobalIllumination.BounceGain = *GlobalIlluminationBounceGain;
 		if (FXAASubpixel)

@@ -1790,7 +1790,7 @@ TEST_SUITE("PerfGPU.Renderer")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("Ambient occlusion's cost on 100,000 cubes in a 4K view, at Medium and at High")
+	TEST_CASE("Ambient occlusion's cost on 100,000 cubes in a 4K view, at Medium, High and Ultra")
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
@@ -1798,9 +1798,12 @@ TEST_SUITE("PerfGPU.Renderer")
 		SceneTestAssets assets;
 
 		// Render100kCubesShadowed4K's scene without a Post Process, so ambient occlusion runs with the component's defaults
-		// (its 1 m radius): Medium's 2 x 6 samples per side (0.6.0's), High's 3 x 8. GPU.AO's median is the stage's cost;
-		// High's is held to its 1.8 ms target (provisional until the reference machine measures it), Medium's is recorded for
-		// the campaign to compare with 0.6.0's.
+		// (its 1 m radius): Medium's 2 x 6 samples per side (0.6.0's), High's 3 x 8 and Ultra's 4 x 12, which read the
+		// depth's levels. GPU.AO's median is the stage's cost, the levels included. Most of this view is far away, where the
+		// radius is small, so the levels save little: 0.37 ms at High and 0.58 at Ultra, 0.40 and 0.66 without them (2026-12-24).
+		// The targets lie between the two; the entries are provisional until the next campaign measures them, so they report and
+		// never fail: PerfGPU.Samples' First Person cases hold what the levels save (their AOMedianMs). Medium's is recorded for the campaign
+		// to compare with 0.6.0's.
 		constexpr size_t c_Count = 100'000;
 		constexpr uint32_t c_Width4K = 3840;
 		constexpr uint32_t c_Height4K = 2160;
@@ -1809,7 +1812,7 @@ TEST_SUITE("PerfGPU.Renderer")
 		Perf::AddCameraAndLight(scene, 4.0f * halfExtent);
 		Perf::CreateCubeGrid(scene, c_Count);
 		const bool measuresGPU = Perf::MeasuresGPU();
-		for (const RendererQualityPreset preset : { RendererQualityPreset::Medium, RendererQualityPreset::High })
+		for (const RendererQualityPreset preset : { RendererQualityPreset::Medium, RendererQualityPreset::High, RendererQualityPreset::Ultra })
 		{
 			CAPTURE(RendererQuality::PresetToString(preset));
 			SceneRendererSpecification specification = Perf::MeasuredRendererSpecification();
@@ -1818,26 +1821,21 @@ TEST_SUITE("PerfGPU.Renderer")
 			renderer.SetViewportSize(c_Width4K, c_Height4K);
 			const AmbientOcclusionSamples samples = RendererQuality::GetAmbientOcclusionSamples(specification.Quality.AmbientOcclusionQuality);
 			const bool high = preset == RendererQualityPreset::High;
+			const std::string stageKey = std::string("PerfGPU.Renderer.AO") + RendererQuality::PresetToString(preset) + "4KStageGPU";
 			std::vector<std::string> keys;
 			if (high)
 				keys.push_back("PerfGPU.Renderer.AOHigh4K");
 			if (measuresGPU)
 			{
 				if (high)
-				{
 					keys.push_back("PerfGPU.Renderer.AOHigh4KGPU");
-					keys.push_back("PerfGPU.Renderer.AOHigh4KStageGPU");
-				}
-				else
-				{
-					keys.push_back("PerfGPU.Renderer.AOMedium4KStageGPU");
-				}
+				keys.push_back(stageKey);
 			}
 			if (keys.empty())
-				continue; // Medium without timestamps: nothing of it is recorded
+				continue; // Medium and Ultra without timestamps: nothing of them is recorded
 			Perf::CheckBudgetsConfirmed(keys, [&]
 			{
-				const Perf::FrameMeasurement measurement = MeasureRender(gpu, renderer, scene, GridView(c_Count), high ? "AO High 4K" : "AO Medium 4K");
+				const Perf::FrameMeasurement measurement = MeasureRender(gpu, renderer, scene, GridView(c_Count), std::string("AO ") + RendererQuality::PresetToString(preset) + " 4K");
 				CHECK(GetDrawnCounts(renderer).Instances == c_Count);
 				CHECK(renderer.GetStats().AmbientOcclusionSamples == samples.Slices * samples.StepsPerSide * 2);
 				Perf::MetricValues values;
@@ -1849,14 +1847,8 @@ TEST_SUITE("PerfGPU.Renderer")
 					const double stage = MedianGPUStageMs("GPU.AO");
 					CHECK(stage > 0.0);
 					if (high)
-					{
 						values.emplace("PerfGPU.Renderer.AOHigh4KGPU", busy);
-						values.emplace("PerfGPU.Renderer.AOHigh4KStageGPU", stage);
-					}
-					else
-					{
-						values.emplace("PerfGPU.Renderer.AOMedium4KStageGPU", stage);
-					}
+					values.emplace(stageKey, stage);
 				}
 				return values;
 			});

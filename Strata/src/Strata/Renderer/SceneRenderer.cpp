@@ -2232,6 +2232,9 @@ namespace Strata
 			ReleaseMotionBlurTargets(released);
 		if (quality.DepthOfField == SceneEffectChoice::Off)
 			ReleaseDepthOfFieldTargets(released);
+		// The depth's levels ambient occlusion reads at High and Ultra: likewise.
+		if (!RendererQuality::GetAmbientOcclusionSamples(quality.AmbientOcclusionQuality).DepthLevels)
+			ReleaseAmbientOcclusionDepth(released);
 		// Global illumination: released at once on a new layout (or Off); the next frame that wants it starts the clipmap over.
 		if (quality.GlobalIllumination != current.GlobalIllumination && m_GI)
 			ReleaseGlobalIllumination(released);
@@ -4045,7 +4048,8 @@ namespace Strata
 		{
 			gpuTimer.Next(gpuStages.AO);
 			commandList->beginMarker("AmbientOcclusion");
-			RenderAmbientOcclusion(commandList, postProcess);
+			if (!RenderAmbientOcclusion(commandList, postProcess))
+				degraded = true; // Reported; the occlusion reads the full depth
 			commandList->endMarker();
 		}
 		if (m_GIFrame)
