@@ -595,7 +595,10 @@ which stays where it is when the model moves. `clip.play {clip, show: true}` let
 with clips to stand and walk needs one command**: `animgraph.startLocomotion {"model": "Models/Hero.glb"}` makes its graph
 (idle, walk, run and steps by direction and speed, guessed from the names or given as `"walk": "Walking_A"`; `"others":
 ["Wave"]` adds one-shot states with triggers) and gives it to the character in the scene that has none (`entity` names
-another). Its parameters fill themselves: a script only moves the character. Read `notes`, and show it walking with
+another; scale the character first, the speeds are for its size). Give it the speeds the game moves the character at,
+`"speeds": {"walk": 1.7, "run": 5}`: by themselves the clips fit the paces their feet cover, which are often much slower
+(`forward` and `side` in the answer), and at another speed the feet slide or the run shows. Its parameters fill themselves: a
+script only moves the character. Read `notes`, and show it walking with
 `animation.preview {entity, live: true, parameters: {"Forward": 1.4}}`. To let a character
 strafe, `animgraph.useClip {"controller": "Animations/Hero.stanimator", "clips": [<left>, <right>, <back>], "as":
 "Moving"}` with the character in the open scene turns its blend by speed into one by direction (read `notes` in the

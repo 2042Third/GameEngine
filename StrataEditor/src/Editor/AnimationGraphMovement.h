@@ -21,6 +21,7 @@
 namespace Strata
 {
 
+	class AnimationClip;
 	class EditorAssetManager;
 	class EditorContext;
 	class Skeleton;
@@ -29,6 +30,8 @@ namespace Strata
 	// with as: "Moving"), without a project: the command measures the clips and commits the edit.
 	namespace AnimationGraphMovement
 	{
+
+		constexpr float c_SamePace = 1.25f; // Two clips of one direction whose paces are nearer than this take each other's place
 
 		struct Clip
 		{
@@ -42,6 +45,7 @@ namespace Strata
 			// Where in the blend it plays (x to the right, y ahead, length 1), though its feet go a little another way: a start's clips
 			// play the way they are named for. Unset: where its feet go.
 			std::optional<glm::vec2> Way;
+			float Pace = 0.0f;          // How fast the character goes with it, in metres per second (a start's clips); 0: as its feet go by themselves
 			bool Travels = false;       // It carries the character along (the root joint goes somewhere over the clip)
 			float Duration = 0.0f;      // Seconds
 			std::vector<AnimationID> SyncEvents; // Of its sync track, in order
@@ -59,7 +63,7 @@ namespace Strata
 			bool Beside = false;          // A clip to the side or back leaves the one that steps that way already, at another pace
 			float CharacterScale = 0.0f;  // Of the entity that plays the graph; 0: not known, read off the graph's own speeds
 			// What a character does from nothing (animgraph.startLocomotion): the graph must be empty, the clips get the entry state,
-			// each at its own pace, Idle (when given) plays in their center and each action has a state that a trigger starts.
+			// each at its Pace, Idle (when given) plays in their center and each action has a state that a trigger starts.
 			bool Start = false;
 			std::optional<Clip> Idle;
 			std::vector<Clip> Actions;
@@ -88,6 +92,9 @@ namespace Strata
 		// A clip or clip setup as Use takes it, measured on the skeleton of the character that plays it (null: on its own); nothing,
 		// with the reason, for what does not load.
 		std::optional<Clip> Measure(const EditorAssetManager& assets, AssetHandle clip, const Skeleton* character, std::string* outError = nullptr);
+		// Whether a clip carries the character along: its root joint ends somewhere else over the ground than it starts, by a fair
+		// part of the figure's size.
+		bool Travels(const AnimationClip& clip, const Skeleton& skeleton);
 
 		// The clips a graph blends by the character's own motion, but for the one in the center.
 		struct Step

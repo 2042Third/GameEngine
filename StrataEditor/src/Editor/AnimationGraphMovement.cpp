@@ -33,6 +33,7 @@ namespace Strata
 	{
 
 		using AnimationGraphMovement::Clip;
+		using AnimationGraphMovement::c_SamePace;
 		using AnimationGraphMovement::Request;
 		using EditResult = AnimationGraphEdit::Result;
 
@@ -42,7 +43,6 @@ namespace Strata
 		constexpr float c_AxisDegrees = 15.0f;
 		constexpr float c_PaceRange = 2.0f;       // How much faster or slower than its own pace a clip is put to
 		constexpr float c_SameWayDegrees = 20.0f; // Clips that step this nearly the same way are of one direction: its walk, its run
-		constexpr float c_SamePace = 1.25f;       // Of one direction, the clip whose own pace is this near takes the other's place
 		constexpr float c_CoveredDegrees = 60.0f; // How far off a direction a clip may step and still play for it
 		constexpr float c_ToldChange = 0.05f;     // By which a clip that was there plays faster or slower than before
 		constexpr float c_ScaleDisagrees = 3.0f;  // A blend whose values are this far from metres per second is not in them
@@ -108,30 +108,6 @@ namespace Strata
 		{
 			const float lengths = glm::length(a) * glm::length(b);
 			return lengths > 0.0f ? glm::dot(a, b) / lengths : -1.0f;
-		}
-
-		// Whether the root joint ends a clip somewhere else over the ground than it starts, by a fair part of the figure's size.
-		bool Travels(const AnimationClip& clip, const Skeleton& skeleton)
-		{
-			constexpr float c_LeastTravel = 0.1f; // Of the figure's size
-			const JointIndex root = skeleton.GetRootMotionJoint();
-			if (root == c_NoJoint)
-				return false;
-			std::vector<glm::mat4> model(skeleton.GetJointCount());
-			skeleton.ComputeModelTransforms(skeleton.GetRestPose(), model);
-			glm::vec3 low(model.front()[3]);
-			glm::vec3 high = low;
-			for (const glm::mat4& joint : model)
-			{
-				low = glm::min(low, glm::vec3(joint[3]));
-				high = glm::max(high, glm::vec3(joint[3]));
-			}
-			const glm::vec3 size = high - low;
-			const AnimationClipBinding binding = clip.Bind(skeleton);
-			const RootMotionSetup setup = RootMotionSetup::Create(skeleton);
-			const glm::vec3 travel = RootMotionMath::Sample(clip, binding, skeleton, setup, clip.GetDuration()).Position
-				- RootMotionMath::Sample(clip, binding, skeleton, setup, 0.0f).Position;
-			return glm::length(glm::vec2(travel.x, travel.z)) > c_LeastTravel * std::max({ size.x, size.y, size.z });
 		}
 
 		// One source of the blend being made.
@@ -485,9 +461,11 @@ namespace Strata
 			bool FindPlace(Target& target, float pace, Source& source, Source*& outReplaced)
 			{
 				const Clip& clip = source.Used;
-				const float own = clip.Facts->GetGroundSpeed() * m_Scale;
+				// A start knows how fast the character goes with each clip: that is what tells a walk from a run there.
+				const auto getPace = [this](const Clip& used) { return m_Request.Start && used.Pace > 0.0f ? used.Pace : used.Facts->GetGroundSpeed() * m_Scale; };
+				const float own = getPace(clip);
 				const glm::vec2 way = GetWay(clip);
-				const auto getOwnPace = [this](const Source& other) { return other.Used.Facts->GetGroundSpeed() * m_Scale; };
+				const auto getOwnPace = [&getPace](const Source& other) { return getPace(other.Used); };
 				const Source* slower = nullptr;
 				const Source* faster = nullptr;
 				Source* sameWay = nullptr;
@@ -528,6 +506,17 @@ namespace Strata
 				{
 					source.Point = outReplaced->Point;
 					return !IsAsked(*outReplaced) || Fail(fmt::format("'{}' and '{}' step the same way: use one of them", outReplaced->Used.Name, clip.Name));
+				}
+				if (m_Request.Start)
+				{
+					source.Point = AnimationGraphMovement::GetBlendPoint(glm::vec2(-way.x, way.y), own);
+					const float rate = own / (clip.Facts->GetGroundSpeed() * m_Scale);
+					if (rate > c_PaceRange || rate * c_PaceRange < 1.0f)
+					{
+						m_Details.push_back(fmt::format("'{}' plays at {:.1f} times its own speed to go {:.2f} m a second ({:.2f} by itself), so its steps look {}", clip.Name, rate, own,
+							own / rate, rate > 1.0f ? "hurried" : "slow"));
+					}
+					return true;
 				}
 				if (sameWayCount == 1 && !GoesAhead(way) && !m_Request.Beside && !IsAsked(*sameWay))
 				{
@@ -783,7 +772,7 @@ namespace Strata
 				SetProperty(node, "MatchGroundSpeed", std::round(pace * 100.0f) / 100.0f);
 				if (!IsAsked(source))
 					return;
-				node->Name = source.Used.Name;
+				node->Name = AnimationGraphEdit::MakeName(source.Used.Name);
 				SetProperty(node, "Clip", source.Used.Asset);
 				SetProperty(node, "Loop", true);
 				SetProperty(node, "Speed", 1.0f);
@@ -913,7 +902,7 @@ namespace Strata
 				AnimationGraphNode* node = FindNode(graph, source.Node);
 				SetProperty(node, "Clip", idle.Asset);
 				if (node)
-					node->Name = idle.Name;
+					node->Name = AnimationGraphEdit::MakeName(idle.Name);
 				target.Sources.insert(target.Sources.begin(), std::move(source));
 			}
 
@@ -946,16 +935,20 @@ namespace Strata
 				{
 					if (clip.Duration < c_LeastDuration)
 						return Fail(fmt::format("'{}' is a single pose, not something to do once", clip.Name));
+					const std::string name = AnimationGraphEdit::MakeName(clip.Name);
 					AnimationGraphState state;
-					state.Name = clip.Name;
+					state.Name = name;
 					for (int number = 2; std::any_of(machine.States.begin(), machine.States.end(), [&state](const AnimationGraphState& other) { return other.Name == state.Name; }); number++)
-						state.Name = fmt::format("{}{}", clip.Name, number);
+						state.Name = fmt::format("{}{}", name, number);
 					state.Id = AnimationGraphEdit::MakeUniqueId(m_Data, state.Name);
 					if (!descriptor || !AnimationGraphData::MakeStateDefaults(*descriptor, state))
 						return Fail("The graph's state machine takes no states");
 					state.Graph = static_cast<uint32_t>(m_Data.Graphs.size());
 					const std::string stateId = state.Id;
 					const std::string stateName = state.Name;
+					const uint32_t stateGraph = state.Graph;
+					// In the document before the next id is made: long names are cut to the same one, which must be seen as taken.
+					machine.States.push_back(std::move(state));
 					{
 						AnimationFlowGraph& graph = m_Data.Graphs.emplace_back();
 						graph.Role = AnimationGraphRole::State;
@@ -965,18 +958,17 @@ namespace Strata
 						SetProperty(FindNode(graph, node), "Clip", clip.Asset);
 						SetProperty(FindNode(graph, node), "Loop", false);
 						if (AnimationGraphNode* made = FindNode(graph, node))
-							made->Name = clip.Name;
+							made->Name = name;
 						graph.Links.push_back(AnimationGraphLink { node, std::string(AnimationGraphData::c_ResultNode), std::string(AnimationGraphData::c_RootResult) });
-						Tidy(graph, state.Graph);
+						Tidy(graph, stateGraph);
 					}
-					machine.States.push_back(std::move(state));
 
 					AnimationGraphParameter trigger;
-					trigger.Name = clip.Name;
+					trigger.Name = name;
 					trigger.Type = GraphParameterType::Trigger;
 					trigger.Group = "Actions";
 					for (int number = 2; m_Data.FindParameter(trigger.Name) >= 0; number++)
-						trigger.Name = fmt::format("{}{}", clip.Name, number);
+						trigger.Name = fmt::format("{}{}", name, number);
 					m_Data.Parameters.push_back(trigger);
 
 					const float fade = std::min(c_LongestFade, clip.Duration * c_FadePart);
@@ -1008,10 +1000,11 @@ namespace Strata
 					if (descriptor.TransitionProperties[index].Info.Name == "Duration")
 						transition.Properties[index] = fade;
 				}
-				const std::string node = AddCondition(transition, 0, transition.Id + "When", condition);
+				// Its id is taken before its condition gets one.
+				AnimationGraphTransition& added = machine.Transitions.emplace_back(std::move(transition));
+				const std::string node = AddCondition(added, 0, added.Id + "When", condition);
 				if (!parameter.empty())
-					SetProperty(FindNode(m_Data.Graphs[transition.Graph], node), "Parameter", parameter);
-				machine.Transitions.push_back(std::move(transition));
+					SetProperty(FindNode(m_Data.Graphs[added.Graph], node), "Parameter", parameter);
 				return true;
 			}
 		private:
@@ -1049,6 +1042,29 @@ namespace Strata
 		AnimationGraphEdit::Result Use(const AnimationGraphData& data, const AnimationNodeRegistry& registry, const Request& request)
 		{
 			return MovementEdit(data, registry, request).Run();
+		}
+
+		bool Travels(const AnimationClip& clip, const Skeleton& skeleton)
+		{
+			constexpr float c_LeastTravel = 0.1f; // Of the figure's size
+			const JointIndex root = skeleton.GetRootMotionJoint();
+			if (root == c_NoJoint)
+				return false;
+			std::vector<glm::mat4> model(skeleton.GetJointCount());
+			skeleton.ComputeModelTransforms(skeleton.GetRestPose(), model);
+			glm::vec3 low(model.front()[3]);
+			glm::vec3 high = low;
+			for (const glm::mat4& joint : model)
+			{
+				low = glm::min(low, glm::vec3(joint[3]));
+				high = glm::max(high, glm::vec3(joint[3]));
+			}
+			const glm::vec3 size = high - low;
+			const AnimationClipBinding binding = clip.Bind(skeleton);
+			const RootMotionSetup setup = RootMotionSetup::Create(skeleton);
+			const glm::vec3 travel = RootMotionMath::Sample(clip, binding, skeleton, setup, clip.GetDuration()).Position
+				- RootMotionMath::Sample(clip, binding, skeleton, setup, 0.0f).Position;
+			return glm::length(glm::vec2(travel.x, travel.z)) > c_LeastTravel * std::max({ size.x, size.y, size.z });
 		}
 
 		std::optional<Clip> Measure(const EditorAssetManager& assets, AssetHandle handle, const Skeleton* character, std::string* outError)

@@ -4778,7 +4778,8 @@ editor, previewed in the Scene view while the scene is edited.
     starts showing another item is another field, so what was typed for the first is dropped, never given to the second,
     and a field left for another still commits. A name chosen from a list (a skeleton's joints) is a `UI::NameCombo`:
     search field, clipped list, the typed name when the list lacks it; Enter picks the name typed (case ignored), else
-    the only match, else the text as typed.
+    the only match, else the text as typed. Where only a name of the list means something (`onlyNames`: a model's clips)
+    Enter takes the first match, which is marked, and nothing else can be picked.
   - Tooltips come from the kit too: `UI::Tooltip(text)` (in place of `ImGui::SetTooltip`), `UI::ItemTooltip` (the last
     item's, `SetItemTooltip`'s test) and `UI::BeginTooltip`/`EndTooltip` for content of their own. They wrap at
     `UI::c_TooltipWrapInFontSizes` (35) text heights, so a long one is a column inside the window, not a line past its edge
@@ -6655,11 +6656,16 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   stands in for a missing diagonal: a diagonal clip takes its own place in the blend. With one side only, the other one
   and back play Idle, which a note says.
 
-  `animgraph.startLocomotion {model, idle?, walk?, run?, left?, right?, back?, others?, controller?, path?, entity?}`
+  `animgraph.startLocomotion {model, idle?, walk?, run?, left?, right?, back?, speeds?, others?, controller?, path?, entity?, scale?}`
   (`Editor/LocomotionStart`) makes a character's first graph with the same edit (`AnimationGraphMovement::Request::Start`): Idle in the
-  center, each clip at its own pace the way it is named for (`Clip::Way`: feet within 60 degrees of it are a style, and side steps placed
+  center, each clip at the speed the game moves the character at (`speeds`, `Clip::Pace`; default: its own pace) the way it is named for (`Clip::Way`: feet within 60 degrees of it are a style, and side steps placed
   where their feet go would show while the character walks straight ahead), for a person's one form, **Make It Walk** (`UI/StartLocomotionDialog`, opened by
-  `EditorShell::ShowStartLocomotion` from a model's Asset tab and an empty graph's canvas). Its rules:
+  `EditorShell::ShowStartLocomotion` from a model's Asset tab and menus, an empty graph's canvas, an Animator without a controller and
+  the Use for Movement dialog when no character has a graph). Its rules:
+  - A speed sets a clip's point in the blend and its `MatchGroundSpeed` to one number: with only one of them the feet slide. A run less
+    than a quarter faster than the walk is refused (`c_SamePace`), more than twice a clip's own pace is told in `details`.
+  - `entity: null` is nobody, also with a character that waits for a graph. `scale` then says what size it is for; the form always gives
+    its character's, so that the graph has the speeds it showed.
   - `LocomotionStart::Guess` reads names alone: a table of words (`c_KnownWords`), some of which rule a name out (`Jump_Idle`,
     `WalkStart`), what every name shares counts for nothing, and the plainest name wins. A clip left out of the call is guessed; null is none.
     New vocabulary goes into the table, with a case in `Editor.Animation.LocomotionStart`.
@@ -6667,7 +6673,10 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
     (`AnimationClip::MakeFeetTracks`, the tracks a clip from Blender gets): one the project has that marks every step, else one made
     beside the graph. Everything is one `EditorActionGroup`; the edit runs once before the first file is made, and a failure after that
     takes back what was made.
-  - What a person must fix refuses (a walk whose feet go back or aside: the model faces the wrong way); what still walks is a
+  - What the parameters alone tell (`path`, `speeds`) is refused before anything is loaded or made.
+  - Names come from files: what becomes a name in a graph goes through `AnimationGraphEdit::MakeName`, and an item goes into the
+    document before the next id is made (`MakeUniqueId` cuts long names and knows only ids that are there).
+  - What a person must fix refuses (a walk whose feet go back or aside: another clip, or the model faces the wrong way); what still walks is a
     note (steps that cannot be measured play at a usual pace, root joints that travel, no idle).
   - `others` are states of their own out of any state, by a trigger of the clip's name, back when the clip is done.
   - The dialog adds the model to the scene when no character of it is there (one step with the graph's, `UndoStack::CombineLatest`)

@@ -40,7 +40,8 @@ namespace Strata::Tests
 	}
 
 	// The Third-Person sample's robot stepping on the spot as a clip from Blender: its feet, which are not children of its
-	// shins, go through the gait (in the robot's units; it stands 4.4 of them tall and faces +z).
+	// shins, go through the gait (in the robot's units; it stands 4.4 of them tall and faces +z). One that travels takes all of
+	// it along.
 	inline ModelClip CreateRobotGait(const std::string& name, const GaitOptions& options)
 	{
 		nlohmann::json document = { { "asset", { { "version", "2.0" } } }, { "scenes", { { { "nodes", { 0 } } } } } };
@@ -50,11 +51,13 @@ namespace Strata::Tests
 		std::vector<float> times;
 		std::vector<float> left;
 		std::vector<float> right;
+		std::vector<float> body;
 		const int keys = static_cast<int>(std::lround(options.Duration * 30.0f));
 		for (int key = 0; key <= static_cast<int>(static_cast<float>(keys) * options.Cut); key++)
 		{
 			const float time = options.Duration * static_cast<float>(key) / static_cast<float>(keys);
 			times.push_back(time);
+			body.insert(body.end(), { options.Velocity.x * time * 0.01f, 0.0019505f - options.Velocity.y * time * 0.01f, 0.0f });
 			for (const bool isLeft : { true, false })
 			{
 				// The armature's scale of a hundred and the two rotations leave the model's axes in hundredths.
@@ -70,6 +73,11 @@ namespace Strata::Tests
 		{
 			animation["samplers"].push_back({ { "input", input }, { "output", outputs[foot] }, { "interpolation", "LINEAR" } });
 			animation["channels"].push_back({ { "sampler", foot }, { "target", { { "node", foot + 2 }, { "path", "translation" } } } });
+		}
+		if (options.Travels)
+		{
+			animation["samplers"].push_back({ { "input", input }, { "output", AddGltfAccessor(document, body, "VEC3", 3) }, { "interpolation", "LINEAR" } });
+			animation["channels"].push_back({ { "sampler", 2 }, { "target", { { "node", 1 }, { "path", "translation" } } } });
 		}
 		document["animations"] = nlohmann::json::array({ std::move(animation) });
 
@@ -128,6 +136,13 @@ namespace Strata::Tests
 		for (ModelClip& clip : clips)
 			file->Clips.push_back(std::move(clip));
 		REQUIRE(FileSystem::WriteBytes(path, file->Serialize()));
+	}
+
+	// Takes the clip setups of the robot's own walk and run away, as a downloaded character comes: their steps are marked nowhere.
+	inline void RemoveRobotMarks(const std::filesystem::path& sample)
+	{
+		for (const char* name : { "Robot.Walk.stclip", "Robot.Walk.stclip.meta", "Robot.Run.stclip", "Robot.Run.stclip.meta" })
+			REQUIRE(FileSystem::Remove(sample / "Assets" / "Animations" / name));
 	}
 
 	// Puts clips beside the robot of a copy of the Third-Person sample, in place of all it has there.

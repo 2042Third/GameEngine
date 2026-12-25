@@ -40,27 +40,42 @@ scene, not a property of this one (the Scene view's **Camera** chip offers the s
 
 A character downloaded, or exported from Blender, with clips to stand and walk walks after one form:
 
-1. Click the model in the Content Browser and press **Make It Walk...** in its Asset tab (under **Clips**). With an empty
-   graph open, **Start from the model's clips** over its canvas opens the same form, and fills that graph.
-2. The form has already guessed from the names which clip is **Idle**, **Walk** and **Run**, and the steps **left**,
-   **right** and **back** (only a walk or a run is needed). Beside each it says which way the feet step and how fast the character goes
-   when they do not slide. Choose another clip where the guess is wrong.
-3. Press **Create**.
+1. Give the model its size first: the speeds below are for the size it has now, which the form tells ("4.6 m tall"). **Scale**
+   in its import settings changes it for good; or scale the character in the scene.
+2. Click the model in the Content Browser and press **Make It Walk...** in its Asset tab (under **Clips**). The same button is
+   under the **Animator** of a character that has no graph yet, in the model's right-click menu and in what **Use for
+   Movement** says when no character has a graph. With an empty graph open, **Start from the model's clips** over its canvas
+   opens the same form, and fills that graph.
+3. The form has already guessed from the names which clip is **Idle**, **Walk** and **Run**, and the steps **left**,
+   **right** and **back** (only a walk or a run is needed). Choose another clip where the guess is wrong: type a part of its name
+   and press Enter. A yellow row steps another way than its name says.
+4. Beside each clip is **how fast the character goes** with it. It starts at what the feet cover by themselves. If your game
+   moves the character faster or slower, set the game's speed there: the clip then plays as much faster ("1.6x its pace"), so
+   that the feet keep up with the ground. Up to about twice the clip's own pace looks natural.
+5. Press **Create**.
 
 The model is added to the scene, unless a character of it stands there already, and the Scene view shows it walking. Drag **Forward** and **Side** in
-**Graph Parameters**: it steps the way it goes, and faster the faster it goes. In the game nothing sets them: they follow the
-character's own motion, so your script only has to move it. One Undo takes everything back.
+**Graph Parameters**: it steps the way it goes, and faster the faster it goes. One Undo takes everything back.
+
+In the game nothing sets these two: they follow the character's own motion. So **in Play it stands until something moves it**, a
+script with a [Character Controller](Physics.md) for example, as the player of the Third-Person sample
+(`Scripts/ThirdPersonPlayer`). **Move it at the speeds of the form** (the notification repeats them). A walk made for 0.5 m/s in a
+character that walks at 1.7 shows half a run, and above the run's speed the feet slide. To change a speed later, change it in two places
+to the same number: **Match Ground Speed** of the clip's node, and the clip's place in the **Blend 2D** (its `Y` ahead, its `X` to the
+side). The steps to the side and back show only when the character moves without turning: [Letting a character
+strafe](#letting-a-character-strafe).
 
 What it makes: a graph beside the model, with Idle in the middle of a blend by direction and speed, every other clip in
 its direction at the speed its feet cover, and a clip setup per clip that marks its steps, so that the feet stay in step and
 each raises a `Footstep` event ([Clips and their events](#clips-and-their-events)). It is an ordinary graph: open it and go on from there.
 
 - **Other clips** lists the rest, which is left out. Tick one (a wave, a hit) and it plays once, over the whole body, when
-  the trigger of its name is set (`animator.SetTrigger("Wave")`); then the character walks on. For a gesture while it
+  your script sets the trigger of its name (`animator.SetTrigger("Wave")`); then the character walks on. For a gesture while it
   walks, see [Layers and masks](#layers-and-masks).
-- **"The feet step back, not forward"**: the model faces the wrong way. In Blender its front must face -Y (what Numpad 1 looks at).
-- **"Steps not found"**: the clip does not step, or its feet have names Strata does not know. It still plays, at a usual
-  speed, so its feet may slide.
+- **"The feet step back, not forward"**: choose another clip. When every clip of the model steps that way, the model faces the wrong
+  way: in Blender its front must face -Y (what Numpad 1 looks at).
+- **"Steps not found"**: the clip does not step, or its feet have names Strata does not know. It still plays, as it was
+  made, so its feet may slide.
 - **"Carries the character along by itself"**: the clip moves the root bone. Turn on **Apply Root Motion** on the Animator, or
   export the clip on the spot (Mixamo's **In Place**).
 - A character that already plays another graph keeps it unless you tick its line in the form.

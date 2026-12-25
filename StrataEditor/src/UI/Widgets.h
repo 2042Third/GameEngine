@@ -244,10 +244,11 @@ namespace Strata::UI
 	// names that hold the search text below (case ignored, drawn through a clipper). With `allowNone` a "None" item picks "".
 	// Search text no name equals is offered as typed ("Use '<text>'"), so a name the list lacks can still be set; a value the
 	// list lacks is shown in the warning color, with `missingTooltip`. Returns true when a name other than `value` was picked,
-	// in outName. The width is the available width. The probe records the combo under `id` (its text: the value), the search
+	// in outName. With `onlyNames` nothing but a name of the list can be picked: Enter takes the first name shown (marked while
+	// something is typed), and does nothing when none matches. The width is the available width. The probe records the combo under `id` (its text: the value), the search
 	// field as "<id>.Search", None as "<id>.None", the typed text's item as "<id>.Use" and each name drawn as "<id>.Item.<name>".
 	bool NameCombo(const char* id, std::string_view value, std::span<const std::string> names, std::string& outName, bool allowNone = false,
-		const char* missingTooltip = nullptr);
+		const char* missingTooltip = nullptr, bool onlyNames = false);
 
 	// Code to copy, e.g. a command line: monospaced text on a recessed surface with a copy button at its right end, which
 	// copies the code to the clipboard and shows a check mark for a moment. The text wraps at the available width.

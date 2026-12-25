@@ -2446,6 +2446,17 @@ namespace Strata
 			return positions;
 		}
 
+		std::string MakeName(std::string_view name)
+		{
+			constexpr size_t c_NumberRoom = 8;
+			size_t size = std::min(name.size(), static_cast<size_t>(AnimationGraphData::c_MaxNameLength) - c_NumberRoom);
+			while (size > 0 && size < name.size() && (static_cast<unsigned char>(name[size]) & 0xC0) == 0x80)
+				size--;
+			std::string made(name.substr(0, size));
+			std::replace_if(made.begin(), made.end(), [](char character) { return static_cast<unsigned char>(character) < 0x20; }, ' ');
+			return made.empty() ? std::string("Clip") : made;
+		}
+
 		std::string MakeUniqueId(const AnimationGraphData& data, std::string_view base)
 		{
 			IdSet ids;

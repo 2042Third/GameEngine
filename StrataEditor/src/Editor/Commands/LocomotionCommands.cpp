@@ -63,6 +63,26 @@ namespace Strata
 			if (arguments.Has("controller"))
 				request.Controller = ResolveAsset(context, arguments, "controller", AssetType::AnimationController);
 			request.Path = arguments.GetString("path", "");
+			if (arguments.Has("scale"))
+			{
+				const nlohmann::json& scale = parameters["scale"];
+				request.Scale = scale.is_number() ? scale.get<float>() : 0.0f;
+				if (!(request.Scale > 0.0f))
+					return EditorCommandResult::InvalidParameters("Parameter 'scale' must be a number more than 0");
+			}
+			if (const nlohmann::json* speeds = arguments.FindObject("speeds"))
+			{
+				for (const auto& [name, speed] : speeds->items())
+				{
+					const auto use = std::find_if(LocomotionStart::c_Uses.begin(), LocomotionStart::c_Uses.end(), [&name = name](LocomotionStart::Use item) { return name == LocomotionStart::UseToString(item); });
+					if (use == LocomotionStart::c_Uses.end() || *use == LocomotionStart::Use::Idle)
+						return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'speeds' takes walk, run, left, right and back, not '{}'", name));
+					const float value = speed.is_number() ? speed.get<float>() : 0.0f;
+					if (!(value > 0.0f))
+						return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'speeds': '{}' must be a number of metres per second", name));
+					request.Speeds[static_cast<size_t>(*use)] = value;
+				}
+			}
 			if (!arguments.IsValid())
 				return arguments.Fail();
 
@@ -114,17 +134,19 @@ namespace Strata
 					clip = UUID::Null();
 			}
 
-			// Who plays it, unless the caller says: the one that plays the graph to fill, else the only one that has none yet.
+			// Who plays it, unless the caller says (or gives the size of one that is not there): the one that plays the graph to fill, else
+			// the only one that has none yet.
 			if (const Ref<Scene>& scene = context.GetEditScene())
 			{
-				if (arguments.Has("entity"))
+				if (parameters.contains("entity"))
 				{
+					// Null: nobody.
 					const Entity entity = arguments.FindEntity(*scene, "entity");
 					if (!arguments.IsValid())
 						return arguments.Fail();
 					request.Character = entity ? entity.GetUUID() : UUID::Null();
 				}
-				else if (!context.IsPlaying())
+				else if (!context.IsPlaying() && request.Scale == 0.0f)
 				{
 					size_t waiting = 0;
 					for (const Entity character : LocomotionStart::FindCharacters(*scene, LocomotionStart::FindSkeleton(*assets, request.Model)))
@@ -155,15 +177,16 @@ namespace Strata
 		registry.Register({ "animgraph.startLocomotion",
 			"Makes a character that came with animation clips stand, walk, run and step to the side and back: builds its first animation graph from the "
 			"clips of its model. Idle plays in the center of a blend by direction and speed, every other clip where its feet go at the speed they cover "
-			"(measured, as clip.analyze does), with its feet matched to the ground at any pace and in step with the others. The blend's two parameters, "
-			"Side and Forward, fill themselves with the character's speed to its right and ahead (metres per second): a script only has to move it. Clips "
+			"(measured, as clip.analyze does) or at the one in speeds, with its feet matched to the ground there and in step with the others. The blend's two parameters, "
+			"Side and Forward, fill themselves with the character's speed to its right and ahead (metres per second): a script only has to move it. Give the speeds "
+			"that script moves it at: a stride shorter than the speed needs slides or shows the run. Clips "
 			"left out are guessed from their names; null leaves one out for sure. A clip that came without marks of its steps plays through an animation "
 			"clip setup that holds them and a Footstep event per landing foot (made beside the graph, unless the project has one). Each clip of others gets "
 			"a state that a trigger of its name starts from any state and that goes back when it is done. The graph is a new asset (path; default: beside "
 			"the model, named after it), or controller, a graph without nodes. One undo step. Refused: a walk or run whose feet step back or aside (the "
-			"model faces the wrong way), clips for another model, two clips that step the same way at nearly the same pace. Returns {controller, path, "
-			"entity (who plays it now, null: nobody), replaced (the controller it played before), state, idle: {clip, name}, clips: [{clip, name, node, "
-			"direction, side, forward, playingSpeed}], parameters: {side, forward} (the names), actions: [{clip, name, state, trigger}], setups: [{clip, "
+			"model faces the wrong way), clips for another model, two clips that step the same way at nearly the same speed, a run less than a quarter faster than the walk. Returns {controller, path, "
+			"entity (who plays it now, null: nobody), replaced (the controller it played before), scale (the size it was made for), state, idle: {clip, name}, clips: [{use "
+			"(\"walk\"...), clip, name, node, direction, side, forward, playingSpeed}], parameters: {side, forward} (the names), actions: [{clip, name, state, trigger}], setups: [{clip, "
 			"name, setup, path}], notes (what a person should know or do), details, script (what the character's script must do so that steps to the side "
 			"and back show), compiles, problem}. animation.preview with those parameters shows it walk without playing.",
 			ObjectSchema({ { "model", AssetSchema("The character's model: handle or path") },
@@ -175,11 +198,16 @@ namespace Strata
 				{ "back", ClipSchema("A step backward, as idle") },
 				{ "others", { { "type", "array" }, { "items", StringSchema("A clip, as idle") }, { "description", "Clips it does once when a trigger is set: a "
 					"wave, a hit (default: none)" } } },
+				{ "speeds", { { "type", "object" }, { "properties", { { "walk", NumberSchema("Forward, walking") }, { "run", NumberSchema("Forward, running") }, { "left", NumberSchema("To its left") },
+					{ "right", NumberSchema("To its right") }, { "back", NumberSchema("Backward") } } }, { "additionalProperties", false },
+					{ "description", "How fast the game moves the character, in metres per second, e.g. {\"walk\": 1.7, \"run\": 5}: each clip plays faster or slower so that its feet "
+						"fit (playingSpeed tells how much). Default: the speeds the feet cover by themselves" } } },
 				{ "controller", AssetSchema("An animation graph without nodes to fill, instead of making one") },
 				{ "path", StringSchema("Where to make the graph, relative to the asset directory, e.g. \"Characters/Hero.stanimator\"") },
 				{ "entity", OptionalEntitySchema("The entity with an Animator that plays the graph from now on; its size and skeleton are what the clips are "
 					"measured on. Default: the one that plays controller, else the only one in the scene with the model's skeleton that has no controller; "
-					"null: nobody") } },
+					"null: nobody") },
+				{ "scale", NumberSchema("Without an entity that plays it: the scale of the character it is for, on which the clips are measured (default 1)") } },
 				{ "model" }),
 			&StartLocomotion });
 	}

@@ -10,25 +10,33 @@
 #include "Editor/AnimationGraphMovement.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/UndoStack.h"
 
 #include <Strata/Animation/AnimationClip.h>
 #include <Strata/Animation/AnimationClipSetup.h>
+#include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/Graph/Blend2DNode.h>
 #include <Strata/Animation/Graph/ClipNode.h>
 #include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/FileSystem.h>
+#include <Strata/Project/Project.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
 
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -40,6 +48,7 @@ namespace
 	constexpr const char* c_WalkClip = "57D5825B3AB8DCFD";
 	constexpr const char* c_DanceClip = "D2261DDA1C78AC15";
 	constexpr const char* c_RobotGraph = "Animations/Robot.stanimator";
+	constexpr const char* c_RobotModel = "Models/Robot/RobotExpressive.glb";
 
 	// A copy of the Third-Person sample whose robot has two clips from Blender, a step to the left and one back, and the
 	// mirror image of the first.
@@ -49,12 +58,15 @@ namespace
 		EditorCommandRegistry Commands;
 		std::filesystem::path Project;
 
-		// `today`: the sample as it is, with its own steps to the side and back, and the clips somebody made besides.
-		explicit RobotHarness(bool today = false, std::vector<ModelClip> made = {})
+		// `today`: the sample as it is, with its own steps to the side and back, and the clips somebody made besides; `bare`: without
+		// the marks somebody gave its walk and run.
+		explicit RobotHarness(bool today = false, std::vector<ModelClip> made = {}, bool bare = false)
 		{
 			std::string error;
 			Project = CopySampleProject("ThirdPerson", &error);
 			REQUIRE_MESSAGE(!Project.empty(), error);
+			if (bare)
+				RemoveRobotMarks(Project);
 			if (today)
 			{
 				if (!made.empty())
@@ -99,6 +111,26 @@ namespace
 			return {};
 		}
 
+		// Another model's animator in the scene, at the size of the sample's player; its id.
+		nlohmann::json AddRobot(const std::string& name, const nlohmann::json& controller = nullptr)
+		{
+			nlohmann::json animator = { { "Skeleton", Run("animation.info", { { "asset", c_RobotModel } })["skeletons"][0]["asset"] } };
+			if (!controller.is_null())
+				animator["Controller"] = controller;
+			return Run("entity.create", { { "name", name }, { "components", { { "Transform", { { "Scale", { 0.4, 0.4, 0.4 } } } }, { "Animator", std::move(animator) } } } })["id"];
+		}
+
+		AssetHandle GetController(const nlohmann::json& entity)
+		{
+			return Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(entity)).GetComponent<AnimatorComponent>().Controller;
+		}
+
+		nlohmann::json Start(nlohmann::json parameters = nlohmann::json::object())
+		{
+			parameters["model"] = c_RobotModel;
+			return Run("animgraph.startLocomotion", parameters);
+		}
+
 		nlohmann::json UseForMoving(const std::vector<std::string>& clips, const char* controller = c_RobotGraph)
 		{
 			return Run("animgraph.useClip", { { "controller", controller }, { "clips", clips }, { "as", "Moving" } });
@@ -136,6 +168,20 @@ namespace
 			return harness;
 		}
 	};
+
+	// Where the clips of a start stand (side, forward), by the use they were chosen for.
+	std::map<std::string, glm::vec2> GetStarted(const nlohmann::json& started)
+	{
+		std::map<std::string, glm::vec2> points;
+		for (const nlohmann::json& clip : started["clips"])
+			points[clip["use"].get<std::string>()] = glm::vec2(clip["side"].get<float>(), clip["forward"].get<float>());
+		return points;
+	}
+
+	bool HasNote(const nlohmann::json& notes, const std::string& text)
+	{
+		return std::any_of(notes.begin(), notes.end(), [&text](const nlohmann::json& note) { return note.get<std::string>().find(text) != std::string::npos; });
+	}
 
 	// The node with an id anywhere in a graph document.
 	const nlohmann::json* FindNode(const nlohmann::json& json, const std::string& id)
@@ -655,31 +701,126 @@ TEST_SUITE("Editor.ClipMovement")
 		CHECK(points["StepBack"].y < 0.0f);
 		CHECK(harness.Context.GetUndoStack().GetHistory().size() == steps + 1);
 
-		// The foot stands still under the body at the walk's pace, ahead and aside, as in the graph made by hand: the average takes in the
-		// moments a foot lands and leaves (there 0.21 to 0.24 of the speed).
-		const nlohmann::json document = harness.GetDocument("Animations/Started.stanimator");
-		for (const glm::vec2& way : { points["Walking"], points["StepLeft"], points["StepRight"], points["StepBack"] })
-			CHECK(MeasureSlide(harness, document, way.x * 0.4f, way.y * 0.4f) < 0.25f * glm::length(way) * 0.4f);
+		// The sample's own marks of its walk and run are used, not made again.
+		CHECK(started["setups"].empty());
+		CHECK(started["scale"] == 1.0f);
 
-		// Nothing stays of it, and it comes back with the handles it had.
-		const nlohmann::json files = harness.Run("asset.list", { { "type", "AnimationClipSetup" } });
+		const nlohmann::json document = harness.GetDocument("Animations/Started.stanimator");
 		harness.Run("edit.undo");
 		CHECK_FALSE(harness.Try("asset.info", { { "asset", "Animations/Started.stanimator" } }).Success);
-		for (const nlohmann::json& setup : started["setups"])
-			CHECK_FALSE(harness.Try("asset.info", { { "asset", setup["path"] } }).Success);
 		harness.Run("edit.redo");
 		CHECK(harness.Run("asset.info", { { "asset", "Animations/Started.stanimator" } })["asset"] == started["controller"]);
-		CHECK(harness.Run("asset.list", { { "type", "AnimationClipSetup" } }) == files);
 		CHECK(harness.GetDocument("Animations/Started.stanimator") == document);
+	}
+
+	TEST_CASE("In a graph animgraph.startLocomotion made the foot goes with the ground as in the one made by hand, at every clip's speed and half of it")
+	{
+		RobotHarness harness(true);
+		harness.Run("scene.new", { { "force", true } });
+		const nlohmann::json robot = harness.AddRobot("Robot");
+		const nlohmann::json own = harness.GetDocument();
+		const nlohmann::json measured = harness.Start({ { "path", "Animations/Own.stanimator" } });
+		CHECK(measured["entity"] == robot);
+		CHECK(measured["scale"].get<float>() == doctest::Approx(0.4f));
+		std::map<std::string, glm::vec2> points = GetStarted(measured);
+		CHECK(points["walk"].y == doctest::Approx(3.7f * 0.4f).epsilon(0.03));
+		// And at the speeds the sample's player moves it at (ThirdPersonPlayer: WalkSpeed, StrafeSpeed).
+		constexpr float c_WalkSpeed = 3.0f;
+		constexpr float c_StrafeSpeed = 1.9f;
+		const nlohmann::json asked = harness.Start({ { "path", "Animations/Asked.stanimator" }, { "entity", nullptr }, { "scale", 0.4 },
+			{ "speeds", { { "walk", c_WalkSpeed }, { "run", 6.5 }, { "left", c_StrafeSpeed }, { "right", c_StrafeSpeed }, { "back", c_StrafeSpeed } } } });
+		std::map<std::string, glm::vec2> askedPoints = GetStarted(asked);
+		CHECK(askedPoints["walk"] == glm::vec2(0.0f, c_WalkSpeed));
+		CHECK(askedPoints["left"] == glm::vec2(-c_StrafeSpeed, 0.0f));
+		CHECK(askedPoints["back"] == glm::vec2(0.0f, -c_StrafeSpeed));
+		// (A run has no planted foot most of the time.)
+		for (const auto& [path, places] : { std::pair("Animations/Own.stanimator", points), std::pair("Animations/Asked.stanimator", askedPoints) })
+		{
+			CAPTURE(path);
+			const nlohmann::json document = harness.GetDocument(path);
+			for (const char* use : { "walk", "left", "right", "back" })
+			{
+				CAPTURE(use);
+				for (const float share : { 1.0f, 0.5f })
+				{
+					CAPTURE(share);
+					const glm::vec2 way = places.at(use) * share;
+					CHECK(MeasureSlide(harness, document, way.x, way.y) < MeasureSlide(harness, own, way.x, way.y) + 0.03f * glm::length(way));
+				}
+			}
+		}
+	}
+
+	TEST_CASE("animgraph.startLocomotion plays a step where it is named to go, unless its feet go another way altogether")
+	{
+		RobotHarness harness(true, { CreateRobotGait("Slanted", { .Velocity = glm::vec2(2.0f, 1.5f), .Lift = 0.4f }), CreateRobotGait("Other", { .Velocity = glm::vec2(-2.0f, 0.0f), .Lift = 0.4f }) });
+		harness.Run("scene.new", { { "force", true } });
+		// 37 degrees ahead, as many a step to the side.
+		const nlohmann::json slanted = harness.Start({ { "left", "Slanted" } });
+		std::map<std::string, glm::vec2> points = GetStarted(slanted);
+		CHECK(points["left"].x == doctest::Approx(-2.5f).epsilon(0.03));
+		CHECK(points["left"].y == 0.0f);
+		CHECK(slanted["notes"].empty());
+
+		const nlohmann::json other = harness.Start({ { "left", "Other" }, { "right", nullptr } });
+		points = GetStarted(other);
+		CHECK(points["left"].x == doctest::Approx(2.0f).epsilon(0.03));
+		CHECK(HasNote(other["notes"], "The feet of 'Other' step right, so it plays while the character moves that way"));
+	}
+
+	TEST_CASE("animgraph.startLocomotion tells which clips carry the character along")
+	{
+		RobotHarness harness(true, { CreateRobotGait("Onward", { .Velocity = glm::vec2(0.0f, 2.5f), .Lift = 0.4f, .Travels = true }) });
+		harness.Run("scene.new", { { "force", true } });
+		CHECK(harness.Start()["notes"].empty());
+		const nlohmann::json onward = harness.Start({ { "walk", "Onward" } });
+		INFO(onward.dump(1, '\t'));
+		CHECK(HasNote(onward["notes"], "'Onward' carries the character along by itself"));
+	}
+
+	TEST_CASE("animgraph.startLocomotion gives its graph to the character that has none, to nobody of two, and to none when told so")
+	{
+		RobotHarness harness(true);
+		harness.Run("scene.new", { { "force", true } });
+		const nlohmann::json first = harness.AddRobot("First");
+		harness.Run("scene.saveAs", { { "path", "Scenes/Waiting.stscene" } });
+
+		// Null is nobody, also with one that waits for a graph.
+		const nlohmann::json nobody = harness.Start({ { "entity", nullptr } });
+		CHECK(nobody["entity"].is_null());
+		CHECK(nobody["scale"] == 1.0f);
+		CHECK_FALSE(harness.GetController(first).IsValid());
+		CHECK_FALSE(harness.Context.GetUndoStack().IsModified());
+		// Nor one of another size, when a size is given.
+		CHECK(harness.Start({ { "scale", 2.0 } })["entity"].is_null());
+
+		const nlohmann::json second = harness.AddRobot("Second");
+		CHECK(harness.Start()["entity"].is_null());
+		// Of several the one that plays the graph to fill.
+		const nlohmann::json empty = harness.Run("animgraph.create", { { "path", "Animations/Empty.stanimator" } });
+		const nlohmann::json playing = harness.AddRobot("Playing", empty["controller"]);
+		const nlohmann::json filled = harness.Start({ { "controller", "Animations/Empty.stanimator" } });
+		CHECK(filled["entity"] == playing);
+		CHECK_FALSE(filled.contains("replaced"));
+
+		// The one asked for gives up the graph it had.
+		const nlohmann::json replaced = harness.Start({ { "entity", playing } });
+		CHECK(replaced["replaced"] == empty["controller"]);
+		CHECK(harness.GetController(playing) == *UUIDFromJson(replaced["controller"]));
+		harness.Run("edit.undo");
+		CHECK(harness.GetController(playing) == *UUIDFromJson(empty["controller"]));
+		CHECK_FALSE(harness.GetController(second).IsValid());
+
+		// The sample's player shows the steps to the side while it aims.
+		CHECK(filled["script"].get<std::string>().find("show while Aim is held") != std::string::npos);
+		CHECK(filled["state"] == "Moving");
 	}
 
 	TEST_CASE("animgraph.startLocomotion marks the steps of bare clips in clip setups, which keep step and raise footsteps")
 	{
-		RobotHarness harness(true);
-		harness.Run("scene.open", { { "scene", "Scenes/Course.stscene" } });
+		RobotHarness harness(true, {}, true);
 		harness.Run("scene.new", { { "force", true } });
-		const nlohmann::json body = harness.Run("entity.create", { { "name", "Body" }, { "components", { { "Transform", { { "Scale", { 0.4, 0.4, 0.4 } } } },
-			{ "Animator", { { "Skeleton", harness.Run("animation.info", { { "asset", "Models/Robot/RobotExpressive.glb" } })["skeletons"][0]["asset"] } } } } } });
+		const nlohmann::json body = harness.AddRobot("Body");
 		const nlohmann::json created = harness.Run("animgraph.create", { { "path", "Animations/Empty.stanimator" } });
 
 		// Filled, and played by the one character that has no graph yet; the names win over the guess, and null leaves one out.
@@ -687,27 +828,46 @@ TEST_SUITE("Editor.ClipMovement")
 			{ "walk", "walking" }, { "left", nullptr }, { "right", nullptr }, { "back", nullptr }, { "others", { "Wave", "Jump" } } });
 		INFO(started.dump(1, '\t'));
 		CHECK(started["controller"] == created["controller"]);
-		CHECK(started["entity"] == body["id"]);
+		CHECK(started["entity"] == body);
 		REQUIRE(started["clips"].size() == 2);
 		CHECK(started["clips"][0]["forward"].get<float>() == doctest::Approx(3.7f * 0.4f).epsilon(0.03));
 		CHECK(started["notes"].empty());
 		REQUIRE(started["actions"].size() == 2);
 		CHECK(started["actions"][0]["trigger"] == "Wave");
-		const nlohmann::json animator = harness.Run("component.get", { { "entity", body["id"] }, { "component", "Animator" } });
-		CHECK(animator.dump().find(created["controller"].get<std::string>()) != std::string::npos);
+		CHECK(harness.GetController(body) == *UUIDFromJson(created["controller"]));
 
-		// Every clip that steps marks its feet, wherever its setup came from.
+		// Every clip that steps got one, beside the graph, with a phase after the other and a footstep where each foot lands.
 		EditorAssetManager& assets = *harness.Context.GetAssetManager();
-		for (const nlohmann::json& clip : started["clips"])
+		REQUIRE(started["setups"].size() == 2);
+		CHECK(started["setups"][0]["path"] == "Animations/Walking.Empty.stclip");
+		CHECK(started["setups"][1]["path"] == "Animations/Running.Empty.stclip");
+		for (size_t index = 0; index < 2; index++)
 		{
-			const AssetHandle handle = *UUIDFromJson(clip["clip"]);
+			CAPTURE(index);
+			CHECK(started["clips"][index]["clip"] == started["setups"][index]["setup"]);
+			const AssetHandle handle = *UUIDFromJson(started["setups"][index]["setup"]);
 			REQUIRE(assets.GetAssetType(handle) == AssetType::AnimationClipSetup);
 			const Ref<AnimationClipSetup> setup = std::dynamic_pointer_cast<AnimationClipSetup>(assets.LoadAssetSync(handle));
 			REQUIRE(setup);
+			CHECK(setup->GetData().Clip == *UUIDFromJson(started["setups"][index]["clip"]));
+			REQUIRE(setup->GetData().Tracks.size() == 2);
 			const AnimationEventTrack* sync = setup->GetData().FindSyncTrack();
 			REQUIRE(sync);
 			CHECK(sync->Type == AnimationEventType::Foot);
-			CHECK(sync->Events.size() >= 4);
+			REQUIRE(sync->Events.size() >= 4);
+			CHECK(sync->Events.size() % 4 == 0);
+			constexpr FootPhase c_Phases[] = { FootPhase::LeftFootDown, FootPhase::RightFootPassing, FootPhase::RightFootDown, FootPhase::LeftFootPassing };
+			const auto first = std::find(std::begin(c_Phases), std::end(c_Phases), sync->Events.front().Foot);
+			size_t landings = 0;
+			for (size_t event = 0; event < sync->Events.size(); event++)
+			{
+				CHECK(sync->Events[event].Foot == c_Phases[(static_cast<size_t>(first - std::begin(c_Phases)) + event) % 4]);
+				landings += sync->Events[event].Foot == FootPhase::LeftFootDown || sync->Events[event].Foot == FootPhase::RightFootDown ? 1 : 0;
+			}
+			const auto footsteps = std::find_if(setup->GetData().Tracks.begin(), setup->GetData().Tracks.end(), [](const AnimationEventTrack& track) { return track.Name == "Footsteps"; });
+			REQUIRE(footsteps != setup->GetData().Tracks.end());
+			CHECK(footsteps->Events.size() == landings);
+			CHECK(std::all_of(footsteps->Events.begin(), footsteps->Events.end(), [](const AnimationClipEvent& event) { return event.ID == AnimationClip::c_FootstepEvent; }));
 		}
 		// The trigger starts the wave, which ends by itself.
 		GraphTestHarness graph = harness.Play(harness.GetDocument("Animations/Empty.stanimator"));
@@ -731,20 +891,32 @@ TEST_SUITE("Editor.ClipMovement")
 		// A second start finds the setups made, and its graph gets a name of its own beside the model.
 		const nlohmann::json again = harness.Run("animgraph.startLocomotion", { { "model", "Models/Robot/RobotExpressive.glb" }, { "entity", nullptr } });
 		CHECK(again["path"] == "Models/Robot/RobotExpressive.stanimator");
-		CHECK(std::none_of(again["setups"].begin(), again["setups"].end(), [](const nlohmann::json& setup) { return setup["name"] == "Walking" || setup["name"] == "Running"; }));
+		CHECK(again["setups"].empty());
+		for (size_t index = 0; index < 2; index++)
+			CHECK(again["clips"][index]["clip"] == started["clips"][index]["clip"]);
 		CHECK(harness.Run("animgraph.startLocomotion", { { "model", "Models/Robot/RobotExpressive.glb" }, { "entity", nullptr } })["path"] != again["path"]);
 
 		// The first takes everything back at once, the controller of the character too.
 		harness.Run("edit.undo");
 		harness.Run("edit.undo");
+		const nlohmann::json files = harness.Run("asset.list", { { "type", "AnimationClipSetup" } });
+		const nlohmann::json document = harness.GetDocument("Animations/Empty.stanimator");
 		harness.Run("edit.undo");
 		CHECK(harness.GetDocument("Animations/Empty.stanimator")["Graph"].value("Nodes", nlohmann::json::array()).empty());
-		CHECK(harness.Run("component.get", { { "entity", body["id"] }, { "component", "Animator" } }).dump().find(created["controller"].get<std::string>()) == std::string::npos);
+		CHECK_FALSE(harness.GetController(body).IsValid());
+		for (const nlohmann::json& setup : started["setups"])
+			CHECK_FALSE(harness.Try("asset.info", { { "asset", setup["path"] } }).Success);
+		// And brings it back with the handles it had.
+		harness.Run("edit.redo");
+		CHECK(harness.Run("asset.list", { { "type", "AnimationClipSetup" } }) == files);
+		CHECK(harness.GetDocument("Animations/Empty.stanimator") == document);
+		for (const nlohmann::json& setup : started["setups"])
+			CHECK(harness.Run("asset.info", { { "asset", setup["path"] } })["asset"] == setup["setup"]);
 	}
 
 	TEST_CASE("animgraph.startLocomotion marks a clip anew whose clip setup would not keep step")
 	{
-		RobotHarness harness(true);
+		RobotHarness harness(true, {}, true);
 		harness.Run("scene.new", { { "force", true } });
 		// Marked by hand from the clip's start to its end: the last mark is the first again, so a cycle has five of the four.
 		const auto mark = [](const char* foot, double start) { return nlohmann::json { { "Start", start }, { "Duration", 0.05 }, { "Foot", foot } }; };
@@ -757,6 +929,36 @@ TEST_SUITE("Editor.ClipMovement")
 		CHECK(started["notes"].empty());
 		REQUIRE(started["clips"].size() == 5);
 		CHECK(std::none_of(started["clips"].begin(), started["clips"].end(), [&marked](const nlohmann::json& clip) { return clip["clip"] == marked["asset"]; }));
+		REQUIRE(started["setups"].size() == 2);
+		CHECK(started["setups"][0]["name"] == "Walking");
+		CHECK(started["clips"][0]["clip"] == started["setups"][0]["setup"]);
+	}
+
+	TEST_CASE("animgraph.startLocomotion marks a clip anew that travels while its clip setup leaves the motion out")
+	{
+		// Beside the model, where its steps are measured, and in a file of its own, whose clips store none.
+		const ModelClip gait = CreateRobotGait("Onward", { .Velocity = glm::vec2(0.0f, 2.5f), .Lift = 0.4f, .Travels = true });
+		RobotHarness harness(true, { gait });
+		REQUIRE(FileSystem::WriteBytes(harness.Project / "Assets" / "Animations" / "Onward.gltf", gait.Keys));
+		harness.Context.GetAssetManager()->Scan();
+		LoadAllAssets(*harness.Context.GetAssetManager());
+		harness.Run("scene.new", { { "force", true } });
+		const std::string onward = harness.Run("animation.info", { { "asset", "Animations/Onward.gltf" } })["clips"][0]["asset"].get<std::string>();
+		const nlohmann::json analyzed = harness.Run("clip.analyze", { { "clip", harness.FindClip("Onward") } });
+		INFO(analyzed.dump(1, '\t'));
+		nlohmann::json events = nlohmann::json::array();
+		for (const nlohmann::json& foot : analyzed["feet"])
+			events.push_back({ { "Start", foot["time"] }, { "Duration", 0.05 }, { "Foot", foot["phase"] } });
+		const nlohmann::json tracks = { { { "Name", "Feet" }, { "Kind", "Duration" }, { "Type", "Foot" }, { "Sync", true }, { "Events", events } } };
+		const nlohmann::json still = harness.Run("clip.create", { { "path", "Animations/Still.stclip" }, { "source", onward }, { "tracks", tracks }, { "rootMotion", false } });
+		const nlohmann::json anew = harness.Start({ { "walk", onward }, { "run", nullptr } });
+		CHECK(anew["clips"][0]["clip"] != still["asset"]);
+		REQUIRE(anew["setups"].size() == 1);
+		CHECK(anew["clips"][0]["clip"] == anew["setups"][0]["setup"]);
+		harness.Run("edit.undo");
+		// One that differs only in that is used.
+		const nlohmann::json moves = harness.Run("clip.create", { { "path", "Animations/Moves.stclip" }, { "source", onward }, { "tracks", tracks }, { "rootMotion", true } });
+		CHECK(harness.Start({ { "walk", onward }, { "run", nullptr } })["clips"][0]["clip"] == moves["asset"]);
 	}
 
 	TEST_CASE("animgraph.startLocomotion refuses what cannot walk and leaves nothing behind")
@@ -764,6 +966,16 @@ TEST_SUITE("Editor.ClipMovement")
 		RobotHarness harness; // Its own steps are StrafeLeft, StrafeRight, Back, Stride and Creep
 		harness.Run("scene.new", { { "force", true } });
 		const nlohmann::json files = harness.Run("asset.list");
+		// The project's trash: what a failed start would leave there.
+		const auto countTrash = [&harness]()
+		{
+			std::error_code error;
+			const std::filesystem::path trash = harness.Context.GetProject()->GetIntermediateDirectory() / "Trash";
+			return std::distance(std::filesystem::directory_iterator(trash, error), std::filesystem::directory_iterator());
+		};
+		const auto trashed = countTrash();
+		const nlohmann::json document = harness.GetDocument();
+		const nlohmann::json floor = harness.Run("entity.create", { { "name", "Floor" } })["id"];
 		const size_t steps = harness.Context.GetUndoStack().GetHistory().size();
 		const auto refuse = [&](nlohmann::json parameters)
 		{
@@ -775,15 +987,47 @@ TEST_SUITE("Editor.ClipMovement")
 		};
 		CHECK(refuse({ { "walk", nullptr }, { "run", nullptr } }) == "Choose the clip the character walks with");
 		CHECK(refuse({ { "walk", "Back" } }).find("The feet of 'Back' step back, not forward") != std::string::npos);
-		CHECK(refuse({ { "walk", "StrafeLeft" } }).find("faces the wrong way") != std::string::npos);
+		CHECK(refuse({ { "walk", "StrafeLeft" } }) == "The feet of 'StrafeLeft' step left, not forward: choose another clip"); // Running steps ahead
+		CHECK(refuse({ { "walk", "StrafeLeft" }, { "run", nullptr } }).find("faces the wrong way") != std::string::npos);
 		CHECK(refuse({ { "walk", "Moonwalk" } }).find("Parameter 'walk': 'Moonwalk' is no clip of the model") != std::string::npos);
 		CHECK(refuse({ { "others", { "Moonwalk" } } }).find("Parameter 'others'") != std::string::npos);
 		CHECK(refuse({ { "walk", "Walking" }, { "run", "Walking" } }).find("chosen twice") != std::string::npos);
 		CHECK(refuse({ { "others", { "Wave", "Wave" } } }).find("chosen twice") != std::string::npos);
 		CHECK(refuse({ { "controller", c_RobotGraph } }).find("The graph has nodes already") != std::string::npos);
 		CHECK_FALSE(refuse({ { "model", c_RobotGraph } }).empty());
+		CHECK(refuse({ { "model", "Models/Platformer/barrel.glb" } }).find("has no skeleton: only a model with an armature can be animated") != std::string::npos);
 		CHECK(refuse({ { "walk", 3 } }).find("walk") != std::string::npos);
+		CHECK(refuse({ { "model", "Models/Robot/RobotExpressive.glb" }, { "entity", floor } }).find("no entity of the edited scene with an Animator") != std::string::npos);
+
+		// Speeds and sizes.
+		CHECK(refuse({ { "speeds", { { "walk", 5.0 }, { "run", 6.0 } } } }).find("The run goes at 6.00 m/s and the walk at 5.00") != std::string::npos);
+		CHECK(refuse({ { "speeds", { { "walk", 0 } } } }).find("Parameter 'speeds': 'walk'") != std::string::npos);
+		CHECK(refuse({ { "speeds", { { "walk", "fast" } } } }).find("Parameter 'speeds': 'walk'") != std::string::npos);
+		CHECK(refuse({ { "speeds", { { "walk", 101.0 } } } }).find("between 0.05 and 100") != std::string::npos);
+		CHECK(refuse({ { "speeds", { { "idle", 1.0 } } } }).find("not 'idle'") != std::string::npos);
+		CHECK(refuse({ { "back", nullptr }, { "speeds", { { "back", 1.0 } } } }).find("There is a speed for 'back', but no clip") != std::string::npos);
+		CHECK(refuse({ { "speeds", 3.0 } }).find("speeds") != std::string::npos);
+		CHECK(refuse({ { "scale", 0 } }).find("'scale' must be a number more than 0") != std::string::npos);
+
+		// A place no graph can be made at, before anything else is.
+		const auto refusePath = [&](const std::string& path)
+		{
+			const EditorCommandResult result = harness.Try("animgraph.startLocomotion", { { "model", "Models/Robot/RobotExpressive.glb" }, { "path", path } });
+			CHECK_FALSE_MESSAGE(result.Success, path);
+			CHECK(result.ErrorKind == EditorCommandError::InvalidParameters);
+			return result.Error;
+		};
+		CHECK(refusePath(c_RobotGraph).find("already exists") != std::string::npos);
+		CHECK(refusePath("../Hero.stanimator").find("outside the asset directory") != std::string::npos);
+		CHECK(refusePath("New/../../Hero.stanimator").find("outside the asset directory") != std::string::npos);
+		CHECK(refusePath("New/Hero.stprefab").find("it has to end in .stanimator") != std::string::npos);
+		CHECK(refusePath("New/Hero").find("it has to end in .stanimator") != std::string::npos);
+		CHECK(refuse({ { "controller", c_RobotGraph }, { "path", "New/Hero.stanimator" } }).find("not both") != std::string::npos);
+		CHECK_FALSE(FileSystem::Exists(harness.Project / "Assets" / "New"));
+		CHECK(harness.GetDocument() == document);
+
 		CHECK(harness.Run("asset.list") == files);
+		CHECK(countTrash() == trashed);
 		CHECK(harness.Context.GetUndoStack().GetHistory().size() == steps);
 
 		// One that stands still is no walk to measure: it plays at a usual pace, and that is said.
@@ -792,7 +1036,48 @@ TEST_SUITE("Editor.ClipMovement")
 		INFO(guessed.dump(1, '\t'));
 		REQUIRE(guessed["notes"].size() >= 2);
 		CHECK(guessed["notes"][0].get<std::string>().find("The steps of 'Dance' cannot be measured (A foot never lifts)") != std::string::npos);
-		CHECK(std::any_of(guessed["notes"].begin(), guessed["notes"].end(), [](const nlohmann::json& note) { return note.get<std::string>().find("walks on the spot while it stands") != std::string::npos; }));
+		CHECK(HasNote(guessed["notes"], "walks on the spot while it stands"));
+		// The older sample's player always turns to where it walks.
+		CHECK(guessed["script"].get<std::string>().find("never show: it has to move without turning") != std::string::npos);
 		CHECK(guessed["compiles"] == true);
+
+		CHECK(refuse({ { "scale", 2.0 }, { "entity", harness.AddRobot("Robot") } }).find("has a size of its own") != std::string::npos);
+		harness.Run("edit.undo");
+		// Told a speed it plays there as it was made.
+		const nlohmann::json told = harness.Start({ { "walk", "Dance" }, { "run", nullptr }, { "left", nullptr }, { "scale", 0.5 }, { "speeds", { { "walk", 2.0 } } } });
+		CHECK(HasNote(told["notes"], "it plays ahead at 2.00 m a second as it was made"));
+		CHECK(GetStarted(told)["walk"] == glm::vec2(0.0f, 2.0f));
+		CHECK(told["clips"][0]["playingSpeed"].get<float>() == doctest::Approx(1.0f).epsilon(0.01));
+
+		harness.Run("play.start", { { "build", false } });
+		CHECK(refuse(nlohmann::json::object()).find("The game is running") != std::string::npos);
+		harness.Run("play.stop");
+	}
+
+	TEST_CASE("A start that fails after its clip setups were made takes them back")
+	{
+		RobotHarness harness(true, {}, true);
+		harness.Run("scene.new", { { "force", true } });
+		harness.Run("animgraph.create", { { "path", "Animations/Gone.stanimator" } });
+		const nlohmann::json empty = harness.GetDocument("Animations/Gone.stanimator"); // It is loaded
+		CHECK(empty["Graph"].value("Nodes", nlohmann::json::array()).empty());
+		const auto listSetups = [&]() { return harness.Run("asset.list", { { "type", "AnimationClipSetup" } }); };
+		const nlohmann::json setups = listSetups();
+		const size_t steps = harness.Context.GetUndoStack().GetHistory().size();
+		// Its file goes away behind the editor's back, which shows when it is written.
+		const std::filesystem::path file = harness.Project / "Assets" / "Animations" / "Gone.stanimator";
+		const std::optional<std::string> text = FileSystem::ReadText(file);
+		REQUIRE(text);
+		REQUIRE(FileSystem::Remove(file));
+		const EditorCommandResult failed = harness.Try("animgraph.startLocomotion", { { "model", c_RobotModel }, { "controller", "Animations/Gone.stanimator" } });
+		CHECK_FALSE(failed.Success);
+		CHECK(failed.Error.find("Gone.stanimator") != std::string::npos);
+		CHECK(listSetups() == setups);
+		CHECK_FALSE(FileSystem::Exists(harness.Project / "Assets" / "Animations" / "Walking.Gone.stclip"));
+		CHECK_FALSE(FileSystem::Exists(harness.Project / "Assets" / "Animations" / "Walking.Gone.stclip.meta"));
+		CHECK(harness.Context.GetUndoStack().GetHistory().size() == steps);
+		// With the file back the same start makes them.
+		REQUIRE(FileSystem::WriteText(file, *text));
+		CHECK(harness.Start({ { "controller", "Animations/Gone.stanimator" } })["setups"].size() == 2);
 	}
 }
