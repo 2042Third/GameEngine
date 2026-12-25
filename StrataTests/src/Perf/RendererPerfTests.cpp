@@ -1802,9 +1802,9 @@ TEST_SUITE("PerfGPU.Renderer")
 		Perf::ScopedApplicationJobSystem jobs;
 		SceneTestAssets assets;
 
-		// Render100kCubes' scene on a floor mirror as large as the grid, just under the cubes: the mirrored view, 1920x1080, sees
-		// every cube from below, so nothing of it can be left out by the plane's rectangle or by distance. The cost is the frame's
-		// with the mirror less the frame's without.
+		// Render100kCubes' scene on a floor mirror as large as the grid, just under the cubes: the mirrored view, 1920x1080, draws
+		// every cube from below (the smallest is 1.7 of its pixels high, over the least it draws), so nothing of it can be left out by
+		// the plane's rectangle or by distance. The cost is the frame's with the mirror less the frame's without.
 		constexpr size_t c_Count = 100'000;
 		const float extent = static_cast<float>(std::ceil(std::sqrt(static_cast<double>(c_Count)))) * Perf::c_GridSpacing;
 		Scene scene("MirroredCubes");
@@ -1824,22 +1824,36 @@ TEST_SUITE("PerfGPU.Renderer")
 		for (SceneRenderer* renderer : { &without, &with })
 			renderer->SetViewportSize(3840, 2160);
 
+		const SceneCamera view = GridView(c_Count);
+		// The mirror's renderer and its pipelines are made beside the first frames.
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		do
+		{
+			Perf::MeasureFrames(gpu, 0, 1, [&] { REQUIRE(with.Render(scene, view)); });
+		} while ((!with.ArePlanarReflectionsReady() || with.GetStats().PlanarReflections == 0) && std::chrono::steady_clock::now() < deadline);
+		REQUIRE(with.GetStats().PlanarReflections == 1);
+		CHECK(with.GetPlanarReflections().front().Size == glm::uvec2(1920, 1080));
+
 		const std::string key = "PerfGPU.Renderer.PlanarReflection100kHigh4K";
 		std::vector<std::string> keys = { key };
 		if (Perf::MeasuresGPU())
 			keys.push_back(key + "GPU");
 		Perf::CheckBudgetsConfirmed(keys, [&]
 		{
-			const Perf::FrameMeasurement base = MeasureRender(gpu, without, scene, GridView(c_Count), key + " without");
-			const Perf::FrameMeasurement mirrored = MeasureRender(gpu, with, scene, GridView(c_Count), key + " with");
+			const Perf::FrameCostDifference difference = Perf::MeasureDifference(gpu, [&] { REQUIRE(without.Render(scene, view)); },
+				[&] { REQUIRE(with.Render(scene, view)); });
 			CHECK(GetDrawnCounts(without).Instances == c_Count);
-			REQUIRE(with.GetStats().PlanarReflections == 1);
-			CHECK(with.GetPlanarReflections().front().Size == glm::uvec2(1920, 1080));
-			Perf::MetricValues values { { key, std::max(mirrored.CPU.MedianMs - base.CPU.MedianMs, 0.0) } };
+			SceneRenderer* mirrored = with.FindPlanarRenderer(mirror.GetHandle());
+			REQUIRE(mirrored);
+			CHECK(GetDrawnCounts(*mirrored).Instances == c_Count);
+			Perf::MetricValues values { { key, difference.CPUMs } };
 			if (keys.size() > 1)
-				values.emplace(key + "GPU", std::max(Perf::MeasureGPU(mirrored) - Perf::MeasureGPU(base), 0.0));
+				values.emplace(key + "GPU", difference.GPUMs);
 			for (const auto& [name, value] : values)
+			{
 				MESSAGE(name, ": ", value, " ms");
+				CHECK(value > 0.0);
+			}
 			return values;
 		});
 		CHECK(gpu.GetNewErrorCount() == 0);
