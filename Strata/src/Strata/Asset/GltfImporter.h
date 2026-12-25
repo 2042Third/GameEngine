@@ -93,7 +93,8 @@ namespace Strata
 		// 16: clips beside the model (".stkeys"); cubic rotation keys on one side of the sphere.
 		// 18: clips beside the model start at 0 and know what their feet do (cooked clips version 2).
 		// 19: the record names the Blender file of the clips beside the model, and whether the model has bones.
-		// 20: parts keep their numbers when the file lists them in another order (the record has their names); the record notes the rest pose.
+		// 20: parts keep their numbers when the file lists them in another order (the record has their names); the record notes the rest pose,
+		// and warns of stray meshes and clips Blender cut (all three came with 0.11.0).
 		uint32_t GetVersion() const override { return 20; }
 		bool KeepsPartNumbers() const override { return true; }
 		bool ReadsExternalFiles() const override { return true; }

@@ -2073,6 +2073,15 @@ registration (and the tests'), and any a module registers. They hold for every p
   noted pose stays the old one until it is back or the import of the unchanged file is asked for again
   (`ImportContext::SameFileRequested`: Reimport and `asset.reimport`, never an import that only replaces one that was
   asked for). Without clips to compare, only a file by Blender in the place of another program's warns.
+- **What a new scene of Blender does to a character** (`Asset.CharacterFile`), warnings only:
+  - `Asset/ResampledClipCheck`: Blender keys clips on its scene's whole frames and drops the rest, so clips of 30 frames a second
+    exported from a scene of 24 end 0 to 0.8 of a frame early. Told by the loops of a file by Blender alone, without the original:
+    at least two miss 0.1 to 0.9 of the frame's motion that would close them (rotations, half the gap at most left unexplained),
+    they are at least half of the loops that do not close, and none closes at a length a cut would have spoiled (any but a
+    multiple of 4 frames of 24). Measured on the audit's knight of 78 clips: the original is not told, the same file through
+    Blender 4.5 and 5.3 is.
+  - `GltfImporter`'s `CheckStrayMeshes`: at most three meshes at the top of a file with a skinned mesh, which no skin, joint or
+    animation reaches (the start scene's cube).
 - **Clips beside a model** (`Asset/ModelClipFiles.h`, `GltfImporter`): `<model file>.stkeys` holds what was made for a
   model outside its own file: keys from Blender (a small `.glb` per clip), mirrored clips, names given in Strata, and which
   versions were removed. It cannot be made again from the model, so it is committed with it. A clip has three names: `Key`

@@ -77,7 +77,7 @@ set(STRATA_TESTS_OF_PHYSICS "src/Physics/" "src/Perf/PhysicsPerfTests.cpp" "src/
 	"src/Scripting/ScriptCollisionTests.cpp" "src/Scripting/ScriptJointTests.cpp" "src/Navigation/NavigationAgentTests.cpp")
 set(STRATA_TESTS_OF_AUDIO "src/Audio/" "src/Core/ApplicationAudioTests.cpp" "src/Scripting/ScriptAudioTests.cpp")
 set(STRATA_TESTS_OF_ANIMATION "src/Animation/" "src/Asset/GltfSkinImportTests.cpp" "src/Asset/ModelClipImportTests.cpp"
-	"src/Asset/RestPoseCheckTests.cpp" "src/Perf/AnimationPerfTests.cpp" "src/Renderer/GPUAnimationTests.cpp" "src/Renderer/RenderSceneSkinTests.cpp"
+	"src/Asset/RestPoseCheckTests.cpp" "src/Asset/CharacterFileTests.cpp" "src/Perf/AnimationPerfTests.cpp" "src/Renderer/GPUAnimationTests.cpp" "src/Renderer/RenderSceneSkinTests.cpp"
 	"src/Scripting/ScriptAnimationTests.cpp")
 set(STRATA_TESTS_OF_VFX "src/VFX/" "src/Scripting/ScriptEffectsTests.cpp")
 set(STRATA_TESTS_OF_NAVIGATION "src/Navigation/" "src/Perf/NavigationPerfTests.cpp" "src/Scripting/ScriptNavigationTests.cpp")
