@@ -7,6 +7,8 @@
 // A door on a physics hinge, on the door's body (a dynamic RigidBody whose child holds the HingeJoint). The hinge's spring
 // pulls it to its target: Use (the player's Interact) moves the target between shut (0) and OpenAngle, so the door swings
 // and the player can still push it or block it. A locked door's limits hold it shut; Lock waits until it is shut.
+// The Nav Door beside it tells navigation agents (enemies) whether they fit through: they go round a shut door or wait in
+// front of it. One that may open doors calls Use on the door it waits at (NavAgent::GetDoor).
 class Door : public Strata::Script
 {
 public:
@@ -35,5 +37,8 @@ public:
 private:
 	void FindHinge();
 	void ApplyLimits();
+	void ReadNavigation();
+	void UpdateNavigation();
 	Strata::Entity m_HingeEntity;
+	bool m_Passable = false; // What the Nav Door's Open says
 };
