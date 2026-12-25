@@ -4203,7 +4203,7 @@ side: [Manual/Navigation.md](Manual/Navigation.md).
   `EditorNavMesh::c_OverlayDistance` (150 m, at most 300,000 vertices) from geometry made once per asset object
   (`NavMeshDebugGeometry`) through `DebugDraw`'s blended triangles, doorways in the theme's error color while they are shut
   and in its success color while they are open; a door's box is a collider gizmo in the colors of the shades `Shut` (crossed
-  out) and `Open`. `navigation.findPath` answers the `door` in the way. What the mesh makes of a Nav Door is one
+  out) and `Open`, drawn through the door and its frame (`PassageHiddenAlpha`). `navigation.findPath` answers the `door` in the way. What the mesh makes of a Nav Door is one
   `NavDoorState` (`DescribeNavDoor`, `Editor/EditorNavDoors.h`), the same in the door's Inspector (`Inspector.NavDoor.Status`, with
   Bake where a bake is all it takes), in `navigation.status` (`state`, `message`; the surface's `doorsChanged`) and in the bake's
   warnings (`DescribeBakedDoors`: one reason for each door): a new reason goes there. `component.add` fits a new Nav Door's box to
@@ -4212,7 +4212,7 @@ side: [Manual/Navigation.md](Manual/Navigation.md).
 - **Tests.** `Navigation.*` (build, asset and its sweep, queries, doors, overlay, agents), `Editor.Navigation`,
   `Editor.UI.Navigation`, `GPU.Navigation.Overlay`, `Scripting.Navigation`, `Perf.Navigation` (`Crowd256`: the median
   step while 256 agents cross at the center; `Crowd256Repath`: the step in which all of them get new destinations;
-  `Crowd256Doors`: the longest step while doors shut and open among them); `NavigationTestUtils.h`
+  `Crowd256Doors`: the steps, at their 95th percentile, after doors shut and opened among them); `NavigationTestUtils.h`
   bakes the walled test level (a floor, a wall with a doorway, an island; `BakeNavDoorLevel` with a door in it) and packs it.
   The kit's door is tried with an agent on both sides of it in `StrataEditor.FirstPerson`, opening and closing. The feature project's mesh is baked
   from its scene and checked against a fresh bake (`FeatureTest`): when the feature scene's static colliders change, run

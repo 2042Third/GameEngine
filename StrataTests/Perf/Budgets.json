@@ -132,6 +132,7 @@
 	"Perf.Physics.Characters1000Step": { "Measured": 0.8108, "Budget": 1.2, "Unit": "ms", "Target": 0.70 },
 	"Perf.Navigation.Crowd256": { "Measured": 0.5323, "Budget": 0.7984, "Unit": "ms" },
 	"Perf.Navigation.Crowd256Repath": { "Measured": 0.7639, "Budget": 1.145, "Unit": "ms" },
+	"Perf.Navigation.Crowd256Doors": { "Unit": "ms", "Provisional": true },
 	"PerfGPU.Editor.ImportSettings4kMaxFrame": { "Measured": 3.866, "Budget": 5.799, "Unit": "ms" },
 	"PerfGPU.Editor.ImportSettings4kMaxFrame10kCubes": { "Measured": 1.725, "Budget": 2.587, "Unit": "ms" },
 	"PerfGPU.Editor.ContentBrowser10kThumbnailsP95": { "Measured": 0.0397, "Budget": 0.057, "Unit": "ms" },
