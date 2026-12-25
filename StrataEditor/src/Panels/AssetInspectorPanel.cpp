@@ -463,6 +463,7 @@ namespace Strata
 					if (!result.Success)
 						ST_ERROR("Reimport: {}", result.Error);
 				}, CommandOrigin { CommandSource::UI });
+				m_Apply->Settings = context.GetAssetManager()->GetImportSettings(metadata.Handle);
 			}
 		}
 		if (any)
@@ -478,10 +479,10 @@ namespace Strata
 		// The draft follows the asset's settings where it has no edits of its own (an undo, an agent's change); an applied draft
 		// becomes the settings.
 		const nlohmann::json current = assets.GetImportSettings(metadata.Handle);
-		if (m_Draft.Asset != metadata.Handle || (m_Draft.Edited == m_Draft.Saved && m_Draft.Saved != current))
+		const bool otherAsset = m_Draft.Asset != metadata.Handle;
+		if (otherAsset || (m_Draft.Edited == m_Draft.Saved && m_Draft.Saved != current))
 		{
 			m_Draft = ImportDraft { metadata.Handle, current, current };
-			m_Apply->Error.clear();
 		}
 		else if (m_Draft.Saved != current)
 		{
@@ -495,6 +496,9 @@ namespace Strata
 			m_Draft.Edited = std::move(edited);
 			m_Draft.Saved = current;
 		}
+		// Why an import failed is told for as long as the asset has the settings it failed with: an undo repairs it.
+		if (otherAsset || (!m_Apply->Running && m_Apply->Settings != current))
+			m_Apply->Error.clear();
 
 		if (!UI::SectionHeader("AssetInspector.ImportSettings", (std::string(Icons::Settings2) + "  Import Settings").c_str()))
 			return;
@@ -556,6 +560,7 @@ namespace Strata
 			ImGui::TextUnformatted(m_Apply->Error.c_str());
 			ImGui::PopTextWrapPos();
 			ImGui::PopStyleColor();
+			UI::ItemProbe::Record("AssetInspector.ApplyError", true, 0, m_Apply->Error);
 		}
 		else if (edited)
 		{
@@ -594,6 +599,8 @@ namespace Strata
 				if (!result.Success)
 					ST_ERROR("Import settings: {}", result.Error);
 			}, CommandOrigin { CommandSource::UI });
+			// The command has written the settings by now; their import goes on.
+			m_Apply->Settings = assets.GetImportSettings(metadata.Handle);
 		}
 		ImGui::Spacing();
 	}
@@ -1281,6 +1288,7 @@ namespace Strata
 				if (!result.Success)
 					ST_ERROR("Import Scale: {}", result.Error);
 			}, CommandOrigin { CommandSource::UI });
+			m_Apply->Settings = assets.GetImportSettings(metadata.Handle);
 		}
 		// Why it failed, under the button that failed (the log has it too).
 		if (!m_Apply->Running && !m_Apply->Error.empty())

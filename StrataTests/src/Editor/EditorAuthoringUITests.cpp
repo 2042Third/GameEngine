@@ -3096,6 +3096,47 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Apply")->Enabled);
 	}
 
+	TEST_CASE("The Asset tab says why an import failed until its settings change, also while another setting is edited")
+	{
+		AuthoringEditor editor({}, WithFeatureProject("EditorAuthoringImportError"));
+		EditorAssetManager* assets = editor.Context().GetAssetManager();
+		REQUIRE(assets);
+		const AssetHandle texture = assets->FindAssetByPath("Textures/Checker.png");
+		REQUIRE(texture.IsValid());
+		REQUIRE(editor.Context().SetInspectedAsset(texture));
+		editor.Frames(2);
+		auto finishImport = [&]()
+		{
+			REQUIRE(editor.FramesUntil([&]() { return !assets->IsImportPending(texture) && editor.Layer->GetCommandRunner().GetPendingCount() == 0; }));
+			UI::ItemProbe::Clear();
+			editor.Frames(2);
+		};
+
+		// The file is damaged when the setting is applied, and whole again when the setting is taken back.
+		const std::filesystem::path file = assets->GetAssetDirectory() / "Textures" / "Checker.png";
+		const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(file);
+		REQUIRE(bytes);
+		REQUIRE(FileSystem::WriteBytes(file, std::vector<uint8_t> { 'n', 'o' }));
+		REQUIRE(editor.Click("AssetInspector.Import.GenerateMips"));
+		REQUIRE(editor.Click("AssetInspector.Apply"));
+		finishImport();
+		REQUIRE(UI::ItemProbe::Find("AssetInspector.ApplyError").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.ApplyError")->Text.empty());
+
+		// Editing another setting does not make the import any better.
+		REQUIRE(editor.Click("AssetInspector.Import.FlipVertically"));
+		UI::ItemProbe::Clear();
+		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("AssetInspector.ApplyError").has_value());
+
+		REQUIRE(FileSystem::WriteBytes(file, *bytes));
+		editor.Run("edit.undo");
+		finishImport();
+		CHECK(assets->GetImportInfo(texture).Error.empty());
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.ApplyError").has_value());
+		CHECK(UI::ItemProbe::Find("AssetInspector.Apply")->Enabled); // The other edit waits, as before
+	}
+
 	TEST_CASE("Apply sends only the changed settings: a setting the importer does not describe stays in the .meta")
 	{
 		// A .meta written by another engine version, holding a setting this importer does not know.
