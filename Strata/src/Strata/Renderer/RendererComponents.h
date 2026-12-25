@@ -245,6 +245,29 @@ namespace Strata
 		glm::vec3 GetBoxSize() const { return glm::max(Size, glm::vec3(c_MinSize)); }
 	};
 
+	// A flat mirror: a rectangle of Size meters (times the entity's scale) centered on the entity, facing its +Y axis (the green
+	// axis), whose surfaces reflect the whole scene, drawn once more from the mirrored camera: polished walls, still water, wet
+	// floors. It is no surface itself: the opaque surfaces that lie in the rectangle within Thickness of it take its picture, by
+	// their own material. Each plane in view costs a view of the scene, so a renderer draws the few that matter most
+	// (SceneRendererSpecification::MaxPlanarReflections, PlanarReflectionOrder; DeveloperGuide "Planar reflections").
+	struct PlanarReflectionComponent
+	{
+		glm::vec2 Size = { 10.0f, 10.0f }; // Meters along the entity's X and Z
+		float Thickness = 0.05f;           // Meters from the plane within which surfaces take the reflection
+		float BlendDistance = 0.25f;       // Meters inside the rectangle's edges over which it fades out (0: a framed mirror)
+		float Resolution = 1.0f;           // Multiplies the renderer's PlanarReflectionScale (the picture never exceeds the view)
+		float MaxRoughness = 0.5f;         // Rougher surfaces keep the reflection they have without it
+		float Distortion = 1.0f;           // How much of the surfaces' normal maps bends it
+		float MaxDistance = 100.0f;        // Meters from the camera where it has faded out, over the last fifth (its cost ends there)
+		bool DrawEffects = true;           // Particle effects show in it
+		int32_t Priority = 0;              // Higher wins when more planes are in view than the renderer draws
+
+		static constexpr float c_MinSize = 0.01f;
+		static constexpr float c_MinResolution = 0.25f;
+		static constexpr float c_MaxResolution = 2.0f;
+		static constexpr int32_t c_PriorityRange = 1000;
+	};
+
 	// The tone curve of PostProcessComponent. The values are script and file API: they never change; new curves are appended.
 	enum class TonemapOperator : uint8_t
 	{

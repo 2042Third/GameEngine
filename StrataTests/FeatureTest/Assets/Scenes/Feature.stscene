@@ -7234,6 +7234,46 @@
 			},
 			{
 				"Components": {
+					"Name": {
+						"Name": "Feature Mirror"
+					},
+					"PlanarReflection": {
+						"BlendDistance": 0.1,
+						"Distortion": 0.5,
+						"DrawEffects": false,
+						"MaxDistance": 40,
+						"MaxRoughness": 0.35,
+						"Priority": 2,
+						"Resolution": 0.75,
+						"Size": [
+							3,
+							2
+						],
+						"Thickness": 0.02
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							-4,
+							0.01,
+							7
+						]
+					}
+				},
+				"ID": "F7E00000000B1A11"
+			},
+			{
+				"Components": {
 					"Decal": {
 						"AffectsColor": false,
 						"AffectsEmission": false,

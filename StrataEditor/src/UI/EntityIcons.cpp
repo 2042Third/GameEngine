@@ -63,6 +63,7 @@ namespace Strata::UI
 			{ "SkyLight", Icons::CloudSun },
 			{ "PostProcess", Icons::Aperture },
 			{ "Decal", Icons::Sticker },
+			{ "PlanarReflection", Icons::MirrorRectangular },
 			{ "Text", Icons::Type },
 			{ "RigidBody", Icons::Weight },
 			{ "BoxCollider", Icons::Cuboid },
@@ -128,6 +129,8 @@ namespace Strata::UI
 			return Icons::Aperture;
 		if (registry.all_of<DecalComponent>(entity))
 			return Icons::Sticker;
+		if (registry.all_of<PlanarReflectionComponent>(entity))
+			return Icons::MirrorRectangular;
 		// An effect with a mesh (a torch, a brazier) still reads as its effect.
 		if (registry.all_of<ParticleSystemComponent>(entity))
 			return Icons::Flame;
