@@ -568,6 +568,41 @@ TEST_SUITE("Editor.UI.AnimationGraph.StartLocomotion")
 		CHECK(ProbeText("StartLocomotion.Play") == "Play it on Player in the scene, in place of the graph Robot: Unchecked");
 	}
 
+	TEST_CASE("Make It Walk is offered where a character without a graph is found: under its Animator and in the model's menu, not while playing")
+	{
+		WalkEditor walk;
+		HarnessEditor& editor = walk.Editor;
+		const Entity robot = walk.AddRobot("Player");
+		editor.Context().Select(robot.GetUUID());
+		editor.Layer->GetPanels().Focus(EditorPanels::c_Inspector);
+		REQUIRE(editor.FramesUntil([]() { return IsDrawn("Inspector.Animator.MakeItWalk"); }));
+		editor.Frames(3);
+		REQUIRE(editor.Click("Inspector.Animator.MakeItWalk"));
+		walk.AwaitForm();
+		CHECK(ProbeText("StartLocomotion.Play") == "Play it on Player in the scene: Checked");
+		REQUIRE(editor.Click("StartLocomotion.Create"));
+		editor.Frames(3);
+		CHECK(robot.GetComponent<AnimatorComponent>().Controller.IsValid());
+		// It has one now.
+		editor.Layer->GetPanels().Focus(EditorPanels::c_Inspector);
+		REQUIRE(editor.FramesUntil([]() { return IsDrawn("Inspector.Animator.Controller"); }));
+		CHECK_FALSE(IsDrawn("Inspector.Animator.MakeItWalk"));
+
+		// The model's menu, in its tab.
+		walk.ShowRobot();
+		REQUIRE(editor.Click("AssetInspector.MoreAnimation"));
+		REQUIRE(editor.FramesUntil([]() { return IsDrawn("AssetInspector.Menu.MakeItWalk"); }));
+		editor.Frames(2);
+		REQUIRE(editor.Click("AssetInspector.Menu.MakeItWalk"));
+		walk.AwaitForm();
+		walk.Press(ImGuiKey_Escape);
+
+		editor.Run("play.start", { { "build", false } });
+		walk.ShowRobot();
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.MakeItWalk")->Enabled);
+		editor.Run("play.stop");
+	}
+
 	TEST_CASE("An empty graph is filled from its model's clips by the button over its canvas")
 	{
 		WalkEditor walk;

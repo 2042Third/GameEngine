@@ -335,7 +335,15 @@ TEST_SUITE("Editor.UI.AnimationGraph.Movement")
 		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("UseForMovement.Result").has_value(); }));
 		CHECK(ProbeText("UseForMovement.Result").find("No character in the scene") != std::string::npos);
 		CHECK_FALSE(UI::ItemProbe::Find("UseForMovement.ShowGraph").has_value());
+		// It leads on to the first graph of the clip's model.
+		CHECK(ProbeText("UseForMovement.Result").find("Make It Walk makes the first one from this model's clips") != std::string::npos);
+		REQUIRE(editor.Click("UseForMovement.MakeItWalk"));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("StartLocomotion.Create").has_value(); }));
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("UseForMovement.Result").has_value());
+		CHECK(ProbeText("StartLocomotion.Play") == "Add RobotExpressive to the scene and play it there: Checked");
 		ClosePopup(editor);
+		CHECK_FALSE(UI::ItemProbe::Find("StartLocomotion.Create").has_value());
 
 		// A clip that cannot move anything: the reason stands in the tab and the button takes no click.
 		Inspect(editor, "Unfinished");

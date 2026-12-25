@@ -145,6 +145,8 @@ namespace Strata
 			const PropertyEditResult& result, std::string* outError);
 		void DrawMaterialSection(EditorPanelContext& panelContext, std::span<const Entity> entities);
 		// While the scene plays: what the entity's animator plays (state, time, blending) and its parameters, read-only.
+		// Under an Animator without a controller: Make It Walk, when its skeleton's model came with clips.
+		void DrawAnimatorStart(EditorPanelContext& panelContext, Entity entity);
 		// Edit mode: what animated characters show while the scene does not play (the editor's edit pose).
 		void DrawAnimatorEditPose(EditorContext& context, const EditorCommandRegistry& commands);
 		void DrawAnimatorState(EditorContext& context, Entity entity);
@@ -249,6 +251,15 @@ namespace Strata
 		MaterialEditor m_MaterialEditor;
 		// The Dimensions and Anchor rows under the Transform.
 		TransformDimensions m_Dimensions;
+		// The model whose clips the shown Animator's first graph would be made from (null: none), looked up again when its
+		// skeleton or the project's assets change.
+		struct AnimatorStart
+		{
+			AssetHandle Skeleton = UUID::Null();
+			uint64_t ChangeVersion = 0;
+			AssetHandle Model = UUID::Null();
+		};
+		AnimatorStart m_AnimatorStart;
 		// The rotation of several entities being edited, until the widget reports the edit finished.
 		std::optional<RotationAnglesEdit> m_RotationEdit;
 		struct PendingCommand
