@@ -7,11 +7,13 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Strata::Tests
@@ -23,9 +25,45 @@ namespace Strata::Tests
 		bool Twisted = false;  // Helper joints in the thighs and the shins, and between the hips and the thighs
 		float Apart = 0.1f;    // From the middle to each foot
 		float Crouch = 0.0f;   // How much deeper the hips are while it walks
+		float HeelKick = 0.0f; // Radians the swinging foot points down behind it. Above 0 the feet roll on their soles, from heel to ball
+		bool Numbered = false; // Its joints are called Bone.000 and so on, and only Find knows them by what they are
 		std::string Left = ".L";
 		std::string Right = ".R";
 	};
+
+	// How far a foot of a walk that rolls on its soles points down (radians), and where its ankle is then from where it is flat.
+	struct FootRoll
+	{
+		float Pitch = 0.0f;
+		glm::vec3 Shift = glm::vec3(0.0f);
+	};
+	inline constexpr float c_AnkleHeight = 0.08f;
+	inline constexpr float c_BallAhead = 0.12f; // Of the ankle
+	inline constexpr float c_HeelBehind = 0.05f;
+	inline FootRoll GetFootRoll(const GaitOptions& gait, float time, bool isLeft, float heelKick)
+	{
+		constexpr float c_Landing = -0.3f;
+		constexpr float c_Leaving = 0.6f;
+		const float phase = time / gait.Duration * static_cast<float>(gait.Strides) - gait.Start - (isLeft ? 0.0f : gait.Apart);
+		const float through = phase - std::floor(phase);
+		const auto ease = [](float from, float to, float share)
+		{
+			const float bounded = std::clamp(share, 0.0f, 1.0f);
+			return from + (to - from) * bounded * bounded * (3.0f - 2.0f * bounded);
+		};
+		FootRoll roll;
+		if (through < gait.Down)
+			roll.Pitch = through < 0.5f * gait.Down ? ease(c_Landing, 0.0f, 4.0f * through / gait.Down) : ease(0.0f, c_Leaving, (through / gait.Down - 0.6f) / 0.4f);
+		else if (const float swing = (through - gait.Down) / (1.0f - gait.Down); swing < 0.3f)
+			roll.Pitch = ease(c_Leaving, heelKick, swing / 0.3f);
+		else
+			roll.Pitch = ease(heelKick, c_Landing, (swing - 0.3f) / 0.7f);
+		// The end it stands on stays where it is.
+		const float pitch = std::min(roll.Pitch, c_Leaving);
+		const float end = pitch > 0.0f ? c_BallAhead : -c_HeelBehind;
+		roll.Shift = glm::vec3(0.0f, c_AnkleHeight * (std::cos(pitch) - 1.0f) + end * std::sin(pitch), end * (1.0f - std::cos(pitch)) + c_AnkleHeight * std::sin(pitch));
+		return roll;
+	}
 
 	// A figure 1.8 units tall with two whole legs, facing +z. Its bones' axes point any way, as exported ones do.
 	struct Person
@@ -55,15 +93,18 @@ namespace Strata::Tests
 				Add("Shin" + side, options.Twisted ? "ThighTwist" + side : "Thigh" + side, { x, 0.5f, 0.04f });
 				if (options.Twisted)
 					Add("ShinTwist" + side, "Shin" + side, { x, 0.29f, 0.02f });
-				Add("Foot" + side, options.Detached ? "Root" : options.Twisted ? "ShinTwist" + side : "Shin" + side, { x, 0.08f, 0 });
-				Add("Toes" + side, "Foot" + side, { x, 0.02f, 0.12f });
+				Add("Foot" + side, options.Detached ? "Root" : options.Twisted ? "ShinTwist" + side : "Shin" + side, { x, c_AnkleHeight, 0 });
+				Add("Toes" + side, "Foot" + side, { x, 0.02f, c_BallAhead });
 				if (options.Detached)
 					Add("Aim" + side, "Root", { x, 0.5f, 0.8f });
 				Add("Arm" + side, "Spine", { left ? 0.2f : -0.2f, 1.45f, 0 });
 				Add("Hand" + side, "Arm" + side, { left ? 0.25f : -0.25f, 0.9f, 0.05f });
 			}
 			std::string error;
-			Rig = Skeleton::Create(Names, Parents, GetLocal(Bind), c_NoJoint, &error);
+			std::vector<std::string> names;
+			for (size_t joint = 0; joint < Names.size(); joint++)
+				names.push_back(GetJointName(joint));
+			Rig = Skeleton::Create(std::move(names), Parents, GetLocal(Bind), c_NoJoint, &error);
 			REQUIRE_MESSAGE(Rig, error);
 		}
 
@@ -73,6 +114,11 @@ namespace Strata::Tests
 			Parents.push_back(parent.empty() ? c_NoJoint : Find(parent));
 			Names.push_back(name);
 			Bind.push_back(glm::translate(glm::mat4(1.0f), position) * glm::mat4_cast(glm::angleAxis(roll, glm::normalize(glm::vec3(0.3f, 1.0f, roll)))));
+		}
+
+		std::string GetJointName(size_t joint) const
+		{
+			return Options.Numbered ? fmt::format("Bone.{:03}", joint) : Names[joint];
 		}
 
 		JointIndex Find(const std::string& name) const
@@ -130,7 +176,8 @@ namespace Strata::Tests
 			for (const bool left : { true, false })
 			{
 				const std::string side = left ? Options.Left : Options.Right;
-				const glm::vec3 target = travel + glm::vec3(left ? Options.Apart : -Options.Apart, 0.08f, 0.0f) + GetGaitOffset(gait, time, left);
+				const FootRoll rolling = Options.HeelKick > 0.0f ? GetFootRoll(gait, time, left, Options.HeelKick) : FootRoll { .Pitch = -0.5f * GetGaitOffset(gait, time, left).z };
+				const glm::vec3 target = travel + glm::vec3(left ? Options.Apart : -Options.Apart, c_AnkleHeight, 0.0f) + GetGaitOffset(gait, time, left) + rolling.Shift;
 				const JointIndex thigh = Find("Thigh" + side);
 				const JointIndex shin = Find("Shin" + side);
 				const JointIndex foot = Find("Foot" + side);
@@ -149,7 +196,7 @@ namespace Strata::Tests
 				const glm::vec3 end = glm::mat3(model[shin]) * (glm::transpose(glm::mat3(Bind[shin])) * bound);
 				turn(shin, knee, TwoBoneIK::RotationBetween(glm::normalize(end), glm::normalize(target - knee)));
 				// The heel lands first and leaves the ground first.
-				const glm::quat roll = glm::angleAxis(-0.5f * GetGaitOffset(gait, time, left).z, glm::vec3(1, 0, 0));
+				const glm::quat roll = glm::angleAxis(rolling.Pitch, glm::vec3(1, 0, 0));
 				shift(foot, target);
 				const glm::quat turned = AnimationMath::Normalize(roll * glm::quat_cast(glm::mat3(Bind[foot])) * glm::conjugate(glm::quat_cast(glm::mat3(model[foot]))));
 				turn(foot, target, turned);
@@ -181,13 +228,22 @@ namespace Strata::Tests
 			std::vector<AnimationChannelData> channels;
 			for (size_t joint = 0; joint < Names.size(); joint++)
 			{
-				channels.push_back(MakeChannel(Names[joint], AnimationPath::Translation, AnimationInterpolation::Linear, times, moves[joint]));
-				channels.push_back(MakeChannel(Names[joint], AnimationPath::Rotation, AnimationInterpolation::Linear, times, turns[joint]));
+				channels.push_back(MakeChannel(GetJointName(joint), AnimationPath::Translation, AnimationInterpolation::Linear, times, moves[joint]));
+				channels.push_back(MakeChannel(GetJointName(joint), AnimationPath::Rotation, AnimationInterpolation::Linear, times, turns[joint]));
 			}
 			std::string error;
 			Ref<AnimationClip> clip = AnimationClip::Create("Walk", std::move(channels), &error);
 			REQUIRE_MESSAGE(clip, error);
 			return clip;
+		}
+
+		// The ends of a foot's sole: the ball and the heel.
+		std::array<glm::vec3, 2> GetSole(const std::vector<glm::mat4>& pose, bool left) const
+		{
+			const JointIndex foot = Find("Foot" + (left ? Options.Left : Options.Right));
+			const glm::mat4 moved = pose[foot] * glm::inverse(Bind[foot]);
+			const float x = Bind[foot][3].x;
+			return { glm::vec3(moved * glm::vec4(x, 0.0f, c_BallAhead, 1.0f)), glm::vec3(moved * glm::vec4(x, 0.0f, -c_HeelBehind, 1.0f)) };
 		}
 
 		std::vector<glm::mat4> PoseClip(const AnimationClip& clip, float time) const

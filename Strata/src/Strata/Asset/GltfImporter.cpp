@@ -2286,13 +2286,25 @@ namespace Strata
 			{
 				if (m_Settings.LeftFoot.empty() && m_Settings.RightFoot.empty())
 					return;
-				const JointIndex left = skeleton.FindJoint(m_Settings.LeftFoot);
-				const JointIndex right = skeleton.FindJoint(m_Settings.RightFoot);
+				// Typed by hand: blanks around a name are not meant, unless a joint has them.
+				const auto find = [&skeleton](const std::string& name)
+				{
+					const size_t first = name.find_first_not_of(' ');
+					const JointIndex exact = skeleton.FindJoint(name);
+					return exact != c_NoJoint || first == std::string::npos ? exact : skeleton.FindJoint(name.substr(first, name.find_last_not_of(' ') - first + 1));
+				};
+				const JointIndex left = find(m_Settings.LeftFoot);
+				const JointIndex right = find(m_Settings.RightFoot);
 				std::string error;
-				if (left == c_NoJoint || right == c_NoJoint)
+				if (m_Settings.LeftFoot.empty() || m_Settings.RightFoot.empty())
+					error = fmt::format("{} is empty, and both have to be named", m_Settings.LeftFoot.empty() ? "Left Foot" : "Right Foot");
+				else if (left == c_NoJoint || right == c_NoJoint)
 					error = fmt::format("the model has no joint '{}'", left == c_NoJoint ? m_Settings.LeftFoot : m_Settings.RightFoot);
 				if (!error.empty() || !skeleton.SetFeet(left, right, &error))
-					Warn(fmt::format("The settings Left Foot and Right Foot are not used ({}): feet are found by their names", error));
+				{
+					Warn(fmt::format("The settings Left Foot and Right Foot are not used ({}): {}", error, ClipAnalysis(skeleton).HasFeet() ? "the feet are found by the joints' names"
+						: "and no joint is called foot or ankle, so the model's clips have no steps"));
+				}
 			}
 
 			// Stores in the clips what their feet do (ClipAnalysis), so that they keep step with others. The model's own only with Clip

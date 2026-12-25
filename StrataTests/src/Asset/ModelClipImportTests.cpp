@@ -650,12 +650,23 @@ TEST_SUITE("Asset.ModelClips")
 		project.Manager->WaitForImports();
 		project.Settle();
 		CHECK(project.HasWarning("the model has no joint 'Ankle'"));
+		// An arm has no feet by its names either, which is said in place of a promise.
+		CHECK(project.HasWarning("no joint is called foot or ankle"));
 		CHECK(getFeet()[0] == c_NoJoint);
 		// Two joints of one chain are no two feet.
 		project.QueueRefresh({ { "LeftFoot", "Elbow" }, { "RightFoot", "Shoulder" } });
 		project.Manager->WaitForImports();
 		project.Settle();
 		CHECK(project.HasWarning("hangs from the other one"));
+		// The blanks around a typed name are not part of it.
+		project.QueueRefresh({ { "LeftFoot", " Elbow " }, { "RightFoot", "Shoulder " } });
+		project.Manager->WaitForImports();
+		project.Settle();
+		CHECK(project.HasWarning("hangs from the other one"));
+		project.QueueRefresh({ { "LeftFoot", "Elbow" }, { "RightFoot", "" } });
+		project.Manager->WaitForImports();
+		project.Settle();
+		CHECK(project.HasWarning("Right Foot is empty, and both have to be named"));
 		project.QueueRefresh({ { "LeftFoot", "" }, { "RightFoot", "" } });
 		project.Manager->WaitForImports();
 		project.Settle();
@@ -746,6 +757,44 @@ TEST_SUITE("Asset.ModelClips")
 		CHECK(measureApart("Left") > 0.1f);
 		CHECK(measureApart("Right") > 0.1f);
 		CHECK(measureApart("Diagonal") > 0.3f);
+
+		// While the other foot swings, the one that stands stays flat on the ground and slides evenly against the way the clip goes. Its
+		// legs are 1.5 units long.
+		const auto checkStance = [&](const std::string& name)
+		{
+			const Ref<AnimationClip> clip = loadClip(name);
+			const ClipFacts* facts = clip->GetFacts();
+			REQUIRE(facts);
+			for (const auto& [joint, phase, other] : { std::tuple("Foot.L", FootPhase::LeftFootDown, FootPhase::RightFootDown), std::tuple("Foot.R", FootPhase::RightFootDown, FootPhase::LeftFootDown) })
+			{
+				const auto find = [facts](FootPhase wanted) { return std::find_if(facts->Feet.begin(), facts->Feet.end(), [wanted](const ClipFootMark& mark) { return mark.Phase == wanted; })->Time; };
+				const float from = find(phase);
+				const float until = find(other) + (find(other) < from ? clip->GetDuration() : 0.0f);
+				glm::vec3 first(0.0f);
+				float lowest = std::numeric_limits<float>::max();
+				float highest = std::numeric_limits<float>::lowest();
+				float slid = 0.0f;
+				for (int step = 0; step <= 40; step++)
+				{
+					const float time = glm::mix(from, until, 0.2f + 0.6f * static_cast<float>(step) / 40.0f);
+					std::vector<JointPose> pose = skeleton->GetRestPose();
+					clip->Sample(clip->Bind(*skeleton), std::fmod(time, clip->GetDuration()), pose);
+					std::vector<glm::mat4> transforms(pose.size());
+					skeleton->ComputeModelTransforms(pose, transforms);
+					const glm::vec3 foot = glm::vec3(transforms[skeleton->FindJoint(joint)][3]) + glm::vec3(facts->GroundVelocity.x, 0.0f, facts->GroundVelocity.y) * time;
+					if (step == 0)
+						first = foot;
+					lowest = std::min(lowest, foot.y);
+					highest = std::max(highest, foot.y);
+					slid = std::max(slid, glm::length(glm::vec2(foot.x - first.x, foot.z - first.z)));
+				}
+				MESSAGE(name, ": ", std::string(joint), " stands within ", highest - lowest, " units of height and slides ", slid);
+				CHECK(highest - lowest < 0.1f);
+				CHECK(slid < 0.3f); // The walk itself is that uneven
+			}
+		};
+		checkStance("Left");
+		checkStance("Right");
 
 		// Shorter steps: only this draft and its mirror image change.
 		const std::vector<uint8_t> left = loadClip("Left")->Serialize();
