@@ -363,7 +363,7 @@ you can go on with `{"wait": false}` and watch `editor.status`'s `saving` (the s
   where its light reaches).
 - Flames, smoke, sparks and dust are particle effects (`vfx.addPreset`; skill `strata-editor-automation`, "Particle
   effects"), never emissive cones or entity cubes. A fire lights its surroundings through its effect's Light module (a
-  flickering point light with the flames' `SourceRadius`; `vfx.addPreset` Fire has one), or through a point light at the
+  flickering point light with the flames' `SourceRadius`; `vfx.addPreset` Fire, for the dark, and Campfire, for daylight too, have one), or through a point light at the
   flames standing above their middle. The presets are textured (their flipbooks come into
   `Effects/Flipbooks` with the first placement); the Showcase sample's fire pit (`Assets/Effects/Campfire`, its flipbooks
   in `Assets/Generated/VFX/`; `asset.import {directories: [...]}` of both folders brings them with their `.meta` files) is

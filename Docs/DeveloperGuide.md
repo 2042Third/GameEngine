@@ -4654,8 +4654,8 @@ editor, previewed in the Scene view while the scene is edited.
   the saver before it records the asset's creation (`AssetCreateAction`). Members a document holds that this engine does
   not know (a newer engine's) are listed in `vfx.get`'s warnings and the editor's banner, and a saved edit says it drops
   them (`ReadContent`'s `outDropped`).
-- **Presets.** `vfx.create {preset}`, `vfx.addPreset` and the Scene view's Shift+A > Effects make Fire, Smoke, Sparks,
-  Dust or Empty (`ParticleSystemEdit::GetPresetNames`). Empty is made in code; the others are documents in the
+- **Presets.** `vfx.create {preset}`, `vfx.addPreset` and the Scene view's Shift+A > Effects make Fire, Campfire,
+  Smoke, Sparks, Dust or Empty (`ParticleSystemEdit::GetPresetNames`). Empty is made in code; the others are documents in the
   repository's `Presets/VFX/`, which the `StrataPresets` target copies beside the editor and the install rule
   (`CMake/StrataPackaging.cmake`, checked by `StrataEditor.Install`) ships beside it
   (`EditorContext::GetPresetsDirectory`, `EditorContextSpecification::PresetsDirectory` for tests). They draw the
@@ -4671,7 +4671,7 @@ editor, previewed in the Scene view while the scene is edited.
   `AssetFolderCreateAction`s that keep a folder something else went into, and `AssetCreateAction`s), and
   `vfx.addPreset` joins the entity's step to it (`UndoStack::CombineLatest`), so Shift+A is one step. A preset whose files
   are missing fails with the path it lacks and leaves nothing; a flipbook that fails to import fails the copy, and every
-  flipbook that came in is the failure's own undo step. Fire lights its surroundings through its flames' Light module
+  flipbook that came in is the failure's own undo step. Fire and Campfire light their surroundings through their flames' Light module
   (see Lights above), so the placement is one entity. `vfx.addPreset` and the menu reuse
   `Effects/<Preset>.stparticles` only while it still holds the preset as made (`ParticleSystemEdit::MatchesPresetContent`;
   flipbooks of it removed since are copied back first, in the placement's step), else
@@ -4680,8 +4680,10 @@ editor, previewed in the Scene view while the scene is edited.
   and shared. The Content Browser's New > Particle Effect makes a fresh effect (Empty or a preset) in the open folder,
   selected and renamed in place once written. A preset is changed in a project and its document copied back into
   `Presets/VFX` (`Presets/VFX/README.md`); its look is judged with the look-dev harness's `vfxpresets.*` shots (a new
-  project at noon and at dusk, 1 m and 6 m away, TAA on and off, paused and playing) and its cost with
-  `PerfGPU.VFX.Preset.*` (each preset at 3840x2160 from 6 m).
+  project at noon and at dusk, Campfire at sunset too, 1 m and 6 m away, TAA on and off, paused and playing) and its cost with
+  `PerfGPU.VFX.Preset.*` (each preset at 3840x2160 from 6 m). Campfire is the fire for daylight: its flames hide part of what is
+  behind them (Blend 0.3 and 0.45), are lit for noon (16,000 to 20,000 nits) and roll off low (Emission Headroom 0.8 and
+  1.2 stops) so that dusk keeps their color; `GPU.VFX.EndToEnd` holds it against a sunlit wall, where Fire vanishes.
 - **Placing.** `asset.place` takes effects: an effect's origin goes on the surface (`EditorPlacement::PlacesAtOrigin`,
   `PlacementRequest::AtOrigin`), its ghost is the effect's bounds (`GetEffectBounds`, pending while it loads), and the
   entity gets a `ParticleSystem` component named after the asset.

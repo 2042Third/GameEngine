@@ -532,7 +532,7 @@ returns the length, runs and slope between two points (and draws a ruler in the 
 hides them in a view).
 
 **Particle effects** (toolset `vfx`): `vfx.addPreset {"preset": "Fire", "translation": [x, y, z]}` adds an entity playing a
-preset (Fire, Smoke, Sparks, Dust, Empty; it reuses `Effects/<Preset>.stparticles` while that still holds the preset, else
+preset (Fire, Campfire, Smoke, Sparks, Dust, Empty; outdoors by day take Campfire, whose flames hold against sunlight; it reuses `Effects/<Preset>.stparticles` while that still holds the preset, else
 makes a fresh copy `Effects/<Preset> 2.stparticles`, so changing one effect never changes another), `vfx.create {path,
 preset}` makes an effect asset (or `{path, content}` a copy of `vfx.get`'s content), and `asset.place` puts an effect's origin on a surface. `vfx.get {asset}` returns its
 content (emitters, modules with every field, parameters), its warnings and every module type's schema; change it with
@@ -542,7 +542,7 @@ content (emitters, modules with every field, parameters), its warnings and every
 selected (or pinned, or all) effects (a seek re-runs the same steps and spawns, and answers once it reached the time), and
 `vfx.stats` tells what plays; capture the Scene view to look at them. The presets are textured: the first one placed
 copies its **flipbooks** into `Effects/Flipbooks` with their handles and import settings (in the same undo step), and
-Fire lights its surroundings through its flames' `Light` module (a warm, flickering point light with shadows; remove
+Fire and Campfire light their surroundings through their flames' `Light` module (a warm, flickering point light with shadows; remove
 the module with `vfx.removeModule` for an unlit fire), so a placed preset needs nothing more. The
 Showcase's own `Campfire`/`LanternFlame` effects: `asset.import {"directories": [<a Showcase copy>/Assets/Generated/VFX,
 <a Showcase copy>/Assets/Effects]}` brings them with their textures' `.meta` files. A flipbook of your own by hand: copy the Showcase sample's `Assets/Generated/VFX/` images (a flame tongue and a smoke puff over their

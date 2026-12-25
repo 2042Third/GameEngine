@@ -202,6 +202,14 @@ namespace
 	}
 
 #if ST_TESTS_HAVE_EDITOR
+	glm::vec3 ReadPixel(const ReadbackImage& image, uint32_t x, uint32_t y)
+	{
+		const size_t offset = (static_cast<size_t>(y) * image.Width + x) * 4 * sizeof(uint16_t);
+		uint16_t halves[4] = {};
+		std::memcpy(halves, image.Pixels.data() + offset, sizeof(halves));
+		return glm::vec3(glm::unpackHalf1x16(halves[0]), glm::unpackHalf1x16(halves[1]), glm::unpackHalf1x16(halves[2]));
+	}
+
 	// The brightest pixel's color (by the sum of its channels).
 	glm::vec3 BrightestPixel(const ReadbackImage& image)
 	{
@@ -210,10 +218,7 @@ namespace
 		{
 			for (uint32_t x = 0; x < image.Width; x++)
 			{
-				const size_t offset = (static_cast<size_t>(y) * image.Width + x) * 4 * sizeof(uint16_t);
-				uint16_t halves[4] = {};
-				std::memcpy(halves, image.Pixels.data() + offset, sizeof(halves));
-				const glm::vec3 color(glm::unpackHalf1x16(halves[0]), glm::unpackHalf1x16(halves[1]), glm::unpackHalf1x16(halves[2]));
+				const glm::vec3 color = ReadPixel(image, x, y);
 				if (color.r + color.g + color.b > brightest.r + brightest.g + brightest.b)
 					brightest = color;
 			}
@@ -423,7 +428,7 @@ TEST_SUITE("GPU.VFX.EndToEnd")
 		std::vector<std::pair<std::string, AssetHandle>> flipbooks;
 		for (const char* name : { "Flame_mask.png", "Smoke_mask.png", "Smoke_nor_gl.png" })
 			flipbooks.push_back(AddTextureFile(assets, presets / "VFX" / "Flipbooks" / name));
-		for (const char* preset : { "Fire", "Smoke", "Sparks", "Dust" })
+		for (const char* preset : { "Fire", "Campfire", "Smoke", "Sparks", "Dust" })
 		{
 			CAPTURE(preset);
 			std::optional<nlohmann::json> content = ParticleSystemEdit::MakePresetContent(presets, preset);
@@ -450,7 +455,7 @@ TEST_SUITE("GPU.VFX.EndToEnd")
 			CHECK(stats.DrawnParticles > 0);
 			const ReadbackImage image = ReadHDR(*renderer);
 			CHECK(ColumnsLight(image, 0, c_PresetSize) > 0.0f);
-			if (std::string(preset) == "Fire")
+			if (std::string(preset) == "Fire" || std::string(preset) == "Campfire")
 			{
 				// The flames' blackbody colors over their life: the brightest pixel is orange (red over green over blue, little
 				// blue), never the white every particle drew before the modules over life reached the draw.
@@ -458,9 +463,69 @@ TEST_SUITE("GPU.VFX.EndToEnd")
 				CAPTURE(brightest);
 				CHECK(brightest.r > brightest.g);
 				CHECK(brightest.g > brightest.b);
-				CHECK(brightest.b < 0.25f * brightest.r);
+				// The Campfire's brightest pixel is an ember over its flames, with a little more blue.
+				CHECK(brightest.b < (std::string(preset) == "Fire" ? 0.25f : 0.35f) * brightest.r);
 			}
 		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The Campfire preset covers a sunlit wall behind it with its flames, where Fire only tints it")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		constexpr uint32_t c_PresetSize = 128;
+		// A white wall in the noon sun, which fills the view and which the exposure follows, as a camera's does outdoors.
+		constexpr float c_WallNits = 6000.0f;
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.7f, 3.0f), glm::vec3(0.0f, 0.7f, 0.0f));
+		const std::filesystem::path presets = EditorContext::GetDefaultPresetsDirectory();
+		SceneTestAssets assets;
+		std::vector<std::pair<std::string, AssetHandle>> flipbooks;
+		for (const char* name : { "Flame_mask.png", "Smoke_mask.png", "Smoke_nor_gl.png" })
+			flipbooks.push_back(AddTextureFile(assets, presets / "VFX" / "Flipbooks" / name));
+		const AssetHandle wallMaterial = assets.AddMaterial(Emitting(c_WallNits));
+
+		// The share of the picture that reads as flame: at least as bright as the wall in red, with most of the blue gone.
+		const auto measureFlames = [&](const char* preset)
+		{
+			std::optional<nlohmann::json> content = ParticleSystemEdit::MakePresetContent(presets, preset);
+			REQUIRE(content);
+			REQUIRE(ReplaceTextureHandles(*content, flipbooks) > 0);
+			RunningEffect effect(*content, glm::vec3(0.0f), [&](RunningEffect& running)
+			{
+				AddNeutralPostProcess(running.SceneData).AutoExposure = true;
+				Entity wall = AddMesh(running.SceneData, BuiltinAssets::QuadMesh, wallMaterial, glm::vec3(0.0f, 0.0f, -2.0f), "Wall");
+				wall.GetComponent<TransformComponent>().Scale = glm::vec3(40.0f);
+				wall.MarkModified<TransformComponent>();
+			}, SceneRuntimeMode::Simulate, &assets);
+			Scope<SceneRenderer> renderer = MakeRenderer(c_PresetSize);
+			for (int frame = 0; frame < 80; frame++)
+			{
+				effect.SceneData.OnUpdateRuntime(c_Step);
+				renderer->JumpExposureAdaptation();
+				REQUIRE(renderer->Render(effect.SceneData, camera));
+			}
+			CHECK(RenderUntilDrawn(*renderer, effect.SceneData, camera, 1).DrawnParticles > 0);
+			const ReadbackImage image = ReadHDR(*renderer);
+			const glm::vec3 wall = ReadPixel(image, 2, c_PresetSize / 2);
+			REQUIRE(wall.r > 0.0f);
+			uint32_t flames = 0;
+			for (uint32_t y = 0; y < c_PresetSize; y++)
+			{
+				for (uint32_t x = 0; x < c_PresetSize; x++)
+				{
+					const glm::vec3 color = ReadPixel(image, x, y);
+					if (color.r > 0.9f * wall.r && color.b < 0.4f * wall.b)
+						flames++;
+				}
+			}
+			return static_cast<float>(flames) / static_cast<float>(c_PresetSize * c_PresetSize);
+		};
+		const float fire = measureFlames("Fire");
+		const float campfire = measureFlames("Campfire");
+		MESSAGE("Flames over the sunlit wall: Fire ", fire * 100.0f, "% of the picture, Campfire ", campfire * 100.0f, "%");
+		CHECK(fire == 0.0f);
+		CHECK(campfire > 0.015f);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
