@@ -64,6 +64,7 @@ know, look in [Words the editor uses](#words-the-editor-uses); for everything el
 
 - [Physics](Physics.md): bodies, colliders, triggers, character controllers and joints.
 - [Animation graphs](Animation.md): idle, walk, run and actions, blended and in step.
+- [Animate in Blender](AnimateInBlender.md): new and changed clips from your own Blender, in the game after every save.
 - [Navigation](Navigation.md): characters that find their way.
 - [Writing scripts](Scripting.md): C++ scripts, hot reload, errors and crashes.
 - [Sound](Audio.md): clips, 3D sound and music.
